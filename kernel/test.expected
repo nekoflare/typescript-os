@@ -1,5 +1,22 @@
 Hello from TypeScript!
 fib(20) = 6765, 0.1 + 0.2 = 0.30000000000000004
-kernel booted serial com1 42
+--- clsx, straight from npm ---
+strings are joined
+falsy values vanish
+objects keep truthy keys
+arrays nest as deep as you like
+numbers 1 2 3
+empty: "" ""
+--- a button component ---
+<button class="btn btn-primary">Boot</button>
+<button class="btn btn-danger btn-lg btn-loading">Reboot</button>
+<button class="btn btn-ghost btn-sm btn-disabled">Panic</button>
+--- a status board ---
+<ul class="board">
+  <li class="subsystem up">limine</li>
+  <li class="subsystem up">serial</li>
+  <li class="subsystem up warn warn-2">gc</li>
+  <li class="subsystem down warn">network</li>
+</ul>
 churned 20000 strings
 Hello from TypeScript!

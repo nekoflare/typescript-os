@@ -1,5 +1,5 @@
 import { gc, print } from "jsos:intrinsics";
-import { clsx } from "clsx";
+import { clsxDemo } from "./clsx-demo";
 
 function fib(n: number): number {
   return n < 2 ? n : fib(n - 1) + fib(n - 2);
@@ -19,7 +19,7 @@ function churn(rounds: number): number {
 let banner = "Hello from " + "TypeScript!";
 print(banner);
 print(`fib(20) = ${fib(20)}, 0.1 + 0.2 = ${0.1 + 0.2}`);
-print(clsx("kernel", { booted: true, panicked: false }, ["serial", ["com1", 0, null]], 42));
+clsxDemo();
 print(`churned ${churn(20000)} strings`);
 gc();
 print(banner);
