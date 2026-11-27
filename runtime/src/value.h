@@ -4,10 +4,11 @@
 // All NaNs are canonicalised to 0x7FF8000000000000, which frees the space
 // 0xFFF9_xxxx_xxxx_xxxx .. 0xFFFF_xxxx_xxxx_xxxx for tagged values.
 //
-//   0xFFF9 | payload   special: 0 undefined, 1 null, 2 false, 3 true
+//   0xFFF9 | payload   special: 0 undefined, 1 null, 2 false, 3 true,
+//                      4 hole (uninitialised let/const slot; never a JS value)
 //   0xFFFA..0xFFFF     reserved (heap pointers, int32, ... later)
 //
-// Keep in sync with compiler/src/value.ts.
+// Keep in sync with compiler/src/value.rs.
 #ifndef JSOS_VALUE_H
 #define JSOS_VALUE_H
 

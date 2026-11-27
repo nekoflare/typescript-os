@@ -1,6 +1,10 @@
 //! End-to-end tests: compile each `tests/cases/*.js` with jsosc, link it with
 //! the host runtime via clang, run it, and compare stdout with `<name>.expected`.
-//! A case whose source contains `// expect-trap` must exit abnormally.
+//! A case with a line `// expect-trap MESSAGE` must exit abnormally after
+//! printing `jsos trap: MESSAGE` (or any trap, if MESSAGE is empty).
+//!
+//! Each `tests/errors/*.js` must be rejected by jsosc. Its first line is
+//! `// error LINE:COL: MESSAGE`, and stderr must contain `:LINE:COL: error: MESSAGE`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -35,14 +39,19 @@ fn run_case(js: &Path, out_dir: &Path) -> Result<(), String> {
 
     let out = Command::new(&exe).output().unwrap();
     let source = std::fs::read_to_string(js).unwrap();
-    let expect_trap = source.contains("// expect-trap");
-    if out.status.success() == expect_trap {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let trap = source.lines().find_map(|l| l.strip_prefix("// expect-trap")).map(str::trim);
+    if out.status.success() == trap.is_some() {
         return Err(format!(
-            "exit status {} (expected {}); stderr:\n{}",
+            "exit status {} (expected {}); stderr:\n{stderr}",
             out.status,
-            if expect_trap { "a trap" } else { "success" },
-            String::from_utf8_lossy(&out.stderr)
+            if trap.is_some() { "a trap" } else { "success" },
         ));
+    }
+    if let Some(msg) = trap {
+        if !stderr.contains(&format!("jsos trap: {msg}")) {
+            return Err(format!("expected trap `{msg}`; stderr:\n{stderr}"));
+        }
     }
 
     let expected = std::fs::read_to_string(js.with_extension("expected")).unwrap_or_default();
@@ -53,23 +62,42 @@ fn run_case(js: &Path, out_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn cases() {
-    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cases");
-    std::fs::create_dir_all(&out_dir).unwrap();
+fn check_error(js: &Path) -> Result<(), String> {
+    let source = std::fs::read_to_string(js).unwrap();
+    let first = source.lines().next().unwrap_or_default();
+    let Some(spec) = first.strip_prefix("// error ") else {
+        return Err("first line must be `// error LINE:COL: MESSAGE`".into());
+    };
+    let (pos, message) = spec.split_once(": ").ok_or("missing `: ` after LINE:COL")?;
+    let want = format!(":{pos}: error: {message}");
 
-    let mut cases: Vec<PathBuf> = std::fs::read_dir(repo_root().join("tests/cases"))
+    let out = Command::new(env!("CARGO_BIN_EXE_jsosc")).arg(js).arg("-o").arg("/dev/null").output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if out.status.success() {
+        return Err("jsosc accepted the program".into());
+    }
+    if !stderr.contains(&want) {
+        return Err(format!("expected stderr to contain\n  {want}\ngot\n  {stderr}"));
+    }
+    Ok(())
+}
+
+fn js_files(dir: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(repo_root().join(dir))
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|e| e == "js"))
         .collect();
-    cases.sort();
-    assert!(!cases.is_empty(), "no test cases found");
+    files.sort();
+    assert!(!files.is_empty(), "no test cases found in {dir}");
+    files
+}
 
+fn run_all(files: &[PathBuf], run: impl Fn(&Path) -> Result<(), String>) {
     let mut failures = Vec::new();
-    for case in &cases {
+    for case in files {
         let name = case.file_name().unwrap().to_string_lossy();
-        match run_case(case, &out_dir) {
+        match run(case) {
             Ok(()) => eprintln!("ok   {name}"),
             Err(e) => {
                 eprintln!("FAIL {name}\n{e}");
@@ -78,4 +106,16 @@ fn cases() {
         }
     }
     assert!(failures.is_empty(), "failed cases: {failures:?}");
+}
+
+#[test]
+fn cases() {
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cases");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    run_all(&js_files("tests/cases"), |js| run_case(js, &out_dir));
+}
+
+#[test]
+fn errors() {
+    run_all(&js_files("tests/errors"), check_error);
 }

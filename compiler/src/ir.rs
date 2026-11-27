@@ -37,6 +37,10 @@ impl ModuleBuilder {
         name
     }
 
+    pub fn add_global(&mut self, text: String) {
+        self.globals.push(text);
+    }
+
     pub fn add_function(&mut self, text: String) {
         self.functions.push(text);
     }

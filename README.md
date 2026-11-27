@@ -7,7 +7,8 @@ to native code through LLVM IR.
 
 - `compiler/` — `jsosc`, the JS → LLVM IR compiler (Rust, parser: oxc)
 - `runtime/src/` — the runtime the generated code links against (C for now)
-- `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`)
+- `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message)
+- `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
 - `TODO.md` — everything missing, known bugs and open decisions
 
 ## Usage
@@ -15,7 +16,7 @@ to native code through LLVM IR.
     cd compiler
     cargo run -- input.js -o out.ll
     clang -O2 out.ll ../runtime/src/ops.c ../runtime/src/host.c -lm -o out
-    cargo test          # compiles, links and runs every tests/cases/*.js
+    cargo test          # runs every tests/cases/*.js and checks every tests/errors/*.js
 
 Hardware/host functions come from the special module `jsos:intrinsics`
 (currently only `print`). `async`, `await` and `Promise` compile to a runtime trap.

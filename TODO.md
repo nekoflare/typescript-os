@@ -28,34 +28,41 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Closures and nested functions (needs captured-variable environments)
 - [ ] Function expressions and arrow functions
 - [ ] Functions as values (calling through a variable)
-- [ ] Default parameters
+- [x] Default parameters (evaluated left to right, in the TDZ of later parameters, can't see body `var`s)
 - [ ] Rest parameters and spread arguments
 - [ ] `arguments` object
 - [ ] Generators
 - [ ] async/await and Promises (currently trap)
-- [ ] Duplicate function declarations (JS lets the last one win; we error)
+- [x] Duplicate top-level functions and `var f; function f(){}` are errors (correct: we parse as a module, where top-level functions are lexical; node rejects both too)
+- [ ] Inside function bodies (once nested functions exist), duplicate function declarations are allowed and the last one wins
 
 ### Variables
-- [ ] `var` (function-scoped and hoisted)
-- [ ] TDZ for `let`/`const` (reading before init should throw; currently `let x = x` reads the outer `x`)
+- [x] `var` (function-scoped and hoisted, also from blocks/loops/switch/labels)
+- [x] Top-level `let`/`const`/`var` are LLVM globals visible to top-level functions
+- [x] TDZ for `let`/`const`/parameters: checked at compile time where the order is static, at run time (a `HOLE` value in the slot) for `switch` scopes and top-level `let`s read from functions
+- [ ] TDZ violations trap instead of throwing a catchable `ReferenceError` (needs exceptions)
+- [ ] A `for (let ...)` loop should get a fresh binding per iteration (only observable once closures exist)
+- [x] Assigning to a `const` traps with `TypeError: Assignment to constant variable.` only when that code runs (after the TDZ check, so the ReferenceError wins)
+- [ ] Const assignment traps instead of throwing a catchable `TypeError` (needs exceptions)
 - [ ] Destructuring (declarations, parameters, assignment)
 - [ ] Global object / globals other than `undefined`, `NaN`, `Infinity`
 
 ### Operators
-- [ ] `==` / `!=` (loose equality)
+- [x] `==` / `!=` for numbers, booleans, null, undefined
+- [ ] `==` / `!=` with strings and objects (ToPrimitive, string-to-number)
 - [ ] `typeof`, `instanceof`, `in`, `delete`
-- [ ] `**` (exponent)
-- [ ] Bitwise ops: `& | ^ ~ << >> >>>`
-- [ ] Logical assignment: `&&= ||= ??=`
+- [x] `**` and `**=` (with JS's NaN and ±1 ** ±Infinity rules)
+- [x] Bitwise ops `& | ^ ~ << >> >>>` and compound forms (exact ToInt32/ToUint32)
+- [x] Logical assignment `&&= ||= ??=` (to variables)
 - [ ] Optional chaining `?.`
 - [ ] Comma in more positions (check coverage)
 
 ### Statements
-- [ ] `switch`
-- [ ] Labeled statements, labeled `break`/`continue`
+- [x] `switch` (strict equality, fall-through, `default` anywhere, one shared scope)
+- [x] Labeled statements, labeled `break`/`continue`
 - [ ] `for...in`, `for...of` (needs the iterator protocol)
 - [ ] `throw`, `try`/`catch`/`finally` (exception model: setjmp-style, LLVM `invoke`, or return codes?)
-- [ ] `debugger` (could compile to a breakpoint trap)
+- [x] `debugger` (a no-op; could become a breakpoint once the kernel has a debugger)
 
 ### Modules
 - [ ] `export` beyond `export function` / `export const|let` (named lists, default, re-exports)
@@ -66,13 +73,14 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Heap allocator
 - [ ] Garbage collector (design undecided: tracing vs refcount; how to find stack roots)
 - [ ] Exact ECMAScript `Number::toString` formatting (`host.c` currently approximates it)
-- [ ] Own `fmod` so `ops.c` is truly freestanding (`__builtin_fmod` may call libm)
+- [ ] Own `fmod` and `pow` so `ops.c` is truly freestanding (`__builtin_fmod`/`__builtin_pow` may call libm)
 - [ ] Link the runtime as LLVM bitcode so operators can be inlined
 - [ ] Built-ins: `Math`, `Object`, `Array`, `String`, `JSON`, `Error` ...
 
 ## Compiler: infrastructure
 
-- [ ] Compile-error tests (cases that must fail with a specific message)
+- [x] Compile-error tests (`tests/errors/*.js`, first line `// error LINE:COL: MESSAGE`)
+- [ ] Run `oxc_semantic` for the early errors the parser alone misses (redeclarations, etc.) instead of re-checking them by hand
 - [ ] Report more than the first error
 - [ ] test262 harness
 - [ ] Target triple / data layout in the emitted IR (currently left to clang)

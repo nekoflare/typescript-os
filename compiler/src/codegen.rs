@@ -13,7 +13,7 @@ use oxc_syntax::operator::{
 };
 
 use crate::ir::{FunctionBuilder, ModuleBuilder};
-use crate::value::{imm, number_bits, FALSE, NULL, TRUE, UNDEFINED};
+use crate::value::{imm, number_bits, FALSE, HOLE, NULL, TRUE, UNDEFINED};
 
 pub struct CompileError {
     pub span: Span,
@@ -43,6 +43,16 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_ge(i64, i64)",
     "declare i64 @jsos_strict_eq(i64, i64)",
     "declare i64 @jsos_strict_ne(i64, i64)",
+    "declare i64 @jsos_loose_eq(i64, i64)",
+    "declare i64 @jsos_loose_ne(i64, i64)",
+    "declare i64 @jsos_exp(i64, i64)",
+    "declare i64 @jsos_bit_and(i64, i64)",
+    "declare i64 @jsos_bit_or(i64, i64)",
+    "declare i64 @jsos_bit_xor(i64, i64)",
+    "declare i64 @jsos_shl(i64, i64)",
+    "declare i64 @jsos_sar(i64, i64)",
+    "declare i64 @jsos_shr(i64, i64)",
+    "declare i64 @jsos_bit_not(i64)",
     "declare i64 @jsos_neg(i64)",
     "declare i64 @jsos_not(i64)",
     "declare i64 @jsos_to_number(i64)",
@@ -56,14 +66,33 @@ struct FnInfo {
     arity: usize,
 }
 
+#[derive(Clone)]
 struct Binding {
     ptr: String,
     constant: bool,
+    init: Init,
 }
 
+/// Whether a binding is known to be initialised at the code being compiled
+/// (the temporal dead zone of `let`/`const`/parameters).
+#[derive(Clone, Copy, PartialEq)]
+enum Init {
+    Yes,
+    /// Still in the TDZ here: any access throws.
+    No,
+    /// Only known at run time; the slot holds `HOLE` until initialised.
+    Unknown,
+}
+
+/// A `break`/`continue` target: a loop, a `switch`, or a labeled statement.
 struct Loop {
     break_label: String,
-    continue_label: String,
+    /// `None` for `switch` and labeled non-loop statements.
+    continue_label: Option<String>,
+    /// Labels attached to this statement (`a: b: while (...)`).
+    labels: Vec<String>,
+    /// Whether an unlabeled `break` may target it (loops and `switch`, not labeled blocks).
+    unlabeled: bool,
 }
 
 /// Per-function compilation state.
@@ -71,24 +100,74 @@ struct FnCtx {
     fb: FunctionBuilder,
     scopes: Vec<HashMap<String, Binding>>,
     loops: Vec<Loop>,
+    /// Labels seen directly before the loop statement about to be compiled.
+    pending_labels: Vec<String>,
+    /// Index of the scope that holds parameters and `var`s.
+    fn_scope: usize,
+    /// In `jsos_main` only: top-level names that live in LLVM globals.
+    module_globals: HashMap<String, String>,
 }
 
 impl FnCtx {
-    fn new(signature: String) -> Self {
-        Self { fb: FunctionBuilder::new(signature), scopes: vec![HashMap::new()], loops: vec![] }
+    /// Top-level code. Declarations in its outermost scope become globals.
+    fn new_main(module_globals: HashMap<String, String>) -> Self {
+        Self {
+            fb: FunctionBuilder::new("void @jsos_main()".into()),
+            scopes: vec![HashMap::new()],
+            loops: vec![],
+            pending_labels: vec![],
+            fn_scope: 0,
+            module_globals,
+        }
+    }
+
+    /// A function body, which sees the module's top-level bindings.
+    fn new_function(signature: String, module: HashMap<String, Binding>) -> Self {
+        Self {
+            fb: FunctionBuilder::new(signature),
+            scopes: vec![module, HashMap::new()],
+            loops: vec![],
+            pending_labels: vec![],
+            fn_scope: 1,
+            module_globals: HashMap::new(),
+        }
+    }
+
+    /// Storage for a new binding in the innermost scope.
+    fn slot(&mut self, name: &str) -> String {
+        match self.module_globals.get(name) {
+            Some(g) if self.scopes.len() == 1 => g.clone(),
+            _ => self.fb.alloca(name),
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<&Binding> {
         self.scopes.iter().rev().find_map(|s| s.get(name))
     }
 
-    fn declare(&mut self, span: Span, name: &str, constant: bool) -> Result<String> {
+    fn declare(&mut self, span: Span, name: &str, constant: bool, init: Init) -> Result<String> {
         if self.scopes.last().unwrap().contains_key(name) {
             return err(span, format!("redeclaration of `{name}`"));
         }
-        let ptr = self.fb.alloca(name);
-        self.scopes.last_mut().unwrap().insert(name.to_string(), Binding { ptr: ptr.clone(), constant });
+        let ptr = self.slot(name);
+        self.scopes.last_mut().unwrap().insert(name.to_string(), Binding { ptr: ptr.clone(), constant, init });
         Ok(ptr)
+    }
+
+    /// Declare the `let`/`const` names of a statement list up front, so that
+    /// uses before the declaration see the TDZ binding and not an outer one.
+    /// With `Init::Unknown` the slots are filled with `HOLE` (for `switch`,
+    /// where fall-through makes the order of cases dynamic).
+    fn predeclare(&mut self, stmts: &[&Statement], init: Init) -> Result<()> {
+        for stmt in stmts {
+            for (span, name, constant) in lexical_names(stmt) {
+                let ptr = self.declare(span, &name, constant, init)?;
+                if init == Init::Unknown {
+                    self.fb.emit(&format!("store i64 {}, ptr {ptr}", c(HOLE)));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -98,6 +177,9 @@ pub struct Compiler {
     functions: HashMap<String, FnInfo>,
     /// local name -> intrinsic name
     intrinsics: HashMap<String, &'static str>,
+    /// Top-level `let`/`const`/`var` names, stored in LLVM globals so that
+    /// top-level functions can see them.
+    module_bindings: HashMap<String, Binding>,
 }
 
 fn c(bits: u64) -> String {
@@ -126,6 +208,8 @@ impl Compiler {
             }
         }
 
+        self.register_module_bindings(program)?;
+
         // Pass 2: function bodies.
         for stmt in &program.body {
             if let Some(f) = top_level_function(stmt) {
@@ -134,7 +218,11 @@ impl Compiler {
         }
 
         // Pass 3: remaining top-level code becomes `jsos_main`.
-        let mut cx = FnCtx::new("void @jsos_main()".into());
+        let mut cx = FnCtx::new_main(
+            self.module_bindings.iter().map(|(n, b)| (n.clone(), b.ptr.clone())).collect(),
+        );
+        hoist_vars(&mut cx, &program.body);
+        cx.predeclare(&program.body.iter().collect::<Vec<_>>(), Init::No)?;
         for stmt in &program.body {
             match stmt {
                 Statement::ImportDeclaration(_) => {}
@@ -171,6 +259,34 @@ impl Compiler {
         Ok(())
     }
 
+    fn register_module_bindings(&mut self, program: &Program) -> Result<()> {
+        // (span, name, constant, lexical)
+        let mut names: Vec<(Span, String, bool, bool)> = Vec::new();
+        for stmt in &program.body {
+            for (span, name, constant) in lexical_names(stmt) {
+                names.push((span, name, constant, true));
+            }
+        }
+        for (span, name) in var_names(&program.body) {
+            names.push((span, name, false, false));
+        }
+        for (span, name, constant, lexical) in names {
+            if self.functions.contains_key(&name) {
+                return err(span, format!("`{name}` is already declared as a function"));
+            }
+            if self.module_bindings.contains_key(&name) {
+                continue; // `var` twice is fine; `let` clashes are reported in pass 3
+            }
+            // Functions may run before a top-level `let` does, so they check
+            // for `HOLE` at run time.
+            let ptr = format!("@\"jsv.{name}\"");
+            let (value, init) = if lexical { (HOLE, Init::Unknown) } else { (UNDEFINED, Init::Yes) };
+            self.module.add_global(format!("{ptr} = internal global i64 {}", c(value)));
+            self.module_bindings.insert(name, Binding { ptr, constant, init });
+        }
+        Ok(())
+    }
+
     fn register_function(&mut self, f: &Function) -> Result<()> {
         let id = f.id.as_ref().unwrap();
         let name = id.name.to_string();
@@ -191,17 +307,36 @@ impl Compiler {
         }
         let info = &self.functions[f.id.as_ref().unwrap().name.as_str()];
         let params: Vec<String> = (0..info.arity).map(|i| format!("i64 %p{i}")).collect();
-        let mut cx = FnCtx::new(format!("i64 {}({})", info.ir_name, params.join(", ")));
+        let mut cx =
+            FnCtx::new_function(format!("i64 {}({})", info.ir_name, params.join(", ")), self.module_bindings.clone());
 
-        for (i, p) in f.params.items.iter().enumerate() {
+        // All parameters are in the TDZ until initialised left to right, so a
+        // default can use earlier parameters but not later ones.
+        let mut slots = Vec::new();
+        for p in &f.params.items {
             let BindingPattern::BindingIdentifier(id) = &p.pattern else {
                 return err(p.span, "destructuring parameters are not supported yet");
             };
-            if p.initializer.is_some() {
-                return err(p.span, "default parameters are not supported yet");
-            }
-            let ptr = cx.declare(id.span, &id.name, false)?;
+            slots.push((id.name.as_str(), cx.declare(id.span, &id.name, false, Init::No)?));
+        }
+        for (i, (p, (name, ptr))) in f.params.items.iter().zip(&slots).enumerate() {
             cx.fb.emit(&format!("store i64 %p{i}, ptr {ptr}"));
+            if let Some(default) = &p.initializer {
+                let is_undef = cx.fb.value(&format!("icmp eq i64 %p{i}, {}", c(UNDEFINED)));
+                let default_l = cx.fb.label("param.default");
+                let next_l = cx.fb.label("param.next");
+                cx.fb.terminate(&format!("br i1 {is_undef}, label %{default_l}, label %{next_l}"));
+                cx.fb.block(&default_l);
+                let v = self.expr(&mut cx, default)?;
+                cx.fb.emit(&format!("store i64 {v}, ptr {ptr}"));
+                cx.fb.block(&next_l);
+            }
+            cx.scopes[cx.fn_scope].get_mut(*name).unwrap().init = Init::Yes;
+        }
+        // Body `var`s are declared after the defaults run, which therefore
+        // cannot see them (they resolve to outer bindings, as in JS).
+        if let Some(body) = &f.body {
+            hoist_vars(&mut cx, &body.statements);
         }
 
         if f.r#async {
@@ -233,11 +368,13 @@ impl Compiler {
             Statement::VariableDeclaration(v) => self.var_decl(cx, v)?,
             Statement::BlockStatement(b) => {
                 cx.scopes.push(HashMap::new());
-                for s in &b.body {
-                    self.stmt(cx, s)?;
-                }
+                let r = cx.predeclare(&b.body.iter().collect::<Vec<_>>(), Init::No);
+                let r = r.and_then(|()| b.body.iter().try_for_each(|s| self.stmt(cx, s)));
                 cx.scopes.pop();
+                r?;
             }
+            // No debugger is ever attached, so this is a no-op as in JS.
+            Statement::DebuggerStatement(_) => {}
             Statement::ReturnStatement(r) => {
                 let v = match &r.argument {
                     Some(e) => self.expr(cx, e)?,
@@ -313,21 +450,54 @@ impl Compiler {
                 cx.scopes.pop();
             }
             Statement::BreakStatement(s) => {
-                if s.label.is_some() {
-                    return err(s.span, "labeled break is not supported yet");
-                }
-                let Some(l) = cx.loops.last() else { return err(s.span, "break outside loop") };
-                let target = l.break_label.clone();
+                let label = s.label.as_ref().map(|l| l.name.as_str());
+                let target = cx.loops.iter().rev().find(|l| match label {
+                    Some(name) => l.labels.iter().any(|n| n == name),
+                    None => l.unlabeled,
+                });
+                let Some(target) = target else {
+                    return match label {
+                        Some(name) => err(s.span, format!("undefined label `{name}`")),
+                        None => err(s.span, "`break` outside a loop or switch"),
+                    };
+                };
+                let target = target.break_label.clone();
                 cx.fb.terminate(&format!("br label %{target}"));
             }
             Statement::ContinueStatement(s) => {
-                if s.label.is_some() {
-                    return err(s.span, "labeled continue is not supported yet");
-                }
-                let Some(l) = cx.loops.last() else { return err(s.span, "continue outside loop") };
-                let target = l.continue_label.clone();
+                let label = s.label.as_ref().map(|l| l.name.as_str());
+                let target = cx.loops.iter().rev().find(|l| {
+                    l.continue_label.is_some() && label.is_none_or(|n| l.labels.iter().any(|x| x == n))
+                });
+                let Some(target) = target else {
+                    return match label {
+                        Some(name) => err(s.span, format!("`continue` label `{name}` does not name an enclosing loop")),
+                        None => err(s.span, "`continue` outside a loop"),
+                    };
+                };
+                let target = target.continue_label.clone().unwrap();
                 cx.fb.terminate(&format!("br label %{target}"));
             }
+            Statement::LabeledStatement(s) => {
+                let name = s.label.name.to_string();
+                if cx.loops.iter().any(|l| l.labels.contains(&name)) || cx.pending_labels.contains(&name) {
+                    return err(s.label.span, format!("label `{name}` is already declared"));
+                }
+                cx.pending_labels.push(name);
+                if is_loop(&s.body) || matches!(s.body, Statement::LabeledStatement(_)) {
+                    // The loop picks the labels up so `continue label` works.
+                    self.stmt(cx, &s.body)?;
+                } else {
+                    let end_l = cx.fb.label("label.end");
+                    let labels = std::mem::take(&mut cx.pending_labels);
+                    cx.loops.push(Loop { break_label: end_l.clone(), continue_label: None, labels, unlabeled: false });
+                    let r = self.stmt(cx, &s.body);
+                    cx.loops.pop();
+                    r?;
+                    cx.fb.block(&end_l);
+                }
+            }
+            Statement::SwitchStatement(s) => self.switch(cx, s)?,
             Statement::FunctionDeclaration(f) => {
                 return err(f.span, "nested functions (closures) are not supported yet");
             }
@@ -337,28 +507,107 @@ impl Compiler {
     }
 
     fn loop_body(&mut self, cx: &mut FnCtx, body: &Statement, brk: &str, cont: &str) -> Result<()> {
-        cx.loops.push(Loop { break_label: brk.into(), continue_label: cont.into() });
+        let labels = std::mem::take(&mut cx.pending_labels);
+        cx.loops.push(Loop { break_label: brk.into(), continue_label: Some(cont.into()), labels, unlabeled: true });
         let r = self.stmt(cx, body);
         cx.loops.pop();
         r
+    }
+
+    fn switch(&mut self, cx: &mut FnCtx, s: &SwitchStatement) -> Result<()> {
+        let disc = self.expr(cx, &s.discriminant)?;
+        let end_l = cx.fb.label("switch.end");
+        // The case tests and bodies share one lexical scope. Fall-through makes
+        // the order its `let`s run in dynamic, so they are checked at run time.
+        let labels = std::mem::take(&mut cx.pending_labels);
+        cx.loops.push(Loop { break_label: end_l.clone(), continue_label: None, labels, unlabeled: true });
+        cx.scopes.push(HashMap::new());
+        let r = self.switch_cases(cx, s, &disc, &end_l);
+        cx.scopes.pop();
+        cx.loops.pop();
+        r?;
+        cx.fb.block(&end_l);
+        Ok(())
+    }
+
+    fn switch_cases(&mut self, cx: &mut FnCtx, s: &SwitchStatement, disc: &str, end_l: &str) -> Result<()> {
+        let all: Vec<&Statement> = s.cases.iter().flat_map(|c| c.consequent.iter()).collect();
+        cx.predeclare(&all, Init::Unknown)?;
+        let bodies: Vec<String> = s.cases.iter().map(|_| cx.fb.label("switch.case")).collect();
+
+        // Tests run in source order; `default` is taken only when none match,
+        // wherever it appears.
+        let mut default = None;
+        for (i, case) in s.cases.iter().enumerate() {
+            let Some(test) = &case.test else {
+                default = Some(i); // the parser rejects a second `default`
+                continue;
+            };
+            let v = self.expr(cx, test)?;
+            let eq = cx.fb.value(&format!("call i64 @jsos_strict_eq(i64 {disc}, i64 {v})"));
+            let hit = cx.fb.value(&format!("icmp eq i64 {eq}, {}", c(TRUE)));
+            let next_l = cx.fb.label("switch.test");
+            cx.fb.terminate(&format!("br i1 {hit}, label %{}, label %{next_l}", bodies[i]));
+            cx.fb.block(&next_l);
+        }
+        let fallback = default.map_or(end_l, |i| &bodies[i]);
+        cx.fb.terminate(&format!("br label %{fallback}"));
+
+        // Bodies fall through into each other.
+        for (case, body_l) in s.cases.iter().zip(&bodies) {
+            cx.fb.block(body_l);
+            for st in &case.consequent {
+                self.stmt(cx, st)?;
+            }
+        }
+        Ok(())
     }
 
     fn var_decl(&mut self, cx: &mut FnCtx, v: &VariableDeclaration) -> Result<()> {
         let constant = match v.kind {
             VariableDeclarationKind::Let => false,
             VariableDeclarationKind::Const => true,
-            _ => return err(v.span, "only `let` and `const` are supported yet"),
+            VariableDeclarationKind::Var => return self.var_var_decl(cx, v),
+            _ => return err(v.span, "`using` declarations are not supported yet"),
         };
         for d in &v.declarations {
             let BindingPattern::BindingIdentifier(id) = &d.id else {
                 return err(d.span, "destructuring is not supported yet");
             };
+            let name = id.name.as_str();
+            // Predeclared by the enclosing block, except in a `for` head.
+            let ptr = match cx.scopes.last().unwrap().get(name) {
+                Some(b) if b.init != Init::Yes => b.ptr.clone(),
+                _ => cx.declare(id.span, name, constant, Init::No)?,
+            };
             let init = match &d.init {
                 Some(e) => self.expr(cx, e)?,
                 None => c(UNDEFINED),
             };
-            let ptr = cx.declare(id.span, &id.name, constant)?;
             cx.fb.emit(&format!("store i64 {init}, ptr {ptr}"));
+            let b = cx.scopes.last_mut().unwrap().get_mut(name).unwrap();
+            if b.init == Init::No {
+                b.init = Init::Yes;
+            }
+        }
+        Ok(())
+    }
+
+    /// `var` names were hoisted into the function scope by `hoist_vars`; here
+    /// the declaration is just an assignment (or nothing, without initialiser).
+    fn var_var_decl(&mut self, cx: &mut FnCtx, v: &VariableDeclaration) -> Result<()> {
+        for d in &v.declarations {
+            let BindingPattern::BindingIdentifier(id) = &d.id else {
+                return err(d.span, "destructuring is not supported yet");
+            };
+            if cx.scopes[cx.fn_scope + 1..].iter().any(|s| s.contains_key(id.name.as_str())) {
+                return err(id.span, format!("`var {}` conflicts with a lexical declaration", id.name));
+            }
+            if let Some(e) = &d.init {
+                let v = self.expr(cx, e)?;
+                let ptr = cx.scopes[cx.fn_scope][id.name.as_str()].ptr.clone();
+                cx.fb.emit(&format!("store i64 {v}, ptr {ptr}"));
+            }
         }
         Ok(())
     }
@@ -405,6 +654,7 @@ impl Compiler {
                     UnaryOperator::UnaryNegation => "neg",
                     UnaryOperator::UnaryPlus => "to_number",
                     UnaryOperator::LogicalNot => "not",
+                    UnaryOperator::BitwiseNot => "bit_not",
                     UnaryOperator::Void => return Ok(c(UNDEFINED)),
                     op => return err(u.span, format!("operator `{}` is not supported yet", op.as_str())),
                 };
@@ -432,6 +682,9 @@ impl Compiler {
                 let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left else {
                     return err(a.span, "only assignment to variables is supported yet");
                 };
+                if let Some(op) = logical_assign_op(a.operator) {
+                    return self.logical_assign(cx, id, op, &a.right);
+                }
                 let value = if a.operator == AssignmentOperator::Assign {
                     self.expr(cx, &a.right)?
                 } else {
@@ -495,6 +748,39 @@ impl Compiler {
         Ok(cx.fb.value(&format!("load i64, ptr {slot}")))
     }
 
+    /// `x ||= y`, `x &&= y`, `x ??= y`: only assigns when the right side is evaluated.
+    fn logical_assign(
+        &mut self,
+        cx: &mut FnCtx,
+        id: &IdentifierReference,
+        op: LogicalOperator,
+        right: &Expression,
+    ) -> Result<String> {
+        let slot = cx.fb.alloca("logical");
+        let rhs_l = cx.fb.label("lassign.rhs");
+        let end_l = cx.fb.label("lassign.end");
+        let old = self.load_ident(cx, id)?;
+        cx.fb.emit(&format!("store i64 {old}, ptr {slot}"));
+        let keep = match op {
+            LogicalOperator::Or => self.truthy(cx, &old),
+            LogicalOperator::And => {
+                let t = self.truthy(cx, &old);
+                cx.fb.value(&format!("xor i1 {t}, true"))
+            }
+            LogicalOperator::Coalesce => {
+                let n = cx.fb.value(&format!("call i32 @jsos_is_nullish(i64 {old})"));
+                cx.fb.value(&format!("icmp eq i32 {n}, 0"))
+            }
+        };
+        cx.fb.terminate(&format!("br i1 {keep}, label %{end_l}, label %{rhs_l}"));
+        cx.fb.block(&rhs_l);
+        let v = self.expr(cx, right)?;
+        self.store_ident(cx, id, &v)?;
+        cx.fb.emit(&format!("store i64 {v}, ptr {slot}"));
+        cx.fb.block(&end_l);
+        Ok(cx.fb.value(&format!("load i64, ptr {slot}")))
+    }
+
     fn call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<String> {
         let Expression::Identifier(callee) = &call.callee else {
             return err(call.span, "only direct calls to named functions are supported yet");
@@ -526,9 +812,16 @@ impl Compiler {
     }
 
     fn load_ident(&mut self, cx: &mut FnCtx, id: &IdentifierReference) -> Result<String> {
-        if let Some(b) = cx.lookup(&id.name) {
-            let ptr = b.ptr.clone();
-            return Ok(cx.fb.value(&format!("load i64, ptr {ptr}")));
+        if let Some(b) = cx.lookup(&id.name).cloned() {
+            if b.init == Init::No {
+                self.tdz_trap(cx, &id.name);
+                return Ok(c(UNDEFINED));
+            }
+            let v = cx.fb.value(&format!("load i64, ptr {}", b.ptr));
+            if b.init == Init::Unknown {
+                self.check_hole(cx, &v, &id.name);
+            }
+            return Ok(v);
         }
         match id.name.as_str() {
             "undefined" => Ok(c(UNDEFINED)),
@@ -549,12 +842,42 @@ impl Compiler {
         let Some(b) = cx.lookup(&id.name) else {
             return err(id.span, format!("assignment to undeclared variable `{}`", id.name));
         };
-        if b.constant {
-            return err(id.span, format!("assignment to constant `{}`", id.name));
+        let b = b.clone();
+        match b.init {
+            Init::Yes => {}
+            Init::No => {
+                self.tdz_trap(cx, &id.name);
+                return Ok(());
+            }
+            Init::Unknown => {
+                let old = cx.fb.value(&format!("load i64, ptr {}", b.ptr));
+                self.check_hole(cx, &old, &id.name);
+            }
         }
-        let ptr = b.ptr.clone();
-        cx.fb.emit(&format!("store i64 {v}, ptr {ptr}"));
+        // Only an error if this code runs, and after the TDZ check.
+        // TODO: throw a catchable TypeError once exceptions exist.
+        if b.constant {
+            self.trap(cx, "TypeError: Assignment to constant variable.");
+            return Ok(());
+        }
+        cx.fb.emit(&format!("store i64 {v}, ptr {}", b.ptr));
         Ok(())
+    }
+
+    // TODO: these should throw a catchable ReferenceError once exceptions exist.
+    fn tdz_trap(&mut self, cx: &mut FnCtx, name: &str) {
+        self.trap(cx, &format!("ReferenceError: Cannot access '{name}' before initialization"));
+    }
+
+    /// Trap if the value loaded from a binding is `HOLE`.
+    fn check_hole(&mut self, cx: &mut FnCtx, v: &str, name: &str) {
+        let hole = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(HOLE)));
+        let tdz_l = cx.fb.label("tdz");
+        let ok_l = cx.fb.label("tdz.ok");
+        cx.fb.terminate(&format!("br i1 {hole}, label %{tdz_l}, label %{ok_l}"));
+        cx.fb.block(&tdz_l);
+        self.tdz_trap(cx, name);
+        cx.fb.block(&ok_l);
     }
 }
 
@@ -567,6 +890,121 @@ fn top_level_function<'a>(stmt: &'a Statement<'a>) -> Option<&'a Function<'a>> {
         },
         _ => None,
     }
+}
+
+fn logical_assign_op(op: AssignmentOperator) -> Option<LogicalOperator> {
+    Some(match op {
+        AssignmentOperator::LogicalOr => LogicalOperator::Or,
+        AssignmentOperator::LogicalAnd => LogicalOperator::And,
+        AssignmentOperator::LogicalNullish => LogicalOperator::Coalesce,
+        _ => return None,
+    })
+}
+
+/// `let`/`const` names declared directly by `stmt` (also via `export`), with
+/// whether each is `const`.
+fn lexical_names(stmt: &Statement) -> Vec<(Span, String, bool)> {
+    let v = match stmt {
+        Statement::VariableDeclaration(v) => v,
+        Statement::ExportDeclaration(e) => match &e.declaration {
+            Declaration::VariableDeclaration(v) => v,
+            _ => return vec![],
+        },
+        _ => return vec![],
+    };
+    if v.kind == VariableDeclarationKind::Var {
+        return vec![];
+    }
+    let constant = v.kind == VariableDeclarationKind::Const;
+    v.declarations
+        .iter()
+        .filter_map(|d| match &d.id {
+            BindingPattern::BindingIdentifier(id) => Some((id.span, id.name.to_string(), constant)),
+            _ => None, // destructuring is rejected when the declaration is compiled
+        })
+        .collect()
+}
+
+/// Declare every `var` in `stmts` (not inside nested functions) in the
+/// function scope, initialised to `undefined`. Parameters keep their value.
+fn hoist_vars(cx: &mut FnCtx, stmts: &[Statement]) {
+    for (_, name) in var_names(stmts) {
+        let scope = cx.fn_scope;
+        if !cx.scopes[scope].contains_key(name.as_str()) {
+            let ptr = cx.slot(&name);
+            cx.fb.emit(&format!("store i64 {}, ptr {ptr}", c(UNDEFINED)));
+            cx.scopes[scope].insert(name, Binding { ptr, constant: false, init: Init::Yes });
+        }
+    }
+}
+
+/// Names declared with `var` anywhere in `stmts`, not inside nested functions.
+fn var_names(stmts: &[Statement]) -> Vec<(Span, String)> {
+    fn decl(out: &mut Vec<(Span, String)>, v: &VariableDeclaration) {
+        if v.kind != VariableDeclarationKind::Var {
+            return;
+        }
+        for d in &v.declarations {
+            if let BindingPattern::BindingIdentifier(id) = &d.id {
+                out.push((id.span, id.name.to_string()));
+            }
+        }
+    }
+    fn walk(out: &mut Vec<(Span, String)>, s: &Statement) {
+        match s {
+            Statement::VariableDeclaration(v) => decl(out, v),
+            Statement::ExportDeclaration(e) => {
+                if let Declaration::VariableDeclaration(v) = &e.declaration {
+                    decl(out, v);
+                }
+            }
+            Statement::BlockStatement(b) => b.body.iter().for_each(|s| walk(out, s)),
+            Statement::IfStatement(i) => {
+                walk(out, &i.consequent);
+                if let Some(a) = &i.alternate {
+                    walk(out, a);
+                }
+            }
+            Statement::WhileStatement(w) => walk(out, &w.body),
+            Statement::DoWhileStatement(w) => walk(out, &w.body),
+            Statement::ForStatement(f) => {
+                if let Some(ForStatementInit::VariableDeclaration(v)) = &f.init {
+                    decl(out, v);
+                }
+                walk(out, &f.body);
+            }
+            Statement::ForInStatement(f) => walk(out, &f.body),
+            Statement::ForOfStatement(f) => walk(out, &f.body),
+            Statement::LabeledStatement(l) => walk(out, &l.body),
+            Statement::SwitchStatement(sw) => {
+                sw.cases.iter().flat_map(|c| &c.consequent).for_each(|s| walk(out, s))
+            }
+            Statement::TryStatement(t) => {
+                t.block.body.iter().for_each(|s| walk(out, s));
+                if let Some(h) = &t.handler {
+                    h.body.body.iter().for_each(|s| walk(out, s));
+                }
+                if let Some(f) = &t.finalizer {
+                    f.body.iter().for_each(|s| walk(out, s));
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    stmts.iter().for_each(|s| walk(&mut out, s));
+    out
+}
+
+fn is_loop(stmt: &Statement) -> bool {
+    matches!(
+        stmt,
+        Statement::WhileStatement(_)
+            | Statement::DoWhileStatement(_)
+            | Statement::ForStatement(_)
+            | Statement::ForInStatement(_)
+            | Statement::ForOfStatement(_)
+    )
 }
 
 fn binary_op(op: BinaryOperator) -> Option<&'static str> {
@@ -582,6 +1020,15 @@ fn binary_op(op: BinaryOperator) -> Option<&'static str> {
         BinaryOperator::GreaterEqualThan => "ge",
         BinaryOperator::StrictEquality => "strict_eq",
         BinaryOperator::StrictInequality => "strict_ne",
+        BinaryOperator::Equality => "loose_eq",
+        BinaryOperator::Inequality => "loose_ne",
+        BinaryOperator::Exponential => "exp",
+        BinaryOperator::BitwiseAnd => "bit_and",
+        BinaryOperator::BitwiseOR => "bit_or",
+        BinaryOperator::BitwiseXOR => "bit_xor",
+        BinaryOperator::ShiftLeft => "shl",
+        BinaryOperator::ShiftRight => "sar",
+        BinaryOperator::ShiftRightZeroFill => "shr",
         _ => return None,
     })
 }

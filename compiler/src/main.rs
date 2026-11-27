@@ -42,7 +42,13 @@ fn main() -> ExitCode {
     let parsed = Parser::new(&allocator, &source, SourceType::mjs()).parse();
     if !parsed.diagnostics.is_empty() {
         for d in parsed.diagnostics.iter() {
-            eprintln!("{input}: syntax error: {d}");
+            match d.labels.first() {
+                Some(l) => {
+                    let (line, col) = line_col(&source, l.offset());
+                    eprintln!("{input}:{line}:{col}: syntax error: {d}");
+                }
+                None => eprintln!("{input}: syntax error: {d}"),
+            }
         }
         return ExitCode::FAILURE;
     }
