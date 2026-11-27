@@ -29,3 +29,8 @@ The kernel (needs clang, ld.lld, xorriso, Limine and QEMU with KVM on an x86-64-
 
 Hardware/host functions come from the special module `jsos:intrinsics`
 (currently `print`, which writes ToString of its argument and a newline, and `gc`, which forces a collection). `async`, `await` and `Promise` compile to a runtime trap.
+
+## License
+
+MIT (see `LICENSE`). Vendored third-party code keeps its own license header
+(`runtime/src/jsmath.c`: Arm's pow from musl, MIT).
