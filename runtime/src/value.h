@@ -1,0 +1,45 @@
+// JSOS value representation: NaN-boxing in a 64-bit word.
+//
+// Any bit pattern whose top 16 bits are below 0xFFF9 is an IEEE-754 double.
+// All NaNs are canonicalised to 0x7FF8000000000000, which frees the space
+// 0xFFF9_xxxx_xxxx_xxxx .. 0xFFFF_xxxx_xxxx_xxxx for tagged values.
+//
+//   0xFFF9 | payload   special: 0 undefined, 1 null, 2 false, 3 true
+//   0xFFFA..0xFFFF     reserved (heap pointers, int32, ... later)
+//
+// Keep in sync with compiler/src/value.ts.
+#ifndef JSOS_VALUE_H
+#define JSOS_VALUE_H
+
+#include <stdint.h>
+
+typedef uint64_t jsval;
+
+#define JS_TAG_SPECIAL 0xFFF9ull
+#define JS_MK_SPECIAL(n) ((JS_TAG_SPECIAL << 48) | (n))
+#define JS_UNDEFINED JS_MK_SPECIAL(0)
+#define JS_NULL JS_MK_SPECIAL(1)
+#define JS_FALSE JS_MK_SPECIAL(2)
+#define JS_TRUE JS_MK_SPECIAL(3)
+#define JS_CANON_NAN 0x7FF8000000000000ull
+
+static inline int js_is_number(jsval v) { return (v >> 48) < JS_TAG_SPECIAL; }
+static inline int js_is_nullish(jsval v) { return v == JS_UNDEFINED || v == JS_NULL; }
+static inline jsval js_bool(int b) { return b ? JS_TRUE : JS_FALSE; }
+
+static inline double js_as_double(jsval v) {
+  double d;
+  __builtin_memcpy(&d, &v, sizeof d);
+  return d;
+}
+
+static inline jsval js_from_double(double d) {
+  if (d != d) return JS_CANON_NAN;
+  jsval v;
+  __builtin_memcpy(&v, &d, sizeof v);
+  return v;
+}
+
+double js_to_number(jsval v);
+
+#endif

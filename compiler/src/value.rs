@@ -1,0 +1,18 @@
+//! NaN-boxed value constants. Keep in sync with runtime/src/value.h.
+
+const TAG_SPECIAL: u64 = 0xFFF9 << 48;
+
+pub const UNDEFINED: u64 = TAG_SPECIAL;
+pub const NULL: u64 = TAG_SPECIAL | 1;
+pub const FALSE: u64 = TAG_SPECIAL | 2;
+pub const TRUE: u64 = TAG_SPECIAL | 3;
+const CANON_NAN: u64 = 0x7FF8_0000_0000_0000;
+
+pub fn number_bits(n: f64) -> u64 {
+    if n.is_nan() { CANON_NAN } else { n.to_bits() }
+}
+
+/// Render a 64-bit pattern as an LLVM `i64` immediate.
+pub fn imm(bits: u64) -> String {
+    (bits as i64).to_string()
+}

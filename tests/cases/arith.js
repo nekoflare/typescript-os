@@ -1,0 +1,13 @@
+import { print } from "jsos:intrinsics";
+print(1 + 2);
+print(10 / 4);
+print(7 % 3);
+print(-0);
+print(0 / 0);
+print(1 / 0);
+print(-(2 * 3));
+print(0.1 + 0.2);
+print(1 === 1);
+print(NaN === NaN);
+print(undefined + 1);
+print(true + true);

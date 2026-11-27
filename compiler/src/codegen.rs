@@ -1,0 +1,587 @@
+//! Lowers the oxc AST to textual LLVM IR.
+//!
+//! Every JS value is an `i64` (NaN-boxed, see runtime/src/value.h). Operators
+//! are calls into the runtime for now; LLVM inlines and optimises them later
+//! once the runtime is linked as bitcode.
+
+use std::collections::HashMap;
+
+use oxc_ast::ast::*;
+use oxc_span::{GetSpan, Span};
+use oxc_syntax::operator::{
+    AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
+};
+
+use crate::ir::{FunctionBuilder, ModuleBuilder};
+use crate::value::{imm, number_bits, FALSE, NULL, TRUE, UNDEFINED};
+
+pub struct CompileError {
+    pub span: Span,
+    pub message: String,
+}
+
+type Result<T> = std::result::Result<T, CompileError>;
+
+fn err<T>(span: Span, message: impl Into<String>) -> Result<T> {
+    Err(CompileError { span, message: message.into() })
+}
+
+/// Module specifier for compiler-provided hardware/host intrinsics.
+const INTRINSICS_MODULE: &str = "jsos:intrinsics";
+/// (name, arity). Each maps to `i64 @jsos_intrinsic_<name>(i64 x arity)`.
+const INTRINSICS: &[(&str, usize)] = &[("print", 1)];
+
+const RUNTIME_DECLS: &[&str] = &[
+    "declare i64 @jsos_add(i64, i64)",
+    "declare i64 @jsos_sub(i64, i64)",
+    "declare i64 @jsos_mul(i64, i64)",
+    "declare i64 @jsos_div(i64, i64)",
+    "declare i64 @jsos_mod(i64, i64)",
+    "declare i64 @jsos_lt(i64, i64)",
+    "declare i64 @jsos_gt(i64, i64)",
+    "declare i64 @jsos_le(i64, i64)",
+    "declare i64 @jsos_ge(i64, i64)",
+    "declare i64 @jsos_strict_eq(i64, i64)",
+    "declare i64 @jsos_strict_ne(i64, i64)",
+    "declare i64 @jsos_neg(i64)",
+    "declare i64 @jsos_not(i64)",
+    "declare i64 @jsos_to_number(i64)",
+    "declare i32 @jsos_truthy(i64)",
+    "declare i32 @jsos_is_nullish(i64)",
+    "declare void @jsos_trap(ptr) noreturn",
+];
+
+struct FnInfo {
+    ir_name: String,
+    arity: usize,
+}
+
+struct Binding {
+    ptr: String,
+    constant: bool,
+}
+
+struct Loop {
+    break_label: String,
+    continue_label: String,
+}
+
+/// Per-function compilation state.
+struct FnCtx {
+    fb: FunctionBuilder,
+    scopes: Vec<HashMap<String, Binding>>,
+    loops: Vec<Loop>,
+}
+
+impl FnCtx {
+    fn new(signature: String) -> Self {
+        Self { fb: FunctionBuilder::new(signature), scopes: vec![HashMap::new()], loops: vec![] }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Binding> {
+        self.scopes.iter().rev().find_map(|s| s.get(name))
+    }
+
+    fn declare(&mut self, span: Span, name: &str, constant: bool) -> Result<String> {
+        if self.scopes.last().unwrap().contains_key(name) {
+            return err(span, format!("redeclaration of `{name}`"));
+        }
+        let ptr = self.fb.alloca(name);
+        self.scopes.last_mut().unwrap().insert(name.to_string(), Binding { ptr: ptr.clone(), constant });
+        Ok(ptr)
+    }
+}
+
+#[derive(Default)]
+pub struct Compiler {
+    module: ModuleBuilder,
+    functions: HashMap<String, FnInfo>,
+    /// local name -> intrinsic name
+    intrinsics: HashMap<String, &'static str>,
+}
+
+fn c(bits: u64) -> String {
+    imm(bits)
+}
+
+impl Compiler {
+    pub fn compile(mut self, program: &Program) -> Result<String> {
+        for d in RUNTIME_DECLS {
+            self.module.declare(d);
+        }
+        for (name, arity) in INTRINSICS {
+            let params = vec!["i64"; *arity].join(", ");
+            self.module.declare(&format!("declare i64 @jsos_intrinsic_{name}({params})"));
+        }
+
+        // Pass 1: imports and (hoisted) top-level function declarations.
+        for stmt in &program.body {
+            match stmt {
+                Statement::ImportDeclaration(import) => self.register_import(import)?,
+                _ => {
+                    if let Some(f) = top_level_function(stmt) {
+                        self.register_function(f)?;
+                    }
+                }
+            }
+        }
+
+        // Pass 2: function bodies.
+        for stmt in &program.body {
+            if let Some(f) = top_level_function(stmt) {
+                self.compile_function(f)?;
+            }
+        }
+
+        // Pass 3: remaining top-level code becomes `jsos_main`.
+        let mut cx = FnCtx::new("void @jsos_main()".into());
+        for stmt in &program.body {
+            match stmt {
+                Statement::ImportDeclaration(_) => {}
+                _ if top_level_function(stmt).is_some() => {}
+                Statement::ExportDeclaration(e) => match &e.declaration {
+                    Declaration::VariableDeclaration(v) => self.var_decl(&mut cx, v)?,
+                    other => return err(other.span(), "unsupported export"),
+                },
+                _ => self.stmt(&mut cx, stmt)?,
+            }
+        }
+        self.module.add_function(cx.fb.finish("ret void"));
+
+        Ok(self.module.finish())
+    }
+
+    fn register_import(&mut self, import: &ImportDeclaration) -> Result<()> {
+        if import.source.value.as_str() != Some(INTRINSICS_MODULE) {
+            return err(
+                import.span,
+                format!("imports other than \"{INTRINSICS_MODULE}\" must be resolved by the bundler"),
+            );
+        }
+        for spec in import.specifiers.iter().flatten() {
+            let ImportDeclarationSpecifier::ImportSpecifier(s) = spec else {
+                return err(spec.span(), "only named imports are supported for intrinsics");
+            };
+            let imported = s.imported.name();
+            let Some((name, _)) = INTRINSICS.iter().find(|(n, _)| *n == imported.as_str()) else {
+                return err(s.span, format!("unknown intrinsic `{imported}`"));
+            };
+            self.intrinsics.insert(s.local.name.to_string(), name);
+        }
+        Ok(())
+    }
+
+    fn register_function(&mut self, f: &Function) -> Result<()> {
+        let id = f.id.as_ref().unwrap();
+        let name = id.name.to_string();
+        if self.functions.contains_key(&name) {
+            return err(id.span, format!("duplicate function `{name}`"));
+        }
+        let ir_name = format!("@\"js.{name}\"");
+        self.functions.insert(name, FnInfo { ir_name, arity: f.params.items.len() });
+        Ok(())
+    }
+
+    fn compile_function(&mut self, f: &Function) -> Result<()> {
+        if f.generator {
+            return err(f.span, "generators are not supported yet");
+        }
+        if let Some(rest) = &f.params.rest {
+            return err(rest.span, "rest parameters are not supported yet");
+        }
+        let info = &self.functions[f.id.as_ref().unwrap().name.as_str()];
+        let params: Vec<String> = (0..info.arity).map(|i| format!("i64 %p{i}")).collect();
+        let mut cx = FnCtx::new(format!("i64 {}({})", info.ir_name, params.join(", ")));
+
+        for (i, p) in f.params.items.iter().enumerate() {
+            let BindingPattern::BindingIdentifier(id) = &p.pattern else {
+                return err(p.span, "destructuring parameters are not supported yet");
+            };
+            if p.initializer.is_some() {
+                return err(p.span, "default parameters are not supported yet");
+            }
+            let ptr = cx.declare(id.span, &id.name, false)?;
+            cx.fb.emit(&format!("store i64 %p{i}, ptr {ptr}"));
+        }
+
+        if f.r#async {
+            // Async is not supported yet: calling an async function traps.
+            self.trap(&mut cx, "async functions are not supported yet");
+        } else if let Some(body) = &f.body {
+            for s in &body.statements {
+                self.stmt(&mut cx, s)?;
+            }
+        }
+        self.module.add_function(cx.fb.finish(&format!("ret i64 {}", c(UNDEFINED))));
+        Ok(())
+    }
+
+    fn trap(&mut self, cx: &mut FnCtx, msg: &str) {
+        let s = self.module.cstring(msg);
+        cx.fb.emit(&format!("call void @jsos_trap(ptr {s})"));
+        cx.fb.terminate("unreachable");
+    }
+
+    // ---------------------------------------------------------------- statements
+
+    fn stmt(&mut self, cx: &mut FnCtx, stmt: &Statement) -> Result<()> {
+        match stmt {
+            Statement::EmptyStatement(_) => {}
+            Statement::ExpressionStatement(s) => {
+                self.expr(cx, &s.expression)?;
+            }
+            Statement::VariableDeclaration(v) => self.var_decl(cx, v)?,
+            Statement::BlockStatement(b) => {
+                cx.scopes.push(HashMap::new());
+                for s in &b.body {
+                    self.stmt(cx, s)?;
+                }
+                cx.scopes.pop();
+            }
+            Statement::ReturnStatement(r) => {
+                let v = match &r.argument {
+                    Some(e) => self.expr(cx, e)?,
+                    None => c(UNDEFINED),
+                };
+                cx.fb.terminate(&format!("ret i64 {v}"));
+            }
+            Statement::IfStatement(s) => {
+                let then_l = cx.fb.label("if.then");
+                let else_l = cx.fb.label("if.else");
+                let end_l = cx.fb.label("if.end");
+                let cond = self.cond(cx, &s.test)?;
+                let false_target = if s.alternate.is_some() { &else_l } else { &end_l };
+                cx.fb.terminate(&format!("br i1 {cond}, label %{then_l}, label %{false_target}"));
+                cx.fb.block(&then_l);
+                self.stmt(cx, &s.consequent)?;
+                if let Some(alt) = &s.alternate {
+                    cx.fb.terminate(&format!("br label %{end_l}"));
+                    cx.fb.block(&else_l);
+                    self.stmt(cx, alt)?;
+                }
+                cx.fb.block(&end_l);
+            }
+            Statement::WhileStatement(s) => {
+                let cond_l = cx.fb.label("while.cond");
+                let body_l = cx.fb.label("while.body");
+                let end_l = cx.fb.label("while.end");
+                cx.fb.block(&cond_l);
+                let cond = self.cond(cx, &s.test)?;
+                cx.fb.terminate(&format!("br i1 {cond}, label %{body_l}, label %{end_l}"));
+                cx.fb.block(&body_l);
+                self.loop_body(cx, &s.body, &end_l, &cond_l)?;
+                cx.fb.terminate(&format!("br label %{cond_l}"));
+                cx.fb.block(&end_l);
+            }
+            Statement::DoWhileStatement(s) => {
+                let body_l = cx.fb.label("do.body");
+                let cond_l = cx.fb.label("do.cond");
+                let end_l = cx.fb.label("do.end");
+                cx.fb.block(&body_l);
+                self.loop_body(cx, &s.body, &end_l, &cond_l)?;
+                cx.fb.block(&cond_l);
+                let cond = self.cond(cx, &s.test)?;
+                cx.fb.terminate(&format!("br i1 {cond}, label %{body_l}, label %{end_l}"));
+                cx.fb.block(&end_l);
+            }
+            Statement::ForStatement(s) => {
+                cx.scopes.push(HashMap::new());
+                match &s.init {
+                    None => {}
+                    Some(ForStatementInit::VariableDeclaration(v)) => self.var_decl(cx, v)?,
+                    Some(init) => {
+                        self.expr(cx, init.to_expression())?;
+                    }
+                }
+                let cond_l = cx.fb.label("for.cond");
+                let body_l = cx.fb.label("for.body");
+                let update_l = cx.fb.label("for.update");
+                let end_l = cx.fb.label("for.end");
+                cx.fb.block(&cond_l);
+                if let Some(test) = &s.test {
+                    let cond = self.cond(cx, test)?;
+                    cx.fb.terminate(&format!("br i1 {cond}, label %{body_l}, label %{end_l}"));
+                }
+                cx.fb.block(&body_l);
+                self.loop_body(cx, &s.body, &end_l, &update_l)?;
+                cx.fb.block(&update_l);
+                if let Some(update) = &s.update {
+                    self.expr(cx, update)?;
+                }
+                cx.fb.terminate(&format!("br label %{cond_l}"));
+                cx.fb.block(&end_l);
+                cx.scopes.pop();
+            }
+            Statement::BreakStatement(s) => {
+                if s.label.is_some() {
+                    return err(s.span, "labeled break is not supported yet");
+                }
+                let Some(l) = cx.loops.last() else { return err(s.span, "break outside loop") };
+                let target = l.break_label.clone();
+                cx.fb.terminate(&format!("br label %{target}"));
+            }
+            Statement::ContinueStatement(s) => {
+                if s.label.is_some() {
+                    return err(s.span, "labeled continue is not supported yet");
+                }
+                let Some(l) = cx.loops.last() else { return err(s.span, "continue outside loop") };
+                let target = l.continue_label.clone();
+                cx.fb.terminate(&format!("br label %{target}"));
+            }
+            Statement::FunctionDeclaration(f) => {
+                return err(f.span, "nested functions (closures) are not supported yet");
+            }
+            other => return err(other.span(), "unsupported statement"),
+        }
+        Ok(())
+    }
+
+    fn loop_body(&mut self, cx: &mut FnCtx, body: &Statement, brk: &str, cont: &str) -> Result<()> {
+        cx.loops.push(Loop { break_label: brk.into(), continue_label: cont.into() });
+        let r = self.stmt(cx, body);
+        cx.loops.pop();
+        r
+    }
+
+    fn var_decl(&mut self, cx: &mut FnCtx, v: &VariableDeclaration) -> Result<()> {
+        let constant = match v.kind {
+            VariableDeclarationKind::Let => false,
+            VariableDeclarationKind::Const => true,
+            _ => return err(v.span, "only `let` and `const` are supported yet"),
+        };
+        for d in &v.declarations {
+            let BindingPattern::BindingIdentifier(id) = &d.id else {
+                return err(d.span, "destructuring is not supported yet");
+            };
+            let init = match &d.init {
+                Some(e) => self.expr(cx, e)?,
+                None => c(UNDEFINED),
+            };
+            let ptr = cx.declare(id.span, &id.name, constant)?;
+            cx.fb.emit(&format!("store i64 {init}, ptr {ptr}"));
+        }
+        Ok(())
+    }
+
+    // --------------------------------------------------------------- expressions
+
+    /// Evaluate `e` for its truthiness, yielding an `i1`.
+    fn cond(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
+        let v = self.expr(cx, e)?;
+        Ok(self.truthy(cx, &v))
+    }
+
+    fn truthy(&mut self, cx: &mut FnCtx, v: &str) -> String {
+        let t = cx.fb.value(&format!("call i32 @jsos_truthy(i64 {v})"));
+        cx.fb.value(&format!("icmp ne i32 {t}, 0"))
+    }
+
+    fn expr(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
+        Ok(match e {
+            Expression::NumericLiteral(n) => c(number_bits(n.value)),
+            Expression::BooleanLiteral(b) => c(if b.value { TRUE } else { FALSE }),
+            Expression::NullLiteral(_) => c(NULL),
+            Expression::ParenthesizedExpression(p) => self.expr(cx, &p.expression)?,
+            Expression::Identifier(id) => self.load_ident(cx, id)?,
+            Expression::SequenceExpression(s) => {
+                let mut last = c(UNDEFINED);
+                for e in &s.expressions {
+                    last = self.expr(cx, e)?;
+                }
+                last
+            }
+            Expression::BinaryExpression(b) => {
+                let l = self.expr(cx, &b.left)?;
+                let r = self.expr(cx, &b.right)?;
+                let op = binary_op(b.operator).ok_or_else(|| CompileError {
+                    span: b.span,
+                    message: format!("operator `{}` is not supported yet", b.operator.as_str()),
+                })?;
+                cx.fb.value(&format!("call i64 @jsos_{op}(i64 {l}, i64 {r})"))
+            }
+            Expression::UnaryExpression(u) => {
+                let v = self.expr(cx, &u.argument)?;
+                let f = match u.operator {
+                    UnaryOperator::UnaryNegation => "neg",
+                    UnaryOperator::UnaryPlus => "to_number",
+                    UnaryOperator::LogicalNot => "not",
+                    UnaryOperator::Void => return Ok(c(UNDEFINED)),
+                    op => return err(u.span, format!("operator `{}` is not supported yet", op.as_str())),
+                };
+                cx.fb.value(&format!("call i64 @jsos_{f}(i64 {v})"))
+            }
+            Expression::LogicalExpression(l) => self.logical(cx, l)?,
+            Expression::ConditionalExpression(ce) => {
+                let slot = cx.fb.alloca("cond");
+                let then_l = cx.fb.label("cond.then");
+                let else_l = cx.fb.label("cond.else");
+                let end_l = cx.fb.label("cond.end");
+                let t = self.cond(cx, &ce.test)?;
+                cx.fb.terminate(&format!("br i1 {t}, label %{then_l}, label %{else_l}"));
+                cx.fb.block(&then_l);
+                let a = self.expr(cx, &ce.consequent)?;
+                cx.fb.emit(&format!("store i64 {a}, ptr {slot}"));
+                cx.fb.terminate(&format!("br label %{end_l}"));
+                cx.fb.block(&else_l);
+                let b = self.expr(cx, &ce.alternate)?;
+                cx.fb.emit(&format!("store i64 {b}, ptr {slot}"));
+                cx.fb.block(&end_l);
+                cx.fb.value(&format!("load i64, ptr {slot}"))
+            }
+            Expression::AssignmentExpression(a) => {
+                let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left else {
+                    return err(a.span, "only assignment to variables is supported yet");
+                };
+                let value = if a.operator == AssignmentOperator::Assign {
+                    self.expr(cx, &a.right)?
+                } else {
+                    let op = a.operator.to_binary_operator().and_then(binary_op).ok_or_else(|| {
+                        CompileError {
+                            span: a.span,
+                            message: format!("operator `{}` is not supported yet", a.operator.as_str()),
+                        }
+                    })?;
+                    let old = self.load_ident(cx, id)?;
+                    let r = self.expr(cx, &a.right)?;
+                    cx.fb.value(&format!("call i64 @jsos_{op}(i64 {old}, i64 {r})"))
+                };
+                self.store_ident(cx, id, &value)?;
+                value
+            }
+            Expression::UpdateExpression(u) => {
+                let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument else {
+                    return err(u.span, "only updating variables is supported yet");
+                };
+                let old = self.load_ident(cx, id)?;
+                let old = cx.fb.value(&format!("call i64 @jsos_to_number(i64 {old})"));
+                let op = if u.operator == UpdateOperator::Increment { "add" } else { "sub" };
+                let one = c(number_bits(1.0));
+                let new = cx.fb.value(&format!("call i64 @jsos_{op}(i64 {old}, i64 {one})"));
+                self.store_ident(cx, id, &new)?;
+                if u.prefix { new } else { old }
+            }
+            Expression::CallExpression(call) => self.call(cx, call)?,
+            Expression::AwaitExpression(_) => {
+                self.trap(cx, "await is not supported yet");
+                c(UNDEFINED)
+            }
+            other => return err(other.span(), "unsupported expression"),
+        })
+    }
+
+    fn logical(&mut self, cx: &mut FnCtx, l: &LogicalExpression) -> Result<String> {
+        let slot = cx.fb.alloca("logical");
+        let rhs_l = cx.fb.label("logical.rhs");
+        let end_l = cx.fb.label("logical.end");
+        let left = self.expr(cx, &l.left)?;
+        cx.fb.emit(&format!("store i64 {left}, ptr {slot}"));
+        let take_left = match l.operator {
+            // `a || b`: keep a when truthy.  `a && b`: keep a when falsy.
+            LogicalOperator::Or | LogicalOperator::And => self.truthy(cx, &left),
+            LogicalOperator::Coalesce => {
+                let n = cx.fb.value(&format!("call i32 @jsos_is_nullish(i64 {left})"));
+                cx.fb.value(&format!("icmp eq i32 {n}, 0"))
+            }
+        };
+        let (on_true, on_false) = match l.operator {
+            LogicalOperator::And => (&rhs_l, &end_l),
+            _ => (&end_l, &rhs_l),
+        };
+        cx.fb.terminate(&format!("br i1 {take_left}, label %{on_true}, label %{on_false}"));
+        cx.fb.block(&rhs_l);
+        let right = self.expr(cx, &l.right)?;
+        cx.fb.emit(&format!("store i64 {right}, ptr {slot}"));
+        cx.fb.block(&end_l);
+        Ok(cx.fb.value(&format!("load i64, ptr {slot}")))
+    }
+
+    fn call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<String> {
+        let Expression::Identifier(callee) = &call.callee else {
+            return err(call.span, "only direct calls to named functions are supported yet");
+        };
+        let name = callee.name.as_str();
+        let (target, arity) = if cx.lookup(name).is_some() {
+            return err(callee.span, "calling function values is not supported yet");
+        } else if let Some(intr) = self.intrinsics.get(name) {
+            let arity = INTRINSICS.iter().find(|(n, _)| n == intr).unwrap().1;
+            (format!("@jsos_intrinsic_{intr}"), arity)
+        } else if let Some(f) = self.functions.get(name) {
+            (f.ir_name.clone(), f.arity)
+        } else {
+            return err(callee.span, format!("unknown function `{name}`"));
+        };
+
+        // Evaluate all arguments left to right (extras only for side effects),
+        // then pad missing ones with `undefined`.
+        let mut args = Vec::new();
+        for a in &call.arguments {
+            if let Argument::SpreadElement(s) = a {
+                return err(s.span, "spread arguments are not supported yet");
+            }
+            args.push(self.expr(cx, a.to_expression())?);
+        }
+        args.resize(arity, c(UNDEFINED));
+        let args: Vec<String> = args.iter().map(|a| format!("i64 {a}")).collect();
+        Ok(cx.fb.value(&format!("call i64 {target}({})", args.join(", "))))
+    }
+
+    fn load_ident(&mut self, cx: &mut FnCtx, id: &IdentifierReference) -> Result<String> {
+        if let Some(b) = cx.lookup(&id.name) {
+            let ptr = b.ptr.clone();
+            return Ok(cx.fb.value(&format!("load i64, ptr {ptr}")));
+        }
+        match id.name.as_str() {
+            "undefined" => Ok(c(UNDEFINED)),
+            "NaN" => Ok(c(number_bits(f64::NAN))),
+            "Infinity" => Ok(c(number_bits(f64::INFINITY))),
+            "Promise" => {
+                self.trap(cx, "Promise is not supported yet");
+                Ok(c(UNDEFINED))
+            }
+            name if self.functions.contains_key(name) || self.intrinsics.contains_key(name) => {
+                err(id.span, "functions as values are not supported yet")
+            }
+            name => err(id.span, format!("unknown identifier `{name}`")),
+        }
+    }
+
+    fn store_ident(&mut self, cx: &mut FnCtx, id: &IdentifierReference, v: &str) -> Result<()> {
+        let Some(b) = cx.lookup(&id.name) else {
+            return err(id.span, format!("assignment to undeclared variable `{}`", id.name));
+        };
+        if b.constant {
+            return err(id.span, format!("assignment to constant `{}`", id.name));
+        }
+        let ptr = b.ptr.clone();
+        cx.fb.emit(&format!("store i64 {v}, ptr {ptr}"));
+        Ok(())
+    }
+}
+
+fn top_level_function<'a>(stmt: &'a Statement<'a>) -> Option<&'a Function<'a>> {
+    match stmt {
+        Statement::FunctionDeclaration(f) => Some(f),
+        Statement::ExportDeclaration(e) => match &e.declaration {
+            Declaration::FunctionDeclaration(f) => Some(f),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn binary_op(op: BinaryOperator) -> Option<&'static str> {
+    Some(match op {
+        BinaryOperator::Addition => "add",
+        BinaryOperator::Subtraction => "sub",
+        BinaryOperator::Multiplication => "mul",
+        BinaryOperator::Division => "div",
+        BinaryOperator::Remainder => "mod",
+        BinaryOperator::LessThan => "lt",
+        BinaryOperator::GreaterThan => "gt",
+        BinaryOperator::LessEqualThan => "le",
+        BinaryOperator::GreaterEqualThan => "ge",
+        BinaryOperator::StrictEquality => "strict_eq",
+        BinaryOperator::StrictInequality => "strict_ne",
+        _ => return None,
+    })
+}
