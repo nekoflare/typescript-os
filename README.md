@@ -15,7 +15,7 @@ to native code through LLVM IR.
 
     cd compiler
     cargo run -- input.js -o out.ll
-    clang -O2 out.ll ../runtime/src/ops.c ../runtime/src/host.c -lm -o out
+    clang -O2 out.ll ../runtime/src/ops.c ../runtime/src/number.c ../runtime/src/host.c -lm -o out
     cargo test          # runs every tests/cases/*.js and checks every tests/errors/*.js
 
 Hardware/host functions come from the special module `jsos:intrinsics`

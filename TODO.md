@@ -72,7 +72,10 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 - [ ] Heap allocator
 - [ ] Garbage collector (design undecided: tracing vs refcount; how to find stack roots)
-- [ ] Exact ECMAScript `Number::toString` formatting (`host.c` currently approximates it)
+- [x] Exact ECMAScript `Number::toString` (radix 10) in freestanding `number.c`: shortest round-trip digits via Burger & Dybvig on bignums (fuzzed against node on ~450k values)
+- [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
+- [ ] Radix other than 10 (`n.toString(2)`), `toFixed`/`toPrecision`/`toExponential` (need strings first)
+- [ ] Kernel C build: provide `memcpy`/`memset`/`memmove` (clang emits calls to them even with `-ffreestanding`) and build with `-fno-stack-protector`
 - [ ] Own `fmod` and `pow` so `ops.c` is truly freestanding (`__builtin_fmod`/`__builtin_pow` may call libm)
 - [ ] Link the runtime as LLVM bitcode so operators can be inlined
 - [ ] Built-ins: `Math`, `Object`, `Array`, `String`, `JSON`, `Error` ...

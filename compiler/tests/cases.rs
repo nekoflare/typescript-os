@@ -29,6 +29,7 @@ fn run_case(js: &Path, out_dir: &Path) -> Result<(), String> {
         .arg(&exe)
         .arg(&ll)
         .arg(runtime.join("ops.c"))
+        .arg(runtime.join("number.c"))
         .arg(runtime.join("host.c"))
         .arg("-lm")
         .output()
