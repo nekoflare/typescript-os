@@ -50,6 +50,8 @@ const INTRINSICS: &[(&str, usize)] = &[("print", 1), ("gc", 0)];
 const FN_DESC_TYPE: &str = "{ ptr, ptr, ptr, ptr, i32, i32 }";
 /// `JSOS_FN_CONSTRUCTOR`: `new` makes an object and calls the function with it.
 const FN_CONSTRUCTOR: u32 = 1;
+/// `JSOS_FN_CLASS`: a class constructor, which can't be called without `new`.
+const FN_CLASS: u32 = 2;
 /// The parameters of every compiled function.
 const FN_PARAMS: &str = "i64 %callee, i64 %this, i64 %argc, ptr %argv";
 
@@ -95,8 +97,13 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_get(i64, i64)",
     "declare void @jsos_set(i64, i64, i64)",
     "declare void @jsos_define(i64, i64, i64, i64)",
-    "declare void @jsos_define_getter(i64, i64, i64)",
-    "declare void @jsos_define_setter(i64, i64, i64)",
+    "declare void @jsos_define_getter(i64, i64, i64, i64)",
+    "declare void @jsos_define_setter(i64, i64, i64, i64)",
+    "declare i64 @jsos_object_rest(i64, i64)",
+    "declare void @jsos_destructure_check(i64)",
+    "declare void @jsos_array_pattern_check(i64)",
+    "declare i64 @jsos_array_rest_from(i64, i64)",
+    "declare i64 @jsos_class_new(ptr, i64, i64)",
     "declare i64 @jsos_delete(i64, i64)",
     "declare void @jsos_object_spread(i64, i64)",
     "declare i64 @jsos_for_in_keys(i64)",
@@ -108,6 +115,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_box_new()",
     "declare ptr @jsos_callee_code(i64, ptr)",
     "declare i64 @jsos_construct(i64, i64, ptr, ptr)",
+    "declare i64 @jsos_call(i64, i64, i64, ptr)",
 ];
 
 /// Built-in globals, read from `@jsos_global_<name>` (runtime/src/builtins.c)
@@ -116,26 +124,38 @@ const BUILTIN_GLOBALS: &[&str] = &["Object", "Function", "Array", "String", "Num
 
 /// `JSOS_ATTR_DEFAULT`: writable, enumerable, configurable.
 const ATTR_DEFAULT: u64 = 7;
+/// Class methods: writable and configurable, not enumerable.
+const ATTR_METHOD: u64 = 5;
+/// Accessors in object literals (enumerable, configurable) and classes (configurable).
+const ATTR_ACCESSOR: u64 = 6;
+const ATTR_CLASS_ACCESSOR: u64 = 4;
 
 // ---------------------------------------------------------------- functions in the AST
 
 enum FnBody<'b, 'a> {
     Block(&'b FunctionBody<'a>),
     Expr(&'b Expression<'a>),
+    /// A class's field initialisers, defined in order on `this`.
+    Fields(Vec<&'b PropertyDefinition<'a>>),
 }
 
-/// A function, arrow, method or accessor to compile.
+/// A function, arrow, method, accessor, class constructor or class field
+/// initialiser to compile.
 struct FnSrc<'b, 'a> {
     span: Span,
-    params: &'b FormalParameters<'a>,
+    /// The text `toString` returns (the whole class, for constructors).
+    source: Span,
+    params: Option<&'b FormalParameters<'a>>,
     body: Option<FnBody<'b, 'a>>,
     arrow: bool,
     is_async: bool,
     generator: bool,
     /// A named function expression's own name, bound inside it.
     self_name: Option<&'b BindingIdentifier<'a>>,
-    /// Whether `new` may call it (ordinary functions, not methods or arrows).
+    /// Whether `new` may call it (ordinary functions and classes, not methods or arrows).
     constructor: bool,
+    /// A class constructor: only `new` may call it.
+    class: bool,
 }
 
 impl<'b, 'a> FnSrc<'b, 'a> {
@@ -143,13 +163,47 @@ impl<'b, 'a> FnSrc<'b, 'a> {
         let expression = f.r#type == FunctionType::FunctionExpression;
         FnSrc {
             span: f.span,
-            params: &f.params,
+            source: f.span,
+            params: Some(&f.params),
             body: f.body.as_deref().map(FnBody::Block),
             arrow: false,
             is_async: f.r#async,
             generator: f.generator,
             self_name: if expression && !method { f.id.as_ref() } else { None },
             constructor: !method && !f.r#async && !f.generator,
+            class: false,
+        }
+    }
+
+    /// A class's constructor (an empty one if it has none).
+    fn class_constructor(class: &'b Class<'a>, ctor: Option<&'b Function<'a>>) -> Self {
+        FnSrc {
+            span: ctor.map_or(class.span, |f| f.span),
+            source: class.span,
+            params: ctor.map(|f| &*f.params),
+            body: ctor.and_then(|f| f.body.as_deref()).map(FnBody::Block),
+            arrow: false,
+            is_async: false,
+            generator: false,
+            self_name: None,
+            constructor: true,
+            class: true,
+        }
+    }
+
+    /// A method-like function that defines these fields on `this`.
+    fn fields(span: Span, fields: Vec<&'b PropertyDefinition<'a>>) -> Self {
+        FnSrc {
+            span,
+            source: span,
+            params: None,
+            body: Some(FnBody::Fields(fields)),
+            arrow: false,
+            is_async: false,
+            generator: false,
+            self_name: None,
+            constructor: false,
+            class: false,
         }
     }
 
@@ -160,28 +214,37 @@ impl<'b, 'a> FnSrc<'b, 'a> {
         };
         FnSrc {
             span: a.span,
-            params: &a.params,
+            source: a.span,
+            params: Some(&a.params),
             body: Some(body),
             arrow: true,
             is_async: a.r#async,
             generator: false,
             self_name: None,
             constructor: false,
+            class: false,
         }
     }
 
     fn visit<'v, V: Visit<'a>>(&self, v: &mut V) {
-        v.visit_formal_parameters(self.params);
+        if let Some(p) = self.params {
+            v.visit_formal_parameters(p);
+        }
         match &self.body {
             Some(FnBody::Block(b)) => v.visit_function_body(b),
             Some(FnBody::Expr(e)) => v.visit_expression(e),
+            Some(FnBody::Fields(fields)) => fields.iter().filter_map(|f| f.value.as_ref()).for_each(|e| v.visit_expression(e)),
             None => {}
         }
     }
 
+    fn param_items(&self) -> &'b [FormalParameter<'a>] {
+        self.params.map_or(&[], |p| &p.items)
+    }
+
     /// The `length` property: parameters before the first default or rest.
     fn length(&self) -> usize {
-        self.params.items.iter().take_while(|p| p.initializer.is_none()).count()
+        self.param_items().iter().take_while(|p| p.initializer.is_none()).count()
     }
 }
 
@@ -228,6 +291,13 @@ impl<'a> Visit<'a> for NestedNames {
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         self.0.extend(free_names(&FnSrc::arrow(it)));
     }
+    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+        self.0.extend(free_names(&FnSrc::fields(it.span, vec![it])));
+        // A computed key is evaluated by the code the class is in.
+        if let Some(e) = it.key.as_expression() {
+            self.visit_expression(e);
+        }
+    }
 }
 
 fn nested_names_fn(f: &FnSrc) -> HashSet<String> {
@@ -261,6 +331,10 @@ fn assigned_names(program: &Program) -> HashSet<String> {
             }
             walk::walk_simple_assignment_target(self, it);
         }
+        fn visit_assignment_target_property_identifier(&mut self, it: &AssignmentTargetPropertyIdentifier<'a>) {
+            self.0.insert(it.binding.name.to_string());
+            walk::walk_assignment_target_property_identifier(self, it);
+        }
     }
     let mut v = Assigned(HashSet::new());
     v.visit_program(program);
@@ -274,6 +348,7 @@ fn is_anonymous_function(e: &Expression) -> bool {
         Expression::ParenthesizedExpression(p) => is_anonymous_function(&p.expression),
         Expression::FunctionExpression(f) => f.id.is_none(),
         Expression::ArrowFunctionExpression(_) => true,
+        Expression::ClassExpression(c) => c.id.is_none(),
         _ => false,
     }
 }
@@ -554,6 +629,7 @@ impl<'s> Compiler<'s> {
                 _ if top_level_function(stmt).is_some() => {}
                 Statement::ExportDeclaration(e) => match &e.declaration {
                     Declaration::VariableDeclaration(v) => self.var_decl(&mut cx, v)?,
+                    Declaration::ClassDeclaration(class) => self.class_decl(&mut cx, class)?,
                     other => return err(other.span(), "unsupported export"),
                 },
                 _ => self.stmt(&mut cx, stmt)?,
@@ -741,42 +817,27 @@ impl<'s> Compiler<'s> {
 
         // All parameters are in the TDZ until initialised left to right, so a
         // default can use earlier parameters but not later ones.
-        let mut params = Vec::new();
-        for p in &src.params.items {
-            let BindingPattern::BindingIdentifier(id) = &p.pattern else {
-                return err(p.span, "destructuring parameters are not supported yet");
-            };
-            params.push((id, cx.declare(id.span, &id.name, false, Init::No)?));
+        let items = src.param_items();
+        let rest = src.params.and_then(|p| p.rest.as_deref());
+        let mut names = Vec::new();
+        items.iter().for_each(|p| pattern_names(&p.pattern, &mut names));
+        if let Some(r) = rest {
+            pattern_names(&r.rest.argument, &mut names);
         }
-        let rest = match &src.params.rest {
-            Some(r) => {
-                let BindingPattern::BindingIdentifier(id) = &r.rest.argument else {
-                    return err(r.span, "destructuring parameters are not supported yet");
-                };
-                Some((id, cx.declare(id.span, &id.name, false, Init::No)?))
-            }
-            None => None,
-        };
-        for (i, (p, (id, b))) in src.params.items.iter().zip(&params).enumerate() {
-            let v = arg_value(&mut cx.fb, i);
-            write_binding(&mut cx.fb, b, &v);
+        for (span, name) in &names {
+            cx.declare(*span, name, false, Init::No)?;
+        }
+        for (i, p) in items.iter().enumerate() {
+            let mut v = arg_value(&mut cx.fb, i);
             if let Some(default) = &p.initializer {
-                let is_undef = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(UNDEFINED)));
-                let default_l = cx.fb.label("param.default");
-                let next_l = cx.fb.label("param.next");
-                cx.fb.terminate(&format!("br i1 {is_undef}, label %{default_l}, label %{next_l}"));
-                cx.fb.block(&default_l);
-                let d = self.expr_named(&mut cx, default, &id.name)?;
-                write_binding(&mut cx.fb, b, &d);
-                cx.fb.block(&next_l);
+                v = self.default_value(&mut cx, &v, default, pattern_name(&p.pattern))?;
             }
-            cx.scopes[cx.fn_scope].get_mut(id.name.as_str()).unwrap().init = Init::Yes;
+            self.bind_pattern(&mut cx, &p.pattern, &v, Bind::Lexical)?;
         }
-        if let Some((id, b)) = &rest {
-            let n = src.params.items.len();
+        if let Some(r) = rest {
+            let n = items.len();
             let a = cx.fb.value(&format!("call i64 @jsos_rest_array(i64 %argc, ptr %argv, i64 {n})"));
-            write_binding(&mut cx.fb, b, &a);
-            cx.scopes[cx.fn_scope].get_mut(id.name.as_str()).unwrap().init = Init::Yes;
+            self.bind_pattern(&mut cx, &r.rest.argument, &a, Bind::Lexical)?;
         }
 
         if src.is_async {
@@ -797,17 +858,39 @@ impl<'s> Compiler<'s> {
                     let v = self.expr(&mut cx, e)?;
                     cx.fb.terminate(&format!("ret i64 {v}"));
                 }
+                Some(FnBody::Fields(fields)) => {
+                    // CreateDataPropertyOrThrow on `this`, in order.
+                    for f in fields {
+                        let (key, units) = self.prop_key(&mut cx, &f.key)?;
+                        let name = units.as_deref().map(String::from_utf16_lossy).unwrap_or_default();
+                        let v = match &f.value {
+                            Some(e) => self.expr_named(&mut cx, e, &name)?,
+                            None => c(UNDEFINED),
+                        };
+                        cx.fb.emit(&format!("call void @jsos_define(i64 %this, i64 {key}, i64 {v}, i64 {ATTR_DEFAULT})"));
+                    }
+                }
                 None => {}
             }
         }
         self.module.add_function(cx.fb.finish(&format!("ret i64 {}", c(UNDEFINED))));
-        let flags = if src.constructor { FN_CONSTRUCTOR } else { 0 };
-        let desc = self.fn_descriptor(&code, name, Some(src.span), src.length(), flags);
+        let flags = match (src.constructor, src.class) {
+            (_, true) => FN_CONSTRUCTOR | FN_CLASS,
+            (true, false) => FN_CONSTRUCTOR,
+            _ => 0,
+        };
+        let desc = self.fn_descriptor(&code, name, Some(src.source), src.length(), flags);
         Ok((desc, captured))
     }
 
     /// Make a closure for a function nested in `cx`.
     fn closure(&mut self, cx: &mut FnCtx, src: &FnSrc, name: &str) -> Result<String> {
+        let (desc, env) = self.closure_parts(cx, src, name)?;
+        Ok(cx.fb.value(&format!("call i64 @jsos_closure_new(ptr {desc}, i64 {env})")))
+    }
+
+    /// Compile a function nested in `cx` and build its environment: (descriptor, env).
+    fn closure_parts(&mut self, cx: &mut FnCtx, src: &FnSrc, name: &str) -> Result<(String, String)> {
         let (desc, captured) = self.compile_fn(Some(cx), src, name, None)?;
         let env = if captured.is_empty() {
             c(UNDEFINED)
@@ -820,7 +903,7 @@ impl<'s> Compiler<'s> {
             }
             env
         };
-        Ok(cx.fb.value(&format!("call i64 @jsos_closure_new(ptr {desc}, i64 {env})")))
+        Ok((desc, env))
     }
 
     /// Declare the `let`/`const` names of a statement list up front, so that
@@ -990,8 +1073,17 @@ impl<'s> Compiler<'s> {
             }
             // Hoisted: created when its block was entered (`predeclare`).
             Statement::FunctionDeclaration(_) => {}
+            Statement::ClassDeclaration(class) => self.class_decl(cx, class)?,
             other => return err(other.span(), "unsupported statement"),
         }
+        Ok(())
+    }
+
+    /// `class C {}`: C was predeclared (in its TDZ) with the block's `let`s.
+    fn class_decl(&mut self, cx: &mut FnCtx, class: &Class) -> Result<()> {
+        let id = class.id.as_ref().unwrap();
+        let f = self.class(cx, class, &id.name)?;
+        self.bind_name(cx, &id.name, &f, Bind::Lexical);
         Ok(())
     }
 
@@ -1163,42 +1255,216 @@ impl<'s> Compiler<'s> {
             _ => return err(v.span, "`using` declarations are not supported yet"),
         };
         for d in &v.declarations {
-            let BindingPattern::BindingIdentifier(id) = &d.id else {
-                return err(d.span, "destructuring is not supported yet");
-            };
-            let name = id.name.as_str();
+            let mut names = Vec::new();
+            pattern_names(&d.id, &mut names);
             // Predeclared by the enclosing block, except in a `for` head.
-            let b = match cx.scopes.last().unwrap().get(name) {
-                Some(b) if b.init != Init::Yes => b.clone(),
-                _ => cx.declare(id.span, name, constant, Init::No)?,
-            };
+            for (span, name) in &names {
+                match cx.scopes.last().unwrap().get(name.as_str()) {
+                    Some(b) if b.init != Init::Yes => {}
+                    _ => {
+                        cx.declare(*span, name, constant, Init::No)?;
+                    }
+                }
+            }
             let init = match &d.init {
-                Some(e) => self.expr_named(cx, e, name)?,
+                Some(e) => self.init_expr(cx, e, &d.id)?,
                 None => c(UNDEFINED),
             };
-            write_binding(&mut cx.fb, &b, &init);
-            let b = cx.scopes.last_mut().unwrap().get_mut(name).unwrap();
-            if b.init == Init::No {
-                b.init = Init::Yes;
-            }
+            self.bind_pattern(cx, &d.id, &init, Bind::Lexical)?;
         }
         Ok(())
+    }
+
+    /// An initialiser for `pattern`, named after it if it is a plain name.
+    fn init_expr(&mut self, cx: &mut FnCtx, e: &Expression, pattern: &BindingPattern) -> Result<String> {
+        match pattern_name(pattern) {
+            Some(name) => self.expr_named(cx, e, name),
+            None => self.expr(cx, e),
+        }
+    }
+
+    /// `v` if it isn't undefined, else `default` (named `name` if it is an anonymous function).
+    fn default_value(&mut self, cx: &mut FnCtx, v: &str, default: &Expression, name: Option<&str>) -> Result<String> {
+        let slot = cx.fb.alloca("default");
+        cx.fb.emit(&format!("store i64 {v}, ptr {slot}"));
+        let is_undef = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(UNDEFINED)));
+        let default_l = cx.fb.label("default");
+        let next_l = cx.fb.label("default.next");
+        cx.fb.terminate(&format!("br i1 {is_undef}, label %{default_l}, label %{next_l}"));
+        cx.fb.block(&default_l);
+        let d = match name {
+            Some(n) => self.expr_named(cx, default, n)?,
+            None => self.expr(cx, default)?,
+        };
+        cx.fb.emit(&format!("store i64 {d}, ptr {slot}"));
+        cx.fb.block(&next_l);
+        Ok(cx.fb.value(&format!("load i64, ptr {slot}")))
+    }
+
+    /// Initialise the bindings of a declaration or parameter pattern from `v`
+    /// (BindingInitialization). The names were declared beforehand.
+    fn bind_pattern(&mut self, cx: &mut FnCtx, pat: &BindingPattern, v: &str, kind: Bind) -> Result<()> {
+        match pat {
+            BindingPattern::BindingIdentifier(id) => {
+                self.bind_name(cx, &id.name, v, kind);
+                Ok(())
+            }
+            BindingPattern::AssignmentPattern(a) => {
+                let v = self.default_value(cx, v, &a.right, pattern_name(&a.left))?;
+                self.bind_pattern(cx, &a.left, &v, kind)
+            }
+            BindingPattern::ObjectPattern(o) => {
+                cx.fb.emit(&format!("call void @jsos_destructure_check(i64 {v})"));
+                let mut keys = Vec::new();
+                for p in &o.properties {
+                    let (key, _) = self.prop_key(cx, &p.key)?;
+                    let pv = cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {key})"));
+                    keys.push(key);
+                    self.bind_pattern(cx, &p.value, &pv, kind)?;
+                }
+                if let Some(r) = &o.rest {
+                    let rest = self.object_rest(cx, v, &keys);
+                    self.bind_pattern(cx, &r.argument, &rest, kind)?;
+                }
+                Ok(())
+            }
+            BindingPattern::ArrayPattern(a) => {
+                cx.fb.emit(&format!("call void @jsos_array_pattern_check(i64 {v})"));
+                for (i, el) in a.elements.iter().enumerate() {
+                    if let Some(p) = el {
+                        let ev = cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {})", c(number_bits(i as f64))));
+                        self.bind_pattern(cx, p, &ev, kind)?;
+                    }
+                }
+                if let Some(r) = &a.rest {
+                    let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {})", a.elements.len()));
+                    self.bind_pattern(cx, &r.argument, &rest, kind)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// `{...rest}` of `v` without the keys already destructured.
+    fn object_rest(&mut self, cx: &mut FnCtx, v: &str, keys: &[String]) -> String {
+        let arr = cx.fb.value(&format!("call i64 @jsos_array_new(i64 {})", keys.len()));
+        for (i, k) in keys.iter().enumerate() {
+            cx.fb.emit(&format!("call void @jsos_array_init(i64 {arr}, i64 {i}, i64 {k})"));
+        }
+        cx.fb.value(&format!("call i64 @jsos_object_rest(i64 {v}, i64 {arr})"))
+    }
+
+    /// Initialise binding `name`: a declared `let`/`const`/parameter/class in
+    /// the innermost scope, or a hoisted `var`.
+    fn bind_name(&mut self, cx: &mut FnCtx, name: &str, v: &str, kind: Bind) {
+        let scope = match kind {
+            Bind::Lexical => cx.scopes.len() - 1,
+            Bind::Var => cx.fn_scope,
+        };
+        let b = cx.scopes[scope].get_mut(name).unwrap();
+        if b.init == Init::No {
+            b.init = Init::Yes;
+        }
+        let b = b.clone();
+        write_binding(&mut cx.fb, &b, v);
+    }
+
+    /// Destructuring assignment `[a, o.x] = v` / `({a, b: c = 1} = v)`.
+    fn assign_pattern(&mut self, cx: &mut FnCtx, t: &AssignmentTarget, v: &str) -> Result<()> {
+        match t {
+            AssignmentTarget::ObjectAssignmentTarget(o) => {
+                cx.fb.emit(&format!("call void @jsos_destructure_check(i64 {v})"));
+                let mut keys = Vec::new();
+                for p in &o.properties {
+                    match p {
+                        AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
+                            let units: Vec<u16> = p.binding.name.encode_utf16().collect();
+                            let key = self.string_const(cx, &units);
+                            let mut pv = cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {key})"));
+                            if let Some(init) = &p.init {
+                                pv = self.default_value(cx, &pv, init, Some(&p.binding.name))?;
+                            }
+                            self.store_ident(cx, &p.binding.name, p.binding.span, &pv)?;
+                            keys.push(key);
+                        }
+                        AssignmentTargetProperty::AssignmentTargetPropertyProperty(p) => {
+                            let (key, _) = self.prop_key(cx, &p.name)?;
+                            self.assign_element(cx, &p.binding, v, &key)?;
+                            keys.push(key);
+                        }
+                    }
+                }
+                if let Some(r) = &o.rest {
+                    let place = self.place(cx, &r.target)?;
+                    let rest = self.object_rest(cx, v, &keys);
+                    self.store_place(cx, &place, &rest)?;
+                }
+                Ok(())
+            }
+            AssignmentTarget::ArrayAssignmentTarget(a) => {
+                cx.fb.emit(&format!("call void @jsos_array_pattern_check(i64 {v})"));
+                for (i, el) in a.elements.iter().enumerate() {
+                    if let Some(el) = el {
+                        let key = c(number_bits(i as f64));
+                        self.assign_element(cx, el, v, &key)?;
+                    }
+                }
+                if let Some(r) = &a.rest {
+                    let n = a.elements.len();
+                    if is_pattern(&r.target) {
+                        let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {n})"));
+                        self.assign_pattern(cx, &r.target, &rest)?;
+                    } else {
+                        let place = self.place(cx, &r.target)?;
+                        let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {n})"));
+                        self.store_place(cx, &place, &rest)?;
+                    }
+                }
+                Ok(())
+            }
+            t => {
+                let place = self.place(cx, t)?;
+                self.store_place(cx, &place, v)
+            }
+        }
+    }
+
+    /// One element of an assignment pattern, taking `obj[key]`: the target
+    /// reference is evaluated first, then the value is read, then the default.
+    fn assign_element(&mut self, cx: &mut FnCtx, el: &AssignmentTargetMaybeDefault, obj: &str, key: &str) -> Result<()> {
+        let (target, default) = match el {
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => (&d.binding, Some(&d.init)),
+            el => (el.as_assignment_target().unwrap(), None),
+        };
+        let place = if is_pattern(target) { None } else { Some(self.place(cx, target)?) };
+        let mut v = cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"));
+        if let Some(d) = default {
+            let name = match &place {
+                Some(Place::Var(name, _)) => Some(*name),
+                _ => None,
+            };
+            v = self.default_value(cx, &v, d, name)?;
+        }
+        match place {
+            Some(p) => self.store_place(cx, &p, &v),
+            None => self.assign_pattern(cx, target, &v),
+        }
     }
 
     /// `var` names were hoisted into the function scope by `hoist_vars`; here
     /// the declaration is just an assignment (or nothing, without initialiser).
     fn var_var_decl(&mut self, cx: &mut FnCtx, v: &VariableDeclaration) -> Result<()> {
         for d in &v.declarations {
-            let BindingPattern::BindingIdentifier(id) = &d.id else {
-                return err(d.span, "destructuring is not supported yet");
-            };
-            if cx.scopes[cx.fn_scope + 1..].iter().any(|s| s.contains_key(id.name.as_str())) {
-                return err(id.span, format!("`var {}` conflicts with a lexical declaration", id.name));
+            let mut names = Vec::new();
+            pattern_names(&d.id, &mut names);
+            for (span, name) in &names {
+                if cx.scopes[cx.fn_scope + 1..].iter().any(|s| s.contains_key(name.as_str())) {
+                    return err(*span, format!("`var {name}` conflicts with a lexical declaration"));
+                }
             }
             if let Some(e) = &d.init {
-                let v = self.expr_named(cx, e, &id.name)?;
-                let b = cx.scopes[cx.fn_scope][id.name.as_str()].clone();
-                write_binding(&mut cx.fb, &b, &v);
+                let v = self.init_expr(cx, e, &d.id)?;
+                self.bind_pattern(cx, &d.id, &v, Bind::Var)?;
             }
         }
         Ok(())
@@ -1223,6 +1489,7 @@ impl<'s> Compiler<'s> {
             Expression::ParenthesizedExpression(p) if is_anonymous_function(e) => self.expr_named(cx, &p.expression, name),
             Expression::FunctionExpression(f) if f.id.is_none() => self.closure(cx, &FnSrc::function(f, false), name),
             Expression::ArrowFunctionExpression(a) => self.closure(cx, &FnSrc::arrow(a), name),
+            Expression::ClassExpression(class) if class.id.is_none() => self.class(cx, class, name),
             _ => self.expr(cx, e),
         }
     }
@@ -1248,6 +1515,10 @@ impl<'s> Compiler<'s> {
                 self.closure(cx, &FnSrc::function(f, false), name)?
             }
             Expression::ArrowFunctionExpression(a) => self.closure(cx, &FnSrc::arrow(a), "")?,
+            Expression::ClassExpression(class) => {
+                let name = class.id.as_ref().map_or("", |id| id.name.as_str());
+                self.class(cx, class, name)?
+            }
             Expression::StaticMemberExpression(_)
             | Expression::ComputedMemberExpression(_)
             | Expression::PrivateFieldExpression(_) => {
@@ -1326,6 +1597,11 @@ impl<'s> Compiler<'s> {
                 cx.fb.emit(&format!("store i64 {b}, ptr {slot}"));
                 cx.fb.block(&end_l);
                 cx.fb.value(&format!("load i64, ptr {slot}"))
+            }
+            Expression::AssignmentExpression(a) if is_pattern(&a.left) => {
+                let v = self.expr(cx, &a.right)?;
+                self.assign_pattern(cx, &a.left, &v)?;
+                v
             }
             Expression::AssignmentExpression(a) => {
                 let place = self.place(cx, &a.left)?;
@@ -1609,7 +1885,7 @@ impl<'s> Compiler<'s> {
         }
         match t.as_member_expression() {
             Some(m) => self.member_place(cx, m),
-            None => err(t.span(), "destructuring assignment is not supported yet"),
+            None => err(t.span(), "unsupported assignment target"),
         }
     }
 
@@ -1641,24 +1917,11 @@ impl<'s> Compiler<'s> {
                     continue;
                 }
             };
-            let static_key: Option<Vec<u16>> = match &p.key {
-                PropertyKey::StaticIdentifier(id) => Some(id.name.encode_utf16().collect()),
-                PropertyKey::StaticStringLiteral(s) => Some(s.value.encode_utf16().collect()),
-                _ => None,
-            };
             let proto: Vec<u16> = "__proto__".encode_utf16().collect();
-            if static_key.as_ref() == Some(&proto) && !p.shorthand && !p.method && p.kind == PropertyKind::Init {
+            if static_key(&p.key).as_ref() == Some(&proto) && !p.shorthand && !p.method && p.kind == PropertyKind::Init {
                 return err(p.span, "`__proto__` in object literals is not supported yet");
             }
-            let key = match (&p.key, &static_key) {
-                (_, Some(units)) => self.string_const(cx, units),
-                // The runtime turns the number into its canonical string.
-                (PropertyKey::StaticNumericLiteral(n), _) => c(number_bits(n.value)),
-                (k, _) => match k.as_expression() {
-                    Some(e) => self.expr(cx, e)?,
-                    None => return err(k.span(), "unsupported property key"),
-                },
-            };
+            let (key, static_key) = self.prop_key(cx, &p.key)?;
             // TODO: names for functions under computed keys.
             let name = static_key.as_deref().map(String::from_utf16_lossy).unwrap_or_default();
             let value = match (&p.value, p.method || p.kind != PropertyKind::Init) {
@@ -1676,11 +1939,128 @@ impl<'s> Compiler<'s> {
                 PropertyKind::Init => {
                     cx.fb.emit(&format!("call void @jsos_define(i64 {obj}, i64 {key}, i64 {value}, i64 {ATTR_DEFAULT})"))
                 }
-                PropertyKind::Get => cx.fb.emit(&format!("call void @jsos_define_getter(i64 {obj}, i64 {key}, i64 {value})")),
-                PropertyKind::Set => cx.fb.emit(&format!("call void @jsos_define_setter(i64 {obj}, i64 {key}, i64 {value})")),
+                PropertyKind::Get => cx.fb.emit(&format!(
+                    "call void @jsos_define_getter(i64 {obj}, i64 {key}, i64 {value}, i64 {ATTR_ACCESSOR})"
+                )),
+                PropertyKind::Set => cx.fb.emit(&format!(
+                    "call void @jsos_define_setter(i64 {obj}, i64 {key}, i64 {value}, i64 {ATTR_ACCESSOR})"
+                )),
             }
         }
         Ok(obj)
+    }
+
+    /// Evaluate a property key: (value, its code units if it is static).
+    fn prop_key(&mut self, cx: &mut FnCtx, key: &PropertyKey) -> Result<(String, Option<Vec<u16>>)> {
+        if let Some(units) = static_key(key) {
+            return Ok((self.string_const(cx, &units), Some(units)));
+        }
+        Ok(match key {
+            // The runtime turns the number into its canonical string.
+            PropertyKey::StaticNumericLiteral(n) => (c(number_bits(n.value)), None),
+            PropertyKey::PrivateIdentifier(p) => return err(p.span, "private class members are not supported yet"),
+            k => match k.as_expression() {
+                Some(e) => (self.expr(cx, e)?, None),
+                None => return err(k.span(), "unsupported property key"),
+            },
+        })
+    }
+
+    /// ClassDefinitionEvaluation (no `extends`, private members or static blocks yet).
+    fn class(&mut self, cx: &mut FnCtx, class: &Class, name: &str) -> Result<String> {
+        if let Some(h) = &class.heritage {
+            return err(h.expression.span(), "`extends` is not supported yet");
+        }
+        let mut ctor = None;
+        let mut fields = Vec::new();
+        let mut static_fields = Vec::new();
+        for el in &class.body.body {
+            match el {
+                ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Constructor => ctor = Some(&*m.value),
+                ClassElement::MethodDefinition(m) if m.r#type == MethodDefinitionType::TSAbstractMethodDefinition => {}
+                ClassElement::MethodDefinition(_) => {}
+                ClassElement::PropertyDefinition(p) => {
+                    if p.r#type == PropertyDefinitionType::TSAbstractPropertyDefinition || p.declare {
+                        continue;
+                    }
+                    if let PropertyKey::PrivateIdentifier(id) = &p.key {
+                        return err(id.span, "private class members are not supported yet");
+                    }
+                    if static_key(&p.key).is_none() && !matches!(p.key, PropertyKey::StaticNumericLiteral(_)) {
+                        return err(p.key.span(), "computed class field names are not supported yet");
+                    }
+                    if p.r#static { static_fields.push(&**p) } else { fields.push(&**p) }
+                }
+                ClassElement::StaticBlock(b) => return err(b.span, "static blocks are not supported yet"),
+                ClassElement::AccessorProperty(a) => return err(a.span, "`accessor` fields are not supported yet"),
+                ClassElement::TSIndexSignature(_) => {}
+            }
+        }
+
+        // The class's own name is a constant binding inside it, in its TDZ
+        // until the methods are defined.
+        cx.scopes.push(HashMap::new());
+        let r = self.class_body(cx, class, name, ctor, fields, static_fields);
+        cx.scopes.pop();
+        r
+    }
+
+    fn class_body<'b, 'a>(
+        &mut self,
+        cx: &mut FnCtx,
+        class: &'b Class<'a>,
+        name: &str,
+        ctor: Option<&'b Function<'a>>,
+        fields: Vec<&'b PropertyDefinition<'a>>,
+        static_fields: Vec<&'b PropertyDefinition<'a>>,
+    ) -> Result<String> {
+        if let Some(id) = &class.id {
+            cx.declare(id.span, &id.name, true, Init::No)?;
+        }
+        let fields_fn = if fields.is_empty() {
+            c(UNDEFINED)
+        } else {
+            self.closure(cx, &FnSrc::fields(class.span, fields), "<instance_members_initializer>")?
+        };
+        let (desc, env) = self.closure_parts(cx, &FnSrc::class_constructor(class, ctor), name)?;
+        let f = cx.fb.value(&format!("call i64 @jsos_class_new(ptr {desc}, i64 {env}, i64 {fields_fn})"));
+        let proto = cx.fb.value("call i64 @jsos_object_new()");
+        let prototype = self.string_const(cx, &"prototype".encode_utf16().collect::<Vec<_>>());
+        let constructor = self.string_const(cx, &"constructor".encode_utf16().collect::<Vec<_>>());
+        cx.fb.emit(&format!("call void @jsos_define(i64 {f}, i64 {prototype}, i64 {proto}, i64 0)"));
+        cx.fb.emit(&format!("call void @jsos_define(i64 {proto}, i64 {constructor}, i64 {f}, i64 {ATTR_METHOD})"));
+
+        for el in &class.body.body {
+            let ClassElement::MethodDefinition(m) = el else { continue };
+            if m.kind == MethodDefinitionKind::Constructor || m.r#type == MethodDefinitionType::TSAbstractMethodDefinition {
+                continue;
+            }
+            let target = if m.r#static { &f } else { &proto };
+            let (key, units) = self.prop_key(cx, &m.key)?;
+            let base = units.as_deref().map(String::from_utf16_lossy).unwrap_or_default();
+            let (prefix, define) = match m.kind {
+                MethodDefinitionKind::Get => ("get ", "getter"),
+                MethodDefinitionKind::Set => ("set ", "setter"),
+                _ => ("", ""),
+            };
+            let method = self.closure(cx, &FnSrc::function(&m.value, true), &format!("{prefix}{base}"))?;
+            if define.is_empty() {
+                cx.fb.emit(&format!("call void @jsos_define(i64 {target}, i64 {key}, i64 {method}, i64 {ATTR_METHOD})"));
+            } else {
+                cx.fb.emit(&format!(
+                    "call void @jsos_define_{define}(i64 {target}, i64 {key}, i64 {method}, i64 {ATTR_CLASS_ACCESSOR})"
+                ));
+            }
+        }
+        if let Some(id) = &class.id {
+            self.bind_name(cx, &id.name, &f, Bind::Lexical);
+        }
+        // Static fields are defined on the class once it is bound.
+        if !static_fields.is_empty() {
+            let init = self.closure(cx, &FnSrc::fields(class.span, static_fields), "<static_initializer>")?;
+            cx.fb.emit(&format!("call i64 @jsos_call(i64 {init}, i64 {f}, i64 0, ptr null)"));
+        }
+        Ok(f)
     }
 
     fn array_literal(&mut self, cx: &mut FnCtx, a: &ArrayExpression) -> Result<String> {
@@ -1768,6 +2148,56 @@ impl<'s> Compiler<'s> {
     }
 }
 
+/// How `bind_pattern` finds the bindings it initialises.
+#[derive(Clone, Copy)]
+enum Bind {
+    /// Declared (`let`/`const`/parameter/class) in the innermost scope.
+    Lexical,
+    /// A `var`, hoisted to the function scope.
+    Var,
+}
+
+/// The names a binding pattern declares, in source order.
+fn pattern_names(pat: &BindingPattern, out: &mut Vec<(Span, String)>) {
+    match pat {
+        BindingPattern::BindingIdentifier(id) => out.push((id.span, id.name.to_string())),
+        BindingPattern::AssignmentPattern(a) => pattern_names(&a.left, out),
+        BindingPattern::ObjectPattern(o) => {
+            o.properties.iter().for_each(|p| pattern_names(&p.value, out));
+            if let Some(r) = &o.rest {
+                pattern_names(&r.argument, out);
+            }
+        }
+        BindingPattern::ArrayPattern(a) => {
+            a.elements.iter().flatten().for_each(|p| pattern_names(p, out));
+            if let Some(r) = &a.rest {
+                pattern_names(&r.argument, out);
+            }
+        }
+    }
+}
+
+/// The name of a pattern that is just a name.
+fn pattern_name<'p>(pat: &'p BindingPattern) -> Option<&'p str> {
+    match pat {
+        BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+        _ => None,
+    }
+}
+
+fn is_pattern(t: &AssignmentTarget) -> bool {
+    matches!(t, AssignmentTarget::ArrayAssignmentTarget(_) | AssignmentTarget::ObjectAssignmentTarget(_))
+}
+
+/// The code units of an identifier or string property key.
+fn static_key(key: &PropertyKey) -> Option<Vec<u16>> {
+    match key {
+        PropertyKey::StaticIdentifier(id) => Some(id.name.encode_utf16().collect()),
+        PropertyKey::StaticStringLiteral(s) => Some(s.value.encode_utf16().collect()),
+        _ => None,
+    }
+}
+
 fn top_level_function<'a>(stmt: &'a Statement<'a>) -> Option<&'a Function<'a>> {
     match stmt {
         Statement::FunctionDeclaration(f) => Some(f),
@@ -1790,26 +2220,32 @@ fn logical_assign_op(op: AssignmentOperator) -> Option<LogicalOperator> {
 
 /// `let`/`const` names declared directly by `stmt` (also via `export`), with
 /// whether each is `const`.
+/// Classes are mutable bindings, like `let`.
 fn lexical_names(stmt: &Statement) -> Vec<(Span, String, bool)> {
-    let v = match stmt {
-        Statement::VariableDeclaration(v) => v,
+    let decl = match stmt {
+        Statement::VariableDeclaration(v) => Some(v),
         Statement::ExportDeclaration(e) => match &e.declaration {
-            Declaration::VariableDeclaration(v) => v,
-            _ => return vec![],
+            Declaration::VariableDeclaration(v) => Some(v),
+            _ => None,
         },
-        _ => return vec![],
+        _ => None,
     };
-    if v.kind == VariableDeclarationKind::Var {
-        return vec![];
+    let class = match stmt {
+        Statement::ClassDeclaration(c) => Some(c),
+        Statement::ExportDeclaration(e) => match &e.declaration {
+            Declaration::ClassDeclaration(c) => Some(c),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(id) = class.and_then(|c| c.id.as_ref()) {
+        return vec![(id.span, id.name.to_string(), false)];
     }
+    let Some(v) = decl.filter(|v| v.kind != VariableDeclarationKind::Var) else { return vec![] };
     let constant = v.kind == VariableDeclarationKind::Const;
-    v.declarations
-        .iter()
-        .filter_map(|d| match &d.id {
-            BindingPattern::BindingIdentifier(id) => Some((id.span, id.name.to_string(), constant)),
-            _ => None, // destructuring is rejected when the declaration is compiled
-        })
-        .collect()
+    let mut names = Vec::new();
+    v.declarations.iter().for_each(|d| pattern_names(&d.id, &mut names));
+    names.into_iter().map(|(span, name)| (span, name, constant)).collect()
 }
 
 /// Declare every `var` in `stmts` (not inside nested functions) in the
@@ -1832,11 +2268,7 @@ fn var_names(stmts: &[Statement]) -> Vec<(Span, String)> {
         if v.kind != VariableDeclarationKind::Var {
             return;
         }
-        for d in &v.declarations {
-            if let BindingPattern::BindingIdentifier(id) = &d.id {
-                out.push((id.span, id.name.to_string()));
-            }
-        }
+        v.declarations.iter().for_each(|d| pattern_names(&d.id, out));
     }
     fn walk(out: &mut Vec<(Span, String)>, s: &Statement) {
         match s {

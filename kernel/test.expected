@@ -24,5 +24,15 @@ irq 0 (tick 1)
 irq 1 (tick 2)
 shutting down (once)
 events seen: irq=3 log=1 shutdown=2; 4 types registered
+--- tinyqueue, straight from npm ---
+5 tasks queued, next up: init#2
+schedule: init#2 shell#3 net#5 logger#4 shell#3 shell#3 idle#1
+t+   5ms watchdog
+t+   5ms poll keyboard
+t+  50ms gc tick
+t+ 190ms blink cursor
+t+ 750ms flush log
+sorted: min=1 second=3 rest=7,19,23,42,88
+TinyQueue is a function; a heap is a TinyQueue: true
 churned 20000 strings
 Hello from TypeScript!

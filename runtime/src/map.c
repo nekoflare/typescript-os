@@ -221,7 +221,7 @@ void jsos_map_init(void) {
   jsos_method(mp, &map_delete_desc);
   jsos_method(mp, &map_clear_desc);
   jsos_method(mp, &map_for_each_desc);
-  jsos_define_getter(mp, JSOS_STR(s_size), jsos_closure_new(&map_size_desc, JS_UNDEFINED));
+  jsos_define_getter(mp, JSOS_STR(s_size), jsos_closure_new(&map_size_desc, JS_UNDEFINED), JSOS_ATTR_CONFIGURABLE);
   extern jsval jsos_global_Map;
   jsos_global_Map = jsos_make_constructor(&map_call_desc, mp);
 }

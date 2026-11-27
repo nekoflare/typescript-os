@@ -30,6 +30,8 @@ enum {
   FN_DESC = OBJ_SLOTS,  // functions: raw const jsos_fn_desc *
   FN_ENV,               // functions: captured variables (VALUES cell of boxes) or undefined
   FN_SLOTS,
+  CLS_FIELDS = FN_SLOTS,  // class constructors: function defining instance fields, or undefined
+  CLS_SLOTS,
   ACC_GET = OBJ_SLOTS,  // accessors: getter function or undefined
   ACC_SET,              // accessors: setter function or undefined
   ACC_SLOTS,
@@ -73,8 +75,9 @@ jsval jsos_get(jsval o, jsval key);
 void jsos_set(jsval o, jsval key, jsval v);
 // Define (or replace) an own data property / accessor half.
 void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs);
-void jsos_define_getter(jsval o, jsval key, jsval getter);  // enumerable, configurable
-void jsos_define_setter(jsval o, jsval key, jsval setter);
+// `attrs` (enumerable, configurable) apply when the accessor is new.
+void jsos_define_getter(jsval o, jsval key, jsval getter, uint64_t attrs);
+void jsos_define_setter(jsval o, jsval key, jsval setter, uint64_t attrs);
 int jsos_has_property(jsval o, jsval key);  // HasProperty: own or inherited
 int jsos_has_own(jsval o, jsval key);
 // `delete o[key]`: true, or traps (strict mode) if it can't be deleted.
@@ -83,6 +86,16 @@ jsval jsos_in(jsval key, jsval o);  // `key in o`
 
 // {...src}: copies src's own enumerable properties into target.
 void jsos_object_spread(jsval target, jsval src);
+// The rest of a destructuring pattern `{a, ...rest}`: a new object with
+// src's own enumerable properties, except those in the array `excluded`.
+jsval jsos_object_rest(jsval src, jsval excluded);
+// RequireObjectCoercible for an object pattern: traps on null/undefined.
+void jsos_destructure_check(jsval v);
+// An array pattern's value. Without the iterator protocol only arrays are
+// supported; elements are read by index. Traps on anything else.
+void jsos_array_pattern_check(jsval v);
+// A new array of a's elements from `start` on (`[a, ...rest]`).
+jsval jsos_array_rest_from(jsval a, uint64_t start);
 // The keys `for (k in v)` visits, as an array of strings.
 jsval jsos_for_in_keys(jsval v);
 // Own enumerable string keys (Object.keys), as an array of strings.
@@ -119,6 +132,9 @@ enum {
   // [[Construct]] makes an object from `prototype` and calls the function
   // with it as `this` (ordinary functions, not arrows or methods).
   JSOS_FN_CONSTRUCTOR = 1,
+  // A class constructor: calling it without `new` throws, and the object
+  // has CLS_SLOTS slots (made by jsos_class_new).
+  JSOS_FN_CLASS = 2,
 };
 
 static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
@@ -127,6 +143,9 @@ static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
 
 jsval jsos_closure_new(const jsos_fn_desc *d, jsval env);
 jsval jsos_closure_env(jsval f);
+// A class constructor; `fields` (a function or undefined) defines the
+// instance fields on each new object before the constructor body runs.
+jsval jsos_class_new(const jsos_fn_desc *d, jsval env, jsval fields);
 jsval jsos_env_new(uint64_t n);
 jsval jsos_box_new(void);  // holds HOLE
 // The code to call for `f`, or a trap "TypeError: <what> is not a function".

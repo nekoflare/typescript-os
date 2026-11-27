@@ -1,0 +1,25 @@
+1 2 dflt p 10 30
+3 x,y,meta
+1 b default 5 6 7|8|9
+undefined
+7 107 0
+f g h
+1=one
+2=two
+3=three
+after loop: 3 three
+ada (36) x +2
+bob (?) none +0
+undefined (?) none +0
+2,1
+42
+0 1
+0: 2
+1: 12
+0,10,20
+2 1
+A B c default
+U w default extra1,extra2
+D T
+value of the assignment / value of the assignment
+5 function

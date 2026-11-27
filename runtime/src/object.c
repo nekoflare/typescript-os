@@ -220,7 +220,7 @@ void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs) {
   }
 }
 
-static void define_accessor_half(jsval o, jsval key, jsval f, int slot) {
+static void define_accessor_half(jsval o, jsval key, jsval f, int slot, uint64_t attrs) {
   key = property_key(key);
   int64_t i = find_prop(o, key);
   jsval acc = i >= 0 ? props(o)[PROP_WIDTH * i + 1] : JS_UNDEFINED;
@@ -228,13 +228,17 @@ static void define_accessor_half(jsval o, jsval key, jsval f, int slot) {
     acc = jsos_new_object(JSOS_CLASS_ACCESSOR, ACC_SLOTS, JS_NULL);
     slots(acc)[ACC_GET] = JS_UNDEFINED;
     slots(acc)[ACC_SET] = JS_UNDEFINED;
-    jsos_define(o, key, acc, JSOS_ATTR_ENUMERABLE | JSOS_ATTR_CONFIGURABLE);
+    jsos_define(o, key, acc, attrs);
   }
   slots(acc)[slot] = f;
 }
 
-void jsos_define_getter(jsval o, jsval key, jsval getter) { define_accessor_half(o, key, getter, ACC_GET); }
-void jsos_define_setter(jsval o, jsval key, jsval setter) { define_accessor_half(o, key, setter, ACC_SET); }
+void jsos_define_getter(jsval o, jsval key, jsval getter, uint64_t attrs) {
+  define_accessor_half(o, key, getter, ACC_GET, attrs);
+}
+void jsos_define_setter(jsval o, jsval key, jsval setter, uint64_t attrs) {
+  define_accessor_half(o, key, setter, ACC_SET, attrs);
+}
 
 // ---------------------------------------------------------------- elements
 
@@ -560,4 +564,39 @@ void jsos_object_spread(jsval target, jsval src) {
     jsval k = jsos_array_at_raw(keys, i);
     jsos_define(target, k, jsos_get(src, k), JSOS_ATTR_DEFAULT);
   }
+}
+
+// ---------------------------------------------------------------- destructuring
+
+void jsos_destructure_check(jsval v) {
+  if (!js_is_nullish(v)) return;
+  jsos_trap(v == JS_NULL ? "TypeError: Cannot destructure 'null' as it is null."
+                         : "TypeError: Cannot destructure 'undefined' as it is undefined.");
+}
+
+jsval jsos_object_rest(jsval src, jsval excluded) {
+  jsval out = jsos_object_new();
+  jsval keys = jsos_own_keys(src);
+  uint64_t n = jsos_array_length_raw(excluded);
+  for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++) {
+    jsval k = jsos_array_at_raw(keys, i);
+    int skip = 0;
+    for (uint64_t j = 0; j < n && !skip; j++) skip = jsos_string_eq(k, property_key(jsos_array_at_raw(excluded, j)));
+    if (!skip) jsos_define(out, k, jsos_get(src, k), JSOS_ATTR_DEFAULT);
+  }
+  return out;
+}
+
+void jsos_array_pattern_check(jsval v) {
+  if (js_is_object(v) && class_of(v) == JSOS_CLASS_ARRAY) return;
+  if (js_is_object(v) || js_is_string(v))
+    jsos_trap("destructuring anything but an array with [...] is not supported yet (needs the iterator protocol)");
+  jsos_trap_with("TypeError: ", v, " is not iterable");
+}
+
+jsval jsos_array_rest_from(jsval a, uint64_t start) {
+  uint64_t len = slots(a)[OBJ_LENGTH];
+  jsval out = jsos_array_new(start < len ? len - start : 0);
+  for (uint64_t i = start; i < len; i++) jsos_array_init(out, i - start, jsos_get(a, js_from_double((double)i)));
+  return out;
 }

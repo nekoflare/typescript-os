@@ -13,7 +13,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - Strings are UTF-16 code units (as JS requires), stored one byte per unit when all fit in Latin-1 (`STR8`) and two otherwise (`STR16`), like V8. Literals are static cells in the program image, flagged so the GC skips them.
 - Memory: a non-moving mark-sweep GC (JavaScriptCore-style) that scans the stack and registers conservatively and traces heap cells precisely. Cell pointers are NaN-boxed with tag 0xFFFC.
 - esbuild bundles the kernel's npm imports into one file before `jsosc` sees it (`kernel/Makefile`, `--platform=neutral`).
-- Test packages: each real npm package the kernel uses shows what's missing. `clsx` needed objects, arrays, `for...in` and `arguments`; `mitt` needed closures, functions as values, method calls, `Map` and `Array.prototype`. Both run in the kernel (`kernel/src/*-demo.ts`).
+- Test packages: each real npm package the kernel uses shows what's missing. `clsx` needed objects, arrays, `for...in` and `arguments`; `mitt` needed closures, functions as values, method calls, `Map` and `Array.prototype`; `tinyqueue` needed classes (with fields, which tsc emits for ES2022) and destructuring. All three run in the kernel (`kernel/src/*-demo.ts`).
 - Calling convention: every function, compiled or native, is `i64 (i64 callee, i64 this, i64 argc, ptr argv)`; a function object points at a static descriptor (code, name, source text, length, flags). Calls to top-level functions that are never reassigned skip the lookup.
 - Closures: variables that a nested function mentions (by name, over-approximated) live in heap boxes; a closure's environment holds the boxes it captures. Top-level bindings are globals and never boxed.
 
@@ -44,7 +44,10 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] `Array.prototype`: at, concat, every, fill, filter, find, findIndex, findLast, findLastIndex, forEach, includes, indexOf, join (cycles join to ""), lastIndexOf, map, pop, push, reduce, reduceRight, reverse, shift, slice, some, sort (stable merge sort), splice, toString, unshift. All are the spec's generic versions (Get/Set/HasProperty per element): correct on array-likes, slow on arrays
 - [ ] `Array.prototype`: keys/values/entries/flat/flatMap/copyWithin/toSorted/... (need iterators or just aren't written); `Array.from`; species constructors
 - [x] Prototypes (`[[Prototype]]` chain for get/set/has), `this`, `new`, `instanceof`, `in`, `Object.create/getPrototypeOf/setPrototypeOf`
-- [ ] Classes
+- [x] Classes : declarations (block-scoped, TDZ) and expressions (named ones bind their name inside), constructors, methods, getters/setters, static methods, computed and numeric method names, instance fields (defined on `this` before the constructor body, by a hidden initialiser function the runtime calls from `[[Construct]]`), static fields, `toString` giving the class source; calling a class without `new` traps with V8's message
+- [ ] `extends` and `super` (compile error now)
+- [ ] Private members (`#x`, `#m()`, `#x in o`), static blocks, `accessor` fields, computed field names (compile errors now)
+- [ ] A class constructor returning a primitive other than undefined should throw; it is ignored
 - [x] `Map` (`map.c`): insertion-ordered hash table, SameValueZero keys, get/set/has/delete/clear/size/forEach, `new Map(array of entries)`
 - [ ] `Map` iterators (keys/values/entries/for-of), `Set`, `WeakMap`
 - [ ] Wrapper objects (`new String`, `Object(1)`) trap; `this` of primitive methods is the primitive
@@ -78,7 +81,9 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] `for (let ...)` and `for (let/const ... in ...)` get a fresh binding per iteration when closures capture it
 - [x] Assigning to a `const` traps with `TypeError: Assignment to constant variable.` only when that code runs (after the TDZ check, so the ReferenceError wins)
 - [ ] Const assignment traps instead of throwing a catchable `TypeError` (needs exceptions)
-- [ ] Destructuring (declarations, parameters, assignment)
+- [x] Destructuring in `let`/`const`/`var` declarations, parameters (also rest parameters) and assignment: object patterns (shorthand, renames, computed keys, defaults, nesting, `...rest`) and array patterns (holes, defaults, nesting, `...rest`), with anonymous defaults named after their binding; destructuring null/undefined traps with V8's message
+- [ ] Array patterns read arrays by index; anything else (strings, Maps, iterables) traps until the iterator protocol exists
+- [ ] Destructuring in `for...in`/`for...of` heads and `catch` parameters
 - [ ] Global object / globals other than `undefined`, `NaN`, `Infinity`
 - [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN`)
 - [ ] `Math`, `JSON`, `Error` and its subclasses, `Symbol`, `globalThis`, `parseInt`/`parseFloat`

@@ -20,6 +20,14 @@ jsval jsos_closure_new(const jsos_fn_desc *d, jsval env) {
 
 jsval jsos_closure_env(jsval f) { return jsos_slots(f)[FN_ENV]; }
 
+jsval jsos_class_new(const jsos_fn_desc *d, jsval env, jsval fields) {
+  jsval f = jsos_new_object(JSOS_CLASS_FUNCTION, CLS_SLOTS, jsos_proto_function);
+  jsos_slots(f)[FN_DESC] = (uint64_t)(uintptr_t)d;
+  jsos_slots(f)[FN_ENV] = env;
+  jsos_slots(f)[CLS_FIELDS] = fields;
+  return f;
+}
+
 jsval jsos_env_new(uint64_t n) { return js_from_cell(jsos_gc_alloc(JSOS_CELL_VALUES, (uint32_t)n)); }
 
 jsval jsos_box_new(void) {
@@ -44,7 +52,10 @@ _Noreturn static void not_callable(const char *what, jsval f, const char *suffix
 
 jsos_code jsos_callee_code(jsval f, const char *what) {
   if (!js_is_function(f)) not_callable(what, f, " is not a function");
-  return jsos_fn_desc_of(f)->call;
+  const jsos_fn_desc *d = jsos_fn_desc_of(f);
+  if (d->flags & JSOS_FN_CLASS)
+    jsos_trap_with("TypeError: Class constructor ", js_from_cell((jsos_cell *)d->name), " cannot be invoked without 'new'");
+  return d->call;
 }
 
 jsval jsos_call(jsval f, jsval self, uint64_t argc, const jsval *argv) {
@@ -60,6 +71,11 @@ jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what
   if (!(d->flags & JSOS_FN_CONSTRUCTOR)) not_callable(what, f, " is not a constructor");
   jsval proto = jsos_get(f, JSOS_STR(s_prototype));
   jsval obj = jsos_object_create(js_is_object(proto) ? proto : jsos_proto_object);
+  // InitializeInstanceElements (base classes: before the constructor body).
+  if (d->flags & JSOS_FN_CLASS) {
+    jsval fields = jsos_slots(f)[CLS_FIELDS];
+    if (js_is_function(fields)) jsos_fn_desc_of(fields)->call(fields, obj, 0, 0);
+  }
   jsval r = d->call(f, obj, argc, argv);
   return js_is_object(r) ? r : obj;
 }
