@@ -6,7 +6,10 @@
 //
 //   0xFFF9 | payload   special: 0 undefined, 1 null, 2 false, 3 true,
 //                      4 hole (uninitialised let/const slot; never a JS value)
-//   0xFFFA..0xFFFF     reserved (heap pointers, int32, ... later)
+//   0xFFFC | address   pointer to a heap cell (gc.h): the low 48 bits of the
+//                      address, sign-extended back, so higher-half kernel
+//                      addresses work too
+//   0xFFFA, 0xFFFB, 0xFFFD..0xFFFF  reserved (int32, ... later)
 //
 // Keep in sync with compiler/src/value.rs.
 #ifndef JSOS_VALUE_H
@@ -15,6 +18,7 @@
 #include <stdint.h>
 
 typedef uint64_t jsval;
+struct jsos_cell;  // gc.h
 
 #define JS_TAG_SPECIAL 0xFFF9ull
 #define JS_MK_SPECIAL(n) ((JS_TAG_SPECIAL << 48) | (n))
@@ -23,10 +27,19 @@ typedef uint64_t jsval;
 #define JS_FALSE JS_MK_SPECIAL(2)
 #define JS_TRUE JS_MK_SPECIAL(3)
 #define JS_CANON_NAN 0x7FF8000000000000ull
+#define JS_TAG_CELL 0xFFFCull
 
 static inline int js_is_number(jsval v) { return (v >> 48) < JS_TAG_SPECIAL; }
 static inline int js_is_nullish(jsval v) { return v == JS_UNDEFINED || v == JS_NULL; }
 static inline jsval js_bool(int b) { return b ? JS_TRUE : JS_FALSE; }
+
+static inline int js_is_cell(jsval v) { return (v >> 48) == JS_TAG_CELL; }
+static inline struct jsos_cell *js_as_cell(jsval v) {
+  return (struct jsos_cell *)(intptr_t)((int64_t)(v << 16) >> 16);
+}
+static inline jsval js_from_cell(struct jsos_cell *c) {
+  return (JS_TAG_CELL << 48) | ((uint64_t)(uintptr_t)c & 0xFFFFFFFFFFFFull);
+}
 
 static inline double js_as_double(jsval v) {
   double d;

@@ -9,6 +9,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - `jsosc` is written in Rust (self-hosting is not a goal) and parses with `oxc`.
 - The compiler emits textual LLVM IR; no `inkwell`/`llvm-sys` bindings.
 - `async`, `await` and `Promise` trap when they run (to revisit later).
+- The CPU target is x86-64-v3 (AVX2, FMA, BMI2, ...): the runtime and generated code may assume it. Everything is built with `-march=x86-64-v3`.
+- Memory: a non-moving mark-sweep GC (JavaScriptCore-style) that scans the stack and registers conservatively and traces heap cells precisely. Cell pointers are NaN-boxed with tag 0xFFFC.
 - Plan: a bundler (esbuild/rollup) resolves npm imports into a single file before `jsosc` sees it.
 
 ## Compiler: language features
@@ -55,7 +57,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Bitwise ops `& | ^ ~ << >> >>>` and compound forms (exact ToInt32/ToUint32)
 - [x] Logical assignment `&&= ||= ??=` (to variables)
 - [ ] Optional chaining `?.`
-- [ ] Comma in more positions (check coverage)
+- [x] Comma operator in statements, conditions, loop heads, returns, arguments, defaults, `switch` (`tests/cases/comma.js`)
 
 ### Statements
 - [x] `switch` (strict equality, fall-through, `default` anywhere, one shared scope)
@@ -70,13 +72,23 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 ## Runtime
 
-- [ ] Heap allocator
-- [ ] Garbage collector (design undecided: tracing vs refcount; how to find stack roots)
+- [x] Heap allocator (`gc.c`): 64 KiB aligned blocks from the platform, 32 size classes (16 B to 8 KiB) with free lists, larger cells get their own blocks
+- [x] Mark-sweep GC: conservative over the stack, callee-saved registers and the `jsos_roots` section (JS top-level bindings), precise over cells and `jsos_gc_add_root` slots; collects when the heap reaches 2x the last live size (at least 4 MiB)
+- [ ] Cell kinds are only `VALUES` (all traced) and `BYTES` (not traced); objects/strings/closures will need their own layouts and trace functions
+- [ ] Conservative-scan risk: LLVM could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
+- [ ] Sweeping is eager (the whole heap per collection); lazy sweeping per block when pause times matter
+- [ ] Incremental/generational collection (sticky mark bits fit this design)
+- [ ] Empty blocks beyond a pool of 16 go back to the platform, but the block map's tombstones only clear when it grows
+- [ ] Finalizers and weak references (`WeakRef`, `FinalizationRegistry`, `WeakMap`)
+- [ ] Kernel platform layer must provide `jsos_platform_alloc`/`free` (page allocator), the stack base, and the linker script must keep `jsos_roots` and define `__start_jsos_roots`/`__stop_jsos_roots`
+- [ ] GC with more than one thread/CPU (currently single-threaded; interrupt handlers must not allocate)
 - [x] Exact ECMAScript `Number::toString` (radix 10) in freestanding `number.c`: shortest round-trip digits via Burger & Dybvig on bignums (fuzzed against node on ~450k values)
 - [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
 - [ ] Radix other than 10 (`n.toString(2)`), `toFixed`/`toPrecision`/`toExponential` (need strings first)
 - [ ] Kernel C build: provide `memcpy`/`memset`/`memmove` (clang emits calls to them even with `-ffreestanding`) and build with `-fno-stack-protector`
-- [ ] Own `fmod` and `pow` so `ops.c` is truly freestanding (`__builtin_fmod`/`__builtin_pow` may call libm)
+- [x] Own `fmod` and `pow` in freestanding `jsmath.c` (no libm; the test build no longer links `-lm`). `fmod` is exact (0 mismatches vs node on ~700k pairs); `pow` is musl's Arm pow
+- [x] `pow` uses FMA (x86-64-v3) and matches V8 in all but 4 of ~700k fuzzed pairs
+- [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
 - [ ] Link the runtime as LLVM bitcode so operators can be inlined
 - [ ] Built-ins: `Math`, `Object`, `Array`, `String`, `JSON`, `Error` ...
 
@@ -86,12 +98,13 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Run `oxc_semantic` for the early errors the parser alone misses (redeclarations, etc.) instead of re-checking them by hand
 - [ ] Report more than the first error
 - [ ] test262 harness
-- [ ] Target triple / data layout in the emitted IR (currently left to clang)
+- [x] x86-64 data layout in the emitted IR; code generated for x86-64-v3 via `-march`
+- [ ] Target triple: still left to clang (host tests vs the kernel's `x86_64-unknown-none-elf`); add a `--target` flag when the kernel build exists
 - [ ] Optimisations: type-specialised fast paths, inline number ops
 
 ## Kernel / boot
 
-- [ ] Choose the first CPU target (QEMU x86-64 is installed)
+- [x] First CPU target: x86-64-v3 (QEMU needs `-cpu host` or `-cpu Haswell` or newer)
 - [ ] Bootloader (Limine or Multiboot2), entry stub, linker script
 - [ ] Kernel platform layer replacing `runtime/src/host.c`
 - [ ] Intrinsics: port I/O, MMIO / volatile access, inline asm, interrupts

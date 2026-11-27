@@ -8,6 +8,7 @@ pub const FALSE: u64 = TAG_SPECIAL | 2;
 pub const TRUE: u64 = TAG_SPECIAL | 3;
 /// Marks an uninitialised `let`/`const` slot. Never a JS value.
 pub const HOLE: u64 = TAG_SPECIAL | 4;
+// 0xFFFC << 48 tags heap-cell pointers (only the runtime makes them so far).
 const CANON_NAN: u64 = 0x7FF8_0000_0000_0000;
 
 pub fn number_bits(n: f64) -> u64 {

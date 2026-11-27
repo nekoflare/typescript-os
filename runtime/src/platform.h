@@ -1,0 +1,16 @@
+// What the runtime needs from its platform layer (host.c on Linux, the kernel
+// later).
+#ifndef JSOS_PLATFORM_H
+#define JSOS_PLATFORM_H
+
+#include <stddef.h>
+
+_Noreturn void jsos_trap(const char *msg);
+
+// Zeroed, readable and writable memory. `bytes` is a multiple of 4096 and
+// `align` a power of two >= 4096. Returns 0 when out of memory.
+void *jsos_platform_alloc(size_t bytes, size_t align);
+// Give back exactly a range returned by jsos_platform_alloc.
+void jsos_platform_free(void *p, size_t bytes);
+
+#endif

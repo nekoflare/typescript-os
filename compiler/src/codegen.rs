@@ -29,7 +29,7 @@ fn err<T>(span: Span, message: impl Into<String>) -> Result<T> {
 /// Module specifier for compiler-provided hardware/host intrinsics.
 const INTRINSICS_MODULE: &str = "jsos:intrinsics";
 /// (name, arity). Each maps to `i64 @jsos_intrinsic_<name>(i64 x arity)`.
-const INTRINSICS: &[(&str, usize)] = &[("print", 1)];
+const INTRINSICS: &[(&str, usize)] = &[("print", 1), ("gc", 0)];
 
 const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_add(i64, i64)",
@@ -281,7 +281,11 @@ impl Compiler {
             // for `HOLE` at run time.
             let ptr = format!("@\"jsv.{name}\"");
             let (value, init) = if lexical { (HOLE, Init::Unknown) } else { (UNDEFINED, Init::Yes) };
-            self.module.add_global(format!("{ptr} = internal global i64 {}", c(value)));
+            // The `jsos_roots` section is how the GC finds these (runtime/src/gc.c).
+            self.module.add_global(format!(
+                "{ptr} = internal global i64 {}, section \"jsos_roots\", align 8",
+                c(value)
+            ));
             self.module_bindings.insert(name, Binding { ptr, constant, init });
         }
         Ok(())

@@ -1,6 +1,7 @@
 // Core JS operators on primitive values. Freestanding: no libc.
 // Strings and objects don't exist yet, so ToPrimitive is the identity.
 #include "value.h"
+#include "jsmath.h"
 
 double js_to_number(jsval v) {
   if (js_is_number(v)) return js_as_double(v);
@@ -20,7 +21,7 @@ BINOP(add, js_from_double(x + y))
 BINOP(sub, js_from_double(x - y))
 BINOP(mul, js_from_double(x * y))
 BINOP(div, js_from_double(x / y))
-BINOP(mod, js_from_double(__builtin_fmod(x, y)))  // TODO: own fmod for the kernel
+BINOP(mod, js_from_double(jsos_fmod(x, y)))
 BINOP(lt, js_bool(x < y))
 BINOP(gt, js_bool(x > y))
 BINOP(le, js_bool(x <= y))
@@ -45,7 +46,7 @@ jsval jsos_exp(jsval a, jsval b) {
   double x = NUM(a), y = NUM(b);
   if (y != y) return JS_CANON_NAN;
   if ((x == 1.0 || x == -1.0) && (y == __builtin_inf() || y == -__builtin_inf())) return JS_CANON_NAN;
-  return js_from_double(__builtin_pow(x, y));  // TODO: own pow for the kernel
+  return js_from_double(jsos_pow(x, y));
 }
 
 // ECMAScript ToUint32, done on the bits so it is exact for every double.
