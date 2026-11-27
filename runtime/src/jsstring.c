@@ -131,6 +131,11 @@ size_t jsos_string_to_utf8(jsval s, char *out) {
   return n;
 }
 
+double jsos_string_to_number(jsval s) {
+  jsos_cell *c = js_as_cell(s);
+  return jsos_number_parse(jsos_cell_bytes(c), c->count, c->kind == JSOS_CELL_STR16);
+}
+
 JSOS_STATIC_STRING(s_undefined, "undefined");
 JSOS_STATIC_STRING(s_null, "null");
 JSOS_STATIC_STRING(s_true, "true");

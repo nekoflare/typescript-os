@@ -20,7 +20,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Strings: literals (exact UTF-16, lone surrogates included), `+` / `+=` concatenation with ToString, `===`/`==`, relational comparison by code units, truthiness, `switch` on strings
 - [x] Template literals (untagged)
 - [ ] Tagged templates
-- [ ] ToNumber of a string (`"5" * 2`, `"1" == 1`, `+"x"`) traps: needs StringToNumber with correctly rounded decimal parsing
+- [x] ToNumber of a string (`"5" * 2`, `"1" == 1`, `+"0x1f"`): StringToNumber in `numparse.c`, correctly rounded like V8 (0 mismatches vs node on ~715k strings: halfway points, subnormals, overflow, 1000+ digits, hex/octal/binary, Unicode whitespace)
+- [ ] StringToNumber's slow path divides bignums a bit at a time (a few µs); add Eisel-Lemire before it if parsing numbers ever shows up in a profile
 - [ ] String `length`, indexing and methods (need property access)
 - [ ] Ropes: `s += x` in a loop copies the whole string each time (quadratic)
 - [ ] String interning and hashing (for property keys)
@@ -57,7 +58,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 ### Operators
 - [x] `==` / `!=` for numbers, booleans, null, undefined
-- [x] `==` / `!=` with strings (string-to-number still traps, see above)
+- [x] `==` / `!=` with strings, including string/number mixes
 - [ ] `==` / `!=` with objects (ToPrimitive)
 - [x] `typeof` (an undeclared name gives `"undefined"`; top-level functions and intrinsics give `"function"` at compile time)
 - [ ] `instanceof`, `in`, `delete`

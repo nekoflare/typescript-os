@@ -13,7 +13,7 @@ double js_to_number(jsval v) {
   case JS_TRUE: return 1.0;
   case JS_UNDEFINED: return __builtin_nan("");
   }
-  if (js_is_string(v)) jsos_trap("ToNumber of a string is not supported yet");
+  if (js_is_string(v)) return jsos_string_to_number(v);
   jsos_trap("ToNumber: unsupported value (objects are not supported yet)");
 }
 

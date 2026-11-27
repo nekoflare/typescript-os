@@ -36,6 +36,9 @@ int jsos_string_cmp(jsval a, jsval b);       // both strings: <0, 0, >0 by code 
 // byte count; with out == 0 it only counts.
 size_t jsos_string_to_utf8(jsval s, char *out);
 
+// ECMAScript StringToNumber.
+double jsos_string_to_number(jsval s);
+
 // ECMAScript ToString of a primitive.
 jsval jsos_to_string(jsval v);
 

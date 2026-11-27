@@ -1,4 +1,4 @@
-// Number formatting shared by every platform layer.
+// Number <-> string conversion (number.c and numparse.c). Freestanding.
 #ifndef JSOS_NUMBER_H
 #define JSOS_NUMBER_H
 
@@ -10,5 +10,9 @@
 // ECMAScript Number::toString(x) (radix 10). Writes a NUL-terminated string
 // into buf (at least JSOS_NUMBER_BUF bytes) and returns its length.
 size_t jsos_number_to_string(double x, char *buf);
+
+// ECMAScript StringToNumber of `len` UTF-16 code units, stored one byte each
+// (Latin-1) or, if `wide`, two. NaN when the text isn't a number.
+double jsos_number_parse(const void *units, size_t len, int wide);
 
 #endif

@@ -16,7 +16,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "number.c", "jsmath.c", "gc.c", "host.c"];
+const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "number.c", "numparse.c", "jsmath.c", "gc.c", "host.c"];
 
 /// Link `main_file` (LLVM IR or C) with the host runtime into `exe`.
 fn link(main_file: &Path, exe: &Path) -> Result<(), String> {
