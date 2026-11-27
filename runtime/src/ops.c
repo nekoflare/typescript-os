@@ -1,9 +1,14 @@
-// Core JS operators on primitive values. Freestanding: no libc.
-// Objects don't exist yet, so ToPrimitive is the identity.
+// Core JS operators. Freestanding: no libc.
 #include "value.h"
 #include "jsmath.h"
 #include "jsstring.h"
+#include "object.h"
 #include "platform.h"
+
+// ToPrimitive. Objects can't have their own valueOf/toString yet, so the
+// default ones always apply: valueOf returns the object itself, which isn't
+// primitive, so the result is toString's whatever the hint.
+static jsval to_primitive(jsval v) { return js_is_object(v) ? jsos_object_to_string(v) : v; }
 
 double js_to_number(jsval v) {
   if (js_is_number(v)) return js_as_double(v);
@@ -14,7 +19,8 @@ double js_to_number(jsval v) {
   case JS_UNDEFINED: return __builtin_nan("");
   }
   if (js_is_string(v)) return jsos_string_to_number(v);
-  jsos_trap("ToNumber: unsupported value (objects are not supported yet)");
+  if (js_is_object(v)) return jsos_string_to_number(jsos_object_to_string(v));
+  jsos_trap("ToNumber: unsupported value");
 }
 
 #define NUM(v) js_to_number(v)
@@ -23,6 +29,8 @@ double js_to_number(jsval v) {
 
 jsval jsos_add(jsval a, jsval b) {
   if (js_is_number(a) && js_is_number(b)) return js_from_double(js_as_double(a) + js_as_double(b));
+  a = to_primitive(a);
+  b = to_primitive(b);
   if (js_is_string(a) || js_is_string(b)) return jsos_string_concat(jsos_to_string(a), jsos_to_string(b));
   return js_from_double(NUM(a) + NUM(b));
 }
@@ -34,6 +42,8 @@ BINOP(mod, js_from_double(jsos_fmod(x, y)))
 // as numbers (NaN compares false).
 #define RELOP(name, op)                                                            \
   jsval jsos_##name(jsval a, jsval b) {                                            \
+    a = to_primitive(a);                                                           \
+    b = to_primitive(b);                                                           \
     if (js_is_string(a) && js_is_string(b)) return js_bool(jsos_string_cmp(a, b) op 0); \
     return js_bool(NUM(a) op NUM(b));                                              \
   }
@@ -49,11 +59,14 @@ jsval jsos_strict_eq(jsval a, jsval b) {
 }
 jsval jsos_strict_ne(jsval a, jsval b) { return jsos_strict_eq(a, b) == JS_TRUE ? JS_FALSE : JS_TRUE; }
 
-// Loose equality for primitives. Two strings compare as strings; any other
-// mix of numbers, booleans and strings compares as numbers. Objects will
-// need ToPrimitive here.
+// Loose equality. Two objects compare by identity; an object against a
+// primitive is converted with ToPrimitive. Then two strings compare as
+// strings, and any other mix of numbers, booleans and strings as numbers.
 jsval jsos_loose_eq(jsval a, jsval b) {
   if (js_is_nullish(a) || js_is_nullish(b)) return js_bool(js_is_nullish(a) && js_is_nullish(b));
+  if (js_is_object(a) && js_is_object(b)) return js_bool(a == b);
+  a = to_primitive(a);
+  b = to_primitive(b);
   if (js_is_string(a) && js_is_string(b)) return js_bool(jsos_string_eq(a, b));
   return js_bool(js_to_number(a) == js_to_number(b));
 }
@@ -96,7 +109,7 @@ jsval jsos_shr(jsval a, jsval b) { return js_from_double(to_uint32(a) >> (to_uin
 int jsos_truthy(jsval v) {
   if (js_is_number(v)) { double d = js_as_double(v); return d == d && d != 0.0; }
   if (js_is_string(v)) return jsos_string_length(v) != 0;
-  return v == JS_TRUE;
+  return v == JS_TRUE || js_is_object(v);
 }
 int jsos_is_nullish(jsval v) { return js_is_nullish(v); }
 
@@ -113,6 +126,7 @@ JSOS_STATIC_STRING(s_object, "object");
 jsval jsos_typeof(jsval v) {
   if (js_is_number(v)) return JSOS_STR(s_number);
   if (js_is_string(v)) return JSOS_STR(s_string);
+  if (js_is_object(v)) return JSOS_STR(s_object);
   switch (v) {
   case JS_TRUE:
   case JS_FALSE: return JSOS_STR(s_boolean);

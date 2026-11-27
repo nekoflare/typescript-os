@@ -247,7 +247,8 @@ static jsos_cell *alloc_large(size_t size) {
 
 static size_t payload_bytes(uint32_t kind, uint32_t count) {
   switch (kind) {
-  case JSOS_CELL_VALUES: return (size_t)count * sizeof(jsval);
+  case JSOS_CELL_VALUES:
+  case JSOS_CELL_OBJECT: return (size_t)count * sizeof(jsval);
   case JSOS_CELL_STR16: return (size_t)count * 2;
   default: return count;
   }
@@ -282,7 +283,7 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
   __builtin_memset(c, 0, size);
   c->kind = (uint16_t)kind;
   c->count = count;
-  if (kind == JSOS_CELL_VALUES)
+  if (jsos_cell_traced(kind))
     for (uint32_t i = 0; i < count; i++) jsos_cell_values(c)[i] = JS_UNDEFINED;
   return c;
 }
@@ -304,7 +305,7 @@ static void mark_cell(jsos_cell *c) {
   uint64_t bit = 1ull << (i & 63);
   if (b->marks[i >> 6] & bit) return;
   b->marks[i >> 6] |= bit;
-  if (c->kind == JSOS_CELL_VALUES) vec_push(&mark_stack, c);
+  if (jsos_cell_traced(c->kind)) vec_push(&mark_stack, c);
 }
 
 static inline void mark_value(jsval v) {

@@ -1,18 +1,19 @@
-# Builds the kernel: TypeScript --tsc--> JS --jsosc--> LLVM IR --clang--> ELF,
-# then a Limine ISO bootable from BIOS and UEFI.
+# Builds the kernel: TypeScript --tsc--> JS --esbuild--> one JS file with the
+# npm packages it imports --jsosc--> LLVM IR --clang--> ELF, then a Limine ISO
+# bootable from BIOS and UEFI.
 #
 #   make          build/jsos.iso
 #   make run      boot it in QEMU, serial on stdio
 #   make test     boot it headless and compare the serial output with test.expected
 #
 # Needs clang, ld.lld, xorriso, qemu-system-x86_64 with KVM, Limine (LIMINE_DIR holds
-# its binaries; `limine` must be on PATH) and `npm install` here for tsc.
+# its binaries; `limine` must be on PATH) and `npm install` here for tsc and esbuild.
 
 LIMINE_DIR ?= /usr/share/limine
 CLANG ?= clang
 LINKER ?= ld.lld
 
-RUNTIME := ops jsstring number numparse jsmath gc
+RUNTIME := ops jsstring object number numparse jsmath gc
 PLATFORM := boot libc
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
@@ -39,7 +40,13 @@ build/js/main.js: $(wildcard src/*.ts) tsconfig.json
 $(JSOSC): FORCE
 	$(BUILD_JSOSC)
 
-build/main.ll: build/js/main.js $(JSOSC)
+# jsosc compiles a single module, so esbuild bundles the imported packages in.
+# `platform=neutral`: no Node built-ins, which the kernel doesn't have.
+build/bundle.js: build/js/main.js package-lock.json
+	node_modules/.bin/esbuild $< --bundle --format=esm --platform=neutral \
+		--external:jsos:intrinsics --log-level=warning --outfile=$@
+
+build/main.ll: build/bundle.js $(JSOSC)
 	$(JSOSC) $< -o $@
 
 build/main.o: build/main.ll

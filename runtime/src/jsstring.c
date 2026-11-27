@@ -8,6 +8,7 @@
 // Strings are immutable.
 #include "jsstring.h"
 #include "number.h"
+#include "object.h"
 #include "platform.h"
 
 static jsos_cell *new_string(uint32_t kind, uint64_t len) {
@@ -154,5 +155,6 @@ jsval jsos_to_string(jsval v) {
   case JS_FALSE: return JSOS_STR(s_false);
   }
   if (js_is_string(v)) return v;
-  jsos_trap("ToString: unsupported value (objects are not supported yet)");
+  if (js_is_object(v)) return jsos_object_to_string(v);
+  jsos_trap("ToString: unsupported value");
 }

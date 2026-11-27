@@ -39,7 +39,7 @@ size_t jsos_string_to_utf8(jsval s, char *out);
 // ECMAScript StringToNumber.
 double jsos_string_to_number(jsval s);
 
-// ECMAScript ToString of a primitive.
+// ECMAScript ToString.
 jsval jsos_to_string(jsval v);
 
 // A string constant in C, for the runtime's own use (typeof results, ...):

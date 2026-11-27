@@ -12,7 +12,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - The CPU target is x86-64-v3 (AVX2, FMA, BMI2, ...): the runtime and generated code may assume it. Everything is built with `-march=x86-64-v3`.
 - Strings are UTF-16 code units (as JS requires), stored one byte per unit when all fit in Latin-1 (`STR8`) and two otherwise (`STR16`), like V8. Literals are static cells in the program image, flagged so the GC skips them.
 - Memory: a non-moving mark-sweep GC (JavaScriptCore-style) that scans the stack and registers conservatively and traces heap cells precisely. Cell pointers are NaN-boxed with tag 0xFFFC.
-- Plan: a bundler (esbuild/rollup) resolves npm imports into a single file before `jsosc` sees it.
+- esbuild bundles the kernel's npm imports into one file before `jsosc` sees it (`kernel/Makefile`, `--platform=neutral`).
+- Test packages: each real npm package the kernel uses shows what's missing. The first, `clsx`, needed objects, arrays, `for...in` and `arguments`; it runs in the kernel.
 
 ## Compiler: language features
 
@@ -22,11 +23,19 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Tagged templates
 - [x] ToNumber of a string (`"5" * 2`, `"1" == 1`, `+"0x1f"`): StringToNumber in `numparse.c`, correctly rounded like V8 (0 mismatches vs node on ~715k strings: halfway points, subnormals, overflow, 1000+ digits, hex/octal/binary, Unicode whitespace)
 - [ ] StringToNumber's slow path divides bignums a bit at a time (a few µs); add Eisel-Lemire before it if parsing numbers ever shows up in a profile
-- [ ] String `length`, indexing and methods (need property access)
+- [x] String `length` and indexing (`s[i]` is a one-unit string)
+- [ ] String methods (need `String.prototype` and method calls)
 - [ ] Ropes: `s += x` in a loop copies the whole string each time (quadratic)
 - [ ] String interning and hashing (for property keys)
-- [ ] Objects (literals, property get/set, hidden classes/shapes)
-- [ ] Arrays
+- [x] Objects (`object.c`): literals (computed and numeric keys, spread), `o.x` / `o[k]` get and set with ToPropertyKey, compound/logical/update assignment to properties, insertion order with integer keys first
+- [ ] Property lookup is a linear scan of (key, value) pairs; needs hidden classes/shapes or hash tables
+- [ ] Methods, getters and setters in literals; `__proto__: x` in literals (compile errors now)
+- [ ] Property attributes (non-writable, non-enumerable), `Object.defineProperty`, `delete`
+- [ ] `TypeError`s from property access on null/undefined (and setting on primitives) trap instead of throwing
+- [x] Arrays: literals with holes, `length` (setting it truncates/extends, `RangeError` on bad values), indexing, growth, named properties on arrays, `Array.isArray`
+- [ ] Array elements are dense storage: writing past index 2^24 traps (no sparse/dictionary mode)
+- [ ] Spread in array literals (needs the iterator protocol)
+- [ ] `Array.prototype` methods
 - [ ] Prototypes, `this`, `new`, classes
 - [ ] Symbols
 - [ ] BigInt
@@ -39,7 +48,9 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Functions as values (calling through a variable)
 - [x] Default parameters (evaluated left to right, in the TDZ of later parameters, can't see body `var`s)
 - [ ] Rest parameters and spread arguments
-- [ ] `arguments` object
+- [x] `arguments` (strict, unmapped): functions that mention it get an extra parameter, built by the caller with every argument
+- [ ] Adding elements to `arguments` or assigning `arguments.length` traps
+- [ ] Method calls (`o.f()`) and `this`
 - [ ] Generators
 - [ ] async/await and Promises (currently trap)
 - [x] Duplicate top-level functions and `var f; function f(){}` are errors (correct: we parse as a module, where top-level functions are lexical; node rejects both too)
@@ -55,11 +66,13 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Const assignment traps instead of throwing a catchable `TypeError` (needs exceptions)
 - [ ] Destructuring (declarations, parameters, assignment)
 - [ ] Global object / globals other than `undefined`, `NaN`, `Infinity`
+- [ ] Built-ins are static calls for now: `Array.isArray`, `Object.keys`, `String(x)`, `Number(x)`. Using `Array`, `Object`, ... as values is a compile error until functions are values
 
 ### Operators
 - [x] `==` / `!=` for numbers, booleans, null, undefined
 - [x] `==` / `!=` with strings, including string/number mixes
-- [ ] `==` / `!=` with objects (ToPrimitive)
+- [x] `==` / `!=` with objects; ToPrimitive in `+`, relational operators, ToNumber and ToString (the default `valueOf`/`toString`: objects can't have their own yet)
+- [ ] ToPrimitive calling user `valueOf`/`toString`/`Symbol.toPrimitive` once objects can have methods
 - [x] `typeof` (an undeclared name gives `"undefined"`; top-level functions and intrinsics give `"function"` at compile time)
 - [ ] `instanceof`, `in`, `delete`
 - [x] `**` and `**=` (with JS's NaN and ±1 ** ±Infinity rules)
@@ -71,19 +84,22 @@ What's missing, known bugs and open decisions. Keep this up to date.
 ### Statements
 - [x] `switch` (strict equality, fall-through, `default` anywhere, one shared scope)
 - [x] Labeled statements, labeled `break`/`continue`
-- [ ] `for...in`, `for...of` (needs the iterator protocol)
+- [x] `for...in` over own keys (`var`/`let`/`const`/any assignment target), snapshot at loop start
+- [ ] `for...in`: skip keys deleted during the loop (once `delete` exists), walk the prototype chain (once there are prototypes)
+- [ ] `for...of` (needs the iterator protocol)
 - [ ] `throw`, `try`/`catch`/`finally` (exception model: setjmp-style, LLVM `invoke`, or return codes?)
 - [x] `debugger` (a no-op; could become a breakpoint once the kernel has a debugger)
 
 ### Modules
 - [ ] `export` beyond `export function` / `export const|let` (named lists, default, re-exports)
-- [ ] Bundler integration (esbuild/rollup, flagging Node built-ins)
+- [x] Bundler integration: esbuild in `kernel/Makefile`; Node built-ins fail to resolve (`--platform=neutral`)
+- [ ] `export` lists / `export default` in the entry module (esbuild drops them from bundled packages)
 
 ## Runtime
 
 - [x] Heap allocator (`gc.c`): 64 KiB aligned blocks from the platform, 32 size classes (16 B to 8 KiB) with free lists, larger cells get their own blocks
 - [x] Mark-sweep GC: conservative over the stack, callee-saved registers and the `jsos_roots` section (JS top-level bindings), precise over cells and `jsos_gc_add_root` slots; collects when the heap reaches 2x the last live size (at least 4 MiB)
-- [ ] Cell kinds are `VALUES` (all traced), `BYTES`, `STR8` and `STR16` (not traced); objects/closures will need their own layouts and trace functions
+- [ ] Cell kinds are `VALUES` and `OBJECT` (all slots traced), `BYTES`, `STR8` and `STR16` (not traced); closures will need their own
 - [ ] Conservative-scan risk: LLVM could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
 - [ ] Sweeping is eager (the whole heap per collection); lazy sweeping per block when pause times matter
 - [ ] Incremental/generational collection (sticky mark bits fit this design)
@@ -94,7 +110,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Exact ECMAScript `Number::toString` (radix 10) in freestanding `number.c`: shortest round-trip digits via Burger & Dybvig on bignums (fuzzed against node on ~450k values)
 - [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
 - [ ] Radix other than 10 (`n.toString(2)`), `toFixed`/`toPrecision`/`toExponential` (need strings first)
-- [ ] `print` writes ToString(v), so `print(-0)` gives `0` where node's `console.log` gives `-0`
+- [ ] `print` writes ToString(v), so `print(-0)` gives `0` and `print([1, 2])` gives `1,2` where node's `console.log` gives `-0` and `[ 1, 2 ]`
 - [x] Kernel C build: `memcpy`/`memset`/`memmove`/`memcmp` in `kernel/platform/libc.c`; `-fno-stack-protector`, `-fno-math-errno` (else `__builtin_fma` becomes a call to `fma`)
 - [x] Own `fmod` and `pow` in freestanding `jsmath.c` (no libm; the test build no longer links `-lm`). `fmod` is exact (0 mismatches vs node on ~700k pairs); `pow` is musl's Arm pow
 - [x] `pow` uses FMA (x86-64-v3) and matches V8 in all but 4 of ~700k fuzzed pairs

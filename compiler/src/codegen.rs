@@ -7,7 +7,9 @@
 use std::collections::HashMap;
 
 use oxc_ast::ast::*;
+use oxc_ast_visit::Visit;
 use oxc_span::{GetSpan, Span};
+use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::operator::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
 };
@@ -62,11 +64,60 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i32 @jsos_truthy(i64)",
     "declare i32 @jsos_is_nullish(i64)",
     "declare void @jsos_trap(ptr) noreturn",
+    "declare i64 @jsos_object_new()",
+    "declare i64 @jsos_array_new(i64)",
+    "declare i64 @jsos_arguments_new(i64)",
+    "declare void @jsos_array_init(i64, i64, i64)",
+    "declare i64 @jsos_get(i64, i64)",
+    "declare void @jsos_set(i64, i64, i64)",
+    "declare void @jsos_object_spread(i64, i64)",
+    "declare i64 @jsos_for_in_keys(i64)",
+    "declare i64 @jsos_array_length_raw(i64)",
+    "declare i64 @jsos_array_at_raw(i64, i64)",
+    "declare i64 @jsos_array_is_array(i64)",
+    "declare i64 @jsos_object_keys(i64)",
 ];
+
+/// Built-in globals. Until functions are values these can only be used to
+/// call one of `BUILTIN_METHODS`; `typeof` gives "function".
+const BUILTIN_GLOBALS: &[&str] = &["Array", "Object", "String", "Number"];
+/// (global, runtime function) for calling a built-in as a function, e.g. `String(x)`.
+/// Each converts its first argument; with none, `String()` is "" and `Number()` is 0.
+const BUILTIN_FUNCTIONS: &[(&str, &str)] = &[("String", "jsos_to_string"), ("Number", "jsos_to_number")];
+/// (object, method, runtime function, arity) for `Object.method(...)` calls.
+const BUILTIN_METHODS: &[(&str, &str, &str, usize)] =
+    &[("Array", "isArray", "jsos_array_is_array", 1), ("Object", "keys", "jsos_object_keys", 1)];
+
+/// Whether a function's own code (parameters and body, including arrow
+/// functions but not nested `function`s, which have their own) mentions `arguments`.
+fn uses_arguments(f: &Function) -> bool {
+    struct Finder(bool);
+    impl<'a> Visit<'a> for Finder {
+        fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+            self.0 |= it.name == "arguments";
+        }
+        fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    }
+    let mut finder = Finder(false);
+    finder.visit_formal_parameters(&f.params);
+    if let Some(body) = &f.body {
+        finder.visit_function_body(body);
+    }
+    finder.0
+}
+
+/// An assignment target, with its object and key already evaluated.
+enum Place<'p> {
+    Var(&'p str, Span),
+    Member { obj: String, key: String },
+}
 
 struct FnInfo {
     ir_name: String,
     arity: usize,
+    /// Callers pass an arguments object holding every argument as an extra
+    /// last parameter.
+    uses_arguments: bool,
 }
 
 #[derive(Clone)]
@@ -301,7 +352,8 @@ impl Compiler {
             return err(id.span, format!("duplicate function `{name}`"));
         }
         let ir_name = format!("@\"js.{name}\"");
-        self.functions.insert(name, FnInfo { ir_name, arity: f.params.items.len() });
+        let info = FnInfo { ir_name, arity: f.params.items.len(), uses_arguments: uses_arguments(f) };
+        self.functions.insert(name, info);
         Ok(())
     }
 
@@ -313,9 +365,19 @@ impl Compiler {
             return err(rest.span, "rest parameters are not supported yet");
         }
         let info = &self.functions[f.id.as_ref().unwrap().name.as_str()];
-        let params: Vec<String> = (0..info.arity).map(|i| format!("i64 %p{i}")).collect();
+        let mut params: Vec<String> = (0..info.arity).map(|i| format!("i64 %p{i}")).collect();
+        let has_arguments = info.uses_arguments;
+        if has_arguments {
+            params.push("i64 %arguments".into());
+        }
         let mut cx =
             FnCtx::new_function(format!("i64 {}({})", info.ir_name, params.join(", ")), self.module_bindings.clone());
+        if has_arguments {
+            // Strict mode: parameters can't be named `arguments`, and it isn't
+            // mapped to them.
+            let ptr = cx.declare(f.span, "arguments", false, Init::Yes)?;
+            cx.fb.emit(&format!("store i64 %arguments, ptr {ptr}"));
+        }
 
         // All parameters are in the TDZ until initialised left to right, so a
         // default can use earlier parameters but not later ones.
@@ -505,11 +567,74 @@ impl Compiler {
                 }
             }
             Statement::SwitchStatement(s) => self.switch(cx, s)?,
+            Statement::ForInStatement(s) => {
+                cx.scopes.push(HashMap::new());
+                let r = self.for_in(cx, s);
+                cx.scopes.pop();
+                r?;
+            }
             Statement::FunctionDeclaration(f) => {
                 return err(f.span, "nested functions (closures) are not supported yet");
             }
             other => return err(other.span(), "unsupported statement"),
         }
+        Ok(())
+    }
+
+    /// `for (k in o)`: visits the keys `o` has when the loop starts.
+    /// TODO: skip keys deleted during the loop (once `delete` exists) and
+    /// walk the prototype chain (once there are prototypes).
+    fn for_in(&mut self, cx: &mut FnCtx, s: &ForInStatement) -> Result<()> {
+        // A `let`/`const` binding is in its TDZ while the object is evaluated.
+        let mut lexical = None;
+        if let ForStatementLeft::VariableDeclaration(v) = &s.left {
+            let [d] = v.declarations.as_slice() else {
+                return err(v.span, "a for-in declaration must declare one variable");
+            };
+            let BindingPattern::BindingIdentifier(id) = &d.id else {
+                return err(d.span, "destructuring is not supported yet");
+            };
+            if v.kind != VariableDeclarationKind::Var {
+                let constant = v.kind == VariableDeclarationKind::Const;
+                lexical = Some((id.name.as_str(), cx.declare(id.span, &id.name, constant, Init::No)?));
+            }
+        }
+        let obj = self.expr(cx, &s.right)?;
+        let keys = cx.fb.value(&format!("call i64 @jsos_for_in_keys(i64 {obj})"));
+        let n = cx.fb.value(&format!("call i64 @jsos_array_length_raw(i64 {keys})"));
+        let i_slot = cx.fb.alloca("forin.i");
+        cx.fb.emit(&format!("store i64 0, ptr {i_slot}"));
+        let cond_l = cx.fb.label("forin.cond");
+        let body_l = cx.fb.label("forin.body");
+        let next_l = cx.fb.label("forin.next");
+        let end_l = cx.fb.label("forin.end");
+        cx.fb.block(&cond_l);
+        let i = cx.fb.value(&format!("load i64, ptr {i_slot}"));
+        let more = cx.fb.value(&format!("icmp ult i64 {i}, {n}"));
+        cx.fb.terminate(&format!("br i1 {more}, label %{body_l}, label %{end_l}"));
+        cx.fb.block(&body_l);
+        let key = cx.fb.value(&format!("call i64 @jsos_array_at_raw(i64 {keys}, i64 {i})"));
+        match (&s.left, lexical) {
+            (_, Some((name, ptr))) => {
+                cx.fb.emit(&format!("store i64 {key}, ptr {ptr}"));
+                cx.scopes.last_mut().unwrap().get_mut(name).unwrap().init = Init::Yes;
+            }
+            (ForStatementLeft::VariableDeclaration(v), None) => {
+                let BindingPattern::BindingIdentifier(id) = &v.declarations[0].id else { unreachable!() };
+                self.store_ident(cx, &id.name, id.span, &key)?;
+            }
+            (left, None) => {
+                let place = self.place(cx, left.to_assignment_target())?;
+                self.store_place(cx, &place, &key)?;
+            }
+        }
+        self.loop_body(cx, &s.body, &end_l, &next_l)?;
+        cx.fb.block(&next_l);
+        let i = cx.fb.value(&format!("load i64, ptr {i_slot}"));
+        let i1 = cx.fb.value(&format!("add i64 {i}, 1"));
+        cx.fb.emit(&format!("store i64 {i1}, ptr {i_slot}"));
+        cx.fb.terminate(&format!("br label %{cond_l}"));
+        cx.fb.block(&end_l);
         Ok(())
     }
 
@@ -643,7 +768,16 @@ impl Compiler {
             }
             Expression::TemplateLiteral(t) => self.template(cx, t)?,
             Expression::ParenthesizedExpression(p) => self.expr(cx, &p.expression)?,
-            Expression::Identifier(id) => self.load_ident(cx, id)?,
+            Expression::Identifier(id) => self.load_ident(cx, &id.name, id.span)?,
+            Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::PrivateFieldExpression(_) => {
+                let (obj, key) = self.member_parts(cx, e.as_member_expression().unwrap())?;
+                cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"))
+            }
+            Expression::ChainExpression(ch) => return err(ch.span, "optional chaining is not supported yet"),
+            Expression::ObjectExpression(o) => self.object_literal(cx, o)?,
+            Expression::ArrayExpression(a) => self.array_literal(cx, a)?,
             Expression::SequenceExpression(s) => {
                 let mut last = c(UNDEFINED);
                 for e in &s.expressions {
@@ -699,11 +833,9 @@ impl Compiler {
                 cx.fb.value(&format!("load i64, ptr {slot}"))
             }
             Expression::AssignmentExpression(a) => {
-                let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left else {
-                    return err(a.span, "only assignment to variables is supported yet");
-                };
+                let place = self.place(cx, &a.left)?;
                 if let Some(op) = logical_assign_op(a.operator) {
-                    return self.logical_assign(cx, id, op, &a.right);
+                    return self.logical_assign(cx, &place, op, &a.right);
                 }
                 let value = if a.operator == AssignmentOperator::Assign {
                     self.expr(cx, &a.right)?
@@ -714,23 +846,27 @@ impl Compiler {
                             message: format!("operator `{}` is not supported yet", a.operator.as_str()),
                         }
                     })?;
-                    let old = self.load_ident(cx, id)?;
+                    let old = self.load_place(cx, &place)?;
                     let r = self.expr(cx, &a.right)?;
                     cx.fb.value(&format!("call i64 @jsos_{op}(i64 {old}, i64 {r})"))
                 };
-                self.store_ident(cx, id, &value)?;
+                self.store_place(cx, &place, &value)?;
                 value
             }
             Expression::UpdateExpression(u) => {
-                let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument else {
-                    return err(u.span, "only updating variables is supported yet");
+                let place = match &u.argument {
+                    SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => Place::Var(&id.name, id.span),
+                    t => match t.as_member_expression() {
+                        Some(m) => self.member_place(cx, m)?,
+                        None => return err(u.span, "unsupported update target"),
+                    },
                 };
-                let old = self.load_ident(cx, id)?;
+                let old = self.load_place(cx, &place)?;
                 let old = cx.fb.value(&format!("call i64 @jsos_to_number(i64 {old})"));
                 let op = if u.operator == UpdateOperator::Increment { "add" } else { "sub" };
                 let one = c(number_bits(1.0));
                 let new = cx.fb.value(&format!("call i64 @jsos_{op}(i64 {old}, i64 {one})"));
-                self.store_ident(cx, id, &new)?;
+                self.store_place(cx, &place, &new)?;
                 if u.prefix { new } else { old }
             }
             Expression::CallExpression(call) => self.call(cx, call)?,
@@ -790,6 +926,7 @@ impl Compiler {
             "undefined" | "NaN" | "Infinity" => return None,
             "Promise" => "function",
             _ if self.functions.contains_key(name) || self.intrinsics.contains_key(name) => "function",
+            _ if BUILTIN_GLOBALS.contains(&name) => "function",
             _ => "undefined",
         })
     }
@@ -824,14 +961,14 @@ impl Compiler {
     fn logical_assign(
         &mut self,
         cx: &mut FnCtx,
-        id: &IdentifierReference,
+        place: &Place,
         op: LogicalOperator,
         right: &Expression,
     ) -> Result<String> {
         let slot = cx.fb.alloca("logical");
         let rhs_l = cx.fb.label("lassign.rhs");
         let end_l = cx.fb.label("lassign.end");
-        let old = self.load_ident(cx, id)?;
+        let old = self.load_place(cx, place)?;
         cx.fb.emit(&format!("store i64 {old}, ptr {slot}"));
         let keep = match op {
             LogicalOperator::Or => self.truthy(cx, &old),
@@ -847,55 +984,214 @@ impl Compiler {
         cx.fb.terminate(&format!("br i1 {keep}, label %{end_l}, label %{rhs_l}"));
         cx.fb.block(&rhs_l);
         let v = self.expr(cx, right)?;
-        self.store_ident(cx, id, &v)?;
+        self.store_place(cx, place, &v)?;
         cx.fb.emit(&format!("store i64 {v}, ptr {slot}"));
         cx.fb.block(&end_l);
         Ok(cx.fb.value(&format!("load i64, ptr {slot}")))
     }
 
     fn call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<String> {
-        let Expression::Identifier(callee) = &call.callee else {
-            return err(call.span, "only direct calls to named functions are supported yet");
+        if let Expression::StaticMemberExpression(m) = &call.callee {
+            if let Expression::Identifier(obj) = &m.object {
+                if BUILTIN_GLOBALS.contains(&obj.name.as_str()) && cx.lookup(&obj.name).is_none() {
+                    return self.builtin_call(cx, call, &obj.name, &m.property.name);
+                }
+            }
+        }
+        if call.optional {
+            return err(call.span, "optional chaining is not supported yet");
+        }
+        let callee = match &call.callee {
+            Expression::Identifier(id) => id,
+            e if e.is_member_expression() => return err(call.span, "method calls are not supported yet"),
+            _ => return err(call.span, "only direct calls to named functions are supported yet"),
         };
         let name = callee.name.as_str();
+        if let Some((_, f)) = BUILTIN_FUNCTIONS.iter().find(|(n, _)| *n == name) {
+            if cx.lookup(name).is_none() && !self.functions.contains_key(name) {
+                let args = self.args(cx, &call.arguments)?;
+                return Ok(match (args.first(), name) {
+                    (Some(a), _) => cx.fb.value(&format!("call i64 @{f}(i64 {a})")),
+                    (None, "String") => self.string_const(cx, &[]),
+                    (None, _) => c(number_bits(0.0)),
+                });
+            }
+        }
+        let mut uses_arguments = false;
         let (target, arity) = if cx.lookup(name).is_some() {
             return err(callee.span, "calling function values is not supported yet");
         } else if let Some(intr) = self.intrinsics.get(name) {
             let arity = INTRINSICS.iter().find(|(n, _)| n == intr).unwrap().1;
             (format!("@jsos_intrinsic_{intr}"), arity)
         } else if let Some(f) = self.functions.get(name) {
+            uses_arguments = f.uses_arguments;
             (f.ir_name.clone(), f.arity)
         } else {
             return err(callee.span, format!("unknown function `{name}`"));
         };
 
-        // Evaluate all arguments left to right (extras only for side effects),
-        // then pad missing ones with `undefined`.
+        // Evaluate all arguments left to right (extras only for side effects
+        // and `arguments`), then pad missing ones with `undefined`.
+        let mut args = self.args(cx, &call.arguments)?;
+        let arguments_obj = uses_arguments.then(|| {
+            let o = cx.fb.value(&format!("call i64 @jsos_arguments_new(i64 {})", args.len()));
+            for (i, a) in args.iter().enumerate() {
+                cx.fb.emit(&format!("call void @jsos_array_init(i64 {o}, i64 {i}, i64 {a})"));
+            }
+            o
+        });
+        args.resize(arity, c(UNDEFINED));
+        args.extend(arguments_obj);
+        let args: Vec<String> = args.iter().map(|a| format!("i64 {a}")).collect();
+        Ok(cx.fb.value(&format!("call i64 {target}({})", args.join(", "))))
+    }
+
+    fn args(&mut self, cx: &mut FnCtx, arguments: &[Argument]) -> Result<Vec<String>> {
         let mut args = Vec::new();
-        for a in &call.arguments {
+        for a in arguments {
             if let Argument::SpreadElement(s) = a {
                 return err(s.span, "spread arguments are not supported yet");
             }
             args.push(self.expr(cx, a.to_expression())?);
         }
-        args.resize(arity, c(UNDEFINED));
-        let args: Vec<String> = args.iter().map(|a| format!("i64 {a}")).collect();
-        Ok(cx.fb.value(&format!("call i64 {target}({})", args.join(", "))))
+        Ok(args)
     }
 
-    fn load_ident(&mut self, cx: &mut FnCtx, id: &IdentifierReference) -> Result<String> {
-        if let Some(b) = cx.lookup(&id.name).cloned() {
+    /// `Array.isArray(x)` and the like (`BUILTIN_METHODS`).
+    fn builtin_call(&mut self, cx: &mut FnCtx, call: &CallExpression, obj: &str, method: &str) -> Result<String> {
+        let Some(&(_, _, f, arity)) = BUILTIN_METHODS.iter().find(|(o, m, _, _)| *o == obj && *m == method) else {
+            return err(call.span, format!("`{obj}.{method}` is not supported yet"));
+        };
+        let mut args = self.args(cx, &call.arguments)?;
+        args.resize(arity, c(UNDEFINED));
+        let args: Vec<String> = args.iter().map(|a| format!("i64 {a}")).collect();
+        Ok(cx.fb.value(&format!("call i64 @{f}({})", args.join(", "))))
+    }
+
+    /// The object and key of `o.x` / `o[k]`, evaluated in that order.
+    fn member_parts(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<(String, String)> {
+        match m {
+            MemberExpression::StaticMemberExpression(s) => {
+                if s.optional {
+                    return err(s.span, "optional chaining is not supported yet");
+                }
+                let obj = self.expr(cx, &s.object)?;
+                let units: Vec<u16> = s.property.name.encode_utf16().collect();
+                Ok((obj, self.string_const(cx, &units)))
+            }
+            MemberExpression::ComputedMemberExpression(e) => {
+                if e.optional {
+                    return err(e.span, "optional chaining is not supported yet");
+                }
+                let obj = self.expr(cx, &e.object)?;
+                let key = self.expr(cx, &e.expression)?;
+                Ok((obj, key))
+            }
+            MemberExpression::PrivateFieldExpression(p) => err(p.span, "private fields are not supported yet"),
+        }
+    }
+
+    fn member_place<'p>(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<Place<'p>> {
+        let (obj, key) = self.member_parts(cx, m)?;
+        Ok(Place::Member { obj, key })
+    }
+
+    /// Resolve an assignment target. A member's object and key are evaluated
+    /// now; a variable is only looked up when it is read or written.
+    fn place<'p>(&mut self, cx: &mut FnCtx, t: &'p AssignmentTarget) -> Result<Place<'p>> {
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = t {
+            return Ok(Place::Var(&id.name, id.span));
+        }
+        match t.as_member_expression() {
+            Some(m) => self.member_place(cx, m),
+            None => err(t.span(), "destructuring assignment is not supported yet"),
+        }
+    }
+
+    fn load_place(&mut self, cx: &mut FnCtx, p: &Place) -> Result<String> {
+        match p {
+            Place::Var(name, span) => self.load_ident(cx, name, *span),
+            Place::Member { obj, key } => Ok(cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"))),
+        }
+    }
+
+    fn store_place(&mut self, cx: &mut FnCtx, p: &Place, v: &str) -> Result<()> {
+        match p {
+            Place::Var(name, span) => self.store_ident(cx, name, *span, v),
+            Place::Member { obj, key } => {
+                cx.fb.emit(&format!("call void @jsos_set(i64 {obj}, i64 {key}, i64 {v})"));
+                Ok(())
+            }
+        }
+    }
+
+    fn object_literal(&mut self, cx: &mut FnCtx, o: &ObjectExpression) -> Result<String> {
+        let obj = cx.fb.value("call i64 @jsos_object_new()");
+        for prop in &o.properties {
+            let p = match prop {
+                ObjectPropertyKind::ObjectProperty(p) => p,
+                ObjectPropertyKind::SpreadProperty(s) => {
+                    let v = self.expr(cx, &s.argument)?;
+                    cx.fb.emit(&format!("call void @jsos_object_spread(i64 {obj}, i64 {v})"));
+                    continue;
+                }
+            };
+            if p.kind != PropertyKind::Init || p.method {
+                return err(p.span, "methods, getters and setters are not supported yet");
+            }
+            let key: Option<Vec<u16>> = match &p.key {
+                PropertyKey::StaticIdentifier(id) => Some(id.name.encode_utf16().collect()),
+                PropertyKey::StaticStringLiteral(s) => Some(s.value.encode_utf16().collect()),
+                _ => None,
+            };
+            if key.as_deref() == Some(&"__proto__".encode_utf16().collect::<Vec<_>>()[..]) && !p.shorthand {
+                return err(p.span, "`__proto__` in object literals is not supported yet");
+            }
+            let key = match (&p.key, key) {
+                (_, Some(units)) => self.string_const(cx, &units),
+                // The runtime turns the number into its canonical string.
+                (PropertyKey::StaticNumericLiteral(n), _) => c(number_bits(n.value)),
+                (k, _) => match k.as_expression() {
+                    Some(e) => self.expr(cx, e)?,
+                    None => return err(k.span(), "unsupported property key"),
+                },
+            };
+            let v = self.expr(cx, &p.value)?;
+            cx.fb.emit(&format!("call void @jsos_set(i64 {obj}, i64 {key}, i64 {v})"));
+        }
+        Ok(obj)
+    }
+
+    fn array_literal(&mut self, cx: &mut FnCtx, a: &ArrayExpression) -> Result<String> {
+        let arr = cx.fb.value(&format!("call i64 @jsos_array_new(i64 {})", a.elements.len()));
+        for (i, el) in a.elements.iter().enumerate() {
+            match el {
+                ArrayExpressionElement::Elision(_) => {} // a hole
+                ArrayExpressionElement::SpreadElement(s) => {
+                    return err(s.span, "spread in array literals is not supported yet (needs iterators)");
+                }
+                e => {
+                    let v = self.expr(cx, e.to_expression())?;
+                    cx.fb.emit(&format!("call void @jsos_array_init(i64 {arr}, i64 {i}, i64 {v})"));
+                }
+            }
+        }
+        Ok(arr)
+    }
+
+    fn load_ident(&mut self, cx: &mut FnCtx, name: &str, span: Span) -> Result<String> {
+        if let Some(b) = cx.lookup(name).cloned() {
             if b.init == Init::No {
-                self.tdz_trap(cx, &id.name);
+                self.tdz_trap(cx, name);
                 return Ok(c(UNDEFINED));
             }
             let v = cx.fb.value(&format!("load i64, ptr {}", b.ptr));
             if b.init == Init::Unknown {
-                self.check_hole(cx, &v, &id.name);
+                self.check_hole(cx, &v, name);
             }
             return Ok(v);
         }
-        match id.name.as_str() {
+        match name {
             "undefined" => Ok(c(UNDEFINED)),
             "NaN" => Ok(c(number_bits(f64::NAN))),
             "Infinity" => Ok(c(number_bits(f64::INFINITY))),
@@ -904,26 +1200,29 @@ impl Compiler {
                 Ok(c(UNDEFINED))
             }
             name if self.functions.contains_key(name) || self.intrinsics.contains_key(name) => {
-                err(id.span, "functions as values are not supported yet")
+                err(span, "functions as values are not supported yet")
             }
-            name => err(id.span, format!("unknown identifier `{name}`")),
+            name if BUILTIN_GLOBALS.contains(&name) => {
+                err(span, format!("`{name}` can only be used to call its methods yet"))
+            }
+            name => err(span, format!("unknown identifier `{name}`")),
         }
     }
 
-    fn store_ident(&mut self, cx: &mut FnCtx, id: &IdentifierReference, v: &str) -> Result<()> {
-        let Some(b) = cx.lookup(&id.name) else {
-            return err(id.span, format!("assignment to undeclared variable `{}`", id.name));
+    fn store_ident(&mut self, cx: &mut FnCtx, name: &str, span: Span, v: &str) -> Result<()> {
+        let Some(b) = cx.lookup(name) else {
+            return err(span, format!("assignment to undeclared variable `{name}`"));
         };
         let b = b.clone();
         match b.init {
             Init::Yes => {}
             Init::No => {
-                self.tdz_trap(cx, &id.name);
+                self.tdz_trap(cx, name);
                 return Ok(());
             }
             Init::Unknown => {
                 let old = cx.fb.value(&format!("load i64, ptr {}", b.ptr));
-                self.check_hole(cx, &old, &id.name);
+                self.check_hole(cx, &old, name);
             }
         }
         // Only an error if this code runs, and after the TDZ check.
@@ -1045,8 +1344,18 @@ fn var_names(stmts: &[Statement]) -> Vec<(Span, String)> {
                 }
                 walk(out, &f.body);
             }
-            Statement::ForInStatement(f) => walk(out, &f.body),
-            Statement::ForOfStatement(f) => walk(out, &f.body),
+            Statement::ForInStatement(f) => {
+                if let ForStatementLeft::VariableDeclaration(v) = &f.left {
+                    decl(out, v);
+                }
+                walk(out, &f.body)
+            }
+            Statement::ForOfStatement(f) => {
+                if let ForStatementLeft::VariableDeclaration(v) = &f.left {
+                    decl(out, v);
+                }
+                walk(out, &f.body)
+            }
             Statement::LabeledStatement(l) => walk(out, &l.body),
             Statement::SwitchStatement(sw) => {
                 sw.cases.iter().flat_map(|c| &c.consequent).for_each(|s| walk(out, s))

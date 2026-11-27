@@ -5,7 +5,8 @@
 // 0xFFF9_xxxx_xxxx_xxxx .. 0xFFFF_xxxx_xxxx_xxxx for tagged values.
 //
 //   0xFFF9 | payload   special: 0 undefined, 1 null, 2 false, 3 true,
-//                      4 hole (uninitialised let/const slot; never a JS value)
+//                      4 hole (uninitialised let/const slot, missing array
+//                      element; never a JS value)
 //   0xFFFC | address   pointer to a cell (gc.h; heap or static): the low 48 bits of the
 //                      address, sign-extended back, so higher-half kernel
 //                      addresses work too
@@ -26,6 +27,7 @@ struct jsos_cell;  // gc.h
 #define JS_NULL JS_MK_SPECIAL(1)
 #define JS_FALSE JS_MK_SPECIAL(2)
 #define JS_TRUE JS_MK_SPECIAL(3)
+#define JS_HOLE JS_MK_SPECIAL(4)  // also a missing array element (object.c)
 #define JS_CANON_NAN 0x7FF8000000000000ull
 #define JS_TAG_CELL 0xFFFCull
 
@@ -55,5 +57,6 @@ static inline jsval js_from_double(double d) {
 }
 
 double js_to_number(jsval v);
+jsval jsos_typeof(jsval v);  // ops.c
 
 #endif

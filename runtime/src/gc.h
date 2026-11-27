@@ -12,7 +12,13 @@ enum jsos_cell_kind {
   JSOS_CELL_BYTES = 2,   // `count` raw bytes after the header, not traced
   JSOS_CELL_STR8 = 3,    // JS string of `count` Latin-1 code units (bytes)
   JSOS_CELL_STR16 = 4,   // JS string of `count` UTF-16 code units
+  JSOS_CELL_OBJECT = 5,  // JS object (object.c): `count` jsvals, all traced
 };
+
+// Cells whose payload is `count` jsvals that the GC traces.
+static inline int jsos_cell_traced(uint32_t kind) {
+  return kind == JSOS_CELL_VALUES || kind == JSOS_CELL_OBJECT;
+}
 
 enum jsos_cell_flags {
   // Not in the heap: a constant in the program image (string literals). The
@@ -35,7 +41,7 @@ static inline uint8_t *jsos_cell_bytes(jsos_cell *c) { return (uint8_t *)(c + 1)
 // frame that may hold heap pointers (e.g. __builtin_frame_address(0) in main).
 void jsos_gc_init(void *stack_base);
 
-// A new cell. VALUES slots start as undefined, everything else zeroed.
+// A new cell. Traced slots start as undefined, everything else zeroed.
 // May collect first. Traps when out of memory.
 jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count);
 
