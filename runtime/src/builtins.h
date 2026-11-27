@@ -1,0 +1,50 @@
+// Helpers for defining native functions (builtins.c, map.c). Internal.
+#ifndef JSOS_BUILTINS_H
+#define JSOS_BUILTINS_H
+
+#include "jsstring.h"
+#include "object.h"
+#include "platform.h"
+
+#define JSOS_UNUSED __attribute__((unused))
+
+// Declares native `id` with JS name `jsname` and `length` len, then starts
+// its body. Inside: `callee`, `self` (this), `argc`, `argv`, ARG(i).
+#define NATIVE(id, jsname, len)                                                              \
+  static jsval id(jsval, jsval, uint64_t, const jsval *);                                    \
+  JSOS_STATIC_STRING(id##_name, jsname);                                                     \
+  static const jsos_fn_desc id##_desc = {id, 0, &id##_name.header, 0, len, 0};               \
+  static jsval id(JSOS_UNUSED jsval callee, JSOS_UNUSED jsval self, JSOS_UNUSED uint64_t argc, \
+                  JSOS_UNUSED const jsval *argv)
+
+// A native that is also a constructor: `ctor` (same signature) runs for `new`.
+#define NATIVE_CTOR(id, jsname, len, ctor)                                                   \
+  static jsval id(jsval, jsval, uint64_t, const jsval *);                                    \
+  static jsval ctor(jsval, jsval, uint64_t, const jsval *);                                  \
+  JSOS_STATIC_STRING(id##_name, jsname);                                                     \
+  static const jsos_fn_desc id##_desc = {id, ctor, &id##_name.header, 0, len, 0};            \
+  static jsval id(JSOS_UNUSED jsval callee, JSOS_UNUSED jsval self, JSOS_UNUSED uint64_t argc, \
+                  JSOS_UNUSED const jsval *argv)
+
+#define ARG(i) ((uint64_t)(i) < argc ? argv[i] : JS_UNDEFINED)
+
+static inline jsval jsos_num(double d) { return js_from_double(d); }
+
+// Install a native as a non-enumerable method named after it.
+static inline jsval jsos_method(jsval o, const jsos_fn_desc *d) {
+  jsval f = jsos_closure_new(d, JS_UNDEFINED);
+  jsos_define(o, js_from_cell((jsos_cell *)d->name), f, JSOS_ATTR_BUILTIN);
+  return f;
+}
+
+// A built-in constructor `name` with prototype object `proto`.
+jsval jsos_make_constructor(const jsos_fn_desc *d, jsval proto);
+
+// ToIntegerOrInfinity.
+double jsos_to_integer(jsval v);
+// A relative index argument (slice, splice, at, ...) clamped to [0, len].
+uint64_t jsos_relative_index(jsval v, uint64_t len, uint64_t if_undefined);
+
+void jsos_map_init(void);  // map.c
+
+#endif

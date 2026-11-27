@@ -56,7 +56,13 @@ static inline jsval js_from_double(double d) {
   return v;
 }
 
+// ops.c
 double js_to_number(jsval v);
-jsval jsos_typeof(jsval v);  // ops.c
+jsval jsos_typeof(jsval v);
+jsval jsos_to_number(jsval v);
+jsval jsos_strict_eq(jsval a, jsval b);
+int jsos_truthy(jsval v);
+// ToPrimitive (builtins.c): with hint_string, toString is tried before valueOf.
+jsval jsos_to_primitive(jsval v, int hint_string);
 
 #endif

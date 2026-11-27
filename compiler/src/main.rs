@@ -53,7 +53,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let ir = match codegen::Compiler::default().compile(&parsed.program) {
+    let ir = match codegen::Compiler::new(&source).compile(&parsed.program) {
         Ok(ir) => ir,
         Err(e) => {
             let (line, col) = line_col(&source, e.span.start);

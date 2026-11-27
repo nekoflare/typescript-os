@@ -18,5 +18,11 @@ empty: "" ""
   <li class="subsystem up warn warn-2">gc</li>
   <li class="subsystem down warn">network</li>
 </ul>
+--- mitt, straight from npm ---
+irq 0 (tick 1)
+[info] timer armed
+irq 1 (tick 2)
+shutting down (once)
+events seen: irq=3 log=1 shutdown=2; 4 types registered
 churned 20000 strings
 Hello from TypeScript!

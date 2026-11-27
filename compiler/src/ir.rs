@@ -132,6 +132,13 @@ impl FunctionBuilder {
         name
     }
 
+    /// An `[n x i64]` stack array in the entry block (call arguments).
+    pub fn alloca_array(&mut self, hint: &str, n: usize) -> String {
+        let name = format!("%{hint}.{}", self.id());
+        self.allocas.push(format!("  {name} = alloca [{n} x i64]"));
+        name
+    }
+
     pub fn emit(&mut self, instr: &str) {
         // Code after a terminator is unreachable but must still live in a block.
         if self.terminated {

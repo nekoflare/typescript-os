@@ -5,10 +5,8 @@
 #include "object.h"
 #include "platform.h"
 
-// ToPrimitive. Objects can't have their own valueOf/toString yet, so the
-// default ones always apply: valueOf returns the object itself, which isn't
-// primitive, so the result is toString's whatever the hint.
-static jsval to_primitive(jsval v) { return js_is_object(v) ? jsos_object_to_string(v) : v; }
+// ToPrimitive with hint "default" or "number" (the same without Date).
+static jsval to_primitive(jsval v) { return jsos_to_primitive(v, 0); }
 
 double js_to_number(jsval v) {
   if (js_is_number(v)) return js_as_double(v);
@@ -19,7 +17,7 @@ double js_to_number(jsval v) {
   case JS_UNDEFINED: return __builtin_nan("");
   }
   if (js_is_string(v)) return jsos_string_to_number(v);
-  if (js_is_object(v)) return jsos_string_to_number(jsos_object_to_string(v));
+  if (js_is_object(v)) return js_to_number(to_primitive(v));
   jsos_trap("ToNumber: unsupported value");
 }
 
@@ -122,11 +120,12 @@ JSOS_STATIC_STRING(s_string, "string");
 JSOS_STATIC_STRING(s_boolean, "boolean");
 JSOS_STATIC_STRING(s_undefined, "undefined");
 JSOS_STATIC_STRING(s_object, "object");
+JSOS_STATIC_STRING(s_function, "function");
 
 jsval jsos_typeof(jsval v) {
   if (js_is_number(v)) return JSOS_STR(s_number);
   if (js_is_string(v)) return JSOS_STR(s_string);
-  if (js_is_object(v)) return JSOS_STR(s_object);
+  if (js_is_object(v)) return js_is_function(v) ? JSOS_STR(s_function) : JSOS_STR(s_object);
   switch (v) {
   case JS_TRUE:
   case JS_FALSE: return JSOS_STR(s_boolean);

@@ -155,6 +155,6 @@ jsval jsos_to_string(jsval v) {
   case JS_FALSE: return JSOS_STR(s_false);
   }
   if (js_is_string(v)) return v;
-  if (js_is_object(v)) return jsos_object_to_string(v);
+  if (js_is_object(v)) return jsos_to_string(jsos_to_primitive(v, 1));
   jsos_trap("ToString: unsupported value");
 }

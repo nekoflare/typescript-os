@@ -13,7 +13,9 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - Strings are UTF-16 code units (as JS requires), stored one byte per unit when all fit in Latin-1 (`STR8`) and two otherwise (`STR16`), like V8. Literals are static cells in the program image, flagged so the GC skips them.
 - Memory: a non-moving mark-sweep GC (JavaScriptCore-style) that scans the stack and registers conservatively and traces heap cells precisely. Cell pointers are NaN-boxed with tag 0xFFFC.
 - esbuild bundles the kernel's npm imports into one file before `jsosc` sees it (`kernel/Makefile`, `--platform=neutral`).
-- Test packages: each real npm package the kernel uses shows what's missing. The first, `clsx`, needed objects, arrays, `for...in` and `arguments`; it runs in the kernel.
+- Test packages: each real npm package the kernel uses shows what's missing. `clsx` needed objects, arrays, `for...in` and `arguments`; `mitt` needed closures, functions as values, method calls, `Map` and `Array.prototype`. Both run in the kernel (`kernel/src/*-demo.ts`).
+- Calling convention: every function, compiled or native, is `i64 (i64 callee, i64 this, i64 argc, ptr argv)`; a function object points at a static descriptor (code, name, source text, length, flags). Calls to top-level functions that are never reassigned skip the lookup.
+- Closures: variables that a nested function mentions (by name, over-approximated) live in heap boxes; a closure's environment holds the boxes it captures. Top-level bindings are globals and never boxed.
 
 ## Compiler: language features
 
@@ -24,57 +26,70 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] ToNumber of a string (`"5" * 2`, `"1" == 1`, `+"0x1f"`): StringToNumber in `numparse.c`, correctly rounded like V8 (0 mismatches vs node on ~715k strings: halfway points, subnormals, overflow, 1000+ digits, hex/octal/binary, Unicode whitespace)
 - [ ] StringToNumber's slow path divides bignums a bit at a time (a few µs); add Eisel-Lemire before it if parsing numbers ever shows up in a profile
 - [x] String `length` and indexing (`s[i]` is a one-unit string)
-- [ ] String methods (need `String.prototype` and method calls)
+- [x] `String.prototype`: at, charAt, charCodeAt, concat, endsWith, includes, indexOf, lastIndexOf, padEnd, padStart, repeat, slice, split (string separators), startsWith, substring, toLowerCase/toUpperCase (Latin-1 only), trim/trimStart/trimEnd, toString, valueOf
+- [ ] Case mapping beyond Latin-1 (traps), `split`/`replace`/`match` with RegExp, `codePointAt`, `normalize`, `localeCompare`, iterating strings
 - [ ] Ropes: `s += x` in a loop copies the whole string each time (quadratic)
 - [ ] String interning and hashing (for property keys)
 - [x] Objects (`object.c`): literals (computed and numeric keys, spread), `o.x` / `o[k]` get and set with ToPropertyKey, compound/logical/update assignment to properties, insertion order with integer keys first
 - [ ] Property lookup is a linear scan of (key, value) pairs; needs hidden classes/shapes or hash tables
-- [ ] Methods, getters and setters in literals; `__proto__: x` in literals (compile errors now)
-- [ ] Property attributes (non-writable, non-enumerable), `Object.defineProperty`, `delete`
+- [x] Methods, getters and setters in object literals
+- [ ] `__proto__: x` in literals (compile error now)
+- [x] Property attributes (writable/enumerable/configurable bits; built-in methods are non-enumerable, writes to read-only properties trap), accessors, `delete`
+- [ ] `Object.defineProperty`/`getOwnPropertyDescriptor`/`freeze`, `Object.create` with descriptors
+- [ ] Functions' `name` and `length` are virtual and can't be deleted or redefined; bound functions' are own properties
 - [ ] `TypeError`s from property access on null/undefined (and setting on primitives) trap instead of throwing
 - [x] Arrays: literals with holes, `length` (setting it truncates/extends, `RangeError` on bad values), indexing, growth, named properties on arrays, `Array.isArray`
 - [ ] Array elements are dense storage: writing past index 2^24 traps (no sparse/dictionary mode)
 - [ ] Spread in array literals (needs the iterator protocol)
-- [ ] `Array.prototype` methods
-- [ ] Prototypes, `this`, `new`, classes
+- [x] `Array.prototype`: at, concat, every, fill, filter, find, findIndex, findLast, findLastIndex, forEach, includes, indexOf, join (cycles join to ""), lastIndexOf, map, pop, push, reduce, reduceRight, reverse, shift, slice, some, sort (stable merge sort), splice, toString, unshift. All are the spec's generic versions (Get/Set/HasProperty per element): correct on array-likes, slow on arrays
+- [ ] `Array.prototype`: keys/values/entries/flat/flatMap/copyWithin/toSorted/... (need iterators or just aren't written); `Array.from`; species constructors
+- [x] Prototypes (`[[Prototype]]` chain for get/set/has), `this`, `new`, `instanceof`, `in`, `Object.create/getPrototypeOf/setPrototypeOf`
+- [ ] Classes
+- [x] `Map` (`map.c`): insertion-ordered hash table, SameValueZero keys, get/set/has/delete/clear/size/forEach, `new Map(array of entries)`
+- [ ] `Map` iterators (keys/values/entries/for-of), `Set`, `WeakMap`
+- [ ] Wrapper objects (`new String`, `Object(1)`) trap; `this` of primitive methods is the primitive
 - [ ] Symbols
 - [ ] BigInt
 - [ ] RegExp
 - [ ] int32 fast path in the value representation (tags 0xFFFA..0xFFFF reserved)
 
 ### Functions
-- [ ] Closures and nested functions (needs captured-variable environments)
-- [ ] Function expressions and arrow functions
-- [ ] Functions as values (calling through a variable)
+- [x] Closures and nested functions (block-scoped function declarations are hoisted to their block)
+- [x] Function expressions (named ones see their own name) and arrow functions (lexical `this`/`arguments`)
+- [x] Functions as values, with `name` inference (`const f = () => {}`, object keys), `length`, `toString` returning the source text
+- [x] `Function.prototype.call/apply/bind`; intrinsics as values (`[1, 2].forEach(print)`)
+- [ ] Function names for computed keys; `new.target`; `bind` of a bound function's `instanceof`
 - [x] Default parameters (evaluated left to right, in the TDZ of later parameters, can't see body `var`s)
-- [ ] Rest parameters and spread arguments
-- [x] `arguments` (strict, unmapped): functions that mention it get an extra parameter, built by the caller with every argument
+- [x] Rest parameters
+- [ ] Spread arguments (needs iterators)
+- [x] `arguments` (strict, unmapped), built from argv by functions that mention it (or whose arrows do)
 - [ ] Adding elements to `arguments` or assigning `arguments.length` traps
-- [ ] Method calls (`o.f()`) and `this`
+- [x] Method calls (`o.f()`, `o[k]()`) with `this`; calling a non-function traps with V8's message (`TypeError: o.f is not a function`)
 - [ ] Generators
 - [ ] async/await and Promises (currently trap)
 - [x] Duplicate top-level functions and `var f; function f(){}` are errors (correct: we parse as a module, where top-level functions are lexical; node rejects both too)
-- [ ] Inside function bodies (once nested functions exist), duplicate function declarations are allowed and the last one wins
+- [ ] Duplicate function declarations in one function body are an error here; in JS the last one wins
 
 ### Variables
 - [x] `var` (function-scoped and hoisted, also from blocks/loops/switch/labels)
 - [x] Top-level `let`/`const`/`var` are LLVM globals visible to top-level functions
 - [x] TDZ for `let`/`const`/parameters: checked at compile time where the order is static, at run time (a `HOLE` value in the slot) for `switch` scopes and top-level `let`s read from functions
 - [ ] TDZ violations trap instead of throwing a catchable `ReferenceError` (needs exceptions)
-- [ ] A `for (let ...)` loop should get a fresh binding per iteration (only observable once closures exist)
+- [x] `for (let ...)` and `for (let/const ... in ...)` get a fresh binding per iteration when closures capture it
 - [x] Assigning to a `const` traps with `TypeError: Assignment to constant variable.` only when that code runs (after the TDZ check, so the ReferenceError wins)
 - [ ] Const assignment traps instead of throwing a catchable `TypeError` (needs exceptions)
 - [ ] Destructuring (declarations, parameters, assignment)
 - [ ] Global object / globals other than `undefined`, `NaN`, `Infinity`
-- [ ] Built-ins are static calls for now: `Array.isArray`, `Object.keys`, `String(x)`, `Number(x)`. Using `Array`, `Object`, ... as values is a compile error until functions are values
+- [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN`)
+- [ ] `Math`, `JSON`, `Error` and its subclasses, `Symbol`, `globalThis`, `parseInt`/`parseFloat`
 
 ### Operators
 - [x] `==` / `!=` for numbers, booleans, null, undefined
 - [x] `==` / `!=` with strings, including string/number mixes
-- [x] `==` / `!=` with objects; ToPrimitive in `+`, relational operators, ToNumber and ToString (the default `valueOf`/`toString`: objects can't have their own yet)
-- [ ] ToPrimitive calling user `valueOf`/`toString`/`Symbol.toPrimitive` once objects can have methods
-- [x] `typeof` (an undeclared name gives `"undefined"`; top-level functions and intrinsics give `"function"` at compile time)
-- [ ] `instanceof`, `in`, `delete`
+- [x] `==` / `!=` with objects; ToPrimitive in `+`, relational operators, ToNumber and ToString, calling `valueOf`/`toString` (user-defined or inherited)
+- [ ] `Symbol.toPrimitive`, `Symbol.toStringTag`
+- [x] `typeof` (an undeclared name gives `"undefined"`; functions give `"function"`)
+- [x] `instanceof`, `in`, `delete`
 - [x] `**` and `**=` (with JS's NaN and ±1 ** ±Infinity rules)
 - [x] Bitwise ops `& | ^ ~ << >> >>>` and compound forms (exact ToInt32/ToUint32)
 - [x] Logical assignment `&&= ||= ??=` (to variables)
@@ -85,7 +100,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] `switch` (strict equality, fall-through, `default` anywhere, one shared scope)
 - [x] Labeled statements, labeled `break`/`continue`
 - [x] `for...in` over own keys (`var`/`let`/`const`/any assignment target), snapshot at loop start
-- [ ] `for...in`: skip keys deleted during the loop (once `delete` exists), walk the prototype chain (once there are prototypes)
+- [ ] `for...in`: skip keys deleted during the loop, walk the prototype chain (enumerable inherited keys)
 - [ ] `for...of` (needs the iterator protocol)
 - [ ] `throw`, `try`/`catch`/`finally` (exception model: setjmp-style, LLVM `invoke`, or return codes?)
 - [x] `debugger` (a no-op; could become a breakpoint once the kernel has a debugger)
@@ -99,7 +114,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 - [x] Heap allocator (`gc.c`): 64 KiB aligned blocks from the platform, 32 size classes (16 B to 8 KiB) with free lists, larger cells get their own blocks
 - [x] Mark-sweep GC: conservative over the stack, callee-saved registers and the `jsos_roots` section (JS top-level bindings), precise over cells and `jsos_gc_add_root` slots; collects when the heap reaches 2x the last live size (at least 4 MiB)
-- [ ] Cell kinds are `VALUES` and `OBJECT` (all slots traced), `BYTES`, `STR8` and `STR16` (not traced); closures will need their own
+- [x] Cell kinds are `VALUES` and `OBJECT` (all slots traced), `BYTES`, `STR8` and `STR16` (not traced). Functions, Maps and accessors are objects with extra slots; raw slots hold small integers or pointers outside the heap, never cell-tagged
 - [ ] Conservative-scan risk: LLVM could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
 - [ ] Sweeping is eager (the whole heap per collection); lazy sweeping per block when pause times matter
 - [ ] Incremental/generational collection (sticky mark bits fit this design)
@@ -109,14 +124,16 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] GC with more than one thread/CPU (currently single-threaded; interrupt handlers must not allocate)
 - [x] Exact ECMAScript `Number::toString` (radix 10) in freestanding `number.c`: shortest round-trip digits via Burger & Dybvig on bignums (fuzzed against node on ~450k values)
 - [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
-- [ ] Radix other than 10 (`n.toString(2)`), `toFixed`/`toPrecision`/`toExponential` (need strings first)
+- [x] `Number.prototype.toString(radix)` for safe integers
+- [ ] `toString(radix)` of non-integers (traps), `toFixed`/`toPrecision`/`toExponential`
 - [ ] `print` writes ToString(v), so `print(-0)` gives `0` and `print([1, 2])` gives `1,2` where node's `console.log` gives `-0` and `[ 1, 2 ]`
 - [x] Kernel C build: `memcpy`/`memset`/`memmove`/`memcmp` in `kernel/platform/libc.c`; `-fno-stack-protector`, `-fno-math-errno` (else `__builtin_fma` becomes a call to `fma`)
 - [x] Own `fmod` and `pow` in freestanding `jsmath.c` (no libm; the test build no longer links `-lm`). `fmod` is exact (0 mismatches vs node on ~700k pairs); `pow` is musl's Arm pow
 - [x] `pow` uses FMA (x86-64-v3) and matches V8 in all but 4 of ~700k fuzzed pairs
 - [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
 - [ ] Link the runtime as LLVM bitcode so operators can be inlined
-- [ ] Built-ins: `Math`, `Object`, `Array`, `String`, `JSON`, `Error` ...
+- [x] Built-ins in `builtins.c` (Object, Function, Array, String, Number, Boolean) and `map.c`, set up by `jsos_runtime_init` (called first thing in `jsos_main`)
+- [ ] Built-in methods are found by linear scans of their prototypes' property lists (slow for every `[].push`)
 
 ## Compiler: infrastructure
 

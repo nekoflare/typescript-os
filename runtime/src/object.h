@@ -1,4 +1,5 @@
-// JS objects: plain objects, arrays, arguments objects. See object.c.
+// JS objects: plain objects, arrays, arguments objects, functions, Maps.
+// See object.c (properties), function.c (calls), map.c, builtins.c.
 #ifndef JSOS_OBJECT_H
 #define JSOS_OBJECT_H
 
@@ -9,32 +10,130 @@ enum jsos_object_class {
   JSOS_CLASS_OBJECT = 0,
   JSOS_CLASS_ARRAY = 1,
   JSOS_CLASS_ARGUMENTS = 2,
+  JSOS_CLASS_FUNCTION = 3,
+  JSOS_CLASS_MAP = 4,
+  // A getter/setter pair stored as a property's value; never a JS value.
+  JSOS_CLASS_ACCESSOR = 5,
 };
 
-static inline int js_is_object(jsval v) {
-  return js_is_cell(v) && js_as_cell(v)->kind == JSOS_CELL_OBJECT;
-}
+// Slots of an object cell. Raw slots hold small integers or pointers outside
+// the heap, which are never cell-tagged, so the GC can trace every slot.
+enum {
+  OBJ_CLASS,   // raw jsos_object_class
+  OBJ_PROTO,   // [[Prototype]]: an object or null
+  OBJ_PROPS,   // VALUES cell [key, value, attrs, ...] or undefined; see object.c
+  OBJ_NPROPS,  // raw: properties in use
+  OBJ_ELEMS,   // arrays and arguments objects: VALUES cell of elements
+  OBJ_LENGTH,  // raw: arrays and arguments objects: `length`
+  OBJ_SLOTS,
+  // Class-specific slots follow.
+  FN_DESC = OBJ_SLOTS,  // functions: raw const jsos_fn_desc *
+  FN_ENV,               // functions: captured variables (VALUES cell of boxes) or undefined
+  FN_SLOTS,
+  ACC_GET = OBJ_SLOTS,  // accessors: getter function or undefined
+  ACC_SET,              // accessors: setter function or undefined
+  ACC_SLOTS,
+};
 
+// Property attributes (writable, enumerable, configurable). Accessors ignore
+// JSOS_ATTR_WRITABLE.
+enum {
+  JSOS_ATTR_WRITABLE = 1,
+  JSOS_ATTR_ENUMERABLE = 2,
+  JSOS_ATTR_CONFIGURABLE = 4,
+  JSOS_ATTR_DEFAULT = 7,  // what assignment creates
+  JSOS_ATTR_BUILTIN = 5,  // built-in methods: not enumerable
+};
+
+static inline jsval *jsos_slots(jsval o) { return jsos_cell_values(js_as_cell(o)); }
+static inline int js_is_object(jsval v) { return js_is_cell(v) && js_as_cell(v)->kind == JSOS_CELL_OBJECT; }
+static inline uint64_t jsos_class(jsval o) { return jsos_slots(o)[OBJ_CLASS]; }
+static inline int js_is_function(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_FUNCTION; }
+
+// Prototypes and constructors, set up by jsos_runtime_init (builtins.c).
+extern jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,
+    jsos_proto_string, jsos_proto_number, jsos_proto_boolean;
+void jsos_runtime_init(void);
+
+// A new object of class `cls` with `nslots` slots (OBJ_SLOTS or more) and
+// the given prototype (an object, or null).
+jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto);
 jsval jsos_object_new(void);
-jsval jsos_array_new(uint64_t len);      // `len` holes
-jsval jsos_arguments_new(uint64_t len);  // filled in with jsos_array_init
+jsval jsos_object_create(jsval proto);
+jsval jsos_array_new(uint64_t len);  // `len` holes
+// An arguments object holding argv[0..argc).
+jsval jsos_arguments_new(uint64_t argc, const jsval *argv);
+// An array of argv[start..argc) (rest parameters).
+jsval jsos_rest_array(uint64_t argc, const jsval *argv, uint64_t start);
 void jsos_array_init(jsval a, uint64_t i, jsval v);
 
-// o[key] and o[key] = v, with ToPropertyKey(key). Trap on null/undefined.
+// o[key] and o[key] = v, with ToPropertyKey(key) and the prototype chain.
+// Trap on null/undefined.
 jsval jsos_get(jsval o, jsval key);
 void jsos_set(jsval o, jsval key, jsval v);
+// Define (or replace) an own data property / accessor half.
+void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs);
+void jsos_define_getter(jsval o, jsval key, jsval getter);  // enumerable, configurable
+void jsos_define_setter(jsval o, jsval key, jsval setter);
+int jsos_has_property(jsval o, jsval key);  // HasProperty: own or inherited
+int jsos_has_own(jsval o, jsval key);
+// `delete o[key]`: true, or traps (strict mode) if it can't be deleted.
+jsval jsos_delete(jsval o, jsval key);
+jsval jsos_in(jsval key, jsval o);  // `key in o`
 
 // {...src}: copies src's own enumerable properties into target.
 void jsos_object_spread(jsval target, jsval src);
 // The keys `for (k in v)` visits, as an array of strings.
 jsval jsos_for_in_keys(jsval v);
+// Own enumerable string keys (Object.keys), as an array of strings.
+jsval jsos_own_keys(jsval v);
 uint64_t jsos_array_length_raw(jsval a);
-jsval jsos_array_at_raw(jsval a, uint64_t i);
+jsval jsos_array_at_raw(jsval a, uint64_t i);  // hole -> undefined
+// ToLength(Get(o, "length")), with a fast path for arrays.
+uint64_t jsos_length_of(jsval o);
 
-jsval jsos_array_is_array(jsval v);  // Array.isArray
-jsval jsos_object_keys(jsval v);     // Object.keys
+// A string for messages: strings and numbers as themselves, objects as
+// "#<Object>", "[object Array]", functions as their source.
+jsval jsos_describe(jsval v);
+// Format a TypeError-style message into a static buffer and trap.
+_Noreturn void jsos_trap_with(const char *before, jsval v, const char *after);
 
-// ToString of an object (its default toString: no user methods exist yet).
-jsval jsos_object_to_string(jsval o);
+// ---------------------------------------------------------------- functions (function.c)
+
+// Native and compiled functions share this calling convention.
+typedef jsval (*jsos_code)(jsval callee, jsval self, uint64_t argc, const jsval *argv);
+
+// Static description of a function, emitted by the compiler (one per
+// function in the source) or by the runtime for natives. Keep in sync with
+// FN_DESC_TYPE in compiler/src/codegen.rs.
+typedef struct jsos_fn_desc {
+  jsos_code call;
+  jsos_code construct;     // natives that are constructors (Map), else 0
+  const jsos_cell *name;   // static string
+  const jsos_cell *source; // static string, or 0 for natives
+  uint32_t length;
+  uint32_t flags;
+} jsos_fn_desc;
+
+enum {
+  // [[Construct]] makes an object from `prototype` and calls the function
+  // with it as `this` (ordinary functions, not arrows or methods).
+  JSOS_FN_CONSTRUCTOR = 1,
+};
+
+static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
+  return (const jsos_fn_desc *)(uintptr_t)jsos_slots(f)[FN_DESC];
+}
+
+jsval jsos_closure_new(const jsos_fn_desc *d, jsval env);
+jsval jsos_closure_env(jsval f);
+jsval jsos_env_new(uint64_t n);
+jsval jsos_box_new(void);  // holds HOLE
+// The code to call for `f`, or a trap "TypeError: <what> is not a function".
+jsos_code jsos_callee_code(jsval f, const char *what);
+jsval jsos_call(jsval f, jsval self, uint64_t argc, const jsval *argv);
+jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what);
+jsval jsos_instanceof(jsval v, jsval f);
+jsval jsos_function_to_string(jsval f);
 
 #endif

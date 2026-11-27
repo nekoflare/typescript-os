@@ -1,0 +1,1020 @@
+// Built-in objects: Object, Function, Array, String, Number, Boolean and
+// their prototypes (Map is in map.c). Freestanding.
+//
+// The algorithms follow the spec's generic versions (Get/Set/HasProperty on
+// any array-like `this`), without fast paths yet.
+#include "builtins.h"
+#include "number.h"
+
+jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map, jsos_proto_string,
+    jsos_proto_number, jsos_proto_boolean;
+// Global constructors; the compiler loads these for unbound names.
+jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String, jsos_global_Number,
+    jsos_global_Boolean, jsos_global_Map;
+
+JSOS_STATIC_STRING(s_empty, "");
+JSOS_STATIC_STRING(s_comma, ",");
+JSOS_STATIC_STRING(s_length, "length");
+JSOS_STATIC_STRING(s_name, "name");
+JSOS_STATIC_STRING(s_join, "join");
+JSOS_STATIC_STRING(s_prototype, "prototype");
+JSOS_STATIC_STRING(s_constructor, "constructor");
+JSOS_STATIC_STRING(s_bound, "bound ");
+
+static jsval str(const char *s) {
+  uint32_t n = 0;
+  while (s[n]) n++;
+  return jsos_string_latin1((const uint8_t *)s, n);
+}
+
+double jsos_to_integer(jsval v) {
+  double d = js_to_number(v);
+  if (d != d) return 0;
+  if (d == __builtin_inf() || d == -__builtin_inf()) return d;
+  return __builtin_trunc(d);
+}
+
+uint64_t jsos_relative_index(jsval v, uint64_t len, uint64_t if_undefined) {
+  if (v == JS_UNDEFINED) return if_undefined;
+  double d = jsos_to_integer(v);
+  if (d < 0) d += (double)len;
+  if (d < 0) return 0;
+  if (d > (double)len) return len;
+  return (uint64_t)d;
+}
+
+jsval jsos_make_constructor(const jsos_fn_desc *d, jsval proto) {
+  jsval c = jsos_closure_new(d, JS_UNDEFINED);
+  jsos_define(c, JSOS_STR(s_prototype), proto, 0);
+  jsos_define(proto, JSOS_STR(s_constructor), c, JSOS_ATTR_BUILTIN);
+  return c;
+}
+
+static void require_callable(jsval f) {
+  if (!js_is_function(f)) jsos_trap_with("TypeError: ", f, " is not a function");
+}
+
+static void require_object_coercible(jsval v, const char *method) {
+  if (!js_is_nullish(v)) return;
+  static char buf[128];
+  size_t n = 0;
+  const char *parts[] = {"TypeError: ", method, " called on null or undefined"};
+  for (int p = 0; p < 3; p++)
+    for (const char *s = parts[p]; *s && n < sizeof buf - 1; s++) buf[n++] = *s;
+  buf[n] = 0;
+  jsos_trap(buf);
+}
+
+// ---------------------------------------------------------------- ToPrimitive
+
+JSOS_STATIC_STRING(s_valueOf, "valueOf");
+JSOS_STATIC_STRING(s_toString, "toString");
+
+// OrdinaryToPrimitive (no Symbol.toPrimitive yet). hint_string: try
+// toString first, else valueOf first.
+jsval jsos_to_primitive(jsval v, int hint_string) {
+  if (!js_is_object(v)) return v;
+  jsval order[2] = {JSOS_STR(s_valueOf), JSOS_STR(s_toString)};
+  if (hint_string) {
+    order[0] = JSOS_STR(s_toString);
+    order[1] = JSOS_STR(s_valueOf);
+  }
+  for (int i = 0; i < 2; i++) {
+    jsval f = jsos_get(v, order[i]);
+    if (!js_is_function(f)) continue;
+    jsval r = jsos_call(f, v, 0, 0);
+    if (!js_is_object(r)) return r;
+  }
+  jsos_trap("TypeError: Cannot convert object to primitive value");
+}
+
+// ---------------------------------------------------------------- Object
+
+static jsval builtin_tag(jsval v) {
+  if (v == JS_UNDEFINED) return str("[object Undefined]");
+  if (v == JS_NULL) return str("[object Null]");
+  if (js_is_string(v)) return str("[object String]");
+  if (js_is_number(v)) return str("[object Number]");
+  if (!js_is_object(v)) return str("[object Boolean]");
+  switch (jsos_class(v)) {
+  case JSOS_CLASS_ARRAY: return str("[object Array]");
+  case JSOS_CLASS_ARGUMENTS: return str("[object Arguments]");
+  case JSOS_CLASS_FUNCTION: return str("[object Function]");
+  case JSOS_CLASS_MAP: return str("[object Map]");  // Map.prototype[@@toStringTag]
+  default: return str("[object Object]");
+  }
+}
+
+NATIVE(object_to_string, "toString", 0) { return builtin_tag(self); }
+NATIVE(object_value_of, "valueOf", 0) {
+  require_object_coercible(self, "Object.prototype.valueOf");
+  return self;  // TODO: wrapper objects for primitives
+}
+NATIVE(object_has_own_property, "hasOwnProperty", 1) { return js_bool(jsos_has_own(self, ARG(0))); }
+NATIVE(object_is_prototype_of, "isPrototypeOf", 1) {
+  jsval v = ARG(0);
+  if (!js_is_object(v)) return JS_FALSE;
+  for (jsval p = jsos_slots(v)[OBJ_PROTO]; js_is_object(p); p = jsos_slots(p)[OBJ_PROTO])
+    if (p == self) return JS_TRUE;
+  return JS_FALSE;
+}
+NATIVE(object_property_is_enumerable, "propertyIsEnumerable", 1) {
+  // Own properties are enumerable unless built in (on a prototype) or virtual.
+  if (!jsos_has_own(self, ARG(0))) return JS_FALSE;
+  jsval keys = jsos_own_keys(self), k = jsos_to_string(ARG(0));
+  for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++)
+    if (jsos_string_eq(jsos_array_at_raw(keys, i), k)) return JS_TRUE;
+  return JS_FALSE;
+}
+
+static jsval to_object(jsval v) {
+  if (js_is_nullish(v)) jsos_trap("TypeError: Cannot convert undefined or null to object");
+  return v;  // TODO: wrapper objects for primitives
+}
+
+NATIVE(object_call, "Object", 1) {
+  jsval v = ARG(0);
+  if (js_is_nullish(v)) return jsos_object_new();
+  if (js_is_object(v)) return v;
+  jsos_trap("Object(primitive) is not supported yet (no wrapper objects)");
+}
+NATIVE(object_keys, "keys", 1) { return jsos_own_keys(to_object(ARG(0))); }
+NATIVE(object_values, "values", 1) {
+  jsval o = to_object(ARG(0)), keys = jsos_own_keys(o);
+  uint64_t n = jsos_array_length_raw(keys);
+  jsval out = jsos_array_new(0);
+  for (uint64_t i = 0; i < n; i++) jsos_array_init(out, i, jsos_get(o, jsos_array_at_raw(keys, i)));
+  return out;
+}
+NATIVE(object_entries, "entries", 1) {
+  jsval o = to_object(ARG(0)), keys = jsos_own_keys(o);
+  uint64_t n = jsos_array_length_raw(keys);
+  jsval out = jsos_array_new(0);
+  for (uint64_t i = 0; i < n; i++) {
+    jsval k = jsos_array_at_raw(keys, i), e = jsos_array_new(0);
+    jsos_array_init(e, 0, k);
+    jsos_array_init(e, 1, jsos_get(o, k));
+    jsos_array_init(out, i, e);
+  }
+  return out;
+}
+NATIVE(object_assign, "assign", 2) {
+  jsval target = to_object(ARG(0));
+  for (uint64_t a = 1; a < argc; a++) {
+    if (js_is_nullish(argv[a])) continue;
+    jsval keys = jsos_own_keys(argv[a]);
+    for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++) {
+      jsval k = jsos_array_at_raw(keys, i);
+      jsos_set(target, k, jsos_get(argv[a], k));
+    }
+  }
+  return target;
+}
+NATIVE(object_get_prototype_of, "getPrototypeOf", 1) {
+  jsval o = to_object(ARG(0));
+  if (js_is_object(o)) return jsos_slots(o)[OBJ_PROTO];
+  if (js_is_string(o)) return jsos_proto_string;
+  if (js_is_number(o)) return jsos_proto_number;
+  return jsos_proto_boolean;
+}
+NATIVE(object_set_prototype_of, "setPrototypeOf", 2) {
+  jsval o = ARG(0), p = ARG(1);
+  if (js_is_nullish(o)) jsos_trap("TypeError: Object.setPrototypeOf called on null or undefined");
+  if (!js_is_object(p) && p != JS_NULL) jsos_trap_with("TypeError: Object prototype may only be an Object or null: ", p, "");
+  if (!js_is_object(o)) return o;
+  for (jsval q = p; js_is_object(q); q = jsos_slots(q)[OBJ_PROTO])
+    if (q == o) jsos_trap("TypeError: Cyclic __proto__ value");
+  jsos_slots(o)[OBJ_PROTO] = p;
+  return o;
+}
+NATIVE(object_create, "create", 2) {
+  jsval p = ARG(0);
+  if (!js_is_object(p) && p != JS_NULL) jsos_trap_with("TypeError: Object prototype may only be an Object or null: ", p, "");
+  if (ARG(1) != JS_UNDEFINED) jsos_trap("Object.create with property descriptors is not supported yet");
+  return jsos_object_create(p);
+}
+
+// ---------------------------------------------------------------- Function
+
+NATIVE(function_proto_call, "", 0) { return JS_UNDEFINED; }  // Function.prototype itself
+NATIVE(function_call, "Function", 1) { jsos_trap("Function() is not supported (no eval)"); }
+NATIVE(function_to_string, "toString", 0) {
+  if (!js_is_function(self)) jsos_trap("TypeError: Function.prototype.toString requires that 'this' be a Function");
+  return jsos_function_to_string(self);
+}
+NATIVE(function_call_method, "call", 1) {
+  require_callable(self);
+  return argc ? jsos_call(self, argv[0], argc - 1, argv + 1) : jsos_call(self, JS_UNDEFINED, 0, 0);
+}
+
+// CreateListFromArrayLike, into a fresh VALUES cell.
+static jsval list_from_array_like(jsval a, uint64_t *n) {
+  if (js_is_nullish(a)) {
+    *n = 0;
+    return JS_UNDEFINED;
+  }
+  if (!js_is_object(a)) jsos_trap("TypeError: CreateListFromArrayLike called on non-object");
+  *n = jsos_length_of(a);
+  if (*n > (1u << 24)) jsos_trap("RangeError: Maximum call stack size exceeded");
+  jsval list = jsos_env_new(*n);
+  for (uint64_t i = 0; i < *n; i++) jsos_cell_values(js_as_cell(list))[i] = jsos_get(a, jsos_num(i));
+  return list;
+}
+
+NATIVE(function_apply, "apply", 2) {
+  require_callable(self);
+  uint64_t n;
+  jsval list = list_from_array_like(ARG(1), &n);
+  return jsos_call(self, ARG(0), n, n ? jsos_cell_values(js_as_cell(list)) : 0);
+}
+
+// A bound function's env: [target, this, args...].
+static jsval bound_args(jsval f, uint64_t argc, const jsval *argv, uint64_t *n, jsval *target) {
+  jsos_cell *env = js_as_cell(jsos_closure_env(f));
+  uint64_t nb = env->count - 2;
+  *target = jsos_cell_values(env)[0];
+  *n = nb + argc;
+  jsval all = jsos_env_new(*n);
+  for (uint64_t i = 0; i < nb; i++) jsos_cell_values(js_as_cell(all))[i] = jsos_cell_values(env)[2 + i];
+  for (uint64_t i = 0; i < argc; i++) jsos_cell_values(js_as_cell(all))[nb + i] = argv[i];
+  return all;
+}
+
+static jsval bound_call(jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+  uint64_t n;
+  jsval target, all = bound_args(f, argc, argv, &n, &target);
+  jsval this_arg = jsos_cell_values(js_as_cell(jsos_closure_env(f)))[1];
+  return jsos_call(target, this_arg, n, jsos_cell_values(js_as_cell(all)));
+}
+
+static jsval bound_construct(jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+  uint64_t n;
+  jsval target, all = bound_args(f, argc, argv, &n, &target);
+  return jsos_construct(target, n, jsos_cell_values(js_as_cell(all)), 0);
+}
+
+static const jsos_fn_desc bound_desc = {bound_call, bound_construct, &s_empty.header, 0, 0, 0};
+
+NATIVE(function_bind, "bind", 1) {
+  require_callable(self);
+  uint64_t nb = argc > 1 ? argc - 1 : 0;
+  jsval env = jsos_env_new(nb + 2);
+  jsval *e = jsos_cell_values(js_as_cell(env));
+  e[0] = self;
+  e[1] = ARG(0);
+  for (uint64_t i = 0; i < nb; i++) e[2 + i] = argv[1 + i];
+  jsval f = jsos_closure_new(&bound_desc, env);
+  double len = js_to_number(jsos_get(self, JSOS_STR(s_length))) - (double)nb;
+  jsval name = jsos_get(self, JSOS_STR(s_name));
+  if (!js_is_string(name)) name = JSOS_STR(s_empty);
+  jsos_define(f, JSOS_STR(s_length), jsos_num(len > 0 ? len : 0), JSOS_ATTR_CONFIGURABLE);
+  jsos_define(f, JSOS_STR(s_name), jsos_string_concat(JSOS_STR(s_bound), name), JSOS_ATTR_CONFIGURABLE);
+  return f;
+}
+
+// ---------------------------------------------------------------- Array
+
+static jsval array_from_args(uint64_t argc, const jsval *argv) {
+  if (argc == 1 && js_is_number(argv[0])) {
+    double d = js_as_double(argv[0]);
+    if (!(d >= 0 && d <= 4294967295.0) || d != (double)(uint32_t)d) jsos_trap("RangeError: Invalid array length");
+    return jsos_array_new((uint64_t)d);
+  }
+  return jsos_rest_array(argc, argv, 0);
+}
+
+NATIVE_CTOR(array_call, "Array", 1, array_construct) { return array_from_args(argc, argv); }
+static jsval array_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+  return array_from_args(argc, argv);
+}
+NATIVE(array_is_array, "isArray", 1) {
+  jsval v = ARG(0);
+  return js_bool(js_is_object(v) && jsos_class(v) == JSOS_CLASS_ARRAY);
+}
+NATIVE(array_of, "of", 0) { return jsos_rest_array(argc, argv, 0); }
+
+#define GET(o, i) jsos_get(o, jsos_num((double)(i)))
+#define SET(o, i, v) jsos_set(o, jsos_num((double)(i)), v)
+#define HAS(o, i) jsos_has_property(o, jsos_num((double)(i)))
+#define DEL(o, i) jsos_delete(o, jsos_num((double)(i)))
+
+static jsval set_length(jsval o, uint64_t n) {
+  jsval len = jsos_num((double)n);
+  jsos_set(o, JSOS_STR(s_length), len);
+  return len;
+}
+
+NATIVE(array_push, "push", 1) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  for (uint64_t i = 0; i < argc; i++) SET(o, len + i, argv[i]);
+  return set_length(o, len + argc);
+}
+
+NATIVE(array_pop, "pop", 0) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  if (len == 0) {
+    set_length(o, 0);
+    return JS_UNDEFINED;
+  }
+  jsval v = GET(o, len - 1);
+  DEL(o, len - 1);
+  set_length(o, len - 1);
+  return v;
+}
+
+// Move elements [from, from+count) to start at `to`, keeping holes.
+static void move_elements(jsval o, uint64_t from, uint64_t to, uint64_t count) {
+  if (to < from) {
+    for (uint64_t k = 0; k < count; k++) {
+      if (HAS(o, from + k)) SET(o, to + k, GET(o, from + k));
+      else DEL(o, to + k);
+    }
+  } else {
+    for (uint64_t k = count; k-- > 0;) {
+      if (HAS(o, from + k)) SET(o, to + k, GET(o, from + k));
+      else DEL(o, to + k);
+    }
+  }
+}
+
+NATIVE(array_shift, "shift", 0) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  if (len == 0) {
+    set_length(o, 0);
+    return JS_UNDEFINED;
+  }
+  jsval first = GET(o, 0);
+  move_elements(o, 1, 0, len - 1);
+  DEL(o, len - 1);
+  set_length(o, len - 1);
+  return first;
+}
+
+NATIVE(array_unshift, "unshift", 1) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  if (argc) {
+    move_elements(o, 0, argc, len);
+    for (uint64_t i = 0; i < argc; i++) SET(o, i, argv[i]);
+  }
+  return set_length(o, len + argc);
+}
+
+NATIVE(array_slice, "slice", 2) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  uint64_t start = jsos_relative_index(ARG(0), len, 0), end = jsos_relative_index(ARG(1), len, len);
+  jsval out = jsos_array_new(0);
+  uint64_t n = 0;
+  for (uint64_t k = start; k < end; k++, n++)
+    if (HAS(o, k)) SET(out, n, GET(o, k));
+  set_length(out, n);
+  return out;
+}
+
+NATIVE(array_splice, "splice", 2) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  uint64_t start = jsos_relative_index(ARG(0), len, 0);
+  uint64_t del;
+  if (argc == 0) del = 0;
+  else if (argc == 1) del = len - start;
+  else {
+    double d = jsos_to_integer(argv[1]);
+    del = d < 0 ? 0 : d > (double)(len - start) ? len - start : (uint64_t)d;
+  }
+  uint64_t items = argc > 2 ? argc - 2 : 0;
+  jsval removed = jsos_array_new(0);
+  for (uint64_t k = 0; k < del; k++)
+    if (HAS(o, start + k)) SET(removed, k, GET(o, start + k));
+  set_length(removed, del);
+  if (items < del) {
+    move_elements(o, start + del, start + items, len - start - del);
+    for (uint64_t k = len; k > len - del + items; k--) DEL(o, k - 1);
+  } else if (items > del) {
+    move_elements(o, start + del, start + items, len - start - del);
+  }
+  for (uint64_t i = 0; i < items; i++) SET(o, start + i, argv[2 + i]);
+  set_length(o, len - del + items);
+  return removed;
+}
+
+static int same_value_zero(jsval a, jsval b) {
+  if (js_is_number(a) && js_is_number(b)) {
+    double x = js_as_double(a), y = js_as_double(b);
+    return x == y || (x != x && y != y);
+  }
+  return jsos_strict_eq(a, b) == JS_TRUE;
+}
+
+NATIVE(array_index_of, "indexOf", 1) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  for (uint64_t k = jsos_relative_index(ARG(1), len, 0); k < len; k++)
+    if (HAS(o, k) && jsos_strict_eq(GET(o, k), ARG(0)) == JS_TRUE) return jsos_num((double)k);
+  return jsos_num(-1);
+}
+
+NATIVE(array_last_index_of, "lastIndexOf", 1) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  if (len == 0) return jsos_num(-1);
+  double from = argc > 1 ? jsos_to_integer(argv[1]) : (double)len - 1;
+  if (from < 0) from += (double)len;
+  if (from < 0) return jsos_num(-1);
+  if (from > (double)len - 1) from = (double)len - 1;
+  for (uint64_t k = (uint64_t)from + 1; k-- > 0;)
+    if (HAS(o, k) && jsos_strict_eq(GET(o, k), ARG(0)) == JS_TRUE) return jsos_num((double)k);
+  return jsos_num(-1);
+}
+
+NATIVE(array_includes, "includes", 1) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  for (uint64_t k = jsos_relative_index(ARG(1), len, 0); k < len; k++)
+    if (same_value_zero(GET(o, k), ARG(0))) return JS_TRUE;
+  return JS_FALSE;
+}
+
+// Arrays being joined, so that a cycle joins to "" as in V8.
+static jsval joining[128];
+static int joining_depth;
+
+NATIVE(array_join, "join", 1) {
+  jsval o = to_object(self);
+  for (int i = 0; i < joining_depth; i++)
+    if (joining[i] == o) return JSOS_STR(s_empty);
+  if (joining_depth == (int)(sizeof joining / sizeof joining[0])) jsos_trap("RangeError: Maximum call stack size exceeded");
+  uint64_t len = jsos_length_of(o);
+  jsval sep = ARG(0) == JS_UNDEFINED ? JSOS_STR(s_comma) : jsos_to_string(ARG(0));
+  joining[joining_depth++] = o;
+  jsval out = JSOS_STR(s_empty);
+  for (uint64_t k = 0; k < len; k++) {
+    if (k) out = jsos_string_concat(out, sep);
+    jsval v = GET(o, k);
+    if (!js_is_nullish(v)) out = jsos_string_concat(out, jsos_to_string(v));
+  }
+  joining_depth--;
+  return out;
+}
+
+NATIVE(array_to_string, "toString", 0) {
+  jsval o = to_object(self);
+  jsval join = jsos_get(o, JSOS_STR(s_join));
+  if (js_is_function(join)) return jsos_call(join, o, 0, 0);
+  return builtin_tag(o);
+}
+
+NATIVE(array_reverse, "reverse", 0) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  for (uint64_t lo = 0, hi = len ? len - 1 : 0; lo < hi; lo++, hi--) {
+    int has_lo = HAS(o, lo), has_hi = HAS(o, hi);
+    jsval vl = has_lo ? GET(o, lo) : JS_UNDEFINED, vh = has_hi ? GET(o, hi) : JS_UNDEFINED;
+    if (has_hi) SET(o, lo, vh);
+    else DEL(o, lo);
+    if (has_lo) SET(o, hi, vl);
+    else DEL(o, hi);
+  }
+  return o;
+}
+
+NATIVE(array_concat, "concat", 1) {
+  jsval out = jsos_array_new(0);
+  uint64_t n = 0;
+  for (uint64_t a = 0; a <= argc; a++) {
+    jsval e = a == 0 ? to_object(self) : argv[a - 1];
+    if (js_is_object(e) && jsos_class(e) == JSOS_CLASS_ARRAY) {  // IsConcatSpreadable
+      uint64_t len = jsos_length_of(e);
+      for (uint64_t k = 0; k < len; k++)
+        if (HAS(e, k)) SET(out, n + k, GET(e, k));
+      n += len;
+    } else {
+      SET(out, n++, e);
+    }
+  }
+  set_length(out, n);
+  return out;
+}
+
+NATIVE(array_fill, "fill", 1) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  uint64_t start = jsos_relative_index(ARG(1), len, 0), end = jsos_relative_index(ARG(2), len, len);
+  for (uint64_t k = start; k < end; k++) SET(o, k, ARG(0));
+  return o;
+}
+
+NATIVE(array_at, "at", 1) {
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  double d = jsos_to_integer(ARG(0));
+  if (d < 0) d += (double)len;
+  if (d < 0 || d >= (double)len) return JS_UNDEFINED;
+  return GET(o, (uint64_t)d);
+}
+
+// Call the callback for element k: f.call(thisArg, value, k, o).
+static jsval visit(jsval f, jsval this_arg, jsval v, uint64_t k, jsval o) {
+  jsval args[3] = {v, jsos_num((double)k), o};
+  return jsos_call(f, this_arg, 3, args);
+}
+
+NATIVE(array_for_each, "forEach", 1) {
+  jsval o = to_object(self), f = ARG(0);
+  uint64_t len = jsos_length_of(o);
+  require_callable(f);
+  for (uint64_t k = 0; k < len; k++)
+    if (HAS(o, k)) visit(f, ARG(1), GET(o, k), k, o);
+  return JS_UNDEFINED;
+}
+
+NATIVE(array_map, "map", 1) {
+  jsval o = to_object(self), f = ARG(0);
+  uint64_t len = jsos_length_of(o);
+  require_callable(f);
+  jsval out = jsos_array_new(len);
+  for (uint64_t k = 0; k < len; k++)
+    if (HAS(o, k)) SET(out, k, visit(f, ARG(1), GET(o, k), k, o));
+  return out;
+}
+
+NATIVE(array_filter, "filter", 1) {
+  jsval o = to_object(self), f = ARG(0);
+  uint64_t len = jsos_length_of(o);
+  require_callable(f);
+  jsval out = jsos_array_new(0);
+  uint64_t n = 0;
+  for (uint64_t k = 0; k < len; k++) {
+    if (!HAS(o, k)) continue;
+    jsval v = GET(o, k);
+    if (jsos_truthy(visit(f, ARG(1), v, k, o))) SET(out, n++, v);
+  }
+  return out;
+}
+
+NATIVE(array_some, "some", 1) {
+  jsval o = to_object(self), f = ARG(0);
+  uint64_t len = jsos_length_of(o);
+  require_callable(f);
+  for (uint64_t k = 0; k < len; k++)
+    if (HAS(o, k) && jsos_truthy(visit(f, ARG(1), GET(o, k), k, o))) return JS_TRUE;
+  return JS_FALSE;
+}
+
+NATIVE(array_every, "every", 1) {
+  jsval o = to_object(self), f = ARG(0);
+  uint64_t len = jsos_length_of(o);
+  require_callable(f);
+  for (uint64_t k = 0; k < len; k++)
+    if (HAS(o, k) && !jsos_truthy(visit(f, ARG(1), GET(o, k), k, o))) return JS_FALSE;
+  return JS_TRUE;
+}
+
+// find, findIndex, findLast, findLastIndex: holes are visited as undefined.
+static jsval find(jsval self, uint64_t argc, const jsval *argv, int last, int want_index) {
+  jsval o = to_object(self), f = ARG(0);
+  uint64_t len = jsos_length_of(o);
+  require_callable(f);
+  for (uint64_t i = 0; i < len; i++) {
+    uint64_t k = last ? len - 1 - i : i;
+    jsval v = GET(o, k);
+    if (jsos_truthy(visit(f, ARG(1), v, k, o))) return want_index ? jsos_num((double)k) : v;
+  }
+  return want_index ? jsos_num(-1) : JS_UNDEFINED;
+}
+NATIVE(array_find, "find", 1) { return find(self, argc, argv, 0, 0); }
+NATIVE(array_find_index, "findIndex", 1) { return find(self, argc, argv, 0, 1); }
+NATIVE(array_find_last, "findLast", 1) { return find(self, argc, argv, 1, 0); }
+NATIVE(array_find_last_index, "findLastIndex", 1) { return find(self, argc, argv, 1, 1); }
+
+static jsval reduce(jsval self, uint64_t argc, const jsval *argv, int right) {
+  jsval o = to_object(self), f = ARG(0);
+  uint64_t len = jsos_length_of(o);
+  require_callable(f);
+  uint64_t i = 0;
+  jsval acc = JS_UNDEFINED;
+  if (argc >= 2) {
+    acc = argv[1];
+  } else {
+    for (; i < len && !HAS(o, right ? len - 1 - i : i); i++) {}
+    if (i == len) jsos_trap("TypeError: Reduce of empty array with no initial value");
+    acc = GET(o, right ? len - 1 - i : i);
+    i++;
+  }
+  for (; i < len; i++) {
+    uint64_t k = right ? len - 1 - i : i;
+    if (!HAS(o, k)) continue;
+    jsval args[4] = {acc, GET(o, k), jsos_num((double)k), o};
+    acc = jsos_call(f, JS_UNDEFINED, 4, args);
+  }
+  return acc;
+}
+NATIVE(array_reduce, "reduce", 1) { return reduce(self, argc, argv, 0); }
+NATIVE(array_reduce_right, "reduceRight", 1) { return reduce(self, argc, argv, 1); }
+
+// SortCompare: undefined last, then by comparefn or by ToString.
+static int sort_less(jsval cmp, jsval a, jsval b) {
+  if (a == JS_UNDEFINED) return 0;
+  if (b == JS_UNDEFINED) return 1;
+  if (cmp != JS_UNDEFINED) {
+    jsval args[2] = {b, a};
+    double d = js_to_number(jsos_call(cmp, JS_UNDEFINED, 2, args));
+    return d > 0;  // b > a, i.e. a sorts first; NaN and 0 keep order
+  }
+  return jsos_string_cmp(jsos_to_string(a), jsos_to_string(b)) < 0;
+}
+
+// Stable merge sort of v[0..n) using tmp.
+static void merge_sort(jsval cmp, jsval *v, jsval *tmp, uint64_t n) {
+  if (n < 2) return;
+  uint64_t mid = n / 2;
+  merge_sort(cmp, v, tmp, mid);
+  merge_sort(cmp, v + mid, tmp, n - mid);
+  uint64_t i = 0, j = mid, k = 0;
+  while (i < mid && j < n) tmp[k++] = sort_less(cmp, v[j], v[i]) ? v[j++] : v[i++];
+  while (i < mid) tmp[k++] = v[i++];
+  while (j < n) tmp[k++] = v[j++];
+  for (k = 0; k < n; k++) v[k] = tmp[k];
+}
+
+NATIVE(array_sort, "sort", 1) {
+  jsval cmp = ARG(0);
+  if (cmp != JS_UNDEFINED) require_callable(cmp);
+  jsval o = to_object(self);
+  uint64_t len = jsos_length_of(o);
+  if (len > (1u << 24)) jsos_trap("sorting more than 2^24 elements is not supported yet");
+  jsval items = jsos_env_new(len), tmp = jsos_env_new(len);
+  uint64_t n = 0;
+  for (uint64_t k = 0; k < len; k++)
+    if (HAS(o, k)) jsos_cell_values(js_as_cell(items))[n++] = GET(o, k);
+  merge_sort(cmp, jsos_cell_values(js_as_cell(items)), jsos_cell_values(js_as_cell(tmp)), n);
+  for (uint64_t k = 0; k < n; k++) SET(o, k, jsos_cell_values(js_as_cell(items))[k]);
+  for (uint64_t k = n; k < len; k++) DEL(o, k);
+  return o;
+}
+
+// ---------------------------------------------------------------- String
+
+// The string `this` (TODO: wrapper objects).
+static jsval this_string(jsval self, const char *method) {
+  require_object_coercible(self, method);
+  return jsos_to_string(self);
+}
+
+static jsval substring(jsval s, uint64_t from, uint64_t to) {
+  if (from >= to) return JSOS_STR(s_empty);
+  if (from == 0 && to == jsos_string_length(s)) return s;
+  jsos_cell *c = js_as_cell(s);
+  if (c->kind == JSOS_CELL_STR8) return jsos_string_latin1(jsos_cell_bytes(c) + from, (uint32_t)(to - from));
+  return jsos_string_utf16((const uint16_t *)jsos_cell_bytes(c) + from, (uint32_t)(to - from));
+}
+
+// Index of `pat` in `s` at or after `from`, or -1.
+static int64_t find_string(jsval s, jsval pat, uint64_t from) {
+  uint32_t n = jsos_string_length(s), m = jsos_string_length(pat);
+  for (uint64_t i = from; i + m <= n; i++) {
+    uint32_t j = 0;
+    while (j < m && jsos_string_at(s, (uint32_t)(i + j)) == jsos_string_at(pat, j)) j++;
+    if (j == m) return (int64_t)i;
+  }
+  return -1;
+}
+
+static int is_space(uint16_t c) {
+  return (c >= 9 && c <= 13) || c == 0x20 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A) ||
+         c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF;
+}
+
+NATIVE(string_to_string, "toString", 0) {
+  if (!js_is_string(self)) jsos_trap("TypeError: String.prototype.toString requires that 'this' be a String");
+  return self;
+}
+NATIVE(string_value_of, "valueOf", 0) {
+  if (!js_is_string(self)) jsos_trap("TypeError: String.prototype.valueOf requires that 'this' be a String");
+  return self;
+}
+NATIVE(string_call, "String", 1) { return argc ? jsos_to_string(argv[0]) : JSOS_STR(s_empty); }
+NATIVE(string_char_at, "charAt", 1) {
+  jsval s = this_string(self, "String.prototype.charAt");
+  double d = jsos_to_integer(ARG(0));
+  if (d < 0 || d >= jsos_string_length(s)) return JSOS_STR(s_empty);
+  return substring(s, (uint64_t)d, (uint64_t)d + 1);
+}
+NATIVE(string_char_code_at, "charCodeAt", 1) {
+  jsval s = this_string(self, "String.prototype.charCodeAt");
+  double d = jsos_to_integer(ARG(0));
+  if (d < 0 || d >= jsos_string_length(s)) return JS_CANON_NAN;
+  return jsos_num(jsos_string_at(s, (uint32_t)d));
+}
+NATIVE(string_at, "at", 1) {
+  jsval s = this_string(self, "String.prototype.at");
+  uint32_t len = jsos_string_length(s);
+  double d = jsos_to_integer(ARG(0));
+  if (d < 0) d += len;
+  if (d < 0 || d >= len) return JS_UNDEFINED;
+  return substring(s, (uint64_t)d, (uint64_t)d + 1);
+}
+NATIVE(string_index_of, "indexOf", 1) {
+  jsval s = this_string(self, "String.prototype.indexOf"), pat = jsos_to_string(ARG(0));
+  double d = jsos_to_integer(ARG(1));
+  uint32_t len = jsos_string_length(s);
+  uint64_t from = d < 0 ? 0 : d > len ? len : (uint64_t)d;
+  return jsos_num((double)find_string(s, pat, from));
+}
+NATIVE(string_last_index_of, "lastIndexOf", 1) {
+  jsval s = this_string(self, "String.prototype.lastIndexOf"), pat = jsos_to_string(ARG(0));
+  uint32_t len = jsos_string_length(s), m = jsos_string_length(pat);
+  double pos = js_to_number(ARG(1));
+  double d = pos != pos ? __builtin_inf() : jsos_to_integer(ARG(1));
+  int64_t start = d < 0 ? 0 : d > len ? len : (int64_t)d;
+  if (start + m > len) start = (int64_t)len - m;
+  for (int64_t i = start; i >= 0; i--)
+    if (find_string(s, pat, (uint64_t)i) == i) return jsos_num((double)i);
+  return jsos_num(-1);
+}
+NATIVE(string_includes, "includes", 1) {
+  jsval s = this_string(self, "String.prototype.includes"), pat = jsos_to_string(ARG(0));
+  double d = jsos_to_integer(ARG(1));
+  uint32_t len = jsos_string_length(s);
+  return js_bool(find_string(s, pat, d < 0 ? 0 : d > len ? len : (uint64_t)d) >= 0);
+}
+NATIVE(string_starts_with, "startsWith", 1) {
+  jsval s = this_string(self, "String.prototype.startsWith"), pat = jsos_to_string(ARG(0));
+  double d = jsos_to_integer(ARG(1));
+  uint32_t len = jsos_string_length(s), m = jsos_string_length(pat);
+  uint64_t start = d < 0 ? 0 : d > len ? len : (uint64_t)d;
+  if (start + m > len) return JS_FALSE;
+  return js_bool(jsos_string_eq(substring(s, start, start + m), pat) || m == 0);
+}
+NATIVE(string_ends_with, "endsWith", 1) {
+  jsval s = this_string(self, "String.prototype.endsWith"), pat = jsos_to_string(ARG(0));
+  uint32_t len = jsos_string_length(s), m = jsos_string_length(pat);
+  double d = ARG(1) == JS_UNDEFINED ? len : jsos_to_integer(ARG(1));
+  uint64_t end = d < 0 ? 0 : d > len ? len : (uint64_t)d;
+  if (m > end) return JS_FALSE;
+  return js_bool(m == 0 || jsos_string_eq(substring(s, end - m, end), pat));
+}
+NATIVE(string_slice, "slice", 2) {
+  jsval s = this_string(self, "String.prototype.slice");
+  uint64_t len = jsos_string_length(s);
+  return substring(s, jsos_relative_index(ARG(0), len, 0), jsos_relative_index(ARG(1), len, len));
+}
+NATIVE(string_substring, "substring", 2) {
+  jsval s = this_string(self, "String.prototype.substring");
+  uint32_t len = jsos_string_length(s);
+  double a = jsos_to_integer(ARG(0)), b = ARG(1) == JS_UNDEFINED ? len : jsos_to_integer(ARG(1));
+  a = a < 0 ? 0 : a > len ? len : a;
+  b = b < 0 ? 0 : b > len ? len : b;
+  return a < b ? substring(s, (uint64_t)a, (uint64_t)b) : substring(s, (uint64_t)b, (uint64_t)a);
+}
+static jsval trim(jsval self, int start, int end, const char *method) {
+  jsval s = this_string(self, method);
+  uint32_t lo = 0, hi = jsos_string_length(s);
+  if (start) while (lo < hi && is_space(jsos_string_at(s, lo))) lo++;
+  if (end) while (hi > lo && is_space(jsos_string_at(s, hi - 1))) hi--;
+  return substring(s, lo, hi);
+}
+NATIVE(string_trim, "trim", 0) { return trim(self, 1, 1, "String.prototype.trim"); }
+NATIVE(string_trim_start, "trimStart", 0) { return trim(self, 1, 0, "String.prototype.trimStart"); }
+NATIVE(string_trim_end, "trimEnd", 0) { return trim(self, 0, 1, "String.prototype.trimEnd"); }
+// Case mapping, exact for Latin-1 strings. TODO: Unicode case tables.
+static jsval change_case(jsval self, int upper, const char *method) {
+  jsval s = this_string(self, method);
+  if (js_as_cell(s)->kind != JSOS_CELL_STR8) jsos_trap("case mapping of non-Latin-1 strings is not supported yet");
+  uint32_t len = jsos_string_length(s);
+  uint16_t buf[256];  // mapped in chunks; ß -> SS may add a unit
+  jsval out = JSOS_STR(s_empty);
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < len; i++) {
+    uint16_t u = jsos_string_at(s, i);
+    if (upper) {
+      if ((u >= 'a' && u <= 'z') || (u >= 0xE0 && u <= 0xFE && u != 0xF7)) u -= 0x20;
+      else if (u == 0xFF) u = 0x178;
+      else if (u == 0xB5) u = 0x39C;
+      else if (u == 0xDF) {
+        buf[n++] = 'S';
+        u = 'S';
+      }
+    } else if ((u >= 'A' && u <= 'Z') || (u >= 0xC0 && u <= 0xDE && u != 0xD7)) {
+      u += 0x20;
+    }
+    buf[n++] = u;
+    if (n >= 254 || i + 1 == len) {
+      out = jsos_string_concat(out, jsos_string_utf16(buf, n));
+      n = 0;
+    }
+  }
+  return out;
+}
+NATIVE(string_to_upper_case, "toUpperCase", 0) { return change_case(self, 1, "String.prototype.toUpperCase"); }
+NATIVE(string_to_lower_case, "toLowerCase", 0) { return change_case(self, 0, "String.prototype.toLowerCase"); }
+NATIVE(string_concat, "concat", 1) {
+  jsval s = this_string(self, "String.prototype.concat");
+  for (uint64_t i = 0; i < argc; i++) s = jsos_string_concat(s, jsos_to_string(argv[i]));
+  return s;
+}
+NATIVE(string_repeat, "repeat", 1) {
+  jsval s = this_string(self, "String.prototype.repeat");
+  double n = jsos_to_integer(ARG(0));
+  if (n < 0 || n == __builtin_inf()) jsos_trap_with("RangeError: Invalid count value: ", jsos_num(n), "");
+  if (n * jsos_string_length(s) > JSOS_STRING_MAX) jsos_trap("RangeError: Invalid string length");
+  jsval out = JSOS_STR(s_empty);
+  for (uint64_t i = 0; i < (uint64_t)n; i++) out = jsos_string_concat(out, s);
+  return out;
+}
+static jsval pad(jsval self, uint64_t argc, const jsval *argv, int at_start, const char *method) {
+  jsval s = this_string(self, method);
+  double max = jsos_to_integer(ARG(0));
+  uint32_t len = jsos_string_length(s);
+  if (max <= len) return s;
+  jsval fill = ARG(1) == JS_UNDEFINED ? str(" ") : jsos_to_string(ARG(1));
+  uint32_t m = jsos_string_length(fill);
+  if (m == 0) return s;
+  if (max > JSOS_STRING_MAX) jsos_trap("RangeError: Invalid string length");
+  uint64_t need = (uint64_t)max - len;
+  jsval filler = JSOS_STR(s_empty);
+  while (jsos_string_length(filler) < need) filler = jsos_string_concat(filler, fill);
+  filler = substring(filler, 0, need);
+  return at_start ? jsos_string_concat(filler, s) : jsos_string_concat(s, filler);
+}
+NATIVE(string_pad_start, "padStart", 2) { return pad(self, argc, argv, 1, "String.prototype.padStart"); }
+NATIVE(string_pad_end, "padEnd", 2) { return pad(self, argc, argv, 0, "String.prototype.padEnd"); }
+NATIVE(string_split, "split", 2) {
+  jsval s = this_string(self, "String.prototype.split");
+  double lim = ARG(1) == JS_UNDEFINED ? 4294967295.0 : (double)(uint32_t)js_to_number(ARG(1));
+  jsval out = jsos_array_new(0);
+  if (lim == 0) return out;
+  if (ARG(0) == JS_UNDEFINED) {
+    jsos_array_init(out, 0, s);
+    return out;
+  }
+  if (js_is_object(ARG(0))) jsos_trap("String.prototype.split with a non-string separator is not supported yet");
+  jsval sep = jsos_to_string(ARG(0));
+  uint32_t len = jsos_string_length(s), m = jsos_string_length(sep);
+  uint64_t n = 0;
+  if (m == 0) {
+    for (uint32_t i = 0; i < len && n < lim; i++) jsos_array_init(out, n++, substring(s, i, i + 1));
+    return out;
+  }
+  uint64_t p = 0;
+  for (int64_t q; (q = find_string(s, sep, p)) >= 0 && n < lim; p = (uint64_t)q + m)
+    jsos_array_init(out, n++, substring(s, p, (uint64_t)q));
+  if (n < lim) jsos_array_init(out, n, substring(s, p, len));
+  return out;
+}
+
+// ---------------------------------------------------------------- Number, Boolean
+
+static double this_number(jsval self, const char *method) {
+  if (!js_is_number(self)) {
+    static char buf[128];
+    size_t n = 0;
+    const char *parts[] = {"TypeError: ", method, " requires that 'this' be a Number"};
+    for (int p = 0; p < 3; p++)
+      for (const char *s = parts[p]; *s && n < sizeof buf - 1; s++) buf[n++] = *s;
+    buf[n] = 0;
+    jsos_trap(buf);
+  }
+  return js_as_double(self);
+}
+
+NATIVE(number_call, "Number", 1) { return argc ? jsos_to_number(argv[0]) : jsos_num(0); }
+NATIVE(number_value_of, "valueOf", 0) { return jsos_num(this_number(self, "Number.prototype.valueOf")); }
+NATIVE(number_to_string, "toString", 1) {
+  double d = this_number(self, "Number.prototype.toString");
+  double radix = ARG(0) == JS_UNDEFINED ? 10 : jsos_to_integer(ARG(0));
+  if (radix < 2 || radix > 36) jsos_trap("RangeError: toString() radix must be between 2 and 36");
+  if (radix == 10 || d != d || d == __builtin_inf() || d == -__builtin_inf()) return jsos_to_string(self);
+  if (d != __builtin_trunc(d) || __builtin_fabs(d) > 9007199254740991.0)
+    jsos_trap("Number.prototype.toString with a radix is only supported for safe integers yet");
+  char buf[72];
+  int n = 0, neg = d < 0;
+  uint64_t u = (uint64_t)__builtin_fabs(d), r = (uint64_t)radix;
+  do {
+    buf[n++] = "0123456789abcdefghijklmnopqrstuvwxyz"[u % r];
+    u /= r;
+  } while (u);
+  if (neg) buf[n++] = '-';
+  for (int i = 0; i < n / 2; i++) {
+    char t = buf[i];
+    buf[i] = buf[n - 1 - i];
+    buf[n - 1 - i] = t;
+  }
+  return jsos_string_latin1((const uint8_t *)buf, (uint32_t)n);
+}
+NATIVE(number_is_integer, "isInteger", 1) {
+  jsval v = ARG(0);
+  if (!js_is_number(v)) return JS_FALSE;
+  double d = js_as_double(v);
+  return js_bool(d == d && d != __builtin_inf() && d != -__builtin_inf() && d == __builtin_trunc(d));
+}
+NATIVE(number_is_finite, "isFinite", 1) {
+  jsval v = ARG(0);
+  if (!js_is_number(v)) return JS_FALSE;
+  double d = js_as_double(v);
+  return js_bool(d == d && d != __builtin_inf() && d != -__builtin_inf());
+}
+NATIVE(number_is_nan, "isNaN", 1) {
+  jsval v = ARG(0);
+  return js_bool(js_is_number(v) && js_as_double(v) != js_as_double(v));
+}
+
+static int this_boolean(jsval self) {
+  if (self != JS_TRUE && self != JS_FALSE)
+    jsos_trap("TypeError: Boolean.prototype.valueOf requires that 'this' be a Boolean");
+  return self == JS_TRUE;
+}
+NATIVE(boolean_call, "Boolean", 1) { return js_bool(jsos_truthy(ARG(0))); }
+NATIVE(boolean_value_of, "valueOf", 0) { return js_bool(this_boolean(self)); }
+NATIVE(boolean_to_string, "toString", 0) { return jsos_to_string(js_bool(this_boolean(self))); }
+
+// ---------------------------------------------------------------- setup
+
+static jsval *const roots[] = {
+    &jsos_proto_object,    &jsos_proto_array,    &jsos_proto_function, &jsos_proto_map,
+    &jsos_proto_string,    &jsos_proto_number,   &jsos_proto_boolean,  &jsos_global_Object,
+    &jsos_global_Function, &jsos_global_Array,   &jsos_global_String,  &jsos_global_Number,
+    &jsos_global_Boolean,  &jsos_global_Map,
+};
+
+
+void jsos_runtime_init(void) {
+  for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) {
+    *roots[i] = JS_UNDEFINED;
+    jsos_gc_add_root(roots[i]);
+  }
+
+  jsval op = jsos_proto_object = jsos_new_object(JSOS_CLASS_OBJECT, OBJ_SLOTS, JS_NULL);
+  // Function.prototype is itself a function that returns undefined.
+  jsval fp = jsos_new_object(JSOS_CLASS_FUNCTION, FN_SLOTS, op);
+  jsos_slots(fp)[FN_DESC] = (uint64_t)(uintptr_t)&function_proto_call_desc;
+  jsos_slots(fp)[FN_ENV] = JS_UNDEFINED;
+  jsos_proto_function = fp;
+  jsos_proto_array = jsos_new_object(JSOS_CLASS_ARRAY, OBJ_SLOTS, op);
+  jsos_proto_string = jsos_object_new();
+  jsos_proto_number = jsos_object_new();
+  jsos_proto_boolean = jsos_object_new();
+
+  jsos_method(op, &object_to_string_desc);
+  jsos_method(op, &object_value_of_desc);
+  jsos_method(op, &object_has_own_property_desc);
+  jsos_method(op, &object_is_prototype_of_desc);
+  jsos_method(op, &object_property_is_enumerable_desc);
+  jsval object = jsos_global_Object = jsos_make_constructor(&object_call_desc, op);
+  jsos_method(object, &object_keys_desc);
+  jsos_method(object, &object_values_desc);
+  jsos_method(object, &object_entries_desc);
+  jsos_method(object, &object_assign_desc);
+  jsos_method(object, &object_get_prototype_of_desc);
+  jsos_method(object, &object_set_prototype_of_desc);
+  jsos_method(object, &object_create_desc);
+
+  jsos_method(fp, &function_to_string_desc);
+  jsos_method(fp, &function_call_method_desc);
+  jsos_method(fp, &function_apply_desc);
+  jsos_method(fp, &function_bind_desc);
+  jsos_global_Function = jsos_make_constructor(&function_call_desc, fp);
+
+  jsval ap = jsos_proto_array;
+  const jsos_fn_desc *array_methods[] = {
+      &array_at_desc,          &array_concat_desc,      &array_every_desc,      &array_fill_desc,
+      &array_filter_desc,      &array_find_desc,        &array_find_index_desc, &array_find_last_desc,
+      &array_find_last_index_desc, &array_for_each_desc, &array_includes_desc,  &array_index_of_desc,
+      &array_join_desc,        &array_last_index_of_desc, &array_map_desc,      &array_pop_desc,
+      &array_push_desc,        &array_reduce_desc,      &array_reduce_right_desc, &array_reverse_desc,
+      &array_shift_desc,       &array_slice_desc,       &array_some_desc,       &array_sort_desc,
+      &array_splice_desc,      &array_to_string_desc,   &array_unshift_desc,
+  };
+  for (size_t i = 0; i < sizeof array_methods / sizeof array_methods[0]; i++) jsos_method(ap, array_methods[i]);
+  jsval array = jsos_global_Array = jsos_make_constructor(&array_call_desc, ap);
+  jsos_method(array, &array_is_array_desc);
+  jsos_method(array, &array_of_desc);
+
+  jsval sp = jsos_proto_string;
+  const jsos_fn_desc *string_methods[] = {
+      &string_at_desc,         &string_char_at_desc,    &string_char_code_at_desc, &string_concat_desc,
+      &string_ends_with_desc,  &string_includes_desc,   &string_index_of_desc,     &string_last_index_of_desc,
+      &string_pad_end_desc,    &string_pad_start_desc,  &string_repeat_desc,       &string_slice_desc,
+      &string_split_desc,      &string_starts_with_desc, &string_substring_desc,   &string_to_string_desc,
+      &string_to_lower_case_desc, &string_to_upper_case_desc, &string_trim_desc,       &string_trim_end_desc,   &string_trim_start_desc,   &string_value_of_desc,
+  };
+  for (size_t i = 0; i < sizeof string_methods / sizeof string_methods[0]; i++) jsos_method(sp, string_methods[i]);
+  jsos_global_String = jsos_make_constructor(&string_call_desc, sp);
+
+  jsos_method(jsos_proto_number, &number_to_string_desc);
+  jsos_method(jsos_proto_number, &number_value_of_desc);
+  jsval number = jsos_global_Number = jsos_make_constructor(&number_call_desc, jsos_proto_number);
+  jsos_method(number, &number_is_integer_desc);
+  jsos_method(number, &number_is_finite_desc);
+  jsos_method(number, &number_is_nan_desc);
+
+  jsos_method(jsos_proto_boolean, &boolean_to_string_desc);
+  jsos_method(jsos_proto_boolean, &boolean_value_of_desc);
+  jsos_global_Boolean = jsos_make_constructor(&boolean_call_desc, jsos_proto_boolean);
+
+  jsos_map_init();
+}
