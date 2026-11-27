@@ -1,5 +1,5 @@
 // Collections with top-level bindings live (they sit in the `jsos_roots`
-// section). No heap values exist in JS yet, so this checks the plumbing.
+// section). strings.js checks that heap strings survive collections.
 import { print, gc } from "jsos:intrinsics";
 
 let a = 1;

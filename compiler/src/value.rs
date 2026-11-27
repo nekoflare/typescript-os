@@ -8,7 +8,8 @@ pub const FALSE: u64 = TAG_SPECIAL | 2;
 pub const TRUE: u64 = TAG_SPECIAL | 3;
 /// Marks an uninitialised `let`/`const` slot. Never a JS value.
 pub const HOLE: u64 = TAG_SPECIAL | 4;
-// 0xFFFC << 48 tags heap-cell pointers (only the runtime makes them so far).
+/// Tags a pointer to a cell (low 48 bits of the address).
+pub const TAG_CELL: u64 = 0xFFFC << 48;
 const CANON_NAN: u64 = 0x7FF8_0000_0000_0000;
 
 pub fn number_bits(n: f64) -> u64 {
@@ -19,3 +20,9 @@ pub fn number_bits(n: f64) -> u64 {
 pub fn imm(bits: u64) -> String {
     (bits as i64).to_string()
 }
+
+/// Cell header (runtime/src/gc.h): `{ u16 kind, u16 flags, u32 count }`.
+pub const CELL_STR8: u16 = 3;
+pub const CELL_STR16: u16 = 4;
+/// A cell in the program image rather than the GC heap.
+pub const CELL_STATIC: u16 = 1;

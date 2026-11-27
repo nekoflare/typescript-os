@@ -2,10 +2,9 @@
 // The kernel will provide its own version of this file.
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <sys/mman.h>
 #include "gc.h"
-#include "number.h"
+#include "jsstring.h"
 #include "platform.h"
 #include "value.h"
 
@@ -36,14 +35,15 @@ _Noreturn void jsos_trap(const char *msg) {
   abort();
 }
 
+// Prints ToString(v) as UTF-8 and a newline.
 jsval jsos_intrinsic_print(jsval v) {
-  char buf[64];
-  if (js_is_number(v)) jsos_number_to_string(js_as_double(v), buf);
-  else if (v == JS_UNDEFINED) strcpy(buf, "undefined");
-  else if (v == JS_NULL) strcpy(buf, "null");
-  else if (v == JS_TRUE) strcpy(buf, "true");
-  else if (v == JS_FALSE) strcpy(buf, "false");
-  else snprintf(buf, sizeof buf, "<value 0x%016llx>", (unsigned long long)v);
-  puts(buf);
+  jsval s = jsos_to_string(v);
+  size_t n = jsos_string_to_utf8(s, 0);
+  char *buf = malloc(n + 1);
+  if (!buf) jsos_trap("out of memory (print)");
+  jsos_string_to_utf8(s, buf);
+  buf[n] = '\n';
+  fwrite(buf, 1, n + 1, stdout);
+  free(buf);
   return JS_UNDEFINED;
 }

@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use crate::value::{CELL_STATIC, CELL_STR16, CELL_STR8};
+
 /// LLVM data layout for x86-64 ELF (what clang uses for x86_64-linux and x86_64-elf).
 const DATA_LAYOUT: &str = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128";
 
@@ -11,6 +13,7 @@ pub struct ModuleBuilder {
     globals: Vec<String>,
     functions: Vec<String>,
     strings: HashMap<String, String>,
+    js_strings: HashMap<Vec<u16>, String>,
 }
 
 impl ModuleBuilder {
@@ -24,19 +27,37 @@ impl ModuleBuilder {
             return name.clone();
         }
         let name = format!("@.str.{}", self.strings.len());
-        let mut body = String::new();
-        for &b in s.as_bytes() {
-            if (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\' {
-                body.push(b as char);
-            } else {
-                body.push_str(&format!("\\{b:02X}"));
-            }
-        }
+        let body = escape_bytes(s.as_bytes());
         self.globals.push(format!(
             "{name} = private unnamed_addr constant [{} x i8] c\"{body}\\00\"",
             s.len() + 1
         ));
         self.strings.insert(s.to_string(), name.clone());
+        name
+    }
+
+    /// Intern a JS string constant: a static string cell (runtime/src/jsstring.c)
+    /// holding these UTF-16 code units. Returns its global name.
+    pub fn js_string(&mut self, units: &[u16]) -> String {
+        if let Some(name) = self.js_strings.get(units) {
+            return name.clone();
+        }
+        let name = format!("@.jsstr.{}", self.js_strings.len());
+        let len = units.len();
+        // Latin-1 when every unit fits: the runtime relies on this (jsstring.c).
+        let (kind, ty, data) = if units.iter().all(|&u| u <= 0xFF) {
+            let bytes: Vec<u8> = units.iter().map(|&u| u as u8).collect();
+            (CELL_STR8, format!("[{len} x i8]"), format!("c\"{}\"", escape_bytes(&bytes)))
+        } else {
+            let items: Vec<String> = units.iter().map(|&u| format!("i16 {}", u as i16)).collect();
+            (CELL_STR16, format!("[{len} x i16]"), format!("[{}]", items.join(", ")))
+        };
+        let data = if len == 0 { "zeroinitializer".to_string() } else { data };
+        self.globals.push(format!(
+            "{name} = private unnamed_addr constant {{ i16, i16, i32, {ty} }} \
+             {{ i16 {kind}, i16 {CELL_STATIC}, i32 {len}, {ty} {data} }}, align 16"
+        ));
+        self.js_strings.insert(units.to_vec(), name.clone());
         name
     }
 
@@ -61,6 +82,19 @@ impl ModuleBuilder {
         out += "\n";
         out
     }
+}
+
+/// Bytes for an LLVM `c"..."` literal.
+fn escape_bytes(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for &b in bytes {
+        if (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("\\{b:02X}"));
+        }
+    }
+    out
 }
 
 pub struct FunctionBuilder {

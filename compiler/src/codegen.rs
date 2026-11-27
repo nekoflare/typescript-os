@@ -13,7 +13,7 @@ use oxc_syntax::operator::{
 };
 
 use crate::ir::{FunctionBuilder, ModuleBuilder};
-use crate::value::{imm, number_bits, FALSE, HOLE, NULL, TRUE, UNDEFINED};
+use crate::value::{imm, number_bits, FALSE, HOLE, NULL, TAG_CELL, TRUE, UNDEFINED};
 
 pub struct CompileError {
     pub span: Span,
@@ -56,6 +56,9 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_neg(i64)",
     "declare i64 @jsos_not(i64)",
     "declare i64 @jsos_to_number(i64)",
+    "declare i64 @jsos_to_string(i64)",
+    "declare i64 @jsos_string_concat(i64, i64)",
+    "declare i64 @jsos_typeof(i64)",
     "declare i32 @jsos_truthy(i64)",
     "declare i32 @jsos_is_nullish(i64)",
     "declare void @jsos_trap(ptr) noreturn",
@@ -634,6 +637,11 @@ impl Compiler {
             Expression::NumericLiteral(n) => c(number_bits(n.value)),
             Expression::BooleanLiteral(b) => c(if b.value { TRUE } else { FALSE }),
             Expression::NullLiteral(_) => c(NULL),
+            Expression::StringLiteral(lit) => {
+                let units: Vec<u16> = lit.value.encode_utf16().collect();
+                self.string_const(cx, &units)
+            }
+            Expression::TemplateLiteral(t) => self.template(cx, t)?,
             Expression::ParenthesizedExpression(p) => self.expr(cx, &p.expression)?,
             Expression::Identifier(id) => self.load_ident(cx, id)?,
             Expression::SequenceExpression(s) => {
@@ -651,6 +659,14 @@ impl Compiler {
                     message: format!("operator `{}` is not supported yet", b.operator.as_str()),
                 })?;
                 cx.fb.value(&format!("call i64 @jsos_{op}(i64 {l}, i64 {r})"))
+            }
+            Expression::UnaryExpression(u) if u.operator == UnaryOperator::Typeof => {
+                if let Some(name) = self.static_typeof(cx, &u.argument) {
+                    let units: Vec<u16> = name.encode_utf16().collect();
+                    return Ok(self.string_const(cx, &units));
+                }
+                let v = self.expr(cx, &u.argument)?;
+                cx.fb.value(&format!("call i64 @jsos_typeof(i64 {v})"))
             }
             Expression::UnaryExpression(u) => {
                 let v = self.expr(cx, &u.argument)?;
@@ -723,6 +739,58 @@ impl Compiler {
                 c(UNDEFINED)
             }
             other => return err(other.span(), "unsupported expression"),
+        })
+    }
+
+    /// A NaN-boxed pointer to a static string cell with these code units.
+    fn string_const(&mut self, cx: &mut FnCtx, units: &[u16]) -> String {
+        let g = self.module.js_string(units);
+        let p = cx.fb.value(&format!("ptrtoint ptr {g} to i64"));
+        let low = cx.fb.value(&format!("and i64 {p}, {}", (1u64 << 48) - 1));
+        cx.fb.value(&format!("or i64 {low}, {}", c(TAG_CELL)))
+    }
+
+    /// `a${x}b`: each substitution is evaluated and converted with ToString
+    /// in order, then everything is concatenated.
+    fn template(&mut self, cx: &mut FnCtx, t: &TemplateLiteral) -> Result<String> {
+        let quasi = |i: usize| -> Vec<u16> {
+            // `cooked` is only missing for invalid escapes, which the parser
+            // rejects in untagged templates.
+            t.quasis[i].value.cooked.as_ref().map(|s| s.encode_utf16().collect()).unwrap_or_default()
+        };
+        let first = quasi(0);
+        let mut acc = self.string_const(cx, &first);
+        for (i, e) in t.expressions.iter().enumerate() {
+            let v = self.expr(cx, e)?;
+            let s = cx.fb.value(&format!("call i64 @jsos_to_string(i64 {v})"));
+            acc = cx.fb.value(&format!("call i64 @jsos_string_concat(i64 {acc}, i64 {s})"));
+            let q = quasi(i + 1);
+            if !q.is_empty() {
+                let q = self.string_const(cx, &q);
+                acc = cx.fb.value(&format!("call i64 @jsos_string_concat(i64 {acc}, i64 {q})"));
+            }
+        }
+        Ok(acc)
+    }
+
+    /// `typeof` of something that isn't a runtime value here: an undeclared
+    /// name (no ReferenceError, just "undefined") or a function, which can't be
+    /// a value yet.
+    fn static_typeof(&self, cx: &FnCtx, e: &Expression) -> Option<&'static str> {
+        let mut e = e;
+        while let Expression::ParenthesizedExpression(p) = e {
+            e = &p.expression;
+        }
+        let Expression::Identifier(id) = e else { return None };
+        let name = id.name.as_str();
+        if cx.lookup(name).is_some() {
+            return None;
+        }
+        Some(match name {
+            "undefined" | "NaN" | "Infinity" => return None,
+            "Promise" => "function",
+            _ if self.functions.contains_key(name) || self.intrinsics.contains_key(name) => "function",
+            _ => "undefined",
         })
     }
 

@@ -1,7 +1,9 @@
 // Core JS operators on primitive values. Freestanding: no libc.
-// Strings and objects don't exist yet, so ToPrimitive is the identity.
+// Objects don't exist yet, so ToPrimitive is the identity.
 #include "value.h"
 #include "jsmath.h"
+#include "jsstring.h"
+#include "platform.h"
 
 double js_to_number(jsval v) {
   if (js_is_number(v)) return js_as_double(v);
@@ -9,34 +11,50 @@ double js_to_number(jsval v) {
   case JS_NULL:
   case JS_FALSE: return 0.0;
   case JS_TRUE: return 1.0;
-  default: return __builtin_nan("");  // undefined
+  case JS_UNDEFINED: return __builtin_nan("");
   }
+  if (js_is_string(v)) jsos_trap("ToNumber of a string is not supported yet");
+  jsos_trap("ToNumber: unsupported value (objects are not supported yet)");
 }
 
 #define NUM(v) js_to_number(v)
 #define BINOP(name, expr) \
   jsval jsos_##name(jsval a, jsval b) { double x = NUM(a), y = NUM(b); return expr; }
 
-BINOP(add, js_from_double(x + y))
+jsval jsos_add(jsval a, jsval b) {
+  if (js_is_number(a) && js_is_number(b)) return js_from_double(js_as_double(a) + js_as_double(b));
+  if (js_is_string(a) || js_is_string(b)) return jsos_string_concat(jsos_to_string(a), jsos_to_string(b));
+  return js_from_double(NUM(a) + NUM(b));
+}
 BINOP(sub, js_from_double(x - y))
 BINOP(mul, js_from_double(x * y))
 BINOP(div, js_from_double(x / y))
 BINOP(mod, js_from_double(jsos_fmod(x, y)))
-BINOP(lt, js_bool(x < y))
-BINOP(gt, js_bool(x > y))
-BINOP(le, js_bool(x <= y))
-BINOP(ge, js_bool(x >= y))
+// Relational comparison: two strings compare by code units, anything else
+// as numbers (NaN compares false).
+#define RELOP(name, op)                                                            \
+  jsval jsos_##name(jsval a, jsval b) {                                            \
+    if (js_is_string(a) && js_is_string(b)) return js_bool(jsos_string_cmp(a, b) op 0); \
+    return js_bool(NUM(a) op NUM(b));                                              \
+  }
+RELOP(lt, <)
+RELOP(gt, >)
+RELOP(le, <=)
+RELOP(ge, >=)
 
 jsval jsos_strict_eq(jsval a, jsval b) {
   if (js_is_number(a) && js_is_number(b)) return js_bool(js_as_double(a) == js_as_double(b));
+  if (js_is_string(a) && js_is_string(b)) return js_bool(jsos_string_eq(a, b));
   return js_bool(a == b);
 }
 jsval jsos_strict_ne(jsval a, jsval b) { return jsos_strict_eq(a, b) == JS_TRUE ? JS_FALSE : JS_TRUE; }
 
-// Loose equality for the primitives that exist so far (numbers, booleans,
-// null, undefined). Strings and objects will need ToPrimitive here.
+// Loose equality for primitives. Two strings compare as strings; any other
+// mix of numbers, booleans and strings compares as numbers. Objects will
+// need ToPrimitive here.
 jsval jsos_loose_eq(jsval a, jsval b) {
   if (js_is_nullish(a) || js_is_nullish(b)) return js_bool(js_is_nullish(a) && js_is_nullish(b));
+  if (js_is_string(a) && js_is_string(b)) return js_bool(jsos_string_eq(a, b));
   return js_bool(js_to_number(a) == js_to_number(b));
 }
 jsval jsos_loose_ne(jsval a, jsval b) { return jsos_loose_eq(a, b) == JS_TRUE ? JS_FALSE : JS_TRUE; }
@@ -77,6 +95,7 @@ jsval jsos_shr(jsval a, jsval b) { return js_from_double(to_uint32(a) >> (to_uin
 
 int jsos_truthy(jsval v) {
   if (js_is_number(v)) { double d = js_as_double(v); return d == d && d != 0.0; }
+  if (js_is_string(v)) return jsos_string_length(v) != 0;
   return v == JS_TRUE;
 }
 int jsos_is_nullish(jsval v) { return js_is_nullish(v); }
@@ -84,3 +103,21 @@ int jsos_is_nullish(jsval v) { return js_is_nullish(v); }
 jsval jsos_neg(jsval v) { return js_from_double(-NUM(v)); }
 jsval jsos_not(jsval v) { return js_bool(!jsos_truthy(v)); }
 jsval jsos_to_number(jsval v) { return js_from_double(NUM(v)); }
+
+JSOS_STATIC_STRING(s_number, "number");
+JSOS_STATIC_STRING(s_string, "string");
+JSOS_STATIC_STRING(s_boolean, "boolean");
+JSOS_STATIC_STRING(s_undefined, "undefined");
+JSOS_STATIC_STRING(s_object, "object");
+
+jsval jsos_typeof(jsval v) {
+  if (js_is_number(v)) return JSOS_STR(s_number);
+  if (js_is_string(v)) return JSOS_STR(s_string);
+  switch (v) {
+  case JS_TRUE:
+  case JS_FALSE: return JSOS_STR(s_boolean);
+  case JS_UNDEFINED: return JSOS_STR(s_undefined);
+  case JS_NULL: return JSOS_STR(s_object);
+  }
+  jsos_trap("typeof: unsupported value");
+}

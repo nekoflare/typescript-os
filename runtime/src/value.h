@@ -6,7 +6,7 @@
 //
 //   0xFFF9 | payload   special: 0 undefined, 1 null, 2 false, 3 true,
 //                      4 hole (uninitialised let/const slot; never a JS value)
-//   0xFFFC | address   pointer to a heap cell (gc.h): the low 48 bits of the
+//   0xFFFC | address   pointer to a cell (gc.h; heap or static): the low 48 bits of the
 //                      address, sign-extended back, so higher-half kernel
 //                      addresses work too
 //   0xFFFA, 0xFFFB, 0xFFFD..0xFFFF  reserved (int32, ... later)

@@ -18,7 +18,9 @@
 //    to constants (to an i1, say), so the section isn't always an array of
 //    jsvals. Such a global never holds a pointer, so nothing is lost;
 //  - slots registered with jsos_gc_add_root.
-// Cells themselves are traced precisely. A collection happens only inside
+// Cells themselves are traced precisely. A value may also point to a static
+// cell outside the heap (JSOS_CELL_STATIC, e.g. a string literal); marking
+// skips those. A collection happens only inside
 // jsos_gc_alloc (or an explicit jsos_gc_collect) and sweeps eagerly.
 #include "gc.h"
 #include "platform.h"
@@ -244,7 +246,11 @@ static jsos_cell *alloc_large(size_t size) {
 }
 
 static size_t payload_bytes(uint32_t kind, uint32_t count) {
-  return kind == JSOS_CELL_VALUES ? (size_t)count * sizeof(jsval) : count;
+  switch (kind) {
+  case JSOS_CELL_VALUES: return (size_t)count * sizeof(jsval);
+  case JSOS_CELL_STR16: return (size_t)count * 2;
+  default: return count;
+  }
 }
 
 jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
@@ -274,7 +280,7 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
   stats.in_use_bytes += cell_size;
 
   __builtin_memset(c, 0, size);
-  c->kind = kind;
+  c->kind = (uint16_t)kind;
   c->count = count;
   if (kind == JSOS_CELL_VALUES)
     for (uint32_t i = 0; i < count; i++) jsos_cell_values(c)[i] = JS_UNDEFINED;
@@ -292,6 +298,7 @@ static inline size_t cell_index(block *b, jsos_cell *c) {
 }
 
 static void mark_cell(jsos_cell *c) {
+  if (c->flags & JSOS_CELL_STATIC) return;
   block *b = block_of(c);
   size_t i = cell_index(b, c);
   uint64_t bit = 1ull << (i & 63);

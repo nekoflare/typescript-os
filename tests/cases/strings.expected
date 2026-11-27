@@ -1,0 +1,65 @@
+hello
+single
+
+tab	here, quote " and \ backslash
+café ÿ
+snow ☃ and 😀
+lone � surrogate
+ab
+n=42
+1.5x
+0
+1e+21 1e-7 0.1
+null|undefined|true|false
+33
+123
+wide ☃ and narrow
+narrow and wide ☃
+0123456789
+hello world!
+123
+null undefined 0.3333333333333333 true
+no substitutions
+
+nested inner world end
+multi
+line
+true
+false
+true
+true
+true
+true
+false
+true
+false
+false
+true
+false
+true
+false
+true
+true
+true
+false
+true
+true
+true
+false
+fallback
+y
+
+string
+number
+boolean
+undefined
+object
+undefined
+function
+function
+string
+1
+2
+0
+kept 1
+1999/1999

@@ -10,14 +10,20 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - The compiler emits textual LLVM IR; no `inkwell`/`llvm-sys` bindings.
 - `async`, `await` and `Promise` trap when they run (to revisit later).
 - The CPU target is x86-64-v3 (AVX2, FMA, BMI2, ...): the runtime and generated code may assume it. Everything is built with `-march=x86-64-v3`.
+- Strings are UTF-16 code units (as JS requires), stored one byte per unit when all fit in Latin-1 (`STR8`) and two otherwise (`STR16`), like V8. Literals are static cells in the program image, flagged so the GC skips them.
 - Memory: a non-moving mark-sweep GC (JavaScriptCore-style) that scans the stack and registers conservatively and traces heap cells precisely. Cell pointers are NaN-boxed with tag 0xFFFC.
 - Plan: a bundler (esbuild/rollup) resolves npm imports into a single file before `jsosc` sees it.
 
 ## Compiler: language features
 
 ### Values and types
-- [ ] Strings (literals, concatenation, `+` with strings, comparisons)
-- [ ] Template literals
+- [x] Strings: literals (exact UTF-16, lone surrogates included), `+` / `+=` concatenation with ToString, `===`/`==`, relational comparison by code units, truthiness, `switch` on strings
+- [x] Template literals (untagged)
+- [ ] Tagged templates
+- [ ] ToNumber of a string (`"5" * 2`, `"1" == 1`, `+"x"`) traps: needs StringToNumber with correctly rounded decimal parsing
+- [ ] String `length`, indexing and methods (need property access)
+- [ ] Ropes: `s += x` in a loop copies the whole string each time (quadratic)
+- [ ] String interning and hashing (for property keys)
 - [ ] Objects (literals, property get/set, hidden classes/shapes)
 - [ ] Arrays
 - [ ] Prototypes, `this`, `new`, classes
@@ -51,8 +57,10 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 ### Operators
 - [x] `==` / `!=` for numbers, booleans, null, undefined
-- [ ] `==` / `!=` with strings and objects (ToPrimitive, string-to-number)
-- [ ] `typeof`, `instanceof`, `in`, `delete`
+- [x] `==` / `!=` with strings (string-to-number still traps, see above)
+- [ ] `==` / `!=` with objects (ToPrimitive)
+- [x] `typeof` (an undeclared name gives `"undefined"`; top-level functions and intrinsics give `"function"` at compile time)
+- [ ] `instanceof`, `in`, `delete`
 - [x] `**` and `**=` (with JS's NaN and ±1 ** ±Infinity rules)
 - [x] Bitwise ops `& | ^ ~ << >> >>>` and compound forms (exact ToInt32/ToUint32)
 - [x] Logical assignment `&&= ||= ??=` (to variables)
@@ -74,7 +82,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 - [x] Heap allocator (`gc.c`): 64 KiB aligned blocks from the platform, 32 size classes (16 B to 8 KiB) with free lists, larger cells get their own blocks
 - [x] Mark-sweep GC: conservative over the stack, callee-saved registers and the `jsos_roots` section (JS top-level bindings), precise over cells and `jsos_gc_add_root` slots; collects when the heap reaches 2x the last live size (at least 4 MiB)
-- [ ] Cell kinds are only `VALUES` (all traced) and `BYTES` (not traced); objects/strings/closures will need their own layouts and trace functions
+- [ ] Cell kinds are `VALUES` (all traced), `BYTES`, `STR8` and `STR16` (not traced); objects/closures will need their own layouts and trace functions
 - [ ] Conservative-scan risk: LLVM could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
 - [ ] Sweeping is eager (the whole heap per collection); lazy sweeping per block when pause times matter
 - [ ] Incremental/generational collection (sticky mark bits fit this design)
@@ -85,6 +93,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Exact ECMAScript `Number::toString` (radix 10) in freestanding `number.c`: shortest round-trip digits via Burger & Dybvig on bignums (fuzzed against node on ~450k values)
 - [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
 - [ ] Radix other than 10 (`n.toString(2)`), `toFixed`/`toPrecision`/`toExponential` (need strings first)
+- [ ] `print` writes ToString(v), so `print(-0)` gives `0` where node's `console.log` gives `-0`
 - [ ] Kernel C build: provide `memcpy`/`memset`/`memmove` (clang emits calls to them even with `-ffreestanding`) and build with `-fno-stack-protector`
 - [x] Own `fmod` and `pow` in freestanding `jsmath.c` (no libm; the test build no longer links `-lm`). `fmod` is exact (0 mismatches vs node on ~700k pairs); `pow` is musl's Arm pow
 - [x] `pow` uses FMA (x86-64-v3) and matches V8 in all but 4 of ~700k fuzzed pairs
