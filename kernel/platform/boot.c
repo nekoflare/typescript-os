@@ -1,0 +1,198 @@
+// Kernel platform layer (replaces runtime/src/host.c): Limine entry point,
+// memory for the GC heap, serial output, traps.
+#include <stddef.h>
+#include <stdint.h>
+#include "../../runtime/src/gc.h"
+#include "../../runtime/src/jsstring.h"
+#include "../../runtime/src/platform.h"
+#include "../../runtime/src/value.h"
+#include "limine.h"
+
+void jsos_main(void);  // the compiled TypeScript
+
+// ---------------------------------------------------------------- Limine
+
+#define REQUEST __attribute__((used, section(".limine_requests"))) static volatile
+
+__attribute__((used, section(".limine_requests_start"))) static volatile uint64_t
+    requests_start[] = LIMINE_REQUESTS_START_MARKER;
+__attribute__((used, section(".limine_requests_end"))) static volatile uint64_t
+    requests_end[] = LIMINE_REQUESTS_END_MARKER;
+
+REQUEST uint64_t base_revision[] = LIMINE_BASE_REVISION(6);
+REQUEST struct limine_hhdm_request hhdm_request = {.id = LIMINE_HHDM_REQUEST_ID};
+REQUEST struct limine_memmap_request memmap_request = {.id = LIMINE_MEMMAP_REQUEST_ID};
+
+// ---------------------------------------------------------------- port I/O
+
+static inline void outb(uint16_t port, uint8_t v) { __asm__ volatile("outb %0, %1" ::"a"(v), "Nd"(port)); }
+static inline uint8_t inb(uint16_t port) {
+  uint8_t v;
+  __asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port));
+  return v;
+}
+
+_Noreturn static void halt(void) {
+  for (;;) __asm__ volatile("cli; hlt");
+}
+
+// QEMU's isa-debug-exit device (-device isa-debug-exit,iobase=0xf4): QEMU
+// exits with status (code << 1) | 1. On real hardware nothing listens there.
+static void qemu_exit(uint8_t code) { outb(0xF4, code); }
+
+// ---------------------------------------------------------------- serial (COM1)
+
+#define COM1 0x3F8
+
+static void serial_init(void) {
+  outb(COM1 + 1, 0x00);  // no interrupts
+  outb(COM1 + 3, 0x80);  // DLAB on: next two bytes set the divisor
+  outb(COM1 + 0, 0x01);  // 115200 baud
+  outb(COM1 + 1, 0x00);
+  outb(COM1 + 3, 0x03);  // 8 bits, no parity, one stop bit
+  outb(COM1 + 2, 0xC7);  // FIFOs on and cleared
+  outb(COM1 + 4, 0x03);  // DTR, RTS
+}
+
+static void serial_write(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    while (!(inb(COM1 + 5) & 0x20)) {}  // wait for an empty transmit register
+    outb(COM1, (uint8_t)s[i]);
+  }
+}
+
+static void serial_puts(const char *s) {
+  size_t n = 0;
+  while (s[n]) n++;
+  serial_write(s, n);
+}
+
+// ---------------------------------------------------------------- runtime hooks
+
+_Noreturn void jsos_trap(const char *msg) {
+  serial_puts("jsos trap: ");
+  serial_puts(msg);
+  serial_puts("\n");
+  qemu_exit(1);
+  halt();
+}
+
+// Prints ToString(v) as UTF-8 and a newline.
+jsval jsos_intrinsic_print(jsval v) {
+  jsval s = jsos_to_string(v);
+  size_t n = jsos_string_to_utf8(s, 0);
+  // A GC'd buffer: it stays alive while on our stack and is reclaimed after.
+  char *buf = (char *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)n + 1));
+  jsos_string_to_utf8(s, buf);
+  buf[n] = '\n';
+  serial_write(buf, n + 1);
+  return JS_UNDEFINED;
+}
+
+// The GC heap is carved out of the largest usable region of physical memory,
+// reached through Limine's higher-half direct map. A bump allocator for now:
+// freed blocks are not reused (see TODO.md).
+static uintptr_t heap_next, heap_end;
+
+static void heap_init(void) {
+  if (!hhdm_request.response || !memmap_request.response) jsos_trap("Limine gave no memory map");
+  uint64_t best_base = 0, best_len = 0;
+  struct limine_memmap_response *mm = memmap_request.response;
+  for (uint64_t i = 0; i < mm->entry_count; i++) {
+    struct limine_memmap_entry *e = mm->entries[i];
+    if (e->type == LIMINE_MEMMAP_USABLE && e->length > best_len) {
+      best_base = e->base;
+      best_len = e->length;
+    }
+  }
+  if (!best_len) jsos_trap("no usable memory");
+  heap_next = best_base + hhdm_request.response->offset;
+  heap_end = heap_next + best_len;
+}
+
+void *jsos_platform_alloc(size_t bytes, size_t align) {
+  uintptr_t p = (heap_next + align - 1) & ~(uintptr_t)(align - 1);
+  if (p < heap_next || p > heap_end || heap_end - p < bytes) return 0;
+  heap_next = p + bytes;
+  __builtin_memset((void *)p, 0, bytes);  // usable memory isn't zeroed by Limine
+  return (void *)p;
+}
+
+void jsos_platform_free(void *p, size_t bytes) {
+  (void)p;
+  (void)bytes;
+}
+
+// ---------------------------------------------------------------- entry
+
+#define STACK_SIZE 0x100000
+#define STR_(x) #x
+#define STR(x) STR_(x)
+// Not static: _start refers to these by name.
+__attribute__((aligned(16))) uint8_t kernel_stack[STACK_SIZE];
+
+// Called by _start on kernel_stack with SSE and AVX enabled.
+__attribute__((used, noreturn)) void kmain(void) {
+  serial_init();
+  if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision)) jsos_trap("Limine base revision 6 not supported");
+  heap_init();
+  jsos_gc_init(kernel_stack + STACK_SIZE);
+  jsos_main();
+  qemu_exit(0);
+  halt();
+}
+
+// Limine enters here (interrupts off, no IDT, SSE off). Everything else is
+// compiled for x86-64-v3 and may use AVX, so this part is assembly: check
+// that the CPU has x86-64-v3, enable SSE and AVX, switch to our own stack.
+__asm__(
+    ".text\n"
+    ".global _start\n"
+    "_start:\n"
+    // CPUID.1:ECX needs FMA (12), MOVBE (22), XSAVE (26), AVX (28), F16C (29).
+    "  mov $1, %eax\n"
+    "  cpuid\n"
+    "  and $0x34401000, %ecx\n"
+    "  cmp $0x34401000, %ecx\n"
+    "  jne .Lno_v3\n"
+    // CPUID.7.0:EBX needs BMI1 (3), AVX2 (5), BMI2 (8).
+    "  mov $7, %eax\n"
+    "  xor %ecx, %ecx\n"
+    "  cpuid\n"
+    "  and $0x128, %ebx\n"
+    "  cmp $0x128, %ebx\n"
+    "  jne .Lno_v3\n"
+    // CR0: clear EM (2), set MP (1) and NE (5).
+    "  mov %cr0, %rax\n"
+    "  and $~0x4, %rax\n"
+    "  or $0x22, %rax\n"
+    "  mov %rax, %cr0\n"
+    // CR4: OSFXSR (9), OSXMMEXCPT (10), OSXSAVE (18).
+    "  mov %cr4, %rax\n"
+    "  or $0x40600, %rax\n"
+    "  mov %rax, %cr4\n"
+    // XCR0: x87, SSE and AVX state.
+    "  xor %ecx, %ecx\n"
+    "  xgetbv\n"
+    "  or $7, %eax\n"
+    "  xsetbv\n"
+    "  lea kernel_stack+" STR(STACK_SIZE) "(%rip), %rsp\n"
+    "  xor %ebp, %ebp\n"
+    "  call kmain\n"
+    // Not x86-64-v3: say so on COM1 (unconfigured, which QEMU doesn't mind) and halt.
+    ".Lno_v3:\n"
+    "  lea .Lno_v3_msg(%rip), %rsi\n"
+    "  mov $0x3F8, %dx\n"
+    "1:\n"
+    "  lodsb\n"
+    "  test %al, %al\n"
+    "  jz 2f\n"
+    "  outb %al, %dx\n"
+    "  jmp 1b\n"
+    "2:\n"
+    "  cli\n"
+    "  hlt\n"
+    "  jmp 2b\n"
+    ".section .rodata\n"
+    ".Lno_v3_msg: .asciz \"jsos: this CPU lacks x86-64-v3 (AVX2, BMI2, FMA, ...)\\n\"\n"
+    ".text\n");

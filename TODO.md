@@ -89,13 +89,13 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Incremental/generational collection (sticky mark bits fit this design)
 - [ ] Empty blocks beyond a pool of 16 go back to the platform, but the block map's tombstones only clear when it grows
 - [ ] Finalizers and weak references (`WeakRef`, `FinalizationRegistry`, `WeakMap`)
-- [ ] Kernel platform layer must provide `jsos_platform_alloc`/`free` (page allocator), the stack base, and the linker script must keep `jsos_roots` and define `__start_jsos_roots`/`__stop_jsos_roots`
+- [x] Kernel platform layer (`kernel/platform/boot.c`) provides `jsos_platform_alloc`, the stack base and the traps; `kernel/linker.ld` keeps `jsos_roots` and defines `__start_jsos_roots`/`__stop_jsos_roots`
 - [ ] GC with more than one thread/CPU (currently single-threaded; interrupt handlers must not allocate)
 - [x] Exact ECMAScript `Number::toString` (radix 10) in freestanding `number.c`: shortest round-trip digits via Burger & Dybvig on bignums (fuzzed against node on ~450k values)
 - [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
 - [ ] Radix other than 10 (`n.toString(2)`), `toFixed`/`toPrecision`/`toExponential` (need strings first)
 - [ ] `print` writes ToString(v), so `print(-0)` gives `0` where node's `console.log` gives `-0`
-- [ ] Kernel C build: provide `memcpy`/`memset`/`memmove` (clang emits calls to them even with `-ffreestanding`) and build with `-fno-stack-protector`
+- [x] Kernel C build: `memcpy`/`memset`/`memmove`/`memcmp` in `kernel/platform/libc.c`; `-fno-stack-protector`, `-fno-math-errno` (else `__builtin_fma` becomes a call to `fma`)
 - [x] Own `fmod` and `pow` in freestanding `jsmath.c` (no libm; the test build no longer links `-lm`). `fmod` is exact (0 mismatches vs node on ~700k pairs); `pow` is musl's Arm pow
 - [x] `pow` uses FMA (x86-64-v3) and matches V8 in all but 4 of ~700k fuzzed pairs
 - [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
@@ -109,13 +109,20 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Report more than the first error
 - [ ] test262 harness
 - [x] x86-64 data layout in the emitted IR; code generated for x86-64-v3 via `-march`
-- [ ] Target triple: still left to clang (host tests vs the kernel's `x86_64-unknown-none-elf`); add a `--target` flag when the kernel build exists
+- [x] Target triple left to clang (host tests vs the kernel's `x86_64-unknown-none-elf`): the same IR works for both. Functions are `noredzone` because clang's `-mno-red-zone` doesn't apply to `.ll` input
 - [ ] Optimisations: type-specialised fast paths, inline number ops
 
 ## Kernel / boot
 
-- [x] First CPU target: x86-64-v3 (QEMU needs `-cpu host` or `-cpu Haswell` or newer)
-- [ ] Bootloader (Limine or Multiboot2), entry stub, linker script
-- [ ] Kernel platform layer replacing `runtime/src/host.c`
-- [ ] Intrinsics: port I/O, MMIO / volatile access, inline asm, interrupts
-- [ ] Serial "hello" from TS in QEMU
+`kernel/`: `make run` boots it in QEMU (KVM only, `-cpu host`), `make test` (also run by `cargo test`) checks its serial output.
+
+- [x] First CPU target: x86-64-v3 (QEMU needs KVM with `-cpu host` on a Haswell or newer host); `_start` checks CPUID and says so on COM1 otherwise
+- [x] Limine (base revision 6, BIOS and UEFI ISO), `_start` in assembly (enables SSE/AVX via CR0/CR4/XCR0, switches to a 1 MiB stack), linker script
+- [x] Kernel platform layer replacing `runtime/src/host.c` (`kernel/platform/boot.c`): COM1 serial for `print`, traps print to serial and halt
+- [x] Serial "hello" from TS in QEMU (`kernel/src/main.ts`, compiled with `tsc` then `jsosc`)
+- [ ] Page allocator: `jsos_platform_alloc` bumps through the largest usable memory region only, and `jsos_platform_free` is a no-op, so blocks the GC gives back leak
+- [ ] IDT and exception handlers: a CPU fault now triple-faults (QEMU with `-no-reboot` just exits)
+- [ ] Interrupt handlers must save/restore SSE/AVX state (`xsave`): all code, runtime included, uses vector registers
+- [ ] Intrinsics: port I/O, MMIO / volatile access, inline asm, interrupts (serial is in C until then)
+- [ ] `print` writes `\n`, not `\r\n`; real serial terminals may want the latter
+- [ ] QEMU's `isa-debug-exit` (port 0xF4) is written when `jsos_main` returns or traps, so tests can end QEMU; harmless elsewhere, but make it a debug-build option if it ever matters

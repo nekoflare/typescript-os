@@ -79,7 +79,9 @@ impl ModuleBuilder {
         for g in &self.globals { out += g; out += "\n"; }
         out += "\n";
         out += &self.functions.join("\n\n");
-        out += "\n";
+        // No red zone: the same code runs in the kernel, where interrupts
+        // would clobber it (clang's -mno-red-zone only affects C sources).
+        out += "\n\nattributes #0 = { noredzone }\n";
         out
     }
 }
@@ -164,7 +166,7 @@ impl FunctionBuilder {
         if !self.terminated {
             self.body.push(format!("  {default_terminator}"));
         }
-        let mut out = format!("define {} {{\nentry:\n", self.signature);
+        let mut out = format!("define {} #0 {{\nentry:\n", self.signature);
         for l in self.allocas.iter().chain(&self.body) { out += l; out += "\n"; }
         out += "}";
         out
