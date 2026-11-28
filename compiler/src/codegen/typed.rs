@@ -26,7 +26,7 @@ fn f64_const(n: f64) -> String {
 impl<'s> Compiler<'s> {
     /// Whether `e` is a number, with the bindings visible here.
     pub(super) fn is_num(&self, cx: &FnCtx, e: &Expression) -> bool {
-        crate::numeric::is_num(e, &|n| cx.lookup(n).is_some_and(|b| b.numeric && b.init == Init::Yes))
+        crate::numeric::is_num(e, &|id| cx.lookup(&id.name).is_some_and(|b| b.numeric && b.init == Init::Yes))
     }
 
     /// A numeric local that this code may read and write directly.

@@ -2,36 +2,41 @@
 //!
 //! Such a variable lives in a `double` stack slot instead of a boxed value,
 //! and expressions built from numbers compute in doubles and int32s without
-//! boxing in between (codegen's `texpr`). A name qualifies when, in the
-//! function's own code:
+//! boxing in between (codegen's `texpr`). Bindings are told apart by their
+//! symbols (oxc_semantic resolves every reference to the declaration it
+//! means). A binding qualifies when, in the function's own code:
 //!
-//! - every binding of it is a `let`/`const` of a plain identifier with
-//!   an initialiser (no parameters, functions, classes, catch parameters,
-//!   destructuring, `for-in`/`for-of` heads or `let x;`);
-//! - every reference to it is inside a scope that declares it, so none of
-//!   them can mean an outer or global binding of the same name;
-//! - nested functions don't mention it and no `try` block assigns it (the
-//!   caller passes those names as `excluded`: they are boxed or volatile);
+//! - it is a `let`/`const` of a plain identifier with an initialiser (not a
+//!   `var`, which starts out undefined, a parameter, a function, a class, a
+//!   catch parameter, a destructured name, a `for-in`/`for-of` head or `let x;`);
+//! - it isn't assigned by destructuring or as a `for-in`/`for-of` target;
+//! - nested functions don't mention its name and no `try` block assigns it
+//!   (the caller passes those names as `excluded`: codegen boxes them, or
+//!   makes them volatile, by name);
 //! - every initialiser and assignment is a numeric expression (`is_num`),
-//!   assuming the same of the other names: the largest such set is found by
-//!   removing names until nothing changes.
+//!   assuming the same of the other candidates: the largest such set is
+//!   found by removing bindings until nothing changes.
 //!
 //! JS has no BigInt here, so `-`, `*`, `/`, `%`, `**`, the bitwise operators,
 //! unary `-`/`+`/`~` and `++`/`--` always give numbers (or throw).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
+use oxc_semantic::Scoping;
+use oxc_span::Span;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::symbol::SymbolId;
 
-/// Whether `e` always evaluates to a number when the names in `num` do.
-pub fn is_num(e: &Expression, num: &dyn Fn(&str) -> bool) -> bool {
+/// Whether `e` always evaluates to a number when the identifiers `num`
+/// accepts do.
+pub fn is_num(e: &Expression, num: &dyn Fn(&IdentifierReference) -> bool) -> bool {
     match e {
         Expression::NumericLiteral(_) => true,
         Expression::ParenthesizedExpression(p) => is_num(&p.expression, num),
-        Expression::Identifier(id) => num(&id.name),
+        Expression::Identifier(id) => num(id),
         Expression::UnaryExpression(u) => {
             matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot)
         }
@@ -46,7 +51,7 @@ pub fn is_num(e: &Expression, num: &dyn Fn(&str) -> bool) -> bool {
             | AssignmentOperator::LogicalOr
             | AssignmentOperator::LogicalNullish => is_num(&a.right, num),
             AssignmentOperator::Addition => match &a.left {
-                AssignmentTarget::AssignmentTargetIdentifier(id) => num(&id.name) && is_num(&a.right, num),
+                AssignmentTarget::AssignmentTargetIdentifier(id) => num(id) && is_num(&a.right, num),
                 _ => false,
             },
             _ => true,
@@ -75,23 +80,32 @@ pub fn always_number(op: BinaryOperator) -> bool {
     )
 }
 
-/// The numeric names of a function's own code, which `visit` walks (its
-/// parameters and body, or the top-level statements). `excluded`: names that
-/// are boxed, volatile or module globals.
-pub fn numeric_names(visit: &dyn Fn(&mut dyn VisitDyn), excluded: &HashSet<String>) -> HashSet<String> {
-    // Pass 1: candidates, and names that some other binding form or an
-    // unscoped reference rules out.
-    let mut scan = Scan { phase: Phase::Collect, ..Scan::default() };
+/// The declarations (spans of their binding identifiers) of the numeric
+/// bindings in a function's own code, which `visit` walks (its parameters
+/// and body, or the top-level statements). `excluded`: names that are boxed,
+/// volatile or module globals.
+pub fn numeric_bindings(
+    visit: &dyn Fn(&mut dyn VisitDyn),
+    excluded: &HashSet<String>,
+    scoping: &Scoping,
+) -> HashSet<Span> {
+    // Pass 1: candidates, and bindings some other form rules out.
+    let mut scan = Scan { scoping, phase: Phase::Collect, declared: HashMap::new(), bad: HashSet::new() };
     visit(&mut scan);
-    let mut num: HashSet<String> = scan.declared.difference(&scan.bad).filter(|n| !excluded.contains(*n)).cloned().collect();
-    // Pass 2..: drop names with a non-numeric initialiser or assignment.
+    let declared = std::mem::take(&mut scan.declared);
+    let mut num: HashSet<SymbolId> = declared
+        .keys()
+        .filter(|sym| !scan.bad.contains(sym) && !excluded.contains(scoping.symbol_name(**sym)))
+        .copied()
+        .collect();
+    // Pass 2..: drop bindings with a non-numeric initialiser or assignment.
     loop {
-        let mut check = Scan { phase: Phase::Check(num.clone()), ..Scan::default() };
+        let mut check = Scan { scoping, phase: Phase::Check(num.clone()), declared: HashMap::new(), bad: HashSet::new() };
         visit(&mut check);
         let before = num.len();
-        num.retain(|n| !check.bad.contains(n));
+        num.retain(|s| !check.bad.contains(s));
         if num.len() == before {
-            return num;
+            return num.iter().map(|s| declared[s]).collect();
         }
     }
 }
@@ -105,187 +119,63 @@ pub trait VisitDyn {
     fn expression(&mut self, e: &Expression);
 }
 
-impl VisitDyn for Scan {
+impl VisitDyn for Scan<'_> {
     fn statements(&mut self, stmts: &[Statement]) {
-        self.push_block(stmts);
         for s in stmts {
             self.visit_statement(s);
         }
-        self.scopes.pop();
     }
     fn params(&mut self, p: &FormalParameters) {
         self.visit_formal_parameters(p);
     }
     fn body(&mut self, b: &FunctionBody) {
-        self.statements(&b.statements);
+        self.visit_function_body(b);
     }
     fn expression(&mut self, e: &Expression) {
         self.visit_expression(e);
     }
 }
 
-#[derive(Default)]
 enum Phase {
-    #[default]
     Collect,
-    Check(HashSet<String>),
+    Check(HashSet<SymbolId>),
 }
 
-#[derive(Default)]
-pub struct Scan {
+pub struct Scan<'s> {
+    scoping: &'s Scoping,
     phase: Phase,
-    /// Names declared by candidate declarations.
-    declared: HashSet<String>,
-    /// Names ruled out.
-    bad: HashSet<String>,
-    /// Names each enclosing scope declares (lexical ones hoisted to their
-    /// block, `var`s to the function).
-    scopes: Vec<HashSet<String>>,
+    /// Candidate bindings and their declarations.
+    declared: HashMap<SymbolId, Span>,
+    /// Bindings ruled out.
+    bad: HashSet<SymbolId>,
 }
 
-impl Scan {
-    fn in_scope(&self, name: &str) -> bool {
-        self.scopes.iter().any(|s| s.contains(name))
+impl Scan<'_> {
+    fn symbol(&self, id: &IdentifierReference) -> Option<SymbolId> {
+        self.scoping.get_reference(id.reference_id()).symbol_id()
     }
 
-    fn reference(&mut self, name: &str) {
-        if let Phase::Collect = self.phase {
-            if !self.in_scope(name) {
-                self.bad.insert(name.to_string());
-            }
+    /// In the check phase, rule out `sym` unless `ok` holds.
+    fn require(&mut self, sym: Option<SymbolId>, ok: impl FnOnce(&dyn Fn(&IdentifierReference) -> bool) -> bool) {
+        let (Phase::Check(num), Some(sym)) = (&self.phase, sym) else { return };
+        if num.contains(&sym) && !ok(&|id| self.symbol(id).is_some_and(|s| num.contains(&s))) {
+            self.bad.insert(sym);
         }
     }
 
-    /// In the check phase, rule out `name` unless `ok` holds.
-    fn require(&mut self, name: &str, ok: impl FnOnce(&dyn Fn(&str) -> bool) -> bool) {
-        if let Phase::Check(num) = &self.phase {
-            if num.contains(name) && !ok(&|n: &str| num.contains(n)) {
-                self.bad.insert(name.to_string());
-            }
+    fn rule_out(&mut self, id: &IdentifierReference) {
+        if let Some(s) = self.symbol(id) {
+            self.bad.insert(s);
         }
-    }
-
-    /// A scope for a block's statements: its lexical declarations, and (for
-    /// a function body or the program) all `var`s, which are hoisted to it.
-    fn push_block(&mut self, stmts: &[Statement]) {
-        let mut names = HashSet::new();
-        let top = self.scopes.is_empty();
-        for s in stmts {
-            declared_in(s, top, &mut names);
-        }
-        self.scopes.push(names);
     }
 }
 
-/// Names `s` declares in the scope it is directly in; `vars` also collects
-/// the `var`s anywhere below it (not in nested functions).
-fn declared_in(s: &Statement, vars: bool, out: &mut HashSet<String>) {
-    match s {
-        Statement::VariableDeclaration(d) if d.kind != VariableDeclarationKind::Var || vars => {
-            let mut names = vec![];
-            for decl in &d.declarations {
-                binding_names(&decl.id, &mut names);
-            }
-            out.extend(names);
-        }
-        Statement::FunctionDeclaration(f) => out.extend(f.id.iter().map(|id| id.name.to_string())),
-        Statement::ClassDeclaration(c) => out.extend(c.id.iter().map(|id| id.name.to_string())),
-        _ => {}
-    }
-    if vars {
-        struct Vars<'o>(&'o mut HashSet<String>);
-        impl<'a> Visit<'a> for Vars<'_> {
-            fn visit_variable_declaration(&mut self, d: &VariableDeclaration<'a>) {
-                if d.kind == VariableDeclarationKind::Var {
-                    let mut names = vec![];
-                    for decl in &d.declarations {
-                        binding_names(&decl.id, &mut names);
-                    }
-                    self.0.extend(names);
-                }
-                walk::walk_variable_declaration(self, d);
-            }
-            fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
-            fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
-        }
-        Vars(out).visit_statement(s);
-    }
-}
-
-fn binding_names(p: &BindingPattern, out: &mut Vec<String>) {
-    struct Names<'o>(&'o mut Vec<String>);
-    impl<'a> Visit<'a> for Names<'_> {
-        fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
-            self.0.push(id.name.to_string());
-        }
-    }
-    Names(out).visit_binding_pattern(p);
-}
-
-impl<'a> Visit<'a> for Scan {
-    fn visit_block_statement(&mut self, b: &BlockStatement<'a>) {
-        VisitDyn::statements(self, &b.body);
-    }
-
-    fn visit_switch_statement(&mut self, s: &SwitchStatement<'a>) {
-        self.visit_expression(&s.discriminant);
-        let mut names = HashSet::new();
-        for case in &s.cases {
-            for st in &case.consequent {
-                declared_in(st, false, &mut names);
-            }
-        }
-        self.scopes.push(names);
-        for case in &s.cases {
-            self.visit_switch_case(case);
-        }
-        self.scopes.pop();
-    }
-
-    fn visit_for_statement(&mut self, f: &ForStatement<'a>) {
-        let mut names = HashSet::new();
-        if let Some(ForStatementInit::VariableDeclaration(d)) = &f.init {
-            if d.kind != VariableDeclarationKind::Var {
-                let mut v = vec![];
-                d.declarations.iter().for_each(|decl| binding_names(&decl.id, &mut v));
-                names.extend(v);
-            }
-        }
-        self.scopes.push(names);
-        walk::walk_for_statement(self, f);
-        self.scopes.pop();
-    }
-
-    fn visit_for_in_statement(&mut self, f: &ForInStatement<'a>) {
-        self.for_head(&f.left);
-        walk::walk_for_in_statement(self, f);
-        self.scopes.pop();
-    }
-
-    fn visit_for_of_statement(&mut self, f: &ForOfStatement<'a>) {
-        self.for_head(&f.left);
-        walk::walk_for_of_statement(self, f);
-        self.scopes.pop();
-    }
-
-    fn visit_catch_clause(&mut self, c: &CatchClause<'a>) {
-        let mut v = vec![];
-        if let Some(p) = &c.param {
-            binding_names(&p.pattern, &mut v);
-        }
-        self.bad.extend(v.iter().cloned());
-        self.scopes.push(v.into_iter().collect());
-        walk::walk_catch_clause(self, c);
-        self.scopes.pop();
-    }
-
+impl<'a> Visit<'a> for Scan<'_> {
     /// `var`s start out undefined (hoisted), so they never qualify.
     fn visit_variable_declaration(&mut self, d: &VariableDeclaration<'a>) {
         if d.kind == VariableDeclarationKind::Var {
             for decl in &d.declarations {
-                let mut v = vec![];
-                binding_names(&decl.id, &mut v);
-                self.bad.extend(v);
+                self.visit_binding_pattern(&decl.id);
                 if let Some(init) = &decl.init {
                     self.visit_expression(init);
                 }
@@ -298,30 +188,27 @@ impl<'a> Visit<'a> for Scan {
     fn visit_variable_declarator(&mut self, d: &VariableDeclarator<'a>) {
         match (&d.id, &d.init) {
             (BindingPattern::BindingIdentifier(id), Some(init)) => {
+                let sym = id.symbol_id();
                 if let Phase::Collect = self.phase {
-                    self.declared.insert(id.name.to_string());
+                    self.declared.insert(sym, id.span);
                 }
-                self.require(&id.name, |num| is_num(init, num));
+                self.require(Some(sym), |num| is_num(init, num));
                 self.visit_expression(init);
             }
             _ => walk::walk_variable_declarator(self, d),
         }
     }
 
-    /// Any other binding (parameters, patterns, functions, classes, imports).
+    /// Any other binding (parameters, patterns, functions, classes, catch
+    /// parameters, `for-in`/`for-of` heads, `let x;`).
     fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
-        self.bad.insert(id.name.to_string());
-    }
-
-    fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
-        self.reference(&id.name);
+        self.bad.insert(id.symbol_id());
     }
 
     fn visit_assignment_expression(&mut self, a: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left {
-            self.reference(&id.name);
             let (op, right) = (a.operator, &a.right);
-            self.require(&id.name, |num| match op {
+            self.require(self.symbol(id), |num| match op {
                 AssignmentOperator::Assign
                 | AssignmentOperator::Addition
                 | AssignmentOperator::LogicalAnd
@@ -336,9 +223,7 @@ impl<'a> Visit<'a> for Scan {
     }
 
     fn visit_update_expression(&mut self, u: &UpdateExpression<'a>) {
-        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument {
-            self.reference(&id.name);
-        } else {
+        if !matches!(&u.argument, SimpleAssignmentTarget::AssignmentTargetIdentifier(_)) {
             walk::walk_update_expression(self, u);
         }
     }
@@ -346,40 +231,23 @@ impl<'a> Visit<'a> for Scan {
     /// Identifiers assigned some other way: destructuring, `for (x of ...)`.
     fn visit_simple_assignment_target(&mut self, t: &SimpleAssignmentTarget<'a>) {
         if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = t {
-            self.bad.insert(id.name.to_string());
+            self.rule_out(id);
         }
         walk::walk_simple_assignment_target(self, t);
     }
 
     fn visit_assignment_target_property_identifier(&mut self, p: &AssignmentTargetPropertyIdentifier<'a>) {
-        self.bad.insert(p.binding.name.to_string());
+        self.rule_out(&p.binding);
         walk::walk_assignment_target_property_identifier(self, p);
     }
 
     // Nested functions have their own bindings; what they mention of ours
-    // is boxed (excluded). Their names are bindings here.
+    // is boxed (excluded by name).
     fn visit_function(&mut self, f: &Function<'a>, _: ScopeFlags) {
         if let Some(id) = &f.id {
-            self.bad.insert(id.name.to_string());
+            self.bad.insert(id.symbol_id());
         }
     }
 
     fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
-}
-
-impl Scan {
-    /// The scope of a `for-in`/`for-of` head; its declaration has no
-    /// initialiser, so its names are ruled out by `visit_variable_declarator`.
-    fn for_head(&mut self, left: &ForStatementLeft) {
-        let mut names = HashSet::new();
-        if let ForStatementLeft::VariableDeclaration(d) = left {
-            if d.kind != VariableDeclarationKind::Var {
-                let mut v = vec![];
-                d.declarations.iter().for_each(|decl| binding_names(&decl.id, &mut v));
-                self.bad.extend(v.iter().cloned());
-                names.extend(v);
-            }
-        }
-        self.scopes.push(names);
-    }
 }

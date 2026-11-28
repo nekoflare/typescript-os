@@ -55,7 +55,10 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let ir = match codegen::Compiler::new(&source).compile(&parsed.program) {
+    // Scopes, symbols and references. Its early errors aren't reported yet:
+    // codegen checks the ones it relies on itself (see TODO.md).
+    let scoping = oxc_semantic::SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    let ir = match codegen::Compiler::new(&source, &scoping).compile(&parsed.program) {
         Ok(ir) => ir,
         Err(e) => {
             let (line, col) = line_col(&source, e.span.start);

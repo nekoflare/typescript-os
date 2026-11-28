@@ -100,3 +100,15 @@ function conds() {
   p(zero ? "t" : "f", nan ? "t" : "f", neg ? "t" : "f", one ? "t" : "f", !zero, !one, nan < 1, nan >= 1, nan == nan, nan != nan);
 }
 conds();
+
+// Bindings are told apart by symbol: one name, a numeric and a string binding.
+function perBinding() {
+  { let v = 1; v += 2; v *= 2; p(v); }
+  { let v = "a"; v += 1; p(v); }
+  let w = 0;
+  for (let i = 0; i < 3; i++) { let w = "x" + i; p(w); }
+  w += 5;
+  { const w = "inner"; p(w); }
+  return w;
+}
+p(perBinding());

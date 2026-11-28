@@ -6,7 +6,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 - The kernel is written in TypeScript, compiled to JS with `tsc`, then AOT-compiled by `jsosc`.
 - npm packages that need no Node APIs (freestanding) must work, so `jsosc` compiles real JS semantics, not a typed subset.
-- `jsosc` is written in Rust (self-hosting is not a goal) and parses with `oxc`.
+- `jsosc` is written in Rust (self-hosting is not a goal) and parses with `oxc`; `oxc_semantic` resolves scopes and references.
 - The compiler emits textual LLVM IR; no `inkwell`/`llvm-sys` bindings.
 - `async`, `await` and `Promise` trap when they run (to revisit later).
 - Exceptions: setjmp/longjmp. A `try` block registers a handler (saved callee-saved registers, in its frame) on the runtime's handler stack (`runtime/src/exception.c`); `throw` pops the innermost one and jumps back into it. Leaving a try block by any other path pops its handler; finally blocks are compiled once, with a dispatch on why they were entered. Entering a try costs a few stores, throwing one jump; no unwind tables, and exceptions pass through C natives (the ones with state to restore use `JSOS_TRY`). Variables assigned inside try blocks are volatile, as C requires around setjmp.
@@ -181,13 +181,14 @@ What's missing, known bugs and open decisions. Keep this up to date.
 ## Compiler: infrastructure
 
 - [x] Compile-error tests (`tests/errors/*.js`, first line `// error LINE:COL: MESSAGE`)
-- [ ] Run `oxc_semantic` for the early errors the parser alone misses (redeclarations, etc.) instead of re-checking them by hand
+- [x] `oxc_semantic` runs after parsing: its symbols and references drive the numeric-locals analysis (`numeric.rs`)
+- [ ] Report `oxc_semantic`'s early errors (redeclarations, etc.) instead of re-checking them by hand; codegen still resolves names itself, by name and scope, where it could use the symbols
 - [ ] Report more than the first error
 - [ ] test262 harness
 - [x] x86-64 data layout in the emitted IR; code generated for x86-64-v3 via `-march`
 - [x] Target triple left to clang (host tests vs the kernel's `x86_64-unknown-none-elf`): the same IR works for both. Functions are `noredzone` because clang's `-mno-red-zone` doesn't apply to `.ll` input
 - [x] Inline number fast paths (`compiler/src/fastpath.rs`): arithmetic, `%` on integers below 2^53, comparisons, `===`/`==`, bitwise ops and shifts (operands below 2^63), unary `-`/`+`/`~`/`!`, `++`/`--`, compound assignment and truthiness compute in place when the operands are numbers (`===` also when neither is a cell), and call the runtime otherwise. About 6x on a scalar integer loop
-- [x] Unboxed numbers (`compiler/src/numeric.rs`, `codegen/typed.rs`): `let`/`const` locals that every assignment keeps a number (not captured, not assigned in `try`, every reference in a scope that declares them) live in `double` slots; arithmetic and bitwise expressions compute in doubles and int32s and box only where the value leaves typed code (ToNumber/ToInt32 after both operands are evaluated, as the spec orders them); comparisons with a number branch on `fcmp`. About 2x on loops over numbers
+- [x] Unboxed numbers (`compiler/src/numeric.rs`, `codegen/typed.rs`): `let`/`const` locals that every assignment keeps a number (not captured, not assigned in `try`, every reference in a scope that declares them) live in `double` slots (bindings told apart by `oxc_semantic` symbols); arithmetic and bitwise expressions compute in doubles and int32s and box only where the value leaves typed code (ToNumber/ToInt32 after both operands are evaluated, as the spec orders them); comparisons with a number branch on `fcmp`. About 2x on loops over numbers
 - [x] Typed array views (`codegen/typed.rs`): a `const` made with a built-in typed array constructor, and parameters a function indexes and never assigns, read their data pointer, length and kind once; `a[k]` with a numeric key then loads and stores elements directly (out of range: undefined, writes dropped after ToNumber). Functions with such parameters are compiled in versions picked on entry: one per element kind when all of them share it (bodies up to 4000 bytes), one with dynamic views, and the generic one
 - [x] Counted loops: `for (let i = a; i < b; i++)` (`<=`, `++i`, `i += 1`) whose body doesn't assign `i`, with `b` a literal, a local the loop doesn't assign or a view's `length`, runs with an `i32` counter when `a` and the bound are int32s (else the generic copy, inside which loops aren't versioned again)
 - [ ] Optimisations: parameters (other than views), `var`s, captured variables and function results are boxed, so a value read from a typed array into a `const` is boxed unless written `a[i] >>> 0`/`| 0`; calls go through argv arrays and are never inlined; named property access is a runtime call; nothing is vectorised (the out-of-range paths keep calls in the loops)

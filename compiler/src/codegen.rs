@@ -442,8 +442,8 @@ impl<'a> Visit<'a> for NestedNames {
 }
 
 /// The names of a function that always hold numbers (numeric.rs).
-fn numeric_fn(src: &FnSrc, excluded: &HashSet<String>) -> HashSet<String> {
-    crate::numeric::numeric_names(
+fn numeric_fn(src: &FnSrc, excluded: &HashSet<String>, scoping: &oxc_semantic::Scoping) -> HashSet<Span> {
+    crate::numeric::numeric_bindings(
         &|v| {
             if let Some(p) = src.params {
                 v.params(p);
@@ -456,6 +456,7 @@ fn numeric_fn(src: &FnSrc, excluded: &HashSet<String>) -> HashSet<String> {
             }
         },
         excluded,
+        scoping,
     )
 }
 
@@ -693,8 +694,8 @@ struct FnCtx {
     boxed: HashSet<String>,
     /// Names assigned in `try` blocks: bindings with these are volatile.
     volatile: HashSet<String>,
-    /// Names that always hold numbers (numeric.rs): bindings with these are doubles.
-    numeric: HashSet<String>,
+    /// Declarations of bindings that always hold numbers (numeric.rs): their slots are doubles.
+    numeric: HashSet<Span>,
     /// Compiling the generic copy of a versioned loop: loops inside it
     /// aren't versioned again (typed.rs).
     no_loop_versions: bool,
@@ -761,14 +762,14 @@ impl FnCtx {
     /// Storage for a new binding in the innermost scope: a global at the
     /// top level of the module, else a stack slot (holding a fresh box, if
     /// a nested function may capture it).
-    fn new_binding(&mut self, name: &str, constant: bool, init: Init) -> Binding {
+    fn new_binding(&mut self, name: &str, constant: bool, init: Init, numeric: bool) -> Binding {
         if let Some(g) = self.module_globals.get(name).filter(|_| self.scopes.len() == 1) {
             let volatile = self.volatile.contains(name);
             return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false, view: None, int_slot: None };
         }
         let boxed = self.boxed.contains(name);
         let volatile = self.volatile.contains(name);
-        if self.numeric.contains(name) && !boxed && !volatile && init != Init::Unknown {
+        if numeric && !boxed && !volatile && init != Init::Unknown {
             let ptr = self.fb.alloca_double(name);
             return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None };
         }
@@ -802,7 +803,8 @@ impl FnCtx {
         if self.scopes.last().unwrap().contains_key(name) {
             return err(span, format!("redeclaration of `{name}`"));
         }
-        let b = self.new_binding(name, constant, init);
+        let numeric = self.numeric.contains(&span);
+        let b = self.new_binding(name, constant, init, numeric);
         self.scopes.last_mut().unwrap().insert(name.to_string(), b.clone());
         Ok(b)
     }
@@ -811,6 +813,8 @@ impl FnCtx {
 pub struct Compiler<'s> {
     module: ModuleBuilder,
     source: &'s str,
+    /// Symbols and references (oxc_semantic).
+    scoping: &'s oxc_semantic::Scoping,
     /// Top-level bindings (functions, imports, `let`/`const`/`var`), stored
     /// in LLVM globals so that every function can see them.
     module_bindings: HashMap<String, Binding>,
@@ -828,10 +832,11 @@ fn c(bits: u64) -> String {
 }
 
 impl<'s> Compiler<'s> {
-    pub fn new(source: &'s str) -> Self {
+    pub fn new(source: &'s str, scoping: &'s oxc_semantic::Scoping) -> Self {
         Self {
             module: ModuleBuilder::default(),
             source,
+            scoping,
             module_bindings: HashMap::new(),
             module_functions: HashSet::new(),
             assigned: HashSet::new(),
@@ -895,7 +900,7 @@ impl<'s> Compiler<'s> {
         );
         let excluded: HashSet<String> =
             cx.boxed.iter().chain(&cx.volatile).chain(self.module_bindings.keys()).cloned().collect();
-        cx.numeric = crate::numeric::numeric_names(&|v| v.statements(&program.body), &excluded);
+        cx.numeric = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, self.scoping);
         for name in &self.module_functions {
             let mut b = self.module_bindings[name].clone();
             b.volatile = cx.volatile.contains(name);
@@ -1071,7 +1076,7 @@ impl<'s> Compiler<'s> {
             nested_names_fn(src),
             volatile,
         );
-        cx.numeric = numeric_fn(src, &cx.boxed.union(&cx.volatile).cloned().collect());
+        cx.numeric = numeric_fn(src, &cx.boxed.union(&cx.volatile).cloned().collect(), self.scoping);
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
 
@@ -3254,7 +3259,7 @@ fn hoist_vars(cx: &mut FnCtx, stmts: &[Statement]) {
         let scope = cx.fn_scope;
         if !cx.scopes[scope].contains_key(name.as_str()) {
             // Declared into the function scope, which is innermost here.
-            let b = cx.new_binding(&name, false, Init::Yes);
+            let b = cx.new_binding(&name, false, Init::Yes, false);
             write_binding(&mut cx.fb, &b, &c(UNDEFINED));
             cx.scopes[scope].insert(name, b);
         }
