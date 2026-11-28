@@ -1,0 +1,36 @@
+shrink 1
+shrink 2
+shrink 3
+hole 0
+hole from proto
+hole 2
+length read
+like a
+length read
+like b
+length read
+nested 11
+nested 12
+nested 21
+nested 22
+walk 0 1
+walk 0 list
+walk 1 2
+walk 1 list
+walk 2 3
+walk 0 4
+return called, [object Array Iterator], rest 3,4
+return called, [object Array Iterator], rest 6,7
+return called, [object Array Iterator], rest 9
+thrown at 8
+ran out 10
+getter this is an iterator: true
+patched 1
+patched 2
+unchanged 1
+unchanged 2
+restored
+backwards 3
+backwards 2
+backwards 1
+own

@@ -159,11 +159,10 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare void @jsos_throw_message(ptr) noreturn",
     "declare i64 @jsos_caught()",
     "declare i64 @jsos_regexp_new(i64, i64)",
-    "declare i64 @jsos_get_iterator(i64, ptr)",
-    "declare i64 @jsos_iterator_next_method(i64)",
-    "declare i64 @jsos_iterator_next(i64, i64)",
-    "declare void @jsos_iterator_close(i64)",
-    "declare void @jsos_iterator_close_quietly(i64)",
+    "declare i64 @jsos_for_of_start(i64, ptr, ptr, ptr)",
+    "declare i64 @jsos_for_of_next(i64, i64, ptr)",
+    "declare void @jsos_for_of_close(i64, ptr)",
+    "declare void @jsos_for_of_close_quietly(i64, ptr)",
     "declare void @jsos_spread_into(i64, i64, ptr)",
     "declare void @jsos_array_push(i64, i64)",
     "declare void @jsos_array_push_hole(i64)",
@@ -581,7 +580,8 @@ enum Cleanup {
     /// Run the finally block `FnCtx::finallys[i]` on the way out.
     Finally(usize),
     /// Close this for-of iterator (IteratorClose).
-    CloseIterator(String),
+    /// for...of's iterator (or array) and its position slot (jsos_for_of_start).
+    CloseIterator(String, String),
 }
 
 /// A finally block. Code reaching it records why in `kind` (one of the
@@ -1474,7 +1474,7 @@ impl<'s> Compiler<'s> {
         for i in (depth..cx.cleanups.len()).rev() {
             match cx.cleanups[i].clone() {
                 Cleanup::Handler(h) => self.leave_try(cx, &h),
-                Cleanup::CloseIterator(it) => cx.fb.emit(&format!("call void @jsos_iterator_close(i64 {it})")),
+                Cleanup::CloseIterator(it, pos) => cx.fb.emit(&format!("call void @jsos_for_of_close(i64 {it}, ptr {pos})")),
                 Cleanup::Finally(fi) => {
                     let kind = match exit {
                         Exit::Return(v) => {
@@ -2028,14 +2028,18 @@ impl<'s> Compiler<'s> {
         }
         let iterable = self.expr(cx, &s.right)?;
         let what = self.callee_text(&s.right);
-        let it = cx.fb.value(&format!("call i64 @jsos_get_iterator(i64 {iterable}, ptr {what})"));
-        let next = cx.fb.value(&format!("call i64 @jsos_iterator_next_method(i64 {it})"));
+        // Over an array, no iterator object: `it` is the array and `pos` the
+        // position (see jsos_for_of_start).
+        let pos = cx.fb.alloca("forof.pos");
+        let next_slot = cx.fb.alloca("forof.nextfn");
+        let it = cx.fb.value(&format!("call i64 @jsos_for_of_start(i64 {iterable}, ptr {what}, ptr {pos}, ptr {next_slot})"));
+        let next = cx.fb.value(&format!("load i64, ptr {next_slot}"));
 
         // A handler around the loop closes the iterator when the body throws
         // (`in_body` tells that from a throw by `next`, which mustn't close it).
         let in_body = cx.fb.alloca("forof.in_body");
         let outside = cx.cleanups.len();
-        cx.cleanups.push(Cleanup::CloseIterator(it.clone()));
+        cx.cleanups.push(Cleanup::CloseIterator(it.clone(), pos.clone()));
         let (h, landing_l) = self.enter_try(cx);
         cx.cleanups.push(Cleanup::Handler(h.clone()));
         let head_l = cx.fb.label("forof.next");
@@ -2044,7 +2048,7 @@ impl<'s> Compiler<'s> {
         let end_l = cx.fb.label("forof.end");
         cx.fb.block(&head_l);
         cx.fb.emit(&format!("store volatile i64 0, ptr {in_body}"));
-        let v = cx.fb.value(&format!("call i64 @jsos_iterator_next(i64 {it}, i64 {next})"));
+        let v = cx.fb.value(&format!("call i64 @jsos_for_of_next(i64 {it}, i64 {next}, ptr {pos})"));
         let done = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(HOLE)));
         cx.fb.terminate(&format!("br i1 {done}, label %{done_l}, label %{body_l}"));
         cx.fb.block(&body_l);
@@ -2083,7 +2087,7 @@ impl<'s> Compiler<'s> {
         let rethrow_l = cx.fb.label("forof.rethrow");
         cx.fb.terminate(&format!("br i1 {from_body}, label %{close_l}, label %{rethrow_l}"));
         cx.fb.block(&close_l);
-        cx.fb.emit(&format!("call void @jsos_iterator_close_quietly(i64 {it})"));
+        cx.fb.emit(&format!("call void @jsos_for_of_close_quietly(i64 {it}, ptr {pos})"));
         cx.fb.block(&rethrow_l);
         cx.fb.emit(&format!("call void @jsos_throw(i64 {exc})"));
         cx.fb.terminate("unreachable");

@@ -47,6 +47,13 @@ static jsval this_iterator(jsval self, jsval proto, const char *name) {
   jsos_throw_message(buf);
 }
 
+// The value of array (or array-like) `a` at index i, for its iterator.
+static inline jsval array_value_at(jsval a, uint64_t i) {
+  // An array's element in place (a hole looks up the prototype chain).
+  jsval v = jsos_class(a) == JSOS_CLASS_ARRAY ? jsos_array_elem_raw(a, i) : JS_HOLE;
+  return v == JS_HOLE ? jsos_get(a, jsos_num((double)i)) : v;
+}
+
 // The next value of an array iterator, or JS_HOLE when done.
 static jsval array_iterator_step(jsval it) {
   jsval a = jsos_slots(it)[IT_TARGET];
@@ -59,9 +66,7 @@ static jsval array_iterator_step(jsval it) {
   jsos_slots(it)[IT_INDEX] = i + 1;
   jsval index = jsos_num((double)i);
   if (jsos_slots(it)[IT_KIND] == JSOS_ITER_KEYS) return index;
-  // An array's element in place (a hole looks up the prototype chain).
-  jsval v = jsos_class(a) == JSOS_CLASS_ARRAY ? jsos_array_elem_raw(a, i) : JS_HOLE;
-  if (v == JS_HOLE) v = jsos_get(a, index);
+  jsval v = array_value_at(a, i);
   if (jsos_slots(it)[IT_KIND] == JSOS_ITER_VALUES) return v;
   jsval e = jsos_array_new(2);
   jsos_array_init(e, 0, index);
@@ -171,6 +176,67 @@ void jsos_iterator_close_quietly(jsval it) {
   jsval ret = jsos_get(it, JSOS_STR(s_return));
   if (!js_is_nullish(ret)) jsos_call(ret, it, 0, 0);
   JSOS_TRY_END(&h);
+}
+
+// ---------------------------------------------------------------- for...of
+
+// Whether an array iterator made now could be left out: stepping it with
+// its `next` would be array_iterator_step, and reading that `next` runs no
+// code (a data property, found from shapes alone). The iterator itself
+// starts with no own properties, so its prototype's lookup is its own.
+static int array_next_is_builtin(void) {
+  jsval next;
+  return jsos_quick_get(proto_array_iterator, JSOS_STR(s_next), &next) && next == array_iterator_next_fn;
+}
+
+jsval jsos_for_of_start(jsval v, const char *what, uint64_t *pos, jsval *next) {
+  if (js_is_nullish(v)) not_iterable(v, what);
+  static jsval iterator_symbol;
+  if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");  // permanent: a root
+  jsval method;
+  if (!jsos_quick_get(v, iterator_symbol, &method)) method = jsos_get(v, iterator_symbol);
+  if (method == jsos_array_values && array_next_is_builtin()) {
+    *pos = 0;
+    *next = array_iterator_next_fn;
+    return v;
+  }
+  if (!js_is_function(method)) not_iterable(v, what);
+  jsval it = jsos_call(method, v, 0, 0);
+  if (!js_is_object(it)) jsos_throw_message("TypeError: Result of the Symbol.iterator method is not an object");
+  *pos = JSOS_FOR_OF_SLOW;
+  *next = jsos_iterator_next_method(it);
+  return it;
+}
+
+jsval jsos_for_of_next(jsval it, jsval next, uint64_t *pos) {
+  uint64_t i = *pos;
+  if (i == JSOS_FOR_OF_SLOW) return jsos_iterator_next(it, next);
+  // As array_iterator_step. The loop ends at the first JS_HOLE and never
+  // asks again, so the iterator's "done" state needn't be kept.
+  if (i >= jsos_length_of(it)) return JS_HOLE;
+  *pos = i + 1;
+  return array_value_at(it, i);
+}
+
+// The iterator a fast loop left out, if closing it would show it to code
+// (a `return` somewhere up its prototype chain, or a getter in the way);
+// else undefined.
+static jsval left_out_iterator(jsval a, uint64_t pos) {
+  jsval ret;
+  if (jsos_quick_get(proto_array_iterator, JSOS_STR(s_return), &ret) && js_is_nullish(ret)) return JS_UNDEFINED;
+  jsval it = jsos_iterator_new(proto_array_iterator, a, JSOS_ITER_VALUES);
+  jsos_slots(it)[IT_INDEX] = pos;
+  return it;
+}
+
+void jsos_for_of_close(jsval it, uint64_t *pos) {
+  if (*pos != JSOS_FOR_OF_SLOW && (it = left_out_iterator(it, *pos)) == JS_UNDEFINED) return;
+  jsos_iterator_close(it);
+}
+
+void jsos_for_of_close_quietly(jsval it, uint64_t *pos) {
+  if (*pos != JSOS_FOR_OF_SLOW && (it = left_out_iterator(it, *pos)) == JS_UNDEFINED) return;
+  jsos_iterator_close_quietly(it);
 }
 
 // [...items] and f(...items): append what `iterable` yields to array `a`.

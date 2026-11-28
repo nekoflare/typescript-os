@@ -181,6 +181,18 @@ jsval jsos_iterator_next_method(jsval it);
 jsval jsos_iterator_next(jsval it, jsval next);
 void jsos_iterator_close(jsval it);
 void jsos_iterator_close_quietly(jsval it);
+// for...of: GetIterator and the iterator's `next` (*next), but for an array
+// iterator nothing can observe (the built-in Array.prototype.values and
+// %ArrayIteratorPrototype%.next) no iterator object: it returns the array
+// and keeps the position in *pos, which the loop owns. Otherwise *pos is
+// JSOS_FOR_OF_SLOW and it returns the iterator. The others take the same
+// three; closing an array whose iterator would have a `return` makes the
+// iterator object then.
+#define JSOS_FOR_OF_SLOW UINT64_MAX
+jsval jsos_for_of_start(jsval v, const char *what, uint64_t *pos, jsval *next);
+jsval jsos_for_of_next(jsval it, jsval next, uint64_t *pos);
+void jsos_for_of_close(jsval it, uint64_t *pos);
+void jsos_for_of_close_quietly(jsval it, uint64_t *pos);
 void jsos_spread_into(jsval a, jsval iterable, const char *what);
 void jsos_array_push(jsval a, jsval v);
 void jsos_array_push_hole(jsval a);
