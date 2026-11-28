@@ -1,7 +1,7 @@
-// The framebuffer, for the kernel's own code (a renderer on top comes next).
+// The framebuffer, for the kernel's own code (./react-fb renders React on it).
 // The drawing itself is in C (platform/fb.c): per-pixel loops in JS would be
 // far too slow for now.
-import { fbFill, fbHeight, fbPresent, fbText, fbWidth } from "jsos:intrinsics";
+import { fbClip, fbFill, fbHeight, fbPresent, fbText, fbWidth } from "jsos:intrinsics";
 
 /** The font's cell size in pixels (Spleen 8x16, platform/font.h). */
 export const GLYPH_WIDTH = 8;
@@ -18,6 +18,8 @@ export function screen(): Screen | null {
 export const fill = fbFill;
 export const text = fbText;
 export const present = fbPresent;
+/** Limits drawing to a rectangle; with no arguments, to the whole screen. */
+export const clip = fbClip;
 
 /** A rectangle outline `t` pixels thick. */
 export function frame(x: number, y: number, w: number, h: number, t: number, color: number): void {

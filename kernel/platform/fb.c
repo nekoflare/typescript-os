@@ -3,6 +3,7 @@
 // functions are kernel internals for the kernel's own TypeScript
 // (kernel/src/fb.ts wraps them); drawing goes to the back buffer, and
 // fbPresent copies the rectangle touched since the last present to the screen.
+// fbClip limits drawing to a rectangle (the whole screen by default).
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/jsstring.h"
@@ -24,6 +25,9 @@ static int native;  // the screen is 0x00RRGGBB too: rows are copied as they are
 
 // The touched rectangle, [x0, x1) x [y0, y1); empty when x0 >= x1.
 static int dirty_x0, dirty_y0, dirty_x1, dirty_y1;
+
+// Drawing is clipped to [x0, x1) x [y0, y1), always inside the screen.
+static int clip_x0, clip_y0, clip_x1, clip_y1;
 
 static void touch(int x0, int y0, int x1, int y1) {
   if (dirty_x0 >= dirty_x1) {
@@ -53,6 +57,7 @@ void jsos_fb_init(void) {
   pitch = f->pitch;
   r_shift = f->red_mask_shift, g_shift = f->green_mask_shift, b_shift = f->blue_mask_shift;
   native = r_shift == 16 && g_shift == 8 && b_shift == 0;
+  clip_x1 = width, clip_y1 = height;
 }
 
 // ToNumber, truncated and clamped to what pixel coordinates need.
@@ -66,15 +71,29 @@ static int to_coord(jsval v) {
 jsval jsos_intrinsic_fbWidth(void) { return js_from_double(screen ? width : 0); }
 jsval jsos_intrinsic_fbHeight(void) { return js_from_double(screen ? height : 0); }
 
-// fbFill(x, y, w, h, color): a solid rectangle, clipped to the screen.
+// fbClip(x, y, w, h): later drawing only touches this rectangle (within the
+// screen). fbClip() with no arguments clips to the whole screen again.
+jsval jsos_intrinsic_fbClip(jsval vx, jsval vy, jsval vw, jsval vh) {
+  if (vx == JS_UNDEFINED) {
+    clip_x0 = clip_y0 = 0, clip_x1 = width, clip_y1 = height;
+    return JS_UNDEFINED;
+  }
+  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh);
+  int x1 = w > 0 ? x + w : x, y1 = h > 0 ? y + h : y;
+  clip_x0 = x < 0 ? 0 : x, clip_y0 = y < 0 ? 0 : y;
+  clip_x1 = x1 > width ? width : x1, clip_y1 = y1 > height ? height : y1;
+  return JS_UNDEFINED;
+}
+
+// fbFill(x, y, w, h, color): a solid rectangle, clipped.
 jsval jsos_intrinsic_fbFill(jsval vx, jsval vy, jsval vw, jsval vh, jsval vcolor) {
   int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh);
   uint32_t color = jsos_to_uint32(vcolor) & 0xFFFFFF;
   if (!screen) return JS_UNDEFINED;
-  int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+  int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
   int x1 = w > 0 ? x + w : x, y1 = h > 0 ? y + h : y;
-  if (x1 > width) x1 = width;
-  if (y1 > height) y1 = height;
+  if (x1 > clip_x1) x1 = clip_x1;
+  if (y1 > clip_y1) y1 = clip_y1;
   if (x0 >= x1 || y0 >= y1) return JS_UNDEFINED;
   for (int row = y0; row < y1; row++) {
     uint32_t *p = back + (size_t)row * width;
@@ -98,11 +117,11 @@ static const uint8_t *glyph(uint32_t cp) {
 static void draw_glyph(int x, int y, const uint8_t *g, uint32_t fg, uint32_t bg, int opaque) {
   for (int row = 0; row < JSOS_FONT_HEIGHT; row++) {
     int py = y + row;
-    if (py < 0 || py >= height) continue;
+    if (py < clip_y0 || py >= clip_y1) continue;
     uint32_t *p = back + (size_t)py * width;
     for (int col = 0; col < JSOS_FONT_WIDTH; col++) {
       int px = x + col;
-      if (px < 0 || px >= width) continue;
+      if (px < clip_x0 || px >= clip_x1) continue;
       if (g[row] & (0x80 >> col)) p[px] = fg;
       else if (opaque) p[px] = bg;
     }
@@ -127,12 +146,12 @@ jsval jsos_intrinsic_fbText(jsval vx, jsval vy, jsval vtext, jsval vfg, jsval vb
       uint32_t lo = jsos_string_at(s, i + 1);
       if (lo >= 0xDC00 && lo < 0xE000) cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00), i++;
     }
-    if (screen && x < width && x + JSOS_FONT_WIDTH > 0) draw_glyph(x, y, glyph(cp), fg, bg, opaque);
+    if (screen && x < clip_x1 && x + JSOS_FONT_WIDTH > clip_x0) draw_glyph(x, y, glyph(cp), fg, bg, opaque);
     x += JSOS_FONT_WIDTH;
   }
   if (screen) {
-    int x0 = start < 0 ? 0 : start, y0 = y < 0 ? 0 : y;
-    int x1 = x > width ? width : x, y1 = y + JSOS_FONT_HEIGHT > height ? height : y + JSOS_FONT_HEIGHT;
+    int x0 = start < clip_x0 ? clip_x0 : start, y0 = y < clip_y0 ? clip_y0 : y;
+    int x1 = x > clip_x1 ? clip_x1 : x, y1 = y + JSOS_FONT_HEIGHT > clip_y1 ? clip_y1 : y + JSOS_FONT_HEIGHT;
     if (x0 < x1 && y0 < y1) touch(x0, y0, x1, y1);
   }
   return js_from_double(x);

@@ -1,7 +1,12 @@
 Hello from TypeScript!
---- framebuffer ---
-framebuffer: 1280x800, 160x50 cells
-drawn
+--- React on the framebuffer ---
+framebuffer: 1280x800
+commit 1: repainted 1 rects, 100% of the screen
+commit 2: repainted 5 rects, 5.1% of the screen
+commit 3: repainted 4 rects, 3.8% of the screen
+commit 4: repainted 4 rects, 3.8% of the screen
+commit 5: repainted 4 rects, 3.8% of the screen
+commit 6: repainted 1 rects, 0.1% of the screen
 fib(20) = 6765, 0.1 + 0.2 = 0.30000000000000004
 --- clsx, straight from npm ---
 strings are joined
@@ -41,7 +46,7 @@ TinyQueue is a function; a heap is a TinyQueue: true
 -- commit 1 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 0s                      │
-│ 2 tasks, 0 cpu, t=0ms          │
+│ 2 tasks, 0 cpu, t=5000ms       │
 │ ┌─ tasks ───────────────┐      │
 │ │ * init     pid 1 cpu 0│      │
 │ │ * serial   pid 2 cpu 0│      │
@@ -50,7 +55,7 @@ TinyQueue is a function; a heap is a TinyQueue: true
 -- commit 2 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 1s                      │
-│ 3 tasks, 0 cpu, t=1000ms       │
+│ 3 tasks, 0 cpu, t=6000ms       │
 │ ┌─ tasks ───────────────┐      │
 │ │ o init     pid 1 cpu 0│      │
 │ │ o serial   pid 2 cpu 0│      │
@@ -60,7 +65,7 @@ TinyQueue is a function; a heap is a TinyQueue: true
 -- commit 3 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 2s                      │
-│ 3 tasks, 42 cpu, t=2000ms      │
+│ 3 tasks, 42 cpu, t=7000ms      │
 │ ┌─ tasks ────────────────┐     │
 │ │ * react    pid 3 cpu 21│     │
 │ │ * serial   pid 2 cpu 14│     │
@@ -70,7 +75,7 @@ TinyQueue is a function; a heap is a TinyQueue: true
 -- commit 4 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 3s                      │
-│ 2 tasks, 35 cpu, t=3000ms      │
+│ 2 tasks, 35 cpu, t=8000ms      │
 │ ┌─ tasks ────────────────┐     │
 │ │ o react    pid 3 cpu 21│     │
 │ │ o serial   pid 2 cpu 14│     │
@@ -79,7 +84,7 @@ TinyQueue is a function; a heap is a TinyQueue: true
 -- commit 5 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 4s                      │
-│ 3 tasks, 35 cpu, t=4000ms      │
+│ 3 tasks, 35 cpu, t=9000ms      │
 │ ┌─ tasks ────────────────┐     │
 │ │ * react    pid 3 cpu 21│     │
 │ │ * serial   pid 2 cpu 14│     │

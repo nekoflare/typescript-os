@@ -2,11 +2,12 @@
 // same package React DOM and React Native are built on). Host components:
 //   <box title="...">children</box>   a frame around its children
 //   <row>text</row>                 one line of text
-// After every commit the whole tree is drawn again.
+// After every commit the whole tree is drawn again. The parts every renderer
+// needs are in ./react-host.
 import { print } from "jsos:intrinsics";
 import type { ReactNode } from "react";
 import Reconciler from "react-reconciler";
-import { clearTimeout, console, queueMicrotask, setTimeout } from "./globals";
+import { baseHostConfig, renderRoot } from "./react-host";
 
 type Props = { title?: string; children?: ReactNode };
 type Text = { kind: "text"; text: string; hidden: boolean };
@@ -61,36 +62,15 @@ function draw(nodes: Node[]): string[] {
   return out;
 }
 
-const NoEventPriority = 0;
-const DefaultEventPriority = 32;
-let updatePriority = NoEventPriority;
-
-// What react-reconciler asks of a renderer that mutates its host tree in
-// place (supportsMutation), without hydration, persistence or resources.
 const hostConfig = {
-  rendererPackageName: "jsos-react-text",
-  rendererVersion: "0.1.0",
-  supportsMutation: true,
-  supportsPersistence: false,
-  supportsHydration: false,
-  supportsMicrotasks: true,
-  isPrimaryRenderer: true,
-  noTimeout: -1,
-  scheduleTimeout: setTimeout,
-  cancelTimeout: clearTimeout,
-  scheduleMicrotask: queueMicrotask,
-  NotPendingTransition: null,
-  HostTransitionContext: null as unknown,
+  // Secondary: ./react-fb is the kernel's main renderer.
+  ...baseHostConfig("jsos-react-text", false),
 
   createInstance: (type: string, props: Props): Element => ({ kind: "element", type, props, children: [], hidden: false }),
   createTextInstance: (text: string): Text => ({ kind: "text", text, hidden: false }),
   appendInitialChild: (parent: Element, child: Node) => append(parent.children, child),
-  finalizeInitialChildren: () => false,
-  shouldSetTextContent: () => false,
   getRootHostContext: () => null,
   getChildHostContext: (parent: null) => parent,
-  getPublicInstance: (instance: Node) => instance,
-  prepareForCommit: () => null,
   resetAfterCommit: (container: Container) => {
     container.commits++;
     print(`-- commit ${container.commits} --`);
@@ -98,7 +78,6 @@ const hostConfig = {
     for (const l of lines) print(l);
     if (!lines.length) print("(nothing on screen)");
   },
-  preparePortalMount: () => {},
 
   appendChild: (parent: Element, child: Node) => append(parent.children, child),
   appendChildToContainer: (c: Container, child: Node) => append(c.children, child),
@@ -115,7 +94,6 @@ const hostConfig = {
   commitTextUpdate: (text: Text, _old: string, value: string) => {
     text.text = value;
   },
-  resetTextContent: () => {},
   hideInstance: (n: Node) => {
     n.hidden = true;
   },
@@ -128,54 +106,12 @@ const hostConfig = {
   unhideTextInstance: (n: Node) => {
     n.hidden = false;
   },
-  detachDeletedInstance: () => {},
-  commitMount: () => {},
-
-  setCurrentUpdatePriority: (p: number) => {
-    updatePriority = p;
-  },
-  getCurrentUpdatePriority: () => updatePriority,
-  resolveUpdatePriority: () => (updatePriority !== NoEventPriority ? updatePriority : DefaultEventPriority),
-  resolveEventType: () => null,
-  resolveEventTimeStamp: () => -1.1,
-  trackSchedulerEvent: () => {},
-  shouldAttemptEagerTransition: () => false,
-  requestPostPaintCallback: () => {},
-  maySuspendCommit: () => false,
-  maySuspendCommitOnUpdate: () => false,
-  maySuspendCommitInSyncRender: () => false,
-  preloadInstance: () => true,
-  startSuspendingCommit: () => {},
-  suspendInstance: () => {},
-  waitForCommitToBeReady: () => null,
-  getSuspendedCommitReason: () => null,
-  resetFormInstance: () => {},
-  getInstanceFromNode: () => null,
-  beforeActiveInstanceBlur: () => {},
-  afterActiveInstanceBlur: () => {},
-  prepareScopeUpdate: () => {},
-  getInstanceFromScope: () => null,
-  bindToConsole: (methodName: "log" | "warn" | "error", args: unknown[]) => () => console[methodName](...args),
 };
 
 // react-reconciler's types lag behind its host config; it is checked by running it.
 const reconciler = Reconciler(hostConfig as any);
-const ConcurrentRoot = 1;
 
 /** Renders `element` into a fresh root that draws on the serial console. */
 export function render(element: ReactNode, onUncaughtError: (error: unknown) => void): void {
-  const container: Container = { children: [], commits: 0 };
-  const root = (reconciler.createContainer as any)(
-    container,
-    ConcurrentRoot,
-    null, // hydration callbacks
-    false, // strict mode
-    null, // concurrentUpdatesByDefault
-    "", // identifier prefix
-    onUncaughtError,
-    (error: unknown) => print(`caught: ${error}`),
-    (error: unknown) => print(`recoverable: ${error}`),
-    () => {}, // default transition indicator
-  );
-  reconciler.updateContainer(element, root, null, null);
+  renderRoot(reconciler, { children: [], commits: 0 }, element, onUncaughtError);
 }

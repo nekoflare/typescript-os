@@ -20,6 +20,11 @@ declare module "jsos:intrinsics" {
    * past the text.
    */
   export function fbText(x: number, y: number, text: unknown, fg: number, bg?: number): number;
+  /**
+   * Limits later drawing to a rectangle (within the screen); with no
+   * arguments, drawing may touch the whole screen again.
+   */
+  export function fbClip(x?: number, y?: number, w?: number, h?: number): void;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
 }

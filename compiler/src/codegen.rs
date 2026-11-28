@@ -53,6 +53,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbFill", 5),
     ("fbText", 5),
     ("fbPresent", 0),
+    ("fbClip", 4),
 ];
 
 /// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.
