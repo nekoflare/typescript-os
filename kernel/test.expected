@@ -178,7 +178,8 @@ wm: open Packages
 wm: open Fonts & Scripts
 wm: open About jsOS
 wm: open Minesweeper
-script: modern look: 6 more windows
+wm: open Chess
+script: modern look: 7 more windows
 wm: focus System Monitor
 wm: close System Monitor
 wm: focus Devices
@@ -189,9 +190,11 @@ wm: focus Fonts & Scripts
 wm: close Fonts & Scripts
 wm: focus About jsOS
 wm: close About jsOS
-wm: minimize Minesweeper
 wm: focus Minesweeper
 wm: close Minesweeper
+wm: minimize Chess
+wm: focus Chess
+wm: close Chess
 wm: minimize Settings
 wm: focus Settings
 settings: look classic
@@ -204,14 +207,26 @@ terminal:
 minesweeper: 1 open, 0 flagged
 minesweeper: 1 open, 1 flagged
 script: minesweeper: ☺ New game
+wm: focus Command Prompt
+terminal: C:\HOME\ROOT>open chess
+terminal: $ open chess
+wm: open Chess
+terminal: 
+chess: you play E2-E4: Your move
+chess: jsOS plays G8-F6: Your move
+script: chess: Your move
+chess: you play G1-F3: Your move
+chess: jsOS plays F6-E4: Your move
+script: chess after undo: Your move
 wm: open Packages
-script: packages window lists react-reconciler, react, scheduler, tinyqueue, clsx, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
+script: packages window lists react-reconciler, js-chess-engine, react, scheduler, tinyqueue, clsx, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
 terminal: ├── react-reconciler@0.34.0  MIT, 442.5 KiB
-terminal: ├── react@19.3.1  MIT, 19.7 KiB
+terminal: ├── js-chess-engine@1.0.3  MIT, 45.9 KiB
+terminal: ├── react@19.3.1  MIT, 19.8 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
 terminal: ├── tinyqueue@3.0.0  ISC, 1.4 KiB
 terminal: ├── clsx@2.1.1  MIT, 503 B
@@ -235,7 +250,7 @@ wm: open Fonts & Scripts
 wm: open About jsOS
 script: monitor, fonts and about: 3 windows
 wm: open Task Manager
-script: task manager: Processes: 13
+script: task manager: Processes: 14
 script: task manager performance: a CPU meter
 wm: minimize Task Manager
 wm: focus Task Manager
@@ -253,6 +268,8 @@ wm: focus Devices
 wm: close Devices
 wm: focus Packages
 wm: close Packages
+wm: focus Chess
+wm: close Chess
 wm: focus Minesweeper
 wm: close Minesweeper
 wm: focus Settings

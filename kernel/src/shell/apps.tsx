@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { About } from "./apps/about";
 import { Calculator } from "./apps/calculator";
+import { Chess } from "./apps/chess";
 import { Devices } from "./apps/devices";
 import { Fonts } from "./apps/fonts";
 import { Minesweeper } from "./apps/minesweeper";
@@ -34,6 +35,7 @@ export const APPS: App[] = [
   { id: "notes", title: "Notes", blurb: "Write something down", icon: "notepad", size: [460, 360], single: false, component: Notes },
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, component: Calculator },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [312, 388], single: true, component: Minesweeper },
+  { id: "chess", title: "Chess", blurb: "Play the js-chess-engine", icon: "programs", size: [580, 410], single: true, component: Chess },
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },
   { id: "taskmgr", title: "Task Manager", blurb: "Windows, CPU and memory", icon: "sysmon", size: [440, 500], single: true, component: TaskManager },
   { id: "devices", title: "Devices", blurb: "PCI, ACPI, interrupts", icon: "chip", size: [580, 580], single: true, component: Devices },

@@ -431,7 +431,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
                 <Text style={{ color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22) }}>TypeScript, all the way down</Text>
               </View>
             )}
-            <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, gap: classic ? 10 : 6 }}>
+            <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, bottom: classic ? 6 : 14, flexWrap: "wrap", gap: classic ? 10 : 6 }}>
               {APPS.filter((a) => a.id !== "settings" && a.id !== "fonts").map((a) => (
                 <DesktopIcon
                   key={a.id}

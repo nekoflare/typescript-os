@@ -28,3 +28,22 @@ declare const __JSOS_PACKAGES__: {
   ownBytes: number;
   totalBytes: number;
 };
+
+// js-chess-engine 1.x ships no types; this is the part the Chess app uses.
+declare module "js-chess-engine/lib/js-chess-engine.mjs" {
+  export class Game {
+    constructor(configuration?: object | string);
+    /** Legal moves, by square ("E2": ["E3", "E4"]), for the side to move. */
+    moves(): Record<string, string[]>;
+    move(from: string, to: string): Record<string, string>;
+    /** Plays the engine's move at `level` (0-4) and returns it. */
+    aiMove(level?: number): Record<string, string>;
+    exportJson(): {
+      turn: "white" | "black";
+      isFinished: boolean;
+      check: boolean;
+      checkMate: boolean;
+      pieces: Record<string, string>;
+    };
+  }
+}

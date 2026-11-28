@@ -116,7 +116,7 @@ function where(id: string): string {
   return r === null ? "not on screen" : `${r.w}x${r.h} at ${r.x},${r.y}`;
 }
 
-const MODERN_PASS = ["monitor", "devices", "packages", "fonts", "about", "minesweeper"];
+const MODERN_PASS = ["monitor", "devices", "packages", "fonts", "about", "minesweeper", "chess"];
 
 const STEPS: Step[] = [
   () => log("script", `desktop up, ${findByTestId("desktop") === null ? "no" : "a"} desktop`),
@@ -177,6 +177,16 @@ const STEPS: Step[] = [
   () => click("mine-4-4"),
   () => click("mine-0-0", 2),
   () => log("script", `minesweeper: ${textByTestId("mines-reset")}`),
+  // Chess: a move of yours, the engine's reply, and Undo.
+  ...raise("terminal"),
+  () => type("open chess\n"),
+  () => click("chess-E2"),
+  () => click("chess-E4"),
+  () => log("script", `chess: ${textByTestId("chess-status")}`),
+  () => click("chess-G1"),
+  () => click("chess-F3"),
+  () => click("chess-undo"),
+  () => log("script", `chess after undo: ${textByTestId("chess-status")}`),
   // Every npm package in the kernel, from the start menu and the terminal.
   ...fromMenu("packages"),
   () => {
@@ -208,7 +218,7 @@ const STEPS: Step[] = [
   () => click("tm-tab-Performance"),
   () => log("script", `task manager performance: ${textByTestId("tm-cpu") === null ? "no" : "a"} CPU meter`),
   // Closing everything, each brought to the front first.
-  ...closeAll(["taskmgr", "about", "fonts", "monitor", "devices", "packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
+  ...closeAll(["taskmgr", "about", "fonts", "monitor", "devices", "packages", "chess", "minesweeper", "settings", "notes", "calculator", "terminal"]),
   () => log("script", `windows left: ${APP_IDS.filter((a) => findByTestId(`win-${a}`) !== null).length}`),
 ];
 
