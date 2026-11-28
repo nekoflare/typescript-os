@@ -2030,6 +2030,17 @@ impl<'s> Compiler<'s> {
                     }
                 }
             }
+            // A numeric binding is initialised from the typed value, unboxed.
+            if let (BindingPattern::BindingIdentifier(id), Some(e)) = (&d.id, &d.init) {
+                let b = cx.scopes.last().unwrap().get(id.name.as_str()).cloned();
+                if let Some(b) = b.filter(|b| b.numeric) {
+                    let v = self.texpr(cx, e)?;
+                    let x = self.as_f64(cx, v);
+                    cx.fb.emit(&format!("store double {x}, ptr {}", b.ptr));
+                    cx.scopes.last_mut().unwrap().get_mut(id.name.as_str()).unwrap().init = Init::Yes;
+                    continue;
+                }
+            }
             let init = match &d.init {
                 Some(e) => self.init_expr(cx, e, &d.id)?,
                 None => c(UNDEFINED),
