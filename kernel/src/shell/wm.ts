@@ -100,6 +100,8 @@ export type WM = {
   setTitle(id: number, title: string): void;
   /** The shell's own actions, for apps that drive it (the terminal's `open`). */
   shutdown(): void;
+  /** The windows as of the last render (for apps that list them: Task Manager polls it). */
+  state(): WMState;
 };
 
 export const WMContext = createContext<WM | null>(null);

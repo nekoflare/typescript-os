@@ -235,6 +235,12 @@ wm: open System Monitor
 wm: open Fonts & Scripts
 wm: open About jsOS
 script: monitor, fonts and about: 3 windows
+wm: open Task Manager
+script: task manager: Processes: 13
+script: task manager performance: a CPU meter
+wm: minimize Task Manager
+wm: focus Task Manager
+wm: close Task Manager
 wm: minimize About jsOS
 wm: focus About jsOS
 wm: close About jsOS

@@ -195,8 +195,20 @@ const STEPS: Step[] = [
   ...fromMenu("fonts"),
   ...fromMenu("about"),
   () => log("script", `monitor, fonts and about: ${["monitor", "fonts", "about"].filter((a) => findByTestId(`win-${a}`) !== null).length} windows`),
+  // Task Manager: every tab, and End Task on a window.
+  ...fromMenu("taskmgr"),
+  () => log("script", `task manager: ${textByTestId("tm-status-procs")}`),
+  () => click("tm-tab-Applications"),
+  () => click("tm-apps-1"),
+  () => click("tm-tab-Processes"),
+  () => click("tm-tab-Networking"),
+  () => click("tm-tab-Users"),
+  () => click("tm-menu-View"),
+  () => click("tm-refresh"),
+  () => click("tm-tab-Performance"),
+  () => log("script", `task manager performance: ${textByTestId("tm-cpu") === null ? "no" : "a"} CPU meter`),
   // Closing everything, each brought to the front first.
-  ...closeAll(["about", "fonts", "monitor", "devices", "packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
+  ...closeAll(["taskmgr", "about", "fonts", "monitor", "devices", "packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
   () => log("script", `windows left: ${APP_IDS.filter((a) => findByTestId(`win-${a}`) !== null).length}`),
 ];
 

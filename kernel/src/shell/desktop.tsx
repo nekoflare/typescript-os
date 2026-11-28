@@ -393,6 +393,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
       maximize: (id) => send({ type: "maximize", id }),
       setTitle: (id, title) => send({ type: "title", id, title }),
       shutdown: onShutdown,
+      state: () => current,
       sync: (s) => {
         current = s;
       },
@@ -408,6 +409,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
     if (e.key === "Escape" && menuOpen) setMenuOpen(false);
     else if (e.key === "Meta" || (e.ctrlKey && e.code === "Space")) setMenuOpen((o) => !o);
     else if (e.ctrlKey && e.altKey && e.code === "KeyT") wm.open("terminal");
+    else if (e.ctrlKey && e.shiftKey && e.code === "Escape") wm.open("taskmgr");
     else if (e.altKey && e.code === "F4" && state.focus !== null) wm.close(state.focus);
   };
 

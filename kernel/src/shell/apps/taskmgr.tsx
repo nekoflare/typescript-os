@@ -1,0 +1,683 @@
+// Task Manager, laid out like Windows XP's: a menu bar, tabs (Applications,
+// Processes, Performance, Networking, Users) and a status bar. Performance
+// has the LED meters and the scrolling green-grid history graphs. The
+// numbers are jsOS's own: CPU load is the share of time the event loop
+// wasn't halted, "memory" is the GC heap, the processes are the kernel and
+// the open windows (one address space, one thread).
+import { gc, gcStats, machineInfo } from "jsos:intrinsics";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { Text, View } from "../../react-fb";
+import type { Style } from "../../react-fb";
+import { performance } from "../../globals";
+import { idleTime } from "../../input";
+import { interruptStats } from "../../hw/irq";
+import type { AppProps } from "../apps";
+import { APPS, app } from "../apps";
+import { formatDuration } from "../clock";
+import { useClassic, useColors, useTheme } from "../theme";
+import type { Win } from "../wm";
+import { useWM } from "../wm";
+import { AppIcon, Button } from "../ui";
+
+const HISTORY = 240;
+const GREEN = 0x00ff00;
+const DIM_GREEN = 0x008000;
+const GRID = 0x008040;
+const YELLOW = 0xffff00;
+const STEP = 3;
+const CELL = 12;
+
+type Speed = "high" | "normal" | "low" | "paused";
+const SPEEDS: Record<Speed, number> = { high: 500, normal: 1000, low: 4000, paused: 0 };
+
+type Sample = { cpu: number[]; heap: number[]; peak: number; count: number };
+
+const K = (b: number) => Math.round(b / 1024);
+const MB = (b: number) => Math.round(b / (1024 * 1024));
+
+// ---- Pieces in the look of Windows' common controls ----
+
+/** A group box: an etched frame with its label set into the top edge. */
+function Group({ label, children, style }: { label: string; children?: ReactNode; style?: Style }) {
+  const C = useColors();
+  const classic = useClassic();
+  return (
+    <View style={{ paddingTop: 16, paddingX: 7, paddingBottom: 7, ...style }}>
+      {classic ? (
+        <>
+          <View style={{ position: "absolute", left: 1, top: 7, right: 0, bottom: 0, borderWidth: 1, borderColor: 0xffffff }} />
+          <View style={{ position: "absolute", left: 0, top: 6, right: 1, bottom: 1, borderWidth: 1, borderColor: 0x808080 }} />
+        </>
+      ) : (
+        <View style={{ position: "absolute", left: 0, top: 6, right: 0, bottom: 0, borderWidth: 1, borderColor: C.surface2, borderRadius: 6 }} />
+      )}
+      <View style={{ position: "absolute", left: 6, top: 0, paddingX: 2, backgroundColor: C.base }}>
+        <Text style={{ fontSize: 13 }}>{label}</Text>
+      </View>
+      {children}
+    </View>
+  );
+}
+
+/** A black well (sunken in the classic look). */
+function Well({ children, style, onSize }: { children?: ReactNode; style?: Style; onSize?: (w: number, h: number) => void }) {
+  const classic = useClassic();
+  return (
+    <View style={{ flexGrow: 1, ...(classic ? { bevel: "sunken" as const } : { borderRadius: 4 }), backgroundColor: 0x000000, ...style }}>
+      <View style={{ flexGrow: 1 }} onLayout={onSize && ((r) => onSize(r.w, r.h))}>
+        {children}
+      </View>
+    </View>
+  );
+}
+
+/** The LED bar meter: two columns of dashes lit from the bottom, the value under it. */
+function Meter({ fraction, label, testID }: { fraction: number; label: string; testID?: string }) {
+  const [h, setH] = useState(0);
+  const rows = Math.max(0, Math.floor(h / 3));
+  const lit = Math.round(Math.max(0, Math.min(1, fraction)) * rows);
+  return (
+    <Well style={{ width: 70, flexGrow: 0, alignSelf: "stretch" }}>
+      <View style={{ flexGrow: 1, alignItems: "center", paddingTop: 5, paddingBottom: 2, gap: 3 }}>
+        <View style={{ flexGrow: 1, width: 33 }} onLayout={(r) => r.h !== h && setH(r.h)}>
+          {Array.from({ length: rows }, (_, i) => {
+            const on = rows - i <= lit;
+            const top = h - (rows - i) * 3;
+            return (
+              <View key={i} style={{ position: "absolute", left: 0, top, width: 33, height: 2, flexDirection: "row", gap: 1 }}>
+                <View style={{ width: 16, height: 2, backgroundColor: on ? GREEN : DIM_GREEN }} />
+                <View style={{ width: 16, height: 2, backgroundColor: on ? GREEN : DIM_GREEN }} />
+              </View>
+            );
+          })}
+        </View>
+        <Text testID={testID} style={{ fontSize: 13, color: GREEN }}>
+          {label}
+        </Text>
+      </View>
+    </Well>
+  );
+}
+
+/** A history graph: a green grid that scrolls left with each sample, and the values as a line. */
+function Graph({ values, count, max, color }: { values: number[]; count: number; max: number; color: number }) {
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const { w, h } = size;
+  const boxes: ReactNode[] = [];
+  if (w > 0 && h > 0) {
+    const shift = (count * STEP) % CELL;
+    for (let x = CELL - 1 - shift; x < w; x += CELL) boxes.push(<View key={`v${x}`} style={{ position: "absolute", left: x, top: 0, width: 1, height: h, backgroundColor: GRID }} />);
+    for (let y = CELL - 1; y < h; y += CELL) boxes.push(<View key={`h${y}`} style={{ position: "absolute", left: 0, top: y, width: w, height: 1, backgroundColor: GRID }} />);
+    const yOf = (v: number) => h - 1 - Math.round((Math.max(0, Math.min(max, v)) / max) * (h - 1));
+    const n = Math.min(values.length, Math.floor((w - 1) / STEP) + 2);
+    // Newest at the right edge; each pair of samples joined column by column.
+    let k = 0;
+    const span = (x: number, y0: number, y1: number, wide: number) => {
+      if (x + wide <= 0 || x >= w) return;
+      const left = Math.max(0, x);
+      boxes.push(
+        <View key={`l${k++}`} style={{ position: "absolute", left, top: Math.min(y0, y1), width: Math.min(w, x + wide) - left, height: Math.abs(y1 - y0) + 1, backgroundColor: color }} />,
+      );
+    };
+    if (n === 1) span(w - 1, yOf(values[values.length - 1]), yOf(values[values.length - 1]), 1);
+    for (let j = 0; j + 1 < n; j++) {
+      const x1 = w - 1 - j * STEP;
+      const x0 = x1 - STEP;
+      const y1 = yOf(values[values.length - 1 - j]);
+      const y0 = yOf(values[values.length - 2 - j]);
+      if (y0 === y1) span(x0, y0, y0, STEP + 1);
+      else {
+        let prev = y0;
+        for (let c = 1; c <= STEP; c++) {
+          const yc = Math.round(y0 + ((y1 - y0) * c) / STEP);
+          span(x0 + c, prev === yc ? yc : prev + Math.sign(yc - prev), yc, 1);
+          prev = yc;
+        }
+      }
+    }
+  }
+  return (
+    <Well onSize={(nw, nh) => (nw !== w || nh !== h) && setSize({ w: nw, h: nh })}>
+      {boxes}
+    </Well>
+  );
+}
+
+/** label ....... 12345, as Windows' totals are set. */
+function Figure({ label, value, testID }: { label: string; value: number | string; testID?: string }) {
+  return (
+    <View style={{ flexDirection: "row", height: 15, alignItems: "center" }}>
+      <Text style={{ fontSize: 13, flexGrow: 1 }}>{label}</Text>
+      <Text testID={testID} style={{ fontSize: 13 }}>
+        {String(value)}
+      </Text>
+    </View>
+  );
+}
+
+/** A list view in report mode: column headers over a white well; a row is selected by clicking it. */
+type Column = { title: string; width: number; right?: boolean };
+function ListView({ columns, rows, selected, onSelect, onActivate, testID }: {
+  columns: Column[];
+  rows: { key: string; cells: ReactNode[] }[];
+  selected: string | null;
+  onSelect: (key: string) => void;
+  onActivate?: (key: string) => void;
+  testID?: string;
+}) {
+  const C = useColors();
+  const classic = useClassic();
+  const { theme } = useTheme();
+  return (
+    <View testID={testID} style={{ flexGrow: 1, backgroundColor: C.mantle, ...(classic ? { bevel: "sunken" as const } : { borderRadius: 6 }) }}>
+      <View style={{ flexDirection: "row", height: 18 }}>
+        {columns.map((c, i) => (
+          <View
+            key={c.title}
+            style={{
+              width: c.width,
+              ...(i === columns.length - 1 ? { flexGrow: 1 } : {}),
+              justifyContent: "center",
+              paddingX: 5,
+              backgroundColor: C.base,
+              ...(classic ? { bevel: "raised" as const } : {}),
+              alignItems: c.right ? "end" : "start",
+            }}
+          >
+            <Text numberOfLines={1} style={{ fontSize: 13 }}>
+              {c.title}
+            </Text>
+          </View>
+        ))}
+      </View>
+      {rows.map((r) => {
+        const on = r.key === selected;
+        return (
+          <View
+            key={r.key}
+            testID={testID && `${testID}-${r.key}`}
+            style={{ flexDirection: "row", height: 17, alignItems: "center", color: on ? 0xffffff : C.text }}
+            onMouseDown={() => onSelect(r.key)}
+            onDoubleClick={() => onActivate && onActivate(r.key)}
+          >
+            {on ? <View style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, backgroundColor: theme.accent }} /> : null}
+            {columns.map((c, i) => (
+              <View
+                key={c.title}
+                style={{
+                  width: c.width,
+                  ...(i === columns.length - 1 ? { flexGrow: 1 } : {}),
+                  height: 17,
+                  justifyContent: "center",
+                  alignItems: c.right ? "end" : "start",
+                  paddingX: 5,
+                }}
+              >
+                {typeof r.cells[i] === "object" ? r.cells[i] : <Text numberOfLines={1} style={{ fontSize: 13 }}>{String(r.cells[i])}</Text>}
+              </View>
+            ))}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** A push button in the classic dialog style, a fixed width as Windows lays them out. */
+function DialogButton({ children, onClick, testID, disabled }: { children: string; onClick: () => void; testID?: string; disabled?: boolean }) {
+  const C = useColors();
+  return (
+    <Button testID={testID} onClick={disabled ? undefined : onClick} style={{ width: 84, height: 23, paddingY: 0, color: disabled ? 0x808080 : C.text }}>
+      <Text style={{ fontSize: 13 }}>{children}</Text>
+    </Button>
+  );
+}
+
+// ---- Menus ----
+
+type MenuItem = { label: string; onClick?: () => void; checked?: boolean; separator?: boolean; testID?: string };
+
+/** A drop-down menu at `at` (absolute position props). */
+function Dropdown({ items, at, close }: { items: MenuItem[]; at: Style; close: () => void }) {
+  const C = useColors();
+  const classic = useClassic();
+  const { theme } = useTheme();
+  const [hover, setHover] = useState(-1);
+  return (
+    <View
+      style={{
+        position: "absolute",
+        ...at,
+        minWidth: 170,
+        backgroundColor: C.base,
+        padding: 2,
+        ...(classic ? { bevel: "window" as const } : { borderRadius: 6, borderWidth: 1, borderColor: C.surface2 }),
+      }}
+    >
+      {items.map((it, i) =>
+        it.separator ? (
+          <View key={i} style={{ height: 8, justifyContent: "center", paddingX: 1 }}>
+            <View style={{ height: 1, backgroundColor: 0x808080 }} />
+            <View style={{ height: 1, backgroundColor: 0xffffff }} />
+          </View>
+        ) : (
+          <View
+            key={i}
+            testID={it.testID}
+            style={{ height: 17, flexDirection: "row", alignItems: "center", paddingRight: 16, backgroundColor: hover === i ? theme.accent : C.base, color: hover === i ? 0xffffff : C.text }}
+            onMouseEnter={() => setHover(i)}
+            onMouseLeave={() => setHover(-1)}
+            onClick={() => {
+              close();
+              if (it.onClick) it.onClick();
+            }}
+          >
+            <View style={{ width: 20, alignItems: "center" }}>{it.checked ? <Text style={{ fontSize: 13 }}>•</Text> : null}</View>
+            <Text style={{ fontSize: 13 }}>{it.label}</Text>
+          </View>
+        ),
+      )}
+    </View>
+  );
+}
+
+// ---- Tabs ----
+
+const TABS = ["Applications", "Processes", "Performance", "Networking", "Users"] as const;
+type Tab = (typeof TABS)[number];
+const TAB_H = 20;
+
+/** A tab's face: raised on three sides, open at the bottom. */
+function TabFace({ label, selected, style }: { label: string; selected: boolean; style: Style }) {
+  const C = useColors();
+  const classic = useClassic();
+  const line = (s: Style, color: number) => <View style={{ position: "absolute", backgroundColor: color, ...s }} />;
+  return (
+    <View
+      style={{
+        position: "absolute",
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: C.base,
+        ...(classic ? {} : { borderRadius: 4, backgroundColor: selected ? C.surface1 : C.surface0 }),
+        ...style,
+      }}
+    >
+      {classic ? (
+        <>
+          {line({ left: 0, top: 2, width: 1, bottom: 0 }, 0xffffff)}
+          {line({ left: 1, top: 1, width: 1, height: 1 }, 0xffffff)}
+          {line({ left: 2, top: 0, right: 2, height: 1 }, 0xffffff)}
+          {line({ right: 1, top: 1, width: 1, bottom: 0 }, 0x808080)}
+          {line({ right: 0, top: 2, width: 1, bottom: 0 }, 0x000000)}
+        </>
+      ) : null}
+      <Text numberOfLines={1} style={{ fontSize: 13, marginTop: selected ? -2 : 0 }}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * One tab's place in the row. The selected one stands 2 pixels taller and
+ * wider over its neighbors, joined to the page: the row draws it last.
+ */
+function TabButton({ label, selected, onClick, onPlace }: { label: string; selected: boolean; onClick: () => void; onPlace: (x: number, w: number) => void }) {
+  return (
+    <View
+      testID={`tm-tab-${label}`}
+      style={{ height: TAB_H + 2, paddingX: 6, paddingTop: 4, justifyContent: "center" }}
+      onMouseDown={onClick}
+      onLayout={(r) => onPlace(r.x, r.w)}
+    >
+      {selected ? null : <TabFace label="" selected={false} style={{ left: 0, right: 0, top: 4, bottom: 0 }} />}
+      {/* The selected tab's face, drawn over the row, covers this. */}
+      <Text numberOfLines={1} style={{ fontSize: 13 }}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+// ---- Pages ----
+
+type Data = { s: Sample; cpuNow: number; wins: Win[]; focus: number | null };
+
+function Applications({ d, minimizeOnUse, self, newTask }: { d: Data; minimizeOnUse: boolean; self: number; newTask: () => void }) {
+  const wm = useWM();
+  const [sel, setSel] = useState<string | null>(null);
+  const tasks = d.wins.filter((w) => w.id !== self);
+  const selected = tasks.find((w) => String(w.id) === sel) ?? null;
+  const switchTo = (id: number) => {
+    wm.focus(id);
+    if (minimizeOnUse) wm.minimize(self);
+  };
+  return (
+    <View style={{ flexGrow: 1, gap: 8 }}>
+      <ListView
+        testID="tm-apps"
+        columns={[{ title: "Task", width: 290 }, { title: "Status", width: 80 }]}
+        rows={tasks.map((w) => ({
+          key: String(w.id),
+          cells: [
+            <View key="t" style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
+              <AppIcon icon={app(w.app).icon} size={16} />
+              <Text numberOfLines={1} style={{ fontSize: 13 }}>
+                {w.title}
+              </Text>
+            </View>,
+            w.minimized ? "Minimized" : "Running",
+          ],
+        }))}
+        selected={sel}
+        onSelect={setSel}
+        onActivate={(k) => switchTo(Number(k))}
+      />
+      <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
+        <DialogButton testID="tm-endtask" disabled={selected === null} onClick={() => selected && wm.close(selected.id)}>
+          End Task
+        </DialogButton>
+        <DialogButton testID="tm-switch" disabled={selected === null} onClick={() => selected && switchTo(selected.id)}>
+          Switch To
+        </DialogButton>
+        <DialogButton testID="tm-newtask" onClick={newTask}>
+          New Task...
+        </DialogButton>
+      </View>
+    </View>
+  );
+}
+
+type Proc = { pid: number; name: string; user: string; cpu: number; mem: number | null; win: number | null };
+
+function processes(d: Data): Proc[] {
+  const g = gcStats();
+  return [
+    { pid: 0, name: "System Idle Process", user: "SYSTEM", cpu: 100 - d.cpuNow, mem: 0, win: null },
+    { pid: 4, name: "System", user: "SYSTEM", cpu: d.cpuNow, mem: g.inUse, win: null },
+    ...d.wins.map((w) => ({ pid: 4 * (w.id + 1), name: `${w.app}.tsx`, user: "root", cpu: 0, mem: null, win: w.id })),
+  ];
+}
+
+function Processes({ d }: { d: Data }) {
+  const wm = useWM();
+  const [sel, setSel] = useState<string | null>(null);
+  const procs = processes(d);
+  const selected = procs.find((p) => String(p.pid) === sel) ?? null;
+  return (
+    <View style={{ flexGrow: 1, gap: 8 }}>
+      <ListView
+        testID="tm-procs"
+        columns={[
+          { title: "Image Name", width: 140 },
+          { title: "PID", width: 44, right: true },
+          { title: "User Name", width: 76 },
+          { title: "CPU", width: 40, right: true },
+          { title: "Mem Usage", width: 80, right: true },
+        ]}
+        rows={procs.map((p) => ({
+          key: String(p.pid),
+          cells: [p.name, p.pid, p.user, String(Math.round(p.cpu)).padStart(2, "0"), p.mem === null ? "shared" : `${K(p.mem)} K`],
+        }))}
+        selected={sel}
+        onSelect={setSel}
+      />
+      <View style={{ flexDirection: "row", justifyContent: "end" }}>
+        <DialogButton testID="tm-endproc" disabled={selected === null || selected.win === null} onClick={() => selected && selected.win !== null && wm.close(selected.win)}>
+          End Process
+        </DialogButton>
+      </View>
+    </View>
+  );
+}
+
+function Performance({ d }: { d: Data }) {
+  const g = gcStats();
+  const m = machineInfo();
+  const s = d.s;
+  const irqs = interruptStats().reduce((a, b) => a + b.count, 0);
+  const row: Style = { flexDirection: "row", gap: 8 };
+  return (
+    <View style={{ flexGrow: 1, gap: 6 }}>
+      <View style={{ ...row, height: 90 }}>
+        <Group label="CPU Usage" style={{ width: 86 }}>
+          <Meter testID="tm-cpu" fraction={d.cpuNow / 100} label={`${Math.round(d.cpuNow)} %`} />
+        </Group>
+        <Group label="CPU Usage History" style={{ flexGrow: 1 }}>
+          <Graph values={s.cpu} count={s.count} max={100} color={GREEN} />
+        </Group>
+      </View>
+      <View style={{ ...row, height: 90 }}>
+        <Group label="Heap Usage" style={{ width: 86 }}>
+          <Meter testID="tm-heap" fraction={g.heap ? g.inUse / g.heap : 0} label={`${MB(g.inUse)} MB`} />
+        </Group>
+        <Group label="Heap Usage History" style={{ flexGrow: 1 }}>
+          <Graph values={s.heap} count={s.count} max={Math.max(1, g.heap, ...s.heap)} color={YELLOW} />
+        </Group>
+      </View>
+      <View style={row}>
+        <Group label="Totals" style={{ flexGrow: 1, flexBasis: 0 }}>
+          <Figure label="Interrupts" value={irqs} />
+          <Figure label="Threads" value={1} />
+          <Figure label="Processes" value={d.wins.length + 2} />
+        </Group>
+        <Group label="Physical Memory (K)" style={{ flexGrow: 1, flexBasis: 0 }}>
+          <Figure label="Total" value={K(m.memory)} />
+          <Figure label="Outside Heap" value={K(Math.max(0, m.memory - g.heap))} />
+          <Figure label="GC Heap" value={K(g.heap)} />
+        </Group>
+      </View>
+      <View style={row}>
+        <Group label="Heap Charge (K)" style={{ flexGrow: 1, flexBasis: 0 }}>
+          <Figure label="Total" value={K(g.inUse)} />
+          <Figure label="Limit" value={K(g.heap)} />
+          <Figure label="Peak" value={K(s.peak)} />
+        </Group>
+        <Group label="Garbage Collector" style={{ flexGrow: 1, flexBasis: 0 }}>
+          <Figure label="Collections" value={g.collections} />
+          <Figure label="Live (K)" value={K(g.live)} />
+          <Figure label="Uptime" value={formatDuration(performance.now())} />
+        </Group>
+      </View>
+    </View>
+  );
+}
+
+function Networking() {
+  const C = useColors();
+  return (
+    <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 4 }}>
+      <Text style={{ fontSize: 13 }}>No network adapters were found.</Text>
+      <Text style={{ fontSize: 13, color: C.subtext }}>jsOS has no network drivers yet.</Text>
+    </View>
+  );
+}
+
+function Users() {
+  const wm = useWM();
+  const [sel, setSel] = useState<string | null>(null);
+  return (
+    <View style={{ flexGrow: 1, gap: 8 }}>
+      <ListView
+        testID="tm-users"
+        columns={[
+          { title: "User", width: 110 },
+          { title: "ID", width: 36, right: true },
+          { title: "Status", width: 70 },
+          { title: "Client Name", width: 90 },
+          { title: "Session", width: 60 },
+        ]}
+        rows={[{ key: "root", cells: ["root", 0, "Active", "", "Console"] }]}
+        selected={sel}
+        onSelect={setSel}
+      />
+      <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
+        <DialogButton testID="tm-logoff" disabled={sel === null} onClick={() => wm.shutdown()}>
+          Logoff
+        </DialogButton>
+      </View>
+    </View>
+  );
+}
+
+// ---- The window ----
+
+export function TaskManager({ id }: AppProps) {
+  const C = useColors();
+  const classic = useClassic();
+  const wm = useWM();
+  const [tab, setTab] = useState<Tab>("Performance");
+  const [menu, setMenu] = useState<string | null>(null);
+  const [speed, setSpeed] = useState<Speed>("normal");
+  const [minimizeOnUse, setMinimizeOnUse] = useState(false);
+  const [, setTick] = useState(0);
+  // Where each menu bar item starts, for its drop-down.
+  const [tabX, setTabX] = useState<Partial<Record<Tab, [number, number]>>>({});
+  const [menuX, setMenuX] = useState<Record<string, number>>({});
+  const sample = useRef<Sample>({ cpu: [], heap: [], peak: 0, count: 0 });
+  const cpuNow = useRef(0);
+  const last = useRef({ at: performance.now(), idle: idleTime() });
+
+  const take = () => {
+    const now = { at: performance.now(), idle: idleTime() };
+    const span = now.at - last.current.at;
+    if (span > 0) {
+      cpuNow.current = Math.max(0, Math.min(100, 100 - ((now.idle - last.current.idle) / span) * 100));
+      const s = sample.current;
+      const inUse = gcStats().inUse;
+      s.cpu = [...s.cpu.slice(-(HISTORY - 1)), cpuNow.current];
+      s.heap = [...s.heap.slice(-(HISTORY - 1)), inUse];
+      s.peak = Math.max(s.peak, inUse);
+      s.count++;
+    }
+    last.current = now;
+    setTick((t) => t + 1);
+  };
+  useEffect(() => {
+    const ms = SPEEDS[speed];
+    if (ms === 0) return;
+    const t = setInterval(take, ms);
+    return () => clearInterval(t);
+  }, [speed]);
+  useEffect(() => {
+    sample.current.peak = gcStats().inUse;
+  }, []);
+
+  const st = wm.state();
+  const d: Data = { s: sample.current, cpuNow: cpuNow.current, wins: st.wins, focus: st.focus };
+  const g = gcStats();
+
+  const newTaskItems: MenuItem[] = APPS.filter((a) => a.id !== "taskmgr").map((a) => ({ label: a.title, onClick: () => wm.open(a.id), testID: `tm-run-${a.id}` }));
+  const MENUS: { name: string; items: MenuItem[] }[] = [
+    { name: "File", items: [{ label: "New Task (Terminal)", onClick: () => wm.open("terminal") }, { separator: true, label: "" }, { label: "Exit Task Manager", onClick: () => wm.close(id), testID: "tm-exit" }] },
+    { name: "Options", items: [{ label: "Minimize On Use", checked: minimizeOnUse, onClick: () => setMinimizeOnUse((v) => !v) }] },
+    {
+      name: "View",
+      items: [
+        { label: "Refresh Now", onClick: take, testID: "tm-refresh" },
+        { separator: true, label: "" },
+        { label: "Update Speed: High", checked: speed === "high", onClick: () => setSpeed("high") },
+        { label: "Update Speed: Normal", checked: speed === "normal", onClick: () => setSpeed("normal") },
+        { label: "Update Speed: Low", checked: speed === "low", onClick: () => setSpeed("low") },
+        { label: "Paused", checked: speed === "paused", onClick: () => setSpeed("paused") },
+        { separator: true, label: "" },
+        { label: "Collect Garbage", onClick: () => (gc(), take()) },
+      ],
+    },
+    { name: "Shut Down", items: [{ label: "Turn Off Computer", onClick: () => wm.shutdown() }] },
+    { name: "Help", items: [{ label: "About jsOS", onClick: () => wm.open("about") }] },
+    { name: "New Task", items: newTaskItems },
+  ];
+  const open = MENUS.find((m) => m.name === menu);
+
+  let page: ReactNode;
+  if (tab === "Applications") page = <Applications d={d} minimizeOnUse={minimizeOnUse} self={id} newTask={() => setMenu("New Task")} />;
+  else if (tab === "Processes") page = <Processes d={d} />;
+  else if (tab === "Performance") page = <Performance d={d} />;
+  else if (tab === "Networking") page = <Networking />;
+  else page = <Users />;
+
+  const status = (text: string, style: Style, testID?: string) => (
+    <View style={{ height: 18, justifyContent: "center", paddingX: 3, ...(classic ? { bevel: "status" as const } : {}), ...style }}>
+      <Text testID={testID} numberOfLines={1} style={{ fontSize: 13 }}>
+        {text}
+      </Text>
+    </View>
+  );
+
+  return (
+    <View style={{ flexGrow: 1, backgroundColor: C.base, color: C.text }}>
+      {/* The menu bar. */}
+      <View style={{ flexDirection: "row", height: 19, alignItems: "center" }}>
+        {MENUS.filter((m) => m.name !== "New Task").map((m) => (
+          <View
+            key={m.name}
+            testID={`tm-menu-${m.name}`}
+            style={{
+              paddingX: 6,
+              height: 18,
+              justifyContent: "center",
+              ...(menu === m.name ? (classic ? { bevel: "status" as const } : { backgroundColor: C.surface1, borderRadius: 4 }) : {}),
+            }}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              setMenu(menu === m.name ? null : m.name);
+            }}
+            onMouseEnter={() => menu !== null && menu !== "New Task" && setMenu(m.name)}
+            onLayout={(r) => setMenuX((x) => (x[m.name] === r.x ? x : { ...x, [m.name]: r.x }))}
+          >
+            <Text style={{ fontSize: 13 }}>{m.name}</Text>
+          </View>
+        ))}
+      </View>
+      {/* The tab control: the page's raised frame, the tabs over its top edge. */}
+      <View style={{ flexGrow: 1, marginX: 6, marginTop: 4, marginBottom: 5 }}>
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            right: 0,
+            top: TAB_H,
+            bottom: 0,
+            padding: 10,
+            backgroundColor: C.base,
+            ...(classic ? { bevel: "raised" as const } : { borderRadius: 6, borderWidth: 1, borderColor: C.surface2 }),
+          }}
+        >
+          {page}
+        </View>
+        <View style={{ position: "absolute", left: 0, top: 0, height: TAB_H + 2, paddingX: 2, flexDirection: "row", alignItems: "end" }}>
+          {TABS.map((t) => (
+            <TabButton
+              key={t}
+              label={t}
+              selected={t === tab}
+              onClick={() => setTab(t)}
+              onPlace={(x, w) => setTabX((p) => (p[t] && p[t][0] === x && p[t][1] === w ? p : { ...p, [t]: [x, w] }))}
+            />
+          ))}
+        </View>
+        {tabX[tab] ? <TabFace label={tab} selected style={{ left: tabX[tab][0] - 2, top: 0, width: tabX[tab][1] + 4, height: TAB_H + 2 }} /> : null}
+      </View>
+      {/* The status bar. */}
+      <View style={{ flexDirection: "row", gap: 2, paddingX: 2, paddingBottom: 2 }}>
+        {status(`Processes: ${d.wins.length + 2}`, { width: 98 }, "tm-status-procs")}
+        {status(`CPU Usage: ${Math.round(d.cpuNow)}%`, { width: 120 }, "tm-status-cpu")}
+        {status(`Heap: ${MB(g.inUse)}M / ${MB(g.heap)}M`, { flexGrow: 1 }, "tm-status-heap")}
+      </View>
+      {open ? (
+        <>
+          {/* A press anywhere else closes the menu. */}
+          <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={() => setMenu(null)} />
+          <Dropdown
+            items={open.items}
+            at={open.name === "New Task" ? { right: 18, bottom: 62 } : { left: menuX[open.name] ?? 0, top: 19 }}
+            close={() => setMenu(null)}
+          />
+        </>
+      ) : null}
+    </View>
+  );
+}

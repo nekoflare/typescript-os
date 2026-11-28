@@ -10,6 +10,7 @@ import { Monitor } from "./apps/monitor";
 import { Notes } from "./apps/notes";
 import { Packages } from "./apps/packages";
 import { Settings } from "./apps/settings";
+import { TaskManager } from "./apps/taskmgr";
 import { Terminal } from "./apps/terminal";
 import type { IconName } from "../fb";
 
@@ -34,6 +35,7 @@ export const APPS: App[] = [
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, component: Calculator },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [312, 388], single: true, component: Minesweeper },
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },
+  { id: "taskmgr", title: "Task Manager", blurb: "Windows, CPU and memory", icon: "sysmon", size: [440, 500], single: true, component: TaskManager },
   { id: "devices", title: "Devices", blurb: "PCI, ACPI, interrupts", icon: "chip", size: [580, 580], single: true, component: Devices },
   { id: "packages", title: "Packages", blurb: "Every npm package in jsOS", icon: "package", size: [560, 560], single: true, component: Packages },
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, component: Fonts },
