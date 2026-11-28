@@ -44,14 +44,16 @@ fn err<T>(span: Span, message: impl Into<String>) -> Result<T> {
 /// Module specifier for compiler-provided hardware/host intrinsics.
 const INTRINSICS_MODULE: &str = "jsos:intrinsics";
 /// (name, arity). Each maps to `i64 @jsos_intrinsic_<name>(i64 x arity)`.
-/// The `fb*` ones are kernel internals (kernel/platform/fb.c), only linked into the kernel.
+/// The `fb*` ones are kernel internals (kernel/platform/fb.c and font.c), only linked into the kernel.
 const INTRINSICS: &[(&str, usize)] = &[
     ("print", 1),
     ("gc", 0),
     ("fbWidth", 0),
     ("fbHeight", 0),
     ("fbFill", 5),
-    ("fbText", 5),
+    ("fbText", 6),
+    ("fbTextWidth", 2),
+    ("fbLineHeight", 1),
     ("fbPresent", 0),
     ("fbClip", 4),
 ];

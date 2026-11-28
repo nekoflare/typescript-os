@@ -72,7 +72,7 @@ build/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-build/platform/%.o: platform/%.c $(wildcard platform/*.h) $(wildcard ../runtime/src/*.h)
+build/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 

@@ -1,7 +1,8 @@
 // A React renderer for the framebuffer (./fb), on react-reconciler. Host
 // components, styled with a `style` prop (colors are 0xRRGGBB, sizes pixels):
 //   <View style>children</View>   a box laid out with a flexbox subset
-//   <Text style>strings</Text>    text in the kernel font, wrapped at spaces;
+//   <Text style>strings</Text>    text in the kernel's TrueType font, wrapped
+//                                 at spaces;
 //                                 <Text> inside <Text> is a span (only its
 //                                 color and backgroundColor count)
 // After each commit the tree is laid out again, and only what changed is
@@ -13,7 +14,7 @@
 import { print } from "jsos:intrinsics";
 import type { ReactNode } from "react";
 import Reconciler from "react-reconciler";
-import { GLYPH_HEIGHT, GLYPH_WIDTH, clip, fill, frame, present, screen, text } from "./fb";
+import { DEFAULT_FONT_SIZE, clip, fill, frame, lineHeight, present, screen, text, textWidth } from "./fb";
 import { baseHostConfig, renderRoot } from "./react-host";
 
 type Align = "start" | "center" | "end" | "stretch";
@@ -44,6 +45,8 @@ export type Style = {
   borderColor?: number;
   /** Text color, inherited by everything inside. */
   color?: number;
+  /** Font size in pixels per em (default 16), inherited by everything inside. */
+  fontSize?: number;
 };
 
 export type Props = { style?: Style; children?: ReactNode };
@@ -69,8 +72,9 @@ type Box = {
   drawn: Rect | null;
   /** Its style or text changed since it was last drawn. */
   dirty: boolean;
-  /** For <text>: the wrapped lines. */
+  /** For <text>: the wrapped lines and their font size. */
   lines: Segment[][];
+  fontSize: number;
 };
 type Node = Raw | Box;
 type Container = { root: Box; commits: number; onCommit: ((stats: CommitStats) => void) | undefined };
@@ -91,6 +95,7 @@ function newBox(kind: "view" | "text", style: Style | undefined): Box {
     drawn: null,
     dirty: true,
     lines: [],
+    fontSize: DEFAULT_FONT_SIZE,
   };
 }
 
@@ -192,22 +197,8 @@ function sameStyle(a: Style, b: Style): boolean {
 
 // ---- Text ----
 
-/** Number of font cells: one per code point. */
-function cells(s: string): number {
-  let n = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 0xd800 && c < 0xdc00 && i + 1 < s.length) {
-      const d = s.charCodeAt(i + 1);
-      if (d >= 0xdc00 && d < 0xe000) i++;
-    }
-    n++;
-  }
-  return n;
-}
-
 /** The index just past the first `n` code points of `s`. */
-function cellIndex(s: string, n: number): number {
+function codePointIndex(s: string, n: number): number {
   let i = 0;
   for (; i < s.length && n > 0; i++, n--) {
     const c = s.charCodeAt(i);
@@ -217,6 +208,18 @@ function cellIndex(s: string, n: number): number {
     }
   }
   return i;
+}
+
+/** The longest start of `word` (at least one code point) that fits in `room` pixels. */
+function fit(word: string, room: number, size: number): number {
+  let lo = 1;
+  let hi = word.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (textWidth(word.slice(0, codePointIndex(word, mid)), size) <= room) lo = mid;
+    else hi = mid - 1;
+  }
+  return codePointIndex(word, lo);
 }
 
 /** The strings in a <text>, in order, with the colors of their spans. */
@@ -230,24 +233,26 @@ function segments(b: Box, fg: number, bg: number | undefined, out: Segment[]): S
 }
 
 /**
- * Breaks segments into lines of at most `cols` cells: at "\n", at spaces
+ * Breaks segments into lines at most `maxW` pixels wide: at "\n", at spaces
  * (which are dropped at the start of a wrapped line), and inside words longer
- * than a line.
+ * than a line. Each word (or piece of one) is a segment of its own, so
+ * painting advances the pen exactly as measuring here did. `width` is the
+ * widest line.
  */
-function wrap(segs: Segment[], cols: number): Segment[][] {
-  cols = Math.max(1, cols);
+function wrap(segs: Segment[], maxW: number, size: number): { lines: Segment[][]; width: number } {
+  maxW = Math.max(1, maxW);
   const lines: Segment[][] = [[]];
-  let col = 0;
-  const put = (s: string, seg: Segment) => {
-    const line = lines[lines.length - 1];
-    const last = line[line.length - 1];
-    if (last !== undefined && last.fg === seg.fg && last.bg === seg.bg) last.text += s;
-    else line.push({ text: s, fg: seg.fg, bg: seg.bg });
-    col += cells(s);
+  let x = 0;
+  let width = 0;
+  const space = textWidth(" ", size);
+  const put = (s: string, seg: Segment, w: number) => {
+    lines[lines.length - 1].push({ text: s, fg: seg.fg, bg: seg.bg });
+    x += w;
+    width = Math.max(width, x);
   };
   const newline = () => {
     lines.push([]);
-    col = 0;
+    x = 0;
   };
   for (const seg of segs) {
     const t = seg.text;
@@ -258,34 +263,28 @@ function wrap(segs: Segment[], cols: number): Segment[][] {
         newline();
         i++;
       } else if (c === " ") {
-        if (col >= cols) newline();
-        else if (col > 0 || lines.length === 1) put(" ", seg);
+        if (x + space > maxW) newline();
+        else if (x > 0 || lines.length === 1) put(" ", seg, space);
         i++;
       } else {
         let j = i;
         while (j < t.length && t[j] !== " " && t[j] !== "\n") j++;
         let word = t.slice(i, j);
-        let n = cells(word);
-        if (col > 0 && col + n > cols) newline();
-        while (n > cols) {
-          const k = cellIndex(word, cols - col);
-          put(word.slice(0, k), seg);
+        let w = textWidth(word, size);
+        if (x > 0 && x + w > maxW) newline();
+        while (w > maxW - x) {
+          const k = fit(word, maxW - x, size);
+          put(word.slice(0, k), seg, textWidth(word.slice(0, k), size));
           newline();
           word = word.slice(k);
-          n = cells(word);
+          w = textWidth(word, size);
         }
-        put(word, seg);
+        put(word, seg, w);
         i = j;
       }
     }
   }
-  return lines;
-}
-
-function lineCells(line: Segment[]): number {
-  let n = 0;
-  for (const s of line) n += cells(s.text);
-  return n;
+  return { lines, width: Math.ceil(width) };
 }
 
 // ---- Layout ----
@@ -304,23 +303,24 @@ function visible(b: Box): Box[] {
 }
 
 /** The size `b` wants when it may be at most `maxW` wide. */
-function measure(b: Box, maxW: number, color: number): { w: number; h: number } {
+function measure(b: Box, maxW: number, color: number, size: number): { w: number; h: number } {
   const s = b.style;
   const ins = inset(s);
   const inner = (s.width ?? maxW) - ins.x;
   color = s.color ?? color;
+  size = s.fontSize ?? size;
   let w = 0;
   let h = 0;
   if (b.kind === "text") {
-    const lines = wrap(segments(b, color, undefined, []), Math.floor(inner / GLYPH_WIDTH));
-    for (const l of lines) w = Math.max(w, lineCells(l) * GLYPH_WIDTH);
-    h = lines.length * GLYPH_HEIGHT;
+    const t = wrap(segments(b, color, undefined, []), inner, size);
+    w = t.width;
+    h = t.lines.length * lineHeight(size);
   } else {
     const kids = visible(b);
     const row = s.flexDirection === "row";
     const gaps = Math.max(0, kids.length - 1) * (s.gap ?? 0);
     for (const k of kids) {
-      const m = measure(k, inner, color);
+      const m = measure(k, inner, color, size);
       if (row) (w += m.w), (h = Math.max(h, m.h));
       else (w = Math.max(w, m.w)), (h += m.h);
     }
@@ -331,7 +331,7 @@ function measure(b: Box, maxW: number, color: number): { w: number; h: number } 
 }
 
 /** Puts `b` at `r` and lays out what is inside it. */
-function place(b: Box, r: Rect, color: number): void {
+function place(b: Box, r: Rect, color: number, size: number): void {
   b.rect = r;
   const s = b.style;
   const ins = inset(s);
@@ -340,8 +340,10 @@ function place(b: Box, r: Rect, color: number): void {
   const cw = Math.max(0, r.w - ins.x);
   const ch = Math.max(0, r.h - ins.y);
   color = s.color ?? color;
+  size = s.fontSize ?? size;
   if (b.kind === "text") {
-    b.lines = wrap(segments(b, color, undefined, []), Math.floor(cw / GLYPH_WIDTH));
+    b.lines = wrap(segments(b, color, undefined, []), cw, size).lines;
+    b.fontSize = size;
     return;
   }
   const kids = visible(b);
@@ -350,7 +352,7 @@ function place(b: Box, r: Rect, color: number): void {
   const gap = s.gap ?? 0;
   const main = row ? cw : ch;
   const cross = row ? ch : cw;
-  const sizes = kids.map((k) => measure(k, cw, color));
+  const sizes = kids.map((k) => measure(k, cw, color, size));
   const basis = sizes.map((m) => (row ? m.w : m.h));
   let free = main - gap * (kids.length - 1);
   for (const n of basis) free -= n;
@@ -382,16 +384,17 @@ function place(b: Box, r: Rect, color: number): void {
   kids.forEach((k, i) => {
     const align = k.style.alignSelf ?? s.alignItems ?? "stretch";
     const fixed = row ? k.style.height : k.style.width;
-    let size = row ? sizes[i].h : sizes[i].w;
-    if (align === "stretch" && fixed === undefined) size = cross;
+    let extent = row ? sizes[i].h : sizes[i].w;
+    if (align === "stretch" && fixed === undefined) extent = cross;
     let off = 0;
-    if (align === "center") off = Math.floor((cross - size) / 2);
-    else if (align === "end") off = cross - size;
+    if (align === "center") off = Math.floor((cross - extent) / 2);
+    else if (align === "end") off = cross - extent;
     const at = Math.round(pos);
     place(
       k,
-      row ? { x: cx + at, y: cy + off, w: basis[i], h: size } : { x: cx + off, y: cy + at, w: size, h: basis[i] },
+      row ? { x: cx + at, y: cy + off, w: basis[i], h: extent } : { x: cx + off, y: cy + at, w: extent, h: basis[i] },
       color,
+      size,
     );
     pos += basis[i] + between;
   });
@@ -426,11 +429,12 @@ function paint(b: Box, area: Rect, color: number): void {
     const inner = intersect(a, { x: r.x + ins.left, y: r.y + ins.top, w: r.w - ins.x, h: r.h - ins.y });
     if (inner.w === 0 || inner.h === 0) return;
     clip(inner.x, inner.y, inner.w, inner.h);
+    const lh = lineHeight(b.fontSize);
     b.lines.forEach((line, i) => {
-      const y = r.y + ins.top + i * GLYPH_HEIGHT;
-      if (y >= inner.y + inner.h || y + GLYPH_HEIGHT <= inner.y) return;
+      const y = r.y + ins.top + i * lh;
+      if (y >= inner.y + inner.h || y + lh <= inner.y) return;
       let x = r.x + ins.left;
-      for (const seg of line) x = text(x, y, seg.text, seg.fg, seg.bg);
+      for (const seg of line) x = text(x, y, seg.text, seg.fg, seg.bg, b.fontSize);
     });
     return;
   }
@@ -440,7 +444,7 @@ function paint(b: Box, area: Rect, color: number): void {
 function commit(c: Container): void {
   c.commits++;
   const root = c.root;
-  place(root, root.rect, DEFAULT_COLOR);
+  place(root, root.rect, DEFAULT_COLOR, DEFAULT_FONT_SIZE);
   diff(root);
   let pixels = 0;
   const rects = damaged.length;

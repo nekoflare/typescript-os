@@ -3,14 +3,14 @@
 // functions are kernel internals for the kernel's own TypeScript
 // (kernel/src/fb.ts wraps them); drawing goes to the back buffer, and
 // fbPresent copies the rectangle touched since the last present to the screen.
-// fbClip limits drawing to a rectangle (the whole screen by default).
+// Text is font.c's, which draws through jsos_fb_blend. fbClip limits drawing
+// to a rectangle (the whole screen by default).
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
-#include "font.h"
 #include "limine.h"
 
 __attribute__((used, section(".limine_requests"))) static volatile struct limine_framebuffer_request
@@ -87,74 +87,48 @@ jsval jsos_intrinsic_fbClip(jsval vx, jsval vy, jsval vw, jsval vh) {
 
 // fbFill(x, y, w, h, color): a solid rectangle, clipped.
 jsval jsos_intrinsic_fbFill(jsval vx, jsval vy, jsval vw, jsval vh, jsval vcolor) {
-  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh);
-  uint32_t color = jsos_to_uint32(vcolor) & 0xFFFFFF;
-  if (!screen) return JS_UNDEFINED;
+  jsos_fb_fill(to_coord(vx), to_coord(vy), to_coord(vw), to_coord(vh), jsos_to_uint32(vcolor) & 0xFFFFFF);
+  return JS_UNDEFINED;
+}
+
+void jsos_fb_fill(int x, int y, int w, int h, uint32_t color) {
+  if (!screen) return;
   int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
   int x1 = w > 0 ? x + w : x, y1 = h > 0 ? y + h : y;
   if (x1 > clip_x1) x1 = clip_x1;
   if (y1 > clip_y1) y1 = clip_y1;
-  if (x0 >= x1 || y0 >= y1) return JS_UNDEFINED;
+  if (x0 >= x1 || y0 >= y1) return;
   for (int row = y0; row < y1; row++) {
     uint32_t *p = back + (size_t)row * width;
     for (int col = x0; col < x1; col++) p[col] = color;
   }
   touch(x0, y0, x1, y1);
-  return JS_UNDEFINED;
 }
 
-static const uint8_t *glyph(uint32_t cp) {
-  unsigned lo = 0, hi = jsos_font_count;
-  while (lo < hi) {
-    unsigned mid = (lo + hi) / 2;
-    if (jsos_font_codepoints[mid] < cp) lo = mid + 1;
-    else hi = mid;
-  }
-  if (lo < jsos_font_count && jsos_font_codepoints[lo] == cp) return jsos_font_glyphs[lo];
-  return cp == '?' ? 0 : glyph('?');
-}
-
-static void draw_glyph(int x, int y, const uint8_t *g, uint32_t fg, uint32_t bg, int opaque) {
-  for (int row = 0; row < JSOS_FONT_HEIGHT; row++) {
-    int py = y + row;
-    if (py < clip_y0 || py >= clip_y1) continue;
-    uint32_t *p = back + (size_t)py * width;
-    for (int col = 0; col < JSOS_FONT_WIDTH; col++) {
-      int px = x + col;
-      if (px < clip_x0 || px >= clip_x1) continue;
-      if (g[row] & (0x80 >> col)) p[px] = fg;
-      else if (opaque) p[px] = bg;
+void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color) {
+  if (!screen) return;
+  int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
+  int x1 = x + w > clip_x1 ? clip_x1 : x + w, y1 = y + h > clip_y1 ? clip_y1 : y + h;
+  if (x0 >= x1 || y0 >= y1) return;
+  uint32_t fr = color >> 16 & 0xFF, fg = color >> 8 & 0xFF, fb = color & 0xFF;
+  for (int row = y0; row < y1; row++) {
+    uint32_t *p = back + (size_t)row * width;
+    const uint8_t *m = mask + (size_t)(row - y) * w - x;
+    for (int col = x0; col < x1; col++) {
+      uint32_t a = m[col];
+      if (a == 0) continue;
+      if (a == 255) {
+        p[col] = color;
+        continue;
+      }
+      uint32_t c = p[col], na = 255 - a;
+      uint32_t r = (fr * a + (c >> 16 & 0xFF) * na + 127) / 255;
+      uint32_t g = (fg * a + (c >> 8 & 0xFF) * na + 127) / 255;
+      uint32_t b = (fb * a + (c & 0xFF) * na + 127) / 255;
+      p[col] = r << 16 | g << 8 | b;
     }
   }
-}
-
-// fbText(x, y, text, fg, bg): ToString(text) in the 8x16 font with its top
-// left corner at (x, y), one cell per code point (a missing glyph shows as
-// `?`). Without bg (undefined), the background shows through. Returns the x
-// just past the text.
-jsval jsos_intrinsic_fbText(jsval vx, jsval vy, jsval vtext, jsval vfg, jsval vbg) {
-  int x = to_coord(vx), y = to_coord(vy);
-  jsval s = jsos_to_string(vtext);
-  uint32_t fg = jsos_to_uint32(vfg) & 0xFFFFFF;
-  int opaque = vbg != JS_UNDEFINED;
-  uint32_t bg = opaque ? jsos_to_uint32(vbg) & 0xFFFFFF : 0;
-  uint32_t n = jsos_string_length(s);
-  int start = x;
-  for (uint32_t i = 0; i < n; i++) {
-    uint32_t cp = jsos_string_at(s, i);
-    if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n) {
-      uint32_t lo = jsos_string_at(s, i + 1);
-      if (lo >= 0xDC00 && lo < 0xE000) cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00), i++;
-    }
-    if (screen && x < clip_x1 && x + JSOS_FONT_WIDTH > clip_x0) draw_glyph(x, y, glyph(cp), fg, bg, opaque);
-    x += JSOS_FONT_WIDTH;
-  }
-  if (screen) {
-    int x0 = start < clip_x0 ? clip_x0 : start, y0 = y < clip_y0 ? clip_y0 : y;
-    int x1 = x > clip_x1 ? clip_x1 : x, y1 = y + JSOS_FONT_HEIGHT > clip_y1 ? clip_y1 : y + JSOS_FONT_HEIGHT;
-    if (x0 < x1 && y0 < y1) touch(x0, y0, x1, y1);
-  }
-  return js_from_double(x);
+  touch(x0, y0, x1, y1);
 }
 
 // fbPresent(): shows what was drawn since the last present.

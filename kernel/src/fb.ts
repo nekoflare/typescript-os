@@ -1,11 +1,10 @@
 // The framebuffer, for the kernel's own code (./react-fb renders React on it).
 // The drawing itself is in C (platform/fb.c): per-pixel loops in JS would be
 // far too slow for now.
-import { fbClip, fbFill, fbHeight, fbPresent, fbText, fbWidth } from "jsos:intrinsics";
+import { fbClip, fbFill, fbHeight, fbLineHeight, fbPresent, fbText, fbTextWidth, fbWidth } from "jsos:intrinsics";
 
-/** The font's cell size in pixels (Spleen 8x16, platform/font.h). */
-export const GLYPH_WIDTH = 8;
-export const GLYPH_HEIGHT = 16;
+/** The font size (pixels per em) text gets by default. */
+export const DEFAULT_FONT_SIZE = 16;
 
 export type Screen = { width: number; height: number };
 
@@ -16,7 +15,11 @@ export function screen(): Screen | null {
 }
 
 export const fill = fbFill;
+/** Draws a line of text (top at y); returns the x the pen ended up at. */
 export const text = fbText;
+/** How far `text` would advance the pen. */
+export const textWidth = fbTextWidth;
+export const lineHeight = fbLineHeight;
 export const present = fbPresent;
 /** Limits drawing to a rectangle; with no arguments, to the whole screen. */
 export const clip = fbClip;
