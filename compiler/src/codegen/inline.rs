@@ -124,6 +124,23 @@ impl<'s> Compiler<'s> {
         if cx.inlined + body.span.size() > BUDGET {
             return Ok(None);
         }
+        // A callee compiled with versioned bodies (a copy per typed array
+        // kind, with numeric parameters) is better called than inlined
+        // without what those copies assume: a view for each indexed
+        // parameter, a number for each numeric one.
+        let src = FnSrc::function(f, false);
+        let (views, nums) = typed::version_params(&src, body);
+        let arg_for = |name: &String| {
+            let i = f.params.items.iter().position(|p| matches!(&p.pattern, BindingPattern::BindingIdentifier(id) if id.name == name.as_str()))?;
+            call.arguments.get(i).map(|a| a.to_expression())
+        };
+        let has_view = |e: Option<&Expression>| match e {
+            Some(Expression::Identifier(a)) => cx.resolve(&a.name, a.span).is_some_and(|b| b.init == Init::Yes && b.view.is_some()),
+            _ => false,
+        };
+        if !views.iter().all(|v| has_view(arg_for(v))) || !nums.iter().all(|n| arg_for(n).is_some_and(|e| self.is_num(cx, e))) {
+            return Ok(None);
+        }
         cx.inlined += body.span.size();
 
         // The arguments, in order (extra ones too), then the parameters.
@@ -147,7 +164,6 @@ impl<'s> Compiler<'s> {
             .filter(|(i, p)| numeric_arg(args.get(*i)) && !self.symbols.is_mutated(p.symbol_id()))
             .map(|(_, p)| p.symbol_id())
             .collect();
-        let src = FnSrc::function(f, false);
         let callee_numeric = numeric_fn(&src, &|s| self.excluded(s), &assumed, self.scoping);
         let numeric_syms: HashSet<SymbolId> = callee_numeric.spans.iter().filter_map(|s| self.symbols.symbol(*s)).collect();
 

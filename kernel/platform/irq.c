@@ -13,6 +13,7 @@
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
+#include "io.h"
 #include "irq.h"
 
 // The registers as the entry stub leaves them on the stack: what it pushed
@@ -189,10 +190,75 @@ void jsos_irq(uint64_t vector) {
   if (jsos_lapic) jsos_lapic[LAPIC_EOI] = 0;
 }
 
+// ---------------------------------------------------------------- sampling profiler
+
+// profileStart(hz) (hw.c): the LAPIC timer (TSC-deadline mode, on TIMER_VECTOR in
+// src/hw/irq.ts), re-armed on every tick, counts where the CPU was; then
+// profileDump() prints each address and its count for tools/profile.py.
+// Only for make perf: the scripted session runs on the virtual clock, so
+// nothing else (irqWait) uses the timer. Counted in an open-addressing
+// table, so a long session needs no big buffer.
+#define PROFILE_VECTOR 0x40
+#define PROFILE_SLOTS (1 << 16)
+#define TSC_DEADLINE_MSR 0x6E0
+static struct {
+  uint64_t rip, n;
+} profile[PROFILE_SLOTS];
+static uint64_t profile_period, profile_lost;
+
+static inline void arm(uint64_t at) {
+  __asm__ volatile("wrmsr" ::"c"(TSC_DEADLINE_MSR), "a"((uint32_t)at), "d"((uint32_t)(at >> 32)) : "memory");
+}
+
+static void profile_tick(uint64_t rip) {
+  uint32_t i = (uint32_t)((rip * 0x9E3779B97F4A7C15ull) >> 48);
+  for (uint32_t probes = 0; probes < 64; probes++, i = (i + 1) & (PROFILE_SLOTS - 1)) {
+    if (profile[i].rip == rip || profile[i].rip == 0) {
+      profile[i].rip = rip;
+      profile[i].n++;
+      goto counted;
+    }
+  }
+  profile_lost++;
+counted:
+  arm(rdtsc() + profile_period);
+  if (jsos_lapic) jsos_lapic[LAPIC_EOI] = 0;
+}
+
+void jsos_profile_start(uint64_t period) {
+  profile_period = period;
+  arm(rdtsc() + period);
+}
+
+void jsos_profile_dump(void) {
+  profile_period = 0;
+  arm(0);  // disarms
+  char line[REPORT];
+  for (uint32_t i = 0; i < PROFILE_SLOTS; i++) {
+    if (!profile[i].n) continue;
+    size_t n = 0;
+    put(line, &n, "profile: ");
+    put_hex(line, &n, profile[i].rip);
+    put(line, &n, " ");
+    put_hex(line, &n, profile[i].n);
+    put(line, &n, "\n");
+    line[n] = 0;
+    jsos_serial_puts(line);
+    profile[i].rip = profile[i].n = 0;
+  }
+  size_t n = 0;
+  put(line, &n, "profile: lost ");
+  put_hex(line, &n, profile_lost);
+  put(line, &n, "\n");
+  line[n] = 0;
+  jsos_serial_puts(line);
+}
+
 // ---------------------------------------------------------------- entry
 
 __attribute__((used)) void jsos_interrupt(frame *f) {
   if (f->vector < 32) exception(f);
+  if (f->vector == PROFILE_VECTOR && profile_period) return profile_tick(f->rip);
   jsos_irq(f->vector);
 }
 

@@ -103,6 +103,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("irqEnable", 1),
     ("irqTake", 0),
     ("irqWait", 1),
+    ("profileStart", 1),
+    ("profileDump", 0),
 ];
 
 /// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.

@@ -283,6 +283,18 @@ jsval jsos_intrinsic_irqWait(jsval vuntil) {
   return JS_UNDEFINED;
 }
 
+// profileStart(hz) / profileDump(): irq.c's sampling profiler, `hz`
+// samples a second (make perf only: it takes over the LAPIC timer).
+jsval jsos_intrinsic_profileStart(jsval vhz) {
+  jsos_profile_start((uint64_t)((double)(jsos_tsc_at(1000.0) - jsos_tsc_at(0.0)) / js_to_number(vhz)));
+  return JS_UNDEFINED;
+}
+
+jsval jsos_intrinsic_profileDump(void) {
+  jsos_profile_dump();
+  return JS_UNDEFINED;
+}
+
 // halt(): stops the CPU for good (interrupts off).
 jsval jsos_intrinsic_halt(void) {
   for (;;) __asm__ volatile("cli; hlt");

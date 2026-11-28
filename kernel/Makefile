@@ -53,7 +53,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=build/platform/%.o) $(YOGA:%=build/yoga
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run test cases clean FORCE
+.PHONY: all run test perf cases clean FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .iso).
 .SECONDARY:
 all: build/jsos.iso
@@ -147,6 +147,12 @@ test: build/jsos.iso
 	timeout 120 $(QEMU_TEST) -display none -serial file:build/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat build/serial.txt; exit 1; }
 	diff -u test.expected build/serial.txt
+
+# The scripted session without the repaint checks, and where its time went.
+perf: build/jsos.iso
+	timeout 120 $(QEMU_TEST) -fw_cfg name=opt/jsos/perf,string=1 -display none -serial file:build/perf.txt; \
+		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat build/perf.txt; exit 1; }
+	grep '^perf:' build/perf.txt
 
 # Test cases: each is a whole program importing only jsos:intrinsics, so it
 # skips tsc and esbuild. A timeout writes no status, so it is retried.

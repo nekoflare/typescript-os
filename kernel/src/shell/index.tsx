@@ -2,7 +2,7 @@
 // Booted normally it runs forever in real time; with -fw_cfg opt/jsos/script
 // (make test) it runs ./script on the virtual clock and returns, checking
 // every repaint.
-import { bootOption, fbCursor, print } from "jsos:intrinsics";
+import { bootOption, fbCursor, print, profileDump, profileStart } from "jsos:intrinsics";
 import { screen } from "../fb";
 import { powerOff } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
@@ -13,6 +13,7 @@ import { Shell } from "./desktop";
 import { log } from "./log";
 import { runScript } from "./script";
 import { recordFrame } from "./stats";
+import { clock, report, span } from "../profile";
 import { DEFAULT_THEME, PALETTES } from "./theme";
 
 function describeProblem(p: Problem): string {
@@ -37,7 +38,11 @@ export function desktop(): void {
   };
   // Checking every frame's repaint against a full one is slow, so only the
   // scripted boot does it, or one with -fw_cfg opt/jsos/verify.
-  const verify = scripted || bootOption("verify") !== undefined;
+  // -fw_cfg opt/jsos/perf (make perf): the scripted session unchecked, timed.
+  const perf = bootOption("perf") !== undefined;
+  const verify = (scripted && !perf) || bootOption("verify") !== undefined;
+  const start = clock();
+  if (perf) profileStart(10000);
   root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} />, {
     background: PALETTES[DEFAULT_THEME.look].crust,
     onFrame: (st) => recordFrame(st, s.width * s.height),
@@ -48,6 +53,11 @@ export function desktop(): void {
     runScript(() => {
       if (root !== null) root.unmount();
       log("shell", "script done");
+      if (perf) {
+        span("session", start);
+        for (const line of report()) log("perf", line);
+        profileDump();
+      }
     });
     runEventLoop();
     return;

@@ -131,4 +131,8 @@ declare module "jsos:intrinsics" {
   export function irqTake(): number;
   /** Halts until an interrupt or `until` (timeNow() ms; Infinity: none), arming the LAPIC timer for it. */
   export function irqWait(until: number): void;
+  /** Samples where the CPU is, `hz` times a second, on the LAPIC timer (make perf only: nothing else may use the timer). */
+  export function profileStart(hz: number): void;
+  /** Stops sampling and prints the counts ("profile: rip count", hex) for tools/profile.py. */
+  export function profileDump(): void;
 }

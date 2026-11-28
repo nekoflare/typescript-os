@@ -13,6 +13,7 @@
 // the scripted boot does, so tests are deterministic). Either way the
 // microtask queue empties after every task.
 import { print } from "jsos:intrinsics";
+import { clock as tsc, span } from "./profile";
 
 type Timer = { id: number; at: number; seq: number; fn: (...args: unknown[]) => void; args: unknown[] };
 
@@ -105,8 +106,10 @@ export function runEventLoop(): void {
   runMicrotasks();
   for (;;) {
     if (host !== null) {
+      const t0 = tsc();
       host.poll();
       runMicrotasks();
+      span("event loop: input", t0);
     }
     if (!timers.length) {
       if (host === null) return;
@@ -122,12 +125,14 @@ export function runEventLoop(): void {
       }
     } else clock = Math.max(clock, next.at);
     timers = timers.filter((t) => t !== next);
+    const t0 = tsc();
     try {
       next.fn(...next.args);
     } catch (e) {
       report(e);
     }
     runMicrotasks();
+    span("event loop: busy", t0);
   }
 }
 

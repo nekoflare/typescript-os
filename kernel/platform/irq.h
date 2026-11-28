@@ -23,6 +23,11 @@ struct jsos_level_line {
 };
 extern struct jsos_level_line jsos_irq_level[256];
 
+// The sampling profiler (make perf): samples every `period` TSC ticks on
+// the LAPIC timer; the dump prints the counts and stops it.
+void jsos_profile_start(uint64_t period);
+void jsos_profile_dump(void);
+
 // For reports: a line on COM1 (boot.c).
 void jsos_serial_puts(const char *s);
 

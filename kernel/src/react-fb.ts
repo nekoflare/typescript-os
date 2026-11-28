@@ -49,6 +49,7 @@ import {
 import type { Cursor, FontFamily, IconName, Surface } from "./fb";
 import { clear, compose, dither, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
+import { clock, span } from "./profile";
 import { baseHostConfig, renderRoot } from "./react-host";
 import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
 import type { Edges, LayoutNode, LayoutStyle } from "./layout";
@@ -990,10 +991,15 @@ function drawFrame(c: Container): void {
   c.lastFrame = start;
   c.frames++;
   const root = c.root;
+  const t0 = clock();
   if (root.node !== null) calculate(root.node, root.rect.w, root.rect.h, measureText);
+  let t = span("frame: layout", t0);
   readLayout(root, 0, 0, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
+  t = span("frame: read layout", t);
   diff(root, null);
+  t = span("frame: diff", t);
   for (const b of layers) paintLayer(b);
+  t = span("frame: paint layers", t);
   let pixels = 0;
   const rects = damaged.length;
   for (const d of damaged) {
@@ -1003,7 +1009,10 @@ function drawFrame(c: Container): void {
   }
   damaged = [];
   clip();
+  t = span("frame: paint screen", t);
   present();
+  t = span("frame: present", t);
+  span("frame", t0);
   const ms = performance.now() - start;
   if (c.verify !== undefined) {
     // Repaint everything over a copy, straight onto the screen, and compare:
