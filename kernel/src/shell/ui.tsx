@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Text, View } from "../react-fb";
 import type { PointerEvent, Style } from "../react-fb";
-import { C, hue, mix, useClassic, useTheme } from "./theme";
+import { mix, useClassic, useColors, useTheme } from "./theme";
+import type { Palette, Role } from "./theme";
 
 type ButtonProps = {
   children?: ReactNode;
@@ -23,6 +24,7 @@ type ButtonProps = {
  * look, a gray raised button that pushes in.
  */
 export function Button({ children, onClick, style, color, textColor, hoverColor, testID, stopPropagation }: ButtonProps) {
+  const C = useColors();
   const [hover, setHover] = useState(false);
   const [down, setDown] = useState(false);
   const classic = useClassic();
@@ -65,7 +67,7 @@ export function Button({ children, onClick, style, color, textColor, hoverColor,
 }
 
 /** A card: a rounded panel (modern) or a sunken white well (classic). */
-export function cardStyle(classic: boolean): Style {
+export function cardStyle(C: Palette, classic: boolean): Style {
   return classic ? { backgroundColor: C.mantle, bevel: "sunken" } : { backgroundColor: C.mantle, borderRadius: 8 };
 }
 
@@ -75,13 +77,14 @@ export function cardStyle(classic: boolean): Style {
  */
 export const FILL: Style = { flexGrow: 1, flexShrink: 1, flexBasis: 0 };
 
-export type IconSpec = { glyph: string; color: number; mono?: boolean };
+export type IconSpec = { glyph: string; color: Role; mono?: boolean };
 
 /**
  * A tile with a glyph: how apps look in menus and on the desktop (rounded and
  * pastel, or square, deep-colored and outlined in the classic look).
  */
 export function AppIcon({ icon, size }: { icon: IconSpec; size: number }) {
+  const C = useColors();
   const classic = useClassic();
   return (
     <View
@@ -89,7 +92,7 @@ export function AppIcon({ icon, size }: { icon: IconSpec; size: number }) {
         width: size,
         height: size,
         borderRadius: classic ? 0 : Math.round(size / 4),
-        backgroundColor: hue(icon.color),
+        backgroundColor: C[icon.color],
         borderWidth: classic ? 1 : 0,
         borderColor: 0x000000,
         alignItems: "center",
@@ -118,6 +121,7 @@ export function Heading({ children }: { children?: ReactNode }) {
 
 /** label .......... value, the value wrapping in the room the label leaves. */
 export function Row({ label, children }: { label: string; children?: ReactNode }) {
+  const C = useColors();
   return (
     <View style={{ flexDirection: "row", gap: 12 }}>
       <View style={{ width: 120 }}>
@@ -144,6 +148,7 @@ export function bytes(n: number): string {
  * its right. It fills its parent (flexGrow).
  */
 export function ScrollView({ children, testID }: { children?: ReactNode; testID?: string }) {
+  const C = useColors();
   const [offset, setOffset] = useState(0);
   const [view, setView] = useState(0);
   const [content, setContent] = useState(0);

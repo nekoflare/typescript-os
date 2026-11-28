@@ -3,7 +3,7 @@
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { log } from "../log";
-import { C, accentsFor, themeFor, useTheme, wallpapersFor } from "../theme";
+import { accentsFor, themeFor, useTheme, wallpapersFor, useColors } from "../theme";
 import type { Look } from "../theme";
 import { Button, Heading } from "../ui";
 
@@ -13,6 +13,7 @@ const LOOKS: { look: Look; label: string }[] = [
 ];
 
 export function Settings(_props: AppProps) {
+  const C = useColors();
   const { theme, setTheme } = useTheme();
   const classic = theme.look === "classic";
   return (

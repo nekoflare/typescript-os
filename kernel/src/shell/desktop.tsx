@@ -1,14 +1,14 @@
 // The desktop: wallpaper and icons, the windows, the taskbar (start button,
 // a button per window, the clock) and the start menu.
 import { wallClock } from "jsos:intrinsics";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
 import type { ReactNode } from "react";
 import { Text, View, setSquareCorners } from "../react-fb";
 import type { KeyEvent } from "../react-fb";
 import { APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
-import { C, DEFAULT_THEME, ThemeContext, applyLook, mix, useClassic, useTheme } from "./theme";
+import { DEFAULT_THEME, PALETTES, ThemeContext, mix, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
 import type { Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
 import { Window } from "./window";
@@ -22,6 +22,7 @@ export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TA
 // ---- Desktop icons ----
 
 function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected: boolean; onSelect: () => void; onOpen: () => void }) {
+  const C = useColors();
   const a = app(id);
   const { theme } = useTheme();
   const label = a.title.length > 12 ? a.title.split(" ")[0] : a.title;
@@ -68,6 +69,7 @@ function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected:
 // ---- Taskbar ----
 
 function Clock() {
+  const C = useColors();
   const [now, setNow] = useState(wallClock());
   const classic = useClassic();
   useEffect(() => {
@@ -94,6 +96,7 @@ type TaskbarProps = { state: WMState; menuOpen: boolean; toggleMenu: () => void;
 // screen; their titles get cut short to fit.
 
 function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
+  const C = useColors();
   return (
     <View style={{ height: CLASSIC_TASKBAR_H, backgroundColor: C.base, bevel: "thin" }}>
       <View style={{ flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 4, paddingX: 2 }}>
@@ -146,6 +149,7 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
 }
 
 function Taskbar(props: TaskbarProps) {
+  const C = useColors();
   const { theme } = useTheme();
   if (theme.look === "classic") return <ClassicTaskbar {...props} />;
   const { state, menuOpen, toggleMenu, wm } = props;
@@ -237,6 +241,7 @@ const Separator = () => (
  * app), a few shortcuts, Shut Down.
  */
 function ClassicStartMenu({ open, close, wm }: MenuProps) {
+  const C = useColors();
   const [programs, setPrograms] = useState(false);
   const { theme } = useTheme();
   const launch = (id: string) => () => {
@@ -266,12 +271,12 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
           ))}
         </View>
         <View style={{ flexGrow: 1 }}>
-          <MenuItem testID="menu-programs" size={item} label="Programs" submenu icon={<AppIcon icon={{ glyph: "▤", color: C.teal }} size={24} />} onHover={() => setPrograms(true)} onClick={() => setPrograms(true)} />
+          <MenuItem testID="menu-programs" size={item} label="Programs" submenu icon={<AppIcon icon={{ glyph: "▤", color: "teal" }} size={24} />} onHover={() => setPrograms(true)} onClick={() => setPrograms(true)} />
           {top.map((t) => (
             <MenuItem key={t.id} testID={`menu-${t.id}`} size={item} label={t.label} icon={<AppIcon icon={app(t.id).icon} size={24} />} onHover={() => setPrograms(false)} onClick={launch(t.id)} />
           ))}
           <Separator />
-          <MenuItem testID="menu-shutdown" size={item} label="Shut Down..." icon={<AppIcon icon={{ glyph: "☾", color: C.maroon }} size={24} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown()} />
+          <MenuItem testID="menu-shutdown" size={item} label="Shut Down..." icon={<AppIcon icon={{ glyph: "☾", color: "maroon" }} size={24} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown()} />
         </View>
       </View>
       {programs ? (
@@ -286,6 +291,7 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
 }
 
 function StartMenu(props: MenuProps) {
+  const C = useColors();
   const { theme } = useTheme();
   if (theme.look === "classic") return <ClassicStartMenu {...props} />;
   const { open, close, wm } = props;
@@ -348,12 +354,9 @@ function StartMenu(props: MenuProps) {
 export type ShellProps = { width: number; height: number; onShutdown: () => void };
 
 export function Shell({ width, height, onShutdown }: ShellProps) {
-  const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
-  // C changes before the render that reads it.
-  const setTheme = useCallback((t: Theme) => {
-    applyLook(t.look);
-    setThemeState(t);
-  }, []);
+  const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
+  // Shell provides the theme, so it reads its colors straight from the palette.
+  const C = PALETTES[theme.look];
   const classic = theme.look === "classic";
   // Before the frame that paints the new look.
   useLayoutEffect(() => setSquareCorners(classic), [classic]);
@@ -390,7 +393,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
   }, []);
   (wm as WM & { sync(s: WMState): void }).sync(state);
 
-  const themeState = useMemo(() => ({ theme, setTheme }), [theme, setTheme]);
+  const themeState = useMemo(() => stateOf(theme, setTheme), [theme]);
 
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
@@ -435,7 +438,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
             {state.wins
               .filter((w) => !w.minimized)
               .map((w) => (
-                <Window key={w.id} win={w} active={state.focus === w.id} areaW={area.w} areaH={area.h} look={theme.look} />
+                <Window key={w.id} win={w} active={state.focus === w.id} areaW={area.w} areaH={area.h} />
               ))}
           </View>
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />

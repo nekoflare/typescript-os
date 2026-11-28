@@ -4,10 +4,11 @@ import { version as reactVersion } from "react";
 import { Text, View } from "../../react-fb";
 import { screen } from "../../fb";
 import type { AppProps } from "../apps";
-import { C, useTheme } from "../theme";
+import { useTheme, useColors } from "../theme";
 import { Row, bytes } from "../ui";
 
 export function About(_props: AppProps) {
+  const C = useColors();
   const { theme } = useTheme();
   const m = machineInfo();
   const s = screen();

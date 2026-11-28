@@ -13,7 +13,7 @@ import { Shell } from "./desktop";
 import { log } from "./log";
 import { runScript } from "./script";
 import { recordFrame } from "./stats";
-import { C } from "./theme";
+import { DEFAULT_THEME, PALETTES } from "./theme";
 
 function describeProblem(p: Problem): string {
   if (p.kind === "stale") return `frame ${p.frame} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
@@ -39,7 +39,7 @@ export function desktop(): void {
   // scripted boot does it, or one with -fw_cfg opt/jsos/verify.
   const verify = scripted || bootOption("verify") !== undefined;
   root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} />, {
-    background: C.crust,
+    background: PALETTES[DEFAULT_THEME.look].crust,
     onFrame: (st) => recordFrame(st, s.width * s.height),
     verify: verify ? (p) => log("render", describeProblem(p)) : undefined,
   });

@@ -5,7 +5,7 @@ import { Text, View } from "../../react-fb";
 import type { KeyEvent } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { log } from "../log";
-import { C, useTheme } from "../theme";
+import { useTheme, useColors } from "../theme";
 
 type Doc = { lines: string[]; row: number; col: number };
 
@@ -64,6 +64,7 @@ function edit(d: Doc, e: KeyEvent): boolean {
 }
 
 export function Notes({ id }: AppProps) {
+  const C = useColors();
   const doc = useRef<Doc>({ lines: WELCOME.slice(), row: WELCOME.length - 1, col: WELCOME[WELCOME.length - 1].length });
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const { theme } = useTheme();

@@ -14,12 +14,15 @@ import type { AppProps } from "../apps";
 import { APPS } from "../apps";
 import { formatDate, formatDuration } from "../clock";
 import { log } from "../log";
-import { C, T, useTheme } from "../theme";
+import { useColors, useTerminalColors, useTheme } from "../theme";
+import type { Palette, TerminalColors } from "../theme";
 import { bytes } from "../ui";
 import { useWM } from "../wm";
 import type { WM } from "../wm";
 
-type Line = { text: string; color?: number };
+/** A line of output, in one of the terminal's colors (the look's, when shown) or a color of its own. */
+type Line = { text: string; color?: Shade | number };
+type Shade = Exclude<keyof TerminalColors, "background">;
 
 const SIZE = 14;
 const MONO = font("monospace", false, false);
@@ -201,7 +204,7 @@ const LOGO = [
   "   |__/                 ",
 ];
 
-type Ctx = { st: State; wm: WM; id: number; accent: number; out: (text: string, color?: number) => void };
+type Ctx = { st: State; wm: WM; id: number; colors: Palette; out: (text: string, color?: Shade | number) => void };
 
 const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => void }> = {
   help: {
@@ -217,7 +220,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     help: "change directory",
     run: (a, c) => {
       const p = resolve(c.st.cwd, a[0] ?? "/home/root");
-      if (typeof lookup(p) !== "object") return c.out(`cd: ${a[0]}: no such directory`, T.red);
+      if (typeof lookup(p) !== "object") return c.out(`cd: ${a[0]}: no such directory`, "red");
       c.st.cwd = p;
     },
   },
@@ -226,20 +229,20 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     run: (a, c) => {
       const p = resolve(c.st.cwd, a[0] ?? ".");
       const node = lookup(p);
-      if (node === undefined) return c.out(`ls: ${a[0]}: no such file or directory`, T.red);
+      if (node === undefined) return c.out(`ls: ${a[0]}: no such file or directory`, "red");
       if (typeof node !== "object") return c.out(a[0]);
       const names = Object.keys(node).sort();
-      c.out(names.map((n) => (typeof node[n] === "object" ? n + "/" : n)).join("  ") || "(empty)", T.sky);
+      c.out(names.map((n) => (typeof node[n] === "object" ? n + "/" : n)).join("  ") || "(empty)", "sky");
     },
   },
   cat: {
     help: "print a file",
     run: (a, c) => {
-      if (!a.length) return c.out("cat: which file?", T.red);
+      if (!a.length) return c.out("cat: which file?", "red");
       for (const name of a) {
         const node = lookup(resolve(c.st.cwd, name));
-        if (node === undefined) c.out(`cat: ${name}: no such file`, T.red);
-        else if (typeof node === "object") c.out(`cat: ${name}: is a directory`, T.red);
+        if (node === undefined) c.out(`cat: ${name}: no such file`, "red");
+        else if (typeof node === "object") c.out(`cat: ${name}: is a directory`, "red");
         else for (const l of (typeof node === "function" ? node() : node).split("\n")) c.out(l);
       }
     },
@@ -287,7 +290,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
         `Memory: ${bytes(g.inUse)} / ${bytes(m.memory)}`,
       ];
       for (let i = 0; i < Math.max(LOGO.length, info.length); i++) {
-        c.out((LOGO[i] ?? "".padEnd(LOGO[0].length)) + "  " + (info[i] ?? ""), i < LOGO.length ? c.accent : undefined);
+        c.out((LOGO[i] ?? "".padEnd(LOGO[0].length)) + "  " + (info[i] ?? ""), i < LOGO.length ? "accent" : undefined);
       }
     },
   },
@@ -295,7 +298,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     help: "fib n, recursively (a benchmark)",
     run: (a, c) => {
       const n = Number(a[0] ?? 25);
-      if (!Number.isInteger(n) || n < 0 || n > 35) return c.out("fib: n must be an integer from 0 to 35", T.red);
+      if (!Number.isInteger(n) || n < 0 || n > 35) return c.out("fib: n must be an integer from 0 to 35", "red");
       const t = performance.now();
       const v = fib(n);
       c.out(`fib(${n}) = ${v} in ${Math.round((performance.now() - t) * 10) / 10} ms`);
@@ -305,9 +308,9 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     help: "calc 2^10 + sqrt(2) * pi",
     run: (a, c) => {
       try {
-        c.out(String(calc(a.join(" "))), T.green);
+        c.out(String(calc(a.join(" "))), "green");
       } catch (e) {
-        c.out(`calc: ${(e as Error).message}`, T.red);
+        c.out(`calc: ${(e as Error).message}`, "red");
       }
     },
   },
@@ -315,7 +318,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     help: "open an app: open notes",
     run: (a, c) => {
       const app = APPS.find((x) => x.id === a[0] || x.title.toLowerCase() === (a[0] ?? "").toLowerCase());
-      if (app === undefined) return c.out(`open: try one of ${APPS.map((x) => x.id).join(", ")}`, T.red);
+      if (app === undefined) return c.out(`open: try one of ${APPS.map((x) => x.id).join(", ")}`, "red");
       c.wm.open(app.id);
     },
   },
@@ -323,7 +326,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   colors: {
     help: "the palette",
     run: (_a, c) => {
-      for (const [name, color] of Object.entries(C)) c.out(`██████ ${name}`, color as number);
+      for (const [name, color] of Object.entries(c.colors)) c.out(`██████ ${name}`, color);
     },
   },
   react: { help: "which React this is", run: (_a, c) => c.out(`React ${reactVersion}, unmodified from npm`) },
@@ -335,20 +338,20 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
         c.out("jsos-kernel@0.1 (bundled into the kernel)");
         pkgs.bundled.forEach((p, i) => {
           const last = i === pkgs.bundled.length - 1 && a[1] !== "--all";
-          c.out(`${last ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}, ${bytes(p.bytes)}`, c.accent);
+          c.out(`${last ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}, ${bytes(p.bytes)}`, "accent");
         });
         if (a[1] === "--all") {
           c.out("└── (building it)");
-          pkgs.build.forEach((p, i) => c.out(`    ${i === pkgs.build.length - 1 ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}`, T.subtext));
-        } else c.out(`${pkgs.build.length} more build it: npm ls --all`, T.subtext);
+          pkgs.build.forEach((p, i) => c.out(`    ${i === pkgs.build.length - 1 ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}`, "subtext"));
+        } else c.out(`${pkgs.build.length} more build it: npm ls --all`, "subtext");
         return;
       }
       if (a[0] === "view" || a[0] === "info") {
         const p = [...pkgs.bundled, ...pkgs.build].find((x) => x.name === a[1]);
-        if (p === undefined) return c.out(`npm: no package ${a[1] ?? ""} here (npm ls lists them)`, T.red);
-        c.out(`${p.name}@${p.version} | ${p.license}`, c.accent);
+        if (p === undefined) return c.out(`npm: no package ${a[1] ?? ""} here (npm ls lists them)`, "red");
+        c.out(`${p.name}@${p.version} | ${p.license}`, "accent");
         c.out(p.description);
-        if (p.homepage) c.out(p.homepage, T.sky);
+        if (p.homepage) c.out(p.homepage, "sky");
         if (p.author) c.out(`by ${p.author}`);
         const b = p as BundledPackage;
         if (b.bytes !== undefined) c.out(`${bytes(b.bytes)} of the kernel, ${b.files} file${b.files === 1 ? "" : "s"}`);
@@ -356,19 +359,19 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
         if (deps.length) c.out(`needed by ${deps.join(", ")}`);
         return;
       }
-      c.out("npm: try npm ls, npm ls --all or npm view react (there's no network for install)", T.red);
+      c.out("npm: try npm ls, npm ls --all or npm view react (there's no network for install)", "red");
     },
   },
   lspci: {
     help: "list PCI devices (-v: BARs, capabilities)",
     run: (a, c) => {
       const devs = pciDevices();
-      if (!devs.length) return c.out("lspci: no PCI (no MCFG table)", T.red);
+      if (!devs.length) return c.out("lspci: no PCI (no MCFG table)", "red");
       for (const f of devs) {
         c.out(describePci(f));
         if (a[0] !== "-v") continue;
-        if (f.bars.length) c.out(`        ${describeBars(f)}`, T.subtext);
-        if (f.capabilities.length) c.out(`        capabilities: ${f.capabilities.map((x) => x.name).join(", ")}`, T.subtext);
+        if (f.bars.length) c.out(`        ${describeBars(f)}`, "subtext");
+        if (f.capabilities.length) c.out(`        capabilities: ${f.capabilities.map((x) => x.name).join(", ")}`, "subtext");
       }
     },
   },
@@ -376,14 +379,14 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     help: "what the ACPI tables say",
     run: (_a, c) => {
       const t = acpi();
-      if (t === null) return c.out("acpi: no ACPI", T.red);
+      if (t === null) return c.out("acpi: no ACPI", "red");
       for (const line of describeAcpi(t)) c.out(line);
     },
   },
   crash: {
     help: "read unmapped memory: see what a page fault does",
     run: (a, c) => {
-      if (a[0] !== "--yes") return c.out("crash: this stops the machine; crash --yes to mean it", T.red);
+      if (a[0] !== "--yes") return c.out("crash: this stops the machine; crash --yes to mean it", "red");
       physRead(0x700000000000, 32);
     },
   },
@@ -397,20 +400,20 @@ const PROMPT = (cwd: string) => `root@jsos:${cwd.startsWith("/home/root") ? "~" 
 for (const name of Object.keys(COMMANDS)) BIN[name] = `#!builtin ${name}`;
 
 function run(line: string, c: Ctx): void {
-  c.out(PROMPT(c.st.cwd) + line, T.subtext);
+  c.out(PROMPT(c.st.cwd) + line, "subtext");
   const words = line.trim().split(" ").filter((w) => w !== "");
   if (!words.length) return;
   c.st.history.push(line.trim());
   log("terminal", `$ ${line.trim()}`);
   const cmd = COMMANDS[words[0]];
-  if (cmd === undefined) return c.out(`${words[0]}: command not found (try help)`, T.red);
+  if (cmd === undefined) return c.out(`${words[0]}: command not found (try help)`, "red");
   cmd.run(words.slice(1), c);
 }
 
 function initial(): State {
   return {
     lines: [
-      { text: "jsOS terminal. Type help for the commands.", color: T.subtext },
+      { text: "jsOS terminal. Type help for the commands.", color: "subtext" },
       { text: "" },
     ],
     input: "",
@@ -423,6 +426,8 @@ function initial(): State {
 export function Terminal({ id, width, height }: AppProps) {
   const wm = useWM();
   const { theme } = useTheme();
+  const T = useTerminalColors();
+  const colors = useColors();
   const classic = theme.look === "classic";
   const state = useRef<State>(initial());
   const [, rerender] = useReducer((n: number) => n + 1, 0);
@@ -434,14 +439,14 @@ export function Terminal({ id, width, height }: AppProps) {
   const rows = Math.max(2, Math.floor((height - 16) / lh));
 
   const onKeyDown = (e: KeyEvent) => {
-    const out = (text: string, color?: number) => {
+    const out = (text: string, color?: Shade | number) => {
       st.lines.push({ text, color });
       log("terminal", text);
     };
-    const c: Ctx = { st, wm, id, accent: classic ? T.accent : theme.accent, out };
+    const c: Ctx = { st, wm, id, colors, out };
     if (e.ctrlKey && e.code === "KeyL") st.lines = [];
     else if (e.ctrlKey && e.code === "KeyC") {
-      out(PROMPT(st.cwd) + st.input + "^C", T.subtext);
+      out(PROMPT(st.cwd) + st.input + "^C", "subtext");
       st.input = "";
     } else if (e.ctrlKey && e.code === "KeyU") st.input = "";
     else if (e.key === "Enter") {
@@ -461,7 +466,7 @@ export function Terminal({ id, width, height }: AppProps) {
       if (words.length === 1) {
         const matches = Object.keys(COMMANDS).filter((n) => n.startsWith(words[0]));
         if (matches.length === 1) st.input = matches[0] + " ";
-        else if (matches.length > 1) out(matches.join("  "), T.subtext);
+        else if (matches.length > 1) out(matches.join("  "), "subtext");
       }
     } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) st.input += e.key;
     else return; // the shell's shortcuts, say
@@ -490,14 +495,14 @@ export function Terminal({ id, width, height }: AppProps) {
       onKeyDown={onKeyDown}
     >
       {shown.map((l, i) => (
-        <Text key={i} style={{ ...style, color: l.color ?? T.text }}>
+        <Text key={i} style={{ ...style, color: typeof l.color === "number" ? l.color : T[l.color ?? "text"] }}>
           {l.text === "" ? " " : l.text}
         </Text>
       ))}
       {promptRows.map((r, i) => (
         <Text key={`p${i}`} style={style}>
           {r}
-          {i === promptRows.length - 1 ? <Text style={{ color: classic ? T.text : theme.accent }}>█</Text> : null}
+          {i === promptRows.length - 1 ? <Text style={{ color: classic ? T.text : T.accent }}>█</Text> : null}
         </Text>
       ))}
     </View>

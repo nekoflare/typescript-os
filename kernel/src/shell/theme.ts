@@ -1,12 +1,12 @@
 // The shell's looks and the theme Settings can change.
 //
 // Two looks: "classic" (a gray, beveled 90s desktop on teal) and "modern"
-// (Catppuccin Mocha, rounded and antialiased). Components read colors from
-// C by role (base: a window's background, text, subtext, surface0-2 for
-// controls, mantle for cards, crust for the darkest wells, and named hues);
-// switching looks swaps C's values in place (applyLook) and re-renders.
-// Chrome that differs in shape (windows, the taskbar, the start menu,
-// buttons) asks useLook() which one it is.
+// (Catppuccin Mocha, rounded and antialiased). Components read the look's
+// colors by role from the theme context, `const C = useColors()` (base: a
+// window's background, text, subtext, surface0-2 for controls, mantle for
+// cards, crust for the darkest wells, and named hues), so switching looks
+// re-renders whatever uses them, memoized or not. Chrome that differs in
+// shape (windows, the taskbar, the start menu, buttons) asks useClassic().
 import { createContext, useContext } from "react";
 
 export type Look = "classic" | "modern";
@@ -36,7 +36,9 @@ const MODERN = {
   pink: 0xf5c2e7,
 };
 
-type Palette = typeof MODERN;
+export type Palette = typeof MODERN;
+/** A color by what it is for: one of the palette's names. */
+export type Role = keyof Palette;
 
 // The 16-color era: gray chrome, black text, deep hues that read on gray.
 const CLASSIC: Palette = {
@@ -64,47 +66,18 @@ const CLASSIC: Palette = {
   pink: 0xc00080,
 };
 
-/** The current look's colors, by role. */
-export const C: Palette = { ...CLASSIC };
+export const PALETTES: Record<Look, Palette> = { classic: CLASSIC, modern: MODERN };
 
 /**
  * The terminal's colors, which stay a dark console in either look (classic:
- * the VGA text-mode palette).
+ * the VGA text-mode palette); the modern accent is the theme's.
  */
-export const T = {
-  background: 0x000000,
-  text: 0xc0c0c0,
-  subtext: 0x808080,
-  red: 0xff5555,
-  green: 0x55ff55,
-  sky: 0x55ffff,
-  accent: 0xffff55,
-};
+export type TerminalColors = { background: number; text: number; subtext: number; red: number; green: number; sky: number; accent: number };
 
-let current: Look = "classic";
-
-/** Makes C (and T) the colors of `look`. */
-export function applyLook(look: Look): void {
-  if (look === current) return;
-  current = look;
-  Object.assign(C, look === "classic" ? CLASSIC : MODERN);
-  Object.assign(
-    T,
-    look === "classic"
-      ? { background: 0x000000, text: 0xc0c0c0, subtext: 0x808080, red: 0xff5555, green: 0x55ff55, sky: 0x55ffff, accent: 0xffff55 }
-      : { background: MODERN.crust, text: MODERN.text, subtext: MODERN.subtext, red: MODERN.red, green: MODERN.green, sky: MODERN.sky, accent: MODERN.blue },
-  );
-}
-
-const NAMES = Object.keys(MODERN) as (keyof Palette)[];
-
-/**
- * A color picked from either palette (an app's icon, say, chosen once at
- * startup), as the current look has it.
- */
-export function hue(color: number): number {
-  for (const n of NAMES) if (MODERN[n] === color || CLASSIC[n] === color) return C[n];
-  return color;
+function terminalColors(theme: Theme): TerminalColors {
+  return theme.look === "classic"
+    ? { background: 0x000000, text: 0xc0c0c0, subtext: 0x808080, red: 0xff5555, green: 0x55ff55, sky: 0x55ffff, accent: 0xffff55 }
+    : { background: MODERN.crust, text: MODERN.text, subtext: MODERN.subtext, red: MODERN.red, green: MODERN.green, sky: MODERN.sky, accent: theme.accent };
 }
 
 export type Wallpaper = { name: string; colors: [number, number] };
@@ -144,9 +117,19 @@ export function themeFor(look: Look): Theme {
 }
 export const DEFAULT_THEME: Theme = themeFor("classic");
 
-export type ThemeState = { theme: Theme; setTheme: (t: Theme) => void };
-export const ThemeContext = createContext<ThemeState>({ theme: DEFAULT_THEME, setTheme: () => {} });
+export type ThemeState = { theme: Theme; setTheme: (t: Theme) => void; colors: Palette; terminal: TerminalColors };
+
+/** What the theme context holds for `theme`. */
+export function themeState(theme: Theme, setTheme: (t: Theme) => void): ThemeState {
+  return { theme, setTheme, colors: PALETTES[theme.look], terminal: terminalColors(theme) };
+}
+
+export const ThemeContext = createContext<ThemeState>(themeState(DEFAULT_THEME, () => {}));
 export const useTheme = (): ThemeState => useContext(ThemeContext);
+/** The look's colors, by role. */
+export const useColors = (): Palette => useContext(ThemeContext).colors;
+/** The terminal's colors. */
+export const useTerminalColors = (): TerminalColors => useContext(ThemeContext).terminal;
 /** Whether the classic look is on. */
 export const useClassic = (): boolean => useContext(ThemeContext).theme.look === "classic";
 

@@ -3,7 +3,7 @@
 // in (__JSOS_PACKAGES__, from esbuild's metafile and package-lock.json).
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
-import { C, mix, useClassic, useTheme } from "../theme";
+import { mix, useClassic, useTheme, useColors } from "../theme";
 import { ScrollView, bytes, cardStyle } from "../ui";
 
 /** What jsOS uses each one for. */
@@ -22,6 +22,7 @@ const ROLE: Record<string, string> = {
 };
 
 function License({ name }: { name: string }) {
+  const C = useColors();
   return (
     <View style={{ backgroundColor: C.surface0, borderRadius: 4, paddingX: 6 }}>
       <Text style={{ fontSize: 11, color: C.subtext }}>{name}</Text>
@@ -30,10 +31,11 @@ function License({ name }: { name: string }) {
 }
 
 function Bundled({ p, biggest }: { p: BundledPackage; biggest: number }) {
+  const C = useColors();
   const { theme } = useTheme();
   const needed = p.dependents.filter((d) => d !== "jsos-kernel");
   return (
-    <View testID={`pkg-${p.name}`} style={{ ...cardStyle(useClassic()), padding: 10, gap: 3 }}>
+    <View testID={`pkg-${p.name}`} style={{ ...cardStyle(C, useClassic()), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ fontWeight: "bold", flexShrink: 1 }}>
           {p.name}
@@ -57,6 +59,7 @@ function Bundled({ p, biggest }: { p: BundledPackage; biggest: number }) {
 }
 
 function BuildTool({ p }: { p: NpmPackage }) {
+  const C = useColors();
   return (
     <View testID={`pkg-${p.name}`} style={{ paddingX: 10, paddingY: 4, gap: 1 }}>
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
@@ -72,6 +75,7 @@ function BuildTool({ p }: { p: NpmPackage }) {
 }
 
 export function Packages(_props: AppProps) {
+  const C = useColors();
   const { theme } = useTheme();
   const pkgs = __JSOS_PACKAGES__;
   const npmBytes = pkgs.bundled.reduce((sum, p) => sum + p.bytes, 0);

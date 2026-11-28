@@ -4,7 +4,7 @@ import { Text, View } from "../../react-fb";
 import type { KeyEvent } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { log } from "../log";
-import { C, useTheme } from "../theme";
+import { useTheme, useColors } from "../theme";
 import { Button, FILL } from "../ui";
 
 type Op = "+" | "−" | "×" | "÷";
@@ -96,6 +96,7 @@ function keyAction(e: KeyEvent): Action | null {
 }
 
 export function Calculator({ id }: AppProps) {
+  const C = useColors();
   const [s, dispatch] = useReducer(reducer, INITIAL);
   const { theme } = useTheme();
   const classic = theme.look === "classic";

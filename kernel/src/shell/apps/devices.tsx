@@ -10,13 +10,14 @@ import { hex } from "../../hw/io";
 import { address, className, describeBars, deviceName, pciDevices, vendorName } from "../../hw/pci";
 import type { PciFunction } from "../../hw/pci";
 import type { AppProps } from "../apps";
-import { C, mix, useClassic, useTheme } from "../theme";
+import { mix, useClassic, useTheme, useColors } from "../theme";
 import { FILL, Row, ScrollView, cardStyle } from "../ui";
 
 const PINS = ["", "INTA#", "INTB#", "INTC#", "INTD#"];
 const hex4 = (v: number) => hex(v, 4).slice(2);
 
 function Chip({ text, color }: { text: string; color: number }) {
+  const C = useColors();
   return (
     <View style={{ backgroundColor: mix(color, C.base, 0.75), borderRadius: 4, paddingX: 6 }}>
       <Text style={{ fontSize: 11, color }}>{text}</Text>
@@ -25,9 +26,10 @@ function Chip({ text, color }: { text: string; color: number }) {
 }
 
 function Device({ f }: { f: PciFunction }) {
+  const C = useColors();
   const { theme } = useTheme();
   return (
-    <View testID={`pci-${address(f)}`} style={{ ...cardStyle(useClassic()), padding: 10, gap: 3 }}>
+    <View testID={`pci-${address(f)}`} style={{ ...cardStyle(C, useClassic()), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ fontFamily: "monospace", fontSize: 13, color: theme.accent }}>{address(f).slice(5)}</Text>
         <Text style={{ fontWeight: "bold", ...FILL }}>{className(f)}</Text>
@@ -53,6 +55,7 @@ function Device({ f }: { f: PciFunction }) {
 
 /** Every vector with a handler and how often it ran, refreshed every second. */
 function Interrupts() {
+  const C = useColors();
   const [, setTick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 1000);
@@ -84,6 +87,7 @@ function Interrupts() {
 }
 
 function Controllers({ a }: { a: Acpi }) {
+  const C = useColors();
   const m = a.madt;
   if (!m) return <Text style={{ color: C.subtext }}>No MADT</Text>;
   const cpus = m.cpus.filter((c) => c.enabled);
@@ -102,6 +106,7 @@ function Controllers({ a }: { a: Acpi }) {
 }
 
 export function Devices(_props: AppProps) {
+  const C = useColors();
   const { theme } = useTheme();
   const a = acpi();
   const devs = pciDevices();

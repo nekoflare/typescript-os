@@ -6,7 +6,7 @@ import { Text, View } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
-import { C, useClassic, useTheme } from "./theme";
+import { useClassic, useTheme, useColors } from "./theme";
 import type { Win } from "./wm";
 import { useWM } from "./wm";
 
@@ -21,6 +21,7 @@ const CLASSIC_TITLE_H = 20;
 type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number };
 
 function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClick: () => void; danger?: boolean; testID: string }) {
+  const C = useColors();
   const classic = useClassic();
   if (classic)
     return (
@@ -41,21 +42,19 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
   );
 }
 
-/**
- * An app's content, which only re-renders when its window's size does (or
- * the look: `look` is there because colors come from C, not from props).
- */
-const AppContent = memo(function AppContent({ id, appId, width, height }: { id: number; appId: string; width: number; height: number; look: string }) {
+/** An app's content, which only re-renders when its window's size does (or the theme, through context). */
+const AppContent = memo(function AppContent({ id, appId, width, height }: { id: number; appId: string; width: number; height: number }) {
   const Component = app(appId).component;
   return <Component id={id} width={width} height={height} />;
 });
 
 // Props are plain values, so memo can tell when nothing changed: a window
-// re-renders only when it changes, not when another one moves. `look`
-// re-renders it when the look changes. areaW x areaH is the desktop.
-type Props = { win: Win; active: boolean; areaW: number; areaH: number; look: string };
+// re-renders only when it changes, not when another one moves (or the theme
+// does). areaW x areaH is the desktop.
+type Props = { win: Win; active: boolean; areaW: number; areaH: number };
 
 function WindowFrame({ win, active, areaW, areaH }: Props) {
+  const C = useColors();
   const wm = useWM();
   const { theme } = useTheme();
   const classic = theme.look === "classic";
@@ -67,7 +66,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
   const h = max ? areaH : win.h;
   const icon = app(win.app).icon;
   const inner = contentSize(classic, w, h);
-  const children = <AppContent id={win.id} appId={win.app} width={inner.w} height={inner.h} look={theme.look} />;
+  const children = <AppContent id={win.id} appId={win.app} width={inner.w} height={inner.h} />;
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
     if (e.button !== 0 || max) return;

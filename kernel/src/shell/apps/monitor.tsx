@@ -7,13 +7,14 @@ import { idleTime } from "../../input";
 import type { AppProps } from "../apps";
 import { formatDuration } from "../clock";
 import { renderStats } from "../stats";
-import { C, useClassic, useTheme } from "../theme";
+import { useClassic, useTheme, useColors } from "../theme";
 import { Button, Heading, Row, bytes } from "../ui";
 
 const SAMPLES = 40;
 
 /** Bars, newest on the right, scaled to the largest. */
 function Chart({ values, color, height, scale }: { values: number[]; color: number; height: number; scale?: number }) {
+  const C = useColors();
   const max = scale ?? Math.max(1, ...values);
   const classic = useClassic();
   const pad = SAMPLES - values.length;
@@ -28,6 +29,7 @@ function Chart({ values, color, height, scale }: { values: number[]; color: numb
 }
 
 export function Monitor(_props: AppProps) {
+  const C = useColors();
   const { theme } = useTheme();
   const classic = theme.look === "classic";
   // Bars on a black well: bright ones in the classic look.

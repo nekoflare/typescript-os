@@ -2,10 +2,11 @@
 import type { ReactNode } from "react";
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
-import { C, useTheme } from "../theme";
+import { useTheme, useColors } from "../theme";
 import { FILL } from "../ui";
 
 function Sample({ label, children }: { label: string; children?: ReactNode }) {
+  const C = useColors();
   return (
     <View style={{ flexDirection: "row", gap: 8 }}>
       <View style={{ width: 96 }}>

@@ -5,7 +5,8 @@ import { Text, View } from "../../react-fb";
 import { performance } from "../../globals";
 import type { AppProps } from "../apps";
 import { log } from "../log";
-import { C, hue, useTheme } from "../theme";
+import { useColors, useTheme } from "../theme";
+import type { Role } from "../theme";
 import { Button } from "../ui";
 
 const N = 9;
@@ -83,9 +84,10 @@ function reducer(g: Game, a: Action): Game {
   return { cells, status, started, ended };
 }
 
-const NUMBER_COLORS = [C.text, C.blue, C.green, C.red, C.mauve, C.maroon, C.teal, C.text, C.overlay1];
+const NUMBER_COLORS: Role[] = ["text", "blue", "green", "red", "mauve", "maroon", "teal", "text", "overlay1"];
 
 export function Minesweeper(_props: AppProps) {
+  const C = useColors();
   const [g, dispatch] = useReducer(reducer, undefined, fresh);
   const [now, setNow] = useState(0);
   const { theme } = useTheme();
@@ -142,7 +144,7 @@ export function Minesweeper(_props: AppProps) {
                         ? { backgroundColor: cell.mine ? 0xff0000 : C.base, borderWidth: 1, borderColor: C.surface2 }
                         : { backgroundColor: C.base, bevel: "raised" as const }
                       : { backgroundColor: cell.open ? (cell.mine ? C.red : C.mantle) : C.surface1 }),
-                    color: cell.flag && !cell.open ? (classic ? C.red : theme.accent) : cell.mine ? C.crust : hue(NUMBER_COLORS[cell.near]),
+                    color: cell.flag && !cell.open ? (classic ? C.red : theme.accent) : cell.mine ? C.crust : C[NUMBER_COLORS[cell.near]],
                   }}
                   onMouseDown={(e) => {
                     if (e.button === 2) dispatch({ type: "flag", i });
