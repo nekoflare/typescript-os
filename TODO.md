@@ -57,7 +57,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Ropes: `s += x` in a loop copies the whole string each time (quadratic)
 - [ ] String interning and hashing (for property keys)
 - [x] Objects (`object.c`): literals (computed and numeric keys, spread), `o.x` / `o[k]` get and set with ToPropertyKey, compound/logical/update assignment to properties, insertion order with integer keys first
-- [ ] Property lookup is a linear scan of (key, value) pairs comparing strings by content (no interning); needs hidden classes/shapes or hash tables. The biggest cost in `make perf`: get_own, jsos_string_eq and jsos_get are about 45% of the session's samples
+- [x] Property keys are interned (`jsos_intern`, a weak table in `jsstring.c` that each collection prunes): objects store only canonical strings, flagged `JSOS_CELL_INTERNED`, so keys compare by address. The program's literals are interned first (jsosc emits a table of them), so property names written in the program are canonical; other lookup strings (the runtime's own `next`/`done`/`value`) go through a small address cache. Objects with room for 16 or more properties get a hash index by key address. In `make perf` the scripted session went from 1648 to 1242 ms
+- [ ] Property lookup is still a runtime call that loads the object, its property cell and (scan or index) the key: about a third of `make perf`, mostly cache misses, and missing properties repeat it up the prototype chain. Needs shapes (hidden classes) and inline caches in compiled code
 - [x] Methods, getters and setters in object literals
 - [x] `__proto__: x` in literals sets the prototype (object or null)
 - [x] Property attributes (writable/enumerable/configurable bits; built-in methods are non-enumerable, writes to read-only properties throw), accessors, `delete`
@@ -197,7 +198,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
 - [ ] Link the runtime as LLVM bitcode so operators can be inlined
 - [x] Built-ins in `builtins.c` (Object, Function, Array, String, Number, Boolean) and `map.c`, set up by `jsos_runtime_init` (called first thing in `jsos_main`)
-- [ ] Built-in methods are found by linear scans of their prototypes' property lists (slow for every `[].push`)
+- [ ] Built-in methods are found by a runtime lookup on their prototypes every call (`[].push`); prototypes with 16+ methods are hashed, but there are no inline caches
 
 ## Compiler: infrastructure
 
@@ -231,7 +232,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Page allocator: the largest usable region, bumped, with freed ranges on an address-ordered free list (merged, first fit), so the GC's blocks are reused
 - [ ] Only the largest usable memory region is used
 - [ ] Chess: the engine searches on the event loop's thread, so the desktop (pointer included) stops while it thinks: about 2 s a move at Hard (level 3), which runs about 3.5x slower than under node; a worker or a search that yields would fix it. You always play white, pawns always become queens (the engine's rule), and the window borrows the `programs` icon (there is no chess icon among the Windows 95 ones)
-- [ ] Known bug (since 0faba13): in the modern look, System Monitor's and About's content sticks out of their windows (16 and 5 px; `render:` lines in `make test`, so it fails); the default window sizes fit the classic look only
+- [ ] The kernel build can go stale: System Monitor's and About's "sticks out" reports in the modern look (once a known bug, in test.expected) and a different frame count in `make perf` came from an old build tree and went away with `rm -rf kernel/build`, though every header is a prerequisite. Which output was stale is unknown; if `make test` disagrees with a fresh checkout's results, rebuild from clean first
 - [ ] Task Manager: no per-app CPU or memory (one address space, one thread: apps show CPU 00 and "shared" memory), no kernel/user split for the CPU graph's red line, "PF Usage" etc. relabeled to the GC heap; the history graphs are built from 1-pixel boxes (an `fbLine` intrinsic would be cheaper); the menu bar underlines its access keys but Alt+letter does nothing yet, and drop-down items have no mnemonics
 - [ ] `make test` fails since 56f9ba7 or earlier (before the Task Manager tab fix): in the modern look, react-fb reports a 490x552 box in win-monitor sticking out 16 px at the bottom and a 490x411 box in win-about sticking out 5 px
 - [ ] IDT and exception handlers: a CPU fault now triple-faults (QEMU with `-no-reboot` just exits)
@@ -306,7 +307,7 @@ Compiler/runtime gaps it needs:
 - [x] `class extends` / `super` (a DOM is `Node` > `Element` > `HTMLElement` > `HTMLDivElement`)
 - [x] RegExp matching and `String.prototype.replace/match/split` with RegExps (react-dom validates attribute names and hyphenates style names with RegExps; CSS libraries too)
 - [x] `globalThis`/`window`/`self` globals (react-dom checks `typeof window` to decide whether it can use the DOM); `document` comes with the DOM
-- [ ] Hidden classes or hashed properties: styles and DOM nodes are property-heavy and lookups are linear scans
+- [ ] Hidden classes: styles and DOM nodes are property-heavy; lookups are interned and hashed now, but each is still a runtime call (see above)
 
 DOM (TS, `kernel/src/dom/`):
 - [ ] Node tree: `Document`, `Element`, `Text`, `Comment`, `DocumentFragment`; appendChild/insertBefore/removeChild/replaceChild, parentNode/childNodes/firstChild/nextSibling, `textContent`, `nodeValue`; `window.document`

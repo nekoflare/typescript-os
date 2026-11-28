@@ -2,15 +2,21 @@
 //
 // An object is a JSOS_CELL_OBJECT cell; object.h lists its slots.
 //   OBJ_PROPS   VALUES cell [key0, value0, attrs0, key1, ...] in insertion
-//               order. Keys are strings or symbols; attrs is raw JSOS_ATTR_*. A value
-//               that is an ACCESSOR object makes the property an accessor.
+//               order, room for `cap` properties. Keys are interned strings
+//               (jsos_intern) or symbols, so keys compare as pointers; attrs is
+//               raw JSOS_ATTR_*. A value that is an ACCESSOR object makes the
+//               property an accessor. With room for INDEXED or more, a hash
+//               index follows, by the key's address: 2 * cap slots of [key,
+//               raw index + 1] (0, 0 when empty), so a probe compares keys
+//               without reading the entries (small integers: the GC sees
+//               numbers).
 //   OBJ_ELEMS   arrays and arguments objects: elements 0..count-1, JS_HOLE
 //               for a missing one; indices at or past its end are holes too.
 //               Undefined until the first element. An array's `length` and
 //               elements live outside OBJ_PROPS.
 //   Functions have virtual, read-only, non-enumerable `name` and `length`
 //   (from their descriptor) and a `prototype` made on first use.
-// Lookup is a linear scan (TODO: shapes or hash tables).
+// Lookup scans the keys, or probes the index (TODO: shapes and inline caches).
 #include "object.h"
 #include "jsstring.h"
 #include "platform.h"
@@ -90,8 +96,13 @@ static int key_is(jsval key, jsval name) { return js_is_string(key) && jsos_stri
 // ToPropertyKey: a string or a symbol.
 static jsval property_key(jsval key) { return js_is_string(key) || js_is_symbol(key) ? key : jsos_to_string(key); }
 
-// Two property keys are the same: equal strings, or the same symbol.
-static int key_eq(jsval a, jsval b) { return a == b || (js_is_string(a) && js_is_string(b) && jsos_string_eq(a, b)); }
+// The key objects store for `key` (a string or symbol): itself if a symbol
+// or interned, else the interned string with its contents, or 0 if there is
+// none (then no object has the property).
+static jsval stored_key(jsval key) {
+  if (!js_is_string(key) || jsos_is_interned(key)) return key;
+  return jsos_interned(key);
+}
 
 static jsval index_string(uint32_t i) { return jsos_to_string(js_from_double(i)); }
 
@@ -202,40 +213,91 @@ _Noreturn static void getter_only_error(jsval o, jsval key) {
 
 static inline jsval *props(jsval o) { return jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])); }
 
-// Index of `key` (a string or symbol) among o's named properties, or -1.
-static int64_t find_prop(jsval o, jsval key) {
+// Objects with room for this many properties get a hash index.
+#define INDEXED 16
+
+// How many properties props cell p has room for (see the top).
+static inline uint32_t props_cap(jsos_cell *p) {
+  return p->count <= PROP_WIDTH * (INDEXED / 2) ? p->count / PROP_WIDTH : p->count / (PROP_WIDTH + 4);
+}
+
+static inline size_t key_hash(jsval key) { return (size_t)((key * 0x9E3779B97F4A7C15ull) >> 32); }
+
+// Fills in the index of props cell p, holding n of its cap properties.
+static void reindex(jsos_cell *p, uint64_t n) {
+  uint32_t cap = props_cap(p);
+  if (cap < INDEXED) return;
+  jsval *e = jsos_cell_values(p), *index = e + PROP_WIDTH * cap;
+  size_t mask = 2 * cap - 1;
+  for (size_t i = 0; i <= 2 * mask + 1; i++) index[i] = 0;
+  for (uint64_t i = 0; i < n; i++) {
+    size_t h = key_hash(e[PROP_WIDTH * i]) & mask;
+    while (index[2 * h]) h = (h + 1) & mask;
+    index[2 * h] = e[PROP_WIDTH * i];
+    index[2 * h + 1] = i + 1;
+  }
+}
+
+// Index of `key` (as stored_key gives it) among o's named properties, or -1.
+static int64_t find_key(jsval o, jsval key) {
   uint64_t n = slots(o)[OBJ_NPROPS];
-  if (n == 0) return -1;
-  jsval *p = props(o);
+  if (n == 0 || !key) return -1;
+  jsos_cell *pc = js_as_cell(slots(o)[OBJ_PROPS]);
+  jsval *p = jsos_cell_values(pc);
+  uint32_t cap = props_cap(pc);
+  if (cap >= INDEXED) {
+    jsval *index = p + PROP_WIDTH * cap;
+    size_t mask = 2 * cap - 1;
+    for (size_t h = key_hash(key) & mask; index[2 * h]; h = (h + 1) & mask)
+      if (index[2 * h] == key) return (int64_t)index[2 * h + 1] - 1;
+    return -1;
+  }
   for (uint64_t i = 0; i < n; i++)
-    if (key_eq(p[PROP_WIDTH * i], key)) return (int64_t)i;
+    if (p[PROP_WIDTH * i] == key) return (int64_t)i;
   return -1;
 }
 
+// Index of `key` (a string or symbol) among o's named properties, or -1.
+static int64_t find_prop(jsval o, jsval key) { return find_key(o, stored_key(key)); }
+
 // Add a property that o doesn't have yet.
 static void add_prop(jsval o, jsval key, jsval v, uint64_t attrs) {
+  if (js_is_string(key)) key = jsos_intern(key);
   jsval *s = slots(o);
   uint64_t n = s[OBJ_NPROPS];
-  uint32_t cap = n ? js_as_cell(s[OBJ_PROPS])->count / PROP_WIDTH : 0;
+  uint32_t cap = n ? props_cap(js_as_cell(s[OBJ_PROPS])) : 0;
   if (n == cap) {
     uint32_t new_cap = cap ? cap * 2 : 4;
-    jsos_cell *p = jsos_gc_alloc(JSOS_CELL_VALUES, new_cap * PROP_WIDTH);
+    uint32_t count = new_cap >= INDEXED ? (PROP_WIDTH + 4) * new_cap : PROP_WIDTH * new_cap;
+    jsos_cell *p = jsos_gc_alloc(JSOS_CELL_VALUES, count);
     if (n) __builtin_memcpy(jsos_cell_values(p), props(o), n * PROP_WIDTH * sizeof(jsval));
+    reindex(p, n);
     s[OBJ_PROPS] = js_from_cell(p);
+    cap = new_cap;
   }
-  jsval *p = props(o) + PROP_WIDTH * n;
+  jsos_cell *pc = js_as_cell(s[OBJ_PROPS]);
+  jsval *p = jsos_cell_values(pc) + PROP_WIDTH * n;
   p[0] = key;
   p[1] = v;
   p[2] = attrs;
   s[OBJ_NPROPS] = n + 1;
+  if (cap >= INDEXED) {
+    jsval *index = jsos_cell_values(pc) + PROP_WIDTH * cap;
+    size_t mask = 2 * cap - 1, h = key_hash(key) & mask;
+    while (index[2 * h]) h = (h + 1) & mask;
+    index[2 * h] = key;
+    index[2 * h + 1] = n + 1;
+  }
 }
 
+// Remove property i, keeping the others in order.
 static void remove_prop(jsval o, uint64_t i) {
   uint64_t n = slots(o)[OBJ_NPROPS];
   jsval *p = props(o);
   for (uint64_t k = PROP_WIDTH * i; k + PROP_WIDTH < PROP_WIDTH * n; k++) p[k] = p[k + PROP_WIDTH];
   for (int k = 0; k < PROP_WIDTH; k++) p[PROP_WIDTH * (n - 1) + k] = JS_UNDEFINED;
   slots(o)[OBJ_NPROPS] = n - 1;
+  reindex(js_as_cell(slots(o)[OBJ_PROPS]), n - 1);
 }
 
 void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs) {
@@ -369,11 +431,13 @@ typedef struct {
   jsval key;
   int is_index;
   uint32_t index;
-  jsval str;  // ToPropertyKey(key), computed on first need
+  jsval str;     // ToPropertyKey(key), computed on first need
+  jsval stored;  // stored_key(str), computed on first need
+  int has_stored;
 } pkey;
 
 static pkey make_key(jsval key) {
-  pkey k = {key, 0, 0, 0};
+  pkey k = {key, 0, 0, 0, 0, 0};
   k.is_index = array_index(key, &k.index);
   return k;
 }
@@ -381,6 +445,14 @@ static pkey make_key(jsval key) {
 static jsval key_str(pkey *k) {
   if (!k->str) k->str = property_key(k->key);
   return k->str;
+}
+
+static jsval key_stored(pkey *k) {
+  if (!k->has_stored) {
+    k->stored = stored_key(key_str(k));
+    k->has_stored = 1;
+  }
+  return k->stored;
 }
 
 // [[GetOwnProperty]].
@@ -397,7 +469,7 @@ static own_prop get_own(jsval o, pkey *k) {
     if (key_is(k->key, JSOS_STR(s_length))) return (own_prop){DATA, js_from_double((double)slots(o)[OBJ_LENGTH]), -1};
   }
   jsval s = key_str(k);
-  int64_t i = find_prop(o, s);
+  int64_t i = find_key(o, key_stored(k));
   if (i >= 0) {
     jsval v = props(o)[PROP_WIDTH * i + 1];
     if (is_accessor(v)) return (own_prop){ACCESSOR, v, i};

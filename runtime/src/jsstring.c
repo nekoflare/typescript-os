@@ -66,12 +66,109 @@ jsval jsos_string_concat(jsval a, jsval b) {
 int jsos_string_eq(jsval a, jsval b) {
   if (a == b) return 1;
   jsos_cell *x = js_as_cell(a), *y = js_as_cell(b);
+  if (x->flags & y->flags & JSOS_CELL_INTERNED) return 0;  // canonical strings differ
   if (x->count != y->count || x->kind != y->kind) return 0;
   size_t n = x->kind == JSOS_CELL_STR8 ? x->count : (size_t)x->count * 2;
   const uint8_t *p = jsos_cell_bytes(x), *q = jsos_cell_bytes(y);
   for (size_t i = 0; i < n; i++)
     if (p[i] != q[i]) return 0;
   return 1;
+}
+
+// ---------------------------------------------------------------- interning
+
+// The canonical strings, by contents: open addressing with linear probing,
+// at most half full, each with its hash so rebuilding never reads strings.
+// Weak: jsos_intern_sweep (called by the collector after marking) rebuilds
+// it without the strings nothing else reached.
+typedef struct {
+  jsos_cell *cell;
+  uint64_t hash;
+} intern_entry;
+static intern_entry *interned;
+static size_t intern_cap, intern_count;
+
+static uint64_t string_hash(jsos_cell *c) {
+  size_t n = c->kind == JSOS_CELL_STR8 ? c->count : (size_t)c->count * 2;
+  const uint8_t *p = jsos_cell_bytes(c);
+  uint64_t h = 0xcbf29ce484222325ull ^ c->kind;  // FNV-1a
+  for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 0x100000001b3ull;
+  return h;
+}
+
+// The slot holding c's contents (hash h), or the empty slot where they would go.
+static size_t intern_slot(jsos_cell *c, uint64_t h) {
+  for (size_t i = h & (intern_cap - 1);; i = (i + 1) & (intern_cap - 1)) {
+    intern_entry *e = &interned[i];
+    if (!e->cell || (e->hash == h && jsos_string_eq(js_from_cell(e->cell), js_from_cell(c)))) return i;
+  }
+}
+
+static void intern_rebuild(size_t cap, int sweeping) {
+  intern_entry *old = interned;
+  size_t old_cap = intern_cap;
+  interned = jsos_platform_alloc(cap * sizeof *interned, 4096);
+  if (!interned) jsos_trap("out of memory (intern table)");
+  __builtin_memset(interned, 0, cap * sizeof *interned);
+  intern_cap = cap;
+  intern_count = 0;
+  for (size_t i = 0; i < old_cap; i++) {
+    intern_entry e = old[i];
+    if (!e.cell || (sweeping && !jsos_gc_marked(e.cell))) continue;
+    size_t j = e.hash & (cap - 1);  // entries are all different: the first empty slot
+    while (interned[j].cell) j = (j + 1) & (cap - 1);
+    interned[j] = e;
+    intern_count++;
+  }
+  if (old) jsos_platform_free(old, old_cap * sizeof *old);
+}
+
+// Strings looked up that aren't canonical themselves (the runtime's own
+// constants, say `next` while iterating, whose contents the program's
+// literals interned first), by address: direct-mapped, emptied by each
+// collection since heap strings may go. Only found ones: a string interned
+// later would make a "none" stale.
+#define SEEN_SLOTS 256
+static struct {
+  jsos_cell *from, *to;
+} seen[SEEN_SLOTS];
+
+jsval jsos_interned(jsval s) {
+  if (jsos_is_interned(s)) return s;
+  if (!intern_count) return 0;
+  jsos_cell *c = js_as_cell(s);
+  size_t k = ((uintptr_t)c >> 4) & (SEEN_SLOTS - 1);
+  if (seen[k].from == c) return js_from_cell(seen[k].to);
+  jsos_cell *e = interned[intern_slot(c, string_hash(c))].cell;
+  if (!e) return 0;
+  seen[k].from = c;
+  seen[k].to = e;
+  return js_from_cell(e);
+}
+
+jsval jsos_intern(jsval s) {
+  jsval found = jsos_interned(s);
+  if (found) return found;
+  if (2 * (intern_count + 1) > intern_cap) intern_rebuild(intern_cap ? intern_cap * 2 : 1024, 0);
+  jsos_cell *c = js_as_cell(s);
+  uint64_t h = string_hash(c);
+  size_t i = intern_slot(c, h);
+  c->flags |= JSOS_CELL_INTERNED;
+  interned[i] = (intern_entry){c, h};
+  intern_count++;
+  return s;
+}
+
+// The compiled program's string literals ({count, cells...}, from jsosc),
+// interned before anything else so that property names written in the
+// program are the canonical strings, found by address.
+void jsos_intern_literals(const uint64_t *table) {
+  for (uint64_t i = 0; i < table[0]; i++) jsos_intern(js_from_cell((jsos_cell *)(uintptr_t)table[1 + i]));
+}
+
+void jsos_intern_sweep(void) {
+  __builtin_memset(seen, 0, sizeof seen);
+  if (intern_cap) intern_rebuild(intern_cap, 1);
 }
 
 int jsos_string_cmp(jsval a, jsval b) {

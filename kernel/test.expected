@@ -177,11 +177,9 @@ settings: look modern
 script: modern look: terminal window 640x400 at 260,100
 wm: open System Monitor
 wm: open Devices
-render: frame 133: a 490x552 box in win-monitor sticks out 16 px bottom
 wm: open Packages
 wm: open Fonts & Scripts
 wm: open About jsOS
-render: frame 146: a 490x411 box in win-about sticks out 5 px bottom
 wm: open Minesweeper
 wm: open Chess
 script: modern look: 7 more windows

@@ -32,6 +32,20 @@ jsval jsos_string_concat(jsval a, jsval b);  // both strings
 int jsos_string_eq(jsval a, jsval b);        // both strings: same code units
 int jsos_string_cmp(jsval a, jsval b);       // both strings: <0, 0, >0 by code units
 
+// Interning (property keys). jsos_intern returns the canonical string with
+// s's contents, making s canonical if none is yet; jsos_interned returns it
+// without making one (0 when there is none, so no object has such a key).
+// Canonical strings carry JSOS_CELL_INTERNED, so equal canonical strings are
+// the same cell.
+jsval jsos_intern(jsval s);
+jsval jsos_interned(jsval s);
+static inline int jsos_is_interned(jsval s) { return js_as_cell(s)->flags & JSOS_CELL_INTERNED; }
+// jsosc's table of the program's literals ({count, cells...}), interned at
+// startup before the runtime's own strings.
+void jsos_intern_literals(const uint64_t *table);
+// For the collector, after marking: drops the strings nothing else reached.
+void jsos_intern_sweep(void);
+
 // UTF-8 for output, without a NUL; lone surrogates become U+FFFD. Returns the
 // byte count; with out == 0 it only counts.
 size_t jsos_string_to_utf8(jsval s, char *out);
@@ -44,9 +58,10 @@ jsval jsos_to_string(jsval v);
 
 // A string constant in C, for the runtime's own use (typeof results, ...):
 //   JSOS_STATIC_STRING(s_undefined, "undefined");  ... JSOS_STR(s_undefined)
-// The literal must be Latin-1 (in practice ASCII).
+// The literal must be Latin-1 (in practice ASCII). Not const: interning may
+// flag it (JSOS_CELL_INTERNED).
 #define JSOS_STATIC_STRING(name, lit)                                         \
-  static const struct {                                                       \
+  static struct {                                                       \
     jsos_cell header;                                                         \
     char units[sizeof(lit)];                                                  \
   } __attribute__((aligned(16))) name = {                                     \

@@ -18,11 +18,14 @@
 //    to constants (to an i1, say), so the section isn't always an array of
 //    jsvals. Such a global never holds a pointer, so nothing is lost;
 //  - slots registered with jsos_gc_add_root.
+// The intern table (jsstring.c) is weak: after marking, jsos_intern_sweep
+// drops the strings nothing else reached.
 // Cells themselves are traced precisely. A value may also point to a static
 // cell outside the heap (JSOS_CELL_STATIC, e.g. a string literal); marking
 // skips those. A collection happens only inside
 // jsos_gc_alloc (or an explicit jsos_gc_collect) and sweeps eagerly.
 #include "gc.h"
+#include "jsstring.h"
 #include "platform.h"
 
 #define BLOCK_SIZE ((size_t)64 * 1024)
@@ -309,6 +312,13 @@ static void mark_cell(jsos_cell *c) {
   if (jsos_cell_traced(c->kind)) vec_push(&mark_stack, c);
 }
 
+int jsos_gc_marked(jsos_cell *c) {
+  if (c->flags & JSOS_CELL_STATIC) return 1;
+  block *b = block_of(c);
+  size_t i = cell_index(b, c);
+  return (b->marks[i >> 6] >> (i & 63)) & 1;
+}
+
 static inline void mark_value(jsval v) {
   if (js_is_cell(v)) mark_cell(js_as_cell(v));
 }
@@ -409,6 +419,7 @@ __attribute__((noinline)) static void collect_from(uintptr_t *stack_lo) {
   scan_range((uintptr_t)__start_jsos_roots, (uintptr_t)__stop_jsos_roots);
   for (size_t i = 0; i < extra_roots.len; i++) mark_value(*(jsval *)extra_roots.items[i]);
   drain();
+  jsos_intern_sweep();  // the intern table is weak: before its strings go
   sweep();
   stats.collections++;
   trigger = stats.live_bytes * 2 > MIN_TRIGGER ? stats.live_bytes * 2 : MIN_TRIGGER;

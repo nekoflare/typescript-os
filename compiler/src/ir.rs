@@ -37,7 +37,8 @@ impl ModuleBuilder {
     }
 
     /// Intern a JS string constant: a static string cell (runtime/src/jsstring.c)
-    /// holding these UTF-16 code units. Returns its global name.
+    /// holding these UTF-16 code units. Returns its global name. Writable:
+    /// the runtime may flag it as the interned string for its contents.
     pub fn js_string(&mut self, units: &[u16]) -> String {
         if let Some(name) = self.js_strings.get(units) {
             return name.clone();
@@ -54,7 +55,7 @@ impl ModuleBuilder {
         };
         let data = if len == 0 { "zeroinitializer".to_string() } else { data };
         self.globals.push(format!(
-            "{name} = private unnamed_addr constant {{ i16, i16, i32, {ty} }} \
+            "{name} = private unnamed_addr global {{ i16, i16, i32, {ty} }} \
              {{ i16 {kind}, i16 {CELL_STATIC}, i32 {len}, {ty} {data} }}, align 16"
         ));
         self.js_strings.insert(units.to_vec(), name.clone());
@@ -77,6 +78,10 @@ impl ModuleBuilder {
         for d in &self.declarations { out += d; out += "\n"; }
         out += "\n";
         for g in &self.globals { out += g; out += "\n"; }
+        // Every string literal, for jsos_intern_literals: the count, then the cells.
+        let n = self.js_strings.len();
+        let cells: Vec<String> = (0..n).map(|i| format!("ptr @.jsstr.{i}")).collect();
+        out += &format!("@jsos.literals = private global {{ i64, [{n} x ptr] }} {{ i64 {n}, [{n} x ptr] [{}] }}, align 8\n", cells.join(", "));
         out += "\n";
         out += &self.functions.join("\n\n");
         // No red zone: the same code runs in the kernel, where interrupts

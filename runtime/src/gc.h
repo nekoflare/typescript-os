@@ -23,8 +23,12 @@ static inline int jsos_cell_traced(uint32_t kind) {
 
 enum jsos_cell_flags {
   // Not in the heap: a constant in the program image (string literals). The
-  // GC never marks or frees it; it is immutable.
+  // GC never marks or frees it; its contents never change (its flags may:
+  // JSOS_CELL_INTERNED).
   JSOS_CELL_STATIC = 1,
+  // A string that is the canonical one for its contents (jsos_intern): the
+  // only kind of string objects use as a property key.
+  JSOS_CELL_INTERNED = 2,
 };
 
 // Every cell starts with this header. Heap cells are 16-byte aligned.
@@ -47,6 +51,10 @@ void jsos_gc_init(void *stack_base);
 jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count);
 
 void jsos_gc_collect(void);
+
+// Whether a collection's marking reached cell c (static cells always count).
+// Only meaningful while the collector calls jsos_intern_sweep.
+int jsos_gc_marked(jsos_cell *c);
 
 // Keep *slot (a jsval outside the heap, e.g. a C static) alive and up to date.
 void jsos_gc_add_root(jsval *slot);

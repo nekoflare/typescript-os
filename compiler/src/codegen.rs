@@ -169,6 +169,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i32 @jsos_setjmp(ptr) returns_twice",
     "@jsos_handler_top = external global ptr",
     "declare void @jsos_runtime_init()",
+    "declare void @jsos_intern_literals(ptr)",
     "declare i64 @jsos_object_new()",
     "declare i64 @jsos_array_new(i64)",
     "declare void @jsos_array_init(i64, i64, i64)",
@@ -971,6 +972,9 @@ impl<'s> Compiler<'s> {
             b.volatile = b.sym.is_some_and(|s| self.symbols.is_volatile(s));
             cx.scopes[0].insert(name.clone(), b);
         }
+        // The program's literals are interned before the runtime's own
+        // strings, so `o.push` finds the property by the literal's address.
+        cx.fb.emit("call void @jsos_intern_literals(ptr @jsos.literals)");
         cx.fb.emit("call void @jsos_runtime_init()");
         for (global, desc) in &startup {
             let f = cx.fb.value(&format!("call i64 @jsos_closure_new(ptr {desc}, i64 {})", c(UNDEFINED)));
