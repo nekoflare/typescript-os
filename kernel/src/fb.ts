@@ -62,3 +62,53 @@ export function frame(x: number, y: number, w: number, h: number, t: number, col
   fbFill(x, y + t, t, h - 2 * t, color);
   fbFill(x + w - t, y + t, t, h - 2 * t, color);
 }
+
+/** How far row `row` of a box `h` tall with corners of radius `r` is cut in on each side. */
+function cut(row: number, h: number, r: number): number {
+  const d = row < r ? r - row - 0.5 : row >= h - r ? row - (h - r) + 0.5 : -1;
+  return d < 0 ? 0 : Math.round(r - Math.sqrt(r * r - d * d));
+}
+
+/**
+ * A rectangle with rounded corners of radius `r`, filled with `fillColor`
+ * (if given) and with a `t` pixels thick outline in `lineColor` (if t > 0).
+ */
+export function roundRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fillColor: number | undefined,
+  t: number,
+  lineColor: number,
+): void {
+  r = Math.max(0, Math.min(r, Math.floor(w / 2), Math.floor(h / 2)));
+  const ir = Math.max(0, r - t);
+  const iw = w - 2 * t;
+  const ih = h - 2 * t;
+  // Corner rows one at a time, the straight middle in one go.
+  const row = (i: number) => {
+    const o = cut(i, h, r);
+    const inside = t > 0 && iw > 0 && i >= t && i < h - t;
+    if (!t || inside) {
+      const n = inside ? t + cut(i - t, ih, ir) : o;
+      if (t) {
+        fbFill(x + o, y + i, n - o, 1, lineColor);
+        fbFill(x + w - n, y + i, n - o, 1, lineColor);
+      }
+      if (fillColor !== undefined && w - 2 * n > 0) fbFill(x + n, y + i, w - 2 * n, 1, fillColor);
+    } else fbFill(x + o, y + i, w - 2 * o, 1, lineColor);
+  };
+  // Rows above (and below) z are not plain straight sides.
+  const z = Math.max(r, t);
+  for (let i = 0; i < Math.min(z, h); i++) row(i);
+  for (let i = Math.max(z, h - z); i < h; i++) row(i);
+  const mh = h - 2 * z;
+  if (mh <= 0) return;
+  if (t) {
+    fbFill(x, y + z, Math.min(t, w), mh, lineColor);
+    fbFill(x + w - Math.min(t, w), y + z, Math.min(t, w), mh, lineColor);
+  }
+  if (fillColor !== undefined && iw > 0) fbFill(x + t, y + z, iw, mh, fillColor);
+}

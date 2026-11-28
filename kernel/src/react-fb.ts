@@ -25,6 +25,7 @@ import {
   isRtl,
   lineHeight,
   present,
+  roundRect,
   screen,
   textLine,
   textWidth,
@@ -58,6 +59,8 @@ export type Style = {
   borderWidth?: number;
   /** Defaults to the text color. */
   borderColor?: number;
+  /** Rounds the corners of the background and border (radius in pixels). */
+  borderRadius?: number;
   /** Text color, inherited by everything inside. */
   color?: number;
   /** Font size in pixels per em (default 16), inherited by everything inside. */
@@ -463,8 +466,10 @@ function paint(b: Box, area: Rect, color: number): void {
   const s = b.style;
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
-  if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
-  if (s.borderWidth) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
+  if (s.borderRadius)
+    roundRect(r.x, r.y, r.w, r.h, s.borderRadius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
+  else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
+  if (s.borderWidth && !s.borderRadius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
   if (b.kind === "text") {
     const ins = inset(s);
     // Text stays inside the padding.

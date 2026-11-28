@@ -47,7 +47,7 @@ const BORDER = 0x89b4fa;
 
 const fbUI: UI = {
   Frame: ({ title, children }) => (
-    <View style={{ backgroundColor: PANEL, borderWidth: 2, borderColor: BORDER, padding: 12, gap: 4 }}>
+    <View style={{ backgroundColor: PANEL, borderWidth: 2, borderColor: BORDER, borderRadius: 10, padding: 12, gap: 4 }}>
       <Text style={{ color: BORDER }}>{title.trim()}</Text>
       {children}
     </View>
@@ -156,7 +156,7 @@ function Fonts() {
   const b = { fontWeight: "bold" } as const;
   const i = { fontStyle: "italic" } as const;
   return (
-    <View style={{ width: 460, backgroundColor: PANEL, borderWidth: 2, borderColor: BORDER, padding: 12, gap: 6 }}>
+    <View style={{ width: 460, backgroundColor: PANEL, borderWidth: 2, borderColor: BORDER, borderRadius: 10, padding: 12, gap: 6 }}>
       <Text style={{ color: BORDER }}>fonts and scripts</Text>
       {(["sans-serif", "serif", "monospace"] as const).map((family) => (
         <Sample key={family} label={family}>
