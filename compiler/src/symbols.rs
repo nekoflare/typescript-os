@@ -9,9 +9,10 @@
 //! - mutated: something assigns it (a top-level function that nothing
 //!   assigns is called directly).
 //!
-//! Codegen asks by the span of a declaration's binding identifier; the
-//! bindings it makes up itself (`this`, `arguments`, a class's home object)
-//! have no symbol and are still decided by name.
+//! Codegen asks by the span of a declaration's binding identifier, and finds
+//! the binding an identifier refers to by the span of the reference (its
+//! symbol); the bindings it makes up itself (`this`, `arguments`, a class's
+//! home object) have no symbol and are still decided and found by name.
 
 use std::collections::{HashMap, HashSet};
 
@@ -26,6 +27,9 @@ use oxc_syntax::symbol::SymbolId;
 pub struct Symbols {
     /// Every declaration of a symbol (a `var` may have several).
     declared: HashMap<Span, SymbolId>,
+    /// What each identifier reference (by its span) refers to; `None`: no
+    /// declaration (a global object property, or `arguments`).
+    references: HashMap<Span, Option<SymbolId>>,
     captured: HashSet<SymbolId>,
     volatile: HashSet<SymbolId>,
     mutated: HashSet<SymbolId>,
@@ -35,7 +39,7 @@ impl Symbols {
     pub fn analyze(program: &Program, scoping: &Scoping) -> Symbols {
         let mut walk = Walk { scoping: Some(scoping), function: 0, next_function: 1, tries: vec![0], ..Walk::default() };
         walk.visit_program(program);
-        let mut out = Symbols { declared: walk.declared, volatile: walk.volatile, ..Symbols::default() };
+        let mut out = Symbols { declared: walk.declared, volatile: walk.volatile, references: walk.resolved, ..Symbols::default() };
         for (sym, function) in walk.references {
             if walk.home.get(&sym).is_some_and(|h| *h != function) {
                 out.captured.insert(sym);
@@ -52,6 +56,12 @@ impl Symbols {
     /// The symbol a declaration (its binding identifier's span) declares.
     pub fn symbol(&self, decl: Span) -> Option<SymbolId> {
         self.declared.get(&decl).copied()
+    }
+
+    /// What the identifier reference at `span` refers to: `Some(None)` if
+    /// nothing declares it, `None` if there is no reference there.
+    pub fn reference(&self, span: Span) -> Option<Option<SymbolId>> {
+        self.references.get(&span).copied()
     }
 
     pub fn is_captured(&self, sym: SymbolId) -> bool {
@@ -80,6 +90,7 @@ struct Walk<'s> {
     /// The function each symbol is declared in.
     home: HashMap<SymbolId, usize>,
     references: Vec<(SymbolId, usize)>,
+    resolved: HashMap<Span, Option<SymbolId>>,
     volatile: HashSet<SymbolId>,
     /// Inside a `var` declaration (whose bindings outlive a `try`).
     in_var: bool,
@@ -119,6 +130,7 @@ impl<'a, 's> Visit<'a> for Walk<'s> {
 
     fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
         let reference = self.scoping().get_reference(id.reference_id());
+        self.resolved.insert(id.span, reference.symbol_id());
         if let Some(sym) = reference.symbol_id() {
             self.references.push((sym, self.function));
             if reference.is_write() && self.in_try() {

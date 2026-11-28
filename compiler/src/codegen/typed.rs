@@ -26,12 +26,12 @@ fn f64_const(n: f64) -> String {
 impl<'s> Compiler<'s> {
     /// Whether `e` is a number, with the bindings visible here.
     pub(super) fn is_num(&self, cx: &FnCtx, e: &Expression) -> bool {
-        crate::numeric::is_num(e, &|id| cx.lookup(&id.name).is_some_and(|b| b.numeric && b.init == Init::Yes))
+        crate::numeric::is_num(e, &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes))
     }
 
     /// A numeric local that this code may read and write directly.
-    fn numeric_binding(&self, cx: &FnCtx, name: &str) -> Option<Binding> {
-        cx.lookup(name).filter(|b| b.numeric && b.init == Init::Yes && !b.constant && b.int_slot.is_none()).cloned()
+    fn numeric_binding(&self, cx: &FnCtx, id: &IdentifierReference) -> Option<Binding> {
+        cx.resolve(&id.name, id.span).filter(|b| b.numeric && b.init == Init::Yes && !b.constant && b.int_slot.is_none()).cloned()
     }
 
     pub(super) fn box_val(&mut self, cx: &mut FnCtx, v: Val) -> String {
@@ -75,7 +75,7 @@ impl<'s> Compiler<'s> {
         Ok(Some(match e {
             Expression::NumericLiteral(n) => Val::F64(f64_const(n.value)),
             Expression::ParenthesizedExpression(p) => return self.try_texpr(cx, &p.expression),
-            Expression::Identifier(id) => match cx.lookup(&id.name).filter(|b| b.numeric && b.init == Init::Yes).cloned() {
+            Expression::Identifier(id) => match cx.resolve(&id.name, id.span).filter(|b| b.numeric && b.init == Init::Yes).cloned() {
                 Some(Binding { int_slot: Some(slot), .. }) => Val::I32(cx.fb.value(&format!("load i32, ptr {slot}"))),
                 Some(b) => Val::F64(cx.fb.value(&format!("load double, ptr {}", b.ptr))),
                 None => return Ok(None),
@@ -107,7 +107,7 @@ impl<'s> Compiler<'s> {
             },
             Expression::UpdateExpression(u) => {
                 let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument else { return Ok(None) };
-                let Some(b) = self.numeric_binding(cx, &id.name) else { return Ok(None) };
+                let Some(b) = self.numeric_binding(cx, id) else { return Ok(None) };
                 let old = cx.fb.value(&format!("load double, ptr {}", b.ptr));
                 let op = if u.operator == UpdateOperator::Increment { "fadd" } else { "fsub" };
                 let new = cx.fb.value(&format!("{op} double {old}, {}", f64_const(1.0)));
@@ -135,7 +135,7 @@ impl<'s> Compiler<'s> {
             }
             Expression::AssignmentExpression(a) => {
                 let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left else { return Ok(None) };
-                let Some(b) = self.numeric_binding(cx, &id.name) else { return Ok(None) };
+                let Some(b) = self.numeric_binding(cx, id) else { return Ok(None) };
                 let v = match a.operator {
                     AssignmentOperator::Assign => self.texpr(cx, &a.right)?,
                     AssignmentOperator::Addition if !self.is_num(cx, &a.right) => return Ok(None),
@@ -369,7 +369,7 @@ impl<'s> Compiler<'s> {
     pub(super) fn typed_array_kind(&self, cx: &FnCtx, e: &Expression) -> Option<u64> {
         let Expression::NewExpression(n) = e else { return None };
         let Expression::Identifier(id) = &n.callee else { return None };
-        if cx.lookup(&id.name).is_some() {
+        if cx.resolve(&id.name, id.span).is_some() {
             return None;
         }
         TA_NAMES.iter().position(|t| *t == id.name.as_str()).map(|k| k as u64)
@@ -454,7 +454,7 @@ impl<'s> Compiler<'s> {
     /// The view of `obj` if it is a binding with one, and its binding.
     fn view_of(&self, cx: &FnCtx, obj: &Expression) -> Option<(View, Binding)> {
         let Expression::Identifier(id) = obj else { return None };
-        let b = cx.lookup(&id.name)?;
+        let b = cx.resolve(&id.name, id.span)?;
         if b.init != Init::Yes {
             return None;
         }
@@ -704,7 +704,7 @@ impl<'s> Compiler<'s> {
         let bound = match strip_parens(&test.right) {
             Expression::NumericLiteral(n) => Bound::Const(n.value),
             Expression::Identifier(r) => {
-                let rb = cx.lookup(&r.name)?;
+                let rb = cx.resolve(&r.name, r.span)?;
                 // A local slot: not a module global (which calls could
                 // change), not boxed (closures could), initialised.
                 if rb.ptr.starts_with('@') || rb.boxed || rb.init != Init::Yes || rb.int_slot.is_some() {
@@ -715,7 +715,7 @@ impl<'s> Compiler<'s> {
             }
             Expression::StaticMemberExpression(m) if m.property.name == "length" => {
                 let Expression::Identifier(o) = &m.object else { return None };
-                Bound::ViewLen(cx.lookup(&o.name)?.view.clone()?)
+                Bound::ViewLen(cx.resolve(&o.name, o.span)?.view.clone()?)
             }
             _ => return None,
         };

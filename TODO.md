@@ -184,7 +184,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] `oxc_semantic` runs after parsing: its symbols and references drive the numeric-locals analysis (`numeric.rs`)
 - [x] `oxc_semantic`'s early errors (redeclarations, labels, `break`/`continue` targets, ...) are reported, all of them, instead of jsosc's hand-written checks
 - [x] Whether a binding is boxed (captured by a nested function), volatile (assigned in a `try`/`catch` of its function) or ever assigned (direct calls to top-level functions) is decided per symbol (`compiler/src/symbols.rs`), not by name over-approximations; only the bindings codegen makes up (`this`, `arguments`, home objects) are still decided by name
-- [ ] Codegen still looks bindings up by name in its own scope stack; it could look them up by symbol (codegen's made-up bindings would need ids of their own)
+- [x] Identifier references find their binding by symbol (`FnCtx::resolve`: the binding with the reference's symbol; unresolved names are global object properties); codegen's own bindings (`this`, `arguments`, home objects) are found by name
 - [ ] Report more than the first error
 - [ ] test262 harness
 - [x] x86-64 data layout in the emitted IR; code generated for x86-64-v3 via `-march`

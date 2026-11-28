@@ -785,8 +785,27 @@ impl FnCtx {
         }
     }
 
+    /// The binding `name` means here, by name and scope: for the bindings
+    /// codegen makes up (`this`, `arguments`, hidden names), and for names
+    /// it has just declared.
     fn lookup(&self, name: &str) -> Option<&Binding> {
         self.scopes.iter().rev().find_map(|s| s.get(name))
+    }
+
+    /// The binding the identifier reference `name` at `span` refers to: the
+    /// one with its symbol (oxc_semantic), or none if nothing declares it
+    /// (a global object property) unless codegen made it up (`arguments`).
+    fn resolve(&self, name: &str, span: Span) -> Option<&Binding> {
+        match self.symbols.reference(span) {
+            Some(Some(sym)) => self
+                .scopes
+                .iter()
+                .rev()
+                .find_map(|s| s.get(name).filter(|b| b.sym == Some(sym)))
+                .or_else(|| self.lookup(name)),
+            Some(None) => self.lookup(name).filter(|b| b.sym.is_none()),
+            None => self.lookup(name),
+        }
     }
 
     fn declare(&mut self, span: Span, name: &str, constant: bool, init: Init) -> Result<Binding> {
@@ -1083,7 +1102,7 @@ impl<'s> Compiler<'s> {
                     let ptr = cx.fb.alloca(n);
                     cx.fb.emit(&format!("store i64 {bx}, ptr {ptr}"));
                     let init = if b.init == Init::Yes { Init::Yes } else { Init::Unknown };
-                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym: None };
+                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym: b.sym };
                     cx.scopes[1].insert(n.clone(), own);
                 }
             }
@@ -2488,7 +2507,7 @@ impl<'s> Compiler<'s> {
         }
         let Expression::Identifier(id) = e else { return None };
         let name = id.name.as_str();
-        if cx.lookup(name).is_some() {
+        if cx.resolve(name, id.span).is_some() {
             return None;
         }
         match name {
@@ -2507,7 +2526,7 @@ impl<'s> Compiler<'s> {
         }
         let Expression::Identifier(id) = e else { return None };
         let name = id.name.as_str();
-        if cx.lookup(name).is_some() || BUILTIN_GLOBALS.contains(&name) {
+        if cx.resolve(name, id.span).is_some() || BUILTIN_GLOBALS.contains(&name) {
             return None;
         }
         match name {
@@ -2629,7 +2648,7 @@ impl<'s> Compiler<'s> {
                 }
             }
             Expression::Identifier(id) => {
-                match cx.lookup(&id.name).and_then(|b| b.direct.clone()) {
+                match cx.resolve(&id.name, id.span).and_then(|b| b.direct.clone()) {
                     Some(Direct::Intrinsic(name, arity)) if !has_spread(&call.arguments) => {
                         // Evaluate all arguments left to right, then pad or drop.
                         let mut args = self.args(cx, &call.arguments)?;
@@ -2984,7 +3003,7 @@ impl<'s> Compiler<'s> {
     }
 
     fn load_ident(&mut self, cx: &mut FnCtx, name: &str, span: Span) -> Result<String> {
-        if let Some(b) = cx.lookup(name).cloned() {
+        if let Some(b) = cx.resolve(name, span).cloned() {
             if b.init == Init::No {
                 self.tdz_error(cx, name);
                 return Ok(c(UNDEFINED));
@@ -3016,8 +3035,7 @@ impl<'s> Compiler<'s> {
     }
 
     fn store_ident(&mut self, cx: &mut FnCtx, name: &str, span: Span, v: &str) -> Result<()> {
-        let _ = span;
-        let Some(b) = cx.lookup(name) else {
+        let Some(b) = cx.resolve(name, span) else {
             // An existing global object property; strict mode has no
             // implicit globals, so anything else throws.
             let key = self.name_const(cx, name);
