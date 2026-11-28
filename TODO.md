@@ -42,6 +42,12 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] View Bitmap fills the Paint window, not the screen
 - [ ] `make test` also reports Monitor and About sticking out of their windows in the modern look (before Paint too)
 
+## Screen saver
+
+- [x] 3D Pipes (`shell/pipes.ts`, `shell/screensaver.tsx`): pipes grow through a 3D grid with elbows or ball joints and flat ends, shiny plastic colors lit and Gouraud-shaded by a small software renderer (a z-buffer, no OpenGL), dissolving to black in blocks when the screen is full, then again from a new angle. Starts after 2 minutes without input (not in the scripted session) or from the desktop's 3D Pipes icon (`icons/pipes.ico`, drawn for jsOS); the mouse moving, a click or a key ends it
+- [ ] Not imitated: the teapot easter egg at joints (needs the Utah teapot's patches), the settings dialog (single/multiple pipes, joint types, flexible pipes, textures), the exact grid size, speed and colors of the original
+- [ ] No Display Properties to pick a screen saver or the wait; keys a window stops (`stopPropagation`) still count as input, since the idle clock is `input.ts`'s `lastInput()`
+
 ## Compiler: language features
 
 ### Values and types

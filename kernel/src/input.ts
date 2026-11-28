@@ -71,8 +71,16 @@ export function idleTime(): number {
   return idle;
 }
 
+let inputAt = 0;
+
+/** When the last keyboard or mouse event came, in milliseconds since boot (0: none yet). */
+export function lastInput(): number {
+  return inputAt;
+}
+
 /** Hands PS/2 (and vmmouse) events to react-fb, drawing the pointer. */
 function deliver(events: Ps2Event[]): void {
+  if (events.length > 0) inputAt = timeNow();
   for (const e of events) {
     if (e.type === "pointer") {
       fbCursor(e.x, e.y);

@@ -400,7 +400,7 @@ void jsos_fb_panic(const char *title, const char *details) {
 // src/fb.ts's ICONS.
 #define ICON_FILES(X) \
   X(msdos) X(notepad) X(calculator) X(minesweeper) X(sysmon) X(chip) X(package) X(fonts) X(settings) X(help) \
-  X(programs) X(shutdown) X(paint)
+  X(programs) X(shutdown) X(paint) X(pipes)
 
 #define ICON_FILE(name)                       \
   __asm__(".section .rodata\n"                \

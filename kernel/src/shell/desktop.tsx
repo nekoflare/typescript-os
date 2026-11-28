@@ -11,6 +11,10 @@ import { log } from "./log";
 import { DEFAULT_THEME, PALETTES, ThemeContext, mix, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
 import type { Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
+import { Screensaver } from "./screensaver";
+import { lastInput } from "../input";
+import { clearInterval, setInterval } from "../globals";
+import type { IconName } from "../fb";
 import { Window } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
 import { WMContext, describe, wmReducer } from "./wm";
@@ -21,11 +25,12 @@ export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TA
 
 // ---- Desktop icons ----
 
-function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected: boolean; onSelect: () => void; onOpen: () => void }) {
+type IconProps = { id: string; title: string; icon: IconName; selected: boolean; onSelect: () => void; onOpen: () => void };
+
+function DesktopIcon({ id, title, icon, selected, onSelect, onOpen }: IconProps) {
   const C = useColors();
-  const a = app(id);
   const { theme } = useTheme();
-  const label = a.title.length > 12 ? a.title.split(" ")[0] : a.title;
+  const label = title.length > 12 ? title.split(" ")[0] : title;
   if (theme.look === "classic")
     return (
       <View
@@ -37,7 +42,7 @@ function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected:
         }}
         onDoubleClick={onOpen}
       >
-        <AppIcon icon={a.icon} size={32} select={selected ? 0x000080 : undefined} />
+        <AppIcon icon={icon} size={32} select={selected ? 0x000080 : undefined} />
         <View style={{ paddingX: 2, backgroundColor: selected ? 0x000080 : undefined }}>
           <Text style={{ fontSize: 12, color: 0xffffff }}>{label}</Text>
         </View>
@@ -60,7 +65,7 @@ function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected:
       }}
       onDoubleClick={onOpen}
     >
-      <AppIcon icon={a.icon} size={32} />
+      <AppIcon icon={icon} size={32} />
       <Text style={{ fontSize: 13, color: C.text }}>{label}</Text>
     </View>
   );
@@ -357,9 +362,15 @@ function StartMenu(props: MenuProps) {
 
 // ---- The shell ----
 
-export type ShellProps = { width: number; height: number; onShutdown: () => void };
+export type ShellProps = {
+  width: number;
+  height: number;
+  onShutdown: () => void;
+  /** Start the screen saver after this many milliseconds without input (never if undefined). */
+  saverAfter?: number;
+};
 
-export function Shell({ width, height, onShutdown }: ShellProps) {
+export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
   const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
   // Shell provides the theme, so it reads its colors straight from the palette.
   const C = PALETTES[theme.look];
@@ -372,6 +383,17 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
   useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [saver, setSaver] = useState(false);
+  useEffect(() => {
+    if (saverAfter === undefined || saver) return;
+    const t = setInterval(() => {
+      if (performance.now() - lastInput() >= saverAfter) {
+        log("shell", "screen saver (idle)");
+        setSaver(true);
+      }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [saverAfter, saver]);
 
   const wm = useMemo((): WM => {
     let current = state;
@@ -452,6 +474,8 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
                 <DesktopIcon
                   key={a.id}
                   id={a.id}
+                  title={a.title}
+                  icon={a.icon}
                   selected={selected === a.id}
                   onSelect={() => setSelected(a.id)}
                   onOpen={() => {
@@ -460,6 +484,18 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
                   }}
                 />
               ))}
+              <DesktopIcon
+                id="pipes"
+                title="3D Pipes"
+                icon="pipes"
+                selected={selected === "pipes"}
+                onSelect={() => setSelected("pipes")}
+                onOpen={() => {
+                  setSelected(null);
+                  log("shell", "screen saver");
+                  setSaver(true);
+                }}
+              />
             </View>
             {state.wins
               .filter((w) => !w.minimized)
@@ -469,6 +505,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
           </View>
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
+          {saver ? <Screensaver width={width} height={height} onExit={() => setSaver(false)} /> : null}
         </View>
       </WMContext.Provider>
     </ThemeContext.Provider>

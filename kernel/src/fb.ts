@@ -541,6 +541,7 @@ export const ICONS = [
   "programs",
   "shutdown",
   "paint",
+  "pipes",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 

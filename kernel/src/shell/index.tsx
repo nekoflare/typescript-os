@@ -46,7 +46,9 @@ export function desktop(): void {
   const verify = (scripted && !perf) || bootOption("verify") !== undefined;
   const start = clock();
   if (perf) profileStart(10000);
-  root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} />, {
+  // The screen saver comes on after two minutes without input; not in the
+  // scripted session, whose clock is virtual.
+  root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} />, {
     background: PALETTES[DEFAULT_THEME.look].crust,
     onFrame: (st) => recordFrame(st, s.width * s.height),
     verify: verify ? (p) => log("render", describeProblem(p)) : undefined,
