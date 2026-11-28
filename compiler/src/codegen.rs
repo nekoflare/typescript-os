@@ -928,11 +928,7 @@ impl<'s> Compiler<'s> {
         let mut startup: Vec<(String, String)> = Vec::new(); // (global, descriptor)
         for stmt in &program.body {
             match stmt {
-                Statement::ImportDeclaration(import) => {
-                    for (local, desc) in self.register_import(import)? {
-                        startup.push((self.module_bindings[&local].ptr.clone(), desc));
-                    }
-                }
+                Statement::ImportDeclaration(import) => self.register_import(import)?,
                 _ => {
                     if let Some(f) = top_level_function(stmt) {
                         self.register_function(f);
@@ -1011,16 +1007,17 @@ impl<'s> Compiler<'s> {
         ptr
     }
 
-    /// Bind each imported intrinsic, returning (local name, descriptor of a
-    /// wrapper function) so it can also be used as a value.
-    fn register_import(&mut self, import: &ImportDeclaration) -> Result<Vec<(String, String)>> {
+    /// Bind each imported intrinsic. Its global holds the function object
+    /// wrapping it once code uses it as a value (`load_ident`), so an import
+    /// that is only called, or not at all, references nothing but what the
+    /// calls do: an intrinsic another architecture lacks can be imported.
+    fn register_import(&mut self, import: &ImportDeclaration) -> Result<()> {
         if import.source.value.as_str() != Some(INTRINSICS_MODULE) {
             return err(
                 import.span,
                 format!("imports other than \"{INTRINSICS_MODULE}\" must be resolved by the bundler"),
             );
         }
-        let mut out = Vec::new();
         for spec in import.specifiers.iter().flatten() {
             let ImportDeclarationSpecifier::ImportSpecifier(s) = spec else {
                 return err(spec.span(), "only named imports are supported for intrinsics");
@@ -1034,10 +1031,25 @@ impl<'s> Compiler<'s> {
             let direct = Some(Direct::Intrinsic(name, arity));
             let sym = Some(s.local.symbol_id());
             self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym, int_range: None });
-            self.module_functions.insert(local.clone());
-            out.push((local, self.intrinsic_wrapper(name, arity)));
+            self.module_functions.insert(local);
         }
-        Ok(out)
+        Ok(())
+    }
+
+    /// An imported intrinsic as a value: the function object in its global,
+    /// made on first use (the global starts undefined).
+    fn intrinsic_value(&mut self, cx: &mut FnCtx, global: &str, name: &'static str, arity: usize) -> String {
+        let desc = self.intrinsic_wrapper(name, arity);
+        let make_l = cx.fb.label("intrinsic.make");
+        let done_l = cx.fb.label("intrinsic.done");
+        let v = cx.fb.value(&format!("load i64, ptr {global}"));
+        let unmade = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(UNDEFINED)));
+        cx.fb.terminate(&format!("br i1 {unmade}, label %{make_l}, label %{done_l}"));
+        cx.fb.block(&make_l);
+        let f = cx.fb.value(&format!("call i64 @jsos_closure_new(ptr {desc}, i64 {})", c(UNDEFINED)));
+        cx.fb.emit(&format!("store i64 {f}, ptr {global}"));
+        cx.fb.block(&done_l);
+        cx.fb.value(&format!("load i64, ptr {global}"))
     }
 
     /// A function wrapping intrinsic `name`, for using it as a value.
@@ -3127,6 +3139,9 @@ impl<'s> Compiler<'s> {
             if b.init == Init::No {
                 self.tdz_error(cx, name);
                 return Ok(c(UNDEFINED));
+            }
+            if let Some(Direct::Intrinsic(intrinsic, arity)) = b.direct {
+                return Ok(self.intrinsic_value(cx, &b.ptr, intrinsic, arity));
             }
             let v = read_binding(&mut cx.fb, &b);
             if b.init == Init::Unknown {
