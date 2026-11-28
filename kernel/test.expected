@@ -118,17 +118,17 @@ wm: open Minesweeper
 terminal: 
 minesweeper: 1 open, 0 flagged
 minesweeper: 1 open, 1 flagged
-script: minesweeper: ☺ New game
+script: minesweeper: window 176x260 at 284,160
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>open chess
 terminal: $ open chess
 wm: open Chess
 terminal: 
 chess: you play E2-E4: Your move
-chess: jsOS plays G8-F6: Your move
+chess: jsOS plays E7-E5: Your move
 script: chess: Your move
 chess: you play G1-F3: Your move
-chess: jsOS plays F6-E4: Your move
+chess: jsOS plays B8-C6: Your move
 script: chess after undo: Your move
 wm: open Paint
 script: paint: For Help, click Help Topics on the Help Menu.

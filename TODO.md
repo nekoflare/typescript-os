@@ -49,7 +49,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Sound is a check mark only (no sound device); no xyzzy cheat; Help is message boxes (no WinHelp); the name-entry dialog has a "Congratulations" title bar (winmine's has no caption)
 - [ ] Prefs and best times last for the session (no disk, no .ini); the window's position isn't remembered
 - [ ] Dialogs are modal to the whole screen, not just Minesweeper (they live in the WM's popup layer); clicking another menu name while one is open closes it instead of switching
-- [ ] `make test` fails: test.expected still has the old Minesweeper's lines, and in the modern look the window is too narrow for its title bar buttons (verify reports them sticking out), which also throws off the script's close clicks
+- [x] In the modern look the window (fitted to the beginner field) was too narrow for its title bar: window titles now end in "…" when they don't fit, in both looks, and test.expected has the new Minesweeper's lines
 - [ ] Minimized windows are unmounted, so apps lose their state (Minesweeper keeps its game in a module variable, which also stops its clock as winmine's does); Notepad and Paint menus could move to the popup layer too
 
 ## Screen saver

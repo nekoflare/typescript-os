@@ -201,7 +201,9 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           onDoubleClick={maximize}
         >
           <AppIcon icon={icon} size={16} />
-          <Text style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13 }}>{win.title}</Text>
+          <Text numberOfLines={1} style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13, flexShrink: 1 }}>
+            {win.title}
+          </Text>
           <View style={{ flexGrow: 1 }} />
           {/* Minimize and maximize touch, as in Windows 9x; close stands 2 pixels apart. */}
           <View style={{ flexDirection: "row" }}>
@@ -247,7 +249,10 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
         onDoubleClick={maximize}
       >
         <AppIcon icon={icon} size={16} />
-        <Text style={{ color: active ? C.text : C.subtext, fontWeight: "bold" }}>{win.title}</Text>
+        {/* A title too long for the window ends in "…" (Minesweeper's window fits its field). */}
+        <Text numberOfLines={1} style={{ color: active ? C.text : C.subtext, fontWeight: "bold", flexShrink: 1 }}>
+          {win.title}
+        </Text>
         <View style={{ flexGrow: 1 }} />
         <TitleButton testID={`${tid}-min`} glyph="−" onClick={() => wm.minimize(win.id)} />
         {fixed ? null : <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={maximize} />}
