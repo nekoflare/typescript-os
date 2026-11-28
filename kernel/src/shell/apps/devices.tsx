@@ -15,6 +15,8 @@ import { FILL, Row, ScrollView, cardStyle } from "../ui";
 
 const PINS = ["", "INTA#", "INTB#", "INTC#", "INTD#"];
 const hex4 = (v: number) => hex(v, 4).slice(2);
+/** Numbers: monospace in the modern look; the classic look's pixel font (inherited) in the classic one. */
+const useMono = () => (useClassic() ? {} : { fontFamily: "monospace" as const });
 
 function Chip({ text, color }: { text: string; color: number }) {
   const C = useColors();
@@ -27,20 +29,21 @@ function Chip({ text, color }: { text: string; color: number }) {
 
 function Device({ f }: { f: PciFunction }) {
   const C = useColors();
+  const mono = useMono();
   const { theme } = useTheme();
   return (
     <View testID={`pci-${address(f)}`} style={{ ...cardStyle(C, useClassic()), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <Text style={{ fontFamily: "monospace", fontSize: 13, color: theme.accent }}>{address(f).slice(5)}</Text>
+        <Text style={{ ...mono, fontSize: 13, color: theme.accent }}>{address(f).slice(5)}</Text>
         <Text style={{ fontWeight: "bold", ...FILL }}>{className(f)}</Text>
-        <Text style={{ fontFamily: "monospace", fontSize: 12, color: C.subtext }}>
+        <Text style={{ ...mono, fontSize: 12, color: C.subtext }}>
           {hex4(f.vendorId)}:{hex4(f.deviceId)}
         </Text>
       </View>
       <Text style={{ fontSize: 14 }}>
         {vendorName(f.vendorId)} {deviceName(f)}
       </Text>
-      {f.bars.length ? <Text style={{ fontSize: 13, color: C.subtext, fontFamily: "monospace" }}>{describeBars(f)}</Text> : null}
+      {f.bars.length ? <Text style={{ fontSize: 13, color: C.subtext, ...mono }}>{describeBars(f)}</Text> : null}
       {f.capabilities.length || f.interruptPin ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, rowGap: 3 }}>
           {f.interruptPin ? <Chip text={PINS[f.interruptPin] ?? "INT?"} color={C.peach} /> : null}
@@ -56,6 +59,7 @@ function Device({ f }: { f: PciFunction }) {
 /** Every vector with a handler and how often it ran, refreshed every second. */
 function Interrupts() {
   const C = useColors();
+  const mono = useMono();
   const [, setTick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 1000);
@@ -68,7 +72,7 @@ function Interrupts() {
       {stats.map((s) => (
         <View key={s.vector} testID={`irq-${s.name}`} style={{ flexDirection: "row", gap: 12 }}>
           <View style={{ width: 44 }}>
-            <Text style={{ fontFamily: "monospace", fontSize: 13, color: C.subtext }}>{hex(s.vector, 2)}</Text>
+            <Text style={{ ...mono, fontSize: 13, color: C.subtext }}>{hex(s.vector, 2)}</Text>
           </View>
           <View style={{ width: 96 }}>
             <Text style={{ fontWeight: "bold", fontSize: 14 }}>{s.name}</Text>
@@ -77,7 +81,7 @@ function Interrupts() {
             <Text style={{ color: C.subtext, fontSize: 14 }}>{s.source}</Text>
           </View>
           <View style={{ width: 80, alignItems: "end" }}>
-            <Text style={{ fontFamily: "monospace", fontSize: 13 }}>{String(s.count)}</Text>
+            <Text style={{ ...mono, fontSize: 13 }}>{String(s.count)}</Text>
           </View>
         </View>
       ))}
