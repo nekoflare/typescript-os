@@ -1,9 +1,8 @@
 // ACPI tables: from the RSDP (Limine finds it) through the XSDT (or RSDT)
 // to the tables the kernel uses: the MADT (interrupt controllers and how ISA
 // IRQs map onto them), MCFG (where PCI configuration space is), FADT (power
-// management registers, the DSDT) and HPET. No AML interpreter: the one
-// thing wanted from the DSDT, \_S5's sleep type (to power off), comes from a
-// byte scan, as most hobby kernels do it.
+// management and event registers, the DSDT) and HPET. The DSDT and SSDTs
+// are AML, which src/hw/aml/ runs.
 import { acpiRsdp } from "jsos:intrinsics";
 import { Phys, bit, hex } from "./io";
 
@@ -50,8 +49,23 @@ export type Fadt = {
   sciIrq: number;
   smiCommand: number;
   acpiEnable: number;
+  /** PM1 event blocks: status registers, then enable registers, each eventLength / 2 bytes. */
+  pm1aEvent: Gas | null;
+  pm1bEvent: Gas | null;
+  pm1EventLength: number;
   pm1aControl: Gas | null;
   pm1bControl: Gas | null;
+  /** General-purpose event blocks: status bytes, then as many enable bytes. GPE1's numbers start at gpe1Base. */
+  gpe0: Gas | null;
+  gpe0Length: number;
+  gpe1: Gas | null;
+  gpe1Length: number;
+  gpe1Base: number;
+  /** The power and sleep buttons are devices (PNP0C0C, PNP0C0E) that Notify, not fixed events. */
+  powerButtonDevice: boolean;
+  sleepButtonDevice: boolean;
+  /** No PM1/GPE hardware at all (ACPI 5's hardware-reduced mode). */
+  hardwareReduced: boolean;
   pmTimer: number;
   /** IAPC_BOOT_ARCH: legacy devices (ISA), an 8042 keyboard controller. */
   legacyDevices: boolean;
@@ -72,8 +86,6 @@ export type Acpi = {
   ecam: EcamRange[];
   fadt: Fadt | null;
   hpet: number | null;
-  /** \_S5's SLP_TYPa and SLP_TYPb, for PM1 control. */
-  s5: [number, number] | null;
 };
 
 function header(address: number): TableHeader {
@@ -176,6 +188,7 @@ function parseFadt(h: TableHeader): Fadt {
     const port = t.u32(off);
     return port === 0 ? null : { space: "io", bitWidth: 16, address: port };
   };
+  const flags = has(112, 4) ? t.u32(112) : 0;
   // The 64-bit X_ fields (ACPI 2+) win over the 32-bit ones when present.
   const pick = (xoff: number, off: number): Gas | null => (has(xoff, 12) ? gas(t, xoff) : null) ?? ioBlock(off);
   const bootArch = has(109, 2) ? t.u16(109) : 0;
@@ -184,8 +197,19 @@ function parseFadt(h: TableHeader): Fadt {
     sciIrq: t.u16(46),
     smiCommand: t.u32(48),
     acpiEnable: t.u8(52),
+    pm1aEvent: pick(148, 56),
+    pm1bEvent: pick(160, 60),
+    pm1EventLength: t.u8(88),
     pm1aControl: pick(172, 64),
     pm1bControl: pick(184, 68),
+    gpe0: t.u8(92) ? pick(220, 80) : null,
+    gpe0Length: t.u8(92),
+    gpe1: t.u8(93) ? pick(232, 84) : null,
+    gpe1Length: t.u8(93),
+    gpe1Base: t.u8(94),
+    powerButtonDevice: bit(flags, 4),
+    sleepButtonDevice: bit(flags, 5),
+    hardwareReduced: bit(flags, 20),
     pmTimer: t.u32(76),
     legacyDevices: bit(bootArch, 0),
     has8042: bit(bootArch, 1),
@@ -194,34 +218,6 @@ function parseFadt(h: TableHeader): Fadt {
     resetValue: has(128, 1) ? t.u8(128) : 0,
     dsdt: xdsdt !== 0 ? xdsdt : t.u32(40),
   };
-}
-
-// An AML integer constant at `off`: ZeroOp, OneOp, or BytePrefix and a byte.
-function amlByte(t: Phys, off: number): [number, number] {
-  const op = t.u8(off);
-  if (op === 0x0a) return [t.u8(off + 1), off + 2];
-  return [op === 0x01 ? 1 : op === 0xff ? 0xff : op, off + 1];
-}
-
-/**
- * \_S5's SLP_TYPa/b from the DSDT: finds `Name (_S5, Package () {a, b, ...})`
- * (NameOp, "_S5_", PackageOp, PkgLength, NumElements, the integers).
- */
-function findS5(dsdt: TableHeader): [number, number] | null {
-  const t = new Phys(dsdt.address, dsdt.length);
-  for (let i = 36; i + 8 < dsdt.length; i++) {
-    if (t.u8(i) !== 0x5f || t.ascii(i, 4) !== "_S5_") continue;
-    const before = t.u8(i - 1);
-    if (before !== 0x08 && !(before === 0x5c && t.u8(i - 2) === 0x08)) continue; // NameOp [\]
-    if (t.u8(i + 4) !== 0x12) continue; // PackageOp
-    let off = i + 5;
-    off += 1 + (t.u8(off) >> 6); // PkgLength: the lead byte says how many follow
-    off += 1; // NumElements
-    const [a, next] = amlByte(t, off);
-    const [b] = amlByte(t, next);
-    return [a, b];
-  }
-  return null;
 }
 
 let cached: Acpi | null | undefined;
@@ -252,12 +248,7 @@ export function acpi(): Acpi | null {
   const facp = find("FACP");
   const hpet = find("HPET");
   const fadt = facp ? parseFadt(facp) : null;
-  let s5: [number, number] | null = null;
-  if (fadt && fadt.dsdt !== 0) {
-    const dsdt = header(fadt.dsdt);
-    tables.push(dsdt);
-    if (dsdt.checksumOk) s5 = findS5(dsdt);
-  }
+  if (fadt && fadt.dsdt !== 0) tables.push(header(fadt.dsdt));
   cached = {
     revision,
     oem: rsdp.ascii(9, 6),
@@ -267,7 +258,6 @@ export function acpi(): Acpi | null {
     ecam: mcfg ? parseMcfg(mcfg) : [],
     fadt,
     hpet: hpet ? new Phys(hpet.address, hpet.length).u64(44) : null,
-    s5,
   };
   return cached;
 }
@@ -289,8 +279,8 @@ export function describeAcpi(a: Acpi): string[] {
   const f = a.fadt;
   if (f) {
     const pm1 = f.pm1aControl ? `${f.pm1aControl.space} ${hex(f.pm1aControl.address)}` : "none";
-    const s5 = a.s5 ? `, S5 sleep type ${a.s5[0]}` : "";
-    lines.push(`FADT: SCI IRQ ${f.sciIrq}, PM1a control ${pm1}${s5}${f.has8042 ? ", 8042" : ""}${f.resetRegister ? ", reset register" : ""}`);
+    const gpes = (f.gpe0 ? f.gpe0Length * 4 : 0) + (f.gpe1 ? f.gpe1Length * 4 : 0);
+    lines.push(`FADT: SCI IRQ ${f.sciIrq}, PM1a control ${pm1}, ${gpes} GPEs${f.has8042 ? ", 8042" : ""}${f.resetRegister ? ", reset register" : ""}`);
   }
   if (a.hpet !== null) lines.push(`HPET at ${hex(a.hpet)}`);
   return lines;

@@ -4,6 +4,7 @@
 // every repaint.
 import { bootOption, fbCursor, print, profileDump, profileStart } from "jsos:intrinsics";
 import { screen } from "../fb";
+import { onPowerButton } from "../hw/events";
 import { powerOff } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
 import { machineHost } from "../input";
@@ -36,6 +37,8 @@ export function desktop(): void {
     if (!scripted) powerOff();
     else if (root !== null) root.unmount();
   };
+  // The power button shuts down the way the start menu does.
+  if (!scripted) onPowerButton(onShutdown);
   // Checking every frame's repaint against a full one is slow, so only the
   // scripted boot does it, or one with -fw_cfg opt/jsos/verify.
   // -fw_cfg opt/jsos/perf (make perf): the scripted session unchecked, timed.

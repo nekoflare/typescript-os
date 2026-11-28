@@ -1,13 +1,19 @@
-// Powering off, the ACPI way: SLP_TYP (from \_S5) and SLP_EN written to the
-// FADT's PM1 control registers. Then QEMU's isa-debug-exit, for tests, and a
-// halt if neither worked.
-import { halt, physRead, physWrite } from "jsos:intrinsics";
+// Powering off, the ACPI way (uACPI's uacpi_prepare_for_sleep_state and
+// uacpi_enter_sleep_state for S5): \_S5 gives SLP_TYPa/b, \_PTS(5) tells
+// the firmware what's coming, \_SI._SST(0) turns the status light off; then
+// with interrupts off, WAK_STS cleared and every event disabled, SLP_TYP is
+// written to the PM1 control registers, then SLP_TYP with SLP_EN (in two
+// writes: some firmware can't take both at once). Then QEMU's
+// isa-debug-exit, for tests, and a halt if nothing worked.
+import { halt, irqEnable, physRead, physWrite, print, timeNow } from "jsos:intrinsics";
 import { acpi } from "./acpi";
-import type { Fadt, Gas } from "./acpi";
-import { inb, inw, mapPhysRegister, outb, outw } from "./io";
+import type { Gas } from "./acpi";
+import { aml, amlInt, evaluate, sleepType } from "./aml";
+import { clearWakeStatus, disableAllEvents, enableAcpiMode } from "./events";
+import { inw, mapPhysRegister, outb, outw } from "./io";
 
-const SCI_EN = 1;
 const SLP_EN = 1 << 13;
+const SLP_TYP = 7 << 10;
 
 function read16(r: Gas): number {
   return r.space === "io" ? inw(r.address) : physRead(r.address, 16);
@@ -17,24 +23,37 @@ function write16(r: Gas, v: number): void {
   else physWrite(r.address, 16, v);
 }
 
-// Hands power management from the firmware (SMM) to the OS, if it still has it.
-function enableAcpi(f: Fadt, pm1a: Gas): void {
-  if ((read16(pm1a) & SCI_EN) !== 0 || f.smiCommand === 0 || f.acpiEnable === 0) return;
-  outb(f.smiCommand, f.acpiEnable);
-  for (let i = 0; i < 1000000 && (read16(pm1a) & SCI_EN) === 0; i++) inb(0x80);
+// Runs \name(arg) if the namespace has it.
+function callIfThere(path: string, arg: number): void {
+  const it = aml();
+  if (it !== null && it.find(path) !== null) evaluate(path, [amlInt(arg)]);
 }
 
 /** Turns the machine off. */
 export function powerOff(): never {
   const a = acpi();
   const f = a ? a.fadt : null;
-  if (a && f && f.pm1aControl && a.s5) {
-    const regs: [Gas, number][] = [[f.pm1aControl, a.s5[0]]];
-    if (f.pm1bControl) regs.push([f.pm1bControl, a.s5[1]]);
+  const types = sleepType(5);
+  if (f && f.pm1aControl && types !== null) {
+    print(`acpi: entering S5 (SLP_TYP ${types[0]}/${types[1]})`);
+    callIfThere("\\_PTS", 5);
+    callIfThere("\\_SI_._SST", 0);
+    const regs: [Gas, number][] = [[f.pm1aControl, types[0]]];
+    if (f.pm1bControl) regs.push([f.pm1bControl, types[1]]);
     for (const [r] of regs) if (r.space !== "io") mapPhysRegister(r.address, 2);
-    enableAcpi(f, f.pm1aControl);
-    for (const [r, type] of regs) write16(r, (read16(r) & ~(7 << 10)) | (type << 10) | SLP_EN);
-  }
+    enableAcpiMode(f);
+    irqEnable(false);
+    clearWakeStatus();
+    disableAllEvents();
+    const values = regs.map(([r, type]) => (read16(r) & ~(SLP_TYP | SLP_EN)) | (type << 10));
+    for (let i = 0; i < regs.length; i++) write16(regs[i][0], values[i]);
+    for (let i = 0; i < regs.length; i++) write16(regs[i][0], values[i] | SLP_EN);
+    // Still here: slow firmware, maybe. Give it a second, then once more.
+    const until = timeNow() + 1000;
+    while (timeNow() < until) {}
+    for (let i = 0; i < regs.length; i++) write16(regs[i][0], values[i] | SLP_EN);
+    print("acpi: S5 didn't take");
+  } else print(`acpi: can't enter S5 (${types === null ? "no \\_S5" : "no PM1 control register"})`);
   outb(0xf4, 0); // isa-debug-exit
   return halt();
 }

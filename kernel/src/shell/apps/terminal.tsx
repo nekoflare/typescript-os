@@ -3,6 +3,8 @@
 // In the classic look it is a Command Prompt: Fixedsys, gray on black, a
 // C:\> prompt, a blinking underscore, cmd's messages and DOS's commands.
 import { acpi, describeAcpi } from "../../hw/acpi";
+import { amlSummary, describeAml, describeValue, evaluate, namespaceLines } from "../../hw/aml";
+import { eventStats } from "../../hw/events";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
@@ -418,6 +420,24 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       const t = acpi();
       if (t === null) return c.out("acpi: no ACPI", "red");
       for (const line of describeAcpi(t)) c.out(line);
+    },
+  },
+  aml: {
+    help: "the ACPI namespace: aml, aml ls [path] [depth], aml eval path, aml events",
+    run: (a, c) => {
+      const s = amlSummary();
+      if (s === null) return c.out("aml: no namespace", "red");
+      if (a[0] === "ls") {
+        for (const line of namespaceLines(a[1] ?? "\\", a[2] !== undefined ? parseInt(a[2]) : 1)) c.out(line);
+      } else if (a[0] === "eval" && a[1] !== undefined) {
+        const v = evaluate(a[1]);
+        if (v === null) c.out(`aml: ${a[1]}: not there, or it failed`, "red");
+        else c.out(describeValue(v));
+      } else if (a[0] === "events") {
+        const e = eventStats();
+        c.out(`power button: ${e.powerButton} presses`);
+        for (const g of e.gpes) c.out(`GPE ${g.number} (${g.edge ? "edge" : "level"}): ${g.count}`);
+      } else for (const line of describeAml(s, true)) c.out(line);
     },
   },
   crash: {
