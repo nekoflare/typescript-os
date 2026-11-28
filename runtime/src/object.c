@@ -503,10 +503,23 @@ static int64_t find_key(jsval o, jsval key) {
 // Index of `key` (a string or symbol) among o's named properties, or -1.
 static int64_t find_prop(jsval o, jsval key) { return find_key(o, stored_key(key)); }
 
+// Goes up whenever a property that could stop an assignment from adding
+// one (a read-only property or an accessor) is defined anywhere, or an
+// existing object's prototype changes: cached additions (jsos_set_ic) are
+// only right while it hasn't.
+static uint64_t protos_epoch = 1;
+void jsos_protos_changed(void) { protos_epoch++; }
+
+static inline uint64_t interceptor_check(jsval v, uint64_t attrs) {
+  if (is_accessor(v)) attrs |= ATTR_ACCESSOR;
+  if ((attrs & ATTR_ACCESSOR) || !(attrs & JSOS_ATTR_WRITABLE)) protos_epoch++;
+  return attrs;
+}
+
 // Add a property that o doesn't have yet.
 static void add_prop(jsval o, jsval key, jsval v, uint64_t attrs) {
   if (js_is_string(key)) key = jsos_intern(key);
-  if (is_accessor(v)) attrs |= ATTR_ACCESSOR;
+  attrs = interceptor_check(v, attrs);
   if (shaped(o)) {
     jsval shape = slots(o)[OBJ_SHAPE];
     uint64_t n = sh(shape)[SH_COUNT];
@@ -530,6 +543,21 @@ static void add_prop(jsval o, jsval key, jsval v, uint64_t attrs) {
   slots(o)[OBJ_SHAPE] = n + 1;
 }
 
+// Adds a property to shaped object o, whose shape is `from`, making its
+// shape `to` (from plus the property: a cached transition).
+static void add_cached(jsval o, jsval from, jsval to, jsval v) {
+  uint64_t n = sh(from)[SH_COUNT];
+  jsval cur = slots(o)[OBJ_PROPS];
+  uint32_t cap = js_is_cell(cur) ? js_as_cell(cur)->count : 0;
+  if (n == cap) {
+    jsos_cell *c = jsos_gc_alloc(JSOS_CELL_VALUES, cap ? cap * 2 : 4);  // to is the cache's: alive
+    if (n) __builtin_memcpy(jsos_cell_values(c), jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])), n * sizeof(jsval));
+    slots(o)[OBJ_PROPS] = js_from_cell(c);
+  }
+  props(o)[n] = v;
+  slots(o)[OBJ_SHAPE] = to;
+}
+
 // Remove property i, keeping the others in order.
 static void remove_prop(jsval o, uint64_t i) {
   if (shaped(o)) dictionary(o);
@@ -543,7 +571,7 @@ static void remove_prop(jsval o, uint64_t i) {
 
 // Gives property i new attributes (and value).
 static void redefine_prop(jsval o, uint64_t i, jsval v, uint64_t attrs) {
-  if (is_accessor(v)) attrs |= ATTR_ACCESSOR;
+  attrs = interceptor_check(v, attrs);
   if (shaped(o) && prop_attrs(o, i) != attrs) dictionary(o);
   set_prop_value(o, i, v);
   if (!shaped(o)) props(o)[PROP_WIDTH * i + 2] = attrs;
@@ -627,6 +655,8 @@ jsval jsos_rest_array(uint64_t argc, const jsval *argv, uint64_t start) {
 }
 
 uint64_t jsos_array_length_raw(jsval a) { return slots(a)[OBJ_LENGTH]; }
+
+jsval jsos_array_elem_raw(jsval a, uint64_t i) { return elem_raw(a, i); }
 
 jsval jsos_array_at_raw(jsval a, uint64_t i) {
   jsval v = elem_raw(a, i);
@@ -868,6 +898,40 @@ static int64_t data_slot(jsval o, jsval key) {
   return i >= 0 && !(prop_attrs(o, (uint64_t)i) & ATTR_ACCESSOR) ? i : -1;
 }
 
+// A [[Get]] answered from shapes alone, when it can be: up a chain of
+// shaped objects without accessors or virtual properties for the key,
+// finding a data property or (at a null prototype) nothing. `k` is the key
+// as stored_key gives it, `key` the key itself; `maybe_index`: the key may
+// be an array index (then objects with elements end it). Returns 1 with
+// the value in *out, or 0 for the generic path.
+static int quick_get(jsval o, jsval k, jsval key, int maybe_index, jsval *out) {
+  for (jsval p = o;;) {
+    if (!shaped(p) || virtual_key(p, key)) return 0;
+    if (maybe_index && (has_elems(p) || class_of(p) == JSOS_CLASS_TYPEDARRAY)) {
+      uint32_t idx;
+      if (array_index(key, &idx)) return 0;
+      maybe_index = 0;
+    }
+    int64_t i = find_key(p, k);
+    if (i >= 0) {
+      if (prop_attrs(p, (uint64_t)i) & ATTR_ACCESSOR) return 0;
+      *out = props(p)[i];
+      return 1;
+    }
+    p = slots(p)[OBJ_PROTO];
+    if (!js_is_object(p)) {
+      *out = JS_UNDEFINED;
+      return 1;
+    }
+  }
+}
+
+// quick_get for the runtime's own lookups (key a string or symbol, never
+// an array index): 1 and the value, or 0 for jsos_get.
+int jsos_quick_get(jsval o, jsval key, jsval *out) {
+  return js_is_object(o) && quick_get(o, stored_key(key), key, 0, out);
+}
+
 // o.key (key a string literal) when compiled code's IC_SHAPE check missed.
 jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   if (!js_is_object(o)) return jsos_get(o, key);
@@ -879,10 +943,10 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
       if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
     }
   }
-  jsval v = jsos_get(o, key);
+  jsval k = stored_key(key), v;
+  if (!quick_get(o, k, key, 0, &v)) v = jsos_get(o, key);
   // Remember where it was (as things are now: a getter may have run).
   if (!shaped(o) || virtual_key(o, key)) return v;
-  jsval k = stored_key(key);
   int64_t i = find_key(o, k);
   if (i >= 0) {
     if (!(prop_attrs(o, (uint64_t)i) & ATTR_ACCESSOR)) {
@@ -906,16 +970,83 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   return v;
 }
 
+// Where an assignment cache keeps an addition (its first two words are
+// IC_SHAPE and IC_SLOT, as for reads).
+enum {
+  IC_ADD_FROM = 2,  // receivers of this shape get the property added...
+  IC_ADD_TO,        // ...making this their shape...
+  IC_ADD_PROTO,     // ...when their prototype is this...
+  IC_ADD_EPOCH,     // ...and protos_epoch is still this
+};
+
 // o.key = v (key a string literal) when compiled code's IC_SHAPE check
-// missed: remembers own writable data properties.
+// missed: an addition it remembered, or the runtime, remembering own
+// writable data properties and additions.
 void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic) {
+  if (!js_is_object(o)) {
+    jsos_set(o, key, v);
+    return;
+  }
+  jsval before = slots(o)[OBJ_SHAPE];
+  if (before == ic[IC_ADD_FROM] && slots(o)[OBJ_PROTO] == ic[IC_ADD_PROTO] && ic[IC_ADD_EPOCH] == protos_epoch) {
+    add_cached(o, before, ic[IC_ADD_TO], v);
+    return;
+  }
+  uint64_t epoch = protos_epoch;
   jsos_set(o, key, v);
-  if (!js_is_object(o) || virtual_key(o, key)) return;
+  if (virtual_key(o, key) || !shaped(o)) return;
+  jsval after = slots(o)[OBJ_SHAPE];
+  if (after != before && js_is_cell(before) && sh(after)[SH_PARENT] == before && epoch == protos_epoch) {
+    ic[IC_ADD_FROM] = before;
+    ic[IC_ADD_TO] = after;
+    ic[IC_ADD_PROTO] = slots(o)[OBJ_PROTO];
+    ic[IC_ADD_EPOCH] = epoch;
+    return;
+  }
   int64_t i = data_slot(o, stored_key(key));
   if (i >= 0 && (prop_attrs(o, (uint64_t)i) & JSOS_ATTR_WRITABLE)) {
     ic[IC_SHAPE] = slots(o)[OBJ_SHAPE];
     ic[IC_SLOT] = (uint64_t)i;
   }
+}
+
+// jsos_define(o, key, v, attrs) at one place in compiled code (object
+// literals, class fields and methods; key a string literal): ic[0] -> ic[1]
+// is the shape transition it made last.
+void jsos_define_ic(jsval o, jsval key, jsval v, uint64_t attrs, jsval *ic) {
+  jsval before = slots(o)[OBJ_SHAPE];
+  if (before == ic[0]) {
+    add_cached(o, before, ic[1], v);
+    return;
+  }
+  jsos_define(o, key, v, attrs);
+  jsval after = slots(o)[OBJ_SHAPE];
+  if (js_is_cell(before) && js_is_cell(after) && after != before && sh(after)[SH_PARENT] == before) {
+    ic[0] = before;
+    ic[1] = after;
+  }
+}
+
+// o[k] with a key that isn't an index of an array or typed array (fastpath.rs).
+jsval jsos_get_keyed(jsval o, jsval k) {
+  jsval v;
+  if (js_is_object(o) && js_is_string(k) && quick_get(o, stored_key(k), k, 1, &v)) return v;
+  return jsos_get(o, k);
+}
+
+// o[k] = v, likewise: own writable data properties of plain shaped objects in place.
+void jsos_set_keyed(jsval o, jsval k, jsval v) {
+  if (js_is_object(o) && js_is_string(k) && class_of(o) == JSOS_CLASS_OBJECT && shaped(o)) {
+    int64_t i = find_key(o, stored_key(k));
+    if (i >= 0) {
+      uint64_t a = prop_attrs(o, (uint64_t)i);
+      if ((a & JSOS_ATTR_WRITABLE) && !(a & ATTR_ACCESSOR)) {
+        props(o)[i] = v;
+        return;
+      }
+    }
+  }
+  jsos_set(o, k, v);
 }
 
 int jsos_has_own(jsval o, jsval key) {
@@ -1164,6 +1295,7 @@ jsval jsos_for_in_keys(jsval v) { return jsos_own_keys(v); }
 
 void jsos_object_literal_proto(jsval o, jsval proto) {
   if (js_is_object(proto) || proto == JS_NULL) slots(o)[OBJ_PROTO] = proto;
+  jsos_protos_changed();
 }
 
 void jsos_object_spread(jsval target, jsval src) {

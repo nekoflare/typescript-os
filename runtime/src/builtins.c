@@ -231,6 +231,7 @@ NATIVE(object_set_prototype_of, "setPrototypeOf", 2) {
   for (jsval q = p; js_is_object(q); q = jsos_slots(q)[OBJ_PROTO])
     if (q == o) jsos_throw_message("TypeError: Cyclic __proto__ value");
   jsos_slots(o)[OBJ_PROTO] = p;
+  jsos_protos_changed();
   return o;
 }
 // ObjectDefineProperties: descriptors from `props`' own enumerable keys.

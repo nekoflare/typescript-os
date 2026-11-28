@@ -75,6 +75,11 @@ enum jsos_ta_kind {
 jsval jsos_root_shape(void);
 void jsos_make_dictionary(jsval o);
 void jsos_shape_sweep(void);
+// A [[Get]] of o.key answered from shapes alone (key a string or symbol
+// that isn't an array index): 1 and *out, or 0 when it needs jsos_get.
+int jsos_quick_get(jsval o, jsval key, jsval *out);
+// An existing object's prototype changed (cached additions may be wrong).
+void jsos_protos_changed(void);
 
 int jsos_is_typed_array(jsval v);
 // A typed array of `length` elements of `kind` over memory outside the GC
@@ -158,6 +163,7 @@ jsval jsos_for_in_keys(jsval v);
 jsval jsos_own_keys(jsval v);
 uint64_t jsos_array_length_raw(jsval a);
 jsval jsos_array_at_raw(jsval a, uint64_t i);  // hole -> undefined
+jsval jsos_array_elem_raw(jsval a, uint64_t i);  // JS_HOLE for a hole (or past the elements)
 // ToLength(Get(o, "length")), with a fast path for arrays.
 uint64_t jsos_length_of(jsval o);
 

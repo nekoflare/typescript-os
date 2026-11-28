@@ -180,6 +180,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i32 @jsos_is_typed_array(i64)",
     "declare void @jsos_set(i64, i64, i64)",
     "declare void @jsos_define(i64, i64, i64, i64)",
+    "declare void @jsos_define_ic(i64, i64, i64, i64, ptr)",
     "declare void @jsos_define_getter(i64, i64, i64, i64)",
     "declare void @jsos_define_setter(i64, i64, i64, i64)",
     "declare i64 @jsos_object_rest(i64, i64)",
@@ -1294,7 +1295,7 @@ impl<'s> Compiler<'s> {
                             Some(e) => self.expr_named(&mut cx, e, &name)?,
                             None => c(UNDEFINED),
                         };
-                        cx.fb.emit(&format!("call void @jsos_define(i64 %this, i64 {key}, i64 {v}, i64 {ATTR_DEFAULT})"));
+                        self.define(&mut cx, "%this", &key, units.is_some(), &v, ATTR_DEFAULT);
                     }
                 }
                 // The default derived constructor: `constructor(...args) { super(...args) }`,
@@ -2910,6 +2911,17 @@ impl<'s> Compiler<'s> {
         name
     }
 
+    /// jsos_define(obj, key, value, attrs), through a transition cache when
+    /// the key is a string literal (object literals, class members).
+    fn define(&mut self, cx: &mut FnCtx, obj: &str, key: &str, static_key: bool, value: &str, attrs: u64) {
+        if static_key {
+            let ic = self.ic_global();
+            cx.fb.emit(&format!("call void @jsos_define_ic(i64 {obj}, i64 {key}, i64 {value}, i64 {attrs}, ptr {ic})"));
+        } else {
+            cx.fb.emit(&format!("call void @jsos_define(i64 {obj}, i64 {key}, i64 {value}, i64 {attrs})"));
+        }
+    }
+
     /// `obj.name` (`key` the name's string constant), through an inline cache.
     fn get_named(&mut self, cx: &mut FnCtx, obj: &str, key: &str) -> String {
         let ic = self.ic_global();
@@ -3017,9 +3029,7 @@ impl<'s> Compiler<'s> {
                 _ => self.expr_named(cx, &p.value, &name)?,
             };
             match p.kind {
-                PropertyKind::Init => {
-                    cx.fb.emit(&format!("call void @jsos_define(i64 {obj}, i64 {key}, i64 {value}, i64 {ATTR_DEFAULT})"))
-                }
+                PropertyKind::Init => self.define(cx, &obj, &key, static_key.is_some(), &value, ATTR_DEFAULT),
                 PropertyKind::Get => cx.fb.emit(&format!(
                     "call void @jsos_define_getter(i64 {obj}, i64 {key}, i64 {value}, i64 {ATTR_ACCESSOR})"
                 )),
@@ -3137,7 +3147,7 @@ impl<'s> Compiler<'s> {
             let home = if m.r#static { HOME_CLASS } else { HOME_PROTO };
             let method = self.closure(cx, &FnSrc::function(&m.value, true).with_home(home), &format!("{prefix}{base}"))?;
             if define.is_empty() {
-                cx.fb.emit(&format!("call void @jsos_define(i64 {target}, i64 {key}, i64 {method}, i64 {ATTR_METHOD})"));
+                self.define(cx, target, &key, units.is_some(), &method, ATTR_METHOD);
             } else {
                 cx.fb.emit(&format!(
                     "call void @jsos_define_{define}(i64 {target}, i64 {key}, i64 {method}, i64 {ATTR_CLASS_ACCESSOR})"

@@ -58,16 +58,15 @@ static jsval array_iterator_step(jsval it) {
   }
   jsos_slots(it)[IT_INDEX] = i + 1;
   jsval index = jsos_num((double)i);
-  switch (jsos_slots(it)[IT_KIND]) {
-  case JSOS_ITER_KEYS: return index;
-  case JSOS_ITER_VALUES: return jsos_get(a, index);
-  default: {
-    jsval e = jsos_array_new(2);
-    jsos_array_init(e, 0, index);
-    jsos_array_init(e, 1, jsos_get(a, index));
-    return e;
-  }
-  }
+  if (jsos_slots(it)[IT_KIND] == JSOS_ITER_KEYS) return index;
+  // An array's element in place (a hole looks up the prototype chain).
+  jsval v = jsos_class(a) == JSOS_CLASS_ARRAY ? jsos_array_elem_raw(a, i) : JS_HOLE;
+  if (v == JS_HOLE) v = jsos_get(a, index);
+  if (jsos_slots(it)[IT_KIND] == JSOS_ITER_VALUES) return v;
+  jsval e = jsos_array_new(2);
+  jsos_array_init(e, 0, index);
+  jsos_array_init(e, 1, v);
+  return e;
 }
 
 NATIVE(array_iterator_next, "next", 0) {
@@ -127,14 +126,22 @@ _Noreturn static void not_iterable(jsval v, const char *what) {
 
 jsval jsos_get_iterator(jsval v, const char *what) {
   if (js_is_nullish(v)) not_iterable(v, what);
-  jsval method = jsos_get(v, jsos_well_known_symbol("iterator"));
+  static jsval iterator_symbol;
+  if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");  // permanent: a root
+  jsval method;
+  if (!jsos_quick_get(v, iterator_symbol, &method)) method = jsos_get(v, iterator_symbol);
   if (!js_is_function(method)) not_iterable(v, what);
+  // Array.prototype.values itself, as for...of over an array calls it.
+  if (method == jsos_array_values && !js_is_nullish(v)) return jsos_iterator_new(proto_array_iterator, v, JSOS_ITER_VALUES);
   jsval it = jsos_call(method, v, 0, 0);
   if (!js_is_object(it)) jsos_throw_message("TypeError: Result of the Symbol.iterator method is not an object");
   return it;
 }
 
-jsval jsos_iterator_next_method(jsval it) { return jsos_get(it, JSOS_STR(s_next)); }
+jsval jsos_iterator_next_method(jsval it) {
+  jsval next;
+  return jsos_quick_get(it, JSOS_STR(s_next), &next) ? next : jsos_get(it, JSOS_STR(s_next));
+}
 
 jsval jsos_iterator_next(jsval it, jsval next) {
   if (next == array_iterator_next_fn && js_is_object(it) && jsos_class(it) == JSOS_CLASS_ITERATOR &&

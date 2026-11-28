@@ -112,3 +112,119 @@ m1.nothere = "own";
 p(miss(m1), miss({ a: 2 }));
 const nullProto = Object.create(null);
 p(miss(nullProto), miss(Object.create(nullProto)));
+
+// Cached additions (this.x = ... in constructors) stop being used once a
+// setter or a read-only property turns up on the prototype chain, or the
+// prototype changes.
+class P {
+  constructor(v) {
+    this.v = v;
+    this.w = v * 2;
+  }
+}
+const made = [];
+for (let i = 0; i < 3; i++) made.push(new P(i));
+p(made.map((o) => o.v + o.w).join(","), Object.keys(made[2]).join(","));
+let setterHits = 0;
+Object.defineProperty(P.prototype, "w", { set(x) { setterHits++; }, get() { return "from setter proto"; }, configurable: true });
+const afterSetter = new P(5);
+p(afterSetter.v, afterSetter.w, setterHits, Object.keys(afterSetter).join(","));
+delete P.prototype.w;
+Object.defineProperty(P.prototype, "v", { value: "ro", writable: false, configurable: true });
+let roErr = "";
+try {
+  new P(7);
+} catch (e) {
+  roErr = e.constructor.name;
+}
+p(roErr);
+delete P.prototype.v;
+const back = new P(8);
+p(back.v, back.w, Object.keys(back).join(","));
+const addTo = (o, v) => {
+  o.added = v;
+  return o;
+};
+const plain1 = addTo({ base: 1 }, "a"), plain2 = addTo({ base: 2 }, "b");
+const withAddSetter = Object.create({ set added(v) { seen.push("setter " + v); } });
+withAddSetter.base = 3;
+Object.setPrototypeOf(plain1, withAddSetter);
+const plain3 = { base: 4 };
+Object.setPrototypeOf(plain3, Object.getPrototypeOf(withAddSetter));
+addTo(plain3, "c");
+p(plain1.added, plain2.added, Object.keys(plain3).join(","), seen.join(","));
+
+// Object literals through cached transitions: duplicates, getters, numbers.
+const lit2 = (a) => ({ x: a, y: a + 1, x: a + 2 });
+p(JSON.stringify(lit2(1)), JSON.stringify(lit2(10)));
+const lit3 = (a) => ({ get g() { return a; }, n: a, 1: "one" });
+p(lit3(5).g, lit3(6).n, Object.keys(lit3(7)).join(","));
+
+// Computed keys: plain objects, inherited, missing, arrays, typed arrays and
+// strings with index-like keys, getters, and stores.
+const getK = (o, k) => o[k];
+const setK = (o, k, v) => {
+  try {
+    o[k] = v;
+  } catch (e) {
+    return e.constructor.name;
+  }
+  return "ok";
+};
+const ko = { a: 1, b: 2, get c() { return "getter c"; } };
+const kids = Object.create(ko);
+kids.own = "own";
+const arr = [10, 20, 30];
+arr.extra = "named";
+const ta = new Uint8Array([7, 8]);
+p(["a", "b", "c", "nope", "toString"].map((k) => typeof getK(ko, k) === "function" ? "fn" : getK(ko, k)).join(","));
+p(["a", "own", "c", "zz"].map((k) => getK(kids, k)).join(","));
+p(["0", "2", "3", "length", "extra", "push"].map((k) => typeof getK(arr, k) === "function" ? "fn" : getK(arr, k)).join(","));
+p(["0", "1", "2", "length"].map((k) => getK(ta, k)).join(","), getK("str", "1"), getK("str", "length"));
+const kro = {};
+Object.defineProperty(kro, "fixed", { value: 1, writable: false });
+p(setK(ko, "a", 100), ko.a, setK(kro, "fixed", 2), kro.fixed, setK(kids, "a", "shadow"), kids.a, ko.a, setK(arr, "1", 99), arr[1]);
+const dynKey = ["a", "b"].join("").slice(0, 1);
+p(getK(ko, dynKey), setK(ko, dynKey, "dyn"), ko.a);
+
+// for...of over arrays (the runtime's fast iterator steps): holes read
+// through the prototype, replaced iterators, arguments, custom iterables.
+const holes = [1, , 3];
+Array.prototype[1] = "from proto";
+const seenVals = [];
+for (const v of holes) seenVals.push(v);
+delete Array.prototype[1];
+for (const [i, v] of ["a", "b"].entries()) seenVals.push(i + v);
+p(seenVals.join(","));
+const origIter = Array.prototype[Symbol.iterator];
+Array.prototype[Symbol.iterator] = function () {
+  let done = false;
+  return { next: () => (done ? { done: true } : ((done = true), { done: false, value: "replaced" })) };
+};
+const replacedVals = [];
+try {
+  for (const v of [1, 2]) replacedVals.push(v);
+} catch (e) {
+  replacedVals.push(e.constructor.name);
+}
+Array.prototype[Symbol.iterator] = origIter;
+const ownIter = [1, 2];
+ownIter[Symbol.iterator] = function () {
+  let n = 0;
+  return { next: () => ({ done: n >= 2, value: "own" + n++ }) };
+};
+for (const v of ownIter) replacedVals.push(v);
+function argsOf() {
+  const out = [];
+  for (const a of arguments) out.push(a);
+  return out.join("+");
+}
+const custom = {
+  [Symbol.iterator]() {
+    let n = 0;
+    return { next: () => ({ done: n >= 2, value: ++n }) };
+  },
+};
+const customVals = [];
+for (const v of custom) customVals.push(v);
+p(replacedVals.join(","), argsOf(4, 5, 6), customVals.join(","));

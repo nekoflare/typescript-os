@@ -28,3 +28,18 @@ on Object.prototype on Object.prototype
 undefined undefined
 own undefined
 undefined undefined
+0,3,6 v,w
+5 from setter proto 1 v
+TypeError
+8 16 v,w
+a b base 7,setter c
+{"x":3,"y":2} {"x":12,"y":11}
+5 6 1,g,n
+1,2,getter c,,fn
+1,own,getter c,
+10,30,,3,named,fn
+7,8,,2 t 3
+ok 100 TypeError 1 ok shadow 100 ok 99
+100 ok dyn
+1,from proto,3,0a,1b
+replaced,own0,own1 4+5+6 1,2

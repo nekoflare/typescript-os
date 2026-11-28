@@ -36,6 +36,8 @@ pub const DECLS: &[&str] = &[
     "declare double @js_to_number(i64)",
     "declare double @jsos_fmod(double, double)",
     "declare i64 @jsos_get_ic(i64, i64, ptr)",
+    "declare i64 @jsos_get_keyed(i64, i64)",
+    "declare void @jsos_set_keyed(i64, i64, i64)",
     "declare void @jsos_set_ic(i64, i64, i64, ptr)",
 ];
 
@@ -229,7 +231,7 @@ fn not() -> String {
 // `o[k]` and `o[k] = v` with a computed key: arrays and typed arrays are read
 // and written in place when k is an integer index below the length (and, for
 // arrays, inside the element storage and not a hole; for typed array writes,
-// v a number), else the runtime's jsos_get/jsos_set. Offsets follow
+// v a number), else the runtime's jsos_get_keyed/jsos_set_keyed. Offsets follow
 // runtime/src/gc.h (an 8-byte cell header) and object.h (the slots).
 
 const CELL_OBJECT: u16 = 5;
@@ -307,7 +309,7 @@ pub fn get_elem() -> String {
         "elem:\n  %ev = load i64, ptr %vp\n  %hole = icmp eq i64 %ev, {}\n  br i1 %hole, label %slow, label %found\nfound:\n  ret i64 %ev\n",
         imm(crate::value::HOLE)
     );
-    s += "slow:\n  %s = call i64 @jsos_get(i64 %o, i64 %k)\n  ret i64 %s\n}";
+    s += "slow:\n  %s = call i64 @jsos_get_keyed(i64 %o, i64 %k)\n  ret i64 %s\n}";
     s
 }
 
@@ -340,7 +342,7 @@ pub fn set_elem() -> String {
     s += "wr8:\n  %q8 = getelementptr double, ptr %data, i64 %i\n  store double %x, ptr %q8\n  ret void\n";
     // Arrays: any value, in place (a hole becomes the value, as elem_put does).
     s += "elem:\n  store i64 %v, ptr %vp\n  ret void\n";
-    s += "slow:\n  call void @jsos_set(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
+    s += "slow:\n  call void @jsos_set_keyed(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
     s
 }
 

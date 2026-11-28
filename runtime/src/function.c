@@ -121,6 +121,7 @@ void jsos_class_extend(jsval cls, jsval proto, jsval parent) {
   }
   jsos_slots(cls)[OBJ_PROTO] = cls_parent;
   jsos_slots(proto)[OBJ_PROTO] = proto_parent;
+  jsos_protos_changed();
 }
 
 // Binds `this` after super(): `old_this` is the binding's value after the
