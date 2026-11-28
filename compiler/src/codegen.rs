@@ -99,6 +99,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("physRead", 2),
     ("physWrite", 3),
     ("acpiRsdp", 0),
+    ("fdtAddress", 0),
     ("halt", 0),
     ("vmwareBackdoor", 2),
     ("irqController", 1),

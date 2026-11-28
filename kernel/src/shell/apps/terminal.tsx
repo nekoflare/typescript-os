@@ -4,7 +4,9 @@
 // C:\> prompt, a blinking underscore, cmd's messages and DOS's commands.
 import { acpi, describeAcpi } from "../../hw/acpi";
 import { amlSummary, describeAml, describeValue, evaluate, namespaceLines, opsLine } from "../../hw/aml";
+import { eachDevice } from "../../hw/device";
 import { eventStats } from "../../hw/events";
+import { describeResource } from "../../hw/resource";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
@@ -413,6 +415,22 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
         if (f.bars.length) c.out(`        ${describeBars(f)}`, "subtext");
         if (f.capabilities.length) c.out(`        capabilities: ${f.capabilities.map((x) => x.name).join(", ")}`, "subtext");
       }
+    },
+  },
+  lsdev: {
+    help: "the device tree: every device, what found it and its driver (-v: resources)",
+    run: (a, c) => {
+      eachDevice((d, depth) => {
+        if (depth === 0) return;
+        let pad = "";
+        for (let i = 1; i < depth; i++) pad += "  ";
+        const ids = d.ids.length ? ` [${d.ids.join(", ")}]` : "";
+        c.out(`${pad}${d.name} ${d.description}${ids}`);
+        const status = d.instance && d.instance.status ? d.instance.status() : "";
+        if (d.driver !== null) c.out(`${pad}  driver: ${d.driver.name}${status ? ` (${status})` : ""}`, "green");
+        if (d.problem !== null) c.out(`${pad}  problem: ${d.problem}`, "red");
+        if (a[0] === "-v") for (const r of d.resources) c.out(`${pad}  ${describeResource(r)}`, "subtext");
+      });
     },
   },
   acpi: {

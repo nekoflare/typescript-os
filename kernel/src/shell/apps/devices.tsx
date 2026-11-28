@@ -1,10 +1,15 @@
-// The hardware as the TypeScript drivers see it: PCI functions (from ECAM),
-// interrupt controllers and ACPI tables. Everything here was found by
+// The hardware as the TypeScript drivers see it: the device tree (hw/
+// device.ts: what ACPI, PCI and a device tree describe, and
+// the drivers bound), PCI functions (from ECAM), interrupt controllers and
+// ACPI tables. Everything here was found by
 // TypeScript reading tables and configuration space.
 import { useEffect, useState } from "react";
 import { Text, View } from "../../react-fb";
 import { interruptStats, interruptsRunning, unexpectedInterrupts } from "../../hw/irq";
 import { acpi } from "../../hw/acpi";
+import { eachDevice } from "../../hw/device";
+import type { Device as HwDevice } from "../../hw/device";
+import { describeResource } from "../../hw/resource";
 import type { Acpi } from "../../hw/acpi";
 import { hex } from "../../hw/io";
 import { address, className, describeBars, deviceName, pciDevices, vendorName } from "../../hw/pci";
@@ -52,6 +57,42 @@ function Device({ f }: { f: PciFunction }) {
           ))}
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** A device in the tree: indented by depth, its driver (or that it has none), its resources. */
+function TreeDevice({ d, depth }: { d: HwDevice; depth: number }) {
+  const C = useColors();
+  const mono = useMono();
+  const { theme } = useTheme();
+  const status = d.instance && d.instance.status ? d.instance.status() : "";
+  const resources = d.resources.map(describeResource).join(", ");
+  return (
+    <View testID={`dev-${d.path()}`} style={{ marginLeft: (depth - 1) * 16, gap: 1 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <Text style={{ ...mono, fontSize: 13, color: theme.accent }}>{d.name}</Text>
+        <Text style={{ fontSize: 14, ...FILL }}>{d.description}</Text>
+        {d.ids.length ? <Text style={{ ...mono, fontSize: 12, color: C.subtext }}>{d.ids[0]}</Text> : null}
+        {d.driver !== null ? <Chip text={d.driver.name} color={C.green} /> : null}
+      </View>
+      {status ? <Text style={{ fontSize: 12, color: C.subtext }}>{status}</Text> : null}
+      {d.problem !== null ? <Text style={{ fontSize: 12, color: C.red }}>{d.problem}</Text> : null}
+      {resources ? <Text style={{ ...mono, fontSize: 12, color: C.subtext }}>{resources}</Text> : null}
+    </View>
+  );
+}
+
+function DeviceTree() {
+  const rows: { d: HwDevice; depth: number }[] = [];
+  eachDevice((d, depth) => {
+    if (depth > 0) rows.push({ d, depth });
+  });
+  return (
+    <View style={{ gap: 4 }}>
+      {rows.map((r) => (
+        <TreeDevice key={r.d.path()} d={r.d} depth={r.depth} />
+      ))}
     </View>
   );
 }
@@ -128,6 +169,8 @@ export function Devices(_props: AppProps) {
               {a && a.ecam.length ? ` at ${hex(a.ecam[0].base)}` : ""}.
             </Text>
           </View>
+          <Text style={{ color: theme.accent, fontWeight: "bold" }}>Devices and drivers</Text>
+          <DeviceTree />
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>PCI</Text>
           {devs.map((f) => (
             <Device key={address(f)} f={f} />

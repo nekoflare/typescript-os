@@ -13,6 +13,7 @@ import { hex } from "./io";
 import { IoApicChip } from "./ioapic";
 import { LocalApic } from "./lapic";
 import { PIC_VECTORS, disablePics } from "./pic";
+import type { Irq } from "./resource";
 
 export const TIMER_VECTOR = 0x40;
 const ERROR_VECTOR = 0xfe;
@@ -37,7 +38,8 @@ type Entry = {
   name: string;
   source: string;
   count: number;
-  handler: () => void;
+  /** More than one when devices share the line (PCI INTx). */
+  handlers: (() => void)[];
   /** For lines through an IOAPIC: the chip and pin (unmasked after a level-triggered line's handler). */
   chip: IoApicChip | null;
   pin: number;
@@ -50,7 +52,7 @@ let chips: IoApicChip[] = [];
 const entries: (Entry | undefined)[] = [];
 let unexpected = 0;
 
-function line(e: Entry): Line {
+function line(e: Entry, handler: () => void): Line {
   return {
     vector: e.vector,
     name: e.name,
@@ -63,6 +65,9 @@ function line(e: Entry): Line {
       if (e.chip) e.chip.mask(e.pin, false);
     },
     free: () => {
+      const i = e.handlers.indexOf(handler);
+      if (i >= 0) e.handlers.splice(i, 1);
+      if (e.handlers.length) return;
       if (e.chip) {
         e.chip.mask(e.pin, true);
         irqLevel(e.vector, 0, 0);
@@ -78,7 +83,7 @@ function freeVector(): number {
 }
 
 function claim(vector: number, name: string, source: string, handler: () => void): Entry {
-  const e: Entry = { vector, name, source, count: 0, handler, chip: null, pin: 0, level: false };
+  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false };
   entries[vector] = e;
   return e;
 }
@@ -121,13 +126,21 @@ export function onGsi(gsi: number, trigger: Trigger, polarity: Polarity, name: s
   if (lapic === null) throw new Error("interrupts aren't running");
   const chip = chips.find((c) => c.handles(gsi));
   if (chip === undefined) throw new Error(`no IOAPIC has GSI ${gsi}`);
+  const shared = entries.find((x) => x !== undefined && x.chip === chip && x.pin === gsi - chip.gsiBase);
+  if (shared !== undefined) {
+    // Already routed: only a level-triggered line can be shared.
+    if (!shared.level || trigger !== "level") throw new Error(`GSI ${gsi} is taken by ${shared.name}`);
+    shared.handlers.push(handler);
+    shared.name += ", " + name;
+    return line(shared, handler);
+  }
   const e = claim(freeVector(), name, source, handler);
   e.chip = chip;
   e.pin = gsi - chip.gsiBase;
   e.level = trigger === "level";
   irqLevel(e.vector, e.level ? chip.address : 0, e.pin);
   chip.route(e.pin, e.vector, trigger, polarity, lapic.id(), false);
-  return line(e);
+  return line(e, handler);
 }
 
 /** Routes ISA IRQ `irq` (through the MADT's overrides) to `handler`. */
@@ -135,6 +148,23 @@ export function onIsaIrq(irq: number, name: string, handler: () => void): Line {
   const o = madt ? madt.overrides.find((x) => x.source === irq) : undefined;
   const gsi = o ? o.gsi : irq;
   return onGsi(gsi, o ? o.trigger : "edge", o ? o.polarity : "high", name, `ISA IRQ ${irq} (GSI ${gsi})`, handler);
+}
+
+/**
+ * Routes an interrupt as a device's firmware described it (device.ts's
+ * resources): an ISA IRQ through the MADT's overrides (which win over the
+ * descriptor's trigger and polarity, as they do in Linux), a GSI as it is.
+ * Throws for what there's no controller driver for yet (device trees').
+ */
+export function requestIrq(irq: Irq, name: string, source: string, handler: () => void): Line {
+  if (irq.type === "isa") {
+    const o = madt ? madt.overrides.find((x) => x.source === irq.irq) : undefined;
+    const gsi = o ? o.gsi : irq.irq;
+    return onGsi(gsi, o ? o.trigger : irq.trigger, o ? o.polarity : irq.polarity, name, source, handler);
+  }
+  if (irq.type === "gsi") return onGsi(irq.gsi, irq.trigger, irq.polarity, name, source, handler);
+  if (irq.type === "fdt") throw new Error(`no driver for the interrupt controller ${irq.controller}`);
+  throw new Error(irq.why);
 }
 
 /** Runs the handlers of the interrupts that arrived (the event loop calls it). */
@@ -146,10 +176,12 @@ export function dispatch(): void {
       continue;
     }
     e.count++;
-    try {
-      e.handler();
-    } catch (err) {
-      print(`interrupt handler ${e.name} threw: ${err}`);
+    for (const h of e.handlers) {
+      try {
+        h();
+      } catch (err) {
+        print(`interrupt handler ${e.name} threw: ${err}`);
+      }
     }
     if (e.level && e.chip && entries[v] === e) e.chip.mask(e.pin, false);
   }

@@ -1,0 +1,274 @@
+// Devices and drivers, whatever found them. Every device is a node in one
+// tree: the root, then the devices each source describes (enumerate.ts):
+// the ACPI namespace's, PCI functions (under their host bridge or bridge,
+// and merged with the namespace device that names them through _ADR, as
+// Linux's "ACPI companions") and a device tree's nodes. There's no
+// platform bus: what a firmware describes comes with an ACPI or device
+// tree node, and drivers match on that. A device has the IDs drivers
+// match on, its resources (resource.ts) and links back to what described
+// it (`acpi`, `fdt`, `pci`), so a driver that needs more (a _DSM, a
+// property) can ask.
+//
+// Drivers say what they match and get probed with each matching device;
+// a probe returns an instance (the driver's state for that device) or
+// null to decline. They use the device's resources through it:
+//
+//   registerDriver({
+//     name: "i8042",
+//     matches: [{ acpi: "PNP0303" }, { compatible: "intel,8042" }],
+//     probe(dev) {
+//       const data = dev.io(0), status = dev.io(1);
+//       if (data === null || status === null) return null;
+//       const line = dev.irq(0, "keyboard", () => service());
+//       return { status: () => "keyboard" };
+//     },
+//   });
+//
+// Binding is first come: devices in tree order, each one's IDs in order
+// (an ACPI _HID before its _CIDs, the first compatible string first), and
+// drivers in the order they registered.
+import { print } from "jsos:intrinsics";
+import type { Node } from "./aml";
+import type { FdtNode } from "./fdt";
+import { inb, inl, inw, outb, outl, outw, Phys, hex } from "./io";
+import { requestIrq } from "./irq";
+import type { Line } from "./irq";
+import type { PciFunction } from "./pci";
+import { describeResource } from "./resource";
+import type { Irq, Resource } from "./resource";
+
+/** Where a device was found. */
+export type Bus = "root" | "acpi" | "pci" | "fdt";
+
+export type PciMatch = { vendor?: number; device?: number; classCode?: number; subclass?: number; progIf?: number };
+
+/** What a driver handles: an ACPI _HID or _CID, a compatible string, a PCI ID or class. */
+export type Match = { acpi: string } | { compatible: string } | { pci: PciMatch };
+
+export interface DriverInstance {
+  /** A few words on how it's going, for the Devices app and lsdev. */
+  status?(): string;
+  /** Lets go of the device (its interrupts are freed after). */
+  remove?(): void;
+}
+
+export type Driver = {
+  name: string;
+  matches: Match[];
+  /** Takes the device, or declines with null. A throw declines too (printed, and kept as the device's problem). */
+  probe(dev: Device): DriverInstance | null;
+};
+
+/** A port range a driver was given: offsets from its base, checked. */
+export class IoPorts {
+  constructor(
+    readonly base: number,
+    readonly size: number,
+  ) {}
+  private at(off: number, width: number): number {
+    if (off < 0 || off + width > this.size) throw new Error(`port ${hex(this.base)}+${off} is outside the range`);
+    return this.base + off;
+  }
+  in8(off = 0): number {
+    return inb(this.at(off, 1));
+  }
+  in16(off = 0): number {
+    return inw(this.at(off, 2));
+  }
+  in32(off = 0): number {
+    return inl(this.at(off, 4));
+  }
+  out8(off: number, v: number): void {
+    outb(this.at(off, 1), v);
+  }
+  out16(off: number, v: number): void {
+    outw(this.at(off, 2), v);
+  }
+  out32(off: number, v: number): void {
+    outl(this.at(off, 4), v);
+  }
+}
+
+export class Device {
+  readonly children: Device[] = [];
+  parent: Device | null = null;
+  /** What drivers match: the _HID then the _CIDs, or compatible strings. PCI matches on `pci`. */
+  ids: string[] = [];
+  resources: Resource[] = [];
+  /** The ACPI namespace node that describes it. */
+  acpi: Node | null = null;
+  /** The device tree node that describes it. */
+  fdt: FdtNode | null = null;
+  pci: PciFunction | null = null;
+  driver: Driver | null = null;
+  instance: DriverInstance | null = null;
+  /** Why it has no driver though one matched, or why enumerating it went wrong. */
+  problem: string | null = null;
+  /** The interrupts its driver has: freed when it goes. */
+  readonly lines: Line[] = [];
+
+  constructor(
+    public bus: Bus,
+    /** Unique among its siblings: "PCI0", "00:1f.0", "uart@9000000". */
+    public name: string,
+    /** What it is, for people: "PS/2 keyboard", "SATA controller: Intel ...". */
+    public description: string,
+  ) {}
+
+  add(child: Device): Device {
+    child.parent = this;
+    this.children.push(child);
+    return child;
+  }
+
+  /** "/PCI0/00:1f.0/KBD_". */
+  path(): string {
+    if (this.parent === null) return "/";
+    const up = this.parent.path();
+    return (up === "/" ? "" : up) + "/" + this.name;
+  }
+
+  private nth(kind: Resource["kind"], i: number): Resource | null {
+    let n = 0;
+    for (const r of this.resources) {
+      if (r.kind !== kind || ((r.kind === "mem" || r.kind === "io") && r.window)) continue;
+      if (n++ === i) return r;
+    }
+    return null;
+  }
+
+  /** Its `i`th I/O port range (not counting windows), or null. */
+  io(i = 0): IoPorts | null {
+    const r = this.nth("io", i);
+    return r !== null && r.kind === "io" ? new IoPorts(r.base, r.size) : null;
+  }
+
+  /** Its `i`th memory range (not counting windows), mapped uncached, or null. */
+  mem(i = 0): Phys | null {
+    const r = this.nth("mem", i);
+    return r !== null && r.kind === "mem" ? new Phys(r.base, r.size, true) : null;
+  }
+
+  /** Its `i`th interrupt as the firmware described it, or null. */
+  irqSpec(i = 0): Irq | null {
+    const r = this.nth("irq", i);
+    return r !== null && r.kind === "irq" ? r.irq : null;
+  }
+
+  /** Routes its `i`th interrupt to `handler` (from the event loop). Throws if it has none or it can't be routed. */
+  irq(i: number, name: string, handler: () => void): Line {
+    const spec = this.irqSpec(i);
+    if (spec === null) throw new Error(`${this.path()} has no interrupt ${i}`);
+    const line = requestIrq(spec, name, `${this.path()} ${describeResource({ kind: "irq", irq: spec })}`, handler);
+    this.lines.push(line);
+    return line;
+  }
+}
+
+// ---------------------------------------------------------------- the registry
+
+export const root = new Device("root", "", "The machine");
+const drivers: Driver[] = [];
+
+function pciMatches(m: PciMatch, f: PciFunction): boolean {
+  return (
+    (m.vendor === undefined || m.vendor === f.vendorId) &&
+    (m.device === undefined || m.device === f.deviceId) &&
+    (m.classCode === undefined || m.classCode === f.classCode) &&
+    (m.subclass === undefined || m.subclass === f.subclass) &&
+    (m.progIf === undefined || m.progIf === f.progIf)
+  );
+}
+
+function matchesId(m: Match, dev: Device, id: string): boolean {
+  if ("acpi" in m) return dev.acpi !== null && m.acpi === id;
+  if ("compatible" in m) return dev.fdt !== null && m.compatible === id;
+  return false;
+}
+
+/** The drivers that match `dev`, best first. */
+function candidates(dev: Device): Driver[] {
+  const out: Driver[] = [];
+  for (const id of dev.ids) {
+    for (const d of drivers) if (out.indexOf(d) < 0 && d.matches.some((m) => matchesId(m, dev, id))) out.push(d);
+  }
+  const f = dev.pci;
+  if (f !== null) for (const d of drivers) if (out.indexOf(d) < 0 && d.matches.some((m) => "pci" in m && pciMatches(m.pci, f))) out.push(d);
+  return out;
+}
+
+function tryBind(dev: Device): boolean {
+  if (dev.driver !== null) return true;
+  for (const d of candidates(dev)) {
+    let inst: DriverInstance | null = null;
+    try {
+      inst = d.probe(dev);
+    } catch (e) {
+      dev.problem = `${d.name}: ${e instanceof Error ? e.message : String(e)}`;
+      print(`devices: ${d.name} failed on ${dev.path()}: ${dev.problem}`);
+      for (const l of dev.lines.splice(0)) l.free();
+      continue;
+    }
+    if (inst === null) {
+      for (const l of dev.lines.splice(0)) l.free();
+      continue;
+    }
+    dev.driver = d;
+    dev.instance = inst;
+    dev.problem = null;
+    return true;
+  }
+  return false;
+}
+
+/** Visits `dev` and everything under it, parents first. */
+export function eachDevice(visit: (d: Device, depth: number) => void, dev: Device = root, depth = 0): void {
+  visit(dev, depth);
+  for (const c of dev.children) eachDevice(visit, c, depth + 1);
+}
+
+let started = false;
+
+/** Adds a driver, and probes it with every unbound device it matches (once devices are bound at all). */
+export function registerDriver(d: Driver): void {
+  drivers.push(d);
+  if (started) eachDevice((dev) => void tryBind(dev));
+}
+
+/** Adds `dev` under `parent` and, once binding has started, finds it a driver. */
+export function addDevice(parent: Device, dev: Device): Device {
+  parent.add(dev);
+  if (started) eachDevice((x) => void tryBind(x), dev);
+  return dev;
+}
+
+/** Binds every device to the first driver that takes it; from then on, new devices and drivers bind as they come. */
+export function bindDrivers(): void {
+  started = true;
+  eachDevice((dev) => void tryBind(dev));
+}
+
+/** Unbinds `dev`'s driver (remove(), then its interrupts are freed). */
+export function unbind(dev: Device): void {
+  const inst = dev.instance;
+  if (inst !== null && inst.remove) inst.remove();
+  for (const l of dev.lines.splice(0)) l.free();
+  dev.driver = null;
+  dev.instance = null;
+}
+
+/** Every device, in tree order. */
+export function allDevices(): Device[] {
+  const out: Device[] = [];
+  eachDevice((d) => void out.push(d));
+  return out;
+}
+
+/** The first device with ID `id` (a _HID/_CID or compatible string), or null. */
+export function findDevice(id: string): Device | null {
+  let found: Device | null = null;
+  eachDevice((d) => {
+    if (found === null && d.ids.indexOf(id) >= 0) found = d;
+  });
+  return found;
+}

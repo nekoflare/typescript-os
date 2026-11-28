@@ -26,6 +26,8 @@
 
 __attribute__((used, section(".limine_requests"))) static volatile struct limine_rsdp_request rsdp_request = {
     .id = LIMINE_RSDP_REQUEST_ID};
+__attribute__((used, section(".limine_requests"))) static volatile struct limine_dtb_request dtb_request = {
+    .id = LIMINE_DTB_REQUEST_ID};
 
 static uint64_t hhdm;  // virtual = physical + hhdm
 
@@ -202,6 +204,16 @@ jsval jsos_intrinsic_acpiRsdp(void) {
   if (!r || !r->address) return js_from_double(0);
   uint64_t a = (uint64_t)r->address;
   if (a >= hhdm) a -= hhdm;  // older base revisions gave a direct-map address
+  return js_from_double((double)a);
+}
+
+// fdtAddress(): the flattened device tree's physical address, or 0 if the
+// firmware (or Limine's dtb_path) gave none.
+jsval jsos_intrinsic_fdtAddress(void) {
+  struct limine_dtb_response *r = dtb_request.response;
+  if (!r || !r->dtb_ptr) return js_from_double(0);
+  uint64_t a = (uint64_t)r->dtb_ptr;
+  if (a >= hhdm) a -= hhdm;
   return js_from_double((double)a);
 }
 

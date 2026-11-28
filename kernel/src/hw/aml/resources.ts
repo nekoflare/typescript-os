@@ -1,0 +1,158 @@
+// ACPI resource templates (ACPI 6.5, 6.4): the buffers _CRS returns, decoded
+// into resource.ts's Resources. Small descriptors (IRQ, DMA, I/O, fixed
+// I/O, fixed DMA) and large ones (24- and 32-bit memory, fixed memory,
+// Word/DWord/QWord/Extended address spaces, Extended Interrupt). Generic
+// registers, GPIO and serial bus connections, vendor data and _PRS's
+// dependent-function groups are skipped.
+import type { Resource } from "../resource";
+
+const TWO_32 = 4294967296;
+
+function u16(b: Uint8Array, o: number): number {
+  return b[o] | (b[o + 1] << 8);
+}
+function u32(b: Uint8Array, o: number): number {
+  return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+}
+/** A 2, 4 or 8 byte field (8: exact below 2^53, which addresses are). */
+function uN(b: Uint8Array, o: number, n: number): number {
+  if (n === 2) return u16(b, o);
+  if (n === 4) return u32(b, o);
+  return u32(b, o + 4) * TWO_32 + u32(b, o);
+}
+
+// An address space descriptor (Word, DWord, QWord: field width `w`;
+// Extended: 8, after a revision byte and a reserved word). `d` is where the
+// resource type byte is.
+function addressSpace(b: Uint8Array, d: number, w: number, extended: boolean, out: Resource[]): void {
+  const type = b[d];
+  const general = b[d + 1];
+  const specific = b[d + 2];
+  let f = d + 3;
+  if (extended) f += 3;
+  const min = uN(b, f + w, w);
+  const translation = uN(b, f + 3 * w, w);
+  const length = uN(b, f + 4 * w, w);
+  if (length === 0) return;
+  // Bit 0 of the general flags: 1 if the device consumes the range, 0 if it
+  // produces it (a bridge's window). Firmware sets it inconsistently; for
+  // memory and I/O ranges it's what we have.
+  const window = (general & 1) === 0;
+  if (type === 0) {
+    out.push({ kind: "mem", base: min + translation, size: length, prefetchable: ((specific >>> 1) & 3) === 3, window });
+  } else if (type === 1) {
+    out.push({ kind: "io", base: min + translation, size: length, window });
+  } else if (type === 2) {
+    out.push({ kind: "bus", base: min, size: length });
+  }
+}
+
+/** The resources in a template (what _CRS returned, as bytes). Throws on a malformed one. */
+export function decodeResources(b: Uint8Array): Resource[] {
+  const out: Resource[] = [];
+  let i = 0;
+  while (i < b.length) {
+    const tag = b[i];
+    if ((tag & 0x80) === 0) {
+      // Small: type in bits 3-6, length in bits 0-2.
+      const type = (tag >>> 3) & 0x0f;
+      const len = tag & 7;
+      const d = i + 1;
+      if (d + len > b.length) throw new Error("resource template: a descriptor runs past the end");
+      switch (type) {
+        case 0x04: {
+          // IRQ: a mask of ISA IRQs, then (optional) flags. Without them:
+          // edge-triggered, active high, exclusive.
+          const mask = u16(b, d);
+          const flags = len >= 3 ? b[d + 2] : 1;
+          for (let n = 0; n < 16; n++) {
+            if ((mask & (1 << n)) === 0) continue;
+            out.push({
+              kind: "irq",
+              irq: { type: "isa", irq: n, trigger: flags & 1 ? "edge" : "level", polarity: flags & 8 ? "low" : "high", shared: (flags & 0x10) !== 0 },
+            });
+          }
+          break;
+        }
+        case 0x05:
+          for (let n = 0; n < 8; n++) if (b[d] & (1 << n)) out.push({ kind: "dma", channel: n });
+          break;
+        case 0x08: {
+          // I/O: decode, min, max, alignment, length. A _CRS has min = max.
+          const length = b[d + 6];
+          if (length) out.push({ kind: "io", base: u16(b, d + 1), size: length, window: false });
+          break;
+        }
+        case 0x09: {
+          // Fixed I/O: a 10-bit address and a length.
+          const length = b[d + 2];
+          if (length) out.push({ kind: "io", base: u16(b, d) & 0x3ff, size: length, window: false });
+          break;
+        }
+        case 0x0a:
+          out.push({ kind: "dma", channel: u16(b, d + 2) });
+          break;
+        case 0x0f:
+          return out; // end tag
+        default:
+          break; // dependent functions, vendor data
+      }
+      i = d + len;
+      continue;
+    }
+    // Large: type in bits 0-6, then a 16-bit length.
+    if (i + 3 > b.length) throw new Error("resource template: a descriptor runs past the end");
+    const type = tag & 0x7f;
+    const len = u16(b, i + 1);
+    const d = i + 3;
+    if (d + len > b.length) throw new Error("resource template: a descriptor runs past the end");
+    switch (type) {
+      case 0x01: {
+        // 24-bit memory: info, min, max, alignment, length, in 256-byte units.
+        const length = u16(b, d + 7) * 256;
+        if (length) out.push({ kind: "mem", base: u16(b, d + 1) * 256, size: length, prefetchable: false, window: false });
+        break;
+      }
+      case 0x05: {
+        // 32-bit memory: info, min, max, alignment, length.
+        const length = u32(b, d + 13);
+        if (length) out.push({ kind: "mem", base: u32(b, d + 1), size: length, prefetchable: false, window: false });
+        break;
+      }
+      case 0x06: {
+        // 32-bit fixed memory: info, base, length.
+        const length = u32(b, d + 5);
+        if (length) out.push({ kind: "mem", base: u32(b, d + 1), size: length, prefetchable: false, window: false });
+        break;
+      }
+      case 0x07:
+        addressSpace(b, d, 4, false, out);
+        break;
+      case 0x08:
+        addressSpace(b, d, 2, false, out);
+        break;
+      case 0x0a:
+        addressSpace(b, d, 8, false, out);
+        break;
+      case 0x0b:
+        addressSpace(b, d, 8, true, out);
+        break;
+      case 0x09: {
+        // Extended Interrupt: flags (consumer, edge, active low, shared, wake), a count, GSIs.
+        const flags = b[d];
+        const count = b[d + 1];
+        for (let n = 0; n < count && d + 2 + n * 4 + 4 <= d + len; n++) {
+          out.push({
+            kind: "irq",
+            irq: { type: "gsi", gsi: u32(b, d + 2 + n * 4), trigger: flags & 2 ? "edge" : "level", polarity: flags & 4 ? "low" : "high", shared: (flags & 8) !== 0 },
+          });
+        }
+        break;
+      }
+      default:
+        break; // generic register, GPIO, serial bus, vendor data, ...
+    }
+    i = d + len;
+  }
+  return out;
+}

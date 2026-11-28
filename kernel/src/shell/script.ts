@@ -2,6 +2,7 @@
 // opt/jsos/script): it uses the desktop through the same input path as the
 // keyboard and mouse, finding things by testID, on the virtual clock, and
 // logs what it sees, so the serial output shows the shell works.
+import { allDevices, root } from "../hw/device";
 import { address, pciDevices } from "../hw/pci";
 import { setTimeout } from "../globals";
 import { keyInfo } from "../input";
@@ -273,8 +274,10 @@ const STEPS: Step[] = [
   // The hardware, as the TypeScript drivers found it.
   ...fromMenu("devices"),
   () => log("script", `devices window shows ${pciDevices().filter((f) => findByTestId(`pci-${address(f)}`) !== null).length} of ${pciDevices().length} PCI functions`),
+  () => log("script", `devices window shows ${allDevices().filter((d) => d !== root && findByTestId(`dev-${d.path()}`) !== null).length} of ${allDevices().length - 1} devices`),
   ...raise("terminal"),
   () => type("lspci\n"),
+  () => type("lsdev -v\n"),
   // The rest of the apps, so verify checks their layout too.
   ...fromMenu("monitor"),
   ...fromMenu("fonts"),

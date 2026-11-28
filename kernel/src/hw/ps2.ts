@@ -1,45 +1,60 @@
-// The PS/2 controller (i8042), its keyboard and mouse, interrupt-driven:
-// IRQ 1 (keyboard) and 12 (mouse) run service(), which reads every byte the
-// controller has and decodes it: keys (scancode set 1, which the controller
-// translates to) into KeyboardEvent.code names, mouse packets (with a wheel
-// if the IntelliMouse knock works) into pointer positions. QEMU's vmmouse,
-// if present, gives absolute positions instead.
+// The PS/2 controller (i8042), its keyboard and mouse, as two drivers
+// (device.ts): the keyboard's device (ACPI's PNP0303) brings the
+// controller up on its two port ranges (data, then status/command) and
+// takes its interrupt; the mouse's (PNP0F13) adds the mouse port's. Interrupts run service(), which
+// reads every byte the controller has and decodes it: keys (scancode set
+// 1, which the controller translates to) into KeyboardEvent.code names,
+// mouse packets (with a wheel if the IntelliMouse knock works) into
+// pointer positions. QEMU's vmmouse, if present, gives absolute positions
+// instead. The events go out through inputdev.ts.
 import { timeNow } from "jsos:intrinsics";
-import { inb, outb } from "./io";
+import { screen } from "../fb";
+import { registerDriver } from "./device";
+import type { Device, Driver, DriverInstance, IoPorts } from "./device";
+import { addInputSource, emitInput } from "./inputdev";
+import type { InputEvent } from "./inputdev";
+import { interruptsRunning } from "./irq";
 import { vmmouseActive, vmmouseInit, vmmouseRead } from "./vmmouse";
 
-const DATA = 0x60;
-const STATUS = 0x64;
-const COMMAND = 0x64;
 const OUTPUT_FULL = 0x01;
 const INPUT_FULL = 0x02;
 const FROM_MOUSE = 0x20;
 
-export type Ps2Event =
-  | { type: "key"; code: string; down: boolean }
-  | { type: "pointer"; x: number; y: number; buttons: number; wheel: number };
+export type Ps2Event = InputEvent;
 
 // ---------------------------------------------------------------- the controller
 
+// Its ports: data, and status (read) / command (write). One controller.
+let dataPort: IoPorts | null = null;
+let statusPort: IoPorts | null = null;
+
+function inStatus(): number {
+  return (statusPort as IoPorts).in8(0);
+}
+
+function inData(): number {
+  return (dataPort as IoPorts).in8(0);
+}
+
 function waitInputClear(): void {
-  for (let i = 0; i < 100000 && (inb(STATUS) & INPUT_FULL) !== 0; i++) {}
+  for (let i = 0; i < 100000 && (inStatus() & INPUT_FULL) !== 0; i++) {}
 }
 
 /** The next byte from the controller, or -1 after `ms` without one. */
 function readData(ms = 50): number {
   const until = timeNow() + ms;
-  while (timeNow() < until) if ((inb(STATUS) & OUTPUT_FULL) !== 0) return inb(DATA);
+  while (timeNow() < until) if ((inStatus() & OUTPUT_FULL) !== 0) return inData();
   return -1;
 }
 
 function command(c: number): void {
   waitInputClear();
-  outb(COMMAND, c);
+  (statusPort as IoPorts).out8(0, c);
 }
 
 function writeData(b: number): void {
   waitInputClear();
-  outb(DATA, b);
+  (dataPort as IoPorts).out8(0, b);
 }
 
 /** A byte to the mouse; its answer (0xfa: acknowledged). */
@@ -135,62 +150,116 @@ function mouseByte(b: number, out: Ps2Event[]): void {
   pointerEvent(pointer.x + dx, pointer.y - dy, flags & 7, wheel, out);
 }
 
-// ---------------------------------------------------------------- the driver
+// ---------------------------------------------------------------- the drivers
 
-export type Ps2Info = { present: boolean; wheel: boolean; vmmouse: boolean };
+const state = { up: false, keyboard: false, mouse: false, wheel: false, vmmouse: false };
+/** A mouse device that came before the keyboard's brought the controller up. */
+let waitingMouse: Device | null = null;
 
-/**
- * Sets the controller up for a w x h screen (the pointer starts in the
- * middle): ports off, flushed, translation on, ports on, the mouse reset and
- * its wheel knocked on, vmmouse if there is one; interrupts are left off
- * until enableInterrupts.
- */
-export function ps2Init(w: number, h: number): Ps2Info {
-  screenW = Math.max(1, w);
-  screenH = Math.max(1, h);
+/** Ports off, flushed, translation on, interrupts off, the keyboard port on. False if nothing answers. */
+function initController(data: IoPorts, status: IoPorts): boolean {
+  dataPort = data;
+  statusPort = status;
+  const s = screen();
+  screenW = s ? Math.max(1, s.width) : 1;
+  screenH = s ? Math.max(1, s.height) : 1;
   pointer.x = Math.floor(screenW / 2);
   pointer.y = Math.floor(screenH / 2);
   command(0xad); // keyboard port off
   command(0xa7); // mouse port off
-  for (let i = 0; i < 64 && (inb(STATUS) & OUTPUT_FULL) !== 0; i++) inb(DATA);
+  for (let i = 0; i < 64 && (inStatus() & OUTPUT_FULL) !== 0; i++) inData();
   command(0x20); // read the configuration byte
   const config = readData();
-  if (config < 0) return { present: false, wheel: false, vmmouse: false };
+  if (config < 0) return false;
   command(0x60); // interrupts off, both clocks on, translation on
   writeData((config & ~0x33) | 0x40);
   command(0xae); // keyboard port on
+  return true;
+}
+
+/** Sets the configuration byte's interrupt bits (keyboard: bit 0, mouse: bit 1) for the ports in use. */
+function setInterrupts(): void {
+  command(0x20);
+  const config = readData();
+  if (config < 0) return;
+  command(0x60);
+  writeData((config & ~3) | (state.keyboard ? 1 : 0) | (state.mouse ? 2 : 0));
+}
+
+/** The mouse port on, the mouse reset and its wheel knocked on, vmmouse if there is one. */
+function initMouse(): void {
   command(0xa8); // mouse port on
   mouseCommand(0xf6); // defaults
   // The IntelliMouse knock: sample rates 200, 100, 80 turn the wheel on.
   const knock = [0xf3, 200, 0xf3, 100, 0xf3, 80].every((b) => mouseCommand(b) === 0xfa);
   packetSize = knock && mouseCommand(0xf2) === 0xfa && readData() === 3 ? 4 : 3;
   mouseCommand(0xf4); // reporting on
-  const vm = vmmouseInit();
-  return { present: true, wheel: packetSize === 4, vmmouse: vm };
+  state.wheel = packetSize === 4;
+  state.vmmouse = vmmouseInit();
 }
 
-/** Turns on the controller's interrupts (IRQ 1 and 12). */
-export function ps2EnableInterrupts(): void {
-  command(0x20);
-  const config = readData();
-  if (config < 0) return;
-  command(0x60);
-  writeData(config | 3);
+function serviceAndEmit(): void {
+  emitInput(service());
 }
 
-/** Whether the controller has a byte waiting (for polling without interrupts). */
-export function ps2Pending(): boolean {
-  return (inb(STATUS) & OUTPUT_FULL) !== 0;
+// The mouse port on `dev`'s interrupt `irq`: the controller must be up.
+function attachMouse(dev: Device, irq: number): void {
+  initMouse();
+  if (interruptsRunning()) dev.irq(irq, "mouse", serviceAndEmit);
+  state.mouse = true;
+  setInterrupts();
+  serviceAndEmit();
 }
+
+const mouseStatus = () => (state.mouse ? `mouse${state.wheel ? " (wheel)" : ""}${state.vmmouse ? ", vmmouse" : ""}` : "waiting for the controller");
+
+/** Registers the keyboard's and the mouse's drivers (x86's: main.ts calls it behind an __JSOS_ARCH__ check). */
+export function registerPs2(): void {
+  registerDriver(keyboardDriver);
+  registerDriver(mouseDriver);
+}
+
+const keyboardDriver: Driver = {
+  name: "i8042",
+  matches: [{ acpi: "PNP0303" }, { acpi: "PNP030B" }, { acpi: "PNP0320" }],
+  probe(dev): DriverInstance | null {
+    if (state.up) return null; // one controller
+    const data = dev.io(0);
+    const status = dev.io(1);
+    if (data === null || status === null) return null;
+    if (!initController(data, status)) return null;
+    state.up = true;
+    if (interruptsRunning()) dev.irq(0, "keyboard", serviceAndEmit);
+    state.keyboard = true;
+    addInputSource({ name: "PS/2", poll: service, pending: () => (inStatus() & OUTPUT_FULL) !== 0 });
+    if (waitingMouse !== null) attachMouse(waitingMouse, 0);
+    waitingMouse = null;
+    setInterrupts();
+    serviceAndEmit(); // anything that came before: its interrupt edge has passed
+    return { status: () => "keyboard" };
+  },
+};
+
+const mouseDriver: Driver = {
+  name: "i8042-mouse",
+  matches: [{ acpi: "PNP0F13" }, { acpi: "PNP0F03" }, { acpi: "PNP0F0E" }, { acpi: "PNP0F12" }],
+  probe(dev): DriverInstance | null {
+    if (state.mouse || waitingMouse !== null) return null;
+    if (state.up) attachMouse(dev, 0);
+    else waitingMouse = dev;
+    return { status: mouseStatus };
+  },
+};
 
 /** Reads and decodes everything the controller has: the events, oldest first. */
-export function ps2Service(): Ps2Event[] {
+function service(): Ps2Event[] {
   const out: Ps2Event[] = [];
+  if (!state.up) return out;
   let mouse = false;
   for (let n = 0; n < 64; n++) {
-    const s = inb(STATUS);
+    const s = inStatus();
     if ((s & OUTPUT_FULL) === 0) break;
-    const b = inb(DATA);
+    const b = inData();
     if ((s & FROM_MOUSE) !== 0) {
       mouse = true;
       mouseByte(b, out);

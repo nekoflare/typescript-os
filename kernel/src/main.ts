@@ -1,9 +1,11 @@
 import { bootOption, print } from "jsos:intrinsics";
 import { acpi, describeAcpi } from "./hw/acpi";
 import { opsLine, startAml } from "./hw/aml";
+import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
+import { registerPs2 } from "./hw/ps2";
 import { desktop } from "./shell";
 
 const tables = acpi();
@@ -20,5 +22,8 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   print(`interrupts: self-IPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
   if (tables) for (const line of startEvents()) print(line);
 } else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
+// Drivers, then the devices (ACPI, PCI, device tree) bound to them.
+if (__JSOS_ARCH__ === "x86_64") registerPs2();
+for (const line of startDevices()) print(line);
 // Last: interactive, it never returns.
 desktop();

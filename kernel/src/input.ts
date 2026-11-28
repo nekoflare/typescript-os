@@ -2,12 +2,12 @@
 // (src/hw/ps2.ts: key codes, pointer positions) into what react-fb dispatches
 // (KeyboardEvent-like keys with modifiers; the pointer, with its cursor
 // drawn), and the Host that runs the event loop in real time.
-import { fbCursor, irqWait, print, timeNow } from "jsos:intrinsics";
+import { fbCursor, irqWait, timeNow } from "jsos:intrinsics";
 import { screen } from "./fb";
 import type { Host } from "./globals";
-import { dispatch, interruptsRunning, onIsaIrq } from "./hw/irq";
-import { ps2EnableInterrupts, ps2Init, ps2Pending, ps2Service } from "./hw/ps2";
-import type { Ps2Event } from "./hw/ps2";
+import { inputPending, pollInput, setInputSink } from "./hw/inputdev";
+import type { InputEvent } from "./hw/inputdev";
+import { dispatch, interruptsRunning } from "./hw/irq";
 import { dispatchKey, dispatchPointer } from "./react-fb";
 import type { KeyInfo } from "./react-fb";
 import { useSystem } from "./store";
@@ -87,8 +87,8 @@ function drawPointer(): void {
   else fbCursor();
 }
 
-/** Hands PS/2 (and vmmouse) events to react-fb, drawing the pointer. */
-function deliver(events: Ps2Event[]): void {
+/** Hands the input drivers' events (hw/inputdev.ts) to react-fb, drawing the pointer. */
+function deliver(events: InputEvent[]): void {
   if (events.length > 0) inputAt = timeNow();
   for (const e of events) {
     if (e.type === "pointer") {
@@ -103,16 +103,13 @@ function deliver(events: Ps2Event[]): void {
 }
 
 /**
- * The event loop's Host: the TSC's clock, and the keyboard and mouse
- * (src/hw/ps2.ts) into react-fb. With interrupts running, their interrupts
- * deliver input and the loop halts while there's nothing to do (they and
- * the LAPIC timer wake it); without, it polls the controller.
+ * The event loop's Host: the TSC's clock, and the input drivers (the PS/2
+ * one, bound at boot: src/hw/ps2.ts) into react-fb. With interrupts
+ * running, their interrupts deliver input and the loop halts while there's
+ * nothing to do (they and the LAPIC timer wake it); without, it polls them.
  */
 export function machineHost(): Host {
   const s = screen();
-  // PS/2 and vmmouse are x86's: elsewhere there is no input yet.
-  const ps2 =
-    __JSOS_ARCH__ === "x86_64" ? ps2Init(s ? s.width : 1, s ? s.height : 1) : { present: false, wheel: false, vmmouse: false };
   // The pointer starts in the middle of the screen.
   if (s) {
     pointer.x = s.width >> 1;
@@ -122,20 +119,13 @@ export function machineHost(): Host {
       if (st.pointerVisible !== prev.pointerVisible) drawPointer();
     });
   }
-  print(ps2.present ? `ps2: keyboard and mouse${ps2.wheel ? " (wheel)" : ""}${ps2.vmmouse ? ", vmmouse" : ""}` : "ps2: no controller");
+  setInputSink(deliver);
   const irqs = interruptsRunning();
-  if (__JSOS_ARCH__ === "x86_64" && irqs && ps2.present) {
-    const service = () => deliver(ps2Service());
-    onIsaIrq(1, "keyboard", service);
-    onIsaIrq(12, "mouse", service);
-    ps2EnableInterrupts();
-    service(); // anything that came before: its interrupt edge has passed
-  }
   return {
     now: timeNow,
     poll() {
       if (irqs) dispatch();
-      else if (__JSOS_ARCH__ === "x86_64") deliver(ps2Service());
+      else pollInput();
     },
     wait: irqs
       ? (until: number) => {
@@ -144,7 +134,7 @@ export function machineHost(): Host {
           idle += timeNow() - t;
         }
       : (until: number) => {
-          while (timeNow() < until && !(__JSOS_ARCH__ === "x86_64" && ps2Pending())) {}
+          while (timeNow() < until && !inputPending()) {}
         },
   };
 }
