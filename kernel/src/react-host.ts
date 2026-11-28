@@ -1,4 +1,4 @@
-// What the kernel's React renderers (./react-text, ./react-fb) share: the
+// What the kernel's React renderer (./react-fb) uses from here: the
 // parts of react-reconciler's host config that don't depend on what the
 // renderer draws on (scheduling, update priorities, the features we don't
 // support), and creating a root.

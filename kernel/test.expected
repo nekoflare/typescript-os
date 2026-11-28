@@ -1,65 +1,3 @@
-Hello from TypeScript!
-fib(20) = 6765, 0.1 + 0.2 = 0.30000000000000004
---- React 19, straight from npm ---
--- commit 1 --
-┌─ React 19 in the jsos kernel ──┐
-│ uptime 0s                      │
-│ 2 tasks, 0 cpu, t=0ms          │
-│ ┌─ tasks ───────────────┐      │
-│ │ * init     pid 1 cpu 0│      │
-│ │ * serial   pid 2 cpu 0│      │
-│ └───────────────────────┘      │
-└────────────────────────────────┘
--- commit 2 --
-┌─ React 19 in the jsos kernel ──┐
-│ uptime 1s                      │
-│ 3 tasks, 0 cpu, t=1000ms       │
-│ ┌─ tasks ───────────────┐      │
-│ │ o init     pid 1 cpu 0│      │
-│ │ o serial   pid 2 cpu 0│      │
-│ │ o react    pid 3 cpu 0│      │
-│ └───────────────────────┘      │
-└────────────────────────────────┘
--- commit 3 --
-┌─ React 19 in the jsos kernel ──┐
-│ uptime 2s                      │
-│ 3 tasks, 42 cpu, t=2000ms      │
-│ ┌─ tasks ────────────────┐     │
-│ │ * react    pid 3 cpu 21│     │
-│ │ * serial   pid 2 cpu 14│     │
-│ │ * init     pid 1 cpu 7 │     │
-│ └────────────────────────┘     │
-└────────────────────────────────┘
--- commit 4 --
-┌─ React 19 in the jsos kernel ──┐
-│ uptime 3s                      │
-│ 2 tasks, 35 cpu, t=3000ms      │
-│ ┌─ tasks ────────────────┐     │
-│ │ o react    pid 3 cpu 21│     │
-│ │ o serial   pid 2 cpu 14│     │
-│ └────────────────────────┘     │
-└────────────────────────────────┘
--- commit 5 --
-┌─ React 19 in the jsos kernel ──┐
-│ uptime 4s                      │
-│ 3 tasks, 35 cpu, t=4000ms      │
-│ ┌─ tasks ────────────────┐     │
-│ │ * react    pid 3 cpu 21│     │
-│ │ * serial   pid 2 cpu 14│     │
-│ │ * gc       pid 4 cpu 0 │     │
-│ └────────────────────────┘     │
-└────────────────────────────────┘
--- commit 6 --
-┌─ React 19 in the jsos kernel ──┐
-│ uptime 5s                      │
-│ 3 tasks, 35 cpu, t=5000ms      │
-│ ┌─ tasks ────────────────┐     │
-│ │ o react    pid 3 cpu 21│     │
-│ │ o serial   pid 2 cpu 14│     │
-│ │ o gc       pid 4 cpu 0 │     │
-│ └────────────────────────┘     │
-└────────────────────────────────┘
-Hello from TypeScript!
 ACPI 1 (BOCHS), RSDT: FACP APIC HPET MCFG WAET DSDT
 MADT: LAPIC at 0xfee00000, CPUs (APIC IDs) 0, 8259 PICs
 MADT: IOAPIC 0 at 0xfec00000, GSIs from 0
@@ -208,7 +146,7 @@ terminal: ├── react-reconciler@0.34.0  MIT, 442.5 KiB
 terminal: ├── js-chess-engine@1.0.3  MIT, 45.9 KiB
 terminal: ├── react@19.3.1  MIT, 19.8 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
-terminal: └── zustand@5.1.0  MIT, 1.7 KiB
+terminal: └── zustand@5.1.0  MIT, 1.6 KiB
 terminal: 7 more build it: npm ls --all
 terminal: 
 wm: open Devices

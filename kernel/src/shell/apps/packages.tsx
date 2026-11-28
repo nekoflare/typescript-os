@@ -9,7 +9,7 @@ import { ScrollView, bytes, cardStyle } from "../ui";
 /** What jsOS uses each one for. */
 const ROLE: Record<string, string> = {
   react: "Every window, the taskbar: all of this desktop",
-  "react-reconciler": "The renderers: react-fb (this screen) and react-text (serial)",
+  "react-reconciler": "The renderer: react-fb (this screen)",
   scheduler: "React's scheduler: decides when renders run",
   typescript: "tsc: the kernel's TypeScript to JavaScript",
   esbuild: "Bundles the kernel and these packages into one file",

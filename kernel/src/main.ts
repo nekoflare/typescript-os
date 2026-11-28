@@ -1,22 +1,11 @@
-import { bootOption, gc, print } from "jsos:intrinsics";
+import { bootOption, print } from "jsos:intrinsics";
 import { acpi, describeAcpi } from "./hw/acpi";
 import { opsLine, startAml } from "./hw/aml";
 import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
-import { reactDemo } from "./react-demo";
 import { desktop } from "./shell";
 
-function fib(n: number): number {
-  return n < 2 ? n : fib(n - 1) + fib(n - 2);
-}
-
-let banner = "Hello from " + "TypeScript!";
-print(banner);
-print(`fib(20) = ${fib(20)}, 0.1 + 0.2 = ${0.1 + 0.2}`);
-reactDemo();
-gc();
-print(banner);
 const tables = acpi();
 for (const line of tables ? describeAcpi(tables) : ["no ACPI"]) print(line);
 for (const f of pciDevices()) print(`PCI ${describePci(f)}`);
