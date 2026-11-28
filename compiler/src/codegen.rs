@@ -30,7 +30,7 @@ use oxc_syntax::scope::ScopeFlags;
 use crate::ir::{FunctionBuilder, ModuleBuilder};
 
 mod typed;
-use typed::box_double;
+use typed::{box_double, View};
 use crate::value::{imm, number_bits, FALSE, HOLE, NULL, TAG_CELL, TRUE, UNDEFINED};
 
 pub struct CompileError {
@@ -177,6 +177,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_arguments_new(i64, ptr)",
     "declare i64 @jsos_rest_array(i64, ptr, i64)",
     "declare i64 @jsos_get(i64, i64)",
+    "declare i32 @jsos_is_typed_array(i64)",
     "declare void @jsos_set(i64, i64, i64)",
     "declare void @jsos_define(i64, i64, i64, i64)",
     "declare void @jsos_define_getter(i64, i64, i64, i64)",
@@ -544,6 +545,11 @@ struct Binding {
     volatile: bool,
     /// Always a number (numeric.rs): its stack slot is a `double`.
     numeric: bool,
+    /// Always the same typed array: its data, length and kind (typed.rs).
+    view: Option<typed::View>,
+    /// The counter of a counted loop while it runs (typed.rs): an `i32`
+    /// slot that holds its value instead of `ptr`.
+    int_slot: Option<String>,
 }
 
 /// Whether a binding is known to be initialised at the code being compiled
@@ -621,6 +627,11 @@ fn cell_slot(fb: &mut FunctionBuilder, v: &str, i: usize) -> String {
 }
 
 fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
+    if let Some(slot) = &b.int_slot {
+        let i = fb.value(&format!("load i32, ptr {slot}"));
+        let d = fb.value(&format!("sitofp i32 {i} to double"));
+        return fb.value(&format!("bitcast double {d} to i64"));
+    }
     if b.numeric {
         let d = fb.value(&format!("load double, ptr {}", b.ptr));
         return box_double(fb, &d);
@@ -684,6 +695,9 @@ struct FnCtx {
     volatile: HashSet<String>,
     /// Names that always hold numbers (numeric.rs): bindings with these are doubles.
     numeric: HashSet<String>,
+    /// Compiling the generic copy of a versioned loop: loops inside it
+    /// aren't versioned again (typed.rs).
+    no_loop_versions: bool,
     /// What leaving the code being compiled must do, innermost last.
     cleanups: Vec<Cleanup>,
     finallys: Vec<Finally>,
@@ -707,6 +721,7 @@ impl FnCtx {
             boxed,
             volatile,
             numeric: HashSet::new(),
+            no_loop_versions: false,
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -735,6 +750,7 @@ impl FnCtx {
             boxed,
             volatile,
             numeric: HashSet::new(),
+            no_loop_versions: false,
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -748,13 +764,13 @@ impl FnCtx {
     fn new_binding(&mut self, name: &str, constant: bool, init: Init) -> Binding {
         if let Some(g) = self.module_globals.get(name).filter(|_| self.scopes.len() == 1) {
             let volatile = self.volatile.contains(name);
-            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false };
+            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false, view: None, int_slot: None };
         }
         let boxed = self.boxed.contains(name);
         let volatile = self.volatile.contains(name);
         if self.numeric.contains(name) && !boxed && !volatile && init != Init::Unknown {
             let ptr = self.fb.alloca_double(name);
-            return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true };
+            return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None };
         }
         let ptr = self.fb.alloca(name);
         if boxed {
@@ -762,7 +778,7 @@ impl FnCtx {
             let vol = if volatile { "volatile " } else { "" };
             self.fb.emit(&format!("store {vol}i64 {b}, ptr {ptr}"));
         }
-        Binding { ptr, constant, init, boxed, direct: None, volatile, numeric: false }
+        Binding { ptr, constant, init, boxed, direct: None, volatile, numeric: false, view: None, int_slot: None }
     }
 
     /// Give a boxed binding a fresh box holding its current value (a new
@@ -942,7 +958,7 @@ impl<'s> Compiler<'s> {
             }
             let ptr = self.module_global(&local, UNDEFINED);
             let direct = Some(Direct::Intrinsic(name, arity));
-            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false });
+            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None });
             self.module_functions.insert(local.clone());
             out.push((local, self.intrinsic_wrapper(name, arity)));
         }
@@ -972,7 +988,7 @@ impl<'s> Compiler<'s> {
         }
         let ptr = self.module_global(&name, UNDEFINED);
         let direct = (!self.assigned.contains(&name)).then(|| Direct::Function(format!("@\"js.{name}\"")));
-        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false });
+        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None });
         self.module_functions.insert(name);
         Ok(())
     }
@@ -999,7 +1015,7 @@ impl<'s> Compiler<'s> {
             // for `HOLE` at run time.
             let (value, init) = if lexical { (HOLE, Init::Unknown) } else { (UNDEFINED, Init::Yes) };
             let ptr = self.module_global(&name, value);
-            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false });
+            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None });
         }
         Ok(())
     }
@@ -1075,7 +1091,7 @@ impl<'s> Compiler<'s> {
                     let ptr = cx.fb.alloca(n);
                     cx.fb.emit(&format!("store i64 {bx}, ptr {ptr}"));
                     let init = if b.init == Init::Yes { Init::Yes } else { Init::Unknown };
-                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false };
+                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false, view: None, int_slot: None };
                     cx.scopes[1].insert(n.clone(), own);
                 }
             }
@@ -1150,9 +1166,16 @@ impl<'s> Compiler<'s> {
                     // Body `var`s are declared after the defaults run, which therefore
                     // cannot see them (they resolve to outer bindings, as in JS).
                     hoist_vars(&mut cx, &body.statements);
-                    self.predeclare(&mut cx, &body.statements.iter().collect::<Vec<_>>(), Init::No)?;
-                    for s in &body.statements {
-                        self.stmt(&mut cx, s)?;
+                    let views = typed::view_params(src, body);
+                    if views.is_empty() {
+                        self.predeclare(&mut cx, &body.statements.iter().collect::<Vec<_>>(), Init::No)?;
+                        for s in &body.statements {
+                            self.stmt(&mut cx, s)?;
+                        }
+                    } else {
+                        // Nine copies of a body for one kind each: small bodies only.
+                        let small = body.span.size() <= 4000;
+                        self.versioned_body(&mut cx, &views, &body.statements, small)?;
                     }
                 }
                 Some(FnBody::Expr(e)) => {
@@ -1725,7 +1748,17 @@ impl<'s> Compiler<'s> {
                 self.expr(cx, init.to_expression())?;
             }
         }
-        for b in &per_iteration {
+        if per_iteration.is_empty() {
+            if let Some(counted) = self.counted_loop(cx, s) {
+                return self.counted_for(cx, s, counted);
+            }
+        }
+        self.for_rest(cx, s, &per_iteration)
+    }
+
+    /// A `for` loop after its head's declarations.
+    fn for_rest(&mut self, cx: &mut FnCtx, s: &ForStatement, per_iteration: &[Binding]) -> Result<()> {
+        for b in per_iteration {
             cx.rebox(b);
         }
         let cond_l = cx.fb.label("for.cond");
@@ -1740,7 +1773,7 @@ impl<'s> Compiler<'s> {
         cx.fb.block(&body_l);
         self.loop_body(cx, &s.body, &end_l, &update_l)?;
         cx.fb.block(&update_l);
-        for b in &per_iteration {
+        for b in per_iteration {
             cx.rebox(b);
         }
         if let Some(update) = &s.update {
@@ -2001,6 +2034,13 @@ impl<'s> Compiler<'s> {
                 None => c(UNDEFINED),
             };
             self.bind_pattern(cx, &d.id, &init, Bind::Lexical)?;
+            // `const a = new Uint8Array(...)`: always that typed array.
+            if let (true, BindingPattern::BindingIdentifier(id), Some(e)) = (constant, &d.id, &d.init) {
+                if let Some(kind) = self.typed_array_kind(cx, e) {
+                    let view = View::load(&mut cx.fb, &init, Some(kind));
+                    cx.scopes.last_mut().unwrap().get_mut(id.name.as_str()).unwrap().view = Some(view);
+                }
+            }
         }
         Ok(())
     }
@@ -2234,6 +2274,13 @@ impl<'s> Compiler<'s> {
     fn expr(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
         // Numbers stay unboxed inside typed expressions (typed.rs).
         if !matches!(e, Expression::NumericLiteral(_) | Expression::Identifier(_)) {
+            if let Expression::ComputedMemberExpression(m) = e {
+                if !m.optional {
+                    if let Some(v) = self.view_read_boxed(cx, &m.object, &m.expression)? {
+                        return Ok(v);
+                    }
+                }
+            }
             if let Some(t) = self.try_num_compare(cx, e)? {
                 return Ok(cx.fb.value(&format!("select i1 {t}, i64 {}, i64 {}", c(TRUE), c(FALSE))));
             }

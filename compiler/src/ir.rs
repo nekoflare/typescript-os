@@ -166,6 +166,10 @@ impl FunctionBuilder {
         t
     }
 
+    pub fn is_terminated(&self) -> bool {
+        self.terminated
+    }
+
     pub fn terminate(&mut self, instr: &str) {
         self.emit(instr);
         self.terminated = true;

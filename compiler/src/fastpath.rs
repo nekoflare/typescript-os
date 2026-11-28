@@ -25,6 +25,8 @@ pub const DECLS: &[&str] = &[
     "declare double @llvm.maxnum.f64(double, double)",
     "declare double @llvm.minnum.f64(double, double)",
     "declare double @llvm.roundeven.f64(double)",
+    "declare double @llvm.floor.f64(double)",
+    "declare double @llvm.ceil.f64(double)",
     "declare double @js_to_number(i64)",
     "declare i32 @jsos_double_to_int32(double)",
     "declare double @jsos_fmod(double, double)",
