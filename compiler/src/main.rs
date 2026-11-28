@@ -5,6 +5,7 @@
 mod codegen;
 mod fastpath;
 mod numeric;
+mod symbols;
 mod ir;
 mod value;
 

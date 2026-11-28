@@ -112,3 +112,24 @@ function perBinding() {
   return w;
 }
 p(perBinding());
+
+// Captured and volatile are decided per binding too.
+function shadowCapture() {
+  let x = 1; // the arrow's x is its own parameter: this one isn't captured
+  const f = (x) => x * 2;
+  for (let i = 0; i < 3; i++) x += f(i);
+  let y = 0;
+  try { y = 5; throw new Error("e"); } catch (e) { y += 1; }
+  let z = 0;
+  try { z = 1; z = 2; } finally { z += 10; }
+  return [x, y, z].join(" ");
+}
+p(shadowCapture());
+function deep() {
+  let n = 1;
+  const outer = () => () => n++;
+  const g = outer();
+  g(); g();
+  return n;
+}
+p(deep());

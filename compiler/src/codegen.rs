@@ -28,6 +28,9 @@ use oxc_syntax::operator::{
 use oxc_syntax::scope::ScopeFlags;
 
 use crate::ir::{FunctionBuilder, ModuleBuilder};
+use crate::symbols::Symbols;
+use oxc_syntax::symbol::SymbolId;
+use std::rc::Rc;
 
 mod typed;
 use typed::{box_double, View};
@@ -442,7 +445,7 @@ impl<'a> Visit<'a> for NestedNames {
 }
 
 /// The names of a function that always hold numbers (numeric.rs).
-fn numeric_fn(src: &FnSrc, excluded: &HashSet<String>, scoping: &oxc_semantic::Scoping) -> HashSet<Span> {
+fn numeric_fn(src: &FnSrc, excluded: &dyn Fn(SymbolId) -> bool, scoping: &oxc_semantic::Scoping) -> HashSet<Span> {
     crate::numeric::numeric_bindings(
         &|v| {
             if let Some(p) = src.params {
@@ -479,26 +482,6 @@ fn uses_arguments(f: &FnSrc) -> bool {
     let mut finder = Finder(false);
     f.visit(&mut finder);
     finder.0
-}
-
-/// Every name assigned to anywhere in the program (`x = ...`, `x++`, ...).
-fn assigned_names(program: &Program) -> HashSet<String> {
-    struct Assigned(HashSet<String>);
-    impl<'a> Visit<'a> for Assigned {
-        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-            if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it {
-                self.0.insert(id.name.to_string());
-            }
-            walk::walk_simple_assignment_target(self, it);
-        }
-        fn visit_assignment_target_property_identifier(&mut self, it: &AssignmentTargetPropertyIdentifier<'a>) {
-            self.0.insert(it.binding.name.to_string());
-            walk::walk_assignment_target_property_identifier(self, it);
-        }
-    }
-    let mut v = Assigned(HashSet::new());
-    v.visit_program(program);
-    v.0
 }
 
 /// Whether `e` is an anonymous function or arrow, which takes its name from
@@ -551,6 +534,8 @@ struct Binding {
     /// The counter of a counted loop while it runs (typed.rs): an `i32`
     /// slot that holds its value instead of `ptr`.
     int_slot: Option<String>,
+    /// Its symbol (oxc_semantic), unless codegen made it up (`this`, ...).
+    sym: Option<SymbolId>,
 }
 
 /// Whether a binding is known to be initialised at the code being compiled
@@ -690,10 +675,11 @@ struct FnCtx {
     fn_scope: usize,
     /// In `jsos_main` only: top-level names that live in LLVM globals.
     module_globals: HashMap<String, String>,
-    /// Names mentioned by nested functions: bindings with these are boxed.
+    /// Names mentioned by nested functions: the bindings codegen makes up
+    /// (`this`, `arguments`, home objects) with these are boxed. Bindings
+    /// with symbols are boxed when `symbols` says they are captured.
     boxed: HashSet<String>,
-    /// Names assigned in `try` blocks: bindings with these are volatile.
-    volatile: HashSet<String>,
+    symbols: Rc<Symbols>,
     /// Declarations of bindings that always hold numbers (numeric.rs): their slots are doubles.
     numeric: HashSet<Span>,
     /// Compiling the generic copy of a versioned loop: loops inside it
@@ -711,7 +697,7 @@ struct FnCtx {
 
 impl FnCtx {
     /// Top-level code. Declarations in its outermost scope become globals.
-    fn new_main(module_globals: HashMap<String, String>, boxed: HashSet<String>, volatile: HashSet<String>) -> Self {
+    fn new_main(module_globals: HashMap<String, String>, boxed: HashSet<String>, symbols: Rc<Symbols>) -> Self {
         Self {
             fb: FunctionBuilder::new("void @jsos_main()".into()),
             scopes: vec![HashMap::new()],
@@ -720,7 +706,7 @@ impl FnCtx {
             fn_scope: 0,
             module_globals,
             boxed,
-            volatile,
+            symbols,
             numeric: HashSet::new(),
             no_loop_versions: false,
             cleanups: vec![],
@@ -736,10 +722,10 @@ impl FnCtx {
         signature: String,
         mut module: HashMap<String, Binding>,
         boxed: HashSet<String>,
-        volatile: HashSet<String>,
+        symbols: Rc<Symbols>,
     ) -> Self {
-        for (name, b) in module.iter_mut() {
-            b.volatile = volatile.contains(name);
+        for b in module.values_mut() {
+            b.volatile = b.sym.is_some_and(|s| symbols.is_volatile(s));
         }
         Self {
             fb: FunctionBuilder::new(signature),
@@ -749,7 +735,7 @@ impl FnCtx {
             fn_scope: 2,
             module_globals: HashMap::new(),
             boxed,
-            volatile,
+            symbols,
             numeric: HashSet::new(),
             no_loop_versions: false,
             cleanups: vec![],
@@ -762,16 +748,20 @@ impl FnCtx {
     /// Storage for a new binding in the innermost scope: a global at the
     /// top level of the module, else a stack slot (holding a fresh box, if
     /// a nested function may capture it).
-    fn new_binding(&mut self, name: &str, constant: bool, init: Init, numeric: bool) -> Binding {
+    /// `decl`: the span of its declaration's binding identifier, if any.
+    fn new_binding(&mut self, name: &str, constant: bool, init: Init, numeric: bool, decl: Option<Span>) -> Binding {
+        let sym = decl.and_then(|d| self.symbols.symbol(d));
+        let volatile = sym.is_some_and(|s| self.symbols.is_volatile(s));
         if let Some(g) = self.module_globals.get(name).filter(|_| self.scopes.len() == 1) {
-            let volatile = self.volatile.contains(name);
-            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false, view: None, int_slot: None };
+            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false, view: None, int_slot: None, sym };
         }
-        let boxed = self.boxed.contains(name);
-        let volatile = self.volatile.contains(name);
+        let boxed = match sym {
+            Some(s) => self.symbols.is_captured(s),
+            None => self.boxed.contains(name),
+        };
         if numeric && !boxed && !volatile && init != Init::Unknown {
             let ptr = self.fb.alloca_double(name);
-            return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None };
+            return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None, sym };
         }
         let ptr = self.fb.alloca(name);
         if boxed {
@@ -779,7 +769,7 @@ impl FnCtx {
             let vol = if volatile { "volatile " } else { "" };
             self.fb.emit(&format!("store {vol}i64 {b}, ptr {ptr}"));
         }
-        Binding { ptr, constant, init, boxed, direct: None, volatile, numeric: false, view: None, int_slot: None }
+        Binding { ptr, constant, init, boxed, direct: None, volatile, numeric: false, view: None, int_slot: None, sym }
     }
 
     /// Give a boxed binding a fresh box holding its current value (a new
@@ -807,7 +797,7 @@ impl FnCtx {
             return err(span, format!("declaring `{name}` twice in one scope is not supported yet"));
         }
         let numeric = self.numeric.contains(&span);
-        let b = self.new_binding(name, constant, init, numeric);
+        let b = self.new_binding(name, constant, init, numeric, Some(span));
         self.scopes.last_mut().unwrap().insert(name.to_string(), b.clone());
         Ok(b)
     }
@@ -823,8 +813,8 @@ pub struct Compiler<'s> {
     module_bindings: HashMap<String, Binding>,
     /// Names of top-level functions and imports.
     module_functions: HashSet<String>,
-    /// Names assigned anywhere: top-level functions with these aren't called directly.
-    assigned: HashSet<String>,
+    /// Captured, volatile and assigned bindings (symbols.rs).
+    symbols: Rc<Symbols>,
     /// Descriptor of each intrinsic's wrapper function, made on first import.
     intrinsic_descs: HashMap<&'static str, String>,
     next_fn: usize,
@@ -842,10 +832,15 @@ impl<'s> Compiler<'s> {
             scoping,
             module_bindings: HashMap::new(),
             module_functions: HashSet::new(),
-            assigned: HashSet::new(),
+            symbols: Rc::default(),
             intrinsic_descs: HashMap::new(),
             next_fn: 0,
         }
+    }
+
+    /// Bindings that can't live in numeric slots: boxed or volatile ones.
+    fn excluded(&self, sym: SymbolId) -> bool {
+        self.symbols.is_captured(sym) || self.symbols.is_volatile(sym)
     }
 
     pub fn compile(mut self, program: &Program) -> Result<String> {
@@ -862,7 +857,7 @@ impl<'s> Compiler<'s> {
         for g in BUILTIN_GLOBALS {
             self.module.declare(&format!("@jsos_global_{g} = external global i64"));
         }
-        self.assigned = assigned_names(program);
+        self.symbols = Rc::new(Symbols::analyze(program, self.scoping));
 
         // Pass 1: imports and (hoisted) top-level function declarations.
         // Each gets a global holding its function object, made at start-up.
@@ -899,14 +894,15 @@ impl<'s> Compiler<'s> {
         let mut cx = FnCtx::new_main(
             self.module_bindings.iter().map(|(n, b)| (n.clone(), b.ptr.clone())).collect(),
             nested.0,
-            try_assigned_names(&program.body),
+            self.symbols.clone(),
         );
-        let excluded: HashSet<String> =
-            cx.boxed.iter().chain(&cx.volatile).chain(self.module_bindings.keys()).cloned().collect();
+        // Top-level bindings are LLVM globals, never numeric slots.
+        let root = self.scoping.root_scope_id();
+        let excluded = |sym| self.excluded(sym) || self.scoping.symbol_scope_id(sym) == root;
         cx.numeric = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, self.scoping);
         for name in &self.module_functions {
             let mut b = self.module_bindings[name].clone();
-            b.volatile = cx.volatile.contains(name);
+            b.volatile = b.sym.is_some_and(|s| self.symbols.is_volatile(s));
             cx.scopes[0].insert(name.clone(), b);
         }
         cx.fb.emit("call void @jsos_runtime_init()");
@@ -961,12 +957,10 @@ impl<'s> Compiler<'s> {
                 return err(s.span, format!("unknown intrinsic `{imported}`"));
             };
             let local = s.local.name.to_string();
-            if self.module_bindings.contains_key(&local) {
-                return err(s.local.span, format!("duplicate import `{local}`"));
-            }
             let ptr = self.module_global(&local, UNDEFINED);
             let direct = Some(Direct::Intrinsic(name, arity));
-            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None });
+            let sym = Some(s.local.symbol_id());
+            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym });
             self.module_functions.insert(local.clone());
             out.push((local, self.intrinsic_wrapper(name, arity)));
         }
@@ -992,23 +986,24 @@ impl<'s> Compiler<'s> {
         let id = f.id.as_ref().unwrap();
         let name = id.name.to_string();
         let ptr = self.module_global(&name, UNDEFINED);
-        let direct = (!self.assigned.contains(&name)).then(|| Direct::Function(format!("@\"js.{name}\"")));
-        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None });
+        let sym = id.symbol_id();
+        let direct = (!self.symbols.is_mutated(sym)).then(|| Direct::Function(format!("@\"js.{name}\"")));
+        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym: Some(sym) });
         self.module_functions.insert(name);
     }
 
     fn register_module_bindings(&mut self, program: &Program) {
-        // (name, constant, lexical)
-        let mut names: Vec<(String, bool, bool)> = Vec::new();
+        // (span, name, constant, lexical)
+        let mut names: Vec<(Span, String, bool, bool)> = Vec::new();
         for stmt in &program.body {
-            for (_, name, constant) in lexical_names(stmt) {
-                names.push((name, constant, true));
+            for (span, name, constant) in lexical_names(stmt) {
+                names.push((span, name, constant, true));
             }
         }
-        for (_, name) in var_names(&program.body) {
-            names.push((name, false, false));
+        for (span, name) in var_names(&program.body) {
+            names.push((span, name, false, false));
         }
-        for (name, constant, lexical) in names {
+        for (span, name, constant, lexical) in names {
             if self.module_bindings.contains_key(&name) {
                 continue; // `var` twice (oxc_semantic rejects the other clashes)
             }
@@ -1016,7 +1011,8 @@ impl<'s> Compiler<'s> {
             // for `HOLE` at run time.
             let (value, init) = if lexical { (HOLE, Init::Unknown) } else { (UNDEFINED, Init::Yes) };
             let ptr = self.module_global(&name, value);
-            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None });
+            let sym = self.symbols.symbol(span);
+            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym });
         }
     }
 
@@ -1061,17 +1057,13 @@ impl<'s> Compiler<'s> {
             self.next_fn += 1;
             format!("@\"js.{clean}.{}\"", self.next_fn - 1)
         });
-        let volatile = match &src.body {
-            Some(FnBody::Block(b)) => try_assigned_names(&b.statements),
-            _ => HashSet::new(),
-        };
         let mut cx = FnCtx::new_function(
             format!("i64 {code}({FN_PARAMS})"),
             self.module_bindings.clone(),
             nested_names_fn(src),
-            volatile,
+            self.symbols.clone(),
         );
-        cx.numeric = numeric_fn(src, &cx.boxed.union(&cx.volatile).cloned().collect(), self.scoping);
+        cx.numeric = numeric_fn(src, &|sym| self.excluded(sym), self.scoping);
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
 
@@ -1091,7 +1083,7 @@ impl<'s> Compiler<'s> {
                     let ptr = cx.fb.alloca(n);
                     cx.fb.emit(&format!("store i64 {bx}, ptr {ptr}"));
                     let init = if b.init == Init::Yes { Init::Yes } else { Init::Unknown };
-                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false, view: None, int_slot: None };
+                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym: None };
                     cx.scopes[1].insert(n.clone(), own);
                 }
             }
@@ -1316,7 +1308,7 @@ impl<'s> Compiler<'s> {
     // as jsos_setjmp saved them, but LLVM sees no edge from the try block to
     // the catch block, only one from the jsos_setjmp call: it would let the
     // catch block see a variable as it was before the try, from a register.
-    // So variables assigned in try blocks are volatile (`try_assigned_names`),
+    // So variables assigned in try blocks are volatile (symbols.rs),
     // as C requires around setjmp, and always read from their stack slots.
 
     /// Register a handler: returns the handler's alloca and the label where
@@ -3126,55 +3118,6 @@ fn static_key(key: &PropertyKey) -> Option<Vec<u16>> {
     }
 }
 
-/// Names assigned in `try` blocks (and catch blocks, which a finally block
-/// covers) in this code, not in nested functions: the bindings a throw may
-/// leave changed since the jsos_setjmp of a handler (see `try_stmt`).
-fn try_assigned_names(stmts: &[Statement]) -> HashSet<String> {
-    struct Assigned {
-        in_try: usize,
-        names: HashSet<String>,
-    }
-    impl<'a> Visit<'a> for Assigned {
-        fn visit_try_statement(&mut self, it: &TryStatement<'a>) {
-            self.in_try += 1;
-            self.visit_block_statement(&it.block);
-            if let Some(h) = &it.handler {
-                self.visit_catch_clause(h);
-            }
-            self.in_try -= 1;
-            if let Some(f) = &it.finalizer {
-                self.visit_block_statement(f);
-            }
-        }
-        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-            if let (SimpleAssignmentTarget::AssignmentTargetIdentifier(id), true) = (it, self.in_try > 0) {
-                self.names.insert(id.name.to_string());
-            }
-            walk::walk_simple_assignment_target(self, it);
-        }
-        fn visit_assignment_target_property_identifier(&mut self, it: &AssignmentTargetPropertyIdentifier<'a>) {
-            if self.in_try > 0 {
-                self.names.insert(it.binding.name.to_string());
-            }
-            walk::walk_assignment_target_property_identifier(self, it);
-        }
-        fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-            // `var`s belong to the function, so they outlive the try block.
-            if self.in_try > 0 && it.kind == VariableDeclarationKind::Var {
-                let mut names = Vec::new();
-                it.declarations.iter().for_each(|d| pattern_names(&d.id, &mut names));
-                self.names.extend(names.into_iter().map(|(_, n)| n));
-            }
-            walk::walk_variable_declaration(self, it);
-        }
-        fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
-        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
-    }
-    let mut v = Assigned { in_try: 0, names: HashSet::new() };
-    stmts.iter().for_each(|s| v.visit_statement(s));
-    v.names
-}
-
 fn has_spread(arguments: &[Argument]) -> bool {
     arguments.iter().any(|a| matches!(a, Argument::SpreadElement(_)))
 }
@@ -3232,11 +3175,11 @@ fn lexical_names(stmt: &Statement) -> Vec<(Span, String, bool)> {
 /// Declare every `var` in `stmts` (not inside nested functions) in the
 /// function scope, initialised to `undefined`. Parameters keep their value.
 fn hoist_vars(cx: &mut FnCtx, stmts: &[Statement]) {
-    for (_, name) in var_names(stmts) {
+    for (span, name) in var_names(stmts) {
         let scope = cx.fn_scope;
         if !cx.scopes[scope].contains_key(name.as_str()) {
             // Declared into the function scope, which is innermost here.
-            let b = cx.new_binding(&name, false, Init::Yes, false);
+            let b = cx.new_binding(&name, false, Init::Yes, false, Some(span));
             write_binding(&mut cx.fb, &b, &c(UNDEFINED));
             cx.scopes[scope].insert(name, b);
         }

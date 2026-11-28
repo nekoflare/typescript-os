@@ -10,9 +10,9 @@
 //!   `var`, which starts out undefined, a parameter, a function, a class, a
 //!   catch parameter, a destructured name, a `for-in`/`for-of` head or `let x;`);
 //! - it isn't assigned by destructuring or as a `for-in`/`for-of` target;
-//! - nested functions don't mention its name and no `try` block assigns it
-//!   (the caller passes those names as `excluded`: codegen boxes them, or
-//!   makes them volatile, by name);
+//! - no nested function refers to it and no `try` block assigns it (the
+//!   caller passes those as `excluded`: codegen boxes them, or makes them
+//!   volatile; see symbols.rs);
 //! - every initialiser and assignment is a numeric expression (`is_num`),
 //!   assuming the same of the other candidates: the largest such set is
 //!   found by removing bindings until nothing changes.
@@ -82,11 +82,11 @@ pub fn always_number(op: BinaryOperator) -> bool {
 
 /// The declarations (spans of their binding identifiers) of the numeric
 /// bindings in a function's own code, which `visit` walks (its parameters
-/// and body, or the top-level statements). `excluded`: names that are boxed,
-/// volatile or module globals.
+/// and body, or the top-level statements). `excluded`: bindings that are
+/// boxed, volatile or module globals.
 pub fn numeric_bindings(
     visit: &dyn Fn(&mut dyn VisitDyn),
-    excluded: &HashSet<String>,
+    excluded: &dyn Fn(SymbolId) -> bool,
     scoping: &Scoping,
 ) -> HashSet<Span> {
     // Pass 1: candidates, and bindings some other form rules out.
@@ -95,7 +95,7 @@ pub fn numeric_bindings(
     let declared = std::mem::take(&mut scan.declared);
     let mut num: HashSet<SymbolId> = declared
         .keys()
-        .filter(|sym| !scan.bad.contains(sym) && !excluded.contains(scoping.symbol_name(**sym)))
+        .filter(|sym| !scan.bad.contains(sym) && !excluded(**sym))
         .copied()
         .collect();
     // Pass 2..: drop bindings with a non-numeric initialiser or assignment.
@@ -241,8 +241,8 @@ impl<'a> Visit<'a> for Scan<'_> {
         walk::walk_assignment_target_property_identifier(self, p);
     }
 
-    // Nested functions have their own bindings; what they mention of ours
-    // is boxed (excluded by name).
+    // Nested functions have their own bindings; what they refer to of ours
+    // is boxed (excluded).
     fn visit_function(&mut self, f: &Function<'a>, _: ScopeFlags) {
         if let Some(id) = &f.id {
             self.bad.insert(id.symbol_id());
