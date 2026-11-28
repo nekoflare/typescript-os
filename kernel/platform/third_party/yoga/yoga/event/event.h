@@ -11,7 +11,6 @@
 
 #include <array>
 #include <cstdint>
-#include <functional>
 #include <vector>
 
 namespace facebook::yoga {
@@ -62,7 +61,9 @@ struct YG_EXPORT Event {
   };
   class Data;
   using Subscriber = void(YGNodeConstRef, Type, Data);
-  using Subscribers = std::vector<std::function<Subscriber>>;
+  // jsOS: plain functions rather than std::function (the kernel's C++ has no
+  // <functional>).
+  using Subscribers = std::vector<Subscriber*>;
 
   template <Type E>
   struct TypedData {};
@@ -82,7 +83,7 @@ struct YG_EXPORT Event {
 
   static void reset();
 
-  static void subscribe(std::function<Subscriber>&& subscriber);
+  static void subscribe(Subscriber* subscriber);
 
   template <Type E>
   static void publish(YGNodeConstRef node, const TypedData<E>& eventData = {}) {

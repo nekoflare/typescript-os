@@ -1,0 +1,13 @@
+// assert: a trap with the expression and where it is (no include guard:
+// each inclusion follows NDEBUG as it is then, as the standard says).
+#include <__jsos>
+
+#undef assert
+#ifdef NDEBUG
+#define assert(e) ((void)0)
+#else
+#define __JSOS_STR2(x) #x
+#define __JSOS_STR(x) __JSOS_STR2(x)
+#define assert(e) \
+  ((e) ? (void)0 : jsos_trap("assertion failed: " #e " (" __FILE__ ":" __JSOS_STR(__LINE__) ")"))
+#endif

@@ -1,0 +1,89 @@
+// unique_ptr for single objects (no arrays), make_unique and addressof.
+#ifndef JSOS_STD_MEMORY
+#define JSOS_STD_MEMORY
+
+#include <cstddef>
+#include <new>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+template <class T>
+constexpr T* addressof(T& r) noexcept {
+  return __builtin_addressof(r);
+}
+
+template <class T>
+struct default_delete {
+  static_assert(!is_array_v<T>, "unique_ptr<T[]> isn't supported");
+  constexpr default_delete() noexcept = default;
+  template <class U>
+    requires is_convertible_v<U*, T*>
+  constexpr default_delete(const default_delete<U>&) noexcept {}
+  constexpr void operator()(T* p) const { delete p; }
+};
+
+template <class T, class D = default_delete<T>>
+class unique_ptr {
+  T* p_ = nullptr;
+  [[no_unique_address]] D d_;
+
+  template <class, class>
+  friend class unique_ptr;
+
+ public:
+  using pointer = T*;
+  using element_type = T;
+  using deleter_type = D;
+
+  constexpr unique_ptr() noexcept = default;
+  constexpr unique_ptr(nullptr_t) noexcept {}
+  constexpr explicit unique_ptr(T* p) noexcept : p_(p) {}
+  constexpr unique_ptr(unique_ptr&& other) noexcept : p_(other.release()), d_(std::move(other.d_)) {}
+  template <class U, class E>
+    requires is_convertible_v<U*, T*>
+  constexpr unique_ptr(unique_ptr<U, E>&& other) noexcept : p_(other.release()), d_(std::move(other.d_)) {}
+  unique_ptr(const unique_ptr&) = delete;
+  unique_ptr& operator=(const unique_ptr&) = delete;
+  constexpr ~unique_ptr() {
+    if (p_) d_(p_);
+  }
+
+  constexpr unique_ptr& operator=(unique_ptr&& other) noexcept {
+    reset(other.release());
+    d_ = std::move(other.d_);
+    return *this;
+  }
+  constexpr unique_ptr& operator=(nullptr_t) noexcept {
+    reset();
+    return *this;
+  }
+
+  constexpr T* get() const noexcept { return p_; }
+  constexpr T& operator*() const noexcept { return *p_; }
+  constexpr T* operator->() const noexcept { return p_; }
+  constexpr explicit operator bool() const noexcept { return p_ != nullptr; }
+  constexpr D& get_deleter() noexcept { return d_; }
+
+  constexpr T* release() noexcept { return std::exchange(p_, nullptr); }
+  constexpr void reset(T* p = nullptr) noexcept {
+    T* old = std::exchange(p_, p);
+    if (old) d_(old);
+  }
+  constexpr void swap(unique_ptr& other) noexcept {
+    std::swap(p_, other.p_);
+    std::swap(d_, other.d_);
+  }
+
+  friend constexpr bool operator==(const unique_ptr& a, nullptr_t) noexcept { return a.p_ == nullptr; }
+  friend constexpr bool operator==(const unique_ptr& a, const unique_ptr& b) noexcept { return a.p_ == b.p_; }
+};
+
+template <class T, class... Args>
+  requires(!is_array_v<T>)
+constexpr unique_ptr<T> make_unique(Args&&... args) {
+  return unique_ptr<T>(new T(std::forward<Args>(args)...));
+}
+} // namespace std
+
+#endif

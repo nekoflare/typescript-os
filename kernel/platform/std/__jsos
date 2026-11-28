@@ -1,0 +1,8 @@
+// Shared by the kernel's C++ headers: the trap they fail with (where the
+// standard library would throw; platform/boot.c).
+#ifndef JSOS_STD_JSOS
+#define JSOS_STD_JSOS
+
+extern "C" [[noreturn]] void jsos_trap(const char* msg);
+
+#endif

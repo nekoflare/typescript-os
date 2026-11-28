@@ -1,0 +1,60 @@
+// The math Yoga uses: classification, abs, rounding and fmod, for float and
+// double. All but fmod are clang builtins, which compile to instructions
+// (built with -fno-math-errno); fmod and fmodf are C functions
+// (platform/cxx.cpp). As with a C library's math.h, the double functions are
+// also in the global namespace.
+#ifndef JSOS_STD_CMATH
+#define JSOS_STD_CMATH
+
+#include <limits>
+
+extern "C" {
+double fmod(double x, double y);
+float fmodf(float x, float y);
+}
+
+namespace std {
+#define JSOS_STD_CLASSIFY(name, builtin)                     \
+  constexpr bool name(float x) noexcept { return builtin(x); } \
+  constexpr bool name(double x) noexcept { return builtin(x); }
+JSOS_STD_CLASSIFY(isnan, __builtin_isnan)
+JSOS_STD_CLASSIFY(isinf, __builtin_isinf)
+JSOS_STD_CLASSIFY(isfinite, __builtin_isfinite)
+JSOS_STD_CLASSIFY(signbit, __builtin_signbit)
+#undef JSOS_STD_CLASSIFY
+
+// Not constexpr: clang can't evaluate all of these builtins at compile time.
+#define JSOS_STD_UNARY(name, fbuiltin, dbuiltin)                   \
+  inline float name(float x) noexcept { return fbuiltin(x); }    \
+  inline double name(double x) noexcept { return dbuiltin(x); }
+JSOS_STD_UNARY(fabs, __builtin_fabsf, __builtin_fabs)
+JSOS_STD_UNARY(floor, __builtin_floorf, __builtin_floor)
+JSOS_STD_UNARY(ceil, __builtin_ceilf, __builtin_ceil)
+JSOS_STD_UNARY(round, __builtin_roundf, __builtin_round)
+JSOS_STD_UNARY(trunc, __builtin_truncf, __builtin_trunc)
+JSOS_STD_UNARY(sqrt, __builtin_elementwise_sqrt, __builtin_elementwise_sqrt)
+#undef JSOS_STD_UNARY
+
+constexpr float abs(float x) noexcept { return __builtin_fabsf(x); }
+constexpr double abs(double x) noexcept { return __builtin_fabs(x); }
+constexpr int abs(int x) noexcept { return x < 0 ? -x : x; }
+constexpr long abs(long x) noexcept { return x < 0 ? -x : x; }
+constexpr long long abs(long long x) noexcept { return x < 0 ? -x : x; }
+
+constexpr float fmax(float a, float b) noexcept { return __builtin_fmaxf(a, b); }
+constexpr double fmax(double a, double b) noexcept { return __builtin_fmax(a, b); }
+constexpr float fmin(float a, float b) noexcept { return __builtin_fminf(a, b); }
+constexpr double fmin(double a, double b) noexcept { return __builtin_fmin(a, b); }
+
+using ::fmod;
+inline float fmod(float x, float y) noexcept { return ::fmodf(x, y); }
+} // namespace std
+
+using std::ceil;
+using std::fabs;
+using std::floor;
+using std::round;
+using std::sqrt;
+using std::trunc;
+
+#endif

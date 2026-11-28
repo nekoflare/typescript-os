@@ -7,9 +7,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <forward_list>
+#include <iterator>
 #include <utility>
+#include <vector>
 
 #include <yoga/enums/Display.h>
 
@@ -66,10 +68,10 @@ class LayoutableChildren {
           *this = Iterator{};
         } else {
           // pop and restore the latest backtrack entry
-          const auto& back = backtrack_.front();
+          const auto& back = backtrack_.back();
           node_ = back.first;
           childIndex_ = back.second;
-          backtrack_.pop_front();
+          backtrack_.pop_back();
 
           // go to the next node
           next();
@@ -94,7 +96,7 @@ class LayoutableChildren {
         // if it has display: contents set, it shouldn't be returned but its
         // children should in its place push the current node and child index
         // so that the current state can be restored when backtracking
-        backtrack_.push_front({node_, childIndex_});
+        backtrack_.push_back({node_, childIndex_});
         // traverse the child
         node_ = currentNode;
         childIndex_ = 0;
@@ -112,13 +114,16 @@ class LayoutableChildren {
 
     const T* node_{nullptr};
     size_t childIndex_{0};
-    std::forward_list<std::pair<const T*, size_t>> backtrack_;
+    // jsOS: a vector used as a stack (its back is the top) rather than a
+    // forward_list, which the kernel's C++ doesn't have.
+    std::vector<std::pair<const T*, size_t>> backtrack_;
 
     friend LayoutableChildren;
   };
 
   explicit LayoutableChildren(const T* node) : node_(node) {
-    static_assert(std::input_iterator<LayoutableChildren<T>::Iterator>);
+    // jsOS: no static_assert(std::input_iterator<Iterator>): the kernel's
+    // C++ has the iterator tags but not the iterator concepts.
     static_assert(
         std::is_base_of<Node, T>::value,
         "Type parameter of LayoutableChildren must derive from yoga::Node");

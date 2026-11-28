@@ -1,0 +1,124 @@
+// std::bitset: N bits in 64-bit words. test() and set()/reset() out of range
+// trap; no string conversions.
+#ifndef JSOS_STD_BITSET
+#define JSOS_STD_BITSET
+
+#include <__jsos>
+#include <cstddef>
+
+namespace std {
+template <size_t N>
+class bitset {
+  using word = unsigned long long;
+  static constexpr size_t WORDS = N == 0 ? 1 : (N + 63) / 64;
+  word w_[WORDS] = {};
+
+  static constexpr word mask(size_t pos) { return word(1) << (pos % 64); }
+  static constexpr void check(size_t pos) {
+    if (pos >= N) jsos_trap("std::bitset: position out of range");
+  }
+  constexpr void trim() {
+    if constexpr (N % 64 != 0) w_[WORDS - 1] &= (word(1) << (N % 64)) - 1;
+  }
+
+ public:
+  class reference {
+    friend class bitset;
+    word* w_;
+    word mask_;
+    constexpr reference(word* w, word mask) : w_(w), mask_(mask) {}
+
+   public:
+    constexpr reference(const reference&) = default;
+    constexpr reference& operator=(bool x) noexcept {
+      if (x)
+        *w_ |= mask_;
+      else
+        *w_ &= ~mask_;
+      return *this;
+    }
+    constexpr reference& operator=(const reference& x) noexcept { return *this = bool(x); }
+    constexpr operator bool() const noexcept { return (*w_ & mask_) != 0; }
+    constexpr bool operator~() const noexcept { return (*w_ & mask_) == 0; }
+    constexpr reference& flip() noexcept {
+      *w_ ^= mask_;
+      return *this;
+    }
+  };
+
+  constexpr bitset() noexcept = default;
+  constexpr bitset(unsigned long long value) noexcept {
+    w_[0] = value;
+    trim();
+  }
+
+  constexpr size_t size() const noexcept { return N; }
+
+  constexpr bool operator[](size_t pos) const { return (w_[pos / 64] & mask(pos)) != 0; }
+  constexpr reference operator[](size_t pos) { return reference(&w_[pos / 64], mask(pos)); }
+  constexpr bool test(size_t pos) const {
+    check(pos);
+    return (*this)[pos];
+  }
+
+  constexpr bitset& set() noexcept {
+    for (word& w : w_) w = ~word(0);
+    trim();
+    return *this;
+  }
+  constexpr bitset& set(size_t pos, bool value = true) {
+    check(pos);
+    (*this)[pos] = value;
+    return *this;
+  }
+  constexpr bitset& reset() noexcept {
+    for (word& w : w_) w = 0;
+    return *this;
+  }
+  constexpr bitset& reset(size_t pos) { return set(pos, false); }
+  constexpr bitset& flip() noexcept {
+    for (word& w : w_) w = ~w;
+    trim();
+    return *this;
+  }
+  constexpr bitset& flip(size_t pos) {
+    check(pos);
+    w_[pos / 64] ^= mask(pos);
+    return *this;
+  }
+
+  constexpr size_t count() const noexcept {
+    size_t n = 0;
+    for (word w : w_) n += static_cast<size_t>(__builtin_popcountll(w));
+    return n;
+  }
+  constexpr bool any() const noexcept { return count() != 0; }
+  constexpr bool none() const noexcept { return count() == 0; }
+  constexpr bool all() const noexcept { return count() == N; }
+
+  constexpr bitset& operator&=(const bitset& o) noexcept {
+    for (size_t i = 0; i < WORDS; i++) w_[i] &= o.w_[i];
+    return *this;
+  }
+  constexpr bitset& operator|=(const bitset& o) noexcept {
+    for (size_t i = 0; i < WORDS; i++) w_[i] |= o.w_[i];
+    return *this;
+  }
+  constexpr bitset& operator^=(const bitset& o) noexcept {
+    for (size_t i = 0; i < WORDS; i++) w_[i] ^= o.w_[i];
+    return *this;
+  }
+  constexpr bitset operator~() const noexcept { return bitset(*this).flip(); }
+
+  friend constexpr bool operator==(const bitset& a, const bitset& b) noexcept {
+    for (size_t i = 0; i < WORDS; i++)
+      if (a.w_[i] != b.w_[i]) return false;
+    return true;
+  }
+  friend constexpr bitset operator&(bitset a, const bitset& b) noexcept { return a &= b; }
+  friend constexpr bitset operator|(bitset a, const bitset& b) noexcept { return a |= b; }
+  friend constexpr bitset operator^(bitset a, const bitset& b) noexcept { return a ^= b; }
+};
+} // namespace std
+
+#endif

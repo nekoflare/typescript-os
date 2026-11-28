@@ -6,7 +6,11 @@
  */
 
 #include <exception>
+// jsOS: only with exceptions, like the throw below (the kernel's C++ has no
+// <stdexcept>).
+#if defined(__cpp_exceptions)
 #include <stdexcept>
+#endif
 
 #include <yoga/config/Config.h>
 #include <yoga/debug/AssertFatal.h>

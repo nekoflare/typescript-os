@@ -1,0 +1,93 @@
+// numeric_limits for the arithmetic types, from clang's predefined macros.
+#ifndef JSOS_STD_LIMITS
+#define JSOS_STD_LIMITS
+
+#include <type_traits>
+
+namespace std {
+template <class T>
+struct numeric_limits {
+  static constexpr bool is_specialized = false;
+};
+
+template <class T, T Min, T Max, int Digits>
+struct __jsos_int_limits {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = Min < 0;
+  static constexpr bool is_integer = true;
+  static constexpr bool is_exact = true;
+  static constexpr bool has_infinity = false;
+  static constexpr bool has_quiet_NaN = false;
+  static constexpr int digits = Digits;
+  static constexpr T min() noexcept { return Min; }
+  static constexpr T max() noexcept { return Max; }
+  static constexpr T lowest() noexcept { return Min; }
+};
+
+#define JSOS_STD_SIGNED(T, MAX) \
+  template <>                   \
+  struct numeric_limits<T> : __jsos_int_limits<T, -(MAX) - 1, MAX, sizeof(T) * 8 - 1> {};
+#define JSOS_STD_UNSIGNED(T, SMAX) \
+  template <>                      \
+  struct numeric_limits<T> : __jsos_int_limits<T, 0, static_cast<T>(SMAX) * 2u + 1u, sizeof(T) * 8> {};
+JSOS_STD_SIGNED(signed char, __SCHAR_MAX__)
+JSOS_STD_SIGNED(short, __SHRT_MAX__)
+JSOS_STD_SIGNED(int, __INT_MAX__)
+JSOS_STD_SIGNED(long, __LONG_MAX__)
+JSOS_STD_SIGNED(long long, __LONG_LONG_MAX__)
+JSOS_STD_UNSIGNED(unsigned char, __SCHAR_MAX__)
+JSOS_STD_UNSIGNED(unsigned short, __SHRT_MAX__)
+JSOS_STD_UNSIGNED(unsigned int, __INT_MAX__)
+JSOS_STD_UNSIGNED(unsigned long, __LONG_MAX__)
+JSOS_STD_UNSIGNED(unsigned long long, __LONG_LONG_MAX__)
+#undef JSOS_STD_SIGNED
+#undef JSOS_STD_UNSIGNED
+template <>
+struct numeric_limits<bool> : __jsos_int_limits<bool, false, true, 1> {};
+template <>
+struct numeric_limits<char>
+    : conditional_t<(static_cast<char>(-1) < 0), __jsos_int_limits<char, -__SCHAR_MAX__ - 1, __SCHAR_MAX__, 7>,
+                    __jsos_int_limits<char, 0, static_cast<char>(__SCHAR_MAX__ * 2 + 1), 8>> {};
+
+template <class T>
+struct __jsos_float_limits {
+  static constexpr bool is_specialized = true;
+  static constexpr bool is_signed = true;
+  static constexpr bool is_integer = false;
+  static constexpr bool is_exact = false;
+  static constexpr bool has_infinity = true;
+  static constexpr bool has_quiet_NaN = true;
+  static constexpr bool is_iec559 = true;
+};
+
+template <>
+struct numeric_limits<float> : __jsos_float_limits<float> {
+  static constexpr int digits = __FLT_MANT_DIG__;
+  static constexpr float min() noexcept { return __FLT_MIN__; }
+  static constexpr float max() noexcept { return __FLT_MAX__; }
+  static constexpr float lowest() noexcept { return -__FLT_MAX__; }
+  static constexpr float epsilon() noexcept { return __FLT_EPSILON__; }
+  static constexpr float infinity() noexcept { return __builtin_huge_valf(); }
+  static constexpr float quiet_NaN() noexcept { return __builtin_nanf(""); }
+};
+
+template <>
+struct numeric_limits<double> : __jsos_float_limits<double> {
+  static constexpr int digits = __DBL_MANT_DIG__;
+  static constexpr double min() noexcept { return __DBL_MIN__; }
+  static constexpr double max() noexcept { return __DBL_MAX__; }
+  static constexpr double lowest() noexcept { return -__DBL_MAX__; }
+  static constexpr double epsilon() noexcept { return __DBL_EPSILON__; }
+  static constexpr double infinity() noexcept { return __builtin_huge_val(); }
+  static constexpr double quiet_NaN() noexcept { return __builtin_nan(""); }
+};
+
+template <class T>
+struct numeric_limits<const T> : numeric_limits<T> {};
+template <class T>
+struct numeric_limits<volatile T> : numeric_limits<T> {};
+template <class T>
+struct numeric_limits<const volatile T> : numeric_limits<T> {};
+} // namespace std
+
+#endif

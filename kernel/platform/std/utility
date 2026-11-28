@@ -1,0 +1,69 @@
+#ifndef JSOS_STD_UTILITY
+#define JSOS_STD_UTILITY
+
+#include <type_traits>
+
+namespace std {
+template <class T>
+constexpr remove_reference_t<T>&& move(T&& t) noexcept {
+  return static_cast<remove_reference_t<T>&&>(t);
+}
+
+template <class T>
+constexpr T&& forward(remove_reference_t<T>& t) noexcept {
+  return static_cast<T&&>(t);
+}
+template <class T>
+constexpr T&& forward(remove_reference_t<T>&& t) noexcept {
+  return static_cast<T&&>(t);
+}
+
+template <class T>
+constexpr void swap(T& a, T& b) noexcept {
+  T tmp = move(a);
+  a = move(b);
+  b = move(tmp);
+}
+
+template <class T, class U = T>
+constexpr T exchange(T& obj, U&& value) {
+  T old = move(obj);
+  obj = forward<U>(value);
+  return old;
+}
+
+template <class T>
+constexpr underlying_type_t<T> to_underlying(T value) noexcept {
+  return static_cast<underlying_type_t<T>>(value);
+}
+
+template <class T1, class T2>
+struct pair {
+  using first_type = T1;
+  using second_type = T2;
+  T1 first;
+  T2 second;
+
+  constexpr pair() : first(), second() {}
+  constexpr pair(const T1& a, const T2& b) : first(a), second(b) {}
+  template <class U1, class U2>
+  constexpr pair(U1&& a, U2&& b) : first(forward<U1>(a)), second(forward<U2>(b)) {}
+  constexpr pair(const pair&) = default;
+  constexpr pair(pair&&) = default;
+  constexpr pair& operator=(const pair&) = default;
+  constexpr pair& operator=(pair&&) = default;
+
+  friend constexpr bool operator==(const pair& a, const pair& b) {
+    return a.first == b.first && a.second == b.second;
+  }
+};
+template <class T1, class T2>
+pair(T1, T2) -> pair<T1, T2>;
+
+template <class T1, class T2>
+constexpr pair<T1, T2> make_pair(T1 a, T2 b) {
+  return pair<T1, T2>(move(a), move(b));
+}
+} // namespace std
+
+#endif

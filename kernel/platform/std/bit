@@ -1,0 +1,35 @@
+#ifndef JSOS_STD_BIT
+#define JSOS_STD_BIT
+
+#include <limits>
+#include <type_traits>
+
+namespace std {
+template <class To, class From>
+  requires(sizeof(To) == sizeof(From) && is_trivially_copyable_v<To> && is_trivially_copyable_v<From>)
+constexpr To bit_cast(const From& from) noexcept {
+  return __builtin_bit_cast(To, from);
+}
+
+template <class T>
+concept __jsos_unsigned = is_integral_v<T> && !is_signed_v<T> && !is_same_v<T, bool>;
+
+template <__jsos_unsigned T>
+  requires(numeric_limits<T>::digits <= 64)
+constexpr int countl_zero(T x) noexcept {
+  if (x == 0) return numeric_limits<T>::digits;
+  return __builtin_clzll(x) - (64 - numeric_limits<T>::digits);
+}
+
+template <__jsos_unsigned T>
+constexpr int bit_width(T x) noexcept {
+  return numeric_limits<T>::digits - countl_zero(x);
+}
+
+template <__jsos_unsigned T>
+constexpr bool has_single_bit(T x) noexcept {
+  return x != 0 && (x & (x - 1)) == 0;
+}
+} // namespace std
+
+#endif

@@ -36,12 +36,12 @@ const char* LayoutPassReasonToString(const LayoutPassReason value) {
 
 namespace {
 
+// jsOS: a plain function rather than std::function (event.h).
 struct Node {
-  std::function<Event::Subscriber> subscriber = nullptr;
+  Event::Subscriber* subscriber = nullptr;
   Node* next = nullptr;
 
-  explicit Node(std::function<Event::Subscriber>&& subscriber)
-      : subscriber{std::move(subscriber)} {}
+  explicit Node(Event::Subscriber* subscriber) : subscriber{subscriber} {}
 };
 
 std::atomic<Node*> subscribers{nullptr};
@@ -69,8 +69,8 @@ void Event::reset() {
   }
 }
 
-void Event::subscribe(std::function<Subscriber>&& subscriber) {
-  push(new Node{std::move(subscriber)});
+void Event::subscribe(Subscriber* subscriber) {
+  push(new Node{subscriber});
 }
 
 void Event::publish(

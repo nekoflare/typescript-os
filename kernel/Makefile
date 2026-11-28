@@ -6,7 +6,7 @@
 # into build/ARCH/, an ISO for UEFI only, which `make run` boots in QEMU's
 # virt machine (TCG) with QEMU's edk2 firmware, and a Linux boot protocol
 # Image too. They don't build yet: the platform layer is x86-64's (its
-# #errors say what each needs), and the C++ uses the host's libstdc++ headers.
+# #errors say what each needs).
 #
 #   make          build/jsos.iso (build/ARCH/jsos.iso)
 #   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
@@ -24,8 +24,8 @@
 #
 # Needs clang, ld.lld, llvm-split, llvm-objcopy (the Image), xorriso,
 # qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
-# the host's libstdc++ headers (for the C++: Yoga) and `npm install` here for
-# tsc and esbuild. Limine comes from its binary release, downloaded into build/.
+# and `npm install` here for tsc and esbuild. Limine comes from its binary
+# release, downloaded into build/.
 
 CLANG ?= clang
 CLANGXX ?= clang++
@@ -102,14 +102,12 @@ QEMU_IMAGE = -kernel $(B)/Image
 CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
 	-fno-omit-frame-pointer -Wall -Wextra -Wno-override-module
-# C++ (Yoga and its glue): the host's libstdc++ headers, so a Linux target
-# (the same ABI), and none of what needs a C++ runtime: exceptions, RTTI,
-# thread-safe statics (platform/cxx.cpp has the rest). No static constructors
-# run, and Yoga needs none. _FORTIFY_SOURCE=0: hosts that turn it on by default
-# (Gentoo's clang, through a force-included header that only defines it when
-# it isn't defined yet) get glibc's inline stdio wrappers, which call __*_chk
-# functions the kernel doesn't have and clash with platform/cxx.cpp's vfprintf.
-CXXFLAGS := --target=$(ARCH)-unknown-linux-gnu -std=c++20 $(ARCH_FLAGS) -O2 -g -DNDEBUG -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
+# C++ (Yoga and its glue): freestanding, against the kernel's own C++ headers
+# (platform/std/) and clang's C ones only, and none of what needs a C++
+# runtime: exceptions, RTTI, thread-safe statics (platform/cxx.cpp has the
+# rest). No static constructors run, and Yoga needs none.
+CXXFLAGS := --target=$(ARCH)-unknown-none-elf -std=c++20 $(ARCH_FLAGS) -O2 -g -DNDEBUG \
+	-ffreestanding -nostdinc++ -nostdlibinc -isystem platform/std \
 	-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-asynchronous-unwind-tables \
 	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
 	-fno-omit-frame-pointer -Wall -Wextra -I $(YOGA_DIR)
@@ -204,13 +202,13 @@ $(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-$(B)/platform/%.o: platform/%.cpp $(wildcard platform/*.h) $(wildcard ../runtime/src/*.h) $(shell find $(YOGA_DIR) -name '*.h')
+$(B)/platform/%.o: platform/%.cpp $(wildcard platform/*.h platform/std/*) $(wildcard ../runtime/src/*.h) $(shell find $(YOGA_DIR) -name '*.h')
 	@mkdir -p $(@D)
 	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
 
 # Yoga's own code, as it is upstream.
 $(B)/yoga/%.o: CXXFLAGS += -Wno-unused-parameter
-$(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h')
+$(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h') $(wildcard platform/std/*)
 	@mkdir -p $(@D)
 	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
 

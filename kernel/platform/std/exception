@@ -1,0 +1,9 @@
+#ifndef JSOS_STD_EXCEPTION
+#define JSOS_STD_EXCEPTION
+
+namespace std {
+// Traps (platform/cxx.cpp).
+[[noreturn]] void terminate() noexcept;
+} // namespace std
+
+#endif

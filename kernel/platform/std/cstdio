@@ -1,0 +1,23 @@
+// Just what Yoga's default logger writes with (debug/Log.cpp): stdout,
+// stderr, vprintf and vfprintf, which platform/cxx.cpp prints on serial.
+// FILE is opaque.
+#ifndef JSOS_STD_CSTDIO
+#define JSOS_STD_CSTDIO
+
+#include <stdarg.h>
+
+extern "C" {
+typedef struct jsos_FILE FILE;
+extern FILE* stdout;
+extern FILE* stderr;
+int vfprintf(FILE* stream, const char* format, va_list args);
+int vprintf(const char* format, va_list args);
+}
+
+namespace std {
+using ::FILE;
+using ::vfprintf;
+using ::vprintf;
+} // namespace std
+
+#endif
