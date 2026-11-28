@@ -1343,4 +1343,11 @@ void jsos_runtime_init(void) {
   jsos_math_pristine = 1;  // setting Math up changed it; from now on nothing has
   // A dictionary, so compiled code's caches never write to it behind changing()'s back.
   jsos_make_dictionary(jsos_global_Math);
+#ifdef JSOS_GC_STRESS
+  extern int jsos_gc_stress;
+  jsos_gc_stress = 1;
+#endif
 }
+#ifdef JSOS_GC_STRESS
+int jsos_gc_stress;
+#endif

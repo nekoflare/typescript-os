@@ -10,9 +10,10 @@
 //
 // Roots:
 //  - the machine stack and the callee-saved registers, conservatively: any
-//    word that is a NaN-boxed cell pointer, or a raw address anywhere inside
-//    an allocated cell, keeps that cell alive (LLVM may keep only an unboxed
-//    or interior pointer in a register);
+//    word that is a NaN-boxed cell pointer, a raw address anywhere inside an
+//    allocated cell, or the low 48 bits of either, keeps that cell alive
+//    (LLVM may keep only an unboxed, interior or untagged pointer in a
+//    register);
 //  - JS top-level bindings, which jsosc puts in the `jsos_roots` section.
 //    Also scanned conservatively: LLVM may shrink a global it only ever sets
 //    to constants (to an i1, say), so the section isn't always an array of
@@ -25,6 +26,9 @@
 // cell outside the heap (JSOS_CELL_STATIC, e.g. a string literal); marking
 // skips those. A collection happens only inside
 // jsos_gc_alloc (or an explicit jsos_gc_collect) and sweeps eagerly.
+// Built with -DJSOS_GC_STRESS it collects every 61 allocations (or
+// JSOS_GC_STRESS_EVERY) once the runtime is set up, and poisons
+// freed cells, so that a reference the collector can't see faults.
 #include "gc.h"
 #include "jsstring.h"
 #include "object.h"
@@ -263,6 +267,16 @@ static size_t payload_bytes(uint32_t kind, uint32_t count) {
 jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
   if (!stack_base) jsos_trap("jsos_gc_alloc before jsos_gc_init");
   size_t size = (sizeof(jsos_cell) + payload_bytes(kind, count) + ATOM - 1) & ~(size_t)(ATOM - 1);
+#ifdef JSOS_GC_STRESS
+  // Testing the collector's users: collect often (-DJSOS_GC_STRESS), once
+  // the runtime is set up (builtins.c).
+  extern int jsos_gc_stress;
+  static unsigned stress;
+#ifndef JSOS_GC_STRESS_EVERY
+#define JSOS_GC_STRESS_EVERY 61
+#endif
+  if (jsos_gc_stress && ++stress % JSOS_GC_STRESS_EVERY == 0) jsos_gc_collect();
+#endif
   if (stats.in_use_bytes + size > trigger) jsos_gc_collect();
 
   jsos_cell *c;
@@ -336,9 +350,14 @@ static jsos_cell *find_cell(uintptr_t a) {
   return c->kind == JSOS_CELL_FREE ? 0 : c;
 }
 
+// A word may be a cell's address (or inside it), a NaN-boxed cell, or just
+// the low 48 bits of either: compilers split boxing up, keeping the bare
+// address bits across a call and putting the tag back after (clang does this
+// with js_from_cell), so the top 16 bits are ignored and the rest
+// sign-extended, as js_as_cell does.
 static void mark_conservative(uintptr_t w) {
   jsos_cell *c = find_cell(w);
-  if (!c && js_is_cell(w)) c = find_cell((uintptr_t)js_as_cell(w));
+  if (!c) c = find_cell((uintptr_t)((int64_t)(w << 16) >> 16));
   if (c) mark_cell(c);
 }
 
@@ -371,6 +390,10 @@ static size_t sweep_small_block(block *b, free_cell **list) {
       live += b->cell_size;
       continue;
     }
+#ifdef JSOS_GC_STRESS
+    // Poison: a dangling reference reads non-canonical "pointers" and faults.
+    for (size_t w = sizeof(free_cell) / 8; w < b->cell_size / 8; w++) ((uint64_t *)c)[w] = 0xA5A5A5A5A5A5A5A5ull;
+#endif
     c->header.kind = JSOS_CELL_FREE;
     c->next = head;
     head = c;
