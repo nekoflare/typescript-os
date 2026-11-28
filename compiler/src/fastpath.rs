@@ -25,6 +25,9 @@ pub const DECLS: &[&str] = &[
     "declare double @llvm.maxnum.f64(double, double)",
     "declare double @llvm.minnum.f64(double, double)",
     "declare double @llvm.roundeven.f64(double)",
+    "declare double @js_to_number(i64)",
+    "declare i32 @jsos_double_to_int32(double)",
+    "declare double @jsos_fmod(double, double)",
 ];
 
 /// The `@jsos.<op>` helper definitions (and `@jsos.truthy`, which yields an i1).
@@ -49,6 +52,7 @@ pub fn helpers() -> Vec<String> {
     out.push(to_number());
     out.push(bit_not());
     out.push(not());
+    out.push(conversions());
     out.push(get_elem());
     out.push(set_elem());
     out
@@ -325,4 +329,33 @@ pub fn set_elem() -> String {
     s += "elem:\n  store i64 %v, ptr %vp\n  ret void\n";
     s += "slow:\n  call void @jsos_set(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
     s
+}
+
+// ------------------------------------------------------------- typed code
+//
+// Conversions and `%` for codegen's typed expressions (codegen/typed.rs).
+
+fn conversions() -> String {
+    let special = TAG_SPECIAL >> 48;
+    let lim = "9.007199254740992e15";
+    format!(
+        "define internal double @jsos.to_double(i64 %a) #1 {{\nentry:\n  %t = lshr i64 %a, 48\n  %n = icmp ult i64 %t, {special}\n  \
+         br i1 %n, label %fast, label %slow\nfast:\n  %d = bitcast i64 %a to double\n  ret double %d\n\
+         slow:\n  %r = call double @js_to_number(i64 %a)\n  ret double %r\n}}\n\n\
+         define internal i32 @jsos.f64_to_i32(double %x) #1 {{\nentry:\n  %ax = call double @llvm.fabs.f64(double %x)\n  \
+         %ok = fcmp olt double %ax, 9.223372036854775808e18\n  br i1 %ok, label %fast, label %slow\n\
+         fast:\n  %l = fptosi double %x to i64\n  %i = trunc i64 %l to i32\n  ret i32 %i\n\
+         slow:\n  %r = call i32 @jsos_double_to_int32(double %x)\n  ret i32 %r\n}}\n\n\
+         define internal i32 @jsos.to_i32(i64 %a) #1 {{\nentry:\n  %d = call double @jsos.to_double(i64 %a)\n  \
+         %i = call i32 @jsos.f64_to_i32(double %d)\n  ret i32 %i\n}}\n\n\
+         define internal double @jsos.fmod(double %x, double %y) #1 {{\nentry:\n  \
+         %ax = call double @llvm.fabs.f64(double %x)\n  %ay = call double @llvm.fabs.f64(double %y)\n  \
+         %xs = fcmp olt double %ax, {lim}\n  %ys = fcmp olt double %ay, {lim}\n  %y0 = fcmp one double %y, 0.0\n  \
+         %s1 = and i1 %xs, %ys\n  %s2 = and i1 %s1, %y0\n  br i1 %s2, label %ints, label %slow\n\
+         ints:\n  %xi = fptosi double %x to i64\n  %yi = fptosi double %y to i64\n  %xf = sitofp i64 %xi to double\n  \
+         %yf = sitofp i64 %yi to double\n  %xe = fcmp oeq double %xf, %x\n  %ye = fcmp oeq double %yf, %y\n  \
+         %e = and i1 %xe, %ye\n  br i1 %e, label %int, label %slow\n\
+         int:\n  %ri = srem i64 %xi, %yi\n  %rf = sitofp i64 %ri to double\n  %r = call double @llvm.copysign.f64(double %rf, double %x)\n  ret double %r\n\
+         slow:\n  %s = call double @jsos_fmod(double %x, double %y)\n  ret double %s\n}}"
+    )
 }

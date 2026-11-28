@@ -28,6 +28,9 @@ use oxc_syntax::operator::{
 use oxc_syntax::scope::ScopeFlags;
 
 use crate::ir::{FunctionBuilder, ModuleBuilder};
+
+mod typed;
+use typed::box_double;
 use crate::value::{imm, number_bits, FALSE, HOLE, NULL, TAG_CELL, TRUE, UNDEFINED};
 
 pub struct CompileError {
@@ -437,6 +440,24 @@ impl<'a> Visit<'a> for NestedNames {
     }
 }
 
+/// The names of a function that always hold numbers (numeric.rs).
+fn numeric_fn(src: &FnSrc, excluded: &HashSet<String>) -> HashSet<String> {
+    crate::numeric::numeric_names(
+        &|v| {
+            if let Some(p) = src.params {
+                v.params(p);
+            }
+            match &src.body {
+                Some(FnBody::Block(b)) => v.body(b),
+                Some(FnBody::Expr(e)) => v.expression(e),
+                Some(FnBody::Fields(fields)) => fields.iter().filter_map(|f| f.value.as_ref()).for_each(|e| v.expression(e)),
+                None => {}
+            }
+        },
+        excluded,
+    )
+}
+
 fn nested_names_fn(f: &FnSrc) -> HashSet<String> {
     let mut v = NestedNames(HashSet::new());
     f.visit(&mut v);
@@ -521,6 +542,8 @@ struct Binding {
     /// the `try` (a second return from jsos_setjmp), where the value must
     /// come from memory and not from a register saved before (see `try_stmt`).
     volatile: bool,
+    /// Always a number (numeric.rs): its stack slot is a `double`.
+    numeric: bool,
 }
 
 /// Whether a binding is known to be initialised at the code being compiled
@@ -598,6 +621,10 @@ fn cell_slot(fb: &mut FunctionBuilder, v: &str, i: usize) -> String {
 }
 
 fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
+    if b.numeric {
+        let d = fb.value(&format!("load double, ptr {}", b.ptr));
+        return box_double(fb, &d);
+    }
     let vol = if b.volatile { "volatile " } else { "" };
     let v = fb.value(&format!("load {vol}i64, ptr {}", b.ptr));
     if !b.boxed {
@@ -608,6 +635,12 @@ fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
 }
 
 fn write_binding(fb: &mut FunctionBuilder, b: &Binding, v: &str) {
+    if b.numeric {
+        // Always a number (numeric.rs), so this only unboxes it.
+        let d = fb.value(&format!("call double @jsos.to_double(i64 {v})"));
+        fb.emit(&format!("store double {d}, ptr {}", b.ptr));
+        return;
+    }
     let vol = if b.volatile { "volatile " } else { "" };
     if b.boxed {
         let bx = fb.value(&format!("load {vol}i64, ptr {}", b.ptr));
@@ -649,6 +682,8 @@ struct FnCtx {
     boxed: HashSet<String>,
     /// Names assigned in `try` blocks: bindings with these are volatile.
     volatile: HashSet<String>,
+    /// Names that always hold numbers (numeric.rs): bindings with these are doubles.
+    numeric: HashSet<String>,
     /// What leaving the code being compiled must do, innermost last.
     cleanups: Vec<Cleanup>,
     finallys: Vec<Finally>,
@@ -671,6 +706,7 @@ impl FnCtx {
             module_globals,
             boxed,
             volatile,
+            numeric: HashSet::new(),
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -698,6 +734,7 @@ impl FnCtx {
             module_globals: HashMap::new(),
             boxed,
             volatile,
+            numeric: HashSet::new(),
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -711,17 +748,21 @@ impl FnCtx {
     fn new_binding(&mut self, name: &str, constant: bool, init: Init) -> Binding {
         if let Some(g) = self.module_globals.get(name).filter(|_| self.scopes.len() == 1) {
             let volatile = self.volatile.contains(name);
-            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile };
+            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false };
         }
-        let ptr = self.fb.alloca(name);
         let boxed = self.boxed.contains(name);
         let volatile = self.volatile.contains(name);
+        if self.numeric.contains(name) && !boxed && !volatile && init != Init::Unknown {
+            let ptr = self.fb.alloca_double(name);
+            return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true };
+        }
+        let ptr = self.fb.alloca(name);
         if boxed {
             let b = self.fb.value("call i64 @jsos_box_new()");
             let vol = if volatile { "volatile " } else { "" };
             self.fb.emit(&format!("store {vol}i64 {b}, ptr {ptr}"));
         }
-        Binding { ptr, constant, init, boxed, direct: None, volatile }
+        Binding { ptr, constant, init, boxed, direct: None, volatile, numeric: false }
     }
 
     /// Give a boxed binding a fresh box holding its current value (a new
@@ -836,6 +877,9 @@ impl<'s> Compiler<'s> {
             nested.0,
             try_assigned_names(&program.body),
         );
+        let excluded: HashSet<String> =
+            cx.boxed.iter().chain(&cx.volatile).chain(self.module_bindings.keys()).cloned().collect();
+        cx.numeric = crate::numeric::numeric_names(&|v| v.statements(&program.body), &excluded);
         for name in &self.module_functions {
             let mut b = self.module_bindings[name].clone();
             b.volatile = cx.volatile.contains(name);
@@ -898,7 +942,7 @@ impl<'s> Compiler<'s> {
             }
             let ptr = self.module_global(&local, UNDEFINED);
             let direct = Some(Direct::Intrinsic(name, arity));
-            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false });
+            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false });
             self.module_functions.insert(local.clone());
             out.push((local, self.intrinsic_wrapper(name, arity)));
         }
@@ -928,7 +972,7 @@ impl<'s> Compiler<'s> {
         }
         let ptr = self.module_global(&name, UNDEFINED);
         let direct = (!self.assigned.contains(&name)).then(|| Direct::Function(format!("@\"js.{name}\"")));
-        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false });
+        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false });
         self.module_functions.insert(name);
         Ok(())
     }
@@ -955,7 +999,7 @@ impl<'s> Compiler<'s> {
             // for `HOLE` at run time.
             let (value, init) = if lexical { (HOLE, Init::Unknown) } else { (UNDEFINED, Init::Yes) };
             let ptr = self.module_global(&name, value);
-            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false });
+            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false });
         }
         Ok(())
     }
@@ -1011,6 +1055,7 @@ impl<'s> Compiler<'s> {
             nested_names_fn(src),
             volatile,
         );
+        cx.numeric = numeric_fn(src, &cx.boxed.union(&cx.volatile).cloned().collect());
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
 
@@ -1030,7 +1075,7 @@ impl<'s> Compiler<'s> {
                     let ptr = cx.fb.alloca(n);
                     cx.fb.emit(&format!("store i64 {bx}, ptr {ptr}"));
                     let init = if b.init == Init::Yes { Init::Yes } else { Init::Unknown };
-                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false };
+                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false };
                     cx.scopes[1].insert(n.clone(), own);
                 }
             }
@@ -2159,6 +2204,14 @@ impl<'s> Compiler<'s> {
 
     /// Evaluate `e` for its truthiness, yielding an `i1`.
     fn cond(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
+        if let Some(t) = self.try_num_compare(cx, e)? {
+            return Ok(t);
+        }
+        if self.is_num(cx, e) {
+            let v = self.texpr(cx, e)?;
+            let d = self.as_f64(cx, v);
+            return Ok(cx.fb.value(&format!("fcmp one double {d}, 0.0")));
+        }
         let v = self.expr(cx, e)?;
         Ok(self.truthy(cx, &v))
     }
@@ -2179,6 +2232,15 @@ impl<'s> Compiler<'s> {
     }
 
     fn expr(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
+        // Numbers stay unboxed inside typed expressions (typed.rs).
+        if !matches!(e, Expression::NumericLiteral(_) | Expression::Identifier(_)) {
+            if let Some(t) = self.try_num_compare(cx, e)? {
+                return Ok(cx.fb.value(&format!("select i1 {t}, i64 {}, i64 {}", c(TRUE), c(FALSE))));
+            }
+            if let Some(v) = self.try_texpr(cx, e)? {
+                return Ok(self.box_val(cx, v));
+            }
+        }
         Ok(match e {
             Expression::NumericLiteral(n) => c(number_bits(n.value)),
             Expression::BooleanLiteral(b) => c(if b.value { TRUE } else { FALSE }),

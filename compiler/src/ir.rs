@@ -132,6 +132,17 @@ impl FunctionBuilder {
         name
     }
 
+    /// A `double` stack slot in the entry block (numeric locals).
+    pub fn alloca_double(&mut self, hint: &str) -> String {
+        let clean: String = hint
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || "$._".contains(c) { c } else { '_' })
+            .collect();
+        let name = format!("%{clean}.{}", self.id());
+        self.allocas.push(format!("  {name} = alloca double"));
+        name
+    }
+
     /// An `[n x i64]` stack array in the entry block (call arguments).
     pub fn alloca_array(&mut self, hint: &str, n: usize) -> String {
         let name = format!("%{hint}.{}", self.id());

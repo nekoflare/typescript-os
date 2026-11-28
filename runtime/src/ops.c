@@ -97,6 +97,7 @@ uint32_t jsos_to_uint32(jsval v) {
   return (bits >> 63) ? (uint32_t)-r : r;
 }
 static uint32_t to_uint32(jsval v) { return jsos_to_uint32(v); }
+int32_t jsos_double_to_int32(double d) { return (int32_t)jsos_to_uint32(js_from_double(d)); }
 static int32_t to_int32(jsval v) { return (int32_t)to_uint32(v); }
 
 jsval jsos_bit_and(jsval a, jsval b) { return js_from_double(to_int32(a) & to_int32(b)); }
