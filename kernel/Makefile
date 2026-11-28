@@ -17,7 +17,7 @@ CLANG ?= clang
 LINKER ?= ld.lld
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global gc
-PLATFORM := boot libc fb font machine input hw irq
+PLATFORM := boot libc fb font machine hw irq
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \

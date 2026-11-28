@@ -1,6 +1,6 @@
 // Kernel platform layer (replaces runtime/src/host.c): Limine entry point,
 // memory for the GC heap, serial output, traps. The framebuffer is fb.c,
-// time and the machine machine.c, keyboard and mouse input.c, raw hardware
+// time and the machine machine.c, raw hardware
 // access for the TypeScript drivers hw.c, the IDT and interrupts irq.c.
 #include <stddef.h>
 #include <stdint.h>
@@ -180,7 +180,6 @@ __attribute__((used, noreturn)) void kmain(void) {
   jsos_hw_init(hhdm_request.response->offset);
   jsos_machine_init();
   jsos_fb_init();
-  jsos_input_init();
   jsos_gc_init(kernel_stack + STACK_SIZE);
   jsos_main();
   qemu_exit(0);

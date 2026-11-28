@@ -88,7 +88,7 @@ declare module "jsos:intrinsics" {
     alpha: number,
   ): void;
 
-  // The machine (kernel/platform/machine.c, input.c).
+  // The machine (kernel/platform/machine.c).
 
   /** Milliseconds since boot, from the TSC (fractional). */
   export function timeNow(): number;
@@ -98,13 +98,6 @@ declare module "jsos:intrinsics" {
   export function bootOption(name: string): string | undefined;
     export function machineInfo(): { cpu: string; memory: number; tscHz: number };
   export function gcStats(): { heap: number; live: number; inUse: number; collections: number };
-  /** The next keyboard or pointer event, if there is one. */
-  export function inputPoll():
-    | { type: "pointer"; x: number; y: number; buttons: number; wheel: number }
-    | { type: "key"; code: string; down: boolean }
-    | undefined;
-  /** Returns when there is input, or at `until` (timeNow() milliseconds). */
-  export function inputWait(until: number): void;
 
   // Raw hardware (kernel/platform/hw.c), for the drivers in src/hw/. Physical
   // addresses are numbers; 64-bit registers come in 32-bit halves.
@@ -131,6 +124,8 @@ declare module "jsos:intrinsics" {
   export function acpiRsdp(): number;
   /** Stops the CPU for good. */
   export function halt(): never;
+  /** VMware's backdoor hypercall (QEMU's vmport): [eax, ebx, ecx, edx] after it. */
+  export function vmwareBackdoor(command: number, arg: number): [number, number, number, number];
 
   // Interrupts (kernel/platform/irq.c records them, src/hw/irq.ts dispatches).
 

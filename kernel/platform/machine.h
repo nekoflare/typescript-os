@@ -1,4 +1,4 @@
-// The machine (machine.c) and input (input.c).
+// The machine (machine.c).
 #ifndef JSOS_MACHINE_H
 #define JSOS_MACHINE_H
 
@@ -12,9 +12,5 @@ double jsos_time_ms(void);
 uint64_t jsos_tsc_at(double ms);
 // Usable RAM in bytes (boot.c sets it from Limine's memory map).
 extern uint64_t jsos_usable_memory;
-
-// Sets up the PS/2 keyboard and mouse (and QEMU's vmmouse, if there is one).
-// After jsos_fb_init: the pointer starts in the middle of the screen.
-void jsos_input_init(void);
 
 #endif

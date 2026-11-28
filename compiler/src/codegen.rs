@@ -63,14 +63,12 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbShade", 6),
     ("fbRoundRect", 8),
     ("fbShadow", 8),
-    // kernel/platform/machine.c and input.c
+    // kernel/platform/machine.c
     ("timeNow", 0),
     ("wallClock", 0),
     ("bootOption", 1),
     ("machineInfo", 0),
     ("gcStats", 0),
-    ("inputPoll", 0),
-    ("inputWait", 1),
     // kernel/platform/hw.c: raw hardware for the TypeScript drivers
     ("portRead", 2),
     ("portWrite", 3),
@@ -82,6 +80,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("physWrite", 3),
     ("acpiRsdp", 0),
     ("halt", 0),
+    ("vmwareBackdoor", 2),
     ("irqController", 1),
     ("irqLevel", 3),
     ("irqEnable", 1),

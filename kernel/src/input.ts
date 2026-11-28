@@ -1,11 +1,13 @@
-// Keyboard and mouse for the framebuffer UI: turns the machine's raw events
-// (inputPoll: key codes, pointer positions) into what react-fb dispatches
+// Keyboard and mouse for the framebuffer UI: turns the PS/2 driver's events
+// (src/hw/ps2.ts: key codes, pointer positions) into what react-fb dispatches
 // (KeyboardEvent-like keys with modifiers; the pointer, with its cursor
 // drawn), and the Host that runs the event loop in real time.
-import { fbCursor, inputPoll, inputWait, irqWait, timeNow } from "jsos:intrinsics";
+import { fbCursor, irqWait, print, timeNow } from "jsos:intrinsics";
+import { screen } from "./fb";
 import type { Host } from "./globals";
-import { inb, outb } from "./hw/io";
 import { dispatch, interruptsRunning, onIsaIrq } from "./hw/irq";
+import { ps2EnableInterrupts, ps2Init, ps2Pending, ps2Service } from "./hw/ps2";
+import type { Ps2Event } from "./hw/ps2";
 import { dispatchKey, dispatchPointer } from "./react-fb";
 import type { KeyInfo } from "./react-fb";
 
@@ -62,23 +64,6 @@ export function keyInfo(code: string, down: boolean): KeyInfo {
   };
 }
 
-// Turns on the i8042's interrupts (keyboard IRQ 1, mouse IRQ 12): its
-// configuration byte, bits 0 and 1. platform/input.c still reads the bytes;
-// the interrupts only wake the event loop.
-function enablePs2Interrupts(): void {
-  const wait = (bit: number, set: boolean) => {
-    for (let i = 0; i < 100000 && ((inb(0x64) & bit) !== 0) !== set; i++) {}
-  };
-  wait(2, false);
-  outb(0x64, 0x20); // read the configuration byte
-  wait(1, true);
-  const config = inb(0x60);
-  wait(2, false);
-  outb(0x64, 0x60); // write it
-  wait(2, false);
-  outb(0x60, config | 3);
-}
-
 let idle = 0;
 
 /** Milliseconds the CPU has spent halted, waiting for something to do. */
@@ -86,31 +71,41 @@ export function idleTime(): number {
   return idle;
 }
 
+/** Hands PS/2 (and vmmouse) events to react-fb, drawing the pointer. */
+function deliver(events: Ps2Event[]): void {
+  for (const e of events) {
+    if (e.type === "pointer") {
+      fbCursor(e.x, e.y);
+      dispatchPointer(e.x, e.y, e.buttons, e.wheel);
+    } else {
+      dispatchKey(e.down, keyInfo(e.code, e.down));
+    }
+  }
+}
+
 /**
- * The event loop's Host: the TSC's clock, and input from PS/2 / vmmouse into
- * react-fb. With interrupts running it halts while there's nothing to do
- * (keyboard and mouse interrupts and the LAPIC timer wake it); without, it
- * polls.
+ * The event loop's Host: the TSC's clock, and the keyboard and mouse
+ * (src/hw/ps2.ts) into react-fb. With interrupts running, their interrupts
+ * deliver input and the loop halts while there's nothing to do (they and
+ * the LAPIC timer wake it); without, it polls the controller.
  */
 export function machineHost(): Host {
+  const s = screen();
+  const ps2 = ps2Init(s ? s.width : 1, s ? s.height : 1);
+  print(ps2.present ? `ps2: keyboard and mouse${ps2.wheel ? " (wheel)" : ""}${ps2.vmmouse ? ", vmmouse" : ""}` : "ps2: no controller");
   const irqs = interruptsRunning();
-  if (irqs) {
-    onIsaIrq(1, "keyboard", () => {});
-    onIsaIrq(12, "mouse", () => {});
-    enablePs2Interrupts();
+  if (irqs && ps2.present) {
+    const service = () => deliver(ps2Service());
+    onIsaIrq(1, "keyboard", service);
+    onIsaIrq(12, "mouse", service);
+    ps2EnableInterrupts();
+    service(); // anything that came before: its interrupt edge has passed
   }
   return {
     now: timeNow,
     poll() {
-      dispatch();
-      for (let e = inputPoll(); e !== undefined; e = inputPoll()) {
-        if (e.type === "pointer") {
-          fbCursor(e.x, e.y);
-          dispatchPointer(e.x, e.y, e.buttons, e.wheel);
-        } else {
-          dispatchKey(e.down, keyInfo(e.code, e.down));
-        }
-      }
+      if (irqs) dispatch();
+      else deliver(ps2Service());
     },
     wait: irqs
       ? (until: number) => {
@@ -118,6 +113,8 @@ export function machineHost(): Host {
           irqWait(until);
           idle += timeNow() - t;
         }
-      : inputWait,
+      : (until: number) => {
+          while (timeNow() < until && !ps2Pending()) {}
+        },
   };
 }

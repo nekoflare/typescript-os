@@ -9,6 +9,7 @@
 // 64-bit registers are read and written as 32-bit halves (no BigInt yet).
 #include <stddef.h>
 #include <stdint.h>
+#include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "hw.h"
@@ -97,6 +98,20 @@ jsval jsos_intrinsic_cpuid(jsval vleaf, jsval vsub, jsval vreg) {
   uint32_t r[4];
   cpuid(jsos_to_uint32(vleaf), jsos_to_uint32(vsub), r);
   return js_from_double(r[jsos_to_uint32(vreg) & 3]);
+}
+
+// vmwareBackdoor(cmd, arg): VMware's (and QEMU's vmport's) hypercall, an
+// `in` from port 0x5658 with a magic number in eax, the command in ecx and
+// its argument in ebx; returns [eax, ebx, ecx, edx] after it (one call: a
+// command may consume data). Elsewhere the port reads as nothing.
+jsval jsos_intrinsic_vmwareBackdoor(jsval vcmd, jsval varg) {
+  uint32_t r[4];
+  __asm__ volatile("inl %%dx, %%eax"
+                   : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
+                   : "a"(0x564D5868u), "b"(jsos_to_uint32(varg)), "c"(jsos_to_uint32(vcmd)), "d"(0x5658u));
+  jsval a = jsos_array_new(4);
+  for (int i = 0; i < 4; i++) jsos_set(a, js_from_double(i), js_from_double(r[i]));
+  return a;
 }
 
 // ---------------------------------------------------------------- physical memory
