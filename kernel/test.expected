@@ -180,7 +180,7 @@ wm: focus Terminal
 terminal: root@jsos:~$ npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
-terminal: ├── react-reconciler@0.34.0  MIT, 443.2 KiB
+terminal: ├── react-reconciler@0.34.0  MIT, 443.3 KiB
 terminal: ├── react@19.3.1  MIT, 19.7 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
 terminal: ├── tinyqueue@3.0.0  ISC, 1.4 KiB

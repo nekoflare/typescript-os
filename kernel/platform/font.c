@@ -24,6 +24,7 @@
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
+#include "libc.h"
 
 void *memcpy(void *restrict dst, const void *restrict src, size_t n);  // libc.c
 void *memset(void *dst, int c, size_t n);
@@ -91,70 +92,15 @@ static void *scratch_alloc(size_t n) {
   return p;
 }
 
-// kb_text_shape's (fonts, shaping contexts, their caches) and the shaping
-// buffers here: power-of-two blocks from 16 bytes to 512 KiB on free lists,
-// carved from 1 MiB pools; bigger ones straight from jsos_platform_alloc.
-// A 16-byte header holds the block's size class, 0 for a direct one.
-typedef struct {
-  size_t bytes, cls;
-} block;
-
-#define POOL_BYTES (1u << 20)
-#define MAX_CLASS 19
-static void *free_blocks[MAX_CLASS + 1];
-static unsigned char *pool;
-static size_t pool_left;
-
-static void *heap_alloc(size_t n) {
-  size_t need = n + sizeof(block);
-  block *b;
-  if (need > (1u << MAX_CLASS)) {
-    size_t bytes = (need + 4095) & ~(size_t)4095;
-    b = jsos_platform_alloc(bytes, 4096);
-    if (!b) return 0;
-    *b = (block){bytes, 0};
-    return b + 1;
-  }
-  size_t cls = 4;
-  while (((size_t)1 << cls) < need) cls++;
-  if (free_blocks[cls]) {
-    b = free_blocks[cls];
-    free_blocks[cls] = *(void **)(b + 1);
-  } else {
-    size_t bytes = (size_t)1 << cls;
-    if (pool_left < bytes) {
-      pool = jsos_platform_alloc(POOL_BYTES, 4096);
-      if (!pool) return 0;
-      pool_left = POOL_BYTES;
-    }
-    b = (block *)pool;
-    pool += bytes;
-    pool_left -= bytes;
-  }
-  *b = (block){(size_t)1 << cls, cls};
-  return b + 1;
-}
-
-static void heap_free(void *p) {
-  if (!p) return;
-  block *b = (block *)p - 1;
-  if (b->cls == 0) {
-    jsos_platform_free(b, b->bytes);
-    return;
-  }
-  *(void **)p = free_blocks[b->cls];
-  free_blocks[b->cls] = b;
-}
-
-// A growable array of T in the heap above.
+// A growable array of T, on the heap (libc.c).
 static void *grow(void *p, size_t *cap, size_t want, size_t elem) {
   if (want <= *cap) return p;
   size_t n = *cap ? *cap : 64;
   while (n < want) n *= 2;
-  void *q = heap_alloc(n * elem);
+  void *q = malloc(n * elem);
   if (!q) jsos_trap("out of memory (text)");
   if (p) memcpy(q, p, *cap * elem);
-  heap_free(p);
+  free(p);
   *cap = n;
   return q;
 }
@@ -203,8 +149,8 @@ static size_t font_strlen(const char *s) {
 
 static void kb_allocator(void *data, kbts_allocator_op *op) {
   (void)data;
-  if (op->Kind == KBTS_ALLOCATOR_OP_KIND_ALLOCATE) op->Allocate.Pointer = heap_alloc(op->Allocate.Size);
-  else heap_free(op->Free.Pointer);
+  if (op->Kind == KBTS_ALLOCATOR_OP_KIND_ALLOCATE) op->Allocate.Pointer = malloc(op->Allocate.Size);
+  else free(op->Free.Pointer);
 }
 
 // ---- Faces ----

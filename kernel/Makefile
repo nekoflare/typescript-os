@@ -10,18 +10,31 @@
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
 # Needs clang, ld.lld, xorriso, qemu-system-x86_64 with KVM, Limine (LIMINE_DIR holds
-# its binaries; `limine` must be on PATH) and `npm install` here for tsc and esbuild.
+# its binaries; `limine` must be on PATH), the host's libstdc++ headers (for the
+# C++: Yoga) and `npm install` here for tsc and esbuild.
 
 LIMINE_DIR ?= /usr/share/limine
 CLANG ?= clang
+CLANGXX ?= clang++
 LINKER ?= ld.lld
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global gc
 PLATFORM := boot libc fb font machine hw irq
+PLATFORM_CXX := layout cxx
+YOGA_DIR := platform/third_party/yoga
+YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
 	-mno-red-zone -mcmodel=kernel -Wall -Wextra -Wno-override-module
+# C++ (Yoga and its glue): the host's libstdc++ headers, so a Linux target
+# (the same ABI), and none of what needs a C++ runtime: exceptions, RTTI,
+# thread-safe statics (platform/cxx.cpp has the rest). No static constructors
+# run, and Yoga needs none.
+CXXFLAGS := --target=x86_64-unknown-linux-gnu -std=c++20 -march=x86-64-v3 -O2 -g -DNDEBUG \
+	-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-asynchronous-unwind-tables \
+	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
+	-mno-red-zone -mcmodel=kernel -Wall -Wextra -I $(YOGA_DIR)
 LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 -T linker.ld
 
 # KVM only (the host CPU must have x86-64-v3); no TCG.
@@ -35,7 +48,7 @@ QEMU := $(QEMU_BASE) -cdrom build/jsos.iso
 JSOSC ?= ../compiler/target/debug/jsosc
 BUILD_JSOSC ?= cargo build --quiet --manifest-path ../compiler/Cargo.toml
 RUNTIME_OBJS := $(RUNTIME:%=build/runtime/%.o) $(PLATFORM:%=build/platform/%.o)
-OBJS := $(RUNTIME_OBJS) build/main.o
+OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=build/platform/%.o) $(YOGA:%=build/yoga/%.o) build/main.o
 
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
@@ -84,6 +97,16 @@ build/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 build/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
+
+build/platform/%.o: platform/%.cpp $(wildcard platform/*.h) $(wildcard ../runtime/src/*.h) $(shell find $(YOGA_DIR) -name '*.h')
+	@mkdir -p $(@D)
+	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
+
+# Yoga's own code, as it is upstream.
+build/yoga/%.o: CXXFLAGS += -Wno-unused-parameter
+build/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h')
+	@mkdir -p $(@D)
+	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
 
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
 # doubles in XMM registers: irq.c mustn't touch them.

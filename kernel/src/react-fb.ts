@@ -6,8 +6,10 @@
 //                                 <Text> inside <Text> is a span (only its
 //                                 colors and font family, weight and style
 //                                 count)
-// After each commit the tree is laid out again, and only what changed is
-// repainted: every box remembers the rectangle it was last drawn at, and a
+// Layout is flexbox, by Yoga (./layout): every <View> and outermost <Text>
+// is a Yoga node, styled from its style prop, and a <Text> is measured by
+// wrapping its text. After each commit Yoga lays out what changed, and only
+// what changed is repainted: every box remembers the rectangle it was last drawn at, and a
 // box that moved, resized, changed style or text, appeared or went away
 // marks its old and new rectangles damaged. Each damaged rectangle is
 // repainted by drawing the whole tree clipped to it, so overlapping boxes
@@ -42,31 +44,16 @@ import type { FontFamily } from "./fb";
 import { gradient, shadow } from "./fb";
 import { performance, queueMicrotask } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
+import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
+import type { Edges, LayoutNode, LayoutStyle } from "./layout";
 
-type Align = "start" | "center" | "end" | "stretch";
-
-export type Style = {
-  /** Fixed size in pixels; without one a box is as big as its content. */
-  width?: number;
-  height?: number;
-  /** The main axis of the children (default "column"). */
-  flexDirection?: "row" | "column";
-  /** Share of the main axis space left over that this box takes (default 0). */
-  flexGrow?: number;
-  /** Cross axis placement of the children (default "stretch"). */
-  alignItems?: Align;
-  /** Overrides the parent's alignItems for this box. */
-  alignSelf?: Align;
-  /** Main axis placement of the children (default "start"). */
-  justifyContent?: "start" | "center" | "end" | "space-between";
-  /** Space between children along the main axis. */
-  gap?: number;
-  /** Space inside the border; paddingX/paddingY override it per axis. */
-  padding?: number;
-  paddingX?: number;
-  paddingY?: number;
+/**
+ * A box's style. Layout (sizes, flex, padding, margins, positions: see
+ * ./layout's LayoutStyle) works as in React Native: a column by default, and
+ * boxes don't shrink unless given flexShrink. Then how it looks:
+ */
+export type Style = LayoutStyle & {
   backgroundColor?: number;
-  borderWidth?: number;
   /** Defaults to the text color. */
   borderColor?: number;
   /** Rounds the corners of the background and border (radius in pixels). */
@@ -80,16 +67,6 @@ export type Style = {
   bevel?: Bevel;
   /** Text color, inherited by everything inside. */
   color?: number;
-  /**
-   * Taken out of the flex flow and put at left/top (or right/bottom) of the
-   * parent's padding box, drawn over the boxes in the flow, later siblings
-   * over earlier ones.
-   */
-  position?: "relative" | "absolute";
-  left?: number;
-  top?: number;
-  right?: number;
-  bottom?: number;
   /** A vertical gradient instead of backgroundColor: [top, bottom] (corners rounded by borderRadius). */
   backgroundGradient?: [number, number];
   /** A soft shadow this many pixels deep below and around the box (which should be opaque: the shadow skips what it covers). */
@@ -175,20 +152,24 @@ type Segment = { text: string; fg: number; bg: number | undefined; font: number 
 type Raw = { kind: "raw"; text: string; hidden: boolean; parent: Box | null };
 type Box = {
   kind: "view" | "text";
+  /** Its Yoga node; null for a span (a <Text> inside a <Text>). */
+  node: LayoutNode | null;
   style: Style;
   props: Props;
   children: Node[];
   hidden: boolean;
   parent: Box | null;
-  /** Where layout put it (screen coordinates); a span inside <text> has none. */
+  /** Where layout put it (screen coordinates), and relative to its parent; a span has neither. */
   rect: Rect;
+  rel: Rect;
   /** Where it was last drawn, null if it isn't on screen; and how deep its shadow was. */
   drawn: Rect | null;
   drawnShadow: number;
   /** Its style or text changed since it was last drawn. */
   dirty: boolean;
-  /** For <text>: the wrapped lines, their font size and font (of the line box), and direction. */
+  /** For <text>: the wrapped lines (wrapped at width `wrapped`), their font size and font (of the line box), and direction. */
   lines: Segment[][];
+  wrapped: number;
   fontSize: number;
   font: number;
   rtl: boolean;
@@ -215,19 +196,24 @@ export type Problem =
 const DEFAULT_COLOR = 0xcdd6f4;
 const DEFAULT_BACKGROUND = 0x1e1e2e;
 
-function newBox(kind: "view" | "text", props: Props): Box {
+function newBox(kind: "view" | "text", props: Props, node: LayoutNode | null): Box {
+  const style = props.style ?? {};
+  if (node !== null) setStyle(node, style, borderOf(style), false);
   return {
     kind,
-    style: props.style ?? {},
+    node,
+    style,
     props,
     children: [],
     hidden: false,
     parent: null,
     rect: { x: 0, y: 0, w: 0, h: 0 },
+    rel: { x: 0, y: 0, w: 0, h: 0 },
     drawn: null,
     drawnShadow: 0,
     dirty: true,
     lines: [],
+    wrapped: -1,
     fontSize: DEFAULT_FONT_SIZE,
     font: DEFAULT_FONT,
     rtl: false,
@@ -286,24 +272,32 @@ let damaged: Rect[] = [];
 
 // ---- Tree ----
 
+// A <View>'s children are all boxes with Yoga nodes, in the same order as
+// its node's children; a <Text>'s are strings and spans, which Yoga doesn't see.
+
 function detach(child: Node): void {
   const p = child.parent;
   if (p === null) return;
   const i = p.children.indexOf(child);
   if (i >= 0) p.children.splice(i, 1);
+  if (child.kind !== "raw" && p.node !== null && child.node !== null) removeChild(p.node, child.node);
   child.parent = null;
+}
+
+function attach(parent: Box, child: Node, i: number): void {
+  parent.children.splice(i, 0, child);
+  child.parent = parent;
+  if (child.kind !== "raw" && parent.kind === "view" && parent.node !== null && child.node !== null) insertChild(parent.node, child.node, i);
 }
 
 function append(parent: Box, child: Node): void {
   detach(child);
-  parent.children.push(child);
-  child.parent = parent;
+  attach(parent, child, parent.children.length);
 }
 
 function insertBefore(parent: Box, child: Node, before: Node): void {
   detach(child);
-  parent.children.splice(parent.children.indexOf(before), 0, child);
-  child.parent = parent;
+  attach(parent, child, parent.children.indexOf(before));
 }
 
 /** The box that is laid out and drawn for `n`: spans and strings belong to their <text>. */
@@ -313,10 +307,27 @@ function owner(n: Node): Box | null {
   return b;
 }
 
+/** What `n` draws changed: its box repaints, and a <Text> is measured and wrapped again. */
 function changed(n: Node): void {
   const b = owner(n);
-  if (b !== null) b.dirty = true;
+  if (b === null) return;
+  b.dirty = true;
+  if (b.kind === "text" && b.node !== null) markDirty(b.node);
 }
+
+/**
+ * Styles inherited by text (color and font) changed on `b`: the text inside
+ * it is wrapped again (and, for a font, measured again).
+ */
+function inheritedChanged(b: Box): void {
+  for (const k of b.children) {
+    if (k.kind === "raw") continue;
+    if (k.kind === "text") changed(k);
+    else inheritedChanged(k);
+  }
+}
+
+const INHERITED = ["color", "fontSize", "fontFamily", "fontWeight", "fontStyle"] as const;
 
 /** Everything `n` drew is gone (removed or hidden): forget where it was. */
 function undraw(n: Node): void {
@@ -472,6 +483,11 @@ const BEVELS: Record<Bevel, [number, number][]> = {
 
 const bevelWidth = (s: Style): number => (s.bevel ? BEVELS[s.bevel].length : 0);
 
+/** How wide a box's border is: borderWidth, or its bevel's. */
+function borderOf(s: Style): number {
+  return s.borderWidth ?? bevelWidth(s);
+}
+
 function paintBevel(r: Rect, bevel: Bevel): void {
   BEVELS[bevel].forEach(([tl, br], i) => {
     const x = r.x + i;
@@ -488,13 +504,8 @@ function paintBevel(r: Rect, bevel: Bevel): void {
 
 // ---- Layout ----
 
-type Inset = { left: number; top: number; x: number; y: number };
-
-function inset(s: Style): Inset {
-  const b = s.borderWidth ?? bevelWidth(s);
-  const px = s.paddingX ?? s.padding ?? 0;
-  const py = s.paddingY ?? s.padding ?? 0;
-  return { left: b + px, top: b + py, x: 2 * (b + px), y: 2 * (b + py) };
+function inset(s: Style): Edges {
+  return edges(s, borderOf(s));
 }
 
 const isAbsolute = (b: Box): boolean => b.style.position === "absolute";
@@ -506,137 +517,69 @@ function visible(b: Box): Box[] {
   return kids.filter((k) => !isAbsolute(k)).concat(kids.filter(isAbsolute));
 }
 
-/** The visible children in the flex flow. */
-function inFlow(b: Box): Box[] {
-  return b.children.filter((k): k is Box => !k.hidden && k.kind !== "raw" && !isAbsolute(k));
-}
+/** Boxes by their Yoga node's id, for measuring. */
+const byNode: (Box | undefined)[] = [];
 
-/** The size `b` wants when it may be at most `maxW` wide. */
-function measure(b: Box, maxW: number, color: number, size: number, f: number): { w: number; h: number } {
-  const s = b.style;
-  const ins = inset(s);
-  const inner = (s.width ?? maxW) - ins.x;
-  color = s.color ?? color;
-  size = s.fontSize ?? size;
-  f = fontOf(s, f);
-  let w = 0;
-  let h = 0;
-  if (b.kind === "text") {
-    const t = wrap(segments(b, color, undefined, f, []), inner, size);
-    w = t.width;
-    h = t.lines.length * lineHeight(size, f);
-  } else {
-    const kids = inFlow(b);
-    const row = s.flexDirection === "row";
-    const gaps = Math.max(0, kids.length - 1) * (s.gap ?? 0);
-    for (const k of kids) {
-      const m = measure(k, inner, color, size, f);
-      if (row) (w += m.w), (h = Math.max(h, m.h));
-      else (w = Math.max(w, m.w)), (h += m.h);
-    }
-    if (row) w += gaps;
-    else h += gaps;
+/** The color, font size and font text inside `b` gets (b's own style included). */
+function inherited(b: Box): { color: number; size: number; font: number } {
+  const chain: Box[] = [];
+  for (let p: Box | null = b; p !== null; p = p.parent) chain.push(p);
+  let color = DEFAULT_COLOR;
+  let size = DEFAULT_FONT_SIZE;
+  let f = DEFAULT_FONT;
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const s = chain[i].style;
+    color = s.color ?? color;
+    size = s.fontSize ?? size;
+    f = fontOf(s, f);
   }
-  return { w: s.width ?? w + ins.x, h: s.height ?? h + ins.y };
+  return { color, size, font: f };
 }
 
-/** Puts `b` at `r` and lays out what is inside it. */
-function place(b: Box, r: Rect, color: number, size: number, f: number): void {
-  b.rect = r;
+/** Yoga's measure callback: the size of a <Text>'s text, wrapped to fit. */
+function measureText(id: number, width: number, widthMode: MeasureMode, height: number, heightMode: MeasureMode): [number, number] {
+  const b = byNode[id];
+  if (b === undefined) return [0, 0];
+  const { color, size, font: f } = inherited(b);
+  const max = widthMode === MeasureMode.Undefined ? Infinity : width;
+  const t = wrap(segments(b, color, undefined, f, []), max, size);
+  let w = widthMode === MeasureMode.Exactly ? width : Math.min(t.width, max);
+  let h = t.lines.length * lineHeight(size, f);
+  if (heightMode === MeasureMode.Exactly) h = height;
+  else if (heightMode === MeasureMode.AtMost) h = Math.min(h, height);
+  return [w, h];
+}
+
+/**
+ * Reads where Yoga put `b` and what is inside it (x, y: its parent's
+ * screen position), and wraps text whose width or content changed.
+ */
+function readLayout(b: Box, x: number, y: number, color: number, size: number, f: number): void {
   const s = b.style;
-  const ins = inset(s);
-  const cx = r.x + ins.left;
-  const cy = r.y + ins.top;
-  const cw = Math.max(0, r.w - ins.x);
-  const ch = Math.max(0, r.h - ins.y);
   color = s.color ?? color;
   size = s.fontSize ?? size;
   f = fontOf(s, f);
+  if (b.node !== null) {
+    const r = result(b.node);
+    if (r !== undefined) b.rel = { x: r[0], y: r[1], w: r[2], h: r[3] };
+  }
+  const rel = b.rel;
+  const r = b.rect;
+  if (r.x !== x + rel.x || r.y !== y + rel.y || r.w !== rel.w || r.h !== rel.h) b.rect = { x: x + rel.x, y: y + rel.y, w: rel.w, h: rel.h };
   if (b.kind === "text") {
-    const segs = segments(b, color, undefined, f, []);
-    b.lines = wrap(segs, cw, size).lines;
-    b.fontSize = size;
-    b.font = f;
-    b.rtl = isRtl(segs.map((seg) => seg.text).join(""));
+    const ins = inset(s);
+    const inner = Math.max(0, b.rect.w - ins.left - ins.right);
+    if (b.dirty || inner !== b.wrapped || size !== b.fontSize || f !== b.font) {
+      const segs = segments(b, color, undefined, f, []);
+      b.lines = wrap(segs, inner, size).lines;
+      b.wrapped = inner;
+      b.fontSize = size;
+      b.font = f;
+      b.rtl = isRtl(segs.map((seg) => seg.text).join(""));
+    }
     return;
   }
-  placeAbsolute(b, r, color, size, f);
-  const kids = inFlow(b);
-  if (!kids.length) return;
-  const row = s.flexDirection === "row";
-  const gap = s.gap ?? 0;
-  const main = row ? cw : ch;
-  const cross = row ? ch : cw;
-  const sizes = kids.map((k) => measure(k, cw, color, size, f));
-  const basis = sizes.map((m) => (row ? m.w : m.h));
-  let free = main - gap * (kids.length - 1);
-  for (const n of basis) free -= n;
-  let grow = 0;
-  for (const k of kids) grow += Math.max(0, k.style.flexGrow ?? 0);
-  // Grow in whole pixels; the last growing box takes what rounding left.
-  if (free > 0 && grow > 0) {
-    let left = free;
-    let last = -1;
-    kids.forEach((k, i) => {
-      const g = Math.max(0, k.style.flexGrow ?? 0);
-      if (g === 0) return;
-      const extra = Math.floor((free * g) / grow);
-      basis[i] += extra;
-      left -= extra;
-      last = i;
-    });
-    basis[last] += left;
-    free = 0;
-  }
-  let pos = 0;
-  let between = gap;
-  const justify = s.justifyContent ?? "start";
-  if (free > 0) {
-    if (justify === "center") pos = Math.floor(free / 2);
-    else if (justify === "end") pos = free;
-    else if (justify === "space-between" && kids.length > 1) between += free / (kids.length - 1);
-  }
-  kids.forEach((k, i) => {
-    const align = k.style.alignSelf ?? s.alignItems ?? "stretch";
-    const fixed = row ? k.style.height : k.style.width;
-    let extent = row ? sizes[i].h : sizes[i].w;
-    if (align === "stretch" && fixed === undefined) extent = cross;
-    let off = 0;
-    if (align === "center") off = Math.floor((cross - extent) / 2);
-    else if (align === "end") off = cross - extent;
-    const at = Math.round(pos);
-    place(
-      k,
-      row ? { x: cx + at, y: cy + off, w: basis[i], h: extent } : { x: cx + off, y: cy + at, w: extent, h: basis[i] },
-      color,
-      size,
-      f,
-    );
-    pos += basis[i] + between;
-  });
-}
-
-/** Lays out b's absolutely positioned children, against its padding box. */
-function placeAbsolute(b: Box, r: Rect, color: number, size: number, f: number): void {
-  const bw = b.style.borderWidth ?? bevelWidth(b.style);
-  const pw = r.w - 2 * bw;
-  const ph = r.h - 2 * bw;
-  for (const k of b.children) {
-    if (k.kind === "raw" || k.hidden || !isAbsolute(k)) continue;
-    const ks = k.style;
-    let w = ks.width;
-    let h = ks.height;
-    if (w === undefined && ks.left !== undefined && ks.right !== undefined) w = pw - ks.left - ks.right;
-    if (h === undefined && ks.top !== undefined && ks.bottom !== undefined) h = ph - ks.top - ks.bottom;
-    if (w === undefined || h === undefined) {
-      const m = measure(k, w ?? pw, color, size, f);
-      w ??= m.w;
-      h ??= m.h;
-    }
-    const x = ks.left !== undefined ? ks.left : ks.right !== undefined ? pw - ks.right - w : 0;
-    const y = ks.top !== undefined ? ks.top : ks.bottom !== undefined ? ph - ks.bottom - h : 0;
-    place(k, { x: r.x + bw + x, y: r.y + bw + y, w: Math.max(0, w), h: Math.max(0, h) }, color, size, f);
-  }
+  for (const k of b.children) if (k.kind !== "raw" && !k.hidden) readLayout(k, b.rect.x, b.rect.y, color, size, f);
 }
 
 // ---- Painting ----
@@ -695,7 +638,7 @@ function paint(b: Box, area: Rect, color: number): void {
   if (b.kind === "text") {
     const ins = inset(s);
     // Text stays inside the padding.
-    const inner = intersect(a, { x: r.x + ins.left, y: r.y + ins.top, w: r.w - ins.x, h: r.h - ins.y });
+    const inner = intersect(a, { x: r.x + ins.left, y: r.y + ins.top, w: r.w - ins.left - ins.right, h: r.h - ins.top - ins.bottom });
     if (inner.w === 0 || inner.h === 0) return;
     clip(inner.x, inner.y, inner.w, inner.h);
     const lh = lineHeight(b.fontSize, b.font);
@@ -704,7 +647,7 @@ function paint(b: Box, area: Rect, color: number): void {
       if (y >= inner.y + inner.h || y + lh <= inner.y || !line.length) return;
       const parts: unknown[] = [];
       for (const seg of line) parts.push(seg.text, seg.fg, seg.bg, seg.font);
-      textLine(r.x + ins.left, y, r.w - ins.x, parts, b.fontSize, b.font, b.rtl);
+      textLine(r.x + ins.left, y, r.w - ins.left - ins.right, parts, b.fontSize, b.font, b.rtl);
     });
     return;
   }
@@ -730,8 +673,8 @@ function checkOverflow(b: Box, where: string, commit: number, report: (p: Proble
   const ins = inset(b.style);
   const cx = r.x + ins.left;
   const cy = r.y + ins.top;
-  const cx1 = r.x + r.w - (ins.x - ins.left);
-  const cy1 = r.y + r.h - (ins.y - ins.top);
+  const cx1 = r.x + r.w - ins.right;
+  const cy1 = r.y + r.h - ins.bottom;
   for (const k of visible(b)) {
     const kr = k.rect;
     if (!isAbsolute(k) && !overflowing.has(k)) {
@@ -754,7 +697,8 @@ function commit(c: Container): void {
   const start = performance.now();
   c.commits++;
   const root = c.root;
-  place(root, root.rect, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
+  if (root.node !== null) calculate(root.node, root.rect.w, root.rect.h, measureText);
+  readLayout(root, 0, 0, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
   diff(root);
   let pixels = 0;
   const rects = damaged.length;
@@ -1007,7 +951,10 @@ const hostConfig = {
   createInstance: (type: string, props: Props, _c: Container, ctx: HostContext): Box => {
     if (type !== "view" && type !== "text") throw new Error(`<${type}> is not a framebuffer element`);
     if (type === "view" && ctx.inText) throw new Error("<View> cannot be inside <Text>");
-    const b = newBox(type, props);
+    // A span is part of its <Text>'s layout; everything else is a Yoga node.
+    const node = type === "text" && ctx.inText ? null : newNode(type === "text");
+    const b = newBox(type, props, node);
+    if (node !== null) byNode[node.id] = b;
     if (props.autoFocus) pendingFocus = b;
     return b;
   },
@@ -1050,7 +997,13 @@ const hostConfig = {
     if (props.autoFocus && !old.autoFocus) pendingFocus = b;
     const style = props.style ?? {};
     if (sameStyle(b.style, style)) return;
+    const was = b.style;
     b.style = style;
+    if (b.node !== null) setStyle(b.node, style, borderOf(style), b.hidden);
+    if (INHERITED.some((k) => was[k] !== style[k])) {
+      if (b.kind === "text" && b.node === null) changed(b); // a span: its <Text> wraps again
+      else inheritedChanged(b);
+    }
     changed(b);
   },
   commitTextUpdate: (raw: Raw, _old: string, s: string) => {
@@ -1060,12 +1013,21 @@ const hostConfig = {
   // diff skips hidden boxes, so what a hidden box drew is damaged here.
   hideInstance: (b: Box) => {
     b.hidden = true;
+    if (b.node !== null) setStyle(b.node, b.style, borderOf(b.style), true);
     changed(b);
     undraw(b);
   },
   unhideInstance: (b: Box) => {
     b.hidden = false;
+    if (b.node !== null) setStyle(b.node, b.style, borderOf(b.style), false);
     changed(b);
+  },
+  // After a deleted subtree is gone (React calls it for each of its boxes).
+  detachDeletedInstance: (b: Node) => {
+    if (b.kind === "raw" || b.node === null) return;
+    byNode[b.node.id] = undefined;
+    freeNode(b.node);
+    b.node = null;
   },
   hideTextInstance: (raw: Raw) => {
     raw.hidden = true;
@@ -1099,7 +1061,7 @@ export type Root = { unmount(): void };
 export function render(element: ReactNode, options: RenderOptions = {}): Root | null {
   const s = screen();
   if (s === null) return null;
-  const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } });
+  const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } }, newNode(false));
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   screenRoot = root;
   const container: Container = { root, commits: 0, onCommit: options.onCommit, verify: options.verify };
