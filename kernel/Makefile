@@ -9,9 +9,9 @@
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
-# Needs clang, ld.lld, xorriso, qemu-system-x86_64 with KVM, curl, the host's
-# libstdc++ headers (for the C++: Yoga) and `npm install` here for tsc and
-# esbuild. Limine comes from its binary release, downloaded into build/.
+# Needs clang, ld.lld, llvm-split, xorriso, qemu-system-x86_64 with KVM, curl,
+# the host's libstdc++ headers (for the C++: Yoga) and `npm install` here for
+# tsc and esbuild. Limine comes from its binary release, downloaded into build/.
 
 CLANG ?= clang
 CLANGXX ?= clang++
@@ -24,7 +24,8 @@ YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
 
 # Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
-CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
+CPU := x86-64-v3
+CFLAGS := --target=x86_64-unknown-none-elf -march=$(CPU) -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
 	-mno-red-zone -mcmodel=kernel -fno-omit-frame-pointer -Wall -Wextra -Wno-override-module
 # C++ (Yoga and its glue): the host's libstdc++ headers, so a Linux target
@@ -94,8 +95,39 @@ build/bundle.js: build/js/main.js package-lock.json build/packages.json
 build/main.ll: build/bundle.js $(JSOSC)
 	$(JSOSC) --arch $(ARCH) $< -o $@
 
-build/main.o: build/main.ll
+# main.ll is the whole kernel in one module (~60 MB of IR), which clang -O2
+# takes ~50 s over on one core. So llvm-split cuts it into MAIN_SPLIT modules,
+# clang compiles them in parallel to ThinLTO bitcode, and ld -r's ThinLTO
+# optimizes and generates code for them in parallel into main.o (~15 s), with
+# functions imported across modules for inlining. Plain split modules lose
+# that inlining (`make perf`'s session took 1040 ms instead of 700); with
+# ThinLTO's default import limit (100 instructions) it's 735 ms, with 1000 the
+# same as whole. MAIN_SPLIT=1 compiles it whole.
+#
+# ThinLTO's code generation sees none of clang's flags, so the CPU and code
+# model go to it through -mllvm (jsosc's functions carry noredzone and the
+# frame pointer themselves). build/main-split.cfg changes with MAIN_SPLIT, so
+# main.o follows.
+MAIN_SPLIT ?= 16
+LLVM_SPLIT ?= llvm-split
+MAIN_SPLIT_DIR := build/main-split
+THINLTO_FLAGS := -mllvm -mcpu=$(CPU) -mllvm -code-model=kernel -mllvm -import-instr-limit=1000
+
+build/main-split.cfg: FORCE
+	@mkdir -p $(@D)
+	@echo '$(MAIN_SPLIT)' | cmp -s - $@ || echo '$(MAIN_SPLIT)' > $@
+
+build/main.o: build/main.ll build/main-split.cfg
+ifeq ($(MAIN_SPLIT),1)
 	$(CLANG) $(CFLAGS) -c $< -o $@
+else
+	rm -rf $(MAIN_SPLIT_DIR)
+	mkdir -p $(MAIN_SPLIT_DIR)
+	$(LLVM_SPLIT) -j $(MAIN_SPLIT) $< -o $(MAIN_SPLIT_DIR)/part
+	ls $(MAIN_SPLIT_DIR)/part* | xargs -P $(MAIN_SPLIT) -I{} $(CLANG) $(CFLAGS) -flto=thin -c -x ir {} -o {}.o
+	$(LINKER) -r $(THINLTO_FLAGS) $(MAIN_SPLIT_DIR)/part*.o -o $@
+	rm -rf $(MAIN_SPLIT_DIR)
+endif
 
 build/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
