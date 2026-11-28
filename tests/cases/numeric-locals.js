@@ -141,3 +141,17 @@ function toInt32s() {
   return [a | 0, b | 0, c | 0, d | 0, e | 0, f >>> 0, g | 0, h | 0, k | 0, m | 0, n | 0, ~a, a >> 1, c >>> 3, q | 0, q >>> 0, r | 0, (2 ** 31) | 0, (2 ** 32 - 1) | 0].join(",");
 }
 p(toInt32s());
+
+// Integers with known bounds are computed in integer registers only when
+// the result is exactly the double one.
+function bounded(n, m) {
+  const big = 2 ** 52, a = n & 0xffff, b = n >>> 8, s = n >> 3;
+  const near = big * 2 + a; // 2^53 + a: past the exact range, a double
+  const prod = (n >>> 0) * (m >>> 0); // up to 2^64: a double
+  const z1 = 0 * -m, z2 = (a & 0) * -5, z3 = -(a & 0);
+  const r1 = -7 % 3, r2 = (n & 7) % 3, r3 = (n & 7) % -3, r4 = -(n & 7) % 3;
+  const k = 255 - (n >>> 24), mixed = ((n & 0xff00ff) * k + 0x800080) >>> 8;
+  const wrap = (0xffffffff >>> 0) + 1, neg = -(n | 1), cmp = [a < b, a === (n & 0xffff), s >= -1, b > 2 ** 31];
+  return [near, prod, show(z1), show(z2), show(z3), r1, r2, r3, show(r4), k, mixed, wrap, neg, cmp.join("/"), a + b * s].join(",");
+}
+p(bounded(0x12345678, 0xfedcba98), bounded(-1, -1), bounded(0, 3), bounded(0x80000000, 2 ** 32 - 1), bounded(7, 0));

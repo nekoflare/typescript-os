@@ -17,7 +17,17 @@ pub(super) enum Val {
     Boxed(String),
     F64(String),
     I32(String),
+    /// An integer in an i64, known to lie in [lo, hi] within ±2^53, where
+    /// doubles are exact: the same value the double arithmetic gives, never
+    /// -0. Integer math stays in integer registers this way (the idea of
+    /// SpiderMonkey's range analysis and JavaScriptCore's Int52).
+    Int { v: String, lo: i64, hi: i64 },
 }
+
+/// The largest magnitude an `Int` may have: every integer up to it is a double.
+const EXACT: i128 = 1 << 53;
+const I32_MIN: i64 = i32::MIN as i64;
+const I32_MAX: i64 = i32::MAX as i64;
 
 fn f64_const(n: f64) -> String {
     format!("0x{:016X}", n.to_bits())
@@ -46,6 +56,19 @@ impl<'s> Compiler<'s> {
                 let f = cx.fb.value(&format!("sitofp i32 {i} to double"));
                 cx.fb.value(&format!("bitcast double {f} to i64"))
             }
+            Val::Int { v, .. } => {
+                let f = cx.fb.value(&format!("sitofp i64 {v} to double"));
+                cx.fb.value(&format!("bitcast double {f} to i64"))
+            }
+        }
+    }
+
+    /// `v` as an integer with bounds, if it is one (an int32 is).
+    fn as_int(&mut self, cx: &mut FnCtx, v: &Val) -> Option<(String, i64, i64)> {
+        match v {
+            Val::Int { v, lo, hi } => Some((v.clone(), *lo, *hi)),
+            Val::I32(i) => Some((cx.fb.value(&format!("sext i32 {i} to i64")), I32_MIN, I32_MAX)),
+            _ => None,
         }
     }
 
@@ -54,6 +77,7 @@ impl<'s> Compiler<'s> {
         match v {
             Val::F64(d) => d,
             Val::I32(i) => cx.fb.value(&format!("sitofp i32 {i} to double")),
+            Val::Int { v, .. } => cx.fb.value(&format!("sitofp i64 {v} to double")),
             Val::Boxed(v) => cx.fb.value(&format!("call double @jsos.to_double(i64 {v})")),
         }
     }
@@ -62,6 +86,7 @@ impl<'s> Compiler<'s> {
     fn as_i32(&mut self, cx: &mut FnCtx, v: Val) -> String {
         match v {
             Val::I32(i) => i,
+            Val::Int { v, .. } => cx.fb.value(&format!("trunc i64 {v} to i32")),
             Val::F64(d) => cx.fb.value(&format!("call i32 @jsos.f64_to_i32(double {d})")),
             Val::Boxed(v) => cx.fb.value(&format!("call i32 @jsos.to_i32(i64 {v})")),
         }
@@ -77,10 +102,18 @@ impl<'s> Compiler<'s> {
     /// The typed form of `e`, if it has one (else nothing is evaluated).
     pub(super) fn try_texpr(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<Option<Val>> {
         Ok(Some(match e {
-            Expression::NumericLiteral(n) => Val::F64(f64_const(n.value)),
+            Expression::NumericLiteral(n) => {
+                let x = n.value;
+                if x.fract() == 0.0 && (x.abs() as i128) <= EXACT && !(x == 0.0 && x.is_sign_negative()) {
+                    Val::Int { v: (x as i64).to_string(), lo: x as i64, hi: x as i64 }
+                } else {
+                    Val::F64(f64_const(x))
+                }
+            }
             Expression::ParenthesizedExpression(p) => return self.try_texpr(cx, &p.expression),
             Expression::Identifier(id) => match cx.resolve(&id.name, id.span).filter(|b| b.numeric && b.init == Init::Yes).cloned() {
                 Some(Binding { int_slot: Some(slot), .. }) => Val::I32(cx.fb.value(&format!("load i32, ptr {slot}"))),
+                Some(Binding { int_range: Some((lo, hi)), ptr, .. }) => Val::Int { v: cx.fb.value(&format!("load i64, ptr {ptr}")), lo, hi },
                 Some(b) => Val::F64(cx.fb.value(&format!("load double, ptr {}", b.ptr))),
                 None => return Ok(None),
             },
@@ -95,6 +128,12 @@ impl<'s> Compiler<'s> {
             Expression::UnaryExpression(u) => match u.operator {
                 UnaryOperator::UnaryNegation => {
                     let v = self.texpr(cx, &u.argument)?;
+                    // -x of an integer that can't be 0 (which would give -0).
+                    if let Val::Int { v: x, lo, hi } = &v {
+                        if *lo > 0 || *hi < 0 {
+                            return Ok(Some(Val::Int { v: cx.fb.value(&format!("sub nsw i64 0, {x}")), lo: -hi, hi: -lo }));
+                        }
+                    }
                     let d = self.as_f64(cx, v);
                     Val::F64(cx.fb.value(&format!("fneg double {d}")))
                 }
@@ -122,7 +161,7 @@ impl<'s> Compiler<'s> {
             Expression::ComputedMemberExpression(m) if !m.optional && self.is_num(cx, &m.expression) => {
                 let Some((view, b)) = self.view_of(cx, &m.object) else { return Ok(None) };
                 match self.unchecked_index(cx, m)? {
-                    Some(i) => Val::F64(self.view_load(cx, &view, &i)),
+                    Some(i) => self.view_value(cx, &view, &i),
                     None => Val::F64(self.view_read(cx, &view, &b, &m.expression)?),
                 }
             }
@@ -169,6 +208,9 @@ impl<'s> Compiler<'s> {
 
     /// A numeric binary operator on evaluated operands.
     fn tbinary(&mut self, cx: &mut FnCtx, op: BinaryOperator, l: Val, r: Val) -> Val {
+        if let Some(v) = self.int_binary(cx, op, &l, &r) {
+            return v;
+        }
         let float = |op: &str, this: &mut Self, cx: &mut FnCtx, l: Val, r: Val| {
             let x = this.as_f64(cx, l);
             let y = this.as_f64(cx, r);
@@ -205,6 +247,103 @@ impl<'s> Compiler<'s> {
         }
     }
 
+    /// `op` on two integers with bounds, in integer registers, when the
+    /// result is the exact one the double arithmetic gives: within ±2^53, and
+    /// (for `*`, `%`) never -0.
+    fn int_binary(&mut self, cx: &mut FnCtx, op: BinaryOperator, l: &Val, r: &Val) -> Option<Val> {
+        let fits = |lo: i128, hi: i128| lo >= -EXACT && hi <= EXACT;
+        match op {
+            BinaryOperator::Addition | BinaryOperator::Subtraction | BinaryOperator::Multiplication => {
+                if !matches!(l, Val::Int { .. } | Val::I32(_)) || !matches!(r, Val::Int { .. } | Val::I32(_)) {
+                    return None;
+                }
+                let (a, alo, ahi) = self.as_int(cx, l)?;
+                let (b, blo, bhi) = self.as_int(cx, r)?;
+                let (alo, ahi, blo, bhi) = (alo as i128, ahi as i128, blo as i128, bhi as i128);
+                let (lo, hi, instr) = match op {
+                    BinaryOperator::Addition => (alo + blo, ahi + bhi, "add"),
+                    BinaryOperator::Subtraction => (alo - bhi, ahi - blo, "sub"),
+                    _ => {
+                        // 0 times a negative number is -0: rule it out.
+                        let zero = |lo: i128, hi: i128| lo <= 0 && hi >= 0;
+                        let neg = |lo: i128| lo < 0;
+                        if (zero(alo, ahi) && neg(blo)) || (zero(blo, bhi) && neg(alo)) {
+                            return None;
+                        }
+                        let p = [alo * blo, alo * bhi, ahi * blo, ahi * bhi];
+                        (*p.iter().min().unwrap(), *p.iter().max().unwrap(), "mul")
+                    }
+                };
+                if !fits(lo, hi) {
+                    return None;
+                }
+                // A result that fits in 32 bits is computed in 32 bits (+, -
+                // and * wrap modulo 2^32, so its bits are right) and then
+                // extended: narrow operations LLVM vectorises in 32-bit lanes.
+                let ext = if lo >= 0 && hi <= u32::MAX as i128 {
+                    Some("zext")
+                } else if lo >= I32_MIN as i128 && hi <= I32_MAX as i128 {
+                    Some("sext")
+                } else {
+                    None
+                };
+                let v = match ext {
+                    Some(ext) => {
+                        let x = cx.fb.value(&format!("trunc i64 {a} to i32"));
+                        let y = cx.fb.value(&format!("trunc i64 {b} to i32"));
+                        let r = cx.fb.value(&format!("{instr} i32 {x}, {y}"));
+                        cx.fb.value(&format!("{ext} i32 {r} to i64"))
+                    }
+                    None => cx.fb.value(&format!("{instr} nsw i64 {a}, {b}")),
+                };
+                Some(Val::Int { v, lo: lo as i64, hi: hi as i64 })
+            }
+            BinaryOperator::Remainder => {
+                // x % y with x >= 0 and y > 0: never -0, and the integer remainder.
+                let (Val::Int { lo: alo, .. }, Val::Int { lo: blo, .. }) = (l, r) else { return None };
+                if *alo < 0 || *blo <= 0 {
+                    return None;
+                }
+                let (a, _, ahi) = self.as_int(cx, l)?;
+                let (b, _, bhi) = self.as_int(cx, r)?;
+                Some(Val::Int { v: cx.fb.value(&format!("urem i64 {a}, {b}")), lo: 0, hi: ahi.min(bhi - 1) })
+            }
+            BinaryOperator::BitwiseAnd => {
+                // A non-negative int32 operand bounds the result.
+                let bound = |v: &Val| match v {
+                    Val::Int { lo, hi, .. } if *lo >= 0 && *hi <= I32_MAX => Some(*hi),
+                    _ => None,
+                };
+                let hi = match (bound(l), bound(r)) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (Some(a), None) | (None, Some(a)) => a,
+                    (None, None) => return None,
+                };
+                let x = self.as_i32(cx, l.clone());
+                let y = self.as_i32(cx, r.clone());
+                let a = cx.fb.value(&format!("and i32 {x}, {y}"));
+                Some(Val::Int { v: cx.fb.value(&format!("zext i32 {a} to i64")), lo: 0, hi })
+            }
+            BinaryOperator::ShiftRightZeroFill | BinaryOperator::ShiftRight => {
+                // By a constant: the result's bounds follow from the count.
+                let Val::Int { lo: n, hi: n2, .. } = r else { return None };
+                if n != n2 {
+                    return None;
+                }
+                let count = (*n & 31) as u32;
+                let x = self.as_i32(cx, l.clone());
+                if op == BinaryOperator::ShiftRightZeroFill {
+                    let sh = cx.fb.value(&format!("lshr i32 {x}, {count}"));
+                    Some(Val::Int { v: cx.fb.value(&format!("zext i32 {sh} to i64")), lo: 0, hi: (u32::MAX >> count) as i64 })
+                } else {
+                    let sh = cx.fb.value(&format!("ashr i32 {x}, {count}"));
+                    Some(Val::Int { v: cx.fb.value(&format!("sext i32 {sh} to i64")), lo: I32_MIN >> count, hi: I32_MAX >> count })
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// A comparison that can be done on doubles, as an `i1`: both operands
     /// numbers, or (for `<`, `>`, `<=`, `>=`) at least one, since the other
     /// is then compared by ToNumber whatever it is.
@@ -223,6 +362,19 @@ impl<'s> Compiler<'s> {
         };
         let l = self.texpr(cx, &b.left)?;
         let r = self.texpr(cx, &b.right)?;
+        if matches!(l, Val::Int { .. } | Val::I32(_)) && matches!(r, Val::Int { .. } | Val::I32(_)) {
+            let (x, _, _) = self.as_int(cx, &l).unwrap();
+            let (y, _, _) = self.as_int(cx, &r).unwrap();
+            let ipred = match pred {
+                "olt" => "slt",
+                "ogt" => "sgt",
+                "ole" => "sle",
+                "oge" => "sge",
+                "oeq" => "eq",
+                _ => "ne",
+            };
+            return Ok(Some(cx.fb.value(&format!("icmp {ipred} i64 {x}, {y}"))));
+        }
         let x = self.as_f64(cx, l);
         let y = self.as_f64(cx, r);
         Ok(Some(cx.fb.value(&format!("fcmp {pred} double {x}, {y}"))))
@@ -576,6 +728,11 @@ impl<'s> Compiler<'s> {
     /// the view's length.
     fn view_index(&mut self, cx: &mut FnCtx, view: &View, k: &Val) -> (String, String) {
         let (i, ok) = match k {
+            Val::Int { v, lo, hi } => {
+                let ok = if *lo >= 0 { "true".to_string() } else { cx.fb.value(&format!("icmp sge i64 {v}, 0")) };
+                let _ = hi;
+                (v.clone(), ok)
+            }
             Val::I32(x) => {
                 let ok = cx.fb.value(&format!("icmp sge i32 {x}, 0"));
                 (cx.fb.value(&format!("zext i32 {x} to i64")), ok)
@@ -704,9 +861,9 @@ impl<'s> Compiler<'s> {
         let v = if op == AssignmentOperator::Assign {
             self.texpr(cx, right)?
         } else {
-            let old = self.view_load(cx, view, i);
+            let old = self.view_value(cx, view, i);
             let r = self.texpr(cx, right)?;
-            self.tbinary(cx, op.to_binary_operator().unwrap(), Val::F64(old), r)
+            self.tbinary(cx, op.to_binary_operator().unwrap(), old, r)
         };
         let result = v.clone();
         let v = match v {
@@ -1172,6 +1329,24 @@ impl<'s> Compiler<'s> {
                 cx.fb.value(&format!("add nsw i64 {i}, {oi}"))
             }
         }))
+    }
+
+    /// Element `i` (in range) of the view: an integer with its type's bounds
+    /// for a static integer kind, else a double.
+    fn view_value(&mut self, cx: &mut FnCtx, view: &View, i: &str) -> Val {
+        if let ViewKind::Static(kind) = view.kind {
+            if kind < FLOAT32 {
+                let (ety, signed) = TA_TYPES[kind as usize];
+                let data = self.view_data(cx, view);
+                let q = cx.fb.value(&format!("getelementptr {ety}, ptr {data}, i64 {i}"));
+                let l = cx.fb.value(&format!("load {ety}, ptr {q}"));
+                let bits = match ety { "i8" => 8, "i16" => 16, _ => 32 };
+                let (lo, hi) = if signed { (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1) } else { (0, (1i64 << bits) - 1) };
+                let v = cx.fb.value(&format!("{} {ety} {l} to i64", if signed { "sext" } else { "zext" }));
+                return Val::Int { v, lo, hi };
+            }
+        }
+        Val::F64(self.view_load(cx, view, i))
     }
 
     /// Element `i` (in range) of the view, as a double.

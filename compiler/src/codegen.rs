@@ -533,6 +533,9 @@ struct Binding {
     int_slot: Option<String>,
     /// Its symbol (oxc_semantic), unless codegen made it up (`this`, ...).
     sym: Option<SymbolId>,
+    /// A numeric `const` initialised with an integer of these bounds
+    /// (typed.rs): its slot holds an i64 instead of a double.
+    int_range: Option<(i64, i64)>,
 }
 
 /// Whether a binding is known to be initialised at the code being compiled
@@ -610,6 +613,11 @@ fn cell_slot(fb: &mut FunctionBuilder, v: &str, i: usize) -> String {
 }
 
 fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
+    if b.int_range.is_some() {
+        let i = fb.value(&format!("load i64, ptr {}", b.ptr));
+        let d = fb.value(&format!("sitofp i64 {i} to double"));
+        return fb.value(&format!("bitcast double {d} to i64"));
+    }
     if let Some(slot) = &b.int_slot {
         let i = fb.value(&format!("load i32, ptr {slot}"));
         let d = fb.value(&format!("sitofp i32 {i} to double"));
@@ -754,7 +762,7 @@ impl FnCtx {
         let sym = decl.and_then(|d| self.symbols.symbol(d));
         let volatile = sym.is_some_and(|s| self.symbols.is_volatile(s));
         if let Some(g) = self.module_globals.get(name).filter(|_| self.scopes.len() == 1) {
-            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false, view: None, int_slot: None, sym };
+            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile, numeric: false, view: None, int_slot: None, sym, int_range: None };
         }
         let boxed = match sym {
             Some(s) => self.symbols.is_captured(s),
@@ -762,7 +770,7 @@ impl FnCtx {
         };
         if numeric && !boxed && !volatile && init != Init::Unknown {
             let ptr = self.fb.alloca_double(name);
-            return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None, sym };
+            return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None, sym, int_range: None };
         }
         let ptr = self.fb.alloca(name);
         if boxed {
@@ -770,7 +778,7 @@ impl FnCtx {
             let vol = if volatile { "volatile " } else { "" };
             self.fb.emit(&format!("store {vol}i64 {b}, ptr {ptr}"));
         }
-        Binding { ptr, constant, init, boxed, direct: None, volatile, numeric: false, view: None, int_slot: None, sym }
+        Binding { ptr, constant, init, boxed, direct: None, volatile, numeric: false, view: None, int_slot: None, sym, int_range: None }
     }
 
     /// Give a boxed binding a fresh box holding its current value (a new
@@ -980,7 +988,7 @@ impl<'s> Compiler<'s> {
             let ptr = self.module_global(&local, UNDEFINED);
             let direct = Some(Direct::Intrinsic(name, arity));
             let sym = Some(s.local.symbol_id());
-            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym });
+            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym, int_range: None });
             self.module_functions.insert(local.clone());
             out.push((local, self.intrinsic_wrapper(name, arity)));
         }
@@ -1008,7 +1016,7 @@ impl<'s> Compiler<'s> {
         let ptr = self.module_global(&name, UNDEFINED);
         let sym = id.symbol_id();
         let direct = (!self.symbols.is_mutated(sym)).then(|| Direct::Function(format!("@\"js.{name}\"")));
-        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym: Some(sym) });
+        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym: Some(sym), int_range: None });
         self.module_functions.insert(name);
     }
 
@@ -1032,7 +1040,7 @@ impl<'s> Compiler<'s> {
             let (value, init) = if lexical { (HOLE, Init::Unknown) } else { (UNDEFINED, Init::Yes) };
             let ptr = self.module_global(&name, value);
             let sym = self.symbols.symbol(span);
-            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym });
+            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym, int_range: None });
         }
     }
 
@@ -1103,7 +1111,7 @@ impl<'s> Compiler<'s> {
                     let ptr = cx.fb.alloca(n);
                     cx.fb.emit(&format!("store i64 {bx}, ptr {ptr}"));
                     let init = if b.init == Init::Yes { Init::Yes } else { Init::Unknown };
-                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym: b.sym };
+                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym: b.sym, int_range: None };
                     cx.scopes[1].insert(n.clone(), own);
                 }
             }
@@ -2034,10 +2042,24 @@ impl<'s> Compiler<'s> {
             if let (BindingPattern::BindingIdentifier(id), Some(e)) = (&d.id, &d.init) {
                 let b = cx.scopes.last().unwrap().get(id.name.as_str()).cloned();
                 if let Some(b) = b.filter(|b| b.numeric) {
-                    let v = self.texpr(cx, e)?;
+                    let mut v = self.texpr(cx, e)?;
+                    if let (true, typed::Val::I32(i)) = (b.constant, &v) {
+                        let w = cx.fb.value(&format!("sext i32 {i} to i64"));
+                        v = typed::Val::Int { v: w, lo: i32::MIN as i64, hi: i32::MAX as i64 };
+                    }
+                    let slot = cx.scopes.last_mut().unwrap().get_mut(id.name.as_str()).unwrap();
+                    slot.init = Init::Yes;
+                    // A const integer keeps its bounds in an integer slot.
+                    if let (true, typed::Val::Int { v, lo, hi }) = (b.constant, &v) {
+                        let ptr = cx.fb.alloca(&id.name);
+                        cx.fb.emit(&format!("store i64 {v}, ptr {ptr}"));
+                        let slot = cx.scopes.last_mut().unwrap().get_mut(id.name.as_str()).unwrap();
+                        slot.ptr = ptr;
+                        slot.int_range = Some((*lo, *hi));
+                        continue;
+                    }
                     let x = self.as_f64(cx, v);
                     cx.fb.emit(&format!("store double {x}, ptr {}", b.ptr));
-                    cx.scopes.last_mut().unwrap().get_mut(id.name.as_str()).unwrap().init = Init::Yes;
                     continue;
                 }
             }
