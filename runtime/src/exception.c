@@ -19,8 +19,10 @@
 // ---------------------------------------------------------------- setjmp/longjmp
 
 // Our own, for the host and the kernel alike (no libc there), and without
-// glibc's signal mask and pointer mangling. jsos_handler's layout is the
-// compiler's too (exception.h), so another architecture means changing it.
+// glibc's signal mask and pointer mangling. They save what each ABI has
+// callees preserve, the stack pointer and where to resume, in the order of
+// jsos_handler's slots (exception.h; the compiler lays it out too). The GC
+// uses jsos_setjmp to spill those registers where it scans (gc.c).
 #if defined(__x86_64__)
 // x86-64 System V: rbx, rbp and r12-r15 are callee-saved; no vector register is.
 __attribute__((naked, returns_twice)) int jsos_setjmp(JSOS_UNUSED jsos_handler *h) {
@@ -51,6 +53,99 @@ __attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) 
       "movl $1, %eax\n"
       "jmpq *56(%rdi)\n");
 }
+#elif defined(__aarch64__)
+// AAPCS64: x19-x28, x29 (fp), x30 (lr: where to resume), sp, and the low
+// halves of v8-v15 (d8-d15) are callee-saved.
+__attribute__((naked, returns_twice)) int jsos_setjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "stp x19, x20, [x0, #0]\n"
+      "stp x21, x22, [x0, #16]\n"
+      "stp x23, x24, [x0, #32]\n"
+      "stp x25, x26, [x0, #48]\n"
+      "stp x27, x28, [x0, #64]\n"
+      "stp x29, x30, [x0, #80]\n"
+      "mov x16, sp\n"
+      "str x16, [x0, #96]\n"
+      "stp d8, d9, [x0, #104]\n"
+      "stp d10, d11, [x0, #120]\n"
+      "stp d12, d13, [x0, #136]\n"
+      "stp d14, d15, [x0, #152]\n"
+      "mov w0, #0\n"
+      "ret\n");
+}
+
+__attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "ldp x19, x20, [x0, #0]\n"
+      "ldp x21, x22, [x0, #16]\n"
+      "ldp x23, x24, [x0, #32]\n"
+      "ldp x25, x26, [x0, #48]\n"
+      "ldp x27, x28, [x0, #64]\n"
+      "ldp x29, x30, [x0, #80]\n"
+      "ldr x16, [x0, #96]\n"
+      "mov sp, x16\n"
+      "ldp d8, d9, [x0, #104]\n"
+      "ldp d10, d11, [x0, #120]\n"
+      "ldp d12, d13, [x0, #136]\n"
+      "ldp d14, d15, [x0, #152]\n"
+      "mov w0, #1\n"
+      "ret\n");  // to x30: just after the jsos_setjmp call
+}
+#elif defined(__riscv) && __riscv_xlen == 64
+// RISC-V LP64: s0-s11, ra (where to resume), sp, and with the D extension
+// fs0-fs11 are callee-saved (without F/D there are no FP registers; their
+// slots go unused).
+#if defined(__riscv_flen) && __riscv_flen != 64
+#error "jsos_setjmp: fs0-fs11 with an FP register width other than 64 bits"
+#endif
+#if defined(__riscv_flen)
+#define JSOS_FS(op)                                                                                   \
+  op " fs0, 112(a0)\n" op " fs1, 120(a0)\n" op " fs2, 128(a0)\n" op " fs3, 136(a0)\n" op              \
+     " fs4, 144(a0)\n" op " fs5, 152(a0)\n" op " fs6, 160(a0)\n" op " fs7, 168(a0)\n" op " fs8, 176(a0)\n" \
+     op " fs9, 184(a0)\n" op " fs10, 192(a0)\n" op " fs11, 200(a0)\n"
+#else
+#define JSOS_FS(op) ""
+#endif
+__attribute__((naked, returns_twice)) int jsos_setjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "sd s0, 0(a0)\n"
+      "sd s1, 8(a0)\n"
+      "sd s2, 16(a0)\n"
+      "sd s3, 24(a0)\n"
+      "sd s4, 32(a0)\n"
+      "sd s5, 40(a0)\n"
+      "sd s6, 48(a0)\n"
+      "sd s7, 56(a0)\n"
+      "sd s8, 64(a0)\n"
+      "sd s9, 72(a0)\n"
+      "sd s10, 80(a0)\n"
+      "sd s11, 88(a0)\n"
+      "sd ra, 96(a0)\n"
+      "sd sp, 104(a0)\n" JSOS_FS("fsd")
+      "li a0, 0\n"
+      "ret\n");
+}
+
+__attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "ld s0, 0(a0)\n"
+      "ld s1, 8(a0)\n"
+      "ld s2, 16(a0)\n"
+      "ld s3, 24(a0)\n"
+      "ld s4, 32(a0)\n"
+      "ld s5, 40(a0)\n"
+      "ld s6, 48(a0)\n"
+      "ld s7, 56(a0)\n"
+      "ld s8, 64(a0)\n"
+      "ld s9, 72(a0)\n"
+      "ld s10, 80(a0)\n"
+      "ld s11, 88(a0)\n"
+      "ld ra, 96(a0)\n"
+      "ld sp, 104(a0)\n" JSOS_FS("fld")
+      "li a0, 1\n"
+      "ret\n");  // to ra: just after the jsos_setjmp call
+}
+#undef JSOS_FS
 #else
 #error "jsos_setjmp/jsos_longjmp: save and restore the callee-saved registers for this architecture"
 #endif

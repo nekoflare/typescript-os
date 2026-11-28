@@ -29,6 +29,7 @@
 // Built with -DJSOS_GC_STRESS it collects every 61 allocations (or
 // JSOS_GC_STRESS_EVERY) once the runtime is set up, and poisons
 // freed cells, so that a reference the collector can't see faults.
+#include "exception.h"
 #include "gc.h"
 #include "jsstring.h"
 #include "object.h"
@@ -455,21 +456,10 @@ void jsos_gc_collect(void) {
   // Callers may hold heap pointers in callee-saved registers: store them in
   // this frame, which collect_from scans along with every frame above it.
   // (Caller-saved registers were already spilled by the callers themselves.)
-  uintptr_t regs[6];
-#if defined(__x86_64__)
-  __asm__ volatile("movq %%rbx, 0(%0)\n\t"
-                   "movq %%rbp, 8(%0)\n\t"
-                   "movq %%r12, 16(%0)\n\t"
-                   "movq %%r13, 24(%0)\n\t"
-                   "movq %%r14, 32(%0)\n\t"
-                   "movq %%r15, 40(%0)"
-                   :
-                   : "r"(regs)
-                   : "memory");
-#else
-#error "jsos_gc_collect: spill the callee-saved registers for this architecture"
-#endif
-  collect_from(regs);
+  // jsos_setjmp saves exactly those (exception.c, per architecture).
+  jsos_handler regs;
+  jsos_setjmp(&regs);
+  collect_from((uintptr_t *)&regs);
 }
 
 jsval jsos_intrinsic_gc(void) {

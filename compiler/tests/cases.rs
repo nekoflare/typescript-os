@@ -8,6 +8,11 @@
 //!
 //! Each `runtime/tests/*.c` is a C program (defining `jsos_main`) linked with
 //! the runtime; it must exit successfully.
+//!
+//! The cases also run on aarch64 and riscv64, under qemu-user (skipped,
+//! with a note, without `qemu-aarch64`/`qemu-riscv64`): jsosc's `--arch`,
+//! the runtime built for that Linux, without libc (runtime/src/host_nolibc.c
+//! instead of host.c), linked statically by ld.lld.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,27 +23,90 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "object.c", "function.c", "builtins.c", "map.c", "exception.c", "symbol.c", "math.c", "regexp.c", "iterator.c", "number.c", "numparse.c", "jsmath.c", "global.c", "typedarray.c", "json.c", "gc.c", "host.c"];
+const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "object.c", "function.c", "builtins.c", "map.c", "exception.c", "symbol.c", "math.c", "regexp.c", "iterator.c", "number.c", "numparse.c", "jsmath.c", "global.c", "typedarray.c", "json.c", "gc.c"];
 
-const CFLAGS: &[&str] = &["-O2", "-march=x86-64-v3", "-Wall", "-Wno-override-module"];
+const CFLAGS: &[&str] = &["-O2", "-Wall", "-Wno-override-module"];
 
-/// The runtime's object files, compiled once per test binary (in parallel) and
-/// shared by every case: recompiling the runtime for each case was most of
-/// the suite's time.
-fn runtime_objects() -> Result<&'static [PathBuf], String> {
-    static OBJECTS: OnceLock<Result<Vec<PathBuf>, String>> = OnceLock::new();
-    OBJECTS
+/// Where the cases are built and run.
+#[derive(Clone, Copy)]
+struct Target {
+    /// jsosc's `--arch`, and the Linux triple's.
+    arch: &'static str,
+    /// Run natively, with libc (host.c); else under qemu-user (host_nolibc.c).
+    native: bool,
+}
+
+const NATIVE: Target = Target { arch: "x86_64", native: true };
+const AARCH64: Target = Target { arch: "aarch64", native: false };
+const RISCV64: Target = Target { arch: "riscv64", native: false };
+
+impl Target {
+    fn cflags(self) -> Vec<String> {
+        let mut f: Vec<String> = CFLAGS.iter().map(|s| s.to_string()).collect();
+        if self.native {
+            f.push("-march=x86-64-v3".into());
+        } else {
+            f.extend([format!("--target={}-unknown-linux-gnu", self.arch), "-ffreestanding".into(), "-fno-math-errno".into()]);
+        }
+        f
+    }
+
+    fn host(self) -> &'static str {
+        if self.native { "host.c" } else { "host_nolibc.c" }
+    }
+
+    fn qemu(self) -> String {
+        format!("qemu-{}", self.arch)
+    }
+
+    /// Runs `exe` (under qemu when not native).
+    fn run(self, exe: &Path) -> std::process::Output {
+        if self.native {
+            Command::new(exe).output().unwrap()
+        } else {
+            Command::new(self.qemu()).arg(exe).output().unwrap()
+        }
+    }
+
+    /// Whether this machine can run it (or a note why not).
+    fn available(self) -> bool {
+        if self.native {
+            return true;
+        }
+        let ok = Command::new(self.qemu()).arg("--version").output().is_ok_and(|o| o.status.success());
+        if !ok {
+            eprintln!("skipping the {} cases: no {}", self.arch, self.qemu());
+        }
+        ok
+    }
+}
+
+/// The runtime's object files, compiled once per test binary and target (in
+/// parallel) and shared by every case: recompiling the runtime for each case
+/// was most of the suite's time.
+fn runtime_objects(t: Target) -> Result<&'static [PathBuf], String> {
+    static OBJECTS: [OnceLock<Result<Vec<PathBuf>, String>>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let slot = match t.arch {
+        "x86_64" => 0,
+        "aarch64" => 1,
+        _ => 2,
+    };
+    OBJECTS[slot]
         .get_or_init(|| {
             let src = repo_root().join("runtime/src");
-            let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runtime-objects");
+            let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("runtime-objects-{}", t.arch));
             std::fs::create_dir_all(&dir).unwrap();
+            let flags = t.cflags();
+            let host = t.host();
             let results: Vec<Result<PathBuf, String>> = std::thread::scope(|s| {
                 let handles: Vec<_> = RUNTIME
                     .iter()
+                    .chain([&host])
                     .map(|f| {
                         let (c, o) = (src.join(f), dir.join(f).with_extension("o"));
+                        let flags = &flags;
                         s.spawn(move || {
-                            let out = Command::new("clang").args(CFLAGS).arg("-c").arg(&c).arg("-o").arg(&o).output().unwrap();
+                            let out = Command::new("clang").args(flags).arg("-c").arg(&c).arg("-o").arg(&o).output().unwrap();
                             if out.status.success() {
                                 Ok(o)
                             } else {
@@ -55,34 +123,39 @@ fn runtime_objects() -> Result<&'static [PathBuf], String> {
         .map_err(Clone::clone)
 }
 
-/// Link `main_file` (LLVM IR or C) with the host runtime into `exe`.
-fn link(main_file: &Path, exe: &Path) -> Result<(), String> {
-    let out = Command::new("clang")
-        .args(CFLAGS)
-        .arg("-o")
-        .arg(exe)
-        .arg(main_file)
-        .args(runtime_objects()?)
-        .output()
-        .unwrap();
+/// Link `main_file` (LLVM IR or C) with the host runtime into `exe`: by
+/// clang with libc natively, else compiled by clang and linked statically by
+/// ld.lld, with nothing else.
+fn link(t: Target, main_file: &Path, exe: &Path) -> Result<(), String> {
+    let objects = runtime_objects(t)?;
+    let out = if t.native {
+        Command::new("clang").args(t.cflags()).arg("-o").arg(exe).arg(main_file).args(objects).output().unwrap()
+    } else {
+        let o = exe.with_extension("o");
+        let out = Command::new("clang").args(t.cflags()).arg("-c").arg(main_file).arg("-o").arg(&o).output().unwrap();
+        if !out.status.success() {
+            return Err(format!("clang failed:\n{}", String::from_utf8_lossy(&out.stderr)));
+        }
+        Command::new("ld.lld").arg("-static").arg("-o").arg(exe).arg(&o).args(objects).output().unwrap()
+    };
     if !out.status.success() {
-        return Err(format!("clang failed:\n{}", String::from_utf8_lossy(&out.stderr)));
+        return Err(format!("linking failed:\n{}", String::from_utf8_lossy(&out.stderr)));
     }
     Ok(())
 }
 
-fn run_case(js: &Path, out_dir: &Path) -> Result<(), String> {
+fn run_case(t: Target, js: &Path, out_dir: &Path) -> Result<(), String> {
     let name = js.file_stem().unwrap().to_str().unwrap();
     let ll = out_dir.join(format!("{name}.ll"));
     let exe = out_dir.join(name);
 
-    let out = Command::new(env!("CARGO_BIN_EXE_jsosc")).arg(js).arg("-o").arg(&ll).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_jsosc")).args(["--arch", t.arch]).arg(js).arg("-o").arg(&ll).output().unwrap();
     if !out.status.success() {
         return Err(format!("jsosc failed:\n{}", String::from_utf8_lossy(&out.stderr)));
     }
-    link(&ll, &exe)?;
+    link(t, &ll, &exe)?;
 
-    let out = Command::new(&exe).output().unwrap();
+    let out = t.run(&exe);
     let source = std::fs::read_to_string(js).unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     let trap = source.lines().find_map(|l| l.strip_prefix("// expect-trap")).map(str::trim);
@@ -129,7 +202,7 @@ fn check_error(js: &Path) -> Result<(), String> {
 
 fn run_c_test(c: &Path, out_dir: &Path) -> Result<(), String> {
     let exe = out_dir.join(c.file_stem().unwrap());
-    link(c, &exe)?;
+    link(NATIVE, c, &exe)?;
     let out = Command::new(&exe).output().unwrap();
     if !out.status.success() {
         return Err(format!(
@@ -183,11 +256,28 @@ fn run_all(files: &[PathBuf], run: impl Fn(&Path) -> Result<(), String> + Sync) 
     assert!(failures.is_empty(), "failed cases: {failures:?}");
 }
 
+fn cases_on(t: Target, dir: &str) {
+    if !t.available() {
+        return;
+    }
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    std::fs::create_dir_all(&out_dir).unwrap();
+    run_all(&files_with_ext("tests/cases", "js"), |js| run_case(t, js, &out_dir));
+}
+
 #[test]
 fn cases() {
-    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cases");
-    std::fs::create_dir_all(&out_dir).unwrap();
-    run_all(&files_with_ext("tests/cases", "js"), |js| run_case(js, &out_dir));
+    cases_on(NATIVE, "cases");
+}
+
+#[test]
+fn cases_aarch64() {
+    cases_on(AARCH64, "cases-aarch64");
+}
+
+#[test]
+fn cases_riscv64() {
+    cases_on(RISCV64, "cases-riscv64");
 }
 
 #[test]
