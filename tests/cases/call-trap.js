@@ -1,4 +1,4 @@
-// expect-trap TypeError: o.f is not a function
+// expect-trap Uncaught TypeError: o.f is not a function
 import { print } from "jsos:intrinsics";
 
 const o = { f: 1 };

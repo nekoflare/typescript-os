@@ -2,7 +2,7 @@
 //
 // An object is a JSOS_CELL_OBJECT cell; object.h lists its slots.
 //   OBJ_PROPS   VALUES cell [key0, value0, attrs0, key1, ...] in insertion
-//               order. Keys are strings; attrs is raw JSOS_ATTR_*. A value
+//               order. Keys are strings or symbols; attrs is raw JSOS_ATTR_*. A value
 //               that is an ACCESSOR object makes the property an accessor.
 //   OBJ_ELEMS   arrays and arguments objects: elements 0..count-1, JS_HOLE
 //               for a missing one; indices at or past its end are holes too.
@@ -79,12 +79,18 @@ static int array_index(jsval key, uint32_t *out) {
 
 static int key_is(jsval key, jsval name) { return js_is_string(key) && jsos_string_eq(key, name); }
 
-// ToPropertyKey (no symbols yet): always a string.
-static jsval property_key(jsval key) { return js_is_string(key) ? key : jsos_to_string(key); }
+// ToPropertyKey: a string or a symbol.
+static jsval property_key(jsval key) { return js_is_string(key) || js_is_symbol(key) ? key : jsos_to_string(key); }
+
+// Two property keys are the same: equal strings, or the same symbol.
+static int key_eq(jsval a, jsval b) { return a == b || (js_is_string(a) && js_is_string(b) && jsos_string_eq(a, b)); }
 
 static jsval index_string(uint32_t i) { return jsos_to_string(js_from_double(i)); }
 
 // ---------------------------------------------------------------- errors
+
+static inline jsval *props(jsval o);
+static int64_t find_prop(jsval o, jsval key);
 
 static char msg_buf[256];
 
@@ -102,16 +108,32 @@ static size_t msg_append_string(size_t n, jsval s) {
 }
 
 JSOS_STATIC_STRING(s_obj_object, "#<Object>");
-JSOS_STATIC_STRING(s_obj_map, "#<Map>");
 JSOS_STATIC_STRING(s_comma, ",");
 
+// "#<Name>" from the first `constructor` data property on v's prototype
+// chain that is a function (no getters run); "#<Object>" without one.
+static jsval constructor_name(jsval v) {
+  JSOS_STATIC_STRING(s_open, "#<");
+  JSOS_STATIC_STRING(s_close, ">");
+  for (jsval p = v; js_is_object(p); p = slots(p)[OBJ_PROTO]) {
+    int64_t i = find_prop(p, JSOS_STR(s_constructor));
+    if (i < 0) continue;
+    jsval c = props(p)[PROP_WIDTH * i + 1];
+    if (!js_is_function(c)) break;
+    jsval name = js_from_cell((jsos_cell *)jsos_fn_desc_of(c)->name);
+    if (!jsos_string_length(name)) break;
+    return jsos_string_concat(jsos_string_concat(JSOS_STR(s_open), name), JSOS_STR(s_close));
+  }
+  return JSOS_STR(s_obj_object);
+}
+
 jsval jsos_describe(jsval v) {
+  if (js_is_symbol(v)) return jsos_symbol_string(v);
   if (!js_is_object(v)) return jsos_to_string(v);
   switch (class_of(v)) {
   case JSOS_CLASS_FUNCTION: return jsos_function_to_string(v);
-  case JSOS_CLASS_MAP: return JSOS_STR(s_obj_map);
   case JSOS_CLASS_ARRAY: break;
-  default: return JSOS_STR(s_obj_object);
+  default: return constructor_name(v);
   }
   // Arrays: their elements joined, without calling any JS.
   jsval out = jsos_string_latin1(0, 0);
@@ -124,15 +146,14 @@ jsval jsos_describe(jsval v) {
   return out;
 }
 
-_Noreturn void jsos_trap_with(const char *before, jsval v, const char *after) {
+_Noreturn void jsos_throw_with(const char *before, jsval v, const char *after) {
   size_t n = msg_append(0, before);
   n = msg_append_string(n, jsos_describe(v));
   n = msg_append(n, after);
   msg_buf[n] = 0;
-  jsos_trap(msg_buf);
+  jsos_throw_message(msg_buf);
 }
 
-// TODO: throw a catchable TypeError once exceptions exist.
 // "TypeError: Cannot read properties of undefined (reading 'x')" (V8's wording).
 _Noreturn static void nullish_error(const char *what, const char *verb, jsval o, jsval key) {
   size_t n = msg_append(0, "TypeError: Cannot ");
@@ -142,44 +163,44 @@ _Noreturn static void nullish_error(const char *what, const char *verb, jsval o,
   n = msg_append(n, " (");
   n = msg_append(n, verb);
   n = msg_append(n, " '");
-  n = msg_append_string(n, jsos_to_string(key));
+  n = msg_append_string(n, jsos_describe(key));
   n = msg_append(n, "')");
   msg_buf[n] = 0;
-  jsos_trap(msg_buf);
+  jsos_throw_message(msg_buf);
 }
 
 // "TypeError: Cannot assign to read only property 'x' of object '#<Object>'"
 _Noreturn static void read_only_error(jsval o, jsval key) {
   size_t n = msg_append(0, "TypeError: Cannot assign to read only property '");
-  n = msg_append_string(n, property_key(key));
+  n = msg_append_string(n, jsos_describe(property_key(key)));
   n = msg_append(n, js_is_function(o) ? "' of function '" : "' of object '");
   n = msg_append_string(n, jsos_describe(o));
   n = msg_append(n, "'");
   msg_buf[n] = 0;
-  jsos_trap(msg_buf);
+  jsos_throw_message(msg_buf);
 }
 
 _Noreturn static void getter_only_error(jsval o, jsval key) {
   size_t n = msg_append(0, "TypeError: Cannot set property ");
-  n = msg_append_string(n, property_key(key));
+  n = msg_append_string(n, jsos_describe(property_key(key)));
   n = msg_append(n, " of ");
   n = msg_append_string(n, jsos_describe(o));
   n = msg_append(n, " which has only a getter");
   msg_buf[n] = 0;
-  jsos_trap(msg_buf);
+  jsos_throw_message(msg_buf);
 }
 
 // ---------------------------------------------------------------- named properties
 
 static inline jsval *props(jsval o) { return jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])); }
 
-// Index of `key` (a string) among o's named properties, or -1.
+// Index of `key` (a string or symbol) among o's named properties, or -1.
 static int64_t find_prop(jsval o, jsval key) {
   uint64_t n = slots(o)[OBJ_NPROPS];
   if (n == 0) return -1;
   jsval *p = props(o);
   for (uint64_t i = 0; i < n; i++)
-    if (jsos_string_eq(p[PROP_WIDTH * i], key)) return (int64_t)i;
+    if (key_eq(p[PROP_WIDTH * i], key)) return (int64_t)i;
   return -1;
 }
 
@@ -255,7 +276,7 @@ static jsval elem_raw(jsval o, uint64_t i) {
 static void elem_put(jsval o, uint32_t i, jsval v) {
   uint32_t cap = elems_cap(o);
   if (i >= cap) {
-    if (i >= MAX_DENSE) jsos_trap("RangeError: sparse arrays (an element past 2^24) are not supported yet");
+    if (i >= MAX_DENSE) jsos_trap("sparse arrays (an element past 2^24) are not supported yet");
     uint32_t new_cap = cap < 8 ? 8 : cap * 2;
     if (new_cap <= i) new_cap = i + 1;
     if (new_cap > MAX_DENSE) new_cap = MAX_DENSE;
@@ -275,6 +296,9 @@ jsval jsos_arguments_new(uint64_t argc, const jsval *argv) {
   jsval a = jsos_new_object(JSOS_CLASS_ARGUMENTS, OBJ_SLOTS, jsos_proto_object);
   slots(a)[OBJ_LENGTH] = argc;
   for (uint64_t i = 0; i < argc; i++) elem_put(a, (uint32_t)i, argv[i]);
+  // Arguments objects iterate like arrays (an own @@iterator).
+  extern jsval jsos_well_known_symbol(const char *name);
+  add_prop(a, jsos_well_known_symbol("iterator"), jsos_array_values, JSOS_ATTR_BUILTIN);
   return a;
 }
 
@@ -296,7 +320,7 @@ jsval jsos_array_at_raw(jsval a, uint64_t i) {
 static void set_array_length(jsval a, jsval v) {
   double d = js_to_number(v);
   if (!(d >= 0 && d <= 4294967295.0) || d != (double)(uint32_t)d)
-    jsos_trap("RangeError: Invalid array length");  // TODO: throw
+    jsos_throw_message("RangeError: Invalid array length");
   uint64_t len = (uint32_t)d, old = slots(a)[OBJ_LENGTH];
   uint32_t cap = elems_cap(a);
   for (uint64_t i = len; i < old && i < cap; i++)
@@ -366,9 +390,9 @@ static own_prop get_own(jsval o, pkey *k) {
   }
   if (class_of(o) == JSOS_CLASS_FUNCTION) {
     const jsos_fn_desc *d = jsos_fn_desc_of(o);
-    if (jsos_string_eq(s, JSOS_STR(s_name))) return (own_prop){READ_ONLY, js_from_cell((jsos_cell *)d->name), -1};
-    if (jsos_string_eq(s, JSOS_STR(s_length))) return (own_prop){READ_ONLY, js_from_double(d->length), -1};
-    if ((d->flags & JSOS_FN_CONSTRUCTOR) && jsos_string_eq(s, JSOS_STR(s_prototype)))
+    if (key_is(s, JSOS_STR(s_name))) return (own_prop){READ_ONLY, js_from_cell((jsos_cell *)d->name), -1};
+    if (key_is(s, JSOS_STR(s_length))) return (own_prop){READ_ONLY, js_from_double(d->length), -1};
+    if ((d->flags & JSOS_FN_CONSTRUCTOR) && key_is(s, JSOS_STR(s_prototype)))
       return (own_prop){DATA, function_prototype(o), find_prop(o, s)};
   }
   return (own_prop){NONE, 0, -1};
@@ -380,6 +404,7 @@ static jsval lookup_start(jsval v) {
   if (js_is_string(v)) return jsos_proto_string;
   if (js_is_number(v)) return jsos_proto_number;
   if (v == JS_TRUE || v == JS_FALSE) return jsos_proto_boolean;
+  if (js_is_symbol(v)) return jsos_proto_symbol;
   return JS_NULL;
 }
 
@@ -443,16 +468,15 @@ void jsos_set(jsval o, jsval key, jsval v) {
   }
   if (!js_is_object(o)) {
     // Strict mode (modules are strict): primitives can't get properties.
-    // TODO: throw a catchable TypeError.
     size_t n = msg_append(0, "TypeError: Cannot create property '");
-    n = msg_append_string(n, jsos_to_string(key));
+    n = msg_append_string(n, jsos_describe(key));
     n = msg_append(n, "' on ");
     n = msg_append_string(n, jsos_typeof(o));
     n = msg_append(n, " '");
     n = msg_append_string(n, jsos_to_string(o));
     n = msg_append(n, "'");
     msg_buf[n] = 0;
-    jsos_trap(msg_buf);
+    jsos_throw_message(msg_buf);
   }
   add_prop(o, key_str(&k), v, JSOS_ATTR_DEFAULT);
 }
@@ -473,26 +497,26 @@ int jsos_has_property(jsval o, jsval key) {
 jsval jsos_in(jsval key, jsval o) {
   if (!js_is_object(o)) {
     size_t n = msg_append(0, "TypeError: Cannot use 'in' operator to search for '");
-    n = msg_append_string(n, jsos_to_string(key));
+    n = msg_append_string(n, jsos_describe(key));
     n = msg_append(n, "' in ");
     n = msg_append_string(n, jsos_to_string(o));
     msg_buf[n] = 0;
-    jsos_trap(msg_buf);
+    jsos_throw_message(msg_buf);
   }
   return js_bool(jsos_has_property(o, key));
 }
 
 _Noreturn static void delete_error(jsval o, jsval key) {
   size_t n = msg_append(0, "TypeError: Cannot delete property '");
-  n = msg_append_string(n, property_key(key));
+  n = msg_append_string(n, jsos_describe(property_key(key)));
   n = msg_append(n, "' of ");
   n = msg_append_string(n, jsos_describe(o));
   msg_buf[n] = 0;
-  jsos_trap(msg_buf);
+  jsos_throw_message(msg_buf);
 }
 
 jsval jsos_delete(jsval o, jsval key) {
-  if (js_is_nullish(o)) jsos_trap("TypeError: Cannot convert undefined or null to object");
+  if (js_is_nullish(o)) jsos_throw_message("TypeError: Cannot convert undefined or null to object");
   pkey k = make_key(key);
   if (!js_is_object(o)) {
     // A string's indices and length can't be deleted; nothing else is there.
@@ -516,50 +540,194 @@ jsval jsos_delete(jsval o, jsval key) {
 
 // ---------------------------------------------------------------- enumeration
 
-// OrdinaryOwnPropertyKeys, enumerable string keys only: array indices
-// ascending, then the other strings in insertion order.
-jsval jsos_own_keys(jsval v) {
+// OrdinaryOwnPropertyKeys: array indices ascending, then the other strings
+// in insertion order, then the symbols in insertion order; `which` picks
+// strings and/or symbols, and maybe enumerable ones only.
+jsval jsos_own_property_keys(jsval v, int which) {
   jsval out = jsos_array_new(0);
   uint32_t n = 0;
+  int all = !(which & JSOS_KEYS_ENUMERABLE_ONLY), strings = which & JSOS_KEYS_STRINGS;
   if (js_is_string(v)) {
+    if (!strings) return out;
     for (uint32_t i = 0; i < jsos_string_length(v); i++) elem_put(out, n++, index_string(i));
+    if (all) elem_put(out, n++, JSOS_STR(s_length));
     return out;
   }
   if (!js_is_object(v)) return out;
-  if (has_elems(v)) {
+  if (has_elems(v) && strings) {
     uint64_t len = slots(v)[OBJ_LENGTH];
     uint32_t cap = elems_cap(v);
     for (uint32_t i = 0; i < cap && i < len; i++)
       if (elem_raw(v, i) != JS_HOLE) elem_put(out, n++, index_string(i));
+    if (all) elem_put(out, n++, JSOS_STR(s_length));
   }
   // Index-like named keys (only on non-arrays) come first, ascending:
   // insertion-sort them into place as they are found.
   uint32_t first_named = n;
-  for (uint64_t i = 0; i < slots(v)[OBJ_NPROPS]; i++) {
-    if (!(props(v)[PROP_WIDTH * i + 2] & JSOS_ATTR_ENUMERABLE)) continue;
-    jsval key = props(v)[PROP_WIDTH * i];
-    uint32_t idx;
-    elem_put(out, n++, key);
-    if (!array_index(key, &idx)) continue;
-    jsval *e = jsos_cell_values(js_as_cell(slots(out)[OBJ_ELEMS]));
-    uint32_t j = n - 1;
-    while (j > first_named) {
-      uint32_t prev;
-      if (array_index(e[j - 1], &prev) && prev < idx) break;
-      e[j] = e[j - 1];
-      j--;
+  // Functions' virtual properties, in V8's order.
+  if (class_of(v) == JSOS_CLASS_FUNCTION && strings && all) {
+    elem_put(out, n++, JSOS_STR(s_length));
+    elem_put(out, n++, JSOS_STR(s_name));
+    if ((jsos_fn_desc_of(v)->flags & JSOS_FN_CONSTRUCTOR) && find_prop(v, JSOS_STR(s_prototype)) < 0)
+      elem_put(out, n++, JSOS_STR(s_prototype));
+  }
+  // Strings, then symbols.
+  for (int symbols = 0; symbols < 2; symbols++) {
+    if (!(which & (symbols ? JSOS_KEYS_SYMBOLS : JSOS_KEYS_STRINGS))) continue;
+    for (uint64_t i = 0; i < slots(v)[OBJ_NPROPS]; i++) {
+      if (!all && !(props(v)[PROP_WIDTH * i + 2] & JSOS_ATTR_ENUMERABLE)) continue;
+      jsval key = props(v)[PROP_WIDTH * i];
+      if (js_is_symbol(key) != symbols) continue;
+      elem_put(out, n++, key);
+      uint32_t idx;
+      if (symbols || !array_index(key, &idx)) continue;
+      jsval *e = jsos_cell_values(js_as_cell(slots(out)[OBJ_ELEMS]));
+      uint32_t j = n - 1;
+      while (j > first_named) {
+        uint32_t prev;
+        if (array_index(e[j - 1], &prev) && prev < idx) break;
+        e[j] = e[j - 1];
+        j--;
+      }
+      e[j] = key;
     }
-    e[j] = key;
   }
   return out;
+}
+
+jsval jsos_own_keys(jsval v) { return jsos_own_property_keys(v, JSOS_KEYS_STRINGS | JSOS_KEYS_ENUMERABLE_ONLY); }
+
+// ---------------------------------------------------------------- property descriptors
+
+JSOS_STATIC_STRING(s_value, "value");
+JSOS_STATIC_STRING(s_writable, "writable");
+JSOS_STATIC_STRING(s_enumerable, "enumerable");
+JSOS_STATIC_STRING(s_configurable, "configurable");
+JSOS_STATIC_STRING(s_get, "get");
+JSOS_STATIC_STRING(s_set, "set");
+
+// The attributes of an own property found by get_own.
+static uint64_t own_attrs(jsval o, pkey *k, own_prop r) {
+  if (r.index >= 0) return props(o)[PROP_WIDTH * r.index + 2];
+  if (has_elems(o) && k->is_index) return JSOS_ATTR_DEFAULT;
+  if (has_elems(o)) return JSOS_ATTR_WRITABLE;  // length
+  if (key_is(key_str(k), JSOS_STR(s_prototype))) return JSOS_ATTR_WRITABLE;
+  return JSOS_ATTR_CONFIGURABLE;  // a function's name and length
+}
+
+jsval jsos_own_property_descriptor(jsval o, jsval key) {
+  if (js_is_nullish(o)) jsos_throw_message("TypeError: Cannot convert undefined or null to object");
+  if (!js_is_object(o)) return JS_UNDEFINED;  // TODO: wrapper objects for primitives
+  pkey k = make_key(property_key(key));
+  own_prop r = get_own(o, &k);
+  if (r.kind == NONE) return JS_UNDEFINED;
+  uint64_t attrs = own_attrs(o, &k, r);
+  jsval d = jsos_object_new();
+  if (r.kind == ACCESSOR) {
+    jsos_define(d, JSOS_STR(s_get), slots(r.value)[ACC_GET], JSOS_ATTR_DEFAULT);
+    jsos_define(d, JSOS_STR(s_set), slots(r.value)[ACC_SET], JSOS_ATTR_DEFAULT);
+  } else {
+    jsos_define(d, JSOS_STR(s_value), r.value, JSOS_ATTR_DEFAULT);
+    jsos_define(d, JSOS_STR(s_writable), js_bool(r.kind == DATA), JSOS_ATTR_DEFAULT);
+  }
+  jsos_define(d, JSOS_STR(s_enumerable), js_bool(attrs & JSOS_ATTR_ENUMERABLE), JSOS_ATTR_DEFAULT);
+  jsos_define(d, JSOS_STR(s_configurable), js_bool(attrs & JSOS_ATTR_CONFIGURABLE), JSOS_ATTR_DEFAULT);
+  return d;
+}
+
+// A field of a property descriptor object: 1 and *out if present.
+static int desc_field(jsval desc, jsval name, jsval *out) {
+  if (!jsos_has_property(desc, name)) return 0;
+  *out = jsos_get(desc, name);
+  return 1;
+}
+
+_Noreturn static void redefine_error(jsval key) {
+  size_t n = msg_append(0, "TypeError: Cannot redefine property: ");
+  n = msg_append_string(n, jsos_describe(key));
+  msg_buf[n] = 0;
+  jsos_throw_message(msg_buf);
+}
+
+// ToPropertyDescriptor, then ValidateAndApplyPropertyDescriptor (for
+// ordinary objects; elements and virtual properties only as plain data).
+void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
+  if (!js_is_object(o)) jsos_throw_message("TypeError: Object.defineProperty called on non-object");
+  if (!js_is_object(desc)) jsos_throw_with("TypeError: Property description must be an object: ", desc, "");
+  key = property_key(key);
+  jsval enumerable, configurable, value, writable, get, set;
+  int has_enum = desc_field(desc, JSOS_STR(s_enumerable), &enumerable);
+  int has_conf = desc_field(desc, JSOS_STR(s_configurable), &configurable);
+  int has_value = desc_field(desc, JSOS_STR(s_value), &value);
+  int has_writable = desc_field(desc, JSOS_STR(s_writable), &writable);
+  int has_get = desc_field(desc, JSOS_STR(s_get), &get);
+  int has_set = desc_field(desc, JSOS_STR(s_set), &set);
+  if (has_get && get != JS_UNDEFINED && !js_is_function(get))
+    jsos_throw_with("TypeError: Getter must be a function: ", get, "");
+  if (has_set && set != JS_UNDEFINED && !js_is_function(set))
+    jsos_throw_with("TypeError: Setter must be a function: ", set, "");
+  int accessor = has_get || has_set;
+  if (accessor && (has_value || has_writable))
+    jsos_throw_with("TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, ", desc, "");
+
+  pkey k = make_key(key);
+  own_prop r = get_own(o, &k);
+  uint64_t old = r.kind == NONE ? 0 : own_attrs(o, &k, r);
+  if (r.kind != NONE && r.index < 0) {
+    // Elements, array length, functions' virtual properties: only what an
+    // assignment could do as well.
+    uint64_t want = (has_enum ? (jsos_truthy(enumerable) ? JSOS_ATTR_ENUMERABLE : 0) : old & JSOS_ATTR_ENUMERABLE) |
+                    (has_conf ? (jsos_truthy(configurable) ? JSOS_ATTR_CONFIGURABLE : 0) : old & JSOS_ATTR_CONFIGURABLE) |
+                    (has_writable ? (jsos_truthy(writable) ? JSOS_ATTR_WRITABLE : 0) : old & JSOS_ATTR_WRITABLE);
+    if (accessor || want != old) jsos_trap("Object.defineProperty changing an element or a built-in property is not supported yet");
+    if (has_value) jsos_set(o, key, value);
+    return;
+  }
+  if (r.kind == NONE && has_elems(o) && k.is_index) {
+    int defaults = !accessor && has_enum && jsos_truthy(enumerable) && has_conf && jsos_truthy(configurable) &&
+                   has_writable && jsos_truthy(writable);
+    if (!defaults) jsos_trap("Object.defineProperty of an element with non-default attributes is not supported yet");
+    jsos_set(o, key, has_value ? value : JS_UNDEFINED);
+    return;
+  }
+  if (r.kind != NONE && !(old & JSOS_ATTR_CONFIGURABLE)) {
+    // Only a writable data property may change, and only its value and
+    // (to false) its writability.
+    int ok = !accessor && r.kind == DATA && !(has_conf && jsos_truthy(configurable)) &&
+             !(has_enum && !jsos_truthy(enumerable) != !(old & JSOS_ATTR_ENUMERABLE));
+    if (!ok) redefine_error(key);
+  }
+  uint64_t attrs = 0;
+  if (has_enum ? jsos_truthy(enumerable) : (old & JSOS_ATTR_ENUMERABLE)) attrs |= JSOS_ATTR_ENUMERABLE;
+  if (has_conf ? jsos_truthy(configurable) : (old & JSOS_ATTR_CONFIGURABLE)) attrs |= JSOS_ATTR_CONFIGURABLE;
+  if (accessor || (r.kind == ACCESSOR && !has_value && !has_writable)) {
+    jsval acc = r.kind == ACCESSOR ? r.value : JS_UNDEFINED;
+    if (!is_accessor(acc)) {
+      acc = jsos_new_object(JSOS_CLASS_ACCESSOR, ACC_SLOTS, JS_NULL);
+      slots(acc)[ACC_GET] = JS_UNDEFINED;
+      slots(acc)[ACC_SET] = JS_UNDEFINED;
+    }
+    if (has_get) slots(acc)[ACC_GET] = get;
+    if (has_set) slots(acc)[ACC_SET] = set;
+    jsos_define(o, key, acc, attrs);
+    return;
+  }
+  int was_data = r.kind == DATA || r.kind == READ_ONLY;
+  if (has_writable ? jsos_truthy(writable) : (was_data && (old & JSOS_ATTR_WRITABLE))) attrs |= JSOS_ATTR_WRITABLE;
+  jsval v = has_value ? value : was_data ? r.value : JS_UNDEFINED;
+  jsos_define(o, key, v, attrs);
 }
 
 // TODO: walk the prototype chain, and skip keys deleted during the loop.
 jsval jsos_for_in_keys(jsval v) { return jsos_own_keys(v); }
 
+void jsos_object_literal_proto(jsval o, jsval proto) {
+  if (js_is_object(proto) || proto == JS_NULL) slots(o)[OBJ_PROTO] = proto;
+}
+
 void jsos_object_spread(jsval target, jsval src) {
   if (js_is_nullish(src)) return;
-  jsval keys = jsos_own_keys(src);
+  jsval keys = jsos_own_property_keys(src, JSOS_KEYS_STRINGS | JSOS_KEYS_SYMBOLS | JSOS_KEYS_ENUMERABLE_ONLY);
   for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++) {
     jsval k = jsos_array_at_raw(keys, i);
     jsos_define(target, k, jsos_get(src, k), JSOS_ATTR_DEFAULT);
@@ -570,7 +738,7 @@ void jsos_object_spread(jsval target, jsval src) {
 
 void jsos_destructure_check(jsval v) {
   if (!js_is_nullish(v)) return;
-  jsos_trap(v == JS_NULL ? "TypeError: Cannot destructure 'null' as it is null."
+  jsos_throw_message(v == JS_NULL ? "TypeError: Cannot destructure 'null' as it is null."
                          : "TypeError: Cannot destructure 'undefined' as it is undefined.");
 }
 
@@ -591,7 +759,7 @@ void jsos_array_pattern_check(jsval v) {
   if (js_is_object(v) && class_of(v) == JSOS_CLASS_ARRAY) return;
   if (js_is_object(v) || js_is_string(v))
     jsos_trap("destructuring anything but an array with [...] is not supported yet (needs the iterator protocol)");
-  jsos_trap_with("TypeError: ", v, " is not iterable");
+  jsos_throw_with("TypeError: ", v, " is not iterable");
 }
 
 jsval jsos_array_rest_from(jsval a, uint64_t start) {

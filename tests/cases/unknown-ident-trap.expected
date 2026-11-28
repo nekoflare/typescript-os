@@ -1,0 +1,3 @@
+typeof is fine
+ReferenceError: undeclared is not defined
+before

@@ -1,0 +1,50 @@
+true
+value=1 writable=false enumerable=false configurable=false
+0 1
+TypeError: Cannot assign to read only property 'hidden' of object '#<Object>'
+TypeError: Cannot delete property 'hidden' of #<Object>
+TypeError: Cannot redefine property: hidden
+visible
+8 get=fn set=fn enumerable=true configurable=true
+visible 8
+value=now data writable=false enumerable=false configurable=true
+get=fn set=undefined enumerable=false configurable=false
+TypeError: Cannot set property g of #<Object> which has only a getter
+value=2 writable=false enumerable=false configurable=false
+value=1 writable=true enumerable=true configurable=true
+value=5 writable=true enumerable=true configurable=true
+value=1 writable=true enumerable=false configurable=false
+value=1 writable=false enumerable=false configurable=true
+value=f writable=false enumerable=false configurable=true
+undefined
+value=fn writable=true enumerable=false configurable=true
+value=sv writable=true enumerable=true configurable=true
+3 a
+own true own
+1,2,b,a,hidden
+0,1,length
+0,1,length
+length,name,prototype
+length,name
+1
+true false true true false true false
+10,21,32
+a||c
+3
+1,2
+k=v
+this,this
+7,8
+true
+hi own
+true
+true
+true
+__proto__
+primitive target: TypeError: Object.defineProperty called on non-object
+primitive descriptor: TypeError: Property description must be an object: 1
+value and get: TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object>
+bad getter: TypeError: Getter must be a function: 1
+redefine: TypeError: Cannot redefine property: x
+null: TypeError: Cannot convert undefined or null to object
+from null: TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator))

@@ -1,0 +1,37 @@
+42
+boom
+true
+null
+undefined
+true
+true
+true
+true
+7
+a
+caught 1
+after
+no throw
+catch without binding
+inner
+changed
+outer
+inner x
+outer x
+3
+caught expr
+first second
+first
+inner caught deep
+between
+outer caught shallow
+got 2
+7 because
+1 2
+kept
+0,10,20
+block
+case
+fell through
+ternary
+done

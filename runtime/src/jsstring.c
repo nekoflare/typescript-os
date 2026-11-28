@@ -12,7 +12,7 @@
 #include "platform.h"
 
 static jsos_cell *new_string(uint32_t kind, uint64_t len) {
-  if (len > JSOS_STRING_MAX) jsos_trap("RangeError: Invalid string length");
+  if (len > JSOS_STRING_MAX) jsos_throw_message("RangeError: Invalid string length");
   return jsos_gc_alloc(kind, (uint32_t)len);
 }
 
@@ -156,5 +156,6 @@ jsval jsos_to_string(jsval v) {
   }
   if (js_is_string(v)) return v;
   if (js_is_object(v)) return jsos_to_string(jsos_to_primitive(v, 1));
+  if (js_is_symbol(v)) jsos_throw_message("TypeError: Cannot convert a Symbol value to a string");
   jsos_trap("ToString: unsupported value");
 }

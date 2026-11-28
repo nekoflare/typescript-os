@@ -1,0 +1,55 @@
+try
+finally
+try
+catch x
+finally
+inner finally
+outer caught inner
+catch 1
+finally after catch threw
+outer caught 2
+finally sees x = 2
+returned 1
+finally after catch return
+from catch
+body 0
+finally 0
+finally 1
+body 2
+finally 2
+finally 3
+while finally 1
+while finally 2
+while finally 3
+finally 1
+finally 2
+finally 3
+value
+i=0 j=0
+inner finally 0
+outer finally 0
+inner finally 1
+outer finally 1
+after outer
+cont i=0 j=0
+cont finally 0,0
+cont finally 0,1
+cont i=1 j=0
+cont finally 1,0
+cont finally 1,1
+cont i=2 j=0
+cont finally 2,0
+cont finally 2,1
+in block
+block finally
+after block
+case 1
+switch finally
+t
+inner t
+inner f
+t2
+caught in finally
+kept
+empty try
+sum 19 count 10

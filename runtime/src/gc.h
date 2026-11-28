@@ -13,11 +13,12 @@ enum jsos_cell_kind {
   JSOS_CELL_STR8 = 3,    // JS string of `count` Latin-1 code units (bytes)
   JSOS_CELL_STR16 = 4,   // JS string of `count` UTF-16 code units
   JSOS_CELL_OBJECT = 5,  // JS object (object.c): `count` jsvals, all traced
+  JSOS_CELL_SYMBOL = 6,  // JS Symbol (symbol.c): one jsval, its description; traced
 };
 
 // Cells whose payload is `count` jsvals that the GC traces.
 static inline int jsos_cell_traced(uint32_t kind) {
-  return kind == JSOS_CELL_VALUES || kind == JSOS_CELL_OBJECT;
+  return kind == JSOS_CELL_VALUES || kind == JSOS_CELL_OBJECT || kind == JSOS_CELL_SYMBOL;
 }
 
 enum jsos_cell_flags {

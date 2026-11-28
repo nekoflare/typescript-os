@@ -88,6 +88,22 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i32 @jsos_truthy(i64)",
     "declare i32 @jsos_is_nullish(i64)",
     "declare void @jsos_trap(ptr) noreturn",
+    "declare void @jsos_throw(i64) noreturn",
+    "declare void @jsos_throw_message(ptr) noreturn",
+    "declare i64 @jsos_caught()",
+    "declare i64 @jsos_regexp_new(i64, i64)",
+    "declare i64 @jsos_get_iterator(i64, ptr)",
+    "declare i64 @jsos_iterator_next_method(i64)",
+    "declare i64 @jsos_iterator_next(i64, i64)",
+    "declare void @jsos_iterator_close(i64)",
+    "declare void @jsos_iterator_close_quietly(i64)",
+    "declare void @jsos_spread_into(i64, i64, ptr)",
+    "declare void @jsos_array_push(i64, i64)",
+    "declare void @jsos_array_push_hole(i64)",
+    "declare i64 @jsos_call_spread(i64, i64, i64, ptr)",
+    "declare i64 @jsos_construct_spread(i64, i64, ptr)",
+    "declare i32 @jsos_setjmp(ptr) returns_twice",
+    "@jsos_handler_top = external global ptr",
     "declare void @jsos_runtime_init()",
     "declare i64 @jsos_object_new()",
     "declare i64 @jsos_array_new(i64)",
@@ -106,6 +122,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_class_new(ptr, i64, i64)",
     "declare i64 @jsos_delete(i64, i64)",
     "declare void @jsos_object_spread(i64, i64)",
+    "declare void @jsos_object_literal_proto(i64, i64)",
     "declare i64 @jsos_for_in_keys(i64)",
     "declare i64 @jsos_array_length_raw(i64)",
     "declare i64 @jsos_array_at_raw(i64, i64)",
@@ -120,7 +137,15 @@ const RUNTIME_DECLS: &[&str] = &[
 
 /// Built-in globals, read from `@jsos_global_<name>` (runtime/src/builtins.c)
 /// when the name isn't bound.
-const BUILTIN_GLOBALS: &[&str] = &["Object", "Function", "Array", "String", "Number", "Boolean", "Map"];
+const BUILTIN_GLOBALS: &[&str] = &[
+    "Object", "Function", "Array", "String", "Number", "Boolean", "Map",
+    "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
+    "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet",
+];
+
+/// `jsos_handler` (runtime/src/exception.h): 8 saved registers, then `prev`.
+const HANDLER_WORDS: usize = 9;
+const HANDLER_PREV_OFFSET: usize = 64;
 
 /// `JSOS_ATTR_DEFAULT`: writable, enumerable, configurable.
 const ATTR_DEFAULT: u64 = 7;
@@ -378,6 +403,11 @@ struct Binding {
     init: Init,
     boxed: bool,
     direct: Option<Direct>,
+    /// Its stack slot is read and written with volatile accesses: it is
+    /// assigned in a `try` block, after which a throw may resume the code at
+    /// the `try` (a second return from jsos_setjmp), where the value must
+    /// come from memory and not from a register saved before (see `try_stmt`).
+    volatile: bool,
 }
 
 /// Whether a binding is known to be initialised at the code being compiled
@@ -400,6 +430,49 @@ struct Loop {
     labels: Vec<String>,
     /// Whether an unlabeled `break` may target it (loops and `switch`, not labeled blocks).
     unlabeled: bool,
+    /// `FnCtx::cleanups.len()` outside it: breaking out leaves the ones above.
+    cleanups: usize,
+    /// The same at the point `continue` jumps to (more for for-of, whose
+    /// iterator stays open).
+    continue_cleanups: usize,
+}
+
+/// Something to do when control leaves a region of code by `break`,
+/// `continue` or `return`.
+#[derive(Clone)]
+enum Cleanup {
+    /// A `try` block (or a catch block with a finally): unregister its
+    /// handler (an alloca of `HANDLER_WORDS` words).
+    Handler(String),
+    /// Run the finally block `FnCtx::finallys[i]` on the way out.
+    Finally(usize),
+    /// Close this for-of iterator (IteratorClose).
+    CloseIterator(String),
+}
+
+/// A finally block. Code reaching it records why in `kind` (one of the
+/// `FIN_*` values or `FIN_JUMP + i` for `targets[i]`) and, for a return or
+/// throw, the value in `value`; after the block, code dispatches on `kind`.
+struct Finally {
+    entry: String,
+    kind: String,
+    value: String,
+    /// The break/continue targets jumps through this block go on to: (label, `Loop::cleanups`).
+    targets: Vec<(String, usize)>,
+    has_return: bool,
+}
+
+const FIN_NORMAL: usize = 0;
+const FIN_THROW: usize = 1;
+const FIN_RETURN: usize = 2;
+const FIN_JUMP: usize = 3;
+
+/// Where an abrupt completion goes.
+enum Exit {
+    /// `break`/`continue` to this label, leaving cleanups down to the depth given with it.
+    Label(String),
+    /// `return` this value from the function.
+    Return(String),
 }
 
 /// Pointer to slot `i` of the cell that value `v` points to.
@@ -412,7 +485,8 @@ fn cell_slot(fb: &mut FunctionBuilder, v: &str, i: usize) -> String {
 }
 
 fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
-    let v = fb.value(&format!("load i64, ptr {}", b.ptr));
+    let vol = if b.volatile { "volatile " } else { "" };
+    let v = fb.value(&format!("load {vol}i64, ptr {}", b.ptr));
     if !b.boxed {
         return v;
     }
@@ -421,12 +495,13 @@ fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
 }
 
 fn write_binding(fb: &mut FunctionBuilder, b: &Binding, v: &str) {
+    let vol = if b.volatile { "volatile " } else { "" };
     if b.boxed {
-        let bx = fb.value(&format!("load i64, ptr {}", b.ptr));
+        let bx = fb.value(&format!("load {vol}i64, ptr {}", b.ptr));
         let slot = cell_slot(fb, &bx, 0);
         fb.emit(&format!("store i64 {v}, ptr {slot}"));
     } else {
-        fb.emit(&format!("store i64 {v}, ptr {}", b.ptr));
+        fb.emit(&format!("store {vol}i64 {v}, ptr {}", b.ptr));
     }
 }
 
@@ -459,11 +534,16 @@ struct FnCtx {
     module_globals: HashMap<String, String>,
     /// Names mentioned by nested functions: bindings with these are boxed.
     boxed: HashSet<String>,
+    /// Names assigned in `try` blocks: bindings with these are volatile.
+    volatile: HashSet<String>,
+    /// What leaving the code being compiled must do, innermost last.
+    cleanups: Vec<Cleanup>,
+    finallys: Vec<Finally>,
 }
 
 impl FnCtx {
     /// Top-level code. Declarations in its outermost scope become globals.
-    fn new_main(module_globals: HashMap<String, String>, boxed: HashSet<String>) -> Self {
+    fn new_main(module_globals: HashMap<String, String>, boxed: HashSet<String>, volatile: HashSet<String>) -> Self {
         Self {
             fb: FunctionBuilder::new("void @jsos_main()".into()),
             scopes: vec![HashMap::new()],
@@ -472,12 +552,23 @@ impl FnCtx {
             fn_scope: 0,
             module_globals,
             boxed,
+            volatile,
+            cleanups: vec![],
+            finallys: vec![],
         }
     }
 
     /// A function body, which sees the module's top-level bindings. Its
     /// scopes are [module, captured variables, parameters and vars, ...].
-    fn new_function(signature: String, module: HashMap<String, Binding>, boxed: HashSet<String>) -> Self {
+    fn new_function(
+        signature: String,
+        mut module: HashMap<String, Binding>,
+        boxed: HashSet<String>,
+        volatile: HashSet<String>,
+    ) -> Self {
+        for (name, b) in module.iter_mut() {
+            b.volatile = volatile.contains(name);
+        }
         Self {
             fb: FunctionBuilder::new(signature),
             scopes: vec![module, HashMap::new()],
@@ -486,6 +577,9 @@ impl FnCtx {
             fn_scope: 2,
             module_globals: HashMap::new(),
             boxed,
+            volatile,
+            cleanups: vec![],
+            finallys: vec![],
         }
     }
 
@@ -494,15 +588,18 @@ impl FnCtx {
     /// a nested function may capture it).
     fn new_binding(&mut self, name: &str, constant: bool, init: Init) -> Binding {
         if let Some(g) = self.module_globals.get(name).filter(|_| self.scopes.len() == 1) {
-            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None };
+            let volatile = self.volatile.contains(name);
+            return Binding { ptr: g.clone(), constant, init, boxed: false, direct: None, volatile };
         }
         let ptr = self.fb.alloca(name);
         let boxed = self.boxed.contains(name);
+        let volatile = self.volatile.contains(name);
         if boxed {
             let b = self.fb.value("call i64 @jsos_box_new()");
-            self.fb.emit(&format!("store i64 {b}, ptr {ptr}"));
+            let vol = if volatile { "volatile " } else { "" };
+            self.fb.emit(&format!("store {vol}i64 {b}, ptr {ptr}"));
         }
-        Binding { ptr, constant, init, boxed, direct: None }
+        Binding { ptr, constant, init, boxed, direct: None, volatile }
     }
 
     /// Give a boxed binding a fresh box holding its current value (a new
@@ -512,7 +609,8 @@ impl FnCtx {
         if b.boxed {
             let v = read_binding(&mut self.fb, b);
             let nb = self.fb.value("call i64 @jsos_box_new()");
-            self.fb.emit(&format!("store i64 {nb}, ptr {}", b.ptr));
+            let vol = if b.volatile { "volatile " } else { "" };
+            self.fb.emit(&format!("store {vol}i64 {nb}, ptr {}", b.ptr));
             write_binding(&mut self.fb, b, &v);
         }
     }
@@ -611,9 +709,12 @@ impl<'s> Compiler<'s> {
         let mut cx = FnCtx::new_main(
             self.module_bindings.iter().map(|(n, b)| (n.clone(), b.ptr.clone())).collect(),
             nested.0,
+            try_assigned_names(&program.body),
         );
         for name in &self.module_functions {
-            cx.scopes[0].insert(name.clone(), self.module_bindings[name].clone());
+            let mut b = self.module_bindings[name].clone();
+            b.volatile = cx.volatile.contains(name);
+            cx.scopes[0].insert(name.clone(), b);
         }
         cx.fb.emit("call void @jsos_runtime_init()");
         for (global, desc) in &startup {
@@ -672,7 +773,7 @@ impl<'s> Compiler<'s> {
             }
             let ptr = self.module_global(&local, UNDEFINED);
             let direct = Some(Direct::Intrinsic(name, arity));
-            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct });
+            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false });
             self.module_functions.insert(local.clone());
             out.push((local, self.intrinsic_wrapper(name, arity)));
         }
@@ -702,7 +803,7 @@ impl<'s> Compiler<'s> {
         }
         let ptr = self.module_global(&name, UNDEFINED);
         let direct = (!self.assigned.contains(&name)).then(|| Direct::Function(format!("@\"js.{name}\"")));
-        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct });
+        self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false });
         self.module_functions.insert(name);
         Ok(())
     }
@@ -729,7 +830,7 @@ impl<'s> Compiler<'s> {
             // for `HOLE` at run time.
             let (value, init) = if lexical { (HOLE, Init::Unknown) } else { (UNDEFINED, Init::Yes) };
             let ptr = self.module_global(&name, value);
-            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None });
+            self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false });
         }
         Ok(())
     }
@@ -770,9 +871,21 @@ impl<'s> Compiler<'s> {
         }
         let code = ir_name.unwrap_or_else(|| {
             let clean: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect();
-            format!("@\"js.{clean}.{}\"", self.next_fn)
+            // Reserve the number now: nested functions are compiled (and
+            // numbered) before this one's descriptor is made.
+            self.next_fn += 1;
+            format!("@\"js.{clean}.{}\"", self.next_fn - 1)
         });
-        let mut cx = FnCtx::new_function(format!("i64 {code}({FN_PARAMS})"), self.module_bindings.clone(), nested_names_fn(src));
+        let volatile = match &src.body {
+            Some(FnBody::Block(b)) => try_assigned_names(&b.statements),
+            _ => HashSet::new(),
+        };
+        let mut cx = FnCtx::new_function(
+            format!("i64 {code}({FN_PARAMS})"),
+            self.module_bindings.clone(),
+            nested_names_fn(src),
+            volatile,
+        );
 
         // Captured variables: their boxes come from the environment.
         let mut captured = Vec::new();
@@ -790,7 +903,7 @@ impl<'s> Compiler<'s> {
                     let ptr = cx.fb.alloca(n);
                     cx.fb.emit(&format!("store i64 {bx}, ptr {ptr}"));
                     let init = if b.init == Init::Yes { Init::Yes } else { Init::Unknown };
-                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None };
+                    let own = Binding { ptr, constant: b.constant, init, boxed: true, direct: None, volatile: false };
                     cx.scopes[1].insert(n.clone(), own);
                 }
             }
@@ -946,6 +1059,243 @@ impl<'s> Compiler<'s> {
         cx.fb.terminate("unreachable");
     }
 
+    /// Throw a new error from "TypeError: message" (`jsos_throw_message`).
+    fn throw_message(&mut self, cx: &mut FnCtx, msg: &str) {
+        let s = self.module.cstring(msg);
+        cx.fb.emit(&format!("call void @jsos_throw_message(ptr {s})"));
+        cx.fb.terminate("unreachable");
+    }
+
+    /// A block: its own scope, with its declarations hoisted.
+    fn block(&mut self, cx: &mut FnCtx, body: &[Statement]) -> Result<()> {
+        cx.scopes.push(HashMap::new());
+        let r = self.predeclare(cx, &body.iter().collect::<Vec<_>>(), Init::No);
+        let r = r.and_then(|()| body.iter().try_for_each(|s| self.stmt(cx, s)));
+        cx.scopes.pop();
+        r
+    }
+
+    // ---------------------------------------------------------------- exceptions
+    //
+    // A try block registers a handler (runtime/src/exception.c): a record
+    // in the frame, pushed on the runtime's handler stack, that jsos_setjmp
+    // fills with the registers to resume with. A throw pops the innermost
+    // handler and jumps back into its jsos_setjmp, which returns nonzero;
+    // the code after it branches to the catch block. Every other way out of
+    // the try block pops the handler itself (`Cleanup::Handler`).
+    //
+    // A finally block is compiled once. Everything that leaves the try and
+    // catch blocks goes through it: falling off their end, a throw (the
+    // landing code of a handler that covers both), and break, continue and
+    // return, which record where they were going (`Finally::kind`) for the
+    // dispatch at the end of the finally block to carry on.
+    //
+    // A throw resumes the code at the try with the callee-saved registers
+    // as jsos_setjmp saved them, but LLVM sees no edge from the try block to
+    // the catch block, only one from the jsos_setjmp call: it would let the
+    // catch block see a variable as it was before the try, from a register.
+    // So variables assigned in try blocks are volatile (`try_assigned_names`),
+    // as C requires around setjmp, and always read from their stack slots.
+
+    /// Register a handler: returns the handler's alloca and the label where
+    /// a throw lands (after it was popped). The try code continues in a
+    /// new block.
+    fn enter_try(&mut self, cx: &mut FnCtx) -> (String, String) {
+        let h = cx.fb.alloca_array("handler", HANDLER_WORDS);
+        let prev = cx.fb.value(&format!("getelementptr i8, ptr {h}, i64 {HANDLER_PREV_OFFSET}"));
+        let top = cx.fb.value("load ptr, ptr @jsos_handler_top");
+        cx.fb.emit(&format!("store ptr {top}, ptr {prev}"));
+        cx.fb.emit(&format!("store ptr {h}, ptr @jsos_handler_top"));
+        let r = cx.fb.value(&format!("call i32 @jsos_setjmp(ptr {h}) returns_twice"));
+        let thrown = cx.fb.value(&format!("icmp ne i32 {r}, 0"));
+        let body_l = cx.fb.label("try.body");
+        let landing_l = cx.fb.label("try.landing");
+        cx.fb.terminate(&format!("br i1 {thrown}, label %{landing_l}, label %{body_l}"));
+        cx.fb.block(&body_l);
+        (h, landing_l)
+    }
+
+    /// Unregister handler `h` (the innermost one).
+    fn leave_try(&mut self, cx: &mut FnCtx, h: &str) {
+        let prev = cx.fb.value(&format!("getelementptr i8, ptr {h}, i64 {HANDLER_PREV_OFFSET}"));
+        let p = cx.fb.value(&format!("load ptr, ptr {prev}"));
+        cx.fb.emit(&format!("store ptr {p}, ptr @jsos_handler_top"));
+    }
+
+    /// Jump out of the code being compiled to a `break`/`continue` target
+    /// whose `Loop::cleanups` is `depth` (0 for return), doing the cleanups
+    /// on the way: unregistering handlers, and going through finally
+    /// blocks, whose dispatch continues the jump.
+    fn exit(&mut self, cx: &mut FnCtx, depth: usize, exit: Exit) {
+        for i in (depth..cx.cleanups.len()).rev() {
+            match cx.cleanups[i].clone() {
+                Cleanup::Handler(h) => self.leave_try(cx, &h),
+                Cleanup::CloseIterator(it) => cx.fb.emit(&format!("call void @jsos_iterator_close(i64 {it})")),
+                Cleanup::Finally(fi) => {
+                    let kind = match exit {
+                        Exit::Return(v) => {
+                            cx.fb.emit(&format!("store i64 {v}, ptr {}", cx.finallys[fi].value));
+                            cx.finallys[fi].has_return = true;
+                            FIN_RETURN
+                        }
+                        Exit::Label(l) => {
+                            let targets = &mut cx.finallys[fi].targets;
+                            let i = targets.iter().position(|(t, _)| *t == l).unwrap_or_else(|| {
+                                targets.push((l, depth));
+                                targets.len() - 1
+                            });
+                            FIN_JUMP + i
+                        }
+                    };
+                    let f = &cx.finallys[fi];
+                    let (kind_slot, entry) = (f.kind.clone(), f.entry.clone());
+                    cx.fb.emit(&format!("store i64 {kind}, ptr {kind_slot}"));
+                    cx.fb.terminate(&format!("br label %{entry}"));
+                    return;
+                }
+            }
+        }
+        match exit {
+            Exit::Label(l) => cx.fb.terminate(&format!("br label %{l}")),
+            Exit::Return(v) => cx.fb.terminate(&format!("ret i64 {v}")),
+        }
+    }
+
+    /// Leave the try or catch block normally: on to the finally block or past the try statement.
+    fn try_completed(&mut self, cx: &mut FnCtx, fin: Option<usize>, end_l: &str) {
+        match fin {
+            Some(fi) => {
+                let f = &cx.finallys[fi];
+                let (kind, entry) = (f.kind.clone(), f.entry.clone());
+                cx.fb.emit(&format!("store i64 {FIN_NORMAL}, ptr {kind}"));
+                cx.fb.terminate(&format!("br label %{entry}"));
+            }
+            None => cx.fb.terminate(&format!("br label %{end_l}")),
+        }
+    }
+
+    /// Go to finally block `fi` with exception `exc` in flight.
+    fn finally_throw(&mut self, cx: &mut FnCtx, fi: usize, exc: &str) {
+        let f = &cx.finallys[fi];
+        let (kind, value, entry) = (f.kind.clone(), f.value.clone(), f.entry.clone());
+        cx.fb.emit(&format!("store i64 {FIN_THROW}, ptr {kind}"));
+        cx.fb.emit(&format!("store i64 {exc}, ptr {value}"));
+        cx.fb.terminate(&format!("br label %{entry}"));
+    }
+
+    fn try_stmt(&mut self, cx: &mut FnCtx, t: &TryStatement) -> Result<()> {
+        let end_l = cx.fb.label("try.end");
+        let outside = cx.cleanups.len();
+        let fin = t.finalizer.as_ref().map(|_| {
+            let f = Finally {
+                entry: cx.fb.label("finally"),
+                kind: cx.fb.alloca("finally.kind"),
+                value: cx.fb.alloca("finally.value"),
+                targets: vec![],
+                has_return: false,
+            };
+            cx.finallys.push(f);
+            cx.cleanups.push(Cleanup::Finally(cx.finallys.len() - 1));
+            cx.finallys.len() - 1
+        });
+        let r = self.try_and_catch(cx, t, fin, &end_l);
+        cx.cleanups.truncate(outside);
+        r?;
+        if let (Some(fi), Some(body)) = (fin, &t.finalizer) {
+            let entry = cx.finallys[fi].entry.clone();
+            cx.fb.block(&entry);
+            self.block(cx, &body.body)?;
+            self.finally_dispatch(cx, fi, &end_l);
+        }
+        cx.fb.block(&end_l);
+        Ok(())
+    }
+
+    fn try_and_catch(&mut self, cx: &mut FnCtx, t: &TryStatement, fin: Option<usize>, end_l: &str) -> Result<()> {
+        let (h, landing_l) = self.enter_try(cx);
+        cx.cleanups.push(Cleanup::Handler(h.clone()));
+        let r = self.block(cx, &t.block.body);
+        cx.cleanups.pop();
+        r?;
+        self.leave_try(cx, &h);
+        self.try_completed(cx, fin, end_l);
+
+        cx.fb.block(&landing_l);
+        let exc = cx.fb.value("call i64 @jsos_caught()");
+        let Some(handler) = &t.handler else {
+            self.finally_throw(cx, fin.unwrap(), &exc);
+            return Ok(());
+        };
+        // With a finally block, the catch block has a handler too, so that
+        // the finally block runs when the catch block throws.
+        let catch_try = fin.map(|_| self.enter_try(cx));
+        if let Some((h, _)) = &catch_try {
+            cx.cleanups.push(Cleanup::Handler(h.clone()));
+        }
+        cx.scopes.push(HashMap::new());
+        let r = self.catch_clause(cx, handler, &exc);
+        cx.scopes.pop();
+        if catch_try.is_some() {
+            cx.cleanups.pop();
+        }
+        r?;
+        match catch_try {
+            Some((h, landing_l)) => {
+                self.leave_try(cx, &h);
+                self.try_completed(cx, fin, end_l);
+                cx.fb.block(&landing_l);
+                let exc = cx.fb.value("call i64 @jsos_caught()");
+                self.finally_throw(cx, fin.unwrap(), &exc);
+            }
+            None => self.try_completed(cx, None, end_l),
+        }
+        Ok(())
+    }
+
+    /// The catch parameter (in its own scope, made by the caller) and block.
+    fn catch_clause(&mut self, cx: &mut FnCtx, handler: &CatchClause, exc: &str) -> Result<()> {
+        if let Some(param) = &handler.param {
+            let mut names = Vec::new();
+            pattern_names(&param.pattern, &mut names);
+            for (span, name) in &names {
+                cx.declare(*span, name, false, Init::No)?;
+            }
+            self.bind_pattern(cx, &param.pattern, exc, Bind::Lexical)?;
+        }
+        self.block(cx, &handler.body.body)
+    }
+
+    /// After finally block `fi`: carry on with what led to it.
+    fn finally_dispatch(&mut self, cx: &mut FnCtx, fi: usize, end_l: &str) {
+        let f = &cx.finallys[fi];
+        let (kind, value, targets, has_return) = (f.kind.clone(), f.value.clone(), f.targets.clone(), f.has_return);
+        let k = cx.fb.value(&format!("load i64, ptr {kind}"));
+        let throw_l = cx.fb.label("finally.throw");
+        let return_l = cx.fb.label("finally.return");
+        let jump_ls: Vec<String> = targets.iter().map(|_| cx.fb.label("finally.jump")).collect();
+        let mut cases = format!("i64 {FIN_THROW}, label %{throw_l}");
+        if has_return {
+            cases += &format!(" i64 {FIN_RETURN}, label %{return_l}");
+        }
+        for (i, l) in jump_ls.iter().enumerate() {
+            cases += &format!(" i64 {}, label %{l}", FIN_JUMP + i);
+        }
+        cx.fb.terminate(&format!("switch i64 {k}, label %{end_l} [ {cases} ]"));
+        cx.fb.block(&throw_l);
+        let v = cx.fb.value(&format!("load i64, ptr {value}"));
+        cx.fb.emit(&format!("call void @jsos_throw(i64 {v})"));
+        cx.fb.terminate("unreachable");
+        if has_return {
+            cx.fb.block(&return_l);
+            let v = cx.fb.value(&format!("load i64, ptr {value}"));
+            self.exit(cx, 0, Exit::Return(v));
+        }
+        for ((label, depth), l) in targets.into_iter().zip(jump_ls) {
+            cx.fb.block(&l);
+            self.exit(cx, depth, Exit::Label(label));
+        }
+    }
+
     // ---------------------------------------------------------------- statements
 
     fn stmt(&mut self, cx: &mut FnCtx, stmt: &Statement) -> Result<()> {
@@ -955,13 +1305,7 @@ impl<'s> Compiler<'s> {
                 self.expr(cx, &s.expression)?;
             }
             Statement::VariableDeclaration(v) => self.var_decl(cx, v)?,
-            Statement::BlockStatement(b) => {
-                cx.scopes.push(HashMap::new());
-                let r = self.predeclare(cx, &b.body.iter().collect::<Vec<_>>(), Init::No);
-                let r = r.and_then(|()| b.body.iter().try_for_each(|s| self.stmt(cx, s)));
-                cx.scopes.pop();
-                r?;
-            }
+            Statement::BlockStatement(b) => self.block(cx, &b.body)?,
             // No debugger is ever attached, so this is a no-op as in JS.
             Statement::DebuggerStatement(_) => {}
             Statement::ReturnStatement(r) => {
@@ -969,8 +1313,14 @@ impl<'s> Compiler<'s> {
                     Some(e) => self.expr(cx, e)?,
                     None => c(UNDEFINED),
                 };
-                cx.fb.terminate(&format!("ret i64 {v}"));
+                self.exit(cx, 0, Exit::Return(v));
             }
+            Statement::ThrowStatement(s) => {
+                let v = self.expr(cx, &s.argument)?;
+                cx.fb.emit(&format!("call void @jsos_throw(i64 {v})"));
+                cx.fb.terminate("unreachable");
+            }
+            Statement::TryStatement(t) => self.try_stmt(cx, t)?,
             Statement::IfStatement(s) => {
                 let then_l = cx.fb.label("if.then");
                 let else_l = cx.fb.label("if.else");
@@ -1028,8 +1378,8 @@ impl<'s> Compiler<'s> {
                         None => err(s.span, "`break` outside a loop or switch"),
                     };
                 };
-                let target = target.break_label.clone();
-                cx.fb.terminate(&format!("br label %{target}"));
+                let (label, depth) = (target.break_label.clone(), target.cleanups);
+                self.exit(cx, depth, Exit::Label(label));
             }
             Statement::ContinueStatement(s) => {
                 let label = s.label.as_ref().map(|l| l.name.as_str());
@@ -1042,8 +1392,8 @@ impl<'s> Compiler<'s> {
                         None => err(s.span, "`continue` outside a loop"),
                     };
                 };
-                let target = target.continue_label.clone().unwrap();
-                cx.fb.terminate(&format!("br label %{target}"));
+                let (label, depth) = (target.continue_label.clone().unwrap(), target.continue_cleanups);
+                self.exit(cx, depth, Exit::Label(label));
             }
             Statement::LabeledStatement(s) => {
                 let name = s.label.name.to_string();
@@ -1057,7 +1407,8 @@ impl<'s> Compiler<'s> {
                 } else {
                     let end_l = cx.fb.label("label.end");
                     let labels = std::mem::take(&mut cx.pending_labels);
-                    cx.loops.push(Loop { break_label: end_l.clone(), continue_label: None, labels, unlabeled: false });
+                    let cleanups = cx.cleanups.len();
+                    cx.loops.push(Loop { break_label: end_l.clone(), continue_label: None, labels, unlabeled: false, cleanups, continue_cleanups: cleanups });
                     let r = self.stmt(cx, &s.body);
                     cx.loops.pop();
                     r?;
@@ -1068,6 +1419,12 @@ impl<'s> Compiler<'s> {
             Statement::ForInStatement(s) => {
                 cx.scopes.push(HashMap::new());
                 let r = self.for_in(cx, s);
+                cx.scopes.pop();
+                r?;
+            }
+            Statement::ForOfStatement(s) => {
+                cx.scopes.push(HashMap::new());
+                let r = self.for_of(cx, s);
                 cx.scopes.pop();
                 r?;
             }
@@ -1166,7 +1523,8 @@ impl<'s> Compiler<'s> {
                 // A new binding per iteration.
                 if b.boxed {
                     let nb = cx.fb.value("call i64 @jsos_box_new()");
-                    cx.fb.emit(&format!("store i64 {nb}, ptr {}", b.ptr));
+                    let vol = if b.volatile { "volatile " } else { "" };
+                    cx.fb.emit(&format!("store {vol}i64 {nb}, ptr {}", b.ptr));
                 }
                 write_binding(&mut cx.fb, &b, &key);
                 cx.scopes.last_mut().unwrap().get_mut(name).unwrap().init = Init::Yes;
@@ -1190,9 +1548,115 @@ impl<'s> Compiler<'s> {
         Ok(())
     }
 
+    /// `for (x of iterable)`, by the iterator protocol. Leaving the loop
+    /// early (break, return, a jump further out, a throw from the body)
+    /// closes the iterator; running out or a throw from `next` doesn't.
+    fn for_of(&mut self, cx: &mut FnCtx, s: &ForOfStatement) -> Result<()> {
+        if s.r#await {
+            return err(s.span, "for await is not supported yet");
+        }
+        // `let`/`const` bindings are in their TDZ while the iterable is evaluated.
+        let decl = match &s.left {
+            ForStatementLeft::VariableDeclaration(v) => {
+                let [d] = v.declarations.as_slice() else {
+                    return err(v.span, "a for-of declaration must declare one variable");
+                };
+                Some((v.kind, d))
+            }
+            _ => None,
+        };
+        let mut lexical = Vec::new();
+        if let Some((kind, d)) = decl {
+            if kind != VariableDeclarationKind::Var {
+                pattern_names(&d.id, &mut lexical);
+                for (span, name) in &lexical {
+                    cx.declare(*span, name, kind == VariableDeclarationKind::Const, Init::No)?;
+                }
+            }
+        }
+        let iterable = self.expr(cx, &s.right)?;
+        let what = self.callee_text(&s.right);
+        let it = cx.fb.value(&format!("call i64 @jsos_get_iterator(i64 {iterable}, ptr {what})"));
+        let next = cx.fb.value(&format!("call i64 @jsos_iterator_next_method(i64 {it})"));
+
+        // A handler around the loop closes the iterator when the body throws
+        // (`in_body` tells that from a throw by `next`, which mustn't close it).
+        let in_body = cx.fb.alloca("forof.in_body");
+        let outside = cx.cleanups.len();
+        cx.cleanups.push(Cleanup::CloseIterator(it.clone()));
+        let (h, landing_l) = self.enter_try(cx);
+        cx.cleanups.push(Cleanup::Handler(h.clone()));
+        let head_l = cx.fb.label("forof.next");
+        let body_l = cx.fb.label("forof.body");
+        let done_l = cx.fb.label("forof.done");
+        let end_l = cx.fb.label("forof.end");
+        cx.fb.block(&head_l);
+        cx.fb.emit(&format!("store volatile i64 0, ptr {in_body}"));
+        let v = cx.fb.value(&format!("call i64 @jsos_iterator_next(i64 {it}, i64 {next})"));
+        let done = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(HOLE)));
+        cx.fb.terminate(&format!("br i1 {done}, label %{done_l}, label %{body_l}"));
+        cx.fb.block(&body_l);
+        cx.fb.emit(&format!("store volatile i64 1, ptr {in_body}"));
+        let r = (|| {
+            match (&s.left, decl) {
+                (_, Some((kind, d))) if kind != VariableDeclarationKind::Var => {
+                    // A new binding per iteration.
+                    for (_, name) in &lexical {
+                        let b = cx.scopes.last().unwrap()[name.as_str()].clone();
+                        if b.boxed {
+                            let nb = cx.fb.value("call i64 @jsos_box_new()");
+                            let vol = if b.volatile { "volatile " } else { "" };
+                            cx.fb.emit(&format!("store {vol}i64 {nb}, ptr {}", b.ptr));
+                        }
+                    }
+                    self.bind_pattern(cx, &d.id, &v, Bind::Lexical)
+                }
+                (_, Some((_, d))) => self.bind_pattern(cx, &d.id, &v, Bind::Var),
+                (left, None) => self.assign_pattern(cx, left.to_assignment_target(), &v),
+            }?;
+            self.loop_body_at(cx, &s.body, &end_l, &head_l, outside)
+        })();
+        cx.cleanups.truncate(outside);
+        r?;
+        cx.fb.terminate(&format!("br label %{head_l}"));
+        cx.fb.block(&done_l);
+        self.leave_try(cx, &h);
+        cx.fb.terminate(&format!("br label %{end_l}"));
+
+        cx.fb.block(&landing_l);
+        let exc = cx.fb.value("call i64 @jsos_caught()");
+        let flag = cx.fb.value(&format!("load volatile i64, ptr {in_body}"));
+        let from_body = cx.fb.value(&format!("icmp ne i64 {flag}, 0"));
+        let close_l = cx.fb.label("forof.close");
+        let rethrow_l = cx.fb.label("forof.rethrow");
+        cx.fb.terminate(&format!("br i1 {from_body}, label %{close_l}, label %{rethrow_l}"));
+        cx.fb.block(&close_l);
+        cx.fb.emit(&format!("call void @jsos_iterator_close_quietly(i64 {it})"));
+        cx.fb.block(&rethrow_l);
+        cx.fb.emit(&format!("call void @jsos_throw(i64 {exc})"));
+        cx.fb.terminate("unreachable");
+        cx.fb.block(&end_l);
+        Ok(())
+    }
+
     fn loop_body(&mut self, cx: &mut FnCtx, body: &Statement, brk: &str, cont: &str) -> Result<()> {
+        let depth = cx.cleanups.len();
+        self.loop_body_at(cx, body, brk, cont, depth)
+    }
+
+    /// A loop body; `break` leaves the cleanups down to `break_cleanups`.
+    fn loop_body_at(&mut self, cx: &mut FnCtx, body: &Statement, brk: &str, cont: &str, break_cleanups: usize) -> Result<()> {
         let labels = std::mem::take(&mut cx.pending_labels);
-        cx.loops.push(Loop { break_label: brk.into(), continue_label: Some(cont.into()), labels, unlabeled: true });
+        let continue_cleanups = cx.cleanups.len();
+        let cleanups = break_cleanups;
+        cx.loops.push(Loop {
+            break_label: brk.into(),
+            continue_label: Some(cont.into()),
+            labels,
+            unlabeled: true,
+            cleanups,
+            continue_cleanups,
+        });
         let r = self.stmt(cx, body);
         cx.loops.pop();
         r
@@ -1204,7 +1668,8 @@ impl<'s> Compiler<'s> {
         // The case tests and bodies share one lexical scope. Fall-through makes
         // the order its `let`s run in dynamic, so they are checked at run time.
         let labels = std::mem::take(&mut cx.pending_labels);
-        cx.loops.push(Loop { break_label: end_l.clone(), continue_label: None, labels, unlabeled: true });
+        let cleanups = cx.cleanups.len();
+        cx.loops.push(Loop { break_label: end_l.clone(), continue_label: None, labels, unlabeled: true, cleanups, continue_cleanups: cleanups });
         cx.scopes.push(HashMap::new());
         let r = self.switch_cases(cx, s, &disc, &end_l);
         cx.scopes.pop();
@@ -1504,6 +1969,16 @@ impl<'s> Compiler<'s> {
                 self.string_const(cx, &units)
             }
             Expression::TemplateLiteral(t) => self.template(cx, t)?,
+            Expression::RegExpLiteral(r) => {
+                // A new object each time it is evaluated: /source/flags.
+                let text = &self.source[r.span.start as usize..r.span.end as usize];
+                let close = text.rfind('/').unwrap();
+                let source: Vec<u16> = text[1..close].encode_utf16().collect();
+                let flags: Vec<u16> = text[close + 1..].encode_utf16().collect();
+                let source = self.string_const(cx, &source);
+                let flags = self.string_const(cx, &flags);
+                cx.fb.value(&format!("call i64 @jsos_regexp_new(i64 {source}, i64 {flags})"))
+            }
             Expression::ParenthesizedExpression(p) => self.expr(cx, &p.expression)?,
             Expression::Identifier(id) => self.load_ident(cx, &id.name, id.span)?,
             Expression::ThisExpression(_) => match cx.lookup("this").cloned() {
@@ -1644,11 +2119,17 @@ impl<'s> Compiler<'s> {
                 if u.prefix { new } else { old }
             }
             Expression::CallExpression(call) => self.call(cx, call)?,
+            Expression::NewExpression(n) if has_spread(&n.arguments) => {
+                let f = self.expr(cx, &n.callee)?;
+                let arr = self.spread_args(cx, &n.arguments)?;
+                let what = self.callee_text(&n.callee);
+                cx.fb.value(&format!("call i64 @jsos_construct_spread(i64 {f}, i64 {arr}, ptr {what})"))
+            }
             Expression::NewExpression(n) => {
                 let f = self.expr(cx, &n.callee)?;
                 let args = self.args(cx, &n.arguments)?;
                 let (argc, argv) = self.argv(cx, &args);
-                let what = self.callee_text(n.callee.span());
+                let what = self.callee_text(&n.callee);
                 cx.fb.value(&format!("call i64 @jsos_construct(i64 {f}, i64 {argc}, ptr {argv}, ptr {what})"))
             }
             Expression::AwaitExpression(_) => {
@@ -1773,10 +2254,31 @@ impl<'s> Compiler<'s> {
     }
 
     /// The callee's source text for "x is not a function" messages, as V8 does.
-    fn callee_text(&mut self, span: Span) -> String {
-        let text = &self.source[span.start as usize..span.end as usize];
-        let text = if text.len() <= 60 && !text.contains('\n') { text } else { "expression" };
+    fn callee_text(&mut self, callee: &Expression) -> String {
+        let text = self.callee_source(callee);
+        let text = if text.len() <= 60 && !text.contains('\n') { &text } else { "expression" };
         self.module.cstring(text)
+    }
+
+    /// The callee as V8 prints it: its source, but `o["k"]` as `o.k`.
+    fn callee_source(&self, e: &Expression) -> String {
+        let source = |span: Span| self.source[span.start as usize..span.end as usize].to_string();
+        match e {
+            Expression::StaticMemberExpression(m) => format!("{}.{}", self.callee_source(&m.object), m.property.name),
+            Expression::ComputedMemberExpression(m) => match &m.expression {
+                Expression::StringLiteral(k) => {
+                    let k = String::from_utf16_lossy(&k.value.encode_utf16().collect::<Vec<_>>());
+                    format!("{}.{k}", self.callee_source(&m.object))
+                }
+                Expression::TemplateLiteral(t) if t.expressions.is_empty() => {
+                    let k: Vec<u16> = t.quasis[0].value.cooked.as_ref().map(|c| c.encode_utf16().collect()).unwrap_or_default();
+                    let k = String::from_utf16_lossy(&k);
+                    format!("{}.{k}", self.callee_source(&m.object))
+                }
+                k => format!("{}[{}]", self.callee_source(&m.object), source(k.span())),
+            },
+            e => source(e.span()),
+        }
     }
 
     fn call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<String> {
@@ -1792,7 +2294,7 @@ impl<'s> Compiler<'s> {
             }
             Expression::Identifier(id) => {
                 match cx.lookup(&id.name).and_then(|b| b.direct.clone()) {
-                    Some(Direct::Intrinsic(name, arity)) => {
+                    Some(Direct::Intrinsic(name, arity)) if !has_spread(&call.arguments) => {
                         // Evaluate all arguments left to right, then pad or drop.
                         let mut args = self.args(cx, &call.arguments)?;
                         args.resize(arity, c(UNDEFINED));
@@ -1800,34 +2302,52 @@ impl<'s> Compiler<'s> {
                         return Ok(cx.fb.value(&format!("call i64 @jsos_intrinsic_{name}({})", args.join(", "))));
                     }
                     Some(Direct::Function(ir)) => direct = Some(ir),
-                    None => {}
+                    // With spread, intrinsics are called through their wrapper.
+                    Some(Direct::Intrinsic(..)) | None => {}
                 }
                 (self.load_ident(cx, &id.name, id.span)?, c(UNDEFINED))
             }
             Expression::Super(s) => return err(s.span, "`super` is not supported yet"),
             callee => (self.expr(cx, callee)?, c(UNDEFINED)),
         };
+        if has_spread(&call.arguments) {
+            let arr = self.spread_args(cx, &call.arguments)?;
+            let what = self.callee_text(&call.callee);
+            return Ok(cx.fb.value(&format!("call i64 @jsos_call_spread(i64 {f}, i64 {this}, i64 {arr}, ptr {what})")));
+        }
         let args = self.args(cx, &call.arguments)?;
         let (argc, argv) = self.argv(cx, &args);
         let code = match direct {
             Some(ir) => ir,
             None => {
-                let what = self.callee_text(call.callee.span());
+                let what = self.callee_text(&call.callee);
                 cx.fb.value(&format!("call ptr @jsos_callee_code(i64 {f}, ptr {what})"))
             }
         };
         Ok(cx.fb.value(&format!("call i64 {code}(i64 {f}, i64 {this}, i64 {argc}, ptr {argv})")))
     }
 
+    /// Arguments without spread (see `spread_args`).
     fn args(&mut self, cx: &mut FnCtx, arguments: &[Argument]) -> Result<Vec<String>> {
-        let mut args = Vec::new();
+        arguments.iter().map(|a| self.expr(cx, a.to_expression())).collect()
+    }
+
+    /// Arguments with spread, collected into a new array.
+    fn spread_args(&mut self, cx: &mut FnCtx, arguments: &[Argument]) -> Result<String> {
+        let arr = cx.fb.value("call i64 @jsos_array_new(i64 0)");
         for a in arguments {
-            if let Argument::SpreadElement(s) = a {
-                return err(s.span, "spread arguments are not supported yet");
+            match a {
+                Argument::SpreadElement(s) => {
+                    let v = self.expr(cx, &s.argument)?;
+                    cx.fb.emit(&format!("call void @jsos_spread_into(i64 {arr}, i64 {v}, ptr null)"));
+                }
+                a => {
+                    let v = self.expr(cx, a.to_expression())?;
+                    cx.fb.emit(&format!("call void @jsos_array_push(i64 {arr}, i64 {v})"));
+                }
             }
-            args.push(self.expr(cx, a.to_expression())?);
         }
-        Ok(args)
+        Ok(arr)
     }
 
     /// Store evaluated arguments in a stack array: (argc, argv).
@@ -1919,7 +2439,10 @@ impl<'s> Compiler<'s> {
             };
             let proto: Vec<u16> = "__proto__".encode_utf16().collect();
             if static_key(&p.key).as_ref() == Some(&proto) && !p.shorthand && !p.method && p.kind == PropertyKind::Init {
-                return err(p.span, "`__proto__` in object literals is not supported yet");
+                // `__proto__: v` sets the prototype (if v is an object or null).
+                let v = self.expr(cx, &p.value)?;
+                cx.fb.emit(&format!("call void @jsos_object_literal_proto(i64 {obj}, i64 {v})"));
+                continue;
             }
             let (key, static_key) = self.prop_key(cx, &p.key)?;
             // TODO: names for functions under computed keys.
@@ -2064,6 +2587,25 @@ impl<'s> Compiler<'s> {
     }
 
     fn array_literal(&mut self, cx: &mut FnCtx, a: &ArrayExpression) -> Result<String> {
+        if a.elements.iter().any(|e| matches!(e, ArrayExpressionElement::SpreadElement(_))) {
+            // Positions are only known at run time: append everything.
+            let arr = cx.fb.value("call i64 @jsos_array_new(i64 0)");
+            for el in &a.elements {
+                match el {
+                    ArrayExpressionElement::Elision(_) => cx.fb.emit(&format!("call void @jsos_array_push_hole(i64 {arr})")),
+                    ArrayExpressionElement::SpreadElement(s) => {
+                        let v = self.expr(cx, &s.argument)?;
+                        let what = self.callee_text(&s.argument);
+                        cx.fb.emit(&format!("call void @jsos_spread_into(i64 {arr}, i64 {v}, ptr {what})"));
+                    }
+                    e => {
+                        let v = self.expr(cx, e.to_expression())?;
+                        cx.fb.emit(&format!("call void @jsos_array_push(i64 {arr}, i64 {v})"));
+                    }
+                }
+            }
+            return Ok(arr);
+        }
         let arr = cx.fb.value(&format!("call i64 @jsos_array_new(i64 {})", a.elements.len()));
         for (i, el) in a.elements.iter().enumerate() {
             match el {
@@ -2083,7 +2625,7 @@ impl<'s> Compiler<'s> {
     fn load_ident(&mut self, cx: &mut FnCtx, name: &str, span: Span) -> Result<String> {
         if let Some(b) = cx.lookup(name).cloned() {
             if b.init == Init::No {
-                self.tdz_trap(cx, name);
+                self.tdz_error(cx, name);
                 return Ok(c(UNDEFINED));
             }
             let v = read_binding(&mut cx.fb, &b);
@@ -2101,19 +2643,28 @@ impl<'s> Compiler<'s> {
                 Ok(c(UNDEFINED))
             }
             name if BUILTIN_GLOBALS.contains(&name) => Ok(cx.fb.value(&format!("load i64, ptr @jsos_global_{name}"))),
-            name => err(span, format!("unknown identifier `{name}`")),
+            // Not a compile error: JS only throws if this code runs (and
+            // `typeof name` doesn't), so code guarded by a check works.
+            name => {
+                let _ = span;
+                self.throw_message(cx, &format!("ReferenceError: {name} is not defined"));
+                Ok(c(UNDEFINED))
+            }
         }
     }
 
     fn store_ident(&mut self, cx: &mut FnCtx, name: &str, span: Span, v: &str) -> Result<()> {
+        let _ = span;
         let Some(b) = cx.lookup(name) else {
-            return err(span, format!("assignment to undeclared variable `{name}`"));
+            // Strict mode: no implicit globals.
+            self.throw_message(cx, &format!("ReferenceError: {name} is not defined"));
+            return Ok(());
         };
         let b = b.clone();
         match b.init {
             Init::Yes => {}
             Init::No => {
-                self.tdz_trap(cx, name);
+                self.tdz_error(cx, name);
                 return Ok(());
             }
             Init::Unknown => {
@@ -2122,28 +2673,26 @@ impl<'s> Compiler<'s> {
             }
         }
         // Only an error if this code runs, and after the TDZ check.
-        // TODO: throw a catchable TypeError once exceptions exist.
         if b.constant {
-            self.trap(cx, "TypeError: Assignment to constant variable.");
+            self.throw_message(cx, "TypeError: Assignment to constant variable.");
             return Ok(());
         }
         write_binding(&mut cx.fb, &b, v);
         Ok(())
     }
 
-    // TODO: these should throw a catchable ReferenceError once exceptions exist.
-    fn tdz_trap(&mut self, cx: &mut FnCtx, name: &str) {
-        self.trap(cx, &format!("ReferenceError: Cannot access '{name}' before initialization"));
+    fn tdz_error(&mut self, cx: &mut FnCtx, name: &str) {
+        self.throw_message(cx, &format!("ReferenceError: Cannot access '{name}' before initialization"));
     }
 
-    /// Trap if the value loaded from a binding is `HOLE`.
+    /// Throw a ReferenceError if the value loaded from a binding is `HOLE`.
     fn check_hole(&mut self, cx: &mut FnCtx, v: &str, name: &str) {
         let hole = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(HOLE)));
         let tdz_l = cx.fb.label("tdz");
         let ok_l = cx.fb.label("tdz.ok");
         cx.fb.terminate(&format!("br i1 {hole}, label %{tdz_l}, label %{ok_l}"));
         cx.fb.block(&tdz_l);
-        self.tdz_trap(cx, name);
+        self.tdz_error(cx, name);
         cx.fb.block(&ok_l);
     }
 }
@@ -2196,6 +2745,59 @@ fn static_key(key: &PropertyKey) -> Option<Vec<u16>> {
         PropertyKey::StaticStringLiteral(s) => Some(s.value.encode_utf16().collect()),
         _ => None,
     }
+}
+
+/// Names assigned in `try` blocks (and catch blocks, which a finally block
+/// covers) in this code, not in nested functions: the bindings a throw may
+/// leave changed since the jsos_setjmp of a handler (see `try_stmt`).
+fn try_assigned_names(stmts: &[Statement]) -> HashSet<String> {
+    struct Assigned {
+        in_try: usize,
+        names: HashSet<String>,
+    }
+    impl<'a> Visit<'a> for Assigned {
+        fn visit_try_statement(&mut self, it: &TryStatement<'a>) {
+            self.in_try += 1;
+            self.visit_block_statement(&it.block);
+            if let Some(h) = &it.handler {
+                self.visit_catch_clause(h);
+            }
+            self.in_try -= 1;
+            if let Some(f) = &it.finalizer {
+                self.visit_block_statement(f);
+            }
+        }
+        fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+            if let (SimpleAssignmentTarget::AssignmentTargetIdentifier(id), true) = (it, self.in_try > 0) {
+                self.names.insert(id.name.to_string());
+            }
+            walk::walk_simple_assignment_target(self, it);
+        }
+        fn visit_assignment_target_property_identifier(&mut self, it: &AssignmentTargetPropertyIdentifier<'a>) {
+            if self.in_try > 0 {
+                self.names.insert(it.binding.name.to_string());
+            }
+            walk::walk_assignment_target_property_identifier(self, it);
+        }
+        fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+            // `var`s belong to the function, so they outlive the try block.
+            if self.in_try > 0 && it.kind == VariableDeclarationKind::Var {
+                let mut names = Vec::new();
+                it.declarations.iter().for_each(|d| pattern_names(&d.id, &mut names));
+                self.names.extend(names.into_iter().map(|(_, n)| n));
+            }
+            walk::walk_variable_declaration(self, it);
+        }
+        fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+        fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+    }
+    let mut v = Assigned { in_try: 0, names: HashSet::new() };
+    stmts.iter().for_each(|s| v.visit_statement(s));
+    v.names
+}
+
+fn has_spread(arguments: &[Argument]) -> bool {
+    arguments.iter().any(|a| matches!(a, Argument::SpreadElement(_)))
 }
 
 fn top_level_function<'a>(stmt: &'a Statement<'a>) -> Option<&'a Function<'a>> {

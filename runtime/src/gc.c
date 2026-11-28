@@ -248,7 +248,8 @@ static jsos_cell *alloc_large(size_t size) {
 static size_t payload_bytes(uint32_t kind, uint32_t count) {
   switch (kind) {
   case JSOS_CELL_VALUES:
-  case JSOS_CELL_OBJECT: return (size_t)count * sizeof(jsval);
+  case JSOS_CELL_OBJECT:
+  case JSOS_CELL_SYMBOL: return (size_t)count * sizeof(jsval);
   case JSOS_CELL_STR16: return (size_t)count * 2;
   default: return count;
   }

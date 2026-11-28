@@ -4,6 +4,7 @@
 #define JSOS_OBJECT_H
 
 #include <stdint.h>
+#include "exception.h"
 #include "gc.h"
 
 enum jsos_object_class {
@@ -14,6 +15,12 @@ enum jsos_object_class {
   JSOS_CLASS_MAP = 4,
   // A getter/setter pair stored as a property's value; never a JS value.
   JSOS_CLASS_ACCESSOR = 5,
+  JSOS_CLASS_ERROR = 6,  // made by the Error constructors (exception.c)
+  JSOS_CLASS_SET = 7,
+  JSOS_CLASS_REGEXP = 8,
+  JSOS_CLASS_ITERATOR = 9,  // built-in iterators (iterator.c, map.c)
+  JSOS_CLASS_WEAKMAP = 10,
+  JSOS_CLASS_WEAKSET = 11,
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside
@@ -35,6 +42,10 @@ enum {
   ACC_GET = OBJ_SLOTS,  // accessors: getter function or undefined
   ACC_SET,              // accessors: setter function or undefined
   ACC_SLOTS,
+  IT_TARGET = OBJ_SLOTS,  // iterators: what they walk, undefined once done
+  IT_INDEX,               // iterators: raw position
+  IT_KIND,                // iterators: raw JSOS_ITER_*
+  IT_SLOTS,
 };
 
 // Property attributes (writable, enumerable, configurable). Accessors ignore
@@ -51,10 +62,11 @@ static inline jsval *jsos_slots(jsval o) { return jsos_cell_values(js_as_cell(o)
 static inline int js_is_object(jsval v) { return js_is_cell(v) && js_as_cell(v)->kind == JSOS_CELL_OBJECT; }
 static inline uint64_t jsos_class(jsval o) { return jsos_slots(o)[OBJ_CLASS]; }
 static inline int js_is_function(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_FUNCTION; }
+static inline int js_is_symbol(jsval v) { return js_is_cell(v) && js_as_cell(v)->kind == JSOS_CELL_SYMBOL; }
 
 // Prototypes and constructors, set up by jsos_runtime_init (builtins.c).
 extern jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,
-    jsos_proto_string, jsos_proto_number, jsos_proto_boolean;
+    jsos_proto_string, jsos_proto_number, jsos_proto_boolean, jsos_proto_symbol;
 void jsos_runtime_init(void);
 
 // A new object of class `cls` with `nslots` slots (OBJ_SLOTS or more) and
@@ -70,7 +82,7 @@ jsval jsos_rest_array(uint64_t argc, const jsval *argv, uint64_t start);
 void jsos_array_init(jsval a, uint64_t i, jsval v);
 
 // o[key] and o[key] = v, with ToPropertyKey(key) and the prototype chain.
-// Trap on null/undefined.
+// TypeError on null/undefined.
 jsval jsos_get(jsval o, jsval key);
 void jsos_set(jsval o, jsval key, jsval v);
 // Define (or replace) an own data property / accessor half.
@@ -80,16 +92,18 @@ void jsos_define_getter(jsval o, jsval key, jsval getter, uint64_t attrs);
 void jsos_define_setter(jsval o, jsval key, jsval setter, uint64_t attrs);
 int jsos_has_property(jsval o, jsval key);  // HasProperty: own or inherited
 int jsos_has_own(jsval o, jsval key);
-// `delete o[key]`: true, or traps (strict mode) if it can't be deleted.
+// `delete o[key]`: true, or a TypeError (strict mode) if it can't be deleted.
 jsval jsos_delete(jsval o, jsval key);
 jsval jsos_in(jsval key, jsval o);  // `key in o`
 
+// `{__proto__: proto}`: o's prototype, if proto is an object or null.
+void jsos_object_literal_proto(jsval o, jsval proto);
 // {...src}: copies src's own enumerable properties into target.
 void jsos_object_spread(jsval target, jsval src);
 // The rest of a destructuring pattern `{a, ...rest}`: a new object with
 // src's own enumerable properties, except those in the array `excluded`.
 jsval jsos_object_rest(jsval src, jsval excluded);
-// RequireObjectCoercible for an object pattern: traps on null/undefined.
+// RequireObjectCoercible for an object pattern: TypeError on null/undefined.
 void jsos_destructure_check(jsval v);
 // An array pattern's value. Without the iterator protocol only arrays are
 // supported; elements are read by index. Traps on anything else.
@@ -105,11 +119,48 @@ jsval jsos_array_at_raw(jsval a, uint64_t i);  // hole -> undefined
 // ToLength(Get(o, "length")), with a fast path for arrays.
 uint64_t jsos_length_of(jsval o);
 
+// ---------------------------------------------------------------- iterators (iterator.c)
+
+enum { JSOS_ITER_KEYS, JSOS_ITER_VALUES, JSOS_ITER_ENTRIES };
+extern jsval jsos_proto_iterator, jsos_array_values;
+jsval jsos_iterator_new(jsval proto, jsval target, uint64_t kind);
+jsval jsos_iter_result(jsval value, int done);
+// GetIterator(v, sync); `what` names v in the TypeError ("x is not iterable"),
+// or is 0 for a spread argument.
+jsval jsos_get_iterator(jsval v, const char *what);
+jsval jsos_iterator_next_method(jsval it);
+// The next value, or JS_HOLE when the iterator is done.
+jsval jsos_iterator_next(jsval it, jsval next);
+void jsos_iterator_close(jsval it);
+void jsos_iterator_close_quietly(jsval it);
+void jsos_spread_into(jsval a, jsval iterable, const char *what);
+void jsos_array_push(jsval a, jsval v);
+void jsos_array_push_hole(jsval a);
+jsval jsos_call_spread(jsval f, jsval self, jsval args, const char *what);
+jsval jsos_construct_spread(jsval f, jsval args, const char *what);
+
+// ---------------------------------------------------------------- symbols (symbol.c)
+
+// A new symbol; `description` is a string or undefined.
+jsval jsos_symbol_new(jsval description);
+// "Symbol(description)" (SymbolDescriptiveString).
+jsval jsos_symbol_string(jsval sym);
+// Symbol.keyFor without the type check.
+jsval jsos_symbol_registered(jsval sym);
+// Own property keys: OrdinaryOwnPropertyKeys, as an array.
+enum { JSOS_KEYS_STRINGS = 1, JSOS_KEYS_SYMBOLS = 2, JSOS_KEYS_ENUMERABLE_ONLY = 4 };
+jsval jsos_own_property_keys(jsval v, int which);
+// [[GetOwnProperty]] as a descriptor object, or undefined.
+jsval jsos_own_property_descriptor(jsval o, jsval key);
+// [[DefineOwnProperty]] from a descriptor object (Object.defineProperty).
+void jsos_define_from_descriptor(jsval o, jsval key, jsval desc);
+
 // A string for messages: strings and numbers as themselves, objects as
 // "#<Object>", "[object Array]", functions as their source.
 jsval jsos_describe(jsval v);
-// Format a TypeError-style message into a static buffer and trap.
-_Noreturn void jsos_trap_with(const char *before, jsval v, const char *after);
+// Throw an error from a message: before + jsos_describe(v) + after, where
+// `before` starts with the error's name ("TypeError: ").
+_Noreturn void jsos_throw_with(const char *before, jsval v, const char *after);
 
 // ---------------------------------------------------------------- functions (function.c)
 
@@ -148,7 +199,7 @@ jsval jsos_closure_env(jsval f);
 jsval jsos_class_new(const jsos_fn_desc *d, jsval env, jsval fields);
 jsval jsos_env_new(uint64_t n);
 jsval jsos_box_new(void);  // holds HOLE
-// The code to call for `f`, or a trap "TypeError: <what> is not a function".
+// The code to call for `f`, or throws "TypeError: <what> is not a function".
 jsos_code jsos_callee_code(jsval f, const char *what);
 jsval jsos_call(jsval f, jsval self, uint64_t argc, const jsval *argv);
 jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what);

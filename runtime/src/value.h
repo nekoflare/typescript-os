@@ -61,6 +61,8 @@ double js_to_number(jsval v);
 jsval jsos_typeof(jsval v);
 jsval jsos_to_number(jsval v);
 jsval jsos_strict_eq(jsval a, jsval b);
+jsval jsos_exp(jsval a, jsval b);  // a ** b
+uint32_t jsos_to_uint32(jsval v);  // ToUint32 (ToInt32 is its cast)
 int jsos_truthy(jsval v);
 // ToPrimitive (builtins.c): with hint_string, toString is tried before valueOf.
 jsval jsos_to_primitive(jsval v, int hint_string);

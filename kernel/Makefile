@@ -5,6 +5,9 @@
 #   make          build/jsos.iso
 #   make run      boot it in QEMU, serial on stdio
 #   make test     boot it headless and compare the serial output with test.expected
+#   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
+#                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
+#                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
 # Needs clang, ld.lld, xorriso, qemu-system-x86_64 with KVM, Limine (LIMINE_DIR holds
 # its binaries; `limine` must be on PATH) and `npm install` here for tsc and esbuild.
@@ -13,7 +16,7 @@ LIMINE_DIR ?= /usr/share/limine
 CLANG ?= clang
 LINKER ?= ld.lld
 
-RUNTIME := ops jsstring object function builtins map number numparse jsmath gc
+RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath gc
 PLATFORM := boot libc
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
@@ -22,18 +25,25 @@ CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 -T linker.ld
 
 # KVM only (the host CPU must have x86-64-v3); no TCG.
-QEMU := qemu-system-x86_64 -M q35 -m 512M -enable-kvm -cpu host -cdrom build/jsos.iso \
+QEMU_BASE := qemu-system-x86_64 -M q35 -m 512M -enable-kvm -cpu host \
 	-no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04
+QEMU := $(QEMU_BASE) -cdrom build/jsos.iso
 
 # `cargo test` (compiler/tests/boot.rs) passes its own jsosc and no-op BUILD_JSOSC.
 JSOSC ?= ../compiler/target/debug/jsosc
 BUILD_JSOSC ?= cargo build --quiet --manifest-path ../compiler/Cargo.toml
-OBJS := $(RUNTIME:%=build/runtime/%.o) $(PLATFORM:%=build/platform/%.o) build/main.o
+RUNTIME_OBJS := $(RUNTIME:%=build/runtime/%.o) $(PLATFORM:%=build/platform/%.o)
+OBJS := $(RUNTIME_OBJS) build/main.o
 
-.PHONY: all run test clean FORCE
+CASES_DIR := ../tests/cases
+CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
+
+.PHONY: all run test cases clean FORCE
+# Keep the intermediate files of the pattern rules (.ll, .o, .elf, .iso).
+.SECONDARY:
 all: build/jsos.iso
 
-build/js/main.js: $(wildcard src/*.ts) tsconfig.json
+build/js/main.js: $(wildcard src/*.ts src/*.tsx) tsconfig.json
 	node_modules/.bin/tsc -p .
 
 # Cargo knows when jsosc is out of date.
@@ -42,9 +52,13 @@ $(JSOSC): FORCE
 
 # jsosc compiles a single module, so esbuild bundles the imported packages in.
 # `platform=neutral`: no Node built-ins, which the kernel doesn't have.
+# `--inject`: the globals npm packages expect (setTimeout, console, ...) come
+# from src/globals.ts. Packages get their production builds.
 build/bundle.js: build/js/main.js package-lock.json
 	node_modules/.bin/esbuild $< --bundle --format=esm --platform=neutral \
-		--external:jsos:intrinsics --log-level=warning --outfile=$@
+		--external:jsos:intrinsics --inject:build/js/globals.js \
+		--define:process.env.NODE_ENV='"production"' --main-fields=module,main \
+		--log-level=warning --outfile=$@
 
 build/main.ll: build/bundle.js $(JSOSC)
 	$(JSOSC) $< -o $@
@@ -63,19 +77,25 @@ build/platform/%.o: platform/%.c platform/limine.h $(wildcard ../runtime/src/*.h
 build/jsos.elf: $(OBJS) linker.ld
 	$(LINKER) $(LDFLAGS) $(OBJS) -o $@
 
-build/jsos.iso: build/jsos.elf limine.conf
-	rm -rf build/iso
-	mkdir -p build/iso/boot/limine build/iso/EFI/BOOT
-	cp build/jsos.elf build/iso/boot/
+# $(call make_iso,ELF,STAGING_DIR,ISO)
+define make_iso
+	rm -rf $(2)
+	mkdir -p $(2)/boot/limine $(2)/EFI/BOOT
+	cp $(1) $(2)/boot/jsos.elf
 	cp limine.conf $(LIMINE_DIR)/limine-bios.sys $(LIMINE_DIR)/limine-bios-cd.bin \
-		$(LIMINE_DIR)/limine-uefi-cd.bin build/iso/boot/limine/
-	cp $(LIMINE_DIR)/BOOTX64.EFI build/iso/EFI/BOOT/
+		$(LIMINE_DIR)/limine-uefi-cd.bin $(2)/boot/limine/
+	cp $(LIMINE_DIR)/BOOTX64.EFI $(2)/EFI/BOOT/
 	xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin \
 		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
 		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
-		build/iso -o $@
-	limine bios-install $@ 2>/dev/null
+		$(2) -o $(3)
+	limine bios-install $(3) 2>/dev/null
+	rm -rf $(2)
+endef
+
+build/jsos.iso: build/jsos.elf limine.conf
+	$(call make_iso,build/jsos.elf,build/iso,$@)
 
 run: build/jsos.iso
 	$(QEMU) -serial stdio
@@ -85,6 +105,27 @@ test: build/jsos.iso
 	timeout 60 $(QEMU) -display none -serial file:build/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat build/serial.txt; exit 1; }
 	diff -u test.expected build/serial.txt
+
+# Test cases: each is a whole program importing only jsos:intrinsics, so it
+# skips tsc and esbuild. A timeout writes no status, so it is retried.
+cases: $(CASES:%=build/cases/%.status)
+
+build/cases/%.ll: $(CASES_DIR)/%.js $(JSOSC)
+	@mkdir -p $(@D)
+	$(JSOSC) $< -o $@
+
+build/cases/%.o: build/cases/%.ll
+	$(CLANG) $(CFLAGS) -c $< -o $@
+
+build/cases/%.elf: build/cases/%.o $(RUNTIME_OBJS) linker.ld
+	$(LINKER) $(LDFLAGS) $(RUNTIME_OBJS) $< -o $@
+
+build/cases/%.iso: build/cases/%.elf limine.conf
+	$(call make_iso,$<,build/cases/$*.isodir,$@)
+
+build/cases/%.status: build/cases/%.iso
+	timeout 60 $(QEMU_BASE) -cdrom $< -display none -serial file:build/cases/$*.serial; \
+		status=$$?; [ $$status -ne 124 ] || { echo "$*: QEMU timed out"; exit 1; }; echo $$status > $@
 
 clean:
 	rm -rf build

@@ -1,0 +1,20 @@
+object
+ab+c gi true true false false
+/ab+c/gi
+0
+true
+[object RegExp]
+[/]\/
+dgimsuy
+false
+a\/b m /a\/b/m
+(?:) /(?:)/
+gi y
+true
+true
+line\nbreak
+false
+5
+0
+SyntaxError: Invalid flags supplied to RegExp constructor 'gg'
+SyntaxError: Invalid flags supplied to RegExp constructor 'z'

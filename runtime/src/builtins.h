@@ -45,6 +45,15 @@ double jsos_to_integer(jsval v);
 // A relative index argument (slice, splice, at, ...) clamped to [0, len].
 uint64_t jsos_relative_index(jsval v, uint64_t len, uint64_t if_undefined);
 
-void jsos_map_init(void);  // map.c
+void jsos_map_init(void);     // map.c (Map and Set)
+void jsos_map_iterator_init(void);  // map.c, after jsos_iterator_init
+void jsos_symbol_init(void);  // symbol.c
+void jsos_math_init(void);    // math.c
+void jsos_regexp_init(void);  // regexp.c
+void jsos_iterator_init(void);  // iterator.c
+// o[Symbol.toStringTag] = tag (read-only, as the spec defines them).
+void jsos_to_string_tag(jsval o, const char *tag);
+// Symbol.iterator etc. by name ("iterator").
+jsval jsos_well_known_symbol(const char *name);
 
 #endif

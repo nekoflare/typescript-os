@@ -1,4 +1,4 @@
-// expect-trap ReferenceError: Cannot access 'z' before initialization
+// expect-trap Uncaught ReferenceError: Cannot access 'z' before initialization
 import { print } from "jsos:intrinsics";
 print(1);
 f();

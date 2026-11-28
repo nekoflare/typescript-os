@@ -1,0 +1,25 @@
+finally
+swallowed
+finally threw
+second
+after loop
+tries 3
+finally 00
+outer continues 0
+finally 10
+outer continues 1
+finally wins
+before
+after
+outer finally runs
+inner finally
+caught inner finally threw
+0: f1f2f3f4f
+1: 0ff
+2: 0f1fr
+3: threw 0f1f2ft
+4: 0f1f2f3f4f
+t1 t2 t3 c3:e3 f3 c2:e2 f2 f1 r2
+pending finally
+outside got ab
+tf+cf!

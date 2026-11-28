@@ -18,6 +18,7 @@ double js_to_number(jsval v) {
   }
   if (js_is_string(v)) return jsos_string_to_number(v);
   if (js_is_object(v)) return js_to_number(to_primitive(v));
+  if (js_is_symbol(v)) jsos_throw_message("TypeError: Cannot convert a Symbol value to a number");
   jsos_trap("ToNumber: unsupported value");
 }
 
@@ -66,6 +67,7 @@ jsval jsos_loose_eq(jsval a, jsval b) {
   a = to_primitive(a);
   b = to_primitive(b);
   if (js_is_string(a) && js_is_string(b)) return js_bool(jsos_string_eq(a, b));
+  if (js_is_symbol(a) || js_is_symbol(b)) return js_bool(a == b);
   return js_bool(js_to_number(a) == js_to_number(b));
 }
 jsval jsos_loose_ne(jsval a, jsval b) { return jsos_loose_eq(a, b) == JS_TRUE ? JS_FALSE : JS_TRUE; }
@@ -79,7 +81,7 @@ jsval jsos_exp(jsval a, jsval b) {
 }
 
 // ECMAScript ToUint32, done on the bits so it is exact for every double.
-static uint32_t to_uint32(jsval v) {
+uint32_t jsos_to_uint32(jsval v) {
   double d = NUM(v);
   uint64_t bits;
   __builtin_memcpy(&bits, &d, sizeof bits);
@@ -94,6 +96,7 @@ static uint32_t to_uint32(jsval v) {
   else r = 0;
   return (bits >> 63) ? (uint32_t)-r : r;
 }
+static uint32_t to_uint32(jsval v) { return jsos_to_uint32(v); }
 static int32_t to_int32(jsval v) { return (int32_t)to_uint32(v); }
 
 jsval jsos_bit_and(jsval a, jsval b) { return js_from_double(to_int32(a) & to_int32(b)); }
@@ -107,7 +110,7 @@ jsval jsos_shr(jsval a, jsval b) { return js_from_double(to_uint32(a) >> (to_uin
 int jsos_truthy(jsval v) {
   if (js_is_number(v)) { double d = js_as_double(v); return d == d && d != 0.0; }
   if (js_is_string(v)) return jsos_string_length(v) != 0;
-  return v == JS_TRUE || js_is_object(v);
+  return v == JS_TRUE || js_is_object(v) || js_is_symbol(v);
 }
 int jsos_is_nullish(jsval v) { return js_is_nullish(v); }
 
@@ -121,6 +124,7 @@ JSOS_STATIC_STRING(s_boolean, "boolean");
 JSOS_STATIC_STRING(s_undefined, "undefined");
 JSOS_STATIC_STRING(s_object, "object");
 JSOS_STATIC_STRING(s_function, "function");
+JSOS_STATIC_STRING(s_symbol, "symbol");
 
 jsval jsos_typeof(jsval v) {
   if (js_is_number(v)) return JSOS_STR(s_number);
@@ -132,5 +136,6 @@ jsval jsos_typeof(jsval v) {
   case JS_UNDEFINED: return JSOS_STR(s_undefined);
   case JS_NULL: return JSOS_STR(s_object);
   }
+  if (js_is_symbol(v)) return JSOS_STR(s_symbol);
   jsos_trap("typeof: unsupported value");
 }

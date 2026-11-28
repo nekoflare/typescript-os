@@ -1,0 +1,27 @@
+1,2,3,1,2
+0
+5
+h|é|l|l|o
+2
+3,4
+k=v
+k
+2 3
+3 true undefined
+3
+114
+0
+2
+9
+abc
+103
+103
+3,4 true
+12z
+1
+arg 0, iterate, arg 3
+print with spread
+array spread: TypeError: obj is not iterable
+call spread: TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+new spread: TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function
+not callable: TypeError: obj.missing is not a function

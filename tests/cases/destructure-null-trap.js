@@ -1,5 +1,5 @@
 import { print } from "jsos:intrinsics";
-// expect-trap TypeError: Cannot destructure 'null' as it is null.
+// expect-trap Uncaught TypeError: Cannot destructure 'null' as it is null.
 
 function f({ a }) {
   return a;

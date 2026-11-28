@@ -1,0 +1,42 @@
+forEach threw at 2
+visited 1,2
+map threw map 3
+filter threw filter
+some threw some
+every threw every
+find threw find
+findIndex threw findIndex
+findLast threw findLast
+findLastIndex threw findLastIndex
+reduce threw reduce at 3
+reduceRight threw reduceRight
+sort threw sort
+sort midway threw comparator
+5 1,2,3,4,5
+Map forEach threw map at b
+map keys b,c,d
+map size 3
+concat threw toString
+template threw toString
+arith threw valueOf
+compare threw valueOf
+loose eq threw valueOf
+String() threw toString
+join threw toString
+property key threw toString
+unary plus threw valueOf
+increment threw valueOf
+join flaky threw flaky
+join again: 1,2,ok
+cyclic join threw toString
+cyclic join again: 1,2,
+Object.values threw getter via Object.values
+Object.assign threw getter via Object.values
+spread threw getter via Object.values
+assign setter threw setter via assign 1
+forEach.call threw forEach.call
+apply threw applied
+bound threw bound
+nested threw nested 24
+1,skip,3
+new threw constructor via new

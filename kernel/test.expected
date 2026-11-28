@@ -34,5 +34,57 @@ t+ 190ms blink cursor
 t+ 750ms flush log
 sorted: min=1 second=3 rest=7,19,23,42,88
 TinyQueue is a function; a heap is a TinyQueue: true
+--- React 19, straight from npm ---
+-- commit 1 --
+┌─ React 19 in the jsos kernel ──┐
+│ uptime 0s                      │
+│ 2 tasks, 0 cpu, t=0ms          │
+│ ┌─ tasks ───────────────┐      │
+│ │ * init     pid 1 cpu 0│      │
+│ │ * serial   pid 2 cpu 0│      │
+│ └───────────────────────┘      │
+└────────────────────────────────┘
+-- commit 2 --
+┌─ React 19 in the jsos kernel ──┐
+│ uptime 1s                      │
+│ 3 tasks, 0 cpu, t=1000ms       │
+│ ┌─ tasks ───────────────┐      │
+│ │ o init     pid 1 cpu 0│      │
+│ │ o serial   pid 2 cpu 0│      │
+│ │ o react    pid 3 cpu 0│      │
+│ └───────────────────────┘      │
+└────────────────────────────────┘
+-- commit 3 --
+┌─ React 19 in the jsos kernel ──┐
+│ uptime 2s                      │
+│ 3 tasks, 42 cpu, t=2000ms      │
+│ ┌─ tasks ────────────────┐     │
+│ │ * react    pid 3 cpu 21│     │
+│ │ * serial   pid 2 cpu 14│     │
+│ │ * init     pid 1 cpu 7 │     │
+│ └────────────────────────┘     │
+└────────────────────────────────┘
+-- commit 4 --
+┌─ React 19 in the jsos kernel ──┐
+│ uptime 3s                      │
+│ 2 tasks, 35 cpu, t=3000ms      │
+│ ┌─ tasks ────────────────┐     │
+│ │ o react    pid 3 cpu 21│     │
+│ │ o serial   pid 2 cpu 14│     │
+│ └────────────────────────┘     │
+└────────────────────────────────┘
+-- commit 5 --
+┌─ React 19 in the jsos kernel ──┐
+│ uptime 4s                      │
+│ 3 tasks, 35 cpu, t=4000ms      │
+│ ┌─ tasks ────────────────┐     │
+│ │ * react    pid 3 cpu 21│     │
+│ │ * serial   pid 2 cpu 14│     │
+│ │ * gc       pid 4 cpu 0 │     │
+│ └────────────────────────┘     │
+└────────────────────────────────┘
+-- commit 6 --
+(nothing on screen)
+React gave up on the tree: Error: kernel panic (just kidding)
 churned 20000 strings
 Hello from TypeScript!

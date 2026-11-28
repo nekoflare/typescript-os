@@ -1,0 +1,4 @@
+finally 1
+caught TypeError
+finally 2
+finally 3

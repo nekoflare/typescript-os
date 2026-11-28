@@ -1,0 +1,223 @@
+// Exceptions and Error objects. Freestanding.
+//
+// A `try` registers a handler (jsos_handler) on a stack of them, a linked
+// list through the frames of the code that is in a try block: jsos_setjmp
+// saves the registers the C ABI preserves across calls into the handler.
+// `throw` unregisters the innermost handler and jumps back into its
+// jsos_setjmp, which returns a second time; the code there then runs the
+// catch (or finally) block. Leaving a try block any other way (falling off
+// its end, return, break, continue) unregisters its handler. Nothing is
+// unwound frame by frame and frames in between need no unwind tables, so
+// exceptions pass through native code (Array.prototype.forEach and the
+// like) too; the few natives with state to restore use JSOS_TRY.
+//
+// Each jsos_setjmp costs a few stores, so entering a try block is cheap and
+// throwing costs one jump, however many frames it skips.
+#include "builtins.h"
+#include "exception.h"
+
+// ---------------------------------------------------------------- setjmp/longjmp
+
+// Our own, for the host and the kernel alike (no libc there), and without
+// glibc's signal mask and pointer mangling. x86-64 System V: rbx, rbp and
+// r12-r15 are callee-saved; no vector register is.
+__attribute__((naked, returns_twice)) int jsos_setjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "movq %rbx, 0(%rdi)\n"
+      "movq %rbp, 8(%rdi)\n"
+      "movq %r12, 16(%rdi)\n"
+      "movq %r13, 24(%rdi)\n"
+      "movq %r14, 32(%rdi)\n"
+      "movq %r15, 40(%rdi)\n"
+      "leaq 8(%rsp), %rdx\n"  // the stack pointer after our return
+      "movq %rdx, 48(%rdi)\n"
+      "movq (%rsp), %rdx\n"  // our return address
+      "movq %rdx, 56(%rdi)\n"
+      "xorl %eax, %eax\n"
+      "ret\n");
+}
+
+__attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "movq 0(%rdi), %rbx\n"
+      "movq 8(%rdi), %rbp\n"
+      "movq 16(%rdi), %r12\n"
+      "movq 24(%rdi), %r13\n"
+      "movq 32(%rdi), %r14\n"
+      "movq 40(%rdi), %r15\n"
+      "movq 48(%rdi), %rsp\n"
+      "movl $1, %eax\n"
+      "jmpq *56(%rdi)\n");
+}
+
+// ---------------------------------------------------------------- throw
+
+jsos_handler *jsos_handler_top;
+// The value being thrown, from jsos_throw until the handler takes it.
+static jsval exception = JS_UNDEFINED;
+
+static char report[512];
+
+_Noreturn static void uncaught(jsval v) {
+  // ToString may run JS (toString methods), which may throw again: then the
+  // value is described without running anything.
+  jsos_handler h;
+  jsval s;
+  if (!JSOS_TRY(&h)) {
+    s = jsos_to_string(v);
+    JSOS_TRY_END(&h);
+  } else {
+    jsos_caught();
+    s = jsos_describe(v);
+  }
+  static const char prefix[] = "Uncaught ";
+  size_t n = sizeof prefix - 1;
+  __builtin_memcpy(report, prefix, n);
+  size_t len = jsos_string_to_utf8(s, 0);
+  if (n + len < sizeof report) {
+    jsos_string_to_utf8(s, report + n);
+    n += len;
+  } else {
+    static const char cut[] = "(message too long)";
+    __builtin_memcpy(report + n, cut, sizeof cut - 1);
+    n += sizeof cut - 1;
+  }
+  report[n] = 0;
+  jsos_trap(report);
+}
+
+_Noreturn void jsos_throw(jsval v) {
+  jsos_handler *h = jsos_handler_top;
+  if (!h) uncaught(v);
+  exception = v;
+  jsos_handler_top = h->prev;
+  jsos_longjmp(h);
+}
+
+jsval jsos_caught(void) {
+  jsval v = exception;
+  exception = JS_UNDEFINED;
+  return v;
+}
+
+// ---------------------------------------------------------------- Error objects
+
+enum { ERR_ERROR, ERR_TYPE, ERR_RANGE, ERR_REFERENCE, ERR_SYNTAX, ERR_EVAL, ERR_URI, ERR_KINDS };
+static const char *const error_names[ERR_KINDS] = {
+    "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
+};
+static jsval error_protos[ERR_KINDS];
+
+// Global constructors; the compiler loads these for unbound names.
+jsval jsos_global_Error, jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError,
+    jsos_global_SyntaxError, jsos_global_EvalError, jsos_global_URIError;
+static jsval *const error_globals[ERR_KINDS] = {
+    &jsos_global_Error,       &jsos_global_TypeError, &jsos_global_RangeError, &jsos_global_ReferenceError,
+    &jsos_global_SyntaxError, &jsos_global_EvalError, &jsos_global_URIError,
+};
+
+JSOS_STATIC_STRING(s_message, "message");
+JSOS_STATIC_STRING(s_cause, "cause");
+JSOS_STATIC_STRING(s_name, "name");
+JSOS_STATIC_STRING(s_empty, "");
+JSOS_STATIC_STRING(s_colon, ": ");
+
+static jsval cstr(const char *s) {
+  uint32_t n = 0;
+  while (s[n]) n++;
+  return jsos_string_latin1((const uint8_t *)s, n);
+}
+
+// The Error constructors, with or without `new` (no subclasses yet, so the
+// prototype is always the constructor's own).
+static jsval make_error(int kind, uint64_t argc, const jsval *argv) {
+  jsval o = jsos_new_object(JSOS_CLASS_ERROR, OBJ_SLOTS, error_protos[kind]);
+  if (ARG(0) != JS_UNDEFINED) jsos_define(o, JSOS_STR(s_message), jsos_to_string(ARG(0)), JSOS_ATTR_BUILTIN);
+  // InstallErrorCause.
+  jsval options = ARG(1);
+  if (js_is_object(options) && jsos_has_property(options, JSOS_STR(s_cause)))
+    jsos_define(o, JSOS_STR(s_cause), jsos_get(options, JSOS_STR(s_cause)), JSOS_ATTR_BUILTIN);
+  return o;
+}
+
+#define ERROR_TYPE(id, kind)                                                                     \
+  NATIVE_CTOR(id##_call, #id, 1, id##_construct) { return make_error(kind, argc, argv); }       \
+  static jsval id##_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t argc,       \
+                              const jsval *argv) {                                               \
+    return make_error(kind, argc, argv);                                                         \
+  }
+ERROR_TYPE(Error, ERR_ERROR)
+ERROR_TYPE(TypeError, ERR_TYPE)
+ERROR_TYPE(RangeError, ERR_RANGE)
+ERROR_TYPE(ReferenceError, ERR_REFERENCE)
+ERROR_TYPE(SyntaxError, ERR_SYNTAX)
+ERROR_TYPE(EvalError, ERR_EVAL)
+ERROR_TYPE(URIError, ERR_URI)
+
+static const jsos_fn_desc *const error_descs[ERR_KINDS] = {
+    &Error_call_desc,       &TypeError_call_desc, &RangeError_call_desc, &ReferenceError_call_desc,
+    &SyntaxError_call_desc, &EvalError_call_desc, &URIError_call_desc,
+};
+
+NATIVE(error_to_string, "toString", 0) {
+  if (!js_is_object(self))
+    jsos_throw_with("TypeError: Method Error.prototype.toString called on incompatible receiver ", self, "");
+  jsval name = jsos_get(self, JSOS_STR(s_name));
+  name = name == JS_UNDEFINED ? cstr("Error") : jsos_to_string(name);
+  jsval msg = jsos_get(self, JSOS_STR(s_message));
+  msg = msg == JS_UNDEFINED ? JSOS_STR(s_empty) : jsos_to_string(msg);
+  if (!jsos_string_length(name)) return msg;
+  if (!jsos_string_length(msg)) return name;
+  return jsos_string_concat(jsos_string_concat(name, JSOS_STR(s_colon)), msg);
+}
+
+void jsos_error_init(void) {
+  jsos_gc_add_root(&exception);
+  for (int k = 0; k < ERR_KINDS; k++) {
+    error_protos[k] = *error_globals[k] = JS_UNDEFINED;
+    jsos_gc_add_root(&error_protos[k]);
+    jsos_gc_add_root(error_globals[k]);
+  }
+  for (int k = 0; k < ERR_KINDS; k++) {
+    // The native errors' prototypes inherit from Error.prototype, and their
+    // constructors from Error.
+    jsval proto = error_protos[k] = jsos_object_create(k ? error_protos[ERR_ERROR] : jsos_proto_object);
+    jsval ctor = *error_globals[k] = jsos_make_constructor(error_descs[k], proto);
+    if (k) jsos_slots(ctor)[OBJ_PROTO] = jsos_global_Error;
+    jsos_define(proto, JSOS_STR(s_name), cstr(error_names[k]), JSOS_ATTR_BUILTIN);
+    jsos_define(proto, JSOS_STR(s_message), JSOS_STR(s_empty), JSOS_ATTR_BUILTIN);
+  }
+  jsos_method(error_protos[ERR_ERROR], &error_to_string_desc);
+}
+
+// UTF-8 (from messages put together in C) to a JS string. Malformed input
+// doesn't occur: it comes from jsos_string_to_utf8 and C literals.
+static jsval utf8_string(const char *s) {
+  uint16_t units[512];
+  uint32_t n = 0;
+  const uint8_t *p = (const uint8_t *)s;
+  while (*p && n < sizeof units / sizeof units[0] - 1) {
+    uint32_t c = *p++;
+    int more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC0 ? 1 : 0;
+    if (more) c &= 0x3F >> more;
+    for (; more && (*p & 0xC0) == 0x80; more--) c = (c << 6) | (*p++ & 0x3F);
+    if (c >= 0x10000) {
+      units[n++] = (uint16_t)(0xD800 + ((c - 0x10000) >> 10));
+      c = 0xDC00 + ((c - 0x10000) & 0x3FF);
+    }
+    units[n++] = (uint16_t)c;
+  }
+  return jsos_string_utf16(units, n);
+}
+
+_Noreturn void jsos_throw_message(const char *msg) {
+  for (int k = 0; k < ERR_KINDS; k++) {
+    const char *name = error_names[k];
+    size_t i = 0;
+    while (name[i] && msg[i] == name[i]) i++;
+    if (name[i] || msg[i] != ':' || msg[i + 1] != ' ') continue;
+    jsval m = utf8_string(msg + i + 2);
+    jsos_throw(make_error(k, 1, &m));
+  }
+  jsos_trap(msg);  // not a JS error: something unsupported
+}

@@ -1,0 +1,37 @@
+0
+true
+4
+true true true true false
+1truetrue 1truetrue NaNfalsetrue 0truetrue
+false
+true false 3
+0 false
+3,1,2
+4
+2
+[object Set]
+true
+true
+1,3,4
+990,991,992,993,994,995,996,997,998,999
+true
+ab12
+1
+a=1 b=2 c=3
+[object Map Iterator]
+one true false undefined
+true
+two
+true false false
+undefined false false
+symbol key
+true false
+true true false
+[object WeakMap]
+undefined undefined
+Set without new: TypeError: Constructor Set requires 'new'
+WeakMap without new: TypeError: Constructor WeakMap requires 'new'
+weak map primitive key: TypeError: Invalid value used as weak map key
+weak map registered symbol: TypeError: Invalid value used as weak map key
+weak set primitive: TypeError: Invalid value used in weak set
+Set method on Map: TypeError: Method Set.prototype.add called on incompatible receiver #<Map>

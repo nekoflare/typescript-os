@@ -1,4 +1,4 @@
-// expect-trap TypeError: Assignment to constant variable.
+// expect-trap Uncaught TypeError: Assignment to constant variable.
 import { print } from "jsos:intrinsics";
 
 const limit = 10;

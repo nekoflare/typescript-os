@@ -1,4 +1,4 @@
-// expect-trap ReferenceError: Cannot access 'y' before initialization
+// expect-trap Uncaught ReferenceError: Cannot access 'y' before initialization
 import { print } from "jsos:intrinsics";
 let y = 1;
 {

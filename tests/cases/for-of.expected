@@ -1,0 +1,65 @@
+array 1
+array 2
+array 3
+char h 1
+char é 1
+char 😀 2
+char ! 1
+map a=1
+map b=2
+key a
+key b
+value 1
+value 2
+entry a:1
+entry b:2
+set x
+set y
+set entry xx
+set entry yy
+argument p
+argument q
+0:a
+1:b
+index 0
+index 1
+values 7
+values 8
+hole 1
+hole undefined
+hole 3
+live 1
+live 2
+live 10
+live 20
+live 100
+var after loop 2
+assigned t2
+member p2
+ann 3
+bob 99
+1 2,3
+1,2,3
+loop 1
+loop 3
+1x
+2x
+4
+exhausted: 0 1 2
+break: 0 1 closed at 2
+return: closed at 3
+throw: closed at 4 caught boom
+continue outer: closed at 2 closed at 2
+continue: 0 2
+finally break: finally 0 closed at 1
+next failed
+body failed
+return failed
+object: TypeError: plain is not iterable
+undefined: TypeError: nothing is not iterable
+bad result: TypeError: Iterator result 1 is not an object
+true
+10 false
+rest 20
+undefined true
+[object Array Iterator]

@@ -1,4 +1,4 @@
-// expect-trap ReferenceError: Cannot access 'c' before initialization
+// expect-trap Uncaught ReferenceError: Cannot access 'c' before initialization
 import { print } from "jsos:intrinsics";
 
 // The TDZ check comes before the const check.

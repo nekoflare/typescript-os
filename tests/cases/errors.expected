@@ -1,0 +1,53 @@
+message here
+Error
+Error: message here
+Error: message here
+Error: message here
+Error: message here
+true
+true
+true
+object
+function
+Error
+true
+Error
+true
+Error: null
+Error: custom
+true
+Error: called
+TypeError: called type
+0
+true
+false
+false
+Error
+true
+N: M
+M
+N
+Error
+1
+Error
+TypeError TypeError: m0 true true true TypeError TypeError true false 1
+RangeError RangeError: m1 true true true RangeError RangeError true false 1
+ReferenceError ReferenceError: m2 true true true ReferenceError ReferenceError true false 1
+SyntaxError SyntaxError: m3 true true true SyntaxError SyntaxError true false 1
+EvalError EvalError: m4 true true true EvalError EvalError true false 1
+URIError URIError: m5 true true true URIError URIError true false 1
+false
+inner
+true
+false
+false
+true
+1
+Custom: after
+name,extra
+MyError: custom failure
+true
+true
+Failure: code 7 7 true
+Error: as value | TypeError: as value
+TypeError: via helper

@@ -45,16 +45,16 @@ _Noreturn static void not_callable(const char *what, jsval f, const char *suffix
     for (int p = 0; p < 3; p++)
       for (const char *s = parts[p]; *s && n < sizeof buf - 1; s++) buf[n++] = *s;
     buf[n] = 0;
-    jsos_trap(buf);
+    jsos_throw_message(buf);
   }
-  jsos_trap_with("TypeError: ", f, suffix);
+  jsos_throw_with("TypeError: ", f, suffix);
 }
 
 jsos_code jsos_callee_code(jsval f, const char *what) {
   if (!js_is_function(f)) not_callable(what, f, " is not a function");
   const jsos_fn_desc *d = jsos_fn_desc_of(f);
   if (d->flags & JSOS_FN_CLASS)
-    jsos_trap_with("TypeError: Class constructor ", js_from_cell((jsos_cell *)d->name), " cannot be invoked without 'new'");
+    jsos_throw_with("TypeError: Class constructor ", js_from_cell((jsos_cell *)d->name), " cannot be invoked without 'new'");
   return d->call;
 }
 
@@ -82,10 +82,10 @@ jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what
 
 // OrdinaryHasInstance (no Symbol.hasInstance, no bound functions here yet).
 jsval jsos_instanceof(jsval v, jsval f) {
-  if (!js_is_function(f)) jsos_trap("TypeError: Right-hand side of 'instanceof' is not callable");
+  if (!js_is_function(f)) jsos_throw_message("TypeError: Right-hand side of 'instanceof' is not callable");
   if (!js_is_object(v)) return JS_FALSE;
   jsval proto = jsos_get(f, JSOS_STR(s_prototype));
-  if (!js_is_object(proto)) jsos_trap("TypeError: Function has non-object prototype in instanceof check");
+  if (!js_is_object(proto)) jsos_throw_message("TypeError: Function has non-object prototype in instanceof check");
   for (jsval p = jsos_slots(v)[OBJ_PROTO]; js_is_object(p); p = jsos_slots(p)[OBJ_PROTO])
     if (p == proto) return JS_TRUE;
   return JS_FALSE;

@@ -1,0 +1,48 @@
+// Exceptions: `throw`, `try`, and the Error objects. See exception.c.
+#ifndef JSOS_EXCEPTION_H
+#define JSOS_EXCEPTION_H
+
+#include <stdint.h>
+#include "value.h"
+
+// A registered exception handler: the callee-saved registers, stack pointer
+// and resume address of a jsos_setjmp, and the handler registered before it.
+// Compiled `try` blocks keep one on their stack frame; keep the layout in
+// sync with HANDLER_* in compiler/src/codegen.rs.
+typedef struct jsos_handler {
+  uint64_t regs[8];  // rbx, rbp, r12..r15, rsp, rip
+  struct jsos_handler *prev;
+} jsos_handler;
+
+// The innermost registered handler, or 0.
+extern jsos_handler *jsos_handler_top;
+
+// Saves the registers into h and returns 0; returns again with 1 when
+// something jumps to h with jsos_longjmp.
+__attribute__((returns_twice)) int jsos_setjmp(jsos_handler *h);
+_Noreturn void jsos_longjmp(jsos_handler *h);
+
+// Throws v: the innermost handler is unregistered and resumed (its
+// jsos_setjmp returns 1), or, with none left, the program traps with
+// "Uncaught <ToString(v)>".
+_Noreturn void jsos_throw(jsval v);
+// The exception being handled (after jsos_setjmp returned 1).
+jsval jsos_caught(void);
+
+// Try blocks in C, for code that must undo something when an exception
+// passes through it:
+//   jsos_handler h;
+//   if (JSOS_TRY(&h)) { undo(); jsos_throw(jsos_caught()); }
+//   ... code that may throw ...
+//   JSOS_TRY_END(&h);
+// Locals changed between JSOS_TRY and the throw must be volatile.
+#define JSOS_TRY(h) ((h)->prev = jsos_handler_top, jsos_handler_top = (h), jsos_setjmp(h))
+#define JSOS_TRY_END(h) (jsos_handler_top = (h)->prev)
+
+// Throws a new error from a message "TypeError: ..." (the constructor name,
+// ": ", then the message as UTF-8). Traps if the name isn't a native error.
+_Noreturn void jsos_throw_message(const char *msg);
+
+void jsos_error_init(void);  // called by jsos_runtime_init
+
+#endif

@@ -1,4 +1,4 @@
-// expect-trap ReferenceError: Cannot access 's' before initialization
+// expect-trap Uncaught ReferenceError: Cannot access 's' before initialization
 import { print } from "jsos:intrinsics";
 function f(n) {
   switch (n) {

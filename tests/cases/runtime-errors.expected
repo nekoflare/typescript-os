@@ -1,0 +1,44 @@
+call undefined: TypeError true | TypeError: u is not a function
+call number property: TypeError true | TypeError: o.f is not a function
+call missing method: TypeError true | TypeError: o.missing is not a function
+call computed: TypeError true | TypeError: o.f is not a function
+call nested computed: TypeError true | TypeError: o.f.g is not a function
+call index: TypeError true | TypeError: o[0] is not a function
+read of undefined: TypeError true | TypeError: Cannot read properties of undefined (reading 'x')
+read of null: TypeError true | TypeError: Cannot read properties of null (reading 'x')
+read computed of null: TypeError true | TypeError: Cannot read properties of null (reading '2')
+write to null: TypeError true | TypeError: Cannot set properties of null (setting 'x')
+write to undefined: TypeError true | TypeError: Cannot set properties of undefined (setting '0')
+write to string: TypeError true | TypeError: Cannot create property 'x' on string 'abc'
+getter only: TypeError true | TypeError: Cannot set property only of #<Object> which has only a getter
+new arrow: TypeError true | TypeError: arrow is not a constructor
+new non-function: TypeError true | TypeError: o.f is not a constructor
+class without new: TypeError true | TypeError: Class constructor Widget cannot be invoked without 'new'
+instanceof non-callable: TypeError true | TypeError: Right-hand side of 'instanceof' is not callable
+destructure null: TypeError true
+destructure undefined param: TypeError true
+reduce empty: TypeError true | TypeError: Reduce of empty array with no initial value
+repeat negative: RangeError true | RangeError: Invalid count value: -1
+radix: RangeError true | RangeError: toString() radix argument must be between 2 and 36
+array length: RangeError true | RangeError: Invalid array length
+array length fraction: RangeError true | RangeError: Invalid array length
+Map without new: TypeError true | TypeError: Constructor Map requires 'new'
+Map bad entry: TypeError true | TypeError: Iterator value 1 is not an entry object
+Object.create: TypeError true | TypeError: Object prototype may only be an Object or null: 1
+Object.keys null: TypeError true | TypeError: Cannot convert undefined or null to object
+setPrototypeOf cycle: TypeError true | TypeError: Cyclic __proto__ value
+to primitive: TypeError true | TypeError: Cannot convert object to primitive value
+apply non-object: TypeError true | TypeError: CreateListFromArrayLike called on non-object
+Function toString: TypeError true | TypeError: Function.prototype.toString requires that 'this' be a Function
+in primitive: TypeError true | TypeError: Cannot use 'in' operator to search for 'x' in 1
+tdz static: ReferenceError true | ReferenceError: Cannot access 'z1' before initialization
+tdz dynamic: ReferenceError true | ReferenceError: Cannot access 'z2' before initialization
+tdz in switch: ReferenceError true | ReferenceError: Cannot access 's' before initialization
+tdz top-level from function: ReferenceError true | ReferenceError: Cannot access 'late' before initialization
+tdz top-level after init: no error
+const assign: TypeError true | TypeError: Assignment to constant variable.
+const compound assign: TypeError true | TypeError: Assignment to constant variable.
+const increment: TypeError true | TypeError: Assignment to constant variable.
+total 206
+finally ran
+then caught TypeError

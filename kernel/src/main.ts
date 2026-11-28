@@ -1,6 +1,7 @@
 import { gc, print } from "jsos:intrinsics";
 import { clsxDemo } from "./clsx-demo";
 import { mittDemo } from "./mitt-demo";
+import { reactDemo } from "./react-demo";
 import { tinyqueueDemo } from "./tinyqueue-demo";
 
 function fib(n: number): number {
@@ -24,6 +25,7 @@ print(`fib(20) = ${fib(20)}, 0.1 + 0.2 = ${0.1 + 0.2}`);
 clsxDemo();
 mittDemo();
 tinyqueueDemo();
+reactDemo();
 print(`churned ${churn(20000)} strings`);
 gc();
 print(banner);

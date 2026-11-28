@@ -9,11 +9,16 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - `jsosc` is written in Rust (self-hosting is not a goal) and parses with `oxc`.
 - The compiler emits textual LLVM IR; no `inkwell`/`llvm-sys` bindings.
 - `async`, `await` and `Promise` trap when they run (to revisit later).
+- Exceptions: setjmp/longjmp. A `try` block registers a handler (saved callee-saved registers, in its frame) on the runtime's handler stack (`runtime/src/exception.c`); `throw` pops the innermost one and jumps back into it. Leaving a try block by any other path pops its handler; finally blocks are compiled once, with a dispatch on why they were entered. Entering a try costs a few stores, throwing one jump; no unwind tables, and exceptions pass through C natives (the ones with state to restore use `JSOS_TRY`). Variables assigned inside try blocks are volatile, as C requires around setjmp.
+- Errors the language raises (TypeError, RangeError, ReferenceError) are thrown as real `Error` objects with V8's messages; an uncaught exception traps with `Uncaught <ToString(value)>`. Traps are left for unsupported features and for running out of memory.
+- Every `tests/cases/*.js` runs on the host and, built as its own kernel, in QEMU (`make cases`, checked by `cargo test`): the serial output must equal the host's stdout plus the trap line.
 - The CPU target is x86-64-v3 (AVX2, FMA, BMI2, ...): the runtime and generated code may assume it. Everything is built with `-march=x86-64-v3`.
 - Strings are UTF-16 code units (as JS requires), stored one byte per unit when all fit in Latin-1 (`STR8`) and two otherwise (`STR16`), like V8. Literals are static cells in the program image, flagged so the GC skips them.
 - Memory: a non-moving mark-sweep GC (JavaScriptCore-style) that scans the stack and registers conservatively and traces heap cells precisely. Cell pointers are NaN-boxed with tag 0xFFFC.
-- esbuild bundles the kernel's npm imports into one file before `jsosc` sees it (`kernel/Makefile`, `--platform=neutral`).
-- Test packages: each real npm package the kernel uses shows what's missing. `clsx` needed objects, arrays, `for...in` and `arguments`; `mitt` needed closures, functions as values, method calls, `Map` and `Array.prototype`; `tinyqueue` needed classes (with fields, which tsc emits for ES2022) and destructuring. All three run in the kernel (`kernel/src/*-demo.ts`).
+- esbuild bundles the kernel's npm imports into one file before `jsosc` sees it (`kernel/Makefile`, `--platform=neutral`, production builds via `process.env.NODE_ENV`).
+- Host globals npm packages expect (`setTimeout`, `clearTimeout`, `queueMicrotask`, `performance`, `console`) come from `kernel/src/globals.ts`, injected by esbuild (`--inject`): free references to them in the bundle become imports. Timers run on a virtual clock in `runEventLoop()` until there is a timer interrupt.
+- An unbound name is a ReferenceError when the code reading or assigning it runs (as in JS), not a compile error, so `typeof x === "undefined" ? ... : x` guards work.
+- Test packages: each real npm package the kernel uses shows what's missing. `clsx` needed objects, arrays, `for...in` and `arguments`; `mitt` needed closures, functions as values, method calls, `Map` and `Array.prototype`; `tinyqueue` needed classes (with fields, which tsc emits for ES2022) and destructuring; React 19 (`react` + `react-reconciler`, rendering to serial through `kernel/src/react-text.ts`) needed exceptions, symbols, `Set`/`WeakMap`/`WeakSet`, `Math`, `for...of` and spread (the iterator protocol), `Object.defineProperty`/`getOwnPropertyDescriptor`/`getOwnPropertyNames` (esbuild's CommonJS wrappers), RegExp objects and `__proto__` in literals. All of them run in the kernel (`kernel/src/*-demo.ts*`).
 - Calling convention: every function, compiled or native, is `i64 (i64 callee, i64 this, i64 argc, ptr argv)`; a function object points at a static descriptor (code, name, source text, length, flags). Calls to top-level functions that are never reassigned skip the lookup.
 - Closures: variables that a nested function mentions (by name, over-approximated) live in heap boxes; a closure's environment holds the boxes it captures. Top-level bindings are globals and never boxed.
 
@@ -27,33 +32,40 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] StringToNumber's slow path divides bignums a bit at a time (a few µs); add Eisel-Lemire before it if parsing numbers ever shows up in a profile
 - [x] String `length` and indexing (`s[i]` is a one-unit string)
 - [x] `String.prototype`: at, charAt, charCodeAt, concat, endsWith, includes, indexOf, lastIndexOf, padEnd, padStart, repeat, slice, split (string separators), startsWith, substring, toLowerCase/toUpperCase (Latin-1 only), trim/trimStart/trimEnd, toString, valueOf
-- [ ] Case mapping beyond Latin-1 (traps), `split`/`replace`/`match` with RegExp, `codePointAt`, `normalize`, `localeCompare`, iterating strings
+- [ ] Case mapping beyond Latin-1 (traps), `split`/`replace`/`match`, `codePointAt`, `normalize`, `localeCompare`
+- [x] Iterating strings (by code point)
 - [ ] Ropes: `s += x` in a loop copies the whole string each time (quadratic)
 - [ ] String interning and hashing (for property keys)
 - [x] Objects (`object.c`): literals (computed and numeric keys, spread), `o.x` / `o[k]` get and set with ToPropertyKey, compound/logical/update assignment to properties, insertion order with integer keys first
 - [ ] Property lookup is a linear scan of (key, value) pairs; needs hidden classes/shapes or hash tables
 - [x] Methods, getters and setters in object literals
-- [ ] `__proto__: x` in literals (compile error now)
-- [x] Property attributes (writable/enumerable/configurable bits; built-in methods are non-enumerable, writes to read-only properties trap), accessors, `delete`
-- [ ] `Object.defineProperty`/`getOwnPropertyDescriptor`/`freeze`, `Object.create` with descriptors
+- [x] `__proto__: x` in literals sets the prototype (object or null)
+- [x] Property attributes (writable/enumerable/configurable bits; built-in methods are non-enumerable, writes to read-only properties throw), accessors, `delete`
+- [x] `Object.defineProperty`/`defineProperties`/`getOwnPropertyDescriptor`/`getOwnPropertyNames`/`getOwnPropertySymbols`/`is`, `Object.create` with descriptors
+- [ ] `Object.freeze`/`seal`/`preventExtensions` (no extensibility flag yet); `defineProperty` on array elements with non-default attributes or on functions' `name`/`length` traps
 - [ ] Functions' `name` and `length` are virtual and can't be deleted or redefined; bound functions' are own properties
-- [ ] `TypeError`s from property access on null/undefined (and setting on primitives) trap instead of throwing
+- [x] `TypeError`s from property access on null/undefined and setting on primitives are thrown
 - [x] Arrays: literals with holes, `length` (setting it truncates/extends, `RangeError` on bad values), indexing, growth, named properties on arrays, `Array.isArray`
 - [ ] Array elements are dense storage: writing past index 2^24 traps (no sparse/dictionary mode)
-- [ ] Spread in array literals (needs the iterator protocol)
+- [x] Spread in array literals (any iterable; elisions after a spread too)
 - [x] `Array.prototype`: at, concat, every, fill, filter, find, findIndex, findLast, findLastIndex, forEach, includes, indexOf, join (cycles join to ""), lastIndexOf, map, pop, push, reduce, reduceRight, reverse, shift, slice, some, sort (stable merge sort), splice, toString, unshift. All are the spec's generic versions (Get/Set/HasProperty per element): correct on array-likes, slow on arrays
-- [ ] `Array.prototype`: keys/values/entries/flat/flatMap/copyWithin/toSorted/... (need iterators or just aren't written); `Array.from`; species constructors
+- [x] `Array.prototype.keys/values/entries/[Symbol.iterator]`, `Array.from` (iterables, array-likes, map function)
+- [ ] `Array.prototype`: flat/flatMap/copyWithin/toSorted/... (not written yet); species constructors
 - [x] Prototypes (`[[Prototype]]` chain for get/set/has), `this`, `new`, `instanceof`, `in`, `Object.create/getPrototypeOf/setPrototypeOf`
-- [x] Classes : declarations (block-scoped, TDZ) and expressions (named ones bind their name inside), constructors, methods, getters/setters, static methods, computed and numeric method names, instance fields (defined on `this` before the constructor body, by a hidden initialiser function the runtime calls from `[[Construct]]`), static fields, `toString` giving the class source; calling a class without `new` traps with V8's message
+- [x] Classes : declarations (block-scoped, TDZ) and expressions (named ones bind their name inside), constructors, methods, getters/setters, static methods, computed and numeric method names, instance fields (defined on `this` before the constructor body, by a hidden initialiser function the runtime calls from `[[Construct]]`), static fields, `toString` giving the class source; calling a class without `new` throws with V8's message
 - [ ] `extends` and `super` (compile error now)
 - [ ] Private members (`#x`, `#m()`, `#x in o`), static blocks, `accessor` fields, computed field names (compile errors now)
 - [ ] A class constructor returning a primitive other than undefined should throw; it is ignored
 - [x] `Map` (`map.c`): insertion-ordered hash table, SameValueZero keys, get/set/has/delete/clear/size/forEach, `new Map(array of entries)`
-- [ ] `Map` iterators (keys/values/entries/for-of), `Set`, `WeakMap`
+- [x] `Map` iterators (keys/values/entries/@@iterator), `new Map(iterable)`; `Set` (add/has/delete/clear/size/forEach, iterators, `new Set(iterable)`); `WeakMap`, `WeakSet` (objects and unregistered symbols as keys)
+- [ ] `WeakMap`/`WeakSet` hold their keys strongly (no ephemerons in the GC yet)
+- [ ] A Map/Set iterator abandoned before its end keeps that map from compacting deleted entries (it only grows)
 - [ ] Wrapper objects (`new String`, `Object(1)`) trap; `this` of primitive methods is the primitive
-- [ ] Symbols
+- [x] Symbols (`Symbol()`, `Symbol.for/keyFor`, `description`, the well-known symbols, symbol property keys kept apart from string keys, `getOwnPropertySymbols`, copied by assign/spread)
+- [ ] Symbol wrapper objects (`Object(sym)`)
 - [ ] BigInt
-- [ ] RegExp
+- [x] RegExp objects: literals and `new RegExp` (source with `/` escaped, canonical and validated flags, the flag getters, `lastIndex`, `toString`)
+- [ ] RegExp matching: `exec`/`test` trap; no `String.prototype.match/replace/split/search` with RegExps
 - [ ] int32 fast path in the value representation (tags 0xFFFA..0xFFFF reserved)
 
 ### Functions
@@ -64,10 +76,10 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Function names for computed keys; `new.target`; `bind` of a bound function's `instanceof`
 - [x] Default parameters (evaluated left to right, in the TDZ of later parameters, can't see body `var`s)
 - [x] Rest parameters
-- [ ] Spread arguments (needs iterators)
+- [x] Spread arguments, also with `new` and method calls
 - [x] `arguments` (strict, unmapped), built from argv by functions that mention it (or whose arrows do)
 - [ ] Adding elements to `arguments` or assigning `arguments.length` traps
-- [x] Method calls (`o.f()`, `o[k]()`) with `this`; calling a non-function traps with V8's message (`TypeError: o.f is not a function`)
+- [x] Method calls (`o.f()`, `o[k]()`) with `this`; calling a non-function throws with V8's message (`TypeError: o.f is not a function`, `o["f"]` printed as `o.f`)
 - [ ] Generators
 - [ ] async/await and Promises (currently trap)
 - [x] Duplicate top-level functions and `var f; function f(){}` are errors (correct: we parse as a module, where top-level functions are lexical; node rejects both too)
@@ -77,22 +89,29 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] `var` (function-scoped and hoisted, also from blocks/loops/switch/labels)
 - [x] Top-level `let`/`const`/`var` are LLVM globals visible to top-level functions
 - [x] TDZ for `let`/`const`/parameters: checked at compile time where the order is static, at run time (a `HOLE` value in the slot) for `switch` scopes and top-level `let`s read from functions
-- [ ] TDZ violations trap instead of throwing a catchable `ReferenceError` (needs exceptions)
+- [x] TDZ violations throw a `ReferenceError`
 - [x] `for (let ...)` and `for (let/const ... in ...)` get a fresh binding per iteration when closures capture it
 - [x] Assigning to a `const` traps with `TypeError: Assignment to constant variable.` only when that code runs (after the TDZ check, so the ReferenceError wins)
-- [ ] Const assignment traps instead of throwing a catchable `TypeError` (needs exceptions)
-- [x] Destructuring in `let`/`const`/`var` declarations, parameters (also rest parameters) and assignment: object patterns (shorthand, renames, computed keys, defaults, nesting, `...rest`) and array patterns (holes, defaults, nesting, `...rest`), with anonymous defaults named after their binding; destructuring null/undefined traps with V8's message
-- [ ] Array patterns read arrays by index; anything else (strings, Maps, iterables) traps until the iterator protocol exists
-- [ ] Destructuring in `for...in`/`for...of` heads and `catch` parameters
-- [ ] Global object / globals other than `undefined`, `NaN`, `Infinity`
+- [x] Const assignment throws a `TypeError`
+- [x] Destructuring in `let`/`const`/`var` declarations, parameters (also rest parameters) and assignment: object patterns (shorthand, renames, computed keys, defaults, nesting, `...rest`) and array patterns (holes, defaults, nesting, `...rest`), with anonymous defaults named after their binding; destructuring null/undefined throws a TypeError
+- [ ] V8's message for destructuring null/undefined names the first property and the source (`Cannot destructure property 'a' of 'n' as it is null.`); ours is `Cannot destructure 'null' as it is null.`
+- [ ] Array patterns read arrays by index; anything else (strings, Maps, iterables) traps (should use the iterator protocol, which exists now)
+- [x] Destructuring in `for...of` heads and `catch` parameters
+- [ ] Destructuring in `for...in` heads
+- [ ] A global object (`globalThis`); the kernel's host globals are injected by esbuild instead
 - [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN`)
-- [ ] `Math`, `JSON`, `Error` and its subclasses, `Symbol`, `globalThis`, `parseInt`/`parseFloat`
+- [x] `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `EvalError`, `URIError`: with or without `new`, `message`, `cause`, `name`, `Error.prototype.toString`, prototype chains, `[object Error]`
+- [ ] `Error.prototype.stack`, `Error.captureStackTrace`, `AggregateError`; subclassing errors with `class extends` (needs `extends`)
+- [x] `Math`: abs, ceil, clz32, floor, fround, imul, max, min, pow, random (xorshift128+, fixed seed), round, sign, sqrt, trunc, the constants
+- [ ] `Math`: log/exp/sin/cos/atan2/hypot/cbrt/... (need correctly rounded or libm-quality implementations)
+- [ ] `JSON`, `globalThis`, `parseInt`/`parseFloat`, `encodeURIComponent` (React's production error messages use it), `Date`
 
 ### Operators
 - [x] `==` / `!=` for numbers, booleans, null, undefined
 - [x] `==` / `!=` with strings, including string/number mixes
 - [x] `==` / `!=` with objects; ToPrimitive in `+`, relational operators, ToNumber and ToString, calling `valueOf`/`toString` (user-defined or inherited)
-- [ ] `Symbol.toPrimitive`, `Symbol.toStringTag`
+- [x] `Symbol.toStringTag` in `Object.prototype.toString` (set on the built-in prototypes, `Math`, iterators)
+- [ ] `Symbol.toPrimitive`
 - [x] `typeof` (an undeclared name gives `"undefined"`; functions give `"function"`)
 - [x] `instanceof`, `in`, `delete`
 - [x] `**` and `**=` (with JS's NaN and ±1 ** ±Infinity rules)
@@ -106,8 +125,12 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Labeled statements, labeled `break`/`continue`
 - [x] `for...in` over own keys (`var`/`let`/`const`/any assignment target), snapshot at loop start
 - [ ] `for...in`: skip keys deleted during the loop, walk the prototype chain (enumerable inherited keys)
-- [ ] `for...of` (needs the iterator protocol)
-- [ ] `throw`, `try`/`catch`/`finally` (exception model: setjmp-style, LLVM `invoke`, or return codes?)
+- [x] `for...of` over any iterable, with var/let/const/destructuring/assignment heads, a fresh binding per iteration, and IteratorClose on break, return, outer jumps and throws from the body (not on errors from `next`)
+- [ ] `for await`, generators (to write iterators in JS), async iteration
+- [x] `throw`, `try`/`catch`/`finally` (optional catch binding, destructured catch parameters), with every completion through finally: break/continue (labeled too), return, and a return/throw/break in finally overriding the pending one
+- [ ] `catch (e) { var e }` is a compile error (`var` conflicts with the catch parameter); Annex B allows it
+- [ ] Natives with state to restore when a callback throws use `JSOS_TRY` (`join`'s cycle stack, `Map.prototype.forEach`'s iteration count); new natives that keep state across calls into JS need the same
+- [ ] A stack overflow (deep recursion) crashes instead of throwing `RangeError: Maximum call stack size exceeded`
 - [x] `debugger` (a no-op; could become a breakpoint once the kernel has a debugger)
 
 ### Modules
@@ -152,7 +175,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 ## Kernel / boot
 
-`kernel/`: `make run` boots it in QEMU (KVM only, `-cpu host`), `make test` (also run by `cargo test`) checks its serial output.
+`kernel/`: `make run` boots it in QEMU (KVM only, `-cpu host`), `make test` (also run by `cargo test`) checks its serial output, `make cases` boots every test case as a kernel of its own.
 
 - [x] First CPU target: x86-64-v3 (QEMU needs KVM with `-cpu host` on a Haswell or newer host); `_start` checks CPUID and says so on COM1 otherwise
 - [x] Limine (base revision 6, BIOS and UEFI ISO), `_start` in assembly (enables SSE/AVX via CR0/CR4/XCR0, switches to a 1 MiB stack), linker script

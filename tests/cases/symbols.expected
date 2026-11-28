@@ -1,0 +1,45 @@
+symbol
+true
+false
+false
+Symbol(tag)
+Symbol()
+tag
+undefined
+Symbol(42)
+Symbol(tag)
+true
+true
+true
+app.key
+undefined
+false
+symbol
+Symbol(Symbol.iterator)
+Symbol.iterator
+true
+Symbol(Symbol.toPrimitive) Symbol(Symbol.toStringTag) Symbol(Symbol.hasInstance)
+1 3 2 undefined
+true
+true
+tag
+2 true true
+for-in: tag
+true
+false
+1
+assigned
+spread
+2
+getter
+ab2
+new Symbol: TypeError: Symbol is not a constructor
+concat: TypeError: Cannot convert a Symbol value to a string
+template: TypeError: Cannot convert a Symbol value to a string
+number: TypeError: Cannot convert a Symbol value to a number
+arith: TypeError: Cannot convert a Symbol value to a number
+keyFor: TypeError: x is not a symbol
+toString on string: TypeError: Symbol.prototype.toString requires that 'this' be a Symbol
+property on symbol: 3
+relational: TypeError: Cannot convert a Symbol value to a number
+loose equality: false

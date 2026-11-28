@@ -1,0 +1,40 @@
+from callee
+unwound from bottom
+undefined
+0<0<1<2<3<4
+arrow
+expression
+named
+closure 1
+closure 2
+iife
+arrow iife
+o.method
+getter
+setter 5
+ctor failed, made is unset
+true
+class ctor
+method
+static
+class getter
+field initialiser
+1
+missing argument
+template
+array literal
+object literal
+second argument after first
+for 5
+while 3
+do 2
+for-in b
+switch 1
+switch default
+ctx12
+ctx34
+ctx56
+bound constructor
+3 args
+1+2+3
+safe: contained / caller continues
