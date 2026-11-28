@@ -70,6 +70,9 @@ enum jsos_ta_kind {
   JSOS_TA_KINDS,
 };
 int jsos_is_typed_array(jsval v);
+// A typed array of `length` elements of `kind` over memory outside the GC
+// heap, which must outlive it (the GC never frees it).
+jsval jsos_typed_array_external(uint64_t kind, void *data, uint64_t length);
 // Element i (below the length) of typed array t.
 double jsos_ta_get(jsval t, uint64_t i);
 // TypedArraySetElement: ToNumber(v), then a write if i is below the length.
@@ -90,6 +93,9 @@ static inline int js_is_object(jsval v) { return js_is_cell(v) && js_as_cell(v)-
 static inline uint64_t jsos_class(jsval o) { return jsos_slots(o)[OBJ_CLASS]; }
 static inline int js_is_function(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_FUNCTION; }
 static inline int js_is_symbol(jsval v) { return js_is_cell(v) && js_as_cell(v)->kind == JSOS_CELL_SYMBOL; }
+// A typed array's first element and its length in elements.
+static inline void *jsos_ta_data(jsval t) { return (void *)(uintptr_t)jsos_slots(t)[TA_DATA]; }
+static inline uint64_t jsos_ta_length(jsval t) { return jsos_slots(t)[OBJ_LENGTH]; }
 
 // Prototypes and constructors, set up by jsos_runtime_init (builtins.c).
 extern jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,

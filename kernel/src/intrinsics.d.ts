@@ -12,8 +12,6 @@ declare module "jsos:intrinsics" {
   export function fbWidth(): number;
   /** Framebuffer height in pixels, 0 if there is no framebuffer. */
   export function fbHeight(): number;
-  /** Fills a rectangle (clipped to the screen). */
-  export function fbFill(x: number, y: number, w: number, h: number, color: number): void;
   /**
    * Draws ToString(text) on one line, shaped (with bidi reordering) in a
    * TrueType font, with the top of the line box at y. `size` is in pixels
@@ -45,33 +43,27 @@ declare module "jsos:intrinsics" {
     font: number,
     rtl?: boolean,
   ): void;
-  /**
-   * Limits later drawing to a rectangle (within the screen); with no
-   * arguments, drawing may touch the whole screen again.
-   */
-  export function fbClip(x?: number, y?: number, w?: number, h?: number): void;
+  /** Limits C's drawing (text, icons, shapes) to [x0, x1) x [y0, y1) of the target, in its coordinates: fb.ts keeps the clip. */
+  export function fbClip(x0: number, y0: number, x1: number, y1: number): void;
+  /** The back buffer: width * height 0xAARRGGBB pixels over the memory C draws into, or undefined without a framebuffer. */
+  export function fbBackBuffer(): Uint32Array | undefined;
+  /** Marks [x0, x1) x [y0, y1) of the back buffer drawn, for fbPresent. */
+  export function fbTouch(x0: number, y0: number, x1: number, y1: number): void;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
   /** Saves the back buffer (and what is waiting to be presented) for fbCompare. */
   export function fbSnapshot(): void;
   /** Where the back buffer differs from the snapshot by more than `tolerance` in a channel (bounding box and pixel count), or undefined; puts the snapshot back. */
   export function fbCompare(tolerance?: number): { x: number; y: number; w: number; h: number; pixels: number } | undefined;
-  /** A new transparent offscreen surface; returns its id. */
-  export function fbSurface(w: number, h: number): number;
-  export function fbSurfaceFree(id: number): void;
-  /** Draws into surface `id` as if its top left were at (x, y) on the screen; with no arguments, into the back buffer. */
-  export function fbTarget(id?: number, x?: number, y?: number): void;
-  /** Makes a rectangle transparent. */
-  export function fbClear(x: number, y: number, w: number, h: number): void;
-  /** Blends surface `id` over the target with its top left at (x, y), clipped. */
-  export function fbCompose(id: number, x: number, y: number): void;
+  /** C draws into a w x h surface as if its top left were at (x, y) on the screen; with no arguments, into the back buffer. */
+  export function fbTarget(pixels?: Uint32Array, w?: number, h?: number, x?: number, y?: number): void;
+  /** Blends a w x h surface over the target with its top left at (x, y), clipped. */
+  export function fbCompose(pixels: Uint32Array, w: number, h: number, x: number, y: number): void;
   /**
    * Draws icon `id` (fb.c's ICON_FILES) centered in the size x size square at
    * (x, y): its 32x32 image from 32 pixels up, else its 16x16 one, scaled up by
    * a whole factor; with `select`, dithered with that color (selected).
    */
-  /** A checkerboard of colors `a` and `b` (as Windows paints a scroll bar's track); `a` where x + y is even on screen. */
-  export function fbDither(x: number, y: number, w: number, h: number, a: number, b: number): void;
   export function fbIcon(id: number, x: number, y: number, size: number, select?: number): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
@@ -91,8 +83,6 @@ declare module "jsos:intrinsics" {
   export function fbCursor(x?: number, y?: number): void;
   /** Fills a rectangle shading from `top` to `bottom` color, row by row, with antialiased corners of radius `r`. */
   export function fbGradient(x: number, y: number, w: number, h: number, top: number, bottom: number, r?: number): void;
-  /** Blends `color` over a rectangle at opacity `alpha` (0-255). */
-  export function fbShade(x: number, y: number, w: number, h: number, color: number, alpha: number): void;
   /**
    * A rectangle with antialiased corners of radius `r`, filled with `fill`
    * (if given) inside a `line` outline `t` pixels thick (if t > 0).

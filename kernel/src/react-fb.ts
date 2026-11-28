@@ -46,7 +46,7 @@ import {
   textLine,
   textWidth,
 } from "./fb";
-import type { FontFamily, IconName } from "./fb";
+import type { FontFamily, IconName, Surface } from "./fb";
 import { clear, compose, dither, icon, freeSurface, gradient, newSurface, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
@@ -212,7 +212,7 @@ type Box = {
 };
 type Node = Raw | Box;
 type Layer = {
-  surface: number;
+  surface: Surface;
   /** Where the surface is on the screen: the box and its shadow. */
   bounds: Rect;
   /** What needs repainting in it, relative to its top left. */

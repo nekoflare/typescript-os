@@ -1,6 +1,9 @@
 // ArrayBuffer and the typed arrays (Int8Array ... Float64Array). Freestanding.
 //
-// An ArrayBuffer holds its bytes in a BYTES cell (AB_DATA). A typed array
+// An ArrayBuffer's bytes are at AB_PTR, AB_LENGTH of them: in a BYTES cell
+// (AB_DATA) it keeps alive, or outside the GC heap for one made by
+// jsos_typed_array_external (memory C owns, such as the framebuffer's back
+// buffer, which C and JS then draw into alike). A typed array
 // is a view on one: its buffer (TA_BUFFER), a raw pointer to its first
 // element (TA_DATA: buffers never move, the GC doesn't move cells), its
 // kind (TA_KIND, jsos_ta_kind) and its byte offset; its length in elements
@@ -13,7 +16,9 @@
 #include "builtins.h"
 
 enum {
-  AB_DATA = OBJ_SLOTS,  // BYTES cell
+  AB_DATA = OBJ_SLOTS,  // BYTES cell holding the bytes, or undefined (external)
+  AB_PTR,               // raw: the first byte
+  AB_LENGTH,            // raw: bytes
   AB_SLOTS,
 };
 
@@ -42,8 +47,8 @@ int jsos_is_typed_array(jsval v) { return js_is_object(v) && jsos_class(v) == JS
 static inline uint64_t ta_kind(jsval t) { return slots(t)[TA_KIND]; }
 static inline uint64_t ta_length(jsval t) { return slots(t)[OBJ_LENGTH]; }
 static inline uint8_t *ta_data(jsval t) { return (uint8_t *)(uintptr_t)slots(t)[TA_DATA]; }
-static inline uint64_t buffer_length(jsval b) { return js_as_cell(slots(b)[AB_DATA])->count; }
-static inline uint8_t *buffer_data(jsval b) { return jsos_cell_bytes(js_as_cell(slots(b)[AB_DATA])); }
+static inline uint64_t buffer_length(jsval b) { return slots(b)[AB_LENGTH]; }
+static inline uint8_t *buffer_data(jsval b) { return (uint8_t *)(uintptr_t)slots(b)[AB_PTR]; }
 
 static size_t append(char *buf, size_t n, const char *s) {
   while (*s && n < 255) buf[n++] = *s++;
@@ -119,11 +124,24 @@ void jsos_ta_put(jsval t, uint64_t i, jsval v) {
 
 // ---------------------------------------------------------------- creation
 
+static jsval view_new(uint64_t kind, jsval buffer, uint64_t offset, uint64_t length);
+
 static jsval buffer_new(uint64_t bytes) {
   if (bytes > 0xFFFFFFFFull) range_error("Array buffer allocation failed", NO_NUM, "", "");
+  jsos_cell *data = jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)bytes);  // zeroed
   jsval b = jsos_new_object(JSOS_CLASS_ARRAYBUFFER, AB_SLOTS, proto_buffer);
-  slots(b)[AB_DATA] = js_from_cell(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)bytes));  // zeroed
+  slots(b)[AB_DATA] = js_from_cell(data);
+  slots(b)[AB_PTR] = (uint64_t)(uintptr_t)jsos_cell_bytes(data);
+  slots(b)[AB_LENGTH] = bytes;
   return b;
+}
+
+jsval jsos_typed_array_external(uint64_t kind, void *data, uint64_t length) {
+  jsval b = jsos_new_object(JSOS_CLASS_ARRAYBUFFER, AB_SLOTS, proto_buffer);
+  slots(b)[AB_DATA] = JS_UNDEFINED;
+  slots(b)[AB_PTR] = (uint64_t)(uintptr_t)data;
+  slots(b)[AB_LENGTH] = length * kinds[kind].size;
+  return view_new(kind, b, 0, length);
 }
 
 static jsval view_new(uint64_t kind, jsval buffer, uint64_t offset, uint64_t length) {
