@@ -84,6 +84,8 @@ void jsos_array_init(jsval a, uint64_t i, jsval v);
 // o[key] and o[key] = v, with ToPropertyKey(key) and the prototype chain.
 // TypeError on null/undefined.
 jsval jsos_get(jsval o, jsval key);
+// [[Get]] on object `o` with getters called on `receiver` (super.x).
+jsval jsos_get_with_receiver(jsval o, jsval key, jsval receiver);
 void jsos_set(jsval o, jsval key, jsval v);
 // Define (or replace) an own data property / accessor half.
 void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs);
@@ -186,6 +188,9 @@ enum {
   // A class constructor: calling it without `new` throws, and the object
   // has CLS_SLOTS slots (made by jsos_class_new).
   JSOS_FN_CLASS = 2,
+  // A derived class constructor (`extends`): [[Construct]] passes
+  // newTarget as `this`, and super() makes the object.
+  JSOS_FN_DERIVED = 4,
 };
 
 static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
@@ -203,6 +208,14 @@ jsval jsos_box_new(void);  // holds HOLE
 jsos_code jsos_callee_code(jsval f, const char *what);
 jsval jsos_call(jsval f, jsval self, uint64_t argc, const jsval *argv);
 jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what);
+// [[Construct]] with a newTarget (the class `new` was applied to).
+jsval jsos_construct_new(jsval f, uint64_t argc, const jsval *argv, jsval new_target, const char *what);
+void jsos_class_extend(jsval cls, jsval proto, jsval parent);
+jsval jsos_super_construct(jsval cls, jsval new_target, uint64_t argc, const jsval *argv);
+jsval jsos_super_construct_spread(jsval cls, jsval new_target, jsval args);
+jsval jsos_super_bind(jsval cls, jsval obj, jsval old_this);
+jsval jsos_derived_return(jsval v, jsval this_value);
+jsval jsos_super_get(jsval home, jsval key, jsval receiver);
 jsval jsos_instanceof(jsval v, jsval f);
 jsval jsos_function_to_string(jsval f);
 

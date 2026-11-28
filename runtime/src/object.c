@@ -432,6 +432,18 @@ jsval jsos_get(jsval o, jsval key) {
   return JS_UNDEFINED;
 }
 
+jsval jsos_get_with_receiver(jsval o, jsval key, jsval receiver) {
+  pkey k = make_key(key);
+  for (jsval p = o; js_is_object(p); p = slots(p)[OBJ_PROTO]) {
+    own_prop r = get_own(p, &k);
+    if (r.kind == NONE) continue;
+    if (r.kind != ACCESSOR) return r.value;
+    jsval g = slots(r.value)[ACC_GET];
+    return js_is_nullish(g) ? JS_UNDEFINED : jsos_call(g, receiver, 0, 0);
+  }
+  return JS_UNDEFINED;
+}
+
 // OrdinarySet in strict mode, with `o` as the receiver.
 void jsos_set(jsval o, jsval key, jsval v) {
   if (js_is_nullish(o)) nullish_error("set", "setting", o, key);

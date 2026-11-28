@@ -1,0 +1,33 @@
+Rex makes a sound: woof (collie, 4 legs)
+dog, an animal
+Animals > Dogs
+true true true
+true true
+legs,name,tricks,breed
+Bit undefined true Bit makes a sound: woof (undefined, 4 legs)
+Ace makes a sound: woof (pug, 4 legs)
+Base sees undefined
+Derived sees field
+Base sees undefined
+lazy 7
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+Base sees undefined
+Base sees undefined
+ReferenceError: Super constructor may only be called once
+Base sees undefined
+TypeError: Derived constructors may only return object or undefined
+TypeError: Class extends value 5 is not a constructor or null
+TypeError: Class extends value does not have valid prototype property 3
+TypeError: Super constructor null of FromNull is not a constructor
+TypeError: Super constructor null of Named is not a constructor
+true
+bare null
+AppError(28): disk full true true AppError: disk full
+AppError(1): boom
+2 2 true a,b
+mixed M makes a sound Mixed
+TypeError: Class extends value does not have valid prototype property undefined
+K makes a sound / animal!
+plain true true
+10 4 true true

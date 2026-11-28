@@ -149,11 +149,17 @@ static jsval to_object(jsval v) {
   return v;  // TODO: wrapper objects for primitives
 }
 
-NATIVE(object_call, "Object", 1) {
+NATIVE_CTOR(object_call, "Object", 1, object_construct) {
   jsval v = ARG(0);
   if (js_is_nullish(v)) return jsos_object_new();
   if (js_is_object(v)) return v;
   jsos_trap("Object(primitive) is not supported yet (no wrapper objects)");
+}
+// From a subclass's super() (newTarget isn't Object) a new object, which
+// jsos_construct_new gives the subclass's prototype.
+static jsval object_construct(jsval f, jsval new_target, uint64_t argc, const jsval *argv) {
+  if (new_target != f) return jsos_object_new();
+  return object_call(f, JS_UNDEFINED, argc, argv);
 }
 NATIVE(object_keys, "keys", 1) { return jsos_own_keys(to_object(ARG(0))); }
 NATIVE(object_values, "values", 1) {
@@ -304,10 +310,10 @@ static jsval bound_call(jsval f, JSOS_UNUSED jsval self, uint64_t argc, const js
   return jsos_call(target, this_arg, n, jsos_cell_values(js_as_cell(all)));
 }
 
-static jsval bound_construct(jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+static jsval bound_construct(jsval f, jsval new_target, uint64_t argc, const jsval *argv) {
   uint64_t n;
   jsval target, all = bound_args(f, argc, argv, &n, &target);
-  return jsos_construct(target, n, jsos_cell_values(js_as_cell(all)), 0);
+  return jsos_construct_new(target, n, jsos_cell_values(js_as_cell(all)), new_target == f ? target : new_target, 0);
 }
 
 static const jsos_fn_desc bound_desc = {bound_call, bound_construct, &s_empty.header, 0, 0, 0};

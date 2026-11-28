@@ -63,21 +63,120 @@ jsval jsos_call(jsval f, jsval self, uint64_t argc, const jsval *argv) {
 }
 
 JSOS_STATIC_STRING(s_prototype, "prototype");
+JSOS_STATIC_STRING(s_of, " of ");
+JSOS_STATIC_STRING(s_null, "null");
 
-jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what) {
+static int is_constructor(jsval f) {
+  if (!js_is_function(f)) return 0;
+  const jsos_fn_desc *d = jsos_fn_desc_of(f);
+  return d->construct || (d->flags & JSOS_FN_CONSTRUCTOR);
+}
+
+// InitializeInstanceElements: the class's field initialiser, run on `obj`.
+static void init_fields(jsval cls, jsval obj) {
+  jsval fields = jsos_slots(cls)[CLS_FIELDS];
+  if (js_is_function(fields)) jsos_fn_desc_of(fields)->call(fields, obj, 0, 0);
+}
+
+// [[Construct]](argc, argv, newTarget). Natives get newTarget as `this`
+// and return an object we then give newTarget's prototype (for subclasses
+// of Error, Map, ...). Derived class constructors get it as `this` too:
+// they make no object, super() does.
+jsval jsos_construct_new(jsval f, uint64_t argc, const jsval *argv, jsval new_target, const char *what) {
   if (!js_is_function(f)) not_callable(what, f, " is not a constructor");
   const jsos_fn_desc *d = jsos_fn_desc_of(f);
-  if (d->construct) return d->construct(f, JS_UNDEFINED, argc, argv);
-  if (!(d->flags & JSOS_FN_CONSTRUCTOR)) not_callable(what, f, " is not a constructor");
-  jsval proto = jsos_get(f, JSOS_STR(s_prototype));
-  jsval obj = jsos_object_create(js_is_object(proto) ? proto : jsos_proto_object);
-  // InitializeInstanceElements (base classes: before the constructor body).
-  if (d->flags & JSOS_FN_CLASS) {
-    jsval fields = jsos_slots(f)[CLS_FIELDS];
-    if (js_is_function(fields)) jsos_fn_desc_of(fields)->call(fields, obj, 0, 0);
+  if (d->construct) {
+    jsval r = d->construct(f, new_target, argc, argv);
+    if (new_target != f && js_is_object(r)) {
+      jsval proto = jsos_get(new_target, JSOS_STR(s_prototype));
+      if (js_is_object(proto)) jsos_slots(r)[OBJ_PROTO] = proto;
+    }
+    return r;
   }
+  if (!(d->flags & JSOS_FN_CONSTRUCTOR)) not_callable(what, f, " is not a constructor");
+  if (d->flags & JSOS_FN_DERIVED) return d->call(f, new_target, argc, argv);
+  jsval proto = jsos_get(new_target, JSOS_STR(s_prototype));
+  jsval obj = jsos_object_create(js_is_object(proto) ? proto : jsos_proto_object);
+  // Base classes initialise their fields before the constructor body.
+  if (d->flags & JSOS_FN_CLASS) init_fields(f, obj);
   jsval r = d->call(f, obj, argc, argv);
   return js_is_object(r) ? r : obj;
+}
+
+jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what) {
+  return jsos_construct_new(f, argc, argv, f, what);
+}
+
+// ClassDefinitionEvaluation with `extends parent`: the constructor
+// inherits from parent, the prototype from parent.prototype.
+void jsos_class_extend(jsval cls, jsval proto, jsval parent) {
+  jsval cls_parent = parent, proto_parent = JS_NULL;
+  if (parent == JS_NULL) {
+    cls_parent = jsos_proto_function;
+  } else {
+    if (!is_constructor(parent)) jsos_throw_with("TypeError: Class extends value ", parent, " is not a constructor or null");
+    proto_parent = jsos_get(parent, JSOS_STR(s_prototype));
+    if (!js_is_object(proto_parent) && proto_parent != JS_NULL)
+      jsos_throw_with("TypeError: Class extends value does not have valid prototype property ", proto_parent, "");
+  }
+  jsos_slots(cls)[OBJ_PROTO] = cls_parent;
+  jsos_slots(proto)[OBJ_PROTO] = proto_parent;
+}
+
+// Binds `this` after super(): `old_this` is the binding's value after the
+// parent constructor returned (HOLE unless super() already ran).
+jsval jsos_super_bind(jsval cls, jsval obj, jsval old_this) {
+  if (old_this != JS_HOLE) jsos_throw_message("ReferenceError: Super constructor may only be called once");
+  init_fields(cls, obj);
+  return obj;
+}
+
+static jsval super_parent(jsval cls) {
+  jsval parent = jsos_slots(cls)[OBJ_PROTO];
+  if (!is_constructor(parent)) {
+    // V8 names a function parent by its name ("null" if it has none).
+    jsval what = jsos_describe(parent);
+    if (js_is_function(parent)) {
+      what = js_from_cell((jsos_cell *)jsos_fn_desc_of(parent)->name);
+      if (jsos_string_length(what) == 0) what = JSOS_STR(s_null);
+    }
+    jsval name = js_from_cell((jsos_cell *)jsos_fn_desc_of(cls)->name);
+    if (jsos_string_length(name) == 0) jsos_throw_with("TypeError: Super constructor ", what, " of anonymous class is not a constructor");
+    // "Super constructor null of A is not a constructor"
+    jsos_throw_with("TypeError: Super constructor ", jsos_string_concat(what, jsos_string_concat(JSOS_STR(s_of), name)),
+                    " is not a constructor");
+  }
+  return parent;
+}
+
+// super(...args) in the derived constructor `cls`: constructs its parent
+// with the same newTarget (then the code calls jsos_super_bind).
+jsval jsos_super_construct(jsval cls, jsval new_target, uint64_t argc, const jsval *argv) {
+  return jsos_construct_new(super_parent(cls), argc, argv, new_target, 0);
+}
+
+jsval jsos_super_construct_spread(jsval cls, jsval new_target, jsval args) {
+  uint64_t n = jsos_length_of(args);
+  jsval *argv = jsos_cell_values(jsos_gc_alloc(JSOS_CELL_VALUES, (uint32_t)n));
+  for (uint64_t i = 0; i < n; i++) argv[i] = jsos_array_at_raw(args, i);
+  return jsos_construct_new(super_parent(cls), n, argv, new_target, 0);
+}
+
+// What a derived constructor returns: an object it returned, else `this`.
+jsval jsos_derived_return(jsval v, jsval this_value) {
+  if (js_is_object(v)) return v;
+  if (v != JS_UNDEFINED) jsos_throw_message("TypeError: Derived constructors may only return object or undefined");
+  if (this_value == JS_HOLE)
+    jsos_throw_message(
+        "ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor");
+  return this_value;
+}
+
+// super[key] in a method whose home object is `home`, read with `receiver` as this.
+jsval jsos_super_get(jsval home, jsval key, jsval receiver) {
+  jsval base = jsos_slots(home)[OBJ_PROTO];
+  if (!js_is_object(base)) jsos_throw_with("TypeError: Cannot read properties of ", base, "");
+  return jsos_get_with_receiver(base, key, receiver);
 }
 
 // OrdinaryHasInstance (no Symbol.hasInstance, no bound functions here yet).

@@ -66,6 +66,9 @@ const FN_DESC_TYPE: &str = "{ ptr, ptr, ptr, ptr, i32, i32 }";
 const FN_CONSTRUCTOR: u32 = 1;
 /// `JSOS_FN_CLASS`: a class constructor, which can't be called without `new`.
 const FN_CLASS: u32 = 2;
+/// `JSOS_FN_DERIVED`: a class constructor with `extends`, which gets
+/// newTarget as `this` and makes no object (super() does).
+const FN_DERIVED: u32 = 4;
 /// The parameters of every compiled function.
 const FN_PARAMS: &str = "i64 %callee, i64 %this, i64 %argc, ptr %argv";
 
@@ -146,6 +149,12 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_box_new()",
     "declare ptr @jsos_callee_code(i64, ptr)",
     "declare i64 @jsos_construct(i64, i64, ptr, ptr)",
+    "declare void @jsos_class_extend(i64, i64, i64)",
+    "declare i64 @jsos_super_construct(i64, i64, i64, ptr)",
+    "declare i64 @jsos_super_construct_spread(i64, i64, i64)",
+    "declare i64 @jsos_super_bind(i64, i64, i64)",
+    "declare i64 @jsos_derived_return(i64, i64)",
+    "declare i64 @jsos_super_get(i64, i64, i64)",
     "declare i64 @jsos_call(i64, i64, i64, ptr)",
 ];
 
@@ -195,7 +204,22 @@ struct FnSrc<'b, 'a> {
     constructor: bool,
     /// A class constructor: only `new` may call it.
     class: bool,
+    /// A class constructor with `extends`.
+    derived: bool,
+    /// The hidden binding holding the home object `super.x` looks up from:
+    /// `HOME_PROTO` (class methods, constructors, instance fields) or
+    /// `HOME_CLASS` (static methods and fields). Arrows use their parent's.
+    home: Option<&'static str>,
 }
+
+/// Hidden bindings in a class's scope: its prototype and the class itself
+/// (home objects for `super.x`).
+const HOME_PROTO: &str = "%proto";
+const HOME_CLASS: &str = "%class";
+/// Hidden bindings in a derived constructor: newTarget and the constructor
+/// itself (whose [[Prototype]] super() constructs).
+const NEW_TARGET: &str = "new.target";
+const ACTIVE_FN: &str = "%fn";
 
 impl<'b, 'a> FnSrc<'b, 'a> {
     fn function(f: &'b Function<'a>, method: bool) -> Self {
@@ -211,11 +235,14 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             self_name: if expression && !method { f.id.as_ref() } else { None },
             constructor: !method && !f.r#async && !f.generator,
             class: false,
+            derived: false,
+            home: None,
         }
     }
 
     /// A class's constructor (an empty one if it has none).
     fn class_constructor(class: &'b Class<'a>, ctor: Option<&'b Function<'a>>) -> Self {
+        let derived = class.heritage.is_some();
         FnSrc {
             span: ctor.map_or(class.span, |f| f.span),
             source: class.span,
@@ -227,11 +254,13 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             self_name: None,
             constructor: true,
             class: true,
+            derived,
+            home: Some(HOME_PROTO),
         }
     }
 
     /// A method-like function that defines these fields on `this`.
-    fn fields(span: Span, fields: Vec<&'b PropertyDefinition<'a>>) -> Self {
+    fn fields(span: Span, fields: Vec<&'b PropertyDefinition<'a>>, home: &'static str) -> Self {
         FnSrc {
             span,
             source: span,
@@ -243,7 +272,14 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             self_name: None,
             constructor: false,
             class: false,
+            derived: false,
+            home: Some(home),
         }
+    }
+
+    fn with_home(mut self, home: &'static str) -> Self {
+        self.home = Some(home);
+        self
     }
 
     fn arrow(a: &'b ArrowFunctionExpression<'a>) -> Self {
@@ -262,6 +298,8 @@ impl<'b, 'a> FnSrc<'b, 'a> {
             self_name: None,
             constructor: false,
             class: false,
+            derived: false,
+            home: None,
         }
     }
 
@@ -308,6 +346,16 @@ fn free_names(f: &FnSrc) -> BTreeSet<String> {
                 self.names.insert("this".into());
             }
         }
+        // `super` reads the home object from the class's scope, and in an
+        // arrow also `this` and (for super()) the constructor's hidden bindings.
+        fn visit_super(&mut self, _: &Super) {
+            if self.depth == 0 {
+                self.names.extend([HOME_PROTO, HOME_CLASS].map(String::from));
+                if self.arrow {
+                    self.names.extend(["this", NEW_TARGET, ACTIVE_FN].map(String::from));
+                }
+            }
+        }
         fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
             self.depth += 1;
             walk::walk_function(self, it, flags);
@@ -331,7 +379,7 @@ impl<'a> Visit<'a> for NestedNames {
         self.0.extend(free_names(&FnSrc::arrow(it)));
     }
     fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
-        self.0.extend(free_names(&FnSrc::fields(it.span, vec![it])));
+        self.0.extend(free_names(&FnSrc::fields(it.span, vec![it], HOME_PROTO)));
         // A computed key is evaluated by the code the class is in.
         if let Some(e) = it.key.as_expression() {
             self.visit_expression(e);
@@ -553,6 +601,11 @@ struct FnCtx {
     /// What leaving the code being compiled must do, innermost last.
     cleanups: Vec<Cleanup>,
     finallys: Vec<Finally>,
+    /// A derived class constructor: what it returns goes through
+    /// `jsos_derived_return`.
+    derived: bool,
+    /// See `FnSrc::home`.
+    home: Option<&'static str>,
 }
 
 impl FnCtx {
@@ -569,6 +622,8 @@ impl FnCtx {
             volatile,
             cleanups: vec![],
             finallys: vec![],
+            derived: false,
+            home: None,
         }
     }
 
@@ -594,6 +649,8 @@ impl FnCtx {
             volatile,
             cleanups: vec![],
             finallys: vec![],
+            derived: false,
+            home: None,
         }
     }
 
@@ -900,6 +957,8 @@ impl<'s> Compiler<'s> {
             nested_names_fn(src),
             volatile,
         );
+        cx.derived = src.derived;
+        cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
 
         // Captured variables: their boxes come from the environment.
         let mut captured = Vec::new();
@@ -930,7 +989,23 @@ impl<'s> Compiler<'s> {
         }
         cx.scopes.push(HashMap::new());
 
-        if !src.arrow {
+        if src.derived {
+            // No `this` until super() binds it; newTarget came as `this`.
+            let b = cx.declare(src.span, "this", true, Init::Unknown)?;
+            write_binding(&mut cx.fb, &b, &c(HOLE));
+            let b = cx.declare(src.span, NEW_TARGET, true, Init::Yes)?;
+            write_binding(&mut cx.fb, &b, "%this");
+            let b = cx.declare(src.span, ACTIVE_FN, true, Init::Yes)?;
+            write_binding(&mut cx.fb, &b, "%callee");
+        }
+        if src.arrow {
+        } else if src.derived {
+            if uses_arguments(src) {
+                let b = cx.declare(src.span, "arguments", false, Init::Yes)?;
+                let a = cx.fb.value("call i64 @jsos_arguments_new(i64 %argc, ptr %argv)");
+                write_binding(&mut cx.fb, &b, &a);
+            }
+        } else {
             let b = cx.declare(src.span, "this", true, Init::Yes)?;
             write_binding(&mut cx.fb, &b, "%this");
             if uses_arguments(src) {
@@ -997,11 +1072,22 @@ impl<'s> Compiler<'s> {
                         cx.fb.emit(&format!("call void @jsos_define(i64 %this, i64 {key}, i64 {v}, i64 {ATTR_DEFAULT})"));
                     }
                 }
+                // The default derived constructor: `constructor(...args) { super(...args) }`,
+                // passing the arguments on as they came.
+                None if src.derived => {
+                    let r = self.super_construct(&mut cx, "%argc", "%argv");
+                    self.exit(&mut cx, 0, Exit::Return(r));
+                }
                 None => {}
             }
         }
+        if cx.derived {
+            // Falling off the end returns `this` (if super() ran).
+            self.exit(&mut cx, 0, Exit::Return(c(UNDEFINED)));
+        }
         self.module.add_function(cx.fb.finish(&format!("ret i64 {}", c(UNDEFINED))));
         let flags = match (src.constructor, src.class) {
+            (_, true) if src.derived => FN_CONSTRUCTOR | FN_CLASS | FN_DERIVED,
             (_, true) => FN_CONSTRUCTOR | FN_CLASS,
             (true, false) => FN_CONSTRUCTOR,
             _ => 0,
@@ -1171,8 +1257,74 @@ impl<'s> Compiler<'s> {
         }
         match exit {
             Exit::Label(l) => cx.fb.terminate(&format!("br label %{l}")),
+            Exit::Return(v) if cx.derived => {
+                let this = cx.lookup("this").cloned().unwrap();
+                let this = read_binding(&mut cx.fb, &this);
+                let r = cx.fb.value(&format!("call i64 @jsos_derived_return(i64 {v}, i64 {this})"));
+                cx.fb.terminate(&format!("ret i64 {r}"));
+            }
             Exit::Return(v) => cx.fb.terminate(&format!("ret i64 {v}")),
         }
+    }
+
+    /// super(...) with these arguments, in a derived constructor or an arrow
+    /// in one: construct the parent, then bind `this` and run the fields.
+    fn super_construct(&mut self, cx: &mut FnCtx, argc: &str, argv: &str) -> String {
+        let (cls, nt) = self.super_call_bindings(cx);
+        let obj = cx.fb.value(&format!("call i64 @jsos_super_construct(i64 {cls}, i64 {nt}, i64 {argc}, ptr {argv})"));
+        self.super_bind(cx, &cls, &obj)
+    }
+
+    fn super_call_bindings(&mut self, cx: &mut FnCtx) -> (String, String) {
+        let cls = cx.lookup(ACTIVE_FN).cloned().expect("super() outside a derived constructor");
+        let nt = cx.lookup(NEW_TARGET).cloned().expect("super() outside a derived constructor");
+        (read_binding(&mut cx.fb, &cls), read_binding(&mut cx.fb, &nt))
+    }
+
+    fn super_bind(&mut self, cx: &mut FnCtx, cls: &str, obj: &str) -> String {
+        let this = cx.lookup("this").cloned().unwrap();
+        let old = read_binding(&mut cx.fb, &this);
+        let obj = cx.fb.value(&format!("call i64 @jsos_super_bind(i64 {cls}, i64 {obj}, i64 {old})"));
+        write_binding(&mut cx.fb, &this, &obj);
+        obj
+    }
+
+    /// `this`, checked in derived constructors (and arrows in them), where
+    /// it isn't bound before super().
+    fn this_value(&mut self, cx: &mut FnCtx) -> String {
+        match cx.lookup("this").cloned() {
+            Some(b) => {
+                let v = read_binding(&mut cx.fb, &b);
+                if b.init == Init::Unknown {
+                    self.check_hole(cx, &v, "this");
+                }
+                v
+            }
+            None => c(UNDEFINED), // top-level code of a module
+        }
+    }
+
+    /// `super.x` / `super[k]`: (the value, `this`). The key is evaluated
+    /// after `this` is checked, as GetSuperBase does.
+    fn super_member(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<Option<(String, String)>> {
+        if !matches!(m.object(), Expression::Super(_)) {
+            return Ok(None);
+        }
+        let Some(home) = cx.home.and_then(|h| cx.lookup(h).cloned()) else {
+            return err(m.span(), "`super` in object literal methods is not supported yet");
+        };
+        let this = self.this_value(cx);
+        let key = match m {
+            MemberExpression::StaticMemberExpression(s) => {
+                let units: Vec<u16> = s.property.name.encode_utf16().collect();
+                self.string_const(cx, &units)
+            }
+            MemberExpression::ComputedMemberExpression(e) => self.expr(cx, &e.expression)?,
+            MemberExpression::PrivateFieldExpression(p) => return err(p.span, "private fields are not supported yet"),
+        };
+        let home = read_binding(&mut cx.fb, &home);
+        let v = cx.fb.value(&format!("call i64 @jsos_super_get(i64 {home}, i64 {key}, i64 {this})"));
+        Ok(Some((v, this)))
     }
 
     /// Leave the try or catch block normally: on to the finally block or past the try statement.
@@ -1995,10 +2147,7 @@ impl<'s> Compiler<'s> {
             }
             Expression::ParenthesizedExpression(p) => self.expr(cx, &p.expression)?,
             Expression::Identifier(id) => self.load_ident(cx, &id.name, id.span)?,
-            Expression::ThisExpression(_) => match cx.lookup("this").cloned() {
-                Some(b) => read_binding(&mut cx.fb, &b),
-                None => c(UNDEFINED), // top-level code of a module
-            },
+            Expression::ThisExpression(_) => self.this_value(cx),
             Expression::FunctionExpression(f) => {
                 let name = f.id.as_ref().map_or("", |id| id.name.as_str());
                 self.closure(cx, &FnSrc::function(f, false), name)?
@@ -2011,7 +2160,11 @@ impl<'s> Compiler<'s> {
             Expression::StaticMemberExpression(_)
             | Expression::ComputedMemberExpression(_)
             | Expression::PrivateFieldExpression(_) => {
-                let (obj, key) = self.member_parts(cx, e.as_member_expression().unwrap())?;
+                let m = e.as_member_expression().unwrap();
+                if let Some((v, _)) = self.super_member(cx, m)? {
+                    return Ok(v);
+                }
+                let (obj, key) = self.member_parts(cx, m)?;
                 cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"))
             }
             Expression::ChainExpression(ch) => return err(ch.span, "optional chaining is not supported yet"),
@@ -2302,9 +2455,15 @@ impl<'s> Compiler<'s> {
         let mut direct = None;
         let (f, this) = match &call.callee {
             callee if callee.is_member_expression() => {
-                let (obj, key) = self.member_parts(cx, callee.as_member_expression().unwrap())?;
-                let f = cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"));
-                (f, obj)
+                let m = callee.as_member_expression().unwrap();
+                match self.super_member(cx, m)? {
+                    Some(r) => r,
+                    None => {
+                        let (obj, key) = self.member_parts(cx, m)?;
+                        let f = cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"));
+                        (f, obj)
+                    }
+                }
             }
             Expression::Identifier(id) => {
                 match cx.lookup(&id.name).and_then(|b| b.direct.clone()) {
@@ -2321,7 +2480,20 @@ impl<'s> Compiler<'s> {
                 }
                 (self.load_ident(cx, &id.name, id.span)?, c(UNDEFINED))
             }
-            Expression::Super(s) => return err(s.span, "`super` is not supported yet"),
+            Expression::Super(s) => {
+                if cx.lookup(ACTIVE_FN).is_none() {
+                    return err(s.span, "super() outside a derived constructor");
+                }
+                if has_spread(&call.arguments) {
+                    let arr = self.spread_args(cx, &call.arguments)?;
+                    let (cls, nt) = self.super_call_bindings(cx);
+                    let obj = cx.fb.value(&format!("call i64 @jsos_super_construct_spread(i64 {cls}, i64 {nt}, i64 {arr})"));
+                    return Ok(self.super_bind(cx, &cls, &obj));
+                }
+                let args = self.args(cx, &call.arguments)?;
+                let (argc, argv) = self.argv(cx, &args);
+                return Ok(self.super_construct(cx, &argc, &argv));
+            }
             callee => (self.expr(cx, callee)?, c(UNDEFINED)),
         };
         if has_spread(&call.arguments) {
@@ -2385,7 +2557,7 @@ impl<'s> Compiler<'s> {
                     return err(s.span, "optional chaining is not supported yet");
                 }
                 if let Expression::Super(sp) = &s.object {
-                    return err(sp.span, "`super` is not supported yet");
+                    return err(sp.span, "assigning to or deleting `super` properties is not supported yet");
                 }
                 let obj = self.expr(cx, &s.object)?;
                 let units: Vec<u16> = s.property.name.encode_utf16().collect();
@@ -2396,7 +2568,7 @@ impl<'s> Compiler<'s> {
                     return err(e.span, "optional chaining is not supported yet");
                 }
                 if let Expression::Super(sp) = &e.object {
-                    return err(sp.span, "`super` is not supported yet");
+                    return err(sp.span, "assigning to or deleting `super` properties is not supported yet");
                 }
                 let obj = self.expr(cx, &e.object)?;
                 let key = self.expr(cx, &e.expression)?;
@@ -2503,11 +2675,8 @@ impl<'s> Compiler<'s> {
         })
     }
 
-    /// ClassDefinitionEvaluation (no `extends`, private members or static blocks yet).
+    /// ClassDefinitionEvaluation (no private members or static blocks yet).
     fn class(&mut self, cx: &mut FnCtx, class: &Class, name: &str) -> Result<String> {
-        if let Some(h) = &class.heritage {
-            return err(h.expression.span(), "`extends` is not supported yet");
-        }
         let mut ctor = None;
         let mut fields = Vec::new();
         let mut static_fields = Vec::new();
@@ -2554,14 +2723,27 @@ impl<'s> Compiler<'s> {
         if let Some(id) = &class.id {
             cx.declare(id.span, &id.name, true, Init::No)?;
         }
+        // Evaluated with the class's name in its TDZ.
+        let parent = match &class.heritage {
+            Some(h) => Some(self.expr(cx, &h.expression)?),
+            None => None,
+        };
+        // The home objects, set once they exist (the methods capture their boxes).
+        let home_proto = cx.declare(class.span, HOME_PROTO, true, Init::Yes)?;
+        let home_class = cx.declare(class.span, HOME_CLASS, true, Init::Yes)?;
         let fields_fn = if fields.is_empty() {
             c(UNDEFINED)
         } else {
-            self.closure(cx, &FnSrc::fields(class.span, fields), "<instance_members_initializer>")?
+            self.closure(cx, &FnSrc::fields(class.span, fields, HOME_PROTO), "<instance_members_initializer>")?
         };
         let (desc, env) = self.closure_parts(cx, &FnSrc::class_constructor(class, ctor), name)?;
         let f = cx.fb.value(&format!("call i64 @jsos_class_new(ptr {desc}, i64 {env}, i64 {fields_fn})"));
         let proto = cx.fb.value("call i64 @jsos_object_new()");
+        if let Some(parent) = parent {
+            cx.fb.emit(&format!("call void @jsos_class_extend(i64 {f}, i64 {proto}, i64 {parent})"));
+        }
+        write_binding(&mut cx.fb, &home_proto, &proto);
+        write_binding(&mut cx.fb, &home_class, &f);
         let prototype = self.string_const(cx, &"prototype".encode_utf16().collect::<Vec<_>>());
         let constructor = self.string_const(cx, &"constructor".encode_utf16().collect::<Vec<_>>());
         cx.fb.emit(&format!("call void @jsos_define(i64 {f}, i64 {prototype}, i64 {proto}, i64 0)"));
@@ -2580,7 +2762,8 @@ impl<'s> Compiler<'s> {
                 MethodDefinitionKind::Set => ("set ", "setter"),
                 _ => ("", ""),
             };
-            let method = self.closure(cx, &FnSrc::function(&m.value, true), &format!("{prefix}{base}"))?;
+            let home = if m.r#static { HOME_CLASS } else { HOME_PROTO };
+            let method = self.closure(cx, &FnSrc::function(&m.value, true).with_home(home), &format!("{prefix}{base}"))?;
             if define.is_empty() {
                 cx.fb.emit(&format!("call void @jsos_define(i64 {target}, i64 {key}, i64 {method}, i64 {ATTR_METHOD})"));
             } else {
@@ -2594,7 +2777,7 @@ impl<'s> Compiler<'s> {
         }
         // Static fields are defined on the class once it is bound.
         if !static_fields.is_empty() {
-            let init = self.closure(cx, &FnSrc::fields(class.span, static_fields), "<static_initializer>")?;
+            let init = self.closure(cx, &FnSrc::fields(class.span, static_fields, HOME_CLASS), "<static_initializer>")?;
             cx.fb.emit(&format!("call i64 @jsos_call(i64 {init}, i64 {f}, i64 0, ptr null)"));
         }
         Ok(f)
@@ -2696,6 +2879,12 @@ impl<'s> Compiler<'s> {
     }
 
     fn tdz_error(&mut self, cx: &mut FnCtx, name: &str) {
+        if name == "this" {
+            return self.throw_message(
+                cx,
+                "ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor",
+            );
+        }
         self.throw_message(cx, &format!("ReferenceError: Cannot access '{name}' before initialization"));
     }
 
