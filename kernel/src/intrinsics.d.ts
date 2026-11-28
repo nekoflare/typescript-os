@@ -107,4 +107,30 @@ declare module "jsos:intrinsics" {
     | undefined;
   /** Returns when there is input, or at `until` (timeNow() milliseconds). */
   export function inputWait(until: number): void;
+
+  // Raw hardware (kernel/platform/hw.c), for the drivers in src/hw/. Physical
+  // addresses are numbers; 64-bit registers come in 32-bit halves.
+
+  /** `in` from an I/O port; width is 8, 16 or 32 (bits). */
+  export function portRead(port: number, width: 8 | 16 | 32): number;
+  /** `out` to an I/O port. */
+  export function portWrite(port: number, width: 8 | 16 | 32, value: number): void;
+  /** The low 32 bits of an MSR, or the high ones if `high`. */
+  export function msrRead(msr: number, high: boolean): number;
+  export function msrWrite(msr: number, low: number, high: number): void;
+  /** Register `reg` (0 eax, 1 ebx, 2 ecx, 3 edx) of CPUID leaf/subleaf. */
+  export function cpuid(leaf: number, subleaf: number, reg: 0 | 1 | 2 | 3): number;
+  /**
+   * Makes physical memory [addr, addr + length) accessible to physRead and
+   * physWrite (device registers want `uncached`). Already mapped pages keep
+   * their mapping.
+   */
+  export function mapPhys(addr: number, length: number, uncached: boolean): void;
+  /** 8, 16 or 32 bits of physical memory (mapped with mapPhys). */
+  export function physRead(addr: number, width: 8 | 16 | 32): number;
+  export function physWrite(addr: number, width: 8 | 16 | 32, value: number): void;
+  /** The ACPI RSDP's physical address (0 if the firmware has none). */
+  export function acpiRsdp(): number;
+  /** Stops the CPU for good. */
+  export function halt(): never;
 }

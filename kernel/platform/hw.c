@@ -1,0 +1,196 @@
+// The hardware, raw: what the kernel's TypeScript drivers (kernel/src/hw/)
+// can't do themselves because it takes an instruction: port I/O, MSRs,
+// CPUID, physical memory (through Limine's higher-half direct map, mapping
+// what isn't mapped yet: device memory, ACPI tables), and where the ACPI
+// RSDP is. Everything above that (parsing tables, enumerating buses,
+// programming controllers) is TypeScript.
+//
+// Addresses and values are numbers: physical addresses fit in a double, and
+// 64-bit registers are read and written as 32-bit halves (no BigInt yet).
+#include <stddef.h>
+#include <stdint.h>
+#include "../../runtime/src/platform.h"
+#include "../../runtime/src/value.h"
+#include "hw.h"
+#include "io.h"
+#include "limine.h"
+
+__attribute__((used, section(".limine_requests"))) static volatile struct limine_rsdp_request rsdp_request = {
+    .id = LIMINE_RSDP_REQUEST_ID};
+
+static uint64_t hhdm;  // virtual = physical + hhdm
+
+// ToNumber as a physical address or length: an integer in [0, 2^52).
+static uint64_t to_phys(jsval v) {
+  double d = js_to_number(v);
+  if (!(d >= 0 && d < 4503599627370496.0) || d != (double)(uint64_t)d) jsos_trap("bad physical address");
+  return (uint64_t)d;
+}
+
+static int to_width(jsval v) {
+  uint32_t w = jsos_to_uint32(v);
+  if (w != 8 && w != 16 && w != 32) jsos_trap("access width must be 8, 16 or 32");
+  return (int)w;
+}
+
+// ---------------------------------------------------------------- ports
+
+static inline void outl(uint16_t port, uint32_t v) { __asm__ volatile("outl %0, %1" ::"a"(v), "Nd"(port)); }
+static inline uint16_t inw(uint16_t port) {
+  uint16_t v;
+  __asm__ volatile("inw %1, %0" : "=a"(v) : "Nd"(port));
+  return v;
+}
+static inline uint32_t inl(uint16_t port) {
+  uint32_t v;
+  __asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
+  return v;
+}
+
+// portRead(port, width): in from an I/O port (width 8, 16 or 32 bits).
+jsval jsos_intrinsic_portRead(jsval vport, jsval vwidth) {
+  uint16_t port = (uint16_t)jsos_to_uint32(vport);
+  switch (to_width(vwidth)) {
+    case 8: return js_from_double(inb(port));
+    case 16: return js_from_double(inw(port));
+    default: return js_from_double(inl(port));
+  }
+}
+
+// portWrite(port, width, value): out to an I/O port.
+jsval jsos_intrinsic_portWrite(jsval vport, jsval vwidth, jsval vvalue) {
+  uint16_t port = (uint16_t)jsos_to_uint32(vport);
+  uint32_t v = jsos_to_uint32(vvalue);
+  switch (to_width(vwidth)) {
+    case 8: outb(port, (uint8_t)v); break;
+    case 16: outw(port, (uint16_t)v); break;
+    default: outl(port, v); break;
+  }
+  return JS_UNDEFINED;
+}
+
+// ---------------------------------------------------------------- MSRs, CPUID
+
+static inline uint64_t rdmsr(uint32_t msr) {
+  uint32_t lo, hi;
+  __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+  return (uint64_t)hi << 32 | lo;
+}
+
+// msrRead(msr, high): the low (or, if `high`, the high) 32 bits of an MSR.
+jsval jsos_intrinsic_msrRead(jsval vmsr, jsval vhigh) {
+  uint64_t v = rdmsr(jsos_to_uint32(vmsr));
+  return js_from_double((double)(jsos_truthy(vhigh) ? (uint32_t)(v >> 32) : (uint32_t)v));
+}
+
+// msrWrite(msr, low, high).
+jsval jsos_intrinsic_msrWrite(jsval vmsr, jsval vlo, jsval vhi) {
+  uint32_t msr = jsos_to_uint32(vmsr), lo = jsos_to_uint32(vlo), hi = jsos_to_uint32(vhi);
+  __asm__ volatile("wrmsr" ::"c"(msr), "a"(lo), "d"(hi) : "memory");
+  return JS_UNDEFINED;
+}
+
+// cpuid(leaf, subleaf, register): eax, ebx, ecx or edx (0-3) of CPUID.
+jsval jsos_intrinsic_cpuid(jsval vleaf, jsval vsub, jsval vreg) {
+  uint32_t r[4];
+  cpuid(jsos_to_uint32(vleaf), jsos_to_uint32(vsub), r);
+  return js_from_double(r[jsos_to_uint32(vreg) & 3]);
+}
+
+// ---------------------------------------------------------------- physical memory
+
+#define PTE_PRESENT 0x1ull
+#define PTE_WRITE 0x2ull
+#define PTE_PWT 0x8ull
+#define PTE_PCD 0x10ull
+#define PTE_HUGE 0x80ull
+#define PTE_NX (1ull << 63)
+#define PTE_ADDR 0x000FFFFFFFFFF000ull
+#define EFER 0xC0000080
+
+static uint64_t nx;  // PTE_NX if EFER.NXE is on, else 0 (the bit would be reserved)
+
+static uint64_t *table_at(uint64_t phys) { return (uint64_t *)(phys + hhdm); }
+
+// The table an entry points to, made (empty) if it isn't there; 0 if the
+// entry is a huge page: everything under it is mapped already.
+static uint64_t *next_table(volatile uint64_t *entry) {
+  uint64_t e = *entry;
+  if (e & PTE_PRESENT) return e & PTE_HUGE ? 0 : table_at(e & PTE_ADDR);
+  uint64_t *t = jsos_platform_alloc(4096, 4096);  // zeroed
+  if (!t) jsos_trap("out of memory (page tables)");
+  *entry = ((uint64_t)t - hhdm) | PTE_PRESENT | PTE_WRITE;
+  return t;
+}
+
+// Maps the 4 KiB page at `phys` at phys + hhdm, unless something maps it
+// already (then that mapping, and its caching, stays).
+static void map_page(uint64_t phys, int uncached) {
+  uint64_t virt = phys + hhdm, cr3;
+  __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+  uint64_t *pdpt = next_table(&table_at(cr3 & PTE_ADDR)[virt >> 39 & 511]);
+  uint64_t *pd = pdpt ? next_table(&pdpt[virt >> 30 & 511]) : 0;
+  uint64_t *pt = pd ? next_table(&pd[virt >> 21 & 511]) : 0;
+  if (!pt) return;
+  volatile uint64_t *e = &pt[virt >> 12 & 511];
+  if (*e & PTE_PRESENT) return;
+  *e = phys | PTE_PRESENT | PTE_WRITE | nx | (uncached ? PTE_PCD | PTE_PWT : 0);
+  __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
+}
+
+// mapPhys(addr, length, uncached): makes [addr, addr + length) of physical
+// memory readable and writable with physRead/physWrite. RAM and what Limine
+// mapped (ACPI tables in reclaimable memory, the framebuffer) usually is
+// already; device registers aren't, and want `uncached`.
+jsval jsos_intrinsic_mapPhys(jsval vaddr, jsval vlen, jsval vuncached) {
+  uint64_t addr = to_phys(vaddr), len = to_phys(vlen);
+  int uncached = jsos_truthy(vuncached);
+  for (uint64_t p = addr & ~0xFFFull; p < addr + len; p += 4096) map_page(p, uncached);
+  return JS_UNDEFINED;
+}
+
+// physRead(addr, width): 8, 16 or 32 bits of physical memory (mapped: mapPhys).
+jsval jsos_intrinsic_physRead(jsval vaddr, jsval vwidth) {
+  uint64_t a = to_phys(vaddr) + hhdm;
+  switch (to_width(vwidth)) {
+    case 8: return js_from_double(*(volatile uint8_t *)a);
+    case 16: return js_from_double(*(volatile uint16_t *)a);
+    default: return js_from_double(*(volatile uint32_t *)a);
+  }
+}
+
+// physWrite(addr, width, value).
+jsval jsos_intrinsic_physWrite(jsval vaddr, jsval vwidth, jsval vvalue) {
+  uint64_t a = to_phys(vaddr) + hhdm;
+  uint32_t v = jsos_to_uint32(vvalue);
+  switch (to_width(vwidth)) {
+    case 8: *(volatile uint8_t *)a = (uint8_t)v; break;
+    case 16: *(volatile uint16_t *)a = (uint16_t)v; break;
+    default: *(volatile uint32_t *)a = v; break;
+  }
+  return JS_UNDEFINED;
+}
+
+// ---------------------------------------------------------------- ACPI
+
+// acpiRsdp(): the RSDP's physical address, or 0 if the firmware has none.
+jsval jsos_intrinsic_acpiRsdp(void) {
+  struct limine_rsdp_response *r = rsdp_request.response;
+  if (!r || !r->address) return js_from_double(0);
+  uint64_t a = (uint64_t)r->address;
+  if (a >= hhdm) a -= hhdm;  // older base revisions gave a direct-map address
+  return js_from_double((double)a);
+}
+
+// halt(): stops the CPU for good (interrupts off).
+jsval jsos_intrinsic_halt(void) {
+  for (;;) __asm__ volatile("cli; hlt");
+}
+
+void jsos_hw_init(uint64_t hhdm_offset) {
+  hhdm = hhdm_offset;
+  nx = rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
+  uint64_t cr4;
+  __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+  if (cr4 & (1u << 12)) jsos_trap("5-level paging is not supported");
+}

@@ -1,6 +1,7 @@
 // Kernel platform layer (replaces runtime/src/host.c): Limine entry point,
 // memory for the GC heap, serial output, traps. The framebuffer is fb.c,
-// time and the machine machine.c, keyboard and mouse input.c.
+// time and the machine machine.c, keyboard and mouse input.c, raw hardware
+// access for the TypeScript drivers hw.c.
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/gc.h"
@@ -8,6 +9,7 @@
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
+#include "hw.h"
 #include "io.h"
 #include "limine.h"
 #include "machine.h"
@@ -173,6 +175,7 @@ __attribute__((used, noreturn)) void kmain(void) {
   serial_init();
   if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision)) jsos_trap("Limine base revision 6 not supported");
   heap_init();
+  jsos_hw_init(hhdm_request.response->offset);
   jsos_machine_init();
   jsos_fb_init();
   jsos_input_init();

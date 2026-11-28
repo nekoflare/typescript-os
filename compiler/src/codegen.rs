@@ -72,6 +72,17 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("gcStats", 0),
     ("inputPoll", 0),
     ("inputWait", 1),
+    // kernel/platform/hw.c: raw hardware for the TypeScript drivers
+    ("portRead", 2),
+    ("portWrite", 3),
+    ("msrRead", 2),
+    ("msrWrite", 3),
+    ("cpuid", 3),
+    ("mapPhys", 3),
+    ("physRead", 2),
+    ("physWrite", 3),
+    ("acpiRsdp", 0),
+    ("halt", 0),
 ];
 
 /// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.

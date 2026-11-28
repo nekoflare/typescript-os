@@ -223,6 +223,18 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] `fbPresent` copies without waiting for vblank (tearing is possible); the back buffer is never freed
 - [ ] QEMU's `isa-debug-exit` (port 0xF4) is written when `jsos_main` returns or traps, so tests can end QEMU; harmless elsewhere, but make it a debug-build option if it ever matters
 
+## Hardware: ACPI, PCI, interrupts (in progress)
+
+Drivers are TypeScript (`kernel/src/hw/`); C (`kernel/platform/hw.c`) only does what takes an instruction: port I/O, MSRs, CPUID, physical memory (`mapPhys` maps what Limine's direct map lacks, uncached for device registers), the RSDP pointer, and (milestones 3-4) the IDT and the interrupt entry itself. TypeScript never runs inside an interrupt: the runtime isn't reentrant (allocation, GC, the exception handler stack), so the C handler records the vector, masks a level-triggered line, sends EOI and returns, and the TS handler runs from the event loop. No BigInt yet: 64-bit registers are read as 32-bit halves, physical addresses fit in doubles.
+
+- [x] 0. Primitives: `portRead/Write`, `msrRead/Write`, `cpuid`, `mapPhys`, `physRead/Write`, `acpiRsdp`, `halt`; `src/hw/io.ts` wraps them (`Phys` windows onto physical memory)
+- [ ] 1. ACPI in TS: RSDP, XSDT/RSDT, checksums, MADT (LAPICs, IOAPICs, ISOs, NMIs), MCFG, FADT, HPET; power off through the FADT's PM1 control and `\_S5` (a DSDT byte scan: no AML interpreter)
+- [ ] 2. PCI over ECAM in TS: buses, functions, bridges, BARs (sized), capabilities, class names; a Devices app in the shell
+- [ ] 3. IDT and CPU exceptions in C: a crash report (vector, RIP, CR2, error code) instead of a triple fault
+- [ ] 4. Interrupts: 8259s masked, LAPIC and IOAPIC programmed from TS, ISA IRQs routed through the MADT's ISOs, `irq.ts` (vectors, handlers, masking, counts); the event loop halts in `irqWait(deadline)` with the LAPIC timer (TSC-deadline, one-shot, tickless) armed for the next timer, so an idle machine idles instead of spinning at 100%. A self-IPI test
+- [ ] 5. Interrupt-driven PS/2 in TS (i8042 setup, scancodes, mouse packets, vmmouse on IRQ12); `platform/input.c` goes
+- [ ] 6. MSI/MSI-X for PCI devices (legacy INTx routing needs `_PRT`, i.e. AML), with a first PCI driver
+
 ## DOM and CSS (planned)
 
 Goal: `<div>`s and real CSS in the kernel, ideally with unmodified `react-dom`. Nothing here exists yet.
