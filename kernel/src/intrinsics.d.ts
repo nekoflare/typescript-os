@@ -92,6 +92,8 @@ declare module "jsos:intrinsics" {
   export function gcStats(): {
     heap: number;
     live: number;
+    /** The most `live` has been. */
+    peakLive: number;
     inUse: number;
     collections: number;
     /** Total time spent collecting, and the part of it spent sweeping. */

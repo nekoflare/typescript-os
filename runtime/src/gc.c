@@ -255,6 +255,8 @@ static jsos_cell *alloc_large(size_t size) {
   return (jsos_cell *)block_data(b);
 }
 
+static void sample(uint32_t kind, size_t size);
+
 static size_t payload_bytes(uint32_t kind, uint32_t count) {
   switch (kind) {
   case JSOS_CELL_VALUES:
@@ -300,6 +302,7 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
   }
   if (!c) jsos_trap("out of memory");
   stats.in_use_bytes += cell_size;
+  if (__builtin_expect(jsos_gc_sample != 0, 0)) sample(kind, cell_size);
 
   __builtin_memset(c, 0, size);
   c->kind = (uint16_t)kind;
@@ -307,6 +310,18 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
   if (jsos_cell_traced(kind))
     for (uint32_t i = 0; i < count; i++) jsos_cell_values(c)[i] = JS_UNDEFINED;
   return c;
+}
+
+void (*jsos_gc_sample)(uint32_t kind, size_t size, size_t marks);
+size_t jsos_gc_sample_bytes;
+static size_t sample_used;  // bytes since the last mark
+
+static void sample(uint32_t kind, size_t size) {
+  sample_used += size;
+  if (sample_used < jsos_gc_sample_bytes) return;
+  size_t marks = sample_used / jsos_gc_sample_bytes;
+  sample_used -= marks * jsos_gc_sample_bytes;
+  jsos_gc_sample(kind, size, marks);
 }
 
 void jsos_gc_add_root(jsval *slot) { vec_push(&extra_roots, slot); }
@@ -436,6 +451,7 @@ static void sweep(void) {
     }
   }
   stats.live_bytes = stats.in_use_bytes = live;
+  if (live > stats.peak_live_bytes) stats.peak_live_bytes = live;
 }
 
 // --- collection ------------------------------------------------------------------

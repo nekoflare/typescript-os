@@ -64,6 +64,7 @@ struct jsos_gc_stats {
   size_t live_bytes;    // in cells that survived the last collection
   size_t in_use_bytes;  // in cells right now (live + allocated since)
   size_t heap_bytes;    // obtained from the platform and not given back
+  size_t peak_live_bytes; // the most live_bytes has been
   double pause_ms;      // total time spent collecting
   double sweep_ms;      // the part of pause_ms spent sweeping
   double max_pause_ms;  // the longest collection
@@ -71,5 +72,12 @@ struct jsos_gc_stats {
   double last_pause_ms; // the latest collection
 };
 void jsos_gc_stats(struct jsos_gc_stats *out);
+
+// Allocation sampling (make perf's allocation profile): while set, called
+// from jsos_gc_alloc once every jsos_gc_sample_bytes allocated (counting cell
+// sizes), with the kind and size of the cell that crossed the mark and how
+// many marks it crossed. It must not allocate.
+extern void (*jsos_gc_sample)(uint32_t kind, size_t size, size_t marks);
+extern size_t jsos_gc_sample_bytes;
 
 #endif

@@ -234,7 +234,10 @@ export function Paint({ id, width, height }: AppProps) {
   const area = { w: width, h: height };
 
   // ---- The document ----
-  const doc = useRef({ img: R.newImage(DEFAULT_W, DEFAULT_H, WHITE), undo: [] as Img[], redo: [] as Img[], dirty: false, name: "untitled", mono: false });
+  // useState's initializer runs once; useRef's argument would make a new
+  // canvas on every render.
+  const [docInit] = useState(() => ({ img: R.newImage(DEFAULT_W, DEFAULT_H, WHITE), undo: [] as Img[], redo: [] as Img[], dirty: false, name: "untitled", mono: false }));
+  const doc = useRef(docInit);
   const [, setVer] = useState(0);
   const bump = () => setVer((v) => v + 1);
   const d = doc.current;

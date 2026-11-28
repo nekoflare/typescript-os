@@ -793,10 +793,17 @@ function diffLayer(b: Box, sh: number): void {
   const fresh = L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h;
   if (L === null || fresh) {
     // A new surface (or one of a new size): everything in it is painted anew.
-    dropLayer(b);
-    L = { surface: newSurface(bounds.w, bounds.h), bounds, damaged: [] };
-    b.layer = L;
-    layers.add(b);
+    // The old surface stays if the new bounds fit and it isn't much too big:
+    // compositing clips to the bounds, so the rest of it never shows. Focus
+    // changes resize a window's shadow, and so its bounds, every time.
+    const s = L === null ? null : L.surface;
+    const fits = s !== null && s.width >= bounds.w && s.height >= bounds.h && s.width * s.height <= 1.5 * bounds.w * bounds.h;
+    if (L === null || !fits) {
+      dropLayer(b);
+      L = { surface: newSurface(bounds.w, bounds.h), bounds, damaged: [] };
+      b.layer = L;
+      layers.add(b);
+    } else L.damaged = [];
     forget(b);
   }
   L.bounds = bounds;

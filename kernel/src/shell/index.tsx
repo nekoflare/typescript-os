@@ -68,7 +68,7 @@ export function desktop(): void {
         addSpans("gc: sweep", gc.sweepMs - gc0.sweepMs, n, gc.maxSweepMs);
         for (const line of report()) log("perf", line);
         const mib = (b: number) => String(Math.round(b / 10485.76) / 100);
-        log("perf", `gc heap: ${mib(gc.live)} MiB live, ${mib(gc.heap)} MiB from the platform`);
+        log("perf", `gc heap: ${mib(gc.live)} MiB live (${mib(gc.peakLive)} at most), ${mib(gc.heap)} MiB from the platform`);
         profileDump();
       }
     });

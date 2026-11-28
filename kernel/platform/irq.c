@@ -14,6 +14,7 @@
 #endif
 #include <stddef.h>
 #include <stdint.h>
+#include "../../runtime/src/gc.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
@@ -113,7 +114,7 @@ static const char *const EXCEPTIONS[32] = {
 };
 
 // A tiny formatter: appends to buf at *n (without overflowing it).
-#define REPORT 512
+#define REPORT 768
 static void put(char *buf, size_t *n, const char *s) {
   while (*s && *n < REPORT - 1) buf[(*n)++] = *s++;
 }
@@ -240,6 +241,28 @@ static uint64_t profile[PROFILE_SAMPLES][PROFILE_DEPTH];
 static uint32_t profile_count;
 static uint64_t profile_period, profile_lost;
 
+// The allocation profile, recorded alongside: every ALLOC_EVERY bytes the GC
+// allocates, the cell's kind, size and mark count, and the stack.
+#define ALLOC_SAMPLES 32768
+#define ALLOC_DEPTH 28
+#define ALLOC_EVERY 8192
+static uint64_t alloc_profile[ALLOC_SAMPLES][ALLOC_DEPTH];
+static uint32_t alloc_count;
+static uint64_t alloc_lost;
+
+static void alloc_sample(uint32_t kind, size_t size, size_t marks) {
+  if (alloc_count >= ALLOC_SAMPLES) {
+    alloc_lost += marks;
+    return;
+  }
+  uint64_t *out = alloc_profile[alloc_count++];
+  out[0] = kind;
+  out[1] = size;
+  out[2] = marks;
+  int n = 3 + walk_stack((uint64_t)__builtin_frame_address(0), out + 3, ALLOC_DEPTH - 3);
+  while (n < ALLOC_DEPTH) out[n++] = 0;
+}
+
 static inline void arm(uint64_t at) {
   __asm__ volatile("wrmsr" ::"c"(TSC_DEADLINE_MSR), "a"((uint32_t)at), "d"((uint32_t)(at >> 32)) : "memory");
 }
@@ -260,12 +283,16 @@ static void profile_tick(frame *f) {
 void jsos_profile_start(uint64_t period) {
   profile_period = period;
   profile_count = 0;
+  alloc_count = 0;
+  jsos_gc_sample_bytes = ALLOC_EVERY;
+  jsos_gc_sample = alloc_sample;
   arm(rdtsc() + period);
 }
 
 void jsos_profile_dump(void) {
   profile_period = 0;
   arm(0);  // disarms
+  jsos_gc_sample = 0;
   char line[REPORT];
   for (uint32_t i = 0; i < profile_count; i++) {
     size_t n = 0;
@@ -281,6 +308,28 @@ void jsos_profile_dump(void) {
   size_t n = 0;
   put(line, &n, "profile: lost ");
   put_hex(line, &n, profile_lost);
+  put(line, &n, "\n");
+  line[n] = 0;
+  jsos_serial_puts(line);
+  // "alloc: kind size marks ret1 ret2 ..." (the first return address is in
+  // jsos_gc_alloc), then "alloc: every N" and "alloc: lost N" (marks).
+  for (uint32_t i = 0; i < alloc_count; i++) {
+    n = 0;
+    put(line, &n, "alloc:");
+    for (int d = 0; d < ALLOC_DEPTH && (d < 3 || alloc_profile[i][d]); d++) {
+      put(line, &n, " ");
+      put_hex(line, &n, alloc_profile[i][d]);
+    }
+    put(line, &n, "\n");
+    line[n] = 0;
+    jsos_serial_puts(line);
+  }
+  n = 0;
+  put(line, &n, "alloc: every ");
+  put_hex(line, &n, ALLOC_EVERY);
+  put(line, &n, "\n");
+  put(line, &n, "alloc: lost ");
+  put_hex(line, &n, alloc_lost);
   put(line, &n, "\n");
   line[n] = 0;
   jsos_serial_puts(line);
