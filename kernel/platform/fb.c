@@ -202,13 +202,14 @@ static void present_rect(int x0, int y0, int x1, int y1) {
 
 // Drawn straight onto the screen, over what was presented; the back buffer
 // never has it, so moving it just presents its old rectangle again.
-// The default is an arrow, antialiased: built once from a polygon (its signed
-// distance gives each pixel's coverage), a white fill inside a black outline.
+// The default is Windows 9x's arrow (OCR_NORMAL), pixel for pixel (checked
+// against jspaint's images/cursors/default.png, taken from Windows 98): a white
+// fill inside a one-pixel black outline, no antialiasing, hot spot at the tip.
 // fbCursorImage replaces it with an image of up to CURSOR_MAX pixels a side:
 // premultiplied pixels blend over the screen, and pixels with no alpha but
 // some color are XORed onto it (Windows' inverting pixels, as in a crosshair).
-#define CURSOR_W 14
-#define CURSOR_H 20
+#define CURSOR_W 11
+#define CURSOR_H 19
 #define CURSOR_MAX 32
 static uint32_t arrow[CURSOR_H * CURSOR_W];
 static uint32_t cursor_px[CURSOR_MAX * CURSOR_MAX];
@@ -216,43 +217,39 @@ static int cursor_w, cursor_h, hot_x, hot_y;
 // Where the pointer's hot spot is, and the image's top left (x - hot_x, ...).
 static int pointer_x, pointer_y, cursor_x, cursor_y, cursor_shown;
 
-static inline float fsqrt(float x) { return __builtin_elementwise_sqrt(x); }
-static inline float fclamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
-// How much of a pixel lies inside a shape, from the signed distance from its
-// center to the shape's edge (negative inside): a box filter across the edge.
-static inline float coverage(float d) { return fclamp01(0.5f - d); }
-
-// Signed distance from (px, py) to a polygon (negative inside); Inigo Quilez's.
-static float polygon_distance(float px, float py, const float (*v)[2], int n) {
-  float d = (px - v[0][0]) * (px - v[0][0]) + (py - v[0][1]) * (py - v[0][1]), s = 1;
-  for (int i = 0, j = n - 1; i < n; j = i, i++) {
-    float ex = v[j][0] - v[i][0], ey = v[j][1] - v[i][1], wx = px - v[i][0], wy = py - v[i][1];
-    float t = fclamp01((wx * ex + wy * ey) / (ex * ex + ey * ey));
-    float bx = wx - ex * t, by = wy - ey * t;
-    if (bx * bx + by * by < d) d = bx * bx + by * by;
-    int c1 = py >= v[i][1], c2 = py < v[j][1], c3 = ex * wy > ey * wx;
-    if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
-  }
-  return s * fsqrt(d);
-}
-
 static void use_arrow(void) {
   for (int i = 0; i < CURSOR_W * CURSOR_H; i++) cursor_px[i] = arrow[i];
   cursor_w = CURSOR_W, cursor_h = CURSOR_H, hot_x = hot_y = 0;
 }
 
+// X black, o white, anything else transparent.
 static void build_cursor(void) {
-  static const float shape[][2] = {
-      {0.5f, 0.0f}, {0.5f, 16.2f}, {4.5f, 12.6f}, {7.3f, 18.6f}, {10.3f, 17.3f}, {7.6f, 11.6f}, {12.6f, 11.6f},
+  static const char *const rows[CURSOR_H] = {
+      "X          ",
+      "XX         ",
+      "XoX        ",
+      "XooX       ",
+      "XoooX      ",
+      "XooooX     ",
+      "XoooooX    ",
+      "XooooooX   ",
+      "XoooooooX  ",
+      "XooooooooX ",
+      "XoooooXXXXX",
+      "XooXooX    ",
+      "XoX XooX   ",
+      "XX  XooX   ",
+      "X    XooX  ",
+      "     XooX  ",
+      "      XooX ",
+      "      XooX ",
+      "       XX  ",
   };
-  for (int r = 0; r < CURSOR_H; r++) {
+  for (int r = 0; r < CURSOR_H; r++)
     for (int c = 0; c < CURSOR_W; c++) {
-      float d = polygon_distance(c + 0.5f, r + 0.5f, shape, 7);
-      float outer = coverage(d), inner = coverage(d + 1.1f);  // the outline is 1.1 px wide
-      uint32_t a = (uint32_t)(outer * 255 + 0.5f), g = (uint32_t)(inner * 255 + 0.5f);  // g premultiplied
-      arrow[r * CURSOR_W + c] = a << 24 | g << 16 | g << 8 | g;
+      char ch = rows[r][c];
+      arrow[r * CURSOR_W + c] = ch == 'X' ? 0xFF000000u : ch == 'o' ? 0xFFFFFFFFu : 0;
     }
-  }
   use_arrow();
 }
 
