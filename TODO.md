@@ -191,6 +191,9 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Cell kinds are `VALUES` and `OBJECT` (all slots traced), `BYTES`, `STR8` and `STR16` (not traced). Functions, Maps and accessors are objects with extra slots; raw slots hold small integers or pointers outside the heap, never cell-tagged
 - [ ] Conservative-scan risk: LLVM could keep a pointer only in a form that is neither boxed nor inside the cell (e.g. one before the start after loop strength reduction). JSC lives with this; revisit if it ever bites
 - [ ] Sweeping is eager (the whole heap per collection); lazy sweeping per block when pause times matter
+- [x] Pause stats: `gcStats()` has `pauseMs`/`sweepMs` totals, `maxPauseMs`/`maxSweepMs` and `lastPauseMs` (timed with the platform's `jsos_platform_time_ms`); `make perf` reports `gc` and `gc: sweep` lines and the heap size. First numbers: 31 collections in the ~1 s session, 82 ms in all (~7.5%), 2.6 ms avg, 5 ms max; sweeping is only ~16 ms of it, so marking dominates and lazy sweeping wouldn't buy much. 6.8 MiB live, 19 MiB taken from the platform
+- [ ] GC cost: marking ~2 ms per collection over ~7 MiB live, and the 2x trigger means one collection per ~7 MiB allocated. Cheaper options before going incremental: a bigger heap-growth factor, allocating less (the session allocates ~200 MiB/s), or a faster mark loop (prefetching, skipping the conservative 48-bit retry for words that can't be pointers)
+- [ ] Heap overhead: 19 MiB from the platform for 6.8 MiB live (the 2x trigger, partly-used blocks, the pool); no compaction, so long uptimes may fragment
 - [ ] Incremental/generational collection (sticky mark bits fit this design)
 - [ ] Empty blocks beyond a pool of 16 go back to the platform, but the block map's tombstones only clear when it grows
 - [ ] Finalizers and weak references (`WeakRef`, `FinalizationRegistry`, `WeakMap`)

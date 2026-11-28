@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <time.h>
 #include "gc.h"
 #include "jsstring.h"
 #include "platform.h"
@@ -28,6 +29,12 @@ void *jsos_platform_alloc(size_t bytes, size_t align) {
 }
 
 void jsos_platform_free(void *p, size_t bytes) { munmap(p, bytes); }
+
+double jsos_platform_time_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
 
 _Noreturn void jsos_trap(const char *msg) {
   fflush(stdout);

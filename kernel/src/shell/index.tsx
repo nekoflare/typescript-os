@@ -2,7 +2,7 @@
 // Booted normally it runs forever in real time; with -fw_cfg opt/jsos/script
 // (make test) it runs ./script on the virtual clock and returns, checking
 // every repaint.
-import { bootOption, print, profileDump, profileStart } from "jsos:intrinsics";
+import { bootOption, gcStats, print, profileDump, profileStart } from "jsos:intrinsics";
 import { screen } from "../fb";
 import { onPowerButton } from "../hw/events";
 import { powerOff } from "../hw/power";
@@ -14,7 +14,7 @@ import { Shell } from "./desktop";
 import { log } from "./log";
 import { runScript } from "./script";
 import { recordFrame } from "./stats";
-import { clock, report, span } from "../profile";
+import { addSpans, clock, report, span } from "../profile";
 import { DEFAULT_THEME, PALETTES } from "./theme";
 
 function describeProblem(p: Problem): string {
@@ -45,6 +45,7 @@ export function desktop(): void {
   const perf = bootOption("perf") !== undefined;
   const verify = (scripted && !perf) || bootOption("verify") !== undefined;
   const start = clock();
+  const gc0 = gcStats();
   if (perf) profileStart(10000);
   // The screen saver comes on after two minutes without input; not in the
   // scripted session, whose clock is virtual.
@@ -60,7 +61,14 @@ export function desktop(): void {
       log("shell", "script done");
       if (perf) {
         span("session", start);
+        // Collections during the session (the maxes may be from boot).
+        const gc = gcStats();
+        const n = gc.collections - gc0.collections;
+        addSpans("gc", gc.pauseMs - gc0.pauseMs, n, gc.maxPauseMs);
+        addSpans("gc: sweep", gc.sweepMs - gc0.sweepMs, n, gc.maxSweepMs);
         for (const line of report()) log("perf", line);
+        const mib = (b: number) => String(Math.round(b / 10485.76) / 100);
+        log("perf", `gc heap: ${mib(gc.live)} MiB live, ${mib(gc.heap)} MiB from the platform`);
         profileDump();
       }
     });

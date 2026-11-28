@@ -441,14 +441,21 @@ static void sweep(void) {
 // --- collection ------------------------------------------------------------------
 
 __attribute__((noinline)) static void collect_from(uintptr_t *stack_lo) {
+  double t0 = jsos_platform_time_ms();
   scan_range((uintptr_t)stack_lo, stack_base);
   scan_range((uintptr_t)__start_jsos_roots, (uintptr_t)__stop_jsos_roots);
   for (size_t i = 0; i < extra_roots.len; i++) mark_value(*(jsval *)extra_roots.items[i]);
   drain();
   jsos_intern_sweep();  // the intern table is weak: before its strings go
   jsos_shape_sweep();   // so are shape transitions
+  double t1 = jsos_platform_time_ms();
   sweep();
+  double t2 = jsos_platform_time_ms();
   stats.collections++;
+  stats.sweep_ms += t2 - t1;
+  if (t2 - t1 > stats.max_sweep_ms) stats.max_sweep_ms = t2 - t1;
+  stats.pause_ms += stats.last_pause_ms = t2 - t0;
+  if (stats.last_pause_ms > stats.max_pause_ms) stats.max_pause_ms = stats.last_pause_ms;
   trigger = stats.live_bytes * 2 > MIN_TRIGGER ? stats.live_bytes * 2 : MIN_TRIGGER;
 }
 

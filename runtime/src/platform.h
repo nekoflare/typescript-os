@@ -12,5 +12,7 @@ _Noreturn void jsos_trap(const char *msg);
 void *jsos_platform_alloc(size_t bytes, size_t align);
 // Give back exactly a range returned by jsos_platform_alloc.
 void jsos_platform_free(void *p, size_t bytes);
+// A monotonic clock in milliseconds (any origin), for the GC's pause stats.
+double jsos_platform_time_ms(void);
 
 #endif

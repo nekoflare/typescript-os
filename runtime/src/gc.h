@@ -64,6 +64,11 @@ struct jsos_gc_stats {
   size_t live_bytes;    // in cells that survived the last collection
   size_t in_use_bytes;  // in cells right now (live + allocated since)
   size_t heap_bytes;    // obtained from the platform and not given back
+  double pause_ms;      // total time spent collecting
+  double sweep_ms;      // the part of pause_ms spent sweeping
+  double max_pause_ms;  // the longest collection
+  double max_sweep_ms;  // the longest sweep
+  double last_pause_ms; // the latest collection
 };
 void jsos_gc_stats(struct jsos_gc_stats *out);
 

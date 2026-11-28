@@ -79,6 +79,7 @@ static double read_rtc(void) {
 }
 
 double jsos_time_ms(void) { return (double)(rdtsc() - tsc_boot) * 1000.0 / (double)tsc_hz; }
+double jsos_platform_time_ms(void) { return jsos_time_ms(); }
 
 uint64_t jsos_tsc_at(double ms) {
   if (ms <= 0) return tsc_boot;
@@ -151,6 +152,11 @@ JSOS_STATIC_STRING(s_heap, "heap");
 JSOS_STATIC_STRING(s_live, "live");
 JSOS_STATIC_STRING(s_in_use, "inUse");
 JSOS_STATIC_STRING(s_collections, "collections");
+JSOS_STATIC_STRING(s_pause_ms, "pauseMs");
+JSOS_STATIC_STRING(s_sweep_ms, "sweepMs");
+JSOS_STATIC_STRING(s_max_pause_ms, "maxPauseMs");
+JSOS_STATIC_STRING(s_max_sweep_ms, "maxSweepMs");
+JSOS_STATIC_STRING(s_last_pause_ms, "lastPauseMs");
 
 // machineInfo(): {cpu, memory (usable bytes), tscHz}.
 jsval jsos_intrinsic_machineInfo(void) {
@@ -165,7 +171,8 @@ jsval jsos_intrinsic_machineInfo(void) {
   return o;
 }
 
-// gcStats(): {heap, live, inUse, collections} (bytes, and a count).
+// gcStats(): {heap, live, inUse, collections, pauseMs, sweepMs, maxPauseMs,
+// maxSweepMs, lastPauseMs} (bytes, a count, and collection times).
 jsval jsos_intrinsic_gcStats(void) {
   struct jsos_gc_stats st;
   jsos_gc_stats(&st);
@@ -174,6 +181,11 @@ jsval jsos_intrinsic_gcStats(void) {
   jsos_define(o, JSOS_STR(s_live), js_from_double((double)st.live_bytes), JSOS_ATTR_DEFAULT);
   jsos_define(o, JSOS_STR(s_in_use), js_from_double((double)st.in_use_bytes), JSOS_ATTR_DEFAULT);
   jsos_define(o, JSOS_STR(s_collections), js_from_double((double)st.collections), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_pause_ms), js_from_double(st.pause_ms), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_sweep_ms), js_from_double(st.sweep_ms), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_max_pause_ms), js_from_double(st.max_pause_ms), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_max_sweep_ms), js_from_double(st.max_sweep_ms), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_last_pause_ms), js_from_double(st.last_pause_ms), JSOS_ATTR_DEFAULT);
   return o;
 }
 

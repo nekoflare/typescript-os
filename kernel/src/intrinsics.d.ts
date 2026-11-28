@@ -89,7 +89,18 @@ declare module "jsos:intrinsics" {
   /** The string QEMU was given as `-fw_cfg name=opt/jsos/<name>,string=...`, if any. */
   export function bootOption(name: string): string | undefined;
     export function machineInfo(): { cpu: string; memory: number; tscHz: number };
-  export function gcStats(): { heap: number; live: number; inUse: number; collections: number };
+  export function gcStats(): {
+    heap: number;
+    live: number;
+    inUse: number;
+    collections: number;
+    /** Total time spent collecting, and the part of it spent sweeping. */
+    pauseMs: number;
+    sweepMs: number;
+    maxPauseMs: number;
+    maxSweepMs: number;
+    lastPauseMs: number;
+  };
 
   // Raw hardware (kernel/platform/hw.c), for the drivers in src/hw/. Physical
   // addresses are numbers; 64-bit registers come in 32-bit halves.
