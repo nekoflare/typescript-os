@@ -4,9 +4,11 @@
 import {
   fbClip,
   fbFill,
+  fbGradient,
   fbHeight,
   fbLineHeight,
   fbPresent,
+  fbShade,
   fbText,
   fbTextDirection,
   fbTextLine,
@@ -38,6 +40,10 @@ export function screen(): Screen | null {
 }
 
 export const fill = fbFill;
+/** A vertical gradient from `top` to `bottom` color. */
+export const gradient = fbGradient;
+/** `color` blended over a rectangle at opacity alpha (0-255). */
+export const shade = fbShade;
 /** Draws a line of text (top at y); returns the x the pen ended up at. */
 export const text = fbText;
 /** How far `text` would advance the pen. */

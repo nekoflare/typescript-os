@@ -1,11 +1,9 @@
 // Shows off React 19 (react + react-reconciler, unmodified from npm) running
 // in the kernel: function components, hooks, context, keyed lists, effects
-// with timers and automatic batching. The same App
-// is rendered twice: on the framebuffer by ./react-fb, and to the serial
-// console by ./react-text (which is what test.expected checks). The two
-// renderers have different host components, so App draws through the
-// Frame/Line/Columns trio it gets from the UI context. The framebuffer also
-// gets a panel of the fonts and scripts it can draw.
+// with timers and automatic batching, rendered to the serial console by
+// ./react-text (which is what test.expected checks). App draws through the
+// Frame/Line/Columns trio it gets from the UI context, so it could be drawn
+// by another renderer too (the screen belongs to the desktop, ./shell).
 import { print } from "jsos:intrinsics";
 import { createContext, useContext, useEffect, useMemo, useReducer, useState } from "react";
 import type { ReactNode } from "react";
@@ -135,95 +133,8 @@ function App() {
   );
 }
 
-const MUTED = 0xa6adc8;
-const ACCENT = 0xf9e2af;
-
-/** One sample: what it shows, then the text. */
-function Sample({ label, children }: { label: string; children?: ReactNode }) {
-  return (
-    <View style={{ flexDirection: "row", gap: 8 }}>
-      <View style={{ width: 96 }}>
-        <Text style={{ color: MUTED }}>{label}</Text>
-      </View>
-      {/* Fixed: flex items don't shrink, so text would not wrap to fit. */}
-      <View style={{ width: 328 }}>{children}</View>
-    </View>
-  );
-}
-
-// Static, so it is drawn once: the panels next to it keep their width.
-function Fonts() {
-  const b = { fontWeight: "bold" } as const;
-  const i = { fontStyle: "italic" } as const;
-  return (
-    <View style={{ width: 460, backgroundColor: PANEL, borderWidth: 2, borderColor: BORDER, borderRadius: 10, padding: 12, gap: 6 }}>
-      <Text style={{ color: BORDER }}>fonts and scripts</Text>
-      {(["sans-serif", "serif", "monospace"] as const).map((family) => (
-        <Sample key={family} label={family}>
-          <Text style={{ fontFamily: family }}>
-            regular, <Text style={b}>bold</Text>, <Text style={i}>italic</Text>,{" "}
-            <Text style={{ ...b, ...i, color: ACCENT }}>bold italic</Text>
-          </Text>
-        </Sample>
-      ))}
-      <Sample label="sizes">
-        <View style={{ flexDirection: "row", gap: 8, alignItems: "end" }}>
-          {[12, 16, 20, 28].map((size) => (
-            <Text key={size} style={{ fontSize: size }}>
-              {size}px
-            </Text>
-          ))}
-        </View>
-      </Sample>
-      <Sample label="marks">
-        <Text>{"cafe\u0301, nai\u0308ve, n\u0303, office, AVATAR"}</Text>
-      </Sample>
-      <Sample label="Arabic">
-        <Text>مرحبا بالعالم</Text>
-      </Sample>
-      <Sample label="Hebrew">
-        <Text>שלום עולם, גרסה 19!</Text>
-      </Sample>
-      <Sample label="mixed">
-        <Text>
-          React <Text style={{ color: ACCENT }}>يعمل في النواة</Text> on bare metal
-        </Text>
-      </Sample>
-      <Sample label="Devanagari">
-        <Text>नमस्ते दुनिया, हिन्दी</Text>
-      </Sample>
-      <Sample label="Thai">
-        <Text>สวัสดีชาวโลก</Text>
-      </Sample>
-      <Sample label="wrapping">
-        <Text style={{ fontFamily: "serif" }}>
-          A paragraph long enough to wrap: words move to the next line at spaces, in <Text style={i}>any</Text>{" "}
-          <Text style={b}>style</Text>.
-        </Text>
-      </Sample>
-    </View>
-  );
-}
-
 export function reactDemo(): void {
   print("--- React 19, straight from npm ---");
-  const s = screen();
-  if (s !== null) {
-    const area = s.width * s.height;
-    renderFb(
-      <UIContext.Provider value={fbUI}>
-        <View style={{ flexGrow: 1, padding: 24, flexDirection: "row", gap: 24, alignItems: "start" }}>
-          <Fonts />
-          <App />
-        </View>
-      </UIContext.Provider>,
-      {
-        background: BG,
-        onCommit: ({ commit, rects, pixels }) =>
-          print(`fb commit ${commit}: repainted ${rects} rects, ${Math.round((pixels / area) * 1000) / 10}% of the screen`),
-      },
-    );
-  }
   renderText(
     <UIContext.Provider value={serialUI}>
       <App />

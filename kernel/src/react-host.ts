@@ -73,13 +73,13 @@ export function baseHostConfig(name: string, isPrimaryRenderer: boolean) {
 
 const ConcurrentRoot = 1;
 
-/** Renders `element` into a new concurrent root on `container`. */
+/** Renders `element` into a new concurrent root on `container`; returns the root. */
 export function renderRoot(
   reconciler: any,
   container: unknown,
   element: ReactNode,
   onUncaughtError: (error: unknown) => void,
-): void {
+): unknown {
   const root = reconciler.createContainer(
     container,
     ConcurrentRoot,
@@ -93,4 +93,5 @@ export function renderRoot(
     () => {}, // default transition indicator
   );
   reconciler.updateContainer(element, root, null, null);
+  return root;
 }

@@ -1,0 +1,173 @@
+// The scripted session `make test` boots into (QEMU passes -fw_cfg
+// opt/jsos/script): it uses the desktop through the same input path as the
+// keyboard and mouse, finding things by testID, on the virtual clock, and
+// logs what it sees, so the serial output shows the shell works.
+import { setTimeout } from "../globals";
+import { keyInfo } from "../input";
+import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../react-fb";
+import { log } from "./log";
+
+type Step = () => void;
+
+let pointer = { x: 0, y: 0 };
+
+function center(id: string): { x: number; y: number } | null {
+  const r = findByTestId(id);
+  if (r === null) {
+    log("script", `can't find ${id}`);
+    return null;
+  }
+  return { x: r.x + Math.floor(r.w / 2), y: r.y + Math.floor(r.h / 2) };
+}
+
+function moveTo(x: number, y: number, buttons = 0): void {
+  pointer = { x, y };
+  dispatchPointer(x, y, buttons);
+}
+
+function click(id: string, button = 1): void {
+  const c = center(id);
+  if (c === null) return;
+  moveTo(c.x, c.y);
+  dispatchPointer(c.x, c.y, button);
+  dispatchPointer(c.x, c.y, 0);
+}
+
+function doubleClick(id: string): void {
+  click(id);
+  click(id);
+}
+
+/** Presses on `id`, moves by (dx, dy) in steps, releases. */
+function drag(id: string, dx: number, dy: number): void {
+  const c = center(id);
+  if (c === null) return;
+  moveTo(c.x, c.y);
+  dispatchPointer(c.x, c.y, 1);
+  for (let i = 1; i <= 4; i++) moveTo(c.x + Math.round((dx * i) / 4), c.y + Math.round((dy * i) / 4), 1);
+  dispatchPointer(pointer.x, pointer.y, 0);
+}
+
+// What US-layout key types each character (with Shift for the second of each pair).
+const KEYS: Record<string, [string, boolean]> = { " ": ["Space", false], "\n": ["Enter", false] };
+const PAIRS: [string, string, string][] = [
+  ["Digit1", "1", "!"], ["Digit2", "2", "@"], ["Digit3", "3", "#"], ["Digit4", "4", "$"], ["Digit5", "5", "%"],
+  ["Digit6", "6", "^"], ["Digit7", "7", "&"], ["Digit8", "8", "*"], ["Digit9", "9", "("], ["Digit0", "0", ")"],
+  ["Minus", "-", "_"], ["Equal", "=", "+"], ["Comma", ",", "<"], ["Period", ".", ">"], ["Slash", "/", "?"],
+  ["Semicolon", ";", ":"], ["Quote", "'", '"'],
+];
+for (const [code, plain, shifted] of PAIRS) {
+  KEYS[plain] = [code, false];
+  KEYS[shifted] = [code, true];
+}
+for (const c of "abcdefghijklmnopqrstuvwxyz") {
+  KEYS[c] = ["Key" + c.toUpperCase(), false];
+  KEYS[c.toUpperCase()] = ["Key" + c.toUpperCase(), true];
+}
+
+function key(code: string): void {
+  dispatchKey(true, keyInfo(code, true));
+  dispatchKey(false, keyInfo(code, false));
+}
+
+function type(text: string): void {
+  for (const ch of text) {
+    const k = KEYS[ch];
+    if (k === undefined) continue;
+    if (k[1]) dispatchKey(true, keyInfo("ShiftLeft", true));
+    key(k[0]);
+    if (k[1]) dispatchKey(false, keyInfo("ShiftLeft", false));
+  }
+}
+
+/** Brings an app's window to the front with its taskbar button (which minimizes it if it already was). */
+function raise(app: string): Step[] {
+  return [
+    () => click(`task-${app}`),
+    () => {
+      if (findByTestId(`win-${app}`) === null) click(`task-${app}`);
+    },
+  ];
+}
+
+function closeAll(apps: string[]): Step[] {
+  const steps: Step[] = [];
+  for (const a of apps) steps.push(...raise(a), () => click(`win-${a}-close`));
+  return steps;
+}
+
+function where(id: string): string {
+  const r = findByTestId(id);
+  return r === null ? "not on screen" : `${r.w}x${r.h} at ${r.x},${r.y}`;
+}
+
+const STEPS: Step[] = [
+  () => log("script", `desktop up, ${findByTestId("desktop") === null ? "no" : "a"} desktop`),
+  // A terminal from its desktop icon, and some commands.
+  () => doubleClick("icon-terminal"),
+  () => type("echo hello from React in ring 0\n"),
+  () => type("calc 2^10 + sqrt(16) * 3\n"),
+  () => type("ls /etc\n"),
+  () => type("cat /etc/os-release\n"),
+  () => type("fib 20\n"),
+  () => type("nope\n"),
+  // The calculator from the start menu, by mouse and by keyboard.
+  () => click("start"),
+  () => click("menu-calculator"),
+  () => ["7", "×", "6", "="].forEach((k) => click(`calc-${k}`)),
+  () => log("script", `calculator shows ${textByTestId("calc-display")}`),
+  () => type("1.5*4="),
+  () => log("script", `calculator shows ${textByTestId("calc-display")}`),
+  // Notes: typing, moving the caret, editing.
+  () => click("start"),
+  () => click("menu-notes"),
+  () => type("\nHello from the kernel!\n"),
+  () => key("ArrowUp"),
+  () => key("End"),
+  () => type(" :)"),
+  () => log("script", `notes: ${textByTestId("notes-3")}`),
+  // Moving, minimizing, maximizing.
+  () => log("script", `terminal window ${where("win-terminal")}`),
+  () => drag("win-terminal-title", 120, 60),
+  () => log("script", `dragged: terminal window ${where("win-terminal")}`),
+  () => click("win-calculator-min"),
+  () => log("script", `minimized: calculator window ${where("win-calculator")}`),
+  () => click("task-calculator"),
+  () => log("script", `restored: calculator window ${where("win-calculator")}`),
+  () => click("win-terminal-max"),
+  () => log("script", `maximized: terminal window ${where("win-terminal")}`),
+  () => doubleClick("win-terminal-title"),
+  () => log("script", `restored: terminal window ${where("win-terminal")}`),
+  ...raise("notes"),
+  () => drag("win-notes-grip", 60, 40),
+  () => log("script", `resized: notes window ${where("win-notes")}`),
+  // Apps opened from the terminal (raising a window gives its app the
+  // keyboard); settings change the theme.
+  ...raise("terminal"),
+  () => type("open settings\n"),
+  () => click("accent-1"),
+  () => click("wallpaper-Ocean"),
+  ...raise("terminal"),
+  () => type("open minesweeper\n"),
+  () => click("mine-4-4"),
+  () => click("mine-0-0", 2),
+  () => log("script", `minesweeper: ${textByTestId("mines-reset")}`),
+  // Every npm package in the kernel, from the start menu and the terminal.
+  () => click("start"),
+  () => click("menu-packages"),
+  () => {
+    const all = [...__JSOS_PACKAGES__.bundled, ...__JSOS_PACKAGES__.build].map((p) => p.name);
+    log("script", `packages window lists ${all.filter((n) => findByTestId(`pkg-${n}`) !== null).join(", ")}`);
+  },
+  ...raise("terminal"),
+  () => type("npm ls\n"),
+  // Closing everything, each brought to the front first.
+  ...closeAll(["packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
+  () => log("script", `windows left: ${["terminal", "notes", "calculator", "settings", "minesweeper", "packages"].filter((a) => findByTestId(`win-${a}`) !== null).length}`),
+];
+
+/** Runs the steps 250 virtual ms apart, then calls `done`. */
+export function runScript(done: () => void): void {
+  STEPS.forEach((step, i) => setTimeout(step, 250 * (i + 1)));
+  setTimeout(done, 250 * (STEPS.length + 1));
+}

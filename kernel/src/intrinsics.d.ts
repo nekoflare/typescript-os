@@ -52,4 +52,30 @@ declare module "jsos:intrinsics" {
   export function fbClip(x?: number, y?: number, w?: number, h?: number): void;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
+  /** Shows the mouse pointer with its tip at (x, y), drawn over the screen; with no arguments, hides it. */
+  export function fbCursor(x?: number, y?: number): void;
+  /** Fills a rectangle shading from `top` to `bottom` color, row by row. */
+  export function fbGradient(x: number, y: number, w: number, h: number, top: number, bottom: number): void;
+  /** Blends `color` over a rectangle at opacity `alpha` (0-255). */
+  export function fbShade(x: number, y: number, w: number, h: number, color: number, alpha: number): void;
+
+  // The machine (kernel/platform/machine.c, input.c).
+
+  /** Milliseconds since boot, from the TSC (fractional). */
+  export function timeNow(): number;
+  /** Milliseconds since 1970 by the real-time clock (UTC unless QEMU runs with -rtc base=localtime). */
+  export function wallClock(): number;
+  /** The string QEMU was given as `-fw_cfg name=opt/jsos/<name>,string=...`, if any. */
+  export function bootOption(name: string): string | undefined;
+  /** Powers the machine off (ACPI in QEMU). */
+  export function shutdown(): never;
+  export function machineInfo(): { cpu: string; memory: number; tscHz: number };
+  export function gcStats(): { heap: number; live: number; inUse: number; collections: number };
+  /** The next keyboard or pointer event, if there is one. */
+  export function inputPoll():
+    | { type: "pointer"; x: number; y: number; buttons: number; wheel: number }
+    | { type: "key"; code: string; down: boolean }
+    | undefined;
+  /** Returns when there is input, or at `until` (timeNow() milliseconds). */
+  export function inputWait(until: number): void;
 }

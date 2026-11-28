@@ -58,6 +58,18 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbTextLine", 7),
     ("fbPresent", 0),
     ("fbClip", 4),
+    ("fbCursor", 2),
+    ("fbGradient", 6),
+    ("fbShade", 6),
+    // kernel/platform/machine.c and input.c
+    ("timeNow", 0),
+    ("wallClock", 0),
+    ("bootOption", 1),
+    ("shutdown", 0),
+    ("machineInfo", 0),
+    ("gcStats", 0),
+    ("inputPoll", 0),
+    ("inputWait", 1),
 ];
 
 /// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.

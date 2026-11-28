@@ -3,7 +3,7 @@
 # bootable from BIOS and UEFI.
 #
 #   make          build/jsos.iso
-#   make run      boot it in QEMU, serial on stdio (the window stays up after it ends)
+#   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
 #   make test     boot it headless and compare the serial output with test.expected
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
@@ -17,7 +17,7 @@ CLANG ?= clang
 LINKER ?= ld.lld
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global gc
-PLATFORM := boot libc fb font
+PLATFORM := boot libc fb font machine input
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
@@ -45,7 +45,7 @@ CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 .SECONDARY:
 all: build/jsos.iso
 
-build/js/main.js: $(wildcard src/*.ts src/*.tsx) tsconfig.json
+build/js/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json
 	node_modules/.bin/tsc -p .
 
 # Cargo knows when jsosc is out of date.
@@ -56,11 +56,20 @@ $(JSOSC): FORCE
 # `platform=neutral`: no Node built-ins, which the kernel doesn't have.
 # `--inject`: the globals npm packages expect (setTimeout, console, ...) come
 # from src/globals.ts. Packages get their production builds.
-build/bundle.js: build/js/main.js package-lock.json
-	node_modules/.bin/esbuild $< --bundle --format=esm --platform=neutral \
-		--external:jsos:intrinsics --inject:build/js/globals.js \
-		--define:process.env.NODE_ENV='"production"' --main-fields=module,main \
-		--log-level=warning --outfile=$@
+# __JSOS_PACKAGES__ is the list of npm packages in the kernel (the Packages
+# app): a first bundle's metafile says what went in (tools/packages.mjs).
+ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral \
+	--external:jsos:intrinsics --inject:build/js/globals.js \
+	--define:process.env.NODE_ENV='"production"' --main-fields=module,main --log-level=warning
+
+build/meta.json: build/js/main.js package-lock.json
+	$(ESBUILD) --define:__JSOS_PACKAGES__=null --metafile=$@ --outfile=build/bundle-probe.js
+
+build/packages.json: build/meta.json tools/packages.mjs package-lock.json
+	node tools/packages.mjs $< > $@
+
+build/bundle.js: build/js/main.js package-lock.json build/packages.json
+	$(ESBUILD) --define:__JSOS_PACKAGES__="$$(cat build/packages.json)" --outfile=$@
 
 build/main.ll: build/bundle.js $(JSOSC)
 	$(JSOSC) $< -o $@
@@ -99,12 +108,16 @@ endef
 build/jsos.iso: build/jsos.elf limine.conf
 	$(call make_iso,build/jsos.elf,build/iso,$@)
 
+# The RTC keeps local time so the taskbar clock shows it.
 run: build/jsos.iso
-	$(QEMU_VM) -cdrom build/jsos.iso -serial stdio
+	$(QEMU_VM) -cdrom build/jsos.iso -serial stdio -rtc base=localtime
+
+# opt/jsos/script: the desktop runs its scripted session and returns.
+QEMU_TEST := $(QEMU) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
 test: build/jsos.iso
-	timeout 60 $(QEMU) -display none -serial file:build/serial.txt; \
+	timeout 120 $(QEMU_TEST) -display none -serial file:build/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat build/serial.txt; exit 1; }
 	diff -u test.expected build/serial.txt
 

@@ -1,5 +1,6 @@
 // Kernel platform layer (replaces runtime/src/host.c): Limine entry point,
-// memory for the GC heap, serial output, traps. The framebuffer is fb.c.
+// memory for the GC heap, serial output, traps. The framebuffer is fb.c,
+// time and the machine machine.c, keyboard and mouse input.c.
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/gc.h"
@@ -7,7 +8,9 @@
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
+#include "io.h"
 #include "limine.h"
+#include "machine.h"
 
 void jsos_main(void);  // the compiled TypeScript
 
@@ -23,15 +26,6 @@ __attribute__((used, section(".limine_requests_end"))) static volatile uint64_t
 REQUEST uint64_t base_revision[] = LIMINE_BASE_REVISION(6);
 REQUEST struct limine_hhdm_request hhdm_request = {.id = LIMINE_HHDM_REQUEST_ID};
 REQUEST struct limine_memmap_request memmap_request = {.id = LIMINE_MEMMAP_REQUEST_ID};
-
-// ---------------------------------------------------------------- port I/O
-
-static inline void outb(uint16_t port, uint8_t v) { __asm__ volatile("outb %0, %1" ::"a"(v), "Nd"(port)); }
-static inline uint8_t inb(uint16_t port) {
-  uint8_t v;
-  __asm__ volatile("inb %1, %0" : "=a"(v) : "Nd"(port));
-  return v;
-}
 
 _Noreturn static void halt(void) {
   for (;;) __asm__ volatile("cli; hlt");
@@ -91,9 +85,17 @@ jsval jsos_intrinsic_print(jsval v) {
 }
 
 // The GC heap is carved out of the largest usable region of physical memory,
-// reached through Limine's higher-half direct map. A bump allocator for now:
-// freed blocks are not reused (see TODO.md).
+// reached through Limine's higher-half direct map: a bump pointer, and the
+// ranges given back on a free list (address order, neighbours merged) that
+// allocation searches first (first fit).
 static uintptr_t heap_next, heap_end;
+
+// A free range; the header lives in the range itself (all are >= 4 KiB).
+typedef struct free_range {
+  size_t bytes;
+  struct free_range *next;
+} free_range;
+static free_range *free_list;
 
 static void heap_init(void) {
   if (!hhdm_request.response || !memmap_request.response) jsos_trap("Limine gave no memory map");
@@ -101,6 +103,7 @@ static void heap_init(void) {
   struct limine_memmap_response *mm = memmap_request.response;
   for (uint64_t i = 0; i < mm->entry_count; i++) {
     struct limine_memmap_entry *e = mm->entries[i];
+    if (e->type == LIMINE_MEMMAP_USABLE) jsos_usable_memory += e->length;
     if (e->type == LIMINE_MEMMAP_USABLE && e->length > best_len) {
       best_base = e->base;
       best_len = e->length;
@@ -111,18 +114,51 @@ static void heap_init(void) {
   heap_end = heap_next + best_len;
 }
 
+// Puts [p, p + bytes) on the free list, merged with free neighbours.
+static void release(uintptr_t p, size_t bytes) {
+  if (!bytes) return;
+  free_range **link = &free_list;
+  while (*link && (uintptr_t)*link < p) link = &(*link)->next;
+  free_range *next = *link;
+  free_range *r = (free_range *)p;
+  r->bytes = bytes;
+  r->next = next;
+  if (next && p + bytes == (uintptr_t)next) {  // merge with the one after
+    r->bytes += next->bytes;
+    r->next = next->next;
+  }
+  *link = r;
+  // Merge with the one before (link points into it unless r is first).
+  if (link != &free_list) {
+    free_range *prev = (free_range *)((char *)link - __builtin_offsetof(free_range, next));
+    if ((uintptr_t)prev + prev->bytes == p) {
+      prev->bytes += r->bytes;
+      prev->next = r->next;
+    }
+  }
+}
+
 void *jsos_platform_alloc(size_t bytes, size_t align) {
+  for (free_range **link = &free_list; *link; link = &(*link)->next) {
+    free_range *r = *link;
+    uintptr_t start = (uintptr_t)r, end = start + r->bytes;
+    uintptr_t p = (start + align - 1) & ~(uintptr_t)(align - 1);
+    if (p < start || p > end || end - p < bytes) continue;
+    *link = r->next;
+    release(start, p - start);        // the part before the alignment
+    release(p + bytes, end - p - bytes);  // and after the block
+    __builtin_memset((void *)p, 0, bytes);
+    return (void *)p;
+  }
   uintptr_t p = (heap_next + align - 1) & ~(uintptr_t)(align - 1);
   if (p < heap_next || p > heap_end || heap_end - p < bytes) return 0;
+  release(heap_next, p - heap_next);
   heap_next = p + bytes;
   __builtin_memset((void *)p, 0, bytes);  // usable memory isn't zeroed by Limine
   return (void *)p;
 }
 
-void jsos_platform_free(void *p, size_t bytes) {
-  (void)p;
-  (void)bytes;
-}
+void jsos_platform_free(void *p, size_t bytes) { release((uintptr_t)p, bytes); }
 
 // ---------------------------------------------------------------- entry
 
@@ -137,7 +173,9 @@ __attribute__((used, noreturn)) void kmain(void) {
   serial_init();
   if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision)) jsos_trap("Limine base revision 6 not supported");
   heap_init();
+  jsos_machine_init();
   jsos_fb_init();
+  jsos_input_init();
   jsos_gc_init(kernel_stack + STACK_SIZE);
   jsos_main();
   qemu_exit(0);

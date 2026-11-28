@@ -2,6 +2,7 @@ import { gc, print } from "jsos:intrinsics";
 import { clsxDemo } from "./clsx-demo";
 import { mittDemo } from "./mitt-demo";
 import { reactDemo } from "./react-demo";
+import { desktop } from "./shell";
 import { tinyqueueDemo } from "./tinyqueue-demo";
 
 function fib(n: number): number {
@@ -29,3 +30,5 @@ reactDemo();
 print(`churned ${churn(20000)} strings`);
 gc();
 print(banner);
+// Last: interactive, it never returns.
+desktop();

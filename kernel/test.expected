@@ -35,7 +35,6 @@ t+ 750ms flush log
 sorted: min=1 second=3 rest=7,19,23,42,88
 TinyQueue is a function; a heap is a TinyQueue: true
 --- React 19, straight from npm ---
-fb commit 1: repainted 1 rects, 100% of the screen
 -- commit 1 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 0s                      │
@@ -45,7 +44,6 @@ fb commit 1: repainted 1 rects, 100% of the screen
 │ │ * serial   pid 2 cpu 0│      │
 │ └───────────────────────┘      │
 └────────────────────────────────┘
-fb commit 2: repainted 1 rects, 5.6% of the screen
 -- commit 2 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 1s                      │
@@ -56,7 +54,6 @@ fb commit 2: repainted 1 rects, 5.6% of the screen
 │ │ o react    pid 3 cpu 0│      │
 │ └───────────────────────┘      │
 └────────────────────────────────┘
-fb commit 3: repainted 1 rects, 5.8% of the screen
 -- commit 3 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 2s                      │
@@ -67,7 +64,6 @@ fb commit 3: repainted 1 rects, 5.8% of the screen
 │ │ * init     pid 1 cpu 7 │     │
 │ └────────────────────────┘     │
 └────────────────────────────────┘
-fb commit 4: repainted 1 rects, 5.8% of the screen
 -- commit 4 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 3s                      │
@@ -77,7 +73,6 @@ fb commit 4: repainted 1 rects, 5.8% of the screen
 │ │ o serial   pid 2 cpu 14│     │
 │ └────────────────────────┘     │
 └────────────────────────────────┘
-fb commit 5: repainted 1 rects, 5.8% of the screen
 -- commit 5 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 4s                      │
@@ -88,7 +83,6 @@ fb commit 5: repainted 1 rects, 5.8% of the screen
 │ │ * gc       pid 4 cpu 0 │     │
 │ └────────────────────────┘     │
 └────────────────────────────────┘
-fb commit 6: repainted 5 rects, 2.2% of the screen
 -- commit 6 --
 ┌─ React 19 in the jsos kernel ──┐
 │ uptime 5s                      │
@@ -101,3 +95,90 @@ fb commit 6: repainted 5 rects, 2.2% of the screen
 └────────────────────────────────┘
 churned 20000 strings
 Hello from TypeScript!
+--- jsOS desktop (scripted) ---
+script: desktop up, a desktop
+wm: open Terminal
+terminal: root@jsos:~$ echo hello from React in ring 0
+terminal: $ echo hello from React in ring 0
+terminal: hello from React in ring 0
+terminal: root@jsos:~$ calc 2^10 + sqrt(16) * 3
+terminal: $ calc 2^10 + sqrt(16) * 3
+terminal: 1036
+terminal: root@jsos:~$ ls /etc
+terminal: $ ls /etc
+terminal: hostname  motd  os-release
+terminal: root@jsos:~$ cat /etc/os-release
+terminal: $ cat /etc/os-release
+terminal: NAME="jsOS"
+terminal: VERSION="0.1"
+terminal: ID=jsos
+terminal: PRETTY_NAME="jsOS 0.1 (TypeScript on bare metal)"
+terminal: root@jsos:~$ fib 20
+terminal: $ fib 20
+terminal: fib(20) = 6765 in 0 ms
+terminal: root@jsos:~$ nope
+terminal: $ nope
+terminal: nope: command not found (try help)
+wm: open Calculator
+calculator: 7 × 6 = 42
+script: calculator shows 42
+calculator: 1.5 × 4 = 6
+script: calculator shows 6
+wm: open Notes
+notes: line: Enter, Backspace, Delete, Home and End work too.
+notes: line: Hello from the kernel!
+script: notes: Notes |   | Click here and type. The arrows move the caret; | Enter, Backspace, Delete, Home and End work too. | Hello from the kernel! :)▏ |   | Ln 5, Col 26 | 6 lines, 23 words
+script: terminal window 640x400 at 140,40
+wm: focus Terminal
+script: dragged: terminal window 640x400 at 260,100
+wm: minimize Calculator
+script: minimized: calculator window not on screen
+wm: focus Calculator
+script: restored: calculator window 276x382 at 176,70
+wm: maximize Terminal
+script: maximized: terminal window 1280x756 at 0,0
+wm: maximize Terminal
+script: restored: terminal window 640x400 at 260,100
+wm: focus Notes
+script: resized: notes window 520x400 at 212,100
+wm: focus Terminal
+terminal: root@jsos:~$ open settings
+terminal: $ open settings
+wm: open Settings
+settings: accent #cba6f7
+settings: wallpaper Ocean
+wm: focus Terminal
+terminal: root@jsos:~$ open minesweeper
+terminal: $ open minesweeper
+wm: open Minesweeper
+minesweeper: 1 open, 0 flagged
+minesweeper: 1 open, 1 flagged
+script: minesweeper: ☺ New game
+wm: open Packages
+script: packages window lists react-reconciler, react, scheduler, tinyqueue, clsx, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
+wm: focus Terminal
+terminal: root@jsos:~$ npm ls
+terminal: $ npm ls
+terminal: jsos-kernel@0.1 (bundled into the kernel)
+terminal: ├── react-reconciler@0.34.0  MIT, 442.4 KiB
+terminal: ├── react@19.3.1  MIT, 19.7 KiB
+terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
+terminal: ├── tinyqueue@3.0.0  ISC, 1.4 KiB
+terminal: ├── clsx@2.1.1  MIT, 503 B
+terminal: └── mitt@3.0.1  MIT, 476 B
+terminal: 7 more build it: npm ls --all
+wm: focus Packages
+wm: close Packages
+wm: focus Minesweeper
+wm: close Minesweeper
+wm: focus Settings
+wm: close Settings
+wm: focus Notes
+wm: close Notes
+wm: focus Calculator
+wm: close Calculator
+wm: minimize Terminal
+wm: focus Terminal
+wm: close Terminal
+script: windows left: 0
+shell: script done

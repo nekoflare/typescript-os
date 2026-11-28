@@ -12,6 +12,12 @@
 // marks its old and new rectangles damaged. Each damaged rectangle is
 // repainted by drawing the whole tree clipped to it, so overlapping boxes
 // stay right.
+//
+// Boxes take mouse and keyboard handlers as props (onClick, onMouseDown,
+// onKeyDown, ...): `dispatchPointer` and `dispatchKey` deliver input to the
+// box under the pointer (or the one a button went down on, while it is held:
+// implicit capture) and to the focused box, and the event bubbles up through
+// the ancestors, as in the DOM. A box takes focus when clicked.
 import { print } from "jsos:intrinsics";
 import type { ReactNode } from "react";
 import Reconciler from "react-reconciler";
@@ -31,6 +37,8 @@ import {
   textWidth,
 } from "./fb";
 import type { FontFamily } from "./fb";
+import { gradient, shade } from "./fb";
+import { performance, queueMicrotask } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
 
 type Align = "start" | "center" | "end" | "stretch";
@@ -63,6 +71,20 @@ export type Style = {
   borderRadius?: number;
   /** Text color, inherited by everything inside. */
   color?: number;
+  /**
+   * Taken out of the flex flow and put at left/top (or right/bottom) of the
+   * parent's padding box, drawn over the boxes in the flow, later siblings
+   * over earlier ones.
+   */
+  position?: "relative" | "absolute";
+  left?: number;
+  top?: number;
+  right?: number;
+  bottom?: number;
+  /** A vertical gradient instead of backgroundColor: [top, bottom] (square corners only). */
+  backgroundGradient?: [number, number];
+  /** A soft shadow this many pixels deep below and around the box. */
+  shadow?: number;
   /** Font size in pixels per em (default 16), inherited by everything inside. */
   fontSize?: number;
   /** These three are inherited too: DejaVu Sans, Sans Mono or Serif (default sans-serif)... */
@@ -73,7 +95,65 @@ export type Style = {
   fontStyle?: "normal" | "italic";
 };
 
-export type Props = { style?: Style; children?: ReactNode };
+/** What handlers get. Coordinates are screen pixels; `local*` are relative to the box handling it. */
+export type PointerEvent = {
+  type: "mousedown" | "mouseup" | "click" | "dblclick" | "mousemove" | "mouseenter" | "mouseleave" | "wheel";
+  x: number;
+  y: number;
+  localX: number;
+  localY: number;
+  /** For mousedown/mouseup/click: 0 left, 1 middle, 2 right (as in the DOM). */
+  button: number;
+  /** Held buttons: 1 left, 2 right, 4 middle. */
+  buttons: number;
+  /** Wheel: positive scrolls down. */
+  deltaY: number;
+  /** The box handling the event, where layout put it. */
+  rect: Rect;
+  stopPropagation(): void;
+};
+export type KeyEvent = {
+  type: "keydown" | "keyup";
+  /** KeyboardEvent.code: the physical key ("KeyA", "Enter", "ArrowUp"). */
+  code: string;
+  /** KeyboardEvent.key: what it types ("a", "A", "Enter", "ArrowUp"). */
+  key: string;
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
+  metaKey: boolean;
+  stopPropagation(): void;
+};
+
+type PointerHandler = (e: PointerEvent) => void;
+type KeyHandler = (e: KeyEvent) => void;
+
+export type Props = {
+  style?: Style;
+  children?: ReactNode;
+  onMouseDown?: PointerHandler;
+  onMouseUp?: PointerHandler;
+  onClick?: PointerHandler;
+  onDoubleClick?: PointerHandler;
+  onMouseMove?: PointerHandler;
+  onMouseEnter?: PointerHandler;
+  onMouseLeave?: PointerHandler;
+  onWheel?: PointerHandler;
+  onKeyDown?: KeyHandler;
+  onKeyUp?: KeyHandler;
+  /** Finds the box for scripted input (findByTestId). */
+  testID?: string;
+  /** Called (after the commit) with where layout put the box, when that changes. */
+  onLayout?: (rect: Rect) => void;
+  /** Takes the keyboard focus when it appears, or when this turns true. */
+  autoFocus?: boolean;
+  /**
+   * A press inside it on nothing that takes keys (no onKeyDown on the way up)
+   * focuses the first box inside it that does: a window passes the keyboard
+   * to its app when its frame or title bar is clicked.
+   */
+  focusScope?: boolean;
+};
 
 // The host components, as in React Native: JSX's lowercase names are taken
 // by @types/react's DOM and SVG elements (SVG has <view> and <text>), so
@@ -81,19 +161,21 @@ export type Props = { style?: Style; children?: ReactNode };
 export const View = "view" as unknown as (props: Props) => ReactNode;
 export const Text = "text" as unknown as (props: Props) => ReactNode;
 
-type Rect = { x: number; y: number; w: number; h: number };
+export type Rect = { x: number; y: number; w: number; h: number };
 type Segment = { text: string; fg: number; bg: number | undefined; font: number };
 type Raw = { kind: "raw"; text: string; hidden: boolean; parent: Box | null };
 type Box = {
   kind: "view" | "text";
   style: Style;
+  props: Props;
   children: Node[];
   hidden: boolean;
   parent: Box | null;
   /** Where layout put it (screen coordinates); a span inside <text> has none. */
   rect: Rect;
-  /** Where it was last drawn, null if it isn't on screen. */
+  /** Where it was last drawn, null if it isn't on screen; and how deep its shadow was. */
   drawn: Rect | null;
+  drawnShadow: number;
   /** Its style or text changed since it was last drawn. */
   dirty: boolean;
   /** For <text>: the wrapped lines, their font size and font (of the line box), and direction. */
@@ -105,20 +187,22 @@ type Box = {
 type Node = Raw | Box;
 type Container = { root: Box; commits: number; onCommit: ((stats: CommitStats) => void) | undefined };
 
-export type CommitStats = { commit: number; rects: number; pixels: number };
+export type CommitStats = { commit: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
 
 const DEFAULT_COLOR = 0xcdd6f4;
 const DEFAULT_BACKGROUND = 0x1e1e2e;
 
-function newBox(kind: "view" | "text", style: Style | undefined): Box {
+function newBox(kind: "view" | "text", props: Props): Box {
   return {
     kind,
-    style: style ?? {},
+    style: props.style ?? {},
+    props,
     children: [],
     hidden: false,
     parent: null,
     rect: { x: 0, y: 0, w: 0, h: 0 },
     drawn: null,
+    drawnShadow: 0,
     dirty: true,
     lines: [],
     fontSize: DEFAULT_FONT_SIZE,
@@ -143,6 +227,15 @@ function intersect(a: Rect, b: Rect): Rect {
 
 function overlaps(a: Rect, b: Rect): boolean {
   return a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+}
+
+function contains(r: Rect, x: number, y: number): boolean {
+  return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
+/** `r` grown by a shadow `s` deep (it falls down and to the right a little). */
+function withShadow(r: Rect, s: number): Rect {
+  return s > 0 ? { x: r.x - s, y: r.y - s + 2, w: r.w + 2 * s, h: r.h + 2 * s } : r;
 }
 
 function union(a: Rect, b: Rect): Rect {
@@ -205,7 +298,7 @@ function changed(n: Node): void {
 /** Everything `n` drew is gone (removed or hidden): forget where it was. */
 function undraw(n: Node): void {
   if (n.kind === "raw") return;
-  damage(n.drawn);
+  if (n.drawn !== null) damage(withShadow(n.drawn, n.drawnShadow));
   n.drawn = null;
   for (const k of n.children) undraw(k);
 }
@@ -337,8 +430,18 @@ function inset(s: Style): Inset {
   return { left: b + px, top: b + py, x: 2 * (b + px), y: 2 * (b + py) };
 }
 
+const isAbsolute = (b: Box): boolean => b.style.position === "absolute";
+
+/** The visible child boxes in paint order: the flex flow, then the absolutely positioned. */
 function visible(b: Box): Box[] {
-  return b.children.filter((k): k is Box => !k.hidden && k.kind !== "raw");
+  const kids = b.children.filter((k): k is Box => !k.hidden && k.kind !== "raw");
+  if (!kids.some(isAbsolute)) return kids;
+  return kids.filter((k) => !isAbsolute(k)).concat(kids.filter(isAbsolute));
+}
+
+/** The visible children in the flex flow. */
+function inFlow(b: Box): Box[] {
+  return b.children.filter((k): k is Box => !k.hidden && k.kind !== "raw" && !isAbsolute(k));
 }
 
 /** The size `b` wants when it may be at most `maxW` wide. */
@@ -356,7 +459,7 @@ function measure(b: Box, maxW: number, color: number, size: number, f: number): 
     w = t.width;
     h = t.lines.length * lineHeight(size, f);
   } else {
-    const kids = visible(b);
+    const kids = inFlow(b);
     const row = s.flexDirection === "row";
     const gaps = Math.max(0, kids.length - 1) * (s.gap ?? 0);
     for (const k of kids) {
@@ -390,7 +493,8 @@ function place(b: Box, r: Rect, color: number, size: number, f: number): void {
     b.rtl = isRtl(segs.map((seg) => seg.text).join(""));
     return;
   }
-  const kids = visible(b);
+  placeAbsolute(b, r, color, size, f);
+  const kids = inFlow(b);
   if (!kids.length) return;
   const row = s.flexDirection === "row";
   const gap = s.gap ?? 0;
@@ -445,15 +549,48 @@ function place(b: Box, r: Rect, color: number, size: number, f: number): void {
   });
 }
 
+/** Lays out b's absolutely positioned children, against its padding box. */
+function placeAbsolute(b: Box, r: Rect, color: number, size: number, f: number): void {
+  const bw = b.style.borderWidth ?? 0;
+  const pw = r.w - 2 * bw;
+  const ph = r.h - 2 * bw;
+  for (const k of b.children) {
+    if (k.kind === "raw" || k.hidden || !isAbsolute(k)) continue;
+    const ks = k.style;
+    let w = ks.width;
+    let h = ks.height;
+    if (w === undefined && ks.left !== undefined && ks.right !== undefined) w = pw - ks.left - ks.right;
+    if (h === undefined && ks.top !== undefined && ks.bottom !== undefined) h = ph - ks.top - ks.bottom;
+    if (w === undefined || h === undefined) {
+      const m = measure(k, w ?? pw, color, size, f);
+      w ??= m.w;
+      h ??= m.h;
+    }
+    const x = ks.left !== undefined ? ks.left : ks.right !== undefined ? pw - ks.right - w : 0;
+    const y = ks.top !== undefined ? ks.top : ks.bottom !== undefined ? ph - ks.bottom - h : 0;
+    place(k, { x: r.x + bw + x, y: r.y + bw + y, w: Math.max(0, w), h: Math.max(0, h) }, color, size, f);
+  }
+}
+
 // ---- Painting ----
 
 /** Damages what moved or changed since the last commit and records where everything is now. */
+/** onLayout calls for the boxes the commit moved, made once it is over. */
+let layouts: (() => void)[] = [];
+
 function diff(b: Box): void {
-  if (b.dirty || !sameRect(b.drawn, b.rect)) {
-    damage(b.drawn);
-    damage(b.rect);
+  const sh = b.style.shadow ?? 0;
+  const onLayout = b.props.onLayout;
+  if (onLayout !== undefined && !sameRect(b.drawn, b.rect)) {
+    const r = b.rect;
+    layouts.push(() => onLayout(r));
+  }
+  if (b.dirty || !sameRect(b.drawn, b.rect) || sh !== b.drawnShadow) {
+    if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow));
+    damage(withShadow(b.rect, sh));
   }
   b.drawn = b.rect;
+  b.drawnShadow = sh;
   b.dirty = false;
   for (const k of visible(b)) diff(k);
 }
@@ -461,12 +598,14 @@ function diff(b: Box): void {
 /** Draws `b` and what is inside it, clipped to `area` (and to `b`). */
 function paint(b: Box, area: Rect, color: number): void {
   const r = b.rect;
+  const s = b.style;
+  if (s.shadow) paintShadow(r, s.shadow, area);
   const a = intersect(area, r);
   if (a.w === 0 || a.h === 0) return;
-  const s = b.style;
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
-  if (s.borderRadius)
+  if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1]);
+  else if (s.borderRadius)
     roundRect(r.x, r.y, r.w, r.h, s.borderRadius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
   else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
   if (s.borderWidth && !s.borderRadius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
@@ -489,7 +628,21 @@ function paint(b: Box, area: Rect, color: number): void {
   for (const k of visible(b)) paint(k, a, color);
 }
 
+/** Layers of translucent black, fading out over `depth` pixels around `r`. */
+function paintShadow(r: Rect, depth: number, area: Rect): void {
+  const outer = intersect(area, withShadow(r, depth));
+  if (outer.w === 0 || outer.h === 0) return;
+  clip(outer.x, outer.y, outer.w, outer.h);
+  // Nested rectangles, each a little darker: denser near the box.
+  const steps = Math.max(1, Math.min(depth, 8));
+  for (let i = steps; i >= 1; i--) {
+    const grow = Math.round((depth * i) / steps);
+    shade(r.x - grow, r.y - grow + 2, r.w + 2 * grow, r.h + 2 * grow, 0x000000, Math.round(90 / steps));
+  }
+}
+
 function commit(c: Container): void {
+  const start = performance.now();
   c.commits++;
   const root = c.root;
   place(root, root.rect, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
@@ -504,7 +657,221 @@ function commit(c: Container): void {
   damaged = [];
   clip();
   present();
-  if (c.onCommit !== undefined) c.onCommit({ commit: c.commits, rects, pixels });
+  // Focus moves once the boxes are in the tree (focusFor looks inside them).
+  if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
+  pendingFocus = null;
+  if (focused !== null && !attached(focused, root)) focused = null;
+  if (c.onCommit !== undefined) c.onCommit({ commit: c.commits, rects, pixels, ms: performance.now() - start });
+  if (layouts.length) {
+    const calls = layouts;
+    layouts = [];
+    queueMicrotask(() => calls.forEach((f) => f()));
+  }
+}
+
+// ---- Input ----
+
+/** The one framebuffer root (render() makes it). */
+let screenRoot: Box | null = null;
+let focused: Box | null = null;
+let pendingFocus: Box | null = null; // an autoFocus box, focused at the end of the commit
+let hovered: Box[] = []; // the box under the pointer and its ancestors, innermost first
+let captured: Box | null = null; // where the buttons went down, while any is held
+let heldButtons = 0;
+let pointerX = 0;
+let pointerY = 0;
+let lastClick = { at: -1e9, x: 0, y: 0, box: null as Box | null };
+
+function attached(b: Box, root: Box): boolean {
+  let p: Box | null = b;
+  while (p !== null && p !== root) p = p.parent;
+  return p === root;
+}
+
+/** The innermost box at (x, y): painted last, and inside every ancestor (they clip). */
+function hit(b: Box, x: number, y: number): Box | null {
+  if (b.hidden || !contains(b.rect, x, y)) return null;
+  if (b.kind === "view") {
+    const kids = visible(b);
+    for (let i = kids.length - 1; i >= 0; i--) {
+      const h = hit(kids[i], x, y);
+      if (h !== null) return h;
+    }
+  }
+  return b;
+}
+
+function ancestors(b: Box | null): Box[] {
+  const out: Box[] = [];
+  for (let p = b; p !== null; p = p.parent) out.push(p);
+  return out;
+}
+
+// React gives updates from discrete events (clicks, keys) a higher priority
+// than continuous ones (moves, wheel), as react-dom does.
+const DiscreteEventPriority = 2;
+const ContinuousEventPriority = 8;
+
+function withPriority(p: number, f: () => void): void {
+  const prev = hostConfig.getCurrentUpdatePriority();
+  hostConfig.setCurrentUpdatePriority(p);
+  try {
+    f();
+  } finally {
+    hostConfig.setCurrentUpdatePriority(prev);
+  }
+}
+
+type Handlers = Omit<Props, "style" | "children" | "testID" | "autoFocus" | "focusScope" | "onLayout">;
+
+/** What a press on `b` focuses: b, or (inside a focusScope) the first box there that takes keys. */
+function focusFor(b: Box | null): Box | null {
+  for (let p = b; p !== null; p = p.parent) {
+    if (p.props.onKeyDown !== undefined) return b;
+    if (p.props.focusScope) {
+      const find = (n: Box): Box | null => {
+        if (n.props.onKeyDown !== undefined) return n;
+        for (const k of visible(n)) {
+          const f = find(k);
+          if (f !== null) return f;
+        }
+        return null;
+      };
+      return find(p) ?? b;
+    }
+  }
+  return b;
+}
+
+function pointerEvent(type: PointerEvent["type"], button: number, deltaY: number) {
+  return (b: Box, stop: () => void): PointerEvent => ({
+    type,
+    x: pointerX,
+    y: pointerY,
+    localX: pointerX - b.rect.x,
+    localY: pointerY - b.rect.y,
+    button,
+    buttons: heldButtons,
+    deltaY,
+    rect: b.rect,
+    stopPropagation: stop,
+  });
+}
+
+/** Calls `name` on `from` and its ancestors until one stops propagation. */
+function bubble<E>(from: Box | null, name: keyof Handlers, make: (b: Box, stop: () => void) => E): void {
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+  };
+  for (let b = from; b !== null && !stopped; b = b.parent) {
+    const h = b.props[name] as ((e: E) => void) | undefined;
+    if (h !== undefined) h(make(b, stop));
+  }
+}
+
+const DOM_BUTTON = [0, 2, 1]; // our bits left, right, middle -> MouseEvent.button
+
+/**
+ * Delivers the pointer's state: where it is, which buttons are held (1 left,
+ * 2 right, 4 middle) and how far the wheel turned. Fires mouseenter/leave,
+ * mousemove, wheel, mousedown/up, click and dblclick as needed.
+ */
+export function dispatchPointer(x: number, y: number, buttons: number, wheel = 0): void {
+  const root = screenRoot;
+  if (root === null) return;
+  const moved = x !== pointerX || y !== pointerY;
+  pointerX = x;
+  pointerY = y;
+  const over = hit(root, x, y);
+  const pressed = buttons & ~heldButtons;
+  const released = heldButtons & ~buttons;
+  withPriority(ContinuousEventPriority, () => {
+    if (captured === null) {
+      const now = ancestors(over);
+      for (const b of hovered) if (!now.includes(b) && b.props.onMouseLeave) b.props.onMouseLeave(pointerEvent("mouseleave", 0, 0)(b, () => {}));
+      for (let i = now.length - 1; i >= 0; i--) {
+        const b = now[i];
+        if (!hovered.includes(b) && b.props.onMouseEnter) b.props.onMouseEnter(pointerEvent("mouseenter", 0, 0)(b, () => {}));
+      }
+      hovered = now;
+    }
+    if (moved) bubble(captured ?? over, "onMouseMove", pointerEvent("mousemove", 0, 0));
+    if (wheel) bubble(over, "onWheel", pointerEvent("wheel", 0, wheel * 40));
+  });
+  withPriority(DiscreteEventPriority, () => {
+    for (let bit = 0; bit < 3; bit++) {
+      const mask = 1 << bit;
+      if (pressed & mask) {
+        heldButtons |= mask;
+        if (captured === null) {
+          captured = over;
+          focused = focusFor(over);
+        }
+        bubble(over, "onMouseDown", pointerEvent("mousedown", DOM_BUTTON[bit], 0));
+      }
+      if (released & mask) {
+        heldButtons &= ~mask;
+        const target = captured ?? over;
+        bubble(target, "onMouseUp", pointerEvent("mouseup", DOM_BUTTON[bit], 0));
+        // A click is a press and release on the same box (or inside it).
+        if (bit === 0 && captured !== null && over !== null && ancestors(over).includes(captured)) {
+          const down = captured;
+          bubble(down, "onClick", pointerEvent("click", 0, 0));
+          const t = performance.now();
+          const again = lastClick.box === down && t - lastClick.at < 400 && Math.abs(x - lastClick.x) < 5 && Math.abs(y - lastClick.y) < 5;
+          if (again) bubble(down, "onDoubleClick", pointerEvent("dblclick", 0, 0));
+          lastClick = { at: again ? -1e9 : t, x, y, box: down };
+        }
+        if (heldButtons === 0) captured = null;
+      }
+    }
+  });
+}
+
+export type KeyInfo = Omit<KeyEvent, "type" | "stopPropagation">;
+
+/** Delivers a key going down (or up) to the focused box, bubbling to its ancestors. */
+export function dispatchKey(down: boolean, info: KeyInfo): void {
+  const root = screenRoot;
+  if (root === null) return;
+  const target = focused !== null && attached(focused, root) ? focused : root;
+  withPriority(DiscreteEventPriority, () =>
+    bubble(target, down ? "onKeyDown" : "onKeyUp", (_b, stop): KeyEvent => ({ type: down ? "keydown" : "keyup", ...info, stopPropagation: stop })),
+  );
+}
+
+function byTestId(id: string): Box | null {
+  const find = (b: Box): Box | null => {
+    if (b.props.testID === id) return b;
+    for (const k of b.children) {
+      if (k.kind === "raw" || k.hidden) continue;
+      const f = find(k);
+      if (f !== null) return f;
+    }
+    return null;
+  };
+  return screenRoot === null ? null : find(screenRoot);
+}
+
+/** Where the box with this testID is, if it is on screen. */
+export function findByTestId(id: string): Rect | null {
+  const b = byTestId(id);
+  return b === null || b.drawn === null ? null : b.rect;
+}
+
+/** The text inside the box with this testID (null if there is no such box); separate <Text>s are joined with " | ". */
+export function textByTestId(id: string): string | null {
+  const inline = (n: Node): string => (n.hidden ? "" : n.kind === "raw" ? n.text : n.children.map(inline).join(""));
+  const blocks = (n: Node): string[] => {
+    if (n.hidden || n.kind === "raw") return [];
+    if (n.kind === "text") return [inline(n)];
+    const out: string[] = [];
+    for (const k of n.children) out.push(...blocks(k));
+    return out;
+  };
+  const b = byTestId(id);
+  return b === null ? null : blocks(b).join(" | ");
 }
 
 // ---- Host config ----
@@ -521,7 +888,9 @@ const hostConfig = {
   createInstance: (type: string, props: Props, _c: Container, ctx: HostContext): Box => {
     if (type !== "view" && type !== "text") throw new Error(`<${type}> is not a framebuffer element`);
     if (type === "view" && ctx.inText) throw new Error("<View> cannot be inside <Text>");
-    return newBox(type, props.style);
+    const b = newBox(type, props);
+    if (props.autoFocus) pendingFocus = b;
+    return b;
   },
   createTextInstance: (s: string, _c: Container, ctx: HostContext): Raw => {
     if (!ctx.inText) throw new Error(`Text strings must be inside <Text>: "${s}"`);
@@ -547,7 +916,9 @@ const hostConfig = {
   clearContainer: (c: Container) => {
     for (const k of c.root.children.slice()) remove(c.root, k);
   },
-  commitUpdate: (b: Box, _type: string, _old: Props, props: Props) => {
+  commitUpdate: (b: Box, _type: string, old: Props, props: Props) => {
+    b.props = props; // new handlers
+    if (props.autoFocus && !old.autoFocus) pendingFocus = b;
     const style = props.style ?? {};
     if (sameStyle(b.style, style)) return;
     b.style = style;
@@ -585,14 +956,17 @@ export type RenderOptions = {
   onCommit?: (stats: CommitStats) => void;
 };
 
-/** Renders `element` on the whole screen. Returns false if there is no framebuffer. */
-export function render(element: ReactNode, options: RenderOptions = {}): boolean {
+export type Root = { unmount(): void };
+
+/** Renders `element` on the whole screen. Returns null if there is no framebuffer. */
+export function render(element: ReactNode, options: RenderOptions = {}): Root | null {
   const s = screen();
-  if (s === null) return false;
-  const root = newBox("view", { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND });
+  if (s === null) return null;
+  const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } });
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
+  screenRoot = root;
   const container: Container = { root, commits: 0, onCommit: options.onCommit };
   const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
-  renderRoot(reconciler, container, element, onError);
-  return true;
+  const fiberRoot = renderRoot(reconciler, container, element, onError);
+  return { unmount: () => reconciler.updateContainer(null, fiberRoot, null, null) };
 }
