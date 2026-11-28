@@ -17,6 +17,7 @@ import { idleTime } from "../../input";
 import type { AppProps } from "../apps";
 import { APPS } from "../apps";
 import { formatDate, formatDuration } from "../clock";
+import { useSystem } from "../../store";
 import { log } from "../log";
 import { useColors, useTerminalColors, useTheme } from "../theme";
 import type { Palette, TerminalColors } from "../theme";
@@ -285,7 +286,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       }
     },
   },
-  date: { help: "the date and time (by the RTC)", run: (_a, c) => c.out(formatDate(wallClock(), true)) },
+  date: { help: "the date and time (by the RTC)", run: (_a, c) => c.out(formatDate(wallClock(), true, useSystem.getState().clock24)) },
   uptime: {
     help: "time since boot (and how much of it the CPU was halted)",
     run: (_a, c) => {

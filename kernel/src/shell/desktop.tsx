@@ -12,6 +12,7 @@ import { DEFAULT_THEME, PALETTES, ThemeContext, mix, themeState as stateOf, useC
 import type { Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
 import { Screensaver } from "./screensaver";
+import { useSystem } from "../store";
 import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
 import type { IconName } from "../fb";
@@ -75,6 +76,7 @@ function DesktopIcon({ id, title, icon, selected, onSelect, onOpen }: IconProps)
 
 function Clock() {
   const C = useColors();
+  const h24 = useSystem((s) => s.clock24);
   const [now, setNow] = useState(wallClock());
   const classic = useClassic();
   useEffect(() => {
@@ -84,12 +86,12 @@ function Clock() {
   if (classic)
     return (
       <View style={{ height: 22, paddingX: 10, justifyContent: "center", bevel: "status" }}>
-        <Text style={{ fontSize: 12 }}>{formatTime(now, false)}</Text>
+        <Text style={{ fontSize: 12 }}>{formatTime(now, false, h24)}</Text>
       </View>
     );
   return (
     <View style={{ alignItems: "end", paddingX: 10 }}>
-      <Text style={{ fontWeight: "bold", fontSize: 14 }}>{formatTime(now, true)}</Text>
+      <Text style={{ fontWeight: "bold", fontSize: 14 }}>{formatTime(now, true, h24)}</Text>
       <Text style={{ fontSize: 11, color: C.subtext }}>{formatDate(now)}</Text>
     </View>
   );

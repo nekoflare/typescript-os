@@ -31,16 +31,19 @@ export function civil(ms: number): Civil {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-export function formatTime(ms: number, seconds: boolean): string {
+/** "15:04[:05]", or with `h24` off "3:04[:05] PM". */
+export function formatTime(ms: number, seconds: boolean, h24 = true): string {
   const c = civil(ms);
-  return seconds ? `${two(c.h)}:${two(c.m)}:${two(c.s)}` : `${two(c.h)}:${two(c.m)}`;
+  const rest = seconds ? `${two(c.m)}:${two(c.s)}` : two(c.m);
+  if (h24) return `${two(c.h)}:${rest}`;
+  return `${c.h % 12 || 12}:${rest} ${c.h < 12 ? "AM" : "PM"}`;
 }
 
 /** "Sat 28 Nov 2026" (and the time, if asked). */
-export function formatDate(ms: number, withTime = false): string {
+export function formatDate(ms: number, withTime = false, h24 = true): string {
   const c = civil(ms);
   const date = `${DAYS[c.weekday]} ${c.day} ${MONTHS[c.month - 1]} ${c.year}`;
-  return withTime ? `${date} ${formatTime(ms, true)}` : date;
+  return withTime ? `${date} ${formatTime(ms, true, h24)}` : date;
 }
 
 /** 3725000 -> "1h 2m 5s" */
