@@ -201,6 +201,9 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Link the runtime as LLVM bitcode so operators can be inlined
 - [x] Built-ins in `builtins.c` (Object, Function, Array, String, Number, Boolean) and `map.c`, set up by `jsos_runtime_init` (called first thing in `jsos_main`)
 - [ ] Built-in method calls (`[].push`) hit a prototype inline cache, but through a C call (see Inline caches)
+- [ ] A class with more than 64 methods gets a dictionary prototype (MAX_SHAPED), so every method call on it misses the caches and hashes its way through `jsos_get` (the AML interpreter hit this at 68 methods: about a third of its time). Prototypes could be allowed more, or classes' prototypes kept shaped
+- [ ] A typed array's `.length` (and other prototype getters) takes the generic `jsos_get` path on every read, where compiled code can't prove the view (typed.rs); a fast path in `jsos_get_ic` for typed arrays' and arrays' length would help any byte-parsing code
+- [ ] Constructing a derived class goes through `jsos_super_construct`/`jsos_super_bind`/`jsos_derived_return`, several times the cost of a base class (the AML objects stopped extending `Obj` for it)
 
 ## Compiler: infrastructure
 
@@ -305,6 +308,8 @@ Drivers are TypeScript (`kernel/src/hw/`); C (`kernel/platform/hw.c`) only does 
 - [ ] AML: one thread, so Acquire always succeeds (mutexes only count), Wait on an Event that isn't signalled times out at once, and Sleep/Stall spin
 - [ ] AML: nothing reads `_PRT`, `_CRS`/`_PRS` (no resource template decoder) or sets link devices yet; Notify values other than the power button's are only printed (no device check/eject, no thermal zones); no `_PRW` wake GPEs, `_TTS`, S1-S4, sleep button or RTC alarm handling (they're logged); hardware-reduced ACPI (the GED device, sleep control/status registers) has no events
 - [ ] AML: a load error skips the rest of the Scope/Device body it's in (uACPI aborts the table); method errors fail the evaluation (printed) and leave whatever it had done
+- [x] AML speed: load + init of QEMU's q35 DSDT under jsosc went from 2.62 to 1.17 ms (an in-kernel bench with `profileStart`): the Interpreter kept under 64 methods (see Runtime), bytecode reads without `Uint8Array.length`, name segments made into strings once, no `extends Obj`, slots and child maps made when first needed, small U64s shared, `walk` with forEach
+- [ ] AML speed, left: allocation is most of what remains (memset/GC: `Name` objects and their segment arrays per name, an `Integer` and often a `U64` per constant, a `Ref` per Store target); Integers for constants could be shared if Name() copied them; PCI_Config reads through ECAM are VM exits
 - [x] 2. PCI over ECAM in TS (`src/hw/pci.ts`): buses walked from bus 0 through bridges, multi-function devices, BARs (sized, 64-bit), capability lists, vendor/device/class names (a small table); the Devices app, `lspci` and `acpi` in the terminal
 - [x] 3. IDT and CPU exceptions in C (`platform/irq.c`, built `-mgeneral-regs-only`): a crash report (vector, RIP, CR2 and what kind of access, error code, registers) on serial and the screen instead of a triple fault; `crash --yes` in the terminal shows it
 - [ ] Exceptions run on the faulting stack: a kernel stack overflow double-faults into a triple fault. Needs our own GDT with a TSS and an IST stack for #DF (and NMI, #MC)

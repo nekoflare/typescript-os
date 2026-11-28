@@ -10,9 +10,10 @@ import { print, timeNow } from "jsos:intrinsics";
 import { acpi } from "../acpi";
 import type { TableHeader } from "../acpi";
 import { Phys } from "../io";
-import { AmlError, Interpreter } from "./interpreter";
+import { AmlError, Interpreter, describe } from "./interpreter";
 import type { Table } from "./interpreter";
-import { DEVICE, INTEGER, Integer, METHOD, Node, Obj, PACKAGE, POWER_RESOURCE, PROCESSOR, Package, REFERENCE, REGION, Ref, Region, THERMAL_ZONE, walk } from "./objects";
+import type { Obj } from "./objects";
+import { DEVICE, INTEGER, Integer, METHOD, Node, PACKAGE, POWER_RESOURCE, PROCESSOR, Package, REFERENCE, REGION, Ref, Region, THERMAL_ZONE, walk } from "./objects";
 import { spaceSupported } from "./regions";
 import * as U from "./u64";
 
@@ -253,13 +254,12 @@ export function namespaceLines(path: string, depth: number): string[] {
   walk(top, (n, d) => {
     let pad = "";
     for (let i = 0; i < d; i++) pad += "  ";
-    out.push(`${pad}${d === 0 ? n.path() : n.name} ${it.describe(n.obj)}`);
+    out.push(`${pad}${d === 0 ? n.path() : n.name} ${describe(n.obj)}`);
     return d < depth;
   });
   return out;
 }
 
 export function describeValue(o: Obj): string {
-  const it = interp;
-  return it === null ? "" : it.describe(o);
+  return describe(o);
 }

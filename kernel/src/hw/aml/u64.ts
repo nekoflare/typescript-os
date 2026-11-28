@@ -15,10 +15,15 @@ export const ZERO = new U64(0, 0);
 export const ONE = new U64(0, 1);
 export const ONES = new U64(0xffffffff, 0xffffffff);
 
+// 0-255, made once: bytes, small constants and counts are most of AML's integers.
+const SMALL: U64[] = [ZERO, ONE];
+for (let i = 2; i < 256; i++) SMALL.push(new U64(0, i));
+
 /** From a number (wrapped modulo 2^64; exact for |n| < 2^53). */
 export function u64(n: number): U64 {
   if (n < 0) return neg(u64(-n));
-  if (n < TWO_32) return n === 0 ? ZERO : new U64(0, n >>> 0);
+  if (n < 256 && (n | 0) === n) return SMALL[n];
+  if (n < TWO_32) return new U64(0, n >>> 0);
   const hi = Math.floor(n / TWO_32);
   return new U64(hi % TWO_32 >>> 0, (n - hi * TWO_32) >>> 0);
 }

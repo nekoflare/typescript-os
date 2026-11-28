@@ -45,41 +45,52 @@ export function typeName(type: number): string {
   return type === REFERENCE ? "Reference" : (TYPE_NAMES[type] ?? "type " + type);
 }
 
-/** Anything AML can hold: in the namespace, a local, an argument, a package element. */
-export class Obj {
+/**
+ * Anything AML can hold: in the namespace, a local, an argument, a package
+ * element. The classes below don't extend a base class: constructing a
+ * derived class takes jsosc's generic path (super_construct), several times
+ * slower, and the interpreter makes a lot of them.
+ */
+export interface Obj {
+  readonly type: number;
+}
+
+/** Objects with nothing but a type: Debug, Uninitialized. */
+class Special implements Obj {
   constructor(readonly type: number) {}
 }
 
-export class Integer extends Obj {
+export class Integer implements Obj {
+  readonly type: number = INTEGER;
   constructor(public v: U64) {
-    super(INTEGER);
   }
 }
 
-export class Str extends Obj {
+export class Str implements Obj {
+  readonly type: number = STRING;
   /** A name in a package (kept as its path, resolved when used, as NT does), relative to `scope`. */
   scope: Node | null = null;
   constructor(public s: string) {
-    super(STRING);
   }
 }
 
-export class Buffer extends Obj {
+export class Buffer implements Obj {
+  readonly type: number = BUFFER;
   constructor(public data: Uint8Array) {
-    super(BUFFER);
   }
 }
 
-export class Package extends Obj {
+export class Package implements Obj {
+  readonly type: number = PACKAGE;
   constructor(public items: Obj[]) {
-    super(PACKAGE);
   }
 }
 
 /** What a native method (\_OSI, ...) is: it gets the arguments, returns the result. */
 export type NativeMethod = (args: Obj[]) => Obj;
 
-export class Method extends Obj {
+export class Method implements Obj {
+  readonly type: number = METHOD;
   /** Bytecode, [start, end) of `code`, for AML methods. */
   code: Uint8Array | null = null;
   start = 0;
@@ -96,23 +107,20 @@ export class Method extends Obj {
     readonly serialized: boolean,
     readonly syncLevel: number,
   ) {
-    super(METHOD);
   }
 }
 
-export class Mutex extends Obj {
+export class Mutex implements Obj {
+  readonly type: number = MUTEX;
   /** How many times it's held (one thread: only the depth matters). */
   depth = 0;
   constructor(readonly syncLevel: number) {
-    super(MUTEX);
   }
 }
 
-export class Event extends Obj {
+export class Event implements Obj {
+  readonly type: number = EVENT;
   count = 0;
-  constructor() {
-    super(EVENT);
-  }
 }
 
 // Address spaces (RegionSpace).
@@ -129,7 +137,8 @@ export const SPACE_GSB = 9;
 export const SPACE_PCC = 10;
 export const SPACE_TABLE = 0x100; // DataTableRegion (memory, but read-only)
 
-export class Region extends Obj {
+export class Region implements Obj {
+  readonly type: number = REGION;
   /** PCI_Config regions: the function's address, worked out on first use. */
   pci: { segment: number; bus: number; device: number; fn: number } | null = null;
   /** SystemMemory: mapped for physRead/physWrite yet. */
@@ -140,7 +149,6 @@ export class Region extends Obj {
     readonly length: number,
     readonly node: Node,
   ) {
-    super(REGION);
   }
 }
 
@@ -159,7 +167,8 @@ export const FIELD_NORMAL = 0;
 export const FIELD_INDEX = 1;
 export const FIELD_BANK = 2;
 
-export class FieldUnit extends Obj {
+export class FieldUnit implements Obj {
+  readonly type: number = FIELD_UNIT;
   region: Region | null = null;
   /** IndexField: the index and data registers. */
   index: FieldUnit | null = null;
@@ -178,27 +187,24 @@ export class FieldUnit extends Obj {
     readonly lock: boolean,
     readonly update: number,
   ) {
-    super(FIELD_UNIT);
   }
 }
 
-export class BufferField extends Obj {
+export class BufferField implements Obj {
+  readonly type: number = BUFFER_FIELD;
   constructor(
     readonly buffer: Buffer,
     readonly bitOffset: number,
     readonly bitLength: number,
   ) {
-    super(BUFFER_FIELD);
   }
 }
 
 /** Devices, processors, power resources, thermal zones: scopes with a type. */
-export class Scoped extends Obj {
+export class Scoped implements Obj {
   /** Processor: ID, PBLK address and length. PowerResource: system level, resource order. */
   info: number[] = [];
-  constructor(type: number) {
-    super(type);
-  }
+  constructor(readonly type: number) {}
 }
 
 export const REF_NAMED = 0; // a namespace node: stores convert to its object's type
@@ -212,7 +218,8 @@ export const REF_ARG = 6; // stores overwrite it, or the object a reference it h
 export const REF_DEBUG = 7;
 
 /** An object reference: RefOf, Index, CondRefOf's result. */
-export class Ref extends Obj {
+export class Ref implements Obj {
+  readonly type: number = REFERENCE;
   node: Node | null = null;
   slot: Slot | null = null;
   pkg: Package | null = null;
@@ -220,21 +227,23 @@ export class Ref extends Obj {
   str: Str | null = null;
   index = 0;
   constructor(readonly kind: number) {
-    super(REFERENCE);
   }
 }
 
-export const DEBUG_OBJECT = new Obj(DEBUG);
-export const UNINITIALIZED = new Obj(UNINIT);
+export const DEBUG_OBJECT: Obj = new Special(DEBUG);
+export const UNINITIALIZED: Obj = new Special(UNINIT);
 
 /** Something that holds an object: a local, an argument. */
 export class Slot {
   obj: Obj = UNINITIALIZED;
 }
 
+// What a node without children has: shared, never added to (add() makes the node its own map).
+const NO_CHILDREN = new Map<string, Node>();
+
 /** A name in the ACPI namespace. */
 export class Node {
-  readonly children = new Map<string, Node>();
+  children = NO_CHILDREN;
   obj: Obj = UNINITIALIZED;
   /** Created by a method that's running: it goes when the method returns. */
   temporary = false;
@@ -256,6 +265,7 @@ export class Node {
 
   add(name: string): Node {
     const n = new Node(name, this);
+    if (this.children === NO_CHILDREN) this.children = new Map<string, Node>();
     this.children.set(name, n);
     return n;
   }
@@ -268,5 +278,6 @@ export class Node {
 /** Visits `node` and everything under it, parents before children; `visit` returning false skips a node's children. */
 export function walk(node: Node, visit: (n: Node, depth: number) => boolean, depth = 0): void {
   if (!visit(node, depth)) return;
-  for (const c of node.children.values()) walk(c, visit, depth + 1);
+  // forEach, not for...of: no iterator results to allocate, no handler to set up per node.
+  if (node.children.size !== 0) node.children.forEach((c) => walk(c, visit, depth + 1));
 }
