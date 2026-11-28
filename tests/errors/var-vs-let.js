@@ -1,4 +1,4 @@
-// error 5:9: `var x` conflicts with a lexical declaration
+// error 5:9: Identifier `x` has already been declared
 function f() {
   {
     let x = 1;

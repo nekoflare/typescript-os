@@ -21,6 +21,18 @@ fn line_col(source: &str, offset: u32) -> (usize, usize) {
     (line, col)
 }
 
+fn report<'d>(input: &str, source: &str, diagnostics: impl Iterator<Item = &'d oxc_diagnostics::OxcDiagnostic>, kind: &str) {
+    for d in diagnostics {
+        match d.labels.last() {
+            Some(l) => {
+                let (line, col) = line_col(source, l.offset() as u32);
+                eprintln!("{input}:{line}:{col}: {kind}: {d}");
+            }
+            None => eprintln!("{input}: {kind}: {d}"),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (input, output) = match args.as_slice() {
@@ -43,21 +55,18 @@ fn main() -> ExitCode {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &source, SourceType::mjs()).parse();
     if !parsed.diagnostics.is_empty() {
-        for d in parsed.diagnostics.iter() {
-            match d.labels.first() {
-                Some(l) => {
-                    let (line, col) = line_col(&source, l.offset());
-                    eprintln!("{input}:{line}:{col}: syntax error: {d}");
-                }
-                None => eprintln!("{input}: syntax error: {d}"),
-            }
-        }
+        report(&input, &source, parsed.diagnostics.iter(), "syntax error");
         return ExitCode::FAILURE;
     }
 
-    // Scopes, symbols and references. Its early errors aren't reported yet:
-    // codegen checks the ones it relies on itself (see TODO.md).
-    let scoping = oxc_semantic::SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    // Scopes, symbols and references, and the early errors the parser
+    // leaves to it (redeclarations, labels, `break` targets, ...).
+    let semantic = oxc_semantic::SemanticBuilder::new().with_check_syntax_error(true).build(&parsed.program);
+    if !semantic.diagnostics.is_empty() {
+        report(&input, &source, semantic.diagnostics.iter(), "error");
+        return ExitCode::FAILURE;
+    }
+    let scoping = semantic.semantic.into_scoping();
     let ir = match codegen::Compiler::new(&source, &scoping).compile(&parsed.program) {
         Ok(ir) => ir,
         Err(e) => {

@@ -1,2 +1,2 @@
-// error 2:1: `break` outside a loop or switch
+// error 2:1: Illegal break statement
 break;

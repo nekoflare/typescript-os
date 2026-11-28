@@ -800,8 +800,11 @@ impl FnCtx {
     }
 
     fn declare(&mut self, span: Span, name: &str, constant: bool, init: Init) -> Result<Binding> {
+        // oxc_semantic rejects real redeclarations; what is left here is
+        // legal but not supported (two function declarations of one name
+        // in a body, where the last should win).
         if self.scopes.last().unwrap().contains_key(name) {
-            return err(span, format!("redeclaration of `{name}`"));
+            return err(span, format!("declaring `{name}` twice in one scope is not supported yet"));
         }
         let numeric = self.numeric.contains(&span);
         let b = self.new_binding(name, constant, init, numeric);
@@ -873,12 +876,12 @@ impl<'s> Compiler<'s> {
                 }
                 _ => {
                     if let Some(f) = top_level_function(stmt) {
-                        self.register_function(f)?;
+                        self.register_function(f);
                     }
                 }
             }
         }
-        self.register_module_bindings(program)?;
+        self.register_module_bindings(program);
 
         // Pass 2: top-level function bodies.
         for stmt in &program.body {
@@ -985,36 +988,29 @@ impl<'s> Compiler<'s> {
         desc
     }
 
-    fn register_function(&mut self, f: &Function) -> Result<()> {
+    fn register_function(&mut self, f: &Function) {
         let id = f.id.as_ref().unwrap();
         let name = id.name.to_string();
-        if self.module_bindings.contains_key(&name) {
-            return err(id.span, format!("duplicate function `{name}`"));
-        }
         let ptr = self.module_global(&name, UNDEFINED);
         let direct = (!self.assigned.contains(&name)).then(|| Direct::Function(format!("@\"js.{name}\"")));
         self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None });
         self.module_functions.insert(name);
-        Ok(())
     }
 
-    fn register_module_bindings(&mut self, program: &Program) -> Result<()> {
-        // (span, name, constant, lexical)
-        let mut names: Vec<(Span, String, bool, bool)> = Vec::new();
+    fn register_module_bindings(&mut self, program: &Program) {
+        // (name, constant, lexical)
+        let mut names: Vec<(String, bool, bool)> = Vec::new();
         for stmt in &program.body {
-            for (span, name, constant) in lexical_names(stmt) {
-                names.push((span, name, constant, true));
+            for (_, name, constant) in lexical_names(stmt) {
+                names.push((name, constant, true));
             }
         }
-        for (span, name) in var_names(&program.body) {
-            names.push((span, name, false, false));
+        for (_, name) in var_names(&program.body) {
+            names.push((name, false, false));
         }
-        for (span, name, constant, lexical) in names {
-            if self.module_functions.contains(&name) {
-                return err(span, format!("`{name}` is already declared as a function"));
-            }
+        for (name, constant, lexical) in names {
             if self.module_bindings.contains_key(&name) {
-                continue; // `var` twice is fine; `let` clashes are reported in pass 3
+                continue; // `var` twice (oxc_semantic rejects the other clashes)
             }
             // Functions may run before a top-level `let` does, so they check
             // for `HOLE` at run time.
@@ -1022,7 +1018,6 @@ impl<'s> Compiler<'s> {
             let ptr = self.module_global(&name, value);
             self.module_bindings.insert(name, Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None });
         }
-        Ok(())
     }
 
     /// A static descriptor for function code `code`. Returns its global.
@@ -1665,12 +1660,8 @@ impl<'s> Compiler<'s> {
                     Some(name) => l.labels.iter().any(|n| n == name),
                     None => l.unlabeled,
                 });
-                let Some(target) = target else {
-                    return match label {
-                        Some(name) => err(s.span, format!("undefined label `{name}`")),
-                        None => err(s.span, "`break` outside a loop or switch"),
-                    };
-                };
+                // oxc_semantic checks that every break has a target.
+                let Some(target) = target else { return err(s.span, "internal error: no target for `break`") };
                 let (label, depth) = (target.break_label.clone(), target.cleanups);
                 self.exit(cx, depth, Exit::Label(label));
             }
@@ -1679,21 +1670,14 @@ impl<'s> Compiler<'s> {
                 let target = cx.loops.iter().rev().find(|l| {
                     l.continue_label.is_some() && label.is_none_or(|n| l.labels.iter().any(|x| x == n))
                 });
-                let Some(target) = target else {
-                    return match label {
-                        Some(name) => err(s.span, format!("`continue` label `{name}` does not name an enclosing loop")),
-                        None => err(s.span, "`continue` outside a loop"),
-                    };
-                };
+                // oxc_semantic checks that every continue has a loop to go to.
+                let Some(target) = target else { return err(s.span, "internal error: no target for `continue`") };
                 let (label, depth) = (target.continue_label.clone().unwrap(), target.continue_cleanups);
                 self.exit(cx, depth, Exit::Label(label));
             }
             Statement::LabeledStatement(s) => {
-                let name = s.label.name.to_string();
-                if cx.loops.iter().any(|l| l.labels.contains(&name)) || cx.pending_labels.contains(&name) {
-                    return err(s.label.span, format!("label `{name}` is already declared"));
-                }
-                cx.pending_labels.push(name);
+                // oxc_semantic rejects duplicate labels.
+                cx.pending_labels.push(s.label.name.to_string());
                 if is_loop(&s.body) || matches!(s.body, Statement::LabeledStatement(_)) {
                     // The loop picks the labels up so `continue label` works.
                     self.stmt(cx, &s.body)?;
@@ -2230,13 +2214,6 @@ impl<'s> Compiler<'s> {
     /// the declaration is just an assignment (or nothing, without initialiser).
     fn var_var_decl(&mut self, cx: &mut FnCtx, v: &VariableDeclaration) -> Result<()> {
         for d in &v.declarations {
-            let mut names = Vec::new();
-            pattern_names(&d.id, &mut names);
-            for (span, name) in &names {
-                if cx.scopes[cx.fn_scope + 1..].iter().any(|s| s.contains_key(name.as_str())) {
-                    return err(*span, format!("`var {name}` conflicts with a lexical declaration"));
-                }
-            }
             if let Some(e) = &d.init {
                 let v = self.init_expr(cx, e, &d.id)?;
                 self.bind_pattern(cx, &d.id, &v, Bind::Var)?;

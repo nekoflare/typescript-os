@@ -1,4 +1,4 @@
-// error 3:3: undefined label `nope`
+// error 3:9: Use of undefined label
 while (true) {
   break nope;
 }

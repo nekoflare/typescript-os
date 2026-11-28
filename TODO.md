@@ -182,7 +182,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 
 - [x] Compile-error tests (`tests/errors/*.js`, first line `// error LINE:COL: MESSAGE`)
 - [x] `oxc_semantic` runs after parsing: its symbols and references drive the numeric-locals analysis (`numeric.rs`)
-- [ ] Report `oxc_semantic`'s early errors (redeclarations, etc.) instead of re-checking them by hand; codegen still resolves names itself, by name and scope, where it could use the symbols
+- [x] `oxc_semantic`'s early errors (redeclarations, labels, `break`/`continue` targets, ...) are reported, all of them, instead of jsosc's hand-written checks
+- [ ] Codegen still resolves names itself, by name and scope, where it could use the symbols
 - [ ] Report more than the first error
 - [ ] test262 harness
 - [x] x86-64 data layout in the emitted IR; code generated for x86-64-v3 via `-march`
