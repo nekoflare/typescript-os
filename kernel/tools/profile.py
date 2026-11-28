@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 # Reads the sampling profile `make perf` leaves in build/perf.txt ("profile:
-# rip count" lines, from profileDump) and prints where the time went: by
-# part of the kernel (the compiled TypeScript, the C runtime, Yoga, the rest
-# of the platform layer), then by function, with build/jsos.elf's symbols.
+# rip ret1 ret2 ..." lines, from profileDump: where the CPU was and the
+# return addresses up the stack) and prints where the time went: by part of
+# the kernel (the compiled TypeScript, the C runtime, Yoga, the rest of the
+# platform layer), by function on its own (self) and with what it called
+# (inclusive), and for the functions given with --callers (default: the
+# busiest runtime functions), the compiled TypeScript that called them.
 # Run from kernel/ after make perf:
-#   python3 tools/profile.py [how many functions, default 40]
+#   python3 tools/profile.py [-n how many, default 30] [--callers NAME ...]
+import argparse
 import bisect
+import collections
 import glob
 import subprocess
 import sys
 
-TOP = int(sys.argv[1]) if len(sys.argv) > 1 else 40
+ap = argparse.ArgumentParser()
+ap.add_argument("-n", type=int, default=30)
+ap.add_argument("--callers", nargs="*")
+args = ap.parse_args()
 
 
 def symbols(path):
@@ -33,36 +41,61 @@ for part, objs in PARTS:
     for o in objs:
         for _, name in symbols(o):
             part_of.setdefault(name, part)
+part = lambda name: part_of.get(name, "platform")
 
 funcs = sorted(symbols("build/jsos.elf"))
 starts = [a for a, _ in funcs]
 
-samples = {}
+
+def name_at(addr):
+    i = bisect.bisect_right(starts, addr) - 1
+    return funcs[i][1] if i >= 0 else "?"
+
+
+stacks = []
 lost = 0
 for line in open("build/perf.txt", errors="replace"):
     if not line.startswith("profile: "):
         continue
-    f = line.split()
-    if f[1] == "lost":
-        lost = int(f[2], 16)
+    f = line.split()[1:]
+    if f[0] == "lost":
+        lost = int(f[1], 16)
         continue
-    rip, n = int(f[1], 16), int(f[2], 16)
-    i = bisect.bisect_right(starts, rip) - 1
-    name = funcs[i][1] if i >= 0 else "?"
-    samples[name] = samples.get(name, 0) + n
+    addrs = [int(a, 16) for a in f]
+    # Return addresses point after the call: look up the byte before.
+    stacks.append([name_at(addrs[0])] + [name_at(a - 1) for a in addrs[1:]])
 
-total = sum(samples.values())
+total = len(stacks)
 if not total:
     sys.exit("no samples in build/perf.txt (run make perf first)")
-print(f"{total} samples" + (f" ({lost} lost: the table was full)" if lost else ""))
+pct = lambda n: f"{100 * n / total:6.2f}%"
+print(f"{total} samples" + (f" ({lost} lost: the buffer was full)" if lost else ""))
 
-by_part = {}
-for name, n in samples.items():
-    p = part_of.get(name, "platform")
-    by_part[p] = by_part.get(p, 0) + n
-print()
-for p, n in sorted(by_part.items(), key=lambda x: -x[1]):
-    print(f"{100 * n / total:6.2f}%  {p}")
-print()
-for name, n in sorted(samples.items(), key=lambda x: -x[1])[:TOP]:
-    print(f"{100 * n / total:6.2f}%  {name}  ({part_of.get(name, 'platform')})")
+self_time = collections.Counter(s[0] for s in stacks)
+inclusive = collections.Counter(n for s in stacks for n in set(s))
+by_part = collections.Counter(part(s[0]) for s in stacks)
+
+print("\nby part (self)")
+for p, n in by_part.most_common():
+    print(f"{pct(n)}  {p}")
+print("\nself")
+for name, n in self_time.most_common(args.n):
+    print(f"{pct(n)}  {name}  ({part(name)})")
+print("\ninclusive")
+for name, n in inclusive.most_common(args.n):
+    print(f"{pct(n)}  {name}  ({part(name)})")
+
+targets = args.callers
+if targets is None:
+    targets = [n for n, _ in self_time.most_common() if part(n) == "C runtime"][:6]
+for t in targets:
+    callers = collections.Counter()
+    for s in stacks:
+        if t not in s:
+            continue
+        above = s[s.index(t) + 1 :]
+        ts = next((n for n in above if part(n) == "compiled TypeScript"), "(no TypeScript caller)")
+        callers[ts] += 1
+    print(f"\n{t}: {pct(inclusive[t])} inclusive, from")
+    for name, n in callers.most_common(12):
+        print(f"  {pct(n)}  {name}")

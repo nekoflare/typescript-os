@@ -28,6 +28,13 @@ extern struct jsos_level_line jsos_irq_level[256];
 void jsos_profile_start(uint64_t period);
 void jsos_profile_dump(void);
 
+// The kernel's only stack (boot.c), in .bss with no guard page: running past
+// its end overwrites what lies below it (deep recursion with try blocks
+// needs about 220 bytes a call in compiled code). Stack walks (irq.c) stay
+// inside it.
+#define KERNEL_STACK_SIZE 0x400000
+extern uint8_t kernel_stack[KERNEL_STACK_SIZE];
+
 // For reports: a line on COM1 (boot.c).
 void jsos_serial_puts(const char *s);
 

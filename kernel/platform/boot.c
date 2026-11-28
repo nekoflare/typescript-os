@@ -165,7 +165,7 @@ void jsos_platform_free(void *p, size_t bytes) { release((uintptr_t)p, bytes); }
 
 // ---------------------------------------------------------------- entry
 
-#define STACK_SIZE 0x100000
+#define STACK_SIZE KERNEL_STACK_SIZE  // irq.h
 #define STR_(x) #x
 #define STR(x) STR_(x)
 // Not static: _start refers to these by name.

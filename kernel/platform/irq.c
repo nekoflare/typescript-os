@@ -69,6 +69,24 @@ __asm__(
     "  iretq\n");
 extern char jsos_isr_stubs[];
 
+// ---------------------------------------------------------------- stack walking
+
+// Return addresses up the frame pointer chain from rbp `bp` (everything is
+// built with frame pointers): each frame is [caller's rbp, return address].
+// A frame pointer is believed while it stays on the stack and goes up.
+static int walk_stack(uint64_t bp, uint64_t *out, int max) {
+  uint64_t lo = (uint64_t)kernel_stack, hi = lo + KERNEL_STACK_SIZE;
+  int n = 0;
+  while (n < max && bp >= lo && bp + 16 <= hi && !(bp & 7)) {
+    uint64_t *fp = (uint64_t *)bp;
+    if (fp[1] < 0xffffffff80000000ull) break;
+    out[n++] = fp[1];
+    if (fp[0] <= bp) break;
+    bp = fp[0];
+  }
+  return n;
+}
+
 // ---------------------------------------------------------------- exceptions
 
 static const char *const EXCEPTIONS[32] = {
@@ -156,6 +174,19 @@ _Noreturn static void exception(frame *f) {
   regs[r] = 0;
   jsos_serial_puts(regs);
   jsos_serial_puts("\n");
+  // Where it was called from (symbolize with llvm-addr2line -f -e build/jsos.elf).
+  uint64_t calls[24];
+  int nc = walk_stack(f->rbp, calls, 24);
+  char bt[REPORT];
+  size_t b = 0;
+  put(bt, &b, "backtrace:");
+  for (int i = 0; i < nc; i++) {
+    put(bt, &b, " ");
+    put_hex(bt, &b, calls[i]);
+  }
+  put(bt, &b, "\n");
+  bt[b] = 0;
+  jsos_serial_puts(bt);
   jsos_fb_panic(head, regs);
   jsos_trap(head);
 }
@@ -192,41 +223,39 @@ void jsos_irq(uint64_t vector) {
 
 // ---------------------------------------------------------------- sampling profiler
 
-// profileStart(hz) (hw.c): the LAPIC timer (TSC-deadline mode, on TIMER_VECTOR in
-// src/hw/irq.ts), re-armed on every tick, counts where the CPU was; then
-// profileDump() prints each address and its count for tools/profile.py.
-// Only for make perf: the scripted session runs on the virtual clock, so
-// nothing else (irqWait) uses the timer. Counted in an open-addressing
-// table, so a long session needs no big buffer.
+// profileStart(hz) (hw.c): the LAPIC timer (TSC-deadline mode, on
+// TIMER_VECTOR in src/hw/irq.ts), re-armed on every tick, records where the
+// CPU was and the return addresses up the stack (walk_stack); profileDump() prints them for
+// tools/profile.py. Only for make perf: the scripted session runs on the
+// virtual clock, so nothing else (irqWait) uses the timer.
 #define PROFILE_VECTOR 0x40
-#define PROFILE_SLOTS (1 << 16)
+#define PROFILE_SAMPLES 32768
+#define PROFILE_DEPTH 16
 #define TSC_DEADLINE_MSR 0x6E0
-static struct {
-  uint64_t rip, n;
-} profile[PROFILE_SLOTS];
+static uint64_t profile[PROFILE_SAMPLES][PROFILE_DEPTH];
+static uint32_t profile_count;
 static uint64_t profile_period, profile_lost;
 
 static inline void arm(uint64_t at) {
   __asm__ volatile("wrmsr" ::"c"(TSC_DEADLINE_MSR), "a"((uint32_t)at), "d"((uint32_t)(at >> 32)) : "memory");
 }
 
-static void profile_tick(uint64_t rip) {
-  uint32_t i = (uint32_t)((rip * 0x9E3779B97F4A7C15ull) >> 48);
-  for (uint32_t probes = 0; probes < 64; probes++, i = (i + 1) & (PROFILE_SLOTS - 1)) {
-    if (profile[i].rip == rip || profile[i].rip == 0) {
-      profile[i].rip = rip;
-      profile[i].n++;
-      goto counted;
-    }
+static void profile_tick(frame *f) {
+  if (profile_count < PROFILE_SAMPLES) {
+    uint64_t *out = profile[profile_count++];
+    out[0] = f->rip;
+    int n = 1 + walk_stack(f->rbp, out + 1, PROFILE_DEPTH - 1);
+    while (n < PROFILE_DEPTH) out[n++] = 0;
+  } else {
+    profile_lost++;
   }
-  profile_lost++;
-counted:
   arm(rdtsc() + profile_period);
   if (jsos_lapic) jsos_lapic[LAPIC_EOI] = 0;
 }
 
 void jsos_profile_start(uint64_t period) {
   profile_period = period;
+  profile_count = 0;
   arm(rdtsc() + period);
 }
 
@@ -234,17 +263,16 @@ void jsos_profile_dump(void) {
   profile_period = 0;
   arm(0);  // disarms
   char line[REPORT];
-  for (uint32_t i = 0; i < PROFILE_SLOTS; i++) {
-    if (!profile[i].n) continue;
+  for (uint32_t i = 0; i < profile_count; i++) {
     size_t n = 0;
-    put(line, &n, "profile: ");
-    put_hex(line, &n, profile[i].rip);
-    put(line, &n, " ");
-    put_hex(line, &n, profile[i].n);
+    put(line, &n, "profile:");
+    for (int d = 0; d < PROFILE_DEPTH && profile[i][d]; d++) {
+      put(line, &n, " ");
+      put_hex(line, &n, profile[i][d]);
+    }
     put(line, &n, "\n");
     line[n] = 0;
     jsos_serial_puts(line);
-    profile[i].rip = profile[i].n = 0;
   }
   size_t n = 0;
   put(line, &n, "profile: lost ");
@@ -258,7 +286,7 @@ void jsos_profile_dump(void) {
 
 __attribute__((used)) void jsos_interrupt(frame *f) {
   if (f->vector < 32) exception(f);
-  if (f->vector == PROFILE_VECTOR && profile_period) return profile_tick(f->rip);
+  if (f->vector == PROFILE_VECTOR && profile_period) return profile_tick(f);
   jsos_irq(f->vector);
 }
 

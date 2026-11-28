@@ -23,9 +23,10 @@ PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
 
+# Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-mno-red-zone -mcmodel=kernel -Wall -Wextra -Wno-override-module
+	-mno-red-zone -mcmodel=kernel -fno-omit-frame-pointer -Wall -Wextra -Wno-override-module
 # C++ (Yoga and its glue): the host's libstdc++ headers, so a Linux target
 # (the same ABI), and none of what needs a C++ runtime: exceptions, RTTI,
 # thread-safe statics (platform/cxx.cpp has the rest). No static constructors
@@ -36,7 +37,7 @@ CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 CXXFLAGS := --target=x86_64-unknown-linux-gnu -std=c++20 -march=x86-64-v3 -O2 -g -DNDEBUG -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
 	-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-asynchronous-unwind-tables \
 	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-mno-red-zone -mcmodel=kernel -Wall -Wextra -I $(YOGA_DIR)
+	-mno-red-zone -mcmodel=kernel -fno-omit-frame-pointer -Wall -Wextra -I $(YOGA_DIR)
 LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 -T linker.ld
 
 # KVM only (the host CPU must have x86-64-v3); no TCG.
