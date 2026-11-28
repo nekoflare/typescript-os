@@ -138,13 +138,22 @@ NATIVE(object_is_prototype_of, "isPrototypeOf", 1) {
     if (p == self) return JS_TRUE;
   return JS_FALSE;
 }
+JSOS_STATIC_STRING(s_enumerable, "enumerable");
+
 NATIVE(object_property_is_enumerable, "propertyIsEnumerable", 1) {
-  // Own properties are enumerable unless built in (on a prototype) or virtual.
-  if (!jsos_has_own(self, ARG(0))) return JS_FALSE;
-  jsval keys = jsos_own_keys(self), k = jsos_to_string(ARG(0));
-  for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++)
-    if (jsos_string_eq(jsos_array_at_raw(keys, i), k)) return JS_TRUE;
-  return JS_FALSE;
+  // An object's own property's [[Enumerable]], whatever the key (symbols too).
+  if (js_is_object(self)) {
+    jsval d = jsos_own_property_descriptor(self, ARG(0));
+    if (d == JS_UNDEFINED) return JS_FALSE;
+    return js_bool(jsos_truthy(jsos_get(d, JSOS_STR(s_enumerable))));
+  }
+  // A primitive's (no wrapper objects yet): a string's indices are its
+  // only enumerable own properties.
+  if (!js_is_string(self) || js_is_symbol(ARG(0))) return JS_FALSE;
+  jsval k = jsos_to_string(ARG(0));
+  double n = js_as_double(jsos_to_number(k));
+  return js_bool(n >= 0 && n < jsos_string_length(self) && n == (double)(uint64_t)n &&
+                 jsos_string_eq(jsos_to_string(jsos_num(n)), k));
 }
 
 static jsval to_object(jsval v) {

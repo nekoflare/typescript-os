@@ -1,0 +1,16 @@
+a: true
+b: false
+g: true
+missing: false
+toString: false
+3: true
+3: true
+Symbol(s): true
+Symbol(hidden): false
+Symbol(other): false
+inherited: false
+array: true false
+function: false false
+built-in: false false false
+string: true false false
+key converted: true
