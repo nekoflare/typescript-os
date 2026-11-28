@@ -63,7 +63,10 @@ CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 .SECONDARY:
 all: build/jsos.iso
 
+# From scratch: a deleted source's old .js would otherwise stay and still be
+# bundled (apps/minesweeper.js shadowed apps/minesweeper/index.js).
 build/js/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json
+	rm -rf build/js
 	node_modules/.bin/tsc -p .
 
 # Cargo knows when jsosc is out of date.

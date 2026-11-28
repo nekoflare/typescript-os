@@ -2,6 +2,7 @@
 // which one is focused, and what can happen to them. The shell keeps it in
 // a reducer; components reach the actions through WMContext.
 import { createContext, useContext } from "react";
+import type { ReactNode } from "react";
 import { log } from "./log";
 
 export type Win = {
@@ -23,7 +24,7 @@ export type WMAction =
   | { type: "close"; id: number }
   | { type: "focus"; id: number }
   | { type: "move"; id: number; x: number; y: number }
-  | { type: "resize"; id: number; w: number; h: number }
+  | { type: "resize"; id: number; w: number; h: number; exact?: boolean }
   | { type: "minimize"; id: number }
   | { type: "maximize"; id: number }
   | { type: "title"; id: number; title: string }
@@ -77,6 +78,15 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
     case "area":
       return a.w === s.area.w && a.h === s.area.h ? s : { ...s, area: { w: a.w, h: a.h } };
     case "resize":
+      if (a.exact)
+        // An app sizing its own window (Minesweeper to its field): any size,
+        // moved back onto the desktop if it now sticks out.
+        return {
+          ...s,
+          wins: update(a.id, (w) =>
+            w.w === a.w && w.h === a.h ? w : { ...w, w: a.w, h: a.h, x: Math.max(0, Math.min(w.x, s.area.w - a.w)), y: Math.max(0, Math.min(w.y, s.area.h - a.h)) },
+          ),
+        };
       return { ...s, wins: update(a.id, (w) => ({ ...w, w: Math.max(240, a.w), h: Math.max(160, a.h) })) };
     case "minimize": {
       const wins = update(a.id, (w) => ({ ...w, minimized: true }));
@@ -95,6 +105,14 @@ export type WM = {
   focus(id: number): void;
   move(id: number, x: number, y: number): void;
   resize(id: number, w: number, h: number): void;
+  /** Sizes a window so its content area is w x h, whatever the look (for apps whose window fits their content). */
+  fit(id: number, w: number, h: number): void;
+  /**
+   * Shows `node` over everything, in a box covering the screen (which takes
+   * the pointer while it is there), or takes it away (null): menus that may
+   * reach past their window.
+   */
+  popup(key: string, node: ReactNode | null): void;
   minimize(id: number): void;
   maximize(id: number): void;
   setTitle(id: number, title: string): void;

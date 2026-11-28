@@ -18,6 +18,11 @@ export function contentSize(classic: boolean, w: number, h: number): { w: number
 }
 const CLASSIC_TITLE_H = 20;
 
+/** The window that has a w x h content area (contentSize's inverse). */
+export function frameSize(classic: boolean, w: number, h: number): { w: number; h: number } {
+  return classic ? { w: w + 8, h: h + 8 + CLASSIC_TITLE_H + 2 } : { w: w + 10, h: h + TITLE_H + 6 };
+}
+
 /** A drag in progress: where the pointer and the window started, and (moving) where the window is shown. */
 type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number; to: { x: number; y: number } | null };
 
@@ -35,8 +40,8 @@ const CAPTION_GLYPHS: Record<string, { x: number; y: number; rows: string[] }> =
   close: { x: 2, y: 1, rows: ["##....##", ".##..##.", "..####..", "...##...", "..####..", ".##..##.", "##....##"] },
 };
 
-/** A glyph's rows as one black box per run of pixels. */
-function PixelGlyph({ name, shift }: { name: string; shift: number }) {
+/** A glyph's rows as one box per run of pixels: black, or (disabled) gray embossed with white. */
+function PixelGlyph({ name, shift, disabled }: { name: string; shift: number; disabled?: boolean }) {
   const g = CAPTION_GLYPHS[name];
   const runs: { x: number; y: number; w: number }[] = [];
   g.rows.forEach((row, y) => {
@@ -47,24 +52,24 @@ function PixelGlyph({ name, shift }: { name: string; shift: number }) {
       runs.push({ x: start, y, w: x - start + 1 });
     }
   });
+  const draw = (d: number, color: number) =>
+    runs.map((r, i) => (
+      <View key={`${d}:${i}`} style={{ position: "absolute", left: g.x + r.x + shift + d, top: g.y + r.y + shift + d, width: r.w, height: 1, backgroundColor: color }} />
+    ));
   return (
     <View style={{ width: 12, height: 10 }}>
-      {runs.map((r, i) => (
-        <View
-          key={i}
-          style={{ position: "absolute", left: g.x + r.x + shift, top: g.y + r.y + shift, width: r.w, height: 1, backgroundColor: 0x000000 }}
-        />
-      ))}
+      {disabled ? draw(1, 0xffffff) : null}
+      {draw(0, disabled ? 0x808080 : 0x000000)}
     </View>
   );
 }
 
-/** A Windows 95 caption button: 16x14, raised, its glyph pushed in a pixel while pressed. */
-function CaptionButton({ glyph, onClick, testID }: { glyph: string; onClick: () => void; testID: string }) {
+/** A Windows 95 caption button: 16x14, raised, its glyph pushed in a pixel while pressed (grayed out when disabled). */
+function CaptionButton({ glyph, onClick, testID, disabled }: { glyph: string; onClick: () => void; testID: string; disabled?: boolean }) {
   const C = useColors();
   const [hover, setHover] = useState(false);
   const [down, setDown] = useState(false);
-  const pressed = down && hover;
+  const pressed = down && hover && !disabled;
   return (
     <View
       testID={testID}
@@ -76,9 +81,9 @@ function CaptionButton({ glyph, onClick, testID }: { glyph: string; onClick: () 
         e.stopPropagation();
       }}
       onMouseUp={() => setDown(false)}
-      onClick={onClick}
+      onClick={() => !disabled && onClick()}
     >
-      <PixelGlyph name={glyph} shift={pressed ? 1 : 0} />
+      <PixelGlyph name={glyph} shift={pressed ? 1 : 0} disabled={disabled} />
     </View>
   );
 }
@@ -121,6 +126,11 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
   const w = max ? areaW : win.w;
   const h = max ? areaH : win.h;
   const icon = app(win.app).icon;
+  // A window that fits its content (Minesweeper) has no grip and can't be maximized.
+  const fixed = app(win.app).fixed === true;
+  const maximize = () => {
+    if (!fixed) wm.maximize(win.id);
+  };
   const inner = contentSize(classic, w, h);
   const children = <AppContent id={win.id} appId={win.app} width={inner.w} height={inner.h} />;
 
@@ -150,7 +160,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
   }, [win.x, win.y]);
 
   const tid = `win-${win.app}`;
-  const grip = max ? null : (
+  const grip = max || fixed ? null : (
     <View
       testID={`${tid}-grip`}
       style={{ position: "absolute", right: 0, bottom: 0, width: 16, height: 16 }}
@@ -188,7 +198,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           onMouseDown={start("move")}
           onMouseMove={follow}
           onMouseUp={stop}
-          onDoubleClick={() => wm.maximize(win.id)}
+          onDoubleClick={maximize}
         >
           <AppIcon icon={icon} size={16} />
           <Text style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13 }}>{win.title}</Text>
@@ -196,7 +206,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           {/* Minimize and maximize touch, as in Windows 9x; close stands 2 pixels apart. */}
           <View style={{ flexDirection: "row" }}>
             <CaptionButton testID={`${tid}-min`} glyph="min" onClick={() => wm.minimize(win.id)} />
-            <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={() => wm.maximize(win.id)} />
+            <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={maximize} disabled={fixed} />
             <View style={{ width: 2 }} />
             <CaptionButton testID={`${tid}-close`} glyph="close" onClick={() => wm.close(win.id)} />
           </View>
@@ -234,13 +244,13 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
         onMouseDown={start("move")}
         onMouseMove={follow}
         onMouseUp={stop}
-        onDoubleClick={() => wm.maximize(win.id)}
+        onDoubleClick={maximize}
       >
         <AppIcon icon={icon} size={16} />
         <Text style={{ color: active ? C.text : C.subtext, fontWeight: "bold" }}>{win.title}</Text>
         <View style={{ flexGrow: 1 }} />
         <TitleButton testID={`${tid}-min`} glyph="−" onClick={() => wm.minimize(win.id)} />
-        <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={() => wm.maximize(win.id)} />
+        {fixed ? null : <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={maximize} />}
         <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={() => wm.close(win.id)} />
       </View>
       <View style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>

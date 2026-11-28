@@ -28,6 +28,8 @@ export type App = {
   size: [number, number];
   /** One window at most: opening it again focuses that one. */
   single: boolean;
+  /** The window fits the app's content (the app sizes it with the WM's `fit`): no grip, no maximize. */
+  fixed?: boolean;
   component: (props: AppProps) => ReactNode;
 };
 
@@ -36,7 +38,7 @@ export const APPS: App[] = [
   { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, component: Notepad },
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, component: Calculator },
   { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, component: Paint },
-  { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [312, 388], single: true, component: Minesweeper },
+  { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, component: Minesweeper },
   { id: "chess", title: "Chess", blurb: "Play the js-chess-engine", icon: "programs", size: [580, 410], single: true, component: Chess },
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },
   { id: "taskmgr", title: "Task Manager", blurb: "Windows, CPU and memory", icon: "sysmon", size: [440, 500], single: true, component: TaskManager },

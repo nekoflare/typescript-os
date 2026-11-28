@@ -37,6 +37,15 @@ function click(id: string, button = 1): void {
   dispatchPointer(c.x, c.y, 0);
 }
 
+/** Clicks (x, y) from the top left of `id`. */
+function clickAt(id: string, x: number, y: number, button = 1): void {
+  const r = findByTestId(id);
+  if (r === null) return void log("script", `can't find ${id}`);
+  moveTo(r.x + x, r.y + y);
+  dispatchPointer(r.x + x, r.y + y, button);
+  dispatchPointer(r.x + x, r.y + y, 0);
+}
+
 function doubleClick(id: string): void {
   click(id);
   click(id);
@@ -199,9 +208,10 @@ const STEPS: Step[] = [
   () => click("wallpaper-Ocean"),
   ...raise("terminal"),
   () => type("open minesweeper\n"),
-  () => click("mine-4-4"),
-  () => click("mine-0-0", 2),
-  () => log("script", `minesweeper: ${textByTestId("mines-reset")}`),
+  // The middle square, then a right click on the top left one (squares are 16 pixels, from 12,55).
+  () => clickAt("mines-field", 12 + 4 * 16 + 8, 55 + 4 * 16 + 8),
+  () => clickAt("mines-field", 12 + 8, 55 + 8, 2),
+  () => log("script", `minesweeper: window ${where("win-minesweeper")}`),
   // Chess: a move of yours, the engine's reply, and Undo.
   ...raise("terminal"),
   () => type("open chess\n"),

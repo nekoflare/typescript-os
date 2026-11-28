@@ -1,7 +1,7 @@
 // The desktop: wallpaper and icons, the windows, the taskbar (start button,
 // a button per window, the clock) and the start menu.
 import { wallClock } from "jsos:intrinsics";
-import { useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Text, View, setSquareCorners } from "../react-fb";
 import type { KeyEvent } from "../react-fb";
@@ -16,7 +16,7 @@ import { useSystem } from "../store";
 import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
 import type { IconName } from "../fb";
-import { Window } from "./window";
+import { Window, frameSize } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
 import { WMContext, describe, wmReducer } from "./wm";
 
@@ -386,6 +386,9 @@ export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [saver, setSaver] = useState(false);
+  const [popups, setPopups] = useState<Record<string, ReactNode>>({});
+  const looksClassic = useRef(classic);
+  looksClassic.current = classic;
   useEffect(() => {
     if (saverAfter === undefined || saver) return;
     const t = setInterval(() => {
@@ -413,6 +416,17 @@ export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
       focus: (id) => send({ type: "focus", id }),
       move: (id, x, y) => send({ type: "move", id, x, y }),
       resize: (id, w, h) => send({ type: "resize", id, w, h }),
+      fit: (id, w, h) => send({ type: "resize", id, ...frameSize(looksClassic.current, w, h), exact: true }),
+      popup: (key, node) =>
+        setPopups((p) => {
+          if (node === null) {
+            if (!(key in p)) return p;
+            const rest: Record<string, ReactNode> = {};
+            for (const k of Object.keys(p)) if (k !== key) rest[k] = p[k];
+            return rest;
+          }
+          return { ...p, [key]: node };
+        }),
       minimize: (id) => send({ type: "minimize", id }),
       maximize: (id) => send({ type: "maximize", id }),
       setTitle: (id, title) => send({ type: "title", id, title }),
@@ -507,6 +521,11 @@ export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
           </View>
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
+          {Object.keys(popups).map((k) => (
+            <View key={k} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
+              {popups[k]}
+            </View>
+          ))}
           {saver ? <Screensaver width={width} height={height} onExit={() => setSaver(false)} /> : null}
         </View>
       </WMContext.Provider>
