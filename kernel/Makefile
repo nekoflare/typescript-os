@@ -3,7 +3,7 @@
 # bootable from BIOS and UEFI.
 #
 #   make          build/jsos.iso
-#   make run      boot it in QEMU, serial on stdio
+#   make run      boot it in QEMU, serial on stdio (the window stays up after it ends)
 #   make test     boot it headless and compare the serial output with test.expected
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
@@ -17,7 +17,7 @@ CLANG ?= clang
 LINKER ?= ld.lld
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath gc
-PLATFORM := boot libc
+PLATFORM := boot libc fb font
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
@@ -25,8 +25,10 @@ CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 -T linker.ld
 
 # KVM only (the host CPU must have x86-64-v3); no TCG.
-QEMU_BASE := qemu-system-x86_64 -M q35 -m 512M -enable-kvm -cpu host \
-	-no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04
+# isa-debug-exit lets the kernel end QEMU (tests); `make run` leaves it out so
+# the window stays up with what the kernel drew.
+QEMU_VM := qemu-system-x86_64 -M q35 -m 512M -enable-kvm -cpu host -no-reboot
+QEMU_BASE := $(QEMU_VM) -device isa-debug-exit,iobase=0xf4,iosize=0x04
 QEMU := $(QEMU_BASE) -cdrom build/jsos.iso
 
 # `cargo test` (compiler/tests/boot.rs) passes its own jsosc and no-op BUILD_JSOSC.
@@ -70,7 +72,7 @@ build/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-build/platform/%.o: platform/%.c platform/limine.h $(wildcard ../runtime/src/*.h)
+build/platform/%.o: platform/%.c $(wildcard platform/*.h) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
@@ -98,7 +100,7 @@ build/jsos.iso: build/jsos.elf limine.conf
 	$(call make_iso,build/jsos.elf,build/iso,$@)
 
 run: build/jsos.iso
-	$(QEMU) -serial stdio
+	$(QEMU_VM) -cdrom build/jsos.iso -serial stdio
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
 test: build/jsos.iso

@@ -1,5 +1,6 @@
 import { gc, print } from "jsos:intrinsics";
 import { clsxDemo } from "./clsx-demo";
+import { fbDemo } from "./fb-demo";
 import { mittDemo } from "./mitt-demo";
 import { reactDemo } from "./react-demo";
 import { tinyqueueDemo } from "./tinyqueue-demo";
@@ -21,6 +22,7 @@ function churn(rounds: number): number {
 
 let banner = "Hello from " + "TypeScript!";
 print(banner);
+fbDemo();
 print(`fib(20) = ${fib(20)}, 0.1 + 0.2 = ${0.1 + 0.2}`);
 clsxDemo();
 mittDemo();

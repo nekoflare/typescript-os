@@ -1,4 +1,7 @@
 Hello from TypeScript!
+--- framebuffer ---
+framebuffer: 1280x800, 160x50 cells
+drawn
 fib(20) = 6765, 0.1 + 0.2 = 0.30000000000000004
 --- clsx, straight from npm ---
 strings are joined
