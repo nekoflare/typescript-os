@@ -10,7 +10,7 @@
 #include "platform.h"
 #include "value.h"
 
-enum { SYS_write = 64, SYS_munmap = 215, SYS_mmap = 222, SYS_exit_group = 94 };
+enum { SYS_write = 64, SYS_exit_group = 94, SYS_clock_gettime = 113, SYS_munmap = 215, SYS_mmap = 222 };
 
 static long syscall6(long n, long a, long b, long c, long d, long e, long f) {
 #if defined(__aarch64__)
@@ -96,6 +96,15 @@ void *jsos_platform_alloc(size_t bytes, size_t align) {
 }
 
 void jsos_platform_free(void *p, size_t bytes) { syscall6(SYS_munmap, (long)p, (long)bytes, 0, 0, 0, 0); }
+
+double jsos_platform_time_ms(void) {
+  enum { CLOCK_MONOTONIC = 1 };
+  struct {
+    long tv_sec, tv_nsec;
+  } ts;
+  syscall6(SYS_clock_gettime, CLOCK_MONOTONIC, (long)&ts, 0, 0, 0, 0);
+  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
 
 _Noreturn void jsos_trap(const char *msg) {
   write_all(2, "jsos trap: ", 11);
