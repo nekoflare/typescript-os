@@ -37,7 +37,7 @@ import {
   textWidth,
 } from "./fb";
 import type { FontFamily } from "./fb";
-import { gradient, shade } from "./fb";
+import { gradient, shadow } from "./fb";
 import { performance, queueMicrotask } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
 
@@ -81,9 +81,9 @@ export type Style = {
   top?: number;
   right?: number;
   bottom?: number;
-  /** A vertical gradient instead of backgroundColor: [top, bottom] (square corners only). */
+  /** A vertical gradient instead of backgroundColor: [top, bottom] (corners rounded by borderRadius). */
   backgroundGradient?: [number, number];
-  /** A soft shadow this many pixels deep below and around the box. */
+  /** A soft shadow this many pixels deep below and around the box (which should be opaque: the shadow skips what it covers). */
   shadow?: number;
   /** Font size in pixels per em (default 16), inherited by everything inside. */
   fontSize?: number;
@@ -599,12 +599,12 @@ function diff(b: Box): void {
 function paint(b: Box, area: Rect, color: number): void {
   const r = b.rect;
   const s = b.style;
-  if (s.shadow) paintShadow(r, s.shadow, area);
+  if (s.shadow) paintShadow(r, s.shadow, s.borderRadius ?? 0, area);
   const a = intersect(area, r);
   if (a.w === 0 || a.h === 0) return;
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
-  if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1]);
+  if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1], s.borderRadius ?? 0);
   else if (s.borderRadius)
     roundRect(r.x, r.y, r.w, r.h, s.borderRadius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
   else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
@@ -628,17 +628,12 @@ function paint(b: Box, area: Rect, color: number): void {
   for (const k of visible(b)) paint(k, a, color);
 }
 
-/** Layers of translucent black, fading out over `depth` pixels around `r`. */
-function paintShadow(r: Rect, depth: number, area: Rect): void {
+/** A soft shadow, `depth` pixels deep, under `r` (whose corners have radius `radius`). */
+function paintShadow(r: Rect, depth: number, radius: number, area: Rect): void {
   const outer = intersect(area, withShadow(r, depth));
   if (outer.w === 0 || outer.h === 0) return;
   clip(outer.x, outer.y, outer.w, outer.h);
-  // Nested rectangles, each a little darker: denser near the box.
-  const steps = Math.max(1, Math.min(depth, 8));
-  for (let i = steps; i >= 1; i--) {
-    const grow = Math.round((depth * i) / steps);
-    shade(r.x - grow, r.y - grow + 2, r.w + 2 * grow, r.h + 2 * grow, 0x000000, Math.round(90 / steps));
-  }
+  shadow(r.x, r.y, r.w, r.h, radius, depth, 2, 130);
 }
 
 function commit(c: Container): void {

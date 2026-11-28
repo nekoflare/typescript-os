@@ -200,7 +200,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Interrupt handlers must save/restore SSE/AVX state (`xsave`): all code, runtime included, uses vector registers
 - [ ] Intrinsics: port I/O, MMIO / volatile access, inline asm, interrupts (serial is in C until then)
 - [ ] `print` writes `\n`, not `\r\n`; real serial terminals may want the latter
-- [x] Framebuffer from Limine (32 bpp, 8-bit RGB channels in any order) with a back buffer; `fbFill`, `fbPresent`, `fbClip`, `fbGradient`, `fbShade` (translucent fills, for shadows), `fbCursor`. `make run` leaves out `isa-debug-exit` and passes `-rtc base=localtime`
+- [x] Framebuffer from Limine (32 bpp, 8-bit RGB channels in any order) with a back buffer; `fbFill`, `fbPresent`, `fbClip`, `fbGradient`, `fbShade` (translucent fills), `fbRoundRect` and `fbShadow` (antialiased rounded rectangles and soft rounded shadows, from signed distances), `fbCursor` (an antialiased arrow). `make run` leaves out `isa-debug-exit` and passes `-rtc base=localtime`
 - [x] Power off (`shutdown`: ACPI on QEMU's q35, then isa-debug-exit)
 - [ ] Other framebuffer formats (16/24 bpp, BGR masks wider than 8 bits) are ignored: the kernel just has no screen
 - [ ] No pixel test: `make test` only checks serial. Check the screen with QEMU's `screendump` (the kernel must stay up until it's taken, e.g. wait for a byte on serial)
@@ -213,10 +213,11 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Interrupts (IDT, APIC timer, saving AVX state): input is polled and the event loop spins while idle (a whole CPU at 100%)
 - [ ] Keyboard layouts other than US; key repeat is the keyboard's own typematic repeat
 - [ ] USB keyboards and mice (only PS/2, which QEMU and most PCs' firmware emulate)
-- [ ] react-fb: scrolling is the shell's ScrollView (an absolutely positioned child moved up); no `overflow` style, no `flexShrink` (row items don't shrink, so text in rows needs fixed widths), no `zIndex`, borderRadius doesn't clip children or gradients
+- [ ] react-fb: scrolling is the shell's ScrollView (an absolutely positioned child moved up); no `overflow` style, no `flexShrink` (row items don't shrink, so text in rows needs fixed widths), no `zIndex`, borderRadius doesn't clip children (gradients do get rounded corners)
 - [ ] react-fb lays out the whole tree after every commit (fast enough: ~8 ms with a few windows open, KVM)
 - [x] TrueType text: DejaVu Sans through stb_truetype, antialiased, kerned, with a glyph cache; `fontSize` style in react-fb, which wraps text by measured pixel widths
-- [ ] `borderRadius` corners in react-fb are not antialiased (solid scanline spans in `fb.ts` `roundRect`); needs a blending fill intrinsic in platform/fb.c
+- [x] Antialiasing: `borderRadius` corners (fill, outline, gradients), shadows and the mouse pointer get per-pixel coverage from the shape's signed distance (`fbRoundRect`, `fbShadow`, `fbGradient`'s radius in platform/fb.c)
+- [ ] `shadow` assumes an opaque box: `fbShadow` skips the pixels the box covers, so a translucent box with a shadow shows a hole
 - [x] Font styles and complex scripts: `fontFamily` (sans-serif/serif/monospace), `fontWeight`, `fontStyle` in react-fb (spans too); OpenType shaping by kb_text_shape (Arabic joining, Indic reordering, marks, ligatures, kerning) with Noto fallbacks, bidi run reordering, RTL paragraphs aligned right. The demo's task list is monospace so its columns line up, and a panel shows the fonts and scripts
 - [ ] Text gaps: no CJK, emoji or other scripts beyond Latin/Greek/Cyrillic/Arabic/Hebrew/Devanagari/Thai (missing glyphs show as .notdef); fallback fonts have no italics; spans can't change `fontSize`; wrapping only breaks at spaces (Thai has none) and a word too long for a line is split by code points, not graphemes; bidi neutrals next to numbers can land on the wrong side (`19!` in an RTL line) and explicit embedding/isolate controls are ignored (kb_text_shape limits); no `textAlign`; widths are shaped again on every measure (no shaping cache); blending is in gamma-encoded sRGB; the glyph cache is emptied all at once when it fills
 - [ ] `fbPresent` copies without waiting for vblank (tearing is possible); the back buffer is never freed

@@ -54,10 +54,39 @@ declare module "jsos:intrinsics" {
   export function fbPresent(): void;
   /** Shows the mouse pointer with its tip at (x, y), drawn over the screen; with no arguments, hides it. */
   export function fbCursor(x?: number, y?: number): void;
-  /** Fills a rectangle shading from `top` to `bottom` color, row by row. */
-  export function fbGradient(x: number, y: number, w: number, h: number, top: number, bottom: number): void;
+  /** Fills a rectangle shading from `top` to `bottom` color, row by row, with antialiased corners of radius `r`. */
+  export function fbGradient(x: number, y: number, w: number, h: number, top: number, bottom: number, r?: number): void;
   /** Blends `color` over a rectangle at opacity `alpha` (0-255). */
   export function fbShade(x: number, y: number, w: number, h: number, color: number, alpha: number): void;
+  /**
+   * A rectangle with antialiased corners of radius `r`, filled with `fill`
+   * (if given) inside a `line` outline `t` pixels thick (if t > 0).
+   */
+  export function fbRoundRect(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+    fill: number | undefined,
+    t: number,
+    line: number,
+  ): void;
+  /**
+   * The soft shadow of a rectangle with corners of radius `r`, cast `dy`
+   * pixels down: `alpha` (0-255) of black, fading out over `depth` pixels
+   * around it. Skips what the rectangle covers (the box drawn on top hides it).
+   */
+  export function fbShadow(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+    depth: number,
+    dy: number,
+    alpha: number,
+  ): void;
 
   // The machine (kernel/platform/machine.c, input.c).
 

@@ -40,6 +40,8 @@ static void touch(int x0, int y0, int x1, int y1) {
   if (y1 > dirty_y1) dirty_y1 = y1;
 }
 
+static void build_cursor(void);
+
 void jsos_fb_init(void) {
   struct limine_framebuffer_response *r = framebuffer_request.response;
   if (!r || !r->framebuffer_count) return;
@@ -58,6 +60,7 @@ void jsos_fb_init(void) {
   r_shift = f->red_mask_shift, g_shift = f->green_mask_shift, b_shift = f->blue_mask_shift;
   native = r_shift == 16 && g_shift == 8 && b_shift == 0;
   clip_x1 = width, clip_y1 = height;
+  build_cursor();
 }
 
 // ToNumber, truncated and clamped to what pixel coordinates need.
@@ -163,18 +166,57 @@ static void present_rect(int x0, int y0, int x1, int y1) {
 
 // Drawn straight onto the screen, over what was presented; the back buffer
 // never has it, so moving it just presents its old rectangle again.
-#define CURSOR_W 11
-#define CURSOR_H 17
-static const char cursor_shape[CURSOR_H][CURSOR_W + 1] = {
-    "X..........", "XX.........", "XoX........", "XooX.......", "XoooX......", "XooooX.....",
-    "XoooooX....", "XooooooX...", "XoooooooX..", "XooooooooX.", "XoooooXXXXX", "XooXooX....",
-    "XoX.XooX...", "XX..XooX...", "X....XooX..", ".....XooX..", "......XX...",
-};
+// An arrow, antialiased: built once from a polygon (its signed distance
+// gives each pixel's coverage), a white fill inside a black outline, and
+// blended over the back buffer's pixel when drawn.
+#define CURSOR_W 14
+#define CURSOR_H 20
+static uint8_t cursor_alpha[CURSOR_H][CURSOR_W], cursor_gray[CURSOR_H][CURSOR_W];
 static int cursor_x, cursor_y, cursor_shown;
+
+static inline float fsqrt(float x) {
+  float r;
+  __asm__("sqrtss %1, %0" : "=x"(r) : "x"(x));
+  return r;
+}
+static inline float fclamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+// How much of a pixel lies inside a shape, from the signed distance from its
+// center to the shape's edge (negative inside): a box filter across the edge.
+static inline float coverage(float d) { return fclamp01(0.5f - d); }
+
+// Signed distance from (px, py) to a polygon (negative inside); Inigo Quilez's.
+static float polygon_distance(float px, float py, const float (*v)[2], int n) {
+  float d = (px - v[0][0]) * (px - v[0][0]) + (py - v[0][1]) * (py - v[0][1]), s = 1;
+  for (int i = 0, j = n - 1; i < n; j = i, i++) {
+    float ex = v[j][0] - v[i][0], ey = v[j][1] - v[i][1], wx = px - v[i][0], wy = py - v[i][1];
+    float t = fclamp01((wx * ex + wy * ey) / (ex * ex + ey * ey));
+    float bx = wx - ex * t, by = wy - ey * t;
+    if (bx * bx + by * by < d) d = bx * bx + by * by;
+    int c1 = py >= v[i][1], c2 = py < v[j][1], c3 = ex * wy > ey * wx;
+    if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
+  }
+  return s * fsqrt(d);
+}
+
+static void build_cursor(void) {
+  static const float arrow[][2] = {
+      {0.5f, 0.0f}, {0.5f, 16.2f}, {4.5f, 12.6f}, {7.3f, 18.6f}, {10.3f, 17.3f}, {7.6f, 11.6f}, {12.6f, 11.6f},
+  };
+  for (int r = 0; r < CURSOR_H; r++) {
+    for (int c = 0; c < CURSOR_W; c++) {
+      float d = polygon_distance(c + 0.5f, r + 0.5f, arrow, 7);
+      float outer = coverage(d), inner = coverage(d + 1.1f);  // the outline is 1.1 px wide
+      cursor_alpha[r][c] = (uint8_t)(outer * 255 + 0.5f);
+      cursor_gray[r][c] = outer > 0 ? (uint8_t)(inner / outer * 255 + 0.5f) : 0;
+    }
+  }
+}
 
 static int cursor_overlaps(int x0, int y0, int x1, int y1) {
   return cursor_shown && cursor_x < x1 && cursor_x + CURSOR_W > x0 && cursor_y < y1 && cursor_y + CURSOR_H > y0;
 }
+
+static uint32_t mix(uint32_t a, uint32_t b, uint32_t t, uint32_t scale);
 
 static void draw_cursor(void) {
   if (!cursor_shown) return;
@@ -182,11 +224,12 @@ static void draw_cursor(void) {
     int y = cursor_y + r;
     if (y < 0 || y >= height) continue;
     volatile uint32_t *row = (volatile uint32_t *)(screen + y * pitch);
+    const uint32_t *under = back + (size_t)y * width;
     for (int c = 0; c < CURSOR_W; c++) {
       int x = cursor_x + c;
-      char p = cursor_shape[r][c];
-      if (x < 0 || x >= width || p == '.') continue;
-      row[x] = to_screen(p == 'X' ? 0x000000 : 0xFFFFFF);
+      uint32_t a = cursor_alpha[r][c], g = cursor_gray[r][c];
+      if (x < 0 || x >= width || !a) continue;
+      row[x] = to_screen(mix(under[x], g << 16 | g << 8 | g, a, 255));
     }
   }
 }
@@ -228,18 +271,33 @@ static uint32_t mix(uint32_t a, uint32_t b, uint32_t t, uint32_t scale) {
   return r << 16 | g << 8 | bl;
 }
 
-// fbGradient(x, y, w, h, top, bottom): a rectangle shading from `top` to
-// `bottom` color, row by row.
-jsval jsos_intrinsic_fbGradient(jsval vx, jsval vy, jsval vw, jsval vh, jsval vtop, jsval vbottom) {
+// fbGradient(x, y, w, h, top, bottom, r): a rectangle shading from `top` to
+// `bottom` color, row by row, with antialiased corners of radius r (if given).
+static inline float rrect_distance(float px, float py, float hw, float hh, float r);
+static inline uint32_t over(uint32_t bg, uint32_t c, uint32_t a);
+jsval jsos_intrinsic_fbGradient(jsval vx, jsval vy, jsval vw, jsval vh, jsval vtop, jsval vbottom, jsval vr) {
   if (!screen) return JS_UNDEFINED;
   int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh), x0, y0, x1, y1;
+  int r = vr == JS_UNDEFINED ? 0 : to_coord(vr);
   uint32_t top = jsos_to_uint32(vtop) & 0xFFFFFF, bottom = jsos_to_uint32(vbottom) & 0xFFFFFF;
-  if (h <= 0 || !clip_rect(x, y, w, h, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
+  if (w <= 0 || h <= 0 || !clip_rect(x, y, w, h, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
+  if (r < 0) r = 0;
+  if (r > w / 2) r = w / 2;
+  if (r > h / 2) r = h / 2;
+  float hw = w * 0.5f, hh = h * 0.5f, cx = x + hw, cy = y + hh;
   uint32_t span = h > 1 ? (uint32_t)(h - 1) : 1;
   for (int row = y0; row < y1; row++) {
     uint32_t c = mix(top, bottom, (uint32_t)(row - y), span);
     uint32_t *p = back + (size_t)row * width;
-    for (int col = x0; col < x1; col++) p[col] = c;
+    int corner_row = row < y + r || row >= y + h - r;
+    for (int col = x0; col < x1; col++) {
+      if (corner_row && (col < x + r || col >= x + w - r)) {
+        float co = coverage(rrect_distance(col + 0.5f - cx, row + 0.5f - cy, hw, hh, (float)r));
+        p[col] = over(p[col], c, (uint32_t)(co * 255 + 0.5f));
+      } else {
+        p[col] = c;
+      }
+    }
   }
   touch(x0, y0, x1, y1);
   return JS_UNDEFINED;
@@ -256,6 +314,111 @@ jsval jsos_intrinsic_fbShade(jsval vx, jsval vy, jsval vw, jsval vh, jsval vcolo
   for (int row = y0; row < y1; row++) {
     uint32_t *p = back + (size_t)row * width;
     for (int col = x0; col < x1; col++) p[col] = mix(p[col], color, a, 255);
+  }
+  touch(x0, y0, x1, y1);
+  return JS_UNDEFINED;
+}
+
+// ---------------------------------------------------------------- rounded shapes, antialiased
+
+// Signed distance from (px, py), relative to a rounded rectangle's center, to
+// its edge; hw, hh are half its size, r its corner radius.
+static inline float rrect_distance(float px, float py, float hw, float hh, float r) {
+  float qx = __builtin_fabsf(px) - (hw - r), qy = __builtin_fabsf(py) - (hh - r);
+  float in = qx > qy ? qx : qy;
+  if (qx <= 0 || qy <= 0) return in - r;  // beside a straight edge: no sqrt
+  return fsqrt(qx * qx + qy * qy) - r;
+}
+
+// c over the pixel at weight a/255.
+static inline uint32_t over(uint32_t bg, uint32_t c, uint32_t a) {
+  return a == 0 ? bg : a >= 255 ? c : mix(bg, c, a, 255);
+}
+
+// fbRoundRect(x, y, w, h, r, fill, t, line): a rectangle with corners of
+// radius r, filled with `fill` (none if undefined) inside a `line` outline t
+// pixels thick (none if t is 0). The corners are antialiased: their pixels
+// blend into what is under them by how much of each the shape covers.
+jsval jsos_intrinsic_fbRoundRect(jsval vx, jsval vy, jsval vw, jsval vh, jsval vr, jsval vfill, jsval vt, jsval vline) {
+  if (!screen) return JS_UNDEFINED;
+  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh), r = to_coord(vr), t = to_coord(vt);
+  int x0, y0, x1, y1;
+  if (w <= 0 || h <= 0 || !clip_rect(x, y, w, h, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
+  int has_fill = vfill != JS_UNDEFINED;
+  uint32_t fill = has_fill ? jsos_to_uint32(vfill) & 0xFFFFFF : 0, line = jsos_to_uint32(vline) & 0xFFFFFF;
+  if (r < 0) r = 0;
+  if (r > w / 2) r = w / 2;
+  if (r > h / 2) r = h / 2;
+  if (t < 0) t = 0;
+  if (t > w / 2) t = (w + 1) / 2;
+  if (t > h / 2) t = (h + 1) / 2;
+  // Inside the outline: inset by t, its corners' radius shrunk to match.
+  float hw = w * 0.5f, hh = h * 0.5f, cx = x + hw, cy = y + hh, fr = (float)r;
+  float ihw = hw - t, ihh = hh - t, ir = r > t ? (float)(r - t) : 0;
+  int inner_empty = ihw <= 0 || ihh <= 0;
+  // Pixels outside the corner squares (k x k) are all line or all fill.
+  int k = r > t ? r : t;
+  for (int row = y0; row < y1; row++) {
+    uint32_t *p = back + (size_t)row * width;
+    int ry = row - y, edge_row = ry < t || ry >= h - t, corner_row = ry < k || ry >= h - k;
+    for (int col = x0; col < x1; col++) {
+      int rx = col - x;
+      if (corner_row && (rx < k || rx >= w - k)) {
+        float px = col + 0.5f - cx, py = row + 0.5f - cy;
+        float co = coverage(rrect_distance(px, py, hw, hh, fr));
+        if (co <= 0) continue;
+        float ci = t == 0 ? co : inner_empty ? 0 : coverage(rrect_distance(px, py, ihw, ihh, ir));
+        // bg * (1 - co) + fill * ci + line * (co - ci): the fill goes over the
+        // background first (scaled so the line on top leaves it ci), then the line.
+        float l = co - ci;
+        uint32_t c = p[col];
+        if (has_fill && ci > 0) c = l < 1 ? over(c, fill, (uint32_t)(ci / (1 - l) * 255 + 0.5f)) : c;
+        p[col] = over(c, line, (uint32_t)(l * 255 + 0.5f));
+      } else if (edge_row || rx < t || rx >= w - t) {
+        p[col] = line;
+      } else if (has_fill) {
+        p[col] = fill;
+      }
+    }
+  }
+  touch(x0, y0, x1, y1);
+  return JS_UNDEFINED;
+}
+
+// fbShadow(x, y, w, h, r, depth, dy, alpha): the soft shadow of the
+// rectangle (x, y, w, h) with corners of radius r, cast dy pixels down:
+// `alpha` (0-255) of black, fading out over `depth` pixels around it
+// (smoothly, like a blur). Pixels the rectangle itself covers, clear of its
+// corners, are skipped: the opaque box drawn on top hides them anyway.
+jsval jsos_intrinsic_fbShadow(jsval vx, jsval vy, jsval vw, jsval vh, jsval vr, jsval vdepth, jsval vdy, jsval valpha) {
+  if (!screen) return JS_UNDEFINED;
+  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh), r = to_coord(vr);
+  int depth = to_coord(vdepth), dy = to_coord(vdy);
+  uint32_t alpha = jsos_to_uint32(valpha);
+  if (alpha > 255) alpha = 255;
+  if (w <= 0 || h <= 0 || depth <= 0 || !alpha) return JS_UNDEFINED;
+  if (r < 0) r = 0;
+  if (r > w / 2) r = w / 2;
+  if (r > h / 2) r = h / 2;
+  if (dy < 0) dy = 0;
+  int x0, y0, x1, y1;
+  if (!clip_rect(x - depth, y + dy - depth, w + 2 * depth, h + 2 * depth, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
+  float hw = w * 0.5f, hh = h * 0.5f, cx = x + hw, cy = y + dy + hh, fr = (float)r, span = depth * 1.5f;
+  int skip_x0 = x + r, skip_x1 = x + w - r, skip_y0 = y + dy + r, skip_y1 = y + h - r;
+  for (int row = y0; row < y1; row++) {
+    uint32_t *p = back + (size_t)row * width;
+    int skip_row = row >= skip_y0 && row < skip_y1;
+    for (int col = x0; col < x1; col++) {
+      if (skip_row && col >= skip_x0 && col < skip_x1) {
+        col = skip_x1 - 1;
+        continue;
+      }
+      float d = rrect_distance(col + 0.5f - cx, row + 0.5f - cy, hw, hh, fr);
+      // 1 from depth/2 inside the edge, 0 from depth outside, smoothstep between
+      float s = fclamp01((depth - d) / span);
+      uint32_t a = (uint32_t)(s * s * (3 - 2 * s) * alpha + 0.5f);
+      if (a) p[col] = mix(p[col], 0, a, 255);
+    }
   }
   touch(x0, y0, x1, y1);
   return JS_UNDEFINED;
