@@ -201,3 +201,33 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Text gaps: no CJK, emoji or other scripts beyond Latin/Greek/Cyrillic/Arabic/Hebrew/Devanagari/Thai (missing glyphs show as .notdef); fallback fonts have no italics; spans can't change `fontSize`; wrapping only breaks at spaces (Thai has none) and a word too long for a line is split by code points, not graphemes; bidi neutrals next to numbers can land on the wrong side (`19!` in an RTL line) and explicit embedding/isolate controls are ignored (kb_text_shape limits); no `textAlign`; widths are shaped again on every measure (no shaping cache); blending is in gamma-encoded sRGB; the glyph cache is emptied all at once when it fills
 - [ ] `fbPresent` copies without waiting for vblank (tearing is possible); the back buffer is never freed
 - [ ] QEMU's `isa-debug-exit` (port 0xF4) is written when `jsos_main` returns or traps, so tests can end QEMU; harmless elsewhere, but make it a debug-build option if it ever matters
+
+## DOM and CSS (planned)
+
+Goal: `<div>`s and real CSS in the kernel, ideally with unmodified `react-dom`. Nothing here exists yet.
+
+Open decisions:
+- [ ] Real `react-dom` on a DOM we implement, or only DOM-flavoured host components (`div`/`span`, CSS-style `style` props, `className`) in react-fb? Real react-dom also gives vanilla `document.createElement` code and DOM-using npm packages, but needs the compiler gaps below first.
+- [ ] Layout engine: our own in TS (grow react-fb's flexbox), or Taffy (Rust, `no_std`, block + flexbox + grid) linked into the kernel as a staticlib, with text measured by our font code.
+
+Compiler/runtime gaps it needs:
+- [ ] `class extends` / `super` (a DOM is `Node` > `Element` > `HTMLElement` > `HTMLDivElement`)
+- [ ] RegExp matching and `String.prototype.replace/match/split` with RegExps (react-dom validates attribute names and hyphenates style names with RegExps; CSS libraries too)
+- [ ] `globalThis`/`window`/`document` globals (react-dom checks `typeof window` to decide whether it can use the DOM)
+- [ ] Hidden classes or hashed properties: styles and DOM nodes are property-heavy and lookups are linear scans
+
+DOM (TS, `kernel/src/dom/`):
+- [ ] Node tree: `Document`, `Element`, `Text`, `Comment`, `DocumentFragment`; appendChild/insertBefore/removeChild/replaceChild, parentNode/childNodes/firstChild/nextSibling, `textContent`, `nodeValue`
+- [ ] Attributes, `id`, `className`/`classList`, `dataset`, `namespaceURI` (react-dom asks for it), `ownerDocument`
+- [ ] `element.style` as a `CSSStyleDeclaration` (setProperty/removeProperty, camelCase and custom properties)
+- [ ] Events: `EventTarget`, capture/target/bubble, `preventDefault`/`stopPropagation`, react-dom's delegation on the root container
+- [ ] Mutation marks layout/style dirty and feeds the existing damage-tracked repaint
+
+CSS:
+- [ ] Tokenizer and parser (CSS Syntax Level 3), `<style>` text and inline styles
+- [ ] Selectors: type, class, id, `*`, attribute, descendant/child/sibling combinators, `:hover`/`:focus`/`:first-child`/`:not()`; specificity
+- [ ] Cascade (origin, specificity, order, `!important`), inheritance, a user-agent stylesheet (`div` is block, `span` inline, ...)
+- [ ] Values: px, em, rem, %, vw/vh, `calc()`, colors (hex, rgb/hsl, named), custom properties (`var()`)
+- [ ] Layout: block and inline formatting contexts (normal flow, line boxes, inline text wrapping), margins (with collapsing), box-sizing, flexbox (reuse react-fb's), position relative/absolute/fixed, overflow clipping and scrolling, `display: none`
+- [ ] Paint: backgrounds, borders (per side), border-radius, text, opacity, z-index stacking contexts
+- [ ] Input needs IDT, interrupts and PS/2 first (see Kernel / boot) for `:hover`, clicks and keyboard events
