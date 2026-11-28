@@ -22,6 +22,9 @@ pub const DECLS: &[&str] = &[
     "declare i64 @llvm.umax.i64(i64, i64)",
     "declare double @llvm.fabs.f64(double)",
     "declare double @llvm.copysign.f64(double, double)",
+    "declare double @llvm.maxnum.f64(double, double)",
+    "declare double @llvm.minnum.f64(double, double)",
+    "declare double @llvm.roundeven.f64(double)",
 ];
 
 /// The `@jsos.<op>` helper definitions (and `@jsos.truthy`, which yields an i1).
@@ -46,6 +49,8 @@ pub fn helpers() -> Vec<String> {
     out.push(to_number());
     out.push(bit_not());
     out.push(not());
+    out.push(get_elem());
+    out.push(set_elem());
     out
 }
 
@@ -202,4 +207,122 @@ fn not() -> String {
         imm(FALSE),
         imm(TRUE)
     )
+}
+
+// ------------------------------------------------------------- elements
+//
+// `o[k]` and `o[k] = v` with a computed key: arrays and typed arrays are read
+// and written in place when k is an integer index below the length (and, for
+// arrays, inside the element storage and not a hole; for typed array writes,
+// v a number), else the runtime's jsos_get/jsos_set. Offsets follow
+// runtime/src/gc.h (an 8-byte cell header) and object.h (the slots).
+
+const CELL_OBJECT: u16 = 5;
+const CLASS_ARRAY: u64 = 1;
+const CLASS_TYPEDARRAY: u64 = 13;
+const fn slot(i: u64) -> u64 {
+    8 + 8 * i
+}
+const OBJ_CLASS: u64 = slot(0);
+const OBJ_ELEMS: u64 = slot(4);
+const OBJ_LENGTH: u64 = slot(5);
+const TA_DATA: u64 = slot(7);
+const TA_KIND: u64 = slot(8);
+/// Element types by `jsos_ta_kind`: LLVM type, signed.
+const TA_KINDS: &[(&str, bool)] =
+    &[("i8", true), ("i8", false), ("i8", false), ("i16", true), ("i16", false), ("i32", true), ("i32", false)];
+const TA_FLOAT32: u64 = 7;
+
+/// Checks shared by element reads and writes: o is an object, k an integer
+/// index (as `%i`) below its length; `%p` points at o's cell, `%cl` is its class.
+fn element_prologue() -> String {
+    format!(
+        "entry:\n  %ot = lshr i64 %o, 48\n  %oc = icmp eq i64 %ot, {cell}\n  %kt = lshr i64 %k, 48\n  %kn = icmp ult i64 %kt, {special}\n  \
+         %ok = and i1 %oc, %kn\n  br i1 %ok, label %idx, label %slow\n\
+         idx:\n  %d = bitcast i64 %k to double\n  %ge = fcmp oge double %d, 0.0\n  %lt = fcmp olt double %d, 4.294967295e9\n  \
+         %rng = and i1 %ge, %lt\n  br i1 %rng, label %int, label %slow\n\
+         int:\n  %i = fptoui double %d to i64\n  %back = uitofp i64 %i to double\n  %exact = fcmp oeq double %back, %d\n  \
+         br i1 %exact, label %obj, label %slow\n\
+         obj:\n  %os = shl i64 %o, 16\n  %oa = ashr i64 %os, 16\n  %p = inttoptr i64 %oa to ptr\n  %ck = load i16, ptr %p\n  \
+         %isobj = icmp eq i16 %ck, {CELL_OBJECT}\n  br i1 %isobj, label %cls, label %slow\n\
+         cls:\n  %clp = getelementptr i8, ptr %p, i64 {OBJ_CLASS}\n  %cl = load i64, ptr %clp\n  \
+         %lenp = getelementptr i8, ptr %p, i64 {OBJ_LENGTH}\n  %len = load i64, ptr %lenp\n  %inb = icmp ult i64 %i, %len\n  \
+         br i1 %inb, label %dispatch, label %slow\n\
+         dispatch:\n  switch i64 %cl, label %slow [ i64 {CLASS_ARRAY}, label %array i64 {CLASS_TYPEDARRAY}, label %typed ]\n\
+         array:\n  %ep = getelementptr i8, ptr %p, i64 {OBJ_ELEMS}\n  %e = load i64, ptr %ep\n  %et = lshr i64 %e, 48\n  \
+         %ec = icmp eq i64 %et, {cell}\n  br i1 %ec, label %elems, label %slow\n\
+         elems:\n  %es = shl i64 %e, 16\n  %ea = ashr i64 %es, 16\n  %eq = inttoptr i64 %ea to ptr\n  \
+         %capp = getelementptr i8, ptr %eq, i64 4\n  %cap = load i32, ptr %capp\n  %cap64 = zext i32 %cap to i64\n  \
+         %inc = icmp ult i64 %i, %cap64\n  %vp0 = getelementptr i8, ptr %eq, i64 8\n  %vp = getelementptr i64, ptr %vp0, i64 %i\n  \
+         br i1 %inc, label %elem, label %slow\n\
+         typed:\n  %dp = getelementptr i8, ptr %p, i64 {TA_DATA}\n  %data = load ptr, ptr %dp\n  \
+         %kp = getelementptr i8, ptr %p, i64 {TA_KIND}\n  %kind = load i64, ptr %kp\n",
+        cell = 0xFFFC,
+        special = TAG_SPECIAL >> 48,
+    )
+}
+
+/// The `switch` over typed array kinds, to blocks named `{prefix}{kind}`
+/// (kind 8, Float64, is the default).
+fn kind_switch(prefix: &str) -> String {
+    let cases: Vec<String> = (0..=TA_FLOAT32).map(|k| format!("i64 {k}, label %{prefix}{k}")).collect();
+    format!("  switch i64 %kind, label %{prefix}8 [ {} ]\n", cases.join(" "))
+}
+
+pub fn get_elem() -> String {
+    let mut s = format!("define internal i64 @jsos.get_elem(i64 %o, i64 %k) #1 {{\n{}", element_prologue());
+    s += &kind_switch("rd");
+    let mut phi = vec![];
+    for (k, (ty, signed)) in TA_KINDS.iter().enumerate() {
+        let conv = if *signed { "sitofp" } else { "uitofp" };
+        s += &format!(
+            "rd{k}:\n  %p{k} = getelementptr {ty}, ptr %data, i64 %i\n  %l{k} = load {ty}, ptr %p{k}\n  \
+             %f{k} = {conv} {ty} %l{k} to double\n  br label %box\n"
+        );
+        phi.push(format!("[ %f{k}, %rd{k} ]"));
+    }
+    s += "rd7:\n  %p7 = getelementptr float, ptr %data, i64 %i\n  %l7 = load float, ptr %p7\n  %f7 = fpext float %l7 to double\n  br label %box\n";
+    s += "rd8:\n  %p8 = getelementptr double, ptr %data, i64 %i\n  %f8 = load double, ptr %p8\n  br label %box\n";
+    phi.push("[ %f7, %rd7 ]".into());
+    phi.push("[ %f8, %rd8 ]".into());
+    s += &format!("box:\n  %r = phi double {}\n{}", phi.join(", "), box_double("%r"));
+    s += &format!(
+        "elem:\n  %ev = load i64, ptr %vp\n  %hole = icmp eq i64 %ev, {}\n  br i1 %hole, label %slow, label %found\nfound:\n  ret i64 %ev\n",
+        imm(crate::value::HOLE)
+    );
+    s += "slow:\n  %s = call i64 @jsos_get(i64 %o, i64 %k)\n  ret i64 %s\n}";
+    s
+}
+
+pub fn set_elem() -> String {
+    let mut s = format!("define internal void @jsos.set_elem(i64 %o, i64 %k, i64 %v) #1 {{\n{}", element_prologue());
+    // Typed arrays take numbers only (anything else needs ToNumber).
+    s += &format!(
+        "  %vt = lshr i64 %v, 48\n  %vn = icmp ult i64 %vt, {}\n  br i1 %vn, label %num, label %slow\n\
+         num:\n  %x = bitcast i64 %v to double\n  %ax = call double @llvm.fabs.f64(double %x)\n  \
+         %small = fcmp olt double %ax, 9.223372036854775808e18\n",
+        TAG_SPECIAL >> 48
+    );
+    s += &kind_switch("wr");
+    for (k, (ty, _)) in TA_KINDS.iter().enumerate() {
+        if k == 2 {
+            continue;
+        }
+        // ToInt32 and friends: exact through i64 below 2^63, then truncated.
+        s += &format!(
+            "wr{k}:\n  br i1 %small, label %wi{k}, label %slow\nwi{k}:\n  %w{k} = fptosi double %x to i64\n  \
+             %t{k} = trunc i64 %w{k} to {ty}\n  %q{k} = getelementptr {ty}, ptr %data, i64 %i\n  store {ty} %t{k}, ptr %q{k}\n  ret void\n"
+        );
+    }
+    // ToUint8Clamp: NaN is 0, then clamp and round half to even.
+    s += "wr2:\n  %n2 = fcmp uno double %x, 0.0\n  %c0 = select i1 %n2, double 0.0, double %x\n  \
+          %c1 = call double @llvm.maxnum.f64(double %c0, double 0.0)\n  %c2 = call double @llvm.minnum.f64(double %c1, double 255.0)\n  \
+          %c3 = call double @llvm.roundeven.f64(double %c2)\n  %t2 = fptoui double %c3 to i8\n  \
+          %q2 = getelementptr i8, ptr %data, i64 %i\n  store i8 %t2, ptr %q2\n  ret void\n";
+    s += "wr7:\n  %t7 = fptrunc double %x to float\n  %q7 = getelementptr float, ptr %data, i64 %i\n  store float %t7, ptr %q7\n  ret void\n";
+    s += "wr8:\n  %q8 = getelementptr double, ptr %data, i64 %i\n  store double %x, ptr %q8\n  ret void\n";
+    // Arrays: any value, in place (a hole becomes the value, as elem_put does).
+    s += "elem:\n  store i64 %v, ptr %vp\n  ret void\n";
+    s += "slow:\n  call void @jsos_set(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
+    s
 }

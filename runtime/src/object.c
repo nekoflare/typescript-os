@@ -329,7 +329,8 @@ static void set_array_length(jsval a, jsval v) {
 }
 
 uint64_t jsos_length_of(jsval o) {
-  if (js_is_object(o) && class_of(o) == JSOS_CLASS_ARRAY) return slots(o)[OBJ_LENGTH];
+  if (js_is_object(o) && (class_of(o) == JSOS_CLASS_ARRAY || class_of(o) == JSOS_CLASS_TYPEDARRAY))
+    return slots(o)[OBJ_LENGTH];
   double d = js_to_number(jsos_get(o, JSOS_STR(s_length)));
   if (!(d > 0)) return 0;  // also NaN
   if (d > 9007199254740991.0) return 9007199254740991ull;
@@ -374,6 +375,10 @@ static jsval key_str(pkey *k) {
 
 // [[GetOwnProperty]].
 static own_prop get_own(jsval o, pkey *k) {
+  if (class_of(o) == JSOS_CLASS_TYPEDARRAY && k->is_index) {
+    if (k->index >= slots(o)[OBJ_LENGTH]) return (own_prop){NONE, 0, -1};
+    return (own_prop){DATA, js_from_double(jsos_ta_get(o, k->index)), -1};
+  }
   if (has_elems(o)) {
     if (k->is_index) {
       jsval v = elem_raw(o, k->index);
@@ -421,6 +426,10 @@ jsval jsos_get(jsval o, jsval key) {
     if (key_is(key, JSOS_STR(s_length))) return js_from_double(jsos_string_length(o));
   } else if (js_is_nullish(o)) {
     nullish_error("read", "reading", o, key);
+  } else if (js_is_object(o) && class_of(o) == JSOS_CLASS_TYPEDARRAY && (k.is_index || js_is_number(key))) {
+    // Integer-indexed: numeric keys never reach the prototype chain.
+    if (!k.is_index || k.index >= slots(o)[OBJ_LENGTH]) return JS_UNDEFINED;
+    return js_from_double(jsos_ta_get(o, k.index));
   }
   for (jsval p = lookup_start(o); js_is_object(p); p = slots(p)[OBJ_PROTO]) {
     own_prop r = get_own(p, &k);
@@ -448,6 +457,11 @@ jsval jsos_get_with_receiver(jsval o, jsval key, jsval receiver) {
 void jsos_set(jsval o, jsval key, jsval v) {
   if (js_is_nullish(o)) nullish_error("set", "setting", o, key);
   pkey k = make_key(key);
+  if (js_is_object(o) && class_of(o) == JSOS_CLASS_TYPEDARRAY && (k.is_index || js_is_number(key))) {
+    if (k.is_index) jsos_ta_put(o, k.index, v);
+    else js_to_number(v);  // ToNumber still runs; the write goes nowhere
+    return;
+  }
   if (js_is_object(o) && has_elems(o)) {
     uint64_t cls = class_of(o);
     if (k.is_index) {
@@ -566,6 +580,8 @@ jsval jsos_own_property_keys(jsval v, int which) {
     return out;
   }
   if (!js_is_object(v)) return out;
+  if (class_of(v) == JSOS_CLASS_TYPEDARRAY && strings)
+    for (uint64_t i = 0; i < slots(v)[OBJ_LENGTH]; i++) elem_put(out, n++, index_string((uint32_t)i));
   if (has_elems(v) && strings) {
     uint64_t len = slots(v)[OBJ_LENGTH];
     uint32_t cap = elems_cap(v);

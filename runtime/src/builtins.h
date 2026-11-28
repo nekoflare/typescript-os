@@ -60,6 +60,7 @@ void jsos_math_init(void);    // math.c
 void jsos_regexp_init(void);  // regexp.c
 void jsos_global_init(void);  // global.c
 void jsos_iterator_init(void);  // iterator.c
+void jsos_typed_array_init(void);  // typedarray.c, after jsos_iterator_init
 // o[Symbol.toStringTag] = tag (read-only, as the spec defines them).
 void jsos_to_string_tag(jsval o, const char *tag);
 // Symbol.iterator etc. by name ("iterator").

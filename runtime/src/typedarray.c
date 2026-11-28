@@ -1,0 +1,500 @@
+// ArrayBuffer and the typed arrays (Int8Array ... Float64Array). Freestanding.
+//
+// An ArrayBuffer holds its bytes in a BYTES cell (AB_DATA). A typed array
+// is a view on one: its buffer (TA_BUFFER), a raw pointer to its first
+// element (TA_DATA: buffers never move, the GC doesn't move cells), its
+// kind (TA_KIND, jsos_ta_kind) and its byte offset; its length in elements
+// is OBJ_LENGTH, where arrays keep theirs, so compiled code reads both the
+// same way (compiler/src/fastpath.rs reads and writes elements inline).
+//
+// Typed arrays are integer-indexed exotic objects: object.c sends their
+// index keys here (jsos_ta_get/jsos_ta_put). Not yet: BigInt64Array and
+// BigUint64Array, DataView, resizable and detached buffers, subclassing.
+#include "builtins.h"
+
+enum {
+  AB_DATA = OBJ_SLOTS,  // BYTES cell
+  AB_SLOTS,
+};
+
+static const struct {
+  const char *name;
+  uint32_t size;
+} kinds[JSOS_TA_KINDS] = {
+    {"Int8Array", 1},  {"Uint8Array", 1},  {"Uint8ClampedArray", 1}, {"Int16Array", 2},   {"Uint16Array", 2},
+    {"Int32Array", 4}, {"Uint32Array", 4}, {"Float32Array", 4},      {"Float64Array", 8},
+};
+
+static jsval proto_buffer, proto_typed, protos[JSOS_TA_KINDS];
+jsval jsos_global_ArrayBuffer, jsos_global_Int8Array, jsos_global_Uint8Array, jsos_global_Uint8ClampedArray,
+    jsos_global_Int16Array, jsos_global_Uint16Array, jsos_global_Int32Array, jsos_global_Uint32Array,
+    jsos_global_Float32Array, jsos_global_Float64Array;
+// The constructors by kind (the compiler reads each from its own variable).
+static jsval *const ctors[JSOS_TA_KINDS] = {
+    &jsos_global_Int8Array,  &jsos_global_Uint8Array,  &jsos_global_Uint8ClampedArray, &jsos_global_Int16Array,
+    &jsos_global_Uint16Array, &jsos_global_Int32Array, &jsos_global_Uint32Array,       &jsos_global_Float32Array,
+    &jsos_global_Float64Array,
+};
+
+static inline jsval *slots(jsval o) { return jsos_slots(o); }
+static inline int is_buffer(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_ARRAYBUFFER; }
+int jsos_is_typed_array(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_TYPEDARRAY; }
+static inline uint64_t ta_kind(jsval t) { return slots(t)[TA_KIND]; }
+static inline uint64_t ta_length(jsval t) { return slots(t)[OBJ_LENGTH]; }
+static inline uint8_t *ta_data(jsval t) { return (uint8_t *)(uintptr_t)slots(t)[TA_DATA]; }
+static inline uint64_t buffer_length(jsval b) { return js_as_cell(slots(b)[AB_DATA])->count; }
+static inline uint8_t *buffer_data(jsval b) { return jsos_cell_bytes(js_as_cell(slots(b)[AB_DATA])); }
+
+static size_t append(char *buf, size_t n, const char *s) {
+  while (*s && n < 255) buf[n++] = *s++;
+  return n;
+}
+static size_t append_num(char *buf, size_t n, double d) {
+  jsval s = jsos_to_string(jsos_num(d));
+  for (uint32_t i = 0; i < jsos_string_length(s) && n < 255; i++) buf[n++] = (char)jsos_string_at(s, i);
+  return n;
+}
+_Noreturn static void range_error(const char *a, double num, const char *b, const char *c) {
+  static char buf[256];
+  size_t n = append(buf, 0, "RangeError: ");
+  n = append(buf, n, a);
+  if (num == num) n = append_num(buf, n, num);
+  n = append(buf, n, b);
+  n = append(buf, n, c);
+  buf[n] = 0;
+  jsos_throw_message(buf);
+}
+static const double NO_NUM = __builtin_nan("");
+
+// ---------------------------------------------------------------- elements
+
+double jsos_ta_get(jsval t, uint64_t i) {
+  uint8_t *p = ta_data(t);
+  switch (ta_kind(t)) {
+  case JSOS_TA_INT8: return ((int8_t *)p)[i];
+  case JSOS_TA_UINT8:
+  case JSOS_TA_UINT8_CLAMPED: return p[i];
+  case JSOS_TA_INT16: return ((int16_t *)p)[i];
+  case JSOS_TA_UINT16: return ((uint16_t *)p)[i];
+  case JSOS_TA_INT32: return ((int32_t *)p)[i];
+  case JSOS_TA_UINT32: return ((uint32_t *)p)[i];
+  case JSOS_TA_FLOAT32: return ((float *)p)[i];
+  default: return ((double *)p)[i];
+  }
+}
+
+// ToUint8Clamp: round half to even, NaN to 0.
+static uint8_t clamp(double d) {
+  if (!(d > 0)) return 0;
+  if (d >= 255) return 255;
+  double f = __builtin_floor(d), r = d - f;
+  if (r > 0.5 || (r == 0.5 && (uint32_t)f % 2)) f += 1;
+  return (uint8_t)f;
+}
+
+static void put_number(jsval t, uint64_t i, double d) {
+  uint8_t *p = ta_data(t);
+  uint32_t u = 0;
+  uint64_t kind = ta_kind(t);
+  if (kind <= JSOS_TA_UINT32 && kind != JSOS_TA_UINT8_CLAMPED) u = jsos_to_uint32(jsos_num(d));
+  switch (kind) {
+  case JSOS_TA_INT8:
+  case JSOS_TA_UINT8: p[i] = (uint8_t)u; break;
+  case JSOS_TA_UINT8_CLAMPED: p[i] = clamp(d); break;
+  case JSOS_TA_INT16:
+  case JSOS_TA_UINT16: ((uint16_t *)p)[i] = (uint16_t)u; break;
+  case JSOS_TA_INT32:
+  case JSOS_TA_UINT32: ((uint32_t *)p)[i] = u; break;
+  case JSOS_TA_FLOAT32: ((float *)p)[i] = (float)d; break;
+  default: ((double *)p)[i] = d;
+  }
+}
+
+// TypedArraySetElement: ToNumber first (it may run JS), then the bounds
+// check; writes out of bounds are ignored.
+void jsos_ta_put(jsval t, uint64_t i, jsval v) {
+  double d = js_to_number(v);
+  if (i < ta_length(t)) put_number(t, i, d);
+}
+
+// ---------------------------------------------------------------- creation
+
+static jsval buffer_new(uint64_t bytes) {
+  if (bytes > 0xFFFFFFFFull) range_error("Array buffer allocation failed", NO_NUM, "", "");
+  jsval b = jsos_new_object(JSOS_CLASS_ARRAYBUFFER, AB_SLOTS, proto_buffer);
+  slots(b)[AB_DATA] = js_from_cell(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)bytes));  // zeroed
+  return b;
+}
+
+static jsval view_new(uint64_t kind, jsval buffer, uint64_t offset, uint64_t length) {
+  jsval t = jsos_new_object(JSOS_CLASS_TYPEDARRAY, TA_SLOTS, protos[kind]);
+  slots(t)[TA_BUFFER] = buffer;
+  slots(t)[TA_DATA] = (uint64_t)(uintptr_t)(buffer_data(buffer) + offset);
+  slots(t)[TA_KIND] = kind;
+  slots(t)[TA_OFFSET] = offset;
+  slots(t)[OBJ_LENGTH] = length;
+  return t;
+}
+
+static jsval typed_new(uint64_t kind, uint64_t length) {
+  if (length > 0xFFFFFFFFull / kinds[kind].size) range_error("Invalid typed array length: ", (double)length, "", "");
+  return view_new(kind, buffer_new(length * kinds[kind].size), 0, length);
+}
+
+// ToIndex for a length argument; a message ending in a space gets the value.
+static uint64_t to_length(jsval v, const char *what) {
+  double d = jsos_to_integer(v);
+  size_t n = 0;
+  while (what[n]) n++;
+  if (d < 0 || d > 9007199254740991.0) range_error(what, what[n - 1] == ' ' ? d : NO_NUM, "", "");
+  return (uint64_t)d;
+}
+
+// The values of an iterable or array-like, as an array.
+static jsval values_of(jsval src) {
+  jsval iter = jsos_get(src, jsos_well_known_symbol("iterator"));
+  jsval out = jsos_array_new(0);
+  if (js_is_nullish(iter)) {
+    uint64_t len = jsos_length_of(src);
+    for (uint64_t i = 0; i < len; i++) jsos_array_push(out, jsos_get(src, jsos_num((double)i)));
+    return out;
+  }
+  jsos_spread_into(out, src, 0);
+  return out;
+}
+
+static jsval construct(uint64_t kind, uint64_t argc, const jsval *argv) {
+  jsval a = ARG(0);
+  if (!js_is_object(a)) return typed_new(kind, to_length(a, "Invalid typed array length: "));
+  uint32_t size = kinds[kind].size;
+  if (is_buffer(a)) {
+    double off = jsos_to_integer(ARG(1));
+    if (off < 0 || off > 9007199254740991.0) range_error("Start offset ", off, " is outside the bounds of the buffer", "");
+    uint64_t offset = (uint64_t)off, blen = buffer_length(a);
+    if (offset % size) range_error("start offset of ", NO_NUM, kinds[kind].name, size == 2 ? " should be a multiple of 2" : size == 4 ? " should be a multiple of 4" : " should be a multiple of 8");
+    uint64_t length;
+    if (ARG(2) == JS_UNDEFINED) {
+      if (blen % size) range_error("byte length of ", NO_NUM, kinds[kind].name, size == 2 ? " should be a multiple of 2" : size == 4 ? " should be a multiple of 4" : " should be a multiple of 8");
+      if (offset > blen) range_error("Start offset ", (double)offset, " is outside the bounds of the buffer", "");
+      length = (blen - offset) / size;
+    } else {
+      length = to_length(ARG(2), "Invalid typed array length: ");
+      if (offset + length * size > blen) range_error("Invalid typed array length: ", (double)length, "", "");
+    }
+    return view_new(kind, a, offset, length);
+  }
+  if (jsos_is_typed_array(a)) {
+    uint64_t n = ta_length(a);
+    jsval t = typed_new(kind, n);
+    for (uint64_t i = 0; i < n; i++) put_number(t, i, jsos_ta_get(a, i));
+    return t;
+  }
+  jsval vals = values_of(a);
+  uint64_t n = jsos_array_length_raw(vals);
+  jsval t = typed_new(kind, n);
+  for (uint64_t i = 0; i < n; i++) jsos_ta_put(t, i, jsos_array_at_raw(vals, i));
+  return t;
+}
+
+#define TA_CTOR(id, name, kind)                                                                  \
+  static jsval id##_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) { \
+    return construct(kind, argc, argv);                                                          \
+  }                                                                                              \
+  NATIVE_CTOR(id, name, 3, id##_construct) { jsos_throw_message("TypeError: Constructor " name " requires 'new'"); }
+TA_CTOR(int8_call, "Int8Array", JSOS_TA_INT8)
+TA_CTOR(uint8_call, "Uint8Array", JSOS_TA_UINT8)
+TA_CTOR(uint8c_call, "Uint8ClampedArray", JSOS_TA_UINT8_CLAMPED)
+TA_CTOR(int16_call, "Int16Array", JSOS_TA_INT16)
+TA_CTOR(uint16_call, "Uint16Array", JSOS_TA_UINT16)
+TA_CTOR(int32_call, "Int32Array", JSOS_TA_INT32)
+TA_CTOR(uint32_call, "Uint32Array", JSOS_TA_UINT32)
+TA_CTOR(float32_call, "Float32Array", JSOS_TA_FLOAT32)
+TA_CTOR(float64_call, "Float64Array", JSOS_TA_FLOAT64)
+static const jsos_fn_desc *ctor_descs[JSOS_TA_KINDS] = {
+    &int8_call_desc,  &uint8_call_desc,  &uint8c_call_desc,   &int16_call_desc,   &uint16_call_desc,
+    &int32_call_desc, &uint32_call_desc, &float32_call_desc,  &float64_call_desc,
+};
+
+NATIVE_CTOR(typed_array_call, "TypedArray", 0, typed_array_construct) {
+  jsos_throw_message("TypeError: Abstract class TypedArray not directly constructable");
+}
+static jsval typed_array_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, JSOS_UNUSED uint64_t argc,
+                                   JSOS_UNUSED const jsval *argv) {
+  jsos_throw_message("TypeError: Abstract class TypedArray not directly constructable");
+}
+
+static jsval buffer_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+  return buffer_new(to_length(ARG(0), "Invalid array buffer length"));
+}
+NATIVE_CTOR(buffer_call, "ArrayBuffer", 1, buffer_construct) {
+  jsos_throw_message("TypeError: Constructor ArrayBuffer requires 'new'");
+}
+
+// ---------------------------------------------------------------- ArrayBuffer
+
+static jsval this_buffer(jsval self, const char *method) {
+  if (is_buffer(self)) return self;
+  static char buf[128];
+  size_t n = append(buf, 0, "TypeError: Method ArrayBuffer.prototype.");
+  n = append(buf, n, method);
+  n = append(buf, n, " called on incompatible receiver");
+  buf[n] = 0;
+  jsos_throw_message(buf);
+}
+
+NATIVE(buffer_byte_length, "get byteLength", 0) { return jsos_num((double)buffer_length(this_buffer(self, "byteLength"))); }
+NATIVE(buffer_slice, "slice", 2) {
+  jsval b = this_buffer(self, "slice");
+  uint64_t len = buffer_length(b);
+  uint64_t start = jsos_relative_index(ARG(0), len, 0), end = jsos_relative_index(ARG(1), len, len);
+  uint64_t n = end > start ? end - start : 0;
+  jsval out = buffer_new(n);
+  if (n) __builtin_memcpy(buffer_data(out), buffer_data(b) + start, n);
+  return out;
+}
+NATIVE(buffer_is_view, "isView", 1) { return js_bool(jsos_is_typed_array(ARG(0))); }
+
+// ---------------------------------------------------------------- %TypedArray%.prototype
+
+static jsval this_typed(jsval self, const char *method) {
+  if (jsos_is_typed_array(self)) return self;
+  static char buf[128];
+  size_t n = append(buf, 0, "TypeError: Method %TypedArray%.prototype.");
+  n = append(buf, n, method);
+  n = append(buf, n, " called on incompatible receiver");
+  buf[n] = 0;
+  jsos_throw_message(buf);
+}
+
+NATIVE(typed_length, "get length", 0) { return jsos_is_typed_array(self) ? jsos_num((double)ta_length(self)) : jsos_num(0); }
+NATIVE(typed_byte_length, "get byteLength", 0) {
+  jsval t = this_typed(self, "byteLength");
+  return jsos_num((double)(ta_length(t) * kinds[ta_kind(t)].size));
+}
+NATIVE(typed_byte_offset, "get byteOffset", 0) { return jsos_num((double)slots(this_typed(self, "byteOffset"))[TA_OFFSET]); }
+NATIVE(typed_buffer, "get buffer", 0) { return slots(this_typed(self, "buffer"))[TA_BUFFER]; }
+
+// %TypedArray%.prototype.set(source, offset): copies through a temporary
+// when the source is a view on the same buffer, so overlaps are right.
+NATIVE(typed_set, "set", 1) {
+  jsval t = this_typed(self, "set");
+  double off = jsos_to_integer(ARG(1));
+  if (off < 0) range_error("offset is out of bounds", NO_NUM, "", "");
+  jsval src = ARG(0);
+  uint64_t len = ta_length(t);
+  if (jsos_is_typed_array(src)) {
+    uint64_t n = ta_length(src);
+    if (off + (double)n > (double)len) range_error("offset is out of bounds", NO_NUM, "", "");
+    uint64_t o = (uint64_t)off;
+    if (ta_kind(src) == ta_kind(t)) {
+      uint32_t size = kinds[ta_kind(t)].size;
+      __builtin_memmove(ta_data(t) + o * size, ta_data(src), n * size);
+      return JS_UNDEFINED;
+    }
+    if (slots(src)[TA_BUFFER] == slots(t)[TA_BUFFER]) src = construct(ta_kind(src), 1, &src);
+    for (uint64_t i = 0; i < n; i++) put_number(t, o + i, jsos_ta_get(src, i));
+    return JS_UNDEFINED;
+  }
+  if (js_is_nullish(src)) jsos_throw_message("TypeError: Cannot convert undefined or null to object");
+  uint64_t n = jsos_length_of(src);
+  if (off + (double)n > (double)len) range_error("offset is out of bounds", NO_NUM, "", "");
+  uint64_t o = (uint64_t)off;
+  for (uint64_t i = 0; i < n; i++) jsos_ta_put(t, o + i, jsos_get(src, jsos_num((double)i)));
+  return JS_UNDEFINED;
+}
+
+NATIVE(typed_subarray, "subarray", 2) {
+  jsval t = this_typed(self, "subarray");
+  uint64_t len = ta_length(t), kind = ta_kind(t);
+  uint64_t start = jsos_relative_index(ARG(0), len, 0), end = jsos_relative_index(ARG(1), len, len);
+  uint64_t n = end > start ? end - start : 0;
+  return view_new(kind, slots(t)[TA_BUFFER], slots(t)[TA_OFFSET] + start * kinds[kind].size, n);
+}
+
+NATIVE(typed_slice, "slice", 2) {
+  jsval t = this_typed(self, "slice");
+  uint64_t len = ta_length(t), kind = ta_kind(t);
+  uint64_t start = jsos_relative_index(ARG(0), len, 0), end = jsos_relative_index(ARG(1), len, len);
+  uint64_t n = end > start ? end - start : 0;
+  jsval out = typed_new(kind, n);
+  if (n) __builtin_memcpy(ta_data(out), ta_data(t) + start * kinds[kind].size, n * kinds[kind].size);
+  return out;
+}
+
+NATIVE(typed_fill, "fill", 1) {
+  jsval t = this_typed(self, "fill");
+  double d = js_to_number(ARG(0));
+  uint64_t len = ta_length(t);
+  uint64_t start = jsos_relative_index(ARG(1), len, 0), end = jsos_relative_index(ARG(2), len, len);
+  for (uint64_t i = start; i < end; i++) put_number(t, i, d);
+  return t;
+}
+
+static void require_callable(jsval f) {
+  if (!js_is_function(f)) jsos_throw_with("TypeError: ", f, " is not a function");
+}
+
+NATIVE(typed_map, "map", 1) {
+  jsval t = this_typed(self, "map"), f = ARG(0);
+  require_callable(f);
+  uint64_t len = ta_length(t);
+  jsval out = typed_new(ta_kind(t), len);
+  for (uint64_t i = 0; i < len; i++) {
+    jsval args[3] = {jsos_num(jsos_ta_get(t, i)), jsos_num((double)i), t};
+    jsos_ta_put(out, i, jsos_call(f, ARG(1), 3, args));
+  }
+  return out;
+}
+
+NATIVE(typed_filter, "filter", 1) {
+  jsval t = this_typed(self, "filter"), f = ARG(0);
+  require_callable(f);
+  uint64_t len = ta_length(t);
+  jsval kept = jsos_array_new(0);
+  for (uint64_t i = 0; i < len; i++) {
+    jsval v = jsos_num(jsos_ta_get(t, i)), args[3] = {v, jsos_num((double)i), t};
+    if (jsos_truthy(jsos_call(f, ARG(1), 3, args))) jsos_array_push(kept, v);
+  }
+  uint64_t n = jsos_array_length_raw(kept);
+  jsval out = typed_new(ta_kind(t), n);
+  for (uint64_t i = 0; i < n; i++) put_number(out, i, js_as_double(jsos_array_at_raw(kept, i)));
+  return out;
+}
+
+// The default order: numeric, -0 before +0, NaN last.
+static int less_default(double a, double b) {
+  if (b != b) return a == a;
+  if (a < b) return 1;
+  if (a == 0 && b == 0) return __builtin_signbit(a) && !__builtin_signbit(b);
+  return 0;
+}
+
+static int less(jsval cmp, double a, double b) {
+  if (cmp == JS_UNDEFINED) return less_default(a, b);
+  jsval args[2] = {jsos_num(a), jsos_num(b)};
+  double r = js_to_number(jsos_call(cmp, JS_UNDEFINED, 2, args));
+  return r < 0;
+}
+
+// A stable merge sort of the elements as doubles, written back at the end.
+NATIVE(typed_sort, "sort", 1) {
+  jsval cmp = ARG(0);
+  if (cmp != JS_UNDEFINED && !js_is_function(cmp))
+    jsos_throw_message("TypeError: The comparison function must be either a function or undefined");
+  jsval t = this_typed(self, "sort");
+  uint64_t n = ta_length(t);
+  if (n < 2) return t;
+  jsos_cell *buf = jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)(2 * n * sizeof(double)));
+  double *a = (double *)jsos_cell_bytes(buf), *tmp = a + n;
+  for (uint64_t i = 0; i < n; i++) a[i] = jsos_ta_get(t, i);
+  for (uint64_t width = 1; width < n; width *= 2) {
+    for (uint64_t lo = 0; lo < n; lo += 2 * width) {
+      uint64_t mid = lo + width < n ? lo + width : n, hi = lo + 2 * width < n ? lo + 2 * width : n;
+      uint64_t i = lo, j = mid, k = lo;
+      while (i < mid && j < hi) tmp[k++] = less(cmp, a[j], a[i]) ? a[j++] : a[i++];
+      while (i < mid) tmp[k++] = a[i++];
+      while (j < hi) tmp[k++] = a[j++];
+    }
+    double *s = a;
+    a = tmp, tmp = s;
+  }
+  uint64_t len = ta_length(t);
+  for (uint64_t i = 0; i < n && i < len; i++) put_number(t, i, a[i]);
+  return t;
+}
+
+// %TypedArray%.of(...items) and .from(source, mapFn, thisArg).
+static uint64_t kind_of_ctor(jsval c) {
+  for (uint64_t k = 0; k < JSOS_TA_KINDS; k++)
+    if (c == *ctors[k]) return k;
+  jsos_throw_with("TypeError: ", c, " is not a constructor");
+}
+
+NATIVE(typed_of, "of", 0) {
+  jsval t = typed_new(kind_of_ctor(self), argc);
+  for (uint64_t i = 0; i < argc; i++) jsos_ta_put(t, i, argv[i]);
+  return t;
+}
+
+NATIVE(typed_from, "from", 1) {
+  uint64_t kind = kind_of_ctor(self);
+  jsval src = ARG(0), f = ARG(1);
+  if (f != JS_UNDEFINED) require_callable(f);
+  if (js_is_nullish(src)) jsos_throw_message("TypeError: Cannot convert undefined or null to object");
+  jsval vals = values_of(src);
+  uint64_t n = jsos_array_length_raw(vals);
+  jsval t = typed_new(kind, n);
+  for (uint64_t i = 0; i < n; i++) {
+    jsval v = jsos_array_at_raw(vals, i);
+    if (f != JS_UNDEFINED) {
+      jsval args[2] = {v, jsos_num((double)i)};
+      v = jsos_call(f, ARG(2), 2, args);
+    }
+    jsos_ta_put(t, i, v);
+  }
+  return t;
+}
+
+// ---------------------------------------------------------------- setup
+
+JSOS_STATIC_STRING(s_bytes_per_element, "BYTES_PER_ELEMENT");
+JSOS_STATIC_STRING(s_byte_length, "byteLength");
+JSOS_STATIC_STRING(s_byte_offset, "byteOffset");
+JSOS_STATIC_STRING(s_buffer, "buffer");
+JSOS_STATIC_STRING(s_length, "length");
+
+static void getter(jsval o, jsval name, const jsos_fn_desc *d) {
+  jsos_define_getter(o, name, jsos_closure_new(d, JS_UNDEFINED), JSOS_ATTR_CONFIGURABLE);
+}
+
+// Array.prototype methods that only Get and Set elements work on typed
+// arrays as they are; %TypedArray%.prototype shares them.
+static const char *const shared[] = {
+    "at",   "every",   "find",   "findIndex",   "findLast", "findLastIndex", "forEach", "includes", "indexOf",
+    "join", "lastIndexOf", "reduce", "reduceRight", "reverse", "some",     "toString", "keys",     "values", "entries",
+};
+
+// After the iterators (keys/values/entries are Array.prototype's).
+void jsos_typed_array_init(void) {
+  jsval *roots[] = {&proto_buffer, &proto_typed, &jsos_global_ArrayBuffer};
+  for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) jsos_gc_add_root(roots[i]);
+
+  proto_buffer = jsos_object_new();
+  getter(proto_buffer, JSOS_STR(s_byte_length), &buffer_byte_length_desc);
+  jsos_method(proto_buffer, &buffer_slice_desc);
+  jsos_to_string_tag(proto_buffer, "ArrayBuffer");
+  jsos_global_ArrayBuffer = jsos_make_constructor(&buffer_call_desc, proto_buffer);
+  jsos_method(jsos_global_ArrayBuffer, &buffer_is_view_desc);
+
+  jsval tp = proto_typed = jsos_object_new();
+  getter(tp, JSOS_STR(s_length), &typed_length_desc);
+  getter(tp, JSOS_STR(s_byte_length), &typed_byte_length_desc);
+  getter(tp, JSOS_STR(s_byte_offset), &typed_byte_offset_desc);
+  getter(tp, JSOS_STR(s_buffer), &typed_buffer_desc);
+  const jsos_fn_desc *methods[] = {&typed_set_desc, &typed_subarray_desc, &typed_slice_desc, &typed_fill_desc,
+                                   &typed_map_desc, &typed_filter_desc,   &typed_sort_desc};
+  for (size_t i = 0; i < sizeof methods / sizeof methods[0]; i++) jsos_method(tp, methods[i]);
+  for (size_t i = 0; i < sizeof shared / sizeof shared[0]; i++) {
+    const char *s = shared[i];
+    uint32_t n = 0;
+    while (s[n]) n++;
+    jsval name = jsos_string_latin1((const uint8_t *)s, n);
+    jsos_define(tp, name, jsos_get(jsos_proto_array, name), JSOS_ATTR_BUILTIN);
+  }
+  jsval iter = jsos_well_known_symbol("iterator");
+  jsos_define(tp, iter, jsos_array_values, JSOS_ATTR_BUILTIN);
+  jsval typed_array = jsos_make_constructor(&typed_array_call_desc, tp);
+  jsos_method(typed_array, &typed_of_desc);
+  jsos_method(typed_array, &typed_from_desc);
+
+  for (uint64_t k = 0; k < JSOS_TA_KINDS; k++) {
+    jsos_gc_add_root(&protos[k]);
+    jsos_gc_add_root(ctors[k]);
+    protos[k] = jsos_object_create(tp);
+    jsos_to_string_tag(protos[k], kinds[k].name);
+    jsval c = *ctors[k] = jsos_make_constructor(ctor_descs[k], protos[k]);
+    jsos_slots(c)[OBJ_PROTO] = typed_array;  // Uint8Array.__proto__ is %TypedArray%
+    jsos_define(c, JSOS_STR(s_bytes_per_element), jsos_num(kinds[k].size), 0);
+    jsos_define(protos[k], JSOS_STR(s_bytes_per_element), jsos_num(kinds[k].size), 0);
+  }
+}

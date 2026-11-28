@@ -212,7 +212,8 @@ const RUNTIME_DECLS: &[&str] = &[
 const BUILTIN_GLOBALS: &[&str] = &[
     "Object", "Function", "Array", "String", "Number", "Boolean", "Map",
     "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
-    "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet",
+    "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet", "ArrayBuffer", "Int8Array", "Uint8Array",
+    "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
 ];
 
 /// `jsos_handler` (runtime/src/exception.h): 8 saved registers, then `prev`.
@@ -494,7 +495,8 @@ fn is_anonymous_function(e: &Expression) -> bool {
 /// An assignment target, with its object and key already evaluated.
 enum Place<'p> {
     Var(&'p str, Span),
-    Member { obj: String, key: String },
+    /// `computed`: `o[k]` rather than `o.name`.
+    Member { obj: String, key: String, computed: bool },
 }
 
 /// How a call to a binding can skip the generic path.
@@ -2216,7 +2218,8 @@ impl<'s> Compiler<'s> {
                     return Ok(v);
                 }
                 let (obj, key) = self.member_parts(cx, m)?;
-                cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"))
+                let f = get_fn(matches!(m, MemberExpression::ComputedMemberExpression(_)));
+                cx.fb.value(&format!("call i64 {f}(i64 {obj}, i64 {key})"))
             }
             Expression::ChainExpression(ch) => return err(ch.span, "optional chaining is not supported yet"),
             Expression::ObjectExpression(o) => self.object_literal(cx, o)?,
@@ -2657,7 +2660,7 @@ impl<'s> Compiler<'s> {
 
     fn member_place<'p>(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<Place<'p>> {
         let (obj, key) = self.member_parts(cx, m)?;
-        Ok(Place::Member { obj, key })
+        Ok(Place::Member { obj, key, computed: matches!(m, MemberExpression::ComputedMemberExpression(_)) })
     }
 
     /// Resolve an assignment target. A member's object and key are evaluated
@@ -2675,15 +2678,16 @@ impl<'s> Compiler<'s> {
     fn load_place(&mut self, cx: &mut FnCtx, p: &Place) -> Result<String> {
         match p {
             Place::Var(name, span) => self.load_ident(cx, name, *span),
-            Place::Member { obj, key } => Ok(cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"))),
+            Place::Member { obj, key, computed } => Ok(cx.fb.value(&format!("call i64 {}(i64 {obj}, i64 {key})", get_fn(*computed)))),
         }
     }
 
     fn store_place(&mut self, cx: &mut FnCtx, p: &Place, v: &str) -> Result<()> {
         match p {
             Place::Var(name, span) => self.store_ident(cx, name, *span, v),
-            Place::Member { obj, key } => {
-                cx.fb.emit(&format!("call void @jsos_set(i64 {obj}, i64 {key}, i64 {v})"));
+            Place::Member { obj, key, computed } => {
+                let f = if *computed { "@jsos.set_elem" } else { "@jsos_set" };
+                cx.fb.emit(&format!("call void {f}(i64 {obj}, i64 {key}, i64 {v})"));
                 Ok(())
             }
         }
@@ -3221,6 +3225,12 @@ fn is_loop(stmt: &Statement) -> bool {
             | Statement::ForInStatement(_)
             | Statement::ForOfStatement(_)
     )
+}
+
+/// [[Get]] for a member expression: computed keys may be element indices
+/// (fastpath.rs reads arrays and typed arrays in place).
+fn get_fn(computed: bool) -> &'static str {
+    if computed { "@jsos.get_elem" } else { "@jsos_get" }
 }
 
 /// The function to call for a runtime operator: its inline fast path

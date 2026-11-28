@@ -23,7 +23,9 @@ void jsos_global_init(void) {
       jsos_global_Number, jsos_global_Boolean, jsos_global_Map, jsos_global_Set, jsos_global_WeakMap,
       jsos_global_WeakSet, jsos_global_Symbol, jsos_global_Math, jsos_global_RegExp, jsos_global_Error,
       jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError, jsos_global_SyntaxError,
-      jsos_global_EvalError, jsos_global_URIError;
+      jsos_global_EvalError, jsos_global_URIError, jsos_global_ArrayBuffer, jsos_global_Int8Array,
+      jsos_global_Uint8Array, jsos_global_Uint8ClampedArray, jsos_global_Int16Array, jsos_global_Uint16Array,
+      jsos_global_Int32Array, jsos_global_Uint32Array, jsos_global_Float32Array, jsos_global_Float64Array;
   jsos_gc_add_root(&jsos_global_object);
   jsos_global_object = jsos_object_new();  // [[Prototype]] is Object.prototype, as in browsers and node
   put("globalThis", jsos_global_object, JSOS_ATTR_BUILTIN);
@@ -54,6 +56,16 @@ void jsos_global_init(void) {
       {"SyntaxError", &jsos_global_SyntaxError},
       {"EvalError", &jsos_global_EvalError},
       {"URIError", &jsos_global_URIError},
+      {"ArrayBuffer", &jsos_global_ArrayBuffer},
+      {"Int8Array", &jsos_global_Int8Array},
+      {"Uint8Array", &jsos_global_Uint8Array},
+      {"Uint8ClampedArray", &jsos_global_Uint8ClampedArray},
+      {"Int16Array", &jsos_global_Int16Array},
+      {"Uint16Array", &jsos_global_Uint16Array},
+      {"Int32Array", &jsos_global_Int32Array},
+      {"Uint32Array", &jsos_global_Uint32Array},
+      {"Float32Array", &jsos_global_Float32Array},
+      {"Float64Array", &jsos_global_Float64Array},
   };
   for (size_t i = 0; i < sizeof builtins / sizeof builtins[0]; i++) put(builtins[i].name, *builtins[i].v, JSOS_ATTR_BUILTIN);
 }

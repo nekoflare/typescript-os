@@ -21,6 +21,8 @@ enum jsos_object_class {
   JSOS_CLASS_ITERATOR = 9,  // built-in iterators (iterator.c, map.c)
   JSOS_CLASS_WEAKMAP = 10,
   JSOS_CLASS_WEAKSET = 11,
+  JSOS_CLASS_ARRAYBUFFER = 12,  // typedarray.c
+  JSOS_CLASS_TYPEDARRAY = 13,   // typedarray.c; OBJ_LENGTH is its length in elements
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside
@@ -46,7 +48,32 @@ enum {
   IT_INDEX,               // iterators: raw position
   IT_KIND,                // iterators: raw JSOS_ITER_*
   IT_SLOTS,
+  // Typed arrays (typedarray.c). Keep in sync with compiler/src/fastpath.rs.
+  TA_BUFFER = OBJ_SLOTS,  // the ArrayBuffer
+  TA_DATA,                // raw: pointer to element 0 (inside the buffer's BYTES cell)
+  TA_KIND,                // raw: jsos_ta_kind
+  TA_OFFSET,              // raw: byte offset into the buffer
+  TA_SLOTS,
 };
+
+// Element types of typed arrays. Keep in sync with compiler/src/fastpath.rs.
+enum jsos_ta_kind {
+  JSOS_TA_INT8,
+  JSOS_TA_UINT8,
+  JSOS_TA_UINT8_CLAMPED,
+  JSOS_TA_INT16,
+  JSOS_TA_UINT16,
+  JSOS_TA_INT32,
+  JSOS_TA_UINT32,
+  JSOS_TA_FLOAT32,
+  JSOS_TA_FLOAT64,
+  JSOS_TA_KINDS,
+};
+int jsos_is_typed_array(jsval v);
+// Element i (below the length) of typed array t.
+double jsos_ta_get(jsval t, uint64_t i);
+// TypedArraySetElement: ToNumber(v), then a write if i is below the length.
+void jsos_ta_put(jsval t, uint64_t i, jsval v);
 
 // Property attributes (writable, enumerable, configurable). Accessors ignore
 // JSOS_ATTR_WRITABLE.
