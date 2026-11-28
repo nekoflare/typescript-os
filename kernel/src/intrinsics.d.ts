@@ -57,8 +57,6 @@ declare module "jsos:intrinsics" {
   export function fbPresent(): void;
   /** C draws into a w x h surface as if its top left were at (x, y) on the screen; with no arguments, into the back buffer. */
   export function fbTarget(pixels?: Uint32Array, w?: number, h?: number, x?: number, y?: number): void;
-  /** Blends a w x h surface over the target with its top left at (x, y), clipped. */
-  export function fbCompose(pixels: Uint32Array, w: number, h: number, x: number, y: number): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
   export function layoutFree(node: number): void;
@@ -75,37 +73,6 @@ declare module "jsos:intrinsics" {
   export function layoutResult(node: number): [number, number, number, number] | undefined;
   /** Shows the mouse pointer with its tip at (x, y), drawn over the screen; with no arguments, hides it. */
   export function fbCursor(x?: number, y?: number): void;
-  /** Fills a rectangle shading from `top` to `bottom` color, row by row, with antialiased corners of radius `r`. */
-  export function fbGradient(x: number, y: number, w: number, h: number, top: number, bottom: number, r?: number): void;
-  /**
-   * A rectangle with antialiased corners of radius `r`, filled with `fill`
-   * (if given) inside a `line` outline `t` pixels thick (if t > 0).
-   */
-  export function fbRoundRect(
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r: number,
-    fill: number | undefined,
-    t: number,
-    line: number,
-  ): void;
-  /**
-   * The soft shadow of a rectangle with corners of radius `r`, cast `dy`
-   * pixels down: `alpha` (0-255) of black, fading out over `depth` pixels
-   * around it. Skips what the rectangle covers (the box drawn on top hides it).
-   */
-  export function fbShadow(
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r: number,
-    depth: number,
-    dy: number,
-    alpha: number,
-  ): void;
 
   // The machine (kernel/platform/machine.c).
 
