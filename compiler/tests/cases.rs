@@ -11,6 +11,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
@@ -18,14 +20,49 @@ fn repo_root() -> PathBuf {
 
 const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "object.c", "function.c", "builtins.c", "map.c", "exception.c", "symbol.c", "math.c", "regexp.c", "iterator.c", "number.c", "numparse.c", "jsmath.c", "global.c", "gc.c", "host.c"];
 
+const CFLAGS: &[&str] = &["-O2", "-march=x86-64-v3", "-Wall", "-Wno-override-module"];
+
+/// The runtime's object files, compiled once per test binary (in parallel) and
+/// shared by every case: recompiling the runtime for each case was most of
+/// the suite's time.
+fn runtime_objects() -> Result<&'static [PathBuf], String> {
+    static OBJECTS: OnceLock<Result<Vec<PathBuf>, String>> = OnceLock::new();
+    OBJECTS
+        .get_or_init(|| {
+            let src = repo_root().join("runtime/src");
+            let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("runtime-objects");
+            std::fs::create_dir_all(&dir).unwrap();
+            let results: Vec<Result<PathBuf, String>> = std::thread::scope(|s| {
+                let handles: Vec<_> = RUNTIME
+                    .iter()
+                    .map(|f| {
+                        let (c, o) = (src.join(f), dir.join(f).with_extension("o"));
+                        s.spawn(move || {
+                            let out = Command::new("clang").args(CFLAGS).arg("-c").arg(&c).arg("-o").arg(&o).output().unwrap();
+                            if out.status.success() {
+                                Ok(o)
+                            } else {
+                                Err(format!("clang failed on {f}:\n{}", String::from_utf8_lossy(&out.stderr)))
+                            }
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            results.into_iter().collect()
+        })
+        .as_deref()
+        .map_err(Clone::clone)
+}
+
 /// Link `main_file` (LLVM IR or C) with the host runtime into `exe`.
 fn link(main_file: &Path, exe: &Path) -> Result<(), String> {
-    let runtime = repo_root().join("runtime/src");
     let out = Command::new("clang")
-        .args(["-O2", "-march=x86-64-v3", "-Wall", "-Wno-override-module", "-o"])
+        .args(CFLAGS)
+        .arg("-o")
         .arg(exe)
         .arg(main_file)
-        .args(RUNTIME.iter().map(|f| runtime.join(f)))
+        .args(runtime_objects()?)
         .output()
         .unwrap();
     if !out.status.success() {
@@ -116,11 +153,26 @@ fn files_with_ext(dir: &str, ext: &str) -> Vec<PathBuf> {
     files
 }
 
-fn run_all(files: &[PathBuf], run: impl Fn(&Path) -> Result<(), String>) {
+/// Runs every file through `run` on a few threads; reports them in order.
+fn run_all(files: &[PathBuf], run: impl Fn(&Path) -> Result<(), String> + Sync) {
+    let jobs = std::thread::available_parallelism().map_or(4, |n| n.get()).min(files.len());
+    let next = AtomicUsize::new(0);
+    let results: Vec<Mutex<Option<Result<(), String>>>> = files.iter().map(|_| Mutex::new(None)).collect();
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= files.len() {
+                    break;
+                }
+                *results[i].lock().unwrap() = Some(run(&files[i]));
+            });
+        }
+    });
     let mut failures = Vec::new();
-    for case in files {
+    for (case, result) in files.iter().zip(results) {
         let name = case.file_name().unwrap().to_string_lossy();
-        match run(case) {
+        match result.into_inner().unwrap().unwrap() {
             Ok(()) => eprintln!("ok   {name}"),
             Err(e) => {
                 eprintln!("FAIL {name}\n{e}");
