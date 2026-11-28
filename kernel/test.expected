@@ -103,6 +103,12 @@ MADT: NMI on LINT1 of every CPU
 MCFG: ECAM at 0xb0000000, segment 0, buses 0-255
 FADT: SCI IRQ 9, PM1a control io 0x604, S5 sleep type 0, 8042, reset register
 HPET at 0xfed00000
+PCI 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
+PCI 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
+PCI 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
+PCI 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
+PCI 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
+PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 wm: open Terminal
@@ -168,13 +174,26 @@ wm: focus Terminal
 terminal: root@jsos:~$ npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
-terminal: ├── react-reconciler@0.34.0  MIT, 442.4 KiB
+terminal: ├── react-reconciler@0.34.0  MIT, 442.5 KiB
 terminal: ├── react@19.3.1  MIT, 19.7 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
 terminal: ├── tinyqueue@3.0.0  ISC, 1.4 KiB
 terminal: ├── clsx@2.1.1  MIT, 503 B
 terminal: └── mitt@3.0.1  MIT, 476 B
 terminal: 7 more build it: npm ls --all
+wm: open Devices
+script: devices window shows 6 of 6 PCI functions
+wm: focus Terminal
+terminal: root@jsos:~$ lspci
+terminal: $ lspci
+terminal: 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
+terminal: 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
+terminal: 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
+terminal: 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
+terminal: 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
+terminal: 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
+wm: focus Devices
+wm: close Devices
 wm: focus Packages
 wm: close Packages
 wm: focus Minesweeper

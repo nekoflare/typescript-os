@@ -1,5 +1,7 @@
 // A terminal with a small shell: a made-up filesystem, history, tab
 // completion, and commands that look at the machine and drive the desktop.
+import { acpi, describeAcpi } from "../../hw/acpi";
+import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { gc, gcStats, machineInfo, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { useReducer, useRef } from "react";
@@ -348,6 +350,27 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
         return;
       }
       c.out("npm: try npm ls, npm ls --all or npm view react (there's no network for install)", C.red);
+    },
+  },
+  lspci: {
+    help: "list PCI devices (-v: BARs, capabilities)",
+    run: (a, c) => {
+      const devs = pciDevices();
+      if (!devs.length) return c.out("lspci: no PCI (no MCFG table)", C.red);
+      for (const f of devs) {
+        c.out(describePci(f));
+        if (a[0] !== "-v") continue;
+        if (f.bars.length) c.out(`        ${describeBars(f)}`, C.subtext);
+        if (f.capabilities.length) c.out(`        capabilities: ${f.capabilities.map((x) => x.name).join(", ")}`, C.subtext);
+      }
+    },
+  },
+  acpi: {
+    help: "what the ACPI tables say",
+    run: (_a, c) => {
+      const t = acpi();
+      if (t === null) return c.out("acpi: no ACPI", C.red);
+      for (const line of describeAcpi(t)) c.out(line);
     },
   },
   exit: { help: "close this terminal", run: (_a, c) => c.wm.close(c.id) },

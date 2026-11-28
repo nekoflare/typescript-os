@@ -2,6 +2,7 @@
 // opt/jsos/script): it uses the desktop through the same input path as the
 // keyboard and mouse, finding things by testID, on the virtual clock, and
 // logs what it sees, so the serial output shows the shell works.
+import { address, pciDevices } from "../hw/pci";
 import { setTimeout } from "../globals";
 import { keyInfo } from "../input";
 import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../react-fb";
@@ -161,9 +162,15 @@ const STEPS: Step[] = [
   },
   ...raise("terminal"),
   () => type("npm ls\n"),
+  // The hardware, as the TypeScript drivers found it.
+  () => click("start"),
+  () => click("menu-devices"),
+  () => log("script", `devices window shows ${pciDevices().filter((f) => findByTestId(`pci-${address(f)}`) !== null).length} of ${pciDevices().length} PCI functions`),
+  ...raise("terminal"),
+  () => type("lspci\n"),
   // Closing everything, each brought to the front first.
-  ...closeAll(["packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
-  () => log("script", `windows left: ${["terminal", "notes", "calculator", "settings", "minesweeper", "packages"].filter((a) => findByTestId(`win-${a}`) !== null).length}`),
+  ...closeAll(["devices", "packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
+  () => log("script", `windows left: ${["terminal", "notes", "calculator", "settings", "minesweeper", "packages", "devices"].filter((a) => findByTestId(`win-${a}`) !== null).length}`),
 ];
 
 /** Runs the steps 250 virtual ms apart, then calls `done`. */

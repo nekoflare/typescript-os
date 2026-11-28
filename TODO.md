@@ -229,7 +229,7 @@ Drivers are TypeScript (`kernel/src/hw/`); C (`kernel/platform/hw.c`) only does 
 
 - [x] 0. Primitives: `portRead/Write`, `msrRead/Write`, `cpuid`, `mapPhys`, `physRead/Write`, `acpiRsdp`, `halt`; `src/hw/io.ts` wraps them (`Phys` windows onto physical memory)
 - [x] 1. ACPI in TS (`src/hw/acpi.ts`): RSDP, XSDT/RSDT, checksums, MADT (LAPICs, IOAPICs, ISOs, NMIs), MCFG, FADT, HPET, logged at boot; power off (`src/hw/power.ts`) through the FADT's PM1 control and `\_S5` (a DSDT byte scan: no AML interpreter), replacing the C `shutdown` intrinsic
-- [ ] 2. PCI over ECAM in TS: buses, functions, bridges, BARs (sized), capabilities, class names; a Devices app in the shell
+- [x] 2. PCI over ECAM in TS (`src/hw/pci.ts`): buses walked from bus 0 through bridges, multi-function devices, BARs (sized, 64-bit), capability lists, vendor/device/class names (a small table); the Devices app, `lspci` and `acpi` in the terminal
 - [ ] 3. IDT and CPU exceptions in C: a crash report (vector, RIP, CR2, error code) instead of a triple fault
 - [ ] 4. Interrupts: 8259s masked, LAPIC and IOAPIC programmed from TS, ISA IRQs routed through the MADT's ISOs, `irq.ts` (vectors, handlers, masking, counts); the event loop halts in `irqWait(deadline)` with the LAPIC timer (TSC-deadline, one-shot, tickless) armed for the next timer, so an idle machine idles instead of spinning at 100%. A self-IPI test
 - [ ] 5. Interrupt-driven PS/2 in TS (i8042 setup, scancodes, mouse packets, vmmouse on IRQ12); `platform/input.c` goes

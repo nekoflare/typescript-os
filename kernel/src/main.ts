@@ -1,6 +1,7 @@
 import { gc, print } from "jsos:intrinsics";
 import { clsxDemo } from "./clsx-demo";
 import { acpi, describeAcpi } from "./hw/acpi";
+import { describePci, pciDevices } from "./hw/pci";
 import { mittDemo } from "./mitt-demo";
 import { reactDemo } from "./react-demo";
 import { desktop } from "./shell";
@@ -33,5 +34,6 @@ gc();
 print(banner);
 const tables = acpi();
 for (const line of tables ? describeAcpi(tables) : ["no ACPI"]) print(line);
+for (const f of pciDevices()) print(`PCI ${describePci(f)}`);
 // Last: interactive, it never returns.
 desktop();
