@@ -26,7 +26,13 @@ export type WMAction =
   | { type: "resize"; id: number; w: number; h: number }
   | { type: "minimize"; id: number }
   | { type: "maximize"; id: number }
-  | { type: "title"; id: number; title: string };
+  | { type: "title"; id: number; title: string }
+  | { type: "area"; w: number; h: number };
+
+/** Where a window may go in a w x h desktop: its title bar stays reachable. */
+export function clampPosition(w: number, h: number, x: number, y: number): { x: number; y: number } {
+  return { x: Math.max(80 - w, Math.min(x, w - 80)), y: Math.max(0, Math.min(y, h - 40)) };
+}
 
 /** The topmost window that isn't minimized. */
 function topmost(wins: Win[]): number | null {
@@ -65,11 +71,11 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
       if (s.focus === a.id && s.wins.length && s.wins[s.wins.length - 1].id === a.id) return s;
       return { ...s, wins: raise(update(a.id, (w) => ({ ...w, minimized: false })), a.id), focus: a.id };
     case "move": {
-      // Keep the title bar reachable.
-      const x = Math.max(80 - s.area.w, Math.min(a.x, s.area.w - 80));
-      const y = Math.max(0, Math.min(a.y, s.area.h - 40));
+      const { x, y } = clampPosition(s.area.w, s.area.h, a.x, a.y);
       return { ...s, wins: update(a.id, (w) => ({ ...w, x, y })) };
     }
+    case "area":
+      return a.w === s.area.w && a.h === s.area.h ? s : { ...s, area: { w: a.w, h: a.h } };
     case "resize":
       return { ...s, wins: update(a.id, (w) => ({ ...w, w: Math.max(240, a.w), h: Math.max(160, a.h) })) };
     case "minimize": {

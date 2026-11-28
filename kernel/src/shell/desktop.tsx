@@ -362,6 +362,8 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
   useLayoutEffect(() => setSquareCorners(classic), [classic]);
   const area = { w: width, h: height - taskbarHeight(classic) };
   const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area });
+  // The taskbar's height changes with the look.
+  useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
 

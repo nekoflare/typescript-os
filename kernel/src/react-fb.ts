@@ -27,7 +27,7 @@
 // implicit capture) and to the focused box, and the event bubbles up through
 // the ancestors, as in the DOM. A box takes focus when clicked.
 import { print } from "jsos:intrinsics";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import Reconciler from "react-reconciler";
 import {
   DEFAULT_FONT,
@@ -141,6 +141,8 @@ export type Props = {
   layer?: boolean;
   /** For a <Text>: at most this many lines, the last cut short with "…" if the text goes on. */
   numberOfLines?: number;
+  /** Gets the box itself, for nudge(). */
+  ref?: Ref<unknown>;
   /** Finds the box for scripted input (findByTestId). */
   testID?: string;
   /** Called (after the commit) with where layout put the box, when its size or place in its parent changes. */
@@ -187,6 +189,8 @@ type Box = {
   layer: Layer | null;
   /** Its place in its parent when onLayout was last called. */
   reported: Rect | null;
+  /** How far nudge() moved it from where layout puts it. */
+  nudged: { x: number; y: number } | null;
   /** Its style or text changed since it was last drawn. */
   dirty: boolean;
   /** For <text>: the wrapped lines (wrapped at width `wrapped`), their font size and font (of the line box), and direction. */
@@ -248,6 +252,7 @@ function newBox(kind: "view" | "text", props: Props, node: LayoutNode | null): B
     drawnShadow: 0,
     layer: null,
     reported: null,
+    nudged: null,
     dirty: true,
     lines: [],
     wrapped: -1,
@@ -661,7 +666,9 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
   }
   const rel = b.rel;
   const r = b.rect;
-  if (r.x !== x + rel.x || r.y !== y + rel.y || r.w !== rel.w || r.h !== rel.h) b.rect = { x: x + rel.x, y: y + rel.y, w: rel.w, h: rel.h };
+  const nx = x + rel.x + (b.nudged !== null ? b.nudged.x : 0);
+  const ny = y + rel.y + (b.nudged !== null ? b.nudged.y : 0);
+  if (r.x !== nx || r.y !== ny || r.w !== rel.w || r.h !== rel.h) b.rect = { x: nx, y: ny, w: rel.w, h: rel.h };
   if (b.kind === "text") {
     const ins = inset(s);
     const inner = Math.max(0, b.rect.w - ins.left - ins.right);
@@ -873,9 +880,28 @@ function commit(c: Container): void {
   if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
   pendingFocus = null;
   if (focused !== null && !attached(focused, root)) focused = null;
+  requestFrame(c);
+}
+
+function requestFrame(c: Container): void {
   if (c.scheduled) return;
   c.scheduled = true;
   setTimeout(() => drawFrame(c), Math.max(0, c.lastFrame + FRAME_MS - performance.now()));
+}
+
+/**
+ * Shows a box (and what is inside it) moved by (dx, dy) from where layout
+ * puts it, at the next frame, without rendering or laying anything out: for
+ * following the pointer (a window being dragged; one with a surface moves
+ * without a repaint). `box` is what a ref to a <View> or <Text> gets;
+ * nudge(box, 0, 0) puts it back.
+ */
+export function nudge(box: unknown, dx: number, dy: number): void {
+  const b = box as Box;
+  const now = b.nudged;
+  if ((now !== null ? now.x : 0) === dx && (now !== null ? now.y : 0) === dy) return;
+  b.nudged = dx || dy ? { x: dx, y: dy } : null;
+  if (screenContainer !== null) requestFrame(screenContainer);
 }
 
 /** Lays out what the commits since the last frame changed, and repaints it. */
@@ -921,8 +947,9 @@ function drawFrame(c: Container): void {
 
 // ---- Input ----
 
-/** The one framebuffer root (render() makes it). */
+/** The one framebuffer root (render() makes it), and its container. */
 let screenRoot: Box | null = null;
+let screenContainer: Container | null = null;
 let focused: Box | null = null;
 let pendingFocus: Box | null = null; // an autoFocus box, focused at the end of the commit
 let hovered: Box[] = []; // the box under the pointer and its ancestors, innermost first
@@ -1256,6 +1283,7 @@ export function render(element: ReactNode, options: RenderOptions = {}): Root | 
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   screenRoot = root;
   const container: Container = { root, frames: 0, scheduled: false, lastFrame: -FRAME_MS, onFrame: options.onFrame, verify: options.verify };
+  screenContainer = container;
   const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
   const fiberRoot = renderRoot(reconciler, container, element, onError);
   return { unmount: () => reconciler.updateContainer(null, fiberRoot, null, null) };

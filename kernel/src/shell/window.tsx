@@ -1,14 +1,14 @@
 // A window: a title bar to drag (double-click maximizes), minimize, maximize
 // and close buttons, a grip to resize, and the app inside. Pressing anywhere
 // in it raises and focuses it.
-import { memo, useRef } from "react";
-import { Text, View } from "../react-fb";
+import { memo, useLayoutEffect, useRef } from "react";
+import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Win } from "./wm";
-import { useWM } from "./wm";
+import { clampPosition, useWM } from "./wm";
 
 export const TITLE_H = 30;
 
@@ -18,7 +18,8 @@ export function contentSize(classic: boolean, w: number, h: number): { w: number
 }
 const CLASSIC_TITLE_H = 20;
 
-type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number };
+/** A drag in progress: where the pointer and the window started, and (moving) where the window is shown. */
+type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number; to: { x: number; y: number } | null };
 
 function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClick: () => void; danger?: boolean; testID: string }) {
   const C = useColors();
@@ -70,17 +71,28 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
     if (e.button !== 0 || max) return;
-    drag.current = { mode, mx: e.x, my: e.y, x: win.x, y: win.y, w: win.w, h: win.h };
+    drag.current = { mode, mx: e.x, my: e.y, x: win.x, y: win.y, w: win.w, h: win.h, to: null };
   };
+  // Moving shows the window where the pointer takes it with nudge (no
+  // render, no layout: its surface just moves); the window manager hears
+  // where it ended up on release, and the nudge goes in the same commit.
   const follow = (e: PointerEvent) => {
     const d = drag.current;
     if (d === null || !(e.buttons & 1)) return;
-    if (d.mode === "move") wm.move(win.id, d.x + e.x - d.mx, d.y + e.y - d.my);
-    else wm.resize(win.id, d.w + e.x - d.mx, d.h + e.y - d.my);
+    if (d.mode === "move") {
+      d.to = clampPosition(areaW, areaH, d.x + e.x - d.mx, d.y + e.y - d.my);
+      if (frame.current !== null) nudge(frame.current, d.to.x - d.x, d.to.y - d.y);
+    } else wm.resize(win.id, d.w + e.x - d.mx, d.h + e.y - d.my);
   };
   const stop = () => {
+    const d = drag.current;
     drag.current = null;
+    if (d !== null && d.to !== null && (d.to.x !== d.x || d.to.y !== d.y)) wm.move(win.id, d.to.x, d.to.y);
   };
+  const frame = useRef<unknown>(null);
+  useLayoutEffect(() => {
+    if (frame.current !== null) nudge(frame.current, 0, 0);
+  }, [win.x, win.y]);
 
   const tid = `win-${win.app}`;
   const grip = max ? null : (
@@ -101,6 +113,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
       <View
         testID={tid}
         style={{ position: "absolute", left: x, top: y, width: w, height: h, backgroundColor: C.base, bevel: "window", padding: 2, gap: 2 }}
+        ref={frame}
         layer
         focusScope
         autoFocus={active}
@@ -150,6 +163,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
         padding: 4,
         paddingY: 3,
       }}
+      ref={frame}
       layer
       focusScope
       autoFocus={active}
