@@ -33,8 +33,13 @@ static size_t pitch;  // bytes per screen row
 static uint8_t r_shift, g_shift, b_shift;
 static int native;  // the screen is 0x00RRGGBB too: rows are copied as they are
 
-// The touched rectangle, [x0, x1) x [y0, y1); empty when x0 >= x1.
-static int dirty_x0, dirty_y0, dirty_x1, dirty_y1;
+// The touched rectangle, [x0, x1) x [y0, y1); empty when x0 >= x1. In an
+// array so fb.ts can save and restore it (fbDirty).
+static int32_t dirty[4];
+#define dirty_x0 dirty[0]
+#define dirty_y0 dirty[1]
+#define dirty_x1 dirty[2]
+#define dirty_y1 dirty[3]
 
 // Drawing is clipped to [x0, x1) x [y0, y1), always inside the target, in
 // the target's coordinates.
@@ -110,6 +115,10 @@ jsval jsos_intrinsic_fbClip(jsval vx0, jsval vy0, jsval vx1, jsval vy1) {
   clip_x0 = to_coord(vx0), clip_y0 = to_coord(vy0), clip_x1 = to_coord(vx1), clip_y1 = to_coord(vy1);
   return JS_UNDEFINED;
 }
+
+// fbDirty(): the touched rectangle, [x0, y0, x1, y1], as an Int32Array over
+// this file's own: fb.ts reads and writes it in place.
+jsval jsos_intrinsic_fbDirty(void) { return jsos_typed_array_external(JSOS_TA_INT32, dirty, 4); }
 
 // fbTouch(x0, y0, x1, y1): fb.ts drew in [x0, x1) x [y0, y1) of the back
 // buffer, so the next fbPresent copies it.
@@ -277,72 +286,6 @@ jsval jsos_intrinsic_fbPresent(void) {
   if (cursor_overlaps(dirty_x0, dirty_y0, dirty_x1, dirty_y1)) draw_cursor();
   dirty_x0 = dirty_x1 = 0;
   return JS_UNDEFINED;
-}
-
-// ---------------------------------------------------------------- checking repaints
-
-// fbSnapshot() saves the back buffer and what is waiting to be presented;
-// fbCompare(tolerance) compares the back buffer with the snapshot, puts the
-// snapshot back and returns where they differ by more than `tolerance` in a
-// color channel ({x, y, w, h, pixels}: the bounding box and how many
-// pixels), or undefined. In between, the renderer repaints
-// everything: a pixel that comes out different was left stale by an
-// incremental repaint.
-static uint32_t *snapshot;
-static int snap_dirty[4];
-
-JSOS_STATIC_STRING(s_x, "x");
-JSOS_STATIC_STRING(s_y, "y");
-JSOS_STATIC_STRING(s_w, "w");
-JSOS_STATIC_STRING(s_h, "h");
-JSOS_STATIC_STRING(s_pixels, "pixels");
-
-jsval jsos_intrinsic_fbSnapshot(void) {
-  if (!screen) return JS_UNDEFINED;
-  size_t n = (size_t)width * height;
-  if (!snapshot) {
-    snapshot = jsos_platform_alloc((n * 4 + 4095) & ~(size_t)4095, 4096);
-    if (!snapshot) jsos_trap("out of memory (framebuffer snapshot)");
-  }
-  __builtin_memcpy(snapshot, back, n * 4);
-  snap_dirty[0] = dirty_x0, snap_dirty[1] = dirty_y0, snap_dirty[2] = dirty_x1, snap_dirty[3] = dirty_y1;
-  return JS_UNDEFINED;
-}
-
-static inline int channel_diff(uint32_t a, uint32_t b, int shift) {
-  int d = (int)(a >> shift & 0xFF) - (int)(b >> shift & 0xFF);
-  return d < 0 ? -d : d;
-}
-
-jsval jsos_intrinsic_fbCompare(jsval vtolerance) {
-  if (!screen || !snapshot) return JS_UNDEFINED;
-  int tol = vtolerance == JS_UNDEFINED ? 0 : to_coord(vtolerance);
-  int x0 = width, y0 = height, x1 = 0, y1 = 0;
-  size_t count = 0;
-  for (int row = 0; row < height; row++) {
-    uint32_t *a = back + (size_t)row * width, *b = snapshot + (size_t)row * width;
-    for (int col = 0; col < width; col++) {
-      if (((a[col] ^ b[col]) & 0xFFFFFF) == 0) continue;
-      if (channel_diff(a[col], b[col], 16) <= tol && channel_diff(a[col], b[col], 8) <= tol &&
-          channel_diff(a[col], b[col], 0) <= tol)
-        continue;
-      count++;
-      if (col < x0) x0 = col;
-      if (col >= x1) x1 = col + 1;
-      if (row < y0) y0 = row;
-      if (row >= y1) y1 = row + 1;
-    }
-  }
-  __builtin_memcpy(back, snapshot, (size_t)width * height * 4);
-  dirty_x0 = snap_dirty[0], dirty_y0 = snap_dirty[1], dirty_x1 = snap_dirty[2], dirty_y1 = snap_dirty[3];
-  if (!count) return JS_UNDEFINED;
-  jsval o = jsos_object_new();
-  jsos_define(o, JSOS_STR(s_x), js_from_double(x0), JSOS_ATTR_DEFAULT);
-  jsos_define(o, JSOS_STR(s_y), js_from_double(y0), JSOS_ATTR_DEFAULT);
-  jsos_define(o, JSOS_STR(s_w), js_from_double(x1 - x0), JSOS_ATTR_DEFAULT);
-  jsos_define(o, JSOS_STR(s_h), js_from_double(y1 - y0), JSOS_ATTR_DEFAULT);
-  jsos_define(o, JSOS_STR(s_pixels), js_from_double((double)count), JSOS_ATTR_DEFAULT);
-  return o;
 }
 
 // ---------------------------------------------------------------- surfaces
@@ -596,7 +539,8 @@ void jsos_fb_panic(const char *title, const char *details) {
 // ---------------------------------------------------------------- icons
 
 // Windows 95's icons (kernel/icons/*.ico, as Windows shipped them: 16 colors,
-// 16x16 and 32x32), in .rodata. The order is src/fb.ts's ICONS.
+// 16x16 and 32x32), in .rodata, for fb.ts to decode and draw. The order is
+// src/fb.ts's ICONS.
 #define ICON_FILES(X) \
   X(msdos) X(notepad) X(calculator) X(minesweeper) X(sysmon) X(chip) X(package) X(fonts) X(settings) X(help) \
   X(programs) X(shutdown)
@@ -617,94 +561,11 @@ static const struct {
 } icon_files[] = {ICON_FILES(ICON_ENTRY)};
 #define ICON_COUNT ((int)(sizeof icon_files / sizeof icon_files[0]))
 
-// Decoded strikes, premultiplied 0xAARRGGBB: [icon][0] is 16x16, [1] 32x32.
-static uint32_t icon_px[ICON_COUNT][2][32 * 32];
-static uint8_t icon_state[ICON_COUNT][2];  // 0 not decoded yet, 1 decoded, 2 missing
-
-static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
-static uint32_t rd32(const uint8_t *p) { return rd16(p) | rd16(p + 2) << 16; }
-
-// Decodes the n x n image of an .ico (a BMP one: an XOR bitmap of 1, 4, 8,
-// 24 or 32 bits a pixel, bottom-up, then a 1-bit AND mask, set where it's
-// transparent) into out, preferring 16 colors, as Windows 95 would show it.
-// 0 if the file has none.
-static int icon_decode(const uint8_t *f, size_t size, int n, uint32_t *out) {
-  if (size < 6 || rd16(f + 2) != 1) return 0;
-  uint32_t count = rd16(f + 4), best = 0, best_off = 0, best_score = 0;
-  for (uint32_t i = 0; i < count && 6 + 16 * (i + 1) <= size; i++) {
-    const uint8_t *e = f + 6 + 16 * i;
-    uint32_t off = rd32(e + 12);
-    if (e[0] != n || e[1] != n || off + 40 > size || rd32(f + off) < 40) continue;  // wrong size, or a PNG
-    uint32_t bpp = rd16(f + off + 14), score = bpp == 4 ? 100 : bpp <= 8 ? 50 + bpp : bpp;
-    if (rd32(f + off + 16) != 0) continue;  // compressed
-    if (score > best_score) best_score = score, best = bpp, best_off = off;
-  }
-  if (!best_score) return 0;
-  const uint8_t *h = f + best_off;
-  uint32_t bpp = best, colors = rd32(h + 32);
-  if (bpp <= 8 && !colors) colors = 1u << bpp;
-  if (bpp > 8) colors = 0;
-  const uint8_t *pal = h + rd32(h), *xor = pal + colors * 4;
-  size_t xstride = ((size_t)n * bpp + 31) / 32 * 4, astride = ((size_t)n + 31) / 32 * 4;
-  const uint8_t *and = xor + xstride * n;
-  if ((size_t)(and + astride * n - f) > size) return 0;
-  int alpha = 0;  // a 32-bit image with an alpha channel ignores the mask
-  if (bpp == 32)
-    for (int i = 0; i < n * n && !alpha; i++) alpha = xor[(size_t)i * 4 + 3] != 0;
-  for (int y = 0; y < n; y++) {
-    const uint8_t *xr = xor + xstride * (n - 1 - y), *ar = and + astride * (n - 1 - y);
-    for (int x = 0; x < n; x++) {
-      uint32_t b, g, r, a = 255;
-      if (bpp <= 8) {
-        uint32_t idx = (xr[x * bpp / 8] >> (8 - bpp - x * bpp % 8)) & ((1u << bpp) - 1);
-        const uint8_t *c = pal + 4 * (idx < colors ? idx : 0);
-        b = c[0], g = c[1], r = c[2];
-      } else {
-        const uint8_t *c = xr + x * (bpp / 8);
-        b = c[0], g = c[1], r = c[2];
-        if (alpha) a = c[3];
-      }
-      if (!alpha && (ar[x / 8] >> (7 - x % 8) & 1)) a = 0;
-      out[y * n + x] = a << 24 | (r * a / 255) << 16 | (g * a / 255) << 8 | b * a / 255;
-    }
-  }
-  return 1;
-}
-
-static const uint32_t *icon_strike(int id, int big) {
-  if (icon_state[id][big] == 0) {
-    size_t size = (size_t)(icon_files[id].end - icon_files[id].start);
-    icon_state[id][big] = icon_decode(icon_files[id].start, size, big ? 32 : 16, icon_px[id][big]) ? 1 : 2;
-  }
-  return icon_state[id][big] == 1 ? icon_px[id][big] : 0;
-}
-
-// fbIcon(id, x, y, size, select): icon `id` centered in the size x size
-// square at (x, y): its 32x32 image at 32 pixels and up, else its 16x16 one,
-// each scaled up by a whole factor to fit. With `select` (a color), it's
-// dithered with that color, as Windows marks a selected icon.
-jsval jsos_intrinsic_fbIcon(jsval vid, jsval vx, jsval vy, jsval vsize, jsval vselect) {
-  int id = to_coord(vid), size = to_coord(vsize);
-  if (!screen || id < 0 || id >= ICON_COUNT || size <= 0) return JS_UNDEFINED;
-  int big = size >= 32, n = big ? 32 : 16, k = size / n > 0 ? size / n : 1, side = n * k;
-  const uint32_t *px = icon_strike(id, big);
-  if (!px) px = icon_strike(id, !big);  // only the other strike: drawn at its size
-  if (!px) return JS_UNDEFINED;
-  if (icon_state[id][big] != 1) n = big ? 16 : 32, k = 1, side = n;
-  int sx = to_coord(vx) - ox + (size - side) / 2, sy = to_coord(vy) - oy + (size - side) / 2, x0, y0, x1, y1;
-  if (!clip_rect(sx, sy, side, side, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
-  int sel = vselect != JS_UNDEFINED;
-  uint32_t selc = OPAQUE | jsos_to_uint32(vselect);
-  for (int row = y0; row < y1; row++) {
-    uint32_t *d = tgt + (size_t)row * tw;
-    const uint32_t *s = px + (size_t)((row - sy) / k) * n;
-    for (int col = x0; col < x1; col++) {
-      uint32_t c = s[(col - sx) / k], a = c >> 24;
-      if (!a) continue;
-      if (sel && ((row + col + ox + oy) & 1)) c = selc, a = 255;
-      d[col] = a == 255 ? c : c + scale4(d[col], 255 - a);
-    }
-  }
-  touch(x0, y0, x1, y1);
-  return JS_UNDEFINED;
+// fbIconFile(id): icon file `id` (in ICON_FILES order) as a Uint8Array over
+// its bytes, which are the kernel image's .rodata (never write them), or undefined.
+jsval jsos_intrinsic_fbIconFile(jsval vid) {
+  int id = to_coord(vid);
+  if (id < 0 || id >= ICON_COUNT) return JS_UNDEFINED;
+  return jsos_typed_array_external(JSOS_TA_UINT8, (void *)icon_files[id].start,
+                                   (uint64_t)(icon_files[id].end - icon_files[id].start));
 }

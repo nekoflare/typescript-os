@@ -9,16 +9,15 @@
 import {
   fbBackBuffer,
   fbClip,
-  fbCompare,
   fbCompose,
+  fbDirty,
   fbGradient,
   fbHeight,
-  fbIcon,
+  fbIconFile,
   fbLineHeight,
   fbPresent,
   fbRoundRect,
   fbShadow,
-  fbSnapshot,
   fbTarget,
   fbText,
   fbTextDirection,
@@ -70,10 +69,6 @@ export const isRtl = (s: string): boolean => fbTextDirection(s) === 1;
  */
 export const textLine = fbTextLine;
 export const present = fbPresent;
-/** Saves the back buffer for `compare`. */
-export const snapshot = fbSnapshot;
-/** Where the back buffer differs from the last snapshot (by more than a tolerance), or undefined; puts the snapshot back. */
-export const compare = fbCompare;
 
 // ---------------------------------------------------------------- state
 
@@ -257,6 +252,129 @@ export const ICONS = [
 ] as const;
 export type IconName = (typeof ICONS)[number];
 
+const rd16 = (f: Uint8Array, p: number): number => f[p] | (f[p + 1] << 8);
+const rd32 = (f: Uint8Array, p: number): number => (rd16(f, p) | (rd16(f, p + 2) << 16)) >>> 0;
+
+/**
+ * The n x n image of an .ico (a BMP one: an XOR bitmap of 1, 4, 8, 24 or 32
+ * bits a pixel, bottom-up, then a 1-bit AND mask, set where it's
+ * transparent), premultiplied 0xAARRGGBB, preferring 16 colors, as Windows
+ * 95 would show it; null if the file has none.
+ */
+function decodeIcon(f: Uint8Array, n: number): Uint32Array | null {
+  const size = f.length;
+  if (size < 6 || rd16(f, 2) !== 1) return null;
+  const count = rd16(f, 4);
+  let best = 0;
+  let bestOff = 0;
+  let bestScore = 0;
+  for (let i = 0; i < count && 6 + 16 * (i + 1) <= size; i++) {
+    const e = 6 + 16 * i;
+    const off = rd32(f, e + 12);
+    if (f[e] !== n || f[e + 1] !== n || off + 40 > size || rd32(f, off) < 40) continue; // wrong size, or a PNG
+    const bpp = rd16(f, off + 14);
+    const score = bpp === 4 ? 100 : bpp <= 8 ? 50 + bpp : bpp;
+    if (rd32(f, off + 16) !== 0) continue; // compressed
+    if (score > bestScore) {
+      bestScore = score;
+      best = bpp;
+      bestOff = off;
+    }
+  }
+  if (!bestScore) return null;
+  const bpp = best;
+  let colors = rd32(f, bestOff + 32);
+  if (bpp <= 8 && !colors) colors = 1 << bpp;
+  if (bpp > 8) colors = 0;
+  const pal = bestOff + rd32(f, bestOff);
+  const xor = pal + colors * 4;
+  const xstride = Math.floor((n * bpp + 31) / 32) * 4;
+  const astride = Math.floor((n + 31) / 32) * 4;
+  const and = xor + xstride * n;
+  if (and + astride * n > size) return null;
+  let alpha = false; // a 32-bit image with an alpha channel ignores the mask
+  if (bpp === 32) for (let i = 0; i < n * n && !alpha; i++) alpha = f[xor + i * 4 + 3] !== 0;
+  const out = new Uint32Array(n * n);
+  for (let y = 0; y < n; y++) {
+    const xr = xor + xstride * (n - 1 - y);
+    const ar = and + astride * (n - 1 - y);
+    for (let x = 0; x < n; x++) {
+      let c: number;
+      let a = 255;
+      if (bpp <= 8) {
+        const idx = (f[xr + Math.floor((x * bpp) / 8)] >> (8 - bpp - ((x * bpp) % 8))) & ((1 << bpp) - 1);
+        c = pal + 4 * (idx < colors ? idx : 0);
+      } else {
+        c = xr + x * (bpp / 8);
+        if (alpha) a = f[c + 3];
+      }
+      if (!alpha && (f[ar + (x >> 3)] >> (7 - (x & 7))) & 1) a = 0;
+      const premul = (v: number): number => Math.floor((v * a) / 255);
+      out[y * n + x] = (a << 24) | (premul(f[c + 2]) << 16) | (premul(f[c + 1]) << 8) | premul(f[c]);
+    }
+  }
+  return out;
+}
+
+/** Decoded strikes: [16x16, 32x32] per icon; undefined until decoded, null if missing. */
+const strikes: (Uint32Array | null | undefined)[][] = ICONS.map(() => [undefined, undefined]);
+
+function strike(id: number, big: number): Uint32Array | null {
+  let s = strikes[id][big];
+  if (s === undefined) {
+    const file = fbIconFile(id);
+    s = file === undefined ? null : decodeIcon(file, big ? 32 : 16);
+    strikes[id][big] = s;
+  }
+  return s;
+}
+
+/** The channels of premultiplied c scaled by k/255 (as fb.c's scale4). */
+function scale4(c: number, k: number): number {
+  let rb = (c & 0x00ff00ff) * k + 0x00800080;
+  let ag = ((c >>> 8) & 0x00ff00ff) * k + 0x00800080;
+  rb = ((rb + ((rb >>> 8) & 0x00ff00ff)) >>> 8) & 0x00ff00ff;
+  ag = ((ag + ((ag >>> 8) & 0x00ff00ff)) >>> 8) & 0x00ff00ff;
+  return ((ag << 8) | rb) >>> 0;
+}
+
+/**
+ * Draws strike `src` (n x n, scaled up k times, its top left at target (sx, sy))
+ * over [x0, x1) x [y0, y1) of the target; with `select`, every other pixel
+ * (by screen parity) is that color instead.
+ */
+function iconRows(
+  dst: Uint32Array,
+  stride: number,
+  src: Uint32Array,
+  n: number,
+  k: number,
+  sx: number,
+  sy: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  parity: number,
+  selected: number,
+  sel: number,
+): void {
+  for (let y = y0; y < y1; y++) {
+    const srow = Math.floor((y - sy) / k) * n;
+    const row = y * stride;
+    for (let x = x0; x < x1; x++) {
+      let c = src[srow + Math.floor((x - sx) / k)] >>> 0;
+      let a = c >>> 24;
+      if (a === 0) continue;
+      if (selected && (y + x + parity) & 1) {
+        c = sel;
+        a = 255;
+      }
+      dst[row + x] = a === 255 ? c : c + scale4(dst[row + x], 255 - a);
+    }
+  }
+}
+
 /**
  * Draws an icon centered in the size x size square at (x, y): its 32x32 image
  * from 32 pixels up, else its 16x16 one, scaled up by a whole factor (16 and 32
@@ -264,7 +382,96 @@ export type IconName = (typeof ICONS)[number];
  * a selected icon.
  */
 export function icon(name: IconName, x: number, y: number, size: number, select?: number): void {
-  fbIcon(ICONS.indexOf(name), x, y, size, select);
+  const id = ICONS.indexOf(name);
+  const sz = coord(size);
+  if (WIDTH === 0 || id < 0 || sz <= 0) return;
+  const big = sz >= 32 ? 1 : 0;
+  let n = big ? 32 : 16;
+  let k = Math.floor(sz / n) > 0 ? Math.floor(sz / n) : 1;
+  let px = strike(id, big);
+  if (px === null) {
+    // Only the other strike: drawn at its size.
+    px = strike(id, 1 - big);
+    if (px === null) return;
+    n = big ? 16 : 32;
+    k = 1;
+  }
+  const side = n * k;
+  const off = ((sz - side) / 2) | 0; // truncated, as C divides
+  if (!clipped(coord(x) + off, coord(y) + off, side, side)) return;
+  const sx = coord(x) - ox + off;
+  const sy = coord(y) - oy + off;
+  const selected = select !== undefined;
+  iconRows(pixels, tw, px, n, k, sx, sy, rx0, ry0, rx1, ry1, (ox + oy) & 1, selected ? 1 : 0, selected ? (select | OPAQUE) >>> 0 : 0);
+  touched(rx0, ry0, rx1, ry1);
+}
+
+// ---------------------------------------------------------------- checking repaints
+
+// snapshot() saves the back buffer and what waits to be presented; compare()
+// compares the back buffer with it, puts it back and says where they differ.
+// In between, the renderer repaints everything: a pixel that comes out
+// different was left stale by an incremental repaint.
+let saved: Uint32Array | null = null;
+const dirty = fbDirty();
+const savedDirty = new Int32Array(4);
+
+/** Saves the back buffer (and what waits to be presented) for `compare`. */
+export function snapshot(): void {
+  if (WIDTH === 0) return;
+  if (saved === null) saved = new Uint32Array(back.length);
+  saved.set(back);
+  savedDirty.set(dirty);
+}
+
+// The bounding box diffRows found, [dx0, dx1) x [dy0, dy1).
+let dx0 = 0;
+let dy0 = 0;
+let dx1 = 0;
+let dy1 = 0;
+
+/** How many pixels of a and b differ by more than `tol` in a color channel; their box goes to dx0..dy1. */
+function diffRows(a: Uint32Array, b: Uint32Array, w: number, h: number, tol: number): number {
+  let count = 0;
+  let x0 = w;
+  let y0 = h;
+  let x1 = 0;
+  let y1 = 0;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const p = a[row + x] | 0;
+      const q = b[row + x] | 0;
+      if (((p ^ q) & 0xffffff) === 0) continue;
+      const dr = ((p >>> 16) & 255) - ((q >>> 16) & 255);
+      const dg = ((p >>> 8) & 255) - ((q >>> 8) & 255);
+      const db = (p & 255) - (q & 255);
+      if ((dr < 0 ? -dr : dr) <= tol && (dg < 0 ? -dg : dg) <= tol && (db < 0 ? -db : db) <= tol) continue;
+      count++;
+      if (x < x0) x0 = x;
+      if (x >= x1) x1 = x + 1;
+      if (y < y0) y0 = y;
+      if (y >= y1) y1 = y + 1;
+    }
+  }
+  dx0 = x0;
+  dy0 = y0;
+  dx1 = x1;
+  dy1 = y1;
+  return count;
+}
+
+/**
+ * Where the back buffer differs from the last snapshot by more than
+ * `tolerance` in a color channel (bounding box and pixel count), or
+ * undefined; puts the snapshot (and what waited to be presented) back.
+ */
+export function compare(tolerance?: number): { x: number; y: number; w: number; h: number; pixels: number } | undefined {
+  if (WIDTH === 0 || saved === null) return undefined;
+  const count = diffRows(back, saved, WIDTH, HEIGHT, tolerance === undefined ? 0 : coord(tolerance));
+  back.set(saved);
+  dirty.set(savedDirty);
+  return count === 0 ? undefined : { x: dx0, y: dy0, w: dx1 - dx0, h: dy1 - dy0, pixels: count };
 }
 
 /** A rectangle outline `t` pixels thick. */

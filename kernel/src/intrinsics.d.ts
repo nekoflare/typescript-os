@@ -47,24 +47,18 @@ declare module "jsos:intrinsics" {
   export function fbClip(x0: number, y0: number, x1: number, y1: number): void;
   /** The back buffer: width * height 0xAARRGGBB pixels over the memory C draws into, or undefined without a framebuffer. */
   export function fbBackBuffer(): Uint32Array | undefined;
+  /** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1), shared with C: reads and writes go to its copy. */
+  export function fbDirty(): Int32Array;
+  /** Icon file `id` (fb.c's ICON_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
+  export function fbIconFile(id: number): Uint8Array | undefined;
   /** Marks [x0, x1) x [y0, y1) of the back buffer drawn, for fbPresent. */
   export function fbTouch(x0: number, y0: number, x1: number, y1: number): void;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
-  /** Saves the back buffer (and what is waiting to be presented) for fbCompare. */
-  export function fbSnapshot(): void;
-  /** Where the back buffer differs from the snapshot by more than `tolerance` in a channel (bounding box and pixel count), or undefined; puts the snapshot back. */
-  export function fbCompare(tolerance?: number): { x: number; y: number; w: number; h: number; pixels: number } | undefined;
   /** C draws into a w x h surface as if its top left were at (x, y) on the screen; with no arguments, into the back buffer. */
   export function fbTarget(pixels?: Uint32Array, w?: number, h?: number, x?: number, y?: number): void;
   /** Blends a w x h surface over the target with its top left at (x, y), clipped. */
   export function fbCompose(pixels: Uint32Array, w: number, h: number, x: number, y: number): void;
-  /**
-   * Draws icon `id` (fb.c's ICON_FILES) centered in the size x size square at
-   * (x, y): its 32x32 image from 32 pixels up, else its 16x16 one, scaled up by
-   * a whole factor; with `select`, dithered with that color (selected).
-   */
-  export function fbIcon(id: number, x: number, y: number, size: number, select?: number): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
   export function layoutFree(node: number): void;
