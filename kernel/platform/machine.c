@@ -80,6 +80,11 @@ static double read_rtc(void) {
 
 double jsos_time_ms(void) { return (double)(rdtsc() - tsc_boot) * 1000.0 / (double)tsc_hz; }
 
+uint64_t jsos_tsc_at(double ms) {
+  if (ms <= 0) return tsc_boot;
+  return tsc_boot + (uint64_t)(ms * (double)tsc_hz / 1000.0);
+}
+
 // timeNow(): milliseconds since boot, from the TSC (fractional).
 jsval jsos_intrinsic_timeNow(void) { return js_from_double(jsos_time_ms()); }
 

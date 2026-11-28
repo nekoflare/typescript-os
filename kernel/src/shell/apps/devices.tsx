@@ -1,7 +1,9 @@
 // The hardware as the TypeScript drivers see it: PCI functions (from ECAM),
 // interrupt controllers and ACPI tables. Everything here was found by
 // TypeScript reading tables and configuration space.
+import { useEffect, useState } from "react";
 import { Text, View } from "../../react-fb";
+import { interruptStats, interruptsRunning, unexpectedInterrupts } from "../../hw/irq";
 import { acpi } from "../../hw/acpi";
 import type { Acpi } from "../../hw/acpi";
 import { hex } from "../../hw/io";
@@ -57,6 +59,38 @@ function Device({ f, width }: { f: PciFunction; width: number }) {
   );
 }
 
+/** Every vector with a handler and how often it ran, refreshed every second. */
+function Interrupts({ width }: { width: number }) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!interruptsRunning()) return <Text style={{ color: C.subtext }}>Not running (no APIC)</Text>;
+  const stats = interruptStats();
+  return (
+    <View style={{ gap: 2 }}>
+      {stats.map((s) => (
+        <View key={s.vector} testID={`irq-${s.name}`} style={{ flexDirection: "row", gap: 12 }}>
+          <View style={{ width: 44 }}>
+            <Text style={{ fontFamily: "monospace", fontSize: 13, color: C.subtext }}>{hex(s.vector, 2)}</Text>
+          </View>
+          <View style={{ width: 96 }}>
+            <Text style={{ fontWeight: "bold", fontSize: 14 }}>{s.name}</Text>
+          </View>
+          <View style={{ width: Math.max(40, width - 260) }}>
+            <Text style={{ color: C.subtext, fontSize: 14 }}>{s.source}</Text>
+          </View>
+          <View style={{ width: 80, alignItems: "end" }}>
+            <Text style={{ fontFamily: "monospace", fontSize: 13 }}>{String(s.count)}</Text>
+          </View>
+        </View>
+      ))}
+      {unexpectedInterrupts() ? <Text style={{ color: C.red, fontSize: 13 }}>{`${unexpectedInterrupts()} on vectors nobody handles`}</Text> : null}
+    </View>
+  );
+}
+
 function Controllers({ a, width }: { a: Acpi; width: number }) {
   const m = a.madt;
   if (!m) return <Text style={{ color: C.subtext }}>No MADT</Text>;
@@ -99,6 +133,8 @@ export function Devices({ width }: AppProps) {
           {devs.map((f) => (
             <Device key={address(f)} f={f} width={w} />
           ))}
+          <Text style={{ color: theme.accent, fontWeight: "bold" }}>Interrupts</Text>
+          <Interrupts width={w} />
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>Interrupt controllers</Text>
           {a ? <Controllers a={a} width={w} /> : <Text style={{ color: C.subtext }}>No ACPI</Text>}
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>ACPI tables</Text>

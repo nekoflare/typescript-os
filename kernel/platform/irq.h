@@ -10,6 +10,19 @@ void jsos_idt_init(void);
 // A device interrupt arrived on `vector` (32-255): in interrupt context.
 void jsos_irq(uint64_t vector);
 
+// What the TypeScript side (through hw.c's intrinsics) shares with the
+// interrupt entry: vectors that arrived and haven't been taken (a bit each),
+// the local APIC's registers (for EOI; mapped by TypeScript), and for each
+// vector of a level-triggered line its IOAPIC and redirection register (to
+// mask it on arrival).
+extern volatile uint64_t jsos_irq_pending[4];
+extern volatile uint32_t *jsos_lapic;
+struct jsos_level_line {
+  volatile uint32_t *ioapic;
+  uint32_t reg;
+};
+extern struct jsos_level_line jsos_irq_level[256];
+
 // For reports: a line on COM1 (boot.c).
 void jsos_serial_puts(const char *s);
 

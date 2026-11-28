@@ -3,6 +3,7 @@ import { gc, gcStats, machineInfo } from "jsos:intrinsics";
 import { useEffect, useState } from "react";
 import { Text, View } from "../../react-fb";
 import { performance } from "../../globals";
+import { idleTime } from "../../input";
 import type { AppProps } from "../apps";
 import { formatDuration } from "../clock";
 import { renderStats } from "../stats";
@@ -12,8 +13,8 @@ import { Button, Heading, Row, bytes } from "../ui";
 const SAMPLES = 40;
 
 /** Bars, newest on the right, scaled to the largest. */
-function Chart({ values, color, height }: { values: number[]; color: number; height: number }) {
-  const max = Math.max(1, ...values);
+function Chart({ values, color, height, scale }: { values: number[]; color: number; height: number; scale?: number }) {
+  const max = scale ?? Math.max(1, ...values);
   const pad = SAMPLES - values.length;
   return (
     <View style={{ flexDirection: "row", alignItems: "end", gap: 2, height, backgroundColor: C.crust, borderRadius: 6, padding: 4 }}>
@@ -29,9 +30,18 @@ export function Monitor({ width }: AppProps) {
   const w = width - 28;
   const { theme } = useTheme();
   const [heap, setHeap] = useState<number[]>([]);
+  const [busy, setBusy] = useState<number[]>([]);
   const [, setTick] = useState(0);
   useEffect(() => {
+    // CPU load: the share of each second the CPU wasn't halted in the event loop.
+    let last = { at: performance.now(), idle: idleTime() };
     const sample = () => {
+      const now = { at: performance.now(), idle: idleTime() };
+      const span = now.at - last.at;
+      // Computed here: React runs the updater later, after `last` has moved on.
+      const load = Math.max(0, Math.min(100, 100 - ((now.idle - last.idle) / span) * 100));
+      if (span > 0) setBusy((b) => [...b.slice(-(SAMPLES - 1)), load]);
+      last = now;
       setHeap((h) => [...h.slice(-(SAMPLES - 1)), gcStats().inUse]);
       setTick((t) => t + 1);
     };
@@ -49,6 +59,10 @@ export function Monitor({ width }: AppProps) {
       <Row width={w} label="CPU">{m.cpu}</Row>
       <Row width={w} label="Memory">{`${bytes(m.memory)} usable`}</Row>
       <Row width={w} label="Uptime">{formatDuration(performance.now())}</Row>
+      <Row width={w} label="CPU load">
+        {busy.length ? `${Math.round(busy[busy.length - 1])}% busy, halted the rest (waiting for interrupts)` : "measuring..."}
+      </Row>
+      <Chart values={busy} color={C.green} height={46} scale={100} />
       <View style={{ height: 4 }} />
       <Heading>Garbage collector</Heading>
       <Row width={w} label="In use">{`${bytes(g.inUse)} of a ${bytes(g.heap)} heap`}</Row>

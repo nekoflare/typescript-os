@@ -109,6 +109,8 @@ PCI 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 PCI 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 PCI 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
+interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins), timer TSC deadline
+interrupts: self-IPI delivered and dispatched
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 wm: open Terminal

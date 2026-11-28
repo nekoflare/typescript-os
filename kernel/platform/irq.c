@@ -161,10 +161,32 @@ _Noreturn static void exception(frame *f) {
 
 // ---------------------------------------------------------------- device interrupts
 
-// None yet: nothing unmasks an interrupt line.
+volatile uint64_t jsos_irq_pending[4];
+volatile uint32_t *jsos_lapic;
+struct jsos_level_line jsos_irq_level[256];
+
+#define SPURIOUS 0xFF
+#define LAPIC_EOI (0xB0 / 4)
+#define IOREGSEL 0
+#define IOWIN (0x10 / 4)
+#define MASKED 0x10000
+
+// Records the vector for irqTake. A level-triggered line would interrupt
+// again as soon as it's acknowledged, until its driver has dealt with the
+// device, so it's masked at its IOAPIC first (irq.ts unmasks it after the
+// handler). The IOAPIC's register window is shared with TypeScript, which
+// may be between choosing a register and using it: the selector is put back.
 void jsos_irq(uint64_t vector) {
-  (void)vector;
-  jsos_trap("unexpected interrupt");
+  if (vector == SPURIOUS) return;  // no EOI for the spurious vector
+  struct jsos_level_line *l = &jsos_irq_level[vector];
+  if (l->ioapic) {
+    uint32_t sel = l->ioapic[IOREGSEL];
+    l->ioapic[IOREGSEL] = l->reg;
+    l->ioapic[IOWIN] |= MASKED;
+    l->ioapic[IOREGSEL] = sel;
+  }
+  __atomic_fetch_or(&jsos_irq_pending[vector >> 6], 1ull << (vector & 63), __ATOMIC_SEQ_CST);
+  if (jsos_lapic) jsos_lapic[LAPIC_EOI] = 0;
 }
 
 // ---------------------------------------------------------------- entry

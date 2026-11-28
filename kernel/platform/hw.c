@@ -13,6 +13,8 @@
 #include "../../runtime/src/value.h"
 #include "hw.h"
 #include "io.h"
+#include "irq.h"
+#include "machine.h"
 #include "limine.h"
 
 __attribute__((used, section(".limine_requests"))) static volatile struct limine_rsdp_request rsdp_request = {
@@ -182,6 +184,90 @@ jsval jsos_intrinsic_acpiRsdp(void) {
   return js_from_double((double)a);
 }
 
+// ---------------------------------------------------------------- interrupts
+//
+// The entry (irq.c) records vectors; these let TypeScript (src/hw/irq.ts)
+// take them, wait for them, and tell the entry what it needs to know.
+
+static inline void wrmsr(uint32_t msr, uint64_t v) {
+  __asm__ volatile("wrmsr" ::"c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory");
+}
+#define TSC_DEADLINE_MSR 0x6E0
+static int tsc_deadline;  // CPUID.1:ECX.24: the LAPIC timer can fire at a TSC value
+
+static int any_pending(void) {
+  return (jsos_irq_pending[0] | jsos_irq_pending[1] | jsos_irq_pending[2] | jsos_irq_pending[3]) != 0;
+}
+
+// irqController(lapic): the local APIC's registers are at physical `lapic`
+// (mapped by TypeScript); interrupts send their EOI there.
+jsval jsos_intrinsic_irqController(jsval vlapic) {
+  jsos_lapic = (volatile uint32_t *)(to_phys(vlapic) + hhdm);
+  return JS_UNDEFINED;
+}
+
+// irqLevel(vector, ioapic, pin): `vector` comes from a level-triggered line,
+// pin `pin` of the IOAPIC at physical `ioapic` (mapped): mask it there when it
+// arrives. ioapic 0 forgets it.
+jsval jsos_intrinsic_irqLevel(jsval vvector, jsval vioapic, jsval vpin) {
+  uint32_t v = jsos_to_uint32(vvector) & 255;
+  uint64_t io = to_phys(vioapic);
+  jsos_irq_level[v].reg = 0x10 + 2 * (jsos_to_uint32(vpin) & 0xFF);
+  jsos_irq_level[v].ioapic = io ? (volatile uint32_t *)(io + hhdm) : 0;
+  return JS_UNDEFINED;
+}
+
+// irqEnable(on): interrupts on (sti) or off (cli).
+jsval jsos_intrinsic_irqEnable(jsval von) {
+  if (jsos_truthy(von)) __asm__ volatile("sti" ::: "memory");
+  else __asm__ volatile("cli" ::: "memory");
+  return JS_UNDEFINED;
+}
+
+// irqTake(): the lowest vector that arrived since it was last taken, or -1.
+jsval jsos_intrinsic_irqTake(void) {
+  for (int w = 0; w < 4; w++) {
+    uint64_t bits = jsos_irq_pending[w];
+    while (bits) {
+      int b = __builtin_ctzll(bits);
+      uint64_t old = __atomic_fetch_and(&jsos_irq_pending[w], ~(1ull << b), __ATOMIC_SEQ_CST);
+      if (old & (1ull << b)) return js_from_double(w * 64 + b);
+      bits = jsos_irq_pending[w];
+    }
+  }
+  return js_from_double(-1);
+}
+
+// irqWait(until): halts until an interrupt arrives or `until` (timeNow()
+// milliseconds; Infinity: no deadline), whichever is first. The LAPIC timer,
+// in TSC-deadline mode (src/hw/lapic.ts sets it up), is armed for `until`;
+// without TSC-deadline support it spins for a deadline instead.
+jsval jsos_intrinsic_irqWait(jsval vuntil) {
+  double until = js_to_number(vuntil);
+  __asm__ volatile("cli" ::: "memory");
+  if (any_pending()) {
+    __asm__ volatile("sti" ::: "memory");
+    return JS_UNDEFINED;
+  }
+  if (until < 1e300) {
+    if (!tsc_deadline) {
+      __asm__ volatile("sti" ::: "memory");
+      while (!any_pending() && jsos_time_ms() < until) cpu_relax();
+      return JS_UNDEFINED;
+    }
+    uint64_t at = jsos_tsc_at(until);
+    if (at <= rdtsc()) {
+      __asm__ volatile("sti" ::: "memory");
+      return JS_UNDEFINED;
+    }
+    wrmsr(TSC_DEADLINE_MSR, at);
+  }
+  // sti takes effect after the next instruction: no interrupt slips in
+  // between the check above and the hlt.
+  __asm__ volatile("sti; hlt" ::: "memory");
+  return JS_UNDEFINED;
+}
+
 // halt(): stops the CPU for good (interrupts off).
 jsval jsos_intrinsic_halt(void) {
   for (;;) __asm__ volatile("cli; hlt");
@@ -190,6 +276,9 @@ jsval jsos_intrinsic_halt(void) {
 void jsos_hw_init(uint64_t hhdm_offset) {
   hhdm = hhdm_offset;
   nx = rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
+  uint32_t r[4];
+  cpuid(1, 0, r);
+  tsc_deadline = (r[2] >> 24) & 1;
   uint64_t cr4;
   __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
   if (cr4 & (1u << 12)) jsos_trap("5-level paging is not supported");

@@ -131,4 +131,17 @@ declare module "jsos:intrinsics" {
   export function acpiRsdp(): number;
   /** Stops the CPU for good. */
   export function halt(): never;
+
+  // Interrupts (kernel/platform/irq.c records them, src/hw/irq.ts dispatches).
+
+  /** The local APIC's registers are at physical `lapic` (mapped): interrupts send their EOI there. */
+  export function irqController(lapic: number): void;
+  /** `vector` is a level-triggered line, `pin` of the IOAPIC at physical `ioapic`: mask it on arrival (0 forgets). */
+  export function irqLevel(vector: number, ioapic: number, pin: number): void;
+  /** Interrupts on (sti) or off (cli). */
+  export function irqEnable(on: boolean): void;
+  /** The lowest vector that arrived and hasn't been taken, or -1. */
+  export function irqTake(): number;
+  /** Halts until an interrupt or `until` (timeNow() ms; Infinity: none), arming the LAPIC timer for it. */
+  export function irqWait(until: number): void;
 }

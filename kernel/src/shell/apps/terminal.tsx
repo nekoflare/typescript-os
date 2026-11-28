@@ -9,6 +9,7 @@ import { font, lineHeight, textWidth } from "../../fb";
 import { Text, View } from "../../react-fb";
 import type { KeyEvent } from "../../react-fb";
 import { performance } from "../../globals";
+import { idleTime } from "../../input";
 import type { AppProps } from "../apps";
 import { APPS } from "../apps";
 import { formatDate, formatDuration } from "../clock";
@@ -244,7 +245,13 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     },
   },
   date: { help: "the date and time (by the RTC)", run: (_a, c) => c.out(formatDate(wallClock(), true)) },
-  uptime: { help: "time since boot", run: (_a, c) => c.out(`up ${formatDuration(performance.now())}`) },
+  uptime: {
+    help: "time since boot (and how much of it the CPU was halted)",
+    run: (_a, c) => {
+      const up = performance.now();
+      c.out(`up ${formatDuration(up)}, CPU halted ${Math.round((idleTime() / up) * 100)}% of it (${Math.round(idleTime())} ms)`);
+    },
+  },
   free: {
     help: "memory and the garbage collector",
     run: (_a, c) => {

@@ -82,6 +82,11 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("physWrite", 3),
     ("acpiRsdp", 0),
     ("halt", 0),
+    ("irqController", 1),
+    ("irqLevel", 3),
+    ("irqEnable", 1),
+    ("irqTake", 0),
+    ("irqWait", 1),
 ];
 
 /// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.
