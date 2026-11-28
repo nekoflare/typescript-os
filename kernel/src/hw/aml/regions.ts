@@ -42,9 +42,11 @@ export function spaceName(space: number): string {
   return SPACE_NAMES[space] ?? (space >= 0x80 ? "OEM " + space : "space " + space);
 }
 
-/** Whether accesses to `space` work (and _REG may be told so). */
+/** Whether accesses to `space` work (and _REG may be told so). SystemIO and
+ * CMOS (ports 0x70/0x71) are x86's. */
 export function spaceSupported(space: number): boolean {
-  return space === SPACE_MEMORY || space === SPACE_IO || space === SPACE_PCI || space === SPACE_CMOS || space === SPACE_TABLE;
+  if (space === SPACE_IO || space === SPACE_CMOS) return __JSOS_ARCH__ === "x86_64";
+  return space === SPACE_MEMORY || space === SPACE_PCI || space === SPACE_TABLE;
 }
 
 const ROOT_BRIDGES = ["PNP0A03", "PNP0A08"];
@@ -69,7 +71,8 @@ const PCI_ADDRESS = 0xcf8;
 const PCI_DATA = 0xcfc;
 
 // A PCI function's configuration space at `off`: through ECAM if the MCFG
-// covers it, else configuration mechanism #1 (the first 256 bytes only).
+// covers it, else configuration mechanism #1 (the first 256 bytes only;
+// x86's ports).
 function pciConfig(p: { segment: number; bus: number; device: number; fn: number }, off: number, bytes: number, value: number, write: boolean): number {
   const a = acpi();
   const range = a ? a.ecam.find((e) => e.segment === p.segment && p.bus >= e.startBus && p.bus <= e.endBus) : undefined;
@@ -79,7 +82,9 @@ function pciConfig(p: { segment: number; bus: number; device: number; fn: number
     if (write) physWrite(addr, (bytes * 8) as 8 | 16 | 32, value);
     return write ? 0 : physRead(addr, (bytes * 8) as 8 | 16 | 32);
   }
-  if (p.segment !== 0 || off >= 256) throw new Error(`PCI config ${p.segment}:${p.bus}:${p.device}.${p.fn}+${off}: no ECAM for it`);
+  if (__JSOS_ARCH__ !== "x86_64" || p.segment !== 0 || off >= 256) {
+    throw new Error(`PCI config ${p.segment}:${p.bus}:${p.device}.${p.fn}+${off}: no ECAM for it`);
+  }
   outl(PCI_ADDRESS, (0x80000000 | (p.bus << 16) | (p.device << 11) | (p.fn << 8) | (off & 0xfc)) >>> 0);
   const port = PCI_DATA + (off & 3);
   if (write) {
@@ -111,6 +116,7 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
       return physRead(base + off, width);
     }
     case SPACE_IO: {
+      if (__JSOS_ARCH__ !== "x86_64") break;
       const port = num(r.offset) + off;
       if (write) {
         if (bytes === 1) outb(port, value);
@@ -123,6 +129,7 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
     case SPACE_PCI:
       return pciConfig(pciAddress(r, host), num(r.offset) + off, bytes, value, write);
     case SPACE_CMOS: {
+      if (__JSOS_ARCH__ !== "x86_64") break;
       // A byte at a time: the RTC's index and data ports.
       let v = 0;
       for (let i = 0; i < bytes; i++) {

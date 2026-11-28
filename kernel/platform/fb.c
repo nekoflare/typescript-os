@@ -216,11 +216,7 @@ static int cursor_w, cursor_h, hot_x, hot_y;
 // Where the pointer's hot spot is, and the image's top left (x - hot_x, ...).
 static int pointer_x, pointer_y, cursor_x, cursor_y, cursor_shown;
 
-static inline float fsqrt(float x) {
-  float r;
-  __asm__("sqrtss %1, %0" : "=x"(r) : "x"(x));
-  return r;
-}
+static inline float fsqrt(float x) { return __builtin_elementwise_sqrt(x); }
 static inline float fclamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 // How much of a pixel lies inside a shape, from the signed distance from its
 // center to the shape's edge (negative inside): a box filter across the edge.

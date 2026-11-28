@@ -8,6 +8,10 @@
 // Built with -mgeneral-regs-only: an interrupt may land anywhere in compiled
 // TypeScript, which keeps doubles in XMM registers, and the entry saves only
 // the general-purpose ones.
+
+#if !defined(__x86_64__)
+#error "irq.c is x86-64's (the IDT, the LAPIC timer): another architecture needs its own interrupt entry"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/platform.h"

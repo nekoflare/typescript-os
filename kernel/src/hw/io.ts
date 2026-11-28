@@ -1,27 +1,39 @@
 // Port I/O, MSRs and physical memory for the drivers in src/hw/, over the
 // raw intrinsics in platform/hw.c. Values are unsigned (>>> 0) numbers;
 // 64-bit ones are exact below 2^53, which addresses always are.
+//
+// Port I/O, MSRs and CPUID are x86's: on another architecture they throw,
+// and their intrinsics aren't referenced (src/arch.d.ts), so the drivers
+// built on them still compile there. What runs them is behind
+// __JSOS_ARCH__ checks itself (main.ts, input.ts, power.ts).
 import { cpuid, mapPhys, msrRead, msrWrite, physRead, physWrite, portRead, portWrite } from "jsos:intrinsics";
 
-export const inb = (port: number): number => portRead(port, 8);
-export const inw = (port: number): number => portRead(port, 16);
-export const inl = (port: number): number => portRead(port, 32);
-export const outb = (port: number, v: number): void => portWrite(port, 8, v);
-export const outw = (port: number, v: number): void => portWrite(port, 16, v);
-export const outl = (port: number, v: number): void => portWrite(port, 32, v);
+function x86Only(what: string): never {
+  throw new Error(`${what} is x86-64's (this kernel is ${__JSOS_ARCH__}'s)`);
+}
+
+export const inb = (port: number): number => (__JSOS_ARCH__ === "x86_64" ? portRead(port, 8) : x86Only("port I/O"));
+export const inw = (port: number): number => (__JSOS_ARCH__ === "x86_64" ? portRead(port, 16) : x86Only("port I/O"));
+export const inl = (port: number): number => (__JSOS_ARCH__ === "x86_64" ? portRead(port, 32) : x86Only("port I/O"));
+export const outb = (port: number, v: number): void => (__JSOS_ARCH__ === "x86_64" ? portWrite(port, 8, v) : x86Only("port I/O"));
+export const outw = (port: number, v: number): void => (__JSOS_ARCH__ === "x86_64" ? portWrite(port, 16, v) : x86Only("port I/O"));
+export const outl = (port: number, v: number): void => (__JSOS_ARCH__ === "x86_64" ? portWrite(port, 32, v) : x86Only("port I/O"));
 
 const TWO_32 = 4294967296;
 
 /** An MSR as a number (exact below 2^53). */
 export function rdmsr(msr: number): number {
+  if (__JSOS_ARCH__ !== "x86_64") return x86Only("rdmsr");
   return msrRead(msr, true) * TWO_32 + msrRead(msr, false);
 }
 export function wrmsr(msr: number, value: number): void {
+  if (__JSOS_ARCH__ !== "x86_64") return x86Only("wrmsr");
   msrWrite(msr, value % TWO_32, Math.floor(value / TWO_32));
 }
 
 /** CPUID leaf (and subleaf) as [eax, ebx, ecx, edx]. */
 export function cpuidRegs(leaf: number, subleaf = 0): [number, number, number, number] {
+  if (__JSOS_ARCH__ !== "x86_64") return x86Only("CPUID");
   return [cpuid(leaf, subleaf, 0), cpuid(leaf, subleaf, 1), cpuid(leaf, subleaf, 2), cpuid(leaf, subleaf, 3)];
 }
 

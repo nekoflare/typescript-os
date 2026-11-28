@@ -19,8 +19,10 @@
 // ---------------------------------------------------------------- setjmp/longjmp
 
 // Our own, for the host and the kernel alike (no libc there), and without
-// glibc's signal mask and pointer mangling. x86-64 System V: rbx, rbp and
-// r12-r15 are callee-saved; no vector register is.
+// glibc's signal mask and pointer mangling. jsos_handler's layout is the
+// compiler's too (exception.h), so another architecture means changing it.
+#if defined(__x86_64__)
+// x86-64 System V: rbx, rbp and r12-r15 are callee-saved; no vector register is.
 __attribute__((naked, returns_twice)) int jsos_setjmp(JSOS_UNUSED jsos_handler *h) {
   __asm__(
       "movq %rbx, 0(%rdi)\n"
@@ -49,6 +51,9 @@ __attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) 
       "movl $1, %eax\n"
       "jmpq *56(%rdi)\n");
 }
+#else
+#error "jsos_setjmp/jsos_longjmp: save and restore the callee-saved registers for this architecture"
+#endif
 
 // ---------------------------------------------------------------- throw
 

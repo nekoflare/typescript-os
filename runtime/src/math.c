@@ -19,12 +19,9 @@ NATIVE(math_abs, "abs", 1) { return jsos_num(__builtin_fabs(NUM(0))); }
 NATIVE(math_floor, "floor", 1) { return jsos_num(floor_(NUM(0))); }
 NATIVE(math_ceil, "ceil", 1) { return jsos_num(__builtin_ceil(NUM(0))); }
 NATIVE(math_trunc, "trunc", 1) { return jsos_num(__builtin_trunc(NUM(0))); }
-// sqrtsd directly: __builtin_sqrt calls libm's sqrt (for errno) unless the
+// The instruction: __builtin_sqrt calls libm's sqrt (for errno) unless the
 // build has -fno-math-errno, and the host test build doesn't.
-static double sqrt_(double x) {
-  __asm__("sqrtsd %1, %0" : "=x"(x) : "x"(x));
-  return x;
-}
+static double sqrt_(double x) { return __builtin_elementwise_sqrt(x); }
 NATIVE(math_sqrt, "sqrt", 1) { return jsos_num(sqrt_(NUM(0))); }
 NATIVE(math_fround, "fround", 1) { return jsos_num((double)(float)NUM(0)); }
 NATIVE(math_pow, "pow", 2) { return jsos_exp(ARG(0), ARG(1)); }

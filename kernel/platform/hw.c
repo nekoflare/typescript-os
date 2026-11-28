@@ -7,6 +7,12 @@
 //
 // Addresses and values are numbers: physical addresses fit in a double, and
 // 64-bit registers are read and written as 32-bit halves (no BigInt yet).
+// x86-64's: port I/O, MSRs, CPUID and the VMware backdoor are x86
+// instructions; kernel/src/hw/ uses them behind __JSOS_ARCH__ checks.
+
+#if !defined(__x86_64__)
+#error "hw.c is x86-64's: another architecture needs its own hardware intrinsics"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/object.h"

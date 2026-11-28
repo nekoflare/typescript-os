@@ -91,10 +91,12 @@ function deliver(events: Ps2Event[]): void {
  */
 export function machineHost(): Host {
   const s = screen();
-  const ps2 = ps2Init(s ? s.width : 1, s ? s.height : 1);
+  // PS/2 and vmmouse are x86's: elsewhere there is no input yet.
+  const ps2 =
+    __JSOS_ARCH__ === "x86_64" ? ps2Init(s ? s.width : 1, s ? s.height : 1) : { present: false, wheel: false, vmmouse: false };
   print(ps2.present ? `ps2: keyboard and mouse${ps2.wheel ? " (wheel)" : ""}${ps2.vmmouse ? ", vmmouse" : ""}` : "ps2: no controller");
   const irqs = interruptsRunning();
-  if (irqs && ps2.present) {
+  if (__JSOS_ARCH__ === "x86_64" && irqs && ps2.present) {
     const service = () => deliver(ps2Service());
     onIsaIrq(1, "keyboard", service);
     onIsaIrq(12, "mouse", service);
@@ -105,7 +107,7 @@ export function machineHost(): Host {
     now: timeNow,
     poll() {
       if (irqs) dispatch();
-      else deliver(ps2Service());
+      else if (__JSOS_ARCH__ === "x86_64") deliver(ps2Service());
     },
     wait: irqs
       ? (until: number) => {
@@ -114,7 +116,7 @@ export function machineHost(): Host {
           idle += timeNow() - t;
         }
       : (until: number) => {
-          while (timeNow() < until && !ps2Pending()) {}
+          while (timeNow() < until && !(__JSOS_ARCH__ === "x86_64" && ps2Pending())) {}
         },
   };
 }

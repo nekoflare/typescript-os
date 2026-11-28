@@ -31,10 +31,11 @@ if (tables) {
   // Timings vary: not in the scripted (compared) boot log.
   if (bootOption("script") === undefined) print(opsLine());
 }
-if (startInterrupts()) {
+// The interrupt controllers (PIC, LAPIC, I/O APIC) are x86's.
+if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   for (const line of describeInterrupts()) print(line);
   print(`interrupts: self-IPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
   if (tables) for (const line of startEvents()) print(line);
-} else print("interrupts: no APIC");
+} else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
 // Last: interactive, it never returns.
 desktop();

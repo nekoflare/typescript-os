@@ -6,6 +6,10 @@
 #include "../../runtime/src/platform.h"
 #include "libc.h"
 
+#if !defined(__x86_64__)
+#error "libc.c: memcpy, memset and memmove for this architecture (loops the compiler won't make calls of)"
+#endif
+
 void *memcpy(void *restrict dst, const void *restrict src, size_t n) {
   void *d = dst;
   __asm__ volatile("rep movsb" : "+D"(d), "+S"(src), "+c"(n) : : "memory");

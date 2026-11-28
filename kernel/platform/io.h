@@ -1,6 +1,12 @@
-// x86 port I/O and a few instructions the platform layer uses.
+// x86 port I/O and a few instructions the platform layer uses. What
+// includes it is x86-64's (boot.c, irq.c, hw.c) or has x86-64 parts
+// (machine.c: the PIT, CMOS clock, QEMU's fw_cfg ports, the TSC, CPUID).
 #ifndef JSOS_IO_H
 #define JSOS_IO_H
+
+#if !defined(__x86_64__)
+#error "io.h is x86-64's: its users need another way to the hardware here"
+#endif
 
 #include <stdint.h>
 

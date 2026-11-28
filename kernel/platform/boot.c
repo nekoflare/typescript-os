@@ -2,6 +2,11 @@
 // memory for the GC heap, serial output, traps. The framebuffer is fb.c,
 // time and the machine machine.c, raw hardware
 // access for the TypeScript drivers hw.c, the IDT and interrupts irq.c.
+// x86-64's: _start sets up its CPU, serial is COM1's ports, traps halt.
+
+#if !defined(__x86_64__)
+#error "boot.c is x86-64's: another architecture needs its own entry, serial and halt"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/gc.h"

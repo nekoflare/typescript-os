@@ -54,6 +54,6 @@ export function powerOff(): never {
     for (let i = 0; i < regs.length; i++) write16(regs[i][0], values[i] | SLP_EN);
     print("acpi: S5 didn't take");
   } else print(`acpi: can't enter S5 (${types === null ? "no \\_S5" : "no PM1 control register"})`);
-  outb(0xf4, 0); // isa-debug-exit
+  if (__JSOS_ARCH__ === "x86_64") outb(0xf4, 0); // isa-debug-exit
   return halt();
 }
