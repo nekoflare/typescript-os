@@ -96,3 +96,20 @@ function grid(w, h) {
   return s;
 }
 p(grid(7, 5), grid(64, 48), grid(0, 3));
+
+// Parameters used as numbers: a copy for numbers, the generic code otherwise.
+function addAll(a, b, n) {
+  let s = 0;
+  for (let i = 0; i < n; i++) s += a + b * i;
+  return s;
+}
+p(addAll(1, 2, 4), addAll("1", 2, 3), addAll(1, "2", 2), addAll({ valueOf() { return 3; } }, 1, 2), addAll(1, 2, "3"), addAll(1, 2, 2.5));
+function rows(px, y0, y1, w, color) {
+  let n = 0;
+  for (let y = y0; y < y1; y++) {
+    const row = y * w;
+    for (let x = row; x < row + w; x++) { px[x] = color; n++; }
+  }
+  return n + " " + typeof y0 + " " + list(px);
+}
+p(rows(new Uint8Array(6), 0, 2, 3, 7), rows(new Uint8Array(6), "1", 2, 3, 300), rows([0, 0, 0, 0], 0, 2, 2, "x"), rows(new Float32Array(4), 1, 2, 2, 0.1));

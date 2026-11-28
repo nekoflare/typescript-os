@@ -83,29 +83,32 @@ pub fn always_number(op: BinaryOperator) -> bool {
 /// The declarations (spans of their binding identifiers) of the numeric
 /// bindings in a function's own code, which `visit` walks (its parameters
 /// and body, or the top-level statements). `excluded`: bindings that are
-/// boxed, volatile or module globals.
+/// boxed, volatile or module globals. `assumed`: parameters known to be
+/// numbers (in a copy of the function that only runs when they are).
 pub fn numeric_bindings(
     visit: &dyn Fn(&mut dyn VisitDyn),
     excluded: &dyn Fn(SymbolId) -> bool,
+    assumed: &HashSet<SymbolId>,
     scoping: &Scoping,
 ) -> HashSet<Span> {
     // Pass 1: candidates, and bindings some other form rules out.
-    let mut scan = Scan { scoping, phase: Phase::Collect, declared: HashMap::new(), bad: HashSet::new() };
+    let mut scan = Scan { scoping, phase: Phase::Collect, declared: HashMap::new(), bad: HashSet::new(), assumed };
     visit(&mut scan);
     let declared = std::mem::take(&mut scan.declared);
     let mut num: HashSet<SymbolId> = declared
         .keys()
         .filter(|sym| !scan.bad.contains(sym) && !excluded(**sym))
         .copied()
+        .chain(assumed.iter().copied())
         .collect();
     // Pass 2..: drop bindings with a non-numeric initialiser or assignment.
     loop {
-        let mut check = Scan { scoping, phase: Phase::Check(num.clone()), declared: HashMap::new(), bad: HashSet::new() };
+        let mut check = Scan { scoping, phase: Phase::Check(num.clone()), declared: HashMap::new(), bad: HashSet::new(), assumed };
         visit(&mut check);
         let before = num.len();
         num.retain(|s| !check.bad.contains(s));
         if num.len() == before {
-            return num.iter().map(|s| declared[s]).collect();
+            return num.iter().filter_map(|s| declared.get(s).copied()).collect();
         }
     }
 }
@@ -148,6 +151,7 @@ pub struct Scan<'s> {
     declared: HashMap<SymbolId, Span>,
     /// Bindings ruled out.
     bad: HashSet<SymbolId>,
+    assumed: &'s HashSet<SymbolId>,
 }
 
 impl Scan<'_> {
@@ -202,7 +206,9 @@ impl<'a> Visit<'a> for Scan<'_> {
     /// Any other binding (parameters, patterns, functions, classes, catch
     /// parameters, `for-in`/`for-of` heads, `let x;`).
     fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
-        self.bad.insert(id.symbol_id());
+        if !self.assumed.contains(&id.symbol_id()) {
+            self.bad.insert(id.symbol_id());
+        }
     }
 
     fn visit_assignment_expression(&mut self, a: &AssignmentExpression<'a>) {

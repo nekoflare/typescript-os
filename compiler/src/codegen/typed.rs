@@ -304,21 +304,71 @@ impl View {
     }
 }
 
-/// Parameters that a function's body indexes (`p[k]`) and never assigns,
-/// if the body has no nested functions or classes (it is compiled twice).
-pub(super) fn view_params(src: &FnSrc, body: &FunctionBody) -> Vec<String> {
+/// The parameters a function's body never assigns that it indexes
+/// (`p[k]`: views if they are typed arrays) and that it uses as numbers
+/// (operands of arithmetic, bitwise operators and comparisons, keys, values
+/// stored into elements), if the body has no nested functions or classes
+/// (it is compiled in several copies).
+pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, Vec<String>) {
     #[derive(Default)]
     struct Scan {
         indexed: HashSet<String>,
+        numeric: HashSet<String>,
         assigned: HashSet<String>,
         nested: bool,
+    }
+    impl Scan {
+        fn operand(&mut self, e: &Expression) {
+            if let Expression::Identifier(id) = strip_parens(e) {
+                self.numeric.insert(id.name.to_string());
+            }
+        }
     }
     impl<'a> Visit<'a> for Scan {
         fn visit_computed_member_expression(&mut self, m: &ComputedMemberExpression<'a>) {
             if let Expression::Identifier(id) = &m.object {
                 self.indexed.insert(id.name.to_string());
             }
+            self.operand(&m.expression);
             walk::walk_computed_member_expression(self, m);
+        }
+        fn visit_binary_expression(&mut self, b: &BinaryExpression<'a>) {
+            if always_number(b.operator)
+                || matches!(
+                    b.operator,
+                    BinaryOperator::LessThan | BinaryOperator::GreaterThan | BinaryOperator::LessEqualThan | BinaryOperator::GreaterEqualThan
+                )
+            {
+                self.operand(&b.left);
+                self.operand(&b.right);
+            }
+            // `+` adds numbers unless a string is involved.
+            let string = |e: &Expression| matches!(strip_parens(e), Expression::StringLiteral(_) | Expression::TemplateLiteral(_));
+            if b.operator == BinaryOperator::Addition && !string(&b.left) && !string(&b.right) {
+                self.operand(&b.left);
+                self.operand(&b.right);
+            }
+            walk::walk_binary_expression(self, b);
+        }
+        fn visit_unary_expression(&mut self, u: &UnaryExpression<'a>) {
+            if matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot) {
+                self.operand(&u.argument);
+            }
+            walk::walk_unary_expression(self, u);
+        }
+        fn visit_assignment_expression(&mut self, a: &AssignmentExpression<'a>) {
+            if matches!(a.left, AssignmentTarget::ComputedMemberExpression(_)) {
+                self.operand(&a.right);
+            }
+            walk::walk_assignment_expression(self, a);
+        }
+        // `let y = y0`: y0 is likely a number if y is used as one; if it
+        // isn't, only the fast copy is lost.
+        fn visit_variable_declarator(&mut self, d: &VariableDeclarator<'a>) {
+            if let Some(init) = &d.init {
+                self.operand(init);
+            }
+            walk::walk_variable_declarator(self, d);
         }
         fn visit_simple_assignment_target(&mut self, t: &SimpleAssignmentTarget<'a>) {
             if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = t {
@@ -344,23 +394,28 @@ pub(super) fn view_params(src: &FnSrc, body: &FunctionBody) -> Vec<String> {
         }
     }
     if src.is_async || src.generator || src.derived {
-        return vec![];
+        return (vec![], vec![]);
     }
     let mut scan = Scan::default();
     scan.visit_function_body(body);
     if scan.nested {
-        return vec![];
+        return (vec![], vec![]);
     }
-    let mut out = vec![];
+    let (mut views, mut nums) = (vec![], vec![]);
     for p in src.param_items() {
         if let BindingPattern::BindingIdentifier(id) = &p.pattern {
             let name = id.name.to_string();
-            if scan.indexed.contains(&name) && !scan.assigned.contains(&name) && !out.contains(&name) {
-                out.push(name);
+            if scan.assigned.contains(&name) || views.contains(&name) || nums.contains(&name) {
+                continue;
+            }
+            if scan.indexed.contains(&name) {
+                views.push(name);
+            } else if scan.numeric.contains(&name) {
+                nums.push(name);
             }
         }
     }
-    out
+    (views, nums)
 }
 
 impl<'s> Compiler<'s> {
@@ -375,46 +430,72 @@ impl<'s> Compiler<'s> {
         TA_NAMES.iter().position(|t| *t == id.name.as_str()).map(|k| k as u64)
     }
 
-    /// A function body that indexes parameters `params`, compiled in
-    /// versions picked on entry: when all of them are typed arrays of one
-    /// kind, a copy for that kind (small functions only: there are nine);
-    /// when they are typed arrays of different kinds, a copy with dynamic
-    /// views; otherwise the generic copy.
-    pub(super) fn versioned_body(&mut self, cx: &mut FnCtx, params: &[String], stmts: &[Statement], small: bool) -> Result<()> {
+    /// A function body that indexes parameters `views` and uses parameters
+    /// `nums` as numbers, compiled in copies picked on entry. When the views
+    /// are typed arrays and the numbers are numbers, a copy with views and
+    /// with the numbers unboxed (and the numeric analysis redone assuming
+    /// them): one per kind when all views share one (small functions only:
+    /// there are nine), else one with dynamic views. Otherwise the generic copy.
+    pub(super) fn versioned_body(
+        &mut self,
+        cx: &mut FnCtx,
+        src: &FnSrc,
+        views: &[String],
+        nums: &[String],
+        stmts: &[Statement],
+        small: bool,
+    ) -> Result<()> {
         let mut all = "true".to_string();
-        let mut values = vec![];
-        for name in params {
+        let mut view_values = vec![];
+        for name in views {
             let b = cx.lookup(name).unwrap().clone();
             let v = read_binding(&mut cx.fb, &b);
             let t = cx.fb.value(&format!("call i32 @jsos_is_typed_array(i64 {v})"));
             let t = cx.fb.value(&format!("icmp ne i32 {t}, 0"));
             all = cx.fb.value(&format!("and i1 {all}, {t}"));
-            values.push(v);
+            view_values.push(v);
         }
-        let views_l = cx.fb.label("views");
+        let mut num_values = vec![];
+        for name in nums {
+            let b = cx.lookup(name).unwrap().clone();
+            let v = read_binding(&mut cx.fb, &b);
+            let t = cx.fb.value(&format!("lshr i64 {v}, 48"));
+            let n = cx.fb.value(&format!("icmp ult i64 {t}, {}", crate::value::TAG_SPECIAL >> 48));
+            all = cx.fb.value(&format!("and i1 {all}, {n}"));
+            num_values.push(v);
+        }
+        let fast = cx.fb.label("typed");
         let generic = cx.fb.label("generic");
         let end = cx.fb.label("versions.end");
-        cx.fb.terminate(&format!("br i1 {all}, label %{views_l}, label %{generic}"));
-        cx.fb.block(&views_l);
-        let views: Vec<View> = values.iter().map(|v| View::load(&mut cx.fb, v, None)).collect();
-        let dynamic = cx.fb.label("views.dynamic");
+        cx.fb.terminate(&format!("br i1 {all}, label %{fast}, label %{generic}"));
+        cx.fb.block(&fast);
+        let loaded: Vec<View> = view_values.iter().map(|v| View::load(&mut cx.fb, v, None)).collect();
+        // The numbers, unboxed, in double slots of their own.
+        let mut num_slots = vec![];
+        for v in &num_values {
+            let slot = cx.fb.alloca_double("param");
+            let d = cx.fb.value(&format!("bitcast i64 {v} to double"));
+            cx.fb.emit(&format!("store double {d}, ptr {slot}"));
+            num_slots.push(slot);
+        }
+        let dynamic = cx.fb.label("typed.dynamic");
         let mut versions: Vec<(String, Option<u64>)> = vec![];
-        if small {
+        if small && !loaded.is_empty() {
             let kind_of = |fb: &mut FunctionBuilder, v: &View| match &v.kind {
                 ViewKind::Dynamic(slot) => fb.value(&format!("load i64, ptr {slot}")),
                 ViewKind::Static(k) => k.to_string(),
             };
-            let k0 = kind_of(&mut cx.fb, &views[0]);
+            let k0 = kind_of(&mut cx.fb, &loaded[0]);
             let mut same = "true".to_string();
-            for v in &views[1..] {
+            for v in &loaded[1..] {
                 let k = kind_of(&mut cx.fb, v);
                 let eq = cx.fb.value(&format!("icmp eq i64 {k}, {k0}"));
                 same = cx.fb.value(&format!("and i1 {same}, {eq}"));
             }
-            let uniform = cx.fb.label("views.uniform");
+            let uniform = cx.fb.label("typed.uniform");
             cx.fb.terminate(&format!("br i1 {same}, label %{uniform}, label %{dynamic}"));
             cx.fb.block(&uniform);
-            let labels: Vec<String> = (0..=FLOAT64).map(|k| cx.fb.label(&format!("views.kind{k}"))).collect();
+            let labels: Vec<String> = (0..=FLOAT64).map(|k| cx.fb.label(&format!("typed.kind{k}"))).collect();
             let cases: Vec<String> = (0..FLOAT64).map(|k| format!("i64 {k}, label %{}", labels[k as usize])).collect();
             cx.fb.terminate(&format!("switch i64 {k0}, label %{} [ {} ]", labels[FLOAT64 as usize], cases.join(" ")));
             versions.extend(labels.into_iter().enumerate().map(|(k, l)| (l, Some(k as u64))));
@@ -423,17 +504,35 @@ impl<'s> Compiler<'s> {
         }
         versions.push((dynamic, None));
         versions.push((generic, None));
+
+        let originals: Vec<Binding> = views.iter().chain(nums).map(|n| cx.lookup(n).unwrap().clone()).collect();
+        let generic_numeric = cx.numeric.clone();
+        let assumed: HashSet<SymbolId> = nums.iter().filter_map(|n| cx.lookup(n).unwrap().sym).collect();
+        let typed_numeric = if nums.is_empty() {
+            generic_numeric.clone()
+        } else {
+            super::numeric_fn(src, &|sym| self.excluded(sym), &assumed, self.scoping)
+        };
         let n = versions.len();
         for (vi, (label, kind)) in versions.into_iter().enumerate() {
             cx.fb.block(&label);
-            let with_views = vi + 1 < n;
-            for (name, view) in params.iter().zip(&views) {
-                let view = with_views.then(|| match kind {
+            let typed = vi + 1 < n;
+            for (name, view) in views.iter().zip(&loaded) {
+                let view = typed.then(|| match kind {
                     Some(k) => View { kind: ViewKind::Static(k), ..view.clone() },
                     None => view.clone(),
                 });
                 cx.scopes[cx.fn_scope].get_mut(name.as_str()).unwrap().view = view;
             }
+            for ((name, slot), original) in nums.iter().zip(&num_slots).zip(&originals[views.len()..]) {
+                let b = cx.scopes[cx.fn_scope].get_mut(name.as_str()).unwrap();
+                *b = original.clone();
+                if typed {
+                    b.ptr = slot.clone();
+                    b.numeric = true;
+                }
+            }
+            cx.numeric = if typed { typed_numeric.clone() } else { generic_numeric.clone() };
             cx.scopes.push(HashMap::new());
             self.predeclare(cx, &stmts.iter().collect::<Vec<_>>(), Init::No)?;
             for s in stmts {
@@ -444,9 +543,10 @@ impl<'s> Compiler<'s> {
                 cx.fb.terminate(&format!("br label %{end}"));
             }
         }
-        for name in params {
-            cx.scopes[cx.fn_scope].get_mut(name.as_str()).unwrap().view = None;
+        for (name, original) in views.iter().chain(nums).zip(originals) {
+            *cx.scopes[cx.fn_scope].get_mut(name.as_str()).unwrap() = original;
         }
+        cx.numeric = generic_numeric;
         cx.fb.block(&end);
         Ok(())
     }
@@ -647,27 +747,86 @@ impl<'s> Compiler<'s> {
 // ------------------------------------------------------------- counted loops
 //
 // `for (let i = a; i < b; i++) body` (or `<=`, `++i`, `i += 1`) where the
-// body never assigns `i` and `b` is a literal, a local the loop doesn't
-// assign, or a view's `length`: when `a` is an int32 and the bound keeps `i`
+// body never assigns `i` and `b` is a numeric expression of literals, locals
+// the loop doesn't assign and views' lengths (or a local that might not be a
+// number, checked on entry): when `a` is an int32 and the bound keeps `i`
 // within int32, a copy of the loop counts in an `i32` (which reads of `i`
 // use: an index without conversions, and LLVM sees an integer induction
 // variable); otherwise the generic loop runs. Loops inside the generic copy
 // aren't versioned again, so copies grow with depth, not exponentially.
 
-pub(super) struct Counted {
+pub(super) struct Counted<'e> {
     name: String,
-    bound: Bound,
+    bound: Bound<'e>,
     inclusive: bool,
 }
 
-enum Bound {
-    Const(f64),
+enum Bound<'e> {
+    /// A local that may not hold a number (checked on entry).
     Var(Binding),
-    ViewLen(View),
+    /// A numeric expression of literals, numeric locals the loop doesn't
+    /// assign and view lengths: evaluated once, with no side effects.
+    Expr(&'e Expression<'e>),
 }
 
 impl<'s> Compiler<'s> {
-    pub(super) fn counted_loop(&self, cx: &FnCtx, s: &ForStatement) -> Option<Counted> {
+    /// Whether `e` is a numeric expression the loop doesn't change: see
+    /// `Bound::Expr`. The locals it reads go into `reads`.
+    fn invariant(&self, cx: &FnCtx, e: &Expression, reads: &mut Vec<String>) -> bool {
+        match e {
+            Expression::NumericLiteral(_) => true,
+            Expression::ParenthesizedExpression(p) => self.invariant(cx, &p.expression, reads),
+            Expression::Identifier(id) => match cx.resolve(&id.name, id.span) {
+                Some(b) if b.numeric && b.init == Init::Yes && !b.boxed && !b.ptr.starts_with('@') => {
+                    reads.push(id.name.to_string());
+                    true
+                }
+                _ => false,
+            },
+            Expression::StaticMemberExpression(m) if m.property.name == "length" => {
+                matches!(&m.object, Expression::Identifier(o) if cx.resolve(&o.name, o.span).is_some_and(|b| b.view.is_some()))
+            }
+            Expression::UnaryExpression(u) => {
+                matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot)
+                    && self.invariant(cx, &u.argument, reads)
+            }
+            Expression::BinaryExpression(b) => {
+                (always_number(b.operator) || b.operator == BinaryOperator::Addition)
+                    && self.invariant(cx, &b.left, reads)
+                    && self.invariant(cx, &b.right, reads)
+            }
+            _ => false,
+        }
+    }
+
+    /// The value of an invariant expression (`invariant`), as a double.
+    fn invariant_value(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
+        if let Expression::StaticMemberExpression(m) = strip_parens(e) {
+            if let Expression::Identifier(o) = &m.object {
+                let view = cx.resolve(&o.name, o.span).and_then(|b| b.view.clone()).unwrap();
+                let len = cx.fb.value(&format!("load i64, ptr {}", view.len));
+                return Ok(cx.fb.value(&format!("uitofp i64 {len} to double")));
+            }
+        }
+        match strip_parens(e) {
+            Expression::BinaryExpression(b) if b.operator == BinaryOperator::Addition || always_number(b.operator) => {
+                let l = self.invariant_value(cx, &b.left)?;
+                let r = self.invariant_value(cx, &b.right)?;
+                let v = self.tbinary(cx, b.operator, Val::F64(l), Val::F64(r));
+                Ok(self.as_f64(cx, v))
+            }
+            Expression::UnaryExpression(u) if u.operator == UnaryOperator::UnaryNegation => {
+                let v = self.invariant_value(cx, &u.argument)?;
+                Ok(cx.fb.value(&format!("fneg double {v}")))
+            }
+            e => {
+                let v = self.texpr(cx, e)?;
+                Ok(self.as_f64(cx, v))
+            }
+        }
+    }
+
+    pub(super) fn counted_loop<'e>(&self, cx: &FnCtx, s: &'e ForStatement<'e>) -> Option<Counted<'e>> {
         if cx.no_loop_versions || s.span.size() > 3000 {
             return None;
         }
@@ -701,8 +860,15 @@ impl<'s> Compiler<'s> {
             return None;
         }
         let mut assigned = vec![name.to_string()];
+        let mut reads = vec![];
         let bound = match strip_parens(&test.right) {
-            Expression::NumericLiteral(n) => Bound::Const(n.value),
+            e if self.invariant(cx, e, &mut reads) => {
+                if reads.iter().any(|r| r == name) {
+                    return None;
+                }
+                assigned.extend(reads);
+                Bound::Expr(e)
+            }
             Expression::Identifier(r) => {
                 let rb = cx.resolve(&r.name, r.span)?;
                 // A local slot: not a module global (which calls could
@@ -713,10 +879,6 @@ impl<'s> Compiler<'s> {
                 assigned.push(r.name.to_string());
                 Bound::Var(rb.clone())
             }
-            Expression::StaticMemberExpression(m) if m.property.name == "length" => {
-                let Expression::Identifier(o) = &m.object else { return None };
-                Bound::ViewLen(cx.resolve(&o.name, o.span)?.view.clone()?)
-            }
             _ => return None,
         };
         if assigns_any(&s.body, &assigned) {
@@ -725,18 +887,13 @@ impl<'s> Compiler<'s> {
         Some(Counted { name: name.to_string(), bound, inclusive })
     }
 
-    pub(super) fn counted_for(&mut self, cx: &mut FnCtx, s: &ForStatement, c: Counted) -> Result<()> {
+    pub(super) fn counted_for(&mut self, cx: &mut FnCtx, s: &ForStatement, c: Counted<'_>) -> Result<()> {
         let b = cx.lookup(&c.name).unwrap().clone();
         let start = cx.fb.value(&format!("load double, ptr {}", b.ptr));
         // The bound as a double, and whether it is a number at all (a
         // boxed local might hold an object whose valueOf must run each time).
         let (bound, is_number) = match &c.bound {
-            Bound::Const(n) => (f64_const(*n), "true".to_string()),
-            Bound::ViewLen(v) => {
-                let len = cx.fb.value(&format!("load i64, ptr {}", v.len));
-                (cx.fb.value(&format!("uitofp i64 {len} to double")), "true".to_string())
-            }
-            Bound::Var(rb) if rb.numeric => (cx.fb.value(&format!("load double, ptr {}", rb.ptr)), "true".to_string()),
+            Bound::Expr(e) => (self.invariant_value(cx, e)?, "true".to_string()),
             Bound::Var(rb) => {
                 let v = read_binding(&mut cx.fb, rb);
                 let t = cx.fb.value(&format!("lshr i64 {v}, 48"));

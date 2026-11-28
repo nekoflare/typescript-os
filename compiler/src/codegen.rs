@@ -445,7 +445,12 @@ impl<'a> Visit<'a> for NestedNames {
 }
 
 /// The names of a function that always hold numbers (numeric.rs).
-fn numeric_fn(src: &FnSrc, excluded: &dyn Fn(SymbolId) -> bool, scoping: &oxc_semantic::Scoping) -> HashSet<Span> {
+fn numeric_fn(
+    src: &FnSrc,
+    excluded: &dyn Fn(SymbolId) -> bool,
+    assumed: &HashSet<SymbolId>,
+    scoping: &oxc_semantic::Scoping,
+) -> HashSet<Span> {
     crate::numeric::numeric_bindings(
         &|v| {
             if let Some(p) = src.params {
@@ -459,6 +464,7 @@ fn numeric_fn(src: &FnSrc, excluded: &dyn Fn(SymbolId) -> bool, scoping: &oxc_se
             }
         },
         excluded,
+        assumed,
         scoping,
     )
 }
@@ -918,7 +924,7 @@ impl<'s> Compiler<'s> {
         // Top-level bindings are LLVM globals, never numeric slots.
         let root = self.scoping.root_scope_id();
         let excluded = |sym| self.excluded(sym) || self.scoping.symbol_scope_id(sym) == root;
-        cx.numeric = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, self.scoping);
+        cx.numeric = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, &HashSet::new(), self.scoping);
         for name in &self.module_functions {
             let mut b = self.module_bindings[name].clone();
             b.volatile = b.sym.is_some_and(|s| self.symbols.is_volatile(s));
@@ -1082,7 +1088,7 @@ impl<'s> Compiler<'s> {
             nested_names_fn(src),
             self.symbols.clone(),
         );
-        cx.numeric = numeric_fn(src, &|sym| self.excluded(sym), self.scoping);
+        cx.numeric = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), self.scoping);
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
 
@@ -1177,8 +1183,8 @@ impl<'s> Compiler<'s> {
                     // Body `var`s are declared after the defaults run, which therefore
                     // cannot see them (they resolve to outer bindings, as in JS).
                     hoist_vars(&mut cx, &body.statements);
-                    let views = typed::view_params(src, body);
-                    if views.is_empty() {
+                    let (views, nums) = typed::version_params(src, body);
+                    if views.is_empty() && nums.is_empty() {
                         self.predeclare(&mut cx, &body.statements.iter().collect::<Vec<_>>(), Init::No)?;
                         for s in &body.statements {
                             self.stmt(&mut cx, s)?;
@@ -1186,7 +1192,7 @@ impl<'s> Compiler<'s> {
                     } else {
                         // Nine copies of a body for one kind each: small bodies only.
                         let small = body.span.size() <= 4000;
-                        self.versioned_body(&mut cx, &views, &body.statements, small)?;
+                        self.versioned_body(&mut cx, src, &views, &nums, &body.statements, small)?;
                     }
                 }
                 Some(FnBody::Expr(e)) => {
