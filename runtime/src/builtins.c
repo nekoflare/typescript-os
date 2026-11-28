@@ -790,12 +790,12 @@ NATIVE(array_sort, "sort", 1) {
 // ---------------------------------------------------------------- String
 
 // The string `this` (TODO: wrapper objects).
-static jsval this_string(jsval self, const char *method) {
+jsval jsos_this_string(jsval self, const char *method) {
   require_object_coercible(self, method);
   return jsos_to_string(self);
 }
 
-static jsval substring(jsval s, uint64_t from, uint64_t to) {
+jsval jsos_substring(jsval s, uint64_t from, uint64_t to) {
   if (from >= to) return JSOS_STR(s_empty);
   if (from == 0 && to == jsos_string_length(s)) return s;
   jsos_cell *c = js_as_cell(s);
@@ -804,7 +804,7 @@ static jsval substring(jsval s, uint64_t from, uint64_t to) {
 }
 
 // Index of `pat` in `s` at or after `from`, or -1.
-static int64_t find_string(jsval s, jsval pat, uint64_t from) {
+int64_t jsos_string_find(jsval s, jsval pat, uint64_t from) {
   uint32_t n = jsos_string_length(s), m = jsos_string_length(pat);
   for (uint64_t i = from; i + m <= n; i++) {
     uint32_t j = 0;
@@ -832,91 +832,108 @@ NATIVE(string_call, "String", 1) {
   return js_is_symbol(argv[0]) ? jsos_symbol_string(argv[0]) : jsos_to_string(argv[0]);
 }
 NATIVE(string_char_at, "charAt", 1) {
-  jsval s = this_string(self, "String.prototype.charAt");
+  jsval s = jsos_this_string(self, "String.prototype.charAt");
   double d = jsos_to_integer(ARG(0));
   if (d < 0 || d >= jsos_string_length(s)) return JSOS_STR(s_empty);
-  return substring(s, (uint64_t)d, (uint64_t)d + 1);
+  return jsos_substring(s, (uint64_t)d, (uint64_t)d + 1);
 }
 NATIVE(string_char_code_at, "charCodeAt", 1) {
-  jsval s = this_string(self, "String.prototype.charCodeAt");
+  jsval s = jsos_this_string(self, "String.prototype.charCodeAt");
   double d = jsos_to_integer(ARG(0));
   if (d < 0 || d >= jsos_string_length(s)) return JS_CANON_NAN;
   return jsos_num(jsos_string_at(s, (uint32_t)d));
 }
 NATIVE(string_at, "at", 1) {
-  jsval s = this_string(self, "String.prototype.at");
+  jsval s = jsos_this_string(self, "String.prototype.at");
   uint32_t len = jsos_string_length(s);
   double d = jsos_to_integer(ARG(0));
   if (d < 0) d += len;
   if (d < 0 || d >= len) return JS_UNDEFINED;
-  return substring(s, (uint64_t)d, (uint64_t)d + 1);
+  return jsos_substring(s, (uint64_t)d, (uint64_t)d + 1);
 }
 NATIVE(string_index_of, "indexOf", 1) {
-  jsval s = this_string(self, "String.prototype.indexOf"), pat = jsos_to_string(ARG(0));
+  jsval s = jsos_this_string(self, "String.prototype.indexOf"), pat = jsos_to_string(ARG(0));
   double d = jsos_to_integer(ARG(1));
   uint32_t len = jsos_string_length(s);
   uint64_t from = d < 0 ? 0 : d > len ? len : (uint64_t)d;
-  return jsos_num((double)find_string(s, pat, from));
+  return jsos_num((double)jsos_string_find(s, pat, from));
 }
 NATIVE(string_last_index_of, "lastIndexOf", 1) {
-  jsval s = this_string(self, "String.prototype.lastIndexOf"), pat = jsos_to_string(ARG(0));
+  jsval s = jsos_this_string(self, "String.prototype.lastIndexOf"), pat = jsos_to_string(ARG(0));
   uint32_t len = jsos_string_length(s), m = jsos_string_length(pat);
   double pos = js_to_number(ARG(1));
   double d = pos != pos ? __builtin_inf() : jsos_to_integer(ARG(1));
   int64_t start = d < 0 ? 0 : d > len ? len : (int64_t)d;
   if (start + m > len) start = (int64_t)len - m;
   for (int64_t i = start; i >= 0; i--)
-    if (find_string(s, pat, (uint64_t)i) == i) return jsos_num((double)i);
+    if (jsos_string_find(s, pat, (uint64_t)i) == i) return jsos_num((double)i);
   return jsos_num(-1);
 }
+// includes, startsWith and endsWith take strings: a RegExp is a TypeError.
+static void not_regexp(jsval v, const char *method) {
+  if (!jsos_is_regexp(v)) return;
+  static char buf[128];
+  size_t n = 0;
+  const char *parts[] = {"TypeError: First argument to String.prototype.", method, " must not be a regular expression"};
+  for (int p = 0; p < 3; p++)
+    for (const char *c = parts[p]; *c && n < sizeof buf - 1; c++) buf[n++] = *c;
+  buf[n] = 0;
+  jsos_throw_message(buf);
+}
 NATIVE(string_includes, "includes", 1) {
-  jsval s = this_string(self, "String.prototype.includes"), pat = jsos_to_string(ARG(0));
+  jsval s = jsos_this_string(self, "String.prototype.includes");
+  not_regexp(ARG(0), "includes");
+  jsval pat = jsos_to_string(ARG(0));
   double d = jsos_to_integer(ARG(1));
   uint32_t len = jsos_string_length(s);
-  return js_bool(find_string(s, pat, d < 0 ? 0 : d > len ? len : (uint64_t)d) >= 0);
+  return js_bool(jsos_string_find(s, pat, d < 0 ? 0 : d > len ? len : (uint64_t)d) >= 0);
 }
 NATIVE(string_starts_with, "startsWith", 1) {
-  jsval s = this_string(self, "String.prototype.startsWith"), pat = jsos_to_string(ARG(0));
+  jsval s = jsos_this_string(self, "String.prototype.startsWith");
+  not_regexp(ARG(0), "startsWith");
+  jsval pat = jsos_to_string(ARG(0));
   double d = jsos_to_integer(ARG(1));
   uint32_t len = jsos_string_length(s), m = jsos_string_length(pat);
   uint64_t start = d < 0 ? 0 : d > len ? len : (uint64_t)d;
   if (start + m > len) return JS_FALSE;
-  return js_bool(jsos_string_eq(substring(s, start, start + m), pat) || m == 0);
+  return js_bool(jsos_string_eq(jsos_substring(s, start, start + m), pat) || m == 0);
 }
 NATIVE(string_ends_with, "endsWith", 1) {
-  jsval s = this_string(self, "String.prototype.endsWith"), pat = jsos_to_string(ARG(0));
+  jsval s = jsos_this_string(self, "String.prototype.endsWith");
+  not_regexp(ARG(0), "endsWith");
+  jsval pat = jsos_to_string(ARG(0));
   uint32_t len = jsos_string_length(s), m = jsos_string_length(pat);
   double d = ARG(1) == JS_UNDEFINED ? len : jsos_to_integer(ARG(1));
   uint64_t end = d < 0 ? 0 : d > len ? len : (uint64_t)d;
   if (m > end) return JS_FALSE;
-  return js_bool(m == 0 || jsos_string_eq(substring(s, end - m, end), pat));
+  return js_bool(m == 0 || jsos_string_eq(jsos_substring(s, end - m, end), pat));
 }
 NATIVE(string_slice, "slice", 2) {
-  jsval s = this_string(self, "String.prototype.slice");
+  jsval s = jsos_this_string(self, "String.prototype.slice");
   uint64_t len = jsos_string_length(s);
-  return substring(s, jsos_relative_index(ARG(0), len, 0), jsos_relative_index(ARG(1), len, len));
+  return jsos_substring(s, jsos_relative_index(ARG(0), len, 0), jsos_relative_index(ARG(1), len, len));
 }
 NATIVE(string_substring, "substring", 2) {
-  jsval s = this_string(self, "String.prototype.substring");
+  jsval s = jsos_this_string(self, "String.prototype.substring");
   uint32_t len = jsos_string_length(s);
   double a = jsos_to_integer(ARG(0)), b = ARG(1) == JS_UNDEFINED ? len : jsos_to_integer(ARG(1));
   a = a < 0 ? 0 : a > len ? len : a;
   b = b < 0 ? 0 : b > len ? len : b;
-  return a < b ? substring(s, (uint64_t)a, (uint64_t)b) : substring(s, (uint64_t)b, (uint64_t)a);
+  return a < b ? jsos_substring(s, (uint64_t)a, (uint64_t)b) : jsos_substring(s, (uint64_t)b, (uint64_t)a);
 }
 static jsval trim(jsval self, int start, int end, const char *method) {
-  jsval s = this_string(self, method);
+  jsval s = jsos_this_string(self, method);
   uint32_t lo = 0, hi = jsos_string_length(s);
   if (start) while (lo < hi && is_space(jsos_string_at(s, lo))) lo++;
   if (end) while (hi > lo && is_space(jsos_string_at(s, hi - 1))) hi--;
-  return substring(s, lo, hi);
+  return jsos_substring(s, lo, hi);
 }
 NATIVE(string_trim, "trim", 0) { return trim(self, 1, 1, "String.prototype.trim"); }
 NATIVE(string_trim_start, "trimStart", 0) { return trim(self, 1, 0, "String.prototype.trimStart"); }
 NATIVE(string_trim_end, "trimEnd", 0) { return trim(self, 0, 1, "String.prototype.trimEnd"); }
 // Case mapping, exact for Latin-1 strings. TODO: Unicode case tables.
 static jsval change_case(jsval self, int upper, const char *method) {
-  jsval s = this_string(self, method);
+  jsval s = jsos_this_string(self, method);
   if (js_as_cell(s)->kind != JSOS_CELL_STR8) jsos_trap("case mapping of non-Latin-1 strings is not supported yet");
   uint32_t len = jsos_string_length(s);
   uint16_t buf[256];  // mapped in chunks; ß -> SS may add a unit
@@ -946,21 +963,24 @@ static jsval change_case(jsval self, int upper, const char *method) {
 NATIVE(string_to_upper_case, "toUpperCase", 0) { return change_case(self, 1, "String.prototype.toUpperCase"); }
 NATIVE(string_to_lower_case, "toLowerCase", 0) { return change_case(self, 0, "String.prototype.toLowerCase"); }
 NATIVE(string_concat, "concat", 1) {
-  jsval s = this_string(self, "String.prototype.concat");
+  jsval s = jsos_this_string(self, "String.prototype.concat");
   for (uint64_t i = 0; i < argc; i++) s = jsos_string_concat(s, jsos_to_string(argv[i]));
   return s;
 }
 NATIVE(string_repeat, "repeat", 1) {
-  jsval s = this_string(self, "String.prototype.repeat");
+  jsval s = jsos_this_string(self, "String.prototype.repeat");
   double n = jsos_to_integer(ARG(0));
   if (n < 0 || n == __builtin_inf()) jsos_throw_with("RangeError: Invalid count value: ", jsos_num(n), "");
   if (n * jsos_string_length(s) > JSOS_STRING_MAX) jsos_throw_message("RangeError: Invalid string length");
-  jsval out = JSOS_STR(s_empty);
-  for (uint64_t i = 0; i < (uint64_t)n; i++) out = jsos_string_concat(out, s);
-  return out;
+  uint32_t len = jsos_string_length(s), total = (uint32_t)n * len;
+  if (!total) return JSOS_STR(s_empty);
+  uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, total * 2));
+  for (uint32_t i = 0; i < len; i++) buf[i] = jsos_string_at(s, i);
+  for (uint32_t i = len; i < total; i++) buf[i] = buf[i - len];
+  return jsos_string_utf16(buf, total);
 }
 static jsval pad(jsval self, uint64_t argc, const jsval *argv, int at_start, const char *method) {
-  jsval s = this_string(self, method);
+  jsval s = jsos_this_string(self, method);
   double max = jsos_to_integer(ARG(0));
   uint32_t len = jsos_string_length(s);
   if (max <= len) return s;
@@ -971,35 +991,11 @@ static jsval pad(jsval self, uint64_t argc, const jsval *argv, int at_start, con
   uint64_t need = (uint64_t)max - len;
   jsval filler = JSOS_STR(s_empty);
   while (jsos_string_length(filler) < need) filler = jsos_string_concat(filler, fill);
-  filler = substring(filler, 0, need);
+  filler = jsos_substring(filler, 0, need);
   return at_start ? jsos_string_concat(filler, s) : jsos_string_concat(s, filler);
 }
 NATIVE(string_pad_start, "padStart", 2) { return pad(self, argc, argv, 1, "String.prototype.padStart"); }
 NATIVE(string_pad_end, "padEnd", 2) { return pad(self, argc, argv, 0, "String.prototype.padEnd"); }
-NATIVE(string_split, "split", 2) {
-  jsval s = this_string(self, "String.prototype.split");
-  double lim = ARG(1) == JS_UNDEFINED ? 4294967295.0 : (double)(uint32_t)js_to_number(ARG(1));
-  jsval out = jsos_array_new(0);
-  if (lim == 0) return out;
-  if (ARG(0) == JS_UNDEFINED) {
-    jsos_array_init(out, 0, s);
-    return out;
-  }
-  if (js_is_object(ARG(0))) jsos_trap("String.prototype.split with a non-string separator is not supported yet");
-  jsval sep = jsos_to_string(ARG(0));
-  uint32_t len = jsos_string_length(s), m = jsos_string_length(sep);
-  uint64_t n = 0;
-  if (m == 0) {
-    for (uint32_t i = 0; i < len && n < lim; i++) jsos_array_init(out, n++, substring(s, i, i + 1));
-    return out;
-  }
-  uint64_t p = 0;
-  for (int64_t q; (q = find_string(s, sep, p)) >= 0 && n < lim; p = (uint64_t)q + m)
-    jsos_array_init(out, n++, substring(s, p, (uint64_t)q));
-  if (n < lim) jsos_array_init(out, n, substring(s, p, len));
-  return out;
-}
-
 // ---------------------------------------------------------------- Number, Boolean
 
 static double this_number(jsval self, const char *method) {
@@ -1139,7 +1135,7 @@ void jsos_runtime_init(void) {
       &string_at_desc,         &string_char_at_desc,    &string_char_code_at_desc, &string_concat_desc,
       &string_ends_with_desc,  &string_includes_desc,   &string_index_of_desc,     &string_last_index_of_desc,
       &string_pad_end_desc,    &string_pad_start_desc,  &string_repeat_desc,       &string_slice_desc,
-      &string_split_desc,      &string_starts_with_desc, &string_substring_desc,   &string_to_string_desc,
+      &string_starts_with_desc, &string_substring_desc,   &string_to_string_desc,
       &string_to_lower_case_desc, &string_to_upper_case_desc, &string_trim_desc,       &string_trim_end_desc,   &string_trim_start_desc,   &string_value_of_desc,
   };
   for (size_t i = 0; i < sizeof string_methods / sizeof string_methods[0]; i++) jsos_method(sp, string_methods[i]);
@@ -1160,7 +1156,7 @@ void jsos_runtime_init(void) {
   jsos_map_init();
   jsos_error_init();
   jsos_math_init();
-  jsos_regexp_init();
   jsos_iterator_init();
+  jsos_regexp_init();  // after the iterators: RegExp String Iterator
   jsos_map_iterator_init();
 }

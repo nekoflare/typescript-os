@@ -45,6 +45,14 @@ double jsos_to_integer(jsval v);
 // A relative index argument (slice, splice, at, ...) clamped to [0, len].
 uint64_t jsos_relative_index(jsval v, uint64_t len, uint64_t if_undefined);
 
+// Strings (builtins.c). jsos_this_string: RequireObjectCoercible + ToString.
+jsval jsos_this_string(jsval self, const char *method);
+jsval jsos_substring(jsval s, uint64_t from, uint64_t to);
+// Index of `pat` in `s` at or after `from`, or -1.
+int64_t jsos_string_find(jsval s, jsval pat, uint64_t from);
+// IsRegExp (regexp.c): an object whose @@match is truthy, or a RegExp.
+int jsos_is_regexp(jsval v);
+
 void jsos_map_init(void);     // map.c (Map and Set)
 void jsos_map_iterator_init(void);  // map.c, after jsos_iterator_init
 void jsos_symbol_init(void);  // symbol.c

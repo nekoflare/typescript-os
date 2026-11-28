@@ -68,7 +68,12 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Symbol wrapper objects (`Object(sym)`)
 - [ ] BigInt
 - [x] RegExp objects: literals and `new RegExp` (source with `/` escaped, canonical and validated flags, the flag getters, `lastIndex`, `toString`)
-- [ ] RegExp matching: `exec`/`test` trap; no `String.prototype.match/replace/split/search` with RegExps
+- [x] RegExp matching (`regexp.c`): a backtracking engine compiled to bytecode, with the backtrack stack on the heap. ES2024 syntax with Annex B (octal escapes, literal `{`/`]`, `\8`), flags dgimsuy, captures, named groups, backreferences, lookahead and lookbehind (matched right to left), lazy and counted quantifiers, V8's syntax error messages. `exec`/`test`, `@@match/matchAll/replace/search/split` (generic over a user-defined `exec`, `Symbol.species`), and `String.prototype.match/matchAll/replace/replaceAll/search/split`
+- [ ] RegExp: `\p{...}` property escapes trap; `v`-flag set operations and nested classes trap; modifiers `(?i:...)` trap; duplicate named groups (in different alternatives) are a SyntaxError; `RegExp.escape`, `compile`, the legacy `RegExp.$1`
+- [ ] RegExp case-insensitive matching only knows ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic (no Unicode case-folding tables, also missing for `toUpperCase` of non-Latin-1 strings)
+- [ ] RegExp literals are compiled each time they are evaluated; cache per literal
+- [ ] Invalid RegExp literals are a runtime SyntaxError, not an early error
+- [ ] String concatenation copies: building a long string piece by piece is quadratic (ropes, or a builder in `+=` loops). `repeat`, `replace` and `replaceAll` use buffers
 - [ ] int32 fast path in the value representation (tags 0xFFFA..0xFFFF reserved)
 
 ### Functions
@@ -214,7 +219,7 @@ Decided (2026-11-28):
 
 Compiler/runtime gaps it needs:
 - [x] `class extends` / `super` (a DOM is `Node` > `Element` > `HTMLElement` > `HTMLDivElement`)
-- [ ] RegExp matching and `String.prototype.replace/match/split` with RegExps (react-dom validates attribute names and hyphenates style names with RegExps; CSS libraries too)
+- [x] RegExp matching and `String.prototype.replace/match/split` with RegExps (react-dom validates attribute names and hyphenates style names with RegExps; CSS libraries too)
 - [ ] `globalThis`/`window`/`document` globals (react-dom checks `typeof window` to decide whether it can use the DOM)
 - [ ] Hidden classes or hashed properties: styles and DOM nodes are property-heavy and lookups are linear scans
 

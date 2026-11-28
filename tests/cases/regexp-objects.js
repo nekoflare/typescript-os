@@ -1,6 +1,6 @@
 import { print } from "jsos:intrinsics";
 
-// RegExp objects (no matching yet: see regexp-exec-trap.js).
+// RegExp objects (matching: regexp-exec.js).
 const re = /ab+c/gi;
 print(typeof re);
 print(re.source + " " + re.flags + " " + re.global + " " + re.ignoreCase + " " + re.multiline + " " + re.sticky);
