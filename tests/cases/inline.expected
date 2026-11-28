@@ -1,0 +1,12 @@
+3 a2 3.75 7 34
+1/undefined/undefined 1/2/3 extra
+negative 0 8 big undefined undefined undefined
+3628800 1 10 82 1082146848 4278124286 0
+256 6 NaN 0123
+16 3 none -0 2
+RangeError: too big: 5
+101 shadowed
+23 11
+1138344294
+7
+-7

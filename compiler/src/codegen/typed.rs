@@ -157,7 +157,12 @@ impl<'s> Compiler<'s> {
                 cx.fb.emit(&format!("store double {new}, ptr {}", b.ptr));
                 Val::F64(if u.prefix { new } else { old })
             }
-            Expression::CallExpression(c) => return self.try_math_call(cx, c),
+            Expression::CallExpression(c) => {
+                if let Some(v) = self.try_math_call(cx, c)? {
+                    return Ok(Some(v));
+                }
+                return self.try_inline(cx, c);
+            }
             Expression::ComputedMemberExpression(m) if !m.optional && self.is_num(cx, &m.expression) => {
                 let Some((view, b)) = self.view_of(cx, &m.object) else { return Ok(None) };
                 match self.unchecked_index(cx, m)? {

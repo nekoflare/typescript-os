@@ -32,6 +32,7 @@ use crate::symbols::Symbols;
 use oxc_syntax::symbol::SymbolId;
 use std::rc::Rc;
 
+mod inline;
 mod typed;
 use typed::{box_double, View};
 use crate::value::{imm, number_bits, FALSE, HOLE, NULL, TAG_CELL, TRUE, UNDEFINED};
@@ -693,6 +694,10 @@ struct FnCtx {
     no_loop_versions: bool,
     /// The unchecked copies of counted loops being compiled, innermost last.
     unchecked: Vec<typed::Unchecked>,
+    /// The calls being inlined, innermost last (inline.rs).
+    inlining: Vec<inline::Frame>,
+    /// Source bytes of callees inlined into this function so far (inline.rs).
+    inlined: u32,
     /// What leaving the code being compiled must do, innermost last.
     cleanups: Vec<Cleanup>,
     finallys: Vec<Finally>,
@@ -718,6 +723,8 @@ impl FnCtx {
             numeric: HashSet::new(),
             no_loop_versions: false,
             unchecked: vec![],
+            inlining: vec![],
+            inlined: 0,
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -748,6 +755,8 @@ impl FnCtx {
             numeric: HashSet::new(),
             no_loop_versions: false,
             unchecked: vec![],
+            inlining: vec![],
+            inlined: 0,
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -844,6 +853,9 @@ pub struct Compiler<'s> {
     module_functions: HashSet<String>,
     /// Captured, volatile and assigned bindings (symbols.rs).
     symbols: Rc<Symbols>,
+    /// Top-level functions calls may be inlined to (inline.rs), by symbol.
+    /// Pointers into the parser's arena, which outlives code generation.
+    inlinable: HashMap<SymbolId, *const Function<'static>>,
     /// Descriptor of each intrinsic's wrapper function, made on first import.
     intrinsic_descs: HashMap<&'static str, String>,
     next_fn: usize,
@@ -862,6 +874,7 @@ impl<'s> Compiler<'s> {
             module_bindings: HashMap::new(),
             module_functions: HashSet::new(),
             symbols: Rc::default(),
+            inlinable: HashMap::new(),
             intrinsic_descs: HashMap::new(),
             next_fn: 0,
         }
@@ -901,6 +914,10 @@ impl<'s> Compiler<'s> {
                 _ => {
                     if let Some(f) = top_level_function(stmt) {
                         self.register_function(f);
+                        if inline::inlinable(f) {
+                            let ptr = f as *const Function as *const Function<'static>;
+                            self.inlinable.insert(f.id.as_ref().unwrap().symbol_id(), ptr);
+                        }
                     }
                 }
             }
@@ -1617,6 +1634,7 @@ impl<'s> Compiler<'s> {
             Statement::BlockStatement(b) => self.block(cx, &b.body)?,
             // No debugger is ever attached, so this is a no-op as in JS.
             Statement::DebuggerStatement(_) => {}
+            Statement::ReturnStatement(r) if !cx.inlining.is_empty() => self.inline_return(cx, r)?,
             Statement::ReturnStatement(r) => {
                 let v = match &r.argument {
                     Some(e) => self.expr(cx, e)?,
