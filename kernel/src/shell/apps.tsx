@@ -8,7 +8,7 @@ import { Devices } from "./apps/devices";
 import { Fonts } from "./apps/fonts";
 import { Minesweeper } from "./apps/minesweeper";
 import { Monitor } from "./apps/monitor";
-import { Notes } from "./apps/notes";
+import { Notepad } from "./apps/notepad";
 import { Packages } from "./apps/packages";
 import { Paint } from "./apps/paint";
 import { Settings } from "./apps/settings";
@@ -33,7 +33,7 @@ export type App = {
 
 export const APPS: App[] = [
   { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: "msdos", size: [640, 400], single: false, component: Terminal },
-  { id: "notes", title: "Notes", blurb: "Write something down", icon: "notepad", size: [460, 360], single: false, component: Notes },
+  { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, component: Notepad },
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, component: Calculator },
   { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, component: Paint },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [312, 388], single: true, component: Minesweeper },

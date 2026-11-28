@@ -474,28 +474,49 @@ const BMP_ICON: Surface = (() => {
   return { pixels: px, width: 16, height: 12 };
 })();
 
-export function FileDialog({ area, mode, name, onOk, onClose }: { area: Area; mode: "open" | "save"; name: string; onOk: (name: string) => void; onClose: () => void }) {
+/** What an Open or Save As dialog lists: Paint's pictures by default. */
+export type FileKind = { names: () => string[]; ext: string; type: string; folder: string; icon: Surface; empty: string };
+
+const PICTURE_FILES: FileKind = {
+  names: () => [...PICTURES.keys()],
+  ext: ".bmp",
+  type: "24-bit Bitmap (*.bmp)",
+  folder: "My Pictures (this session)",
+  icon: BMP_ICON,
+  empty: "(nothing saved yet: there is no disk, so pictures last until shutdown)",
+};
+
+export function FileDialog({ area, mode, name, onOk, onClose, files, testID }: {
+  area: Area;
+  mode: "open" | "save";
+  name: string;
+  onOk: (name: string) => void;
+  onClose: () => void;
+  files?: FileKind;
+  testID?: string;
+}) {
+  const kind = files ?? PICTURE_FILES;
   const [file, setFile] = useState(mode === "save" ? name : "");
   const [, setTick] = useState(0);
-  const names = [...PICTURES.keys()].sort();
+  const names = kind.names().sort();
   const ok = () => {
     let n = file.trim();
     if (!n) return;
-    if (!/\.bmp$/i.test(n)) n += ".bmp";
-    if (mode === "open" && !PICTURES.has(n)) return;
+    if (!n.toLowerCase().endsWith(kind.ext)) n += kind.ext;
+    if (mode === "open" && !names.includes(n)) return;
     onOk(n);
   };
   return (
-    <Dialog title={mode === "open" ? "Open" : "Save As"} area={area} width={420} height={262} onClose={onClose} onEnter={ok} testID="paint-filedlg">
+    <Dialog title={mode === "open" ? "Open" : "Save As"} area={area} width={420} height={262} onClose={onClose} onEnter={ok} testID={testID ?? "paint-filedlg"}>
       <View style={{ gap: 8, flexGrow: 1 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Label width={56}>{mode === "open" ? "Look &in:" : "Save &in:"}</Label>
           <View style={{ width: 200, height: 20, bevel: "sunken", backgroundColor: WHITE, flexDirection: "row", alignItems: "center", paddingLeft: 3 }}>
-            <Text style={{ fontSize: FONT, flexGrow: 1 }}>My Pictures (this session)</Text>
+            <Text style={{ fontSize: FONT, flexGrow: 1 }}>{kind.folder}</Text>
           </View>
         </View>
         <View style={{ height: 120, bevel: "sunken", backgroundColor: WHITE, padding: 4, flexDirection: "column", flexWrap: "wrap", gap: 2 }}>
-          {names.length === 0 ? <Text style={{ fontSize: FONT, color: SHADOW }}>(nothing saved yet: there is no disk, so pictures last until shutdown)</Text> : null}
+          {names.length === 0 ? <Text style={{ fontSize: FONT, color: SHADOW }}>{kind.empty}</Text> : null}
           {names.map((n) => (
             <View
               key={n}
@@ -507,20 +528,20 @@ export function FileDialog({ area, mode, name, onOk, onClose }: { area: Area; mo
               }}
               onDoubleClick={() => onOk(n)}
             >
-              <Pixels img={BMP_ICON} />
+              <Pixels img={kind.icon} />
               <Text style={{ fontSize: FONT, color: n === file ? WHITE : BLACK, backgroundColor: n === file ? NAVY : undefined }}>{n}</Text>
             </View>
           ))}
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Label width={86}>File &name:</Label>
-          <TextField value={file} onChange={setFile} width={210} autoFocus testID="paint-filename" onEnter={ok} />
-          <PushButton label={mode === "open" ? "&Open" : "&Save"} isDefault onClick={ok} testID="paint-file-ok" />
+          <TextField value={file} onChange={setFile} width={210} autoFocus testID={testID ? `${testID}-name` : "paint-filename"} onEnter={ok} />
+          <PushButton label={mode === "open" ? "&Open" : "&Save"} isDefault onClick={ok} testID={testID ? `${testID}-ok` : "paint-file-ok"} />
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Label width={86}>{mode === "open" ? "Files of &type:" : "Save as &type:"}</Label>
           <View style={{ width: 210, height: 20, bevel: "sunken", backgroundColor: WHITE, justifyContent: "center", paddingLeft: 3 }}>
-            <Text style={{ fontSize: FONT }}>24-bit Bitmap (*.bmp)</Text>
+            <Text style={{ fontSize: FONT }}>{kind.type}</Text>
           </View>
           <PushButton label="Cancel" onClick={onClose} />
         </View>

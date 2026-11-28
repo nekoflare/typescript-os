@@ -74,6 +74,13 @@ function key(code: string): void {
   dispatchKey(false, keyInfo(code, false));
 }
 
+/** A key with Ctrl held. */
+function ctrl(code: string): void {
+  dispatchKey(true, keyInfo("ControlLeft", true));
+  key(code);
+  dispatchKey(false, keyInfo("ControlLeft", false));
+}
+
 function type(text: string): void {
   for (const ch of text) {
     const k = KEYS[ch];
@@ -141,6 +148,24 @@ const STEPS: Step[] = [
   () => key("End"),
   () => type(" :)"),
   () => log("script", `notes: ${textByTestId("notes-3")}`),
+  // Notepad's Edit menu, its clipboard and undo, and Find.
+  () => click("notepad-menu-edit"),
+  () => click("notepad-selectall"),
+  () => ctrl("KeyX"),
+  () => log("script", `notepad after cut: "${textByTestId("notes-3")}"`),
+  () => ctrl("KeyV"),
+  () => ctrl("KeyV"),
+  () => ctrl("KeyZ"),
+  () => log("script", `notepad after paste, paste, undo: ${textByTestId("notes-3")}`),
+  () => ctrl("Home"),
+  () => click("notepad-menu-search"),
+  () => click("notepad-find"),
+  // One key a step: the field updates between them.
+  ...[..."kernel"].map((c) => () => type(c)),
+  () => click("notepad-findnext"),
+  () => key("Escape"),
+  () => type("OS"),
+  () => log("script", `notepad after find: ${textByTestId("notes-3")}`),
   // Moving, minimizing, maximizing.
   () => log("script", `terminal window ${where("win-terminal")}`),
   () => drag("win-terminal-title", 120, 60),

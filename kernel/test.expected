@@ -146,10 +146,13 @@ calculator: 7 × 6 = 42
 script: calculator shows 42
 calculator: 1.5 × 4 = 6
 script: calculator shows 6
-wm: open Notes
-notes: line: Enter, Backspace, Delete, Home and End work too.
+wm: open Notepad
+notes: line: 
 notes: line: Hello from the kernel!
-script: notes: Notes |   | Click here and type. The arrows move the caret; | Enter, Backspace, Delete, Home and End work too. | Hello from the kernel! :)▏ |   | Ln 5, Col 26 | 6 lines, 23 words
+script: notes: Hello from the kernel! :)
+script: notepad after cut: ""
+script: notepad after paste, paste, undo: Hello from the kernel! :)
+script: notepad after find: Hello from the OS | ! :)
 script: terminal window 640x400 at 140,40
 wm: focus Command Prompt
 script: dragged: terminal window 640x400 at 260,100
@@ -161,8 +164,8 @@ wm: maximize Command Prompt
 script: maximized: terminal window 1280x770 at 0,0
 wm: maximize Command Prompt
 script: restored: terminal window 640x400 at 260,100
-wm: focus Notes
-script: resized: notes window 520x400 at 212,100
+wm: focus Untitled - Notepad
+script: resized: notes window 540x400 at 212,100
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>open settings
 terminal: $ open settings
@@ -174,9 +177,11 @@ settings: look modern
 script: modern look: terminal window 640x400 at 260,100
 wm: open System Monitor
 wm: open Devices
+render: frame 133: a 490x552 box in win-monitor sticks out 16 px bottom
 wm: open Packages
 wm: open Fonts & Scripts
 wm: open About jsOS
+render: frame 146: a 490x411 box in win-about sticks out 5 px bottom
 wm: open Minesweeper
 wm: open Chess
 script: modern look: 7 more windows
@@ -283,8 +288,8 @@ wm: focus Minesweeper
 wm: close Minesweeper
 wm: focus Settings
 wm: close Settings
-wm: focus Notes
-wm: close Notes
+wm: focus Untitled - Notepad
+wm: close Untitled - Notepad
 wm: focus Calculator
 wm: close Calculator
 wm: minimize Command Prompt

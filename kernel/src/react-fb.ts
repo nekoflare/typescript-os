@@ -1093,8 +1093,11 @@ function firstKeyTaker(n: Box): Box | null {
 
 /** What a press on `b` focuses: b, or (inside a focusScope) the first box there that takes keys. */
 function focusFor(b: Box | null): Box | null {
+  // The box that takes the keys, not the one pressed: keys reach the same
+  // handlers either way, and a press on something that then goes away (a
+  // menu item) leaves the keyboard where it was.
   for (let p = b; p !== null; p = p.parent) {
-    if (p.props.onKeyDown !== undefined) return b;
+    if (p.props.onKeyDown !== undefined) return p;
     if (p.props.focusScope) return firstKeyTaker(p) ?? b;
   }
   return b;

@@ -170,7 +170,8 @@ function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
 }
 
 /** The open menu's drop-down (and submenu), with a sheet that closes it on a press elsewhere. */
-export function MenuPopup({ menu, x, onClose, onHelp }: { menu: Menu; x: number; onClose: () => void; onHelp: (h: string | null) => void }) {
+export function MenuPopup({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
+  const top = y ?? 19;
   const [sub, setSub] = useState(-1);
   const [w, setW] = useState(0);
   const pick = (it: MenuItem) => {
@@ -182,8 +183,8 @@ export function MenuPopup({ menu, x, onClose, onHelp }: { menu: Menu; x: number;
   return (
     <>
       <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={() => (onClose(), onHelp(null))} />
-      <Dropdown items={menu.items} left={x} top={19} onPick={pick} onHelp={onHelp} sub={sub} setSub={setSub} onWidth={setW} />
-      {s && s.submenu ? <Dropdown items={s.submenu} left={x + w - 3} top={19 + itemTop(menu.items, sub) - 3} onPick={pick} onHelp={onHelp} /> : null}
+      <Dropdown items={menu.items} left={x} top={top} onPick={pick} onHelp={onHelp} sub={sub} setSub={setSub} onWidth={setW} />
+      {s && s.submenu ? <Dropdown items={s.submenu} left={x + w - 3} top={top + itemTop(menu.items, sub) - 3} onPick={pick} onHelp={onHelp} /> : null}
     </>
   );
 }
@@ -312,6 +313,8 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
   };
   const held = hold !== null && hold.kind !== "thumb" && hold.inside && ((hold.kind === "pageBack" && hold.target < thumbAt) || (hold.kind === "pageFwd" && hold.target >= thumbAt + thumb));
   const span = (a: number, b: number): Style => (vertical ? { left: 0, right: 0, top: a, height: b } : { top: 0, bottom: 0, left: a, width: b });
+  // Too short for its arrows (a window being laid out): just the face.
+  if (length < 32) return <View testID={testID} style={{ width: vertical ? 16 : Math.max(0, length), height: vertical ? Math.max(0, length) : 16, backgroundColor: FACE }} />;
   return (
     <View testID={testID} style={{ flexDirection: vertical ? "column" : "row", width: vertical ? 16 : length, height: vertical ? length : 16 }}>
       {arrow("back")}
@@ -568,10 +571,10 @@ export function TitleBar({ title, onClose, onDrag, active }: { title: string; on
 
 /**
  * A modal dialog: centered in `area` (draggable by its title bar), over a
- * sheet that keeps the pointer from what is behind it. Enter and Escape are
- * its default and cancel buttons.
+ * sheet that keeps the pointer from what is behind it (unless `modeless`).
+ * Enter and Escape are its default and cancel buttons.
  */
-export function Dialog({ title, area, width, height, onClose, onEnter, children, testID }: {
+export function Dialog({ title, area, width, height, onClose, onEnter, children, testID, modeless }: {
   title: string;
   area: { w: number; h: number };
   width: number;
@@ -580,6 +583,7 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
   onEnter?: () => void;
   children?: ReactNode;
   testID?: string;
+  modeless?: boolean;
 }) {
   const [at, setAt] = useState({ x: 0, y: 0 });
   const [drag, setDrag] = useState({ x: 0, y: 0 });
@@ -587,7 +591,7 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
   const top = Math.max(0, Math.floor((area.h - height) / 2)) + at.y + drag.y;
   return (
     <>
-      <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={(e) => e.stopPropagation()} />
+      {modeless ? null : <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={(e) => e.stopPropagation()} />}
       <View
         testID={testID}
         focusScope
