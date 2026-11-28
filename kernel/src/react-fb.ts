@@ -446,7 +446,7 @@ function sameStyle(a: Style, b: Style): boolean {
 /** The font `s` sets inside one in font `f`. */
 function fontOf(s: Style, f: number): number {
   if (s.fontFamily === undefined && s.fontWeight === undefined && s.fontStyle === undefined) return f;
-  const families: FontFamily[] = ["sans-serif", "monospace", "serif"];
+  const families: FontFamily[] = ["sans-serif", "monospace", "serif", "pixel", "pixel-mono"];
   const w = s.fontWeight;
   const bold = w === undefined ? (f & 1) === 1 : w === "bold" || (typeof w === "number" && w >= 600);
   const italic = s.fontStyle === undefined ? (f & 2) === 2 : s.fontStyle === "italic";

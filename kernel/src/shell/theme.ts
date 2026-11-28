@@ -70,13 +70,13 @@ export const PALETTES: Record<Look, Palette> = { classic: CLASSIC, modern: MODER
 
 /**
  * The terminal's colors, which stay a dark console in either look (classic:
- * the VGA text-mode palette); the modern accent is the theme's.
+ * cmd's gray on black, for everything); the modern accent is the theme's.
  */
 export type TerminalColors = { background: number; text: number; subtext: number; red: number; green: number; sky: number; accent: number };
 
 function terminalColors(theme: Theme): TerminalColors {
   return theme.look === "classic"
-    ? { background: 0x000000, text: 0xc0c0c0, subtext: 0x808080, red: 0xff5555, green: 0x55ff55, sky: 0x55ffff, accent: 0xffff55 }
+    ? { background: 0x000000, text: 0xc0c0c0, subtext: 0xc0c0c0, red: 0xc0c0c0, green: 0xc0c0c0, sky: 0xc0c0c0, accent: 0xc0c0c0 }
     : { background: MODERN.crust, text: MODERN.text, subtext: MODERN.subtext, red: MODERN.red, green: MODERN.green, sky: MODERN.sky, accent: theme.accent };
 }
 

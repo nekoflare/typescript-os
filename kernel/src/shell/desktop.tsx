@@ -415,7 +415,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
     <ThemeContext.Provider value={themeState}>
       <WMContext.Provider value={wm}>
         <View
-          style={{ flexGrow: 1, color: C.text }}
+          style={{ flexGrow: 1, color: C.text, fontFamily: classic ? "pixel" : "sans-serif" }}
           onMouseDown={() => {
             setMenuOpen(false);
             setSelected(null);

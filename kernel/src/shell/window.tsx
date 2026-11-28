@@ -1,7 +1,7 @@
 // A window: a title bar to drag (double-click maximizes), minimize, maximize
 // and close buttons, a grip to resize, and the app inside. Pressing anywhere
 // in it raises and focuses it.
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
@@ -21,15 +21,70 @@ const CLASSIC_TITLE_H = 20;
 /** A drag in progress: where the pointer and the window started, and (moving) where the window is shown. */
 type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number; to: { x: number; y: number } | null };
 
+// The classic caption buttons' glyphs, pixel for pixel as Windows 95 draws
+// them (Marlett at caption size): where each sits in the 12x10 inside of a
+// 16x14 button, and its rows.
+const CAPTION_GLYPHS: Record<string, { x: number; y: number; rows: string[] }> = {
+  min: { x: 2, y: 7, rows: ["######", "######"] },
+  max: { x: 1, y: 0, rows: ["#########", "#########", "#.......#", "#.......#", "#.......#", "#.......#", "#.......#", "#.......#", "#########"] },
+  restore: {
+    x: 1,
+    y: 0,
+    rows: ["..######", "..######", "..#....#", "######.#", "######.#", "#....###", "#....#", "#....#", "######"],
+  },
+  close: { x: 2, y: 1, rows: ["##....##", ".##..##.", "..####..", "...##...", "..####..", ".##..##.", "##....##"] },
+};
+
+/** A glyph's rows as one black box per run of pixels. */
+function PixelGlyph({ name, shift }: { name: string; shift: number }) {
+  const g = CAPTION_GLYPHS[name];
+  const runs: { x: number; y: number; w: number }[] = [];
+  g.rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] !== "#") continue;
+      const start = x;
+      while (row[x + 1] === "#") x++;
+      runs.push({ x: start, y, w: x - start + 1 });
+    }
+  });
+  return (
+    <View style={{ width: 12, height: 10 }}>
+      {runs.map((r, i) => (
+        <View
+          key={i}
+          style={{ position: "absolute", left: g.x + r.x + shift, top: g.y + r.y + shift, width: r.w, height: 1, backgroundColor: 0x000000 }}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** A Windows 95 caption button: 16x14, raised, its glyph pushed in a pixel while pressed. */
+function CaptionButton({ glyph, onClick, testID }: { glyph: string; onClick: () => void; testID: string }) {
+  const C = useColors();
+  const [hover, setHover] = useState(false);
+  const [down, setDown] = useState(false);
+  const pressed = down && hover;
+  return (
+    <View
+      testID={testID}
+      style={{ width: 16, height: 14, backgroundColor: C.base, bevel: pressed ? "pressed" : "window" }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onMouseDown={(e) => {
+        if (e.button === 0) setDown(true);
+        e.stopPropagation();
+      }}
+      onMouseUp={() => setDown(false)}
+      onClick={onClick}
+    >
+      <PixelGlyph name={glyph} shift={pressed ? 1 : 0} />
+    </View>
+  );
+}
+
 function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClick: () => void; danger?: boolean; testID: string }) {
   const C = useColors();
-  const classic = useClassic();
-  if (classic)
-    return (
-      <Button testID={testID} onClick={onClick} stopPropagation style={{ width: 18, height: 16, paddingX: 0, paddingY: 0 }}>
-        <Text style={{ fontSize: 10, fontWeight: "bold", color: 0x000000 }}>{glyph}</Text>
-      </Button>
-    );
   return (
     <Button
       testID={testID}
@@ -126,7 +181,8 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
             flexDirection: "row",
             alignItems: "center",
             gap: 4,
-            paddingX: 3,
+            paddingLeft: 3,
+            paddingRight: 2,
             backgroundColor: active ? theme.accent : 0x808080,
           }}
           onMouseDown={start("move")}
@@ -137,10 +193,13 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           <AppIcon icon={icon} size={14} />
           <Text style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13 }}>{win.title}</Text>
           <View style={{ flexGrow: 1 }} />
-          <TitleButton testID={`${tid}-min`} glyph="_" onClick={() => wm.minimize(win.id)} />
-          <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={() => wm.maximize(win.id)} />
-          <View style={{ width: 2 }} />
-          <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={() => wm.close(win.id)} />
+          {/* Minimize and maximize touch; close stands 2 pixels apart. */}
+          <View style={{ flexDirection: "row" }}>
+            <CaptionButton testID={`${tid}-min`} glyph="min" onClick={() => wm.minimize(win.id)} />
+            <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={() => wm.maximize(win.id)} />
+            <View style={{ width: 2 }} />
+            <CaptionButton testID={`${tid}-close`} glyph="close" onClick={() => wm.close(win.id)} />
+          </View>
         </View>
         <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}

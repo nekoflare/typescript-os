@@ -28,12 +28,15 @@ import {
 /** The font size (pixels per em) text gets by default. */
 export const DEFAULT_FONT_SIZE = 16;
 
-export type FontFamily = "sans-serif" | "serif" | "monospace";
-const FAMILIES: Record<FontFamily, number> = { "sans-serif": 0, monospace: 1, serif: 2 };
+export type FontFamily = "sans-serif" | "serif" | "monospace" | "pixel" | "pixel-mono";
+const FAMILIES: Record<FontFamily, number> = { "sans-serif": 0, monospace: 1, serif: 2, pixel: 3, "pixel-mono": 4 };
 
 /**
  * The number the text intrinsics take for a font: DejaVu Sans, Sans Mono or
- * Serif, regular, bold, italic or bold italic.
+ * Serif, or "pixel" (Wine's MS Sans Serif bitmaps: at 11-26px it draws a
+ * crisp 8, 10 or 12 point strike, at other sizes DejaVu Sans) or
+ * "pixel-mono" (Wine's Fixedsys, a console's 8x15 cells, at 10-20px; DejaVu
+ * Sans Mono at other sizes); regular, bold, italic or bold italic.
  */
 export function font(family: FontFamily, bold: boolean, italic: boolean): number {
   return (FAMILIES[family] ?? 0) * 4 + (bold ? 1 : 0) + (italic ? 2 : 0);

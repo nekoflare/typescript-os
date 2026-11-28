@@ -114,27 +114,34 @@ interrupts: self-IPI delivered and dispatched
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 wm: open Terminal
-terminal: root@jsos:~$ echo hello from React in ring 0
+terminal: C:\HOME\ROOT>echo hello from React in ring 0
 terminal: $ echo hello from React in ring 0
 terminal: hello from React in ring 0
-terminal: root@jsos:~$ calc 2^10 + sqrt(16) * 3
+terminal: 
+terminal: C:\HOME\ROOT>calc 2^10 + sqrt(16) * 3
 terminal: $ calc 2^10 + sqrt(16) * 3
 terminal: 1036
-terminal: root@jsos:~$ ls /etc
+terminal: 
+terminal: C:\HOME\ROOT>ls /etc
 terminal: $ ls /etc
 terminal: hostname  motd  os-release
-terminal: root@jsos:~$ cat /etc/os-release
+terminal: 
+terminal: C:\HOME\ROOT>cat /etc/os-release
 terminal: $ cat /etc/os-release
 terminal: NAME="jsOS"
 terminal: VERSION="0.1"
 terminal: ID=jsos
 terminal: PRETTY_NAME="jsOS 0.1 (TypeScript on bare metal)"
-terminal: root@jsos:~$ fib 20
+terminal: 
+terminal: C:\HOME\ROOT>fib 20
 terminal: $ fib 20
 terminal: fib(20) = 6765 in 0 ms
-terminal: root@jsos:~$ nope
+terminal: 
+terminal: C:\HOME\ROOT>nope
 terminal: $ nope
-terminal: nope: command not found (try help)
+terminal: 'nope' is not recognized as an internal or external command,
+terminal: operable program or batch file.
+terminal: 
 wm: open Calculator
 calculator: 7 × 6 = 42
 script: calculator shows 42
@@ -145,22 +152,23 @@ notes: line: Enter, Backspace, Delete, Home and End work too.
 notes: line: Hello from the kernel!
 script: notes: Notes |   | Click here and type. The arrows move the caret; | Enter, Backspace, Delete, Home and End work too. | Hello from the kernel! :)▏ |   | Ln 5, Col 26 | 6 lines, 23 words
 script: terminal window 640x400 at 140,40
-wm: focus Terminal
+wm: focus Command Prompt
 script: dragged: terminal window 640x400 at 260,100
 wm: minimize Calculator
 script: minimized: calculator window not on screen
 wm: focus Calculator
 script: restored: calculator window 282x406 at 176,70
-wm: maximize Terminal
+wm: maximize Command Prompt
 script: maximized: terminal window 1280x770 at 0,0
-wm: maximize Terminal
+wm: maximize Command Prompt
 script: restored: terminal window 640x400 at 260,100
 wm: focus Notes
 script: resized: notes window 520x400 at 212,100
-wm: focus Terminal
-terminal: root@jsos:~$ open settings
+wm: focus Command Prompt
+terminal: C:\HOME\ROOT>open settings
 terminal: $ open settings
 wm: open Settings
+terminal: 
 settings: accent #800080
 settings: wallpaper Ocean
 settings: look modern
@@ -189,17 +197,18 @@ wm: minimize Settings
 wm: focus Settings
 settings: look classic
 settings: wallpaper Ocean
-wm: focus Terminal
-terminal: root@jsos:~$ open minesweeper
+wm: focus Command Prompt
+terminal: C:\HOME\ROOT>open minesweeper
 terminal: $ open minesweeper
 wm: open Minesweeper
+terminal: 
 minesweeper: 1 open, 0 flagged
 minesweeper: 1 open, 1 flagged
 script: minesweeper: ☺ New game
 wm: open Packages
 script: packages window lists react-reconciler, react, scheduler, tinyqueue, clsx, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
-wm: focus Terminal
-terminal: root@jsos:~$ npm ls
+wm: focus Command Prompt
+terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
 terminal: ├── react-reconciler@0.34.0  MIT, 442.5 KiB
@@ -209,10 +218,11 @@ terminal: ├── tinyqueue@3.0.0  ISC, 1.4 KiB
 terminal: ├── clsx@2.1.1  MIT, 503 B
 terminal: └── mitt@3.0.1  MIT, 476 B
 terminal: 7 more build it: npm ls --all
+terminal: 
 wm: open Devices
 script: devices window shows 6 of 6 PCI functions
-wm: focus Terminal
-terminal: root@jsos:~$ lspci
+wm: focus Command Prompt
+terminal: C:\HOME\ROOT>lspci
 terminal: $ lspci
 terminal: 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 terminal: 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
@@ -220,6 +230,7 @@ terminal: 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal: 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal: 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal: 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
+terminal: 
 wm: open System Monitor
 wm: open Fonts & Scripts
 wm: open About jsOS
@@ -245,8 +256,8 @@ wm: focus Notes
 wm: close Notes
 wm: focus Calculator
 wm: close Calculator
-wm: minimize Terminal
-wm: focus Terminal
-wm: close Terminal
+wm: minimize Command Prompt
+wm: focus Command Prompt
+wm: close Command Prompt
 script: windows left: 0
 shell: script done

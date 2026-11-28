@@ -1,14 +1,16 @@
 // A terminal with a small shell: a made-up filesystem, history, tab
 // completion, and commands that look at the machine and drive the desktop.
+// In the classic look it is a Command Prompt: Fixedsys, gray on black, a
+// C:\> prompt, a blinking underscore, cmd's messages and DOS's commands.
 import { acpi, describeAcpi } from "../../hw/acpi";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
-import { useReducer, useRef } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { font, lineHeight, textWidth } from "../../fb";
 import { Text, View } from "../../react-fb";
 import type { KeyEvent } from "../../react-fb";
-import { performance } from "../../globals";
+import { clearInterval, performance, setInterval } from "../../globals";
 import { idleTime } from "../../input";
 import type { AppProps } from "../apps";
 import { APPS } from "../apps";
@@ -26,6 +28,7 @@ type Shade = Exclude<keyof TerminalColors, "background">;
 
 const SIZE = 14;
 const MONO = font("monospace", false, false);
+const CONSOLE = font("pixel-mono", false, false);
 
 // ---- The filesystem ----
 
@@ -80,7 +83,9 @@ const FS: Dir = {
   bin: BIN,
 };
 
+/** An absolute path; DOS's (C:\HOME, ..\ROOT) work too. */
 function resolve(cwd: string, path: string): string {
+  path = path.replace(/\\/g, "/").replace(/^[cC]:/, "");
   const parts = (path.startsWith("/") ? path : `${cwd}/${path}`).split("/");
   const out: string[] = [];
   for (const p of parts) {
@@ -204,7 +209,13 @@ const LOGO = [
   "   |__/                 ",
 ];
 
-type Ctx = { st: State; wm: WM; id: number; colors: Palette; out: (text: string, color?: Shade | number) => void };
+type Ctx = { st: State; wm: WM; id: number; colors: Palette; classic: boolean; out: (text: string, color?: Shade | number) => void };
+
+/** A path as DOS shows it: C:\HOME\ROOT. */
+const dosPath = (path: string) => "C:" + (path === "/" ? "\\" : path.replace(/\//g, "\\").toUpperCase());
+
+/** How big a file is: its text's length. */
+const fileSize = (f: File) => (typeof f === "function" ? f() : f).length;
 
 const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => void }> = {
   help: {
@@ -214,6 +225,31 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     },
   },
   clear: { help: "clear the screen (or Ctrl+L)", run: (_a, c) => (c.st.lines = []) },
+  cls: { help: "clear the screen, as DOS says it", run: (_a, c) => (c.st.lines = []) },
+  dir: {
+    help: "list a directory, the DOS way",
+    run: (a, c) => {
+      const p = resolve(c.st.cwd, a[0] ?? ".");
+      const node = lookup(p);
+      if (typeof node !== "object") return c.out("File Not Found", "red");
+      c.out(" Volume in drive C is JSOS");
+      c.out(` Directory of ${dosPath(p)}`);
+      c.out("");
+      let files = 0;
+      let total = 0;
+      for (const name of Object.keys(node).sort()) {
+        const f = node[name];
+        if (typeof f === "object") c.out(`<DIR>          ${name}`);
+        else {
+          const n = fileSize(f);
+          files++;
+          total += n;
+          c.out(`${String(n).padStart(14)} ${name}`);
+        }
+      }
+      c.out(`${String(files).padStart(16)} File(s) ${String(total).padStart(14)} bytes`);
+    },
+  },
   echo: { help: "print its arguments", run: (a, c) => c.out(a.join(" ")) },
   pwd: { help: "the current directory", run: (_a, c) => c.out(c.st.cwd) },
   cd: {
@@ -236,7 +272,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     },
   },
   cat: {
-    help: "print a file",
+    help: "print a file (or type)",
     run: (a, c) => {
       if (!a.length) return c.out("cat: which file?", "red");
       for (const name of a) {
@@ -271,6 +307,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       c.out(`freed ${bytes(Math.max(0, before - after))} in ${Math.round((performance.now() - t) * 10) / 10} ms, ${bytes(after)} in use`);
     },
   },
+  ver: { help: "which version this is", run: (_a, c) => c.out("jsOS [Version 0.1]") },
   uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? "jsOS jsos 0.1 x86_64 TypeScript/jsosc React/" + reactVersion : "jsOS") },
   whoami: { help: "who you are", run: (_a, c) => c.out("root") },
   neofetch: {
@@ -394,28 +431,38 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   shutdown: { help: "power off", run: (_a, c) => c.wm.shutdown() },
 };
 
-const PROMPT = (cwd: string) => `root@jsos:${cwd.startsWith("/home/root") ? "~" + cwd.slice(10) : cwd}$ `;
+COMMANDS.type = { ...COMMANDS.cat, help: "print a file, as DOS says it" };
+
+const PROMPT = (cwd: string, classic: boolean) =>
+  classic ? `${dosPath(cwd)}>` : `root@jsos:${cwd.startsWith("/home/root") ? "~" + cwd.slice(10) : cwd}$ `;
 
 // /bin has an entry per command.
 for (const name of Object.keys(COMMANDS)) BIN[name] = `#!builtin ${name}`;
 
 function run(line: string, c: Ctx): void {
-  c.out(PROMPT(c.st.cwd) + line, "subtext");
+  c.out(PROMPT(c.st.cwd, c.classic) + line, "subtext");
   const words = line.trim().split(" ").filter((w) => w !== "");
   if (!words.length) return;
   c.st.history.push(line.trim());
   log("terminal", `$ ${line.trim()}`);
-  const cmd = COMMANDS[words[0]];
-  if (cmd === undefined) return c.out(`${words[0]}: command not found (try help)`, "red");
-  cmd.run(words.slice(1), c);
+  // DOS's commands don't mind case; cd.. is cd ..
+  const name = c.classic ? words[0].toLowerCase().replace(/^cd(\.\.|\\)$/, "cd") : words[0];
+  if (name === "cd" && words[0].length > 2) words.splice(1, 0, words[0].slice(2));
+  const cmd = COMMANDS[name];
+  if (cmd === undefined && c.classic) {
+    c.out(`'${words[0]}' is not recognized as an internal or external command,`, "red");
+    c.out("operable program or batch file.", "red");
+  } else if (cmd === undefined) return c.out(`${words[0]}: command not found (try help)`, "red");
+  else cmd.run(words.slice(1), c);
+  // cmd leaves a blank line before the next prompt.
+  if (c.classic && name !== "cls" && name !== "clear") c.out("");
 }
 
-function initial(): State {
+function initial(classic: boolean): State {
   return {
-    lines: [
-      { text: "jsOS terminal. Type help for the commands.", color: "subtext" },
-      { text: "" },
-    ],
+    lines: classic
+      ? [{ text: "jsOS [Version 0.1]" }, { text: "(C) jsOS. TypeScript all the way down." }, { text: "" }]
+      : [{ text: "jsOS terminal. Type help for the commands.", color: "subtext" }, { text: "" }],
     input: "",
     history: [],
     hpos: -1,
@@ -429,24 +476,36 @@ export function Terminal({ id, width, height }: AppProps) {
   const T = useTerminalColors();
   const colors = useColors();
   const classic = theme.look === "classic";
-  const state = useRef<State>(initial());
+  const state = useRef<State>(initial(classic));
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const st = state.current;
+  const mono = classic ? CONSOLE : MONO;
 
-  const charW = textWidth("M", SIZE, MONO);
-  const lh = lineHeight(SIZE, MONO);
-  const cols = Math.max(10, Math.floor((width - 20) / charW));
-  const rows = Math.max(2, Math.floor((height - 16) / lh));
+  // cmd's cursor blinks (unless you're typing) and its title says what it is.
+  const [blink, setBlink] = useState(true);
+  useEffect(() => {
+    if (!classic) return;
+    const t = setInterval(() => setBlink((b) => !b), 530);
+    return () => clearInterval(t);
+  }, [classic]);
+  useEffect(() => wm.setTitle(id, classic ? "Command Prompt" : "Terminal"), [classic]);
+
+  const padX = classic ? 2 : 10;
+  const padY = classic ? 1 : 8;
+  const charW = textWidth("M", SIZE, mono);
+  const lh = lineHeight(SIZE, mono);
+  const cols = Math.max(10, Math.floor((width - 2 * padX) / charW));
+  const rows = Math.max(2, Math.floor((height - 2 * padY) / lh));
 
   const onKeyDown = (e: KeyEvent) => {
     const out = (text: string, color?: Shade | number) => {
       st.lines.push({ text, color });
       log("terminal", text);
     };
-    const c: Ctx = { st, wm, id, colors, out };
+    const c: Ctx = { st, wm, id, colors, classic, out };
     if (e.ctrlKey && e.code === "KeyL") st.lines = [];
     else if (e.ctrlKey && e.code === "KeyC") {
-      out(PROMPT(st.cwd) + st.input + "^C", "subtext");
+      out(PROMPT(st.cwd, classic) + st.input + "^C", "subtext");
       st.input = "";
     } else if (e.ctrlKey && e.code === "KeyU") st.input = "";
     else if (e.key === "Enter") {
@@ -472,6 +531,7 @@ export function Terminal({ id, width, height }: AppProps) {
     else return; // the shell's shortcuts, say
     e.stopPropagation();
     if (st.lines.length > 500) st.lines = st.lines.slice(-300);
+    setBlink(true);
     rerender();
   };
 
@@ -481,17 +541,25 @@ export function Terminal({ id, width, height }: AppProps) {
     if (l.text.length <= cols) wrapped.push(l);
     else for (let i = 0; i < l.text.length; i += cols) wrapped.push({ text: l.text.slice(i, i + cols), color: l.color });
   }
-  const prompt = PROMPT(st.cwd) + st.input;
+  const prompt = PROMPT(st.cwd, classic) + st.input;
   const promptRows: string[] = [];
   for (let i = 0; i < prompt.length + 1; i += cols) promptRows.push(prompt.slice(i, i + cols));
   const shown = wrapped.slice(Math.max(0, wrapped.length - (rows - promptRows.length)));
-  const style = { fontFamily: "monospace" as const, fontSize: SIZE };
+  const style = { fontFamily: classic ? ("pixel-mono" as const) : ("monospace" as const), fontSize: SIZE };
+  // cmd's cursor: an underscore, the bottom of a cell, after the input.
+  const cursor = classic ? (
+    <View style={{ width: charW, height: lh, justifyContent: "end" }}>
+      <View style={{ height: 2, backgroundColor: blink ? T.text : T.background }} />
+    </View>
+  ) : (
+    <Text style={{ color: T.accent }}>█</Text>
+  );
 
   return (
     <View
       testID={`terminal-${id}`}
       autoFocus
-      style={{ flexGrow: 1, padding: 8, paddingX: 10, backgroundColor: T.background, color: T.text, borderRadius: classic ? 0 : 7 }}
+      style={{ flexGrow: 1, padding: padY, paddingX: padX, backgroundColor: T.background, color: T.text, borderRadius: classic ? 0 : 7 }}
       onKeyDown={onKeyDown}
     >
       {shown.map((l, i) => (
@@ -499,12 +567,23 @@ export function Terminal({ id, width, height }: AppProps) {
           {l.text === "" ? " " : l.text}
         </Text>
       ))}
-      {promptRows.map((r, i) => (
-        <Text key={`p${i}`} style={style}>
-          {r}
-          {i === promptRows.length - 1 ? <Text style={{ color: classic ? T.text : T.accent }}>█</Text> : null}
-        </Text>
-      ))}
+      {promptRows.map((r, i) =>
+        i < promptRows.length - 1 ? (
+          <Text key={`p${i}`} style={style}>
+            {r}
+          </Text>
+        ) : classic ? (
+          <View key={`p${i}`} style={{ flexDirection: "row" }}>
+            {r === "" ? null : <Text style={style}>{r}</Text>}
+            {cursor}
+          </View>
+        ) : (
+          <Text key={`p${i}`} style={style}>
+            {r}
+            {cursor}
+          </Text>
+        ),
+      )}
     </View>
   );
 }

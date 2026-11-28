@@ -23,7 +23,7 @@ export function Fonts(_props: AppProps) {
   const i = { fontStyle: "italic" } as const;
   return (
     <View style={{ flexGrow: 1, padding: 14, gap: 6 }}>
-      {(["sans-serif", "serif", "monospace"] as const).map((family) => (
+      {(["sans-serif", "serif", "monospace", "pixel", "pixel-mono"] as const).map((family) => (
         <Sample key={family} label={family}>
           <Text style={{ fontFamily: family }}>
             regular, <Text style={b}>bold</Text>, <Text style={i}>italic</Text>,{" "}
