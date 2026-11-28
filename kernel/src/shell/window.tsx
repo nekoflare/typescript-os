@@ -193,9 +193,10 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           <AppIcon icon={icon} size={16} />
           <Text style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13 }}>{win.title}</Text>
           <View style={{ flexGrow: 1 }} />
-          {/* Minimize and maximize touch; close stands 2 pixels apart. */}
+          {/* Each caption button stands 2 pixels apart. */}
           <View style={{ flexDirection: "row" }}>
             <CaptionButton testID={`${tid}-min`} glyph="min" onClick={() => wm.minimize(win.id)} />
+            <View style={{ width: 2 }} />
             <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={() => wm.maximize(win.id)} />
             <View style={{ width: 2 }} />
             <CaptionButton testID={`${tid}-close`} glyph="close" onClick={() => wm.close(win.id)} />
