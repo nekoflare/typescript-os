@@ -56,6 +56,12 @@ jsval jsos_caught(void);
 // ": ", then the message as UTF-8). Traps if the name isn't a native error.
 _Noreturn void jsos_throw_message(const char *msg);
 
+// Traps with prefix + ToString(v) ("Uncaught ", "Uncaught (in promise) ").
+_Noreturn void jsos_trap_uncaught(const char *prefix, jsval v);
+
+// new AggregateError(errors, msg).
+jsval jsos_aggregate_error(jsval errors, const char *msg);
+
 void jsos_error_init(void);  // called by jsos_runtime_init
 
 #endif

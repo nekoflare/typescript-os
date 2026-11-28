@@ -1,0 +1,21 @@
+any: the first fulfillment wins: fulfilled fast
+any: all rejected gives an AggregateError with the reasons in input order: true true AggregateError: All promises were rejected
+any: all rejected gives an AggregateError with the reasons in input order: errors true [late, early, now]
+any: all rejected gives an AggregateError with the reasons in input order: errors is own, writable true, enumerable false, configurable true
+any: an empty list rejects with an empty AggregateError: AggregateError: All promises were rejected, 0 errors
+any: plain values fulfill: fulfilled 2
+any: a bad iterable rejects with a TypeError: rejected TypeError: number 7 is not iterable (cannot read property Symbol(Symbol.iterator))
+race: the first to settle, either way: fulfilled fast
+race: the first to settle, either way: rejected fast rejection
+race: an empty list stays pending: settled: false
+race: plain values: fulfilled 1
+race: a bad iterable rejects: rejected TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator))
+race: losers still run their handlers: loser settled anyway
+race: losers still run their handlers: fulfilled winner
+race uses C.resolve and then: 1, C.resolve called 3 times
+AggregateError itself: AggregateError msg [1,2] [object Error] AggregateError: msg
+AggregateError itself: true [a] own errors: true, own message: false
+AggregateError itself: true no new why
+AggregateError itself: length 2, prototype chain ok: true, true
+AggregateError itself: non-iterable errors: TypeError
+done

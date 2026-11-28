@@ -32,7 +32,7 @@ CLANGXX ?= clang++
 LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
-RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json gc
+RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise gc
 PLATFORM := boot libc fb font machine hw irq
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga

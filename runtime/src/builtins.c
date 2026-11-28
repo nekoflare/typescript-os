@@ -1346,6 +1346,7 @@ void jsos_runtime_init(void) {
   jsos_regexp_init();  // after the iterators: RegExp String Iterator
   jsos_map_iterator_init();
   jsos_typed_array_init();
+  jsos_promise_init();
   jsos_json_init();
   jsos_global_init();  // last: holds the constructors
   extern uint8_t jsos_math_pristine;

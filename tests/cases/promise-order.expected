@@ -1,0 +1,259 @@
+scenarios queued
+resolve with a value
+  fulfilled 1
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+resolve with a fulfilled native promise (2 extra ticks)
+  tick 1
+  tick 2
+  fulfilled 1
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+Promise.resolve of a native promise is the same promise (no extra ticks)
+  same: true
+  fulfilled 1
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+a handler returning a value
+  tick 1
+  got 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+a handler returning a native promise (2 extra ticks)
+  tick 1
+  tick 2
+  tick 3
+  got 1
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+a handler returning a pending promise resolved later
+  tick 1
+  resolving the pending one
+  tick 2
+  tick 3
+  got late
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+resolve with a thenable object: its then runs in a job
+  resolve returned
+  thenable.then called
+  tick 1
+  fulfilled from thenable
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+a thenable resolving asynchronously
+  then called, resolving in a microtask
+  tick 1
+  tick 2
+  fulfilled async thenable
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+queueMicrotask and then share one queue
+  microtask A
+  then B
+  microtask C
+  then D
+  microtask E
+  tick 1
+  microtask queued by D
+  then queued by D
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+catch and the ticks it costs
+  caught r
+  then's rejection handler r
+  tick 1
+  caught after a then r
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+finally and the ticks it costs
+  finally runs
+  plain then: w
+  tick 1
+  plain then 2
+  tick 2
+  plain then 3
+  tick 3
+  after finally: v
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+finally with a rejection
+  finally (rejected)
+  tick 1
+  tick 2
+  tick 3
+  still rejected: bad
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+Promise.all of resolved values
+  tick 1
+  all: 1,2
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+Promise.all of native promises
+  tick 1
+  all: 1,2
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+Promise.race: the first in the list wins a tie
+  tick 1
+  race: first
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+Promise.race: an earlier-settling later entry wins
+  tick 1
+  race: immediate
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+rejecting with a promise doesn't unwrap it
+  reason is the promise: true
+  reason is the promise again: true
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+many handlers on one promise, interleaved with a second promise's
+  a1
+  b1
+  a2
+  b2
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+a resolve that happens during a handler
+  resolving p from a handler
+  resolve returned
+  tick 1
+  p fulfilled: now
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+resolving with a promise that rejects
+  tick 1
+  tick 2
+  rejected: deep
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+a chain of promises resolving each other
+  p1: 1
+  tick 1
+  tick 2
+  p2: 1
+  tick 3
+  p3: 1
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+done

@@ -1,0 +1,49 @@
+values in input order, whatever order they settle in: fulfilled [slow, fast, plain, native]
+an empty list fulfills with an empty array: true 0
+the first rejection wins: rejected first
+a rejection doesn't wait for the rest: rejected early
+a rejection doesn't wait for the rest: the slow one still settles
+any iterable: a Set: fulfilled [1, 2, 3]
+any iterable: a string: fulfilled [a, b, c]
+any iterable: a Map's entries: fulfilled [[k, v]]
+a custom iterator, closed only on abrupt completion: Symbol.iterator called
+a custom iterator, closed only on abrupt completion: next 1
+a custom iterator, closed only on abrupt completion: next 2
+a custom iterator, closed only on abrupt completion: next 3
+a custom iterator, closed only on abrupt completion: fulfilled [10, 20]
+next throwing rejects, without closing the iterator: rejected Error: next threw
+value getter throwing rejects without closing: rejected Error: value getter threw
+resolve throwing closes the iterator, then rejects: return called
+resolve throwing closes the iterator, then rejects: rejected Error: resolve threw
+return throwing while closing: the original error wins: rejected Error: original
+C.resolve is read once and called per element, with C as this: resolve(1), this is P: true
+C.resolve is read once and called per element, with C as this: resolve(2), this is P: true
+C.resolve is read once and called per element, with C as this: resolve(3), this is P: true
+C.resolve is read once and called per element, with C as this: [1, 2, 3], resolve read 1 time(s)
+then is called on each element's promise: then called with function function
+then is called on each element's promise: fulfilled [watched]
+an element resolved twice counts once: fulfilled [first, other]
+the result array is a new, ordinary array: true true true
+holes and sparse input: fulfilled [undefined, 1, undefined, 2]
+non-iterables reject: TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+non-iterables reject: TypeError: object null is not iterable (cannot read property Symbol(Symbol.iterator))
+non-iterables reject: TypeError: number 1 is not iterable (cannot read property Symbol(Symbol.iterator))
+non-iterables reject: TypeError: boolean true is not iterable (cannot read property Symbol(Symbol.iterator))
+non-iterables reject: TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+non-iterables reject: TypeError: symbol is not iterable (cannot read property Symbol(Symbol.iterator))
+non-iterables reject: TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+non-iterables reject: TypeError: Result of the Symbol.iterator method is not an object
+Promise.all on a non-constructor this throws synchronously: TypeError: Promise.all called on non-object
+Promise.all on a non-constructor this throws synchronously: TypeError: #<Object> is not a constructor
+Promise.all on a non-constructor this throws synchronously: TypeError: () => {} is not a constructor
+a non-callable C.resolve rejects: rejected TypeError: resolve is not a function
+allSettled reports each outcome in order: status,value fulfilled a
+allSettled reports each outcome in order: status,reason rejected b
+allSettled reports each outcome in order: status,value fulfilled c
+allSettled reports each outcome in order: status,reason rejected Error: d
+allSettled of nothing: fulfilled []
+allSettled never rejects on element rejection, but does on a bad iterable: rejected TypeError: number 42 is not iterable (cannot read property Symbol(Symbol.iterator))
+allSettled never rejects on element rejection, but does on a bad iterable: fulfilled [{status: rejected, reason: 1}, {status: rejected, reason: 2}]
+allSettled: an element settling twice through its thenable counts once: fulfilled [{status: rejected, reason: rejected}]
+many elements: 1000 values, all in place: true
+done

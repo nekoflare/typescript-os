@@ -62,6 +62,18 @@ void jsos_json_init(void);    // json.c
 void jsos_global_init(void);  // global.c
 void jsos_iterator_init(void);  // iterator.c
 void jsos_typed_array_init(void);  // typedarray.c, after jsos_iterator_init
+void jsos_promise_init(void);  // promise.c, after the symbols and errors
+
+// Promises (promise.c), for the runtime's own use (await).
+int jsos_is_promise(jsval v);
+// PromiseResolve(%Promise%, x).
+jsval jsos_promise_resolve(jsval x);
+// PerformPromiseThen with no capability: the handlers' results go nowhere.
+void jsos_promise_then_native(jsval p, jsval on_fulfilled, jsval on_rejected);
+// Runs the queued jobs, then traps on a rejection nobody handled (jsosc's jsos_main calls it last).
+void jsos_run_jobs_at_exit(void);
+// A new queueMicrotask function (for the global object).
+jsval jsos_queue_microtask_function(void);
 // o[Symbol.toStringTag] = tag (read-only, as the spec defines them).
 void jsos_to_string_tag(jsval o, const char *tag);
 // Symbol.iterator etc. by name ("iterator").

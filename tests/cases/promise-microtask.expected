@@ -1,0 +1,38 @@
+typeof queueMicrotask: function, length 1, name queueMicrotask
+returns undefined
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received undefined
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received undefined keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received null
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received null keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type number (1)
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received type number (1) keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type string ('abc')
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received type string ('abc') keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type boolean (true)
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received type boolean (true) keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received an instance of Object
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received an instance of Object keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received an instance of Array
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received an instance of Array keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received an instance of Map
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received an instance of Map keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type symbol (Symbol(s))
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received type symbol (Symbol(s)) keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type string ('xxxxxxxxxxxxxxxxxxxxxxxxx...')
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received type string ('xxxxxxxxxxxxxxxxxxxxxxxxx...') keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type number (-0)
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received type number (-0) keys: code instanceof TypeError: true
+TypeError ERR_INVALID_ARG_TYPE The "callback" argument must be of type function. Received type number (1.5)
+  TypeError [ERR_INVALID_ARG_TYPE]: The "callback" argument must be of type function. Received type number (1.5) keys: code instanceof TypeError: true
+end of script
+first microtask
+second
+third
+callback: 0 arguments, this undefined
+promise job 1
+microtask after promise job 1
+promise job 2
+5000 queued at once ran: 5000
+queued by second
+microtask from promise job 2
+nested 1000 levels deep

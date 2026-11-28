@@ -1,0 +1,35 @@
+executor runs now: function function 1 1 "" ""
+after the constructor; resolve returns undefined
+handlers never run synchronously
+then returns new promises: true, instanceof Promise: true
+typeof: object, [object Promise], [object Promise]
+constructor: true, prototype: true
+Promise: function 1 Promise
+then 2, catch 1, finally 1
+Symbol.toStringTag: Promise
+new Promise(undefined): TypeError: Promise resolver undefined is not a function
+new Promise(object): TypeError: Promise resolver null is not a function
+new Promise(number): TypeError: Promise resolver 1 is not a function
+new Promise(string): TypeError: Promise resolver s is not a function
+new Promise(object): TypeError: Promise resolver #<Object> is not a function
+new Promise(object): TypeError: Promise resolver [object Array] is not a function
+new Promise(symbol): TypeError: Promise resolver Symbol(sym) is not a function
+Promise(): TypeError: Promise constructor cannot be invoked without 'new'
+then on {}: TypeError: Method Promise.prototype.then called on incompatible receiver #<Object>
+then on 1: TypeError: Method Promise.prototype.then called on incompatible receiver 1
+end of the script
+p1 fulfilled with 1
+once: first
+reject first: rejected no
+executor threw: TypeError: from the executor
+shared 1
+shared 2
+shared 3
+late handler: late
+handler this: undefined, 1 argument(s): args
+chain: 20
+handler added inside a handler: late
+passthrough rejection: reason
+chain caught RangeError
+passthrough: through
+chain: recovered

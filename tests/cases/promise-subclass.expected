@@ -1,0 +1,39 @@
+a subclass instance: true true mine extra method [object Promise]
+a subclass instance: then returns a MyPromise: true, mine, constructed 2
+a subclass instance: fulfilled v!
+static methods construct the subclass: P.resolve -> true
+static methods construct the subclass: P.reject -> true
+static methods construct the subclass: P.all -> true
+static methods construct the subclass: P.allSettled -> true
+static methods construct the subclass: P.any -> true
+static methods construct the subclass: P.race -> true
+static methods construct the subclass: P.withResolvers -> true
+static methods construct the subclass: P.try -> true
+static methods construct the subclass: P.resolve of a Promise wraps it: true
+static methods construct the subclass: P.resolve of a P is the same: true, Promise.resolve of it wraps: true
+Symbol.species picks the constructor then uses: p is P: true, then gives a plain Promise: true
+Symbol.species picks the constructor then uses: finally too: true
+species null or undefined falls back to Promise: species null: true
+species null or undefined falls back to Promise: species undefined: true
+species null or undefined falls back to Promise: constructor undefined: true
+bad constructors and species throw from then: constructor is 1: TypeError: The .constructor property is not an object
+bad constructors and species throw from then: constructor is a string: TypeError: The .constructor property is not an object
+bad constructors and species throw from then: species is 1: TypeError: object.constructor[Symbol.species] is not a constructor
+bad constructors and species throw from then: species is an arrow: TypeError: object.constructor[Symbol.species] is not a constructor
+bad constructors and species throw from then: species is a plain object: TypeError: object.constructor[Symbol.species] is not a constructor
+a constructor that doesn't call its executor: NotAPromise called with function, length 2
+a constructor that doesn't call its executor: TypeError: Promise resolve or reject function is not callable
+a constructor that passes non-functions: TypeError: Promise resolve or reject function is not callable
+the executor called twice: TypeError: Promise executor has already been invoked with non-undefined arguments
+the executor called twice: resolved with fine after a first call with undefined
+the executor called twice: no throw for (undefined, undefined) first: object
+a hand-made capability: resolve/reject are called, not the promise's own: Deferred's resolve got value
+a hand-made capability: resolve/reject are called, not the promise's own: got the Deferred: true
+a hand-made capability: resolve/reject are called, not the promise's own: Deferred's reject got reason
+a hand-made capability: resolve/reject are called, not the promise's own: then made a Deferred: true
+a hand-made capability: resolve/reject are called, not the promise's own: Deferred's resolve got 10
+then on a subclass with a constructor that records: 3, 4 Logged promises made
+subclass with a custom then is used when resolving: Spy.then called
+subclass with a custom then is used when resolving: fulfilled spied
+a subclass's executor sees the resolving functions: fulfilled resolved via the saved function
+done

@@ -1,0 +1,7 @@
+end of script
+2000 pending promises survived collections: true
+1000 reactions on one promise ran: 1000
+3000 queued jobs with their values: 3000
+Promise.all of 2000: sum 1999000, thenables 500
+resolved through 5000 nested promises: bottom
+a 20000-long chain gives 20000

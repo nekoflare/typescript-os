@@ -1,0 +1,33 @@
+finally passes the value through: fulfilled kept
+finally passes the reason through: rejected kept reason
+finally's callback gets no arguments: 0 arguments, this undefined
+a throw in finally replaces the outcome: rejected Error: from finally
+a throw in finally replaces the outcome: rejected also from finally
+a rejected promise from finally replaces the outcome: rejected rejected in finally
+finally waits for a promise it returns: finally runs
+finally waits for a promise it returns: finally's promise settles
+finally waits for a promise it returns: fulfilled value
+finally with a thenable returned: the thenable's then runs
+finally with a thenable returned: fulfilled value
+finally with something not callable is then(x, x): fulfilled v
+finally with something not callable is then(x, x): rejected r
+finally on a thenable calls its then with two functions: then(function, function) 1 true
+finally on a thenable calls its then with two functions: callback
+finally with a non-function on a thenable passes it straight to then: then(x, x)
+finally's result promise comes from the species constructor: true
+finally on odd receivers: TypeError: Promise.prototype.finally called on non-object
+finally on odd receivers: TypeError: Promise.prototype.finally called on non-object
+finally on odd receivers: TypeError: Promise.prototype.finally called on non-object
+finally on odd receivers: on {}: TypeError: undefined is not a function
+catch calls this.then(undefined, f) on anything: then(undefined, function)
+catch calls this.then(undefined, f) on anything: catch returned then's result
+catch calls this.then(undefined, f) on anything: TypeError: undefined is not a function
+catch calls this.then(undefined, f) on anything: TypeError: undefined is not a function
+catch calls this.then(undefined, f) on anything: TypeError: number 1 is not a function
+catch uses an overridden then: own then called with undefined and function
+catch uses an overridden then: caught r
+finally inside a long chain: finally 1
+finally inside a long chain: finally 2
+finally inside a long chain: finally 3
+finally inside a long chain: fulfilled 4
+done

@@ -1,0 +1,44 @@
+resolve returns a promise: true, of a promise the same one: true
+resolve of a promise whose constructor differs: same one? false
+Promise.resolve.call(undefined): TypeError: PromiseResolve called on non-object
+Promise.resolve.call(1): TypeError: PromiseResolve called on non-object
+Promise.resolve.call(s): TypeError: PromiseResolve called on non-object
+withResolvers: promise,resolve,reject true function function
+withResolvers makes new ones each time: true
+try runs its function synchronously
+Promise.resolve: length 1, name resolve
+Promise.reject: length 1, name reject
+Promise.all: length 1, name all
+Promise.allSettled: length 1, name allSettled
+Promise.any: length 1, name any
+Promise.race: length 1, name race
+Promise.withResolvers: length 0, name withResolvers
+Promise.try: length 1, name try
+Symbol.species: true
+species is a getter: function undefined false true get [Symbol.species]
+Promise.prototype.then: writable true, enumerable false, configurable true
+Promise.prototype.catch: writable true, enumerable false, configurable true
+Promise.prototype.finally: writable true, enumerable false, configurable true
+Promise.prototype.constructor: writable true, enumerable false, configurable true
+toStringTag: Promise writable false enumerable false configurable true
+Promise.prototype: writable false enumerable false configurable false
+statics: all,allSettled,any,length,name,prototype,race,reject,resolve,try,withResolvers
+prototype: catch,constructor,finally,then
+resolve(): fulfilled undefined
+resolve(undefined): fulfilled undefined
+resolve(null): fulfilled null
+resolve([1, 2]): fulfilled 1,2
+reject(why): rejected why
+reject(): rejected undefined
+reject keeps the reason: true
+a thenable reason isn't followed: true
+withResolvers: fulfilled resolved from outside
+withResolvers rejected: rejected TypeError: rejected from outside
+try(value): fulfilled sync value
+try(throw): rejected RangeError: sync throw
+try(args): fulfilled 1+2+3
+try(42): rejected TypeError: number 42 is not a function
+resolve(itself): true Chaining cycle detected for promise #<Promise>
+a promise resolved with itself: rejected TypeError: Chaining cycle detected for promise #<Promise>
+try(promise): fulfilled a promise
+a two-promise cycle stays pending: true

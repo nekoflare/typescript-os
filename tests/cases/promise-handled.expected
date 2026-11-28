@@ -1,0 +1,8 @@
+end of script
+q handled directly
+finally
+the derived promise is handled
+all: in all
+thenable: thenable
+caught: handled later in the same turn
+after finally: f

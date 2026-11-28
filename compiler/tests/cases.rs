@@ -23,7 +23,7 @@ fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "object.c", "function.c", "builtins.c", "map.c", "exception.c", "symbol.c", "math.c", "regexp.c", "iterator.c", "number.c", "numparse.c", "jsmath.c", "global.c", "typedarray.c", "json.c", "gc.c"];
+const RUNTIME: &[&str] = &["ops.c", "jsstring.c", "object.c", "function.c", "builtins.c", "map.c", "exception.c", "symbol.c", "math.c", "regexp.c", "iterator.c", "number.c", "numparse.c", "jsmath.c", "global.c", "typedarray.c", "json.c", "promise.c", "gc.c"];
 
 const CFLAGS: &[&str] = &["-O2", "-Wall", "-Wno-override-module"];
 

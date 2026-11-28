@@ -23,6 +23,7 @@ enum jsos_object_class {
   JSOS_CLASS_WEAKSET = 11,
   JSOS_CLASS_ARRAYBUFFER = 12,  // typedarray.c
   JSOS_CLASS_TYPEDARRAY = 13,   // typedarray.c; OBJ_LENGTH is its length in elements
+  JSOS_CLASS_PROMISE = 14,      // promise.c
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside

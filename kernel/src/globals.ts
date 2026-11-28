@@ -11,8 +11,10 @@
 // never returns. Without one, it runs the timers in order of their due time,
 // jumping the clock forward to each, and returns once none are left (what
 // the scripted boot does, so tests are deterministic). Either way the
-// microtask queue empties after every task.
-import { print } from "jsos:intrinsics";
+// microtask queue empties after every task. The queue is the runtime's
+// (runtime/src/promise.c), shared with promise jobs, so queueMicrotask
+// callbacks and then() handlers interleave as in node.
+import { print, runMicrotasks, takeUnhandledRejections } from "jsos:intrinsics";
 import { clock as tsc, span } from "./profile";
 
 type Timer = { id: number; at: number; seq: number; fn: (...args: unknown[]) => void; args: unknown[] };
@@ -39,7 +41,6 @@ const now = (): number => (host !== null ? host.now() : clock);
 let nextId = 1;
 let seq = 0;
 let timers: Timer[] = [];
-let microtasks: (() => void)[] = [];
 
 function report(e: unknown): void {
   print(`Uncaught ${e}`);
@@ -55,8 +56,11 @@ export function clearTimeout(id: number | undefined): void {
   timers = timers.filter((t) => t.id !== id);
 }
 
+// The runtime's, read before the global is overwritten below.
+const runtimeQueueMicrotask = (globalThis as unknown as { queueMicrotask: (fn: () => void) => void }).queueMicrotask;
+
 export function queueMicrotask(fn: () => void): void {
-  microtasks.push(fn);
+  runtimeQueueMicrotask(fn);
 }
 
 export const performance = { now };
@@ -87,15 +91,18 @@ export const console = {
   error: (...args: unknown[]): void => print("error: " + args.join(" ")),
 };
 
-function runMicrotasks(): void {
-  while (microtasks.length) {
-    const fn = microtasks.shift()!;
+// Empties the job queue, reporting what a callback throws (and carrying
+// on), then the rejections nobody handled.
+function drainMicrotasks(): void {
+  for (;;) {
     try {
-      fn();
+      runMicrotasks();
+      break;
     } catch (e) {
       report(e);
     }
   }
+  for (const reason of takeUnhandledRejections()) print(`Uncaught (in promise) ${reason}`);
 }
 
 /**
@@ -103,12 +110,12 @@ function runMicrotasks(): void {
  * when nothing is left to do; with one it never returns.
  */
 export function runEventLoop(): void {
-  runMicrotasks();
+  drainMicrotasks();
   for (;;) {
     if (host !== null) {
       const t0 = tsc();
       host.poll();
-      runMicrotasks();
+      drainMicrotasks();
       span("event loop: input", t0);
     }
     if (!timers.length) {
@@ -131,7 +138,7 @@ export function runEventLoop(): void {
     } catch (e) {
       report(e);
     }
-    runMicrotasks();
+    drainMicrotasks();
     span("event loop: busy", t0);
   }
 }

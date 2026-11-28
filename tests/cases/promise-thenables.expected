@@ -1,0 +1,28 @@
+then is read once, when resolving: reading then (1)
+then is read once, when resolving: then read 1 time(s) before any job
+then is read once, when resolving: fulfilled ok
+a then getter that throws rejects: rejected Error: getter threw
+a then that throws rejects: rejected then threw
+a then that throws after resolving keeps the resolution: fulfilled resolved first
+then's resolve and reject only work once, together: rejected rejected first
+then gets the thenable as this and two functions: this is the thenable: true, function function, 2 arguments
+then gets the thenable as this and two functions: fulfilled 1
+a non-callable then fulfills with the object: fulfilled with the object itself: true, plain
+then: null fulfills with the object: true
+functions can be thenables: fulfilled function thenable
+primitives never have then looked up: fulfilled 5, then called: false
+primitives never have then looked up: fulfilled str, then called: false
+a thenable resolving with another thenable: outer then
+a thenable resolving with another thenable: inner then
+a thenable resolving with another thenable: fulfilled innermost
+a thenable resolving with a rejected promise: rejected inner rejection
+a thenable that never calls back stays pending: settled: false
+then is called with a thenable inherited from the prototype: fulfilled instance of Thenable
+a handler returning a thenable: fulfilled from a handler's thenable
+resolve functions are resolved once even before the thenable settles: fulfilled from the thenable
+a native promise with its then replaced: Promise.resolve still returns p: true
+a native promise with its then replaced: the replaced then runs
+a native promise with its then replaced: fulfilled replaced
+Promise.prototype.then replaced for a while: x, the replaced then ran 1 time(s) during resolution
+thenables whose then is on Object.prototype: fulfilled from Object.prototype.then
+done

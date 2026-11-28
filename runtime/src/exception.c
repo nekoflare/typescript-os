@@ -158,7 +158,7 @@ static jsval exception = JS_UNDEFINED;
 
 static char report[512];
 
-_Noreturn static void uncaught(jsval v) {
+_Noreturn void jsos_trap_uncaught(const char *prefix, jsval v) {
   // ToString may run JS (toString methods), which may throw again: then the
   // value is described without running anything.
   jsos_handler h;
@@ -170,9 +170,11 @@ _Noreturn static void uncaught(jsval v) {
     jsos_caught();
     s = jsos_describe(v);
   }
-  static const char prefix[] = "Uncaught ";
-  size_t n = sizeof prefix - 1;
-  __builtin_memcpy(report, prefix, n);
+  size_t n = 0;
+  while (prefix[n] && n < 64) {
+    report[n] = prefix[n];
+    n++;
+  }
   size_t len = jsos_string_to_utf8(s, 0);
   if (n + len < sizeof report) {
     jsos_string_to_utf8(s, report + n);
@@ -188,7 +190,7 @@ _Noreturn static void uncaught(jsval v) {
 
 _Noreturn void jsos_throw(jsval v) {
   jsos_handler *h = jsos_handler_top;
-  if (!h) uncaught(v);
+  if (!h) jsos_trap_uncaught("Uncaught ", v);
   exception = v;
   jsos_handler_top = h->prev;
   jsos_longjmp(h);
@@ -202,21 +204,24 @@ jsval jsos_caught(void) {
 
 // ---------------------------------------------------------------- Error objects
 
-enum { ERR_ERROR, ERR_TYPE, ERR_RANGE, ERR_REFERENCE, ERR_SYNTAX, ERR_EVAL, ERR_URI, ERR_KINDS };
+// AggregateError is last: its constructor takes the errors first, and
+// jsos_throw_message doesn't make it (it has no errors to give).
+enum { ERR_ERROR, ERR_TYPE, ERR_RANGE, ERR_REFERENCE, ERR_SYNTAX, ERR_EVAL, ERR_URI, ERR_AGGREGATE, ERR_KINDS };
 static const char *const error_names[ERR_KINDS] = {
-    "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
+    "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError", "AggregateError",
 };
 static jsval error_protos[ERR_KINDS];
 
 // Global constructors; the compiler loads these for unbound names.
 jsval jsos_global_Error, jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError,
-    jsos_global_SyntaxError, jsos_global_EvalError, jsos_global_URIError;
+    jsos_global_SyntaxError, jsos_global_EvalError, jsos_global_URIError, jsos_global_AggregateError;
 static jsval *const error_globals[ERR_KINDS] = {
     &jsos_global_Error,       &jsos_global_TypeError, &jsos_global_RangeError, &jsos_global_ReferenceError,
-    &jsos_global_SyntaxError, &jsos_global_EvalError, &jsos_global_URIError,
+    &jsos_global_SyntaxError, &jsos_global_EvalError, &jsos_global_URIError,   &jsos_global_AggregateError,
 };
 
 JSOS_STATIC_STRING(s_message, "message");
+JSOS_STATIC_STRING(s_errors, "errors");
 JSOS_STATIC_STRING(s_cause, "cause");
 JSOS_STATIC_STRING(s_name, "name");
 JSOS_STATIC_STRING(s_empty, "");
@@ -254,9 +259,27 @@ ERROR_TYPE(SyntaxError, ERR_SYNTAX)
 ERROR_TYPE(EvalError, ERR_EVAL)
 ERROR_TYPE(URIError, ERR_URI)
 
+// AggregateError(errors, message, options): the errors iterable becomes an array.
+static jsval make_aggregate(uint64_t argc, const jsval *argv) {
+  jsval o = make_error(ERR_AGGREGATE, argc > 1 ? argc - 1 : 0, argc > 1 ? argv + 1 : argv);
+  jsval list = jsos_array_new(0);
+  jsos_spread_into(list, ARG(0), "");
+  jsos_define(o, JSOS_STR(s_errors), list, JSOS_ATTR_BUILTIN);
+  return o;
+}
+NATIVE_CTOR(AggregateError_call, "AggregateError", 2, AggregateError_construct) { return make_aggregate(argc, argv); }
+static jsval AggregateError_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+  return make_aggregate(argc, argv);
+}
+
+jsval jsos_aggregate_error(jsval errors, const char *msg) {
+  jsval args[2] = {errors, cstr(msg)};
+  return make_aggregate(2, args);
+}
+
 static const jsos_fn_desc *const error_descs[ERR_KINDS] = {
     &Error_call_desc,       &TypeError_call_desc, &RangeError_call_desc, &ReferenceError_call_desc,
-    &SyntaxError_call_desc, &EvalError_call_desc, &URIError_call_desc,
+    &SyntaxError_call_desc, &EvalError_call_desc, &URIError_call_desc,   &AggregateError_call_desc,
 };
 
 NATIVE(error_to_string, "toString", 0) {
@@ -311,7 +334,7 @@ static jsval utf8_string(const char *s) {
 }
 
 _Noreturn void jsos_throw_message(const char *msg) {
-  for (int k = 0; k < ERR_KINDS; k++) {
+  for (int k = 0; k < ERR_AGGREGATE; k++) {
     const char *name = error_names[k];
     size_t i = 0;
     while (name[i] && msg[i] == name[i]) i++;

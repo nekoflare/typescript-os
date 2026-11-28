@@ -109,6 +109,9 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("irqWait", 1),
     ("profileStart", 1),
     ("profileDump", 0),
+    // runtime/src/promise.c: the job queue, for event loops
+    ("runMicrotasks", 0),
+    ("takeUnhandledRejections", 0),
 ];
 
 /// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.
@@ -172,6 +175,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i32 @jsos_setjmp(ptr) returns_twice",
     "@jsos_handler_top = external global ptr",
     "declare void @jsos_runtime_init()",
+    "declare void @jsos_run_jobs_at_exit()",
     "declare void @jsos_intern_literals(ptr)",
     "declare i64 @jsos_object_new()",
     "declare i64 @jsos_array_new(i64)",
@@ -219,7 +223,7 @@ const RUNTIME_DECLS: &[&str] = &[
 const BUILTIN_GLOBALS: &[&str] = &[
     "Object", "Function", "Array", "String", "Number", "Boolean", "Map",
     "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
-    "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet", "ArrayBuffer", "Int8Array", "Uint8Array",
+    "AggregateError", "Promise", "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet", "ArrayBuffer", "Int8Array", "Uint8Array",
     "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
 ];
 
@@ -1032,6 +1036,9 @@ impl<'s> Compiler<'s> {
                 _ => self.stmt(&mut cx, stmt)?,
             }
         }
+        // As node does after the main module: the jobs it queued run, and a
+        // rejection nobody handled ends the program.
+        cx.fb.emit("call void @jsos_run_jobs_at_exit()");
         self.module.add_function(cx.fb.finish("ret void"));
 
         Ok(self.module.finish())
@@ -2745,7 +2752,7 @@ impl<'s> Compiler<'s> {
             return None;
         }
         match name {
-            "undefined" | "NaN" | "Infinity" | "Promise" => None,
+            "undefined" | "NaN" | "Infinity" => None,
             _ => Some(name),
         }
     }
@@ -3277,10 +3284,6 @@ impl<'s> Compiler<'s> {
             "undefined" => Ok(c(UNDEFINED)),
             "NaN" => Ok(c(number_bits(f64::NAN))),
             "Infinity" => Ok(c(number_bits(f64::INFINITY))),
-            "Promise" => {
-                self.trap(cx, "Promise is not supported yet");
-                Ok(c(UNDEFINED))
-            }
             name if BUILTIN_GLOBALS.contains(&name) => Ok(cx.fb.value(&format!("load i64, ptr @jsos_global_{name}"))),
             // A property of the global object (runtime/src/global.c), or a
             // ReferenceError when this code runs.

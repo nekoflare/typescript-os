@@ -127,6 +127,10 @@ declare module "jsos:intrinsics" {
   export function physWrite(addr: number, width: 8 | 16 | 32, value: number): void;
   /** The ACPI RSDP's physical address (0 if the firmware has none). */
   export function acpiRsdp(): number;
+  /** Runs queued promise jobs and microtasks until there are none (runtime/src/promise.c). A queueMicrotask callback's throw comes out; the rest stay queued. */
+  export function runMicrotasks(): void;
+  /** The reasons of rejected promises that still have no handler, oldest first; forgets them. */
+  export function takeUnhandledRejections(): unknown[];
   /** The flattened device tree blob's physical address (0 if there is none). */
   export function fdtAddress(): number;
   /** Stops the CPU for good. */
