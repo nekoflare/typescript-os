@@ -1,0 +1,120 @@
+{"a":1,"b":"two","c":[true,false,null],"d":{"e":0,"f":1.5e+300}}
+[null,null,null,null,null,null]
+{"n":null}
+"quote \" backslash \\ \b\f\n\r\t \u0001 \u001f \ud800 \udc00 😀 é"
+undefined undefined undefined
+42 true null "s"
+{"1":"a","2":"b","z":1,"y":2}
+[]{}
+{
+  "a": [
+    1,
+    {
+      "b": 2
+    },
+    []
+  ],
+  "c": {}
+}
+[
+--1,
+--[
+----2,
+----[
+------3
+----]
+--]
+]
+{
+          "a": 1
+}
+{
+abcdefghij"a": 1
+}
+{"a":1}{"a":1}
+{"a":1,"b":{"a":2}}
+{"1":"one"}
+{"a":10,"b":"x","c":[10,20]}
+{"a":1}
+"":object "a":object "b":object "c":object "0":object
+"key="
+{"x":["x",1]}
+["1,2"]
+3891
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'self' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'y' -> object with constructor 'Array'
+    |     index 1 -> object with constructor 'Object'
+    --- property 'z' closes the circle
+TypeError: Converting circular structure to JSON
+    --> starting at object with constructor 'Foo'
+    |     property 'q' -> object with constructor 'Array'
+    --- index 0 closes the circle
+[{"s":1},{"s":1}]
+{"a":[1,-2500,0,0,100,0.125],"b":{"c":null,"d":true,"e":false},"s":"x\nyA\"\\/\b\f\r\t"}
+-Infinity 1.2345678901234568e+29 5e-324
+true
+é ü 中
+1,b,a 4
+__proto__ true
+0 0 7
+1 null true
+{"a":[2,3,{"b":4}],"c":5}
+{"a":1,"c":[1,null,3]}
+b|a|0|c|
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+SyntaxError: Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)
+SyntaxError: Unexpected token ']', "[1,]" is not valid JSON
+SyntaxError: Expected ':' after property name in JSON at position 5 (line 1 column 6)
+SyntaxError: Expected ',' or '}' after property value in JSON at position 7 (line 1 column 8)
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Unexpected token 'x', "x" is not valid JSON
+SyntaxError: Unterminated string in JSON at position 4 (line 1 column 5)
+SyntaxError: Bad control character in string literal in JSON at position 2 (line 1 column 3)
+SyntaxError: Bad escaped character in JSON at position 2 (line 1 column 3)
+SyntaxError: Bad Unicode escape in JSON at position 5 (line 1 column 6)
+SyntaxError: No number after minus sign in JSON at position 1 (line 1 column 2)
+SyntaxError: Exponent part is missing a number in JSON at position 2 (line 1 column 3)
+SyntaxError: Unterminated fractional number in JSON at position 2 (line 1 column 3)
+SyntaxError: Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)
+SyntaxError: Unexpected non-whitespace character after JSON at position 4 (line 1 column 5)
+SyntaxError: "undefined" is not valid JSON
+SyntaxError: "[object Object]" is not valid JSON
+SyntaxError: "NaN" is not valid JSON
+SyntaxError: "Infinity" is not valid JSON
+SyntaxError: Unexpected token 'a', "abcdefghij"... is not valid JSON
+SyntaxError: Expected double-quoted property name in JSON at position 23 (line 1 column 24)
+SyntaxError: Unexpected token 'x', "[
+1,
+  x]" is not valid JSON
+SyntaxError: Unexpected number in JSON at position 1 (line 1 column 2)
+SyntaxError: Unexpected number in JSON at position 2 (line 1 column 3)
+SyntaxError: Expected double-quoted property name in JSON at position 7 (line 1 column 8)
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)
+SyntaxError: Expected ':' after property name in JSON at position 4 (line 1 column 5)
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Expected ',' or '}' after property value in JSON at position 6 (line 1 column 7)
+SyntaxError: Unexpected token 'x', "trux" is not valid JSON
+SyntaxError: Unexpected end of JSON input
+SyntaxError: Unexpected token 'x', ...",15,16,17,x]" is not valid JSON
+SyntaxError: Unexpected token 'x', ..." 5, 6, 7, x, 8]" is not valid JSON
+SyntaxError: Unexpected token 'x', "xyyyyyyyyyyyyyyyyyyy" is not valid JSON
+SyntaxError: Unexpected token 'x', "xyyyyyyyyy"... is not valid JSON
+SyntaxError: Unexpected token ' ', "  1" is not valid JSON
+SyntaxError: No number after minus sign in JSON at position 2 (line 1 column 3)
+SyntaxError: Unterminated fractional number in JSON at position 2 (line 1 column 3)
+SyntaxError: Exponent part is missing a number in JSON at position 3 (line 1 column 4)
+[object JSON] 2 3
+[1,2,[3,[4]],5]
+[1,2,3,[4]][1,2,3,4][[1],[2]][[1]]
+[1,0,2,10,3,20][[1],[2]]["a","b","c"]
+TypeError: number 1 is not a function
+{"3":"three","a":1,"b":[2]}
+{"x":1,"y":2}
+TypeError: Iterator value 1 is not an entry object

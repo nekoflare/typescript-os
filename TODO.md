@@ -56,7 +56,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Spread in array literals (any iterable; elisions after a spread too)
 - [x] `Array.prototype`: at, concat, every, fill, filter, find, findIndex, findLast, findLastIndex, forEach, includes, indexOf, join (cycles join to ""), lastIndexOf, map, pop, push, reduce, reduceRight, reverse, shift, slice, some, sort (stable merge sort), splice, toString, unshift. All are the spec's generic versions (Get/Set/HasProperty per element): correct on array-likes, slow on arrays
 - [x] `Array.prototype.keys/values/entries/[Symbol.iterator]`, `Array.from` (iterables, array-likes, map function)
-- [ ] `Array.prototype`: flat/flatMap/copyWithin/toSorted/... (not written yet); species constructors
+- [x] `Array.prototype.flat/flatMap`
+- [ ] `Array.prototype`: copyWithin/toSorted/toReversed/toSpliced/with/... (not written yet); species constructors
 - [x] Prototypes (`[[Prototype]]` chain for get/set/has), `this`, `new`, `instanceof`, `in`, `Object.create/getPrototypeOf/setPrototypeOf`
 - [x] Classes : declarations (block-scoped, TDZ) and expressions (named ones bind their name inside), constructors, methods, getters/setters, static methods, computed and numeric method names, instance fields (defined on `this` before the constructor body, by a hidden initialiser function the runtime calls from `[[Construct]]`), static fields, `toString` giving the class source; calling a class without `new` throws with V8's message
 - [x] `extends` and `super`: `super(...)` (spread too, also from arrows), `super.x`/`super[k]` reads and calls in methods, accessors, static members, field initialisers and arrows; default derived constructors; `extends null`; V8's errors (bad parent, `this` before super(), super() twice, returning a primitive); subclasses of Error, Map, Set, Array, Object (`tests/cases/class-extends.js`)
@@ -114,12 +115,16 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] A global object (`globalThis`, runtime/src/global.c): a name no scope binds is its property; reading a missing one throws a ReferenceError, `typeof` gives `"undefined"`, assigning to a missing one throws (no implicit globals). The kernel's host globals are injected by esbuild and also put on it, with `window` and `self`
 - [ ] The built-in constructors (`Object`, `Map`, ...) are read from runtime variables, not the global object, so replacing `globalThis.Map` (a polyfill) doesn't change what `Map` means
 - [ ] Global object lookups are linear property scans (see hidden classes below)
-- [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN`, `String.fromCharCode/fromCodePoint`)
+- [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN/parseInt/parseFloat`, `String.fromCharCode/fromCodePoint`, `Object.fromEntries`)
 - [x] `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `EvalError`, `URIError`: with or without `new`, `message`, `cause`, `name`, `Error.prototype.toString`, prototype chains, `[object Error]`
 - [ ] `Error.prototype.stack`, `Error.captureStackTrace`, `AggregateError`
 - [x] `Math`: abs, ceil, clz32, floor, fround, imul, max, min, pow, random (xorshift128+, fixed seed), round, sign, sqrt, trunc, the constants
 - [ ] `Math`: log/exp/sin/cos/atan2/hypot/cbrt/... (need correctly rounded or libm-quality implementations)
-- [ ] `JSON`, `parseInt`/`parseFloat`, `encodeURIComponent` (React's production error messages use it), `Date`
+- [x] `JSON.parse`/`JSON.stringify` (`runtime/src/json.c`): the spec's algorithms (toJSON, replacer functions and arrays, gaps, reviver) with V8's error messages, the circular structure one included (`tests/cases/json.js`, checked against node)
+- [ ] JSON: the reviver gets no third `context` argument (`{source}`, node 22+); no `JSON.rawJSON`/`isRawJSON`; parse and stringify recurse in C, so very deep nesting overflows the stack instead of throwing a RangeError; V8 elides the middle of a long circular-structure chain, we print all of it
+- [x] `parseInt`/`parseFloat` (globals, also `Number.parseInt`/`parseFloat`): decimal digits correctly rounded through StringToNumber
+- [ ] `parseInt` with a radix other than 10 accumulates in a double: inexact past 2^53 (V8 is exact for powers of two)
+- [ ] `encodeURIComponent` (React's production error messages use it), `Date`
 
 ### Operators
 - [x] `==` / `!=` for numbers, booleans, null, undefined

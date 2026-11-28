@@ -5,9 +5,12 @@
 // any array-like `this`), without fast paths yet.
 #include "builtins.h"
 #include "number.h"
+#include "jsmath.h"
 
 jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map, jsos_proto_string,
     jsos_proto_number, jsos_proto_boolean;
+// Number.parseInt and Number.parseFloat, the same functions as the globals.
+jsval jsos_global_parseInt, jsos_global_parseFloat;
 // Global constructors; the compiler loads these for unbound names.
 jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String, jsos_global_Number,
     jsos_global_Boolean, jsos_global_Map;
@@ -180,6 +183,25 @@ NATIVE(object_entries, "entries", 1) {
     jsos_array_init(out, i, e);
   }
   return out;
+}
+NATIVE(object_from_entries, "fromEntries", 1) {
+  jsval iterable = ARG(0);
+  if (js_is_nullish(iterable)) jsos_throw_with("TypeError: ", iterable, " is not iterable");
+  jsval out = jsos_object_new();
+  jsval it = jsos_get_iterator(iterable, "");
+  jsval next = jsos_iterator_next_method(it);
+  for (;;) {
+    jsval e = jsos_iterator_next(it, next);
+    if (e == JS_HOLE) return out;
+    if (!js_is_object(e)) {
+      jsos_iterator_close_quietly(it);
+      jsos_throw_with("TypeError: Iterator value ", e, " is not an entry object");
+    }
+    jsval k = jsos_get(e, jsos_num(0)), v = jsos_get(e, jsos_num(1));
+    // CreateDataPropertyOrThrow: a plain object, so a define (no setters).
+    if (!js_is_symbol(k)) k = jsos_to_string(k);
+    jsos_define(out, k, v, JSOS_ATTR_DEFAULT);
+  }
 }
 NATIVE(object_assign, "assign", 2) {
   jsval target = to_object(ARG(0));
@@ -686,6 +708,49 @@ NATIVE(array_filter, "filter", 1) {
   return out;
 }
 
+// FlattenIntoArray: source's elements into target from index `start`,
+// arrays among them flattened `depth` more levels (mapped first, if
+// `mapper` is a function). Returns the next index.
+static uint64_t flatten_into(jsval target, jsval source, uint64_t start, double depth, jsval mapper, jsval this_arg) {
+  uint64_t len = jsos_length_of(source);
+  for (uint64_t k = 0; k < len; k++) {
+    if (!HAS(source, k)) continue;
+    jsval e = GET(source, k);
+    if (mapper != JS_UNDEFINED) e = visit(mapper, this_arg, e, k, source);
+    if (depth > 0 && js_is_object(e) && jsos_class(e) == JSOS_CLASS_ARRAY) {
+      start = flatten_into(target, e, start, depth - 1, JS_UNDEFINED, JS_UNDEFINED);
+    } else {
+      SET(target, start, e);
+      start++;
+    }
+  }
+  return start;
+}
+
+NATIVE(array_flat, "flat", 0) {
+  jsval o = to_object(self);
+  double depth = ARG(0) == JS_UNDEFINED ? 1 : jsos_to_integer(ARG(0));
+  if (depth < 0) depth = 0;
+  jsval out = jsos_array_new(0);
+  flatten_into(out, o, 0, depth, JS_UNDEFINED, JS_UNDEFINED);
+  return out;
+}
+
+NATIVE(array_flat_map, "flatMap", 1) {
+  jsval o = to_object(self), f = ARG(0);
+  if (!js_is_function(f)) {
+    // V8's words for a value called that isn't a function, from no call site.
+    if (js_is_object(f) || js_is_symbol(f)) jsos_throw_message(js_is_symbol(f) ? "TypeError: symbol is not a function" : "TypeError: object is not a function");
+    if (f == JS_UNDEFINED) jsos_throw_message("TypeError: undefined is not a function");
+    if (f == JS_NULL) jsos_throw_message("TypeError: object null is not a function");
+    if (js_is_string(f)) jsos_throw_with("TypeError: string \"", f, "\" is not a function");
+    jsos_throw_with(js_is_number(f) ? "TypeError: number " : "TypeError: boolean ", f, " is not a function");
+  }
+  jsval out = jsos_array_new(0);
+  flatten_into(out, o, 0, 1, f, ARG(1));
+  return out;
+}
+
 NATIVE(array_some, "some", 1) {
   jsval o = to_object(self), f = ARG(0);
   uint64_t len = jsos_length_of(o);
@@ -1072,6 +1137,87 @@ NATIVE(number_is_finite, "isFinite", 1) {
   double d = js_as_double(v);
   return js_bool(d == d && d != __builtin_inf() && d != -__builtin_inf());
 }
+// parseInt(string, radix): the longest prefix of digits in the radix.
+// Decimal digits are converted correctly rounded (as V8 does); other radices
+// accumulate in a double, exact up to 2^53.
+NATIVE(global_parse_int, "parseInt", 2) {
+  jsval s = jsos_to_string(ARG(0));
+  uint32_t i = 0, n = jsos_string_length(s);
+  while (i < n && is_space(jsos_string_at(s, i))) i++;
+  double sign = 1;
+  if (i < n && (jsos_string_at(s, i) == '-' || jsos_string_at(s, i) == '+')) sign = jsos_string_at(s, i++) == '-' ? -1 : 1;
+  double r = js_to_number(ARG(1));
+  int32_t radix = (r != r || r == __builtin_inf() || r == -__builtin_inf()) ? 0 : (int32_t)(uint32_t)(int64_t)jsos_fmod(__builtin_trunc(r), 4294967296.0);
+  int strip = 1;
+  if (radix != 0) {
+    if (radix < 2 || radix > 36) return jsos_num(__builtin_nan(""));
+    if (radix != 16) strip = 0;
+  } else {
+    radix = 10;
+  }
+  if (strip && i + 1 < n && jsos_string_at(s, i) == '0' && (jsos_string_at(s, i + 1) | 0x20) == 'x') {
+    i += 2;
+    radix = 16;
+  }
+  uint32_t start = i;
+  double v = 0;
+  for (; i < n; i++) {
+    uint16_t c = jsos_string_at(s, i);
+    int d = c >= '0' && c <= '9' ? c - '0' : (c | 0x20) >= 'a' && (c | 0x20) <= 'z' ? (c | 0x20) - 'a' + 10 : 99;
+    if (d >= radix) break;
+    v = v * radix + d;
+  }
+  if (i == start) return jsos_num(__builtin_nan(""));
+  if (radix == 10) {
+    uint8_t buf[512];
+    if (i - start <= sizeof buf) {
+      for (uint32_t k = start; k < i; k++) buf[k - start] = (uint8_t)jsos_string_at(s, k);
+      v = jsos_number_parse(buf, i - start, 0);
+    } else {
+      v = js_to_number(jsos_substring(s, start, i));
+    }
+  }
+  return jsos_num(sign * v);
+}
+
+// parseFloat(string): the longest prefix that is a StrDecimalLiteral.
+NATIVE(global_parse_float, "parseFloat", 1) {
+  jsval s = jsos_to_string(ARG(0));
+  uint32_t i = 0, n = jsos_string_length(s);
+  while (i < n && is_space(jsos_string_at(s, i))) i++;
+  uint32_t start = i, end;
+#define AT(k) ((k) < n ? jsos_string_at(s, k) : 0)
+#define DIGIT(k) (AT(k) >= '0' && AT(k) <= '9')
+  if (AT(i) == '+' || AT(i) == '-') i++;
+  static const char inf[] = "Infinity";
+  uint32_t k = 0;
+  while (k < 8 && AT(i + k) == (uint8_t)inf[k]) k++;
+  if (k == 8) {
+    end = i + 8;
+  } else {
+    uint32_t digits = 0;
+    while (DIGIT(i)) i++, digits++;
+    if (AT(i) == '.') {
+      uint32_t j = i + 1, frac = 0;
+      while (DIGIT(j)) j++, frac++;
+      if (digits || frac) i = j, digits += frac;
+    }
+    if (!digits) return jsos_num(__builtin_nan(""));
+    if ((AT(i) | 0x20) == 'e') {
+      uint32_t j = i + 1;
+      if (AT(j) == '+' || AT(j) == '-') j++;
+      if (DIGIT(j)) {
+        while (DIGIT(j)) j++;
+        i = j;
+      }
+    }
+    end = i;
+  }
+#undef AT
+#undef DIGIT
+  return jsos_num(js_to_number(jsos_substring(s, start, end)));
+}
+
 NATIVE(number_is_nan, "isNaN", 1) {
   jsval v = ARG(0);
   return js_bool(js_is_number(v) && js_as_double(v) != js_as_double(v));
@@ -1092,7 +1238,7 @@ static jsval *const roots[] = {
     &jsos_proto_object,    &jsos_proto_array,    &jsos_proto_function, &jsos_proto_map,
     &jsos_proto_string,    &jsos_proto_number,   &jsos_proto_boolean,  &jsos_global_Object,
     &jsos_global_Function, &jsos_global_Array,   &jsos_global_String,  &jsos_global_Number,
-    &jsos_global_Boolean,  &jsos_global_Map,
+    &jsos_global_Boolean,  &jsos_global_Map,     &jsos_global_parseInt, &jsos_global_parseFloat,
 };
 
 
@@ -1122,6 +1268,7 @@ void jsos_runtime_init(void) {
   jsos_method(object, &object_keys_desc);
   jsos_method(object, &object_values_desc);
   jsos_method(object, &object_entries_desc);
+  jsos_method(object, &object_from_entries_desc);
   jsos_method(object, &object_assign_desc);
   jsos_method(object, &object_get_prototype_of_desc);
   jsos_method(object, &object_set_prototype_of_desc);
@@ -1143,7 +1290,7 @@ void jsos_runtime_init(void) {
   const jsos_fn_desc *array_methods[] = {
       &array_at_desc,          &array_concat_desc,      &array_every_desc,      &array_fill_desc,
       &array_filter_desc,      &array_find_desc,        &array_find_index_desc, &array_find_last_desc,
-      &array_find_last_index_desc, &array_for_each_desc, &array_includes_desc,  &array_index_of_desc,
+      &array_find_last_index_desc, &array_flat_desc, &array_flat_map_desc, &array_for_each_desc, &array_includes_desc,  &array_index_of_desc,
       &array_join_desc,        &array_last_index_of_desc, &array_map_desc,      &array_pop_desc,
       &array_push_desc,        &array_reduce_desc,      &array_reduce_right_desc, &array_reverse_desc,
       &array_shift_desc,       &array_slice_desc,       &array_some_desc,       &array_sort_desc,
@@ -1174,6 +1321,8 @@ void jsos_runtime_init(void) {
   jsos_method(number, &number_is_integer_desc);
   jsos_method(number, &number_is_finite_desc);
   jsos_method(number, &number_is_nan_desc);
+  jsos_global_parseInt = jsos_method(number, &global_parse_int_desc);
+  jsos_global_parseFloat = jsos_method(number, &global_parse_float_desc);
 
   jsos_method(jsos_proto_boolean, &boolean_to_string_desc);
   jsos_method(jsos_proto_boolean, &boolean_value_of_desc);
@@ -1187,5 +1336,6 @@ void jsos_runtime_init(void) {
   jsos_regexp_init();  // after the iterators: RegExp String Iterator
   jsos_map_iterator_init();
   jsos_typed_array_init();
+  jsos_json_init();
   jsos_global_init();  // last: holds the constructors
 }

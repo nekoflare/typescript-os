@@ -25,7 +25,7 @@ void jsos_global_init(void) {
       jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError, jsos_global_SyntaxError,
       jsos_global_EvalError, jsos_global_URIError, jsos_global_ArrayBuffer, jsos_global_Int8Array,
       jsos_global_Uint8Array, jsos_global_Uint8ClampedArray, jsos_global_Int16Array, jsos_global_Uint16Array,
-      jsos_global_Int32Array, jsos_global_Uint32Array, jsos_global_Float32Array, jsos_global_Float64Array;
+      jsos_global_Int32Array, jsos_global_Uint32Array, jsos_global_Float32Array, jsos_global_Float64Array, jsos_global_JSON, jsos_global_parseInt, jsos_global_parseFloat;
   jsos_gc_add_root(&jsos_global_object);
   jsos_global_object = jsos_object_new();  // [[Prototype]] is Object.prototype, as in browsers and node
   put("globalThis", jsos_global_object, JSOS_ATTR_BUILTIN);
@@ -48,6 +48,9 @@ void jsos_global_init(void) {
       {"WeakMap", &jsos_global_WeakMap},
       {"WeakSet", &jsos_global_WeakSet},
       {"Math", &jsos_global_Math},
+      {"JSON", &jsos_global_JSON},
+      {"parseInt", &jsos_global_parseInt},
+      {"parseFloat", &jsos_global_parseFloat},
       {"RegExp", &jsos_global_RegExp},
       {"Error", &jsos_global_Error},
       {"TypeError", &jsos_global_TypeError},
