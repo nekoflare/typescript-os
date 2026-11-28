@@ -15,16 +15,36 @@ declare module "jsos:intrinsics" {
   /** Fills a rectangle (clipped to the screen). */
   export function fbFill(x: number, y: number, w: number, h: number, color: number): void;
   /**
-   * Draws ToString(text) on one line in the kernel's TrueType font (DejaVu
-   * Sans, `size` pixels per em, default 16), with the top of the line box at
-   * y. With bg, the line box is filled first; without it the background
-   * shows through. Returns the x where the pen ended up (can be fractional).
+   * Draws ToString(text) on one line, shaped (with bidi reordering) in a
+   * TrueType font, with the top of the line box at y. `size` is in pixels
+   * per em (default 16); `font` is family * 4 + bold + 2 * italic, families
+   * 0 sans, 1 monospace, 2 serif (default 0). With bg, the line box is
+   * filled first; without it the background shows through. Returns the x
+   * where the pen ended up (can be fractional).
    */
-  export function fbText(x: number, y: number, text: unknown, fg: number, bg?: number, size?: number): number;
+  export function fbText(x: number, y: number, text: unknown, fg: number, bg?: number, size?: number, font?: number): number;
   /** How far fbText would advance the pen over `text`. */
-  export function fbTextWidth(text: unknown, size?: number): number;
+  export function fbTextWidth(text: unknown, size?: number, font?: number): number;
   /** The height of a line of text at `size`, in whole pixels. */
-  export function fbLineHeight(size?: number): number;
+  export function fbLineHeight(size?: number, font?: number): number;
+  /** 1 if ToString(text) is a right-to-left paragraph (by its first strong character), else 0. */
+  export function fbTextDirection(text: unknown): number;
+  /**
+   * Draws a line of a paragraph from pieces in different styles: `parts` is
+   * [text, fg, bg, font, ...] in logical order (bg undefined for none). They
+   * are shaped and reordered by the bidi algorithm in a paragraph of
+   * direction `rtl` (undefined: the line's own); a right-to-left line is
+   * aligned to the right of `width`. The line box is that of `font`.
+   */
+  export function fbTextLine(
+    x: number,
+    y: number,
+    width: number,
+    parts: unknown[],
+    size: number,
+    font: number,
+    rtl?: boolean,
+  ): void;
   /**
    * Limits later drawing to a rectangle (within the screen); with no
    * arguments, drawing may touch the whole screen again.

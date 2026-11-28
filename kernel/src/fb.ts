@@ -1,10 +1,33 @@
 // The framebuffer, for the kernel's own code (./react-fb renders React on it).
 // The drawing itself is in C (platform/fb.c): per-pixel loops in JS would be
 // far too slow for now.
-import { fbClip, fbFill, fbHeight, fbLineHeight, fbPresent, fbText, fbTextWidth, fbWidth } from "jsos:intrinsics";
+import {
+  fbClip,
+  fbFill,
+  fbHeight,
+  fbLineHeight,
+  fbPresent,
+  fbText,
+  fbTextDirection,
+  fbTextLine,
+  fbTextWidth,
+  fbWidth,
+} from "jsos:intrinsics";
 
 /** The font size (pixels per em) text gets by default. */
 export const DEFAULT_FONT_SIZE = 16;
+
+export type FontFamily = "sans-serif" | "serif" | "monospace";
+const FAMILIES: Record<FontFamily, number> = { "sans-serif": 0, monospace: 1, serif: 2 };
+
+/**
+ * The number the text intrinsics take for a font: DejaVu Sans, Sans Mono or
+ * Serif, regular, bold, italic or bold italic.
+ */
+export function font(family: FontFamily, bold: boolean, italic: boolean): number {
+  return (FAMILIES[family] ?? 0) * 4 + (bold ? 1 : 0) + (italic ? 2 : 0);
+}
+export const DEFAULT_FONT = 0;
 
 export type Screen = { width: number; height: number };
 
@@ -20,6 +43,14 @@ export const text = fbText;
 /** How far `text` would advance the pen. */
 export const textWidth = fbTextWidth;
 export const lineHeight = fbLineHeight;
+/** Whether `s` is a right-to-left paragraph (its first strong character is). */
+export const isRtl = (s: string): boolean => fbTextDirection(s) === 1;
+/**
+ * Draws a line of a paragraph made of differently styled pieces,
+ * [text, fg, bg, font, ...], shaped and bidi-reordered together;
+ * right-to-left lines align to the right of `width`.
+ */
+export const textLine = fbTextLine;
 export const present = fbPresent;
 /** Limits drawing to a rectangle; with no arguments, to the whole screen. */
 export const clip = fbClip;
