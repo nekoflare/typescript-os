@@ -10,12 +10,10 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "clsx": "^2.1.1",
     "js-chess-engine": "1.0.3",
     "mitt": "^3.0.1",
     "react": "19.3",
     "react-reconciler": "^0.34.0",
-    "tinyqueue": "^3.0.0",
     "zustand": "^5.1.0"
   }
 }

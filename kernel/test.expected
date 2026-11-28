@@ -1,39 +1,11 @@
 Hello from TypeScript!
 fib(20) = 6765, 0.1 + 0.2 = 0.30000000000000004
---- clsx, straight from npm ---
-strings are joined
-falsy values vanish
-objects keep truthy keys
-arrays nest as deep as you like
-numbers 1 2 3
-empty: "" ""
---- a button component ---
-<button class="btn btn-primary">Boot</button>
-<button class="btn btn-danger btn-lg btn-loading">Reboot</button>
-<button class="btn btn-ghost btn-sm btn-disabled">Panic</button>
---- a status board ---
-<ul class="board">
-  <li class="subsystem up">limine</li>
-  <li class="subsystem up">serial</li>
-  <li class="subsystem up warn warn-2">gc</li>
-  <li class="subsystem down warn">network</li>
-</ul>
 --- mitt, straight from npm ---
 irq 0 (tick 1)
 [info] timer armed
 irq 1 (tick 2)
 shutting down (once)
 events seen: irq=3 log=1 shutdown=2; 4 types registered
---- tinyqueue, straight from npm ---
-5 tasks queued, next up: init#2
-schedule: init#2 shell#3 net#5 logger#4 shell#3 shell#3 idle#1
-t+   5ms watchdog
-t+   5ms poll keyboard
-t+  50ms gc tick
-t+ 190ms blink cursor
-t+ 750ms flush log
-sorted: min=1 second=3 rest=7,19,23,42,88
-TinyQueue is a function; a heap is a TinyQueue: true
 --- React 19, straight from npm ---
 -- commit 1 --
 ┌─ React 19 in the jsos kernel ──┐
@@ -233,7 +205,7 @@ script: paint asks: Paint | Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 script: paint closed: true
 wm: open Packages
-script: packages window lists react-reconciler, js-chess-engine, react, scheduler, zustand, tinyqueue, clsx, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
+script: packages window lists react-reconciler, js-chess-engine, react, scheduler, zustand, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
@@ -243,8 +215,6 @@ terminal: ├── js-chess-engine@1.0.3  MIT, 45.9 KiB
 terminal: ├── react@19.3.1  MIT, 19.8 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
 terminal: ├── zustand@5.1.0  MIT, 1.7 KiB
-terminal: ├── tinyqueue@3.0.0  ISC, 1.4 KiB
-terminal: ├── clsx@2.1.1  MIT, 503 B
 terminal: └── mitt@3.0.1  MIT, 476 B
 terminal: 7 more build it: npm ls --all
 terminal: 
