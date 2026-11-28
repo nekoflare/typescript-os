@@ -78,7 +78,7 @@ function Meter({ fraction, label, testID }: { fraction: number; label: string; t
   const rows = Math.max(0, Math.floor(h / 3));
   const lit = Math.round(Math.max(0, Math.min(1, fraction)) * rows);
   return (
-    <Well style={{ width: 70, flexGrow: 0, alignSelf: "stretch" }}>
+    <Well>
       <View style={{ flexGrow: 1, alignItems: "center", paddingTop: 5, paddingBottom: 2, gap: 3 }}>
         <View style={{ flexGrow: 1, width: 33 }} onLayout={(r) => r.h !== h && setH(r.h)}>
           {Array.from({ length: rows }, (_, i) => {
@@ -236,6 +236,26 @@ function DialogButton({ children, onClick, testID, disabled }: { children: strin
 
 // ---- Menus ----
 
+/** A label with its access key (the letter after "&") underlined, as Windows draws menu names. */
+function Mnemonic({ label }: { label: string }) {
+  const C = useColors();
+  const at = label.indexOf("&");
+  if (at < 0) return <Text style={{ fontSize: 13 }}>{label}</Text>;
+  const before = label.slice(0, at);
+  const key = label[at + 1];
+  const after = label.slice(at + 2);
+  return (
+    <View style={{ flexDirection: "row" }}>
+      {before ? <Text style={{ fontSize: 13 }}>{before}</Text> : null}
+      <View>
+        <Text style={{ fontSize: 13 }}>{key}</Text>
+        <View style={{ position: "absolute", left: 0, right: 0, bottom: 1, height: 1, backgroundColor: C.text }} />
+      </View>
+      {after ? <Text style={{ fontSize: 13 }}>{after}</Text> : null}
+    </View>
+  );
+}
+
 type MenuItem = { label: string; onClick?: () => void; checked?: boolean; separator?: boolean; testID?: string };
 
 /** A drop-down menu at `at` (absolute position props). */
@@ -332,11 +352,11 @@ function TabButton({ label, selected, onClick, onPlace }: { label: string; selec
       onMouseDown={onClick}
       onLayout={(r) => onPlace(r.x, r.w)}
     >
-      {selected ? null : <TabFace label="" selected={false} style={{ left: 0, right: 0, top: 4, bottom: 0 }} />}
-      {/* The selected tab's face, drawn over the row, covers this. */}
+      {/* Sizes the tab; a face is drawn over it (the selected one's by the row, over its neighbors). */}
       <Text numberOfLines={1} style={{ fontSize: 13 }}>
         {label}
       </Text>
+      {selected ? null : <TabFace label={label} selected={false} style={{ left: 0, right: 0, top: 4, bottom: 0 }} />}
     </View>
   );
 }
@@ -441,7 +461,7 @@ function Performance({ d }: { d: Data }) {
   const row: Style = { flexDirection: "row", gap: 8 };
   return (
     <View style={{ flexGrow: 1, gap: 6 }}>
-      <View style={{ ...row, height: 90 }}>
+      <View style={{ ...row, flexGrow: 1, minHeight: 90 }}>
         <Group label="CPU Usage" style={{ width: 86 }}>
           <Meter testID="tm-cpu" fraction={d.cpuNow / 100} label={`${Math.round(d.cpuNow)} %`} />
         </Group>
@@ -449,7 +469,7 @@ function Performance({ d }: { d: Data }) {
           <Graph values={s.cpu} count={s.count} max={100} color={GREEN} />
         </Group>
       </View>
-      <View style={{ ...row, height: 90 }}>
+      <View style={{ ...row, flexGrow: 1, minHeight: 90 }}>
         <Group label="Heap Usage" style={{ width: 86 }}>
           <Meter testID="tm-heap" fraction={g.heap ? g.inUse / g.heap : 0} label={`${MB(g.inUse)} MB`} />
         </Group>
@@ -571,10 +591,10 @@ export function TaskManager({ id }: AppProps) {
 
   const newTaskItems: MenuItem[] = APPS.filter((a) => a.id !== "taskmgr").map((a) => ({ label: a.title, onClick: () => wm.open(a.id), testID: `tm-run-${a.id}` }));
   const MENUS: { name: string; items: MenuItem[] }[] = [
-    { name: "File", items: [{ label: "New Task (Terminal)", onClick: () => wm.open("terminal") }, { separator: true, label: "" }, { label: "Exit Task Manager", onClick: () => wm.close(id), testID: "tm-exit" }] },
-    { name: "Options", items: [{ label: "Minimize On Use", checked: minimizeOnUse, onClick: () => setMinimizeOnUse((v) => !v) }] },
+    { name: "&File", items: [{ label: "New Task (Terminal)", onClick: () => wm.open("terminal") }, { separator: true, label: "" }, { label: "Exit Task Manager", onClick: () => wm.close(id), testID: "tm-exit" }] },
+    { name: "&Options", items: [{ label: "Minimize On Use", checked: minimizeOnUse, onClick: () => setMinimizeOnUse((v) => !v) }] },
     {
-      name: "View",
+      name: "&View",
       items: [
         { label: "Refresh Now", onClick: take, testID: "tm-refresh" },
         { separator: true, label: "" },
@@ -586,8 +606,8 @@ export function TaskManager({ id }: AppProps) {
         { label: "Collect Garbage", onClick: () => (gc(), take()) },
       ],
     },
-    { name: "Shut Down", items: [{ label: "Turn Off Computer", onClick: () => wm.shutdown() }] },
-    { name: "Help", items: [{ label: "About jsOS", onClick: () => wm.open("about") }] },
+    { name: "Sh&ut Down", items: [{ label: "Turn Off Computer", onClick: () => wm.shutdown() }] },
+    { name: "&Help", items: [{ label: "About jsOS", onClick: () => wm.open("about") }] },
     { name: "New Task", items: newTaskItems },
   ];
   const open = MENUS.find((m) => m.name === menu);
@@ -614,7 +634,7 @@ export function TaskManager({ id }: AppProps) {
         {MENUS.filter((m) => m.name !== "New Task").map((m) => (
           <View
             key={m.name}
-            testID={`tm-menu-${m.name}`}
+            testID={`tm-menu-${m.name.replace("&", "")}`}
             style={{
               paddingX: 6,
               height: 18,
@@ -628,7 +648,7 @@ export function TaskManager({ id }: AppProps) {
             onMouseEnter={() => menu !== null && menu !== "New Task" && setMenu(m.name)}
             onLayout={(r) => setMenuX((x) => (x[m.name] === r.x ? x : { ...x, [m.name]: r.x }))}
           >
-            <Text style={{ fontSize: 13 }}>{m.name}</Text>
+            <Mnemonic label={m.name} />
           </View>
         ))}
       </View>

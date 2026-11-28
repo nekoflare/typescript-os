@@ -197,7 +197,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Page allocator: the largest usable region, bumped, with freed ranges on an address-ordered free list (merged, first fit), so the GC's blocks are reused
 - [ ] Only the largest usable memory region is used
 - [ ] Known bug (since 0faba13): in the modern look, System Monitor's and About's content sticks out of their windows (16 and 5 px; `render:` lines in `make test`, so it fails); the default window sizes fit the classic look only
-- [ ] Task Manager: no per-app CPU or memory (one address space, one thread: apps show CPU 00 and "shared" memory), no kernel/user split for the CPU graph's red line, "PF Usage" etc. relabeled to the GC heap; the history graphs are built from 1-pixel boxes (an `fbLine` intrinsic would be cheaper); menu items have no keyboard access or underlined mnemonics
+- [ ] Task Manager: no per-app CPU or memory (one address space, one thread: apps show CPU 00 and "shared" memory), no kernel/user split for the CPU graph's red line, "PF Usage" etc. relabeled to the GC heap; the history graphs are built from 1-pixel boxes (an `fbLine` intrinsic would be cheaper); the menu bar underlines its access keys but Alt+letter does nothing yet, and drop-down items have no mnemonics
+- [ ] `make test` fails since 56f9ba7 or earlier (before the Task Manager tab fix): in the modern look, react-fb reports a 490x552 box in win-monitor sticking out 16 px at the bottom and a 490x411 box in win-about sticking out 5 px
 - [ ] IDT and exception handlers: a CPU fault now triple-faults (QEMU with `-no-reboot` just exits)
 - [ ] Interrupt handlers must save/restore SSE/AVX state (`xsave`): all code, runtime included, uses vector registers
 - [ ] Intrinsics: port I/O, MMIO / volatile access, inline asm, interrupts (serial is in C until then)

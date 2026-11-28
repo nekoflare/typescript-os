@@ -151,7 +151,7 @@ export type Props = {
   ref?: Ref<unknown>;
   /** Finds the box for scripted input (findByTestId). */
   testID?: string;
-  /** Called (after the commit) with where layout put the box, when its size or place in its parent changes. */
+  /** Called (after the commit) with the box's place in its parent, when its size or that place changes. */
   onLayout?: (rect: Rect) => void;
   /** Takes the keyboard focus when it appears, or when this turns true. */
   autoFocus?: boolean;
@@ -746,8 +746,8 @@ function diff(b: Box, L: Layer | null, all = false): void {
   const sh = b.style.shadow ?? 0;
   const onLayout = b.props.onLayout;
   if (onLayout !== undefined && !sameRect(b.reported, b.rel)) {
-    const r = b.rect;
-    b.reported = b.rel;
+    const r = b.rel;
+    b.reported = r;
     layouts.push(() => onLayout(r));
   }
   if (L === null && b.props.layer) {
