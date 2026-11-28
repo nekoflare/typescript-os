@@ -1,8 +1,8 @@
 //! Lowers the oxc AST to textual LLVM IR.
 //!
 //! Every JS value is an `i64` (NaN-boxed, see runtime/src/value.h). Operators
-//! are calls into the runtime for now; LLVM inlines and optimises them later
-//! once the runtime is linked as bitcode.
+//! are calls to inline helpers (fastpath.rs) that compute on numbers in place
+//! and call the runtime for anything else.
 //!
 //! Functions. Every JS function compiles to
 //!   `i64 @code(i64 %callee, i64 %this, i64 %argc, ptr %argv)`
@@ -782,8 +782,11 @@ impl<'s> Compiler<'s> {
     }
 
     pub fn compile(mut self, program: &Program) -> Result<String> {
-        for d in RUNTIME_DECLS {
+        for d in RUNTIME_DECLS.iter().chain(crate::fastpath::DECLS) {
             self.module.declare(d);
+        }
+        for f in crate::fastpath::helpers() {
+            self.module.add_function(f);
         }
         for (name, arity) in INTRINSICS {
             let params = vec!["i64"; *arity].join(", ");
@@ -1908,7 +1911,7 @@ impl<'s> Compiler<'s> {
                 continue;
             };
             let v = self.expr(cx, test)?;
-            let eq = cx.fb.value(&format!("call i64 @jsos_strict_eq(i64 {disc}, i64 {v})"));
+            let eq = cx.fb.value(&format!("call i64 @jsos.strict_eq(i64 {disc}, i64 {v})"));
             let hit = cx.fb.value(&format!("icmp eq i64 {eq}, {}", c(TRUE)));
             let next_l = cx.fb.label("switch.test");
             cx.fb.terminate(&format!("br i1 {hit}, label %{}, label %{next_l}", bodies[i]));
@@ -2159,8 +2162,7 @@ impl<'s> Compiler<'s> {
     }
 
     fn truthy(&mut self, cx: &mut FnCtx, v: &str) -> String {
-        let t = cx.fb.value(&format!("call i32 @jsos_truthy(i64 {v})"));
-        cx.fb.value(&format!("icmp ne i32 {t}, 0"))
+        cx.fb.value(&format!("call i1 @jsos.truthy(i64 {v})"))
     }
 
     /// `e`, naming it `name` if it is an anonymous function.
@@ -2233,7 +2235,7 @@ impl<'s> Compiler<'s> {
                     span: b.span,
                     message: format!("operator `{}` is not supported yet", b.operator.as_str()),
                 })?;
-                cx.fb.value(&format!("call i64 @jsos_{op}(i64 {l}, i64 {r})"))
+                cx.fb.value(&format!("call i64 {}(i64 {l}, i64 {r})", op_fn(op)))
             }
             Expression::UnaryExpression(u) if u.operator == UnaryOperator::Typeof => {
                 if let Some(name) = self.static_typeof(cx, &u.argument) {
@@ -2273,7 +2275,7 @@ impl<'s> Compiler<'s> {
                     UnaryOperator::Void => return Ok(c(UNDEFINED)),
                     op => return err(u.span, format!("operator `{}` is not supported yet", op.as_str())),
                 };
-                cx.fb.value(&format!("call i64 @jsos_{f}(i64 {v})"))
+                cx.fb.value(&format!("call i64 {}(i64 {v})", op_fn(f)))
             }
             Expression::LogicalExpression(l) => self.logical(cx, l)?,
             Expression::ConditionalExpression(ce) => {
@@ -2317,7 +2319,7 @@ impl<'s> Compiler<'s> {
                     })?;
                     let old = self.load_place(cx, &place)?;
                     let r = self.expr(cx, &a.right)?;
-                    cx.fb.value(&format!("call i64 @jsos_{op}(i64 {old}, i64 {r})"))
+                    cx.fb.value(&format!("call i64 {}(i64 {old}, i64 {r})", op_fn(op)))
                 };
                 self.store_place(cx, &place, &value)?;
                 value
@@ -2331,10 +2333,10 @@ impl<'s> Compiler<'s> {
                     },
                 };
                 let old = self.load_place(cx, &place)?;
-                let old = cx.fb.value(&format!("call i64 @jsos_to_number(i64 {old})"));
+                let old = cx.fb.value(&format!("call i64 @jsos.to_number(i64 {old})"));
                 let op = if u.operator == UpdateOperator::Increment { "add" } else { "sub" };
                 let one = c(number_bits(1.0));
-                let new = cx.fb.value(&format!("call i64 @jsos_{op}(i64 {old}, i64 {one})"));
+                let new = cx.fb.value(&format!("call i64 @jsos.{op}(i64 {old}, i64 {one})"));
                 self.store_place(cx, &place, &new)?;
                 if u.prefix { new } else { old }
             }
@@ -3219,6 +3221,16 @@ fn is_loop(stmt: &Statement) -> bool {
             | Statement::ForInStatement(_)
             | Statement::ForOfStatement(_)
     )
+}
+
+/// The function to call for a runtime operator: its inline fast path
+/// (fastpath.rs) if it has one.
+fn op_fn(op: &str) -> String {
+    if crate::fastpath::BINARY.contains(&op) || crate::fastpath::UNARY.contains(&op) {
+        format!("@jsos.{op}")
+    } else {
+        format!("@jsos_{op}")
+    }
 }
 
 fn binary_op(op: BinaryOperator) -> Option<&'static str> {

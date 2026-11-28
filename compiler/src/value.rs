@@ -1,6 +1,6 @@
 //! NaN-boxed value constants. Keep in sync with runtime/src/value.h.
 
-const TAG_SPECIAL: u64 = 0xFFF9 << 48;
+pub const TAG_SPECIAL: u64 = 0xFFF9 << 48;
 
 pub const UNDEFINED: u64 = TAG_SPECIAL;
 pub const NULL: u64 = TAG_SPECIAL | 1;

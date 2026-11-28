@@ -81,7 +81,7 @@ impl ModuleBuilder {
         out += &self.functions.join("\n\n");
         // No red zone: the same code runs in the kernel, where interrupts
         // would clobber it (clang's -mno-red-zone only affects C sources).
-        out += "\n\nattributes #0 = { noredzone }\n";
+        out += "\n\nattributes #0 = { noredzone }\nattributes #1 = { alwaysinline noredzone }\n";
         out
     }
 }

@@ -184,7 +184,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] test262 harness
 - [x] x86-64 data layout in the emitted IR; code generated for x86-64-v3 via `-march`
 - [x] Target triple left to clang (host tests vs the kernel's `x86_64-unknown-none-elf`): the same IR works for both. Functions are `noredzone` because clang's `-mno-red-zone` doesn't apply to `.ll` input
-- [ ] Optimisations: type-specialised fast paths, inline number ops
+- [x] Inline number fast paths (`compiler/src/fastpath.rs`): arithmetic, `%` on integers below 2^53, comparisons, `===`/`==`, bitwise ops and shifts (operands below 2^63), unary `-`/`+`/`~`/`!`, `++`/`--`, compound assignment and truthiness compute in place when the operands are numbers (`===` also when neither is a cell), and call the runtime otherwise. About 6x on a scalar integer loop
+- [ ] Optimisations: values are still boxed between operations (no type inference), so each operation re-checks its operands' tags; property and element access are runtime calls
 
 ## Kernel / boot
 
