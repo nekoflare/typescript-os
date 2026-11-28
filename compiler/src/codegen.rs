@@ -67,7 +67,6 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("timeNow", 0),
     ("wallClock", 0),
     ("bootOption", 1),
-    ("shutdown", 0),
     ("machineInfo", 0),
     ("gcStats", 0),
     ("inputPoll", 0),

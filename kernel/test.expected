@@ -95,6 +95,14 @@ TinyQueue is a function; a heap is a TinyQueue: true
 └────────────────────────────────┘
 churned 20000 strings
 Hello from TypeScript!
+ACPI 1 (BOCHS), RSDT: FACP APIC HPET MCFG WAET DSDT
+MADT: LAPIC at 0xfee00000, CPUs (APIC IDs) 0, 8259 PICs
+MADT: IOAPIC 0 at 0xfec00000, GSIs from 0
+MADT: overrides IRQ 0 -> GSI 2, IRQ 5 -> GSI 5 (high, level), IRQ 9 -> GSI 9 (high, level), IRQ 10 -> GSI 10 (high, level), IRQ 11 -> GSI 11 (high, level)
+MADT: NMI on LINT1 of every CPU
+MCFG: ECAM at 0xb0000000, segment 0, buses 0-255
+FADT: SCI IRQ 9, PM1a control io 0x604, S5 sleep type 0, 8042, reset register
+HPET at 0xfed00000
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 wm: open Terminal

@@ -1,5 +1,6 @@
 import { gc, print } from "jsos:intrinsics";
 import { clsxDemo } from "./clsx-demo";
+import { acpi, describeAcpi } from "./hw/acpi";
 import { mittDemo } from "./mitt-demo";
 import { reactDemo } from "./react-demo";
 import { desktop } from "./shell";
@@ -30,5 +31,7 @@ reactDemo();
 print(`churned ${churn(20000)} strings`);
 gc();
 print(banner);
+const tables = acpi();
+for (const line of tables ? describeAcpi(tables) : ["no ACPI"]) print(line);
 // Last: interactive, it never returns.
 desktop();

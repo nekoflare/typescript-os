@@ -96,9 +96,7 @@ declare module "jsos:intrinsics" {
   export function wallClock(): number;
   /** The string QEMU was given as `-fw_cfg name=opt/jsos/<name>,string=...`, if any. */
   export function bootOption(name: string): string | undefined;
-  /** Powers the machine off (ACPI in QEMU). */
-  export function shutdown(): never;
-  export function machineInfo(): { cpu: string; memory: number; tscHz: number };
+    export function machineInfo(): { cpu: string; memory: number; tscHz: number };
   export function gcStats(): { heap: number; live: number; inUse: number; collections: number };
   /** The next keyboard or pointer event, if there is one. */
   export function inputPoll():

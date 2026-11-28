@@ -25,6 +25,11 @@ export function cpuidRegs(leaf: number, subleaf = 0): [number, number, number, n
   return [cpuid(leaf, subleaf, 0), cpuid(leaf, subleaf, 1), cpuid(leaf, subleaf, 2), cpuid(leaf, subleaf, 3)];
 }
 
+/** Maps a device register at physical `addr` (uncached), for physRead/physWrite. */
+export function mapPhysRegister(addr: number, length: number): void {
+  mapPhys(addr, length, true);
+}
+
 /** Whether bit `n` (0-31) of `v` is set. */
 export const bit = (v: number, n: number): boolean => ((v >>> n) & 1) === 1;
 

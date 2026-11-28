@@ -1,5 +1,5 @@
 // The machine: time (the TSC, calibrated against the PIT, and the CMOS
-// real-time clock), boot options from QEMU's fw_cfg, power off, and what the
+// real-time clock), boot options from QEMU's fw_cfg, and what the
 // kernel knows about the CPU and memory. Behind kernel-internal intrinsics.
 #include <stddef.h>
 #include <stdint.h>
@@ -132,16 +132,6 @@ jsval jsos_intrinsic_bootOption(jsval vname) {
     return jsos_string_latin1(buf, size);
   }
   return JS_UNDEFINED;
-}
-
-// ---------------------------------------------------------------- power
-
-// shutdown(): ACPI power off as QEMU's q35 chipset does it (PM1a control at
-// 0x604), then isa-debug-exit for tests; halts if neither worked.
-jsval jsos_intrinsic_shutdown(void) {
-  outw(0x604, 0x2000);
-  outb(0xF4, 0);
-  for (;;) __asm__ volatile("cli; hlt");
 }
 
 // ---------------------------------------------------------------- what we're running on

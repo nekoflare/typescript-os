@@ -1,8 +1,9 @@
 // The desktop shell: React on the framebuffer, with the keyboard and mouse.
 // Booted normally it runs forever in real time; with -fw_cfg opt/jsos/script
 // (make test) it runs ./script on the virtual clock and returns.
-import { bootOption, fbCursor, print, shutdown } from "jsos:intrinsics";
+import { bootOption, fbCursor, print } from "jsos:intrinsics";
 import { screen } from "../fb";
+import { powerOff } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
 import { machineHost } from "../input";
 import { render } from "../react-fb";
@@ -24,7 +25,7 @@ export function desktop(): void {
   let root: Root | null = null;
   const onShutdown = () => {
     log("shell", "shutting down");
-    if (!scripted) shutdown();
+    if (!scripted) powerOff();
     else if (root !== null) root.unmount();
   };
   root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} />, {
