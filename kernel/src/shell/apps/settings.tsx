@@ -73,7 +73,7 @@ export function Settings(_props: AppProps) {
           </View>
           <View style={{ height: 4 }} />
           <Heading>Wallpaper</Heading>
-          <View style={{ flexDirection: "row", gap: 10 }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
             {wallpapersFor(theme.look).map((w) => (
               <View
                 key={w.name}
