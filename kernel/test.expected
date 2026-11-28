@@ -88,9 +88,16 @@ fb commit 5: repainted 1 rects, 4.6% of the screen
 │ │ * gc       pid 4 cpu 0 │     │
 │ └────────────────────────┘     │
 └────────────────────────────────┘
-fb commit 6: repainted 1 rects, 100% of the screen
+fb commit 6: repainted 5 rects, 1.6% of the screen
 -- commit 6 --
-(nothing on screen)
-React gave up on the tree: Error: kernel panic (just kidding)
+┌─ React 19 in the jsos kernel ──┐
+│ uptime 5s                      │
+│ 3 tasks, 35 cpu, t=5000ms      │
+│ ┌─ tasks ────────────────┐     │
+│ │ o react    pid 3 cpu 21│     │
+│ │ o serial   pid 2 cpu 14│     │
+│ │ o gc       pid 4 cpu 0 │     │
+│ └────────────────────────┘     │
+└────────────────────────────────┘
 churned 20000 strings
 Hello from TypeScript!

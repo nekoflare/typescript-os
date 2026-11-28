@@ -1,6 +1,6 @@
 // Shows off React 19 (react + react-reconciler, unmodified from npm) running
 // in the kernel: function components, hooks, context, keyed lists, effects
-// with timers, automatic batching, and a component that throws. The same App
+// with timers and automatic batching. The same App
 // is rendered twice: on the framebuffer by ./react-fb, and to the serial
 // console by ./react-text (which is what test.expected checks). The two
 // renderers have different host components, so App draws through the
@@ -67,18 +67,20 @@ function TaskRow({ task }: { task: Task }) {
   );
 }
 
+// How many (virtual) seconds the demo runs. Time is virtual until the kernel
+// has a timer interrupt, so a timer that kept re-arming would never let the
+// event loop (and the kernel) finish.
+const SECONDS = 5;
+
 function Uptime() {
   const { Line } = useContext(UIContext);
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
+    if (seconds >= SECONDS) return;
     const id = setTimeout(() => setSeconds(seconds + 1), 1000);
     return () => clearTimeout(id);
   }, [seconds]);
   return <Line>uptime {seconds}s</Line>;
-}
-
-function Panic(): never {
-  throw new Error("kernel panic (just kidding)");
 }
 
 function App() {
@@ -120,21 +122,8 @@ function App() {
             <TaskRow key={t.pid} task={t} />
           ))}
         </Frame>
-        {step >= 5 && <Panic />}
       </Frame>
     </Bullet.Provider>
-  );
-}
-
-// What the screen shows once React has unmounted App.
-function PanicScreen({ error }: { error: unknown }) {
-  return (
-    <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}>
-      <View style={{ backgroundColor: 0xf38ba8, padding: 16, gap: 8 }}>
-        <Text style={{ color: BG }}>React gave up on the tree</Text>
-        <Text style={{ color: BG }}>{String(error)}</Text>
-      </View>
-    </View>
   );
 }
 
@@ -151,7 +140,6 @@ export function reactDemo(): void {
       </UIContext.Provider>,
       {
         background: BG,
-        onUncaughtError: (error) => renderFb(<PanicScreen error={error} />, { background: BG }),
         onCommit: ({ commit, rects, pixels }) =>
           print(`fb commit ${commit}: repainted ${rects} rects, ${Math.round((pixels / area) * 1000) / 10}% of the screen`),
       },
