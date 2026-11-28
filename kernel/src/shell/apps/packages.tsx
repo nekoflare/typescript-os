@@ -40,7 +40,7 @@ function Bundled({ p, biggest }: { p: BundledPackage; biggest: number }) {
         </Text>
         <License name={p.license} />
         <View style={{ flexGrow: 1 }} />
-        <Text style={{ fontFamily: "monospace", fontSize: 13, color: theme.accent }}>{bytes(p.bytes)}</Text>
+        <Text style={{ fontSize: 13, color: theme.accent }}>{bytes(p.bytes)}</Text>
       </View>
       <View style={{ height: 4, backgroundColor: C.surface0, borderRadius: 2 }}>
         <View style={{ height: 4, width: `${(p.bytes / biggest) * 100}%`, minWidth: 2, backgroundColor: theme.accent, borderRadius: 2 }} />
