@@ -10,6 +10,7 @@ import { ps2EnableInterrupts, ps2Init, ps2Pending, ps2Service } from "./hw/ps2";
 import type { Ps2Event } from "./hw/ps2";
 import { dispatchKey, dispatchPointer } from "./react-fb";
 import type { KeyInfo } from "./react-fb";
+import { useSystem } from "./store";
 
 // US layout: what printable keys type, unshifted and shifted.
 const PRINTABLE: Record<string, [string, string]> = {
@@ -78,12 +79,22 @@ export function lastInput(): number {
   return inputAt;
 }
 
+/** Where the pointer is, drawn there while the store says it is visible. */
+const pointer = { x: 0, y: 0 };
+
+function drawPointer(): void {
+  if (useSystem.getState().pointerVisible) fbCursor(pointer.x, pointer.y);
+  else fbCursor();
+}
+
 /** Hands PS/2 (and vmmouse) events to react-fb, drawing the pointer. */
 function deliver(events: Ps2Event[]): void {
   if (events.length > 0) inputAt = timeNow();
   for (const e of events) {
     if (e.type === "pointer") {
-      fbCursor(e.x, e.y);
+      pointer.x = e.x;
+      pointer.y = e.y;
+      drawPointer();
       dispatchPointer(e.x, e.y, e.buttons, e.wheel);
     } else {
       dispatchKey(e.down, keyInfo(e.code, e.down));
@@ -102,6 +113,15 @@ export function machineHost(): Host {
   // PS/2 and vmmouse are x86's: elsewhere there is no input yet.
   const ps2 =
     __JSOS_ARCH__ === "x86_64" ? ps2Init(s ? s.width : 1, s ? s.height : 1) : { present: false, wheel: false, vmmouse: false };
+  // The pointer starts in the middle of the screen.
+  if (s) {
+    pointer.x = s.width >> 1;
+    pointer.y = s.height >> 1;
+    drawPointer();
+    useSystem.subscribe((st, prev) => {
+      if (st.pointerVisible !== prev.pointerVisible) drawPointer();
+    });
+  }
   print(ps2.present ? `ps2: keyboard and mouse${ps2.wheel ? " (wheel)" : ""}${ps2.vmmouse ? ", vmmouse" : ""}` : "ps2: no controller");
   const irqs = interruptsRunning();
   if (__JSOS_ARCH__ === "x86_64" && irqs && ps2.present) {

@@ -2,7 +2,7 @@
 // Booted normally it runs forever in real time; with -fw_cfg opt/jsos/script
 // (make test) it runs ./script on the virtual clock and returns, checking
 // every repaint.
-import { bootOption, fbCursor, print, profileDump, profileStart } from "jsos:intrinsics";
+import { bootOption, print, profileDump, profileStart } from "jsos:intrinsics";
 import { screen } from "../fb";
 import { onPowerButton } from "../hw/events";
 import { powerOff } from "../hw/power";
@@ -67,7 +67,6 @@ export function desktop(): void {
     runEventLoop();
     return;
   }
-  fbCursor(s.width >> 1, s.height >> 1);
   setHost(machineHost());
   runEventLoop();
 }

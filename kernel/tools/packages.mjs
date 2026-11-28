@@ -62,7 +62,7 @@ const bundled = Object.keys(bytes)
   .sort((a, b) => b.bytes - a.bytes);
 
 const build = Object.entries(lockPackages)
-  .filter(([key, entry]) => key !== "" && entry.dev && !bytes[packageOf(key + "/")])
+  .filter(([key, entry]) => key !== "" && (entry.dev || entry.devOptional) && !bytes[packageOf(key + "/")])
   .map(([key, entry]) => {
     const name = packageOf(key + "/");
     // Optional platform packages for other machines aren't installed.
