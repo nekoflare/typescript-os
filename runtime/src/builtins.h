@@ -58,6 +58,7 @@ void jsos_map_iterator_init(void);  // map.c, after jsos_iterator_init
 void jsos_symbol_init(void);  // symbol.c
 void jsos_math_init(void);    // math.c
 void jsos_regexp_init(void);  // regexp.c
+void jsos_global_init(void);  // global.c
 void jsos_iterator_init(void);  // iterator.c
 // o[Symbol.toStringTag] = tag (read-only, as the spec defines them).
 void jsos_to_string_tag(jsval o, const char *tag);

@@ -106,13 +106,15 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Array patterns read arrays by index; anything else (strings, Maps, iterables) traps (should use the iterator protocol, which exists now)
 - [x] Destructuring in `for...of` heads and `catch` parameters
 - [ ] Destructuring in `for...in` heads
-- [ ] A global object (`globalThis`); the kernel's host globals are injected by esbuild instead
+- [x] A global object (`globalThis`, runtime/src/global.c): a name no scope binds is its property; reading a missing one throws a ReferenceError, `typeof` gives `"undefined"`, assigning to a missing one throws (no implicit globals). The kernel's host globals are injected by esbuild and also put on it, with `window` and `self`
+- [ ] The built-in constructors (`Object`, `Map`, ...) are read from runtime variables, not the global object, so replacing `globalThis.Map` (a polyfill) doesn't change what `Map` means
+- [ ] Global object lookups are linear property scans (see hidden classes below)
 - [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN`)
 - [x] `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `EvalError`, `URIError`: with or without `new`, `message`, `cause`, `name`, `Error.prototype.toString`, prototype chains, `[object Error]`
 - [ ] `Error.prototype.stack`, `Error.captureStackTrace`, `AggregateError`
 - [x] `Math`: abs, ceil, clz32, floor, fround, imul, max, min, pow, random (xorshift128+, fixed seed), round, sign, sqrt, trunc, the constants
 - [ ] `Math`: log/exp/sin/cos/atan2/hypot/cbrt/... (need correctly rounded or libm-quality implementations)
-- [ ] `JSON`, `globalThis`, `parseInt`/`parseFloat`, `encodeURIComponent` (React's production error messages use it), `Date`
+- [ ] `JSON`, `parseInt`/`parseFloat`, `encodeURIComponent` (React's production error messages use it), `Date`
 
 ### Operators
 - [x] `==` / `!=` for numbers, booleans, null, undefined
@@ -220,11 +222,11 @@ Decided (2026-11-28):
 Compiler/runtime gaps it needs:
 - [x] `class extends` / `super` (a DOM is `Node` > `Element` > `HTMLElement` > `HTMLDivElement`)
 - [x] RegExp matching and `String.prototype.replace/match/split` with RegExps (react-dom validates attribute names and hyphenates style names with RegExps; CSS libraries too)
-- [ ] `globalThis`/`window`/`document` globals (react-dom checks `typeof window` to decide whether it can use the DOM)
+- [x] `globalThis`/`window`/`self` globals (react-dom checks `typeof window` to decide whether it can use the DOM); `document` comes with the DOM
 - [ ] Hidden classes or hashed properties: styles and DOM nodes are property-heavy and lookups are linear scans
 
 DOM (TS, `kernel/src/dom/`):
-- [ ] Node tree: `Document`, `Element`, `Text`, `Comment`, `DocumentFragment`; appendChild/insertBefore/removeChild/replaceChild, parentNode/childNodes/firstChild/nextSibling, `textContent`, `nodeValue`
+- [ ] Node tree: `Document`, `Element`, `Text`, `Comment`, `DocumentFragment`; appendChild/insertBefore/removeChild/replaceChild, parentNode/childNodes/firstChild/nextSibling, `textContent`, `nodeValue`; `window.document`
 - [ ] Attributes, `id`, `className`/`classList`, `dataset`, `namespaceURI` (react-dom asks for it), `ownerDocument`
 - [ ] `element.style` as a `CSSStyleDeclaration` (setProperty/removeProperty, camelCase and custom properties)
 - [ ] Events: `EventTarget`, capture/target/bubble, `preventDefault`/`stopPropagation`, react-dom's delegation on the root container

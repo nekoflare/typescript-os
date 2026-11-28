@@ -1,0 +1,18 @@
+object true true
+undefined undefined
+true true true
+undefined NaN Infinity
+none
+42 number 42
+45 45
+true
+undefined none
+got
+hi you true
+object true undefined
+false
+local global
+undefined
+false true
+ReferenceError: nope is not defined
+ReferenceError: nope is not defined undefined

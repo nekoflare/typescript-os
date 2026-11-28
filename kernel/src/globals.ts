@@ -1,8 +1,10 @@
 // Globals the browser and Node give JS and npm packages expect: timers,
-// microtasks, performance.now() and console. jsosc has no global object
-// yet, so esbuild injects these (kernel/Makefile, --inject): a free
-// reference to `setTimeout` anywhere in the bundle becomes this module's
-// export.
+// microtasks, performance.now() and console. esbuild injects these
+// (kernel/Makefile, --inject): a free reference to `setTimeout` anywhere in
+// the bundle becomes this module's export, which is faster than a global
+// object lookup. They are also on the global object, for code that reads
+// `globalThis.setTimeout` or `window.setTimeout`, and the global object is
+// `window` and `self` as in a browser.
 //
 // Time is virtual until the kernel has a timer interrupt: runEventLoop()
 // runs the timers in order of their due time, jumping the clock forward to
@@ -70,3 +72,7 @@ export function runEventLoop(): void {
     runMicrotasks();
   }
 }
+
+const global = globalThis as unknown as Record<string, unknown>;
+global.window = global.self = globalThis;
+Object.assign(global, { setTimeout, clearTimeout, queueMicrotask, performance, console });

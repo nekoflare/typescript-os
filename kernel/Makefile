@@ -16,7 +16,7 @@ LIMINE_DIR ?= /usr/share/limine
 CLANG ?= clang
 LINKER ?= ld.lld
 
-RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath gc
+RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global gc
 PLATFORM := boot libc fb font
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \

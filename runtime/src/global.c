@@ -1,0 +1,73 @@
+// The global object (`globalThis`). Freestanding.
+//
+// jsosc compiles a module, so top-level declarations are not properties of
+// it. A name that no scope binds is looked up here: reading a missing one
+// throws a ReferenceError, `typeof` gives "undefined", and assigning to one
+// throws (strict mode, no implicit globals) unless the property exists.
+//
+// The built-in constructors are properties too, but the compiler reads them
+// from their `jsos_global_<name>` variables directly, so replacing
+// `globalThis.Map` doesn't change what `Map` means (see TODO.md).
+#include "builtins.h"
+
+jsval jsos_global_object;
+
+static void put(const char *name, jsval v, uint64_t attrs) {
+  uint32_t n = 0;
+  while (name[n]) n++;
+  jsos_define(jsos_global_object, jsos_string_latin1((const uint8_t *)name, n), v, attrs);
+}
+
+void jsos_global_init(void) {
+  extern jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String,
+      jsos_global_Number, jsos_global_Boolean, jsos_global_Map, jsos_global_Set, jsos_global_WeakMap,
+      jsos_global_WeakSet, jsos_global_Symbol, jsos_global_Math, jsos_global_RegExp, jsos_global_Error,
+      jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError, jsos_global_SyntaxError,
+      jsos_global_EvalError, jsos_global_URIError;
+  jsos_gc_add_root(&jsos_global_object);
+  jsos_global_object = jsos_object_new();  // [[Prototype]] is Object.prototype, as in browsers and node
+  put("globalThis", jsos_global_object, JSOS_ATTR_BUILTIN);
+  put("undefined", JS_UNDEFINED, 0);
+  put("NaN", jsos_num(__builtin_nan("")), 0);
+  put("Infinity", jsos_num(__builtin_inf()), 0);
+  const struct {
+    const char *name;
+    jsval *v;
+  } builtins[] = {
+      {"Object", &jsos_global_Object},
+      {"Function", &jsos_global_Function},
+      {"Array", &jsos_global_Array},
+      {"String", &jsos_global_String},
+      {"Number", &jsos_global_Number},
+      {"Boolean", &jsos_global_Boolean},
+      {"Symbol", &jsos_global_Symbol},
+      {"Map", &jsos_global_Map},
+      {"Set", &jsos_global_Set},
+      {"WeakMap", &jsos_global_WeakMap},
+      {"WeakSet", &jsos_global_WeakSet},
+      {"Math", &jsos_global_Math},
+      {"RegExp", &jsos_global_RegExp},
+      {"Error", &jsos_global_Error},
+      {"TypeError", &jsos_global_TypeError},
+      {"RangeError", &jsos_global_RangeError},
+      {"ReferenceError", &jsos_global_ReferenceError},
+      {"SyntaxError", &jsos_global_SyntaxError},
+      {"EvalError", &jsos_global_EvalError},
+      {"URIError", &jsos_global_URIError},
+  };
+  for (size_t i = 0; i < sizeof builtins / sizeof builtins[0]; i++) put(builtins[i].name, *builtins[i].v, JSOS_ATTR_BUILTIN);
+}
+
+// An unbound name: `msg` is "ReferenceError: name is not defined".
+jsval jsos_global_get(jsval key, const char *msg) {
+  if (!jsos_has_property(jsos_global_object, key)) jsos_throw_message(msg);
+  return jsos_get(jsos_global_object, key);
+}
+
+// `typeof name` for an unbound name: a missing one is undefined.
+jsval jsos_global_typeof(jsval key) { return jsos_typeof(jsos_get(jsos_global_object, key)); }
+
+void jsos_global_set(jsval key, jsval v, const char *msg) {
+  if (!jsos_has_property(jsos_global_object, key)) jsos_throw_message(msg);
+  jsos_set(jsos_global_object, key, v);
+}

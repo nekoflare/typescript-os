@@ -156,6 +156,9 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_derived_return(i64, i64)",
     "declare i64 @jsos_super_get(i64, i64, i64)",
     "declare i64 @jsos_call(i64, i64, i64, ptr)",
+    "declare i64 @jsos_global_get(i64, ptr)",
+    "declare i64 @jsos_global_typeof(i64)",
+    "declare void @jsos_global_set(i64, i64, ptr)",
 ];
 
 /// Built-in globals, read from `@jsos_global_<name>` (runtime/src/builtins.c)
@@ -2191,6 +2194,10 @@ impl<'s> Compiler<'s> {
                     let units: Vec<u16> = name.encode_utf16().collect();
                     return Ok(self.string_const(cx, &units));
                 }
+                if let Some(name) = self.unbound_name(cx, &u.argument) {
+                    let key = self.name_const(cx, name);
+                    return Ok(cx.fb.value(&format!("call i64 @jsos_global_typeof(i64 {key})")));
+                }
                 let v = self.expr(cx, &u.argument)?;
                 cx.fb.value(&format!("call i64 @jsos_typeof(i64 {v})"))
             }
@@ -2351,11 +2358,33 @@ impl<'s> Compiler<'s> {
             return None;
         }
         match name {
-            "undefined" | "NaN" | "Infinity" => None,
-            _ if BUILTIN_GLOBALS.contains(&name) => None,
             "Promise" => Some("function"),
-            _ => Some("undefined"),
+            _ => None,
         }
+    }
+
+    /// `name` when `e` is an identifier no scope binds that isn't read
+    /// specially (`undefined`, the built-in constructors): a global object
+    /// property.
+    fn unbound_name<'e>(&self, cx: &FnCtx, e: &'e Expression) -> Option<&'e str> {
+        let mut e = e;
+        while let Expression::ParenthesizedExpression(p) = e {
+            e = &p.expression;
+        }
+        let Expression::Identifier(id) = e else { return None };
+        let name = id.name.as_str();
+        if cx.lookup(name).is_some() || BUILTIN_GLOBALS.contains(&name) {
+            return None;
+        }
+        match name {
+            "undefined" | "NaN" | "Infinity" | "Promise" => None,
+            _ => Some(name),
+        }
+    }
+
+    fn name_const(&mut self, cx: &mut FnCtx, name: &str) -> String {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        self.string_const(cx, &units)
     }
 
     fn logical(&mut self, cx: &mut FnCtx, l: &LogicalExpression) -> Result<String> {
@@ -2840,12 +2869,13 @@ impl<'s> Compiler<'s> {
                 Ok(c(UNDEFINED))
             }
             name if BUILTIN_GLOBALS.contains(&name) => Ok(cx.fb.value(&format!("load i64, ptr @jsos_global_{name}"))),
-            // Not a compile error: JS only throws if this code runs (and
-            // `typeof name` doesn't), so code guarded by a check works.
+            // A property of the global object (runtime/src/global.c), or a
+            // ReferenceError when this code runs.
             name => {
                 let _ = span;
-                self.throw_message(cx, &format!("ReferenceError: {name} is not defined"));
-                Ok(c(UNDEFINED))
+                let key = self.name_const(cx, name);
+                let msg = self.module.cstring(&format!("ReferenceError: {name} is not defined"));
+                Ok(cx.fb.value(&format!("call i64 @jsos_global_get(i64 {key}, ptr {msg})")))
             }
         }
     }
@@ -2853,8 +2883,11 @@ impl<'s> Compiler<'s> {
     fn store_ident(&mut self, cx: &mut FnCtx, name: &str, span: Span, v: &str) -> Result<()> {
         let _ = span;
         let Some(b) = cx.lookup(name) else {
-            // Strict mode: no implicit globals.
-            self.throw_message(cx, &format!("ReferenceError: {name} is not defined"));
+            // An existing global object property; strict mode has no
+            // implicit globals, so anything else throws.
+            let key = self.name_const(cx, name);
+            let msg = self.module.cstring(&format!("ReferenceError: {name} is not defined"));
+            cx.fb.emit(&format!("call void @jsos_global_set(i64 {key}, i64 {v}, ptr {msg})"));
             return Ok(());
         };
         let b = b.clone();
