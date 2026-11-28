@@ -191,6 +191,10 @@ type Box = {
   reported: Rect | null;
   /** How far nudge() moved it from where layout puts it. */
   nudged: { x: number; y: number } | null;
+  /** Something inside it (or it) changed since the last frame, so the frame looks inside it. */
+  subtreeDirty: boolean;
+  /** This frame moved or changed it or something inside it (readLayout's answer, for diff). */
+  pending: boolean;
   /** Its style or text changed since it was last drawn. */
   dirty: boolean;
   /** For <text>: the wrapped lines (wrapped at width `wrapped`), their font size and font (of the line box), and direction. */
@@ -253,6 +257,8 @@ function newBox(kind: "view" | "text", props: Props, node: LayoutNode | null): B
     layer: null,
     reported: null,
     nudged: null,
+    subtreeDirty: true,
+    pending: true,
     dirty: true,
     lines: [],
     wrapped: -1,
@@ -323,11 +329,13 @@ function detach(child: Node): void {
   if (i >= 0) p.children.splice(i, 1);
   if (child.kind !== "raw" && p.node !== null && child.node !== null) removeChild(p.node, child.node);
   child.parent = null;
+  markUp(p);
 }
 
 function attach(parent: Box, child: Node, i: number): void {
   parent.children.splice(i, 0, child);
   child.parent = parent;
+  markUp(parent);
   if (child.kind !== "raw" && parent.kind === "view" && parent.node !== null && child.node !== null) insertChild(parent.node, child.node, i);
 }
 
@@ -353,7 +361,13 @@ function changed(n: Node): void {
   const b = owner(n);
   if (b === null) return;
   b.dirty = true;
+  markUp(b);
   if (b.kind === "text" && b.node !== null) markDirty(b.node);
+}
+
+/** The next frame looks inside `b` and its ancestors. (All the way up: a hidden box keeps its mark while its parent's goes.) */
+function markUp(b: Box | null): void {
+  for (let p = b; p !== null; p = p.parent) p.subtreeDirty = true;
 }
 
 /**
@@ -653,22 +667,35 @@ function measureText(id: number, width: number, widthMode: MeasureMode, height: 
 
 /**
  * Reads where Yoga put `b` and what is inside it (x, y: its parent's
- * screen position), and wraps text whose width or content changed.
+ * screen position), and wraps text whose width or content changed. Returns
+ * whether anything there moved or changed (and leaves that in `pending` for
+ * diff). It looks inside a box only if Yoga laid it out again (Yoga never
+ * lays out what is inside a box it didn't), it moved, or something inside
+ * changed.
  */
-function readLayout(b: Box, x: number, y: number, color: number, size: number, f: number): void {
+function readLayout(b: Box, x: number, y: number, color: number, size: number, f: number): boolean {
   const s = b.style;
   color = s.color ?? color;
   size = s.fontSize ?? size;
   f = fontOf(s, f);
+  let relaid = false;
   if (b.node !== null) {
     const r = result(b.node);
-    if (r !== undefined) b.rel = { x: r[0], y: r[1], w: r[2], h: r[3] };
+    if (r !== undefined) {
+      relaid = true;
+      const rel = b.rel;
+      if (rel.x !== r[0] || rel.y !== r[1] || rel.w !== r[2] || rel.h !== r[3]) b.rel = { x: r[0], y: r[1], w: r[2], h: r[3] };
+    }
   }
   const rel = b.rel;
   const r = b.rect;
   const nx = x + rel.x + (b.nudged !== null ? b.nudged.x : 0);
   const ny = y + rel.y + (b.nudged !== null ? b.nudged.y : 0);
-  if (r.x !== nx || r.y !== ny || r.w !== rel.w || r.h !== rel.h) b.rect = { x: nx, y: ny, w: rel.w, h: rel.h };
+  const moved = r.x !== nx || r.y !== ny || r.w !== rel.w || r.h !== rel.h;
+  if (moved) b.rect = { x: nx, y: ny, w: rel.w, h: rel.h };
+  let changed = moved || b.dirty || (b.props.onLayout !== undefined && b.reported !== b.rel);
+  const look = relaid || moved || b.subtreeDirty;
+  b.subtreeDirty = false;
   if (b.kind === "text") {
     const ins = inset(s);
     const inner = Math.max(0, b.rect.w - ins.left - ins.right);
@@ -680,9 +707,12 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
       b.font = f;
       b.rtl = isRtl(segs.map((seg) => seg.text).join(""));
     }
-    return;
+    b.pending = changed;
+    return changed;
   }
-  for (const k of b.children) if (k.kind !== "raw" && !k.hidden) readLayout(k, b.rect.x, b.rect.y, color, size, f);
+  if (look) for (const k of b.children) if (k.kind !== "raw" && !k.hidden && readLayout(k, b.rect.x, b.rect.y, color, size, f)) changed = true;
+  b.pending = changed;
+  return changed;
 }
 
 // ---- Painting ----
@@ -699,10 +729,14 @@ function local(r: Rect, L: Layer): Rect {
 }
 
 /**
- * Damages what moved or changed since the last commit (in the layer L it is
- * in, or on the screen) and records where everything is now.
+ * Damages what moved or changed since the last frame (in the layer L it is
+ * in, or on the screen) and records where everything is now. Skips what
+ * readLayout found unchanged, unless `all` (a new surface: everything in it
+ * is drawn anew).
  */
-function diff(b: Box, L: Layer | null): void {
+function diff(b: Box, L: Layer | null, all = false): void {
+  if (!b.pending && !all) return;
+  b.pending = false;
   const sh = b.style.shadow ?? 0;
   const onLayout = b.props.onLayout;
   if (onLayout !== undefined && !sameRect(b.reported, b.rel)) {
@@ -723,7 +757,7 @@ function diff(b: Box, L: Layer | null): void {
   b.drawn = r;
   b.drawnShadow = sh;
   b.dirty = false;
-  for (const k of visible(b)) diff(k, L);
+  for (const k of b.children) if (k.kind !== "raw" && !k.hidden) diff(k, L, all);
 }
 
 /** diff for a box with a surface: moving it damages the screen, not what is inside it. */
@@ -734,7 +768,8 @@ function diffLayer(b: Box, sh: number): void {
     damage(bounds);
   }
   let L = b.layer;
-  if (L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h) {
+  const fresh = L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h;
+  if (L === null || fresh) {
     // A new surface (or one of a new size): everything in it is painted anew.
     dropLayer(b);
     L = { surface: newSurface(bounds.w, bounds.h), bounds, damaged: [] };
@@ -748,7 +783,7 @@ function diffLayer(b: Box, sh: number): void {
   b.drawn = b.rect;
   b.drawnShadow = sh;
   b.dirty = false;
-  for (const k of visible(b)) diff(k, L);
+  for (const k of b.children) if (k.kind !== "raw" && !k.hidden) diff(k, L, fresh);
 }
 
 /** Repaints what is damaged in b's surface, and damages where that is on the screen. */
@@ -901,6 +936,7 @@ export function nudge(box: unknown, dx: number, dy: number): void {
   const now = b.nudged;
   if ((now !== null ? now.x : 0) === dx && (now !== null ? now.y : 0) === dy) return;
   b.nudged = dx || dy ? { x: dx, y: dy } : null;
+  markUp(b);
   if (screenContainer !== null) requestFrame(screenContainer);
 }
 
