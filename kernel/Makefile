@@ -30,8 +30,11 @@ CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 # C++ (Yoga and its glue): the host's libstdc++ headers, so a Linux target
 # (the same ABI), and none of what needs a C++ runtime: exceptions, RTTI,
 # thread-safe statics (platform/cxx.cpp has the rest). No static constructors
-# run, and Yoga needs none.
-CXXFLAGS := --target=x86_64-unknown-linux-gnu -std=c++20 -march=x86-64-v3 -O2 -g -DNDEBUG \
+# run, and Yoga needs none. _FORTIFY_SOURCE=0: hosts that turn it on by default
+# (Gentoo's clang, through a force-included header that only defines it when
+# it isn't defined yet) get glibc's inline stdio wrappers, which call __*_chk
+# functions the kernel doesn't have and clash with platform/cxx.cpp's vfprintf.
+CXXFLAGS := --target=x86_64-unknown-linux-gnu -std=c++20 -march=x86-64-v3 -O2 -g -DNDEBUG -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
 	-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-asynchronous-unwind-tables \
 	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
 	-mno-red-zone -mcmodel=kernel -Wall -Wextra -I $(YOGA_DIR)
