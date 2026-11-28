@@ -202,6 +202,8 @@ type Hold = { kind: "back" | "fwd" | "pageBack" | "pageFwd"; inside: boolean; ta
 /**
  * Windows 95's scroll bar, `length` long either way: arrows that repeat
  * while held, a dithered track that pages toward the pointer, a thumb to drag.
+ * Shorter than two arrows, the arrows share the length (as Windows squashes
+ * them), without their glyphs once there's no room for them.
  */
 export function ScrollBar({ vertical, length, view, content, pos, onScroll, line, testID }: {
   vertical: boolean;
@@ -216,7 +218,8 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
   const [hold, setHold] = useState<Hold | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const max = Math.max(0, content - view);
-  const track = Math.max(0, length - 32);
+  const arrowLen = Math.min(16, Math.max(0, Math.floor(length / 2)));
+  const track = Math.max(0, length - 2 * arrowLen);
   const raw = content > 0 ? Math.max(8, Math.round((track * view) / content)) : 0;
   const thumb = raw <= track ? raw : 0;
   const thumbAt = max > 0 ? Math.round((Math.min(pos, max) / max) * (track - thumb)) : 0;
@@ -293,8 +296,8 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
       <View
         testID={testID && `${testID}-${kind}`}
         style={{
-          width: 16,
-          height: 16,
+          width: vertical ? 16 : arrowLen,
+          height: vertical ? arrowLen : 16,
           flexShrink: 0,
           backgroundColor: FACE,
           alignItems: "center",
@@ -303,7 +306,7 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
         }}
         {...handlers(() => ({ kind, inside: true, target: 0 }))}
       >
-        <Pixels img={img} style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined} />
+        {arrowLen >= 10 ? <Pixels img={img} style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined} /> : null}
       </View>
     );
   };

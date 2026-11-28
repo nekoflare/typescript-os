@@ -303,6 +303,10 @@ export function Paint({ id, width, height }: AppProps) {
   if (needH && !needV) needV = contentH > frame.h - 16;
   const viewW = Math.max(0, frame.w - (needV ? 16 : 0));
   const viewH = Math.max(0, frame.h - (needH ? 16 : 0));
+  // No bar without room for one (before the first layout measures the
+  // frame, or in a window squeezed that small).
+  const showV = needV && viewH > 0;
+  const showH = needH && viewW > 0;
   const maxX = Math.max(0, contentW - viewW);
   const maxY = Math.max(0, contentH - viewH);
   const sx = needH ? clampInt(scroll.x, 0, maxX) : 0;
@@ -1317,17 +1321,17 @@ export function Paint({ id, width, height }: AppProps) {
         {preview !== null ? <Dotted x={ox + preview.x * zoom} y={oy + preview.y * zoom} w={Math.max(1, preview.w * zoom)} h={Math.max(1, preview.h * zoom)} /> : null}
         <Hover api={hover} />
       </View>
-      {needV ? (
+      {showV ? (
         <View style={{ position: "absolute", left: 2 + viewW, top: 2, width: 16, height: viewH }}>
           <ScrollBar vertical length={viewH} view={viewH} content={contentH} pos={sy} line={Math.max(8, viewH >> 4)} onScroll={(y) => setScroll((s) => ({ x: s.x, y }))} testID="paint-vscroll" />
         </View>
       ) : null}
-      {needH ? (
+      {showH ? (
         <View style={{ position: "absolute", left: 2, top: 2 + viewH, width: viewW, height: 16 }}>
           <ScrollBar vertical={false} length={viewW} view={viewW} content={contentW} pos={sx} line={Math.max(8, viewW >> 4)} onScroll={(x) => setScroll((s) => ({ x, y: s.y }))} testID="paint-hscroll" />
         </View>
       ) : null}
-      {needH && needV ? <View style={{ position: "absolute", left: 2 + viewW, top: 2 + viewH, width: 16, height: 16, backgroundColor: FACE }} /> : null}
+      {showH && showV ? <View style={{ position: "absolute", left: 2 + viewW, top: 2 + viewH, width: 16, height: 16, backgroundColor: FACE }} /> : null}
     </View>
   );
 

@@ -218,6 +218,15 @@ script: chess: Your move
 chess: you play G1-F3: Your move
 chess: jsOS plays F6-E4: Your move
 script: chess after undo: Your move
+wm: open Paint
+script: paint: For Help, click Help Topics on the Help Menu.
+script: paint selection 51x41 at 706,468
+script: paint moved selection 51x41 at 736,488
+script: paint zoomed: a horizontal scroll bar
+script: paint attributes dialog 350x196 at 501,393
+script: paint asks: Paint | Save changes to untitled? | Yes | No | Cancel
+wm: close untitled - Paint
+script: paint closed: true
 wm: open Packages
 script: packages window lists react-reconciler, js-chess-engine, react, scheduler, tinyqueue, clsx, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
 wm: focus Command Prompt
