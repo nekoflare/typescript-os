@@ -17,7 +17,7 @@ CLANG ?= clang
 LINKER ?= ld.lld
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global gc
-PLATFORM := boot libc fb font machine input hw
+PLATFORM := boot libc fb font machine input hw irq
 
 CFLAGS := --target=x86_64-unknown-none-elf -march=x86-64-v3 -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
@@ -84,6 +84,10 @@ build/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 build/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
+
+# Interrupt entry may land anywhere in compiled TypeScript, which keeps
+# doubles in XMM registers: irq.c mustn't touch them.
+build/platform/irq.o: CFLAGS += -mgeneral-regs-only
 
 build/jsos.elf: $(OBJS) linker.ld
 	$(LINKER) $(LDFLAGS) $(OBJS) -o $@

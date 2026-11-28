@@ -18,4 +18,8 @@ void jsos_fb_fill(int x, int y, int w, int h, uint32_t color);
 // packed, 255 = opaque) with its top left corner at (x, y).
 void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color);
 
+// Shows a fatal error over everything: a title and details (wrapped at
+// spaces), in the background color of a bad day.
+void jsos_fb_panic(const char *title, const char *details);
+
 #endif

@@ -1,7 +1,7 @@
 // Kernel platform layer (replaces runtime/src/host.c): Limine entry point,
 // memory for the GC heap, serial output, traps. The framebuffer is fb.c,
 // time and the machine machine.c, keyboard and mouse input.c, raw hardware
-// access for the TypeScript drivers hw.c.
+// access for the TypeScript drivers hw.c, the IDT and interrupts irq.c.
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/gc.h"
@@ -10,6 +10,7 @@
 #include "../../runtime/src/value.h"
 #include "fb.h"
 #include "hw.h"
+#include "irq.h"
 #include "io.h"
 #include "limine.h"
 #include "machine.h"
@@ -58,7 +59,7 @@ static void serial_write(const char *s, size_t n) {
   }
 }
 
-static void serial_puts(const char *s) {
+void jsos_serial_puts(const char *s) {
   size_t n = 0;
   while (s[n]) n++;
   serial_write(s, n);
@@ -67,9 +68,9 @@ static void serial_puts(const char *s) {
 // ---------------------------------------------------------------- runtime hooks
 
 _Noreturn void jsos_trap(const char *msg) {
-  serial_puts("jsos trap: ");
-  serial_puts(msg);
-  serial_puts("\n");
+  jsos_serial_puts("jsos trap: ");
+  jsos_serial_puts(msg);
+  jsos_serial_puts("\n");
   qemu_exit(1);
   halt();
 }
@@ -173,6 +174,7 @@ __attribute__((aligned(16))) uint8_t kernel_stack[STACK_SIZE];
 // Called by _start on kernel_stack with SSE and AVX enabled.
 __attribute__((used, noreturn)) void kmain(void) {
   serial_init();
+  jsos_idt_init();
   if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision)) jsos_trap("Limine base revision 6 not supported");
   heap_init();
   jsos_hw_init(hhdm_request.response->offset);

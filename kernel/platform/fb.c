@@ -423,3 +423,42 @@ jsval jsos_intrinsic_fbShadow(jsval vx, jsval vy, jsval vw, jsval vh, jsval vr, 
   touch(x0, y0, x1, y1);
   return JS_UNDEFINED;
 }
+
+// ---------------------------------------------------------------- panic
+
+jsval jsos_intrinsic_fbText(jsval vx, jsval vy, jsval vtext, jsval vfg, jsval vbg, jsval vsize, jsval vfont);  // font.c
+
+static jsval cstr(const char *s, size_t n) { return jsos_string_latin1((const uint8_t *)s, (uint32_t)n); }
+
+void jsos_fb_panic(const char *title, const char *details) {
+  if (!screen) return;
+  clip_x0 = clip_y0 = 0, clip_x1 = width, clip_y1 = height;
+  cursor_shown = 0;
+  jsos_fb_fill(0, 0, width, height, 0x2a0e18);
+  jsos_fb_fill(0, 0, width, 6, 0xf38ba8);
+  int x = 48, y = 48;
+  size_t n = 0;
+  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr("jsOS stopped", 12), js_from_double(0xf38ba8),
+                        JS_UNDEFINED, js_from_double(32), js_from_double(1));
+  y += 56;
+  while (title[n]) n++;
+  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr(title, n), js_from_double(0xcdd6f4), JS_UNDEFINED,
+                        js_from_double(18), js_from_double(0));
+  y += 40;
+  // The details, four words a line, in monospace.
+  for (const char *p = details; *p;) {
+    const char *end = p;
+    for (int words = 0; *end && words < 4; words++) {
+      while (*end && *end != ' ') end++;
+      while (*end == ' ') end++;
+    }
+    jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr(p, (size_t)(end - p)), js_from_double(0xbac2de),
+                          JS_UNDEFINED, js_from_double(16), js_from_double(4));
+    y += 24;
+    p = end;
+  }
+  y += 16;
+  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr("The machine is halted.", 22), js_from_double(0x9399b2),
+                        JS_UNDEFINED, js_from_double(16), js_from_double(0));
+  present_rect(0, 0, width, height);
+}

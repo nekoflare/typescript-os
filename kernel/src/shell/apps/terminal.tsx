@@ -2,7 +2,7 @@
 // completion, and commands that look at the machine and drive the desktop.
 import { acpi, describeAcpi } from "../../hw/acpi";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
-import { gc, gcStats, machineInfo, wallClock } from "jsos:intrinsics";
+import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { useReducer, useRef } from "react";
 import { font, lineHeight, textWidth } from "../../fb";
@@ -371,6 +371,13 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       const t = acpi();
       if (t === null) return c.out("acpi: no ACPI", C.red);
       for (const line of describeAcpi(t)) c.out(line);
+    },
+  },
+  crash: {
+    help: "read unmapped memory: see what a page fault does",
+    run: (a, c) => {
+      if (a[0] !== "--yes") return c.out("crash: this stops the machine; crash --yes to mean it", C.red);
+      physRead(0x700000000000, 32);
     },
   },
   exit: { help: "close this terminal", run: (_a, c) => c.wm.close(c.id) },
