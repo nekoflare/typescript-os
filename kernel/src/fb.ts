@@ -3,6 +3,7 @@
 // far too slow for now.
 import {
   fbClip,
+  fbCompare,
   fbFill,
   fbGradient,
   fbHeight,
@@ -11,6 +12,7 @@ import {
   fbRoundRect,
   fbShadow,
   fbShade,
+  fbSnapshot,
   fbText,
   fbTextDirection,
   fbTextLine,
@@ -60,6 +62,10 @@ export const isRtl = (s: string): boolean => fbTextDirection(s) === 1;
  */
 export const textLine = fbTextLine;
 export const present = fbPresent;
+/** Saves the back buffer for `compare`. */
+export const snapshot = fbSnapshot;
+/** Where the back buffer differs from the last snapshot, or undefined; puts the snapshot back. */
+export const compare = fbCompare;
 /** Limits drawing to a rectangle; with no arguments, to the whole screen. */
 export const clip = fbClip;
 

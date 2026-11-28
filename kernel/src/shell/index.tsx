@@ -1,6 +1,7 @@
 // The desktop shell: React on the framebuffer, with the keyboard and mouse.
 // Booted normally it runs forever in real time; with -fw_cfg opt/jsos/script
-// (make test) it runs ./script on the virtual clock and returns.
+// (make test) it runs ./script on the virtual clock and returns, checking
+// every repaint.
 import { bootOption, fbCursor, print } from "jsos:intrinsics";
 import { screen } from "../fb";
 import { powerOff } from "../hw/power";
@@ -28,9 +29,13 @@ export function desktop(): void {
     if (!scripted) powerOff();
     else if (root !== null) root.unmount();
   };
+  // Checking every commit's repaint against a full one is slow, so only the
+  // scripted boot does it, or one with -fw_cfg opt/jsos/verify.
+  const verify = scripted || bootOption("verify") !== undefined;
   root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} />, {
     background: C.crust,
     onCommit: (st) => recordCommit(st, s.width * s.height),
+    verify: verify ? (st) => log("render", `commit ${st.commit} left ${st.pixels} stale pixels in ${st.w}x${st.h} at ${st.x},${st.y}`) : undefined,
   });
   if (scripted) {
     // Unmounting stops the clock and the other timers, so the loop can end.

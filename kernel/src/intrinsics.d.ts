@@ -52,6 +52,10 @@ declare module "jsos:intrinsics" {
   export function fbClip(x?: number, y?: number, w?: number, h?: number): void;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
+  /** Saves the back buffer (and what is waiting to be presented) for fbCompare. */
+  export function fbSnapshot(): void;
+  /** Where the back buffer differs from the snapshot (bounding box and pixel count), or undefined; puts the snapshot back. */
+  export function fbCompare(): { x: number; y: number; w: number; h: number; pixels: number } | undefined;
   /** Shows the mouse pointer with its tip at (x, y), drawn over the screen; with no arguments, hides it. */
   export function fbCursor(x?: number, y?: number): void;
   /** Fills a rectangle shading from `top` to `bottom` color, row by row, with antialiased corners of radius `r`. */

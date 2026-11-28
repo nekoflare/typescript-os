@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/jsstring.h"
+#include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
@@ -252,6 +253,62 @@ jsval jsos_intrinsic_fbPresent(void) {
   if (cursor_overlaps(dirty_x0, dirty_y0, dirty_x1, dirty_y1)) draw_cursor();
   dirty_x0 = dirty_x1 = 0;
   return JS_UNDEFINED;
+}
+
+// ---------------------------------------------------------------- checking repaints
+
+// fbSnapshot() saves the back buffer and what is waiting to be presented;
+// fbCompare() compares the back buffer with the snapshot, puts the snapshot
+// back and returns where they differ ({x, y, w, h, pixels}: the bounding box
+// and how many pixels), or undefined. In between, the renderer repaints
+// everything: a pixel that comes out different was left stale by an
+// incremental repaint.
+static uint32_t *snapshot;
+static int snap_dirty[4];
+
+JSOS_STATIC_STRING(s_x, "x");
+JSOS_STATIC_STRING(s_y, "y");
+JSOS_STATIC_STRING(s_w, "w");
+JSOS_STATIC_STRING(s_h, "h");
+JSOS_STATIC_STRING(s_pixels, "pixels");
+
+jsval jsos_intrinsic_fbSnapshot(void) {
+  if (!screen) return JS_UNDEFINED;
+  size_t n = (size_t)width * height;
+  if (!snapshot) {
+    snapshot = jsos_platform_alloc((n * 4 + 4095) & ~(size_t)4095, 4096);
+    if (!snapshot) jsos_trap("out of memory (framebuffer snapshot)");
+  }
+  __builtin_memcpy(snapshot, back, n * 4);
+  snap_dirty[0] = dirty_x0, snap_dirty[1] = dirty_y0, snap_dirty[2] = dirty_x1, snap_dirty[3] = dirty_y1;
+  return JS_UNDEFINED;
+}
+
+jsval jsos_intrinsic_fbCompare(void) {
+  if (!screen || !snapshot) return JS_UNDEFINED;
+  int x0 = width, y0 = height, x1 = 0, y1 = 0;
+  size_t count = 0;
+  for (int row = 0; row < height; row++) {
+    uint32_t *a = back + (size_t)row * width, *b = snapshot + (size_t)row * width;
+    for (int col = 0; col < width; col++) {
+      if (a[col] == b[col]) continue;
+      count++;
+      if (col < x0) x0 = col;
+      if (col >= x1) x1 = col + 1;
+      if (row < y0) y0 = row;
+      if (row >= y1) y1 = row + 1;
+    }
+  }
+  __builtin_memcpy(back, snapshot, (size_t)width * height * 4);
+  dirty_x0 = snap_dirty[0], dirty_y0 = snap_dirty[1], dirty_x1 = snap_dirty[2], dirty_y1 = snap_dirty[3];
+  if (!count) return JS_UNDEFINED;
+  jsval o = jsos_object_new();
+  jsos_define(o, JSOS_STR(s_x), js_from_double(x0), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_y), js_from_double(y0), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_w), js_from_double(x1 - x0), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_h), js_from_double(y1 - y0), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_pixels), js_from_double((double)count), JSOS_ATTR_DEFAULT);
+  return o;
 }
 
 // ---------------------------------------------------------------- gradients and translucency

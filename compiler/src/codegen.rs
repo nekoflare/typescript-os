@@ -63,6 +63,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbShade", 6),
     ("fbRoundRect", 8),
     ("fbShadow", 8),
+    ("fbSnapshot", 0),
+    ("fbCompare", 0),
     // kernel/platform/machine.c
     ("timeNow", 0),
     ("wallClock", 0),

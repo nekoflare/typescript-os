@@ -25,6 +25,7 @@ import {
   DEFAULT_FONT,
   DEFAULT_FONT_SIZE,
   clip,
+  compare,
   fill,
   font,
   frame,
@@ -33,6 +34,7 @@ import {
   present,
   roundRect,
   screen,
+  snapshot,
   textLine,
   textWidth,
 } from "./fb";
@@ -192,9 +194,16 @@ type Box = {
   rtl: boolean;
 };
 type Node = Raw | Box;
-type Container = { root: Box; commits: number; onCommit: ((stats: CommitStats) => void) | undefined };
+type Container = {
+  root: Box;
+  commits: number;
+  onCommit: ((stats: CommitStats) => void) | undefined;
+  verify: ((stale: Stale) => void) | undefined;
+};
 
 export type CommitStats = { commit: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
+/** Pixels a commit left wrong: their bounding box and how many there are. */
+export type Stale = Rect & { commit: number; pixels: number };
 
 const DEFAULT_COLOR = 0xcdd6f4;
 const DEFAULT_BACKGROUND = 0x1e1e2e;
@@ -308,6 +317,15 @@ function undraw(n: Node): void {
   if (n.drawn !== null) damage(withShadow(n.drawn, n.drawnShadow));
   n.drawn = null;
   for (const k of n.children) undraw(k);
+}
+
+/**
+ * `child` moved among its siblings: where they overlap, what is drawn on top
+ * changed, so whatever it drew is repainted (its new place, if it has one, is
+ * damaged by diff).
+ */
+function restacked(child: Node): void {
+  if (child.kind !== "raw" && child.drawn !== null) damage(withShadow(child.drawn, child.drawnShadow));
 }
 
 function remove(parent: Box, child: Node): void {
@@ -710,11 +728,20 @@ function commit(c: Container): void {
   damaged = [];
   clip();
   present();
+  const ms = performance.now() - start;
+  if (c.verify !== undefined) {
+    // Repaint everything over a copy and compare: what differs, the damage missed.
+    snapshot();
+    paint(root, root.rect, DEFAULT_COLOR);
+    clip();
+    const stale = compare();
+    if (stale !== undefined) c.verify({ ...stale, commit: c.commits });
+  }
   // Focus moves once the boxes are in the tree (focusFor looks inside them).
   if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
   pendingFocus = null;
   if (focused !== null && !attached(focused, root)) focused = null;
-  if (c.onCommit !== undefined) c.onCommit({ commit: c.commits, rects, pixels, ms: performance.now() - start });
+  if (c.onCommit !== undefined) c.onCommit({ commit: c.commits, rects, pixels, ms });
   if (layouts.length) {
     const calls = layouts;
     layouts = [];
@@ -952,18 +979,28 @@ const hostConfig = {
   appendInitialChild: append,
   resetAfterCommit: commit,
 
-  // A <View>'s new children damage their own rectangles (and moved siblings
-  // theirs); a <Text> has to rewrap.
+  // A <View>'s new children damage their own rectangles when diff first
+  // sees them, and siblings that move theirs; a child moved to another place
+  // among its siblings (a window raised) repaints where it is. A <Text> has
+  // to rewrap.
   appendChild: (parent: Box, child: Node) => {
+    restacked(child);
     append(parent, child);
     if (parent.kind === "text") changed(parent);
   },
-  appendChildToContainer: (c: Container, child: Node) => append(c.root, child),
+  appendChildToContainer: (c: Container, child: Node) => {
+    restacked(child);
+    append(c.root, child);
+  },
   insertBefore: (parent: Box, child: Node, before: Node) => {
+    restacked(child);
     insertBefore(parent, child, before);
     if (parent.kind === "text") changed(parent);
   },
-  insertInContainerBefore: (c: Container, child: Node, before: Node) => insertBefore(c.root, child, before),
+  insertInContainerBefore: (c: Container, child: Node, before: Node) => {
+    restacked(child);
+    insertBefore(c.root, child, before);
+  },
   removeChild: remove,
   removeChildFromContainer: (c: Container, child: Node) => remove(c.root, child),
   clearContainer: (c: Container) => {
@@ -981,9 +1018,11 @@ const hostConfig = {
     raw.text = s;
     changed(raw);
   },
+  // diff skips hidden boxes, so what a hidden box drew is damaged here.
   hideInstance: (b: Box) => {
     b.hidden = true;
     changed(b);
+    undraw(b);
   },
   unhideInstance: (b: Box) => {
     b.hidden = false;
@@ -1007,6 +1046,11 @@ export type RenderOptions = {
   onUncaughtError?: (error: unknown) => void;
   /** Called after each commit with what it repainted. */
   onCommit?: (stats: CommitStats) => void;
+  /**
+   * Checks every commit (slow: it repaints the whole screen): called when the
+   * incremental repaint left pixels different from a full one.
+   */
+  verify?: (stale: Stale) => void;
 };
 
 export type Root = { unmount(): void };
@@ -1018,7 +1062,7 @@ export function render(element: ReactNode, options: RenderOptions = {}): Root | 
   const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } });
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   screenRoot = root;
-  const container: Container = { root, commits: 0, onCommit: options.onCommit };
+  const container: Container = { root, commits: 0, onCommit: options.onCommit, verify: options.verify };
   const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
   const fiberRoot = renderRoot(reconciler, container, element, onError);
   return { unmount: () => reconciler.updateContainer(null, fiberRoot, null, null) };
