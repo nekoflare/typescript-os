@@ -107,11 +107,12 @@ function Controllers({ a }: { a: Acpi }) {
 
 export function Devices(_props: AppProps) {
   const C = useColors();
+  const classic = useClassic();
   const { theme } = useTheme();
   const a = acpi();
   const devs = pciDevices();
   return (
-    <View style={{ flexGrow: 1, padding: 8 }}>
+    <View style={{ flexGrow: 1, padding: classic ? 0 : 8 }}>
       <ScrollView testID="devices">
         <View style={{ padding: 6, gap: 8 }}>
           <View style={{ backgroundColor: mix(theme.accent, C.base, 0.85), borderRadius: 8, padding: 10, gap: 2 }}>

@@ -6,6 +6,7 @@ import {
   fbClip,
   fbCompare,
   fbCompose,
+  fbDither,
   fbFill,
   fbGradient,
   fbHeight,
@@ -53,6 +54,8 @@ export function screen(): Screen | null {
 }
 
 export const fill = fbFill;
+/** A checkerboard of colors `a` and `b`, `a` where x + y is even on screen. */
+export const dither = fbDither;
 /** A vertical gradient from `top` to `bottom` color, with rounded (antialiased) corners of radius `r`. */
 export const gradient = fbGradient;
 /** `color` blended over a rectangle at opacity alpha (0-255). */

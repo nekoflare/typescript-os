@@ -70,6 +70,8 @@ declare module "jsos:intrinsics" {
    * (x, y): its 32x32 image from 32 pixels up, else its 16x16 one, scaled up by
    * a whole factor; with `select`, dithered with that color (selected).
    */
+  /** A checkerboard of colors `a` and `b` (as Windows paints a scroll bar's track); `a` where x + y is even on screen. */
+  export function fbDither(x: number, y: number, w: number, h: number, a: number, b: number): void;
   export function fbIcon(id: number, x: number, y: number, size: number, select?: number): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;

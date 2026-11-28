@@ -47,7 +47,7 @@ import {
   textWidth,
 } from "./fb";
 import type { FontFamily, IconName } from "./fb";
-import { clear, compose, icon, freeSurface, gradient, newSurface, shadow, target } from "./fb";
+import { clear, compose, dither, icon, freeSurface, gradient, newSurface, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
 import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
@@ -75,6 +75,8 @@ export type Style = LayoutStyle & {
   color?: number;
   /** A vertical gradient instead of backgroundColor: [top, bottom] (corners rounded by borderRadius). */
   backgroundGradient?: [number, number];
+  /** A checkerboard of two colors instead of backgroundColor, as Windows 95 paints a scroll bar's track. Square corners only. */
+  dither?: [number, number];
   /** A soft shadow this many pixels deep below and around the box (which should be opaque: the shadow skips what it covers). */
   shadow?: number;
   /** An icon (./fb's ICONS) centered in the box, as big as its shorter side allows: give it 16 or 32 pixels (or 48, 64) to see its pixels as they are. */
@@ -846,6 +848,7 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
   if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1], radius);
+  else if (s.dither) dither(r.x, r.y, r.w, r.h, s.dither[0], s.dither[1]);
   else if (radius)
     roundRect(r.x, r.y, r.w, r.h, radius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
   else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);

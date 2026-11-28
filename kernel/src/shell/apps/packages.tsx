@@ -76,12 +76,13 @@ function BuildTool({ p }: { p: NpmPackage }) {
 
 export function Packages(_props: AppProps) {
   const C = useColors();
+  const classic = useClassic();
   const { theme } = useTheme();
   const pkgs = __JSOS_PACKAGES__;
   const npmBytes = pkgs.bundled.reduce((sum, p) => sum + p.bytes, 0);
   const share = Math.round((npmBytes / pkgs.totalBytes) * 100);
   return (
-    <View style={{ flexGrow: 1, padding: 8 }}>
+    <View style={{ flexGrow: 1, padding: classic ? 0 : 8 }}>
       <ScrollView testID="packages">
         <View style={{ padding: 6, gap: 8 }}>
           <View style={{ backgroundColor: mix(theme.accent, C.base, 0.85), borderRadius: 8, padding: 10, gap: 2 }}>

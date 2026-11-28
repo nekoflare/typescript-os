@@ -131,6 +131,25 @@ void jsos_fb_fill(int x, int y, int w, int h, uint32_t color) {
   touch(x0, y0, x1, y1);
 }
 
+// fbDither(x, y, w, h, a, b): a checkerboard of `a` and `b`, `a` where
+// x + y is even in screen coordinates (so it lines up across surfaces).
+jsval jsos_intrinsic_fbDither(jsval vx, jsval vy, jsval vw, jsval vh, jsval va, jsval vb) {
+  if (!screen) return JS_UNDEFINED;
+  int x = to_coord(vx) - ox, y = to_coord(vy) - oy, w = to_coord(vw), h = to_coord(vh);
+  uint32_t c[2] = {(jsos_to_uint32(va) & 0xFFFFFF) | OPAQUE, (jsos_to_uint32(vb) & 0xFFFFFF) | OPAQUE};
+  int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
+  int x1 = w > 0 ? x + w : x, y1 = h > 0 ? y + h : y;
+  if (x1 > clip_x1) x1 = clip_x1;
+  if (y1 > clip_y1) y1 = clip_y1;
+  if (x0 >= x1 || y0 >= y1) return JS_UNDEFINED;
+  for (int row = y0; row < y1; row++) {
+    uint32_t *p = tgt + (size_t)row * tw;
+    for (int col = x0; col < x1; col++) p[col] = c[(col + ox + row + oy) & 1];
+  }
+  touch(x0, y0, x1, y1);
+  return JS_UNDEFINED;
+}
+
 void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color) {
   if (!screen) return;
   x -= ox, y -= oy, color |= OPAQUE;

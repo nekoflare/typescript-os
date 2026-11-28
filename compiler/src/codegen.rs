@@ -51,6 +51,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbWidth", 0),
     ("fbHeight", 0),
     ("fbFill", 5),
+    ("fbDither", 6),
     ("fbText", 7),
     ("fbTextWidth", 3),
     ("fbLineHeight", 2),
