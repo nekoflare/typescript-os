@@ -30,13 +30,36 @@ use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 
-/// Whether `e` always evaluates to a number when the identifiers `num`
+/// How `is_num` sees identifiers: `num` accepts the numeric bindings,
+/// `global` the references nothing declares (global object properties).
+pub struct Names<'f> {
+    pub num: &'f dyn Fn(&IdentifierReference) -> bool,
+    pub global: &'f dyn Fn(&IdentifierReference) -> bool,
+}
+
+/// The Math functions compiled inline (codegen/typed.rs), which always give
+/// numbers (if Math is changed, a replacement that doesn't traps).
+pub const MATH_INLINE: &[&str] =
+    &["sqrt", "floor", "ceil", "trunc", "round", "abs", "min", "max", "sign", "fround", "imul", "clz32"];
+
+/// `Math.name(...)` with one of MATH_INLINE and no spread: the `Math`
+/// reference and the name.
+pub fn math_call<'c, 'a>(c: &'c CallExpression<'a>) -> Option<(&'c IdentifierReference<'a>, &'c str)> {
+    let Expression::StaticMemberExpression(m) = &c.callee else { return None };
+    let Expression::Identifier(math) = &m.object else { return None };
+    let name = m.property.name.as_str();
+    let plain = !c.optional && !m.optional && !c.arguments.iter().any(|a| matches!(a, Argument::SpreadElement(_)));
+    (math.name == "Math" && plain && MATH_INLINE.contains(&name)).then_some((math, name))
+}
+
+/// Whether `e` always evaluates to a number when the identifiers `names.num`
 /// accepts do.
-pub fn is_num(e: &Expression, num: &dyn Fn(&IdentifierReference) -> bool) -> bool {
+pub fn is_num(e: &Expression, names: &Names) -> bool {
+    let num = names;
     match e {
         Expression::NumericLiteral(_) => true,
         Expression::ParenthesizedExpression(p) => is_num(&p.expression, num),
-        Expression::Identifier(id) => num(id),
+        Expression::Identifier(id) => (names.num)(id),
         Expression::UnaryExpression(u) => {
             matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot)
         }
@@ -51,13 +74,14 @@ pub fn is_num(e: &Expression, num: &dyn Fn(&IdentifierReference) -> bool) -> boo
             | AssignmentOperator::LogicalOr
             | AssignmentOperator::LogicalNullish => is_num(&a.right, num),
             AssignmentOperator::Addition => match &a.left {
-                AssignmentTarget::AssignmentTargetIdentifier(id) => num(id) && is_num(&a.right, num),
+                AssignmentTarget::AssignmentTargetIdentifier(id) => (names.num)(id) && is_num(&a.right, num),
                 _ => false,
             },
             _ => true,
         },
         Expression::SequenceExpression(s) => s.expressions.last().is_some_and(|e| is_num(e, num)),
         Expression::ConditionalExpression(c) => is_num(&c.consequent, num) && is_num(&c.alternate, num),
+        Expression::CallExpression(c) => math_call(c).is_some_and(|(math, _)| (names.global)(math)),
         _ => false,
     }
 }
@@ -160,9 +184,13 @@ impl Scan<'_> {
     }
 
     /// In the check phase, rule out `sym` unless `ok` holds.
-    fn require(&mut self, sym: Option<SymbolId>, ok: impl FnOnce(&dyn Fn(&IdentifierReference) -> bool) -> bool) {
+    fn require(&mut self, sym: Option<SymbolId>, ok: impl FnOnce(&Names) -> bool) {
         let (Phase::Check(num), Some(sym)) = (&self.phase, sym) else { return };
-        if num.contains(&sym) && !ok(&|id| self.symbol(id).is_some_and(|s| num.contains(&s))) {
+        let names = Names {
+            num: &|id| self.symbol(id).is_some_and(|s| num.contains(&s)),
+            global: &|id| self.symbol(id).is_none(),
+        };
+        if num.contains(&sym) && !ok(&names) {
             self.bad.insert(sym);
         }
     }

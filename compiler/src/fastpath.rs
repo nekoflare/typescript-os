@@ -27,6 +27,12 @@ pub const DECLS: &[&str] = &[
     "declare double @llvm.roundeven.f64(double)",
     "declare double @llvm.floor.f64(double)",
     "declare double @llvm.ceil.f64(double)",
+    "declare double @llvm.sqrt.f64(double)",
+    "declare double @llvm.trunc.f64(double)",
+    "declare double @llvm.minimum.f64(double, double)",
+    "declare double @llvm.maximum.f64(double, double)",
+    "declare i32 @llvm.ctlz.i32(i32, i1)",
+    "@jsos_math_pristine = external global i8",
     "declare double @js_to_number(i64)",
     "declare double @jsos_fmod(double, double)",
 ];

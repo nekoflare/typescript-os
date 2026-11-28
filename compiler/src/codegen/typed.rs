@@ -26,7 +26,11 @@ fn f64_const(n: f64) -> String {
 impl<'s> Compiler<'s> {
     /// Whether `e` is a number, with the bindings visible here.
     pub(super) fn is_num(&self, cx: &FnCtx, e: &Expression) -> bool {
-        crate::numeric::is_num(e, &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes))
+        let names = crate::numeric::Names {
+            num: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes),
+            global: &|id| cx.resolve(&id.name, id.span).is_none(),
+        };
+        crate::numeric::is_num(e, &names)
     }
 
     /// A numeric local that this code may read and write directly.
@@ -114,6 +118,7 @@ impl<'s> Compiler<'s> {
                 cx.fb.emit(&format!("store double {new}, ptr {}", b.ptr));
                 Val::F64(if u.prefix { new } else { old })
             }
+            Expression::CallExpression(c) => return self.try_math_call(cx, c),
             Expression::ComputedMemberExpression(m) if !m.optional && self.is_num(cx, &m.expression) => {
                 let Some((view, b)) = self.view_of(cx, &m.object) else { return Ok(None) };
                 match self.unchecked_index(cx, m)? {
@@ -1220,4 +1225,110 @@ fn assigns_any(body: &Statement, names: &[String]) -> bool {
     let mut scan = Scan { names, found: false };
     scan.visit_statement(body);
     scan.found
+}
+
+// ------------------------------------------------------------- Math
+//
+// `Math.sqrt(x)` and the rest of numeric::MATH_INLINE are computed inline
+// while Math is as the runtime made it (jsos_math_pristine, which object.c
+// clears when anything changes Math). The flag is read before the
+// arguments are evaluated, as the spec gets the function first; otherwise
+// the call is the generic one, and a replacement that returns something
+// other than a number traps, since code may treat the result as a number.
+
+impl<'s> Compiler<'s> {
+    fn try_math_call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<Option<Val>> {
+        let Some((math, name)) = crate::numeric::math_call(call) else { return Ok(None) };
+        if cx.resolve(&math.name, math.span).is_some() {
+            return Ok(None);
+        }
+        let out = cx.fb.alloca_double("math");
+        let fast = cx.fb.label("math.inline");
+        let slow = cx.fb.label("math.call");
+        let done = cx.fb.label("math.done");
+        let p = cx.fb.value("load i8, ptr @jsos_math_pristine");
+        let p = cx.fb.value(&format!("icmp ne i8 {p}, 0"));
+        cx.fb.terminate(&format!("br i1 {p}, label %{fast}, label %{slow}"));
+
+        cx.fb.block(&fast);
+        let mut args = vec![];
+        for a in &call.arguments {
+            args.push(self.texpr(cx, a.to_expression())?);
+        }
+        let arg = |i: usize| args.get(i).cloned().unwrap_or(Val::Boxed(imm(UNDEFINED)));
+        let unary = |this: &mut Self, cx: &mut FnCtx, intrinsic: &str| {
+            let x = this.as_f64(cx, arg(0));
+            cx.fb.value(&format!("call double @llvm.{intrinsic}.f64(double {x})"))
+        };
+        let r = match name {
+            "sqrt" => unary(self, cx, "sqrt"),
+            "floor" => unary(self, cx, "floor"),
+            "ceil" => unary(self, cx, "ceil"),
+            "trunc" => unary(self, cx, "trunc"),
+            "abs" => unary(self, cx, "fabs"),
+            "fround" => {
+                let x = self.as_f64(cx, arg(0));
+                let f = cx.fb.value(&format!("fptrunc double {x} to float"));
+                cx.fb.value(&format!("fpext float {f} to double"))
+            }
+            "round" => {
+                // Half up, keeping -0 for -0.5 <= x <= -0 (as math.c's).
+                let x = self.as_f64(cx, arg(0));
+                let f = cx.fb.value(&format!("call double @llvm.floor.f64(double {x})"));
+                let d = cx.fb.value(&format!("fsub double {x}, {f}"));
+                let up = cx.fb.value(&format!("fcmp oge double {d}, 0.5"));
+                let f1 = cx.fb.value(&format!("fadd double {f}, 1.0"));
+                let r = cx.fb.value(&format!("select i1 {up}, double {f1}, double {f}"));
+                let zero = cx.fb.value(&format!("fcmp oeq double {r}, 0.0"));
+                let signed = cx.fb.value(&format!("call double @llvm.copysign.f64(double 0.0, double {x})"));
+                cx.fb.value(&format!("select i1 {zero}, double {signed}, double {r}"))
+            }
+            "sign" => {
+                let x = self.as_f64(cx, arg(0));
+                let pos = cx.fb.value(&format!("fcmp ogt double {x}, 0.0"));
+                let neg = cx.fb.value(&format!("fcmp olt double {x}, 0.0"));
+                let n = cx.fb.value(&format!("select i1 {neg}, double -1.0, double {x}"));
+                cx.fb.value(&format!("select i1 {pos}, double 1.0, double {n}"))
+            }
+            "min" | "max" => {
+                // Every argument converted, in order; NaN wins, -0 < +0.
+                let (intrinsic, start) = if name == "min" { ("minimum", f64::INFINITY) } else { ("maximum", f64::NEG_INFINITY) };
+                let mut r = f64_const(start);
+                for i in 0..args.len() {
+                    let x = self.as_f64(cx, arg(i));
+                    r = cx.fb.value(&format!("call double @llvm.{intrinsic}.f64(double {r}, double {x})"));
+                }
+                r
+            }
+            "imul" => {
+                let a = self.as_i32(cx, arg(0));
+                let b = self.as_i32(cx, arg(1));
+                let m = cx.fb.value(&format!("mul i32 {a}, {b}"));
+                cx.fb.value(&format!("sitofp i32 {m} to double"))
+            }
+            "clz32" => {
+                let a = self.as_i32(cx, arg(0));
+                let n = cx.fb.value(&format!("call i32 @llvm.ctlz.i32(i32 {a}, i1 false)"));
+                cx.fb.value(&format!("uitofp i32 {n} to double"))
+            }
+            _ => unreachable!("not in MATH_INLINE"),
+        };
+        cx.fb.emit(&format!("store double {r}, ptr {out}"));
+        cx.fb.terminate(&format!("br label %{done}"));
+
+        cx.fb.block(&slow);
+        let v = self.call(cx, call)?;
+        let t = cx.fb.value(&format!("lshr i64 {v}, 48"));
+        let is_num = cx.fb.value(&format!("icmp ult i64 {t}, {}", crate::value::TAG_SPECIAL >> 48));
+        let num_l = cx.fb.label("math.number");
+        let bad_l = cx.fb.label("math.replaced");
+        cx.fb.terminate(&format!("br i1 {is_num}, label %{num_l}, label %{bad_l}"));
+        cx.fb.block(&bad_l);
+        self.trap(cx, &format!("Math.{name} was replaced by a function that returned a non-number (not supported)"));
+        cx.fb.block(&num_l);
+        let d = cx.fb.value(&format!("bitcast i64 {v} to double"));
+        cx.fb.emit(&format!("store double {d}, ptr {out}"));
+        cx.fb.block(&done);
+        Ok(Some(Val::F64(cx.fb.value(&format!("load double, ptr {out}")))))
+    }
 }

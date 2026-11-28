@@ -6,6 +6,10 @@
 #include "builtins.h"
 
 jsval jsos_global_Math;
+// Whether Math is as the runtime made it: compiled code computes Math.sqrt
+// and friends inline while it is (compiler/src/codegen/typed.rs). object.c
+// clears it when anything changes the Math object.
+uint8_t jsos_math_pristine;
 
 #define NUM(i) js_to_number(ARG(i))
 

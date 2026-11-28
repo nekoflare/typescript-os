@@ -27,6 +27,14 @@ static inline int has_elems(jsval o) {
 }
 static inline int is_accessor(jsval v) { return js_is_object(v) && class_of(v) == JSOS_CLASS_ACCESSOR; }
 
+// Called before anything changes object o's own properties: inline Math
+// functions in compiled code are only right while Math is untouched.
+extern jsval jsos_global_Math;
+extern uint8_t jsos_math_pristine;
+static inline void changing(jsval o) {
+  if (o == jsos_global_Math) jsos_math_pristine = 0;
+}
+
 jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto) {
   jsos_cell *c = jsos_gc_alloc(JSOS_CELL_OBJECT, nslots);
   jsval *s = jsos_cell_values(c);
@@ -231,6 +239,7 @@ static void remove_prop(jsval o, uint64_t i) {
 }
 
 void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs) {
+  changing(o);
   key = property_key(key);
   int64_t i = find_prop(o, key);
   if (i < 0) {
@@ -242,6 +251,7 @@ void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs) {
 }
 
 static void define_accessor_half(jsval o, jsval key, jsval f, int slot, uint64_t attrs) {
+  changing(o);
   key = property_key(key);
   int64_t i = find_prop(o, key);
   jsval acc = i >= 0 ? props(o)[PROP_WIDTH * i + 1] : JS_UNDEFINED;
@@ -456,6 +466,7 @@ jsval jsos_get_with_receiver(jsval o, jsval key, jsval receiver) {
 // OrdinarySet in strict mode, with `o` as the receiver.
 void jsos_set(jsval o, jsval key, jsval v) {
   if (js_is_nullish(o)) nullish_error("set", "setting", o, key);
+  changing(o);
   pkey k = make_key(key);
   if (js_is_object(o) && class_of(o) == JSOS_CLASS_TYPEDARRAY && (k.is_index || js_is_number(key))) {
     if (k.is_index) jsos_ta_put(o, k.index, v);
@@ -543,6 +554,7 @@ _Noreturn static void delete_error(jsval o, jsval key) {
 
 jsval jsos_delete(jsval o, jsval key) {
   if (js_is_nullish(o)) jsos_throw_message("TypeError: Cannot convert undefined or null to object");
+  changing(o);
   pkey k = make_key(key);
   if (!js_is_object(o)) {
     // A string's indices and length can't be deleted; nothing else is there.
@@ -680,6 +692,7 @@ _Noreturn static void redefine_error(jsval key) {
 // ToPropertyDescriptor, then ValidateAndApplyPropertyDescriptor (for
 // ordinary objects; elements and virtual properties only as plain data).
 void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
+  changing(o);
   if (!js_is_object(o)) jsos_throw_message("TypeError: Object.defineProperty called on non-object");
   if (!js_is_object(desc)) jsos_throw_with("TypeError: Property description must be an object: ", desc, "");
   key = property_key(key);
