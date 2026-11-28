@@ -98,3 +98,17 @@ const setMath = (v) => {
 p(Math.floor(2.5));
 setMath(() => 42);
 p(Math.floor(2.5));
+
+// Missing properties are cached as undefined, until they turn up on the
+// prototype or the object itself.
+const miss = (o) => o.nothere;
+const m1 = { a: 1 };
+p(miss(m1), miss({ a: 2 }), miss(m1));
+Object.prototype.nothere = "on Object.prototype";
+p(miss(m1), miss({ a: 2 }));
+delete Object.prototype.nothere;
+p(miss(m1), miss({ a: 2 }));
+m1.nothere = "own";
+p(miss(m1), miss({ a: 2 }));
+const nullProto = Object.create(null);
+p(miss(nullProto), miss(Object.create(nullProto)));

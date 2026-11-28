@@ -847,8 +847,9 @@ enum {
   IC_PSHAPE,       // receivers of this shape don't have it...
   IC_PROTO,        // ...and when their prototype is this object...
   IC_PROTO_SHAPE,  // ...of this shape, it has it as a data property...
-  IC_PSLOT,        // ...in this slot
+  IC_PSLOT,        // ...in this slot, or (MISSING) nowhere, if its prototype is null
 };
+#define MISSING (~0ull)
 
 // Whether a lookup of `key` on o may find a property its shape doesn't
 // list: arrays' length, functions' name, length and prototype.
@@ -873,7 +874,10 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   jsval s = slots(o)[OBJ_SHAPE];
   if (s == ic[IC_PSHAPE]) {
     jsval p = slots(o)[OBJ_PROTO];
-    if (p == ic[IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[IC_PROTO_SHAPE] && !virtual_key(o, key)) return props(p)[ic[IC_PSLOT]];
+    if (p == ic[IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[IC_PROTO_SHAPE] && !virtual_key(o, key)) {
+      if (ic[IC_PSLOT] != MISSING) return props(p)[ic[IC_PSLOT]];
+      if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
+    }
   }
   jsval v = jsos_get(o, key);
   // Remember where it was (as things are now: a getter may have run).
@@ -889,13 +893,16 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   }
   jsval p = slots(o)[OBJ_PROTO];
   if (!js_is_object(p) || virtual_key(p, key)) return v;
-  int64_t j = data_slot(p, k);
-  if (j >= 0) {
-    ic[IC_PSHAPE] = slots(o)[OBJ_SHAPE];
-    ic[IC_PROTO] = p;
-    ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
-    ic[IC_PSLOT] = (uint64_t)j;
-  }
+  if (!shaped(p)) return v;
+  int64_t j = find_key(p, k);
+  uint64_t slot;
+  if (j >= 0 && !(prop_attrs(p, (uint64_t)j) & ATTR_ACCESSOR)) slot = (uint64_t)j;
+  else if (j < 0 && slots(p)[OBJ_PROTO] == JS_NULL) slot = MISSING;  // o.key is undefined
+  else return v;
+  ic[IC_PSHAPE] = slots(o)[OBJ_SHAPE];
+  ic[IC_PROTO] = p;
+  ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
+  ic[IC_PSLOT] = slot;
   return v;
 }
 

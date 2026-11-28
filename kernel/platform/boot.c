@@ -52,10 +52,12 @@ static void serial_init(void) {
   outb(COM1 + 4, 0x03);  // DTR, RTS
 }
 
+// With the FIFOs on (a 16550A), an empty transmitter takes 16 bytes: one
+// status read per 16 (under a hypervisor each port access is an exit).
 static void serial_write(const char *s, size_t n) {
-  for (size_t i = 0; i < n; i++) {
-    while (!(inb(COM1 + 5) & 0x20)) {}  // wait for an empty transmit register
-    outb(COM1, (uint8_t)s[i]);
+  for (size_t i = 0; i < n;) {
+    while (!(inb(COM1 + 5) & 0x20)) {}  // wait for the transmit FIFO to empty
+    for (size_t end = i + 16; i < n && i < end; i++) outb(COM1, (uint8_t)s[i]);
   }
 }
 
