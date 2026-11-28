@@ -9,11 +9,10 @@
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
-# Needs clang, ld.lld, xorriso, qemu-system-x86_64 with KVM, Limine (LIMINE_DIR holds
-# its binaries; `limine` must be on PATH), the host's libstdc++ headers (for the
-# C++: Yoga) and `npm install` here for tsc and esbuild.
+# Needs clang, ld.lld, xorriso, qemu-system-x86_64 with KVM, curl, the host's
+# libstdc++ headers (for the C++: Yoga) and `npm install` here for tsc and
+# esbuild. Limine comes from its binary release, downloaded into build/.
 
-LIMINE_DIR ?= /usr/share/limine
 CLANG ?= clang
 CLANGXX ?= clang++
 LINKER ?= ld.lld
@@ -43,9 +42,10 @@ LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 -T linker.ld
 # KVM only (the host CPU must have x86-64-v3); no TCG.
 # isa-debug-exit lets the kernel end QEMU (tests); `make run` leaves it out so
 # the window stays up with what the kernel drew.
-QEMU_VM := qemu-system-x86_64 -M q35 -m 512M -enable-kvm -cpu host -no-reboot
-QEMU_BASE := $(QEMU_VM) -device isa-debug-exit,iobase=0xf4,iosize=0x04
-QEMU := $(QEMU_BASE) -cdrom build/jsos.iso
+QEMU_CPU := host
+QEMU_VM = qemu-system-x86_64 -M q35 -m 512M -enable-kvm -cpu '$(QEMU_CPU)' -no-reboot
+QEMU_BASE = $(QEMU_VM) -device isa-debug-exit,iobase=0xf4,iosize=0x04
+QEMU = $(QEMU_BASE) -cdrom build/jsos.iso
 
 # `cargo test` (compiler/tests/boot.rs) passes its own jsosc and no-op BUILD_JSOSC.
 JSOSC ?= ../compiler/target/debug/jsosc
@@ -115,6 +115,23 @@ build/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h')
 # doubles in XMM registers: irq.c mustn't touch them.
 build/platform/irq.o: CFLAGS += -mgeneral-regs-only
 
+# Limine's binary release, pinned and checked; its `limine` tool (for
+# bios-install) is built from the limine.c it ships.
+LIMINE_VERSION := 12.9.6
+LIMINE_SHA256 := 939f670e0831cc940453fd3a0ddfb2b324c0b4e3c5d0e741c190aa0d13df0103
+LIMINE_DIR := build/limine-$(LIMINE_VERSION)
+LIMINE := $(LIMINE_DIR)/limine
+
+$(LIMINE):
+	rm -rf $(LIMINE_DIR) $(LIMINE_DIR).tar.xz
+	mkdir -p $(LIMINE_DIR)
+	curl -fsSL -o $(LIMINE_DIR).tar.xz \
+		https://github.com/limine-bootloader/limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.xz
+	echo '$(LIMINE_SHA256)  $(LIMINE_DIR).tar.xz' | sha256sum -c --quiet
+	tar xJf $(LIMINE_DIR).tar.xz -C $(LIMINE_DIR) --strip-components=1
+	rm $(LIMINE_DIR).tar.xz
+	$(MAKE) -C $(LIMINE_DIR) CC='$(CLANG)' limine
+
 build/jsos.elf: $(OBJS) linker.ld
 	$(LINKER) $(LDFLAGS) $(OBJS) -o $@
 
@@ -131,19 +148,22 @@ define make_iso
 		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
 		$(2) -o $(3)
-	limine bios-install $(3) 2>/dev/null
+	$(LIMINE) bios-install $(3) 2>/dev/null
 	rm -rf $(2)
 endef
 
-build/jsos.iso: build/jsos.elf limine.conf
+build/jsos.iso: build/jsos.elf limine.conf $(LIMINE)
 	$(call make_iso,build/jsos.elf,build/iso,$@)
 
 # The RTC keeps local time so the taskbar clock shows it.
 run: build/jsos.iso
 	$(QEMU_VM) -cdrom build/jsos.iso -serial stdio -rtc base=localtime
 
-# opt/jsos/script: the desktop runs its scripted session and returns.
-QEMU_TEST := $(QEMU) -fw_cfg name=opt/jsos/script,string=1
+# opt/jsos/script: the desktop runs its scripted session and returns. The
+# windows show the CPU's name, so the session gets the same one on every host
+# (a long one wraps, and the windows' content sticks out: see TODO.md).
+test perf: QEMU_CPU := host,model-id=jsOS test CPU
+QEMU_TEST = $(QEMU) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
 test: build/jsos.iso
@@ -171,7 +191,7 @@ build/cases/%.o: build/cases/%.ll
 build/cases/%.elf: build/cases/%.o $(RUNTIME_OBJS) linker.ld
 	$(LINKER) $(LDFLAGS) $(RUNTIME_OBJS) $< -o $@
 
-build/cases/%.iso: build/cases/%.elf limine.conf
+build/cases/%.iso: build/cases/%.elf limine.conf $(LIMINE)
 	$(call make_iso,$<,build/cases/$*.isodir,$@)
 
 build/cases/%.status: build/cases/%.iso
