@@ -27,6 +27,7 @@ use oxc_syntax::operator::{
 };
 use oxc_syntax::scope::ScopeFlags;
 
+use crate::constant;
 use crate::ir::{FunctionBuilder, ModuleBuilder};
 use crate::symbols::Symbols;
 use oxc_syntax::symbol::SymbolId;
@@ -615,6 +616,29 @@ fn cell_slot(fb: &mut FunctionBuilder, v: &str, i: usize) -> String {
     let p = fb.value(&format!("inttoptr i64 {a} to ptr"));
     // The cell header is 8 bytes (runtime/src/gc.h).
     fb.value(&format!("getelementptr i8, ptr {p}, i64 {}", 8 + 8 * i))
+}
+
+/// Whether `e` is a constant (crate::constant) and truthy, with `undefined`
+/// the global one only where no binding shadows it.
+fn known_truthiness(cx: &FnCtx, e: &Expression) -> Option<bool> {
+    constant::truthiness(e, &|n, s| cx.resolve(n, s).is_none())
+}
+
+/// For a switch whose discriminant and case tests are all constants, the
+/// case it enters (`default`'s when none match), or `Some(None)` when it
+/// enters none.
+fn known_switch_entry(cx: &FnCtx, s: &SwitchStatement) -> Option<Option<usize>> {
+    let g = |n: &str, sp| cx.resolve(n, sp).is_none();
+    let disc = constant::value(&s.discriminant, &g)?;
+    let mut tests = Vec::new();
+    for case in &s.cases {
+        tests.push(match &case.test {
+            Some(t) => Some(constant::value(t, &g)?),
+            None => None,
+        });
+    }
+    let hit = tests.iter().position(|t| t.as_ref().is_some_and(|t| constant::strict_eq(&disc, t)));
+    Some(hit.or_else(|| tests.iter().position(Option::is_none)))
 }
 
 fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
@@ -1689,6 +1713,14 @@ impl<'s> Compiler<'s> {
                 cx.fb.terminate("unreachable");
             }
             Statement::TryStatement(t) => self.try_stmt(cx, t)?,
+            // Known at compile time: only the branch that runs is compiled.
+            Statement::IfStatement(s) if known_truthiness(cx, &s.test).is_some() => {
+                if known_truthiness(cx, &s.test) == Some(true) {
+                    self.stmt(cx, &s.consequent)?;
+                } else if let Some(alt) = &s.alternate {
+                    self.stmt(cx, alt)?;
+                }
+            }
             Statement::IfStatement(s) => {
                 let then_l = cx.fb.label("if.then");
                 let else_l = cx.fb.label("if.else");
@@ -2050,6 +2082,22 @@ impl<'s> Compiler<'s> {
         let all: Vec<&Statement> = s.cases.iter().flat_map(|c| c.consequent.iter()).collect();
         self.predeclare(cx, &all, Init::Unknown)?;
         let bodies: Vec<String> = s.cases.iter().map(|_| cx.fb.label("switch.case")).collect();
+
+        // A constant discriminant and case tests: jump straight to the case
+        // that matches, and skip the bodies before it (nothing reaches them).
+        if let Some(entry) = known_switch_entry(cx, s) {
+            let Some(entry) = entry else {
+                cx.fb.terminate(&format!("br label %{end_l}"));
+                return Ok(());
+            };
+            for (case, body_l) in s.cases.iter().zip(&bodies).skip(entry) {
+                cx.fb.block(body_l);
+                for st in &case.consequent {
+                    self.stmt(cx, st)?;
+                }
+            }
+            return Ok(());
+        }
 
         // Tests run in source order; `default` is taken only when none match,
         // wherever it appears.
@@ -2488,6 +2536,10 @@ impl<'s> Compiler<'s> {
                 cx.fb.value(&format!("call i64 {}(i64 {v})", op_fn(f)))
             }
             Expression::LogicalExpression(l) => self.logical(cx, l)?,
+            Expression::ConditionalExpression(ce) if known_truthiness(cx, &ce.test).is_some() => {
+                let taken = if known_truthiness(cx, &ce.test) == Some(true) { &ce.consequent } else { &ce.alternate };
+                self.expr(cx, taken)?
+            }
             Expression::ConditionalExpression(ce) => {
                 let slot = cx.fb.alloca("cond");
                 let then_l = cx.fb.label("cond.then");
@@ -2646,6 +2698,11 @@ impl<'s> Compiler<'s> {
     }
 
     fn logical(&mut self, cx: &mut FnCtx, l: &LogicalExpression) -> Result<String> {
+        // A constant left side (which has no side effects) decides which side it is.
+        if let Some(left) = constant::value(&l.left, &|n, s| cx.resolve(n, s).is_none()) {
+            let taken = if constant::takes_left(l.operator, &left) { &l.left } else { &l.right };
+            return self.expr(cx, taken);
+        }
         let slot = cx.fb.alloca("logical");
         let rhs_l = cx.fb.label("logical.rhs");
         let end_l = cx.fb.label("logical.end");

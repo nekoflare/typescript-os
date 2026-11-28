@@ -75,8 +75,10 @@ $(JSOSC): FORCE
 # from src/globals.ts. Packages get their production builds.
 # __JSOS_PACKAGES__ is the list of npm packages in the kernel (the Packages
 # app): a first bundle's metafile says what went in (tools/packages.mjs).
+# __JSOS_ARCH__ is the architecture (src/arch.d.ts): x86-64 is the only one yet.
+ARCH := x86_64
 ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral \
-	--external:jsos:intrinsics --inject:build/js/globals.js \
+	--external:jsos:intrinsics --inject:build/js/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' \
 	--define:process.env.NODE_ENV='"production"' --main-fields=module,main --log-level=warning
 
 build/meta.json: build/js/main.js package-lock.json

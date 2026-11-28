@@ -1,0 +1,22 @@
+if: else
+if: then
+if: !, !==
+if: ||
+if: null == undefined
+if: typeof, -0, NaN
+if: template, void
+?: alternate
+||: right
+??: right
+left
+false
+&&: right
+switch: aarch64
+switch: falls through
+switch: default
+switch: default falls through
+switch: none
+undefined
+shadowed undefined: truthy
+== with conversion
+== literal with conversion

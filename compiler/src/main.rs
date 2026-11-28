@@ -3,6 +3,7 @@
 //! Usage: jsosc <input.js> [-o <output.ll>]
 
 mod codegen;
+mod constant;
 mod fastpath;
 mod numeric;
 mod symbols;
