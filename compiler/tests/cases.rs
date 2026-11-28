@@ -46,7 +46,7 @@ impl Target {
         if self.native {
             f.push("-march=x86-64-v3".into());
         } else {
-            f.extend([format!("--target={}-unknown-linux-gnu", self.arch), "-ffreestanding".into(), "-fno-math-errno".into()]);
+            f.extend([format!("--target={}-unknown-linux-gnu", self.arch), "-ffreestanding".into(), "-fno-math-errno".into(), "-fno-stack-protector".into()]);
         }
         f
     }
