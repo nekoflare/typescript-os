@@ -37,7 +37,7 @@ function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected:
         }}
         onDoubleClick={onOpen}
       >
-        <AppIcon icon={a.icon} size={34} />
+        <AppIcon icon={a.icon} size={32} select={selected ? 0x000080 : undefined} />
         <View style={{ paddingX: 2, backgroundColor: selected ? 0x000080 : undefined }}>
           <Text style={{ fontSize: 12, color: 0xffffff }}>{label}</Text>
         </View>
@@ -60,7 +60,7 @@ function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected:
       }}
       onDoubleClick={onOpen}
     >
-      <AppIcon icon={a.icon} size={44} />
+      <AppIcon icon={a.icon} size={32} />
       <Text style={{ fontSize: 13, color: C.text }}>{label}</Text>
     </View>
   );
@@ -134,7 +134,7 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
               }}
               onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
             >
-              <AppIcon icon={app(w.app).icon} size={14} />
+              <AppIcon icon={app(w.app).icon} size={16} />
               <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: active ? "bold" : "normal", flexShrink: 1 }}>
                 {w.title}
               </Text>
@@ -188,7 +188,7 @@ function Taskbar(props: TaskbarProps) {
             textColor={w.minimized ? C.overlay1 : C.text}
             style={{ height: 34, flexDirection: "row", gap: 8, paddingX: 10, borderRadius: 8, width: 168, flexShrink: 1, minWidth: 48, justifyContent: "start" }}
           >
-            <AppIcon icon={app(w.app).icon} size={20} />
+            <AppIcon icon={app(w.app).icon} size={16} />
             <Text numberOfLines={1} style={{ fontSize: 14, flexShrink: 1 }}>
               {w.title}
             </Text>
@@ -277,18 +277,18 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
           ))}
         </View>
         <View style={{ flexGrow: 1 }}>
-          <MenuItem testID="menu-programs" size={item} label="Programs" submenu icon={<AppIcon icon={{ glyph: "▤", color: "teal" }} size={24} />} onHover={() => setPrograms(true)} onClick={() => setPrograms(true)} />
+          <MenuItem testID="menu-programs" size={item} label="Programs" submenu icon={<AppIcon icon="programs" size={32} />} onHover={() => setPrograms(true)} onClick={() => setPrograms(true)} />
           {top.map((t) => (
-            <MenuItem key={t.id} testID={`menu-${t.id}`} size={item} label={t.label} icon={<AppIcon icon={app(t.id).icon} size={24} />} onHover={() => setPrograms(false)} onClick={launch(t.id)} />
+            <MenuItem key={t.id} testID={`menu-${t.id}`} size={item} label={t.label} icon={<AppIcon icon={app(t.id).icon} size={32} />} onHover={() => setPrograms(false)} onClick={launch(t.id)} />
           ))}
           <Separator />
-          <MenuItem testID="menu-shutdown" size={item} label="Shut Down..." icon={<AppIcon icon={{ glyph: "☾", color: "maroon" }} size={24} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown()} />
+          <MenuItem testID="menu-shutdown" size={item} label="Shut Down..." icon={<AppIcon icon="shutdown" size={32} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown()} />
         </View>
       </View>
       {programs ? (
         <View testID="menu-programs-list" style={{ width: 210, alignSelf: listH > menuH ? "end" : "start", backgroundColor: C.base, bevel: "window", padding: 1 }}>
           {APPS.map((a) => (
-            <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={18} />} onClick={launch(a.id)} />
+            <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={16} />} onClick={launch(a.id)} />
           ))}
         </View>
       ) : null}
@@ -340,7 +340,7 @@ function StartMenu(props: MenuProps) {
           hoverColor={C.surface0}
           style={{ flexDirection: "row", justifyContent: "start", gap: 12, paddingY: 6, paddingX: 8 }}
         >
-          <AppIcon icon={a.icon} size={30} />
+          <AppIcon icon={a.icon} size={32} />
           <View>
             <Text>{a.title}</Text>
             <Text style={{ fontSize: 12, color: C.subtext }}>{a.blurb}</Text>

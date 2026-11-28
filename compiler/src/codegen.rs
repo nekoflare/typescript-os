@@ -70,6 +70,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbTarget", 3),
     ("fbClear", 4),
     ("fbCompose", 3),
+    ("fbIcon", 5),
     // kernel/platform/layout.cpp: Yoga
     ("layoutNew", 1),
     ("layoutFree", 1),

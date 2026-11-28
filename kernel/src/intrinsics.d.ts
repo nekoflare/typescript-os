@@ -65,6 +65,12 @@ declare module "jsos:intrinsics" {
   export function fbClear(x: number, y: number, w: number, h: number): void;
   /** Blends surface `id` over the target with its top left at (x, y), clipped. */
   export function fbCompose(id: number, x: number, y: number): void;
+  /**
+   * Draws icon `id` (fb.c's ICON_FILES) centered in the size x size square at
+   * (x, y): its 32x32 image from 32 pixels up, else its 16x16 one, scaled up by
+   * a whole factor; with `select`, dithered with that color (selected).
+   */
+  export function fbIcon(id: number, x: number, y: number, size: number, select?: number): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
   export function layoutFree(node: number): void;

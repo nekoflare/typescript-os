@@ -651,3 +651,119 @@ void jsos_fb_panic(const char *title, const char *details) {
                         JS_UNDEFINED, js_from_double(16), js_from_double(0));
   present_rect(0, 0, width, height);
 }
+
+// ---------------------------------------------------------------- icons
+
+// Windows 95's icons (kernel/icons/*.ico, as Windows shipped them: 16 colors,
+// 16x16 and 32x32), in .rodata. The order is src/fb.ts's ICONS.
+#define ICON_FILES(X) \
+  X(msdos) X(notepad) X(calculator) X(minesweeper) X(sysmon) X(chip) X(package) X(fonts) X(settings) X(help) \
+  X(programs) X(shutdown)
+
+#define ICON_FILE(name)                       \
+  __asm__(".section .rodata\n"                \
+          ".balign 16\n"                      \
+          "icon_" #name ":\n"                 \
+          ".incbin \"icons/" #name ".ico\"\n" \
+          "icon_" #name "_end:\n"             \
+          ".previous\n");                     \
+  extern const uint8_t icon_##name[] __asm__("icon_" #name), icon_##name##_end[] __asm__("icon_" #name "_end");
+ICON_FILES(ICON_FILE)
+
+#define ICON_ENTRY(name) {icon_##name, icon_##name##_end},
+static const struct {
+  const uint8_t *start, *end;
+} icon_files[] = {ICON_FILES(ICON_ENTRY)};
+#define ICON_COUNT ((int)(sizeof icon_files / sizeof icon_files[0]))
+
+// Decoded strikes, premultiplied 0xAARRGGBB: [icon][0] is 16x16, [1] 32x32.
+static uint32_t icon_px[ICON_COUNT][2][32 * 32];
+static uint8_t icon_state[ICON_COUNT][2];  // 0 not decoded yet, 1 decoded, 2 missing
+
+static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+static uint32_t rd32(const uint8_t *p) { return rd16(p) | rd16(p + 2) << 16; }
+
+// Decodes the n x n image of an .ico (a BMP one: an XOR bitmap of 1, 4, 8,
+// 24 or 32 bits a pixel, bottom-up, then a 1-bit AND mask, set where it's
+// transparent) into out, preferring 16 colors, as Windows 95 would show it.
+// 0 if the file has none.
+static int icon_decode(const uint8_t *f, size_t size, int n, uint32_t *out) {
+  if (size < 6 || rd16(f + 2) != 1) return 0;
+  uint32_t count = rd16(f + 4), best = 0, best_off = 0, best_score = 0;
+  for (uint32_t i = 0; i < count && 6 + 16 * (i + 1) <= size; i++) {
+    const uint8_t *e = f + 6 + 16 * i;
+    uint32_t off = rd32(e + 12);
+    if (e[0] != n || e[1] != n || off + 40 > size || rd32(f + off) < 40) continue;  // wrong size, or a PNG
+    uint32_t bpp = rd16(f + off + 14), score = bpp == 4 ? 100 : bpp <= 8 ? 50 + bpp : bpp;
+    if (rd32(f + off + 16) != 0) continue;  // compressed
+    if (score > best_score) best_score = score, best = bpp, best_off = off;
+  }
+  if (!best_score) return 0;
+  const uint8_t *h = f + best_off;
+  uint32_t bpp = best, colors = rd32(h + 32);
+  if (bpp <= 8 && !colors) colors = 1u << bpp;
+  if (bpp > 8) colors = 0;
+  const uint8_t *pal = h + rd32(h), *xor = pal + colors * 4;
+  size_t xstride = ((size_t)n * bpp + 31) / 32 * 4, astride = ((size_t)n + 31) / 32 * 4;
+  const uint8_t *and = xor + xstride * n;
+  if ((size_t)(and + astride * n - f) > size) return 0;
+  int alpha = 0;  // a 32-bit image with an alpha channel ignores the mask
+  if (bpp == 32)
+    for (int i = 0; i < n * n && !alpha; i++) alpha = xor[(size_t)i * 4 + 3] != 0;
+  for (int y = 0; y < n; y++) {
+    const uint8_t *xr = xor + xstride * (n - 1 - y), *ar = and + astride * (n - 1 - y);
+    for (int x = 0; x < n; x++) {
+      uint32_t b, g, r, a = 255;
+      if (bpp <= 8) {
+        uint32_t idx = (xr[x * bpp / 8] >> (8 - bpp - x * bpp % 8)) & ((1u << bpp) - 1);
+        const uint8_t *c = pal + 4 * (idx < colors ? idx : 0);
+        b = c[0], g = c[1], r = c[2];
+      } else {
+        const uint8_t *c = xr + x * (bpp / 8);
+        b = c[0], g = c[1], r = c[2];
+        if (alpha) a = c[3];
+      }
+      if (!alpha && (ar[x / 8] >> (7 - x % 8) & 1)) a = 0;
+      out[y * n + x] = a << 24 | (r * a / 255) << 16 | (g * a / 255) << 8 | b * a / 255;
+    }
+  }
+  return 1;
+}
+
+static const uint32_t *icon_strike(int id, int big) {
+  if (icon_state[id][big] == 0) {
+    size_t size = (size_t)(icon_files[id].end - icon_files[id].start);
+    icon_state[id][big] = icon_decode(icon_files[id].start, size, big ? 32 : 16, icon_px[id][big]) ? 1 : 2;
+  }
+  return icon_state[id][big] == 1 ? icon_px[id][big] : 0;
+}
+
+// fbIcon(id, x, y, size, select): icon `id` centered in the size x size
+// square at (x, y): its 32x32 image at 32 pixels and up, else its 16x16 one,
+// each scaled up by a whole factor to fit. With `select` (a color), it's
+// dithered with that color, as Windows marks a selected icon.
+jsval jsos_intrinsic_fbIcon(jsval vid, jsval vx, jsval vy, jsval vsize, jsval vselect) {
+  int id = to_coord(vid), size = to_coord(vsize);
+  if (!screen || id < 0 || id >= ICON_COUNT || size <= 0) return JS_UNDEFINED;
+  int big = size >= 32, n = big ? 32 : 16, k = size / n > 0 ? size / n : 1, side = n * k;
+  const uint32_t *px = icon_strike(id, big);
+  if (!px) px = icon_strike(id, !big);  // only the other strike: drawn at its size
+  if (!px) return JS_UNDEFINED;
+  if (icon_state[id][big] != 1) n = big ? 16 : 32, k = 1, side = n;
+  int sx = to_coord(vx) - ox + (size - side) / 2, sy = to_coord(vy) - oy + (size - side) / 2, x0, y0, x1, y1;
+  if (!clip_rect(sx, sy, side, side, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
+  int sel = vselect != JS_UNDEFINED;
+  uint32_t selc = OPAQUE | jsos_to_uint32(vselect);
+  for (int row = y0; row < y1; row++) {
+    uint32_t *d = tgt + (size_t)row * tw;
+    const uint32_t *s = px + (size_t)((row - sy) / k) * n;
+    for (int col = x0; col < x1; col++) {
+      uint32_t c = s[(col - sx) / k], a = c >> 24;
+      if (!a) continue;
+      if (sel && ((row + col + ox + oy) & 1)) c = selc, a = 255;
+      d[col] = a == 255 ? c : c + scale4(d[col], 255 - a);
+    }
+  }
+  touch(x0, y0, x1, y1);
+  return JS_UNDEFINED;
+}

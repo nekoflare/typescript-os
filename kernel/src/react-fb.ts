@@ -46,8 +46,8 @@ import {
   textLine,
   textWidth,
 } from "./fb";
-import type { FontFamily } from "./fb";
-import { clear, compose, freeSurface, gradient, newSurface, shadow, target } from "./fb";
+import type { FontFamily, IconName } from "./fb";
+import { clear, compose, icon, freeSurface, gradient, newSurface, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
 import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
@@ -77,6 +77,10 @@ export type Style = LayoutStyle & {
   backgroundGradient?: [number, number];
   /** A soft shadow this many pixels deep below and around the box (which should be opaque: the shadow skips what it covers). */
   shadow?: number;
+  /** An icon (./fb's ICONS) centered in the box, as big as its shorter side allows: give it 16 or 32 pixels (or 48, 64) to see its pixels as they are. */
+  icon?: IconName;
+  /** Draws the icon selected: dithered with this color. */
+  iconSelect?: number;
   /** Font size in pixels per em (default 16), inherited by everything inside. */
   fontSize?: number;
   /** These three are inherited too: DejaVu Sans, Sans Mono or Serif (default sans-serif)... */
@@ -847,6 +851,10 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
   else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
   if (s.borderWidth && !radius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
   if (s.bevel) paintBevel(r, s.bevel);
+  if (s.icon !== undefined) {
+    const side = Math.min(r.w, r.h);
+    icon(s.icon, r.x + Math.floor((r.w - side) / 2), r.y + Math.floor((r.h - side) / 2), side, s.iconSelect);
+  }
   if (b.kind === "text") {
     const ins = inset(s);
     // Text stays inside the padding.

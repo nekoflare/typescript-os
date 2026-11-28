@@ -9,6 +9,7 @@ import {
   fbFill,
   fbGradient,
   fbHeight,
+  fbIcon,
   fbLineHeight,
   fbPresent,
   fbRoundRect,
@@ -86,6 +87,33 @@ export const clear = fbClear;
 export const compose = fbCompose;
 /** Limits drawing to a rectangle; with no arguments, to the whole screen. */
 export const clip = fbClip;
+
+/** Windows 95's icons (kernel/icons), in the order of platform/fb.c's ICON_FILES. */
+export const ICONS = [
+  "msdos",
+  "notepad",
+  "calculator",
+  "minesweeper",
+  "sysmon",
+  "chip",
+  "package",
+  "fonts",
+  "settings",
+  "help",
+  "programs",
+  "shutdown",
+] as const;
+export type IconName = (typeof ICONS)[number];
+
+/**
+ * Draws an icon centered in the size x size square at (x, y): its 32x32 image
+ * from 32 pixels up, else its 16x16 one, scaled up by a whole factor (16 and 32
+ * are pixel for pixel); `select` dithers it with that color, as Windows shows
+ * a selected icon.
+ */
+export function icon(name: IconName, x: number, y: number, size: number, select?: number): void {
+  fbIcon(ICONS.indexOf(name), x, y, size, select);
+}
 
 /** A rectangle outline `t` pixels thick. */
 export function frame(x: number, y: number, w: number, h: number, t: number, color: number): void {

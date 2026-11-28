@@ -190,7 +190,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           onMouseUp={stop}
           onDoubleClick={() => wm.maximize(win.id)}
         >
-          <AppIcon icon={icon} size={14} />
+          <AppIcon icon={icon} size={16} />
           <Text style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13 }}>{win.title}</Text>
           <View style={{ flexGrow: 1 }} />
           {/* Minimize and maximize touch; close stands 2 pixels apart. */}
@@ -236,7 +236,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
         onMouseUp={stop}
         onDoubleClick={() => wm.maximize(win.id)}
       >
-        <AppIcon icon={icon} size={18} />
+        <AppIcon icon={icon} size={16} />
         <Text style={{ color: active ? C.text : C.subtext, fontWeight: "bold" }}>{win.title}</Text>
         <View style={{ flexGrow: 1 }} />
         <TitleButton testID={`${tid}-min`} glyph="−" onClick={() => wm.minimize(win.id)} />
