@@ -75,6 +75,12 @@ declare module "jsos:intrinsics" {
   export function layoutResult(node: number): [number, number, number, number] | undefined;
   /** Shows the mouse pointer with its tip at (x, y), drawn over the screen; with no arguments, hides it. */
   export function fbCursor(x?: number, y?: number): void;
+  /**
+   * The pointer becomes a w x h image (at most 32 x 32, copied) with its hot
+   * spot at (hx, hy): premultiplied pixels blend over the screen, and pixels
+   * with no alpha but some color are XORed onto it. With no arguments, the arrow.
+   */
+  export function fbCursorImage(pixels?: Uint32Array, w?: number, h?: number, hx?: number, hy?: number): void;
   /** Fills a rectangle shading from `top` to `bottom` color, row by row, with antialiased corners of radius `r`. */
   export function fbGradient(x: number, y: number, w: number, h: number, top: number, bottom: number, r?: number): void;
   /**

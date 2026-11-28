@@ -1,0 +1,695 @@
+// Windows 95's controls, as Paint needs them, in Windows 95's colors
+// whatever the desktop's look: menus (with shortcuts, check marks and
+// submenus), scroll bars either way, dialogs, push buttons, text fields,
+// radio buttons and check boxes.
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { bitmap, font, textWidth } from "../../../fb";
+import type { Surface } from "../../../fb";
+import { Text, View } from "../../../react-fb";
+import type { KeyEvent, PointerEvent, Style } from "../../../react-fb";
+import { clearInterval, clearTimeout, setInterval, setTimeout } from "../../../globals";
+
+export const FACE = 0xc0c0c0;
+export const WHITE = 0xffffff;
+export const BLACK = 0x000000;
+export const SHADOW = 0x808080;
+export const NAVY = 0x000080;
+export const FONT = 13;
+
+const glyph = (rows: string[], color = BLACK): Surface => bitmap(rows, { k: color });
+
+/** A box showing a surface pixel for pixel. */
+export function Pixels({ img, style, scale }: { img: Surface; style?: Style; scale?: number }) {
+  const k = scale ?? 1;
+  return <View image={img} imageScale={k} style={{ width: img.width * k, height: img.height * k, flexShrink: 0, ...style }} />;
+}
+
+// ---- Text with an access key ----
+
+/** A label with its access key (the letter after "&") underlined, as Windows draws menus and buttons. */
+export function Mnemonic({ label, color, embossed }: { label: string; color?: number; embossed?: boolean }) {
+  const at = label.indexOf("&");
+  const text = at < 0 ? label : label.slice(0, at) + label.slice(at + 1);
+  const draw = (c: number, dx: number) => (
+    <View style={{ position: dx ? "absolute" : "relative", left: dx, top: dx, flexDirection: "row" }}>
+      <Text style={{ color: c, fontSize: FONT }}>{text}</Text>
+      {at >= 0 ? <Underline label={label} at={at} color={c} /> : null}
+    </View>
+  );
+  if (!embossed) return draw(color ?? BLACK, 0);
+  // Disabled: gray, with a white copy a pixel down and right.
+  return (
+    <View>
+      {draw(WHITE, 1)}
+      {draw(SHADOW, 0)}
+    </View>
+  );
+}
+
+const PIXEL = font("pixel", false, false);
+
+function Underline({ label, at, color }: { label: string; at: number; color: number }) {
+  // Under the key: measured in MS Sans Serif, which Paint's labels are in.
+  const left = Math.round(textWidth(label.slice(0, at).replace(/&/g, ""), FONT, PIXEL));
+  const w = Math.max(1, Math.round(textWidth(label[at + 1], FONT, PIXEL)));
+  return <View style={{ position: "absolute", left, bottom: 1, width: w, height: 1, backgroundColor: color }} />;
+}
+
+/** The key Alt opens a label with (lowercase), or "". */
+export const accessKey = (label: string): string => {
+  const at = label.indexOf("&");
+  return at < 0 ? "" : label[at + 1].toLowerCase();
+};
+
+// ---- Menus ----
+
+export type MenuItem = {
+  label: string;
+  shortcut?: string;
+  onClick?: () => void;
+  checked?: boolean;
+  disabled?: boolean;
+  separator?: boolean;
+  help?: string;
+  submenu?: MenuItem[];
+  testID?: string;
+};
+export type Menu = { name: string; items: MenuItem[]; testID?: string };
+
+const ITEM_H = 18;
+const SEP_H = 9;
+const CHECK = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."]);
+const CHECK_W = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."], WHITE);
+const SUB = glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."]);
+const SUB_W = glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."], WHITE);
+
+/** The menu bar: each name, sunk while its menu is open. */
+export function MenuBar({ menus, open, setOpen, onPlace }: { menus: Menu[]; open: string | null; setOpen: (m: string | null) => void; onPlace: (name: string, x: number) => void }) {
+  return (
+    <View style={{ flexDirection: "row", height: 19, alignItems: "center", paddingLeft: 1, flexShrink: 0 }}>
+      {menus.map((m) => (
+        <View
+          key={m.name}
+          testID={m.testID}
+          style={{ paddingX: 6, height: 18, justifyContent: "center", ...(open === m.name ? { bevel: "status" as const } : {}) }}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            setOpen(open === m.name ? null : m.name);
+          }}
+          onMouseEnter={() => open !== null && open !== m.name && setOpen(m.name)}
+          onLayout={(r) => onPlace(m.name, r.x)}
+        >
+          <Mnemonic label={m.name} />
+        </View>
+      ))}
+    </View>
+  );
+}
+
+const itemTop = (items: MenuItem[], i: number) => items.slice(0, i).reduce((y, it) => y + (it.separator ? SEP_H : ITEM_H), 3);
+
+function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
+  items: MenuItem[];
+  left: number;
+  top: number;
+  onPick: (it: MenuItem) => void;
+  onHelp: (h: string | null) => void;
+  sub?: number;
+  setSub?: (i: number) => void;
+  onWidth?: (w: number) => void;
+}) {
+  const [hover, setHover] = useState(-1);
+  const hasKeys = items.some((it) => it.shortcut);
+  return (
+    <View
+      style={{ position: "absolute", left, top, backgroundColor: FACE, bevel: "window", padding: 3, minWidth: 80 }}
+      onLayout={(r) => onWidth && onWidth(r.w)}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      {items.map((it, i) => {
+        if (it.separator)
+          return (
+            <View key={i} style={{ height: SEP_H, justifyContent: "center", paddingX: 0 }}>
+              <View style={{ height: 1, backgroundColor: SHADOW }} />
+              <View style={{ height: 1, backgroundColor: WHITE }} />
+            </View>
+          );
+        const lit = hover === i || sub === i;
+        const fg = lit ? WHITE : BLACK;
+        return (
+          <View
+            key={i}
+            testID={it.testID}
+            style={{ height: ITEM_H, flexDirection: "row", alignItems: "center", backgroundColor: lit ? NAVY : FACE }}
+            onMouseEnter={() => {
+              setHover(i);
+              onHelp(it.help ?? null);
+              if (setSub) setSub(it.submenu ? i : -1);
+            }}
+            onMouseLeave={() => setHover(-1)}
+            onMouseUp={() => {
+              if (!it.disabled && !it.submenu) onPick(it);
+            }}
+          >
+            <View style={{ width: 19, alignItems: "center" }}>{it.checked ? <Pixels img={lit ? CHECK_W : CHECK} /> : null}</View>
+            <View style={{ flexGrow: 1 }}>
+              <Mnemonic label={it.label} color={fg} embossed={it.disabled && !lit} />
+            </View>
+            {hasKeys ? (
+              <View style={{ width: 70, paddingLeft: 14 }}>
+                {it.shortcut ? <Text style={{ fontSize: FONT, color: it.disabled ? SHADOW : fg }}>{it.shortcut}</Text> : null}
+              </View>
+            ) : null}
+            <View style={{ width: 17, alignItems: "center" }}>{it.submenu ? <Pixels img={lit ? SUB_W : SUB} /> : null}</View>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The open menu's drop-down (and submenu), with a sheet that closes it on a press elsewhere. */
+export function MenuPopup({ menu, x, onClose, onHelp }: { menu: Menu; x: number; onClose: () => void; onHelp: (h: string | null) => void }) {
+  const [sub, setSub] = useState(-1);
+  const [w, setW] = useState(0);
+  const pick = (it: MenuItem) => {
+    onClose();
+    onHelp(null);
+    if (it.onClick) it.onClick();
+  };
+  const s = sub >= 0 ? menu.items[sub] : undefined;
+  return (
+    <>
+      <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={() => (onClose(), onHelp(null))} />
+      <Dropdown items={menu.items} left={x} top={19} onPick={pick} onHelp={onHelp} sub={sub} setSub={setSub} onWidth={setW} />
+      {s && s.submenu ? <Dropdown items={s.submenu} left={x + w - 3} top={19 + itemTop(menu.items, sub) - 3} onPick={pick} onHelp={onHelp} /> : null}
+    </>
+  );
+}
+
+// ---- Scroll bars ----
+
+const ARROWS: Record<string, Surface> = {
+  up: glyph(["...k...", "..kkk..", ".kkkkk.", "kkkkkkk"]),
+  down: glyph(["kkkkkkk", ".kkkkk.", "..kkk..", "...k..."]),
+  left: glyph(["...k", "..kk", ".kkk", "kkkk", ".kkk", "..kk", "...k"]),
+  right: glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."]),
+};
+
+type Hold = { kind: "back" | "fwd" | "pageBack" | "pageFwd"; inside: boolean; target: number } | { kind: "thumb"; at: number; pos: number };
+
+/**
+ * Windows 95's scroll bar, `length` long either way: arrows that repeat
+ * while held, a dithered track that pages toward the pointer, a thumb to drag.
+ */
+export function ScrollBar({ vertical, length, view, content, pos, onScroll, line, testID }: {
+  vertical: boolean;
+  length: number;
+  view: number;
+  content: number;
+  pos: number;
+  onScroll: (p: number) => void;
+  line: number;
+  testID?: string;
+}) {
+  const [hold, setHold] = useState<Hold | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const max = Math.max(0, content - view);
+  const track = Math.max(0, length - 32);
+  const raw = content > 0 ? Math.max(8, Math.round((track * view) / content)) : 0;
+  const thumb = raw <= track ? raw : 0;
+  const thumbAt = max > 0 ? Math.round((Math.min(pos, max) / max) * (track - thumb)) : 0;
+  const live = useRef({ pos, max, view, thumbAt, thumb, hold, onScroll });
+  live.current = { pos, max, view, thumbAt, thumb, hold, onScroll };
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const scrollTo = (p: number) => {
+    const L = live.current;
+    const next = Math.max(0, Math.min(L.max, Math.round(p)));
+    L.pos = next;
+    L.thumbAt = L.max > 0 ? Math.round((next / L.max) * (track - L.thumb)) : 0;
+    L.onScroll(next);
+  };
+  const step = (h: Hold) => {
+    const L = live.current;
+    if (h.kind === "back") scrollTo(L.pos - line);
+    else if (h.kind === "fwd") scrollTo(L.pos + line);
+    else if (h.kind === "pageBack" && L.thumbAt > h.target) scrollTo(L.pos - L.view);
+    else if (h.kind === "pageFwd" && L.thumbAt + L.thumb <= h.target) scrollTo(L.pos + L.view);
+  };
+  const repeat = (delay: number) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      const h = live.current.hold;
+      if (h === null || h.kind === "thumb") return;
+      if (h.inside) step(h);
+      repeat(50);
+    }, delay);
+  };
+  const press = (h: Hold) => {
+    live.current.hold = h;
+    setHold(h);
+    if (h.kind !== "thumb") {
+      step(h);
+      repeat(400);
+    }
+  };
+  const release = () => {
+    clearTimeout(timer.current);
+    live.current.hold = null;
+    setHold(null);
+  };
+  const along = (e: PointerEvent) => (vertical ? e.localY : e.localX);
+  const moved = (e: PointerEvent) => {
+    const h = live.current.hold;
+    if (h === null) return;
+    if (!(e.buttons & 1)) return release();
+    if (h.kind === "thumb") {
+      scrollTo(h.pos + (((vertical ? e.y : e.x) - h.at) * max) / Math.max(1, track - thumb));
+      return;
+    }
+    const r = e.rect;
+    const inside = e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h;
+    const target = h.kind === "pageBack" || h.kind === "pageFwd" ? along(e) : h.target;
+    if (inside !== h.inside || target !== h.target) {
+      const next = { ...h, inside, target };
+      live.current.hold = next;
+      setHold(next);
+    }
+  };
+  const handlers = (start: (e: PointerEvent) => Hold) => ({
+    onMouseDown: (e: PointerEvent) => {
+      e.stopPropagation();
+      if (e.button === 0) press(start(e));
+    },
+    onMouseMove: moved,
+    onMouseUp: release,
+  });
+  const arrow = (kind: "back" | "fwd") => {
+    const pressed = hold !== null && hold.kind === kind && hold.inside;
+    const img = ARROWS[vertical ? (kind === "back" ? "up" : "down") : kind === "back" ? "left" : "right"];
+    return (
+      <View
+        testID={testID && `${testID}-${kind}`}
+        style={{
+          width: 16,
+          height: 16,
+          flexShrink: 0,
+          backgroundColor: FACE,
+          alignItems: "center",
+          justifyContent: "center",
+          ...(pressed ? { borderWidth: 1, borderColor: SHADOW } : { bevel: "window" as const }),
+        }}
+        {...handlers(() => ({ kind, inside: true, target: 0 }))}
+      >
+        <Pixels img={img} style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined} />
+      </View>
+    );
+  };
+  const held = hold !== null && hold.kind !== "thumb" && hold.inside && ((hold.kind === "pageBack" && hold.target < thumbAt) || (hold.kind === "pageFwd" && hold.target >= thumbAt + thumb));
+  const span = (a: number, b: number): Style => (vertical ? { left: 0, right: 0, top: a, height: b } : { top: 0, bottom: 0, left: a, width: b });
+  return (
+    <View testID={testID} style={{ flexDirection: vertical ? "column" : "row", width: vertical ? 16 : length, height: vertical ? length : 16 }}>
+      {arrow("back")}
+      <View
+        style={{ flexGrow: 1, dither: [WHITE, FACE] }}
+        {...handlers((e) => {
+          const p = along(e);
+          if (thumb && p >= thumbAt && p < thumbAt + thumb) return { kind: "thumb", at: vertical ? e.y : e.x, pos };
+          return { kind: p < thumbAt ? "pageBack" : "pageFwd", inside: true, target: p };
+        })}
+      >
+        {held && hold !== null ? (
+          <View
+            style={{
+              position: "absolute",
+              ...((hold as { kind: string }).kind === "pageBack" ? span(0, thumbAt) : span(thumbAt + thumb, Math.max(0, track - thumbAt - thumb))),
+              dither: [BLACK, 0x3f3f3f],
+            }}
+          />
+        ) : null}
+        {thumb ? <View testID={testID && `${testID}-thumb`} style={{ position: "absolute", ...span(thumbAt, thumb), backgroundColor: FACE, bevel: "window" }} /> : null}
+      </View>
+      {arrow("fwd")}
+    </View>
+  );
+}
+
+// ---- Buttons ----
+
+/** A push button: raised, pushed in while pressed; the default one has a black frame. */
+export function PushButton({ label, onClick, isDefault, width, height, disabled, testID, toggled }: {
+  label: string | ReactNode;
+  onClick?: () => void;
+  isDefault?: boolean;
+  width?: number;
+  height?: number;
+  disabled?: boolean;
+  testID?: string;
+  toggled?: boolean;
+}) {
+  const [hover, setHover] = useState(false);
+  const [down, setDown] = useState(false);
+  const pressed = (down && hover) || toggled;
+  const inner = (
+    <View
+      style={{
+        flexGrow: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        bevel: pressed ? "pressed" : "raised",
+        ...(toggled && !(down && hover) ? { dither: [WHITE, FACE] as [number, number] } : { backgroundColor: FACE }),
+      }}
+    >
+      <View style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined}>
+        {typeof label === "string" ? <Mnemonic label={label} embossed={disabled} /> : label}
+      </View>
+    </View>
+  );
+  return (
+    <View
+      testID={testID}
+      style={{ width: width ?? 75, height: height ?? 23, flexShrink: 0, ...(isDefault ? { borderWidth: 1, borderColor: BLACK } : {}) }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        if (e.button === 0 && !disabled) setDown(true);
+      }}
+      onMouseUp={() => setDown(false)}
+      onClick={() => {
+        if (!disabled && onClick) onClick();
+      }}
+    >
+      {inner}
+    </View>
+  );
+}
+
+// ---- Radio buttons and check boxes ----
+
+function radioArt(on: boolean): Surface {
+  const out = new Uint32Array(144);
+  for (let y = 0; y < 12; y++)
+    for (let x = 0; x < 12; x++) {
+      const d = Math.sqrt((x - 5.5) * (x - 5.5) + (y - 5.5) * (y - 5.5));
+      const tl = x + y < 11;
+      let c = -1;
+      if (d < 6 && d >= 5) c = tl ? SHADOW : WHITE;
+      else if (d < 5 && d >= 4) c = tl ? BLACK : FACE;
+      else if (d < 4) c = on && d < 2 ? BLACK : WHITE;
+      if (c >= 0) out[y * 12 + x] = (0xff000000 | c) >>> 0;
+    }
+  return { pixels: out, width: 12, height: 12 };
+}
+const RADIO = [radioArt(false), radioArt(true)];
+
+export function Radio({ label, on, onPick, testID }: { label: string; on: boolean; onPick: () => void; testID?: string }) {
+  return (
+    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }} onMouseDown={(e) => (e.stopPropagation(), onPick())}>
+      <Pixels img={RADIO[on ? 1 : 0]} />
+      <Mnemonic label={label} />
+    </View>
+  );
+}
+
+export function CheckBox({ label, on, onToggle, testID }: { label: string; on: boolean; onToggle: () => void; testID?: string }) {
+  return (
+    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }} onMouseDown={(e) => (e.stopPropagation(), onToggle())}>
+      <View style={{ width: 13, height: 13, backgroundColor: WHITE, bevel: "sunken", alignItems: "center", justifyContent: "center" }}>
+        {on ? <Pixels img={CHECK} /> : null}
+      </View>
+      <Mnemonic label={label} />
+    </View>
+  );
+}
+
+/** A group box: an etched frame with a caption over its top edge. */
+export function Group({ label, children, style }: { label: string; children?: ReactNode; style?: Style }) {
+  return (
+    <View style={{ paddingTop: 7, ...style }}>
+      <View style={{ flexGrow: 1, paddingX: 9, paddingTop: 11, paddingBottom: 7, gap: 2 }}>
+        {children}
+        <View style={{ position: "absolute", left: 1, top: 1, right: 0, bottom: 0, borderWidth: 1, borderColor: WHITE }} />
+        <View style={{ position: "absolute", left: 0, top: 0, right: 1, bottom: 1, borderWidth: 1, borderColor: SHADOW }} />
+      </View>
+      <View style={{ position: "absolute", left: 8, top: 0, paddingX: 2, backgroundColor: FACE }}>
+        <Mnemonic label={label} />
+      </View>
+    </View>
+  );
+}
+
+// ---- Text fields ----
+
+/** A sunken white field to type in, with a caret while it has the keyboard. */
+export function TextField({ value, onChange, width, autoFocus, testID, onEnter }: {
+  value: string;
+  onChange: (v: string) => void;
+  width: number;
+  autoFocus?: boolean;
+  testID?: string;
+  onEnter?: () => void;
+}) {
+  const [focus, setFocus] = useState(false);
+  const [blink, setBlink] = useState(true);
+  const [caret, setCaret] = useState(value.length);
+  const [all, setAll] = useState(autoFocus === true);
+  useEffect(() => {
+    if (!focus) return;
+    const t = setInterval(() => setBlink((b) => !b), 530);
+    return () => clearInterval(t);
+  }, [focus]);
+  const at = Math.min(caret, value.length);
+  const onKeyDown = (e: KeyEvent) => {
+    setFocus(true);
+    setBlink(true);
+    if (e.key === "Enter") return;
+    e.stopPropagation();
+    const k = e.key;
+    let v = value;
+    let c = at;
+    if (all && (k.length === 1 || k === "Backspace" || k === "Delete")) {
+      v = "";
+      c = 0;
+    }
+    setAll(false);
+    if (k === "Backspace" && !all) {
+      if (c > 0) {
+        v = v.slice(0, c - 1) + v.slice(c);
+        c--;
+      }
+    } else if (k === "Delete" && !all) v = v.slice(0, c) + v.slice(c + 1);
+    else if (k === "ArrowLeft") c = Math.max(0, c - 1);
+    else if (k === "ArrowRight") c = Math.min(v.length, c + 1);
+    else if (k === "Home") c = 0;
+    else if (k === "End") c = v.length;
+    else if (k.length === 1 && !e.ctrlKey && !e.altKey) {
+      v = v.slice(0, c) + k + v.slice(c);
+      c++;
+    }
+    setCaret(c);
+    if (v !== value) onChange(v);
+  };
+  const before = value.slice(0, at);
+  return (
+    <View
+      testID={testID}
+      autoFocus={autoFocus}
+      style={{ width, height: 20, backgroundColor: WHITE, bevel: "sunken", paddingX: 2, justifyContent: "center", flexShrink: 0 }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && onEnter) onEnter();
+        onKeyDown(e);
+      }}
+      onMouseDown={() => {
+        setFocus(true);
+        setAll(false);
+        setCaret(value.length);
+      }}
+    >
+      <View style={{ flexDirection: "row" }}>
+        {all && focus && value ? (
+          <Text style={{ fontSize: FONT, color: WHITE, backgroundColor: NAVY }}>{value}</Text>
+        ) : (
+          <>
+            <Text style={{ fontSize: FONT, color: BLACK }}>{before}</Text>
+            {focus && blink ? <View style={{ width: 1, height: 13, backgroundColor: BLACK }} /> : null}
+            <Text style={{ fontSize: FONT, color: BLACK }}>{value.slice(at)}</Text>
+          </>
+        )}
+      </View>
+    </View>
+  );
+}
+
+// ---- Dialogs ----
+
+const CLOSE = glyph(["kk....kk", ".kk..kk.", "..kkkk..", "...kk...", "..kkkk..", ".kk..kk.", "kk....kk"]);
+
+/** A title bar: navy, the title in white bold, a close button. */
+export function TitleBar({ title, onClose, onDrag, active }: { title: string; onClose?: () => void; onDrag?: (dx: number, dy: number, done: boolean) => void; active?: boolean }) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  return (
+    <View
+      style={{ height: 18, backgroundColor: active === false ? SHADOW : NAVY, flexDirection: "row", alignItems: "center", paddingLeft: 3, paddingRight: 2, flexShrink: 0 }}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        start.current = { x: e.x, y: e.y };
+      }}
+      onMouseMove={(e) => {
+        if (start.current && e.buttons & 1 && onDrag) onDrag(e.x - start.current.x, e.y - start.current.y, false);
+      }}
+      onMouseUp={(e) => {
+        if (start.current && onDrag) onDrag(e.x - start.current.x, e.y - start.current.y, true);
+        start.current = null;
+      }}
+    >
+      <View style={{ flexGrow: 1 }}>
+        <Text numberOfLines={1} style={{ fontSize: FONT, fontWeight: "bold", color: active === false ? FACE : WHITE }}>
+          {title}
+        </Text>
+      </View>
+      {onClose ? (
+        <View
+          style={{ width: 16, height: 14, backgroundColor: FACE, bevel: "window", alignItems: "center", justifyContent: "center" }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onClose}
+        >
+          <Pixels img={CLOSE} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * A modal dialog: centered in `area` (draggable by its title bar), over a
+ * sheet that keeps the pointer from what is behind it. Enter and Escape are
+ * its default and cancel buttons.
+ */
+export function Dialog({ title, area, width, height, onClose, onEnter, children, testID }: {
+  title: string;
+  area: { w: number; h: number };
+  width: number;
+  height: number;
+  onClose: () => void;
+  onEnter?: () => void;
+  children?: ReactNode;
+  testID?: string;
+}) {
+  const [at, setAt] = useState({ x: 0, y: 0 });
+  const [drag, setDrag] = useState({ x: 0, y: 0 });
+  const left = Math.max(0, Math.floor((area.w - width) / 2)) + at.x + drag.x;
+  const top = Math.max(0, Math.floor((area.h - height) / 2)) + at.y + drag.y;
+  return (
+    <>
+      <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={(e) => e.stopPropagation()} />
+      <View
+        testID={testID}
+        focusScope
+        style={{ position: "absolute", left, top, width, height, backgroundColor: FACE, bevel: "window", padding: 1 }}
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") onClose();
+          else if (e.key === "Enter" && onEnter) onEnter();
+        }}
+      >
+        <TitleBar
+          title={title}
+          onClose={onClose}
+          onDrag={(dx, dy, done) => {
+            if (done) {
+              setAt((p) => ({ x: p.x + dx, y: p.y + dy }));
+              setDrag({ x: 0, y: 0 });
+            } else setDrag({ x: dx, y: dy });
+          }}
+        />
+        <View style={{ flexGrow: 1, padding: 10 }}>{children}</View>
+      </View>
+    </>
+  );
+}
+
+// The message box icons, drawn as Windows 95's: a red stop sign with an X,
+// a yellow warning triangle, and a question mark in a speech balloon.
+function iconArt(kind: "error" | "warning" | "question" | "info"): Surface {
+  const px = new Uint32Array(32 * 32);
+  const put = (x: number, y: number, c: number) => {
+    if (x >= 0 && y >= 0 && x < 32 && y < 32) px[y * 32 + x] = (0xff000000 | c) >>> 0;
+  };
+  if (kind === "warning") {
+    for (let y = 2; y < 30; y++) {
+      const half = ((y - 2) * 15) / 27;
+      for (let x = Math.round(16 - half) - 1; x <= Math.round(15 + half) + 1; x++) {
+        const edge = x <= Math.round(16 - half) || x >= Math.round(15 + half) || y === 29;
+        put(x, y, edge ? BLACK : 0xffff00);
+      }
+    }
+    for (let y = 10; y < 22; y++) for (let x = 15; x < 17; x++) put(x, y, BLACK);
+    for (let y = 24; y < 27; y++) for (let x = 15; x < 17; x++) put(x, y, BLACK);
+  } else {
+    for (let y = 0; y < 32; y++)
+      for (let x = 0; x < 32; x++) {
+        const d = Math.sqrt((x - 14.5) * (x - 14.5) + (y - 14.5) * (y - 14.5));
+        if (kind === "question" || kind === "info") {
+          if (d < 14) put(x, y, d >= 13 ? BLACK : WHITE);
+        } else if (d < 14) put(x, y, d >= 13 ? BLACK : 0xff0000);
+      }
+    if (kind === "error") {
+      for (let i = -6; i <= 6; i++)
+        for (let t = -1; t <= 1; t++) {
+          put(15 + i + t, 15 + i, WHITE);
+          put(15 + i + t, 15 - i, WHITE);
+        }
+    } else if (kind === "info") {
+      for (let y = 7; y < 10; y++) for (let x = 14; x < 17; x++) put(x, y, NAVY);
+      for (let y = 12; y < 23; y++) for (let x = 14; x < 17; x++) put(x, y, NAVY);
+      for (let x = 12; x < 19; x++) put(x, 23, NAVY);
+    } else {
+      const q = ["..kkkkk..", ".kk...kk.", ".kk...kk.", "......kk.", ".....kk..", "....kk...", "....kk...", ".........", "....kk...", "....kk..."];
+      q.forEach((row, y) => {
+        for (let x = 0; x < row.length; x++) if (row[x] === "k") for (let s = 0; s < 1; s++) put(11 + x, 9 + y, NAVY);
+      });
+    }
+  }
+  return { pixels: px, width: 32, height: 32 };
+}
+const ICONS: Record<string, Surface> = {};
+function messageIcon(k: "error" | "warning" | "question" | "info"): Surface {
+  if (ICONS[k] === undefined) ICONS[k] = iconArt(k);
+  return ICONS[k];
+}
+
+export type MessageSpec = { title: string; text: string; icon: "error" | "warning" | "question" | "info"; buttons: { label: string; onClick: () => void }[] };
+
+/** A message box: an icon, the text, a row of buttons (the first is the default). */
+export function MessageBox({ spec, area, onClose }: { spec: MessageSpec; area: { w: number; h: number }; onClose: () => void }) {
+  const lines = spec.text.split("\n");
+  const width = Math.max(240, Math.min(area.w - 20, 80 + Math.max(...lines.map((l) => l.length)) * 6), spec.buttons.length * 84 + 20);
+  const height = 96 + lines.length * 13;
+  const press = (b: { onClick: () => void }) => {
+    onClose();
+    b.onClick();
+  };
+  return (
+    <Dialog title={spec.title} area={area} width={width} height={height} onClose={onClose} onEnter={() => press(spec.buttons[0])} testID="paint-message">
+      <View style={{ flexDirection: "row", gap: 14, flexGrow: 1, paddingLeft: 4 }}>
+        <Pixels img={messageIcon(spec.icon)} />
+        <View style={{ flexGrow: 1, flexShrink: 1, justifyContent: "center" }}>
+          {lines.map((l, i) => (
+            <Text key={i} style={{ fontSize: FONT }}>
+              {l || " "}
+            </Text>
+          ))}
+        </View>
+      </View>
+      <View style={{ flexDirection: "row", justifyContent: "center", gap: 6 }}>
+        {spec.buttons.map((b, i) => (
+          <PushButton key={b.label} label={b.label} isDefault={i === 0} onClick={() => press(b)} testID={`paint-msg-${b.label.replace("&", "")}`} />
+        ))}
+      </View>
+    </Dialog>
+  );
+}

@@ -200,13 +200,19 @@ static void present_rect(int x0, int y0, int x1, int y1) {
 
 // Drawn straight onto the screen, over what was presented; the back buffer
 // never has it, so moving it just presents its old rectangle again.
-// An arrow, antialiased: built once from a polygon (its signed distance
-// gives each pixel's coverage), a white fill inside a black outline, and
-// blended over the back buffer's pixel when drawn.
+// The default is an arrow, antialiased: built once from a polygon (its signed
+// distance gives each pixel's coverage), a white fill inside a black outline.
+// fbCursorImage replaces it with an image of up to CURSOR_MAX pixels a side:
+// premultiplied pixels blend over the screen, and pixels with no alpha but
+// some color are XORed onto it (Windows' inverting pixels, as in a crosshair).
 #define CURSOR_W 14
 #define CURSOR_H 20
-static uint8_t cursor_alpha[CURSOR_H][CURSOR_W], cursor_gray[CURSOR_H][CURSOR_W];
-static int cursor_x, cursor_y, cursor_shown;
+#define CURSOR_MAX 32
+static uint32_t arrow[CURSOR_H * CURSOR_W];
+static uint32_t cursor_px[CURSOR_MAX * CURSOR_MAX];
+static int cursor_w, cursor_h, hot_x, hot_y;
+// Where the pointer's hot spot is, and the image's top left (x - hot_x, ...).
+static int pointer_x, pointer_y, cursor_x, cursor_y, cursor_shown;
 
 static inline float fsqrt(float x) {
   float r;
@@ -232,50 +238,83 @@ static float polygon_distance(float px, float py, const float (*v)[2], int n) {
   return s * fsqrt(d);
 }
 
+static void use_arrow(void) {
+  for (int i = 0; i < CURSOR_W * CURSOR_H; i++) cursor_px[i] = arrow[i];
+  cursor_w = CURSOR_W, cursor_h = CURSOR_H, hot_x = hot_y = 0;
+}
+
 static void build_cursor(void) {
-  static const float arrow[][2] = {
+  static const float shape[][2] = {
       {0.5f, 0.0f}, {0.5f, 16.2f}, {4.5f, 12.6f}, {7.3f, 18.6f}, {10.3f, 17.3f}, {7.6f, 11.6f}, {12.6f, 11.6f},
   };
   for (int r = 0; r < CURSOR_H; r++) {
     for (int c = 0; c < CURSOR_W; c++) {
-      float d = polygon_distance(c + 0.5f, r + 0.5f, arrow, 7);
+      float d = polygon_distance(c + 0.5f, r + 0.5f, shape, 7);
       float outer = coverage(d), inner = coverage(d + 1.1f);  // the outline is 1.1 px wide
-      cursor_alpha[r][c] = (uint8_t)(outer * 255 + 0.5f);
-      cursor_gray[r][c] = outer > 0 ? (uint8_t)(inner / outer * 255 + 0.5f) : 0;
+      uint32_t a = (uint32_t)(outer * 255 + 0.5f), g = (uint32_t)(inner * 255 + 0.5f);  // g premultiplied
+      arrow[r * CURSOR_W + c] = a << 24 | g << 16 | g << 8 | g;
     }
   }
+  use_arrow();
 }
 
 static int cursor_overlaps(int x0, int y0, int x1, int y1) {
-  return cursor_shown && cursor_x < x1 && cursor_x + CURSOR_W > x0 && cursor_y < y1 && cursor_y + CURSOR_H > y0;
+  return cursor_shown && cursor_x < x1 && cursor_x + cursor_w > x0 && cursor_y < y1 && cursor_y + cursor_h > y0;
 }
 
-static uint32_t mix(uint32_t a, uint32_t b, uint32_t t, uint32_t scale);
+static inline uint32_t scale4(uint32_t c, uint32_t k);
+static uint32_t *surface_pixels(jsval px, int w, int h);
 
 static void draw_cursor(void) {
   if (!cursor_shown) return;
-  for (int r = 0; r < CURSOR_H; r++) {
+  for (int r = 0; r < cursor_h; r++) {
     int y = cursor_y + r;
     if (y < 0 || y >= height) continue;
     volatile uint32_t *row = (volatile uint32_t *)(screen + y * pitch);
     const uint32_t *under = back + (size_t)y * width;
-    for (int c = 0; c < CURSOR_W; c++) {
+    for (int c = 0; c < cursor_w; c++) {
       int x = cursor_x + c;
-      uint32_t a = cursor_alpha[r][c], g = cursor_gray[r][c];
-      if (x < 0 || x >= width || !a) continue;
-      row[x] = to_screen(mix(under[x], OPAQUE | g << 16 | g << 8 | g, a, 255));
+      uint32_t p = cursor_px[r * cursor_w + c], a = p >> 24;
+      if (x < 0 || x >= width || !p) continue;
+      if (!a) row[x] = to_screen(OPAQUE | ((under[x] ^ p) & 0xFFFFFF));
+      else row[x] = to_screen(a == 255 ? p : p + scale4(under[x], 255 - a));
     }
   }
 }
 
-// fbCursor(x, y): the pointer's tip at (x, y); fbCursor() hides it.
+static void place_cursor(int shown, int x, int y, int force) {
+  int cx = x - hot_x, cy = y - hot_y;
+  if (!force && shown == cursor_shown && cx == cursor_x && cy == cursor_y) return;
+  if (cursor_shown) present_rect(cursor_x, cursor_y, cursor_x + cursor_w, cursor_y + cursor_h);
+  cursor_shown = shown, pointer_x = x, pointer_y = y, cursor_x = cx, cursor_y = cy;
+  draw_cursor();
+}
+
+// fbCursor(x, y): the pointer's hot spot at (x, y); fbCursor() hides it.
 jsval jsos_intrinsic_fbCursor(jsval vx, jsval vy) {
   if (!screen) return JS_UNDEFINED;
-  int shown = vx != JS_UNDEFINED, x = shown ? to_coord(vx) : 0, y = shown ? to_coord(vy) : 0;
-  if (shown == cursor_shown && x == cursor_x && y == cursor_y) return JS_UNDEFINED;
-  if (cursor_shown) present_rect(cursor_x, cursor_y, cursor_x + CURSOR_W, cursor_y + CURSOR_H);
-  cursor_shown = shown, cursor_x = x, cursor_y = y;
-  draw_cursor();
+  int shown = vx != JS_UNDEFINED;
+  place_cursor(shown, shown ? to_coord(vx) : pointer_x, shown ? to_coord(vy) : pointer_y, 0);
+  return JS_UNDEFINED;
+}
+
+// fbCursorImage(pixels, w, h, hx, hy): the pointer is this w x h image (copied)
+// with its hot spot at (hx, hy); fbCursorImage(): the arrow again.
+jsval jsos_intrinsic_fbCursorImage(jsval vpx, jsval vw, jsval vh, jsval vhx, jsval vhy) {
+  if (!screen) return JS_UNDEFINED;
+  int shown = cursor_shown;
+  if (shown) present_rect(cursor_x, cursor_y, cursor_x + cursor_w, cursor_y + cursor_h);
+  cursor_shown = 0;
+  if (vpx == JS_UNDEFINED) {
+    use_arrow();
+  } else {
+    int w = to_coord(vw), h = to_coord(vh);
+    if (w > CURSOR_MAX || h > CURSOR_MAX) jsos_trap("fb: cursor image too big");
+    const uint32_t *src = surface_pixels(vpx, w, h);
+    for (int i = 0; i < w * h; i++) cursor_px[i] = src[i];
+    cursor_w = w, cursor_h = h, hot_x = to_coord(vhx), hot_y = to_coord(vhy);
+  }
+  place_cursor(shown, pointer_x, pointer_y, 1);
   return JS_UNDEFINED;
 }
 
@@ -543,7 +582,7 @@ void jsos_fb_panic(const char *title, const char *details) {
 // src/fb.ts's ICONS.
 #define ICON_FILES(X) \
   X(msdos) X(notepad) X(calculator) X(minesweeper) X(sysmon) X(chip) X(package) X(fonts) X(settings) X(help) \
-  X(programs) X(shutdown)
+  X(programs) X(shutdown) X(paint)
 
 #define ICON_FILE(name)                       \
   __asm__(".section .rodata\n"                \

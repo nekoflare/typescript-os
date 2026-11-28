@@ -8,6 +8,7 @@
 // re-renders whatever uses them, memoized or not. Chrome that differs in
 // shape (windows, the taskbar, the start menu, buttons) asks useClassic().
 import { createContext, useContext } from "react";
+import type { Surface } from "../fb";
 
 export type Look = "classic" | "modern";
 
@@ -80,7 +81,8 @@ function terminalColors(theme: Theme): TerminalColors {
     : { background: MODERN.crust, text: MODERN.text, subtext: MODERN.subtext, red: MODERN.red, green: MODERN.green, sky: MODERN.sky, accent: theme.accent };
 }
 
-export type Wallpaper = { name: string; colors: [number, number] };
+/** A wallpaper: colors (a vertical gradient), and maybe a picture over them (Paint's Set As Wallpaper), tiled or centered. */
+export type Wallpaper = { name: string; colors: [number, number]; image?: Surface; tile?: boolean };
 
 const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
   classic: {

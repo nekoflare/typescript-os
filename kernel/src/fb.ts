@@ -10,6 +10,7 @@ import {
   fbBackBuffer,
   fbClip,
   fbCompose,
+  fbCursorImage,
   fbDirty,
   fbGradient,
   fbHeight,
@@ -249,6 +250,7 @@ export const ICONS = [
   "help",
   "programs",
   "shutdown",
+  "paint",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 
@@ -404,6 +406,95 @@ export function icon(name: IconName, x: number, y: number, size: number, select?
   const selected = select !== undefined;
   iconRows(pixels, tw, px, n, k, sx, sy, rx0, ry0, rx1, ry1, (ox + oy) & 1, selected ? 1 : 0, selected ? (select | OPAQUE) >>> 0 : 0);
   touched(rx0, ry0, rx1, ry1);
+}
+
+// ---------------------------------------------------------------- images
+
+function imageRows(
+  dst: Uint32Array,
+  stride: number,
+  src: Uint32Array,
+  sw: number,
+  sh: number,
+  k: number,
+  ix: number,
+  iy: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): void {
+  for (let y = y0; y < y1; y++) {
+    const srow = (Math.floor((y - iy) / k) % sh) * sw;
+    const row = y * stride;
+    const first = Math.floor((x0 - ix) / k);
+    let sub = x0 - ix - first * k;
+    let sx = first % sw;
+    for (let x = x0; x < x1; x++) {
+      const c = src[srow + sx] >>> 0;
+      const a = c >>> 24;
+      if (a === 255) dst[row + x] = c;
+      else if (a !== 0) dst[row + x] = c + scale4(dst[row + x], 255 - a);
+      sub++;
+      if (sub === k) {
+        sub = 0;
+        sx++;
+        if (sx === sw) sx = 0;
+      }
+    }
+  }
+}
+
+/**
+ * Draws a surface (premultiplied pixels, blended over what is there) with
+ * its top left at (x, y), each pixel a `scale` x `scale` square, inside the
+ * rectangle (x, y, w, h): only once, or repeated to fill it (`tile`).
+ */
+export function image(s: Surface, x: number, y: number, w: number, h: number, scale = 1, tile = false): void {
+  const k = Math.max(1, coord(scale));
+  const cw = tile ? coord(w) : Math.min(coord(w), s.width * k);
+  const ch = tile ? coord(h) : Math.min(coord(h), s.height * k);
+  if (!clipped(x, y, cw, ch)) return;
+  imageRows(pixels, tw, s.pixels, s.width, s.height, k, coord(x) - ox, coord(y) - oy, rx0, ry0, rx1, ry1);
+  touched(rx0, ry0, rx1, ry1);
+}
+
+/** Opaque 0xRRGGBB, for a surface's pixels. */
+export const opaque = (rgb: number): number => ((rgb & 0xffffff) | OPAQUE) >>> 0;
+/** A cursor pixel that inverts what is under it. */
+export const INVERT = 0x00ffffff;
+
+/**
+ * A surface from pixel art: one string a row, a character a pixel, looked up
+ * in `colors` (0xRRGGBB, or INVERT); characters not in it are transparent.
+ */
+export function bitmap(rows: string[], colors: Record<string, number>): Surface {
+  const height = rows.length;
+  let width = 1;
+  for (const r of rows) if (r.length > width) width = r.length;
+  const out = new Uint32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const r = rows[y];
+    for (let x = 0; x < r.length; x++) {
+      const c = colors[r[x]];
+      if (c !== undefined) out[y * width + x] = c === INVERT ? INVERT : opaque(c);
+    }
+  }
+  return { pixels: out, width, height };
+}
+
+/** A mouse pointer: an image (at most 32 x 32) and the pixel in it that points. */
+export type Cursor = Surface & { hotX: number; hotY: number };
+
+let cursorNow: Cursor | undefined = undefined;
+
+/** Makes the mouse pointer this cursor (undefined: the arrow). */
+export function setCursor(c: Cursor | undefined): void {
+  if (c === cursorNow) return;
+  cursorNow = c;
+  if (WIDTH === 0) return;
+  if (c === undefined) fbCursorImage();
+  else fbCursorImage(c.pixels, c.width, c.height, c.hotX, c.hotY);
 }
 
 // ---------------------------------------------------------------- checking repaints

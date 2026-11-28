@@ -425,6 +425,22 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
           onKeyDown={onKeyDown}
         >
           <View testID="desktop" style={{ flexGrow: 1, backgroundGradient: theme.wallpaper.colors }}>
+            {theme.wallpaper.image !== undefined ? (
+              theme.wallpaper.tile ? (
+                <View image={theme.wallpaper.image} imageTile style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
+              ) : (
+                <View
+                  image={theme.wallpaper.image}
+                  style={{
+                    position: "absolute",
+                    left: Math.floor((area.w - theme.wallpaper.image.width) / 2),
+                    top: Math.floor((area.h - theme.wallpaper.image.height) / 2),
+                    width: theme.wallpaper.image.width,
+                    height: theme.wallpaper.image.height,
+                  }}
+                />
+              )
+            ) : null}
             {classic ? null : (
               <View style={{ position: "absolute", right: 36, bottom: 24, alignItems: "end" }}>
                 <Text style={{ fontSize: 44, fontWeight: "bold", color: mix(theme.wallpaper.colors[1], 0xffffff, 0.14) }}>jsOS</Text>

@@ -46,8 +46,8 @@ import {
   textLine,
   textWidth,
 } from "./fb";
-import type { FontFamily, IconName, Surface } from "./fb";
-import { clear, compose, dither, icon, freeSurface, gradient, newSurface, shadow, target } from "./fb";
+import type { Cursor, FontFamily, IconName, Surface } from "./fb";
+import { clear, compose, dither, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
 import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
@@ -106,6 +106,10 @@ export type PointerEvent = {
   buttons: number;
   /** Wheel: positive scrolls down. */
   deltaY: number;
+  /** The modifier keys held (as the last key event left them). */
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  altKey: boolean;
   /** The box handling the event, where layout put it. */
   rect: Rect;
   stopPropagation(): void;
@@ -145,6 +149,17 @@ export type Props = {
    * window). Only outside other layers.
    */
   layer?: boolean;
+  /**
+   * An image drawn over the box's background, its top left at the box's
+   * (pixels with alpha blend). Change what is in it with redraw().
+   */
+  image?: Surface;
+  /** Each pixel of the image as an n x n square (a whole number). */
+  imageScale?: number;
+  /** Repeat the image to fill the box. */
+  imageTile?: boolean;
+  /** The mouse pointer over this box (and what is inside it, unless they have their own). */
+  cursor?: Cursor;
   /** For a <Text>: at most this many lines, the last cut short with "…" if the text goes on. */
   numberOfLines?: number;
   /** Gets the box itself, for nudge(). */
@@ -854,6 +869,8 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
   else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
   if (s.borderWidth && !radius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
   if (s.bevel) paintBevel(r, s.bevel);
+  const img = b.props.image;
+  if (img !== undefined) image(img, r.x, r.y, r.w, r.h, b.props.imageScale ?? 1, b.props.imageTile ?? false);
   if (s.icon !== undefined) {
     const side = Math.min(r.w, r.h);
     icon(s.icon, r.x + Math.floor((r.w - side) / 2), r.y + Math.floor((r.h - side) / 2), side, s.iconSelect);
@@ -927,6 +944,7 @@ function commit(c: Container): void {
   if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
   pendingFocus = null;
   if (focused !== null && !attached(focused, root)) focused = null;
+  updateCursor();
   requestFrame(c);
 }
 
@@ -949,6 +967,19 @@ export function nudge(box: unknown, dx: number, dy: number): void {
   if ((now !== null ? now.x : 0) === dx && (now !== null ? now.y : 0) === dy) return;
   b.nudged = dx || dy ? { x: dx, y: dy } : null;
   markUp(b);
+  if (screenContainer !== null) requestFrame(screenContainer);
+}
+
+/**
+ * What a box's image shows changed: repaints the box, or the part of it at
+ * (x, y), w x h from its top left, at the next frame, without rendering.
+ */
+export function redraw(box: unknown, x?: number, y?: number, w?: number, h?: number): void {
+  const b = box as Box;
+  const at = b.drawn;
+  if (at === null) return;
+  const r = x === undefined ? at : intersect(at, { x: at.x + Math.floor(x), y: at.y + Math.floor(y as number), w: Math.ceil(w as number) + 1, h: Math.ceil(h as number) + 1 });
+  damage(r, damageListOf(b));
   if (screenContainer !== null) requestFrame(screenContainer);
 }
 
@@ -1006,6 +1037,7 @@ let heldButtons = 0;
 let pointerX = 0;
 let pointerY = 0;
 let lastClick = { at: -1e9, x: 0, y: 0, box: null as Box | null };
+let modifiers = { shiftKey: false, ctrlKey: false, altKey: false };
 
 function attached(b: Box, root: Box): boolean {
   let p: Box | null = b;
@@ -1047,7 +1079,7 @@ function withPriority(p: number, f: () => void): void {
   }
 }
 
-type Handlers = Omit<Props, "style" | "children" | "testID" | "autoFocus" | "focusScope" | "onLayout">;
+type Handlers = Omit<Props, "style" | "children" | "testID" | "autoFocus" | "focusScope" | "onLayout" | "image" | "imageScale" | "imageTile" | "cursor">;
 
 /** The first box inside `n` (or `n`) with an onKeyDown, in tree order. */
 function firstKeyTaker(n: Box): Box | null {
@@ -1078,6 +1110,9 @@ function pointerEvent(type: PointerEvent["type"], button: number, deltaY: number
     button,
     buttons: heldButtons,
     deltaY,
+    shiftKey: modifiers.shiftKey,
+    ctrlKey: modifiers.ctrlKey,
+    altKey: modifiers.altKey,
     rect: b.rect,
     stopPropagation: stop,
   });
@@ -1152,12 +1187,26 @@ export function dispatchPointer(x: number, y: number, buttons: number, wheel = 0
       }
     }
   });
+  updateCursor();
+}
+
+/** The pointer is the cursor of the box under it (or the one holding it) or its nearest ancestor with one. */
+function updateCursor(): void {
+  let c: Cursor | undefined = undefined;
+  for (let b: Box | null = captured ?? (hovered.length ? hovered[0] : null); b !== null; b = b.parent) {
+    if (b.props.cursor !== undefined) {
+      c = b.props.cursor;
+      break;
+    }
+  }
+  setCursor(c);
 }
 
 export type KeyInfo = Omit<KeyEvent, "type" | "stopPropagation">;
 
 /** Delivers a key going down (or up) to the focused box, bubbling to its ancestors. */
 export function dispatchKey(down: boolean, info: KeyInfo): void {
+  modifiers = { shiftKey: info.shiftKey, ctrlKey: info.ctrlKey, altKey: info.altKey };
   const root = screenRoot;
   if (root === null) return;
   // With nothing focused (before the first click), the screen is a focus scope.
@@ -1258,6 +1307,7 @@ const hostConfig = {
   commitUpdate: (b: Box, _type: string, old: Props, props: Props) => {
     b.props = props; // new handlers
     if (props.numberOfLines !== old.numberOfLines) changed(b);
+    if (props.image !== old.image || props.imageScale !== old.imageScale || props.imageTile !== old.imageTile) changed(b);
     if (props.autoFocus && !old.autoFocus) pendingFocus = b;
     const style = props.style ?? {};
     if (sameStyle(b.style, style)) return;
