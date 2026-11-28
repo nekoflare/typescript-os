@@ -35,6 +35,8 @@ pub const DECLS: &[&str] = &[
     "@jsos_math_pristine = external global i8",
     "declare double @js_to_number(i64)",
     "declare double @jsos_fmod(double, double)",
+    "declare i64 @jsos_get_ic(i64, i64, ptr)",
+    "declare void @jsos_set_ic(i64, i64, i64, ptr)",
 ];
 
 /// The `@jsos.<op>` helper definitions (and `@jsos.truthy`, which yields an i1).
@@ -62,6 +64,8 @@ pub fn helpers() -> Vec<String> {
     out.push(conversions());
     out.push(get_elem());
     out.push(set_elem());
+    out.push(get_ic());
+    out.push(set_ic());
     out
 }
 
@@ -235,6 +239,8 @@ const fn slot(i: u64) -> u64 {
     8 + 8 * i
 }
 const OBJ_CLASS: u64 = slot(0);
+const OBJ_PROPS: u64 = slot(2);
+const OBJ_SHAPE: u64 = slot(3);
 const OBJ_ELEMS: u64 = slot(4);
 const OBJ_LENGTH: u64 = slot(5);
 const TA_DATA: u64 = slot(7);
@@ -373,5 +379,43 @@ fn conversions() -> String {
          %e = and i1 %xe, %ye\n  br i1 %e, label %int, label %slow\n\
          int:\n  %ri = srem i64 %xi, %yi\n  %rf = sitofp i64 %ri to double\n  %r = call double @llvm.copysign.f64(double %rf, double %x)\n  ret double %r\n\
          slow:\n  %s = call double @jsos_fmod(double %x, double %y)\n  ret double %s\n}}"
+    )
+}
+
+
+// `o.name` and `o.name = v` through an inline cache (runtime/src/object.c,
+// "inline caches"): when o is an object whose shape is the cache's first
+// word, the property is its own data property (writable, for stores) in the
+// slot of the second, read or written in place; anything else is the
+// runtime's jsos_get_ic/jsos_set_ic, which also fills the cache.
+
+/// o is an object whose OBJ_SHAPE is ic[0]: `%vp` points at the cached slot.
+fn ic_prologue() -> String {
+    format!(
+        "entry:\n  %ot = lshr i64 %o, 48\n  %oc = icmp eq i64 %ot, {cell}\n  br i1 %oc, label %cell, label %slow\n\
+         cell:\n  %os = shl i64 %o, 16\n  %oa = ashr i64 %os, 16\n  %p = inttoptr i64 %oa to ptr\n  %ck = load i16, ptr %p\n  \
+         %isobj = icmp eq i16 %ck, {CELL_OBJECT}\n  br i1 %isobj, label %obj, label %slow\n\
+         obj:\n  %shp = getelementptr i8, ptr %p, i64 {OBJ_SHAPE}\n  %shape = load i64, ptr %shp\n  %want = load i64, ptr %ic\n  \
+         %hit = icmp eq i64 %shape, %want\n  br i1 %hit, label %own, label %slow\n\
+         own:\n  %sp = getelementptr i64, ptr %ic, i64 1\n  %slot = load i64, ptr %sp\n  \
+         %pp = getelementptr i8, ptr %p, i64 {OBJ_PROPS}\n  %pv = load i64, ptr %pp\n  %ps = shl i64 %pv, 16\n  %pa = ashr i64 %ps, 16\n  \
+         %q = inttoptr i64 %pa to ptr\n  %q8 = getelementptr i8, ptr %q, i64 8\n  %vp = getelementptr i64, ptr %q8, i64 %slot\n",
+        cell = 0xFFFC,
+    )
+}
+
+pub fn get_ic() -> String {
+    format!(
+        "define internal i64 @jsos.get_ic(i64 %o, i64 %k, ptr %ic) #1 {{\n{}  %v = load i64, ptr %vp\n  ret i64 %v\n\
+         slow:\n  %s = call i64 @jsos_get_ic(i64 %o, i64 %k, ptr %ic)\n  ret i64 %s\n}}",
+        ic_prologue()
+    )
+}
+
+pub fn set_ic() -> String {
+    format!(
+        "define internal void @jsos.set_ic(i64 %o, i64 %k, i64 %v, ptr %ic) #1 {{\n{}  store i64 %v, ptr %vp\n  ret void\n\
+         slow:\n  call void @jsos_set_ic(i64 %o, i64 %k, i64 %v, ptr %ic)\n  ret void\n}}",
+        ic_prologue()
     )
 }

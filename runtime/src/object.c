@@ -1,22 +1,18 @@
 // JS objects: properties, elements, the prototype chain. Freestanding.
 //
 // An object is a JSOS_CELL_OBJECT cell; object.h lists its slots.
-//   OBJ_PROPS   VALUES cell [key0, value0, attrs0, key1, ...] in insertion
-//               order, room for `cap` properties. Keys are interned strings
-//               (jsos_intern) or symbols, so keys compare as pointers; attrs is
-//               raw JSOS_ATTR_*. A value that is an ACCESSOR object makes the
-//               property an accessor. With room for INDEXED or more, a hash
-//               index follows, by the key's address: 2 * cap slots of [key,
-//               raw index + 1] (0, 0 when empty), so a probe compares keys
-//               without reading the entries (small integers: the GC sees
-//               numbers).
+//   OBJ_SHAPE   the object's shape, or for a dictionary object a raw count
+//   OBJ_PROPS   its named properties: values in its shape's order, or for a
+//               dictionary a property table (see "shapes" and "property
+//               tables" below). Keys are interned strings (jsos_intern) or
+//               symbols, so keys compare as pointers. A value that is an
+//               ACCESSOR object makes the property an accessor.
 //   OBJ_ELEMS   arrays and arguments objects: elements 0..count-1, JS_HOLE
 //               for a missing one; indices at or past its end are holes too.
 //               Undefined until the first element. An array's `length` and
 //               elements live outside OBJ_PROPS.
 //   Functions have virtual, read-only, non-enumerable `name` and `length`
 //   (from their descriptor) and a `prototype` made on first use.
-// Lookup scans the keys, or probes the index (TODO: shapes and inline caches).
 #include "object.h"
 #include "jsstring.h"
 #include "platform.h"
@@ -47,7 +43,7 @@ jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto) {
   s[OBJ_CLASS] = cls;
   // Before jsos_runtime_init the prototypes are still 0: no prototype.
   s[OBJ_PROTO] = js_is_object(proto) ? proto : JS_NULL;
-  s[OBJ_NPROPS] = 0;
+  s[OBJ_SHAPE] = jsos_root_shape();
   s[OBJ_LENGTH] = 0;
   return js_from_cell(c);
 }
@@ -108,8 +104,8 @@ static jsval index_string(uint32_t i) { return jsos_to_string(js_from_double(i))
 
 // ---------------------------------------------------------------- errors
 
-static inline jsval *props(jsval o);
 static int64_t find_prop(jsval o, jsval key);
+static inline jsval prop_value(jsval o, uint64_t i);
 
 static char msg_buf[256];
 
@@ -137,7 +133,7 @@ static jsval constructor_name(jsval v) {
   for (jsval p = v; js_is_object(p); p = slots(p)[OBJ_PROTO]) {
     int64_t i = find_prop(p, JSOS_STR(s_constructor));
     if (i < 0) continue;
-    jsval c = props(p)[PROP_WIDTH * i + 1];
+    jsval c = prop_value(p, (uint64_t)i);
     if (!js_is_function(c)) break;
     jsval name = js_from_cell((jsos_cell *)jsos_fn_desc_of(c)->name);
     if (!jsos_string_length(name)) break;
@@ -209,25 +205,39 @@ _Noreturn static void getter_only_error(jsval o, jsval key) {
   jsos_throw_message(msg_buf);
 }
 
-// ---------------------------------------------------------------- named properties
+// ---------------------------------------------------------------- property tables
 
-static inline jsval *props(jsval o) { return jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])); }
-
-// Objects with room for this many properties get a hash index.
+// A property table: a VALUES cell [key0, value0, attrs0, key1, ...] in
+// insertion order with room for `cap` properties, then, with room for
+// INDEXED or more, a hash index by the key's address: 2 * cap slots of [key,
+// raw index + 1] (0, 0 when empty), so a probe compares keys without reading
+// the entries (small integers: the GC sees numbers). Dictionary objects keep
+// their properties in one; shapes keep their keys and attributes in one
+// (with the value slots unused).
 #define INDEXED 16
 
-// How many properties props cell p has room for (see the top).
-static inline uint32_t props_cap(jsos_cell *p) {
-  return p->count <= PROP_WIDTH * (INDEXED / 2) ? p->count / PROP_WIDTH : p->count / (PROP_WIDTH + 4);
+static inline uint32_t table_cap(jsos_cell *t) {
+  return t->count <= PROP_WIDTH * (INDEXED / 2) ? t->count / PROP_WIDTH : t->count / (PROP_WIDTH + 4);
 }
 
 static inline size_t key_hash(jsval key) { return (size_t)((key * 0x9E3779B97F4A7C15ull) >> 32); }
 
-// Fills in the index of props cell p, holding n of its cap properties.
-static void reindex(jsos_cell *p, uint64_t n) {
-  uint32_t cap = props_cap(p);
+static jsos_cell *table_new(uint32_t cap) {
+  return jsos_gc_alloc(JSOS_CELL_VALUES, cap >= INDEXED ? (PROP_WIDTH + 4) * cap : PROP_WIDTH * cap);
+}
+
+// Room for n properties: the smallest power of two from 4.
+static uint32_t table_room(uint64_t n) {
+  uint32_t cap = 4;
+  while (cap < n) cap *= 2;
+  return cap;
+}
+
+// Fills in the index of table t, holding n properties.
+static void reindex(jsos_cell *t, uint64_t n) {
+  uint32_t cap = table_cap(t);
   if (cap < INDEXED) return;
-  jsval *e = jsos_cell_values(p), *index = e + PROP_WIDTH * cap;
+  jsval *e = jsos_cell_values(t), *index = e + PROP_WIDTH * cap;
   size_t mask = 2 * cap - 1;
   for (size_t i = 0; i <= 2 * mask + 1; i++) index[i] = 0;
   for (uint64_t i = 0; i < n; i++) {
@@ -238,23 +248,256 @@ static void reindex(jsos_cell *p, uint64_t n) {
   }
 }
 
-// Index of `key` (as stored_key gives it) among o's named properties, or -1.
-static int64_t find_key(jsval o, jsval key) {
-  uint64_t n = slots(o)[OBJ_NPROPS];
-  if (n == 0 || !key) return -1;
-  jsos_cell *pc = js_as_cell(slots(o)[OBJ_PROPS]);
-  jsval *p = jsos_cell_values(pc);
-  uint32_t cap = props_cap(pc);
+// Index of `key` (as stored_key gives it) among the n properties of table t, or -1.
+static int64_t table_find(jsos_cell *t, uint64_t n, jsval key) {
+  jsval *e = jsos_cell_values(t);
+  uint32_t cap = table_cap(t);
   if (cap >= INDEXED) {
-    jsval *index = p + PROP_WIDTH * cap;
+    jsval *index = e + PROP_WIDTH * cap;
     size_t mask = 2 * cap - 1;
     for (size_t h = key_hash(key) & mask; index[2 * h]; h = (h + 1) & mask)
       if (index[2 * h] == key) return (int64_t)index[2 * h + 1] - 1;
     return -1;
   }
   for (uint64_t i = 0; i < n; i++)
-    if (p[PROP_WIDTH * i] == key) return (int64_t)i;
+    if (e[PROP_WIDTH * i] == key) return (int64_t)i;
   return -1;
+}
+
+// Appends a property to the table in *slot (undefined: none yet), holding n.
+static void table_append(jsval *slot, uint64_t n, jsval key, jsval v, uint64_t attrs) {
+  uint32_t cap = js_is_cell(*slot) ? table_cap(js_as_cell(*slot)) : 0;
+  if (n == cap) {
+    jsos_cell *t = table_new(cap ? cap * 2 : 4);  // may collect; *slot's owner is the caller's
+    if (n) __builtin_memcpy(jsos_cell_values(t), jsos_cell_values(js_as_cell(*slot)), n * PROP_WIDTH * sizeof(jsval));
+    reindex(t, n);
+    *slot = js_from_cell(t);
+    cap = table_cap(t);
+  }
+  jsval *e = jsos_cell_values(js_as_cell(*slot));
+  e[PROP_WIDTH * n] = key;
+  e[PROP_WIDTH * n + 1] = v;
+  e[PROP_WIDTH * n + 2] = attrs;
+  if (cap >= INDEXED) {
+    jsval *index = e + PROP_WIDTH * cap;
+    size_t mask = 2 * cap - 1, h = key_hash(key) & mask;
+    while (index[2 * h]) h = (h + 1) & mask;
+    index[2 * h] = key;
+    index[2 * h + 1] = n + 1;
+  }
+}
+
+// ---------------------------------------------------------------- shapes
+
+// An object's OBJ_SHAPE is its shape, or (a dictionary object) the raw
+// count of the properties in its OBJ_PROPS table.
+//
+// A shape is a VALUES cell: the shape it extends (undefined for the root,
+// which has no properties), the key and attributes of the property it adds
+// (the last of SH_COUNT), and, made when a lookup first needs it, a table of
+// all its keys and attributes. Objects with the same properties added in the
+// same order (with the same attributes) share a shape, so compiled code can
+// cache where a property is by shape (jsos_get_ic). A shaped object keeps
+// its values in OBJ_PROPS, a VALUES cell, in the shape's order. Shapes
+// don't include the prototype.
+//
+// Deleting a property, changing a property's attributes or adding more than
+// MAX_SHAPED properties makes an object a dictionary, for good.
+//
+// Each shape's extensions are found in one table, by (shape, key,
+// attributes); it is weak (jsos_shape_sweep), so shapes no object (or cache)
+// uses go away.
+enum { SH_PARENT, SH_KEY, SH_ATTRS, SH_COUNT, SH_TABLE, SH_SLOTS };
+#define MAX_SHAPED 64
+// In a shape's (and a dictionary's) attributes: the value is an ACCESSOR
+// object, so objects of one shape hold data in the same slots.
+#define ATTR_ACCESSOR 0x100
+
+static jsval root_shape;
+
+static inline jsval *sh(jsval shape) { return jsos_cell_values(js_as_cell(shape)); }
+static inline int shaped(jsval o) { return js_is_cell(slots(o)[OBJ_SHAPE]); }
+
+static jsval new_shape(jsval parent, jsval key, uint64_t attrs, uint64_t count) {
+  jsos_cell *c = jsos_gc_alloc(JSOS_CELL_VALUES, SH_SLOTS);
+  jsval *s = jsos_cell_values(c);
+  s[SH_PARENT] = parent;
+  s[SH_KEY] = key;
+  s[SH_ATTRS] = attrs;
+  s[SH_COUNT] = count;
+  return js_from_cell(c);
+}
+
+jsval jsos_root_shape(void) {
+  if (!root_shape) {
+    jsval r = new_shape(JS_UNDEFINED, JS_UNDEFINED, 0, 0);
+    root_shape = r;
+    jsos_gc_add_root(&root_shape);
+  }
+  return root_shape;
+}
+
+// The table of a shape's keys and attributes, made on first use.
+static jsos_cell *shape_table(jsval shape) {
+  if (js_is_cell(sh(shape)[SH_TABLE])) return js_as_cell(sh(shape)[SH_TABLE]);
+  uint64_t n = sh(shape)[SH_COUNT];
+  jsos_cell *t = table_new(table_room(n));
+  jsval *e = jsos_cell_values(t);
+  for (jsval s = shape; sh(s)[SH_COUNT]; s = sh(s)[SH_PARENT]) {
+    uint64_t i = sh(s)[SH_COUNT] - 1;
+    e[PROP_WIDTH * i] = sh(s)[SH_KEY];
+    e[PROP_WIDTH * i + 1] = i;
+    e[PROP_WIDTH * i + 2] = sh(s)[SH_ATTRS];
+  }
+  reindex(t, n);
+  sh(shape)[SH_TABLE] = js_from_cell(t);
+  return t;
+}
+
+// The transitions: (parent, key, attrs) -> child, open addressing, at most
+// half full. Weak: an entry goes when its child does (the child keeps its
+// parent and key alive).
+typedef struct {
+  jsos_cell *parent, *child;
+  jsval key;
+  uint64_t attrs;
+} transition;
+static transition *transitions;
+static size_t transitions_cap, transitions_count;
+
+static size_t transition_hash(jsos_cell *parent, jsval key, uint64_t attrs) {
+  uint64_t h = ((uint64_t)(uintptr_t)parent * 0x9E3779B97F4A7C15ull) ^ (key * 0xC2B2AE3D27D4EB4Full) ^ attrs;
+  return (size_t)(h ^ (h >> 29));
+}
+
+static void transitions_rebuild(size_t cap, int sweeping) {
+  transition *old = transitions;
+  size_t old_cap = transitions_cap;
+  transitions = jsos_platform_alloc(cap * sizeof *transitions, 4096);
+  if (!transitions) jsos_trap("out of memory (shape transitions)");
+  __builtin_memset(transitions, 0, cap * sizeof *transitions);
+  transitions_cap = cap;
+  transitions_count = 0;
+  for (size_t i = 0; i < old_cap; i++) {
+    transition t = old[i];
+    if (!t.child || (sweeping && !jsos_gc_marked(t.child))) continue;
+    size_t j = transition_hash(t.parent, t.key, t.attrs) & (cap - 1);
+    while (transitions[j].child) j = (j + 1) & (cap - 1);
+    transitions[j] = t;
+    transitions_count++;
+  }
+  if (old) jsos_platform_free(old, old_cap * sizeof *old);
+}
+
+void jsos_shape_lookups_clear(void);
+
+void jsos_shape_sweep(void) {
+  jsos_shape_lookups_clear();
+  if (transitions_cap) transitions_rebuild(transitions_cap, 1);
+}
+
+// The shape `shape` with `key` (interned, not in it) added with `attrs`.
+static jsval shape_add(jsval shape, jsval key, uint64_t attrs) {
+  jsos_cell *p = js_as_cell(shape);
+  if (transitions_cap) {
+    for (size_t i = transition_hash(p, key, attrs) & (transitions_cap - 1); transitions[i].child;
+         i = (i + 1) & (transitions_cap - 1)) {
+      transition *t = &transitions[i];
+      if (t->parent == p && t->key == key && t->attrs == attrs) return js_from_cell(t->child);
+    }
+  }
+  jsval child = new_shape(shape, key, attrs, sh(shape)[SH_COUNT] + 1);
+  if (2 * (transitions_count + 1) > transitions_cap) transitions_rebuild(transitions_cap ? transitions_cap * 2 : 1024, 0);
+  size_t i = transition_hash(p, key, attrs) & (transitions_cap - 1);
+  while (transitions[i].child) i = (i + 1) & (transitions_cap - 1);
+  transitions[i] = (transition){p, js_as_cell(child), key, attrs};
+  transitions_count++;
+  return child;
+}
+
+// Makes a shaped object a dictionary.
+static void dictionary(jsval o) {
+  jsval shape = slots(o)[OBJ_SHAPE];
+  uint64_t n = sh(shape)[SH_COUNT];
+  jsos_cell *keys = shape_table(shape);
+  jsos_cell *t = table_new(table_room(n));  // may collect: o and shape are the caller's
+  jsval *e = jsos_cell_values(t), *k = jsos_cell_values(keys);
+  jsval *values = n ? jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])) : 0;
+  for (uint64_t i = 0; i < n; i++) {
+    e[PROP_WIDTH * i] = k[PROP_WIDTH * i];
+    e[PROP_WIDTH * i + 1] = values[i];
+    e[PROP_WIDTH * i + 2] = k[PROP_WIDTH * i + 2];
+  }
+  reindex(t, n);
+  slots(o)[OBJ_PROPS] = js_from_cell(t);
+  slots(o)[OBJ_SHAPE] = n;
+}
+
+void jsos_make_dictionary(jsval o) {
+  if (shaped(o)) dictionary(o);
+}
+
+// ---------------------------------------------------------------- named properties
+
+static inline jsval *props(jsval o) { return jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])); }
+
+static inline uint64_t prop_count(jsval o) {
+  jsval s = slots(o)[OBJ_SHAPE];
+  return js_is_cell(s) ? sh(s)[SH_COUNT] : s;
+}
+
+// Property i of o (below prop_count): its value, attributes and key.
+static inline jsval prop_value(jsval o, uint64_t i) { return shaped(o) ? props(o)[i] : props(o)[PROP_WIDTH * i + 1]; }
+static inline void set_prop_value(jsval o, uint64_t i, jsval v) {
+  if (shaped(o)) props(o)[i] = v;
+  else props(o)[PROP_WIDTH * i + 1] = v;
+}
+static inline jsval *prop_entry(jsval o, uint64_t i) {
+  jsval *e = shaped(o) ? jsos_cell_values(shape_table(slots(o)[OBJ_SHAPE])) : props(o);
+  return e + PROP_WIDTH * i;
+}
+static inline uint64_t prop_attrs(jsval o, uint64_t i) { return prop_entry(o, i)[2]; }
+static inline jsval prop_key(jsval o, uint64_t i) { return prop_entry(o, i)[0]; }
+
+// Shapes with up to this many properties are searched along their chain,
+// so building an object one property at a time makes no tables.
+#define WALKED 8
+
+// Where keys are in shapes, found before: (shape, key) -> slot or -1,
+// direct-mapped. Shapes never change, so entries stay right until a
+// collection frees a shape (whose address may then be reused): each one
+// empties it.
+#define LOOKUPS 1024
+static struct {
+  jsval shape, key;
+  int64_t slot;
+} lookups[LOOKUPS];
+
+void jsos_shape_lookups_clear(void) { __builtin_memset(lookups, 0, sizeof lookups); }
+
+static int64_t shape_find(jsval s, jsval key) {
+  uint64_t n = sh(s)[SH_COUNT];
+  if (n <= WALKED && !js_is_cell(sh(s)[SH_TABLE])) {
+    for (; sh(s)[SH_COUNT]; s = sh(s)[SH_PARENT])
+      if (sh(s)[SH_KEY] == key) return (int64_t)sh(s)[SH_COUNT] - 1;
+    return -1;
+  }
+  return table_find(shape_table(s), n, key);
+}
+
+// Index of `key` (as stored_key gives it) among o's named properties, or -1.
+static int64_t find_key(jsval o, jsval key) {
+  uint64_t n = prop_count(o);
+  if (n == 0 || !key) return -1;
+  jsval s = slots(o)[OBJ_SHAPE];
+  if (!js_is_cell(s)) return table_find(js_as_cell(slots(o)[OBJ_PROPS]), n, key);
+  size_t h = (size_t)(((s >> 4) * 0x9E3779B97F4A7C15ull ^ key * 0xC2B2AE3D27D4EB4Full) >> 54) & (LOOKUPS - 1);
+  if (lookups[h].shape == s && lookups[h].key == key) return lookups[h].slot;
+  int64_t i = shape_find(s, key);
+  lookups[h].shape = s;
+  lookups[h].key = key;
+  lookups[h].slot = i;
+  return i;
 }
 
 // Index of `key` (a string or symbol) among o's named properties, or -1.
@@ -263,60 +506,62 @@ static int64_t find_prop(jsval o, jsval key) { return find_key(o, stored_key(key
 // Add a property that o doesn't have yet.
 static void add_prop(jsval o, jsval key, jsval v, uint64_t attrs) {
   if (js_is_string(key)) key = jsos_intern(key);
-  jsval *s = slots(o);
-  uint64_t n = s[OBJ_NPROPS];
-  uint32_t cap = n ? props_cap(js_as_cell(s[OBJ_PROPS])) : 0;
-  if (n == cap) {
-    uint32_t new_cap = cap ? cap * 2 : 4;
-    uint32_t count = new_cap >= INDEXED ? (PROP_WIDTH + 4) * new_cap : PROP_WIDTH * new_cap;
-    jsos_cell *p = jsos_gc_alloc(JSOS_CELL_VALUES, count);
-    if (n) __builtin_memcpy(jsos_cell_values(p), props(o), n * PROP_WIDTH * sizeof(jsval));
-    reindex(p, n);
-    s[OBJ_PROPS] = js_from_cell(p);
-    cap = new_cap;
+  if (is_accessor(v)) attrs |= ATTR_ACCESSOR;
+  if (shaped(o)) {
+    jsval shape = slots(o)[OBJ_SHAPE];
+    uint64_t n = sh(shape)[SH_COUNT];
+    if (n < MAX_SHAPED) {
+      jsval next = shape_add(shape, key, attrs);  // may collect: o, key and v are the caller's
+      jsval cur = slots(o)[OBJ_PROPS];
+      uint32_t cap = js_is_cell(cur) ? js_as_cell(cur)->count : 0;
+      if (n == cap) {
+        jsos_cell *c = jsos_gc_alloc(JSOS_CELL_VALUES, cap ? cap * 2 : 4);
+        if (n) __builtin_memcpy(jsos_cell_values(c), jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])), n * sizeof(jsval));
+        slots(o)[OBJ_PROPS] = js_from_cell(c);
+      }
+      props(o)[n] = v;
+      slots(o)[OBJ_SHAPE] = next;
+      return;
+    }
+    dictionary(o);
   }
-  jsos_cell *pc = js_as_cell(s[OBJ_PROPS]);
-  jsval *p = jsos_cell_values(pc) + PROP_WIDTH * n;
-  p[0] = key;
-  p[1] = v;
-  p[2] = attrs;
-  s[OBJ_NPROPS] = n + 1;
-  if (cap >= INDEXED) {
-    jsval *index = jsos_cell_values(pc) + PROP_WIDTH * cap;
-    size_t mask = 2 * cap - 1, h = key_hash(key) & mask;
-    while (index[2 * h]) h = (h + 1) & mask;
-    index[2 * h] = key;
-    index[2 * h + 1] = n + 1;
-  }
+  uint64_t n = slots(o)[OBJ_SHAPE];
+  table_append(&slots(o)[OBJ_PROPS], n, key, v, attrs);
+  slots(o)[OBJ_SHAPE] = n + 1;
 }
 
 // Remove property i, keeping the others in order.
 static void remove_prop(jsval o, uint64_t i) {
-  uint64_t n = slots(o)[OBJ_NPROPS];
+  if (shaped(o)) dictionary(o);
+  uint64_t n = slots(o)[OBJ_SHAPE];
   jsval *p = props(o);
   for (uint64_t k = PROP_WIDTH * i; k + PROP_WIDTH < PROP_WIDTH * n; k++) p[k] = p[k + PROP_WIDTH];
   for (int k = 0; k < PROP_WIDTH; k++) p[PROP_WIDTH * (n - 1) + k] = JS_UNDEFINED;
-  slots(o)[OBJ_NPROPS] = n - 1;
+  slots(o)[OBJ_SHAPE] = n - 1;
   reindex(js_as_cell(slots(o)[OBJ_PROPS]), n - 1);
+}
+
+// Gives property i new attributes (and value).
+static void redefine_prop(jsval o, uint64_t i, jsval v, uint64_t attrs) {
+  if (is_accessor(v)) attrs |= ATTR_ACCESSOR;
+  if (shaped(o) && prop_attrs(o, i) != attrs) dictionary(o);
+  set_prop_value(o, i, v);
+  if (!shaped(o)) props(o)[PROP_WIDTH * i + 2] = attrs;
 }
 
 void jsos_define(jsval o, jsval key, jsval v, uint64_t attrs) {
   changing(o);
   key = property_key(key);
   int64_t i = find_prop(o, key);
-  if (i < 0) {
-    add_prop(o, key, v, attrs);
-  } else {
-    props(o)[PROP_WIDTH * i + 1] = v;
-    props(o)[PROP_WIDTH * i + 2] = attrs;
-  }
+  if (i < 0) add_prop(o, key, v, attrs);
+  else redefine_prop(o, (uint64_t)i, v, attrs);
 }
 
 static void define_accessor_half(jsval o, jsval key, jsval f, int slot, uint64_t attrs) {
   changing(o);
   key = property_key(key);
   int64_t i = find_prop(o, key);
-  jsval acc = i >= 0 ? props(o)[PROP_WIDTH * i + 1] : JS_UNDEFINED;
+  jsval acc = i >= 0 ? prop_value(o, (uint64_t)i) : JS_UNDEFINED;
   if (!is_accessor(acc)) {
     acc = jsos_new_object(JSOS_CLASS_ACCESSOR, ACC_SLOTS, JS_NULL);
     slots(acc)[ACC_GET] = JS_UNDEFINED;
@@ -471,9 +716,9 @@ static own_prop get_own(jsval o, pkey *k) {
   jsval s = key_str(k);
   int64_t i = find_key(o, key_stored(k));
   if (i >= 0) {
-    jsval v = props(o)[PROP_WIDTH * i + 1];
+    jsval v = prop_value(o, (uint64_t)i);
     if (is_accessor(v)) return (own_prop){ACCESSOR, v, i};
-    return (own_prop){props(o)[PROP_WIDTH * i + 2] & JSOS_ATTR_WRITABLE ? DATA : READ_ONLY, v, i};
+    return (own_prop){prop_attrs(o, (uint64_t)i) & JSOS_ATTR_WRITABLE ? DATA : READ_ONLY, v, i};
   }
   if (class_of(o) == JSOS_CLASS_FUNCTION) {
     const jsos_fn_desc *d = jsos_fn_desc_of(o);
@@ -570,7 +815,7 @@ void jsos_set(jsval o, jsval key, jsval v) {
       return;
     }
     if (p == o) {  // an own writable data property
-      props(o)[PROP_WIDTH * r.index + 1] = v;
+      set_prop_value(o, (uint64_t)r.index, v);
       return;
     }
     break;  // an inherited writable data property: shadow it
@@ -588,6 +833,82 @@ void jsos_set(jsval o, jsval key, jsval v) {
     jsos_throw_message(msg_buf);
   }
   add_prop(o, key_str(&k), v, JSOS_ATTR_DEFAULT);
+}
+
+// ---------------------------------------------------------------- inline caches
+
+// What compiled code remembers at an `o.name` site (codegen.rs puts it in
+// the jsos_roots section, so the shapes and object it holds stay alive):
+// where the property was for one shape of receiver. Compiled code checks
+// IC_SHAPE itself; the runtime the prototype case.
+enum {
+  IC_SHAPE,        // receivers of this shape have it as their own data property...
+  IC_SLOT,         // ...in this slot
+  IC_PSHAPE,       // receivers of this shape don't have it...
+  IC_PROTO,        // ...and when their prototype is this object...
+  IC_PROTO_SHAPE,  // ...of this shape, it has it as a data property...
+  IC_PSLOT,        // ...in this slot
+};
+
+// Whether a lookup of `key` on o may find a property its shape doesn't
+// list: arrays' length, functions' name, length and prototype.
+static int virtual_key(jsval o, jsval key) {
+  uint64_t c = class_of(o);
+  if (c == JSOS_CLASS_FUNCTION)
+    return key_is(key, JSOS_STR(s_name)) || key_is(key, JSOS_STR(s_length)) || key_is(key, JSOS_STR(s_prototype));
+  if (c == JSOS_CLASS_ARRAY || c == JSOS_CLASS_ARGUMENTS) return key_is(key, JSOS_STR(s_length));
+  return 0;
+}
+
+// The data property `key` of shaped object o: its slot, or -1.
+static int64_t data_slot(jsval o, jsval key) {
+  if (!shaped(o)) return -1;
+  int64_t i = find_key(o, key);
+  return i >= 0 && !(prop_attrs(o, (uint64_t)i) & ATTR_ACCESSOR) ? i : -1;
+}
+
+// o.key (key a string literal) when compiled code's IC_SHAPE check missed.
+jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
+  if (!js_is_object(o)) return jsos_get(o, key);
+  jsval s = slots(o)[OBJ_SHAPE];
+  if (s == ic[IC_PSHAPE]) {
+    jsval p = slots(o)[OBJ_PROTO];
+    if (p == ic[IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[IC_PROTO_SHAPE] && !virtual_key(o, key)) return props(p)[ic[IC_PSLOT]];
+  }
+  jsval v = jsos_get(o, key);
+  // Remember where it was (as things are now: a getter may have run).
+  if (!shaped(o) || virtual_key(o, key)) return v;
+  jsval k = stored_key(key);
+  int64_t i = find_key(o, k);
+  if (i >= 0) {
+    if (!(prop_attrs(o, (uint64_t)i) & ATTR_ACCESSOR)) {
+      ic[IC_SHAPE] = slots(o)[OBJ_SHAPE];
+      ic[IC_SLOT] = (uint64_t)i;
+    }
+    return v;
+  }
+  jsval p = slots(o)[OBJ_PROTO];
+  if (!js_is_object(p) || virtual_key(p, key)) return v;
+  int64_t j = data_slot(p, k);
+  if (j >= 0) {
+    ic[IC_PSHAPE] = slots(o)[OBJ_SHAPE];
+    ic[IC_PROTO] = p;
+    ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
+    ic[IC_PSLOT] = (uint64_t)j;
+  }
+  return v;
+}
+
+// o.key = v (key a string literal) when compiled code's IC_SHAPE check
+// missed: remembers own writable data properties.
+void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic) {
+  jsos_set(o, key, v);
+  if (!js_is_object(o) || virtual_key(o, key)) return;
+  int64_t i = data_slot(o, stored_key(key));
+  if (i >= 0 && (prop_attrs(o, (uint64_t)i) & JSOS_ATTR_WRITABLE)) {
+    ic[IC_SHAPE] = slots(o)[OBJ_SHAPE];
+    ic[IC_SLOT] = (uint64_t)i;
+  }
 }
 
 int jsos_has_own(jsval o, jsval key) {
@@ -643,7 +964,7 @@ jsval jsos_delete(jsval o, jsval key) {
     }
     delete_error(o, key);  // length, or a function's name/length (TODO: those are configurable)
   }
-  if (!(props(o)[PROP_WIDTH * r.index + 2] & JSOS_ATTR_CONFIGURABLE)) delete_error(o, key);
+  if (!(prop_attrs(o, (uint64_t)r.index) & JSOS_ATTR_CONFIGURABLE)) delete_error(o, key);
   remove_prop(o, (uint64_t)r.index);
   return JS_TRUE;
 }
@@ -686,9 +1007,9 @@ jsval jsos_own_property_keys(jsval v, int which) {
   // Strings, then symbols.
   for (int symbols = 0; symbols < 2; symbols++) {
     if (!(which & (symbols ? JSOS_KEYS_SYMBOLS : JSOS_KEYS_STRINGS))) continue;
-    for (uint64_t i = 0; i < slots(v)[OBJ_NPROPS]; i++) {
-      if (!all && !(props(v)[PROP_WIDTH * i + 2] & JSOS_ATTR_ENUMERABLE)) continue;
-      jsval key = props(v)[PROP_WIDTH * i];
+    for (uint64_t i = 0; i < prop_count(v); i++) {
+      if (!all && !(prop_attrs(v, i) & JSOS_ATTR_ENUMERABLE)) continue;
+      jsval key = prop_key(v, i);
       if (js_is_symbol(key) != symbols) continue;
       elem_put(out, n++, key);
       uint32_t idx;
@@ -720,7 +1041,7 @@ JSOS_STATIC_STRING(s_set, "set");
 
 // The attributes of an own property found by get_own.
 static uint64_t own_attrs(jsval o, pkey *k, own_prop r) {
-  if (r.index >= 0) return props(o)[PROP_WIDTH * r.index + 2];
+  if (r.index >= 0) return prop_attrs(o, (uint64_t)r.index);
   if (has_elems(o) && k->is_index) return JSOS_ATTR_DEFAULT;
   if (has_elems(o)) return JSOS_ATTR_WRITABLE;  // length
   if (key_is(key_str(k), JSOS_STR(s_prototype))) return JSOS_ATTR_WRITABLE;

@@ -58,7 +58,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] String interning and hashing (for property keys)
 - [x] Objects (`object.c`): literals (computed and numeric keys, spread), `o.x` / `o[k]` get and set with ToPropertyKey, compound/logical/update assignment to properties, insertion order with integer keys first
 - [x] Property keys are interned (`jsos_intern`, a weak table in `jsstring.c` that each collection prunes): objects store only canonical strings, flagged `JSOS_CELL_INTERNED`, so keys compare by address. The program's literals are interned first (jsosc emits a table of them), so property names written in the program are canonical; other lookup strings (the runtime's own `next`/`done`/`value`) go through a small address cache. Objects with room for 16 or more properties get a hash index by key address. In `make perf` the scripted session went from 1648 to 1242 ms
-- [ ] Property lookup is still a runtime call that loads the object, its property cell and (scan or index) the key: about a third of `make perf`, mostly cache misses, and missing properties repeat it up the prototype chain. Needs shapes (hidden classes) and inline caches in compiled code
+- [x] Shapes and inline caches (`runtime/src/object.c`): objects with the same properties added in the same order share a shape (a chain of cells: parent, key, attributes; a key table made on first lookup, or a walk up to 8), and keep their values in a plain array. Transitions are found in one weak table, so unused shapes are collected. Deleting, changing attributes or passing 64 properties makes an object a dictionary (the old property table). Each `o.name` read, write, method call and destructured name in compiled code has an inline cache (in `jsos_roots`): an own data property of the cached shape is read or written inline (a shape compare and a load); the runtime checks a cached prototype hit (receiver shape, prototype, its shape) and fills the cache. Other lookups go through a global (shape, key) -> slot cache, emptied by each collection. Math is a dictionary, so caches never write to it. `make perf`: 1242 -> 1062 ms; property lookup went from about a third of the samples to about a seventh
+- [ ] Inline caches: one shape per site (no polymorphic caches), no caches for adding properties (object literals and `this.x = ...` in constructors go through the transition table), computed keys (`o[k]`) and `in`/`hasOwnProperty` use the runtime lookup, prototype hits only one level up and through a C call, no caching of missing properties
 - [x] Methods, getters and setters in object literals
 - [x] `__proto__: x` in literals sets the prototype (object or null)
 - [x] Property attributes (writable/enumerable/configurable bits; built-in methods are non-enumerable, writes to read-only properties throw), accessors, `delete`
@@ -198,7 +199,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] V8 returns the correctly rounded square root for `x ** 0.5` where Arm pow is 1 ulp off (e.g. `(1 - 2**-53) ** 0.5`); special-case `y == 0.5` with sqrt if exact V8 agreement matters
 - [ ] Link the runtime as LLVM bitcode so operators can be inlined
 - [x] Built-ins in `builtins.c` (Object, Function, Array, String, Number, Boolean) and `map.c`, set up by `jsos_runtime_init` (called first thing in `jsos_main`)
-- [ ] Built-in methods are found by a runtime lookup on their prototypes every call (`[].push`); prototypes with 16+ methods are hashed, but there are no inline caches
+- [ ] Built-in method calls (`[].push`) hit a prototype inline cache, but through a C call (see Inline caches)
 
 ## Compiler: infrastructure
 
@@ -307,7 +308,6 @@ Compiler/runtime gaps it needs:
 - [x] `class extends` / `super` (a DOM is `Node` > `Element` > `HTMLElement` > `HTMLDivElement`)
 - [x] RegExp matching and `String.prototype.replace/match/split` with RegExps (react-dom validates attribute names and hyphenates style names with RegExps; CSS libraries too)
 - [x] `globalThis`/`window`/`self` globals (react-dom checks `typeof window` to decide whether it can use the DOM); `document` comes with the DOM
-- [ ] Hidden classes: styles and DOM nodes are property-heavy; lookups are interned and hashed now, but each is still a runtime call (see above)
 
 DOM (TS, `kernel/src/dom/`):
 - [ ] Node tree: `Document`, `Element`, `Text`, `Comment`, `DocumentFragment`; appendChild/insertBefore/removeChild/replaceChild, parentNode/childNodes/firstChild/nextSibling, `textContent`, `nodeValue`; `window.document`

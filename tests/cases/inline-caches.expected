@@ -1,0 +1,25 @@
+1,2,3,4,,proto,getter,,,,proto,
+1,2,3,4,,proto,getter,,,,proto,
+1,2,3,4,,proto,getter,,,,proto,
+1 10
+now a getter 10
+data again 10
+ok ok ok 3 2
+Cannot assign to read only property 'x' of object '#<Object>' 0
+ok 7 0
+ok 5 x
+1
+undefined 2 3 y,z
+back y,z,x
+A A B
+B
+own
+A2
+undefined
+3 4 9 0 0
+named obj K
+named 1
+big 0 99
+19900
+2
+42

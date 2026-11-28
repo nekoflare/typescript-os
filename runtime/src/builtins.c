@@ -1339,5 +1339,8 @@ void jsos_runtime_init(void) {
   jsos_json_init();
   jsos_global_init();  // last: holds the constructors
   extern uint8_t jsos_math_pristine;
+  extern jsval jsos_global_Math;
   jsos_math_pristine = 1;  // setting Math up changed it; from now on nothing has
+  // A dictionary, so compiled code's caches never write to it behind changing()'s back.
+  jsos_make_dictionary(jsos_global_Math);
 }

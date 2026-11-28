@@ -30,8 +30,8 @@ enum jsos_object_class {
 enum {
   OBJ_CLASS,   // raw jsos_object_class
   OBJ_PROTO,   // [[Prototype]]: an object or null
-  OBJ_PROPS,   // VALUES cell [key, value, attrs, ...] or undefined; see object.c
-  OBJ_NPROPS,  // raw: properties in use
+  OBJ_PROPS,   // named properties (see object.c) or undefined
+  OBJ_SHAPE,   // its shape (a cell), or raw: a dictionary object's property count
   OBJ_ELEMS,   // arrays and arguments objects: VALUES cell of elements
   OBJ_LENGTH,  // raw: arrays and arguments objects: `length`
   OBJ_SLOTS,
@@ -69,6 +69,13 @@ enum jsos_ta_kind {
   JSOS_TA_FLOAT64,
   JSOS_TA_KINDS,
 };
+// Shapes (object.c): the shape of objects without properties; making an
+// object a dictionary (no shape: compiled code's caches never match it); and
+// for the collector, after marking, dropping transitions to dead shapes.
+jsval jsos_root_shape(void);
+void jsos_make_dictionary(jsval o);
+void jsos_shape_sweep(void);
+
 int jsos_is_typed_array(jsval v);
 // A typed array of `length` elements of `kind` over memory outside the GC
 // heap, which must outlive it (the GC never frees it).

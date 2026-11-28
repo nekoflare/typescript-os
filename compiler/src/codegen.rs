@@ -878,6 +878,8 @@ pub struct Compiler<'s> {
     /// Descriptor of each intrinsic's wrapper function, made on first import.
     intrinsic_descs: HashMap<&'static str, String>,
     next_fn: usize,
+    /// Inline caches made so far (`@.ic.N`, one per `o.name` site).
+    next_ic: usize,
 }
 
 fn c(bits: u64) -> String {
@@ -896,6 +898,7 @@ impl<'s> Compiler<'s> {
             inlinable: HashMap::new(),
             intrinsic_descs: HashMap::new(),
             next_fn: 0,
+            next_ic: 0,
         }
     }
 
@@ -2172,8 +2175,11 @@ impl<'s> Compiler<'s> {
                 cx.fb.emit(&format!("call void @jsos_destructure_check(i64 {v})"));
                 let mut keys = Vec::new();
                 for p in &o.properties {
-                    let (key, _) = self.prop_key(cx, &p.key)?;
-                    let pv = cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {key})"));
+                    let (key, units) = self.prop_key(cx, &p.key)?;
+                    let pv = match units {
+                        Some(_) => self.get_named(cx, v, &key),
+                        None => cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {key})")),
+                    };
                     keys.push(key);
                     self.bind_pattern(cx, &p.value, &pv, kind)?;
                 }
@@ -2235,7 +2241,7 @@ impl<'s> Compiler<'s> {
                         AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(p) => {
                             let units: Vec<u16> = p.binding.name.encode_utf16().collect();
                             let key = self.string_const(cx, &units);
-                            let mut pv = cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {key})"));
+                            let mut pv = self.get_named(cx, v, &key);
                             if let Some(init) = &p.init {
                                 pv = self.default_value(cx, &pv, init, Some(&p.binding.name))?;
                             }
@@ -2405,8 +2411,10 @@ impl<'s> Compiler<'s> {
                     return Ok(v);
                 }
                 let (obj, key) = self.member_parts(cx, m)?;
-                let f = get_fn(matches!(m, MemberExpression::ComputedMemberExpression(_)));
-                cx.fb.value(&format!("call i64 {f}(i64 {obj}, i64 {key})"))
+                match m {
+                    MemberExpression::StaticMemberExpression(_) => self.get_named(cx, &obj, &key),
+                    _ => cx.fb.value(&format!("call i64 {}(i64 {obj}, i64 {key})", get_fn(true))),
+                }
             }
             Expression::ChainExpression(ch) => return err(ch.span, "optional chaining is not supported yet"),
             Expression::ObjectExpression(o) => self.object_literal(cx, o)?,
@@ -2727,7 +2735,10 @@ impl<'s> Compiler<'s> {
                     Some(r) => r,
                     None => {
                         let (obj, key) = self.member_parts(cx, m)?;
-                        let f = cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"));
+                        let f = match m {
+                            MemberExpression::StaticMemberExpression(_) => self.get_named(cx, &obj, &key),
+                            _ => cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})")),
+                        };
                         (f, obj)
                     }
                 }
@@ -2817,6 +2828,25 @@ impl<'s> Compiler<'s> {
     }
 
     /// The object and key of `o.x` / `o[k]`, evaluated in that order.
+    /// A new inline cache (runtime/src/object.c, "inline caches"): in the
+    /// jsos_roots section, so the shapes and prototype it holds stay alive.
+    /// Shapes start as undefined, which no object's OBJ_SHAPE ever is.
+    fn ic_global(&mut self) -> String {
+        let name = format!("@.ic.{}", self.next_ic);
+        self.next_ic += 1;
+        let u = c(UNDEFINED);
+        self.module.add_global(format!(
+            "{name} = internal global [6 x i64] [i64 {u}, i64 0, i64 {u}, i64 0, i64 0, i64 0], section \"jsos_roots\", align 8"
+        ));
+        name
+    }
+
+    /// `obj.name` (`key` the name's string constant), through an inline cache.
+    fn get_named(&mut self, cx: &mut FnCtx, obj: &str, key: &str) -> String {
+        let ic = self.ic_global();
+        cx.fb.value(&format!("call i64 @jsos.get_ic(i64 {obj}, i64 {key}, ptr {ic})"))
+    }
+
     fn member_parts(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<(String, String)> {
         match m {
             MemberExpression::StaticMemberExpression(s) => {
@@ -2865,16 +2895,21 @@ impl<'s> Compiler<'s> {
     fn load_place(&mut self, cx: &mut FnCtx, p: &Place) -> Result<String> {
         match p {
             Place::Var(name, span) => self.load_ident(cx, name, *span),
-            Place::Member { obj, key, computed } => Ok(cx.fb.value(&format!("call i64 {}(i64 {obj}, i64 {key})", get_fn(*computed)))),
+            Place::Member { obj, key, computed: false } => Ok(self.get_named(cx, obj, key)),
+            Place::Member { obj, key, computed: true } => Ok(cx.fb.value(&format!("call i64 {}(i64 {obj}, i64 {key})", get_fn(true)))),
         }
     }
 
     fn store_place(&mut self, cx: &mut FnCtx, p: &Place, v: &str) -> Result<()> {
         match p {
             Place::Var(name, span) => self.store_ident(cx, name, *span, v),
-            Place::Member { obj, key, computed } => {
-                let f = if *computed { "@jsos.set_elem" } else { "@jsos_set" };
-                cx.fb.emit(&format!("call void {f}(i64 {obj}, i64 {key}, i64 {v})"));
+            Place::Member { obj, key, computed: false } => {
+                let ic = self.ic_global();
+                cx.fb.emit(&format!("call void @jsos.set_ic(i64 {obj}, i64 {key}, i64 {v}, ptr {ic})"));
+                Ok(())
+            }
+            Place::Member { obj, key, computed: true } => {
+                cx.fb.emit(&format!("call void @jsos.set_elem(i64 {obj}, i64 {key}, i64 {v})"));
                 Ok(())
             }
         }
