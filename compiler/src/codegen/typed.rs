@@ -17,7 +17,17 @@ pub(super) enum Val {
     Boxed(String),
     F64(String),
     I32(String),
+    /// An integer in an i64, known to lie in [lo, hi] within ±2^53, where
+    /// doubles are exact: the same value the double arithmetic gives, never
+    /// -0. Integer math stays in integer registers this way (the idea of
+    /// SpiderMonkey's range analysis and JavaScriptCore's Int52).
+    Int { v: String, lo: i64, hi: i64 },
 }
+
+/// The largest magnitude an `Int` may have: every integer up to it is a double.
+const EXACT: i128 = 1 << 53;
+const I32_MIN: i64 = i32::MIN as i64;
+const I32_MAX: i64 = i32::MAX as i64;
 
 fn f64_const(n: f64) -> String {
     format!("0x{:016X}", n.to_bits())
@@ -26,7 +36,11 @@ fn f64_const(n: f64) -> String {
 impl<'s> Compiler<'s> {
     /// Whether `e` is a number, with the bindings visible here.
     pub(super) fn is_num(&self, cx: &FnCtx, e: &Expression) -> bool {
-        crate::numeric::is_num(e, &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes))
+        let names = crate::numeric::Names {
+            num: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes),
+            global: &|id| cx.resolve(&id.name, id.span).is_none(),
+        };
+        crate::numeric::is_num(e, &names)
     }
 
     /// A numeric local that this code may read and write directly.
@@ -42,6 +56,19 @@ impl<'s> Compiler<'s> {
                 let f = cx.fb.value(&format!("sitofp i32 {i} to double"));
                 cx.fb.value(&format!("bitcast double {f} to i64"))
             }
+            Val::Int { v, .. } => {
+                let f = cx.fb.value(&format!("sitofp i64 {v} to double"));
+                cx.fb.value(&format!("bitcast double {f} to i64"))
+            }
+        }
+    }
+
+    /// `v` as an integer with bounds, if it is one (an int32 is).
+    fn as_int(&mut self, cx: &mut FnCtx, v: &Val) -> Option<(String, i64, i64)> {
+        match v {
+            Val::Int { v, lo, hi } => Some((v.clone(), *lo, *hi)),
+            Val::I32(i) => Some((cx.fb.value(&format!("sext i32 {i} to i64")), I32_MIN, I32_MAX)),
+            _ => None,
         }
     }
 
@@ -50,6 +77,7 @@ impl<'s> Compiler<'s> {
         match v {
             Val::F64(d) => d,
             Val::I32(i) => cx.fb.value(&format!("sitofp i32 {i} to double")),
+            Val::Int { v, .. } => cx.fb.value(&format!("sitofp i64 {v} to double")),
             Val::Boxed(v) => cx.fb.value(&format!("call double @jsos.to_double(i64 {v})")),
         }
     }
@@ -58,6 +86,7 @@ impl<'s> Compiler<'s> {
     fn as_i32(&mut self, cx: &mut FnCtx, v: Val) -> String {
         match v {
             Val::I32(i) => i,
+            Val::Int { v, .. } => cx.fb.value(&format!("trunc i64 {v} to i32")),
             Val::F64(d) => cx.fb.value(&format!("call i32 @jsos.f64_to_i32(double {d})")),
             Val::Boxed(v) => cx.fb.value(&format!("call i32 @jsos.to_i32(i64 {v})")),
         }
@@ -73,10 +102,18 @@ impl<'s> Compiler<'s> {
     /// The typed form of `e`, if it has one (else nothing is evaluated).
     pub(super) fn try_texpr(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<Option<Val>> {
         Ok(Some(match e {
-            Expression::NumericLiteral(n) => Val::F64(f64_const(n.value)),
+            Expression::NumericLiteral(n) => {
+                let x = n.value;
+                if x.fract() == 0.0 && (x.abs() as i128) <= EXACT && !(x == 0.0 && x.is_sign_negative()) {
+                    Val::Int { v: (x as i64).to_string(), lo: x as i64, hi: x as i64 }
+                } else {
+                    Val::F64(f64_const(x))
+                }
+            }
             Expression::ParenthesizedExpression(p) => return self.try_texpr(cx, &p.expression),
             Expression::Identifier(id) => match cx.resolve(&id.name, id.span).filter(|b| b.numeric && b.init == Init::Yes).cloned() {
                 Some(Binding { int_slot: Some(slot), .. }) => Val::I32(cx.fb.value(&format!("load i32, ptr {slot}"))),
+                Some(Binding { int_range: Some((lo, hi)), ptr, .. }) => Val::Int { v: cx.fb.value(&format!("load i64, ptr {ptr}")), lo, hi },
                 Some(b) => Val::F64(cx.fb.value(&format!("load double, ptr {}", b.ptr))),
                 None => return Ok(None),
             },
@@ -91,6 +128,12 @@ impl<'s> Compiler<'s> {
             Expression::UnaryExpression(u) => match u.operator {
                 UnaryOperator::UnaryNegation => {
                     let v = self.texpr(cx, &u.argument)?;
+                    // -x of an integer that can't be 0 (which would give -0).
+                    if let Val::Int { v: x, lo, hi } = &v {
+                        if *lo > 0 || *hi < 0 {
+                            return Ok(Some(Val::Int { v: cx.fb.value(&format!("sub nsw i64 0, {x}")), lo: -hi, hi: -lo }));
+                        }
+                    }
                     let d = self.as_f64(cx, v);
                     Val::F64(cx.fb.value(&format!("fneg double {d}")))
                 }
@@ -114,9 +157,13 @@ impl<'s> Compiler<'s> {
                 cx.fb.emit(&format!("store double {new}, ptr {}", b.ptr));
                 Val::F64(if u.prefix { new } else { old })
             }
+            Expression::CallExpression(c) => return self.try_math_call(cx, c),
             Expression::ComputedMemberExpression(m) if !m.optional && self.is_num(cx, &m.expression) => {
                 let Some((view, b)) = self.view_of(cx, &m.object) else { return Ok(None) };
-                Val::F64(self.view_read(cx, &view, &b, &m.expression)?)
+                match self.unchecked_index(cx, m)? {
+                    Some(i) => self.view_value(cx, &view, &i),
+                    None => Val::F64(self.view_read(cx, &view, &b, &m.expression)?),
+                }
             }
             Expression::AssignmentExpression(a) if matches!(&a.left, AssignmentTarget::ComputedMemberExpression(_)) => {
                 let AssignmentTarget::ComputedMemberExpression(m) = &a.left else { unreachable!() };
@@ -131,7 +178,10 @@ impl<'s> Compiler<'s> {
                     return Ok(None);
                 }
                 let Some((view, b)) = self.view_of(cx, &m.object) else { return Ok(None) };
-                self.view_assign(cx, &view, &b, &m.expression, a.operator, &a.right)?
+                match self.unchecked_index(cx, m)? {
+                    Some(i) => self.view_assign_at(cx, &view, &i, a.operator, &a.right)?,
+                    None => self.view_assign(cx, &view, &b, &m.expression, a.operator, &a.right)?,
+                }
             }
             Expression::AssignmentExpression(a) => {
                 let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left else { return Ok(None) };
@@ -158,6 +208,9 @@ impl<'s> Compiler<'s> {
 
     /// A numeric binary operator on evaluated operands.
     fn tbinary(&mut self, cx: &mut FnCtx, op: BinaryOperator, l: Val, r: Val) -> Val {
+        if let Some(v) = self.int_binary(cx, op, &l, &r) {
+            return v;
+        }
         let float = |op: &str, this: &mut Self, cx: &mut FnCtx, l: Val, r: Val| {
             let x = this.as_f64(cx, l);
             let y = this.as_f64(cx, r);
@@ -194,6 +247,103 @@ impl<'s> Compiler<'s> {
         }
     }
 
+    /// `op` on two integers with bounds, in integer registers, when the
+    /// result is the exact one the double arithmetic gives: within ±2^53, and
+    /// (for `*`, `%`) never -0.
+    fn int_binary(&mut self, cx: &mut FnCtx, op: BinaryOperator, l: &Val, r: &Val) -> Option<Val> {
+        let fits = |lo: i128, hi: i128| lo >= -EXACT && hi <= EXACT;
+        match op {
+            BinaryOperator::Addition | BinaryOperator::Subtraction | BinaryOperator::Multiplication => {
+                if !matches!(l, Val::Int { .. } | Val::I32(_)) || !matches!(r, Val::Int { .. } | Val::I32(_)) {
+                    return None;
+                }
+                let (a, alo, ahi) = self.as_int(cx, l)?;
+                let (b, blo, bhi) = self.as_int(cx, r)?;
+                let (alo, ahi, blo, bhi) = (alo as i128, ahi as i128, blo as i128, bhi as i128);
+                let (lo, hi, instr) = match op {
+                    BinaryOperator::Addition => (alo + blo, ahi + bhi, "add"),
+                    BinaryOperator::Subtraction => (alo - bhi, ahi - blo, "sub"),
+                    _ => {
+                        // 0 times a negative number is -0: rule it out.
+                        let zero = |lo: i128, hi: i128| lo <= 0 && hi >= 0;
+                        let neg = |lo: i128| lo < 0;
+                        if (zero(alo, ahi) && neg(blo)) || (zero(blo, bhi) && neg(alo)) {
+                            return None;
+                        }
+                        let p = [alo * blo, alo * bhi, ahi * blo, ahi * bhi];
+                        (*p.iter().min().unwrap(), *p.iter().max().unwrap(), "mul")
+                    }
+                };
+                if !fits(lo, hi) {
+                    return None;
+                }
+                // A result that fits in 32 bits is computed in 32 bits (+, -
+                // and * wrap modulo 2^32, so its bits are right) and then
+                // extended: narrow operations LLVM vectorises in 32-bit lanes.
+                let ext = if lo >= 0 && hi <= u32::MAX as i128 {
+                    Some("zext")
+                } else if lo >= I32_MIN as i128 && hi <= I32_MAX as i128 {
+                    Some("sext")
+                } else {
+                    None
+                };
+                let v = match ext {
+                    Some(ext) => {
+                        let x = cx.fb.value(&format!("trunc i64 {a} to i32"));
+                        let y = cx.fb.value(&format!("trunc i64 {b} to i32"));
+                        let r = cx.fb.value(&format!("{instr} i32 {x}, {y}"));
+                        cx.fb.value(&format!("{ext} i32 {r} to i64"))
+                    }
+                    None => cx.fb.value(&format!("{instr} nsw i64 {a}, {b}")),
+                };
+                Some(Val::Int { v, lo: lo as i64, hi: hi as i64 })
+            }
+            BinaryOperator::Remainder => {
+                // x % y with x >= 0 and y > 0: never -0, and the integer remainder.
+                let (Val::Int { lo: alo, .. }, Val::Int { lo: blo, .. }) = (l, r) else { return None };
+                if *alo < 0 || *blo <= 0 {
+                    return None;
+                }
+                let (a, _, ahi) = self.as_int(cx, l)?;
+                let (b, _, bhi) = self.as_int(cx, r)?;
+                Some(Val::Int { v: cx.fb.value(&format!("urem i64 {a}, {b}")), lo: 0, hi: ahi.min(bhi - 1) })
+            }
+            BinaryOperator::BitwiseAnd => {
+                // A non-negative int32 operand bounds the result.
+                let bound = |v: &Val| match v {
+                    Val::Int { lo, hi, .. } if *lo >= 0 && *hi <= I32_MAX => Some(*hi),
+                    _ => None,
+                };
+                let hi = match (bound(l), bound(r)) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (Some(a), None) | (None, Some(a)) => a,
+                    (None, None) => return None,
+                };
+                let x = self.as_i32(cx, l.clone());
+                let y = self.as_i32(cx, r.clone());
+                let a = cx.fb.value(&format!("and i32 {x}, {y}"));
+                Some(Val::Int { v: cx.fb.value(&format!("zext i32 {a} to i64")), lo: 0, hi })
+            }
+            BinaryOperator::ShiftRightZeroFill | BinaryOperator::ShiftRight => {
+                // By a constant: the result's bounds follow from the count.
+                let Val::Int { lo: n, hi: n2, .. } = r else { return None };
+                if n != n2 {
+                    return None;
+                }
+                let count = (*n & 31) as u32;
+                let x = self.as_i32(cx, l.clone());
+                if op == BinaryOperator::ShiftRightZeroFill {
+                    let sh = cx.fb.value(&format!("lshr i32 {x}, {count}"));
+                    Some(Val::Int { v: cx.fb.value(&format!("zext i32 {sh} to i64")), lo: 0, hi: (u32::MAX >> count) as i64 })
+                } else {
+                    let sh = cx.fb.value(&format!("ashr i32 {x}, {count}"));
+                    Some(Val::Int { v: cx.fb.value(&format!("sext i32 {sh} to i64")), lo: I32_MIN >> count, hi: I32_MAX >> count })
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// A comparison that can be done on doubles, as an `i1`: both operands
     /// numbers, or (for `<`, `>`, `<=`, `>=`) at least one, since the other
     /// is then compared by ToNumber whatever it is.
@@ -212,6 +362,19 @@ impl<'s> Compiler<'s> {
         };
         let l = self.texpr(cx, &b.left)?;
         let r = self.texpr(cx, &b.right)?;
+        if matches!(l, Val::Int { .. } | Val::I32(_)) && matches!(r, Val::Int { .. } | Val::I32(_)) {
+            let (x, _, _) = self.as_int(cx, &l).unwrap();
+            let (y, _, _) = self.as_int(cx, &r).unwrap();
+            let ipred = match pred {
+                "olt" => "slt",
+                "ogt" => "sgt",
+                "ole" => "sle",
+                "oge" => "sge",
+                "oeq" => "eq",
+                _ => "ne",
+            };
+            return Ok(Some(cx.fb.value(&format!("icmp {ipred} i64 {x}, {y}"))));
+        }
         let x = self.as_f64(cx, l);
         let y = self.as_f64(cx, r);
         Ok(Some(cx.fb.value(&format!("fcmp {pred} double {x}, {y}"))))
@@ -565,6 +728,11 @@ impl<'s> Compiler<'s> {
     /// the view's length.
     fn view_index(&mut self, cx: &mut FnCtx, view: &View, k: &Val) -> (String, String) {
         let (i, ok) = match k {
+            Val::Int { v, lo, hi } => {
+                let ok = if *lo >= 0 { "true".to_string() } else { cx.fb.value(&format!("icmp sge i64 {v}, 0")) };
+                let _ = hi;
+                (v.clone(), ok)
+            }
             Val::I32(x) => {
                 let ok = cx.fb.value(&format!("icmp sge i32 {x}, 0"));
                 (cx.fb.value(&format!("zext i32 {x} to i64")), ok)
@@ -688,6 +856,24 @@ impl<'s> Compiler<'s> {
         Ok(result)
     }
 
+    /// `obj[key] op= right` where the key is element `i`, known in range.
+    fn view_assign_at(&mut self, cx: &mut FnCtx, view: &View, i: &str, op: AssignmentOperator, right: &Expression) -> Result<Val> {
+        let v = if op == AssignmentOperator::Assign {
+            self.texpr(cx, right)?
+        } else {
+            let old = self.view_value(cx, view, i);
+            let r = self.texpr(cx, right)?;
+            self.tbinary(cx, op.to_binary_operator().unwrap(), old, r)
+        };
+        let result = v.clone();
+        let v = match v {
+            Val::Boxed(x) => Val::F64(self.as_f64(cx, Val::Boxed(x))),
+            v => v,
+        };
+        self.view_store(cx, view, i, &v);
+        Ok(result)
+    }
+
     /// Like `view_read` with the key already evaluated.
     fn view_read_at(&mut self, cx: &mut FnCtx, view: &View, b: &Binding, k: &Val) -> Result<String> {
         self.view_get(cx, view, b, k, false)
@@ -695,11 +881,23 @@ impl<'s> Compiler<'s> {
 
     /// `obj[key]` with a view where the value itself is wanted: boxed, and
     /// undefined when it isn't an element.
-    pub(super) fn view_read_boxed(&mut self, cx: &mut FnCtx, obj: &Expression, key: &Expression) -> Result<Option<String>> {
+    pub(super) fn view_read_boxed(
+        &mut self,
+        cx: &mut FnCtx,
+        obj: &Expression,
+        key: &Expression,
+        member: Option<&ComputedMemberExpression>,
+    ) -> Result<Option<String>> {
         if !self.is_num(cx, key) {
             return Ok(None);
         }
         let Some((view, b)) = self.view_of(cx, obj) else { return Ok(None) };
+        if let Some(m) = member {
+            if let Some(i) = self.unchecked_index(cx, m)? {
+                let d = self.view_load(cx, &view, &i);
+                return Ok(Some(box_double(&mut cx.fb, &d)));
+            }
+        }
         let k = self.texpr(cx, key)?;
         let k = match k {
             Val::Boxed(v) => Val::F64(self.as_f64(cx, Val::Boxed(v))),
@@ -759,6 +957,58 @@ pub(super) struct Counted<'e> {
     name: String,
     bound: Bound<'e>,
     inclusive: bool,
+    /// Element accesses `v[i]`, `v[c + i]`, `v[i + c]` of views, with `c`
+    /// invariant: a copy of the loop leaves them unchecked when the entry
+    /// finds them in bounds for the whole range.
+    accesses: Vec<Access<'e>>,
+}
+
+struct Access<'e> {
+    member: Span,
+    object: &'e IdentifierReference<'e>,
+    offset: Option<&'e Expression<'e>>,
+}
+
+/// An unchecked copy of a counted loop being compiled (FnCtx::unchecked).
+pub(super) struct Unchecked {
+    counter: String,
+    iv: String,
+    members: HashSet<Span>,
+}
+
+/// `key` as the counter plus an offset: Some(None) for the counter alone,
+/// Some(Some(c)) for `c + counter` or `counter + c` (c is checked elsewhere).
+fn affine<'e>(key: &'e Expression<'e>, counter: &str) -> Option<Option<&'e Expression<'e>>> {
+    let is_counter = |e: &Expression| matches!(strip_parens(e), Expression::Identifier(id) if id.name == counter);
+    match strip_parens(key) {
+        e if is_counter(e) => Some(None),
+        Expression::BinaryExpression(b) if b.operator == BinaryOperator::Addition => {
+            if is_counter(&b.left) {
+                Some(Some(&b.right))
+            } else if is_counter(&b.right) {
+                Some(Some(&b.left))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The computed member expressions in `body`.
+fn members<'e>(body: &'e Statement<'e>) -> Vec<&'e ComputedMemberExpression<'e>> {
+    struct Collect<'e>(Vec<&'e ComputedMemberExpression<'e>>);
+    impl<'e> Visit<'e> for Collect<'e> {
+        fn visit_computed_member_expression(&mut self, m: &ComputedMemberExpression<'e>) {
+            // SAFETY: the AST lives in the parser's arena, which outlives
+            // code generation; the visitor only hands out shorter borrows.
+            self.0.push(unsafe { &*(m as *const ComputedMemberExpression<'e>) });
+            walk::walk_computed_member_expression(self, m);
+        }
+    }
+    let mut c = Collect(vec![]);
+    c.visit_statement(body);
+    c.0
 }
 
 enum Bound<'e> {
@@ -776,7 +1026,7 @@ impl<'s> Compiler<'s> {
         match e {
             Expression::NumericLiteral(_) => true,
             Expression::ParenthesizedExpression(p) => self.invariant(cx, &p.expression, reads),
-            Expression::Identifier(id) => match cx.resolve(&id.name, id.span) {
+            Expression::Identifier(id) => match self.exact(cx, &id.name, id.span) {
                 Some(b) if b.numeric && b.init == Init::Yes && !b.boxed && !b.ptr.starts_with('@') => {
                     reads.push(id.name.to_string());
                     true
@@ -784,7 +1034,7 @@ impl<'s> Compiler<'s> {
                 _ => false,
             },
             Expression::StaticMemberExpression(m) if m.property.name == "length" => {
-                matches!(&m.object, Expression::Identifier(o) if cx.resolve(&o.name, o.span).is_some_and(|b| b.view.is_some()))
+                matches!(&m.object, Expression::Identifier(o) if self.exact(cx, &o.name, o.span).is_some_and(|b| b.view.is_some()))
             }
             Expression::UnaryExpression(u) => {
                 matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot)
@@ -881,10 +1131,27 @@ impl<'s> Compiler<'s> {
             }
             _ => return None,
         };
+        // Accesses to leave unchecked, and what their offsets read.
+        let mut accesses = vec![];
+        for m in members(&s.body) {
+            let Expression::Identifier(obj) = &m.object else { continue };
+            let Some(offset) = affine(&m.expression, name) else { continue };
+            if m.optional || !self.exact(cx, &obj.name, obj.span).is_some_and(|b| b.view.is_some() && b.init == Init::Yes) {
+                continue;
+            }
+            let mut reads = vec![];
+            if let Some(e) = offset {
+                if !self.invariant(cx, e, &mut reads) || reads.iter().any(|r| r == name) {
+                    continue;
+                }
+            }
+            assigned.extend(reads);
+            accesses.push(Access { member: m.span, object: obj, offset });
+        }
         if assigns_any(&s.body, &assigned) {
             return None;
         }
-        Some(Counted { name: name.to_string(), bound, inclusive })
+        Some(Counted { name: name.to_string(), bound, inclusive, accesses })
     }
 
     pub(super) fn counted_for(&mut self, cx: &mut FnCtx, s: &ForStatement, c: Counted<'_>) -> Result<()> {
@@ -936,24 +1203,53 @@ impl<'s> Compiler<'s> {
         cx.fb.block(&fast);
         let safe_limit = cx.fb.value(&format!("select i1 {l_ok}, double {limit}, double 0.0"));
         let lim = cx.fb.value(&format!("fptosi double {safe_limit} to i32"));
-        let iv = cx.fb.alloca("iv");
-        cx.fb.emit(&format!("store i32 {si}, ptr {iv}"));
-        self.set_int_slot(cx, &c.name, Some(iv.clone()));
-        let cond_l = cx.fb.label("counted.cond");
-        let body_l = cx.fb.label("counted.body");
-        let update_l = cx.fb.label("counted.update");
-        cx.fb.block(&cond_l);
-        let i = cx.fb.value(&format!("load i32, ptr {iv}"));
-        let more = cx.fb.value(&format!("icmp slt i32 {i}, {lim}"));
-        cx.fb.terminate(&format!("br i1 {more}, label %{body_l}, label %{join}"));
-        cx.fb.block(&body_l);
-        self.loop_body(cx, &s.body, &join, &update_l)?;
-        cx.fb.block(&update_l);
-        let i = cx.fb.value(&format!("load i32, ptr {iv}"));
-        let next = cx.fb.value(&format!("add nsw i32 {i}, 1"));
-        cx.fb.emit(&format!("store i32 {next}, ptr {iv}"));
-        cx.fb.terminate(&format!("br label %{cond_l}"));
-        self.set_int_slot(cx, &c.name, None);
+        if c.accesses.is_empty() {
+            self.counted_copy(cx, s, &c.name, &si, &lim, &join, None)?;
+        } else {
+            // Every access the copy leaves unchecked is in bounds for every
+            // value of the counter (or there are none).
+            let none = cx.fb.value(&format!("icmp sle i32 {lim}, {si}"));
+            let s64 = cx.fb.value(&format!("sext i32 {si} to i64"));
+            let l64 = cx.fb.value(&format!("sext i32 {lim} to i64"));
+            let last = cx.fb.value(&format!("sub i64 {l64}, 1"));
+            let mut all = "true".to_string();
+            for a in &c.accesses {
+                let view = self.exact(cx, &a.object.name, a.object.span).and_then(|b| b.view.clone()).unwrap();
+                let len = cx.fb.value(&format!("load i64, ptr {}", view.len));
+                let off = match a.offset {
+                    Some(e) => self.invariant_value(cx, e)?,
+                    None => "0.0".to_string(),
+                };
+                let lo_ok = cx.fb.value(&format!("fcmp oge double {off}, {}", f64_const(-2147483648.0)));
+                let hi_ok = cx.fb.value(&format!("fcmp ole double {off}, {}", f64_const(2147483647.0)));
+                let rng = cx.fb.value(&format!("and i1 {lo_ok}, {hi_ok}"));
+                let safe = cx.fb.value(&format!("select i1 {rng}, double {off}, double 0.0"));
+                let oi = cx.fb.value(&format!("fptosi double {safe} to i64"));
+                let back = cx.fb.value(&format!("sitofp i64 {oi} to double"));
+                let exact = cx.fb.value(&format!("fcmp oeq double {back}, {off}"));
+                let first = cx.fb.value(&format!("add i64 {s64}, {oi}"));
+                let end = cx.fb.value(&format!("add i64 {last}, {oi}"));
+                let ge = cx.fb.value(&format!("icmp sge i64 {first}, 0"));
+                let lt = cx.fb.value(&format!("icmp slt i64 {end}, {len}"));
+                for cond in [rng, exact, ge, lt] {
+                    all = cx.fb.value(&format!("and i1 {all}, {cond}"));
+                }
+            }
+            let ok = cx.fb.value(&format!("or i1 {none}, {all}"));
+            let unchecked_l = cx.fb.label("counted.unchecked");
+            let checked_l = cx.fb.label("counted.checked");
+            cx.fb.terminate(&format!("br i1 {ok}, label %{unchecked_l}, label %{checked_l}"));
+            cx.fb.block(&unchecked_l);
+            let members: HashSet<Span> = c.accesses.iter().map(|a| a.member).collect();
+            self.counted_copy(cx, s, &c.name, &si, &lim, &join, Some(members))?;
+            cx.fb.block(&checked_l);
+            cx.pending_labels = labels.clone();
+            // The rare copy: loops inside it aren't versioned again.
+            let outer = std::mem::replace(&mut cx.no_loop_versions, true);
+            let r = self.counted_copy(cx, s, &c.name, &si, &lim, &join, None);
+            cx.no_loop_versions = outer;
+            r?;
+        }
 
         cx.fb.block(&generic);
         cx.pending_labels = labels;
@@ -963,6 +1259,112 @@ impl<'s> Compiler<'s> {
         r?;
         cx.fb.block(&join);
         Ok(())
+    }
+
+    /// One copy of a counted loop with an `i32` counter from `si` to `lim`;
+    /// `unchecked`: the element accesses (by span) it indexes without
+    /// bounds checks.
+    fn counted_copy(
+        &mut self,
+        cx: &mut FnCtx,
+        s: &ForStatement,
+        name: &str,
+        si: &str,
+        lim: &str,
+        join: &str,
+        unchecked: Option<HashSet<Span>>,
+    ) -> Result<()> {
+        let iv = cx.fb.alloca("iv");
+        cx.fb.emit(&format!("store i32 {si}, ptr {iv}"));
+        self.set_int_slot(cx, name, Some(iv.clone()));
+        let pushed = unchecked.is_some();
+        if let Some(members) = unchecked {
+            cx.unchecked.push(Unchecked { counter: name.to_string(), iv: iv.clone(), members });
+        }
+        let cond_l = cx.fb.label("counted.cond");
+        let body_l = cx.fb.label("counted.body");
+        let update_l = cx.fb.label("counted.update");
+        cx.fb.block(&cond_l);
+        let i = cx.fb.value(&format!("load i32, ptr {iv}"));
+        let more = cx.fb.value(&format!("icmp slt i32 {i}, {lim}"));
+        cx.fb.terminate(&format!("br i1 {more}, label %{body_l}, label %{join}"));
+        cx.fb.block(&body_l);
+        let r = self.loop_body(cx, &s.body, join, &update_l);
+        if pushed {
+            cx.unchecked.pop();
+        }
+        r?;
+        cx.fb.block(&update_l);
+        let i = cx.fb.value(&format!("load i32, ptr {iv}"));
+        let next = cx.fb.value(&format!("add nsw i32 {i}, 1"));
+        cx.fb.emit(&format!("store i32 {next}, ptr {iv}"));
+        cx.fb.terminate(&format!("br label %{cond_l}"));
+        self.set_int_slot(cx, name, None);
+        Ok(())
+    }
+
+    /// The binding the reference `name` at `span` resolves to, only if
+    /// codegen has it (no fallback by name: inside a loop body not compiled
+    /// yet, a name may mean a binding that doesn't exist yet).
+    fn exact<'c>(&self, cx: &'c FnCtx, name: &str, span: Span) -> Option<&'c Binding> {
+        match cx.symbols.reference(span) {
+            Some(Some(sym)) => cx.scopes.iter().rev().find_map(|s| s.get(name).filter(|b| b.sym == Some(sym))),
+            _ => None,
+        }
+    }
+
+    /// The index of element access `m` in an unchecked loop copy, as an i64:
+    /// the counter plus the offset, which the copy's entry checked.
+    fn unchecked_index(&mut self, cx: &mut FnCtx, m: &ComputedMemberExpression) -> Result<Option<String>> {
+        let Some(u) = cx.unchecked.iter().rev().find(|u| u.members.contains(&m.span)) else { return Ok(None) };
+        let (counter, iv) = (u.counter.clone(), u.iv.clone());
+        let Some(offset) = affine(&m.expression, &counter) else { return Ok(None) };
+        let i = cx.fb.value(&format!("load i32, ptr {iv}"));
+        let i = cx.fb.value(&format!("sext i32 {i} to i64"));
+        Ok(Some(match offset {
+            None => i,
+            Some(e) => {
+                let off = self.invariant_value(cx, e)?;
+                let oi = cx.fb.value(&format!("fptosi double {off} to i64"));
+                cx.fb.value(&format!("add nsw i64 {i}, {oi}"))
+            }
+        }))
+    }
+
+    /// Element `i` (in range) of the view: an integer with its type's bounds
+    /// for a static integer kind, else a double.
+    fn view_value(&mut self, cx: &mut FnCtx, view: &View, i: &str) -> Val {
+        if let ViewKind::Static(kind) = view.kind {
+            if kind < FLOAT32 {
+                let (ety, signed) = TA_TYPES[kind as usize];
+                let data = self.view_data(cx, view);
+                let q = cx.fb.value(&format!("getelementptr {ety}, ptr {data}, i64 {i}"));
+                let l = cx.fb.value(&format!("load {ety}, ptr {q}"));
+                let bits = match ety { "i8" => 8, "i16" => 16, _ => 32 };
+                let (lo, hi) = if signed { (-(1i64 << (bits - 1)), (1i64 << (bits - 1)) - 1) } else { (0, (1i64 << bits) - 1) };
+                let v = cx.fb.value(&format!("{} {ety} {l} to i64", if signed { "sext" } else { "zext" }));
+                return Val::Int { v, lo, hi };
+            }
+        }
+        Val::F64(self.view_load(cx, view, i))
+    }
+
+    /// Element `i` (in range) of the view, as a double.
+    fn view_load(&mut self, cx: &mut FnCtx, view: &View, i: &str) -> String {
+        let out = cx.fb.alloca_double("elem");
+        let data = self.view_data(cx, view);
+        self.per_kind(cx, view, &mut |_, cx, kind| {
+            let (ety, signed) = TA_TYPES[kind as usize];
+            let q = cx.fb.value(&format!("getelementptr {ety}, ptr {data}, i64 {i}"));
+            let l = cx.fb.value(&format!("load {ety}, ptr {q}"));
+            let d = match kind {
+                FLOAT64 => l,
+                FLOAT32 => cx.fb.value(&format!("fpext float {l} to double")),
+                _ => cx.fb.value(&format!("{} {ety} {l} to double", if signed { "sitofp" } else { "uitofp" })),
+            };
+            cx.fb.emit(&format!("store double {d}, ptr {out}"));
+        });
+        cx.fb.value(&format!("load double, ptr {out}"))
     }
 
     fn set_int_slot(&self, cx: &mut FnCtx, name: &str, slot: Option<String>) {
@@ -998,4 +1400,110 @@ fn assigns_any(body: &Statement, names: &[String]) -> bool {
     let mut scan = Scan { names, found: false };
     scan.visit_statement(body);
     scan.found
+}
+
+// ------------------------------------------------------------- Math
+//
+// `Math.sqrt(x)` and the rest of numeric::MATH_INLINE are computed inline
+// while Math is as the runtime made it (jsos_math_pristine, which object.c
+// clears when anything changes Math). The flag is read before the
+// arguments are evaluated, as the spec gets the function first; otherwise
+// the call is the generic one, and a replacement that returns something
+// other than a number traps, since code may treat the result as a number.
+
+impl<'s> Compiler<'s> {
+    fn try_math_call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<Option<Val>> {
+        let Some((math, name)) = crate::numeric::math_call(call) else { return Ok(None) };
+        if cx.resolve(&math.name, math.span).is_some() {
+            return Ok(None);
+        }
+        let out = cx.fb.alloca_double("math");
+        let fast = cx.fb.label("math.inline");
+        let slow = cx.fb.label("math.call");
+        let done = cx.fb.label("math.done");
+        let p = cx.fb.value("load i8, ptr @jsos_math_pristine");
+        let p = cx.fb.value(&format!("icmp ne i8 {p}, 0"));
+        cx.fb.terminate(&format!("br i1 {p}, label %{fast}, label %{slow}"));
+
+        cx.fb.block(&fast);
+        let mut args = vec![];
+        for a in &call.arguments {
+            args.push(self.texpr(cx, a.to_expression())?);
+        }
+        let arg = |i: usize| args.get(i).cloned().unwrap_or(Val::Boxed(imm(UNDEFINED)));
+        let unary = |this: &mut Self, cx: &mut FnCtx, intrinsic: &str| {
+            let x = this.as_f64(cx, arg(0));
+            cx.fb.value(&format!("call double @llvm.{intrinsic}.f64(double {x})"))
+        };
+        let r = match name {
+            "sqrt" => unary(self, cx, "sqrt"),
+            "floor" => unary(self, cx, "floor"),
+            "ceil" => unary(self, cx, "ceil"),
+            "trunc" => unary(self, cx, "trunc"),
+            "abs" => unary(self, cx, "fabs"),
+            "fround" => {
+                let x = self.as_f64(cx, arg(0));
+                let f = cx.fb.value(&format!("fptrunc double {x} to float"));
+                cx.fb.value(&format!("fpext float {f} to double"))
+            }
+            "round" => {
+                // Half up, keeping -0 for -0.5 <= x <= -0 (as math.c's).
+                let x = self.as_f64(cx, arg(0));
+                let f = cx.fb.value(&format!("call double @llvm.floor.f64(double {x})"));
+                let d = cx.fb.value(&format!("fsub double {x}, {f}"));
+                let up = cx.fb.value(&format!("fcmp oge double {d}, 0.5"));
+                let f1 = cx.fb.value(&format!("fadd double {f}, 1.0"));
+                let r = cx.fb.value(&format!("select i1 {up}, double {f1}, double {f}"));
+                let zero = cx.fb.value(&format!("fcmp oeq double {r}, 0.0"));
+                let signed = cx.fb.value(&format!("call double @llvm.copysign.f64(double 0.0, double {x})"));
+                cx.fb.value(&format!("select i1 {zero}, double {signed}, double {r}"))
+            }
+            "sign" => {
+                let x = self.as_f64(cx, arg(0));
+                let pos = cx.fb.value(&format!("fcmp ogt double {x}, 0.0"));
+                let neg = cx.fb.value(&format!("fcmp olt double {x}, 0.0"));
+                let n = cx.fb.value(&format!("select i1 {neg}, double -1.0, double {x}"));
+                cx.fb.value(&format!("select i1 {pos}, double 1.0, double {n}"))
+            }
+            "min" | "max" => {
+                // Every argument converted, in order; NaN wins, -0 < +0.
+                let (intrinsic, start) = if name == "min" { ("minimum", f64::INFINITY) } else { ("maximum", f64::NEG_INFINITY) };
+                let mut r = f64_const(start);
+                for i in 0..args.len() {
+                    let x = self.as_f64(cx, arg(i));
+                    r = cx.fb.value(&format!("call double @llvm.{intrinsic}.f64(double {r}, double {x})"));
+                }
+                r
+            }
+            "imul" => {
+                let a = self.as_i32(cx, arg(0));
+                let b = self.as_i32(cx, arg(1));
+                let m = cx.fb.value(&format!("mul i32 {a}, {b}"));
+                cx.fb.value(&format!("sitofp i32 {m} to double"))
+            }
+            "clz32" => {
+                let a = self.as_i32(cx, arg(0));
+                let n = cx.fb.value(&format!("call i32 @llvm.ctlz.i32(i32 {a}, i1 false)"));
+                cx.fb.value(&format!("uitofp i32 {n} to double"))
+            }
+            _ => unreachable!("not in MATH_INLINE"),
+        };
+        cx.fb.emit(&format!("store double {r}, ptr {out}"));
+        cx.fb.terminate(&format!("br label %{done}"));
+
+        cx.fb.block(&slow);
+        let v = self.call(cx, call)?;
+        let t = cx.fb.value(&format!("lshr i64 {v}, 48"));
+        let is_num = cx.fb.value(&format!("icmp ult i64 {t}, {}", crate::value::TAG_SPECIAL >> 48));
+        let num_l = cx.fb.label("math.number");
+        let bad_l = cx.fb.label("math.replaced");
+        cx.fb.terminate(&format!("br i1 {is_num}, label %{num_l}, label %{bad_l}"));
+        cx.fb.block(&bad_l);
+        self.trap(cx, &format!("Math.{name} was replaced by a function that returned a non-number (not supported)"));
+        cx.fb.block(&num_l);
+        let d = cx.fb.value(&format!("bitcast i64 {v} to double"));
+        cx.fb.emit(&format!("store double {d}, ptr {out}"));
+        cx.fb.block(&done);
+        Ok(Some(Val::F64(cx.fb.value(&format!("load double, ptr {out}")))))
+    }
 }

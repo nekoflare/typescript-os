@@ -2,23 +2,21 @@
 //
 // The drawing state is here: what drawing goes to (the back buffer, or a
 // surface: an offscreen image in a Uint32Array) and the clip rectangle, both
-// told to platform/fb.c, which draws text, icons and antialiased shapes into
-// the same pixels. The simple primitives (fill, dither, clear) are drawn
-// here, in the number-and-typed-array style the compiler turns into tight
-// loops (compiler/src/codegen/typed.rs); the rest are still C.
+// told to platform/fb.c, which draws text into the same pixels. Everything
+// but text (font.c) is drawn here: fills,
+// gradients, antialiased rounded shapes, shadows, icons and compositing,
+// written in the number-and-typed-array style the compiler turns into tight
+// loops (compiler/src/codegen/typed.rs; the pixel loops take their buffers
+// and numbers as parameters, and inline their color math rather than call).
 import {
   fbBackBuffer,
   fbClip,
-  fbCompose,
   fbCursorImage,
   fbDirty,
-  fbGradient,
   fbHeight,
   fbIconFile,
   fbLineHeight,
   fbPresent,
-  fbRoundRect,
-  fbShadow,
   fbTarget,
   fbText,
   fbTextDirection,
@@ -54,8 +52,6 @@ export function screen(): Screen | null {
   return width === 0 ? null : { width, height: fbHeight() };
 }
 
-/** A gradient from `top` to `bottom` color, with rounded (antialiased) corners of radius `r`. */
-export const gradient = fbGradient;
 /** Draws a line of text (top at y); returns the x the pen ended up at. */
 export const text = fbText;
 /** How far `text` would advance the pen. */
@@ -168,11 +164,6 @@ export function clip(x?: number, y?: number, w?: number, h?: number): void {
   fbClip(cx0, cy0, cx1, cy1);
 }
 
-/** Blends a surface over the target, its top left at (x, y), clipped. */
-export function compose(s: Surface, x: number, y: number): void {
-  fbCompose(s.pixels, s.width, s.height, x, y);
-}
-
 // ---------------------------------------------------------------- primitives
 
 // The clipped rectangle a primitive draws, in target coordinates, set by
@@ -234,6 +225,305 @@ export function dither(x: number, y: number, w: number, h: number, a: number, b:
   if (!clipped(x, y, w, h)) return;
   ditherRows(pixels, tw, rx0, ry0, rx1, ry1, (ox + oy) & 1, (a & 0xffffff) | OPAQUE, (b & 0xffffff) | OPAQUE);
   touched(rx0, ry0, rx1, ry1);
+}
+
+/** Blends a surface over the target, its top left at (x, y), clipped (source-over). */
+export function compose(s: Surface, x: number, y: number): void {
+  if (!clipped(x, y, s.width, s.height)) return;
+  composeRows(pixels, tw, s.pixels, s.width, coord(x) - ox, coord(y) - oy, rx0, ry0, rx1, ry1);
+  touched(rx0, ry0, rx1, ry1);
+}
+
+function composeRows(
+  dst: Uint32Array,
+  stride: number,
+  src: Uint32Array,
+  w: number,
+  sx: number,
+  sy: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): void {
+  for (let y = y0; y < y1; y++) {
+    const drow = y * stride;
+    const srow = (y - sy) * w - sx;
+    for (let x = x0; x < x1; x++) {
+      const c = src[srow + x] | 0;
+      const a = c >>> 24;
+      if (a === 255) dst[drow + x] = c;
+      else if (a !== 0) {
+        // c + the pixel's channels scaled by (255 - a)/255. Every step is a
+        // const integer, so the compiler keeps it in integer registers.
+        const p = dst[drow + x] | 0;
+        const k = 255 - a;
+        const rb0 = (p & 0xff00ff) * k + 0x800080;
+        const ag0 = ((p >>> 8) & 0xff00ff) * k + 0x800080;
+        const rb = ((rb0 + ((rb0 >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+        const ag = ((ag0 + ((ag0 >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+        dst[drow + x] = c + ((ag << 8) | rb);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- antialiased shapes
+
+/** a * (1 - t/scale) + b * t/scale in all four channels. */
+function mix(a: number, b: number, t: number, scale: number): number {
+  const u = scale - t;
+  const half = Math.floor(scale / 2);
+  const al = Math.floor(((a >>> 24) * u + (b >>> 24) * t + half) / scale);
+  const r = Math.floor((((a >>> 16) & 255) * u + ((b >>> 16) & 255) * t + half) / scale);
+  const g = Math.floor((((a >>> 8) & 255) * u + ((b >>> 8) & 255) * t + half) / scale);
+  const bl = Math.floor(((a & 255) * u + (b & 255) * t + half) / scale);
+  return ((al << 24) | (r << 16) | (g << 8) | bl) >>> 0;
+}
+
+/** c over the pixel bg at weight a/255. */
+function over(bg: number, c: number, a: number): number {
+  return a === 0 ? bg : a >= 255 ? c : mix(bg, c, a, 255);
+}
+
+/**
+ * Signed distance from (px, py), relative to a rounded rectangle's center,
+ * to its edge (negative inside); hw, hh are half its size, r its corner radius.
+ */
+function rrectDistance(px: number, py: number, hw: number, hh: number, r: number): number {
+  const qx = Math.abs(px) - (hw - r);
+  const qy = Math.abs(py) - (hh - r);
+  if (qx <= 0 || qy <= 0) return Math.max(qx, qy) - r; // beside a straight edge: no sqrt
+  return Math.sqrt(qx * qx + qy * qy) - r;
+}
+
+/** How much of a pixel lies inside a shape, from the signed distance from its center to the edge. */
+function coverage(d: number): number {
+  return Math.min(Math.max(0.5 - d, 0), 1);
+}
+
+/** The corner radius r of a w x h box, kept within half its sides. */
+function radius(r: number, w: number, h: number): number {
+  let k = r < 0 ? 0 : r;
+  if (k > Math.floor(w / 2)) k = Math.floor(w / 2);
+  if (k > Math.floor(h / 2)) k = Math.floor(h / 2);
+  return k;
+}
+
+/**
+ * A rectangle shading from `top` to `bottom` color, row by row, with
+ * antialiased corners of radius `r` (if given).
+ */
+export function gradient(x: number, y: number, w: number, h: number, top: number, bottom: number, r?: number): void {
+  const wd = coord(w);
+  const ht = coord(h);
+  if (wd <= 0 || ht <= 0 || !clipped(x, y, wd, ht)) return;
+  const R = radius(r === undefined ? 0 : coord(r), wd, ht);
+  gradientRows(pixels, tw, rx0, ry0, rx1, ry1, coord(x) - ox, coord(y) - oy, wd, ht, (top | OPAQUE) >>> 0, (bottom | OPAQUE) >>> 0, R);
+  touched(rx0, ry0, rx1, ry1);
+}
+
+function gradientRows(
+  px: Uint32Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  top: number,
+  bottom: number,
+  r: number,
+): void {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const cx = x + hw;
+  const cy = y + hh;
+  const span = h > 1 ? h - 1 : 1;
+  for (let row = y0; row < y1; row++) {
+    const c = mix(top, bottom, row - y, span);
+    const base = row * stride;
+    if (row < y + r || row >= y + h - r) {
+      for (let col = x0; col < x1; col++) {
+        if (col < x + r || col >= x + w - r) {
+          const co = coverage(rrectDistance(col + 0.5 - cx, row + 0.5 - cy, hw, hh, r));
+          px[base + col] = over(px[base + col], c, Math.floor(co * 255 + 0.5));
+        } else {
+          px[base + col] = c;
+        }
+      }
+    } else {
+      for (let col = x0; col < x1; col++) px[base + col] = c;
+    }
+  }
+}
+
+/**
+ * A rectangle with rounded, antialiased corners of radius `r`, filled with
+ * `fillColor` (if given) inside a `t` pixels thick outline in `lineColor`
+ * (if t > 0). Corner pixels blend into what is under them by how much of
+ * each the shape covers.
+ */
+export function roundRect(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fillColor?: number,
+  t?: number,
+  lineColor?: number,
+): void {
+  const wd = coord(w);
+  const ht = coord(h);
+  if (wd <= 0 || ht <= 0 || !clipped(x, y, wd, ht)) return;
+  const R = radius(coord(r), wd, ht);
+  let T = t === undefined ? 0 : coord(t);
+  if (T < 0) T = 0;
+  if (T > Math.floor(wd / 2)) T = Math.floor((wd + 1) / 2);
+  if (T > Math.floor(ht / 2)) T = Math.floor((ht + 1) / 2);
+  const hasFill = fillColor !== undefined ? 1 : 0;
+  const fill = hasFill ? ((fillColor as number) | OPAQUE) >>> 0 : 0;
+  const line = ((lineColor === undefined ? 0 : lineColor) | OPAQUE) >>> 0;
+  roundRectRows(pixels, tw, rx0, ry0, rx1, ry1, coord(x) - ox, coord(y) - oy, wd, ht, R, T, hasFill, fill, line);
+  touched(rx0, ry0, rx1, ry1);
+}
+
+function roundRectRows(
+  px: Uint32Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  t: number,
+  hasFill: number,
+  fill: number,
+  line: number,
+): void {
+  // Inside the outline: inset by t, its corners' radius shrunk to match.
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const cx = x + hw;
+  const cy = y + hh;
+  const ihw = hw - t;
+  const ihh = hh - t;
+  const ir = r > t ? r - t : 0;
+  const innerEmpty = ihw <= 0 || ihh <= 0 ? 1 : 0;
+  // Pixels outside the corner squares (k x k) are all line or all fill.
+  const k = r > t ? r : t;
+  for (let row = y0; row < y1; row++) {
+    const base = row * stride;
+    const ry = row - y;
+    const edgeRow = ry < t || ry >= h - t ? 1 : 0;
+    const cornerRow = ry < k || ry >= h - k ? 1 : 0;
+    for (let col = x0; col < x1; col++) {
+      const rx = col - x;
+      if (cornerRow && (rx < k || rx >= w - k)) {
+        const qx = col + 0.5 - cx;
+        const qy = row + 0.5 - cy;
+        const co = coverage(rrectDistance(qx, qy, hw, hh, r));
+        if (co <= 0) continue;
+        const ci = t === 0 ? co : innerEmpty ? 0 : coverage(rrectDistance(qx, qy, ihw, ihh, ir));
+        // bg * (1 - co) + fill * ci + line * (co - ci): the fill goes over the
+        // background first (scaled so the line on top leaves it ci), then the line.
+        const l = co - ci;
+        let c = px[base + col] >>> 0;
+        if (hasFill && ci > 0 && l < 1) c = over(c, fill, Math.floor((ci / (1 - l)) * 255 + 0.5));
+        px[base + col] = over(c, line, Math.floor(l * 255 + 0.5));
+      } else if (edgeRow || rx < t || rx >= w - t) {
+        px[base + col] = line;
+      } else if (hasFill) {
+        px[base + col] = fill;
+      }
+    }
+  }
+}
+
+/**
+ * The soft shadow of a box with corners of radius `r`, cast `dy` pixels down:
+ * `alpha` (0-255) of black, fading out over `depth` pixels around it
+ * (smoothly, like a blur). Pixels the box itself covers, clear of its corners,
+ * are left alone: the opaque box drawn on top hides them anyway.
+ */
+export function shadow(x: number, y: number, w: number, h: number, r: number, depth: number, dy: number, alpha: number): void {
+  const wd = coord(w);
+  const ht = coord(h);
+  const d = coord(depth);
+  let a = alpha >>> 0;
+  if (a > 255) a = 255;
+  if (wd <= 0 || ht <= 0 || d <= 0 || !a) return;
+  const R = radius(coord(r), wd, ht);
+  let down = coord(dy);
+  if (down < 0) down = 0;
+  if (!clipped(coord(x) - d, coord(y) + down - d, wd + 2 * d, ht + 2 * d)) return;
+  const X = coord(x) - ox;
+  const Y = coord(y) - oy;
+  shadowRows(pixels, tw, rx0, ry0, rx1, ry1, X, Y + down, wd, ht, R, d, a, X + R, X + wd - R, Y + down + R, Y + ht - R);
+  touched(rx0, ry0, rx1, ry1);
+}
+
+function shadowRows(
+  px: Uint32Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  depth: number,
+  alpha: number,
+  skipX0: number,
+  skipX1: number,
+  skipY0: number,
+  skipY1: number,
+): void {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const cx = x + hw;
+  const cy = y + hh;
+  const span = depth * 1.5;
+  for (let row = y0; row < y1; row++) {
+    const base = row * stride;
+    const py = row + 0.5 - cy;
+    const qy = Math.abs(py) - (hh - r);
+    // Columns [skipX0, skipX1) of the rows the box covers are skipped.
+    const skip = row >= skipY0 && row < skipY1 ? 1 : 0;
+    const end = skip ? Math.max(x0, Math.min(x1, skipX0)) : x1;
+    for (let pass = 0; pass < 2; pass++) {
+      const from = pass === 0 ? x0 : skip ? Math.max(x0, skipX1) : x1;
+      const to = pass === 0 ? end : x1;
+      for (let col = from; col < to; col++) {
+        const qx = Math.abs(col + 0.5 - cx) - (hw - r);
+        const dist = qx <= 0 || qy <= 0 ? Math.max(qx, qy) - r : Math.sqrt(qx * qx + qy * qy) - r;
+        // 1 from depth/2 inside the edge, 0 from depth outside, smoothstep between.
+        const s = Math.min(Math.max((depth - dist) / span, 0), 1);
+        const a = Math.floor(s * s * (3 - 2 * s) * alpha + 0.5);
+        if (a !== 0) {
+          // The pixel mixed with opaque black at a/255.
+          const p = px[base + col] >>> 0;
+          const u = 255 - a;
+          const al = Math.floor(((p >>> 24) * u + 255 * a + 127) / 255);
+          const rr = Math.floor((((p >>> 16) & 255) * u + 127) / 255);
+          const gg = Math.floor((((p >>> 8) & 255) * u + 127) / 255);
+          const bb = Math.floor(((p & 255) * u + 127) / 255);
+          px[base + col] = (al << 24) | (rr << 16) | (gg << 8) | bb;
+        }
+      }
+    }
+  }
 }
 
 /** Windows 95's icons (kernel/icons), in the order of platform/fb.c's ICON_FILES. */
@@ -572,15 +862,3 @@ export function frame(x: number, y: number, w: number, h: number, t: number, col
   fill(x, y + t, t, h - 2 * t, color);
   fill(x + w - t, y + t, t, h - 2 * t, color);
 }
-
-/**
- * A rectangle with rounded, antialiased corners of radius `r`, filled with
- * `fillColor` (if given) inside a `t` pixels thick outline in `lineColor`
- * (if t > 0).
- */
-export const roundRect = fbRoundRect;
-/**
- * The soft shadow of a box with corners of radius `r`, cast `dy` pixels down,
- * fading out over `depth` pixels; leaves what the box covers alone.
- */
-export const shadow = fbShadow;

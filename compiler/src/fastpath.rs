@@ -27,8 +27,13 @@ pub const DECLS: &[&str] = &[
     "declare double @llvm.roundeven.f64(double)",
     "declare double @llvm.floor.f64(double)",
     "declare double @llvm.ceil.f64(double)",
+    "declare double @llvm.sqrt.f64(double)",
+    "declare double @llvm.trunc.f64(double)",
+    "declare double @llvm.minimum.f64(double, double)",
+    "declare double @llvm.maximum.f64(double, double)",
+    "declare i32 @llvm.ctlz.i32(i32, i1)",
+    "@jsos_math_pristine = external global i8",
     "declare double @js_to_number(i64)",
-    "declare i32 @jsos_double_to_int32(double)",
     "declare double @jsos_fmod(double, double)",
 ];
 
@@ -336,6 +341,11 @@ pub fn set_elem() -> String {
 // ------------------------------------------------------------- typed code
 //
 // Conversions and `%` for codegen's typed expressions (codegen/typed.rs).
+// ToInt32 of a double has no call: below 2^63 it truncates through i64;
+// beyond (where the result is mant * 2^e modulo 2^32, e >= 11), and for NaN
+// and the infinities (0), it works on the bits. Both paths are pure, so LLVM
+// can hoist it out of loops and if-convert it when vectorising, while scalar
+// code keeps a well-predicted branch.
 
 fn conversions() -> String {
     let special = TAG_SPECIAL >> 48;
@@ -345,9 +355,13 @@ fn conversions() -> String {
          br i1 %n, label %fast, label %slow\nfast:\n  %d = bitcast i64 %a to double\n  ret double %d\n\
          slow:\n  %r = call double @js_to_number(i64 %a)\n  ret double %r\n}}\n\n\
          define internal i32 @jsos.f64_to_i32(double %x) #1 {{\nentry:\n  %ax = call double @llvm.fabs.f64(double %x)\n  \
-         %ok = fcmp olt double %ax, 9.223372036854775808e18\n  br i1 %ok, label %fast, label %slow\n\
-         fast:\n  %l = fptosi double %x to i64\n  %i = trunc i64 %l to i32\n  ret i32 %i\n\
-         slow:\n  %r = call i32 @jsos_double_to_int32(double %x)\n  ret i32 %r\n}}\n\n\
+         %small = fcmp olt double %ax, 9.223372036854775808e18\n  br i1 %small, label %fast, label %big\n\
+         fast:\n  %l = fptosi double %x to i64\n  %lo = trunc i64 %l to i32\n  ret i32 %lo\n\
+         big:\n  %bits = bitcast double %x to i64\n  %exp = lshr i64 %bits, 52\n  %ex = and i64 %exp, 2047\n  %e = sub i64 %ex, 1075\n  \
+         %m0 = and i64 %bits, 4503599627370495\n  %mant = or i64 %m0, 4503599627370496\n  %inr = icmp ult i64 %e, 64\n  \
+         %es = select i1 %inr, i64 %e, i64 0\n  %sh = shl i64 %mant, %es\n  %bigv = select i1 %inr, i64 %sh, i64 0\n  \
+         %neg = icmp slt i64 %bits, 0\n  %nv = sub i64 0, %bigv\n  %sv = select i1 %neg, i64 %nv, i64 %bigv\n  \
+         %hi = trunc i64 %sv to i32\n  ret i32 %hi\n}}\n\n\
          define internal i32 @jsos.to_i32(i64 %a) #1 {{\nentry:\n  %d = call double @jsos.to_double(i64 %a)\n  \
          %i = call i32 @jsos.f64_to_i32(double %d)\n  ret i32 %i\n}}\n\n\
          define internal double @jsos.fmod(double %x, double %y) #1 {{\nentry:\n  \

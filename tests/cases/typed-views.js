@@ -113,3 +113,30 @@ function rows(px, y0, y1, w, color) {
   return n + " " + typeof y0 + " " + list(px);
 }
 p(rows(new Uint8Array(6), 0, 2, 3, 7), rows(new Uint8Array(6), "1", 2, 3, 300), rows([0, 0, 0, 0], 0, 2, 2, "x"), rows(new Float32Array(4), 1, 2, 2, 0.1));
+
+// Counted loops leave in-bounds accesses unchecked; the entry check must
+// send everything else to the checked copy.
+function windowed(a, off, n) {
+  let s = 0;
+  for (let i = 0; i < n; i++) s += a[off + i] | 0;
+  return s;
+}
+const w5 = Int16Array.of(1, 2, 3, 4, 5);
+p(windowed(w5, 1, 3), windowed(w5, 3, 4), windowed(w5, -1, 3), windowed(w5, 0.5, 2), windowed(w5, 1, 0), windowed(w5, 2 ** 31, 2), windowed([1, 2, 3], 0, 3));
+function shiftDown(a, n) {
+  for (let i = 0; i < n; i++) a[i] = a[i + 1];
+  return list(a);
+}
+p(shiftDown(Uint8Array.of(1, 2, 3, 4), 3), shiftDown(Uint8Array.of(1, 2, 3, 4), 4), shiftDown(Float32Array.of(1, 2, 3), 3));
+function valuesAt(a, from) {
+  const out = [];
+  for (let i = 0; i < 3; i++) out.push(a[from + i]);
+  return out.join(",");
+}
+p(valuesAt(Uint32Array.of(7, 8, 9, 10), 0), valuesAt(Uint32Array.of(7, 8, 9, 10), 2), valuesAt(Uint32Array.of(7, 8, 9, 10), -2));
+function bump(a) {
+  for (let i = 0; i < a.length; i++) a[i] += i * 100;
+  for (let i = 0; i < a.length; i++) a[i] |= 1;
+  return list(a);
+}
+p(bump(new Uint8ClampedArray(4)), bump(new Int8Array(4)), bump(new Float64Array(3)));
