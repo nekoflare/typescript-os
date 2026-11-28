@@ -686,6 +686,8 @@ struct FnCtx {
     /// Compiling the generic copy of a versioned loop: loops inside it
     /// aren't versioned again (typed.rs).
     no_loop_versions: bool,
+    /// The unchecked copies of counted loops being compiled, innermost last.
+    unchecked: Vec<typed::Unchecked>,
     /// What leaving the code being compiled must do, innermost last.
     cleanups: Vec<Cleanup>,
     finallys: Vec<Finally>,
@@ -710,6 +712,7 @@ impl FnCtx {
             symbols,
             numeric: HashSet::new(),
             no_loop_versions: false,
+            unchecked: vec![],
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -739,6 +742,7 @@ impl FnCtx {
             symbols,
             numeric: HashSet::new(),
             no_loop_versions: false,
+            unchecked: vec![],
             cleanups: vec![],
             finallys: vec![],
             derived: false,
@@ -2270,7 +2274,7 @@ impl<'s> Compiler<'s> {
         if !matches!(e, Expression::NumericLiteral(_) | Expression::Identifier(_)) {
             if let Expression::ComputedMemberExpression(m) = e {
                 if !m.optional {
-                    if let Some(v) = self.view_read_boxed(cx, &m.object, &m.expression)? {
+                    if let Some(v) = self.view_read_boxed(cx, &m.object, &m.expression, Some(m))? {
                         return Ok(v);
                     }
                 }

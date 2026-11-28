@@ -133,3 +133,11 @@ function deep() {
   return n;
 }
 p(deep());
+
+// ToInt32 of doubles beyond 2^63 (worked out from the bits, without a call).
+function toInt32s() {
+  const a = 2 ** 63, b = -(2 ** 63), c = 2 ** 64 + 2 ** 12, d = 1e300, e = -1.5e19, f = 2 ** 84 + 3 * 2 ** 52;
+  const g = Infinity, h = -Infinity, k = NaN, m = 4294967296.5, n = -4294967297, q = 2 ** 63 + 2 ** 11 * 5, r = 1.7976931348623157e308;
+  return [a | 0, b | 0, c | 0, d | 0, e | 0, f >>> 0, g | 0, h | 0, k | 0, m | 0, n | 0, ~a, a >> 1, c >>> 3, q | 0, q >>> 0, r | 0, (2 ** 31) | 0, (2 ** 32 - 1) | 0].join(",");
+}
+p(toInt32s());
