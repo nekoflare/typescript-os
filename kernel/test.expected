@@ -1,11 +1,5 @@
 Hello from TypeScript!
 fib(20) = 6765, 0.1 + 0.2 = 0.30000000000000004
---- mitt, straight from npm ---
-irq 0 (tick 1)
-[info] timer armed
-irq 1 (tick 2)
-shutting down (once)
-events seen: irq=3 log=1 shutdown=2; 4 types registered
 --- React 19, straight from npm ---
 -- commit 1 --
 ┌─ React 19 in the jsos kernel ──┐
@@ -205,7 +199,7 @@ script: paint asks: Paint | Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 script: paint closed: true
 wm: open Packages
-script: packages window lists react-reconciler, js-chess-engine, react, scheduler, zustand, mitt, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
+script: packages window lists react-reconciler, js-chess-engine, react, scheduler, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
@@ -214,8 +208,7 @@ terminal: ├── react-reconciler@0.34.0  MIT, 442.5 KiB
 terminal: ├── js-chess-engine@1.0.3  MIT, 45.9 KiB
 terminal: ├── react@19.3.1  MIT, 19.8 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
-terminal: ├── zustand@5.1.0  MIT, 1.7 KiB
-terminal: └── mitt@3.0.1  MIT, 476 B
+terminal: └── zustand@5.1.0  MIT, 1.7 KiB
 terminal: 7 more build it: npm ls --all
 terminal: 
 wm: open Devices

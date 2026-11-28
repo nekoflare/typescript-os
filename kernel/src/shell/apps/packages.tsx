@@ -11,7 +11,6 @@ const ROLE: Record<string, string> = {
   react: "Every window, the taskbar: all of this desktop",
   "react-reconciler": "The renderers: react-fb (this screen) and react-text (serial)",
   scheduler: "React's scheduler: decides when renders run",
-  mitt: "The mitt demo at boot: an event emitter",
   typescript: "tsc: the kernel's TypeScript to JavaScript",
   esbuild: "Bundles the kernel and these packages into one file",
   "@types/react": "Types for tsc",

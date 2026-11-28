@@ -4,7 +4,6 @@ import { opsLine, startAml } from "./hw/aml";
 import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
-import { mittDemo } from "./mitt-demo";
 import { reactDemo } from "./react-demo";
 import { desktop } from "./shell";
 
@@ -15,7 +14,6 @@ function fib(n: number): number {
 let banner = "Hello from " + "TypeScript!";
 print(banner);
 print(`fib(20) = ${fib(20)}, 0.1 + 0.2 = ${0.1 + 0.2}`);
-mittDemo();
 reactDemo();
 gc();
 print(banner);
