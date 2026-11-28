@@ -15,6 +15,11 @@
 // repainted by drawing the whole tree clipped to it, so overlapping boxes
 // stay right.
 //
+// A box with the `layer` prop (a window) is composited: it and what is inside
+// it are painted into a surface of their own, with their own damage, and the
+// screen blends that surface in where the box is drawn. Moving or raising it
+// repaints nothing inside it.
+//
 // Boxes take mouse and keyboard handlers as props (onClick, onMouseDown,
 // onKeyDown, ...): `dispatchPointer` and `dispatchKey` deliver input to the
 // box under the pointer (or the one a button went down on, while it is held:
@@ -41,7 +46,7 @@ import {
   textWidth,
 } from "./fb";
 import type { FontFamily } from "./fb";
-import { gradient, shadow } from "./fb";
+import { clear, compose, freeSurface, gradient, newSurface, shadow, target } from "./fb";
 import { performance, queueMicrotask } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
 import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
@@ -127,11 +132,17 @@ export type Props = {
   onWheel?: PointerHandler;
   onKeyDown?: KeyHandler;
   onKeyUp?: KeyHandler;
+  /**
+   * Paint it and what is inside it into a surface of its own, composited
+   * onto the screen (for something that moves over other things, like a
+   * window). Only outside other layers.
+   */
+  layer?: boolean;
   /** For a <Text>: at most this many lines, the last cut short with "…" if the text goes on. */
   numberOfLines?: number;
   /** Finds the box for scripted input (findByTestId). */
   testID?: string;
-  /** Called (after the commit) with where layout put the box, when that changes. */
+  /** Called (after the commit) with where layout put the box, when its size or place in its parent changes. */
   onLayout?: (rect: Rect) => void;
   /** Takes the keyboard focus when it appears, or when this turns true. */
   autoFocus?: boolean;
@@ -164,9 +175,17 @@ type Box = {
   /** Where layout put it (screen coordinates), and relative to its parent; a span has neither. */
   rect: Rect;
   rel: Rect;
-  /** Where it was last drawn, null if it isn't on screen; and how deep its shadow was. */
+  /**
+   * Where it was last drawn, null if it isn't on screen; and how deep its
+   * shadow was. In the coordinates of the layer it is in (the screen's, if
+   * none), so a layer that moves doesn't move what is inside it.
+   */
   drawn: Rect | null;
   drawnShadow: number;
+  /** Its surface, if it has the layer prop (and was drawn). */
+  layer: Layer | null;
+  /** Its place in its parent when onLayout was last called. */
+  reported: Rect | null;
   /** Its style or text changed since it was last drawn. */
   dirty: boolean;
   /** For <text>: the wrapped lines (wrapped at width `wrapped`), their font size and font (of the line box), and direction. */
@@ -177,6 +196,13 @@ type Box = {
   rtl: boolean;
 };
 type Node = Raw | Box;
+type Layer = {
+  surface: number;
+  /** Where the surface is on the screen: the box and its shadow. */
+  bounds: Rect;
+  /** What needs repainting in it, relative to its top left. */
+  damaged: Rect[];
+};
 type Container = {
   root: Box;
   commits: number;
@@ -213,6 +239,8 @@ function newBox(kind: "view" | "text", props: Props, node: LayoutNode | null): B
     rel: { x: 0, y: 0, w: 0, h: 0 },
     drawn: null,
     drawnShadow: 0,
+    layer: null,
+    reported: null,
     dirty: true,
     lines: [],
     wrapped: -1,
@@ -255,9 +283,8 @@ function union(a: Rect, b: Rect): Rect {
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
-/** Adds `r` to the damage list, merging it with every rectangle it touches. */
-function damage(r: Rect | null): void {
-  const list = damaged;
+/** Adds `r` to a damage list (the screen's by default), merging it with every rectangle it touches. */
+function damage(r: Rect | null, list = damaged): void {
   if (r === null || r.w <= 0 || r.h <= 0) return;
   for (let i = 0; i < list.length; i++) {
     if (overlaps(list[i], r)) {
@@ -331,12 +358,39 @@ function inheritedChanged(b: Box): void {
 
 const INHERITED = ["color", "fontSize", "fontFamily", "fontWeight", "fontStyle"] as const;
 
-/** Everything `n` drew is gone (removed or hidden): forget where it was. */
-function undraw(n: Node): void {
+/** The damage list of what `n` draws: its layer's, or the screen's. */
+function damageListOf(n: Node): Rect[] {
+  for (let p = n.parent; p !== null; p = p.parent) if (p.layer !== null) return p.layer.damaged;
+  return damaged;
+}
+
+/** Forgets that `n` and what is inside it were drawn. */
+function forget(n: Node): void {
   if (n.kind === "raw") return;
-  if (n.drawn !== null) damage(withShadow(n.drawn, n.drawnShadow));
   n.drawn = null;
-  for (const k of n.children) undraw(k);
+  for (const k of n.children) forget(k);
+}
+
+/** Everything `n` drew is gone (removed or hidden): forget where it was. */
+function undraw(n: Node, list = damageListOf(n)): void {
+  if (n.kind === "raw") return;
+  if (n.layer !== null) {
+    // The screen under it repaints; its surface goes.
+    damage(n.layer.bounds);
+    dropLayer(n);
+    forget(n);
+    return;
+  }
+  if (n.drawn !== null) damage(withShadow(n.drawn, n.drawnShadow), list);
+  n.drawn = null;
+  for (const k of n.children) undraw(k, list);
+}
+
+function dropLayer(b: Box): void {
+  if (b.layer === null) return;
+  freeSurface(b.layer.surface);
+  b.layer = null;
+  layers.delete(b);
 }
 
 /**
@@ -345,7 +399,7 @@ function undraw(n: Node): void {
  * damaged by diff).
  */
 function restacked(child: Node): void {
-  if (child.kind !== "raw" && child.drawn !== null) damage(withShadow(child.drawn, child.drawnShadow));
+  if (child.kind !== "raw" && child.drawn !== null) damage(withShadow(child.drawn, child.drawnShadow), damageListOf(child));
 }
 
 function remove(parent: Box, child: Node): void {
@@ -619,25 +673,87 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
 
 // ---- Painting ----
 
-/** Damages what moved or changed since the last commit and records where everything is now. */
 /** onLayout calls for the boxes the commit moved, made once it is over. */
 let layouts: (() => void)[] = [];
 
-function diff(b: Box): void {
+/** The boxes with surfaces. */
+const layers = new Set<Box>();
+
+/** `r` relative to the top left of layer L. */
+function local(r: Rect, L: Layer): Rect {
+  return { x: r.x - L.bounds.x, y: r.y - L.bounds.y, w: r.w, h: r.h };
+}
+
+/**
+ * Damages what moved or changed since the last commit (in the layer L it is
+ * in, or on the screen) and records where everything is now.
+ */
+function diff(b: Box, L: Layer | null): void {
   const sh = b.style.shadow ?? 0;
   const onLayout = b.props.onLayout;
-  if (onLayout !== undefined && !sameRect(b.drawn, b.rect)) {
+  if (onLayout !== undefined && !sameRect(b.reported, b.rel)) {
     const r = b.rect;
+    b.reported = b.rel;
     layouts.push(() => onLayout(r));
   }
-  if (b.dirty || !sameRect(b.drawn, b.rect) || sh !== b.drawnShadow) {
-    if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow));
-    damage(withShadow(b.rect, sh));
+  if (L === null && b.props.layer) {
+    diffLayer(b, sh);
+    return;
   }
+  const r = L === null ? b.rect : local(b.rect, L);
+  const list = L === null ? damaged : L.damaged;
+  if (b.dirty || !sameRect(b.drawn, r) || sh !== b.drawnShadow) {
+    if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow), list);
+    damage(withShadow(r, sh), list);
+  }
+  b.drawn = r;
+  b.drawnShadow = sh;
+  b.dirty = false;
+  for (const k of visible(b)) diff(k, L);
+}
+
+/** diff for a box with a surface: moving it damages the screen, not what is inside it. */
+function diffLayer(b: Box, sh: number): void {
+  const bounds = withShadow(b.rect, sh);
+  if (!sameRect(b.drawn, b.rect) || sh !== b.drawnShadow) {
+    if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow));
+    damage(bounds);
+  }
+  let L = b.layer;
+  if (L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h) {
+    // A new surface (or one of a new size): everything in it is painted anew.
+    dropLayer(b);
+    L = { surface: newSurface(bounds.w, bounds.h), bounds, damaged: [] };
+    b.layer = L;
+    layers.add(b);
+    forget(b);
+  }
+  L.bounds = bounds;
+  // Its own background, border and shadow are in the surface too.
+  if (b.dirty || b.drawn === null) damage({ x: 0, y: 0, w: bounds.w, h: bounds.h }, L.damaged);
   b.drawn = b.rect;
   b.drawnShadow = sh;
   b.dirty = false;
-  for (const k of visible(b)) diff(k);
+  for (const k of visible(b)) diff(k, L);
+}
+
+/** Repaints what is damaged in b's surface, and damages where that is on the screen. */
+function paintLayer(b: Box): void {
+  const L = b.layer;
+  if (L === null || !L.damaged.length) return;
+  const { x, y } = L.bounds;
+  target(L.surface, x, y);
+  const color = b.parent === null ? DEFAULT_COLOR : inherited(b.parent).color;
+  for (const d of L.damaged) {
+    const a = intersect({ x: d.x + x, y: d.y + y, w: d.w, h: d.h }, L.bounds);
+    if (a.w === 0 || a.h === 0) continue;
+    clip(a.x, a.y, a.w, a.h);
+    clear(a.x, a.y, a.w, a.h);
+    paint(b, a, color, true);
+    damage(a);
+  }
+  L.damaged = [];
+  target();
 }
 
 let squareCorners = false;
@@ -650,12 +766,24 @@ export function setSquareCorners(on: boolean): void {
   if (on === squareCorners) return;
   squareCorners = on;
   if (screenRoot !== null) damage(screenRoot.rect);
+  for (const b of layers) if (b.layer !== null) damage({ x: 0, y: 0, w: b.layer.bounds.w, h: b.layer.bounds.h }, b.layer.damaged);
 }
 
 const radiusOf = (s: Style): number => (squareCorners ? 0 : s.borderRadius ?? 0);
 
-/** Draws `b` and what is inside it, clipped to `area` (and to `b`). */
-function paint(b: Box, area: Rect, color: number): void {
+/**
+ * Draws `b` and what is inside it, clipped to `area` (and to `b`). A box with
+ * a surface is composited from it, unless `direct` (painting into the
+ * surface, or verifying).
+ */
+function paint(b: Box, area: Rect, color: number, direct: boolean): void {
+  if (b.layer !== null && !direct) {
+    const a = intersect(area, b.layer.bounds);
+    if (a.w === 0 || a.h === 0) return;
+    clip(a.x, a.y, a.w, a.h);
+    compose(b.layer.surface, b.layer.bounds.x, b.layer.bounds.y);
+    return;
+  }
   const r = b.rect;
   const s = b.style;
   const radius = radiusOf(s);
@@ -686,7 +814,7 @@ function paint(b: Box, area: Rect, color: number): void {
     });
     return;
   }
-  for (const k of visible(b)) paint(k, a, color);
+  for (const k of visible(b)) paint(k, a, color, direct);
 }
 
 /** A soft shadow, `depth` pixels deep, under `r` (whose corners have radius `radius`). */
@@ -737,24 +865,27 @@ function commit(c: Container): void {
   const root = c.root;
   if (root.node !== null) calculate(root.node, root.rect.w, root.rect.h, measureText);
   readLayout(root, 0, 0, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
-  diff(root);
+  diff(root, null);
+  for (const b of layers) paintLayer(b);
   let pixels = 0;
   const rects = damaged.length;
   for (const d of damaged) {
     const a = intersect(d, root.rect);
     pixels += a.w * a.h;
-    paint(root, a, DEFAULT_COLOR);
+    paint(root, a, DEFAULT_COLOR, false);
   }
   damaged = [];
   clip();
   present();
   const ms = performance.now() - start;
   if (c.verify !== undefined) {
-    // Repaint everything over a copy and compare: what differs, the damage missed.
+    // Repaint everything over a copy, straight onto the screen, and compare:
+    // what differs, the damage missed or compositing got wrong (blending into
+    // a transparent surface rounds twice, so channels may be off by 2).
     snapshot();
-    paint(root, root.rect, DEFAULT_COLOR);
+    paint(root, root.rect, DEFAULT_COLOR, true);
     clip();
-    const stale = compare();
+    const stale = compare(2);
     if (stale !== undefined) c.verify({ kind: "stale", ...stale, commit: c.commits });
     checkOverflow(root, "screen", c.commits, c.verify);
   }
@@ -1064,7 +1195,9 @@ const hostConfig = {
   },
   // After a deleted subtree is gone (React calls it for each of its boxes).
   detachDeletedInstance: (b: Node) => {
-    if (b.kind === "raw" || b.node === null) return;
+    if (b.kind === "raw") return;
+    dropLayer(b);
+    if (b.node === null) return;
     byNode[b.node.id] = undefined;
     freeNode(b.node);
     b.node = null;

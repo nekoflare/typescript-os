@@ -54,8 +54,17 @@ declare module "jsos:intrinsics" {
   export function fbPresent(): void;
   /** Saves the back buffer (and what is waiting to be presented) for fbCompare. */
   export function fbSnapshot(): void;
-  /** Where the back buffer differs from the snapshot (bounding box and pixel count), or undefined; puts the snapshot back. */
-  export function fbCompare(): { x: number; y: number; w: number; h: number; pixels: number } | undefined;
+  /** Where the back buffer differs from the snapshot by more than `tolerance` in a channel (bounding box and pixel count), or undefined; puts the snapshot back. */
+  export function fbCompare(tolerance?: number): { x: number; y: number; w: number; h: number; pixels: number } | undefined;
+  /** A new transparent offscreen surface; returns its id. */
+  export function fbSurface(w: number, h: number): number;
+  export function fbSurfaceFree(id: number): void;
+  /** Draws into surface `id` as if its top left were at (x, y) on the screen; with no arguments, into the back buffer. */
+  export function fbTarget(id?: number, x?: number, y?: number): void;
+  /** Makes a rectangle transparent. */
+  export function fbClear(x: number, y: number, w: number, h: number): void;
+  /** Blends surface `id` over the target with its top left at (x, y), clipped. */
+  export function fbCompose(id: number, x: number, y: number): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
   export function layoutFree(node: number): void;

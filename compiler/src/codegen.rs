@@ -64,7 +64,12 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbRoundRect", 8),
     ("fbShadow", 8),
     ("fbSnapshot", 0),
-    ("fbCompare", 0),
+    ("fbCompare", 1),
+    ("fbSurface", 2),
+    ("fbSurfaceFree", 1),
+    ("fbTarget", 3),
+    ("fbClear", 4),
+    ("fbCompose", 3),
     // kernel/platform/layout.cpp: Yoga
     ("layoutNew", 1),
     ("layoutFree", 1),

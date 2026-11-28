@@ -1,10 +1,17 @@
 // Framebuffer: the linear framebuffer Limine sets up (limine.conf picks the
-// mode), drawn through a back buffer in 0x00RRGGBB. The jsos_intrinsic_fb*
-// functions are kernel internals for the kernel's own TypeScript
-// (kernel/src/fb.ts wraps them); drawing goes to the back buffer, and
-// fbPresent copies the rectangle touched since the last present to the screen.
-// Text is font.c's, which draws through jsos_fb_blend. fbClip limits drawing
-// to a rectangle (the whole screen by default).
+// mode), drawn through a back buffer. The jsos_intrinsic_fb* functions are
+// kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
+// them); drawing goes to the back buffer, and fbPresent copies the rectangle
+// touched since the last present to the screen. Text is font.c's, which draws
+// through jsos_fb_fill and jsos_fb_blend. fbClip limits drawing to a
+// rectangle (the whole target by default).
+//
+// Drawing can also go to a surface (fbSurface, fbTarget): an offscreen image
+// that fbCompose blends onto the back buffer later, as react-fb does with
+// windows. Pixels are 0xAARRGGBB with premultiplied alpha: colors given to
+// the primitives are opaque, and blending one at coverage a over a pixel is
+// p * (1 - a) + c * a in all four channels, which is source-over whatever
+// the pixel's alpha. The back buffer is opaque.
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/jsstring.h"
@@ -27,10 +34,24 @@ static int native;  // the screen is 0x00RRGGBB too: rows are copied as they are
 // The touched rectangle, [x0, x1) x [y0, y1); empty when x0 >= x1.
 static int dirty_x0, dirty_y0, dirty_x1, dirty_y1;
 
-// Drawing is clipped to [x0, x1) x [y0, y1), always inside the screen.
+// Drawing is clipped to [x0, x1) x [y0, y1), always inside the target, in
+// the target's coordinates.
 static int clip_x0, clip_y0, clip_x1, clip_y1;
 
+// What drawing goes to: the back buffer or a surface, tw x th pixels, its top
+// left at (ox, oy) on the screen (the primitives take screen coordinates).
+static uint32_t *tgt;
+static int tw, th, ox, oy, on_screen;
+
+static void target_screen(void) {
+  tgt = back, tw = width, th = height, ox = oy = 0, on_screen = 1;
+  clip_x0 = clip_y0 = 0, clip_x1 = tw, clip_y1 = th;
+}
+
+#define OPAQUE 0xFF000000u
+
 static void touch(int x0, int y0, int x1, int y1) {
+  if (!on_screen) return;
   if (dirty_x0 >= dirty_x1) {
     dirty_x0 = x0, dirty_y0 = y0, dirty_x1 = x1, dirty_y1 = y1;
     return;
@@ -60,7 +81,7 @@ void jsos_fb_init(void) {
   pitch = f->pitch;
   r_shift = f->red_mask_shift, g_shift = f->green_mask_shift, b_shift = f->blue_mask_shift;
   native = r_shift == 16 && g_shift == 8 && b_shift == 0;
-  clip_x1 = width, clip_y1 = height;
+  target_screen();
   build_cursor();
 }
 
@@ -76,16 +97,16 @@ jsval jsos_intrinsic_fbWidth(void) { return js_from_double(screen ? width : 0); 
 jsval jsos_intrinsic_fbHeight(void) { return js_from_double(screen ? height : 0); }
 
 // fbClip(x, y, w, h): later drawing only touches this rectangle (within the
-// screen). fbClip() with no arguments clips to the whole screen again.
+// target). fbClip() with no arguments clips to the whole target again.
 jsval jsos_intrinsic_fbClip(jsval vx, jsval vy, jsval vw, jsval vh) {
   if (vx == JS_UNDEFINED) {
-    clip_x0 = clip_y0 = 0, clip_x1 = width, clip_y1 = height;
+    clip_x0 = clip_y0 = 0, clip_x1 = tw, clip_y1 = th;
     return JS_UNDEFINED;
   }
-  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh);
+  int x = to_coord(vx) - ox, y = to_coord(vy) - oy, w = to_coord(vw), h = to_coord(vh);
   int x1 = w > 0 ? x + w : x, y1 = h > 0 ? y + h : y;
   clip_x0 = x < 0 ? 0 : x, clip_y0 = y < 0 ? 0 : y;
-  clip_x1 = x1 > width ? width : x1, clip_y1 = y1 > height ? height : y1;
+  clip_x1 = x1 > tw ? tw : x1, clip_y1 = y1 > th ? th : y1;
   return JS_UNDEFINED;
 }
 
@@ -97,13 +118,14 @@ jsval jsos_intrinsic_fbFill(jsval vx, jsval vy, jsval vw, jsval vh, jsval vcolor
 
 void jsos_fb_fill(int x, int y, int w, int h, uint32_t color) {
   if (!screen) return;
+  x -= ox, y -= oy, color |= OPAQUE;
   int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
   int x1 = w > 0 ? x + w : x, y1 = h > 0 ? y + h : y;
   if (x1 > clip_x1) x1 = clip_x1;
   if (y1 > clip_y1) y1 = clip_y1;
   if (x0 >= x1 || y0 >= y1) return;
   for (int row = y0; row < y1; row++) {
-    uint32_t *p = back + (size_t)row * width;
+    uint32_t *p = tgt + (size_t)row * tw;
     for (int col = x0; col < x1; col++) p[col] = color;
   }
   touch(x0, y0, x1, y1);
@@ -111,12 +133,13 @@ void jsos_fb_fill(int x, int y, int w, int h, uint32_t color) {
 
 void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color) {
   if (!screen) return;
+  x -= ox, y -= oy, color |= OPAQUE;
   int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
   int x1 = x + w > clip_x1 ? clip_x1 : x + w, y1 = y + h > clip_y1 ? clip_y1 : y + h;
   if (x0 >= x1 || y0 >= y1) return;
   uint32_t fr = color >> 16 & 0xFF, fg = color >> 8 & 0xFF, fb = color & 0xFF;
   for (int row = y0; row < y1; row++) {
-    uint32_t *p = back + (size_t)row * width;
+    uint32_t *p = tgt + (size_t)row * tw;
     const uint8_t *m = mask + (size_t)(row - y) * w - x;
     for (int col = x0; col < x1; col++) {
       uint32_t a = m[col];
@@ -126,10 +149,11 @@ void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t col
         continue;
       }
       uint32_t c = p[col], na = 255 - a;
+      uint32_t al = (255 * a + (c >> 24) * na + 127) / 255;
       uint32_t r = (fr * a + (c >> 16 & 0xFF) * na + 127) / 255;
       uint32_t g = (fg * a + (c >> 8 & 0xFF) * na + 127) / 255;
       uint32_t b = (fb * a + (c & 0xFF) * na + 127) / 255;
-      p[col] = r << 16 | g << 8 | b;
+      p[col] = al << 24 | r << 16 | g << 8 | b;
     }
   }
   touch(x0, y0, x1, y1);
@@ -230,7 +254,7 @@ static void draw_cursor(void) {
       int x = cursor_x + c;
       uint32_t a = cursor_alpha[r][c], g = cursor_gray[r][c];
       if (x < 0 || x >= width || !a) continue;
-      row[x] = to_screen(mix(under[x], g << 16 | g << 8 | g, a, 255));
+      row[x] = to_screen(mix(under[x], OPAQUE | g << 16 | g << 8 | g, a, 255));
     }
   }
 }
@@ -258,9 +282,10 @@ jsval jsos_intrinsic_fbPresent(void) {
 // ---------------------------------------------------------------- checking repaints
 
 // fbSnapshot() saves the back buffer and what is waiting to be presented;
-// fbCompare() compares the back buffer with the snapshot, puts the snapshot
-// back and returns where they differ ({x, y, w, h, pixels}: the bounding box
-// and how many pixels), or undefined. In between, the renderer repaints
+// fbCompare(tolerance) compares the back buffer with the snapshot, puts the
+// snapshot back and returns where they differ by more than `tolerance` in a
+// color channel ({x, y, w, h, pixels}: the bounding box and how many
+// pixels), or undefined. In between, the renderer repaints
 // everything: a pixel that comes out different was left stale by an
 // incremental repaint.
 static uint32_t *snapshot;
@@ -284,14 +309,23 @@ jsval jsos_intrinsic_fbSnapshot(void) {
   return JS_UNDEFINED;
 }
 
-jsval jsos_intrinsic_fbCompare(void) {
+static inline int channel_diff(uint32_t a, uint32_t b, int shift) {
+  int d = (int)(a >> shift & 0xFF) - (int)(b >> shift & 0xFF);
+  return d < 0 ? -d : d;
+}
+
+jsval jsos_intrinsic_fbCompare(jsval vtolerance) {
   if (!screen || !snapshot) return JS_UNDEFINED;
+  int tol = vtolerance == JS_UNDEFINED ? 0 : to_coord(vtolerance);
   int x0 = width, y0 = height, x1 = 0, y1 = 0;
   size_t count = 0;
   for (int row = 0; row < height; row++) {
     uint32_t *a = back + (size_t)row * width, *b = snapshot + (size_t)row * width;
     for (int col = 0; col < width; col++) {
-      if (a[col] == b[col]) continue;
+      if (((a[col] ^ b[col]) & 0xFFFFFF) == 0) continue;
+      if (channel_diff(a[col], b[col], 16) <= tol && channel_diff(a[col], b[col], 8) <= tol &&
+          channel_diff(a[col], b[col], 0) <= tol)
+        continue;
       count++;
       if (col < x0) x0 = col;
       if (col >= x1) x1 = col + 1;
@@ -311,6 +345,102 @@ jsval jsos_intrinsic_fbCompare(void) {
   return o;
 }
 
+// ---------------------------------------------------------------- surfaces
+
+static int clip_rect(int x, int y, int w, int h, int *x0, int *y0, int *x1, int *y1);
+
+// Offscreen images (premultiplied 0xAARRGGBB), made transparent. Id 0 is none.
+#define MAX_SURFACES 256
+static struct {
+  uint32_t *px;
+  int w, h;
+  size_t bytes;
+} surfaces[MAX_SURFACES];
+
+static int surface_id(jsval v) {
+  int id = to_coord(v);
+  if (id <= 0 || id >= MAX_SURFACES || !surfaces[id].px) jsos_trap("fb: bad surface");
+  return id;
+}
+
+// fbSurface(w, h): a new transparent w x h surface; returns its id.
+jsval jsos_intrinsic_fbSurface(jsval vw, jsval vh) {
+  int w = to_coord(vw), h = to_coord(vh);
+  if (w < 1) w = 1;
+  if (h < 1) h = 1;
+  if (w > 16384 || h > 16384) jsos_trap("fb: surface too big");
+  for (int id = 1; id < MAX_SURFACES; id++) {
+    if (surfaces[id].px) continue;
+    size_t bytes = ((size_t)w * h * 4 + 4095) & ~(size_t)4095;
+    uint32_t *px = jsos_platform_alloc(bytes, 4096);
+    if (!px) jsos_trap("out of memory (surface)");
+    surfaces[id].px = px, surfaces[id].w = w, surfaces[id].h = h, surfaces[id].bytes = bytes;
+    return js_from_double(id);
+  }
+  jsos_trap("fb: too many surfaces");
+}
+
+// fbSurfaceFree(id). Drawing goes back to the screen if it went there.
+jsval jsos_intrinsic_fbSurfaceFree(jsval vid) {
+  int id = surface_id(vid);
+  if (tgt == surfaces[id].px) target_screen();
+  jsos_platform_free(surfaces[id].px, surfaces[id].bytes);
+  surfaces[id].px = 0;
+  return JS_UNDEFINED;
+}
+
+// fbTarget(id, x, y): later drawing goes to surface `id`, as if its top left
+// were at (x, y) on the screen, clipped to it. fbTarget(): to the back buffer.
+jsval jsos_intrinsic_fbTarget(jsval vid, jsval vx, jsval vy) {
+  if (vid == JS_UNDEFINED) {
+    target_screen();
+    return JS_UNDEFINED;
+  }
+  int id = surface_id(vid);
+  tgt = surfaces[id].px, tw = surfaces[id].w, th = surfaces[id].h;
+  ox = to_coord(vx), oy = to_coord(vy), on_screen = 0;
+  clip_x0 = clip_y0 = 0, clip_x1 = tw, clip_y1 = th;
+  return JS_UNDEFINED;
+}
+
+// fbClear(x, y, w, h): makes the rectangle transparent (clipped).
+jsval jsos_intrinsic_fbClear(jsval vx, jsval vy, jsval vw, jsval vh) {
+  int x0, y0, x1, y1;
+  if (!screen || !clip_rect(to_coord(vx) - ox, to_coord(vy) - oy, to_coord(vw), to_coord(vh), &x0, &y0, &x1, &y1))
+    return JS_UNDEFINED;
+  for (int row = y0; row < y1; row++) __builtin_memset(tgt + (size_t)row * tw + x0, 0, (size_t)(x1 - x0) * 4);
+  touch(x0, y0, x1, y1);
+  return JS_UNDEFINED;
+}
+
+// Channels of c (premultiplied) scaled by k/255.
+static inline uint32_t scale4(uint32_t c, uint32_t k) {
+  uint32_t rb = (c & 0x00FF00FF) * k + 0x00800080, ag = (c >> 8 & 0x00FF00FF) * k + 0x00800080;
+  rb = ((rb + (rb >> 8 & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+  ag = ((ag + (ag >> 8 & 0x00FF00FF)) >> 8) & 0x00FF00FF;
+  return ag << 8 | rb;
+}
+
+// fbCompose(id, x, y): surface `id` blended over the target (source-over)
+// with its top left at (x, y) on the screen, clipped.
+jsval jsos_intrinsic_fbCompose(jsval vid, jsval vx, jsval vy) {
+  int id = surface_id(vid), x0, y0, x1, y1;
+  int sx = to_coord(vx) - ox, sy = to_coord(vy) - oy, w = surfaces[id].w, h = surfaces[id].h;
+  if (!screen || !clip_rect(sx, sy, w, h, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
+  const uint32_t *src = surfaces[id].px;
+  for (int row = y0; row < y1; row++) {
+    uint32_t *d = tgt + (size_t)row * tw;
+    const uint32_t *s = src + (size_t)(row - sy) * w - sx;
+    for (int col = x0; col < x1; col++) {
+      uint32_t c = s[col], a = c >> 24;
+      if (a == 255) d[col] = c;
+      else if (a) d[col] = c + scale4(d[col], 255 - a);
+    }
+  }
+  touch(x0, y0, x1, y1);
+  return JS_UNDEFINED;
+}
+
 // ---------------------------------------------------------------- gradients and translucency
 
 static int clip_rect(int x, int y, int w, int h, int *x0, int *y0, int *x1, int *y1) {
@@ -321,11 +451,13 @@ static int clip_rect(int x, int y, int w, int h, int *x0, int *y0, int *x1, int 
   return *x0 < *x1 && *y0 < *y1;
 }
 
+// a * (1 - t/scale) + b * t/scale, in all four channels.
 static uint32_t mix(uint32_t a, uint32_t b, uint32_t t, uint32_t scale) {
+  uint32_t al = ((a >> 24) * (scale - t) + (b >> 24) * t + scale / 2) / scale;
   uint32_t r = ((a >> 16 & 0xFF) * (scale - t) + (b >> 16 & 0xFF) * t + scale / 2) / scale;
   uint32_t g = ((a >> 8 & 0xFF) * (scale - t) + (b >> 8 & 0xFF) * t + scale / 2) / scale;
   uint32_t bl = ((a & 0xFF) * (scale - t) + (b & 0xFF) * t + scale / 2) / scale;
-  return r << 16 | g << 8 | bl;
+  return al << 24 | r << 16 | g << 8 | bl;
 }
 
 // fbGradient(x, y, w, h, top, bottom, r): a rectangle shading from `top` to
@@ -334,9 +466,9 @@ static inline float rrect_distance(float px, float py, float hw, float hh, float
 static inline uint32_t over(uint32_t bg, uint32_t c, uint32_t a);
 jsval jsos_intrinsic_fbGradient(jsval vx, jsval vy, jsval vw, jsval vh, jsval vtop, jsval vbottom, jsval vr) {
   if (!screen) return JS_UNDEFINED;
-  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh), x0, y0, x1, y1;
+  int x = to_coord(vx) - ox, y = to_coord(vy) - oy, w = to_coord(vw), h = to_coord(vh), x0, y0, x1, y1;
   int r = vr == JS_UNDEFINED ? 0 : to_coord(vr);
-  uint32_t top = jsos_to_uint32(vtop) & 0xFFFFFF, bottom = jsos_to_uint32(vbottom) & 0xFFFFFF;
+  uint32_t top = OPAQUE | jsos_to_uint32(vtop), bottom = OPAQUE | jsos_to_uint32(vbottom);
   if (w <= 0 || h <= 0 || !clip_rect(x, y, w, h, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
   if (r < 0) r = 0;
   if (r > w / 2) r = w / 2;
@@ -345,7 +477,7 @@ jsval jsos_intrinsic_fbGradient(jsval vx, jsval vy, jsval vw, jsval vh, jsval vt
   uint32_t span = h > 1 ? (uint32_t)(h - 1) : 1;
   for (int row = y0; row < y1; row++) {
     uint32_t c = mix(top, bottom, (uint32_t)(row - y), span);
-    uint32_t *p = back + (size_t)row * width;
+    uint32_t *p = tgt + (size_t)row * tw;
     int corner_row = row < y + r || row >= y + h - r;
     for (int col = x0; col < x1; col++) {
       if (corner_row && (col < x + r || col >= x + w - r)) {
@@ -365,11 +497,11 @@ jsval jsos_intrinsic_fbGradient(jsval vx, jsval vy, jsval vw, jsval vh, jsval vt
 jsval jsos_intrinsic_fbShade(jsval vx, jsval vy, jsval vw, jsval vh, jsval vcolor, jsval valpha) {
   if (!screen) return JS_UNDEFINED;
   int x0, y0, x1, y1;
-  uint32_t color = jsos_to_uint32(vcolor) & 0xFFFFFF, a = jsos_to_uint32(valpha);
+  uint32_t color = OPAQUE | jsos_to_uint32(vcolor), a = jsos_to_uint32(valpha);
   if (a > 255) a = 255;
-  if (!a || !clip_rect(to_coord(vx), to_coord(vy), to_coord(vw), to_coord(vh), &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
+  if (!a || !clip_rect(to_coord(vx) - ox, to_coord(vy) - oy, to_coord(vw), to_coord(vh), &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
   for (int row = y0; row < y1; row++) {
-    uint32_t *p = back + (size_t)row * width;
+    uint32_t *p = tgt + (size_t)row * tw;
     for (int col = x0; col < x1; col++) p[col] = mix(p[col], color, a, 255);
   }
   touch(x0, y0, x1, y1);
@@ -398,11 +530,11 @@ static inline uint32_t over(uint32_t bg, uint32_t c, uint32_t a) {
 // blend into what is under them by how much of each the shape covers.
 jsval jsos_intrinsic_fbRoundRect(jsval vx, jsval vy, jsval vw, jsval vh, jsval vr, jsval vfill, jsval vt, jsval vline) {
   if (!screen) return JS_UNDEFINED;
-  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh), r = to_coord(vr), t = to_coord(vt);
+  int x = to_coord(vx) - ox, y = to_coord(vy) - oy, w = to_coord(vw), h = to_coord(vh), r = to_coord(vr), t = to_coord(vt);
   int x0, y0, x1, y1;
   if (w <= 0 || h <= 0 || !clip_rect(x, y, w, h, &x0, &y0, &x1, &y1)) return JS_UNDEFINED;
   int has_fill = vfill != JS_UNDEFINED;
-  uint32_t fill = has_fill ? jsos_to_uint32(vfill) & 0xFFFFFF : 0, line = jsos_to_uint32(vline) & 0xFFFFFF;
+  uint32_t fill = has_fill ? OPAQUE | jsos_to_uint32(vfill) : 0, line = OPAQUE | jsos_to_uint32(vline);
   if (r < 0) r = 0;
   if (r > w / 2) r = w / 2;
   if (r > h / 2) r = h / 2;
@@ -416,7 +548,7 @@ jsval jsos_intrinsic_fbRoundRect(jsval vx, jsval vy, jsval vw, jsval vh, jsval v
   // Pixels outside the corner squares (k x k) are all line or all fill.
   int k = r > t ? r : t;
   for (int row = y0; row < y1; row++) {
-    uint32_t *p = back + (size_t)row * width;
+    uint32_t *p = tgt + (size_t)row * tw;
     int ry = row - y, edge_row = ry < t || ry >= h - t, corner_row = ry < k || ry >= h - k;
     for (int col = x0; col < x1; col++) {
       int rx = col - x;
@@ -449,7 +581,7 @@ jsval jsos_intrinsic_fbRoundRect(jsval vx, jsval vy, jsval vw, jsval vh, jsval v
 // corners, are skipped: the opaque box drawn on top hides them anyway.
 jsval jsos_intrinsic_fbShadow(jsval vx, jsval vy, jsval vw, jsval vh, jsval vr, jsval vdepth, jsval vdy, jsval valpha) {
   if (!screen) return JS_UNDEFINED;
-  int x = to_coord(vx), y = to_coord(vy), w = to_coord(vw), h = to_coord(vh), r = to_coord(vr);
+  int x = to_coord(vx) - ox, y = to_coord(vy) - oy, w = to_coord(vw), h = to_coord(vh), r = to_coord(vr);
   int depth = to_coord(vdepth), dy = to_coord(vdy);
   uint32_t alpha = jsos_to_uint32(valpha);
   if (alpha > 255) alpha = 255;
@@ -463,7 +595,7 @@ jsval jsos_intrinsic_fbShadow(jsval vx, jsval vy, jsval vw, jsval vh, jsval vr, 
   float hw = w * 0.5f, hh = h * 0.5f, cx = x + hw, cy = y + dy + hh, fr = (float)r, span = depth * 1.5f;
   int skip_x0 = x + r, skip_x1 = x + w - r, skip_y0 = y + dy + r, skip_y1 = y + h - r;
   for (int row = y0; row < y1; row++) {
-    uint32_t *p = back + (size_t)row * width;
+    uint32_t *p = tgt + (size_t)row * tw;
     int skip_row = row >= skip_y0 && row < skip_y1;
     for (int col = x0; col < x1; col++) {
       if (skip_row && col >= skip_x0 && col < skip_x1) {
@@ -474,7 +606,7 @@ jsval jsos_intrinsic_fbShadow(jsval vx, jsval vy, jsval vw, jsval vh, jsval vr, 
       // 1 from depth/2 inside the edge, 0 from depth outside, smoothstep between
       float s = fclamp01((depth - d) / span);
       uint32_t a = (uint32_t)(s * s * (3 - 2 * s) * alpha + 0.5f);
-      if (a) p[col] = mix(p[col], 0, a, 255);
+      if (a) p[col] = mix(p[col], OPAQUE, a, 255);
     }
   }
   touch(x0, y0, x1, y1);
@@ -489,7 +621,7 @@ static jsval cstr(const char *s, size_t n) { return jsos_string_latin1((const ui
 
 void jsos_fb_panic(const char *title, const char *details) {
   if (!screen) return;
-  clip_x0 = clip_y0 = 0, clip_x1 = width, clip_y1 = height;
+  target_screen();
   cursor_shown = 0;
   jsos_fb_fill(0, 0, width, height, 0x2a0e18);
   jsos_fb_fill(0, 0, width, 6, 0xf38ba8);

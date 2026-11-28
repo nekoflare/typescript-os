@@ -89,6 +89,7 @@ function WindowFrame({ win, active, area, icon, children }: Props) {
       <View
         testID={tid}
         style={{ position: "absolute", left: x, top: y, width: w, height: h, backgroundColor: C.base, bevel: "window", padding: 2, gap: 2 }}
+        layer
         focusScope
         autoFocus={active}
         onMouseDown={() => wm.focus(win.id)}
@@ -137,6 +138,7 @@ function WindowFrame({ win, active, area, icon, children }: Props) {
         padding: 4,
         paddingY: 3,
       }}
+      layer
       focusScope
       autoFocus={active}
       onMouseDown={() => wm.focus(win.id)}

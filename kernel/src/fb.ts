@@ -2,8 +2,10 @@
 // The drawing itself is in C (platform/fb.c): per-pixel loops in JS would be
 // far too slow for now.
 import {
+  fbClear,
   fbClip,
   fbCompare,
+  fbCompose,
   fbFill,
   fbGradient,
   fbHeight,
@@ -13,6 +15,9 @@ import {
   fbShadow,
   fbShade,
   fbSnapshot,
+  fbSurface,
+  fbSurfaceFree,
+  fbTarget,
   fbText,
   fbTextDirection,
   fbTextLine,
@@ -64,8 +69,18 @@ export const textLine = fbTextLine;
 export const present = fbPresent;
 /** Saves the back buffer for `compare`. */
 export const snapshot = fbSnapshot;
-/** Where the back buffer differs from the last snapshot, or undefined; puts the snapshot back. */
+/** Where the back buffer differs from the last snapshot (by more than a tolerance), or undefined; puts the snapshot back. */
 export const compare = fbCompare;
+
+// Surfaces: offscreen images (with transparency) to draw into and blend onto the screen.
+export const newSurface = fbSurface;
+export const freeSurface = fbSurfaceFree;
+/** Draws into a surface placed with its top left at (x, y) on the screen; target() draws on the screen again. */
+export const target = fbTarget;
+/** Makes a rectangle of the target transparent. */
+export const clear = fbClear;
+/** Blends a surface over the target, its top left at (x, y), clipped. */
+export const compose = fbCompose;
 /** Limits drawing to a rectangle; with no arguments, to the whole screen. */
 export const clip = fbClip;
 
