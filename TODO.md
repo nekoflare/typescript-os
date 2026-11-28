@@ -214,6 +214,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Damage rectangles merge when they touch, so two small changes at opposite corners of the screen still repaint separately, but a change next to a large one repaints their bounding box
 - [x] Input: PS/2 keyboard and mouse (wheel) and QEMU's vmmouse, interrupt-driven, in TypeScript; react-fb events (`onMouseDown/Up/Move/Enter/Leave`, `onClick`, `onDoubleClick`, `onWheel`, `onKeyDown/Up`, focus, `autoFocus`, `focusScope`); the mouse pointer is drawn over the screen in C (`fbCursor`)
 - [x] Real time: TSC calibrated with the PIT, RTC wall clock; the event loop runs in real time when interactive
+- [x] Keys before the first click go to the first box with onKeyDown (the screen acts as a focus scope); apps stop only the keys they use, so the shell's shortcuts (Ctrl+Alt+T, Alt+F4, Meta) work from inside them
 - [ ] Keyboard layouts other than US; key repeat is the keyboard's own typematic repeat
 - [ ] USB keyboards and mice (only PS/2, which QEMU and most PCs' firmware emulate)
 - [ ] react-fb: scrolling is the shell's ScrollView (an absolutely positioned child moved up); `overflow` only affects layout (painting always clips children to their parent), no `zIndex`, borderRadius doesn't clip children (gradients do get rounded corners)

@@ -825,21 +825,21 @@ function withPriority(p: number, f: () => void): void {
 
 type Handlers = Omit<Props, "style" | "children" | "testID" | "autoFocus" | "focusScope" | "onLayout">;
 
+/** The first box inside `n` (or `n`) with an onKeyDown, in tree order. */
+function firstKeyTaker(n: Box): Box | null {
+  if (n.props.onKeyDown !== undefined) return n;
+  for (const k of visible(n)) {
+    const f = firstKeyTaker(k);
+    if (f !== null) return f;
+  }
+  return null;
+}
+
 /** What a press on `b` focuses: b, or (inside a focusScope) the first box there that takes keys. */
 function focusFor(b: Box | null): Box | null {
   for (let p = b; p !== null; p = p.parent) {
     if (p.props.onKeyDown !== undefined) return b;
-    if (p.props.focusScope) {
-      const find = (n: Box): Box | null => {
-        if (n.props.onKeyDown !== undefined) return n;
-        for (const k of visible(n)) {
-          const f = find(k);
-          if (f !== null) return f;
-        }
-        return null;
-      };
-      return find(p) ?? b;
-    }
+    if (p.props.focusScope) return firstKeyTaker(p) ?? b;
   }
   return b;
 }
@@ -936,7 +936,8 @@ export type KeyInfo = Omit<KeyEvent, "type" | "stopPropagation">;
 export function dispatchKey(down: boolean, info: KeyInfo): void {
   const root = screenRoot;
   if (root === null) return;
-  const target = focused !== null && attached(focused, root) ? focused : root;
+  // With nothing focused (before the first click), the screen is a focus scope.
+  const target = focused !== null && attached(focused, root) ? focused : focusFor(firstKeyTaker(root) ?? root);
   withPriority(DiscreteEventPriority, () =>
     bubble(target, down ? "onKeyDown" : "onKeyUp", (_b, stop): KeyEvent => ({ type: down ? "keydown" : "keyup", ...info, stopPropagation: stop })),
   );

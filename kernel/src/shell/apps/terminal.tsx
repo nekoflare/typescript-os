@@ -434,7 +434,6 @@ export function Terminal({ id, width, height }: AppProps) {
   const rows = Math.max(2, Math.floor((height - 16) / lh));
 
   const onKeyDown = (e: KeyEvent) => {
-    e.stopPropagation();
     const out = (text: string, color?: number) => {
       st.lines.push({ text, color });
       log("terminal", text);
@@ -465,7 +464,8 @@ export function Terminal({ id, width, height }: AppProps) {
         else if (matches.length > 1) out(matches.join("  "), T.subtext);
       }
     } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) st.input += e.key;
-    else return;
+    else return; // the shell's shortcuts, say
+    e.stopPropagation();
     if (st.lines.length > 500) st.lines = st.lines.slice(-300);
     rerender();
   };
