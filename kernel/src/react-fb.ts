@@ -897,8 +897,9 @@ function checkOverflow(b: Box, where: string, frame: number, report: (p: Problem
         bottom: Math.max(0, kr.y + kr.h - cy1),
       };
       // Yoga rounds a text box's fractional size up (so its text doesn't wrap
-      // early): a shrunk one can stick out by that pixel.
-      const slack = k.kind === "text" ? 1 : 0;
+      // early), after snapping its parent's edges to pixels: a shrunk one
+      // can stick out by up to 2 pixels.
+      const slack = k.kind === "text" ? 2 : 0;
       if (out.left > slack || out.top > slack || out.right > slack || out.bottom > slack) {
         overflowing.add(k);
         report({ kind: "overflow", frame, where, box: kr, ...out });

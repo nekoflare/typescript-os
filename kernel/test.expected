@@ -165,6 +165,28 @@ settings: accent #800080
 settings: wallpaper Ocean
 settings: look modern
 script: modern look: terminal window 640x400 at 260,100
+wm: open System Monitor
+wm: open Devices
+wm: open Packages
+wm: open Fonts & Scripts
+wm: open About jsOS
+wm: open Minesweeper
+script: modern look: 6 more windows
+wm: focus System Monitor
+wm: close System Monitor
+wm: focus Devices
+wm: close Devices
+wm: focus Packages
+wm: close Packages
+wm: focus Fonts & Scripts
+wm: close Fonts & Scripts
+wm: focus About jsOS
+wm: close About jsOS
+wm: minimize Minesweeper
+wm: focus Minesweeper
+wm: close Minesweeper
+wm: minimize Settings
+wm: focus Settings
 settings: look classic
 settings: wallpaper Ocean
 wm: focus Terminal

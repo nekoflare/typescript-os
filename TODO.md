@@ -209,7 +209,6 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Boxes don't shrink unless given flexShrink (React Native's default), so text in a row next to other boxes needs `flexShrink: 1` (or the shell's `FILL`)
 - [x] `numberOfLines` on Text: extra lines dropped, the last cut short with "…"
 - [x] A frame only looks at what changed: `readLayout` descends into a box only if Yoga laid it out again (it never lays out what is inside a box it didn't), it moved, or something inside it changed (`subtreeDirty`, marked up the tree), and `diff` skips subtrees `readLayout` found unchanged (12 windows open, typing: 4.9 ms a frame before, 1.5 ms after)
-- [ ] `verify`'s overflow check sees the windows the script opens: all of them in the classic look, only some in modern
 - [ ] Damage rectangles merge when they touch, so two small changes at opposite corners of the screen still repaint separately, but a change next to a large one repaints their bounding box
 - [x] Input: PS/2 keyboard and mouse (wheel) and QEMU's vmmouse, interrupt-driven, in TypeScript; react-fb events (`onMouseDown/Up/Move/Enter/Leave`, `onClick`, `onDoubleClick`, `onWheel`, `onKeyDown/Up`, focus, `autoFocus`, `focusScope`); the mouse pointer is drawn over the screen in C (`fbCursor`)
 - [x] Real time: TSC calibrated with the PIT, RTC wall clock; the event loop runs in real time when interactive

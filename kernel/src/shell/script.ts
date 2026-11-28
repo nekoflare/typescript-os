@@ -116,6 +116,8 @@ function where(id: string): string {
   return r === null ? "not on screen" : `${r.w}x${r.h} at ${r.x},${r.y}`;
 }
 
+const MODERN_PASS = ["monitor", "devices", "packages", "fonts", "about", "minesweeper"];
+
 const STEPS: Step[] = [
   () => log("script", `desktop up, ${findByTestId("desktop") === null ? "no" : "a"} desktop`),
   // A terminal from its desktop icon, and some commands.
@@ -163,6 +165,11 @@ const STEPS: Step[] = [
   // Both looks: modern and back (each starts from its own theme).
   () => click("look-modern"),
   () => log("script", `modern look: terminal window ${where("win-terminal")}`),
+  // Every app in the modern look too, so verify checks their layout in it.
+  ...([] as Step[]).concat(...MODERN_PASS.map(fromMenu)),
+  () => log("script", `modern look: ${MODERN_PASS.filter((a) => findByTestId(`win-${a}`) !== null).length} more windows`),
+  ...closeAll(MODERN_PASS),
+  ...raise("settings"),
   () => click("look-classic"),
   () => click("wallpaper-Ocean"),
   ...raise("terminal"),
