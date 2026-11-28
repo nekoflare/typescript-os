@@ -3,34 +3,34 @@ import type { ReactNode } from "react";
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { C, useTheme } from "../theme";
+import { FILL } from "../ui";
 
-function Sample({ label, width, children }: { label: string; width: number; children?: ReactNode }) {
+function Sample({ label, children }: { label: string; children?: ReactNode }) {
   return (
     <View style={{ flexDirection: "row", gap: 8 }}>
       <View style={{ width: 96 }}>
         <Text style={{ color: C.subtext }}>{label}</Text>
       </View>
-      {/* A fixed width: flex items don't shrink, so text wouldn't wrap to fit. */}
-      <View style={{ width: Math.max(80, width - 96 - 8 - 28) }}>{children}</View>
+      <View style={FILL}>{children}</View>
     </View>
   );
 }
 
-export function Fonts({ width }: AppProps) {
+export function Fonts(_props: AppProps) {
   const { theme } = useTheme();
   const b = { fontWeight: "bold" } as const;
   const i = { fontStyle: "italic" } as const;
   return (
     <View style={{ flexGrow: 1, padding: 14, gap: 6 }}>
       {(["sans-serif", "serif", "monospace"] as const).map((family) => (
-        <Sample key={family} label={family} width={width}>
+        <Sample key={family} label={family}>
           <Text style={{ fontFamily: family }}>
             regular, <Text style={b}>bold</Text>, <Text style={i}>italic</Text>,{" "}
             <Text style={{ ...b, ...i, color: theme.accent }}>bold italic</Text>
           </Text>
         </Sample>
       ))}
-      <Sample label="sizes" width={width}>
+      <Sample label="sizes">
         <View style={{ flexDirection: "row", gap: 8, alignItems: "end" }}>
           {[12, 16, 20, 28].map((size) => (
             <Text key={size} style={{ fontSize: size }}>
@@ -39,27 +39,27 @@ export function Fonts({ width }: AppProps) {
           ))}
         </View>
       </Sample>
-      <Sample label="marks" width={width}>
+      <Sample label="marks">
         <Text>{"café, naïve, ñ, office, AVATAR"}</Text>
       </Sample>
-      <Sample label="Arabic" width={width}>
+      <Sample label="Arabic">
         <Text>مرحبا بالعالم</Text>
       </Sample>
-      <Sample label="Hebrew" width={width}>
+      <Sample label="Hebrew">
         <Text>שלום עולם, גרסה 19!</Text>
       </Sample>
-      <Sample label="mixed" width={width}>
+      <Sample label="mixed">
         <Text>
           React <Text style={{ color: theme.accent }}>يعمل في النواة</Text> on bare metal
         </Text>
       </Sample>
-      <Sample label="Devanagari" width={width}>
+      <Sample label="Devanagari">
         <Text>नमस्ते दुनिया, हिन्दी</Text>
       </Sample>
-      <Sample label="Thai" width={width}>
+      <Sample label="Thai">
         <Text>สวัสดีชาวโลก</Text>
       </Sample>
-      <Sample label="wrapping" width={width}>
+      <Sample label="wrapping">
         <Text style={{ fontFamily: "serif" }}>
           A paragraph long enough to wrap: words move to the next line at spaces, in <Text style={i}>any</Text>{" "}
           <Text style={b}>style</Text>.

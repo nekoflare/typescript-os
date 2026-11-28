@@ -11,7 +11,7 @@ import { address, className, describeBars, deviceName, pciDevices, vendorName } 
 import type { PciFunction } from "../../hw/pci";
 import type { AppProps } from "../apps";
 import { C, mix, useClassic, useTheme } from "../theme";
-import { Row, ScrollView, cardEdges, cardStyle, scrollContentWidth } from "../ui";
+import { FILL, Row, ScrollView, cardStyle } from "../ui";
 
 const PINS = ["", "INTA#", "INTB#", "INTC#", "INTD#"];
 const hex4 = (v: number) => hex(v, 4).slice(2);
@@ -24,32 +24,23 @@ function Chip({ text, color }: { text: string; color: number }) {
   );
 }
 
-function Device({ f, width }: { f: PciFunction; width: number }) {
+function Device({ f }: { f: PciFunction }) {
   const { theme } = useTheme();
-  const classic = useClassic();
-  const w = width - 20 - cardEdges(classic);
   return (
-    <View testID={`pci-${address(f)}`} style={{ ...cardStyle(classic), padding: 10, gap: 3 }}>
+    <View testID={`pci-${address(f)}`} style={{ ...cardStyle(useClassic()), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ fontFamily: "monospace", fontSize: 13, color: theme.accent }}>{address(f).slice(5)}</Text>
-        <Text style={{ fontWeight: "bold" }}>{className(f)}</Text>
-        <View style={{ flexGrow: 1 }} />
+        <Text style={{ fontWeight: "bold", ...FILL }}>{className(f)}</Text>
         <Text style={{ fontFamily: "monospace", fontSize: 12, color: C.subtext }}>
           {hex4(f.vendorId)}:{hex4(f.deviceId)}
         </Text>
       </View>
-      <View style={{ width: w }}>
-        <Text style={{ fontSize: 14 }}>
-          {vendorName(f.vendorId)} {deviceName(f)}
-        </Text>
-      </View>
-      {f.bars.length ? (
-        <View style={{ width: w }}>
-          <Text style={{ fontSize: 13, color: C.subtext, fontFamily: "monospace" }}>{describeBars(f)}</Text>
-        </View>
-      ) : null}
+      <Text style={{ fontSize: 14 }}>
+        {vendorName(f.vendorId)} {deviceName(f)}
+      </Text>
+      {f.bars.length ? <Text style={{ fontSize: 13, color: C.subtext, fontFamily: "monospace" }}>{describeBars(f)}</Text> : null}
       {f.capabilities.length || f.interruptPin ? (
-        <View style={{ flexDirection: "row", gap: 6 }}>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, rowGap: 3 }}>
           {f.interruptPin ? <Chip text={PINS[f.interruptPin] ?? "INT?"} color={C.peach} /> : null}
           {f.capabilities.map((c) => (
             <Chip key={c.offset} text={c.name} color={c.id === 0x05 || c.id === 0x11 ? C.green : C.blue} />
@@ -61,7 +52,7 @@ function Device({ f, width }: { f: PciFunction; width: number }) {
 }
 
 /** Every vector with a handler and how often it ran, refreshed every second. */
-function Interrupts({ width }: { width: number }) {
+function Interrupts() {
   const [, setTick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 1000);
@@ -79,7 +70,7 @@ function Interrupts({ width }: { width: number }) {
           <View style={{ width: 96 }}>
             <Text style={{ fontWeight: "bold", fontSize: 14 }}>{s.name}</Text>
           </View>
-          <View style={{ width: Math.max(40, width - 256) }}>
+          <View style={FILL}>
             <Text style={{ color: C.subtext, fontSize: 14 }}>{s.source}</Text>
           </View>
           <View style={{ width: 80, alignItems: "end" }}>
@@ -92,30 +83,28 @@ function Interrupts({ width }: { width: number }) {
   );
 }
 
-function Controllers({ a, width }: { a: Acpi; width: number }) {
+function Controllers({ a }: { a: Acpi }) {
   const m = a.madt;
   if (!m) return <Text style={{ color: C.subtext }}>No MADT</Text>;
   const cpus = m.cpus.filter((c) => c.enabled);
   return (
     <View style={{ gap: 2 }}>
-      <Row width={width} label="Local APIC">{`${hex(m.lapicAddress)}, ${cpus.length} CPU${cpus.length === 1 ? "" : "s"}`}</Row>
+      <Row label="Local APIC">{`${hex(m.lapicAddress)}, ${cpus.length} CPU${cpus.length === 1 ? "" : "s"}`}</Row>
       {m.ioApics.map((io) => (
-        <Row key={io.id} width={width} label={`IOAPIC ${io.id}`}>{`${hex(io.address)}, GSIs from ${io.gsiBase}`}</Row>
+        <Row key={io.id} label={`IOAPIC ${io.id}`}>{`${hex(io.address)}, GSIs from ${io.gsiBase}`}</Row>
       ))}
       {m.overrides.map((o) => (
-        <Row key={o.source} width={width} label={`ISA IRQ ${o.source}`}>{`GSI ${o.gsi}, active ${o.polarity}, ${o.trigger}`}</Row>
+        <Row key={o.source} label={`ISA IRQ ${o.source}`}>{`GSI ${o.gsi}, active ${o.polarity}, ${o.trigger}`}</Row>
       ))}
-      <Row width={width} label="8259 PICs">{m.pcatCompat ? "present" : "none"}</Row>
+      <Row label="8259 PICs">{m.pcatCompat ? "present" : "none"}</Row>
     </View>
   );
 }
 
-export function Devices({ width }: AppProps) {
+export function Devices(_props: AppProps) {
   const { theme } = useTheme();
   const a = acpi();
   const devs = pciDevices();
-  // The content's width: the window's, less the padding around and inside the ScrollView and its bar.
-  const w = scrollContentWidth(width - 16, useClassic()) - 12;
   return (
     <View style={{ flexGrow: 1, padding: 8 }}>
       <ScrollView testID="devices">
@@ -124,25 +113,23 @@ export function Devices({ width }: AppProps) {
             <Text style={{ fontSize: 20, fontWeight: "bold" }}>
               {devs.length} PCI functions
             </Text>
-            <View style={{ width: w - 20 }}>
-              <Text style={{ color: C.subtext, fontSize: 14 }}>
-                Found by TypeScript: ACPI tables from the RSDP, then every bus through PCI Express configuration space
-                {a && a.ecam.length ? ` at ${hex(a.ecam[0].base)}` : ""}.
-              </Text>
-            </View>
+            <Text style={{ color: C.subtext, fontSize: 14 }}>
+              Found by TypeScript: ACPI tables from the RSDP, then every bus through PCI Express configuration space
+              {a && a.ecam.length ? ` at ${hex(a.ecam[0].base)}` : ""}.
+            </Text>
           </View>
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>PCI</Text>
           {devs.map((f) => (
-            <Device key={address(f)} f={f} width={w} />
+            <Device key={address(f)} f={f} />
           ))}
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>Interrupts</Text>
-          <Interrupts width={w} />
+          <Interrupts />
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>Interrupt controllers</Text>
-          {a ? <Controllers a={a} width={w} /> : <Text style={{ color: C.subtext }}>No ACPI</Text>}
+          {a ? <Controllers a={a} /> : <Text style={{ color: C.subtext }}>No ACPI</Text>}
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>ACPI tables</Text>
           {a
             ? a.tables.map((t) => (
-                <Row key={t.signature + t.address} width={w} label={t.signature}>
+                <Row key={t.signature + t.address} label={t.signature}>
                   {`${hex(t.address)}, ${t.length} bytes, rev ${t.revision}, ${t.oem} ${t.oemTable}${t.checksumOk ? "" : " (bad checksum)"}`}
                 </Row>
               ))

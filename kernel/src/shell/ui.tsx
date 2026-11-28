@@ -69,17 +69,11 @@ export function cardStyle(classic: boolean): Style {
   return classic ? { backgroundColor: C.mantle, bevel: "sunken" } : { backgroundColor: C.mantle, borderRadius: 8 };
 }
 
-/** How much of a card's width its edge takes (the classic well's bevel). */
-export const cardEdges = (classic: boolean): number => (classic ? 4 : 0);
-
-const scrollBar = (classic: boolean): number => (classic ? 16 : 10);
-
 /**
- * How wide ScrollView's content is when the ScrollView is `width` wide (with
- * its scroll bar). Boxes in a row don't shrink, so content that wraps text
- * next to something else has to know (until the layout engine can shrink).
+ * A box in a row that takes the space the others leave (and no more: its
+ * text wraps to fit).
  */
-export const scrollContentWidth = (width: number, classic: boolean): number => width - scrollBar(classic);
+export const FILL: Style = { flexGrow: 1, flexShrink: 1, flexBasis: 0 };
 
 export type IconSpec = { glyph: string; color: number; mono?: boolean };
 
@@ -122,17 +116,14 @@ export function Heading({ children }: { children?: ReactNode }) {
   return <Text style={{ color: theme.accent, fontWeight: "bold" }}>{children}</Text>;
 }
 
-/**
- * label .......... value, in `width` pixels (flex items don't shrink, so the
- * value needs a width to wrap in).
- */
-export function Row({ label, width, children }: { label: string; width: number; children?: ReactNode }) {
+/** label .......... value, the value wrapping in the room the label leaves. */
+export function Row({ label, children }: { label: string; children?: ReactNode }) {
   return (
     <View style={{ flexDirection: "row", gap: 12 }}>
       <View style={{ width: 120 }}>
         <Text style={{ color: C.subtext }}>{label}</Text>
       </View>
-      <View style={{ width: Math.max(40, width - 132) }}>{typeof children === "object" ? children : <Text>{children}</Text>}</View>
+      <View style={FILL}>{typeof children === "object" ? children : <Text>{children}</Text>}</View>
     </View>
   );
 }
@@ -158,7 +149,7 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
   const [content, setContent] = useState(0);
   const drag = useRef<{ y: number; offset: number } | null>(null);
   const classic = useClassic();
-  const bar = scrollBar(classic);
+  const bar = classic ? 16 : 10;
   const max = Math.max(0, content - view);
   const at = Math.min(offset, max);
   const scrollTo = (o: number) => setOffset(Math.max(0, Math.min(max, Math.round(o))));

@@ -127,6 +127,8 @@ export type Props = {
   onWheel?: PointerHandler;
   onKeyDown?: KeyHandler;
   onKeyUp?: KeyHandler;
+  /** For a <Text>: at most this many lines, the last cut short with "…" if the text goes on. */
+  numberOfLines?: number;
   /** Finds the box for scripted input (findByTestId). */
   testID?: string;
   /** Called (after the commit) with where layout put the box, when that changes. */
@@ -462,6 +464,38 @@ function wrap(segs: Segment[], maxW: number, size: number): { lines: Segment[][]
   return { lines, width: Math.ceil(width) };
 }
 
+/** `s` without its last code point. */
+function dropLast(s: string): string {
+  const c = s.charCodeAt(s.length - 1);
+  return s.slice(0, s.length >= 2 && c >= 0xdc00 && c < 0xe000 ? -2 : -1);
+}
+
+/**
+ * The first `n` lines; if there were more, the last of them ends in "…",
+ * shortened to fit in `maxW` with it.
+ */
+function clampLines(lines: Segment[][], n: number | undefined, maxW: number, size: number): Segment[][] {
+  if (n === undefined || lines.length <= n) return lines;
+  const kept = lines.slice(0, Math.max(1, n));
+  const last = kept[kept.length - 1].map((seg) => ({ ...seg }));
+  const end = last.length ? last[last.length - 1] : { text: "", fg: DEFAULT_COLOR, bg: undefined, font: DEFAULT_FONT };
+  const ellipsis = { text: "…", fg: end.fg, bg: end.bg, font: end.font };
+  const width = () => last.reduce((w, seg) => w + textWidth(seg.text, size, seg.font), textWidth(ellipsis.text, size, ellipsis.font));
+  while (last.length && width() > maxW) {
+    const seg = last[last.length - 1];
+    seg.text = dropLast(seg.text);
+    if (!seg.text.length) last.pop();
+  }
+  while (last.length && last[last.length - 1].text.endsWith(" ")) {
+    const seg = last[last.length - 1];
+    seg.text = seg.text.slice(0, -1);
+    if (!seg.text.length) last.pop();
+  }
+  last.push(ellipsis);
+  kept[kept.length - 1] = last;
+  return kept;
+}
+
 // ---- Bevels ----
 
 export type Bevel = "raised" | "window" | "pressed" | "sunken" | "status" | "thin";
@@ -543,8 +577,9 @@ function measureText(id: number, width: number, widthMode: MeasureMode, height: 
   const { color, size, font: f } = inherited(b);
   const max = widthMode === MeasureMode.Undefined ? Infinity : width;
   const t = wrap(segments(b, color, undefined, f, []), max, size);
-  let w = widthMode === MeasureMode.Exactly ? width : Math.min(t.width, max);
-  let h = t.lines.length * lineHeight(size, f);
+  const lines = clampLines(t.lines, b.props.numberOfLines, max, size).length;
+  const w = widthMode === MeasureMode.Exactly ? width : Math.min(t.width, max);
+  let h = lines * lineHeight(size, f);
   if (heightMode === MeasureMode.Exactly) h = height;
   else if (heightMode === MeasureMode.AtMost) h = Math.min(h, height);
   return [w, h];
@@ -571,7 +606,7 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
     const inner = Math.max(0, b.rect.w - ins.left - ins.right);
     if (b.dirty || inner !== b.wrapped || size !== b.fontSize || f !== b.font) {
       const segs = segments(b, color, undefined, f, []);
-      b.lines = wrap(segs, inner, size).lines;
+      b.lines = clampLines(wrap(segs, inner, size).lines, b.props.numberOfLines, inner, size);
       b.wrapped = inner;
       b.fontSize = size;
       b.font = f;
@@ -684,7 +719,10 @@ function checkOverflow(b: Box, where: string, commit: number, report: (p: Proble
         right: Math.max(0, kr.x + kr.w - cx1),
         bottom: Math.max(0, kr.y + kr.h - cy1),
       };
-      if (out.left || out.top || out.right || out.bottom) {
+      // Yoga rounds a text box's fractional size up (so its text doesn't wrap
+      // early): a shrunk one can stick out by that pixel.
+      const slack = k.kind === "text" ? 1 : 0;
+      if (out.left > slack || out.top > slack || out.right > slack || out.bottom > slack) {
         overflowing.add(k);
         report({ kind: "overflow", commit, where, box: kr, ...out });
       }
@@ -994,6 +1032,7 @@ const hostConfig = {
   },
   commitUpdate: (b: Box, _type: string, old: Props, props: Props) => {
     b.props = props; // new handlers
+    if (props.numberOfLines !== old.numberOfLines) changed(b);
     if (props.autoFocus && !old.autoFocus) pendingFocus = b;
     const style = props.style ?? {};
     if (sameStyle(b.style, style)) return;

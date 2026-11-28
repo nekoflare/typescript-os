@@ -17,20 +17,17 @@ function Chart({ values, color, height, scale }: { values: number[]; color: numb
   const max = scale ?? Math.max(1, ...values);
   const classic = useClassic();
   const pad = SAMPLES - values.length;
-  // Inside the padding (and the classic well's bevel).
-  const inner = height - 8 - (classic ? 4 : 0);
   return (
     <View style={{ flexDirection: "row", alignItems: "end", gap: 2, height, backgroundColor: C.crust, padding: 4, ...(classic ? { bevel: "sunken" as const } : { borderRadius: 6 }) }}>
       {Array.from({ length: SAMPLES }, (_, i) => {
         const v = i < pad ? 0 : values[i - pad];
-        return <View key={i} style={{ width: 7, height: Math.max(1, Math.round((v / max) * inner)), backgroundColor: i < pad ? C.surface0 : color, borderRadius: 2 }} />;
+        return <View key={i} style={{ width: 7, height: `${(v / max) * 100}%`, minHeight: 1, backgroundColor: i < pad ? C.surface0 : color, borderRadius: 2 }} />;
       })}
     </View>
   );
 }
 
-export function Monitor({ width }: AppProps) {
-  const w = width - 28;
+export function Monitor(_props: AppProps) {
   const { theme } = useTheme();
   const classic = theme.look === "classic";
   // Bars on a black well: bright ones in the classic look.
@@ -62,22 +59,22 @@ export function Monitor({ width }: AppProps) {
   return (
     <View style={{ flexGrow: 1, padding: 14, gap: 6 }}>
       <Heading>Machine</Heading>
-      <Row width={w} label="CPU">{m.cpu}</Row>
-      <Row width={w} label="Memory">{`${bytes(m.memory)} usable`}</Row>
-      <Row width={w} label="Uptime">{formatDuration(performance.now())}</Row>
-      <Row width={w} label="CPU load">
+      <Row label="CPU">{m.cpu}</Row>
+      <Row label="Memory">{`${bytes(m.memory)} usable`}</Row>
+      <Row label="Uptime">{formatDuration(performance.now())}</Row>
+      <Row label="CPU load">
         {busy.length ? `${Math.round(busy[busy.length - 1])}% busy, halted the rest (waiting for interrupts)` : "measuring..."}
       </Row>
       <Chart values={busy} color={bars.cpu} height={46} scale={100} />
       <View style={{ height: 4 }} />
       <Heading>Garbage collector</Heading>
-      <Row width={w} label="In use">{`${bytes(g.inUse)} of a ${bytes(g.heap)} heap`}</Row>
-      <Row width={w} label="Collections">{`${g.collections} (live after the last: ${bytes(g.live)})`}</Row>
+      <Row label="In use">{`${bytes(g.inUse)} of a ${bytes(g.heap)} heap`}</Row>
+      <Row label="Collections">{`${g.collections} (live after the last: ${bytes(g.live)})`}</Row>
       <Chart values={heap} color={bars.heap} height={54} />
       <View style={{ height: 4 }} />
       <Heading>Renderer</Heading>
-      <Row width={w} label="Commits">{`${renderStats.commits}, last repainted ${Math.round(renderStats.repainted * 1000) / 10}% of the screen`}</Row>
-      <Row width={w} label="Frame time">{`${Math.round(avg * 10) / 10} ms on average`}</Row>
+      <Row label="Commits">{`${renderStats.commits}, last repainted ${Math.round(renderStats.repainted * 1000) / 10}% of the screen`}</Row>
+      <Row label="Frame time">{`${Math.round(avg * 10) / 10} ms on average`}</Row>
       <Chart values={times.slice(-SAMPLES)} color={bars.frame} height={46} />
       <View style={{ flexDirection: "row", justifyContent: "end" }}>
         <Button testID="monitor-gc" onClick={() => gc()} color={C.surface1}>

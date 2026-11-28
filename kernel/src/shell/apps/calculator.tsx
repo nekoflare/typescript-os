@@ -5,7 +5,7 @@ import type { KeyEvent } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { log } from "../log";
 import { C, useTheme } from "../theme";
-import { Button } from "../ui";
+import { Button, FILL } from "../ui";
 
 type Op = "+" | "−" | "×" | "÷";
 type State = { display: string; acc: number | null; op: Op | null; fresh: boolean; expr: string };
@@ -129,7 +129,7 @@ export function Calculator({ id }: AppProps) {
         </Text>
       </View>
       {KEYS.map((row, r) => (
-        <View key={r} style={{ flexDirection: "row", gap: 8 }}>
+        <View key={r} style={{ flexDirection: "row", gap: 8, ...FILL }}>
           {row.map(([label, action, kind]) => (
             <Button
               key={label}
@@ -137,7 +137,7 @@ export function Calculator({ id }: AppProps) {
               onClick={() => press(label, action)}
               color={kind === "op" ? theme.accent : kind === "fn" ? C.surface1 : C.surface0}
               textColor={classic ? (kind === "op" ? C.red : kind === "fn" ? C.blue : C.text) : kind === "op" ? C.crust : C.text}
-              style={{ width: 56, height: 46, borderRadius: 10 }}
+              style={{ ...FILL, borderRadius: 10 }}
             >
               <Text style={{ fontSize: 20, fontWeight: kind === "op" ? "bold" : "normal" }}>{label}</Text>
             </Button>

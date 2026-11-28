@@ -7,8 +7,7 @@ import type { AppProps } from "../apps";
 import { C, useTheme } from "../theme";
 import { Row, bytes } from "../ui";
 
-export function About({ width }: AppProps) {
-  const w = width - 36;
+export function About(_props: AppProps) {
   const { theme } = useTheme();
   const m = machineInfo();
   const s = screen();
@@ -33,10 +32,10 @@ export function About({ width }: AppProps) {
         layout, TrueType text and damage-tracked repaints.
       </Text>
       <View style={{ height: 2 }} />
-      <Row width={w} label="React">{reactVersion}</Row>
-      <Row width={w} label="Screen">{s === null ? "none" : `${s.width} × ${s.height}`}</Row>
-      <Row width={w} label="CPU">{m.cpu}</Row>
-      <Row width={w} label="Memory">{bytes(m.memory)}</Row>
+      <Row label="React">{reactVersion}</Row>
+      <Row label="Screen">{s === null ? "none" : `${s.width} × ${s.height}`}</Row>
+      <Row label="CPU">{m.cpu}</Row>
+      <Row label="Memory">{bytes(m.memory)}</Row>
     </View>
   );
 }
