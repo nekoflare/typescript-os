@@ -5,7 +5,7 @@ import { Text, View } from "../../react-fb";
 import { performance } from "../../globals";
 import type { AppProps } from "../apps";
 import { log } from "../log";
-import { C, useTheme } from "../theme";
+import { C, hue, useTheme } from "../theme";
 import { Button } from "../ui";
 
 const N = 9;
@@ -89,6 +89,7 @@ export function Minesweeper(_props: AppProps) {
   const [g, dispatch] = useReducer(reducer, undefined, fresh);
   const [now, setNow] = useState(0);
   const { theme } = useTheme();
+  const classic = theme.look === "classic";
   useEffect(() => {
     if (g.status !== "playing") return;
     const t = setInterval(() => setNow(performance.now()), 1000);
@@ -106,7 +107,7 @@ export function Minesweeper(_props: AppProps) {
   const seconds = g.status === "ready" ? 0 : Math.floor(((g.status === "playing" ? Math.max(now, g.started) : g.ended) - g.started) / 1000);
   const face = g.status === "won" ? "☺ You win!" : g.status === "lost" ? "✗ Boom" : "☺ New game";
   const counter = (v: number) => (
-    <View style={{ backgroundColor: C.crust, borderRadius: 6, paddingX: 8, paddingY: 2, width: 56, alignItems: "center" }}>
+    <View style={{ backgroundColor: C.crust, borderRadius: 6, paddingX: 8, paddingY: 2, width: 56, alignItems: "center", bevel: classic ? "status" : undefined }}>
       <Text style={{ fontFamily: "monospace", color: C.red, fontSize: 18, fontWeight: "bold" }}>{String(v).padStart(3, "0")}</Text>
     </View>
   );
@@ -136,8 +137,12 @@ export function Minesweeper(_props: AppProps) {
                     borderRadius: 4,
                     alignItems: "center",
                     justifyContent: "center",
-                    backgroundColor: cell.open ? (cell.mine ? C.red : C.mantle) : C.surface1,
-                    color: cell.flag && !cell.open ? theme.accent : cell.mine ? C.crust : NUMBER_COLORS[cell.near],
+                    ...(classic
+                      ? cell.open
+                        ? { backgroundColor: cell.mine ? 0xff0000 : C.base, borderWidth: 1, borderColor: C.surface2 }
+                        : { backgroundColor: C.base, bevel: "raised" as const }
+                      : { backgroundColor: cell.open ? (cell.mine ? C.red : C.mantle) : C.surface1 }),
+                    color: cell.flag && !cell.open ? (classic ? C.red : theme.accent) : cell.mine ? C.crust : hue(NUMBER_COLORS[cell.near]),
                   }}
                   onMouseDown={(e) => {
                     if (e.button === 2) dispatch({ type: "flag", i });

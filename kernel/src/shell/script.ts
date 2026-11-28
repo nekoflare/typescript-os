@@ -97,6 +97,17 @@ function closeAll(apps: string[]): Step[] {
   return steps;
 }
 
+/** Opens an app from the start menu (in the classic look, through Programs). */
+function fromMenu(app: string): Step[] {
+  return [
+    () => click("start"),
+    () => {
+      if (findByTestId("menu-programs") !== null) click("menu-programs");
+    },
+    () => click(`menu-${app}`),
+  ];
+}
+
 function where(id: string): string {
   const r = findByTestId(id);
   return r === null ? "not on screen" : `${r.w}x${r.h} at ${r.x},${r.y}`;
@@ -113,15 +124,13 @@ const STEPS: Step[] = [
   () => type("fib 20\n"),
   () => type("nope\n"),
   // The calculator from the start menu, by mouse and by keyboard.
-  () => click("start"),
-  () => click("menu-calculator"),
+  ...fromMenu("calculator"),
   () => ["7", "×", "6", "="].forEach((k) => click(`calc-${k}`)),
   () => log("script", `calculator shows ${textByTestId("calc-display")}`),
   () => type("1.5*4="),
   () => log("script", `calculator shows ${textByTestId("calc-display")}`),
   // Notes: typing, moving the caret, editing.
-  () => click("start"),
-  () => click("menu-notes"),
+  ...fromMenu("notes"),
   () => type("\nHello from the kernel!\n"),
   () => key("ArrowUp"),
   () => key("End"),
@@ -148,14 +157,18 @@ const STEPS: Step[] = [
   () => type("open settings\n"),
   () => click("accent-1"),
   () => click("wallpaper-Ocean"),
+  // Both looks: modern and back (each starts from its own theme).
+  () => click("look-modern"),
+  () => log("script", `modern look: terminal window ${where("win-terminal")}`),
+  () => click("look-classic"),
+  () => click("wallpaper-Ocean"),
   ...raise("terminal"),
   () => type("open minesweeper\n"),
   () => click("mine-4-4"),
   () => click("mine-0-0", 2),
   () => log("script", `minesweeper: ${textByTestId("mines-reset")}`),
   // Every npm package in the kernel, from the start menu and the terminal.
-  () => click("start"),
-  () => click("menu-packages"),
+  ...fromMenu("packages"),
   () => {
     const all = [...__JSOS_PACKAGES__.bundled, ...__JSOS_PACKAGES__.build].map((p) => p.name);
     log("script", `packages window lists ${all.filter((n) => findByTestId(`pkg-${n}`) !== null).join(", ")}`);
@@ -163,8 +176,7 @@ const STEPS: Step[] = [
   ...raise("terminal"),
   () => type("npm ls\n"),
   // The hardware, as the TypeScript drivers found it.
-  () => click("start"),
-  () => click("menu-devices"),
+  ...fromMenu("devices"),
   () => log("script", `devices window shows ${pciDevices().filter((f) => findByTestId(`pci-${address(f)}`) !== null).length} of ${pciDevices().length} PCI functions`),
   ...raise("terminal"),
   () => type("lspci\n"),

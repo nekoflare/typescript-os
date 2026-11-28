@@ -10,8 +10,8 @@ import { hex } from "../../hw/io";
 import { address, className, describeBars, deviceName, pciDevices, vendorName } from "../../hw/pci";
 import type { PciFunction } from "../../hw/pci";
 import type { AppProps } from "../apps";
-import { C, mix, useTheme } from "../theme";
-import { Row, ScrollView } from "../ui";
+import { C, mix, useClassic, useTheme } from "../theme";
+import { Row, ScrollView, cardStyle } from "../ui";
 
 const PINS = ["", "INTA#", "INTB#", "INTC#", "INTD#"];
 const hex4 = (v: number) => hex(v, 4).slice(2);
@@ -28,7 +28,7 @@ function Device({ f, width }: { f: PciFunction; width: number }) {
   const { theme } = useTheme();
   const w = width - 20;
   return (
-    <View testID={`pci-${address(f)}`} style={{ backgroundColor: C.mantle, borderRadius: 8, padding: 10, gap: 3 }}>
+    <View testID={`pci-${address(f)}`} style={{ ...cardStyle(useClassic()), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ fontFamily: "monospace", fontSize: 13, color: theme.accent }}>{address(f).slice(5)}</Text>
         <Text style={{ fontWeight: "bold" }}>{className(f)}</Text>

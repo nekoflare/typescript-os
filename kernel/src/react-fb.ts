@@ -69,6 +69,13 @@ export type Style = {
   borderColor?: number;
   /** Rounds the corners of the background and border (radius in pixels). */
   borderRadius?: number;
+  /**
+   * A classic 3D edge instead of a border, light from the top left: "raised"
+   * (a button), "window" (a window's frame), "pressed" (a pushed button),
+   * "sunken" (a text field, a list) take 2 pixels; "status" (a shallow
+   * well) and "thin" (a shallow bump) take 1. Square corners only.
+   */
+  bevel?: Bevel;
   /** Text color, inherited by everything inside. */
   color?: number;
   /**
@@ -419,12 +426,47 @@ function wrap(segs: Segment[], maxW: number, size: number): { lines: Segment[][]
   return { lines, width: Math.ceil(width) };
 }
 
+// ---- Bevels ----
+
+export type Bevel = "raised" | "window" | "pressed" | "sunken" | "status" | "thin";
+
+const WHITE = 0xffffff;
+const LIGHT = 0xdfdfdf;
+const SHADOW = 0x808080;
+const DARK = 0x0a0a0a;
+
+/** Each ring, outside in: [top and left, bottom and right]. */
+const BEVELS: Record<Bevel, [number, number][]> = {
+  raised: [[WHITE, DARK], [LIGHT, SHADOW]],
+  window: [[LIGHT, DARK], [WHITE, SHADOW]],
+  pressed: [[DARK, WHITE], [SHADOW, LIGHT]],
+  sunken: [[SHADOW, WHITE], [DARK, LIGHT]],
+  status: [[SHADOW, WHITE]],
+  thin: [[WHITE, SHADOW]],
+};
+
+const bevelWidth = (s: Style): number => (s.bevel ? BEVELS[s.bevel].length : 0);
+
+function paintBevel(r: Rect, bevel: Bevel): void {
+  BEVELS[bevel].forEach(([tl, br], i) => {
+    const x = r.x + i;
+    const y = r.y + i;
+    const w = r.w - 2 * i;
+    const h = r.h - 2 * i;
+    if (w <= 0 || h <= 0) return;
+    fill(x, y, w - 1, 1, tl);
+    fill(x, y, 1, h - 1, tl);
+    fill(x, y + h - 1, w, 1, br);
+    fill(x + w - 1, y, 1, h, br);
+  });
+}
+
 // ---- Layout ----
 
 type Inset = { left: number; top: number; x: number; y: number };
 
 function inset(s: Style): Inset {
-  const b = s.borderWidth ?? 0;
+  const b = s.borderWidth ?? bevelWidth(s);
   const px = s.paddingX ?? s.padding ?? 0;
   const py = s.paddingY ?? s.padding ?? 0;
   return { left: b + px, top: b + py, x: 2 * (b + px), y: 2 * (b + py) };
@@ -551,7 +593,7 @@ function place(b: Box, r: Rect, color: number, size: number, f: number): void {
 
 /** Lays out b's absolutely positioned children, against its padding box. */
 function placeAbsolute(b: Box, r: Rect, color: number, size: number, f: number): void {
-  const bw = b.style.borderWidth ?? 0;
+  const bw = b.style.borderWidth ?? bevelWidth(b.style);
   const pw = r.w - 2 * bw;
   const ph = r.h - 2 * bw;
   for (const k of b.children) {
@@ -595,20 +637,36 @@ function diff(b: Box): void {
   for (const k of visible(b)) diff(k);
 }
 
+let squareCorners = false;
+
+/**
+ * Draws every corner square, whatever borderRadius says (for looks without
+ * rounding), and repaints the screen.
+ */
+export function setSquareCorners(on: boolean): void {
+  if (on === squareCorners) return;
+  squareCorners = on;
+  if (screenRoot !== null) damage(screenRoot.rect);
+}
+
+const radiusOf = (s: Style): number => (squareCorners ? 0 : s.borderRadius ?? 0);
+
 /** Draws `b` and what is inside it, clipped to `area` (and to `b`). */
 function paint(b: Box, area: Rect, color: number): void {
   const r = b.rect;
   const s = b.style;
-  if (s.shadow) paintShadow(r, s.shadow, s.borderRadius ?? 0, area);
+  const radius = radiusOf(s);
+  if (s.shadow) paintShadow(r, s.shadow, radius, area);
   const a = intersect(area, r);
   if (a.w === 0 || a.h === 0) return;
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
-  if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1], s.borderRadius ?? 0);
-  else if (s.borderRadius)
-    roundRect(r.x, r.y, r.w, r.h, s.borderRadius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
+  if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1], radius);
+  else if (radius)
+    roundRect(r.x, r.y, r.w, r.h, radius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
   else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
-  if (s.borderWidth && !s.borderRadius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
+  if (s.borderWidth && !radius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
+  if (s.bevel) paintBevel(r, s.bevel);
   if (b.kind === "text") {
     const ins = inset(s);
     // Text stays inside the padding.

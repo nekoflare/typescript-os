@@ -2,25 +2,46 @@
 // a button per window, the clock) and the start menu.
 import { wallClock } from "jsos:intrinsics";
 import { memo, useEffect, useMemo, useReducer, useState } from "react";
-import { Text, View } from "../react-fb";
+import type { ReactNode } from "react";
+import { Text, View, setSquareCorners } from "../react-fb";
 import type { KeyEvent } from "../react-fb";
 import { APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
-import { C, DEFAULT_THEME, ThemeContext, mix, useTheme } from "./theme";
+import { C, DEFAULT_THEME, ThemeContext, applyLook, mix, useClassic, useTheme } from "./theme";
 import type { Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
-import { Window, TITLE_H } from "./window";
+import { Window, contentSize } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
 import { WMContext, describe, wmReducer } from "./wm";
 
 export const TASKBAR_H = 44;
+const CLASSIC_TASKBAR_H = 30;
+export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TASKBAR_H : TASKBAR_H);
 
 // ---- Desktop icons ----
 
 function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected: boolean; onSelect: () => void; onOpen: () => void }) {
   const a = app(id);
   const { theme } = useTheme();
+  const label = a.title.length > 12 ? a.title.split(" ")[0] : a.title;
+  if (theme.look === "classic")
+    return (
+      <View
+        testID={`icon-${id}`}
+        style={{ width: 86, paddingY: 4, gap: 4, alignItems: "center" }}
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          onSelect();
+        }}
+        onDoubleClick={onOpen}
+      >
+        <AppIcon icon={a.icon} size={34} />
+        <View style={{ paddingX: 2, backgroundColor: selected ? 0x000080 : undefined }}>
+          <Text style={{ fontSize: 12, color: 0xffffff }}>{label}</Text>
+        </View>
+      </View>
+    );
   return (
     <View
       testID={`icon-${id}`}
@@ -39,7 +60,7 @@ function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected:
       onDoubleClick={onOpen}
     >
       <AppIcon icon={a.icon} size={44} />
-      <Text style={{ fontSize: 13, color: C.text }}>{a.title.length > 12 ? a.title.split(" ")[0] : a.title}</Text>
+      <Text style={{ fontSize: 13, color: C.text }}>{label}</Text>
     </View>
   );
 }
@@ -48,10 +69,17 @@ function DesktopIcon({ id, selected, onSelect, onOpen }: { id: string; selected:
 
 function Clock() {
   const [now, setNow] = useState(wallClock());
+  const classic = useClassic();
   useEffect(() => {
     const t = setInterval(() => setNow(wallClock()), 1000);
     return () => clearInterval(t);
   }, []);
+  if (classic)
+    return (
+      <View style={{ height: 22, paddingX: 10, justifyContent: "center", bevel: "status" }}>
+        <Text style={{ fontSize: 12 }}>{formatTime(now, false)}</Text>
+      </View>
+    );
   return (
     <View style={{ alignItems: "end", paddingX: 10 }}>
       <Text style={{ fontWeight: "bold", fontSize: 14 }}>{formatTime(now, true)}</Text>
@@ -62,8 +90,58 @@ function Clock() {
 
 type TaskbarProps = { state: WMState; menuOpen: boolean; toggleMenu: () => void; wm: WM };
 
-function Taskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
+function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
+  return (
+    <View style={{ height: CLASSIC_TASKBAR_H, backgroundColor: C.base, bevel: "thin" }}>
+      <View style={{ flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 4, paddingX: 2 }}>
+        <View
+          testID="start"
+          style={{ height: 22, flexDirection: "row", alignItems: "center", gap: 4, paddingX: 5, backgroundColor: C.base, bevel: menuOpen ? "pressed" : "raised" }}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            toggleMenu();
+          }}
+        >
+          <View style={{ width: 16, height: 14, backgroundColor: 0xf0db4f, borderWidth: 1, borderColor: 0x000000, alignItems: "end", justifyContent: "end" }}>
+            <Text style={{ fontSize: 8, fontWeight: "bold", color: 0x000000, fontFamily: "monospace" }}>js</Text>
+          </View>
+          <Text style={{ fontWeight: "bold", fontSize: 13 }}>Start</Text>
+        </View>
+        <View style={{ width: 2, height: 22, bevel: "status" }} />
+        {state.wins.map((w) => {
+          const active = state.focus === w.id && !w.minimized;
+          return (
+            <View
+              key={w.id}
+              testID={`task-${w.app}`}
+              style={{
+                height: 22,
+                width: 160,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingX: 4,
+                backgroundColor: active ? 0xe0e0e0 : C.base,
+                bevel: active ? "pressed" : "raised",
+              }}
+              onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
+            >
+              <AppIcon icon={app(w.app).icon} size={14} />
+              <Text style={{ fontSize: 12, fontWeight: active ? "bold" : "normal" }}>{w.title.length > 18 ? w.title.slice(0, 17) + "…" : w.title}</Text>
+            </View>
+          );
+        })}
+        <View style={{ flexGrow: 1 }} />
+        <Clock />
+      </View>
+    </View>
+  );
+}
+
+function Taskbar(props: TaskbarProps) {
   const { theme } = useTheme();
+  if (theme.look === "classic") return <ClassicTaskbar {...props} />;
+  const { state, menuOpen, toggleMenu, wm } = props;
   return (
     <View
       style={{
@@ -112,8 +190,96 @@ function Taskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
 
 // ---- Start menu ----
 
-function StartMenu({ open, close, wm }: { open: (id: string) => void; close: () => void; wm: WM }) {
+type MenuProps = { open: (id: string) => void; close: () => void; wm: WM };
+
+/** A row of a classic menu: highlighted under the pointer, an arrow if it opens a submenu. */
+function MenuItem({ testID, icon, label, submenu, onHover, onClick, size }: { testID: string; icon?: ReactNode; label: string; submenu?: boolean; onHover?: () => void; onClick?: () => void; size: number }) {
+  const [hover, setHover] = useState(false);
   const { theme } = useTheme();
+  const fg = hover ? 0xffffff : 0x000000;
+  return (
+    <View
+      testID={testID}
+      style={{ height: size, flexDirection: "row", alignItems: "center", gap: 8, paddingX: 4, backgroundColor: hover ? theme.accent : undefined }}
+      onMouseEnter={() => {
+        setHover(true);
+        if (onHover) onHover();
+      }}
+      onMouseLeave={() => setHover(false)}
+      onClick={onClick}
+    >
+      {icon}
+      <View style={{ flexGrow: 1 }}>
+        <Text style={{ fontSize: 13, color: fg }}>{label}</Text>
+      </View>
+      {submenu ? <Text style={{ fontSize: 10, color: fg }}>▶</Text> : null}
+    </View>
+  );
+}
+
+const Separator = () => (
+  <View style={{ paddingY: 3 }}>
+    <View style={{ height: 2, bevel: "status" }} />
+  </View>
+);
+
+/**
+ * The classic start menu: a banner up the side, Programs (a submenu of every
+ * app), a few shortcuts, Shut Down.
+ */
+function ClassicStartMenu({ open, close, wm }: MenuProps) {
+  const [programs, setPrograms] = useState(false);
+  const { theme } = useTheme();
+  const launch = (id: string) => () => {
+    open(id);
+    close();
+  };
+  const item = 36;
+  const top: { id: string; label: string }[] = [
+    { id: "terminal", label: "Run..." },
+    { id: "settings", label: "Settings" },
+    { id: "devices", label: "Devices" },
+    { id: "about", label: "Help" },
+  ];
+  const menuH = 2 * 3 + item * (top.length + 2) + 8;
+  return (
+    <View
+      testID="start-menu"
+      style={{ position: "absolute", left: 2, bottom: CLASSIC_TASKBAR_H - 2, flexDirection: "row" }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
+      <View style={{ width: 200, height: menuH, backgroundColor: C.base, bevel: "window", padding: 1, flexDirection: "row" }}>
+        <View style={{ width: 24, backgroundGradient: [mix(theme.accent, 0xffffff, 0.15), 0x000000], alignItems: "center", justifyContent: "end", paddingY: 6, gap: 0 }}>
+          {"jsOS".split("").map((ch, i) => (
+            <Text key={i} style={{ color: 0xffffff, fontWeight: "bold", fontSize: 15 }}>
+              {ch}
+            </Text>
+          ))}
+        </View>
+        <View style={{ flexGrow: 1 }}>
+          <MenuItem testID="menu-programs" size={item} label="Programs" submenu icon={<AppIcon icon={{ glyph: "▤", color: C.teal }} size={24} />} onHover={() => setPrograms(true)} onClick={() => setPrograms(true)} />
+          {top.map((t) => (
+            <MenuItem key={t.id} testID={`menu-${t.id}`} size={item} label={t.label} icon={<AppIcon icon={app(t.id).icon} size={24} />} onHover={() => setPrograms(false)} onClick={launch(t.id)} />
+          ))}
+          <Separator />
+          <MenuItem testID="menu-shutdown" size={item} label="Shut Down..." icon={<AppIcon icon={{ glyph: "☾", color: C.maroon }} size={24} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown()} />
+        </View>
+      </View>
+      {programs ? (
+        <View testID="menu-programs-list" style={{ width: 210, backgroundColor: C.base, bevel: "window", padding: 1 }}>
+          {APPS.map((a) => (
+            <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={18} />} onClick={launch(a.id)} />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function StartMenu(props: MenuProps) {
+  const { theme } = useTheme();
+  if (theme.look === "classic") return <ClassicStartMenu {...props} />;
+  const { open, close, wm } = props;
   return (
     <View
       testID="start-menu"
@@ -171,7 +337,8 @@ function StartMenu({ open, close, wm }: { open: (id: string) => void; close: () 
 // ---- The windows ----
 
 /** An app's content, which only re-renders when its window's size does. */
-const AppContent = memo(function AppContent({ id, appId, width, height }: { id: number; appId: string; width: number; height: number }) {
+// `look` is there to re-render it when the look changes (its colors come from C).
+const AppContent = memo(function AppContent({ id, appId, width, height }: { id: number; appId: string; width: number; height: number; look: string }) {
   const Component = app(appId).component;
   return <Component id={id} width={width} height={height} />;
 });
@@ -182,7 +349,10 @@ export type ShellProps = { width: number; height: number; onShutdown: () => void
 
 export function Shell({ width, height, onShutdown }: ShellProps) {
   const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
-  const area = { w: width, h: height - TASKBAR_H };
+  applyLook(theme.look); // before anything below reads C
+  setSquareCorners(theme.look === "classic");
+  const classic = theme.look === "classic";
+  const area = { w: width, h: height - taskbarHeight(classic) };
   const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area });
   const [menuOpen, setMenuOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -229,7 +399,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
     <ThemeContext.Provider value={themeState}>
       <WMContext.Provider value={wm}>
         <View
-          style={{ flexGrow: 1 }}
+          style={{ flexGrow: 1, color: C.text }}
           onMouseDown={() => {
             setMenuOpen(false);
             setSelected(null);
@@ -237,11 +407,13 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
           onKeyDown={onKeyDown}
         >
           <View testID="desktop" style={{ flexGrow: 1, backgroundGradient: theme.wallpaper.colors }}>
-            <View style={{ position: "absolute", right: 36, bottom: 24, alignItems: "end" }}>
-              <Text style={{ fontSize: 44, fontWeight: "bold", color: mix(theme.wallpaper.colors[1], 0xffffff, 0.14) }}>jsOS</Text>
-              <Text style={{ color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22) }}>TypeScript, all the way down</Text>
-            </View>
-            <View style={{ position: "absolute", left: 14, top: 14, gap: 6 }}>
+            {classic ? null : (
+              <View style={{ position: "absolute", right: 36, bottom: 24, alignItems: "end" }}>
+                <Text style={{ fontSize: 44, fontWeight: "bold", color: mix(theme.wallpaper.colors[1], 0xffffff, 0.14) }}>jsOS</Text>
+                <Text style={{ color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22) }}>TypeScript, all the way down</Text>
+              </View>
+            )}
+            <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, gap: classic ? 10 : 6 }}>
               {APPS.filter((a) => a.id !== "settings" && a.id !== "fonts").map((a) => (
                 <DesktopIcon
                   key={a.id}
@@ -260,11 +432,10 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
               .map((w) => {
                 const a = app(w.app);
                 const max = w.maximized;
-                const cw = (max ? area.w : w.w) - 10;
-                const ch = (max ? area.h : w.h) - TITLE_H - 6;
+                const inner = contentSize(classic, max ? area.w : w.w, max ? area.h : w.h);
                 return (
-                  <Window key={w.id} win={w} active={state.focus === w.id} area={area} icon={a.icon}>
-                    <AppContent id={w.id} appId={w.app} width={cw} height={ch} />
+                  <Window key={w.id} win={w} active={state.focus === w.id} area={area} icon={a.icon} look={theme.look}>
+                    <AppContent id={w.id} appId={w.app} width={inner.w} height={inner.h} look={theme.look} />
                   </Window>
                 );
               })}

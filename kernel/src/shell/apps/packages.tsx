@@ -3,8 +3,8 @@
 // in (__JSOS_PACKAGES__, from esbuild's metafile and package-lock.json).
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
-import { C, mix, useTheme } from "../theme";
-import { ScrollView, bytes } from "../ui";
+import { C, mix, useClassic, useTheme } from "../theme";
+import { ScrollView, bytes, cardStyle } from "../ui";
 
 /** What jsOS uses each one for. */
 const ROLE: Record<string, string> = {
@@ -34,7 +34,7 @@ function Bundled({ p, biggest, width }: { p: BundledPackage; biggest: number; wi
   const bar = Math.max(2, Math.round((p.bytes / biggest) * (width - 24)));
   const needed = p.dependents.filter((d) => d !== "jsos-kernel");
   return (
-    <View testID={`pkg-${p.name}`} style={{ backgroundColor: C.mantle, borderRadius: 8, padding: 10, gap: 3 }}>
+    <View testID={`pkg-${p.name}`} style={{ ...cardStyle(useClassic()), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ fontWeight: "bold" }}>
           {p.name}

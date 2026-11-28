@@ -152,7 +152,7 @@ script: minimized: calculator window not on screen
 wm: focus Calculator
 script: restored: calculator window 276x382 at 176,70
 wm: maximize Terminal
-script: maximized: terminal window 1280x756 at 0,0
+script: maximized: terminal window 1280x770 at 0,0
 wm: maximize Terminal
 script: restored: terminal window 640x400 at 260,100
 wm: focus Notes
@@ -161,7 +161,11 @@ wm: focus Terminal
 terminal: root@jsos:~$ open settings
 terminal: $ open settings
 wm: open Settings
-settings: accent #cba6f7
+settings: accent #800080
+settings: wallpaper Ocean
+settings: look modern
+script: modern look: terminal window 640x400 at 260,100
+settings: look classic
 settings: wallpaper Ocean
 wm: focus Terminal
 terminal: root@jsos:~$ open minesweeper
@@ -176,7 +180,7 @@ wm: focus Terminal
 terminal: root@jsos:~$ npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
-terminal: ├── react-reconciler@0.34.0  MIT, 442.5 KiB
+terminal: ├── react-reconciler@0.34.0  MIT, 443.2 KiB
 terminal: ├── react@19.3.1  MIT, 19.7 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
 terminal: ├── tinyqueue@3.0.0  ISC, 1.4 KiB

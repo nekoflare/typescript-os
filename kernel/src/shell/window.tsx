@@ -7,15 +7,28 @@ import { Text, View } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import type { IconSpec } from "./ui";
 import { AppIcon, Button } from "./ui";
-import { C, useTheme } from "./theme";
+import { C, useClassic, useTheme } from "./theme";
 import type { Win } from "./wm";
 import { useWM } from "./wm";
 
 export const TITLE_H = 30;
 
+/** The content area of a w x h window: the frame and title bar take the rest. */
+export function contentSize(classic: boolean, w: number, h: number): { w: number; h: number } {
+  return classic ? { w: w - 8, h: h - 8 - CLASSIC_TITLE_H - 2 } : { w: w - 10, h: h - TITLE_H - 6 };
+}
+const CLASSIC_TITLE_H = 20;
+
 type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number };
 
 function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClick: () => void; danger?: boolean; testID: string }) {
+  const classic = useClassic();
+  if (classic)
+    return (
+      <Button testID={testID} onClick={onClick} stopPropagation style={{ width: 18, height: 16, paddingX: 0, paddingY: 0 }}>
+        <Text style={{ fontSize: 12, fontWeight: "bold", color: 0x000000 }}>{glyph}</Text>
+      </Button>
+    );
   return (
     <Button
       testID={testID}
@@ -29,11 +42,13 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
   );
 }
 
-type Props = { win: Win; active: boolean; area: { w: number; h: number }; icon: IconSpec; children?: ReactNode };
+// `look`: to re-render it when the look changes.
+type Props = { win: Win; active: boolean; area: { w: number; h: number }; icon: IconSpec; look: string; children?: ReactNode };
 
 function WindowFrame({ win, active, area, icon, children }: Props) {
   const wm = useWM();
   const { theme } = useTheme();
+  const classic = theme.look === "classic";
   const drag = useRef<Drag | null>(null);
   const max = win.maximized;
   const x = max ? 0 : win.x;
@@ -56,6 +71,55 @@ function WindowFrame({ win, active, area, icon, children }: Props) {
   };
 
   const tid = `win-${win.app}`;
+  const grip = max ? null : (
+    <View
+      testID={`${tid}-grip`}
+      style={{ position: "absolute", right: 0, bottom: 0, width: 16, height: 16 }}
+      onMouseDown={(e) => {
+        start("resize")(e);
+        e.stopPropagation();
+        wm.focus(win.id);
+      }}
+      onMouseMove={follow}
+      onMouseUp={stop}
+    />
+  );
+  if (classic)
+    return (
+      <View
+        testID={tid}
+        style={{ position: "absolute", left: x, top: y, width: w, height: h, backgroundColor: C.base, bevel: "window", padding: 2, gap: 2 }}
+        focusScope
+        autoFocus={active}
+        onMouseDown={() => wm.focus(win.id)}
+      >
+        <View
+          testID={`${tid}-title`}
+          style={{
+            height: CLASSIC_TITLE_H,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingX: 3,
+            backgroundColor: active ? theme.accent : 0x808080,
+          }}
+          onMouseDown={start("move")}
+          onMouseMove={follow}
+          onMouseUp={stop}
+          onDoubleClick={() => wm.maximize(win.id)}
+        >
+          <AppIcon icon={icon} size={14} />
+          <Text style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13 }}>{win.title}</Text>
+          <View style={{ flexGrow: 1 }} />
+          <TitleButton testID={`${tid}-min`} glyph="_" onClick={() => wm.minimize(win.id)} />
+          <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={() => wm.maximize(win.id)} />
+          <View style={{ width: 2 }} />
+          <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={() => wm.close(win.id)} />
+        </View>
+        <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        {grip}
+      </View>
+    );
   return (
     <View
       testID={tid}
@@ -93,19 +157,7 @@ function WindowFrame({ win, active, area, icon, children }: Props) {
         <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={() => wm.close(win.id)} />
       </View>
       <View style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
-      {max ? null : (
-        <View
-          testID={`${tid}-grip`}
-          style={{ position: "absolute", right: 0, bottom: 0, width: 16, height: 16 }}
-          onMouseDown={(e) => {
-            start("resize")(e);
-            e.stopPropagation();
-            wm.focus(win.id);
-          }}
-          onMouseMove={follow}
-          onMouseUp={stop}
-        />
-      )}
+      {grip}
     </View>
   );
 }

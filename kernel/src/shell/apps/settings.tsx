@@ -1,27 +1,55 @@
-// Settings: the accent color and the wallpaper, through the theme context.
+// Settings: the look (classic or modern), the accent color (classic: the
+// title bars) and the wallpaper, through the theme context.
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { log } from "../log";
-import { ACCENTS, C, WALLPAPERS, useTheme } from "../theme";
-import { Heading } from "../ui";
+import { C, accentsFor, themeFor, useTheme, wallpapersFor } from "../theme";
+import type { Look } from "../theme";
+import { Button, Heading } from "../ui";
+
+const LOOKS: { look: Look; label: string }[] = [
+  { look: "classic", label: "Classic" },
+  { look: "modern", label: "Modern" },
+];
 
 export function Settings(_props: AppProps) {
   const { theme, setTheme } = useTheme();
+  const classic = theme.look === "classic";
   return (
     <View style={{ flexGrow: 1, padding: 16, gap: 10 }}>
-      <Heading>Accent color</Heading>
+      <Heading>Look</Heading>
       <View style={{ flexDirection: "row", gap: 10 }}>
-        {ACCENTS.map((color, i) => (
+        {LOOKS.map((l) => (
+          <Button
+            key={l.look}
+            testID={`look-${l.look}`}
+            color={theme.look === l.look ? theme.accent : C.surface0}
+            textColor={theme.look === l.look && !classic ? C.crust : C.text}
+            style={{ width: 110 }}
+            onClick={() => {
+              if (theme.look === l.look) return;
+              log("settings", `look ${l.look}`);
+              setTheme(themeFor(l.look));
+            }}
+          >
+            <Text style={{ fontWeight: theme.look === l.look ? "bold" : "normal" }}>{l.label}</Text>
+          </Button>
+        ))}
+      </View>
+      <View style={{ height: 4 }} />
+      <Heading>{classic ? "Title bars" : "Accent color"}</Heading>
+      <View style={{ flexDirection: "row", gap: 10 }}>
+        {accentsFor(theme.look).map((color, i) => (
           <View
             key={color}
             testID={`accent-${i}`}
             style={{
               width: 32,
               height: 32,
-              borderRadius: 16,
+              borderRadius: classic ? 0 : 16,
               backgroundColor: color,
-              borderWidth: theme.accent === color ? 3 : 0,
-              borderColor: C.text,
+              borderWidth: theme.accent === color ? 3 : classic ? 1 : 0,
+              borderColor: classic && theme.accent !== color ? 0x000000 : C.text,
             }}
             onClick={() => {
               log("settings", `accent #${color.toString(16)}`);
@@ -33,7 +61,7 @@ export function Settings(_props: AppProps) {
       <View style={{ height: 4 }} />
       <Heading>Wallpaper</Heading>
       <View style={{ flexDirection: "row", gap: 10 }}>
-        {WALLPAPERS.map((w) => (
+        {wallpapersFor(theme.look).map((w) => (
           <View
             key={w.name}
             testID={`wallpaper-${w.name}`}
@@ -49,7 +77,7 @@ export function Settings(_props: AppProps) {
                 height: 44,
                 backgroundGradient: w.colors,
                 borderWidth: theme.wallpaper.name === w.name ? 2 : 1,
-                borderColor: theme.wallpaper.name === w.name ? theme.accent : C.surface2,
+                borderColor: theme.wallpaper.name === w.name ? (classic ? 0x000000 : theme.accent) : C.surface2,
               }}
             />
             <Text style={{ fontSize: 12, color: theme.wallpaper.name === w.name ? C.text : C.subtext }}>{w.name}</Text>

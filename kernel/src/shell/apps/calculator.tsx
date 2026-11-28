@@ -98,6 +98,7 @@ function keyAction(e: KeyEvent): Action | null {
 export function Calculator({ id }: AppProps) {
   const [s, dispatch] = useReducer(reducer, INITIAL);
   const { theme } = useTheme();
+  const classic = theme.look === "classic";
   const press = (_label: string, a: Action) => dispatch(a);
   useEffect(() => {
     if (s.expr.endsWith("=")) log("calculator", `${s.expr} ${s.display}`);
@@ -113,7 +114,15 @@ export function Calculator({ id }: AppProps) {
         press(e.key, a);
       }}
     >
-      <View style={{ backgroundColor: C.crust, borderRadius: 8, padding: 10, height: 74, alignItems: "end", justifyContent: "end" }}>
+      <View
+        style={{
+          ...(classic ? { backgroundColor: 0xffffff, bevel: "sunken" as const } : { backgroundColor: C.crust, borderRadius: 8 }),
+          padding: 10,
+          height: 74,
+          alignItems: "end",
+          justifyContent: "end",
+        }}
+      >
         <Text style={{ color: C.overlay1, fontSize: 13 }}>{s.expr || " "}</Text>
         <Text testID="calc-display" style={{ fontSize: 30, color: C.text }}>
           {s.display}
@@ -127,7 +136,7 @@ export function Calculator({ id }: AppProps) {
               testID={`calc-${label}`}
               onClick={() => press(label, action)}
               color={kind === "op" ? theme.accent : kind === "fn" ? C.surface1 : C.surface0}
-              textColor={kind === "op" ? C.crust : C.text}
+              textColor={classic ? (kind === "op" ? C.red : kind === "fn" ? C.blue : C.text) : kind === "op" ? C.crust : C.text}
               style={{ width: 56, height: 46, borderRadius: 10 }}
             >
               <Text style={{ fontSize: 20, fontWeight: kind === "op" ? "bold" : "normal" }}>{label}</Text>

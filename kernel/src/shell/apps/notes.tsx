@@ -67,6 +67,7 @@ export function Notes({ id }: AppProps) {
   const doc = useRef<Doc>({ lines: WELCOME.slice(), row: WELCOME.length - 1, col: WELCOME[WELCOME.length - 1].length });
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const { theme } = useTheme();
+  const classic = theme.look === "classic";
   const d = doc.current;
   const words = d.lines.join(" ").split(" ").filter((w) => w !== "").length;
   return (
@@ -81,7 +82,7 @@ export function Notes({ id }: AppProps) {
         rerender();
       }}
     >
-      <View style={{ flexGrow: 1, padding: 12, gap: 2 }}>
+      <View style={{ flexGrow: 1, padding: 12, gap: 2, ...(classic ? { backgroundColor: 0xffffff, bevel: "sunken" as const } : {}) }}>
         {d.lines.map((line, i) =>
           i === d.row ? (
             <Text key={i} style={{ fontFamily: "serif", fontSize: 16 }}>
@@ -96,7 +97,7 @@ export function Notes({ id }: AppProps) {
           ),
         )}
       </View>
-      <View style={{ flexDirection: "row", gap: 16, paddingX: 12, paddingY: 4, backgroundColor: C.mantle, borderRadius: 7 }}>
+      <View style={{ flexDirection: "row", gap: 16, paddingX: 12, paddingY: 4, backgroundColor: classic ? C.base : C.mantle, borderRadius: 7, bevel: classic ? "status" : undefined }}>
         <Text style={{ color: C.subtext, fontSize: 12 }}>
           Ln {d.row + 1}, Col {d.col + 1}
         </Text>
