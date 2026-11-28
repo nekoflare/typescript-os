@@ -3,7 +3,7 @@
 // In the classic look it is a Command Prompt: Fixedsys, gray on black, a
 // C:\> prompt, a blinking underscore, cmd's messages and DOS's commands.
 import { acpi, describeAcpi } from "../../hw/acpi";
-import { amlSummary, describeAml, describeValue, evaluate, namespaceLines } from "../../hw/aml";
+import { amlSummary, describeAml, describeValue, evaluate, namespaceLines, opsLine } from "../../hw/aml";
 import { eventStats } from "../../hw/events";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
@@ -437,7 +437,10 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
         const e = eventStats();
         c.out(`power button: ${e.powerButton} presses`);
         for (const g of e.gpes) c.out(`GPE ${g.number} (${g.edge ? "edge" : "level"}): ${g.count}`);
-      } else for (const line of describeAml(s, true)) c.out(line);
+      } else {
+        for (const line of describeAml(s, true)) c.out(line);
+        c.out(opsLine());
+      }
     },
   },
   crash: {

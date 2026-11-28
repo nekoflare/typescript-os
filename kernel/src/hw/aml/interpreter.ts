@@ -127,6 +127,11 @@ export class Interpreter implements RegionHost {
   loadErrors = 0;
   /** What Debug got, a line each (printed too). */
   debugLog: (line: string) => void = (line) => print(`aml: Debug = ${line}`);
+  /** Opcodes run (each term and control statement), and the time spent running them (ms, Sleep and Stall left out). */
+  ops = 0;
+  busyMs = 0;
+  private running = 0;
+  private runStart = 0;
 
   private code: Uint8Array = new Uint8Array(0);
   private pc = 0;
@@ -315,11 +320,21 @@ export class Interpreter implements RegionHost {
     this.code = t.bytes;
     this.pc = 36;
     this.frame = new Frame(this.root, null);
+    this.enter();
     try {
       this.body(this.root, t.bytes.length);
     } finally {
+      this.leave();
       this.restore(saved);
     }
+  }
+
+  // The outermost load or call times itself.
+  private enter(): void {
+    if (this.running++ === 0) this.runStart = timeNow();
+  }
+  private leave(): void {
+    if (--this.running === 0) this.busyMs += timeNow() - this.runStart;
   }
 
   private save(): [Uint8Array, number, Frame] {
@@ -375,6 +390,7 @@ export class Interpreter implements RegionHost {
     this.frame = f;
     m.active++;
     this.depth++;
+    this.enter();
     if (m.serialized) {
       if (m.mutex === null) m.mutex = new Mutex(m.syncLevel);
       m.mutex.depth++;
@@ -386,6 +402,7 @@ export class Interpreter implements RegionHost {
       if (m.mutex !== null && m.serialized) m.mutex.depth--;
       m.active--;
       this.depth--;
+      this.leave();
       for (let i = f.created.length - 1; i >= 0; i--) f.created[i].remove();
       this.restore(saved);
     }
@@ -396,6 +413,7 @@ export class Interpreter implements RegionHost {
   private list(end: number, once = false): number {
     while (this.pc < end) {
       const op = this.code[this.pc];
+      if (op === 0xa0 || op === 0xa1 || op === 0xa2 || op === 0xa5 || op === 0x9f || op === 0xa4) this.ops++;
       switch (op) {
         case 0xa0: {
           // If (predicate) {...} [Else {...}]
@@ -472,6 +490,7 @@ export class Interpreter implements RegionHost {
   private term(): Obj {
     const start = this.pc;
     const op = this.byte();
+    this.ops++;
     if (isNameLead(op)) {
       this.pc--;
       return this.nameTerm();
@@ -785,12 +804,14 @@ export class Interpreter implements RegionHost {
         const us = U.num(this.int(this.operand()));
         const until = timeNow() + us / 1000;
         while (timeNow() < until) {}
+        this.busyMs -= us / 1000;
         return UNINITIALIZED;
       }
       case 0x22: {
         const ms = U.num(this.int(this.operand()));
         const until = timeNow() + ms;
         while (timeNow() < until) {}
+        this.busyMs -= ms;
         return UNINITIALIZED;
       }
       case 0x23: {

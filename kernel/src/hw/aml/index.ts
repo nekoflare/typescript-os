@@ -234,6 +234,15 @@ export function sleepType(state: number): [number, number] | null {
   return b === null ? null : [a & 0xff, b & 0xff];
 }
 
+/** How fast the interpreter has run so far: opcodes, over the time spent in AML. */
+export function opsLine(): string {
+  const it = interp;
+  if (it === null) return "aml: no namespace";
+  const ms = it.busyMs;
+  const rate = ms > 0 ? Math.round((it.ops * 1000) / ms) : 0;
+  return `aml: ${it.ops} ops in ${Math.round(ms * 10) / 10} ms, ${rate} ops/s`;
+}
+
 /** The namespace as indented lines, `path`'s subtree only, `depth` levels at most. */
 export function namespaceLines(path: string, depth: number): string[] {
   const it = interp;
