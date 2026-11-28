@@ -104,6 +104,14 @@ pub fn always_number(op: BinaryOperator) -> bool {
     )
 }
 
+/// What `numeric_bindings` finds: the declarations (spans of their binding
+/// identifiers) of the numeric bindings, and for the numeric `let`s whose
+/// values are always integers within known bounds, those bounds.
+pub struct Numeric {
+    pub spans: HashSet<Span>,
+    pub ranges: HashMap<Span, (i64, i64)>,
+}
+
 /// The declarations (spans of their binding identifiers) of the numeric
 /// bindings in a function's own code, which `visit` walks (its parameters
 /// and body, or the top-level statements). `excluded`: bindings that are
@@ -114,9 +122,9 @@ pub fn numeric_bindings(
     excluded: &dyn Fn(SymbolId) -> bool,
     assumed: &HashSet<SymbolId>,
     scoping: &Scoping,
-) -> HashSet<Span> {
+) -> Numeric {
     // Pass 1: candidates, and bindings some other form rules out.
-    let mut scan = Scan { scoping, phase: Phase::Collect, declared: HashMap::new(), bad: HashSet::new(), assumed };
+    let mut scan = Scan { scoping, phase: Phase::Collect, declared: HashMap::new(), bad: HashSet::new(), assumed, lets: HashSet::new() };
     visit(&mut scan);
     let declared = std::mem::take(&mut scan.declared);
     let mut num: HashSet<SymbolId> = declared
@@ -127,13 +135,321 @@ pub fn numeric_bindings(
         .collect();
     // Pass 2..: drop bindings with a non-numeric initialiser or assignment.
     loop {
-        let mut check = Scan { scoping, phase: Phase::Check(num.clone()), declared: HashMap::new(), bad: HashSet::new(), assumed };
+        let mut check = Scan { scoping, phase: Phase::Check(num.clone()), declared: HashMap::new(), bad: HashSet::new(), assumed, lets: HashSet::new() };
         visit(&mut check);
         let before = num.len();
         num.retain(|s| !check.bad.contains(s));
         if num.len() == before {
-            return num.iter().filter_map(|s| declared.get(s).copied()).collect();
+            break;
         }
+    }
+    let ranges = int_ranges(visit, &num, scan.lets, scoping)
+        .into_iter()
+        .filter_map(|(sym, r)| declared.get(&sym).map(|d| (*d, r)))
+        .collect();
+    Numeric { spans: num.iter().filter_map(|s| declared.get(s).copied()).collect(), ranges }
+}
+
+// ---------------------------------------------------------------- integer ranges
+//
+// Bounds for numeric `let`s that only ever hold integers (SpiderMonkey's
+// range analysis, in small): every initialiser, assignment, `x op= e`,
+// `x++` and `x--` is evaluated over ranges, starting from no values at all,
+// until nothing changes. A binding whose range has grown 8 times (a counter
+// in an open loop) gets none: without deoptimisation nothing may
+// assume it stops. Ranges stay within ±2^53 and never include -0, so an
+// integer in them is exactly the double JS computes.
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum R {
+    /// No values yet.
+    Bot,
+    Int(i64, i64),
+    /// Anything (or not an integer).
+    Top,
+}
+
+const EXACT: i128 = 1 << 53;
+const I32: R = R::Int(i32::MIN as i64, i32::MAX as i64);
+
+impl R {
+    fn join(self, o: R) -> R {
+        match (self, o) {
+            (R::Bot, x) | (x, R::Bot) => x,
+            (R::Int(a, b), R::Int(c, d)) => R::Int(a.min(c), b.max(d)),
+            _ => R::Top,
+        }
+    }
+}
+
+fn exact(lo: i128, hi: i128) -> R {
+    if lo >= -EXACT && hi <= EXACT { R::Int(lo as i64, hi as i64) } else { R::Top }
+}
+
+/// The range of `e`'s values, with `env` for the bindings being bounded.
+fn range(e: &Expression, env: &dyn Fn(&IdentifierReference) -> R) -> R {
+    let both = |a: R, b: R, f: &dyn Fn(i128, i128, i128, i128) -> R| match (a, b) {
+        (R::Top, _) | (_, R::Top) => R::Top,
+        (R::Bot, _) | (_, R::Bot) => R::Bot,
+        (R::Int(a, b), R::Int(c, d)) => f(a as i128, b as i128, c as i128, d as i128),
+    };
+    match e {
+        Expression::NumericLiteral(n) => {
+            let x = n.value;
+            if x.fract() == 0.0 && (x.abs() as i128) <= EXACT && !(x == 0.0 && x.is_sign_negative()) {
+                R::Int(x as i64, x as i64)
+            } else {
+                R::Top
+            }
+        }
+        Expression::ParenthesizedExpression(p) => range(&p.expression, env),
+        Expression::Identifier(id) => env(id),
+        Expression::SequenceExpression(s) => s.expressions.last().map_or(R::Top, |e| range(e, env)),
+        Expression::ConditionalExpression(c) => range(&c.consequent, env).join(range(&c.alternate, env)),
+        Expression::UnaryExpression(u) => match u.operator {
+            UnaryOperator::UnaryPlus => range(&u.argument, env),
+            UnaryOperator::BitwiseNot => I32,
+            // -x is -0 when x can be 0.
+            UnaryOperator::UnaryNegation => match range(&u.argument, env) {
+                R::Int(a, b) if a > 0 || b < 0 => R::Int(-b, -a),
+                R::Bot => R::Bot,
+                _ => R::Top,
+            },
+            _ => R::Top,
+        },
+        Expression::BinaryExpression(b) => {
+            let (l, r) = (range(&b.left, env), range(&b.right, env));
+            let count = || match strip(&b.right) {
+                Expression::NumericLiteral(n) if n.value.fract() == 0.0 => Some(((n.value as i64) & 31) as u32),
+                _ => None,
+            };
+            match b.operator {
+                BinaryOperator::Addition => both(l, r, &|a, b, c, d| exact(a + c, b + d)),
+                BinaryOperator::Subtraction => both(l, r, &|a, b, c, d| exact(a - d, b - c)),
+                BinaryOperator::Multiplication => both(l, r, &|a, b, c, d| {
+                    // 0 times a negative number is -0.
+                    if (a <= 0 && b >= 0 && c < 0) || (c <= 0 && d >= 0 && a < 0) {
+                        return R::Top;
+                    }
+                    let p = [a * c, a * d, b * c, b * d];
+                    exact(*p.iter().min().unwrap(), *p.iter().max().unwrap())
+                }),
+                BinaryOperator::Remainder => both(l, r, &|a, b, c, d| {
+                    if a >= 0 && c > 0 { R::Int(0, b.min(d - 1) as i64) } else { R::Top }
+                }),
+                BinaryOperator::BitwiseAnd => {
+                    let bound = |x: R| match x {
+                        R::Int(a, b) if a >= 0 && b <= i32::MAX as i64 => Some(b),
+                        _ => None,
+                    };
+                    match (bound(l), bound(r)) {
+                        (Some(a), Some(b)) => R::Int(0, a.min(b)),
+                        (Some(a), None) | (None, Some(a)) => R::Int(0, a),
+                        _ => I32,
+                    }
+                }
+                BinaryOperator::BitwiseOR | BinaryOperator::BitwiseXOR | BinaryOperator::ShiftLeft => I32,
+                BinaryOperator::ShiftRight => match count() {
+                    Some(n) => R::Int((i32::MIN >> n) as i64, (i32::MAX >> n) as i64),
+                    None => I32,
+                },
+                BinaryOperator::ShiftRightZeroFill => R::Int(0, (u32::MAX >> count().unwrap_or(0)) as i64),
+                _ => R::Top,
+            }
+        }
+        Expression::CallExpression(c) => match math_call(c) {
+            Some((_, "imul")) => I32,
+            Some((_, "clz32")) => R::Int(0, 32),
+            _ => R::Top,
+        },
+        _ => R::Top,
+    }
+}
+
+fn strip<'e, 'a>(mut e: &'e Expression<'a>) -> &'e Expression<'a> {
+    while let Expression::ParenthesizedExpression(p) = e {
+        e = &p.expression;
+    }
+    e
+}
+
+/// Bounds for the numeric bindings `num` that are `let`s (`lets`).
+fn int_ranges(
+    visit: &dyn Fn(&mut dyn VisitDyn),
+    num: &HashSet<SymbolId>,
+    lets: HashSet<SymbolId>,
+    scoping: &Scoping,
+) -> HashMap<SymbolId, (i64, i64)> {
+    let targets: HashSet<SymbolId> = lets.intersection(num).copied().collect();
+    if targets.is_empty() {
+        return HashMap::new();
+    }
+    // Consts bound too (their single value), as lets read them.
+    let mut env: HashMap<SymbolId, R> = num.iter().map(|s| (*s, R::Bot)).collect();
+    let mut changes: HashMap<SymbolId, u32> = HashMap::new();
+    for _ in 0..20 {
+        let mut ranges = Ranges { scoping, env: &env, new: HashMap::new(), num };
+        visit(&mut ranges);
+        let new = ranges.new;
+        let mut changed = false;
+        for (s, old) in env.clone() {
+            let mut r = new.get(&s).copied().unwrap_or(R::Top);
+            if r != old {
+                let n = changes.entry(s).or_insert(0);
+                *n += 1;
+                // Still growing: no bound it can be trusted to keep.
+                if *n > 8 {
+                    r = R::Top;
+                }
+                if r != old {
+                    env.insert(s, r);
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    targets
+        .into_iter()
+        .filter_map(|s| match env.get(&s) {
+            Some(R::Int(a, b)) => Some((s, (*a, *b))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One round of `int_ranges`: every definition of the bindings, over `env`.
+struct Ranges<'s> {
+    scoping: &'s Scoping,
+    env: &'s HashMap<SymbolId, R>,
+    new: HashMap<SymbolId, R>,
+    num: &'s HashSet<SymbolId>,
+}
+
+impl Ranges<'_> {
+    fn symbol(&self, id: &IdentifierReference) -> Option<SymbolId> {
+        self.scoping.get_reference(id.reference_id()).symbol_id()
+    }
+    fn lookup(&self, id: &IdentifierReference) -> R {
+        self.symbol(id).and_then(|s| self.env.get(&s).copied()).unwrap_or(R::Top)
+    }
+    fn define(&mut self, sym: SymbolId, r: R) {
+        let e = self.new.entry(sym).or_insert(R::Bot);
+        *e = e.join(r);
+    }
+}
+
+impl VisitDyn for Ranges<'_> {
+    fn statements(&mut self, stmts: &[Statement]) {
+        for s in stmts {
+            self.visit_statement(s);
+        }
+    }
+    fn params(&mut self, p: &FormalParameters) {
+        self.visit_formal_parameters(p);
+    }
+    fn body(&mut self, b: &FunctionBody) {
+        self.visit_function_body(b);
+    }
+    fn expression(&mut self, e: &Expression) {
+        self.visit_expression(e);
+    }
+}
+
+impl<'a> Visit<'a> for Ranges<'_> {
+    fn visit_variable_declarator(&mut self, d: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&d.id, &d.init) {
+            if self.num.contains(&id.symbol_id()) {
+                let r = range(init, &|i| self.lookup(i));
+                self.define(id.symbol_id(), r);
+            }
+        }
+        walk::walk_variable_declarator(self, d);
+    }
+
+    fn visit_assignment_expression(&mut self, a: &AssignmentExpression<'a>) {
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &a.left {
+            if let Some(sym) = self.symbol(id).filter(|s| self.num.contains(s)) {
+                let rhs = range(&a.right, &|i| self.lookup(i));
+                let old = self.lookup(id);
+                let r = match a.operator {
+                    AssignmentOperator::Assign => rhs,
+                    AssignmentOperator::LogicalAnd | AssignmentOperator::LogicalOr | AssignmentOperator::LogicalNullish => {
+                        old.join(rhs)
+                    }
+                    op => match op.to_binary_operator() {
+                        // x op= e is x op e, with x as it is.
+                        Some(bop) => binary_range(bop, old, rhs, &a.right),
+                        None => R::Top,
+                    },
+                };
+                self.define(sym, r);
+            }
+        }
+        walk::walk_assignment_expression(self, a);
+    }
+
+    fn visit_update_expression(&mut self, u: &UpdateExpression<'a>) {
+        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument {
+            if let Some(sym) = self.symbol(id).filter(|s| self.num.contains(s)) {
+                let d = if u.operator == oxc_syntax::operator::UpdateOperator::Increment { 1 } else { -1 };
+                let r = match self.lookup(id) {
+                    R::Int(a, b) => exact(a as i128 + d, b as i128 + d),
+                    x => x,
+                };
+                self.define(sym, r);
+            }
+        }
+        walk::walk_update_expression(self, u);
+    }
+
+    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
+    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
+}
+
+/// `l op r` over ranges (for `x op= e`), where `right` is r's expression.
+fn binary_range(op: BinaryOperator, l: R, r: R, right: &Expression) -> R {
+    // The cases of `range` for binary expressions, on two ranges.
+    let both = |f: &dyn Fn(i128, i128, i128, i128) -> R| match (l, r) {
+        (R::Top, _) | (_, R::Top) => R::Top,
+        (R::Bot, _) | (_, R::Bot) => R::Bot,
+        (R::Int(a, b), R::Int(c, d)) => f(a as i128, b as i128, c as i128, d as i128),
+    };
+    let count = match strip(right) {
+        Expression::NumericLiteral(n) if n.value.fract() == 0.0 => Some(((n.value as i64) & 31) as u32),
+        _ => None,
+    };
+    match op {
+        BinaryOperator::Addition => both(&|a, b, c, d| exact(a + c, b + d)),
+        BinaryOperator::Subtraction => both(&|a, b, c, d| exact(a - d, b - c)),
+        BinaryOperator::Multiplication => both(&|a, b, c, d| {
+            if (a <= 0 && b >= 0 && c < 0) || (c <= 0 && d >= 0 && a < 0) {
+                return R::Top;
+            }
+            let p = [a * c, a * d, b * c, b * d];
+            exact(*p.iter().min().unwrap(), *p.iter().max().unwrap())
+        }),
+        BinaryOperator::Remainder => both(&|a, b, c, d| if a >= 0 && c > 0 { R::Int(0, b.min(d - 1) as i64) } else { R::Top }),
+        BinaryOperator::BitwiseAnd => {
+            let bound = |x: R| match x {
+                R::Int(a, b) if a >= 0 && b <= i32::MAX as i64 => Some(b),
+                _ => None,
+            };
+            match (bound(l), bound(r)) {
+                (Some(a), Some(b)) => R::Int(0, a.min(b)),
+                (Some(a), None) | (None, Some(a)) => R::Int(0, a),
+                _ => I32,
+            }
+        }
+        BinaryOperator::BitwiseOR | BinaryOperator::BitwiseXOR | BinaryOperator::ShiftLeft => I32,
+        BinaryOperator::ShiftRight => match count {
+            Some(n) => R::Int((i32::MIN >> n) as i64, (i32::MAX >> n) as i64),
+            None => I32,
+        },
+        BinaryOperator::ShiftRightZeroFill => R::Int(0, (u32::MAX >> count.unwrap_or(0)) as i64),
+        _ => R::Top,
     }
 }
 
@@ -176,6 +492,8 @@ pub struct Scan<'s> {
     /// Bindings ruled out.
     bad: HashSet<SymbolId>,
     assumed: &'s HashSet<SymbolId>,
+    /// The candidates declared with `let`.
+    lets: HashSet<SymbolId>,
 }
 
 impl Scan<'_> {
@@ -213,6 +531,13 @@ impl<'a> Visit<'a> for Scan<'_> {
                 }
             }
         } else {
+            if let (VariableDeclarationKind::Let, Phase::Collect) = (d.kind, &self.phase) {
+                for decl in &d.declarations {
+                    if let BindingPattern::BindingIdentifier(id) = &decl.id {
+                        self.lets.insert(id.symbol_id());
+                    }
+                }
+            }
             walk::walk_variable_declaration(self, d);
         }
     }

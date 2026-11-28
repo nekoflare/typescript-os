@@ -155,3 +155,28 @@ function bounded(n, m) {
   return [near, prod, show(z1), show(z2), show(z3), r1, r2, r3, show(r4), k, mixed, wrap, neg, cmp.join("/"), a + b * s].join(",");
 }
 p(bounded(0x12345678, 0xfedcba98), bounded(-1, -1), bounded(0, 3), bounded(0x80000000, 2 ** 32 - 1), bounded(7, 0));
+
+// Reassigned lets get integer slots when every value they can take is a
+// bounded integer (range analysis), and keep doubles otherwise.
+function letRanges(n) {
+  let rb = (n & 0xff00ff) * 200 + 0x800080;
+  rb = ((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+  let acc = 0;
+  for (let i = 0; i < 50; i++) acc = (acc + i * 2654435761) | 0;
+  let k = 7;
+  for (let i = 0; i < 20; i++) k = (k * 3 + 1) % 1000;
+  let down = 10;
+  while (down > 0) down--;
+  let grow = 1;
+  for (let i = 0; i < 70; i++) grow = grow * 2; // past 2^53: doubles
+  let z = 5;
+  z = z * 0 - 0;
+  let neg = 3;
+  neg = -neg + 3; // could be 0, but - of 3 is fine
+  let mixed = 1;
+  if (n > 5) mixed = mixed / 2;
+  let count = 0;
+  for (const _ of [1, 2, 3]) count++;
+  return [rb, acc, k, down, grow, show(z), neg, mixed, count].join(",");
+}
+p(letRanges(0x12345678), letRanges(3), letRanges(-1));

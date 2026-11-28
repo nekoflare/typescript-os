@@ -63,6 +63,38 @@ impl<'s> Compiler<'s> {
         }
     }
 
+    /// `v` as an i64, for an integer slot: exact, as the range analysis
+    /// proved every value stored there an integer in range.
+    pub(super) fn as_i64(&mut self, cx: &mut FnCtx, v: Val) -> String {
+        match v {
+            Val::Int { v, .. } => v,
+            Val::I32(i) => cx.fb.value(&format!("sext i32 {i} to i64")),
+            v => {
+                let d = self.as_f64(cx, v);
+                cx.fb.value(&format!("fptosi double {d} to i64"))
+            }
+        }
+    }
+
+    /// A numeric binding's value.
+    fn read_numeric(&mut self, cx: &mut FnCtx, b: &Binding) -> Val {
+        match b.int_range {
+            Some((lo, hi)) => Val::Int { v: cx.fb.value(&format!("load i64, ptr {}", b.ptr)), lo, hi },
+            None => Val::F64(cx.fb.value(&format!("load double, ptr {}", b.ptr))),
+        }
+    }
+
+    /// Store `v` into numeric binding `b`'s slot.
+    fn write_numeric(&mut self, cx: &mut FnCtx, b: &Binding, v: Val) {
+        if b.int_range.is_some() {
+            let i = self.as_i64(cx, v);
+            cx.fb.emit(&format!("store i64 {i}, ptr {}", b.ptr));
+        } else {
+            let d = self.as_f64(cx, v);
+            cx.fb.emit(&format!("store double {d}, ptr {}", b.ptr));
+        }
+    }
+
     /// `v` as an integer with bounds, if it is one (an int32 is).
     fn as_int(&mut self, cx: &mut FnCtx, v: &Val) -> Option<(String, i64, i64)> {
         match v {
@@ -151,6 +183,14 @@ impl<'s> Compiler<'s> {
             Expression::UpdateExpression(u) => {
                 let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = &u.argument else { return Ok(None) };
                 let Some(b) = self.numeric_binding(cx, id) else { return Ok(None) };
+                if let Some((lo, hi)) = b.int_range {
+                    // In range by the analysis, which saw this update.
+                    let old = cx.fb.value(&format!("load i64, ptr {}", b.ptr));
+                    let op = if u.operator == UpdateOperator::Increment { "add" } else { "sub" };
+                    let new = cx.fb.value(&format!("{op} nsw i64 {old}, 1"));
+                    cx.fb.emit(&format!("store i64 {new}, ptr {}", b.ptr));
+                    return Ok(Some(Val::Int { v: if u.prefix { new } else { old }, lo, hi }));
+                }
                 let old = cx.fb.value(&format!("load double, ptr {}", b.ptr));
                 let op = if u.operator == UpdateOperator::Increment { "fadd" } else { "fsub" };
                 let new = cx.fb.value(&format!("{op} double {old}, {}", f64_const(1.0)));
@@ -196,16 +236,15 @@ impl<'s> Compiler<'s> {
                     AssignmentOperator::Addition if !self.is_num(cx, &a.right) => return Ok(None),
                     op => match op.to_binary_operator() {
                         Some(bop) if always_number(bop) && bop != BinaryOperator::Exponential || bop == BinaryOperator::Addition => {
-                            let old = cx.fb.value(&format!("load double, ptr {}", b.ptr));
+                            let old = self.read_numeric(cx, &b);
                             let r = self.texpr(cx, &a.right)?;
-                            self.tbinary(cx, bop, Val::F64(old), r)
+                            self.tbinary(cx, bop, old, r)
                         }
                         _ => return Ok(None),
                     },
                 };
-                let d = self.as_f64(cx, v);
-                cx.fb.emit(&format!("store double {d}, ptr {}", b.ptr));
-                Val::F64(d)
+                self.write_numeric(cx, &b, v.clone());
+                v
             }
             _ => return Ok(None),
         }))
@@ -675,11 +714,13 @@ impl<'s> Compiler<'s> {
 
         let originals: Vec<Binding> = views.iter().chain(nums).map(|n| cx.lookup(n).unwrap().clone()).collect();
         let generic_numeric = cx.numeric.clone();
+        let generic_ranges = cx.int_ranges.clone();
         let assumed: HashSet<SymbolId> = nums.iter().filter_map(|n| cx.lookup(n).unwrap().sym).collect();
-        let typed_numeric = if nums.is_empty() {
-            generic_numeric.clone()
+        let (typed_numeric, typed_ranges) = if nums.is_empty() {
+            (generic_numeric.clone(), generic_ranges.clone())
         } else {
-            super::numeric_fn(src, &|sym| self.excluded(sym), &assumed, self.scoping)
+            let n = super::numeric_fn(src, &|sym| self.excluded(sym), &assumed, self.scoping);
+            (n.spans, n.ranges)
         };
         let n = versions.len();
         for (vi, (label, kind)) in versions.into_iter().enumerate() {
@@ -701,6 +742,7 @@ impl<'s> Compiler<'s> {
                 }
             }
             cx.numeric = if typed { typed_numeric.clone() } else { generic_numeric.clone() };
+            cx.int_ranges = if typed { typed_ranges.clone() } else { generic_ranges.clone() };
             cx.scopes.push(HashMap::new());
             self.predeclare(cx, &stmts.iter().collect::<Vec<_>>(), Init::No)?;
             for s in stmts {
@@ -715,6 +757,7 @@ impl<'s> Compiler<'s> {
             *cx.scopes[cx.fn_scope].get_mut(name.as_str()).unwrap() = original;
         }
         cx.numeric = generic_numeric;
+        cx.int_ranges = generic_ranges;
         cx.fb.block(&end);
         Ok(())
     }

@@ -149,7 +149,7 @@ impl<'s> Compiler<'s> {
             .collect();
         let src = FnSrc::function(f, false);
         let callee_numeric = numeric_fn(&src, &|s| self.excluded(s), &assumed, self.scoping);
-        let numeric_syms: HashSet<SymbolId> = callee_numeric.iter().filter_map(|s| self.symbols.symbol(*s)).collect();
+        let numeric_syms: HashSet<SymbolId> = callee_numeric.spans.iter().filter_map(|s| self.symbols.symbol(*s)).collect();
 
         // A numeric result if the last statement returns and every return gives a number.
         let rets = returns(body);
@@ -169,7 +169,9 @@ impl<'s> Compiler<'s> {
         let slot = if numeric { cx.fb.alloca_double("ret") } else { cx.fb.alloca("ret") };
         let ints = cx.fb.alloca("ret.int");
         let saved_numeric = cx.numeric.clone();
-        cx.numeric.extend(callee_numeric);
+        let saved_ranges = cx.int_ranges.clone();
+        cx.numeric.extend(callee_numeric.spans);
+        cx.int_ranges.extend(callee_numeric.ranges);
         let saved_fn_scope = cx.fn_scope;
         cx.scopes.push(HashMap::new());
         cx.fn_scope = cx.scopes.len() - 1;
@@ -219,6 +221,7 @@ impl<'s> Compiler<'s> {
         cx.scopes.pop();
         cx.fn_scope = saved_fn_scope;
         cx.numeric = saved_numeric;
+        cx.int_ranges = saved_ranges;
         cx.pending_labels = labels;
         r?;
         // Falling off the end returns undefined (never for a numeric result).

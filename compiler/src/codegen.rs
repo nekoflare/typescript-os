@@ -443,7 +443,7 @@ fn numeric_fn(
     excluded: &dyn Fn(SymbolId) -> bool,
     assumed: &HashSet<SymbolId>,
     scoping: &oxc_semantic::Scoping,
-) -> HashSet<Span> {
+) -> crate::numeric::Numeric {
     crate::numeric::numeric_bindings(
         &|v| {
             if let Some(p) = src.params {
@@ -639,6 +639,13 @@ fn read_binding(fb: &mut FunctionBuilder, b: &Binding) -> String {
 }
 
 fn write_binding(fb: &mut FunctionBuilder, b: &Binding, v: &str) {
+    if b.int_range.is_some() {
+        // Always an integer in range (numeric.rs), so this is exact.
+        let d = fb.value(&format!("call double @jsos.to_double(i64 {v})"));
+        let i = fb.value(&format!("fptosi double {d} to i64"));
+        fb.emit(&format!("store i64 {i}, ptr {}", b.ptr));
+        return;
+    }
     if b.numeric {
         // Always a number (numeric.rs), so this only unboxes it.
         let d = fb.value(&format!("call double @jsos.to_double(i64 {v})"));
@@ -689,6 +696,9 @@ struct FnCtx {
     symbols: Rc<Symbols>,
     /// Declarations of bindings that always hold numbers (numeric.rs): their slots are doubles.
     numeric: HashSet<Span>,
+    /// Declarations of numeric `let`s that always hold integers within these
+    /// bounds (numeric.rs): their slots are i64s.
+    int_ranges: HashMap<Span, (i64, i64)>,
     /// Compiling the generic copy of a versioned loop: loops inside it
     /// aren't versioned again (typed.rs).
     no_loop_versions: bool,
@@ -721,6 +731,7 @@ impl FnCtx {
             boxed,
             symbols,
             numeric: HashSet::new(),
+            int_ranges: HashMap::new(),
             no_loop_versions: false,
             unchecked: vec![],
             inlining: vec![],
@@ -753,6 +764,7 @@ impl FnCtx {
             boxed,
             symbols,
             numeric: HashSet::new(),
+            int_ranges: HashMap::new(),
             no_loop_versions: false,
             unchecked: vec![],
             inlining: vec![],
@@ -779,6 +791,10 @@ impl FnCtx {
             None => self.boxed.contains(name),
         };
         if numeric && !boxed && !volatile && init != Init::Unknown {
+            if let Some(&range) = decl.and_then(|d| self.int_ranges.get(&d)) {
+                let ptr = self.fb.alloca(name);
+                return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None, sym, int_range: Some(range) };
+            }
             let ptr = self.fb.alloca_double(name);
             return Binding { ptr, constant, init, boxed: false, direct: None, volatile: false, numeric: true, view: None, int_slot: None, sym, int_range: None };
         }
@@ -945,7 +961,9 @@ impl<'s> Compiler<'s> {
         // Top-level bindings are LLVM globals, never numeric slots.
         let root = self.scoping.root_scope_id();
         let excluded = |sym| self.excluded(sym) || self.scoping.symbol_scope_id(sym) == root;
-        cx.numeric = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, &HashSet::new(), self.scoping);
+        let n = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, &HashSet::new(), self.scoping);
+        cx.numeric = n.spans;
+        cx.int_ranges = n.ranges;
         for name in &self.module_functions {
             let mut b = self.module_bindings[name].clone();
             b.volatile = b.sym.is_some_and(|s| self.symbols.is_volatile(s));
@@ -1109,7 +1127,9 @@ impl<'s> Compiler<'s> {
             nested_names_fn(src),
             self.symbols.clone(),
         );
-        cx.numeric = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), self.scoping);
+        let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), self.scoping);
+        cx.numeric = n.spans;
+        cx.int_ranges = n.ranges;
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
 
@@ -2062,6 +2082,12 @@ impl<'s> Compiler<'s> {
                 let b = cx.scopes.last().unwrap().get(id.name.as_str()).cloned();
                 if let Some(b) = b.filter(|b| b.numeric) {
                     let mut v = self.texpr(cx, e)?;
+                    if b.int_range.is_some() {
+                        let i = self.as_i64(cx, v);
+                        cx.fb.emit(&format!("store i64 {i}, ptr {}", b.ptr));
+                        cx.scopes.last_mut().unwrap().get_mut(id.name.as_str()).unwrap().init = Init::Yes;
+                        continue;
+                    }
                     if let (true, typed::Val::I32(i)) = (b.constant, &v) {
                         let w = cx.fb.value(&format!("sext i32 {i} to i64"));
                         v = typed::Val::Int { v: w, lo: i32::MIN as i64, hi: i32::MAX as i64 };

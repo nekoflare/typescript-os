@@ -254,14 +254,14 @@ function composeRows(
       const a = c >>> 24;
       if (a === 255) dst[drow + x] = c;
       else if (a !== 0) {
-        // c + the pixel's channels scaled by (255 - a)/255. Every step is a
-        // const integer, so the compiler keeps it in integer registers.
+        // c + the pixel's channels scaled by (255 - a)/255 (all integers in
+        // known bounds: the compiler keeps them in integer registers).
         const p = dst[drow + x] | 0;
         const k = 255 - a;
-        const rb0 = (p & 0xff00ff) * k + 0x800080;
-        const ag0 = ((p >>> 8) & 0xff00ff) * k + 0x800080;
-        const rb = ((rb0 + ((rb0 >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
-        const ag = ((ag0 + ((ag0 >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+        let rb = (p & 0xff00ff) * k + 0x800080;
+        let ag = ((p >>> 8) & 0xff00ff) * k + 0x800080;
+        rb = ((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+        ag = ((ag + ((ag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
         dst[drow + x] = c + ((ag << 8) | rb);
       }
     }
