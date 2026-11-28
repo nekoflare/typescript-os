@@ -16,8 +16,9 @@ use super::*;
 use crate::numeric::Names;
 use typed::Val;
 
-/// Callees larger than this (source bytes of the body) are called.
-const MAX_BODY: u32 = 400;
+/// Callees larger than this (source bytes of the body) are called. Big
+/// enough for a pixel blend (fb.ts's mix).
+const MAX_BODY: u32 = 600;
 /// How deep inlined calls may nest.
 const MAX_DEPTH: usize = 3;
 /// How much callee source one function may inline in all, so code size
@@ -40,6 +41,12 @@ pub(super) struct Frame {
 
 /// Whether `f` may be inlined (its calls are known to reach it).
 pub(super) fn inlinable(f: &Function) -> bool {
+    f.body.as_ref().is_some_and(|b| b.span.size() <= MAX_BODY) && simple(f)
+}
+
+/// Whether `f` has the shape inlining needs, whatever its size: plain
+/// parameters, nothing needing a frame of its own.
+pub(super) fn simple(f: &Function) -> bool {
     struct Scan(bool);
     impl<'a> Visit<'a> for Scan {
         fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {
@@ -79,7 +86,7 @@ pub(super) fn inlinable(f: &Function) -> bool {
         }
     }
     let Some(body) = &f.body else { return false };
-    if f.r#async || f.generator || f.params.rest.is_some() || body.span.size() > MAX_BODY {
+    if f.r#async || f.generator || f.params.rest.is_some() {
         return false;
     }
     if !f.params.items.iter().all(|p| p.initializer.is_none() && matches!(p.pattern, BindingPattern::BindingIdentifier(_))) {

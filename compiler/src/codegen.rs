@@ -34,6 +34,7 @@ use oxc_syntax::symbol::SymbolId;
 use std::rc::Rc;
 
 mod inline;
+mod purity;
 mod typed;
 use typed::{box_double, View};
 use crate::value::{imm, number_bits, FALSE, HOLE, NULL, TAG_CELL, TRUE, UNDEFINED};
@@ -713,6 +714,9 @@ struct FnCtx {
     loops: Vec<Loop>,
     /// Labels seen directly before the loop statement about to be compiled.
     pending_labels: Vec<String>,
+    /// Compiling a loop's copy for a pristine Math (purity.rs): inline Math
+    /// calls need no guard.
+    math_unguarded: bool,
     /// Index of the scope that holds parameters and `var`s.
     fn_scope: usize,
     /// In `jsos_main` only: top-level names that live in LLVM globals.
@@ -754,6 +758,7 @@ impl FnCtx {
             scopes: vec![HashMap::new()],
             loops: vec![],
             pending_labels: vec![],
+            math_unguarded: false,
             fn_scope: 0,
             module_globals,
             boxed,
@@ -787,6 +792,7 @@ impl FnCtx {
             scopes: vec![module, HashMap::new()],
             loops: vec![],
             pending_labels: vec![],
+            math_unguarded: false,
             fn_scope: 2,
             module_globals: HashMap::new(),
             boxed,
@@ -900,6 +906,8 @@ pub struct Compiler<'s> {
     /// Top-level functions calls may be inlined to (inline.rs), by symbol.
     /// Pointers into the parser's arena, which outlives code generation.
     inlinable: HashMap<SymbolId, *const Function<'static>>,
+    /// Top-level functions of that shape, whatever their size (purity.rs).
+    simple_functions: HashMap<SymbolId, *const Function<'static>>,
     /// Descriptor of each intrinsic's wrapper function, made on first import.
     intrinsic_descs: HashMap<&'static str, String>,
     next_fn: usize,
@@ -921,6 +929,7 @@ impl<'s> Compiler<'s> {
             module_functions: HashSet::new(),
             symbols: Rc::default(),
             inlinable: HashMap::new(),
+            simple_functions: HashMap::new(),
             intrinsic_descs: HashMap::new(),
             next_fn: 0,
             next_ic: 0,
@@ -957,9 +966,12 @@ impl<'s> Compiler<'s> {
                 _ => {
                     if let Some(f) = top_level_function(stmt) {
                         self.register_function(f);
+                        let ptr = f as *const Function as *const Function<'static>;
                         if inline::inlinable(f) {
-                            let ptr = f as *const Function as *const Function<'static>;
                             self.inlinable.insert(f.id.as_ref().unwrap().symbol_id(), ptr);
+                        }
+                        if inline::simple(f) {
+                            self.simple_functions.insert(f.id.as_ref().unwrap().symbol_id(), ptr);
                         }
                     }
                 }
@@ -1850,12 +1862,46 @@ impl<'s> Compiler<'s> {
                 self.expr(cx, init.to_expression())?;
             }
         }
+        // A pure loop calling inline Math: a copy without the guards, for
+        // when Math is as the runtime made it (purity.rs).
+        if !cx.math_unguarded && cx.pending_labels.is_empty() && self.math_pure_loop(cx, s) {
+            let fast = cx.fb.label("for.pristine");
+            let slow = cx.fb.label("for.guarded");
+            let done = cx.fb.label("for.after");
+            let p = cx.fb.value("load i8, ptr @jsos_math_pristine");
+            let p = cx.fb.value(&format!("icmp ne i8 {p}, 0"));
+            cx.fb.terminate(&format!("br i1 {p}, label %{fast}, label %{slow}"));
+            cx.fb.block(&fast);
+            // Only one copy runs: each gets the whole inlining budget.
+            let budget_start = cx.inlined;
+            cx.math_unguarded = true;
+            let r = self.for_after_init(cx, s, &per_iteration);
+            cx.math_unguarded = false;
+            r?;
+            if !cx.fb.is_terminated() {
+                cx.fb.terminate(&format!("br label %{done}"));
+            }
+            let budget_fast = cx.inlined;
+            cx.inlined = budget_start;
+            cx.fb.block(&slow);
+            self.for_after_init(cx, s, &per_iteration)?;
+            cx.inlined = cx.inlined.max(budget_fast);
+            if !cx.fb.is_terminated() {
+                cx.fb.terminate(&format!("br label %{done}"));
+            }
+            cx.fb.block(&done);
+            return Ok(());
+        }
+        self.for_after_init(cx, s, &per_iteration)
+    }
+
+    fn for_after_init(&mut self, cx: &mut FnCtx, s: &ForStatement, per_iteration: &[Binding]) -> Result<()> {
         if per_iteration.is_empty() {
             if let Some(counted) = self.counted_loop(cx, s) {
                 return self.counted_for(cx, s, counted);
             }
         }
-        self.for_rest(cx, s, &per_iteration)
+        self.for_rest(cx, s, per_iteration)
     }
 
     /// A `for` loop after its head's declarations.

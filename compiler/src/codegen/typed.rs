@@ -521,13 +521,23 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
     struct Scan {
         indexed: HashSet<String>,
         numeric: HashSet<String>,
+        /// Passed straight to a function call (helpers taking pixels and colors).
+        call_args: HashSet<String>,
         assigned: HashSet<String>,
         nested: bool,
     }
     impl Scan {
         fn operand(&mut self, e: &Expression) {
-            if let Expression::Identifier(id) = strip_parens(e) {
-                self.numeric.insert(id.name.to_string());
+            match strip_parens(e) {
+                Expression::Identifier(id) => {
+                    self.numeric.insert(id.name.to_string());
+                }
+                // Either branch may be the value: both are used as numbers.
+                Expression::ConditionalExpression(c) => {
+                    self.operand(&c.consequent);
+                    self.operand(&c.alternate);
+                }
+                _ => {}
             }
         }
     }
@@ -556,6 +566,23 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
                 self.operand(&b.right);
             }
             walk::walk_binary_expression(self, b);
+        }
+        // Math.min(a, b) and friends take numbers.
+        fn visit_call_expression(&mut self, c: &CallExpression<'a>) {
+            if crate::numeric::math_call(c).is_some() {
+                for a in &c.arguments {
+                    if let Some(e) = a.as_expression() {
+                        self.operand(e);
+                    }
+                }
+            } else if matches!(c.callee, Expression::Identifier(_)) {
+                for a in &c.arguments {
+                    if let Some(Expression::Identifier(id)) = a.as_expression().map(strip_parens) {
+                        self.call_args.insert(id.name.to_string());
+                    }
+                }
+            }
+            walk::walk_call_expression(self, c);
         }
         fn visit_unary_expression(&mut self, u: &UnaryExpression<'a>) {
             if matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot) {
@@ -619,6 +646,19 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
                 views.push(name);
             } else if scan.numeric.contains(&name) {
                 nums.push(name);
+            }
+        }
+    }
+    // In a function over typed arrays, what it hands to helper functions
+    // (a color, a coordinate) is most likely a number too; if it isn't, the
+    // check at entry takes the generic copy.
+    if !views.is_empty() {
+        for p in src.param_items() {
+            if let BindingPattern::BindingIdentifier(id) = &p.pattern {
+                let name = id.name.to_string();
+                if scan.call_args.contains(&name) && !scan.assigned.contains(&name) && !views.contains(&name) && !nums.contains(&name) {
+                    nums.push(name);
+                }
             }
         }
     }
@@ -723,8 +763,12 @@ impl<'s> Compiler<'s> {
             (n.spans, n.ranges)
         };
         let n = versions.len();
+        // Only one copy runs per call: each gets the whole inlining budget.
+        let budget_start = cx.inlined;
+        let mut budget_end = budget_start;
         for (vi, (label, kind)) in versions.into_iter().enumerate() {
             cx.fb.block(&label);
+            cx.inlined = budget_start;
             let typed = vi + 1 < n;
             for (name, view) in views.iter().zip(&loaded) {
                 let view = typed.then(|| match kind {
@@ -752,7 +796,9 @@ impl<'s> Compiler<'s> {
             if !cx.fb.is_terminated() {
                 cx.fb.terminate(&format!("br label %{end}"));
             }
+            budget_end = budget_end.max(cx.inlined);
         }
+        cx.inlined = budget_end;
         for (name, original) in views.iter().chain(nums).zip(originals) {
             *cx.scopes[cx.fn_scope].get_mut(name.as_str()).unwrap() = original;
         }
@@ -1465,15 +1511,17 @@ impl<'s> Compiler<'s> {
         if cx.resolve(&math.name, math.span).is_some() {
             return Ok(None);
         }
-        let out = cx.fb.alloca_double("math");
+        let unguarded = cx.math_unguarded;
+        let out = if unguarded { String::new() } else { cx.fb.alloca_double("math") };
         let fast = cx.fb.label("math.inline");
         let slow = cx.fb.label("math.call");
         let done = cx.fb.label("math.done");
-        let p = cx.fb.value("load i8, ptr @jsos_math_pristine");
-        let p = cx.fb.value(&format!("icmp ne i8 {p}, 0"));
-        cx.fb.terminate(&format!("br i1 {p}, label %{fast}, label %{slow}"));
-
-        cx.fb.block(&fast);
+        if !unguarded {
+            let p = cx.fb.value("load i8, ptr @jsos_math_pristine");
+            let p = cx.fb.value(&format!("icmp ne i8 {p}, 0"));
+            cx.fb.terminate(&format!("br i1 {p}, label %{fast}, label %{slow}"));
+            cx.fb.block(&fast);
+        }
         let mut args = vec![];
         for a in &call.arguments {
             args.push(self.texpr(cx, a.to_expression())?);
@@ -1514,12 +1562,25 @@ impl<'s> Compiler<'s> {
                 cx.fb.value(&format!("select i1 {pos}, double 1.0, double {n}"))
             }
             "min" | "max" => {
-                // Every argument converted, in order; NaN wins, -0 < +0.
-                let (intrinsic, start) = if name == "min" { ("minimum", f64::INFINITY) } else { ("maximum", f64::NEG_INFINITY) };
-                let mut r = f64_const(start);
+                // Every argument converted, in order; NaN wins, -0 < +0. As
+                // compares and selects rather than llvm.minimum/maximum, which
+                // x86 can't vectorise: a NaN gives a + b (NaN), equal values
+                // their bits ORed (min: -0 wins) or ANDed (max: +0 wins).
+                let min = name == "min";
+                let mut r = f64_const(if min { f64::INFINITY } else { f64::NEG_INFINITY });
                 for i in 0..args.len() {
                     let x = self.as_f64(cx, arg(i));
-                    r = cx.fb.value(&format!("call double @llvm.{intrinsic}.f64(double {r}, double {x})"));
+                    let nan = cx.fb.value(&format!("fcmp uno double {r}, {x}"));
+                    let sum = cx.fb.value(&format!("fadd double {r}, {x}"));
+                    let first = cx.fb.value(&format!("fcmp {} double {r}, {x}", if min { "olt" } else { "ogt" }));
+                    let second = cx.fb.value(&format!("fcmp {} double {x}, {r}", if min { "olt" } else { "ogt" }));
+                    let rb = cx.fb.value(&format!("bitcast double {r} to i64"));
+                    let xb = cx.fb.value(&format!("bitcast double {x} to i64"));
+                    let eqb = cx.fb.value(&format!("{} i64 {rb}, {xb}", if min { "or" } else { "and" }));
+                    let eq = cx.fb.value(&format!("bitcast i64 {eqb} to double"));
+                    let pick = cx.fb.value(&format!("select i1 {second}, double {x}, double {eq}"));
+                    let pick = cx.fb.value(&format!("select i1 {first}, double {r}, double {pick}"));
+                    r = cx.fb.value(&format!("select i1 {nan}, double {sum}, double {pick}"));
                 }
                 r
             }
@@ -1536,6 +1597,11 @@ impl<'s> Compiler<'s> {
             }
             _ => unreachable!("not in MATH_INLINE"),
         };
+        // In a loop's copy for a pristine Math (purity.rs), nothing in the
+        // loop can change it: no guard.
+        if unguarded {
+            return Ok(Some(Val::F64(r)));
+        }
         cx.fb.emit(&format!("store double {r}, ptr {out}"));
         cx.fb.terminate(&format!("br label %{done}"));
 
