@@ -112,7 +112,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] A global object (`globalThis`, runtime/src/global.c): a name no scope binds is its property; reading a missing one throws a ReferenceError, `typeof` gives `"undefined"`, assigning to a missing one throws (no implicit globals). The kernel's host globals are injected by esbuild and also put on it, with `window` and `self`
 - [ ] The built-in constructors (`Object`, `Map`, ...) are read from runtime variables, not the global object, so replacing `globalThis.Map` (a polyfill) doesn't change what `Map` means
 - [ ] Global object lookups are linear property scans (see hidden classes below)
-- [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN`)
+- [x] Built-in globals are values: `Object`, `Function`, `Array`, `String`, `Number`, `Boolean`, `Map` (and their static methods: `Object.keys/values/entries/assign/create/getPrototypeOf/setPrototypeOf`, `Array.isArray/of`, `Number.isInteger/isFinite/isNaN`, `String.fromCharCode/fromCodePoint`)
 - [x] `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `EvalError`, `URIError`: with or without `new`, `message`, `cause`, `name`, `Error.prototype.toString`, prototype chains, `[object Error]`
 - [ ] `Error.prototype.stack`, `Error.captureStackTrace`, `AggregateError`
 - [x] `Math`: abs, ceil, clz32, floor, fround, imul, max, min, pow, random (xorshift128+, fixed seed), round, sign, sqrt, trunc, the constants

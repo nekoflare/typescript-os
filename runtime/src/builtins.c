@@ -831,6 +831,31 @@ NATIVE(string_call, "String", 1) {
   if (!argc) return JSOS_STR(s_empty);
   return js_is_symbol(argv[0]) ? jsos_symbol_string(argv[0]) : jsos_to_string(argv[0]);
 }
+// String.fromCharCode(...codes): each ToUint16.
+NATIVE(string_from_char_code, "fromCharCode", 1) {
+  uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)argc * 2 + 2));
+  for (uint32_t i = 0; i < argc; i++) buf[i] = (uint16_t)jsos_to_uint32(argv[i]);
+  return jsos_string_utf16(buf, (uint32_t)argc);
+}
+// String.fromCodePoint(...points): RangeError unless each is an integer in
+// [0, 0x10FFFF]; those past 0xFFFF become surrogate pairs.
+NATIVE(string_from_code_point, "fromCodePoint", 1) {
+  uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)argc * 4 + 2));
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < argc; i++) {
+    double d = js_to_number(argv[i]);
+    if (!(d >= 0 && d <= 0x10FFFF) || d != (double)(uint32_t)d) jsos_throw_with("RangeError: Invalid code point ", argv[i], "");
+    uint32_t cp = (uint32_t)d;
+    if (cp < 0x10000) {
+      buf[n++] = (uint16_t)cp;
+    } else {
+      cp -= 0x10000;
+      buf[n++] = (uint16_t)(0xD800 | cp >> 10);
+      buf[n++] = (uint16_t)(0xDC00 | (cp & 0x3FF));
+    }
+  }
+  return jsos_string_utf16(buf, n);
+}
 NATIVE(string_char_at, "charAt", 1) {
   jsval s = jsos_this_string(self, "String.prototype.charAt");
   double d = jsos_to_integer(ARG(0));
@@ -1139,7 +1164,9 @@ void jsos_runtime_init(void) {
       &string_to_lower_case_desc, &string_to_upper_case_desc, &string_trim_desc,       &string_trim_end_desc,   &string_trim_start_desc,   &string_value_of_desc,
   };
   for (size_t i = 0; i < sizeof string_methods / sizeof string_methods[0]; i++) jsos_method(sp, string_methods[i]);
-  jsos_global_String = jsos_make_constructor(&string_call_desc, sp);
+  jsval string = jsos_global_String = jsos_make_constructor(&string_call_desc, sp);
+  jsos_method(string, &string_from_char_code_desc);
+  jsos_method(string, &string_from_code_point_desc);
 
   jsos_method(jsos_proto_number, &number_to_string_desc);
   jsos_method(jsos_proto_number, &number_value_of_desc);
