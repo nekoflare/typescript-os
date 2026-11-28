@@ -2,10 +2,9 @@
 // and close buttons, a grip to resize, and the app inside. Pressing anywhere
 // in it raises and focuses it.
 import { memo, useRef } from "react";
-import type { ReactNode } from "react";
 import { Text, View } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
-import type { IconSpec } from "./ui";
+import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
 import { C, useClassic, useTheme } from "./theme";
 import type { Win } from "./wm";
@@ -42,10 +41,21 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
   );
 }
 
-// `look`: to re-render it when the look changes.
-type Props = { win: Win; active: boolean; area: { w: number; h: number }; icon: IconSpec; look: string; children?: ReactNode };
+/**
+ * An app's content, which only re-renders when its window's size does (or
+ * the look: `look` is there because colors come from C, not from props).
+ */
+const AppContent = memo(function AppContent({ id, appId, width, height }: { id: number; appId: string; width: number; height: number; look: string }) {
+  const Component = app(appId).component;
+  return <Component id={id} width={width} height={height} />;
+});
 
-function WindowFrame({ win, active, area, icon, children }: Props) {
+// Props are plain values, so memo can tell when nothing changed: a window
+// re-renders only when it changes, not when another one moves. `look`
+// re-renders it when the look changes. areaW x areaH is the desktop.
+type Props = { win: Win; active: boolean; areaW: number; areaH: number; look: string };
+
+function WindowFrame({ win, active, areaW, areaH }: Props) {
   const wm = useWM();
   const { theme } = useTheme();
   const classic = theme.look === "classic";
@@ -53,8 +63,11 @@ function WindowFrame({ win, active, area, icon, children }: Props) {
   const max = win.maximized;
   const x = max ? 0 : win.x;
   const y = max ? 0 : win.y;
-  const w = max ? area.w : win.w;
-  const h = max ? area.h : win.h;
+  const w = max ? areaW : win.w;
+  const h = max ? areaH : win.h;
+  const icon = app(win.app).icon;
+  const inner = contentSize(classic, w, h);
+  const children = <AppContent id={win.id} appId={win.app} width={inner.w} height={inner.h} look={theme.look} />;
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
     if (e.button !== 0 || max) return;
@@ -164,5 +177,4 @@ function WindowFrame({ win, active, area, icon, children }: Props) {
   );
 }
 
-/** Re-renders only when its own window changes, not when another one moves. */
 export const Window = memo(WindowFrame);

@@ -1,7 +1,7 @@
 // The desktop: wallpaper and icons, the windows, the taskbar (start button,
 // a button per window, the clock) and the start menu.
 import { wallClock } from "jsos:intrinsics";
-import { memo, useEffect, useMemo, useReducer, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useState } from "react";
 import type { ReactNode } from "react";
 import { Text, View, setSquareCorners } from "../react-fb";
 import type { KeyEvent } from "../react-fb";
@@ -11,7 +11,7 @@ import { log } from "./log";
 import { C, DEFAULT_THEME, ThemeContext, applyLook, mix, useClassic, useTheme } from "./theme";
 import type { Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
-import { Window, contentSize } from "./window";
+import { Window } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
 import { WMContext, describe, wmReducer } from "./wm";
 
@@ -343,24 +343,20 @@ function StartMenu(props: MenuProps) {
   );
 }
 
-// ---- The windows ----
-
-/** An app's content, which only re-renders when its window's size does. */
-// `look` is there to re-render it when the look changes (its colors come from C).
-const AppContent = memo(function AppContent({ id, appId, width, height }: { id: number; appId: string; width: number; height: number; look: string }) {
-  const Component = app(appId).component;
-  return <Component id={id} width={width} height={height} />;
-});
-
 // ---- The shell ----
 
 export type ShellProps = { width: number; height: number; onShutdown: () => void };
 
 export function Shell({ width, height, onShutdown }: ShellProps) {
-  const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
-  applyLook(theme.look); // before anything below reads C
-  setSquareCorners(theme.look === "classic");
+  const [theme, setThemeState] = useState<Theme>(DEFAULT_THEME);
+  // C changes before the render that reads it.
+  const setTheme = useCallback((t: Theme) => {
+    applyLook(t.look);
+    setThemeState(t);
+  }, []);
   const classic = theme.look === "classic";
+  // Before the frame that paints the new look.
+  useLayoutEffect(() => setSquareCorners(classic), [classic]);
   const area = { w: width, h: height - taskbarHeight(classic) };
   const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -394,7 +390,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
   }, []);
   (wm as WM & { sync(s: WMState): void }).sync(state);
 
-  const themeState = useMemo(() => ({ theme, setTheme }), [theme]);
+  const themeState = useMemo(() => ({ theme, setTheme }), [theme, setTheme]);
 
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
@@ -438,16 +434,9 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
             </View>
             {state.wins
               .filter((w) => !w.minimized)
-              .map((w) => {
-                const a = app(w.app);
-                const max = w.maximized;
-                const inner = contentSize(classic, max ? area.w : w.w, max ? area.h : w.h);
-                return (
-                  <Window key={w.id} win={w} active={state.focus === w.id} area={area} icon={a.icon} look={theme.look}>
-                    <AppContent id={w.id} appId={w.app} width={inner.w} height={inner.h} look={theme.look} />
-                  </Window>
-                );
-              })}
+              .map((w) => (
+                <Window key={w.id} win={w} active={state.focus === w.id} areaW={area.w} areaH={area.h} look={theme.look} />
+              ))}
           </View>
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}

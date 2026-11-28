@@ -210,7 +210,6 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] `numberOfLines` on Text: extra lines dropped, the last cut short with "…"
 - [ ] Layout results are still read back by walking the whole tree after every commit (`readLayout`, then `diff`): cheap, but could follow Yoga's `hasNewLayout` and the dirty boxes only
 - [ ] `verify`'s overflow check sees the windows the script opens: all of them in the classic look, only some in modern
-- [ ] `Window`'s `memo` never helps: `area` is a new object and `children` a new element on every Shell render, so dragging re-renders every window
 - [ ] Damage rectangles merge when they touch, so two small changes at opposite corners of the screen still repaint separately, but a change next to a large one repaints their bounding box
 - [x] Input: PS/2 keyboard and mouse (wheel) and QEMU's vmmouse, interrupt-driven, in TypeScript; react-fb events (`onMouseDown/Up/Move/Enter/Leave`, `onClick`, `onDoubleClick`, `onWheel`, `onKeyDown/Up`, focus, `autoFocus`, `focusScope`); the mouse pointer is drawn over the screen in C (`fbCursor`)
 - [x] Real time: TSC calibrated with the PIT, RTC wall clock; the event loop runs in real time when interactive
@@ -229,7 +228,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Phase 2b, part 2: a frame loop: commits only move the focus and schedule a frame (at most 60 a second), which lays out, repaints and presents once however many commits came before it (react-fb's `onFrame` stats, Monitor's Frames row)
 - [ ] Input between a commit and its frame hits boxes where the last frame put them (up to 17 ms old)
 - [ ] Layers: the start menu could be one; a surface is kept at its box's size (a window resized pixel by pixel reallocates each time); at most 255 surfaces
-- [ ] Phase 3: window manager state in an external store (dragging moves the surface, the state changes on release), the theme through context instead of mutating `C` in render (no more `look` props), a shared kit (ScrollView on real overflow, tables with flexible columns)
+- [x] Phase 3, part 1: `Window`'s memo works (plain-valued props; it renders its app itself), so a drag re-renders only the window being dragged; the look changes `C` when it is set and squares corners in a layout effect, not as side effects of rendering
+- [ ] Phase 3, rest: dragging could move the window's surface without rendering at all (window manager state in an external store, changed on release); colors from context (`useColors()`) instead of the mutable `C`, which needs `look` props to re-render memoized content; ScrollView on Yoga's `overflow: scroll`
 - [x] TrueType text: DejaVu Sans through stb_truetype, antialiased, kerned, with a glyph cache; `fontSize` style in react-fb, which wraps text by measured pixel widths
 - [x] Antialiasing: `borderRadius` corners (fill, outline, gradients), shadows and the mouse pointer get per-pixel coverage from the shape's signed distance (`fbRoundRect`, `fbShadow`, `fbGradient`'s radius in platform/fb.c)
 - [ ] `shadow` assumes an opaque box: `fbShadow` skips the pixels the box covers, so a translucent box with a shadow shows a hole
