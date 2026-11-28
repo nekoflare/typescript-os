@@ -12,13 +12,13 @@ import type { Problem, Root } from "../react-fb";
 import { Shell } from "./desktop";
 import { log } from "./log";
 import { runScript } from "./script";
-import { recordCommit } from "./stats";
+import { recordFrame } from "./stats";
 import { C } from "./theme";
 
 function describeProblem(p: Problem): string {
-  if (p.kind === "stale") return `commit ${p.commit} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
+  if (p.kind === "stale") return `frame ${p.frame} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
   const sides = (["left", "top", "right", "bottom"] as const).filter((s) => p[s] > 0).map((s) => `${p[s]} px ${s}`);
-  return `commit ${p.commit}: a ${p.box.w}x${p.box.h} box in ${p.where} sticks out ${sides.join(", ")}`;
+  return `frame ${p.frame}: a ${p.box.w}x${p.box.h} box in ${p.where} sticks out ${sides.join(", ")}`;
 }
 
 export function desktop(): void {
@@ -35,12 +35,12 @@ export function desktop(): void {
     if (!scripted) powerOff();
     else if (root !== null) root.unmount();
   };
-  // Checking every commit's repaint against a full one is slow, so only the
+  // Checking every frame's repaint against a full one is slow, so only the
   // scripted boot does it, or one with -fw_cfg opt/jsos/verify.
   const verify = scripted || bootOption("verify") !== undefined;
   root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} />, {
     background: C.crust,
-    onCommit: (st) => recordCommit(st, s.width * s.height),
+    onFrame: (st) => recordFrame(st, s.width * s.height),
     verify: verify ? (p) => log("render", describeProblem(p)) : undefined,
   });
   if (scripted) {

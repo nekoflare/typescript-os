@@ -1,6 +1,6 @@
 // A React renderer for the framebuffer (./fb), on react-reconciler. Host
 // components, styled with a `style` prop (colors are 0xRRGGBB, sizes pixels):
-//   <View style>children</View>   a box laid out with a flexbox subset
+//   <View style>children</View>   a box, laid out with flexbox
 //   <Text style>strings</Text>    text in the kernel's TrueType fonts, shaped
 //                                 (any script, bidi) and wrapped at spaces;
 //                                 <Text> inside <Text> is a span (only its
@@ -8,8 +8,9 @@
 //                                 count)
 // Layout is flexbox, by Yoga (./layout): every <View> and outermost <Text>
 // is a Yoga node, styled from its style prop, and a <Text> is measured by
-// wrapping its text. After each commit Yoga lays out what changed, and only
-// what changed is repainted: every box remembers the rectangle it was last drawn at, and a
+// wrapping its text. Commits don't draw: they schedule a frame (at most 60 a
+// second), in which Yoga lays out what changed, and only what changed is
+// repainted: every box remembers the rectangle it was last drawn at, and a
 // box that moved, resized, changed style or text, appeared or went away
 // marks its old and new rectangles damaged. Each damaged rectangle is
 // repainted by drawing the whole tree clipped to it, so overlapping boxes
@@ -47,7 +48,7 @@ import {
 } from "./fb";
 import type { FontFamily } from "./fb";
 import { clear, compose, freeSurface, gradient, newSurface, shadow, target } from "./fb";
-import { performance, queueMicrotask } from "./globals";
+import { performance, queueMicrotask, setTimeout } from "./globals";
 import { baseHostConfig, renderRoot } from "./react-host";
 import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
 import type { Edges, LayoutNode, LayoutStyle } from "./layout";
@@ -205,12 +206,18 @@ type Layer = {
 };
 type Container = {
   root: Box;
-  commits: number;
-  onCommit: ((stats: CommitStats) => void) | undefined;
+  frames: number;
+  /** A frame is scheduled; when the last one started. */
+  scheduled: boolean;
+  lastFrame: number;
+  onFrame: ((stats: FrameStats) => void) | undefined;
   verify: ((problem: Problem) => void) | undefined;
 };
 
-export type CommitStats = { commit: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
+export type FrameStats = { frame: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
+
+/** How often frames may come: 60 a second. */
+const FRAME_MS = 1000 / 60;
 /**
  * What `verify` finds: pixels a commit left wrong (their bounding box and how
  * many there are), or a box in the flex flow that sticks out of its parent's
@@ -218,8 +225,8 @@ export type CommitStats = { commit: number; rects: number; pixels: number; /** l
  * on each side; `where` is the nearest testID around it.
  */
 export type Problem =
-  | (Rect & { kind: "stale"; commit: number; pixels: number })
-  | { kind: "overflow"; commit: number; where: string; box: Rect; left: number; top: number; right: number; bottom: number };
+  | (Rect & { kind: "stale"; frame: number; pixels: number })
+  | { kind: "overflow"; frame: number; where: string; box: Rect; left: number; top: number; right: number; bottom: number };
 
 const DEFAULT_COLOR = 0xcdd6f4;
 const DEFAULT_BACKGROUND = 0x1e1e2e;
@@ -829,7 +836,7 @@ function paintShadow(r: Rect, depth: number, radius: number, area: Rect): void {
 const overflowing = new WeakSet<Box>();
 
 /** Reports the boxes in the flex flow that stick out of their parent's content box. */
-function checkOverflow(b: Box, where: string, commit: number, report: (p: Problem) => void): void {
+function checkOverflow(b: Box, where: string, frame: number, report: (p: Problem) => void): void {
   if (b.kind !== "view") return;
   if (b.props.testID !== undefined) where = b.props.testID;
   const r = b.rect;
@@ -852,16 +859,31 @@ function checkOverflow(b: Box, where: string, commit: number, report: (p: Proble
       const slack = k.kind === "text" ? 1 : 0;
       if (out.left > slack || out.top > slack || out.right > slack || out.bottom > slack) {
         overflowing.add(k);
-        report({ kind: "overflow", commit, where, box: kr, ...out });
+        report({ kind: "overflow", frame, where, box: kr, ...out });
       }
     }
-    checkOverflow(k, where, commit, report);
+    checkOverflow(k, where, frame, report);
   }
 }
 
+/** After a commit: focus moves, and a frame is scheduled to show it. */
 function commit(c: Container): void {
+  const root = c.root;
+  // Focus moves once the boxes are in the tree (focusFor looks inside them).
+  if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
+  pendingFocus = null;
+  if (focused !== null && !attached(focused, root)) focused = null;
+  if (c.scheduled) return;
+  c.scheduled = true;
+  setTimeout(() => drawFrame(c), Math.max(0, c.lastFrame + FRAME_MS - performance.now()));
+}
+
+/** Lays out what the commits since the last frame changed, and repaints it. */
+function drawFrame(c: Container): void {
   const start = performance.now();
-  c.commits++;
+  c.scheduled = false;
+  c.lastFrame = start;
+  c.frames++;
   const root = c.root;
   if (root.node !== null) calculate(root.node, root.rect.w, root.rect.h, measureText);
   readLayout(root, 0, 0, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
@@ -886,14 +908,10 @@ function commit(c: Container): void {
     paint(root, root.rect, DEFAULT_COLOR, true);
     clip();
     const stale = compare(2);
-    if (stale !== undefined) c.verify({ kind: "stale", ...stale, commit: c.commits });
-    checkOverflow(root, "screen", c.commits, c.verify);
+    if (stale !== undefined) c.verify({ kind: "stale", ...stale, frame: c.frames });
+    checkOverflow(root, "screen", c.frames, c.verify);
   }
-  // Focus moves once the boxes are in the tree (focusFor looks inside them).
-  if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
-  pendingFocus = null;
-  if (focused !== null && !attached(focused, root)) focused = null;
-  if (c.onCommit !== undefined) c.onCommit({ commit: c.commits, rects, pixels, ms });
+  if (c.onFrame !== undefined) c.onFrame({ frame: c.frames, rects, pixels, ms });
   if (layouts.length) {
     const calls = layouts;
     layouts = [];
@@ -1218,10 +1236,10 @@ export type RenderOptions = {
   /** The screen's color where no box is drawn. */
   background?: number;
   onUncaughtError?: (error: unknown) => void;
-  /** Called after each commit with what it repainted. */
-  onCommit?: (stats: CommitStats) => void;
+  /** Called after each frame with what it repainted. */
+  onFrame?: (stats: FrameStats) => void;
   /**
-   * Checks every commit (slow: it repaints the whole screen): called when the
+   * Checks every frame (slow: it repaints the whole screen): called when the
    * incremental repaint left pixels different from a full one, and once for
    * each box that sticks out of its parent.
    */
@@ -1237,7 +1255,7 @@ export function render(element: ReactNode, options: RenderOptions = {}): Root | 
   const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } }, newNode(false));
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   screenRoot = root;
-  const container: Container = { root, commits: 0, onCommit: options.onCommit, verify: options.verify };
+  const container: Container = { root, frames: 0, scheduled: false, lastFrame: -FRAME_MS, onFrame: options.onFrame, verify: options.verify };
   const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
   const fiberRoot = renderRoot(reconciler, container, element, onError);
   return { unmount: () => reconciler.updateContainer(null, fiberRoot, null, null) };

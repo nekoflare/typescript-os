@@ -73,7 +73,7 @@ export function Monitor(_props: AppProps) {
       <Chart values={heap} color={bars.heap} height={54} />
       <View style={{ height: 4 }} />
       <Heading>Renderer</Heading>
-      <Row label="Commits">{`${renderStats.commits}, last repainted ${Math.round(renderStats.repainted * 1000) / 10}% of the screen`}</Row>
+      <Row label="Frames">{`${renderStats.frames}, last repainted ${Math.round(renderStats.repainted * 1000) / 10}% of the screen`}</Row>
       <Row label="Frame time">{`${Math.round(avg * 10) / 10} ms on average`}</Row>
       <Chart values={times.slice(-SAMPLES)} color={bars.frame} height={46} />
       <View style={{ flexDirection: "row", justifyContent: "end" }}>
