@@ -2,17 +2,30 @@
 #ifndef JSOS_EXCEPTION_H
 #define JSOS_EXCEPTION_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "value.h"
 
 // A registered exception handler: the callee-saved registers, stack pointer
 // and resume address of a jsos_setjmp, and the handler registered before it.
-// Compiled `try` blocks keep one on their stack frame; keep the layout in
-// sync with HANDLER_* in compiler/src/codegen.rs.
+// Compiled `try` blocks keep one on their stack frame: the compiler lays it
+// out too, as JSOS_HANDLER_REGS words and then `prev` (Arch::handler_regs in
+// compiler/src/arch.rs, which jsosc's --arch picks; keep them in sync).
+#if defined(__x86_64__)
+#define JSOS_HANDLER_REGS 8  // rbx, rbp, r12-r15, rsp, rip
+#elif defined(__aarch64__)
+#define JSOS_HANDLER_REGS 21  // x19-x28, x29, x30 (lr), sp, d8-d15
+#elif defined(__riscv) && __riscv_xlen == 64
+#define JSOS_HANDLER_REGS 26  // s0-s11, ra, sp, fs0-fs11
+#else
+#error "jsos_handler: the registers jsos_setjmp saves on this architecture (and Arch in compiler/src/arch.rs)"
+#endif
 typedef struct jsos_handler {
-  uint64_t regs[8];  // rbx, rbp, r12..r15, rsp, rip
+  uint64_t regs[JSOS_HANDLER_REGS];
   struct jsos_handler *prev;
 } jsos_handler;
+_Static_assert(offsetof(jsos_handler, prev) == JSOS_HANDLER_REGS * 8, "compiled code finds prev after the registers");
+_Static_assert(sizeof(jsos_handler) == (JSOS_HANDLER_REGS + 1) * 8, "compiled code allocates this many words");
 
 // The innermost registered handler, or 0.
 extern jsos_handler *jsos_handler_top;

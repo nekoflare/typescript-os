@@ -75,7 +75,8 @@ $(JSOSC): FORCE
 # from src/globals.ts. Packages get their production builds.
 # __JSOS_PACKAGES__ is the list of npm packages in the kernel (the Packages
 # app): a first bundle's metafile says what went in (tools/packages.mjs).
-# __JSOS_ARCH__ is the architecture (src/arch.d.ts): x86-64 is the only one yet.
+# __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch: x86-64
+# is the only one yet.
 ARCH := x86_64
 ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral \
 	--external:jsos:intrinsics --inject:build/js/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' \
@@ -91,7 +92,7 @@ build/bundle.js: build/js/main.js package-lock.json build/packages.json
 	$(ESBUILD) --define:__JSOS_PACKAGES__="$$(cat build/packages.json)" --outfile=$@
 
 build/main.ll: build/bundle.js $(JSOSC)
-	$(JSOSC) $< -o $@
+	$(JSOSC) --arch $(ARCH) $< -o $@
 
 build/main.o: build/main.ll
 	$(CLANG) $(CFLAGS) -c $< -o $@
@@ -186,7 +187,7 @@ cases: $(CASES:%=build/cases/%.status)
 
 build/cases/%.ll: $(CASES_DIR)/%.js $(JSOSC)
 	@mkdir -p $(@D)
-	$(JSOSC) $< -o $@
+	$(JSOSC) --arch $(ARCH) $< -o $@
 
 build/cases/%.o: build/cases/%.ll
 	$(CLANG) $(CFLAGS) -c $< -o $@

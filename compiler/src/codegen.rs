@@ -27,6 +27,7 @@ use oxc_syntax::operator::{
 };
 use oxc_syntax::scope::ScopeFlags;
 
+use crate::arch::Arch;
 use crate::constant;
 use crate::ir::{FunctionBuilder, ModuleBuilder};
 use crate::symbols::Symbols;
@@ -222,9 +223,6 @@ const BUILTIN_GLOBALS: &[&str] = &[
     "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
 ];
 
-/// `jsos_handler` (runtime/src/exception.h): 8 saved registers, then `prev`.
-const HANDLER_WORDS: usize = 9;
-const HANDLER_PREV_OFFSET: usize = 64;
 
 /// `JSOS_ATTR_DEFAULT`: writable, enumerable, configurable.
 const ATTR_DEFAULT: u64 = 7;
@@ -578,7 +576,7 @@ struct Loop {
 #[derive(Clone)]
 enum Cleanup {
     /// A `try` block (or a catch block with a finally): unregister its
-    /// handler (an alloca of `HANDLER_WORDS` words).
+    /// handler (an alloca of `Arch::handler_regs` + 1 words).
     Handler(String),
     /// Run the finally block `FnCtx::finallys[i]` on the way out.
     Finally(usize),
@@ -913,6 +911,7 @@ pub struct Compiler<'s> {
     next_fn: usize,
     /// Inline caches made so far (`@.ic.N`, one per `o.name` site).
     next_ic: usize,
+    arch: Arch,
 }
 
 fn c(bits: u64) -> String {
@@ -920,8 +919,9 @@ fn c(bits: u64) -> String {
 }
 
 impl<'s> Compiler<'s> {
-    pub fn new(source: &'s str, scoping: &'s oxc_semantic::Scoping) -> Self {
+    pub fn new(source: &'s str, scoping: &'s oxc_semantic::Scoping, arch: Arch) -> Self {
         Self {
+            arch,
             module: ModuleBuilder::default(),
             source,
             scoping,
@@ -1439,8 +1439,8 @@ impl<'s> Compiler<'s> {
     /// a throw lands (after it was popped). The try code continues in a
     /// new block.
     fn enter_try(&mut self, cx: &mut FnCtx) -> (String, String) {
-        let h = cx.fb.alloca_array("handler", HANDLER_WORDS);
-        let prev = cx.fb.value(&format!("getelementptr i8, ptr {h}, i64 {HANDLER_PREV_OFFSET}"));
+        let h = cx.fb.alloca_array("handler", self.arch.handler_regs() + 1);
+        let prev = self.handler_prev(cx, &h);
         let top = cx.fb.value("load ptr, ptr @jsos_handler_top");
         cx.fb.emit(&format!("store ptr {top}, ptr {prev}"));
         cx.fb.emit(&format!("store ptr {h}, ptr @jsos_handler_top"));
@@ -1453,9 +1453,15 @@ impl<'s> Compiler<'s> {
         (h, landing_l)
     }
 
+    /// `&h->prev`: `jsos_handler` (runtime/src/exception.h) is the saved
+    /// registers, then `prev`.
+    fn handler_prev(&mut self, cx: &mut FnCtx, h: &str) -> String {
+        cx.fb.value(&format!("getelementptr i8, ptr {h}, i64 {}", self.arch.handler_regs() * 8))
+    }
+
     /// Unregister handler `h` (the innermost one).
     fn leave_try(&mut self, cx: &mut FnCtx, h: &str) {
-        let prev = cx.fb.value(&format!("getelementptr i8, ptr {h}, i64 {HANDLER_PREV_OFFSET}"));
+        let prev = self.handler_prev(cx, h);
         let p = cx.fb.value(&format!("load ptr, ptr {prev}"));
         cx.fb.emit(&format!("store ptr {p}, ptr @jsos_handler_top"));
     }

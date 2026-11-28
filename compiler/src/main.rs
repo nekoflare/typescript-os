@@ -1,7 +1,8 @@
 //! jsosc: ahead-of-time compiler from JavaScript to LLVM IR.
 //!
-//! Usage: jsosc <input.js> [-o <output.ll>]
+//! Usage: jsosc [--arch x86_64|aarch64|riscv64] <input.js> [-o <output.ll>]
 
+mod arch;
 mod codegen;
 mod constant;
 mod fastpath;
@@ -36,12 +37,27 @@ fn report<'d>(input: &str, source: &str, diagnostics: impl Iterator<Item = &'d o
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] <input.js> [-o <output.ll>]";
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut arch = arch::Arch::X86_64;
+    if let Some(i) = args.iter().position(|a| a == "--arch") {
+        let Some(name) = args.get(i + 1) else {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        };
+        let Some(a) = arch::Arch::from_name(name) else {
+            let names: Vec<&str> = arch::Arch::ALL.iter().map(|a| a.name()).collect();
+            eprintln!("jsosc: unknown architecture `{name}` (known: {})", names.join(", "));
+            return ExitCode::from(2);
+        };
+        arch = a;
+        args.drain(i..i + 2);
+    }
     let (input, output) = match args.as_slice() {
         [input] => (input.clone(), None),
         [input, flag, output] if flag == "-o" => (input.clone(), Some(output.clone())),
         _ => {
-            eprintln!("usage: jsosc <input.js> [-o <output.ll>]");
+            eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -69,7 +85,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     let scoping = semantic.semantic.into_scoping();
-    let ir = match codegen::Compiler::new(&source, &scoping).compile(&parsed.program) {
+    let ir = match codegen::Compiler::new(&source, &scoping, arch).compile(&parsed.program) {
         Ok(ir) => ir,
         Err(e) => {
             let (line, col) = line_col(&source, e.span.start);
