@@ -2,20 +2,35 @@
 # npm packages it imports --jsosc--> LLVM IR --clang--> ELF, then a Limine ISO
 # bootable from BIOS and UEFI.
 #
-#   make          build/jsos.iso
+# ARCH=x86_64 (the default) builds into build/. ARCH=aarch64 or riscv64 build
+# into build/ARCH/, an ISO for UEFI only, which `make run` boots in QEMU's
+# virt machine (TCG) with QEMU's edk2 firmware, and a Linux boot protocol
+# Image too. They don't build yet: the platform layer is x86-64's (its
+# #errors say what each needs), and the C++ uses the host's libstdc++ headers.
+#
+#   make          build/jsos.iso (build/ARCH/jsos.iso)
 #   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
+#   make image    aarch64, riscv64: build/ARCH/Image, for the Linux boot protocol
+#                 (a bootloader, or QEMU's -kernel, loads it and jumps to its start)
+#   make run-image  boot that Image in QEMU, by QEMU's own loader
+#
+# QEMU runs as $(QEMU) $(QEMUFLAGS) and a boot medium: QEMUFLAGS is the
+# machine and its devices (make QEMUFLAGS=... to change them), the medium the
+# firmware and the ISO, or the Image.
 #   make test     boot it headless and compare the serial output with test.expected
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
-# Needs clang, ld.lld, llvm-split, xorriso, qemu-system-x86_64 with KVM, curl,
+# Needs clang, ld.lld, llvm-split, llvm-objcopy (the Image), xorriso,
+# qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
 # the host's libstdc++ headers (for the C++: Yoga) and `npm install` here for
 # tsc and esbuild. Limine comes from its binary release, downloaded into build/.
 
 CLANG ?= clang
 CLANGXX ?= clang++
 LINKER ?= ld.lld
+OBJCOPY ?= llvm-objcopy
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json gc
 PLATFORM := boot libc fb font machine hw irq
@@ -23,11 +38,70 @@ PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
 
-# Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
+ARCH ?= x86_64
+ifeq ($(ARCH),x86_64)
+B := build
+# The kernel is linked in the top 2 GiB (Limine's higher half): the kernel
+# code model. No red zone: interrupts land on the kernel's stack.
 CPU := x86-64-v3
-CFLAGS := --target=x86_64-unknown-none-elf -march=$(CPU) -O2 -g \
+ARCH_FLAGS := -march=$(CPU) -mno-red-zone -mcmodel=kernel
+THINLTO_ARCH := -mllvm -mcpu=$(CPU) -mllvm -code-model=kernel
+EFI_LOADER := BOOTX64.EFI
+QEMU ?= qemu-system-x86_64
+# KVM only (the host CPU must have x86-64-v3); no TCG.
+QEMU_CPU := host
+QEMUFLAGS ?= -M q35 -m 512M -enable-kvm -cpu '$(QEMU_CPU)' -no-reboot
+# SeaBIOS, QEMU's default, boots the ISO's BIOS side.
+QEMU_FIRMWARE :=
+qemu_cdrom = -cdrom $(1)
+# isa-debug-exit lets the kernel end QEMU (tests); `make run` leaves it out so
+# the window stays up with what the kernel drew.
+QEMU_TEST_DEVICES := -device isa-debug-exit,iobase=0xf4,iosize=0x04
+else ifeq ($(ARCH),aarch64)
+B := build/$(ARCH)
+# The small code model is PC-relative (±4 GiB), so it works in the higher
+# half too; AAPCS64 has no red zone.
+ARCH_FLAGS := -march=armv8-a
+THINLTO_ARCH := -mllvm -mcpu=generic
+EFI_LOADER := BOOTAA64.EFI
+QEMU ?= qemu-system-aarch64
+# ramfb: a framebuffer edk2 hands to Limine (UEFI GOP).
+QEMUFLAGS ?= -M virt -cpu max -m 512M -no-reboot -device ramfb
+# QEMU finds -bios files in its own firmware directories.
+QEMU_FIRMWARE := -bios edk2-aarch64-code.fd
+else ifeq ($(ARCH),riscv64)
+B := build/$(ARCH)
+# medany: PC-relative within ±2 GiB, wherever the kernel is.
+ARCH_FLAGS := -march=rv64gc -mabi=lp64d -mcmodel=medany
+THINLTO_ARCH := -mllvm -mattr=+m,+a,+f,+d,+c
+EFI_LOADER := BOOTRISCV64.EFI
+QEMU ?= qemu-system-riscv64
+QEMUFLAGS ?= -M virt -cpu rv64 -m 512M -no-reboot -device ramfb
+# edk2 runs from pflash on top of OpenSBI (QEMU's default -bios). A pflash
+# drive takes a path, not a name QEMU looks up: the first of QEMU's firmware
+# directories that has it (make EDK2_RISCV=... for another).
+EDK2_RISCV ?= $(firstword $(wildcard $(addsuffix /edk2-riscv-code.fd,$(shell $(QEMU) -L help 2>/dev/null))))
+QEMU_FIRMWARE = -drive if=pflash,format=raw,unit=0,readonly=on,file=$(B)/edk2-riscv-code.fd
+QEMU_FIRMWARE_FILES := $(B)/edk2-riscv-code.fd
+else
+$(error ARCH=$(ARCH): x86_64, aarch64 or riscv64)
+endif
+ifneq ($(ARCH),x86_64)
+# The virt machines have no IDE: the ISO is a SCSI CD-ROM.
+qemu_cdrom = -drive if=none,id=boot,format=raw,media=cdrom,readonly=on,file=$(1) \
+	-device virtio-scsi-pci -device scsi-cd,drive=boot
+# No isa-debug-exit: nothing ends QEMU yet (TODO.md).
+QEMU_TEST_DEVICES :=
+endif
+# The boot media: the firmware and the Limine ISO, or the Linux-protocol Image
+# (QEMU's loader puts it in RAM and jumps to it: no firmware).
+QEMU_ISO = $(QEMU_FIRMWARE) $(call qemu_cdrom,$(B)/jsos.iso)
+QEMU_IMAGE = -kernel $(B)/Image
+
+# Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
+CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-mno-red-zone -mcmodel=kernel -fno-omit-frame-pointer -Wall -Wextra -Wno-override-module
+	-fno-omit-frame-pointer -Wall -Wextra -Wno-override-module
 # C++ (Yoga and its glue): the host's libstdc++ headers, so a Linux target
 # (the same ABI), and none of what needs a C++ runtime: exceptions, RTTI,
 # thread-safe statics (platform/cxx.cpp has the rest). No static constructors
@@ -35,33 +109,25 @@ CFLAGS := --target=x86_64-unknown-none-elf -march=$(CPU) -O2 -g \
 # (Gentoo's clang, through a force-included header that only defines it when
 # it isn't defined yet) get glibc's inline stdio wrappers, which call __*_chk
 # functions the kernel doesn't have and clash with platform/cxx.cpp's vfprintf.
-CXXFLAGS := --target=x86_64-unknown-linux-gnu -std=c++20 -march=x86-64-v3 -O2 -g -DNDEBUG -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
+CXXFLAGS := --target=$(ARCH)-unknown-linux-gnu -std=c++20 $(ARCH_FLAGS) -O2 -g -DNDEBUG -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
 	-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-asynchronous-unwind-tables \
 	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-mno-red-zone -mcmodel=kernel -fno-omit-frame-pointer -Wall -Wextra -I $(YOGA_DIR)
-LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 -T linker.ld
-
-# KVM only (the host CPU must have x86-64-v3); no TCG.
-# isa-debug-exit lets the kernel end QEMU (tests); `make run` leaves it out so
-# the window stays up with what the kernel drew.
-QEMU_CPU := host
-QEMU_VM = qemu-system-x86_64 -M q35 -m 512M -enable-kvm -cpu '$(QEMU_CPU)' -no-reboot
-QEMU_BASE = $(QEMU_VM) -device isa-debug-exit,iobase=0xf4,iosize=0x04
-QEMU = $(QEMU_BASE) -cdrom build/jsos.iso
+	-fno-omit-frame-pointer -Wall -Wextra -I $(YOGA_DIR)
+LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000
 
 # `cargo test` (compiler/tests/boot.rs) passes its own jsosc and no-op BUILD_JSOSC.
 JSOSC ?= ../compiler/target/debug/jsosc
 BUILD_JSOSC ?= cargo build --quiet --manifest-path ../compiler/Cargo.toml
-RUNTIME_OBJS := $(RUNTIME:%=build/runtime/%.o) $(PLATFORM:%=build/platform/%.o)
-OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=build/platform/%.o) $(YOGA:%=build/yoga/%.o) build/main.o
+RUNTIME_OBJS := $(RUNTIME:%=$(B)/runtime/%.o) $(PLATFORM:%=$(B)/platform/%.o)
+OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%.o) $(B)/main.o
 
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run test perf cases clean FORCE
+.PHONY: all run image run-image test perf cases clean FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .iso).
 .SECONDARY:
-all: build/jsos.iso
+all: $(B)/jsos.iso
 
 # From scratch: a deleted source's old .js would otherwise stay and still be
 # bundled (apps/minesweeper.js shadowed apps/minesweeper/index.js).
@@ -79,23 +145,21 @@ $(JSOSC): FORCE
 # from src/globals.ts. Packages get their production builds.
 # __JSOS_PACKAGES__ is the list of npm packages in the kernel (the Packages
 # app): a first bundle's metafile says what went in (tools/packages.mjs).
-# __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch: x86-64
-# is the only one yet.
-ARCH := x86_64
+# __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch.
 ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral \
 	--external:jsos:intrinsics --inject:build/js/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' \
 	--define:process.env.NODE_ENV='"production"' --main-fields=module,main --log-level=warning
 
-build/meta.json: build/js/main.js package-lock.json
-	$(ESBUILD) --define:__JSOS_PACKAGES__=null --metafile=$@ --outfile=build/bundle-probe.js
+$(B)/meta.json: build/js/main.js package-lock.json
+	$(ESBUILD) --define:__JSOS_PACKAGES__=null --metafile=$@ --outfile=$(B)/bundle-probe.js
 
-build/packages.json: build/meta.json tools/packages.mjs package-lock.json
+$(B)/packages.json: $(B)/meta.json tools/packages.mjs package-lock.json
 	node tools/packages.mjs $< > $@
 
-build/bundle.js: build/js/main.js package-lock.json build/packages.json
-	$(ESBUILD) --define:__JSOS_PACKAGES__="$$(cat build/packages.json)" --outfile=$@
+$(B)/bundle.js: build/js/main.js package-lock.json $(B)/packages.json
+	$(ESBUILD) --define:__JSOS_PACKAGES__="$$(cat $(B)/packages.json)" --outfile=$@
 
-build/main.ll: build/bundle.js $(JSOSC)
+$(B)/main.ll: $(B)/bundle.js $(JSOSC)
 	$(JSOSC) --arch $(ARCH) $< -o $@
 
 # main.ll is the whole kernel in one module (~60 MB of IR), which clang -O2
@@ -109,18 +173,18 @@ build/main.ll: build/bundle.js $(JSOSC)
 #
 # ThinLTO's code generation sees none of clang's flags, so the CPU and code
 # model go to it through -mllvm (jsosc's functions carry noredzone and the
-# frame pointer themselves). build/main-split.cfg changes with MAIN_SPLIT, so
+# frame pointer themselves). main-split.cfg changes with MAIN_SPLIT, so
 # main.o follows.
 MAIN_SPLIT ?= 16
 LLVM_SPLIT ?= llvm-split
-MAIN_SPLIT_DIR := build/main-split
-THINLTO_FLAGS := -mllvm -mcpu=$(CPU) -mllvm -code-model=kernel -mllvm -import-instr-limit=1000
+MAIN_SPLIT_DIR := $(B)/main-split
+THINLTO_FLAGS := $(THINLTO_ARCH) -mllvm -import-instr-limit=1000
 
-build/main-split.cfg: FORCE
+$(B)/main-split.cfg: FORCE
 	@mkdir -p $(@D)
 	@echo '$(MAIN_SPLIT)' | cmp -s - $@ || echo '$(MAIN_SPLIT)' > $@
 
-build/main.o: build/main.ll build/main-split.cfg
+$(B)/main.o: $(B)/main.ll $(B)/main-split.cfg
 ifeq ($(MAIN_SPLIT),1)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 else
@@ -132,27 +196,27 @@ else
 	rm -rf $(MAIN_SPLIT_DIR)
 endif
 
-build/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
+$(B)/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-build/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico) $(wildcard ../runtime/src/*.h)
+$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-build/platform/%.o: platform/%.cpp $(wildcard platform/*.h) $(wildcard ../runtime/src/*.h) $(shell find $(YOGA_DIR) -name '*.h')
+$(B)/platform/%.o: platform/%.cpp $(wildcard platform/*.h) $(wildcard ../runtime/src/*.h) $(shell find $(YOGA_DIR) -name '*.h')
 	@mkdir -p $(@D)
 	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
 
 # Yoga's own code, as it is upstream.
-build/yoga/%.o: CXXFLAGS += -Wno-unused-parameter
-build/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h')
+$(B)/yoga/%.o: CXXFLAGS += -Wno-unused-parameter
+$(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h')
 	@mkdir -p $(@D)
 	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
 
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
 # doubles in XMM registers: irq.c mustn't touch them.
-build/platform/irq.o: CFLAGS += -mgeneral-regs-only
+$(B)/platform/irq.o: CFLAGS += -mgeneral-regs-only
 
 # Limine's binary release, pinned and checked; its `limine` tool (for
 # bios-install) is built from the limine.c it ships.
@@ -171,71 +235,116 @@ $(LIMINE):
 	rm $(LIMINE_DIR).tar.xz
 	$(MAKE) -C $(LIMINE_DIR) CC='$(CLANG)' limine
 
-build/jsos.elf: $(OBJS) linker.ld
-	$(LINKER) $(LDFLAGS) $(OBJS) -o $@
+# QEMU's riscv64 virt machine takes edk2 as a 32 MiB pflash image.
+$(B)/edk2-riscv-code.fd: $(EDK2_RISCV)
+	@[ -n '$<' ] || { echo "no edk2-riscv-code.fd in QEMU's firmware directories: make EDK2_RISCV=..."; exit 1; }
+	@mkdir -p $(@D)
+	cp $< $@ && truncate -s 32M $@
+
+# linker.ld and linker-image.ld lay out the same sections (sections.ld).
+$(B)/jsos.elf: $(OBJS) linker.ld sections.ld
+	@mkdir -p $(@D)
+	$(LINKER) $(LDFLAGS) -T linker.ld $(OBJS) -o $@
+
+# The Linux boot protocol's Image (aarch64, riscv64): the kernel as a flat
+# file, starting with the header the protocol defines (platform/ARCH/image.S),
+# which branches to jsos_linux_entry. That entry, with the MMU off and the
+# device tree's address in a register, is the port's to write (TODO.md).
+ifeq ($(ARCH),x86_64)
+image run-image:
+	@echo "make $@: the Linux boot protocol route is aarch64's and riscv64's (ARCH=aarch64)"; exit 1
+else
+$(B)/platform/image.o: platform/$(ARCH)/image.S
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) -c $< -o $@
+
+$(B)/jsos-image.elf: $(OBJS) $(B)/platform/image.o linker-image.ld sections.ld
+	@mkdir -p $(@D)
+	$(LINKER) $(LDFLAGS) -T linker-image.ld $(B)/platform/image.o $(OBJS) -o $@
+
+$(B)/Image: $(B)/jsos-image.elf
+	$(OBJCOPY) -O binary $< $@
+
+image: $(B)/Image
+
+run-image: $(B)/Image
+	$(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -serial stdio
+endif
 
 # $(call make_iso,ELF,STAGING_DIR,ISO)
 define make_iso
 	rm -rf $(2)
 	mkdir -p $(2)/boot/limine $(2)/EFI/BOOT
 	cp $(1) $(2)/boot/jsos.elf
-	cp limine.conf $(LIMINE_DIR)/limine-bios.sys $(LIMINE_DIR)/limine-bios-cd.bin \
-		$(LIMINE_DIR)/limine-uefi-cd.bin $(2)/boot/limine/
-	cp $(LIMINE_DIR)/BOOTX64.EFI $(2)/EFI/BOOT/
+	cp limine.conf $(LIMINE_DIR)/limine-uefi-cd.bin $(2)/boot/limine/
+	cp $(LIMINE_DIR)/$(EFI_LOADER) $(2)/EFI/BOOT/
+$(if $(filter x86_64,$(ARCH)),$(make_iso_bios),$(make_iso_uefi))
+	rm -rf $(2)
+endef
+
+# x86-64: BIOS (El Torito, then limine bios-install) and UEFI.
+define make_iso_bios
+	cp $(LIMINE_DIR)/limine-bios.sys $(LIMINE_DIR)/limine-bios-cd.bin $(2)/boot/limine/
 	xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin \
 		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
 		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
 		-efi-boot-part --efi-boot-image --protective-msdos-label \
 		$(2) -o $(3)
 	$(LIMINE) bios-install $(3) 2>/dev/null
-	rm -rf $(2)
 endef
 
-build/jsos.iso: build/jsos.elf limine.conf $(LIMINE)
-	$(call make_iso,build/jsos.elf,build/iso,$@)
+# Elsewhere: UEFI only.
+define make_iso_uefi
+	xorriso -as mkisofs -quiet -R -r -J -hfsplus -apm-block-size 2048 \
+		--efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image \
+		--protective-msdos-label $(2) -o $(3)
+endef
+
+$(B)/jsos.iso: $(B)/jsos.elf limine.conf $(LIMINE)
+	$(call make_iso,$(B)/jsos.elf,$(B)/iso,$@)
 
 # The RTC keeps local time so the taskbar clock shows it.
-run: build/jsos.iso
-	$(QEMU_VM) -cdrom build/jsos.iso -serial stdio -rtc base=localtime
+run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
+	$(QEMU) $(QEMUFLAGS) $(QEMU_ISO) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
 test perf: QEMU_CPU := host,model-id=jsOS test CPU
-QEMU_TEST = $(QEMU) -fw_cfg name=opt/jsos/script,string=1
+QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
-test: build/jsos.iso
-	timeout 120 $(QEMU_TEST) -display none -serial file:build/serial.txt; \
-		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat build/serial.txt; exit 1; }
-	diff -u test.expected build/serial.txt
+test: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
+	timeout 120 $(QEMU_TEST) -display none -serial file:$(B)/serial.txt; \
+		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/serial.txt; exit 1; }
+	diff -u test.expected $(B)/serial.txt
 
 # The scripted session without the repaint checks, and where its time went.
-perf: build/jsos.iso
-	timeout 120 $(QEMU_TEST) -fw_cfg name=opt/jsos/perf,string=1 -display none -serial file:build/perf.txt; \
-		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat build/perf.txt; exit 1; }
-	grep '^perf:' build/perf.txt
+perf: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
+	timeout 120 $(QEMU_TEST) -fw_cfg name=opt/jsos/perf,string=1 -display none -serial file:$(B)/perf.txt; \
+		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/perf.txt; exit 1; }
+	grep '^perf:' $(B)/perf.txt
 
 # Test cases: each is a whole program importing only jsos:intrinsics, so it
 # skips tsc and esbuild. A timeout writes no status, so it is retried.
-cases: $(CASES:%=build/cases/%.status)
+cases: $(CASES:%=$(B)/cases/%.status)
 
-build/cases/%.ll: $(CASES_DIR)/%.js $(JSOSC)
+$(B)/cases/%.ll: $(CASES_DIR)/%.js $(JSOSC)
 	@mkdir -p $(@D)
 	$(JSOSC) --arch $(ARCH) $< -o $@
 
-build/cases/%.o: build/cases/%.ll
+$(B)/cases/%.o: $(B)/cases/%.ll
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-build/cases/%.elf: build/cases/%.o $(RUNTIME_OBJS) linker.ld
-	$(LINKER) $(LDFLAGS) $(RUNTIME_OBJS) $< -o $@
+$(B)/cases/%.elf: $(B)/cases/%.o $(RUNTIME_OBJS) linker.ld sections.ld
+	$(LINKER) $(LDFLAGS) -T linker.ld $(RUNTIME_OBJS) $< -o $@
 
-build/cases/%.iso: build/cases/%.elf limine.conf $(LIMINE)
-	$(call make_iso,$<,build/cases/$*.isodir,$@)
+$(B)/cases/%.iso: $(B)/cases/%.elf limine.conf $(LIMINE)
+	$(call make_iso,$<,$(B)/cases/$*.isodir,$@)
 
-build/cases/%.status: build/cases/%.iso
-	timeout 60 $(QEMU_BASE) -cdrom $< -display none -serial file:build/cases/$*.serial; \
+$(B)/cases/%.status: $(B)/cases/%.iso $(QEMU_FIRMWARE_FILES)
+	timeout 60 $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_FIRMWARE) $(call qemu_cdrom,$<) -display none -serial file:$(B)/cases/$*.serial; \
 		status=$$?; [ $$status -ne 124 ] || { echo "$*: QEMU timed out"; exit 1; }; echo $$status > $@
 
 clean:
-	rm -rf build
+	rm -rf $(B)

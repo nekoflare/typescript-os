@@ -28,6 +28,8 @@ The kernel (needs clang, ld.lld, xorriso, curl and QEMU with KVM on an x86-64-v3
     make test           # boot headless and compare the serial output with test.expected
     make cases          # boot each tests/cases/*.js as its own kernel (build/cases/NAME.serial)
 
+`make ARCH=aarch64` (or `riscv64`) builds into `build/ARCH/` for UEFI, `make ARCH=aarch64 run` boots it in QEMU's `virt` machine with QEMU's edk2, and `make ARCH=aarch64 image`/`run-image` is the Linux boot protocol route (QEMU's `-kernel`). `QEMUFLAGS=...` changes QEMU's machine and devices. Neither architecture builds a working kernel yet (see TODO.md).
+
 Hardware/host functions come from the special module `jsos:intrinsics`
 (currently `print`, which writes ToString of its argument and a newline, and `gc`, which forces a collection). `async`, `await` and `Promise` compile to a runtime trap.
 
