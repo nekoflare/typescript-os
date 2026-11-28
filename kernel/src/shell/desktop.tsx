@@ -256,10 +256,16 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
     { id: "about", label: "Help" },
   ];
   const menuH = 2 * 3 + item * (top.length + 2) + 8;
+  // The menu stays put on the taskbar whatever opens beside it: were it
+  // stretched to a taller submenu, it would ride up under the pointer, hover a
+  // different item, close the submenu, drop back, and so on. The submenu
+  // starts level with Programs, or ends level with the menu's foot when it is
+  // taller, as far up as it has to go.
+  const listH = APPS.length * 26 + 2 * 3;
   return (
     <View
       testID="start-menu"
-      style={{ position: "absolute", left: 2, bottom: CLASSIC_TASKBAR_H - 2, flexDirection: "row" }}
+      style={{ position: "absolute", left: 2, bottom: CLASSIC_TASKBAR_H - 2, flexDirection: "row", alignItems: "end" }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       <View style={{ width: 200, height: menuH, backgroundColor: C.base, bevel: "window", padding: 1, flexDirection: "row" }}>
@@ -280,7 +286,7 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
         </View>
       </View>
       {programs ? (
-        <View testID="menu-programs-list" style={{ width: 210, backgroundColor: C.base, bevel: "window", padding: 1 }}>
+        <View testID="menu-programs-list" style={{ width: 210, alignSelf: listH > menuH ? "end" : "start", backgroundColor: C.base, bevel: "window", padding: 1 }}>
           {APPS.map((a) => (
             <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={18} />} onClick={launch(a.id)} />
           ))}
