@@ -11,7 +11,7 @@ import { address, className, describeBars, deviceName, pciDevices, vendorName } 
 import type { PciFunction } from "../../hw/pci";
 import type { AppProps } from "../apps";
 import { C, mix, useClassic, useTheme } from "../theme";
-import { Row, ScrollView, cardStyle } from "../ui";
+import { Row, ScrollView, cardEdges, cardStyle, scrollContentWidth } from "../ui";
 
 const PINS = ["", "INTA#", "INTB#", "INTC#", "INTD#"];
 const hex4 = (v: number) => hex(v, 4).slice(2);
@@ -26,9 +26,10 @@ function Chip({ text, color }: { text: string; color: number }) {
 
 function Device({ f, width }: { f: PciFunction; width: number }) {
   const { theme } = useTheme();
-  const w = width - 20;
+  const classic = useClassic();
+  const w = width - 20 - cardEdges(classic);
   return (
-    <View testID={`pci-${address(f)}`} style={{ ...cardStyle(useClassic()), padding: 10, gap: 3 }}>
+    <View testID={`pci-${address(f)}`} style={{ ...cardStyle(classic), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ fontFamily: "monospace", fontSize: 13, color: theme.accent }}>{address(f).slice(5)}</Text>
         <Text style={{ fontWeight: "bold" }}>{className(f)}</Text>
@@ -78,7 +79,7 @@ function Interrupts({ width }: { width: number }) {
           <View style={{ width: 96 }}>
             <Text style={{ fontWeight: "bold", fontSize: 14 }}>{s.name}</Text>
           </View>
-          <View style={{ width: Math.max(40, width - 260) }}>
+          <View style={{ width: Math.max(40, width - 256) }}>
             <Text style={{ color: C.subtext, fontSize: 14 }}>{s.source}</Text>
           </View>
           <View style={{ width: 80, alignItems: "end" }}>
@@ -113,7 +114,8 @@ export function Devices({ width }: AppProps) {
   const { theme } = useTheme();
   const a = acpi();
   const devs = pciDevices();
-  const w = width - 34;
+  // The content's width: the window's, less the padding around and inside the ScrollView and its bar.
+  const w = scrollContentWidth(width - 16, useClassic()) - 12;
   return (
     <View style={{ flexGrow: 1, padding: 8 }}>
       <ScrollView testID="devices">

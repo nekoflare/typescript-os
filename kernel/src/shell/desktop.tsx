@@ -3,6 +3,7 @@
 import { wallClock } from "jsos:intrinsics";
 import { memo, useEffect, useMemo, useReducer, useState } from "react";
 import type { ReactNode } from "react";
+import { font, textWidth } from "../fb";
 import { Text, View, setSquareCorners } from "../react-fb";
 import type { KeyEvent } from "../react-fb";
 import { APPS, app } from "./apps";
@@ -88,9 +89,29 @@ function Clock() {
   );
 }
 
-type TaskbarProps = { state: WMState; menuOpen: boolean; toggleMenu: () => void; wm: WM };
+type TaskbarProps = { width: number; state: WMState; menuOpen: boolean; toggleMenu: () => void; wm: WM };
 
-function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
+/**
+ * How wide each window's taskbar button is: buttons get narrower as windows
+ * open, so the clock stays on screen (boxes in a row don't shrink by
+ * themselves yet). `reserved` is what the start button, the clock and the
+ * gaps take.
+ */
+function taskButtonWidth(width: number, count: number, widest: number, reserved: number, gap: number): number {
+  return Math.max(48, Math.min(widest, Math.floor((width - reserved) / Math.max(1, count)) - gap));
+}
+
+/** `s`, cut short with an ellipsis if it is wider than `room` pixels in this font. */
+function ellipsize(s: string, room: number, size: number, bold: boolean): string {
+  const f = font("sans-serif", bold, false);
+  if (textWidth(s, size, f) <= room) return s;
+  let n = s.length - 1;
+  while (n > 0 && textWidth(s.slice(0, n) + "…", size, f) > room) n--;
+  return s.slice(0, n) + "…";
+}
+
+function ClassicTaskbar({ width, state, menuOpen, toggleMenu, wm }: TaskbarProps) {
+  const each = taskButtonWidth(width, state.wins.length, 160, 170, 4);
   return (
     <View style={{ height: CLASSIC_TASKBAR_H, backgroundColor: C.base, bevel: "thin" }}>
       <View style={{ flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 4, paddingX: 2 }}>
@@ -116,7 +137,7 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
               testID={`task-${w.app}`}
               style={{
                 height: 22,
-                width: 160,
+                width: each,
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 4,
@@ -127,7 +148,7 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
               onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
             >
               <AppIcon icon={app(w.app).icon} size={14} />
-              <Text style={{ fontSize: 12, fontWeight: active ? "bold" : "normal" }}>{w.title.length > 18 ? w.title.slice(0, 17) + "…" : w.title}</Text>
+              <Text style={{ fontSize: 12, fontWeight: active ? "bold" : "normal" }}>{ellipsize(w.title, each - 30, 12, active)}</Text>
             </View>
           );
         })}
@@ -141,7 +162,8 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
 function Taskbar(props: TaskbarProps) {
   const { theme } = useTheme();
   if (theme.look === "classic") return <ClassicTaskbar {...props} />;
-  const { state, menuOpen, toggleMenu, wm } = props;
+  const { width, state, menuOpen, toggleMenu, wm } = props;
+  const each = taskButtonWidth(width, state.wins.length, 168, 250, 6);
   return (
     <View
       style={{
@@ -175,10 +197,10 @@ function Taskbar(props: TaskbarProps) {
             onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
             color={active ? C.surface1 : C.surface0}
             textColor={w.minimized ? C.overlay1 : C.text}
-            style={{ height: 34, flexDirection: "row", gap: 8, paddingX: 10, borderRadius: 8, width: 168, justifyContent: "start" }}
+            style={{ height: 34, flexDirection: "row", gap: 8, paddingX: 10, borderRadius: 8, width: each, justifyContent: "start" }}
           >
             <AppIcon icon={app(w.app).icon} size={20} />
-            <Text style={{ fontSize: 14 }}>{w.title.length > 16 ? w.title.slice(0, 15) + "…" : w.title}</Text>
+            <Text style={{ fontSize: 14 }}>{ellipsize(w.title, each - 38, 14, false)}</Text>
           </Button>
         );
       })}
@@ -440,7 +462,7 @@ export function Shell({ width, height, onShutdown }: ShellProps) {
                 );
               })}
           </View>
-          <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
+          <Taskbar width={width} state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
         </View>
       </WMContext.Provider>

@@ -150,7 +150,7 @@ script: dragged: terminal window 640x400 at 260,100
 wm: minimize Calculator
 script: minimized: calculator window not on screen
 wm: focus Calculator
-script: restored: calculator window 276x382 at 176,70
+script: restored: calculator window 282x406 at 176,70
 wm: maximize Terminal
 script: maximized: terminal window 1280x770 at 0,0
 wm: maximize Terminal
@@ -198,6 +198,19 @@ terminal: 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal: 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal: 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal: 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
+wm: open System Monitor
+wm: open Fonts & Scripts
+wm: open About jsOS
+script: monitor, fonts and about: 3 windows
+wm: minimize About jsOS
+wm: focus About jsOS
+wm: close About jsOS
+wm: minimize Fonts & Scripts
+wm: focus Fonts & Scripts
+wm: close Fonts & Scripts
+wm: minimize System Monitor
+wm: focus System Monitor
+wm: close System Monitor
 wm: focus Devices
 wm: close Devices
 wm: focus Packages

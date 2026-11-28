@@ -4,7 +4,7 @@
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { C, mix, useClassic, useTheme } from "../theme";
-import { ScrollView, bytes, cardStyle } from "../ui";
+import { ScrollView, bytes, cardEdges, cardStyle, scrollContentWidth } from "../ui";
 
 /** What jsOS uses each one for. */
 const ROLE: Record<string, string> = {
@@ -31,10 +31,12 @@ function License({ name }: { name: string }) {
 
 function Bundled({ p, biggest, width }: { p: BundledPackage; biggest: number; width: number }) {
   const { theme } = useTheme();
-  const bar = Math.max(2, Math.round((p.bytes / biggest) * (width - 24)));
+  const classic = useClassic();
+  const inner = width - 20 - cardEdges(classic);
+  const bar = Math.max(2, Math.round((p.bytes / biggest) * inner));
   const needed = p.dependents.filter((d) => d !== "jsos-kernel");
   return (
-    <View testID={`pkg-${p.name}`} style={{ ...cardStyle(useClassic()), padding: 10, gap: 3 }}>
+    <View testID={`pkg-${p.name}`} style={{ ...cardStyle(classic), padding: 10, gap: 3 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <Text style={{ fontWeight: "bold" }}>
           {p.name}
@@ -44,13 +46,13 @@ function Bundled({ p, biggest, width }: { p: BundledPackage; biggest: number; wi
         <View style={{ flexGrow: 1 }} />
         <Text style={{ fontFamily: "monospace", fontSize: 13, color: theme.accent }}>{bytes(p.bytes)}</Text>
       </View>
-      <View style={{ height: 4, width: width - 24, backgroundColor: C.surface0, borderRadius: 2 }}>
+      <View style={{ height: 4, width: inner, backgroundColor: C.surface0, borderRadius: 2 }}>
         <View style={{ height: 4, width: bar, backgroundColor: theme.accent, borderRadius: 2 }} />
       </View>
-      <View style={{ width: width - 24 }}>
+      <View style={{ width: inner }}>
         <Text style={{ fontSize: 14, color: C.text }}>{p.description}</Text>
       </View>
-      <View style={{ width: width - 24 }}>
+      <View style={{ width: inner }}>
         <Text style={{ fontSize: 13, color: C.subtext }}>
           {ROLE[p.name] ?? ""}
           {needed.length ? `  ·  needed by ${needed.join(", ")}` : ""}
@@ -71,7 +73,7 @@ function BuildTool({ p, width }: { p: NpmPackage; width: number }) {
         </Text>
         <License name={p.license} />
       </View>
-      <View style={{ width: width - 24 }}>
+      <View style={{ width: width - 20 }}>
         <Text style={{ fontSize: 13, color: C.subtext }}>{ROLE[p.name] ?? p.description}</Text>
       </View>
     </View>
@@ -81,7 +83,8 @@ function BuildTool({ p, width }: { p: NpmPackage; width: number }) {
 export function Packages({ width }: AppProps) {
   const { theme } = useTheme();
   const pkgs = __JSOS_PACKAGES__;
-  const w = width - 34;
+  // The content's width: the window's, less the padding around and inside the ScrollView and its bar.
+  const w = scrollContentWidth(width - 16, useClassic()) - 12;
   const npmBytes = pkgs.bundled.reduce((sum, p) => sum + p.bytes, 0);
   const share = Math.round((npmBytes / pkgs.totalBytes) * 100);
   return (

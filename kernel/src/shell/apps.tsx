@@ -31,7 +31,7 @@ export type App = {
 export const APPS: App[] = [
   { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: { glyph: ">_", color: C.green, mono: true }, size: [640, 400], single: false, component: Terminal },
   { id: "notes", title: "Notes", blurb: "Write something down", icon: { glyph: "✎", color: C.yellow }, size: [460, 360], single: false, component: Notes },
-  { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: { glyph: "±", color: C.peach }, size: [276, 382], single: true, component: Calculator },
+  { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: { glyph: "±", color: C.peach }, size: [282, 406], single: true, component: Calculator },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: { glyph: "⚑", color: C.red }, size: [312, 388], single: true, component: Minesweeper },
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: { glyph: "≋", color: C.teal }, size: [500, 570], single: true, component: Monitor },
   { id: "devices", title: "Devices", blurb: "PCI, ACPI, interrupts", icon: { glyph: "⚡", color: C.sapphire }, size: [580, 580], single: true, component: Devices },

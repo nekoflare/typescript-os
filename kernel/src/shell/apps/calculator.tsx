@@ -118,7 +118,7 @@ export function Calculator({ id }: AppProps) {
         style={{
           ...(classic ? { backgroundColor: 0xffffff, bevel: "sunken" as const } : { backgroundColor: C.crust, borderRadius: 8 }),
           padding: 10,
-          height: 74,
+          height: 76,
           alignItems: "end",
           justifyContent: "end",
         }}

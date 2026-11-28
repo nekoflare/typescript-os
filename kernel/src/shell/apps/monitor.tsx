@@ -17,11 +17,13 @@ function Chart({ values, color, height, scale }: { values: number[]; color: numb
   const max = scale ?? Math.max(1, ...values);
   const classic = useClassic();
   const pad = SAMPLES - values.length;
+  // Inside the padding (and the classic well's bevel).
+  const inner = height - 8 - (classic ? 4 : 0);
   return (
     <View style={{ flexDirection: "row", alignItems: "end", gap: 2, height, backgroundColor: C.crust, padding: 4, ...(classic ? { bevel: "sunken" as const } : { borderRadius: 6 }) }}>
       {Array.from({ length: SAMPLES }, (_, i) => {
         const v = i < pad ? 0 : values[i - pad];
-        return <View key={i} style={{ width: 7, height: Math.max(1, Math.round((v / max) * (height - 8))), backgroundColor: i < pad ? C.surface0 : color, borderRadius: 2 }} />;
+        return <View key={i} style={{ width: 7, height: Math.max(1, Math.round((v / max) * inner)), backgroundColor: i < pad ? C.surface0 : color, borderRadius: 2 }} />;
       })}
     </View>
   );

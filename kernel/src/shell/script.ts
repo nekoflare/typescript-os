@@ -6,7 +6,10 @@ import { address, pciDevices } from "../hw/pci";
 import { setTimeout } from "../globals";
 import { keyInfo } from "../input";
 import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../react-fb";
+import { APPS } from "./apps";
 import { log } from "./log";
+
+const APP_IDS = APPS.map((a) => a.id);
 
 type Step = () => void;
 
@@ -180,9 +183,14 @@ const STEPS: Step[] = [
   () => log("script", `devices window shows ${pciDevices().filter((f) => findByTestId(`pci-${address(f)}`) !== null).length} of ${pciDevices().length} PCI functions`),
   ...raise("terminal"),
   () => type("lspci\n"),
+  // The rest of the apps, so verify checks their layout too.
+  ...fromMenu("monitor"),
+  ...fromMenu("fonts"),
+  ...fromMenu("about"),
+  () => log("script", `monitor, fonts and about: ${["monitor", "fonts", "about"].filter((a) => findByTestId(`win-${a}`) !== null).length} windows`),
   // Closing everything, each brought to the front first.
-  ...closeAll(["devices", "packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
-  () => log("script", `windows left: ${["terminal", "notes", "calculator", "settings", "minesweeper", "packages", "devices"].filter((a) => findByTestId(`win-${a}`) !== null).length}`),
+  ...closeAll(["about", "fonts", "monitor", "devices", "packages", "minesweeper", "settings", "notes", "calculator", "terminal"]),
+  () => log("script", `windows left: ${APP_IDS.filter((a) => findByTestId(`win-${a}`) !== null).length}`),
 ];
 
 /** Runs the steps 250 virtual ms apart, then calls `done`. */

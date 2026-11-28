@@ -69,6 +69,18 @@ export function cardStyle(classic: boolean): Style {
   return classic ? { backgroundColor: C.mantle, bevel: "sunken" } : { backgroundColor: C.mantle, borderRadius: 8 };
 }
 
+/** How much of a card's width its edge takes (the classic well's bevel). */
+export const cardEdges = (classic: boolean): number => (classic ? 4 : 0);
+
+const scrollBar = (classic: boolean): number => (classic ? 16 : 10);
+
+/**
+ * How wide ScrollView's content is when the ScrollView is `width` wide (with
+ * its scroll bar). Boxes in a row don't shrink, so content that wraps text
+ * next to something else has to know (until the layout engine can shrink).
+ */
+export const scrollContentWidth = (width: number, classic: boolean): number => width - scrollBar(classic);
+
 export type IconSpec = { glyph: string; color: number; mono?: boolean };
 
 /**
@@ -146,7 +158,7 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
   const [content, setContent] = useState(0);
   const drag = useRef<{ y: number; offset: number } | null>(null);
   const classic = useClassic();
-  const bar = classic ? 16 : 10;
+  const bar = scrollBar(classic);
   const max = Math.max(0, content - view);
   const at = Math.min(offset, max);
   const scrollTo = (o: number) => setOffset(Math.max(0, Math.min(max, Math.round(o))));

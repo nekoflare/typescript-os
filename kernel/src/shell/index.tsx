@@ -8,12 +8,18 @@ import { powerOff } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
 import { machineHost } from "../input";
 import { render } from "../react-fb";
-import type { Root } from "../react-fb";
+import type { Problem, Root } from "../react-fb";
 import { Shell } from "./desktop";
 import { log } from "./log";
 import { runScript } from "./script";
 import { recordCommit } from "./stats";
 import { C } from "./theme";
+
+function describeProblem(p: Problem): string {
+  if (p.kind === "stale") return `commit ${p.commit} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
+  const sides = (["left", "top", "right", "bottom"] as const).filter((s) => p[s] > 0).map((s) => `${p[s]} px ${s}`);
+  return `commit ${p.commit}: a ${p.box.w}x${p.box.h} box in ${p.where} sticks out ${sides.join(", ")}`;
+}
 
 export function desktop(): void {
   const s = screen();
@@ -35,7 +41,7 @@ export function desktop(): void {
   root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} />, {
     background: C.crust,
     onCommit: (st) => recordCommit(st, s.width * s.height),
-    verify: verify ? (st) => log("render", `commit ${st.commit} left ${st.pixels} stale pixels in ${st.w}x${st.h} at ${st.x},${st.y}`) : undefined,
+    verify: verify ? (p) => log("render", describeProblem(p)) : undefined,
   });
   if (scripted) {
     // Unmounting stops the clock and the other timers, so the loop can end.

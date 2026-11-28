@@ -26,7 +26,7 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
   if (classic)
     return (
       <Button testID={testID} onClick={onClick} stopPropagation style={{ width: 18, height: 16, paddingX: 0, paddingY: 0 }}>
-        <Text style={{ fontSize: 12, fontWeight: "bold", color: 0x000000 }}>{glyph}</Text>
+        <Text style={{ fontSize: 10, fontWeight: "bold", color: 0x000000 }}>{glyph}</Text>
       </Button>
     );
   return (

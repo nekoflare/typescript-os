@@ -198,12 +198,19 @@ type Container = {
   root: Box;
   commits: number;
   onCommit: ((stats: CommitStats) => void) | undefined;
-  verify: ((stale: Stale) => void) | undefined;
+  verify: ((problem: Problem) => void) | undefined;
 };
 
 export type CommitStats = { commit: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
-/** Pixels a commit left wrong: their bounding box and how many there are. */
-export type Stale = Rect & { commit: number; pixels: number };
+/**
+ * What `verify` finds: pixels a commit left wrong (their bounding box and how
+ * many there are), or a box in the flex flow that sticks out of its parent's
+ * content box (and is cut off where the parent clips it), by how many pixels
+ * on each side; `where` is the nearest testID around it.
+ */
+export type Problem =
+  | (Rect & { kind: "stale"; commit: number; pixels: number })
+  | { kind: "overflow"; commit: number; where: string; box: Rect; left: number; top: number; right: number; bottom: number };
 
 const DEFAULT_COLOR = 0xcdd6f4;
 const DEFAULT_BACKGROUND = 0x1e1e2e;
@@ -712,6 +719,37 @@ function paintShadow(r: Rect, depth: number, radius: number, area: Rect): void {
   shadow(r.x, r.y, r.w, r.h, radius, depth, 2, 130);
 }
 
+/** Boxes already reported as sticking out (verify reports each once). */
+const overflowing = new WeakSet<Box>();
+
+/** Reports the boxes in the flex flow that stick out of their parent's content box. */
+function checkOverflow(b: Box, where: string, commit: number, report: (p: Problem) => void): void {
+  if (b.kind !== "view") return;
+  if (b.props.testID !== undefined) where = b.props.testID;
+  const r = b.rect;
+  const ins = inset(b.style);
+  const cx = r.x + ins.left;
+  const cy = r.y + ins.top;
+  const cx1 = r.x + r.w - (ins.x - ins.left);
+  const cy1 = r.y + r.h - (ins.y - ins.top);
+  for (const k of visible(b)) {
+    const kr = k.rect;
+    if (!isAbsolute(k) && !overflowing.has(k)) {
+      const out = {
+        left: Math.max(0, cx - kr.x),
+        top: Math.max(0, cy - kr.y),
+        right: Math.max(0, kr.x + kr.w - cx1),
+        bottom: Math.max(0, kr.y + kr.h - cy1),
+      };
+      if (out.left || out.top || out.right || out.bottom) {
+        overflowing.add(k);
+        report({ kind: "overflow", commit, where, box: kr, ...out });
+      }
+    }
+    checkOverflow(k, where, commit, report);
+  }
+}
+
 function commit(c: Container): void {
   const start = performance.now();
   c.commits++;
@@ -735,7 +773,8 @@ function commit(c: Container): void {
     paint(root, root.rect, DEFAULT_COLOR);
     clip();
     const stale = compare();
-    if (stale !== undefined) c.verify({ ...stale, commit: c.commits });
+    if (stale !== undefined) c.verify({ kind: "stale", ...stale, commit: c.commits });
+    checkOverflow(root, "screen", c.commits, c.verify);
   }
   // Focus moves once the boxes are in the tree (focusFor looks inside them).
   if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
@@ -1048,9 +1087,10 @@ export type RenderOptions = {
   onCommit?: (stats: CommitStats) => void;
   /**
    * Checks every commit (slow: it repaints the whole screen): called when the
-   * incremental repaint left pixels different from a full one.
+   * incremental repaint left pixels different from a full one, and once for
+   * each box that sticks out of its parent.
    */
-  verify?: (stale: Stale) => void;
+  verify?: (problem: Problem) => void;
 };
 
 export type Root = { unmount(): void };
