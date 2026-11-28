@@ -93,7 +93,6 @@ TinyQueue is a function; a heap is a TinyQueue: true
 │ │ o gc       pid 4 cpu 0 │     │
 │ └────────────────────────┘     │
 └────────────────────────────────┘
-churned 20000 strings
 Hello from TypeScript!
 ACPI 1 (BOCHS), RSDT: FACP APIC HPET MCFG WAET DSDT
 MADT: LAPIC at 0xfee00000, CPUs (APIC IDs) 0, 8259 PICs
