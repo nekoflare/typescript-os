@@ -122,7 +122,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run image run-image test perf cases clean FORCE
+.PHONY: all run serve-media image run-image test perf cases clean FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .iso).
 .SECONDARY:
 all: $(B)/jsos.iso
@@ -346,6 +346,11 @@ AUDIODEV ?= pipewire
 ifeq ($(ARCH)$(AUDIO),x86_64yes)
 QEMU_AUDIO = -device ich9-intel-hda -device hda-output,audiodev=snd0 -audiodev $(AUDIODEV),id=snd0
 endif
+
+# Serves ../media/ (your own sound files: not in git) over HTTP to the
+# guest, which reaches the host at 10.0.2.2: aplay http://10.0.2.2:8000/x.wav
+serve-media:
+	python3 -m http.server -d ../media 8000
 
 # The RTC keeps local time so the taskbar clock shows it.
 run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)

@@ -23,6 +23,7 @@ import { allConnections, tcpStats } from "../../net/tcp";
 import { sleep } from "../../hw/wait";
 import { allMixers, defaultMixer, describeMixer, findMixer } from "../../aud/mixer";
 import { AudioStream, sine } from "../../aud/stream";
+import { WavError, WavReader } from "../../aud/wav";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -591,6 +592,57 @@ async function beepCommand(a: string[], c: Ctx): Promise<void> {
   }
 }
 
+/** aplay <url>: a WAV over HTTP, played as it arrives (Ctrl+C stops it). */
+async function aplayCommand(a: string[], c: Ctx): Promise<void> {
+  if (a.length !== 1 || a[0].startsWith("-")) return c.out("usage: aplay http://host[:port]/file.wav (the host machine is 10.0.2.2: make serve-media)", "red");
+  const held: { sock: TcpSocket | null } = { sock: null };
+  let s: AudioStream | null = null;
+  c.job.stop = () => held.sock?.abort("Interrupted");
+  try {
+    let url = parseUrl(a[0]);
+    let res: HttpResponse;
+    for (let redirects = 0; ; redirects++) {
+      res = await request({
+        url,
+        onSocket: (t) => {
+          held.sock = t;
+          if (c.job.cancelled) t.abort("Interrupted");
+        },
+      });
+      const location = res.header("location");
+      if (location === null || res.status < 300 || res.status >= 400 || redirects >= 5) break;
+      res.close();
+      url = resolveUrl(url, location);
+    }
+    if (res.status !== 200) {
+      res.close();
+      return c.out(`aplay: ${formatUrl(url)}: HTTP ${res.status} ${res.statusText}`, "red");
+    }
+    const wav = new WavReader();
+    for await (const bytes of res.body) {
+      if (c.job.cancelled) break;
+      const samples = wav.push(bytes);
+      if (s === null && wav.format !== null) {
+        const f = wav.format;
+        const kind = f.codec === 3 ? `Float ${f.bits} bit` : f.bits === 8 ? "Unsigned 8 bit" : `Signed ${f.bits} bit`;
+        const chans = f.channels === 1 ? "Mono" : f.channels === 2 ? "Stereo" : `Channels ${f.channels}`;
+        const dur = wav.duration;
+        c.out(`Playing WAVE '${formatUrl(url)}' : ${kind} Little Endian, Rate ${f.rate} Hz, ${chans}${dur !== null ? `, ${formatDuration(dur * 1000)}` : ""}`);
+        s = AudioStream.open({ rate: f.rate, channels: f.channels });
+      }
+      if (samples !== null && s !== null) await s.write(samples);
+      if (wav.done) break;
+    }
+    if (s === null) throw new WavError("the file ended in its header");
+    if (!c.job.cancelled) await s.drain();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!c.job.cancelled && msg !== "Interrupted") c.out(`aplay: ${msg}`, "red");
+  } finally {
+    s?.close();
+  }
+}
+
 /** volume [output] [0-100 | mute | unmute]: the master volume. */
 function volumeCommand(a: string[], c: Ctx): void {
   const m = a.length && findMixer(a[0]) !== null ? findMixer(a.shift()!) : defaultMixer();
@@ -903,6 +955,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
   audio: { help: "the audio outputs: what they are, format, volume, underruns", run: (_a, c) => audioCommand(c) },
   beep: { help: "beep [hz] [ms]: play a tone on the default audio output", run: (a, c) => beepCommand(a, c) },
+  aplay: { help: "aplay http://10.0.2.2:8000/song.wav: play a WAV over HTTP (Ctrl+C stops it)", run: (a, c) => aplayCommand(a, c) },
   volume: { help: "volume [output] [0-100 | mute | unmute]: the master volume", run: (a, c) => volumeCommand(a, c) },
   ipconfig: { help: "the network interfaces, as Windows says it (/all)", run: (a, c) => ipconfigCommand(a, c) },
   arp: {
