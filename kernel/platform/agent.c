@@ -1,0 +1,315 @@
+// Agents and the scheduler (agent.h). One CPU, preemptive.
+//
+// An agent's state is its TLS block (the runtime's and the compiled
+// modules' variables), its stack, and, while it isn't running, the frame
+// an interrupt left on that stack plus its FP/SIMD registers (XSAVE). Every
+// interrupt ends here (jsos_schedule): the entry stub saved the
+// general-purpose registers on the interrupted agent's stack, and resuming
+// another agent is restoring its FP/SIMD registers, pointing the thread
+// pointer (FS base) at its TLS block and returning its frame for the stub to
+// pop. An agent that waits (jsos_agent_wait) gives the CPU up the same way,
+// with a software interrupt.
+//
+// Policy: the runnable agent with the highest priority runs; equals take
+// turns, a slice each on the LAPIC timer (in TSC-deadline mode, also armed
+// for the earliest deadline an agent waits for). Agent 0 (drivers and the
+// desktop) outranks workers, so a worker that computes for seconds never
+// delays it: an interrupt it waits for switches to it at once. With nothing
+// runnable the idle agent halts the CPU.
+//
+// Built with -mgeneral-regs-only, like irq.c: this runs inside interrupts,
+// with the interrupted agent's FP/SIMD registers live until they're saved.
+#include "agent.h"
+#include "../../runtime/src/builtins.h"
+#include "../../runtime/src/exception.h"
+#include "../../runtime/src/gc.h"
+#include "../../runtime/src/jsstring.h"
+#include "../../runtime/src/platform.h"
+#include "io.h"
+#include "irq.h"
+#include "machine.h"
+
+#define XSAVE_MAX 1024
+#define AGENT_STACK ((size_t)2 << 20)
+#define IDLE_STACK 16384
+#define SLICE_MS 10
+#define TSC_DEADLINE_MSR 0x6E0
+#define FS_BASE_MSR 0xC0000100
+
+enum { RUNNABLE, WAITING, DEAD };
+enum { PRIORITY_IDLE = 0, PRIORITY_WORKER = 1, PRIORITY_MAIN = 2 };
+
+typedef struct agent {
+  uint8_t xsave[XSAVE_MAX];  // first: XSAVE wants 64-byte alignment
+  uint64_t rsp;              // its frame, while it isn't running
+  uintptr_t tp;              // its thread pointer
+  uint8_t *stack;
+  size_t stack_bytes;
+  void *tls;  // 0 for agent 0 and idle (not freed)
+  size_t tls_bytes;
+  int id, state, priority;
+  uint64_t wake_at;  // WAITING: the TSC deadline, or 0
+  int wake_on_irq;   // WAITING: a device interrupt wakes it
+  void (*init)(void);
+  const char *module;
+  struct agent *next;  // agents, or zombies
+} agent;
+_Static_assert(sizeof(agent) <= 4096, "an agent is one page");
+
+static agent agent0 __attribute__((aligned(64)));
+static agent idle __attribute__((aligned(64)));
+static __attribute__((aligned(16))) uint8_t idle_stack[IDLE_STACK];
+static agent *current = &agent0;
+static agent *agents = &agent0;  // all but idle
+static agent *zombies;           // dead, freed once off their stack
+static int next_id = 1;
+static struct jsos_tls_image tls_image;
+static uint64_t slice_end, armed, tsc_hz_cached;
+static uint32_t xsave_bytes;
+
+static inline void wrmsr(uint32_t msr, uint64_t v) {
+  __asm__ volatile("wrmsr" ::"c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory");
+}
+
+static void xsave(agent *a) { __asm__ volatile("xsave64 %0" : "+m"(a->xsave) : "a"(7), "d"(0) : "memory"); }
+static void xrstor(agent *a) { __asm__ volatile("xrstor64 %0" ::"m"(a->xsave), "a"(7), "d"(0) : "memory"); }
+
+// A frame as the entry stub (irq.c) leaves it: what iretq resumes.
+typedef struct {
+  uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax;
+  uint64_t vector, error;
+  uint64_t rip, cs, rflags, rsp, ss;
+} frame;
+
+// A fresh agent's registers: everything zero, FP/SIMD in their initial
+// state (XRSTOR loads that for components whose XSTATE_BV bit is clear),
+// MXCSR the default; its first frame resumes `entry` on an empty stack, as
+// if called, with interrupts on.
+static void prepare(agent *a, void (*entry)(void)) {
+  __builtin_memset(a->xsave, 0, sizeof a->xsave);
+  *(uint32_t *)(a->xsave + 24) = 0x1F80;  // MXCSR
+  uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
+  frame *f = (frame *)(top - 64 - sizeof(frame));
+  __builtin_memset(f, 0, sizeof *f);
+  uint16_t cs, ss;
+  __asm__ volatile("mov %%cs, %0; mov %%ss, %1" : "=r"(cs), "=r"(ss));
+  f->rip = (uint64_t)entry;
+  f->cs = cs;
+  f->rflags = 0x202;  // IF
+  f->rsp = top - 8;   // as after a call: 16-aligned plus the return address
+  f->ss = ss;
+  a->rsp = (uint64_t)f;
+}
+
+static void idle_loop(void) {
+  for (;;) __asm__ volatile("sti; hlt" ::: "memory");
+}
+
+void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
+  tls_image = *img;
+  uint32_t a, b, c, d;
+  __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0xD), "c"(0));
+  xsave_bytes = b;  // for what XCR0 enables (boot.c: x87, SSE, AVX)
+  if (xsave_bytes > XSAVE_MAX) jsos_trap("XSAVE area too big");
+  agent0 = (agent){.tp = tp, .stack = kernel_stack, .stack_bytes = KERNEL_STACK_SIZE, .id = 0,
+                   .state = RUNNABLE, .priority = PRIORITY_MAIN, .module = "main"};
+  idle = (agent){.tp = tp, .stack = idle_stack, .stack_bytes = IDLE_STACK, .id = -1,
+                 .state = RUNNABLE, .priority = PRIORITY_IDLE, .module = "idle"};
+  prepare(&idle, idle_loop);
+}
+
+void jsos_agent_stack(uint64_t *lo, uint64_t *hi) {
+  *lo = (uint64_t)current->stack;
+  *hi = *lo + current->stack_bytes;
+}
+
+// ---------------------------------------------------------------- scheduling
+
+static void reap(void) {
+  for (agent **link = &zombies; *link;) {
+    agent *z = *link;
+    if (z == current) {
+      link = &z->next;
+      continue;
+    }
+    *link = z->next;
+    jsos_platform_free(z->stack, z->stack_bytes);
+    jsos_platform_free(z->tls, z->tls_bytes);
+    jsos_platform_free(z, 4096);
+  }
+}
+
+static void wake(agent *a) {
+  a->state = RUNNABLE;
+  a->wake_at = 0;
+  a->wake_on_irq = 0;
+}
+
+void jsos_agents_irq(void) {
+  for (agent *a = agents; a; a = a->next)
+    if (a->state == WAITING && a->wake_on_irq) wake(a);
+}
+
+static int top_priority(void) {
+  int best = PRIORITY_IDLE;
+  for (agent *a = agents; a; a = a->next)
+    if (a->state == RUNNABLE && a->priority > best) best = a->priority;
+  return best;
+}
+
+// Whether another runnable agent than `a` has its priority (they take turns).
+static int has_peer(agent *a) {
+  for (agent *b = agents; b; b = b->next)
+    if (b != a && b->state == RUNNABLE && b->priority == a->priority) return 1;
+  return 0;
+}
+
+static agent *pick(int rotate) {
+  int best = top_priority();
+  if (best == PRIORITY_IDLE) return &idle;
+  if (current->state == RUNNABLE && current->priority == best && !rotate) return current;
+  // The next one with that priority after the current agent, round the list.
+  agent *start = current == &idle || current->state == DEAD ? agents : current->next;
+  for (int pass = 0; pass < 2; pass++)
+    for (agent *a = pass ? agents : start; a; a = a->next)
+      if (a->state == RUNNABLE && a->priority == best) return a;
+  return &idle;
+}
+
+// The timer: the earliest deadline an agent waits for and, while the
+// current agent has a peer, the end of its slice. The profiler (make perf)
+// takes the timer over; it calls jsos_schedule on its ticks too.
+static void arm_timer(uint64_t now) {
+  if (jsos_profiling()) return;
+  uint64_t at = 0;
+  for (agent *a = agents; a; a = a->next)
+    if (a->state == WAITING && a->wake_at && (!at || a->wake_at < at)) at = a->wake_at;
+  if (current != &idle && has_peer(current) && (!at || slice_end < at)) at = slice_end;
+  if (at && at <= now) at = now + 1;
+  if (at != armed) {
+    armed = at;
+    wrmsr(TSC_DEADLINE_MSR, at);  // 0 disarms
+  }
+}
+
+uint64_t jsos_schedule(uint64_t f, int timer) {
+  agent *cur = current;
+  cur->rsp = f;
+  reap();
+  uint64_t now = rdtsc();
+  int woke_waiter = 0;
+  for (agent *a = agents; a; a = a->next)
+    if (a->state == WAITING && a->wake_at && a->wake_at <= now) {
+      if (a->wake_on_irq) woke_waiter = 1;
+      wake(a);
+    }
+  // What irqWait waited for: the timer went off (the TypeScript side counts it).
+  if (woke_waiter) __atomic_fetch_or(&jsos_irq_pending[JSOS_TIMER_VECTOR >> 6], 1ull << (JSOS_TIMER_VECTOR & 63), __ATOMIC_SEQ_CST);
+  agent *next = pick(timer && now >= slice_end);
+  if (next != cur) {
+    xsave(cur);
+    xrstor(next);
+    if (next->tp != cur->tp) wrmsr(FS_BASE_MSR, next->tp);
+    current = next;
+    if (!tsc_hz_cached) tsc_hz_cached = jsos_tsc_hz();
+    slice_end = now + tsc_hz_cached / 1000 * SLICE_MS;
+  }
+  arm_timer(now);
+  return next->rsp;
+}
+
+void jsos_agent_wait(uint64_t deadline, int on_irq) {
+  uint64_t flags = jsos_irq_save();
+  if ((on_irq && jsos_irq_any_pending()) || (deadline && deadline <= rdtsc())) {
+    jsos_irq_restore(flags);
+    return;
+  }
+  current->state = WAITING;
+  current->wake_at = deadline;
+  current->wake_on_irq = on_irq;
+  __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
+  jsos_irq_restore(flags);
+}
+
+// ---------------------------------------------------------------- spawning
+
+// Where a new agent starts, on its own stack with its TLS block current:
+// a runtime of its own, every module instantiated, then its module and the
+// jobs that queued. An exception it doesn't catch ends it (reported on
+// serial), not the system. Then everything it had goes back.
+jsval jsos_intrinsic_print(jsval v);  // boot.c
+
+static void report(agent *a, jsval e) {
+  jsos_handler h;
+  if (JSOS_TRY(&h)) {
+    jsos_serial_puts("(an exception whose string conversion throws)\n");
+    return;
+  }
+  jsos_serial_puts("Uncaught (in worker ");
+  jsos_serial_puts(a->module);
+  jsos_serial_puts(") ");
+  jsos_intrinsic_print(jsos_to_string(e));
+  JSOS_TRY_END(&h);
+}
+
+static void agent_start(void) {
+  agent *a = current;
+  void *lo, *hi;
+  jsos_tls_block_range(&tls_image, a->tp, &lo, &hi);
+  jsos_gc_init(a->stack + a->stack_bytes, lo, hi);
+  jsos_handler h;
+  if (JSOS_TRY(&h)) {
+    report(a, jsos_caught());
+  } else {
+    jsos_modules_start();
+    a->init();
+    jsos_intrinsic_runMicrotasks();
+    JSOS_TRY_END(&h);
+  }
+  jsos_runtime_teardown();
+  jsos_irq_save();
+  a->state = DEAD;
+  for (agent **link = &agents; *link; link = &(*link)->next)
+    if (*link == a) {
+      *link = a->next;
+      break;
+    }
+  a->next = zombies;
+  zombies = a;
+  __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
+  jsos_trap("a dead agent was resumed");
+}
+
+int jsos_agent_spawn(const char *module, size_t len) {
+  void (*init)(void) = jsos_module_init(module, len);
+  if (!init) return -1;
+  // Static strings interned from now on are per agent (jsstring.c).
+  jsos_intern_freeze();
+  agent *a = jsos_platform_alloc(4096, 4096);
+  if (!a) jsos_trap("out of memory (agent)");
+  a->stack_bytes = AGENT_STACK;
+  a->stack = jsos_platform_alloc(AGENT_STACK, 4096);
+  a->tls_bytes = (jsos_tls_block_size(&tls_image) + 4095) & ~(size_t)4095;
+  size_t align = jsos_tls_block_align(&tls_image);
+  a->tls = jsos_platform_alloc(a->tls_bytes, align < 4096 ? 4096 : align);
+  if (!a->stack || !a->tls) jsos_trap("out of memory (agent)");
+  a->tp = jsos_tls_block_init(&tls_image, a->tls);
+  a->priority = PRIORITY_WORKER;
+  a->state = RUNNABLE;
+  a->init = init;
+  a->module = jsos_module_id(init);
+  prepare(a, agent_start);
+  uint64_t flags = jsos_irq_save();
+  a->id = next_id++;
+  agent **link = &agents;
+  while (*link) link = &(*link)->next;
+  *link = a;
+  jsos_irq_restore(flags);
+  return a->id;
+}
+
+int jsos_agent_alive(int id) {
+  for (agent *a = agents; a; a = a->next)
+    if (a->id == id) return a->state != DEAD;
+  return 0;
+}

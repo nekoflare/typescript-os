@@ -33,7 +33,7 @@ LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls
-PLATFORM := boot libc fb font machine hw irq wad
+PLATFORM := boot libc fb font machine hw irq agent wad
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
@@ -239,7 +239,7 @@ $(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h') $(wi
 
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
 # doubles in XMM registers: irq.c mustn't touch them.
-$(B)/platform/irq.o: CFLAGS += -mgeneral-regs-only
+$(B)/platform/irq.o $(B)/platform/agent.o: CFLAGS += -mgeneral-regs-only
 
 # Limine's binary release, pinned and checked; its `limine` tool (for
 # bios-install) is built from the limine.c it ships.

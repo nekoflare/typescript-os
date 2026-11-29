@@ -496,6 +496,37 @@ void jsos_gc_collect(void) {
   collect_from((uintptr_t *)&regs);
 }
 
+// An agent that's done: everything it got from the platform goes back.
+// Nothing outside the agent points into its heap.
+void jsos_gc_teardown(void) {
+  for (uint32_t cls = 0; cls < NUM_CLASSES; cls++) {
+    for (block *b = class_blocks[cls], *next; b; b = next) {
+      next = b->next;
+      jsos_platform_free(b, b->bytes);
+    }
+    class_blocks[cls] = 0;
+    free_lists[cls] = 0;
+  }
+  for (block *b = large_blocks, *next; b; b = next) {
+    next = b->next;
+    jsos_platform_free(b, b->bytes);
+  }
+  for (block *b = pool, *next; b; b = next) {
+    next = b->next;
+    jsos_platform_free(b, b->bytes);
+  }
+  large_blocks = pool = 0;
+  if (map) jsos_platform_free(map, map_cap * sizeof(map_entry));
+  map = 0;
+  map_cap = map_used = map_live = 0;
+  ptr_vec *vecs[] = {&mark_stack, &extra_roots};
+  for (int i = 0; i < 2; i++) {
+    if (vecs[i]->items) jsos_platform_free(vecs[i]->items, vecs[i]->cap * sizeof(void *));
+    *vecs[i] = (ptr_vec){0};
+  }
+  stack_base = 0;
+}
+
 jsval jsos_intrinsic_gc(void) {
   jsos_gc_collect();
   return JS_UNDEFINED;

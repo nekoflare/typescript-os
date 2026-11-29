@@ -97,8 +97,9 @@ void jsos_global_set(jsval key, jsval v, const char *msg) {
 // ---------------------------------------------------------------- modules
 //
 // A program jsosc compiled one module at a time: each module puts a record
-// in the `jsos_modules` section (its string literals, and the function
-// that makes its top-level functions' objects), and the entry's jsos_main
+// in the `jsos_modules` section (its string literals, the function that
+// makes its top-level functions' objects, the one that evaluates it after
+// its imports, and its ID), and the entry's jsos_main
 // calls this before evaluating the entry. All the literals are interned
 // before the runtime's own strings (as for a whole program), and every
 // module's functions exist before any module's code runs, as with ES module
@@ -107,6 +108,8 @@ void jsos_global_set(jsval key, jsval v, const char *msg) {
 struct jsos_module {
   const uint64_t *literals;
   void (*instantiate)(void);
+  void (*init)(void);
+  const char *id;  // NUL-terminated
 };
 extern const struct jsos_module __start_jsos_modules[] __attribute__((weak));
 extern const struct jsos_module __stop_jsos_modules[] __attribute__((weak));
@@ -116,4 +119,22 @@ void jsos_modules_start(void) {
   for (const struct jsos_module *m = __start_jsos_modules; m < __stop_jsos_modules; m++) jsos_intern_literals(m->literals);
   jsos_runtime_init();
   for (const struct jsos_module *m = __start_jsos_modules; m < __stop_jsos_modules; m++) m->instantiate();
+}
+
+// The init function of the module with this ID (another agent's entry: a
+// worker's), or 0.
+void (*jsos_module_init(const char *id, size_t len))(void) {
+  for (const struct jsos_module *m = __start_jsos_modules; m < __stop_jsos_modules; m++) {
+    size_t i = 0;
+    while (i < len && m->id[i] == id[i]) i++;
+    if (i == len && !m->id[len]) return m->init;
+  }
+  return 0;
+}
+
+// The ID of the module whose init function this is (jsos_module_init's).
+const char *jsos_module_id(void (*init)(void)) {
+  for (const struct jsos_module *m = __start_jsos_modules; m < __stop_jsos_modules; m++)
+    if (m->init == init) return m->id;
+  return "?";
 }

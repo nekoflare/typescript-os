@@ -1376,3 +1376,9 @@ void jsos_runtime_init(void) {
 #ifdef JSOS_GC_STRESS
 JSOS_AGENT int jsos_gc_stress;
 #endif
+
+void jsos_runtime_teardown(void) {
+  jsos_shape_teardown();
+  jsos_intern_teardown();
+  jsos_gc_teardown();
+}

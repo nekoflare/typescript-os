@@ -396,6 +396,12 @@ void jsos_shape_sweep(void) {
   if (transitions_cap) transitions_rebuild(transitions_cap, 1);
 }
 
+void jsos_shape_teardown(void) {
+  if (transitions) jsos_platform_free(transitions, transitions_cap * sizeof *transitions);
+  transitions = 0;
+  transitions_cap = transitions_count = 0;
+}
+
 // The shape `shape` with `key` (interned, not in it) added with `attrs`.
 static jsval shape_add(jsval shape, jsval key, uint64_t attrs) {
   jsos_cell *p = js_as_cell(shape);

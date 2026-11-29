@@ -14,6 +14,7 @@
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/tls.h"
 #include "../../runtime/src/value.h"
+#include "agent.h"
 #include "fb.h"
 #include "hw.h"
 #include "irq.h"
@@ -70,7 +71,9 @@ static void serial_write(const char *s, size_t n) {
 void jsos_serial_puts(const char *s) {
   size_t n = 0;
   while (s[n]) n++;
+  uint64_t flags = jsos_irq_save();
   serial_write(s, n);
+  jsos_irq_restore(flags);
 }
 
 // ---------------------------------------------------------------- runtime hooks
@@ -91,7 +94,9 @@ jsval jsos_intrinsic_print(jsval v) {
   char *buf = (char *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)n + 1));
   jsos_string_to_utf8(s, buf);
   buf[n] = '\n';
+  uint64_t flags = jsos_irq_save();  // agents print too: whole lines
   serial_write(buf, n + 1);
+  jsos_irq_restore(flags);
   return JS_UNDEFINED;
 }
 
@@ -149,7 +154,17 @@ static void release(uintptr_t p, size_t bytes) {
   }
 }
 
+// Every agent allocates: interrupts are off inside (agent.h).
+static void *alloc_locked(size_t bytes, size_t align);
+
 void *jsos_platform_alloc(size_t bytes, size_t align) {
+  uint64_t flags = jsos_irq_save();
+  void *p = alloc_locked(bytes, align);
+  jsos_irq_restore(flags);
+  return p;
+}
+
+static void *alloc_locked(size_t bytes, size_t align) {
   for (free_range **link = &free_list; *link; link = &(*link)->next) {
     free_range *r = *link;
     uintptr_t start = (uintptr_t)r, end = start + r->bytes;
@@ -169,7 +184,11 @@ void *jsos_platform_alloc(size_t bytes, size_t align) {
   return (void *)p;
 }
 
-void jsos_platform_free(void *p, size_t bytes) { release((uintptr_t)p, bytes); }
+void jsos_platform_free(void *p, size_t bytes) {
+  uint64_t flags = jsos_irq_save();
+  release((uintptr_t)p, bytes);
+  jsos_irq_restore(flags);
+}
 
 // ---------------------------------------------------------------- entry
 
@@ -183,7 +202,8 @@ __attribute__((aligned(16))) uint8_t kernel_stack[STACK_SIZE];
 extern const uint8_t __tdata_start[], __tdata_end[], __tbss_end[], __tls_align[];
 
 // The first agent's TLS block (its state: runtime/src/value.h JSOS_AGENT),
-// made current: the thread pointer is the FS base.
+// made current: the thread pointer is the FS base. Agent 0 is what runs
+// now (agent.c).
 static void tls_init(void **lo, void **hi) {
   struct jsos_tls_image img = {
       __tdata_start, (size_t)(__tdata_end - __tdata_start), (size_t)(__tbss_end - __tdata_start), (size_t)__tls_align};
@@ -194,6 +214,7 @@ static void tls_init(void **lo, void **hi) {
   enum { IA32_FS_BASE = 0xC0000100 };
   __asm__ volatile("wrmsr" ::"c"(IA32_FS_BASE), "a"((uint32_t)tp), "d"((uint32_t)(tp >> 32)));
   jsos_tls_block_range(&img, tp, lo, hi);
+  jsos_agents_init(&img, tp);
 }
 
 // Called by _start on kernel_stack with SSE and AVX enabled.

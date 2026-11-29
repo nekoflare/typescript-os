@@ -159,8 +159,12 @@ declare module "jsos:intrinsics" {
   export function irqEnable(on: boolean): void;
   /** The lowest vector that arrived and hasn't been taken, or -1. */
   export function irqTake(): number;
-  /** Halts until an interrupt or `until` (timeNow() ms; Infinity: none), arming the LAPIC timer for it. */
+  /** Gives the CPU to other agents (or halts) until an interrupt or `until` (timeNow() ms; Infinity: none). */
   export function irqWait(until: number): void;
+  /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry: its number, or -1 if there's no such module. */
+  export function agentSpawn(id: string): number;
+  /** Whether agent `n` is still running (its module, then the jobs it queued). */
+  export function agentAlive(n: number): boolean;
   /** Samples where the CPU is, `hz` times a second, on the LAPIC timer (make perf only: nothing else may use the timer). */
   export function profileStart(hz: number): void;
   /** Stops sampling and prints the counts ("profile: rip count", hex) for tools/profile.py. */

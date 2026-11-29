@@ -1,4 +1,5 @@
 import { bootOption, print } from "jsos:intrinsics";
+import { agentSelfTest } from "./agents";
 import { acpi, describeAcpi } from "./hw/acpi";
 import { opsLine, startAml } from "./hw/aml";
 import { settleDevices } from "./hw/device";
@@ -31,6 +32,7 @@ if (tables) {
 if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   for (const line of describeInterrupts()) print(line);
   print(`interrupts: self-IPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
+  print(agentSelfTest());
   if (tables) for (const line of startEvents()) print(line);
 } else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
 // Drivers, then the devices (ACPI, PCI, device tree) bound to them.

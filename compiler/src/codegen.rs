@@ -112,6 +112,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("irqEnable", 1),
     ("irqTake", 0),
     ("irqWait", 1),
+    ("agentSpawn", 1),
+    ("agentAlive", 1),
     ("profileStart", 1),
     ("profileDump", 0),
     // runtime/src/promise.c: the job queue, for event loops
@@ -1292,8 +1294,11 @@ impl<'s> Compiler<'s> {
         self.module.add_function(init.finish("ret void"));
 
         let record = format!("@\"jsmod.{id}\"");
+        let name = format!("@\"jsmod.id.{id}\"");
+        let bytes: String = id.bytes().map(|b| format!("\\{b:02X}")).collect();
+        self.module.add_global(format!("{name} = private unnamed_addr constant [{} x i8] c\"{bytes}\\00\"", id.len() + 1));
         self.module.add_global(format!(
-            "{record} = internal constant {{ ptr, ptr }} {{ ptr @jsos.literals, ptr @\"jsinst.{id}\" }}, section \"jsos_modules\", align 8"
+            "{record} = internal constant {{ ptr, ptr, ptr, ptr }} {{ ptr @jsos.literals, ptr @\"jsinst.{id}\", ptr @\"jsinit.{id}\", ptr {name} }}, section \"jsos_modules\", align 8"
         ));
         self.module.add_global(format!("@llvm.used = appending global [1 x ptr] [ptr {record}], section \"llvm.metadata\""));
 

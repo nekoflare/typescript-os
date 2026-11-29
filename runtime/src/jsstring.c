@@ -195,6 +195,11 @@ void jsos_intern_literals(const uint64_t *table) {
   for (uint64_t i = 0; i < table[0]; i++) jsos_intern(js_from_cell((jsos_cell *)(uintptr_t)table[1 + i]));
 }
 
+void jsos_intern_teardown(void) {
+  if (own.entries) jsos_platform_free(own.entries, own.cap * sizeof *own.entries);
+  own = (intern_table){0};
+}
+
 void jsos_intern_sweep(void) {
   __builtin_memset(seen, 0, sizeof seen);
   if (own.cap) intern_rebuild(&own, own.cap, 1);

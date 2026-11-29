@@ -17,6 +17,7 @@
 #include "../../runtime/src/gc.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
+#include "agent.h"
 #include "fb.h"
 #include "io.h"
 #include "irq.h"
@@ -44,7 +45,8 @@ static gate idt[256];
 // 256 stubs, 16 bytes apart: push 0 where the CPU pushes no error code
 // (all but 8, 10-14, 17, 21, 29, 30), push the vector, jump to the common
 // entry, which saves the registers, calls jsos_interrupt with the frame and
-// returns with iretq. RSP is 16-aligned at the call: the CPU aligns it before
+// returns with iretq: popping the frame jsos_interrupt returns, which is
+// another agent's when it switched (agent.c). RSP is 16-aligned at the call: the CPU aligns it before
 // pushing its 5 words, and 2 + 15 more makes 22.
 __asm__(
     ".text\n"
@@ -68,6 +70,7 @@ __asm__(
     "  mov %rsp, %rdi\n"
     "  cld\n"
     "  call jsos_interrupt\n"
+    "  mov %rax, %rsp\n"
     "  pop %r15\n pop %r14\n pop %r13\n pop %r12\n pop %r11\n pop %r10\n pop %r9\n pop %r8\n"
     "  pop %rbp\n pop %rdi\n pop %rsi\n pop %rdx\n pop %rcx\n pop %rbx\n pop %rax\n"
     "  add $16, %rsp\n"
@@ -80,7 +83,8 @@ extern char jsos_isr_stubs[];
 // built with frame pointers): each frame is [caller's rbp, return address].
 // A frame pointer is believed while it stays on the stack and goes up.
 static int walk_stack(uint64_t bp, uint64_t *out, int max) {
-  uint64_t lo = (uint64_t)kernel_stack, hi = lo + KERNEL_STACK_SIZE;
+  uint64_t lo, hi;
+  jsos_agent_stack(&lo, &hi);
   int n = 0;
   while (n < max && bp >= lo && bp + 16 <= hi && !(bp & 7)) {
     uint64_t *fp = (uint64_t *)bp;
@@ -337,11 +341,24 @@ void jsos_profile_dump(void) {
 
 // ---------------------------------------------------------------- entry
 
-__attribute__((used)) void jsos_interrupt(frame *f) {
+// Every interrupt: handled, then the scheduler says which frame to resume.
+__attribute__((used)) uint64_t jsos_interrupt(frame *f) {
+  int timer = 0;
   if (f->vector < 32) exception(f);
-  if (f->vector == PROFILE_VECTOR && profile_period) return profile_tick(f);
-  jsos_irq(f->vector);
+  if (f->vector == PROFILE_VECTOR && profile_period) {
+    profile_tick(f);
+    timer = 1;
+  } else if (f->vector == JSOS_TIMER_VECTOR) {
+    if (jsos_lapic) jsos_lapic[LAPIC_EOI] = 0;
+    timer = 1;
+  } else if (f->vector != JSOS_YIELD_VECTOR) {
+    jsos_irq(f->vector);
+    jsos_agents_irq();
+  }
+  return jsos_schedule((uint64_t)f, timer);
 }
+
+int jsos_profiling(void) { return profile_period != 0; }
 
 void jsos_idt_init(void) {
   uint16_t cs;

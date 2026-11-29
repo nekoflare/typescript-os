@@ -48,6 +48,8 @@ void jsos_intern_sweep(void);
 // Once a second agent exists: static strings interned from then on are
 // canonical only in the agent that interned them (jsstring.c, "interning").
 void jsos_intern_freeze(void);
+// The agent's own table goes back to the platform (jsos_runtime_teardown).
+void jsos_intern_teardown(void);
 
 // UTF-8 for output, without a NUL; lone surrogates become U+FFFD. Returns the
 // byte count; with out == 0 it only counts.

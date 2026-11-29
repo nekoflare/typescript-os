@@ -60,6 +60,11 @@ void jsos_math_init(void);    // math.c
 void jsos_regexp_init(void);  // regexp.c
 void jsos_json_init(void);    // json.c
 void jsos_global_init(void);  // global.c
+// Modules (global.c): sets up the runtime and instantiates every module
+// (an agent's first step), and finds a module's init function by its ID.
+void jsos_modules_start(void);
+void (*jsos_module_init(const char *id, size_t len))(void);
+const char *jsos_module_id(void (*init)(void));
 void jsos_iterator_init(void);  // iterator.c
 void jsos_typed_array_init(void);  // typedarray.c, after jsos_iterator_init
 void jsos_promise_init(void);  // promise.c, after the symbols and errors
@@ -82,6 +87,7 @@ void jsos_promise_then_into(jsval p, jsval on_fulfilled, jsval on_rejected, jsva
 void jsos_promise_then_native(jsval p, jsval on_fulfilled, jsval on_rejected);
 // Runs the queued jobs, then traps on a rejection nobody handled (jsosc's jsos_main calls it last).
 void jsos_run_jobs_at_exit(void);
+jsval jsos_intrinsic_runMicrotasks(void);
 // A new queueMicrotask function (for the global object).
 jsval jsos_queue_microtask_function(void);
 // o[Symbol.toStringTag] = tag (read-only, as the spec defines them).

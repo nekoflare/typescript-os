@@ -80,6 +80,7 @@ enum jsos_ta_kind {
 jsval jsos_root_shape(void);
 void jsos_make_dictionary(jsval o);
 void jsos_shape_sweep(void);
+void jsos_shape_teardown(void);  // jsos_runtime_teardown
 // A [[Get]] of o.key answered from shapes alone (key a string or symbol
 // that isn't an array index): 1 and *out, or 0 when it needs jsos_get.
 int jsos_quick_get(jsval o, jsval key, jsval *out);
@@ -118,6 +119,10 @@ static inline uint64_t jsos_ta_length(jsval t) { return jsos_slots(t)[OBJ_LENGTH
 extern JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,
     jsos_proto_string, jsos_proto_number, jsos_proto_boolean, jsos_proto_symbol;
 void jsos_runtime_init(void);
+// An agent that's done: gives back everything its runtime got from the
+// platform (the heap, the intern and transition tables). Nothing of the
+// agent's may be used after.
+void jsos_runtime_teardown(void);
 
 // A new object of class `cls` with `nslots` slots (OBJ_SLOTS or more) and
 // the given prototype (an object, or null).

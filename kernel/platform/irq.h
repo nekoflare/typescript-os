@@ -23,15 +23,21 @@ struct jsos_level_line {
 };
 extern struct jsos_level_line jsos_irq_level[256];
 
+static inline int jsos_irq_any_pending(void) {
+  return (jsos_irq_pending[0] | jsos_irq_pending[1] | jsos_irq_pending[2] | jsos_irq_pending[3]) != 0;
+}
+
 // The sampling profiler (make perf): samples every `period` TSC ticks on
 // the LAPIC timer; the dump prints the counts and stops it.
 void jsos_profile_start(uint64_t period);
 void jsos_profile_dump(void);
+// Whether the profiler has the LAPIC timer (the scheduler leaves it alone).
+int jsos_profiling(void);
 
-// The kernel's only stack (boot.c), in .bss with no guard page: running past
+// Agent 0's stack (boot.c), in .bss with no guard page: running past
 // its end overwrites what lies below it (deep recursion with try blocks
-// needs about 220 bytes a call in compiled code). Stack walks (irq.c) stay
-// inside it.
+// needs about 220 bytes a call in compiled code). Other agents' stacks are
+// agent.c's. Stack walks (irq.c) stay inside the current agent's.
 #define KERNEL_STACK_SIZE 0x400000
 extern uint8_t kernel_stack[KERNEL_STACK_SIZE];
 

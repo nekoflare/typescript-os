@@ -81,6 +81,8 @@ static double read_rtc(void) {
 double jsos_time_ms(void) { return (double)(rdtsc() - tsc_boot) * 1000.0 / (double)tsc_hz; }
 double jsos_platform_time_ms(void) { return jsos_time_ms(); }
 
+uint64_t jsos_tsc_hz(void) { return tsc_hz; }
+
 uint64_t jsos_tsc_at(double ms) {
   if (ms <= 0) return tsc_boot;
   return tsc_boot + (uint64_t)(ms * (double)tsc_hz / 1000.0);

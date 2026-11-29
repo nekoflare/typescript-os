@@ -4,6 +4,7 @@
 // back into calls to themselves.
 #include <stddef.h>
 #include "../../runtime/src/platform.h"
+#include "agent.h"
 #include "libc.h"
 
 #if !defined(__x86_64__)
@@ -59,7 +60,24 @@ static void *free_blocks[MAX_CLASS + 1];
 static unsigned char *pool;
 static size_t pool_left;
 
+static void *malloc_locked(size_t n);
+static void free_locked(void *p);
+
+// Interrupts off inside: on one CPU, no other agent runs meanwhile (agent.h).
 void *malloc(size_t n) {
+  uint64_t flags = jsos_irq_save();
+  void *p = malloc_locked(n);
+  jsos_irq_restore(flags);
+  return p;
+}
+
+void free(void *p) {
+  uint64_t flags = jsos_irq_save();
+  free_locked(p);
+  jsos_irq_restore(flags);
+}
+
+static void *malloc_locked(size_t n) {
   size_t need = n + sizeof(block);
   block *b;
   if (need > (1u << MAX_CLASS)) {
@@ -89,7 +107,7 @@ void *malloc(size_t n) {
   return b + 1;
 }
 
-void free(void *p) {
+static void free_locked(void *p) {
   if (!p) return;
   block *b = (block *)p - 1;
   if (b->cls == 0) {

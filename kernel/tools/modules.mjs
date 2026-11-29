@@ -8,6 +8,12 @@
 // rather than by a hash of their contents, so a change to one module
 // changes only the files that import what changed.
 //
+// Workers: `new Worker(new URL("./w.js", import.meta.url), ...)` (the
+// URL's string a literal, relative to the file; ".ts" means the ".js" tsc
+// made of it) makes w.js an entry point too, and becomes
+// `new Worker("ID", ...)`, its module ID, which the runtime starts an agent
+// with (globals.ts Worker, agentSpawn).
+//
 // Writes OUT_DIR/ID.js for each module (ID: its path without .js; the
 // entry is "main"), only when its contents change (make goes by mtimes),
 // removes modules that are gone, and writes OUT_DIR.mk with MODULES := IDs.
@@ -33,10 +39,46 @@ const options = {
   logLevel: "warning",
 };
 
-// Every module the entry reaches.
-const probe = await esbuild.build({ ...options, entryPoints: [ENTRY], write: false, metafile: true });
-// (Large defines show up as virtual inputs, "<define:NAME>".)
-const inputs = Object.keys(probe.metafile.inputs).filter((f) => !f.startsWith("<"));
+const WORKER = /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(["'])([^"'\n]+)\1\s*,\s*import\.meta\.url\s*\)/g;
+
+/** The worker entry a `new URL(spec, import.meta.url)` in `file` names (a path like the inputs'). */
+function workerFile(file, spec) {
+  if (!spec.startsWith(".")) throw new Error(`${file}: a worker's URL must be relative: ${spec}`);
+  const p = path.relative(".", path.resolve(path.dirname(file), spec)).replace(/\.ts$/, ".js");
+  if (!fs.existsSync(p)) throw new Error(`${file}: no worker module ${spec} (${p})`);
+  return p;
+}
+
+// Rewrites the URLs to module IDs as esbuild loads the kernel's files.
+const workers = {
+  name: "workers",
+  setup(build) {
+    build.onLoad({ filter: /build\/js\/.*\.js$/ }, (args) => {
+      const text = fs.readFileSync(args.path, "utf8");
+      const file = path.relative(".", args.path);
+      const contents = text.replace(WORKER, (_, _q, spec) => `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`);
+      return { contents, loader: "js" };
+    });
+  },
+};
+options.plugins = [workers];
+
+// Every module the entry reaches, and the workers' entries, and what they reach.
+const entries = [ENTRY];
+let inputs;
+for (;;) {
+  const probe = await esbuild.build({ ...options, entryPoints: entries, outdir: "/probe", write: false, metafile: true });
+  // (Large defines show up as virtual inputs, "<define:NAME>".)
+  inputs = Object.keys(probe.metafile.inputs).filter((f) => !f.startsWith("<"));
+  const found = new Set();
+  for (const f of inputs) {
+    if (!f.startsWith("build/js/")) continue;
+    for (const m of fs.readFileSync(f, "utf8").matchAll(WORKER)) found.add(workerFile(f, m[2]));
+  }
+  const added = [...found].filter((w) => !entries.includes(w));
+  if (!added.length) break;
+  entries.push(...added);
+}
 
 const split = await esbuild.build({
   ...options,
@@ -58,17 +100,23 @@ function idOf(input) {
 }
 
 // Output path -> module ID. Chunks hold the code; the entry points other
-// than main are only re-exports of chunks, which nothing imports.
+// than main are only re-exports of chunks, which nothing imports, except a
+// worker's when nothing else imports it: its code is in its entry's output.
 const ids = new Map();
 const files = new Map(split.outputFiles.map((f) => [f.path, f.text]));
-for (const [out, info] of Object.entries(split.metafile.outputs)) {
+const outputs = Object.entries(split.metafile.outputs).filter(([out]) => out.endsWith(".js"));
+for (const [out, info] of outputs) {
   const abs = path.resolve(out);
-  if (!abs.endsWith(".js")) continue;
   if (info.entryPoint === ENTRY) ids.set(abs, "main");
   else if (!info.entryPoint) {
     const own = Object.keys(info.inputs).filter((f) => !f.startsWith("<"));
     ids.set(abs, own.length ? idOf(own[0]) : "esbuild-runtime");
   }
+}
+const taken = new Set(ids.values());
+for (const [out, info] of outputs) {
+  if (info.entryPoint && info.entryPoint !== ENTRY && entries.includes(info.entryPoint) && !taken.has(idOf(info.entryPoint)))
+    ids.set(path.resolve(out), idOf(info.entryPoint));
 }
 
 // Rewrite each module's imports to the IDs' paths and write what changed.

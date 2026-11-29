@@ -1,5 +1,5 @@
 // Globals the browser and Node give JS and npm packages expect: timers,
-// microtasks, performance.now(), console and TextEncoder/TextDecoder. esbuild injects these
+// microtasks, performance.now(), console, TextEncoder/TextDecoder and Worker. esbuild injects these
 // (kernel/Makefile, --inject): a free reference to `setTimeout` anywhere in
 // the bundle becomes this module's export, which is faster than a global
 // object lookup. They are also on the global object, for code that reads
@@ -14,7 +14,7 @@
 // microtask queue empties after every task. The queue is the runtime's
 // (runtime/src/promise.c), shared with promise jobs, so queueMicrotask
 // callbacks and then() handlers interleave as in node.
-import { print, runMicrotasks, takeUnhandledRejections } from "jsos:intrinsics";
+import { agentAlive, agentSpawn, print, runMicrotasks, takeUnhandledRejections } from "jsos:intrinsics";
 import { clock as tsc, span } from "./profile";
 
 type Timer = { id: number; at: number; seq: number; fn: (...args: unknown[]) => void; args: unknown[] };
@@ -107,6 +107,28 @@ export const console = {
   warn: (...args: unknown[]): void => print("warning: " + args.join(" ")),
   error: (...args: unknown[]): void => print("error: " + args.join(" ")),
 };
+
+/**
+ * Web Workers, so far without messages: `new Worker(new URL("./w.ts",
+ * import.meta.url))` runs w.ts in an agent of its own (platform/agent.c):
+ * its own heap and instances of the modules, preemptively scheduled below
+ * the main program, so a worker that computes for seconds doesn't stop the
+ * desktop. The build (tools/modules.mjs) turns the URL, which must be a
+ * literal, into the module's ID. The worker runs its module and the jobs
+ * that queued, then ends: it has no event loop yet (no timers, no messages).
+ */
+export class Worker {
+  private readonly agent: number;
+  constructor(url: string | URL, _options?: { type?: "classic" | "module"; name?: string }) {
+    const n = agentSpawn(String(url));
+    if (n < 0) throw new Error(`Worker: no module ${String(url)} (name it with new URL("./file.ts", import.meta.url))`);
+    this.agent = n;
+  }
+  /** Non-standard, until there are messages: whether it's still running. */
+  get running(): boolean {
+    return agentAlive(this.agent);
+  }
+}
 
 /** The WHATWG TextEncoder: strings to UTF-8 (lone surrogates become U+FFFD). */
 export class TextEncoder {
@@ -243,4 +265,4 @@ export function runEventLoop(): void {
 
 const global = globalThis as unknown as Record<string, unknown>;
 global.window = global.self = globalThis;
-Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, TextEncoder, TextDecoder });
+Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, TextEncoder, TextDecoder, Worker });

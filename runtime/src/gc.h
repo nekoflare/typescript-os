@@ -58,6 +58,10 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count);
 
 void jsos_gc_collect(void);
 
+// Gives the agent's whole heap back to the platform (an agent that's done:
+// jsos_runtime_teardown).
+void jsos_gc_teardown(void);
+
 // Whether a collection's marking reached cell c (static cells always count).
 // Only meaningful while the collector calls jsos_intern_sweep.
 int jsos_gc_marked(jsos_cell *c);

@@ -19,6 +19,7 @@
 #include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
+#include "agent.h"
 #include "hw.h"
 #include "io.h"
 #include "irq.h"
@@ -264,15 +265,9 @@ jsval jsos_intrinsic_fdtAddress(void) {
 // The entry (irq.c) records vectors; these let TypeScript (src/hw/irq.ts)
 // take them, wait for them, and tell the entry what it needs to know.
 
-static inline void wrmsr(uint32_t msr, uint64_t v) {
-  __asm__ volatile("wrmsr" ::"c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory");
-}
-#define TSC_DEADLINE_MSR 0x6E0
 static int tsc_deadline;  // CPUID.1:ECX.24: the LAPIC timer can fire at a TSC value
 
-static int any_pending(void) {
-  return (jsos_irq_pending[0] | jsos_irq_pending[1] | jsos_irq_pending[2] | jsos_irq_pending[3]) != 0;
-}
+static int any_pending(void) { return jsos_irq_any_pending(); }
 
 // irqController(lapic): the local APIC's registers are at physical `lapic`
 // (mapped by TypeScript); interrupts send their EOI there.
@@ -313,35 +308,44 @@ jsval jsos_intrinsic_irqTake(void) {
   return js_from_double(-1);
 }
 
-// irqWait(until): halts until an interrupt arrives or `until` (timeNow()
-// milliseconds; Infinity: no deadline), whichever is first. The LAPIC timer,
-// in TSC-deadline mode (src/hw/lapic.ts sets it up), is armed for `until`;
-// without TSC-deadline support it spins for a deadline instead.
+// irqWait(until): gives the CPU up (to other agents, or halts) until an
+// interrupt arrives or `until` (timeNow() milliseconds; Infinity: no
+// deadline), whichever is first. The scheduler arms the LAPIC timer, in
+// TSC-deadline mode (src/hw/lapic.ts sets it up), for the deadline; without
+// TSC-deadline support it spins for a deadline instead.
 jsval jsos_intrinsic_irqWait(jsval vuntil) {
   double until = js_to_number(vuntil);
-  __asm__ volatile("cli" ::: "memory");
-  if (any_pending()) {
-    __asm__ volatile("sti" ::: "memory");
+  if (until < 1e300 && !tsc_deadline) {
+    while (!any_pending() && jsos_time_ms() < until) cpu_relax();
     return JS_UNDEFINED;
   }
+  uint64_t at = 0;
   if (until < 1e300) {
-    if (!tsc_deadline) {
-      __asm__ volatile("sti" ::: "memory");
-      while (!any_pending() && jsos_time_ms() < until) cpu_relax();
-      return JS_UNDEFINED;
-    }
-    uint64_t at = jsos_tsc_at(until);
-    if (at <= rdtsc()) {
-      __asm__ volatile("sti" ::: "memory");
-      return JS_UNDEFINED;
-    }
-    wrmsr(TSC_DEADLINE_MSR, at);
+    at = jsos_tsc_at(until);
+    if (at <= rdtsc()) return JS_UNDEFINED;
   }
-  // sti takes effect after the next instruction: no interrupt slips in
-  // between the check above and the hlt.
-  __asm__ volatile("sti; hlt" ::: "memory");
+  jsos_agent_wait(at, 1);
   return JS_UNDEFINED;
 }
+
+// agentSpawn(id): a new agent (agent.c) running module `id` (a worker's
+// entry; modules.mjs puts its ID where `new Worker(new URL(...))` names it):
+// its number, or -1 when there's no such module.
+jsval jsos_intrinsic_agentSpawn(jsval vid) {
+  jsval s = jsos_to_string(vid);
+  uint32_t n = jsos_string_length(s);
+  char id[256];
+  if (n >= sizeof id) return js_from_double(-1);
+  for (uint32_t i = 0; i < n; i++) {
+    uint32_t c = jsos_string_at(s, i);
+    if (c > 0x7F) return js_from_double(-1);
+    id[i] = (char)c;
+  }
+  return js_from_double(jsos_agent_spawn(id, n));
+}
+
+// agentAlive(n): whether agent n is still running.
+jsval jsos_intrinsic_agentAlive(jsval vn) { return js_bool(jsos_agent_alive((int)js_to_number(vn))); }
 
 // profileStart(hz) / profileDump(): irq.c's sampling profiler, `hz`
 // samples a second (make perf only: it takes over the LAPIC timer).
