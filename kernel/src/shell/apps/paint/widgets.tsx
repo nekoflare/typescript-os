@@ -98,7 +98,7 @@ export function MenuBar({ menus, open, setOpen, onPlace }: { menus: Menu[]; open
           style={{ paddingX: 6, height: 18, justifyContent: "center", ...(open === m.name ? { bevel: "status" as const, paddingX: 5 } : {}) }}
           onMouseDown={(e) => {
             e.stopPropagation();
-            setOpen(open === m.name ? null : m.name);
+            setOpen(open === m.name || justDismissed(m.name) ? null : m.name);
           }}
           onMouseEnter={() => open !== null && open !== m.name && setOpen(m.name)}
           onLayout={(r) => onPlace(m.name, r.x)}
@@ -173,6 +173,14 @@ function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
   );
 }
 
+/**
+ * The menu a press outside it closed, and when. The desktop dismisses an
+ * open menu before the app hears of the press, so a press on the open menu's
+ * own name in the menu bar would open it again: that press finds it here.
+ */
+let dismissed = { name: "", at: -1e9 };
+export const justDismissed = (name: string) => dismissed.name === name && performance.now() - dismissed.at < 400;
+
 /** A menu window's text: the app's window's isn't inherited. */
 const MENU_TEXT: Style = { fontFamily: "pixel", fontSize: FONT, color: BLACK };
 
@@ -196,7 +204,11 @@ function MenuWindows({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y
     if (it.onClick) it.onClick();
   };
   const s = sub >= 0 ? menu.items[sub] : undefined;
-  const dismiss = () => (onClose(), onHelp(null));
+  const dismiss = () => {
+    dismissed = { name: menu.name, at: performance.now() };
+    onClose();
+    onHelp(null);
+  };
   return (
       <>
         <OwnedWindow kind="popup" x={x} y={top} onDismiss={dismiss} testID={menu.testID === undefined ? undefined : `${menu.testID}-popup`}>

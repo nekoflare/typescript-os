@@ -16,7 +16,7 @@ import { clearInterval, setInterval } from "../../globals";
 import type { AppProps } from "../apps";
 import { useWM } from "../wm";
 import { OwnedWindow } from "../owned-window";
-import { BLACK, FACE, FONT, MenuPopup, Mnemonic, NAVY, Pixels, ScrollBar, SHADOW, WHITE, accessKey } from "./paint/widgets";
+import { BLACK, FACE, FONT, MenuPopup, Mnemonic, NAVY, Pixels, ScrollBar, SHADOW, WHITE, accessKey, justDismissed } from "./paint/widgets";
 import type { Menu, MenuItem } from "./paint/widgets";
 import { AboutIE } from "./ie/about";
 import { BRAND_FRAMES, BRAND_SIZE, COMBO_DROP, DROP, DROP_DISABLED, GRIP, SMALL_CLOSE, TB, brand, button, goButton, whole } from "./ie/art";
@@ -193,7 +193,7 @@ function ToolSeparator() {
 /** The menu bar, a toolbar of names: raised under the pointer, sunk while its menu is open. */
 const menuItemWidth = (name: string) => tw(name.replace("&", "")) + 14;
 
-function MenuBand({ menus, open, onOpen }: { menus: Menu[]; open: string | null; onOpen: (m: Menu, toggle: boolean) => void }) {
+function MenuBand({ menus, open, onOpen, onClose }: { menus: Menu[]; open: string | null; onOpen: (m: Menu, toggle: boolean) => void; onClose: () => void }) {
   const [hot, setHot] = useState<string | null>(null);
   return (
     <View style={{ flexDirection: "row", height: MENU_ROW, alignItems: "center", flexShrink: 0 }}>
@@ -211,7 +211,10 @@ function MenuBand({ menus, open, onOpen }: { menus: Menu[]; open: string | null;
             onMouseLeave={() => setHot(null)}
             onMouseDown={(e) => {
               e.stopPropagation();
-              if (e.button === 0) onOpen(m, true);
+              if (e.button !== 0) return;
+              // This press has just closed its menu (the desktop dismisses it first): it stays closed.
+              if (justDismissed(m.name)) onClose();
+              else onOpen(m, true);
             }}
           >
             <View style={state === "down" ? { marginLeft: 1, marginTop: 1 } : undefined}>
@@ -776,6 +779,11 @@ export function InternetExplorer({ id }: AppProps) {
 
   const docView = Math.max(0, docSize.h);
   const maxScroll = Math.max(0, contentH - docView);
+  /** Where the page is scrolled to: never past its end (a wider window makes it shorter). */
+  const pos = Math.min(scroll, maxScroll);
+  useEffect(() => {
+    if (scroll > maxScroll) setScroll(maxScroll);
+  }, [maxScroll]);
   const scrollTo = (p: number) => setScroll(Math.max(0, Math.min(maxScroll, Math.round(p))));
 
   // ---- Keys ----
@@ -797,10 +805,10 @@ export function InternetExplorer({ id }: AppProps) {
     if (k === "Backspace") return run(back);
     // The page scrolls by lines, by pages, or to its ends.
     const step = Math.max(19, docView - 19);
-    if (k === "ArrowDown") return run(() => scrollTo(scroll + 19));
-    if (k === "ArrowUp") return run(() => scrollTo(scroll - 19));
-    if (k === "PageDown" || (k === " " && !e.shiftKey)) return run(() => scrollTo(scroll + step));
-    if (k === "PageUp" || (k === " " && e.shiftKey)) return run(() => scrollTo(scroll - step));
+    if (k === "ArrowDown") return run(() => scrollTo(pos + 19));
+    if (k === "ArrowUp") return run(() => scrollTo(pos - 19));
+    if (k === "PageDown" || (k === " " && !e.shiftKey)) return run(() => scrollTo(pos + step));
+    if (k === "PageUp" || (k === " " && e.shiftKey)) return run(() => scrollTo(pos - step));
     if (k === "Home" && e.ctrlKey) return run(() => scrollTo(0));
     if (k === "End" && e.ctrlKey) return run(() => scrollTo(maxScroll));
     if (k === "F5") return run(refresh);
@@ -845,7 +853,7 @@ export function InternetExplorer({ id }: AppProps) {
       <View style={{ flexDirection: "row", height: MENU_ROW, flexShrink: 0 }}>
         <View style={{ flexGrow: 1, flexShrink: 1 }}>
           <Band height={MENU_ROW} testID="ie-menubar">
-            <MenuBand menus={MENUS} open={menuName} onOpen={(m, toggle) => (toggle && menuName === m.name ? closeMenu() : openMenuBar(m))} />
+            <MenuBand menus={MENUS} open={menuName} onOpen={(m, toggle) => (toggle && menuName === m.name ? closeMenu() : openMenuBar(m))} onClose={closeMenu} />
           </Band>
         </View>
         <EtchedDown height={MENU_ROW} />
@@ -923,34 +931,37 @@ export function InternetExplorer({ id }: AppProps) {
             testID="ie-document"
             style={{ flexGrow: 1, flexShrink: 1, backgroundColor: WHITE }}
             onLayout={(r) => (r.w !== docSize.w || r.h !== docSize.h) && setDocSize({ w: r.w, h: r.h })}
-            onWheel={(e) => scrollTo(scroll + (e.deltaY > 0 ? 57 : -57))}
+            onWheel={(e) => scrollTo(pos + (e.deltaY > 0 ? 57 : -57))}
           >
             {page.kind === "html" ? (
-              <HtmlView
-                doc={page.doc}
-                anchor={page.anchor}
-                width={docSize.w}
-                height={docSize.h}
-                scroll={Math.min(scroll, Math.max(0, contentH - docSize.h))}
-                zoom={TEXT_ZOOM[textSize]}
-                pictures={pictures.current as Pictures}
-                version={pictureVersion}
-                onHeight={(h) => h !== contentH && setContentH(h)}
-                onScrollTo={(y) => setScroll(Math.max(0, Math.min(Math.max(0, contentH - docSize.h), y)))}
-                onNavigate={(u) => navigate(u)}
-                onSubmit={(s) => navigate(s.url, false, s.post)}
-                onHover={setHoverUrl}
-                blurRef={pageBlur}
-              />
+              // Out of the flow: its size is the box's, and mustn't hold the box at it (a restored window's would stay the maximized size).
+              <View style={{ position: "absolute", left: 0, top: 0 }}>
+                <HtmlView
+                  doc={page.doc}
+                  anchor={page.anchor}
+                  width={docSize.w}
+                  height={docSize.h}
+                  scroll={pos}
+                  zoom={TEXT_ZOOM[textSize]}
+                  pictures={pictures.current as Pictures}
+                  version={pictureVersion}
+                  onHeight={(h) => h !== contentH && setContentH(h)}
+                  onScrollTo={(y) => setScroll(Math.max(0, Math.min(Math.max(0, contentH - docSize.h), y)))}
+                  onNavigate={(u) => navigate(u)}
+                  onSubmit={(s) => navigate(s.url, false, s.post)}
+                  onHover={setHoverUrl}
+                  blurRef={pageBlur}
+                />
+              </View>
             ) : (
-              <View style={{ position: "absolute", left: 0, top: -scroll }} onLayout={(r) => r.h !== contentH && setContentH(r.h)}>
+              <View style={{ position: "absolute", left: 0, top: -pos }} onLayout={(r) => r.h !== contentH && setContentH(r.h)}>
                 <PageView page={page} onRefresh={refresh} onBack={back} />
               </View>
             )}
           </View>
           <View style={{ width: 16, flexShrink: 0 }}>
             <View style={{ position: "absolute", left: 0, top: 0 }}>
-              <ScrollBar vertical length={docView} view={docView} content={maxScroll > 0 ? contentH : 0} pos={scroll} line={19} onScroll={scrollTo} disabled={maxScroll === 0} testID="ie-vscroll" />
+              <ScrollBar vertical length={docView} view={docView} content={maxScroll > 0 ? contentH : 0} pos={pos} line={19} onScroll={scrollTo} disabled={maxScroll === 0} testID="ie-vscroll" />
             </View>
           </View>
         </View>
