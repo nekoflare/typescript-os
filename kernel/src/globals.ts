@@ -22,7 +22,7 @@ import {
   agentPost,
   agentReceive,
   agentSpawn,
-  agentsQuiet,
+  agentsBusy,
   agentWait,
   print,
   runMicrotasks,
@@ -267,21 +267,34 @@ export function deliverMessages(): boolean {
   return any;
 }
 
+/** Workers settleAgents stopped waiting for: busy for longer than SETTLE_MS (one that hangs), until they're quiet again. */
+const SETTLE_MS = 3000;
+let unsettled = new Set<number>();
+
 /**
  * Without a Host (the scripted boot's virtual clock), before the clock
  * moves: waits until every worker is idle, waiting for a message, so what
- * they send arrives at the same virtual time every run. Whether messages
- * were delivered meanwhile (the loop then looks again).
+ * they send arrives at the same virtual time every run. A worker still busy
+ * after SETTLE_MS of real time (one that hangs) isn't waited for again
+ * until it has been quiet. Whether messages were delivered meanwhile (the
+ * loop then looks again).
  */
 function settleAgents(): boolean {
+  const start = timeNow();
   for (;;) {
     if (deliverMessages()) return true;
-    if (agentsQuiet()) return false;
+    const busy = agentsBusy();
+    unsettled = new Set(busy.filter((n) => unsettled.has(n)));
+    if (busy.every((n) => unsettled.has(n))) return false;
+    if (timeNow() - start > SETTLE_MS) {
+      for (const n of busy) unsettled.add(n);
+      return false;
+    }
     agentWait(timeNow() + 1);
   }
 }
 
-/** The WHATWG TextEncoder:/** The WHATWG TextEncoder: strings to UTF-8 (lone surrogates become U+FFFD). */
+/** The WHATWG TextEncoder: strings to UTF-8 (lone surrogates become U+FFFD). */
 export class TextEncoder {
   readonly encoding = "utf-8";
   encode(s = ""): Uint8Array {

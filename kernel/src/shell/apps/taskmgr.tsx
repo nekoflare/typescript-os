@@ -4,6 +4,7 @@
 // numbers are TypeScriptOS's own: CPU load is the share of time the event loop
 // wasn't halted, "memory" is the GC heap, the processes are the kernel and
 // the open windows (one address space, one thread).
+import { isNotResponding } from "../agent-app";
 import { gc, gcStats, machineInfo } from "jsos:intrinsics";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -388,7 +389,7 @@ function Applications({ d, minimizeOnUse, self, newTask }: { d: Data; minimizeOn
                 {w.title}
               </Text>
             </View>,
-            w.minimized ? "Minimized" : "Running",
+            isNotResponding(w.id) ? "Not Responding" : w.minimized ? "Minimized" : "Running",
           ],
         }))}
         selected={sel}

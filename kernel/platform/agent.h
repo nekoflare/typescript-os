@@ -75,6 +75,9 @@ jsos_message *jsos_agent_take(void);
 // Whether every other agent waits for a message, with none queued and no
 // deadline: nothing will happen until someone posts one.
 int jsos_agents_quiet(void);
+// The other agents that aren't (jsos_agents_quiet's sense): up to max ids
+// into out; how many.
+int jsos_agents_busy(int *out, int max);
 // The current agent's stack.
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi);
 

@@ -2,6 +2,7 @@
 // and its component (which gets the size of its window's content area).
 import type { ReactNode } from "react";
 import { About } from "./apps/about";
+import { BusyLoop } from "./apps/busyloop";
 import { Calculator } from "./apps/calculator";
 import { Chess } from "./apps/chess";
 import { Devices } from "./apps/devices";
@@ -41,6 +42,8 @@ export type App = {
    * desktop (the WM's `popup`).
    */
   agent?: boolean;
+  /** Not in the start menu or on the desktop (open it by id: the terminal's `open`). */
+  hidden?: boolean;
   component: (props: AppProps) => ReactNode;
 };
 
@@ -60,8 +63,12 @@ export const APPS: App[] = [
   { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, component: Packages },
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, component: Fonts },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
+  { id: "busyloop", title: "Busy Loop", blurb: "An app that hangs", icon: "programs", size: [320, 160], single: true, agent: true, hidden: true, component: BusyLoop },
   { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, component: About },
 ];
+
+/** The apps the menus and the desktop offer. */
+export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true);
 
 export function app(id: string): App {
   const a = APPS.find((x) => x.id === id);

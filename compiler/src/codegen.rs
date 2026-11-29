@@ -120,6 +120,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("agentReceive", 0),
     ("agentWait", 1),
     ("agentsQuiet", 0),
+    ("agentsBusy", 0),
     ("sharedHandle", 1),
     ("sharedAdopt", 1),
     ("profileStart", 1),

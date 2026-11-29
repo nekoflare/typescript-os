@@ -154,6 +154,8 @@ declare module "jsos:intrinsics" {
   export function agentWait(until: number): void;
   /** Whether every other agent waits for a message, with none queued and no deadline. */
   export function agentsQuiet(): boolean;
+  /** The numbers of the other agents that aren't quiet (running, waiting for a deadline, or with messages queued). */
+  export function agentsBusy(): number[];
   /** A reference to a SharedArrayBuffer's memory, for another agent's sharedAdopt (each handle once). */
   export function sharedHandle(sab: SharedArrayBuffer): number;
   /** A SharedArrayBuffer over the memory a sharedHandle names, taking its reference over. */

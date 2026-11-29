@@ -308,6 +308,15 @@ int jsos_agents_quiet(void) {
   return 1;
 }
 
+int jsos_agents_busy(int *out, int max) {
+  int n = 0;
+  uint64_t flags = jsos_irq_save();
+  for (agent *a = agents; a; a = a->next)
+    if (a != current && (a->state != WAITING || a->wake_at || a->mail) && n < max) out[n++] = a->id;
+  jsos_irq_restore(flags);
+  return n;
+}
+
 static void drop_mail(agent *a) {
   for (jsos_message *m = a->mail, *next; m; m = next) {
     next = m->next;

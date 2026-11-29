@@ -87,3 +87,13 @@ jsval jsos_intrinsic_agentWait(jsval vuntil) {
 // agentsQuiet(): whether every other agent waits for a message, with none
 // queued and no deadline (the scripted boot's virtual clock waits for that).
 jsval jsos_intrinsic_agentsQuiet(void) { return js_bool(jsos_agents_quiet()); }
+
+// agentsBusy(): the numbers of the other agents that aren't quiet (running,
+// waiting for a deadline, or with messages queued).
+jsval jsos_intrinsic_agentsBusy(void) {
+  int ids[64];
+  int n = jsos_agents_busy(ids, 64);
+  jsval a = jsos_array_new(0);
+  for (int i = 0; i < n; i++) jsos_array_push(a, js_from_double(ids[i]));
+  return a;
+}

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } fro
 import type { ReactNode } from "react";
 import { Text, View, setSquareCorners } from "../react-fb";
 import type { KeyEvent } from "../react-fb";
-import { APPS, app } from "./apps";
+import { SHOWN_APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
 import { DEFAULT_THEME, PALETTES, ThemeContext, mix, themeFor, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
@@ -276,7 +276,7 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
   // different item, close the submenu, drop back, and so on. The submenu
   // starts level with Programs, or ends level with the menu's foot when it is
   // taller, as far up as it has to go.
-  const listH = APPS.length * 26 + 2 * 3;
+  const listH = SHOWN_APPS().length * 26 + 2 * 3;
   return (
     <View
       testID="start-menu"
@@ -302,7 +302,7 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
       </View>
       {programs ? (
         <View testID="menu-programs-list" style={{ width: 210, alignSelf: listH > menuH ? "end" : "start", backgroundColor: C.base, bevel: "window", padding: 1 }}>
-          {APPS.map((a) => (
+          {SHOWN_APPS().map((a) => (
             <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={16} />} onClick={launch(a.id)} />
           ))}
         </View>
@@ -344,7 +344,7 @@ function StartMenu(props: MenuProps) {
         </View>
       </View>
       <View style={{ height: 1, backgroundColor: C.surface0 }} />
-      {APPS.map((a) => (
+      {SHOWN_APPS().map((a) => (
         <Button
           key={a.id}
           testID={`menu-${a.id}`}
@@ -511,7 +511,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
               </View>
             )}
             <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, bottom: classic ? 6 : 14, flexWrap: "wrap", gap: classic ? 10 : 6 }}>
-              {APPS.filter((a) => a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview").map((a) => (
+              {SHOWN_APPS().filter((a) => a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview").map((a) => (
                 <DesktopIcon
                   key={a.id}
                   id={a.id}

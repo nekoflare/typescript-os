@@ -4,14 +4,25 @@
 // pointer and keys to it, and carries out its window manager calls. The
 // script finds the app's testIDs through it (react-fb addRemoteTestIds).
 import { useEffect, useRef, useState } from "react";
+import { clearInterval, performance, setInterval } from "../globals";
 import type { Cursor, Surface } from "../fb";
 import { View, addRemoteTestIds, findByTestId, redraw } from "../react-fb";
 import type { KeyEvent, PointerEvent, RemoteTestId } from "../react-fb";
+import { app } from "./apps";
 import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";
 import { useWM } from "./wm";
 
 type Props = { id: number; appId: string; arg?: string; width: number; height: number };
+
+/** An app that hasn't answered a ping for this long is "Not Responding". */
+const HANG_MS = 5000;
+const notResponding = new Set<number>();
+
+/** Whether the app in window `id` is in an agent that stopped answering (Task Manager's status). */
+export function isNotResponding(id: number): boolean {
+  return notResponding.has(id);
+}
 
 function surfaceOf(width: number, height: number): Surface {
   const w = Math.max(1, width);
@@ -33,9 +44,38 @@ export function AgentApp({ id, appId, arg, width, height }: Props) {
     const w = new Worker(new URL("./app-agent.ts", import.meta.url), { name: `app ${appId}` });
     worker.current = w;
     let ids: Record<string, RemoteTestId> = {};
+    // Pings, a second apart: one unanswered for HANG_MS means the app's
+    // agent is stuck (its event loop doesn't run); the title says so until
+    // it answers again. End Task (closing the window) ends the agent.
+    let title = app(appId).title;
+    let outstanding = -1;
+    let sentAt = 0;
+    let pings = 0;
+    const hung = (on: boolean): void => {
+      if (on === notResponding.has(id)) return;
+      if (on) notResponding.add(id);
+      else notResponding.delete(id);
+      wm.setTitle(id, on ? `${title} (Not Responding)` : title);
+    };
+    const pinger = setInterval(() => {
+      const now = performance.now();
+      if (outstanding >= 0) {
+        if (now - sentAt >= HANG_MS) hung(true);
+        return;
+      }
+      outstanding = ++pings;
+      sentAt = now;
+      send({ type: "ping", n: outstanding });
+    }, 1000);
     w.onmessage = (e: MessageEvent<FromApp>) => {
       const m = e.data;
-      if (m.type === "frame") {
+      if (m.type === "pong") {
+        if (m.n === outstanding) outstanding = -1;
+        hung(false);
+      } else if (m.type === "wm" && m.call === "setTitle") {
+        title = String(m.args[1]);
+        wm.setTitle(id, notResponding.has(id) ? `${title} (Not Responding)` : title);
+      } else if (m.type === "frame") {
         ids = m.ids;
         if (box.current !== null) redraw(box.current, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
       } else if (m.type === "cursor") setCursor(m.cursor);
@@ -49,6 +89,8 @@ export function AgentApp({ id, appId, arg, width, height }: Props) {
     });
     send({ type: "init", app: appId, id, arg, width: surface.width, height: surface.height, pixels: surface.pixels, look: theme.look, accent: theme.accent });
     return () => {
+      clearInterval(pinger);
+      notResponding.delete(id);
       stop();
       w.terminate();
       worker.current = null;

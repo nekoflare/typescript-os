@@ -257,6 +257,23 @@ const STEPS: Step[] = [
   () => click("chess-F3"),
   () => click("chess-undo"),
   () => log("script", `chess after undo: ${textByTestId("chess-status")}`),
+  // An app that hangs, in its own agent: the desktop goes on, the window
+  // says it's not responding, and Task Manager's End Task ends it.
+  ...raise("terminal"),
+  () => type("open busyloop\n"),
+  () => click("busyloop-spin"),
+  ...Array.from({ length: 28 }, (): Step => () => {}),
+  () => log("script", `busy loop: ${textByTestId("win-busyloop-title")}`),
+  ...fromMenu("taskmgr"),
+  () => click("tm-tab-Applications"),
+  () => log("script", `task manager: ${textByTestId("tm-apps")}`),
+  () => {
+    for (let i = 1; i < 100; i++) if (textByTestId(`tm-apps-${i}`)?.startsWith("Busy Loop")) return click(`tm-apps-${i}`);
+    log("script", "can't find Busy Loop in Task Manager");
+  },
+  () => click("tm-endtask"),
+  () => log("script", `after End Task: busy loop window ${where("win-busyloop")}`),
+  () => click("win-taskmgr-close"),
   // Paint: shapes, a fill, a selection flipped, zoom, dialogs, and Exit without saving.
   ...fromMenu("paint"),
   () => log("script", `paint: ${textByTestId("paint-status")}`),

@@ -187,6 +187,17 @@ script: chess: Your move
 chess: you play G1-F3: Your move
 chess: TypeScriptOS plays E7-E5: Your move
 script: chess after undo: Your move
+wm: focus Command Prompt
+terminal: C:\HOME\ROOT>open busyloop
+terminal: $ open busyloop
+wm: open Busy Loop
+terminal: 
+script: busy loop: Busy Loop (Not Responding)
+wm: open Task Manager
+script: task manager: Task | Status | Calculator | Running | Untitled - Notepad | Running | Settings | Running | Minesweeper | Running | Chess | Running | Command Prompt | Running | Busy Loop (Not Responding) | Not Responding
+wm: close Busy Loop (Not Responding)
+script: after End Task: busy loop window not on screen
+wm: close Task Manager
 wm: open Paint
 script: paint: For Help, click Help Topics on the Help Menu.
 script: paint selection 51x41 at 706,468
