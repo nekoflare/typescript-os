@@ -39,8 +39,9 @@ when there are any, start at 0x1000. A call the kernel doesn't know returns
 What differs from Linux:
 
 - uname: sysname `TypeScriptOS`, machine `riscv64`.
-- `mmap`: MAP_SHARED of a file writes the file when the memory is unmapped,
-  synced or the process ends, not at once for other openers of it.
+- `mmap`: all there is of a file is its pages in memory, which MAP_SHARED
+  mappings share with `read` and `write`; its times change with the first
+  write to a page through a mapping only.
 - `clone` takes the flags of `fork` and `vfork`, and of a thread (CLONE_VM |
   CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD, with SETTLS,
   PARENT_SETTID, CHILD_SETTID, CHILD_CLEARTID); nothing in between.

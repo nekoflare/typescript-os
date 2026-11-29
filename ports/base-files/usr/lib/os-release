@@ -1,0 +1,6 @@
+NAME="TypeScriptOS"
+PRETTY_NAME="TypeScriptOS 0.1"
+ID=tsos
+VERSION="0.1"
+BUILD_ID=rolling
+ANSI_COLOR="34"

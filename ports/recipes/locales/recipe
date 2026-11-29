@@ -1,0 +1,14 @@
+#! /bin/sh
+
+# mlibc reads glibc's compiled locales, but has nothing to compile them with:
+# the one every system needs, from the build container's glibc.
+
+skip_pkg_check=yes
+version=0.0
+revision=1
+deps="mlibc"
+
+package() {
+    mkdir -p "${dest_dir}${prefix}"/lib/locale
+    cp -rv /usr/lib/locale/C.utf8 "${dest_dir}${prefix}"/lib/locale/
+}

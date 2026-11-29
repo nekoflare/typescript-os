@@ -1,0 +1,29 @@
+#! /bin/sh
+
+version=5.4.2
+revision=1
+tarball_url="https://ftpmirror.gnu.org/gnu/gawk/gawk-${version}.tar.xz"
+tarball_blake2b="0008a09fdd76cf81164f8e229726b23901e68417d90ca384acab65d7c0c6d9601f9752369285727eca85c4be7b441057545e24a9d3759246c27b14c8f9bc755d"
+hostdeps="gcc pkg-config"
+deps="core-libs mpfr gmp readline texinfo"
+
+prepare() {
+    autotools_recursive_regen
+}
+
+configure() {
+    autotools_configure \
+        --without-libsigsegv
+}
+
+build() {
+    make -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" make install
+
+    post_package_strip
+
+    generate_info_hooks
+}

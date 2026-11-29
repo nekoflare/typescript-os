@@ -1,0 +1,15 @@
+diff --git sed-clean/gnulib-tests/getlocalename_l-unsafe.c sed-workdir/gnulib-tests/getlocalename_l-unsafe.c
+index cac2f35..1a5e68d 100644
+--- sed-clean/gnulib-tests/getlocalename_l-unsafe.c
++++ sed-workdir/gnulib-tests/getlocalename_l-unsafe.c
+@@ -454,6 +454,10 @@ getlocalename_l_unsafe (int category, locale_t locale)
+       struct gl_locale_category_t *plc =
+         &locale->category[_gl_log2_lcmask_to_index (_gl_log2_lc_mask (category))];
+       return (struct string_with_storage) { plc->name, STORAGE_OBJECT };
++#elif defined __mlibc__
++# undef getlocalename_l
++      const char *name = getlocalename_l (category, locale);
++      return (struct string_with_storage) { name, STORAGE_OBJECT };
+ #elif __GLIBC__ >= 2 && !defined __UCLIBC__
+       /* Work around an incorrect definition of the _NL_LOCALE_NAME macro in
+          glibc < 2.12.

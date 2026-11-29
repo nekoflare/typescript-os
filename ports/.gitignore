@@ -1,0 +1,7 @@
+/build-*
+!/build-support
+/sources
+/host-sources
+/.jinx-cache
+/.jinx-fetched
+*~

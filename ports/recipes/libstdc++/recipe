@@ -1,0 +1,42 @@
+#! /bin/sh
+
+skip_pkg_check=yes
+version="$(. "${base_dir}/recipes/gcc/recipe" && echo ${version})"
+revision=1
+hostdeps="gcc pkg-config"
+imagedeps="build-essential"
+deps="mlibc libgcc"
+
+package() {
+    cd "${build_dir}"/host-builds/gcc/build
+
+    rm -rf tmp_libstdc++_dir
+    mkdir tmp_libstdc++_dir
+
+    DESTDIR="$(realpath tmp_libstdc++_dir)" make install-target-libstdc++-v3
+
+    # For some reason this also installs libgcc even though it shouldn't...
+    # Remove it.
+    rm -fv tmp_libstdc++_dir/usr/local/${OS_TRIPLET}/lib/libgcc*
+
+    mkdir -p "${dest_dir}${prefix}"
+
+    cp -r tmp_libstdc++_dir/usr/local/share "${dest_dir}${prefix}"/
+    cp -r tmp_libstdc++_dir/usr/local/${OS_TRIPLET}/* "${dest_dir}${prefix}"/
+
+    for _gdbpy in "${dest_dir}${prefix}"/lib/libstdc++.so.*-gdb.py; do
+        [ -f "${_gdbpy}" ] || continue
+        sed -i -e "s|/usr/local/${OS_TRIPLET}/lib|${prefix}/lib|g" \
+               -e "s|/usr/local/share|${prefix}/share|g" "${_gdbpy}"
+        if grep -q /usr/local "${_gdbpy}"; then
+            echo "*** libstdc++: ${_gdbpy} still names /usr/local after rewriting:" >&2
+            grep -n /usr/local "${_gdbpy}" >&2
+            exit 1
+        fi
+    done
+
+    post_package_strip
+
+    # Debugging information and local symbols are most of the static libraries.
+    find "${dest_dir}${prefix}/lib" -name '*.a' -exec ${OS_TRIPLET}-strip --strip-unneeded {} +
+}

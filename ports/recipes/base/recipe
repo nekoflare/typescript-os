@@ -1,0 +1,16 @@
+#! /bin/sh
+
+skip_pkg_check=yes
+version=0.0
+revision=1
+
+deps="core-libs locales base-files bash"
+
+# Standard POSIX tools that are expected on POSIX system scripting.
+deps+=" coreutils diffutils file findutils gawk grep sed tar"
+
+# Standard toolset that we provide for some semblance of normalcy.
+deps+=" less ncurses patch which xz bzip2 gzip zstd"
+
+# Something to edit files with.
+deps+=" nano"
