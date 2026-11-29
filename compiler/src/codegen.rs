@@ -1730,16 +1730,27 @@ impl<'s> Compiler<'s> {
                 }
             }
         }
-        let functions: Vec<&Function> = stmts
+        let all: Vec<&Function> = stmts
             .iter()
             .filter_map(|s| match s {
                 Statement::FunctionDeclaration(f) => Some(&**f),
                 _ => None,
             })
             .collect();
+        // Of several declarations of one name the last wins (making the
+        // others has no effect anyone can see), and a function declaration
+        // takes over a `var` or parameter of its name in this scope.
+        let functions: Vec<&Function> = all
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| !all[i + 1..].iter().any(|g| g.id.as_ref().unwrap().name == f.id.as_ref().unwrap().name))
+            .map(|(_, f)| *f)
+            .collect();
         for f in &functions {
             let id = f.id.as_ref().unwrap();
-            cx.declare(id.span, &id.name, false, Init::Yes)?;
+            if !cx.scopes.last().unwrap().contains_key(id.name.as_str()) {
+                cx.declare(id.span, &id.name, false, Init::Yes)?;
+            }
         }
         for f in functions {
             let id = f.id.as_ref().unwrap();
