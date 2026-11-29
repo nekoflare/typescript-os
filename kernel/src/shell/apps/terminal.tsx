@@ -16,7 +16,7 @@ import { formatMac } from "../../net/nic";
 import { allIfaces, describeIface, ping } from "../../net/stack";
 import type { PingResult } from "../../net/stack";
 import { DNS_SERVERS, DnsError, dnsCache, lookup as dnsLookup } from "../../net/dns";
-import { HttpError, formatUrl, parseUrl, request, resolveUrl } from "../../net/http";
+import { HttpError, formatUrl, get, parseUrl, request, resolveUrl } from "../../net/http";
 import type { Header, HttpResponse, Url } from "../../net/http";
 import type { TcpSocket } from "../../net/socket";
 import { allConnections, tcpStats } from "../../net/tcp";
@@ -600,22 +600,14 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
   let s: AudioStream | null = null;
   c.job.stop = () => held.sock?.abort("Interrupted");
   try {
-    let url = parseUrl(a[0]);
-    let res: HttpResponse;
-    for (let redirects = 0; ; redirects++) {
-      res = await request({
-        url,
-        timeout: 10000,
-        onSocket: (t) => {
-          held.sock = t;
-          if (c.job.cancelled) t.abort("Interrupted");
-        },
-      });
-      const location = res.header("location");
-      if (location === null || res.status < 300 || res.status >= 400 || redirects >= 5) break;
-      res.close();
-      url = resolveUrl(url, location);
-    }
+    const res = await get(a[0], {
+      timeout: 10000,
+      onSocket: (t) => {
+        held.sock = t;
+        if (c.job.cancelled) t.abort("Interrupted");
+      },
+    });
+    const url = res.url;
     if (res.status !== 200) {
       res.close();
       return c.out(`aplay: ${formatUrl(url)}: HTTP ${res.status} ${res.statusText}`, "red");
@@ -958,6 +950,13 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   audio: { help: "the audio outputs: what they are, format, volume, underruns", run: (_a, c) => audioCommand(c) },
   beep: { help: "beep [hz] [ms]: play a tone on the default audio output", run: (a, c) => beepCommand(a, c) },
   aplay: { help: "aplay http://10.0.2.2:8642/song.wav: play a WAV over HTTP (Ctrl+C stops it)", run: (a, c) => aplayCommand(a, c) },
+  play: {
+    help: "play http://10.0.2.2:8642/video.webm: open a WebM (VP8) in Video Player",
+    run: (a, c) => {
+      if (a.length !== 1 || !/^https?:\/\//.test(a[0])) return c.out("usage: play http://host[:port]/file.webm (the host machine is 10.0.2.2: make serve-media)", "red");
+      c.wm.open("video", a[0]);
+    },
+  },
   volume: { help: "volume [output] [0-100 | mute | unmute]: the master volume", run: (a, c) => volumeCommand(a, c) },
   ipconfig: { help: "the network interfaces, as Windows says it (/all)", run: (a, c) => ipconfigCommand(a, c) },
   arp: {

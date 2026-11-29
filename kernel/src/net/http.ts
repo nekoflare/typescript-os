@@ -312,3 +312,18 @@ async function* closing(body: AsyncIterable<Uint8Array>, sock: TcpSocket): Async
     sock.close();
   }
 }
+
+/**
+ * A GET that follows redirects (5 at most): the last response, whatever
+ * its status (the caller checks it). `url` is where it ended up.
+ */
+export async function get(url: string | Url, opts: Omit<RequestOptions, "url" | "method" | "body"> = {}): Promise<HttpResponse> {
+  let at = typeof url === "string" ? parseUrl(url) : url;
+  for (let redirects = 0; ; redirects++) {
+    const res = await request({ ...opts, url: at });
+    const location = res.header("location");
+    if (location === null || res.status < 300 || res.status >= 400 || redirects >= 5) return res;
+    res.close();
+    at = resolveUrl(at, location);
+  }
+}

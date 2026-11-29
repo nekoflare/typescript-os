@@ -16,6 +16,7 @@ import { Paint } from "./apps/paint";
 import { Settings } from "./apps/settings";
 import { TaskManager } from "./apps/taskmgr";
 import { Terminal } from "./apps/terminal";
+import { VideoPlayer } from "./apps/video";
 import type { IconName } from "../fb";
 
 /** `arg` is what the window was opened with (WM's open), if anything. */
@@ -42,6 +43,7 @@ export const APPS: App[] = [
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, component: Calculator },
   { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, component: Paint },
   { id: "imageview", title: "Image Viewer", blurb: "Look at pictures", icon: "paint", size: [400, 300], single: false, component: ImageViewer },
+  { id: "video", title: "Video Player", blurb: "WebM, VP8, over HTTP", icon: "dev_cdrom", size: [480, 394], single: false, component: VideoPlayer },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, component: Minesweeper },
   { id: "doom", title: "DOOM", blurb: "Rip and tear, shareware", icon: "doom", size: [DOOM_W, DOOM_H], single: true, fixed: true, component: Doom },
   { id: "chess", title: "Chess", blurb: "Play the js-chess-engine", icon: "programs", size: [580, 410], single: true, component: Chess },

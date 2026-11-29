@@ -61,3 +61,21 @@ declare module "omggif" {
     decodeAndBlitFrameRGBA(n: number, pixels: Uint8Array): void;
   }
 }
+
+// jsvpx ships no types; this is the part the VP8 decoder uses (media/vp8.ts).
+declare module "jsvpx" {
+  /** A decoded frame: I420 planes in one buffer, which the decoder reuses for later frames. */
+  export type VpxImage = {
+    /** Display size. */
+    d_w: number;
+    d_h: number;
+    img_data: Uint8Array;
+    /** Where the Y, U and V planes start in img_data, and their strides. */
+    planes_off: Int32Array;
+    stride: Int32Array;
+  };
+  export default class JsVpx {
+    /** Decodes one VP8 frame; the frame to show, or undefined (an invisible frame). */
+    decode(frame: Uint8Array | ArrayBuffer): VpxImage | undefined;
+  }
+}

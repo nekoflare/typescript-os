@@ -102,6 +102,19 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Viewer: no zoom, pan, next/previous, or checkerboard behind transparency; the box filter reruns on every resize step; thumbnails are decoded at desktop start (once, then cached)
 - [ ] The Image Viewer uses the Paint icon (no Windows 95 image-viewer icon in `kernel/icons/` yet)
 
+## Video Player
+
+- [x] WebM demuxer (`kernel/src/media/webm.ts`, ours): EBML read as bytes arrive (any piece sizes), the EBML header's DocType, Info (TimestampScale, Duration), Tracks (number, type, CodecID, CodecPrivate, DefaultDuration, CodecDelay, name, language, Video pixel/display size, Audio rate/channels/bits), Clusters (also of unknown size: live files) with SimpleBlocks and BlockGroups (keyframe when no ReferenceBlock), Xiph/EBML/fixed lacing; everything else skipped. Checked on the host against ffprobe: the same packets, sizes, times and keyframes (`media/test-vp8.webm`, a 640x360 one with alt-refs, a `-live 1` one). Lacing untested (ffmpeg doesn't lace; mkvmerge does)
+- [x] VP8 by jsvpx (npm, MIT, a JS port of libvpx's decoder; `media/vp8.ts`): bit-exact against ffmpeg on the host for both test files. BT.601 studio-range YUV to RGB by tables, scaled to the window (nearest pixel) in the same pass
+- [x] Video Player (`shell/apps/video.tsx`): opened with a URL (`play http://...` in the Terminal; without one it offers `test-vp8.webm` from `make serve-media`), streams it over HTTP (`get` in `net/http.ts`, redirects followed; `aplay` uses it too), plays as it downloads, frames at their timestamps, buffering when the download is behind, late frames decoded but not shown (counted as dropped), fitted to the window keeping its shape. Space or a click pauses, R starts over; status bar: time, size, FPS, dropped frames
+- [ ] Not tried in the guest yet: how fast jsvpx runs compiled by jsosc is unknown (it decodes on the desktop's agent; a worker may be needed)
+- [ ] No sound: Vorbis and Opus aren't decoded (the audio track is skipped); no A/V sync to do until then
+- [ ] No seeking (no Cues read; the file is read front to back), no progress bar, no volume; every packet is kept in memory for Restart (long videos grow without bound)
+- [ ] VP9 and AV1 aren't decoded; Matroska's ContentEncodings (compressed or encrypted frames) are rejected
+- [ ] Nearest-pixel scaling (blocky when enlarged); the color space bit and clamping type in VP8's header are ignored (always BT.601 studio range)
+- [ ] The app uses the CD-ROM device icon (no media player icon in `kernel/icons/`)
+- [ ] No local files (no filesystem): HTTP only
+
 ## Minesweeper
 
 - [ ] Bitmaps come from 98.js's sprite sheet (winmine's, captured at 16 bits; colors snapped back); the frame is drawn from winmine's layout as remembered (3-pixel raised edge, 12-pixel margins, field at 12,55): compare with a real screenshot. Color off maps the bitmaps to black and white by rule, not from winmine's monochrome ones
