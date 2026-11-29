@@ -66,7 +66,7 @@ static const char *find_redistributor(const struct jsos_fdt_node *n, uint64_t mp
   return "GICv3: no redistributor for this CPU";
 }
 
-static const char *init(const struct jsos_fdt_node *n) {
+static const char *init(const struct jsos_fdt_node *n, uint32_t *line_count) {
   uint64_t pa, size, mpidr, sre;
   if (!jsos_fdt_reg_phys(n, 0, &pa, &size)) return "GICv3: the distributor's address is missing or can't be translated";
   gicd = jsos_aarch64_mmio(pa, size ? size : 0x10000);
@@ -79,6 +79,7 @@ static const char *init(const struct jsos_fdt_node *n) {
   jsos_write32(gicd, GICD_CTLR, 0);
   wait_rwp(gicd, GICD_CTLR_RWP);
   uint32_t lines = jsos_gic_lines(jsos_read32(gicd, GICD_TYPER));
+  *line_count = lines;
   for (uint32_t i = 32; i < lines; i += 32) {
     jsos_write32(gicd, GICD_IGROUPR + i / 8, ~0u);
     jsos_write32(gicd, GICD_ICENABLER + i / 8, ~0u);
@@ -145,5 +146,10 @@ static void configure(uint32_t intid, int edge) {
   jsos_write32(gicd, off, edge ? v | bit : v & ~bit);
 }
 
+static void pend(uint32_t intid) {
+  if (intid < 32) jsos_write32(sgi, GICD_ISPENDR, 1u << intid);
+  else jsos_write32(gicd, GICD_ISPENDR + intid / 32 * 4, 1u << (intid % 32));
+}
+
 static const char *const COMPATIBLE[] = {"arm,gic-v3", 0};
-const struct jsos_gic_driver jsos_gicv3 = {"GICv3", COMPATIBLE, init, ack, 0xffffff, eoi, enable, configure};
+const struct jsos_gic_driver jsos_gicv3 = {"GICv3", COMPATIBLE, init, ack, 0xffffff, eoi, enable, configure, pend, 3};

@@ -109,6 +109,13 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("dmaBarrier", 0),
     ("irqController", 1),
     ("irqLevel", 3),
+    // kernel/platform/aarch64/gic.c
+    ("gicInfo", 0),
+    ("gicLine", 2),
+    ("gicEnable", 2),
+    ("gicPend", 1),
+    // kernel/platform/aarch64/hw.c
+    ("psciCall", 4),
     ("irqEnable", 1),
     ("irqTake", 0),
     ("irqWait", 1),

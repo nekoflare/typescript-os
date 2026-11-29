@@ -131,6 +131,16 @@ declare module "jsos:intrinsics" {
   export function irqController(lapic: number): void;
   /** `vector` is a level-triggered line, `pin` of the IOAPIC at physical `ioapic`: mask it on arrival (0 forgets). */
   export function irqLevel(vector: number, ioapic: number, pin: number): void;
+  // aarch64's GIC (kernel/platform/aarch64/gic.c): INTIDs are the vectors.
+  /** [version (2 or 3), INTIDs the distributor has, the controller's phandle (0 if none)], or undefined without a GIC. */
+  export function gicInfo(): [number, number, number] | undefined;
+  /** An SPI's trigger set (PPIs keep theirs), then enabled. Taken interrupts are disabled until gicEnable. */
+  export function gicLine(intid: number, edge: boolean): void;
+  export function gicEnable(intid: number, on: boolean): void;
+  /** Makes it pending, as its device would (the self-test). */
+  export function gicPend(intid: number): void;
+  /** aarch64: a PSCI function through the device tree's conduit (hvc or smc): its x0, or -1 without PSCI. */
+  export function psciCall(fn: number, a1: number, a2: number, a3: number): number;
   /** Interrupts on (sti) or off (cli). */
   export function irqEnable(on: boolean): void;
   /** The lowest vector that arrived and hasn't been taken, or -1. */

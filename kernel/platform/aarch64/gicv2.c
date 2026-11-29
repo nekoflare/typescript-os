@@ -14,7 +14,7 @@
 
 static volatile void *gicd, *gicc;
 
-static const char *init(const struct jsos_fdt_node *n) {
+static const char *init(const struct jsos_fdt_node *n, uint32_t *line_count) {
   uint64_t dpa, dsize, cpa, csize;
   if (!jsos_fdt_reg_phys(n, 0, &dpa, &dsize) || !jsos_fdt_reg_phys(n, 1, &cpa, &csize))
     return "GICv2: the distributor's or CPU interface's address is missing or can't be translated";
@@ -24,6 +24,7 @@ static const char *init(const struct jsos_fdt_node *n) {
 
   jsos_write32(gicd, GICD_CTLR, 0);
   uint32_t lines = jsos_gic_lines(jsos_read32(gicd, GICD_TYPER));
+  *line_count = lines;
   // ITARGETSR0-7 read as this CPU's own bit (they're banked, for SGIs).
   uint32_t self = jsos_read32(gicd, GICD_ITARGETSR) & 0xff;
   self |= self << 8, self |= self << 16;
@@ -57,5 +58,7 @@ static void configure(uint32_t intid, int edge) {
   jsos_write32(gicd, off, edge ? v | bit : v & ~bit);
 }
 
+static void pend(uint32_t intid) { jsos_write32(gicd, GICD_ISPENDR + intid / 32 * 4, 1u << (intid % 32)); }
+
 static const char *const COMPATIBLE[] = {"arm,gic-400", "arm,cortex-a15-gic", "arm,cortex-a9-gic", "arm,cortex-a7-gic", 0};
-const struct jsos_gic_driver jsos_gicv2 = {"GICv2", COMPATIBLE, init, ack, 0x3ff, eoi, enable, configure};
+const struct jsos_gic_driver jsos_gicv2 = {"GICv2", COMPATIBLE, init, ack, 0x3ff, eoi, enable, configure, pend, 2};

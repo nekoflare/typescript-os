@@ -4,8 +4,9 @@
 // with interrupts off, WAK_STS cleared and every event disabled, SLP_TYP is
 // written to the PM1 control registers, then SLP_TYP with SLP_EN (in two
 // writes: some firmware can't take both at once). Then QEMU's
-// isa-debug-exit, for tests, and a halt if nothing worked.
-import { halt, irqEnable, physRead, physWrite, print, timeNow } from "jsos:intrinsics";
+// isa-debug-exit, for tests, and a halt if nothing worked. On aarch64
+// it's PSCI's SYSTEM_OFF and SYSTEM_RESET (when there's no ACPI).
+import { halt, irqEnable, physRead, physWrite, print, psciCall, timeNow } from "jsos:intrinsics";
 import { acpi } from "./acpi";
 import type { Gas } from "./acpi";
 import { aml, amlInt, evaluate, sleepType } from "./aml";
@@ -29,9 +30,24 @@ function callIfThere(path: string, arg: number): void {
   if (it !== null && it.find(path) !== null) evaluate(path, [amlInt(arg)]);
 }
 
+const PSCI_SYSTEM_OFF = 0x84000008;
+const PSCI_SYSTEM_RESET = 0x84000009;
+
+// aarch64: a PSCI call that shouldn't return; prints why it did.
+function psci(fn: number, what: string): void {
+  if (__JSOS_ARCH__ !== "aarch64") return;
+  irqEnable(false);
+  const r = psciCall(fn, 0, 0, 0);
+  print(r === -1 ? `psci: no ${what} (no PSCI, or not supported)` : `psci: ${what} returned ${r}`);
+}
+
 /** Turns the machine off. */
 export function powerOff(): never {
   const a = acpi();
+  if (__JSOS_ARCH__ === "aarch64" && a === null) {
+    psci(PSCI_SYSTEM_OFF, "SYSTEM_OFF");
+    return halt();
+  }
   const f = a ? a.fadt : null;
   const types = sleepType(5);
   if (f && f.pm1aControl && types !== null) {
@@ -64,6 +80,7 @@ export function powerOff(): never {
  * reset), then a halt if nothing worked.
  */
 export function reboot(): never {
+  if (__JSOS_ARCH__ === "aarch64" && acpi() === null) psci(PSCI_SYSTEM_RESET, "SYSTEM_RESET");
   const a = acpi();
   const r = a && a.fadt ? a.fadt.resetRegister : null;
   irqEnable(false);

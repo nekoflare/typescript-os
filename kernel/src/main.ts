@@ -9,6 +9,8 @@ import { describeInterrupts, selfTest, startGic, startInterrupts } from "./hw/ir
 import { describePci, pciDevices } from "./hw/pci";
 import { registerE1000 } from "./hw/e1000";
 import { registerFwCfg } from "./hw/fwcfg";
+import { registerGpioKeys } from "./hw/gpio";
+import { registerPl061 } from "./hw/pl061";
 import { startRamfb } from "./hw/ramfb";
 import { registerHda } from "./hw/hda";
 import { registerPs2 } from "./hw/ps2";
@@ -36,11 +38,12 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   print(`interrupts: self-IPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
   for (const line of agentSelfTest()) print(line);
   if (tables) for (const line of startEvents()) print(line);
-} else if (__JSOS_ARCH__ === "aarch64") {
-  startGic();
-  print("interrupts: GIC and generic timer (the platform's)");
+} else if (__JSOS_ARCH__ === "aarch64" && startGic()) {
+  // The GIC and the generic timer are the platform's (platform/aarch64/gic.c).
+  for (const line of describeInterrupts()) print(line);
+  print(`interrupts: a pending SPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
   for (const line of agentSelfTest()) print(line);
-} else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
+} else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : __JSOS_ARCH__ === "aarch64" ? "interrupts: no GIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
 // Drivers, then the devices (ACPI, PCI, device tree) bound to them.
 if (__JSOS_ARCH__ === "x86_64") registerPs2();
 registerXhci();
@@ -53,6 +56,8 @@ startTcp();
 startDhcp();
 registerE1000();
 registerFwCfg();
+registerPl061();
+registerGpioKeys();
 // The audio stack takes every PCM output its driver adds (a mixer each;
 // streams, aud/stream.ts, are the apps' side).
 startAudio();

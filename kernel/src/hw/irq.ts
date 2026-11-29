@@ -7,10 +7,16 @@
 // PCI devices' message-signalled interrupts (MSI, MSI-X) get a vector of
 // their own each (onMsi, through msi.ts), with no IOAPIC in between.
 //
+// On aarch64 the platform's C drives the GIC (platform/aarch64/gic.c) and
+// vectors are its INTIDs: a device tree interrupt on it is routed by
+// onGic. The C entry disables an interrupt as it records it; dispatch
+// enables it again after the handlers (unless a driver masked it there).
+//
 //   const kbd = onIsaIrq(1, "keyboard", () => ps2.service());
 //   kbd.mask(); kbd.unmask(); kbd.free();
-import { irqController, irqEnable, irqLevel, irqTake, print } from "jsos:intrinsics";
+import { gicEnable, gicInfo, gicLine, gicPend, irqController, irqEnable, irqLevel, irqTake, print } from "jsos:intrinsics";
 import { acpi } from "./acpi";
+import { fdt } from "./fdt";
 import type { Madt, Polarity, Trigger } from "./acpi";
 import { hex } from "./io";
 import { IoApicChip } from "./ioapic";
@@ -50,6 +56,9 @@ type Entry = {
   level: boolean;
   /** For message-signalled ones: masking is the device's (msi.ts), and so is turning it off when freed. */
   msi: MsiOps | null;
+  /** aarch64: an INTID on the GIC (the vector), and whether a driver masked it (dispatch leaves it so). */
+  gic: boolean;
+  masked: boolean;
 };
 
 /** What a message-signalled interrupt's Line does at the device. */
@@ -70,10 +79,14 @@ function line(e: Entry, handler: () => void): Line {
     mask: () => {
       if (e.chip) e.chip.mask(e.pin, true);
       if (e.msi) e.msi.mask(true);
+      if (__JSOS_ARCH__ === "aarch64" && e.gic) gicEnable(e.vector, false);
+      e.masked = true;
     },
     unmask: () => {
       if (e.chip) e.chip.mask(e.pin, false);
       if (e.msi) e.msi.mask(false);
+      if (__JSOS_ARCH__ === "aarch64" && e.gic) gicEnable(e.vector, true);
+      e.masked = false;
     },
     free: () => {
       const i = e.handlers.indexOf(handler);
@@ -84,6 +97,7 @@ function line(e: Entry, handler: () => void): Line {
         if (__JSOS_ARCH__ === "x86_64") irqLevel(e.vector, 0, 0);
       }
       if (e.msi) e.msi.release();
+      if (__JSOS_ARCH__ === "aarch64" && e.gic) gicEnable(e.vector, false);
       entries[e.vector] = undefined;
     },
   };
@@ -95,16 +109,17 @@ function freeVector(): number {
 }
 
 function claim(vector: number, name: string, source: string, handler: () => void): Entry {
-  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false, msi: null };
+  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false, msi: null, gic: false, masked: false };
   entries[vector] = e;
   return e;
 }
 
-let gic = false;
+/** aarch64: the GIC's version, INTIDs and node, once startGic ran. */
+let gic: { version: number; lines: number; path: string | null } | null = null;
 
-/** Whether interrupts are running (startInterrupts found an APIC, or startGic ran). */
+/** Whether interrupts are running (startInterrupts found an APIC, or startGic a GIC). */
 export function interruptsRunning(): boolean {
-  return lapic !== null || gic;
+  return lapic !== null || gic !== null;
 }
 
 /**
@@ -112,13 +127,43 @@ export function interruptsRunning(): boolean {
  * (platform/aarch64/gic.c) for the scheduler; this turns interrupts on.
  * Devices' interrupts reach no driver yet (TODO.md).
  */
-export function startGic(): void {
-  if (gic) return;
+export function startGic(): boolean {
+  if (__JSOS_ARCH__ !== "aarch64") return false;
+  if (gic !== null) return true;
+  const info = gicInfo();
+  if (info === undefined) return false;
+  const [version, lines, phandle] = info;
+  const node = fdt()?.phandles.get(phandle);
+  gic = { version, lines, path: node ? node.path() : null };
   claim(TIMER_VECTOR, "timer", "generic timer (virtual), through the platform", () => {});
-  gic = true;
   irqEnable(true);
+  return true;
 }
 
+/**
+ * aarch64: routes a device tree interrupt on the GIC (cells: SPI 0 or PPI 1,
+ * its number, flags: 1 or 2 edge, 4 or 8 level) to `handler`. Level lines
+ * can be shared.
+ */
+function onGic(cells: number[], name: string, source: string, handler: () => void): Line {
+  if (__JSOS_ARCH__ !== "aarch64" || gic === null) throw new Error("interrupts aren't running");
+  if (cells.length < 3 || cells[0] > 1) throw new Error(`unsupported GIC interrupt <${cells.join(" ")}>`);
+  const intid = cells[1] + (cells[0] === 0 ? 32 : 16);
+  if (intid >= gic.lines) throw new Error(`INTID ${intid} is beyond the GIC's ${gic.lines}`);
+  const level = (cells[2] & 0xf) === 4 || (cells[2] & 0xf) === 8;
+  const shared = entries[intid];
+  if (shared !== undefined) {
+    if (!shared.level || !level || !shared.gic) throw new Error(`INTID ${intid} is taken by ${shared.name}`);
+    shared.handlers.push(handler);
+    shared.name += ", " + name;
+    return line(shared, handler);
+  }
+  const e = claim(intid, name, source, handler);
+  e.gic = true;
+  e.level = level;
+  gicLine(intid, !level);
+  return line(e, handler);
+}
 /**
  * Takes the machine from the 8259s to the APICs: masks the PICs, turns on
  * the local APIC (with its timer on TIMER_VECTOR), masks every IOAPIC pin,
@@ -203,7 +248,10 @@ export function requestIrq(irq: Irq, name: string, source: string, handler: () =
     return onGsi(gsi, o ? o.trigger : irq.trigger, o ? o.polarity : irq.polarity, name, source, handler);
   }
   if (irq.type === "gsi") return onGsi(irq.gsi, irq.trigger, irq.polarity, name, source, handler);
-  if (irq.type === "fdt") throw new Error(`no driver for the interrupt controller ${irq.controller}`);
+  if (irq.type === "fdt") {
+    if (__JSOS_ARCH__ === "aarch64" && gic !== null && irq.controller === gic.path) return onGic(irq.cells, name, source, handler);
+    throw new Error(`no driver for the interrupt controller ${irq.controller}`);
+  }
   throw new Error(irq.why);
 }
 
@@ -224,6 +272,7 @@ export function dispatch(): void {
       }
     }
     if (e.level && e.chip && entries[v] === e) e.chip.mask(e.pin, false);
+    if (__JSOS_ARCH__ === "aarch64" && e.gic && !e.masked && entries[v] === e) gicEnable(v, true);
   }
 }
 
@@ -232,12 +281,33 @@ export function dispatch(): void {
  * the entry records it, and dispatch runs its handler.
  */
 export function selfTest(): boolean {
+  if (__JSOS_ARCH__ === "aarch64") return gicSelfTest();
   if (lapic === null) return false;
   let ran = false;
   const e = claim(freeVector(), "self-test", "self-IPI", () => (ran = true));
   lapic.selfIpi(e.vector);
   dispatch();
   entries[e.vector] = undefined;
+  return ran;
+}
+
+/**
+ * aarch64: the GIC's last SPI (no device has one that high on the boards
+ * so far) made pending as a device would raise it, edge-triggered: the
+ * entry records it, dispatch runs its handler.
+ */
+function gicSelfTest(): boolean {
+  if (__JSOS_ARCH__ !== "aarch64" || gic === null) return false;
+  const intid = gic.lines - 1;
+  if (entries[intid] !== undefined) return false;
+  let ran = false;
+  const e = claim(intid, "self-test", "GIC pending bit", () => (ran = true));
+  e.gic = true;
+  gicLine(intid, true);
+  gicPend(intid);
+  for (let i = 0; i < 1000 && !ran; i++) dispatch();
+  gicEnable(intid, false);
+  entries[intid] = undefined;
   return ran;
 }
 
@@ -257,6 +327,9 @@ export function unexpectedInterrupts(): number {
 
 /** For the boot log. */
 export function describeInterrupts(): string[] {
+  if (__JSOS_ARCH__ === "aarch64") {
+    return gic === null ? ["interrupts: no GIC, so none"] : [`interrupts: GICv${gic.version} ${gic.path ?? "(no phandle)"}, ${gic.lines} INTIDs, generic timer (virtual)`];
+  }
   if (lapic === null) return ["interrupts: no APIC, so none"];
   const io = chips.map((c) => `IOAPIC ${c.id} (${c.pins} pins)`).join(", ");
   return [`interrupts: LAPIC ${lapic.id()} (version ${hex(lapic.version())}), ${io}, timer ${lapic.tscDeadline ? "TSC deadline" : "none (spins)"}`];

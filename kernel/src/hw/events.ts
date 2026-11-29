@@ -132,9 +132,10 @@ export function onNotify(handler: ((node: Node, value: number) => void) | null):
   otherNotify = handler;
 }
 
-function powerButton(how: string): void {
+/** The power button was pressed (`how`: which event said so): the handler, or power off. Also gpio-keys' KEY_POWER (gpio.ts). */
+export function powerButton(how: string): void {
   presses++;
-  print(`acpi: power button pressed (${how})`);
+  print(`power button pressed (${how})`);
   const h = powerButtonHandler;
   if (h !== null) h();
   else powerOff();
