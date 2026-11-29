@@ -1,6 +1,15 @@
 // The window manager's state: open windows in stacking order (last on top),
 // which one is focused, and what can happen to them. The shell keeps it in
 // a reducer; components reach the actions through WMContext.
+//
+// A window may be owned by another (an app's dialogs and menus, which the
+// app draws in windows of their own): it stays above its owner, is raised
+// with it, hidden while the owner is minimized and closed with it, and has
+// no taskbar button. A dialog has a title bar (only a close button); a
+// modal one blocks its owner: focusing the owner focuses the dialog, and a
+// press on the owner flashes the dialog's title bar (and the system dings).
+// A popup (a menu) has no decorations, is above every other window and
+// never takes the focus from its owner; the app closes it.
 import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import { log } from "./log";
@@ -17,9 +26,25 @@ export type Win = {
   maximized: boolean;
   /** What the app was opened with (the image viewer: a file name). */
   arg?: string;
+  /** The window that owns it (null: a top-level window). */
+  owner: number | null;
+  kind: WinKind;
+  /** A dialog that blocks its owner. */
+  modal: boolean;
+  /** Which of its app's windows it is, as the app numbers them (0: its main window). */
+  key: number;
 };
 
-export type WMState = { wins: Win[]; focus: number | null; nextId: number; area: { w: number; h: number } };
+export type WinKind = "normal" | "dialog" | "popup";
+
+export type WMState = {
+  wins: Win[];
+  focus: number | null;
+  nextId: number;
+  area: { w: number; h: number };
+  /** The window whose title bar flashes, and how many times one has (each new flash restarts it). */
+  flash: { id: number; n: number } | null;
+};
 
 export type WMAction =
   | { type: "open"; app: string; title: string; w: number; h: number; single: boolean; arg?: string }
@@ -30,49 +55,141 @@ export type WMAction =
   | { type: "minimize"; id: number }
   | { type: "maximize"; id: number }
   | { type: "title"; id: number; title: string }
-  | { type: "area"; w: number; h: number };
+  | { type: "area"; w: number; h: number }
+  /** A window owned by `owner` (its app's), at (x, y) on the desktop. */
+  | { type: "open-owned"; owner: number; kind: WinKind; modal: boolean; key: number; title: string; x: number; y: number; w: number; h: number }
+  /** Flashes window `id`'s title bar (a press on the window it blocks). */
+  | { type: "flash"; id: number };
 
 /** Where a window may go in a w x h desktop: its title bar stays reachable. */
 export function clampPosition(w: number, h: number, x: number, y: number): { x: number; y: number } {
   return { x: Math.max(80 - w, Math.min(x, w - 80)), y: Math.max(0, Math.min(y, h - 40)) };
 }
 
-/** The topmost window that isn't minimized. */
+/** The top-level window `id` is in: its owner's owner's... (itself, if it has no owner). */
+export function rootOf(wins: Win[], id: number): Win | undefined {
+  let w = wins.find((x) => x.id === id);
+  while (w !== undefined && w.owner !== null) {
+    const owner = w.owner;
+    w = wins.find((x) => x.id === owner);
+  }
+  return w;
+}
+
+/** The windows `id` owns, and the ones they own, and so on. */
+function ownedBy(wins: Win[], id: number): Set<number> {
+  const out = new Set<number>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const w of wins) {
+      if (w.owner !== null && (w.owner === id || out.has(w.owner)) && !out.has(w.id)) {
+        out.add(w.id);
+        grew = true;
+      }
+    }
+  }
+  return out;
+}
+
+/** The modal dialog that blocks window `id` (the last of a chain of them: a dialog's own modal dialog), or null. */
+export function blockerOf(wins: Win[], id: number): number | null {
+  let blocker: number | null = null;
+  for (let at = id; ; ) {
+    const d = wins.find((w) => w.owner === at && w.kind === "dialog" && w.modal);
+    if (d === undefined) return blocker;
+    blocker = d.id;
+    at = d.id;
+  }
+}
+
+/** Whether window `w` shows: its top-level window isn't minimized. */
+export function isShown(wins: Win[], w: Win): boolean {
+  const r = w.owner === null ? w : rootOf(wins, w.id);
+  return r !== undefined && !r.minimized;
+}
+
+/** The topmost window that shows and can take the focus (not a popup). */
 function topmost(wins: Win[]): number | null {
-  for (let i = wins.length - 1; i >= 0; i--) if (!wins[i].minimized) return wins[i].id;
+  for (let i = wins.length - 1; i >= 0; i--) if (wins[i].kind !== "popup" && isShown(wins, wins[i])) return wins[i].id;
   return null;
 }
 
+/**
+ * Raises `id` with everything in its top-level window's group (the window
+ * and what it owns), `id` and what it owns on top of the rest of it; popups
+ * stay above every other window.
+ */
 function raise(wins: Win[], id: number): Win[] {
-  const w = wins.find((x) => x.id === id);
-  return w === undefined ? wins : [...wins.filter((x) => x.id !== id), w];
+  const root = rootOf(wins, id);
+  if (root === undefined) return wins;
+  const group = ownedBy(wins, root.id);
+  group.add(root.id);
+  const top = ownedBy(wins, id);
+  top.add(id);
+  const rest = wins.filter((w) => !group.has(w.id));
+  const below = wins.filter((w) => group.has(w.id) && !top.has(w.id));
+  const above = wins.filter((w) => top.has(w.id));
+  const all = [...rest, ...below, ...above];
+  return [...all.filter((w) => w.kind !== "popup"), ...all.filter((w) => w.kind === "popup")];
+}
+
+/** Focuses window `id` (or the modal dialog blocking it), raising its group and showing it again if minimized. */
+function focus(s: WMState, id: number): WMState {
+  const w = s.wins.find((x) => x.id === id);
+  if (w === undefined || w.kind === "popup") return s;
+  const target = blockerOf(s.wins, id) ?? id;
+  const root = rootOf(s.wins, target);
+  let wins = root !== undefined && root.minimized ? s.wins.map((x) => (x.id === root.id ? { ...x, minimized: false } : x)) : s.wins;
+  wins = raise(wins, target);
+  if (s.focus === target && wins.every((x, i) => x === s.wins[i])) return s;
+  return { ...s, wins, focus: target };
 }
 
 export function wmReducer(s: WMState, a: WMAction): WMState {
   const update = (id: number, f: (w: Win) => Win) => s.wins.map((w) => (w.id === id ? f(w) : w));
   switch (a.type) {
     case "open": {
-      const existing = a.single ? s.wins.find((w) => w.app === a.app) : undefined;
-      if (existing !== undefined) {
-        const wins = raise(update(existing.id, (w) => ({ ...w, minimized: false })), existing.id);
-        return { ...s, wins, focus: existing.id };
-      }
+      const existing = a.single ? s.wins.find((w) => w.app === a.app && w.owner === null) : undefined;
+      if (existing !== undefined) return focus(s, existing.id);
       // Cascade new windows from the top left, within the desktop.
-      const n = s.wins.length;
+      const n = s.wins.filter((w) => w.owner === null).length;
       const w = Math.min(a.w, s.area.w - 40);
       const h = Math.min(a.h, s.area.h - 40);
       const x = Math.min(140 + ((n * 36) % 300), s.area.w - w - 20);
       const y = Math.min(40 + ((n * 30) % 240), s.area.h - h - 20);
-      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false, arg: a.arg };
-      return { ...s, wins: [...s.wins, win], focus: win.id, nextId: s.nextId + 1 };
+      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false, arg: a.arg, owner: null, kind: "normal", modal: false, key: 0 };
+      return { ...s, wins: raise([...s.wins, win], win.id), focus: win.id, nextId: s.nextId + 1 };
+    }
+    case "open-owned": {
+      const owner = s.wins.find((w) => w.id === a.owner);
+      if (owner === undefined) return s;
+      // On the desktop: a popup all of it (a menu opens up or left where it must), a dialog its title bar at least.
+      const w = Math.max(1, Math.min(a.w, s.area.w));
+      const h = Math.max(1, Math.min(a.h, s.area.h));
+      const at =
+        a.kind === "popup"
+          ? { x: Math.max(0, Math.min(a.x, s.area.w - w)), y: Math.max(0, Math.min(a.y, s.area.h - h)) }
+          : clampPosition(s.area.w, s.area.h, a.x, a.y);
+      const win: Win = { id: s.nextId, app: owner.app, title: a.title, ...at, w, h, minimized: false, maximized: false, owner: owner.id, kind: a.kind, modal: a.kind === "dialog" && a.modal, key: a.key };
+      const opened = { ...s, wins: [...s.wins, win], nextId: s.nextId + 1 };
+      // A dialog takes the focus; a popup leaves it with its owner.
+      return a.kind === "popup" ? { ...opened, wins: raise(opened.wins, win.id) } : focus(opened, win.id);
     }
     case "close": {
-      const wins = s.wins.filter((w) => w.id !== a.id);
-      return { ...s, wins, focus: s.focus === a.id ? topmost(wins) : s.focus };
+      if (!s.wins.some((w) => w.id === a.id)) return s;
+      const gone = ownedBy(s.wins, a.id);
+      gone.add(a.id);
+      const closed = s.wins.find((w) => w.id === a.id) as Win;
+      const wins = s.wins.filter((w) => !gone.has(w.id));
+      const next = { ...s, wins, flash: s.flash !== null && gone.has(s.flash.id) ? null : s.flash };
+      if (s.focus === null || !gone.has(s.focus)) return next;
+      // The focus goes back to the owner (or what blocks it), else to the topmost window.
+      if (closed.owner !== null && wins.some((w) => w.id === closed.owner)) return focus({ ...next, focus: null }, closed.owner);
+      return { ...next, focus: topmost(wins) };
     }
     case "focus":
-      if (s.focus === a.id && s.wins.length && s.wins[s.wins.length - 1].id === a.id) return s;
-      return { ...s, wins: raise(update(a.id, (w) => ({ ...w, minimized: false })), a.id), focus: a.id };
+      return focus(s, a.id);
     case "move": {
       const { x, y } = clampPosition(s.area.w, s.area.h, a.x, a.y);
       return { ...s, wins: update(a.id, (w) => ({ ...w, x, y })) };
@@ -91,13 +208,23 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
         };
       return { ...s, wins: update(a.id, (w) => ({ ...w, w: Math.max(240, a.w), h: Math.max(160, a.h) })) };
     case "minimize": {
-      const wins = update(a.id, (w) => ({ ...w, minimized: true }));
-      return { ...s, wins, focus: s.focus === a.id ? topmost(wins) : s.focus };
+      // An owned window goes with its top-level one.
+      const root = rootOf(s.wins, a.id);
+      if (root === undefined) return s;
+      const wins = s.wins.map((w) => (w.id === root.id ? { ...w, minimized: true } : w));
+      const group = ownedBy(s.wins, root.id);
+      group.add(root.id);
+      return { ...s, wins, focus: s.focus !== null && group.has(s.focus) ? topmost(wins) : s.focus };
     }
-    case "maximize":
-      return { ...s, wins: raise(update(a.id, (w) => ({ ...w, maximized: !w.maximized })), a.id), focus: a.id };
+    case "maximize": {
+      const w = s.wins.find((x) => x.id === a.id);
+      if (w === undefined || w.owner !== null || blockerOf(s.wins, a.id) !== null) return s;
+      return { ...s, wins: raise(update(a.id, (x) => ({ ...x, maximized: !x.maximized })), a.id), focus: a.id };
+    }
     case "title":
       return { ...s, wins: update(a.id, (w) => ({ ...w, title: a.title })) };
+    case "flash":
+      return s.wins.some((w) => w.id === a.id) ? { ...s, flash: { id: a.id, n: (s.flash?.n ?? 0) + 1 } } : s;
   }
 }
 
@@ -119,6 +246,14 @@ export type WM = {
   minimize(id: number): void;
   maximize(id: number): void;
   setTitle(id: number, title: string): void;
+  /**
+   * Opens a window owned by window `owner` (its app's: a dialog or a menu),
+   * at (x, y) on the desktop, w x h with its decorations; `key` is the app's
+   * own number for it. The window manager gives it an id (the next one).
+   */
+  openOwned(owner: number, kind: WinKind, modal: boolean, key: number, title: string, x: number, y: number, w: number, h: number): void;
+  /** A press on a window a modal dialog blocks: the system dings and the dialog's title bar flashes. */
+  blocked(id: number): void;
   /** The shell's own actions, for apps that drive it (the terminal's `open`). */
   shutdown(): void;
   /** The windows as of the last render (for apps that list them: Task Manager polls it). */
@@ -150,6 +285,10 @@ export function describe(a: WMAction, s: WMState): string | null {
       return `maximize ${title(a.id)}`;
     case "focus":
       return s.focus === a.id ? null : `focus ${title(a.id)}`;
+    case "open-owned":
+      return `open ${a.modal ? "modal " : ""}${a.kind} ${a.title === "" ? `#${a.key}` : a.title} over ${title(a.owner)}`;
+    case "flash":
+      return `ding, flash ${title(a.id)}`;
     default:
       return null;
   }

@@ -46,6 +46,7 @@ hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MS
 hw0: QEMU hda-output, Line Out (green jack)
 --- TypeScriptOS desktop (scripted) ---
 script: desktop up, a desktop
+script: wm: dialog focused 2, blocks 1: 2; focus 1 -> 2, order 3,1,2; popup at x 924, order 1,2,3,4, focus 3; minimized: shown 3, focus 3; closed 1: left 3, flash none
 script: async: timer, caught rejection, finally
 wm: open Terminal
 terminal: C:\HOME\ROOT>echo hello from React in ring 0

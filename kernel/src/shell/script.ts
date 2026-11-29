@@ -8,6 +8,8 @@ import { keyInfo } from "../input";
 import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../react-fb";
 import { APPS } from "./apps";
 import { log } from "./log";
+import { blockerOf, isShown, wmReducer } from "./wm";
+import type { WMAction, WMState } from "./wm";
 
 const APP_IDS = APPS.map((a) => a.id);
 
@@ -161,8 +163,35 @@ async function asyncSelfTest(): Promise<string> {
   return steps.join(", ");
 }
 
+// The window manager's rules for owned windows, on its reducer: a modal
+// dialog takes the focus and keeps it from its owner, is raised with it,
+// hides with it and closes with it; a popup stays on top without the focus.
+function wmSelfTest(): string {
+  let s: WMState = { wins: [], focus: null, nextId: 1, area: { w: 1024, h: 700 }, flash: null };
+  const out: string[] = [];
+  const go = (a: WMAction) => (s = wmReducer(s, a));
+  const order = () => s.wins.map((w) => w.id).join(",");
+  const open = (app: string) => go({ type: "open", app, title: app, w: 300, h: 200, single: false });
+  open("a"); // 1
+  go({ type: "open-owned", owner: 1, kind: "dialog", modal: true, key: 1, title: "d", x: 50, y: 50, w: 200, h: 100 }); // 2
+  out.push(`dialog focused ${s.focus}, blocks 1: ${blockerOf(s.wins, 1)}`);
+  open("b"); // 3
+  go({ type: "focus", id: 1 });
+  out.push(`focus 1 -> ${s.focus}, order ${order()}`);
+  go({ type: "open-owned", owner: 1, kind: "popup", modal: false, key: 2, title: "", x: 2000, y: 10, w: 100, h: 80 }); // 4
+  go({ type: "focus", id: 3 });
+  out.push(`popup at x ${s.wins.find((w) => w.id === 4)?.x}, order ${order()}, focus ${s.focus}`);
+  go({ type: "minimize", id: 2 });
+  out.push(`minimized: shown ${s.wins.filter((w) => isShown(s.wins, w)).map((w) => w.id).join(",")}, focus ${s.focus}`);
+  go({ type: "flash", id: 2 });
+  go({ type: "close", id: 1 });
+  out.push(`closed 1: left ${order()}, flash ${s.flash === null ? "none" : s.flash.id}`);
+  return out.join("; ");
+}
+
 const STEPS: Step[] = [
   () => log("script", `desktop up, ${findByTestId("desktop") === null ? "no" : "a"} desktop`),
+  () => log("script", `wm: ${wmSelfTest()}`),
   () => void asyncSelfTest().then((r) => log("script", `async: ${r}`)),
   // A terminal from its desktop icon, and some commands.
   () => doubleClick("icon-terminal"),

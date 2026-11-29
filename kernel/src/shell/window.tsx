@@ -1,12 +1,16 @@
 // A window: a title bar to drag (double-click maximizes), minimize, maximize
 // and close buttons, a grip to resize, and the app inside. Pressing anywhere
-// in it raises and focuses it.
-import { memo, useLayoutEffect, useRef, useState } from "react";
+// in it raises and focuses it. A dialog's title bar has only a close
+// button, and it has no grip; a popup (a menu) is only what the app draws.
+// While a modal dialog blocks it, a window is veiled in grey, and a press
+// on it dings and flashes the dialog's title bar.
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
 import { AgentApp } from "./agent-app";
+import { clearInterval, setInterval } from "../globals";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
 import * as fluent from "./fluent";
@@ -119,15 +123,40 @@ const AppContent = memo(function AppContent({ id, appId, arg, width, height, act
 
 // Props are plain values, so memo can tell when nothing changed: a window
 // re-renders only when it changes, not when another one moves (or the theme
-// does). areaW x areaH is the desktop.
-type Props = { win: Win; active: boolean; areaW: number; areaH: number };
+// does). areaW x areaH is the desktop. `shown`: its top-level window isn't
+// minimized; `blocked`: a modal dialog blocks it; `flash` counts the
+// flashes asked for it (a new one starts the title bar flashing).
+type Props = { win: Win; active: boolean; areaW: number; areaH: number; shown: boolean; blocked: boolean; flash: number };
 
-function WindowFrame({ win, active, areaW, areaH }: Props) {
+/** How many times a flashing title bar changes, and how often. */
+const FLASH_TOGGLES = 8;
+const FLASH_MS = 70;
+
+/** Whether the title bar looks active: `active`, inverted on every other step while it flashes. */
+function useFlashing(active: boolean, flash: number): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (flash === 0) return;
+    let n = 0;
+    setOn(true);
+    const t = setInterval(() => {
+      n++;
+      setOn(n % 2 === 0 && n < FLASH_TOGGLES);
+      if (n >= FLASH_TOGGLES) clearInterval(t);
+    }, FLASH_MS);
+    return () => clearInterval(t);
+  }, [flash]);
+  return on ? !active : active;
+}
+
+function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash }: Props) {
   const C = useColors();
   const wm = useWM();
   const { theme } = useTheme();
   const classic = theme.look === "classic";
   const drag = useRef<Drag | null>(null);
+  const active = useFlashing(focused, flash);
+  const dialog = win.kind === "dialog";
   const max = win.maximized;
   const x = max ? 0 : win.x;
   const y = max ? 0 : win.y;
@@ -135,13 +164,15 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
   const h = max ? areaH : win.h;
   const icon = app(win.app).icon;
   // A window that fits its content (Minesweeper) has no grip and can't be maximized.
-  const fixed = app(win.app).fixed === true;
+  const fixed = app(win.app).fixed === true || dialog;
   const maximize = () => {
     if (!fixed) wm.maximize(win.id);
   };
-  const inner = contentSize(theme.look, max, w, h);
+  const inner = win.kind === "popup" ? { w, h } : contentSize(theme.look, max, w, h);
   // Only apps in agents get `active` (the window manager's state goes to them as messages).
-  const children = <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} active={app(win.app).agent === true && active} />;
+  // An owned window shows what its app draws for it (the app's other surfaces: to come).
+  const children =
+    win.owner !== null ? null : <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} active={app(win.app).agent === true && focused} />;
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
     if (e.button !== 0 || max) return;
@@ -168,7 +199,22 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
     if (frame.current !== null) nudge(frame.current, 0, 0);
   }, [win.x, win.y]);
 
-  const tid = `win-${win.app}`;
+  const tid = win.owner === null ? `win-${win.app}` : `win-${win.app}-${win.key}`;
+  // Over everything while a modal dialog blocks the window: greys it, and takes the presses.
+  const veil = blocked ? (
+    <View
+      testID={`${tid}-veil`}
+      style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: 0x808080, backgroundAlpha: 110 }}
+      onMouseDown={() => wm.blocked(win.id)}
+    />
+  ) : null;
+  if (win.kind === "popup")
+    return (
+      <View testID={tid} hidden={!shown} style={{ position: "absolute", left: win.x, top: win.y, width: w, height: h }} ref={frame} layer>
+        {children}
+      </View>
+    );
+  const minimize = () => wm.minimize(win.id);
   const grip = max || fixed ? null : (
     <View
       testID={`${tid}-grip`}
@@ -186,7 +232,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
     return (
       <View
         testID={tid}
-      hidden={win.minimized}
+      hidden={!shown}
         style={{ position: "absolute", left: x, top: y, width: w, height: h, backgroundColor: C.base, bevel: "window", padding: 2, gap: 2 }}
         ref={frame}
         layer
@@ -210,28 +256,29 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           onMouseUp={stop}
           onDoubleClick={maximize}
         >
-          <AppIcon icon={icon} size={16} />
+          {dialog ? null : <AppIcon icon={icon} size={16} />}
           <Text numberOfLines={1} style={{ color: active ? 0xffffff : 0xc0c0c0, fontWeight: "bold", fontSize: 13, flexShrink: 1 }}>
             {win.title}
           </Text>
           <View style={{ flexGrow: 1 }} />
           {/* Minimize and maximize touch, as in Windows 9x; close stands 2 pixels apart. */}
           <View style={{ flexDirection: "row" }}>
-            <CaptionButton testID={`${tid}-min`} glyph="min" onClick={() => wm.minimize(win.id)} />
-            <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={maximize} disabled={fixed} />
-            <View style={{ width: 2 }} />
+            {dialog ? null : <CaptionButton testID={`${tid}-min`} glyph="min" onClick={minimize} />}
+            {dialog ? null : <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={maximize} disabled={fixed} />}
+            {dialog ? null : <View style={{ width: 2 }} />}
             <CaptionButton testID={`${tid}-close`} glyph="close" onClick={() => wm.close(win.id)} />
           </View>
         </View>
         <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
+        {veil}
       </View>
     );
   if (theme.look === "modern")
     return (
       <View
         testID={tid}
-      hidden={win.minimized}
+      hidden={!shown}
         style={{
           position: "absolute",
           left: x,
@@ -256,19 +303,21 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
           active={active}
           max={max}
           fixed={fixed}
-          onMinimize={() => wm.minimize(win.id)}
+          dialog={dialog}
+          onMinimize={minimize}
           onMaximize={maximize}
           onClose={() => wm.close(win.id)}
           handlers={{ onMouseDown: start("move"), onMouseMove: follow, onMouseUp: stop, onDoubleClick: maximize }}
         />
         <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
+        {veil}
       </View>
     );
   return (
     <View
       testID={tid}
-      hidden={win.minimized}
+      hidden={!shown}
       style={{
         position: "absolute",
         left: x,
@@ -297,18 +346,19 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
         onMouseUp={stop}
         onDoubleClick={maximize}
       >
-        <AppIcon icon={icon} size={16} />
+        {dialog ? null : <AppIcon icon={icon} size={16} />}
         {/* A title too long for the window ends in "…" (Minesweeper's window fits its field). */}
         <Text numberOfLines={1} style={{ color: active ? C.text : C.subtext, fontWeight: "bold", flexShrink: 1 }}>
           {win.title}
         </Text>
         <View style={{ flexGrow: 1 }} />
-        <TitleButton testID={`${tid}-min`} glyph="−" onClick={() => wm.minimize(win.id)} />
+        {dialog ? null : <TitleButton testID={`${tid}-min`} glyph="−" onClick={minimize} />}
         {fixed ? null : <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={maximize} />}
         <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={() => wm.close(win.id)} />
       </View>
       <View style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
       {grip}
+      {veil}
     </View>
   );
 }

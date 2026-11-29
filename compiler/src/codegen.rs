@@ -75,6 +75,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("doomWad", 0),
     // kernel/platform/images.c
     ("imageFile", 1),
+    ("soundFile", 1),
     // kernel/platform/layout.cpp: Yoga
     ("layoutNew", 1),
     ("layoutFree", 1),

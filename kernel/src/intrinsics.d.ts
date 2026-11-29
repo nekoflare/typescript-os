@@ -30,6 +30,7 @@ declare module "jsos:intrinsics" {
   export function doomWad(): Uint8Array;
   /** Image file `id` (kernel/platform/images.c, src/image.ts's IMAGE_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
   export function imageFile(id: number): Uint8Array | undefined;
+  export function soundFile(id: number): Uint8Array | undefined;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.

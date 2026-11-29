@@ -19,7 +19,15 @@ import type { IconName, Surface } from "../fb";
 import { IMAGE_FILES, fitSurface, loadImage } from "../image";
 import { Window, frameSize } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
-import { WMContext, describe, wmReducer } from "./wm";
+import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm";
+import { systemSound } from "../aud/sounds";
+
+/** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
+function groupFocused(s: WMState, id: number): boolean {
+  if (s.focus === null) return false;
+  const r = rootOf(s.wins, s.focus);
+  return r !== undefined && r.id === id && !r.minimized;
+}
 
 export const TASKBAR_H = 44;
 const CLASSIC_TASKBAR_H = 30;
@@ -129,8 +137,8 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
           <Text style={{ fontWeight: "bold", fontSize: 13 }}>Start</Text>
         </View>
         <View style={{ width: 2, height: 22, bevel: "status" }} />
-        {state.wins.map((w) => {
-          const active = state.focus === w.id && !w.minimized;
+        {state.wins.filter((w) => w.owner === null).map((w) => {
+          const active = groupFocused(state, w.id);
           return (
             <View
               key={w.id}
@@ -192,8 +200,8 @@ function Taskbar(props: TaskbarProps) {
         <Text style={{ fontWeight: "bold" }}>◆ TypeScriptOS</Text>
       </Button>
       <View style={{ width: 4 }} />
-      {state.wins.map((w) => {
-        const active = state.focus === w.id && !w.minimized;
+      {state.wins.filter((w) => w.owner === null).map((w) => {
+        const active = groupFocused(state, w.id);
         return (
           <Button
             key={w.id}
@@ -390,7 +398,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
   // Before the frame that paints the new look.
   useLayoutEffect(() => setSquareCorners(classic), [classic]);
   const area = { w: width, h: height - taskbarHeight(classic) };
-  const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area });
+  const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area, flash: null });
   // The taskbar's height changes with the look.
   useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -449,6 +457,13 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
       minimize: (id) => send({ type: "minimize", id }),
       maximize: (id) => send({ type: "maximize", id }),
       setTitle: (id, title) => send({ type: "title", id, title }),
+      openOwned: (owner, kind, modal, key, title, x, y, w, h) => send({ type: "open-owned", owner, kind, modal, key, title, x, y, w, h }),
+      blocked: (id) => {
+        const b = blockerOf(current.wins, id);
+        if (b === null) return;
+        systemSound("ding");
+        send({ type: "flash", id: b });
+      },
       shutdown: onShutdown,
       state: () => current,
       sync: (s) => {
@@ -549,7 +564,16 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
             </View>
             {/* Minimized windows stay mounted (hidden), so their apps keep their state. */}
             {state.wins.map((w) => (
-              <Window key={w.id} win={w} active={state.focus === w.id} areaW={area.w} areaH={area.h} />
+              <Window
+                key={w.id}
+                win={w}
+                active={state.focus === w.id}
+                areaW={area.w}
+                areaH={area.h}
+                shown={isShown(state.wins, w)}
+                blocked={blockerOf(state.wins, w.id) !== null}
+                flash={state.flash !== null && state.flash.id === w.id ? state.flash.n : 0}
+              />
             ))}
           </View>
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />

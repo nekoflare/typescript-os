@@ -114,6 +114,8 @@ type TitleBarProps = {
   max: boolean;
   /** No maximize button (a window that fits its content). */
   fixed: boolean;
+  /** A dialog's: no icon, and only the close button. */
+  dialog?: boolean;
   onMinimize: () => void;
   onMaximize: () => void;
   onClose: () => void;
@@ -122,24 +124,26 @@ type TitleBarProps = {
 };
 
 /** The title bar: icon, title, and the minimize, maximize (or restore) and close buttons. */
-export function FluentTitleBar({ tid, title, icon, active, max, fixed, onMinimize, onMaximize, onClose, handlers }: TitleBarProps) {
+export function FluentTitleBar({ tid, title, icon, active, max, fixed, dialog, onMinimize, onMaximize, onClose, handlers }: TitleBarProps) {
   const iconX = max ? 2 : 8;
   const iconY = max ? 3 : 6;
   return (
     <View testID={`${tid}-title`} style={{ height: max ? MAX_TITLE_H : TITLE_H, flexDirection: "row", backgroundColor: TITLE_BG }} {...handlers}>
-      <View style={{ position: "absolute", left: iconX, top: iconY }}>
-        <AppIcon icon={icon} size={16} />
-      </View>
+      {dialog ? null : (
+        <View style={{ position: "absolute", left: iconX, top: iconY }}>
+          <AppIcon icon={icon} size={16} />
+        </View>
+      )}
       {/* The title's line box starts level with the icon, its baseline 13 below (Segoe UI's ascent at 12px); it ends 8 short of the buttons. */}
-      <View style={{ position: "absolute", left: iconX + 22, top: iconY, right: CAPTIONS_W + 8 }}>
+      <View style={{ position: "absolute", left: dialog ? iconX + 4 : iconX + 22, top: iconY, right: CAPTIONS_W + 8 }}>
         <Text numberOfLines={1} style={{ fontFamily: "segoe", fontSize: 12, fontWeight: "normal", color: active ? TITLE_TEXT : TITLE_TEXT_INACTIVE }}>
           {title}
         </Text>
       </View>
       <View style={{ flexGrow: 1 }} />
       <View style={{ flexDirection: "row", alignItems: "start" }}>
-        <CaptionButton testID={`${tid}-min`} kind="min" active={active} max={max} onClick={onMinimize} />
-        <CaptionButton testID={`${tid}-max`} kind={max ? "restore" : "max"} active={active} max={max} disabled={fixed} onClick={onMaximize} />
+        {dialog ? null : <CaptionButton testID={`${tid}-min`} kind="min" active={active} max={max} onClick={onMinimize} />}
+        {dialog ? null : <CaptionButton testID={`${tid}-max`} kind={max ? "restore" : "max"} active={active} max={max} disabled={fixed} onClick={onMaximize} />}
         <CaptionButton testID={`${tid}-close`} kind="close" active={active} max={max} onClick={onClose} />
       </View>
     </View>

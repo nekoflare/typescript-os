@@ -38,7 +38,7 @@ RUNTIME := ops jsstring object function builtins map exception symbol math regex
 # own part (arch.h, cpu.h): on aarch64 its exceptions, MMU and the devices
 # the platform's C drives itself (the console's UART, the GIC, the RTC,
 # fw_cfg), found in the device tree.
-PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw agent workers wad images
+PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw agent workers wad images sounds
 PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine
 PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu \
 	aarch64/serial aarch64/uart_pl011 aarch64/uart_8250 aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc aarch64/fw_cfg
@@ -232,7 +232,7 @@ fonts/windows/%.ttf: FORCE
 FORCE:
 $(B)/platform/font.o: $(SEGOE_FILES)
 
-$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/*) $(wildcard ../runtime/src/*.h)
+$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/* sounds/*.wav) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 

@@ -55,7 +55,7 @@ import {
   textWidth,
 } from "./fb";
 import type { Cursor, FontFamily, FrameTile, IconName, Screen, Surface } from "./fb";
-import { clear, compose, dither, frameApply, frameSave, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
+import { wash, clear, compose, dither, frameApply, frameSave, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
 import { baseHostConfig, renderRoot } from "./react-host";
@@ -69,6 +69,8 @@ import type { Edges, LayoutNode, LayoutStyle } from "./layout";
  */
 export type Style = LayoutStyle & {
   backgroundColor?: number;
+  /** How opaque backgroundColor is, 0-255 (default 255): below 255 it washes over what is behind (a veil over a window). Square corners only. */
+  backgroundAlpha?: number;
   /** Defaults to the text color. */
   borderColor?: number;
   /** Rounds the corners of the background and border (radius in pixels). */
@@ -927,7 +929,10 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
   else if (s.dither) dither(r.x, r.y, r.w, r.h, s.dither[0], s.dither[1]);
   else if (radius)
     roundRect(r.x, r.y, r.w, r.h, radius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
-  else if (s.backgroundColor !== undefined) fill(r.x, r.y, r.w, r.h, s.backgroundColor);
+  else if (s.backgroundColor !== undefined) {
+    if (s.backgroundAlpha !== undefined && s.backgroundAlpha < 255) wash(r.x, r.y, r.w, r.h, s.backgroundColor, s.backgroundAlpha);
+    else fill(r.x, r.y, r.w, r.h, s.backgroundColor);
+  }
   if (s.borderWidth && !radius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
   if (s.bevel) paintBevel(r, s.bevel);
   const img = b.props.image;

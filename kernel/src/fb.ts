@@ -268,6 +268,31 @@ export function fill(x: number, y: number, w: number, h: number, color: number):
   touched(rx0, ry0, rx1, ry1);
 }
 
+/** A translucent rectangle: color 0xRRGGBB at opacity `alpha` (0-255) over what is there (source-over). */
+export function wash(x: number, y: number, w: number, h: number, color: number, alpha: number): void {
+  const al = coord(alpha);
+  if (al <= 0) return;
+  if (al >= 255) return fill(x, y, w, h, color);
+  if (!clipped(x, y, w, h)) return;
+  // Premultiplied: the color scaled by alpha, and what is there by 255 - alpha.
+  const k = 255 - al;
+  const rb = ((((color & 0xff00ff) * al + 0x800080) >>> 8) & 0xff00ff) | 0;
+  const g = ((((color & 0xff00) * al + 0x8000) >>> 8) & 0xff00) | 0;
+  const src = (al << 24) | rb | g;
+  for (let y = ry0; y < ry1; y++) {
+    const row = y * tw;
+    for (let x = row + rx0; x < row + rx1; x++) {
+      const p = pixels[x] | 0;
+      let prb = (p & 0xff00ff) * k + 0x800080;
+      let pag = ((p >>> 8) & 0xff00ff) * k + 0x800080;
+      prb = ((prb + ((prb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+      pag = ((pag + ((pag >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff;
+      pixels[x] = (src + (prb | (pag << 8))) | 0;
+    }
+  }
+  touched(rx0, ry0, rx1, ry1);
+}
+
 /** Makes a rectangle of the target transparent. */
 export function clear(x: number, y: number, w: number, h: number): void {
   if (!clipped(x, y, w, h)) return;

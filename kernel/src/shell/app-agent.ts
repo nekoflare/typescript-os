@@ -40,12 +40,14 @@ const wm: WM = {
   minimize: wmCall("minimize"),
   maximize: wmCall("maximize"),
   setTitle: wmCall("setTitle"),
+  openOwned: () => print("app agent: owned windows aren't supported yet"),
+  blocked: () => {},
   popup: () => {
     if (!warnedPopup) print("app agent: popups over the desktop aren't supported yet");
     warnedPopup = true;
   },
   shutdown: () => {},
-  state: (): WMState => wmState ?? { wins: [], focus: null, nextId: 0, area: { w: width, h: height } },
+  state: (): WMState => wmState ?? { wins: [], focus: null, nextId: 0, area: { w: width, h: height }, flash: null },
 };
 
 type Shown = { app: string; id: number; arg?: string; width: number; height: number; look: Look; accent: number };
