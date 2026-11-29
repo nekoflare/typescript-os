@@ -7,12 +7,12 @@
 #include "number.h"
 #include "jsmath.h"
 
-jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map, jsos_proto_string,
+JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map, jsos_proto_string,
     jsos_proto_number, jsos_proto_boolean;
 // Number.parseInt and Number.parseFloat, the same functions as the globals.
-jsval jsos_global_parseInt, jsos_global_parseFloat, jsos_global_isNaN, jsos_global_isFinite;
+JSOS_AGENT jsval jsos_global_parseInt, jsos_global_parseFloat, jsos_global_isNaN, jsos_global_isFinite;
 // Global constructors; the compiler loads these for unbound names.
-jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String, jsos_global_Number,
+JSOS_AGENT jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String, jsos_global_Number,
     jsos_global_Boolean, jsos_global_Map;
 
 // Element access by index on any object.
@@ -65,7 +65,7 @@ static void require_callable(jsval f) {
 
 static void require_object_coercible(jsval v, const char *method) {
   if (!js_is_nullish(v)) return;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: ", method, " called on null or undefined"};
   for (int p = 0; p < 3; p++)
@@ -594,8 +594,8 @@ NATIVE(array_includes, "includes", 1) {
 }
 
 // Arrays being joined, so that a cycle joins to "" as in V8.
-static jsval joining[128];
-static int joining_depth;
+static JSOS_AGENT jsval joining[128];
+static JSOS_AGENT int joining_depth;
 
 NATIVE(array_join, "join", 1) {
   jsval o = to_object(self);
@@ -972,7 +972,7 @@ NATIVE(string_last_index_of, "lastIndexOf", 1) {
 // includes, startsWith and endsWith take strings: a RegExp is a TypeError.
 static void not_regexp(jsval v, const char *method) {
   if (!jsos_is_regexp(v)) return;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: First argument to String.prototype.", method, " must not be a regular expression"};
   for (int p = 0; p < 3; p++)
@@ -1100,7 +1100,7 @@ NATIVE(string_pad_end, "padEnd", 2) { return pad(self, argc, argv, 0, "String.pr
 
 static double this_number(jsval self, const char *method) {
   if (!js_is_number(self)) {
-    static char buf[128];
+    static JSOS_AGENT char buf[128];
     size_t n = 0;
     const char *parts[] = {"TypeError: ", method, " requires that 'this' be a Number"};
     for (int p = 0; p < 3; p++)
@@ -1254,16 +1254,14 @@ NATIVE(boolean_to_string, "toString", 0) { return jsos_to_string(js_bool(this_bo
 
 // ---------------------------------------------------------------- setup
 
-static jsval *const roots[] = {
-    &jsos_proto_object,    &jsos_proto_array,    &jsos_proto_function, &jsos_proto_map,
-    &jsos_proto_string,    &jsos_proto_number,   &jsos_proto_boolean,  &jsos_global_Object,
-    &jsos_global_Function, &jsos_global_Array,   &jsos_global_String,  &jsos_global_Number,
-    &jsos_global_Boolean,  &jsos_global_Map,     &jsos_global_parseInt, &jsos_global_parseFloat,
-    &jsos_global_isNaN,    &jsos_global_isFinite,
-};
-
-
 void jsos_runtime_init(void) {
+  jsval *const roots[] = {
+      &jsos_proto_object,    &jsos_proto_array,    &jsos_proto_function, &jsos_proto_map,
+      &jsos_proto_string,    &jsos_proto_number,   &jsos_proto_boolean,  &jsos_global_Object,
+      &jsos_global_Function, &jsos_global_Array,   &jsos_global_String,  &jsos_global_Number,
+      &jsos_global_Boolean,  &jsos_global_Map,     &jsos_global_parseInt, &jsos_global_parseFloat,
+      &jsos_global_isNaN,    &jsos_global_isFinite,
+  };
   for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) {
     *roots[i] = JS_UNDEFINED;
     jsos_gc_add_root(roots[i]);
@@ -1365,16 +1363,16 @@ void jsos_runtime_init(void) {
   jsos_async_generator_init();
   jsos_json_init();
   jsos_global_init();  // last: holds the constructors
-  extern uint8_t jsos_math_pristine;
-  extern jsval jsos_global_Math;
+  extern JSOS_AGENT uint8_t jsos_math_pristine;
+  extern JSOS_AGENT jsval jsos_global_Math;
   jsos_math_pristine = 1;  // setting Math up changed it; from now on nothing has
   // A dictionary, so compiled code's caches never write to it behind changing()'s back.
   jsos_make_dictionary(jsos_global_Math);
 #ifdef JSOS_GC_STRESS
-  extern int jsos_gc_stress;
+  extern JSOS_AGENT int jsos_gc_stress;
   jsos_gc_stress = 1;
 #endif
 }
 #ifdef JSOS_GC_STRESS
-int jsos_gc_stress;
+JSOS_AGENT int jsos_gc_stress;
 #endif

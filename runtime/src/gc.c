@@ -14,10 +14,14 @@
 //    allocated cell, or the low 48 bits of either, keeps that cell alive
 //    (LLVM may keep only an unboxed, interior or untagged pointer in a
 //    register);
-//  - JS top-level bindings, which jsosc puts in the `jsos_roots` section.
-//    Also scanned conservatively: LLVM may shrink a global it only ever sets
-//    to constants (to an i1, say), so the section isn't always an array of
-//    jsvals. Such a global never holds a pointer, so nothing is lost;
+//  - the agent's thread-local block (tls.h), conservatively: the compiled
+//    program's top-level bindings and inline caches and the runtime's own
+//    per-agent variables (JSOS_AGENT) are all in it, among words that aren't
+//    jsvals (LLVM may shrink a global it only ever sets to constants, to an
+//    i1, say; C keeps counts and pointers outside the heap there). The
+//    runtime's caches that only point at cells (object.c's lookups, the
+//    intern table's `seen`) keep them alive at most until the sweep that
+//    empties them;
 //  - slots registered with jsos_gc_add_root.
 // The intern table (jsstring.c) and the shape transitions (object.c) are
 // weak: after marking, jsos_intern_sweep and jsos_shape_sweep drop what
@@ -62,17 +66,18 @@ typedef struct free_cell {
   struct free_cell *next;
 } free_cell;
 
-static uintptr_t stack_base;
+static JSOS_AGENT uintptr_t stack_base;
+static JSOS_AGENT uintptr_t roots_lo, roots_hi;  // the agent's TLS block
 static uint32_t class_size[NUM_CLASSES];
 static uint8_t class_of_atoms[MAX_SMALL / ATOM + 1];
-static block *class_blocks[NUM_CLASSES];
-static free_cell *free_lists[NUM_CLASSES];
-static block *large_blocks;
-static block *pool;
-static size_t pool_count;
-static uintptr_t heap_lo = UINTPTR_MAX, heap_hi;
-static size_t trigger = MIN_TRIGGER;
-static struct jsos_gc_stats stats;
+static JSOS_AGENT block *class_blocks[NUM_CLASSES];
+static JSOS_AGENT free_cell *free_lists[NUM_CLASSES];
+static JSOS_AGENT block *large_blocks;
+static JSOS_AGENT block *pool;
+static JSOS_AGENT size_t pool_count;
+static JSOS_AGENT uintptr_t heap_lo = UINTPTR_MAX, heap_hi;
+static JSOS_AGENT size_t trigger = MIN_TRIGGER;
+static JSOS_AGENT struct jsos_gc_stats stats;
 
 // --- growable arrays of pointers (mark stack, registered roots) -----------
 
@@ -96,7 +101,7 @@ static void vec_push(ptr_vec *v, void *x) {
   v->items[v->len++] = x;
 }
 
-static ptr_vec mark_stack, extra_roots;
+static JSOS_AGENT ptr_vec mark_stack, extra_roots;
 
 // --- block map: 64 KiB-aligned address -> block ----------------------------
 // Open addressing with linear probing; deleted entries become tombstones.
@@ -106,8 +111,8 @@ typedef struct {
   uintptr_t key;
   block *b;
 } map_entry;
-static map_entry *map;
-static size_t map_cap, map_used, map_live;  // used counts tombstones
+static JSOS_AGENT map_entry *map;
+static JSOS_AGENT size_t map_cap, map_used, map_live;  // used counts tombstones
 
 static size_t map_slot(uintptr_t key) {
   return (size_t)(((key >> 16) * 0x9E3779B97F4A7C15ull) >> 32) & (map_cap - 1);
@@ -221,8 +226,12 @@ static void init_classes(void) {
   }
 }
 
-void jsos_gc_init(void *base) {
+void jsos_gc_init(void *base, void *tls_lo, void *tls_hi) {
   stack_base = (uintptr_t)base;
+  roots_lo = (uintptr_t)tls_lo;
+  roots_hi = (uintptr_t)tls_hi;
+  // The block must be this agent's: these variables are in it.
+  if ((uintptr_t)&stack_base < roots_lo || (uintptr_t)&stack_base >= roots_hi) jsos_trap("jsos_gc_init: not the current TLS block");
   init_classes();
 }
 
@@ -273,8 +282,8 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
 #ifdef JSOS_GC_STRESS
   // Testing the collector's users: collect often (-DJSOS_GC_STRESS), once
   // the runtime is set up (builtins.c).
-  extern int jsos_gc_stress;
-  static unsigned stress;
+  extern JSOS_AGENT int jsos_gc_stress;
+  static JSOS_AGENT unsigned stress;
 #ifndef JSOS_GC_STRESS_EVERY
 #define JSOS_GC_STRESS_EVERY 61
 #endif
@@ -312,9 +321,9 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
   return c;
 }
 
-void (*jsos_gc_sample)(uint32_t kind, size_t size, size_t marks);
-size_t jsos_gc_sample_bytes;
-static size_t sample_used;  // bytes since the last mark
+JSOS_AGENT void (*jsos_gc_sample)(uint32_t kind, size_t size, size_t marks);
+JSOS_AGENT size_t jsos_gc_sample_bytes;
+static JSOS_AGENT size_t sample_used;  // bytes since the last mark
 
 static void sample(uint32_t kind, size_t size) {
   sample_used += size;
@@ -392,11 +401,6 @@ static void drain(void) {
   }
 }
 
-// jsosc emits top-level bindings into this section; the linker defines the
-// bounds. Weak, so a program without any links (both are then null).
-extern char __start_jsos_roots[] __attribute__((weak));
-extern char __stop_jsos_roots[] __attribute__((weak));
-
 // Conservatively scan the whole aligned words in [lo, hi).
 static void scan_range(uintptr_t lo, uintptr_t hi) {
   for (uintptr_t p = (lo + 7) & ~(uintptr_t)7; p + 8 <= hi; p += 8) mark_conservative(*(uintptr_t *)p);
@@ -466,7 +470,7 @@ static void sweep(void) {
 __attribute__((noinline)) static void collect_from(uintptr_t *stack_lo) {
   double t0 = jsos_platform_time_ms();
   scan_range((uintptr_t)stack_lo, stack_base);
-  scan_range((uintptr_t)__start_jsos_roots, (uintptr_t)__stop_jsos_roots);
+  scan_range(roots_lo, roots_hi);
   for (size_t i = 0; i < extra_roots.len; i++) mark_value(*(jsval *)extra_roots.items[i]);
   drain();
   jsos_intern_sweep();  // the intern table is weak: before its strings go

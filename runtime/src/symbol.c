@@ -5,9 +5,9 @@
 // they are (object.c), so objects store them next to string keys.
 #include "builtins.h"
 
-jsval jsos_proto_symbol, jsos_global_Symbol;
+JSOS_AGENT jsval jsos_proto_symbol, jsos_global_Symbol;
 // Symbol.for's registry: an array of the registered symbols.
-static jsval registry;
+static JSOS_AGENT jsval registry;
 
 JSOS_STATIC_STRING(s_symbol_open, "Symbol(");
 JSOS_STATIC_STRING(s_close, ")");
@@ -31,7 +31,7 @@ jsval jsos_symbol_string(jsval sym) {
 // thisSymbolValue (no wrapper objects yet: `this` is the symbol itself).
 static jsval this_symbol(jsval self, const char *method) {
   if (js_is_symbol(self)) return self;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: ", method, " requires that 'this' be a Symbol"};
   for (int p = 0; p < 3; p++)
@@ -86,7 +86,7 @@ static const char *const well_known[] = {
     "asyncIterator", "hasInstance", "isConcatSpreadable", "iterator", "match",   "matchAll", "replace",
     "search",        "species",     "split",              "toPrimitive", "toStringTag", "unscopables",
 };
-static jsval well_known_symbols[sizeof well_known / sizeof well_known[0]];
+static JSOS_AGENT jsval well_known_symbols[sizeof well_known / sizeof well_known[0]];
 
 static jsval cstr(const char *s) {
   uint32_t n = 0;

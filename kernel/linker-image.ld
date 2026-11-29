@@ -11,6 +11,7 @@ PHDRS
     text PT_LOAD FLAGS(0x05);   /* RX */
     rodata PT_LOAD FLAGS(0x04); /* R */
     data PT_LOAD FLAGS(0x06);   /* RW */
+    tls PT_TLS;                 /* the TLS image, inside data */
 }
 
 SECTIONS

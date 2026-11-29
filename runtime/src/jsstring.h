@@ -45,6 +45,9 @@ static inline int jsos_is_interned(jsval s) { return js_as_cell(s)->flags & JSOS
 void jsos_intern_literals(const uint64_t *table);
 // For the collector, after marking: drops the strings nothing else reached.
 void jsos_intern_sweep(void);
+// Once a second agent exists: static strings interned from then on are
+// canonical only in the agent that interned them (jsstring.c, "interning").
+void jsos_intern_freeze(void);
 
 // UTF-8 for output, without a NUL; lone surrogates become U+FFFD. Returns the
 // byte count; with out == 0 it only counts.

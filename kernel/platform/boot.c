@@ -12,6 +12,7 @@
 #include "../../runtime/src/gc.h"
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/platform.h"
+#include "../../runtime/src/tls.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
 #include "hw.h"
@@ -178,16 +179,35 @@ void jsos_platform_free(void *p, size_t bytes) { release((uintptr_t)p, bytes); }
 // Not static: _start refers to these by name.
 __attribute__((aligned(16))) uint8_t kernel_stack[STACK_SIZE];
 
+// The TLS image (kernel/sections.ld; runtime/src/tls.h).
+extern const uint8_t __tdata_start[], __tdata_end[], __tbss_end[], __tls_align[];
+
+// The first agent's TLS block (its state: runtime/src/value.h JSOS_AGENT),
+// made current: the thread pointer is the FS base.
+static void tls_init(void **lo, void **hi) {
+  struct jsos_tls_image img = {
+      __tdata_start, (size_t)(__tdata_end - __tdata_start), (size_t)(__tbss_end - __tdata_start), (size_t)__tls_align};
+  size_t bytes = (jsos_tls_block_size(&img) + 4095) & ~(size_t)4095, align = jsos_tls_block_align(&img);
+  void *block = jsos_platform_alloc(bytes, align < 4096 ? 4096 : align);
+  if (!block) jsos_trap("out of memory (TLS block)");
+  uintptr_t tp = jsos_tls_block_init(&img, block);
+  enum { IA32_FS_BASE = 0xC0000100 };
+  __asm__ volatile("wrmsr" ::"c"(IA32_FS_BASE), "a"((uint32_t)tp), "d"((uint32_t)(tp >> 32)));
+  jsos_tls_block_range(&img, tp, lo, hi);
+}
+
 // Called by _start on kernel_stack with SSE and AVX enabled.
 __attribute__((used, noreturn)) void kmain(void) {
   serial_init();
   jsos_idt_init();
   if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision)) jsos_trap("Limine base revision 6 not supported");
   heap_init();
+  void *tls_lo, *tls_hi;
+  tls_init(&tls_lo, &tls_hi);
   jsos_hw_init(hhdm_request.response->offset);
   jsos_machine_init();
   jsos_fb_init();
-  jsos_gc_init(kernel_stack + STACK_SIZE);
+  jsos_gc_init(kernel_stack + STACK_SIZE, tls_lo, tls_hi);
   jsos_main();
   qemu_exit(0);
   halt();

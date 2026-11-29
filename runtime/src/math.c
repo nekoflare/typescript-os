@@ -5,11 +5,11 @@
 // libm-quality implementation for them (see TODO.md).
 #include "builtins.h"
 
-jsval jsos_global_Math;
+JSOS_AGENT jsval jsos_global_Math;
 // Whether Math is as the runtime made it: compiled code computes Math.sqrt
 // and friends inline while it is (compiler/src/codegen/typed.rs). object.c
 // clears it when anything changes the Math object.
-uint8_t jsos_math_pristine;
+JSOS_AGENT uint8_t jsos_math_pristine;
 
 #define NUM(i) js_to_number(ARG(i))
 
@@ -68,7 +68,7 @@ NATIVE(math_imul, "imul", 2) {
 
 // xorshift128+, with a fixed seed: runs are reproducible (there is no
 // entropy source in the kernel yet).
-static uint64_t rng[2] = {0x9E3779B97F4A7C15ull, 0xBF58476D1CE4E5B9ull};
+static JSOS_AGENT uint64_t rng[2] = {0x9E3779B97F4A7C15ull, 0xBF58476D1CE4E5B9ull};
 NATIVE(math_random, "random", 0) {
   uint64_t s1 = rng[0], s0 = rng[1];
   rng[0] = s0;

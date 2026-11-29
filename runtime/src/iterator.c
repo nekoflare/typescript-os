@@ -9,11 +9,11 @@
 // skips the result objects (jsos_iterator_next).
 #include "builtins.h"
 
-jsval jsos_proto_iterator;  // %IteratorPrototype%
-static jsval proto_array_iterator, proto_string_iterator;
+JSOS_AGENT jsval jsos_proto_iterator;  // %IteratorPrototype%
+static JSOS_AGENT jsval proto_array_iterator, proto_string_iterator;
 // %Array.prototype.values%, also every arguments object's @@iterator.
-jsval jsos_array_values;
-static jsval array_iterator_next_fn;
+JSOS_AGENT jsval jsos_array_values;
+static JSOS_AGENT jsval array_iterator_next_fn;
 
 JSOS_STATIC_STRING(s_next, "next");
 JSOS_STATIC_STRING(s_done, "done");
@@ -38,7 +38,7 @@ jsval jsos_iter_result(jsval value, int done) {
 
 static jsval this_iterator(jsval self, jsval proto, const char *name) {
   if (js_is_object(self) && jsos_class(self) == JSOS_CLASS_ITERATOR && jsos_slots(self)[OBJ_PROTO] == proto) return self;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: Method ", name, ".prototype.next called on incompatible receiver"};
   for (int p = 0; p < 3; p++)
@@ -119,7 +119,7 @@ NATIVE(iterator_self, "[Symbol.iterator]", 0) { return self; }
 
 _Noreturn static void not_iterable(jsval v, const char *what) {
   if (!what) jsos_throw_message("TypeError: Spread syntax requires ...iterable[Symbol.iterator] to be a function");
-  static char buf[160];
+  static JSOS_AGENT char buf[160];
   size_t n = 0;
   const char *parts[] = {"TypeError: ", what, " is not iterable"};
   for (int p = 0; p < 3; p++)
@@ -131,7 +131,7 @@ _Noreturn static void not_iterable(jsval v, const char *what) {
 
 jsval jsos_get_iterator(jsval v, const char *what) {
   if (js_is_nullish(v)) not_iterable(v, what);
-  static jsval iterator_symbol;
+  static JSOS_AGENT jsval iterator_symbol;
   if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");  // permanent: a root
   jsval method;
   if (!jsos_quick_get(v, iterator_symbol, &method)) method = jsos_get(v, iterator_symbol);
@@ -191,7 +191,7 @@ static int array_next_is_builtin(void) {
 
 jsval jsos_for_of_start(jsval v, const char *what, uint64_t *pos, jsval *next) {
   if (js_is_nullish(v)) not_iterable(v, what);
-  static jsval iterator_symbol;
+  static JSOS_AGENT jsval iterator_symbol;
   if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");  // permanent: a root
   jsval method;
   if (!jsos_quick_get(v, iterator_symbol, &method)) method = jsos_get(v, iterator_symbol);
@@ -214,7 +214,7 @@ jsval jsos_for_of_start(jsval v, const char *what, uint64_t *pos, jsval *next) {
 // patterns of plain names).
 int jsos_array_pattern_fast(jsval v) {
   if (!js_is_object(v) || jsos_class(v) != JSOS_CLASS_ARRAY) return 0;
-  static jsval iterator_symbol;
+  static JSOS_AGENT jsval iterator_symbol;
   if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");
   jsval method, ret;
   if (!jsos_quick_get(v, iterator_symbol, &method) || method != jsos_array_values || !array_next_is_builtin()) return 0;

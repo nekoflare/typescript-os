@@ -32,7 +32,7 @@ pub const DECLS: &[&str] = &[
     "declare double @llvm.minimum.f64(double, double)",
     "declare double @llvm.maximum.f64(double, double)",
     "declare i32 @llvm.ctlz.i32(i32, i1)",
-    "@jsos_math_pristine = external global i8",
+    "@jsos_math_pristine = external thread_local(localexec) global i8",
     "declare double @js_to_number(i64)",
     "declare double @jsos_fmod(double, double)",
     "declare i64 @jsos_get_ic(i64, i64, ptr)",

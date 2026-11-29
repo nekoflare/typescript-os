@@ -17,7 +17,7 @@
 #include "coro.h"
 #include "exception.h"
 
-jsval jsos_proto_async_function;
+JSOS_AGENT jsval jsos_proto_async_function;
 
 enum { H_PROMISE = CORO_H0, H_VALUE = CORO_H1, H_REJECTED = CORO_H2 };
 #define header coro_header
@@ -88,7 +88,7 @@ static jsval async_function_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval sel
 JSOS_STATIC_STRING(s_constructor, "constructor");
 
 void jsos_async_init(void) {
-  extern jsval jsos_global_Function;
+  extern JSOS_AGENT jsval jsos_global_Function;
   jsos_gc_add_root(&jsos_proto_async_function);
   jsval proto = jsos_proto_async_function = jsos_object_create(jsos_proto_function);
   jsval ctor = jsos_make_constructor(&async_function_call_desc, proto);

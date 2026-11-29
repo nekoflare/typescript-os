@@ -53,7 +53,7 @@ static void alloc_storage(jsval m, uint32_t cap) {
   slots(m)[MAP_SIZE] = 0;
 }
 
-static jsval jsos_proto_set, proto_weakmap, proto_weakset;
+static JSOS_AGENT jsval jsos_proto_set, proto_weakmap, proto_weakset;
 
 static jsval map_new(uint64_t cls) {
   jsval proto = cls == JSOS_CLASS_SET       ? jsos_proto_set
@@ -109,7 +109,7 @@ static void make_room(jsval m) {
 
 static jsval this_coll(jsval self, uint64_t cls, const char *method) {
   if (!js_is_object(self) || jsos_class(self) != cls) {
-    static char buf[160];
+    static JSOS_AGENT char buf[160];
     size_t n = 0;
     const char *prefix = cls == JSOS_CLASS_SET       ? "TypeError: Method Set.prototype."
                          : cls == JSOS_CLASS_WEAKMAP ? "TypeError: Method WeakMap.prototype."
@@ -232,7 +232,7 @@ static jsval map_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t
 // (counted in MAP_ITERS, like forEach), entries aren't compacted, so the
 // indices stay put; an iterator abandoned before the end leaves the map
 // uncompacted (it only grows) for good. TODO: let iterators follow compaction.
-static jsval proto_map_iterator, proto_set_iterator;
+static JSOS_AGENT jsval proto_map_iterator, proto_set_iterator;
 
 static jsval coll_iterator(jsval m, jsval proto, uint64_t kind) {
   slots(m)[MAP_ITERS]++;
@@ -241,7 +241,7 @@ static jsval coll_iterator(jsval m, jsval proto, uint64_t kind) {
 
 static jsval coll_iterator_next(jsval self, jsval proto, const char *name) {
   if (!js_is_object(self) || jsos_class(self) != JSOS_CLASS_ITERATOR || jsos_slots(self)[OBJ_PROTO] != proto) {
-    static char buf[128];
+    static JSOS_AGENT char buf[128];
     size_t n = 0;
     const char *parts[] = {"TypeError: Method ", name, ".prototype.next called on incompatible receiver"};
     for (int p = 0; p < 3; p++)
@@ -398,7 +398,7 @@ static jsval weakset_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint
   return weak_construct(JSOS_CLASS_WEAKSET, ARG(0), "add");
 }
 
-jsval jsos_global_WeakMap, jsos_global_WeakSet;
+JSOS_AGENT jsval jsos_global_WeakMap, jsos_global_WeakSet;
 
 static void weak_init(void) {
   jsos_gc_add_root(&proto_weakmap);
@@ -428,7 +428,7 @@ void jsos_map_init(void) {
   jsos_method(mp, &map_clear_desc);
   jsos_method(mp, &map_for_each_desc);
   jsos_define_getter(mp, JSOS_STR(s_size), jsos_closure_new(&map_size_desc, JS_UNDEFINED), JSOS_ATTR_CONFIGURABLE);
-  extern jsval jsos_global_Map;
+  extern JSOS_AGENT jsval jsos_global_Map;
   jsos_global_Map = jsos_make_constructor(&map_call_desc, mp);
 
   jsos_gc_add_root(&jsos_proto_set);
@@ -439,12 +439,12 @@ void jsos_map_init(void) {
   jsos_method(sp, &set_clear_desc);
   jsos_method(sp, &set_for_each_desc);
   jsos_define_getter(sp, JSOS_STR(s_size), jsos_closure_new(&set_size_desc, JS_UNDEFINED), JSOS_ATTR_CONFIGURABLE);
-  extern jsval jsos_global_Set;
+  extern JSOS_AGENT jsval jsos_global_Set;
   jsos_gc_add_root(&jsos_global_Set);
   jsos_global_Set = jsos_make_constructor(&set_call_desc, sp);
 }
 
-jsval jsos_global_Set;
+JSOS_AGENT jsval jsos_global_Set;
 
 void jsos_map_iterator_init(void) {
   jsval iter = jsos_well_known_symbol("iterator");

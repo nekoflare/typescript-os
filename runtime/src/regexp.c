@@ -18,9 +18,9 @@
 
 enum { RE_SOURCE = OBJ_SLOTS, RE_FLAGS, RE_CODE, RE_NAMES, RE_SLOTS };
 
-jsval jsos_global_RegExp;
-static jsval proto_regexp, proto_regexp_string_iterator, regexp_exec_fn;
-static jsval scratch_caps, scratch_stack;  // BYTES cells for builtin_exec
+JSOS_AGENT jsval jsos_global_RegExp;
+static JSOS_AGENT jsval proto_regexp, proto_regexp_string_iterator, regexp_exec_fn;
+static JSOS_AGENT jsval scratch_caps, scratch_stack;  // BYTES cells for builtin_exec
 
 JSOS_STATIC_STRING(s_last_index, "lastIndex");
 JSOS_STATIC_STRING(s_slash, "/");
@@ -217,7 +217,7 @@ _Noreturn static void syntax_error(parser *p, const char *msg) {
   jsval s = jsos_string_concat(JSOS_STR(s_slash), p->src);
   s = jsos_string_concat(s, JSOS_STR(s_slash));
   s = jsos_string_concat(s, p->flags);
-  static char buf[96];
+  static JSOS_AGENT char buf[96];
   size_t n = 0;
   for (const char *c = ": "; *c; c++) buf[n++] = *c;
   for (const char *c = msg; *c && n < sizeof buf - 1; c++) buf[n++] = *c;
@@ -1311,7 +1311,7 @@ NATIVE(regexp_species, "get [Symbol.species]", 0) { return self; }
 
 static jsval this_regexp(jsval self, const char *getter) {
   if (is_regexp_object(self)) return self;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: RegExp.prototype.", getter, " getter called on non-RegExp object"};
   for (int p = 0; p < 3; p++)
@@ -1345,7 +1345,7 @@ NATIVE(regexp_sticky, "get sticky", 0) { return has_flag(self, "sticky", 'y'); }
 
 static void require_object(jsval self, const char *method) {
   if (js_is_object(self)) return;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: Method RegExp.prototype.", method, " called on incompatible receiver "};
   for (int p = 0; p < 3; p++)
@@ -1653,7 +1653,7 @@ static jsval dispatch(jsval value, const char *name, jsval o, jsval extra, int n
 
 static void require_coercible(jsval self, const char *method) {
   if (!js_is_nullish(self)) return;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: String.prototype.", method, " called on null or undefined"};
   for (int p = 0; p < 3; p++)
@@ -1688,7 +1688,7 @@ static void require_global(jsval v, const char *method) {
   jsval flags = jsos_get(v, JSOS_STR(s_flags_key));
   if (js_is_nullish(flags)) jsos_throw_message("TypeError: String.prototype.matchAll called on null or undefined");
   if (string_has(jsos_to_string(flags), 'g')) return;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = 0;
   const char *parts[] = {"TypeError: String.prototype.", method, " called with a non-global RegExp argument"};
   for (int p = 0; p < 3; p++)

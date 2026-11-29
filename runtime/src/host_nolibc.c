@@ -8,6 +8,7 @@
 #include "gc.h"
 #include "jsstring.h"
 #include "platform.h"
+#include "tls.h"
 #include "value.h"
 
 enum { SYS_write = 64, SYS_exit_group = 94, SYS_clock_gettime = 113, SYS_munmap = 215, SYS_mmap = 222 };
@@ -77,8 +78,25 @@ __attribute__((no_builtin)) size_t strlen(const char *s) {
 
 void jsos_main(void);
 
+extern const char __ehdr_start[] __attribute__((visibility("hidden")));
+
+// Without libc nothing set up a TLS block: make the one agent's from the
+// program headers and point the thread pointer at it.
 void _start(void) {
-  jsos_gc_init(__builtin_frame_address(0));
+  struct jsos_tls_image tls;
+  if (!jsos_tls_image_from_elf(__ehdr_start, &tls)) jsos_trap("no TLS segment");
+  size_t bytes = (jsos_tls_block_size(&tls) + 4095) & ~(size_t)4095, align = jsos_tls_block_align(&tls);
+  void *block = jsos_platform_alloc(bytes, align < 4096 ? 4096 : align);
+  if (!block) jsos_trap("out of memory (TLS block)");
+  uintptr_t tp = jsos_tls_block_init(&tls, block);
+#if defined(__aarch64__)
+  __asm__ volatile("msr tpidr_el0, %0" ::"r"(tp));
+#elif defined(__riscv)
+  __asm__ volatile("mv tp, %0" ::"r"(tp));
+#endif
+  void *lo, *hi;
+  jsos_tls_block_range(&tls, tp, &lo, &hi);
+  jsos_gc_init(__builtin_frame_address(0), lo, hi);
   jsos_main();
   exit_group(0);
 }

@@ -41,16 +41,19 @@ static const struct {
     {"Int32Array", 4}, {"Uint32Array", 4}, {"Float32Array", 4},      {"Float64Array", 8},
 };
 
-static jsval proto_buffer, proto_typed, proto_view, protos[JSOS_TA_KINDS];
-jsval jsos_global_DataView, jsos_global_ArrayBuffer, jsos_global_Int8Array, jsos_global_Uint8Array, jsos_global_Uint8ClampedArray,
+static JSOS_AGENT jsval proto_buffer, proto_typed, proto_view, protos[JSOS_TA_KINDS];
+JSOS_AGENT jsval jsos_global_DataView, jsos_global_ArrayBuffer, jsos_global_Int8Array, jsos_global_Uint8Array, jsos_global_Uint8ClampedArray,
     jsos_global_Int16Array, jsos_global_Uint16Array, jsos_global_Int32Array, jsos_global_Uint32Array,
     jsos_global_Float32Array, jsos_global_Float64Array;
 // The constructors by kind (the compiler reads each from its own variable).
-static jsval *const ctors[JSOS_TA_KINDS] = {
-    &jsos_global_Int8Array,  &jsos_global_Uint8Array,  &jsos_global_Uint8ClampedArray, &jsos_global_Int16Array,
-    &jsos_global_Uint16Array, &jsos_global_Int32Array, &jsos_global_Uint32Array,       &jsos_global_Float32Array,
-    &jsos_global_Float64Array,
-};
+static jsval *ctor(uint64_t k) {
+  jsval *const ctors[JSOS_TA_KINDS] = {
+      &jsos_global_Int8Array,  &jsos_global_Uint8Array,  &jsos_global_Uint8ClampedArray, &jsos_global_Int16Array,
+      &jsos_global_Uint16Array, &jsos_global_Int32Array, &jsos_global_Uint32Array,       &jsos_global_Float32Array,
+      &jsos_global_Float64Array,
+  };
+  return ctors[k];
+}
 
 static inline jsval *slots(jsval o) { return jsos_slots(o); }
 static inline int is_buffer(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_ARRAYBUFFER; }
@@ -71,7 +74,7 @@ static size_t append_num(char *buf, size_t n, double d) {
   return n;
 }
 _Noreturn static void range_error(const char *a, double num, const char *b, const char *c) {
-  static char buf[256];
+  static JSOS_AGENT char buf[256];
   size_t n = append(buf, 0, "RangeError: ");
   n = append(buf, n, a);
   if (num == num) n = append_num(buf, n, num);
@@ -263,7 +266,7 @@ NATIVE_CTOR(buffer_call, "ArrayBuffer", 1, buffer_construct) {
 
 static jsval this_buffer(jsval self, const char *method) {
   if (is_buffer(self)) return self;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = append(buf, 0, "TypeError: Method ArrayBuffer.prototype.");
   n = append(buf, n, method);
   n = append(buf, n, " called on incompatible receiver");
@@ -312,7 +315,7 @@ NATIVE_CTOR(view_call, "DataView", 1, view_construct) { jsos_throw_message("Type
 
 static jsval this_view(jsval self, const char *method) {
   if (js_is_object(self) && jsos_class(self) == JSOS_CLASS_DATAVIEW) return self;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = append(buf, 0, "TypeError: Method DataView.prototype.");
   n = append(buf, n, method);
   n = append(buf, n, " called on incompatible receiver");
@@ -417,7 +420,7 @@ VIEW_ACCESSORS(Float64, JSOS_TA_FLOAT64)
 
 static jsval this_typed(jsval self, const char *method) {
   if (jsos_is_typed_array(self)) return self;
-  static char buf[128];
+  static JSOS_AGENT char buf[128];
   size_t n = append(buf, 0, "TypeError: Method %TypedArray%.prototype.");
   n = append(buf, n, method);
   n = append(buf, n, " called on incompatible receiver");
@@ -565,7 +568,7 @@ NATIVE(typed_sort, "sort", 1) {
 // %TypedArray%.of(...items) and .from(source, mapFn, thisArg).
 static uint64_t kind_of_ctor(jsval c) {
   for (uint64_t k = 0; k < JSOS_TA_KINDS; k++)
-    if (c == *ctors[k]) return k;
+    if (c == *ctor(k)) return k;
   jsos_throw_with("TypeError: ", c, " is not a constructor");
 }
 
@@ -665,10 +668,10 @@ void jsos_typed_array_init(void) {
 
   for (uint64_t k = 0; k < JSOS_TA_KINDS; k++) {
     jsos_gc_add_root(&protos[k]);
-    jsos_gc_add_root(ctors[k]);
+    jsos_gc_add_root(ctor(k));
     protos[k] = jsos_object_create(tp);
     jsos_to_string_tag(protos[k], kinds[k].name);
-    jsval c = *ctors[k] = jsos_make_constructor(ctor_descs[k], protos[k]);
+    jsval c = *ctor(k) = jsos_make_constructor(ctor_descs[k], protos[k]);
     jsos_slots(c)[OBJ_PROTO] = typed_array;  // Uint8Array.__proto__ is %TypedArray%
     jsos_define(c, JSOS_STR(s_bytes_per_element), jsos_num(kinds[k].size), 0);
     jsos_define(protos[k], JSOS_STR(s_bytes_per_element), jsos_num(kinds[k].size), 0);

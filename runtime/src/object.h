@@ -115,7 +115,7 @@ static inline void *jsos_ta_data(jsval t) { return (void *)(uintptr_t)jsos_slots
 static inline uint64_t jsos_ta_length(jsval t) { return jsos_slots(t)[OBJ_LENGTH]; }
 
 // Prototypes and constructors, set up by jsos_runtime_init (builtins.c).
-extern jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,
+extern JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,
     jsos_proto_string, jsos_proto_number, jsos_proto_boolean, jsos_proto_symbol;
 void jsos_runtime_init(void);
 
@@ -174,7 +174,7 @@ uint64_t jsos_length_of(jsval o);
 // ---------------------------------------------------------------- iterators (iterator.c)
 
 enum { JSOS_ITER_KEYS, JSOS_ITER_VALUES, JSOS_ITER_ENTRIES };
-extern jsval jsos_proto_iterator, jsos_array_values;
+extern JSOS_AGENT jsval jsos_proto_iterator, jsos_array_values;
 jsval jsos_iterator_new(jsval proto, jsval target, uint64_t kind);
 jsval jsos_iter_result(jsval value, int done);
 // GetIterator(v, sync); `what` names v in the TypeError ("x is not iterable"),
@@ -261,7 +261,7 @@ enum {
   // generator function (asyncgen.c), the same with Async in the names.
   JSOS_FN_GENERATOR = 16,
 };
-extern jsval jsos_proto_async_function, jsos_proto_generator_function, jsos_proto_async_generator_function;
+extern JSOS_AGENT jsval jsos_proto_async_function, jsos_proto_generator_function, jsos_proto_async_generator_function;
 // A new object inheriting from %GeneratorPrototype% or %AsyncGeneratorPrototype%
 // (a generator function's `prototype`).
 jsval jsos_generator_prototype_for(void);

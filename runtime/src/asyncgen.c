@@ -27,8 +27,8 @@ enum { AG_FRAME = OBJ_SLOTS, AG_STATE, AG_HEAD, AG_TAIL, AG_SLOTS };
 enum { R_MODE, R_VALUE, R_PROMISE, R_NEXT, R_SLOTS };
 enum { AS_SYNC = OBJ_SLOTS, AS_NEXT, AS_SLOTS };  // an async-from-sync iterator: the sync one and its next
 
-jsval jsos_proto_async_generator_function;
-static jsval proto_async_generator, proto_async_iterator, proto_async_from_sync;
+JSOS_AGENT jsval jsos_proto_async_generator_function;
+static JSOS_AGENT jsval proto_async_generator, proto_async_iterator, proto_async_from_sync;
 
 JSOS_STATIC_STRING(s_prototype, "prototype");
 JSOS_STATIC_STRING(s_constructor, "constructor");
@@ -181,7 +181,7 @@ static int valid(jsval self, const char *method, jsval p) {
     jsos_reject_promise(p, jsos_caught());
     return 0;
   }
-  static char buf[112];
+  static JSOS_AGENT char buf[112];
   const char *parts[] = {"TypeError: Method [AsyncGenerator].prototype.", method, " called on incompatible receiver "};
   size_t n = 0;
   for (int i = 0; i < 3; i++)
@@ -348,7 +348,7 @@ NATIVE(async_from_sync_throw, "throw", 1) {
 // GetIterator(v, async), for `for await` (`what` is the iterable's source,
 // for V8's message) and async yield* (what is empty).
 jsval jsos_async_iterator(jsval v, const char *what) {
-  static jsval async_symbol, iterator_symbol;
+  static JSOS_AGENT jsval async_symbol, iterator_symbol;
   if (!async_symbol) async_symbol = jsos_well_known_symbol("asyncIterator");
   if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");
   if (js_is_nullish(v))
@@ -358,7 +358,7 @@ jsval jsos_async_iterator(jsval v, const char *what) {
     jsval sync_method = jsos_get(v, iterator_symbol);
     if (!js_is_function(sync_method)) {
       if (what && what[0]) {
-        static char buf[128];
+        static JSOS_AGENT char buf[128];
         size_t n = 0;
         for (const char *c = "TypeError: "; *c; c++) buf[n++] = *c;
         for (const char *c = what; *c && n < 90; c++) buf[n++] = *c;
@@ -443,7 +443,7 @@ static jsval async_generator_function_construct(JSOS_UNUSED jsval f, JSOS_UNUSED
 }
 
 void jsos_async_generator_init(void) {
-  extern jsval jsos_global_Function;
+  extern JSOS_AGENT jsval jsos_global_Function;
   jsos_gc_add_root(&jsos_proto_async_generator_function);
   jsos_gc_add_root(&proto_async_generator);
   jsos_gc_add_root(&proto_async_iterator);

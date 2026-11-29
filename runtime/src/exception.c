@@ -152,11 +152,11 @@ __attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) 
 
 // ---------------------------------------------------------------- throw
 
-jsos_handler *jsos_handler_top;
+JSOS_AGENT jsos_handler *jsos_handler_top;
 // The value being thrown, from jsos_throw until the handler takes it.
-static jsval exception = JS_UNDEFINED;
+static JSOS_AGENT jsval exception = JS_UNDEFINED;
 
-static char report[512];
+static JSOS_AGENT char report[512];
 
 _Noreturn void jsos_trap_uncaught(const char *prefix, jsval v) {
   // ToString may run JS (toString methods), which may throw again: then the
@@ -210,15 +210,18 @@ enum { ERR_ERROR, ERR_TYPE, ERR_RANGE, ERR_REFERENCE, ERR_SYNTAX, ERR_EVAL, ERR_
 static const char *const error_names[ERR_KINDS] = {
     "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError", "AggregateError",
 };
-static jsval error_protos[ERR_KINDS];
+static JSOS_AGENT jsval error_protos[ERR_KINDS];
 
 // Global constructors; the compiler loads these for unbound names.
-jsval jsos_global_Error, jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError,
+JSOS_AGENT jsval jsos_global_Error, jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError,
     jsos_global_SyntaxError, jsos_global_EvalError, jsos_global_URIError, jsos_global_AggregateError;
-static jsval *const error_globals[ERR_KINDS] = {
-    &jsos_global_Error,       &jsos_global_TypeError, &jsos_global_RangeError, &jsos_global_ReferenceError,
-    &jsos_global_SyntaxError, &jsos_global_EvalError, &jsos_global_URIError,   &jsos_global_AggregateError,
-};
+static jsval *error_global(int k) {
+  jsval *const globals[ERR_KINDS] = {
+      &jsos_global_Error,       &jsos_global_TypeError, &jsos_global_RangeError, &jsos_global_ReferenceError,
+      &jsos_global_SyntaxError, &jsos_global_EvalError, &jsos_global_URIError,   &jsos_global_AggregateError,
+  };
+  return globals[k];
+}
 
 JSOS_STATIC_STRING(s_message, "message");
 JSOS_STATIC_STRING(s_errors, "errors");
@@ -297,15 +300,15 @@ NATIVE(error_to_string, "toString", 0) {
 void jsos_error_init(void) {
   jsos_gc_add_root(&exception);
   for (int k = 0; k < ERR_KINDS; k++) {
-    error_protos[k] = *error_globals[k] = JS_UNDEFINED;
+    error_protos[k] = *error_global(k) = JS_UNDEFINED;
     jsos_gc_add_root(&error_protos[k]);
-    jsos_gc_add_root(error_globals[k]);
+    jsos_gc_add_root(error_global(k));
   }
   for (int k = 0; k < ERR_KINDS; k++) {
     // The native errors' prototypes inherit from Error.prototype, and their
     // constructors from Error.
     jsval proto = error_protos[k] = jsos_object_create(k ? error_protos[ERR_ERROR] : jsos_proto_object);
-    jsval ctor = *error_globals[k] = jsos_make_constructor(error_descs[k], proto);
+    jsval ctor = *error_global(k) = jsos_make_constructor(error_descs[k], proto);
     if (k) jsos_slots(ctor)[OBJ_PROTO] = jsos_global_Error;
     jsos_define(proto, JSOS_STR(s_name), cstr(error_names[k]), JSOS_ATTR_BUILTIN);
     jsos_define(proto, JSOS_STR(s_message), JSOS_STR(s_empty), JSOS_ATTR_BUILTIN);

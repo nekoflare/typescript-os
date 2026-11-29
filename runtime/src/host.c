@@ -7,12 +7,21 @@
 #include "gc.h"
 #include "jsstring.h"
 #include "platform.h"
+#include "tls.h"
 #include "value.h"
 
 void jsos_main(void);
 
+// The program's ELF header, which the linker defines; libc set up the
+// thread's TLS block (the one agent's) from what its program headers say.
+extern const char __ehdr_start[] __attribute__((visibility("hidden")));
+
 int main(void) {
-  jsos_gc_init(__builtin_frame_address(0));
+  struct jsos_tls_image tls;
+  void *lo, *hi;
+  if (!jsos_tls_image_from_elf(__ehdr_start, &tls)) jsos_trap("no TLS segment");
+  jsos_tls_block_range(&tls, jsos_thread_pointer(), &lo, &hi);
+  jsos_gc_init(__builtin_frame_address(0), lo, hi);
   jsos_main();
   return 0;
 }

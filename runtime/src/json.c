@@ -5,8 +5,8 @@
 #include "builtins.h"
 #include "number.h"
 
-jsval jsos_global_JSON;
-extern jsval jsos_global_TypeError, jsos_global_SyntaxError;
+JSOS_AGENT jsval jsos_global_JSON;
+extern JSOS_AGENT jsval jsos_global_TypeError, jsos_global_SyntaxError;
 
 // Throws a new `ctor` error whose message is the string `msg`, however long
 // (jsos_throw_with's messages are cut short).

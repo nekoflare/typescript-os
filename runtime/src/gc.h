@@ -46,9 +46,11 @@ typedef struct jsos_cell {
 static inline jsval *jsos_cell_values(jsos_cell *c) { return (jsval *)(c + 1); }
 static inline uint8_t *jsos_cell_bytes(jsos_cell *c) { return (uint8_t *)(c + 1); }
 
-// Call once before anything else, with an address at or above every stack
-// frame that may hold heap pointers (e.g. __builtin_frame_address(0) in main).
-void jsos_gc_init(void *stack_base);
+// Call once per agent before anything else, with an address at or above
+// every stack frame that may hold heap pointers (e.g.
+// __builtin_frame_address(0) in main) and the bounds of the agent's
+// thread-local block (jsos_tls_block_range), which must be the current one.
+void jsos_gc_init(void *stack_base, void *tls_lo, void *tls_hi);
 
 // A new cell. Traced slots start as undefined, everything else zeroed.
 // May collect first. Traps when out of memory.
@@ -81,7 +83,7 @@ void jsos_gc_stats(struct jsos_gc_stats *out);
 // from jsos_gc_alloc once every jsos_gc_sample_bytes allocated (counting cell
 // sizes), with the kind and size of the cell that crossed the mark and how
 // many marks it crossed. It must not allocate.
-extern void (*jsos_gc_sample)(uint32_t kind, size_t size, size_t marks);
-extern size_t jsos_gc_sample_bytes;
+extern JSOS_AGENT void (*jsos_gc_sample)(uint32_t kind, size_t size, size_t marks);
+extern JSOS_AGENT size_t jsos_gc_sample_bytes;
 
 #endif

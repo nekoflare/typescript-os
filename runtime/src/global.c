@@ -10,7 +10,7 @@
 // `globalThis.Map` doesn't change what `Map` means (see TODO.md).
 #include "builtins.h"
 
-jsval jsos_global_object;
+JSOS_AGENT jsval jsos_global_object;
 
 static void put(const char *name, jsval v, uint64_t attrs) {
   uint32_t n = 0;
@@ -19,7 +19,7 @@ static void put(const char *name, jsval v, uint64_t attrs) {
 }
 
 void jsos_global_init(void) {
-  extern jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String,
+  extern JSOS_AGENT jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String,
       jsos_global_Number, jsos_global_Boolean, jsos_global_Map, jsos_global_Set, jsos_global_WeakMap,
       jsos_global_WeakSet, jsos_global_Symbol, jsos_global_Math, jsos_global_RegExp, jsos_global_Error,
       jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError, jsos_global_SyntaxError,

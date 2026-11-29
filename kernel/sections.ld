@@ -10,13 +10,23 @@
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
     .data : { *(.data .data.*) } :data
+    /* Placed, so that ld.lld doesn't put it among the TLS sections. */
+    .got : { *(.got .got.*) } :data
 
-    /* JS top-level bindings (emitted by jsosc): GC roots, scanned between these symbols. */
-    jsos_roots : {
-        __start_jsos_roots = .;
-        KEEP(*(jsos_roots))
-        __stop_jsos_roots = .;
-    } :data
+    /* Thread-local storage: the TLS image, each agent's state (the
+       runtime's JSOS_AGENT variables, the compiled modules' bindings and
+       inline caches; runtime/src/tls.h). An agent's block starts as a copy
+       of it; boot.c makes the first agent's from these symbols. */
+    .tdata : {
+        __tdata_start = .;
+        *(.tdata .tdata.*)
+        __tdata_end = .;
+    } :data :tls
+    .tbss : {
+        *(.tbss .tbss.*) *(.tcommon)
+        __tbss_end = .;
+    } :data :tls
+    __tls_align = MAX(ALIGNOF(.tdata), ALIGNOF(.tbss));
 
     /* One record per compiled JS module (jsosc's module mode), walked by
        jsos_modules_start (runtime/src/global.c). */

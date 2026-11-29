@@ -43,7 +43,7 @@ jsval jsos_box_new(void) {
 // "TypeError: o.f is not a function" (V8 names the callee expression).
 _Noreturn static void not_callable(const char *what, jsval f, const char *suffix) {
   if (what) {
-    static char buf[160];
+    static JSOS_AGENT char buf[160];
     size_t n = 0;
     const char *parts[] = {"TypeError: ", what, suffix};
     for (int p = 0; p < 3; p++)

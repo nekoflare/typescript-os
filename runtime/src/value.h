@@ -19,6 +19,14 @@
 #include <stdint.h>
 
 typedef uint64_t jsval;
+
+// Per-agent state. An agent is one JS world (its heap, built-ins, job queue,
+// the compiled program's top-level bindings and inline caches); each has its
+// own copy of every variable declared with this: thread-local storage, the
+// thread pointer switched with the agent (tls.h). The collector scans the
+// current agent's block as a root (gc.c). What all agents share (static
+// strings, function descriptors) is plain data.
+#define JSOS_AGENT _Thread_local
 struct jsos_cell;  // gc.h
 
 #define JS_TAG_SPECIAL 0xFFF9ull

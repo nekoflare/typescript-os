@@ -31,8 +31,8 @@ static inline int is_accessor(jsval v) { return js_is_object(v) && class_of(v) =
 
 // Called before anything changes object o's own properties: inline Math
 // functions in compiled code are only right while Math is untouched.
-extern jsval jsos_global_Math;
-extern uint8_t jsos_math_pristine;
+extern JSOS_AGENT jsval jsos_global_Math;
+extern JSOS_AGENT uint8_t jsos_math_pristine;
 static inline void changing(jsval o) {
   if (o == jsos_global_Math) jsos_math_pristine = 0;
 }
@@ -107,7 +107,7 @@ static jsval index_string(uint32_t i) { return jsos_to_string(js_from_double(i))
 static int64_t find_prop(jsval o, jsval key);
 static inline jsval prop_value(jsval o, uint64_t i);
 
-static char msg_buf[256];
+static JSOS_AGENT char msg_buf[256];
 
 // Append the UTF-8 of string `s` at msg_buf[n], or "..." if it doesn't fit.
 static size_t msg_append(size_t n, const char *s) {
@@ -313,7 +313,7 @@ enum { SH_PARENT, SH_KEY, SH_ATTRS, SH_COUNT, SH_TABLE, SH_SLOTS };
 // object, so objects of one shape hold data in the same slots.
 #define ATTR_ACCESSOR 0x100
 
-static jsval root_shape;
+static JSOS_AGENT jsval root_shape;
 
 static inline jsval *sh(jsval shape) { return jsos_cell_values(js_as_cell(shape)); }
 static inline int shaped(jsval o) { return js_is_cell(slots(o)[OBJ_SHAPE]); }
@@ -362,8 +362,8 @@ typedef struct {
   jsval key;
   uint64_t attrs;
 } transition;
-static transition *transitions;
-static size_t transitions_cap, transitions_count;
+static JSOS_AGENT transition *transitions;
+static JSOS_AGENT size_t transitions_cap, transitions_count;
 
 static size_t transition_hash(jsos_cell *parent, jsval key, uint64_t attrs) {
   uint64_t h = ((uint64_t)(uintptr_t)parent * 0x9E3779B97F4A7C15ull) ^ (key * 0xC2B2AE3D27D4EB4Full) ^ attrs;
@@ -468,7 +468,7 @@ static inline jsval prop_key(jsval o, uint64_t i) { return prop_entry(o, i)[0]; 
 // collection frees a shape (whose address may then be reused): each one
 // empties it.
 #define LOOKUPS 1024
-static struct {
+static JSOS_AGENT struct {
   jsval shape, key;
   int64_t slot;
 } lookups[LOOKUPS];
@@ -507,7 +507,7 @@ static int64_t find_prop(jsval o, jsval key) { return find_key(o, stored_key(key
 // one (a read-only property or an accessor) is defined anywhere, or an
 // existing object's prototype changes: cached additions (jsos_set_ic) are
 // only right while it hasn't.
-static uint64_t protos_epoch = 1;
+static JSOS_AGENT uint64_t protos_epoch = 1;
 void jsos_protos_changed(void) { protos_epoch++; }
 
 static inline uint64_t interceptor_check(jsval v, uint64_t attrs) {

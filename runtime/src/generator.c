@@ -28,8 +28,8 @@ enum { G_FRAME = OBJ_SLOTS, G_SLOTS };
 // What one step of yield* came to (jsos_yield_star_step).
 enum { STAR_YIELD, STAR_DONE, STAR_RETURN };
 
-jsval jsos_proto_generator_function;
-static jsval proto_generator;  // %GeneratorPrototype%
+JSOS_AGENT jsval jsos_proto_generator_function;
+static JSOS_AGENT jsval proto_generator;  // %GeneratorPrototype%
 
 JSOS_STATIC_STRING(s_prototype, "prototype");
 JSOS_STATIC_STRING(s_constructor, "constructor");
@@ -124,7 +124,7 @@ uint64_t jsos_yield_star_step(void *hdl, jsval it, jsval next, uint64_t mode, js
 
 // GetIterator(v, sync) for yield*, with V8's message for what isn't iterable.
 jsval jsos_yield_star_iterator(jsval v) {
-  static jsval iterator_symbol;
+  static JSOS_AGENT jsval iterator_symbol;
   if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");
   if (js_is_nullish(v) || !js_is_function(jsos_get(v, iterator_symbol)))
     jsos_throw_with("TypeError: ", jsos_v8_typed(v), " is not iterable (cannot read property Symbol(Symbol.iterator))");
@@ -135,7 +135,7 @@ jsval jsos_yield_star_iterator(jsval v) {
 
 static void *frame_of(jsval self, const char *method) {
   if (!js_is_object(self) || jsos_class(self) != JSOS_CLASS_GENERATOR) {
-    static char buf[96];
+    static JSOS_AGENT char buf[96];
     const char *parts[] = {"TypeError: Method [Generator].prototype.", method, " called on incompatible receiver "};
     size_t n = 0;
     for (int p = 0; p < 3; p++)
@@ -178,7 +178,7 @@ static jsval generator_function_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval
 }
 
 void jsos_generator_init(void) {
-  extern jsval jsos_global_Function;
+  extern JSOS_AGENT jsval jsos_global_Function;
   jsos_gc_add_root(&jsos_proto_generator_function);
   jsos_gc_add_root(&proto_generator);
   // %GeneratorFunction.prototype%, its `prototype` %GeneratorPrototype%.

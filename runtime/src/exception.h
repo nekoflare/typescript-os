@@ -28,7 +28,7 @@ _Static_assert(offsetof(jsos_handler, prev) == JSOS_HANDLER_REGS * 8, "compiled 
 _Static_assert(sizeof(jsos_handler) == (JSOS_HANDLER_REGS + 1) * 8, "compiled code allocates this many words");
 
 // The innermost registered handler, or 0.
-extern jsos_handler *jsos_handler_top;
+extern JSOS_AGENT jsos_handler *jsos_handler_top;
 
 // Saves the registers into h and returns 0; returns again with 1 when
 // something jumps to h with jsos_longjmp.

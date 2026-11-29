@@ -225,7 +225,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare ptr @llvm.coro.begin(token, ptr)",
     "declare i8 @llvm.coro.suspend(token, i1)",
     "declare void @llvm.coro.end(ptr, i1, token)",
-    "@jsos_handler_top = external global ptr",
+    "@jsos_handler_top = external thread_local(localexec) global ptr",
     "declare void @jsos_runtime_init()",
     "declare void @jsos_run_jobs_at_exit()",
     "declare void @jsos_intern_literals(ptr)",
@@ -1105,7 +1105,7 @@ impl<'s> Compiler<'s> {
             self.module.declare(&format!("declare i64 @jsos_intrinsic_{name}({params})"));
         }
         for g in BUILTIN_GLOBALS {
-            self.module.declare(&format!("@jsos_global_{g} = external global i64"));
+            self.module.declare(&format!("@jsos_global_{g} = external thread_local(localexec) global i64"));
         }
         self.symbols = Rc::new(Symbols::analyze(program, self.scoping));
         if self.module_id.is_some() {
@@ -1272,7 +1272,7 @@ impl<'s> Compiler<'s> {
         self.module.add_function(inst.finish("ret void"));
 
         let flag = format!("@\"jsinit.done.{id}\"");
-        self.module.add_global(format!("{flag} = internal global i1 false"));
+        self.module.add_global(format!("{flag} = internal thread_local(localexec) global i1 false"));
         let mut init = FunctionBuilder::new(format!("void @\"jsinit.{id}\"()"));
         init.external = true;
         let done = init.value(&format!("load i1, ptr {flag}"));
@@ -1314,15 +1314,16 @@ impl<'s> Compiler<'s> {
     fn module_global(&mut self, name: &str, value: u64) -> String {
         if let (Some(id), Some(names)) = (&self.module_id, self.exports.get(name)) {
             let ptr = format!("@\"jsx.{id}.{}\"", llvm_name_part(&names[0]));
-            self.module.add_global(format!("{ptr} = global i64 {}, section \"jsos_roots\", align 8", c(value)));
+            self.module.add_global(format!("{ptr} = thread_local(localexec) global i64 {}, align 8", c(value)));
             for extra in &names[1..] {
-                self.module.add_global(format!("@\"jsx.{id}.{}\" = alias i64, ptr {ptr}", llvm_name_part(extra)));
+                self.module.add_global(format!("@\"jsx.{id}.{}\" = thread_local(localexec) alias i64, ptr {ptr}", llvm_name_part(extra)));
             }
             return ptr;
         }
         let ptr = format!("@\"jsv.{name}\"");
-        // The `jsos_roots` section is how the GC finds these (runtime/src/gc.c).
-        self.module.add_global(format!("{ptr} = internal global i64 {}, section \"jsos_roots\", align 8", c(value)));
+        // Per agent, like all of a program's state: thread-local, in the
+        // block the GC scans (runtime/src/gc.c).
+        self.module.add_global(format!("{ptr} = internal thread_local(localexec) global i64 {}, align 8", c(value)));
         ptr
     }
 
@@ -1372,7 +1373,7 @@ impl<'s> Compiler<'s> {
             let imported = s.imported.name().to_string();
             let ptr = format!("@\"jsx.{dep}.{}\"", llvm_name_part(&imported));
             if self.imported_globals.insert(ptr.clone()) {
-                self.module.declare(&format!("{ptr} = external global i64"));
+                self.module.declare(&format!("{ptr} = external thread_local(localexec) global i64"));
             }
             let local = s.local.name.to_string();
             let sym = Some(s.local.symbol_id());
@@ -3943,15 +3944,16 @@ impl<'s> Compiler<'s> {
     }
 
     /// The object and key of `o.x` / `o[k]`, evaluated in that order.
-    /// A new inline cache (runtime/src/object.c, "inline caches"): in the
-    /// jsos_roots section, so the shapes and prototype it holds stay alive.
+    /// A new inline cache (runtime/src/object.c, "inline caches"): per agent
+    /// (thread-local), in the block the GC scans, so the shapes and
+    /// prototype it holds stay alive.
     /// Shapes start as undefined, which no object's OBJ_SHAPE ever is.
     fn ic_global(&mut self) -> String {
         let name = format!("@.ic.{}", self.next_ic);
         self.next_ic += 1;
         let u = c(UNDEFINED);
         self.module.add_global(format!(
-            "{name} = internal global [6 x i64] [i64 {u}, i64 0, i64 {u}, i64 0, i64 0, i64 0], section \"jsos_roots\", align 8"
+            "{name} = internal thread_local(localexec) global [6 x i64] [i64 {u}, i64 0, i64 {u}, i64 0, i64 0, i64 0], align 8"
         ));
         name
     }

@@ -28,18 +28,18 @@
 #include "builtins.h"
 #include "exception.h"
 
-extern jsval jsos_global_TypeError;
+extern JSOS_AGENT jsval jsos_global_TypeError;
 
 enum { P_STATE = OBJ_SLOTS, P_RESULT, P_REACTIONS, P_HANDLED, P_SLOTS };
 enum { PENDING, FULFILLED, REJECTED };
 enum { R_PROMISE, R_RESOLVE, R_REJECT, R_ON_FULFILLED, R_ON_REJECTED, R_SLOTS };
 enum { JOB_FULFILL, JOB_REJECT, JOB_THENABLE, JOB_CALLBACK };
 
-static jsval proto_promise;
-jsval jsos_global_Promise;
-static jsval jobs;          // VALUES cell: a ring of [kind, a, b, c]
-static uint32_t job_head, job_count;
-static jsval unhandled;     // array of rejected promises without a handler yet (holes once handled)
+static JSOS_AGENT jsval proto_promise;
+JSOS_AGENT jsval jsos_global_Promise;
+static JSOS_AGENT jsval jobs;          // VALUES cell: a ring of [kind, a, b, c]
+static JSOS_AGENT uint32_t job_head, job_count;
+static JSOS_AGENT jsval unhandled;     // array of rejected promises without a handler yet (holes once handled)
 
 JSOS_STATIC_STRING(s_then, "then");
 JSOS_STATIC_STRING(s_constructor, "constructor");
@@ -302,7 +302,7 @@ static jsval species_constructor(jsval o) {
   jsval c = jsos_get(o, JSOS_STR(s_constructor));
   if (c == JS_UNDEFINED) return jsos_global_Promise;
   if (!js_is_object(c)) jsos_throw_message("TypeError: The .constructor property is not an object");
-  static jsval species;
+  static JSOS_AGENT jsval species;
   if (!species) species = jsos_well_known_symbol("species");
   jsval s = jsos_get(c, species);
   if (js_is_nullish(s)) return jsos_global_Promise;
@@ -620,7 +620,7 @@ static jsval combinator(jsval c, jsval iterable, int kind) {
   }
   jsval resolve = jsos_get(c, JSOS_STR(s_resolve));
   if (!js_is_function(resolve)) jsos_throw_message("TypeError: resolve is not a function");
-  static jsval iterator_symbol;
+  static JSOS_AGENT jsval iterator_symbol;
   if (!iterator_symbol) iterator_symbol = jsos_well_known_symbol("iterator");
   if (js_is_nullish(iterable) || !js_is_function(jsos_get(iterable, iterator_symbol)))
     jsos_throw_with("TypeError: ", typed(iterable), " is not iterable (cannot read property Symbol(Symbol.iterator))");
