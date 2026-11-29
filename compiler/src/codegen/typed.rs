@@ -588,9 +588,24 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         /// Passed straight to a function call (helpers taking pixels and colors).
         call_args: HashSet<String>,
         assigned: HashSet<String>,
+        /// Indexed, but holding objects (`p[i].x`, `p.push(x)`): not a typed array.
+        objects: HashSet<String>,
+        /// Locals initialised to an element (`const v = p[i]`), by the indexed name.
+        elements: HashMap<String, String>,
         nested: bool,
     }
     impl Scan {
+        /// The name `e` indexes (`p[i]`), or the one whose element local `e` names.
+        fn element_of(&self, e: &Expression) -> Option<String> {
+            match strip_parens(e) {
+                Expression::ComputedMemberExpression(m) => match strip_parens(&m.object) {
+                    Expression::Identifier(id) => Some(id.name.to_string()),
+                    _ => None,
+                },
+                Expression::Identifier(id) => self.elements.get(id.name.as_str()).cloned(),
+                _ => None,
+            }
+        }
         fn operand(&mut self, e: &Expression) {
             match strip_parens(e) {
                 Expression::Identifier(id) => {
@@ -609,6 +624,10 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         fn visit_computed_member_expression(&mut self, m: &ComputedMemberExpression<'a>) {
             if let Expression::Identifier(id) = &m.object {
                 self.indexed.insert(id.name.to_string());
+            }
+            // A typed array's elements are numbers: indexing one isn't done.
+            if let Some(p) = self.element_of(&m.object) {
+                self.objects.insert(p);
             }
             self.operand(&m.expression);
             walk::walk_computed_member_expression(self, m);
@@ -665,6 +684,11 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         fn visit_variable_declarator(&mut self, d: &VariableDeclarator<'a>) {
             if let Some(init) = &d.init {
                 self.operand(init);
+                if let (BindingPattern::BindingIdentifier(id), Expression::ComputedMemberExpression(_)) = (&d.id, strip_parens(init)) {
+                    if let Some(p) = self.element_of(init) {
+                        self.elements.insert(id.name.to_string(), p);
+                    }
+                }
             }
             walk::walk_variable_declarator(self, d);
         }
@@ -680,6 +704,18 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
             // A body binding with a parameter's name shadows it somewhere.
             self.assigned.insert(id.name.to_string());
+        }
+        fn visit_static_member_expression(&mut self, m: &StaticMemberExpression<'a>) {
+            // Numbers have no properties worth reading (an element's), and
+            // typed arrays none of an Array's that change its length.
+            if let Some(p) = self.element_of(&m.object) {
+                self.objects.insert(p);
+            } else if let Expression::Identifier(id) = strip_parens(&m.object) {
+                if matches!(m.property.name.as_str(), "push" | "pop" | "shift" | "unshift" | "splice" | "concat" | "flat" | "flatMap") {
+                    self.objects.insert(id.name.to_string());
+                }
+            }
+            walk::walk_static_member_expression(self, m);
         }
         fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {
             self.nested = true;
@@ -706,6 +742,9 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
             if scan.assigned.contains(&name) || views.contains(&name) || nums.contains(&name) {
                 continue;
             }
+            if scan.objects.contains(&name) {
+                continue;
+            }
             if scan.indexed.contains(&name) {
                 views.push(name);
             } else if scan.numeric.contains(&name) {
@@ -720,7 +759,7 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         for p in src.param_items() {
             if let BindingPattern::BindingIdentifier(id) = &p.pattern {
                 let name = id.name.to_string();
-                if scan.call_args.contains(&name) && !scan.assigned.contains(&name) && !views.contains(&name) && !nums.contains(&name) {
+                if scan.call_args.contains(&name) && !scan.assigned.contains(&name) && !scan.objects.contains(&name) && !views.contains(&name) && !nums.contains(&name) {
                     nums.push(name);
                 }
             }
