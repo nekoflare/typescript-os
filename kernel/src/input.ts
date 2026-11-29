@@ -1,7 +1,8 @@
-// Keyboard and mouse for the framebuffer UI: turns the PS/2 driver's events
-// (src/hw/ps2.ts: key codes, pointer positions) into what react-fb dispatches
-// (KeyboardEvent-like keys with modifiers; the pointer, with its cursor
-// drawn), and the Host that runs the event loop in real time.
+// Keyboard and mouse for the framebuffer UI: turns the input drivers' events
+// (src/hw/inputdev.ts: key codes, pointer moves and positions) into what
+// react-fb dispatches (KeyboardEvent-like keys with modifiers, repeated
+// while held; the one pointer, with its cursor drawn), and the Host that
+// runs the event loop in real time.
 import { fbCursor, irqWait, timeNow } from "jsos:intrinsics";
 import { screen } from "./fb";
 import type { Host } from "./globals";
@@ -50,8 +51,8 @@ function modifier(code: string): "shift" | "ctrl" | "alt" | "meta" | null {
   return null;
 }
 
-/** Tracks the modifiers and describes the key, as react-fb wants it. */
-export function keyInfo(code: string, down: boolean): KeyInfo {
+/** Tracks the modifiers and describes the key, as react-fb wants it (`repeat`: a held key's repeat). */
+export function keyInfo(code: string, down: boolean, repeat = false): KeyInfo {
   const m = modifier(code);
   if (m !== null) mods[m] = Math.max(0, mods[m] + (down ? 1 : -1));
   if (code === "CapsLock" && down) mods.capsLock = !mods.capsLock;
@@ -62,7 +63,47 @@ export function keyInfo(code: string, down: boolean): KeyInfo {
     ctrlKey: mods.ctrl > 0,
     altKey: mods.alt > 0,
     metaKey: mods.meta > 0,
+    repeat,
   };
+}
+
+// Held keys repeat after REPEAT_DELAY ms, every REPEAT_EVERY ms (PS/2's
+// default typematic: 500 ms, about 10.9 a second; Windows' are close),
+// the last one pressed only. Modifiers and locks don't.
+const REPEAT_DELAY = 500;
+const REPEAT_EVERY = 92;
+const held = new Set<string>();
+let repeating: string | null = null;
+let repeatTimer: number | undefined = undefined;
+
+function noRepeat(code: string): boolean {
+  return modifier(code) !== null || code === "CapsLock" || code === "NumLock" || code === "ScrollLock";
+}
+
+function stopRepeat(): void {
+  clearTimeout(repeatTimer);
+  repeatTimer = undefined;
+  repeating = null;
+}
+
+function key(code: string, down: boolean): void {
+  if (down) {
+    if (held.has(code)) return; // the keyboard's own repeat
+    held.add(code);
+    dispatchKey(true, keyInfo(code, true));
+    if (noRepeat(code)) return;
+    stopRepeat();
+    repeating = code;
+    const tick = (): void => {
+      repeatTimer = setTimeout(tick, REPEAT_EVERY);
+      dispatchKey(true, keyInfo(code, true, true));
+    };
+    repeatTimer = setTimeout(tick, REPEAT_DELAY);
+  } else {
+    if (!held.delete(code)) return; // up without down: pressed before we looked
+    if (repeating === code) stopRepeat();
+    dispatchKey(false, keyInfo(code, false));
+  }
 }
 
 let idle = 0;
@@ -79,27 +120,49 @@ export function lastInput(): number {
   return inputAt;
 }
 
-/** Where the pointer is, drawn there while the store says it is visible. */
-const pointer = { x: 0, y: 0 };
+/** Where the pointer is, drawn there while the store says it is visible, and its buttons. */
+const pointer = { x: 0, y: 0, buttons: 0 };
 
 function drawPointer(): void {
   if (useSystem.getState().pointerVisible) fbCursor(pointer.x, pointer.y);
   else fbCursor();
 }
 
-/** Hands the input drivers' events (hw/inputdev.ts) to react-fb, drawing the pointer. */
+/**
+ * Hands the input drivers' events (hw/inputdev.ts) to react-fb, keeping
+ * the pointer on the screen and drawing it. Moves with the same buttons
+ * and no wheel merge: only where the pointer ends up matters.
+ */
 function deliver(events: InputEvent[]): void {
   if (events.length > 0) inputAt = timeNow();
+  const s = screen();
+  const w = s ? Math.max(1, s.width) : 1;
+  const h = s ? Math.max(1, s.height) : 1;
+  let moved = false;
+  const send = (wheel: number): void => {
+    drawPointer();
+    dispatchPointer(pointer.x, pointer.y, pointer.buttons, wheel);
+    moved = false;
+  };
   for (const e of events) {
-    if (e.type === "pointer") {
-      pointer.x = e.x;
-      pointer.y = e.y;
-      drawPointer();
-      dispatchPointer(e.x, e.y, e.buttons, e.wheel);
-    } else {
-      dispatchKey(e.down, keyInfo(e.code, e.down));
+    if (e.type === "key") {
+      if (moved) send(0);
+      key(e.code, e.down);
+      continue;
+    }
+    const x = e.type === "move" ? pointer.x + e.dx : Math.floor(e.x * w);
+    const y = e.type === "move" ? pointer.y + e.dy : Math.floor(e.y * h);
+    const nx = Math.max(0, Math.min(w - 1, x));
+    const ny = Math.max(0, Math.min(h - 1, y));
+    if (nx !== pointer.x || ny !== pointer.y) moved = true;
+    pointer.x = nx;
+    pointer.y = ny;
+    if (e.buttons !== pointer.buttons || e.wheel !== 0) {
+      pointer.buttons = e.buttons;
+      send(e.wheel);
     }
   }
+  if (moved) send(0);
 }
 
 /**

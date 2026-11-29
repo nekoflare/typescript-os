@@ -102,6 +102,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fdtAddress", 0),
     ("halt", 0),
     ("vmwareBackdoor", 2),
+    ("dmaAlloc", 2),
+    ("dmaBarrier", 0),
     ("irqController", 1),
     ("irqLevel", 3),
     ("irqEnable", 1),

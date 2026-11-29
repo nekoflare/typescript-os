@@ -15,6 +15,7 @@
 #endif
 #include <stddef.h>
 #include <stdint.h>
+#include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
@@ -193,6 +194,47 @@ jsval jsos_intrinsic_physWrite(jsval vaddr, jsval vwidth, jsval vvalue) {
     case 16: *(volatile uint16_t *)a = (uint16_t)v; break;
     default: *(volatile uint32_t *)a = v; break;
   }
+  return JS_UNDEFINED;
+}
+
+// ---------------------------------------------------------------- DMA
+//
+// Memory devices read and write themselves (rings, contexts, buffers):
+// physically contiguous, from the platform allocator (all of it is RAM
+// under the direct map, so physical = virtual - hhdm), and cached: x86's
+// DMA is coherent with the caches.
+
+JSOS_STATIC_STRING(s_bytes, "bytes");
+JSOS_STATIC_STRING(s_phys, "phys");
+
+// dmaAlloc(bytes, below4G): {bytes: Uint8Array, phys} for `bytes` (rounded
+// up to whole pages) of zeroed, page-aligned, physically contiguous memory,
+// or undefined if there is none (or none below 4 GiB, if asked: for
+// devices with 32-bit addresses). It is never freed.
+jsval jsos_intrinsic_dmaAlloc(jsval vbytes, jsval vbelow) {
+  uint64_t n = to_phys(vbytes);
+  if (n == 0 || n > 0x40000000) jsos_trap("dmaAlloc: size must be between 1 byte and 1 GiB");
+  n = (n + 4095) & ~4095ull;
+  uint8_t *p = jsos_platform_alloc(n, 4096);
+  if (!p) return JS_UNDEFINED;
+  uint64_t phys = (uint64_t)p - hhdm;
+  if (jsos_truthy(vbelow) && phys + n > 0x100000000ull) {
+    jsos_platform_free(p, n);
+    return JS_UNDEFINED;
+  }
+  jsval o = jsos_object_new();
+  jsos_define(o, JSOS_STR(s_bytes), jsos_typed_array_external(JSOS_TA_UINT8, p, n), JSOS_ATTR_DEFAULT);
+  jsos_define(o, JSOS_STR(s_phys), js_from_double((double)phys), JSOS_ATTR_DEFAULT);
+  return o;
+}
+
+// dmaBarrier(): what was written to DMA memory before it is written (seen
+// by the device, and so by its registers) before what comes after, and what
+// is read after it is read again from memory. Compiled code reads typed
+// arrays inline, so without it a spin loop on a status the device writes
+// may read it once.
+jsval jsos_intrinsic_dmaBarrier(void) {
+  __asm__ volatile("mfence" ::: "memory");
   return JS_UNDEFINED;
 }
 

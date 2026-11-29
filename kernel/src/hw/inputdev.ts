@@ -3,11 +3,20 @@
 // from their interrupt handlers; the consumer sets the sink. Events that
 // come before there's a sink are dropped (nobody is looking yet). Without
 // interrupts, the consumer polls the sources.
+//
+// Drivers report what their device does, not where the pointer is: a mouse
+// moves it (relative), a tablet or vmmouse puts it somewhere (absolute, as
+// fractions of the screen). There is one pointer, input.ts's. Keys go down
+// once and up once: a keyboard's own repeats (PS/2's typematic) are dropped
+// there, and input.ts repeats held keys itself (USB keyboards don't).
 
+/** Pointer events' `buttons` are 1 left, 2 right, 4 middle; `wheel` is in notches, positive toward the user (scrolling down). */
 export type InputEvent =
   | { type: "key"; code: string; down: boolean }
-  /** An absolute position on the screen (drivers keep the pointer). */
-  | { type: "pointer"; x: number; y: number; buttons: number; wheel: number };
+  /** The pointer moved by (dx, dy), in the device's counts (about pixels), y down. */
+  | { type: "move"; dx: number; dy: number; buttons: number; wheel: number }
+  /** The pointer is at (x, y), fractions of the screen's width and height in [0, 1). */
+  | { type: "position"; x: number; y: number; buttons: number; wheel: number };
 
 export type InputSource = {
   name: string;

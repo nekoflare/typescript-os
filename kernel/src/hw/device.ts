@@ -33,6 +33,7 @@ import type { FdtNode } from "./fdt";
 import { inb, inl, inw, outb, outl, outw, Phys, hex } from "./io";
 import { requestIrq } from "./irq";
 import type { Line } from "./irq";
+import { COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, COMMAND_IO, COMMAND_MEMORY, pciBar, pciCommand } from "./pci";
 import type { PciFunction } from "./pci";
 import { describeResource } from "./resource";
 import type { Irq, Resource } from "./resource";
@@ -147,6 +148,45 @@ export class Device {
   mem(i = 0): Phys | null {
     const r = this.nth("mem", i);
     return r !== null && r.kind === "mem" ? new Phys(r.base, r.size, true) : null;
+  }
+
+  /**
+   * A PCI function's BAR number `index` (mem(i) and io(i) count resources
+   * of their kind instead): its memory mapped uncached, or its ports.
+   * Null if it isn't PCI or has nothing there.
+   */
+  bar(index: number): Phys | IoPorts | null {
+    const b = this.pci === null ? null : pciBar(this.pci, index);
+    if (b === null) return null;
+    return b.kind === "io" ? new IoPorts(b.address, b.size) : new Phys(b.address, b.size, true);
+  }
+
+  /** A PCI function's memory BAR number `index`, mapped uncached; throws if it hasn't one. */
+  memBar(index: number): Phys {
+    const b = this.bar(index);
+    if (!(b instanceof Phys)) throw new Error(`${this.path()} has no memory BAR ${index}`);
+    return b;
+  }
+
+  /**
+   * Turns on what a PCI driver needs in the command register: decoding of
+   * its memory and I/O BARs, bus mastering (DMA, and MSIs: they are memory
+   * writes) if `busMaster`. INTx stays as it is (msi.ts turns it off).
+   */
+  pciEnable(busMaster: boolean): void {
+    const f = this.pci;
+    if (f === null) throw new Error(`${this.path()} isn't a PCI function`);
+    let set = 0;
+    for (const b of f.bars) set |= b.kind === "io" ? COMMAND_IO : COMMAND_MEMORY;
+    pciCommand(f, set | (busMaster ? COMMAND_BUS_MASTER : 0));
+  }
+
+  /** A PCI function's legacy interrupt (INTx) off, or back on. */
+  pciIntx(on: boolean): void {
+    const f = this.pci;
+    if (f === null) throw new Error(`${this.path()} isn't a PCI function`);
+    if (on) pciCommand(f, 0, COMMAND_INTX_DISABLE);
+    else pciCommand(f, COMMAND_INTX_DISABLE);
   }
 
   /** Its `i`th interrupt as the firmware described it, or null. */

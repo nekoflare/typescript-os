@@ -125,6 +125,15 @@ declare module "jsos:intrinsics" {
   /** 8, 16 or 32 bits of physical memory (mapped with mapPhys). */
   export function physRead(addr: number, width: 8 | 16 | 32): number;
   export function physWrite(addr: number, width: 8 | 16 | 32, value: number): void;
+  /**
+   * `bytes` (rounded up to whole pages) of zeroed, page-aligned, physically
+   * contiguous memory for a device to read and write, and its physical
+   * address; undefined if there is none (or none below 4 GiB, if
+   * `below4G`). Never freed. Use it through src/hw/dma.ts.
+   */
+  export function dmaAlloc(bytes: number, below4G: boolean): { bytes: Uint8Array; phys: number } | undefined;
+  /** A full memory barrier, which compiled code doesn't move loads or stores across: see src/hw/dma.ts. */
+  export function dmaBarrier(): void;
   /** The ACPI RSDP's physical address (0 if the firmware has none). */
   export function acpiRsdp(): number;
   /** Runs queued promise jobs and microtasks until there are none (runtime/src/promise.c). A queueMicrotask callback's throw comes out; the rest stay queued. */

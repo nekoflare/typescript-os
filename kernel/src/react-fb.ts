@@ -125,6 +125,8 @@ export type KeyEvent = {
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;
+  /** KeyboardEvent.repeat: a keydown from the key being held. */
+  repeat: boolean;
   stopPropagation(): void;
 };
 

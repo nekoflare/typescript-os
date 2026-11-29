@@ -13,6 +13,7 @@ const ENABLE = 0x45414552;
 const REQUEST_ABSOLUTE = 0x53424152;
 const VERSION_ID = 0x3442554a;
 
+/** Where the pointer is, as fractions of the screen in [0, 1). */
 export type AbsolutePointer = { x: number; y: number; buttons: number; wheel: number };
 
 let active = false;
@@ -33,8 +34,8 @@ export function vmmouseActive(): boolean {
   return active;
 }
 
-/** What it has queued, as positions on a w x h screen. */
-export function vmmouseRead(w: number, h: number): AbsolutePointer[] {
+/** What it has queued. */
+export function vmmouseRead(): AbsolutePointer[] {
   const out: AbsolutePointer[] = [];
   while (active) {
     const status = vmwareBackdoor(STATUS, 0)[0];
@@ -45,8 +46,8 @@ export function vmmouseRead(w: number, h: number): AbsolutePointer[] {
     if ((status & 0xffff) < 4) break;
     const [flags, x, y, z] = vmwareBackdoor(DATA, 4);
     out.push({
-      x: Math.floor(((x & 0xffff) * w) / 0x10000),
-      y: Math.floor(((y & 0xffff) * h) / 0x10000),
+      x: (x & 0xffff) / 0x10000,
+      y: (y & 0xffff) / 0x10000,
       buttons: (flags & 0x20 ? 1 : 0) | (flags & 0x10 ? 2 : 0) | (flags & 0x08 ? 4 : 0),
       wheel: (z << 24) >> 24, // a signed byte
     });

@@ -5,10 +5,9 @@
 // reads every byte the controller has and decodes it: keys (scancode set
 // 1, which the controller translates to) into KeyboardEvent.code names,
 // mouse packets (with a wheel if the IntelliMouse knock works) into
-// pointer positions. QEMU's vmmouse, if present, gives absolute positions
+// relative moves. QEMU's vmmouse, if present, gives absolute positions
 // instead. The events go out through inputdev.ts.
 import { timeNow } from "jsos:intrinsics";
-import { screen } from "../fb";
 import { registerDriver } from "./device";
 import type { Device, Driver, DriverInstance, IoPorts } from "./device";
 import { addInputSource, emitInput } from "./inputdev";
@@ -109,26 +108,8 @@ function keyboardByte(b: number, out: Ps2Event[]): void {
 
 let packet: number[] = [];
 let packetSize = 3; // 4 with a wheel
-let screenW = 1;
-let screenH = 1;
-const pointer = { x: 0, y: 0, buttons: 0 };
-
-function pointerEvent(x: number, y: number, buttons: number, wheel: number, out: Ps2Event[]): void {
-  x = Math.max(0, Math.min(screenW - 1, x));
-  y = Math.max(0, Math.min(screenH - 1, y));
-  if (x === pointer.x && y === pointer.y && buttons === pointer.buttons && wheel === 0) return;
-  pointer.x = x;
-  pointer.y = y;
-  pointer.buttons = buttons;
-  // Consecutive moves with the same buttons merge: only the latest matters.
-  const last = out.length ? out[out.length - 1] : undefined;
-  if (wheel === 0 && last !== undefined && last.type === "pointer" && last.buttons === buttons && last.wheel === 0) {
-    last.x = x;
-    last.y = y;
-    return;
-  }
-  out.push({ type: "pointer", x, y, buttons, wheel });
-}
+/** The buttons last reported, by PS/2 or vmmouse. */
+let buttons = 0;
 
 // With vmmouse on, QEMU still sends PS/2 packets: empty ones to say vmmouse
 // has data, and relative motion from frontends that only have that (the
@@ -144,10 +125,12 @@ function mouseByte(b: number, out: Ps2Event[]): void {
   const dy = y - ((flags << 3) & 0x100);
   const wheel = packetSize === 4 ? ((z << 28) >> 28) : 0; // a signed nibble
   if (vmmouseActive()) {
-    if (dx !== 0 || dy !== 0) pointerEvent(pointer.x + dx, pointer.y - dy, pointer.buttons, 0, out);
+    if (dx !== 0 || dy !== 0) out.push({ type: "move", dx, dy: -dy, buttons, wheel: 0 });
     return;
   }
-  pointerEvent(pointer.x + dx, pointer.y - dy, flags & 7, wheel, out);
+  if (dx === 0 && dy === 0 && wheel === 0 && (flags & 7) === buttons) return;
+  buttons = flags & 7;
+  out.push({ type: "move", dx, dy: -dy, buttons, wheel });
 }
 
 // ---------------------------------------------------------------- the drivers
@@ -160,11 +143,6 @@ let waitingMouse: Device | null = null;
 function initController(data: IoPorts, status: IoPorts): boolean {
   dataPort = data;
   statusPort = status;
-  const s = screen();
-  screenW = s ? Math.max(1, s.width) : 1;
-  screenH = s ? Math.max(1, s.height) : 1;
-  pointer.x = Math.floor(screenW / 2);
-  pointer.y = Math.floor(screenH / 2);
   command(0xad); // keyboard port off
   command(0xa7); // mouse port off
   for (let i = 0; i < 64 && (inStatus() & OUTPUT_FULL) !== 0; i++) inData();
@@ -266,7 +244,10 @@ function service(): Ps2Event[] {
     } else keyboardByte(b, out);
   }
   if (mouse && vmmouseActive()) {
-    for (const p of vmmouseRead(screenW, screenH)) pointerEvent(p.x, p.y, p.buttons, p.wheel, out);
+    for (const p of vmmouseRead()) {
+      buttons = p.buttons;
+      out.push({ type: "position", x: p.x, y: p.y, buttons: p.buttons, wheel: p.wheel });
+    }
   }
   return out;
 }

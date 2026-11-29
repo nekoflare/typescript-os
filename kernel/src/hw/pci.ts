@@ -246,6 +246,33 @@ function readFunction(cfg: Phys, segment: number, bus: number, device: number, f
   };
 }
 
+// The command register's bits drivers set.
+export const COMMAND_IO = 0x1;
+export const COMMAND_MEMORY = 0x2;
+export const COMMAND_BUS_MASTER = 0x4;
+export const COMMAND_INTX_DISABLE = 0x400;
+
+/** Sets then clears bits of `f`'s command register; what it was before. */
+export function pciCommand(f: PciFunction, set: number, clear = 0): number {
+  const old = f.config.u16(4);
+  f.config.w16(4, (old | set) & ~clear & 0xffff);
+  return old;
+}
+
+/** `f`'s first capability with ID `id` (CAP_MSI, CAP_MSIX, ...), or null. */
+export function findCapability(f: PciFunction, id: number): Capability | null {
+  return f.capabilities.find((c) => c.id === id) ?? null;
+}
+
+export const CAP_MSI = 0x05;
+export const CAP_PCIE = 0x10;
+export const CAP_MSIX = 0x11;
+
+/** BAR number `index` of `f` (a 64-bit BAR has its lower number), or null if it has none there. */
+export function pciBar(f: PciFunction, index: number): Bar | null {
+  return f.bars.find((b) => b.index === index) ?? null;
+}
+
 let found: PciFunction[] | null = null;
 
 /** Every PCI function on the machine (enumerated once). */
