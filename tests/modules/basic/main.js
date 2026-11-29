@@ -15,3 +15,7 @@ const p = makePoint(3, 4);
 print([p.x, p.y, readX({ x: 7 })].join(" "));
 print([tag("main")].join(" "));
 print([ping(3)].join(" "));
+import { current, swap } from "./swap.js";
+print(current());
+swap();
+print(current());

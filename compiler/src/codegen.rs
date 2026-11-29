@@ -30,6 +30,7 @@ use oxc_syntax::scope::ScopeFlags;
 use crate::arch::Arch;
 use crate::constant;
 use crate::ir::{FunctionBuilder, ModuleBuilder};
+use crate::interface::Interface;
 use crate::symbols::Symbols;
 use oxc_syntax::symbol::SymbolId;
 use std::rc::Rc;
@@ -1023,6 +1024,19 @@ pub struct Compiler<'s> {
     deps: Vec<String>,
     /// Imported bindings' globals declared so far.
     imported_globals: HashSet<String>,
+    /// Where the program's modules are (`ID.js` each), for their interfaces.
+    module_root: std::path::PathBuf,
+    /// This module's interface, and those of the modules it imports.
+    interface: Interface,
+    dep_interfaces: HashMap<String, Interface>,
+}
+
+/// What compiling a module gives besides its IR: its interface, and the
+/// modules whose interfaces it used (for make).
+pub struct Compiled {
+    pub ir: String,
+    pub interface: Interface,
+    pub deps: Vec<String>,
 }
 
 fn c(bits: u64) -> String {
@@ -1049,15 +1063,29 @@ impl<'s> Compiler<'s> {
             exports: HashMap::new(),
             deps: Vec::new(),
             imported_globals: HashSet::new(),
+            module_root: std::path::PathBuf::new(),
+            interface: Interface::new(),
+            dep_interfaces: HashMap::new(),
         }
     }
 
     /// Compile as module `id` of a program of several (`entry`: the one
-    /// `jsos_main` starts), instead of as a whole program.
-    pub fn module(mut self, id: String, entry: bool) -> Self {
+    /// `jsos_main` starts), instead of as a whole program. The program's
+    /// modules are `root/ID.js`.
+    pub fn module(mut self, id: String, entry: bool, root: std::path::PathBuf) -> Self {
         self.module_id = Some(id);
         self.entry = entry;
+        self.module_root = root;
         self
+    }
+
+    /// The symbol of top-level function `name`'s code: `jsf.ID.NAME` if
+    /// other modules call it directly (interface.rs), else internal.
+    fn function_code(&self, name: &str) -> String {
+        match &self.module_id {
+            Some(id) if self.interface.values().any(|l| l == name) => format!("@\"jsf.{id}.{}\"", llvm_name_part(name)),
+            _ => format!("@\"js.{name}\""),
+        }
     }
 
     /// Bindings that can't live in numeric slots: boxed or volatile ones.
@@ -1065,7 +1093,7 @@ impl<'s> Compiler<'s> {
         self.symbols.is_captured(sym) || self.symbols.is_volatile(sym)
     }
 
-    pub fn compile(mut self, program: &Program) -> Result<String> {
+    pub fn compile(mut self, program: &Program) -> Result<Compiled> {
         for d in RUNTIME_DECLS.iter().chain(crate::fastpath::DECLS) {
             self.module.declare(d);
         }
@@ -1082,6 +1110,7 @@ impl<'s> Compiler<'s> {
         self.symbols = Rc::new(Symbols::analyze(program, self.scoping));
         if self.module_id.is_some() {
             self.collect_exports(program)?;
+            self.interface = crate::interface::of_program(program, &self.symbols);
         }
 
         // Pass 1: imports and (hoisted) top-level function declarations.
@@ -1116,7 +1145,7 @@ impl<'s> Compiler<'s> {
         for stmt in &program.body {
             if let Some(f) = top_level_function(stmt) {
                 let name = f.id.as_ref().unwrap().name.as_str();
-                let ir = format!("@\"js.{name}\"");
+                let ir = self.function_code(name);
                 let desc = self.compile_fn(None, &FnSrc::function(f, false), name, Some(ir))?.0;
                 startup.push((self.module_bindings[name].ptr.clone(), desc));
             }
@@ -1182,7 +1211,8 @@ impl<'s> Compiler<'s> {
             self.module_functions_of(&startup);
         }
 
-        Ok(self.module.finish())
+        let deps = self.deps.iter().filter(|d| self.dep_interfaces.contains_key(*d)).cloned().collect();
+        Ok(Compiled { ir: self.module.finish(), interface: self.interface, deps })
     }
 
     // ------------------------------------------------------------ modules
@@ -1339,17 +1369,40 @@ impl<'s> Compiler<'s> {
             let ImportDeclarationSpecifier::ImportSpecifier(s) = spec else {
                 return err(spec.span(), "only named imports are supported between modules");
             };
-            let ptr = format!("@\"jsx.{dep}.{}\"", llvm_name_part(s.imported.name().as_str()));
+            let imported = s.imported.name().to_string();
+            let ptr = format!("@\"jsx.{dep}.{}\"", llvm_name_part(&imported));
             if self.imported_globals.insert(ptr.clone()) {
                 self.module.declare(&format!("{ptr} = external global i64"));
             }
             let local = s.local.name.to_string();
             let sym = Some(s.local.symbol_id());
-            // `HOLE` until the exporter's declaration has run (an import cycle).
-            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Unknown, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym, int_range: None });
+            // A function the exporter never reassigns: called directly, and
+            // there before any module runs. Anything else is `HOLE` until
+            // the exporter's declaration has run (an import cycle).
+            let (direct, init) = match self.dep_interface(&dep).get(&imported) {
+                Some(f) => {
+                    let code = format!("@\"jsf.{dep}.{}\"", llvm_name_part(f));
+                    if self.imported_globals.insert(code.clone()) {
+                        self.module.declare(&format!("declare i64 {code}({FN_PARAMS})"));
+                    }
+                    (Some(Direct::Function(code)), Init::Yes)
+                }
+                None => (None, Init::Unknown),
+            };
+            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym, int_range: None });
             self.module_functions.insert(local);
         }
         Ok(())
+    }
+
+    /// Module `dep`'s interface, from its source (read once).
+    fn dep_interface(&mut self, dep: &str) -> &Interface {
+        if !self.dep_interfaces.contains_key(dep) {
+            let path = self.module_root.join(format!("{dep}.js"));
+            let iface = std::fs::read_to_string(&path).map(|s| crate::interface::of_source(&s)).unwrap_or_default();
+            self.dep_interfaces.insert(dep.to_string(), iface);
+        }
+        &self.dep_interfaces[dep]
     }
 
     /// An imported intrinsic as a value: the function object in its global,
@@ -1388,7 +1441,7 @@ impl<'s> Compiler<'s> {
         let name = id.name.to_string();
         let ptr = self.module_global(&name, UNDEFINED);
         let sym = id.symbol_id();
-        let direct = (!self.symbols.is_mutated(sym)).then(|| Direct::Function(format!("@\"js.{name}\"")));
+        let direct = (!self.symbols.is_mutated(sym)).then(|| Direct::Function(self.function_code(&name)));
         self.module_bindings.insert(name.clone(), Binding { ptr, constant: false, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym: Some(sym), int_range: None });
         self.module_functions.insert(name);
     }
@@ -1461,6 +1514,8 @@ impl<'s> Compiler<'s> {
             nested_names_fn(src),
             self.symbols.clone(),
         );
+        // Called directly from other modules (interface.rs).
+        cx.fb.external = code.starts_with("@\"jsf.");
         let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), self.scoping);
         cx.numeric = n.spans;
         cx.int_ranges = n.ranges;

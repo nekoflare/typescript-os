@@ -1,13 +1,18 @@
 //! jsosc: ahead-of-time compiler from JavaScript to LLVM IR.
 //!
-//! Usage: jsosc [--arch x86_64|aarch64|riscv64] [--module-id ID [--entry]] <input.js> [-o <output.ll>]
+//! Usage: jsosc [--arch x86_64|aarch64|riscv64] [--module-id ID [--entry]
+//!              [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]
 //!
 //! With `--module-id`, the input is one module of a program of several (ES
 //! modules importing each other by relative paths, IDs being their paths
-//! without `.js`); `--entry` marks the one the program starts with.
+//! without `.js`, so the input is ROOT/ID.js); `--entry` marks the one the
+//! program starts with. `--interface` writes the module's interface
+//! (interface.rs), only if it changed; `-MF` a make depfile: the output
+//! depends on ROOT/DEP.jsi, the interface of each module it imports.
 
 mod arch;
 mod codegen;
+mod interface;
 mod constant;
 mod fastpath;
 mod numeric;
@@ -41,7 +46,7 @@ fn report<'d>(input: &str, source: &str, diagnostics: impl Iterator<Item = &'d o
 }
 
 fn main() -> ExitCode {
-    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] [--module-id ID [--entry]] <input.js> [-o <output.ll>]";
+    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]";
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut arch = arch::Arch::X86_64;
     if let Some(i) = args.iter().position(|a| a == "--arch") {
@@ -57,15 +62,16 @@ fn main() -> ExitCode {
         arch = a;
         args.drain(i..i + 2);
     }
-    let mut module_id = None;
-    if let Some(i) = args.iter().position(|a| a == "--module-id") {
-        let Some(id) = args.get(i + 1) else {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        };
-        module_id = Some(id.clone());
+    let mut take = |flag: &str| -> Result<Option<String>, ()> {
+        let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
+        let v = args.get(i + 1).cloned().ok_or(())?;
         args.drain(i..i + 2);
-    }
+        Ok(Some(v))
+    };
+    let (Ok(module_id), Ok(interface_file), Ok(depfile)) = (take("--module-id"), take("--interface"), take("-MF")) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
     let entry = match args.iter().position(|a| a == "--entry") {
         Some(i) => {
             args.remove(i);
@@ -73,8 +79,8 @@ fn main() -> ExitCode {
         }
         None => false,
     };
-    if entry && module_id.is_none() {
-        eprintln!("jsosc: --entry needs --module-id");
+    if module_id.is_none() && (entry || interface_file.is_some() || depfile.is_some()) {
+        eprintln!("jsosc: --entry, --interface and -MF need --module-id");
         return ExitCode::from(2);
     }
     let (input, output) = match args.as_slice() {
@@ -110,10 +116,16 @@ fn main() -> ExitCode {
     }
     let scoping = semantic.semantic.into_scoping();
     let mut compiler = codegen::Compiler::new(&source, &scoping, arch);
-    if let Some(id) = module_id {
-        compiler = compiler.module(id, entry);
+    let mut root = std::path::PathBuf::new();
+    if let Some(id) = &module_id {
+        let Some(r) = input.strip_suffix(&format!("{id}.js")) else {
+            eprintln!("jsosc: module {id} must be in ROOT/{id}.js (got {input})");
+            return ExitCode::from(2);
+        };
+        root = std::path::PathBuf::from(if r.is_empty() { "." } else { r });
+        compiler = compiler.module(id.clone(), entry, root.clone());
     }
-    let ir = match compiler.compile(&parsed.program) {
+    let compiled = match compiler.compile(&parsed.program) {
         Ok(ir) => ir,
         Err(e) => {
             let (line, col) = line_col(&source, e.span.start);
@@ -122,6 +134,24 @@ fn main() -> ExitCode {
         }
     };
 
+    let ir = compiled.ir;
+    if let Some(path) = &interface_file {
+        let text = interface::to_text(&compiled.interface);
+        if std::fs::read_to_string(path).ok().as_deref() != Some(text.as_str()) {
+            if let Err(e) = std::fs::write(path, text) {
+                eprintln!("jsosc: cannot write {path}: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    if let Some(path) = &depfile {
+        let target = output.as_deref().unwrap_or("-");
+        let deps: Vec<String> = compiled.deps.iter().map(|d| root.join(format!("{d}.jsi")).display().to_string()).collect();
+        if let Err(e) = std::fs::write(path, format!("{target}: {}\n", deps.join(" "))) {
+            eprintln!("jsosc: cannot write {path}: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     match output {
         Some(path) => {
             if let Err(e) = std::fs::write(&path, ir) {

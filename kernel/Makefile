@@ -183,8 +183,20 @@ MOD_OBJS := $(MODULES:%=$(B)/mods/%.o)
 
 $(B)/mods/%.js: $(B)/mods.mk ;
 
+# Calls to another module's functions are direct where its interface says
+# they can be (compiler/src/interface.rs): jsosc writes each module's
+# interface to ID.jsi, only when it changes, and a depfile making the
+# module's IR depend on the interfaces of the modules it imports, so
+# editing a function's body recompiles only its own module.
 $(B)/mods/%.ll: $(B)/mods/%.js $(JSOSC)
-	$(JSOSC) --arch $(ARCH) --module-id $* $(if $(filter main,$*),--entry) $< -o $@
+	$(JSOSC) --arch $(ARCH) --module-id $* $(if $(filter main,$*),--entry) \
+		--interface $(@:.ll=.jsi) -MF $(@:.ll=.d) $< -o $@
+
+$(B)/mods/%.jsi: $(B)/mods/%.ll ;
+# (Before its module is compiled, a depfile is just missing: not something
+# to make through the implicit rules, which mods/%.js would match.)
+$(B)/mods/%.d: ;
+-include $(MODULES:%=$(B)/mods/%.d)
 
 $(B)/mods/%.o: $(B)/mods/%.ll
 	$(CLANG) $(CFLAGS) -flto=thin -c -x ir $< -o $@

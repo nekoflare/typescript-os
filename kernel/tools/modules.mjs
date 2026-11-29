@@ -98,7 +98,7 @@ function prune(dir) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) prune(p);
     else if (p.endsWith(".js") && !wanted.has(path.resolve(p))) {
-      for (const ext of [".js", ".ll", ".o"]) fs.rmSync(p.replace(/\.js$/, ext), { force: true });
+      for (const ext of [".js", ".ll", ".o", ".jsi", ".d"]) fs.rmSync(p.replace(/\.js$/, ext), { force: true });
     }
   }
 }
