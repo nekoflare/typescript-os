@@ -7,6 +7,7 @@ import { Bash } from "./apps/bash";
 import { Calculator } from "./apps/calculator";
 import { Chess } from "./apps/chess";
 import { Devices } from "./apps/devices";
+import { DisplayProperties } from "./apps/display";
 import { VolumeControl } from "./apps/volume";
 import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
 import { Fonts } from "./apps/fonts";
@@ -71,6 +72,7 @@ export const APPS: App[] = [
   { id: "volume", title: "Volume Control", blurb: "Master, system and app volume", icon: "mixer", size: [300, 280], single: true, fixed: true, component: VolumeControl },
   { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, agent: true, component: Packages },
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, agent: true, component: Fonts },
+  { id: "display", title: "Display Properties", blurb: "Wallpaper, saver and screen size", icon: "dev_display", size: [401, 420], single: true, fixed: true, component: DisplayProperties },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
   { id: "busyloop", title: "Busy Loop", blurb: "An app that hangs", icon: "programs", size: [320, 160], single: true, agent: true, hidden: true, component: BusyLoop },
   { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, agent: true, component: About },

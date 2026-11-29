@@ -113,8 +113,13 @@ function terminalColors(theme: Theme): TerminalColors {
   return { background: ORIGINAL.crust, text: ORIGINAL.text, subtext: ORIGINAL.subtext, red: ORIGINAL.red, green: ORIGINAL.green, sky: ORIGINAL.sky, accent: theme.accent };
 }
 
-/** A wallpaper: colors (a vertical gradient), and maybe a picture over them (Paint's Set As Wallpaper), tiled or centered. */
-export type Wallpaper = { name: string; colors: [number, number]; image?: Surface; tile?: boolean };
+/**
+ * A wallpaper: colors (a vertical gradient), maybe a pattern over them
+ * (Windows' 8x8 desktop patterns: a byte a row, the high bit leftmost, set
+ * bits black), and maybe a picture over that (Paint's Set As Wallpaper,
+ * Display Properties' Background), tiled or centered.
+ */
+export type Wallpaper = { name: string; colors: [number, number]; image?: Surface; tile?: boolean; pattern?: { name: string; bits: number[] } };
 
 const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
   classic: {

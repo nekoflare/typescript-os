@@ -141,6 +141,15 @@ function drawPointer(): void {
   else fbCursor();
 }
 
+/** Keeps the pointer on a screen whose size changed (a new display mode: ./display). */
+export function clampPointer(): void {
+  const s = screen();
+  if (s === null) return;
+  pointer.x = Math.max(0, Math.min(s.width - 1, pointer.x));
+  pointer.y = Math.max(0, Math.min(s.height - 1, pointer.y));
+  drawPointer();
+}
+
 /**
  * Hands the input drivers' events (hw/inputdev.ts) to react-fb, keeping
  * the pointer on the screen and drawing it. Moves with the same buttons

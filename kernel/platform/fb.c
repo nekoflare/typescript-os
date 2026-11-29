@@ -1,7 +1,8 @@
 // Framebuffer: the linear framebuffer the bootloader set up (jsos_boot.fb;
 // with Limine, limine.conf picks the mode; on a Qualcomm phone, its splash
 // screen: aarch64/qcom_fb.c), or the one a TypeScript display
-// driver set up and attached (fbAttach: QEMU's ramfb, src/hw/ramfb.ts),
+// driver set up and attached (fbAttach: QEMU's ramfb, src/hw/ramfb.ts) or
+// set a mode on (fbSetMode: the Bochs display, src/hw/bochs.ts),
 // drawn through a back buffer. The jsos_intrinsic_fb* functions are
 // kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
 // them). All drawing is fb.ts's, into the back buffer (fbBackBuffer shows it
@@ -27,7 +28,9 @@
 
 
 static uint8_t *screen;  // 0 if there is no usable framebuffer
+static uint64_t screen_phys;
 static uint32_t *back;
+static size_t back_bytes, row_bytes_cap;  // what back and row_buf were allocated with
 static int width, height;
 static size_t pitch;  // bytes per screen row
 static int bytes_pp;  // bytes a screen pixel: 4, 3 or 2
@@ -48,6 +51,9 @@ static int32_t dirty[4];
 #define OPAQUE 0xFF000000u
 
 static void build_cursor(void);
+// The pointer's (further down).
+static int cursor_built;
+static int pointer_x, pointer_y, cursor_x, cursor_y, hot_x, hot_y;
 
 // A screen format: `bpp` bits a pixel (32, 24 or 16; little-endian), each
 // channel `size` bits (at most 8) at `shift`.
@@ -65,12 +71,20 @@ static int usable(const struct format *f) {
   return 1;
 }
 
-// The screen from here on: `phys` (in the direct map), in format `f`.
+// The screen from here on: `phys` (in the direct map), in format `f`. The
+// back buffer and the row buffer are kept when big enough (a mode change),
+// else replaced.
 static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, const struct format *f) {
   size_t bytes = ((size_t)w * h * 4 + 4095) & ~(size_t)4095;
-  back = jsos_platform_alloc(bytes, 4096);
-  if (!back) jsos_trap("out of memory (framebuffer back buffer)");
+  if (bytes > back_bytes) {
+    if (back) jsos_platform_free(back, back_bytes);
+    back = jsos_platform_alloc(bytes, 4096);
+    if (!back) jsos_trap("out of memory (framebuffer back buffer)");
+    back_bytes = bytes;
+  }
+  __builtin_memset(back, 0, (size_t)w * h * 4);
   screen = (uint8_t *)(phys + jsos_boot.hhdm);
+  screen_phys = phys;
   width = (int)w;
   height = (int)h;
   pitch = row_bytes;
@@ -78,11 +92,18 @@ static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, cons
   r_shift = f->r_shift, g_shift = f->g_shift, b_shift = f->b_shift;
   r_size = f->r_size, g_size = f->g_size, b_size = f->b_size;
   native = bytes_pp == 4 && r_shift == 16 && g_shift == 8 && b_shift == 0 && r_size == 8 && g_size == 8 && b_size == 8;
-  if (!native) {
-    row_buf = jsos_platform_alloc(((size_t)w * 4 + 4095) & ~(size_t)4095, 4096);
+  size_t rb = ((size_t)w * 4 + 4095) & ~(size_t)4095;
+  if (!native && rb > row_bytes_cap) {
+    if (row_buf) jsos_platform_free(row_buf, row_bytes_cap);
+    row_buf = jsos_platform_alloc(rb, 4096);
     if (!row_buf) jsos_trap("out of memory (framebuffer row)");
+    row_bytes_cap = rb;
   }
-  build_cursor();
+  dirty_x0 = dirty_x1 = 0;
+  if (pointer_x >= width) pointer_x = width - 1;
+  if (pointer_y >= height) pointer_y = height - 1;
+  if (!cursor_built) build_cursor();
+  cursor_x = pointer_x - hot_x, cursor_y = pointer_y - hot_y;
 }
 
 void jsos_fb_init(void) {
@@ -107,6 +128,26 @@ jsval jsos_intrinsic_fbAttach(jsval vphys, jsval vw, jsval vh, jsval vpitch) {
   attach(phys, w, h, p, &XRGB8888);
   return JS_TRUE;
 }
+
+// fbSetMode(phys, width, height, pitch, bpp): the screen is now this one
+// (a display driver changed its mode, or took over the bootloader's
+// framebuffer to): rows `pitch` bytes apart at physical `phys`, XRGB8888
+// (bpp 32), RGB888 (24) or RGB565 (16). The back buffer is cleared, and
+// sized to it; fb.ts's refreshScreen picks it up. False if unusable.
+jsval jsos_intrinsic_fbSetMode(jsval vphys, jsval vw, jsval vh, jsval vpitch, jsval vbpp) {
+  uint64_t phys = jsos_to_phys(vphys);
+  uint32_t w = jsos_to_uint32(vw), h = jsos_to_uint32(vh), p = jsos_to_uint32(vpitch), bpp = jsos_to_uint32(vbpp);
+  static const struct format RGB888 = {24, 8, 16, 8, 8, 8, 0}, RGB565 = {16, 5, 11, 6, 5, 5, 0};
+  const struct format *f = bpp == 32 ? &XRGB8888 : bpp == 24 ? &RGB888 : bpp == 16 ? &RGB565 : 0;
+  if (!f || !w || !h || w > 16384 || h > 16384 || p < w * (bpp / 8)) return JS_FALSE;
+  for (uint64_t a = phys & ~0xfffull; a < phys + (uint64_t)p * h; a += 4096) jsos_arch_map_page(a, JSOS_PAGE_WRITE_COMBINING);
+  attach(phys, w, h, p, f);
+  return JS_TRUE;
+}
+
+// fbAddress(): the screen's physical address (0 without one), for a display
+// driver to tell whether the bootloader's framebuffer is its device's.
+jsval jsos_intrinsic_fbAddress(void) { return js_from_double(screen ? (double)screen_phys : 0); }
 
 // ToNumber, truncated and clamped to what pixel coordinates need.
 static int to_coord(jsval v) {
@@ -209,9 +250,9 @@ static void present_rect(int x0, int y0, int x1, int y1) {
 #define CURSOR_MAX 32
 static uint32_t arrow[CURSOR_H * CURSOR_W];
 static uint32_t cursor_px[CURSOR_MAX * CURSOR_MAX];
-static int cursor_w, cursor_h, hot_x, hot_y;
+static int cursor_w, cursor_h;
 // Where the pointer's hot spot is, and the image's top left (x - hot_x, ...).
-static int pointer_x, pointer_y, cursor_x, cursor_y, cursor_shown;
+static int cursor_shown;
 
 static void use_arrow(void) {
   for (int i = 0; i < CURSOR_W * CURSOR_H; i++) cursor_px[i] = arrow[i];
@@ -247,6 +288,7 @@ static void build_cursor(void) {
       arrow[r * CURSOR_W + c] = ch == 'X' ? 0xFF000000u : ch == 'o' ? 0xFFFFFFFFu : 0;
     }
   use_arrow();
+  cursor_built = 1;
 }
 
 static int cursor_overlaps(int x0, int y0, int x1, int y1) {

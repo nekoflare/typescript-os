@@ -193,8 +193,16 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
       const { x, y } = clampPosition(s.area.w, s.area.h, a.x, a.y);
       return { ...s, wins: update(a.id, (w) => ({ ...w, x, y })) };
     }
-    case "area":
-      return a.w === s.area.w && a.h === s.area.h ? s : { ...s, area: { w: a.w, h: a.h } };
+    case "area": {
+      if (a.w === s.area.w && a.h === s.area.h) return s;
+      // A smaller desktop (a new display mode) moves windows back onto it, as Windows does.
+      const fit = (w: Win): Win => {
+        const x = Math.max(0, Math.min(w.x, a.w - w.w));
+        const y = Math.max(0, Math.min(w.y, a.h - w.h));
+        return x === w.x && y === w.y ? w : { ...w, x, y };
+      };
+      return { ...s, area: { w: a.w, h: a.h }, wins: s.wins.map(fit) };
+    }
     case "resize":
       if (a.exact)
         // An app sizing its own window (Minesweeper to its field): any size,

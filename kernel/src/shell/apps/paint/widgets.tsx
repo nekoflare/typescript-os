@@ -538,9 +538,17 @@ export function Group({ label, children, style }: { label: string; children?: Re
   return (
     <View style={{ paddingTop: 7, ...style }}>
       <View style={{ flexGrow: 1, paddingX: 9, paddingTop: 11, paddingBottom: 7, gap: 2 }}>
+        {/* The etched frame, as edge strips: absolute boxes are hit before the
+            children, so a box over the whole group would take their clicks. */}
+        <View style={{ position: "absolute", left: 1, top: 1, right: 0, height: 1, backgroundColor: WHITE }} />
+        <View style={{ position: "absolute", left: 1, bottom: 0, right: 0, height: 1, backgroundColor: WHITE }} />
+        <View style={{ position: "absolute", left: 1, top: 1, bottom: 0, width: 1, backgroundColor: WHITE }} />
+        <View style={{ position: "absolute", right: 0, top: 1, bottom: 0, width: 1, backgroundColor: WHITE }} />
+        <View style={{ position: "absolute", left: 0, top: 0, right: 1, height: 1, backgroundColor: SHADOW }} />
+        <View style={{ position: "absolute", left: 0, bottom: 1, right: 1, height: 1, backgroundColor: SHADOW }} />
+        <View style={{ position: "absolute", left: 0, top: 0, bottom: 1, width: 1, backgroundColor: SHADOW }} />
+        <View style={{ position: "absolute", right: 1, top: 0, bottom: 1, width: 1, backgroundColor: SHADOW }} />
         {children}
-        <View style={{ position: "absolute", left: 1, top: 1, right: 0, bottom: 0, borderWidth: 1, borderColor: WHITE }} />
-        <View style={{ position: "absolute", left: 0, top: 0, right: 1, bottom: 1, borderWidth: 1, borderColor: SHADOW }} />
       </View>
       <View style={{ position: "absolute", left: 8, top: 0, paddingX: 2, backgroundColor: FACE }}>
         <Mnemonic label={label} />

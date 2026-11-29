@@ -1,4 +1,4 @@
-// The screen saver: 3D Pipes (./pipes) over everything, the pointer hidden,
+// The screen saver: 3D Pipes (./pipes), or Blank Screen, over everything, the pointer hidden,
 // until the mouse moves, a button goes down or a key is pressed.
 import { wallClock } from "jsos:intrinsics";
 import { useEffect, useMemo, useRef } from "react";
@@ -14,7 +14,8 @@ const RATE = 25;
 /** How far the mouse may drift (a nudged desk) before it counts. */
 const JITTER = 4;
 
-export function Screensaver({ width, height, onExit }: { width: number; height: number; onExit: () => void }) {
+/** `blank`: Blank Screen, black and nothing else; otherwise 3D Pipes. */
+export function Screensaver({ width, height, onExit, blank }: { width: number; height: number; onExit: () => void; blank?: boolean }) {
   const pipes = useMemo(() => new Pipes(newSurface(width, height), Math.floor(wallClock())), [width, height]);
   const box = useRef<unknown>(null);
   const anchor = useRef<{ x: number; y: number } | null>(null);
@@ -25,13 +26,14 @@ export function Screensaver({ width, height, onExit }: { width: number; height: 
     return () => setPointerVisible(true);
   }, [setPointerVisible]);
   useEffect(() => {
+    if (blank) return;
     const t = setInterval(() => {
       pipes.step();
       const d = pipes.dirty;
       if (box.current !== null && d.x1 > d.x0 && d.y1 > d.y0) redraw(box.current, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
     }, 1000 / RATE);
     return () => clearInterval(t);
-  }, [pipes]);
+  }, [pipes, blank]);
   const moved = (e: PointerEvent) => {
     const a = anchor.current;
     if (a === null) anchor.current = { x: e.x, y: e.y };
@@ -45,7 +47,7 @@ export function Screensaver({ width, height, onExit }: { width: number; height: 
     <View
       testID="screensaver"
       ref={box}
-      image={pipes.surface}
+      image={blank ? undefined : pipes.surface}
       autoFocus
       style={{ position: "absolute", left: 0, top: 0, width, height, backgroundColor: 0x000000 }}
       onMouseMove={moved}

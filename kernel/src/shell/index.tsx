@@ -4,6 +4,7 @@
 // every repaint.
 import { bootOption, gcStats, print, profileDump, profileStart } from "jsos:intrinsics";
 import { screen } from "../fb";
+import { useDisplay } from "../display";
 import { onPowerButton } from "../hw/events";
 import { powerOff } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
@@ -53,12 +54,26 @@ export function desktop(): void {
   // -fw_cfg opt/jsos/look=classic|original|modern: the look to start in.
   const asked = bootOption("look");
   const look = asked === "classic" || asked === "original" || asked === "modern" ? asked : DEFAULT_THEME.look;
-  // Exceptions get Windows 9x's blue error screen.
-  const shell = <Shell width={s.width} height={s.height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} look={look} />;
-  root = render(<CrashGuard width={s.width} height={s.height}>{shell}</CrashGuard>, {
+  // Exceptions get Windows 9x's blue error screen. The desktop is the
+  // screen's size, which a new display mode (Display Properties) changes.
+  const Sized = () => {
+    const { width, height } = useDisplay((d) => d.mode);
+    return (
+      <CrashGuard width={width} height={height}>
+        <Shell width={width} height={height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} look={look} />
+      </CrashGuard>
+    );
+  };
+  const fbScreen = s;
+  root = render(<Sized />, {
     background: PALETTES[look].crust,
-    onFrame: (st) => recordFrame(st, s.width * s.height),
+    onFrame: (st) => recordFrame(st, fbScreen.width * fbScreen.height),
     verify: verify ? (p) => log("render", describeProblem(p)) : undefined,
+  });
+  // The root's box follows the screen to its new size, repainted whole.
+  useDisplay.subscribe((d, prev) => {
+    if (root !== null && (d.mode.width !== prev.mode.width || d.mode.height !== prev.mode.height || d.mode.bpp !== prev.mode.bpp))
+      root.resize({ pixels: fbScreen.pixels, width: fbScreen.width, height: fbScreen.height });
   });
   if (scripted) {
     // Unmounting stops the clock and the other timers, so the loop can end.

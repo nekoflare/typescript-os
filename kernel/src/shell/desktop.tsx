@@ -24,6 +24,7 @@ import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm
 import { systemSound } from "../aud/sounds";
 import { askToClose, dismissPopup } from "./agent-app";
 import { Tray, TrayFlyout } from "./tray";
+import { patternSurface } from "./patterns";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
 function groupFocused(s: WMState, id: number): boolean {
@@ -427,19 +428,34 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
       }),
     [],
   );
-  const [saver, setSaver] = useState(false);
+  // The screen saver running: 3D Pipes, Blank Screen, or none.
+  const [saver, setSaver] = useState<false | "pipes" | "blank">(false);
   const look = useRef(theme.look);
   look.current = theme.look;
+  // Display Properties picks the one idling starts and when (never in the scripted session: saverAfter).
+  const saverKind = useSystem((st) => st.saver);
+  const saverMinutes = useSystem((st) => st.saverMinutes);
+  const idleAfter = saverAfter === undefined || saverKind === "none" ? undefined : saverMinutes * 60000;
   useEffect(() => {
-    if (saverAfter === undefined || saver) return;
+    if (idleAfter === undefined || saver !== false || saverKind === "none") return;
     const t = setInterval(() => {
-      if (performance.now() - lastInput() >= saverAfter) {
+      if (performance.now() - lastInput() >= idleAfter) {
         log("shell", "screen saver (idle)");
-        setSaver(true);
+        setSaver(saverKind);
       }
     }, 1000);
     return () => clearInterval(t);
-  }, [saverAfter, saver]);
+  }, [idleAfter, saver, saverKind]);
+  // Its Preview button.
+  const preview = useSystem((st) => st.saverPreview);
+  useEffect(() => {
+    if (preview.n !== 0 && preview.kind !== "none") setSaver(preview.kind);
+  }, [preview]);
+  // The desktop's pattern, tiled under the wallpaper's picture.
+  const patternTile = useMemo(() => {
+    const p = theme.wallpaper.pattern;
+    return p === undefined ? null : patternSurface(p.bits, theme.wallpaper.colors[0]);
+  }, [theme.wallpaper.pattern, theme.wallpaper.colors[0]]);
 
   const wm = useMemo((): WM => {
     let current = state;
@@ -521,6 +537,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
           onMouseDownCapture={pressed}
         >
           <View testID="desktop" style={{ flexGrow: 1, backgroundGradient: theme.wallpaper.colors }}>
+            {patternTile !== null ? <View image={patternTile} imageTile style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} /> : null}
             {theme.wallpaper.image !== undefined ? (
               theme.wallpaper.tile ? (
                 <View image={theme.wallpaper.image} imageTile style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
@@ -567,7 +584,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
                 onOpen={() => {
                   setSelected(null);
                   log("shell", "screen saver");
-                  setSaver(true);
+                  setSaver("pipes");
                 }}
               />
               {thumbs.map(({ name, thumb }) => (
@@ -603,7 +620,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />
           <TrayFlyout open={tray} close={() => setTray(null)} bottom={taskbarHeight(classic)} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
-          {saver ? <Screensaver width={width} height={height} onExit={() => setSaver(false)} /> : null}
+          {saver !== false ? <Screensaver width={width} height={height} blank={saver === "blank"} onExit={() => setSaver(false)} /> : null}
         </View>
       </WMContext.Provider>
     </ThemeContext.Provider>

@@ -50,7 +50,7 @@ const CAPTION_GLYPHS: Record<string, { x: number; y: number; rows: string[] }> =
 };
 
 /** A glyph's rows as one box per run of pixels: black, or (disabled) gray embossed with white. */
-function PixelGlyph({ name, shift, disabled }: { name: string; shift: number; disabled?: boolean }) {
+export function PixelGlyph({ name, shift, disabled }: { name: string; shift: number; disabled?: boolean }) {
   const g = CAPTION_GLYPHS[name];
   const runs: { x: number; y: number; w: number }[] = [];
   g.rows.forEach((row, y) => {

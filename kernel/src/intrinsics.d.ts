@@ -35,6 +35,10 @@ declare module "jsos:intrinsics" {
   export function fbPresent(): void;
   /** A display driver's XRGB8888 framebuffer (rows `pitch` bytes apart, at physical `phys`, in RAM) as the screen: false if there is one already. fb.ts's refreshScreen picks it up. */
   export function fbAttach(phys: number, width: number, height: number, pitch: number): boolean;
+  /** The screen is now this one, replacing any (a display driver's new mode): `bpp` 32 (XRGB8888), 24 (RGB888) or 16 (RGB565), rows `pitch` bytes apart. The back buffer is cleared and resized; fb.ts's refreshScreen picks it up. */
+  export function fbSetMode(phys: number, width: number, height: number, pitch: number, bpp: number): boolean;
+  /** The screen's physical address, 0 without one. */
+  export function fbAddress(): number;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
   export function layoutFree(node: number): void;

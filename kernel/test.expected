@@ -24,7 +24,9 @@ agents: a worker rendered React into shared memory (frame 0,0,200,30)
 agents: a worker's exception reached its creator: Uncaught Error: thrown on purpose
 agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
+bochs-display 00:01.0: 1280x800 at 0xfd000000, 16 MiB (the bootloader's)
 devices: 38 from ACPI, 8 PCI, 0 from the device tree; device tree: none
+devices: /PCI0/00:01.0 (VGA compatible controller: QEMU Standard VGA (Bochs display)): bochs-display, 1280x800 at 0xfd000000, 16 MiB
 devices: /PCI0/00:02.0 (Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)): e1000, starting
 devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller): xhci, starting
 devices: /PCI0/00:04.0 (Audio device: Intel 82801I (ICH9) HD Audio): hda, starting
@@ -302,6 +304,7 @@ terminal:   FWCF QEMU firmware configuration [QEMU0002]
 terminal:     io 0x510 (12)
 terminal:   00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 terminal:   00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
+terminal:     driver: bochs-display (1280x800 at 0xfd000000, 16 MiB)
 terminal:     mem 0xfd000000 (16 MiB, prefetchable)
 terminal:     mem 0xfebdc000 (4 KiB)
 terminal:   00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
