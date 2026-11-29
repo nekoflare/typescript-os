@@ -169,6 +169,20 @@ export function themeState(theme: Theme, setTheme: (t: Theme) => void): ThemeSta
   return { theme, setTheme, colors: PALETTES[theme.look], terminal: terminalColors(theme) };
 }
 
+/**
+ * The text style a look's UI inherits from its root (the desktop's, and an
+ * app's in an agent of its own, app-agent.ts): its text color, and its font
+ * (MS Sans Serif in the classic look; Windows 11's body text, Segoe UI at
+ * 14 pixels, in the modern one).
+ */
+export function rootTextStyle(look: Look, colors: Palette): { color: number; fontFamily: "pixel" | "segoe" | "sans-serif"; fontSize?: number } {
+  return {
+    color: colors.text,
+    fontFamily: look === "classic" ? "pixel" : look === "modern" ? "segoe" : "sans-serif",
+    fontSize: look === "modern" ? 14 : undefined,
+  };
+}
+
 export const ThemeContext = createContext<ThemeState>(themeState(DEFAULT_THEME, () => {}));
 export const useTheme = (): ThemeState => useContext(ThemeContext);
 /** The look's colors, by role. */

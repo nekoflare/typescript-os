@@ -12,7 +12,7 @@ import { useScreen } from "../fb";
 import { View, dispatchKey, dispatchPointer, render, screenResized, testIdSnapshot } from "../react-fb";
 import { app } from "./apps";
 import type { FromApp, ToApp } from "./app-protocol";
-import { ThemeContext, themeFor, themeState } from "./theme";
+import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
 import type { Look } from "./theme";
 import { WMContext } from "./wm";
 import type { WM, WMState } from "./wm";
@@ -75,7 +75,7 @@ function Root({ initial }: { initial: Shown }): ReactNode {
       { value: wm },
       createElement(
         View,
-        { style: { width: v.width, height: v.height, backgroundColor: state.colors.base } },
+        { style: { width: v.width, height: v.height, backgroundColor: state.colors.base, ...rootTextStyle(v.look, state.colors) } },
         createElement(Component, { id: v.id, arg: v.arg, width: v.width, height: v.height }),
       ),
     ),

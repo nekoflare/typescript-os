@@ -8,7 +8,7 @@ import type { KeyEvent } from "../react-fb";
 import { SHOWN_APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
-import { DEFAULT_THEME, PALETTES, ThemeContext, mix, themeFor, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
+import { DEFAULT_THEME, PALETTES, ThemeContext, mix, rootTextStyle, themeFor, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
 import type { Look, Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
 import { Screensaver } from "./screensaver";
@@ -474,13 +474,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
     <ThemeContext.Provider value={themeState}>
       <WMContext.Provider value={wm}>
         <View
-          style={{
-            flexGrow: 1,
-            color: C.text,
-            // Windows 11's body text: Segoe UI at 14 pixels.
-            fontFamily: classic ? "pixel" : theme.look === "modern" ? "segoe" : "sans-serif",
-            fontSize: theme.look === "modern" ? 14 : undefined,
-          }}
+          style={{ flexGrow: 1, ...rootTextStyle(theme.look, C) }}
           onMouseDown={() => {
             setMenuOpen(false);
             setSelected(null);
