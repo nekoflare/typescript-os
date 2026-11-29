@@ -9,6 +9,7 @@
 //   MAP_SIZE     raw: live entries
 //   MAP_ITERS    raw: forEach loops running (entries aren't compacted meanwhile)
 // Keys are compared with SameValueZero.
+#include "bigint.h"
 #include "builtins.h"
 
 enum { MAP_ENTRIES = OBJ_SLOTS, MAP_INDEX, MAP_USED, MAP_SIZE, MAP_ITERS, MAP_SLOTS };
@@ -30,6 +31,8 @@ static uint64_t hash(jsval k) {
   if (js_is_string(k)) {
     h = 0xcbf29ce484222325ull;
     for (uint32_t i = 0; i < jsos_string_length(k); i++) h = (h ^ jsos_string_at(k, i)) * 0x100000001b3ull;
+  } else if (js_is_bigint(k)) {
+    h = jsos_bigint_hash(k);
   } else {
     h = k;  // numbers are canonical (one NaN), everything else by identity
   }
@@ -42,6 +45,7 @@ static uint64_t hash(jsval k) {
 static int same(jsval a, jsval b) {
   if (a == b) return 1;
   if (js_is_string(a) && js_is_string(b)) return jsos_string_eq(a, b);
+  if (js_is_bigint(a) && js_is_bigint(b)) return jsos_bigint_eq(a, b);
   return 0;  // numbers were normalised, so equal numbers have equal bits
 }
 

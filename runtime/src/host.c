@@ -45,6 +45,12 @@ double jsos_platform_time_ms(void) {
   return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
+double jsos_platform_wall_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
 _Noreturn void jsos_trap(const char *msg) {
   fflush(stdout);
   fprintf(stderr, "jsos trap: %s\n", msg);

@@ -68,11 +68,15 @@ static inline jsval js_from_double(double d) {
 double js_to_number(jsval v);
 jsval jsos_typeof(jsval v);
 jsval jsos_to_number(jsval v);
+jsval jsos_to_numeric(jsval v);  // ToNumeric: a number or a BigInt
 jsval jsos_strict_eq(jsval a, jsval b);
 jsval jsos_exp(jsval a, jsval b);  // a ** b
 uint32_t jsos_to_uint32(jsval v);  // ToUint32 (ToInt32 is its cast)
 int jsos_truthy(jsval v);
-// ToPrimitive (builtins.c): with hint_string, toString is tried before valueOf.
-jsval jsos_to_primitive(jsval v, int hint_string);
+// ToPrimitive (builtins.c) with a hint: an object's @@toPrimitive gets it as
+// "number", "string" or "default"; without one, OrdinaryToPrimitive tries
+// toString first for "string", valueOf first otherwise.
+enum { JSOS_HINT_NUMBER = 0, JSOS_HINT_STRING = 1, JSOS_HINT_DEFAULT = 2 };
+jsval jsos_to_primitive(jsval v, int hint);
 
 #endif

@@ -185,6 +185,9 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_neg(i64)",
     "declare i64 @jsos_not(i64)",
     "declare i64 @jsos_to_number(i64)",
+    "declare i64 @jsos_to_numeric(i64)",
+    "declare i64 @jsos_inc(i64)",
+    "declare i64 @jsos_dec(i64)",
     "declare i64 @jsos_to_string(i64)",
     "declare i64 @jsos_string_concat(i64, i64)",
     "declare i64 @jsos_typeof(i64)",
@@ -294,7 +297,7 @@ const BUILTIN_GLOBALS: &[&str] = &[
     "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
     "AggregateError", "Promise", "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet", "ArrayBuffer", "Int8Array", "Uint8Array",
     "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "DataView",
-    "SharedArrayBuffer",
+    "SharedArrayBuffer", "BigInt", "Date",
 ];
 
 
@@ -520,6 +523,7 @@ fn numeric_fn(
     src: &FnSrc,
     excluded: &dyn Fn(SymbolId) -> bool,
     assumed: &HashSet<SymbolId>,
+    views: &HashSet<SymbolId>,
     scoping: &oxc_semantic::Scoping,
 ) -> crate::numeric::Numeric {
     crate::numeric::numeric_bindings(
@@ -536,6 +540,7 @@ fn numeric_fn(
         },
         excluded,
         assumed,
+        views,
         scoping,
     )
 }
@@ -1185,7 +1190,7 @@ impl<'s> Compiler<'s> {
         // Top-level bindings are LLVM globals, never numeric slots.
         let root = self.scoping.root_scope_id();
         let excluded = |sym| self.excluded(sym) || self.scoping.symbol_scope_id(sym) == root;
-        let n = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, &HashSet::new(), self.scoping);
+        let n = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, &HashSet::new(), &HashSet::new(), self.scoping);
         cx.numeric = n.spans;
         cx.int_ranges = n.ranges;
         for name in &self.module_functions {
@@ -1538,7 +1543,7 @@ impl<'s> Compiler<'s> {
         );
         // Called directly from other modules (interface.rs).
         cx.fb.external = code.starts_with("@\"jsf.");
-        let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), self.scoping);
+        let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), &HashSet::new(), self.scoping);
         cx.numeric = n.spans;
         cx.int_ranges = n.ranges;
         cx.derived = src.derived;
@@ -3460,6 +3465,25 @@ impl<'s> Compiler<'s> {
         }
         Ok(match e {
             Expression::NumericLiteral(n) => c(number_bits(n.value)),
+            Expression::BigIntLiteral(b) => {
+                // The magnitude from the decimal digits (literals are never negative).
+                let mut limbs: Vec<u32> = Vec::new();
+                for d in b.value.as_str().bytes().filter(u8::is_ascii_digit) {
+                    let mut carry = (d - b'0') as u64;
+                    for l in limbs.iter_mut() {
+                        let v = *l as u64 * 10 + carry;
+                        *l = v as u32;
+                        carry = v >> 32;
+                    }
+                    if carry != 0 {
+                        limbs.push(carry as u32);
+                    }
+                }
+                let g = self.module.js_bigint(&limbs);
+                let p = cx.fb.value(&format!("ptrtoint ptr {g} to i64"));
+                let low = cx.fb.value(&format!("and i64 {p}, {}", (1u64 << 48) - 1));
+                cx.fb.value(&format!("or i64 {low}, {}", c(TAG_CELL)))
+            }
             Expression::BooleanLiteral(b) => c(if b.value { TRUE } else { FALSE }),
             Expression::NullLiteral(_) => c(NULL),
             Expression::StringLiteral(lit) => {
@@ -3614,10 +3638,10 @@ impl<'s> Compiler<'s> {
                     },
                 };
                 let old = self.load_place(cx, &place)?;
-                let old = cx.fb.value(&format!("call i64 @jsos.to_number(i64 {old})"));
-                let op = if u.operator == UpdateOperator::Increment { "add" } else { "sub" };
-                let one = c(number_bits(1.0));
-                let new = cx.fb.value(&format!("call i64 @jsos.{op}(i64 {old}, i64 {one})"));
+                // ToNumeric, then +1 or +1n.
+                let old = cx.fb.value(&format!("call i64 @jsos.to_numeric(i64 {old})"));
+                let op = if u.operator == UpdateOperator::Increment { "inc" } else { "dec" };
+                let new = cx.fb.value(&format!("call i64 @jsos.{op}(i64 {old})"));
                 self.store_place(cx, &place, &new)?;
                 if u.prefix { new } else { old }
             }

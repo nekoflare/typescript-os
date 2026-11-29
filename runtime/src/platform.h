@@ -14,5 +14,8 @@ void *jsos_platform_alloc(size_t bytes, size_t align);
 void jsos_platform_free(void *p, size_t bytes);
 // A monotonic clock in milliseconds (any origin), for the GC's pause stats.
 double jsos_platform_time_ms(void);
+// The time of day: milliseconds since 1970-01-01 UTC, for Date. The kernel's
+// is the real-time clock read at boot plus the monotonic clock since.
+double jsos_platform_wall_ms(void);
 
 #endif

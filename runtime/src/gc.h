@@ -18,6 +18,7 @@ enum jsos_cell_kind {
   // coroutine frame (async.c), where LLVM keeps whatever lives across an
   // await, jsvals and raw pointers alike.
   JSOS_CELL_FRAME = 7,
+  JSOS_CELL_BIGINT = 8,  // a BigInt (bigint.h): `count` raw bytes, not traced
 };
 
 // Cells whose payload is `count` jsvals that the GC traces.

@@ -6,6 +6,7 @@
 // strings always have the same kind. String literals are static cells the
 // compiler emits into the program image; everything else is on the GC heap.
 // Strings are immutable.
+#include "bigint.h"
 #include "jsstring.h"
 #include "number.h"
 #include "object.h"
@@ -288,5 +289,6 @@ jsval jsos_to_string(jsval v) {
   if (js_is_string(v)) return v;
   if (js_is_object(v)) return jsos_to_string(jsos_to_primitive(v, 1));
   if (js_is_symbol(v)) jsos_throw_message("TypeError: Cannot convert a Symbol value to a string");
+  if (js_is_bigint(v)) return jsos_bigint_to_string(v, 10);
   jsos_trap("ToString: unsupported value");
 }

@@ -24,5 +24,7 @@ pub fn imm(bits: u64) -> String {
 /// Cell header (runtime/src/gc.h): `{ u16 kind, u16 flags, u32 count }`.
 pub const CELL_STR8: u16 = 3;
 pub const CELL_STR16: u16 = 4;
+/// A BigInt (runtime/src/bigint.h): `{ u32 neg, u32 len, [len x u32] limbs }`.
+pub const CELL_BIGINT: u16 = 8;
 /// A cell in the program image rather than the GC heap.
 pub const CELL_STATIC: u16 = 1;

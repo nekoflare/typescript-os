@@ -5,9 +5,9 @@
 // kept), plain objects (own enumerable string keys; class instances become
 // plain objects), Map, Set, ArrayBuffer, the typed arrays and DataView
 // (views of one buffer still share it), Error objects (name and message)
-// and RegExps; an object reached twice is one object in the copy, cycles
-// included. Functions and symbols throw a DataCloneError. No Date (jsOS has
-// none), no transfer (everything is copied). A SharedArrayBuffer isn't
+// RegExps, Dates and BigInts; an object reached twice is one object in the
+// copy, cycles included. Functions and symbols throw a DataCloneError. No
+// transfer (everything is copied). A SharedArrayBuffer isn't
 // copied: its memory is passed (a handle the receiver adopts), so both
 // agents see the same bytes, as the spec has it.
 import { sharedAdopt, sharedHandle } from "jsos:intrinsics";
@@ -29,6 +29,8 @@ const ERROR = 13;
 const REGEXP = 14;
 const HOLE = 15;
 const SHARED = 16;
+const DATE = 17;
+const BIGINT = 18;
 
 type ViewCtor = { new (buffer: ArrayBuffer | SharedArrayBuffer, byteOffset: number, length: number): ArrayBufferView };
 const VIEWS: ViewCtor[] = [
@@ -131,6 +133,9 @@ class Writer {
       case "string":
         this.u8(STRING);
         return this.str(v);
+      case "bigint":
+        this.u8(BIGINT);
+        return this.str(v.toString(16));
       case "function":
         throw cloneError(`${String(v).slice(0, 60)}`);
       case "symbol":
@@ -183,6 +188,9 @@ class Writer {
       this.u8(ERROR);
       this.str(o.name in ERRORS ? o.name : "Error");
       this.str(String(o.message));
+    } else if (o instanceof Date) {
+      this.u8(DATE);
+      this.f64(o.getTime());
     } else if (o instanceof RegExp) {
       this.u8(REGEXP);
       this.str(o.source);
@@ -260,6 +268,10 @@ class Reader {
         return this.f64();
       case STRING:
         return this.str();
+      case BIGINT: {
+        const hex = this.str();
+        return hex[0] === "-" ? -BigInt("0x" + hex.slice(1)) : BigInt("0x" + hex);
+      }
       case REF:
         return this.objects[this.u32()];
       case ARRAY: {
@@ -315,6 +327,11 @@ class Reader {
         const e = new (ERRORS[name] ?? Error)(this.str());
         this.objects.push(e);
         return e;
+      }
+      case DATE: {
+        const d = new Date(this.f64());
+        this.objects.push(d);
+        return d;
       }
       case REGEXP: {
         const source = this.str();

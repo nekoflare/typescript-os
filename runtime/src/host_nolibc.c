@@ -124,6 +124,15 @@ double jsos_platform_time_ms(void) {
   return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
+double jsos_platform_wall_ms(void) {
+  enum { CLOCK_REALTIME = 0 };
+  struct {
+    long tv_sec, tv_nsec;
+  } ts;
+  syscall6(SYS_clock_gettime, CLOCK_REALTIME, (long)&ts, 0, 0, 0, 0);
+  return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
 _Noreturn void jsos_trap(const char *msg) {
   write_all(2, "jsos trap: ", 11);
   write_all(2, msg, strlen(msg));

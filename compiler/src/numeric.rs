@@ -17,8 +17,12 @@
 //!   assuming the same of the other candidates: the largest such set is
 //!   found by removing bindings until nothing changes.
 //!
-//! JS has no BigInt here, so `-`, `*`, `/`, `%`, `**`, the bitwise operators,
-//! unary `-`/`+`/`~` and `++`/`--` always give numbers (or throw).
+//! `-`, `*`, `/`, `%`, `**`, the bitwise operators, unary `-`/`~` and
+//! `++`/`--` give BigInts for BigInts, so they are numbers only when an
+//! operand is known not to be one (`never_big`: a number, or an element of a
+//! typed array, which are never BigInt64Arrays): the other then can't be a
+//! BigInt either, or the operator throws. Unary `+` and `>>>` always give
+//! numbers (or throw).
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,6 +39,38 @@ use oxc_syntax::symbol::SymbolId;
 pub struct Names<'f> {
     pub num: &'f dyn Fn(&IdentifierReference) -> bool,
     pub global: &'f dyn Fn(&IdentifierReference) -> bool,
+    /// Bindings that always hold a typed array (codegen's views).
+    pub view: &'f dyn Fn(&IdentifierReference) -> bool,
+}
+
+/// The typed array constructors, by `jsos_ta_kind` (runtime/src/object.h).
+pub const TA_NAMES: &[&str] = &[
+    "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
+    "Float32Array", "Float64Array",
+];
+
+/// Whether `e` is never a BigInt: a number, or `view[k]` with a numeric key
+/// (an element, or undefined out of range).
+pub fn never_big(e: &Expression, names: &Names) -> bool {
+    match e {
+        Expression::ParenthesizedExpression(p) => never_big(&p.expression, names),
+        Expression::ComputedMemberExpression(m) => {
+            !m.optional && matches!(&m.object, Expression::Identifier(id) if (names.view)(id)) && is_num(&m.expression, names)
+        }
+        e => is_num(e, names),
+    }
+}
+
+/// Whether assigning target `t` reads a number before `op=`: a numeric
+/// binding or a typed array element.
+fn num_target(t: &SimpleAssignmentTarget, names: &Names) -> bool {
+    match t {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => (names.num)(id),
+        SimpleAssignmentTarget::ComputedMemberExpression(m) => {
+            matches!(&m.object, Expression::Identifier(id) if (names.view)(id)) && is_num(&m.expression, names)
+        }
+        _ => false,
+    }
 }
 
 /// The Math functions compiled inline (codegen/typed.rs), which always give
@@ -72,14 +108,17 @@ pub fn is_num(e: &Expression, names: &Names) -> bool {
         Expression::NumericLiteral(_) => true,
         Expression::ParenthesizedExpression(p) => is_num(&p.expression, num),
         Expression::Identifier(id) => (names.num)(id),
-        Expression::UnaryExpression(u) => {
-            matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot)
-        }
+        Expression::UnaryExpression(u) => match u.operator {
+            UnaryOperator::UnaryPlus => true,
+            UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot => never_big(&u.argument, num),
+            _ => false,
+        },
         Expression::BinaryExpression(b) => match b.operator {
             BinaryOperator::Addition => is_num(&b.left, num) && is_num(&b.right, num),
-            op => always_number(op),
+            BinaryOperator::ShiftRightZeroFill => true,
+            op => always_number(op) && (never_big(&b.left, num) || never_big(&b.right, num)),
         },
-        Expression::UpdateExpression(_) => true,
+        Expression::UpdateExpression(u) => num_target(&u.argument, num),
         Expression::AssignmentExpression(a) => match a.operator {
             AssignmentOperator::Assign
             | AssignmentOperator::LogicalAnd
@@ -89,7 +128,8 @@ pub fn is_num(e: &Expression, names: &Names) -> bool {
                 AssignmentTarget::AssignmentTargetIdentifier(id) => (names.num)(id) && is_num(&a.right, num),
                 _ => false,
             },
-            _ => true,
+            AssignmentOperator::ShiftRightZeroFill => true,
+            _ => never_big(&a.right, num) || a.left.as_simple_assignment_target().is_some_and(|t| num_target(t, num)),
         },
         Expression::SequenceExpression(s) => s.expressions.last().is_some_and(|e| is_num(e, num)),
         Expression::ConditionalExpression(c) => is_num(&c.consequent, num) && is_num(&c.alternate, num),
@@ -98,7 +138,7 @@ pub fn is_num(e: &Expression, names: &Names) -> bool {
     }
 }
 
-/// Binary operators whose result is a number whatever the operands.
+/// Binary operators whose result is a number unless both operands are BigInts.
 pub fn always_number(op: BinaryOperator) -> bool {
     matches!(
         op,
@@ -133,11 +173,13 @@ pub fn numeric_bindings(
     visit: &dyn Fn(&mut dyn VisitDyn),
     excluded: &dyn Fn(SymbolId) -> bool,
     assumed: &HashSet<SymbolId>,
+    views: &HashSet<SymbolId>,
     scoping: &Scoping,
 ) -> Numeric {
     // Pass 1: candidates, and bindings some other form rules out.
-    let mut scan = Scan { scoping, phase: Phase::Collect, declared: HashMap::new(), bad: HashSet::new(), assumed, lets: HashSet::new() };
+    let mut scan = Scan { scoping, phase: Phase::Collect, declared: HashMap::new(), bad: HashSet::new(), assumed, lets: HashSet::new(), views: views.clone() };
     visit(&mut scan);
+    let views = std::mem::take(&mut scan.views);
     let declared = std::mem::take(&mut scan.declared);
     let mut num: HashSet<SymbolId> = declared
         .keys()
@@ -147,7 +189,7 @@ pub fn numeric_bindings(
         .collect();
     // Pass 2..: drop bindings with a non-numeric initialiser or assignment.
     loop {
-        let mut check = Scan { scoping, phase: Phase::Check(num.clone()), declared: HashMap::new(), bad: HashSet::new(), assumed, lets: HashSet::new() };
+        let mut check = Scan { scoping, phase: Phase::Check(num.clone()), declared: HashMap::new(), bad: HashSet::new(), assumed, lets: HashSet::new(), views: views.clone() };
         visit(&mut check);
         let before = num.len();
         num.retain(|s| !check.bad.contains(s));
@@ -506,6 +548,9 @@ pub struct Scan<'s> {
     assumed: &'s HashSet<SymbolId>,
     /// The candidates declared with `let`.
     lets: HashSet<SymbolId>,
+    /// Bindings that always hold a typed array: `const a = new Uint8Array(...)`
+    /// (found while collecting), and the parameters codegen made views.
+    views: HashSet<SymbolId>,
 }
 
 impl Scan<'_> {
@@ -519,6 +564,7 @@ impl Scan<'_> {
         let names = Names {
             num: &|id| self.symbol(id).is_some_and(|s| num.contains(&s)),
             global: &|id| self.symbol(id).is_none(),
+            view: &|id| self.symbol(id).is_some_and(|s| self.views.contains(&s)),
         };
         if num.contains(&sym) && !ok(&names) {
             self.bad.insert(sym);
@@ -547,6 +593,17 @@ impl<'a> Visit<'a> for Scan<'_> {
                 for decl in &d.declarations {
                     if let BindingPattern::BindingIdentifier(id) = &decl.id {
                         self.lets.insert(id.symbol_id());
+                    }
+                }
+            }
+            if let (VariableDeclarationKind::Const, Phase::Collect) = (d.kind, &self.phase) {
+                for decl in &d.declarations {
+                    if let (BindingPattern::BindingIdentifier(id), Some(Expression::NewExpression(n))) = (&decl.id, &decl.init) {
+                        if let Expression::Identifier(c) = &n.callee {
+                            if TA_NAMES.contains(&c.name.as_str()) && self.symbol(c).is_none() {
+                                self.views.insert(id.symbol_id());
+                            }
+                        }
                     }
                 }
             }

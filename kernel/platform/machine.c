@@ -31,8 +31,11 @@ uint64_t jsos_ticks_at(double ms) {
 // timeNow(): milliseconds since boot, from the tick counter (fractional).
 jsval jsos_intrinsic_timeNow(void) { return js_from_double(jsos_time_ms()); }
 
-// wallClock(): milliseconds since 1970 by the RTC (read at boot) and the ticks since.
-jsval jsos_intrinsic_wallClock(void) { return js_from_double(epoch_ms_at_boot + jsos_time_ms()); }
+// Milliseconds since 1970: the RTC, read once at boot (jsos_machine_init,
+// before any JS runs), and the ticks since. Date's clock (Date.now(), new
+// Date()) and wallClock().
+double jsos_platform_wall_ms(void) { return epoch_ms_at_boot + jsos_time_ms(); }
+jsval jsos_intrinsic_wallClock(void) { return js_from_double(jsos_platform_wall_ms()); }
 
 // ---------------------------------------------------------------- what we're running on
 

@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::numeric::always_number;
+use crate::value::TAG_SPECIAL;
 use oxc_ast_visit::walk;
 
 #[derive(Clone)]
@@ -39,8 +40,19 @@ impl<'s> Compiler<'s> {
         let names = crate::numeric::Names {
             num: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes),
             global: &|id| cx.resolve(&id.name, id.span).is_none(),
+            view: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.view.is_some() && b.init == Init::Yes),
         };
         crate::numeric::is_num(e, &names)
+    }
+
+    /// Whether `e` is never a BigInt (numeric.rs), with the bindings visible here.
+    pub(super) fn never_big(&self, cx: &FnCtx, e: &Expression) -> bool {
+        let names = crate::numeric::Names {
+            num: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes),
+            global: &|id| cx.resolve(&id.name, id.span).is_none(),
+            view: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.view.is_some() && b.init == Init::Yes),
+        };
+        crate::numeric::never_big(e, &names)
     }
 
     /// A numeric local that this code may read and write directly.
@@ -149,15 +161,15 @@ impl<'s> Compiler<'s> {
                 Some(b) => Val::F64(cx.fb.value(&format!("load double, ptr {}", b.ptr))),
                 None => return Ok(None),
             },
-            Expression::BinaryExpression(b)
-                if (always_number(b.operator) && b.operator != BinaryOperator::Exponential)
-                    || (b.operator == BinaryOperator::Addition && self.is_num(cx, &b.left) && self.is_num(cx, &b.right)) =>
-            {
+            // Numbers only: an operand that isn't a BigInt rules out the
+            // other being one (numeric.rs); else the generic operator.
+            Expression::BinaryExpression(b) if b.operator != BinaryOperator::Exponential && self.is_num(cx, e) => {
                 let l = self.texpr(cx, &b.left)?;
                 let r = self.texpr(cx, &b.right)?;
                 self.tbinary(cx, b.operator, l, r)
             }
             Expression::UnaryExpression(u) => match u.operator {
+                UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot if !self.never_big(cx, &u.argument) => return Ok(None),
                 UnaryOperator::UnaryNegation => {
                     let v = self.texpr(cx, &u.argument)?;
                     // -x of an integer that can't be 0 (which would give -0).
@@ -252,6 +264,15 @@ impl<'s> Compiler<'s> {
 
     /// A numeric binary operator on evaluated operands.
     fn tbinary(&mut self, cx: &mut FnCtx, op: BinaryOperator, l: Val, r: Val) -> Val {
+        // A boxed operand is ToNumeric'd now: a BigInt meeting a number is
+        // a TypeError (`>>>` has its own).
+        let conv = if op == BinaryOperator::ShiftRightZeroFill { "ushr" } else { "mix" };
+        let unbox = |cx: &mut FnCtx, v: Val| match v {
+            Val::Boxed(b) => Val::F64(cx.fb.value(&format!("call double @jsos.to_double_{conv}(i64 {b})"))),
+            v => v,
+        };
+        let l = unbox(cx, l);
+        let r = unbox(cx, r);
         if let Some(v) = self.int_binary(cx, op, &l, &r) {
             return v;
         }
@@ -419,9 +440,49 @@ impl<'s> Compiler<'s> {
             };
             return Ok(Some(cx.fb.value(&format!("icmp {ipred} i64 {x}, {y}"))));
         }
-        let x = self.as_f64(cx, l);
-        let y = self.as_f64(cx, r);
-        Ok(Some(cx.fb.value(&format!("fcmp {pred} double {x}, {y}"))))
+        // A side that may be a BigInt (or an object that becomes one)
+        // compares as a double only when it is a number; anything else goes
+        // to the runtime's operator.
+        let maybe_big = |this: &Self, cx: &FnCtx, v: &Val, e: &Expression| match v {
+            Val::Boxed(b) if !this.never_big(cx, e) => Some(b.clone()),
+            _ => None,
+        };
+        let check = [maybe_big(self, cx, &l, &b.left), maybe_big(self, cx, &r, &b.right)];
+        if check.iter().all(Option::is_none) {
+            let x = self.as_f64(cx, l);
+            let y = self.as_f64(cx, r);
+            return Ok(Some(cx.fb.value(&format!("fcmp {pred} double {x}, {y}"))));
+        }
+        let mut nums = "true".to_string();
+        for v in check.iter().flatten() {
+            let t = cx.fb.value(&format!("lshr i64 {v}, 48"));
+            let n = cx.fb.value(&format!("icmp ult i64 {t}, {}", TAG_SPECIAL >> 48));
+            nums = cx.fb.value(&format!("and i1 {nums}, {n}"));
+        }
+        let slot = cx.fb.alloca("cmp");
+        let fast_l = cx.fb.label("cmp.num");
+        let slow_l = cx.fb.label("cmp.generic");
+        let done_l = cx.fb.label("cmp.done");
+        cx.fb.terminate(&format!("br i1 {nums}, label %{fast_l}, label %{slow_l}"));
+        cx.fb.block(&fast_l);
+        let x = self.as_f64(cx, l.clone());
+        let y = self.as_f64(cx, r.clone());
+        let f = cx.fb.value(&format!("fcmp {pred} double {x}, {y}"));
+        let fz = cx.fb.value(&format!("zext i1 {f} to i64"));
+        cx.fb.emit(&format!("store i64 {fz}, ptr {slot}"));
+        cx.fb.terminate(&format!("br label %{done_l}"));
+        cx.fb.block(&slow_l);
+        let lb = self.box_val(cx, l);
+        let rb = self.box_val(cx, r);
+        let op = binary_op(b.operator).unwrap();
+        let g = cx.fb.value(&format!("call i64 @jsos_{op}(i64 {lb}, i64 {rb})"));
+        let gt = cx.fb.value(&format!("icmp eq i64 {g}, {}", c(TRUE)));
+        let gz = cx.fb.value(&format!("zext i1 {gt} to i64"));
+        cx.fb.emit(&format!("store i64 {gz}, ptr {slot}"));
+        cx.fb.terminate(&format!("br label %{done_l}"));
+        cx.fb.block(&done_l);
+        let v = cx.fb.value(&format!("load i64, ptr {slot}"));
+        Ok(Some(cx.fb.value(&format!("trunc i64 {v} to i1"))))
     }
 }
 
@@ -456,10 +517,7 @@ pub(super) fn box_double(fb: &mut FunctionBuilder, d: &str) -> String {
 // out of range it is undefined (NaN in typed code) and writes are dropped,
 // after ToNumber of the value, as TypedArraySetElement does.
 
-const TA_NAMES: &[&str] = &[
-    "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
-    "Float32Array", "Float64Array",
-];
+use crate::numeric::TA_NAMES;
 /// LLVM element type of each kind, and whether it is a signed integer.
 const TA_TYPES: &[(&str, bool)] = &[
     ("i8", true), ("i8", false), ("i8", false), ("i16", true), ("i16", false), ("i32", true), ("i32", false),
@@ -756,10 +814,11 @@ impl<'s> Compiler<'s> {
         let generic_numeric = cx.numeric.clone();
         let generic_ranges = cx.int_ranges.clone();
         let assumed: HashSet<SymbolId> = nums.iter().filter_map(|n| cx.lookup(n).unwrap().sym).collect();
-        let (typed_numeric, typed_ranges) = if nums.is_empty() {
+        let view_syms: HashSet<SymbolId> = views.iter().filter_map(|n| cx.lookup(n).unwrap().sym).collect();
+        let (typed_numeric, typed_ranges) = if nums.is_empty() && views.is_empty() {
             (generic_numeric.clone(), generic_ranges.clone())
         } else {
-            let n = super::numeric_fn(src, &|sym| self.excluded(sym), &assumed, self.scoping);
+            let n = super::numeric_fn(src, &|sym| self.excluded(sym), &assumed, &view_syms, self.scoping);
             (n.spans, n.ranges)
         };
         let n = versions.len();

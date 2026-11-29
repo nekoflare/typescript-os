@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::value::{CELL_STATIC, CELL_STR16, CELL_STR8};
+use crate::value::{CELL_BIGINT, CELL_STATIC, CELL_STR16, CELL_STR8};
 
 /// LLVM data layout for x86-64 ELF (what clang uses for x86_64-linux and x86_64-elf).
 /// LLVM needs one to parse the IR: alignments the IR leaves implicit are
@@ -22,6 +22,7 @@ pub struct ModuleBuilder {
     js_strings: HashMap<Vec<u16>, String>,
     /// The string literals' globals, in the order they were made.
     js_string_names: Vec<String>,
+    bigints: HashMap<Vec<u32>, String>,
 }
 
 impl ModuleBuilder {
@@ -74,6 +75,26 @@ impl ModuleBuilder {
         ));
         self.js_strings.insert(units.to_vec(), name.clone());
         self.js_string_names.push(name.clone());
+        name
+    }
+
+    /// A BigInt constant: a static cell (runtime/src/bigint.h) of this
+    /// magnitude (32-bit limbs, least significant first, no zero on top).
+    /// BigInts are compared by value, so each module may have its own.
+    pub fn js_bigint(&mut self, limbs: &[u32]) -> String {
+        if let Some(name) = self.bigints.get(limbs) {
+            return name.clone();
+        }
+        let name = format!("@.bigint.{}", self.bigints.len());
+        let n = limbs.len();
+        let bytes = 8 + 4 * n;
+        let items: Vec<String> = limbs.iter().map(|l| format!("i32 {}", *l as i32)).collect();
+        let data = if n == 0 { "zeroinitializer".to_string() } else { format!("[{}]", items.join(", ")) };
+        self.globals.push(format!(
+            "{name} = private unnamed_addr constant {{ i16, i16, i32, i32, i32, [{n} x i32] }} \
+             {{ i16 {CELL_BIGINT}, i16 {CELL_STATIC}, i32 {bytes}, i32 0, i32 {n}, [{n} x i32] {data} }}, align 16"
+        ));
+        self.bigints.insert(limbs.to_vec(), name.clone());
         name
     }
 

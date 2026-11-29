@@ -15,7 +15,7 @@ pub const BINARY: &[&str] = &[
     "add", "sub", "mul", "div", "mod", "lt", "gt", "le", "ge", "strict_eq", "strict_ne", "loose_eq", "loose_ne",
     "bit_and", "bit_or", "bit_xor", "shl", "sar", "shr",
 ];
-pub const UNARY: &[&str] = &["neg", "to_number", "bit_not", "not"];
+pub const UNARY: &[&str] = &["neg", "to_number", "to_numeric", "inc", "dec", "bit_not", "not"];
 
 /// Declarations of the LLVM intrinsics the helpers use, and the runtime's
 /// libm (numeric::MATH_LIBM; jsmath.c), which reads and writes no memory.
@@ -42,6 +42,8 @@ const DECLS: &[&str] = &[
     "declare i32 @llvm.ctlz.i32(i32, i1)",
     "@jsos_math_pristine = external thread_local(localexec) global i8",
     "declare double @js_to_number(i64)",
+    "declare double @jsos_to_number_mix(i64)",
+    "declare double @jsos_to_number_ushr(i64)",
     "declare double @jsos_fmod(double, double)",
     "declare i64 @jsos_get_ic(i64, i64, ptr)",
     "declare i64 @jsos_get_keyed(i64, i64)",
@@ -69,6 +71,10 @@ pub fn helpers() -> Vec<String> {
     out.push(bitwise("shr", "%c = and i32 %y, 31\n  %r = lshr i32 %x, %c", "uitofp"));
     out.push(neg());
     out.push(to_number());
+    out.push(unary("to_numeric", "  ret i64 %a\n"));
+    for (op, instr) in [("inc", "fadd"), ("dec", "fsub")] {
+        out.push(unary(op, &format!("  %x = bitcast i64 %a to double\n  %r = {instr} double %x, 1.0\n{}", box_double("%r"))));
+    }
     out.push(bit_not());
     out.push(not());
     out.push(conversions());
@@ -370,6 +376,12 @@ fn conversions() -> String {
         "define internal double @jsos.to_double(i64 %a) #1 {{\nentry:\n  %t = lshr i64 %a, 48\n  %n = icmp ult i64 %t, {special}\n  \
          br i1 %n, label %fast, label %slow\nfast:\n  %d = bitcast i64 %a to double\n  ret double %d\n\
          slow:\n  %r = call double @js_to_number(i64 %a)\n  ret double %r\n}}\n\n\
+         define internal double @jsos.to_double_mix(i64 %a) #1 {{\nentry:\n  %t = lshr i64 %a, 48\n  %n = icmp ult i64 %t, {special}\n  \
+         br i1 %n, label %fast, label %slow\nfast:\n  %d = bitcast i64 %a to double\n  ret double %d\n\
+         slow:\n  %r = call double @jsos_to_number_mix(i64 %a)\n  ret double %r\n}}\n\n\
+         define internal double @jsos.to_double_ushr(i64 %a) #1 {{\nentry:\n  %t = lshr i64 %a, 48\n  %n = icmp ult i64 %t, {special}\n  \
+         br i1 %n, label %fast, label %slow\nfast:\n  %d = bitcast i64 %a to double\n  ret double %d\n\
+         slow:\n  %r = call double @jsos_to_number_ushr(i64 %a)\n  ret double %r\n}}\n\n\
          define internal i32 @jsos.f64_to_i32(double %x) #1 {{\nentry:\n  %ax = call double @llvm.fabs.f64(double %x)\n  \
          %small = fcmp olt double %ax, 9.223372036854775808e18\n  br i1 %small, label %fast, label %big\n\
          fast:\n  %l = fptosi double %x to i64\n  %lo = trunc i64 %l to i32\n  ret i32 %lo\n\

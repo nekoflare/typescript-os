@@ -13,6 +13,7 @@
 //               elements live outside OBJ_PROPS.
 //   Functions have virtual, read-only, non-enumerable `name` and `length`
 //   (from their descriptor) and a `prototype` made on first use.
+#include "bigint.h"
 #include "object.h"
 #include "jsstring.h"
 #include "platform.h"
@@ -783,6 +784,7 @@ static jsval lookup_start(jsval v) {
   if (js_is_number(v)) return jsos_proto_number;
   if (v == JS_TRUE || v == JS_FALSE) return jsos_proto_boolean;
   if (js_is_symbol(v)) return jsos_proto_symbol;
+  if (js_is_bigint(v)) return jsos_proto_bigint;
   return JS_NULL;
 }
 

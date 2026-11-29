@@ -28,6 +28,7 @@ enum jsos_object_class {
   JSOS_CLASS_ASYNC_GENERATOR = 16,  // asyncgen.c
   JSOS_CLASS_ASYNC_FROM_SYNC = 17,  // asyncgen.c: a sync iterator made async
   JSOS_CLASS_DATAVIEW = 18,     // typedarray.c
+  JSOS_CLASS_DATE = 19,         // date.c: DATE_VALUE is its time value
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside
@@ -59,6 +60,8 @@ enum {
   TA_KIND,                // raw: jsos_ta_kind
   TA_OFFSET,              // raw: byte offset into the buffer
   TA_SLOTS,
+  DATE_VALUE = OBJ_SLOTS,  // dates (date.c): the time value, a number (NaN when invalid)
+  DATE_SLOTS,
 };
 
 // Element types of typed arrays. Keep in sync with compiler/src/fastpath.rs.
@@ -123,7 +126,7 @@ static inline uint64_t jsos_ta_length(jsval t) { return jsos_slots(t)[OBJ_LENGTH
 
 // Prototypes and constructors, set up by jsos_runtime_init (builtins.c).
 extern JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,
-    jsos_proto_string, jsos_proto_number, jsos_proto_boolean, jsos_proto_symbol;
+    jsos_proto_string, jsos_proto_number, jsos_proto_boolean, jsos_proto_symbol, jsos_proto_bigint;
 void jsos_runtime_init(void);
 // An agent that's done: gives back everything its runtime got from the
 // platform (the heap, the intern and transition tables). Nothing of the

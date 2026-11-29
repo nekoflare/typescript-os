@@ -1,0 +1,87 @@
+bigint
+0
+123456789012345678901234567890
+-42
+1267650600228229401496703205376
+-18446744073709551616
+x5
+5x
+123456789013333333223222222211
+123456789011358024579246913569
+-123456789011358024579246913569
+121932631246761163237311385323609205901126352690
+124999998748
+432099904777777782
+-124999998748
+-432099904777777782
+-124999998748
+3
+-3
+-1
+1
+-27
+-1
+0
+-123456789012345678901234567890
+0
+0
+213363749
+true
+1ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+101117895
+11
+2209
+12
+5 6
+-6
+1 7 6 -6
+3 -5 -8 4
+-7 -1 6
+1267650600228229401496703205376
+2
+-1
+-3
+-2
+2
+-147573952589676412928
+18446744069414584320
+true false true false true
+true false true true true
+true false true true true true true true false
+true true false
+false true false
+false true true
+f t true true
+true 1
+true
+one big false
+2
+bigint
+42 -100000000000000000000 31 -123 0 1 5 15
+18446744073709552000 -5 Infinity 9007199254740992 9007199254740996
+12 10 11111111 -73 0
+1 255 -1 127 -128
+18446744073709551615 -9223372036854775808 0 1606938044258990275541962092341162602522202993782792835301375
+[object BigInt] true function BigInt
+14
+TypeError: Cannot mix BigInt and other types, use explicit conversions
+TypeError: Cannot mix BigInt and other types, use explicit conversions
+TypeError: Cannot mix BigInt and other types, use explicit conversions
+TypeError: Cannot convert a BigInt value to a number
+TypeError: Cannot convert a BigInt value to a number
+TypeError: BigInts have no unsigned right shift, use >> instead
+RangeError: Division by zero
+RangeError: Division by zero
+RangeError: Exponent must be positive
+RangeError: The number 1.5 cannot be converted to a BigInt because it is not an integer
+SyntaxError: Cannot convert 1.5 to a BigInt
+TypeError: Cannot convert undefined to a BigInt
+TypeError: Do not know how to serialize a BigInt
+TypeError: BigInt is not a constructor
+TypeError: BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError: Cannot mix BigInt and other types, use explicit conversions
+6 6
+8 8
+-3 -3
+true false
+200

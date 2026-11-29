@@ -171,7 +171,7 @@ impl<'s> Compiler<'s> {
             .filter(|(i, p)| numeric_arg(args.get(*i)) && !self.symbols.is_mutated(p.symbol_id()))
             .map(|(_, p)| p.symbol_id())
             .collect();
-        let callee_numeric = numeric_fn(&src, &|s| self.excluded(s), &assumed, self.scoping);
+        let callee_numeric = numeric_fn(&src, &|s| self.excluded(s), &assumed, &HashSet::new(), self.scoping);
         let numeric_syms: HashSet<SymbolId> = callee_numeric.spans.iter().filter_map(|s| self.symbols.symbol(*s)).collect();
 
         // A numeric result if the last statement returns and every return gives a number.
@@ -184,6 +184,7 @@ impl<'s> Compiler<'s> {
                     .is_some_and(|s| assumed.contains(&s) || numeric_syms.contains(&s))
             },
             global: &|r| self.scoping.get_reference(r.reference_id()).symbol_id().is_none(),
+            view: &|_| false,
         };
         let ends_in_return = matches!(body.statements.last(), Some(Statement::ReturnStatement(r)) if r.argument.is_some());
         let numeric = ends_in_return && rets.iter().all(|r| r.argument.as_ref().is_some_and(|e| crate::numeric::is_num(e, &names)));

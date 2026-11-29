@@ -40,6 +40,9 @@ static inline jsval jsos_method(jsval o, const jsos_fn_desc *d) {
 // A built-in constructor `name` with prototype object `proto`.
 jsval jsos_make_constructor(const jsos_fn_desc *d, jsval proto);
 
+// OrdinaryToPrimitive (hint_string: toString before valueOf).
+jsval jsos_ordinary_to_primitive(jsval v, int hint_string);
+
 // ToIntegerOrInfinity.
 double jsos_to_integer(jsval v);
 // A relative index argument (slice, splice, at, ...) clamped to [0, len].
@@ -54,6 +57,7 @@ int64_t jsos_string_find(jsval s, jsval pat, uint64_t from);
 int jsos_is_regexp(jsval v);
 
 void jsos_map_init(void);     // map.c (Map and Set)
+void jsos_date_init(void);    // date.c
 void jsos_map_iterator_init(void);  // map.c, after jsos_iterator_init
 void jsos_symbol_init(void);  // symbol.c
 void jsos_math_init(void);    // math.c

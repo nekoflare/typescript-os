@@ -3,6 +3,7 @@
 //
 // The algorithms follow the spec's generic versions (Get/Set/HasProperty on
 // any array-like `this`), without fast paths yet.
+#include "bigint.h"
 #include "builtins.h"
 #include "number.h"
 #include "jsmath.h"
@@ -79,10 +80,8 @@ static void require_object_coercible(jsval v, const char *method) {
 JSOS_STATIC_STRING(s_valueOf, "valueOf");
 JSOS_STATIC_STRING(s_toString, "toString");
 
-// OrdinaryToPrimitive (no Symbol.toPrimitive yet). hint_string: try
-// toString first, else valueOf first.
-jsval jsos_to_primitive(jsval v, int hint_string) {
-  if (!js_is_object(v)) return v;
+// OrdinaryToPrimitive. hint_string: try toString first, else valueOf first.
+jsval jsos_ordinary_to_primitive(jsval v, int hint_string) {
   jsval order[2] = {JSOS_STR(s_valueOf), JSOS_STR(s_toString)};
   if (hint_string) {
     order[0] = JSOS_STR(s_toString);
@@ -95,6 +94,25 @@ jsval jsos_to_primitive(jsval v, int hint_string) {
     if (!js_is_object(r)) return r;
   }
   jsos_throw_message("TypeError: Cannot convert object to primitive value");
+}
+
+JSOS_STATIC_STRING(s_hint_number, "number");
+JSOS_STATIC_STRING(s_hint_string, "string");
+JSOS_STATIC_STRING(s_hint_default, "default");
+
+jsval jsos_to_primitive(jsval v, int hint) {
+  if (!js_is_object(v)) return v;
+  static JSOS_AGENT jsval to_primitive_symbol;  // well-known symbols stay alive (symbol.c)
+  if (!to_primitive_symbol) to_primitive_symbol = jsos_well_known_symbol("toPrimitive");
+  jsval exotic = jsos_get(v, to_primitive_symbol);
+  if (!js_is_nullish(exotic)) {
+    if (!js_is_function(exotic)) jsos_throw_message("TypeError: Symbol.toPrimitive is not a function");
+    jsval h = hint == JSOS_HINT_STRING ? JSOS_STR(s_hint_string) : hint == JSOS_HINT_NUMBER ? JSOS_STR(s_hint_number) : JSOS_STR(s_hint_default);
+    jsval r = jsos_call(exotic, v, 1, &h);
+    if (js_is_object(r)) jsos_throw_message("TypeError: Cannot convert object to primitive value");
+    return r;
+  }
+  return jsos_ordinary_to_primitive(v, hint == JSOS_HINT_STRING);
 }
 
 // ---------------------------------------------------------------- Object
@@ -114,6 +132,7 @@ static jsval builtin_tag(jsval v) {
     case JSOS_CLASS_FUNCTION: tag = "Function"; break;
     case JSOS_CLASS_ERROR: tag = "Error"; break;
     case JSOS_CLASS_REGEXP: tag = "RegExp"; break;
+    case JSOS_CLASS_DATE: tag = "Date"; break;
     }
   }
   jsval t = jsos_get(v, jsos_well_known_symbol("toStringTag"));
@@ -230,6 +249,7 @@ NATIVE(object_get_prototype_of, "getPrototypeOf", 1) {
   if (js_is_string(o)) return jsos_proto_string;
   if (js_is_number(o)) return jsos_proto_number;
   if (js_is_symbol(o)) return jsos_proto_symbol;
+  if (js_is_bigint(o)) return jsos_proto_bigint;
   return jsos_proto_boolean;
 }
 NATIVE(object_set_prototype_of, "setPrototypeOf", 2) {
@@ -1111,7 +1131,11 @@ static double this_number(jsval self, const char *method) {
   return js_as_double(self);
 }
 
-NATIVE(number_call, "Number", 1) { return argc ? jsos_to_number(argv[0]) : jsos_num(0); }
+NATIVE(number_call, "Number", 1) {
+  if (!argc) return jsos_num(0);
+  jsval n = jsos_to_numeric(argv[0]);
+  return js_is_bigint(n) ? jsos_num(jsos_bigint_to_double(n)) : n;
+}
 NATIVE(number_value_of, "valueOf", 0) { return jsos_num(this_number(self, "Number.prototype.valueOf")); }
 NATIVE(number_to_string, "toString", 1) {
   double d = this_number(self, "Number.prototype.toString");
@@ -1350,6 +1374,8 @@ void jsos_runtime_init(void) {
   jsos_global_Boolean = jsos_make_constructor(&boolean_call_desc, jsos_proto_boolean);
 
   jsos_symbol_init();
+  jsos_bigint_init();
+  jsos_date_init();
   jsos_map_init();
   jsos_error_init();
   jsos_math_init();

@@ -2,6 +2,7 @@
 //
 // Both follow the spec's algorithms; the error messages are V8's, so the
 // same programs print the same thing under node.
+#include "bigint.h"
 #include "builtins.h"
 #include "number.h"
 
@@ -206,7 +207,7 @@ static int write_property(stringifier *st, jsval key, jsval holder);
 // when it serializes to undefined.
 static jsval property_value(stringifier *st, jsval key, jsval holder) {
   jsval v = jsos_get(holder, key);
-  if (js_is_object(v)) {
+  if (js_is_object(v) || js_is_bigint(v)) {
     jsval to_json = jsos_get(v, JSOS_STR(s_toJSON));
     if (js_is_function(to_json)) v = jsos_call(to_json, v, 1, &key);
   }
@@ -224,6 +225,7 @@ static void write_value(stringifier *st, jsval key, jsval v) {
   if (v == JS_TRUE) return sb_ascii(b, "true");
   if (v == JS_FALSE) return sb_ascii(b, "false");
   if (js_is_string(v)) return quote(b, v);
+  if (js_is_bigint(v)) jsos_throw_message("TypeError: Do not know how to serialize a BigInt");
   if (js_is_number(v)) {
     double d = js_as_double(v);
     if (d != d || d == __builtin_inf() || d == -__builtin_inf()) return sb_ascii(b, "null");
