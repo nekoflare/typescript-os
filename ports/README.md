@@ -20,7 +20,7 @@ Needs what Jinx does: `awk`, `bash`, `curl`, `git`, `grep`, `gzip`, `sed`,
 `flock`, `mount`, `unshare`, `perl` and `xzcat`, and user namespaces. The
 `jinx` script here fetches the commit of Jinx it is pinned to on first use.
 
-    mkdir build-riscv64 && cd build-riscv64
+    mkdir -p build-riscv64 && cd build-riscv64
     ../build-support/mkinitramfs.sh
 
 builds everything that `recipes/base` and the packages listed at the top of
@@ -36,9 +36,9 @@ of the archive, so that there can be several:
         ../build-support/mkinitramfs.sh
     make -C ../../kernel run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar
 
-What nothing on the system reads is left out of the image, though not of the packages: manuals,
-translations, terminfo entries of unlikely terminals. The same packages give
-the same image, byte by byte.
+What nothing on the system reads is left out of the image, though not of the
+packages: manuals, translations, terminfo entries of unlikely terminals. The
+same packages give the same image, byte by byte.
 
 A single package is built with `../jinx build NAME`; after its recipe changed,
 `../jinx rebuild NAME` builds it anew.

@@ -27,10 +27,23 @@ The kernel (needs clang, ld.lld, xorriso, curl and QEMU with KVM on an x86-64-v3
     cd kernel
     npm install         # tsc, esbuild and the npm packages the kernel uses
     make run            # build build/jsos.iso and boot the desktop (keyboard and mouse), serial on stdio
-    make run INITRAMFS= # the same without a userland (else ports/build-riscv64/initramfs.tar, if it was built, is there: Ctrl+Alt+B opens Bash)
-    make run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar # another userland, say one with gcc (ports/README.md)
+    make run INITRAMFS= # the same without the userland, if it was built (below)
     make test           # boot headless and compare the serial output with test.expected
     make cases          # boot each tests/cases/*.js as its own kernel (build/cases/NAME.serial)
+
+The userland (bash, coreutils, nano, vim, make, ... as riscv64 programs, which the kernel emulates) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, mlibc) and takes about half an hour:
+
+    mkdir -p ports/build-riscv64 && cd ports/build-riscv64
+    ../build-support/mkinitramfs.sh # makes initramfs.tar (about 107 MB)
+    cd ../../kernel && make run     # puts it in the ISO (2560 MB of memory): Ctrl+Alt+B, or the icon, opens Bash
+
+The default image has no compiler. One with GCC and binutils (about 350 MB, and some seconds more at boot), beside it:
+
+    cd ports/build-riscv64
+    IMAGE=initramfs-gcc.tar PKGS_TO_INSTALL="bc cmatrix gcc lua m4 make nyancat tree vim" ../build-support/mkinitramfs.sh
+    cd ../../kernel && make run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar
+
+`ports/README.md` says how to build, change and try single packages.
 
 `make ARCH=aarch64` (or `riscv64`) builds into `build/ARCH/` for UEFI, `make ARCH=aarch64 run` boots it in QEMU's `virt` machine with QEMU's edk2, and `make ARCH=aarch64 image`/`run-image` is the Linux boot protocol route (QEMU's `-kernel`). `QEMUFLAGS=...` changes QEMU's machine and devices. Neither architecture builds a working kernel yet (see TODO.md).
 
