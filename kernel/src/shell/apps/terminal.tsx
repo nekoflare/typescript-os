@@ -604,6 +604,7 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
     for (let redirects = 0; ; redirects++) {
       res = await request({
         url,
+        timeout: 10000,
         onSocket: (t) => {
           held.sock = t;
           if (c.job.cancelled) t.abort("Interrupted");
@@ -637,7 +638,7 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
     if (!c.job.cancelled) await s.drain();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (!c.job.cancelled && msg !== "Interrupted") c.out(`aplay: ${msg}`, "red");
+    if (!c.job.cancelled && msg !== "Interrupted") c.out(`aplay: ${a[0]}: ${msg}${msg === "Connection timed out" ? " (is make serve-media running? the host is 10.0.2.2)" : ""}`, "red");
   } finally {
     s?.close();
   }
@@ -955,7 +956,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
   audio: { help: "the audio outputs: what they are, format, volume, underruns", run: (_a, c) => audioCommand(c) },
   beep: { help: "beep [hz] [ms]: play a tone on the default audio output", run: (a, c) => beepCommand(a, c) },
-  aplay: { help: "aplay http://10.0.2.2:8000/song.wav: play a WAV over HTTP (Ctrl+C stops it)", run: (a, c) => aplayCommand(a, c) },
+  aplay: { help: "aplay http://10.0.2.2:8642/song.wav: play a WAV over HTTP (Ctrl+C stops it)", run: (a, c) => aplayCommand(a, c) },
   volume: { help: "volume [output] [0-100 | mute | unmute]: the master volume", run: (a, c) => volumeCommand(a, c) },
   ipconfig: { help: "the network interfaces, as Windows says it (/all)", run: (a, c) => ipconfigCommand(a, c) },
   arp: {

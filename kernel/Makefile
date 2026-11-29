@@ -178,7 +178,9 @@ $(B)/mods.mk: build/js/main.js package-lock.json $(B)/packages.json tools/module
 	@mkdir -p $(B)/mods
 	node tools/modules.mjs $(B)/mods $(ARCH) $(B)/packages.json
 	@touch $@
+ifneq ($(MAKECMDGOALS),serve-media)
 -include $(B)/mods.mk
+endif
 MOD_OBJS := $(MODULES:%=$(B)/mods/%.o)
 
 $(B)/mods/%.js: $(B)/mods.mk ;
@@ -348,9 +350,10 @@ QEMU_AUDIO = -device ich9-intel-hda -device hda-output,audiodev=snd0 -audiodev $
 endif
 
 # Serves ../media/ (your own sound files: not in git) over HTTP to the
-# guest, which reaches the host at 10.0.2.2: aplay http://10.0.2.2:8000/x.wav
+# guest, which reaches the host at 10.0.2.2: aplay http://10.0.2.2:8642/x.wav
+MEDIA_PORT ?= 8642
 serve-media:
-	python3 -m http.server -d ../media 8000
+	python3 -m http.server -d ../media $(MEDIA_PORT)
 
 # The RTC keeps local time so the taskbar clock shows it.
 run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
