@@ -7,6 +7,7 @@ import { EACCES, EEXIST, EINVAL, EISDIR, ELOOP, ENAMETOOLONG, ENOENT, ENOSPC, EN
 import { PAGE } from "../riscv/pool";
 import type { Pool } from "../riscv/pool";
 import type { PageSource } from "../riscv/space";
+import type { FileLocks } from "./locks";
 import type { Thread } from "./process";
 
 export const S_IFMT = 0o170000;
@@ -93,6 +94,8 @@ export abstract class Inode {
   /** Open file descriptions and mappings of it: its contents go when it has neither these nor names. */
   users = 0;
   rdev = 0;
+  /** Advisory locks on it, once there were any. */
+  locks: FileLocks | null = null;
 
   constructor(
     readonly fs: FileSystem,
@@ -188,6 +191,7 @@ export abstract class OpenFile {
   }
   unref(): void {
     if (--this.refs > 0) return;
+    this.inode.locks?.release(this);
     this.closed();
     this.inode.users--;
     this.inode.released();

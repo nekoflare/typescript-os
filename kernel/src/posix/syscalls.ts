@@ -7,6 +7,7 @@ import type { Mapping } from "../riscv/space";
 import * as E from "./errno";
 import { fail } from "./errno";
 import { findProgram, prepare, replace } from "./elf";
+import { fcntlLock, flock } from "./locks";
 import { makePipe } from "./pipe";
 import type { Kernel, Process, SystemCall, Thread, Timer } from "./process";
 import { SIG, UNBLOCKABLE, siginfoBytes, sigreturn } from "./signals";
@@ -14,7 +15,7 @@ import type { SigInfo } from "./signals";
 import { socketCalls } from "./sockets";
 import { ttyOf, isMaster } from "./tty";
 import {
-  CharDevice, Directory, Inode, O_ACCMODE, O_APPEND, O_CLOEXEC, O_CREAT, O_DIRECTORY, O_EXCL, O_NOFOLLOW, O_NONBLOCK, O_PATH, O_TMPFILE, O_TRUNC, OpenFile, POLLERR, POLLHUP,
+  CharDevice, Directory, Inode, O_ACCMODE, O_APPEND, O_CLOEXEC, O_CREAT, O_DIRECTORY, O_EXCL, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_PATH, O_TMPFILE, O_TRUNC, OpenFile, POLLERR, POLLHUP,
   POLLIN, POLLNVAL, POLLOUT, POLLPRI, R_OK, RegularFile, S_IFCHR, S_IFIFO, S_IFMT, S_IFREG, S_ISGID, SocketNode, Symlink, TmpDirectory, W_OK, X_OK, bytesOf,
   forCreation, now, pathOf, rename, resolve, stringOf, unlink, walk,
 } from "./vfs";
@@ -188,7 +189,8 @@ function open(t: Thread, dirfd: number, path: string, flags: number, mode: numbe
     inode.check(p, want | (flags & O_TRUNC ? W_OK : 0));
     if (want & W_OK && inode.fs.readOnly && inode.type !== S_IFCHR) fail(E.EROFS);
   }
-  const f = inode.open(t, flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC | 0o400));
+  const f = inode.open(t, flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC));
+  f.flags &= ~O_NOCTTY;
   if (flags & O_TRUNC && !made && inode instanceof RegularFile) inode.truncate(0);
   name(f, found, p);
   return newFd(t, f, (flags & O_CLOEXEC) !== 0);
@@ -340,10 +342,6 @@ function access(t: Thread, dirfd: number, pathAt: number, mode: number, flags: n
   return 0;
 }
 
-// Advisory locks.
-type Lock = { owner: object; type: number; start: number; end: number; pid: number };
-const locks = new WeakMap<Inode, { list: Lock[]; wait: import("./vfs").WaitQueue }>();
-
 function fcntl(t: Thread, fd: number, cmd: number, arg: number): number {
   const p = t.proc;
   const e = p.fds.get(fd);
@@ -368,7 +366,10 @@ function fcntl(t: Thread, fd: number, cmd: number, arg: number): number {
     case 5: // F_GETLK
     case 6: // F_SETLK
     case 7: // F_SETLKW
-      return lock(t, e.file, cmd, arg);
+    case 36: // F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW
+    case 37:
+    case 38:
+      return fcntlLock(t, e.file, cmd, arg);
     case 8: // F_SETOWN
       return 0;
     case 9:
@@ -379,66 +380,6 @@ function fcntl(t: Thread, fd: number, cmd: number, arg: number): number {
   }
   return fail(E.EINVAL);
 }
-function lock(t: Thread, f: OpenFile, cmd: number, arg: number): number {
-  const b = t.readBytes(arg, 32);
-  const d = new DataView(b.buffer);
-  const type = d.getInt16(0, true);
-  const whence = d.getInt16(2, true);
-  let start = t.readI64(arg + 8);
-  const len = t.readI64(arg + 16);
-  start += whence === 1 ? f.pos : whence === 2 ? f.inode.size : 0;
-  let end = len === 0 ? Infinity : start + len;
-  if (len < 0) [start, end] = [start + len, start];
-  if (start < 0 || type > 2) fail(E.EINVAL);
-  return setLock(t, f, t.proc, type, start, end, cmd, arg);
-}
-function setLock(t: Thread, f: OpenFile, owner: object, type: number, start: number, end: number, cmd: number, arg: number): number {
-  let l = locks.get(f.inode);
-  if (l === undefined) {
-    l = { list: [], wait: t.kernel.newQueue() };
-    locks.set(f.inode, l);
-  }
-  const overlaps = (x: Lock): boolean => x.start < end && start < x.end;
-  const conflict = l.list.find((x) => x.owner !== owner && overlaps(x) && (type === 1 || x.type === 1) && !dead(x));
-  if (cmd === 5) {
-    const out = t.readBytes(arg, 32);
-    const d = new DataView(out.buffer);
-    if (conflict === undefined || type === 2) d.setInt16(0, 2, true);
-    else {
-      d.setInt16(0, conflict.type, true);
-      d.setInt16(2, 0, true);
-      t.writeU64(arg + 8, conflict.start);
-      t.writeU64(arg + 16, conflict.end === Infinity ? 0 : conflict.end - conflict.start);
-      d.setInt32(24, conflict.pid, true);
-      t.writeBytes(arg, out.subarray(0, 4));
-      t.writeBytes(arg + 24, out.subarray(24, 28));
-      return 0;
-    }
-    t.writeBytes(arg, out);
-    return 0;
-  }
-  if (type !== 2 && conflict !== undefined) {
-    if (cmd === 6) fail(E.EAGAIN);
-    t.block([l.wait]);
-  }
-  // The owner's locks there are replaced.
-  const kept: Lock[] = [];
-  for (const x of l.list) {
-    if (dead(x)) continue;
-    if (x.owner !== owner || !overlaps(x)) {
-      kept.push(x);
-      continue;
-    }
-    if (x.start < start) kept.push({ ...x, end: start });
-    if (x.end > end) kept.push({ ...x, start: end });
-  }
-  if (type !== 2) kept.push({ owner, type, start, end, pid: t.proc.pid });
-  l.list = kept;
-  l.wait.wake();
-  return 0;
-}
-const dead = (l: Lock): boolean => "status" in l.owner && (l.owner as Process).status !== null;
-
 // ------------------------------------------------------------ polling
 
 type Polled = { fd: number; events: number; revents: number };
@@ -469,6 +410,11 @@ function temporaryMask(t: Thread, addr: number): void {
   const m = t.readBig(addr) & ~UNBLOCKABLE;
   t.savedMask = t.mask;
   t.mask = m;
+  // A signal that was only blocked until now comes first.
+  if (t.hasSignal()) {
+    t.call.noRestart = true;
+    fail(E.EINTR);
+  }
 }
 function restoreMask(t: Thread): void {
   if (t.savedMask === null) return;
@@ -795,7 +741,20 @@ function sleepUntil(t: Thread, deadline: number, remaining: number): number {
   return t.block([], t.call.deadline);
 }
 
-type PosixTimer = { clock: number; notify: number; signo: number; value: number; timer: Timer | null; at: number; interval: number; overrun: number; tid: number };
+type PosixTimer = {
+  clock: number;
+  notify: number;
+  signo: number;
+  value: number;
+  timer: Timer | null;
+  at: number;
+  interval: number;
+  tid: number;
+  /** Its signal, while it's pending; how often it expired since, and how often while the last one was. */
+  queued: SigInfo | null;
+  missed: number;
+  overrun: number;
+};
 
 // ------------------------------------------------------------ the table
 
@@ -1006,10 +965,7 @@ export function installCalls(k: Kernel): void {
       return f.ioctl(t, req, arg);
     }],
     [32, "flock", (t, c) => {
-      const f = fileOf(t, int(c, 0));
-      const op = int(c, 1);
-      const type = op & 8 ? 2 : op & 2 ? 1 : 0;
-      return setLock(t, f, f, type, 0, Infinity, op & 4 ? 6 : 7, 0);
+      return flock(t, fileOf(t, int(c, 0)), int(c, 1));
     }],
     [33, "mknodat", (t, c) => {
       const path = t.readString(ulong(c, 1));
@@ -1344,7 +1300,7 @@ export function installCalls(k: Kernel): void {
       }
       let id = 0;
       while (p.posixTimers.has(id)) id++;
-      p.posixTimers.set(id, { clock: int(c, 0), notify, signo, value: ev === 0 ? id : value, timer: null, at: 0, interval: 0, overrun: 0, tid } satisfies PosixTimer);
+      p.posixTimers.set(id, { clock: int(c, 0), notify, signo, value: ev === 0 ? id : value, timer: null, at: 0, interval: 0, tid, queued: null, missed: 0, overrun: 0 } satisfies PosixTimer);
       t.writeU32(ulong(c, 2), id);
       return 0;
     }],
@@ -1365,13 +1321,24 @@ export function installCalls(k: Kernel): void {
       if (x.timer !== null) k.cancel(x.timer);
       x.timer = null;
       x.interval = interval;
+      x.missed = x.overrun = 0;
       if (value === 0) return 0;
+      const id = int(c, 0);
       const fire = (): void => {
         x.timer = null;
-        const info: SigInfo = { signo: x.signo, code: -2, value: x.value };
         const thread = x.notify === 4 ? k.threads.get(x.tid) : undefined;
-        if (thread !== undefined) p.signalThread(thread, info);
-        else if (x.notify !== 1) p.signal(info);
+        if (x.queued !== null) x.missed++;
+        else if (x.notify !== 1) {
+          const info: SigInfo = { signo: x.signo, code: -2, pid: id, value: x.value };
+          info.taken = () => {
+            x.queued = null;
+            info.uid = x.overrun = x.missed;
+            x.missed = 0;
+          };
+          if (thread !== undefined) p.signalThread(thread, info);
+          else p.signal(info);
+          if ((thread !== undefined ? thread.pending : p.pending).includes(info)) x.queued = info;
+        }
         if (x.interval > 0 && p.status === null) arm(Math.max(x.at + x.interval, k.now()));
       };
       const arm = (when: number): void => {
@@ -1561,6 +1528,8 @@ export function installCalls(k: Kernel): void {
       if (p.session !== t.proc.session || p.session.id === p.pid) fail(E.EPERM);
       if (g !== p.pid && !k.group(g).some((q) => q.session === p.session)) fail(E.EPERM);
       p.pgid = g;
+      // Whoever waits for children in its group may have none left.
+      p.parent?.childChange.wake();
       return 0;
     }],
     [155, "getpgid", (t, c) => pid(t, int(c, 0)).pgid],
@@ -1570,6 +1539,7 @@ export function installCalls(k: Kernel): void {
       if (k.group(p.pid).length > 0) fail(E.EPERM);
       p.session = k.newSession(p.pid);
       p.pgid = p.pid;
+      p.parent?.childChange.wake();
       return p.pid;
     }],
     [158, "getgroups", (t, c) => {

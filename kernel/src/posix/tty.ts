@@ -5,7 +5,7 @@ import { EAGAIN, EINVAL, EIO, ENOTTY, EPERM, ESRCH, ENXIO, fail } from "./errno"
 import { ByteQueue } from "./pipe";
 import type { Kernel, Process, Session, Thread } from "./process";
 import { SIG } from "./signals";
-import { CharDevice, Directory, FileSystem, O_NOCTTY, O_NONBLOCK, OpenFile, POLLHUP, POLLIN, POLLOUT, WaitQueue } from "./vfs";
+import { CharDevice, Directory, FileSystem, O_NOCTTY, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, WaitQueue } from "./vfs";
 import type { Inode } from "./vfs";
 
 // c_iflag
@@ -68,8 +68,8 @@ export class Tty {
     ispeed: 15,
     ospeed: 15,
   };
-  rows = 24;
-  cols = 80;
+  rows = 0;
+  cols = 0;
   session: Session | null = null;
   foreground = 0;
   /** Input ready to be read, and the line being edited. In canonical mode `lines` says where each ready line ends. */
@@ -334,7 +334,7 @@ export class Tty {
       return;
     }
     const group = this.kernel.group(p.pgid);
-    const guarded = group.some((m) => m.parent !== null && m.parent.pgid !== p.pgid && m.parent.session === m.session);
+    const guarded = group.some((m) => m.status === null && m.parent !== null && m.parent.pgid !== p.pgid && m.parent.session === m.session);
     if (!guarded) fail(EIO);
     for (const m of group) m.signal({ signo: sig, code: 128 });
     t.block([this.canRead]);
@@ -401,7 +401,7 @@ export class Tty {
   poll(t: Thread | null): number {
     t?.watch(this.canRead);
     t?.watch(this.canWrite);
-    if (this.hungUp) return POLLIN | POLLOUT | POLLHUP;
+    if (this.hungUp) return POLLIN | POLLERR | POLLHUP;
     return (this.canBeRead() ? POLLIN : 0) | (!this.stopped && this.output.room > 1 ? POLLOUT : 0);
   }
 
@@ -488,13 +488,12 @@ export class Tty {
         const pgid = t.readU32(arg) | 0;
         if (pgid < 0) fail(EINVAL);
         const group = this.kernel.group(pgid);
-        if (group.length === 0) fail(ESRCH);
         if (!group.some((m) => m.session === p.session)) fail(EPERM);
         this.foreground = pgid;
         return 0;
       }
       case 0x5429: // TIOCGSID
-        if (this.session === null) fail(ENOTTY);
+        if (this.session === null || (!master && p.session.tty !== this)) fail(ENOTTY);
         t.writeU32(arg, this.session.id);
         return 0;
       case 0x5413: {

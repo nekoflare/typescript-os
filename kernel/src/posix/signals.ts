@@ -26,6 +26,8 @@ export type SigInfo = {
   status?: number;
   addr?: number;
   value?: number;
+  /** Called when it's taken off the pending ones. */
+  taken?: () => void;
   /** It was run by a handler (deliver says so). */
   handled?: boolean;
 };
@@ -105,7 +107,7 @@ export function deliver(t: Thread, info: SigInfo): boolean {
       case "stop": {
         // The terminal's stop signals do nothing to a group nobody could continue.
         if (sig !== SIG.STOP) {
-          const guarded = t.kernel.group(p.pgid).some((m) => m.parent !== null && m.parent.pgid !== p.pgid && m.parent.session === m.session);
+          const guarded = t.kernel.group(p.pgid).some((m) => m.status === null && m.parent !== null && m.parent.pgid !== p.pgid && m.parent.session === m.session);
           if (!guarded) return true;
         }
         t.kernel.stop(p, sig);

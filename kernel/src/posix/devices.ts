@@ -64,12 +64,14 @@ export function mountSystem(k: Kernel, root: FileSystem): { ptys: PtyFs } {
   add("full", 0o666, 1, 7, simple(zero, () => fail(ENOSPC)));
   add("random", 0o666, 1, 8, simple(random, all));
   add("urandom", 0o666, 1, 9, simple(random, all));
-  add("kmsg", 0o600, 1, 11, simple(() => fail(EINVAL), (d) => {
+  const log = (d: Uint8Array): number => {
     let s = "";
     for (let i = 0; i < d.length; i++) s += String.fromCharCode(d[i]);
     k.host.log(s.replace(/\n$/, ""));
     return d.length;
-  }));
+  };
+  add("kmsg", 0o600, 1, 11, simple(() => fail(EINVAL), log));
+  add("console", 0o600, 5, 1, simple(() => 0, log));
   add("tty", 0o666, 5, 0, (_n, t, flags) => openControlling(t, flags, ptys), 5);
   add("ptmx", 0o666, 5, 2, (n, t, flags) => ptys.openMaster(n, t, flags), 5);
   for (const [name, to] of [["fd", "/proc/self/fd"], ["stdin", "/proc/self/fd/0"], ["stdout", "/proc/self/fd/1"], ["stderr", "/proc/self/fd/2"]] as const)

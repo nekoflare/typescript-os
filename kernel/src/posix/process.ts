@@ -27,6 +27,8 @@ export type FdEntry = { file: OpenFile; cloexec: boolean };
 export class FdTable {
   fds: (FdEntry | null)[] = [];
   limit = 1024;
+  /** A file was closed here (whatever else keeps it open). */
+  onClose: ((file: OpenFile) => void) | null = null;
   get(fd: number): FdEntry | null {
     return fd >= 0 && fd < this.fds.length ? this.fds[fd] : null;
   }
@@ -49,6 +51,7 @@ export class FdTable {
     const e = this.get(fd);
     if (e === null) return false;
     this.fds[fd] = null;
+    this.onClose?.(e.file);
     e.file.unref();
     return true;
   }
@@ -164,7 +167,9 @@ export class Thread {
       }
       return best < 0 ? null : list.splice(best, 1)[0];
     };
-    return take(this.pending) ?? take(this.proc.pending);
+    const info = take(this.pending) ?? take(this.proc.pending);
+    info?.taken?.();
+    return info;
   }
   isBlocked(sig: number): boolean {
     return ((this.mask >> BigInt(sig - 1)) & 1n) !== 0n;
@@ -255,7 +260,7 @@ export class Process implements Credentials {
   umask = 0o022;
   cwd: Directory;
   root: Directory;
-  fds = new FdTable();
+  fds!: FdTable;
   actions: SigAction[] = [];
   pending: SigInfo[] = [];
   name = "";
@@ -297,6 +302,7 @@ export class Process implements Credentials {
   ) {
     this.startTime = kernel.now();
     if (from === null) {
+      this.ownFds(new FdTable());
       this.pgid = pid;
       this.session = new Session(pid);
       this.cwd = this.root = kernel.root;
@@ -325,7 +331,12 @@ export class Process implements Credentials {
     this.nice = from.nice;
     this.limits = from.limits.map((l) => ({ ...l }));
     this.actions = from.actions.map((a) => ({ ...a }));
-    this.fds = from.fds.clone();
+    this.ownFds(from.fds.clone());
+  }
+  private ownFds(fds: FdTable): void {
+    this.fds = fds;
+    // A process's locks on a file go when it closes it, whichever descriptor that was.
+    fds.onClose = (f) => f.inode.locks?.release(this);
   }
 
   /** Sends a signal to the process: to a thread that doesn't block it, if there's one. */
@@ -477,8 +488,10 @@ export class Kernel {
     t.queued = true;
     this.queue.push(t);
   }
+
+  /** A process group's members; those that ended are until they're waited for. */
   group(pgid: number): Process[] {
-    return [...this.processes.values()].filter((p) => p.pgid === pgid && p.status === null);
+    return [...this.processes.values()].filter((p) => p.pgid === pgid);
   }
 
   /** Ends a thread; its process too if it was the last. */
@@ -557,7 +570,7 @@ export class Kernel {
   private orphaned(p: Process): void {
     const groups = new Set([p.pgid, ...[...this.processes.values()].filter((c) => c.parent === this.init).map((c) => c.pgid)]);
     for (const g of groups) {
-      const members = this.group(g);
+      const members = this.group(g).filter((m) => m.status === null);
       if (!members.some((m) => m.stopped)) continue;
       const guarded = members.some((m) => m.parent !== null && m.parent !== this.init && m.parent.pgid !== g && m.parent.session === m.session);
       if (guarded) continue;
@@ -702,7 +715,10 @@ export class Kernel {
       if (e === BLOCKED) {
         t.inCall = true;
         t.state = State.Waiting;
-        if (t.hasSignal() && t.call.waitMask === undefined) t.wake();
+        if (t.hasSignal() && t.call.waitMask === undefined) {
+          t.wake();
+          this.interrupted(t);
+        }
         if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} ... waits`);
         return;
       }
