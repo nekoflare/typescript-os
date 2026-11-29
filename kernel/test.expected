@@ -195,13 +195,17 @@ script: paint closed: true
 wm: open Image Viewer: czapek.png
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close czapek.png - Image Viewer
+wm: open Image Viewer: qwinci.jpg
+script: image viewer: picture 512x512 at 360,232, 512 × 512
+wm: close qwinci.jpg - Image Viewer
 wm: open Packages
-script: packages window lists react-reconciler, js-chess-engine, ipaddr.js, fast-png, react, iobuffer, restructure, scheduler, fflate, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
+script: packages window lists react-reconciler, jpeg-js, js-chess-engine, ipaddr.js, fast-png, react, iobuffer, restructure, scheduler, fflate, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
 terminal: ├── react-reconciler@0.34.0  MIT, 443.4 KiB
+terminal: ├── jpeg-js@0.4.4  BSD-3-Clause, 64.2 KiB
 terminal: ├── js-chess-engine@1.0.3  MIT, 46 KiB
 terminal: ├── ipaddr.js@2.5.0  MIT, 27.9 KiB
 terminal: ├── fast-png@8.0.0  MIT, 27 KiB

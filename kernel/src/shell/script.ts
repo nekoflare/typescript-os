@@ -301,6 +301,10 @@ const STEPS: Step[] = [
   () => doubleClick("icon-file-czapek.png"),
   () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
   () => click("win-imageview-close"),
+  // A JPEG (decoded by jpeg-js).
+  () => doubleClick("icon-file-qwinci.jpg"),
+  () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
+  () => click("win-imageview-close"),
   // Every npm package in the kernel, from the start menu and the terminal.
   ...fromMenu("packages"),
   () => {

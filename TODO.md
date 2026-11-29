@@ -86,7 +86,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 ## Images and Image Viewer
 
 - [x] Pictures in the kernel (`kernel/images/`, embedded by `platform/images.c`, `imageFile(id)`; names in `src/image.ts`'s `IMAGE_FILES`), PNGs decoded in JS by fast-png (with fflate and iobuffer: jsosc needed nothing new) into premultiplied surfaces, shrunk by a box filter (`fitSurface`). The desktop shows each file as an icon with its 32x32 thumbnail; double-clicking opens Image Viewer (`shell/apps/imageview.tsx`) with it, fitted to the window (never enlarged), size in a status bar. Apps get what they were opened with as `arg` (`wm.open(app, arg)`)
-- [ ] PNG only: no JPEG (jpeg-js?), GIF (omggif?) or BMP yet
+- [x] JPEG by jpeg-js (`decodeJpeg`, with `useTArray` so it never makes a Buffer; jsosc needed nothing new; `intrinsics.d.ts` declares a type-only `Buffer` for its typings). `qwinci.jpg` is on the desktop. Baseline only so far seen; progressive JPEGs untested, CMYK/gray go through jpeg-js's own conversion, EXIF orientation ignored
+- [ ] No GIF (omggif?) or BMP yet
 - [ ] No filesystem: pictures are built into the kernel; adding one means editing images.c's `IMAGE_FILES` and image.ts's list. Nothing opens images from HTTP yet (like `aplay`)
 - [ ] tRNS color keys of gray/RGB PNGs are ignored (indexed ones work); APNG shows only its default image; gamma/ICC ignored
 - [ ] Viewer: no zoom, pan, next/previous, or checkerboard behind transparency; the box filter reruns on every resize step; thumbnails are decoded at desktop start (once, then cached)

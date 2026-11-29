@@ -1,12 +1,13 @@
 // Pictures: the image files the kernel carries (platform/images.c), decoded
-// in JavaScript into surfaces fb.ts can draw. PNG only for now, by fast-png
-// (an npm package, compiled by jsosc like the rest).
+// in JavaScript into surfaces fb.ts can draw: PNG by fast-png, JPEG by
+// jpeg-js (npm packages, compiled by jsosc like the rest).
 import { decode, convertIndexedToRgb } from "fast-png";
+import jpeg from "jpeg-js";
 import { imageFile, print } from "jsos:intrinsics";
 import type { Surface } from "./fb";
 
 /** The image files, in platform/images.c's IMAGE_FILES order. */
-export const IMAGE_FILES = ["czapek.png"] as const;
+export const IMAGE_FILES = ["czapek.png", "qwinci.jpg"] as const;
 
 /** File `name`'s bytes (a view of .rodata: never write it), or undefined. */
 export function imageBytes(name: string): Uint8Array | undefined {
@@ -52,6 +53,20 @@ export function decodePng(bytes: Uint8Array): Surface {
     out[i] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
   }
   return { pixels: out, width, height };
+}
+
+/** A JPEG as a surface (opaque, 0xFFRRGGBB). Throws (jpeg-js's errors) on a file it can't read. */
+export function decodeJpeg(bytes: Uint8Array): Surface {
+  const img = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
+  const { width, height, data } = img;
+  const out = new Uint32Array(width * height);
+  for (let i = 0, j = 0; i < out.length; i++, j += 4) out[i] = (0xff000000 | (data[j] << 16) | (data[j + 1] << 8) | data[j + 2]) >>> 0;
+  return { pixels: out, width, height };
+}
+
+/** The picture in `bytes`, whichever format (by its magic number). */
+export function decodeImage(bytes: Uint8Array): Surface {
+  return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
 }
 
 /** 1, 2 or 4-bit gray (rows padded to whole bytes) as one 0-255 byte a pixel. */
@@ -122,7 +137,7 @@ export function loadImage(name: string): Surface | null {
     s = null;
     if (bytes !== undefined)
       try {
-        s = decodePng(bytes);
+        s = decodeImage(bytes);
       } catch (e) {
         print(`image: ${name}: ${e instanceof Error ? e.message : String(e)}`);
       }

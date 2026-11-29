@@ -172,3 +172,6 @@ declare module "jsos:intrinsics" {
   /** Stops sampling and prints the counts ("profile: rip count", hex) for tools/profile.py. */
   export function profileDump(): void;
 }
+
+// jpeg-js's types mention node's Buffer; the kernel never makes one (it decodes with `useTArray`).
+declare type Buffer = Uint8Array;
