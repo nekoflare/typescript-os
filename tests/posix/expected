@@ -1,0 +1,86 @@
+--- cpu (interpreted)
+integers: 481fb96e4107b79
+double: 3ff01b19424d92f2
+sum: 4141a3f0211f3b32
+float: 490bbea3
+nan: 7ff8000000000000
+atomics: 15071
+small: 80000003
+wrote: 11
+wrote: 22
+wrote: 33
+ended with 0
+--- process (interpreted)
+waited: 1
+status: 3840
+global: 1
+piped: 45
+no children: -10
+signals: 10
+blocked: 1012
+unblocked: 101210
+fault: 11
+exec: new program
+exec status: 42
+Jello, file
+unlinked: 0
+not there: -2
+shared: 77
+thread: 1
+counted: 2000
+bad call: -38
+bad address: -14
+ended with 3
+--- vector (interpreted)
+copies: ab10cfc38d283293
+strings: ab10cfc38d2885db
+sum: 4940100
+most: 34601
+odd: 9900
+longs: 84c21aee951c3f8e
+floats: 46288
+shorts: e2ec94e4cad9de1
+ended with 0
+--- cpu (jit)
+integers: 481fb96e4107b79
+double: 3ff01b19424d92f2
+sum: 4141a3f0211f3b32
+float: 490bbea3
+nan: 7ff8000000000000
+atomics: 15071
+small: 80000003
+wrote: 11
+wrote: 22
+wrote: 33
+ended with 0
+--- process (jit)
+waited: 1
+status: 3840
+global: 1
+piped: 45
+no children: -10
+signals: 10
+blocked: 1012
+unblocked: 101210
+fault: 11
+exec: new program
+exec status: 42
+Jello, file
+unlinked: 0
+not there: -2
+shared: 77
+thread: 1
+counted: 2000
+bad call: -38
+bad address: -14
+ended with 3
+--- vector (jit)
+copies: ab10cfc38d283293
+strings: ab10cfc38d2885db
+sum: 4940100
+most: 34601
+odd: 9900
+longs: 84c21aee951c3f8e
+floats: 46288
+shorts: e2ec94e4cad9de1
+ended with 0

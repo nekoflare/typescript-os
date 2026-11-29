@@ -11,6 +11,7 @@ to native code through LLVM IR.
 - `runtime/tests/` — C unit tests for the runtime (each defines `jsos_main`)
 - `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message, e.g. `Uncaught TypeError: ...` for an uncaught exception). Each runs on the host and, as a kernel of its own, in QEMU, with the same output
 - `ports/` — the userland: GNU programs for `riscv64-tsos-mlibc`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
+- `tests/posix/` — riscv64 programs the POSIX kernel must run as Linux does, on the host, interpreted and by the JIT (`expected` is what they print under qemu-riscv64)
 - `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
 - `TODO.md` — everything missing, known bugs and open decisions
 
@@ -19,7 +20,7 @@ to native code through LLVM IR.
     cd compiler
     cargo run -- input.js -o out.ll
     clang -O2 -march=x86-64-v3 out.ll ../runtime/src/ops.c ../runtime/src/jsstring.c ../runtime/src/object.c ../runtime/src/function.c ../runtime/src/builtins.c ../runtime/src/map.c ../runtime/src/exception.c ../runtime/src/symbol.c ../runtime/src/math.c ../runtime/src/regexp.c ../runtime/src/iterator.c ../runtime/src/number.c ../runtime/src/numparse.c ../runtime/src/jsmath.c ../runtime/src/global.c ../runtime/src/typedarray.c ../runtime/src/gc.c ../runtime/src/host.c -o out
-    cargo test          # runs tests/cases/*.js (also on aarch64 and riscv64, with qemu-user), tests/errors/*.js, runtime/tests/*.c and boots the kernel
+    cargo test          # runs tests/cases/*.js (also on aarch64 and riscv64, with qemu-user), tests/errors/*.js, runtime/tests/*.c, tests/posix/ and boots the kernel
 
 The kernel (needs clang, ld.lld, xorriso, curl and QEMU with KVM on an x86-64-v3 host; the first build downloads Limine's binary release into `kernel/build/`):
 

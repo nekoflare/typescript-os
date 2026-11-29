@@ -463,6 +463,10 @@ function execve(t: Thread, dirfd: number, pathAt: number, argvAt: number, envAt:
 
 function clone(t: Thread, cpu: Cpu): number {
   const k = t.kernel;
+  /** (Where it can't be written, nothing is.) */
+  const putTid = (n: Thread, addr: number, tid: number): void => {
+    n.proc.space.write(addr, new Struct(4).u32(0, tid).bytes);
+  };
   const p = t.proc;
   const flags = ulong(cpu, 0);
   const stack = ulong(cpu, 1);
@@ -479,8 +483,8 @@ function clone(t: Thread, cpu: Cpu): number {
     n.cpu.setReg(10, 0);
     if (stack !== 0) n.cpu.setReg(2, stack);
     if (flags & CLONE_SETTLS) n.cpu.setReg(4, tls);
-    if (flags & CLONE_PARENT_SETTID) t.writeU32(ptid, tid);
-    if (flags & CLONE_CHILD_SETTID) t.writeU32(ctid, tid);
+    if (flags & CLONE_PARENT_SETTID) putTid(t, ptid, tid);
+    if (flags & CLONE_CHILD_SETTID) putTid(t, ctid, tid);
     if (flags & CLONE_CHILD_CLEARTID) n.clearTid = ctid;
     n.mask = t.mask;
     k.enqueue(n);
@@ -504,8 +508,8 @@ function clone(t: Thread, cpu: Cpu): number {
   n.mask = t.mask;
   n.altStack = { ...t.altStack };
   n.name = t.name;
-  if (flags & CLONE_PARENT_SETTID) t.writeU32(ptid, child.pid);
-  if (flags & CLONE_CHILD_SETTID) n.writeU32(ctid, child.pid);
+  if (flags & CLONE_PARENT_SETTID) putTid(t, ptid, child.pid);
+  if (flags & CLONE_CHILD_SETTID) putTid(n, ctid, child.pid);
   if (flags & CLONE_CHILD_CLEARTID) n.clearTid = ctid;
   k.enqueue(n);
   if (flags & CLONE_VFORK) {
