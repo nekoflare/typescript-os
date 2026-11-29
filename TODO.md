@@ -319,7 +319,8 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] Exact ECMAScript `Number::toString` (radix 10) in freestanding `number.c`: shortest round-trip digits via Burger & Dybvig on bignums (fuzzed against node on ~450k values)
 - [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
 - [x] `Number.prototype.toString(radix)` for safe integers
-- [ ] `toString(radix)` of non-integers (traps), `toFixed`/`toPrecision`/`toExponential`
+- [x] `Number.prototype.toFixed`, exact
+- [ ] `toString(radix)` of non-integers (traps), `toPrecision`/`toExponential`
 - [ ] `print` writes ToString(v), so `print(-0)` gives `0` and `print([1, 2])` gives `1,2` where node's `console.log` gives `-0` and `[ 1, 2 ]`
 - [x] Kernel C build: `memcpy`/`memset`/`memmove`/`memcmp` in `kernel/platform/libc.c`; `-fno-stack-protector`, `-fno-math-errno` (else `__builtin_fma` becomes a call to `fma`)
 - [x] Own `fmod` and `pow` in freestanding `jsmath.c` (no libm; the test build no longer links `-lm`). `fmod` is exact (0 mismatches vs node on ~700k pairs); `pow` is musl's Arm pow

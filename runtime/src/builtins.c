@@ -1181,6 +1181,15 @@ NATIVE(number_to_string, "toString", 1) {
   }
   return jsos_string_latin1((const uint8_t *)buf, (uint32_t)n);
 }
+NATIVE(number_to_fixed, "toFixed", 1) {
+  double d = this_number(self, "Number.prototype.toFixed");
+  double f = jsos_to_integer(ARG(0));
+  if (!(f >= 0 && f <= 100)) jsos_throw_message("RangeError: toFixed() digits argument must be between 0 and 100");
+  if (d != d || __builtin_fabs(d) >= 1e21) return jsos_to_string(jsos_num(d));
+  char buf[JSOS_TO_FIXED_BUF];
+  size_t n = jsos_number_to_fixed(d, (int)f, buf);
+  return jsos_string_latin1((const uint8_t *)buf, (uint32_t)n);
+}
 NATIVE(number_is_integer, "isInteger", 1) {
   jsval v = ARG(0);
   if (!js_is_number(v)) return JS_FALSE;
@@ -1394,6 +1403,7 @@ void jsos_runtime_init(void) {
   jsos_method(string, &string_from_code_point_desc);
 
   jsos_method(jsos_proto_number, &number_to_string_desc);
+  jsos_method(jsos_proto_number, &number_to_fixed_desc);
   jsos_method(jsos_proto_number, &number_value_of_desc);
   jsval number = jsos_global_Number = jsos_make_constructor(&number_call_desc, jsos_proto_number);
   jsos_method(number, &number_is_integer_desc);

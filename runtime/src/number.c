@@ -235,3 +235,81 @@ size_t jsos_number_to_string(double x, char *buf) {
   *p = 0;
   return (size_t)(p - buf);
 }
+
+// ---------------------------------------------------------------- toFixed
+
+// x >>= n.
+static void big_shr(big *a, int n) {
+  int words = n / 32, bits = n % 32;
+  for (int i = 0; i < BIG_WORDS; i++) {
+    uint32_t lo = i + words < BIG_WORDS ? a->w[i + words] : 0;
+    uint32_t hi = i + words + 1 < BIG_WORDS ? a->w[i + words + 1] : 0;
+    a->w[i] = bits ? (lo >> bits) | (hi << (32 - bits)) : lo;
+  }
+}
+
+static int big_bit(const big *a, int n) { return n < BIG_WORDS * 32 && (a->w[n / 32] >> (n % 32)) & 1; }
+
+static int big_is_zero(const big *a) {
+  for (int i = 0; i < BIG_WORDS; i++)
+    if (a->w[i]) return 0;
+  return 1;
+}
+
+// a /= d, returning the remainder.
+static uint32_t big_div_small(big *a, uint32_t d) {
+  uint64_t rem = 0;
+  for (int i = BIG_WORDS - 1; i >= 0; i--) {
+    uint64_t t = (rem << 32) | a->w[i];
+    a->w[i] = (uint32_t)(t / d);
+    rem = t % d;
+  }
+  return (uint32_t)rem;
+}
+
+size_t jsos_number_to_fixed(double x, int f, char *buf) {
+  char *p = buf;
+  if (x < 0) {
+    *p++ = '-';
+    x = -x;
+  }
+  // n = the integer nearest x * 10^f, the larger on a tie; x = m * 2^e exactly.
+  uint64_t bits;
+  __builtin_memcpy(&bits, &x, sizeof bits);
+  int biased = (int)(bits >> 52) & 0x7FF;
+  uint64_t m = bits & ((1ull << 52) - 1);
+  int e = biased ? biased - 1075 : -1074;
+  if (biased) m |= 1ull << 52;
+  // x < 10^21 < 2^70 and 10^f <= 10^100 < 2^333, so everything fits in 1280 bits.
+  big n;
+  big_set(&n, m);
+  big_mul_pow10(&n, f);
+  if (e >= 0) {
+    big_shl(&n, e);
+  } else {
+    int up = big_bit(&n, -e - 1);
+    if (-e >= BIG_WORDS * 32) big_set(&n, 0);
+    else big_shr(&n, -e);
+    if (up) {
+      big one;
+      big_set(&one, 1);
+      big_add(&n, &n, &one);
+    }
+  }
+  // Its decimal digits, at least f + 1 of them, least significant first.
+  char d[JSOS_TO_FIXED_BUF];
+  int k = 0;
+  while (!big_is_zero(&n)) {
+    uint32_t r = big_div_small(&n, 1000000000u);
+    int last = big_is_zero(&n);
+    for (int i = 0; i < 9 && (!last || r); i++, r /= 10) d[k++] = (char)('0' + r % 10);
+  }
+  while (k < f + 1) d[k++] = '0';
+  while (k > f) *p++ = d[--k];
+  if (f) {
+    *p++ = '.';
+    while (k) *p++ = d[--k];
+  }
+  *p = 0;
+  return (size_t)(p - buf);
+}

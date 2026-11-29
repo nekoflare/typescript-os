@@ -39,7 +39,6 @@ export function addSpans(name: string, ms: number, n: number, max: number): void
 export function report(): string[] {
   const rows = [...totals].sort((a, b) => b[1].ms - a[1].ms);
   totals.clear();
-  // (no toFixed yet: TODO.md)
-  const f = (x: number) => String(Math.round(x * 100) / 100);
+  const f = (x: number) => x.toFixed(2);
   return rows.map(([name, s]) => `${name}: ${f(s.ms)} ms in ${s.n}, ${f(s.ms / s.n)} avg, ${f(s.max)} max`);
 }

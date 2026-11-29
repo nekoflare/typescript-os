@@ -11,6 +11,14 @@
 // into buf (at least JSOS_NUMBER_BUF bytes) and returns its length.
 size_t jsos_number_to_string(double x, char *buf);
 
+// The longest toFixed output: a sign, 21 integer digits, the point and 100 decimals, plus NUL.
+#define JSOS_TO_FIXED_BUF 128
+
+// ECMAScript Number.prototype.toFixed's digits for a finite |x| < 1e21 and
+// 0 <= f <= 100. Writes a NUL-terminated string into buf (at least
+// JSOS_TO_FIXED_BUF bytes) and returns its length.
+size_t jsos_number_to_fixed(double x, int f, char *buf);
+
 // ECMAScript StringToNumber of `len` UTF-16 code units, stored one byte each
 // (Latin-1) or, if `wide`, two. NaN when the text isn't a number.
 double jsos_number_parse(const void *units, size_t len, int wide);
