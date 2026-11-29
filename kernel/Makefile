@@ -1,6 +1,6 @@
-# Builds the kernel: TypeScript --tsc--> JS --esbuild--> one JS file with the
-# npm packages it imports --jsosc--> LLVM IR --clang--> ELF, then a Limine ISO
-# bootable from BIOS and UEFI.
+# Builds the kernel: TypeScript --tsc--> JS --esbuild--> the kernel's modules
+# and the npm packages they import, a JS file each --jsosc--> LLVM IR each
+# --clang, ThinLTO--> ELF, then a Limine ISO bootable from BIOS and UEFI.
 #
 # ARCH=x86_64 (the default) builds into build/. ARCH=aarch64 or riscv64 build
 # into build/ARCH/, an ISO for UEFI only, which `make run` boots in QEMU's
@@ -22,7 +22,7 @@
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
-# Needs clang, ld.lld, llvm-split, llvm-objcopy (the Image), xorriso,
+# Needs clang, ld.lld, llvm-objcopy (the Image), xorriso,
 # qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
 # and `npm install` here for tsc and esbuild. Limine comes from its binary
 # release, downloaded into build/.
@@ -137,7 +137,9 @@ build/js/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json
 $(JSOSC): FORCE
 	$(BUILD_JSOSC)
 
-# jsosc compiles a single module, so esbuild bundles the imported packages in.
+# esbuild resolves the imports, npm packages included, for jsosc, which
+# sees only ES modules importing each other by relative paths (the options
+# here and in tools/modules.mjs are the same).
 # `platform=neutral`: no Node built-ins, which the kernel doesn't have.
 # `--inject`: the globals npm packages expect (setTimeout, console, ...) come
 # from src/globals.ts. Packages get their production builds.
@@ -154,45 +156,41 @@ $(B)/meta.json: build/js/main.js package-lock.json
 $(B)/packages.json: $(B)/meta.json tools/packages.mjs package-lock.json
 	node tools/packages.mjs $< > $@
 
-$(B)/bundle.js: build/js/main.js package-lock.json $(B)/packages.json
-	$(ESBUILD) --define:__JSOS_PACKAGES__="$$(cat $(B)/packages.json)" --outfile=$@
-
-$(B)/main.ll: $(B)/bundle.js $(JSOSC)
-	$(JSOSC) --arch $(ARCH) $< -o $@
-
-# main.ll is the whole kernel in one module (~60 MB of IR), which clang -O2
-# takes ~50 s over on one core. So llvm-split cuts it into MAIN_SPLIT modules,
-# clang compiles them in parallel to ThinLTO bitcode, and ld -r's ThinLTO
-# optimizes and generates code for them in parallel into main.o (~15 s), with
-# functions imported across modules for inlining. Plain split modules lose
-# that inlining (`make perf`'s session took 1040 ms instead of 700); with
-# ThinLTO's default import limit (100 instructions) it's 735 ms, with 1000 the
-# same as whole. MAIN_SPLIT=1 compiles it whole.
+# The kernel's modules, compiled one at a time (make -j runs them in
+# parallel, and an edit recompiles only the modules whose code changed):
+# tools/modules.mjs cuts the bundle into $(B)/mods/ID.js, one per module
+# (an import cycle's modules share one), and lists them in $(B)/mods.mk;
+# jsosc compiles each to IR (`--module-id`; main is the `--entry`), clang
+# each to ThinLTO bitcode, and ld -r's ThinLTO optimizes and generates code
+# for them in parallel into main.o, with functions imported across modules
+# for inlining (an import limit of 1000 instructions: with the default 100,
+# `make perf`'s session took 5% longer). Its cache keeps the code of
+# modules that didn't change.
 #
 # ThinLTO's code generation sees none of clang's flags, so the CPU and code
 # model go to it through -mllvm (jsosc's functions carry noredzone and the
-# frame pointer themselves). main-split.cfg changes with MAIN_SPLIT, so
-# main.o follows.
-MAIN_SPLIT ?= 16
-LLVM_SPLIT ?= llvm-split
-MAIN_SPLIT_DIR := $(B)/main-split
-THINLTO_FLAGS := $(THINLTO_ARCH) -mllvm -import-instr-limit=1000
+# frame pointer themselves).
+THINLTO_FLAGS := $(THINLTO_ARCH) -mllvm -import-instr-limit=1000 --thinlto-cache-dir=$(B)/thinlto-cache
 
-$(B)/main-split.cfg: FORCE
-	@mkdir -p $(@D)
-	@echo '$(MAIN_SPLIT)' | cmp -s - $@ || echo '$(MAIN_SPLIT)' > $@
+# Rewritten whenever the bundle's inputs change; mods.mk only when the list
+# of modules does (and each ID.js only when its code does).
+$(B)/mods.mk: build/js/main.js package-lock.json $(B)/packages.json tools/modules.mjs
+	@mkdir -p $(B)/mods
+	node tools/modules.mjs $(B)/mods $(ARCH) $(B)/packages.json
+	@touch $@
+-include $(B)/mods.mk
+MOD_OBJS := $(MODULES:%=$(B)/mods/%.o)
 
-$(B)/main.o: $(B)/main.ll $(B)/main-split.cfg
-ifeq ($(MAIN_SPLIT),1)
-	$(CLANG) $(CFLAGS) -c $< -o $@
-else
-	rm -rf $(MAIN_SPLIT_DIR)
-	mkdir -p $(MAIN_SPLIT_DIR)
-	$(LLVM_SPLIT) -j $(MAIN_SPLIT) $< -o $(MAIN_SPLIT_DIR)/part
-	ls $(MAIN_SPLIT_DIR)/part* | xargs -P $(MAIN_SPLIT) -I{} $(CLANG) $(CFLAGS) -flto=thin -c -x ir {} -o {}.o
-	$(LINKER) -r $(THINLTO_FLAGS) $(MAIN_SPLIT_DIR)/part*.o -o $@
-	rm -rf $(MAIN_SPLIT_DIR)
-endif
+$(B)/mods/%.js: $(B)/mods.mk ;
+
+$(B)/mods/%.ll: $(B)/mods/%.js $(JSOSC)
+	$(JSOSC) --arch $(ARCH) --module-id $* $(if $(filter main,$*),--entry) $< -o $@
+
+$(B)/mods/%.o: $(B)/mods/%.ll
+	$(CLANG) $(CFLAGS) -flto=thin -c -x ir $< -o $@
+
+$(B)/main.o: $(MOD_OBJS)
+	$(LINKER) -r $(THINLTO_FLAGS) $(MOD_OBJS) -o $@
 
 $(B)/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)

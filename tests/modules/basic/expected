@@ -1,0 +1,11 @@
+log runs once
+counter runs
+points runs
+cycle-b runs function ping
+cycle-a runs
+main runs
+0 0
+2 2
+3 4 7
+main tagged
+pong

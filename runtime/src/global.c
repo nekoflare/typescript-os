@@ -93,3 +93,27 @@ void jsos_global_set(jsval key, jsval v, const char *msg) {
   if (!jsos_has_property(jsos_global_object, key)) jsos_throw_message(msg);
   jsos_set(jsos_global_object, key, v);
 }
+
+// ---------------------------------------------------------------- modules
+//
+// A program jsosc compiled one module at a time: each module puts a record
+// in the `jsos_modules` section (its string literals, and the function
+// that makes its top-level functions' objects), and the entry's jsos_main
+// calls this before evaluating the entry. All the literals are interned
+// before the runtime's own strings (as for a whole program), and every
+// module's functions exist before any module's code runs, as with ES module
+// instantiation (an import cycle may call a function before its module ran).
+
+struct jsos_module {
+  const uint64_t *literals;
+  void (*instantiate)(void);
+};
+extern const struct jsos_module __start_jsos_modules[] __attribute__((weak));
+extern const struct jsos_module __stop_jsos_modules[] __attribute__((weak));
+
+
+void jsos_modules_start(void) {
+  for (const struct jsos_module *m = __start_jsos_modules; m < __stop_jsos_modules; m++) jsos_intern_literals(m->literals);
+  jsos_runtime_init();
+  for (const struct jsos_module *m = __start_jsos_modules; m < __stop_jsos_modules; m++) m->instantiate();
+}

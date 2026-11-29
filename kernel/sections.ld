@@ -18,6 +18,12 @@
         __stop_jsos_roots = .;
     } :data
 
+    /* One record per compiled JS module (jsosc's module mode), walked by
+       jsos_modules_start (runtime/src/global.c). */
+    jsos_modules : {
+        KEEP(*(jsos_modules))
+    } :data
+
     /* Last in :data so its zeros aren't stored in the file. */
     .bss : { *(.bss .bss.*) *(COMMON) } :data
 

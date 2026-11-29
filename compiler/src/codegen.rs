@@ -847,9 +847,9 @@ struct Coro {
 
 impl FnCtx {
     /// Top-level code. Declarations in its outermost scope become globals.
-    fn new_main(module_globals: HashMap<String, String>, boxed: HashSet<String>, symbols: Rc<Symbols>) -> Self {
+    fn new_main(signature: String, module_globals: HashMap<String, String>, boxed: HashSet<String>, symbols: Rc<Symbols>) -> Self {
         Self {
-            fb: FunctionBuilder::new("void @jsos_main()".into()),
+            fb: FunctionBuilder::new(signature),
             scopes: vec![HashMap::new()],
             loops: vec![],
             pending_labels: vec![],
@@ -1013,6 +1013,16 @@ pub struct Compiler<'s> {
     /// Inline caches made so far (`@.ic.N`, one per `o.name` site).
     next_ic: usize,
     arch: Arch,
+    /// Compiling one module of several (see "modules"): its ID, and whether
+    /// it's the entry (which defines `jsos_main`). None: a whole program.
+    module_id: Option<String>,
+    entry: bool,
+    /// Exported names of each exported top-level binding (by local name).
+    exports: HashMap<String, Vec<String>>,
+    /// Modules this one imports, in the order it imports them.
+    deps: Vec<String>,
+    /// Imported bindings' globals declared so far.
+    imported_globals: HashSet<String>,
 }
 
 fn c(bits: u64) -> String {
@@ -1034,7 +1044,20 @@ impl<'s> Compiler<'s> {
             intrinsic_descs: HashMap::new(),
             next_fn: 0,
             next_ic: 0,
+            module_id: None,
+            entry: false,
+            exports: HashMap::new(),
+            deps: Vec::new(),
+            imported_globals: HashSet::new(),
         }
+    }
+
+    /// Compile as module `id` of a program of several (`entry`: the one
+    /// `jsos_main` starts), instead of as a whole program.
+    pub fn module(mut self, id: String, entry: bool) -> Self {
+        self.module_id = Some(id);
+        self.entry = entry;
+        self
     }
 
     /// Bindings that can't live in numeric slots: boxed or volatile ones.
@@ -1057,6 +1080,9 @@ impl<'s> Compiler<'s> {
             self.module.declare(&format!("@jsos_global_{g} = external global i64"));
         }
         self.symbols = Rc::new(Symbols::analyze(program, self.scoping));
+        if self.module_id.is_some() {
+            self.collect_exports(program)?;
+        }
 
         // Pass 1: imports and (hoisted) top-level function declarations.
         // Each gets a global holding its function object, made at start-up.
@@ -1079,6 +1105,12 @@ impl<'s> Compiler<'s> {
             }
         }
         self.register_module_bindings(program);
+        for (local, names) in &self.exports {
+            let exportable = self.module_bindings.get(local).is_some_and(|b| b.ptr.starts_with("@\"jsx."));
+            if !exportable {
+                return err(program.span, format!("export `{}`: re-exporting an import, or exporting nothing declared here, is unsupported", names[0]));
+            }
+        }
 
         // Pass 2: top-level function bodies.
         for stmt in &program.body {
@@ -1093,7 +1125,12 @@ impl<'s> Compiler<'s> {
         // Pass 3: remaining top-level code becomes `jsos_main`.
         let mut nested = NestedNames(HashSet::new());
         nested.visit_program(program);
+        let signature = match &self.module_id {
+            Some(id) => format!("void @\"jsbody.{id}\"()"),
+            None => "void @jsos_main()".into(),
+        };
         let mut cx = FnCtx::new_main(
+            signature,
             self.module_bindings.iter().map(|(n, b)| (n.clone(), b.ptr.clone())).collect(),
             nested.0,
             self.symbols.clone(),
@@ -1109,20 +1146,23 @@ impl<'s> Compiler<'s> {
             b.volatile = b.sym.is_some_and(|s| self.symbols.is_volatile(s));
             cx.scopes[0].insert(name.clone(), b);
         }
-        // The program's literals are interned before the runtime's own
-        // strings, so `o.push` finds the property by the literal's address.
-        cx.fb.emit("call void @jsos_intern_literals(ptr @jsos.literals)");
-        cx.fb.emit("call void @jsos_runtime_init()");
-        for (global, desc) in &startup {
-            let f = cx.fb.value(&format!("call i64 @jsos_closure_new(ptr {desc}, i64 {})", c(UNDEFINED)));
-            cx.fb.emit(&format!("store i64 {f}, ptr {global}"));
+        if self.module_id.is_none() {
+            cx.fb.external = true;
+            // The program's literals are interned before the runtime's own
+            // strings, so `o.push` finds the property by the literal's address.
+            cx.fb.emit("call void @jsos_intern_literals(ptr @jsos.literals)");
+            cx.fb.emit("call void @jsos_runtime_init()");
+            for (global, desc) in &startup {
+                let f = cx.fb.value(&format!("call i64 @jsos_closure_new(ptr {desc}, i64 {})", c(UNDEFINED)));
+                cx.fb.emit(&format!("store i64 {f}, ptr {global}"));
+            }
         }
         hoist_vars(&mut cx, &program.body);
         let rest: Vec<&Statement> = program.body.iter().filter(|s| top_level_function(s).is_none()).collect();
         self.predeclare(&mut cx, &rest, Init::No)?;
         for stmt in &program.body {
             match stmt {
-                Statement::ImportDeclaration(_) => {}
+                Statement::ImportDeclaration(_) | Statement::ExportNamedDeclaration(_) => {}
                 _ if top_level_function(stmt).is_some() => {}
                 Statement::ExportDeclaration(e) => match &e.declaration {
                     Declaration::VariableDeclaration(v) => self.var_decl(&mut cx, v)?,
@@ -1132,16 +1172,124 @@ impl<'s> Compiler<'s> {
                 _ => self.stmt(&mut cx, stmt)?,
             }
         }
-        // As node does after the main module: the jobs it queued run, and a
-        // rejection nobody handled ends the program.
-        cx.fb.emit("call void @jsos_run_jobs_at_exit()");
+        if self.module_id.is_none() {
+            // As node does after the main module: the jobs it queued run, and a
+            // rejection nobody handled ends the program.
+            cx.fb.emit("call void @jsos_run_jobs_at_exit()");
+        }
         self.module.add_function(cx.fb.finish("ret void"));
+        if self.module_id.is_some() {
+            self.module_functions_of(&startup);
+        }
 
         Ok(self.module.finish())
     }
 
+    // ------------------------------------------------------------ modules
+    //
+    // A program compiled one module at a time (`Compiler::module`): ES
+    // modules as a bundler leaves them, importing and exporting bindings
+    // between each other. An exported top-level binding's global is
+    // `@"jsx.ID.NAME"` (more names: aliases of it), and an importing module
+    // reads that global directly: a live binding, `HOLE` until the
+    // exporter's declaration runs. Each module defines
+    //
+    // - `jsinst.ID`: makes its top-level functions' objects (so they are
+    //   hoisted across modules, as module instantiation does);
+    // - `jsinit.ID`: evaluates it, once: the modules it imports first, in
+    //   order, then its body (`jsbody.ID`);
+    // - `jsmod.ID`, in the `jsos_modules` section: its literals and
+    //   `jsinst.ID`, for jsos_modules_start (runtime/src/global.c), which
+    //   the entry's `jsos_main` calls before evaluating the entry.
+
+    /// The exported names of each local binding: `export { a, b as c }` and
+    /// `export` declarations.
+    fn collect_exports(&mut self, program: &Program) -> Result<()> {
+        for stmt in &program.body {
+            match stmt {
+                Statement::ExportNamedDeclaration(e) => {
+                    for s in &e.specifiers {
+                        self.exports.entry(s.local.name().to_string()).or_default().push(s.exported.name().to_string());
+                    }
+                }
+                Statement::ExportDeclaration(_) => {
+                    let mut names: Vec<String> = lexical_names(stmt).into_iter().map(|(_, n, _)| n).collect();
+                    names.extend(var_names(std::slice::from_ref(stmt)).into_iter().map(|(_, n)| n));
+                    if let Some(f) = top_level_function(stmt) {
+                        names.push(f.id.as_ref().unwrap().name.to_string());
+                    }
+                    for n in names {
+                        self.exports.entry(n.clone()).or_default().push(n);
+                    }
+                }
+                Statement::ExportDefaultDeclaration(e) => return err(e.span, "default exports are unsupported (the bundler leaves none)"),
+                Statement::ExportAllDeclaration(e) => return err(e.span, "`export *` is unsupported (the bundler leaves none)"),
+                Statement::ExportFromDeclaration(e) => return err(e.span, "`export ... from` is unsupported (the bundler leaves none)"),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// `jsinst.ID`, `jsinit.ID`, `jsmod.ID` and, for the entry, `jsos_main`.
+    fn module_functions_of(&mut self, startup: &[(String, String)]) {
+        let id = self.module_id.clone().unwrap();
+        let mut inst = FunctionBuilder::new(format!("void @\"jsinst.{id}\"()"));
+        for (global, desc) in startup {
+            let f = inst.value(&format!("call i64 @jsos_closure_new(ptr {desc}, i64 {})", c(UNDEFINED)));
+            inst.emit(&format!("store i64 {f}, ptr {global}"));
+        }
+        self.module.add_function(inst.finish("ret void"));
+
+        let flag = format!("@\"jsinit.done.{id}\"");
+        self.module.add_global(format!("{flag} = internal global i1 false"));
+        let mut init = FunctionBuilder::new(format!("void @\"jsinit.{id}\"()"));
+        init.external = true;
+        let done = init.value(&format!("load i1, ptr {flag}"));
+        let (go_l, done_l) = (init.label("go"), init.label("done"));
+        init.terminate(&format!("br i1 {done}, label %{done_l}, label %{go_l}"));
+        init.block(&go_l);
+        init.emit(&format!("store i1 true, ptr {flag}"));
+        for dep in &self.deps {
+            if *dep != id {
+                self.module.declare(&format!("declare void @\"jsinit.{dep}\"()"));
+                init.emit(&format!("call void @\"jsinit.{dep}\"()"));
+            }
+        }
+        init.emit(&format!("call void @\"jsbody.{id}\"()"));
+        init.terminate(&format!("br label %{done_l}"));
+        init.block(&done_l);
+        self.module.add_function(init.finish("ret void"));
+
+        let record = format!("@\"jsmod.{id}\"");
+        self.module.add_global(format!(
+            "{record} = internal constant {{ ptr, ptr }} {{ ptr @jsos.literals, ptr @\"jsinst.{id}\" }}, section \"jsos_modules\", align 8"
+        ));
+        self.module.add_global(format!("@llvm.used = appending global [1 x ptr] [ptr {record}], section \"llvm.metadata\""));
+
+        if self.entry {
+            self.module.declare("declare void @jsos_modules_start()");
+            let mut main = FunctionBuilder::new("void @jsos_main()".into());
+            main.external = true;
+            main.emit("call void @jsos_modules_start()");
+            main.emit(&format!("call void @\"jsinit.{id}\"()"));
+            // As node does after the main module: the jobs it queued run,
+            // and a rejection nobody handled ends the program.
+            main.emit("call void @jsos_run_jobs_at_exit()");
+            self.module.add_function(main.finish("ret void"));
+        }
+    }
+
     /// Global storage for a top-level name.
     fn module_global(&mut self, name: &str, value: u64) -> String {
+        if let (Some(id), Some(names)) = (&self.module_id, self.exports.get(name)) {
+            let ptr = format!("@\"jsx.{id}.{}\"", llvm_name_part(&names[0]));
+            self.module.add_global(format!("{ptr} = global i64 {}, section \"jsos_roots\", align 8", c(value)));
+            for extra in &names[1..] {
+                self.module.add_global(format!("@\"jsx.{id}.{}\" = alias i64, ptr {ptr}", llvm_name_part(extra)));
+            }
+            return ptr;
+        }
         let ptr = format!("@\"jsv.{name}\"");
         // The `jsos_roots` section is how the GC finds these (runtime/src/gc.c).
         self.module.add_global(format!("{ptr} = internal global i64 {}, section \"jsos_roots\", align 8", c(value)));
@@ -1154,10 +1302,7 @@ impl<'s> Compiler<'s> {
     /// calls do: an intrinsic another architecture lacks can be imported.
     fn register_import(&mut self, import: &ImportDeclaration) -> Result<()> {
         if import.source.value.as_str() != Some(INTRINSICS_MODULE) {
-            return err(
-                import.span,
-                format!("imports other than \"{INTRINSICS_MODULE}\" must be resolved by the bundler"),
-            );
+            return self.register_module_import(import);
         }
         for spec in import.specifiers.iter().flatten() {
             let ImportDeclarationSpecifier::ImportSpecifier(s) = spec else {
@@ -1172,6 +1317,36 @@ impl<'s> Compiler<'s> {
             let direct = Some(Direct::Intrinsic(name, arity));
             let sym = Some(s.local.symbol_id());
             self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Yes, boxed: false, direct, volatile: false, numeric: false, view: None, int_slot: None, sym, int_range: None });
+            self.module_functions.insert(local);
+        }
+        Ok(())
+    }
+
+    /// `import { a, b as c } from "./m.js"` (or just `import "./m.js"`):
+    /// module m is evaluated first, and `c` reads m's global for `b`.
+    fn register_module_import(&mut self, import: &ImportDeclaration) -> Result<()> {
+        let Some(id) = &self.module_id else {
+            return err(import.span, format!("imports other than \"{INTRINSICS_MODULE}\" must be resolved by the bundler"));
+        };
+        let specifier = import.source.value.as_str().unwrap_or_default();
+        let Some(dep) = resolve_module(id, specifier) else {
+            return err(import.source.span, format!("cannot resolve `{specifier}`: only relative paths to .js modules"));
+        };
+        if !self.deps.contains(&dep) {
+            self.deps.push(dep.clone());
+        }
+        for spec in import.specifiers.iter().flatten() {
+            let ImportDeclarationSpecifier::ImportSpecifier(s) = spec else {
+                return err(spec.span(), "only named imports are supported between modules");
+            };
+            let ptr = format!("@\"jsx.{dep}.{}\"", llvm_name_part(s.imported.name().as_str()));
+            if self.imported_globals.insert(ptr.clone()) {
+                self.module.declare(&format!("{ptr} = external global i64"));
+            }
+            let local = s.local.name.to_string();
+            let sym = Some(s.local.symbol_id());
+            // `HOLE` until the exporter's declaration has run (an import cycle).
+            self.module_bindings.insert(local.clone(), Binding { ptr, constant: true, init: Init::Unknown, boxed: false, direct: None, volatile: false, numeric: false, view: None, int_slot: None, sym, int_range: None });
             self.module_functions.insert(local);
         }
         Ok(())
@@ -4334,4 +4509,39 @@ fn binary_op(op: BinaryOperator) -> Option<&'static str> {
         BinaryOperator::In => "in",
         BinaryOperator::Instanceof => "instanceof",
     })
+}
+
+/// The module `specifier` (relative, `.js`) names, imported by module `from`:
+/// module IDs are paths without `.js`, relative to the program's root.
+fn resolve_module(from: &str, specifier: &str) -> Option<String> {
+    if !(specifier.starts_with("./") || specifier.starts_with("../")) {
+        return None;
+    }
+    let path = specifier.strip_suffix(".js")?;
+    let mut parts: Vec<&str> = from.split('/').collect();
+    parts.pop(); // the importing module's own name
+    for p in path.split('/') {
+        match p {
+            "." | "" => {}
+            ".." => {
+                parts.pop()?;
+            }
+            p => parts.push(p),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// `s` inside a quoted LLVM name: `"` and `\\` (and other bytes outside
+/// printable ASCII) escaped.
+fn llvm_name_part(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("\\{b:02X}"));
+        }
+    }
+    out
 }

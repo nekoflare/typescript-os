@@ -20,6 +20,8 @@ pub struct ModuleBuilder {
     functions: Vec<String>,
     strings: HashMap<String, String>,
     js_strings: HashMap<Vec<u16>, String>,
+    /// The string literals' globals, in the order they were made.
+    js_string_names: Vec<String>,
 }
 
 impl ModuleBuilder {
@@ -45,11 +47,17 @@ impl ModuleBuilder {
     /// Intern a JS string constant: a static string cell (runtime/src/jsstring.c)
     /// holding these UTF-16 code units. Returns its global name. Writable:
     /// the runtime may flag it as the interned string for its contents.
+    ///
+    /// Named by its contents and `linkonce_odr` in a COMDAT, so every module
+    /// with the same literal links to one cell: literals are interned by
+    /// address (jsos_intern_literals), and a second cell with the same
+    /// contents would not be the canonical string.
     pub fn js_string(&mut self, units: &[u16]) -> String {
         if let Some(name) = self.js_strings.get(units) {
             return name.clone();
         }
-        let name = format!("@.jsstr.{}", self.js_strings.len());
+        let key = format!("jsstr.{}.{:032x}", units.len(), fnv1a_128(units));
+        let name = format!("@\"{key}\"");
         let len = units.len();
         // Latin-1 when every unit fits: the runtime relies on this (jsstring.c).
         let (kind, ty, data) = if units.iter().all(|&u| u <= 0xFF) {
@@ -61,10 +69,11 @@ impl ModuleBuilder {
         };
         let data = if len == 0 { "zeroinitializer".to_string() } else { data };
         self.globals.push(format!(
-            "{name} = private unnamed_addr global {{ i16, i16, i32, {ty} }} \
-             {{ i16 {kind}, i16 {CELL_STATIC}, i32 {len}, {ty} {data} }}, align 16"
+            "$\"{key}\" = comdat any\n{name} = linkonce_odr global {{ i16, i16, i32, {ty} }} \
+             {{ i16 {kind}, i16 {CELL_STATIC}, i32 {len}, {ty} {data} }}, comdat, align 16"
         ));
         self.js_strings.insert(units.to_vec(), name.clone());
+        self.js_string_names.push(name.clone());
         name
     }
 
@@ -85,8 +94,8 @@ impl ModuleBuilder {
         out += "\n";
         for g in &self.globals { out += g; out += "\n"; }
         // Every string literal, for jsos_intern_literals: the count, then the cells.
-        let n = self.js_strings.len();
-        let cells: Vec<String> = (0..n).map(|i| format!("ptr @.jsstr.{i}")).collect();
+        let n = self.js_string_names.len();
+        let cells: Vec<String> = self.js_string_names.iter().map(|g| format!("ptr {g}")).collect();
         out += &format!("@jsos.literals = private global {{ i64, [{n} x ptr] }} {{ i64 {n}, [{n} x ptr] [{}] }}, align 8\n", cells.join(", "));
         out += "\n";
         out += &self.functions.join("\n\n");
@@ -96,6 +105,19 @@ impl ModuleBuilder {
         out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #1 = { alwaysinline noredzone \"frame-pointer\"=\"all\" }\n";
         out
     }
+}
+
+/// FNV-1a over the code units' bytes, 128 bits: names string literals by
+/// their contents (a collision would merge two different literals).
+fn fnv1a_128(units: &[u16]) -> u128 {
+    const PRIME: u128 = 0x0000000001000000000000000000013B;
+    let mut h: u128 = 0x6c62272e07bb014262b821756295c58d;
+    for u in units {
+        for b in u.to_le_bytes() {
+            h = (h ^ b as u128).wrapping_mul(PRIME);
+        }
+    }
+    h
 }
 
 /// Bytes for an LLVM `c"..."` literal.
@@ -115,6 +137,9 @@ pub struct FunctionBuilder {
     signature: String,
     /// An LLVM coroutine (async functions): `presplitcoroutine`, for CoroSplit.
     pub coroutine: bool,
+    /// Visible outside the module (`jsos_main`, a module's evaluation
+    /// function); everything else is `internal`, so modules don't clash.
+    pub external: bool,
     allocas: Vec<String>,
     body: Vec<String>,
     next_id: usize,
@@ -123,7 +148,7 @@ pub struct FunctionBuilder {
 
 impl FunctionBuilder {
     pub fn new(signature: String) -> Self {
-        Self { signature, coroutine: false, allocas: vec![], body: vec![], next_id: 0, terminated: false }
+        Self { signature, coroutine: false, external: false, allocas: vec![], body: vec![], next_id: 0, terminated: false }
     }
 
     fn id(&mut self) -> usize {
@@ -203,7 +228,8 @@ impl FunctionBuilder {
             self.body.push(format!("  {default_terminator}"));
         }
         let attrs = if self.coroutine { "presplitcoroutine #0" } else { "#0" };
-        let mut out = format!("define {} {attrs} {{\nentry:\n", self.signature);
+        let linkage = if self.external { "" } else { "internal " };
+        let mut out = format!("define {linkage}{} {attrs} {{\nentry:\n", self.signature);
         for l in self.allocas.iter().chain(&self.body) { out += l; out += "\n"; }
         out += "}";
         out

@@ -1,0 +1,3 @@
+b: ReferenceError before a ran
+a: ReferenceError before a ran
+main: early

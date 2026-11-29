@@ -6,6 +6,11 @@
 //! Each `tests/errors/*.js` must be rejected by jsosc. Its first line is
 //! `// error LINE:COL: MESSAGE`, and stderr must contain `:LINE:COL: error: MESSAGE`.
 //!
+//! Each `tests/modules/NAME/` is a program of several ES modules: each
+//! `.js` file in it (and its subdirectories) is compiled on its own with
+//! `--module-id` (its path without `.js`; `main.js` is the `--entry`), they
+//! are linked together, and stdout must match `NAME/expected`.
+//!
 //! Each `runtime/tests/*.c` is a C program (defining `jsos_main`) linked with
 //! the runtime; it must exit successfully.
 //!
@@ -127,16 +132,25 @@ fn runtime_objects(t: Target) -> Result<&'static [PathBuf], String> {
 /// clang with libc natively, else compiled by clang and linked statically by
 /// ld.lld, with nothing else.
 fn link(t: Target, main_file: &Path, exe: &Path) -> Result<(), String> {
+    link_all(t, &[main_file.to_path_buf()], exe)
+}
+
+/// Like `link`, for several files (a program's modules).
+fn link_all(t: Target, files: &[PathBuf], exe: &Path) -> Result<(), String> {
     let objects = runtime_objects(t)?;
     let out = if t.native {
-        Command::new("clang").args(t.cflags()).arg("-o").arg(exe).arg(main_file).args(objects).output().unwrap()
+        Command::new("clang").args(t.cflags()).arg("-o").arg(exe).args(files).args(objects).output().unwrap()
     } else {
-        let o = exe.with_extension("o");
-        let out = Command::new("clang").args(t.cflags()).arg("-c").arg(main_file).arg("-o").arg(&o).output().unwrap();
-        if !out.status.success() {
-            return Err(format!("clang failed:\n{}", String::from_utf8_lossy(&out.stderr)));
+        let mut objs = Vec::new();
+        for (i, f) in files.iter().enumerate() {
+            let o = exe.with_extension(format!("{i}.o"));
+            let out = Command::new("clang").args(t.cflags()).arg("-c").arg(f).arg("-o").arg(&o).output().unwrap();
+            if !out.status.success() {
+                return Err(format!("clang failed:\n{}", String::from_utf8_lossy(&out.stderr)));
+            }
+            objs.push(o);
         }
-        Command::new("ld.lld").arg("-static").arg("-o").arg(exe).arg(&o).args(objects).output().unwrap()
+        Command::new("ld.lld").arg("-static").arg("-o").arg(exe).args(&objs).args(objects).output().unwrap()
     };
     if !out.status.success() {
         return Err(format!("linking failed:\n{}", String::from_utf8_lossy(&out.stderr)));
@@ -173,6 +187,55 @@ fn run_case(t: Target, js: &Path, out_dir: &Path) -> Result<(), String> {
     }
 
     let expected = std::fs::read_to_string(js.with_extension("expected")).unwrap_or_default();
+    let actual = String::from_utf8_lossy(&out.stdout);
+    if actual != expected {
+        return Err(format!("stdout mismatch\n--- expected\n{expected}--- actual\n{actual}"));
+    }
+    Ok(())
+}
+
+/// The `.js` files under `dir`, as paths relative to it.
+fn js_files_under(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir.join(rel)).unwrap().map(|e| e.unwrap().path()).collect();
+    entries.sort();
+    for p in entries {
+        let name = rel.join(p.file_name().unwrap());
+        if p.is_dir() {
+            js_files_under(dir, &name, out);
+        } else if p.extension().is_some_and(|e| e == "js") {
+            out.push(name);
+        }
+    }
+}
+
+fn run_modules(t: Target, dir: &Path, out_dir: &Path) -> Result<(), String> {
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    let build = out_dir.join(name);
+    std::fs::create_dir_all(&build).unwrap();
+    let mut modules = Vec::new();
+    js_files_under(dir, Path::new(""), &mut modules);
+    let mut lls = Vec::new();
+    for m in &modules {
+        let id = m.with_extension("").to_str().unwrap().to_string();
+        let ll = build.join(format!("{}.ll", id.replace('/', "__")));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_jsosc"));
+        cmd.args(["--arch", t.arch, "--module-id", &id]);
+        if id == "main" {
+            cmd.arg("--entry");
+        }
+        let out = cmd.arg(dir.join(m)).arg("-o").arg(&ll).output().unwrap();
+        if !out.status.success() {
+            return Err(format!("jsosc failed on {id}:\n{}", String::from_utf8_lossy(&out.stderr)));
+        }
+        lls.push(ll);
+    }
+    let exe = build.join("program");
+    link_all(t, &lls, &exe)?;
+    let out = t.run(&exe);
+    if !out.status.success() {
+        return Err(format!("exit status {}; stderr:\n{}", out.status, String::from_utf8_lossy(&out.stderr)));
+    }
+    let expected = std::fs::read_to_string(dir.join("expected")).unwrap_or_default();
     let actual = String::from_utf8_lossy(&out.stdout);
     if actual != expected {
         return Err(format!("stdout mismatch\n--- expected\n{expected}--- actual\n{actual}"));
@@ -278,6 +341,30 @@ fn cases_aarch64() {
 #[test]
 fn cases_riscv64() {
     cases_on(RISCV64, "cases-riscv64");
+}
+
+fn module_programs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(repo_root().join("tests/modules")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    dirs
+}
+
+fn modules_on(t: Target, dir: &str) {
+    if !t.available() {
+        return;
+    }
+    let out_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(dir);
+    run_all(&module_programs(), |d| run_modules(t, d, &out_dir));
+}
+
+#[test]
+fn modules() {
+    modules_on(NATIVE, "modules");
+}
+
+#[test]
+fn modules_aarch64() {
+    modules_on(AARCH64, "modules-aarch64");
 }
 
 #[test]
