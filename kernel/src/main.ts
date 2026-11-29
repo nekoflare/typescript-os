@@ -1,12 +1,14 @@
 import { bootOption, print } from "jsos:intrinsics";
 import { acpi, describeAcpi } from "./hw/acpi";
 import { opsLine, startAml } from "./hw/aml";
+import { settleDevices } from "./hw/device";
 import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
 import { registerPs2 } from "./hw/ps2";
 import { desktop } from "./shell";
+import { registerXhci } from "./usb/xhci";
 
 const tables = acpi();
 for (const line of tables ? describeAcpi(tables) : ["no ACPI"]) print(line);
@@ -24,6 +26,9 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
 } else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
 // Drivers, then the devices (ACPI, PCI, device tree) bound to them.
 if (__JSOS_ARCH__ === "x86_64") registerPs2();
+registerXhci();
 for (const line of startDevices()) print(line);
+// Drivers that start asynchronously (controllers being reset) finish first.
+if (!settleDevices(5000)) print("devices: some drivers are still starting");
 // Last: interactive, it never returns.
 desktop();

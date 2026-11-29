@@ -9,16 +9,21 @@ HPET at 0xfed00000
 PCI 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 PCI 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 PCI 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
+PCI 00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
 PCI 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 PCI 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
-aml: DSDT (8445 bytes of AML): 261 names, 72 methods, 40 devices, 0 _INI run, S5 sleep type 0/0
+aml: DSDT (8462 bytes of AML): 263 names, 72 methods, 41 devices, 0 _INI run, S5 sleep type 0/0
 interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins), timer TSC deadline
 interrupts: self-IPI delivered and dispatched
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
-devices: 36 from ACPI, 6 PCI, 0 from the device tree; device tree: none
+devices: 37 from ACPI, 7 PCI, 0 from the device tree; device tree: none
+devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller): xhci, starting
 devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
+xhci 00:03.0: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X; No-Op command completed
+xhci 00:03.0: port 5 (USB 2.0): high speed
+xhci 00:03.0: port 6 (USB 2.0): high speed
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 script: async: timer, caught rejection, finally
@@ -154,14 +159,15 @@ terminal: └── zustand@5.1.0  MIT, 1.7 KiB
 terminal: 7 more build it: npm ls --all
 terminal: 
 wm: open Devices
-script: devices window shows 6 of 6 PCI functions
-script: devices window shows 36 of 36 devices
+script: devices window shows 7 of 7 PCI functions
+script: devices window shows 37 of 37 devices
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>lspci
 terminal: $ lspci
 terminal: 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 terminal: 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 terminal: 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
+terminal: 00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
 terminal: 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal: 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal: 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
@@ -188,13 +194,17 @@ terminal:     io 0x510 (12)
 terminal:   00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 terminal:   00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 terminal:     mem 0xfd000000 (16 MiB, prefetchable)
-terminal:     mem 0xfebd4000 (4 KiB)
+terminal:     mem 0xfebd8000 (4 KiB)
 terminal:   00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal:     mem 0xfeb80000 (128 KiB)
 terminal:     mem 0xfeba0000 (128 KiB)
 terminal:     io 0xc040 (32)
 terminal:     mem 0xfebd0000 (16 KiB)
 terminal:     GSI 22 (level, active high, shared)
+terminal:   00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
+terminal:     driver: xhci (running: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X)
+terminal:     mem 0xfebd4000 (16 KiB)
+terminal:     GSI 23 (level, active high, shared)
 terminal:   00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal:     KBD PS/2 keyboard [PNP0303]
 terminal:       driver: i8042 (keyboard)
@@ -215,7 +225,7 @@ terminal:       io 0x70 (8)
 terminal:       IRQ 8 (edge, active high)
 terminal:   00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal:     io 0xc060 (32)
-terminal:     mem 0xfebd5000 (4 KiB)
+terminal:     mem 0xfebd9000 (4 KiB)
 terminal:     GSI 16 (level, active high, shared)
 terminal:   00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
 terminal:     io 0x700 (64)

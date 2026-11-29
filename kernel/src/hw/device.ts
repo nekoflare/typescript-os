@@ -36,6 +36,7 @@ import type { Line } from "./irq";
 import { COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, COMMAND_IO, COMMAND_MEMORY, pciBar, pciCommand } from "./pci";
 import type { PciFunction } from "./pci";
 import { describeResource } from "./resource";
+import { waitFor } from "./wait";
 import type { Irq, Resource } from "./resource";
 
 /** Where a device was found. */
@@ -51,6 +52,12 @@ export interface DriverInstance {
   status?(): string;
   /** Lets go of the device (its interrupts are freed after). */
   remove?(): void;
+  /**
+   * For a driver that finishes starting asynchronously (resetting a
+   * controller, enumerating what's behind it): settles when it's done.
+   * The boot waits for these (settleDevices) before the desktop starts.
+   */
+  ready?: Promise<void>;
 }
 
 export type Driver = {
@@ -295,6 +302,18 @@ export function unbind(dev: Device): void {
   for (const l of dev.lines.splice(0)) l.free();
   dev.driver = null;
   dev.instance = null;
+}
+
+/**
+ * Waits (at boot: running interrupts and promise jobs, hw/wait.ts) until
+ * every driver's `ready` has settled, or `ms` milliseconds. Whether they all did.
+ */
+export function settleDevices(ms: number): boolean {
+  const pending: Promise<void>[] = [];
+  eachDevice((d) => {
+    if (d.instance !== null && d.instance.ready !== undefined) pending.push(d.instance.ready);
+  });
+  return pending.length === 0 || waitFor(Promise.all(pending), ms);
 }
 
 /** Every device, in tree order. */

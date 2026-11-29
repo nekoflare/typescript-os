@@ -1,0 +1,71 @@
+// Waiting, for drivers: sleep(ms) is a promise that resolves after `ms`
+// milliseconds of real time (the TSC), whatever the event loop's clock
+// does: the scripted boot's setTimeout runs on virtual time, but a device
+// being reset takes the time it takes. Due sleeps are resolved where
+// interrupts are dispatched: the Host's poll (input.ts) and, at boot,
+// waitFor, which runs interrupts and promise jobs until a promise settles
+// (drivers' `ready`, before the desktop starts: device.ts settleDevices).
+import { irqWait, print, runMicrotasks, timeNow } from "jsos:intrinsics";
+import { dispatch, interruptsRunning } from "./irq";
+
+type Sleeper = { at: number; resolve: () => void };
+let sleepers: Sleeper[] = [];
+
+/** Resolves after `ms` milliseconds of real time. */
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    sleepers.push({ at: timeNow() + Math.max(0, ms), resolve });
+  });
+}
+
+/** Resolves the sleeps that are due. */
+export function runTimers(): void {
+  if (!sleepers.length) return;
+  const now = timeNow();
+  const due = sleepers.filter((s) => s.at <= now);
+  if (!due.length) return;
+  sleepers = sleepers.filter((s) => s.at > now);
+  for (const s of due) s.resolve();
+}
+
+/** When the next sleep is due (Infinity: none). */
+export function nextTimer(): number {
+  let at = Infinity;
+  for (const s of sleepers) if (s.at < at) at = s.at;
+  return at;
+}
+
+function drain(): void {
+  for (;;) {
+    try {
+      runMicrotasks();
+      return;
+    } catch (e) {
+      print(`Uncaught ${e}`);
+    }
+  }
+}
+
+/**
+ * Runs interrupts, sleeps and promise jobs until `p` settles or `ms`
+ * milliseconds pass (outside the event loop: at boot). Whether it settled.
+ */
+export function waitFor(p: Promise<unknown>, ms: number): boolean {
+  let done = false;
+  const settled = (): void => {
+    done = true;
+  };
+  p.then(settled, settled);
+  const until = timeNow() + ms;
+  const irqs = interruptsRunning();
+  for (;;) {
+    if (irqs) dispatch();
+    runTimers();
+    drain();
+    if (done) return true;
+    if (timeNow() >= until) return false;
+    const next = Math.min(until, nextTimer());
+    if (irqs) irqWait(next);
+    else while (timeNow() < next) {}
+  }
+}

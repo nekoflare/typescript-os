@@ -9,6 +9,7 @@ import type { Host } from "./globals";
 import { inputPending, pollInput, setInputSink } from "./hw/inputdev";
 import type { InputEvent } from "./hw/inputdev";
 import { dispatch, interruptsRunning } from "./hw/irq";
+import { nextTimer, runTimers } from "./hw/wait";
 import { dispatchKey, dispatchPointer } from "./react-fb";
 import type { KeyInfo } from "./react-fb";
 import { useSystem } from "./store";
@@ -170,6 +171,7 @@ function deliver(events: InputEvent[]): void {
  * one, bound at boot: src/hw/ps2.ts) into react-fb. With interrupts
  * running, their interrupts deliver input and the loop halts while there's
  * nothing to do (they and the LAPIC timer wake it); without, it polls them.
+ * Drivers' sleeps (hw/wait.ts) are resolved here too.
  */
 export function machineHost(): Host {
   const s = screen();
@@ -189,15 +191,18 @@ export function machineHost(): Host {
     poll() {
       if (irqs) dispatch();
       else pollInput();
+      runTimers();
     },
+    // Drivers' sleeps (hw/wait.ts) wake it too.
     wait: irqs
       ? (until: number) => {
           const t = timeNow();
-          irqWait(until);
+          irqWait(Math.min(until, nextTimer()));
           idle += timeNow() - t;
         }
       : (until: number) => {
-          while (timeNow() < until && !inputPending()) {}
+          const end = Math.min(until, nextTimer());
+          while (timeNow() < end && !inputPending()) {}
         },
   };
 }
