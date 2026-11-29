@@ -1,4 +1,4 @@
-// Every npm package in jsOS: the ones compiled into the kernel (with how
+// Every npm package in TypeScriptOS: the ones compiled into the kernel (with how
 // much of it they are) and the ones that build it. The build puts the list
 // in (__JSOS_PACKAGES__, from esbuild's metafile and package-lock.json).
 import { Text, View } from "../../react-fb";
@@ -6,7 +6,7 @@ import type { AppProps } from "../apps";
 import { mix, useClassic, useTheme, useColors } from "../theme";
 import { ScrollView, bytes, cardStyle } from "../ui";
 
-/** What jsOS uses each one for. */
+/** What TypeScriptOS uses each one for. */
 const ROLE: Record<string, string> = {
   react: "Every window, the taskbar: all of this desktop",
   "react-reconciler": "The renderer: react-fb (this screen)",
@@ -88,7 +88,7 @@ export function Packages(_props: AppProps) {
             </Text>
             <Text style={{ color: C.subtext, fontSize: 14 }}>
               {pkgs.bundled.length} compiled into the kernel, unmodified: {bytes(npmBytes)} of its {bytes(pkgs.totalBytes)} of
-              JavaScript ({share}%), next to {bytes(pkgs.ownBytes)} of jsOS's own TypeScript. {pkgs.build.length} more build it.
+              JavaScript ({share}%), next to {bytes(pkgs.ownBytes)} of TypeScriptOS's own TypeScript. {pkgs.build.length} more build it.
             </Text>
           </View>
           <Text style={{ color: theme.accent, fontWeight: "bold" }}>In the kernel</Text>

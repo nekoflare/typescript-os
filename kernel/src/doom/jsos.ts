@@ -1,15 +1,15 @@
-// What the Doom engine (./README.md) needs from its host that jsOS's runtime
+// What the Doom engine (./README.md) needs from its host that TypeScriptOS's runtime
 // doesn't have yet.
 
 /**
- * Object.freeze, which jsOS lacks (TODO.md: no extensibility flag): the
+ * Object.freeze, which TypeScriptOS lacks (TODO.md: no extensibility flag): the
  * engine freezes its tables and results only to catch its own bugs, so here
  * it hands the object back as it is. Typed as the real one.
  */
 export const freeze: ObjectConstructor["freeze"] = ((o: unknown) => o) as ObjectConstructor["freeze"];
 
 // Node's Buffer (which the engine read the WAD with) and DataView aren't in
-// jsOS: the WAD is a Uint8Array, read little-endian with these.
+// TypeScriptOS: the WAD is a Uint8Array, read little-endian with these.
 
 export function readU8(b: Uint8Array, at: number): number {
   return b[at];

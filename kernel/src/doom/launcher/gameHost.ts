@@ -128,9 +128,9 @@ export interface GameHostInput {
   readonly strafeRight: boolean;
   readonly run: boolean;
   readonly use: boolean;
-  /** jsOS: fire (BT_ATTACK). */
+  /** TypeScriptOS: fire (BT_ATTACK). */
   readonly attack?: boolean;
-  /** jsOS: a weapon key, 1-7 (BT_CHANGE), or 0 for none. */
+  /** TypeScriptOS: a weapon key, 1-7 (BT_CHANGE), or 0 for none. */
   readonly weapon?: number;
 }
 
@@ -190,7 +190,7 @@ export interface GameHost {
   readonly frontEnd: FrontEndCompositor;
   /** Scratch 320x200 indexed frame the front-end phases composite into. */
   readonly frontEndFramebuffer: Uint8Array;
-  /** jsOS: Quit Game was confirmed in the menu (the window closes). */
+  /** TypeScriptOS: Quit Game was confirmed in the menu (the window closes). */
   quitRequested?: boolean;
 }
 
@@ -236,7 +236,7 @@ export function createGameHost(resources: LauncherResources, audio?: GameHostAud
  */
 export function feedMenuKey(host: GameHost, doomKey: number): void {
   if (host.phase !== 'title' && host.phase !== 'menu' && !host.menu.active) {
-    // jsOS: Escape opens the menu over the game (or the intermission or
+    // TypeScriptOS: Escape opens the menu over the game (or the intermission or
     // finale), which pauses it.
     if (doomKey === KEY_ESCAPE) {
       openMenu(host.menu, MenuKind.Main);
@@ -257,7 +257,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
   const action = handleMenuKey(host.menu, doomKey);
   switch (action.kind) {
     case 'selectEpisode':
-      // jsOS: only episodes the IWAD has (the shareware one has the first).
+      // TypeScriptOS: only episodes the IWAD has (the shareware one has the first).
       if (!host.resources.mapNames.includes(`E${action.episode}M1`)) {
         host.audio?.startSfx(null, SFX_PSTOP);
         return;
@@ -276,7 +276,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
       // and starts the map music; createGameRuntime threads the same
       // audio bridge so monsters/weapons/specials sound in-game.
       host.audio?.startSfx(null, SFX_PISTOL);
-      // jsOS: a new game from the menu over one being played.
+      // TypeScriptOS: a new game from the menu over one being played.
       if (host.runtime !== null) {
         resetGameRuntimeGlobals();
         host.runtime = null;
@@ -294,7 +294,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
       return;
     }
     case 'readThisAdvance':
-      // jsOS: m_menu.c M_ReadThis / M_FinishReadThis.
+      // TypeScriptOS: m_menu.c M_ReadThis / M_FinishReadThis.
       openMenu(host.menu, host.menu.currentMenu === MenuKind.ReadThis1 ? MenuKind.ReadThis2 : MenuKind.Main);
       host.audio?.startSfx(null, SFX_SWTCHN);
       return;
@@ -302,7 +302,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
       host.quitRequested = true;
       return;
     case 'endGame':
-      // jsOS: Options > End Game: back to the title screen.
+      // TypeScriptOS: Options > End Game: back to the title screen.
       if (host.runtime !== null) {
         resetGameRuntimeGlobals();
         host.runtime = null;
@@ -314,7 +314,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
       host.phase = 'title';
       return;
     case 'closeMenu':
-      // jsOS: back to the game it paused, or the title screen.
+      // TypeScriptOS: back to the game it paused, or the title screen.
       if (host.phase === 'menu') host.phase = 'title';
       return;
     default:
@@ -495,7 +495,7 @@ function tickFinalePhase(host: GameHost, input: GameHostInput): void {
  */
 export function tickHost(host: GameHost, input: GameHostInput): void {
   if (host.phase !== 'title' && host.phase !== 'menu' && host.menu.active) {
-    // jsOS: the menu is up over the game, which waits.
+    // TypeScriptOS: the menu is up over the game, which waits.
     tickMenu(host.menu);
     return;
   }
@@ -508,7 +508,7 @@ export function tickHost(host: GameHost, input: GameHostInput): void {
     if (input.weapon !== undefined && input.weapon >= 1 && input.weapon <= 7) buttons |= BT_CHANGE | ((input.weapon - 1) << BT_WEAPONSHIFT);
     tickGame(host.runtime, packTicCommand(forwardMove, sideMove, angleTurn, buttons, 0, 0));
 
-    // jsOS: G_DoReborn in single player: the level starts over.
+    // TypeScriptOS: G_DoReborn in single player: the level starts over.
     if (host.runtime !== null && host.runtime.player.playerstate === PlayerState.REBORN) {
       const mapName = host.runtime.session.mapName;
       resetGameRuntimeGlobals();

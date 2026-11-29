@@ -35,7 +35,7 @@ type State = {
 type Move = { from: string; to: string };
 
 function status(s: State, thinking: boolean): string {
-  if (s.checkMate) return s.turn === "white" ? "Checkmate. jsOS wins" : "Checkmate. You win!";
+  if (s.checkMate) return s.turn === "white" ? "Checkmate. TypeScriptOS wins" : "Checkmate. You win!";
   if (s.isFinished) return "Stalemate";
   if (thinking) return "Thinking…";
   return s.check ? "Check! Your move" : "Your move";
@@ -97,7 +97,7 @@ export function Chess(_props: AppProps) {
       setLast({ from, to: m[from] });
       setThinking(false);
       const after = g.exportJson();
-      log("chess", `jsOS plays ${from}-${m[from]}: ${status(after, false)}`);
+      log("chess", `TypeScriptOS plays ${from}-${m[from]}: ${status(after, false)}`);
     }, 60);
   };
 

@@ -195,7 +195,7 @@ export interface GameRuntimeOptions {
 export interface GameRuntime {
   /** The underlying launcher session (owns map, renderer, RNG). */
   readonly session: LauncherSession;
-  /** The IWAD's game mode (jsOS: for the weapon keys' shareware rules). */
+  /** The IWAD's game mode (TypeScriptOS: for the weapon keys' shareware rules). */
   readonly gameMode: GameMode;
   /** The local player. */
   readonly player: Player;
@@ -896,7 +896,7 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
   player.cmd = cmd;
 
   if (player.mo !== null && player.playerstate === PlayerState.DEAD) {
-    // jsOS: p_user.c P_DeathThink, short of turning toward the killer.
+    // TypeScriptOS: p_user.c P_DeathThink, short of turning toward the killer.
     deathThink(player, player.mo, cmd);
   } else if (player.mo !== null) {
     const playerMobj = player.mo;
@@ -960,7 +960,7 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
     });
   }
 
-  // jsOS: am_map.c AM_Ticker while the automap is up (follows the player).
+  // TypeScriptOS: am_map.c AM_Ticker while the automap is up (follows the player).
   if (session.showAutomap && player.mo !== null) {
     automapTicker(session.automapState, { playerX: player.mo.x, playerY: player.mo.y });
   }
@@ -969,7 +969,7 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
 }
 
 /**
- * jsOS: the weapon change half of p_user.c P_PlayerThink: BT_CHANGE with a
+ * TypeScriptOS: the weapon change half of p_user.c P_PlayerThink: BT_CHANGE with a
  * weapon number (the 1-7 keys) makes it the pending weapon if the player
  * has it; the fist key gives the chainsaw when there is one, and the
  * shareware game has no plasma rifle or BFG.
@@ -992,7 +992,7 @@ function changeWeapon(runtime: GameRuntime, player: Player, cmd: TicCommand): vo
 }
 
 /**
- * jsOS: the end of p_user.c P_PlayerThink: power-up timers run down (the
+ * TypeScriptOS: the end of p_user.c P_PlayerThink: power-up timers run down (the
  * berserk count up, fading its red), the damage and bonus flashes fade, and
  * invulnerability or light amplification pick a fixed colormap.
  */
@@ -1019,7 +1019,7 @@ function powerCounters(player: Player, mo: Mobj): void {
 const INVERSECOLORMAP = 32;
 
 /**
- * jsOS: p_user.c P_DeathThink: the view sinks to the floor, the red fades,
+ * TypeScriptOS: p_user.c P_DeathThink: the view sinks to the floor, the red fades,
  * and use marks the player for rebirth (the host then reloads the level,
  * as G_DoReborn does in single player).
  */

@@ -45,10 +45,10 @@ export const APPS: App[] = [
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },
   { id: "taskmgr", title: "Task Manager", blurb: "Windows, CPU and memory", icon: "sysmon", size: [440, 500], single: true, component: TaskManager },
   { id: "devices", title: "System Properties", blurb: "Device Manager", icon: "dev_computer", size: [409, 450], single: true, fixed: true, component: Devices },
-  { id: "packages", title: "Packages", blurb: "Every npm package in jsOS", icon: "package", size: [560, 560], single: true, component: Packages },
+  { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, component: Packages },
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, component: Fonts },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
-  { id: "about", title: "About jsOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, component: About },
+  { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, component: About },
 ];
 
 export function app(id: string): App {

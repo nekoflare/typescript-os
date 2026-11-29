@@ -16,7 +16,7 @@ const CENTERX = SCREENWIDTH / 2;
 const CENTERY = SCREENHEIGHT / 2;
 const FOV_DEGREES = 90;
 const HALF_FOV_RADIANS = (FOV_DEGREES * Math.PI) / 360;
-// Math.tan(HALF_FOV_RADIANS), as V8 gives it (jsOS has no Math.tan yet).
+// Math.tan(HALF_FOV_RADIANS), as V8 gives it (TypeScriptOS has no Math.tan yet).
 const HALF_FOV_TANGENT = 0.9999999999999999;
 const LIGHTLEVELS = 16;
 const LIGHTSEGSHIFT = 4;

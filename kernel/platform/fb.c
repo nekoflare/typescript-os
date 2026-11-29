@@ -365,7 +365,7 @@ void jsos_fb_panic(const char *title, const char *details) {
   jsos_fb_fill(0, 0, width, 6, 0xf38ba8);
   int x = 48, y = 48;
   size_t n = 0;
-  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr("jsOS stopped", 12), js_from_double(0xf38ba8),
+  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr("TypeScriptOS stopped", 20), js_from_double(0xf38ba8),
                         JS_UNDEFINED, js_from_double(32), js_from_double(1));
   y += 56;
   while (title[n]) n++;

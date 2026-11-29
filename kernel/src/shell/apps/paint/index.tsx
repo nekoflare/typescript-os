@@ -1074,7 +1074,7 @@ export function Paint({ id, width, height }: AppProps) {
     setMessage({
       title: "Paint",
       icon: "info",
-      text: "There is no printer installed.\nTo install one, jsOS would first need a printer driver.",
+      text: "There is no printer installed.\nTo install one, TypeScriptOS would first need a printer driver.",
       buttons: [{ label: "OK", onClick: () => {} }],
     });
 

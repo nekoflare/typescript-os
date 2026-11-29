@@ -61,7 +61,7 @@ struct YG_EXPORT Event {
   };
   class Data;
   using Subscriber = void(YGNodeConstRef, Type, Data);
-  // jsOS: plain functions rather than std::function (the kernel's C++ has no
+  // TypeScriptOS: plain functions rather than std::function (the kernel's C++ has no
   // <functional>).
   using Subscribers = std::vector<Subscriber*>;
 

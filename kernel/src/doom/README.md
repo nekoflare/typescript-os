@@ -6,25 +6,25 @@ Doom 1.9 checked against Chocolate Doom on the shareware DOOM1.WAD. These are th
 `src/` that its game host (`launcher/gameHost.ts`: title, menus, play, intermission, finale) imports,
 in their directories as upstream has them. The upstream repository has no license file.
 
-`shell/apps/doom.tsx` is the jsOS side: the window, the keys, the palette and the menu drawing
+`shell/apps/doom.tsx` is the TypeScriptOS side: the window, the keys, the palette and the menu drawing
 (upstream's Win32 host, `launcher/win32GameHost.ts`, used bun:ffi and isn't here). The IWAD is the
 kernel's (`kernel/wads/doom1.wad`, embedded by `platform/wad.c`, read with the `doomWad` intrinsic).
 
-## Changed for jsOS
+## Changed for TypeScriptOS
 
 Mechanically, in every file:
 
-- imports drop their `.ts` extensions (jsOS's tsc has no `allowImportingTsExtensions`)
+- imports drop their `.ts` extensions (TypeScriptOS's tsc has no `allowImportingTsExtensions`)
 - private names (`#x`) are `_x`: jsosc doesn't compile private members yet
-- `Object.freeze(...)` is `freeze(...)` from `./jsos.ts`, which returns its argument: jsOS has no
+- `Object.freeze(...)` is `freeze(...)` from `./jsos.ts`, which returns its argument: TypeScriptOS has no
   `Object.freeze` yet, and the engine freezes only to catch its own mistakes
-- `Number.MAX_SAFE_INTEGER`/`MIN_SAFE_INTEGER`/`POSITIVE_INFINITY` are literals (not in jsOS's `Number` yet)
+- `Number.MAX_SAFE_INTEGER`/`MIN_SAFE_INTEGER`/`POSITIVE_INFINITY` are literals (not in TypeScriptOS's `Number` yet)
 - `Buffer` is `Uint8Array`, read with `./jsos.ts`'s little-endian helpers; so is `DataView`
 
 By hand:
 
 - `launcher/session.ts`: `loadLauncherResources` takes the IWAD's bytes (no `Bun.file`) and is synchronous
-- `launcher/gameplayRenderer.ts`: `Math.tan(π/4)` is the constant V8 gives (no `Math.tan` in jsOS yet)
+- `launcher/gameplayRenderer.ts`: `Math.tan(π/4)` is the constant V8 gives (no `Math.tan` in TypeScriptOS yet)
 - `bootstrap/gameMode.ts`: no `Reflect.get`
 - `launcher/gameRuntime.ts` (`tickGame`), parts of p_user.c's P_PlayerThink upstream hadn't wired:
   weapon changes (BT_CHANGE), P_DeathThink (the view sinks; use asks for rebirth), the power-up,

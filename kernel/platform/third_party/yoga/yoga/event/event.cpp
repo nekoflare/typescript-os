@@ -36,7 +36,7 @@ const char* LayoutPassReasonToString(const LayoutPassReason value) {
 
 namespace {
 
-// jsOS: a plain function rather than std::function (event.h).
+// TypeScriptOS: a plain function rather than std::function (event.h).
 struct Node {
   Event::Subscriber* subscriber = nullptr;
   Node* next = nullptr;

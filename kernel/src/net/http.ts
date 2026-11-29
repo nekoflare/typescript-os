@@ -13,7 +13,7 @@ import { formatIp } from "./addr";
 import { lookup } from "./dns";
 import { TcpSocket } from "./socket";
 
-export const USER_AGENT = "curl/8.11.0 (jsOS)";
+export const USER_AGENT = "curl/8.11.0 (TypeScriptOS)";
 
 /** A parsed http: URL. */
 export type Url = { scheme: string; host: string; port: number; path: string };

@@ -1,7 +1,7 @@
 // Task Manager, laid out like Windows XP's: a menu bar, tabs (Applications,
 // Processes, Performance, Networking, Users) and a status bar. Performance
 // has the LED meters and the scrolling green-grid history graphs. The
-// numbers are jsOS's own: CPU load is the share of time the event loop
+// numbers are TypeScriptOS's own: CPU load is the share of time the event loop
 // wasn't halted, "memory" is the GC heap, the processes are the kernel and
 // the open windows (one address space, one thread).
 import { gc, gcStats, machineInfo } from "jsos:intrinsics";
@@ -510,7 +510,7 @@ function Networking() {
   return (
     <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 4 }}>
       <Text style={{ fontSize: 13 }}>No network adapters were found.</Text>
-      <Text style={{ fontSize: 13, color: C.subtext }}>jsOS has no network drivers yet.</Text>
+      <Text style={{ fontSize: 13, color: C.subtext }}>TypeScriptOS has no network drivers yet.</Text>
     </View>
   );
 }
@@ -608,7 +608,7 @@ export function TaskManager({ id }: AppProps) {
       ],
     },
     { name: "Sh&ut Down", items: [{ label: "Turn Off Computer", onClick: () => wm.shutdown() }] },
-    { name: "&Help", items: [{ label: "About jsOS", onClick: () => wm.open("about") }] },
+    { name: "&Help", items: [{ label: "About TypeScriptOS", onClick: () => wm.open("about") }] },
     { name: "New Task", items: newTaskItems },
   ];
   const open = MENUS.find((m) => m.name === menu);

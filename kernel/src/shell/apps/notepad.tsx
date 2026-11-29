@@ -378,7 +378,7 @@ export function Notepad({ id, width, height }: AppProps) {
     setMessage({
       title: "Notepad",
       icon: "info",
-      text: "There is no printer installed.\nTo install one, jsOS would first need a printer driver.",
+      text: "There is no printer installed.\nTo install one, TypeScriptOS would first need a printer driver.",
       buttons: [{ label: "OK", onClick: () => {} }],
     });
 
@@ -772,7 +772,7 @@ function AboutNotepad({ area, onClose }: { area: { w: number; h: number }; onClo
         <View style={{ width: 32, height: 32, icon: "notepad" }} />
         <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>Notepad</Text>
-          <Text style={{ fontSize: FONT }}>jsOS 0.1</Text>
+          <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
           <Text style={{ fontSize: FONT }}>Written in TypeScript, compiled ahead of time to x86-64 by jsosc.</Text>
           <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
           <View style={{ height: 1, backgroundColor: WHITE, marginBottom: 6 }} />

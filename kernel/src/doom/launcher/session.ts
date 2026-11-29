@@ -140,7 +140,7 @@ export const EMPTY_LAUNCHER_INPUT: LauncherInputState = freeze({
   zoomOut: false,
 });
 
-/** The resources of an IWAD already in memory (jsOS: the kernel's, from doomWad()). */
+/** The resources of an IWAD already in memory (TypeScriptOS: the kernel's, from doomWad()). */
 export function loadLauncherResources(wadBuffer: Uint8Array, iwadPath = 'DOOM1.WAD'): LauncherResources {
   const wadDirectory = parseWadDirectory(wadBuffer, parseWadHeader(wadBuffer));
   const wadLookup = new LumpLookup(wadDirectory);

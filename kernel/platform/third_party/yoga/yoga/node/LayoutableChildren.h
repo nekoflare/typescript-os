@@ -114,7 +114,7 @@ class LayoutableChildren {
 
     const T* node_{nullptr};
     size_t childIndex_{0};
-    // jsOS: a vector used as a stack (its back is the top) rather than a
+    // TypeScriptOS: a vector used as a stack (its back is the top) rather than a
     // forward_list, which the kernel's C++ doesn't have.
     std::vector<std::pair<const T*, size_t>> backtrack_;
 
@@ -122,7 +122,7 @@ class LayoutableChildren {
   };
 
   explicit LayoutableChildren(const T* node) : node_(node) {
-    // jsOS: no static_assert(std::input_iterator<Iterator>): the kernel's
+    // TypeScriptOS: no static_assert(std::input_iterator<Iterator>): the kernel's
     // C++ has the iterator tags but not the iterator concepts.
     static_assert(
         std::is_base_of<Node, T>::value,

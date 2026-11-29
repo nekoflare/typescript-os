@@ -344,7 +344,7 @@ run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
-test perf: QEMU_CPU := host,model-id=jsOS test CPU
+test perf: QEMU_CPU := host,model-id=TypeScriptOS test CPU
 QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.

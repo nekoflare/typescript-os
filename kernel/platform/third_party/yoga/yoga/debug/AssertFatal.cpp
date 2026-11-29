@@ -6,7 +6,7 @@
  */
 
 #include <exception>
-// jsOS: only with exceptions, like the throw below (the kernel's C++ has no
+// TypeScriptOS: only with exceptions, like the throw below (the kernel's C++ has no
 // <stdexcept>).
 #if defined(__cpp_exceptions)
 #include <stdexcept>

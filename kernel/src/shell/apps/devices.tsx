@@ -594,7 +594,7 @@ function DriverPage({ d }: { d: Device }) {
           <Text style={{ fontSize: FONT }}>Driver files:</Text>
           <ListBox rows={[[<Labeled key="d" icon="dev_system" text={d.driver.name} />]]} style={{ height: 80 }} />
           <View style={{ gap: 2 }}>
-            <Field label="Provider:">jsOS</Field>
+            <Field label="Provider:">TypeScriptOS</Field>
             <Field label="Bound to:">{d.path()}</Field>
             <Field label="Status:">{st || "Running"}</Field>
           </View>
@@ -821,7 +821,7 @@ function GeneralTab() {
       <View style={{ flexGrow: 1, flexShrink: 1, gap: 2, paddingTop: 8 }}>
         <Text style={{ fontSize: FONT }}>System:</Text>
         <View style={{ paddingLeft: 14, gap: 1, marginBottom: 16 }}>
-          <Text style={{ fontSize: FONT }}>jsOS</Text>
+          <Text style={{ fontSize: FONT }}>TypeScriptOS</Text>
           <Text style={{ fontSize: FONT }}>TypeScript, compiled ahead of time</Text>
         </View>
         <Text style={{ fontSize: FONT }}>Registered to:</Text>
@@ -845,7 +845,7 @@ function HardwareProfilesTab() {
         <Icon icon="dev_system" size={32} />
         <View style={{ flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>
-            You can create hardware profiles to select different hardware configurations at startup. jsOS has only the one it found when it started.
+            You can create hardware profiles to select different hardware configurations at startup. TypeScriptOS has only the one it found when it started.
           </Text>
         </View>
       </View>

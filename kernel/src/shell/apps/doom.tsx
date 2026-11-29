@@ -4,7 +4,7 @@
 // the finale. The engine runs at Doom's 35 tics a second and draws 320x200
 // palette indices; this turns them into pixels, stretched to 4:3 as a VGA
 // monitor showed them, with the palette Doom picks for damage and pickups.
-// No sound yet (jsOS has no sound device).
+// No sound yet (TypeScriptOS has no sound device).
 import { doomWad, timeNow } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { newSurface } from "../../fb";
@@ -198,7 +198,7 @@ function present(frame: Uint8Array, pal: Uint32Array, out: Surface): void {
   for (let y = 0; y < DOOM_H; y++) {
     const o = y * DOOM_W;
     if (y > 0 && ROW[y] === ROW[y - 1]) {
-      px.set(px.subarray(o - DOOM_W, o), o); // the line above again (no copyWithin in jsOS yet)
+      px.set(px.subarray(o - DOOM_W, o), o); // the line above again (no copyWithin in TypeScriptOS yet)
       continue;
     }
     const s = ROW[y] * SCREENWIDTH;

@@ -31,7 +31,7 @@ export function desktop(): void {
     return;
   }
   const scripted = bootOption("script") !== undefined;
-  print(`--- jsOS desktop (${scripted ? "scripted" : "interactive"}) ---`);
+  print(`--- TypeScriptOS desktop (${scripted ? "scripted" : "interactive"}) ---`);
   let root: Root | null = null;
   const onShutdown = () => {
     log("shell", "shutting down");

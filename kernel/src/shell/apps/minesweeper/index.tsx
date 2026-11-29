@@ -238,7 +238,7 @@ export function Minesweeper({ id }: AppProps) {
       items: [
         { label: "&Contents", shortcut: "F1", onClick: () => help(HOW) },
         { label: "&Search for Help on...", onClick: () => help(HOW) },
-        { label: "&How to Use Help", onClick: () => help("There is no WinHelp in jsOS: this box is all the help there is.") },
+        { label: "&How to Use Help", onClick: () => help("There is no WinHelp in TypeScriptOS: this box is all the help there is.") },
         { separator: true, label: "" },
         { label: "&About Minesweeper...", onClick: () => setDialog("about") },
       ],
@@ -419,7 +419,7 @@ function AboutMinesweeper({ area, onClose }: { area: Area; onClose: () => void }
         <View style={{ width: 32, height: 32, icon: "minesweeper" }} />
         <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>Minesweeper</Text>
-          <Text style={{ fontSize: FONT }}>jsOS 0.1</Text>
+          <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
           <Text style={{ fontSize: FONT }}>After Windows' Minesweeper, by Robert Donner and Curt Johnson.</Text>
           <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
           <View style={{ height: 1, backgroundColor: WHITE, marginBottom: 6 }} />

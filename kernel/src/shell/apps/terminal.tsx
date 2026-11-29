@@ -53,7 +53,7 @@ const CONSOLE = font("pixel-mono", false, false);
 type File = string | (() => string);
 type Dir = { [name: string]: Dir | File };
 
-const README = `Welcome to jsOS!
+const README = `Welcome to TypeScriptOS!
 
 Everything here is TypeScript: compiled to JavaScript by tsc, bundled with
 React 19 by esbuild, and compiled ahead of time to x86-64 by jsosc (Rust,
@@ -87,7 +87,7 @@ const FS: Dir = {
   etc: {
     hostname: "jsos",
     motd: "Have a nice day.",
-    "os-release": 'NAME="jsOS"\nVERSION="0.1"\nID=jsos\nPRETTY_NAME="jsOS 0.1 (TypeScript on bare metal)"',
+    "os-release": 'NAME="TypeScriptOS"\nVERSION="0.1"\nID=tsos\nPRETTY_NAME="TypeScriptOS 0.1 (TypeScript on bare metal)"',
   },
   proc: {
     meminfo,
@@ -96,7 +96,7 @@ const FS: Dir = {
       return `model name: ${m.cpu}\ntsc:        ${Math.round(m.tscHz / 1e6)} MHz\nflags:      x86-64-v3 (avx2 fma bmi2)`;
     },
     uptime: () => formatDuration(performance.now()),
-    version: () => `jsOS 0.1, React ${reactVersion}, compiled by jsosc`,
+    version: () => `TypeScriptOS 0.1, React ${reactVersion}, compiled by jsosc`,
   },
   bin: BIN,
 };
@@ -611,7 +611,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       const p = resolve(c.st.cwd, a[0] ?? ".");
       const node = lookup(p);
       if (typeof node !== "object") return c.out("File Not Found", "red");
-      c.out(" Volume in drive C is JSOS");
+      c.out(" Volume in drive C is TSOS");
       c.out(` Directory of ${dosPath(p)}`);
       c.out("");
       let files = 0;
@@ -686,8 +686,8 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       c.out(`freed ${bytes(Math.max(0, before - after))} in ${Math.round((performance.now() - t) * 10) / 10} ms, ${bytes(after)} in use`);
     },
   },
-  ver: { help: "which version this is", run: (_a, c) => c.out("jsOS [Version 0.1]") },
-  uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? "jsOS jsos 0.1 x86_64 TypeScript/jsosc React/" + reactVersion : "jsOS") },
+  ver: { help: "which version this is", run: (_a, c) => c.out("TypeScriptOS [Version 0.1]") },
+  uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? "TypeScriptOS tsos 0.1 x86_64 TypeScript/jsosc React/" + reactVersion : "TypeScriptOS") },
   whoami: { help: "who you are", run: (_a, c) => c.out("root") },
   neofetch: {
     help: "the system, with a logo",
@@ -697,7 +697,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       const info = [
         "root@jsos",
         "---------",
-        "OS: jsOS 0.1 x86_64",
+        "OS: TypeScriptOS 0.1 x86_64",
         "Kernel: TypeScript, AOT-compiled",
         `Uptime: ${formatDuration(performance.now())}`,
         "Shell: jsosh",
@@ -953,8 +953,8 @@ function run(line: string, c: Ctx, refresh: () => void): void {
 function initial(classic: boolean): State {
   return {
     lines: classic
-      ? [{ text: "jsOS [Version 0.1]" }, { text: "(C) jsOS. TypeScript all the way down." }, { text: "" }]
-      : [{ text: "jsOS terminal. Type help for the commands.", color: "subtext" }, { text: "" }],
+      ? [{ text: "TypeScriptOS [Version 0.1]" }, { text: "(C) TypeScriptOS. TypeScript all the way down." }, { text: "" }]
+      : [{ text: "TypeScriptOS terminal. Type help for the commands.", color: "subtext" }, { text: "" }],
     input: "",
     history: [],
     hpos: -1,

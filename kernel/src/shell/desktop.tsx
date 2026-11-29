@@ -181,7 +181,7 @@ function Taskbar(props: TaskbarProps) {
         textColor={menuOpen ? C.crust : C.text}
         style={{ height: 34, paddingX: 14, borderRadius: 8 }}
       >
-        <Text style={{ fontWeight: "bold" }}>◆ jsOS</Text>
+        <Text style={{ fontWeight: "bold" }}>◆ TypeScriptOS</Text>
       </Button>
       <View style={{ width: 4 }} />
       {state.wins.map((w) => {
@@ -277,7 +277,7 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
     >
       <View style={{ width: 200, height: menuH, backgroundColor: C.base, bevel: "window", padding: 1, flexDirection: "row" }}>
         <View style={{ width: 24, backgroundGradient: [mix(theme.accent, 0xffffff, 0.15), 0x000000], alignItems: "center", justifyContent: "end", paddingY: 6, gap: 0 }}>
-          {"jsOS".split("").map((ch, i) => (
+          {"TypeScriptOS".split("").map((ch, i) => (
             <Text key={i} style={{ color: 0xffffff, fontWeight: "bold", fontSize: 15 }}>
               {ch}
             </Text>
@@ -489,7 +489,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
             ) : null}
             {classic ? null : (
               <View style={{ position: "absolute", right: 36, bottom: 24, alignItems: "end" }}>
-                <Text style={{ fontSize: 44, fontWeight: "bold", color: mix(theme.wallpaper.colors[1], 0xffffff, 0.14) }}>jsOS</Text>
+                <Text style={{ fontSize: 44, fontWeight: "bold", color: mix(theme.wallpaper.colors[1], 0xffffff, 0.14) }}>TypeScriptOS</Text>
                 <Text style={{ color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22) }}>TypeScript, all the way down</Text>
               </View>
             )}

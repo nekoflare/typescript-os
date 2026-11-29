@@ -1,4 +1,4 @@
-// What jsOS is.
+// What TypeScriptOS is.
 import { machineInfo } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { Text, View } from "../../react-fb";
@@ -19,7 +19,7 @@ export function About(_props: AppProps) {
           <Text style={{ color: C.crust, fontSize: 30, fontWeight: "bold" }}>js</Text>
         </View>
         <View style={{ gap: 2 }}>
-          <Text style={{ fontSize: 26, fontWeight: "bold" }}>jsOS</Text>
+          <Text style={{ fontSize: 26, fontWeight: "bold" }}>TypeScriptOS</Text>
           <Text style={{ color: C.subtext }}>an operating system in TypeScript</Text>
         </View>
       </View>
