@@ -553,11 +553,10 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
                 />
               ))}
             </View>
-            {state.wins
-              .filter((w) => !w.minimized)
-              .map((w) => (
-                <Window key={w.id} win={w} active={state.focus === w.id} areaW={area.w} areaH={area.h} />
-              ))}
+            {/* Minimized windows stay mounted (hidden), so their apps keep their state. */}
+            {state.wins.map((w) => (
+              <Window key={w.id} win={w} active={state.focus === w.id} areaW={area.w} areaH={area.h} />
+            ))}
           </View>
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}

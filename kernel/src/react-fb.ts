@@ -175,6 +175,8 @@ export type Props = {
   ref?: Ref<unknown>;
   /** Finds the box for scripted input (findByTestId). */
   testID?: string;
+  /** Not shown and not laid out, but kept (with its state): a minimized window. */
+  hidden?: boolean;
   /** Called (after the commit) with the box's place in its parent, when its size or that place changes. */
   onLayout?: (rect: Rect) => void;
   /** Takes the keyboard focus when it appears, or when this turns true. */
@@ -1348,6 +1350,10 @@ const hostConfig = {
     const node = type === "text" && ctx.inText ? null : newNode(type === "text");
     const b = newBox(type, props, node);
     if (node !== null) byNode[node.id] = b;
+    if (props.hidden) {
+      b.hidden = true;
+      if (node !== null) setStyle(node, b.style, borderOf(b.style), true);
+    }
     if (props.autoFocus) pendingFocus = b;
     return b;
   },
@@ -1387,6 +1393,10 @@ const hostConfig = {
   },
   commitUpdate: (b: Box, _type: string, old: Props, props: Props) => {
     b.props = props; // new handlers
+    if (!!props.hidden !== !!old.hidden) {
+      if (props.hidden) hostConfig.hideInstance(b);
+      else hostConfig.unhideInstance(b);
+    }
     if (props.numberOfLines !== old.numberOfLines) changed(b);
     if (props.image !== old.image || props.imageScale !== old.imageScale || props.imageTile !== old.imageTile) changed(b);
     if (props.autoFocus && !old.autoFocus) pendingFocus = b;

@@ -95,6 +95,7 @@ wm: minimize Calculator
 script: minimized: calculator window not on screen
 wm: focus Calculator
 script: restored: calculator window 282x406 at 176,70
+script: calculator still shows 6
 wm: maximize Command Prompt
 script: maximized: terminal window 1280x770 at 0,0
 wm: maximize Command Prompt

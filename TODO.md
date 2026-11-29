@@ -277,7 +277,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 ## Agents and workers
 
 - [ ] Not yet: transferring (`postMessage`'s transfer list copies), `MessageChannel`/`MessagePort`, `Atomics` (agents sync by messages; Atomics.wait/notify need the scheduler), growable SharedArrayBuffers, `importScripts` and classic workers, `messageerror`, an error event's filename/line/column. Workers' timers run on real time even in the scripted boot (the virtual clock waits for them)
-- [ ] Apps in agents: not yet for apps that show popups over the desktop (WM `popup`: Minesweeper's and Paint's menus and dialogs, Notepad's) or read the WM's state (Task Manager). A minimized window is unmounted, so its app's agent ends and its state is lost (ordinary apps lose theirs too)
+- [ ] Apps in agents: not yet for apps that show popups over the desktop (WM `popup`: Minesweeper's and Paint's menus and dialogs, Notepad's) or read the WM's state (Task Manager).
 - [ ] A SharedArrayBuffer handle in a message that's never delivered (its receiver ended, or serialize threw after writing it) keeps its memory forever
 - [ ] A worker that's quiet waiting for a message costs its whole TLS block, stack and heap until terminated; nothing ends a worker whose creator is gone
 - [ ] A worker instantiates every module in the kernel (a closure for each top-level function) and copies the whole TLS image (~4 MB, mostly inline caches), not just what its entry reaches

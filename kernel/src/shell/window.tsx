@@ -185,6 +185,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
     return (
       <View
         testID={tid}
+      hidden={win.minimized}
         style={{ position: "absolute", left: x, top: y, width: w, height: h, backgroundColor: C.base, bevel: "window", padding: 2, gap: 2 }}
         ref={frame}
         layer
@@ -229,6 +230,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
     return (
       <View
         testID={tid}
+      hidden={win.minimized}
         style={{
           position: "absolute",
           left: x,
@@ -265,6 +267,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
   return (
     <View
       testID={tid}
+      hidden={win.minimized}
       style={{
         position: "absolute",
         left: x,

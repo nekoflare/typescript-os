@@ -211,6 +211,7 @@ const STEPS: Step[] = [
   () => log("script", `minimized: calculator window ${where("win-calculator")}`),
   () => click("task-calculator"),
   () => log("script", `restored: calculator window ${where("win-calculator")}`),
+  () => log("script", `calculator still shows ${textByTestId("calc-display")}`),
   () => click("win-terminal-max"),
   () => log("script", `maximized: terminal window ${where("win-terminal")}`),
   () => doubleClick("win-terminal-title"),
