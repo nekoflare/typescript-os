@@ -39,8 +39,12 @@ static int no_map(uint64_t page) {
   return 0;
 }
 
-void jsos_arch_map_page(uint64_t page, int uncached) {
-  int mem = uncached || no_map(page) ? JSOS_MAP_DEVICE : JSOS_MAP_NORMAL;
+// Framebuffers are Normal non-cacheable: writes combine, and unaligned
+// accesses (memcpy's) are allowed, which Device memory faults on.
+void jsos_arch_map_page(uint64_t page, int kind) {
+  int mem = kind == JSOS_PAGE_WRITE_COMBINING ? JSOS_MAP_NONCACHED
+            : kind == JSOS_PAGE_DEVICE || no_map(page) ? JSOS_MAP_DEVICE
+                                                       : JSOS_MAP_NORMAL;
   if (jsos_aarch64_map(jsos_boot.hhdm + page, page, 4096, mem)) jsos_trap("mapPhys: out of memory, or beyond the physical address size");
   jsos_aarch64_flush_tlb();
 }

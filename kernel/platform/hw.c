@@ -48,7 +48,7 @@ static int to_width(jsval v) {
 jsval jsos_intrinsic_mapPhys(jsval vaddr, jsval vlen, jsval vuncached) {
   uint64_t addr = jsos_to_phys(vaddr), len = jsos_to_phys(vlen);
   int uncached = jsos_truthy(vuncached);
-  for (uint64_t p = addr & ~0xFFFull; p < addr + len; p += 4096) jsos_arch_map_page(p, uncached);
+  for (uint64_t p = addr & ~0xFFFull; p < addr + len; p += 4096) jsos_arch_map_page(p, uncached ? JSOS_PAGE_DEVICE : JSOS_PAGE_CACHED);
   return JS_UNDEFINED;
 }
 

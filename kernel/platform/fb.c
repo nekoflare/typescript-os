@@ -20,6 +20,7 @@
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
+#include "arch.h"
 #include "bootinfo.h"
 #include "hw.h"
 
@@ -67,14 +68,15 @@ void jsos_fb_init(void) {
 }
 
 // fbAttach(phys, width, height, pitch): a display driver's framebuffer,
-// XRGB8888 (0x00RRGGBB) rows `pitch` bytes apart at physical `phys`, in
-// RAM (the direct map has it), as the screen: true, or false if there is
-// one already (the bootloader's) or it's unusable. fb.ts's refreshScreen
-// picks it up.
+// XRGB8888 (0x00RRGGBB) rows `pitch` bytes apart at physical `phys` (RAM,
+// or a device's memory: mapped write-combining unless mapped already), as
+// the screen: true, or false if there is one already (the bootloader's) or
+// it's unusable. fb.ts's refreshScreen picks it up.
 jsval jsos_intrinsic_fbAttach(jsval vphys, jsval vw, jsval vh, jsval vpitch) {
   uint64_t phys = jsos_to_phys(vphys);
   uint32_t w = jsos_to_uint32(vw), h = jsos_to_uint32(vh), p = jsos_to_uint32(vpitch);
   if (screen || !w || !h || w > 16384 || h > 16384 || p < w * 4) return JS_FALSE;
+  for (uint64_t a = phys & ~0xfffull; a < phys + (uint64_t)p * h; a += 4096) jsos_arch_map_page(a, JSOS_PAGE_WRITE_COMBINING);
   attach(phys, w, h, p, 16, 8, 0);
   return JS_TRUE;
 }

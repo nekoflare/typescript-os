@@ -20,9 +20,13 @@ void jsos_arch_exit(int code);
 
 // hw.c: once the direct map's offset is known (jsos_boot.hhdm).
 void jsos_arch_hw_init(void);
-// Maps the 4 KiB page at physical `page` at page + hhdm (device memory if
-// `uncached`), unless something maps it already.
-void jsos_arch_map_page(uint64_t page, int uncached);
+// How a page is mapped: RAM; device registers (uncached, in order); a
+// framebuffer (uncached, but writes may be combined: x86 has no PAT set up
+// yet and maps it uncached).
+enum { JSOS_PAGE_CACHED = 0, JSOS_PAGE_DEVICE = 1, JSOS_PAGE_WRITE_COMBINING = 2 };
+// Maps the 4 KiB page at physical `page` at page + hhdm, as `kind`
+// (JSOS_PAGE_*), unless something maps it already.
+void jsos_arch_map_page(uint64_t page, int kind);
 // Whether the scheduler's timer fires at a tick count (else irqWait spins
 // for a deadline).
 int jsos_arch_deadline_timer(void);

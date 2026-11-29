@@ -74,17 +74,11 @@ ARCH_FLAGS := -march=armv8-a
 THINLTO_ARCH := -mllvm -mcpu=generic
 EFI_LOADER := BOOTAA64.EFI
 QEMU ?= qemu-system-aarch64
-# ramfb: a framebuffer edk2 hands to Limine (UEFI GOP), or src/hw/ramfb.ts
-# sets up (the Image). The NIC is an e1000e, as on q35 (virt's default,
-# virtio-net, has no driver yet).
-QEMUFLAGS ?= -M virt -cpu max -m 512M -no-reboot -device ramfb -nic user,model=e1000e
-# GTK with GL for make run/run-image: ramfb can't say what changed, so
-# every refresh is the whole screen, and GTK's software path (cairo and
-# pixman) does that under QEMU's big lock, which TCG's vCPU needs for every
-# device register access: the boot then crawls, worst while audio
-# interrupts come (seconds to minutes to the first frame). GL uploads a
-# texture instead. QEMU_DISPLAY= for QEMU's default.
-QEMU_DISPLAY ?= -display gtk,gl=on
+# The NIC is an e1000e, as on q35 (virt's default, virtio-net, has no
+# driver yet). The display device goes with the boot medium (below).
+QEMUFLAGS ?= -M virt -cpu max -m 512M -no-reboot -nic user,model=e1000e
+# The display backend: QEMU's default when empty.
+QEMU_DISPLAY ?=
 # QEMU finds -bios files in its own firmware directories.
 QEMU_FIRMWARE := -bios edk2-aarch64-code.fd
 else ifeq ($(ARCH),riscv64)
@@ -115,6 +109,14 @@ endif
 # (QEMU's loader puts it in RAM and jumps to it: no firmware).
 QEMU_ISO = $(QEMU_FIRMWARE) $(call qemu_cdrom,$(B)/jsos.iso)
 QEMU_IMAGE = -kernel $(B)/Image
+ifeq ($(ARCH),aarch64)
+# The display: ramfb for edk2 to hand Limine (UEFI GOP); for the Image,
+# bochs-display (src/hw/bochs.ts), whose dirty-page tracking lets QEMU
+# redraw only what changed (ramfb's every refresh is the whole screen,
+# which under TCG starves the guest: TODO.md).
+QEMU_ISO += -device ramfb
+QEMU_IMAGE += -device bochs-display
+endif
 
 # Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
 CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \

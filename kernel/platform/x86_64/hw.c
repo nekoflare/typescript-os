@@ -125,8 +125,10 @@ static uint64_t *next_table(volatile uint64_t *entry) {
 }
 
 // Maps the 4 KiB page at `phys` at phys + hhdm, unless something maps it
-// already (then that mapping, and its caching, stays).
-void jsos_arch_map_page(uint64_t phys, int uncached) {
+// already (then that mapping, and its caching, stays). Write-combining is
+// uncached too: the PAT isn't set up for WC.
+void jsos_arch_map_page(uint64_t phys, int kind) {
+  int uncached = kind != JSOS_PAGE_CACHED;
   uint64_t virt = phys + jsos_boot.hhdm, cr3;
   __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
   uint64_t *pdpt = next_table(&table_at(cr3 & PTE_ADDR)[virt >> 39 & 511]);
