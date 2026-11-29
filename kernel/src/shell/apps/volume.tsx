@@ -2,10 +2,12 @@
 // A column for the output's master volume and mute, then one for each audio
 // session that has played something: the system's sounds, and each app
 // window the shell started (aud/mixer.ts: the session's name is the
-// shell's, not the app's). The window fits its columns.
+// shell's, not the app's). The window fits its columns. Letting go of the
+// master's or the system sounds' slider dings at the new level, as Windows'.
 import { useEffect, useLayoutEffect, useReducer } from "react";
 import { Text, View } from "../../react-fb";
-import { audioSessions, defaultMixer, onLevels, setSessionLevel } from "../../aud/mixer";
+import { audioSessions, defaultMixer, onLevels, setSessionLevel, systemSession } from "../../aud/mixer";
+import { systemSound } from "../../aud/sounds";
 import type { AppProps } from "../apps";
 import { useWM } from "../wm";
 import { BLACK, CheckBox, FACE, FONT, SHADOW, Trackbar, WHITE } from "./paint/widgets";
@@ -13,15 +15,15 @@ import { BLACK, CheckBox, FACE, FONT, SHADOW, Trackbar, WHITE } from "./paint/wi
 const COL_W = 96;
 const H = 248;
 
-type Column = { key: string; title: string; volume: number; muted: boolean; mute: string; set: (volume: number, muted: boolean) => void };
+type Column = { key: string; title: string; volume: number; muted: boolean; mute: string; set: (volume: number, muted: boolean) => void; beeps: boolean };
 
 /** The columns: the output's, then each session's. */
 export function volumeColumns(): Column[] {
   const m = defaultMixer();
   if (m === null) return [];
   return [
-    { key: "master", title: "Volume Control", volume: m.volume, muted: m.muted, mute: "&Mute all", set: (v, mu) => m.setVolume(v, mu) },
-    ...audioSessions().map((s, i) => ({ key: `s${i}`, title: s.label, volume: s.volume, muted: s.muted, mute: "&Mute", set: (v: number, mu: boolean) => setSessionLevel(s, v, mu) })),
+    { key: "master", title: "Volume Control", volume: m.volume, muted: m.muted, mute: "&Mute all", set: (v, mu) => m.setVolume(v, mu), beeps: true },
+    ...audioSessions().map((s, i) => ({ key: `s${i}`, title: s.label, volume: s.volume, muted: s.muted, mute: "&Mute", set: (v: number, mu: boolean) => setSessionLevel(s, v, mu), beeps: s === systemSession })),
   ];
 }
 
@@ -59,7 +61,7 @@ export function VolumeControl({ id }: AppProps) {
                   {c.title}
                 </Text>
                 <Text style={{ fontSize: FONT, alignSelf: "start", paddingLeft: 8 }}>Volume:</Text>
-                <Trackbar value={c.volume} length={130} onChange={(v) => c.set(v, c.muted)} testID={`volume-slider-${c.title}`} />
+                <Trackbar value={c.volume} length={130} onChange={(v) => c.set(v, c.muted)} onDone={c.beeps ? () => systemSound("ding") : undefined} testID={`volume-slider-${c.title}`} />
                 <CheckBox label={c.mute} on={c.muted} onToggle={() => c.set(c.volume, !c.muted)} testID={`volume-mute-${c.title}`} />
               </View>
             </View>

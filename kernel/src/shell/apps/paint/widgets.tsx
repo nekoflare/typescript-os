@@ -464,7 +464,14 @@ export function CheckBox({ label, on, onToggle, testID }: { label: string; on: b
  * pressing anywhere on it or dragging the thumb sets it, and so do the
  * arrow keys (a tenth), Page Up/Down (a fifth), Home and End.
  */
-export function Trackbar({ value, onChange, length = 100, testID }: { value: number; onChange: (v: number) => void; length?: number; testID?: string }) {
+export function Trackbar({ value, onChange, onDone, length = 100, testID }: {
+  value: number;
+  onChange: (v: number) => void;
+  /** A change is done: the thumb let go, or a key (Windows' volume sliders beep then). */
+  onDone?: () => void;
+  length?: number;
+  testID?: string;
+}) {
   const THUMB = 11;
   const travel = length - THUMB;
   const clamp = (v: number) => Math.max(0, Math.min(1, v));
@@ -482,6 +489,7 @@ export function Trackbar({ value, onChange, length = 100, testID }: { value: num
       onMouseMove={(e) => {
         if (e.buttons & 1) at(e);
       }}
+      onMouseUp={() => onDone?.()}
       onKeyDown={(e) => {
         const step = e.key === "ArrowUp" ? 0.1 : e.key === "ArrowDown" ? -0.1 : e.key === "PageUp" ? 0.2 : e.key === "PageDown" ? -0.2 : null;
         if (step !== null) onChange(clamp(value + step));
@@ -489,6 +497,7 @@ export function Trackbar({ value, onChange, length = 100, testID }: { value: num
         else if (e.key === "End") onChange(0);
         else return;
         e.stopPropagation();
+        onDone?.();
       }}
     >
       <View style={{ position: "absolute", left: 9, top: THUMB / 2 - 2, width: 4, height: travel + 4, bevel: "sunken", backgroundColor: FACE }} />

@@ -225,8 +225,8 @@ export class Mixer {
   /** The format it runs the output at (chosen when it's made: 48 kHz stereo if it can). */
   readonly format: PcmFormat;
   readonly stats: MixerStats = { underruns: 0, frames: 0 };
-  /** Master volume and mute (the hardware's when it has amplifiers, else applied here). */
-  volume = 1;
+  /** Master volume and mute (the hardware's when it has amplifiers, else applied here): quiet to start with. */
+  volume = 0.15;
   muted = false;
   /** Absolute frames the hardware has played, and the mixer written. */
   played = 0;

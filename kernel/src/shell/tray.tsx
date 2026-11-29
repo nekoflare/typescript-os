@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { Text, View } from "../react-fb";
 import type { IconName } from "../fb";
 import { defaultMixer } from "../aud/mixer";
+import { systemSound } from "../aud/sounds";
 import { BLACK, CheckBox, FACE, FONT, Trackbar } from "./apps/paint/widgets";
 import { useLevels } from "./apps/volume";
 import type { WM } from "./wm";
@@ -39,7 +40,7 @@ function VolumeFlyout({ close }: { close: () => void }) {
       onKeyDown={(e) => e.key === "Escape" && close()}
     >
       <Text style={{ fontSize: FONT }}>Volume</Text>
-      <Trackbar value={m.volume} length={100} onChange={(v) => m.setVolume(v, m.muted)} testID="tray-volume-slider" />
+      <Trackbar value={m.volume} length={100} onChange={(v) => m.setVolume(v, m.muted)} onDone={() => systemSound("ding")} testID="tray-volume-slider" />
       <CheckBox label="&Mute" on={m.muted} onToggle={() => m.setVolume(m.volume, !m.muted)} testID="tray-volume-mute" />
     </View>
   );

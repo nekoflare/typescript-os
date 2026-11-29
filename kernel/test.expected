@@ -445,7 +445,7 @@ terminal:         DNS Servers . . . . . . . . . . . : 10.0.2.3
 terminal: 
 terminal: C:\HOME\ROOT>audio
 terminal: $ audio
-terminal: hw0: QEMU hda-output, Line Out (green jack); 48000 Hz stereo, idle, volume 100%; 0 underruns
+terminal: hw0: QEMU hda-output, Line Out (green jack); 48000 Hz stereo, idle, volume 15%; 0 underruns
 terminal: 
 wm: open System Monitor
 wm: open Fonts & Scripts
