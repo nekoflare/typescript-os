@@ -6,6 +6,7 @@ static volatile int signals, word;
 struct sigaction { void (*handler)(int); u64 flags; u64 mask; };
 static void on_signal(int s) { signals = signals * 100 + s; }
 static u64 stack[512];
+static char big[3 << 20];
 
 static int thread(void) {
   for (int i = 0; i < 1000; i++) __atomic_fetch_add(&word, 1, __ATOMIC_SEQ_CST);
@@ -80,6 +81,15 @@ int main(int argc, char **argv) {
   put(b);
   put("\n");
   show("unlinked", sys(SYS_unlinkat, AT_FDCWD, "/tmp/file", 0));
+  // (More than the kernel copies in one piece.)
+  fd = sys(SYS_openat, AT_FDCWD, "/tmp/big", 0102 | 01000, 0644);
+  big[sizeof big - 1] = 9;
+  show("wrote", sys(SYS_write, fd, big, sizeof big));
+  big[sizeof big - 1] = 0;
+  sys(SYS_lseek, fd, 0, 0);
+  show("read", sys(SYS_read, fd, big, sizeof big));
+  show("last", big[sizeof big - 1]);
+  sys(SYS_unlinkat, AT_FDCWD, "/tmp/big", 0);
   show("not there", sys(SYS_openat, AT_FDCWD, "/tmp/file", 0, 0));
 
   int *shared = (int *)sys(SYS_mmap, 0, 4096, 3, 0x21, -1, 0);

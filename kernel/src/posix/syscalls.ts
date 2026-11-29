@@ -216,15 +216,58 @@ class PathOpen extends OpenFile {
   }
 }
 
-function read(t: Thread, f: OpenFile, addr: number, n: number): number {
-  n = Math.min(n, MAX_IO);
-  const b = new Uint8Array(n);
-  const got = f.read(t, b);
-  if (got > 0) t.writeBytes(addr, got === n ? b : b.subarray(0, got));
-  return got;
+// Pipes, terminals and so on take MAX_IO bytes at most in one call; of files,
+// programs expect all they ask for, which goes by pieces of that.
+
+/** Reads at `pos`, or (null) at the file's position. */
+function read(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
+  if (!f.seekable) n = Math.min(n, MAX_IO);
+  let done = 0;
+  do {
+    const b = new Uint8Array(Math.min(n - done, MAX_IO));
+    const got = pos === null ? f.read(t, b) : f.readAt(b, pos + done);
+    if (got > 0) t.writeBytes(addr + done, got === b.length ? b : b.subarray(0, got));
+    done += got;
+    if (got < b.length) break;
+  } while (done < n);
+  return done;
 }
-function write(t: Thread, f: OpenFile, addr: number, n: number): number {
-  return f.write(t, t.readBytes(addr, Math.min(n, MAX_IO)));
+function write(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
+  if (!f.seekable) n = Math.min(n, MAX_IO);
+  let done = 0;
+  do {
+    const b = t.readBytes(addr + done, Math.min(n - done, MAX_IO));
+    const put = pos === null ? f.write(t, b) : f.writeAt(b, pos + done);
+    done += put;
+    if (put < b.length) break;
+  } while (done < n);
+  return done;
+}
+/** The same for several pieces of memory: of files one after the other, of what else there is all at once. */
+function readv(t: Thread, f: OpenFile, v: Iovec, pos: number | null = null): number {
+  if (!f.seekable) {
+    const b = new Uint8Array(iovecLength(v));
+    const n = f.read(t, b);
+    scatterBytes(t, v, b.subarray(0, n));
+    return n;
+  }
+  let done = 0;
+  for (const e of v) {
+    const n = e.len === 0 ? 0 : read(t, f, e.base, e.len, pos === null ? null : pos + done);
+    done += n;
+    if (n < e.len) break;
+  }
+  return done;
+}
+function writev(t: Thread, f: OpenFile, v: Iovec, pos: number | null = null): number {
+  if (!f.seekable) return f.write(t, gatherBytes(t, v));
+  let done = 0;
+  for (const e of v) {
+    const n = e.len === 0 ? 0 : write(t, f, e.base, e.len, pos === null ? null : pos + done);
+    done += n;
+    if (n < e.len) break;
+  }
+  return done;
 }
 type Iovec = { base: number; len: number }[];
 export function iovecs(t: Thread, addr: number, n: number): Iovec {
@@ -234,9 +277,7 @@ export function iovecs(t: Thread, addr: number, n: number): Iovec {
   return out;
 }
 export function gatherBytes(t: Thread, v: Iovec): Uint8Array {
-  let total = 0;
-  for (const e of v) total += e.len;
-  const out = new Uint8Array(Math.min(total, MAX_IO));
+  const out = new Uint8Array(iovecLength(v));
   let pos = 0;
   for (const e of v) {
     const n = Math.min(e.len, out.length - pos);
@@ -937,6 +978,9 @@ export function installCalls(k: Kernel): void {
     return r;
   };
 
+  const seekable = (f: OpenFile): OpenFile => (f.seekable ? f : fail(E.ESPIPE));
+  const position = (c: Cpu): number => (long(c, 3) < 0 ? fail(E.EINVAL) : long(c, 3));
+
   const calls: Entry[] = [
     [17, "getcwd", (t, c) => {
       const s = pathOf(t.proc.cwd, t.proc.root);
@@ -1111,42 +1155,12 @@ export function installCalls(k: Kernel): void {
     [62, "lseek", (t, c) => seek(fileOf(t, int(c, 0)), long(c, 1), int(c, 2))],
     [63, "read", (t, c) => read(t, readable(t, int(c, 0)), ulong(c, 1), ulong(c, 2))],
     [64, "write", (t, c) => write(t, writable(t, int(c, 0)), ulong(c, 1), ulong(c, 2))],
-    [65, "readv", (t, c) => {
-      const f = readable(t, int(c, 0));
-      const v = iovecs(t, ulong(c, 1), int(c, 2));
-      const b = new Uint8Array(iovecLength(v));
-      const n = f.read(t, b);
-      scatterBytes(t, v, b.subarray(0, n));
-      return n;
-    }],
-    [66, "writev", (t, c) => {
-      const f = writable(t, int(c, 0));
-      return f.write(t, gatherBytes(t, iovecs(t, ulong(c, 1), int(c, 2))));
-    }],
-    [67, "pread64", (t, c) => {
-      const f = readable(t, int(c, 0));
-      if (!f.seekable) fail(E.ESPIPE);
-      if (long(c, 3) < 0) fail(E.EINVAL);
-      const b = new Uint8Array(Math.min(ulong(c, 2), MAX_IO));
-      const n = f.readAt(b, long(c, 3));
-      t.writeBytes(ulong(c, 1), b.subarray(0, n));
-      return n;
-    }],
-    [68, "pwrite64", (t, c) => {
-      const f = writable(t, int(c, 0));
-      if (!f.seekable) fail(E.ESPIPE);
-      if (long(c, 3) < 0) fail(E.EINVAL);
-      return f.writeAt(t.readBytes(ulong(c, 1), Math.min(ulong(c, 2), MAX_IO)), long(c, 3));
-    }],
-    [69, "preadv", (t, c) => {
-      const f = readable(t, int(c, 0));
-      const v = iovecs(t, ulong(c, 1), int(c, 2));
-      const b = new Uint8Array(iovecLength(v));
-      const n = f.readAt(b, long(c, 3));
-      scatterBytes(t, v, b.subarray(0, n));
-      return n;
-    }],
-    [70, "pwritev", (t, c) => writable(t, int(c, 0)).writeAt(gatherBytes(t, iovecs(t, ulong(c, 1), int(c, 2))), long(c, 3))],
+    [65, "readv", (t, c) => readv(t, readable(t, int(c, 0)), iovecs(t, ulong(c, 1), int(c, 2)))],
+    [66, "writev", (t, c) => writev(t, writable(t, int(c, 0)), iovecs(t, ulong(c, 1), int(c, 2)))],
+    [67, "pread64", (t, c) => read(t, seekable(readable(t, int(c, 0))), ulong(c, 1), ulong(c, 2), position(c))],
+    [68, "pwrite64", (t, c) => write(t, seekable(writable(t, int(c, 0))), ulong(c, 1), ulong(c, 2), position(c))],
+    [69, "preadv", (t, c) => readv(t, seekable(readable(t, int(c, 0))), iovecs(t, ulong(c, 1), int(c, 2)), position(c))],
+    [70, "pwritev", (t, c) => writev(t, seekable(writable(t, int(c, 0))), iovecs(t, ulong(c, 1), int(c, 2)), position(c))],
     [71, "sendfile", (t, c) => {
       const out = writable(t, int(c, 0));
       const from = readable(t, int(c, 1));

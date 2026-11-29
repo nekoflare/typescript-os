@@ -24,6 +24,9 @@ exec: new program
 exec status: 42
 Jello, file
 unlinked: 0
+wrote: 3145728
+read: 3145728
+last: 9
 not there: -2
 shared: 77
 thread: 1
@@ -67,6 +70,9 @@ exec: new program
 exec status: 42
 Jello, file
 unlinked: 0
+wrote: 3145728
+read: 3145728
+last: 9
 not there: -2
 shared: 77
 thread: 1
