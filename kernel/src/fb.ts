@@ -43,21 +43,29 @@ export const DEFAULT_FONT = 0;
 
 export type Screen = { width: number; height: number };
 
-/** The screen, or null when Limine gave no usable framebuffer. */
+/** The screen (the framebuffer, or the surface useScreen gave), or null when there's neither. */
 export function screen(): Screen | null {
-  const width = fbWidth();
-  return width === 0 ? null : { width, height: fbHeight() };
+  return WIDTH === 0 ? null : { width: WIDTH, height: HEIGHT };
 }
 
-export const present = fbPresent;
+/** Shows what was drawn on the screen since the last present: fbPresent, or the offscreen screen's present hook. */
+export function present(): void {
+  if (offscreen === null) {
+    fbPresent();
+    return;
+  }
+  if (dirty[0] < dirty[2] && dirty[1] < dirty[3]) offscreen.present(dirty[0], dirty[1], dirty[2], dirty[3]);
+  dirty.fill(0);
+}
 
 // ---------------------------------------------------------------- state
 
 const OPAQUE = 0xff000000 | 0;
-const WIDTH = fbWidth();
-const HEIGHT = fbHeight();
-/** The back buffer (empty without a framebuffer). */
-const back: Uint32Array = fbBackBuffer() ?? new Uint32Array(0);
+// The screen: the back buffer (empty without a framebuffer), or a surface
+// an agent other than the desktop renders into (useScreen).
+let WIDTH = fbWidth();
+let HEIGHT = fbHeight();
+let back: Uint32Array = fbBackBuffer() ?? new Uint32Array(0);
 
 /** An offscreen image: width * height premultiplied 0xAARRGGBB pixels, transparent when new. */
 export type Surface = { pixels: Uint32Array; width: number; height: number };
@@ -84,8 +92,33 @@ function coord(v: number): number {
   return d | 0;
 }
 
-/** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1): fb.c's, which fbPresent copies to the screen. */
-const dirty = fbDirty();
+/** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1): fb.c's, which fbPresent copies to the screen (or the offscreen screen's own). */
+let dirty = fbDirty();
+
+/** What an offscreen screen tells its owner. */
+export type OffscreenHooks = {
+  /** [x0, x1) x [y0, y1) of the surface was drawn since the last present. */
+  present(x0: number, y0: number, x1: number, y1: number): void;
+  /** The pointer over it should look like this (undefined: the default arrow). */
+  cursor(c: Cursor | undefined): void;
+};
+let offscreen: OffscreenHooks | null = null;
+
+/**
+ * Makes surface `s` the screen: drawing with no other target goes there,
+ * screen() is its size, present() and setCursor() go to `hooks` instead of
+ * the framebuffer. For an agent that renders for someone else (an app
+ * whose window the desktop composites); call again when it's resized.
+ */
+export function useScreen(s: Surface, hooks: OffscreenHooks): void {
+  back = s.pixels;
+  WIDTH = s.width;
+  HEIGHT = s.height;
+  if (offscreen === null) dirty = new Int32Array(4);
+  dirty.fill(0);
+  offscreen = hooks;
+  target();
+}
 
 /** Drew in [x0, x1) x [y0, y1) of the target: on the back buffer, that waits to be presented. */
 function touched(x0: number, y0: number, x1: number, y1: number): void {
@@ -812,6 +845,10 @@ let cursorNow: Cursor | undefined = undefined;
 export function setCursor(c: Cursor | undefined): void {
   if (c === cursorNow) return;
   cursorNow = c;
+  if (offscreen !== null) {
+    offscreen.cursor(c);
+    return;
+  }
   if (WIDTH === 0) return;
   if (c === undefined) fbCursorImage();
   else fbCursorImage(c.pixels, c.width, c.height, c.hotX, c.hotY);

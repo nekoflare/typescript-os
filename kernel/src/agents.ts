@@ -71,6 +71,28 @@ export function agentSelfTest(): string[] {
   waitFor(wrote, 2000);
   out.push(shared === 42 && ints[0] === 42 ? "agents: a worker wrote into shared memory" : `agents: shared memory isn't (${shared}, ${ints[0]})`);
 
+  // React in the worker, drawn into a surface in shared memory.
+  const W = 200;
+  const H = 30;
+  const surface = new Uint32Array(new SharedArrayBuffer(W * H * 4));
+  let frame: number[] | null = null;
+  const drew = new Promise<void>((resolve) => {
+    worker.onmessage = (e) => {
+      frame = e.data.frame;
+      resolve();
+    };
+  });
+  worker.postMessage({ cmd: "render", pixels: surface, width: W, height: H });
+  waitFor(drew, 5000);
+  let light = 0;
+  for (let i = 0; i < W * H; i++) if ((surface[i] & 0xff) > 0xc0) light++;
+  const f = frame as number[] | null;
+  out.push(
+    f !== null && surface[0] === 0xff204080 && light > 50
+      ? `agents: a worker rendered React into shared memory (frame ${f.join(",")})`
+      : `agents: a worker's React frame is wrong (${f}, ${(surface[0] >>> 0).toString(16)}, ${light} light pixels)`,
+  );
+
   let error = "";
   const failed = new Promise<void>((resolve) => {
     worker.onerror = (e) => {

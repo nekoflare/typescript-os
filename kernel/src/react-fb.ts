@@ -1417,7 +1417,29 @@ export type RenderOptions = {
 
 export type Root = { unmount(): void };
 
-/** Renders `element` on the whole screen. Returns null if there is no framebuffer. */
+/**
+ * The screen changed size (an offscreen one: fb's useScreen with a new
+ * surface): the tree is laid out again for it and repainted whole.
+ */
+export function screenResized(): void {
+  const s = screen();
+  const root = screenRoot;
+  if (s === null || root === null || screenContainer === null) return;
+  const style = { ...root.style, width: s.width, height: s.height };
+  root.style = style;
+  root.props = { ...root.props, style };
+  if (root.node !== null) setStyle(root.node, style, borderOf(style), false);
+  root.rect = { x: 0, y: 0, w: s.width, h: s.height };
+  root.drawn = null;
+  damage(root.rect);
+  requestFrame(screenContainer);
+}
+
+/**
+ * Renders `element` on the whole screen: the framebuffer, or the surface
+ * fb's useScreen made the screen (an agent rendering an app's window, whose
+ * frames go to its present hook). Returns null if there is neither.
+ */
 export function render(element: ReactNode, options: RenderOptions = {}): Root | null {
   const s = screen();
   if (s === null) return null;

@@ -20,6 +20,7 @@ interrupts: self-IPI delivered and dispatched
 agents: the main program ran while a worker computed
 agents: a structured clone came back intact
 agents: a worker wrote into shared memory
+agents: a worker rendered React into shared memory (frame 0,0,200,30)
 agents: a worker's exception reached its creator: Uncaught Error: thrown on purpose
 agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
