@@ -310,7 +310,7 @@ else
 # memory is Device memory, where unaligned accesses fault.
 IMAGE_OBJS := $(B)/platform/image.o
 ifeq ($(ARCH),aarch64)
-IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/linux_boot.o
+IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o
 READELF ?= llvm-readelf
 NM ?= llvm-nm
 MMU_OFF_SYMBOLS := __boot_tables __boot_tables_end __image_start __rodata_start __data_start __boot_end \
@@ -333,7 +333,7 @@ $(B)/platform/aarch64/mmu.o: platform/aarch64/mmu.c platform/aarch64/mmu.h platf
 	sh tools/check-mmu-off.sh $(READELF) $(NM) $@.tmp "$(MMU_OFF_SYMBOLS)"
 	mv $@.tmp $@
 
-$(B)/platform/aarch64/linux_boot.o: platform/aarch64/linux_boot.c platform/aarch64/mmu.h platform/fdt.h platform/bootinfo.h
+$(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o: $(B)/platform/aarch64/%.o: platform/aarch64/%.c platform/aarch64/mmu.h platform/fdt.h platform/bootinfo.h
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 

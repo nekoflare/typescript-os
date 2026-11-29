@@ -1,11 +1,14 @@
 // The aarch64 Linux boot protocol, once the MMU is on (entry.S: in the
 // higher half, on kernel_stack, .bss zeroed): maps the device tree, builds
 // the memory map from it (fdt_memmap.c) and maps RAM at JSOS_HHDM_BASE +
-// its physical address, all of it but no-map reservations. Fills jsos_boot.
+// its physical address, all of it but no-map reservations (a Qualcomm
+// phone's splash framebuffer write-combining: qcom_fb.c). Fills jsos_boot.
 #include <stdint.h>
 #include "../bootinfo.h"
 #include "../fdt.h"
 #include "mmu.h"
+
+void jsos_qcom_splash_fb(const struct jsos_fdt *t, uint64_t pa_limit);  // qcom_fb.c
 
 #define SZ_2M 0x200000ull
 
@@ -54,6 +57,8 @@ void jsos_linux_boot(uint64_t dtb) {
   jsos_boot.dtb = dtb;
 
   jsos_fdt_memory_map(&t, jsos_boot.kernel_phys, kernel_size, dtb);
+  // Before RAM: a framebuffer in it must be mapped write-combining first.
+  jsos_qcom_splash_fb(&t, pa_limit);
   for (uint32_t i = 0; i < jsos_boot.memmap_count; i++) {
     const struct jsos_mem_range *r = &jsos_boot.memmap[i];
     if (r->type == JSOS_MEM_RESERVED_NOMAP) continue;

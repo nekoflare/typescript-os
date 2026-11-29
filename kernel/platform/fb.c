@@ -1,5 +1,6 @@
 // Framebuffer: the linear framebuffer the bootloader set up (jsos_boot.fb;
-// with Limine, limine.conf picks the mode), or the one a TypeScript display
+// with Limine, limine.conf picks the mode; on a Qualcomm phone, its splash
+// screen: aarch64/qcom_fb.c), or the one a TypeScript display
 // driver set up and attached (fbAttach: QEMU's ramfb, src/hw/ramfb.ts),
 // drawn through a back buffer. The jsos_intrinsic_fb* functions are
 // kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
@@ -29,8 +30,12 @@ static uint8_t *screen;  // 0 if there is no usable framebuffer
 static uint32_t *back;
 static int width, height;
 static size_t pitch;  // bytes per screen row
-static uint8_t r_shift, g_shift, b_shift;
+static int bytes_pp;  // bytes a screen pixel: 4, 3 or 2
+static uint8_t r_shift, g_shift, b_shift, r_size, g_size, b_size;
 static int native;  // the screen is 0x00RRGGBB too: rows are copied as they are
+// Otherwise a row is converted here first, then copied to the screen in one
+// memcpy: wide stores, which a write-combining mapping wants.
+static uint8_t *row_buf;
 
 // What waits to be presented, [x0, x1) x [y0, y1); empty when x0 >= x1. In
 // an array that fb.ts grows as it draws on the back buffer (fbDirty).
@@ -44,9 +49,24 @@ static int32_t dirty[4];
 
 static void build_cursor(void);
 
-// The screen from here on: `phys` (in the direct map), 32 bits a pixel,
-// channels at these shifts.
-static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, uint8_t rs, uint8_t gs, uint8_t bs) {
+// A screen format: `bpp` bits a pixel (32, 24 or 16; little-endian), each
+// channel `size` bits (at most 8) at `shift`.
+struct format {
+  int bpp;
+  uint8_t r_size, r_shift, g_size, g_shift, b_size, b_shift;
+};
+static const struct format XRGB8888 = {32, 8, 16, 8, 8, 8, 0};
+
+static int usable(const struct format *f) {
+  if (f->bpp != 32 && f->bpp != 24 && f->bpp != 16) return 0;
+  const uint8_t sz[3] = {f->r_size, f->g_size, f->b_size}, sh[3] = {f->r_shift, f->g_shift, f->b_shift};
+  for (int i = 0; i < 3; i++)
+    if (!sz[i] || sz[i] > 8 || sh[i] + sz[i] > f->bpp) return 0;
+  return 1;
+}
+
+// The screen from here on: `phys` (in the direct map), in format `f`.
+static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, const struct format *f) {
   size_t bytes = ((size_t)w * h * 4 + 4095) & ~(size_t)4095;
   back = jsos_platform_alloc(bytes, 4096);
   if (!back) jsos_trap("out of memory (framebuffer back buffer)");
@@ -54,17 +74,24 @@ static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, uint
   width = (int)w;
   height = (int)h;
   pitch = row_bytes;
-  r_shift = rs, g_shift = gs, b_shift = bs;
-  native = r_shift == 16 && g_shift == 8 && b_shift == 0;
+  bytes_pp = f->bpp / 8;
+  r_shift = f->r_shift, g_shift = f->g_shift, b_shift = f->b_shift;
+  r_size = f->r_size, g_size = f->g_size, b_size = f->b_size;
+  native = bytes_pp == 4 && r_shift == 16 && g_shift == 8 && b_shift == 0 && r_size == 8 && g_size == 8 && b_size == 8;
+  if (!native) {
+    row_buf = jsos_platform_alloc(((size_t)w * 4 + 4095) & ~(size_t)4095, 4096);
+    if (!row_buf) jsos_trap("out of memory (framebuffer row)");
+  }
   build_cursor();
 }
 
 void jsos_fb_init(void) {
   const typeof(jsos_boot.fb) *f = &jsos_boot.fb;
-  if (!f->phys) return;
-  // 32-bit RGB with 8-bit channels only; anything else is left alone.
-  if (f->bpp != 32 || !f->memory_rgb || f->red_size != 8 || f->green_size != 8 || f->blue_size != 8) return;
-  attach(f->phys, (uint32_t)f->width, (uint32_t)f->height, f->pitch, f->red_shift, f->green_shift, f->blue_shift);
+  if (!f->phys || !f->memory_rgb) return;
+  struct format fmt = {(int)f->bpp, f->red_size, f->red_shift, f->green_size, f->green_shift, f->blue_size, f->blue_shift};
+  // RGB of 16, 24 or 32 bits, up to 8 a channel; anything else is left alone.
+  if (!usable(&fmt) || f->pitch < f->width * (uint32_t)(fmt.bpp / 8)) return;
+  attach(f->phys, (uint32_t)f->width, (uint32_t)f->height, f->pitch, &fmt);
 }
 
 // fbAttach(phys, width, height, pitch): a display driver's framebuffer,
@@ -77,7 +104,7 @@ jsval jsos_intrinsic_fbAttach(jsval vphys, jsval vw, jsval vh, jsval vpitch) {
   uint32_t w = jsos_to_uint32(vw), h = jsos_to_uint32(vh), p = jsos_to_uint32(vpitch);
   if (screen || !w || !h || w > 16384 || h > 16384 || p < w * 4) return JS_FALSE;
   for (uint64_t a = phys & ~0xfffull; a < phys + (uint64_t)p * h; a += 4096) jsos_arch_map_page(a, JSOS_PAGE_WRITE_COMBINING);
-  attach(phys, w, h, p, 16, 8, 0);
+  attach(phys, w, h, p, &XRGB8888);
   return JS_TRUE;
 }
 
@@ -130,7 +157,21 @@ void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t col
 }
 
 static inline uint32_t to_screen(uint32_t c) {
-  return native ? c : ((c >> 16 & 0xFF) << r_shift) | ((c >> 8 & 0xFF) << g_shift) | ((c & 0xFF) << b_shift);
+  if (native) return c;
+  return ((c >> 16 & 0xFF) >> (8 - r_size)) << r_shift | ((c >> 8 & 0xFF) >> (8 - g_size)) << g_shift |
+         ((c & 0xFF) >> (8 - b_size)) << b_shift;
+}
+
+// Pixel c in the screen's format at p: bytes_pp bytes, little-endian.
+static inline void put_pixel(volatile uint8_t *p, uint32_t c) {
+  uint32_t s = to_screen(c);
+  if (bytes_pp == 4) {
+    *(volatile uint32_t *)p = s;
+  } else if (bytes_pp == 2) {
+    *(volatile uint16_t *)p = (uint16_t)s;
+  } else {
+    p[0] = (uint8_t)s, p[1] = (uint8_t)(s >> 8), p[2] = (uint8_t)(s >> 16);
+  }
 }
 
 // Copies [x0, x1) x [y0, y1) of the back buffer to the screen.
@@ -143,11 +184,12 @@ static void present_rect(int x0, int y0, int x1, int y1) {
   size_t n = (size_t)(x1 - x0);
   for (int row = y0; row < y1; row++) {
     const uint32_t *src = back + (size_t)row * width + x0;
-    volatile uint32_t *dst = (volatile uint32_t *)(screen + row * pitch) + x0;
+    uint8_t *dst = screen + row * pitch + (size_t)x0 * bytes_pp;
     if (native) {
-      __builtin_memcpy((uint32_t *)dst, src, n * 4);
+      __builtin_memcpy(dst, src, n * 4);
     } else {
-      for (size_t i = 0; i < n; i++) dst[i] = to_screen(src[i]);
+      for (size_t i = 0; i < n; i++) put_pixel(row_buf + i * bytes_pp, src[i]);
+      __builtin_memcpy(dst, row_buf, n * bytes_pp);
     }
   }
 }
@@ -229,14 +271,15 @@ static void draw_cursor(void) {
   for (int r = 0; r < cursor_h; r++) {
     int y = cursor_y + r;
     if (y < 0 || y >= height) continue;
-    volatile uint32_t *row = (volatile uint32_t *)(screen + y * pitch);
+    volatile uint8_t *row = screen + y * pitch;
     const uint32_t *under = back + (size_t)y * width;
     for (int c = 0; c < cursor_w; c++) {
       int x = cursor_x + c;
       uint32_t p = cursor_px[r * cursor_w + c], a = p >> 24;
       if (x < 0 || x >= width || !p) continue;
-      if (!a) row[x] = to_screen(OPAQUE | ((under[x] ^ p) & 0xFFFFFF));
-      else row[x] = to_screen(a == 255 ? p : p + scale4(under[x], 255 - a));
+      volatile uint8_t *at = row + (size_t)x * bytes_pp;
+      if (!a) put_pixel(at, OPAQUE | ((under[x] ^ p) & 0xFFFFFF));
+      else put_pixel(at, a == 255 ? p : p + scale4(under[x], 255 - a));
     }
   }
 }
