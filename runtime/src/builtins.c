@@ -1208,6 +1208,11 @@ NATIVE(number_is_finite, "isFinite", 1) {
   double d = js_as_double(v);
   return js_bool(d == d && d != __builtin_inf() && d != -__builtin_inf());
 }
+static void number_constant(jsval number, const char *name, double v) {
+  uint32_t n = 0;
+  while (name[n]) n++;
+  jsos_define(number, jsos_string_latin1((const uint8_t *)name, n), js_from_double(v), 0);
+}
 // parseInt(string, radix): the longest prefix of digits in the radix.
 // Decimal digits are converted correctly rounded (as V8 does); other radices
 // accumulate in a double, exact up to 2^53.
@@ -1410,6 +1415,14 @@ void jsos_runtime_init(void) {
   jsos_method(number, &number_is_safe_integer_desc);
   jsos_method(number, &number_is_finite_desc);
   jsos_method(number, &number_is_nan_desc);
+  number_constant(number, "EPSILON", 0x1p-52);
+  number_constant(number, "MAX_SAFE_INTEGER", 9007199254740991.0);
+  number_constant(number, "MAX_VALUE", 0x1.fffffffffffffp1023);
+  number_constant(number, "MIN_SAFE_INTEGER", -9007199254740991.0);
+  number_constant(number, "MIN_VALUE", 0x1p-1074);
+  number_constant(number, "NaN", __builtin_nan(""));
+  number_constant(number, "NEGATIVE_INFINITY", -__builtin_inf());
+  number_constant(number, "POSITIVE_INFINITY", __builtin_inf());
   jsos_global_parseInt = jsos_method(number, &global_parse_int_desc);
   jsos_global_parseFloat = jsos_method(number, &global_parse_float_desc);
   jsos_global_isNaN = jsos_closure_new(&global_is_nan_desc, JS_UNDEFINED);

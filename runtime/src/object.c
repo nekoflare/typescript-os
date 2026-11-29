@@ -325,13 +325,16 @@ static void table_append(jsval *slot, uint64_t n, jsval key, jsval v, uint64_t a
 // don't include the prototype.
 //
 // Deleting a property, changing a property's attributes or adding more than
-// MAX_SHAPED properties makes an object a dictionary, for good.
+// MAX_SHAPED properties makes an object a dictionary, for good. Properties
+// that aren't enumerable (classes' methods: prototypes with many of them are
+// looked up in all the time, and there's one of each) may be more.
 //
 // Each shape's extensions are found in one table, by (shape, key,
 // attributes); it is weak (jsos_shape_sweep), so shapes no object (or cache)
 // uses go away.
 enum { SH_PARENT, SH_KEY, SH_ATTRS, SH_COUNT, SH_TABLE, SH_SLOTS };
 #define MAX_SHAPED 64
+#define MAX_SHAPED_HIDDEN 512
 // In a shape's (and a dictionary's) attributes: the value is an ACCESSOR
 // object, so objects of one shape hold data in the same slots.
 #define ATTR_ACCESSOR 0x100
@@ -595,7 +598,7 @@ static void add_prop(jsval o, jsval key, jsval v, uint64_t attrs) {
   if (shaped(o)) {
     jsval shape = slots(o)[OBJ_SHAPE];
     uint64_t n = sh(shape)[SH_COUNT];
-    if (n < MAX_SHAPED) {
+    if (n < (attrs & JSOS_ATTR_ENUMERABLE ? MAX_SHAPED : MAX_SHAPED_HIDDEN)) {
       jsval next = shape_add(shape, key, attrs);  // may collect: o, key and v are the caller's
       jsval cur = slots(o)[OBJ_PROPS];
       uint32_t cap = js_is_cell(cur) ? js_as_cell(cur)->count : 0;
@@ -1040,20 +1043,17 @@ int jsos_quick_get(jsval o, jsval key, jsval *out) {
   return js_is_object(o) && quick_get(o, stored_key(key), key, 0, out);
 }
 
-// o.key (key a string literal) when compiled code's IC_SHAPE check missed.
-jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
+// Whether a key may be a property that some object's shape doesn't list.
+static int virtual_name(jsval key) {
+  return key_is(key, JSOS_STR(s_name)) || key_is(key, JSOS_STR(s_length)) || key_is(key, JSOS_STR(s_prototype));
+}
+
+// o.key looked up, remembering where it was.
+static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic) {
   if (!js_is_object(o)) return jsos_get(o, key);
-  jsval s = slots(o)[OBJ_SHAPE];
-  if (s == ic[IC_PSHAPE]) {
-    jsval p = slots(o)[OBJ_PROTO];
-    if (p == ic[IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[IC_PROTO_SHAPE] && !virtual_key(o, key)) {
-      if (ic[IC_PSLOT] != MISSING) return props(p)[ic[IC_PSLOT]];
-      if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
-    }
-  }
   jsval k = stored_key(key), v;
   if (!quick_get(o, k, key, 0, &v)) v = jsos_get(o, key);
-  // Remember where it was (as things are now: a getter may have run).
+  // (As things are now: a getter may have run.)
   if (!shaped(o) || virtual_key(o, key)) return v;
   int64_t i = find_key(o, k);
   if (i >= 0) {
@@ -1063,8 +1063,10 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
     }
     return v;
   }
+  // (Not for these: a function of the same shape has them itself.)
+  if (virtual_name(key)) return v;
   jsval p = slots(o)[OBJ_PROTO];
-  if (!js_is_object(p) || virtual_key(p, key)) return v;
+  if (!js_is_object(p)) return v;
   if (!shaped(p)) return v;
   int64_t j = find_key(p, k);
   uint64_t slot;
@@ -1076,6 +1078,20 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
   ic[IC_PSLOT] = slot;
   return v;
+}
+
+// o.key (key a string literal) when compiled code's IC_SHAPE check missed:
+// a property of the prototype (a method, usually) that it remembered, or
+// looked up.
+jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
+  if (js_is_object(o) && slots(o)[OBJ_SHAPE] == ic[IC_PSHAPE]) {
+    jsval p = slots(o)[OBJ_PROTO];
+    if (p == ic[IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[IC_PROTO_SHAPE]) {
+      if (ic[IC_PSLOT] != MISSING) return props(p)[ic[IC_PSLOT]];
+      if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
+    }
+  }
+  return get_ic_fill(o, key, ic);
 }
 
 // Where an assignment cache keeps an addition (its first two words are
