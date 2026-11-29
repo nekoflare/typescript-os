@@ -1,0 +1,490 @@
+diff --git fastfetch-clean/CMakeLists.txt fastfetch-workdir/CMakeLists.txt
+index 687e89b..1b68618 100644
+--- fastfetch-clean/CMakeLists.txt
++++ fastfetch-workdir/CMakeLists.txt
+@@ -45,6 +45,8 @@ elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "Haiku")
+     set(Haiku TRUE CACHE BOOL "..." FORCE)
+ elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "GNU")
+     set(GNU TRUE CACHE BOOL "..." FORCE)
++elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "TSOS")
++    set(TSOS TRUE CACHE BOOL "..." FORCE)
+ elseif(NOT APPLE AND NOT WIN32)
+     message(FATAL_ERROR "Unsupported platform: ${CMAKE_SYSTEM_NAME}")
+ endif()
+@@ -1395,6 +1397,81 @@ elseif(GNU)
+         src/detection/wmtheme/wmtheme_linux.c
+         src/detection/camera/camera_nosupport.c
+    )
++elseif(TSOS)
++    list(APPEND LIBFASTFETCH_SRC
++        src/common/impl/dbus.c
++        src/common/impl/io_unix.c
++        src/common/impl/netif_gnu.c
++        src/common/impl/networking_linux.c
++        src/common/impl/processing_linux.c
++        src/common/impl/FFPlatform_unix.c
++        src/common/impl/binary_linux.c
++        src/common/impl/kmod_nosupport.c
++        src/detection/battery/battery_nosupport.c
++        src/detection/bios/bios_nosupport.c
++        src/detection/board/board_nosupport.c
++        src/detection/bootmgr/bootmgr_nosupport.c
++        src/detection/brightness/brightness_nosupport.c
++        src/detection/btrfs/btrfs_nosupport.c
++        src/detection/chassis/chassis_nosupport.c
++        src/detection/cpu/cpu_linux.c
++        src/detection/cpucache/cpucache_nosupport.c
++        src/detection/cpuusage/cpuusage_linux.c
++        src/detection/cursor/cursor_linux.c
++        src/detection/bluetooth/bluetooth_nosupport.c
++        src/detection/bluetoothradio/bluetoothradio_nosupport.c
++        src/detection/codec/codec_linux.c
++        src/detection/disk/disk_linux.c
++        src/detection/dns/dns_linux.c
++        src/detection/physicaldisk/physicaldisk_nosupport.c
++        src/detection/physicalmemory/physicalmemory_nosupport.c
++        src/detection/diskio/diskio_nosupport.c
++        src/detection/displayserver/linux/displayserver_linux.c
++        src/detection/displayserver/linux/wayland/wayland.c
++        src/detection/displayserver/linux/common.c
++        src/detection/displayserver/linux/drm.c
++        src/detection/displayserver/linux/wmde.c
++        src/detection/displayserver/linux/xcb.c
++        src/detection/displayserver/linux/xlib.c
++        src/detection/font/font_linux.c
++        src/detection/gpu/gpu_nosupport.c
++        src/detection/gtk_qt/gtk.c
++        src/detection/host/host_nosupport.c
++        src/detection/icons/icons_linux.c
++        src/detection/initsystem/initsystem_linux.c
++        src/detection/keyboard/keyboard_nosupport.c
++        src/detection/libc/libc_linux.c
++        src/detection/lm/lm_linux.c
++        src/detection/loadavg/loadavg_linux.c
++        src/detection/locale/locale_linux.c
++        src/detection/gamepad/gamepad_nosupport.c
++        src/detection/media/media_linux.c
++        src/detection/memory/memory_linux.c
++        src/detection/mouse/mouse_nosupport.c
++        src/detection/netio/netio_nosupport.c
++        src/detection/opengl/opengl_linux.c
++        src/detection/os/os_linux.c
++        src/detection/packages/packages_linux.c
++        src/detection/packages/packages_nix.c
++        src/detection/poweradapter/poweradapter_nosupport.c
++        src/detection/processes/processes_linux.c
++        src/detection/gtk_qt/qt.c
++        src/detection/sound/sound_linux.c
++        src/detection/swap/swap_linux.c
++        src/detection/terminalfont/terminalfont_linux.c
++        src/detection/terminalshell/terminalshell_linux.c
++        src/detection/terminalsize/terminalsize_linux.c
++        src/detection/theme/theme_linux.c
++        src/detection/tpm/tpm_nosupport.c
++        src/detection/uptime/uptime_linux.c
++        src/detection/users/users_linux.c
++        src/detection/wallpaper/wallpaper_linux.c
++        src/detection/wifi/wifi_nosupport.c
++        src/detection/wm/wm_linux.c
++        src/detection/de/de_linux.c
++        src/detection/wmtheme/wmtheme_linux.c
++        src/detection/camera/camera_nosupport.c
++   )
+ endif()
+ 
+ if(ENABLE_TRACER)
+@@ -1573,6 +1650,8 @@ elseif(NetBSD)
+     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath,/usr/X11R7/lib -Wl,-rpath,/usr/pkg/lib") # ditto
+ elseif(Haiku)
+     target_compile_definitions(libfastfetch PUBLIC _GNU_SOURCE)
++elseif(TSOS)
++    target_compile_definitions(libfastfetch PUBLIC _GNU_SOURCE)
+ elseif(GNU)
+     # On Hurd PATH_MAX is not defined. Set an arbitrary limit as workaround.
+     target_compile_definitions(libfastfetch PUBLIC _GNU_SOURCE PATH_MAX=4096 O_PATH=O_NORW)
+@@ -2028,6 +2107,10 @@ elseif(Haiku)
+         PRIVATE "gnu"
+         PRIVATE "bsd"
+     )
++elseif(TSOS)
++    target_link_libraries(libfastfetch
++        PRIVATE "m"
++    )
+ endif()
+ 
+ target_include_directories(libfastfetch
+diff --git fastfetch-clean/src/common/impl/FFPlatform_unix.c fastfetch-workdir/src/common/impl/FFPlatform_unix.c
+index ec2ef16..6de5dfa 100644
+--- fastfetch-clean/src/common/impl/FFPlatform_unix.c
++++ fastfetch-workdir/src/common/impl/FFPlatform_unix.c
+@@ -28,7 +28,7 @@
+ 
+ static void getExePath(FFPlatform* platform) {
+     char exePath[PATH_MAX];
+-#if defined(__linux__) || defined(__GNU__)
++#if defined(__linux__) || defined(__GNU__) || defined(__tsos__)
+     ssize_t exePathLen = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
+     if (exePathLen > 0) {
+         exePath[exePathLen] = '\0';
+diff --git fastfetch-clean/src/common/impl/networking_linux.c fastfetch-workdir/src/common/impl/networking_linux.c
+index 770c0ce..2f24f6d 100644
+--- fastfetch-clean/src/common/impl/networking_linux.c
++++ fastfetch-workdir/src/common/impl/networking_linux.c
+@@ -20,7 +20,7 @@ static const char* tryNonThreadingFastPath(FFNetworkingState* state) {
+ #if defined(TCP_FASTOPEN) || __APPLE__
+ 
+     if (!state->tfo) {
+-    #if __linux__ || __GNU__
++    #if __linux__ || __GNU__ || __tsos__
+         // Linux doesn't support sendto() on unconnected sockets
+         FF_DEBUG("TCP Fast Open disabled, skipping");
+         return "TCP Fast Open disabled";
+@@ -44,7 +44,7 @@ static const char* tryNonThreadingFastPath(FFNetworkingState* state) {
+             FF_DEBUG("Failed to set TCP_FASTOPEN option: %s", strerror(errno));
+             return "setsockopt(TCP_FASTOPEN) failed";
+         } else {
+-        #if __linux__ || __GNU__
++        #if __linux__ || __GNU__ || __tsos__
+             FF_DEBUG("Successfully set TCP_FASTOPEN option, queue length: %d", flag);
+         #elif defined(__APPLE__)
+             FF_DEBUG("Successfully set TCP_FASTOPEN_FORCE_ENABLE option");
+diff --git fastfetch-clean/src/common/impl/processing_linux.c fastfetch-workdir/src/common/impl/processing_linux.c
+index e43aff2..4fadbba 100644
+--- fastfetch-clean/src/common/impl/processing_linux.c
++++ fastfetch-workdir/src/common/impl/processing_linux.c
+@@ -215,7 +215,7 @@ void ffProcessGetInfoLinux(pid_t pid, FFstrbuf* processName, FFstrbuf* exe, cons
+         ffStrbufClear(exePath);
+     }
+ 
+-#if defined(__linux__) || defined(__GNU__)
++#if defined(__linux__) || defined(__GNU__) || defined(__tsos__)
+ 
+     char filePath[64];
+     snprintf(filePath, sizeof(filePath), "/proc/%d/cmdline", (int) pid);
+@@ -473,7 +473,7 @@ const char* ffProcessGetBasicInfoLinux(pid_t pid, FFstrbuf* name, pid_t* ppid, i
+         return "Invalid pid";
+     }
+ 
+-#if defined(__linux__) || defined(__GNU__)
++#if defined(__linux__) || defined(__GNU__) || defined(__tsos__)
+ 
+     char procFilePath[64];
+     #if __linux__
+diff --git fastfetch-clean/src/common/impl/smbios.c fastfetch-workdir/src/common/impl/smbios.c
+index fc7df14..0ea9ef5 100644
+--- fastfetch-clean/src/common/impl/smbios.c
++++ fastfetch-workdir/src/common/impl/smbios.c
+@@ -140,7 +140,7 @@ static bool parseSmbiosTable(const uint8_t* data, uint32_t length) {
+     return true;
+ }
+ 
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__sun) || defined(__HAIKU__) || defined(__OpenBSD__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__sun) || defined(__HAIKU__) || defined(__OpenBSD__) || defined(__GNU__) || defined(__tsos__)
+     #include <fcntl.h>
+     #include <sys/stat.h>
+     #include <sys/types.h>
+diff --git fastfetch-clean/src/detection/cpu/cpu_linux.c fastfetch-workdir/src/detection/cpu/cpu_linux.c
+index e41aeab..1053bc1 100644
+--- fastfetch-clean/src/detection/cpu/cpu_linux.c
++++ fastfetch-workdir/src/detection/cpu/cpu_linux.c
+@@ -6,7 +6,12 @@
+ #include "common/strutil.h"
+ #include "common/path.h"
+ 
+-#include <sys/sysinfo.h>
++#ifndef __tsos__
++    #include <sys/sysinfo.h>
++#else
++    #define get_nprocs_conf() sysconf(_SC_NPROCESSORS_CONF)
++    #define get_nprocs() sysconf(_SC_NPROCESSORS_ONLN)
++#endif
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <dirent.h>
+diff --git fastfetch-clean/src/detection/displayserver/linux/wayland/wayland.c fastfetch-workdir/src/detection/displayserver/linux/wayland/wayland.c
+index 29c1d46..f8a5fb5 100644
+--- fastfetch-clean/src/detection/displayserver/linux/wayland/wayland.c
++++ fastfetch-workdir/src/detection/displayserver/linux/wayland/wayland.c
+@@ -24,9 +24,9 @@
+     #endif
+ 
+ static bool waylandDetectWM(int fd, FFDisplayServerResult* result) {
+-    #if __linux__ || __GNU__ || (__FreeBSD__ && !__DragonFly__)
++    #if __linux__ || __GNU__ || __tsos__ || (__FreeBSD__ && !__DragonFly__)
+ 
+-        #if __linux__ || __GNU__
++        #if __linux__ || __GNU__ || __tsos__
+     struct ucred ucred = {};
+     socklen_t len = sizeof(ucred);
+     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &ucred, &len) == -1 || ucred.pid <= 0) {
+diff --git fastfetch-clean/src/detection/displayserver/linux/wmde.c fastfetch-workdir/src/detection/displayserver/linux/wmde.c
+index 8044c4a..d136880 100644
+--- fastfetch-clean/src/detection/displayserver/linux/wmde.c
++++ fastfetch-workdir/src/detection/displayserver/linux/wmde.c
+@@ -369,7 +369,7 @@ static const char* getFromProcesses(FFDisplayServerResult* result) {
+             }
+         }
+     }
+-#elif __linux__ || __GNU__
++#elif __linux__ || __GNU__ || __tsos__
+     FF_AUTO_CLOSE_DIR DIR* procdir = opendir("/proc");
+     if (procdir == nullptr) {
+         return "opendir(\"/proc\") failed";
+diff --git fastfetch-clean/src/detection/gpu/gpu.h fastfetch-workdir/src/detection/gpu/gpu.h
+index 546de07..e813f25 100644
+--- fastfetch-clean/src/detection/gpu/gpu.h
++++ fastfetch-workdir/src/detection/gpu/gpu.h
+@@ -79,7 +79,7 @@ typedef struct FFGpuDriverPciBusId {
+     uint32_t func;
+ } FFGpuDriverPciBusId;
+ 
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__HAIKU__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__HAIKU__) || defined(__GNU__) || defined(__tsos__)
+ void ffGPUFillVendorAndName(uint8_t subclass, uint16_t vendor, uint16_t device, FFGPUResult* gpu);
+ void ffGPUQueryAmdGpuName(uint16_t deviceId, uint8_t revisionId, FFGPUResult* gpu);
+ 
+diff --git fastfetch-clean/src/detection/initsystem/initsystem_linux.c fastfetch-workdir/src/detection/initsystem/initsystem_linux.c
+index 12243bb..8ae9e55 100644
+--- fastfetch-clean/src/detection/initsystem/initsystem_linux.c
++++ fastfetch-workdir/src/detection/initsystem/initsystem_linux.c
+@@ -45,7 +45,7 @@ const char* ffDetectInitSystem(FFInitSystemResult* result) {
+     }
+ 
+     if (instance.config.general.detectVersion) {
+-#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__GNU__)
++#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__GNU__) || defined(__tsos__)
+         if (ffStrbufEqualS(&result->name, "systemd")) {
+             ffBinaryExtractStrings(result->exe.chars, extractSystemdVersion, &result->version, (uint32_t) strlen("systemd 0.0 running in x"));
+             if (result->version.length == 0) {
+diff --git fastfetch-clean/src/detection/loadavg/loadavg_linux.c fastfetch-workdir/src/detection/loadavg/loadavg_linux.c
+index ab4c737..8f16ccd 100644
+--- fastfetch-clean/src/detection/loadavg/loadavg_linux.c
++++ fastfetch-workdir/src/detection/loadavg/loadavg_linux.c
+@@ -1,7 +1,9 @@
+ #include "detection/loadavg/loadavg.h"
+ #include "common/io.h"
+ 
+-#include <sys/sysinfo.h>
++#ifndef __tsos__
++    #include <sys/sysinfo.h>
++#endif
+ 
+ const char* ffDetectLoadavg(double result[3]) {
+ #ifndef __ANDROID__ // cat: /proc/loadavg: Permission denied
+@@ -18,7 +20,7 @@ const char* ffDetectLoadavg(double result[3]) {
+     }
+ 
+ #endif
+-#ifndef __GNU__
++#if !defined(__GNU__) && !defined(__tsos__)
+     // getloadavg requires higher ANDROID_API version
+     struct sysinfo si;
+     if (sysinfo(&si) < 0) {
+diff --git fastfetch-clean/src/detection/os/os_linux.c fastfetch-workdir/src/detection/os/os_linux.c
+index 02dcb24..2429ac3 100644
+--- fastfetch-clean/src/detection/os/os_linux.c
++++ fastfetch-workdir/src/detection/os/os_linux.c
+@@ -403,7 +403,7 @@ static void detectOS(FFOSResult* os) {
+ void ffDetectOSImpl(FFOSResult* os) {
+     detectOS(os);
+ 
+-#if __linux__ || __GNU__
++#if __linux__ || __GNU__ || __tsos__
+     if (ffStrbufEqualS(&os->id, "ubuntu")) {
+         if (!getUbuntuFlavour(os)) {
+             if (!ffStrbufEndsWithS(&os->prettyName, " (development branch)")) {
+diff --git fastfetch-clean/src/detection/packages/packages.h fastfetch-workdir/src/detection/packages/packages.h
+index 2119349..3375c5d 100644
+--- fastfetch-clean/src/detection/packages/packages.h
++++ fastfetch-workdir/src/detection/packages/packages.h
+@@ -66,7 +66,7 @@ const char* ffDetectPackages(FFPackagesResult* result, FFPackagesOptions* option
+ bool ffPackagesReadCache(FFstrbuf* cacheDir, FFstrbuf* cacheContent, const char* filePath, const char* packageId, uint32_t* result);
+ bool ffPackagesWriteCache(FFstrbuf* cacheDir, FFstrbuf* cacheContent, uint32_t num_elements);
+ 
+-#if defined(__linux__) || defined(__APPLE__) || defined(__GNU__)
++#if defined(__linux__) || defined(__APPLE__) || defined(__GNU__) || defined(__tsos__)
+ uint32_t ffPackagesGetNix(FFstrbuf* baseDir, const char* dirname);
+ #endif
+ #ifndef _WIN32
+diff --git fastfetch-clean/src/detection/terminalshell/terminalshell.c fastfetch-workdir/src/detection/terminalshell/terminalshell.c
+index fa323aa..a5a2a2e 100644
+--- fastfetch-clean/src/detection/terminalshell/terminalshell.c
++++ fastfetch-workdir/src/detection/terminalshell/terminalshell.c
+@@ -653,10 +653,10 @@ static bool getTerminalVersionSshd(FFstrbuf* exe, FFstrbuf* version) {
+ 
+ #ifndef _WIN32
+ static bool getTerminalVersionKitty(FFstrbuf* exe, FFstrbuf* version) {
+-    #if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__GNU__)
++    #if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__GNU__) || defined(__tsos__)
+     char buffer[1024] = {};
+     if (
+-        #if __linux__ || __GNU__
++        #if __linux__ || __GNU__ || __tsos__
+         ffReadFileData(FASTFETCH_TARGET_DIR_USR "/lib64/kitty/kitty/constants.py", ARRAY_SIZE(buffer) - 1, buffer) ||
+         ffReadFileData(FASTFETCH_TARGET_DIR_USR "/lib/kitty/kitty/constants.py", ARRAY_SIZE(buffer) - 1, buffer)
+         #else
+@@ -793,7 +793,7 @@ bool fftsGetTerminalVersion(FFstrbuf* processName, [[maybe_unused]] FFstrbuf* ex
+ 
+ #endif
+ 
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__sun) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__sun) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__) || defined(__tsos__)
+ 
+     if (ffStrbufStartsWithIgnCaseS(processName, "gnome-terminal")) {
+         return getTerminalVersionGnome(exe, version);
+diff --git fastfetch-clean/src/detection/terminalshell/terminalshell_linux.c fastfetch-workdir/src/detection/terminalshell/terminalshell_linux.c
+index ae7e07b..84be8f0 100644
+--- fastfetch-clean/src/detection/terminalshell/terminalshell_linux.c
++++ fastfetch-workdir/src/detection/terminalshell/terminalshell_linux.c
+@@ -233,7 +233,7 @@ static void getTerminalFromEnv(FFTerminalResult* result) {
+     }
+ #endif
+ 
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__GNU__) || defined(__tsos__)
+     // Konsole
+     else if (
+         getenv("KONSOLE_VERSION") != nullptr)
+@@ -324,7 +324,7 @@ static void setTerminalInfoDetails(FFTerminalResult* result) {
+     else if (ffStrbufEqualS(&result->processName, "com.termux"))
+         ffStrbufInitStatic(&result->prettyName, "Termux");
+ 
+-#elif defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__GNU__)
++#elif defined(__linux__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__GNU__) || defined(__tsos__)
+ 
+     else if (ffStrbufStartsWithS(&result->processName, "gnome-terminal"))
+         ffStrbufInitStatic(&result->prettyName, "GNOME Terminal");
+diff --git fastfetch-clean/src/detection/users/users_linux.c fastfetch-workdir/src/detection/users/users_linux.c
+index a5f31d2..3ab023c 100644
+--- fastfetch-clean/src/detection/users/users_linux.c
++++ fastfetch-workdir/src/detection/users/users_linux.c
+@@ -14,7 +14,7 @@
+     #define setutxent setutent
+     #define getutxent getutent
+ #endif
+-#if __linux__ || __GNU__
++#if __linux__ || __GNU__ || __tsos__
+     #include <netinet/in.h>
+     #include <arpa/inet.h>
+ #endif
+@@ -120,7 +120,7 @@ const char* detectBySystemd(FFUsersOptions* options, FFlist* users) {
+ }
+ #endif
+ 
+-#if __linux__ || __GNU__
++#if __linux__ || __GNU__ || __tsos__
+ static void fillUtmpIpAddr(FFUserResult* user, struct utmpx* n) {
+     bool isIpv6 = false;
+     for (int i = 1; i < 4; ++i) {
+diff --git fastfetch-clean/src/detection/version/version.c fastfetch-workdir/src/detection/version/version.c
+index b3c3514..144cfb4 100644
+--- fastfetch-clean/src/detection/version/version.c
++++ fastfetch-workdir/src/detection/version/version.c
+@@ -59,6 +59,8 @@
+     #define FF_SYSNAME "Haiku"
+ #elif defined(__GNU__)
+     #define FF_SYSNAME "GNU"
++#elif defined(__tsos__)
++    #define FF_SYSNAME "TypeScriptOS"
+ #else
+     #define FF_SYSNAME "Unknown"
+ #endif
+diff --git fastfetch-clean/src/detection/zpool/zpool.c fastfetch-workdir/src/detection/zpool/zpool.c
+index ebabf45..58fae1c 100644
+--- fastfetch-clean/src/detection/zpool/zpool.c
++++ fastfetch-workdir/src/detection/zpool/zpool.c
+@@ -1,6 +1,6 @@
+ #include "zpool.h"
+ 
+-#if FF_HAVE_LIBZFS
++#if FF_HAVE_LIBZFS && !defined(__tsos__)
+ 
+     #include "common/kmod.h"
+ 
+diff --git fastfetch-workdir/src/logo/ascii/t/typescriptos.txt fastfetch-workdir/src/logo/ascii/t/typescriptos.txt
+new file mode 100644
+index 0000000..7af0665
+--- /dev/null
++++ fastfetch-workdir/src/logo/ascii/t/typescriptos.txt
+@@ -0,0 +1,5 @@
++$1 _____  ____    $2___   ____
++$1|_   _|/ ___|  $2/ _ \ / ___|
++$1  | |  \___ \ $2| | | |\___ \
++$1  | |   ___) |$2| |_| | ___) |
++$1  |_|  |____/  $2\___/ |____/
+\ No newline at end of file
+diff --git fastfetch-clean/src/logo/ascii/t.inc fastfetch-workdir/src/logo/ascii/t.inc
+index 3adf478..1b0aab6 100644
+--- fastfetch-clean/src/logo/ascii/t.inc
++++ fastfetch-workdir/src/logo/ascii/t.inc
+@@ -159,6 +159,17 @@ static const FFlogo T[] = {
+         },
+     },
+     #endif
++    #ifdef FASTFETCH_DATATEXT_LOGO_TYPESCRIPTOS
++    // TypeScriptOS
++    {
++        .names = { "TypeScriptOS", "tsos" },
++        .lines = FASTFETCH_DATATEXT_LOGO_TYPESCRIPTOS,
++        .colors = {
++            FF_COLOR_FG_BLUE,
++            FF_COLOR_FG_YELLOW,
++        },
++    },
++    #endif
+     // LAST
+     {},
+ };
+diff --git fastfetch-clean/src/options/general.c fastfetch-workdir/src/options/general.c
+index ee72042..504ca9d 100644
+--- fastfetch-clean/src/options/general.c
++++ fastfetch-workdir/src/options/general.c
+@@ -30,7 +30,7 @@ const char* ffOptionsParseGeneralJsonConfig(FFOptionsGeneral* options, yyjson_va
+         } else if (unsafe_yyjson_equals_str(key, "playerName")) {
+             ffStrbufSetJsonVal(&options->playerName, val);
+         }
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__) || defined(__tsos__)
+         else if (unsafe_yyjson_equals_str(key, "dsForceDrm")) {
+             if (yyjson_is_str(val)) {
+                 int value;
+@@ -68,7 +68,7 @@ bool ffOptionsParseGeneralCommandLine(FFOptionsGeneral* options, const char* key
+     } else if (ffStrEqualsIgnCase(key, "--player-name")) {
+         ffOptionParseString(key, value, &options->playerName);
+     }
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__) || defined(__tsos__)
+     else if (ffStrEqualsIgnCase(key, "--ds-force-drm")) {
+         if (ffOptionParseBoolean(value)) {
+             options->dsForceDrm = FF_DS_FORCE_DRM_TYPE_TRUE;
+@@ -92,7 +92,7 @@ void ffOptionsInitGeneral(FFOptionsGeneral* options) {
+     options->detectVersion = true;
+     ffStrbufInit(&options->playerName);
+ 
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__) || defined(__tsos__)
+     options->dsForceDrm = FF_DS_FORCE_DRM_TYPE_FALSE;
+ #endif
+ }
+@@ -113,7 +113,7 @@ void ffOptionsGenerateGeneralJsonConfig(FFdata* data, FFOptionsGeneral* options)
+ 
+     yyjson_mut_obj_add_strbuf(doc, obj, "playerName", &options->playerName);
+ 
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__) || defined(__tsos__)
+ 
+     switch (options->dsForceDrm) {
+         case FF_DS_FORCE_DRM_TYPE_FALSE:
+diff --git fastfetch-clean/src/options/general.h fastfetch-workdir/src/options/general.h
+index cf5207b..33f520a 100644
+--- fastfetch-clean/src/options/general.h
++++ fastfetch-workdir/src/options/general.h
+@@ -15,7 +15,7 @@ typedef struct FFOptionsGeneral {
+     FFstrbuf playerName;
+ 
+ // Module options that cannot be put in module option structure
+-#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__)
++#if defined(__linux__) || defined(__FreeBSD__) || defined(__sun) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__HAIKU__) || defined(__GNU__) || defined(__tsos__)
+     FFDsForceDrmType dsForceDrm;
+ #endif
+ } FFOptionsGeneral;

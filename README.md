@@ -34,13 +34,13 @@ The kernel (needs clang, ld.lld, xorriso, curl and QEMU with KVM on an x86-64-v3
 The userland (bash, coreutils, nano, vim, make, ... as riscv64 programs, which the kernel emulates) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, mlibc) and takes about half an hour:
 
     mkdir -p ports/build-riscv64 && cd ports/build-riscv64
-    ../build-support/mkinitramfs.sh # makes initramfs.tar (about 107 MB)
+    ../build-support/mkinitramfs.sh # makes initramfs.tar (about 109 MB)
     cd ../../kernel && make run     # puts it in the ISO (2560 MB of memory): Ctrl+Alt+B, or the icon, opens Bash
 
 The default image has no compiler. One with GCC and binutils (about 350 MB, and some seconds more at boot), beside it:
 
     cd ports/build-riscv64
-    IMAGE=initramfs-gcc.tar PKGS_TO_INSTALL="bc cmatrix gcc lua m4 make nyancat tree vim" ../build-support/mkinitramfs.sh
+    IMAGE=initramfs-gcc.tar PKGS_TO_INSTALL="bc cmatrix fastfetch gcc lua m4 make nyancat tree vim" ../build-support/mkinitramfs.sh
     cd ../../kernel && make run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar
 
 `ports/README.md` says how to build, change and try single packages.

@@ -6,7 +6,7 @@
 
 set -e
 
-: "${PKGS_TO_INSTALL=bc cmatrix lua m4 make nyancat os-test tree vim}"
+: "${PKGS_TO_INSTALL=bc cmatrix fastfetch lua m4 make nyancat os-test tree vim}"
 : "${IMAGE=initramfs.tar}"
 
 script_dir="$(dirname "$0")"
