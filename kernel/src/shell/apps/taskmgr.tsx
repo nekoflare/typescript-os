@@ -592,6 +592,7 @@ export function TaskManager({ id }: AppProps) {
   const newTaskItems: MenuItem[] = APPS.filter((a) => a.id !== "taskmgr").map((a) => ({ label: a.title, onClick: () => wm.open(a.id), testID: `tm-run-${a.id}` }));
   const MENUS: { name: string; items: MenuItem[] }[] = [
     { name: "&File", items: [{ label: "New Task (Terminal)", onClick: () => wm.open("terminal") }, { separator: true, label: "" }, { label: "Exit Task Manager", onClick: () => wm.close(id), testID: "tm-exit" }] },
+    { name: "&Extension", items: [{ label: "(No extensions installed)", testID: "tm-no-extensions" }] },
     { name: "&Options", items: [{ label: "Minimize On Use", checked: minimizeOnUse, onClick: () => setMinimizeOnUse((v) => !v) }] },
     {
       name: "&View",
