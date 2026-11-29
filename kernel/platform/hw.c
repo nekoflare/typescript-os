@@ -1,6 +1,6 @@
 // The hardware, raw: what the kernel's TypeScript drivers (kernel/src/hw/)
 // can't do themselves because it takes an instruction: port I/O, MSRs,
-// CPUID, physical memory (through Limine's higher-half direct map, mapping
+// CPUID, physical memory (through the higher-half direct map, mapping
 // what isn't mapped yet: device memory, ACPI tables), and where the ACPI
 // RSDP is. Everything above that (parsing tables, enumerating buses,
 // programming controllers) is TypeScript.
@@ -24,12 +24,7 @@
 #include "io.h"
 #include "irq.h"
 #include "machine.h"
-#include "limine.h"
-
-__attribute__((used, section(".limine_requests"))) static volatile struct limine_rsdp_request rsdp_request = {
-    .id = LIMINE_RSDP_REQUEST_ID};
-__attribute__((used, section(".limine_requests"))) static volatile struct limine_dtb_request dtb_request = {
-    .id = LIMINE_DTB_REQUEST_ID};
+#include "bootinfo.h"
 
 static uint64_t hhdm;  // virtual = physical + hhdm
 
@@ -166,7 +161,7 @@ static void map_page(uint64_t phys, int uncached) {
 }
 
 // mapPhys(addr, length, uncached): makes [addr, addr + length) of physical
-// memory readable and writable with physRead/physWrite. RAM and what Limine
+// memory readable and writable with physRead/physWrite. RAM and what the bootloader
 // mapped (ACPI tables in reclaimable memory, the framebuffer) usually is
 // already; device registers aren't, and want `uncached`.
 jsval jsos_intrinsic_mapPhys(jsval vaddr, jsval vlen, jsval vuncached) {
@@ -243,21 +238,13 @@ jsval jsos_intrinsic_dmaBarrier(void) {
 
 // acpiRsdp(): the RSDP's physical address, or 0 if the firmware has none.
 jsval jsos_intrinsic_acpiRsdp(void) {
-  struct limine_rsdp_response *r = rsdp_request.response;
-  if (!r || !r->address) return js_from_double(0);
-  uint64_t a = (uint64_t)r->address;
-  if (a >= hhdm) a -= hhdm;  // older base revisions gave a direct-map address
-  return js_from_double((double)a);
+  return js_from_double((double)jsos_boot.rsdp);
 }
 
 // fdtAddress(): the flattened device tree's physical address, or 0 if the
 // firmware (or Limine's dtb_path) gave none.
 jsval jsos_intrinsic_fdtAddress(void) {
-  struct limine_dtb_response *r = dtb_request.response;
-  if (!r || !r->dtb_ptr) return js_from_double(0);
-  uint64_t a = (uint64_t)r->dtb_ptr;
-  if (a >= hhdm) a -= hhdm;
-  return js_from_double((double)a);
+  return js_from_double((double)jsos_boot.dtb);
 }
 
 // ---------------------------------------------------------------- interrupts

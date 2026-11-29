@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-// Before anything maps physical memory: Limine's direct-map offset.
+// Before anything maps physical memory: the direct map's offset (jsos_boot.hhdm).
 void jsos_hw_init(uint64_t hhdm_offset);
 
 #endif

@@ -1,7 +1,8 @@
-// Kernel platform layer (replaces runtime/src/host.c): Limine entry point,
-// memory for the GC heap, serial output, traps. The framebuffer is fb.c,
-// time and the machine machine.c, raw hardware
-// access for the TypeScript drivers hw.c, the IDT and interrupts irq.c.
+// Kernel platform layer (replaces runtime/src/host.c): the entry point,
+// memory for the GC heap, serial output, traps. What the bootloader said is
+// bootinfo.h's jsos_boot (from Limine: limine_boot.c). The framebuffer is
+// fb.c, time and the machine machine.c, raw hardware access for the
+// TypeScript drivers hw.c, the IDT and interrupts irq.c.
 // x86-64's: _start sets up its CPU, serial is COM1's ports, traps halt.
 
 #if !defined(__x86_64__)
@@ -15,27 +16,16 @@
 #include "../../runtime/src/tls.h"
 #include "../../runtime/src/value.h"
 #include "agent.h"
+#include "bootinfo.h"
 #include "fb.h"
 #include "hw.h"
 #include "irq.h"
 #include "io.h"
-#include "limine.h"
 #include "machine.h"
 
 void jsos_main(void);  // the compiled TypeScript
 
-// ---------------------------------------------------------------- Limine
-
-#define REQUEST __attribute__((used, section(".limine_requests"))) static volatile
-
-__attribute__((used, section(".limine_requests_start"))) static volatile uint64_t
-    requests_start[] = LIMINE_REQUESTS_START_MARKER;
-__attribute__((used, section(".limine_requests_end"))) static volatile uint64_t
-    requests_end[] = LIMINE_REQUESTS_END_MARKER;
-
-REQUEST uint64_t base_revision[] = LIMINE_BASE_REVISION(6);
-REQUEST struct limine_hhdm_request hhdm_request = {.id = LIMINE_HHDM_REQUEST_ID};
-REQUEST struct limine_memmap_request memmap_request = {.id = LIMINE_MEMMAP_REQUEST_ID};
+const char *jsos_limine_boot_info(void);  // limine_boot.c: fills jsos_boot, or says what's wrong
 
 _Noreturn static void halt(void) {
   for (;;) __asm__ volatile("cli; hlt");
@@ -101,7 +91,7 @@ jsval jsos_intrinsic_print(jsval v) {
 }
 
 // The GC heap is carved out of the largest usable region of physical memory,
-// reached through Limine's higher-half direct map: a bump pointer, and the
+// reached through the higher-half direct map: a bump pointer, and the
 // ranges given back on a free list (address order, neighbours merged) that
 // allocation searches first (first fit).
 static uintptr_t heap_next, heap_end;
@@ -114,19 +104,17 @@ typedef struct free_range {
 static free_range *free_list;
 
 static void heap_init(void) {
-  if (!hhdm_request.response || !memmap_request.response) jsos_trap("Limine gave no memory map");
   uint64_t best_base = 0, best_len = 0;
-  struct limine_memmap_response *mm = memmap_request.response;
-  for (uint64_t i = 0; i < mm->entry_count; i++) {
-    struct limine_memmap_entry *e = mm->entries[i];
-    if (e->type == LIMINE_MEMMAP_USABLE) jsos_usable_memory += e->length;
-    if (e->type == LIMINE_MEMMAP_USABLE && e->length > best_len) {
+  for (uint32_t i = 0; i < jsos_boot.memmap_count; i++) {
+    const struct jsos_mem_range *e = &jsos_boot.memmap[i];
+    if (e->type == JSOS_MEM_USABLE) jsos_usable_memory += e->length;
+    if (e->type == JSOS_MEM_USABLE && e->length > best_len) {
       best_base = e->base;
       best_len = e->length;
     }
   }
   if (!best_len) jsos_trap("no usable memory");
-  heap_next = best_base + hhdm_request.response->offset;
+  heap_next = best_base + jsos_boot.hhdm;
   heap_end = heap_next + best_len;
 }
 
@@ -180,7 +168,7 @@ static void *alloc_locked(size_t bytes, size_t align) {
   if (p < heap_next || p > heap_end || heap_end - p < bytes) return 0;
   release(heap_next, p - heap_next);
   heap_next = p + bytes;
-  __builtin_memset((void *)p, 0, bytes);  // usable memory isn't zeroed by Limine
+  __builtin_memset((void *)p, 0, bytes);  // usable memory isn't zeroed by the bootloader
   return (void *)p;
 }
 
@@ -221,11 +209,17 @@ static void tls_init(void **lo, void **hi) {
 __attribute__((used, noreturn)) void kmain(void) {
   serial_init();
   jsos_idt_init();
-  if (!LIMINE_BASE_REVISION_SUPPORTED(base_revision)) jsos_trap("Limine base revision 6 not supported");
+  const char *err = jsos_limine_boot_info();
+  if (err) jsos_trap(err);
+  if (jsos_boot.warning) {
+    jsos_serial_puts("boot: ");
+    jsos_serial_puts(jsos_boot.warning);
+    jsos_serial_puts("\n");
+  }
   heap_init();
   void *tls_lo, *tls_hi;
   tls_init(&tls_lo, &tls_hi);
-  jsos_hw_init(hhdm_request.response->offset);
+  jsos_hw_init(jsos_boot.hhdm);
   jsos_machine_init();
   jsos_fb_init();
   jsos_gc_init(kernel_stack + STACK_SIZE, tls_lo, tls_hi);

@@ -1,5 +1,5 @@
-// Framebuffer: the linear framebuffer Limine sets up (limine.conf picks the
-// mode), drawn through a back buffer. The jsos_intrinsic_fb* functions are
+// Framebuffer: the linear framebuffer the bootloader set up (jsos_boot.fb;
+// with Limine, limine.conf picks the mode), drawn through a back buffer. The jsos_intrinsic_fb* functions are
 // kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
 // them). All drawing is fb.ts's, into the back buffer (fbBackBuffer shows it
 // to JS as a Uint32Array over the same memory) or its own surfaces; it
@@ -18,10 +18,8 @@
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
 #include "fb.h"
-#include "limine.h"
+#include "bootinfo.h"
 
-__attribute__((used, section(".limine_requests"))) static volatile struct limine_framebuffer_request
-    framebuffer_request = {.id = LIMINE_FRAMEBUFFER_REQUEST_ID};
 
 static uint8_t *screen;  // 0 if there is no usable framebuffer
 static uint32_t *back;
@@ -43,21 +41,18 @@ static int32_t dirty[4];
 static void build_cursor(void);
 
 void jsos_fb_init(void) {
-  struct limine_framebuffer_response *r = framebuffer_request.response;
-  if (!r || !r->framebuffer_count) return;
-  struct limine_framebuffer *f = r->framebuffers[0];
+  const typeof(jsos_boot.fb) *f = &jsos_boot.fb;
+  if (!f->phys) return;
   // 32-bit RGB with 8-bit channels only; anything else is left alone.
-  if (f->bpp != 32 || f->memory_model != LIMINE_FRAMEBUFFER_RGB || f->red_mask_size != 8 ||
-      f->green_mask_size != 8 || f->blue_mask_size != 8)
-    return;
+  if (f->bpp != 32 || !f->memory_rgb || f->red_size != 8 || f->green_size != 8 || f->blue_size != 8) return;
   size_t bytes = ((size_t)f->width * f->height * 4 + 4095) & ~(size_t)4095;
   back = jsos_platform_alloc(bytes, 4096);
   if (!back) jsos_trap("out of memory (framebuffer back buffer)");
-  screen = f->address;
+  screen = (uint8_t *)(f->phys + jsos_boot.hhdm);
   width = (int)f->width;
   height = (int)f->height;
   pitch = f->pitch;
-  r_shift = f->red_mask_shift, g_shift = f->green_mask_shift, b_shift = f->blue_mask_shift;
+  r_shift = f->red_shift, g_shift = f->green_shift, b_shift = f->blue_shift;
   native = r_shift == 16 && g_shift == 8 && b_shift == 0;
   build_cursor();
 }
