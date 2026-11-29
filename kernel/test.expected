@@ -216,26 +216,7 @@ wm: open Image Viewer: qwinci.jpg
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close qwinci.jpg - Image Viewer
 wm: open Packages
-script: packages window lists react-reconciler, jsvpx, jpeg-js, js-chess-engine, ipaddr.js, fast-png, react, omggif, iobuffer, restructure, scheduler, fflate, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
-wm: focus Command Prompt
-terminal: C:\HOME\ROOT>npm ls
-terminal: $ npm ls
-terminal: jsos-kernel@0.1 (bundled into the kernel)
-terminal: ├── react-reconciler@0.34.0  MIT, 444.2 KiB
-terminal: ├── jsvpx@0.0.4  MIT, 137 KiB
-terminal: ├── jpeg-js@0.4.4  BSD-3-Clause, 64.2 KiB
-terminal: ├── js-chess-engine@1.0.3  MIT, 46 KiB
-terminal: ├── ipaddr.js@2.5.0  MIT, 27.9 KiB
-terminal: ├── fast-png@8.0.0  MIT, 27 KiB
-terminal: ├── react@19.3.1  MIT, 19.8 KiB
-terminal: ├── omggif@1.0.10  MIT, 19.1 KiB
-terminal: ├── iobuffer@6.0.1  MIT, 16.9 KiB
-terminal: ├── restructure@3.0.2  MIT, 16 KiB
-terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
-terminal: ├── fflate@0.8.3  MIT, 9.8 KiB
-terminal: └── zustand@5.1.0  MIT, 1.7 KiB
-terminal: 7 more build it: npm ls --all
-terminal: 
+script: packages window lists @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, fast-png, fflate, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, jsvpx, omggif, react, react-reconciler, restructure, scheduler, typescript, zustand
 wm: open System Properties
 script: device manager lists display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
 script: computer properties: 404x447 at 438,161

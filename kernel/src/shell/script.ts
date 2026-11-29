@@ -352,14 +352,13 @@ const STEPS: Step[] = [
   () => doubleClick("icon-file-qwinci.jpg"),
   () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
   () => click("win-imageview-close"),
-  // Every npm package in the kernel, from the start menu and the terminal.
+  // Every npm package in the kernel, from the start menu, by name (their
+  // sizes, which order the window, change with every build).
   ...fromMenu("packages"),
   () => {
-    const all = [...__JSOS_PACKAGES__.bundled, ...__JSOS_PACKAGES__.build].map((p) => p.name);
+    const all = [...__JSOS_PACKAGES__.bundled, ...__JSOS_PACKAGES__.build].map((p) => p.name).sort();
     log("script", `packages window lists ${all.filter((n) => findByTestId(`pkg-${n}`) !== null).join(", ")}`);
   },
-  ...raise("terminal"),
-  () => type("npm ls\n"),
   // The hardware, as the TypeScript drivers found it.
   ...fromMenu("devices"),
   () => {
