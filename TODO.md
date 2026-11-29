@@ -204,7 +204,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [x] `**` and `**=` (with JS's NaN and ±1 ** ±Infinity rules)
 - [x] Bitwise ops `& | ^ ~ << >> >>>` and compound forms (exact ToInt32/ToUint32)
 - [x] Logical assignment `&&= ||= ??=` (to variables)
-- [ ] Optional chaining `?.`
+- [x] Optional chaining (`a?.b`, `a?.[k]`, `f?.()`, `o.m?.()` keeping `this`): each `?.` on null or undefined skips the rest of its chain (codegen.rs `chain`), node-checked in `tests/cases/optional-chain.js`; `delete a?.b` isn't handled
 - [x] Comma operator in statements, conditions, loop heads, returns, arguments, defaults, `switch` (`tests/cases/comma.js`)
 
 ### Statements

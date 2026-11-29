@@ -805,6 +805,10 @@ struct FnCtx {
     home: Option<&'static str>,
     /// In an async function: its coroutine.
     coro: Option<Coro>,
+    /// The optional chains (`a?.b.c`) being compiled, innermost last: the
+    /// slot for the chain's value and the block after it, where a `?.` on
+    /// null or undefined goes with undefined in the slot.
+    chains: Vec<(String, String)>,
 }
 
 /// A `[...]` pattern's iterator (see `pattern_iter_start`).
@@ -863,6 +867,7 @@ impl FnCtx {
             derived: false,
             home: None,
             coro: None,
+            chains: vec![],
         }
     }
 
@@ -898,6 +903,7 @@ impl FnCtx {
             derived: false,
             home: None,
             coro: None,
+            chains: vec![],
         }
     }
 
@@ -3222,16 +3228,9 @@ impl<'s> Compiler<'s> {
             | Expression::ComputedMemberExpression(_)
             | Expression::PrivateFieldExpression(_) => {
                 let m = e.as_member_expression().unwrap();
-                if let Some((v, _)) = self.super_member(cx, m)? {
-                    return Ok(v);
-                }
-                let (obj, key) = self.member_parts(cx, m)?;
-                match m {
-                    MemberExpression::StaticMemberExpression(_) => self.get_named(cx, &obj, &key),
-                    _ => cx.fb.value(&format!("call i64 {}(i64 {obj}, i64 {key})", get_fn(true))),
-                }
+                self.member_get(cx, m)?
             }
-            Expression::ChainExpression(ch) => return err(ch.span, "optional chaining is not supported yet"),
+            Expression::ChainExpression(ch) => self.chain(cx, ch)?,
             Expression::ObjectExpression(o) => self.object_literal(cx, o)?,
             Expression::ArrayExpression(a) => self.array_literal(cx, a)?,
             Expression::SequenceExpression(s) => {
@@ -3558,10 +3557,54 @@ impl<'s> Compiler<'s> {
         }
     }
 
-    fn call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<String> {
-        if call.optional {
-            return err(call.span, "optional chaining is not supported yet");
+    /// `a?.b`, `a?.[k]`, `f?.()` and what follows them in the chain: each
+    /// `?.` (see `optional_check`) skips the rest of the chain, which is then
+    /// undefined.
+    fn chain(&mut self, cx: &mut FnCtx, ch: &ChainExpression) -> Result<String> {
+        let slot = cx.fb.alloca("chain");
+        let end = cx.fb.label("chain.end");
+        cx.chains.push((slot.clone(), end.clone()));
+        let v = match &ch.expression {
+            ChainElement::CallExpression(call) => self.call(cx, call),
+            ChainElement::TSNonNullExpression(e) => self.expr(cx, &e.expression),
+            m => self.member_get(cx, m.as_member_expression().unwrap()),
+        };
+        cx.chains.pop();
+        let v = v?;
+        cx.fb.emit(&format!("store i64 {v}, ptr {slot}"));
+        cx.fb.block(&end);
+        Ok(cx.fb.value(&format!("load i64, ptr {slot}")))
+    }
+
+    /// The value of `o.name`, `o[k]` or `super.x`.
+    fn member_get(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<String> {
+        if let Some((v, _)) = self.super_member(cx, m)? {
+            return Ok(v);
         }
+        let (obj, key) = self.member_parts(cx, m)?;
+        Ok(match m {
+            MemberExpression::StaticMemberExpression(_) => self.get_named(cx, &obj, &key),
+            _ => cx.fb.value(&format!("call i64 {}(i64 {obj}, i64 {key})", get_fn(true))),
+        })
+    }
+
+    /// At a `?.`: if `v` is null or undefined, the innermost chain is
+    /// undefined and nothing more of it runs.
+    fn optional_check(&mut self, cx: &mut FnCtx, v: &str, span: Span) -> Result<()> {
+        let Some((slot, end)) = cx.chains.last().cloned() else {
+            return err(span, "`?.` outside an optional chain");
+        };
+        let go_on = cx.fb.label("chain.go");
+        // The slot is undefined unless the chain gets to its end, which stores its value.
+        cx.fb.emit(&format!("store i64 {}, ptr {slot}", c(UNDEFINED)));
+        let n = cx.fb.value(&format!("call i32 @jsos_is_nullish(i64 {v})"));
+        let nullish = cx.fb.value(&format!("icmp ne i32 {n}, 0"));
+        cx.fb.terminate(&format!("br i1 {nullish}, label %{end}, label %{go_on}"));
+        cx.fb.block(&go_on);
+        Ok(())
+    }
+
+    fn call(&mut self, cx: &mut FnCtx, call: &CallExpression) -> Result<String> {
         let mut direct = None;
         let (f, this) = match &call.callee {
             callee if callee.is_member_expression() => {
@@ -3609,6 +3652,11 @@ impl<'s> Compiler<'s> {
             }
             callee => (self.expr(cx, callee)?, c(UNDEFINED)),
         };
+        if call.optional {
+            // `f?.()`: a direct call's function is never nullish.
+            direct = None;
+            self.optional_check(cx, &f, call.span)?;
+        }
         if has_spread(&call.arguments) {
             let arr = self.spread_args(cx, &call.arguments)?;
             let what = self.callee_text(&call.callee);
@@ -3696,24 +3744,24 @@ impl<'s> Compiler<'s> {
     fn member_parts(&mut self, cx: &mut FnCtx, m: &MemberExpression) -> Result<(String, String)> {
         match m {
             MemberExpression::StaticMemberExpression(s) => {
-                if s.optional {
-                    return err(s.span, "optional chaining is not supported yet");
-                }
                 if let Expression::Super(sp) = &s.object {
                     return err(sp.span, "assigning to or deleting `super` properties is not supported yet");
                 }
                 let obj = self.expr(cx, &s.object)?;
+                if s.optional {
+                    self.optional_check(cx, &obj, s.span)?;
+                }
                 let units: Vec<u16> = s.property.name.encode_utf16().collect();
                 Ok((obj, self.string_const(cx, &units)))
             }
             MemberExpression::ComputedMemberExpression(e) => {
-                if e.optional {
-                    return err(e.span, "optional chaining is not supported yet");
-                }
                 if let Expression::Super(sp) = &e.object {
                     return err(sp.span, "assigning to or deleting `super` properties is not supported yet");
                 }
                 let obj = self.expr(cx, &e.object)?;
+                if e.optional {
+                    self.optional_check(cx, &obj, e.span)?;
+                }
                 let key = self.expr(cx, &e.expression)?;
                 Ok((obj, key))
             }
