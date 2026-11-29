@@ -4,7 +4,10 @@
 // carry over), into pixels the desktop composites in a window manager
 // window; the window manager draws its decorations (a dialog's title bar
 // and frame) and decides where it goes, what is on top, and what a modal
-// dialog blocks. For apps in agents of their own (app-agent.ts).
+// dialog blocks. Every app has a WindowHost in context: in an agent of its
+// own, its agent's (app-agent.ts: the protocol's messages); in the
+// desktop's, one agent-app.tsx's LocalApp gives it (the same messages,
+// as calls).
 //
 //   {open ? <OwnedWindow title="About" width={300} height={120} onClose={() => setOpen(false)}>...</OwnedWindow> : null}
 import { createContext, useContext, useEffect, useRef, useState } from "react";
@@ -13,8 +16,8 @@ import { print } from "jsos:intrinsics";
 import { newScreen } from "../fb";
 import type { Surface } from "../fb";
 import { View, screenPortal } from "../react-fb";
-import type { KeyInfo, ScreenPortal } from "../react-fb";
-import type { FromApp } from "./app-protocol";
+import type { ScreenPortal } from "../react-fb";
+import type { FromApp, ToApp } from "./app-protocol";
 import { rootTextStyle, useColors, useTheme } from "./theme";
 import type { WinKind } from "./wm";
 
@@ -28,44 +31,52 @@ type Open = {
   onDismiss?: () => void;
 };
 
-/** The app's own windows by its number for them (the main window, 0, isn't here). */
-const windows = new Map<number, Open>();
-let send: ((m: FromApp) => void) | null = null;
-let nextKey = 1;
+/** An app's way to the desktop for the windows it opens, and theirs back. */
+export class WindowHost {
+  /** The app's own windows by its number for them (the main window, 0, isn't here). */
+  readonly windows = new Map<number, Open>();
+  nextKey = 1;
+  private out: ((m: FromApp) => void) | null;
+  /** What was said before there was anyone to say it to. */
+  private queued: FromApp[] = [];
+
+  constructor(out: ((m: FromApp) => void) | null = null) {
+    this.out = out;
+  }
+
+  /** From now on, messages go to `out` (and those said so far). */
+  connect(out: (m: FromApp) => void): void {
+    this.out = out;
+    const q = this.queued;
+    this.queued = [];
+    for (const m of q) out(m);
+  }
+
+  send(m: FromApp): void {
+    if (this.out !== null) this.out(m);
+    else this.queued.push(m);
+  }
+
+  /** What the desktop says to one of the windows (its input, a close request, a dismissal); false if it isn't for one. */
+  deliver(m: ToApp): boolean {
+    if (m.type !== "pointer" && m.type !== "key" && m.type !== "close" && m.type !== "dismiss") return false;
+    const w = this.windows.get(m.win);
+    if (w === undefined) return m.win !== 0;
+    if (m.type === "pointer") w.root.pointer(m.x, m.y, m.buttons, m.wheel);
+    else if (m.type === "key") w.root.key(m.down, m.info);
+    else if (m.type === "close") w.onClose?.();
+    else (w.onDismiss ?? w.onClose)?.();
+    return true;
+  }
+}
+
+export const WindowHostContext = createContext<WindowHost | null>(null);
+
+/** Where an OwnedWindow outside any app goes: nowhere. */
+const nowhere = new WindowHost(() => {});
 
 /** The window the windows opened inside it are owned by (0: the main window). */
 const OwnerContext = createContext(0);
-
-/** The agent's way to the desktop (app-agent.ts). */
-export function hostWindows(to: (m: FromApp) => void): void {
-  send = to;
-}
-
-/** The pointer over window `win`'s content. */
-export function windowPointer(win: number, x: number, y: number, buttons: number, wheel: number): void {
-  windows.get(win)?.root.pointer(x, y, buttons, wheel);
-}
-
-/** A key for window `win`. */
-export function windowKey(win: number, down: boolean, info: KeyInfo): void {
-  windows.get(win)?.root.key(down, info);
-}
-
-/** The user asked to close window `win`. */
-export function windowClose(win: number): void {
-  windows.get(win)?.onClose?.();
-}
-
-/** Whether OwnedWindow can open windows here (in an app's agent; not in the desktop's). */
-export function canOwnWindows(): boolean {
-  return send !== null;
-}
-
-/** A press outside popup `win`, or its owner lost the focus. */
-export function windowDismiss(win: number): void {
-  const w = windows.get(win);
-  (w?.onDismiss ?? w?.onClose)?.();
-}
 
 function sharedSurface(width: number, height: number): Surface {
   const w = Math.max(1, Math.round(width));
@@ -94,38 +105,39 @@ type Props = {
 
 export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, height, onClose, onDismiss, testID, children }: Props) {
   const owner = useContext(OwnerContext);
+  const host = useContext(WindowHostContext) ?? nowhere;
   const { theme } = useTheme();
   const C = useColors();
   const fits = width === undefined || height === undefined;
   const latest = useRef({ title, kind, modal, x, y });
   latest.current = { title, kind, modal, x, y };
   const [win] = useState((): Open => {
-    if (send === null) print("OwnedWindow outside an app's agent: nothing shows it");
-    const key = nextKey++;
+    if (host === nowhere) print("OwnedWindow outside an app: nothing shows it");
+    const key = host.nextKey++;
     const surface = sharedSurface(width ?? 1, height ?? 1);
     let root: ScreenPortal | null = null;
     const screen = newScreen(surface, {
-      present: (x0, y0, x1, y1) => send?.({ type: "frame", win: key, x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
-      cursor: (cursor) => send?.({ type: "cursor", win: key, cursor }),
+      present: (x0, y0, x1, y1) => host.send({ type: "frame", win: key, x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
+      cursor: (cursor) => host.send({ type: "cursor", win: key, cursor }),
     });
     const w: Open = { key, root: null as unknown as ScreenPortal, surface, opened: false, onClose, onDismiss };
     const open = () => {
       const l = latest.current;
       w.opened = true;
-      send?.({ type: "open", win: key, owner, kind: l.kind, modal: l.kind === "dialog" && l.modal !== false, title: l.title, x: l.x, y: l.y, w: w.surface.width, h: w.surface.height, pixels: w.surface.pixels });
+      host.send({ type: "open", win: key, owner, kind: l.kind, modal: l.kind === "dialog" && l.modal !== false, title: l.title, x: l.x, y: l.y, w: w.surface.width, h: w.surface.height, pixels: w.surface.pixels });
     };
     // Sized to its content: a surface that size once it's laid out, then the window.
     const fit = (fw: number, fh: number) => {
-      if (!windows.has(key)) return;
+      if (!host.windows.has(key)) return;
       const s = sharedSurface(fw, fh);
       w.surface = s;
       w.root.resize(s);
       if (!w.opened) open();
-      else send?.({ type: "update", win: key, title: latest.current.title, w: s.width, h: s.height, pixels: s.pixels });
+      else host.send({ type: "update", win: key, title: latest.current.title, w: s.width, h: s.height, pixels: s.pixels });
     };
     root = screenPortal(screen, fits ? { background: C.base, fit } : { background: C.base });
     w.root = root;
-    windows.set(key, w);
+    host.windows.set(key, w);
     if (!fits) open();
     return w;
   });
@@ -133,9 +145,9 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
   win.onDismiss = onDismiss;
   useEffect(
     () => () => {
-      windows.delete(win.key);
+      host.windows.delete(win.key);
       win.root.unmount();
-      if (win.opened) send?.({ type: "closed", win: win.key });
+      if (win.opened) host.send({ type: "closed", win: win.key });
     },
     [],
   );
@@ -152,7 +164,7 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
       win.surface = s;
       win.root.resize(s);
     }
-    send?.({ type: "update", win: win.key, title, w: s.width, h: s.height, pixels: s.pixels });
+    host.send({ type: "update", win: win.key, title, w: s.width, h: s.height, pixels: s.pixels });
   }, [title, width, height]);
   return win.root.portal(
     <OwnerContext.Provider value={win.key}>

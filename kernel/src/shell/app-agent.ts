@@ -18,11 +18,12 @@ import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
 import type { Look } from "./theme";
 import { WMContext } from "./wm";
 import { relaySounds } from "../aud/sounds";
-import { hostWindows, windowClose, windowDismiss, windowKey, windowPointer } from "./owned-window";
+import { WindowHost, WindowHostContext } from "./owned-window";
 import type { WM, WMState } from "./wm";
 
 const send = (m: FromApp): void => postMessage(m);
-hostWindows(send);
+/** The windows the app opens itself (owned-window.tsx). */
+const host = new WindowHost(send);
 relaySounds((name) => send({ type: "sound", name }));
 
 let width = 0;
@@ -33,7 +34,6 @@ const wmCall =
   (call: Extract<FromApp, { type: "wm" }>["call"]) =>
   (...args: unknown[]): void =>
     send({ type: "wm", call, args });
-let warnedPopup = false;
 let wmState: WMState | null = null;
 const wm: WM = {
   open: wmCall("open"),
@@ -48,10 +48,6 @@ const wm: WM = {
   // Its own windows open with owned-window.tsx's OwnedWindow.
   openOwned: () => print("app agent: open owned windows with OwnedWindow"),
   blocked: () => {},
-  popup: () => {
-    if (!warnedPopup) print("app agent: popups over the desktop aren't supported yet");
-    warnedPopup = true;
-  },
   shutdown: () => {},
   state: (): WMState => wmState ?? { wins: [], focus: null, nextId: 0, area: { w: width, h: height }, flash: null },
 };
@@ -73,9 +69,13 @@ function Root({ initial }: { initial: Shown }): ReactNode {
       WMContext.Provider,
       { value: wm },
       createElement(
-        View,
-        { style: { width: v.width, height: v.height, backgroundColor: state.colors.base, ...rootTextStyle(v.look, state.colors) } },
-        createElement(Component, { id: v.id, arg: v.arg, width: v.width, height: v.height }),
+        WindowHostContext.Provider,
+        { value: host },
+        createElement(
+          View,
+          { style: { width: v.width, height: v.height, backgroundColor: state.colors.base, ...rootTextStyle(v.look, state.colors) } },
+          createElement(Component, { id: v.id, arg: v.arg, width: v.width, height: v.height }),
+        ),
       ),
     ),
   );
@@ -112,18 +112,14 @@ onmessage = (e: MessageEvent<ToApp>) => {
       update?.(current);
       break;
     case "pointer":
-      if (m.win === 0) root?.pointer(m.x, m.y, m.buttons, m.wheel);
-      else windowPointer(m.win, m.x, m.y, m.buttons, m.wheel);
+      if (!host.deliver(m)) root?.pointer(m.x, m.y, m.buttons, m.wheel);
       break;
     case "key":
-      if (m.win === 0) root?.key(m.down, m.info);
-      else windowKey(m.win, m.down, m.info);
+      if (!host.deliver(m)) root?.key(m.down, m.info);
       break;
     case "close":
-      windowClose(m.win);
-      break;
     case "dismiss":
-      windowDismiss(m.win);
+      host.deliver(m);
       break;
     case "wm-state":
       wmState = m.state;

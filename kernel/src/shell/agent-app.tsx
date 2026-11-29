@@ -7,9 +7,11 @@
 // were opened from, and the user's asking to close one, or a press outside
 // a menu, goes back to the app. It also carries out the app's window
 // manager calls, and the script finds the app's testIDs through it (react-fb
-// addRemoteTestIds).
+// addRemoteTestIds). An app in the desktop's own agent opens windows the
+// same way (LocalApp), its messages calls.
 import { useEffect, useRef, useState } from "react";
-import { clearInterval, performance, setInterval } from "../globals";
+import type { ReactNode } from "react";
+import { clearInterval, performance, queueMicrotask, setInterval } from "../globals";
 import type { Cursor, Surface } from "../fb";
 import { View, addRemoteTestIds, findByTestId, redraw } from "../react-fb";
 import type { KeyEvent, PointerEvent, RemoteTestId } from "../react-fb";
@@ -20,7 +22,8 @@ import type { Look } from "./theme";
 import { frameSize } from "./window";
 import { systemSound } from "../aud/sounds";
 import { rootOf, useWM } from "./wm";
-import type { Win, WMState } from "./wm";
+import type { Win, WM, WMState } from "./wm";
+import { WindowHost, WindowHostContext } from "./owned-window";
 
 type Props = { id: number; appId: string; arg?: string; width: number; height: number; active: boolean };
 
@@ -113,6 +116,90 @@ function placement(m: Extract<FromApp, { type: "open" }>, owner: Win, look: Look
   return { x: at.x + m.x - side, y: at.y + m.y - top, ...frame };
 }
 
+/**
+ * Carries out what the app whose main window is `id` says about the windows
+ * it opens (opening, frames, cursors, closing), and its sounds; finds its
+ * testIDs for the script. receive() says whether a message was one of
+ * those (a main window's frame and cursor are its box's, after its testIDs
+ * are noted).
+ */
+function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => void): { agent: Agent; receive(m: FromApp): boolean; stop(): void } {
+  const agent: Agent = { send, surfaces: new Map(), cursors: new Map(), ids: new Map(), boxes: new Map(), changed: new Map() };
+  agents.set(id, agent);
+  const stopIds = addRemoteTestIds((tid) => {
+    for (const [key, ids] of agent.ids) {
+      const r = ids[tid];
+      if (r === undefined) continue;
+      const win = windowOf(wm.state(), id, key);
+      const at = win === undefined ? null : findByTestId(`agent-${win.id}`);
+      if (at === null) continue;
+      return { rect: { x: at.x + r.rect.x, y: at.y + r.rect.y, w: r.rect.w, h: r.rect.h }, text: r.text };
+    }
+    return null;
+  });
+  const receive = (m: FromApp): boolean => {
+    if (m.type === "frame") {
+      agent.ids.set(m.win, m.ids);
+      if (m.win === 0) return false;
+      const b = agent.boxes.get(m.win);
+      if (b !== undefined && b !== null) redraw(b, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
+    } else if (m.type === "cursor") {
+      if (m.win === 0) return false;
+      agent.cursors.set(m.win, m.cursor);
+      agent.changed.get(m.win)?.();
+    } else if (m.type === "open") {
+      const owner = windowOf(wm.state(), id, m.owner);
+      if (owner === undefined) return true;
+      agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
+      const at = placement(m, owner, look());
+      wm.openOwned(owner.id, m.kind, m.modal, m.win, m.title, at.x, at.y, at.w, at.h);
+    } else if (m.type === "update") {
+      agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
+      const win = windowOf(wm.state(), id, m.win);
+      if (win === undefined) return true;
+      if (win.title !== m.title) wm.setTitle(win.id, m.title);
+      wm.fit(win.id, m.w, m.h);
+      agent.changed.get(m.win)?.();
+    } else if (m.type === "closed") {
+      agent.surfaces.delete(m.win);
+      agent.cursors.delete(m.win);
+      agent.ids.delete(m.win);
+      const win = windowOf(wm.state(), id, m.win);
+      if (win !== undefined) wm.close(win.id);
+    } else if (m.type === "sound") systemSound(m.name);
+    else return false;
+    return true;
+  };
+  return {
+    agent,
+    receive,
+    stop: () => {
+      stopIds();
+      agents.delete(id);
+    },
+  };
+}
+
+/** An app in the desktop's own agent: the windows it opens (OwnedWindow) go to the window manager as an agent's would. */
+export function LocalApp({ id, children }: { id: number; children?: ReactNode }) {
+  const wm = useWM();
+  const { theme } = useTheme();
+  const look = useRef(theme.look);
+  look.current = theme.look;
+  const [host] = useState(() => new WindowHost());
+  useEffect(() => {
+    const w = appWindows(id, wm, () => look.current, (m) => void host.deliver(m));
+    // As messages: later, not in the middle of a render or a frame.
+    let live = true;
+    host.connect((m) => queueMicrotask(() => live && w.receive(m)));
+    return () => {
+      live = false;
+      w.stop();
+    };
+  }, []);
+  return <WindowHostContext.Provider value={host}>{children}</WindowHostContext.Provider>;
+}
+
 export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   const { theme, setTheme } = useTheme();
   const wm = useWM();
@@ -128,8 +215,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   useEffect(() => {
     const w = new Worker(new URL("./app-agent.ts", import.meta.url), { name: `app ${appId}` });
     worker.current = w;
-    const agent: Agent = { send, surfaces: new Map(), cursors: new Map(), ids: new Map(), boxes: new Map(), changed: new Map() };
-    agents.set(id, agent);
+    const windows = appWindows(id, wm, () => look.current, send);
     // Pings, a second apart: one unanswered for HANG_MS means the app's
     // agent is stuck (its event loop doesn't run); the title says so until
     // it answers again. End Task (closing the window) ends the agent.
@@ -162,59 +248,22 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       } else if (m.type === "wm" && m.call === "setTitle") {
         title = String(m.args[1]);
         wm.setTitle(id, notResponding.has(id) ? `${title} (Not Responding)` : title);
-      } else if (m.type === "sound") {
-        systemSound(m.name);
       } else if (m.type === "set-theme") {
         setTheme(m.theme);
+      } else if (windows.receive(m)) {
+        // One of its windows'.
       } else if (m.type === "frame") {
-        agent.ids.set(m.win, m.ids);
-        const b = m.win === 0 ? box.current : agent.boxes.get(m.win);
-        if (b !== undefined && b !== null) redraw(b, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
+        if (box.current !== null) redraw(box.current, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
       } else if (m.type === "cursor") {
-        if (m.win === 0) setCursor(m.cursor);
-        else {
-          agent.cursors.set(m.win, m.cursor);
-          agent.changed.get(m.win)?.();
-        }
-      } else if (m.type === "open") {
-        const owner = windowOf(wm.state(), id, m.owner);
-        if (owner === undefined) return;
-        agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
-        const at = placement(m, owner, look.current);
-        wm.openOwned(owner.id, m.kind, m.modal, m.win, m.title, at.x, at.y, at.w, at.h);
-      } else if (m.type === "update") {
-        agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
-        const win = windowOf(wm.state(), id, m.win);
-        if (win === undefined) return;
-        if (win.title !== m.title) wm.setTitle(win.id, m.title);
-        wm.fit(win.id, m.w, m.h);
-        agent.changed.get(m.win)?.();
-      } else if (m.type === "closed") {
-        agent.surfaces.delete(m.win);
-        agent.cursors.delete(m.win);
-        agent.ids.delete(m.win);
-        const win = windowOf(wm.state(), id, m.win);
-        if (win !== undefined) wm.close(win.id);
+        setCursor(m.cursor);
       } else if (m.type === "wm") (wm[m.call] as (...args: unknown[]) => void)(...m.args);
     };
-    const stop = addRemoteTestIds((tid) => {
-      for (const [key, ids] of agent.ids) {
-        const r = ids[tid];
-        if (r === undefined) continue;
-        const win = windowOf(wm.state(), id, key);
-        const at = win === undefined ? null : findByTestId(`agent-${win.id}`);
-        if (at === null) continue;
-        return { rect: { x: at.x + r.rect.x, y: at.y + r.rect.y, w: r.rect.w, h: r.rect.h }, text: r.text };
-      }
-      return null;
-    });
     send({ type: "wm-state", state: wm.state() });
     send({ type: "init", app: appId, id, arg, width: surface.width, height: surface.height, pixels: surface.pixels, look: theme.look, accent: theme.accent });
     return () => {
       clearInterval(pinger);
       notResponding.delete(id);
-      stop();
-      agents.delete(id);
+      windows.stop();
       w.terminate();
       worker.current = null;
     };
@@ -243,6 +292,8 @@ export function AgentWindow({ win, width, height }: { win: Win; width: number; h
     if (agent === null) return;
     agent.boxes.set(win.key, box.current);
     agent.changed.set(win.key, () => rerender((n) => n + 1));
+    // Frames it missed before it was here (an app in the desktop's agent draws its window at once).
+    if (box.current !== null) redraw(box.current);
     return () => {
       agent.boxes.delete(win.key);
       agent.changed.delete(win.key);

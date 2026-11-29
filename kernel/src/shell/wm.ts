@@ -11,7 +11,6 @@
 // A popup (a menu) has no decorations, is above every other window and
 // never takes the focus from its owner; the app closes it.
 import { createContext, useContext } from "react";
-import type { ReactNode } from "react";
 import { log } from "./log";
 
 export type Win = {
@@ -237,12 +236,6 @@ export type WM = {
   resize(id: number, w: number, h: number): void;
   /** Sizes a window so its content area is w x h, whatever the look (for apps whose window fits their content). */
   fit(id: number, w: number, h: number): void;
-  /**
-   * Shows `node` over everything, in a box covering the screen (which takes
-   * the pointer while it is there), or takes it away (null): menus that may
-   * reach past their window.
-   */
-  popup(key: string, node: ReactNode | null): void;
   minimize(id: number): void;
   maximize(id: number): void;
   setTitle(id: number, title: string): void;

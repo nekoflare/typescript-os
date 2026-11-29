@@ -1375,7 +1375,9 @@ function byTestId(id: string): Box | null {
     }
     return null;
   };
+  // Screens' roots: a screen portal's boxes are where its window shows them (its app's remote testIDs).
   for (const c of containers) {
+    if (c.portal) continue;
     const b = find(c.root);
     if (b !== null) return b;
   }

@@ -9,7 +9,7 @@ import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
-import { AgentApp, AgentWindow, askToClose } from "./agent-app";
+import { AgentApp, AgentWindow, LocalApp, askToClose } from "./agent-app";
 import { clearInterval, setInterval } from "../globals";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
@@ -118,7 +118,11 @@ const AppContent = memo(function AppContent({ id, appId, arg, width, height, act
   // An app in an agent of its own: its content is the surface it draws into.
   if (a.agent === true) return <AgentApp id={id} appId={appId} arg={arg} width={width} height={height} active={active} />;
   const Component = a.component;
-  return <Component id={id} arg={arg} width={width} height={height} />;
+  return (
+    <LocalApp id={id}>
+      <Component id={id} arg={arg} width={width} height={height} />
+    </LocalApp>
+  );
 });
 
 // Props are plain values, so memo can tell when nothing changed: a window

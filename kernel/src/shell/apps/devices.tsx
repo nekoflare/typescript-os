@@ -898,7 +898,6 @@ function PerformanceTab() {
 
 const W = 401;
 const H = 420;
-const POPUP = "system-properties";
 const TABS = ["General", "Device Manager", "Hardware Profiles", "Performance"];
 
 export function Devices({ id }: AppProps) {
@@ -907,16 +906,7 @@ export function Devices({ id }: AppProps) {
   const [overlay, setOverlay] = useState<((area: Area) => ReactNode) | null>(null);
   useLayoutEffect(() => wm.fit(id, W, H), []);
 
-  // Property sheets and message boxes go over the desktop, as Windows' do.
-  const shown = useRef(false);
-  useLayoutEffect(() => {
-    if (overlay === null && !shown.current) return;
-    shown.current = overlay !== null;
-    const area = wm.state().area;
-    wm.popup(POPUP, overlay === null ? null : <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, fontFamily: "pixel", color: BLACK }}>{overlay(area)}</View>);
-  });
-  useEffect(() => () => wm.popup(POPUP, null), []);
-
+  // Property sheets and message boxes are dialog windows over this one, as Windows' are.
   const popup = (n: ((area: Area) => ReactNode) | null) => setOverlay(() => n);
   return (
     <View testID="system-properties" style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT, padding: 6, paddingBottom: 8, gap: 7 }}>
@@ -927,6 +917,7 @@ export function Devices({ id }: AppProps) {
         <PushButton label="OK" isDefault onClick={() => wm.close(id)} testID="sp-ok" />
         <PushButton label="Cancel" onClick={() => wm.close(id)} testID="sp-cancel" />
       </View>
+      {overlay === null ? null : overlay(wm.state().area)}
     </View>
   );
 }

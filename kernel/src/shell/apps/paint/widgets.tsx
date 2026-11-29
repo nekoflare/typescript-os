@@ -2,7 +2,7 @@
 // whatever the desktop's look: menus (with shortcuts, check marks and
 // submenus), scroll bars either way, dialogs, push buttons, text fields,
 // radio buttons and check boxes.
-import { OwnedWindow, canOwnWindows } from "../../owned-window";
+import { OwnedWindow } from "../../owned-window";
 import { systemSound } from "../../../aud/sounds";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -177,9 +177,8 @@ const MENU_TEXT: Style = { fontFamily: "pixel", fontSize: FONT, color: BLACK };
 
 /**
  * The open menu's drop-down (and submenu), at (x, y) in the app's window:
- * in an app's agent, popup windows of their own (the window manager asks
- * the app to close them on a press elsewhere); in the desktop's, boxes over
- * the app with a sheet that closes them on a press elsewhere.
+ * popup windows of their own (the window manager asks the app to close them
+ * on a press elsewhere).
  */
 export function MenuPopup({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
   const top = y ?? 19;
@@ -192,8 +191,7 @@ export function MenuPopup({ menu, x, y, onClose, onHelp }: { menu: Menu; x: numb
   };
   const s = sub >= 0 ? menu.items[sub] : undefined;
   const dismiss = () => (onClose(), onHelp(null));
-  if (canOwnWindows())
-    return (
+  return (
       <>
         <OwnedWindow kind="popup" x={x} y={top} onDismiss={dismiss} testID={menu.testID === undefined ? undefined : `${menu.testID}-popup`}>
           <View style={MENU_TEXT}>
@@ -208,13 +206,6 @@ export function MenuPopup({ menu, x, y, onClose, onHelp }: { menu: Menu; x: numb
           </OwnedWindow>
         ) : null}
       </>
-    );
-  return (
-    <>
-      <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={() => (onClose(), onHelp(null))} />
-      <Dropdown items={menu.items} left={x} top={top} onPick={pick} onHelp={onHelp} sub={sub} setSub={setSub} onWidth={setW} />
-      {s && s.submenu ? <Dropdown items={s.submenu} left={x + w - 3} top={top + itemTop(menu.items, sub) - 3} onPick={pick} onHelp={onHelp} /> : null}
-    </>
   );
 }
 
@@ -688,18 +679,16 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
   /** Over the body's style (padding 10): a property sheet's is narrower. */
   bodyStyle?: Style;
 }) {
-  const [at, setAt] = useState({ x: 0, y: 0 });
-  const [drag, setDrag] = useState({ x: 0, y: 0 });
   const keys = (e: KeyEvent) => {
     e.stopPropagation();
     if (e.key === "Escape") onClose();
     else if (e.key === "Enter" && onEnter) onEnter();
   };
-  // In an app's agent: a dialog window over the app's (the window manager
-  // draws its title bar and frame, centers it, and greys out the window a
-  // modal one blocks), the same size as the box drawn below.
-  if (canOwnWindows())
-    return (
+  // A dialog window over the app's: the window manager draws its title bar
+  // and frame (the 6 and 18 pixels `width` and `height` count, as Windows
+  // gives dialogs' sizes), centers it, and greys out the window a modal one
+  // blocks.
+  return (
       <OwnedWindow title={title} modal={!modeless} width={width - 6} height={height - 6 - 18} onClose={onClose} testID={testID}>
         {/* No autoFocus: a field inside may have it; without, the keys come here first. */}
         <View focusScope style={{ flexGrow: 1, padding: 10, backgroundColor: FACE, ...MENU_TEXT, ...bodyStyle }} onKeyDown={keys}>
@@ -707,32 +696,6 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
         </View>
       </OwnedWindow>
     );
-  const left = Math.max(0, Math.floor((area.w - width) / 2)) + at.x + drag.x;
-  const top = Math.max(0, Math.floor((area.h - height) / 2)) + at.y + drag.y;
-  return (
-    <>
-      {modeless ? null : <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={(e) => e.stopPropagation()} />}
-      <View
-        testID={testID}
-        focusScope
-        style={{ position: "absolute", left, top, width, height, backgroundColor: FACE, bevel: "window", padding: 1 }}
-        onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={keys}
-      >
-        <TitleBar
-          title={title}
-          onClose={onClose}
-          onDrag={(dx, dy, done) => {
-            if (done) {
-              setAt((p) => ({ x: p.x + dx, y: p.y + dy }));
-              setDrag({ x: 0, y: 0 });
-            } else setDrag({ x: dx, y: dy });
-          }}
-        />
-        <View style={{ flexGrow: 1, padding: 10, ...bodyStyle }}>{children}</View>
-      </View>
-    </>
-  );
 }
 
 // The message box icons, drawn as Windows 95's: a red stop sign with an X,

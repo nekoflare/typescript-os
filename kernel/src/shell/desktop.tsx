@@ -414,7 +414,6 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
     [],
   );
   const [saver, setSaver] = useState(false);
-  const [popups, setPopups] = useState<Record<string, ReactNode>>({});
   const look = useRef(theme.look);
   look.current = theme.look;
   useEffect(() => {
@@ -447,16 +446,6 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
       // A popup is all content, no decorations.
       fit: (id, w, h) =>
         send({ type: "resize", id, ...(current.wins.find((x) => x.id === id)?.kind === "popup" ? { w, h } : frameSize(look.current, w, h)), exact: true }),
-      popup: (key, node) =>
-        setPopups((p) => {
-          if (node === null) {
-            if (!(key in p)) return p;
-            const rest: Record<string, ReactNode> = {};
-            for (const k of Object.keys(p)) if (k !== key) rest[k] = p[k];
-            return rest;
-          }
-          return { ...p, [key]: node };
-        }),
       minimize: (id) => send({ type: "minimize", id }),
       maximize: (id) => send({ type: "maximize", id }),
       setTitle: (id, title) => send({ type: "title", id, title }),
@@ -597,11 +586,6 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
           </View>
           <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
-          {Object.keys(popups).map((k) => (
-            <View key={k} style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}>
-              {popups[k]}
-            </View>
-          ))}
           {saver ? <Screensaver width={width} height={height} onExit={() => setSaver(false)} /> : null}
         </View>
       </WMContext.Provider>
