@@ -340,11 +340,12 @@ QEMU_USB = -device $(XHCI),id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet
 endif
 
 # An HDA controller with a line-out codec (x86-64: the only port with
-# interrupts). `make run` plays through PipeWire (AUDIODEV=pa, alsa, sdl, ...);
-# `make test` through none (nothing is heard, but the controller plays), or
-# AUDIODEV=wav,path=build/audio.wav to record what it played.
+# interrupts). `make run` plays through PipeWire where its daemon runs, else
+# PulseAudio (WSLg serves one; PipeWire hosts usually do too), or AUDIODEV=alsa,
+# sdl, ...; `make test` through none (nothing is heard, but the controller
+# plays), or AUDIODEV=wav,path=build/audio.wav to record what it played.
 AUDIO ?= yes
-AUDIODEV ?= pipewire
+AUDIODEV ?= $(if $(wildcard $(XDG_RUNTIME_DIR)/pipewire-0),pipewire,pa)
 ifeq ($(ARCH)$(AUDIO),x86_64yes)
 QEMU_AUDIO = -device ich9-intel-hda -device hda-output,audiodev=snd0 -audiodev $(AUDIODEV),id=snd0
 endif
