@@ -49,22 +49,22 @@ export type App = {
 
 export const APPS: App[] = [
   { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: "msdos", size: [640, 400], single: false, component: Terminal },
-  { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, component: Notepad },
+  { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, agent: true, component: Notepad },
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, agent: true, component: Calculator },
-  { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, component: Paint },
-  { id: "imageview", title: "Image Viewer", blurb: "Look at pictures", icon: "paint", size: [400, 300], single: false, component: ImageViewer },
+  { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, agent: true, component: Paint },
+  { id: "imageview", title: "Image Viewer", blurb: "Look at pictures", icon: "paint", size: [400, 300], single: false, agent: true, component: ImageViewer },
   { id: "video", title: "Video Player", blurb: "WebM, VP8, over HTTP", icon: "dev_cdrom", size: [480, 394], single: false, component: VideoPlayer },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, component: Minesweeper },
-  { id: "doom", title: "DOOM", blurb: "Rip and tear, shareware", icon: "doom", size: [DOOM_W, DOOM_H], single: true, fixed: true, component: Doom },
+  { id: "doom", title: "DOOM", blurb: "Rip and tear, shareware", icon: "doom", size: [DOOM_W, DOOM_H], single: true, fixed: true, agent: true, component: Doom },
   { id: "chess", title: "Chess", blurb: "Play the js-chess-engine", icon: "programs", size: [580, 410], single: true, agent: true, component: Chess },
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },
   { id: "taskmgr", title: "Task Manager", blurb: "Windows, CPU and memory", icon: "sysmon", size: [440, 500], single: true, component: TaskManager },
   { id: "devices", title: "System Properties", blurb: "Device Manager", icon: "dev_computer", size: [409, 450], single: true, fixed: true, component: Devices },
-  { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, component: Packages },
-  { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, component: Fonts },
+  { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, agent: true, component: Packages },
+  { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, agent: true, component: Fonts },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
   { id: "busyloop", title: "Busy Loop", blurb: "An app that hangs", icon: "programs", size: [320, 160], single: true, agent: true, hidden: true, component: BusyLoop },
-  { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, component: About },
+  { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, agent: true, component: About },
 ];
 
 /** The apps the menus and the desktop offer. */

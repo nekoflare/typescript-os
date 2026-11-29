@@ -13,7 +13,7 @@ import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";
 import { useWM } from "./wm";
 
-type Props = { id: number; appId: string; arg?: string; width: number; height: number };
+type Props = { id: number; appId: string; arg?: string; width: number; height: number; active: boolean };
 
 /** An app that hasn't answered a ping for this long is "Not Responding". */
 const HANG_MS = 5000;
@@ -30,8 +30,8 @@ function surfaceOf(width: number, height: number): Surface {
   return { pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)), width: w, height: h };
 }
 
-export function AgentApp({ id, appId, arg, width, height }: Props) {
-  const { theme } = useTheme();
+export function AgentApp({ id, appId, arg, width, height, active }: Props) {
+  const { theme, setTheme } = useTheme();
   const wm = useWM();
   const box = useRef<unknown>(null);
   const worker = useRef<Worker | null>(null);
@@ -65,6 +65,7 @@ export function AgentApp({ id, appId, arg, width, height }: Props) {
       }
       outstanding = ++pings;
       sentAt = now;
+      send({ type: "wm-state", state: wm.state() });
       send({ type: "ping", n: outstanding });
     }, 1000);
     w.onmessage = (e: MessageEvent<FromApp>) => {
@@ -75,6 +76,8 @@ export function AgentApp({ id, appId, arg, width, height }: Props) {
       } else if (m.type === "wm" && m.call === "setTitle") {
         title = String(m.args[1]);
         wm.setTitle(id, notResponding.has(id) ? `${title} (Not Responding)` : title);
+      } else if (m.type === "set-theme") {
+        setTheme(m.theme);
       } else if (m.type === "frame") {
         ids = m.ids;
         if (box.current !== null) redraw(box.current, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
@@ -87,6 +90,7 @@ export function AgentApp({ id, appId, arg, width, height }: Props) {
       if (r === undefined || at === null) return null;
       return { rect: { x: at.x + r.rect.x, y: at.y + r.rect.y, w: r.rect.w, h: r.rect.h }, text: r.text };
     });
+    send({ type: "wm-state", state: wm.state() });
     send({ type: "init", app: appId, id, arg, width: surface.width, height: surface.height, pixels: surface.pixels, look: theme.look, accent: theme.accent });
     return () => {
       clearInterval(pinger);
@@ -105,6 +109,7 @@ export function AgentApp({ id, appId, arg, width, height }: Props) {
   }, [width, height]);
 
   useEffect(() => send({ type: "theme", look: theme.look, accent: theme.accent }), [theme.look, theme.accent]);
+  useEffect(() => send({ type: "wm-state", state: wm.state() }), [active, width, height]);
 
   const pointer = (wheel: number) => (e: PointerEvent) => send({ type: "pointer", x: e.localX, y: e.localY, buttons: e.buttons, wheel });
   const key = (down: boolean) => (e: KeyEvent) =>

@@ -23,6 +23,11 @@ import {
   agentReceive,
   agentSpawn,
   agentsBusy,
+  agentNextTimer,
+  agentsNextTimer,
+  clockNow,
+  clockSet,
+  clockVirtual,
   agentWait,
   print,
   runMicrotasks,
@@ -400,24 +405,30 @@ export function runEventLoop(): void {
       span("event loop: input", t0);
     }
     deliverMessages();
-    if (!timers.length) {
-      if (host === null) {
-        if (settleAgents()) continue;
-        return;
-      }
-      host.wait(Infinity);
-      continue;
-    }
-    let next = timers[0];
-    for (const t of timers) if (t.at < next.at || (t.at === next.at && t.seq < next.seq)) next = t;
+    let next: Timer | null = null;
+    for (const t of timers) if (next === null || t.at < next.at || (t.at === next.at && t.seq < next.seq)) next = t;
     if (host !== null) {
-      if (next.at > host.now()) {
-        host.wait(next.at);
+      if (next === null || next.at > host.now()) {
+        host.wait(next === null ? Infinity : next.at);
         continue;
       }
     } else {
+      // The virtual clock: once the workers are idle, on to the earliest
+      // timer, this agent's or a worker's (moving the clock wakes those).
       if (settleAgents()) continue;
+      const theirs = agentsNextTimer();
+      if (next === null && theirs === Infinity) return;
+      if (next === null || theirs < next.at) {
+        // A worker's timer is due: wake it. If it was already (the worker
+        // hasn't run since: one settleAgents stopped waiting for), give it
+        // the CPU, which this agent outranks it for.
+        if (theirs <= clock) agentWait(timeNow() + 1);
+        clock = Math.max(clock, theirs);
+        clockSet(clock);
+        continue;
+      }
       clock = Math.max(clock, next.at);
+      clockSet(clock);
     }
     timers = timers.filter((t) => t !== next);
     const t0 = tsc();
@@ -447,6 +458,19 @@ if (inWorker) {
     addEventListener: (type: string, fn: Listener): void => selfListeners.add(type, fn),
     removeEventListener: (type: string, fn: Listener): void => selfListeners.remove(type, fn),
   });
-  setHost({ now: timeNow, poll() {}, wait: (until) => agentWait(until) });
+  // On the scripted boot's virtual clock (agent 0 moves it) when that's in
+  // use, so timers fire in the same order every run; on real time otherwise.
+  if (clockVirtual())
+    setHost({
+      // The clock counts whole µs: a timer within one of it is due.
+      now: () => clockNow() + 0.001,
+      poll() {},
+      wait: (until) => {
+        agentNextTimer(until);
+        agentWait(Infinity);
+        agentNextTimer(Infinity);
+      },
+    });
+  else setHost({ now: timeNow, poll() {}, wait: (until) => agentWait(until) });
   agentLoop(runEventLoop);
 }

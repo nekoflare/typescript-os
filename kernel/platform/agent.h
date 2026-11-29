@@ -78,6 +78,16 @@ int jsos_agents_quiet(void);
 // The other agents that aren't (jsos_agents_quiet's sense): up to max ids
 // into out; how many.
 int jsos_agents_busy(int *out, int max);
+
+// The scripted boot's virtual clock (µs), which agent 0 moves and workers'
+// timers follow: whether it's in use, where it is, moving it (which wakes
+// agents whose next timer is due), the current agent's next timer on it
+// (-1: none), and the earliest of the other agents'.
+int jsos_clock_virtual(void);
+int64_t jsos_clock_now(void);
+void jsos_clock_set(int64_t now);
+void jsos_agent_next_timer(int64_t at);
+int64_t jsos_agents_next_timer(void);
 // The current agent's stack.
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi);
 

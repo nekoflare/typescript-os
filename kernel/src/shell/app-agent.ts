@@ -39,6 +39,7 @@ const wmCall =
   (...args: unknown[]): void =>
     send({ type: "wm", call, args });
 let warnedPopup = false;
+let wmState: WMState | null = null;
 const wm: WM = {
   open: wmCall("open"),
   close: wmCall("close"),
@@ -54,7 +55,7 @@ const wm: WM = {
     warnedPopup = true;
   },
   shutdown: () => {},
-  state: (): WMState => ({ wins: [], focus: null, nextId: 0, area: { w: width, h: height } }),
+  state: (): WMState => wmState ?? { wins: [], focus: null, nextId: 0, area: { w: width, h: height } },
 };
 
 type Shown = { app: string; id: number; arg?: string; width: number; height: number; look: Look; accent: number };
@@ -65,7 +66,7 @@ function Root({ initial }: { initial: Shown }): ReactNode {
   const [v, setV] = useState(initial);
   update = setV;
   const theme = { ...themeFor(v.look), accent: v.accent };
-  const state = themeState(theme, () => {});
+  const state = themeState(theme, (t) => send({ type: "set-theme", theme: t }));
   const Component = app(v.app).component;
   return createElement(
     ThemeContext.Provider,
@@ -107,6 +108,9 @@ onmessage = (e: MessageEvent<ToApp>) => {
       break;
     case "key":
       dispatchKey(m.down, m.info);
+      break;
+    case "wm-state":
+      wmState = m.state;
       break;
     case "ping":
       send({ type: "pong", n: m.n });

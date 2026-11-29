@@ -109,10 +109,10 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
 }
 
 /** An app's content, which only re-renders when its window's size does (or the theme, through context). */
-const AppContent = memo(function AppContent({ id, appId, arg, width, height }: { id: number; appId: string; arg?: string; width: number; height: number }) {
+const AppContent = memo(function AppContent({ id, appId, arg, width, height, active }: { id: number; appId: string; arg?: string; width: number; height: number; active: boolean }) {
   const a = app(appId);
   // An app in an agent of its own: its content is the surface it draws into.
-  if (a.agent === true) return <AgentApp id={id} appId={appId} arg={arg} width={width} height={height} />;
+  if (a.agent === true) return <AgentApp id={id} appId={appId} arg={arg} width={width} height={height} active={active} />;
   const Component = a.component;
   return <Component id={id} arg={arg} width={width} height={height} />;
 });
@@ -140,7 +140,8 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
     if (!fixed) wm.maximize(win.id);
   };
   const inner = contentSize(theme.look, max, w, h);
-  const children = <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} />;
+  // Only apps in agents get `active` (the window manager's state goes to them as messages).
+  const children = <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} active={app(win.app).agent === true && active} />;
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
     if (e.button !== 0 || max) return;

@@ -156,6 +156,16 @@ declare module "jsos:intrinsics" {
   export function agentsQuiet(): boolean;
   /** The numbers of the other agents that aren't quiet (running, waiting for a deadline, or with messages queued). */
   export function agentsBusy(): number[];
+  /** Whether the scripted boot's virtual clock is in use (workers' timers then follow it). */
+  export function clockVirtual(): boolean;
+  /** Where the virtual clock is, in ms. */
+  export function clockNow(): number;
+  /** Moves the virtual clock (agent 0), waking agents whose next timer is due. */
+  export function clockSet(ms: number): void;
+  /** When the current agent's next timer is due on the virtual clock (Infinity: none). */
+  export function agentNextTimer(ms: number): void;
+  /** The earliest next timer of the other agents on the virtual clock (Infinity: none). */
+  export function agentsNextTimer(): number;
   /** A reference to a SharedArrayBuffer's memory, for another agent's sharedAdopt (each handle once). */
   export function sharedHandle(sab: SharedArrayBuffer): number;
   /** A SharedArrayBuffer over the memory a sharedHandle names, taking its reference over. */

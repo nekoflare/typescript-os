@@ -88,6 +88,32 @@ jsval jsos_intrinsic_agentWait(jsval vuntil) {
 // queued and no deadline (the scripted boot's virtual clock waits for that).
 jsval jsos_intrinsic_agentsQuiet(void) { return js_bool(jsos_agents_quiet()); }
 
+// clockVirtual(): whether the scripted boot's virtual clock is in use (then
+// workers' timers follow it); clockNow(): where it is (ms); clockSet(ms):
+// agent 0 moves it, waking agents whose next timer is due.
+jsval jsos_intrinsic_clockVirtual(void) { return js_bool(jsos_clock_virtual()); }
+jsval jsos_intrinsic_clockNow(void) { return js_from_double((double)jsos_clock_now() / 1000.0); }
+jsval jsos_intrinsic_clockSet(jsval vms) {
+  double ms = js_to_number(vms);
+  // To the nearest µs (ms * 1000 isn't exact: 33370.06 gives 33370059.99...).
+  if (ms >= 0 && ms < 1e15) jsos_clock_set((int64_t)(ms * 1000.0 + 0.5));
+  return JS_UNDEFINED;
+}
+
+// agentNextTimer(ms): when the current agent's next timer is due on the
+// virtual clock (Infinity: none), rounded up to the µs the clock counts in,
+// so moving the clock there makes it due; agentsNextTimer(): the earliest
+// of the other agents' (Infinity: none).
+jsval jsos_intrinsic_agentNextTimer(jsval vms) {
+  double ms = js_to_number(vms);
+  jsos_agent_next_timer(ms >= 0 && ms < 1e15 ? (int64_t)__builtin_ceil(ms * 1000.0) : -1);
+  return JS_UNDEFINED;
+}
+jsval jsos_intrinsic_agentsNextTimer(void) {
+  int64_t at = jsos_agents_next_timer();
+  return js_from_double(at < 0 ? __builtin_inf() : (double)at / 1000.0);
+}
+
 // agentsBusy(): the numbers of the other agents that aren't quiet (running,
 // waiting for a deadline, or with messages queued).
 jsval jsos_intrinsic_agentsBusy(void) {

@@ -54,6 +54,7 @@ typedef struct agent {
   uint64_t wake_at;  // WAITING: the TSC deadline, or 0
   int wake_on_irq;   // WAITING: a device interrupt wakes it (a message always does)
   int parent;        // the agent that started it (-1: none)
+  int64_t next_timer;  // on the virtual clock: when its next timer is due (µs; -1: none)
   struct jsos_message *mail, **mail_tail;
   void (*init)(void);
   const char *module;
@@ -69,7 +70,7 @@ static agent *agents = &agent0;  // all but idle
 static agent *zombies;           // dead, freed once off their stack
 static int next_id = 1;
 static struct jsos_tls_image tls_image;
-static uint64_t slice_end, armed, tsc_hz_cached;
+static uint64_t slice_end, tsc_hz_cached;
 static uint32_t xsave_bytes;
 
 // ---------------------------------------------------------------- the architecture's part
@@ -136,7 +137,7 @@ void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
   tls_image = *img;
   fp_init();
   agent0 = (agent){.tp = tp, .stack = kernel_stack, .stack_bytes = KERNEL_STACK_SIZE, .id = 0,
-                   .state = RUNNABLE, .priority = PRIORITY_MAIN, .parent = -1, .module = "main"};
+                   .state = RUNNABLE, .priority = PRIORITY_MAIN, .parent = -1, .next_timer = -1, .module = "main"};
   agent0.mail_tail = &agent0.mail;
   idle = (agent){.tp = tp, .stack = idle_stack, .stack_bytes = IDLE_STACK, .id = -1,
                  .state = RUNNABLE, .priority = PRIORITY_IDLE, .parent = -1, .module = "idle"};
@@ -211,10 +212,9 @@ static void arm_timer(uint64_t now) {
     if (a->state == WAITING && a->wake_at && (!at || a->wake_at < at)) at = a->wake_at;
   if (current != &idle && has_peer(current) && (!at || slice_end < at)) at = slice_end;
   if (at && at <= now) at = now + 1;
-  if (at != armed) {
-    armed = at;
-    timer_set(at);
-  }
+  // Written every time rather than when it changes: a deadline that fired
+  // (a slice that ended without a switch) reads the same as one pending.
+  timer_set(at);  // 0 disarms
 }
 
 uint64_t jsos_schedule(uint64_t f, int timer) {
@@ -306,6 +306,42 @@ int jsos_agents_quiet(void) {
   for (agent *a = agents; a; a = a->next)
     if (a != current && (a->state != WAITING || a->wake_at || a->mail)) return 0;
   return 1;
+}
+
+// ---------------------------------------------------------------- the virtual clock
+//
+// The scripted boot runs on a virtual clock (src/globals.ts): agent 0
+// moves it from timer to timer. Workers then keep their timers on it too,
+// so they fire in the same order every run: a worker waiting for one is
+// idle (jsos_agents_quiet), says when it's due, and moving the clock past
+// that wakes it.
+static int virtual_clock;
+static int64_t virtual_now;  // µs
+
+int jsos_clock_virtual(void) { return virtual_clock; }
+int64_t jsos_clock_now(void) { return virtual_now; }
+
+void jsos_clock_set(int64_t now) {
+  uint64_t flags = jsos_irq_save();
+  virtual_clock = 1;
+  if (now > virtual_now) virtual_now = now;
+  for (agent *a = agents; a; a = a->next)
+    if (a->state == WAITING && a->next_timer >= 0 && a->next_timer <= virtual_now) {
+      a->next_timer = -1;
+      wake(a);
+    }
+  jsos_irq_restore(flags);
+}
+
+void jsos_agent_next_timer(int64_t at) { current->next_timer = at; }
+
+int64_t jsos_agents_next_timer(void) {
+  int64_t at = -1;
+  uint64_t flags = jsos_irq_save();
+  for (agent *a = agents; a; a = a->next)
+    if (a != current && a->next_timer >= 0 && (at < 0 || a->next_timer < at)) at = a->next_timer;
+  jsos_irq_restore(flags);
+  return at;
 }
 
 int jsos_agents_busy(int *out, int max) {
@@ -464,6 +500,7 @@ int jsos_agent_spawn(const char *module, size_t len) {
   a->priority = PRIORITY_WORKER;
   a->state = RUNNABLE;
   a->parent = current->id;
+  a->next_timer = -1;
   a->mail_tail = &a->mail;
   a->init = init;
   a->module = jsos_module_id(init);
