@@ -271,19 +271,46 @@ $(B)/jsos.elf: $(OBJS) linker.ld sections.ld
 
 # The Linux boot protocol's Image (aarch64, riscv64): the kernel as a flat
 # file, starting with the header the protocol defines (platform/ARCH/image.S),
-# which branches to jsos_linux_entry. That entry, with the MMU off and the
-# device tree's address in a register, is the port's to write (TODO.md).
+# which branches to jsos_linux_entry: with the MMU off and the device
+# tree's address in a register (aarch64: platform/aarch64/entry.S; riscv64:
+# the port's to write, TODO.md).
 ifeq ($(ARCH),x86_64)
 image run-image:
 	@echo "make $@: the Linux boot protocol route is aarch64's and riscv64's (ARCH=aarch64)"; exit 1
 else
+# The header, and on aarch64 the entry (entry.S, mmu.c), which runs where
+# the bootloader put the Image with the MMU off: tools/check-mmu-off.sh
+# checks that it only refers to things PC-relatively (no load address in
+# it) and calls nothing outside it; -mstrict-align, because with the MMU off
+# memory is Device memory, where unaligned accesses fault.
+IMAGE_OBJS := $(B)/platform/image.o
+ifeq ($(ARCH),aarch64)
+IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/mmu.o
+READELF ?= llvm-readelf
+NM ?= llvm-nm
+MMU_OFF_SYMBOLS := __boot_tables __boot_tables_end __image_start __rodata_start __data_start __boot_end \
+	jsos_idmap_start jsos_idmap_end jsos_boot
+endif
+
 $(B)/platform/image.o: platform/$(ARCH)/image.S
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-$(B)/jsos-image.elf: $(OBJS) $(B)/platform/image.o linker-image.ld sections.ld
+$(B)/platform/aarch64/entry.o: platform/aarch64/entry.S platform/stack.h tools/check-mmu-off.sh
 	@mkdir -p $(@D)
-	$(LINKER) $(LDFLAGS) -T linker-image.ld $(B)/platform/image.o $(OBJS) -o $@
+	$(CLANG) $(CFLAGS) -c $< -o $@.tmp
+	sh tools/check-mmu-off.sh $(READELF) $(NM) $@.tmp - .text.boot
+	mv $@.tmp $@
+
+$(B)/platform/aarch64/mmu.o: platform/aarch64/mmu.c platform/aarch64/mmu.h platform/bootinfo.h tools/check-mmu-off.sh
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) -mstrict-align -mgeneral-regs-only -fno-builtin -c $< -o $@.tmp
+	sh tools/check-mmu-off.sh $(READELF) $(NM) $@.tmp "$(MMU_OFF_SYMBOLS)"
+	mv $@.tmp $@
+
+$(B)/jsos-image.elf: $(OBJS) $(IMAGE_OBJS) linker-image.ld sections.ld
+	@mkdir -p $(@D)
+	$(LINKER) $(LDFLAGS) -T linker-image.ld $(IMAGE_OBJS) $(OBJS) -o $@
 
 $(B)/Image: $(B)/jsos-image.elf
 	$(OBJCOPY) -O binary $< $@

@@ -35,6 +35,7 @@
     } :data
 
     /* Last in :data so its zeros aren't stored in the file. */
-    .bss : { *(.bss .bss.*) *(COMMON) } :data
+    /* 16-byte aligned at both ends: entry code zeroes it 16 bytes at a time. */
+    .bss : ALIGN(16) { *(.bss .bss.*) *(COMMON) . = ALIGN(16); } :data
 
     /DISCARD/ : { *(.eh_frame*) *(.note .note.*) *(.comment) }

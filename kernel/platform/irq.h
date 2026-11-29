@@ -38,7 +38,7 @@ int jsos_profiling(void);
 // its end overwrites what lies below it (deep recursion with try blocks
 // needs about 220 bytes a call in compiled code). Other agents' stacks are
 // agent.c's. Stack walks (irq.c) stay inside the current agent's.
-#define KERNEL_STACK_SIZE 0x400000
+#include "stack.h"  // KERNEL_STACK_SIZE
 extern uint8_t kernel_stack[KERNEL_STACK_SIZE];
 
 // For reports: a line on COM1 (boot.c).

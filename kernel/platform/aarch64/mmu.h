@@ -1,0 +1,31 @@
+// aarch64's page tables (mmu.c): 4 KiB pages, 48-bit virtual addresses,
+// the kernel in TTBR1's half.
+#ifndef JSOS_AARCH64_MMU_H
+#define JSOS_AARCH64_MMU_H
+
+#include <stdint.h>
+
+// Where the direct map starts (Limine's for 4-level paging).
+#define JSOS_HHDM_BASE 0xffff800000000000ull
+
+// MAIR_EL1's attribute indices.
+enum {
+  JSOS_MAP_NORMAL = 0,     // write-back, read/write-allocate
+  JSOS_MAP_DEVICE = 1,     // Device-nGnRE: device registers
+  JSOS_MAP_NONCACHED = 2,  // Normal non-cacheable: framebuffers, non-coherent DMA
+  JSOS_MAP_DEVICE_STRICT = 3,  // Device-nGnRnE
+};
+
+// Maps [pa, pa + len) at va (both page-aligned, len whole pages), read/write
+// and never executable, with memory type `mem` (JSOS_MAP_*). Pages already
+// mapped are left as they are. Tables come from the boot pool, then from
+// jsos_aarch64_table_alloc once that's set. 0, or -1 if out of tables.
+int jsos_aarch64_map(uint64_t va, uint64_t pa, uint64_t len, int mem);
+// A zeroed, page-aligned page in the direct map (the platform allocator's):
+// for page tables once the boot pool is used up. 0 until the port sets it.
+extern void *(*jsos_aarch64_table_alloc)(void);
+// After jsos_aarch64_map calls: makes the new entries visible to the
+// table walker and drops what the TLB cached.
+void jsos_aarch64_flush_tlb(void);
+
+#endif
