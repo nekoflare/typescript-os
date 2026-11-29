@@ -4,14 +4,16 @@
 // Connection: close, Content-Length for a body) and the body; it reads the
 // status line and headers, then the body as the response frames it: by
 // Content-Length, chunked (trailers skipped), or until the server closes.
-// HEAD, 1xx, 204 and 304 have none. No TLS, so http: only; no keep-alive,
-// no compression (nothing but identity is accepted).
+// HEAD, 1xx, 204 and 304 have none. https: goes over TLS 1.3 (tls.ts), but
+// certificates aren't checked yet, so it needs `insecure` (curl -k); no
+// keep-alive, no compression (nothing but identity is accepted).
 //
 //   const res = await request({ url: "http://example.com/" });
 //   res.status; res.header("content-type"); await res.text();
 import { formatIp } from "./addr";
 import { lookup } from "./dns";
 import { TcpSocket } from "./socket";
+import { ALERT, TlsError, TlsSocket } from "./tls";
 
 export const USER_AGENT = "curl/8.11.0 (TypeScriptOS)";
 
@@ -20,14 +22,23 @@ export type Url = { scheme: string; host: string; port: number; path: string };
 
 export class HttpError extends Error {}
 
+/** What a request reads and writes: a TcpSocket, or a TlsSocket over one. */
+export interface Stream {
+  read(): Promise<Uint8Array | null>;
+  write(data: Uint8Array): Promise<void>;
+  close(): void;
+  abort(reason?: string): void;
+}
+
+const defaultPort = (scheme: string) => (scheme === "https" ? 443 : 80);
+
 /** Parses "http://host[:port][/path][?query]" ("host/path" is http:// too, as curl takes it); the fragment goes. */
 export function parseUrl(s: string): Url {
   let rest = s.trim();
   const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(rest);
   const scheme = m !== null ? m[1].toLowerCase() : "http";
   if (m !== null) rest = rest.slice(m[0].length);
-  if (scheme === "https") throw new HttpError("https: isn't supported (no TLS yet): try http://");
-  if (scheme !== "http") throw new HttpError(`Protocol "${scheme}" not supported`);
+  if (scheme !== "http" && scheme !== "https") throw new HttpError(`Protocol "${scheme}" not supported`);
   const hash = rest.indexOf("#");
   if (hash >= 0) rest = rest.slice(0, hash);
   let slash = rest.search(/[/?]/);
@@ -40,7 +51,7 @@ export function parseUrl(s: string): Url {
   if (at >= 0) authority = authority.slice(at + 1);
   if (authority.startsWith("[")) throw new HttpError("IPv6 addresses aren't supported");
   let host = authority;
-  let port = 80;
+  let port = defaultPort(scheme);
   const colon = authority.lastIndexOf(":");
   if (colon >= 0) {
     host = authority.slice(0, colon);
@@ -55,7 +66,7 @@ export function parseUrl(s: string): Url {
 }
 
 export function formatUrl(u: Url): string {
-  return `${u.scheme}://${u.host}${u.port === 80 ? "" : `:${u.port}`}${u.path}`;
+  return `${u.scheme}://${u.host}${u.port === defaultPort(u.scheme) ? "" : `:${u.port}`}${u.path}`;
 }
 
 /** `ref` (a Location header) against `base`. */
@@ -85,7 +96,7 @@ export function resolveUrl(base: Url, ref: string): Url {
 class Reader {
   private buf = new Uint8Array(0);
   private pos = 0;
-  constructor(private readonly sock: TcpSocket) {}
+  constructor(private readonly sock: Stream) {}
 
   /** More bytes into the buffer; false at EOF. */
   private async fill(): Promise<boolean> {
@@ -140,6 +151,8 @@ export type RequestOptions = {
   trace?: (kind: "*" | ">", text: string) => void;
   /** Told the socket once there is one (to abort it: Ctrl+C). */
   onSocket?: (s: TcpSocket) => void;
+  /** https: without checking the server's certificate (curl -k); until certificates are checked, https: needs it. */
+  insecure?: boolean;
 };
 
 function headerOf(headers: Header[], name: string): string | null {
@@ -156,7 +169,7 @@ export class HttpResponse {
     readonly statusText: string,
     readonly headers: Header[],
     readonly body: AsyncIterable<Uint8Array>,
-    private readonly sock: TcpSocket,
+    private readonly sock: Stream,
   ) {}
 
   /** A header's value (several are joined with ", "); null if there is none. */
@@ -201,16 +214,32 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
   if (answer.server !== 0) trace("*", `Host ${url.host}:${url.port} was resolved.`);
   if (answer.server !== 0) trace("*", `IPv4: ${answer.addresses.map(formatIp).join(", ")}`);
   trace("*", `  Trying ${formatIp(ip)}:${url.port}...`);
-  const sock = await TcpSocket.connect(ip, url.port, { timeout: opts.timeout });
-  opts.onSocket?.(sock);
+  const tcp = await TcpSocket.connect(ip, url.port, { timeout: opts.timeout });
+  opts.onSocket?.(tcp);
   trace("*", `Connected to ${url.host} (${formatIp(ip)}) port ${url.port}`);
+  let sock: Stream = tcp;
+  if (url.scheme === "https") {
+    trace("*", "ALPN: curl offers http/1.1");
+    sock = await TlsSocket.connect(tcp, {
+      serverName: url.host,
+      alpn: ["http/1.1"],
+      trace: (t) => trace("*", t),
+      verify: () => {
+        if (opts.insecure) {
+          trace("*", "Server certificate: not checked (-k)");
+          return;
+        }
+        throw new TlsError("SSL certificate problem: certificates aren't checked yet (no X.509 or root CAs); use -k to go on without", ALERT.bad_certificate);
+      },
+    });
+  }
 
   const body = typeof opts.body === "string" ? new TextEncoder().encode(opts.body) : opts.body;
   const given = opts.headers ?? [];
   const has = (n: string) => given.some(([k]) => k.toLowerCase() === n);
   const headers: Header[] = [];
   // Given headers replace the defaults; an empty value removes one (as curl -H "Accept:").
-  if (!has("host")) headers.push(["Host", url.port === 80 ? url.host : `${url.host}:${url.port}`]);
+  if (!has("host")) headers.push(["Host", url.port === defaultPort(url.scheme) ? url.host : `${url.host}:${url.port}`]);
   if (!has("user-agent")) headers.push(["User-Agent", USER_AGENT]);
   if (!has("accept")) headers.push(["Accept", "*/*"]);
   if (!has("connection")) headers.push(["Connection", "close"]);
@@ -305,7 +334,7 @@ async function* chunked(r: Reader): AsyncGenerator<Uint8Array> {
 }
 
 /** The body, and the connection closed after it (or after a failure). */
-async function* closing(body: AsyncIterable<Uint8Array>, sock: TcpSocket): AsyncGenerator<Uint8Array> {
+async function* closing(body: AsyncIterable<Uint8Array>, sock: Stream): AsyncGenerator<Uint8Array> {
   try {
     yield* body;
   } finally {

@@ -17,6 +17,7 @@ import { allIfaces, describeIface, ping } from "../../net/stack";
 import type { PingResult } from "../../net/stack";
 import { DNS_SERVERS, DnsError, dnsCache, lookup as dnsLookup } from "../../net/dns";
 import { HttpError, formatUrl, get, parseUrl, request, resolveUrl } from "../../net/http";
+import { TlsError } from "../../net/tls";
 import type { Header, HttpResponse, Url } from "../../net/http";
 import type { TcpSocket } from "../../net/socket";
 import { allConnections, tcpStats } from "../../net/tcp";
@@ -345,6 +346,7 @@ const CURL_USAGE = [
   " -d, --data <data>          HTTP POST data",
   " -H, --header <header>      Pass custom header(s) to server",
   " -I, --head                 Show document info only",
+  " -k, --insecure             Allow insecure server connections",
   " -i, --include              Include response headers in output",
   " -L, --location             Follow redirects",
   " -m, --max-time <seconds>   Maximum time allowed for the transfer",
@@ -376,7 +378,9 @@ function curlError(e: unknown, url: Url | null, ms: number): string {
   if (msg.startsWith("Empty reply")) return "curl: (52) Empty reply from server";
   if (/^Transfer closed/.test(msg)) return `curl: (18) ${msg}`;
   if (/reset by peer|aborted/.test(msg)) return `curl: (56) Recv failure: ${msg}`;
-  if (/not supported|https:/.test(msg)) return `curl: (1) ${msg}`;
+  if (e instanceof TlsError && msg.startsWith("SSL certificate problem")) return `curl: (60) ${msg}`;
+  if (e instanceof TlsError) return `curl: (35) TLS connect error: ${msg}`;
+  if (/not supported/.test(msg)) return `curl: (1) ${msg}`;
   if (e instanceof HttpError && url === null) return `curl: (3) URL rejected: ${msg}`;
   if (e instanceof HttpError) return `curl: (8) ${msg}`;
   return `curl: ${msg}`;
@@ -384,7 +388,7 @@ function curlError(e: unknown, url: Url | null, ms: number): string {
 
 async function curlCommand(a: string[], c: Ctx): Promise<void> {
   let target: string | null = null, method: string | null = null, data: string | undefined;
-  let include = false, head = false, verbose = false, follow = false, silent = false, maxTime = Infinity, maxRedirs = 50;
+  let include = false, insecure = false, head = false, verbose = false, follow = false, silent = false, maxTime = Infinity, maxRedirs = 50;
   const headers: Header[] = [];
   for (let k = 0; k < a.length; k++) {
     const f = a[k];
@@ -394,6 +398,7 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
     };
     if (f === "-i" || f === "--include") include = true;
     else if (f === "-I" || f === "--head") head = true;
+    else if (f === "-k" || f === "--insecure") insecure = true;
     else if (f === "-v" || f === "--verbose") verbose = true;
     else if (f === "-L" || f === "--location") follow = true;
     else if (f === "-s" || f === "--silent") silent = true;
@@ -446,6 +451,7 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
           body: data,
           timeout: maxTime,
           trace: info,
+          insecure,
           onSocket: (s) => {
             sock = s;
             if (c.job.cancelled) s.abort("Interrupted");
