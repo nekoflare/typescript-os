@@ -114,19 +114,21 @@ QEMU_TEST_DEVICES :=
 endif
 # The boot media: the firmware and the Limine ISO, or the Linux-protocol Image
 # (QEMU's loader puts it in RAM and jumps to it: no firmware).
-QEMU_ISO = $(QEMU_FIRMWARE) $(call qemu_cdrom,$(B)/jsos.iso)
+# QEMU_ISO_DEVICES go with any ISO (`make run`'s too).
+QEMU_ISO_DEVICES :=
 QEMU_IMAGE = -kernel $(B)/Image
 ifeq ($(ARCH),aarch64)
 # The display: ramfb for edk2 to hand Limine (UEFI GOP); for the Image,
 # bochs-display (src/hw/bochs.ts), whose dirty-page tracking lets QEMU
 # redraw only what changed (ramfb's every refresh is the whole screen,
 # which under TCG starves the guest: TODO.md).
-QEMU_ISO += -device ramfb
+QEMU_ISO_DEVICES += -device ramfb
 # edk2 hands over a device tree only without ACPI tables, and aarch64's
 # platform C (the GIC, the UART) knows only the device tree (TODO.md).
-QEMU_ISO += -machine acpi=off
+QEMU_ISO_DEVICES += -machine acpi=off
 QEMU_IMAGE += -device bochs-display
 endif
+QEMU_ISO = $(QEMU_FIRMWARE) $(call qemu_cdrom,$(B)/jsos.iso) $(QEMU_ISO_DEVICES)
 
 # Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
 CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \
@@ -464,7 +466,7 @@ serve-media:
 
 # The RTC keeps local time so the taskbar clock shows it.
 run: $(RUN_ISO) $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(call qemu_cdrom,$(RUN_ISO)) -serial stdio -rtc base=localtime
+	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(call qemu_cdrom,$(RUN_ISO)) $(QEMU_ISO_DEVICES) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
