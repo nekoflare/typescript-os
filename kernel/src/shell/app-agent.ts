@@ -1,6 +1,6 @@
 // An app in an agent of its own (apps.tsx's `agent` flag; the desktop's side
 // is agent-app.tsx): its React tree, layout, state and timers are this
-// agent's, rendered offscreen (fb's useScreen) into memory the desktop
+// agent's, rendered offscreen (on an fb newScreen) into memory the desktop
 // shares and composites into the app's window, so an app that computes for
 // seconds, or hangs, doesn't stop the desktop, and End Task ends it whole.
 // It gets its window's input and the theme as messages (app-protocol.ts),
@@ -8,8 +8,9 @@
 import { createElement, useState } from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
-import { useScreen } from "../fb";
-import { View, dispatchKey, dispatchPointer, render, screenResized, testIdSnapshot } from "../react-fb";
+import { newScreen } from "../fb";
+import { View, render } from "../react-fb";
+import type { Root as FbRoot } from "../react-fb";
 import { app } from "./apps";
 import type { FromApp, ToApp } from "./app-protocol";
 import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
@@ -21,18 +22,7 @@ const send = (m: FromApp): void => postMessage(m);
 
 let width = 0;
 let height = 0;
-
-function screenTo(p: Uint32Array, w: number, h: number): void {
-  width = w;
-  height = h;
-  useScreen(
-    { pixels: p, width: w, height: h },
-    {
-      present: (x0, y0, x1, y1) => send({ type: "frame", x0, y0, x1, y1, ids: testIdSnapshot() }),
-      cursor: (cursor) => send({ type: "cursor", cursor }),
-    },
-  );
-}
+let root: FbRoot | null = null;
 
 const wmCall =
   (call: Extract<FromApp, { type: "wm" }>["call"]) =>
@@ -86,15 +76,25 @@ function Root({ initial }: { initial: Shown }): ReactNode {
 onmessage = (e: MessageEvent<ToApp>) => {
   const m = e.data;
   switch (m.type) {
-    case "init":
-      screenTo(m.pixels, m.width, m.height);
+    case "init": {
+      width = m.width;
+      height = m.height;
+      const screen = newScreen(
+        { pixels: m.pixels, width: m.width, height: m.height },
+        {
+          present: (x0, y0, x1, y1) => send({ type: "frame", x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
+          cursor: (cursor) => send({ type: "cursor", cursor }),
+        },
+      );
       current = { app: m.app, id: m.id, arg: m.arg, width: m.width, height: m.height, look: m.look, accent: m.accent };
-      render(createElement(Root, { initial: current }));
+      root = render(createElement(Root, { initial: current }), { screen });
       break;
+    }
     case "resize":
-      if (current === null) break;
-      screenTo(m.pixels, m.width, m.height);
-      screenResized();
+      if (current === null || root === null) break;
+      width = m.width;
+      height = m.height;
+      root.resize({ pixels: m.pixels, width: m.width, height: m.height });
       current = { ...current, width: m.width, height: m.height };
       update?.(current);
       break;
@@ -104,10 +104,10 @@ onmessage = (e: MessageEvent<ToApp>) => {
       update?.(current);
       break;
     case "pointer":
-      dispatchPointer(m.x, m.y, m.buttons, m.wheel);
+      root?.pointer(m.x, m.y, m.buttons, m.wheel);
       break;
     case "key":
-      dispatchKey(m.down, m.info);
+      root?.key(m.down, m.info);
       break;
     case "wm-state":
       wmState = m.state;

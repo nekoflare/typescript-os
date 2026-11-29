@@ -220,7 +220,7 @@ wm: focus Command Prompt
 terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
-terminal: ├── react-reconciler@0.34.0  MIT, 443.4 KiB
+terminal: ├── react-reconciler@0.34.0  MIT, 444.2 KiB
 terminal: ├── jsvpx@0.0.4  MIT, 137 KiB
 terminal: ├── jpeg-js@0.4.4  BSD-3-Clause, 64.2 KiB
 terminal: ├── js-chess-engine@1.0.3  MIT, 46 KiB

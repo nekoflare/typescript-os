@@ -41,11 +41,31 @@ export function font(family: FontFamily, bold: boolean, italic: boolean): number
 }
 export const DEFAULT_FONT = 0;
 
-export type Screen = { width: number; height: number };
+/**
+ * Where drawing with no other target goes, and what present() shows: the
+ * framebuffer's back buffer, or an offscreen surface whose frames go to
+ * hooks (an agent drawing a window the desktop composites). An agent with
+ * several windows has a screen for each, and setScreen picks one.
+ */
+export type Screen = {
+  width: number;
+  height: number;
+  pixels: Uint32Array;
+  /** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1). */
+  dirty: Int32Array;
+  hooks: OffscreenHooks | null;
+  /** The cursor last asked for over it. */
+  cursor: Cursor | undefined;
+};
 
-/** The screen (the framebuffer, or the surface useScreen gave), or null when there's neither. */
+/** The screen drawing goes to now (the framebuffer, or the offscreen one setScreen picked), or null when there's none. */
 export function screen(): Screen | null {
-  return WIDTH === 0 ? null : { width: WIDTH, height: HEIGHT };
+  return WIDTH === 0 ? null : current;
+}
+
+/** The screen drawing goes to now, even a 0 x 0 one (for going back to it after setScreen). */
+export function currentScreen(): Screen {
+  return current;
 }
 
 /** Shows what was drawn on the screen since the last present: fbPresent, or the offscreen screen's present hook. */
@@ -61,8 +81,8 @@ export function present(): void {
 // ---------------------------------------------------------------- state
 
 const OPAQUE = 0xff000000 | 0;
-// The screen: the back buffer (empty without a framebuffer), or a surface
-// an agent other than the desktop renders into (useScreen).
+// The current screen's fields, copied here by setScreen for the primitives:
+// the back buffer (empty without a framebuffer), or an offscreen surface.
 let WIDTH = fbWidth();
 let HEIGHT = fbHeight();
 let back: Uint32Array = fbBackBuffer() ?? new Uint32Array(0);
@@ -92,7 +112,7 @@ function coord(v: number): number {
   return d | 0;
 }
 
-/** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1): fb.c's, which fbPresent copies to the screen (or the offscreen screen's own). */
+/** What waits to be presented on the current screen: for the framebuffer, fb.c's, which fbPresent copies to the screen. */
 let dirty = fbDirty();
 
 /** What an offscreen screen tells its owner. */
@@ -104,20 +124,37 @@ export type OffscreenHooks = {
 };
 let offscreen: OffscreenHooks | null = null;
 
+/** The framebuffer's screen (0 x 0 without one). */
+const fbScreen: Screen = { width: WIDTH, height: HEIGHT, pixels: back, dirty, hooks: null, cursor: undefined };
+let current: Screen = fbScreen;
+
 /**
- * Makes surface `s` the screen: drawing with no other target goes there,
- * screen() is its size, present() and setCursor() go to `hooks` instead of
- * the framebuffer. For an agent that renders for someone else (an app
- * whose window the desktop composites); call again when it's resized.
+ * A screen drawing into surface `s`, whose present() and setCursor() go to
+ * `hooks`: for an agent that renders for someone else (an app whose
+ * windows the desktop composites). setScreen makes it the one drawn on.
  */
-export function useScreen(s: Surface, hooks: OffscreenHooks): void {
-  back = s.pixels;
-  WIDTH = s.width;
-  HEIGHT = s.height;
-  if (offscreen === null) dirty = new Int32Array(4);
-  dirty.fill(0);
-  offscreen = hooks;
+export function newScreen(s: Surface, hooks: OffscreenHooks): Screen {
+  return { width: s.width, height: s.height, pixels: s.pixels, dirty: new Int32Array(4), hooks, cursor: undefined };
+}
+
+/** Makes `scr` the screen drawing with no other target goes to (and the target). */
+export function setScreen(scr: Screen): void {
+  current = scr;
+  back = scr.pixels;
+  WIDTH = scr.width;
+  HEIGHT = scr.height;
+  dirty = scr.dirty;
+  offscreen = scr.hooks;
   target();
+}
+
+/** An offscreen screen draws into surface `s` from now on (its window was resized); nothing waits to be presented. */
+export function resizeScreen(scr: Screen, s: Surface): void {
+  scr.width = s.width;
+  scr.height = s.height;
+  scr.pixels = s.pixels;
+  scr.dirty.fill(0);
+  if (scr === current) setScreen(scr);
 }
 
 /** Drew in [x0, x1) x [y0, y1) of the target: on the back buffer, that waits to be presented. */
@@ -839,12 +876,10 @@ export function bitmap(rows: string[], colors: Record<string, number>): Surface 
 /** A mouse pointer: an image (at most 32 x 32) and the pixel in it that points. */
 export type Cursor = Surface & { hotX: number; hotY: number };
 
-let cursorNow: Cursor | undefined = undefined;
-
 /** Makes the mouse pointer this cursor (undefined: the arrow). */
 export function setCursor(c: Cursor | undefined): void {
-  if (c === cursorNow) return;
-  cursorNow = c;
+  if (c === current.cursor) return;
+  current.cursor = c;
   if (offscreen !== null) {
     offscreen.cursor(c);
     return;
@@ -866,7 +901,7 @@ const savedDirty = new Int32Array(4);
 /** Saves the back buffer (and what waits to be presented) for `compare`. */
 export function snapshot(): void {
   if (WIDTH === 0) return;
-  if (saved === null) saved = new Uint32Array(back.length);
+  if (saved === null || saved.length !== back.length) saved = new Uint32Array(back.length);
   saved.set(back);
   savedDirty.set(dirty);
 }

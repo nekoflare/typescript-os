@@ -26,6 +26,12 @@
 // box under the pointer (or the one a button went down on, while it is held:
 // implicit capture) and to the focused box, and the event bubbles up through
 // the ancestors, as in the DOM. A box takes focus when clicked.
+//
+// An agent may render several roots (an app's windows: its main window,
+// menus, dialogs), each on a screen of its own (fb's newScreen), with its
+// own damage, frames, focus, hover and capture; the Root render() returns
+// takes its input. The first root is the one dispatchPointer and dispatchKey
+// (the framebuffer's input) reach.
 import { print } from "jsos:intrinsics";
 import type { ReactNode, Ref } from "react";
 import Reconciler from "react-reconciler";
@@ -41,12 +47,14 @@ import {
   lineHeight,
   present,
   roundRect,
-  screen,
+  currentScreen,
+  resizeScreen,
+  setScreen,
   snapshot,
   textLine,
   textWidth,
 } from "./fb";
-import type { Cursor, FontFamily, FrameTile, IconName, Surface } from "./fb";
+import type { Cursor, FontFamily, FrameTile, IconName, Screen, Surface } from "./fb";
 import { clear, compose, dither, frameApply, frameSave, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
@@ -235,6 +243,8 @@ type Box = {
   fontSize: number;
   font: number;
   rtl: boolean;
+  /** A root's container (null on every other box). */
+  container: Container | null;
 };
 type Node = Raw | Box;
 type Layer = {
@@ -243,6 +253,8 @@ type Layer = {
   bounds: Rect;
   /** What needs repainting in it, relative to its top left. */
   damaged: Rect[];
+  /** The root whose screen it is composited onto. */
+  owner: Container;
 };
 type Container = {
   root: Box;
@@ -252,6 +264,19 @@ type Container = {
   lastFrame: number;
   onFrame: ((stats: FrameStats) => void) | undefined;
   verify: ((problem: Problem) => void) | undefined;
+  /** The screen it draws on, and what needs repainting there at the next frame. */
+  screen: Screen;
+  damaged: Rect[];
+  // Input.
+  focused: Box | null;
+  /** The box under the pointer and its ancestors, innermost first. */
+  hovered: Box[];
+  /** Where the buttons went down, while any is held. */
+  captured: Box | null;
+  heldButtons: number;
+  pointerX: number;
+  pointerY: number;
+  lastClick: { at: number; x: number; y: number; box: Box | null };
 };
 
 export type FrameStats = { frame: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
@@ -297,6 +322,7 @@ function newBox(kind: "view" | "text", props: Props, node: LayoutNode | null): B
     fontSize: DEFAULT_FONT_SIZE,
     font: DEFAULT_FONT,
     rtl: false,
+    container: null,
   };
 }
 
@@ -333,8 +359,8 @@ function union(a: Rect, b: Rect): Rect {
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 }
 
-/** Adds `r` to a damage list (the screen's by default), merging it with every rectangle it touches. */
-function damage(r: Rect | null, list = damaged): void {
+/** Adds `r` to a damage list, merging it with every rectangle it touches. */
+function damage(r: Rect | null, list: Rect[]): void {
   if (r === null || r.w <= 0 || r.h <= 0) return;
   for (let i = 0; i < list.length; i++) {
     if (overlaps(list[i], r)) {
@@ -345,9 +371,6 @@ function damage(r: Rect | null, list = damaged): void {
   }
   list.push(r);
 }
-
-/** What needs repainting at the next commit (there is one screen, so one list). */
-let damaged: Rect[] = [];
 
 // ---- Tree ----
 
@@ -416,10 +439,26 @@ function inheritedChanged(b: Box): void {
 
 const INHERITED = ["color", "fontSize", "fontFamily", "fontWeight", "fontStyle"] as const;
 
+/** The root `n` is in (null if it is in none: not attached yet, or removed). */
+function containerOf(n: Node): Container | null {
+  let b: Box | null = n.kind === "raw" ? n.parent : n;
+  if (b === null) return null;
+  while (b.parent !== null) b = b.parent;
+  return b.container;
+}
+
+/** Damage nothing will repaint: of boxes in no root. */
+const nowhere = (): Rect[] => [];
+
+/** The damage list of the screen `n` is on. */
+function screenDamage(n: Node): Rect[] {
+  return containerOf(n)?.damaged ?? nowhere();
+}
+
 /** The damage list of what `n` draws: its layer's, or the screen's. */
 function damageListOf(n: Node): Rect[] {
   for (let p = n.parent; p !== null; p = p.parent) if (p.layer !== null) return p.layer.damaged;
-  return damaged;
+  return screenDamage(n);
 }
 
 /** Forgets that `n` and what is inside it were drawn. */
@@ -434,7 +473,7 @@ function undraw(n: Node, list = damageListOf(n)): void {
   if (n.kind === "raw") return;
   if (n.layer !== null) {
     // The screen under it repaints; its surface goes.
-    damage(n.layer.bounds);
+    damage(n.layer.bounds, screenDamage(n));
     dropLayer(n);
     forget(n);
     return;
@@ -752,8 +791,11 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
 /** onLayout calls for the boxes the commit moved, made once it is over. */
 let layouts: (() => void)[] = [];
 
-/** The boxes with surfaces. */
+/** The boxes with surfaces (of every root: each layer knows its own). */
 const layers = new Set<Box>();
+
+/** The root drawFrame is drawing. */
+let framing: Container = null as unknown as Container;
 
 /** `r` relative to the top left of layer L. */
 function local(r: Rect, L: Layer): Rect {
@@ -781,7 +823,7 @@ function diff(b: Box, L: Layer | null, all = false): void {
     return;
   }
   const r = L === null ? b.rect : local(b.rect, L);
-  const list = L === null ? damaged : L.damaged;
+  const list = L === null ? framing.damaged : L.damaged;
   if (b.dirty || !sameRect(b.drawn, r) || sh !== b.drawnShadow) {
     if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow), list);
     damage(withShadow(r, sh), list);
@@ -796,8 +838,8 @@ function diff(b: Box, L: Layer | null, all = false): void {
 function diffLayer(b: Box, sh: number): void {
   const bounds = withShadow(b.rect, sh);
   if (!sameRect(b.drawn, b.rect) || sh !== b.drawnShadow) {
-    if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow));
-    damage(bounds);
+    if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow), framing.damaged);
+    damage(bounds, framing.damaged);
   }
   let L = b.layer;
   const fresh = L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h;
@@ -810,7 +852,7 @@ function diffLayer(b: Box, sh: number): void {
     const fits = s !== null && s.width >= bounds.w && s.height >= bounds.h && s.width * s.height <= 1.5 * bounds.w * bounds.h;
     if (L === null || !fits) {
       dropLayer(b);
-      L = { surface: newSurface(bounds.w, bounds.h), bounds, damaged: [] };
+      L = { surface: newSurface(bounds.w, bounds.h), bounds, damaged: [], owner: framing };
       b.layer = L;
       layers.add(b);
     } else L.damaged = [];
@@ -838,7 +880,7 @@ function paintLayer(b: Box): void {
     clip(a.x, a.y, a.w, a.h);
     clear(a.x, a.y, a.w, a.h);
     paint(b, a, color, true);
-    damage(a);
+    damage(a, L.owner.damaged);
   }
   L.damaged = [];
   target();
@@ -853,7 +895,7 @@ let squareCorners = false;
 export function setSquareCorners(on: boolean): void {
   if (on === squareCorners) return;
   squareCorners = on;
-  if (screenRoot !== null) damage(screenRoot.rect);
+  for (const c of containers) damage(c.root.rect, c.damaged);
   for (const b of layers) if (b.layer !== null) damage({ x: 0, y: 0, w: b.layer.bounds.w, h: b.layer.bounds.h }, b.layer.damaged);
 }
 
@@ -964,10 +1006,10 @@ function checkOverflow(b: Box, where: string, frame: number, report: (p: Problem
 function commit(c: Container): void {
   const root = c.root;
   // Focus moves once the boxes are in the tree (focusFor looks inside them).
-  if (pendingFocus !== null && attached(pendingFocus, root)) focused = focusFor(pendingFocus);
+  if (pendingFocus !== null && attached(pendingFocus, root)) c.focused = focusFor(pendingFocus);
   pendingFocus = null;
-  if (focused !== null && !attached(focused, root)) focused = null;
-  updateCursor();
+  if (c.focused !== null && !attached(c.focused, root)) c.focused = null;
+  updateCursor(c);
   requestFrame(c);
 }
 
@@ -990,7 +1032,8 @@ export function nudge(box: unknown, dx: number, dy: number): void {
   if ((now !== null ? now.x : 0) === dx && (now !== null ? now.y : 0) === dy) return;
   b.nudged = dx || dy ? { x: dx, y: dy } : null;
   markUp(b);
-  if (screenContainer !== null) requestFrame(screenContainer);
+  const c = containerOf(b);
+  if (c !== null) requestFrame(c);
 }
 
 /**
@@ -1003,11 +1046,18 @@ export function redraw(box: unknown, x?: number, y?: number, w?: number, h?: num
   if (at === null) return;
   const r = x === undefined ? at : intersect(at, { x: at.x + Math.floor(x), y: at.y + Math.floor(y as number), w: Math.ceil(w as number) + 1, h: Math.ceil(h as number) + 1 });
   damage(r, damageListOf(b));
-  if (screenContainer !== null) requestFrame(screenContainer);
+  const c = containerOf(b);
+  if (c !== null) requestFrame(c);
 }
 
 /** Lays out what the commits since the last frame changed, and repaints it. */
 function drawFrame(c: Container): void {
+  if (!containers.has(c)) return; // unmounted
+  withScreen(c, () => drawOn(c));
+}
+
+function drawOn(c: Container): void {
+  framing = c;
   const start = performance.now();
   c.scheduled = false;
   c.lastFrame = start;
@@ -1020,16 +1070,16 @@ function drawFrame(c: Container): void {
   t = span("frame: read layout", t);
   diff(root, null);
   t = span("frame: diff", t);
-  for (const b of layers) paintLayer(b);
+  for (const b of layers) if (b.layer !== null && b.layer.owner === c) paintLayer(b);
   t = span("frame: paint layers", t);
   let pixels = 0;
-  const rects = damaged.length;
-  for (const d of damaged) {
+  const rects = c.damaged.length;
+  for (const d of c.damaged) {
     const a = intersect(d, root.rect);
     pixels += a.w * a.h;
     paint(root, a, DEFAULT_COLOR, false);
   }
-  damaged = [];
+  c.damaged = [];
   clip();
   t = span("frame: paint screen", t);
   present();
@@ -1055,19 +1105,26 @@ function drawFrame(c: Container): void {
   }
 }
 
+/** Runs `f` with c's screen the one drawn on (and the cursor set on), then goes back to the screen before. */
+function withScreen(c: Container, f: () => void): void {
+  const before = currentScreen();
+  if (before === c.screen) {
+    f();
+    return;
+  }
+  setScreen(c.screen);
+  try {
+    f();
+  } finally {
+    setScreen(before);
+  }
+}
+
 // ---- Input ----
 
-/** The one framebuffer root (render() makes it), and its container. */
-let screenRoot: Box | null = null;
-let screenContainer: Container | null = null;
-let focused: Box | null = null;
+/** Every root render() made and hasn't unmounted, in order: the first is the one the framebuffer's input reaches. */
+const containers = new Set<Container>();
 let pendingFocus: Box | null = null; // an autoFocus box, focused at the end of the commit
-let hovered: Box[] = []; // the box under the pointer and its ancestors, innermost first
-let captured: Box | null = null; // where the buttons went down, while any is held
-let heldButtons = 0;
-let pointerX = 0;
-let pointerY = 0;
-let lastClick = { at: -1e9, x: 0, y: 0, box: null as Box | null };
 let modifiers = { shiftKey: false, ctrlKey: false, altKey: false };
 
 function attached(b: Box, root: Box): boolean {
@@ -1134,15 +1191,15 @@ function focusFor(b: Box | null): Box | null {
   return b;
 }
 
-function pointerEvent(type: PointerEvent["type"], button: number, deltaY: number) {
+function pointerEvent(c: Container, type: PointerEvent["type"], button: number, deltaY: number) {
   return (b: Box, stop: () => void): PointerEvent => ({
     type,
-    x: pointerX,
-    y: pointerY,
-    localX: pointerX - b.rect.x,
-    localY: pointerY - b.rect.y,
+    x: c.pointerX,
+    y: c.pointerY,
+    localX: c.pointerX - b.rect.x,
+    localY: c.pointerY - b.rect.y,
     button,
-    buttons: heldButtons,
+    buttons: c.heldButtons,
     deltaY,
     shiftKey: modifiers.shiftKey,
     ctrlKey: modifiers.ctrlKey,
@@ -1166,62 +1223,74 @@ function bubble<E>(from: Box | null, name: keyof Handlers, make: (b: Box, stop: 
 
 const DOM_BUTTON = [0, 2, 1]; // our bits left, right, middle -> MouseEvent.button
 
+/** The first root: the one the framebuffer's input reaches. */
+function first(): Container | null {
+  for (const c of containers) return c;
+  return null;
+}
+
 /**
- * Delivers the pointer's state: where it is, which buttons are held (1 left,
- * 2 right, 4 middle) and how far the wheel turned. Fires mouseenter/leave,
- * mousemove, wheel, mousedown/up, click and dblclick as needed.
+ * Delivers the pointer's state to the first root: where it is, which
+ * buttons are held (1 left, 2 right, 4 middle) and how far the wheel turned.
+ * Fires mouseenter/leave, mousemove, wheel, mousedown/up, click and dblclick
+ * as needed.
  */
 export function dispatchPointer(x: number, y: number, buttons: number, wheel = 0): void {
-  const root = screenRoot;
-  if (root === null) return;
-  const moved = x !== pointerX || y !== pointerY;
-  pointerX = x;
-  pointerY = y;
+  const c = first();
+  if (c !== null) pointerTo(c, x, y, buttons, wheel);
+}
+
+function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: number): void {
+  const root = c.root;
+  const moved = x !== c.pointerX || y !== c.pointerY;
+  c.pointerX = x;
+  c.pointerY = y;
   const over = hit(root, x, y);
-  const pressed = buttons & ~heldButtons;
-  const released = heldButtons & ~buttons;
+  const pressed = buttons & ~c.heldButtons;
+  const released = c.heldButtons & ~buttons;
   withPriority(ContinuousEventPriority, () => {
-    if (captured === null) {
+    if (c.captured === null) {
       const now = ancestors(over);
-      for (const b of hovered) if (!now.includes(b) && b.props.onMouseLeave) b.props.onMouseLeave(pointerEvent("mouseleave", 0, 0)(b, () => {}));
+      for (const b of c.hovered) if (!now.includes(b) && b.props.onMouseLeave) b.props.onMouseLeave(pointerEvent(c, "mouseleave", 0, 0)(b, () => {}));
       for (let i = now.length - 1; i >= 0; i--) {
         const b = now[i];
-        if (!hovered.includes(b) && b.props.onMouseEnter) b.props.onMouseEnter(pointerEvent("mouseenter", 0, 0)(b, () => {}));
+        if (!c.hovered.includes(b) && b.props.onMouseEnter) b.props.onMouseEnter(pointerEvent(c, "mouseenter", 0, 0)(b, () => {}));
       }
-      hovered = now;
+      c.hovered = now;
     }
-    if (moved) bubble(captured ?? over, "onMouseMove", pointerEvent("mousemove", 0, 0));
-    if (wheel) bubble(over, "onWheel", pointerEvent("wheel", 0, wheel * 40));
+    if (moved) bubble(c.captured ?? over, "onMouseMove", pointerEvent(c, "mousemove", 0, 0));
+    if (wheel) bubble(over, "onWheel", pointerEvent(c, "wheel", 0, wheel * 40));
   });
   withPriority(DiscreteEventPriority, () => {
     for (let bit = 0; bit < 3; bit++) {
       const mask = 1 << bit;
       if (pressed & mask) {
-        heldButtons |= mask;
-        if (captured === null) {
-          captured = over;
-          focused = focusFor(over);
+        c.heldButtons |= mask;
+        if (c.captured === null) {
+          c.captured = over;
+          c.focused = focusFor(over);
         }
-        bubble(over, "onMouseDown", pointerEvent("mousedown", DOM_BUTTON[bit], 0));
+        bubble(over, "onMouseDown", pointerEvent(c, "mousedown", DOM_BUTTON[bit], 0));
       }
       if (released & mask) {
-        heldButtons &= ~mask;
-        const target = captured ?? over;
-        bubble(target, "onMouseUp", pointerEvent("mouseup", DOM_BUTTON[bit], 0));
+        c.heldButtons &= ~mask;
+        const target = c.captured ?? over;
+        bubble(target, "onMouseUp", pointerEvent(c, "mouseup", DOM_BUTTON[bit], 0));
         // A click is a press and release on the same box (or inside it).
-        if (bit === 0 && captured !== null && over !== null && ancestors(over).includes(captured)) {
-          const down = captured;
-          bubble(down, "onClick", pointerEvent("click", 0, 0));
+        if (bit === 0 && c.captured !== null && over !== null && ancestors(over).includes(c.captured)) {
+          const down = c.captured;
+          bubble(down, "onClick", pointerEvent(c, "click", 0, 0));
           const t = performance.now();
-          const again = lastClick.box === down && t - lastClick.at < 400 && Math.abs(x - lastClick.x) < 5 && Math.abs(y - lastClick.y) < 5;
-          if (again) bubble(down, "onDoubleClick", pointerEvent("dblclick", 0, 0));
-          lastClick = { at: again ? -1e9 : t, x, y, box: down };
+          const last = c.lastClick;
+          const again = last.box === down && t - last.at < 400 && Math.abs(x - last.x) < 5 && Math.abs(y - last.y) < 5;
+          if (again) bubble(down, "onDoubleClick", pointerEvent(c, "dblclick", 0, 0));
+          c.lastClick = { at: again ? -1e9 : t, x, y, box: down };
         }
-        if (heldButtons === 0) captured = null;
+        if (c.heldButtons === 0) c.captured = null;
       }
     }
   });
-  updateCursor();
+  updateCursor(c);
 }
 
 let forcedCursor: Cursor | null = null;
@@ -1229,34 +1298,36 @@ let forcedCursor: Cursor | null = null;
 /** Makes the pointer `c` wherever it is, over every box's own (null: back to theirs). */
 export function forceCursor(c: Cursor | null): void {
   forcedCursor = c;
-  updateCursor();
+  for (const k of containers) updateCursor(k);
 }
 
-/** The pointer is the cursor of the box under it (or the one holding it) or its nearest ancestor with one. */
-function updateCursor(): void {
-  if (forcedCursor !== null) {
-    setCursor(forcedCursor);
-    return;
-  }
-  let c: Cursor | undefined = undefined;
-  for (let b: Box | null = captured ?? (hovered.length ? hovered[0] : null); b !== null; b = b.parent) {
-    if (b.props.cursor !== undefined) {
-      c = b.props.cursor;
-      break;
+/** The pointer over c's screen is the cursor of the box under it (or the one holding it) or its nearest ancestor with one. */
+function updateCursor(c: Container): void {
+  let cur: Cursor | undefined = undefined;
+  if (forcedCursor !== null) cur = forcedCursor;
+  else
+    for (let b: Box | null = c.captured ?? (c.hovered.length ? c.hovered[0] : null); b !== null; b = b.parent) {
+      if (b.props.cursor !== undefined) {
+        cur = b.props.cursor;
+        break;
+      }
     }
-  }
-  setCursor(c);
+  withScreen(c, () => setCursor(cur));
 }
 
 export type KeyInfo = Omit<KeyEvent, "type" | "stopPropagation">;
 
-/** Delivers a key going down (or up) to the focused box, bubbling to its ancestors. */
+/** Delivers a key going down (or up) to the first root's focused box, bubbling to its ancestors. */
 export function dispatchKey(down: boolean, info: KeyInfo): void {
+  const c = first();
+  if (c !== null) keyTo(c, down, info);
+}
+
+function keyTo(c: Container, down: boolean, info: KeyInfo): void {
   modifiers = { shiftKey: info.shiftKey, ctrlKey: info.ctrlKey, altKey: info.altKey };
-  const root = screenRoot;
-  if (root === null) return;
+  const root = c.root;
   // With nothing focused (before the first click), the screen is a focus scope.
-  const target = focused !== null && attached(focused, root) ? focused : focusFor(firstKeyTaker(root) ?? root);
+  const target = c.focused !== null && attached(c.focused, root) ? c.focused : focusFor(firstKeyTaker(root) ?? root);
   withPriority(DiscreteEventPriority, () =>
     bubble(target, down ? "onKeyDown" : "onKeyUp", (_b, stop): KeyEvent => ({ type: down ? "keydown" : "keyup", ...info, stopPropagation: stop })),
   );
@@ -1272,7 +1343,11 @@ function byTestId(id: string): Box | null {
     }
     return null;
   };
-  return screenRoot === null ? null : find(screenRoot);
+  for (const c of containers) {
+    const b = find(c.root);
+    if (b !== null) return b;
+  }
+  return null;
 }
 
 /** What another agent's tree has under a testID: where (on this screen) and its text. */
@@ -1301,14 +1376,14 @@ export function findByTestId(id: string): Rect | null {
   return b.drawn === null ? null : b.rect;
 }
 
-/** Every box on screen with a testID: where it is and its text (textByTestId's), for the agent showing this one's screen. */
-export function testIdSnapshot(): Record<string, RemoteTestId> {
+/** Every box on c's screen with a testID: where it is and its text (textByTestId's), for the agent showing that screen. */
+function testIds(c: Container): Record<string, RemoteTestId> {
   const out: Record<string, RemoteTestId> = {};
   const walk = (b: Box): void => {
     if (typeof b.props.testID === "string" && b.drawn !== null) out[b.props.testID] = { rect: b.rect, text: textOf(b) };
     for (const k of b.children) if (k.kind !== "raw" && !k.hidden) walk(k);
   };
-  if (screenRoot !== null) walk(screenRoot);
+  walk(c.root);
   return out;
 }
 
@@ -1460,42 +1535,75 @@ export type RenderOptions = {
    * each box that sticks out of its parent.
    */
   verify?: (problem: Problem) => void;
+  /** The screen it goes on (fb's newScreen); the one drawn on now if not given. */
+  screen?: Screen;
 };
 
-export type Root = { unmount(): void };
+/** A rendered tree, on its screen. */
+export type Root = {
+  unmount(): void;
+  /** The pointer over its screen: where, which buttons are held, how far the wheel turned (as dispatchPointer). */
+  pointer(x: number, y: number, buttons: number, wheel?: number): void;
+  /** A key for its focused box (as dispatchKey). */
+  key(down: boolean, info: KeyInfo): void;
+  /** Its screen (an offscreen one) now draws into surface `s`: the tree is laid out again for it and repainted whole. */
+  resize(s: Surface): void;
+  /** Every box on its screen with a testID: where it is and its text. */
+  testIds(): Record<string, RemoteTestId>;
+};
 
-/**
- * The screen changed size (an offscreen one: fb's useScreen with a new
- * surface): the tree is laid out again for it and repainted whole.
- */
-export function screenResized(): void {
-  const s = screen();
-  const root = screenRoot;
-  if (s === null || root === null || screenContainer === null) return;
+function resized(c: Container, s: Surface): void {
+  resizeScreen(c.screen, s);
+  const root = c.root;
   const style = { ...root.style, width: s.width, height: s.height };
   root.style = style;
   root.props = { ...root.props, style };
   if (root.node !== null) setStyle(root.node, style, borderOf(style), false);
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   root.drawn = null;
-  damage(root.rect);
-  requestFrame(screenContainer);
+  damage(root.rect, c.damaged);
+  requestFrame(c);
 }
 
 /**
- * Renders `element` on the whole screen: the framebuffer, or the surface
- * fb's useScreen made the screen (an agent rendering an app's window, whose
- * frames go to its present hook). Returns null if there is neither.
+ * Renders `element` on a whole screen: `options.screen`, or the one drawn on
+ * now (the framebuffer). Returns null if it is 0 x 0 (there is no
+ * framebuffer).
  */
 export function render(element: ReactNode, options: RenderOptions = {}): Root | null {
-  const s = screen();
-  if (s === null) return null;
+  const s = options.screen ?? currentScreen();
+  if (s.width === 0) return null;
   const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } }, newNode(false));
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
-  screenRoot = root;
-  const container: Container = { root, frames: 0, scheduled: false, lastFrame: -FRAME_MS, onFrame: options.onFrame, verify: options.verify };
-  screenContainer = container;
+  const c: Container = {
+    root,
+    frames: 0,
+    scheduled: false,
+    lastFrame: -FRAME_MS,
+    onFrame: options.onFrame,
+    verify: options.verify,
+    screen: s,
+    damaged: [],
+    focused: null,
+    hovered: [],
+    captured: null,
+    heldButtons: 0,
+    pointerX: 0,
+    pointerY: 0,
+    lastClick: { at: -1e9, x: 0, y: 0, box: null },
+  };
+  root.container = c;
+  containers.add(c);
   const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
-  const fiberRoot = renderRoot(reconciler, container, element, onError);
-  return { unmount: () => reconciler.updateContainer(null, fiberRoot, null, null) };
+  const fiberRoot = renderRoot(reconciler, c, element, onError);
+  return {
+    unmount: () => {
+      reconciler.updateContainer(null, fiberRoot, null, null);
+      containers.delete(c);
+    },
+    pointer: (x, y, buttons, wheel = 0) => pointerTo(c, x, y, buttons, wheel),
+    key: (down, info) => keyTo(c, down, info),
+    resize: (surface) => resized(c, surface),
+    testIds: () => testIds(c),
+  };
 }
