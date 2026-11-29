@@ -4,6 +4,10 @@
 // some.
 import { vmwareBackdoor } from "jsos:intrinsics";
 
+// The backdoor is an x86 port: elsewhere there's no vmmouse (src/arch.d.ts).
+const backdoor = (cmd: number, arg: number): number[] =>
+  __JSOS_ARCH__ === "x86_64" ? vmwareBackdoor(cmd, arg) : [0, 0, 0, 0];
+
 const MAGIC = 0x564d5868;
 const GETVERSION = 10;
 const DATA = 39;
@@ -21,11 +25,11 @@ let active = false;
 /** Turns it on; false if there's none. */
 export function vmmouseInit(): boolean {
   active = false;
-  if (vmwareBackdoor(GETVERSION, 0)[1] !== MAGIC) return false;
-  vmwareBackdoor(COMMAND, ENABLE);
-  if ((vmwareBackdoor(STATUS, 0)[0] & 0xffff) === 0) return false;
-  if (vmwareBackdoor(DATA, 1)[0] !== VERSION_ID) return false;
-  vmwareBackdoor(COMMAND, REQUEST_ABSOLUTE);
+  if (backdoor(GETVERSION, 0)[1] !== MAGIC) return false;
+  backdoor(COMMAND, ENABLE);
+  if ((backdoor(STATUS, 0)[0] & 0xffff) === 0) return false;
+  if (backdoor(DATA, 1)[0] !== VERSION_ID) return false;
+  backdoor(COMMAND, REQUEST_ABSOLUTE);
   active = true;
   return true;
 }
@@ -38,13 +42,13 @@ export function vmmouseActive(): boolean {
 export function vmmouseRead(): AbsolutePointer[] {
   const out: AbsolutePointer[] = [];
   while (active) {
-    const status = vmwareBackdoor(STATUS, 0)[0];
+    const status = backdoor(STATUS, 0)[0];
     if ((status & 0xffff0000) >>> 0 === 0xffff0000) {
       vmmouseInit(); // an error: start again
       break;
     }
     if ((status & 0xffff) < 4) break;
-    const [flags, x, y, z] = vmwareBackdoor(DATA, 4);
+    const [flags, x, y, z] = backdoor(DATA, 4);
     out.push({
       x: (x & 0xffff) / 0x10000,
       y: (y & 0xffff) / 0x10000,

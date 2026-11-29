@@ -5,7 +5,7 @@ import { opsLine, startAml } from "./hw/aml";
 import { settleDevices } from "./hw/device";
 import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/events";
-import { describeInterrupts, selfTest, startInterrupts } from "./hw/irq";
+import { describeInterrupts, selfTest, startGic, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
 import { registerE1000 } from "./hw/e1000";
 import { registerHda } from "./hw/hda";
@@ -34,6 +34,10 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   print(`interrupts: self-IPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
   for (const line of agentSelfTest()) print(line);
   if (tables) for (const line of startEvents()) print(line);
+} else if (__JSOS_ARCH__ === "aarch64") {
+  startGic();
+  print("interrupts: GIC and generic timer (the platform's)");
+  for (const line of agentSelfTest()) print(line);
 } else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
 // Drivers, then the devices (ACPI, PCI, device tree) bound to them.
 if (__JSOS_ARCH__ === "x86_64") registerPs2();

@@ -247,3 +247,143 @@ int jsos_fdt_find_compatible(const struct jsos_fdt *t, const char *compatible, s
   struct compatible_search s = {compatible, out};
   return jsos_fdt_walk(t, visit_compatible, &s) == 1;
 }
+
+// ---------------------------------------------------------------- ancestry
+
+// A node's ancestors, as the walk met them: chain[0] the root, chain[depth]
+// the node itself.
+struct lineage_search {
+  const uint8_t *props;
+  struct jsos_fdt_node *chain;
+};
+
+static int visit_lineage(const struct jsos_fdt_node *n, void *ctx) {
+  struct lineage_search *s = ctx;
+  s->chain[n->depth] = *n;
+  return n->props == s->props;
+}
+
+static int lineage(const struct jsos_fdt_node *n, struct jsos_fdt_node chain[MAX_DEPTH]) {
+  struct lineage_search s = {n->props, chain};
+  return jsos_fdt_walk(n->fdt, visit_lineage, &s) == 1;
+}
+
+int jsos_fdt_parent(const struct jsos_fdt_node *n, struct jsos_fdt_node *out) {
+  struct jsos_fdt_node chain[MAX_DEPTH];
+  if (!n->depth || !lineage(n, chain)) return 0;
+  *out = chain[n->depth - 1];
+  return 1;
+}
+
+int jsos_fdt_reg_phys(const struct jsos_fdt_node *n, uint32_t i, uint64_t *addr, uint64_t *size) {
+  if (!jsos_fdt_reg(n, i, addr, size)) return 0;
+  if (n->depth <= 1) return 1;  // the root's children: CPU addresses already
+  struct jsos_fdt_node chain[MAX_DEPTH];
+  if (!lineage(n, chain)) return 0;
+  uint64_t a = *addr;
+  // chain[d] is a bus: its children's addresses (chain[d + 1]'s addr_cells
+  // wide) map into its own parent's (chain[d].addr_cells wide).
+  for (uint32_t d = n->depth - 1; d >= 1; d--) {
+    const struct jsos_fdt_node *bus = &chain[d];
+    uint32_t len, ca = chain[d + 1].addr_cells, pa = bus->addr_cells, sc = jsos_fdt_u32(bus, "#size-cells", 1);
+    const uint8_t *r = jsos_fdt_prop(bus, "ranges", &len);
+    if (!r) return 0;
+    if (!len) continue;  // identity
+    if (ca < 1 || ca > 2 || pa < 1 || pa > 2 || sc < 1 || sc > 2) return 0;
+    uint32_t entry = 4 * (ca + pa + sc);
+    int found = 0;
+    for (uint32_t off = 0; off + entry <= len; off += entry) {
+      uint64_t child = cells(r + off, ca), parent = cells(r + off + 4 * ca, pa), span = cells(r + off + 4 * (ca + pa), sc);
+      if (a - child < span) {
+        a = a - child + parent;
+        found = 1;
+        break;
+      }
+    }
+    if (!found) return 0;
+  }
+  *addr = a;
+  return 1;
+}
+
+// ---------------------------------------------------------------- phandles, interrupts
+
+struct phandle_search {
+  uint32_t phandle;
+  struct jsos_fdt_node *out;
+};
+
+static int visit_phandle(const struct jsos_fdt_node *n, void *ctx) {
+  struct phandle_search *s = ctx;
+  if (jsos_fdt_u32(n, "phandle", 0) != s->phandle && jsos_fdt_u32(n, "linux,phandle", 0) != s->phandle) return 0;
+  *s->out = *n;
+  return 1;
+}
+
+int jsos_fdt_phandle(const struct jsos_fdt *t, uint32_t phandle, struct jsos_fdt_node *out) {
+  if (!phandle || phandle == 0xffffffff) return 0;
+  struct phandle_search s = {phandle, out};
+  return jsos_fdt_walk(t, visit_phandle, &s) == 1;
+}
+
+int jsos_fdt_interrupt(const struct jsos_fdt_node *n, uint32_t i, struct jsos_fdt_node *controller, uint32_t cells[4],
+                       uint32_t *count) {
+  uint32_t len;
+  const uint8_t *v = jsos_fdt_prop(n, "interrupts-extended", &len);
+  if (v) {  // <&controller specifier...>, each as long as its controller says
+    for (uint32_t off = 0, k = 0; off + 4 <= len; k++) {
+      if (!jsos_fdt_phandle(n->fdt, jsos_be32(v + off), controller)) return 0;
+      uint32_t c = jsos_fdt_u32(controller, "#interrupt-cells", 0);
+      if (c > 4 || off + 4 + 4 * c > len) return 0;
+      if (k == i) {
+        for (uint32_t j = 0; j < c; j++) cells[j] = jsos_be32(v + off + 4 + 4 * j);
+        *count = c;
+        return 1;
+      }
+      off += 4 + 4 * c;
+    }
+    return 0;
+  }
+  v = jsos_fdt_prop(n, "interrupts", &len);
+  if (!v) return 0;
+  // interrupt-parent: the node's, else its nearest ancestor's.
+  struct jsos_fdt_node chain[MAX_DEPTH];
+  uint32_t parent = jsos_fdt_u32(n, "interrupt-parent", 0);
+  if (!parent && n->depth) {
+    if (!lineage(n, chain)) return 0;
+    for (uint32_t d = n->depth; d-- > 0 && !parent;) parent = jsos_fdt_u32(&chain[d], "interrupt-parent", 0);
+  }
+  if (!jsos_fdt_phandle(n->fdt, parent, controller)) return 0;
+  uint32_t c = jsos_fdt_u32(controller, "#interrupt-cells", 0);
+  if (!c || c > 4 || (uint64_t)(i + 1) * 4 * c > len) return 0;
+  for (uint32_t j = 0; j < c; j++) cells[j] = jsos_be32(v + 4 * (i * c + j));
+  *count = c;
+  return 1;
+}
+
+// ---------------------------------------------------------------- /chosen
+
+int jsos_fdt_alias(const struct jsos_fdt *t, const char *alias, struct jsos_fdt_node *out) {
+  struct jsos_fdt_node aliases;
+  uint32_t len;
+  if (!jsos_fdt_path(t, "/aliases", &aliases)) return 0;
+  const uint8_t *a = jsos_fdt_prop(&aliases, alias, &len);
+  if (!a || !len || a[len - 1]) return 0;
+  return jsos_fdt_path(t, (const char *)a, out);
+}
+
+int jsos_fdt_stdout(const struct jsos_fdt *t, struct jsos_fdt_node *out) {
+  struct jsos_fdt_node chosen;
+  if (!jsos_fdt_path(t, "/chosen", &chosen)) return 0;
+  uint32_t len;
+  const uint8_t *v = jsos_fdt_prop(&chosen, "stdout-path", &len);
+  if (!v) v = jsos_fdt_prop(&chosen, "linux,stdout-path", &len);
+  if (!v || !len) return 0;
+  char path[256];
+  uint32_t n = 0;
+  while (n < len && v[n] && v[n] != ':') n++;
+  if (n >= sizeof path) return 0;
+  for (uint32_t k = 0; k < n; k++) path[k] = (char)v[k];
+  path[n] = 0;
+  return path[0] == '/' ? jsos_fdt_path(t, path, out) : jsos_fdt_alias(t, path, out);  // "serial0": an alias
+}

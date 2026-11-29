@@ -13,6 +13,7 @@
 #   make image    aarch64, riscv64: build/ARCH/Image, for the Linux boot protocol
 #                 (a bootloader, or QEMU's -kernel, loads it and jumps to its start)
 #   make run-image  boot that Image in QEMU, by QEMU's own loader
+#   make test-image boot it to its end without a display (semihosting exit)
 #
 # QEMU runs as $(QEMU) $(QEMUFLAGS) and a boot medium: QEMUFLAGS is the
 # machine and its devices (make QEMUFLAGS=... to change them), the medium the
@@ -34,12 +35,13 @@ OBJCOPY ?= llvm-objcopy
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls
 # The platform layer: what any architecture builds, and platform/ARCH/'s
-# own part (arch.h, cpu.h). aarch64's device drivers (serial, gic, rtc,
-# fw_cfg) are #errors still: TODO.md.
+# own part (arch.h, cpu.h): on aarch64 its exceptions, MMU and the devices
+# the platform's C drives itself (the console's UART, the GIC, the RTC,
+# fw_cfg), found in the device tree.
 PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw agent workers wad images
 PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine
 PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu \
-	aarch64/serial aarch64/gic aarch64/rtc aarch64/fw_cfg
+	aarch64/serial aarch64/uart_pl011 aarch64/uart_8250 aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc aarch64/fw_cfg
 PLATFORM_riscv64 :=
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
@@ -129,7 +131,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run serve-media image run-image test perf cases clean FORCE
+.PHONY: all run serve-media image run-image test-image test perf cases clean FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .iso).
 .SECONDARY:
 all: $(B)/jsos.iso
@@ -287,7 +289,7 @@ $(B)/jsos.elf: $(OBJS) linker.ld sections.ld
 # tree's address in a register (aarch64: platform/aarch64/entry.S; riscv64:
 # the port's to write, TODO.md).
 ifeq ($(ARCH),x86_64)
-image run-image:
+image run-image test-image:
 	@echo "make $@: the Linux boot protocol route is aarch64's and riscv64's (ARCH=aarch64)"; exit 1
 else
 # The header, and on aarch64 the entry (entry.S, mmu.c), which runs where
@@ -335,6 +337,15 @@ image: $(B)/Image
 
 run-image: $(B)/Image
 	$(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -serial stdio
+
+# The Image's boot without a display, to its end: virt has no
+# isa-debug-exit, so the kernel ends QEMU by semihosting (opt/jsos/exit),
+# with status 1 when jsos_main returns, as on x86-64. No expected log yet:
+# it prints what it said.
+test-image: $(B)/Image
+	timeout 120 $(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -display none -semihosting \
+		-fw_cfg name=opt/jsos/exit,string=semihosting -serial file:$(B)/serial-image.txt; \
+		status=$$?; cat $(B)/serial-image.txt; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; exit 1; }
 endif
 
 # $(call make_iso,ELF,STAGING_DIR,ISO)

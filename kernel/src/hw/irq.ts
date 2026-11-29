@@ -18,7 +18,8 @@ import { LocalApic } from "./lapic";
 import { PIC_VECTORS, disablePics } from "./pic";
 import type { Irq } from "./resource";
 
-export const TIMER_VECTOR = 0x40;
+/** What irqTake returns when a deadline woke the CPU (platform/agent.h). */
+export const TIMER_VECTOR = __JSOS_ARCH__ === "aarch64" ? 1020 : 0x40;
 const ERROR_VECTOR = 0xfe;
 const SPURIOUS_VECTOR = 0xff;
 const FIRST_VECTOR = 0x41;
@@ -80,7 +81,7 @@ function line(e: Entry, handler: () => void): Line {
       if (e.handlers.length) return;
       if (e.chip) {
         e.chip.mask(e.pin, true);
-        irqLevel(e.vector, 0, 0);
+        if (__JSOS_ARCH__ === "x86_64") irqLevel(e.vector, 0, 0);
       }
       if (e.msi) e.msi.release();
       entries[e.vector] = undefined;
@@ -99,9 +100,23 @@ function claim(vector: number, name: string, source: string, handler: () => void
   return e;
 }
 
-/** Whether interrupts are running (startInterrupts found an APIC to run them with). */
+let gic = false;
+
+/** Whether interrupts are running (startInterrupts found an APIC, or startGic ran). */
 export function interruptsRunning(): boolean {
-  return lapic !== null;
+  return lapic !== null || gic;
+}
+
+/**
+ * aarch64: the platform's C has set up the GIC and the generic timer
+ * (platform/aarch64/gic.c) for the scheduler; this turns interrupts on.
+ * Devices' interrupts reach no driver yet (TODO.md).
+ */
+export function startGic(): void {
+  if (gic) return;
+  claim(TIMER_VECTOR, "timer", "generic timer (virtual), through the platform", () => {});
+  gic = true;
+  irqEnable(true);
 }
 
 /**
@@ -122,7 +137,7 @@ export function startInterrupts(): boolean {
   claim(TIMER_VECTOR, "timer", "LAPIC timer (TSC deadline)", () => {});
   claim(ERROR_VECTOR, "APIC error", "LAPIC", () => print(`APIC error ${hex(l.errors())}`));
   l.enable(SPURIOUS_VECTOR, ERROR_VECTOR, TIMER_VECTOR, madt.lapicNmis, me ? me.uid : 0);
-  irqController(l.address);
+  if (__JSOS_ARCH__ === "x86_64") irqController(l.address);
   lapic = l;
   irqEnable(true);
   return true;
@@ -149,7 +164,7 @@ export function onGsi(gsi: number, trigger: Trigger, polarity: Polarity, name: s
   e.chip = chip;
   e.pin = gsi - chip.gsiBase;
   e.level = trigger === "level";
-  irqLevel(e.vector, e.level ? chip.address : 0, e.pin);
+  if (__JSOS_ARCH__ === "x86_64") irqLevel(e.vector, e.level ? chip.address : 0, e.pin);
   chip.route(e.pin, e.vector, trigger, polarity, lapic.id(), false);
   return line(e, handler);
 }

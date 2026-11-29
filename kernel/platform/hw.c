@@ -24,7 +24,7 @@
 
 static uint64_t hhdm;  // virtual = physical + hhdm
 
-volatile uint64_t jsos_irq_pending[4];  // irq.h
+volatile uint64_t jsos_irq_pending[JSOS_IRQ_WORDS];  // irq.h
 
 // ToNumber as a physical address or length: an integer in [0, 2^52).
 uint64_t jsos_to_phys(jsval v) {
@@ -144,7 +144,7 @@ jsval jsos_intrinsic_irqEnable(jsval von) {
 
 // irqTake(): the lowest vector that arrived since it was last taken, or -1.
 jsval jsos_intrinsic_irqTake(void) {
-  for (int w = 0; w < 4; w++) {
+  for (int w = 0; w < JSOS_IRQ_WORDS; w++) {
     uint64_t bits = jsos_irq_pending[w];
     while (bits) {
       int b = __builtin_ctzll(bits);

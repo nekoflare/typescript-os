@@ -1,7 +1,7 @@
 // A flattened device tree reader for the platform's C (fdt.c): what boot
 // code needs before TypeScript runs (kernel/src/hw/fdt.ts is the drivers'):
 // memory, reservations, /chosen, and finding the few devices C drives
-// itself (the timer, the console, the interrupt controller). Read-only, no
+// itself (the timer, the console, the interrupt controller, the RTC). Read-only, no
 // allocation; the blob must be mapped. Big-endian values are converted.
 #ifndef JSOS_FDT_H
 #define JSOS_FDT_H
@@ -61,6 +61,27 @@ int jsos_fdt_available(const struct jsos_fdt_node *n);
 int jsos_fdt_reg(const struct jsos_fdt_node *n, uint32_t i, uint64_t *addr, uint64_t *size);
 // The i-th /memreserve/ entry: 1 if there is one.
 int jsos_fdt_memreserve(const struct jsos_fdt *t, uint32_t i, uint64_t *addr, uint64_t *size);
+
+// `reg`'s i-th entry as a CPU physical address: translated through each
+// ancestor's `ranges` up to the root (an empty `ranges` is identity). 0 if
+// there's no such entry or it can't be translated (an ancestor without
+// `ranges`, addresses of more than two cells, or outside every range).
+int jsos_fdt_reg_phys(const struct jsos_fdt_node *n, uint32_t i, uint64_t *addr, uint64_t *size);
+// The node's parent: 1 unless it's the root.
+int jsos_fdt_parent(const struct jsos_fdt_node *n, struct jsos_fdt_node *out);
+// The node with this phandle (`phandle`, or the older `linux,phandle`): 1 if found.
+int jsos_fdt_phandle(const struct jsos_fdt *t, uint32_t phandle, struct jsos_fdt_node *out);
+// The node's i-th interrupt: its controller and specifier (the controller's
+// #interrupt-cells of them, at most 4), from `interrupts-extended`, or from
+// `interrupts` and the interrupt-parent it or its nearest ancestor names.
+// 1 if there is one. (interrupt-map, for buses, isn't followed.)
+int jsos_fdt_interrupt(const struct jsos_fdt_node *n, uint32_t i, struct jsos_fdt_node *controller, uint32_t cells[4],
+                       uint32_t *count);
+// The node an /aliases entry ("serial0") names: 1 if found.
+int jsos_fdt_alias(const struct jsos_fdt *t, const char *alias, struct jsos_fdt_node *out);
+// The console /chosen names (stdout-path, or linux,stdout-path; an alias
+// resolved through /aliases, the options after ':' dropped): 1 if found.
+int jsos_fdt_stdout(const struct jsos_fdt *t, struct jsos_fdt_node *out);
 
 // Big-endian reads, for property values.
 static inline uint32_t jsos_be32(const uint8_t *p) {

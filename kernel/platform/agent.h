@@ -12,9 +12,16 @@
 
 // Vectors the scheduler owns: the LAPIC timer (src/hw/irq.ts programs it,
 // in TSC-deadline mode, for this vector) and the software interrupt an
-// agent gives the CPU up with.
+// agent gives the CPU up with. On aarch64 interrupts are the GIC's INTIDs,
+// the timer is a PPI the GIC hides from TypeScript, and the timer's
+// "vector" (what irqTake returns when a deadline woke agent 0) is 1020,
+// the first INTID the GIC never delivers; an SVC yields.
+#if defined(__aarch64__)
+#define JSOS_TIMER_VECTOR 1020
+#else
 #define JSOS_TIMER_VECTOR 0x40
 #define JSOS_YIELD_VECTOR 0xF0
+#endif
 
 // Shared C state (the platform allocator, malloc, serial) is guarded by
 // turning interrupts off: cpu.h's jsos_irq_save/jsos_irq_restore.

@@ -7,11 +7,16 @@
 #include <stdint.h>
 
 // What the TypeScript side (through hw.c's intrinsics) shares with the
-// interrupt entry: vectors that arrived and haven't been taken (a bit each).
-extern volatile uint64_t jsos_irq_pending[4];
+// interrupt entry: vectors that arrived and haven't been taken (a bit
+// each). x86-64's are 0-255; aarch64's the GIC's INTIDs, 0-1019 (SPIs on
+// Qualcomm SoCs go past 600), and agent.h's JSOS_TIMER_VECTOR.
+#define JSOS_IRQ_WORDS 16
+extern volatile uint64_t jsos_irq_pending[JSOS_IRQ_WORDS];
 
 static inline int jsos_irq_any_pending(void) {
-  return (jsos_irq_pending[0] | jsos_irq_pending[1] | jsos_irq_pending[2] | jsos_irq_pending[3]) != 0;
+  uint64_t any = 0;
+  for (int w = 0; w < JSOS_IRQ_WORDS; w++) any |= jsos_irq_pending[w];
+  return any != 0;
 }
 
 // The sampling profiler (make perf): samples every `period` ticks on the
