@@ -24,6 +24,7 @@ enum jsos_object_class {
   JSOS_CLASS_ARRAYBUFFER = 12,  // typedarray.c
   JSOS_CLASS_TYPEDARRAY = 13,   // typedarray.c; OBJ_LENGTH is its length in elements
   JSOS_CLASS_PROMISE = 14,      // promise.c
+  JSOS_CLASS_GENERATOR = 15,    // generator.c
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside
@@ -153,9 +154,8 @@ void jsos_object_spread(jsval target, jsval src);
 jsval jsos_object_rest(jsval src, jsval excluded);
 // RequireObjectCoercible for an object pattern: TypeError on null/undefined.
 void jsos_destructure_check(jsval v);
-// An array pattern's value. Without the iterator protocol only arrays are
-// supported; elements are read by index. Traps on anything else.
-void jsos_array_pattern_check(jsval v);
+// Whether `[a, b] = v` may read v's elements by index (iterator.c).
+int jsos_array_pattern_fast(jsval v);
 // A new array of a's elements from `start` on (`[a, ...rest]`).
 jsval jsos_array_rest_from(jsval a, uint64_t start);
 // The keys `for (k in v)` visits, as an array of strings.
@@ -252,8 +252,14 @@ enum {
   JSOS_FN_DERIVED = 4,
   // An async function (async.c): its [[Prototype]] is %AsyncFunction.prototype%.
   JSOS_FN_ASYNC = 8,
+  // A generator function (generator.c): its [[Prototype]] is
+  // %GeneratorFunction.prototype%, and it has a `prototype` (made on first
+  // use) that generator objects inherit from.
+  JSOS_FN_GENERATOR = 16,
 };
-extern jsval jsos_proto_async_function;
+extern jsval jsos_proto_async_function, jsos_proto_generator_function;
+// A new object inheriting from %GeneratorPrototype% (a generator function's `prototype`).
+jsval jsos_generator_prototype_for(void);
 
 static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
   return (const jsos_fn_desc *)(uintptr_t)jsos_slots(f)[FN_DESC];

@@ -88,6 +88,8 @@ static jsval typed(jsval v) {
   return jsos_string_concat(jsos_string_concat(type, jsos_string_latin1((const uint8_t *)" ", 1)), shown);
 }
 
+jsval jsos_v8_typed(jsval v) { return typed(v); }
+
 // Call(f, this, args) where f came from user code without a call site.
 static jsval call_value(jsval f, jsval self, uint64_t argc, const jsval *argv) {
   if (!js_is_function(f)) jsos_throw_with("TypeError: ", typed(f), " is not a function");

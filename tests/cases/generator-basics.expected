@@ -1,0 +1,49 @@
+{declared, false}
+{expressed (function), false}
+{method true, false}
+{computed, false}
+{class method, false}
+{static true, false}
+spread obj: obj is iterable, spread new C: 1,2
+function [object GeneratorFunction] [object Generator] GeneratorFunction
+prototype chain: true true
+  every form: true
+  true true
+  the generator is its own iterator: true
+  own prototype each: true, no constructor of its own: true
+  prototype: writable true enumerable false configurable false
+  next/return/throw: next/1 return/1 throw/1
+  own names: length,name,prototype
+new on a generator function: TypeError: declared is not a constructor
+prototype replaced by 5: true
+a custom prototype: custom
+after the call: default,default b
+after next: default,default b,body
+a throwing default throws at the call: RangeError
+this ok: true, arguments: 3 1+2+3
+  three got A
+  three got B
+next x5: {1, false} {2, false} {returned, true} {undefined, true} {undefined, true}
+return before starting: {early, true}, then next: {undefined, true}
+throw before starting throws: before starting, then next: {undefined, true}
+return while suspended: {mid, true} {undefined, true}
+throw while suspended, uncaught inside: mid throw, then {undefined, true}
+return after done: {after, true}
+throw after done throws: after done
+  three got undefined
+result objects are new: true, keys value,done
+a throw in the body comes out of next: TypeError: thrown by the body; then {undefined, true}
+TypeError: Generator is already running
+next on {}: Method [Generator].prototype.next called on incompatible receiver #<Object>
+return on {}: Method [Generator].prototype.return called on incompatible receiver #<Object>
+throw on {}: Method [Generator].prototype.throw called on incompatible receiver #<Object>
+next on 1: Method [Generator].prototype.next called on incompatible receiver 1
+spread 1,2,3, Array.from 2,4,6
+destructuring 1 3 [4,5,6]
+Map 1,1;2,4, Set 1,2,3
+Math.max(...gen) 5
+for-of break runs finally: yes
+destructuring one element closes it: yes, got 1
+infinite, taken: 0,1,2,3,4
+end of script
+Promise.all over a generator: 1,2,3

@@ -1,0 +1,22 @@
+yielded [1, 2] -> 30
+yielded [inner, answer(inner)] -> answer(answer(inner))
+yielded [a, b] -> a|0|b
+order: between
+yielded [x] -> 42
+yielded [a, key] -> a,k,b
+yielded [arg2] -> 123
+order: b arg1 arg3
+yielded [test, else] -> else!
+yielded [a] -> 0
+yielded [object, default q] -> P Q
+yielded [array, default n] -> M N
+yielded [t1, t2] -> template T1 and T2
+yielded [start, limit, step 0, limit, step 1, limit, step 2, limit] -> 3
+yielded [sw, case1] -> matched case 1
+yielded [concat] -> 2,4,6,7
+yielded [undefined, undefined] -> undefined
+yielded [1, 2, 3] -> yield* of an array gives undefined
+0 1 2 0 1
+fibs 0,1,1,2,3,5,8,13,21,34
+1:a:0 2:b:1 3:c:1
+pipeline 0,1,1,4,9

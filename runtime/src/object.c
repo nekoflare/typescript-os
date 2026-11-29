@@ -693,13 +693,22 @@ typedef struct {
   int64_t index;  // index into OBJ_PROPS, or -1 for elements and virtual properties
 } own_prop;
 
-// The function's `prototype` object, made on first use for constructors.
+// The function's `prototype` object, made on first use for constructors
+// (with a `constructor`) and generator functions (inheriting from
+// %GeneratorPrototype%, without one).
 static jsval function_prototype(jsval f) {
-  jsval p = jsos_object_new();
-  jsos_define(p, JSOS_STR(s_constructor), f, JSOS_ATTR_WRITABLE | JSOS_ATTR_CONFIGURABLE);
+  jsval p;
+  if (jsos_fn_desc_of(f)->flags & JSOS_FN_GENERATOR) {
+    p = jsos_generator_prototype_for();
+  } else {
+    p = jsos_object_new();
+    jsos_define(p, JSOS_STR(s_constructor), f, JSOS_ATTR_WRITABLE | JSOS_ATTR_CONFIGURABLE);
+  }
   jsos_define(f, JSOS_STR(s_prototype), p, JSOS_ATTR_WRITABLE);
   return p;
 }
+
+static inline int has_prototype(const jsos_fn_desc *d) { return (d->flags & (JSOS_FN_CONSTRUCTOR | JSOS_FN_GENERATOR)) != 0; }
 
 // A property key, decoded once for a whole prototype-chain walk.
 typedef struct {
@@ -754,7 +763,7 @@ static own_prop get_own(jsval o, pkey *k) {
     const jsos_fn_desc *d = jsos_fn_desc_of(o);
     if (key_is(s, JSOS_STR(s_name))) return (own_prop){READ_ONLY, js_from_cell((jsos_cell *)d->name), -1};
     if (key_is(s, JSOS_STR(s_length))) return (own_prop){READ_ONLY, js_from_double(d->length), -1};
-    if ((d->flags & JSOS_FN_CONSTRUCTOR) && key_is(s, JSOS_STR(s_prototype)))
+    if (has_prototype(d) && key_is(s, JSOS_STR(s_prototype)))
       return (own_prop){DATA, function_prototype(o), find_prop(o, s)};
   }
   return (own_prop){NONE, 0, -1};
@@ -1139,7 +1148,7 @@ jsval jsos_own_property_keys(jsval v, int which) {
   if (class_of(v) == JSOS_CLASS_FUNCTION && strings && all) {
     elem_put(out, n++, JSOS_STR(s_length));
     elem_put(out, n++, JSOS_STR(s_name));
-    if ((jsos_fn_desc_of(v)->flags & JSOS_FN_CONSTRUCTOR) && find_prop(v, JSOS_STR(s_prototype)) < 0)
+    if (has_prototype(jsos_fn_desc_of(v)) && find_prop(v, JSOS_STR(s_prototype)) < 0)
       elem_put(out, n++, JSOS_STR(s_prototype));
   }
   // Strings, then symbols.
@@ -1326,13 +1335,6 @@ jsval jsos_object_rest(jsval src, jsval excluded) {
     if (!skip) jsos_define(out, k, jsos_get(src, k), JSOS_ATTR_DEFAULT);
   }
   return out;
-}
-
-void jsos_array_pattern_check(jsval v) {
-  if (js_is_object(v) && class_of(v) == JSOS_CLASS_ARRAY) return;
-  if (js_is_object(v) || js_is_string(v))
-    jsos_trap("destructuring anything but an array with [...] is not supported yet (needs the iterator protocol)");
-  jsos_throw_with("TypeError: ", v, " is not iterable");
 }
 
 jsval jsos_array_rest_from(jsval a, uint64_t start) {

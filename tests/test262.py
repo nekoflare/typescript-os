@@ -30,8 +30,13 @@ DEFAULT = [
     "test/language/expressions/async-function",
     "test/language/expressions/async-arrow-function",
     "test/language/expressions/await",
+    "test/language/statements/generators",
+    "test/language/expressions/generators",
+    "test/language/expressions/yield",
+    "test/built-ins/GeneratorPrototype",
+    "test/built-ins/GeneratorFunction",
 ]
-SKIP_FEATURES = {"Reflect", "Reflect.construct", "Proxy", "await-dictionary", "BigInt", "async-iteration", "generators", "top-level-await"}
+SKIP_FEATURES = {"Reflect", "Reflect.construct", "Proxy", "await-dictionary", "BigInt", "async-iteration", "top-level-await"}
 SKIP_INCLUDES = set()
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

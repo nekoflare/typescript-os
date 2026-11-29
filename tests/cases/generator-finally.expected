@@ -1,0 +1,63 @@
+return() runs finally:
+  finally
+  {R, true}
+  {undefined, true}
+finally can yield while returning, then the return completes:
+  {from finally, false}
+  after the finally's yield
+  {R, true}
+  {undefined, true}
+a return in finally overrides return()'s value:
+  {from finally, true}
+a throw in finally replaces the return:
+  threw from finally
+  {undefined, true}
+return() skips catch blocks:
+  {R, true}
+nested finally blocks all run, inside out:
+  inner
+  middle
+  outer
+  {R, true}
+throw() lands in the catch around the yield:
+  got value
+  {ready, false}
+  caught E1
+  {recovered from E1, false}
+  {ready, false}
+  caught E2
+  {recovered from E2, false}
+throw() with only a finally passes through it:
+  finally on the way out
+  threw E
+  {undefined, true}
+throw() at a yield inside a catch block:
+  {in catch with first, false}
+  inner catch got second
+  {after, false}
+return() while yielding from a finally (return pending), then throw():
+  {cleanup step, false}
+  finally's catch: during cleanup
+  {R, true}
+yield in a loop with break/continue inside try/finally:
+  finally 0
+  finally 1
+  finally 2
+  finally 3
+  0,2
+a for-of inside a generator is closed when the generator is returned:
+  inner iterator closed
+  {R, true}
+consumers close generators: break, spread of a partial, destructuring:
+  for-of break closed
+  destructuring closed
+  for-of throw closed
+  thrown at 1
+  spread (runs out, finally on its own) closed
+  1,2,3
+closing a generator that never started doesn't run its body:
+  {R, true}
+variables changed between yields are seen by catch and finally:
+  catch sees second
+  finally sees second
+  {undefined, true}

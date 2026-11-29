@@ -64,6 +64,7 @@ void jsos_iterator_init(void);  // iterator.c
 void jsos_typed_array_init(void);  // typedarray.c, after jsos_iterator_init
 void jsos_promise_init(void);  // promise.c, after the symbols and errors
 void jsos_async_init(void);    // async.c, after Function
+void jsos_generator_init(void);  // generator.c, after Function and the iterators
 
 // Promises (promise.c), for the runtime's own use (await).
 int jsos_is_promise(jsval v);

@@ -12,7 +12,9 @@
 #include "platform.h"
 
 jsval jsos_closure_new(const jsos_fn_desc *d, jsval env) {
-  jsval proto = d->flags & JSOS_FN_ASYNC ? jsos_proto_async_function : jsos_proto_function;
+  jsval proto = d->flags & JSOS_FN_GENERATOR ? jsos_proto_generator_function
+                : d->flags & JSOS_FN_ASYNC   ? jsos_proto_async_function
+                                             : jsos_proto_function;
   jsval f = jsos_new_object(JSOS_CLASS_FUNCTION, FN_SLOTS, proto);
   jsos_slots(f)[FN_DESC] = (uint64_t)(uintptr_t)d;
   jsos_slots(f)[FN_ENV] = env;

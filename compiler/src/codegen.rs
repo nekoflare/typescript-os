@@ -125,6 +125,14 @@ const FN_CLASS: u32 = 2;
 const FN_DERIVED: u32 = 4;
 /// `JSOS_FN_ASYNC`: an async function, whose prototype is %AsyncFunction.prototype%.
 const FN_ASYNC: u32 = 8;
+/// `JSOS_FN_GENERATOR`: a generator function (its prototype, and a `prototype` of its own).
+const FN_GENERATOR: u32 = 16;
+/// How a generator is resumed (runtime/src/generator.c).
+const RESUME_THROW: u32 = 1;
+const RESUME_RETURN: u32 = 2;
+/// What a step of yield* came to (jsos_yield_star_step).
+const STAR_DONE: u32 = 1;
+const STAR_RETURN: u32 = 2;
 /// The parameters of every compiled function.
 const FN_PARAMS: &str = "i64 %callee, i64 %this, i64 %argc, ptr %argv";
 
@@ -182,6 +190,16 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare void @jsos_async_reject(ptr, i64)",
     "declare void @jsos_await(ptr, i64)",
     "declare i64 @jsos_await_result(ptr)",
+    // Generators (runtime/src/generator.c), on the same coroutines.
+    "declare i64 @jsos_generator_start(ptr, i64)",
+    "declare void @jsos_yield(ptr, i64)",
+    "declare i64 @jsos_resume_mode(ptr)",
+    "declare i64 @jsos_resume_value(ptr)",
+    "declare void @jsos_generator_return(ptr, i64)",
+    "declare void @jsos_generator_throw(ptr, i64) noreturn",
+    "declare i64 @jsos_yield_star_iterator(i64)",
+    "declare i64 @jsos_iterator_next_method(i64)",
+    "declare i64 @jsos_yield_star_step(ptr, i64, i64, i64, i64)",
     "declare token @llvm.coro.id(i32, ptr, ptr, ptr)",
     "declare i64 @llvm.coro.size.i64()",
     "declare ptr @llvm.coro.begin(token, ptr)",
@@ -205,7 +223,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare void @jsos_define_setter(i64, i64, i64, i64)",
     "declare i64 @jsos_object_rest(i64, i64)",
     "declare void @jsos_destructure_check(i64)",
-    "declare void @jsos_array_pattern_check(i64)",
+    "declare i32 @jsos_array_pattern_fast(i64)",
     "declare i64 @jsos_array_rest_from(i64, i64)",
     "declare i64 @jsos_class_new(ptr, i64, i64)",
     "declare i64 @jsos_delete(i64, i64)",
@@ -770,14 +788,33 @@ struct FnCtx {
     coro: Option<Coro>,
 }
 
-/// An async function's coroutine (see `async_prologue`).
+/// A `[...]` pattern's iterator (see `pattern_iter_start`).
+struct PatternIter {
+    it: String,
+    next: String,
+    /// for...of's position slot (arrays' fast path).
+    pos: String,
+    /// Volatile: whether the iterator is done (or threw while stepping).
+    done: String,
+    handler: String,
+    landing: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CoroKind {
+    Async,
+    Generator,
+}
+
+/// An async function's or generator's coroutine (see "async functions").
 #[derive(Clone)]
 struct Coro {
-    /// The coroutine handle (`ptr`): where runtime/src/async.c finds the
-    /// promise and what an await resumed with.
+    kind: CoroKind,
+    /// The coroutine handle (`ptr`): where the runtime (async.c,
+    /// generator.c) finds the frame's header.
     hdl: String,
-    /// The promise the call returns.
-    promise: String,
+    /// What the call returns: the promise, the generator object.
+    result: String,
     /// The block that returns from the ramp (or the resume function).
     ret: String,
 }
@@ -1208,8 +1245,8 @@ impl<'s> Compiler<'s> {
         name: &str,
         ir_name: Option<String>,
     ) -> Result<(String, Vec<Binding>)> {
-        if src.generator {
-            return err(src.span, "generators are not supported yet");
+        if src.generator && src.is_async {
+            return err(src.span, "async generators are not supported yet");
         }
         let code = ir_name.unwrap_or_else(|| {
             let clean: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect();
@@ -1229,7 +1266,9 @@ impl<'s> Compiler<'s> {
         cx.int_ranges = n.ranges;
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
-        if src.is_async {
+        if src.generator {
+            self.coro_begin(&mut cx, CoroKind::Generator);
+        } else if src.is_async {
             self.async_prologue(&mut cx);
         }
 
@@ -1315,6 +1354,9 @@ impl<'s> Compiler<'s> {
             self.bind_pattern(&mut cx, &r.rest.argument, &a, Bind::Lexical)?;
         }
 
+        if src.generator {
+            self.generator_start(&mut cx);
+        }
         {
             match &src.body {
                 Some(FnBody::Block(body)) => {
@@ -1375,7 +1417,8 @@ impl<'s> Compiler<'s> {
             (_, true) => FN_CONSTRUCTOR | FN_CLASS,
             (true, false) => FN_CONSTRUCTOR,
             _ => 0,
-        } | if src.is_async { FN_ASYNC } else { 0 };
+        } | if src.is_async { FN_ASYNC } else { 0 }
+            | if src.generator { FN_GENERATOR } else { 0 };
         let desc = self.fn_descriptor(&code, name, Some(src.source), src.length(), flags);
         Ok((desc, captured))
     }
@@ -1556,7 +1599,8 @@ impl<'s> Compiler<'s> {
             Exit::Return(v) => match cx.coro.clone() {
                 // The handlers (the body's own included) are unlinked by now.
                 Some(coro) => {
-                    cx.fb.emit(&format!("call void @jsos_async_resolve(ptr {}, i64 {v})", coro.hdl));
+                    let f = if coro.kind == CoroKind::Generator { "jsos_generator_return" } else { "jsos_async_resolve" };
+                    cx.fb.emit(&format!("call void @{f}(ptr {}, i64 {v})", coro.hdl));
                     cx.fb.terminate(&format!("br label %{}", coro.ret));
                 }
                 None => cx.fb.terminate(&format!("ret i64 {v}")),
@@ -1582,45 +1626,56 @@ impl<'s> Compiler<'s> {
     // one, outermost first, with a fresh jsos_setjmp that lands where the
     // original did.
 
-    fn async_prologue(&mut self, cx: &mut FnCtx) {
+    /// The coroutine's frame and handle: the first thing such a function does.
+    fn coro_begin(&mut self, cx: &mut FnCtx, kind: CoroKind) {
         cx.fb.coroutine = true;
         let id = cx.fb.value("call token @llvm.coro.id(i32 16, ptr null, ptr null, ptr null)");
         let size = cx.fb.value("call i64 @llvm.coro.size.i64()");
         let mem = cx.fb.value(&format!("call ptr @jsos_coro_alloc(i64 {size})"));
         let hdl = cx.fb.value(&format!("call ptr @llvm.coro.begin(token {id}, ptr {mem})"));
-        let promise = cx.fb.value(&format!("call i64 @jsos_async_start(ptr {hdl})"));
         let ret = cx.fb.label("coro.ret");
-        cx.coro = Some(Coro { hdl, promise, ret });
+        cx.coro = Some(Coro { kind, hdl, result: String::new(), ret });
+    }
+
+    /// The body's own handler, around everything after this.
+    fn body_handler(&mut self, cx: &mut FnCtx) {
         let (h, landing) = self.enter_try(cx);
         cx.cleanups.push(Cleanup::Handler(h, landing));
     }
 
-    fn async_epilogue(&mut self, cx: &mut FnCtx) {
-        // Falling off the end resolves the promise with undefined.
-        self.exit(cx, 0, Exit::Return(c(UNDEFINED)));
-        let coro = cx.coro.clone().expect("an async function");
-        let Some(Cleanup::Handler(_, landing)) = cx.cleanups.first().cloned() else {
-            unreachable!("the body's own handler is the first cleanup")
-        };
-        cx.cleanups.clear();
-        // A throw nothing in the body caught rejects the promise.
-        cx.fb.block(&landing);
-        let e = cx.fb.value("call i64 @jsos_caught()");
-        cx.fb.emit(&format!("call void @jsos_async_reject(ptr {}, i64 {e})", coro.hdl));
-        cx.fb.terminate(&format!("br label %{}", coro.ret));
-        cx.fb.block(&coro.ret);
-        cx.fb.emit(&format!("call void @llvm.coro.end(ptr {}, i1 false, token none)", coro.hdl));
-        cx.fb.terminate(&format!("ret i64 {}", coro.promise));
+    fn async_prologue(&mut self, cx: &mut FnCtx) {
+        self.coro_begin(cx, CoroKind::Async);
+        let hdl = cx.coro.as_ref().unwrap().hdl.clone();
+        let promise = cx.fb.value(&format!("call i64 @jsos_async_start(ptr {hdl})"));
+        cx.coro.as_mut().unwrap().result = promise;
+        self.body_handler(cx);
     }
 
-    /// `await v`: what the promise v resolves to fulfils with, or a throw
-    /// of what it rejects with.
-    fn await_value(&mut self, cx: &mut FnCtx, v: &str, span: Span) -> Result<String> {
-        let Some(coro) = cx.coro.clone() else {
-            return err(span, "top-level await is not supported yet");
-        };
-        let hdl = coro.hdl.clone();
-        cx.fb.emit(&format!("call void @jsos_await(ptr {hdl}, i64 {v})"));
+    // ---------------------------------------------------------------- generators
+    //
+    // A generator function is a coroutine too. Its parameters run when it's
+    // called (a throw there is the call's), then it makes the generator
+    // object and suspends; the ramp returns the object. next/return/throw
+    // (runtime/src/generator.c) resume it, into the body, which has its own
+    // handler (a throw out of the body marks the generator done and goes on
+    // out of next()). A yield suspends, and on resuming reads how: with
+    // throw, it throws there; with return, it returns from there, through
+    // the finally blocks around it, which may yield again.
+
+    fn generator_start(&mut self, cx: &mut FnCtx) {
+        let coro = cx.coro.clone().expect("a generator's coroutine");
+        let g = cx.fb.value(&format!("call i64 @jsos_generator_start(ptr {}, i64 %callee)", coro.hdl));
+        cx.coro.as_mut().unwrap().result = g;
+        let s = cx.fb.value("call i8 @llvm.coro.suspend(token none, i1 false)");
+        let body = cx.fb.label("gen.body");
+        cx.fb.terminate(&format!("switch i8 {s}, label %{ret} [i8 0, label %{body} i8 1, label %{ret}]", ret = coro.ret));
+        cx.fb.block(&body);
+        self.body_handler(cx);
+    }
+
+    /// Suspends the coroutine (whatever it's waiting for is set up), with
+    /// the function's handlers unlinked, and re-arms them once it's resumed.
+    fn suspend(&mut self, cx: &mut FnCtx, coro: &Coro) {
         let handlers: Vec<(String, String)> = cx
             .cleanups
             .iter()
@@ -1634,7 +1689,7 @@ impl<'s> Compiler<'s> {
         let below = cx.fb.value(&format!("load ptr, ptr {prev}"));
         cx.fb.emit(&format!("store ptr {below}, ptr @jsos_handler_top"));
         let s = cx.fb.value("call i8 @llvm.coro.suspend(token none, i1 false)");
-        let resume = cx.fb.label("await.resume");
+        let resume = cx.fb.label("resume");
         cx.fb.terminate(&format!("switch i8 {s}, label %{ret} [i8 0, label %{resume} i8 1, label %{ret}]", ret = coro.ret));
         cx.fb.block(&resume);
         for (h, landing) in &handlers {
@@ -1644,10 +1699,114 @@ impl<'s> Compiler<'s> {
             cx.fb.emit(&format!("store ptr {h}, ptr @jsos_handler_top"));
             let r = cx.fb.value(&format!("call i32 @jsos_setjmp(ptr {h}) returns_twice"));
             let thrown = cx.fb.value(&format!("icmp ne i32 {r}, 0"));
-            let next = cx.fb.label("await.armed");
+            let next = cx.fb.label("rearmed");
             cx.fb.terminate(&format!("br i1 {thrown}, label %{landing}, label %{next}"));
             cx.fb.block(&next);
         }
+    }
+
+    /// `yield v`: what next() is called with next, or a throw or return there.
+    fn yield_value(&mut self, cx: &mut FnCtx, v: &str, span: Span) -> Result<String> {
+        let coro = match cx.coro.clone() {
+            Some(c) if c.kind == CoroKind::Generator => c,
+            _ => return err(span, "yield outside a generator"),
+        };
+        let hdl = coro.hdl.clone();
+        cx.fb.emit(&format!("call void @jsos_yield(ptr {hdl}, i64 {v})"));
+        self.suspend(cx, &coro);
+        self.resumption(cx, &hdl)
+    }
+
+    /// After a generator resumes at a yield: throw or return there, or the value it was given.
+    fn resumption(&mut self, cx: &mut FnCtx, hdl: &str) -> Result<String> {
+        let mode = cx.fb.value(&format!("call i64 @jsos_resume_mode(ptr {hdl})"));
+        let v = cx.fb.value(&format!("call i64 @jsos_resume_value(ptr {hdl})"));
+        let throw_l = cx.fb.label("resume.throw");
+        let return_l = cx.fb.label("resume.return");
+        let next_l = cx.fb.label("resume.next");
+        cx.fb.terminate(&format!("switch i64 {mode}, label %{next_l} [i64 {RESUME_THROW}, label %{throw_l} i64 {RESUME_RETURN}, label %{return_l}]"));
+        cx.fb.block(&throw_l);
+        cx.fb.emit(&format!("call void @jsos_throw(i64 {v})"));
+        cx.fb.terminate("unreachable");
+        cx.fb.block(&return_l);
+        self.exit(cx, 0, Exit::Return(v.clone()));
+        cx.fb.block(&next_l);
+        Ok(v)
+    }
+
+    /// `yield* iterable`: the inner iterator's steps go out as the
+    /// generator's own, next/throw/return passed on (jsos_yield_star_step);
+    /// its final value is the expression's.
+    fn yield_star(&mut self, cx: &mut FnCtx, iterable: &str, span: Span) -> Result<String> {
+        let coro = match cx.coro.clone() {
+            Some(c) if c.kind == CoroKind::Generator => c,
+            _ => return err(span, "yield outside a generator"),
+        };
+        let hdl = coro.hdl.clone();
+        let it = cx.fb.value(&format!("call i64 @jsos_yield_star_iterator(i64 {iterable})"));
+        let next = cx.fb.value(&format!("call i64 @jsos_iterator_next_method(i64 {it})"));
+        let mode = cx.fb.alloca("star.mode");
+        let received = cx.fb.alloca("star.received");
+        cx.fb.emit(&format!("store i64 0, ptr {mode}"));
+        cx.fb.emit(&format!("store i64 {}, ptr {received}", c(UNDEFINED)));
+        let step_l = cx.fb.label("star.step");
+        let yield_l = cx.fb.label("star.yield");
+        let done_l = cx.fb.label("star.done");
+        let return_l = cx.fb.label("star.return");
+        cx.fb.block(&step_l);
+        let m = cx.fb.value(&format!("load i64, ptr {mode}"));
+        let r = cx.fb.value(&format!("load i64, ptr {received}"));
+        let outcome = cx.fb.value(&format!("call i64 @jsos_yield_star_step(ptr {hdl}, i64 {it}, i64 {next}, i64 {m}, i64 {r})"));
+        cx.fb.terminate(&format!("switch i64 {outcome}, label %{yield_l} [i64 {STAR_DONE}, label %{done_l} i64 {STAR_RETURN}, label %{return_l}]"));
+        cx.fb.block(&yield_l);
+        self.suspend(cx, &coro);
+        let m = cx.fb.value(&format!("call i64 @jsos_resume_mode(ptr {hdl})"));
+        let r = cx.fb.value(&format!("call i64 @jsos_resume_value(ptr {hdl})"));
+        cx.fb.emit(&format!("store i64 {m}, ptr {mode}"));
+        cx.fb.emit(&format!("store i64 {r}, ptr {received}"));
+        cx.fb.terminate(&format!("br label %{step_l}"));
+        cx.fb.block(&return_l);
+        let v = cx.fb.value(&format!("call i64 @jsos_resume_value(ptr {hdl})"));
+        self.exit(cx, 0, Exit::Return(v));
+        cx.fb.block(&done_l);
+        Ok(cx.fb.value(&format!("call i64 @jsos_resume_value(ptr {hdl})")))
+    }
+
+    fn async_epilogue(&mut self, cx: &mut FnCtx) {
+        // Falling off the end resolves the promise with undefined.
+        self.exit(cx, 0, Exit::Return(c(UNDEFINED)));
+        let coro = cx.coro.clone().expect("an async function");
+        let Some(Cleanup::Handler(_, landing)) = cx.cleanups.first().cloned() else {
+            unreachable!("the body's own handler is the first cleanup")
+        };
+        cx.cleanups.clear();
+        // A throw nothing in the body caught rejects the promise, or, in a
+        // generator, finishes it and goes on out.
+        cx.fb.block(&landing);
+        let e = cx.fb.value("call i64 @jsos_caught()");
+        if coro.kind == CoroKind::Generator {
+            cx.fb.emit(&format!("call void @jsos_generator_throw(ptr {}, i64 {e})", coro.hdl));
+            cx.fb.terminate("unreachable");
+        } else {
+            cx.fb.emit(&format!("call void @jsos_async_reject(ptr {}, i64 {e})", coro.hdl));
+            cx.fb.terminate(&format!("br label %{}", coro.ret));
+        }
+        cx.fb.block(&coro.ret);
+        cx.fb.emit(&format!("call void @llvm.coro.end(ptr {}, i1 false, token none)", coro.hdl));
+        cx.fb.terminate(&format!("ret i64 {}", coro.result));
+    }
+
+    /// `await v`: what the promise v resolves to fulfils with, or a throw
+    /// of what it rejects with.
+    fn await_value(&mut self, cx: &mut FnCtx, v: &str, span: Span) -> Result<String> {
+        let coro = match cx.coro.clone() {
+            Some(c) if c.kind == CoroKind::Async => c,
+            Some(_) => return err(span, "await in a generator"),
+            None => return err(span, "top-level await is not supported yet"),
+        };
+        let hdl = coro.hdl.clone();
+        cx.fb.emit(&format!("call void @jsos_await(ptr {hdl}, i64 {v})"));
+        self.suspend(cx, &coro);
         Ok(cx.fb.value(&format!("call i64 @jsos_await_result(ptr {hdl})")))
     }
 
@@ -2447,20 +2606,150 @@ impl<'s> Compiler<'s> {
                 Ok(())
             }
             BindingPattern::ArrayPattern(a) => {
-                cx.fb.emit(&format!("call void @jsos_array_pattern_check(i64 {v})"));
-                for (i, el) in a.elements.iter().enumerate() {
-                    if let Some(p) = el {
-                        let ev = cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {})", c(number_bits(i as f64))));
-                        self.bind_pattern(cx, p, &ev, kind)?;
+                // Plain names from a plain array: read by index (see jsos_array_pattern_fast).
+                let simple = a.elements.iter().all(|e| e.as_ref().is_none_or(|p| matches!(p, BindingPattern::BindingIdentifier(_))))
+                    && a.rest.as_ref().is_none_or(|r| matches!(r.argument, BindingPattern::BindingIdentifier(_)));
+                let end_l = cx.fb.label("pattern.end");
+                if simple {
+                    let fast = cx.fb.value(&format!("call i32 @jsos_array_pattern_fast(i64 {v})"));
+                    let is_fast = cx.fb.value(&format!("icmp ne i32 {fast}, 0"));
+                    let fast_l = cx.fb.label("pattern.fast");
+                    let slow_l = cx.fb.label("pattern.slow");
+                    cx.fb.terminate(&format!("br i1 {is_fast}, label %{fast_l}, label %{slow_l}"));
+                    cx.fb.block(&fast_l);
+                    for (i, el) in a.elements.iter().enumerate() {
+                        if let Some(p) = el {
+                            let ev = cx.fb.value(&format!("call i64 @jsos_get(i64 {v}, i64 {})", c(number_bits(i as f64))));
+                            self.bind_pattern(cx, p, &ev, kind)?;
+                        }
                     }
+                    if let Some(r) = &a.rest {
+                        let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {})", a.elements.len()));
+                        self.bind_pattern(cx, &r.argument, &rest, kind)?;
+                    }
+                    cx.fb.terminate(&format!("br label %{end_l}"));
+                    cx.fb.block(&slow_l);
                 }
-                if let Some(r) = &a.rest {
-                    let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {})", a.elements.len()));
-                    self.bind_pattern(cx, &r.argument, &rest, kind)?;
-                }
-                Ok(())
+                let pi = self.pattern_iter_start(cx, v);
+                let r = (|| {
+                    for el in &a.elements {
+                        let ev = self.pattern_step(cx, &pi);
+                        if let Some(p) = el {
+                            self.bind_pattern(cx, p, &ev, kind)?;
+                        }
+                    }
+                    if let Some(r) = &a.rest {
+                        let rest = self.pattern_rest(cx, &pi);
+                        self.bind_pattern(cx, &r.argument, &rest, kind)?;
+                    }
+                    Ok(())
+                })();
+                self.pattern_iter_finish(cx, &pi);
+                cx.fb.block(&end_l);
+                r
             }
         }
+    }
+
+    /// `[...]` destructuring of `v`, through the iterator protocol (for...of's
+    /// machinery, with its fast path for arrays): the iterator is stepped
+    /// once per element, in order with the elements' own targets and
+    /// defaults; the rest takes what's left; at the end an iterator that
+    /// isn't done is closed, and if an element throws it is closed quietly
+    /// (unless the throw came from the iterator itself: `done` is set
+    /// around each step, as IteratorStep sets [[Done]]).
+    fn pattern_iter_start(&mut self, cx: &mut FnCtx, v: &str) -> PatternIter {
+        let what = self.module.cstring("");
+        let pos = cx.fb.alloca("pattern.pos");
+        let next_slot = cx.fb.alloca("pattern.next");
+        let done = cx.fb.alloca("pattern.done");
+        let it = cx.fb.value(&format!("call i64 @jsos_for_of_start(i64 {v}, ptr {what}, ptr {pos}, ptr {next_slot})"));
+        let next = cx.fb.value(&format!("load i64, ptr {next_slot}"));
+        cx.fb.emit(&format!("store volatile i64 0, ptr {done}"));
+        let (h, landing) = self.enter_try(cx);
+        cx.cleanups.push(Cleanup::Handler(h.clone(), landing.clone()));
+        PatternIter { it, next, pos, done, handler: h, landing }
+    }
+
+    /// The next value from the iterator, or undefined once it's done.
+    fn pattern_step(&mut self, cx: &mut FnCtx, pi: &PatternIter) -> String {
+        let d = cx.fb.value(&format!("load volatile i64, ptr {}", pi.done));
+        let is_done = cx.fb.value(&format!("icmp ne i64 {d}, 0"));
+        let step_l = cx.fb.label("pattern.step");
+        let got_l = cx.fb.label("pattern.got");
+        let ended_l = cx.fb.label("pattern.ended");
+        let undef_l = cx.fb.label("pattern.undefined");
+        let join_l = cx.fb.label("pattern.value");
+        cx.fb.terminate(&format!("br i1 {is_done}, label %{undef_l}, label %{step_l}"));
+        cx.fb.block(&step_l);
+        cx.fb.emit(&format!("store volatile i64 1, ptr {}", pi.done));
+        let r = cx.fb.value(&format!("call i64 @jsos_for_of_next(i64 {}, i64 {}, ptr {})", pi.it, pi.next, pi.pos));
+        let ended = cx.fb.value(&format!("icmp eq i64 {r}, {}", c(HOLE)));
+        cx.fb.terminate(&format!("br i1 {ended}, label %{ended_l}, label %{got_l}"));
+        cx.fb.block(&got_l);
+        cx.fb.emit(&format!("store volatile i64 0, ptr {}", pi.done));
+        cx.fb.terminate(&format!("br label %{join_l}"));
+        cx.fb.block(&ended_l);
+        cx.fb.terminate(&format!("br label %{join_l}"));
+        cx.fb.block(&undef_l);
+        cx.fb.terminate(&format!("br label %{join_l}"));
+        cx.fb.block(&join_l);
+        let u = c(UNDEFINED);
+        cx.fb.value(&format!("phi i64 [{r}, %{got_l}], [{u}, %{ended_l}], [{u}, %{undef_l}]"))
+    }
+
+    /// The rest element: an array of everything the iterator has left.
+    fn pattern_rest(&mut self, cx: &mut FnCtx, pi: &PatternIter) -> String {
+        let arr = cx.fb.value("call i64 @jsos_array_new(i64 0)");
+        let head_l = cx.fb.label("rest.next");
+        let body_l = cx.fb.label("rest.push");
+        let end_l = cx.fb.label("rest.end");
+        cx.fb.terminate(&format!("br label %{head_l}"));
+        cx.fb.block(&head_l);
+        let d = cx.fb.value(&format!("load volatile i64, ptr {}", pi.done));
+        let is_done = cx.fb.value(&format!("icmp ne i64 {d}, 0"));
+        let step_l = cx.fb.label("rest.step");
+        cx.fb.terminate(&format!("br i1 {is_done}, label %{end_l}, label %{step_l}"));
+        cx.fb.block(&step_l);
+        cx.fb.emit(&format!("store volatile i64 1, ptr {}", pi.done));
+        let r = cx.fb.value(&format!("call i64 @jsos_for_of_next(i64 {}, i64 {}, ptr {})", pi.it, pi.next, pi.pos));
+        let ended = cx.fb.value(&format!("icmp eq i64 {r}, {}", c(HOLE)));
+        cx.fb.terminate(&format!("br i1 {ended}, label %{end_l}, label %{body_l}"));
+        cx.fb.block(&body_l);
+        cx.fb.emit(&format!("store volatile i64 0, ptr {}", pi.done));
+        cx.fb.emit(&format!("call void @jsos_array_push(i64 {arr}, i64 {r})"));
+        cx.fb.terminate(&format!("br label %{head_l}"));
+        cx.fb.block(&end_l);
+        arr
+    }
+
+    /// After the elements: close the iterator if it isn't done; the landing
+    /// closes it quietly and rethrows.
+    fn pattern_iter_finish(&mut self, cx: &mut FnCtx, pi: &PatternIter) {
+        cx.cleanups.pop();
+        self.leave_try(cx, &pi.handler);
+        let close_l = cx.fb.label("pattern.close");
+        let end_l = cx.fb.label("pattern.end");
+        let d = cx.fb.value(&format!("load volatile i64, ptr {}", pi.done));
+        let is_done = cx.fb.value(&format!("icmp ne i64 {d}, 0"));
+        cx.fb.terminate(&format!("br i1 {is_done}, label %{end_l}, label %{close_l}"));
+        cx.fb.block(&close_l);
+        cx.fb.emit(&format!("call void @jsos_for_of_close(i64 {}, ptr {})", pi.it, pi.pos));
+        cx.fb.terminate(&format!("br label %{end_l}"));
+        cx.fb.block(&pi.landing);
+        let exc = cx.fb.value("call i64 @jsos_caught()");
+        let d = cx.fb.value(&format!("load volatile i64, ptr {}", pi.done));
+        let is_done = cx.fb.value(&format!("icmp ne i64 {d}, 0"));
+        let quiet_l = cx.fb.label("pattern.close_quietly");
+        let rethrow_l = cx.fb.label("pattern.rethrow");
+        cx.fb.terminate(&format!("br i1 {is_done}, label %{rethrow_l}, label %{quiet_l}"));
+        cx.fb.block(&quiet_l);
+        cx.fb.emit(&format!("call void @jsos_for_of_close_quietly(i64 {}, ptr {})", pi.it, pi.pos));
+        cx.fb.terminate(&format!("br label %{rethrow_l}"));
+        cx.fb.block(&rethrow_l);
+        cx.fb.emit(&format!("call void @jsos_throw(i64 {exc})"));
+        cx.fb.terminate("unreachable");
+        cx.fb.block(&end_l);
     }
 
     /// `{...rest}` of `v` without the keys already destructured.
@@ -2520,25 +2809,60 @@ impl<'s> Compiler<'s> {
                 Ok(())
             }
             AssignmentTarget::ArrayAssignmentTarget(a) => {
-                cx.fb.emit(&format!("call void @jsos_array_pattern_check(i64 {v})"));
-                for (i, el) in a.elements.iter().enumerate() {
-                    if let Some(el) = el {
-                        let key = c(number_bits(i as f64));
-                        self.assign_element(cx, el, v, &key)?;
+                // Plain variables from a plain array: read by index (see jsos_array_pattern_fast).
+                let plain = |t: &AssignmentTarget| matches!(t, AssignmentTarget::AssignmentTargetIdentifier(_));
+                let simple = a.elements.iter().all(|e| match e {
+                    None => true,
+                    Some(AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(_)) => false,
+                    Some(e) => e.as_assignment_target().is_some_and(plain),
+                }) && a.rest.as_ref().is_none_or(|r| plain(&r.target));
+                let end_l = cx.fb.label("pattern.end");
+                if simple {
+                    let fast = cx.fb.value(&format!("call i32 @jsos_array_pattern_fast(i64 {v})"));
+                    let is_fast = cx.fb.value(&format!("icmp ne i32 {fast}, 0"));
+                    let fast_l = cx.fb.label("pattern.fast");
+                    let slow_l = cx.fb.label("pattern.slow");
+                    cx.fb.terminate(&format!("br i1 {is_fast}, label %{fast_l}, label %{slow_l}"));
+                    cx.fb.block(&fast_l);
+                    for (i, el) in a.elements.iter().enumerate() {
+                        if let Some(el) = el {
+                            let key = c(number_bits(i as f64));
+                            self.assign_element(cx, el, v, &key)?;
+                        }
                     }
-                }
-                if let Some(r) = &a.rest {
-                    let n = a.elements.len();
-                    if is_pattern(&r.target) {
-                        let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {n})"));
-                        self.assign_pattern(cx, &r.target, &rest)?;
-                    } else {
+                    if let Some(r) = &a.rest {
                         let place = self.place(cx, &r.target)?;
-                        let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {n})"));
+                        let rest = cx.fb.value(&format!("call i64 @jsos_array_rest_from(i64 {v}, i64 {})", a.elements.len()));
                         self.store_place(cx, &place, &rest)?;
                     }
+                    cx.fb.terminate(&format!("br label %{end_l}"));
+                    cx.fb.block(&slow_l);
                 }
-                Ok(())
+                let pi = self.pattern_iter_start(cx, v);
+                let r = (|| {
+                    for el in &a.elements {
+                        match el {
+                            Some(el) => self.assign_element_with(cx, el, &mut |g: &mut Self, cx: &mut FnCtx| g.pattern_step(cx, &pi))?,
+                            None => {
+                                self.pattern_step(cx, &pi);
+                            }
+                        }
+                    }
+                    if let Some(r) = &a.rest {
+                        if is_pattern(&r.target) {
+                            let rest = self.pattern_rest(cx, &pi);
+                            self.assign_pattern(cx, &r.target, &rest)?;
+                        } else {
+                            let place = self.place(cx, &r.target)?;
+                            let rest = self.pattern_rest(cx, &pi);
+                            self.store_place(cx, &place, &rest)?;
+                        }
+                    }
+                    Ok(())
+                })();
+                self.pattern_iter_finish(cx, &pi);
+                cx.fb.block(&end_l);
+                r
             }
             t => {
                 let place = self.place(cx, t)?;
@@ -2550,12 +2874,24 @@ impl<'s> Compiler<'s> {
     /// One element of an assignment pattern, taking `obj[key]`: the target
     /// reference is evaluated first, then the value is read, then the default.
     fn assign_element(&mut self, cx: &mut FnCtx, el: &AssignmentTargetMaybeDefault, obj: &str, key: &str) -> Result<()> {
+        let (obj, key) = (obj.to_string(), key.to_string());
+        self.assign_element_with(cx, el, &mut |_: &mut Self, cx: &mut FnCtx| cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})")))
+    }
+
+    /// One element of an assignment pattern, its value from `get`, called
+    /// after the target reference is evaluated and before the default.
+    fn assign_element_with(
+        &mut self,
+        cx: &mut FnCtx,
+        el: &AssignmentTargetMaybeDefault,
+        get: &mut dyn FnMut(&mut Self, &mut FnCtx) -> String,
+    ) -> Result<()> {
         let (target, default) = match el {
             AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(d) => (&d.binding, Some(&d.init)),
             el => (el.as_assignment_target().unwrap(), None),
         };
         let place = if is_pattern(target) { None } else { Some(self.place(cx, target)?) };
-        let mut v = cx.fb.value(&format!("call i64 @jsos_get(i64 {obj}, i64 {key})"));
+        let mut v = get(self, cx);
         if let Some(d) = default {
             let name = match &place {
                 Some(Place::Var(name, _)) => Some(*name),
@@ -2816,6 +3152,17 @@ impl<'s> Compiler<'s> {
             Expression::AwaitExpression(a) => {
                 let v = self.expr(cx, &a.argument)?;
                 self.await_value(cx, &v, a.span)?
+            }
+            Expression::YieldExpression(y) => {
+                let v = match &y.argument {
+                    Some(e) => self.expr(cx, e)?,
+                    None => c(UNDEFINED),
+                };
+                if y.delegate {
+                    self.yield_star(cx, &v, y.span)?
+                } else {
+                    self.yield_value(cx, &v, y.span)?
+                }
             }
             other => return err(other.span(), "unsupported expression"),
         })

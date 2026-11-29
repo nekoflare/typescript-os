@@ -4,6 +4,27 @@ built-ins/AggregateError/message-tostring-abrupt-symbol.js no Symbol.toPrimitive
 built-ins/AggregateError/message-tostring-abrupt.js no Symbol.toPrimitive
 built-ins/AggregateError/name.js functions' name and length are virtual, not configurable (TODO.md)
 built-ins/AggregateError/newtarget-proto-fallback.js no Function constructor
+built-ins/GeneratorFunction/extensibility.js no Object.isExtensible (no extensibility flag yet)
+built-ins/GeneratorFunction/has-instance.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/instance-construct-throws.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/instance-length.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/instance-name.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/instance-prototype.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/instance-restricted-properties.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/instance-yield-expr-in-param.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/invoked-as-constructor-no-arguments.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/invoked-as-function-multiple-arguments.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/invoked-as-function-no-arguments.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/invoked-as-function-single-argument.js %GeneratorFunction% would compile source text (no code generation from strings)
+built-ins/GeneratorFunction/length.js functions' name and length are virtual, not configurable (TODO.md)
+built-ins/GeneratorFunction/name.js functions' name and length are virtual, not configurable (TODO.md)
+built-ins/GeneratorFunction/prototype/extensibility.js no Object.isExtensible (no extensibility flag yet)
+built-ins/GeneratorPrototype/next/length.js functions' name and length are virtual, not configurable (TODO.md)
+built-ins/GeneratorPrototype/next/name.js functions' name and length are virtual, not configurable (TODO.md)
+built-ins/GeneratorPrototype/return/length.js functions' name and length are virtual, not configurable (TODO.md)
+built-ins/GeneratorPrototype/return/name.js functions' name and length are virtual, not configurable (TODO.md)
+built-ins/GeneratorPrototype/throw/length.js functions' name and length are virtual, not configurable (TODO.md)
+built-ins/GeneratorPrototype/throw/name.js functions' name and length are virtual, not configurable (TODO.md)
 built-ins/Promise/Symbol.species/length.js functions' name and length are virtual, not configurable (TODO.md)
 built-ins/Promise/all/does-not-invoke-array-setters.js Object.defineProperty on array elements with non-default attributes
 built-ins/Promise/all/length.js functions' name and length are virtual, not configurable (TODO.md)
@@ -64,7 +85,20 @@ language/expressions/async-function/named-returns-async-arrow-returns-newtarget.
 language/expressions/async-function/named-returns-async-function-returns-newtarget.js new.target isn't supported in any function yet
 language/expressions/await/await-BindingIdentifier-in-global.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
 language/expressions/await/await-in-function.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/await/await-in-generator.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
 language/expressions/await/await-in-global.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
 language/expressions/await/await-in-nested-function.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/await/await-in-nested-generator.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/generators/length-dflt.js functions' name and length are virtual, not configurable (TODO.md)
+language/expressions/generators/length-property-descriptor.js functions' name and length are virtual, not configurable (TODO.md)
+language/expressions/generators/name.js functions' name and length are virtual, not configurable (TODO.md)
+language/expressions/generators/params-dflt-args-unmapped.js adding elements to arguments isn't supported (TODO.md)
+language/expressions/generators/static-init-await-binding.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/generators/static-init-await-reference.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
 language/statements/async-function/returns-async-arrow-returns-newtarget.js new.target isn't supported in any function yet
 language/statements/async-function/returns-async-function-returns-newtarget.js new.target isn't supported in any function yet
+language/statements/generators/length-dflt.js functions' name and length are virtual, not configurable (TODO.md)
+language/statements/generators/length-property-descriptor.js functions' name and length are virtual, not configurable (TODO.md)
+language/statements/generators/name.js functions' name and length are virtual, not configurable (TODO.md)
+language/statements/generators/params-dflt-args-unmapped.js adding elements to arguments isn't supported (TODO.md)
+language/statements/generators/restricted-properties.js no %ThrowTypeError% caller/arguments accessors on Function.prototype

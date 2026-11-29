@@ -2,11 +2,8 @@
 // switched-resume coroutines (compiler/src/codegen.rs, "async functions").
 // Freestanding.
 //
-// A coroutine's frame is a JSOS_CELL_FRAME cell, which the collector scans
-// conservatively: a header, then LLVM's frame, where the handle jsosc
-// passes around points (its first word is the resume function, as the
-// switched-resume ABI has it). The header is 3 words, which leaves LLVM's
-// frame 16-byte aligned:
+// A coroutine's frame (coro.h) is a JSOS_CELL_FRAME cell, which the
+// collector scans conservatively. An async function's header:
 //   H_PROMISE   the promise the call returned
 //   H_VALUE     what the latest await resumed with
 //   H_REJECTED  raw: whether that was a rejection
@@ -17,22 +14,20 @@
 // descriptors have JSOS_FN_ASYNC); its constructor, %AsyncFunction%, would
 // compile source text, which this runtime can't, so it throws as V8 does
 // when code generation from strings is disallowed.
-#include "builtins.h"
+#include "coro.h"
 #include "exception.h"
 
 jsval jsos_proto_async_function;
 
-enum { H_PROMISE, H_VALUE, H_REJECTED, H_WORDS };
-#define HEADER (H_WORDS * 8)
+enum { H_PROMISE = CORO_H0, H_VALUE = CORO_H1, H_REJECTED = CORO_H2 };
+#define header coro_header
+#define cell_of coro_cell
 
-static inline jsval *header(void *hdl) { return (jsval *)((uint8_t *)hdl - HEADER); }
-static inline jsos_cell *cell_of(void *hdl) { return (jsos_cell *)((uint8_t *)hdl - HEADER) - 1; }
-
-// The frame for a coroutine whose LLVM frame needs `size` bytes (llvm.coro.size).
+// The frame for a coroutine (async function or generator) whose LLVM frame
+// needs `size` bytes (llvm.coro.size).
 void *jsos_coro_alloc(uint64_t size) {
-  if (size > UINT32_MAX - HEADER) jsos_trap("async function frame too large");
-  jsos_cell *c = jsos_gc_alloc(JSOS_CELL_FRAME, (uint32_t)(HEADER + size));
-  return jsos_cell_bytes(c) + HEADER;
+  if (size > UINT32_MAX - CORO_HEADER) jsos_trap("coroutine frame too large");
+  return coro_handle(jsos_gc_alloc(JSOS_CELL_FRAME, (uint32_t)(CORO_HEADER + size)));
 }
 
 // The call's promise, made as the ramp starts.
@@ -47,10 +42,10 @@ void jsos_async_resolve(void *hdl, jsval v) { jsos_resolve_promise(header(hdl)[H
 void jsos_async_reject(void *hdl, jsval e) { jsos_reject_promise(header(hdl)[H_PROMISE], e); }
 
 static void resume(jsval env, jsval v, int rejected) {
-  void *hdl = jsos_cell_bytes(js_as_cell(jsos_cell_values(js_as_cell(env))[0])) + HEADER;
+  void *hdl = coro_handle(js_as_cell(jsos_cell_values(js_as_cell(env))[0]));
   header(hdl)[H_VALUE] = v;
   header(hdl)[H_REJECTED] = (jsval)rejected;
-  (*(void (**)(void *))hdl)(hdl);
+  coro_resume(hdl);
 }
 
 NATIVE(await_fulfilled, "", 1) {

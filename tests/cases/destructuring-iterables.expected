@@ -1,0 +1,35 @@
+two of three (1 2), closed: t:iter t:next t:next t:return
+three of two (1 2 undefined), exhausted, not closed: t:iter t:next t:next t:next
+exactly two (1 2): the third step isn't taken, so it is closed: t:iter t:next t:next t:return
+empty pattern: closed without stepping: t:iter t:return
+elisions step too (3): t:iter t:next t:next t:next t:return
+rest takes everything (1 [2,3]), so no close: t:iter t:next t:next t:next t:next
+default threw: closed quietly: t:iter t:next t:return
+t next threw: not closed: t:iter t:next t:next
+nested non-iterable (TypeError): outer closed: outer:iter outer:next outer:return
+a throwing return on a normal close is thrown: return threw
+...but not over an earlier throw: the original
+return giving a non-object: TypeError: Iterator result 5 is not an object
+assignment order (A b): t:iter key a t:next default A key b t:next t:return
+nested assignment (1 2 3): inner:iter inner:next inner:next inner:return
+  the generator's finally ran
+generator: g1 g2
+string by code point: a 😀 [b,c]
+set x y, map k1=v1 k2=v2
+  the generator's finally ran
+parameters: g2,g1
+for-of head 2 4
+for-of head 3 9
+for-of over a map m 1
+arguments: arg1 arg2
+array: 1 default [4,undefined,6] length 3
+swap 2 1
+1: TypeError
+null: TypeError
+undefined: TypeError
+[object Object]: TypeError
+true: TypeError
+a patched Array.prototype[Symbol.iterator] is used: patched undefined patched undefined
+  the array iterator's return was called
+an array iterator with a return is closed: 1
+an array's own Symbol.iterator: own iterator

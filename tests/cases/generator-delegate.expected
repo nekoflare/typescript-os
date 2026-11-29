@@ -1,0 +1,44 @@
+values, next arguments and the final value:
+  inner got A
+  inner got B
+  yield* gave inner result
+  {i1, false} {i2, false} {o1, false} {undefined, true}
+the inner result objects come out as they are:
+  identical: true, extra: kept
+  second identical: true
+  {undefined, true}
+throw() goes to the inner iterator:
+  inner caught E
+  {inner recovered, false}
+  {outer continues, false}
+throw() to an inner iterator without throw closes it and throws a TypeError:
+  inner closed
+  outer caught TypeError: The iterator does not provide a 'throw' method.
+  {undefined, true}
+return() goes to the inner iterator, and returns from the outer:
+  inner finally
+  outer finally
+  {R, true}
+return() to an inner iterator without return:
+  outer finally
+  {R, true}
+an inner return() that isn't done keeps delegating:
+  inner return(R)
+  {not done yet, false}
+  {next 1, false}
+an inner generator returning during return():
+  {inner's own return, true}
+any iterable:
+  1 2 a b s k,v nested
+deep delegation:
+  {bottom, false}
+  {5(4(3(2(1(bottom got X))))), true}
+delegating to a generator that is already running is an error:
+  threw TypeError: Generator is already running
+errors:
+  threw TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+  threw TypeError: undefined is not iterable (cannot read property Symbol(Symbol.iterator))
+  threw TypeError: object is not iterable (cannot read property Symbol(Symbol.iterator))
+  threw TypeError: Iterator result 1 is not an object
+recursive tree walk:
+  1 2 3 4

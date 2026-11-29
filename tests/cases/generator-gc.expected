@@ -1,0 +1,4 @@
+suspended generators kept their data: 2000 of 2000
+a million yields: 499999500000
+yield* 500 deep: bottom, 500
+interleaved generators: 20000
