@@ -262,7 +262,7 @@ wm: open Image Viewer: qwinci.jpg
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close qwinci.jpg - Image Viewer
 wm: open Packages
-script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves, @noble/hashes, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, fast-png, fflate, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, jsvpx, micro-rsa-dsa-dh, omggif, react, react-reconciler, restructure, scheduler, typescript, zustand
+script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves, @noble/hashes, @stacksjs/ts-webp, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, fast-png, fflate, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, jsvpx, micro-rsa-dsa-dh, omggif, react, react-reconciler, restructure, scheduler, typescript, zustand
 wm: open System Properties
 script: device manager lists display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
 wm: open modal dialog Computer Properties over System Properties

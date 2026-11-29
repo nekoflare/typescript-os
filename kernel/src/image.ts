@@ -1,14 +1,16 @@
 // Pictures: the image files the kernel carries (platform/images.c), decoded
 // in JavaScript into surfaces fb.ts can draw: PNG by fast-png, JPEG by
-// jpeg-js, GIF by omggif (npm packages, compiled by jsosc like the rest).
+// jpeg-js, GIF by omggif, WebP by @stacksjs/ts-webp (npm packages, compiled
+// by jsosc like the rest).
 import { decode, convertIndexedToRgb } from "fast-png";
 import jpeg from "jpeg-js";
 import { GifReader } from "omggif";
+import { decode as decodeWebpRgba } from "@stacksjs/ts-webp";
 import { imageFile, print } from "jsos:intrinsics";
 import type { Surface } from "./fb";
 
 /** The image files, in platform/images.c's IMAGE_FILES order. */
-export const IMAGE_FILES = ["czapek.png", "qwinci.jpg", "catflare.gif"] as const;
+export const IMAGE_FILES = ["czapek.png", "qwinci.jpg", "catflare.gif", "mintsuki.webp"] as const;
 
 /** File `name`'s bytes (a view of .rodata: never write it), or undefined. */
 export function imageBytes(name: string): Uint8Array | undefined {
@@ -65,6 +67,32 @@ export function decodeJpeg(bytes: Uint8Array): Surface {
   return { pixels: out, width, height };
 }
 
+/**
+ * A still WebP (lossy, lossless, or lossy with an ALPH chunk) as a surface:
+ * premultiplied 0xAARRGGBB. Throws (ts-webp's errors) on a file it can't read.
+ */
+export function decodeWebp(bytes: Uint8Array): Surface {
+  const { width, height, data } = decodeWebpRgba(bytes, { format: "rgba" });
+  const out = new Uint32Array(width * height);
+  for (let i = 0, j = 0; i < out.length; i++, j += 4) {
+    const a = data[j + 3];
+    let r = data[j];
+    let g = data[j + 1];
+    let b = data[j + 2];
+    if (a !== 255) {
+      r = ((r * a + 127) / 255) | 0;
+      g = ((g * a + 127) / 255) | 0;
+      b = ((b * a + 127) / 255) | 0;
+    }
+    out[i] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+  }
+  return { pixels: out, width, height };
+}
+
+/** "RIFF", a size, then "WEBP". */
+const isWebp = (b: Uint8Array) =>
+  b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+
 /** A GIF, whole: every frame composed onto the full canvas, and how long each is shown. */
 export type Animation = { frames: Surface[]; delays: number[]; width: number; height: number };
 
@@ -116,6 +144,7 @@ export function decodeGif(bytes: Uint8Array, maxFrames = Infinity): Animation {
 /** The picture in `bytes`, whichever format (by its magic number); a GIF gives its first frame. */
 export function decodeImage(bytes: Uint8Array): Surface {
   if (isGif(bytes)) return decodeGif(bytes, 1).frames[0];
+  if (isWebp(bytes)) return decodeWebp(bytes);
   return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
 }
 

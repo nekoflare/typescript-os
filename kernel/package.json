@@ -13,6 +13,7 @@
     "@noble/ciphers": "^2.4.0",
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
+    "@stacksjs/ts-webp": "^0.1.7",
     "fast-png": "^8.0.0",
     "ipaddr.js": "^2.5.0",
     "jpeg-js": "^0.4.4",

@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "../../runtime/src/object.h"
 
-#define IMAGE_FILES(X) X(czapek, "czapek.png") X(qwinci, "qwinci.jpg") X(catflare, "catflare.gif")
+#define IMAGE_FILES(X) X(czapek, "czapek.png") X(qwinci, "qwinci.jpg") X(catflare, "catflare.gif") X(mintsuki, "mintsuki.webp")
 
 #define IMAGE_FILE(name, file)                \
   __asm__(".section .rodata\n"                \
