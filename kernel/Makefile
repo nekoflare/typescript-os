@@ -78,6 +78,13 @@ QEMU ?= qemu-system-aarch64
 # sets up (the Image). The NIC is an e1000e, as on q35 (virt's default,
 # virtio-net, has no driver yet).
 QEMUFLAGS ?= -M virt -cpu max -m 512M -no-reboot -device ramfb -nic user,model=e1000e
+# GTK with GL for make run/run-image: ramfb can't say what changed, so
+# every refresh is the whole screen, and GTK's software path (cairo and
+# pixman) does that under QEMU's big lock, which TCG's vCPU needs for every
+# device register access: the boot then crawls, worst while audio
+# interrupts come (seconds to minutes to the first frame). GL uploads a
+# texture instead. QEMU_DISPLAY= for QEMU's default.
+QEMU_DISPLAY ?= -display gtk,gl=on
 # QEMU finds -bios files in its own firmware directories.
 QEMU_FIRMWARE := -bios edk2-aarch64-code.fd
 else ifeq ($(ARCH),riscv64)
@@ -338,7 +345,7 @@ $(B)/Image: $(B)/jsos-image.elf
 image: $(B)/Image
 
 run-image: $(B)/Image
-	$(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) -serial stdio
+	$(QEMU) $(QEMUFLAGS) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) -serial stdio
 
 # The Image's boot without a display, through the scripted desktop session
 # (ramfb gives it a screen) to its end: virt has no isa-debug-exit, so the
@@ -418,7 +425,7 @@ serve-media:
 
 # The RTC keeps local time so the taskbar clock shows it.
 run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_ISO) -serial stdio -rtc base=localtime
+	$(QEMU) $(QEMUFLAGS) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_ISO) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
