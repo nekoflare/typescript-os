@@ -97,7 +97,7 @@ settings: wallpaper Ocean
 settings: look original
 script: original look: terminal window 640x400 at 260,100
 wm: open System Monitor
-wm: open Devices
+wm: open System Properties
 wm: open Packages
 wm: open Fonts & Scripts
 wm: open About jsOS
@@ -106,8 +106,8 @@ wm: open Chess
 script: original look: 7 more windows
 wm: focus System Monitor
 wm: close System Monitor
-wm: focus Devices
-wm: close Devices
+wm: focus System Properties
+wm: close System Properties
 wm: focus Packages
 wm: close Packages
 wm: focus Fonts & Scripts
@@ -129,7 +129,7 @@ script: modern look: maximized terminal window 1280x756 at 0,0, title bar 1280x2
 wm: maximize Terminal
 script: modern look: restored terminal window 640x400 at 260,100, title bar 638x30 at 261,101
 wm: open System Monitor
-wm: open Devices
+wm: open System Properties
 wm: open Packages
 wm: open Fonts & Scripts
 wm: open About jsOS
@@ -138,8 +138,8 @@ wm: open Chess
 script: modern look: 7 more windows
 wm: focus System Monitor
 wm: close System Monitor
-wm: focus Devices
-wm: close Devices
+wm: focus System Properties
+wm: close System Properties
 wm: focus Packages
 wm: close Packages
 wm: focus Fonts & Scripts
@@ -195,9 +195,10 @@ terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
 terminal: └── zustand@5.1.0  MIT, 1.7 KiB
 terminal: 7 more build it: npm ls --all
 terminal: 
-wm: open Devices
-script: devices window shows 7 of 7 PCI functions
-script: devices window shows 45 of 45 devices
+wm: open System Properties
+script: device manager lists display, hdc, keyboard, mouse, network, ports, processor, system, usb
+script: computer properties: 404x447 at 438,161
+script: device manager by connection: 14 of 20 top-level devices
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>lspci
 terminal: $ lspci
@@ -370,8 +371,8 @@ wm: close Fonts & Scripts
 wm: minimize System Monitor
 wm: focus System Monitor
 wm: close System Monitor
-wm: focus Devices
-wm: close Devices
+wm: focus System Properties
+wm: close System Properties
 wm: focus Packages
 wm: close Packages
 wm: focus Chess

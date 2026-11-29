@@ -3,7 +3,6 @@
 // keyboard and mouse, finding things by testID, on the virtual clock, and
 // logs what it sees, so the serial output shows the shell works.
 import { allDevices, root } from "../hw/device";
-import { address, pciDevices } from "../hw/pci";
 import { setTimeout } from "../globals";
 import { keyInfo } from "../input";
 import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../react-fb";
@@ -308,8 +307,17 @@ const STEPS: Step[] = [
   () => type("npm ls\n"),
   // The hardware, as the TypeScript drivers found it.
   ...fromMenu("devices"),
-  () => log("script", `devices window shows ${pciDevices().filter((f) => findByTestId(`pci-${address(f)}`) !== null).length} of ${pciDevices().length} PCI functions`),
-  () => log("script", `devices window shows ${allDevices().filter((d) => d !== root && findByTestId(`dev-${d.path()}`) !== null).length} of ${allDevices().length - 1} devices`),
+  () => {
+    const classes = ["cdrom", "disk", "display", "floppy", "hdc", "hid", "infrared", "keyboard", "modem", "monitor", "mouse", "network", "other", "pcmcia", "ports", "printer", "processor", "scsi", "sound", "system", "usb"];
+    log("script", `device manager lists ${classes.filter((c) => findByTestId(`dm-class:${c}`) !== null).join(", ")}`);
+  },
+  () => click("dm-class:mouse-toggle"),
+  () => click("dm-computer"),
+  () => click("dm-properties-button"),
+  () => log("script", `computer properties: ${where("dm-computer-props")}`),
+  () => click("dm-computer-ok"),
+  () => click("dm-byconnection"),
+  () => log("script", `device manager by connection: ${allDevices().filter((d) => d.parent === root && findByTestId(`dm-dev:${d.path()}`) !== null).length} of ${root.children.length} top-level devices`),
   ...raise("terminal"),
   () => type("lspci\n"),
   () => type("lsdev -v\n"),

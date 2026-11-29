@@ -447,6 +447,78 @@ export function Group({ label, children, style }: { label: string; children?: Re
   );
 }
 
+/** An etched line across a dialog: shadow over white. */
+export function Etched({ style }: { style?: Style }) {
+  return (
+    <View style={{ height: 2, flexShrink: 0, ...style }}>
+      <View style={{ height: 1, backgroundColor: SHADOW }} />
+      <View style={{ height: 1, backgroundColor: WHITE }} />
+    </View>
+  );
+}
+
+// ---- Tabs ----
+
+const TAB_H = 20;
+
+/** A tab's face: white over the top and left, black and shadow down the right, open at the bottom. */
+function TabFace({ label, style, selected }: { label: string; style: Style; selected: boolean }) {
+  const line = (s: Style, color: number) => <View style={{ position: "absolute", backgroundColor: color, ...s }} />;
+  return (
+    <View style={{ position: "absolute", alignItems: "center", justifyContent: "center", backgroundColor: FACE, ...style }}>
+      {line({ left: 0, top: 2, width: 1, bottom: 0 }, WHITE)}
+      {line({ left: 1, top: 1, width: 1, height: 1 }, WHITE)}
+      {line({ left: 2, top: 0, right: 2, height: 1 }, WHITE)}
+      {line({ right: 1, top: 1, width: 1, height: 1 }, BLACK)}
+      {line({ right: 1, top: 2, width: 1, bottom: 0 }, SHADOW)}
+      {line({ right: 0, top: 2, width: 1, bottom: 0 }, BLACK)}
+      <View style={{ marginTop: selected ? -1 : 1 }}>
+        <Mnemonic label={label} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Windows 95's tab control: a row of tabs over a raised page. The selected
+ * tab stands 2 pixels taller and wider than its neighbors, joined to the page.
+ */
+export function TabControl({ tabs, selected, onSelect, children, style, testID }: {
+  tabs: string[];
+  selected: string;
+  onSelect: (t: string) => void;
+  children?: ReactNode;
+  style?: Style;
+  testID?: string;
+}) {
+  const [at, setAt] = useState<Record<string, [number, number]>>({});
+  const place = at[selected];
+  return (
+    <View testID={testID} style={{ flexGrow: 1, ...style }}>
+      <View style={{ position: "absolute", left: 0, right: 0, top: TAB_H, bottom: 0, backgroundColor: FACE, bevel: "raised" }}>{children}</View>
+      <View style={{ position: "absolute", left: 2, top: 0, height: TAB_H, flexDirection: "row" }}>
+        {tabs.map((t) => (
+          <View
+            key={t}
+            testID={testID && `${testID}-${t.replace(/&| /g, "")}`}
+            style={{ height: TAB_H, paddingX: 6, paddingTop: 2, justifyContent: "center" }}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              if (e.button === 0) onSelect(t);
+            }}
+            onLayout={(r) => setAt((p) => (p[t] && p[t][0] === r.x && p[t][1] === r.w ? p : { ...p, [t]: [r.x, r.w] }))}
+          >
+            {/* Sizes the tab; a face goes over it (the selected one's below, over its neighbors). */}
+            <Mnemonic label={t} />
+            {t === selected ? null : <TabFace label={t} selected={false} style={{ left: 0, right: 0, top: 2, bottom: 0 }} />}
+          </View>
+        ))}
+      </View>
+      {place ? <TabFace label={selected} selected style={{ left: place[0], top: 0, width: place[1] + 4, height: TAB_H + 2 }} /> : null}
+    </View>
+  );
+}
+
 // ---- Text fields ----
 
 /** A sunken white field to type in, with a caret while it has the keyboard. */
@@ -574,7 +646,7 @@ export function TitleBar({ title, onClose, onDrag, active }: { title: string; on
  * sheet that keeps the pointer from what is behind it (unless `modeless`).
  * Enter and Escape are its default and cancel buttons.
  */
-export function Dialog({ title, area, width, height, onClose, onEnter, children, testID, modeless }: {
+export function Dialog({ title, area, width, height, onClose, onEnter, children, testID, modeless, bodyStyle }: {
   title: string;
   area: { w: number; h: number };
   width: number;
@@ -584,6 +656,8 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
   children?: ReactNode;
   testID?: string;
   modeless?: boolean;
+  /** Over the body's style (padding 10): a property sheet's is narrower. */
+  bodyStyle?: Style;
 }) {
   const [at, setAt] = useState({ x: 0, y: 0 });
   const [drag, setDrag] = useState({ x: 0, y: 0 });
@@ -613,7 +687,7 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
             } else setDrag({ x: dx, y: dy });
           }}
         />
-        <View style={{ flexGrow: 1, padding: 10 }}>{children}</View>
+        <View style={{ flexGrow: 1, padding: 10, ...bodyStyle }}>{children}</View>
       </View>
     </>
   );
