@@ -3,6 +3,7 @@
 // submenus), scroll bars either way, dialogs, push buttons, text fields,
 // radio buttons and check boxes.
 import { OwnedWindow, canOwnWindows } from "../../owned-window";
+import { systemSound } from "../../../aud/sounds";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { bitmap, font, textWidth } from "../../../fb";
@@ -689,6 +690,23 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
 }) {
   const [at, setAt] = useState({ x: 0, y: 0 });
   const [drag, setDrag] = useState({ x: 0, y: 0 });
+  const keys = (e: KeyEvent) => {
+    e.stopPropagation();
+    if (e.key === "Escape") onClose();
+    else if (e.key === "Enter" && onEnter) onEnter();
+  };
+  // In an app's agent: a dialog window over the app's (the window manager
+  // draws its title bar and frame, centers it, and greys out the window a
+  // modal one blocks), the same size as the box drawn below.
+  if (canOwnWindows())
+    return (
+      <OwnedWindow title={title} modal={!modeless} width={width - 6} height={height - 6 - 18} onClose={onClose} testID={testID}>
+        {/* No autoFocus: a field inside may have it; without, the keys come here first. */}
+        <View focusScope style={{ flexGrow: 1, padding: 10, backgroundColor: FACE, ...MENU_TEXT, ...bodyStyle }} onKeyDown={keys}>
+          {children}
+        </View>
+      </OwnedWindow>
+    );
   const left = Math.max(0, Math.floor((area.w - width) / 2)) + at.x + drag.x;
   const top = Math.max(0, Math.floor((area.h - height) / 2)) + at.y + drag.y;
   return (
@@ -699,11 +717,7 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
         focusScope
         style={{ position: "absolute", left, top, width, height, backgroundColor: FACE, bevel: "window", padding: 1 }}
         onMouseDown={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          e.stopPropagation();
-          if (e.key === "Escape") onClose();
-          else if (e.key === "Enter" && onEnter) onEnter();
-        }}
+        onKeyDown={keys}
       >
         <TitleBar
           title={title}
@@ -782,6 +796,11 @@ export function MessageBox({ spec, area, onClose }: { spec: MessageSpec; area: {
     onClose();
     b.onClick();
   };
+  // Windows 98's sounds for each kind (a question has none).
+  useEffect(() => {
+    if (spec.icon === "error" || spec.icon === "warning") systemSound("chord");
+    else if (spec.icon === "info") systemSound("chimes");
+  }, []);
   return (
     <Dialog title={spec.title} area={area} width={width} height={height} onClose={onClose} onEnter={() => press(spec.buttons[0])} testID="paint-message">
       <View style={{ flexDirection: "row", gap: 14, flexGrow: 1, paddingLeft: 4 }}>

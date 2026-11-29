@@ -17,11 +17,13 @@ import type { FromApp, ToApp } from "./app-protocol";
 import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
 import type { Look } from "./theme";
 import { WMContext } from "./wm";
+import { relaySounds } from "../aud/sounds";
 import { hostWindows, windowClose, windowDismiss, windowKey, windowPointer } from "./owned-window";
 import type { WM, WMState } from "./wm";
 
 const send = (m: FromApp): void => postMessage(m);
 hostWindows(send);
+relaySounds((name) => send({ type: "sound", name }));
 
 let width = 0;
 let height = 0;

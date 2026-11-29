@@ -54,7 +54,7 @@ export const APPS: App[] = [
   { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, agent: true, component: Paint },
   { id: "imageview", title: "Image Viewer", blurb: "Look at pictures", icon: "paint", size: [400, 300], single: false, agent: true, component: ImageViewer },
   { id: "video", title: "Video Player", blurb: "WebM, VP8, over HTTP", icon: "dev_cdrom", size: [480, 394], single: false, component: VideoPlayer },
-  { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, component: Minesweeper },
+  { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, agent: true, component: Minesweeper },
   { id: "doom", title: "DOOM", blurb: "Rip and tear, shareware", icon: "doom", size: [DOOM_W, DOOM_H], single: true, fixed: true, agent: true, component: Doom },
   { id: "chess", title: "Chess", blurb: "Play the js-chess-engine", icon: "programs", size: [580, 410], single: true, agent: true, component: Chess },
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },

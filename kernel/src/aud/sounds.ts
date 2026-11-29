@@ -28,8 +28,16 @@ function decode(name: SystemSound): Decoded | null {
   }
 }
 
+/** Where an agent without the sound device (an app's) sends its sounds: to the desktop's agent, which plays them. */
+let relay: ((name: SystemSound) => void) | null = null;
+
+export function relaySounds(to: (name: SystemSound) => void): void {
+  relay = to;
+}
+
 /** Plays sound `name` (and returns at once). */
 export function systemSound(name: SystemSound): void {
+  if (relay !== null) return relay(name);
   if (!decoded.has(name)) decoded.set(name, decode(name));
   const d = decoded.get(name);
   if (d === null || d === undefined) return;

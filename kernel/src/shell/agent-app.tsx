@@ -18,6 +18,7 @@ import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";
 import type { Look } from "./theme";
 import { frameSize } from "./window";
+import { systemSound } from "../aud/sounds";
 import { rootOf, useWM } from "./wm";
 import type { Win, WMState } from "./wm";
 
@@ -161,6 +162,8 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       } else if (m.type === "wm" && m.call === "setTitle") {
         title = String(m.args[1]);
         wm.setTitle(id, notResponding.has(id) ? `${title} (Not Responding)` : title);
+      } else if (m.type === "sound") {
+        systemSound(m.name);
       } else if (m.type === "set-theme") {
         setTheme(m.theme);
       } else if (m.type === "frame") {

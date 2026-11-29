@@ -287,6 +287,12 @@ const STEPS: Step[] = [
   () => clickAt("mines-field", 12 + 4 * 16 + 8, 55 + 4 * 16 + 8),
   () => clickAt("mines-field", 12 + 8, 55 + 8, 2),
   () => log("script", `minesweeper: window ${where("win-minesweeper")}`),
+  // Its menus and dialogs are windows of their own, bigger than its own.
+  () => click("mines-menu-game"),
+  () => log("script", `minesweeper's game menu: a window ${where("mines-menu-game-popup")}`),
+  () => click("mines-best"),
+  () => log("script", `minesweeper's best times: a window ${where("mines-bestdlg")}, says ${textByTestId("mines-bestdlg")}`),
+  () => click("mines-best-ok"),
   // Chess: a move of yours, the engine's reply, and Undo.
   ...raise("terminal"),
   () => type("open chess\n"),

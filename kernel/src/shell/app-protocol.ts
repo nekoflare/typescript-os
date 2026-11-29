@@ -9,6 +9,7 @@ import type { Cursor } from "../fb";
 import type { KeyInfo, RemoteTestId } from "../react-fb";
 import type { Look, Theme } from "./theme";
 import type { WinKind, WMState } from "./wm";
+import type { SystemSound } from "../aud/sounds";
 
 export type ToApp =
   | { type: "init"; app: string; id: number; arg?: string; width: number; height: number; pixels: Uint32Array; look: Look; accent: number }
@@ -42,5 +43,7 @@ export type FromApp =
   /** A window manager call the app made (its window's id among the arguments, as in the shell). */
   | { type: "wm"; call: "open" | "close" | "focus" | "move" | "resize" | "fit" | "minimize" | "maximize" | "setTitle"; args: unknown[] }
   | { type: "pong"; n: number }
+  /** A system sound for the desktop to play (a message box's). */
+  | { type: "sound"; name: SystemSound }
   /** The app changed the theme (Paint's Set As Wallpaper). */
   | { type: "set-theme"; theme: Theme };

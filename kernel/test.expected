@@ -92,12 +92,14 @@ wm: close popup #1
 script: notepad after cut: ""
 script: notepad after paste, paste, undo: Hello from the kernel! :)
 wm: open popup #2 over Untitled - Notepad
+wm: open dialog Find over Untitled - Notepad
 wm: close popup #2
+wm: close Find
 script: notepad after find: Hello from the OS | ! :)
-wm: open popup #3 over Untitled - Notepad
+wm: open popup #4 over Untitled - Notepad
 wm: open modal dialog About Notepad over Untitled - Notepad
-wm: close popup #3
-script: about notepad: window 354x178 at 275,213, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | Files are kept in memory until shutdown: there is no disk yet. | OK
+wm: close popup #4
+script: about notepad: window 354x176 at 275,214, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | Files are kept in memory until shutdown: there is no disk yet. | OK
 wm: ding, flash About Notepad
 wm: focus Untitled - Notepad
 wm: close About Notepad
@@ -191,6 +193,12 @@ terminal:
 minesweeper: 1 open, 0 flagged
 minesweeper: 1 open, 1 flagged
 script: minesweeper: window 176x260 at 284,160
+wm: open popup #1 over Minesweeper
+script: minesweeper's game menu: a window 177x226 at 289,205
+wm: open modal dialog Fastest Mine Sweepers over Minesweeper
+wm: close popup #1
+script: minesweeper's best times: a window 284x116 at 230,254, says Beginner: | 999 seconds | Anonymous | Intermediate: | 999 seconds | Anonymous | Expert: | 999 seconds | Anonymous | Reset Scores | OK
+wm: close Fastest Mine Sweepers
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>open chess
 terminal: $ open chess
@@ -217,24 +225,30 @@ wm: open Paint
 script: paint: For Help, click Help Topics on the Help Menu.
 script: paint selection 51x41 at 706,468
 wm: open popup #1 over untitled - Paint
+wm: open modal dialog Flip and Rotate over untitled - Paint
 wm: close popup #1
+wm: close Flip and Rotate
 script: paint moved selection 51x41 at 736,488
-wm: open popup #2 over untitled - Paint
 wm: open popup #3 over untitled - Paint
-wm: close popup #2
-wm: close popup #3
-script: paint zoomed: a horizontal scroll bar
 wm: open popup #4 over untitled - Paint
-wm: open popup #5 over untitled - Paint
+wm: close popup #3
 wm: close popup #4
-wm: close popup #5
+script: paint zoomed: a horizontal scroll bar
+wm: open popup #5 over untitled - Paint
 wm: open popup #6 over untitled - Paint
+wm: close popup #5
 wm: close popup #6
-script: paint attributes dialog 350x196 at 501,393
 wm: open popup #7 over untitled - Paint
+wm: open modal dialog Attributes over untitled - Paint
 wm: close popup #7
-script: paint asks: Paint | Save changes to untitled? | Yes | No | Cancel
+script: paint attributes dialog 344x172 at 504,416
+wm: close Attributes
+wm: open popup #9 over untitled - Paint
+wm: open modal dialog Paint over untitled - Paint
+wm: close popup #9
+script: paint asks: Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
+wm: close Paint
 script: paint closed: true
 wm: open Image Viewer: czapek.png
 script: image viewer: picture 512x512 at 360,232, 512 × 512

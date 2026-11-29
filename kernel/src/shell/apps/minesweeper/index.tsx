@@ -6,7 +6,7 @@
 // and repainted without React when only the field changes.
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { newSurface } from "../../../fb";
-import { Text, View, findByTestId, redraw } from "../../../react-fb";
+import { Text, View, redraw } from "../../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../../react-fb";
 import { clearInterval, setInterval } from "../../../globals";
 import type { AppProps } from "../../apps";
@@ -21,7 +21,6 @@ import { LEVELS, chord, customField, cycleMark, neighbors, newGame, openSquare, 
 import type { Field, Game, Level } from "./game";
 
 const MENU_H = 19;
-const POPUP = "minesweeper";
 
 // What winmine keeps in its .ini, kept for the session (there is no disk yet).
 const prefs = { level: "beginner" as Level, field: LEVELS.beginner as Field, marks: true, color: true, sound: false };
@@ -35,8 +34,6 @@ const resetBest = () => {
   for (const k of Object.keys(best)) best[k as keyof typeof best] = { time: 999, name: "Anonymous" };
 };
 
-/** The game while the window is minimized (which unmounts it): winmine's clock stops then too. */
-let kept: Game | null = null;
 
 /** What the buttons are doing: "open" (left held), "chord" (both or the middle one), on the face, or nothing until they are all up. */
 type Hold = { mode: "none" | "open" | "chord" | "face" | "right" | "ignore"; cell: number; onFace: boolean };
@@ -46,10 +43,7 @@ type DialogName = "custom" | "best" | "name" | "about";
 export function Minesweeper({ id }: AppProps) {
   const wm = useWM();
   const classic = useClassic();
-  const [game, setGame] = useState<Game>(() => kept ?? newGame(prefs.field));
-  kept = null;
-  const live = useRef(game);
-  live.current = game;
+  const [game, setGame] = useState<Game>(() => newGame(prefs.field));
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const [menu, setMenu] = useState<string | null>(null);
   const [menuX, setMenuX] = useState<Record<string, number>>({});
@@ -85,16 +79,9 @@ export function Minesweeper({ id }: AppProps) {
   };
   useLayoutEffect(paint);
 
-  // ---- The window: its size follows the field, and the game outlives minimizing ----
+  // ---- The window: its size follows the field ----
 
   useLayoutEffect(() => wm.fit(id, W, MENU_H + H), [W, H, classic]);
-  useEffect(
-    () => () => {
-      wm.popup(POPUP, null);
-      kept = wm.state().wins.some((w) => w.id === id) ? live.current : null;
-    },
-    [],
-  );
 
   // The clock: a second at a time while the game is on.
   useEffect(() => {
@@ -246,12 +233,10 @@ export function Minesweeper({ id }: AppProps) {
   ];
   const openMenu = MENUS.find((m) => m.name === menu);
 
-  // Menus and dialogs go over the desktop, since winmine's window is smaller than them.
+  // Menus and dialogs are windows of their own, so they may be bigger than winmine's.
   const screen = wm.state().area;
-  const me = findByTestId("minesweeper");
   let overlay = null;
-  if (openMenu !== undefined && me !== null)
-    overlay = <MenuPopup menu={openMenu} x={me.x + (menuX[openMenu.name] ?? 0)} y={me.y + MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} />;
+  if (openMenu !== undefined) overlay = <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} y={MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} />;
   else if (message !== null) overlay = <MessageBox spec={message} area={screen} onClose={() => setMessage(null)} />;
   else if (dialog === "custom")
     overlay = (
@@ -280,12 +265,6 @@ export function Minesweeper({ id }: AppProps) {
       />
     );
   } else if (dialog === "about") overlay = <AboutMinesweeper area={screen} onClose={() => setDialog(null)} />;
-  const shown = useRef(false);
-  useLayoutEffect(() => {
-    if (overlay === null && !shown.current) return;
-    shown.current = overlay !== null;
-    wm.popup(POPUP, overlay);
-  });
 
   const onKeyDown = (e: KeyEvent) => {
     const k = e.key;
@@ -326,6 +305,7 @@ export function Minesweeper({ id }: AppProps) {
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
       />
+      {overlay}
     </View>
   );
 }
