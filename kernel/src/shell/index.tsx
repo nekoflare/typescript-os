@@ -10,6 +10,7 @@ import { runEventLoop, setHost } from "../globals";
 import { machineHost } from "../input";
 import { render } from "../react-fb";
 import type { Problem, Root } from "../react-fb";
+import { CrashGuard } from "./crash";
 import { Shell } from "./desktop";
 import { log } from "./log";
 import { runScript } from "./script";
@@ -52,7 +53,9 @@ export function desktop(): void {
   // -fw_cfg opt/jsos/look=classic|original|modern: the look to start in.
   const asked = bootOption("look");
   const look = asked === "classic" || asked === "original" || asked === "modern" ? asked : DEFAULT_THEME.look;
-  root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} look={look} />, {
+  // Exceptions get Windows 9x's blue error screen.
+  const shell = <Shell width={s.width} height={s.height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} look={look} />;
+  root = render(<CrashGuard width={s.width} height={s.height}>{shell}</CrashGuard>, {
     background: PALETTES[look].crust,
     onFrame: (st) => recordFrame(st, s.width * s.height),
     verify: verify ? (p) => log("render", describeProblem(p)) : undefined,

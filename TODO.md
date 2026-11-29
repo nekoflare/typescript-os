@@ -39,6 +39,13 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Title text sits where Windows puts it (same baseline and advances) but isn't hinted: stb_truetype has no hinter, so stems are softer than DirectWrite's, even with Segoe UI's 0.6 coverage gamma
 - [ ] Only the decorations are Windows 11's: the taskbar, start menu, desktop icons and controls are the original look's shapes in Windows' dark colors; the shadow is react-fb's, not DWM's; no light mode; measured at 96 dpi only
 
+## Error screen
+
+- [x] Windows 9x's blue error screen (`shell/crash.tsx`) for exceptions: a React render that throws (an error boundary; Enter starts a fresh desktop) and a timer, input handler or promise that throws (over the desktop; Enter goes back to it). The mouse pointer is hidden while it is up (react-fb `forceCursor`). CTRL+ALT+DEL restarts (`hw/power.ts` `reboot`: FADT reset register, 8042, 0xCF9).
+- [ ] Not looked at on screen yet. It's 640 px of Fixedsys centered on the screen, not text mode's 80x25 scaled up.
+- [ ] Only JS exceptions: a CPU fault or panic in the C platform still goes to serial and stops.
+- [ ] The error line is the exception's message, not a VxD-style `0E : 016F : BFF9B3D4` address.
+
 ## System Properties (Device Manager)
 
 - [x] Windows 95's System Properties (`shell/apps/devices.tsx`, the `devices` app): General, Device Manager, Hardware Profiles and Performance tabs (paint/widgets.tsx's `TabControl`), OK/Cancel. Device Manager shows hw/device.ts's tree by type (Windows 95's classes, plus 98's Human Interface Devices, USB and 2000's Processors; `classify` maps ACPI IDs, PCI classes and USB interfaces to them, Windows' names for COM/LPT ports) or by connection (the tree as it is), as a tree view with dotted lines, +/- boxes, the keyboard (arrows, +/-, Home/End, Page Up/Down, Enter) and a scroll bar; classes with a device that has a problem start open and the device gets the yellow ! mark. Properties: a device's General (type, manufacturer, hardware version, status), Driver and Resources (Windows' resource names and formats, conflicts with other devices outside motherboard reservations) pages; Computer's View Resources (IRQ/DMA/I/O/memory and who uses each). Remove unbinds the driver (and its children's) and hides them until Refresh, which binds drivers again. Icons: Windows 98's device class icons (`icons/dev_*.ico`, the same pictures as 95's), 16- and 32-pixel 16-color frames kept

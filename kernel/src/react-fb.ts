@@ -1222,8 +1222,20 @@ export function dispatchPointer(x: number, y: number, buttons: number, wheel = 0
   updateCursor();
 }
 
+let forcedCursor: Cursor | null = null;
+
+/** Makes the pointer `c` wherever it is, over every box's own (null: back to theirs). */
+export function forceCursor(c: Cursor | null): void {
+  forcedCursor = c;
+  updateCursor();
+}
+
 /** The pointer is the cursor of the box under it (or the one holding it) or its nearest ancestor with one. */
 function updateCursor(): void {
+  if (forcedCursor !== null) {
+    setCursor(forcedCursor);
+    return;
+  }
   let c: Cursor | undefined = undefined;
   for (let b: Box | null = captured ?? (hovered.length ? hovered[0] : null); b !== null; b = b.parent) {
     if (b.props.cursor !== undefined) {

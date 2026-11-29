@@ -57,3 +57,29 @@ export function powerOff(): never {
   if (__JSOS_ARCH__ === "x86_64") outb(0xf4, 0); // isa-debug-exit
   return halt();
 }
+
+/**
+ * Restarts the machine: the FADT's reset register if it has one, then the
+ * 8042's reset line, then the PCI reset control register (0xCF9: a full
+ * reset), then a halt if nothing worked.
+ */
+export function reboot(): never {
+  const a = acpi();
+  const r = a && a.fadt ? a.fadt.resetRegister : null;
+  irqEnable(false);
+  if (r !== null && a !== null && a.fadt !== null) {
+    print("acpi: reset register");
+    if (r.space === "io") outb(r.address, a.fadt.resetValue);
+    else if (r.space === "memory") {
+      mapPhysRegister(r.address, 1);
+      physWrite(r.address, 8, a.fadt.resetValue);
+    }
+  }
+  if (__JSOS_ARCH__ === "x86_64") {
+    outb(0x64, 0xfe);
+    outb(0xcf9, 0x02);
+    outb(0xcf9, 0x06);
+  }
+  print("reboot didn't take");
+  return halt();
+}

@@ -42,8 +42,25 @@ let nextId = 1;
 let seq = 0;
 let timers: Timer[] = [];
 
+let onUncaught: ((e: unknown) => void) | null = null;
+
+/** Also tells `fn` about every exception a task throws (the desktop's error screen). */
+export function setUncaughtHandler(fn: ((e: unknown) => void) | null): void {
+  onUncaught = fn;
+}
+
+function tell(e: unknown): void {
+  if (onUncaught === null) return;
+  try {
+    onUncaught(e);
+  } catch (e2) {
+    print(`the uncaught-exception handler threw: ${e2}`);
+  }
+}
+
 function report(e: unknown): void {
   print(`Uncaught ${e}`);
+  tell(e);
 }
 
 export function setTimeout(fn: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number {
@@ -102,7 +119,10 @@ function drainMicrotasks(): void {
       report(e);
     }
   }
-  for (const reason of takeUnhandledRejections()) print(`Uncaught (in promise) ${reason}`);
+  for (const reason of takeUnhandledRejections()) {
+    print(`Uncaught (in promise) ${reason}`);
+    tell(reason);
+  }
 }
 
 /**
@@ -114,7 +134,11 @@ export function runEventLoop(): void {
   for (;;) {
     if (host !== null) {
       const t0 = tsc();
-      host.poll();
+      try {
+        host.poll();
+      } catch (e) {
+        report(e); // an input handler threw
+      }
       drainMicrotasks();
       span("event loop: input", t0);
     }
