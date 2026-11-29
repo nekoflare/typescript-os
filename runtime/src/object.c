@@ -709,6 +709,19 @@ static void elem_put(jsval o, uint32_t i, jsval v) {
 
 void jsos_array_init(jsval a, uint64_t i, jsval v) { elem_put(a, (uint32_t)i, v); }
 
+// An array literal of `n` elements from jsosc's constant table: JS_HOLE for
+// holes and for the elements it stores afterwards (jsos_array_init).
+jsval jsos_array_from(const jsval *table, uint64_t n) {
+  jsval a = jsos_array_new(n);
+  if (n > MAX_DENSE) jsos_trap("sparse arrays (an element past 2^24) are not supported yet");
+  if (n) {
+    jsos_cell *e = jsos_gc_alloc(JSOS_CELL_VALUES, (uint32_t)n);
+    __builtin_memcpy(jsos_cell_values(e), table, n * sizeof(jsval));
+    slots(a)[OBJ_ELEMS] = js_from_cell(e);
+  }
+  return a;
+}
+
 jsval jsos_arguments_new(uint64_t argc, const jsval *argv) {
   jsval a = jsos_new_object(JSOS_CLASS_ARGUMENTS, OBJ_SLOTS, jsos_proto_object);
   slots(a)[OBJ_LENGTH] = argc;

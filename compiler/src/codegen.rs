@@ -260,6 +260,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_object_new()",
     "declare i64 @jsos_array_new(i64)",
     "declare void @jsos_array_init(i64, i64, i64)",
+    "declare i64 @jsos_array_from(ptr, i64)",
     "declare i64 @jsos_arguments_new(i64, ptr)",
     "declare i64 @jsos_rest_array(i64, ptr, i64)",
     "declare i64 @jsos_get(i64, i64)",
@@ -1044,6 +1045,8 @@ pub struct Compiler<'s> {
     next_fn: usize,
     /// Inline caches made so far (`@.ic.N`, one per `o.name` site).
     next_ic: usize,
+    /// Constant element tables of array literals (`@.elems.N`).
+    next_elems: usize,
     arch: Arch,
     /// Compiling one module of several (see "modules"): its ID, and whether
     /// it's the entry (which defines `jsos_main`). None: a whole program.
@@ -1089,6 +1092,7 @@ impl<'s> Compiler<'s> {
             intrinsic_descs: HashMap::new(),
             next_fn: 0,
             next_ic: 0,
+            next_elems: 0,
             module_id: None,
             entry: false,
             exports: HashMap::new(),
@@ -4303,8 +4307,39 @@ impl<'s> Compiler<'s> {
             }
             return Ok(arr);
         }
-        let arr = cx.fb.value(&format!("call i64 @jsos_array_new(i64 {})", a.elements.len()));
+        // Elements known at compile time (numbers, booleans, null,
+        // undefined) come from a constant table: a lookup table of
+        // thousands of numbers is data, not a call per element. The others
+        // are holes in it until they are stored, in order, below.
+        let is_global = |n: &str, s: Span| cx.resolve(n, s).is_none();
+        let consts: Vec<Option<u64>> = a
+            .elements
+            .iter()
+            .map(|el| match el {
+                ArrayExpressionElement::Elision(_) => Some(HOLE),
+                el => match constant::value(el.to_expression(), &is_global)? {
+                    constant::Const::Number(n) => Some(number_bits(n)),
+                    constant::Const::Bool(b) => Some(if b { TRUE } else { FALSE }),
+                    constant::Const::Null => Some(NULL),
+                    constant::Const::Undefined => Some(UNDEFINED),
+                    constant::Const::Str(_) => None,
+                },
+            })
+            .collect();
+        let tabled = consts.iter().filter(|c| c.is_some()).count() >= 4;
+        let arr = if tabled {
+            let name = format!("@.elems.{}", self.next_elems);
+            self.next_elems += 1;
+            let items: Vec<String> = consts.iter().map(|c| format!("i64 {}", imm(c.unwrap_or(HOLE)))).collect();
+            self.module.add_global(format!("{name} = private unnamed_addr constant [{} x i64] [{}], align 8", items.len(), items.join(", ")));
+            cx.fb.value(&format!("call i64 @jsos_array_from(ptr {name}, i64 {})", a.elements.len()))
+        } else {
+            cx.fb.value(&format!("call i64 @jsos_array_new(i64 {})", a.elements.len()))
+        };
         for (i, el) in a.elements.iter().enumerate() {
+            if tabled && consts[i].is_some() {
+                continue;
+            }
             match el {
                 ArrayExpressionElement::Elision(_) => {} // a hole
                 ArrayExpressionElement::SpreadElement(s) => {

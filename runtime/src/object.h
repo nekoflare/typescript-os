@@ -146,6 +146,7 @@ jsval jsos_arguments_new(uint64_t argc, const jsval *argv);
 // An array of argv[start..argc) (rest parameters).
 jsval jsos_rest_array(uint64_t argc, const jsval *argv, uint64_t start);
 void jsos_array_init(jsval a, uint64_t i, jsval v);
+jsval jsos_array_from(const jsval *table, uint64_t n);  // jsosc's constant elements
 
 // o[key] and o[key] = v, with ToPropertyKey(key) and the prototype chain.
 // TypeError on null/undefined.

@@ -73,3 +73,20 @@ print(count);
 
 gc();
 print(big[500]);
+
+// Literals of constants come from a table; the rest is stored after
+let tab = [1, -2, 0.5, NaN, true, false, null, undefined, , -0];
+print(tab.length + " " + tab);
+print(Object.is(tab[9], -0) + " " + (8 in tab) + " " + (7 in tab));
+let side = 0;
+let mixed = [1, 2, (side = 10), 3, "s", 4, side + 1, , 5];
+print(mixed.length + " " + mixed + " " + side);
+tab.push(11);
+tab[20] = 21;
+print(tab.length + " " + tab[10] + " " + tab[20]);
+let fresh = () => [7, 8, 9, 10];
+let f1 = fresh();
+f1[0] = 70;
+print(f1 + " " + fresh());
+gc();
+print(tab[0] + tab[1] + " " + mixed[6]);
