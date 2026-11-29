@@ -33,7 +33,7 @@ LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls
-PLATFORM := boot bootinfo limine_boot libc fb font machine hw irq agent workers wad images
+PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw irq agent workers wad images
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
@@ -285,11 +285,11 @@ else
 # memory is Device memory, where unaligned accesses fault.
 IMAGE_OBJS := $(B)/platform/image.o
 ifeq ($(ARCH),aarch64)
-IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/mmu.o
+IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/mmu.o $(B)/platform/aarch64/linux_boot.o
 READELF ?= llvm-readelf
 NM ?= llvm-nm
 MMU_OFF_SYMBOLS := __boot_tables __boot_tables_end __image_start __rodata_start __data_start __boot_end \
-	jsos_idmap_start jsos_idmap_end jsos_boot
+	jsos_idmap_start jsos_idmap_end
 endif
 
 $(B)/platform/image.o: platform/$(ARCH)/image.S
@@ -307,6 +307,10 @@ $(B)/platform/aarch64/mmu.o: platform/aarch64/mmu.c platform/aarch64/mmu.h platf
 	$(CLANG) $(CFLAGS) -mstrict-align -mgeneral-regs-only -fno-builtin -c $< -o $@.tmp
 	sh tools/check-mmu-off.sh $(READELF) $(NM) $@.tmp "$(MMU_OFF_SYMBOLS)"
 	mv $@.tmp $@
+
+$(B)/platform/aarch64/linux_boot.o: platform/aarch64/linux_boot.c platform/aarch64/mmu.h platform/fdt.h platform/bootinfo.h
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) -c $< -o $@
 
 $(B)/jsos-image.elf: $(OBJS) $(IMAGE_OBJS) linker-image.ld sections.ld
 	@mkdir -p $(@D)

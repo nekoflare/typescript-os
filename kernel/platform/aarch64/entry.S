@@ -11,15 +11,15 @@
 //      system registers, ...), and drop to EL1. The kernel runs at EL1.
 //   2. Known EL1 state: MMU off, FP/SIMD on, vectors that stop.
 //   3. Zero the boot area (.boot: page table pool, this stack) and build
-//      the page tables (mmu.c, stage one), still at the load address.
+//      the page tables (mmu.c), still at the load address.
 //   4. Throw away cache lines the boot area may have from before (it was
 //      written with the cache off), load MAIR/TCR/TTBRs, flush the TLB,
 //      and turn the MMU on from the identity-mapped page.
 //   5. In the higher half: zero .bss, switch to kernel_stack, map the device
-//      tree and RAM (mmu.c, stage two: jsos_boot), and call kmain.
+//      tree and RAM (linux_boot.c: jsos_boot), and call kmain.
 //
 // A failure before the MMU is on can't be printed (the UART is the device
-// tree's, read in stage two): the CPU stops in `hang`, x0 the reason.
+// tree's, read once the MMU is on): the CPU stops in `hang`, x0 the reason.
 
 #include "../stack.h"
 
@@ -260,7 +260,7 @@ higher_half:
     mov x29, #0
     mov x30, #0
     mov x0, x19
-    bl jsos_boot_map_hhdm           // fills jsos_boot (bootinfo.h)
+    bl jsos_linux_boot              // linux_boot.c: fills jsos_boot (bootinfo.h)
     bl kmain                        // the port's: reads jsos_boot
     mov x0, #0x200                  // reason: kmain returned
     b hang

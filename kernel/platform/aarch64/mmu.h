@@ -28,4 +28,12 @@ extern void *(*jsos_aarch64_table_alloc)(void);
 // table walker and drops what the TLB cached.
 void jsos_aarch64_flush_tlb(void);
 
+// Once the MMU is on (linux_boot.c, first thing): tables are reached through
+// their virtual addresses from then on.
+void jsos_aarch64_mmu_on(void);
+// Where the kernel was loaded, where it's linked, and its size (the boot area included).
+void jsos_aarch64_kernel(uint64_t *phys, uint64_t *virt, uint64_t *size);
+// The physical address size jsos_aarch64_map works with (at most 48 bits).
+uint32_t jsos_aarch64_pa_bits(void);
+
 #endif

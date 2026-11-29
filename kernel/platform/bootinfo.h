@@ -10,7 +10,9 @@
 // Limine's memory map types, which the Linux route maps onto: the device
 // tree's /memory is USABLE, its /reserved-memory, /memreserve/ and the
 // initrd RESERVED, the device tree itself BOOTLOADER_RECLAIMABLE, the Image
-// KERNEL.
+// KERNEL (fdt_memmap.c). And one of its own: reserved-memory marked no-map,
+// which must not be mapped at all (even cacheable mappings nobody uses can
+// be speculated into, and on some SoCs that's a fatal bus error).
 enum {
   JSOS_MEM_USABLE,
   JSOS_MEM_RESERVED,
@@ -20,6 +22,7 @@ enum {
   JSOS_MEM_BOOTLOADER_RECLAIMABLE,
   JSOS_MEM_KERNEL,
   JSOS_MEM_FRAMEBUFFER,
+  JSOS_MEM_RESERVED_NOMAP = 0x100,  // outside Limine's numbers
 };
 
 struct jsos_mem_range {
