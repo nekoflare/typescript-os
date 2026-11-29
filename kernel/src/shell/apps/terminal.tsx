@@ -42,6 +42,7 @@ import type { Palette, TerminalColors } from "../theme";
 import { bytes } from "../ui";
 import { useWM } from "../wm";
 import type { WM } from "../wm";
+import { ARCH_BASELINE, ARCH_NAME } from "../../archname";
 
 /** A line of output, in one of the terminal's colors (the look's, when shown) or a color of its own. */
 type Line = { text: string; color?: Shade | number };
@@ -59,7 +60,7 @@ type Dir = { [name: string]: Dir | File };
 const README = `Welcome to TypeScriptOS!
 
 Everything here is TypeScript: compiled to JavaScript by tsc, bundled with
-React 19 by esbuild, and compiled ahead of time to x86-64 by jsosc (Rust,
+React 19 by esbuild, and compiled ahead of time to ${ARCH_NAME} by jsosc (Rust,
 LLVM). There is no interpreter and no JIT. The desktop is React, rendered by
 react-fb onto the framebuffer.
 
@@ -96,7 +97,7 @@ const FS: Dir = {
     meminfo,
     cpuinfo: () => {
       const m = machineInfo();
-      return `model name: ${m.cpu}\ntsc:        ${Math.round(m.tscHz / 1e6)} MHz\nflags:      x86-64-v3 (avx2 fma bmi2)`;
+      return `model name: ${m.cpu}\ntsc:        ${Math.round(m.tscHz / 1e6)} MHz\nflags:      ${ARCH_BASELINE}`;
     },
     uptime: () => formatDuration(performance.now()),
     version: () => `TypeScriptOS 0.1, React ${reactVersion}, compiled by jsosc`,
@@ -785,7 +786,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     },
   },
   ver: { help: "which version this is", run: (_a, c) => c.out("TypeScriptOS [Version 0.1]") },
-  uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? "TypeScriptOS tsos 0.1 x86_64 TypeScript/jsosc React/" + reactVersion : "TypeScriptOS") },
+  uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? `TypeScriptOS tsos 0.1 ${__JSOS_ARCH__} TypeScript/jsosc React/` + reactVersion : "TypeScriptOS") },
   whoami: { help: "who you are", run: (_a, c) => c.out("root") },
   neofetch: {
     help: "the system, with a logo",
@@ -795,7 +796,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       const info = [
         "root@jsos",
         "---------",
-        "OS: TypeScriptOS 0.1 x86_64",
+        `OS: TypeScriptOS 0.1 ${__JSOS_ARCH__}`,
         "Kernel: TypeScript, AOT-compiled",
         `Uptime: ${formatDuration(performance.now())}`,
         "Shell: jsosh",

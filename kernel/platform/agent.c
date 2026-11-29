@@ -31,7 +31,6 @@
 #include "../../runtime/src/gc.h"
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/platform.h"
-#include "io.h"
 #include "libc.h"
 #include "irq.h"
 #include "machine.h"
@@ -40,9 +39,6 @@
 #define AGENT_STACK ((size_t)2 << 20)
 #define IDLE_STACK 16384
 #define SLICE_MS 10
-#define TSC_DEADLINE_MSR 0x6E0
-#define FS_BASE_MSR 0xC0000100
-
 enum { RUNNABLE, WAITING, DEAD };
 enum { PRIORITY_IDLE = 0, PRIORITY_WORKER = 1, PRIORITY_MAIN = 2 };
 
@@ -76,12 +72,31 @@ static struct jsos_tls_image tls_image;
 static uint64_t slice_end, armed, tsc_hz_cached;
 static uint32_t xsave_bytes;
 
+// ---------------------------------------------------------------- the architecture's part
+//
+// The time (rdtsc: the timer's units), saving and restoring an agent's
+// FP/SIMD registers, its thread pointer, the timer, giving the CPU up,
+// idling, and a fresh agent's first frame.
+#if defined(__x86_64__)
+#include "io.h"
+#define TSC_DEADLINE_MSR 0x6E0
+#define FS_BASE_MSR 0xC0000100
+
 static inline void wrmsr(uint32_t msr, uint64_t v) {
   __asm__ volatile("wrmsr" ::"c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory");
 }
 
-static void xsave(agent *a) { __asm__ volatile("xsave64 %0" : "+m"(a->xsave) : "a"(7), "d"(0) : "memory"); }
-static void xrstor(agent *a) { __asm__ volatile("xrstor64 %0" ::"m"(a->xsave), "a"(7), "d"(0) : "memory"); }
+static void fp_init(void) {
+  uint32_t a, b, c, d;
+  __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0xD), "c"(0));
+  xsave_bytes = b;  // for what XCR0 enables (boot.c: x87, SSE, AVX)
+  if (xsave_bytes > XSAVE_MAX) jsos_trap("XSAVE area too big");
+}
+static void fp_save(agent *a) { __asm__ volatile("xsave64 %0" : "+m"(a->xsave) : "a"(7), "d"(0) : "memory"); }
+static void fp_restore(agent *a) { __asm__ volatile("xrstor64 %0" ::"m"(a->xsave), "a"(7), "d"(0) : "memory"); }
+static void set_thread_pointer(uintptr_t tp) { wrmsr(FS_BASE_MSR, tp); }
+static void timer_set(uint64_t at) { wrmsr(TSC_DEADLINE_MSR, at); }  // 0 disarms
+static inline void yield(void) { __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory"); }
 
 // A frame as the entry stub (irq.c) leaves it: what iretq resumes.
 typedef struct {
@@ -113,13 +128,13 @@ static void prepare(agent *a, void (*entry)(void)) {
 static void idle_loop(void) {
   for (;;) __asm__ volatile("sti; hlt" ::: "memory");
 }
+#else
+#error "agent.c: this architecture's time, FP/SIMD save and restore, thread pointer, timer, yield, idle and first frame"
+#endif
 
 void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
   tls_image = *img;
-  uint32_t a, b, c, d;
-  __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0xD), "c"(0));
-  xsave_bytes = b;  // for what XCR0 enables (boot.c: x87, SSE, AVX)
-  if (xsave_bytes > XSAVE_MAX) jsos_trap("XSAVE area too big");
+  fp_init();
   agent0 = (agent){.tp = tp, .stack = kernel_stack, .stack_bytes = KERNEL_STACK_SIZE, .id = 0,
                    .state = RUNNABLE, .priority = PRIORITY_MAIN, .parent = -1, .module = "main"};
   agent0.mail_tail = &agent0.mail;
@@ -198,7 +213,7 @@ static void arm_timer(uint64_t now) {
   if (at && at <= now) at = now + 1;
   if (at != armed) {
     armed = at;
-    wrmsr(TSC_DEADLINE_MSR, at);  // 0 disarms
+    timer_set(at);
   }
 }
 
@@ -217,9 +232,9 @@ uint64_t jsos_schedule(uint64_t f, int timer) {
   if (woke_waiter) __atomic_fetch_or(&jsos_irq_pending[JSOS_TIMER_VECTOR >> 6], 1ull << (JSOS_TIMER_VECTOR & 63), __ATOMIC_SEQ_CST);
   agent *next = pick(timer && now >= slice_end);
   if (next != cur) {
-    xsave(cur);
-    xrstor(next);
-    if (next->tp != cur->tp) wrmsr(FS_BASE_MSR, next->tp);
+    fp_save(cur);
+    fp_restore(next);
+    if (next->tp != cur->tp) set_thread_pointer(next->tp);
     current = next;
     if (!tsc_hz_cached) tsc_hz_cached = jsos_tsc_hz();
     slice_end = now + tsc_hz_cached / 1000 * SLICE_MS;
@@ -237,7 +252,7 @@ void jsos_agent_wait(uint64_t deadline, int on_irq) {
   current->state = WAITING;
   current->wake_at = deadline;
   current->wake_on_irq = on_irq;
-  __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
+  yield();
   jsos_irq_restore(flags);
 }
 
@@ -271,7 +286,7 @@ int jsos_agent_post(int to, int kind, const void *bytes, uint32_t len) {
   a->mail_tail = &m->next;
   if (a->state == WAITING) wake(a);
   // An agent that outranks this one runs now (a worker's reply to agent 0).
-  if (a->priority > current->priority) __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
+  if (a->priority > current->priority) yield();
   jsos_irq_restore(flags);
   return 1;
 }
@@ -362,7 +377,7 @@ _Noreturn void jsos_agent_exit(void) {
   unlink_agent(a);
   a->next = zombies;
   zombies = a;
-  __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
+  yield();
   jsos_trap("a dead agent was resumed");
 }
 
@@ -377,9 +392,9 @@ int jsos_agent_kill(int id) {
   unlink_agent(a);
   // Its runtime's variables are in its TLS block: borrow it to give its
   // heap back. It isn't running, so its stack can go at once too.
-  wrmsr(FS_BASE_MSR, a->tp);
+  set_thread_pointer(a->tp);
   teardown();
-  wrmsr(FS_BASE_MSR, current->tp);
+  set_thread_pointer(current->tp);
   jsos_platform_free(a->stack, a->stack_bytes);
   jsos_platform_free(a->tls, a->tls_bytes);
   jsos_platform_free(a, 4096);

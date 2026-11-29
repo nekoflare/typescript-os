@@ -6,6 +6,7 @@ import type { Surface } from "../../../fb";
 import { opaque } from "../../../fb";
 import { Dialog, FACE, FONT, Group, Mnemonic, Pixels, PushButton, Radio, SHADOW, TextField, WHITE, BLACK, NAVY } from "./widgets";
 import type { Img } from "./raster";
+import { ARCH_NAME } from "../../../archname";
 
 type Area = { w: number; h: number };
 
@@ -560,7 +561,7 @@ export function AboutDialog({ area, onClose }: { area: Area; onClose: () => void
         <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>Paint</Text>
           <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
-          <Text style={{ fontSize: FONT }}>Drawn in TypeScript, compiled ahead of time to x86-64 by jsosc.</Text>
+          <Text style={{ fontSize: FONT }}>Drawn in TypeScript, compiled ahead of time to {ARCH_NAME} by jsosc.</Text>
           <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
           <View style={{ height: 1, backgroundColor: WHITE, marginBottom: 6 }} />
           <Text style={{ fontSize: FONT }}>Pixels drawn: every one of them, by hand.</Text>

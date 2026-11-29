@@ -6,6 +6,7 @@ import { screen } from "../../fb";
 import type { AppProps } from "../apps";
 import { useTheme, useColors } from "../theme";
 import { Row, bytes } from "../ui";
+import { ARCH_NAME } from "../../archname";
 
 export function About(_props: AppProps) {
   const C = useColors();
@@ -24,7 +25,7 @@ export function About(_props: AppProps) {
         </View>
       </View>
       <Text>
-        Everything on this screen is TypeScript, compiled ahead of time to native x86-64. There is no interpreter and no JIT
+        Everything on this screen is TypeScript, compiled ahead of time to native {ARCH_NAME}. There is no interpreter and no JIT
         compiler: <Text style={{ color: theme.accent }}>tsc</Text> makes JavaScript, esbuild bundles it with React,{" "}
         <Text style={{ color: theme.accent }}>jsosc</Text> compiles it to LLVM IR, and clang does the rest.
       </Text>
