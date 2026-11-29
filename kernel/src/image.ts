@@ -74,15 +74,17 @@ const isGif = (b: Uint8Array) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46
  * A GIF as an animation (omggif): frames composed with their disposal
  * methods, premultiplied 0xAARRGGBB. Delays are in ms; like browsers, 0 or
  * 10 ms mean 100 ms. Throws (omggif's errors) on a file it can't read.
+ * Only the first `maxFrames` frames are decoded (each is width x height x 4
+ * bytes: a still needs one).
  */
-export function decodeGif(bytes: Uint8Array): Animation {
+export function decodeGif(bytes: Uint8Array, maxFrames = Infinity): Animation {
   const reader = new GifReader(bytes);
   const { width, height } = reader;
   const n = width * height;
   const canvas = new Uint8Array(n * 4); // straight RGBA, what omggif blits
   const frames: Surface[] = [];
   const delays: number[] = [];
-  for (let f = 0; f < reader.numFrames(); f++) {
+  for (let f = 0; f < Math.min(reader.numFrames(), maxFrames); f++) {
     const info = reader.frameInfo(f);
     const before = info.disposal === 3 ? canvas.slice() : null;
     reader.decodeAndBlitFrameRGBA(f, canvas);
@@ -113,7 +115,7 @@ export function decodeGif(bytes: Uint8Array): Animation {
 
 /** The picture in `bytes`, whichever format (by its magic number); a GIF gives its first frame. */
 export function decodeImage(bytes: Uint8Array): Surface {
-  if (isGif(bytes)) return decodeGif(bytes).frames[0];
+  if (isGif(bytes)) return decodeGif(bytes, 1).frames[0];
   return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
 }
 
@@ -201,8 +203,8 @@ export function loadImage(name: string): Surface | null {
   if (s === undefined) {
     const bytes = imageBytes(name);
     s = null;
-    if (bytes !== undefined && isGif(bytes)) s = loadAnimation(name)?.frames[0] ?? null;
-    else if (bytes !== undefined)
+    // A GIF's first frame only (catflare.gif's 171 would be 70 MB, for a desktop icon).
+    if (bytes !== undefined)
       try {
         s = decodeImage(bytes);
       } catch (e) {
