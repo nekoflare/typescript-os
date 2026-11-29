@@ -23,6 +23,8 @@ import { allConnections, tcpStats } from "../../net/tcp";
 import { sleep } from "../../hw/wait";
 import { allMixers, defaultMixer, describeMixer, findMixer } from "../../aud/mixer";
 import { AudioStream, sine } from "../../aud/stream";
+import type { AudioSession } from "../../aud/mixer";
+import { useAudioSession } from "../agent-app";
 import { WavError, WavReader } from "../../aud/wav";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
@@ -234,7 +236,7 @@ const LOGO = [
   "   |__/                 ",
 ];
 
-type Ctx = { st: State; wm: WM; id: number; colors: Palette; classic: boolean; out: (text: string, color?: Shade | number) => void; job: Job };
+type Ctx = { st: State; wm: WM; id: number; audio: AudioSession; colors: Palette; classic: boolean; out: (text: string, color?: Shade | number) => void; job: Job };
 
 /** A path as DOS shows it: C:\HOME\ROOT. */
 const dosPath = (path: string) => "C:" + (path === "/" ? "\\" : path.replace(/\//g, "\\").toUpperCase());
@@ -579,7 +581,7 @@ async function beepCommand(a: string[], c: Ctx): Promise<void> {
   if (!(hz >= 20 && hz <= 20000) || !(ms > 0 && ms <= 60000)) return c.out("usage: beep [hz 20-20000] [ms up to 60000]", "red");
   let s: AudioStream;
   try {
-    s = AudioStream.open({ rate: 48000, channels: 1 });
+    s = AudioStream.open({ rate: 48000, channels: 1, session: c.audio });
   } catch (e) {
     return c.out(`beep: ${e instanceof Error ? e.message : String(e)}`, "red");
   }
@@ -622,7 +624,7 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
         const chans = f.channels === 1 ? "Mono" : f.channels === 2 ? "Stereo" : `Channels ${f.channels}`;
         const dur = wav.duration;
         c.out(`Playing WAVE '${formatUrl(url)}' : ${kind} Little Endian, Rate ${f.rate} Hz, ${chans}${dur !== null ? `, ${formatDuration(dur * 1000)}` : ""}`);
-        s = AudioStream.open({ rate: f.rate, channels: f.channels });
+        s = AudioStream.open({ rate: f.rate, channels: f.channels, session: c.audio });
       }
       if (samples !== null && s !== null) await s.write(samples);
       if (wav.done) break;
@@ -1067,6 +1069,7 @@ function initial(classic: boolean): State {
 
 export function Terminal({ id, width, height }: AppProps) {
   const wm = useWM();
+  const audio = useAudioSession();
   const { theme } = useTheme();
   const T = useTerminalColors();
   const colors = useColors();
@@ -1100,7 +1103,7 @@ export function Terminal({ id, width, height }: AppProps) {
       log("terminal", text);
       if (st.job !== null) rerender();
     };
-    const c: Ctx = { st, wm, id, colors, classic, out, job: { cancelled: false, stop: null } };
+    const c: Ctx = { st, wm, id, audio, colors, classic, out, job: { cancelled: false, stop: null } };
     const job = st.job;
     if (job !== null) {
       // While a command runs, Ctrl+C is the only key it takes.

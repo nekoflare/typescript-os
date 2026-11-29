@@ -458,6 +458,48 @@ export function CheckBox({ label, on, onToggle, testID }: { label: string; on: b
 }
 
 /** A group box: an etched frame with a caption over its top edge. */
+/**
+ * A vertical trackbar, as Windows 95 draws one: a sunken channel, a raised
+ * thumb and ticks to its right. `value` is 0 (the bottom) to 1 (the top);
+ * pressing anywhere on it or dragging the thumb sets it, and so do the
+ * arrow keys (a tenth), Page Up/Down (a fifth), Home and End.
+ */
+export function Trackbar({ value, onChange, length = 100, testID }: { value: number; onChange: (v: number) => void; length?: number; testID?: string }) {
+  const THUMB = 11;
+  const travel = length - THUMB;
+  const clamp = (v: number) => Math.max(0, Math.min(1, v));
+  const at = (e: PointerEvent) => onChange(clamp(1 - (e.localY - THUMB / 2) / travel));
+  const top = Math.round((1 - clamp(value)) * travel);
+  const ticks = [0, 1, 2, 3, 4, 5].map((i) => Math.round(THUMB / 2 + (i * travel) / 5));
+  return (
+    <View
+      testID={testID}
+      style={{ width: 30, height: length }}
+      onMouseDown={(e) => {
+        e.stopPropagation();
+        at(e);
+      }}
+      onMouseMove={(e) => {
+        if (e.buttons & 1) at(e);
+      }}
+      onKeyDown={(e) => {
+        const step = e.key === "ArrowUp" ? 0.1 : e.key === "ArrowDown" ? -0.1 : e.key === "PageUp" ? 0.2 : e.key === "PageDown" ? -0.2 : null;
+        if (step !== null) onChange(clamp(value + step));
+        else if (e.key === "Home") onChange(1);
+        else if (e.key === "End") onChange(0);
+        else return;
+        e.stopPropagation();
+      }}
+    >
+      <View style={{ position: "absolute", left: 9, top: THUMB / 2 - 2, width: 4, height: travel + 4, bevel: "sunken", backgroundColor: FACE }} />
+      {ticks.map((y) => (
+        <View key={y} style={{ position: "absolute", left: 25, top: y, width: 4, height: 1, backgroundColor: BLACK }} />
+      ))}
+      <View style={{ position: "absolute", left: 0, top, width: 22, height: THUMB, backgroundColor: FACE, bevel: "raised" }} />
+    </View>
+  );
+}
+
 export function Group({ label, children, style }: { label: string; children?: ReactNode; style?: Style }) {
   return (
     <View style={{ paddingTop: 7, ...style }}>

@@ -305,7 +305,8 @@ void jsos_fb_panic(const char *title, const char *details) {
   X(dev_computer) X(dev_cdrom) X(dev_disk) X(dev_display) X(dev_monitor) X(dev_floppy) \
   X(dev_hdc) X(dev_keyboard) X(dev_modem) X(dev_mouse) X(dev_network) X(dev_ports) \
   X(dev_printer) X(dev_scsi) X(dev_sound) X(dev_system) X(dev_usb) X(dev_hid) \
-  X(dev_processor) X(dev_infrared) X(dev_pcmcia) X(dev_other)
+  X(dev_processor) X(dev_infrared) X(dev_pcmcia) X(dev_other) \
+  X(speaker) X(speaker_muted) X(mixer)
 
 #define ICON_FILE(name)                       \
   __asm__(".section .rodata\n"                \

@@ -12,7 +12,7 @@
 // (-1..1). close() stops at once, dropping what's queued; drain() first to
 // hear it all.
 import { defaultMixer, findMixer } from "./mixer";
-import type { MixerStream } from "./mixer";
+import type { AudioSession, MixerStream } from "./mixer";
 
 export type AudioStreamOptions = {
   /** Frames a second (default 48000). */
@@ -21,6 +21,8 @@ export type AudioStreamOptions = {
   channels?: number;
   /** The output ("hw0"); default the first. */
   output?: string;
+  /** The session it plays in (at its level): the one the shell gave the app (agent-app.tsx's useAudioSession). */
+  session?: AudioSession;
 };
 
 export class AudioStream {
@@ -34,7 +36,7 @@ export class AudioStream {
     if (!Number.isInteger(channels) || channels < 1 || channels > 8) throw new RangeError(`audio: ${channels} channels`);
     const m = opts.output !== undefined ? findMixer(opts.output) : defaultMixer();
     if (m === null) throw new Error(opts.output !== undefined ? `audio: no output ${opts.output}` : "audio: no output (no sound device with a driver)");
-    return new AudioStream(m.attach(rate, channels));
+    return new AudioStream(m.attach(rate, channels, opts.session));
   }
 
   get rate(): number {
@@ -114,8 +116,8 @@ export function sine(hz: number, ms: number, rate = 48000, volume = 0.5): Float3
 }
 
 /** Plays a tone on the default output and resolves once it's been heard. */
-export async function beep(hz = 880, ms = 200, volume = 0.5): Promise<void> {
-  const s = AudioStream.open({ rate: 48000, channels: 1 });
+export async function beep(hz = 880, ms = 200, volume = 0.5, session?: AudioSession): Promise<void> {
+  const s = AudioStream.open({ rate: 48000, channels: 1, session });
   try {
     await s.write(sine(hz, ms, 48000, volume));
     await s.drain();

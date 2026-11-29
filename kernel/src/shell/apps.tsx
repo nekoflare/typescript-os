@@ -6,6 +6,7 @@ import { BusyLoop } from "./apps/busyloop";
 import { Calculator } from "./apps/calculator";
 import { Chess } from "./apps/chess";
 import { Devices } from "./apps/devices";
+import { VolumeControl } from "./apps/volume";
 import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
 import { Fonts } from "./apps/fonts";
 import { ImageViewer } from "./apps/imageview";
@@ -60,6 +61,8 @@ export const APPS: App[] = [
   { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },
   { id: "taskmgr", title: "Task Manager", blurb: "Windows, CPU and memory", icon: "sysmon", size: [440, 500], single: true, component: TaskManager },
   { id: "devices", title: "System Properties", blurb: "Device Manager", icon: "dev_computer", size: [409, 450], single: true, fixed: true, component: Devices },
+  // In the desktop's agent: the mixer is there. The tray's speaker opens it too.
+  { id: "volume", title: "Volume Control", blurb: "Master, system and app volume", icon: "mixer", size: [300, 280], single: true, fixed: true, component: VolumeControl },
   { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, agent: true, component: Packages },
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, agent: true, component: Fonts },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },

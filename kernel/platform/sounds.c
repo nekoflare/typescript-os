@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include "../../runtime/src/object.h"
 
-#define SOUND_FILES(X) X(ding) X(chord) X(chimes) X(notify) X(tada) X(recycle)
+#define SOUND_FILES(X) X(ding) X(chord) X(chimes) X(notify) X(tada) X(recycle) X(startup)
 
 #define SOUND_FILE(name)                     \
   __asm__(".section .rodata\n"               \

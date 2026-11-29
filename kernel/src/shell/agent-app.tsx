@@ -24,6 +24,20 @@ import { systemSound } from "../aud/sounds";
 import { rootOf, useWM } from "./wm";
 import type { Win, WM, WMState } from "./wm";
 import { WindowHost, WindowHostContext } from "./owned-window";
+import { createContext, useContext } from "react";
+import { endAudioSession, newAudioSession, otherSession } from "../aud/mixer";
+import type { AudioSession } from "../aud/mixer";
+
+/**
+ * The audio session the shell made for the app (one per window it starts,
+ * named from the shell's own list of apps: what Volume Control shows it as
+ * is the system's word, not the app's). Streams it opens go in it.
+ */
+const AudioSessionContext = createContext<AudioSession>(otherSession);
+
+export function useAudioSession(): AudioSession {
+  return useContext(AudioSessionContext);
+}
 
 type Props = { id: number; appId: string; arg?: string; width: number; height: number; active: boolean };
 
@@ -181,8 +195,10 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
 }
 
 /** An app in the desktop's own agent: the windows it opens (OwnedWindow) go to the window manager as an agent's would. */
-export function LocalApp({ id, children }: { id: number; children?: ReactNode }) {
+export function LocalApp({ id, appId, children }: { id: number; appId: string; children?: ReactNode }) {
   const wm = useWM();
+  const [audio] = useState(() => newAudioSession(app(appId).title));
+  useEffect(() => () => endAudioSession(audio), []);
   const { theme } = useTheme();
   const look = useRef(theme.look);
   look.current = theme.look;
@@ -197,7 +213,11 @@ export function LocalApp({ id, children }: { id: number; children?: ReactNode })
       w.stop();
     };
   }, []);
-  return <WindowHostContext.Provider value={host}>{children}</WindowHostContext.Provider>;
+  return (
+    <WindowHostContext.Provider value={host}>
+      <AudioSessionContext.Provider value={audio}>{children}</AudioSessionContext.Provider>
+    </WindowHostContext.Provider>
+  );
 }
 
 export function AgentApp({ id, appId, arg, width, height, active }: Props) {

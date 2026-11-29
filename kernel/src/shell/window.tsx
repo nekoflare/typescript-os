@@ -119,7 +119,7 @@ const AppContent = memo(function AppContent({ id, appId, arg, width, height, act
   if (a.agent === true) return <AgentApp id={id} appId={appId} arg={arg} width={width} height={height} active={active} />;
   const Component = a.component;
   return (
-    <LocalApp id={id}>
+    <LocalApp id={id} appId={appId}>
       <Component id={id} arg={arg} width={width} height={height} />
     </LocalApp>
   );

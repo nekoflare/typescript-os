@@ -22,6 +22,7 @@ import type { WM, WMAction, WMState } from "./wm";
 import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm";
 import { systemSound } from "../aud/sounds";
 import { askToClose, dismissPopup } from "./agent-app";
+import { Tray, TrayFlyout } from "./tray";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
 function groupFocused(s: WMState, id: number): boolean {
@@ -91,7 +92,8 @@ function DesktopIcon({ id, title, icon, thumb, selected, onSelect, onOpen }: Ico
 
 // ---- Taskbar ----
 
-function Clock() {
+/** The clock, after the tray's icons (`children`): in one sunken box in the classic look, as Windows 9x's notification area. */
+function Clock({ children }: { children?: ReactNode }) {
   const C = useColors();
   const h24 = useSystem((s) => s.clock24);
   const [now, setNow] = useState(wallClock());
@@ -102,24 +104,28 @@ function Clock() {
   }, []);
   if (classic)
     return (
-      <View style={{ height: 22, paddingX: 10, justifyContent: "center", bevel: "status" }}>
+      <View style={{ height: 22, paddingLeft: 4, paddingRight: 10, flexDirection: "row", alignItems: "center", gap: 6, bevel: "status" }}>
+        {children}
         <Text style={{ fontSize: 12 }}>{formatTime(now, false, h24)}</Text>
       </View>
     );
   return (
-    <View style={{ alignItems: "end", paddingX: 10 }}>
-      <Text style={{ fontWeight: "bold", fontSize: 14 }}>{formatTime(now, true, h24)}</Text>
-      <Text style={{ fontSize: 11, color: C.subtext }}>{formatDate(now)}</Text>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+      {children}
+      <View style={{ alignItems: "end", paddingX: 10 }}>
+        <Text style={{ fontWeight: "bold", fontSize: 14 }}>{formatTime(now, true, h24)}</Text>
+        <Text style={{ fontSize: 11, color: C.subtext }}>{formatDate(now)}</Text>
+      </View>
     </View>
   );
 }
 
-type TaskbarProps = { state: WMState; menuOpen: boolean; toggleMenu: () => void; wm: WM };
+type TaskbarProps = { state: WMState; menuOpen: boolean; toggleMenu: () => void; wm: WM; tray: string | null; setTray: (id: string | null) => void };
 
 // Window buttons shrink as windows open (to 48 px), so the clock stays on
 // screen; their titles get cut short to fit.
 
-function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
+function ClassicTaskbar({ state, menuOpen, toggleMenu, wm, tray, setTray }: TaskbarProps) {
   const C = useColors();
   return (
     <View style={{ height: CLASSIC_TASKBAR_H, backgroundColor: C.base, bevel: "thin" }}>
@@ -166,7 +172,9 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm }: TaskbarProps) {
           );
         })}
         <View style={{ flexGrow: 1 }} />
-        <Clock />
+        <Clock>
+          <Tray open={tray} setOpen={setTray} wm={wm} />
+        </Clock>
       </View>
     </View>
   );
@@ -176,7 +184,7 @@ function Taskbar(props: TaskbarProps) {
   const C = useColors();
   const { theme } = useTheme();
   if (theme.look === "classic") return <ClassicTaskbar {...props} />;
-  const { state, menuOpen, toggleMenu, wm } = props;
+  const { state, menuOpen, toggleMenu, wm, tray, setTray } = props;
   return (
     <View
       style={{
@@ -220,7 +228,9 @@ function Taskbar(props: TaskbarProps) {
         );
       })}
       <View style={{ flexGrow: 1 }} />
-      <Clock />
+      <Clock>
+        <Tray open={tray} setOpen={setTray} wm={wm} />
+      </Clock>
     </View>
   );
 }
@@ -403,6 +413,9 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
   // The taskbar's height changes with the look.
   useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [tray, setTray] = useState<string | null>(null);
+  // Windows 98's startup sound, once the desktop is up.
+  useEffect(() => systemSound("startup"), []);
   const [selected, setSelected] = useState<string | null>(null);
   // The image files, as desktop icons showing their pictures.
   const thumbs = useMemo(
@@ -500,6 +513,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
           onMouseDown={() => {
             setMenuOpen(false);
             setSelected(null);
+            setTray(null);
           }}
           onKeyDown={onKeyDown}
           onMouseDownCapture={pressed}
@@ -528,7 +542,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
               </View>
             )}
             <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, bottom: classic ? 6 : 14, flexWrap: "wrap", gap: classic ? 10 : 6 }}>
-              {SHOWN_APPS().filter((a) => a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview").map((a) => (
+              {SHOWN_APPS().filter((a) => a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview" && a.id !== "volume").map((a) => (
                 <DesktopIcon
                   key={a.id}
                   id={a.id}
@@ -584,7 +598,8 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
               />
             ))}
           </View>
-          <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} />
+          <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />
+          <TrayFlyout open={tray} close={() => setTray(null)} bottom={taskbarHeight(classic)} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
           {saver ? <Screensaver width={width} height={height} onExit={() => setSaver(false)} /> : null}
         </View>

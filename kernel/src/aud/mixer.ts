@@ -65,6 +65,8 @@ export class MixerStream {
     /** The app's rate and channels. */
     readonly rate: number,
     readonly channels: number,
+    /** The session it plays in (whose level it's played at). */
+    readonly session: AudioSession,
   ) {
     this.prev = new Float32Array(channels);
   }
@@ -163,7 +165,8 @@ export class MixerStream {
   mixInto(acc: Float32Array, n: number, at: number): void {
     if (this.paused) return;
     const ch = this.mixer.format.channels;
-    const gain = this.muted ? 0 : this.volume;
+    const ses = this.session;
+    const gain = this.muted || ses.muted ? 0 : this.volume * ses.volume;
     let i = 0;
     const want = n * ch;
     while (i < want && this.chunks.length) {
@@ -268,8 +271,9 @@ export class Mixer {
   }
 
   /** A new stream on it, at the app's rate and channels; starts the output. */
-  attach(rate: number, channels: number): MixerStream {
-    const s = new MixerStream(this, rate, channels);
+  attach(rate: number, channels: number, session: AudioSession = otherSession): MixerStream {
+    const s = new MixerStream(this, rate, channels, session);
+    heardIn(session);
     this.streams.push(s);
     try {
       this.start();
@@ -298,6 +302,7 @@ export class Mixer {
     this.volume = Math.max(0, Math.min(1, volume));
     this.muted = muted;
     this.pcm.setVolume(this.volume, muted);
+    levelsChanged();
   }
 
   private start(): void {
@@ -388,6 +393,80 @@ export class Mixer {
 }
 
 const mixers: Mixer[] = [];
+
+// ---------------------------------------------------------------- sessions
+
+// Per-application volume, as Windows has it: every stream plays in an audio
+// session, at the session's volume and mute on top of its own and the
+// output's. Who a session is for is the system's to say, never the app's:
+// the shell makes one for each app window it starts (shell/agent-app.tsx,
+// named from its own list of apps) and hands it to the app; the system's
+// sounds have their own. An app in an agent of its own can't reach the
+// sound device at all (when its audio comes, it will come through the
+// desktop, which knows which agent it's from).
+
+export class AudioSession {
+  volume = 1;
+  muted = false;
+  /** Something has played in it (sessions show in Volume Control from then on). */
+  heard = false;
+  ended = false;
+  constructor(
+    /** What the user sees it as (the shell's name for the app). */
+    readonly label: string,
+  ) {}
+}
+
+const sessions: AudioSession[] = [];
+const listeners = new Set<() => void>();
+
+function levelsChanged(): void {
+  for (const f of listeners) f();
+}
+
+/** A session for something the system started (the shell: an app window). */
+export function newAudioSession(label: string): AudioSession {
+  const s = new AudioSession(label);
+  sessions.push(s);
+  return s;
+}
+
+/** The app it was for is gone: it leaves Volume Control. */
+export function endAudioSession(s: AudioSession): void {
+  s.ended = true;
+  const i = sessions.indexOf(s);
+  if (i >= 0) sessions.splice(i, 1);
+  if (s.heard) levelsChanged();
+}
+
+/** The system's own sounds (aud/sounds.ts). */
+export const systemSession = newAudioSession("System Sounds");
+systemSession.heard = true;
+/** Streams opened with no session (nothing the shell started). */
+export const otherSession = newAudioSession("Other");
+
+export function setSessionLevel(s: AudioSession, volume: number, muted: boolean): void {
+  s.volume = Math.max(0, Math.min(1, volume));
+  s.muted = muted;
+  levelsChanged();
+}
+
+/** The sessions to show: the system's sounds, and every live one that has played something. */
+export function audioSessions(): AudioSession[] {
+  return sessions.filter((s) => s.heard);
+}
+
+function heardIn(s: AudioSession): void {
+  if (s.heard) return;
+  s.heard = true;
+  levelsChanged();
+}
+
+/** Calls `f` when an output's or a session's level changes, or a session plays for the first time or ends; returns the way to stop. */
+export function onLevels(f: () => void): () => void {
+  listeners.add(f);
+  return () => listeners.delete(f);
+}
 
 /** The mixers, one per output, in the outputs' order. */
 export function allMixers(): readonly Mixer[] {

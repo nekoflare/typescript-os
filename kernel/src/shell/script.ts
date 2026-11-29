@@ -9,6 +9,7 @@ import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../rea
 import { APPS } from "./apps";
 import { log } from "./log";
 import { blockerOf, isShown, wmReducer } from "./wm";
+import { defaultMixer, systemSession } from "../aud/mixer";
 import type { WMAction, WMState } from "./wm";
 
 const APP_IDS = APPS.map((a) => a.id);
@@ -424,6 +425,24 @@ const STEPS: Step[] = [
   () => click("tm-tab-Performance"),
   () => log("script", `task manager performance: ${textByTestId("tm-cpu") === null ? "no" : "a"} CPU meter`),
   // Closing everything, each brought to the front first.
+  // The tray's volume applet: its flyout sets the master volume; a double click opens Volume Control.
+  () => click("tray-volume"),
+  () => log("script", `volume flyout ${where("tray-volume-flyout")}`),
+  () => clickAt("tray-volume-slider", 11, 50),
+  () => log("script", `master volume ${Math.round((defaultMixer()?.volume ?? -1) * 100)}%`),
+  () => clickAt("tray-volume-slider", 11, 0),
+  () => log("script", `master volume ${Math.round((defaultMixer()?.volume ?? -1) * 100)}%`),
+  () => click("tray-volume-mute"),
+  () => log("script", `muted: ${defaultMixer()?.muted}`),
+  () => click("tray-volume-mute"),
+  () => clickAt("desktop", 400, 300),
+  () => log("script", `flyout closed: ${findByTestId("tray-volume-flyout") === null}`),
+  () => doubleClick("tray-volume"),
+  () => log("script", `volume control: ${textByTestId("volume")}`),
+  () => click("volume-mute-System Sounds"),
+  () => log("script", `system sounds muted: ${systemSession.muted}`),
+  () => click("volume-mute-System Sounds"),
+  () => click("win-volume-close"),
   ...closeAll(["taskmgr", "about", "fonts", "monitor", "devices", "packages", "chess", "minesweeper", "settings", "notes", "calculator", "terminal"]),
   () => log("script", `windows left: ${APP_IDS.filter((a) => findByTestId(`win-${a}`) !== null).length}`),
 ];

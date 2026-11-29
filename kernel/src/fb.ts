@@ -658,6 +658,10 @@ export const ICONS = [
   "dev_infrared",
   "dev_pcmcia",
   "dev_other",
+  // Windows 98's volume applet and Volume Control (win95-winxp_icons: w98_loudspeaker_rays, w98_loudspeaker_muted, w98_mixer_sound)
+  "speaker",
+  "speaker_muted",
+  "mixer",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 

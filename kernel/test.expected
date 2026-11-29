@@ -454,6 +454,15 @@ script: monitor, fonts and about: 3 windows
 wm: open Task Manager
 script: task manager: Processes: 14
 script: task manager performance: a CPU meter
+script: volume flyout 72x159 at 1204,609
+script: master volume 50%
+script: master volume 100%
+script: muted: true
+script: flyout closed: true
+wm: open Volume Control
+script: volume control: Volume Control | Volume: | Mute all | System Sounds | Volume: | Mute | QEMU hda-output, Line Out (green jack)
+script: system sounds muted: true
+wm: close Volume Control
 wm: minimize Task Manager
 wm: focus Task Manager
 wm: close Task Manager

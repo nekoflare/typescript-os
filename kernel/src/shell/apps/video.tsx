@@ -17,6 +17,8 @@ import { Vp8Decoder, yuvToSurface } from "../../media/vp8";
 import type { VpxImage } from "../../media/vp8";
 import { VorbisDecoder, vorbisToStereo } from "../../media/vorbis";
 import { AudioStream } from "../../aud/stream";
+import type { AudioSession } from "../../aud/mixer";
+import { useAudioSession } from "../agent-app";
 import { formatUrl, get } from "../../net/http";
 import type { TcpSocket } from "../../net/socket";
 import type { AppProps } from "../apps";
@@ -83,6 +85,8 @@ class Player {
     private readonly onStatus: () => void,
     private readonly present: (img: VpxImage) => void,
     private readonly onTracks: () => void,
+    /** The session the shell gave the app: its sound plays at its level. */
+    private readonly session: AudioSession,
   ) {}
 
   async load(): Promise<void> {
@@ -172,7 +176,7 @@ class Player {
     this.sound = null;
     this.generation++;
     try {
-      this.sound = AudioStream.open({ rate: v.rate, channels: Math.min(2, v.channels) });
+      this.sound = AudioStream.open({ rate: v.rate, channels: Math.min(2, v.channels), session: this.session });
     } catch (e) {
       this.soundNote = `no sound (${e instanceof Error ? e.message : String(e)})`;
       this.vorbis = null;
@@ -339,6 +343,7 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
 export function VideoPlayer({ id, arg, width, height }: AppProps) {
   const C = useColors();
   const wm = useWM();
+  const audio = useAudioSession();
   const box = useRef<unknown>(null);
   const [status, setStatus] = useState<Status>({ phase: "connecting", error: "", time: 0, fps: 0, dropped: 0, loaded: 0 });
   const [, setTracks] = useState(0);
@@ -359,6 +364,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
         if (box.current !== null) redraw(box.current);
       },
       () => setTracks((n) => n + 1),
+      audio,
     );
     return p;
   }, [arg]);

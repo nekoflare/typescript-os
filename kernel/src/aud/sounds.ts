@@ -6,10 +6,11 @@
 import { soundFile } from "jsos:intrinsics";
 import { setTimeout } from "../globals";
 import { AudioStream } from "./stream";
+import { systemSession } from "./mixer";
 import { WavReader } from "./wav";
 
 /** platform/sounds.c's SOUND_FILES, in order. */
-const SOUND_FILES = ["ding", "chord", "chimes", "notify", "tada", "recycle"] as const;
+const SOUND_FILES = ["ding", "chord", "chimes", "notify", "tada", "recycle", "startup"] as const;
 export type SystemSound = (typeof SOUND_FILES)[number];
 
 type Decoded = { rate: number; channels: number; samples: Int16Array | Float32Array };
@@ -43,7 +44,7 @@ export function systemSound(name: SystemSound): void {
   if (d === null || d === undefined) return;
   let s: AudioStream;
   try {
-    s = AudioStream.open({ rate: d.rate, channels: d.channels });
+    s = AudioStream.open({ rate: d.rate, channels: d.channels, session: systemSession });
   } catch {
     return; // no output
   }
