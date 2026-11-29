@@ -1,0 +1,174 @@
+// x86-64's hardware intrinsics: port I/O, MSRs, CPUID and the VMware
+// backdoor (kernel/src/hw/ uses them behind __JSOS_ARCH__ checks), its page
+// tables for mapPhys (hw.c), and what the APIC drivers tell the interrupt
+// entry.
+#include <stddef.h>
+#include <stdint.h>
+#include "../../../runtime/src/jsstring.h"
+#include "../../../runtime/src/object.h"
+#include "../../../runtime/src/platform.h"
+#include "../../../runtime/src/value.h"
+#include "../arch.h"
+#include "../bootinfo.h"
+#include "../hw.h"
+#include "io.h"
+#include "x86.h"
+
+static int to_width(jsval v) {
+  uint32_t w = jsos_to_uint32(v);
+  if (w != 8 && w != 16 && w != 32) jsos_trap("access width must be 8, 16 or 32");
+  return (int)w;
+}
+
+// ---------------------------------------------------------------- ports
+
+static inline void outl(uint16_t port, uint32_t v) { __asm__ volatile("outl %0, %1" ::"a"(v), "Nd"(port)); }
+static inline uint16_t inw(uint16_t port) {
+  uint16_t v;
+  __asm__ volatile("inw %1, %0" : "=a"(v) : "Nd"(port));
+  return v;
+}
+static inline uint32_t inl(uint16_t port) {
+  uint32_t v;
+  __asm__ volatile("inl %1, %0" : "=a"(v) : "Nd"(port));
+  return v;
+}
+
+// portRead(port, width): in from an I/O port (width 8, 16 or 32 bits).
+jsval jsos_intrinsic_portRead(jsval vport, jsval vwidth) {
+  uint16_t port = (uint16_t)jsos_to_uint32(vport);
+  switch (to_width(vwidth)) {
+    case 8: return js_from_double(inb(port));
+    case 16: return js_from_double(inw(port));
+    default: return js_from_double(inl(port));
+  }
+}
+
+// portWrite(port, width, value): out to an I/O port.
+jsval jsos_intrinsic_portWrite(jsval vport, jsval vwidth, jsval vvalue) {
+  uint16_t port = (uint16_t)jsos_to_uint32(vport);
+  uint32_t v = jsos_to_uint32(vvalue);
+  switch (to_width(vwidth)) {
+    case 8: outb(port, (uint8_t)v); break;
+    case 16: outw(port, (uint16_t)v); break;
+    default: outl(port, v); break;
+  }
+  return JS_UNDEFINED;
+}
+
+// ---------------------------------------------------------------- MSRs, CPUID
+
+uint64_t jsos_rdmsr(uint32_t msr) {
+  uint32_t lo, hi;
+  __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+  return (uint64_t)hi << 32 | lo;
+}
+
+// msrRead(msr, high): the low (or, if `high`, the high) 32 bits of an MSR.
+jsval jsos_intrinsic_msrRead(jsval vmsr, jsval vhigh) {
+  uint64_t v = jsos_rdmsr(jsos_to_uint32(vmsr));
+  return js_from_double((double)(jsos_truthy(vhigh) ? (uint32_t)(v >> 32) : (uint32_t)v));
+}
+
+// msrWrite(msr, low, high).
+jsval jsos_intrinsic_msrWrite(jsval vmsr, jsval vlo, jsval vhi) {
+  uint32_t msr = jsos_to_uint32(vmsr), lo = jsos_to_uint32(vlo), hi = jsos_to_uint32(vhi);
+  __asm__ volatile("wrmsr" ::"c"(msr), "a"(lo), "d"(hi) : "memory");
+  return JS_UNDEFINED;
+}
+
+// cpuid(leaf, subleaf, register): eax, ebx, ecx or edx (0-3) of CPUID.
+jsval jsos_intrinsic_cpuid(jsval vleaf, jsval vsub, jsval vreg) {
+  uint32_t r[4];
+  cpuid(jsos_to_uint32(vleaf), jsos_to_uint32(vsub), r);
+  return js_from_double(r[jsos_to_uint32(vreg) & 3]);
+}
+
+// vmwareBackdoor(cmd, arg): VMware's (and QEMU's vmport's) hypercall, an
+// `in` from port 0x5658 with a magic number in eax, the command in ecx and
+// its argument in ebx; returns [eax, ebx, ecx, edx] after it (one call: a
+// command may consume data). Elsewhere the port reads as nothing.
+jsval jsos_intrinsic_vmwareBackdoor(jsval vcmd, jsval varg) {
+  uint32_t r[4];
+  __asm__ volatile("inl %%dx, %%eax"
+                   : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])
+                   : "a"(0x564D5868u), "b"(jsos_to_uint32(varg)), "c"(jsos_to_uint32(vcmd)), "d"(0x5658u));
+  jsval a = jsos_array_new(4);
+  for (int i = 0; i < 4; i++) jsos_set(a, js_from_double(i), js_from_double(r[i]));
+  return a;
+}
+
+// ---------------------------------------------------------------- physical memory
+
+#define PTE_PRESENT 0x1ull
+#define PTE_WRITE 0x2ull
+#define PTE_PWT 0x8ull
+#define PTE_PCD 0x10ull
+#define PTE_HUGE 0x80ull
+#define PTE_NX (1ull << 63)
+#define PTE_ADDR 0x000FFFFFFFFFF000ull
+#define EFER 0xC0000080
+
+static uint64_t nx;  // PTE_NX if EFER.NXE is on, else 0 (the bit would be reserved)
+
+static uint64_t *table_at(uint64_t phys) { return (uint64_t *)(phys + jsos_boot.hhdm); }
+
+// The table an entry points to, made (empty) if it isn't there; 0 if the
+// entry is a huge page: everything under it is mapped already.
+static uint64_t *next_table(volatile uint64_t *entry) {
+  uint64_t e = *entry;
+  if (e & PTE_PRESENT) return e & PTE_HUGE ? 0 : table_at(e & PTE_ADDR);
+  uint64_t *t = jsos_platform_alloc(4096, 4096);  // zeroed
+  if (!t) jsos_trap("out of memory (page tables)");
+  *entry = ((uint64_t)t - jsos_boot.hhdm) | PTE_PRESENT | PTE_WRITE;
+  return t;
+}
+
+// Maps the 4 KiB page at `phys` at phys + hhdm, unless something maps it
+// already (then that mapping, and its caching, stays).
+void jsos_arch_map_page(uint64_t phys, int uncached) {
+  uint64_t virt = phys + jsos_boot.hhdm, cr3;
+  __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+  uint64_t *pdpt = next_table(&table_at(cr3 & PTE_ADDR)[virt >> 39 & 511]);
+  uint64_t *pd = pdpt ? next_table(&pdpt[virt >> 30 & 511]) : 0;
+  uint64_t *pt = pd ? next_table(&pd[virt >> 21 & 511]) : 0;
+  if (!pt) return;
+  volatile uint64_t *e = &pt[virt >> 12 & 511];
+  if (*e & PTE_PRESENT) return;
+  *e = phys | PTE_PRESENT | PTE_WRITE | nx | (uncached ? PTE_PCD | PTE_PWT : 0);
+  __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
+}
+
+// ---------------------------------------------------------------- interrupts
+
+static int tsc_deadline;  // CPUID.1:ECX.24: the LAPIC timer can fire at a TSC value
+
+int jsos_arch_deadline_timer(void) { return tsc_deadline; }
+
+// irqController(lapic): the local APIC's registers are at physical `lapic`
+// (mapped by TypeScript); interrupts send their EOI there.
+jsval jsos_intrinsic_irqController(jsval vlapic) {
+  jsos_lapic = (volatile uint32_t *)(jsos_to_phys(vlapic) + jsos_boot.hhdm);
+  return JS_UNDEFINED;
+}
+
+// irqLevel(vector, ioapic, pin): `vector` comes from a level-triggered line,
+// pin `pin` of the IOAPIC at physical `ioapic` (mapped): mask it there when it
+// arrives. ioapic 0 forgets it.
+jsval jsos_intrinsic_irqLevel(jsval vvector, jsval vioapic, jsval vpin) {
+  uint32_t v = jsos_to_uint32(vvector) & 255;
+  uint64_t io = jsos_to_phys(vioapic);
+  jsos_irq_level[v].reg = 0x10 + 2 * (jsos_to_uint32(vpin) & 0xFF);
+  jsos_irq_level[v].ioapic = io ? (volatile uint32_t *)(io + jsos_boot.hhdm) : 0;
+  return JS_UNDEFINED;
+}
+
+void jsos_arch_hw_init(void) {
+  nx = jsos_rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
+  uint32_t r[4];
+  cpuid(1, 0, r);
+  tsc_deadline = (r[2] >> 24) & 1;
+  uint64_t cr4;
+  __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+  if (cr4 & (1u << 12)) jsos_trap("5-level paging is not supported");
+}

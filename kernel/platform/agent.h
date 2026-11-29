@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include "../../runtime/src/tls.h"
 #include "../../runtime/src/value.h"
+#include "cpu.h"
 
 // Vectors the scheduler owns: the LAPIC timer (src/hw/irq.ts programs it,
 // in TSC-deadline mode, for this vector) and the software interrupt an
@@ -16,19 +17,7 @@
 #define JSOS_YIELD_VECTOR 0xF0
 
 // Shared C state (the platform allocator, malloc, serial) is guarded by
-// turning interrupts off: on one CPU nothing else then runs.
-#if defined(__x86_64__)
-static inline uint64_t jsos_irq_save(void) {
-  uint64_t flags;
-  __asm__ volatile("pushfq; pop %0; cli" : "=r"(flags)::"memory");
-  return flags;
-}
-static inline void jsos_irq_restore(uint64_t flags) {
-  if (flags & 0x200) __asm__ volatile("sti" ::: "memory");
-}
-#else
-#error "agent.h: jsos_irq_save/jsos_irq_restore (interrupts off, and back as they were) for this architecture"
-#endif
+// turning interrupts off: cpu.h's jsos_irq_save/jsos_irq_restore.
 
 // Boot: what runs now is agent 0 (the kernel's main program: drivers and
 // the desktop), on kernel_stack, with the TLS block whose thread pointer is

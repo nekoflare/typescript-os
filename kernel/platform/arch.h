@@ -1,0 +1,36 @@
+// What the generic platform code (boot.c, hw.c, machine.c) asks of the
+// architecture's (platform/ARCH/). cpu.h has the inline part.
+#ifndef JSOS_ARCH_H
+#define JSOS_ARCH_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+// First thing in kmain: CPU exceptions are reported from here on (the IDT;
+// exception vectors).
+void jsos_arch_init(void);
+
+// The console: set up, then written with interrupts off (boot.c guards it).
+void jsos_serial_init(void);
+void jsos_serial_write(const char *s, size_t n);
+
+// Asks an emulator to end with `code` (QEMU's isa-debug-exit); on real
+// hardware nothing listens, and the caller halts.
+void jsos_arch_exit(int code);
+
+// hw.c: once the direct map's offset is known (jsos_boot.hhdm).
+void jsos_arch_hw_init(void);
+// Maps the 4 KiB page at physical `page` at page + hhdm (device memory if
+// `uncached`), unless something maps it already.
+void jsos_arch_map_page(uint64_t page, int uncached);
+// Whether the scheduler's timer fires at a tick count (else irqWait spins
+// for a deadline).
+int jsos_arch_deadline_timer(void);
+
+// machine.c: ticks of jsos_ticks a second; the wall clock at boot in
+// milliseconds since 1970 (0 if there's no clock); the CPU's name.
+uint64_t jsos_arch_ticks_hz(void);
+double jsos_arch_rtc_ms(void);
+void jsos_arch_cpu_name(char *buf, size_t size);
+
+#endif

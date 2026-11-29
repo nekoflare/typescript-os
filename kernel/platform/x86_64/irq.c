@@ -9,18 +9,19 @@
 // TypeScript, which keeps doubles in XMM registers, and the entry saves only
 // the general-purpose ones.
 
-#if !defined(__x86_64__)
-#error "irq.c is x86-64's (the IDT, the LAPIC timer): another architecture needs its own interrupt entry"
-#endif
 #include <stddef.h>
 #include <stdint.h>
-#include "../../runtime/src/gc.h"
-#include "../../runtime/src/platform.h"
-#include "../../runtime/src/value.h"
-#include "agent.h"
-#include "fb.h"
+#include "../../../runtime/src/gc.h"
+#include "../../../runtime/src/platform.h"
+#include "../../../runtime/src/value.h"
+#include "../agent.h"
+#include "../arch.h"
+#include "../cpu.h"
+#include "../fb.h"
+#include "../irq.h"
+#include "../report.h"
 #include "io.h"
-#include "irq.h"
+#include "x86.h"
 
 // The registers as the entry stub leaves them on the stack: what it pushed
 // (the general-purpose registers, the vector, the error code or 0), then
@@ -77,25 +78,6 @@ __asm__(
     "  iretq\n");
 extern char jsos_isr_stubs[];
 
-// ---------------------------------------------------------------- stack walking
-
-// Return addresses up the frame pointer chain from rbp `bp` (everything is
-// built with frame pointers): each frame is [caller's rbp, return address].
-// A frame pointer is believed while it stays on the stack and goes up.
-static int walk_stack(uint64_t bp, uint64_t *out, int max) {
-  uint64_t lo, hi;
-  jsos_agent_stack(&lo, &hi);
-  int n = 0;
-  while (n < max && bp >= lo && bp + 16 <= hi && !(bp & 7)) {
-    uint64_t *fp = (uint64_t *)bp;
-    if (fp[1] < 0xffffffff80000000ull) break;
-    out[n++] = fp[1];
-    if (fp[0] <= bp) break;
-    bp = fp[0];
-  }
-  return n;
-}
-
 // ---------------------------------------------------------------- exceptions
 
 static const char *const EXCEPTIONS[32] = {
@@ -116,26 +98,6 @@ static const char *const EXCEPTIONS[32] = {
     "hypervisor injection", "VMM communication",
     "security",            "reserved",
 };
-
-// A tiny formatter: appends to buf at *n (without overflowing it).
-#define REPORT 768
-static void put(char *buf, size_t *n, const char *s) {
-  while (*s && *n < REPORT - 1) buf[(*n)++] = *s++;
-}
-static void put_hex(char *buf, size_t *n, uint64_t v) {
-  char d[19] = "0x";
-  int len = 2, shift = 60;
-  while (shift > 0 && !(v >> shift & 0xF)) shift -= 4;
-  for (; shift >= 0; shift -= 4) d[len++] = "0123456789abcdef"[v >> shift & 0xF];
-  d[len] = 0;
-  put(buf, n, d);
-}
-static void put_reg(char *buf, size_t *n, const char *name, uint64_t v) {
-  put(buf, n, name);
-  put(buf, n, "=");
-  put_hex(buf, n, v);
-  put(buf, n, " ");
-}
 
 static int reporting;
 
@@ -202,7 +164,6 @@ _Noreturn static void exception(frame *f) {
 
 // ---------------------------------------------------------------- device interrupts
 
-volatile uint64_t jsos_irq_pending[4];
 volatile uint32_t *jsos_lapic;
 struct jsos_level_line jsos_irq_level[256];
 
@@ -280,7 +241,7 @@ static void profile_tick(frame *f) {
   } else {
     profile_lost++;
   }
-  arm(rdtsc() + profile_period);
+  arm(jsos_ticks() + profile_period);
   if (jsos_lapic) jsos_lapic[LAPIC_EOI] = 0;
 }
 
@@ -290,7 +251,7 @@ void jsos_profile_start(uint64_t period) {
   alloc_count = 0;
   jsos_gc_sample_bytes = ALLOC_EVERY;
   jsos_gc_sample = alloc_sample;
-  arm(rdtsc() + period);
+  arm(jsos_ticks() + period);
 }
 
 // The dump is megabytes of text: when QEMU has a debug console on port
@@ -454,7 +415,7 @@ __attribute__((used)) uint64_t jsos_interrupt(frame *f) {
 
 int jsos_profiling(void) { return profile_period != 0; }
 
-void jsos_idt_init(void) {
+void jsos_arch_init(void) {
   uint16_t cs;
   __asm__ volatile("mov %%cs, %0" : "=r"(cs));
   for (int v = 0; v < 256; v++) {

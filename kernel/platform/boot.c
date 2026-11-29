@@ -1,13 +1,10 @@
-// Kernel platform layer (replaces runtime/src/host.c): the entry point,
-// memory for the GC heap, serial output, traps. What the bootloader said is
-// bootinfo.h's jsos_boot (from Limine: limine_boot.c). The framebuffer is
+// Kernel platform layer (replaces runtime/src/host.c), whatever the
+// architecture: memory for the GC heap, traps, print, and kmain, which the
+// architecture's entry (platform/ARCH/) calls on kernel_stack. What the
+// bootloader said is bootinfo.h's jsos_boot. The architecture's own part is
+// arch.h's (its entry, exceptions, console) and cpu.h's; the framebuffer is
 // fb.c, time and the machine machine.c, raw hardware access for the
-// TypeScript drivers hw.c, the IDT and interrupts irq.c.
-// x86-64's: _start sets up its CPU, serial is COM1's ports, traps halt.
-
-#if !defined(__x86_64__)
-#error "boot.c is x86-64's: another architecture needs its own entry, serial and halt"
-#endif
+// TypeScript drivers hw.c.
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/gc.h"
@@ -16,64 +13,32 @@
 #include "../../runtime/src/tls.h"
 #include "../../runtime/src/value.h"
 #include "agent.h"
+#include "arch.h"
 #include "bootinfo.h"
+#include "cpu.h"
 #include "fb.h"
 #include "hw.h"
 #include "irq.h"
-#include "io.h"
 #include "machine.h"
 
 void jsos_main(void);  // the compiled TypeScript
 
-const char *jsos_limine_boot_info(void);  // limine_boot.c: fills jsos_boot, or says what's wrong
-
-_Noreturn static void halt(void) {
-  for (;;) __asm__ volatile("cli; hlt");
-}
-
-// QEMU's isa-debug-exit device (-device isa-debug-exit,iobase=0xf4): QEMU
-// exits with status (code << 1) | 1. On real hardware nothing listens there.
-static void qemu_exit(uint8_t code) { outb(0xF4, code); }
-
-// ---------------------------------------------------------------- serial (COM1)
-
-#define COM1 0x3F8
-
-static void serial_init(void) {
-  outb(COM1 + 1, 0x00);  // no interrupts
-  outb(COM1 + 3, 0x80);  // DLAB on: next two bytes set the divisor
-  outb(COM1 + 0, 0x01);  // 115200 baud
-  outb(COM1 + 1, 0x00);
-  outb(COM1 + 3, 0x03);  // 8 bits, no parity, one stop bit
-  outb(COM1 + 2, 0xC7);  // FIFOs on and cleared
-  outb(COM1 + 4, 0x03);  // DTR, RTS
-}
-
-// With the FIFOs on (a 16550A), an empty transmitter takes 16 bytes: one
-// status read per 16 (under a hypervisor each port access is an exit).
-static void serial_write(const char *s, size_t n) {
-  for (size_t i = 0; i < n;) {
-    while (!(inb(COM1 + 5) & 0x20)) {}  // wait for the transmit FIFO to empty
-    for (size_t end = i + 16; i < n && i < end; i++) outb(COM1, (uint8_t)s[i]);
-  }
-}
+// ---------------------------------------------------------------- runtime hooks
 
 void jsos_serial_puts(const char *s) {
   size_t n = 0;
   while (s[n]) n++;
   uint64_t flags = jsos_irq_save();
-  serial_write(s, n);
+  jsos_serial_write(s, n);
   jsos_irq_restore(flags);
 }
-
-// ---------------------------------------------------------------- runtime hooks
 
 _Noreturn void jsos_trap(const char *msg) {
   jsos_serial_puts("jsos trap: ");
   jsos_serial_puts(msg);
   jsos_serial_puts("\n");
-  qemu_exit(1);
-  halt();
+  jsos_arch_exit(1);
+  jsos_halt();
 }
 
 // Prints ToString(v) as UTF-8 and a newline.
@@ -85,7 +50,7 @@ jsval jsos_intrinsic_print(jsval v) {
   jsos_string_to_utf8(s, buf);
   buf[n] = '\n';
   uint64_t flags = jsos_irq_save();  // agents print too: whole lines
-  serial_write(buf, n + 1);
+  jsos_serial_write(buf, n + 1);
   jsos_irq_restore(flags);
   return JS_UNDEFINED;
 }
@@ -180,18 +145,15 @@ void jsos_platform_free(void *p, size_t bytes) {
 
 // ---------------------------------------------------------------- entry
 
-#define STACK_SIZE KERNEL_STACK_SIZE  // irq.h
-#define STR_(x) #x
-#define STR(x) STR_(x)
-// Not static: _start refers to these by name.
-__attribute__((aligned(16))) uint8_t kernel_stack[STACK_SIZE];
+// Agent 0's (irq.h). Not static: the entries switch to it by name.
+__attribute__((aligned(16))) uint8_t kernel_stack[KERNEL_STACK_SIZE];
 
 // The TLS image (kernel/sections.ld; runtime/src/tls.h).
 extern const uint8_t __tdata_start[], __tdata_end[], __tbss_end[], __tls_align[];
 
 // The first agent's TLS block (its state: runtime/src/value.h JSOS_AGENT),
-// made current: the thread pointer is the FS base. Agent 0 is what runs
-// now (agent.c).
+// made current (cpu.h: the FS base, TPIDR_EL0). Agent 0 is what runs now
+// (agent.c).
 static void tls_init(void **lo, void **hi) {
   struct jsos_tls_image img = {
       __tdata_start, (size_t)(__tdata_end - __tdata_start), (size_t)(__tbss_end - __tdata_start), (size_t)__tls_align};
@@ -199,18 +161,22 @@ static void tls_init(void **lo, void **hi) {
   void *block = jsos_platform_alloc(bytes, align < 4096 ? 4096 : align);
   if (!block) jsos_trap("out of memory (TLS block)");
   uintptr_t tp = jsos_tls_block_init(&img, block);
-  enum { IA32_FS_BASE = 0xC0000100 };
-  __asm__ volatile("wrmsr" ::"c"(IA32_FS_BASE), "a"((uint32_t)tp), "d"((uint32_t)(tp >> 32)));
+  jsos_set_thread_pointer(tp);
   jsos_tls_block_range(&img, tp, lo, hi);
   jsos_agents_init(&img, tp);
 }
 
-// Called by _start on kernel_stack with SSE and AVX enabled.
-__attribute__((used, noreturn)) void kmain(void) {
-  serial_init();
-  jsos_idt_init();
-  const char *err = jsos_limine_boot_info();
-  if (err) jsos_trap(err);
+// The architecture's entry calls this on kernel_stack, with the CPU set up
+// for compiled code (x86-64: SSE and AVX; aarch64: FP/SIMD, the MMU).
+// `boot_info` fills jsos_boot (Limine's: limine_boot.c), or is 0 if the
+// entry did already (the Linux boot protocol's).
+__attribute__((used, noreturn)) void kmain(const char *(*boot_info)(void)) {
+  jsos_serial_init();
+  jsos_arch_init();
+  if (boot_info) {
+    const char *err = boot_info();
+    if (err) jsos_trap(err);
+  }
   if (jsos_boot.warning) {
     jsos_serial_puts("boot: ");
     jsos_serial_puts(jsos_boot.warning);
@@ -222,63 +188,8 @@ __attribute__((used, noreturn)) void kmain(void) {
   jsos_hw_init(jsos_boot.hhdm);
   jsos_machine_init();
   jsos_fb_init();
-  jsos_gc_init(kernel_stack + STACK_SIZE, tls_lo, tls_hi);
+  jsos_gc_init(kernel_stack + KERNEL_STACK_SIZE, tls_lo, tls_hi);
   jsos_main();
-  qemu_exit(0);
-  halt();
+  jsos_arch_exit(0);
+  jsos_halt();
 }
-
-// Limine enters here (interrupts off, no IDT, SSE off). Everything else is
-// compiled for x86-64-v3 and may use AVX, so this part is assembly: check
-// that the CPU has x86-64-v3, enable SSE and AVX, switch to our own stack.
-__asm__(
-    ".text\n"
-    ".global _start\n"
-    "_start:\n"
-    // CPUID.1:ECX needs FMA (12), MOVBE (22), XSAVE (26), AVX (28), F16C (29).
-    "  mov $1, %eax\n"
-    "  cpuid\n"
-    "  and $0x34401000, %ecx\n"
-    "  cmp $0x34401000, %ecx\n"
-    "  jne .Lno_v3\n"
-    // CPUID.7.0:EBX needs BMI1 (3), AVX2 (5), BMI2 (8).
-    "  mov $7, %eax\n"
-    "  xor %ecx, %ecx\n"
-    "  cpuid\n"
-    "  and $0x128, %ebx\n"
-    "  cmp $0x128, %ebx\n"
-    "  jne .Lno_v3\n"
-    // CR0: clear EM (2), set MP (1) and NE (5).
-    "  mov %cr0, %rax\n"
-    "  and $~0x4, %rax\n"
-    "  or $0x22, %rax\n"
-    "  mov %rax, %cr0\n"
-    // CR4: OSFXSR (9), OSXMMEXCPT (10), OSXSAVE (18).
-    "  mov %cr4, %rax\n"
-    "  or $0x40600, %rax\n"
-    "  mov %rax, %cr4\n"
-    // XCR0: x87, SSE and AVX state.
-    "  xor %ecx, %ecx\n"
-    "  xgetbv\n"
-    "  or $7, %eax\n"
-    "  xsetbv\n"
-    "  lea kernel_stack+" STR(STACK_SIZE) "(%rip), %rsp\n"
-    "  xor %ebp, %ebp\n"
-    "  call kmain\n"
-    // Not x86-64-v3: say so on COM1 (unconfigured, which QEMU doesn't mind) and halt.
-    ".Lno_v3:\n"
-    "  lea .Lno_v3_msg(%rip), %rsi\n"
-    "  mov $0x3F8, %dx\n"
-    "1:\n"
-    "  lodsb\n"
-    "  test %al, %al\n"
-    "  jz 2f\n"
-    "  outb %al, %dx\n"
-    "  jmp 1b\n"
-    "2:\n"
-    "  cli\n"
-    "  hlt\n"
-    "  jmp 2b\n"
-    ".section .rodata\n"
-    ".Lno_v3_msg: .asciz \"jsos: this CPU lacks x86-64-v3 (AVX2, BMI2, FMA, ...)\\n\"\n"
-    ".text\n");

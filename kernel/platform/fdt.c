@@ -4,6 +4,7 @@
 // len nameoff value, END_NODE, NOP, END; each 4-byte aligned) and the
 // property names. A node's properties come before its children.
 #include "fdt.h"
+#include "bootinfo.h"
 
 #define FDT_MAGIC 0xd00dfeed
 #define FDT_BEGIN_NODE 1
@@ -45,6 +46,12 @@ const char *jsos_fdt_init(struct jsos_fdt *t, const void *blob, uint32_t max) {
   t->strings = (const char *)b + off_strings;
   t->strings_size = strings_size;
   return 0;
+}
+
+int jsos_fdt_boot_tree(struct jsos_fdt *t) {
+  if (!jsos_boot.dtb) return 0;
+  const void *blob = (const void *)(jsos_boot.dtb + jsos_boot.hhdm);
+  return !jsos_fdt_init(t, blob, jsos_fdt_totalsize(blob));
 }
 
 // ---------------------------------------------------------------- properties

@@ -261,7 +261,8 @@ higher_half:
     mov x30, #0
     mov x0, x19
     bl jsos_linux_boot              // linux_boot.c: fills jsos_boot (bootinfo.h)
-    bl kmain                        // the port's: reads jsos_boot
+    mov x0, #0                      // kmain(boot_info): jsos_boot is filled already
+    bl kmain                        // boot.c
     mov x0, #0x200                  // reason: kmain returned
     b hang
     .ltorg

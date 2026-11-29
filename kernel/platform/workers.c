@@ -77,7 +77,7 @@ jsval jsos_intrinsic_agentWait(jsval vuntil) {
   double until = js_to_number(vuntil);
   uint64_t at = 0;
   if (until < 1e300) {
-    at = jsos_tsc_at(until);
+    at = jsos_ticks_at(until);
     if (!at) at = 1;
   }
   jsos_agent_wait(at, 0);

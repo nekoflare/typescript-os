@@ -2,13 +2,14 @@
 //
 // An agent's state is its TLS block (the runtime's and the compiled
 // modules' variables), its stack, and, while it isn't running, the frame
-// an interrupt left on that stack plus its FP/SIMD registers (XSAVE). Every
-// interrupt ends here (jsos_schedule): the entry stub saved the
-// general-purpose registers on the interrupted agent's stack, and resuming
-// another agent is restoring its FP/SIMD registers, pointing the thread
-// pointer (FS base) at its TLS block and returning its frame for the stub to
-// pop. An agent that waits (jsos_agent_wait) gives the CPU up the same way,
-// with a software interrupt.
+// an interrupt left on that stack plus its FP/SIMD registers (x86-64:
+// XSAVE; aarch64: q0-q31, FPCR, FPSR). Every interrupt ends here
+// (jsos_schedule): the entry stub saved the general-purpose registers on the
+// interrupted agent's stack, and resuming another agent is restoring its
+// FP/SIMD registers, pointing the thread pointer (cpu.h) at its TLS block
+// and returning its frame for the stub to pop. An agent that waits
+// (jsos_agent_wait) gives the CPU up the same way, with a software
+// interrupt (int 0xF0; svc).
 //
 // Agents share no JS values. They talk in messages: bytes (a structured
 // clone, src/clone.ts) queued in the receiver's mailbox, which wakes it.
@@ -17,13 +18,14 @@
 // its own TLS context even when another agent ends it).
 //
 // Policy: the runnable agent with the highest priority runs; equals take
-// turns, a slice each on the LAPIC timer (in TSC-deadline mode, also armed
-// for the earliest deadline an agent waits for). Agent 0 (drivers and the
+// turns, a slice each on the timer (x86-64: the LAPIC's in TSC-deadline
+// mode; aarch64: the generic timer's virtual one), also armed for the
+// earliest deadline an agent waits for. Agent 0 (drivers and the
 // desktop) outranks workers, so a worker that computes for seconds never
 // delays it: an interrupt it waits for switches to it at once. With nothing
 // runnable the idle agent halts the CPU.
 //
-// Built with -mgeneral-regs-only, like irq.c: this runs inside interrupts,
+// Built with -mgeneral-regs-only, like the interrupt entry: this runs inside interrupts,
 // with the interrupted agent's FP/SIMD registers live until they're saved.
 #include "agent.h"
 #include "../../runtime/src/builtins.h"
@@ -31,11 +33,12 @@
 #include "../../runtime/src/gc.h"
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/platform.h"
+#include "cpu.h"
 #include "libc.h"
 #include "irq.h"
 #include "machine.h"
 
-#define XSAVE_MAX 1024
+#define FP_STATE_MAX 1024
 #define AGENT_STACK ((size_t)2 << 20)
 #define IDLE_STACK 16384
 #define SLICE_MS 10
@@ -43,15 +46,15 @@ enum { RUNNABLE, WAITING, DEAD };
 enum { PRIORITY_IDLE = 0, PRIORITY_WORKER = 1, PRIORITY_MAIN = 2 };
 
 typedef struct agent {
-  uint8_t xsave[XSAVE_MAX];  // first: XSAVE wants 64-byte alignment
-  uint64_t rsp;              // its frame, while it isn't running
+  uint8_t fpstate[FP_STATE_MAX];  // first: XSAVE wants 64-byte alignment
+  uint64_t frame;                 // its frame, while it isn't running
   uintptr_t tp;              // its thread pointer
   uint8_t *stack;
   size_t stack_bytes;
   void *tls;  // 0 for agent 0 and idle (not freed)
   size_t tls_bytes;
   int id, state, priority;
-  uint64_t wake_at;  // WAITING: the TSC deadline, or 0
+  uint64_t wake_at;  // WAITING: the deadline (cpu.h ticks), or 0
   int wake_on_irq;   // WAITING: a device interrupt wakes it (a message always does)
   int parent;        // the agent that started it (-1: none)
   int64_t next_timer;  // on the virtual clock: when its next timer is due (µs; -1: none)
@@ -70,18 +73,17 @@ static agent *agents = &agent0;  // all but idle
 static agent *zombies;           // dead, freed once off their stack
 static int next_id = 1;
 static struct jsos_tls_image tls_image;
-static uint64_t slice_end, tsc_hz_cached;
-static uint32_t xsave_bytes;
+static uint64_t slice_end, ticks_hz_cached;
 
 // ---------------------------------------------------------------- the architecture's part
 //
-// The time (rdtsc: the timer's units), saving and restoring an agent's
-// FP/SIMD registers, its thread pointer, the timer, giving the CPU up,
-// idling, and a fresh agent's first frame.
+// Saving and restoring an agent's FP/SIMD registers, the timer, giving the
+// CPU up, idling, and a fresh agent's first frame (the time and the thread
+// pointer are cpu.h's).
 #if defined(__x86_64__)
-#include "io.h"
 #define TSC_DEADLINE_MSR 0x6E0
-#define FS_BASE_MSR 0xC0000100
+
+static uint32_t fp_state_bytes;
 
 static inline void wrmsr(uint32_t msr, uint64_t v) {
   __asm__ volatile("wrmsr" ::"c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory");
@@ -90,16 +92,15 @@ static inline void wrmsr(uint32_t msr, uint64_t v) {
 static void fp_init(void) {
   uint32_t a, b, c, d;
   __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0xD), "c"(0));
-  xsave_bytes = b;  // for what XCR0 enables (boot.c: x87, SSE, AVX)
-  if (xsave_bytes > XSAVE_MAX) jsos_trap("XSAVE area too big");
+  fp_state_bytes = b;  // for what XCR0 enables (x86_64/boot.c: x87, SSE, AVX)
+  if (fp_state_bytes > FP_STATE_MAX) jsos_trap("XSAVE area too big");
 }
-static void fp_save(agent *a) { __asm__ volatile("xsave64 %0" : "+m"(a->xsave) : "a"(7), "d"(0) : "memory"); }
-static void fp_restore(agent *a) { __asm__ volatile("xrstor64 %0" ::"m"(a->xsave), "a"(7), "d"(0) : "memory"); }
-static void set_thread_pointer(uintptr_t tp) { wrmsr(FS_BASE_MSR, tp); }
+static void fp_save(agent *a) { __asm__ volatile("xsave64 %0" : "+m"(a->fpstate) : "a"(7), "d"(0) : "memory"); }
+static void fp_restore(agent *a) { __asm__ volatile("xrstor64 %0" ::"m"(a->fpstate), "a"(7), "d"(0) : "memory"); }
 static void timer_set(uint64_t at) { wrmsr(TSC_DEADLINE_MSR, at); }  // 0 disarms
 static inline void yield(void) { __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory"); }
 
-// A frame as the entry stub (irq.c) leaves it: what iretq resumes.
+// A frame as the entry stub (x86_64/irq.c) leaves it: what iretq resumes.
 typedef struct {
   uint64_t r15, r14, r13, r12, r11, r10, r9, r8, rbp, rdi, rsi, rdx, rcx, rbx, rax;
   uint64_t vector, error;
@@ -111,8 +112,8 @@ typedef struct {
 // MXCSR the default; its first frame resumes `entry` on an empty stack, as
 // if called, with interrupts on.
 static void prepare(agent *a, void (*entry)(void)) {
-  __builtin_memset(a->xsave, 0, sizeof a->xsave);
-  *(uint32_t *)(a->xsave + 24) = 0x1F80;  // MXCSR
+  __builtin_memset(a->fpstate, 0, sizeof a->fpstate);
+  *(uint32_t *)(a->fpstate + 24) = 0x1F80;  // MXCSR
   uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
   frame *f = (frame *)(top - 64 - sizeof(frame));
   __builtin_memset(f, 0, sizeof *f);
@@ -123,14 +124,54 @@ static void prepare(agent *a, void (*entry)(void)) {
   f->rflags = 0x202;  // IF
   f->rsp = top - 8;   // as after a call: 16-aligned plus the return address
   f->ss = ss;
-  a->rsp = (uint64_t)f;
+  a->frame = (uint64_t)f;
 }
 
 static void idle_loop(void) {
   for (;;) __asm__ volatile("sti; hlt" ::: "memory");
 }
+#elif defined(__aarch64__)
+#include "aarch64/frame.h"
+
+// q0-q31, then FPCR and FPSR (aarch64/vectors.S: agent.c can't name them).
+void jsos_aarch64_fp_save(uint8_t *area);
+void jsos_aarch64_fp_restore(const uint8_t *area);
+
+static void fp_init(void) {}
+static void fp_save(agent *a) { jsos_aarch64_fp_save(a->fpstate); }
+static void fp_restore(agent *a) { jsos_aarch64_fp_restore(a->fpstate); }
+_Static_assert(JSOS_FP_STATE_BYTES <= FP_STATE_MAX, "FP/SIMD state");
+
+// The generic timer's virtual timer: it fires when the virtual count
+// (jsos_ticks) reaches CNTV_CVAL_EL0. Its interrupt is a PPI the device
+// tree's /timer names, which the interrupt controller delivers.
+static void timer_set(uint64_t at) {
+  if (!at) {
+    __asm__ volatile("msr cntv_ctl_el0, xzr; isb" ::: "memory");  // disabled
+    return;
+  }
+  __asm__ volatile("msr cntv_cval_el0, %0; msr cntv_ctl_el0, %1; isb" ::"r"(at), "r"(1ull) : "memory");  // enabled, unmasked
+}
+static inline void yield(void) { __asm__ volatile("svc #0" ::: "memory"); }
+
+// A fresh agent's registers: everything zero (FP/SIMD too: FPCR 0 is
+// round to nearest, no traps); its first frame resumes `entry` at EL1 on
+// SP_EL1, the stack empty above the frame, with interrupts on.
+static void prepare(agent *a, void (*entry)(void)) {
+  __builtin_memset(a->fpstate, 0, sizeof a->fpstate);
+  uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
+  jsos_frame *f = (jsos_frame *)(top - sizeof(jsos_frame));
+  __builtin_memset(f, 0, sizeof *f);
+  f->elr = (uint64_t)entry;
+  f->spsr = JSOS_SPSR_EL1H;
+  a->frame = (uint64_t)f;
+}
+
+static void idle_loop(void) {
+  for (;;) __asm__ volatile("wfi" ::: "memory");
+}
 #else
-#error "agent.c: this architecture's time, FP/SIMD save and restore, thread pointer, timer, yield, idle and first frame"
+#error "agent.c: this architecture's FP/SIMD save and restore, timer, yield, idle and first frame"
 #endif
 
 void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
@@ -219,9 +260,9 @@ static void arm_timer(uint64_t now) {
 
 uint64_t jsos_schedule(uint64_t f, int timer) {
   agent *cur = current;
-  cur->rsp = f;
+  cur->frame = f;
   reap();
-  uint64_t now = rdtsc();
+  uint64_t now = jsos_ticks();
   int woke_waiter = 0;
   for (agent *a = agents; a; a = a->next)
     if (a->state == WAITING && a->wake_at && a->wake_at <= now) {
@@ -234,18 +275,18 @@ uint64_t jsos_schedule(uint64_t f, int timer) {
   if (next != cur) {
     fp_save(cur);
     fp_restore(next);
-    if (next->tp != cur->tp) set_thread_pointer(next->tp);
+    if (next->tp != cur->tp) jsos_set_thread_pointer(next->tp);
     current = next;
-    if (!tsc_hz_cached) tsc_hz_cached = jsos_tsc_hz();
-    slice_end = now + tsc_hz_cached / 1000 * SLICE_MS;
+    if (!ticks_hz_cached) ticks_hz_cached = jsos_ticks_hz();
+    slice_end = now + ticks_hz_cached / 1000 * SLICE_MS;
   }
   arm_timer(now);
-  return next->rsp;
+  return next->frame;
 }
 
 void jsos_agent_wait(uint64_t deadline, int on_irq) {
   uint64_t flags = jsos_irq_save();
-  if (current->mail || (on_irq && jsos_irq_any_pending()) || (deadline && deadline <= rdtsc())) {
+  if (current->mail || (on_irq && jsos_irq_any_pending()) || (deadline && deadline <= jsos_ticks())) {
     jsos_irq_restore(flags);
     return;
   }
@@ -450,9 +491,9 @@ int jsos_agent_kill(int id) {
   kill_children(id);
   // Its runtime's variables are in its TLS block: borrow it to give its
   // heap back. It isn't running, so its stack can go at once too.
-  set_thread_pointer(a->tp);
+  jsos_set_thread_pointer(a->tp);
   teardown();
-  set_thread_pointer(current->tp);
+  jsos_set_thread_pointer(current->tp);
   jsos_platform_free(a->stack, a->stack_bytes);
   jsos_platform_free(a->tls, a->tls_bytes);
   jsos_platform_free(a, 4096);

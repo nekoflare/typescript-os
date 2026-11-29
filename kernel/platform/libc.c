@@ -1,15 +1,14 @@
 // The few libc functions clang emits calls to even with -ffreestanding, and
-// a heap (malloc/free). The mem* functions are written with `rep movsb/stosb`
-// (fast with ERMS on x86-64-v3 CPUs), so the compiler can't turn their loops
-// back into calls to themselves.
+// a heap (malloc/free). The mem* functions are assembly, so the compiler
+// can't turn their loops back into calls to themselves: `rep movsb/stosb`
+// on x86-64 (fast with ERMS on x86-64-v3 CPUs), 16 bytes a step on aarch64
+// (unaligned is fine: the kernel's memory is Normal memory).
 #include <stddef.h>
 #include "../../runtime/src/platform.h"
 #include "agent.h"
 #include "libc.h"
 
-#if !defined(__x86_64__)
-#error "libc.c: memcpy, memset and memmove for this architecture (loops the compiler won't make calls of)"
-#endif
+#if defined(__x86_64__)
 
 void *memcpy(void *restrict dst, const void *restrict src, size_t n) {
   void *d = dst;
@@ -31,6 +30,87 @@ void *memmove(void *dst, const void *src, size_t n) {
   __asm__ volatile("std; rep movsb; cld" : "+D"(d), "+S"(s), "+c"(n) : : "memory");
   return dst;
 }
+
+#elif defined(__aarch64__)
+
+// memcpy(x0 dst, x1 src, x2 n): 16 bytes at a time, then the rest by bytes.
+// Forwards, so memmove takes it whenever dst is below src.
+__asm__(
+    ".text\n"
+    ".globl memcpy\n"
+    "memcpy:\n"
+    "  mov x3, x0\n"
+    "  cmp x2, #16\n"
+    "  b.lo 2f\n"
+    "1:\n"
+    "  ldp x4, x5, [x1], #16\n"
+    "  stp x4, x5, [x3], #16\n"
+    "  sub x2, x2, #16\n"
+    "  cmp x2, #16\n"
+    "  b.hs 1b\n"
+    "2:\n"
+    "  cbz x2, 4f\n"
+    "3:\n"
+    "  ldrb w4, [x1], #1\n"
+    "  strb w4, [x3], #1\n"
+    "  subs x2, x2, #1\n"
+    "  b.ne 3b\n"
+    "4:\n"
+    "  ret\n"
+    // memset(x0 dst, w1 c, x2 n): the byte in all eight of a register.
+    ".globl memset\n"
+    "memset:\n"
+    "  mov x3, x0\n"
+    "  and x1, x1, #0xff\n"
+    "  orr x1, x1, x1, lsl #8\n"
+    "  orr x1, x1, x1, lsl #16\n"
+    "  orr x1, x1, x1, lsl #32\n"
+    "  cmp x2, #16\n"
+    "  b.lo 2f\n"
+    "1:\n"
+    "  stp x1, x1, [x3], #16\n"
+    "  sub x2, x2, #16\n"
+    "  cmp x2, #16\n"
+    "  b.hs 1b\n"
+    "2:\n"
+    "  cbz x2, 4f\n"
+    "3:\n"
+    "  strb w1, [x3], #1\n"
+    "  subs x2, x2, #1\n"
+    "  b.ne 3b\n"
+    "4:\n"
+    "  ret\n"
+    // memmove(x0 dst, x1 src, x2 n): memcpy unless dst overlaps src from
+    // above; then backwards, from the end.
+    ".globl memmove\n"
+    "memmove:\n"
+    "  cmp x0, x1\n"
+    "  b.ls memcpy\n"
+    "  add x4, x1, x2\n"
+    "  cmp x0, x4\n"
+    "  b.hs memcpy\n"
+    "  add x3, x0, x2\n"
+    "  cmp x2, #16\n"
+    "  b.lo 2f\n"
+    "1:\n"
+    "  ldp x5, x6, [x4, #-16]!\n"
+    "  stp x5, x6, [x3, #-16]!\n"
+    "  sub x2, x2, #16\n"
+    "  cmp x2, #16\n"
+    "  b.hs 1b\n"
+    "2:\n"
+    "  cbz x2, 4f\n"
+    "3:\n"
+    "  ldrb w5, [x4, #-1]!\n"
+    "  strb w5, [x3, #-1]!\n"
+    "  subs x2, x2, #1\n"
+    "  b.ne 3b\n"
+    "4:\n"
+    "  ret\n");
+
+#else
+#error "libc.c: memcpy, memset and memmove for this architecture (loops the compiler won't make calls of)"
+#endif
 
 size_t strlen(const char *s) {
   size_t n = 0;

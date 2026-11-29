@@ -31,6 +31,9 @@ struct jsos_fdt_node {
 // at most `max` bytes mapped: 0, or what's wrong.
 const char *jsos_fdt_init(struct jsos_fdt *t, const void *blob, uint32_t max);
 uint32_t jsos_fdt_totalsize(const void *blob);  // from the header alone (0 if it isn't one)
+// The tree the bootloader gave (jsos_boot.dtb, through the direct map): 1
+// if there is one and it's sound.
+int jsos_fdt_boot_tree(struct jsos_fdt *t);
 
 // Calls visit for every node, parents before children, until it returns
 // nonzero (which the walk returns; 0 when it saw them all, -1 if the tree is

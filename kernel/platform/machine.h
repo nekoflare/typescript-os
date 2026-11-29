@@ -4,15 +4,15 @@
 
 #include <stdint.h>
 
-// Calibrates the TSC and reads the RTC. Early: everything else may use time.
+// The tick counter's rate, the RTC. Early: everything else may use time.
 void jsos_machine_init(void);
 // Milliseconds since jsos_machine_init.
 double jsos_time_ms(void);
-// The TSC's value at `ms` milliseconds since boot (as jsos_time_ms counts).
-uint64_t jsos_tsc_at(double ms);
-// TSC ticks a second (calibrated by jsos_machine_init).
-uint64_t jsos_tsc_hz(void);
-// Usable RAM in bytes (boot.c sets it from Limine's memory map).
+// The tick count (cpu.h jsos_ticks) at `ms` milliseconds since boot (as jsos_time_ms counts).
+uint64_t jsos_ticks_at(double ms);
+// Ticks a second.
+uint64_t jsos_ticks_hz(void);
+// Usable RAM in bytes (boot.c sets it from the memory map).
 extern uint64_t jsos_usable_memory;
 
 #endif

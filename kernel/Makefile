@@ -33,7 +33,14 @@ LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls
-PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw irq agent workers wad images
+# The platform layer: what any architecture builds, and platform/ARCH/'s
+# own part (arch.h, cpu.h). aarch64's device drivers (serial, gic, rtc,
+# fw_cfg) are #errors still: TODO.md.
+PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw agent workers wad images
+PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine
+PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu \
+	aarch64/serial aarch64/gic aarch64/rtc aarch64/fw_cfg
+PLATFORM_riscv64 :=
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
@@ -116,7 +123,7 @@ LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000
 # `cargo test` (compiler/tests/boot.rs) passes its own jsosc and no-op BUILD_JSOSC.
 JSOSC ?= ../compiler/target/debug/jsosc
 BUILD_JSOSC ?= cargo build --quiet --manifest-path ../compiler/Cargo.toml
-RUNTIME_OBJS := $(RUNTIME:%=$(B)/runtime/%.o) $(PLATFORM:%=$(B)/platform/%.o)
+RUNTIME_OBJS := $(RUNTIME:%=$(B)/runtime/%.o) $(PLATFORM:%=$(B)/platform/%.o) $(PLATFORM_$(ARCH):%=$(B)/platform/%.o)
 OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%.o) $(B)/main.o
 
 CASES_DIR := ../tests/cases
@@ -223,7 +230,11 @@ fonts/windows/%.ttf: FORCE
 FORCE:
 $(B)/platform/font.o: $(SEGOE_FILES)
 
-$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/*) $(wildcard ../runtime/src/*.h)
+$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/*) $(wildcard ../runtime/src/*.h)
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) -c $< -o $@
+
+$(B)/platform/%.o: platform/%.S $(wildcard platform/*.h platform/$(ARCH)/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
@@ -238,8 +249,9 @@ $(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h') $(wi
 	$(CLANGXX) $(CXXFLAGS) -c $< -o $@
 
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
-# doubles in XMM registers: irq.c mustn't touch them.
-$(B)/platform/irq.o $(B)/platform/agent.o: CFLAGS += -mgeneral-regs-only
+# doubles in FP/SIMD registers the entry doesn't save: the C it runs mustn't
+# touch them.
+$(B)/platform/x86_64/irq.o $(B)/platform/aarch64/exceptions.o $(B)/platform/agent.o: CFLAGS += -mgeneral-regs-only
 
 # Limine's binary release, pinned and checked; its `limine` tool (for
 # bios-install) is built from the limine.c it ships.
@@ -285,7 +297,7 @@ else
 # memory is Device memory, where unaligned accesses fault.
 IMAGE_OBJS := $(B)/platform/image.o
 ifeq ($(ARCH),aarch64)
-IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/mmu.o $(B)/platform/aarch64/linux_boot.o
+IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/linux_boot.o
 READELF ?= llvm-readelf
 NM ?= llvm-nm
 MMU_OFF_SYMBOLS := __boot_tables __boot_tables_end __image_start __rodata_start __data_start __boot_end \
