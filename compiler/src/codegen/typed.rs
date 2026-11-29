@@ -530,6 +530,10 @@ const TA_TYPES: &[(&str, bool)] = &[
     ("float", false), ("double", false),
 ];
 const UINT8_CLAMPED: u64 = 2;
+/// The kinds a body gets a copy of its own for (`versioned_body`): not
+/// Int8Array or Uint8ClampedArray, which hardly anything uses; those take
+/// the copy with dynamic views.
+const KIND_COPIES: &[u64] = &[1, 3, 4, 5, 6, FLOAT32, FLOAT64];
 const FLOAT32: u64 = 7;
 const FLOAT64: u64 = 8;
 /// Byte offsets in an object cell (runtime/src/object.h).
@@ -834,7 +838,7 @@ impl<'s> Compiler<'s> {
     /// are typed arrays and the numbers are numbers, a copy with views and
     /// with the numbers unboxed (and the numeric analysis redone assuming
     /// them): one per kind when all views share one (small functions only:
-    /// there are nine), else one with dynamic views. Otherwise the generic copy.
+    /// there are seven, `KIND_COPIES`), else one with dynamic views. Otherwise the generic copy.
     pub(super) fn versioned_body(
         &mut self,
         cx: &mut FnCtx,
@@ -894,10 +898,10 @@ impl<'s> Compiler<'s> {
             let uniform = cx.fb.label("typed.uniform");
             cx.fb.terminate(&format!("br i1 {same}, label %{uniform}, label %{dynamic}"));
             cx.fb.block(&uniform);
-            let labels: Vec<String> = (0..=FLOAT64).map(|k| cx.fb.label(&format!("typed.kind{k}"))).collect();
-            let cases: Vec<String> = (0..FLOAT64).map(|k| format!("i64 {k}, label %{}", labels[k as usize])).collect();
-            cx.fb.terminate(&format!("switch i64 {k0}, label %{} [ {} ]", labels[FLOAT64 as usize], cases.join(" ")));
-            versions.extend(labels.into_iter().enumerate().map(|(k, l)| (l, Some(k as u64))));
+            let labels: Vec<(String, u64)> = KIND_COPIES.iter().map(|&k| (cx.fb.label(&format!("typed.kind{k}")), k)).collect();
+            let cases: Vec<String> = labels.iter().map(|(l, k)| format!("i64 {k}, label %{l}")).collect();
+            cx.fb.terminate(&format!("switch i64 {k0}, label %{dynamic} [ {} ]", cases.join(" ")));
+            versions.extend(labels.into_iter().map(|(l, k)| (l, Some(k))));
         } else {
             cx.fb.terminate(&format!("br label %{dynamic}"));
         }
