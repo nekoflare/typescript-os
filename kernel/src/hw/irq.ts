@@ -4,6 +4,9 @@
 // vector arrived: handlers run from the event loop (dispatch, in the Host's
 // poll), as ordinary code, where they may allocate, throw and render.
 //
+// PCI devices' message-signalled interrupts (MSI, MSI-X) get a vector of
+// their own each (onMsi, through msi.ts), with no IOAPIC in between.
+//
 //   const kbd = onIsaIrq(1, "keyboard", () => ps2.service());
 //   kbd.mask(); kbd.unmask(); kbd.free();
 import { irqController, irqEnable, irqLevel, irqTake, print } from "jsos:intrinsics";
@@ -44,7 +47,12 @@ type Entry = {
   chip: IoApicChip | null;
   pin: number;
   level: boolean;
+  /** For message-signalled ones: masking is the device's (msi.ts), and so is turning it off when freed. */
+  msi: MsiOps | null;
 };
+
+/** What a message-signalled interrupt's Line does at the device. */
+export type MsiOps = { mask(masked: boolean): void; release(): void };
 
 let lapic: LocalApic | null = null;
 let madt: Madt | null = null;
@@ -60,9 +68,11 @@ function line(e: Entry, handler: () => void): Line {
     count: () => e.count,
     mask: () => {
       if (e.chip) e.chip.mask(e.pin, true);
+      if (e.msi) e.msi.mask(true);
     },
     unmask: () => {
       if (e.chip) e.chip.mask(e.pin, false);
+      if (e.msi) e.msi.mask(false);
     },
     free: () => {
       const i = e.handlers.indexOf(handler);
@@ -72,6 +82,7 @@ function line(e: Entry, handler: () => void): Line {
         e.chip.mask(e.pin, true);
         irqLevel(e.vector, 0, 0);
       }
+      if (e.msi) e.msi.release();
       entries[e.vector] = undefined;
     },
   };
@@ -83,7 +94,7 @@ function freeVector(): number {
 }
 
 function claim(vector: number, name: string, source: string, handler: () => void): Entry {
-  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false };
+  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false, msi: null };
   entries[vector] = e;
   return e;
 }
@@ -141,6 +152,20 @@ export function onGsi(gsi: number, trigger: Trigger, polarity: Polarity, name: s
   irqLevel(e.vector, e.level ? chip.address : 0, e.pin);
   chip.route(e.pin, e.vector, trigger, polarity, lapic.id(), false);
   return line(e, handler);
+}
+
+/**
+ * A vector for a message-signalled interrupt (PCI MSI or MSI-X: msi.ts
+ * programs the device): the device raises it by writing `data` to
+ * `address`. Edge-triggered and fixed delivery, to this CPU's local APIC;
+ * the Line masks and frees through `ops`, at the device.
+ */
+export function onMsi(name: string, source: string, ops: MsiOps, handler: () => void): { line: Line; address: number; data: number } {
+  if (lapic === null) throw new Error("interrupts aren't running");
+  const e = claim(freeVector(), name, source, handler);
+  e.msi = ops;
+  // Destination ID in bits 19:12, physical mode, no redirection hint.
+  return { line: line(e, handler), address: 0xfee00000 + lapic.id() * 4096, data: e.vector };
 }
 
 /** Routes ISA IRQ `irq` (through the MADT's overrides) to `handler`. */
