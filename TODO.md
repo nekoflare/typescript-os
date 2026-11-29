@@ -46,6 +46,17 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Only JS exceptions: a CPU fault or panic in the C platform still goes to serial and stops.
 - [ ] The error line is the exception's message, not a VxD-style `0E : 016F : BFF9B3D4` address.
 
+## Doom
+
+- [x] Doom (`shell/apps/doom.tsx`, the `doom` app): the doom-in-typescript engine (`kernel/src/doom/`, its README says where from and what changed) on the shareware DOOM1.WAD v1.9 (`kernel/wads/doom1.wad`, SHA-256 1D7D43BE…C771, embedded by `platform/wad.c`, the `doomWad` intrinsic), 640x480 (320x200 stretched to 4:3), 35 tics a second by `timeNow`: title screen, menus (with Escape over a paused game), E1M1-E1M9 with the status bar, automap (Tab), intermissions, the finale, death and rebirth, the damage/pickup/radiation palettes. Keys: W/S or arrows move, Left/Right turn, A/D or ,/. strafe, Shift runs, Ctrl/F/left button fire, Space/E use, 1-7 weapons. Desktop icon: a 1994 DOOM.ICO from idgames (`graphics/doomicon.zip`), 32x32 only, which `fb.ts` now halves for 16-pixel places
+- [ ] Written without a build: never compiled by jsosc or run in QEMU. Speed of the renderer under jsosc unknown; the first open parses the whole IWAD synchronously (the desktop stalls meanwhile)
+- [ ] The IWAD is in the kernel's .rodata: if anything in the engine writes into a lump it faults (nothing should)
+- [ ] No sound or music (no sound device; upstream's mixer and OPL music driver, `launcher/win32Audio.ts`, `oplMusicDriver.ts`, weren't ported)
+- [ ] Missing from upstream's host or not wired: demos on the title screen, save/load (no disk), the options menu's sliders and toggles (drawn, do nothing), screen size/detail, messages on the HUD ("Picked up a clip"), cheats, mouse turning (no pointer lock), the death view turning to the killer, the automap's zoom/follow keys
+- [ ] `Object.freeze` is an identity function in the engine's `jsos.ts` (jsOS has none); `Math.tan` a constant; private `#names` renamed: drop these when jsOS has them
+- [ ] Freedoom (BSD) would be a freer IWAD; untried: the engine targets DOOM1.WAD, and its renderer keeps vanilla's limits, which some Freedoom levels may exceed
+- [ ] Held keys are cleared only by key-up: if the window loses focus with a key down, it stays down until pressed again
+
 ## System Properties (Device Manager)
 
 - [x] Windows 95's System Properties (`shell/apps/devices.tsx`, the `devices` app): General, Device Manager, Hardware Profiles and Performance tabs (paint/widgets.tsx's `TabControl`), OK/Cancel. Device Manager shows hw/device.ts's tree by type (Windows 95's classes, plus 98's Human Interface Devices, USB and 2000's Processors; `classify` maps ACPI IDs, PCI classes and USB interfaces to them, Windows' names for COM/LPT ports) or by connection (the tree as it is), as a tree view with dotted lines, +/- boxes, the keyboard (arrows, +/-, Home/End, Page Up/Down, Enter) and a scroll bar; classes with a device that has a problem start open and the device gets the yellow ! mark. Properties: a device's General (type, manufacturer, hardware version, status), Driver and Resources (Windows' resource names and formats, conflicts with other devices outside motherboard reservations) pages; Computer's View Resources (IRQ/DMA/I/O/memory and who uses each). Remove unbinds the driver (and its children's) and hides them until Refresh, which binds drivers again. Icons: Windows 98's device class icons (`icons/dev_*.ico`, the same pictures as 95's), 16- and 32-pixel 16-color frames kept

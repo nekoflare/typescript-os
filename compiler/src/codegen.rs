@@ -74,6 +74,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbTouch", 4),
     ("fbDirty", 0),
     ("fbIconFile", 1),
+    // kernel/platform/wad.c
+    ("doomWad", 0),
     // kernel/platform/layout.cpp: Yoga
     ("layoutNew", 1),
     ("layoutFree", 1),

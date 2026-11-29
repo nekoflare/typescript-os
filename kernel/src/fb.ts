@@ -544,6 +544,8 @@ export const ICONS = [
   "shutdown",
   "paint",
   "pipes",
+  // A Doom icon from 1994 (idgames graphics/doomicon.zip): 32x32 only
+  "doom",
   // Device Manager's device classes (Windows 98's, the same pictures as 95's)
   "dev_computer",
   "dev_cdrom",
@@ -642,6 +644,14 @@ function strike(id: number, big: number): Uint32Array | null {
   if (s === undefined) {
     const file = fbIconFile(id);
     s = file === undefined ? null : decodeIcon(file, big ? 32 : 16);
+    if (s === null && !big) {
+      // A 32x32-only icon (Windows 3.1's, like DOOM.ICO): every other pixel.
+      const s32 = strike(id, 1);
+      if (s32 !== null) {
+        s = new Uint32Array(16 * 16);
+        for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) s[y * 16 + x] = s32[y * 64 + x * 2];
+      }
+    }
     strikes[id][big] = s;
   }
   return s;
