@@ -25,6 +25,8 @@ enum jsos_object_class {
   JSOS_CLASS_TYPEDARRAY = 13,   // typedarray.c; OBJ_LENGTH is its length in elements
   JSOS_CLASS_PROMISE = 14,      // promise.c
   JSOS_CLASS_GENERATOR = 15,    // generator.c
+  JSOS_CLASS_ASYNC_GENERATOR = 16,  // asyncgen.c
+  JSOS_CLASS_ASYNC_FROM_SYNC = 17,  // asyncgen.c: a sync iterator made async
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside
@@ -254,12 +256,15 @@ enum {
   JSOS_FN_ASYNC = 8,
   // A generator function (generator.c): its [[Prototype]] is
   // %GeneratorFunction.prototype%, and it has a `prototype` (made on first
-  // use) that generator objects inherit from.
+  // use) that generator objects inherit from. With JSOS_FN_ASYNC, an async
+  // generator function (asyncgen.c), the same with Async in the names.
   JSOS_FN_GENERATOR = 16,
 };
-extern jsval jsos_proto_async_function, jsos_proto_generator_function;
-// A new object inheriting from %GeneratorPrototype% (a generator function's `prototype`).
+extern jsval jsos_proto_async_function, jsos_proto_generator_function, jsos_proto_async_generator_function;
+// A new object inheriting from %GeneratorPrototype% or %AsyncGeneratorPrototype%
+// (a generator function's `prototype`).
 jsval jsos_generator_prototype_for(void);
+jsval jsos_async_generator_prototype_for(void);
 
 static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
   return (const jsos_fn_desc *)(uintptr_t)jsos_slots(f)[FN_DESC];

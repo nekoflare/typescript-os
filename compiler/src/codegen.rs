@@ -199,6 +199,21 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare void @jsos_generator_throw(ptr, i64) noreturn",
     "declare i64 @jsos_yield_star_iterator(i64)",
     "declare i64 @jsos_iterator_next_method(i64)",
+    // Async generators and async iteration (runtime/src/asyncgen.c).
+    "declare i64 @jsos_async_generator_start(ptr, i64)",
+    "declare i32 @jsos_async_generator_yield(ptr, i64)",
+    "declare void @jsos_async_generator_complete(ptr, i64)",
+    "declare void @jsos_async_generator_fail(ptr, i64)",
+    "declare i64 @jsos_async_iterator(i64, ptr)",
+    "declare i64 @jsos_async_next_call(i64, i64)",
+    "declare i64 @jsos_async_iter_value(i64)",
+    "declare i64 @jsos_async_close_start(i64)",
+    "declare i64 @jsos_async_close_quietly_start(i64)",
+    "declare void @jsos_async_close_check(i64)",
+    "declare i64 @jsos_async_star_call(i64, i64, i64, i64)",
+    "declare i32 @jsos_iter_result_done(i64)",
+    "declare i64 @jsos_iter_result_value(i64)",
+    "declare void @jsos_throw_no_throw_method() noreturn",
     "declare i64 @jsos_yield_star_step(ptr, i64, i64, i64, i64)",
     "declare token @llvm.coro.id(i32, ptr, ptr, ptr)",
     "declare i64 @llvm.coro.size.i64()",
@@ -620,6 +635,8 @@ enum Cleanup {
     /// Close this for-of iterator (IteratorClose).
     /// for...of's iterator (or array) and its position slot (jsos_for_of_start).
     CloseIterator(String, String),
+    /// Close this for-await iterator (AsyncIteratorClose: awaits return()).
+    AsyncCloseIterator(String),
 }
 
 /// A finally block. Code reaching it records why in `kind` (one of the
@@ -804,6 +821,7 @@ struct PatternIter {
 enum CoroKind {
     Async,
     Generator,
+    AsyncGenerator,
 }
 
 /// An async function's or generator's coroutine (see "async functions").
@@ -1245,9 +1263,6 @@ impl<'s> Compiler<'s> {
         name: &str,
         ir_name: Option<String>,
     ) -> Result<(String, Vec<Binding>)> {
-        if src.generator && src.is_async {
-            return err(src.span, "async generators are not supported yet");
-        }
         let code = ir_name.unwrap_or_else(|| {
             let clean: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '$').collect();
             // Reserve the number now: nested functions are compiled (and
@@ -1267,7 +1282,7 @@ impl<'s> Compiler<'s> {
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
         if src.generator {
-            self.coro_begin(&mut cx, CoroKind::Generator);
+            self.coro_begin(&mut cx, if src.is_async { CoroKind::AsyncGenerator } else { CoroKind::Generator });
         } else if src.is_async {
             self.async_prologue(&mut cx);
         }
@@ -1564,6 +1579,12 @@ impl<'s> Compiler<'s> {
             match cx.cleanups[i].clone() {
                 Cleanup::Handler(h, _) => self.leave_try(cx, &h),
                 Cleanup::CloseIterator(it, pos) => cx.fb.emit(&format!("call void @jsos_for_of_close(i64 {it}, ptr {pos})")),
+                Cleanup::AsyncCloseIterator(it) => {
+                    // The handlers inside were left already: an await here re-arms only those outside.
+                    let inside = cx.cleanups.split_off(i);
+                    self.async_close(cx, &it);
+                    cx.cleanups.extend(inside);
+                }
                 Cleanup::Finally(fi) => {
                     let kind = match exit {
                         Exit::Return(v) => {
@@ -1599,7 +1620,11 @@ impl<'s> Compiler<'s> {
             Exit::Return(v) => match cx.coro.clone() {
                 // The handlers (the body's own included) are unlinked by now.
                 Some(coro) => {
-                    let f = if coro.kind == CoroKind::Generator { "jsos_generator_return" } else { "jsos_async_resolve" };
+                    let f = match coro.kind {
+                        CoroKind::Generator => "jsos_generator_return",
+                        CoroKind::AsyncGenerator => "jsos_async_generator_complete",
+                        CoroKind::Async => "jsos_async_resolve",
+                    };
                     cx.fb.emit(&format!("call void @{f}(ptr {}, i64 {v})", coro.hdl));
                     cx.fb.terminate(&format!("br label %{}", coro.ret));
                 }
@@ -1625,6 +1650,169 @@ impl<'s> Compiler<'s> {
     // function's handlers before suspending, and after resuming re-arms each
     // one, outermost first, with a fresh jsos_setjmp that lands where the
     // original did.
+
+    // ---------------------------------------------------------------- async generators
+    //
+    // Both: awaits as async functions do; yields as generators do, but each
+    // request (next/return/throw) comes with a promise and waits in a queue
+    // (runtime/src/asyncgen.c). `yield v` awaits v, settles the oldest
+    // request, and suspends only if no other is waiting. Resumed with
+    // return, it awaits the value first; `return x` awaits x.
+
+    fn async_yield(&mut self, cx: &mut FnCtx, coro: &Coro, v: &str, span: Span) -> Result<String> {
+        let v = self.await_value(cx, v, span)?;
+        self.async_yield_raw(cx, coro, &v);
+        let hdl = coro.hdl.clone();
+        let mode = cx.fb.value(&format!("call i64 @jsos_resume_mode(ptr {hdl})"));
+        let rv = cx.fb.value(&format!("call i64 @jsos_resume_value(ptr {hdl})"));
+        let throw_l = cx.fb.label("resume.throw");
+        let return_l = cx.fb.label("resume.return");
+        let next_l = cx.fb.label("resume.next");
+        cx.fb.terminate(&format!("switch i64 {mode}, label %{next_l} [i64 {RESUME_THROW}, label %{throw_l} i64 {RESUME_RETURN}, label %{return_l}]"));
+        cx.fb.block(&throw_l);
+        cx.fb.emit(&format!("call void @jsos_throw(i64 {rv})"));
+        cx.fb.terminate("unreachable");
+        cx.fb.block(&return_l);
+        let awaited = self.await_value(cx, &rv, span)?;
+        self.exit(cx, 0, Exit::Return(awaited));
+        cx.fb.block(&next_l);
+        Ok(rv)
+    }
+
+    /// AsyncGeneratorYield of v (awaited already): suspends unless a request is waiting.
+    fn async_yield_raw(&mut self, cx: &mut FnCtx, coro: &Coro, v: &str) {
+        let s = cx.fb.value(&format!("call i32 @jsos_async_generator_yield(ptr {}, i64 {v})", coro.hdl));
+        let must = cx.fb.value(&format!("icmp ne i32 {s}, 0"));
+        let suspend_l = cx.fb.label("ayield.suspend");
+        let ready_l = cx.fb.label("ayield.ready");
+        cx.fb.terminate(&format!("br i1 {must}, label %{suspend_l}, label %{ready_l}"));
+        cx.fb.block(&suspend_l);
+        self.suspend(cx, coro);
+        cx.fb.terminate(&format!("br label %{ready_l}"));
+        cx.fb.block(&ready_l);
+    }
+
+    /// Async `yield*`: as yield*, but through the async iterator protocol,
+    /// each inner result awaited, the inner values yielded without another
+    /// await (14.4.14).
+    fn async_yield_star(&mut self, cx: &mut FnCtx, coro: &Coro, iterable: &str, span: Span) -> Result<String> {
+        let hdl = coro.hdl.clone();
+        let what = self.module.cstring("");
+        let it = cx.fb.value(&format!("call i64 @jsos_async_iterator(i64 {iterable}, ptr {what})"));
+        let next = cx.fb.value(&format!("call i64 @jsos_iterator_next_method(i64 {it})"));
+        let mode = cx.fb.alloca("astar.mode");
+        let received = cx.fb.alloca("astar.received");
+        let result = cx.fb.alloca("astar.result");
+        cx.fb.emit(&format!("store i64 0, ptr {mode}"));
+        cx.fb.emit(&format!("store i64 {}, ptr {received}", c(UNDEFINED)));
+        let step_l = cx.fb.label("astar.step");
+        let missing_l = cx.fb.label("astar.missing");
+        let called_l = cx.fb.label("astar.called");
+        let no_throw_l = cx.fb.label("astar.no_throw");
+        let no_return_l = cx.fb.label("astar.no_return");
+        let end_l = cx.fb.label("astar.end");
+        cx.fb.block(&step_l);
+        let m = cx.fb.value(&format!("load i64, ptr {mode}"));
+        let r = cx.fb.value(&format!("load i64, ptr {received}"));
+        let res = cx.fb.value(&format!("call i64 @jsos_async_star_call(i64 {it}, i64 {next}, i64 {m}, i64 {r})"));
+        let missing = cx.fb.value(&format!("icmp eq i64 {res}, {}", c(HOLE)));
+        cx.fb.terminate(&format!("br i1 {missing}, label %{missing_l}, label %{called_l}"));
+        // No throw (close the inner iterator, then a TypeError) or no return (return from here).
+        cx.fb.block(&missing_l);
+        let is_throw = cx.fb.value(&format!("icmp eq i64 {m}, {RESUME_THROW}"));
+        cx.fb.terminate(&format!("br i1 {is_throw}, label %{no_throw_l}, label %{no_return_l}"));
+        cx.fb.block(&no_throw_l);
+        self.async_close(cx, &it);
+        cx.fb.emit("call void @jsos_throw_no_throw_method()");
+        cx.fb.terminate("unreachable");
+        cx.fb.block(&no_return_l);
+        let rv = self.await_value(cx, &r, span)?;
+        self.exit(cx, 0, Exit::Return(rv));
+        // The inner result, awaited.
+        cx.fb.block(&called_l);
+        let inner = self.await_value(cx, &res, span)?;
+        let done = cx.fb.value(&format!("call i32 @jsos_iter_result_done(i64 {inner})"));
+        let val = cx.fb.value(&format!("call i64 @jsos_iter_result_value(i64 {inner})"));
+        let is_done = cx.fb.value(&format!("icmp ne i32 {done}, 0"));
+        let done_l = cx.fb.label("astar.done");
+        let yield_l = cx.fb.label("astar.yield");
+        cx.fb.terminate(&format!("br i1 {is_done}, label %{done_l}, label %{yield_l}"));
+        cx.fb.block(&done_l);
+        let m = cx.fb.value(&format!("load i64, ptr {mode}"));
+        let was_return = cx.fb.value(&format!("icmp eq i64 {m}, {RESUME_RETURN}"));
+        let done_return_l = cx.fb.label("astar.done_return");
+        let done_value_l = cx.fb.label("astar.done_value");
+        cx.fb.terminate(&format!("br i1 {was_return}, label %{done_return_l}, label %{done_value_l}"));
+        cx.fb.block(&done_return_l);
+        let rv = self.await_value(cx, &val, span)?;
+        self.exit(cx, 0, Exit::Return(rv));
+        cx.fb.block(&done_value_l);
+        cx.fb.emit(&format!("store i64 {val}, ptr {result}"));
+        cx.fb.terminate(&format!("br label %{end_l}"));
+        // Not done: yield its value, and go round with how the generator is resumed.
+        cx.fb.block(&yield_l);
+        self.async_yield_raw(cx, coro, &val);
+        let m2 = cx.fb.value(&format!("call i64 @jsos_resume_mode(ptr {hdl})"));
+        let v2 = cx.fb.value(&format!("call i64 @jsos_resume_value(ptr {hdl})"));
+        cx.fb.emit(&format!("store i64 {m2}, ptr {mode}"));
+        cx.fb.emit(&format!("store i64 {v2}, ptr {received}"));
+        let is_return = cx.fb.value(&format!("icmp eq i64 {m2}, {RESUME_RETURN}"));
+        let unwrap_l = cx.fb.label("astar.unwrap");
+        cx.fb.terminate(&format!("br i1 {is_return}, label %{unwrap_l}, label %{step_l}"));
+        // A return resumption awaits its value; if that rejects, it's a throw resumption.
+        cx.fb.block(&unwrap_l);
+        let (h, landing) = self.enter_try(cx);
+        cx.cleanups.push(Cleanup::Handler(h.clone(), landing.clone()));
+        let aw = self.await_value(cx, &v2, span);
+        cx.cleanups.pop();
+        let aw = aw?;
+        self.leave_try(cx, &h);
+        cx.fb.emit(&format!("store i64 {aw}, ptr {received}"));
+        cx.fb.terminate(&format!("br label %{step_l}"));
+        cx.fb.block(&landing);
+        let e = cx.fb.value("call i64 @jsos_caught()");
+        cx.fb.emit(&format!("store i64 {RESUME_THROW}, ptr {mode}"));
+        cx.fb.emit(&format!("store i64 {e}, ptr {received}"));
+        cx.fb.terminate(&format!("br label %{step_l}"));
+        cx.fb.block(&end_l);
+        Ok(cx.fb.value(&format!("load i64, ptr {result}")))
+    }
+
+    /// AsyncIteratorClose for a normal completion: return() called and its
+    /// result awaited (throws go on).
+    fn async_close(&mut self, cx: &mut FnCtx, it: &str) {
+        let r = cx.fb.value(&format!("call i64 @jsos_async_close_start(i64 {it})"));
+        let none = cx.fb.value(&format!("icmp eq i64 {r}, {}", c(HOLE)));
+        let await_l = cx.fb.label("aclose.await");
+        let end_l = cx.fb.label("aclose.end");
+        cx.fb.terminate(&format!("br i1 {none}, label %{end_l}, label %{await_l}"));
+        cx.fb.block(&await_l);
+        let Ok(aw) = self.await_value(cx, &r, Span::default()) else { unreachable!("async iterators are closed in async functions") };
+        cx.fb.emit(&format!("call void @jsos_async_close_check(i64 {aw})"));
+        cx.fb.terminate(&format!("br label %{end_l}"));
+        cx.fb.block(&end_l);
+    }
+
+    /// AsyncIteratorClose for a throw completion: whatever return() or its
+    /// awaited result throws is dropped.
+    fn async_close_quietly(&mut self, cx: &mut FnCtx, it: &str) {
+        let r = cx.fb.value(&format!("call i64 @jsos_async_close_quietly_start(i64 {it})"));
+        let none = cx.fb.value(&format!("icmp eq i64 {r}, {}", c(HOLE)));
+        let await_l = cx.fb.label("aclose.await");
+        let end_l = cx.fb.label("aclose.end");
+        cx.fb.terminate(&format!("br i1 {none}, label %{end_l}, label %{await_l}"));
+        cx.fb.block(&await_l);
+        let (h, landing) = self.enter_try(cx);
+        cx.cleanups.push(Cleanup::Handler(h.clone(), landing.clone()));
+        let _ = self.await_value(cx, &r, Span::default());
+        cx.cleanups.pop();
+        self.leave_try(cx, &h);
+        cx.fb.terminate(&format!("br label %{end_l}"));
+        cx.fb.block(&landing);
+        cx.fb.emit("call i64 @jsos_caught()");
+        cx.fb.terminate(&format!("br label %{end_l}"));
+        cx.fb.block(&end_l);
+    }
 
     /// The coroutine's frame and handle: the first thing such a function does.
     fn coro_begin(&mut self, cx: &mut FnCtx, kind: CoroKind) {
@@ -1664,7 +1852,8 @@ impl<'s> Compiler<'s> {
 
     fn generator_start(&mut self, cx: &mut FnCtx) {
         let coro = cx.coro.clone().expect("a generator's coroutine");
-        let g = cx.fb.value(&format!("call i64 @jsos_generator_start(ptr {}, i64 %callee)", coro.hdl));
+        let start = if coro.kind == CoroKind::AsyncGenerator { "jsos_async_generator_start" } else { "jsos_generator_start" };
+        let g = cx.fb.value(&format!("call i64 @{start}(ptr {}, i64 %callee)", coro.hdl));
         cx.coro.as_mut().unwrap().result = g;
         let s = cx.fb.value("call i8 @llvm.coro.suspend(token none, i1 false)");
         let body = cx.fb.label("gen.body");
@@ -1709,6 +1898,7 @@ impl<'s> Compiler<'s> {
     fn yield_value(&mut self, cx: &mut FnCtx, v: &str, span: Span) -> Result<String> {
         let coro = match cx.coro.clone() {
             Some(c) if c.kind == CoroKind::Generator => c,
+            Some(c) if c.kind == CoroKind::AsyncGenerator => return self.async_yield(cx, &c, v, span),
             _ => return err(span, "yield outside a generator"),
         };
         let hdl = coro.hdl.clone();
@@ -1740,6 +1930,7 @@ impl<'s> Compiler<'s> {
     fn yield_star(&mut self, cx: &mut FnCtx, iterable: &str, span: Span) -> Result<String> {
         let coro = match cx.coro.clone() {
             Some(c) if c.kind == CoroKind::Generator => c,
+            Some(c) if c.kind == CoroKind::AsyncGenerator => return self.async_yield_star(cx, &c, iterable, span),
             _ => return err(span, "yield outside a generator"),
         };
         let hdl = coro.hdl.clone();
@@ -1787,6 +1978,9 @@ impl<'s> Compiler<'s> {
         if coro.kind == CoroKind::Generator {
             cx.fb.emit(&format!("call void @jsos_generator_throw(ptr {}, i64 {e})", coro.hdl));
             cx.fb.terminate("unreachable");
+        } else if coro.kind == CoroKind::AsyncGenerator {
+            cx.fb.emit(&format!("call void @jsos_async_generator_fail(ptr {}, i64 {e})", coro.hdl));
+            cx.fb.terminate(&format!("br label %{}", coro.ret));
         } else {
             cx.fb.emit(&format!("call void @jsos_async_reject(ptr {}, i64 {e})", coro.hdl));
             cx.fb.terminate(&format!("br label %{}", coro.ret));
@@ -1800,7 +1994,7 @@ impl<'s> Compiler<'s> {
     /// of what it rejects with.
     fn await_value(&mut self, cx: &mut FnCtx, v: &str, span: Span) -> Result<String> {
         let coro = match cx.coro.clone() {
-            Some(c) if c.kind == CoroKind::Async => c,
+            Some(c) if c.kind != CoroKind::Generator => c,
             Some(_) => return err(span, "await in a generator"),
             None => return err(span, "top-level await is not supported yet"),
         };
@@ -2020,6 +2214,11 @@ impl<'s> Compiler<'s> {
             Statement::ReturnStatement(r) if !cx.inlining.is_empty() => self.inline_return(cx, r)?,
             Statement::ReturnStatement(r) => {
                 let v = match &r.argument {
+                    // An async generator's `return x` awaits x.
+                    Some(e) if cx.coro.as_ref().is_some_and(|c| c.kind == CoroKind::AsyncGenerator) => {
+                        let v = self.expr(cx, e)?;
+                        self.await_value(cx, &v, r.span)?
+                    }
                     Some(e) => self.expr(cx, e)?,
                     None => c(UNDEFINED),
                 };
@@ -2302,9 +2501,13 @@ impl<'s> Compiler<'s> {
     /// `for (x of iterable)`, by the iterator protocol. Leaving the loop
     /// early (break, return, a jump further out, a throw from the body)
     /// closes the iterator; running out or a throw from `next` doesn't.
+    /// for...of, and for await...of: the same loop, but the iterator from
+    /// GetIterator(async) (an async-from-sync one over a plain iterable),
+    /// each step's result awaited, and closing awaits return().
     fn for_of(&mut self, cx: &mut FnCtx, s: &ForOfStatement) -> Result<()> {
-        if s.r#await {
-            return err(s.span, "for await is not supported yet");
+        let is_await = s.r#await;
+        if is_await && !cx.coro.as_ref().is_some_and(|c| c.kind != CoroKind::Generator) {
+            return err(s.span, "for await outside an async function (top-level await is not supported yet)");
         }
         // `let`/`const` bindings are in their TDZ while the iterable is evaluated.
         let decl = match &s.left {
@@ -2331,14 +2534,21 @@ impl<'s> Compiler<'s> {
         // position (see jsos_for_of_start).
         let pos = cx.fb.alloca("forof.pos");
         let next_slot = cx.fb.alloca("forof.nextfn");
-        let it = cx.fb.value(&format!("call i64 @jsos_for_of_start(i64 {iterable}, ptr {what}, ptr {pos}, ptr {next_slot})"));
-        let next = cx.fb.value(&format!("load i64, ptr {next_slot}"));
+        let (it, next) = if is_await {
+            let it = cx.fb.value(&format!("call i64 @jsos_async_iterator(i64 {iterable}, ptr {what})"));
+            let next = cx.fb.value(&format!("call i64 @jsos_iterator_next_method(i64 {it})"));
+            (it, next)
+        } else {
+            let it = cx.fb.value(&format!("call i64 @jsos_for_of_start(i64 {iterable}, ptr {what}, ptr {pos}, ptr {next_slot})"));
+            let next = cx.fb.value(&format!("load i64, ptr {next_slot}"));
+            (it, next)
+        };
 
         // A handler around the loop closes the iterator when the body throws
         // (`in_body` tells that from a throw by `next`, which mustn't close it).
         let in_body = cx.fb.alloca("forof.in_body");
         let outside = cx.cleanups.len();
-        cx.cleanups.push(Cleanup::CloseIterator(it.clone(), pos.clone()));
+        cx.cleanups.push(if is_await { Cleanup::AsyncCloseIterator(it.clone()) } else { Cleanup::CloseIterator(it.clone(), pos.clone()) });
         let (h, landing_l) = self.enter_try(cx);
         cx.cleanups.push(Cleanup::Handler(h.clone(), landing_l.clone()));
         let head_l = cx.fb.label("forof.next");
@@ -2347,7 +2557,13 @@ impl<'s> Compiler<'s> {
         let end_l = cx.fb.label("forof.end");
         cx.fb.block(&head_l);
         cx.fb.emit(&format!("store volatile i64 0, ptr {in_body}"));
-        let v = cx.fb.value(&format!("call i64 @jsos_for_of_next(i64 {it}, i64 {next}, ptr {pos})"));
+        let v = if is_await {
+            let r = cx.fb.value(&format!("call i64 @jsos_async_next_call(i64 {it}, i64 {next})"));
+            let aw = self.await_value(cx, &r, s.span)?;
+            cx.fb.value(&format!("call i64 @jsos_async_iter_value(i64 {aw})"))
+        } else {
+            cx.fb.value(&format!("call i64 @jsos_for_of_next(i64 {it}, i64 {next}, ptr {pos})"))
+        };
         let done = cx.fb.value(&format!("icmp eq i64 {v}, {}", c(HOLE)));
         cx.fb.terminate(&format!("br i1 {done}, label %{done_l}, label %{body_l}"));
         cx.fb.block(&body_l);
@@ -2386,7 +2602,11 @@ impl<'s> Compiler<'s> {
         let rethrow_l = cx.fb.label("forof.rethrow");
         cx.fb.terminate(&format!("br i1 {from_body}, label %{close_l}, label %{rethrow_l}"));
         cx.fb.block(&close_l);
-        cx.fb.emit(&format!("call void @jsos_for_of_close_quietly(i64 {it}, ptr {pos})"));
+        if is_await {
+            self.async_close_quietly(cx, &it);
+        } else {
+            cx.fb.emit(&format!("call void @jsos_for_of_close_quietly(i64 {it}, ptr {pos})"));
+        }
         cx.fb.block(&rethrow_l);
         cx.fb.emit(&format!("call void @jsos_throw(i64 {exc})"));
         cx.fb.terminate("unreachable");

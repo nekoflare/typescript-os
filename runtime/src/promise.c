@@ -289,6 +289,10 @@ static void perform_then(jsval p, jsval on_fulfilled, jsval on_rejected, capabil
   pslots(p)[P_HANDLED] = 1;
 }
 
+void jsos_promise_then_into(jsval p, jsval on_fulfilled, jsval on_rejected, jsval result) {
+  perform_then(p, on_fulfilled, on_rejected, (capability){result, JS_HOLE, JS_HOLE});
+}
+
 void jsos_promise_then_native(jsval p, jsval on_fulfilled, jsval on_rejected) {
   perform_then(p, on_fulfilled, on_rejected, (capability){JS_UNDEFINED, JS_UNDEFINED, JS_UNDEFINED});
 }

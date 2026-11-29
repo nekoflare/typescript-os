@@ -1,0 +1,34 @@
+values, next arguments, the final value:
+    inner got A
+    yield* gave inner result
+  {i1, false} {undefined, true}
+throw() and return() go to the inner generator:
+    inner caught E
+  {inner recovered, false}
+    inner finally
+    outer finally
+  {R, true}
+an inner iterator without throw is closed, then a TypeError:
+    inner return called
+  rejected TypeError: The iterator does not provide a 'throw' method.
+an inner iterator without return: return() returns from the outer:
+    outer finally
+  {awaited R, true}
+sync iterables are delegated to as async ones:
+  a, b, from a sync generator
+deep delegation:
+  {bottom, false} {4(3(2(1(got X)))), true}
+errors:
+  rejected TypeError: undefined is not a function
+  rejected TypeError: Iterator result 1 is not an object
+finally with awaits runs on return():
+    finally after an await
+  {from finally, false}
+    finally done
+  {R, true}
+return() requested while the generator awaits:
+    still running when return() came
+    finally
+  {first, false} {R, true} {undefined, true}
+a return in finally overrides:
+  {from finally, true}

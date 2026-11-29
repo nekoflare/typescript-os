@@ -1,0 +1,65 @@
+forms:
+  {declared, false}
+  {expressed (function), false}
+  {method true, false}
+  {class method, false}
+  {static true, false}
+  obj is async iterable
+what they are:
+  function [object AsyncGeneratorFunction] [object AsyncGenerator] AsyncGeneratorFunction
+  chain true true true
+  async iterator: true function true
+  not sync iterable: undefined, next returns a promise: true
+  methods: next/1 return/1 throw/1
+  new: TypeError: ag is not a constructor
+  next on {}: rejected TypeError: Method [AsyncGenerator].prototype.next called on incompatible receiver #<Object>
+  return on {}: rejected TypeError: Method [AsyncGenerator].prototype.return called on incompatible receiver #<Object>
+  throw on {}: rejected TypeError: Method [AsyncGenerator].prototype.throw called on incompatible receiver #<Object>
+parameters run at the call, the body at the first next:
+  after the call: default
+  after next: default,body
+  a throwing default throws at the call: RangeError
+requests queue up and settle in order:
+    body starts
+    all four requested
+    got A
+    got B
+  {one, false} {two, false} {end, true} {undefined, true}
+yield awaits its operand:
+  a promise's value
+    the rejection is thrown inside: rejected operand
+  a thenable's value
+return awaits its operand:
+  {awaited return value, true}
+  rejected rejected return value
+return() from every state:
+  start: {R, true} then {undefined, true}
+  suspended: {R, true} then {undefined, true}
+  done: {again, true}
+  start, with a promise: {awaited, true}
+  start, with a rejected promise: rejected bad
+  queued behind a next: {1, false} {while running, true} {undefined, true}
+throw() from every state:
+  start: rejected E then {undefined, true}
+    caught E
+  suspended: {after the catch, false}
+  then: {undefined, true} {undefined, true}
+  done: rejected after
+a throw out of the body rejects, and later requests finish:
+  {1, false} rejected TypeError: from the body {undefined, true} {r, true}
+timing against a clock:
+    body
+    tick 1
+    after first
+    tick 2
+    next 1 settled {first, false}
+    tick 3
+    next 2 settled {second, false}
+    next 3 settled {undefined, true}
+    tick 4
+    tick 5
+    tick 6
+a generator calling its own next while running queues it:
+    queued, a promise: true
+    resumed with from inside
+  {first, false}

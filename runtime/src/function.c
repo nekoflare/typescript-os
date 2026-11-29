@@ -12,7 +12,8 @@
 #include "platform.h"
 
 jsval jsos_closure_new(const jsos_fn_desc *d, jsval env) {
-  jsval proto = d->flags & JSOS_FN_GENERATOR ? jsos_proto_generator_function
+  jsval proto = (d->flags & (JSOS_FN_GENERATOR | JSOS_FN_ASYNC)) == (JSOS_FN_GENERATOR | JSOS_FN_ASYNC) ? jsos_proto_async_generator_function
+                : d->flags & JSOS_FN_GENERATOR ? jsos_proto_generator_function
                 : d->flags & JSOS_FN_ASYNC   ? jsos_proto_async_function
                                              : jsos_proto_function;
   jsval f = jsos_new_object(JSOS_CLASS_FUNCTION, FN_SLOTS, proto);

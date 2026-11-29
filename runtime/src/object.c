@@ -698,8 +698,9 @@ typedef struct {
 // %GeneratorPrototype%, without one).
 static jsval function_prototype(jsval f) {
   jsval p;
-  if (jsos_fn_desc_of(f)->flags & JSOS_FN_GENERATOR) {
-    p = jsos_generator_prototype_for();
+  uint32_t flags = jsos_fn_desc_of(f)->flags;
+  if (flags & JSOS_FN_GENERATOR) {
+    p = flags & JSOS_FN_ASYNC ? jsos_async_generator_prototype_for() : jsos_generator_prototype_for();
   } else {
     p = jsos_object_new();
     jsos_define(p, JSOS_STR(s_constructor), f, JSOS_ATTR_WRITABLE | JSOS_ATTR_CONFIGURABLE);

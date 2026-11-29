@@ -1,0 +1,92 @@
+an async iterator to the end (no return call):
+    src: Symbol.asyncIterator
+    src: next(0 args)
+  got 1
+    src: next(0 args)
+  got 2
+    src: next(0 args)
+break, return, continue outer, throw: return() awaited each time:
+    break: Symbol.asyncIterator
+    break: next(0 args)
+    break: next(0 args)
+    break: return(0 args)
+    return: Symbol.asyncIterator
+    return: next(0 args)
+    return: return(0 args)
+  returned at 1
+    continue outer 1: Symbol.asyncIterator
+    continue outer 1: next(0 args)
+    continue outer 1: return(0 args)
+    continue outer 2: Symbol.asyncIterator
+    continue outer 2: next(0 args)
+    continue outer 2: return(0 args)
+    throw: Symbol.asyncIterator
+    throw: next(0 args)
+    throw: return(0 args)
+  caught thrown at 1
+return() throwing: thrown on break, dropped on throw:
+    a: Symbol.asyncIterator
+    a: next(0 args)
+    a: return(0 args)
+  break: a return threw
+    b: Symbol.asyncIterator
+    b: next(0 args)
+    b: return(0 args)
+  throw: original
+    c: Symbol.asyncIterator
+    c: next(0 args)
+    c: return(0 args)
+  return() resolving to a non-object: TypeError: Iterator result 5 is not an object
+    d: Symbol.asyncIterator
+    d: next(0 args)
+    d: return(0 args)
+  return() rejecting: return rejected
+next rejecting or a bad result: no close:
+  caught next rejected
+  TypeError: Iterator result 5 is not an object
+sync iterables: values awaited:
+  got promise
+  got plain
+  got thenable
+  from a generator 1
+  from a generator 2
+  char h
+  char i
+sync iterators: break closes them:
+    sync generator closed
+sync iterators: a rejected value closes them:
+    closed after the rejection
+  caught rejected value
+errors:
+  1: TypeError: v is not async iterable
+  [object Object]: TypeError: v is not async iterable
+  null: TypeError: Cannot read properties of null (reading 'Symbol(Symbol.asyncIterator)')
+  undefined: TypeError: Cannot read properties of undefined (reading 'Symbol(Symbol.asyncIterator)')
+  TypeError: Result of the Symbol.asyncIterator method is not an object
+heads: destructuring, let per iteration, var, assignment:
+  destructured 1 2
+  destructured 3 4
+  closures 1,2,3
+  assignment target: 8
+  member target: 9
+in an async generator:
+  2,4,6
+an endpoint-style source: transfers queued, reports as they arrive:
+  report: key down A
+  report: key up A
+  report: key down B
+  report: key up B
+  transfers cancelled on leaving: 3
+ordering against a clock:
+    tick 1
+    tick 2
+    sync iterable 1
+    async generator a
+    tick 3
+    tick 4
+    sync iterable 2
+    async generator b
+    tick 5
+    tick 6
+    tick 7
+    tick 8

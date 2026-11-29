@@ -1,0 +1,3 @@
+suspended async generators kept their data: 1000 of 1000
+100000 values through for await: 4999950000
+300 concurrent loops: true
