@@ -1,0 +1,5 @@
+end of script
+1: caught with catch
+2: caught by an awaiting try
+3: handled two ticks later
+4: value from turned into a value

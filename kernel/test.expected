@@ -21,6 +21,7 @@ devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
+script: async: timer, caught rejection, finally
 wm: open Terminal
 terminal: C:\HOME\ROOT>echo hello from React in ring 0
 terminal: $ echo hello from React in ring 0

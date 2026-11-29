@@ -313,6 +313,9 @@ static jsval promise_resolve(jsval c, jsval x) {
 }
 
 jsval jsos_promise_resolve(jsval x) { return promise_resolve(jsos_global_Promise, x); }
+jsval jsos_promise_new(void) { return promise_new(); }
+void jsos_resolve_promise(jsval p, jsval x) { resolve_promise(p, x); }
+void jsos_reject_promise(jsval p, jsval reason) { reject_promise(p, reason); }
 
 // ---------------------------------------------------------------- running jobs
 

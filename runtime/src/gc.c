@@ -341,7 +341,7 @@ static void mark_cell(jsos_cell *c) {
   uint64_t bit = 1ull << (i & 63);
   if (b->marks[i >> 6] & bit) return;
   b->marks[i >> 6] |= bit;
-  if (jsos_cell_traced(c->kind)) vec_push(&mark_stack, c);
+  if (jsos_cell_traced(c->kind) || c->kind == JSOS_CELL_FRAME) vec_push(&mark_stack, c);
 }
 
 int jsos_gc_marked(jsos_cell *c) {
@@ -377,9 +377,16 @@ static void mark_conservative(uintptr_t w) {
   if (c) mark_cell(c);
 }
 
+static void scan_range(uintptr_t lo, uintptr_t hi);
+
 static void drain(void) {
   while (mark_stack.len) {
     jsos_cell *c = mark_stack.items[--mark_stack.len];
+    if (c->kind == JSOS_CELL_FRAME) {
+      uintptr_t lo = (uintptr_t)jsos_cell_bytes(c);
+      scan_range(lo, lo + c->count);
+      continue;
+    }
     jsval *v = jsos_cell_values(c);
     for (uint32_t i = 0; i < c->count; i++) mark_value(v[i]);
   }

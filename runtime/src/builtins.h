@@ -63,11 +63,17 @@ void jsos_global_init(void);  // global.c
 void jsos_iterator_init(void);  // iterator.c
 void jsos_typed_array_init(void);  // typedarray.c, after jsos_iterator_init
 void jsos_promise_init(void);  // promise.c, after the symbols and errors
+void jsos_async_init(void);    // async.c, after Function
 
 // Promises (promise.c), for the runtime's own use (await).
 int jsos_is_promise(jsval v);
 // PromiseResolve(%Promise%, x).
 jsval jsos_promise_resolve(jsval x);
+// A new pending promise, and settling one as its resolving functions would
+// (async.c: an async function's promise; nothing else can resolve it).
+jsval jsos_promise_new(void);
+void jsos_resolve_promise(jsval p, jsval x);
+void jsos_reject_promise(jsval p, jsval reason);
 // PerformPromiseThen with no capability: the handlers' results go nowhere.
 void jsos_promise_then_native(jsval p, jsval on_fulfilled, jsval on_rejected);
 // Runs the queued jobs, then traps on a rejection nobody handled (jsosc's jsos_main calls it last).

@@ -113,6 +113,8 @@ fn escape_bytes(bytes: &[u8]) -> String {
 
 pub struct FunctionBuilder {
     signature: String,
+    /// An LLVM coroutine (async functions): `presplitcoroutine`, for CoroSplit.
+    pub coroutine: bool,
     allocas: Vec<String>,
     body: Vec<String>,
     next_id: usize,
@@ -121,7 +123,7 @@ pub struct FunctionBuilder {
 
 impl FunctionBuilder {
     pub fn new(signature: String) -> Self {
-        Self { signature, allocas: vec![], body: vec![], next_id: 0, terminated: false }
+        Self { signature, coroutine: false, allocas: vec![], body: vec![], next_id: 0, terminated: false }
     }
 
     fn id(&mut self) -> usize {
@@ -200,7 +202,8 @@ impl FunctionBuilder {
         if !self.terminated {
             self.body.push(format!("  {default_terminator}"));
         }
-        let mut out = format!("define {} #0 {{\nentry:\n", self.signature);
+        let attrs = if self.coroutine { "presplitcoroutine #0" } else { "#0" };
+        let mut out = format!("define {} {attrs} {{\nentry:\n", self.signature);
         for l in self.allocas.iter().chain(&self.body) { out += l; out += "\n"; }
         out += "}";
         out

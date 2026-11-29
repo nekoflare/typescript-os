@@ -123,6 +123,8 @@ const FN_CLASS: u32 = 2;
 /// `JSOS_FN_DERIVED`: a class constructor with `extends`, which gets
 /// newTarget as `this` and makes no object (super() does).
 const FN_DERIVED: u32 = 4;
+/// `JSOS_FN_ASYNC`: an async function, whose prototype is %AsyncFunction.prototype%.
+const FN_ASYNC: u32 = 8;
 /// The parameters of every compiled function.
 const FN_PARAMS: &str = "i64 %callee, i64 %this, i64 %argc, ptr %argv";
 
@@ -173,6 +175,18 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_call_spread(i64, i64, i64, ptr)",
     "declare i64 @jsos_construct_spread(i64, i64, ptr)",
     "declare i32 @jsos_setjmp(ptr) returns_twice",
+    // Async functions (runtime/src/async.c) as LLVM switched-resume coroutines.
+    "declare ptr @jsos_coro_alloc(i64)",
+    "declare i64 @jsos_async_start(ptr)",
+    "declare void @jsos_async_resolve(ptr, i64)",
+    "declare void @jsos_async_reject(ptr, i64)",
+    "declare void @jsos_await(ptr, i64)",
+    "declare i64 @jsos_await_result(ptr)",
+    "declare token @llvm.coro.id(i32, ptr, ptr, ptr)",
+    "declare i64 @llvm.coro.size.i64()",
+    "declare ptr @llvm.coro.begin(token, ptr)",
+    "declare i8 @llvm.coro.suspend(token, i1)",
+    "declare void @llvm.coro.end(ptr, i1, token)",
     "@jsos_handler_top = external global ptr",
     "declare void @jsos_runtime_init()",
     "declare void @jsos_run_jobs_at_exit()",
@@ -580,8 +594,9 @@ struct Loop {
 #[derive(Clone)]
 enum Cleanup {
     /// A `try` block (or a catch block with a finally): unregister its
-    /// handler (an alloca of `Arch::handler_regs` + 1 words).
-    Handler(String),
+    /// handler (an alloca of `Arch::handler_regs` + 1 words). Then the label
+    /// a throw lands on, which an await's resume re-arms it with.
+    Handler(String, String),
     /// Run the finally block `FnCtx::finallys[i]` on the way out.
     Finally(usize),
     /// Close this for-of iterator (IteratorClose).
@@ -751,6 +766,20 @@ struct FnCtx {
     derived: bool,
     /// See `FnSrc::home`.
     home: Option<&'static str>,
+    /// In an async function: its coroutine.
+    coro: Option<Coro>,
+}
+
+/// An async function's coroutine (see `async_prologue`).
+#[derive(Clone)]
+struct Coro {
+    /// The coroutine handle (`ptr`): where runtime/src/async.c finds the
+    /// promise and what an await resumed with.
+    hdl: String,
+    /// The promise the call returns.
+    promise: String,
+    /// The block that returns from the ramp (or the resume function).
+    ret: String,
 }
 
 impl FnCtx {
@@ -776,6 +805,7 @@ impl FnCtx {
             finallys: vec![],
             derived: false,
             home: None,
+            coro: None,
         }
     }
 
@@ -810,6 +840,7 @@ impl FnCtx {
             finallys: vec![],
             derived: false,
             home: None,
+            coro: None,
         }
     }
 
@@ -1198,6 +1229,9 @@ impl<'s> Compiler<'s> {
         cx.int_ranges = n.ranges;
         cx.derived = src.derived;
         cx.home = if src.arrow { parent.and_then(|p| p.home) } else { src.home };
+        if src.is_async {
+            self.async_prologue(&mut cx);
+        }
 
         // Captured variables: their boxes come from the environment.
         let mut captured = Vec::new();
@@ -1281,10 +1315,7 @@ impl<'s> Compiler<'s> {
             self.bind_pattern(&mut cx, &r.rest.argument, &a, Bind::Lexical)?;
         }
 
-        if src.is_async {
-            // Async is not supported yet: calling an async function traps.
-            self.trap(&mut cx, "async functions are not supported yet");
-        } else {
+        {
             match &src.body {
                 Some(FnBody::Block(body)) => {
                     // Body `var`s are declared after the defaults run, which therefore
@@ -1304,7 +1335,11 @@ impl<'s> Compiler<'s> {
                 }
                 Some(FnBody::Expr(e)) => {
                     let v = self.expr(&mut cx, e)?;
-                    cx.fb.terminate(&format!("ret i64 {v}"));
+                    if cx.coro.is_some() {
+                        self.exit(&mut cx, 0, Exit::Return(v));
+                    } else {
+                        cx.fb.terminate(&format!("ret i64 {v}"));
+                    }
                 }
                 Some(FnBody::Fields(fields)) => {
                     // CreateDataPropertyOrThrow on `this`, in order.
@@ -1331,13 +1366,16 @@ impl<'s> Compiler<'s> {
             // Falling off the end returns `this` (if super() ran).
             self.exit(&mut cx, 0, Exit::Return(c(UNDEFINED)));
         }
+        if cx.coro.is_some() {
+            self.async_epilogue(&mut cx);
+        }
         self.module.add_function(cx.fb.finish(&format!("ret i64 {}", c(UNDEFINED))));
         let flags = match (src.constructor, src.class) {
             (_, true) if src.derived => FN_CONSTRUCTOR | FN_CLASS | FN_DERIVED,
             (_, true) => FN_CONSTRUCTOR | FN_CLASS,
             (true, false) => FN_CONSTRUCTOR,
             _ => 0,
-        };
+        } | if src.is_async { FN_ASYNC } else { 0 };
         let desc = self.fn_descriptor(&code, name, Some(src.source), src.length(), flags);
         Ok((desc, captured))
     }
@@ -1481,7 +1519,7 @@ impl<'s> Compiler<'s> {
     fn exit(&mut self, cx: &mut FnCtx, depth: usize, exit: Exit) {
         for i in (depth..cx.cleanups.len()).rev() {
             match cx.cleanups[i].clone() {
-                Cleanup::Handler(h) => self.leave_try(cx, &h),
+                Cleanup::Handler(h, _) => self.leave_try(cx, &h),
                 Cleanup::CloseIterator(it, pos) => cx.fb.emit(&format!("call void @jsos_for_of_close(i64 {it}, ptr {pos})")),
                 Cleanup::Finally(fi) => {
                     let kind = match exit {
@@ -1515,8 +1553,102 @@ impl<'s> Compiler<'s> {
                 let r = cx.fb.value(&format!("call i64 @jsos_derived_return(i64 {v}, i64 {this})"));
                 cx.fb.terminate(&format!("ret i64 {r}"));
             }
-            Exit::Return(v) => cx.fb.terminate(&format!("ret i64 {v}")),
+            Exit::Return(v) => match cx.coro.clone() {
+                // The handlers (the body's own included) are unlinked by now.
+                Some(coro) => {
+                    cx.fb.emit(&format!("call void @jsos_async_resolve(ptr {}, i64 {v})", coro.hdl));
+                    cx.fb.terminate(&format!("br label %{}", coro.ret));
+                }
+                None => cx.fb.terminate(&format!("ret i64 {v}")),
+            },
         }
+    }
+
+    // ---------------------------------------------------------------- async functions
+    //
+    // An async function is an LLVM switched-resume coroutine (`llvm.coro.*`):
+    // CoroSplit turns it into a ramp, which runs from the call to the first
+    // await and returns the promise, and a resume function, which
+    // runtime/src/async.c calls when an awaited promise settles. Whatever
+    // lives across an await (values, and allocas: variables, try handler
+    // records) LLVM keeps in the coroutine's frame, a GC cell the runtime
+    // allocates and scans conservatively.
+    //
+    // The body, parameters included, runs in an implicit try whose landing
+    // rejects the promise; returning resolves it. A try handler is a record
+    // holding a stack pointer and a resume address, which mean nothing once
+    // the code that set it has suspended: so an await unlinks the
+    // function's handlers before suspending, and after resuming re-arms each
+    // one, outermost first, with a fresh jsos_setjmp that lands where the
+    // original did.
+
+    fn async_prologue(&mut self, cx: &mut FnCtx) {
+        cx.fb.coroutine = true;
+        let id = cx.fb.value("call token @llvm.coro.id(i32 16, ptr null, ptr null, ptr null)");
+        let size = cx.fb.value("call i64 @llvm.coro.size.i64()");
+        let mem = cx.fb.value(&format!("call ptr @jsos_coro_alloc(i64 {size})"));
+        let hdl = cx.fb.value(&format!("call ptr @llvm.coro.begin(token {id}, ptr {mem})"));
+        let promise = cx.fb.value(&format!("call i64 @jsos_async_start(ptr {hdl})"));
+        let ret = cx.fb.label("coro.ret");
+        cx.coro = Some(Coro { hdl, promise, ret });
+        let (h, landing) = self.enter_try(cx);
+        cx.cleanups.push(Cleanup::Handler(h, landing));
+    }
+
+    fn async_epilogue(&mut self, cx: &mut FnCtx) {
+        // Falling off the end resolves the promise with undefined.
+        self.exit(cx, 0, Exit::Return(c(UNDEFINED)));
+        let coro = cx.coro.clone().expect("an async function");
+        let Some(Cleanup::Handler(_, landing)) = cx.cleanups.first().cloned() else {
+            unreachable!("the body's own handler is the first cleanup")
+        };
+        cx.cleanups.clear();
+        // A throw nothing in the body caught rejects the promise.
+        cx.fb.block(&landing);
+        let e = cx.fb.value("call i64 @jsos_caught()");
+        cx.fb.emit(&format!("call void @jsos_async_reject(ptr {}, i64 {e})", coro.hdl));
+        cx.fb.terminate(&format!("br label %{}", coro.ret));
+        cx.fb.block(&coro.ret);
+        cx.fb.emit(&format!("call void @llvm.coro.end(ptr {}, i1 false, token none)", coro.hdl));
+        cx.fb.terminate(&format!("ret i64 {}", coro.promise));
+    }
+
+    /// `await v`: what the promise v resolves to fulfils with, or a throw
+    /// of what it rejects with.
+    fn await_value(&mut self, cx: &mut FnCtx, v: &str, span: Span) -> Result<String> {
+        let Some(coro) = cx.coro.clone() else {
+            return err(span, "top-level await is not supported yet");
+        };
+        let hdl = coro.hdl.clone();
+        cx.fb.emit(&format!("call void @jsos_await(ptr {hdl}, i64 {v})"));
+        let handlers: Vec<(String, String)> = cx
+            .cleanups
+            .iter()
+            .filter_map(|c| match c {
+                Cleanup::Handler(h, l) => Some((h.clone(), l.clone())),
+                _ => None,
+            })
+            .collect();
+        // Unlink them all: the top goes back to what it was below the outermost.
+        let prev = self.handler_prev(cx, &handlers[0].0);
+        let below = cx.fb.value(&format!("load ptr, ptr {prev}"));
+        cx.fb.emit(&format!("store ptr {below}, ptr @jsos_handler_top"));
+        let s = cx.fb.value("call i8 @llvm.coro.suspend(token none, i1 false)");
+        let resume = cx.fb.label("await.resume");
+        cx.fb.terminate(&format!("switch i8 {s}, label %{ret} [i8 0, label %{resume} i8 1, label %{ret}]", ret = coro.ret));
+        cx.fb.block(&resume);
+        for (h, landing) in &handlers {
+            let prev = self.handler_prev(cx, h);
+            let top = cx.fb.value("load ptr, ptr @jsos_handler_top");
+            cx.fb.emit(&format!("store ptr {top}, ptr {prev}"));
+            cx.fb.emit(&format!("store ptr {h}, ptr @jsos_handler_top"));
+            let r = cx.fb.value(&format!("call i32 @jsos_setjmp(ptr {h}) returns_twice"));
+            let thrown = cx.fb.value(&format!("icmp ne i32 {r}, 0"));
+            let next = cx.fb.label("await.armed");
+            cx.fb.terminate(&format!("br i1 {thrown}, label %{landing}, label %{next}"));
+            cx.fb.block(&next);
+        }
+        Ok(cx.fb.value(&format!("call i64 @jsos_await_result(ptr {hdl})")))
     }
 
     /// super(...) with these arguments, in a derived constructor or an arrow
@@ -1631,7 +1763,7 @@ impl<'s> Compiler<'s> {
 
     fn try_and_catch(&mut self, cx: &mut FnCtx, t: &TryStatement, fin: Option<usize>, end_l: &str) -> Result<()> {
         let (h, landing_l) = self.enter_try(cx);
-        cx.cleanups.push(Cleanup::Handler(h.clone()));
+        cx.cleanups.push(Cleanup::Handler(h.clone(), landing_l.clone()));
         let r = self.block(cx, &t.block.body);
         cx.cleanups.pop();
         r?;
@@ -1647,8 +1779,8 @@ impl<'s> Compiler<'s> {
         // With a finally block, the catch block has a handler too, so that
         // the finally block runs when the catch block throws.
         let catch_try = fin.map(|_| self.enter_try(cx));
-        if let Some((h, _)) = &catch_try {
-            cx.cleanups.push(Cleanup::Handler(h.clone()));
+        if let Some((h, l)) = &catch_try {
+            cx.cleanups.push(Cleanup::Handler(h.clone(), l.clone()));
         }
         cx.scopes.push(HashMap::new());
         let r = self.catch_clause(cx, handler, &exc);
@@ -2049,7 +2181,7 @@ impl<'s> Compiler<'s> {
         let outside = cx.cleanups.len();
         cx.cleanups.push(Cleanup::CloseIterator(it.clone(), pos.clone()));
         let (h, landing_l) = self.enter_try(cx);
-        cx.cleanups.push(Cleanup::Handler(h.clone()));
+        cx.cleanups.push(Cleanup::Handler(h.clone(), landing_l.clone()));
         let head_l = cx.fb.label("forof.next");
         let body_l = cx.fb.label("forof.body");
         let done_l = cx.fb.label("forof.done");
@@ -2681,9 +2813,9 @@ impl<'s> Compiler<'s> {
                 let what = self.callee_text(&n.callee);
                 cx.fb.value(&format!("call i64 @jsos_construct(i64 {f}, i64 {argc}, ptr {argv}, ptr {what})"))
             }
-            Expression::AwaitExpression(_) => {
-                self.trap(cx, "await is not supported yet");
-                c(UNDEFINED)
+            Expression::AwaitExpression(a) => {
+                let v = self.expr(cx, &a.argument)?;
+                self.await_value(cx, &v, a.span)?
             }
             other => return err(other.span(), "unsupported expression"),
         })

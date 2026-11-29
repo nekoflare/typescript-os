@@ -1,0 +1,196 @@
+await a plain value (1 tick)
+scenarios started
+  resumed
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+await a fulfilled native promise (1 tick)
+  resumed
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+await a pending promise resolved two ticks later
+  tick 1
+  tick 2
+  resumed with late
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+await a thenable (2 ticks: the then job, then the reaction)
+  then called
+  tick 1
+  resumed with thenable
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+await a rejected promise
+  caught no
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+three awaits in a row
+  after await 1
+  tick 1
+  after await 2
+  tick 2
+  after await 3
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+an async function's promise settles a tick after its return
+  f() fulfilled with v
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+returning a native promise costs 2 more ticks
+  tick 1
+  tick 2
+  f() fulfilled with v
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+awaiting another async function
+  inner runs
+  inner resumed
+  tick 1
+  outer got inner value
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+two async functions interleave
+  A step 1
+  B step 1
+  A step 2
+  B step 2
+  tick 1
+  A step 3
+  B step 3
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+await and then chains interleave
+  then 1
+  after await 1
+  tick 1
+  then 2
+  after await 2
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+queueMicrotask and await
+  microtask queued before the await
+  resumed
+  tick 1
+  microtask queued after resuming
+  resumed again
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+Promise.all of async calls
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  all: a,b,c
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+the caller doesn't wait unless it awaits
+  the caller carries on
+  f resumed
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+await in an argument list
+  args first second third
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+a throw after an await rejects, a tick later than a return would fulfil
+  tick 1
+  bad rejected: bad
+  ok fulfilled: ok
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+  tick 7
+  tick 8
+  tick 9
+done

@@ -135,8 +135,27 @@ function where(id: string): string {
 
 const MODERN_PASS = ["monitor", "devices", "packages", "fonts", "about", "minesweeper", "chess"];
 
+// Async functions in the kernel itself, built the way the kernel is (LLVM
+// coroutines through llvm-split and ThinLTO): an await on a timer, a
+// rejection caught after resuming, an await in finally.
+async function asyncSelfTest(): Promise<string> {
+  const steps: string[] = [];
+  const timer = (v: string) => new Promise<string>((resolve) => setTimeout(() => resolve(v), 10));
+  try {
+    steps.push(await timer("timer"));
+    await Promise.reject(new Error("rejection"));
+    steps.push("not reached");
+  } catch (e) {
+    steps.push(`caught ${(e as Error).message}`);
+  } finally {
+    steps.push(await Promise.resolve("finally"));
+  }
+  return steps.join(", ");
+}
+
 const STEPS: Step[] = [
   () => log("script", `desktop up, ${findByTestId("desktop") === null ? "no" : "a"} desktop`),
+  () => void asyncSelfTest().then((r) => log("script", `async: ${r}`)),
   // A terminal from its desktop icon, and some commands.
   () => doubleClick("icon-terminal"),
   () => type("echo hello from React in ring 0\n"),

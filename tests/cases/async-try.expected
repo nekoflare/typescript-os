@@ -1,0 +1,49 @@
+await in try, rejection caught:
+  before
+  caught r1
+throw after an await, caught:
+  caught thrown after resuming
+await in catch:
+  caught first, awaiting
+  catch resumed with in catch
+a throw from a catch after an await goes to the outer try:
+  outer caught rethrown inner
+await in finally (normal completion):
+  try
+  finally starts
+  finally resumed
+  after
+await in finally keeps the exception going:
+  finally resumed
+  still thrown: kept
+await in finally keeps the return value:
+  finally after the return
+  f gives: returned from try
+a return in finally overrides, after an await:
+  f gives: from finally
+a throw in finally after an await replaces the return:
+  f threw: from finally
+nested tries, the inner one rethrows after awaiting:
+  innermost caught deep
+  innermost finally
+  middle caught up one
+  outer caught up two
+try/catch in a loop with awaits:
+  even 0, caught odd 1, even 2, caught odd 3, even 4, caught odd 5
+break and continue out of try/finally with awaits:
+  00 f00 f01 f02 10 f10 f11 f12 f20
+an error in an awaited call several frames deep:
+  caught TypeError: Cannot read properties of null (reading 'x')
+catch without a binding, and finally only:
+  caught without a binding
+  finally ran: true
+variables assigned in try, read in catch, after awaits:
+  x 3, y set after an await, caught now
+an exception thrown synchronously before the first await:
+  call returned a promise: true
+  awaited: sync throw
+a try inside the body of a for...of with awaits:
+  1 !2 3 !4
+many sequential try blocks with awaits:
+  caught 67
+done

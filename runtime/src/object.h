@@ -250,7 +250,10 @@ enum {
   // A derived class constructor (`extends`): [[Construct]] passes
   // newTarget as `this`, and super() makes the object.
   JSOS_FN_DERIVED = 4,
+  // An async function (async.c): its [[Prototype]] is %AsyncFunction.prototype%.
+  JSOS_FN_ASYNC = 8,
 };
+extern jsval jsos_proto_async_function;
 
 static inline const jsos_fn_desc *jsos_fn_desc_of(jsval f) {
   return (const jsos_fn_desc *)(uintptr_t)jsos_slots(f)[FN_DESC];

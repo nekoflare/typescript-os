@@ -1,0 +1,42 @@
+x += await: 11
+y read before the await, so the 100 is lost: 6
+sum 6
+order of operands: a b c
+method(1,2,3) this ok: true
+arguments: 1 2 3
+method(after an awaited receiver) this ok: true
+called with x y
+member call on an awaited object
+T F
+conditional: then else
+&& 0, || R, ?? N
+short circuits: or right nullish right
+??= assigned by ??=, ||= kept
+logical assignment: 
+array 0,1,2,3,4
+array literal: e0 e1 e2
+object a,computed,spread,b A C true B
+object literal: b
+template in the middle
+member deep deep
+computed assignment: value
+element assignment: 0,set
+assignment order: index rhs
+destructuring P default q 1 default third [4,5]
+swapped swap b swap a
+unary -5 true string undefined
+compare true true false
+new constructed
+comma 3
+comma: c1 c2 c3
+nested three deep
+await await twice
+a promise of a promise: flattened
+while condition: 3
+for: 6
+do-while: 5
+for-in: a,b
+switch one two other
+rejection inside an expression: R
+partial evaluation: before reason
+done

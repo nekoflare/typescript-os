@@ -1,0 +1,48 @@
+typeof: function, name: declared, length: 1, named arrow method
+returns a new promise each call: true, true
+no prototype property: true false
+AsyncFunction: AsyncFunction 1 [object AsyncFunction] AsyncFunction
+  shared by every form: true
+  chain: true true true true
+  plain functions aren't: true undefined
+  constructor: writable false enumerable false configurable true
+new on an async function: TypeError: declared is not a constructor
+new on an async arrow: TypeError: arrow is not a constructor
+sync part: before call, body start, after call
+no await, settled synchronously? false
+a throwing default threw synchronously: false
+end of script
+declaration: fulfilled declared 1
+expression: fulfilled expressed 2 (function)
+arrow: fulfilled arrow 3
+arrow with a block: fulfilled arrow block 4
+arrow without parens: fulfilled arrow no parens 5
+object method: fulfilled method 6 true
+computed method: fulfilled computed 7
+class method: fulfilled class method 8 instance
+static method: fulfilled static 9 true
+a tick later: before call, body start, after call, after await
+falls off the end: fulfilled undefined
+bare return: fulfilled undefined
+throws: rejected TypeError: thrown
+throws a string: rejected a string
+a throwing default rejects: rejected RangeError: from a default
+destructuring null rejects: TypeError
+incrementer a: saw 0, wrote 1
+incrementer b: saw 0, wrote 1
+returns a thenable: fulfilled a thenable
+this after an await: fulfilled holder
+this when called unbound: rejected TypeError: Cannot read properties of undefined (reading 'name')
+arguments across an await: fulfilled 3 3 1+2+3
+defaults: fulfilled 1 2 []
+rest: fulfilled 1 5 [6,7]
+destructured parameters: fulfilled dx dy 1 [2,3]
+incrementer a: saw 1, wrote 2
+incrementer b: saw 1, wrote 2
+returns a promise: fulfilled a promise
+returns a rejected promise: rejected Error: returned rejection
+this in a nested async arrow: fulfilled holder
+closure across awaits: fulfilled 5
+incrementer a: saw 2, wrote 3
+incrementer b: saw 2, wrote 3
+recursive fib(15): fulfilled 610

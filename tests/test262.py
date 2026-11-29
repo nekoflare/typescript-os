@@ -23,9 +23,16 @@ pass now.
 import concurrent.futures, os, re, subprocess, sys, tempfile
 
 COMMIT = "4e4505c343d64b3c25da2338f2594504b0728594"
-DEFAULT = ["test/built-ins/Promise", "test/built-ins/AggregateError"]
-SKIP_FEATURES = {"Reflect", "Reflect.construct", "Proxy", "await-dictionary", "BigInt", "async-functions", "async-iteration", "generators"}
-SKIP_INCLUDES = {"asyncHelpers.js"}
+DEFAULT = [
+    "test/built-ins/Promise",
+    "test/built-ins/AggregateError",
+    "test/language/statements/async-function",
+    "test/language/expressions/async-function",
+    "test/language/expressions/async-arrow-function",
+    "test/language/expressions/await",
+]
+SKIP_FEATURES = {"Reflect", "Reflect.construct", "Proxy", "await-dictionary", "BigInt", "async-iteration", "generators", "top-level-await"}
+SKIP_INCLUDES = set()
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 T262 = os.path.join(REPO, "build", "test262")
@@ -104,7 +111,8 @@ def run(path):
     src = src.replace("verifyProperty(this,", "verifyProperty(globalThis,")
     parts = ['import { print, runMicrotasks, takeUnhandledRejections } from "jsos:intrinsics";', harness("assert.js"), harness("sta.js")]
     if "async" in m["flags"]:
-        parts.append(harness("doneprintHandle.js"))
+        # asyncHelpers.js wants $DONE on the global object, not just in scope.
+        parts += [harness("doneprintHandle.js"), "globalThis.$DONE = $DONE;"]
     parts += [harness(i) for i in m["includes"]]
     parts += [src, "runMicrotasks(); takeUnhandledRejections();"]
     with tempfile.TemporaryDirectory() as d:
@@ -112,6 +120,11 @@ def run(path):
         with open(js, "w") as f:
             f.write("\n".join(parts))
         c = subprocess.run([JSOSC, "--arch", "x86_64", js, "-o", ll], capture_output=True, text=True)
+        if m["negative"] and m["negative"][0] in ("parse", "resolution"):
+            # An early error: jsosc (oxc) must refuse it.
+            if c.returncode != 0:
+                return rel, "PASS", ""
+            return rel, "FAIL", f"expected a {m['negative'][0]} {m['negative'][1]}, but it compiled"
         if c.returncode != 0:
             err = (c.stderr.strip().splitlines() or ["?"])[0]
             return rel, "FAIL", "jsosc: " + re.sub(r"^.*?error: ", "", err)

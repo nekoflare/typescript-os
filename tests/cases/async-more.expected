@@ -1,0 +1,31 @@
+for...of with awaits, to the end (no return call):
+break after an await closes the iterator:
+  break: return called at 2
+a rejection in the body closes it, and the error goes on:
+  throw: return called at 3
+  caught rejected in the body
+return from inside closes it:
+  return: return called at 4
+  found 4
+continue with awaits keeps going:
+  odd: 1,3,5
+nested loops, breaking the outer one from the inner:
+  inner: return called at 2
+  outer: return called at 2
+each iteration's let binding, captured after an await:
+  0,1,2
+  10->20,20->40,30->60
+super in async methods:
+  hello you, from derived (base kind)
+awaiting odd things:
+  subclass value, its then called 1 time(s) (wrapped: a different constructor)
+  native value, an own then on a native promise called 0 time(s)
+  await of a promise whose constructor getter throws: constructor getter threw
+  await of undefined: undefined, of a function: function
+  a thenable whose then throws: then threw
+  an object with a non-callable then is the value itself: true
+async functions as callbacks:
+  10,20,30
+  total 6
+  sequential: 9,1,4
+done

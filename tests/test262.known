@@ -57,3 +57,14 @@ built-ins/Promise/try/avoids-wrap-for-subclass.js a spec change newer than V8 in
 built-ins/Promise/try/avoids-wrap.js a spec change newer than V8 in node 26 (the oracle): Promise.try returns the callback's promise as is
 built-ins/Promise/try/length.js functions' name and length are virtual, not configurable (TODO.md)
 built-ins/Promise/try/name.js functions' name and length are virtual, not configurable (TODO.md)
+language/expressions/async-arrow-function/name.js functions' name and length are virtual, not configurable (TODO.md)
+language/expressions/async-arrow-function/prototype.js the harness gets intrinsics with eval (wellKnownIntrinsicObjects.js); async-basics.js checks %AsyncFunction%
+language/expressions/async-function/name.js functions' name and length are virtual, not configurable (TODO.md)
+language/expressions/async-function/named-returns-async-arrow-returns-newtarget.js new.target isn't supported in any function yet
+language/expressions/async-function/named-returns-async-function-returns-newtarget.js new.target isn't supported in any function yet
+language/expressions/await/await-BindingIdentifier-in-global.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/await/await-in-function.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/await/await-in-global.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/expressions/await/await-in-nested-function.js uses await as an identifier in script code; jsosc compiles modules, where it is reserved
+language/statements/async-function/returns-async-arrow-returns-newtarget.js new.target isn't supported in any function yet
+language/statements/async-function/returns-async-function-returns-newtarget.js new.target isn't supported in any function yet

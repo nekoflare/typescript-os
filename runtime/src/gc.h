@@ -14,6 +14,10 @@ enum jsos_cell_kind {
   JSOS_CELL_STR16 = 4,   // JS string of `count` UTF-16 code units
   JSOS_CELL_OBJECT = 5,  // JS object (object.c): `count` jsvals, all traced
   JSOS_CELL_SYMBOL = 6,  // JS Symbol (symbol.c): one jsval, its description; traced
+  // `count` bytes scanned conservatively, like a stack: an async function's
+  // coroutine frame (async.c), where LLVM keeps whatever lives across an
+  // await, jsvals and raw pointers alike.
+  JSOS_CELL_FRAME = 7,
 };
 
 // Cells whose payload is `count` jsvals that the GC traces.
