@@ -1,11 +1,25 @@
-// PCI, through PCI Express's enhanced configuration access (ECAM, from the
-// MCFG table): each function's 4 KiB of configuration space is memory at
-// base + bus << 20 | device << 15 | function << 12. The buses are walked
-// from bus 0 through the bridges; each function's BARs are sized and its
-// capability list read.
+// PCI: host bridges, and the functions behind them. A host (PciHost) says
+// how to reach a function's configuration space (PciConfig), which buses
+// are its, and, when no firmware did it, the windows of CPU address space
+// to give BARs from. The buses are walked from the host's first through the
+// bridges; each function's BARs are sized and its capability list read.
+//
+// Hosts:
+// - ECAM (PCI Express's enhanced configuration access): each function's
+//   4 KiB of configuration space is memory at base + bus << 20 | device <<
+//   15 | function << 12. From ACPI's MCFG table (firmware assigned the
+//   BARs; _PRT routes INTx: enumerate.ts), or a device tree's
+//   pci-host-ecam-generic node (pcihost.ts: nothing assigned them, so this
+//   does from its `ranges`; `interrupt-map` routes INTx).
+// - Others implement PciConfig themselves: a controller with one config
+//   window that an index register points at a function (Broadcom's on the
+//   Raspberry Pi 4 and 5) returns objects that select before each access,
+//   and registers its host from its driver once the link is up.
+import { print } from "jsos:intrinsics";
 import { acpi } from "./acpi";
-import type { EcamRange } from "./acpi";
 import { Phys, bit, hex } from "./io";
+import type { MsiController } from "./msi";
+import type { Irq } from "./resource";
 
 export type Bar = {
   index: number;
@@ -41,9 +55,45 @@ export type PciFunction = {
   /** For bridges: the buses behind it. */
   secondaryBus: number | null;
   subordinateBus: number | null;
-  /** Configuration space, mapped. */
-  config: Phys;
+  /** Configuration space. */
+  config: PciConfig;
+  /** The host bridge it's behind, and the PCI-to-PCI bridge its bus is behind (null on a root bus). */
+  host: PciHost;
+  upstream: PciFunction | null;
 };
+
+/** A function's configuration space: reads and writes at byte offsets. */
+export interface PciConfig {
+  u8(off: number): number;
+  u16(off: number): number;
+  u32(off: number): number;
+  w8(off: number, v: number): void;
+  w16(off: number, v: number): void;
+  w32(off: number, v: number): void;
+}
+
+/** A range of CPU address space a host forwards to PCI: `size` bytes at cpuBase are PCI's pciBase onwards. */
+export type PciWindow = { kind: "io" | "mem32" | "mem64"; prefetchable: boolean; cpuBase: number; pciBase: number; size: number };
+
+/** A host bridge: a PCI segment (domain) and how to reach what's behind it. */
+export interface PciHost {
+  readonly name: string;
+  readonly segment: number;
+  readonly busStart: number;
+  readonly busEnd: number;
+  /** A function's configuration space, or null if nothing answers there. */
+  config(bus: number, device: number, fn: number): PciConfig | null;
+  /**
+   * Where BARs and bridge windows go when this assigns them (no firmware
+   * did): empty to keep what the firmware put there.
+   */
+  readonly windows: PciWindow[];
+  /** INTx pin 0-3 (INTA#-INTD#) of root-bus slot `device`, after swizzling through bridges; absent: the firmware's tables say (ACPI _PRT). */
+  intx?(device: number, pin: number): Irq;
+  /** What message-signalled interrupts go to; null: none (drivers use INTx). Absent: the CPU's own (x86's LAPIC). */
+  readonly msi?: MsiController | null;
+}
+
 
 const VENDORS: Record<number, string> = {
   0x8086: "Intel",
@@ -153,19 +203,32 @@ export function address(f: PciFunction): string {
   return `${hex4(f.segment)}:${hex2(f.bus)}:${hex2(f.device)}.${f.fn}`;
 }
 
-class Ecam {
-  constructor(readonly range: EcamRange) {}
-  /** A function's configuration space, or null if nothing answers there. */
-  config(bus: number, device: number, fn: number): Phys | null {
-    if (bus < this.range.startBus || bus > this.range.endBus) return null;
-    const cfg = new Phys(this.range.base + bus * 1048576 + device * 32768 + fn * 4096, 4096, true);
+/** ECAM: configuration space as memory, a 4 KiB page per function. */
+export class EcamHost implements PciHost {
+  constructor(
+    readonly name: string,
+    /** The CPU address of bus 0's (not busStart's) space. */
+    readonly base: number,
+    readonly segment: number,
+    readonly busStart: number,
+    readonly busEnd: number,
+    readonly windows: PciWindow[] = [],
+    readonly msi?: MsiController | null,
+    private readonly route?: (device: number, pin: number) => Irq,
+  ) {
+    if (route !== undefined) this.intx = route;
+  }
+  intx?: (device: number, pin: number) => Irq;
+  config(bus: number, device: number, fn: number): PciConfig | null {
+    if (bus < this.busStart || bus > this.busEnd) return null;
+    const cfg = new Phys(this.base + bus * 1048576 + device * 32768 + fn * 4096, 4096, true);
     return cfg.u16(0) === 0xffff ? null : cfg;
   }
 }
 
 // Writes all ones to a BAR to learn its size (decoding off meanwhile), then
 // puts it back.
-function sizeBar(cfg: Phys, off: number, mask: number): number {
+function sizeBar(cfg: PciConfig, off: number, mask: number): number {
   const old = cfg.u32(off);
   cfg.w32(off, 0xffffffff);
   const probe = cfg.u32(off);
@@ -173,7 +236,7 @@ function sizeBar(cfg: Phys, off: number, mask: number): number {
   return probe & mask;
 }
 
-function readBars(cfg: Phys, count: number): Bar[] {
+function readBars(cfg: PciConfig, count: number): Bar[] {
   const bars: Bar[] = [];
   const command = cfg.u16(4);
   cfg.w16(4, command & ~3); // I/O and memory decoding off while sizing
@@ -207,7 +270,7 @@ function readBars(cfg: Phys, count: number): Bar[] {
   return bars;
 }
 
-function readCapabilities(cfg: Phys): Capability[] {
+function readCapabilities(cfg: PciConfig): Capability[] {
   const caps: Capability[] = [];
   if (!bit(cfg.u16(6), 4)) return caps; // status: no capability list
   let off = cfg.u8(0x34) & 0xfc;
@@ -219,11 +282,11 @@ function readCapabilities(cfg: Phys): Capability[] {
   return caps;
 }
 
-function readFunction(cfg: Phys, segment: number, bus: number, device: number, fn: number): PciFunction {
+function readFunction(cfg: PciConfig, host: PciHost, upstream: PciFunction | null, bus: number, device: number, fn: number): PciFunction {
   const headerType = cfg.u8(0x0e) & 0x7f;
   const bridge = headerType === 1;
   return {
-    segment,
+    segment: host.segment,
     bus,
     device,
     fn,
@@ -243,6 +306,8 @@ function readFunction(cfg: Phys, segment: number, bus: number, device: number, f
     secondaryBus: bridge ? cfg.u8(0x19) : null,
     subordinateBus: bridge ? cfg.u8(0x1a) : null,
     config: cfg,
+    host,
+    upstream,
   };
 }
 
@@ -273,36 +338,206 @@ export function pciBar(f: PciFunction, index: number): Bar | null {
   return f.bars.find((b) => b.index === index) ?? null;
 }
 
-let found: PciFunction[] | null = null;
+// ---------------------------------------------------------------- enumeration
 
-/** Every PCI function on the machine (enumerated once). */
-export function pciDevices(): PciFunction[] {
-  if (found !== null) return found;
+const all: PciFunction[] = [];
+let acpiDone = false;
+
+/**
+ * Every function behind `host`, buses walked from its first. When it has
+ * windows, bridges get bus numbers and everything its BARs and windows
+ * (assign) as they're found; otherwise what the firmware set stays.
+ */
+export function enumerateHost(host: PciHost): PciFunction[] {
   const list: PciFunction[] = [];
-  const a = acpi();
-  for (const range of a ? a.ecam : []) {
-    const ecam = new Ecam(range);
-    const seen: Record<number, boolean> = {};
-    const scanBus = (bus: number): void => {
-      if (seen[bus]) return;
-      seen[bus] = true;
-      for (let dev = 0; dev < 32; dev++) {
-        const first = ecam.config(bus, dev, 0);
-        if (first === null) continue;
-        const fns = bit(first.u8(0x0e), 7) ? 8 : 1; // multi-function
-        for (let fn = 0; fn < fns; fn++) {
-          const cfg = fn === 0 ? first : ecam.config(bus, dev, fn);
-          if (cfg === null) continue;
-          const f = readFunction(cfg, range.segment, bus, dev, fn);
-          list.push(f);
-          if (f.secondaryBus !== null && f.secondaryBus > bus) scanBus(f.secondaryBus);
+  const assigning = host.windows.length > 0;
+  let lastBus = host.busStart;
+  const seen = new Set<number>();
+  const scanBus = (bus: number, upstream: PciFunction | null): void => {
+    if (seen.has(bus) || bus > host.busEnd) return;
+    seen.add(bus);
+    for (let dev = 0; dev < 32; dev++) {
+      const first = host.config(bus, dev, 0);
+      if (first === null) continue;
+      const fns = bit(first.u8(0x0e), 7) ? 8 : 1; // multi-function
+      for (let fn = 0; fn < fns; fn++) {
+        const cfg = fn === 0 ? first : host.config(bus, dev, fn);
+        if (cfg === null) continue;
+        if (assigning && (cfg.u8(0x0e) & 0x7f) === 1) {
+          // A bridge: the next bus number, everything up to the end behind it while its subtree is walked.
+          lastBus++;
+          cfg.w8(0x18, bus);
+          cfg.w8(0x19, lastBus);
+          cfg.w8(0x1a, host.busEnd);
+        }
+        const f = readFunction(cfg, host, upstream, bus, dev, fn);
+        list.push(f);
+        if (f.secondaryBus !== null && f.secondaryBus > bus) {
+          scanBus(f.secondaryBus, f);
+          if (assigning) {
+            cfg.w8(0x1a, lastBus);
+            f.subordinateBus = lastBus;
+          }
         }
       }
-    };
-    scanBus(range.startBus);
-  }
-  found = list;
+    }
+  };
+  scanBus(host.busStart, null);
+  if (assigning) assign(host, list);
+  all.push(...list);
   return list;
+}
+
+/** ACPI's hosts: one ECAM host per MCFG range (firmware assigned their BARs). */
+export function acpiHosts(): PciHost[] {
+  const a = acpi();
+  return (a ? a.ecam : []).map((r) => new EcamHost(`ECAM ${hex(r.base)}`, r.base, r.segment, r.startBus, r.endBus));
+}
+
+/** Every PCI function found so far: ACPI's hosts' (enumerated on first call), then those host drivers added. */
+export function pciDevices(): PciFunction[] {
+  if (!acpiDone) {
+    acpiDone = true;
+    for (const h of acpiHosts()) enumerateHost(h);
+  }
+  return all;
+}
+
+/**
+ * INTx pin `pin` (1-4) of `f` as its host routes it: swizzled through the
+ * bridges up to the root bus (pin + device, mod 4, at each), then the
+ * host's map. Null if the host leaves it to the firmware's tables.
+ */
+export function hostIntx(f: PciFunction, pin: number): Irq | null {
+  if (f.host.intx === undefined) return null;
+  let p = pin - 1;
+  let dev = f.device;
+  for (let up = f.upstream; up !== null; up = up.upstream) {
+    p = (p + dev) % 4;
+    dev = up.device;
+  }
+  return f.host.intx(dev, p);
+}
+
+// ---------------------------------------------------------------- assigning BARs and windows
+//
+// For hosts no firmware set up: each bus's needs are summed bottom-up (a
+// bridge's memory window in 1 MiB units, its I/O window in 4 KiB), then
+// handed out top-down, biggest alignment first. Memory goes in the 32-bit
+// window (a prefetchable BAR may sit in a non-prefetchable window); a
+// 64-bit BAR on the root bus that doesn't fit there goes in the 64-bit
+// one. Bridges forward memory and I/O, and master; endpoints are their
+// drivers' to enable (pciEnable, before touching their BARs).
+
+const MB = 1048576;
+const alignUp = (v: number, a: number): number => Math.ceil(v / a) * a;
+
+type Need = { size: number; align: number; place: (busAddr: number) => void; is64: boolean };
+
+function needs(fns: PciFunction[], bus: number, kind: "memory" | "io", place: (f: PciFunction, b: Bar | null, busAddr: number) => void): Need[] {
+  const out: Need[] = [];
+  for (const f of fns) {
+    if (f.bus !== bus) continue;
+    for (const b of f.bars) if (b.kind === kind) out.push({ size: b.size, align: b.size, is64: b.is64, place: (a) => place(f, b, a) });
+    if (f.secondaryBus !== null) {
+      const unit = kind === "memory" ? MB : 4096;
+      const inner = needs(fns, f.secondaryBus, kind, place);
+      const size = alignUp(packed(inner), unit);
+      if (size > 0) {
+        out.push({
+          size,
+          // As aligned as the most aligned thing behind it, so they pack the same inside.
+          align: Math.max(unit, inner.length ? inner[0].align : 0),
+          is64: false,
+          place: (a) => {
+            place(f, null, a);
+            pack(inner, a);
+            setWindow(f, kind, a, size);
+          },
+        });
+      } else setWindow(f, kind, 0, 0);
+    }
+  }
+  return out.sort((x, y) => y.align - x.align);
+}
+
+// The space `list` takes packed in order from `base` (each aligned).
+function packed(list: Need[], base = 0): number {
+  let at = base;
+  for (const n of list) at = alignUp(at, n.align) + n.size;
+  return at - base;
+}
+function pack(list: Need[], base: number): void {
+  let at = base;
+  for (const n of list) {
+    at = alignUp(at, n.align);
+    n.place(at);
+    at += n.size;
+  }
+}
+
+function setWindow(f: PciFunction, kind: "memory" | "io", base: number, size: number): void {
+  const c = f.config;
+  if (kind === "memory") {
+    // Base > limit: closed. The prefetchable window stays closed.
+    if (size === 0) {
+      c.w16(0x20, 0xfff0);
+      c.w16(0x22, 0);
+    } else {
+      c.w16(0x20, Math.floor(base / MB) << 4);
+      c.w16(0x22, Math.floor((base + size - 1) / MB) << 4);
+    }
+    c.w16(0x24, 0xfff0);
+    c.w16(0x26, 0);
+    c.w32(0x28, 0);
+    c.w32(0x2c, 0);
+  } else if (size === 0) {
+    c.w8(0x1c, 0xf0);
+    c.w8(0x1d, 0);
+  } else {
+    c.w8(0x1c, (base >>> 8) & 0xf0);
+    c.w8(0x1d, ((base + size - 1) >>> 8) & 0xf0);
+    c.w16(0x30, base >>> 16);
+    c.w16(0x32, (base + size - 1) >>> 16);
+  }
+  c.w16(4, c.u16(4) | 0x7); // I/O, memory, bus master: forward and pass DMA up
+}
+
+function assign(host: PciHost, fns: PciFunction[]): void {
+  const problems: string[] = [];
+  const toCpu = (w: PciWindow, busAddr: number): number => w.cpuBase + (busAddr - w.pciBase);
+  for (const kind of ["memory", "io"] as const) {
+    const windows = host.windows.filter((w) => (kind === "io" ? w.kind === "io" : w.kind !== "io"));
+    let window: PciWindow | null = null;
+    const place = (f: PciFunction, b: Bar | null, busAddr: number): void => {
+      if (b === null || window === null) return;
+      const c = f.config;
+      const off = 0x10 + b.index * 4;
+      c.w32(off, (c.u32(off) & (kind === "io" ? 0x3 : 0xf)) | (busAddr % 4294967296));
+      if (b.is64) c.w32(off + 4, Math.floor(busAddr / 4294967296));
+      // Drivers map the CPU's address; an I/O BAR keeps its port number.
+      b.address = kind === "io" ? busAddr : toCpu(window, busAddr);
+    };
+    const list = needs(fns, host.busStart, kind, place);
+    const w32 = windows.find((w) => w.kind !== "mem64") ?? null;
+    const w64 = windows.find((w) => w.kind === "mem64") ?? null;
+    const low: Need[] = [];
+    const high: Need[] = [];
+    for (const n of list) {
+      if (w32 !== null && packed(low.concat([n]), w32.pciBase) <= w32.size) low.push(n);
+      else if (n.is64 && w64 !== null && packed(high.concat([n]), w64.pciBase) <= w64.size) high.push(n);
+      else problems.push(`${kind === "io" ? "I/O" : "memory"} of ${n.size} bytes doesn't fit`);
+    }
+    if (w32 !== null) {
+      window = w32;
+      pack(low, w32.pciBase);
+    }
+    if (w64 !== null) {
+      window = w64;
+      pack(high, w64.pciBase);
+    }
+  }
+  for (const p of problems) print(`pci ${host.name}: ${p}`);
 }
 
 /** A line per function, lspci style. */

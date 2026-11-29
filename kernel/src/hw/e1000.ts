@@ -131,6 +131,7 @@ class E1000 {
   problem: string | null = null;
 
   constructor(private readonly dev: Device) {
+    dev.pciEnable(false); // its BARs decode (bus mastering waits for the reset)
     this.regs = dev.memBar(0);
     this.model = MODELS[dev.pci!.deviceId];
   }

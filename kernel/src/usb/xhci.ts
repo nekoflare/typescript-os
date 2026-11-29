@@ -261,6 +261,7 @@ export class Xhci implements HostController {
 
   constructor(readonly dev: Device) {
     this.name = `xhci ${dev.name}`;
+    dev.pciEnable(false); // its BARs decode (bus mastering waits for the reset)
     this.cap = dev.memBar(0);
     // CAPLENGTH and HCIVERSION are read together: some controllers (QEMU's) only answer dword reads.
     const first = this.cap.u32(CAPLENGTH);

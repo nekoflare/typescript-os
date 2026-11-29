@@ -19,11 +19,11 @@ import { BUFFER, Buffer, DEVICE, INTEGER, Integer, PACKAGE, PROCESSOR, Package, 
 import type { Obj } from "./aml/objects";
 import { decodeResources } from "./aml/resources";
 import * as U from "./aml/u64";
-import { Device, allDevices, bindDrivers, root } from "./device";
+import { Device, addDevice, allDevices, bindDrivers, root } from "./device";
 import { fdt, fdtInterrupts, fdtRegs } from "./fdt";
 import type { Fdt, FdtNode } from "./fdt";
-import { address, className, deviceName, pciDevices, vendorName } from "./pci";
-import type { PciFunction } from "./pci";
+import { address, className, deviceName, enumerateHost, hostIntx, pciDevices, vendorName } from "./pci";
+import type { PciFunction, PciHost } from "./pci";
 import type { Irq, Resource } from "./resource";
 
 /** What the common ACPI/PNP IDs are. */
@@ -231,23 +231,20 @@ function pciResources(f: PciFunction, parent: Device): Resource[] {
     if (b.kind === "io") out.push({ kind: "io", base: b.address, size: b.size, window: false });
     else out.push({ kind: "mem", base: b.address, size: b.size, prefetchable: b.prefetchable, window: false });
   }
-  if (f.interruptPin >= 1 && f.interruptPin <= 4) out.push({ kind: "irq", irq: routeIntx(parent, f.device, f.interruptPin - 1) });
+  if (f.interruptPin >= 1 && f.interruptPin <= 4) out.push({ kind: "irq", irq: hostIntx(f, f.interruptPin) ?? routeIntx(parent, f.device, f.interruptPin - 1) });
   return out;
 }
 
-function addPciDevices(): number {
+// Devices for `fns`, each under its bridge's device, or under rootOf(f) on
+// a root bus (and the namespace's device for it, when it has one).
+function addPciFunctions(fns: PciFunction[], rootOf: (f: PciFunction) => Device): number {
   const behind = new Map<string, Device>(); // "segment:bus" -> the device the bus is behind
   const key = (seg: number, bus: number) => `${seg}:${bus}`;
   let count = 0;
-  for (const f of pciDevices()) {
+  for (const f of fns) {
     let parent = behind.get(key(f.segment, f.bus)) ?? null;
     if (parent === null) {
-      parent = hostBridge(f.segment, f.bus);
-      if (parent === null) {
-        // No namespace to say: a host bridge of our own.
-        parent = new Device("pci", `pci${f.segment}:${f.bus}`, "PCI host bridge");
-        root.add(parent);
-      }
+      parent = rootOf(f);
       behind.set(key(f.segment, f.bus), parent);
     }
     // The namespace device for it, if there's one.
@@ -260,15 +257,36 @@ function addPciDevices(): number {
       dev.bus = "pci";
     } else {
       dev = new Device("pci", "", "");
-      parent.add(dev);
     }
     dev.name = address(f).slice(5);
     dev.description = `${className(f)}: ${vendorName(f.vendorId)} ${deviceName(f)}`;
     dev.pci = f;
     dev.resources = pciResources(f, parent);
+    if (i < 0) addDevice(parent, dev);
     if (f.secondaryBus !== null) behind.set(key(f.segment, f.secondaryBus), dev);
     count++;
   }
+  return count;
+}
+
+/**
+ * A host bridge a driver brought up (pcihost.ts; a SoC's controller once
+ * its link is up): its functions enumerated (and, if it has windows, their
+ * BARs assigned), added under `parent` and bound to drivers. How many.
+ */
+export function addPciHost(host: PciHost, parent: Device): number {
+  return addPciFunctions(enumerateHost(host), () => parent);
+}
+
+function addPciDevices(): number {
+  const count = addPciFunctions(pciDevices(), (f) => {
+    const parent = hostBridge(f.segment, f.bus);
+    if (parent !== null) return parent;
+    // No namespace to say: a host bridge of our own.
+    const own = new Device("pci", `pci${f.segment}:${f.bus}`, "PCI host bridge");
+    root.add(own);
+    return own;
+  });
   // Namespace placeholders that named no function, and have nothing under them.
   const prune = (d: Device): boolean => {
     for (let i = d.children.length - 1; i >= 0; i--) if (prune(d.children[i])) d.children.splice(i, 1);
@@ -334,7 +352,7 @@ export function describeDevices(): string[] {
   const s = summary;
   if (s === null) return ["devices: not enumerated"];
   const lines = [
-    `devices: ${s.acpi} from ACPI, ${s.pci} PCI, ${s.fdt} from the device tree; device tree: ${s.fdtNodes === null ? "none" : `${s.fdtNodes} nodes`}`,
+    `devices: ${s.acpi} from ACPI, ${allDevices().filter((d) => d.pci !== null).length} PCI, ${s.fdt} from the device tree; device tree: ${s.fdtNodes === null ? "none" : `${s.fdtNodes} nodes`}`,
   ];
   for (const d of allDevices()) {
     if (d.driver === null) continue;

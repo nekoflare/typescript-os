@@ -292,6 +292,20 @@ export function selfTest(): boolean {
 }
 
 /**
+ * aarch64: SPI `intid` as a message-signalled interrupt (a GICv2m frame
+ * turns a device's write into it): edge-triggered, never shared.
+ */
+export function onGicMsi(intid: number, name: string, source: string, ops: MsiOps, handler: () => void): Line {
+  if (__JSOS_ARCH__ !== "aarch64" || gic === null) throw new Error("interrupts aren't running");
+  if (entries[intid] !== undefined) throw new Error(`INTID ${intid} is taken by ${(entries[intid] as Entry).name}`);
+  const e = claim(intid, name, source, handler);
+  e.gic = true;
+  e.msi = ops;
+  gicLine(intid, true);
+  return line(e, handler);
+}
+
+/**
  * aarch64: the GIC's last SPI (no device has one that high on the boards
  * so far) made pending as a device would raise it, edge-triggered: the
  * entry records it, dispatch runs its handler.

@@ -238,6 +238,7 @@ class Hda {
   version = "";
 
   constructor(private readonly dev: Device) {
+    dev.pciEnable(false); // its BARs decode (bus mastering waits for the reset)
     this.regs = dev.memBar(0);
   }
 

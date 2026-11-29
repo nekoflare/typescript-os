@@ -9,19 +9,42 @@
 //   a mask bit per entry, up to 2048 of them.
 //
 // pciVectors is what drivers call, after Linux's pci_alloc_irq_vectors:
-// MSI-X if the device has it, else MSI, else its INTx pin through _PRT.
+// MSI-X if the device has it, else MSI, else its INTx pin (through _PRT,
+// or its host's map).
+//
+// Where messages go is the host's MSI controller (PciHost.msi): x86's
+// local APIC when the host doesn't say (irq.ts's onMsi), a GICv2m frame
+// on aarch64 (gicv2m.ts); a host without one gets INTx.
 //
 //   const irq = pciVectors(dev, "xhci", (i) => service(i), { max: 1 });
 //   irq.kind; // "msix", "msi" or "intx"
 import type { Device } from "./device";
 import { Phys, hex } from "./io";
 import { onMsi } from "./irq";
-import type { Line } from "./irq";
+import type { Line, MsiOps } from "./irq";
 import { CAP_MSI, CAP_MSIX, COMMAND_BUS_MASTER, COMMAND_MEMORY, findCapability, pciBar, pciCommand } from "./pci";
 import type { PciFunction } from "./pci";
 import { describeIrq } from "./resource";
 
 export type PciIrqKind = "msix" | "msi" | "intx";
+
+/** Something a PCI function's messages can be sent to: an interrupt each. */
+export interface MsiController {
+  readonly name: string;
+  /** A new interrupt for `handler`: its line, and the address and data the device writes to raise it. Throws when out of them. */
+  alloc(name: string, source: string, ops: MsiOps, handler: () => void): { line: Line; address: number; data: number };
+}
+
+/** x86's: the local APIC, a vector per message. */
+const lapicMsi: MsiController = { name: "LAPIC", alloc: onMsi };
+
+/** Where `f`'s messages go: its host's controller, x86's LAPIC if the host doesn't say, or null. */
+function controllerFor(f: PciFunction): MsiController | null {
+  if (f.host.msi !== undefined) return f.host.msi;
+  return __JSOS_ARCH__ === "x86_64" ? lapicMsi : null;
+}
+
+const TWO_32 = 4294967296;
 
 export type PciVectors = {
   kind: PciIrqKind;
@@ -48,7 +71,7 @@ const MSIX_ENABLE = 0x8000;
 const MSIX_ENTRY_MASKED = 1;
 
 /** MSI-X: up to `count` table entries programmed and unmasked; null if the table isn't in a memory BAR. */
-function msix(dev: Device, f: PciFunction, cap: number, count: number, name: string, handler: (i: number) => void): Line[] | null {
+function msix(mc: MsiController, dev: Device, f: PciFunction, cap: number, count: number, name: string, handler: (i: number) => void): Line[] | null {
   const cfg = f.config;
   const control = cfg.u16(cap + 2);
   const size = (control & MSIX_TABLE_SIZE) + 1;
@@ -65,15 +88,15 @@ function msix(dev: Device, f: PciFunction, cap: number, count: number, name: str
   const lines: Line[] = [];
   for (let i = 0; i < n; i++) {
     const ctl = i * 16 + 12;
-    const m = onMsi(name, `${dev.path()} MSI-X ${i}`, {
+    const m = mc.alloc(name, `${dev.path()} MSI-X ${i}`, {
       mask: (masked) => table.w32(ctl, masked ? MSIX_ENTRY_MASKED : 0),
       release: () => {
         table.w32(ctl, MSIX_ENTRY_MASKED);
         if (--live === 0) cfg.w16(cap + 2, cfg.u16(cap + 2) & ~MSIX_ENABLE);
       },
     }, () => handler(i));
-    table.w32(i * 16, m.address);
-    table.w32(i * 16 + 4, 0);
+    table.w32(i * 16, m.address % TWO_32);
+    table.w32(i * 16 + 4, Math.floor(m.address / TWO_32));
     table.w32(i * 16 + 8, m.data);
     table.w32(ctl, 0);
     lines.push(m.line);
@@ -83,7 +106,7 @@ function msix(dev: Device, f: PciFunction, cap: number, count: number, name: str
 }
 
 /** MSI with one vector. */
-function msi(dev: Device, f: PciFunction, cap: number, name: string, handler: (i: number) => void): Line {
+function msi(mc: MsiController, dev: Device, f: PciFunction, cap: number, name: string, handler: (i: number) => void): Line {
   const cfg = f.config;
   const control = cfg.u16(cap + 2);
   const is64 = (control & MSI_64BIT) !== 0;
@@ -91,7 +114,7 @@ function msi(dev: Device, f: PciFunction, cap: number, name: string, handler: (i
   const dataOff = cap + (is64 ? 0x0c : 0x08);
   const maskOff = cap + (is64 ? 0x10 : 0x0c);
   pciCommand(f, COMMAND_BUS_MASTER);
-  const m = onMsi(name, `${dev.path()} MSI`, {
+  const m = mc.alloc(name, `${dev.path()} MSI`, {
     // Without per-vector masking there's no way to hold it off at the
     // device short of disabling MSI, which would lose what comes meanwhile.
     mask: (masked) => {
@@ -99,8 +122,12 @@ function msi(dev: Device, f: PciFunction, cap: number, name: string, handler: (i
     },
     release: () => cfg.w16(cap + 2, cfg.u16(cap + 2) & ~MSI_ENABLE),
   }, () => handler(0));
-  cfg.w32(cap + 4, m.address);
-  if (is64) cfg.w32(cap + 8, 0);
+  if (!is64 && m.address >= TWO_32) {
+    m.line.free();
+    throw new Error(`MSI: ${mc.name}'s address ${hex(m.address)} is beyond the device's 32 bits`);
+  }
+  cfg.w32(cap + 4, m.address % TWO_32);
+  if (is64) cfg.w32(cap + 8, Math.floor(m.address / TWO_32));
   cfg.w16(dataOff, m.data);
   if (maskable) cfg.w32(maskOff, 0);
   cfg.w16(cap + 2, (control & ~MSI_MULTIPLE_ENABLE) | MSI_ENABLE);
@@ -120,11 +147,16 @@ export function pciVectors(dev: Device, name: string, handler: (i: number) => vo
   if (f === null) throw new Error(`${dev.path()} isn't a PCI function`);
   const max = Math.max(1, opts.max ?? 1);
   const why: string[] = [];
+  const mc = controllerFor(f);
   for (const kind of opts.kinds ?? ["msix", "msi", "intx"]) {
+    if (kind !== "intx" && mc === null) {
+      if (findCapability(f, kind === "msix" ? CAP_MSIX : CAP_MSI) !== null) why.push(`${kind === "msix" ? "MSI-X" : "MSI"}: no MSI controller for ${f.host.name}`);
+      continue;
+    }
     if (kind === "msix") {
       const cap = findCapability(f, CAP_MSIX);
       if (cap === null) continue;
-      const lines = msix(dev, f, cap.offset, max, name, handler);
+      const lines = msix(mc as MsiController, dev, f, cap.offset, max, name, handler);
       if (lines === null) {
         why.push(`its MSI-X table isn't in a memory BAR (${hex(f.config.u32(cap.offset + 4))})`);
         continue;
@@ -136,7 +168,13 @@ export function pciVectors(dev: Device, name: string, handler: (i: number) => vo
     if (kind === "msi") {
       const cap = findCapability(f, CAP_MSI);
       if (cap === null) continue;
-      const line = msi(dev, f, cap.offset, name, handler);
+      let line: Line;
+      try {
+        line = msi(mc as MsiController, dev, f, cap.offset, name, handler);
+      } catch (e) {
+        why.push(e instanceof Error ? e.message : String(e));
+        continue;
+      }
       dev.pciIntx(false);
       dev.lines.push(line);
       return { kind, lines: [line] };

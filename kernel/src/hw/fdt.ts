@@ -6,7 +6,7 @@
 // addresses, and interrupt specifiers with the controller they belong to.
 import { fdtAddress, print } from "jsos:intrinsics";
 import { Phys, hex } from "./io";
-import type { Resource } from "./resource";
+import type { Irq, Resource } from "./resource";
 
 const MAGIC = 0xd00dfeed;
 const BEGIN_NODE = 1;
@@ -178,11 +178,11 @@ export function fdt(): Fdt | null {
 
 // ---------------------------------------------------------------- addresses
 
-function addressCells(n: FdtNode | null): number {
+export function addressCells(n: FdtNode | null): number {
   const v = n === null ? null : n.u32("#address-cells");
   return v === null ? 2 : v;
 }
-function sizeCells(n: FdtNode | null): number {
+export function sizeCells(n: FdtNode | null): number {
   const v = n === null ? null : n.u32("#size-cells");
   return v === null ? 1 : v;
 }
@@ -200,7 +200,7 @@ function join(cells: number[], at: number, count: number): number {
 // An address in `bus`'s space (the parent of the device it came from) as
 // the CPU sees it: through each bus's `ranges` up to the root. Null if a bus
 // on the way doesn't map it (no `ranges`: not memory-mapped, an I2C bus).
-function translate(bus: FdtNode, addr: number): number | null {
+export function fdtTranslate(bus: FdtNode, addr: number): number | null {
   let node = bus;
   while (node.parent !== null) {
     if (!node.has("ranges")) return null;
@@ -241,7 +241,7 @@ export function fdtRegs(n: FdtNode): Resource[] {
   const sc = sizeCells(bus);
   if (ac === 0) return out;
   for (let i = 0; i + ac + sc <= reg.length; i += ac + sc) {
-    const addr = translate(bus, join(reg, i, ac));
+    const addr = fdtTranslate(bus, join(reg, i, ac));
     const size = sc === 0 ? 0 : join(reg, i + ac, sc);
     if (addr !== null && size > 0) out.push({ kind: "mem", base: addr, size, prefetchable: false, window: false });
   }
@@ -277,4 +277,34 @@ export function fdtInterrupts(t: Fdt, n: FdtNode): Resource[] {
   const count = Math.max(1, ctrl.u32("#interrupt-cells") ?? 1);
   for (let i = 0; i + count <= ints.length; i += count) out.push({ kind: "irq", irq: { type: "fdt", controller: ctrl.path(), cells: ints.slice(i, i + count) } });
   return out;
+}
+
+/**
+ * Resolves an interrupt through `nexus`'s interrupt-map (PCI hosts: a
+ * child's unit address and INTx pin to the interrupt controller's
+ * specifier): `unit` is the child's address in the nexus's
+ * #address-cells, `spec` its interrupt in the nexus's #interrupt-cells,
+ * both masked by interrupt-map-mask before matching. One level: the
+ * parent the entry names must be a controller, not another nexus.
+ */
+export function fdtInterruptMap(t: Fdt, nexus: FdtNode, unit: number[], spec: number[]): Irq {
+  const map = nexus.cells("interrupt-map");
+  if (!map.length) return { type: "none", why: `${nexus.path()} has no interrupt-map` };
+  const ac = addressCells(nexus);
+  const ic = nexus.u32("#interrupt-cells") ?? 1;
+  const mask = nexus.cells("interrupt-map-mask");
+  const key = unit.concat(spec).map((v, i) => (mask.length > i ? (v & mask[i]) >>> 0 : v));
+  for (let i = 0; i < map.length; ) {
+    const entry = map.slice(i, i + ac + ic);
+    const parent = t.phandles.get(map[i + ac + ic]);
+    if (parent === undefined) return { type: "none", why: `${nexus.path()}: interrupt-map names no node with phandle ${map[i + ac + ic]}` };
+    const pac = parent.u32("#address-cells") ?? 0;
+    const pic = parent.u32("#interrupt-cells") ?? 1;
+    const at = i + ac + ic + 1 + pac;
+    if (entry.length === key.length && entry.every((v, k) => v === key[k])) {
+      return { type: "fdt", controller: parent.path(), cells: map.slice(at, at + pic) };
+    }
+    i = at + pic;
+  }
+  return { type: "none", why: `${nexus.path()}: no interrupt-map entry for <${unit.concat(spec).map((v) => hex(v)).join(" ")}>` };
 }

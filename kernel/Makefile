@@ -74,8 +74,10 @@ ARCH_FLAGS := -march=armv8-a
 THINLTO_ARCH := -mllvm -mcpu=generic
 EFI_LOADER := BOOTAA64.EFI
 QEMU ?= qemu-system-aarch64
-# ramfb: a framebuffer edk2 hands to Limine (UEFI GOP).
-QEMUFLAGS ?= -M virt -cpu max -m 512M -no-reboot -device ramfb
+# ramfb: a framebuffer edk2 hands to Limine (UEFI GOP), or src/hw/ramfb.ts
+# sets up (the Image). The NIC is an e1000e, as on q35 (virt's default,
+# virtio-net, has no driver yet).
+QEMUFLAGS ?= -M virt -cpu max -m 512M -no-reboot -device ramfb -nic user,model=e1000e
 # QEMU finds -bios files in its own firmware directories.
 QEMU_FIRMWARE := -bios edk2-aarch64-code.fd
 else ifeq ($(ARCH),riscv64)
@@ -336,7 +338,7 @@ $(B)/Image: $(B)/jsos-image.elf
 image: $(B)/Image
 
 run-image: $(B)/Image
-	$(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -serial stdio
+	$(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) -serial stdio
 
 # The Image's boot without a display, through the scripted desktop session
 # (ramfb gives it a screen) to its end: virt has no isa-debug-exit, so the
@@ -344,8 +346,9 @@ run-image: $(B)/Image
 # jsos_main returns, as on x86-64. No expected log of its own yet (the
 # hardware lines differ from test.expected's): it prints what it said. TCG
 # takes about 90 s.
+test-image: AUDIODEV = none
 test-image: $(B)/Image
-	timeout 300 $(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -display none -semihosting \
+	timeout 300 $(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) -display none -semihosting \
 		-fw_cfg name=opt/jsos/exit,string=semihosting -fw_cfg name=opt/jsos/script,string=1 \
 		-serial file:$(B)/serial-image.txt; \
 		status=$$?; cat $(B)/serial-image.txt; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; exit 1; }
@@ -384,26 +387,26 @@ $(B)/jsos.iso: $(B)/jsos.elf limine.conf $(LIMINE)
 	$(call make_iso,$(B)/jsos.elf,$(B)/iso,$@)
 
 # An xHCI controller with a keyboard and a tablet on it, and a (full speed)
-# hub with a mouse on it (x86-64: the only port with interrupts), in
-# `make run` and `make test`. QEMU sends input to
+# hub with a mouse on it (not on riscv64: no interrupts there yet), in
+# `make run`, `make test` and aarch64's run-image and test-image. QEMU sends input to
 # the newest keyboard and absolute pointer, so these get it rather than
 # PS/2 and vmmouse: USB=none leaves them out (for PS/2). qemu-xhci has
 # MSI-X; XHCI=qemu-xhci,msix=off,msi=on tries MSI, XHCI=qemu-xhci,msix=off INTx.
 XHCI ?= qemu-xhci
 USB ?= yes
-ifeq ($(ARCH)$(USB),x86_64yes)
+ifeq ($(USB)$(filter riscv64,$(ARCH)),yes)
 QEMU_USB = -device $(XHCI),id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
 	-device usb-hub,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=3.1
 endif
 
-# An HDA controller with a line-out codec (x86-64: the only port with
-# interrupts). `make run` plays through PipeWire where its daemon runs, else
+# An HDA controller with a line-out codec (not on riscv64: no interrupts
+# there yet). `make run` plays through PipeWire where its daemon runs, else
 # PulseAudio (WSLg serves one; PipeWire hosts usually do too), or AUDIODEV=alsa,
 # sdl, ...; `make test` through none (nothing is heard, but the controller
 # plays), or AUDIODEV=wav,path=build/audio.wav to record what it played.
 AUDIO ?= yes
 AUDIODEV ?= $(if $(wildcard $(XDG_RUNTIME_DIR)/pipewire-0),pipewire,pa)
-ifeq ($(ARCH)$(AUDIO),x86_64yes)
+ifeq ($(AUDIO)$(filter riscv64,$(ARCH)),yes)
 QEMU_AUDIO = -device ich9-intel-hda -device hda-output,audiodev=snd0 -audiodev $(AUDIODEV),id=snd0
 endif
 

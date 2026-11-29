@@ -875,7 +875,7 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     help: "list PCI devices (-v: BARs, capabilities)",
     run: (a, c) => {
       const devs = pciDevices();
-      if (!devs.length) return c.out("lspci: no PCI (no MCFG table)", "red");
+      if (!devs.length) return c.out("lspci: no PCI (no MCFG table, no PCI host in the device tree)", "red");
       for (const f of devs) {
         c.out(describePci(f));
         if (a[0] !== "-v") continue;
