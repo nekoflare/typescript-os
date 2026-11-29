@@ -217,6 +217,16 @@ const STEPS: Step[] = [
   // Notepad's Edit menu, its clipboard and undo, and Find.
   () => click("notepad-menu-edit"),
   () => log("script", `notepad's edit menu: a window ${where("notepad-menu-edit-popup")}`),
+  // Sliding along the menu bar opens each menu under its own name.
+  () => {
+    const c = center("notepad-menu-file");
+    if (c !== null) moveTo(c.x, c.y);
+  },
+  () => log("script", `slid to notepad's file menu: a window ${where("notepad-menu-file-popup")}, under its name at ${where("notepad-menu-file")}`),
+  () => {
+    const c = center("notepad-menu-edit");
+    if (c !== null) moveTo(c.x, c.y);
+  },
   () => click("notepad-selectall"),
   () => ctrl("KeyX"),
   () => log("script", `notepad after cut: "${textByTestId("notes-3")}"`),

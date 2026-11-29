@@ -89,7 +89,7 @@ type Props = {
   kind?: WinKind;
   modal?: boolean;
   title?: string;
-  /** Where its content goes, from the top left of the content of the window it's opened from; centered over that window if not given. */
+  /** Where its content goes, from the top left of the content of the window it's opened from; centered over that window if not given. Only where it opens: give it another key to open it elsewhere. */
   x?: number;
   y?: number;
   /** Its content's size; without them, its content's own (it opens once that is known: a menu). */

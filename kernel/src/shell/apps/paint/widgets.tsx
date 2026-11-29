@@ -181,7 +181,12 @@ const MENU_TEXT: Style = { fontFamily: "pixel", fontSize: FONT, color: BLACK };
  * popup windows of their own (the window manager asks the app to close them
  * on a press elsewhere).
  */
-export function MenuPopup({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
+export function MenuPopup(props: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
+  // Another menu (sliding along the menu bar) is another window, where that menu goes, with no submenu open.
+  return <MenuWindows key={`${props.menu.name}@${props.x},${props.y}`} {...props} />;
+}
+
+function MenuWindows({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
   const top = y ?? 19;
   const [sub, setSub] = useState(-1);
   const [w, setW] = useState(0);

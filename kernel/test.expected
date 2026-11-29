@@ -88,17 +88,22 @@ notes: line: Hello from the kernel!
 script: notes: Hello from the kernel! :)
 wm: open popup #1 over Untitled - Notepad
 script: notepad's edit menu: a window 171x181 at 245,145
+wm: open popup #2 over Untitled - Notepad
 wm: close popup #1
+script: slid to notepad's file menu: a window 111x154 at 217,145, under its name at 28x18 at 217,127
+wm: open popup #3 over Untitled - Notepad
+wm: close popup #2
+wm: close popup #3
 script: notepad after cut: ""
 script: notepad after paste, paste, undo: Hello from the kernel! :)
-wm: open popup #2 over Untitled - Notepad
+wm: open popup #4 over Untitled - Notepad
 wm: open dialog Find over Untitled - Notepad
-wm: close popup #2
+wm: close popup #4
 wm: close Find
 script: notepad after find: Hello from the OS | ! :)
-wm: open popup #4 over Untitled - Notepad
+wm: open popup #6 over Untitled - Notepad
 wm: open modal dialog About Notepad over Untitled - Notepad
-wm: close popup #4
+wm: close popup #6
 script: about notepad: window 354x176 at 275,214, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | Files are kept in memory until shutdown: there is no disk yet. | OK
 wm: ding, flash About Notepad
 wm: focus Untitled - Notepad
