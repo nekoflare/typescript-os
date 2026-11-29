@@ -33,7 +33,7 @@ CLANGXX ?= clang++
 LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
-RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls bigint date random
+RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls bigint date random encoding
 # The platform layer: what any architecture builds, and platform/ARCH/'s
 # own part (arch.h, cpu.h): on aarch64 its exceptions, MMU and the devices
 # the platform's C drives itself (the console's UART, the GIC, the RTC,

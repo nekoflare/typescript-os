@@ -1,0 +1,86 @@
+utf-8 [object TextEncoder] true
+ascii 68 69 21
+empty 0 0 true
+2-4 bytes c3 a9 e2 82 ac f0 9f 98 80
+lone surrogates 61 ef bf bd 62 ef bf bd ef bf bd
+not a string 31 32 2e 35 / 6e 75 6c 6c
+into {"read":2,"written":4}
+into exact {"read":4,"written":8} 61 e2 82 ac f0 9f 98 80
+into subarray {"read":2,"written":2} 00 00 78 79 00 00
+into array threw TypeError The "dest" argument must be an instance of Uint8Array.
+into Int8Array threw TypeError The "dest" argument must be an instance of Uint8Array.
+call threw TypeError Class constructor TextEncoder cannot be invoked without 'new'
+this threw TypeError Receiver must be an instance of class TextEncoder
+long round trip true
+utf-8 false false [object TextDecoder]
+utf8 hé€😀
+nothing """"
+ArrayBuffer ab
+DataView bc
+subarray bc
+Uint16Array ab
+SharedArrayBuffer ok
+BOM dropped once feff 41
+ignoreBOM feff 41
+bad ff fffd
+bad 80 fffd
+bad c0 80 fffd fffd
+bad c2 fffd
+bad e2 82 fffd
+bad e2 28 a1 fffd 28 fffd
+bad ed a0 80 fffd fffd fffd
+bad f0 8f bf bf fffd fffd fffd fffd
+bad f4 90 80 80 fffd fffd fffd fffd
+bad f0 9f 98 fffd
+bad f0 9f 41 fffd 41
+bad 61 e0 80 62 61 fffd fffd 62
+bad fe fe 61 fffd fffd 61
+true
+fatal ok €
+fatal bad threw TypeError The encoded data was not valid for encoding utf-8
+fatal cut threw TypeError The encoded data was not valid for encoding utf-8
+fatal after b
+stream euro  |  | 20ac 41
+stream emoji 41 | d83d de00
+stream cut at end 41 | fffd
+stream bad  | fffd 41
+stream BOM split  | 41 | feff
+stream restarts 42
+stream fatal |20ac
+stream fatal cut threw TypeError The encoded data was not valid for encoding utf-8
+label "UTF8" utf-8
+label " utf-8\n" utf-8
+label "unicode-1-1-utf-8" utf-8
+label "latin1" windows-1252
+label "ASCII" windows-1252
+label "iso-8859-1" windows-1252
+label "us-ascii" windows-1252
+label "utf-16" utf-16le
+label "UTF-16LE" utf-16le
+label "utf-16be" utf-16be
+label "ucs-2" utf-16le
+label "foo" threw RangeError The "foo" encoding is not supported
+label "utf-32" threw RangeError The "utf-32" encoding is not supported
+label "" threw RangeError The "" encoding is not supported
+label "utf 8" threw RangeError The "utf 8" encoding is not supported
+label undefined utf-8
+1252 41 20ac 81 160 178 a0 e9 ff
+1252 BOM kept ef bb bf
+utf16le h€😀
+utf16be h€😀
+utf16 BOM 41 / 41 / fffe 41
+utf16 odd byte 41 fffd
+utf16 lone lead fffd 41
+utf16 lead at end 41 fffd / fffd
+utf16 lone trail fffd 41
+utf16 stream  |  | d83d de00 | 41
+utf16 fatal threw TypeError The encoded data was not valid for encoding utf-16le
+call threw TypeError Class constructor TextDecoder cannot be invoked without 'new'
+decode a string threw TypeError The "list" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+decode null threw TypeError The "list" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.
+this threw TypeError Value of "this" must be of type TextDecoder
+getter this threw TypeError Value of "this" must be of type TextDecoder
+options threw TypeError The "options" argument must be of type object.
+constructor,encoding,encode,encodeInto constructor,decode,encoding,fatal,ignoreBOM
+decode,encoding,fatal,ignoreBOM 0 0 2
+function function TextDecoder

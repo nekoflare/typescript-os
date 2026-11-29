@@ -29,6 +29,8 @@ enum jsos_object_class {
   JSOS_CLASS_ASYNC_FROM_SYNC = 17,  // asyncgen.c: a sync iterator made async
   JSOS_CLASS_DATAVIEW = 18,     // typedarray.c
   JSOS_CLASS_DATE = 19,         // date.c: DATE_VALUE is its time value
+  JSOS_CLASS_TEXT_ENCODER = 20, // encoding.c
+  JSOS_CLASS_TEXT_DECODER = 21, // encoding.c
 };
 
 // Slots of an object cell. Raw slots hold small integers or pointers outside

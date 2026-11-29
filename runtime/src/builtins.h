@@ -62,6 +62,9 @@ void jsos_map_iterator_init(void);  // map.c, after jsos_iterator_init
 void jsos_symbol_init(void);  // symbol.c
 void jsos_math_init(void);    // math.c
 void jsos_crypto_init(void);  // random.c
+void jsos_encoding_init(void);  // encoding.c (TextEncoder, TextDecoder)
+// The bytes of an ArrayBuffer, SharedArrayBuffer, typed array or DataView, or 0 (typedarray.c).
+uint8_t *jsos_buffer_source(jsval v, uint64_t *len);
 // Fills buf from the agent's random generator (random.c); 0 if the run is
 // reproducible (a fixed seed, see jsos_platform_entropy), else 1.
 int jsos_random_bytes(void *buf, size_t n);

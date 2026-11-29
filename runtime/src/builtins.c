@@ -1420,6 +1420,7 @@ void jsos_runtime_init(void) {
   jsos_regexp_init();  // after the iterators: RegExp String Iterator
   jsos_map_iterator_init();
   jsos_typed_array_init();
+  jsos_encoding_init();
   jsos_promise_init();
   jsos_async_init();
   jsos_generator_init();

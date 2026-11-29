@@ -559,6 +559,20 @@ NATIVE(view_set_BigInt64, "setBigInt64", 2) { return view_set_big(self, argc, ar
 NATIVE(view_get_BigUint64, "getBigUint64", 1) { return view_get_big(self, argc, argv, 0, "getBigUint64"); }
 NATIVE(view_set_BigUint64, "setBigUint64", 2) { return view_set_big(self, argc, argv, "setBigUint64"); }
 
+// ---------------------------------------------------------------- BufferSource
+
+// The bytes of an ArrayBuffer, SharedArrayBuffer, typed array or DataView
+// (WebIDL's BufferSource, and AllowShared's), or 0 for anything else.
+uint8_t *jsos_buffer_source(jsval v, uint64_t *len) {
+  if (!js_is_object(v)) return 0;
+  switch (jsos_class(v)) {
+  case JSOS_CLASS_ARRAYBUFFER: *len = buffer_length(v); return buffer_data(v);
+  case JSOS_CLASS_TYPEDARRAY: *len = ta_length(v) * kinds[ta_kind(v)].size; return ta_data(v);
+  case JSOS_CLASS_DATAVIEW: *len = slots(v)[DV_LENGTH]; return (uint8_t *)(uintptr_t)slots(v)[DV_DATA];
+  default: return 0;
+  }
+}
+
 // ---------------------------------------------------------------- %TypedArray%.prototype
 
 static jsval this_typed(jsval self, const char *method) {

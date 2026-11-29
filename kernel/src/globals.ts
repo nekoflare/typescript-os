@@ -1,5 +1,6 @@
 // Globals the browser and Node give JS and npm packages expect: timers,
-// microtasks, performance.now(), console, TextEncoder/TextDecoder and Worker. esbuild injects these
+// microtasks, performance.now(), console and Worker (TextEncoder and
+// TextDecoder are the runtime's, runtime/src/encoding.c). esbuild injects these
 // (kernel/Makefile, --inject): a free reference to `setTimeout` anywhere in
 // the bundle becomes this module's export, which is faster than a global
 // object lookup. They are also on the global object, for code that reads
@@ -299,80 +300,6 @@ function settleAgents(): boolean {
   }
 }
 
-/** The WHATWG TextEncoder: strings to UTF-8 (lone surrogates become U+FFFD). */
-export class TextEncoder {
-  readonly encoding = "utf-8";
-  encode(s = ""): Uint8Array {
-    const out: number[] = [];
-    for (let i = 0; i < s.length; i++) {
-      let c = s.charCodeAt(i);
-      if (c >= 0xd800 && c <= 0xdfff) {
-        const d = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
-        if (c <= 0xdbff && d >= 0xdc00 && d <= 0xdfff) {
-          c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
-          i++;
-        } else c = 0xfffd;
-      }
-      if (c < 0x80) out.push(c);
-      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
-      else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-      else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
-    }
-    return new Uint8Array(out);
-  }
-}
-
-/**
- * The WHATWG TextDecoder for UTF-8 (malformed sequences become U+FFFD, a
- * BOM is dropped) and windows-1252's Latin-1 subset ("latin1", "ascii").
- * Other encodings are a RangeError, as browsers say of ones they don't know.
- */
-export class TextDecoder {
-  readonly encoding: string;
-  constructor(label = "utf-8") {
-    const l = label.trim().toLowerCase();
-    if (l === "utf-8" || l === "utf8" || l === "unicode-1-1-utf-8") this.encoding = "utf-8";
-    else if (l === "latin1" || l === "ascii" || l === "us-ascii" || l === "iso-8859-1" || l === "windows-1252") this.encoding = "windows-1252";
-    else throw new RangeError(`Failed to construct 'TextDecoder': The encoding label provided ('${label}') is invalid.`);
-  }
-  decode(input?: ArrayBuffer | ArrayBufferView): string {
-    const b =
-      input === undefined ? new Uint8Array(0) : input instanceof ArrayBuffer ? new Uint8Array(input) : new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-    let s = "";
-    if (this.encoding !== "utf-8") {
-      for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
-      return s;
-    }
-    let i = b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
-    while (i < b.length) {
-      const c = b[i];
-      const n = c < 0x80 ? 0 : c >= 0xc2 && c < 0xe0 ? 1 : c >= 0xe0 && c < 0xf0 ? 2 : c >= 0xf0 && c < 0xf5 ? 3 : -1;
-      if (n < 0) {
-        s += "\ufffd";
-        i++;
-        continue;
-      }
-      let cp = n === 0 ? c : c & (0x3f >> n);
-      let j = 1;
-      for (; j <= n && i + j < b.length; j++) {
-        const d = b[i + j];
-        const lo = j === 1 && c === 0xe0 ? 0xa0 : j === 1 && c === 0xf0 ? 0x90 : 0x80;
-        const hi = j === 1 && c === 0xed ? 0x9f : j === 1 && c === 0xf4 ? 0x8f : 0xbf;
-        if (d < lo || d > hi) break;
-        cp = (cp << 6) | (d & 63);
-      }
-      if (j <= n) {
-        s += "\ufffd";
-        i += j;
-        continue;
-      }
-      s += String.fromCodePoint(cp);
-      i += n + 1;
-    }
-    return s;
-  }
-}
-
 // Empties the job queue, reporting what a callback throws (and carrying
 // on), then the rejections nobody handled.
 function drainMicrotasks(): void {
@@ -444,7 +371,7 @@ export function runEventLoop(): void {
 
 const global = globalThis as unknown as Record<string, unknown>;
 global.window = global.self = globalThis;
-Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, TextEncoder, TextDecoder, Worker });
+Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, Worker });
 
 if (inWorker) {
   Object.assign(global, {
