@@ -275,7 +275,7 @@ const BUILTIN_GLOBALS: &[&str] = &[
     "Object", "Function", "Array", "String", "Number", "Boolean", "Map",
     "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
     "AggregateError", "Promise", "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet", "ArrayBuffer", "Int8Array", "Uint8Array",
-    "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array",
+    "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "DataView",
 ];
 
 

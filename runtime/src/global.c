@@ -25,7 +25,7 @@ void jsos_global_init(void) {
       jsos_global_TypeError, jsos_global_RangeError, jsos_global_ReferenceError, jsos_global_SyntaxError,
       jsos_global_EvalError, jsos_global_URIError, jsos_global_ArrayBuffer, jsos_global_Int8Array,
       jsos_global_Uint8Array, jsos_global_Uint8ClampedArray, jsos_global_Int16Array, jsos_global_Uint16Array,
-      jsos_global_Int32Array, jsos_global_Uint32Array, jsos_global_Float32Array, jsos_global_Float64Array, jsos_global_JSON, jsos_global_parseInt, jsos_global_parseFloat,
+      jsos_global_Int32Array, jsos_global_Uint32Array, jsos_global_Float32Array, jsos_global_Float64Array, jsos_global_DataView, jsos_global_JSON, jsos_global_parseInt, jsos_global_parseFloat, jsos_global_isNaN, jsos_global_isFinite,
       jsos_global_Promise, jsos_global_AggregateError;
   jsos_gc_add_root(&jsos_global_object);
   jsos_global_object = jsos_object_new();  // [[Prototype]] is Object.prototype, as in browsers and node
@@ -52,6 +52,8 @@ void jsos_global_init(void) {
       {"JSON", &jsos_global_JSON},
       {"parseInt", &jsos_global_parseInt},
       {"parseFloat", &jsos_global_parseFloat},
+      {"isNaN", &jsos_global_isNaN},
+      {"isFinite", &jsos_global_isFinite},
       {"RegExp", &jsos_global_RegExp},
       {"Error", &jsos_global_Error},
       {"TypeError", &jsos_global_TypeError},
@@ -72,6 +74,7 @@ void jsos_global_init(void) {
       {"Uint32Array", &jsos_global_Uint32Array},
       {"Float32Array", &jsos_global_Float32Array},
       {"Float64Array", &jsos_global_Float64Array},
+      {"DataView", &jsos_global_DataView},
   };
   for (size_t i = 0; i < sizeof builtins / sizeof builtins[0]; i++) put(builtins[i].name, *builtins[i].v, JSOS_ATTR_BUILTIN);
   put("queueMicrotask", jsos_queue_microtask_function(), JSOS_ATTR_BUILTIN);

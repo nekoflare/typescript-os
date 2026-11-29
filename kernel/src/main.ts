@@ -6,7 +6,11 @@ import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
+import { registerE1000 } from "./hw/e1000";
 import { registerPs2 } from "./hw/ps2";
+import { waitFor } from "./hw/wait";
+import { dhcpSettled, startDhcp } from "./net/dhcp";
+import { flushNetLog, startNet } from "./net/stack";
 import { desktop } from "./shell";
 import { registerHid } from "./usb/hid";
 import { registerHub } from "./usb/hub";
@@ -31,8 +35,15 @@ if (__JSOS_ARCH__ === "x86_64") registerPs2();
 registerXhci();
 registerHid();
 registerHub();
+// The network stack takes every NIC its driver adds; DHCP configures them.
+startNet();
+startDhcp();
+registerE1000();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");
+// And the network has its addresses (or the first try gave up).
+waitFor(dhcpSettled(), 5000);
+flushNetLog();
 // Last: interactive, it never returns.
 desktop();

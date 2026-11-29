@@ -2,6 +2,8 @@
 // completion, and commands that look at the machine and drive the desktop.
 // In the classic look it is a Command Prompt: Fixedsys, gray on black, a
 // C:\> prompt, a blinking underscore, cmd's messages and DOS's commands.
+// A command may keep running (ping): it returns a promise, the prompt
+// waits for it, and Ctrl+C tells it to stop (c.job.cancelled).
 import { acpi, describeAcpi } from "../../hw/acpi";
 import { amlSummary, describeAml, describeValue, evaluate, namespaceLines, opsLine } from "../../hw/aml";
 import { eachDevice } from "../../hw/device";
@@ -9,6 +11,11 @@ import { eventStats } from "../../hw/events";
 import { describeResource } from "../../hw/resource";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { lsusb } from "../../usb/core";
+import { formatIp, parseIp } from "../../net/addr";
+import { formatMac } from "../../net/nic";
+import { allIfaces, describeIface, ping } from "../../net/stack";
+import type { PingResult } from "../../net/stack";
+import { sleep } from "../../hw/wait";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -68,7 +75,7 @@ const FS: Dir = {
   home: {
     root: {
       "readme.txt": README,
-      "todo.txt": "- interrupts and a real timer\n- a DOM, and react-dom on it\n- a filesystem that isn't made up\n- networking",
+      "todo.txt": "- interrupts and a real timer\n- a DOM, and react-dom on it\n- a filesystem that isn't made up\n- TCP and DNS",
       projects: { "kernel.ts": 'print("hello from ring 0");' },
     },
   },
@@ -204,7 +211,10 @@ function fib(n: number): number {
 
 // ---- The shell ----
 
-type State = { lines: Line[]; input: string; history: string[]; hpos: number; cwd: string };
+/** A command still running: Ctrl+C sets `cancelled`, and `stop` (if it has one) wakes it to notice. */
+type Job = { cancelled: boolean; stop: (() => void) | null };
+
+type State = { lines: Line[]; input: string; history: string[]; hpos: number; cwd: string; job: Job | null };
 
 const LOGO = [
   "      _      ___  ____  ",
@@ -215,7 +225,7 @@ const LOGO = [
   "   |__/                 ",
 ];
 
-type Ctx = { st: State; wm: WM; id: number; colors: Palette; classic: boolean; out: (text: string, color?: Shade | number) => void };
+type Ctx = { st: State; wm: WM; id: number; colors: Palette; classic: boolean; out: (text: string, color?: Shade | number) => void; job: Job };
 
 /** A path as DOS shows it: C:\HOME\ROOT. */
 const dosPath = (path: string) => "C:" + (path === "/" ? "\\" : path.replace(/\//g, "\\").toUpperCase());
@@ -223,15 +233,139 @@ const dosPath = (path: string) => "C:" + (path === "/" ? "\\" : path.replace(/\/
 /** How big a file is: its text's length. */
 const fileSize = (f: File) => (typeof f === "function" ? f() : f).length;
 
-const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => void }> = {
+// ---- ping: ICMP echo, as iputils' ping says it (cmd's in the classic look)
+
+/** Waits `ms`, or less if Ctrl+C comes. */
+function pause(job: Job, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      job.stop = null;
+      resolve();
+    };
+    job.stop = finish;
+    void sleep(ms).then(finish);
+  });
+}
+
+let pingId = 0x4a53;
+
+async function pingCommand(a: string[], c: Ctx): Promise<void> {
+  let count = 4, size = c.classic ? 32 : 56, interval = 1000, target: string | null = null;
+  for (let k = 0; k < a.length; k++) {
+    const flag = c.classic ? a[k].toLowerCase().replace(/^\//, "-") : a[k];
+    const num = () => Number(a[++k]);
+    if (flag === "-c" || flag === "-n") count = num();
+    else if (flag === "-s" || flag === "-l") size = num();
+    else if (flag === "-i") interval = num() * 1000;
+    else if (flag === "-t") count = Infinity;
+    else if (flag.startsWith("-")) return c.out(`ping: unknown option ${a[k]}`, "red");
+    else target = a[k];
+  }
+  if (target === null) return c.out(c.classic ? "usage: ping [-t] [-n count] [-l size] host" : "usage: ping [-c count] [-s size] [-i interval] [-t] host", "red");
+  if (!(count >= 1) || !Number.isInteger(size) || size < 0 || size > 1472 || !(interval >= 200)) return c.out("ping: bad count, size (0-1472) or interval (0.2 s at least)", "red");
+  const dst = parseIp(target);
+  if (dst === null) {
+    // No DNS resolver yet: addresses only.
+    return c.out(c.classic ? `Ping request could not find host ${target}. Please check the name and try again.` : `ping: ${target}: Name or service not known (no DNS yet: use an address)`, "red");
+  }
+  const ip = formatIp(dst);
+  const id = pingId++ & 0xffff;
+  c.out(c.classic ? `Pinging ${ip} with ${size} bytes of data:` : `PING ${ip} (${ip}) ${size}(${size + 28}) bytes of data.`);
+  const times: number[] = [];
+  let sent = 0, errors = 0;
+  const started = performance.now();
+  for (let seq = 1; seq <= count && !c.job.cancelled; seq++) {
+    const t0 = performance.now();
+    sent++;
+    const r: PingResult = await ping(dst, id, seq, size, 1000);
+    if (c.job.cancelled && r.kind === "timeout") {
+      sent--;
+      break;
+    }
+    if (r.kind === "reply") {
+      times.push(r.ms);
+      const ms = r.ms < 1 ? Math.round(r.ms * 1000) / 1000 : Math.round(r.ms * 10) / 10;
+      c.out(c.classic ? `Reply from ${formatIp(r.from)}: bytes=${r.bytes - 8} time${r.ms < 1 ? "<1" : "=" + Math.round(r.ms)}ms TTL=${r.ttl}` : `${r.bytes} bytes from ${formatIp(r.from)}: icmp_seq=${seq} ttl=${r.ttl} time=${ms} ms`);
+    } else if (r.kind === "error") {
+      errors++;
+      const from = r.from !== 0 ? formatIp(r.from) : ip;
+      c.out(c.classic ? `Reply from ${from}: ${r.message[0] + r.message.slice(1).toLowerCase()}.` : `From ${from} icmp_seq=${seq} ${r.message}`, "red");
+    } else c.out(c.classic ? "Request timed out." : `Request timeout for icmp_seq ${seq}`, "subtext");
+    if (seq < count && !c.job.cancelled) await pause(c.job, Math.max(0, interval - (performance.now() - t0)));
+  }
+  const got = times.length;
+  const loss = sent ? Math.round(((sent - got) / sent) * 100) : 0;
+  const min = got ? Math.min(...times) : 0, max = got ? Math.max(...times) : 0;
+  const avg = got ? times.reduce((x, y) => x + y, 0) / got : 0;
+  const r3 = (x: number) => (Math.round(x * 1000) / 1000).toFixed(3);
+  if (c.classic) {
+    c.out("");
+    c.out(`Ping statistics for ${ip}:`);
+    c.out(`    Packets: Sent = ${sent}, Received = ${got}, Lost = ${sent - got} (${loss}% loss),`);
+    if (got) {
+      c.out("Approximate round trip times in milli-seconds:");
+      c.out(`    Minimum = ${Math.round(min)}ms, Maximum = ${Math.round(max)}ms, Average = ${Math.round(avg)}ms`);
+    }
+    if (c.job.cancelled) c.out("Control-C");
+  } else {
+    c.out("");
+    c.out(`--- ${ip} ping statistics ---`);
+    c.out(`${sent} packets transmitted, ${got} received${errors ? `, +${errors} errors` : ""}, ${loss}% packet loss, time ${Math.round(performance.now() - started)}ms`);
+    if (got) {
+      const mdev = Math.sqrt(times.reduce((x, t) => x + (t - avg) * (t - avg), 0) / got);
+      c.out(`rtt min/avg/max/mdev = ${r3(min)}/${r3(avg)}/${r3(max)}/${r3(mdev)} ms`);
+    }
+  }
+}
+
+function ifconfigCommand(c: Ctx): void {
+  const ifs = allIfaces();
+  if (!ifs.length) return c.out("no network interfaces (no NIC with a driver: lsdev)", "red");
+  ifs.forEach((i, k) => {
+    if (k) c.out("");
+    describeIface(i).forEach((l, n) => c.out(l, n === 0 ? "accent" : undefined));
+  });
+}
+
+/** Windows' ipconfig, for the classic look. */
+function ipconfigCommand(a: string[], c: Ctx): void {
+  const ifs = allIfaces();
+  const all = (a[0] ?? "").toLowerCase() === "/all";
+  c.out("");
+  c.out("Windows IP Configuration");
+  for (const i of ifs) {
+    c.out("");
+    c.out(`Ethernet adapter ${i.name}:`);
+    c.out("");
+    if (all) {
+      c.out(`        Description . . . . . . . . . . . : ${i.nic.describe()}`);
+      c.out(`        Physical Address. . . . . . . . . : ${formatMac(i.nic.mac).toUpperCase().replace(/:/g, "-")}`);
+      c.out(`        DHCP Enabled. . . . . . . . . . . : Yes`);
+    }
+    if (!i.nic.link) {
+      c.out("        Media State . . . . . . . . . . . : Cable Disconnected");
+      continue;
+    }
+    const mask = i.ip ? formatIp(i.prefix === 0 ? 0 : (0xffffffff << (32 - i.prefix)) >>> 0) : "0.0.0.0";
+    c.out(`        IP Address. . . . . . . . . . . . : ${i.ip ? formatIp(i.ip) : "0.0.0.0"}`);
+    c.out(`        Subnet Mask . . . . . . . . . . . : ${mask}`);
+    c.out(`        Default Gateway . . . . . . . . . : ${i.gateway ? formatIp(i.gateway) : ""}`);
+    if (all && i.dns.length) c.out(`        DNS Servers . . . . . . . . . . . : ${i.dns.map(formatIp).join(", ")}`);
+  }
+}
+
+const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => void | Promise<void> }> = {
   help: {
     help: "list the commands",
     run: (_a, c) => {
       for (const [name, cmd] of Object.entries(COMMANDS)) c.out(`  ${name.padEnd(10)} ${cmd.help}`);
     },
   },
-  clear: { help: "clear the screen (or Ctrl+L)", run: (_a, c) => (c.st.lines = []) },
-  cls: { help: "clear the screen, as DOS says it", run: (_a, c) => (c.st.lines = []) },
+  clear: { help: "clear the screen (or Ctrl+L)", run: (_a, c) => void (c.st.lines = []) },
+  cls: { help: "clear the screen, as DOS says it", run: (_a, c) => void (c.st.lines = []) },
   dir: {
     help: "list a directory, the DOS way",
     run: (a, c) => {
@@ -478,6 +612,22 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       physRead(0x700000000000, 32);
     },
   },
+  ping: { help: "ping 10.0.2.2: ICMP echo (-c count, -s size, -t until Ctrl+C)", run: (a, c) => pingCommand(a, c) },
+  ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
+  ipconfig: { help: "the network interfaces, as Windows says it (/all)", run: (a, c) => ipconfigCommand(a, c) },
+  arp: {
+    help: "the ARP caches: addresses and the MACs they're at",
+    run: (_a, c) => {
+      let n = 0;
+      for (const i of allIfaces())
+        for (const [ip, e] of i.arp) {
+          if (e.mac === null) continue;
+          if (n++ === 0) c.out("Address          HWaddress          Iface", "subtext");
+          c.out(`${formatIp(ip).padEnd(16)} ${formatMac(e.mac)}  ${i.name}`);
+        }
+      if (n === 0) c.out("arp: nothing cached");
+    },
+  },
   exit: { help: "close this terminal", run: (_a, c) => c.wm.close(c.id) },
   shutdown: { help: "power off", run: (_a, c) => c.wm.shutdown() },
 };
@@ -490,7 +640,12 @@ const PROMPT = (cwd: string, classic: boolean) =>
 // /bin has an entry per command.
 for (const name of Object.keys(COMMANDS)) BIN[name] = `#!builtin ${name}`;
 
-function run(line: string, c: Ctx): void {
+/** cmd leaves a blank line before the next prompt. */
+function done(name: string, c: Ctx): void {
+  if (c.classic && name !== "cls" && name !== "clear") c.out("");
+}
+
+function run(line: string, c: Ctx, refresh: () => void): void {
   c.out(PROMPT(c.st.cwd, c.classic) + line, "subtext");
   const words = line.trim().split(" ").filter((w) => w !== "");
   if (!words.length) return;
@@ -504,9 +659,27 @@ function run(line: string, c: Ctx): void {
     c.out(`'${words[0]}' is not recognized as an internal or external command,`, "red");
     c.out("operable program or batch file.", "red");
   } else if (cmd === undefined) return c.out(`${words[0]}: command not found (try help)`, "red");
-  else cmd.run(words.slice(1), c);
-  // cmd leaves a blank line before the next prompt.
-  if (c.classic && name !== "cls" && name !== "clear") c.out("");
+  else {
+    let result: void | Promise<void> = undefined;
+    try {
+      result = cmd.run(words.slice(1), c);
+    } catch (e) {
+      c.out(`${name}: ${e instanceof Error ? e.message : String(e)}`, "red");
+    }
+    if (result instanceof Promise) {
+      // It keeps running: the prompt comes back when it's done.
+      c.st.job = c.job;
+      result
+        .catch((e: unknown) => c.out(`${name}: ${e instanceof Error ? e.message : String(e)}`, "red"))
+        .then(() => {
+          c.st.job = null;
+          done(name, c);
+          refresh();
+        });
+      return;
+    }
+  }
+  done(name, c);
 }
 
 function initial(classic: boolean): State {
@@ -518,6 +691,7 @@ function initial(classic: boolean): State {
     history: [],
     hpos: -1,
     cwd: "/home/root",
+    job: null,
   };
 }
 
@@ -549,12 +723,24 @@ export function Terminal({ id, width, height }: AppProps) {
   const rows = Math.max(2, Math.floor((height - 2 * padY) / lh));
 
   const onKeyDown = (e: KeyEvent) => {
+    // Output can come later (a command still running): each line shows when it comes.
     const out = (text: string, color?: Shade | number) => {
       st.lines.push({ text, color });
+      if (st.lines.length > 500) st.lines = st.lines.slice(-300);
       log("terminal", text);
+      if (st.job !== null) rerender();
     };
-    const c: Ctx = { st, wm, id, colors, classic, out };
-    if (e.ctrlKey && e.code === "KeyL") st.lines = [];
+    const c: Ctx = { st, wm, id, colors, classic, out, job: { cancelled: false, stop: null } };
+    const job = st.job;
+    if (job !== null) {
+      // While a command runs, Ctrl+C is the only key it takes.
+      if (e.ctrlKey && e.code === "KeyC" && !job.cancelled) {
+        job.cancelled = true;
+        out("^C", "subtext");
+        if (job.stop !== null) job.stop();
+      } else if (!(e.ctrlKey && e.code === "KeyL")) return;
+      else st.lines = [];
+    } else if (e.ctrlKey && e.code === "KeyL") st.lines = [];
     else if (e.ctrlKey && e.code === "KeyC") {
       out(PROMPT(st.cwd, classic) + st.input + "^C", "subtext");
       st.input = "";
@@ -563,7 +749,7 @@ export function Terminal({ id, width, height }: AppProps) {
       const line = st.input;
       st.input = "";
       st.hpos = -1;
-      run(line, c);
+      run(line, c, rerender);
     } else if (e.key === "Backspace") st.input = st.input.slice(0, -1);
     else if (e.key === "ArrowUp" && st.history.length) {
       st.hpos = st.hpos < 0 ? st.history.length - 1 : Math.max(0, st.hpos - 1);
@@ -594,7 +780,9 @@ export function Terminal({ id, width, height }: AppProps) {
   }
   const prompt = PROMPT(st.cwd, classic) + st.input;
   const promptRows: string[] = [];
-  for (let i = 0; i < prompt.length + 1; i += cols) promptRows.push(prompt.slice(i, i + cols));
+  // No prompt while a command runs: just the cursor.
+  if (st.job !== null) promptRows.push("");
+  else for (let i = 0; i < prompt.length + 1; i += cols) promptRows.push(prompt.slice(i, i + cols));
   const shown = wrapped.slice(Math.max(0, wrapped.length - (rows - promptRows.length)));
   const style = { fontFamily: classic ? ("pixel-mono" as const) : ("monospace" as const), fontSize: SIZE };
   // cmd's cursor: an underscore, the bottom of a cell, after the input.

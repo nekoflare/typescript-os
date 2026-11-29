@@ -322,6 +322,8 @@ const STEPS: Step[] = [
   () => type("lspci\n"),
   () => type("lsdev -v\n"),
   () => type("lsusb -v\n"),
+  // The network: DHCP configured it before the desktop started.
+  () => type("ipconfig /all\n"),
   // The rest of the apps, so verify checks their layout too.
   ...fromMenu("monitor"),
   ...fromMenu("fonts"),

@@ -1,0 +1,23 @@
+16 0 true [object DataView] true
+0,18,52,52,18,0
+4660 13330 18 52
+-2 4294967294 4278190079 -1 65534
+3.141592653589793 false 3370280550400
+0.10000000149011612 3dcccccd
+44 255 -1
+deadbeef efbeadde -559038737
+4 8 true
+0 13
+7
+TypeError: Constructor DataView requires 'new'
+TypeError: First argument to DataView constructor must be an ArrayBuffer
+TypeError: First argument to DataView constructor must be an ArrayBuffer
+RangeError: Start offset 17 is outside the bounds of the buffer
+RangeError: Start offset -1 is outside the bounds of the buffer
+RangeError: Invalid DataView length 9
+RangeError: Offset is outside the bounds of the DataView
+RangeError: Offset is outside the bounds of the DataView
+RangeError: Offset is outside the bounds of the DataView
+constructor buffer byteLength byteOffset getInt8 setInt8 getUint8 setUint8 getInt16 setInt16 getUint16 setUint16 getInt32 setInt32 getUint32 setUint32 getFloat32 setFloat32 getFloat64 setFloat64
+true
+1 DataView 1 2

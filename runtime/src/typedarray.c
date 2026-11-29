@@ -11,8 +11,11 @@
 // same way (compiler/src/fastpath.rs reads and writes elements inline).
 //
 // Typed arrays are integer-indexed exotic objects: object.c sends their
-// index keys here (jsos_ta_get/jsos_ta_put). Not yet: BigInt64Array and
-// BigUint64Array, DataView, resizable and detached buffers, subclassing.
+// index keys here (jsos_ta_get/jsos_ta_put). A DataView is a view too: its
+// buffer, a raw pointer to its first byte, its offset and length in bytes,
+// read and written at any alignment in either byte order. Not yet:
+// BigInt64Array and BigUint64Array (and DataView's BigInt methods),
+// getFloat16/setFloat16, resizable and detached buffers, subclassing.
 #include "builtins.h"
 
 enum {
@@ -20,6 +23,14 @@ enum {
   AB_PTR,               // raw: the first byte
   AB_LENGTH,            // raw: bytes
   AB_SLOTS,
+};
+
+enum {
+  DV_BUFFER = OBJ_SLOTS,  // the ArrayBuffer
+  DV_DATA,                // raw: pointer to its first byte
+  DV_OFFSET,              // raw: byte offset into the buffer
+  DV_LENGTH,              // raw: bytes
+  DV_SLOTS,
 };
 
 static const struct {
@@ -30,8 +41,8 @@ static const struct {
     {"Int32Array", 4}, {"Uint32Array", 4}, {"Float32Array", 4},      {"Float64Array", 8},
 };
 
-static jsval proto_buffer, proto_typed, protos[JSOS_TA_KINDS];
-jsval jsos_global_ArrayBuffer, jsos_global_Int8Array, jsos_global_Uint8Array, jsos_global_Uint8ClampedArray,
+static jsval proto_buffer, proto_typed, proto_view, protos[JSOS_TA_KINDS];
+jsval jsos_global_DataView, jsos_global_ArrayBuffer, jsos_global_Int8Array, jsos_global_Uint8Array, jsos_global_Uint8ClampedArray,
     jsos_global_Int16Array, jsos_global_Uint16Array, jsos_global_Int32Array, jsos_global_Uint32Array,
     jsos_global_Float32Array, jsos_global_Float64Array;
 // The constructors by kind (the compiler reads each from its own variable).
@@ -270,7 +281,137 @@ NATIVE(buffer_slice, "slice", 2) {
   if (n) __builtin_memcpy(buffer_data(out), buffer_data(b) + start, n);
   return out;
 }
-NATIVE(buffer_is_view, "isView", 1) { return js_bool(jsos_is_typed_array(ARG(0))); }
+NATIVE(buffer_is_view, "isView", 1) {
+  jsval v = ARG(0);
+  return js_bool(jsos_is_typed_array(v) || (js_is_object(v) && jsos_class(v) == JSOS_CLASS_DATAVIEW));
+}
+
+// ---------------------------------------------------------------- DataView
+
+static jsval view_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+  jsval b = ARG(0);
+  if (!is_buffer(b)) jsos_throw_message("TypeError: First argument to DataView constructor must be an ArrayBuffer");
+  double off = jsos_to_integer(ARG(1));
+  if (off < 0 || off > 9007199254740991.0) range_error("Start offset ", off, " is outside the bounds of the buffer", "");
+  uint64_t offset = (uint64_t)off, blen = buffer_length(b), length;
+  if (offset > blen) range_error("Start offset ", off, " is outside the bounds of the buffer", "");
+  if (ARG(2) == JS_UNDEFINED) length = blen - offset;
+  else {
+    double l = jsos_to_integer(ARG(2));
+    if (l < 0 || l > 9007199254740991.0 || offset + l > (double)blen) range_error("Invalid DataView length ", l, "", "");
+    length = (uint64_t)l;
+  }
+  jsval v = jsos_new_object(JSOS_CLASS_DATAVIEW, DV_SLOTS, proto_view);
+  slots(v)[DV_BUFFER] = b;
+  slots(v)[DV_DATA] = (uint64_t)(uintptr_t)(buffer_data(b) + offset);
+  slots(v)[DV_OFFSET] = offset;
+  slots(v)[DV_LENGTH] = length;
+  return v;
+}
+NATIVE_CTOR(view_call, "DataView", 1, view_construct) { jsos_throw_message("TypeError: Constructor DataView requires 'new'"); }
+
+static jsval this_view(jsval self, const char *method) {
+  if (js_is_object(self) && jsos_class(self) == JSOS_CLASS_DATAVIEW) return self;
+  static char buf[128];
+  size_t n = append(buf, 0, "TypeError: Method DataView.prototype.");
+  n = append(buf, n, method);
+  n = append(buf, n, " called on incompatible receiver");
+  buf[n] = 0;
+  jsos_throw_message(buf);
+}
+
+NATIVE(view_buffer, "get buffer", 0) { return slots(this_view(self, "buffer"))[DV_BUFFER]; }
+NATIVE(view_byte_length, "get byteLength", 0) { return jsos_num((double)slots(this_view(self, "byteLength"))[DV_LENGTH]); }
+NATIVE(view_byte_offset, "get byteOffset", 0) { return jsos_num((double)slots(this_view(self, "byteOffset"))[DV_OFFSET]); }
+
+// GetViewValue/SetViewValue: ToIndex of the offset, then (set) ToNumber of
+// the value, then the byte order, then the bounds. The bytes are read and
+// written one at a time: any alignment, either order.
+static uint8_t *view_at(jsval v, jsval index, uint32_t size) {
+  double d = jsos_to_integer(index);
+  if (d < 0 || d > 9007199254740991.0) range_error("Offset is outside the bounds of the DataView", NO_NUM, "", "");
+  if (d + size > (double)slots(v)[DV_LENGTH]) range_error("Offset is outside the bounds of the DataView", NO_NUM, "", "");
+  return (uint8_t *)(uintptr_t)slots(v)[DV_DATA] + (uint64_t)d;
+}
+
+static uint64_t load(const uint8_t *p, uint32_t size, int little) {
+  uint64_t x = 0;
+  for (uint32_t i = 0; i < size; i++) x |= (uint64_t)p[little ? i : size - 1 - i] << (8 * i);
+  return x;
+}
+
+static void store(uint8_t *p, uint32_t size, int little, uint64_t x) {
+  for (uint32_t i = 0; i < size; i++) p[little ? i : size - 1 - i] = (uint8_t)(x >> (8 * i));
+}
+
+static double decode(uint64_t kind, uint64_t x) {
+  switch (kind) {
+  case JSOS_TA_INT8: return (int8_t)x;
+  case JSOS_TA_INT16: return (int16_t)x;
+  case JSOS_TA_UINT16: return (uint16_t)x;
+  case JSOS_TA_INT32: return (int32_t)x;
+  case JSOS_TA_UINT32: return (uint32_t)x;
+  case JSOS_TA_FLOAT32: {
+    uint32_t u = (uint32_t)x;
+    float f;
+    __builtin_memcpy(&f, &u, 4);
+    return f;
+  }
+  case JSOS_TA_FLOAT64: {
+    double f;
+    __builtin_memcpy(&f, &x, 8);
+    return f;
+  }
+  default: return (uint8_t)x;
+  }
+}
+
+static uint64_t encode(uint64_t kind, double d) {
+  if (kind == JSOS_TA_FLOAT32) {
+    float f = (float)d;
+    uint32_t u;
+    __builtin_memcpy(&u, &f, 4);
+    return u;
+  }
+  if (kind == JSOS_TA_FLOAT64) {
+    uint64_t u;
+    __builtin_memcpy(&u, &d, 8);
+    return u;
+  }
+  return jsos_to_uint32(jsos_num(d));
+}
+
+static jsval view_get(jsval self, uint64_t argc, const jsval *argv, uint64_t kind, const char *method) {
+  jsval v = this_view(self, method);
+  uint32_t size = kinds[kind].size;
+  double d = jsos_to_integer(ARG(0));
+  int little = jsos_truthy(ARG(1));
+  uint8_t *p = view_at(v, jsos_num(d), size);
+  return jsos_num(decode(kind, load(p, size, little)));
+}
+
+static jsval view_set(jsval self, uint64_t argc, const jsval *argv, uint64_t kind, const char *method) {
+  jsval v = this_view(self, method);
+  uint32_t size = kinds[kind].size;
+  double d = jsos_to_integer(ARG(0));
+  if (d < 0 || d > 9007199254740991.0) range_error("Offset is outside the bounds of the DataView", NO_NUM, "", "");
+  double x = js_to_number(ARG(1));
+  int little = jsos_truthy(ARG(2));
+  store(view_at(v, jsos_num(d), size), size, little, encode(kind, x));
+  return JS_UNDEFINED;
+}
+
+#define VIEW_ACCESSORS(type, kind)                                                                              \
+  NATIVE(view_get_##type, "get" #type, 1) { return view_get(self, argc, argv, kind, "get" #type); }            \
+  NATIVE(view_set_##type, "set" #type, 2) { return view_set(self, argc, argv, kind, "set" #type); }
+VIEW_ACCESSORS(Int8, JSOS_TA_INT8)
+VIEW_ACCESSORS(Uint8, JSOS_TA_UINT8)
+VIEW_ACCESSORS(Int16, JSOS_TA_INT16)
+VIEW_ACCESSORS(Uint16, JSOS_TA_UINT16)
+VIEW_ACCESSORS(Int32, JSOS_TA_INT32)
+VIEW_ACCESSORS(Uint32, JSOS_TA_UINT32)
+VIEW_ACCESSORS(Float32, JSOS_TA_FLOAT32)
+VIEW_ACCESSORS(Float64, JSOS_TA_FLOAT64)
 
 // ---------------------------------------------------------------- %TypedArray%.prototype
 
@@ -483,6 +624,23 @@ void jsos_typed_array_init(void) {
   jsos_to_string_tag(proto_buffer, "ArrayBuffer");
   jsos_global_ArrayBuffer = jsos_make_constructor(&buffer_call_desc, proto_buffer);
   jsos_method(jsos_global_ArrayBuffer, &buffer_is_view_desc);
+
+  // DataView.prototype, in V8's order.
+  jsos_gc_add_root(&proto_view);
+  jsos_gc_add_root(&jsos_global_DataView);
+  proto_view = jsos_object_new();
+  jsos_global_DataView = jsos_make_constructor(&view_call_desc, proto_view);
+  getter(proto_view, JSOS_STR(s_buffer), &view_buffer_desc);
+  getter(proto_view, JSOS_STR(s_byte_length), &view_byte_length_desc);
+  getter(proto_view, JSOS_STR(s_byte_offset), &view_byte_offset_desc);
+  const jsos_fn_desc *view_methods[] = {
+      &view_get_Int8_desc,   &view_set_Int8_desc,   &view_get_Uint8_desc,   &view_set_Uint8_desc,
+      &view_get_Int16_desc,  &view_set_Int16_desc,  &view_get_Uint16_desc,  &view_set_Uint16_desc,
+      &view_get_Int32_desc,  &view_set_Int32_desc,  &view_get_Uint32_desc,  &view_set_Uint32_desc,
+      &view_get_Float32_desc, &view_set_Float32_desc, &view_get_Float64_desc, &view_set_Float64_desc,
+  };
+  for (size_t i = 0; i < sizeof view_methods / sizeof view_methods[0]; i++) jsos_method(proto_view, view_methods[i]);
+  jsos_to_string_tag(proto_view, "DataView");
 
   jsval tp = proto_typed = jsos_object_new();
   getter(tp, JSOS_STR(s_length), &typed_length_desc);

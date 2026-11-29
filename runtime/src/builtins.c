@@ -10,7 +10,7 @@
 jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map, jsos_proto_string,
     jsos_proto_number, jsos_proto_boolean;
 // Number.parseInt and Number.parseFloat, the same functions as the globals.
-jsval jsos_global_parseInt, jsos_global_parseFloat;
+jsval jsos_global_parseInt, jsos_global_parseFloat, jsos_global_isNaN, jsos_global_isFinite;
 // Global constructors; the compiler loads these for unbound names.
 jsval jsos_global_Object, jsos_global_Function, jsos_global_Array, jsos_global_String, jsos_global_Number,
     jsos_global_Boolean, jsos_global_Map;
@@ -1233,6 +1233,16 @@ NATIVE(number_is_nan, "isNaN", 1) {
   return js_bool(js_is_number(v) && js_as_double(v) != js_as_double(v));
 }
 
+// The global isNaN and isFinite convert their argument (ToNumber) first.
+NATIVE(global_is_nan, "isNaN", 1) {
+  double d = js_to_number(ARG(0));
+  return js_bool(d != d);
+}
+NATIVE(global_is_finite, "isFinite", 1) {
+  double d = js_to_number(ARG(0));
+  return js_bool(d == d && d != __builtin_inf() && d != -__builtin_inf());
+}
+
 static int this_boolean(jsval self) {
   if (self != JS_TRUE && self != JS_FALSE)
     jsos_throw_message("TypeError: Boolean.prototype.valueOf requires that 'this' be a Boolean");
@@ -1249,6 +1259,7 @@ static jsval *const roots[] = {
     &jsos_proto_string,    &jsos_proto_number,   &jsos_proto_boolean,  &jsos_global_Object,
     &jsos_global_Function, &jsos_global_Array,   &jsos_global_String,  &jsos_global_Number,
     &jsos_global_Boolean,  &jsos_global_Map,     &jsos_global_parseInt, &jsos_global_parseFloat,
+    &jsos_global_isNaN,    &jsos_global_isFinite,
 };
 
 
@@ -1333,6 +1344,8 @@ void jsos_runtime_init(void) {
   jsos_method(number, &number_is_nan_desc);
   jsos_global_parseInt = jsos_method(number, &global_parse_int_desc);
   jsos_global_parseFloat = jsos_method(number, &global_parse_float_desc);
+  jsos_global_isNaN = jsos_closure_new(&global_is_nan_desc, JS_UNDEFINED);
+  jsos_global_isFinite = jsos_closure_new(&global_is_finite_desc, JS_UNDEFINED);
 
   jsos_method(jsos_proto_boolean, &boolean_to_string_desc);
   jsos_method(jsos_proto_boolean, &boolean_value_of_desc);

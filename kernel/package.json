@@ -10,9 +10,11 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "ipaddr.js": "^2.5.0",
     "js-chess-engine": "1.0.3",
     "react": "19.3",
     "react-reconciler": "^0.34.0",
+    "restructure": "^3.0.2",
     "zustand": "^5.1.0"
   }
 }

@@ -18,6 +18,7 @@ interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins), timer TSC deadline
 interrupts: self-IPI delivered and dispatched
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
 devices: 37 from ACPI, 7 PCI, 0 from the device tree; device tree: none
+devices: /PCI0/00:02.0 (Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)): e1000, starting
 devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller): xhci, starting
 devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
@@ -30,6 +31,9 @@ usb 1-7: QEMU USB Hub (QEMU, 0409:55aa), full speed, address 3, 1 interface
 hub 1-7: 8 ports, USB 1.1
 usb 1-7.1: QEMU USB Mouse (QEMU, 0627:0001), full speed, address 4, 1 interface
 usbhid 1-7.1:1.0: mouse (5 buttons, wheel)
+eth0: Intel 82574L Gigabit Ethernet, 52:54:00:12:34:56
+eth0: link up, 1000 Mb/s full duplex
+eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 script: async: timer, caught rejection, finally
@@ -183,14 +187,16 @@ script: paint asks: Paint | Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 script: paint closed: true
 wm: open Packages
-script: packages window lists react-reconciler, js-chess-engine, react, scheduler, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
+script: packages window lists react-reconciler, js-chess-engine, ipaddr.js, react, restructure, scheduler, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
-terminal: ├── react-reconciler@0.34.0  MIT, 443 KiB
-terminal: ├── js-chess-engine@1.0.3  MIT, 45.9 KiB
+terminal: ├── react-reconciler@0.34.0  MIT, 443.2 KiB
+terminal: ├── js-chess-engine@1.0.3  MIT, 46 KiB
+terminal: ├── ipaddr.js@2.5.0  MIT, 27.8 KiB
 terminal: ├── react@19.3.1  MIT, 19.8 KiB
+terminal: ├── restructure@3.0.2  MIT, 16 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
 terminal: └── zustand@5.1.0  MIT, 1.7 KiB
 terminal: 7 more build it: npm ls --all
@@ -234,6 +240,7 @@ terminal:   00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 terminal:     mem 0xfd000000 (16 MiB, prefetchable)
 terminal:     mem 0xfebd8000 (4 KiB)
 terminal:   00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
+terminal:     driver: e1000 (eth0, link 1000 Mb/s full duplex, MSI)
 terminal:     mem 0xfeb80000 (128 KiB)
 terminal:     mem 0xfeba0000 (128 KiB)
 terminal:     io 0xc040 (32)
@@ -351,6 +358,21 @@ terminal:   serial 89126-0000:00:03.0-3.1
 terminal:   configuration 1 (current): 100 mA, remote wakeup
 terminal:     interface 0: Human Interface Device (boot mouse), 1 class descriptor
 terminal:       EP 1 IN interrupt, 4 bytes, interval 10
+terminal: 
+terminal: C:\HOME\ROOT>ipconfig /all
+terminal: $ ipconfig /all
+terminal: 
+terminal: Windows IP Configuration
+terminal: 
+terminal: Ethernet adapter eth0:
+terminal: 
+terminal:         Description . . . . . . . . . . . : Intel 82574L Gigabit Ethernet
+terminal:         Physical Address. . . . . . . . . : 52-54-00-12-34-56
+terminal:         DHCP Enabled. . . . . . . . . . . : Yes
+terminal:         IP Address. . . . . . . . . . . . : 10.0.2.15
+terminal:         Subnet Mask . . . . . . . . . . . : 255.255.255.0
+terminal:         Default Gateway . . . . . . . . . : 10.0.2.2
+terminal:         DNS Servers . . . . . . . . . . . : 10.0.2.3
 terminal: 
 wm: open System Monitor
 wm: open Fonts & Scripts
