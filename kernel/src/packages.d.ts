@@ -47,3 +47,17 @@ declare module "js-chess-engine/lib/js-chess-engine.mjs" {
     };
   }
 }
+
+// omggif ships no types; this is the part the GIF decoder uses.
+declare module "omggif" {
+  export class GifReader {
+    constructor(buf: Uint8Array);
+    width: number;
+    height: number;
+    numFrames(): number;
+    /** delay is in 1/100 s; disposal 0-3. */
+    frameInfo(n: number): { x: number; y: number; width: number; height: number; delay: number; disposal: number; transparent_index: number | null };
+    /** Draws the frame's non-transparent pixels onto a width x height RGBA buffer. */
+    decodeAndBlitFrameRGBA(n: number, pixels: Uint8Array): void;
+  }
+}

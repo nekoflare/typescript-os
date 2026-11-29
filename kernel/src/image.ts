@@ -1,13 +1,14 @@
 // Pictures: the image files the kernel carries (platform/images.c), decoded
 // in JavaScript into surfaces fb.ts can draw: PNG by fast-png, JPEG by
-// jpeg-js (npm packages, compiled by jsosc like the rest).
+// jpeg-js, GIF by omggif (npm packages, compiled by jsosc like the rest).
 import { decode, convertIndexedToRgb } from "fast-png";
 import jpeg from "jpeg-js";
+import { GifReader } from "omggif";
 import { imageFile, print } from "jsos:intrinsics";
 import type { Surface } from "./fb";
 
 /** The image files, in platform/images.c's IMAGE_FILES order. */
-export const IMAGE_FILES = ["czapek.png", "qwinci.jpg"] as const;
+export const IMAGE_FILES = ["czapek.png", "qwinci.jpg", "catflare.gif"] as const;
 
 /** File `name`'s bytes (a view of .rodata: never write it), or undefined. */
 export function imageBytes(name: string): Uint8Array | undefined {
@@ -64,8 +65,55 @@ export function decodeJpeg(bytes: Uint8Array): Surface {
   return { pixels: out, width, height };
 }
 
-/** The picture in `bytes`, whichever format (by its magic number). */
+/** A GIF, whole: every frame composed onto the full canvas, and how long each is shown. */
+export type Animation = { frames: Surface[]; delays: number[]; width: number; height: number };
+
+const isGif = (b: Uint8Array) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46;
+
+/**
+ * A GIF as an animation (omggif): frames composed with their disposal
+ * methods, premultiplied 0xAARRGGBB. Delays are in ms; like browsers, 0 or
+ * 10 ms mean 100 ms. Throws (omggif's errors) on a file it can't read.
+ */
+export function decodeGif(bytes: Uint8Array): Animation {
+  const reader = new GifReader(bytes);
+  const { width, height } = reader;
+  const n = width * height;
+  const canvas = new Uint8Array(n * 4); // straight RGBA, what omggif blits
+  const frames: Surface[] = [];
+  const delays: number[] = [];
+  for (let f = 0; f < reader.numFrames(); f++) {
+    const info = reader.frameInfo(f);
+    const before = info.disposal === 3 ? canvas.slice() : null;
+    reader.decodeAndBlitFrameRGBA(f, canvas);
+    const out = new Uint32Array(n);
+    for (let i = 0, j = 0; i < n; i++, j += 4) {
+      const a = canvas[j + 3];
+      let r = canvas[j];
+      let g = canvas[j + 1];
+      let b = canvas[j + 2];
+      if (a !== 255) {
+        r = ((r * a + 127) / 255) | 0;
+        g = ((g * a + 127) / 255) | 0;
+        b = ((b * a + 127) / 255) | 0;
+      }
+      out[i] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
+    }
+    frames.push({ pixels: out, width, height });
+    delays.push(info.delay <= 1 ? 100 : info.delay * 10);
+    if (info.disposal === 2) {
+      // Back to the background (transparent) inside the frame's rectangle.
+      for (let y = info.y; y < Math.min(info.y + info.height, height); y++)
+        canvas.fill(0, (y * width + info.x) * 4, (y * width + Math.min(info.x + info.width, width)) * 4);
+    } else if (before !== null) canvas.set(before);
+  }
+  if (frames.length === 0) throw new Error("GIF has no frames");
+  return { frames, delays, width, height };
+}
+
+/** The picture in `bytes`, whichever format (by its magic number); a GIF gives its first frame. */
 export function decodeImage(bytes: Uint8Array): Surface {
+  if (isGif(bytes)) return decodeGif(bytes).frames[0];
   return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
 }
 
@@ -128,6 +176,24 @@ export function fitSurface(s: Surface, w: number, h: number): Surface {
 }
 
 const decoded = new Map<string, Surface | null>();
+const animations = new Map<string, Animation | null>();
+
+/** GIF file `name` decoded (once, shared), or null if it is not a readable GIF. */
+export function loadAnimation(name: string): Animation | null {
+  let a = animations.get(name);
+  if (a === undefined) {
+    const bytes = imageBytes(name);
+    a = null;
+    if (bytes !== undefined && isGif(bytes))
+      try {
+        a = decodeGif(bytes);
+      } catch (e) {
+        print(`image: ${name}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    animations.set(name, a);
+  }
+  return a;
+}
 
 /** Image file `name` decoded (once; later calls share the surface), or null if it is missing or unreadable. */
 export function loadImage(name: string): Surface | null {
@@ -135,7 +201,8 @@ export function loadImage(name: string): Surface | null {
   if (s === undefined) {
     const bytes = imageBytes(name);
     s = null;
-    if (bytes !== undefined)
+    if (bytes !== undefined && isGif(bytes)) s = loadAnimation(name)?.frames[0] ?? null;
+    else if (bytes !== undefined)
       try {
         s = decodeImage(bytes);
       } catch (e) {
