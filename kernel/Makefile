@@ -5,8 +5,8 @@
 # ARCH=x86_64 (the default) builds into build/. ARCH=aarch64 or riscv64 build
 # into build/ARCH/, an ISO for UEFI only, which `make run` boots in QEMU's
 # virt machine (TCG) with QEMU's edk2 firmware, and a Linux boot protocol
-# Image too. They don't build yet: the platform layer is x86-64's (its
-# #errors say what each needs).
+# Image too. riscv64 doesn't build yet (the platform layer's #errors say
+# what it needs).
 #
 #   make          build/jsos.iso (build/ARCH/jsos.iso)
 #   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
@@ -40,7 +40,7 @@ RUNTIME := ops jsstring object function builtins map exception symbol math regex
 # fw_cfg), found in the device tree.
 PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw exec agent workers wad images sounds
 PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine
-PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu \
+PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu aarch64/limine \
 	aarch64/serial aarch64/uart_pl011 aarch64/uart_8250 aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc aarch64/fw_cfg
 PLATFORM_riscv64 :=
 PLATFORM_CXX := layout cxx
@@ -48,6 +48,10 @@ YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
 
 ARCH ?= x86_64
+# The Limine ELF's linker script, and objects it needs beyond OBJS (aarch64:
+# the entries, which share their EL2 setup and page tables with the Image's).
+KERNEL_LD := linker.ld
+KERNEL_EXTRA_OBJS :=
 ifeq ($(ARCH),x86_64)
 B := build
 # The kernel is linked in the top 2 GiB (Limine's higher half): the kernel
@@ -68,6 +72,9 @@ qemu_cdrom = -cdrom $(1)
 QEMU_TEST_DEVICES := -device isa-debug-exit,iobase=0xf4,iosize=0x04
 else ifeq ($(ARCH),aarch64)
 B := build/$(ARCH)
+KERNEL_LD := linker-aarch64.ld
+ENTRY_OBJS := $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o
+KERNEL_EXTRA_OBJS := $(ENTRY_OBJS)
 # The small code model is PC-relative (±4 GiB), so it works in the higher
 # half too; AAPCS64 has no red zone.
 ARCH_FLAGS := -march=armv8-a
@@ -115,6 +122,9 @@ ifeq ($(ARCH),aarch64)
 # redraw only what changed (ramfb's every refresh is the whole screen,
 # which under TCG starves the guest: TODO.md).
 QEMU_ISO += -device ramfb
+# edk2 hands over a device tree only without ACPI tables, and aarch64's
+# platform C (the GIC, the UART) knows only the device tree (TODO.md).
+QEMU_ISO += -machine acpi=off
 QEMU_IMAGE += -device bochs-display
 endif
 
@@ -289,10 +299,12 @@ $(B)/edk2-riscv-code.fd: $(EDK2_RISCV)
 	@mkdir -p $(@D)
 	cp $< $@ && truncate -s 32M $@
 
-# linker.ld and linker-image.ld lay out the same sections (sections.ld).
-$(B)/jsos.elf: $(OBJS) linker.ld sections.ld
+# linker.ld (linker-aarch64.ld) and linker-image.ld lay out the same
+# sections (sections.ld); aarch64's two share their boot area (boot-area.ld).
+LDS := $(KERNEL_LD) linker-image.ld sections.ld boot-area.ld
+$(B)/jsos.elf: $(OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
 	@mkdir -p $(@D)
-	$(LINKER) $(LDFLAGS) -T linker.ld $(OBJS) -o $@
+	$(LINKER) $(LDFLAGS) -T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(OBJS) -o $@
 
 # The Linux boot protocol's Image (aarch64, riscv64): the kernel as a flat
 # file, starting with the header the protocol defines (platform/ARCH/image.S),
@@ -310,7 +322,7 @@ else
 # memory is Device memory, where unaligned accesses fault.
 IMAGE_OBJS := $(B)/platform/image.o
 ifeq ($(ARCH),aarch64)
-IMAGE_OBJS += $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o
+IMAGE_OBJS += $(ENTRY_OBJS)
 READELF ?= llvm-readelf
 NM ?= llvm-nm
 MMU_OFF_SYMBOLS := __boot_tables __boot_tables_end __image_start __rodata_start __data_start __boot_end \
@@ -337,7 +349,7 @@ $(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o: $(B)/platfor
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-$(B)/jsos-image.elf: $(OBJS) $(IMAGE_OBJS) linker-image.ld sections.ld
+$(B)/jsos-image.elf: $(OBJS) $(IMAGE_OBJS) $(LDS)
 	@mkdir -p $(@D)
 	$(LINKER) $(LDFLAGS) -T linker-image.ld $(IMAGE_OBJS) $(OBJS) -o $@
 
@@ -484,8 +496,8 @@ $(B)/cases/%.ll: $(CASES_DIR)/%.js $(JSOSC)
 $(B)/cases/%.o: $(B)/cases/%.ll
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-$(B)/cases/%.elf: $(B)/cases/%.o $(RUNTIME_OBJS) linker.ld sections.ld
-	$(LINKER) $(LDFLAGS) -T linker.ld $(RUNTIME_OBJS) $< -o $@
+$(B)/cases/%.elf: $(B)/cases/%.o $(RUNTIME_OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
+	$(LINKER) $(LDFLAGS) -T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(RUNTIME_OBJS) $< -o $@
 
 $(B)/cases/%.iso: $(B)/cases/%.elf limine.conf $(LIMINE)
 	$(call make_iso,$<,$(B)/cases/$*.isodir,$@,)

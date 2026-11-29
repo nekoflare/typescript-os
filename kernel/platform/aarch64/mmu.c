@@ -3,7 +3,8 @@
 // bootloader put the Image, maps the kernel at its link address (TTBR1) and
 // the page that turns the MMU on at its own physical address (TTBR0), and
 // works out MAIR and TCR from what the CPU supports. linux_boot.c goes on
-// once the MMU is on. Nothing here knows the machine: it's all from ID
+// once the MMU is on. On Limine's route (limine.c) the MMU is on already,
+// and jsos_aarch64_adopt makes Limine's tables the ones mapped into. Nothing here knows the machine: it's all from ID
 // registers, so a Raspberry Pi 5 (entered at EL2) or a Qualcomm SoC (at
 // EL1 under its hypervisor) take the same path as QEMU's virt.
 //
@@ -35,8 +36,8 @@
 #define KERNEL_DATA (PTE_ATTR(JSOS_MAP_NORMAL) | PTE_ISH | PTE_AF | PTE_PXN | PTE_UXN)
 
 // MAIR_EL1, by JSOS_MAP_*: Normal write-back read/write-allocate (0xff),
-// Device-nGnRE (0x04), Normal non-cacheable (0x44), Device-nGnRnE (0x00).
-#define MAIR 0x00000000004404ffull
+// Normal non-cacheable (0x44), Device-nGnRE (0x04), Device-nGnRnE (0x00).
+#define MAIR 0x00000000000444ffull
 
 // TCR_EL1: 48-bit halves (T0SZ = T1SZ = 16), 4 KiB granules, walks
 // write-back cacheable and inner shareable; IPS is added from the CPU's
@@ -52,7 +53,7 @@ struct boot_regs {
 };
 BOOT __attribute__((aligned(16))) struct boot_regs jsos_boot_regs;  // entry.S: ldp, 16-aligned
 
-static BOOT uint64_t kernel_phys, kernel_virt, kernel_size;
+static BOOT uint64_t kernel_phys, kernel_virt, kernel_size, hhdm;
 static BOOT int mmu_on;           // tables are reached through virtual addresses
 static BOOT uint64_t pool_used;   // pages of the pool handed out
 static BOOT uint32_t pa_bits;
@@ -72,12 +73,12 @@ void *(*jsos_aarch64_table_alloc)(void);  // .bss: read only once the MMU is on
 static uint64_t table_phys(uint64_t *t) {
   uint64_t a = (uint64_t)t;
   if (!mmu_on) return a;
-  return a >= kernel_virt ? a - kernel_virt + kernel_phys : a - JSOS_HHDM_BASE;
+  return a >= kernel_virt ? a - kernel_virt + kernel_phys : a - hhdm;
 }
 
 static uint64_t *table_virt(uint64_t pa) {
   if (!mmu_on) return (uint64_t *)pa;
-  return (uint64_t *)(pa - kernel_phys < kernel_size ? pa - kernel_phys + kernel_virt : pa + JSOS_HHDM_BASE);
+  return (uint64_t *)(pa - kernel_phys < kernel_size ? pa - kernel_phys + kernel_virt : pa + hhdm);
 }
 
 // A zeroed table: the pool's (zeroed by entry.S), then the port's allocator's.
@@ -138,6 +139,17 @@ void jsos_aarch64_flush_tlb(void) { __asm__ volatile("dsb ishst; tlbi vmalle1; d
 
 // ---------------------------------------------------------------- stage one
 
+// Sets pa_bits from ID_AA64MMFR0_EL1.PARange (32, 36, 40, 42, 44, 48 or 52
+// bits; 4 KiB pages without LPA2 reach 48), and returns PARange so capped.
+static uint64_t read_pa_bits(void) {
+  uint64_t mmfr0;
+  __asm__("mrs %0, id_aa64mmfr0_el1" : "=r"(mmfr0));
+  uint64_t parange = mmfr0 & 0xf;
+  if (parange > 5) parange = 5;
+  pa_bits = parange == 0 ? 32 : parange == 1 ? 36 : parange == 2 ? 40 : parange == 3 ? 42 : parange == 4 ? 44 : 48;
+  return parange;
+}
+
 // The MMU is off: `phys` is where the Image is, `virt` where it's linked.
 // 0, or what's wrong (entry.S stops: nothing can print yet): 1 no 4 KiB
 // granule, 2 the Image is beyond a 48-bit identity map, 3 out of tables.
@@ -145,13 +157,11 @@ uint64_t jsos_boot_map_early(uint64_t phys, uint64_t virt) {
   kernel_phys = phys;
   kernel_virt = virt;
   kernel_size = (uint64_t)(__boot_end - __image_start);
+  hhdm = JSOS_HHDM_BASE;
   uint64_t mmfr0;
   __asm__("mrs %0, id_aa64mmfr0_el1" : "=r"(mmfr0));
   if (((mmfr0 >> 28) & 0xf) == 0xf) return 1;  // TGran4: not implemented
-  // PARange: 32, 36, 40, 42, 44, 48 or 52 bits; 4 KiB pages without LPA2 reach 48.
-  uint64_t parange = mmfr0 & 0xf;
-  if (parange > 5) parange = 5;
-  pa_bits = parange == 0 ? 32 : parange == 1 ? 36 : parange == 2 ? 40 : parange == 3 ? 42 : parange == 4 ? 44 : 48;
+  uint64_t parange = read_pa_bits();
   if ((phys + kernel_size) >> pa_bits) return 2;
 
   uint64_t *root1 = new_table(), *root0 = new_table();
@@ -175,6 +185,31 @@ uint64_t jsos_boot_map_early(uint64_t phys, uint64_t virt) {
 // ---------------------------------------------------------------- after
 
 void jsos_aarch64_mmu_on(void) { mmu_on = 1; }
+
+void jsos_aarch64_set_hhdm(uint64_t hhdm_) { hhdm = hhdm_; }
+
+void jsos_aarch64_adopt(uint64_t hhdm_, uint64_t phys, uint64_t virt) {
+  kernel_phys = phys;
+  kernel_virt = virt;
+  kernel_size = (uint64_t)(__boot_end - __image_start);
+  hhdm = hhdm_;
+  read_pa_bits();
+  // The pool: zero already (Limine zeroes it with .bss), but nothing else
+  // promises that.
+  for (uint64_t *p = __boot_tables; p < __boot_tables_end; p++) *p = 0;
+  uint64_t tcr, ttbr0, ttbr1;
+  __asm__ volatile("mrs %0, tcr_el1; mrs %1, ttbr0_el1; mrs %2, ttbr1_el1" : "=r"(tcr), "=r"(ttbr0), "=r"(ttbr1));
+  jsos_boot_regs.mair = MAIR;
+  jsos_boot_regs.tcr = tcr;
+  jsos_boot_regs.ttbr0 = ttbr0 & PTE_ADDR;
+  jsos_boot_regs.ttbr1 = ttbr1 & PTE_ADDR;
+  mmu_on = 1;
+  // Attr0 and Attr1 as they were (Normal write-back; the framebuffer's
+  // type becomes non-cacheable, right for any framebuffer); 2 and 3 were
+  // unused.
+  __asm__ volatile("msr mair_el1, %0; isb" ::"r"(MAIR) : "memory");
+  jsos_aarch64_flush_tlb();
+}
 
 void jsos_aarch64_kernel(uint64_t *phys, uint64_t *virt, uint64_t *size) {
   *phys = kernel_phys, *virt = kernel_virt, *size = kernel_size;

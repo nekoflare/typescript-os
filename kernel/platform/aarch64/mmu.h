@@ -5,14 +5,15 @@
 
 #include <stdint.h>
 
-// Where the direct map starts (Limine's for 4-level paging).
+// Where the direct map is (both routes: limine.c moves Limine's here).
 #define JSOS_HHDM_BASE 0xffff800000000000ull
 
-// MAIR_EL1's attribute indices.
+// MAIR_EL1's attribute indices. 0 and 1 are where Limine has Normal
+// write-back and the framebuffer's type, so its mappings keep their meaning.
 enum {
   JSOS_MAP_NORMAL = 0,     // write-back, read/write-allocate
-  JSOS_MAP_DEVICE = 1,     // Device-nGnRE: device registers
-  JSOS_MAP_NONCACHED = 2,  // Normal non-cacheable: framebuffers, non-coherent DMA
+  JSOS_MAP_NONCACHED = 1,  // Normal non-cacheable: framebuffers, non-coherent DMA
+  JSOS_MAP_DEVICE = 2,     // Device-nGnRE: device registers
   JSOS_MAP_DEVICE_STRICT = 3,  // Device-nGnRnE
 };
 
@@ -31,6 +32,13 @@ void jsos_aarch64_flush_tlb(void);
 // Once the MMU is on (linux_boot.c, first thing): tables are reached through
 // their virtual addresses from then on.
 void jsos_aarch64_mmu_on(void);
+// Limine's route (limine.c), the MMU on already: maps from here on go into
+// Limine's tables (TTBR1_EL1's), whose pages are in the direct map at
+// `hhdm`, with new tables from the boot pool; MAIR_EL1 becomes the
+// kernel's (JSOS_MAP_*). The kernel was loaded at `phys`, linked at `virt`.
+void jsos_aarch64_adopt(uint64_t hhdm, uint64_t phys, uint64_t virt);
+// Where the direct map is from now on (where page tables are reached).
+void jsos_aarch64_set_hhdm(uint64_t hhdm);
 // Where the kernel was loaded, where it's linked, and its size (the boot area included).
 void jsos_aarch64_kernel(uint64_t *phys, uint64_t *virt, uint64_t *size);
 // The physical address size jsos_aarch64_map works with (at most 48 bits).

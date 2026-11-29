@@ -1,4 +1,5 @@
-// The aarch64 Linux boot protocol's entry (Linux's
+// aarch64's entries: Limine's (_start, at the end) and, first, the aarch64
+// Linux boot protocol's (Linux's
 // Documentation/arch/arm64/booting.rst), from the Image header's branch
 // (image.S). The bootloader leaves: the MMU and data cache off, interrupts
 // masked, x0 the device tree's physical address, the Image anywhere 2 MiB
@@ -43,6 +44,10 @@
 #define ICC_SRE_EL2 S3_4_C12_C9_5
 #define ICH_HCR_EL2 S3_4_C12_C11_0
 #define SCTLR_EL12 S3_5_C1_C0_0
+#define TTBR0_EL12 S3_5_C2_C0_0
+#define TTBR1_EL12 S3_5_C2_C0_1
+#define TCR_EL12 S3_5_C2_C0_2
+#define MAIR_EL12 S3_5_C10_C2_0
 
 // Everything up to the MMU going on runs where the bootloader put the
 // Image, so it's in .text.boot, which may only refer to things PC-relatively
@@ -72,7 +77,25 @@ el2:
     isb
     mrs x22, hcr_el2
     ubfx x22, x22, #HCR_EL2_E2H_BIT, #1
+    bl el2_traps
 
+    // EL1 starts with its MMU off, whatever firmware left there.
+    mov x0, #(SCTLR_EL1_OFF & 0xffff)
+    movk x0, #(SCTLR_EL1_OFF >> 16), lsl #16
+    cbnz x22, 7f
+    msr sctlr_el1, x0
+    b 8f
+7:  msr SCTLR_EL12, x0
+8:  mov x0, #SPSR_EL1H_MASKED
+    msr spsr_el2, x0
+    adr x0, el1
+    msr elr_el2, x0
+    isb
+    eret
+
+// EL2's setup for an untrapped EL1, either route's (Limine's: _start):
+// x22 is HCR_EL2.E2H (VHE's register layouts). Uses x0 and x1.
+el2_traps:
     // EL1 gets the physical timer and counter, FP/SIMD (and SVE) untrapped.
     cbnz x22, 1f
     mov x0, #3                      // CNTHCTL_EL2: EL1PCEN, EL1PCTEN
@@ -129,20 +152,7 @@ el2:
     ubfx x0, x0, #40, #4            // HCX
     cbz x0, 6f
     msr HCRX_EL2, xzr
-6:
-    // EL1 starts with its MMU off, whatever firmware left there.
-    mov x0, #(SCTLR_EL1_OFF & 0xffff)
-    movk x0, #(SCTLR_EL1_OFF >> 16), lsl #16
-    cbnz x22, 7f
-    msr sctlr_el1, x0
-    b 8f
-7:  msr SCTLR_EL12, x0
-8:  mov x0, #SPSR_EL1H_MASKED
-    msr spsr_el2, x0
-    adr x0, el1
-    msr elr_el2, x0
-    isb
-    eret
+6:  ret
 
 // ---------------------------------------------------------------- 2. EL1
 el1:
@@ -263,6 +273,64 @@ higher_half:
     bl jsos_linux_boot              // linux_boot.c: fills jsos_boot (bootinfo.h)
     mov x0, #0                      // kmain(boot_info): jsos_boot is filled already
     bl kmain                        // boot.c
+    mov x0, #0x200                  // reason: kmain returned
+    b hang
+    .ltorg
+
+// ---------------------------------------------------------------- Limine
+// Limine's entry (linker-aarch64.ld; base revision 6, limine_boot.c): the
+// MMU on with Limine's tables (the kernel at its link address and the
+// direct map in TTBR1, an identity map in TTBR0), caches on, interrupts
+// masked, FP/SIMD trapped (CPACR_EL1 = 0), SP on a stack of Limine's. At
+// EL1, or, when firmware ran at EL2, at EL2 with VHE (HCR_EL2.{E2H, TGE}
+// set: the *_EL1 names reach EL2's registers). Then EL2 is set up as on
+// the Linux route and the CPU drops to EL1 on the same tables: EL2's
+// SCTLR, TCR, MAIR and TTBRs (EL1's layout, under E2H) copied into EL1's.
+// kmain gets limine.c's boot info, which takes the tables over (mmu.c).
+    .globl _start
+_start:
+    msr daifset, #0xf
+    mrs x0, CurrentEL
+    lsr x0, x0, #2
+    cmp x0, #2
+    b.ne 1f
+    mov x22, #1                     // never at EL2 without VHE
+    bl el2_traps
+    mrs x0, sctlr_el1
+    msr SCTLR_EL12, x0
+    mrs x0, tcr_el1
+    msr TCR_EL12, x0
+    mrs x0, mair_el1
+    msr MAIR_EL12, x0
+    mrs x0, ttbr0_el1
+    msr TTBR0_EL12, x0
+    mrs x0, ttbr1_el1
+    msr TTBR1_EL12, x0
+    // E2H stays (it may be RES1); TGE clear: EL1 runs, and takes its interrupts.
+    mov x0, #HCR_EL2_RW
+    orr x0, x0, #(1 << HCR_EL2_E2H_BIT)
+    msr hcr_el2, x0
+    mov x0, #SPSR_EL1H_MASKED
+    msr spsr_el2, x0
+    adr x0, 1f
+    msr elr_el2, x0
+    isb
+    eret
+1:  msr spsel, #1                   // SP_EL1: Limine enters on SP_EL0 (PSTATE.SP 0)
+    mov x0, #(3 << 20)              // CPACR_EL1.FPEN: FP/SIMD untrapped
+    msr cpacr_el1, x0
+    ldr x0, =jsos_boot_vectors
+    msr vbar_el1, x0
+    isb
+    tlbi vmalle1                    // whatever EL1's regime cached before
+    dsb nsh
+    isb
+    ldr x0, =kernel_stack + KERNEL_STACK_SIZE
+    mov sp, x0
+    mov x29, #0
+    mov x30, #0
+    ldr x0, =jsos_aarch64_limine_boot  // kmain(boot_info): limine.c
+    bl kmain
     mov x0, #0x200                  // reason: kmain returned
     b hang
     .ltorg

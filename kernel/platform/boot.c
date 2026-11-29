@@ -170,13 +170,12 @@ static void tls_init(void **lo, void **hi) {
 // for compiled code (x86-64: SSE and AVX; aarch64: FP/SIMD, the MMU).
 // `boot_info` fills jsos_boot (Limine's: limine_boot.c), or is 0 if the
 // entry did already (the Linux boot protocol's).
+// It runs before the console: aarch64's is the device tree's.
 __attribute__((used, noreturn)) void kmain(const char *(*boot_info)(void)) {
+  const char *err = boot_info ? boot_info() : 0;
   jsos_serial_init();
   jsos_arch_init();
-  if (boot_info) {
-    const char *err = boot_info();
-    if (err) jsos_trap(err);
-  }
+  if (err) jsos_trap(err);
   if (jsos_boot.warning) {
     jsos_serial_puts("boot: ");
     jsos_serial_puts(jsos_boot.warning);
