@@ -1,4 +1,4 @@
-// Settings: the look (classic or modern), the accent color (classic: the
+// Settings: the look (classic, original or modern), the accent color (classic: the
 // title bars) and the wallpaper, through the theme context; the clock (12 or
 // 24 hours), through the system store. The page scrolls when the window is
 // too short for it.
@@ -12,6 +12,7 @@ import { Button, Heading, ScrollView } from "../ui";
 
 const LOOKS: { look: Look; label: string }[] = [
   { look: "classic", label: "Classic" },
+  { look: "original", label: "Original" },
   { look: "modern", label: "Modern" },
 ];
 

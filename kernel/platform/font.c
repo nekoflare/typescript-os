@@ -2,7 +2,11 @@
 // and Serif, each regular, bold, italic and bold italic, with Noto Sans
 // Arabic, Hebrew, Devanagari and Thai as fallbacks for what they lack, and
 // two pixel fonts: Wine's MS Sans Serif and Fixedsys (LGPL), whose bitmap
-// strikes tools/pixelfont.py turns into TrueType outlines made of pixels.
+// strikes tools/pixelfont.py turns into TrueType outlines made of pixels,
+// and Segoe UI (regular, Semibold as its bold, and their italics), which is
+// Microsoft's and not in the repository: the Makefile copies it from a
+// Windows installation into fonts/windows/, or leaves empty files there, and
+// then the family is DejaVu Sans.
 // kb_text_shape (third_party/, zlib) splits text into runs by direction,
 // script and font and shapes them with the fonts' OpenType rules (joining,
 // ligatures, mark placement, reordering, kerning); stb_truetype
@@ -12,7 +16,7 @@
 // font-size.
 //
 // A font number is family * 4 + bold + 2 * italic, families being 0 sans,
-// 1 monospace, 2 serif, 3 pixel, 4 pixel-mono. The pixel families draw at
+// 1 monospace, 2 serif, 3 pixel, 4 pixel-mono, 5 segoe. The pixel families draw at
 // the size of a strike on whole pixels, so they stay crisp: pixel (MS Sans
 // Serif) at 8 point, 11 pixels per em, for sizes 11-16, 10 point, 13, for
 // 17-20, 12 point, 16, for 21-26; pixel-mono (Fixedsys, 8x15 cells, a
@@ -84,16 +88,22 @@ FONT_FILE(pxm, "Fixedsys-Regular.ttf")
 FONT_FILE(pxm_b, "Fixedsys-Bold.ttf")
 FONT_FILE(pxm_i, "Fixedsys-Italic.ttf")
 FONT_FILE(pxm_bi, "Fixedsys-BoldItalic.ttf")
+FONT_FILE(segoe, "windows/segoeui.ttf")
+FONT_FILE(segoe_b, "windows/seguisb.ttf")
+FONT_FILE(segoe_i, "windows/segoeuii.ttf")
+FONT_FILE(segoe_bi, "windows/seguisbi.ttf")
 
-#define FONTS 20  // the styles font numbers name: 5 families x 4
-#define PIXEL_FONT 12  // the pixel families' font numbers start here
+#define FONTS 24  // the styles font numbers name: 6 families x 4
+#define PIXEL_FONT 12  // the pixel families' font numbers start here...
+#define SEGOE_FONT 20  // ...and end where Segoe UI's start
 // Fallback faces, regular then bold: Arabic, Hebrew, Devanagari, Thai.
 #define FALLBACK_FIRST 12
 #define FALLBACK_SCRIPTS 4
 // The pixel families' faces, a strike's 4 styles at a time: MS Sans Serif's
 // 3 strikes, then Fixedsys's.
 #define PIXEL_FIRST 20
-#define FACES 36
+#define SEGOE_FIRST 36  // Segoe UI's 4 faces
+#define FACES 40
 
 static const unsigned char *const face_data[FACES][2] = {
 #define F(n) {font_##n, font_##n##_end}
@@ -102,7 +112,7 @@ static const unsigned char *const face_data[FACES][2] = {
     F(hebrew), F(hebrew_b), F(devanagari), F(devanagari_b), F(thai), F(thai_b),
     F(px8),    F(px8_b),    F(px8_i),    F(px8_bi),   F(px10),       F(px10_b),       F(px10_i),
     F(px10_bi), F(px12),    F(px12_b),   F(px12_i),   F(px12_bi),   F(pxm),          F(pxm_b),
-    F(pxm_i),  F(pxm_bi),
+    F(pxm_i),  F(pxm_bi),   F(segoe),    F(segoe_b),  F(segoe_i),    F(segoe_bi),
 #undef F
 };
 
@@ -201,7 +211,7 @@ static face *get_face(int i) {
     const unsigned char *data = face_data[i][0];
     int size = (int)(face_data[i][1] - data);
     f->loaded = -1;
-    if (stbtt_InitFont(&f->info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
+    if (size >= 12 && stbtt_InitFont(&f->info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
       f->kb = kbts_FontFromMemory((void *)data, size, 0, kb_allocator, 0);
       if (kbts_FontIsValid(&f->kb)) {
         f->kb.UserData = f;
@@ -214,7 +224,7 @@ static face *get_face(int i) {
   return f->loaded == 1 ? f : 0;
 }
 
-static int is_pixel(int fi) { return fi >= PIXEL_FIRST; }
+static int is_pixel(int fi) { return fi >= PIXEL_FIRST && fi < SEGOE_FIRST; }
 
 // The pixel strikes, in face order: the sizes each draws, and its em.
 static const struct { uint8_t lo, hi, em; } strikes[] = {{11, 16, 11}, {17, 20, 13}, {21, 26, 16}, {10, 20, 12}};
@@ -229,6 +239,7 @@ static int dejavu_for(int font) { return (font >= PIXEL_FONT + 4 ? 4 : 0) + (fon
 static int face_for(int font, int size, int *drawn) {
   *drawn = size;
   if (font < PIXEL_FONT) return font;
+  if (font >= SEGOE_FONT) return get_face(SEGOE_FIRST + (font & 3)) ? SEGOE_FIRST + (font & 3) : (font & 3);
   int fam = font / 4 - 3;
   for (int s = family_strikes[fam]; s < family_strikes[fam + 1]; s++) {
     if (size < strikes[s].lo || size > strikes[s].hi) continue;
@@ -258,7 +269,7 @@ static kbts_shape_context *get_context(int fi) {
   face *f = get_face(fi & 3);
   if (fi >= 4 && f) kbts_ShapePushFont(c, &f->kb);
   f = get_face(4 + (fi & 3));
-  if (fi >= PIXEL_FIRST + 12 && f) kbts_ShapePushFont(c, &f->kb);
+  if (fi >= PIXEL_FIRST + 12 && fi < SEGOE_FIRST && f) kbts_ShapePushFont(c, &f->kb);
   f = get_face(fi);
   if (f) kbts_ShapePushFont(c, &f->kb);
   return contexts[fi] = c;
@@ -315,6 +326,20 @@ static void cache_clear(void) {
   if (current) current->used = sizeof(chunk);
 }
 
+// Windows draws text darker than its coverage (its gamma and contrast
+// settings): Segoe UI's coverage goes through a 0.6 gamma, which matched a
+// Windows 11 title bar's text best (stb_truetype doesn't hint, which is most
+// of the difference left).
+static void segoe_contrast(uint8_t *p, size_t n) {
+  static uint8_t lut[256];
+  static int ready;
+  if (!ready) {
+    for (int i = 0; i < 256; i++) lut[i] = (uint8_t)(jsos_pow(i / 255.0, 0.6) * 255 + 0.5);
+    ready = 1;
+  }
+  for (size_t i = 0; i < n; i++) p[i] = lut[p[i]];
+}
+
 static const cached *glyph_bitmap(int fi, int glyph, int size, int sub) {
   uint32_t key = ((uint32_t)fi << 16 | (uint32_t)glyph) + 1;
   unsigned h = (key * 2654435761u ^ (unsigned)size * 40503u ^ (unsigned)sub) & (CACHE_SLOTS - 1);
@@ -338,6 +363,7 @@ static const cached *glyph_bitmap(int fi, int glyph, int size, int sub) {
     if (bitmap) {
       stbtt_MakeGlyphBitmapSubpixel(&f->info, bitmap, w, ht, w, scale, scale, shift, 0, glyph);
       scratch_used = 0;
+      if (fi >= SEGOE_FIRST) segoe_contrast(bitmap, (size_t)w * ht);
     }
   }
   if (!bitmap) w = ht = 0;
@@ -536,13 +562,13 @@ static double to_double(jsval v) {
   return d < -1e9 ? -1e9 : d > 1e9 ? 1e9 : d;
 }
 
-// A font number that has a usable face; 0 (sans) otherwise. (The pixel
-// family's faces are checked by face_for, which falls back.)
+// A font number that has a usable face; 0 (sans) otherwise. (The pixel and
+// Segoe UI families' faces are checked by face_for, which falls back.)
 static int to_font(jsval v) {
   if (v == JS_UNDEFINED) return 0;
   double d = js_to_number(v);
   int font = d >= 0 && d < FONTS ? (int)d : 0;
-  return get_face(font >= PIXEL_FONT ? dejavu_for(font) : font) ? font : 0;
+  return get_face(font >= PIXEL_FONT ? (font >= SEGOE_FONT ? font & 3 : dejavu_for(font)) : font) ? font : 0;
 }
 
 static part make_part(jsval text, uint32_t fg, jsval bg, int font, int size) {

@@ -29,15 +29,17 @@ import {
 /** The font size (pixels per em) text gets by default. */
 export const DEFAULT_FONT_SIZE = 16;
 
-export type FontFamily = "sans-serif" | "serif" | "monospace" | "pixel" | "pixel-mono";
-const FAMILIES: Record<FontFamily, number> = { "sans-serif": 0, monospace: 1, serif: 2, pixel: 3, "pixel-mono": 4 };
+export type FontFamily = "sans-serif" | "serif" | "monospace" | "pixel" | "pixel-mono" | "segoe";
+const FAMILIES: Record<FontFamily, number> = { "sans-serif": 0, monospace: 1, serif: 2, pixel: 3, "pixel-mono": 4, segoe: 5 };
 
 /**
  * The number the text intrinsics take for a font: DejaVu Sans, Sans Mono or
  * Serif, or "pixel" (Wine's MS Sans Serif bitmaps: at 11-26px it draws a
  * crisp 8, 10 or 12 point strike, at other sizes DejaVu Sans) or
  * "pixel-mono" (Wine's Fixedsys, a console's 8x15 cells, at 10-20px; DejaVu
- * Sans Mono at other sizes); regular, bold, italic or bold italic.
+ * Sans Mono at other sizes), or "segoe" (Segoe UI, Windows' UI font, bold
+ * being its Semibold; copied from a Windows installation at build time, and
+ * DejaVu Sans when the build had none); regular, bold, italic or bold italic.
  */
 export function font(family: FontFamily, bold: boolean, italic: boolean): number {
   return (FAMILIES[family] ?? 0) * 4 + (bold ? 1 : 0) + (italic ? 2 : 0);
@@ -862,4 +864,103 @@ export function frame(x: number, y: number, w: number, h: number, t: number, col
   fill(x, y + h - t, w, t, color);
   fill(x, y + t, t, h - 2 * t, color);
   fill(x + w - t, y + t, t, h - 2 * t, color);
+}
+
+/**
+ * A window's edge drawn from a measured corner: Windows 11's rounded corners
+ * and translucent one-pixel border (shell/fluent.ts has the numbers). The
+ * tile is the top left corner, size x size, row by row: `mask` is how much
+ * of each pixel the window's content covers (0-255), `ring` the border's
+ * premultiplied gray there, its alpha ring * ringAlpha / 256. The other
+ * corners are the tile mirrored, and the straight edges between them the
+ * tile's last ring pixel.
+ */
+export type FrameTile = { size: number; mask: Uint8Array; ring: Uint8Array; ringAlpha: number };
+
+// What was under the four corners before the content went over it.
+let frameUnder = new Uint32Array(0);
+
+/** Calls `f(i, x, y)` for each pixel of the four corners inside the clip: x, y in the target, i its place in the tile. */
+function eachCorner(t: FrameTile, x: number, y: number, w: number, h: number, f: (k: number, i: number, x: number, y: number) => void): void {
+  const n = t.size;
+  const X = coord(x) - ox;
+  const Y = coord(y) - oy;
+  const W = coord(w);
+  const H = coord(h);
+  for (let c = 0; c < 4; c++) {
+    for (let j = 0; j < n; j++) {
+      const py = c < 2 ? Y + j : Y + H - 1 - j;
+      if (py < cy0 || py >= cy1) continue;
+      for (let i = 0; i < n; i++) {
+        const px = (c & 1) === 0 ? X + i : X + W - 1 - i;
+        if (px < cx0 || px >= cx1) continue;
+        f(c * n * n + j * n + i, j * n + i, px, py);
+      }
+    }
+  }
+}
+
+/** Keeps what is under a w x h window's corners at (x, y), for frameApply; call it before drawing the window's content. */
+export function frameSave(t: FrameTile, x: number, y: number, w: number, h: number): void {
+  if (frameUnder.length < 4 * t.size * t.size) frameUnder = new Uint32Array(4 * t.size * t.size);
+  eachCorner(t, x, y, w, h, (k, _i, px, py) => {
+    frameUnder[k] = pixels[py * tw + px];
+  });
+}
+
+/** `b` over `u`, premultiplied, b's alpha a. */
+function overPremul(b: number, a: number, u: number): number {
+  const k = 255 - a;
+  const ch = (s: number) => Math.min(255, ((b >>> s) & 255) + Math.floor((((u >>> s) & 255) * k + 127) / 255));
+  return ((ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)) >>> 0;
+}
+
+/** `c` mixed with `u`, c weighted m / 255 (premultiplied). */
+function mixPremul(c: number, u: number, m: number): number {
+  const k = 255 - m;
+  const ch = (s: number) => Math.floor((((c >>> s) & 255) * m + ((u >>> s) & 255) * k + 127) / 255);
+  return ((ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)) >>> 0;
+}
+
+/** The border's premultiplied pixel for ring value g. */
+function ringPixel(t: FrameTile, g: number): { p: number; a: number } {
+  const a = Math.min(255, Math.floor((g * t.ringAlpha + 128) / 256));
+  return { p: ((a << 24) | (g << 16) | (g << 8) | g) >>> 0, a };
+}
+
+/**
+ * Cuts a w x h window's content at (x, y) to its rounded corners and draws
+ * its border over what was under it (kept by frameSave). The content must
+ * leave the outermost pixel row and column on each side alone.
+ */
+export function frameApply(t: FrameTile, x: number, y: number, w: number, h: number): void {
+  if (!clipped(x, y, w, h)) return;
+  eachCorner(t, x, y, w, h, (k, i, px, py) => {
+    const g = t.ring[i];
+    const r = ringPixel(t, g);
+    const under = g === 0 ? frameUnder[k] : overPremul(r.p, r.a, frameUnder[k]);
+    const at = py * tw + px;
+    pixels[at] = mixPremul(pixels[at], under, t.mask[i]);
+  });
+  // The straight edges: the border over whatever is there.
+  const n = t.size;
+  const edge = ringPixel(t, t.ring[n - 1]);
+  const X = coord(x) - ox;
+  const Y = coord(y) - oy;
+  const W = coord(w);
+  const H = coord(h);
+  const put = (px: number, py: number) => {
+    if (px < cx0 || px >= cx1 || py < cy0 || py >= cy1) return;
+    const at = py * tw + px;
+    pixels[at] = overPremul(edge.p, edge.a, pixels[at]);
+  };
+  for (let px = X + n; px < X + W - n; px++) {
+    put(px, Y);
+    put(px, Y + H - 1);
+  }
+  for (let py = Y + n; py < Y + H - n; py++) {
+    put(X, py);
+    put(X + W - 1, py);
+  }
+  touched(rx0, ry0, rx1, ry1);
 }

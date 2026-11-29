@@ -46,8 +46,8 @@ import {
   textLine,
   textWidth,
 } from "./fb";
-import type { Cursor, FontFamily, IconName, Surface } from "./fb";
-import { clear, compose, dither, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
+import type { Cursor, FontFamily, FrameTile, IconName, Surface } from "./fb";
+import { clear, compose, dither, frameApply, frameSave, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
 import { baseHostConfig, renderRoot } from "./react-host";
@@ -80,13 +80,19 @@ export type Style = LayoutStyle & {
   dither?: [number, number];
   /** A soft shadow this many pixels deep below and around the box (which should be opaque: the shadow skips what it covers). */
   shadow?: number;
+  /**
+   * A window's edge from a measured corner (./fb's frameApply): what is
+   * inside is cut to the corners, and a translucent border drawn over the
+   * outermost pixels, which the box's padding should keep clear.
+   */
+  frame?: FrameTile;
   /** An icon (./fb's ICONS) centered in the box, as big as its shorter side allows: give it 16 or 32 pixels (or 48, 64) to see its pixels as they are. */
   icon?: IconName;
   /** Draws the icon selected: dithered with this color. */
   iconSelect?: number;
   /** Font size in pixels per em (default 16), inherited by everything inside. */
   fontSize?: number;
-  /** These three are inherited too: DejaVu Sans, Sans Mono or Serif (default sans-serif)... */
+  /** These three are inherited too: DejaVu Sans, Sans Mono or Serif (default sans-serif), the pixel fonts or Segoe UI... */
   fontFamily?: FontFamily;
   /** ...regular or bold (a number is bold from 600 on)... */
   fontWeight?: "normal" | "bold" | number;
@@ -470,7 +476,7 @@ function sameStyle(a: Style, b: Style): boolean {
 /** The font `s` sets inside one in font `f`. */
 function fontOf(s: Style, f: number): number {
   if (s.fontFamily === undefined && s.fontWeight === undefined && s.fontStyle === undefined) return f;
-  const families: FontFamily[] = ["sans-serif", "monospace", "serif", "pixel", "pixel-mono"];
+  const families: FontFamily[] = ["sans-serif", "monospace", "serif", "pixel", "pixel-mono", "segoe"];
   const w = s.fontWeight;
   const bold = w === undefined ? (f & 1) === 1 : w === "bold" || (typeof w === "number" && w >= 600);
   const italic = s.fontStyle === undefined ? (f & 2) === 2 : s.fontStyle === "italic";
@@ -872,6 +878,7 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
   if (a.w === 0 || a.h === 0) return;
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
+  if (s.frame) frameSave(s.frame, r.x, r.y, r.w, r.h);
   if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1], radius);
   else if (s.dither) dither(r.x, r.y, r.w, r.h, s.dither[0], s.dither[1]);
   else if (radius)
@@ -902,6 +909,10 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
     return;
   }
   for (const k of visible(b)) paint(k, a, color, direct);
+  if (s.frame) {
+    clip(a.x, a.y, a.w, a.h);
+    frameApply(s.frame, r.x, r.y, r.w, r.h);
+  }
 }
 
 /** A soft shadow, `depth` pixels deep, under `r` (whose corners have radius `radius`). */

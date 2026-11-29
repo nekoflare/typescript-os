@@ -1,7 +1,9 @@
 // The shell's looks and the theme Settings can change.
 //
-// Two looks: "classic" (a gray, beveled 90s desktop on teal) and "modern"
-// (Catppuccin Mocha, rounded and antialiased). Components read the look's
+// Three looks: "classic" (a gray, beveled 90s desktop on teal), "original"
+// (Catppuccin Mocha, rounded and antialiased) and "modern" (Windows 11's
+// dark mode: its window decorations, measured pixel for pixel, and Segoe UI;
+// ./fluent.ts). Components read the look's
 // colors by role from the theme context, `const C = useColors()` (base: a
 // window's background, text, subtext, surface0-2 for controls, mantle for
 // cards, crust for the darkest wells, and named hues), so switching looks
@@ -10,9 +12,9 @@
 import { createContext, useContext } from "react";
 import type { Surface } from "../fb";
 
-export type Look = "classic" | "modern";
+export type Look = "classic" | "original" | "modern";
 
-const MODERN = {
+const ORIGINAL = {
   crust: 0x11111b,
   mantle: 0x181825,
   base: 0x1e1e2e,
@@ -37,7 +39,7 @@ const MODERN = {
   pink: 0xf5c2e7,
 };
 
-export type Palette = typeof MODERN;
+export type Palette = typeof ORIGINAL;
 /** A color by what it is for: one of the palette's names. */
 export type Role = keyof Palette;
 
@@ -67,18 +69,48 @@ const CLASSIC: Palette = {
   pink: 0xc00080,
 };
 
-export const PALETTES: Record<Look, Palette> = { classic: CLASSIC, modern: MODERN };
+// Windows 11's dark mode: the Mica gray windows are, controls a shade
+// lighter, white text, and its dark-theme accent and status colors. Crust,
+// the darkest well, is also the text on accent-colored buttons (black on
+// Windows' light accents, as it does).
+const MODERN: Palette = {
+  crust: 0x1c1c1c,
+  mantle: 0x2b2b2b,
+  base: 0x202020,
+  surface0: 0x2d2d2d,
+  surface1: 0x383838,
+  surface2: 0x454545,
+  overlay0: 0x5d5d5d,
+  overlay1: 0x787878,
+  subtext: 0xcfcfcf,
+  text: 0xffffff,
+  lavender: 0xa7b4ff,
+  blue: 0x60cdff,
+  sapphire: 0x4cc2ff,
+  sky: 0x99ebff,
+  teal: 0x5ee6d0,
+  green: 0x6ccb5f,
+  yellow: 0xfce100,
+  peach: 0xffb46b,
+  maroon: 0xff99a4,
+  red: 0xff6b6b,
+  mauve: 0xc6a8ff,
+  pink: 0xff8fc8,
+};
+
+export const PALETTES: Record<Look, Palette> = { classic: CLASSIC, original: ORIGINAL, modern: MODERN };
 
 /**
- * The terminal's colors, which stay a dark console in either look (classic:
- * cmd's gray on black, for everything); the modern accent is the theme's.
+ * The terminal's colors, which stay a dark console in every look (classic:
+ * cmd's gray on black, for everything; modern: Windows Terminal's Campbell
+ * scheme); the accent is the theme's.
  */
 export type TerminalColors = { background: number; text: number; subtext: number; red: number; green: number; sky: number; accent: number };
 
 function terminalColors(theme: Theme): TerminalColors {
-  return theme.look === "classic"
-    ? { background: 0x000000, text: 0xc0c0c0, subtext: 0xc0c0c0, red: 0xc0c0c0, green: 0xc0c0c0, sky: 0xc0c0c0, accent: 0xc0c0c0 }
-    : { background: MODERN.crust, text: MODERN.text, subtext: MODERN.subtext, red: MODERN.red, green: MODERN.green, sky: MODERN.sky, accent: theme.accent };
+  if (theme.look === "classic") return { background: 0x000000, text: 0xc0c0c0, subtext: 0xc0c0c0, red: 0xc0c0c0, green: 0xc0c0c0, sky: 0xc0c0c0, accent: 0xc0c0c0 };
+  if (theme.look === "modern") return { background: 0x0c0c0c, text: 0xcccccc, subtext: 0x767676, red: 0xe74856, green: 0x16c60c, sky: 0x61d6d6, accent: theme.accent };
+  return { background: ORIGINAL.crust, text: ORIGINAL.text, subtext: ORIGINAL.subtext, red: ORIGINAL.red, green: ORIGINAL.green, sky: ORIGINAL.sky, accent: theme.accent };
 }
 
 /** A wallpaper: colors (a vertical gradient), and maybe a picture over them (Paint's Set As Wallpaper), tiled or centered. */
@@ -96,14 +128,25 @@ const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
       { name: "Slate", colors: [0x3a4a5a, 0x3a4a5a] },
     ],
   },
-  modern: {
-    accents: [MODERN.blue, MODERN.mauve, MODERN.green, MODERN.peach, MODERN.pink, MODERN.teal, MODERN.red, MODERN.yellow],
+  original: {
+    accents: [ORIGINAL.blue, ORIGINAL.mauve, ORIGINAL.green, ORIGINAL.peach, ORIGINAL.pink, ORIGINAL.teal, ORIGINAL.red, ORIGINAL.yellow],
     wallpapers: [
       { name: "Dusk", colors: [0x313270, 0x11111b] },
       { name: "Ocean", colors: [0x0f5c7a, 0x0b1622] },
       { name: "Forest", colors: [0x2f5d46, 0x0c1610] },
       { name: "Ember", colors: [0x6b2f45, 0x140b10] },
       { name: "Slate", colors: [0x45475a, 0x181825] },
+    ],
+  },
+  modern: {
+    // Windows' accent colors, in the lighter shades dark mode shows them in.
+    accents: [0x60cdff, 0xc6a8ff, 0x6ccb5f, 0xffb46b, 0xff8fc8, 0x5ee6d0, 0xff99a4, 0xffd86b],
+    wallpapers: [
+      { name: "Night", colors: [0x0b2350, 0x04060c] },
+      { name: "Glow", colors: [0x3b2266, 0x0a0612] },
+      { name: "Sunrise", colors: [0x6a3317, 0x0e0705] },
+      { name: "Flow", colors: [0x0e4b4b, 0x050c0c] },
+      { name: "Graphite", colors: [0x2b2b2b, 0x0f0f0f] },
     ],
   },
 };
@@ -134,6 +177,8 @@ export const useColors = (): Palette => useContext(ThemeContext).colors;
 export const useTerminalColors = (): TerminalColors => useContext(ThemeContext).terminal;
 /** Whether the classic look is on. */
 export const useClassic = (): boolean => useContext(ThemeContext).theme.look === "classic";
+/** The look that is on. */
+export const useLook = (): Look => useContext(ThemeContext).theme.look;
 
 /** `color` mixed towards `other` by t (0..1). */
 export function mix(color: number, other: number, t: number): number {

@@ -198,6 +198,19 @@ $(B)/runtime/%.o: ../runtime/src/%.c $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
+# Segoe UI, the modern look's font, is Microsoft's: it comes from a Windows
+# installation (WSL sees one at /mnt/c) and stays out of git. Without one
+# the files are empty and font.c draws DejaVu Sans instead.
+WINFONTS ?= /mnt/c/Windows/Fonts
+SEGOE_FILES := $(patsubst %,fonts/windows/%.ttf,segoeui seguisb segoeuii seguisbi)
+fonts/windows/%.ttf: FORCE
+	@mkdir -p $(@D)
+	@if [ -f "$(WINFONTS)/$*.ttf" ]; then cmp -s "$(WINFONTS)/$*.ttf" $@ || install -m 644 "$(WINFONTS)/$*.ttf" $@; \
+	elif [ ! -f $@ ]; then echo "$(WINFONTS)/$*.ttf not found: the modern look uses DejaVu Sans"; : > $@; fi
+.PHONY: FORCE
+FORCE:
+$(B)/platform/font.o: $(SEGOE_FILES)
+
 $(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@

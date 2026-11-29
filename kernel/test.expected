@@ -94,8 +94,40 @@ wm: open Settings
 terminal: 
 settings: accent #800080
 settings: wallpaper Ocean
+settings: look original
+script: original look: terminal window 640x400 at 260,100
+wm: open System Monitor
+wm: open Devices
+wm: open Packages
+wm: open Fonts & Scripts
+wm: open About jsOS
+wm: open Minesweeper
+wm: open Chess
+script: original look: 7 more windows
+wm: focus System Monitor
+wm: close System Monitor
+wm: focus Devices
+wm: close Devices
+wm: focus Packages
+wm: close Packages
+wm: focus Fonts & Scripts
+wm: close Fonts & Scripts
+wm: focus About jsOS
+wm: close About jsOS
+wm: focus Minesweeper
+wm: close Minesweeper
+wm: minimize Chess
+wm: focus Chess
+wm: close Chess
+wm: minimize Settings
+wm: focus Settings
 settings: look modern
 script: modern look: terminal window 640x400 at 260,100
+wm: focus Terminal
+wm: maximize Terminal
+script: modern look: maximized terminal window 1280x756 at 0,0, title bar 1280x23 at 0,0
+wm: maximize Terminal
+script: modern look: restored terminal window 640x400 at 260,100, title bar 638x30 at 261,101
 wm: open System Monitor
 wm: open Devices
 wm: open Packages
@@ -119,7 +151,6 @@ wm: close Minesweeper
 wm: minimize Chess
 wm: focus Chess
 wm: close Chess
-wm: minimize Settings
 wm: focus Settings
 settings: look classic
 settings: wallpaper Ocean
@@ -137,10 +168,10 @@ terminal: $ open chess
 wm: open Chess
 terminal: 
 chess: you play E2-E4: Your move
-chess: jsOS plays E7-E5: Your move
+chess: jsOS plays D7-D5: Your move
 script: chess: Your move
 chess: you play G1-F3: Your move
-chess: jsOS plays B8-C6: Your move
+chess: jsOS plays D5-E4: Your move
 script: chess after undo: Your move
 wm: open Paint
 script: paint: For Help, click Help Topics on the Help Menu.

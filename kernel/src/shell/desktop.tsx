@@ -8,8 +8,8 @@ import type { KeyEvent } from "../react-fb";
 import { APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
-import { DEFAULT_THEME, PALETTES, ThemeContext, mix, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
-import type { Theme } from "./theme";
+import { DEFAULT_THEME, PALETTES, ThemeContext, mix, themeFor, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
+import type { Look, Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "../store";
@@ -370,10 +370,12 @@ export type ShellProps = {
   onShutdown: () => void;
   /** Start the screen saver after this many milliseconds without input (never if undefined). */
   saverAfter?: number;
+  /** The look to start in (the default's if undefined). */
+  look?: Look;
 };
 
-export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
-  const [theme, setTheme] = useState<Theme>(DEFAULT_THEME);
+export function Shell({ width, height, onShutdown, saverAfter, look: startLook }: ShellProps) {
+  const [theme, setTheme] = useState<Theme>(() => (startLook === undefined ? DEFAULT_THEME : themeFor(startLook)));
   // Shell provides the theme, so it reads its colors straight from the palette.
   const C = PALETTES[theme.look];
   const classic = theme.look === "classic";
@@ -387,8 +389,8 @@ export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [saver, setSaver] = useState(false);
   const [popups, setPopups] = useState<Record<string, ReactNode>>({});
-  const looksClassic = useRef(classic);
-  looksClassic.current = classic;
+  const look = useRef(theme.look);
+  look.current = theme.look;
   useEffect(() => {
     if (saverAfter === undefined || saver) return;
     const t = setInterval(() => {
@@ -416,7 +418,7 @@ export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
       focus: (id) => send({ type: "focus", id }),
       move: (id, x, y) => send({ type: "move", id, x, y }),
       resize: (id, w, h) => send({ type: "resize", id, w, h }),
-      fit: (id, w, h) => send({ type: "resize", id, ...frameSize(looksClassic.current, w, h), exact: true }),
+      fit: (id, w, h) => send({ type: "resize", id, ...frameSize(look.current, w, h), exact: true }),
       popup: (key, node) =>
         setPopups((p) => {
           if (node === null) {
@@ -455,7 +457,13 @@ export function Shell({ width, height, onShutdown, saverAfter }: ShellProps) {
     <ThemeContext.Provider value={themeState}>
       <WMContext.Provider value={wm}>
         <View
-          style={{ flexGrow: 1, color: C.text, fontFamily: classic ? "pixel" : "sans-serif" }}
+          style={{
+            flexGrow: 1,
+            color: C.text,
+            // Windows 11's body text: Segoe UI at 14 pixels.
+            fontFamily: classic ? "pixel" : theme.look === "modern" ? "segoe" : "sans-serif",
+            fontSize: theme.look === "modern" ? 14 : undefined,
+          }}
           onMouseDown={() => {
             setMenuOpen(false);
             setSelected(null);

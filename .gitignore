@@ -2,3 +2,5 @@ target/
 build/
 node_modules/
 main.o
+# Segoe UI, copied from a Windows installation by kernel/Makefile: not ours to commit.
+kernel/fonts/windows/

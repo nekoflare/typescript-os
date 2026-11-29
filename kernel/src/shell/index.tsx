@@ -49,8 +49,11 @@ export function desktop(): void {
   if (perf) profileStart(10000);
   // The screen saver comes on after two minutes without input; not in the
   // scripted session, whose clock is virtual.
-  root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} />, {
-    background: PALETTES[DEFAULT_THEME.look].crust,
+  // -fw_cfg opt/jsos/look=classic|original|modern: the look to start in.
+  const asked = bootOption("look");
+  const look = asked === "classic" || asked === "original" || asked === "modern" ? asked : DEFAULT_THEME.look;
+  root = render(<Shell width={s.width} height={s.height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} look={look} />, {
+    background: PALETTES[look].crust,
     onFrame: (st) => recordFrame(st, s.width * s.height),
     verify: verify ? (p) => log("render", describeProblem(p)) : undefined,
   });

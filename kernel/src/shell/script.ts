@@ -133,7 +133,16 @@ function where(id: string): string {
   return r === null ? "not on screen" : `${r.w}x${r.h} at ${r.x},${r.y}`;
 }
 
-const MODERN_PASS = ["monitor", "devices", "packages", "fonts", "about", "minesweeper", "chess"];
+const LOOK_PASS = ["monitor", "devices", "packages", "fonts", "about", "minesweeper", "chess"];
+
+/** Every app in a look, so verify checks their layout in it. */
+function lookPass(look: string): Step[] {
+  return [
+    ...([] as Step[]).concat(...LOOK_PASS.map(fromMenu)),
+    () => log("script", `${look} look: ${LOOK_PASS.filter((a) => findByTestId(`win-${a}`) !== null).length} more windows`),
+    ...closeAll(LOOK_PASS),
+  ];
+}
 
 // Async functions in the kernel itself, built the way the kernel is (LLVM
 // coroutines through llvm-split and ThinLTO): an await on a timer, a
@@ -216,13 +225,20 @@ const STEPS: Step[] = [
   () => type("open settings\n"),
   () => click("accent-1"),
   () => click("wallpaper-Ocean"),
-  // Both looks: modern and back (each starts from its own theme).
+  // The other looks and back (each starts from its own theme).
+  () => click("look-original"),
+  () => log("script", `original look: terminal window ${where("win-terminal")}`),
+  ...lookPass("original"),
+  ...raise("settings"),
   () => click("look-modern"),
   () => log("script", `modern look: terminal window ${where("win-terminal")}`),
-  // Every app in the modern look too, so verify checks their layout in it.
-  ...([] as Step[]).concat(...MODERN_PASS.map(fromMenu)),
-  () => log("script", `modern look: ${MODERN_PASS.filter((a) => findByTestId(`win-${a}`) !== null).length} more windows`),
-  ...closeAll(MODERN_PASS),
+  // Windows 11's frame maximized (no border, a shorter title bar) and back.
+  ...raise("terminal"),
+  () => click("win-terminal-max"),
+  () => log("script", `modern look: maximized terminal window ${where("win-terminal")}, title bar ${where("win-terminal-title")}`),
+  () => click("win-terminal-max"),
+  () => log("script", `modern look: restored terminal window ${where("win-terminal")}, title bar ${where("win-terminal-title")}`),
+  ...lookPass("modern"),
   ...raise("settings"),
   () => click("look-classic"),
   () => click("wallpaper-Ocean"),

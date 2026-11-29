@@ -7,20 +7,24 @@ import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
 import { useClassic, useTheme, useColors } from "./theme";
+import type { Look } from "./theme";
+import * as fluent from "./fluent";
 import type { Win } from "./wm";
 import { clampPosition, useWM } from "./wm";
 
 export const TITLE_H = 30;
 
-/** The content area of a w x h window: the frame and title bar take the rest. */
-export function contentSize(classic: boolean, w: number, h: number): { w: number; h: number } {
-  return classic ? { w: w - 8, h: h - 8 - CLASSIC_TITLE_H - 2 } : { w: w - 10, h: h - TITLE_H - 6 };
+/** The content area of a w x h window (maximized or not) in a look: the frame and title bar take the rest. */
+export function contentSize(look: Look, max: boolean, w: number, h: number): { w: number; h: number } {
+  if (look === "modern") return fluent.contentSize(max, w, h);
+  return look === "classic" ? { w: w - 8, h: h - 8 - CLASSIC_TITLE_H - 2 } : { w: w - 10, h: h - TITLE_H - 6 };
 }
 const CLASSIC_TITLE_H = 20;
 
-/** The window that has a w x h content area (contentSize's inverse). */
-export function frameSize(classic: boolean, w: number, h: number): { w: number; h: number } {
-  return classic ? { w: w + 8, h: h + 8 + CLASSIC_TITLE_H + 2 } : { w: w + 10, h: h + TITLE_H + 6 };
+/** The window that has a w x h content area (contentSize's inverse, not maximized). */
+export function frameSize(look: Look, w: number, h: number): { w: number; h: number } {
+  if (look === "modern") return fluent.frameSize(w, h);
+  return look === "classic" ? { w: w + 8, h: h + 8 + CLASSIC_TITLE_H + 2 } : { w: w + 10, h: h + TITLE_H + 6 };
 }
 
 /** A drag in progress: where the pointer and the window started, and (moving) where the window is shown. */
@@ -131,7 +135,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
   const maximize = () => {
     if (!fixed) wm.maximize(win.id);
   };
-  const inner = contentSize(classic, w, h);
+  const inner = contentSize(theme.look, max, w, h);
   const children = <AppContent id={win.id} appId={win.app} width={inner.w} height={inner.h} />;
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
@@ -213,6 +217,43 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
             <CaptionButton testID={`${tid}-close`} glyph="close" onClick={() => wm.close(win.id)} />
           </View>
         </View>
+        <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        {grip}
+      </View>
+    );
+  if (theme.look === "modern")
+    return (
+      <View
+        testID={tid}
+        style={{
+          position: "absolute",
+          left: x,
+          top: y,
+          width: w,
+          height: h,
+          borderRadius: max ? 0 : 8,
+          shadow: max ? 0 : active ? 14 : 6,
+          frame: max ? undefined : fluent.FRAME,
+          padding: max ? 0 : fluent.BORDER,
+        }}
+        ref={frame}
+        layer
+        focusScope
+        autoFocus={active}
+        onMouseDown={() => wm.focus(win.id)}
+      >
+        <fluent.FluentTitleBar
+          tid={tid}
+          title={win.title}
+          icon={icon}
+          active={active}
+          max={max}
+          fixed={fixed}
+          onMinimize={() => wm.minimize(win.id)}
+          onMaximize={maximize}
+          onClose={() => wm.close(win.id)}
+          handlers={{ onMouseDown: start("move"), onMouseMove: follow, onMouseUp: stop, onDoubleClick: maximize }}
+        />
         <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
       </View>
