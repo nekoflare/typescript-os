@@ -2,6 +2,7 @@
 // host memory laid out as below (byte offsets), so that TypeScript and
 // generated code see the same thing. One per thread.
 import type { HostMemory, Pool } from "./pool";
+import { CHANGES } from "./space";
 import type { AddressSpace } from "./space";
 
 export const CTX_X = 0;
@@ -9,8 +10,7 @@ export const CTX_F = 0x100;
 export const CTX_V = 0x200;
 /** Where it is: the next instruction to run. */
 export const CTX_PC = 0x400;
-/** Why generated code came back (jit.ts), and about what. */
-export const CTX_EXIT = 0x408;
+/** For generated code (jit.ts): the address it came back about, where it goes on, and what it may still do. */
 export const CTX_ADDR = 0x410;
 export const CTX_RESUME = 0x418;
 export const CTX_FUEL = 0x420;
@@ -28,11 +28,14 @@ export const CTX_RESERVED = 0x448;
 export const CTX_RESERVED_VALID = 0x44c;
 export const CTX_HOST_SP = 0x450;
 /** Generated code's caches (jit.ts): entries of a tag and a value, 8 bytes each. */
-export const CTX_JUMPS = 0x800;
-export const CTX_TLB_READ = 0x3000;
-export const CTX_TLB_WRITE = 0x5000;
-export const CTX_BYTES = 0x7000;
-export const CACHE_ENTRIES = 512;
+export const CACHE_ENTRIES = 4096;
+export const JUMP_ENTRIES = 4096;
+export const CTX_TLB_READ = 0x800;
+export const CTX_TLB_WRITE = CTX_TLB_READ + 16 * CACHE_ENTRIES;
+export const CTX_JUMPS = CTX_TLB_WRITE + 16 * CACHE_ENTRIES;
+export const CTX_BYTES = CTX_JUMPS + 16 * JUMP_ENTRIES;
+/** Where the registers and what goes with them end. */
+export const CTX_STATE_BYTES = CTX_TLB_READ;
 
 /** Why a hart stopped. */
 export const enum Exit {
@@ -47,11 +50,6 @@ export const enum Exit {
   Fault,
   /** A misaligned atomic access. */
   Misaligned,
-  /** Only from generated code: needs the interpreter for one instruction, or a translation. */
-  Interpret,
-  Lookup,
-  Chain,
-  Miss,
 }
 
 export const VLEN = 128;
@@ -95,6 +93,8 @@ export class Cpu {
   /** The space's version the TLBs (and the JIT's) are right for, and its codeVersion the jump cache is. */
   version = 0;
   codeVersion = 0;
+  /** The JIT's epoch the jump cache is right for (jit.ts). */
+  epoch = 0;
 
   // The last fault.
   faultAddr = 0;
@@ -151,21 +151,40 @@ export class Cpu {
 
   /** Makes the TLBs right for the space as it is now. */
   sync(): void {
-    if (this.version !== this.space.version) {
-      this.version = this.space.version;
-      this.tlbRead.fill(-1);
-      this.tlbWrite.fill(-1);
-      this.ctx.fill(-1, CTX_TLB_READ >> 2, (CTX_TLB_WRITE + 16 * CACHE_ENTRIES) >> 2);
-    }
+    if (this.version !== this.space.version) this.forget();
     if (this.codeVersion !== this.space.codeVersion) {
       this.codeVersion = this.space.codeVersion;
-      this.ctx.fill(-1, CTX_JUMPS >> 2, (CTX_JUMPS + 16 * CACHE_ENTRIES) >> 2);
+      this.ctx.fill(-1, CTX_JUMPS >> 2, CTX_BYTES >> 2);
     }
+  }
+
+  /** Takes what changed in the space since the last time out of the TLBs. */
+  private forget(): void {
+    const space = this.space;
+    const now = space.version;
+    const changes = space.changes;
+    let pages = 0;
+    for (let v = this.version + 1; v <= now && pages <= 64; v++) pages += now - v >= CHANGES ? 100 : changes[((v & (CHANGES - 1)) << 1) + 1] - changes[(v & (CHANGES - 1)) << 1];
+    if (this.version === 0 || pages > 64) {
+      this.tlbRead.fill(-1);
+      this.tlbWrite.fill(-1);
+      this.ctx.fill(-1, CTX_TLB_READ >> 2, CTX_JUMPS >> 2);
+    } else
+      for (let v = this.version + 1; v <= now; v++) {
+        const i = (v & (CHANGES - 1)) << 1;
+        for (let vpn = changes[i]; vpn < changes[i + 1]; vpn++) {
+          const t = (vpn & (TLB_SIZE - 1)) << 1;
+          this.tlbRead[t] = this.tlbWrite[t] = -1;
+          const j = (vpn & (CACHE_ENTRIES - 1)) << 2;
+          this.ctx[(CTX_TLB_READ >> 2) + j] = this.ctx[(CTX_TLB_WRITE >> 2) + j] = -1;
+        }
+      }
+    this.version = now;
   }
 
   /** A copy of another hart's registers. */
   copyRegisters(from: Cpu): void {
-    this.ctx.set(from.ctx.subarray(0, CTX_JUMPS >> 2));
+    this.ctx.set(from.ctx.subarray(0, CTX_STATE_BYTES >> 2));
   }
 
   fail(addr: number, high: number, access: number, kind: number): void {

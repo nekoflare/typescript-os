@@ -145,10 +145,28 @@ void jsos_arch_map_page(uint64_t phys, int kind) {
 }
 
 // Generated code runs from a mapping of its own, as the direct map isn't
-// executable: physical address p at EXEC_BASE + p.
+// executable: physical address p at EXEC_BASE + p, by 2 MiB pages where they
+// fit.
 #define EXEC_BASE 0xffffe00000000000ull
 uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
-  for (uint64_t p = phys; p < phys + bytes; p += 4096) map_page(EXEC_BASE + p, p, 0);
+  uint64_t cr3;
+  __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+  for (uint64_t p = phys; p < phys + bytes;) {
+    uint64_t virt = EXEC_BASE + p;
+    if (!(p & 0x1FFFFF) && phys + bytes - p >= 0x200000) {
+      uint64_t *pdpt = next_table(&table_at(cr3 & PTE_ADDR)[virt >> 39 & 511]);
+      uint64_t *pd = pdpt ? next_table(&pdpt[virt >> 30 & 511]) : 0;
+      volatile uint64_t *e = pd ? &pd[virt >> 21 & 511] : 0;
+      if (e && !(*e & PTE_PRESENT)) {
+        *e = p | PTE_PRESENT | PTE_WRITE | PTE_HUGE;
+        __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
+        p += 0x200000;
+        continue;
+      }
+    }
+    map_page(virt, p, 0);
+    p += 4096;
+  }
   return EXEC_BASE + phys;
 }
 

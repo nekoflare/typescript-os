@@ -307,7 +307,7 @@ const max = bit(32, true, maxu.n, maxu.b);
 const ones = (): bigint => (1n << BigInt(sew)) - 1n;
 
 /** OPI* funct6 whose result is an element as wide as the operands. */
-const OPI: (Binary | undefined)[] = [];
+const OPI: (Binary | undefined)[] = new Array(64).fill(undefined);
 OPI[0x00] = add;
 OPI[0x01] = bit(32, false, (a, b) => a & ~b, (a, b) => a & ~b & ones());
 OPI[0x02] = sub;
@@ -338,7 +338,7 @@ function rotr(a: number, n: number): number {
 }
 
 /** OPM* likewise. */
-const OPM: (Binary | undefined)[] = [];
+const OPM: (Binary | undefined)[] = new Array(64).fill(undefined);
 OPM[0x08] = bit(32, false, (a, b) => roundN(a + b, 1), (a, b) => roundB(a + b, 1));
 OPM[0x09] = bit(32, true, OPM[0x08].n, OPM[0x08].b);
 OPM[0x0a] = bit(32, false, (a, b) => roundN(a - b, 1), (a, b) => roundB(a - b, 1));

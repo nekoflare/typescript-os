@@ -44,7 +44,7 @@ jsval jsos_intrinsic_rawMemory(jsval vbytes) {
 // the architecture has no such thing yet.
 jsval jsos_intrinsic_execMemory(jsval vbytes) {
   uint64_t n = pages(vbytes);
-  void *p = jsos_platform_alloc(n, 4096);
+  void *p = jsos_platform_alloc(n, n >= 0x200000 ? 0x200000 : 4096);  // for large pages
   if (!p) return JS_UNDEFINED;
   uint64_t seen = jsos_arch_exec_alias((uint64_t)p - jsos_boot.hhdm, n);
   if (!seen) {

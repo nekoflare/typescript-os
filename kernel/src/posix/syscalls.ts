@@ -1677,6 +1677,8 @@ export function installCalls(k: Kernel): void {
     [227, "msync", () => 0],
     [228, "mlock", () => 0],
     [229, "munlock", () => 0],
+    [230, "mlockall", () => 0],
+    [231, "munlockall", () => 0],
     [232, "mincore", () => fail(E.ENOSYS)],
     [233, "madvise", (t, c) => {
       const a = ulong(c, 0);
@@ -1686,7 +1688,7 @@ export function installCalls(k: Kernel): void {
       return 0;
     }],
     [259, "riscv_flush_icache", (t) => {
-      t.proc.space.codeVersion++;
+      t.proc.space.flushCode();
       return 0;
     }],
     [260, "wait4", (t, c) => {

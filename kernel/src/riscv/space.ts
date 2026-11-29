@@ -15,6 +15,8 @@ export const PROT_EXEC = 4;
 
 /** Addresses end here. */
 export const SPACE_END = 0x100000000;
+/** Changes of translations that are remembered (a power of two). */
+export const CHANGES = 32;
 /** The lowest address mmap gives out, and where it starts looking from (downwards). */
 const MMAP_LOW = 0x10000;
 export const MMAP_TOP = 0xe0000000;
@@ -27,6 +29,8 @@ export interface PageSource {
   markDirty?(index: number): void;
   /** Mappings of it come and go (and keep it alive). */
   mapped(delta: number): void;
+  /** Translations of code in it, by the mapping (jit.ts); forgotten when it's written. */
+  code?: Map<string, object> | undefined;
 }
 
 /** A range of addresses mapped the same way. */
@@ -44,6 +48,8 @@ export type Mapping = {
   name: string;
   /** The translations of code in it (jit.ts): shared by every process that maps the same code the same way. */
   code: object | null;
+  /** Some private page of a file's was written: its code is its own. */
+  modified?: boolean;
 };
 
 // Page table entries: frame << 4, and what the CPU may do with the page
@@ -75,8 +81,10 @@ export class AddressSpace {
   mappings: Mapping[] = [];
   /** The page table: 1024 entries of 1024 each, made as needed. */
   private tables: (Int32Array | null)[] = new Array(1024).fill(null);
-  /** Counts changes that make cached translations wrong: the threads' TLBs are emptied when it isn't what they saw. */
+  /** Counts changes that make cached translations wrong, which the threads' TLBs then forget (Cpu.sync). */
   version = 1;
+  /** The pages that each of the last changes was about: [first, end), by the version it made. */
+  readonly changes = new Int32Array(2 * CHANGES);
   /** The same for code: what the JIT's lookups depend on. */
   codeVersion = 1;
   /** The program break. */
@@ -128,6 +136,13 @@ export class AddressSpace {
     return lo;
   }
 
+  /** The translations of pages [first, end) aren't what they were. */
+  private changed(first: number, end: number): void {
+    const i = (++this.version & (CHANGES - 1)) << 1;
+    this.changes[i] = first;
+    this.changes[i + 1] = end;
+  }
+
   /** The page at `addr` made ready for `access`: its frame, or minus a Fault. */
   touch(addr: number, access: Access): number {
     const vpn = Math.floor(addr / PAGE);
@@ -174,6 +189,7 @@ export class AddressSpace {
       return frame;
     }
     if (frame !== ZERO_FRAME && pool.refs[frame] === 1) {
+      m.modified = true;
       pool.ref(frame);
       this.setPte(vpn, (frame << 4) | can | PTE_W);
       return frame;
@@ -182,7 +198,8 @@ export class AddressSpace {
     const copy = frame === ZERO_FRAME ? pool.allocZeroed() : pool.copy(frame);
     this.setPte(vpn, (copy << 4) | can | PTE_W);
     // Other threads (and this one) may have the old frame in their TLBs.
-    this.version++;
+    this.changed(vpn, vpn + 1);
+    m.modified = true;
     if (can & PTE_X) this.codeChanged(m);
     return copy;
   }
@@ -200,6 +217,12 @@ export class AddressSpace {
 
   private codeChanged(m: Mapping): void {
     m.code = null;
+    this.codeVersion++;
+  }
+
+  /** Code that was written is to be run as it is now (fence.i). */
+  flushCode(): void {
+    for (const m of this.mappings) if (m.source === null || m.shared || m.modified) m.code = null;
     this.codeVersion++;
   }
 
@@ -256,7 +279,7 @@ export class AddressSpace {
       n++;
     }
     this.mappings.splice(i, n);
-    this.version++;
+    this.changed(start / PAGE, end / PAGE);
   }
 
   /** Maps [m.start, m.end), which must be free. */
@@ -314,7 +337,7 @@ export class AddressSpace {
       }
       at = m.end;
     }
-    this.version++;
+    this.changed(start / PAGE, end / PAGE);
     return at >= end;
   }
 
@@ -327,13 +350,13 @@ export class AddressSpace {
       this.setPte((to + i) / PAGE, pte & ~PTE_W);
       this.setPte((from + i) / PAGE, 0);
     }
-    this.version++;
+    this.changed(from / PAGE, (from + length) / PAGE);
   }
 
   /** madvise(MADV_DONTNEED): private pages are forgotten. */
   discard(start: number, end: number): void {
     this.dropPages(start, end);
-    this.version++;
+    this.changed(start / PAGE, end / PAGE);
   }
 
   /** The address space of a forked child: the same mappings, private pages shared until written. */
@@ -357,7 +380,7 @@ export class AddressSpace {
     s.resident = this.resident;
     s.brkStart = this.brkStart;
     s.brk = this.brk;
-    this.version++;
+    this.changed(0, 0x100000);
     return s;
   }
 
@@ -372,7 +395,7 @@ export class AddressSpace {
     for (const m of this.mappings) m.source?.mapped(-1);
     this.mappings = [];
     this.resident = 0;
-    this.version++;
+    this.changed(0, 0x100000);
     this.codeVersion++;
   }
 

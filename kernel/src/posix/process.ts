@@ -6,7 +6,7 @@
 // it named, and once one of them is woken the same call is made again from
 // the start. What a call must remember between its attempts (a deadline,
 // how much it has written) it keeps in thread.call.
-import { ContextArena, Cpu, Exit } from "../riscv/cpu";
+import { CTX_RESERVED_VALID, ContextArena, Cpu, Exit } from "../riscv/cpu";
 import { interpret } from "../riscv/interp";
 import { Pool } from "../riscv/pool";
 import type { HostMemory } from "../riscv/pool";
@@ -385,7 +385,7 @@ export type Host = {
   /** Guest memory to use, in bytes. */
   guestMemory: number;
   /** Runs a hart (the JIT); the interpreter if absent. */
-  run?: (cpu: Cpu, count: number) => Exit;
+  run?: ((cpu: Cpu, count: number) => Exit) | undefined;
 };
 
 export type SystemCall = (t: Thread, cpu: Cpu) => number | void;
@@ -630,6 +630,8 @@ export class Kernel {
   private runThread(t: Thread): void {
     const p = t.proc;
     const start = this.now();
+    // Others may have written what it reserved.
+    t.cpu.ctx[CTX_RESERVED_VALID >> 2] = 0;
     if (t.inCall) {
       // The call it waits in, again, unless a signal comes first.
       this.systemCall(t);
@@ -788,7 +790,7 @@ export class Kernel {
   }
   names: (string | undefined)[] = [];
   private describe(n: number, a0: number, cpu: Cpu): string {
-    const args = [a0 >>> 0, cpu.reg(11), cpu.reg(12), cpu.reg(13)].map((v) => (v > 65535 ? v.toString(16) : String(v)));
+    const args = [a0 >>> 0, cpu.reg(11), cpu.reg(12), cpu.reg(13)].map((v) => (v > 0xffffffff ? `-${(18446744073709551616 - v).toString()}` : v > 65535 ? v.toString(16) : String(v)));
     return `${this.names[n] ?? n}(${args.join(", ")})`;
   }
 }

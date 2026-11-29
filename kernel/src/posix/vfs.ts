@@ -204,6 +204,7 @@ export class RegularFile extends Inode implements PageSource {
   private backing: Uint8Array | null = null;
   /** Writable shared mappings and executing programs, which rule each other out. */
   executing = 0;
+  code: Map<string, object> | undefined = undefined;
 
   constructor(fs: FileSystem, mode: number, uid: number, gid: number, backing: Uint8Array | null = null) {
     super(fs, S_IFREG | (mode & 0o7777), uid, gid);
@@ -248,6 +249,7 @@ export class RegularFile extends Inode implements PageSource {
   }
   markDirty(): void {
     this.mtime = this.ctime = now();
+    this.code = undefined;
   }
 
   read(out: Uint8Array, pos: number): number {
@@ -272,6 +274,7 @@ export class RegularFile extends Inode implements PageSource {
   }
   write(data: Uint8Array, pos: number): number {
     const pool = this.fs.pool!;
+    this.code = undefined;
     let i = 0;
     while (i < data.length) {
       const page = Math.floor((pos + i) / PAGE);
@@ -289,6 +292,7 @@ export class RegularFile extends Inode implements PageSource {
   }
   override truncate(length: number): void {
     const pool = this.fs.pool!;
+    this.code = undefined;
     if (length < this.length) {
       const keep = Math.ceil(length / PAGE);
       // What's past the end of the last page must read as zeros if the file grows again.

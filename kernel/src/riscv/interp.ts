@@ -1010,7 +1010,7 @@ export function interpret(cpu: Cpu, count: number): Exit {
         if (f3 === 2) {
           exit = cacheBlock(cpu, ins);
           if (exit !== Exit.Fuel) break;
-        } else if (f3 === 1) cpu.space.codeVersion++;
+        } else if (f3 === 1) cpu.space.flushCode();
         else if (f3 !== 0) {
           exit = Exit.Illegal;
           break;

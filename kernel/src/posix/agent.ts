@@ -1,9 +1,10 @@
 // The POSIX agent: the kernel of userland's programs (kernel.ts), in an
 // agent of its own, so that it neither delays the desktop nor is delayed by
 // its collections. Started by service.ts when the first terminal opens.
-import { initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+import { execCall, execMemory, initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
+import { Jit } from "../riscv/jit";
 import { PAGE } from "../riscv/pool";
 import type { FromPosix, ToPosix } from "./protocol";
 
@@ -15,6 +16,9 @@ type Terminal = { tty: Tty; proc: Process | null; unacked: number; ended: boolea
 
 const terminals = new Map<number, Terminal>();
 const send = (m: FromPosix): void => postMessage(m);
+
+// Where the architecture has no executable memory yet, programs are interpreted.
+const code = execMemory(64 * MIB);
 
 const posix = new Posix(
   {
@@ -31,9 +35,11 @@ const posix = new Posix(
     log: (line) => send({ type: "log", line }),
     // Less than half of the machine's memory, and not more than a frame number can say.
     guestMemory: Math.floor(Math.min(1536 * MIB, machineInfo().memory * 0.45) / PAGE) * PAGE,
+    run: code === undefined ? undefined : (cpu, count) => jit!.run(cpu, count),
   },
   initramfs() ?? null,
 );
+const jit = code === undefined ? null : new Jit(code, posix.kernel.pool.memory, execCall);
 posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
 
 const ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash", "TERM=xterm-256color", "LANG=C.UTF-8"];
