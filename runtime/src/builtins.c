@@ -1379,6 +1379,7 @@ void jsos_runtime_init(void) {
   jsos_map_init();
   jsos_error_init();
   jsos_math_init();
+  jsos_crypto_init();
   jsos_iterator_init();
   jsos_regexp_init();  // after the iterators: RegExp String Iterator
   jsos_map_iterator_init();

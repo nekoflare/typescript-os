@@ -83,6 +83,11 @@ int jsos_aarch64_fw_cfg_flag(const char *name, const char *value) {
   return !value[n];
 }
 
+int jsos_arch_boot_option_set(const char *name) {
+  uint8_t b;
+  return read_file(name, &b, 0) >= 0;
+}
+
 // bootOption(name): the string QEMU passed as opt/jsos/<name>, or undefined.
 jsval jsos_intrinsic_bootOption(jsval vname) {
   char want[56] = "opt/jsos/";

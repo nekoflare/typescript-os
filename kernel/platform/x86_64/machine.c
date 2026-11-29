@@ -90,16 +90,14 @@ static uint32_t read_be32(void) {
   return v;
 }
 
-// bootOption(name): the string QEMU passed as opt/jsos/<name>, or undefined.
-jsval jsos_intrinsic_bootOption(jsval vname) {
-  if (!fw_cfg_present()) return JS_UNDEFINED;
-  char want[56] = "opt/jsos/";
-  size_t n = 9;
-  jsval s = jsos_to_string(vname);
-  size_t len = jsos_string_to_utf8(s, 0);
-  if (n + len >= sizeof want) return JS_UNDEFINED;
-  jsos_string_to_utf8(s, want + n);
-  want[n + len] = 0;
+// The file `want` (a full name, "opt/jsos/..."): its contents (at most `max`
+// bytes, trailing NULs dropped) in buf; the length, or -1 if there's no such
+// file or no fw_cfg.
+static int read_file(const char *want, uint8_t *buf, uint32_t max) {
+  if (!fw_cfg_present()) return -1;
+  size_t len = 0;
+  while (want[len]) len++;
+  if (len >= 56) return -1;
   outw(FW_CFG_SELECTOR, 0x0019);  // the file directory
   uint32_t count = read_be32();
   for (uint32_t i = 0; i < count; i++) {
@@ -109,15 +107,67 @@ jsval jsos_intrinsic_bootOption(jsval vname) {
     inb(FW_CFG_DATA), inb(FW_CFG_DATA);  // reserved
     char name[56];
     for (int k = 0; k < 56; k++) name[k] = (char)inb(FW_CFG_DATA);
-    if (__builtin_memcmp(name, want, n + len + 1) != 0) continue;
-    if (size > 4096) size = 4096;
-    uint8_t buf[4096];
+    if (__builtin_memcmp(name, want, len + 1) != 0) continue;
+    if (size > max) size = max;
     outw(FW_CFG_SELECTOR, select);
     for (uint32_t k = 0; k < size; k++) buf[k] = inb(FW_CFG_DATA);
     while (size && buf[size - 1] == 0) size--;  // a NUL from string=
-    return jsos_string_latin1(buf, size);
+    return (int)size;
   }
-  return JS_UNDEFINED;
+  return -1;
+}
+
+// bootOption(name): the string QEMU passed as opt/jsos/<name>, or undefined.
+jsval jsos_intrinsic_bootOption(jsval vname) {
+  char want[56] = "opt/jsos/";
+  size_t n = 9;
+  jsval s = jsos_to_string(vname);
+  size_t len = jsos_string_to_utf8(s, 0);
+  if (n + len >= sizeof want) return JS_UNDEFINED;
+  jsos_string_to_utf8(s, want + n);
+  want[n + len] = 0;
+  static uint8_t buf[4096];
+  int size = read_file(want, buf, sizeof buf);
+  return size < 0 ? JS_UNDEFINED : jsos_string_latin1(buf, (size_t)size);
+}
+
+int jsos_arch_boot_option_set(const char *name) {
+  uint8_t b;
+  return read_file(name, &b, 0) >= 0;
+}
+
+// ---------------------------------------------------------------- randomness
+
+// RDSEED (CPUID.7:EBX[18]) gives conditioned entropy; RDRAND
+// (CPUID.1:ECX[30]) a DRBG's output reseeded from it. Either may run dry for
+// a moment: a few retries, then give up on that word.
+size_t jsos_arch_entropy(uint64_t *words, size_t n) {
+  uint32_t r[4];
+  cpuid(0, 0, r);
+  int seed = 0, rand = 0;
+  if (r[0] >= 7) {
+    cpuid(7, 0, r);
+    seed = (r[1] >> 18) & 1;
+  }
+  cpuid(1, 0, r);
+  rand = (r[2] >> 30) & 1;
+  size_t got = 0;
+  while (got < n && (seed || rand)) {
+    uint64_t v;
+    unsigned char ok = 0;
+    for (int tries = 0; tries < 16 && !ok; tries++) {
+      if (seed) __asm__ volatile("rdseed %0; setc %1" : "=r"(v), "=qm"(ok)::"cc");
+      else __asm__ volatile("rdrand %0; setc %1" : "=r"(v), "=qm"(ok)::"cc");
+      if (!ok) jsos_cpu_relax();
+    }
+    if (!ok) {
+      if (seed) seed = 0;  // fall back to RDRAND
+      else break;
+      continue;
+    }
+    words[got++] = v;
+  }
+  return got;
 }
 
 // ---------------------------------------------------------------- the CPU

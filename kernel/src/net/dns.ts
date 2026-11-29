@@ -179,7 +179,7 @@ function answerOf(msg: Uint8Array, r: Response, name: string, server: number): D
 async function askUdp(server: number, name: string, timeout: number): Promise<{ msg: Uint8Array; r: Response } | null> {
   const s = UdpSocket.bind();
   try {
-    const id = Math.floor(Math.random() * 0x10000);
+    const id = crypto.getRandomValues(new Uint16Array(1))[0];
     await s.send(server, DNS_PORT, query(id, name));
     const until = timeNow() + timeout;
     for (;;) {
@@ -211,7 +211,7 @@ async function askTcp(server: number, name: string, timeout: number): Promise<{ 
   let finished = false;
   try {
     sock = await TcpSocket.connect(server, DNS_PORT, { timeout });
-    const id = Math.floor(Math.random() * 0x10000);
+    const id = crypto.getRandomValues(new Uint16Array(1))[0];
     const q = query(id, name);
     await sock.write(concat(new Uint8Array([q.length >> 8, q.length & 255]), q));
     let buf: Uint8Array = new Uint8Array(0);

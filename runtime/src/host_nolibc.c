@@ -11,7 +11,7 @@
 #include "tls.h"
 #include "value.h"
 
-enum { SYS_write = 64, SYS_exit_group = 94, SYS_clock_gettime = 113, SYS_munmap = 215, SYS_mmap = 222 };
+enum { SYS_write = 64, SYS_exit_group = 94, SYS_clock_gettime = 113, SYS_munmap = 215, SYS_mmap = 222, SYS_getrandom = 278 };
 
 static long syscall6(long n, long a, long b, long c, long d, long e, long f) {
 #if defined(__aarch64__)
@@ -131,6 +131,15 @@ double jsos_platform_wall_ms(void) {
   } ts;
   syscall6(SYS_clock_gettime, CLOCK_REALTIME, (long)&ts, 0, 0, 0, 0);
   return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+int jsos_platform_entropy(void *buf, size_t n) {
+  for (size_t got = 0; got < n;) {
+    long r = syscall6(SYS_getrandom, (long)((char *)buf + got), (long)(n - got), 0, 0, 0, 0);
+    if (r <= 0) jsos_trap("getrandom failed");
+    got += (size_t)r;
+  }
+  return 1;
 }
 
 _Noreturn void jsos_trap(const char *msg) {

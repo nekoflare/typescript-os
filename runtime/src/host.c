@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/random.h>
 #include <time.h>
 #include "gc.h"
 #include "jsstring.h"
@@ -49,6 +50,15 @@ double jsos_platform_wall_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_REALTIME, &ts);
   return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+int jsos_platform_entropy(void *buf, size_t n) {
+  for (size_t got = 0; got < n;) {
+    ssize_t r = getrandom((char *)buf + got, n - got, 0);
+    if (r <= 0) jsos_trap("getrandom failed");
+    got += (size_t)r;
+  }
+  return 1;
 }
 
 _Noreturn void jsos_trap(const char *msg) {

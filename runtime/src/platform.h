@@ -17,5 +17,9 @@ double jsos_platform_time_ms(void);
 // The time of day: milliseconds since 1970-01-01 UTC, for Date. The kernel's
 // is the real-time clock read at boot plus the monotonic clock since.
 double jsos_platform_wall_ms(void);
+// Seed material for the random generator (random.c): fills `n` bytes from
+// the best sources there are and returns 1, or returns 0 when the run must
+// be reproducible (the kernel's scripted test session), leaving buf alone.
+int jsos_platform_entropy(void *buf, size_t n);
 
 #endif

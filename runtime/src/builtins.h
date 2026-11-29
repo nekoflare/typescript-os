@@ -61,6 +61,10 @@ void jsos_date_init(void);    // date.c
 void jsos_map_iterator_init(void);  // map.c, after jsos_iterator_init
 void jsos_symbol_init(void);  // symbol.c
 void jsos_math_init(void);    // math.c
+void jsos_crypto_init(void);  // random.c
+// Fills buf from the agent's random generator (random.c); 0 if the run is
+// reproducible (a fixed seed, see jsos_platform_entropy), else 1.
+int jsos_random_bytes(void *buf, size_t n);
 void jsos_regexp_init(void);  // regexp.c
 void jsos_json_init(void);    // json.c
 void jsos_global_init(void);  // global.c

@@ -176,7 +176,7 @@ export class TcpConnection {
   ) {
     this.localIp = iface.ip;
     this.localPort = localPort;
-    this.iss = ((Math.random() * 0x100000000) ^ (timeNow() * 1000)) >>> 0;
+    this.iss = crypto.getRandomValues(new Uint32Array(1))[0];
     this.sndUna = this.iss;
     this.sndNxt = this.iss;
   }

@@ -32,5 +32,11 @@ int jsos_arch_deadline_timer(void);
 uint64_t jsos_arch_ticks_hz(void);
 double jsos_arch_rtc_ms(void);
 void jsos_arch_cpu_name(char *buf, size_t size);
+// Up to `n` words from the CPU's random number instruction (RDSEED/RDRAND,
+// RNDR): how many it gave (0 without one).
+size_t jsos_arch_entropy(uint64_t *words, size_t n);
+// Whether QEMU was given the fw_cfg file `name` ("opt/jsos/..."), without
+// allocating (machine.c asks before seeding the random generator).
+int jsos_arch_boot_option_set(const char *name);
 
 #endif

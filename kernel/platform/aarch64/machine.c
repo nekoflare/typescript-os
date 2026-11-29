@@ -78,3 +78,24 @@ void jsos_arch_cpu_name(char *buf, size_t size) {
   append(buf, size, &n, rp);
   append_hex(buf, size, &n, revision, 1);
 }
+
+// RNDR (FEAT_RNG, ID_AA64ISAR0_EL1.RNDR): a DRBG's output, reseeded from
+// the hardware's entropy. NZCV.Z is set when it has none to give just then.
+// By encoding (s3_3_c2_c4_0), so the assembler needn't know FEAT_RNG.
+size_t jsos_arch_entropy(uint64_t *words, size_t n) {
+  uint64_t isar0;
+  __asm__ volatile("mrs %0, id_aa64isar0_el1" : "=r"(isar0));
+  if (!(isar0 >> 60)) return 0;
+  size_t got = 0;
+  while (got < n) {
+    uint64_t v, nzcv = 0;
+    int tries = 0;
+    for (; tries < 16; tries++) {
+      __asm__ volatile("mrs %0, s3_3_c2_c4_0; mrs %1, nzcv" : "=r"(v), "=r"(nzcv)::"cc");
+      if (!(nzcv & (1ull << 30))) break;
+    }
+    if (tries == 16) break;
+    words[got++] = v;
+  }
+  return got;
+}

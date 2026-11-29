@@ -27,7 +27,7 @@ function sin(a: number): number {
 }
 const cos = (a: number): number => sin(a + Math.PI / 2);
 
-/** xorshift32, seeded per run (Math.random's seed is fixed). */
+/** xorshift32, seeded per run. */
 class Random {
   s: number;
   constructor(seed: number) {

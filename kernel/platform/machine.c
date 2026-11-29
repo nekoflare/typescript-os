@@ -37,6 +37,49 @@ jsval jsos_intrinsic_timeNow(void) { return js_from_double(jsos_time_ms()); }
 double jsos_platform_wall_ms(void) { return epoch_ms_at_boot + jsos_time_ms(); }
 jsval jsos_intrinsic_wallClock(void) { return js_from_double(jsos_platform_wall_ms()); }
 
+// ---------------------------------------------------------------- randomness
+
+// Timing jitter: how long a few scattered memory accesses take, read off the
+// tick counter, 64 times folded into a word. Caches, TLBs, interrupts and
+// (in a VM) the host make the low bits wander; random.c absorbs all of it,
+// so a word needn't be full entropy. The weakest source, so it's mixed into
+// every word, never relied on alone when the CPU has an instruction. Coarse
+// on aarch64, whose generic timer may tick at only tens of MHz.
+static volatile uint8_t jitter_scratch[4096];
+static uint64_t jitter_word(void) {
+  uint64_t acc = 0;
+  for (int i = 0; i < 64; i++) {
+    uint64_t t0 = jsos_ticks();
+    for (int k = 0; k < 16; k++) jitter_scratch[(uint32_t)(t0 * 2654435761u + (uint64_t)k * 67) & 4095]++;
+    uint64_t d = jsos_ticks() - t0;
+    acc = (acc << 7 | acc >> 57) ^ d;
+  }
+  return acc;
+}
+
+// The random generator's seed (platform.h): the CPU's random number
+// instruction where there is one, timing jitter in every word, the tick
+// counter and the RTC. None in the scripted test session (opt/jsos/script),
+// which must make the same numbers every boot.
+int jsos_platform_entropy(void *buf, size_t n) {
+  static int reproducible = -1;
+  if (reproducible < 0) {
+    uint64_t flags = jsos_irq_save();  // fw_cfg's selector is shared: no other agent mid-read
+    reproducible = jsos_arch_boot_option_set("opt/jsos/script");
+    jsos_irq_restore(flags);
+  }
+  if (reproducible) return 0;
+  uint64_t w[64] = {0};
+  size_t words = n / 8 < 64 ? n / 8 : 64;
+  jsos_arch_entropy(w, words);
+  for (size_t i = 0; i < words; i++) w[i] ^= jitter_word();
+  if (words > 1) w[0] ^= jsos_ticks(), w[1] ^= (uint64_t)epoch_ms_at_boot;
+  uint8_t *out = buf;
+  for (size_t i = 0; i < n; i++) out[i] = i / 8 < words ? (uint8_t)(w[i / 8] >> (i % 8 * 8)) : 0;
+  for (size_t i = 0; i < 64; i++) ((volatile uint64_t *)w)[i] = 0;
+  return 1;
+}
+
 // ---------------------------------------------------------------- what we're running on
 
 static char cpu_brand[64];

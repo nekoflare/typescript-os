@@ -123,10 +123,15 @@ NATIVE(math_imul, "imul", 2) {
   return jsos_num((int32_t)(a * b));
 }
 
-// xorshift128+, with a fixed seed: runs are reproducible (there is no
-// entropy source in the kernel yet).
-static JSOS_AGENT uint64_t rng[2] = {0x9E3779B97F4A7C15ull, 0xBF58476D1CE4E5B9ull};
+// xorshift128+ (as V8's), seeded on an agent's first call from its random
+// generator; in a reproducible run (random.c) from the fixed seed it had
+// before there was an entropy source, so tests see the same numbers.
+static JSOS_AGENT uint64_t rng[2];
 NATIVE(math_random, "random", 0) {
+  if (!(rng[0] | rng[1])) {
+    if (!jsos_random_bytes(rng, sizeof rng) || !(rng[0] | rng[1]))
+      rng[0] = 0x9E3779B97F4A7C15ull, rng[1] = 0xBF58476D1CE4E5B9ull;
+  }
   uint64_t s1 = rng[0], s0 = rng[1];
   rng[0] = s0;
   s1 ^= s1 << 23;

@@ -16,8 +16,10 @@
     /* Thread-local storage: the TLS image, each agent's state (the
        runtime's JSOS_AGENT variables, the compiled modules' bindings and
        inline caches; runtime/src/tls.h). An agent's block starts as a copy
-       of it; boot.c makes the first agent's from these symbols. */
-    .tdata : {
+       of it; boot.c makes the first agent's from these symbols. It starts
+       at its alignment: lld puts the thread pointer at the end rounded up
+       from there, and runtime/src/tls.c assumes the start is aligned. */
+    .tdata : ALIGN(MAX(ALIGNOF(.tdata), ALIGNOF(.tbss))) {
         __tdata_start = .;
         *(.tdata .tdata.*)
         __tdata_end = .;

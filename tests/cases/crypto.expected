@@ -1,0 +1,20 @@
+true
+true
+Int8Array true true
+Uint8Array true true
+Uint8ClampedArray true true
+Int16Array true true
+Uint16Array true true
+Int32Array true true
+Uint32Array true true
+0,0,0,0 true
+true
+0
+true TypeMismatchError
+true TypeMismatchError
+true TypeError
+true TypeError
+true QuotaExceededError
+true QuotaExceededError
+string true true
+object [object Crypto]

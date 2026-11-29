@@ -26,7 +26,7 @@ void jsos_global_init(void) {
       jsos_global_EvalError, jsos_global_URIError, jsos_global_ArrayBuffer, jsos_global_Int8Array,
       jsos_global_Uint8Array, jsos_global_Uint8ClampedArray, jsos_global_Int16Array, jsos_global_Uint16Array,
       jsos_global_Int32Array, jsos_global_Uint32Array, jsos_global_Float32Array, jsos_global_Float64Array, jsos_global_DataView, jsos_global_JSON, jsos_global_parseInt, jsos_global_parseFloat, jsos_global_isNaN, jsos_global_isFinite,
-      jsos_global_Promise, jsos_global_AggregateError, jsos_global_SharedArrayBuffer, jsos_global_BigInt, jsos_global_Date;
+      jsos_global_Promise, jsos_global_AggregateError, jsos_global_SharedArrayBuffer, jsos_global_BigInt, jsos_global_Date, jsos_global_crypto;
   jsos_gc_add_root(&jsos_global_object);
   jsos_global_object = jsos_object_new();  // [[Prototype]] is Object.prototype, as in browsers and node
   put("globalThis", jsos_global_object, JSOS_ATTR_BUILTIN);
@@ -52,6 +52,7 @@ void jsos_global_init(void) {
       {"WeakSet", &jsos_global_WeakSet},
       {"Math", &jsos_global_Math},
       {"JSON", &jsos_global_JSON},
+      {"crypto", &jsos_global_crypto},
       {"parseInt", &jsos_global_parseInt},
       {"parseFloat", &jsos_global_parseFloat},
       {"isNaN", &jsos_global_isNaN},
