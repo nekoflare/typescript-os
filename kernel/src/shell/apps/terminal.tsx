@@ -8,6 +8,7 @@ import { eachDevice } from "../../hw/device";
 import { eventStats } from "../../hw/events";
 import { describeResource } from "../../hw/resource";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
+import { lsusb } from "../../usb/core";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -415,6 +416,14 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
         if (f.bars.length) c.out(`        ${describeBars(f)}`, "subtext");
         if (f.capabilities.length) c.out(`        capabilities: ${f.capabilities.map((x) => x.name).join(", ")}`, "subtext");
       }
+    },
+  },
+  lsusb: {
+    help: "list USB devices (-v: their descriptors)",
+    run: (a, c) => {
+      const lines = lsusb(a[0] === "-v");
+      if (!lines.length) return c.out("lsusb: no USB host controllers", "red");
+      for (const line of lines) c.out(line, line.startsWith("Bus") ? undefined : "subtext");
     },
   },
   lsdev: {

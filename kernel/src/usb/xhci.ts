@@ -15,8 +15,11 @@
 // (waiting on registers with hw/wait.ts's sleep, on commands through
 // their completion events), so the boot waits on `ready`.
 //
-// Not yet (the USB core will need them): device slots, contexts and
-// transfer rings; ports' changes are only acknowledged.
+// To the USB core (core.ts) it's a HostController (hcd.ts): root ports,
+// and a device slot per device (XhciDevice, an HcDevice) with an input and
+// an output device context and a transfer ring per endpoint. Addressing is
+// the controller's (Address Device sends SET_ADDRESS itself). Data goes
+// through DMA buffers of its own: the core only sees bytes.
 import { print } from "jsos:intrinsics";
 import { registerDriver } from "../hw/device";
 import type { Device, Driver, DriverInstance } from "../hw/device";
@@ -27,6 +30,9 @@ import { interruptsRunning } from "../hw/irq";
 import { describeVectors, pciVectors } from "../hw/msi";
 import type { PciVectors } from "../hw/msi";
 import { sleep } from "../hw/wait";
+import { usbAddHost, usbRemoveHost } from "./core";
+import { UsbError, XFER_CONTROL, XFER_INTERRUPT, XFER_ISOCHRONOUS } from "./hcd";
+import type { EndpointInfo, HcDevice, HostController, PortState, Setup, UsbRoute, UsbSpeed, UsbStatus } from "./hcd";
 
 // ---------------------------------------------------------------- registers
 
@@ -74,6 +80,7 @@ const ERDP_EHB = 1 << 3;
 // PED is written 1 to disable the port, so it's in neither.
 const PORT_CCS = 1 << 0;
 const PORT_PED = 1 << 1;
+const PORT_PR = 1 << 4;
 const PORT_PP = 1 << 9;
 const PORT_KEEP = 0x0e00ffe9; // CCS, OCA, PLS, PP, speed, PIC, WCE/WDE/WOE (and CAS, DR below)
 const PORT_RO_HIGH = (1 << 24) | (1 << 30); // CAS, DR
@@ -92,6 +99,12 @@ export const TRB_DATA = 3;
 export const TRB_STATUS = 4;
 export const TRB_LINK = 6;
 export const TRB_ENABLE_SLOT = 9;
+export const TRB_DISABLE_SLOT = 10;
+export const TRB_ADDRESS_DEVICE = 11;
+export const TRB_CONFIGURE_ENDPOINT = 12;
+export const TRB_EVALUATE_CONTEXT = 13;
+export const TRB_RESET_ENDPOINT = 14;
+export const TRB_SET_TR_DEQUEUE = 16;
 export const TRB_NOOP_COMMAND = 23;
 export const TRB_TRANSFER_EVENT = 32;
 export const TRB_COMMAND_COMPLETION = 33;
@@ -99,7 +112,10 @@ export const TRB_PORT_STATUS_CHANGE = 34;
 export const TRB_HOST_CONTROLLER = 37;
 const TRB_CYCLE = 1 << 0;
 const TRB_TOGGLE_CYCLE = 1 << 1;
+const TRB_ISP = 1 << 2; // interrupt (an event) on a short packet
 export const TRB_IOC = 1 << 5;
+const TRB_IDT = 1 << 6; // immediate data: the setup packet is in the TRB
+const TRB_DIR_IN = 1 << 16;
 
 const COMPLETION: Record<number, string> = {
   1: "success",
@@ -125,13 +141,20 @@ const COMPLETION: Record<number, string> = {
   27: "stopped, length invalid",
 };
 export const COMPLETION_SUCCESS = 1;
+const COMPLETION_SHORT_PACKET = 13;
+
+function usbStatus(code: number): UsbStatus {
+  return code === 6 ? "stall" : code === 3 ? "babble" : code === 4 ? "transaction" : code === 2 ? "data buffer" : "error";
+}
 
 /** A completion code's name. */
 export function completionName(code: number): string {
   return COMPLETION[code] ?? `completion code ${code}`;
 }
 
-const SPEEDS: Record<number, string> = { 1: "full speed", 2: "low speed", 3: "high speed", 4: "SuperSpeed", 5: "SuperSpeedPlus" };
+// PORTSC's and the slot context's speed IDs (the default Protocol Speed IDs).
+const SPEEDS: Record<number, UsbSpeed> = { 1: "full", 2: "low", 3: "high", 4: "super", 5: "super+" };
+const SPEED_IDS: Record<UsbSpeed, number> = { full: 1, low: 2, high: 3, super: 4, "super+": 5 };
 
 /** An event TRB, as read off the event ring. */
 export type XhciEvent = { type: number; p0: number; p1: number; status: number; control: number };
@@ -165,6 +188,11 @@ export class ProducerRing {
     return this.mem.phys;
   }
 
+  /** Where the controller should take up from, with the cycle bit: for contexts and Set TR Dequeue Pointer. */
+  dequeuePointer(): number {
+    return this.mem.phys + this.enqueue * 16 + this.cycle;
+  }
+
   /** Puts a TRB on the ring (the cycle bit is the ring's); its physical address. */
   push(p0: number, p1: number, status: number, control: number): number {
     const off = this.enqueue * 16;
@@ -187,9 +215,21 @@ export class ProducerRing {
 
 // ---------------------------------------------------------------- the controller
 
-type Protocol = { major: number; minor: number; first: number; count: number };
+type Protocol = { major: number; minor: number; first: number; count: number; slotType: number };
 
-export class Xhci {
+/** A transfer in flight: its TRBs, and what it waits for. */
+type Transfer = {
+  slot: number;
+  trbs: number[];
+  /** The TRB whose event ends it. */
+  last: number;
+  /** Bytes not transferred, from a short packet's event. */
+  residual: number;
+  resolve: (residual: number) => void;
+  reject: (e: Error) => void;
+};
+
+export class Xhci implements HostController {
   readonly cap: Phys;
   readonly op: Phys;
   readonly rt: Phys;
@@ -203,18 +243,24 @@ export class Xhci {
   readonly ac64: boolean;
   readonly protocols: Protocol[] = [];
   private irq: PciVectors | null = null;
-  private dcbaa: DmaBuffer | null = null;
+  dcbaa: DmaBuffer | null = null;
+  contextSize = 32;
   private commands: ProducerRing | null = null;
   private events: DmaBuffer | null = null;
   private dequeue = 0;
   private eventCycle = 1;
   /** Commands waiting for their completion event, by their TRB's address. */
   private readonly pending = new Map<number, (e: XhciEvent) => void>();
+  /** Transfers in flight, by each of their TRBs' addresses. */
+  readonly transfers = new Map<number, Transfer>();
   private state = "starting";
+  readonly name: string;
+  onPortChange: ((port: number) => void) | null = null;
   /** How many events it has had (the Devices app). */
   eventCount = 0;
 
   constructor(readonly dev: Device) {
+    this.name = `xhci ${dev.name}`;
     this.cap = dev.memBar(0);
     // CAPLENGTH and HCIVERSION are read together: some controllers (QEMU's) only answer dword reads.
     const first = this.cap.u32(CAPLENGTH);
@@ -272,12 +318,12 @@ export class Xhci {
       } else if (id === XCAP_PROTOCOL) {
         const v = this.cap.u32(off);
         const ports = this.cap.u32(off + 8);
-        this.protocols.push({ major: v >>> 24, minor: (v >>> 16) & 0xff, first: ports & 0xff, count: (ports >>> 8) & 0xff });
+        this.protocols.push({ major: v >>> 24, minor: (v >>> 16) & 0xff, first: ports & 0xff, count: (ports >>> 8) & 0xff, slotType: this.cap.u32(off + 12) & 0x1f });
       }
     }
   }
 
-  private w64(regs: Phys, reg: number, v: number): void {
+  w64(regs: Phys, reg: number, v: number): void {
     regs.w32(reg, v % TWO_32);
     regs.w32(reg + 4, Math.floor(v / TWO_32));
   }
@@ -308,6 +354,7 @@ export class Xhci {
       dcbaa.w64(0, array.phys);
     }
     this.dcbaa = dcbaa;
+    this.contextSize = this.bigContexts ? 64 : 32;
     this.w64(this.op, DCBAAP, dcbaa.phys);
 
     // The command ring, starting with cycle 1.
@@ -351,6 +398,42 @@ export class Xhci {
     });
   }
 
+  /** A command that must succeed: its completion event, or a throw. */
+  async run(what: string, p0: number, p1: number, control: number): Promise<XhciEvent> {
+    const e = await this.command(p0, p1, 0, control);
+    const code = e.status >>> 24;
+    if (code !== COMPLETION_SUCCESS) throw new Error(`${what}: ${completionName(code)}`);
+    return e;
+  }
+
+  /** Rings a device slot's doorbell for endpoint `dci`. */
+  ring(slot: number, dci: number): void {
+    dmaBarrier();
+    this.db.w32(slot * 4, dci);
+  }
+
+  /** Puts a transfer's TRBs on the books (before its doorbell); settles with what's left untransferred. */
+  track(slot: number, trbs: number[]): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const t: Transfer = { slot, trbs, last: trbs[trbs.length - 1], residual: 0, resolve, reject };
+      for (const a of trbs) this.transfers.set(a, t);
+    });
+  }
+
+  private finish(t: Transfer): void {
+    for (const a of t.trbs) this.transfers.delete(a);
+  }
+
+  /** Fails every transfer of `slot` (it's being disabled). */
+  failTransfers(slot: number, e: Error): void {
+    const seen = new Set<Transfer>();
+    for (const t of this.transfers.values()) if (t.slot === slot) seen.add(t);
+    for (const t of seen) {
+      this.finish(t);
+      t.reject(e);
+    }
+  }
+
   /** The interrupt: acknowledges it and handles every event on the ring. */
   service(): void {
     const events = this.events;
@@ -389,8 +472,25 @@ export class Xhci {
         this.pending.delete(at);
         resolve(e);
       }
+    } else if (e.type === TRB_TRANSFER_EVENT) {
+      const at = e.p1 * TWO_32 + e.p0;
+      const t = this.transfers.get(at);
+      if (t === undefined) return; // a transfer already failed (its slot disabled)
+      const code = e.status >>> 24;
+      if (code === COMPLETION_SUCCESS || code === COMPLETION_SHORT_PACKET) {
+        t.residual += e.status & 0xffffff;
+        if (at === t.last) {
+          this.finish(t);
+          t.resolve(t.residual);
+        }
+      } else {
+        this.finish(t);
+        t.reject(new UsbError(usbStatus(code), completionName(code)));
+      }
     } else if (e.type === TRB_PORT_STATUS_CHANGE) {
-      this.acknowledgePort(e.p0 >>> 24);
+      const port = e.p0 >>> 24;
+      this.acknowledgePort(port);
+      if (this.onPortChange !== null && port >= 1 && port <= this.maxPorts) this.onPortChange(port);
     } else if (e.type === TRB_HOST_CONTROLLER) {
       print(`xhci ${this.dev.name}: host controller event: ${completionName(e.status >>> 24)}`);
     }
@@ -402,7 +502,7 @@ export class Xhci {
   }
 
   /** Clears port `n`'s change bits. */
-  private acknowledgePort(n: number): void {
+  acknowledgePort(n: number): void {
     if (n < 1 || n > this.maxPorts) return;
     const v = this.portStatus(n);
     this.op.w32(PORTSC + (n - 1) * 16, (v & (PORT_KEEP | PORT_RO_HIGH)) | (v & PORT_CHANGES));
@@ -410,20 +510,45 @@ export class Xhci {
 
   /** "USB 3.0" for port `n`, by the Supported Protocol capabilities. */
   portProtocol(n: number): string {
-    const p = this.protocols.find((x) => n >= x.first && n < x.first + x.count);
-    return p === undefined ? "USB" : `USB ${p.major}.${p.minor >> 4}`;
+    const p = this.protocolOf(n);
+    return p === null ? "USB" : `USB ${p.major}.${p.minor >> 4}`;
   }
 
-  /** What's plugged in: "port 5 (USB 3.0): SuperSpeed". */
-  connectedPorts(): string[] {
-    const out: string[] = [];
-    for (let n = 1; n <= this.maxPorts; n++) {
-      const v = this.portStatus(n);
-      if ((v & PORT_CCS) === 0) continue;
-      const speed = SPEEDS[(v >>> 10) & 0xf] ?? `speed ${(v >>> 10) & 0xf}`;
-      out.push(`port ${n} (${this.portProtocol(n)}): ${speed}${(v & PORT_PED) !== 0 ? ", enabled" : ""}${(v & PORT_PP) === 0 ? ", unpowered" : ""}`);
+  get ports(): number {
+    return this.maxPorts;
+  }
+
+  portState(port: number): PortState {
+    const v = this.portStatus(port);
+    const connected = (v & PORT_CCS) !== 0;
+    return { connected, enabled: (v & PORT_PED) !== 0, speed: connected ? (SPEEDS[(v >>> 10) & 0xf] ?? null) : null };
+  }
+
+  private protocolOf(port: number): Protocol | null {
+    return this.protocols.find((x) => port >= x.first && port < x.first + x.count) ?? null;
+  }
+
+  async resetPort(port: number): Promise<UsbSpeed | null> {
+    const reg = PORTSC + (port - 1) * 16;
+    const v = this.portStatus(port);
+    if ((v & PORT_CCS) === 0) return null;
+    const p = this.protocolOf(port);
+    // USB 3 ports enable themselves once the link trains; USB 2 ports need a reset.
+    if (p === null || p.major < 3) this.op.w32(reg, (v & (PORT_KEEP | PORT_RO_HIGH)) | PORT_PR);
+    for (let waited = 0; waited < 500; waited++) {
+      const now = this.portStatus(port);
+      if ((now & PORT_CCS) === 0) return null;
+      if ((now & PORT_PR) === 0 && (now & PORT_PED) !== 0) return SPEEDS[(now >>> 10) & 0xf] ?? null;
+      await sleep(1);
     }
-    return out;
+    return null;
+  }
+
+  async newDevice(route: UsbRoute, speed: UsbSpeed, maxPacket0: number): Promise<HcDevice> {
+    const p = this.protocolOf(route.rootPort);
+    const e = await this.run("Enable Slot", 0, 0, (TRB_ENABLE_SLOT << 10) | ((p === null ? 0 : p.slotType) << 16));
+    const slot = e.control >>> 24;
+    return new XhciDevice(this, slot, route, speed, maxPacket0);
   }
 
   /** "xHCI 1.0, 64 slots, 8 ports (USB 2.0: 1-4, USB 3.0: 5-8), MSI-X". */
@@ -445,6 +570,243 @@ export class Xhci {
   }
 }
 
+// ---------------------------------------------------------------- devices
+
+// Endpoint context types.
+const EP_CONTROL = 4;
+/** Isochronous, bulk, interrupt: OUT is the type, IN adds 4. */
+const EP_TYPES = [EP_CONTROL, 1, 2, 3];
+const CONTROL_BUFFER = 4096;
+
+/** The device context index of endpoint address `ep`: 1 for the default pipe, then 2n (OUT) and 2n + 1 (IN). */
+function dci(ep: number): number {
+  const n = ep & 0xf;
+  return n === 0 ? 1 : n * 2 + ((ep & 0x80) !== 0 ? 1 : 0);
+}
+
+/** The endpoint context's Interval: 2^Interval x 125 us. */
+function interval(e: EndpointInfo, speed: UsbSpeed): number {
+  if (e.type !== XFER_INTERRUPT && e.type !== XFER_ISOCHRONOUS) return 0;
+  const b = Math.max(1, e.interval);
+  if (speed === "high" || speed === "super" || speed === "super+") return Math.min(15, b - 1);
+  if (e.type === XFER_ISOCHRONOUS) return Math.min(15, b + 2); // full speed: 2^(b-1) frames
+  // Full and low speed interrupt: bInterval frames, rounded down to a power of two.
+  return Math.max(3, Math.min(10, Math.floor(Math.log2(b * 8))));
+}
+
+/** A device slot: what the core's HcDevice is on xHCI. */
+class XhciDevice implements HcDevice {
+  /** Input context: the input control context, then slot and endpoint contexts to apply. */
+  private readonly input: DmaBuffer;
+  /** Output (device) context: what the controller says the slot and endpoints are. */
+  private readonly output: DmaBuffer;
+  /** Transfer rings, by device context index. */
+  private readonly rings: (ProducerRing | null)[] = [];
+  /** DMA buffers for transfers, by device context index (index 1: control). */
+  private readonly buffers: (DmaBuffer | null)[] = [];
+  /** One transfer at a time per endpoint, by device context index. */
+  private readonly busy: Promise<unknown>[] = [];
+  /** The endpoints Configure Endpoint gave it (device context indexes). */
+  private configured: number[] = [];
+  private released = false;
+
+  constructor(
+    private readonly hc: Xhci,
+    readonly slot: number,
+    private readonly route: UsbRoute,
+    private readonly speed: UsbSpeed,
+    private maxPacket0: number,
+  ) {
+    const size = hc.contextSize;
+    const below4G = !hc.ac64;
+    this.output = dmaChunk(32 * size, 64, below4G);
+    this.input = dmaChunk(33 * size, 64, below4G);
+    for (let i = 0; i < 32; i++) {
+      this.rings.push(null);
+      this.buffers.push(null);
+      this.busy.push(Promise.resolve());
+    }
+    this.rings[1] = new ProducerRing(below4G);
+    this.buffers[1] = dmaChunk(CONTROL_BUFFER, 64, below4G);
+    (hc.dcbaa as DmaBuffer).w64(slot * 8, this.output.phys);
+  }
+
+  /** Byte offset of input context `i` (0: input control, 1: slot, 1 + dci: endpoints). */
+  private at(i: number): number {
+    return i * this.hc.contextSize;
+  }
+
+  /** A fresh input context: drop and add flags, and the slot context with `entries` context entries. */
+  private begin(drop: number, add: number, entries: number): void {
+    const inp = this.input;
+    inp.clear();
+    inp.w32(0, drop);
+    inp.w32(4, add);
+    const s = this.at(1);
+    let routeString = 0;
+    this.route.hubPorts.forEach((p, i) => (routeString |= Math.min(p, 15) << (4 * i)));
+    inp.w32(s, routeString | (SPEED_IDS[this.speed] << 20) | (entries << 27));
+    inp.w32(s + 4, this.route.rootPort << 16);
+  }
+
+  /** Endpoint context `index` in the input context. */
+  private endpoint(index: number, type: number, maxPacket: number, opts: { interval?: number; burst?: number; avgTrb: number; esit?: number }): void {
+    const inp = this.input;
+    const o = this.at(1 + index);
+    const ring = this.rings[index] as ProducerRing;
+    const cerr = type === 1 || type === 5 ? 0 : 3; // isochronous: no retries
+    const esit = opts.esit ?? 0;
+    inp.w32(o, ((opts.interval ?? 0) << 16) | (Math.floor(esit / 65536) << 24));
+    inp.w32(o + 4, (cerr << 1) | (type << 3) | ((opts.burst ?? 0) << 8) | (maxPacket << 16));
+    inp.w64(o + 8, ring.dequeuePointer());
+    inp.w32(o + 16, opts.avgTrb | ((esit & 0xffff) << 16));
+  }
+
+  async setAddress(): Promise<number> {
+    this.begin(0, 0b11, 1);
+    this.endpoint(1, EP_CONTROL, this.maxPacket0, { avgTrb: 8 });
+    const inp = this.input.phys;
+    await this.hc.run("Address Device", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_ADDRESS_DEVICE << 10) | (this.slot << 24));
+    dmaBarrier();
+    return this.output.r32(12) & 0xff; // the slot context's USB Device Address
+  }
+
+  async setMaxPacket0(bytes: number): Promise<void> {
+    this.maxPacket0 = bytes;
+    this.begin(0, 0b10, 1);
+    this.endpoint(1, EP_CONTROL, bytes, { avgTrb: 8 });
+    const inp = this.input.phys;
+    await this.hc.run("Evaluate Context", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_EVALUATE_CONTEXT << 10) | (this.slot << 24));
+  }
+
+  /** Runs `f` once the endpoint's previous transfer is done. */
+  private serial<T>(index: number, f: () => Promise<T>): Promise<T> {
+    const next = this.busy[index].then(f, f);
+    this.busy[index] = next.catch(() => undefined);
+    return next;
+  }
+
+  private gone(): UsbError {
+    return new UsbError("gone", `slot ${this.slot} is disabled`);
+  }
+
+  control(setup: Setup, data?: Uint8Array): Promise<Uint8Array> {
+    return this.serial(1, async () => {
+      if (this.released) throw this.gone();
+      const ring = this.rings[1] as ProducerRing;
+      const buf = this.buffers[1] as DmaBuffer;
+      const len = setup.length;
+      if (len > buf.size) throw new UsbError("error", `control transfers are limited to ${buf.size} bytes (${len} asked)`);
+      const dirIn = (setup.requestType & 0x80) !== 0;
+      if (!dirIn && len > 0) {
+        if (data === undefined || data.length < len) throw new UsbError("error", "an OUT control transfer without its data");
+        buf.u8.set(data.subarray(0, len));
+      }
+      const trbs: number[] = [];
+      const trt = len === 0 ? 0 : dirIn ? 3 : 2;
+      trbs.push(ring.push(setup.requestType | (setup.request << 8) | ((setup.value & 0xffff) << 16), (setup.index & 0xffff) | (len << 16), 8, (TRB_SETUP << 10) | TRB_IDT | (trt << 16)));
+      if (len > 0) trbs.push(ring.push(buf.phys % TWO_32, Math.floor(buf.phys / TWO_32), len, (TRB_DATA << 10) | TRB_ISP | (dirIn ? TRB_DIR_IN : 0)));
+      // The status stage goes the other way from the data (IN when there's none).
+      trbs.push(ring.push(0, 0, 0, (TRB_STATUS << 10) | TRB_IOC | (len === 0 || !dirIn ? TRB_DIR_IN : 0)));
+      const done = this.hc.track(this.slot, trbs);
+      this.hc.ring(this.slot, 1);
+      let residual: number;
+      try {
+        residual = await done;
+      } catch (e) {
+        // A stall on the default pipe is cleared by the next setup packet, but the controller halted the ring.
+        if (e instanceof UsbError && e.status !== "gone") await this.recover(1);
+        throw e;
+      }
+      dmaBarrier();
+      return dirIn ? buf.u8.slice(0, len - residual) : new Uint8Array(0);
+    });
+  }
+
+  async configure(endpoints: EndpointInfo[]): Promise<void> {
+    if (this.released) throw this.gone();
+    let add = 1; // the slot context
+    let drop = 0;
+    for (const i of this.configured) drop |= 1 << i;
+    let entries = 1;
+    const indexes: number[] = [];
+    for (const e of endpoints) {
+      if (e.type === XFER_CONTROL) continue; // only the default pipe is a control endpoint here
+      const i = dci(e.address);
+      indexes.push(i);
+      add |= 1 << i;
+      entries = Math.max(entries, i);
+      if (this.rings[i] === null) this.rings[i] = new ProducerRing(!this.hc.ac64);
+    }
+    drop &= ~add;
+    this.begin(drop >>> 0, add >>> 0, entries);
+    for (const e of endpoints) {
+      if (e.type === XFER_CONTROL) continue;
+      const i = dci(e.address);
+      const type = EP_TYPES[e.type] + ((e.address & 0x80) !== 0 ? 4 : 0);
+      const periodic = e.type === XFER_INTERRUPT || e.type === XFER_ISOCHRONOUS;
+      // High speed: extra transactions per microframe; SuperSpeed: the burst.
+      const burst = this.speed === "high" && periodic ? e.extraTransactions : e.maxBurst;
+      this.endpoint(i, type, e.maxPacket, {
+        interval: interval(e, this.speed),
+        burst,
+        avgTrb: periodic ? Math.min(e.maxPacket * (burst + 1), 1024) : 3072,
+        esit: periodic ? e.maxPacket * (burst + 1) : 0,
+      });
+    }
+    const inp = this.input.phys;
+    await this.hc.run("Configure Endpoint", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_CONFIGURE_ENDPOINT << 10) | (this.slot << 24));
+    this.configured = indexes;
+  }
+
+  transfer(endpoint: number, data: number | Uint8Array): Promise<Uint8Array> {
+    const i = dci(endpoint);
+    return this.serial(i, async () => {
+      if (this.released) throw this.gone();
+      const ring = this.rings[i];
+      if (ring === null || this.configured.indexOf(i) < 0) throw new UsbError("error", `endpoint ${hex(endpoint)} isn't configured`);
+      const dirIn = (endpoint & 0x80) !== 0;
+      const len = typeof data === "number" ? data : data.length;
+      if (dirIn !== (typeof data === "number")) throw new UsbError("error", `endpoint ${hex(endpoint)}: IN reads a length, OUT writes bytes`);
+      let buf = this.buffers[i];
+      if (buf === null || buf.size < len) buf = this.buffers[i] = dmaChunk(Math.max(len, 64), 64, !this.hc.ac64);
+      if (typeof data !== "number") buf.u8.set(data);
+      const trb = ring.push(buf.phys % TWO_32, Math.floor(buf.phys / TWO_32), len, (TRB_NORMAL << 10) | TRB_ISP | TRB_IOC);
+      const done = this.hc.track(this.slot, [trb]);
+      this.hc.ring(this.slot, i);
+      const residual = await done;
+      dmaBarrier();
+      return dirIn ? buf.u8.slice(0, len - residual) : new Uint8Array(0);
+    });
+  }
+
+  /** A halted endpoint running again: Reset Endpoint, then its ring taken up after what failed. */
+  private async recover(index: number): Promise<void> {
+    const ring = this.rings[index];
+    if (ring === null || this.released) return;
+    const ep = (this.slot << 24) | (index << 16);
+    await this.hc.run("Reset Endpoint", 0, 0, (TRB_RESET_ENDPOINT << 10) | ep);
+    const p = ring.dequeuePointer();
+    await this.hc.run("Set TR Dequeue Pointer", p % TWO_32, Math.floor(p / TWO_32), (TRB_SET_TR_DEQUEUE << 10) | ep);
+  }
+
+  resetEndpoint(endpoint: number): Promise<void> {
+    const i = dci(endpoint);
+    return this.serial(i, () => this.recover(i));
+  }
+
+  async release(): Promise<void> {
+    if (this.released) return;
+    this.released = true;
+    this.hc.failTransfers(this.slot, this.gone());
+    try {
+      await this.hc.run("Disable Slot", 0, 0, (TRB_DISABLE_SLOT << 10) | (this.slot << 24));
+    } finally {
+      (this.hc.dcbaa as DmaBuffer).w64(this.slot * 8, 0);
+    }
+  }
+}
+
 const xhciDriver: Driver = {
   name: "xhci",
   matches: [{ pci: { classCode: 0x0c, subclass: 0x03, progIf: 0x30 } }],
@@ -452,9 +814,9 @@ const xhciDriver: Driver = {
     if (!interruptsRunning()) return null;
     const x = new Xhci(dev);
     const ready = x.start().then(
-      () => {
+      async () => {
         print(`xhci ${dev.name}: ${x.describe()}; No-Op command completed`);
-        for (const p of x.connectedPorts()) print(`xhci ${dev.name}: ${p}`);
+        await usbAddHost(x, dev);
       },
       (e: unknown) => {
         dev.problem = `xhci: ${e instanceof Error ? e.message : String(e)}`;
@@ -462,7 +824,14 @@ const xhciDriver: Driver = {
         x.stop();
       },
     );
-    return { status: () => x.status(), remove: () => x.stop(), ready };
+    return {
+      status: () => x.status(),
+      remove: () => {
+        void usbRemoveHost(x);
+        x.stop();
+      },
+      ready,
+    };
   },
 };
 

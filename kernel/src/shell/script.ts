@@ -297,6 +297,7 @@ const STEPS: Step[] = [
   ...raise("terminal"),
   () => type("lspci\n"),
   () => type("lsdev -v\n"),
+  () => type("lsusb -v\n"),
   // The rest of the apps, so verify checks their layout too.
   ...fromMenu("monitor"),
   ...fromMenu("fonts"),

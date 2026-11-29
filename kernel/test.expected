@@ -22,8 +22,8 @@ devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller
 devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
 xhci 00:03.0: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X; No-Op command completed
-xhci 00:03.0: port 5 (USB 2.0): high speed
-xhci 00:03.0: port 6 (USB 2.0): high speed
+usb 1-5: QEMU USB Keyboard (QEMU, 0627:0001), high speed, address 1, 1 interface
+usb 1-6: QEMU USB Tablet (QEMU, 0627:0001), high speed, address 2, 1 interface
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 script: async: timer, caught rejection, finally
@@ -160,7 +160,7 @@ terminal: 7 more build it: npm ls --all
 terminal: 
 wm: open Devices
 script: devices window shows 7 of 7 PCI functions
-script: devices window shows 37 of 37 devices
+script: devices window shows 41 of 41 devices
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>lspci
 terminal: $ lspci
@@ -205,6 +205,10 @@ terminal:   00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
 terminal:     driver: xhci (running: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X)
 terminal:     mem 0xfebd4000 (16 KiB)
 terminal:     GSI 23 (level, active high, shared)
+terminal:     1-5 QEMU USB Keyboard
+terminal:       1-5:1.0 Human Interface Device (boot keyboard)
+terminal:     1-6 QEMU USB Tablet
+terminal:       1-6:1.0 Human Interface Device
 terminal:   00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal:     KBD PS/2 keyboard [PNP0303]
 terminal:       driver: i8042 (keyboard)
@@ -268,6 +272,24 @@ terminal: HPET HPET timer [PNP0103]
 terminal:   mem 0xfed00000 (1 KiB)
 terminal: CPUS Processor container [ACPI0010, PNP0A05]
 terminal:   C000 Processor [ACPI0007]
+terminal: 
+terminal: C:\HOME\ROOT>lsusb -v
+terminal: $ lsusb -v
+terminal: Bus 001: xhci 00:03.0, 8 ports
+terminal: Bus 001 Device 001: ID 0627:0001 QEMU QEMU USB Keyboard
+terminal:   port 5 (USB 2.0), high speed (480 Mb/s)
+terminal:   USB 2.00, device 0.00, classes per interface
+terminal:   serial 68284-0000:00:03.0-1
+terminal:   configuration 1 (current): 100 mA, remote wakeup
+terminal:     interface 0: Human Interface Device (boot keyboard), 1 class descriptor
+terminal:       EP 1 IN interrupt, 8 bytes, interval 7
+terminal: Bus 001 Device 002: ID 0627:0001 QEMU QEMU USB Tablet
+terminal:   port 6 (USB 2.0), high speed (480 Mb/s)
+terminal:   USB 2.00, device 0.00, classes per interface
+terminal:   serial 28754-0000:00:03.0-2
+terminal:   configuration 1 (current): 100 mA, remote wakeup
+terminal:     interface 0: Human Interface Device, 1 class descriptor
+terminal:       EP 1 IN interrupt, 8 bytes, interval 4
 terminal: 
 wm: open System Monitor
 wm: open Fonts & Scripts

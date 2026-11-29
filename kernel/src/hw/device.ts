@@ -35,17 +35,21 @@ import { requestIrq } from "./irq";
 import type { Line } from "./irq";
 import { COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, COMMAND_IO, COMMAND_MEMORY, pciBar, pciCommand } from "./pci";
 import type { PciFunction } from "./pci";
+import type { UsbLink } from "../usb/core";
 import { describeResource } from "./resource";
 import { waitFor } from "./wait";
 import type { Irq, Resource } from "./resource";
 
 /** Where a device was found. */
-export type Bus = "root" | "acpi" | "pci" | "fdt";
+export type Bus = "root" | "acpi" | "pci" | "fdt" | "usb";
 
 export type PciMatch = { vendor?: number; device?: number; classCode?: number; subclass?: number; progIf?: number };
 
-/** What a driver handles: an ACPI _HID or _CID, a compatible string, a PCI ID or class. */
-export type Match = { acpi: string } | { compatible: string } | { pci: PciMatch };
+/** A USB interface's: its class, subclass and protocol, and its device's vendor and product IDs. */
+export type UsbMatch = { class?: number; subclass?: number; protocol?: number; vendor?: number; product?: number };
+
+/** What a driver handles: an ACPI _HID or _CID, a compatible string, a PCI ID or class, a USB interface. */
+export type Match = { acpi: string } | { compatible: string } | { pci: PciMatch } | { usb: UsbMatch };
 
 export interface DriverInstance {
   /** A few words on how it's going, for the Devices app and lsdev. */
@@ -108,6 +112,8 @@ export class Device {
   /** The device tree node that describes it. */
   fdt: FdtNode | null = null;
   pci: PciFunction | null = null;
+  /** A USB device's or interface's node: the core's device (usb/core.ts), and the interface. */
+  usb: UsbLink | null = null;
   driver: Driver | null = null;
   instance: DriverInstance | null = null;
   /** Why it has no driver though one matched, or why enumerating it went wrong. */
@@ -227,6 +233,20 @@ function pciMatches(m: PciMatch, f: PciFunction): boolean {
   );
 }
 
+// Interfaces only: a USB device's own node has no driver (the core configures it).
+function usbMatches(m: UsbMatch, u: UsbLink): boolean {
+  const i = u.interface;
+  const d = u.device.descriptor;
+  if (i === null || d === null) return false;
+  return (
+    (m.class === undefined || m.class === i.class) &&
+    (m.subclass === undefined || m.subclass === i.subclass) &&
+    (m.protocol === undefined || m.protocol === i.protocol) &&
+    (m.vendor === undefined || m.vendor === d.vendor) &&
+    (m.product === undefined || m.product === d.product)
+  );
+}
+
 function matchesId(m: Match, dev: Device, id: string): boolean {
   if ("acpi" in m) return dev.acpi !== null && m.acpi === id;
   if ("compatible" in m) return dev.fdt !== null && m.compatible === id;
@@ -241,6 +261,8 @@ function candidates(dev: Device): Driver[] {
   }
   const f = dev.pci;
   if (f !== null) for (const d of drivers) if (out.indexOf(d) < 0 && d.matches.some((m) => "pci" in m && pciMatches(m.pci, f))) out.push(d);
+  const u = dev.usb;
+  if (u !== null) for (const d of drivers) if (out.indexOf(d) < 0 && d.matches.some((m) => "usb" in m && usbMatches(m.usb, u))) out.push(d);
   return out;
 }
 
@@ -314,6 +336,21 @@ export function settleDevices(ms: number): boolean {
     if (d.instance !== null && d.instance.ready !== undefined) pending.push(d.instance.ready);
   });
   return pending.length === 0 || waitFor(Promise.all(pending), ms);
+}
+
+/** Takes `dev` and everything under it out of the tree (unplugged), unbinding their drivers, deepest first. */
+export function removeDevice(dev: Device): void {
+  const visit = (d: Device): void => {
+    for (const c of d.children) visit(c);
+    if (d.driver !== null) unbind(d);
+  };
+  visit(dev);
+  const p = dev.parent;
+  if (p !== null) {
+    const i = p.children.indexOf(dev);
+    if (i >= 0) p.children.splice(i, 1);
+    dev.parent = null;
+  }
 }
 
 /** Every device, in tree order. */
