@@ -13,6 +13,7 @@ import type { Look, Theme } from "./theme";
 import { AppIcon, Button } from "./ui";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "../store";
+import { hasUserland } from "../posix/service";
 import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
 import type { IconName, Surface } from "../fb";
@@ -498,6 +499,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
     if (e.key === "Escape" && menuOpen) setMenuOpen(false);
     else if (e.key === "Meta" || (e.ctrlKey && e.code === "Space")) setMenuOpen((o) => !o);
     else if (e.ctrlKey && e.altKey && e.code === "KeyT") wm.open("terminal");
+    else if (e.ctrlKey && e.altKey && e.code === "KeyB" && hasUserland()) wm.open("bash");
     else if (e.ctrlKey && e.shiftKey && e.code === "Escape") wm.open("taskmgr");
     else if (e.altKey && e.code === "F4" && state.focus !== null) {
       const w = state.wins.find((x) => x.id === state.focus);

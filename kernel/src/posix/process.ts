@@ -1,0 +1,794 @@
+// Processes and threads: what they are, waiting, signals, forking, ending,
+// and the loop that runs them. System calls are in syscalls.ts.
+//
+// A system call is a function that does all it has to at once, or calls
+// block() to wait for something: that throws, the thread waits on the queues
+// it named, and once one of them is woken the same call is made again from
+// the start. What a call must remember between its attempts (a deadline,
+// how much it has written) it keeps in thread.call.
+import { ContextArena, Cpu, Exit } from "../riscv/cpu";
+import { interpret } from "../riscv/interp";
+import { Pool } from "../riscv/pool";
+import type { HostMemory } from "../riscv/pool";
+import { Access, AddressSpace, Fault } from "../riscv/space";
+import { EFAULT, EINTR, ENOSYS, SysError } from "./errno";
+import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
+import type { SigAction, SigInfo } from "./signals";
+import { WaitQueue } from "./vfs";
+import type { Credentials, Directory, FileSystem, OpenFile, Walker } from "./vfs";
+import type { Tty } from "./tty";
+
+/** What block() throws. */
+const BLOCKED = { blocked: true };
+
+export type FdEntry = { file: OpenFile; cloexec: boolean };
+
+/** File descriptors, shared by a process's threads. */
+export class FdTable {
+  fds: (FdEntry | null)[] = [];
+  limit = 1024;
+  get(fd: number): FdEntry | null {
+    return fd >= 0 && fd < this.fds.length ? this.fds[fd] : null;
+  }
+  /** Puts `file` at the lowest free number from `from` on; -1 if there are too many. */
+  add(file: OpenFile, cloexec: boolean, from = 0): number {
+    let fd = from;
+    while (fd < this.fds.length && this.fds[fd] !== null) fd++;
+    if (fd >= this.limit) return -1;
+    while (this.fds.length <= fd) this.fds.push(null);
+    this.fds[fd] = { file: file.ref(), cloexec };
+    return fd;
+  }
+  put(fd: number, file: OpenFile, cloexec: boolean): void {
+    file.ref();
+    this.close(fd);
+    while (this.fds.length <= fd) this.fds.push(null);
+    this.fds[fd] = { file, cloexec };
+  }
+  close(fd: number): boolean {
+    const e = this.get(fd);
+    if (e === null) return false;
+    this.fds[fd] = null;
+    e.file.unref();
+    return true;
+  }
+  clone(): FdTable {
+    const t = new FdTable();
+    t.limit = this.limit;
+    t.fds = this.fds.map((e) => (e === null ? null : { file: e.file.ref(), cloexec: e.cloexec }));
+    return t;
+  }
+  closeAll(): void {
+    for (let i = 0; i < this.fds.length; i++) this.close(i);
+  }
+  closeOnExec(): void {
+    for (let i = 0; i < this.fds.length; i++) if (this.fds[i]?.cloexec) this.close(i);
+  }
+}
+
+export class Session {
+  tty: Tty | null = null;
+  constructor(readonly id: number) {}
+}
+
+export const enum State {
+  Runnable,
+  Waiting,
+  Dead,
+}
+
+/** A signal waiting to be delivered. */
+export type Pending = { info: SigInfo };
+
+export class Thread {
+  readonly tid: number;
+  readonly cpu: Cpu;
+  state = State.Runnable;
+  /** In the kernel's queue. */
+  queued = false;
+  /** Blocked signals: bit sig - 1. */
+  mask = 0n;
+  /** The mask to put back once a handler has run (sigsuspend, ppoll, pselect). */
+  savedMask: bigint | null = null;
+  pending: SigInfo[] = [];
+  altStack = { sp: 0, size: 0, flags: 2 };
+  /** In a system call that blocked: it's made again when the thread runs. */
+  inCall = false;
+  /** What that call keeps between attempts. */
+  call: CallState = {};
+  /** Its deadline passed. */
+  timedOut = false;
+  private readonly queues: WaitQueue[] = [];
+  private timer: Timer | null = null;
+  clearTid = 0;
+  name: string;
+  /** Sleeping threads of this futex word, if it is one (futex.ts's key). */
+  futexKey: string | null = null;
+
+  constructor(
+    readonly kernel: Kernel,
+    readonly proc: Process,
+    tid: number,
+  ) {
+    this.tid = tid;
+    this.name = proc.name;
+    this.cpu = new Cpu(kernel.pool, proc.space, kernel.contexts);
+  }
+
+  /** Waits until one of `queues` is woken or `deadline` (the kernel's clock, ms) passes. Never returns. */
+  block(queues: WaitQueue[], deadline = Infinity): never {
+    for (const q of queues) {
+      q.waiters.add(this);
+      this.queues.push(q);
+    }
+    if (deadline !== Infinity) this.timer = this.kernel.after(deadline, () => {
+      this.timer = null;
+      this.timedOut = true;
+      this.wake();
+    });
+    throw BLOCKED;
+  }
+  /** Adds a queue to those the coming block() waits on (poll). */
+  watch(q: WaitQueue): void {
+    if (!q.waiters.has(this)) {
+      q.waiters.add(this);
+      this.queues.push(q);
+    }
+  }
+  unwatch(): void {
+    for (const q of this.queues) q.waiters.delete(this);
+    this.queues.length = 0;
+    if (this.timer !== null) {
+      this.kernel.cancel(this.timer);
+      this.timer = null;
+    }
+  }
+  wake(): void {
+    if (this.state !== State.Waiting) return;
+    this.unwatch();
+    this.state = State.Runnable;
+    this.kernel.enqueue(this);
+  }
+
+  get walker(): Walker {
+    return { root: this.proc.root, cwd: this.proc.cwd, creds: this.proc, thread: this };
+  }
+
+  /** The next signal to deliver, taken; null if there's none. */
+  nextSignal(): SigInfo | null {
+    const take = (list: SigInfo[]): SigInfo | null => {
+      let best = -1;
+      for (let i = 0; i < list.length; i++) {
+        if (this.isBlocked(list[i].signo)) continue;
+        if (best < 0 || list[i].signo < list[best].signo) best = i;
+      }
+      return best < 0 ? null : list.splice(best, 1)[0];
+    };
+    return take(this.pending) ?? take(this.proc.pending);
+  }
+  isBlocked(sig: number): boolean {
+    return ((this.mask >> BigInt(sig - 1)) & 1n) !== 0n;
+  }
+  /** Whether a signal waits that would interrupt it. */
+  hasSignal(): boolean {
+    const wanted = (i: SigInfo): boolean => !this.isBlocked(i.signo);
+    return this.pending.some(wanted) || this.proc.pending.some(wanted);
+  }
+
+  // Guest memory, for system calls: EFAULT where it can't be reached.
+  readBytes(addr: number, n: number): Uint8Array {
+    const b = new Uint8Array(n);
+    if (n > 0 && !this.proc.space.read(addr, b)) throw new SysError(EFAULT);
+    return b;
+  }
+  writeBytes(addr: number, b: Uint8Array): void {
+    if (b.length > 0 && !this.proc.space.write(addr, b)) throw new SysError(EFAULT);
+  }
+  readString(addr: number, max = 4096): string {
+    const b = this.proc.space.readString(addr, max);
+    if (b === null) throw new SysError(addr === 0 || this.proc.space.touch(addr, Access.Read) < 0 ? EFAULT : 36);
+    let s = "";
+    for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+    return s;
+  }
+  readU32(addr: number): number {
+    const b = this.readBytes(addr, 4);
+    return (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0;
+  }
+  readU64(addr: number): number {
+    const b = this.readBytes(addr, 8);
+    const lo = (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0;
+    const hi = (b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24)) >>> 0;
+    return hi * 4294967296 + lo;
+  }
+  readI64(addr: number): number {
+    const b = this.readBytes(addr, 8);
+    const lo = (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0;
+    const hi = b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24);
+    return hi * 4294967296 + lo;
+  }
+  readBig(addr: number): bigint {
+    const b = this.readBytes(addr, 8);
+    let v = 0n;
+    for (let i = 7; i >= 0; i--) v = (v << 8n) | BigInt(b[i]);
+    return v;
+  }
+  writeU32(addr: number, v: number): void {
+    this.writeBytes(addr, Uint8Array.of(v, v >>> 8, v >>> 16, v >>> 24));
+  }
+  writeU64(addr: number, v: number): void {
+    const hi = Math.floor(v / 4294967296);
+    const lo = v - hi * 4294967296;
+    this.writeBytes(addr, Uint8Array.of(lo, lo >>> 8, lo >>> 16, lo >>> 24, hi, hi >>> 8, hi >>> 16, hi >>> 24));
+  }
+  writeBig(addr: number, v: bigint): void {
+    const b = new Uint8Array(8);
+    for (let i = 0; i < 8; i++) b[i] = Number((v >> BigInt(8 * i)) & 255n);
+    this.writeBytes(addr, b);
+  }
+}
+
+export type CallState = {
+  /** When it gives up, on the kernel's clock. */
+  deadline?: number;
+  /** Bytes done so far: the result if a signal interrupts it. */
+  done?: number;
+  /** It gives EINTR even to a handler with SA_RESTART. */
+  noRestart?: boolean;
+  /** Anything else. */
+  [key: string]: unknown;
+};
+
+export class Process implements Credentials {
+  readonly threads: Thread[] = [];
+  children: Process[] = [];
+  parent: Process | null = null;
+  pgid: number;
+  session: Session;
+  ruid = 0;
+  euid = 0;
+  suid = 0;
+  rgid = 0;
+  egid = 0;
+  sgid = 0;
+  groups: number[] = [];
+  umask = 0o022;
+  cwd: Directory;
+  root: Directory;
+  fds = new FdTable();
+  actions: SigAction[] = [];
+  pending: SigInfo[] = [];
+  name = "";
+  exe = "";
+  args: string[] = [];
+  /** Where the environment is, for /proc. */
+  env: string[] = [];
+  limits: { cur: number; max: number }[] = [];
+  nice = 0;
+  startTime: number;
+  utime = 0;
+  stime = 0;
+  childUtime = 0;
+  childStime = 0;
+  /** Its wait status once it has ended. */
+  status: number | null = null;
+  stopped = false;
+  /** Status for waitpid: stopped (by that signal) or continued, not yet reported. */
+  stopSignal = 0;
+  continued = false;
+  /** Woken when a child changes state. */
+  readonly childChange = new WaitQueue();
+  /** Woken when this process execs or ends (vfork). */
+  readonly released = new WaitQueue();
+  hasExeced = false;
+  vforkDone = true;
+  /** Real-time interval timer. */
+  itimer: Timer | null = null;
+  itimerAt = 0;
+  itimerInterval = 0;
+  posixTimers = new Map<number, unknown>();
+  dumpable = true;
+
+  constructor(
+    readonly kernel: Kernel,
+    readonly pid: number,
+    public space: AddressSpace,
+    from: Process | null,
+  ) {
+    this.startTime = kernel.now();
+    if (from === null) {
+      this.pgid = pid;
+      this.session = new Session(pid);
+      this.cwd = this.root = kernel.root;
+      for (let i = 0; i < 16; i++) this.limits.push({ cur: Infinity, max: Infinity });
+      this.limits[3] = { cur: 8 << 20, max: Infinity }; // RLIMIT_STACK
+      this.limits[7] = { cur: 1024, max: 4096 }; // RLIMIT_NOFILE
+      for (let i = 0; i <= 64; i++) this.actions.push({ handler: 0, flags: 0, mask: 0n });
+      return;
+    }
+    this.pgid = from.pgid;
+    this.session = from.session;
+    this.cwd = from.cwd;
+    this.root = from.root;
+    this.ruid = from.ruid;
+    this.euid = from.euid;
+    this.suid = from.suid;
+    this.rgid = from.rgid;
+    this.egid = from.egid;
+    this.sgid = from.sgid;
+    this.groups = from.groups;
+    this.umask = from.umask;
+    this.name = from.name;
+    this.exe = from.exe;
+    this.args = from.args;
+    this.env = from.env;
+    this.nice = from.nice;
+    this.limits = from.limits.map((l) => ({ ...l }));
+    this.actions = from.actions.map((a) => ({ ...a }));
+    this.fds = from.fds.clone();
+  }
+
+  /** Sends a signal to the process: to a thread that doesn't block it, if there's one. */
+  signal(info: SigInfo): void {
+    if (this.status !== null) return;
+    const sig = info.signo;
+    if (sig === SIG.KILL || sig === SIG.CONT) this.kernel.resume(this, sig === SIG.CONT);
+    if (sig === SIG.CONT) this.pending = this.pending.filter((p) => !isStop(p.signo));
+    if (isStop(sig)) this.pending = this.pending.filter((p) => p.signo !== SIG.CONT);
+    if (this.ignores(sig) && !this.threads.some((t) => t.isBlocked(sig))) return;
+    // Standard signals don't queue.
+    if (sig < 32 && this.pending.some((p) => p.signo === sig)) return;
+    this.pending.push(info);
+    for (const t of this.threads)
+      if (!t.isBlocked(sig)) {
+        t.wake();
+        break;
+      }
+    // sigwait()ers block it and wait for it.
+    for (const t of this.threads) if (t.call.waitMask !== undefined && (((t.call.waitMask as bigint) >> BigInt(sig - 1)) & 1n) !== 0n) t.wake();
+  }
+  signalThread(t: Thread, info: SigInfo): void {
+    if (this.status !== null || t.state === State.Dead) return;
+    if (info.signo === SIG.KILL || info.signo === SIG.CONT) return this.signal(info);
+    if (this.ignores(info.signo) && !t.isBlocked(info.signo)) return;
+    if (info.signo < 32 && t.pending.some((p) => p.signo === info.signo)) return;
+    t.pending.push(info);
+    if (!t.isBlocked(info.signo) || t.call.waitMask !== undefined) t.wake();
+  }
+  ignores(sig: number): boolean {
+    const h = this.actions[sig].handler;
+    if (sig === SIG.KILL || sig === SIG.STOP) return false;
+    // (SIGCHLD ignored by default still wakes wait(), which its own queue does.)
+    return h === 1 || (h === 0 && (defaultAction(sig) === "ignore" || (this.pid === 1 && defaultAction(sig) !== "continue")));
+  }
+
+  /** Milliseconds it has run. */
+  get time(): number {
+    return this.utime + this.stime;
+  }
+}
+
+const isStop = (sig: number): boolean => sig === SIG.STOP || sig === SIG.TSTP || sig === SIG.TTIN || sig === SIG.TTOU;
+
+export type Timer = { at: number; fn: () => void; dead: boolean };
+
+/** What the kernel needs from the machine it runs on. */
+export type Host = {
+  /** Milliseconds, monotonic. */
+  now(): number;
+  /** Milliseconds since 1970. */
+  wallClock(): number;
+  /** Memory for guest pages and for contexts. */
+  memory(bytes: number): HostMemory;
+  random(into: Uint8Array): void;
+  log(line: string): void;
+  /** Guest memory to use, in bytes. */
+  guestMemory: number;
+  /** Runs a hart (the JIT); the interpreter if absent. */
+  run?: (cpu: Cpu, count: number) => Exit;
+};
+
+export type SystemCall = (t: Thread, cpu: Cpu) => number | void;
+
+/** Instructions a thread runs before another gets a turn. */
+const SLICE = 100000;
+
+export class Kernel {
+  readonly pool: Pool;
+  readonly contexts: ContextArena;
+  readonly processes = new Map<number, Process>();
+  readonly threads = new Map<number, Thread>();
+  root!: Directory;
+  hostname = "tsos";
+  private queue: Thread[] = [];
+  private timers: Timer[] = [];
+  private nextPid = 1;
+  init: Process | null = null;
+  readonly bootTime: number;
+  /** System calls, by number. */
+  calls: (SystemCall | undefined)[] = [];
+  /** -fw_cfg opt/jsos/strace: prints every system call. */
+  trace = false;
+  private readonly run: (cpu: Cpu, count: number) => Exit;
+  onShutdown: ((restart: boolean) => void) | null = null;
+  idleTime = 0;
+
+  constructor(readonly host: Host) {
+    this.pool = new Pool(host.memory(host.guestMemory));
+    this.contexts = new ContextArena((n) => host.memory(n));
+    this.bootTime = host.wallClock() - host.now();
+    this.run = host.run ?? interpret;
+  }
+
+  now(): number {
+    return this.host.now();
+  }
+  /** What has no name: pipes, sockets, memfds, shared anonymous memory. */
+  anonymous!: FileSystem;
+  newQueue(): WaitQueue {
+    return new WaitQueue();
+  }
+  newSession(id: number): Session {
+    return new Session(id);
+  }
+
+  // ------------------------------------------------------------ timers
+
+  after(at: number, fn: () => void): Timer {
+    const t = { at, fn, dead: false };
+    // Kept in order: there are few.
+    let i = this.timers.length;
+    while (i > 0 && this.timers[i - 1].at > at) i--;
+    this.timers.splice(i, 0, t);
+    return t;
+  }
+  cancel(t: Timer): void {
+    t.dead = true;
+    const i = this.timers.indexOf(t);
+    if (i >= 0) this.timers.splice(i, 1);
+  }
+  private runTimers(): void {
+    const now = this.now();
+    while (this.timers.length > 0 && this.timers[0].at <= now) this.timers.shift()!.fn();
+  }
+
+  // ------------------------------------------------------------ processes
+
+  newPid(): number {
+    return this.nextPid++;
+  }
+  createProcess(from: Process | null, space: AddressSpace): Process {
+    const p = new Process(this, this.newPid(), space, from);
+    this.processes.set(p.pid, p);
+    if (from !== null) {
+      p.parent = from;
+      from.children.push(p);
+    }
+    return p;
+  }
+  createThread(p: Process, tid: number): Thread {
+    const t = new Thread(this, p, tid);
+    p.threads.push(t);
+    this.threads.set(tid, t);
+    return t;
+  }
+  enqueue(t: Thread): void {
+    if (t.queued) return;
+    t.queued = true;
+    this.queue.push(t);
+  }
+  group(pgid: number): Process[] {
+    return [...this.processes.values()].filter((p) => p.pgid === pgid && p.status === null);
+  }
+
+  /** Ends a thread; its process too if it was the last. */
+  endThread(t: Thread, status: number): void {
+    if (t.state === State.Dead) return;
+    const p = t.proc;
+    t.unwatch();
+    t.state = State.Dead;
+    if (t.clearTid !== 0 && p.threads.length > 1) {
+      try {
+        t.writeU32(t.clearTid, 0);
+        this.futexWake(t, t.clearTid, 1);
+      } catch (e) {
+        if (!(e instanceof SysError)) throw e;
+      }
+    }
+    p.threads.splice(p.threads.indexOf(t), 1);
+    this.threads.delete(t.tid);
+    t.cpu.release();
+    if (p.threads.length === 0) this.ended(p, status);
+  }
+  futexWake: (t: Thread, addr: number, n: number) => number = () => 0;
+
+  /** Ends a process (its threads are gone, or go with it): a zombie until its parent waits for it. */
+  exitProcess(p: Process, status: number): void {
+    if (p.status !== null) return;
+    for (const t of [...p.threads]) {
+      if (p.threads.length === 1) break;
+      this.endThread(t, status);
+    }
+    if (p.threads.length > 0) this.endThread(p.threads[0], status);
+    else this.ended(p, status);
+  }
+  private ended(p: Process, status: number): void {
+    if (p.status !== null) return;
+    p.status = status;
+    if (p.itimer !== null) this.cancel(p.itimer);
+    for (const x of p.posixTimers.values()) {
+      const timer = (x as { timer?: Timer | null }).timer;
+      if (timer) this.cancel(timer);
+    }
+    p.fds.closeAll();
+    if (--p.space.users === 0) p.space.destroy();
+    p.vforkDone = true;
+    p.released.wake();
+    // Its children become init's.
+    for (const c of p.children) {
+      c.parent = this.init === p ? null : this.init;
+      if (c.parent !== null) c.parent.children.push(c);
+      if (c.status !== null) {
+        if (c.parent === null) this.reap(c);
+        else c.parent.childChange.wake();
+      }
+    }
+    p.children = [];
+    // A session's end: its terminal hangs up.
+    if (p.session.id === p.pid && p.session.tty !== null) {
+      const tty = p.session.tty;
+      p.session.tty = null;
+      tty.sessionEnded();
+    }
+    this.orphaned(p);
+    const parent = p.parent;
+    if (parent === null) {
+      this.reap(p);
+      if (p === this.init) this.host.log(`init ended (status ${status})`);
+      return;
+    }
+    const act = parent.actions[SIG.CHLD];
+    const killed = (status & 0x7f) !== 0;
+    parent.signal({ signo: SIG.CHLD, code: killed ? (status & 0x80 ? 3 : 2) : 1, pid: p.pid, uid: p.ruid, status: killed ? status & 0x7f : status >> 8 });
+    if (act.handler === 1 || act.flags & 2) this.reap(p); // ignored, or SA_NOCLDWAIT
+    parent.childChange.wake();
+  }
+  /** Stopped process groups nobody can continue any more get SIGHUP and SIGCONT. */
+  private orphaned(p: Process): void {
+    const groups = new Set([p.pgid, ...[...this.processes.values()].filter((c) => c.parent === this.init).map((c) => c.pgid)]);
+    for (const g of groups) {
+      const members = this.group(g);
+      if (!members.some((m) => m.stopped)) continue;
+      const guarded = members.some((m) => m.parent !== null && m.parent !== this.init && m.parent.pgid !== g && m.parent.session === m.session);
+      if (guarded) continue;
+      for (const m of members) {
+        m.signal({ signo: SIG.HUP, code: 128 });
+        m.signal({ signo: SIG.CONT, code: 128 });
+      }
+    }
+  }
+  reap(p: Process): void {
+    this.processes.delete(p.pid);
+    if (p.parent !== null) {
+      const i = p.parent.children.indexOf(p);
+      if (i >= 0) p.parent.children.splice(i, 1);
+      p.parent.childUtime += p.utime + p.childUtime;
+      p.parent.childStime += p.stime + p.childStime;
+    }
+  }
+  stop(p: Process, sig: number): void {
+    if (p.stopped) return;
+    p.stopped = true;
+    p.stopSignal = sig;
+    p.continued = false;
+    const parent = p.parent;
+    if (parent !== null) {
+      if (!(parent.actions[SIG.CHLD].flags & 1)) parent.signal({ signo: SIG.CHLD, code: 5, pid: p.pid, uid: p.ruid, status: sig });
+      parent.childChange.wake();
+    }
+  }
+  resume(p: Process, report: boolean): void {
+    if (!p.stopped) return;
+    p.stopped = false;
+    p.stopSignal = 0;
+    for (const t of p.threads) if (t.state === State.Runnable) this.enqueue(t);
+    if (report) {
+      p.continued = true;
+      const parent = p.parent;
+      if (parent !== null) {
+        parent.signal({ signo: SIG.CHLD, code: 6, pid: p.pid, uid: p.ruid, status: SIG.CONT });
+        parent.childChange.wake();
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ running
+
+  /** Whether a thread could run now. */
+  get busy(): boolean {
+    return this.queue.length > 0;
+  }
+  /** When the next timer is due (Infinity: never). */
+  get nextTimer(): number {
+    return this.timers.length > 0 ? this.timers[0].at : Infinity;
+  }
+
+  /** Runs threads for about `ms` milliseconds, or until none can; then whether some still can. */
+  step(ms: number): boolean {
+    const end = this.now() + ms;
+    do {
+      this.runTimers();
+      const t = this.queue.shift();
+      if (t === undefined) return false;
+      t.queued = false;
+      if (t.state !== State.Runnable || t.proc.stopped) continue;
+      this.runThread(t);
+    } while (this.now() < end);
+    return this.queue.length > 0;
+  }
+
+  private runThread(t: Thread): void {
+    const p = t.proc;
+    const start = this.now();
+    if (t.inCall) {
+      // The call it waits in, again, unless a signal comes first.
+      this.systemCall(t);
+      p.stime += this.now() - start;
+    }
+    if (t.state !== State.Runnable) return;
+    if ((t.pending.length > 0 || p.pending.length > 0) && !this.handleSignals(t)) return;
+    let budget = SLICE;
+    for (;;) {
+      const t0 = this.now();
+      const exit = this.run(t.cpu, budget);
+      const t1 = this.now();
+      p.utime += t1 - t0;
+      if (exit === Exit.Fuel) break;
+      if (exit === Exit.Ecall) {
+        this.systemCall(t);
+        p.stime += this.now() - t1;
+      } else this.trapped(t, exit);
+      if (t.state !== State.Runnable || p.stopped) return;
+      if ((t.pending.length > 0 || p.pending.length > 0) && !this.handleSignals(t)) return;
+      // Others wait: after a few calls, it's their turn.
+      budget -= 2000;
+      if (budget <= 0 && this.queue.length > 0) break;
+      if (budget <= 0) budget = SLICE;
+      if (this.timers.length > 0 && this.timers[0].at <= t1) break;
+    }
+    this.enqueue(t);
+  }
+
+  /** Delivers what signals there are; whether the thread can go on. */
+  private handleSignals(t: Thread): boolean {
+    for (;;) {
+      if (t.proc.stopped || t.state !== State.Runnable) return false;
+      const info = t.nextSignal();
+      if (info === null) {
+        if (t.savedMask !== null && !t.inCall) {
+          t.mask = t.savedMask;
+          t.savedMask = null;
+        }
+        return true;
+      }
+      if (!deliver(t, info)) return false;
+      // One handler at a time: its frame holds the interrupted code.
+      if (t.proc.actions[info.signo].handler > 1 || info.handled) return true;
+    }
+  }
+
+  /** The system call a thread is at (or in), tried. */
+  private systemCall(t: Thread): void {
+    const cpu = t.cpu;
+    const n = cpu.reg(17);
+    const a0lo = cpu.x[20];
+    if (!t.inCall) {
+      t.call = {};
+      t.timedOut = false;
+    } else if (t.hasSignal() && t.call.waitMask === undefined) {
+      // Interrupted.
+      this.interrupted(t);
+      return;
+    }
+    t.inCall = false;
+    let result: number | void;
+    try {
+      const f = n < this.calls.length ? this.calls[n] : undefined;
+      result = f === undefined ? -ENOSYS : f(t, cpu);
+      if (f === undefined) this.unknown(n, t);
+    } catch (e) {
+      if (e === BLOCKED) {
+        t.inCall = true;
+        t.state = State.Waiting;
+        if (t.hasSignal() && t.call.waitMask === undefined) t.wake();
+        if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} ... waits`);
+        return;
+      }
+      t.unwatch();
+      if (!(e instanceof SysError)) throw e;
+      result = -e.errno;
+    }
+    t.unwatch();
+    if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${result}`);
+    if (t.state === State.Dead || result === undefined) return; // it ended, or set its own registers
+    cpu.setReg(10, result < 0 ? result + 18446744073709551616 : result);
+    if (result < 0) {
+      cpu.x[20] = result;
+      cpu.x[21] = -1;
+    }
+    cpu.pc += 4;
+  }
+
+  /** A signal came while a thread waited in a call: it gives what it did, or EINTR, or is made again after the handler. */
+  private interrupted(t: Thread): void {
+    const cpu = t.cpu;
+    t.inCall = false;
+    const done = t.call.done;
+    if (done !== undefined && done > 0) {
+      cpu.setReg(10, done);
+      cpu.pc += 4;
+      return;
+    }
+    // Which signal it'll be decides.
+    const peek = [...t.pending, ...t.proc.pending].filter((i) => !t.isBlocked(i.signo));
+    let handler = false;
+    let restart = true;
+    for (const i of peek) {
+      const a = t.proc.actions[i.signo];
+      if (a.handler > 1) {
+        handler = true;
+        if (!(a.flags & 0x10000000)) restart = false;
+      }
+    }
+    if (handler && (!restart || t.call.noRestart)) {
+      cpu.x[20] = -EINTR;
+      cpu.x[21] = -1;
+      cpu.pc += 4;
+      return;
+    }
+    // (A stop or an ignored signal: the call goes on afterwards. Relative timeouts keep their deadline.)
+    if (!handler) t.inCall = true;
+  }
+
+  private trapped(t: Thread, exit: Exit): void {
+    const cpu = t.cpu;
+    let sig: number = SIG.ILL;
+    let code = 1;
+    let addr = cpu.pc;
+    if (exit === Exit.Fault || exit === Exit.Misaligned) {
+      addr = cpu.faultAddr;
+      if (exit === Exit.Misaligned) sig = SIG.BUS;
+      else if (cpu.faultKind === Fault.Bus) {
+        sig = SIG.BUS;
+        code = 2;
+      } else if (cpu.faultKind === Fault.OutOfMemory) {
+        this.host.log(`out of memory: killed process ${t.proc.pid} (${t.proc.name})`);
+        sig = SIG.KILL;
+      } else {
+        sig = SIG.SEGV;
+        code = cpu.faultKind === Fault.Protection ? 2 : 1;
+      }
+    } else if (exit === Exit.Ebreak) sig = SIG.TRAP;
+    if (this.trace || t.proc.actions[sig].handler < 2)
+      this.host.log(`${t.proc.name}[${t.proc.pid}]: ${SIGNAL_NAMES[sig]} at pc ${cpu.pc.toString(16)}, address ${addr.toString(16)}, ra ${cpu.reg(1).toString(16)}`);
+    // A fault can't be blocked or ignored: the default happens.
+    const a = t.proc.actions[sig];
+    if (t.isBlocked(sig) || a.handler === 1) {
+      a.handler = 0;
+      t.mask &= ~(1n << BigInt(sig - 1));
+    }
+    t.pending.unshift({ signo: sig, code, addr });
+  }
+
+  private readonly reported = new Set<number>();
+  private unknown(n: number, t: Thread): void {
+    if (this.reported.has(n)) return;
+    this.reported.add(n);
+    this.host.log(`${t.proc.name}[${t.proc.pid}]: system call ${n} isn't there`);
+  }
+  names: (string | undefined)[] = [];
+  private describe(n: number, a0: number, cpu: Cpu): string {
+    const args = [a0 >>> 0, cpu.reg(11), cpu.reg(12), cpu.reg(13)].map((v) => (v > 65535 ? v.toString(16) : String(v)));
+    return `${this.names[n] ?? n}(${args.join(", ")})`;
+  }
+}

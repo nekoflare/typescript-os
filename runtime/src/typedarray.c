@@ -645,7 +645,27 @@ NATIVE(typed_fill, "fill", 1) {
   double d = js_to_number(ARG(0));
   uint64_t len = ta_length(t);
   uint64_t start = jsos_relative_index(ARG(1), len, 0), end = jsos_relative_index(ARG(2), len, len);
-  for (uint64_t i = start; i < end; i++) put_number(t, i, d);
+  if (end <= start) return t;
+  // One element, then what's there copied onto what follows, doubling.
+  uint64_t size = kinds[ta_kind(t)].size, bytes = (end - start) * size;
+  uint8_t *p = ta_data(t) + start * size;
+  put_number(t, start, d);
+  for (uint64_t done = size; done < bytes;) {
+    uint64_t n = done < bytes - done ? done : bytes - done;
+    __builtin_memcpy(p + done, p, n);
+    done += n;
+  }
+  return t;
+}
+
+NATIVE(typed_copy_within, "copyWithin", 2) {
+  jsval t = this_typed(self, "copyWithin");
+  uint64_t len = ta_length(t), size = kinds[ta_kind(t)].size;
+  uint64_t to = jsos_relative_index(ARG(0), len, 0), start = jsos_relative_index(ARG(1), len, 0);
+  uint64_t end = jsos_relative_index(ARG(2), len, len);
+  if (end <= start) return t;
+  uint64_t n = end - start < len - to ? end - start : len - to;
+  __builtin_memmove(ta_data(t) + to * size, ta_data(t) + start * size, n * size);
   return t;
 }
 
@@ -816,7 +836,7 @@ void jsos_typed_array_init(void) {
   getter(tp, JSOS_STR(s_byte_length), &typed_byte_length_desc);
   getter(tp, JSOS_STR(s_byte_offset), &typed_byte_offset_desc);
   getter(tp, JSOS_STR(s_buffer), &typed_buffer_desc);
-  const jsos_fn_desc *methods[] = {&typed_set_desc, &typed_subarray_desc, &typed_slice_desc, &typed_fill_desc,
+  const jsos_fn_desc *methods[] = {&typed_set_desc, &typed_subarray_desc, &typed_slice_desc, &typed_fill_desc, &typed_copy_within_desc,
                                    &typed_map_desc, &typed_filter_desc,   &typed_sort_desc};
   for (size_t i = 0; i < sizeof methods / sizeof methods[0]; i++) jsos_method(tp, methods[i]);
   for (size_t i = 0; i < sizeof shared / sizeof shared[0]; i++) {

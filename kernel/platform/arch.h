@@ -27,6 +27,9 @@ enum { JSOS_PAGE_CACHED = 0, JSOS_PAGE_DEVICE = 1, JSOS_PAGE_WRITE_COMBINING = 2
 // Maps the 4 KiB page at physical `page` at page + hhdm, as `kind`
 // (JSOS_PAGE_*), unless something maps it already.
 void jsos_arch_map_page(uint64_t page, int kind);
+// exec.c: where the `bytes` of memory at physical `phys` can be run from
+// (mapped writable and executable), or 0 if generated code can't run here.
+uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes);
 // Whether the scheduler's timer fires at a tick count (else irqWait spins
 // for a deadline).
 int jsos_arch_deadline_timer(void);

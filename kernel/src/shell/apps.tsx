@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { About } from "./apps/about";
 import { BusyLoop } from "./apps/busyloop";
+import { Bash } from "./apps/bash";
 import { Calculator } from "./apps/calculator";
 import { Chess } from "./apps/chess";
 import { Devices } from "./apps/devices";
@@ -20,6 +21,7 @@ import { TaskManager } from "./apps/taskmgr";
 import { Terminal } from "./apps/terminal";
 import { VideoPlayer } from "./apps/video";
 import type { IconName } from "../fb";
+import { hasUserland } from "../posix/service";
 
 /** `arg` is what the window was opened with (WM's open), if anything. */
 export type AppProps = { id: number; width: number; height: number; arg?: string };
@@ -50,6 +52,7 @@ export type App = {
 
 export const APPS: App[] = [
   { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: "msdos", size: [640, 400], single: false, component: Terminal },
+  { id: "bash", title: "Bash", blurb: "GNU, on an emulated RISC-V", icon: "msdos", size: [664, 424], single: false, component: Bash },
   { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, agent: true, component: Notepad },
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, agent: true, component: Calculator },
   { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, agent: true, component: Paint },
@@ -70,8 +73,8 @@ export const APPS: App[] = [
   { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, agent: true, component: About },
 ];
 
-/** The apps the menus and the desktop offer. */
-export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true);
+/** The apps the menus and the desktop offer: Bash only with a userland to run it in. */
+export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true && (a.id !== "bash" || hasUserland()));
 
 export function app(id: string): App {
   const a = APPS.find((x) => x.id === id);

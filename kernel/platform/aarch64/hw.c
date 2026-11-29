@@ -49,6 +49,13 @@ void jsos_arch_map_page(uint64_t page, int kind) {
   jsos_aarch64_flush_tlb();
 }
 
+// Generated code: there's no JIT for aarch64 yet (src/riscv/jit.ts), so no
+// executable mapping or instruction cache maintenance either.
+uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
+  (void)phys, (void)bytes;
+  return 0;
+}
+
 // The generic timer fires at a count (CNTV_CVAL_EL0): always.
 int jsos_arch_deadline_timer(void) { return 1; }
 

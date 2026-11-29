@@ -106,6 +106,11 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("halt", 0),
     ("vmwareBackdoor", 2),
     ("dmaAlloc", 2),
+    // kernel/platform/exec.c
+    ("rawMemory", 1),
+    ("execMemory", 1),
+    ("execCall", 4),
+    ("initramfs", 0),
     ("dmaBarrier", 0),
     ("irqController", 1),
     ("irqLevel", 3),

@@ -110,6 +110,16 @@ declare module "jsos:intrinsics" {
    * `below4G`). Never freed. Use it through src/hw/dma.ts.
    */
   export function dmaAlloc(bytes: number, below4G: boolean): { bytes: Uint8Array; phys: number } | undefined;
+  // The emulator of userland's programs (kernel/platform/exec.c).
+
+  /** `bytes` of zeroed, page-aligned, contiguous memory, and its address (two unsigned halves); never freed. Undefined if there isn't that much. */
+  export function rawMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
+  /** The same for code, which runs at the address given; undefined where generated code can't run. */
+  export function execMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
+  /** Calls code at hi:lo as `int32_t f(void *arg)`. */
+  export function execCall(lo: number, hi: number, argLo: number, argHi: number): number;
+  /** The initramfs the bootloader loaded, a view of it (never write it). */
+  export function initramfs(): Uint8Array | undefined;
   /** A full memory barrier, which compiled code doesn't move loads or stores across: see src/hw/dma.ts. */
   export function dmaBarrier(): void;
   /** The ACPI RSDP's physical address (0 if the firmware has none). */

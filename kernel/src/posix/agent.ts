@@ -1,0 +1,104 @@
+// The POSIX agent: the kernel of userland's programs (kernel.ts), in an
+// agent of its own, so that it neither delays the desktop nor is delayed by
+// its collections. Started by service.ts when the first terminal opens.
+import { initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+import { Posix, SysError } from "./kernel";
+import type { Process, Tty } from "./kernel";
+import { PAGE } from "../riscv/pool";
+import type { FromPosix, ToPosix } from "./protocol";
+
+/** Output a terminal may have on its way before it's acknowledged. */
+const WINDOW = 65536;
+const MIB = 1 << 20;
+
+type Terminal = { tty: Tty; proc: Process | null; unacked: number; ended: boolean };
+
+const terminals = new Map<number, Terminal>();
+const send = (m: FromPosix): void => postMessage(m);
+
+const posix = new Posix(
+  {
+    now: timeNow,
+    wallClock,
+    memory: (n) => {
+      const m = rawMemory(n);
+      if (m === undefined) throw new Error("out of memory (POSIX)");
+      return m;
+    },
+    random: (b) => {
+      for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(b.length, i + 65536)) as Uint8Array<ArrayBuffer>);
+    },
+    log: (line) => send({ type: "log", line }),
+    // Less than half of the machine's memory, and not more than a frame number can say.
+    guestMemory: Math.floor(Math.min(1536 * MIB, machineInfo().memory * 0.45) / PAGE) * PAGE,
+  },
+  initramfs() ?? null,
+);
+posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
+
+const ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash", "TERM=xterm-256color", "LANG=C.UTF-8"];
+
+function open(m: Extract<ToPosix, { type: "open" }>): void {
+  const tty = posix.openTerminal(m.rows, m.cols);
+  const t: Terminal = { tty, proc: null, unacked: 0, ended: false };
+  terminals.set(m.id, t);
+  try {
+    t.proc = posix.start(m.path, m.args, ENV, tty, m.cwd);
+  } catch (e) {
+    if (!(e instanceof SysError)) throw e;
+    t.ended = true;
+    send({ type: "exit", id: m.id, message: `cannot run ${m.path}: ${e}` });
+  }
+}
+
+/** Sends what terminals have to show, and tells of programs that ended. */
+function flush(): void {
+  for (const [id, t] of terminals) {
+    while (t.tty.output.length > 0 && t.unacked < WINDOW) {
+      const data = t.tty.takeOutput(Math.min(16384, WINDOW - t.unacked));
+      t.unacked += data.length;
+      send({ type: "output", id, data });
+    }
+    if (!t.ended && t.proc !== null && t.proc.status !== null && t.tty.output.length === 0) {
+      t.ended = true;
+      const s = t.proc.status;
+      send({ type: "exit", id, message: s & 0x7f ? `killed by signal ${s & 0x7f}` : s >> 8 ? `exited with status ${s >> 8}` : "" });
+    }
+  }
+}
+
+let timer = 0;
+let idleSince = timeNow();
+/** Runs programs for a while, then comes back when there's more to do. */
+function pump(): void {
+  timer = 0;
+  posix.kernel.idleTime += timeNow() - idleSince;
+  const busy = posix.kernel.step(8);
+  flush();
+  idleSince = timeNow();
+  const at = busy ? idleSince : posix.kernel.nextTimer;
+  if (at !== Infinity) timer = setTimeout(pump, Math.max(0, at - idleSince)) as unknown as number;
+}
+function soon(): void {
+  if (timer !== 0) clearTimeout(timer);
+  timer = setTimeout(pump, 0) as unknown as number;
+}
+
+onmessage = (e: MessageEvent<ToPosix>) => {
+  const m = e.data;
+  if (m.type === "open") {
+    open(m);
+    soon();
+    return;
+  }
+  const t = terminals.get(m.id);
+  if (t === undefined) return;
+  if (m.type === "input") t.tty.input(m.data);
+  else if (m.type === "resize") t.tty.resize(m.rows, m.cols);
+  else if (m.type === "ack") t.unacked -= m.bytes;
+  else {
+    terminals.delete(m.id);
+    posix.closeTerminal(t.tty);
+  }
+  soon();
+};

@@ -124,12 +124,10 @@ static uint64_t *next_table(volatile uint64_t *entry) {
   return t;
 }
 
-// Maps the 4 KiB page at `phys` at phys + hhdm, unless something maps it
-// already (then that mapping, and its caching, stays). Write-combining is
-// uncached too: the PAT isn't set up for WC.
-void jsos_arch_map_page(uint64_t phys, int kind) {
-  int uncached = kind != JSOS_PAGE_CACHED;
-  uint64_t virt = phys + jsos_boot.hhdm, cr3;
+// Maps the 4 KiB page at `phys` at `virt` with `flags`, unless something maps
+// `virt` already (then that mapping, and its caching, stays).
+static void map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
+  uint64_t cr3;
   __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
   uint64_t *pdpt = next_table(&table_at(cr3 & PTE_ADDR)[virt >> 39 & 511]);
   uint64_t *pd = pdpt ? next_table(&pdpt[virt >> 30 & 511]) : 0;
@@ -137,8 +135,21 @@ void jsos_arch_map_page(uint64_t phys, int kind) {
   if (!pt) return;
   volatile uint64_t *e = &pt[virt >> 12 & 511];
   if (*e & PTE_PRESENT) return;
-  *e = phys | PTE_PRESENT | PTE_WRITE | nx | (uncached ? PTE_PCD | PTE_PWT : 0);
+  *e = phys | PTE_PRESENT | PTE_WRITE | flags;
   __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
+}
+
+// (Write-combining is uncached too: the PAT isn't set up for WC.)
+void jsos_arch_map_page(uint64_t phys, int kind) {
+  map_page(phys + jsos_boot.hhdm, phys, nx | (kind != JSOS_PAGE_CACHED ? PTE_PCD | PTE_PWT : 0));
+}
+
+// Generated code runs from a mapping of its own, as the direct map isn't
+// executable: physical address p at EXEC_BASE + p.
+#define EXEC_BASE 0xffffe00000000000ull
+uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
+  for (uint64_t p = phys; p < phys + bytes; p += 4096) map_page(EXEC_BASE + p, p, 0);
+  return EXEC_BASE + phys;
 }
 
 // ---------------------------------------------------------------- interrupts

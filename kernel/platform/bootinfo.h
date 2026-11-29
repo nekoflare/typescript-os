@@ -44,6 +44,9 @@ struct jsos_boot_info {
   // Physical addresses, 0 when there is none.
   uint64_t rsdp;  // ACPI
   uint64_t dtb;   // the flattened device tree
+  // The initramfs (userland's root file system, a tar archive), in the
+  // direct map; size 0 without one.
+  uint64_t initramfs_phys, initramfs_size;
   // Where the kernel is: linked at kernel_virt, loaded at kernel_phys.
   uint64_t kernel_phys, kernel_virt;
   // A linear framebuffer, mapped at phys + hhdm (phys 0: none).

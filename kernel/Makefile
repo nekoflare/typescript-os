@@ -38,7 +38,7 @@ RUNTIME := ops jsstring object function builtins map exception symbol math regex
 # own part (arch.h, cpu.h): on aarch64 its exceptions, MMU and the devices
 # the platform's C drives itself (the console's UART, the GIC, the RTC,
 # fw_cfg), found in the device tree.
-PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw agent workers wad images sounds
+PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw exec agent workers wad images sounds
 PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine
 PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu \
 	aarch64/serial aarch64/uart_pl011 aarch64/uart_8250 aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc aarch64/fw_cfg
@@ -347,7 +347,7 @@ $(B)/Image: $(B)/jsos-image.elf
 image: $(B)/Image
 
 run-image: $(B)/Image
-	$(QEMU) $(QEMUFLAGS) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) -serial stdio
+	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_RUN_IMAGE) -serial stdio
 
 # The Image's boot without a display, through the scripted desktop session
 # (ramfb gives it a screen) to its end: virt has no isa-debug-exit, so the
@@ -363,15 +363,23 @@ test-image: $(B)/Image
 		status=$$?; cat $(B)/serial-image.txt; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; exit 1; }
 endif
 
-# $(call make_iso,ELF,STAGING_DIR,ISO)
+# $(call make_iso,ELF,STAGING_DIR,ISO,INITRAMFS): the initramfs, if any, is
+# a module Limine loads.
 define make_iso
 	rm -rf $(2)
 	mkdir -p $(2)/boot/limine $(2)/EFI/BOOT
 	cp $(1) $(2)/boot/jsos.elf
-	cp limine.conf $(LIMINE_DIR)/limine-uefi-cd.bin $(2)/boot/limine/
+	cp limine.conf $(2)/boot/limine/
+$(if $(4),$(call make_iso_initramfs,$(2),$(4)))
+	cp $(LIMINE_DIR)/limine-uefi-cd.bin $(2)/boot/limine/
 	cp $(LIMINE_DIR)/$(EFI_LOADER) $(2)/EFI/BOOT/
 $(if $(filter x86_64,$(ARCH)),$(make_iso_bios),$(make_iso_uefi))
 	rm -rf $(2)
+endef
+
+define make_iso_initramfs
+	cp $(2) $(1)/boot/initramfs.tar
+	printf '    module_path: boot():/boot/initramfs.tar\n' >> $(1)/boot/limine/limine.conf
 endef
 
 # x86-64: BIOS (El Torito, then limine bios-install) and UEFI.
@@ -394,6 +402,22 @@ endef
 
 $(B)/jsos.iso: $(B)/jsos.elf limine.conf $(LIMINE)
 	$(call make_iso,$(B)/jsos.elf,$(B)/iso,$@)
+
+# Userland (ports/): the initramfs its build makes, when there is one, in an
+# ISO of its own that `make run` boots, with more memory. The tests boot
+# without, so what they print doesn't depend on it. INITRAMFS= for none.
+INITRAMFS ?= $(wildcard ../ports/build-riscv64/initramfs.tar)
+ifneq ($(INITRAMFS),)
+RUN_ISO := $(B)/jsos-userland.iso
+MEMORY ?= 2560M
+$(B)/jsos-userland.iso: $(B)/jsos.elf limine.conf $(LIMINE) $(INITRAMFS)
+	$(call make_iso,$(B)/jsos.elf,$(B)/iso-userland,$@,$(INITRAMFS))
+QEMU_RUN_IMAGE = $(QEMU_IMAGE) -initrd $(INITRAMFS)
+else
+RUN_ISO := $(B)/jsos.iso
+MEMORY ?= 512M
+QEMU_RUN_IMAGE = $(QEMU_IMAGE)
+endif
 
 # An xHCI controller with a keyboard and a tablet on it, and a (full speed)
 # hub with a mouse on it (not on riscv64: no interrupts there yet), in
@@ -426,8 +450,8 @@ serve-media:
 	python3 -m http.server -d ../media $(MEDIA_PORT)
 
 # The RTC keeps local time so the taskbar clock shows it.
-run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_ISO) -serial stdio -rtc base=localtime
+run: $(RUN_ISO) $(QEMU_FIRMWARE_FILES)
+	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(call qemu_cdrom,$(RUN_ISO)) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
@@ -463,7 +487,7 @@ $(B)/cases/%.elf: $(B)/cases/%.o $(RUNTIME_OBJS) linker.ld sections.ld
 	$(LINKER) $(LDFLAGS) -T linker.ld $(RUNTIME_OBJS) $< -o $@
 
 $(B)/cases/%.iso: $(B)/cases/%.elf limine.conf $(LIMINE)
-	$(call make_iso,$<,$(B)/cases/$*.isodir,$@)
+	$(call make_iso,$<,$(B)/cases/$*.isodir,$@,)
 
 $(B)/cases/%.status: $(B)/cases/%.iso $(QEMU_FIRMWARE_FILES)
 	timeout 60 $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_FIRMWARE) $(call qemu_cdrom,$<) -display none -serial file:$(B)/cases/$*.serial; \
