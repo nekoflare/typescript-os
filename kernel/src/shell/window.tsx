@@ -108,9 +108,9 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
 }
 
 /** An app's content, which only re-renders when its window's size does (or the theme, through context). */
-const AppContent = memo(function AppContent({ id, appId, width, height }: { id: number; appId: string; width: number; height: number }) {
+const AppContent = memo(function AppContent({ id, appId, arg, width, height }: { id: number; appId: string; arg?: string; width: number; height: number }) {
   const Component = app(appId).component;
-  return <Component id={id} width={width} height={height} />;
+  return <Component id={id} arg={arg} width={width} height={height} />;
 });
 
 // Props are plain values, so memo can tell when nothing changed: a window
@@ -136,7 +136,7 @@ function WindowFrame({ win, active, areaW, areaH }: Props) {
     if (!fixed) wm.maximize(win.id);
   };
   const inner = contentSize(theme.look, max, w, h);
-  const children = <AppContent id={win.id} appId={win.app} width={inner.w} height={inner.h} />;
+  const children = <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} />;
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
     if (e.button !== 0 || max) return;

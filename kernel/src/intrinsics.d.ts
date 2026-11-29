@@ -53,6 +53,8 @@ declare module "jsos:intrinsics" {
   export function fbIconFile(id: number): Uint8Array | undefined;
   /** Doom's shareware IWAD (kernel/platform/wad.c), a view of its bytes in .rodata (never write it). */
   export function doomWad(): Uint8Array;
+  /** Image file `id` (kernel/platform/images.c, src/image.ts's IMAGE_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
+  export function imageFile(id: number): Uint8Array | undefined;
   /** Marks [x0, x1) x [y0, y1) of the back buffer drawn, for fbPresent. */
   export function fbTouch(x0: number, y0: number, x1: number, y1: number): void;
   /** Copies what was drawn since the last present to the screen. */

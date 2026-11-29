@@ -33,7 +33,7 @@ LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls
-PLATFORM := boot libc fb font machine hw irq agent wad
+PLATFORM := boot libc fb font machine hw irq agent wad images
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))
@@ -223,7 +223,7 @@ fonts/windows/%.ttf: FORCE
 FORCE:
 $(B)/platform/font.o: $(SEGOE_FILES)
 
-$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad) $(wildcard ../runtime/src/*.h)
+$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/*) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 

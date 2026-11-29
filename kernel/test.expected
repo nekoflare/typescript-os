@@ -192,18 +192,24 @@ script: paint attributes dialog 350x196 at 501,393
 script: paint asks: Paint | Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 script: paint closed: true
+wm: open Image Viewer: czapek.png
+script: image viewer: picture 512x512 at 360,232, 512 × 512
+wm: close czapek.png - Image Viewer
 wm: open Packages
-script: packages window lists react-reconciler, js-chess-engine, ipaddr.js, react, restructure, scheduler, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
+script: packages window lists react-reconciler, js-chess-engine, ipaddr.js, fast-png, react, iobuffer, restructure, scheduler, fflate, zustand, @esbuild/linux-x64, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, csstype, esbuild, typescript
 wm: focus Command Prompt
 terminal: C:\HOME\ROOT>npm ls
 terminal: $ npm ls
 terminal: jsos-kernel@0.1 (bundled into the kernel)
-terminal: ├── react-reconciler@0.34.0  MIT, 443.3 KiB
+terminal: ├── react-reconciler@0.34.0  MIT, 443.4 KiB
 terminal: ├── js-chess-engine@1.0.3  MIT, 46 KiB
-terminal: ├── ipaddr.js@2.5.0  MIT, 27.8 KiB
+terminal: ├── ipaddr.js@2.5.0  MIT, 27.9 KiB
+terminal: ├── fast-png@8.0.0  MIT, 27 KiB
 terminal: ├── react@19.3.1  MIT, 19.8 KiB
+terminal: ├── iobuffer@6.0.1  MIT, 16.9 KiB
 terminal: ├── restructure@3.0.2  MIT, 16 KiB
 terminal: ├── scheduler@0.28.0  MIT, 10.7 KiB
+terminal: ├── fflate@0.8.3  MIT, 9.8 KiB
 terminal: └── zustand@5.1.0  MIT, 1.7 KiB
 terminal: 7 more build it: npm ls --all
 terminal: 

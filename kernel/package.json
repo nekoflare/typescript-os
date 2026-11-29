@@ -10,6 +10,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
+    "fast-png": "^8.0.0",
     "ipaddr.js": "^2.5.0",
     "js-chess-engine": "1.0.3",
     "react": "19.3",

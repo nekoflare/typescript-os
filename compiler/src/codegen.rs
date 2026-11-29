@@ -77,6 +77,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbIconFile", 1),
     // kernel/platform/wad.c
     ("doomWad", 0),
+    // kernel/platform/images.c
+    ("imageFile", 1),
     // kernel/platform/layout.cpp: Yoga
     ("layoutNew", 1),
     ("layoutFree", 1),

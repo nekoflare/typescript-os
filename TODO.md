@@ -83,6 +83,15 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] View Bitmap fills the Paint window, not the screen
 - [ ] `make test` also reported Monitor and About sticking out of their windows in the original look (before Paint too); it no longer does
 
+## Images and Image Viewer
+
+- [x] Pictures in the kernel (`kernel/images/`, embedded by `platform/images.c`, `imageFile(id)`; names in `src/image.ts`'s `IMAGE_FILES`), PNGs decoded in JS by fast-png (with fflate and iobuffer: jsosc needed nothing new) into premultiplied surfaces, shrunk by a box filter (`fitSurface`). The desktop shows each file as an icon with its 32x32 thumbnail; double-clicking opens Image Viewer (`shell/apps/imageview.tsx`) with it, fitted to the window (never enlarged), size in a status bar. Apps get what they were opened with as `arg` (`wm.open(app, arg)`)
+- [ ] PNG only: no JPEG (jpeg-js?), GIF (omggif?) or BMP yet
+- [ ] No filesystem: pictures are built into the kernel; adding one means editing images.c's `IMAGE_FILES` and image.ts's list. Nothing opens images from HTTP yet (like `aplay`)
+- [ ] tRNS color keys of gray/RGB PNGs are ignored (indexed ones work); APNG shows only its default image; gamma/ICC ignored
+- [ ] Viewer: no zoom, pan, next/previous, or checkerboard behind transparency; the box filter reruns on every resize step; thumbnails are decoded at desktop start (once, then cached)
+- [ ] The Image Viewer uses the Paint icon (no Windows 95 image-viewer icon in `kernel/icons/` yet)
+
 ## Minesweeper
 
 - [ ] Bitmaps come from 98.js's sprite sheet (winmine's, captured at 16 bits; colors snapped back); the frame is drawn from winmine's layout as remembered (3-pixel raised edge, 12-pixel margins, field at 12,55): compare with a real screenshot. Color off maps the bitmaps to black and white by rule, not from winmine's monochrome ones

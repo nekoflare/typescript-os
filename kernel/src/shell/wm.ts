@@ -15,12 +15,14 @@ export type Win = {
   h: number;
   minimized: boolean;
   maximized: boolean;
+  /** What the app was opened with (the image viewer: a file name). */
+  arg?: string;
 };
 
 export type WMState = { wins: Win[]; focus: number | null; nextId: number; area: { w: number; h: number } };
 
 export type WMAction =
-  | { type: "open"; app: string; title: string; w: number; h: number; single: boolean }
+  | { type: "open"; app: string; title: string; w: number; h: number; single: boolean; arg?: string }
   | { type: "close"; id: number }
   | { type: "focus"; id: number }
   | { type: "move"; id: number; x: number; y: number }
@@ -61,7 +63,7 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
       const h = Math.min(a.h, s.area.h - 40);
       const x = Math.min(140 + ((n * 36) % 300), s.area.w - w - 20);
       const y = Math.min(40 + ((n * 30) % 240), s.area.h - h - 20);
-      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false };
+      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false, arg: a.arg };
       return { ...s, wins: [...s.wins, win], focus: win.id, nextId: s.nextId + 1 };
     }
     case "close": {
@@ -100,7 +102,8 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
 }
 
 export type WM = {
-  open(app: string): void;
+  /** Opens app `app`, with `arg` for apps that open something (the image viewer: a file name). */
+  open(app: string, arg?: string): void;
   close(id: number): void;
   focus(id: number): void;
   move(id: number, x: number, y: number): void;
@@ -138,7 +141,7 @@ export function describe(a: WMAction, s: WMState): string | null {
   };
   switch (a.type) {
     case "open":
-      return `open ${a.title}`;
+      return a.arg === undefined ? `open ${a.title}` : `open ${a.title}: ${a.arg}`;
     case "close":
       return `close ${title(a.id)}`;
     case "minimize":

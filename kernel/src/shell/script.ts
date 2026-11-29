@@ -297,6 +297,10 @@ const STEPS: Step[] = [
   () => log("script", `paint asks: ${textByTestId("paint-message")}`),
   () => click("paint-msg-No"),
   () => log("script", `paint closed: ${findByTestId("win-paint") === null}`),
+  // A picture on the desktop, opened in the image viewer (decoded by fast-png).
+  () => doubleClick("icon-file-czapek.png"),
+  () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
+  () => click("win-imageview-close"),
   // Every npm package in the kernel, from the start menu and the terminal.
   ...fromMenu("packages"),
   () => {

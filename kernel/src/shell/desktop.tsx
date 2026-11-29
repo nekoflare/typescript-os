@@ -15,7 +15,8 @@ import { Screensaver } from "./screensaver";
 import { useSystem } from "../store";
 import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
-import type { IconName } from "../fb";
+import type { IconName, Surface } from "../fb";
+import { IMAGE_FILES, fitSurface, loadImage } from "../image";
 import { Window, frameSize } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
 import { WMContext, describe, wmReducer } from "./wm";
@@ -26,12 +27,19 @@ export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TA
 
 // ---- Desktop icons ----
 
-type IconProps = { id: string; title: string; icon: IconName; selected: boolean; onSelect: () => void; onOpen: () => void };
+/** `thumb` (at most 32x32) is drawn in place of the icon: an image file's picture. */
+type IconProps = { id: string; title: string; icon: IconName; thumb?: Surface; selected: boolean; onSelect: () => void; onOpen: () => void };
 
-function DesktopIcon({ id, title, icon, selected, onSelect, onOpen }: IconProps) {
+function DesktopIcon({ id, title, icon, thumb, selected, onSelect, onOpen }: IconProps) {
   const C = useColors();
   const { theme } = useTheme();
-  const label = title.length > 12 ? title.split(" ")[0] : title;
+  const label = title.length > 12 && title.includes(" ") ? title.split(" ")[0] : title;
+  const picture =
+    thumb === undefined ? null : (
+      <View style={{ width: 32, height: 32, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+        <View image={thumb} style={{ width: thumb.width, height: thumb.height }} />
+      </View>
+    );
   if (theme.look === "classic")
     return (
       <View
@@ -43,7 +51,7 @@ function DesktopIcon({ id, title, icon, selected, onSelect, onOpen }: IconProps)
         }}
         onDoubleClick={onOpen}
       >
-        <AppIcon icon={icon} size={32} select={selected ? 0x000080 : undefined} />
+        {picture ?? <AppIcon icon={icon} size={32} select={selected ? 0x000080 : undefined} />}
         <View style={{ paddingX: 2, backgroundColor: selected ? 0x000080 : undefined }}>
           <Text style={{ fontSize: 12, color: 0xffffff }}>{label}</Text>
         </View>
@@ -66,7 +74,7 @@ function DesktopIcon({ id, title, icon, selected, onSelect, onOpen }: IconProps)
       }}
       onDoubleClick={onOpen}
     >
-      <AppIcon icon={icon} size={32} />
+      {picture ?? <AppIcon icon={icon} size={32} />}
       <Text style={{ fontSize: 13, color: C.text }}>{label}</Text>
     </View>
   );
@@ -387,6 +395,15 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
   useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  // The image files, as desktop icons showing their pictures.
+  const thumbs = useMemo(
+    () =>
+      IMAGE_FILES.flatMap((name) => {
+        const img = loadImage(name);
+        return img === null ? [] : [{ name, thumb: fitSurface(img, 32, 32) }];
+      }),
+    [],
+  );
   const [saver, setSaver] = useState(false);
   const [popups, setPopups] = useState<Record<string, ReactNode>>({});
   const look = useRef(theme.look);
@@ -410,9 +427,9 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
       dispatch(a);
     };
     const wmApi: WM & { sync(s: WMState): void } = {
-      open: (id) => {
+      open: (id, arg) => {
         const a = app(id);
-        send({ type: "open", app: id, title: a.title, w: a.size[0], h: a.size[1], single: a.single });
+        send({ type: "open", app: id, title: a.title, w: a.size[0], h: a.size[1], single: a.single, arg });
       },
       close: (id) => send({ type: "close", id }),
       focus: (id) => send({ type: "focus", id }),
@@ -494,7 +511,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
               </View>
             )}
             <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, bottom: classic ? 6 : 14, flexWrap: "wrap", gap: classic ? 10 : 6 }}>
-              {APPS.filter((a) => a.id !== "settings" && a.id !== "fonts").map((a) => (
+              {APPS.filter((a) => a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview").map((a) => (
                 <DesktopIcon
                   key={a.id}
                   id={a.id}
@@ -520,6 +537,21 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
                   setSaver(true);
                 }}
               />
+              {thumbs.map(({ name, thumb }) => (
+                <DesktopIcon
+                  key={name}
+                  id={`file-${name}`}
+                  title={name}
+                  icon="paint"
+                  thumb={thumb}
+                  selected={selected === `file-${name}`}
+                  onSelect={() => setSelected(`file-${name}`)}
+                  onOpen={() => {
+                    setSelected(null);
+                    wm.open("imageview", name);
+                  }}
+                />
+              ))}
             </View>
             {state.wins
               .filter((w) => !w.minimized)
