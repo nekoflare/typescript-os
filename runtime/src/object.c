@@ -1136,6 +1136,14 @@ void jsos_define_ic(jsval o, jsval key, jsval v, uint64_t attrs, jsval *ic) {
   }
 }
 
+// An object literal of `n` plain properties from jsosc's tables: the keys
+// (static strings), their values, and a transition cache for each.
+jsval jsos_object_literal(jsos_cell *const *keys, const jsval *vals, uint64_t n, jsval *ics) {
+  jsval o = jsos_object_new();
+  for (uint64_t i = 0; i < n; i++) jsos_define_ic(o, js_from_cell(keys[i]), vals[i], JSOS_ATTR_DEFAULT, ics + 6 * i);
+  return o;
+}
+
 // o[k] with a key that isn't an index of an array or typed array (fastpath.rs).
 jsval jsos_get_keyed(jsval o, jsval k) {
   jsval v;

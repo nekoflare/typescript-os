@@ -261,6 +261,7 @@ const RUNTIME_DECLS: &[&str] = &[
     "declare i64 @jsos_array_new(i64)",
     "declare void @jsos_array_init(i64, i64, i64)",
     "declare i64 @jsos_array_from(ptr, i64)",
+    "declare i64 @jsos_object_literal(ptr, ptr, i64, ptr)",
     "declare i64 @jsos_arguments_new(i64, ptr)",
     "declare i64 @jsos_rest_array(i64, ptr, i64)",
     "declare i64 @jsos_get(i64, i64)",
@@ -1045,7 +1046,7 @@ pub struct Compiler<'s> {
     next_fn: usize,
     /// Inline caches made so far (`@.ic.N`, one per `o.name` site).
     next_ic: usize,
-    /// Constant element tables of array literals (`@.elems.N`).
+    /// Constant tables of array and object literals (`@.elems.N`, `@.keys.N`).
     next_elems: usize,
     arch: Arch,
     /// Compiling one module of several (see "modules"): its ID, and whether
@@ -4119,6 +4120,9 @@ impl<'s> Compiler<'s> {
     }
 
     fn object_literal(&mut self, cx: &mut FnCtx, o: &ObjectExpression) -> Result<String> {
+        if let Some(obj) = self.object_literal_table(cx, o)? {
+            return Ok(obj);
+        }
         let obj = cx.fb.value("call i64 @jsos_object_new()");
         for prop in &o.properties {
             let p = match prop {
@@ -4161,6 +4165,68 @@ impl<'s> Compiler<'s> {
             }
         }
         Ok(obj)
+    }
+
+    /// An object literal of plain `key: value` properties with static keys
+    /// (a few at least): the values are evaluated in order into an array
+    /// (or are a constant table), and one call defines them all, from a
+    /// table of the keys, each through a transition cache of its own. Doom's
+    /// tables of thousands of records were a call and a key per property.
+    fn object_literal_table(&mut self, cx: &mut FnCtx, o: &ObjectExpression) -> Result<Option<String>> {
+        let proto: Vec<u16> = "__proto__".encode_utf16().collect();
+        let mut props = vec![];
+        for prop in &o.properties {
+            let ObjectPropertyKind::ObjectProperty(p) = prop else { return Ok(None) };
+            if p.method || p.kind != PropertyKind::Init {
+                return Ok(None);
+            }
+            match static_key(&p.key) {
+                Some(units) if units != proto => props.push((units, &p.value)),
+                _ => return Ok(None),
+            }
+        }
+        // A value array live across a suspension isn't worth the trouble.
+        if props.len() < 4 || cx.coro.is_some() {
+            return Ok(None);
+        }
+        let n = props.len();
+        let id = self.next_elems;
+        self.next_elems += 1;
+        let keys: Vec<String> = props.iter().map(|(units, _)| format!("ptr {}", self.module.js_string(units))).collect();
+        self.module.add_global(format!("@.keys.{id} = private unnamed_addr constant [{n} x ptr] [{}], align 8", keys.join(", ")));
+        let u = c(UNDEFINED);
+        let ic = format!("[6 x i64] [i64 {u}, i64 0, i64 {u}, i64 0, i64 0, i64 0]");
+        let ics = vec![ic.as_str(); n].join(", ");
+        self.module.add_global(format!("@.ics.{id} = internal thread_local(localexec) global [{n} x [6 x i64]] [{ics}], align 8"));
+        let is_global = |name: &str, s: Span| cx.resolve(name, s).is_none();
+        let consts: Option<Vec<u64>> = props
+            .iter()
+            .map(|(_, v)| match constant::value(v, &is_global)? {
+                constant::Const::Number(x) => Some(number_bits(x)),
+                constant::Const::Bool(b) => Some(if b { TRUE } else { FALSE }),
+                constant::Const::Null => Some(NULL),
+                constant::Const::Undefined => Some(UNDEFINED),
+                constant::Const::Str(_) => None,
+            })
+            .collect();
+        let vals = match consts {
+            Some(consts) => {
+                let items: Vec<String> = consts.iter().map(|&b| format!("i64 {}", imm(b))).collect();
+                let name = format!("@.vals.{id}");
+                self.module.add_global(format!("{name} = private unnamed_addr constant [{n} x i64] [{}], align 8", items.join(", ")));
+                name
+            }
+            None => {
+                let arr = cx.fb.alloca_array("props", n);
+                for (i, (units, v)) in props.iter().enumerate() {
+                    let v = self.expr_named(cx, v, &String::from_utf16_lossy(units))?;
+                    let slot = cx.fb.value(&format!("getelementptr [{n} x i64], ptr {arr}, i64 0, i64 {i}"));
+                    cx.fb.emit(&format!("store i64 {v}, ptr {slot}"));
+                }
+                arr
+            }
+        };
+        Ok(Some(cx.fb.value(&format!("call i64 @jsos_object_literal(ptr @.keys.{id}, ptr {vals}, i64 {n}, ptr @.ics.{id})"))))
     }
 
     /// Evaluate a property key: (value, its code units if it is static).

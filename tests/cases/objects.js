@@ -81,3 +81,24 @@ print(keep.label + " " + keep.last);
 // String() and Number()
 print(String() === "" && Number() === 0);
 print(String([1, [2]]) + Number("0x10") + Number([7]));
+
+// Literals of plain properties come from tables of keys and values
+const recs = [];
+for (let i = 0; i < 3; i++) recs.push({ id: i, name: "r" + i, ok: i > 0, w: i * 1.5, sub: { k: i, l: 0, m: 0, n: 0 } });
+print(recs.map((r) => r.id + r.name + r.ok + r.w + r.sub.k).join(" "));
+const withMethod = { a: 1, b: 2, c: 3, m() { return this.a + this.c; } };
+print(withMethod.m());
+const fixed = () => ({ a: 1, b: -2, c: null, d: undefined, e: true });
+const f1 = fixed(), f2 = fixed();
+f1.a = 10;
+print(JSON.stringify(f1) + " " + JSON.stringify(f2) + " " + ("d" in f2) + " " + Object.keys(f2).join(""));
+let order = "";
+const t = (s, v) => ((order += s), v);
+const dup2 = { x: t("1", 1), y: t("2", 2), x: t("3", 3), z: t("4", 4), w: t("5", 5) };
+print(order + " " + Object.keys(dup2).join("") + " " + dup2.x);
+const named = { p: 1, q: 2, r: 3, fn: function () {}, arrow: () => 0 };
+print(named.fn.name + " " + named.arrow.name);
+const desc = Object.getOwnPropertyDescriptor({ a: 1, b: 2, c: 3, d: 4 }, "c");
+print(desc.value + " " + desc.writable + " " + desc.enumerable + " " + desc.configurable);
+gc();
+print(recs[2].name + f2.b);
