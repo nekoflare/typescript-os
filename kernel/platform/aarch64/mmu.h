@@ -22,6 +22,8 @@ enum {
 // mapped are left as they are. Tables come from the boot pool, then from
 // jsos_aarch64_table_alloc once that's set. 0, or -1 if out of tables.
 int jsos_aarch64_map(uint64_t va, uint64_t pa, uint64_t len, int mem);
+// The same for RAM, read-only and executable.
+int jsos_aarch64_map_code(uint64_t va, uint64_t pa, uint64_t len);
 // A zeroed, page-aligned page in the direct map (the platform allocator's):
 // for page tables once the boot pool is used up. 0 until the port sets it.
 extern void *(*jsos_aarch64_table_alloc)(void);

@@ -52,6 +52,10 @@ impl Target {
             f.push("-march=x86-64-v3".into());
         } else {
             f.extend([format!("--target={}-unknown-linux-gnu", self.arch), "-ffreestanding".into(), "-fno-math-errno".into(), "-fno-stack-protector".into()]);
+            if self.arch == "aarch64" {
+                // libgcc, which clang may find and count on, isn't linked.
+                f.push("-mno-outline-atomics".into());
+            }
         }
         f
     }

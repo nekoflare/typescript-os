@@ -135,6 +135,11 @@ int jsos_aarch64_map(uint64_t va, uint64_t pa, uint64_t len, int mem) {
   return map(table_virt(jsos_boot_regs.ttbr1), va, pa, len, mem_attrs(mem));
 }
 
+int jsos_aarch64_map_code(uint64_t va, uint64_t pa, uint64_t len) {
+  if (pa >> pa_bits) return -1;
+  return map(table_virt(jsos_boot_regs.ttbr1), va, pa, len, KERNEL_TEXT);
+}
+
 void jsos_aarch64_flush_tlb(void) { __asm__ volatile("dsb ishst; tlbi vmalle1; dsb ish; isb" ::: "memory"); }
 
 // ---------------------------------------------------------------- stage one

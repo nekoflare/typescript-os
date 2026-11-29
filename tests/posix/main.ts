@@ -1,10 +1,14 @@
-// Runs programs (PROGRAMS: a directory; NAMES: which) in the POSIX kernel on
-// the host, interpreted and by the JIT, and prints what they print and how
-// they end. compiler/tests/posix.rs builds and runs it.
-import { bootOption, execCall, execMemory, imageFile, print, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+// Runs programs (those the file NAMES lists, all in the current directory)
+// in the POSIX kernel on Linux, interpreted and by the JIT, and prints what
+// they print and how they end. compiler/tests/posix.rs builds and runs it.
+import { execCall, execMemory, execSync, imageFile, print, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix } from "../../kernel/src/posix/kernel";
 import { RegularFile } from "../../kernel/src/posix/vfs";
 import { Jit } from "../../kernel/src/riscv/jit";
+import { A64 } from "../../kernel/src/riscv/jit-a64";
+import { X64 } from "../../kernel/src/riscv/jit-x64";
+
+const names = String.fromCharCode(...imageFile("NAMES")!).split("\n").filter((n) => n !== "");
 
 function run(how: string): void {
   let jit: Jit | null = null;
@@ -20,16 +24,23 @@ function run(how: string): void {
     },
     null,
   );
-  // (Little room for code: it's thrown away now and then.)
-  if (how === "jit") jit = new Jit(execMemory(256 << 10)!, posix.kernel.pool.memory, execCall);
-  for (const name of bootOption("NAMES")!.split(" ")) {
-    const file = imageFile(`${bootOption("PROGRAMS")}/${name}`)!;
-    posix.root.root.insert(name, new RegularFile(posix.root, 0o755, 0, 0, file));
+  if (how === "jit") {
+    // (Little room for code: it's thrown away now and then.)
+    const code = execMemory(256 << 10)!;
+    const guest = posix.kernel.pool.memory;
+    jit =
+      __JSOS_ARCH__ === "aarch64"
+        ? new Jit(code, guest, new A64(), execCall, (offset, bytes) => {
+            const lo = code.lo + offset;
+            execSync(lo >>> 0, code.hi + (lo >= 4294967296 ? 1 : 0), bytes);
+          })
+        : new Jit(code, guest, new X64(), execCall);
   }
-  for (const name of bootOption("NAMES")!.split(" ")) {
+  for (const name of names) posix.root.root.insert(name, new RegularFile(posix.root, 0o755, 0, 0, imageFile(name)!));
+  for (const name of names) {
     const tty = posix.openTerminal(24, 80);
     const p = posix.start(`/${name}`, [name], [], tty);
-    const end = timeNow() + 20000;
+    const end = timeNow() + 60000;
     let out = "";
     while (p.status === null && timeNow() < end) {
       posix.kernel.step(10);
@@ -41,5 +52,6 @@ function run(how: string): void {
     posix.closeTerminal(tty);
   }
 }
-run("interpreted");
+// (The interpreter is the same everywhere, and slow under qemu.)
+if (__JSOS_ARCH__ === "x86_64") run("interpreted");
 run("jit");

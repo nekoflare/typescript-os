@@ -54,6 +54,13 @@ jsval jsos_intrinsic_execMemory(jsval vbytes) {
   return memory(p, n, seen);
 }
 
+// execSync(lo, hi, bytes): the code at hi:lo was written: what's run there is
+// what was, from now on.
+jsval jsos_intrinsic_execSync(jsval vlo, jsval vhi, jsval vbytes) {
+  jsos_arch_exec_sync((uint64_t)jsos_to_uint32(vhi) << 32 | jsos_to_uint32(vlo), jsos_to_uint32(vbytes));
+  return JS_UNDEFINED;
+}
+
 // execCall(lo, hi, argLo, argHi): calls the code at hi:lo as
 // int32_t f(void *arg); what it returned.
 jsval jsos_intrinsic_execCall(jsval vlo, jsval vhi, jsval alo, jsval ahi) {

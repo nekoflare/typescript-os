@@ -109,6 +109,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     // kernel/platform/exec.c
     ("rawMemory", 1),
     ("execMemory", 1),
+    ("execSync", 3),
     ("execCall", 4),
     ("initramfs", 0),
     ("dmaBarrier", 0),

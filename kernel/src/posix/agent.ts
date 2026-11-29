@@ -1,10 +1,12 @@
 // The POSIX agent: the kernel of userland's programs (kernel.ts), in an
 // agent of its own, so that it neither delays the desktop nor is delayed by
 // its collections. Started by service.ts when the first terminal opens.
-import { execCall, execMemory, initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+import { execCall, execMemory, execSync, initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
 import { Jit } from "../riscv/jit";
+import { A64 } from "../riscv/jit-a64";
+import { X64 } from "../riscv/jit-x64";
 import { PAGE } from "../riscv/pool";
 import type { FromPosix, ToPosix } from "./protocol";
 
@@ -39,7 +41,15 @@ const posix = new Posix(
   },
   initramfs() ?? null,
 );
-const jit = code === undefined ? null : new Jit(code, posix.kernel.pool.memory, execCall);
+const jit =
+  code === undefined
+    ? null
+    : __JSOS_ARCH__ === "aarch64"
+      ? new Jit(code, posix.kernel.pool.memory, new A64(), execCall, (offset, bytes) => {
+          const lo = code.lo + offset;
+          execSync(lo >>> 0, code.hi + (lo >= 4294967296 ? 1 : 0), bytes);
+        })
+      : new Jit(code, posix.kernel.pool.memory, new X64(), execCall);
 posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
 
 const ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash", "TERM=xterm-256color", "LANG=C.UTF-8"];

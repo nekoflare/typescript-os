@@ -170,6 +170,9 @@ uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
   return EXEC_BASE + phys;
 }
 
+// Caches and pipelines find out by themselves.
+void jsos_arch_exec_sync(uint64_t at, uint64_t bytes) { (void)at, (void)bytes; }
+
 // ---------------------------------------------------------------- interrupts
 
 static int tsc_deadline;  // CPUID.1:ECX.24: the LAPIC timer can fire at a TSC value

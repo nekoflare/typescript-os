@@ -116,6 +116,8 @@ declare module "jsos:intrinsics" {
   export function rawMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
   /** The same for code, which runs at the address given; undefined where generated code can't run. */
   export function execMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
+  /** Makes `bytes` of code written to execMemory's memory what's run at hi:lo (it needn't be everywhere). */
+  export function execSync(lo: number, hi: number, bytes: number): void;
   /** Calls code at hi:lo as `int32_t f(void *arg)`. */
   export function execCall(lo: number, hi: number, argLo: number, argHi: number): number;
   /** The initramfs the bootloader loaded, a view of it (never write it). */
