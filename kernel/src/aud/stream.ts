@@ -62,6 +62,24 @@ export class AudioStream {
     this.s.muted = m;
   }
 
+  /** Paused: it stops where it is (after the few ms already sent to the hardware) and goes on from there. */
+  get paused(): boolean {
+    return this.s.paused;
+  }
+  set paused(p: boolean) {
+    this.s.paused = p;
+  }
+
+  /** Seconds of it heard so far (by the output's clock). */
+  get position(): number {
+    return this.s.heard / this.s.mixer.format.rate;
+  }
+
+  /** Seconds written and not yet heard (0: it has run dry). */
+  get buffered(): number {
+    return this.s.buffered / this.s.mixer.format.rate;
+  }
+
   /** Queues samples (whole frames), then waits while there's more than ~200 ms queued. */
   async write(samples: Int16Array | Float32Array): Promise<void> {
     this.s.queue(samples);
@@ -79,42 +97,18 @@ export class AudioStream {
   }
 }
 
-/** cos and sin of x (|x| <= pi), by their Taylor series: the runtime has no Math.sin yet (TODO.md). */
-function cosSin(x: number): [number, number] {
-  let c = 0, s = 0, term = 1;
-  for (let k = 0; k < 30; k++) {
-    // term is x^k / k!
-    if (k % 4 === 0) c += term;
-    else if (k % 4 === 1) s += term;
-    else if (k % 4 === 2) c -= term;
-    else s -= term;
-    term *= x / (k + 1);
-  }
-  return [c, s];
-}
-
 /**
  * A sine wave: `ms` milliseconds of `hz` at `volume` (0 to 1), as mono
- * samples at `rate`, faded in and out over 5 ms (no clicks). A phasor
- * turned by the step each sample, renormalized now and then.
+ * samples at `rate`, faded in and out over 5 ms (no clicks).
  */
 export function sine(hz: number, ms: number, rate = 48000, volume = 0.5): Float32Array {
   const n = Math.round((rate * ms) / 1000);
   const fade = Math.min(n >> 1, Math.round(rate * 0.005));
   const out = new Float32Array(n);
-  const [dc, ds] = cosSin((2 * Math.PI * Math.min(hz, rate / 2)) / rate);
-  let re = 1, im = 0;
+  const step = (2 * Math.PI * Math.min(hz, rate / 2)) / rate;
   for (let i = 0; i < n; i++) {
     const env = i < fade ? i / fade : i >= n - fade ? (n - 1 - i) / fade : 1;
-    out[i] = im * volume * env;
-    const r = re * dc - im * ds;
-    im = re * ds + im * dc;
-    re = r;
-    if ((i & 1023) === 1023) {
-      const m = Math.sqrt(re * re + im * im);
-      re /= m;
-      im /= m;
-    }
+    out[i] = Math.sin(step * i) * volume * env;
   }
   return out;
 }

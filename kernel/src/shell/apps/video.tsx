@@ -1,8 +1,9 @@
 // Video Player: a WebM over HTTP (src/media/webm.ts), its VP8 video decoded
 // by jsvpx (src/media/vp8.ts) and shown at the timestamps the file gives,
-// as it downloads. Fitted to the window, keeping its shape. No sound yet:
-// the audio track (Vorbis or Opus) is skipped. Space or a click pauses,
-// R starts over.
+// as it downloads. Fitted to the window, keeping its shape. Vorbis sound
+// (src/media/vorbis.ts) plays on the default output, and while it does its
+// clock is the video's: what's been heard says which frame is due. Opus
+// isn't supported yet. Space or a click pauses, R starts over.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { timeNow } from "jsos:intrinsics";
 import { newSurface } from "../../fb";
@@ -14,6 +15,8 @@ import { WebmDemuxer } from "../../media/webm";
 import type { WebmPacket, WebmTrack } from "../../media/webm";
 import { Vp8Decoder, yuvToSurface } from "../../media/vp8";
 import type { VpxImage } from "../../media/vp8";
+import { VorbisDecoder, vorbisToStereo } from "../../media/vorbis";
+import { AudioStream } from "../../aud/stream";
 import { formatUrl, get } from "../../net/http";
 import type { TcpSocket } from "../../net/socket";
 import type { AppProps } from "../apps";
@@ -25,7 +28,7 @@ import { useWM } from "../wm";
 const BAR_H = 34;
 /** `make serve-media` serves ../media/ here. */
 const MEDIA = "http://10.0.2.2:8642/";
-const SAMPLES = ["test-vp8.webm"];
+const SAMPLES = ["test-vp8.webm", "bad-apple.webm"];
 /** Frames decoded at most per timer callback when behind, so the desktop still gets time. */
 const MAX_CATCHUP = 4;
 
@@ -43,6 +46,17 @@ class Player {
   audio: WebmTrack | null = null;
   duration: number | null = null;
   packets: WebmPacket[] = [];
+  /** The sound: its packets, decoder and stream, the next packet to decode, the media time its stream starts at. */
+  private audioPackets: WebmPacket[] = [];
+  private vorbis: VorbisDecoder | null = null;
+  private sound: AudioStream | null = null;
+  private audioNext = 0;
+  private audioBase = 0;
+  private pumping = false;
+  /** Bumped on a restart, so a pump from before stops. */
+  private generation = 0;
+  /** What the status bar says of the sound: "Vorbis 48 kHz", or why there's none. */
+  soundNote = "";
   loaded = false;
   bytes = 0;
   phase: Phase = "connecting";
@@ -98,7 +112,10 @@ class Player {
       if (this.phase === "buffering") this.tick();
       this.onStatus();
     } catch (e) {
-      if (!this.closed) this.fail(e instanceof Error ? e.message : String(e));
+      if (this.closed) return;
+      const msg = e instanceof Error ? e.message : String(e);
+      const hint = msg === "Connection refused" || msg === "Connection timed out" ? ` (is make serve-media running? it serves ${MEDIA})` : "";
+      this.fail(msg + hint);
     }
   }
 
@@ -110,17 +127,96 @@ class Player {
       this.track = v;
       this.audio = demux.tracks.find((t) => t.type === "audio") ?? null;
       this.duration = demux.duration;
-      log("video", `${this.url}: ${v.video?.width}x${v.video?.height} ${v.codec}${this.audio ? `, ${this.audio.codec} audio (not played)` : ""}`);
+      this.setUpSound();
+      log("video", `${this.url}: ${v.video?.width}x${v.video?.height} ${v.codec}${this.audio ? `, ${this.audio.codec} audio: ${this.soundNote}` : ""}`);
       this.onTracks();
     }
-    const n = this.track?.number;
-    for (const p of packets) if (p.track === n) this.packets.push(p);
+    const n = this.track?.number, a = this.vorbis !== null ? this.audio?.number : undefined;
+    for (const p of packets) {
+      if (p.track === n) this.packets.push(p);
+      else if (p.track === a) this.audioPackets.push(p);
+    }
     if (this.phase === "connecting" && this.packets.length) {
       this.phase = "playing";
       this.origin = timeNow() - this.packets[0].time * 1000;
       this.since = timeNow();
+      this.startSound();
       this.tick();
     } else if (this.phase === "buffering" && this.next < this.packets.length) this.tick();
+    if (this.sound !== null) void this.pump();
+  }
+
+  /** A decoder for the audio track, if it's one we play. */
+  private setUpSound(): void {
+    const t = this.audio;
+    if (t === null) return;
+    if (t.codec !== "A_VORBIS") {
+      this.soundNote = `no sound (${t.codec === "A_OPUS" ? "Opus" : t.codec} isn't supported yet)`;
+      return;
+    }
+    try {
+      if (t.codecPrivate === null) throw new Error("the track has no headers");
+      this.vorbis = VorbisDecoder.fromXiphLaced(t.codecPrivate);
+      const ch = this.vorbis.channels;
+      this.soundNote = `Vorbis ${Math.round(this.vorbis.rate / 100) / 10} kHz${ch === 1 ? " mono" : ch === 2 ? "" : ` ${ch} ch`}`;
+    } catch (e) {
+      this.soundNote = `no sound (${e instanceof Error ? e.message : String(e)})`;
+    }
+  }
+
+  /** A stream for the sound, from its first packet. */
+  private startSound(): void {
+    const v = this.vorbis;
+    if (v === null) return;
+    this.sound?.close();
+    this.sound = null;
+    this.generation++;
+    try {
+      this.sound = AudioStream.open({ rate: v.rate, channels: Math.min(2, v.channels) });
+    } catch (e) {
+      this.soundNote = `no sound (${e instanceof Error ? e.message : String(e)})`;
+      this.vorbis = null;
+      return;
+    }
+    v.reset();
+    this.audioNext = 0;
+  }
+
+  /** Decodes the sound and writes it to its stream, as far as there are packets (write() waits while it's ~200 ms ahead). */
+  private async pump(): Promise<void> {
+    if (this.pumping) return;
+    this.pumping = true;
+    const gen = this.generation;
+    try {
+      while (!this.closed && gen === this.generation && this.sound !== null && this.vorbis !== null) {
+        const p = this.audioPackets[this.audioNext];
+        if (p === undefined) break;
+        if (this.audioNext === 0) this.audioBase = p.time;
+        this.audioNext++;
+        const pcm = vorbisToStereo(this.vorbis.decode(p.data), this.vorbis.channels);
+        if (pcm.length) await this.sound.write(pcm);
+      }
+    } catch (e) {
+      // A restart closes the stream under a write; anything else ends the sound.
+      if (!this.closed && gen === this.generation) {
+        this.soundNote = `no sound (${e instanceof Error ? e.message : String(e)})`;
+        log("video", `${this.url}: ${this.soundNote}`);
+        this.sound?.close();
+        this.sound = null;
+        this.onStatus();
+      }
+    } finally {
+      this.pumping = false;
+    }
+    // Packets may have come, or a restart begun, while the last write waited.
+    if (!this.closed && this.sound !== null && this.audioPackets[this.audioNext] !== undefined) void this.pump();
+  }
+
+  /** While the sound plays, its clock is the video's: the origin follows what's been heard. */
+  private followSound(): void {
+    const s = this.sound;
+    if (s === null || this.audioNext === 0 || s.buffered <= 0) return;
+    this.origin = timeNow() - (this.audioBase + s.position) * 1000;
   }
 
   private fail(msg: string): void {
@@ -142,6 +238,7 @@ class Player {
       this.onStatus();
     }
     if (this.phase !== "playing") return;
+    this.followSound();
     for (let decoded = 0; ; ) {
       if (this.next >= this.packets.length) {
         if (this.loaded) {
@@ -200,8 +297,10 @@ class Player {
       this.stoppedAt = timeNow();
       clearTimeout(this.timer);
       this.fps = 0;
+      if (this.sound !== null) this.sound.paused = true;
     } else if (this.phase === "paused") {
       this.phase = "playing";
+      if (this.sound !== null) this.sound.paused = false;
       this.origin += timeNow() - this.stoppedAt;
       this.shown = 0;
       this.since = timeNow();
@@ -221,6 +320,8 @@ class Player {
     this.since = timeNow();
     this.origin = timeNow() - this.packets[0].time * 1000;
     this.phase = "playing";
+    this.startSound();
+    if (this.sound !== null) void this.pump();
     this.tick();
     this.onStatus();
   }
@@ -228,6 +329,7 @@ class Player {
   close(): void {
     this.closed = true;
     clearTimeout(this.timer);
+    this.sound?.close();
     this.sock?.abort("Closed");
   }
 }
@@ -317,7 +419,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
             v !== undefined ? `${v.width} × ${v.height} VP8` : "",
             s.phase === "playing" ? `${s.fps} FPS` : s.phase === "buffering" ? "Buffering..." : s.phase === "paused" ? "Paused" : "Ended",
             s.dropped ? `${s.dropped} dropped` : "",
-            player.audio !== null ? "no sound yet" : "",
+            player.soundNote,
           ]
             .filter((x) => x !== "")
             .join("  ·  ");

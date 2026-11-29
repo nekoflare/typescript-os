@@ -128,7 +128,7 @@ export class WebmDemuxer {
         const nb = new Uint8Array(cap);
         nb.set(this.buf.subarray(this.pos, this.len));
         this.buf = nb;
-      } else this.buf.copyWithin(0, this.pos, this.len);
+      } else this.buf.set(this.buf.subarray(this.pos, this.len)); // copyWithin, which the runtime lacks (set overlaps safely)
       this.base += this.pos;
       this.len = live;
       this.pos = 0;

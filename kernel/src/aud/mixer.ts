@@ -38,9 +38,15 @@ export class MixerStream {
   /** Its own volume (0 to 1, more amplifies), and muted. */
   volume = 1;
   muted = false;
+  /** Paused: nothing more of it is mixed (what already was, ~AHEAD_MS, still plays). */
+  paused = false;
   closed = false;
   /** Frames it has queued in all (at the output's rate), and played. */
   queuedFrames = 0;
+  /** Frames of it mixed so far, and where they went: (absolute frame, its frame, count) triples, until played. */
+  private mixedFrames = 0;
+  private spans: number[] = [];
+  private heardBefore = 0;
   private chunks: Float32Array[] = [];
   /** How far into chunks[0] (in samples). */
   private cursor = 0;
@@ -136,8 +142,25 @@ export class MixerStream {
     return this.chunks.length === 0 && this.mixer.played >= this.endFrame;
   }
 
+  /** Frames of it the hardware has played (at the output's rate): where in it the listener is. */
+  get heard(): number {
+    const played = this.mixer.playedNow();
+    const sp = this.spans;
+    while (sp.length && sp[0] + sp[2] <= played) {
+      this.heardBefore = sp[1] + sp[2];
+      sp.splice(0, 3);
+    }
+    return sp.length && played > sp[0] ? sp[1] + (played - sp[0]) : this.heardBefore;
+  }
+
+  /** Frames queued or mixed and not yet heard. */
+  get buffered(): number {
+    return this.pending + this.mixedFrames - this.heard;
+  }
+
   /** Adds `n` frames of it into acc (from the frame `at`), scaled by its volume. */
   mixInto(acc: Float32Array, n: number, at: number): void {
+    if (this.paused) return;
     const ch = this.mixer.format.channels;
     const gain = this.muted ? 0 : this.volume;
     let i = 0;
@@ -153,7 +176,11 @@ export class MixerStream {
         this.cursor = 0;
       }
     }
-    if (i > 0) this.endFrame = at + i / ch;
+    if (i > 0) {
+      this.endFrame = at + i / ch;
+      this.spans.push(at, this.mixedFrames, i / ch);
+      this.mixedFrames += i / ch;
+    }
   }
 
   /** After a fill: wakes writers with room and drainers that are done. */
@@ -226,6 +253,12 @@ export class Mixer {
   get streamCount(): number {
     return this.streams.length;
   }
+  /** Frames the hardware has played by now: as of the last fill, plus the time since (no further than what's written). */
+  playedNow(): number {
+    if (this.ring === null) return this.played;
+    return Math.min(this.written, this.played + ((timeNow() - this.lastTime) * this.format.rate) / 1000);
+  }
+
   /** Its latency: how far ahead of the hardware it writes, in ms. */
   get latencyMs(): number {
     return (this.ahead * 1000) / this.format.rate;
