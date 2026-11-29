@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# Reads the sampling profile `make perf` leaves in build/perf.txt ("profile:
+# Reads the sampling profile `make perf` leaves in build/profile.txt (QEMU's
+# debug console; build/perf.txt, serial, on machines without one) ("profile:
 # rip ret1 ret2 ..." lines, from profileDump: where the CPU was and the
 # return addresses up the stack) and prints where the time went: by part of
 # the kernel (the compiled TypeScript, the C runtime, Yoga, the rest of the
@@ -12,12 +13,35 @@
 # asked the GC, and by compiled TypeScript function (self and inclusive).
 # Run from kernel/ after make perf:
 #   python3 tools/profile.py [-n how many, default 30] [--callers NAME ...] [--alloc]
+import os
 import argparse
 import bisect
 import collections
 import glob
 import subprocess
 import sys
+
+
+KERNEL_BASE = 0xFFFFFFFF80000000
+
+
+def addr(t):
+    """A dumped address: 0x... as it is, else a hex offset from the kernel's base."""
+    return int(t, 16) if t.startswith("0x") else KERNEL_BASE + int(t, 16)
+
+
+def counted(f):
+    """A dumped row's repeat count ("N*" first, from merging identical rows) and its fields."""
+    if f and f[0].endswith("*"):
+        return int(f[0][:-1]), f[1:]
+    return 1, f
+
+
+def dump_lines():
+    """The dump's lines: build/profile.txt (the debug console) and build/perf.txt (serial)."""
+    for path in ("build/profile.txt", "build/perf.txt"):
+        if os.path.exists(path):
+            yield from open(path, errors="replace")
 
 ap = argparse.ArgumentParser()
 ap.add_argument("-n", type=int, default=30)
@@ -63,7 +87,7 @@ KINDS = {1: "values", 2: "bytes", 3: "string (latin-1)", 4: "string (utf-16)", 5
 def alloc_report():
     samples = []  # (kind, size, weight in marks, stack of names)
     every = lost = 0
-    for line in open("build/perf.txt", errors="replace"):
+    for line in dump_lines():
         if not line.startswith("alloc: "):
             continue
         f = line.split()[1:]
@@ -71,8 +95,10 @@ def alloc_report():
             v = int(f[1], 16)
             every, lost = (v, lost) if f[0] == "every" else (every, v)
             continue
+        count, f = counted(f)
         kind, size, marks = (int(x, 16) for x in f[:3])
-        names = [name_at(int(a, 16) - 1) for a in f[3:]]
+        marks *= count
+        names = [name_at(addr(a) - 1) for a in f[3:]]
         # Drop the sampler and the GC itself.
         while names and (names[0] in ("alloc_sample", "sample", "jsos_gc_alloc") or part(names[0]) == "platform"):
             names.pop(0)
@@ -122,16 +148,18 @@ if args.alloc:
 
 stacks = []
 lost = 0
-for line in open("build/perf.txt", errors="replace"):
+for line in dump_lines():
     if not line.startswith("profile: "):
         continue
     f = line.split()[1:]
     if f[0] == "lost":
         lost = int(f[1], 16)
         continue
-    addrs = [int(a, 16) for a in f]
+    count, f = counted(f)
+    addrs = [addr(a) for a in f]
     # Return addresses point after the call: look up the byte before.
-    stacks.append([name_at(addrs[0])] + [name_at(a - 1) for a in addrs[1:]])
+    stack = [name_at(addrs[0])] + [name_at(a - 1) for a in addrs[1:]]
+    stacks.extend([stack] * count)
 
 total = len(stacks)
 if not total:

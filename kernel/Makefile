@@ -375,7 +375,7 @@ test: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
 
 # The scripted session without the repaint checks, and where its time went.
 perf: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
-	timeout 120 $(QEMU_TEST) -fw_cfg name=opt/jsos/perf,string=1 -display none -serial file:$(B)/perf.txt; \
+	timeout 120 $(QEMU_TEST) -fw_cfg name=opt/jsos/perf,string=1 -display none -serial file:$(B)/perf.txt -debugcon file:$(B)/profile.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/perf.txt; exit 1; }
 	grep '^perf:' $(B)/perf.txt
 

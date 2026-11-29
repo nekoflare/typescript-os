@@ -293,41 +293,134 @@ void jsos_profile_start(uint64_t period) {
   arm(rdtsc() + period);
 }
 
+// The dump is megabytes of text: when QEMU has a debug console on port
+// 0xE9 (make perf: -debugcon file:build/profile.txt) it goes there in big
+// pieces with rep outsb, which KVM hands QEMU a page at a time; on serial
+// every byte is a VM exit (a 15 MB dump took minutes).
+static char dump_buf[65536 + 1];
+static size_t dump_len;
+static int debugcon;
+
+static void dump_flush(void) {
+  if (!dump_len) return;
+  if (debugcon) {
+    const char *p = dump_buf;
+    size_t n = dump_len;
+    __asm__ volatile("rep outsb" : "+S"(p), "+c"(n) : "d"((uint16_t)0xE9) : "memory");
+  } else {
+    dump_buf[dump_len] = 0;
+    jsos_serial_puts(dump_buf);
+  }
+  dump_len = 0;
+}
+
+static void dump(const char *line) {
+  size_t n = 0;
+  while (line[n]) n++;
+  if (dump_len + n > sizeof dump_buf - 1) dump_flush();
+  for (size_t i = 0; i < n; i++) dump_buf[dump_len++] = line[i];
+}
+
+// The dump is smaller with identical stacks once each, with a count, and
+// addresses in the kernel as hex offsets from its base (tools/profile.py
+// reads both forms): sort the rows (heapsort, on an index), then merge runs.
+#define KERNEL_BASE 0xffffffff80000000ull
+static uint32_t order[PROFILE_SAMPLES > ALLOC_SAMPLES ? PROFILE_SAMPLES : ALLOC_SAMPLES];
+
+static int rows_less(const uint64_t *rows, int w, uint32_t a, uint32_t b) {
+  const uint64_t *x = rows + (size_t)a * w, *y = rows + (size_t)b * w;
+  for (int i = 0; i < w; i++)
+    if (x[i] != y[i]) return x[i] < y[i];
+  return 0;
+}
+
+static void sift(const uint64_t *rows, int w, uint32_t root, uint32_t n) {
+  for (;;) {
+    uint32_t c = 2 * root + 1;
+    if (c >= n) return;
+    if (c + 1 < n && rows_less(rows, w, order[c], order[c + 1])) c++;
+    if (!rows_less(rows, w, order[root], order[c])) return;
+    uint32_t t = order[root];
+    order[root] = order[c];
+    order[c] = t;
+    root = c;
+  }
+}
+
+static void sort_rows(const uint64_t *rows, int w, uint32_t n) {
+  for (uint32_t i = 0; i < n; i++) order[i] = i;
+  for (uint32_t i = n / 2; i-- > 0;) sift(rows, w, i, n);
+  for (uint32_t end = n; end-- > 1;) {
+    uint32_t t = order[0];
+    order[0] = order[end];
+    order[end] = t;
+    sift(rows, w, 0, end);
+  }
+}
+
+static void put_addr(char *buf, size_t *n, uint64_t v) {
+  if (v < KERNEL_BASE) return put_hex(buf, n, v);
+  v -= KERNEL_BASE;
+  char d[17];
+  int len = 0, shift = 60;
+  while (shift > 0 && !(v >> shift & 0xF)) shift -= 4;
+  for (; shift >= 0; shift -= 4) d[len++] = "0123456789abcdef"[v >> shift & 0xF];
+  d[len] = 0;
+  put(buf, n, d);
+}
+
+static void put_count(char *buf, size_t *n, uint32_t v) {
+  char d[12];
+  int len = 11;
+  d[len] = 0;
+  do d[--len] = (char)('0' + v % 10), v /= 10;
+  while (v);
+  put(buf, n, d + len);
+  put(buf, n, "*");
+}
+
+// "TAG: COUNT* fields...": the rows of `rows` (w words each, trailing zeros
+// left out but the first `keep`), identical ones merged; fields below
+// `addr_from` in hex, the rest as addresses.
+static void dump_rows(const char *tag, const uint64_t *rows, int w, uint32_t n, int keep, int addr_from) {
+  char line[REPORT];
+  sort_rows(rows, w, n);
+  for (uint32_t i = 0; i < n;) {
+    uint32_t j = i + 1;
+    while (j < n && !rows_less(rows, w, order[i], order[j])) j++;
+    const uint64_t *r = rows + (size_t)order[i] * w;
+    size_t len = 0;
+    put(line, &len, tag);
+    put(line, &len, " ");
+    put_count(line, &len, j - i);
+    for (int d = 0; d < w && (d < keep || r[d]); d++) {
+      put(line, &len, " ");
+      if (d < addr_from) put_hex(line, &len, r[d]);
+      else put_addr(line, &len, r[d]);
+    }
+    put(line, &len, "\n");
+    line[len] = 0;
+    dump(line);
+    i = j;
+  }
+}
+
 void jsos_profile_dump(void) {
+  debugcon = inb(0xE9) == 0xE9;  // QEMU's debug console reads back its port
   profile_period = 0;
   arm(0);  // disarms
   jsos_gc_sample = 0;
   char line[REPORT];
-  for (uint32_t i = 0; i < profile_count; i++) {
-    size_t n = 0;
-    put(line, &n, "profile:");
-    for (int d = 0; d < PROFILE_DEPTH && profile[i][d]; d++) {
-      put(line, &n, " ");
-      put_hex(line, &n, profile[i][d]);
-    }
-    put(line, &n, "\n");
-    line[n] = 0;
-    jsos_serial_puts(line);
-  }
+  dump_rows("profile:", &profile[0][0], PROFILE_DEPTH, profile_count, 1, 0);
   size_t n = 0;
   put(line, &n, "profile: lost ");
   put_hex(line, &n, profile_lost);
   put(line, &n, "\n");
   line[n] = 0;
-  jsos_serial_puts(line);
-  // "alloc: kind size marks ret1 ret2 ..." (the first return address is in
-  // jsos_gc_alloc), then "alloc: every N" and "alloc: lost N" (marks).
-  for (uint32_t i = 0; i < alloc_count; i++) {
-    n = 0;
-    put(line, &n, "alloc:");
-    for (int d = 0; d < ALLOC_DEPTH && (d < 3 || alloc_profile[i][d]); d++) {
-      put(line, &n, " ");
-      put_hex(line, &n, alloc_profile[i][d]);
-    }
-    put(line, &n, "\n");
-    line[n] = 0;
-    jsos_serial_puts(line);
-  }
+  dump(line);
+  // "alloc: COUNT* kind size marks ret1 ret2 ..." (the first return address
+  // is in jsos_gc_alloc), then "alloc: every N" and "alloc: lost N" (marks).
+  dump_rows("alloc:", &alloc_profile[0][0], ALLOC_DEPTH, alloc_count, 3, 3);
   n = 0;
   put(line, &n, "alloc: every ");
   put_hex(line, &n, ALLOC_EVERY);
@@ -336,7 +429,8 @@ void jsos_profile_dump(void) {
   put_hex(line, &n, alloc_lost);
   put(line, &n, "\n");
   line[n] = 0;
-  jsos_serial_puts(line);
+  dump(line);
+  dump_flush();
 }
 
 // ---------------------------------------------------------------- entry
