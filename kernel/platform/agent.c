@@ -331,11 +331,15 @@ static void report(agent *a, jsval e) {
   JSOS_TRY_END(&h);
 }
 
-// What the platform keeps per agent (shaping state), in its TLS context.
-void jsos_font_teardown(void);  // font.c
+// What the platform keeps per agent (shaping state, layout trees), in its
+// TLS context.
+void jsos_font_teardown(void);    // font.c
+// layout.cpp; weak: the test cases' kernels have no layout.
+__attribute__((weak)) void jsos_layout_teardown(void);
 
 static void teardown(void) {
   jsos_font_teardown();
+  if (jsos_layout_teardown) jsos_layout_teardown();
   jsos_runtime_teardown();
 }
 

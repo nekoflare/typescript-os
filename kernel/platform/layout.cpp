@@ -8,6 +8,11 @@
 // would skip their destructors): the callback catches it, the rest of the
 // pass gets no more callbacks (sizes of 0), and layoutCalculate rethrows it
 // once Yoga has returned.
+//
+// Every agent lays out its own trees: the node table, the config and the
+// callback are thread-local (per agent, runtime/src/value.h), and the
+// agent's nodes go when it ends (jsos_layout_teardown, from agent.c).
+// Yoga's own globals are atomics.
 #include <yoga/Yoga.h>
 
 extern "C" {
@@ -20,13 +25,13 @@ extern "C" {
 
 namespace {
 
-YGConfigRef config;
+thread_local YGConfigRef config;
 
 // The node table: nodes[id], and the free ids chained through `next_free`.
-YGNodeRef *nodes;
-uint32_t *next_free;
 const uint32_t NONE = 0xFFFFFFFF;
-uint32_t capacity, used, free_head = NONE;
+thread_local YGNodeRef *nodes;
+thread_local uint32_t *next_free;
+thread_local uint32_t capacity, used, free_head = NONE;
 
 YGNodeRef node_of(jsval v) {
   double d = js_to_number(v);
@@ -39,9 +44,9 @@ YGNodeRef node_of(jsval v) {
 uint32_t id_of(YGNodeConstRef n) { return (uint32_t)(uintptr_t)YGNodeGetContext(n); }
 
 // The measure callback of the layoutCalculate running now, and what it threw.
-jsval measure_fn;
-bool measure_threw;
-jsval measure_exception;
+thread_local jsval measure_fn;
+thread_local bool measure_threw;
+thread_local jsval measure_exception;
 
 YGSize measure(YGNodeConstRef node, float width, YGMeasureMode wmode, float height, YGMeasureMode hmode) {
   if (measure_threw) return {0, 0};
@@ -77,6 +82,18 @@ enum Unit { UNSET = 0, POINT, PERCENT, AUTO };
 }  // namespace
 
 extern "C" {
+
+// An agent that's done: all its nodes, the table and the config go.
+void jsos_layout_teardown(void) {
+  for (uint32_t i = 0; i < used; i++)
+    if (nodes[i]) YGNodeFree(nodes[i]);
+  free(nodes);
+  free(next_free);
+  nodes = nullptr, next_free = nullptr;
+  capacity = used = 0, free_head = NONE;
+  if (config) YGConfigFree(config);
+  config = nullptr;
+}
 
 // layoutNew(text): a new node, a text node (measured by the callback) if
 // `text` is true. Returns its id.
