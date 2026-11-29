@@ -337,15 +337,26 @@ QEMU_USB = -device $(XHCI),id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet
 	-device usb-hub,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=3.1
 endif
 
+# An HDA controller with a line-out codec (x86-64: the only port with
+# interrupts). `make run` plays through PipeWire (AUDIODEV=pa, alsa, sdl, ...);
+# `make test` through none (nothing is heard, but the controller plays), or
+# AUDIODEV=wav,path=build/audio.wav to record what it played.
+AUDIO ?= yes
+AUDIODEV ?= pipewire
+ifeq ($(ARCH)$(AUDIO),x86_64yes)
+QEMU_AUDIO = -device ich9-intel-hda -device hda-output,audiodev=snd0 -audiodev $(AUDIODEV),id=snd0
+endif
+
 # The RTC keeps local time so the taskbar clock shows it.
 run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_ISO) -serial stdio -rtc base=localtime
+	$(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_ISO) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
 test perf: QEMU_CPU := host,model-id=TypeScriptOS test CPU
-QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
+test perf: AUDIODEV = none
+QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
 test: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)

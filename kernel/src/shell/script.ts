@@ -324,6 +324,8 @@ const STEPS: Step[] = [
   () => type("lsusb -v\n"),
   // The network: DHCP configured it before the desktop started.
   () => type("ipconfig /all\n"),
+  // Sound: the HDA codec's output, idle (nothing has played).
+  () => type("audio\n"),
   // The rest of the apps, so verify checks their layout too.
   ...fromMenu("monitor"),
   ...fromMenu("fonts"),

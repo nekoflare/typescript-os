@@ -1,0 +1,405 @@
+// The audio stack: a mixer for every PCM output (pcm.ts), as net/stack.ts
+// is an interface for every NIC. Apps' streams (stream.ts, what apps use)
+// come at whatever rate and channel count they have; each is converted
+// when it's written (to float, to the output's channels, resampled to its
+// rate: linear interpolation) and queued, and the mixer sums the queues
+// into the output's ring as the hardware plays it.
+//
+// The ring: the hardware reads it round and round (position()); the mixer
+// keeps `ahead` frames written past that point (the latency), filling more
+// every period (the driver's interrupt, pcm.elapsed) and whenever a stream
+// is written. Everything past what's written, up to what the hardware has
+// played, is zeroed, so a late fill (interrupts are dispatched from the
+// event loop, which a long frame of rendering holds up) is heard as a gap
+// of silence and not as the ring's old contents. Frames are counted from
+// the start, never wrapped: `played` is where the hardware is, `written`
+// where the mixer is, and a stream is drained once `played` passes its
+// last frame.
+//
+// The output runs only while it has streams (and a second after the last
+// one closes), so an idle machine takes no audio interrupts.
+import { print, timeNow } from "jsos:intrinsics";
+import { onPcm } from "./pcm";
+import type { Pcm, PcmFormat } from "./pcm";
+
+/** Ring and latency: interrupts every ~10 ms, data kept ~60 ms ahead of the hardware, a ring of ~170 ms. */
+const PERIOD_MS = 10;
+const AHEAD_MS = 60;
+const RING_PERIODS = 16;
+/** How much a stream may have queued before write() waits. */
+const QUEUE_MS = 200;
+/** How long an output with no streams keeps running. */
+const IDLE_MS = 1000;
+
+type Waiter = { resolve: () => void; reject: (e: Error) => void };
+
+/** A stream's side in the mixer: its queue, already at the output's rate and channels. */
+export class MixerStream {
+  /** Its own volume (0 to 1, more amplifies), and muted. */
+  volume = 1;
+  muted = false;
+  closed = false;
+  /** Frames it has queued in all (at the output's rate), and played. */
+  queuedFrames = 0;
+  private chunks: Float32Array[] = [];
+  /** How far into chunks[0] (in samples). */
+  private cursor = 0;
+  /** The absolute frame its last queued sample goes out at (once mixed). */
+  private endFrame = 0;
+  private writers: Waiter[] = [];
+  private drainers: Waiter[] = [];
+  // Resampling: where the next output frame falls, in input frames from the
+  // last frame of the previous write (prev).
+  private phase = 1;
+  private prev: Float32Array;
+
+  constructor(
+    readonly mixer: Mixer,
+    /** The app's rate and channels. */
+    readonly rate: number,
+    readonly channels: number,
+  ) {
+    this.prev = new Float32Array(channels);
+  }
+
+  /** Samples (interleaved, at its rate and channels: -32768..32767 or -1..1) to play after what's queued. */
+  queue(samples: Int16Array | Float32Array): void {
+    if (this.closed) throw new Error("the stream is closed");
+    const ch = this.channels;
+    if (samples.length % ch !== 0) throw new RangeError(`${samples.length} samples aren't whole ${ch}-channel frames`);
+    const scale = samples instanceof Int16Array ? 1 / 32768 : 1;
+    const out = this.mixer.format.channels;
+    const n = samples.length / ch;
+    // To the output's channels: mono to every channel, more to fewer by taking the first ones (or averaging, to mono).
+    const mapped = new Float32Array(n * out);
+    for (let f = 0; f < n; f++) {
+      const s = f * ch, d = f * out;
+      if (out === 1) {
+        let sum = 0;
+        for (let c = 0; c < ch; c++) sum += samples[s + c];
+        mapped[d] = (sum / ch) * scale;
+      } else for (let c = 0; c < out; c++) mapped[d + c] = samples[s + (ch === 1 ? 0 : Math.min(c, ch - 1))] * scale;
+    }
+    const chunk = this.resample(mapped, out);
+    if (chunk.length === 0) return;
+    this.chunks.push(chunk);
+    this.queuedFrames += chunk.length / out;
+    this.mixer.kick();
+  }
+
+  /** Linear interpolation from the stream's rate to the output's (nothing if they're the same). */
+  private resample(x: Float32Array, ch: number): Float32Array {
+    const to = this.mixer.format.rate;
+    if (to === this.rate) return x;
+    if (this.prev.length !== ch) this.prev = new Float32Array(ch);
+    const m = x.length / ch;
+    const step = this.rate / to;
+    const count = Math.max(0, Math.ceil((m - this.phase) / step));
+    const y = new Float32Array(count * ch);
+    let pos = this.phase;
+    for (let k = 0; k < count; k++, pos += step) {
+      // pos counts from prev (0) then x[0] (1) ...
+      const i = Math.floor(pos), f = pos - i;
+      for (let c = 0; c < ch; c++) {
+        const a = i === 0 ? this.prev[c] : x[(i - 1) * ch + c];
+        const b = x[i * ch + c];
+        y[k * ch + c] = a + (b - a) * f;
+      }
+    }
+    this.phase = pos - m;
+    for (let c = 0; c < ch; c++) this.prev[c] = x[(m - 1) * ch + c];
+    return y;
+  }
+
+  /** Frames still queued (not yet mixed). */
+  get pending(): number {
+    let n = -this.cursor;
+    for (const c of this.chunks) n += c.length;
+    return n / this.mixer.format.channels;
+  }
+
+  /** Resolves once it has room (less than QUEUE_MS queued). */
+  room(): Promise<void> {
+    if (this.closed) return Promise.reject(new Error("the stream is closed"));
+    if (this.pending * 1000 < QUEUE_MS * this.mixer.format.rate) return Promise.resolve();
+    return new Promise((resolve, reject) => this.writers.push({ resolve, reject }));
+  }
+
+  /** Resolves once everything queued has been played. */
+  drain(): Promise<void> {
+    if (this.closed) return Promise.reject(new Error("the stream is closed"));
+    if (this.drained()) return Promise.resolve();
+    return new Promise((resolve, reject) => this.drainers.push({ resolve, reject }));
+  }
+
+  private drained(): boolean {
+    return this.chunks.length === 0 && this.mixer.played >= this.endFrame;
+  }
+
+  /** Adds `n` frames of it into acc (from the frame `at`), scaled by its volume. */
+  mixInto(acc: Float32Array, n: number, at: number): void {
+    const ch = this.mixer.format.channels;
+    const gain = this.muted ? 0 : this.volume;
+    let i = 0;
+    const want = n * ch;
+    while (i < want && this.chunks.length) {
+      const c = this.chunks[0];
+      const take = Math.min(want - i, c.length - this.cursor);
+      for (let k = 0; k < take; k++) acc[i + k] += c[this.cursor + k] * gain;
+      i += take;
+      this.cursor += take;
+      if (this.cursor === c.length) {
+        this.chunks.shift();
+        this.cursor = 0;
+      }
+    }
+    if (i > 0) this.endFrame = at + i / ch;
+  }
+
+  /** After a fill: wakes writers with room and drainers that are done. */
+  wake(): void {
+    if (this.writers.length && this.pending * 1000 < QUEUE_MS * this.mixer.format.rate) {
+      const w = this.writers;
+      this.writers = [];
+      for (const x of w) x.resolve();
+    }
+    if (this.drainers.length && this.drained()) {
+      const d = this.drainers;
+      this.drainers = [];
+      for (const x of d) x.resolve();
+    }
+  }
+
+  /** Stops it at once (what's queued is dropped); waiters are rejected with `why`. */
+  close(why = "the stream is closed"): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.chunks = [];
+    this.cursor = 0;
+    for (const x of [...this.writers, ...this.drainers]) x.reject(new Error(why));
+    this.writers = [];
+    this.drainers = [];
+    this.mixer.detach(this);
+  }
+}
+
+export type MixerStats = {
+  /** Fills that found the hardware past what was written while there was something to play. */
+  underruns: number;
+  /** Frames mixed. */
+  frames: number;
+};
+
+export class Mixer {
+  /** The format it runs the output at (chosen when it's made: 48 kHz stereo if it can). */
+  readonly format: PcmFormat;
+  readonly stats: MixerStats = { underruns: 0, frames: 0 };
+  /** Master volume and mute (the hardware's when it has amplifiers, else applied here). */
+  volume = 1;
+  muted = false;
+  /** Absolute frames the hardware has played, and the mixer written. */
+  played = 0;
+  written = 0;
+  private streams: MixerStream[] = [];
+  private ring: Int16Array | null = null;
+  private last = 0;
+  private lastTime = 0;
+  private ahead = 0;
+  private idleSince = 0;
+  private acc = new Float32Array(0);
+  /** Whether what the last fill wrote had sound (an underrun after silence isn't heard). */
+  private sounding = false;
+
+  constructor(readonly pcm: Pcm) {
+    const rate = [48000, 44100].find((r) => pcm.rates.includes(r)) ?? pcm.rates[0];
+    this.format = { rate, channels: Math.min(2, pcm.channels) };
+    pcm.onElapsed = () => this.fill();
+  }
+
+  get name(): string {
+    return this.pcm.name;
+  }
+  get running(): boolean {
+    return this.ring !== null;
+  }
+  /** The streams playing on it. */
+  get streamCount(): number {
+    return this.streams.length;
+  }
+  /** Its latency: how far ahead of the hardware it writes, in ms. */
+  get latencyMs(): number {
+    return (this.ahead * 1000) / this.format.rate;
+  }
+
+  /** A new stream on it, at the app's rate and channels; starts the output. */
+  attach(rate: number, channels: number): MixerStream {
+    const s = new MixerStream(this, rate, channels);
+    this.streams.push(s);
+    try {
+      this.start();
+    } catch (e) {
+      this.streams.pop();
+      throw e;
+    }
+    return s;
+  }
+
+  detach(s: MixerStream): void {
+    const i = this.streams.indexOf(s);
+    if (i >= 0) this.streams.splice(i, 1);
+    if (!this.streams.length) this.idleSince = timeNow();
+  }
+
+  setVolume(volume: number, muted: boolean): void {
+    this.volume = Math.max(0, Math.min(1, volume));
+    this.muted = muted;
+    this.pcm.setVolume(this.volume, muted);
+  }
+
+  private start(): void {
+    if (this.ring !== null) return;
+    const rate = this.format.rate;
+    // A period of whole 128-byte (32 stereo frames) pieces: HDA wants its buffers 128-byte aligned.
+    const period = Math.max(32, Math.round((rate * PERIOD_MS) / 1000 / 32) * 32);
+    const frames = period * RING_PERIODS;
+    this.ahead = Math.min(frames - 2 * period, Math.round((rate * AHEAD_MS) / 1000));
+    this.ring = this.pcm.start(this.format, frames, period);
+    this.pcm.setVolume(this.volume, this.muted);
+    this.last = this.pcm.position();
+    this.lastTime = timeNow();
+    this.played = this.written = 0;
+    this.sounding = false;
+    this.fill();
+  }
+
+  private stop(): void {
+    if (this.ring === null) return;
+    this.pcm.stop();
+    this.ring = null;
+  }
+
+  /** Something was queued: fill now rather than at the next period. */
+  kick(): void {
+    if (this.ring !== null) this.fill();
+  }
+
+  /** Brings `played` up to the hardware, then writes up to `ahead` past it. */
+  private fill(): void {
+    const ring = this.ring;
+    if (ring === null) return;
+    const frames = this.pcm.frames, ch = this.format.channels;
+    const pos = this.pcm.position(), now = timeNow();
+    // The position wraps: if the fill came more than a ring late, the clock says how many times.
+    let delta = (pos - this.last + frames) % frames;
+    const byClock = ((now - this.lastTime) * this.format.rate) / 1000;
+    while (delta + frames <= byClock + this.pcm.period) delta += frames;
+    this.played += delta;
+    this.last = pos;
+    this.lastTime = now;
+    if (this.written < this.played) {
+      if (this.sounding) {
+        this.stats.underruns++;
+        this.pcm.stats.underruns++;
+      }
+      this.written = this.played;
+    }
+    if (!this.streams.length && now - this.idleSince > IDLE_MS) return this.stop();
+
+    const n = this.played + this.ahead - this.written;
+    if (n > 0) {
+      if (this.acc.length < n * ch) this.acc = new Float32Array(n * ch);
+      const acc = this.acc;
+      acc.fill(0, 0, n * ch);
+      for (const s of this.streams) s.mixInto(acc, n, this.written);
+      const gain = this.muted && !this.pcm.hasVolume ? 0 : this.pcm.hasVolume ? 1 : this.volume;
+      let at = (this.written % frames) * ch;
+      let loud = false;
+      for (let i = 0; i < n * ch; i++) {
+        let v = acc[i] * gain * 32767;
+        if (v > 32767) v = 32767;
+        else if (v < -32768) v = -32768;
+        const s = Math.round(v);
+        if (s !== 0) loud = true;
+        ring[at++] = s;
+        if (at === ring.length) at = 0;
+      }
+      this.sounding = loud;
+      this.written += n;
+      this.stats.frames += n;
+    }
+    // What the hardware would reach after what's written is silence.
+    let at = (this.written % frames) * ch;
+    for (let i = (frames - (this.written - this.played)) * ch; i > 0; i--) {
+      ring[at++] = 0;
+      if (at === ring.length) at = 0;
+    }
+    for (const s of [...this.streams]) s.wake();
+  }
+
+  /** The output went away: its streams end. */
+  gone(): void {
+    for (const s of [...this.streams]) s.close(`${this.pcm.name} went away`);
+    this.ring = null;
+  }
+}
+
+const mixers: Mixer[] = [];
+
+/** The mixers, one per output, in the outputs' order. */
+export function allMixers(): readonly Mixer[] {
+  return mixers;
+}
+
+/** The output streams go to unless they name one: the first. */
+export function defaultMixer(): Mixer | null {
+  return mixers[0] ?? null;
+}
+
+export function findMixer(name: string): Mixer | null {
+  return mixers.find((m) => m.name === name) ?? null;
+}
+
+/** One line per output: name, what it is, its format and state. */
+export function describeMixer(m: Mixer): string {
+  const f = m.format;
+  const state = m.running ? `playing, ${m.streamCount} stream${m.streamCount === 1 ? "" : "s"}, ${Math.round(m.latencyMs)} ms latency` : "idle";
+  const vol = `volume ${Math.round(m.volume * 100)}%${m.muted ? " (muted)" : ""}${m.pcm.hasVolume ? "" : " (software)"}`;
+  return `${m.name}: ${m.pcm.describe()}; ${f.rate} Hz ${f.channels === 1 ? "mono" : f.channels === 2 ? "stereo" : `${f.channels} channels`}, ${state}, ${vol}; ${m.stats.underruns} underruns`;
+}
+
+// ---------------------------------------------------------------- log
+
+// Held until the boot settles (flushAudioLog), as the network's lines are:
+// drivers start concurrently, and the boot log is compared line by line.
+let held: { name: string; text: string }[] | null = [];
+
+/** Prints "hw0: ..." (held back while the boot settles). */
+export function audioLog(name: string, text: string): void {
+  if (held !== null) held.push({ name, text });
+  else print(`${name}: ${text}`);
+}
+
+export function flushAudioLog(): void {
+  if (held === null) return;
+  const lines = held;
+  held = null;
+  const names = [...new Set(lines.map((l) => l.name))].sort();
+  for (const n of names) for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
+}
+
+/** Makes a mixer for every output that comes (and ends its streams when one goes). */
+export function startAudio(): void {
+  onPcm(
+    (pcm) => {
+      const m = new Mixer(pcm);
+      mixers.push(m);
+      audioLog(pcm.name, pcm.describe());
+    },
+    (pcm) => {
+      const i = mixers.findIndex((m) => m.pcm === pcm);
+      if (i < 0) return;
+      mixers[i].gone();
+      mixers.splice(i, 1);
+    },
+  );
+}

@@ -7,8 +7,10 @@ import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
 import { registerE1000 } from "./hw/e1000";
+import { registerHda } from "./hw/hda";
 import { registerPs2 } from "./hw/ps2";
 import { waitFor } from "./hw/wait";
+import { flushAudioLog, startAudio } from "./aud/mixer";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
 import { flushNetLog, startNet } from "./net/stack";
 import { startTcp } from "./net/tcp";
@@ -42,11 +44,16 @@ startNet();
 startTcp();
 startDhcp();
 registerE1000();
+// The audio stack takes every PCM output its driver adds (a mixer each;
+// streams, aud/stream.ts, are the apps' side).
+startAudio();
+registerHda();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");
 // And the network has its addresses (or the first try gave up).
 waitFor(dhcpSettled(), 5000);
 flushNetLog();
+flushAudioLog();
 // Last: interactive, it never returns.
 desktop();

@@ -21,6 +21,8 @@ import type { Header, HttpResponse, Url } from "../../net/http";
 import type { TcpSocket } from "../../net/socket";
 import { allConnections, tcpStats } from "../../net/tcp";
 import { sleep } from "../../hw/wait";
+import { allMixers, defaultMixer, describeMixer, findMixer } from "../../aud/mixer";
+import { AudioStream, sine } from "../../aud/stream";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -560,6 +562,49 @@ function netstatCommand(c: Ctx): void {
   c.out(`TCP: ${t.segsIn} segments in, ${t.segsOut} out, ${t.retransmits} retransmitted, ${t.resetsIn} resets in, ${t.resetsOut} out, ${t.badChecksum} bad checksums`, "subtext");
 }
 
+// ---- audio: the outputs, a tone, the volume
+
+function audioCommand(c: Ctx): void {
+  const ms = allMixers();
+  if (!ms.length) return c.out("no audio outputs (no sound device with a driver: lsdev)", "red");
+  for (const m of ms) c.out(describeMixer(m));
+}
+
+/** beep [hz] [ms]: a sine on the default output, until it's been heard (or Ctrl+C). */
+async function beepCommand(a: string[], c: Ctx): Promise<void> {
+  const hz = a[0] !== undefined ? Number(a[0]) : 880;
+  const ms = a[1] !== undefined ? Number(a[1]) : 300;
+  if (!(hz >= 20 && hz <= 20000) || !(ms > 0 && ms <= 60000)) return c.out("usage: beep [hz 20-20000] [ms up to 60000]", "red");
+  let s: AudioStream;
+  try {
+    s = AudioStream.open({ rate: 48000, channels: 1 });
+  } catch (e) {
+    return c.out(`beep: ${e instanceof Error ? e.message : String(e)}`, "red");
+  }
+  try {
+    // A tenth of a second at a time, so Ctrl+C stops it soon.
+    const tone = sine(hz, ms, 48000, 0.4);
+    for (let i = 0; i < tone.length && !c.job.cancelled; i += 4800) await s.write(tone.subarray(i, i + 4800));
+    if (!c.job.cancelled) await s.drain();
+  } finally {
+    s.close();
+  }
+}
+
+/** volume [output] [0-100 | mute | unmute]: the master volume. */
+function volumeCommand(a: string[], c: Ctx): void {
+  const m = a.length && findMixer(a[0]) !== null ? findMixer(a.shift()!) : defaultMixer();
+  if (m === null) return c.out("volume: no audio output", "red");
+  const v = a[0];
+  if (v === "mute" || v === "unmute") m.setVolume(m.volume, v === "mute");
+  else if (v !== undefined) {
+    const n = Number(v.replace(/%$/, ""));
+    if (!(n >= 0 && n <= 100)) return c.out("usage: volume [output] [0-100 | mute | unmute]", "red");
+    m.setVolume(n / 100, false);
+  }
+  c.out(`${m.name}: volume ${Math.round(m.volume * 100)}%${m.muted ? " (muted)" : ""}${m.pcm.hasVolume ? "" : " (software)"}`);
+}
+
 function ifconfigCommand(c: Ctx): void {
   const ifs = allIfaces();
   if (!ifs.length) return c.out("no network interfaces (no NIC with a driver: lsdev)", "red");
@@ -856,6 +901,9 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   nslookup: { help: "nslookup example.com: ask DNS (1.1.1.1, then 8.8.8.8); alone: the cache", run: (a, c) => nslookupCommand(a, c) },
   netstat: { help: "the TCP connections and counters", run: (_a, c) => netstatCommand(c) },
   ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
+  audio: { help: "the audio outputs: what they are, format, volume, underruns", run: (_a, c) => audioCommand(c) },
+  beep: { help: "beep [hz] [ms]: play a tone on the default audio output", run: (a, c) => beepCommand(a, c) },
+  volume: { help: "volume [output] [0-100 | mute | unmute]: the master volume", run: (a, c) => volumeCommand(a, c) },
   ipconfig: { help: "the network interfaces, as Windows says it (/all)", run: (a, c) => ipconfigCommand(a, c) },
   arp: {
     help: "the ARP caches: addresses and the MACs they're at",

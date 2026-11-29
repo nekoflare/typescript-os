@@ -10,16 +10,18 @@ PCI 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridg
 PCI 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 PCI 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 PCI 00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
+PCI 00:04.0 Audio device: Intel 82801I (ICH9) HD Audio
 PCI 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 PCI 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
-aml: DSDT (8462 bytes of AML): 263 names, 72 methods, 41 devices, 0 _INI run, S5 sleep type 0/0
+aml: DSDT (8479 bytes of AML): 265 names, 72 methods, 42 devices, 0 _INI run, S5 sleep type 0/0
 interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins), timer TSC deadline
 interrupts: self-IPI delivered and dispatched
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
-devices: 37 from ACPI, 7 PCI, 0 from the device tree; device tree: none
+devices: 38 from ACPI, 8 PCI, 0 from the device tree; device tree: none
 devices: /PCI0/00:02.0 (Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)): e1000, starting
 devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller): xhci, starting
+devices: /PCI0/00:04.0 (Audio device: Intel 82801I (ICH9) HD Audio): hda, starting
 devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
 xhci 00:03.0: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X; No-Op command completed
@@ -34,6 +36,8 @@ usbhid 1-7.1:1.0: mouse (5 buttons, wheel)
 eth0: Intel 82574L Gigabit Ethernet, 52:54:00:12:34:56
 eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
+hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
+hw0: QEMU hda-output, Line Out (green jack)
 --- TypeScriptOS desktop (scripted) ---
 script: desktop up, a desktop
 script: async: timer, caught rejection, finally
@@ -202,7 +206,7 @@ terminal: └── zustand@5.1.0  MIT, 1.7 KiB
 terminal: 7 more build it: npm ls --all
 terminal: 
 wm: open System Properties
-script: device manager lists display, hdc, keyboard, mouse, network, ports, processor, system, usb
+script: device manager lists display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
 script: computer properties: 404x447 at 438,161
 script: device manager by connection: 14 of 20 top-level devices
 wm: focus Command Prompt
@@ -212,6 +216,7 @@ terminal: 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host
 terminal: 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 terminal: 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal: 00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
+terminal: 00:04.0 Audio device: Intel 82801I (ICH9) HD Audio
 terminal: 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal: 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal: 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
@@ -238,7 +243,7 @@ terminal:     io 0x510 (12)
 terminal:   00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 terminal:   00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 terminal:     mem 0xfd000000 (16 MiB, prefetchable)
-terminal:     mem 0xfebd8000 (4 KiB)
+terminal:     mem 0xfebdc000 (4 KiB)
 terminal:   00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal:     driver: e1000 (eth0, link 1000 Mb/s full duplex, MSI)
 terminal:     mem 0xfeb80000 (128 KiB)
@@ -262,6 +267,10 @@ terminal:         driver: hub (8 ports, USB 1.1)
 terminal:       1-7.1 QEMU USB Mouse
 terminal:         1-7.1:1.0 Human Interface Device (boot mouse)
 terminal:           driver: usbhid (mouse (5 buttons, wheel))
+terminal:   00:04.0 Audio device: Intel 82801I (ICH9) HD Audio
+terminal:     driver: hda (hw0, idle, MSI)
+terminal:     mem 0xfebd8000 (16 KiB)
+terminal:     GSI 20 (level, active high, shared)
 terminal:   00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal:     KBD PS/2 keyboard [PNP0303]
 terminal:       driver: i8042 (keyboard)
@@ -282,7 +291,7 @@ terminal:       io 0x70 (8)
 terminal:       IRQ 8 (edge, active high)
 terminal:   00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal:     io 0xc060 (32)
-terminal:     mem 0xfebd9000 (4 KiB)
+terminal:     mem 0xfebdd000 (4 KiB)
 terminal:     GSI 16 (level, active high, shared)
 terminal:   00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
 terminal:     io 0x700 (64)
@@ -373,6 +382,10 @@ terminal:         IP Address. . . . . . . . . . . . : 10.0.2.15
 terminal:         Subnet Mask . . . . . . . . . . . : 255.255.255.0
 terminal:         Default Gateway . . . . . . . . . : 10.0.2.2
 terminal:         DNS Servers . . . . . . . . . . . : 10.0.2.3
+terminal: 
+terminal: C:\HOME\ROOT>audio
+terminal: $ audio
+terminal: hw0: QEMU hda-output, Line Out (green jack); 48000 Hz stereo, idle, volume 100%; 0 underruns
 terminal: 
 wm: open System Monitor
 wm: open Fonts & Scripts
