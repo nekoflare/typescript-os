@@ -272,7 +272,7 @@ export function useWM(): WM {
 export function describe(a: WMAction, s: WMState): string | null {
   const title = (id: number) => {
     const w = s.wins.find((x) => x.id === id);
-    return w === undefined ? `#${id}` : w.title;
+    return w === undefined ? `#${id}` : w.title === "" ? `${w.kind} #${w.key}` : w.title;
   };
   switch (a.type) {
     case "open":

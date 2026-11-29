@@ -484,10 +484,11 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
     const focusRoot = state.focus === null ? undefined : rootOf(state.wins, state.focus);
     for (const w of state.wins) if (w.kind === "popup" && rootOf(state.wins, w.id) !== focusRoot) dismissPopup(state.wins, w);
   }, [state.focus]);
-  // ...and on a press anywhere outside them.
+  // ...and on a press anywhere outside them (a press in a submenu keeps its menu: in any of an app's popups, its others stay).
   const pressed = (e: PointerEvent) => {
-    for (const w of state.wins)
-      if (w.kind === "popup" && isShown(state.wins, w) && !(e.x >= w.x && e.y >= w.y && e.x < w.x + w.w && e.y < w.y + w.h)) dismissPopup(state.wins, w);
+    const popups = state.wins.filter((w) => w.kind === "popup" && isShown(state.wins, w));
+    const inside = popups.filter((w) => e.x >= w.x && e.y >= w.y && e.x < w.x + w.w && e.y < w.y + w.h).map((w) => rootOf(state.wins, w.id));
+    for (const w of popups) if (!inside.includes(rootOf(state.wins, w.id))) dismissPopup(state.wins, w);
   };
 
   const onKeyDown = (e: KeyEvent) => {

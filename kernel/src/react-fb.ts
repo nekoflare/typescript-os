@@ -201,6 +201,8 @@ export type Props = {
    * to its app when its frame or title bar is clicked.
    */
   focusScope?: boolean;
+  /** A press inside it leaves the focus where it was (a menu: the keys still go to the window it's for). */
+  keepFocus?: boolean;
 };
 
 // The host components, as in React Native: JSX's lowercase names are taken
@@ -285,6 +287,8 @@ type Container = {
   lastClick: { at: number; x: number; y: number; box: Box | null };
   /** A screen portal's (its commits are the tree's it is in). */
   portal: boolean;
+  /** Laid out at its content's size, not its screen's, which this hears of when it changes (a menu's window). */
+  fit: ((w: number, h: number) => void) | null;
 };
 
 export type FrameStats = { frame: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
@@ -1084,10 +1088,15 @@ function drawOn(c: Container): void {
   c.frames++;
   const root = c.root;
   const t0 = clock();
-  if (root.node !== null) calculate(root.node, root.rect.w, root.rect.h, measureText);
+  if (root.node !== null) calculate(root.node, c.fit !== null ? NaN : root.rect.w, c.fit !== null ? NaN : root.rect.h, measureText);
   let t = span("frame: layout", t0);
   readLayout(root, 0, 0, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
   t = span("frame: read layout", t);
+  const fit = c.fit;
+  if (fit !== null && (root.rect.w !== c.screen.width || root.rect.h !== c.screen.height)) {
+    const { w, h } = root.rect;
+    queueMicrotask(() => fit(w, h));
+  }
   diff(root, null);
   t = span("frame: diff", t);
   for (const b of layers) if (b.layer !== null && b.layer.owner === c) paintLayer(b);
@@ -1187,7 +1196,7 @@ function withPriority(p: number, f: () => void): void {
   }
 }
 
-type Handlers = Omit<Props, "style" | "children" | "testID" | "autoFocus" | "focusScope" | "onLayout" | "image" | "imageScale" | "imageTile" | "cursor">;
+type Handlers = Omit<Props, "style" | "children" | "testID" | "autoFocus" | "focusScope" | "keepFocus" | "onLayout" | "image" | "imageScale" | "imageTile" | "cursor">;
 
 /** The first box inside `n` (or `n`) with an onKeyDown, in tree order. */
 function firstKeyTaker(n: Box): Box | null {
@@ -1288,7 +1297,7 @@ function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: n
         c.heldButtons |= mask;
         if (c.captured === null) {
           c.captured = over;
-          c.focused = focusFor(over);
+          if (!ancestors(over).some((b) => b.props.keepFocus)) c.focused = focusFor(over);
         }
         const down = pointerEvent(c, "mousedown", DOM_BUTTON[bit], 0);
         const path = ancestors(over);
@@ -1578,6 +1587,13 @@ export type Root = {
 function resized(c: Container, s: Surface): void {
   resizeScreen(c.screen, s);
   const root = c.root;
+  if (c.fit !== null) {
+    // Its size is its content's: only the screen changed.
+    root.drawn = null;
+    damage({ x: 0, y: 0, w: s.width, h: s.height }, c.damaged);
+    requestFrame(c);
+    return;
+  }
   const style = { ...root.style, width: s.width, height: s.height };
   root.style = style;
   root.props = { ...root.props, style };
@@ -1588,8 +1604,9 @@ function resized(c: Container, s: Surface): void {
   requestFrame(c);
 }
 
-function newContainer(s: Screen, options: RenderOptions, portal: boolean): Container {
-  const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } }, newNode(false));
+function newContainer(s: Screen, options: RenderOptions, portal: boolean, fit: ((w: number, h: number) => void) | null = null): Container {
+  const size = fit !== null ? {} : { width: s.width, height: s.height };
+  const root = newBox("view", { style: { ...size, backgroundColor: options.background ?? DEFAULT_BACKGROUND } }, newNode(false));
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   const c: Container = {
     root,
@@ -1608,6 +1625,7 @@ function newContainer(s: Screen, options: RenderOptions, portal: boolean): Conta
     pointerY: 0,
     lastClick: { at: -1e9, x: 0, y: 0, box: null },
     portal,
+    fit,
   };
   root.container = c;
   containers.add(c);
@@ -1644,9 +1662,14 @@ export function render(element: ReactNode, options: RenderOptions = {}): Root | 
 /** A root for part of another tree, on a screen of its own: what `portal(children)` renders goes there. unmount() lets it go, once the portal is gone. */
 export type ScreenPortal = Root & { portal(children: ReactNode): ReactNode };
 
-/** A screen portal on screen `s` (fb's newScreen): an app's dialog or menu, drawn by the tree its main window is in. */
-export function screenPortal(s: Screen, options: Omit<RenderOptions, "screen" | "onUncaughtError"> = {}): ScreenPortal {
-  const c = newContainer(s, options, true);
+/**
+ * A screen portal on screen `s` (fb's newScreen): an app's dialog or menu,
+ * drawn by the tree its main window is in. With `fit`, it's laid out at its
+ * content's size, whatever its screen's, and `fit` hears of that size
+ * whenever it differs from the screen's (give it a screen that size).
+ */
+export function screenPortal(s: Screen, options: Omit<RenderOptions, "screen" | "onUncaughtError"> & { fit?: (w: number, h: number) => void } = {}): ScreenPortal {
+  const c = newContainer(s, options, true, options.fit ?? null);
   return {
     ...controls(c, () => {
       for (const k of c.root.children.slice()) remove(c.root, k);

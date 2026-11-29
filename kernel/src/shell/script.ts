@@ -216,6 +216,7 @@ const STEPS: Step[] = [
   () => log("script", `notes: ${textByTestId("notes-3")}`),
   // Notepad's Edit menu, its clipboard and undo, and Find.
   () => click("notepad-menu-edit"),
+  () => log("script", `notepad's edit menu: a window ${where("notepad-menu-edit-popup")}`),
   () => click("notepad-selectall"),
   () => ctrl("KeyX"),
   () => log("script", `notepad after cut: "${textByTestId("notes-3")}"`),
@@ -237,10 +238,10 @@ const STEPS: Step[] = [
   () => click("notepad-menu-help"),
   () => click("notepad-about-item"),
   () =>
-    log("script", `about notepad: window ${where("win-notes-1")}, notepad ${findByTestId("win-notes-veil") === null ? "not " : ""}greyed, says ${textByTestId("notepad-about")}`),
+    log("script", `about notepad: window ${where("notepad-about")}, notepad ${findByTestId("win-notes-veil") === null ? "not " : ""}greyed, says ${textByTestId("notepad-about")}`),
   () => clickAt("win-notes", 6, 40),
   () => key("Enter"),
-  () => log("script", `about closed: ${findByTestId("win-notes-1") === null}, notepad ${findByTestId("win-notes-veil") === null ? "not " : ""}greyed`),
+  () => log("script", `about closed: ${findByTestId("notepad-about") === null}, notepad ${findByTestId("win-notes-veil") === null ? "not " : ""}greyed`),
   // Moving, minimizing, maximizing.
   () => log("script", `terminal window ${where("win-terminal")}`),
   () => drag("win-terminal-title", 120, 60),

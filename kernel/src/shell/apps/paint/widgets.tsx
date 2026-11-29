@@ -2,6 +2,7 @@
 // whatever the desktop's look: menus (with shortcuts, check marks and
 // submenus), scroll bars either way, dialogs, push buttons, text fields,
 // radio buttons and check boxes.
+import { OwnedWindow, canOwnWindows } from "../../owned-window";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { bitmap, font, textWidth } from "../../../fb";
@@ -111,8 +112,9 @@ const itemTop = (items: MenuItem[], i: number) => items.slice(0, i).reduce((y, i
 
 function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
   items: MenuItem[];
-  left: number;
-  top: number;
+  /** Where it goes in its parent (undefined: it's a window's whole content). */
+  left?: number;
+  top?: number;
   onPick: (it: MenuItem) => void;
   onHelp: (h: string | null) => void;
   sub?: number;
@@ -123,7 +125,7 @@ function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
   const hasKeys = items.some((it) => it.shortcut);
   return (
     <View
-      style={{ position: "absolute", left, top, backgroundColor: FACE, bevel: "window", padding: 3, minWidth: 80 }}
+      style={{ ...(left === undefined ? {} : { position: "absolute" as const, left, top }), backgroundColor: FACE, bevel: "window", padding: 3, minWidth: 80 }}
       onLayout={(r) => onWidth && onWidth(r.w)}
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -169,7 +171,15 @@ function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
   );
 }
 
-/** The open menu's drop-down (and submenu), with a sheet that closes it on a press elsewhere. */
+/** A menu window's text: the app's window's isn't inherited. */
+const MENU_TEXT: Style = { fontFamily: "pixel", fontSize: FONT, color: BLACK };
+
+/**
+ * The open menu's drop-down (and submenu), at (x, y) in the app's window:
+ * in an app's agent, popup windows of their own (the window manager asks
+ * the app to close them on a press elsewhere); in the desktop's, boxes over
+ * the app with a sheet that closes them on a press elsewhere.
+ */
 export function MenuPopup({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
   const top = y ?? 19;
   const [sub, setSub] = useState(-1);
@@ -180,6 +190,24 @@ export function MenuPopup({ menu, x, y, onClose, onHelp }: { menu: Menu; x: numb
     if (it.onClick) it.onClick();
   };
   const s = sub >= 0 ? menu.items[sub] : undefined;
+  const dismiss = () => (onClose(), onHelp(null));
+  if (canOwnWindows())
+    return (
+      <>
+        <OwnedWindow kind="popup" x={x} y={top} onDismiss={dismiss} testID={menu.testID === undefined ? undefined : `${menu.testID}-popup`}>
+          <View style={MENU_TEXT}>
+            <Dropdown items={menu.items} onPick={pick} onHelp={onHelp} sub={sub} setSub={setSub} onWidth={setW} />
+          </View>
+        </OwnedWindow>
+        {s && s.submenu && w > 0 ? (
+          <OwnedWindow key={sub} kind="popup" x={x + w - 3} y={top + itemTop(menu.items, sub) - 3} onDismiss={dismiss}>
+            <View style={MENU_TEXT}>
+              <Dropdown items={s.submenu} onPick={pick} onHelp={onHelp} />
+            </View>
+          </OwnedWindow>
+        ) : null}
+      </>
+    );
   return (
     <>
       <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} onMouseDown={() => (onClose(), onHelp(null))} />

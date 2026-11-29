@@ -218,7 +218,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
   ) : null;
   if (win.kind === "popup")
     return (
-      <View testID={tid} hidden={!shown} style={{ position: "absolute", left: win.x, top: win.y, width: w, height: h }} ref={frame} layer>
+      <View testID={tid} hidden={!shown} style={{ position: "absolute", left: win.x, top: win.y, width: w, height: h }} ref={frame} layer keepFocus>
         {children}
       </View>
     );

@@ -18,7 +18,15 @@ import type { FromApp } from "./app-protocol";
 import { rootTextStyle, useColors, useTheme } from "./theme";
 import type { WinKind } from "./wm";
 
-type Open = { key: number; root: ScreenPortal; surface: Surface; onClose?: () => void; onDismiss?: () => void };
+type Open = {
+  key: number;
+  root: ScreenPortal;
+  surface: Surface;
+  /** The desktop has heard of it (one sized to its content waits for its first layout). */
+  opened: boolean;
+  onClose?: () => void;
+  onDismiss?: () => void;
+};
 
 /** The app's own windows by its number for them (the main window, 0, isn't here). */
 const windows = new Map<number, Open>();
@@ -48,6 +56,11 @@ export function windowClose(win: number): void {
   windows.get(win)?.onClose?.();
 }
 
+/** Whether OwnedWindow can open windows here (in an app's agent; not in the desktop's). */
+export function canOwnWindows(): boolean {
+  return send !== null;
+}
+
 /** A press outside popup `win`, or its owner lost the focus. */
 export function windowDismiss(win: number): void {
   const w = windows.get(win);
@@ -68,9 +81,9 @@ type Props = {
   /** Where its content goes, from the top left of the content of the window it's opened from; centered over that window if not given. */
   x?: number;
   y?: number;
-  /** Its content's size. */
-  width: number;
-  height: number;
+  /** Its content's size; without them, its content's own (it opens once that is known: a menu). */
+  width?: number;
+  height?: number;
   /** The user asked to close it (its close button, Alt+F4): close it, or don't. */
   onClose?: () => void;
   /** A press outside a popup, or its owner lost the focus (onClose if not given). */
@@ -83,19 +96,37 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
   const owner = useContext(OwnerContext);
   const { theme } = useTheme();
   const C = useColors();
+  const fits = width === undefined || height === undefined;
+  const latest = useRef({ title, kind, modal, x, y });
+  latest.current = { title, kind, modal, x, y };
   const [win] = useState((): Open => {
     if (send === null) print("OwnedWindow outside an app's agent: nothing shows it");
     const key = nextKey++;
-    const surface = sharedSurface(width, height);
+    const surface = sharedSurface(width ?? 1, height ?? 1);
     let root: ScreenPortal | null = null;
     const screen = newScreen(surface, {
       present: (x0, y0, x1, y1) => send?.({ type: "frame", win: key, x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
       cursor: (cursor) => send?.({ type: "cursor", win: key, cursor }),
     });
-    root = screenPortal(screen, { background: C.base });
-    const w: Open = { key, root, surface, onClose, onDismiss };
+    const w: Open = { key, root: null as unknown as ScreenPortal, surface, opened: false, onClose, onDismiss };
+    const open = () => {
+      const l = latest.current;
+      w.opened = true;
+      send?.({ type: "open", win: key, owner, kind: l.kind, modal: l.kind === "dialog" && l.modal !== false, title: l.title, x: l.x, y: l.y, w: w.surface.width, h: w.surface.height, pixels: w.surface.pixels });
+    };
+    // Sized to its content: a surface that size once it's laid out, then the window.
+    const fit = (fw: number, fh: number) => {
+      if (!windows.has(key)) return;
+      const s = sharedSurface(fw, fh);
+      w.surface = s;
+      w.root.resize(s);
+      if (!w.opened) open();
+      else send?.({ type: "update", win: key, title: latest.current.title, w: s.width, h: s.height, pixels: s.pixels });
+    };
+    root = screenPortal(screen, fits ? { background: C.base, fit } : { background: C.base });
+    w.root = root;
     windows.set(key, w);
-    send?.({ type: "open", win: key, owner, kind, modal: kind === "dialog" && modal !== false, title, x, y, w: surface.width, h: surface.height, pixels: surface.pixels });
+    if (!fits) open();
     return w;
   });
   win.onClose = onClose;
@@ -104,18 +135,19 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
     () => () => {
       windows.delete(win.key);
       win.root.unmount();
-      send?.({ type: "closed", win: win.key });
+      if (win.opened) send?.({ type: "closed", win: win.key });
     },
     [],
   );
-  const opened = useRef(false);
+  const first = useRef(true);
   useEffect(() => {
-    if (!opened.current) {
-      opened.current = true;
+    if (first.current) {
+      first.current = false;
       return;
     }
+    if (!win.opened) return;
     let s = win.surface;
-    if (s.width !== Math.max(1, Math.round(width)) || s.height !== Math.max(1, Math.round(height))) {
+    if (!fits && (s.width !== Math.max(1, Math.round(width)) || s.height !== Math.max(1, Math.round(height)))) {
       s = sharedSurface(width, height);
       win.surface = s;
       win.root.resize(s);
@@ -124,7 +156,7 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
   }, [title, width, height]);
   return win.root.portal(
     <OwnerContext.Provider value={win.key}>
-      <View testID={testID} style={{ width, height, backgroundColor: C.base, ...rootTextStyle(theme.look, C) }}>
+      <View testID={testID} style={{ ...(fits ? {} : { width, height }), backgroundColor: C.base, ...rootTextStyle(theme.look, C) }}>
         {children}
       </View>
     </OwnerContext.Provider>,

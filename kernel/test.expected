@@ -86,11 +86,18 @@ wm: open Notepad
 notes: line: 
 notes: line: Hello from the kernel!
 script: notes: Hello from the kernel! :)
+wm: open popup #1 over Untitled - Notepad
+script: notepad's edit menu: a window 171x181 at 245,145
+wm: close popup #1
 script: notepad after cut: ""
 script: notepad after paste, paste, undo: Hello from the kernel! :)
+wm: open popup #2 over Untitled - Notepad
+wm: close popup #2
 script: notepad after find: Hello from the OS | ! :)
+wm: open popup #3 over Untitled - Notepad
 wm: open modal dialog About Notepad over Untitled - Notepad
-script: about notepad: window 362x208 at 271,187, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | Files are kept in memory until shutdown: there is no disk yet. | OK
+wm: close popup #3
+script: about notepad: window 354x178 at 275,213, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | Files are kept in memory until shutdown: there is no disk yet. | OK
 wm: ding, flash About Notepad
 wm: focus Untitled - Notepad
 wm: close About Notepad
@@ -209,9 +216,23 @@ wm: close Task Manager
 wm: open Paint
 script: paint: For Help, click Help Topics on the Help Menu.
 script: paint selection 51x41 at 706,468
+wm: open popup #1 over untitled - Paint
+wm: close popup #1
 script: paint moved selection 51x41 at 736,488
+wm: open popup #2 over untitled - Paint
+wm: open popup #3 over untitled - Paint
+wm: close popup #2
+wm: close popup #3
 script: paint zoomed: a horizontal scroll bar
+wm: open popup #4 over untitled - Paint
+wm: open popup #5 over untitled - Paint
+wm: close popup #4
+wm: close popup #5
+wm: open popup #6 over untitled - Paint
+wm: close popup #6
 script: paint attributes dialog 350x196 at 501,393
+wm: open popup #7 over untitled - Paint
+wm: close popup #7
 script: paint asks: Paint | Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 script: paint closed: true
