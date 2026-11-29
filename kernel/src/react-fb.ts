@@ -1273,14 +1273,52 @@ function byTestId(id: string): Box | null {
   return screenRoot === null ? null : find(screenRoot);
 }
 
+/** What another agent's tree has under a testID: where (on this screen) and its text. */
+export type RemoteTestId = { rect: Rect; text: string };
+/** Trees in other agents (apps whose windows show their surfaces), searched after this one's. */
+const remoteTrees = new Set<(id: string) => RemoteTestId | null>();
+
+/** Lets findByTestId and textByTestId see into another agent's tree (the script drives apps in agents of their own); returns the way to stop. */
+export function addRemoteTestIds(find: (id: string) => RemoteTestId | null): () => void {
+  remoteTrees.add(find);
+  return () => remoteTrees.delete(find);
+}
+
+function remoteTestId(id: string): RemoteTestId | null {
+  for (const find of remoteTrees) {
+    const r = find(id);
+    if (r !== null) return r;
+  }
+  return null;
+}
+
 /** Where the box with this testID is, if it is on screen. */
 export function findByTestId(id: string): Rect | null {
   const b = byTestId(id);
-  return b === null || b.drawn === null ? null : b.rect;
+  if (b === null) return remoteTestId(id)?.rect ?? null;
+  return b.drawn === null ? null : b.rect;
+}
+
+/** Every box on screen with a testID: where it is and its text (textByTestId's), for the agent showing this one's screen. */
+export function testIdSnapshot(): Record<string, RemoteTestId> {
+  const out: Record<string, RemoteTestId> = {};
+  const walk = (b: Box): void => {
+    if (typeof b.props.testID === "string" && b.drawn !== null) out[b.props.testID] = { rect: b.rect, text: textOf(b) };
+    for (const k of b.children) if (k.kind !== "raw" && !k.hidden) walk(k);
+  };
+  if (screenRoot !== null) walk(screenRoot);
+  return out;
 }
 
 /** The text inside the box with this testID (null if there is no such box); separate <Text>s are joined with " | ". */
 export function textByTestId(id: string): string | null {
+  const b = byTestId(id);
+  if (b === null) return remoteTestId(id)?.text ?? null;
+  return textOf(b);
+}
+
+/** The text inside a box, separate <Text>s joined with " | ". */
+function textOf(b: Box): string {
   const inline = (n: Node): string => (n.hidden ? "" : n.kind === "raw" ? n.text : n.children.map(inline).join(""));
   const blocks = (n: Node): string[] => {
     if (n.hidden || n.kind === "raw") return [];
@@ -1289,8 +1327,7 @@ export function textByTestId(id: string): string | null {
     for (const k of n.children) out.push(...blocks(k));
     return out;
   };
-  const b = byTestId(id);
-  return b === null ? null : blocks(b).join(" | ");
+  return blocks(b).join(" | ");
 }
 
 // ---- Host config ----

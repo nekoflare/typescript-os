@@ -1,0 +1,115 @@
+// An app in an agent of its own (apps.tsx's `agent` flag; the desktop's side
+// is agent-app.tsx): its React tree, layout, state and timers are this
+// agent's, rendered offscreen (fb's useScreen) into memory the desktop
+// shares and composites into the app's window, so an app that computes for
+// seconds, or hangs, doesn't stop the desktop, and End Task ends it whole.
+// It gets its window's input and the theme as messages (app-protocol.ts),
+// and its window manager calls go back the same way.
+import { createElement, useState } from "react";
+import type { ReactNode } from "react";
+import { print } from "jsos:intrinsics";
+import { useScreen } from "../fb";
+import { View, dispatchKey, dispatchPointer, render, screenResized, testIdSnapshot } from "../react-fb";
+import { app } from "./apps";
+import type { FromApp, ToApp } from "./app-protocol";
+import { ThemeContext, themeFor, themeState } from "./theme";
+import type { Look } from "./theme";
+import { WMContext } from "./wm";
+import type { WM, WMState } from "./wm";
+
+const send = (m: FromApp): void => postMessage(m);
+
+let width = 0;
+let height = 0;
+
+function screenTo(p: Uint32Array, w: number, h: number): void {
+  width = w;
+  height = h;
+  useScreen(
+    { pixels: p, width: w, height: h },
+    {
+      present: (x0, y0, x1, y1) => send({ type: "frame", x0, y0, x1, y1, ids: testIdSnapshot() }),
+      cursor: (cursor) => send({ type: "cursor", cursor }),
+    },
+  );
+}
+
+const wmCall =
+  (call: Extract<FromApp, { type: "wm" }>["call"]) =>
+  (...args: unknown[]): void =>
+    send({ type: "wm", call, args });
+let warnedPopup = false;
+const wm: WM = {
+  open: wmCall("open"),
+  close: wmCall("close"),
+  focus: wmCall("focus"),
+  move: wmCall("move"),
+  resize: wmCall("resize"),
+  fit: wmCall("fit"),
+  minimize: wmCall("minimize"),
+  maximize: wmCall("maximize"),
+  setTitle: wmCall("setTitle"),
+  popup: () => {
+    if (!warnedPopup) print("app agent: popups over the desktop aren't supported yet");
+    warnedPopup = true;
+  },
+  shutdown: () => {},
+  state: (): WMState => ({ wins: [], focus: null, nextId: 0, area: { w: width, h: height } }),
+};
+
+type Shown = { app: string; id: number; arg?: string; width: number; height: number; look: Look; accent: number };
+let update: ((v: Shown) => void) | null = null;
+let current: Shown | null = null;
+
+function Root({ initial }: { initial: Shown }): ReactNode {
+  const [v, setV] = useState(initial);
+  update = setV;
+  const theme = { ...themeFor(v.look), accent: v.accent };
+  const state = themeState(theme, () => {});
+  const Component = app(v.app).component;
+  return createElement(
+    ThemeContext.Provider,
+    { value: state },
+    createElement(
+      WMContext.Provider,
+      { value: wm },
+      createElement(
+        View,
+        { style: { width: v.width, height: v.height, backgroundColor: state.colors.base } },
+        createElement(Component, { id: v.id, arg: v.arg, width: v.width, height: v.height }),
+      ),
+    ),
+  );
+}
+
+onmessage = (e: MessageEvent<ToApp>) => {
+  const m = e.data;
+  switch (m.type) {
+    case "init":
+      screenTo(m.pixels, m.width, m.height);
+      current = { app: m.app, id: m.id, arg: m.arg, width: m.width, height: m.height, look: m.look, accent: m.accent };
+      render(createElement(Root, { initial: current }));
+      break;
+    case "resize":
+      if (current === null) break;
+      screenTo(m.pixels, m.width, m.height);
+      screenResized();
+      current = { ...current, width: m.width, height: m.height };
+      update?.(current);
+      break;
+    case "theme":
+      if (current === null) break;
+      current = { ...current, look: m.look, accent: m.accent };
+      update?.(current);
+      break;
+    case "pointer":
+      dispatchPointer(m.x, m.y, m.buttons, m.wheel);
+      break;
+    case "key":
+      dispatchKey(m.down, m.info);
+      break;
+    case "ping":
+      send({ type: "pong", n: m.n });
+      break;
+  }
+};

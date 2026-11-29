@@ -6,6 +6,7 @@ import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
+import { AgentApp } from "./agent-app";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
 import * as fluent from "./fluent";
@@ -109,7 +110,10 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
 
 /** An app's content, which only re-renders when its window's size does (or the theme, through context). */
 const AppContent = memo(function AppContent({ id, appId, arg, width, height }: { id: number; appId: string; arg?: string; width: number; height: number }) {
-  const Component = app(appId).component;
+  const a = app(appId);
+  // An app in an agent of its own: its content is the surface it draws into.
+  if (a.agent === true) return <AgentApp id={id} appId={appId} arg={arg} width={width} height={height} />;
+  const Component = a.component;
   return <Component id={id} arg={arg} width={width} height={height} />;
 });
 

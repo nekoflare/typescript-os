@@ -369,9 +369,21 @@ static void unlink_agent(agent *a) {
   drop_mail(a);
 }
 
+// An agent's workers end with it (and theirs), as when a worker is
+// terminated in a browser.
+static void kill_children(int parent) {
+  for (;;) {
+    agent *c = agents;
+    while (c && c->parent != parent) c = c->next;
+    if (!c) return;
+    jsos_agent_kill(c->id);
+  }
+}
+
 _Noreturn void jsos_agent_exit(void) {
   agent *a = current;
   if (a == &agent0) jsos_trap("agent 0 ended");
+  kill_children(a->id);
   teardown();
   jsos_irq_save();
   unlink_agent(a);
@@ -390,6 +402,7 @@ int jsos_agent_kill(int id) {
     return 0;
   }
   unlink_agent(a);
+  kill_children(id);
   // Its runtime's variables are in its TLS block: borrow it to give its
   // heap back. It isn't running, so its stack can go at once too.
   set_thread_pointer(a->tp);
