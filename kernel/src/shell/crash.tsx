@@ -75,11 +75,11 @@ export function ErrorScreen({ error, width, height, onContinue }: { error: unkno
       }}
     >
       <View style={{ width: COLUMNS * CELL, maxWidth: width }}>
-        <Text style={{ height: LINE, alignSelf: "center", color: BLUE, backgroundColor: GRAY }}> TypescriptOS </Text>
+        <Text style={{ height: LINE, alignSelf: "center", color: BLUE, backgroundColor: GRAY }}> TypeScriptOS </Text>
         <Blank />
         <Line>An error has occurred. To continue:</Line>
         <Blank />
-        <Line>Press Enter to return to TypescriptOS, or</Line>
+        <Line>Press Enter to return to TypeScriptOS, or</Line>
         <Blank />
         <Line>Press CTRL+ALT+DEL to restart your computer. If you do this,</Line>
         <Line>you will lose any unsaved information in all open applications.</Line>
