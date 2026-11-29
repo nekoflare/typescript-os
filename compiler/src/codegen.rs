@@ -1111,8 +1111,8 @@ impl<'s> Compiler<'s> {
     }
 
     pub fn compile(mut self, program: &Program) -> Result<Compiled> {
-        for d in RUNTIME_DECLS.iter().chain(crate::fastpath::DECLS) {
-            self.module.declare(d);
+        for d in RUNTIME_DECLS.iter().map(|d| d.to_string()).chain(crate::fastpath::decls()) {
+            self.module.declare(&d);
         }
         for f in crate::fastpath::helpers() {
             self.module.add_function(f);

@@ -38,9 +38,21 @@ pub struct Names<'f> {
 }
 
 /// The Math functions compiled inline (codegen/typed.rs), which always give
-/// numbers (if Math is changed, a replacement that doesn't traps).
-pub const MATH_INLINE: &[&str] =
-    &["sqrt", "floor", "ceil", "trunc", "round", "abs", "min", "max", "sign", "fround", "imul", "clz32"];
+/// numbers (if Math is changed, a replacement that doesn't traps). The
+/// MATH_LIBM ones are direct calls to the runtime's (jsmath.c).
+pub const MATH_INLINE: &[&str] = &[
+    "sqrt", "floor", "ceil", "trunc", "round", "abs", "min", "max", "sign", "fround", "imul", "clz32", "sin", "cos", "tan",
+    "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "expm1", "log", "log1p",
+    "log2", "log10", "cbrt",
+];
+
+/// The Math functions that are `double jsos_libm_<name>(double...)` in the
+/// runtime, and how many arguments they take.
+pub const MATH_LIBM: &[(&str, usize)] = &[
+    ("sin", 1), ("cos", 1), ("tan", 1), ("asin", 1), ("acos", 1), ("atan", 1), ("atan2", 2), ("sinh", 1), ("cosh", 1),
+    ("tanh", 1), ("asinh", 1), ("acosh", 1), ("atanh", 1), ("exp", 1), ("expm1", 1), ("log", 1), ("log1p", 1),
+    ("log2", 1), ("log10", 1), ("cbrt", 1),
+];
 
 /// `Math.name(...)` with one of MATH_INLINE and no spread: the `Math`
 /// reference and the name.

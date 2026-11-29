@@ -17,8 +17,16 @@ pub const BINARY: &[&str] = &[
 ];
 pub const UNARY: &[&str] = &["neg", "to_number", "bit_not", "not"];
 
-/// Declarations of the LLVM intrinsics the helpers use.
-pub const DECLS: &[&str] = &[
+/// Declarations of the LLVM intrinsics the helpers use, and the runtime's
+/// libm (numeric::MATH_LIBM; jsmath.c), which reads and writes no memory.
+pub fn decls() -> impl Iterator<Item = String> {
+    DECLS.iter().map(|d| d.to_string()).chain(crate::numeric::MATH_LIBM.iter().map(|(name, n)| {
+        let params = vec!["double"; *n].join(", ");
+        format!("declare double @jsos_libm_{name}({params}) nounwind willreturn memory(none)")
+    }))
+}
+
+const DECLS: &[&str] = &[
     "declare i64 @llvm.umax.i64(i64, i64)",
     "declare double @llvm.fabs.f64(double)",
     "declare double @llvm.copysign.f64(double, double)",

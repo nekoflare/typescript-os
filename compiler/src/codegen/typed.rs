@@ -1595,7 +1595,16 @@ impl<'s> Compiler<'s> {
                 let n = cx.fb.value(&format!("call i32 @llvm.ctlz.i32(i32 {a}, i1 false)"));
                 cx.fb.value(&format!("uitofp i32 {n} to double"))
             }
-            _ => unreachable!("not in MATH_INLINE"),
+            _ => {
+                let &(_, n) = crate::numeric::MATH_LIBM.iter().find(|(m, _)| *m == name).expect("not in MATH_INLINE");
+                let mut xs = vec![];
+                for i in 0..n {
+                    xs.push(format!("double {}", self.as_f64(cx, arg(i))));
+                }
+                // Arguments past the ones it takes were evaluated above, but
+                // aren't converted.
+                cx.fb.value(&format!("call double @jsos_libm_{name}({})", xs.join(", ")))
+            }
         };
         // In a loop's copy for a pristine Math (purity.rs), nothing in the
         // loop can change it: no guard.
