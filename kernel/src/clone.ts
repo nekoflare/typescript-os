@@ -7,7 +7,10 @@
 // (views of one buffer still share it), Error objects (name and message)
 // and RegExps; an object reached twice is one object in the copy, cycles
 // included. Functions and symbols throw a DataCloneError. No Date (jsOS has
-// none), no transfer (everything is copied).
+// none), no transfer (everything is copied). A SharedArrayBuffer isn't
+// copied: its memory is passed (a handle the receiver adopts), so both
+// agents see the same bytes, as the spec has it.
+import { sharedAdopt, sharedHandle } from "jsos:intrinsics";
 
 const UNDEFINED = 0;
 const NULL = 1;
@@ -25,8 +28,9 @@ const VIEW = 12;
 const ERROR = 13;
 const REGEXP = 14;
 const HOLE = 15;
+const SHARED = 16;
 
-type ViewCtor = { new (buffer: ArrayBuffer, byteOffset: number, length: number): ArrayBufferView };
+type ViewCtor = { new (buffer: ArrayBuffer | SharedArrayBuffer, byteOffset: number, length: number): ArrayBufferView };
 const VIEWS: ViewCtor[] = [
   Int8Array,
   Uint8Array,
@@ -157,6 +161,9 @@ class Writer {
       this.u8(SET);
       this.u32(o.size);
       for (const x of o) this.value(x);
+    } else if (o instanceof SharedArrayBuffer) {
+      this.u8(SHARED);
+      this.f64(sharedHandle(o));
     } else if (o instanceof ArrayBuffer) {
       this.u8(BUFFER);
       const bytes = new Uint8Array(o);
@@ -292,11 +299,16 @@ class Reader {
         const index = this.objects.length;
         this.objects.push({}); // its number, until it exists (its buffer comes first)
         const C = VIEWS[this.u8()];
-        const buffer = this.value() as ArrayBuffer;
+        const buffer = this.value() as ArrayBuffer | SharedArrayBuffer;
         const offset = this.u32();
         const v = new C(buffer, offset, this.u32());
         this.objects[index] = v;
         return v;
+      }
+      case SHARED: {
+        const b = sharedAdopt(this.f64());
+        this.objects.push(b);
+        return b;
       }
       case ERROR: {
         const name = this.str();

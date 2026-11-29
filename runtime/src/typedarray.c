@@ -1,7 +1,8 @@
 // ArrayBuffer and the typed arrays (Int8Array ... Float64Array). Freestanding.
 //
 // An ArrayBuffer's bytes are at AB_PTR, AB_LENGTH of them: in a BYTES cell
-// (AB_DATA) it keeps alive, or outside the GC heap for one made by
+// (AB_DATA) it keeps alive, in a SharedArrayBuffer's block (AB_DATA null;
+// see "SharedArrayBuffer" below), or outside the GC heap for one made by
 // jsos_typed_array_external (memory C owns, such as the framebuffer's back
 // buffer, which C and JS then draw into alike). A typed array
 // is a view on one: its buffer (TA_BUFFER), a raw pointer to its first
@@ -19,7 +20,7 @@
 #include "builtins.h"
 
 enum {
-  AB_DATA = OBJ_SLOTS,  // BYTES cell holding the bytes, or undefined (external)
+  AB_DATA = OBJ_SLOTS,  // BYTES cell holding the bytes, undefined (external) or null (shared)
   AB_PTR,               // raw: the first byte
   AB_LENGTH,            // raw: bytes
   AB_SLOTS,
@@ -41,10 +42,10 @@ static const struct {
     {"Int32Array", 4}, {"Uint32Array", 4}, {"Float32Array", 4},      {"Float64Array", 8},
 };
 
-static JSOS_AGENT jsval proto_buffer, proto_typed, proto_view, protos[JSOS_TA_KINDS];
+static JSOS_AGENT jsval proto_buffer, proto_shared, proto_typed, proto_view, protos[JSOS_TA_KINDS];
 JSOS_AGENT jsval jsos_global_DataView, jsos_global_ArrayBuffer, jsos_global_Int8Array, jsos_global_Uint8Array, jsos_global_Uint8ClampedArray,
     jsos_global_Int16Array, jsos_global_Uint16Array, jsos_global_Int32Array, jsos_global_Uint32Array,
-    jsos_global_Float32Array, jsos_global_Float64Array;
+    jsos_global_Float32Array, jsos_global_Float64Array, jsos_global_SharedArrayBuffer;
 // The constructors by kind (the compiler reads each from its own variable).
 static jsval *ctor(uint64_t k) {
   jsval *const ctors[JSOS_TA_KINDS] = {
@@ -57,6 +58,7 @@ static jsval *ctor(uint64_t k) {
 
 static inline jsval *slots(jsval o) { return jsos_slots(o); }
 static inline int is_buffer(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_ARRAYBUFFER; }
+static inline int is_shared(jsval v) { return is_buffer(v) && jsos_slots(v)[AB_DATA] == JS_NULL; }
 int jsos_is_typed_array(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_TYPEDARRAY; }
 static inline uint64_t ta_kind(jsval t) { return slots(t)[TA_KIND]; }
 static inline uint64_t ta_length(jsval t) { return slots(t)[OBJ_LENGTH]; }
@@ -266,15 +268,16 @@ NATIVE_CTOR(buffer_call, "ArrayBuffer", 1, buffer_construct) {
 
 // ---------------------------------------------------------------- ArrayBuffer
 
-static jsval this_buffer(jsval self, const char *method) {
-  if (is_buffer(self)) return self;
+static jsval this_buffer_of(jsval self, const char *method, int shared) {
+  if (is_buffer(self) && is_shared(self) == shared) return self;
   static JSOS_AGENT char buf[128];
-  size_t n = append(buf, 0, "TypeError: Method ArrayBuffer.prototype.");
+  size_t n = append(buf, 0, shared ? "TypeError: Method SharedArrayBuffer.prototype." : "TypeError: Method ArrayBuffer.prototype.");
   n = append(buf, n, method);
   n = append(buf, n, " called on incompatible receiver");
   buf[n] = 0;
   jsos_throw_message(buf);
 }
+static jsval this_buffer(jsval self, const char *method) { return this_buffer_of(self, method, 0); }
 
 NATIVE(buffer_byte_length, "get byteLength", 0) { return jsos_num((double)buffer_length(this_buffer(self, "byteLength"))); }
 NATIVE(buffer_slice, "slice", 2) {
@@ -289,6 +292,119 @@ NATIVE(buffer_slice, "slice", 2) {
 NATIVE(buffer_is_view, "isView", 1) {
   jsval v = ARG(0);
   return js_bool(jsos_is_typed_array(v) || (js_is_object(v) && jsos_class(v) == JSOS_CLASS_DATAVIEW));
+}
+
+// ---------------------------------------------------------------- SharedArrayBuffer
+//
+// Memory that agents share: a block from the platform (outside every
+// agent's heap), its bytes after a header with a reference count. Each
+// SharedArrayBuffer object holds one reference; so does a handle in a
+// message on its way to another agent (sharedHandle, then sharedAdopt
+// there, which takes the handle's reference over), so postMessage passes
+// the memory rather than a copy (kernel/src/clone.ts). An agent's objects
+// are in a weak table: when the collector finds one dead
+// (jsos_shared_sweep), or the agent ends (jsos_shared_teardown), its
+// reference goes; the last one frees the block.
+
+typedef struct shared_block {
+  uint64_t refs, bytes;
+  uint64_t pad[6];  // the bytes start 64-byte aligned
+} shared_block;
+typedef struct {
+  jsos_cell *object;
+  shared_block *block;
+} shared_ref;
+static JSOS_AGENT shared_ref *shared_refs;
+static JSOS_AGENT size_t shared_count, shared_cap;
+
+static size_t shared_block_size(uint64_t bytes) { return (sizeof(shared_block) + bytes + 4095) & ~(size_t)4095; }
+
+static void shared_release(shared_block *b) {
+  if (__atomic_sub_fetch(&b->refs, 1, __ATOMIC_ACQ_REL) == 0) jsos_platform_free(b, shared_block_size(b->bytes));
+}
+
+// A SharedArrayBuffer object over b, holding a reference this takes over.
+static jsval shared_wrap(shared_block *b) {
+  jsval o = jsos_new_object(JSOS_CLASS_ARRAYBUFFER, AB_SLOTS, proto_shared);
+  slots(o)[AB_DATA] = JS_NULL;
+  slots(o)[AB_PTR] = (uint64_t)(uintptr_t)(b + 1);
+  slots(o)[AB_LENGTH] = b->bytes;
+  if (shared_count == shared_cap) {
+    size_t cap = shared_cap ? shared_cap * 2 : 4096 / sizeof(shared_ref);
+    shared_ref *refs = jsos_platform_alloc(cap * sizeof *refs, 4096);
+    if (!refs) jsos_trap("out of memory (shared buffers)");
+    if (shared_refs) {
+      __builtin_memcpy(refs, shared_refs, shared_count * sizeof *refs);
+      jsos_platform_free(shared_refs, shared_cap * sizeof *refs);
+    }
+    shared_refs = refs;
+    shared_cap = cap;
+  }
+  shared_refs[shared_count++] = (shared_ref){js_as_cell(o), b};
+  return o;
+}
+
+static shared_block *shared_of(jsval o) { return (shared_block *)(uintptr_t)slots(o)[AB_PTR] - 1; }
+
+void jsos_shared_sweep(void) {
+  size_t kept = 0;
+  for (size_t i = 0; i < shared_count; i++) {
+    if (jsos_gc_marked(shared_refs[i].object)) shared_refs[kept++] = shared_refs[i];
+    else shared_release(shared_refs[i].block);
+  }
+  shared_count = kept;
+}
+
+void jsos_shared_teardown(void) {
+  for (size_t i = 0; i < shared_count; i++) shared_release(shared_refs[i].block);
+  if (shared_refs) jsos_platform_free(shared_refs, shared_cap * sizeof *shared_refs);
+  shared_refs = 0;
+  shared_count = shared_cap = 0;
+}
+
+static jsval shared_new(uint64_t bytes) {
+  if (bytes > 0xFFFFFFFFull) range_error("Array buffer allocation failed", NO_NUM, "", "");
+  shared_block *b = jsos_platform_alloc(shared_block_size(bytes), 4096);  // zeroed
+  if (!b) range_error("Array buffer allocation failed", NO_NUM, "", "");
+  b->refs = 1;
+  b->bytes = bytes;
+  return shared_wrap(b);
+}
+
+static jsval shared_construct(JSOS_UNUSED jsval f, JSOS_UNUSED jsval self, uint64_t argc, const jsval *argv) {
+  return shared_new(to_length(ARG(0), "Invalid array buffer length"));
+}
+NATIVE_CTOR(shared_call, "SharedArrayBuffer", 1, shared_construct) {
+  jsos_throw_message("TypeError: Constructor SharedArrayBuffer requires 'new'");
+}
+NATIVE(shared_byte_length, "get byteLength", 0) {
+  return jsos_num((double)buffer_length(this_buffer_of(self, "byteLength", 1)));
+}
+NATIVE(shared_slice, "slice", 2) {
+  jsval b = this_buffer_of(self, "slice", 1);
+  uint64_t len = buffer_length(b);
+  uint64_t start = jsos_relative_index(ARG(0), len, 0), end = jsos_relative_index(ARG(1), len, len);
+  uint64_t n = end > start ? end - start : 0;
+  jsval out = shared_new(n);
+  if (n) __builtin_memcpy(buffer_data(out), buffer_data(b) + start, n);
+  return out;
+}
+
+// sharedHandle(sab): a reference to its memory, for another agent's
+// sharedAdopt (a number: the block's address, its low 48 bits).
+jsval jsos_intrinsic_sharedHandle(jsval sab) {
+  if (!is_shared(sab)) jsos_throw_message("TypeError: sharedHandle: not a SharedArrayBuffer");
+  shared_block *b = shared_of(sab);
+  __atomic_add_fetch(&b->refs, 1, __ATOMIC_ACQ_REL);
+  return jsos_num((double)((uintptr_t)b & 0xFFFFFFFFFFFFull));
+}
+
+// sharedAdopt(handle): a SharedArrayBuffer over the memory a sharedHandle
+// names, taking its reference over (adopt each handle once).
+jsval jsos_intrinsic_sharedAdopt(jsval handle) {
+  uint64_t low = (uint64_t)js_to_number(handle);
+  shared_block *b = (shared_block *)(uintptr_t)((int64_t)(low << 16) >> 16);
+  return shared_wrap(b);
 }
 
 // ---------------------------------------------------------------- DataView
@@ -629,6 +745,14 @@ void jsos_typed_array_init(void) {
   jsos_to_string_tag(proto_buffer, "ArrayBuffer");
   jsos_global_ArrayBuffer = jsos_make_constructor(&buffer_call_desc, proto_buffer);
   jsos_method(jsos_global_ArrayBuffer, &buffer_is_view_desc);
+
+  jsos_gc_add_root(&proto_shared);
+  jsos_gc_add_root(&jsos_global_SharedArrayBuffer);
+  proto_shared = jsos_object_new();
+  getter(proto_shared, JSOS_STR(s_byte_length), &shared_byte_length_desc);
+  jsos_method(proto_shared, &shared_slice_desc);
+  jsos_to_string_tag(proto_shared, "SharedArrayBuffer");
+  jsos_global_SharedArrayBuffer = jsos_make_constructor(&shared_call_desc, proto_shared);
 
   // DataView.prototype, in V8's order.
   jsos_gc_add_root(&proto_view);

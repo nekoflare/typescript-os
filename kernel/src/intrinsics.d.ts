@@ -183,6 +183,10 @@ declare module "jsos:intrinsics" {
   export function agentWait(until: number): void;
   /** Whether every other agent waits for a message, with none queued and no deadline. */
   export function agentsQuiet(): boolean;
+  /** A reference to a SharedArrayBuffer's memory, for another agent's sharedAdopt (each handle once). */
+  export function sharedHandle(sab: SharedArrayBuffer): number;
+  /** A SharedArrayBuffer over the memory a sharedHandle names, taking its reference over. */
+  export function sharedAdopt(handle: number): SharedArrayBuffer;
   /** Samples where the CPU is, `hz` times a second, on the LAPIC timer (make perf only: nothing else may use the timer). */
   export function profileStart(hz: number): void;
   /** Stops sampling and prints the counts ("profile: rip count", hex) for tools/profile.py. */

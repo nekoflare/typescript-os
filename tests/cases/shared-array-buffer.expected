@@ -1,0 +1,12 @@
+16
+[object SharedArrayBuffer]
+true
+false
+249,255,255,255
+true
+1234
+true 8 42
+42
+true
+Constructor SharedArrayBuffer requires 'new'
+32768000

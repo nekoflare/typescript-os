@@ -124,6 +124,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("agentReceive", 0),
     ("agentWait", 1),
     ("agentsQuiet", 0),
+    ("sharedHandle", 1),
+    ("sharedAdopt", 1),
     ("profileStart", 1),
     ("profileDump", 0),
     // runtime/src/promise.c: the job queue, for event loops
@@ -289,6 +291,7 @@ const BUILTIN_GLOBALS: &[&str] = &[
     "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "EvalError", "URIError",
     "AggregateError", "Promise", "Symbol", "Set", "Math", "RegExp", "WeakMap", "WeakSet", "ArrayBuffer", "Int8Array", "Uint8Array",
     "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "DataView",
+    "SharedArrayBuffer",
 ];
 
 

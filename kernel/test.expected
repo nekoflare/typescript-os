@@ -19,6 +19,7 @@ interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins), timer TSC deadline
 interrupts: self-IPI delivered and dispatched
 agents: the main program ran while a worker computed
 agents: a structured clone came back intact
+agents: a worker wrote into shared memory
 agents: a worker's exception reached its creator: Uncaught Error: thrown on purpose
 agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01

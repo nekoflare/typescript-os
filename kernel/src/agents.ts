@@ -1,6 +1,7 @@
 // Agents: a self-test at boot of the scheduler (platform/agent.c) and of
 // workers (globals.ts): one that computes is preempted for the main
-// program, messages are structured clones both ways, an exception a worker
+// program, messages are structured clones both ways (SharedArrayBuffers'
+// memory shared), an exception a worker
 // doesn't catch reaches its creator, and terminate() ends one that hangs.
 import { agentsQuiet } from "jsos:intrinsics";
 import { sleep, waitFor } from "./hw/wait";
@@ -55,6 +56,20 @@ export function agentSelfTest(): string[] {
   if (got === null) return [...out, "agents: the worker never replied"];
   out.push(early ? "agents: the main program ran while a worker computed" : "agents: the worker wasn't preempted");
   out.push(`agents: a structured clone came back ${intact(got.echo) ? "intact" : "CHANGED"}`);
+
+  // Shared memory: the worker adds 41 to what's there, in place.
+  const ints = new Int32Array(new SharedArrayBuffer(16));
+  ints[0] = 1;
+  let shared = -1;
+  const wrote = new Promise<void>((resolve) => {
+    worker.onmessage = (e) => {
+      shared = e.data.shared;
+      resolve();
+    };
+  });
+  worker.postMessage({ cmd: "share", ints });
+  waitFor(wrote, 2000);
+  out.push(shared === 42 && ints[0] === 42 ? "agents: a worker wrote into shared memory" : `agents: shared memory isn't (${shared}, ${ints[0]})`);
 
   let error = "";
   const failed = new Promise<void>((resolve) => {

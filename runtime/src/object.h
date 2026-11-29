@@ -81,6 +81,10 @@ jsval jsos_root_shape(void);
 void jsos_make_dictionary(jsval o);
 void jsos_shape_sweep(void);
 void jsos_shape_teardown(void);  // jsos_runtime_teardown
+// SharedArrayBuffers (typedarray.c): after marking, the references of the
+// ones nothing reached go; at an agent's end, all of its.
+void jsos_shared_sweep(void);
+void jsos_shared_teardown(void);
 // A [[Get]] of o.key answered from shapes alone (key a string or symbol
 // that isn't an array index): 1 and *out, or 0 when it needs jsos_get.
 int jsos_quick_get(jsval o, jsval key, jsval *out);

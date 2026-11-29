@@ -475,6 +475,7 @@ __attribute__((noinline)) static void collect_from(uintptr_t *stack_lo) {
   drain();
   jsos_intern_sweep();  // the intern table is weak: before its strings go
   jsos_shape_sweep();   // so are shape transitions
+  jsos_shared_sweep();  // and SharedArrayBuffers' references
   double t1 = jsos_platform_time_ms();
   sweep();
   double t2 = jsos_platform_time_ms();
