@@ -18,6 +18,7 @@ import { log } from "../log";
 import { useWM } from "../wm";
 import { paintCursor } from "./paint/art";
 import { FileDialog } from "./paint/dialogs";
+import { OwnedWindow } from "../owned-window";
 import { BLACK, CheckBox, Dialog, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, Mnemonic, NAVY, PushButton, Radio, ScrollBar, SHADOW, TextField, WHITE, accessKey } from "./paint/widgets";
 import type { Menu, MessageSpec } from "./paint/widgets";
 import { ARCH_NAME } from "../../archname";
@@ -677,7 +678,7 @@ export function Notepad({ id, width, height }: AppProps) {
       />
     );
   else if (dialog === "find") dlg = <FindDialog area={area} find={find} setFind={setFind} onFind={findNext} onClose={close} />;
-  else if (dialog === "about") dlg = <AboutNotepad area={area} onClose={close} />;
+  else if (dialog === "about") dlg = <AboutNotepad onClose={close} />;
 
   return (
     <View
@@ -766,24 +767,33 @@ function FindDialog({ area, find, setFind, onFind, onClose }: { area: { w: numbe
 
 // ---- About ----
 
-function AboutNotepad({ area, onClose }: { area: { w: number; h: number }; onClose: () => void }) {
+function AboutNotepad({ onClose }: { onClose: () => void }) {
   return (
-    <Dialog title="About Notepad" area={area} width={360} height={200} onClose={onClose} onEnter={onClose} testID="notepad-about">
-      <View style={{ flexDirection: "row", gap: 14, flexGrow: 1 }}>
-        <View style={{ width: 32, height: 32, icon: "notepad" }} />
-        <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
-          <Text style={{ fontSize: FONT }}>Notepad</Text>
-          <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
-          <Text style={{ fontSize: FONT }}>Written in TypeScript, compiled ahead of time to {ARCH_NAME} by jsosc.</Text>
-          <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
-          <View style={{ height: 1, backgroundColor: WHITE, marginBottom: 6 }} />
-          <Text style={{ fontSize: FONT }}>Files are kept in memory until shutdown: there is no disk yet.</Text>
+    <OwnedWindow title="About Notepad" width={354} height={178} onClose={onClose} testID="notepad-about">
+      <View
+        focusScope
+        autoFocus
+        style={{ flexGrow: 1, padding: 10, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" || e.key === "Enter") onClose();
+        }}
+      >
+        <View style={{ flexDirection: "row", gap: 14, flexGrow: 1 }}>
+          <View style={{ width: 32, height: 32, icon: "notepad" }} />
+          <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
+            <Text style={{ fontSize: FONT }}>Notepad</Text>
+            <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
+            <Text style={{ fontSize: FONT }}>Written in TypeScript, compiled ahead of time to {ARCH_NAME} by jsosc.</Text>
+            <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
+            <View style={{ height: 1, backgroundColor: WHITE, marginBottom: 6 }} />
+            <Text style={{ fontSize: FONT }}>Files are kept in memory until shutdown: there is no disk yet.</Text>
+          </View>
+        </View>
+        <View style={{ alignItems: "end" }}>
+          <PushButton label="OK" isDefault onClick={onClose} testID="notepad-about-ok" />
         </View>
       </View>
-      <View style={{ alignItems: "end" }}>
-        <PushButton label="OK" isDefault onClick={onClose} testID="notepad-about-ok" />
-      </View>
-    </Dialog>
+    </OwnedWindow>
   );
 }
 

@@ -3,8 +3,9 @@
 // agent's, rendered offscreen (on an fb newScreen) into memory the desktop
 // shares and composites into the app's window, so an app that computes for
 // seconds, or hangs, doesn't stop the desktop, and End Task ends it whole.
-// It gets its window's input and the theme as messages (app-protocol.ts),
-// and its window manager calls go back the same way.
+// It gets its windows' input and the theme as messages (app-protocol.ts),
+// and its window manager calls go back the same way; the windows it opens
+// itself (dialogs, menus) are owned-window.tsx's.
 import { createElement, useState } from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
@@ -16,9 +17,11 @@ import type { FromApp, ToApp } from "./app-protocol";
 import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
 import type { Look } from "./theme";
 import { WMContext } from "./wm";
+import { hostWindows, windowClose, windowDismiss, windowKey, windowPointer } from "./owned-window";
 import type { WM, WMState } from "./wm";
 
 const send = (m: FromApp): void => postMessage(m);
+hostWindows(send);
 
 let width = 0;
 let height = 0;
@@ -40,7 +43,8 @@ const wm: WM = {
   minimize: wmCall("minimize"),
   maximize: wmCall("maximize"),
   setTitle: wmCall("setTitle"),
-  openOwned: () => print("app agent: owned windows aren't supported yet"),
+  // Its own windows open with owned-window.tsx's OwnedWindow.
+  openOwned: () => print("app agent: open owned windows with OwnedWindow"),
   blocked: () => {},
   popup: () => {
     if (!warnedPopup) print("app agent: popups over the desktop aren't supported yet");
@@ -84,8 +88,8 @@ onmessage = (e: MessageEvent<ToApp>) => {
       const screen = newScreen(
         { pixels: m.pixels, width: m.width, height: m.height },
         {
-          present: (x0, y0, x1, y1) => send({ type: "frame", x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
-          cursor: (cursor) => send({ type: "cursor", cursor }),
+          present: (x0, y0, x1, y1) => send({ type: "frame", win: 0, x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
+          cursor: (cursor) => send({ type: "cursor", win: 0, cursor }),
         },
       );
       current = { app: m.app, id: m.id, arg: m.arg, width: m.width, height: m.height, look: m.look, accent: m.accent };
@@ -106,10 +110,18 @@ onmessage = (e: MessageEvent<ToApp>) => {
       update?.(current);
       break;
     case "pointer":
-      root?.pointer(m.x, m.y, m.buttons, m.wheel);
+      if (m.win === 0) root?.pointer(m.x, m.y, m.buttons, m.wheel);
+      else windowPointer(m.win, m.x, m.y, m.buttons, m.wheel);
       break;
     case "key":
-      root?.key(m.down, m.info);
+      if (m.win === 0) root?.key(m.down, m.info);
+      else windowKey(m.win, m.down, m.info);
+      break;
+    case "close":
+      windowClose(m.win);
+      break;
+    case "dismiss":
+      windowDismiss(m.win);
       break;
     case "wm-state":
       wmState = m.state;

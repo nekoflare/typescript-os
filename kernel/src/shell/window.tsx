@@ -9,7 +9,7 @@ import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
-import { AgentApp } from "./agent-app";
+import { AgentApp, AgentWindow, askToClose } from "./agent-app";
 import { clearInterval, setInterval } from "../globals";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
@@ -170,9 +170,17 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
   };
   const inner = win.kind === "popup" ? { w, h } : contentSize(theme.look, max, w, h);
   // Only apps in agents get `active` (the window manager's state goes to them as messages).
-  // An owned window shows what its app draws for it (the app's other surfaces: to come).
+  // An owned window shows what its app draws for it.
   const children =
-    win.owner !== null ? null : <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} active={app(win.app).agent === true && focused} />;
+    win.owner !== null ? (
+      <AgentWindow win={win} width={inner.w} height={inner.h} />
+    ) : (
+      <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} active={app(win.app).agent === true && focused} />
+    );
+  // An app's own window (a dialog) closes when the app says so.
+  const close = () => {
+    if (!askToClose(wm.state().wins, win)) wm.close(win.id);
+  };
 
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
     if (e.button !== 0 || max) return;
@@ -266,7 +274,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
             {dialog ? null : <CaptionButton testID={`${tid}-min`} glyph="min" onClick={minimize} />}
             {dialog ? null : <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={maximize} disabled={fixed} />}
             {dialog ? null : <View style={{ width: 2 }} />}
-            <CaptionButton testID={`${tid}-close`} glyph="close" onClick={() => wm.close(win.id)} />
+            <CaptionButton testID={`${tid}-close`} glyph="close" onClick={close} />
           </View>
         </View>
         <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
@@ -306,7 +314,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           dialog={dialog}
           onMinimize={minimize}
           onMaximize={maximize}
-          onClose={() => wm.close(win.id)}
+          onClose={close}
           handlers={{ onMouseDown: start("move"), onMouseMove: follow, onMouseUp: stop, onDoubleClick: maximize }}
         />
         <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
@@ -354,7 +362,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
         <View style={{ flexGrow: 1 }} />
         {dialog ? null : <TitleButton testID={`${tid}-min`} glyph="−" onClick={minimize} />}
         {fixed ? null : <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={maximize} />}
-        <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={() => wm.close(win.id)} />
+        <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={close} />
       </View>
       <View style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
       {grip}

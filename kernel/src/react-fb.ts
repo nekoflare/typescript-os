@@ -31,7 +31,9 @@
 // menus, dialogs), each on a screen of its own (fb's newScreen), with its
 // own damage, frames, focus, hover and capture; the Root render() returns
 // takes its input. The first root is the one dispatchPointer and dispatchKey
-// (the framebuffer's input) reach.
+// (the framebuffer's input) reach. A screen portal is such a root for part
+// of another tree (createPortal into it): an app's dialog, in the same React
+// tree as its main window (its context and state), drawn on its own screen.
 import { print } from "jsos:intrinsics";
 import type { ReactNode, Ref } from "react";
 import Reconciler from "react-reconciler";
@@ -153,6 +155,8 @@ export type Props = {
   style?: Style;
   children?: ReactNode;
   onMouseDown?: PointerHandler;
+  /** A press anywhere inside it, before the boxes inside hear of it (the DOM's capture phase: from the root in). */
+  onMouseDownCapture?: PointerHandler;
   onMouseUp?: PointerHandler;
   onClick?: PointerHandler;
   onDoubleClick?: PointerHandler;
@@ -279,6 +283,8 @@ type Container = {
   pointerX: number;
   pointerY: number;
   lastClick: { at: number; x: number; y: number; box: Box | null };
+  /** A screen portal's (its commits are the tree's it is in). */
+  portal: boolean;
 };
 
 export type FrameStats = { frame: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
@@ -1007,15 +1013,24 @@ function checkOverflow(b: Box, where: string, frame: number, report: (p: Problem
   }
 }
 
-/** After a commit: focus moves, and a frame is scheduled to show it. */
+/**
+ * After a commit: focus moves, and a frame is scheduled to show it, on the
+ * root and on the screen portals whose part of the tree the commit changed.
+ */
 function commit(c: Container): void {
-  const root = c.root;
-  // Focus moves once the boxes are in the tree (focusFor looks inside them).
-  if (pendingFocus !== null && attached(pendingFocus, root)) c.focused = focusFor(pendingFocus);
+  for (const k of containers) {
+    if (k !== c && (!k.portal || (!k.root.subtreeDirty && !k.damaged.length && (pendingFocus === null || !attached(pendingFocus, k.root))))) continue;
+    const root = k.root;
+    // Focus moves once the boxes are in the tree (focusFor looks inside them).
+    if (pendingFocus !== null && attached(pendingFocus, root)) {
+      k.focused = focusFor(pendingFocus);
+      pendingFocus = null;
+    }
+    if (k.focused !== null && !attached(k.focused, root)) k.focused = null;
+    updateCursor(k);
+    requestFrame(k);
+  }
   pendingFocus = null;
-  if (c.focused !== null && !attached(c.focused, root)) c.focused = null;
-  updateCursor(c);
-  requestFrame(c);
 }
 
 function requestFrame(c: Container): void {
@@ -1230,7 +1245,7 @@ const DOM_BUTTON = [0, 2, 1]; // our bits left, right, middle -> MouseEvent.butt
 
 /** The first root: the one the framebuffer's input reaches. */
 function first(): Container | null {
-  for (const c of containers) return c;
+  for (const c of containers) if (!c.portal) return c;
   return null;
 }
 
@@ -1275,7 +1290,10 @@ function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: n
           c.captured = over;
           c.focused = focusFor(over);
         }
-        bubble(over, "onMouseDown", pointerEvent(c, "mousedown", DOM_BUTTON[bit], 0));
+        const down = pointerEvent(c, "mousedown", DOM_BUTTON[bit], 0);
+        const path = ancestors(over);
+        for (let i = path.length - 1; i >= 0; i--) path[i].props.onMouseDownCapture?.(down(path[i], () => {}));
+        bubble(over, "onMouseDown", down);
       }
       if (released & mask) {
         c.heldButtons &= ~mask;
@@ -1570,14 +1588,7 @@ function resized(c: Container, s: Surface): void {
   requestFrame(c);
 }
 
-/**
- * Renders `element` on a whole screen: `options.screen`, or the one drawn on
- * now (the framebuffer). Returns null if it is 0 x 0 (there is no
- * framebuffer).
- */
-export function render(element: ReactNode, options: RenderOptions = {}): Root | null {
-  const s = options.screen ?? currentScreen();
-  if (s.width === 0) return null;
+function newContainer(s: Screen, options: RenderOptions, portal: boolean): Container {
   const root = newBox("view", { style: { width: s.width, height: s.height, backgroundColor: options.background ?? DEFAULT_BACKGROUND } }, newNode(false));
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   const c: Container = {
@@ -1596,19 +1607,51 @@ export function render(element: ReactNode, options: RenderOptions = {}): Root | 
     pointerX: 0,
     pointerY: 0,
     lastClick: { at: -1e9, x: 0, y: 0, box: null },
+    portal,
   };
   root.container = c;
   containers.add(c);
-  const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
-  const fiberRoot = renderRoot(reconciler, c, element, onError);
+  return c;
+}
+
+function controls(c: Container, unmount: () => void): Root {
   return {
-    unmount: () => {
-      reconciler.updateContainer(null, fiberRoot, null, null);
-      containers.delete(c);
-    },
+    unmount,
     pointer: (x, y, buttons, wheel = 0) => pointerTo(c, x, y, buttons, wheel),
     key: (down, info) => keyTo(c, down, info),
     resize: (surface) => resized(c, surface),
     testIds: () => testIds(c),
+  };
+}
+
+/**
+ * Renders `element` on a whole screen: `options.screen`, or the one drawn on
+ * now (the framebuffer). Returns null if it is 0 x 0 (there is no
+ * framebuffer).
+ */
+export function render(element: ReactNode, options: RenderOptions = {}): Root | null {
+  const s = options.screen ?? currentScreen();
+  if (s.width === 0) return null;
+  const c = newContainer(s, options, false);
+  const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
+  const fiberRoot = renderRoot(reconciler, c, element, onError);
+  return controls(c, () => {
+    reconciler.updateContainer(null, fiberRoot, null, null);
+    containers.delete(c);
+  });
+}
+
+/** A root for part of another tree, on a screen of its own: what `portal(children)` renders goes there. unmount() lets it go, once the portal is gone. */
+export type ScreenPortal = Root & { portal(children: ReactNode): ReactNode };
+
+/** A screen portal on screen `s` (fb's newScreen): an app's dialog or menu, drawn by the tree its main window is in. */
+export function screenPortal(s: Screen, options: Omit<RenderOptions, "screen" | "onUncaughtError"> = {}): ScreenPortal {
+  const c = newContainer(s, options, true);
+  return {
+    ...controls(c, () => {
+      for (const k of c.root.children.slice()) remove(c.root, k);
+      containers.delete(c);
+    }),
+    portal: (children) => reconciler.createPortal(children, c, null),
   };
 }

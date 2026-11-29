@@ -89,6 +89,12 @@ script: notes: Hello from the kernel! :)
 script: notepad after cut: ""
 script: notepad after paste, paste, undo: Hello from the kernel! :)
 script: notepad after find: Hello from the OS | ! :)
+wm: open modal dialog About Notepad over Untitled - Notepad
+script: about notepad: window 362x208 at 271,187, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | Files are kept in memory until shutdown: there is no disk yet. | OK
+wm: ding, flash About Notepad
+wm: focus Untitled - Notepad
+wm: close About Notepad
+script: about closed: true, notepad not greyed
 script: terminal window 640x400 at 140,40
 wm: focus Command Prompt
 script: dragged: terminal window 640x400 at 260,100

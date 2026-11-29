@@ -4,7 +4,7 @@ import { wallClock } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Text, View, setSquareCorners } from "../react-fb";
-import type { KeyEvent } from "../react-fb";
+import type { KeyEvent, PointerEvent } from "../react-fb";
 import { SHOWN_APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
@@ -21,6 +21,7 @@ import { Window, frameSize } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
 import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm";
 import { systemSound } from "../aud/sounds";
+import { askToClose, dismissPopup } from "./agent-app";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
 function groupFocused(s: WMState, id: number): boolean {
@@ -443,7 +444,9 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
       focus: (id) => send({ type: "focus", id }),
       move: (id, x, y) => send({ type: "move", id, x, y }),
       resize: (id, w, h) => send({ type: "resize", id, w, h }),
-      fit: (id, w, h) => send({ type: "resize", id, ...frameSize(look.current, w, h), exact: true }),
+      // A popup is all content, no decorations.
+      fit: (id, w, h) =>
+        send({ type: "resize", id, ...(current.wins.find((x) => x.id === id)?.kind === "popup" ? { w, h } : frameSize(look.current, w, h)), exact: true }),
       popup: (key, node) =>
         setPopups((p) => {
           if (node === null) {
@@ -476,13 +479,27 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
 
   const themeState = useMemo(() => stateOf(theme, setTheme), [theme]);
 
+  // Popups (menus) go when the focus leaves the window they're in: the app is asked to close them.
+  useEffect(() => {
+    const focusRoot = state.focus === null ? undefined : rootOf(state.wins, state.focus);
+    for (const w of state.wins) if (w.kind === "popup" && rootOf(state.wins, w.id) !== focusRoot) dismissPopup(state.wins, w);
+  }, [state.focus]);
+  // ...and on a press anywhere outside them.
+  const pressed = (e: PointerEvent) => {
+    for (const w of state.wins)
+      if (w.kind === "popup" && isShown(state.wins, w) && !(e.x >= w.x && e.y >= w.y && e.x < w.x + w.w && e.y < w.y + w.h)) dismissPopup(state.wins, w);
+  };
+
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
     if (e.key === "Escape" && menuOpen) setMenuOpen(false);
     else if (e.key === "Meta" || (e.ctrlKey && e.code === "Space")) setMenuOpen((o) => !o);
     else if (e.ctrlKey && e.altKey && e.code === "KeyT") wm.open("terminal");
     else if (e.ctrlKey && e.shiftKey && e.code === "Escape") wm.open("taskmgr");
-    else if (e.altKey && e.code === "F4" && state.focus !== null) wm.close(state.focus);
+    else if (e.altKey && e.code === "F4" && state.focus !== null) {
+      const w = state.wins.find((x) => x.id === state.focus);
+      if (w !== undefined && !askToClose(state.wins, w)) wm.close(w.id);
+    }
   };
 
   return (
@@ -495,6 +512,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
             setSelected(null);
           }}
           onKeyDown={onKeyDown}
+          onMouseDownCapture={pressed}
         >
           <View testID="desktop" style={{ flexGrow: 1, backgroundGradient: theme.wallpaper.colors }}>
             {theme.wallpaper.image !== undefined ? (

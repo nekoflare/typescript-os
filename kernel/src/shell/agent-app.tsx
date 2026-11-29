@@ -1,8 +1,13 @@
 // The desktop's side of an app running in an agent of its own
-// (app-agent.ts): a box in the app's window that shows the surface the app
-// draws into (shared memory, repainted where its frames say), forwards the
-// pointer and keys to it, and carries out its window manager calls. The
-// script finds the app's testIDs through it (react-fb addRemoteTestIds).
+// (app-agent.ts): the box in each of the app's windows that shows the
+// pixels the app draws for it (shared memory, repainted where its frames
+// say), forwarding the pointer and keys to it. The main window's box starts
+// the agent and ends it; the windows the app opens itself (dialogs, menus:
+// owned-window.tsx) become window manager windows owned by the window they
+// were opened from, and the user's asking to close one, or a press outside
+// a menu, goes back to the app. It also carries out the app's window
+// manager calls, and the script finds the app's testIDs through it (react-fb
+// addRemoteTestIds).
 import { useEffect, useRef, useState } from "react";
 import { clearInterval, performance, setInterval } from "../globals";
 import type { Cursor, Surface } from "../fb";
@@ -11,7 +16,10 @@ import type { KeyEvent, PointerEvent, RemoteTestId } from "../react-fb";
 import { app } from "./apps";
 import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";
-import { useWM } from "./wm";
+import type { Look } from "./theme";
+import { frameSize } from "./window";
+import { rootOf, useWM } from "./wm";
+import type { Win, WMState } from "./wm";
 
 type Props = { id: number; appId: string; arg?: string; width: number; height: number; active: boolean };
 
@@ -24,10 +32,84 @@ export function isNotResponding(id: number): boolean {
   return notResponding.has(id);
 }
 
+/** An app's agent, by the id of its main window: its windows by the app's numbers for them (0: the main window). */
+type Agent = {
+  send(m: ToApp): void;
+  /** The pixels of the windows it opened. */
+  surfaces: Map<number, Surface>;
+  cursors: Map<number, Cursor | undefined>;
+  /** Where each window's testIDs are (from its last frame). */
+  ids: Map<number, Record<string, RemoteTestId>>;
+  /** The boxes showing the windows it opened, and how to re-render them (new pixels, a new cursor). */
+  boxes: Map<number, unknown>;
+  changed: Map<number, () => void>;
+};
+const agents = new Map<number, Agent>();
+
+/** The window manager's window for the app's window `key`, in the app whose main window is `main`. */
+function windowOf(s: WMState, main: number, key: number): Win | undefined {
+  if (key === 0) return s.wins.find((w) => w.id === main);
+  return s.wins.find((w) => w.owner !== null && w.key === key && rootOf(s.wins, w.id)?.id === main);
+}
+
+/** The agent showing owned window `win` (null: it isn't an app's in an agent). */
+function agentOf(wins: Win[], win: Win): Agent | null {
+  if (win.owner === null) return null;
+  const root = rootOf(wins, win.id);
+  return root === undefined ? null : agents.get(root.id) ?? null;
+}
+
+/** The user asks to close window `win`: true if its app (in an agent) was asked to, false if the window manager closes it. */
+export function askToClose(wins: Win[], win: Win): boolean {
+  const a = agentOf(wins, win);
+  if (a === null) return false;
+  a.send({ type: "close", win: win.key });
+  return true;
+}
+
+/** A press outside popup `win`, or its owner lost the focus: its app closes it. */
+export function dismissPopup(wins: Win[], win: Win): void {
+  agentOf(wins, win)?.send({ type: "dismiss", win: win.key });
+}
+
 function surfaceOf(width: number, height: number): Surface {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
   return { pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)), width: w, height: h };
+}
+
+/** Input over the box showing window `key` goes to the app. */
+function inputTo(send: (m: ToApp) => void, key: number) {
+  const pointer = (wheel: number) => (e: PointerEvent) => send({ type: "pointer", win: key, x: e.localX, y: e.localY, buttons: e.buttons, wheel });
+  const keys = (down: boolean) => (e: KeyEvent) =>
+    send({ type: "key", win: key, down, info: { code: e.code, key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, repeat: e.repeat } });
+  return {
+    onMouseMove: pointer(0),
+    onMouseDown: pointer(0),
+    onMouseUp: pointer(0),
+    onWheel: (e: PointerEvent) => pointer(e.deltaY / 40)(e),
+    onMouseLeave: (e: PointerEvent) => {
+      if (e.buttons === 0) send({ type: "pointer", win: key, x: -1e6, y: -1e6, buttons: 0, wheel: 0 });
+    },
+    onKeyDown: keys(true),
+    onKeyUp: keys(false),
+  };
+}
+
+/**
+ * Where the app's new window goes and how big it is, with its decorations:
+ * content w x h at (x, y) from the top left of its owner's content, or
+ * centered over it.
+ */
+function placement(m: Extract<FromApp, { type: "open" }>, owner: Win, look: Look): { x: number; y: number; w: number; h: number } {
+  const frame = m.kind === "popup" ? { w: m.w, h: m.h } : frameSize(look, m.w, m.h);
+  // The content's offset in the frame: the same border all round but the top (its title bar).
+  const side = Math.floor((frame.w - m.w) / 2);
+  const top = frame.h - m.h - side;
+  const at = findByTestId(`agent-${owner.id}`) ?? { x: owner.x, y: owner.y, w: owner.w, h: owner.h };
+  if (m.x === undefined || m.y === undefined)
+    return { x: at.x + Math.floor((at.w - frame.w) / 2), y: at.y + Math.floor((at.h - frame.h) / 2), ...frame };
+  return { x: at.x + m.x - side, y: at.y + m.y - top, ...frame };
 }
 
 export function AgentApp({ id, appId, arg, width, height, active }: Props) {
@@ -37,13 +119,16 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   const worker = useRef<Worker | null>(null);
   const [surface, setSurface] = useState(() => surfaceOf(width, height));
   const [cursor, setCursor] = useState<Cursor | undefined>(undefined);
+  const look = useRef(theme.look);
+  look.current = theme.look;
   const testID = `agent-${id}`;
   const send = (m: ToApp): void => worker.current?.postMessage(m);
 
   useEffect(() => {
     const w = new Worker(new URL("./app-agent.ts", import.meta.url), { name: `app ${appId}` });
     worker.current = w;
-    let ids: Record<string, RemoteTestId> = {};
+    const agent: Agent = { send, surfaces: new Map(), cursors: new Map(), ids: new Map(), boxes: new Map(), changed: new Map() };
+    agents.set(id, agent);
     // Pings, a second apart: one unanswered for HANG_MS means the app's
     // agent is stuck (its event loop doesn't run); the title says so until
     // it answers again. End Task (closing the window) ends the agent.
@@ -79,16 +164,46 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       } else if (m.type === "set-theme") {
         setTheme(m.theme);
       } else if (m.type === "frame") {
-        ids = m.ids;
-        if (box.current !== null) redraw(box.current, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
-      } else if (m.type === "cursor") setCursor(m.cursor);
-      else if (m.type === "wm") (wm[m.call] as (...args: unknown[]) => void)(...m.args);
+        agent.ids.set(m.win, m.ids);
+        const b = m.win === 0 ? box.current : agent.boxes.get(m.win);
+        if (b !== undefined && b !== null) redraw(b, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
+      } else if (m.type === "cursor") {
+        if (m.win === 0) setCursor(m.cursor);
+        else {
+          agent.cursors.set(m.win, m.cursor);
+          agent.changed.get(m.win)?.();
+        }
+      } else if (m.type === "open") {
+        const owner = windowOf(wm.state(), id, m.owner);
+        if (owner === undefined) return;
+        agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
+        const at = placement(m, owner, look.current);
+        wm.openOwned(owner.id, m.kind, m.modal, m.win, m.title, at.x, at.y, at.w, at.h);
+      } else if (m.type === "update") {
+        agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
+        const win = windowOf(wm.state(), id, m.win);
+        if (win === undefined) return;
+        if (win.title !== m.title) wm.setTitle(win.id, m.title);
+        wm.fit(win.id, m.w, m.h);
+        agent.changed.get(m.win)?.();
+      } else if (m.type === "closed") {
+        agent.surfaces.delete(m.win);
+        agent.cursors.delete(m.win);
+        agent.ids.delete(m.win);
+        const win = windowOf(wm.state(), id, m.win);
+        if (win !== undefined) wm.close(win.id);
+      } else if (m.type === "wm") (wm[m.call] as (...args: unknown[]) => void)(...m.args);
     };
     const stop = addRemoteTestIds((tid) => {
-      const r = ids[tid];
-      const at = r === undefined ? null : findByTestId(testID);
-      if (r === undefined || at === null) return null;
-      return { rect: { x: at.x + r.rect.x, y: at.y + r.rect.y, w: r.rect.w, h: r.rect.h }, text: r.text };
+      for (const [key, ids] of agent.ids) {
+        const r = ids[tid];
+        if (r === undefined) continue;
+        const win = windowOf(wm.state(), id, key);
+        const at = win === undefined ? null : findByTestId(`agent-${win.id}`);
+        if (at === null) continue;
+        return { rect: { x: at.x + r.rect.x, y: at.y + r.rect.y, w: r.rect.w, h: r.rect.h }, text: r.text };
+      }
+      return null;
     });
     send({ type: "wm-state", state: wm.state() });
     send({ type: "init", app: appId, id, arg, width: surface.width, height: surface.height, pixels: surface.pixels, look: theme.look, accent: theme.accent });
@@ -96,6 +211,7 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       clearInterval(pinger);
       notResponding.delete(id);
       stop();
+      agents.delete(id);
       w.terminate();
       worker.current = null;
     };
@@ -111,25 +227,33 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   useEffect(() => send({ type: "theme", look: theme.look, accent: theme.accent }), [theme.look, theme.accent]);
   useEffect(() => send({ type: "wm-state", state: wm.state() }), [active, width, height]);
 
-  const pointer = (wheel: number) => (e: PointerEvent) => send({ type: "pointer", x: e.localX, y: e.localY, buttons: e.buttons, wheel });
-  const key = (down: boolean) => (e: KeyEvent) =>
-    send({ type: "key", down, info: { code: e.code, key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, repeat: e.repeat } });
+  return <View ref={box} testID={testID} style={{ width, height }} image={surface} cursor={cursor} {...inputTo(send, 0)} />;
+}
+
+/** The content of a window an app in an agent opened (a dialog, a menu): the pixels it draws for it. */
+export function AgentWindow({ win, width, height }: { win: Win; width: number; height: number }) {
+  const wm = useWM();
+  const box = useRef<unknown>(null);
+  const [, rerender] = useState(0);
+  const agent = agentOf(wm.state().wins, win);
+  useEffect(() => {
+    if (agent === null) return;
+    agent.boxes.set(win.key, box.current);
+    agent.changed.set(win.key, () => rerender((n) => n + 1));
+    return () => {
+      agent.boxes.delete(win.key);
+      agent.changed.delete(win.key);
+    };
+  }, [agent]);
+  if (agent === null) return null;
   return (
     <View
       ref={box}
-      testID={testID}
+      testID={`agent-${win.id}`}
       style={{ width, height }}
-      image={surface}
-      cursor={cursor}
-      onMouseMove={pointer(0)}
-      onMouseDown={pointer(0)}
-      onMouseUp={pointer(0)}
-      onWheel={(e) => pointer(e.deltaY / 40)(e)}
-      onMouseLeave={(e) => {
-        if (e.buttons === 0) send({ type: "pointer", x: -1e6, y: -1e6, buttons: 0, wheel: 0 });
-      }}
-      onKeyDown={key(true)}
-      onKeyUp={key(false)}
+      image={agent.surfaces.get(win.key)}
+      cursor={agent.cursors.get(win.key)}
+      {...inputTo(agent.send, win.key)}
     />
   );
 }

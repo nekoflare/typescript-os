@@ -4,6 +4,7 @@
 // the kernel image (platform/sounds.c) as WAV files, decoded the first time
 // each plays. Without an output they're silent.
 import { soundFile } from "jsos:intrinsics";
+import { setTimeout } from "../globals";
 import { AudioStream } from "./stream";
 import { WavReader } from "./wav";
 
@@ -38,8 +39,10 @@ export function systemSound(name: SystemSound): void {
   } catch {
     return; // no output
   }
-  void s
-    .write(d.samples)
-    .then(() => s.drain())
-    .finally(() => s.close());
+  // Closed once it has been heard (by the clock: with no sound device
+  // behind it, as under QEMU's AUDIODEV=none, the output may never get
+  // that far, and a drain would never end).
+  const ms = (d.samples.length / d.channels / d.rate) * 1000;
+  void s.write(d.samples).catch(() => {});
+  setTimeout(() => s.close(), ms + 250);
 }

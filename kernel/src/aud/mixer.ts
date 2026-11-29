@@ -19,6 +19,7 @@
 // The output runs only while it has streams (and a second after the last
 // one closes), so an idle machine takes no audio interrupts.
 import { print, timeNow } from "jsos:intrinsics";
+import { setTimeout } from "../globals";
 import { onPcm } from "./pcm";
 import type { Pcm, PcmFormat } from "./pcm";
 
@@ -233,6 +234,8 @@ export class Mixer {
   private lastTime = 0;
   private ahead = 0;
   private idleSince = 0;
+  /** Times it has gone idle (the clock's stop is for the last one). */
+  private idles = 0;
   private acc = new Float32Array(0);
   /** Whether what the last fill wrote had sound (an underrun after silence isn't heard). */
   private sounding = false;
@@ -280,7 +283,15 @@ export class Mixer {
   detach(s: MixerStream): void {
     const i = this.streams.indexOf(s);
     if (i >= 0) this.streams.splice(i, 1);
-    if (!this.streams.length) this.idleSince = timeNow();
+    if (this.streams.length) return;
+    this.idleSince = timeNow();
+    // A fill stops it once it has been idle a while, but fills come with the
+    // hardware's interrupts, and an output that doesn't play (QEMU's
+    // AUDIODEV=none) may not send any: the clock stops it too.
+    const idle = ++this.idles;
+    setTimeout(() => {
+      if (idle === this.idles && !this.streams.length) this.stop();
+    }, IDLE_MS + PERIOD_MS);
   }
 
   setVolume(volume: number, muted: boolean): void {
