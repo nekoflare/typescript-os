@@ -8,11 +8,10 @@
 // After heap_init: the back buffer comes from jsos_platform_alloc.
 void jsos_fb_init(void);
 
-// Both draw into the target fb.ts set (fbTarget), clipped (fbClip), and do
-// nothing without a framebuffer. Colors are 0x00RRGGBB.
-void jsos_fb_fill(int x, int y, int w, int h, uint32_t color);
-// Blends `color` over the w x h coverage mask (one byte per pixel, rows
-// packed, 255 = opaque) with its top left corner at (x, y).
+// For the panic screen's text (font.c): blends `color` (0x00RRGGBB) over the
+// w x h coverage mask (one byte per pixel, rows packed, 255 = opaque) with
+// its top left corner at (x, y) of the back buffer. Nothing without a
+// framebuffer.
 void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color);
 
 // Shows a fatal error over everything: a title and details (wrapped at

@@ -1,17 +1,12 @@
 // Framebuffer: the linear framebuffer Limine sets up (limine.conf picks the
 // mode), drawn through a back buffer. The jsos_intrinsic_fb* functions are
 // kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
-// them); drawing goes to the back buffer, and fbPresent copies the rectangle
-// touched since the last present to the screen. Text is font.c's, which draws
-// through jsos_fb_fill and jsos_fb_blend.
-//
-// The drawing state belongs to fb.ts, which tells this file about it: what
-// drawing goes to (fbTarget: the back buffer, which fbBackBuffer shows to JS
-// as a Uint32Array over the same memory, or a surface, an offscreen image fb.ts
-// keeps in a Uint32Array) and the clip rectangle (fbClip). fb.ts draws all
-// the shapes and composes surfaces itself, and reports what it drew on the
-// screen (fbTouch); what is left here is presenting, the mouse pointer, the
-// panic screen and the drawing font.c does for text.
+// them). All drawing is fb.ts's, into the back buffer (fbBackBuffer shows it
+// to JS as a Uint32Array over the same memory) or its own surfaces; it
+// records what it drew on the back buffer in the dirty rectangle (fbDirty),
+// and fbPresent copies that to the screen. What is left here is the display
+// itself: presenting, the mouse pointer and the panic screen (whose text
+// font.c draws through jsos_fb_blend, when JS can't).
 // Pixels are 0xAARRGGBB with premultiplied alpha: colors given to the
 // primitives are opaque, and blending one at coverage a over a pixel is
 // p * (1 - a) + c * a in all four channels, which is source-over whatever
@@ -35,41 +30,15 @@ static size_t pitch;  // bytes per screen row
 static uint8_t r_shift, g_shift, b_shift;
 static int native;  // the screen is 0x00RRGGBB too: rows are copied as they are
 
-// The touched rectangle, [x0, x1) x [y0, y1); empty when x0 >= x1. In an
-// array so fb.ts can save and restore it (fbDirty).
+// What waits to be presented, [x0, x1) x [y0, y1); empty when x0 >= x1. In
+// an array that fb.ts grows as it draws on the back buffer (fbDirty).
 static int32_t dirty[4];
 #define dirty_x0 dirty[0]
 #define dirty_y0 dirty[1]
 #define dirty_x1 dirty[2]
 #define dirty_y1 dirty[3]
 
-// Drawing is clipped to [x0, x1) x [y0, y1), always inside the target, in
-// the target's coordinates.
-static int clip_x0, clip_y0, clip_x1, clip_y1;
-
-// What drawing goes to: the back buffer or a surface, tw x th pixels, its top
-// left at (ox, oy) on the screen (the primitives take screen coordinates).
-static uint32_t *tgt;
-static int tw, th, ox, oy, on_screen;
-
-static void target_screen(void) {
-  tgt = back, tw = width, th = height, ox = oy = 0, on_screen = 1;
-  clip_x0 = clip_y0 = 0, clip_x1 = tw, clip_y1 = th;
-}
-
 #define OPAQUE 0xFF000000u
-
-static void touch(int x0, int y0, int x1, int y1) {
-  if (!on_screen) return;
-  if (dirty_x0 >= dirty_x1) {
-    dirty_x0 = x0, dirty_y0 = y0, dirty_x1 = x1, dirty_y1 = y1;
-    return;
-  }
-  if (x0 < dirty_x0) dirty_x0 = x0;
-  if (y0 < dirty_y0) dirty_y0 = y0;
-  if (x1 > dirty_x1) dirty_x1 = x1;
-  if (y1 > dirty_y1) dirty_y1 = y1;
-}
 
 static void build_cursor(void);
 
@@ -90,7 +59,6 @@ void jsos_fb_init(void) {
   pitch = f->pitch;
   r_shift = f->red_mask_shift, g_shift = f->green_mask_shift, b_shift = f->blue_mask_shift;
   native = r_shift == 16 && g_shift == 8 && b_shift == 0;
-  target_screen();
   build_cursor();
 }
 
@@ -111,68 +79,35 @@ jsval jsos_intrinsic_fbBackBuffer(void) {
   return screen ? jsos_typed_array_external(JSOS_TA_UINT32, back, (uint64_t)width * height) : JS_UNDEFINED;
 }
 
-// fbClip(x0, y0, x1, y1): drawing only touches [x0, x1) x [y0, y1) of the
-// target, in its coordinates; fb.ts keeps it inside the target.
-jsval jsos_intrinsic_fbClip(jsval vx0, jsval vy0, jsval vx1, jsval vy1) {
-  clip_x0 = to_coord(vx0), clip_y0 = to_coord(vy0), clip_x1 = to_coord(vx1), clip_y1 = to_coord(vy1);
-  return JS_UNDEFINED;
-}
-
-// fbDirty(): the touched rectangle, [x0, y0, x1, y1], as an Int32Array over
-// this file's own: fb.ts reads and writes it in place.
+// fbDirty(): what waits to be presented, [x0, y0, x1, y1], as an Int32Array
+// over this file's own: fb.ts reads and writes it in place.
 jsval jsos_intrinsic_fbDirty(void) { return jsos_typed_array_external(JSOS_TA_INT32, dirty, 4); }
 
-// fbTouch(x0, y0, x1, y1): fb.ts drew in [x0, x1) x [y0, y1) of the back
-// buffer, so the next fbPresent copies it.
-jsval jsos_intrinsic_fbTouch(jsval vx0, jsval vy0, jsval vx1, jsval vy1) {
-  int was = on_screen;
-  on_screen = 1;
-  touch(to_coord(vx0), to_coord(vy0), to_coord(vx1), to_coord(vy1));
-  on_screen = was;
-  return JS_UNDEFINED;
-}
-
-void jsos_fb_fill(int x, int y, int w, int h, uint32_t color) {
-  if (!screen) return;
-  x -= ox, y -= oy, color |= OPAQUE;
-  int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
-  int x1 = w > 0 ? x + w : x, y1 = h > 0 ? y + h : y;
-  if (x1 > clip_x1) x1 = clip_x1;
-  if (y1 > clip_y1) y1 = clip_y1;
-  if (x0 >= x1 || y0 >= y1) return;
-  for (int row = y0; row < y1; row++) {
-    uint32_t *p = tgt + (size_t)row * tw;
-    for (int col = x0; col < x1; col++) p[col] = color;
-  }
-  touch(x0, y0, x1, y1);
+// For the panic screen, when JS can't draw: straight onto the back buffer,
+// clipped to it.
+static void panic_fill(int x, int y, int w, int h, uint32_t color) {
+  int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w > width ? width : x + w, y1 = y + h > height ? height : y + h;
+  for (int row = y0; row < y1; row++)
+    for (int col = x0; col < x1; col++) back[(size_t)row * width + col] = color | OPAQUE;
 }
 
 void jsos_fb_blend(int x, int y, const uint8_t *mask, int w, int h, uint32_t color) {
   if (!screen) return;
-  x -= ox, y -= oy, color |= OPAQUE;
-  int x0 = x < clip_x0 ? clip_x0 : x, y0 = y < clip_y0 ? clip_y0 : y;
-  int x1 = x + w > clip_x1 ? clip_x1 : x + w, y1 = y + h > clip_y1 ? clip_y1 : y + h;
-  if (x0 >= x1 || y0 >= y1) return;
+  color |= OPAQUE;
+  int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
+  int x1 = x + w > width ? width : x + w, y1 = y + h > height ? height : y + h;
   uint32_t fr = color >> 16 & 0xFF, fg = color >> 8 & 0xFF, fb = color & 0xFF;
   for (int row = y0; row < y1; row++) {
-    uint32_t *p = tgt + (size_t)row * tw;
+    uint32_t *p = back + (size_t)row * width;
     const uint8_t *m = mask + (size_t)(row - y) * w - x;
     for (int col = x0; col < x1; col++) {
-      uint32_t a = m[col];
-      if (a == 0) continue;
-      if (a == 255) {
-        p[col] = color;
-        continue;
-      }
-      uint32_t c = p[col], na = 255 - a;
-      uint32_t al = (255 * a + (c >> 24) * na + 127) / 255;
+      uint32_t a = m[col], c = p[col], na = 255 - a;
       uint32_t r = (fr * a + (c >> 16 & 0xFF) * na + 127) / 255;
       uint32_t g = (fg * a + (c >> 8 & 0xFF) * na + 127) / 255;
       uint32_t b = (fb * a + (c & 0xFF) * na + 127) / 255;
-      p[col] = al << 24 | r << 16 | g << 8 | b;
+      p[col] = OPAQUE | r << 16 | g << 8 | b;
     }
   }
-  touch(x0, y0, x1, y1);
 }
 
 static inline uint32_t to_screen(uint32_t c) {
@@ -264,7 +199,11 @@ static inline uint32_t scale4(uint32_t c, uint32_t k) {
   ag = ((ag + (ag >> 8 & 0x00FF00FF)) >> 8) & 0x00FF00FF;
   return ag << 8 | rb;
 }
-static uint32_t *surface_pixels(jsval px, int w, int h);
+// The pixels of an image fb.ts passes (a Uint32Array of at least w * h).
+static uint32_t *surface_pixels(jsval px, int w, int h) {
+  if (!jsos_is_typed_array(px) || w < 1 || h < 1 || jsos_ta_length(px) < (uint64_t)w * h) jsos_trap("fb: bad surface");
+  return jsos_ta_data(px);
+}
 
 static void draw_cursor(void) {
   if (!cursor_shown) return;
@@ -328,49 +267,21 @@ jsval jsos_intrinsic_fbPresent(void) {
   return JS_UNDEFINED;
 }
 
-// ---------------------------------------------------------------- surfaces
-
-// The pixels of a surface fb.ts keeps (a Uint32Array of at least w * h).
-static uint32_t *surface_pixels(jsval px, int w, int h) {
-  if (!jsos_is_typed_array(px) || w < 1 || h < 1 || jsos_ta_length(px) < (uint64_t)w * h) jsos_trap("fb: bad surface");
-  return jsos_ta_data(px);
-}
-
-// fbTarget(pixels, w, h, x, y): later drawing goes to a w x h surface, as if
-// its top left were at (x, y) on the screen, clipped to it. fbTarget(): to
-// the back buffer.
-jsval jsos_intrinsic_fbTarget(jsval vpx, jsval vw, jsval vh, jsval vx, jsval vy) {
-  if (vpx == JS_UNDEFINED) {
-    target_screen();
-    return JS_UNDEFINED;
-  }
-  tw = to_coord(vw), th = to_coord(vh);
-  tgt = surface_pixels(vpx, tw, th);
-  ox = to_coord(vx), oy = to_coord(vy), on_screen = 0;
-  clip_x0 = clip_y0 = 0, clip_x1 = tw, clip_y1 = th;
-  return JS_UNDEFINED;
-}
-
 // ---------------------------------------------------------------- panic
 
-jsval jsos_intrinsic_fbText(jsval vx, jsval vy, jsval vtext, jsval vfg, jsval vbg, jsval vsize, jsval vfont);  // font.c
-
-static jsval cstr(const char *s, size_t n) { return jsos_string_latin1((const uint8_t *)s, (uint32_t)n); }
+void jsos_font_panic_text(int x, int y, const char *s, uint32_t n, uint32_t color, int size, int font);  // font.c
 
 void jsos_fb_panic(const char *title, const char *details) {
   if (!screen) return;
-  target_screen();
   cursor_shown = 0;
-  jsos_fb_fill(0, 0, width, height, 0x2a0e18);
-  jsos_fb_fill(0, 0, width, 6, 0xf38ba8);
+  panic_fill(0, 0, width, height, 0x2a0e18);
+  panic_fill(0, 0, width, 6, 0xf38ba8);
   int x = 48, y = 48;
-  size_t n = 0;
-  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr("TypeScriptOS stopped", 20), js_from_double(0xf38ba8),
-                        JS_UNDEFINED, js_from_double(32), js_from_double(1));
+  uint32_t n = 0;
+  jsos_font_panic_text(x, y, "TypeScriptOS stopped", 20, 0xf38ba8, 32, 1);
   y += 56;
   while (title[n]) n++;
-  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr(title, n), js_from_double(0xcdd6f4), JS_UNDEFINED,
-                        js_from_double(18), js_from_double(0));
+  jsos_font_panic_text(x, y, title, n, 0xcdd6f4, 18, 0);
   y += 40;
   // The details, four words a line, in monospace.
   for (const char *p = details; *p;) {
@@ -379,14 +290,12 @@ void jsos_fb_panic(const char *title, const char *details) {
       while (*end && *end != ' ') end++;
       while (*end == ' ') end++;
     }
-    jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr(p, (size_t)(end - p)), js_from_double(0xbac2de),
-                          JS_UNDEFINED, js_from_double(16), js_from_double(4));
+    jsos_font_panic_text(x, y, p, (uint32_t)(end - p), 0xbac2de, 16, 4);
     y += 24;
     p = end;
   }
   y += 16;
-  jsos_intrinsic_fbText(js_from_double(x), js_from_double(y), cstr("The machine is halted.", 22), js_from_double(0x9399b2),
-                        JS_UNDEFINED, js_from_double(16), js_from_double(0));
+  jsos_font_panic_text(x, y, "The machine is halted.", 22, 0x9399b2, 16, 0);
   present_rect(0, 0, width, height);
 }
 

@@ -10,10 +10,10 @@
 // kb_text_shape (third_party/, zlib) splits text into runs by direction,
 // script and font and shapes them with the fonts' OpenType rules (joining,
 // ligatures, mark placement, reordering, kerning); stb_truetype
-// (third_party/, public domain) rasterizes the glyphs. Glyphs are rasterized
-// once per size and quarter-pixel horizontal offset, cached, and blended
-// onto the back buffer through fb.c. Sizes are in pixels per em, like CSS
-// font-size.
+// (third_party/, public domain) rasterizes the glyphs. That's all this file
+// does, when asked, keeping nothing between calls: metrics, caching and
+// drawing are TypeScript's (kernel/src/text.ts, fb.ts). Sizes are in
+// pixels per em, like CSS font-size.
 //
 // A font number is family * 4 + bold + 2 * italic, families being 0 sans,
 // 1 monospace, 2 serif, 3 pixel, 4 pixel-mono, 5 segoe. The pixel families draw at
@@ -21,12 +21,13 @@
 // Serif) at 8 point, 11 pixels per em, for sizes 11-16, 10 point, 13, for
 // 17-20, 12 point, 16, for 21-26; pixel-mono (Fixedsys, 8x15 cells, a
 // console's font) at 12 for sizes 10-20. At other sizes they are DejaVu Sans
-// and Sans Mono. The intrinsics (wrapped by kernel/src/fb.ts):
-//   fbText(x, y, text, fg, bg, size, font)    draws a line of text, top at y
-//   fbTextWidth(text, size, font)             how far fbText would advance
-//   fbLineHeight(size, font)                  a line's height in pixels
-//   fbTextDirection(text)                     1 if it reads right to left
-//   fbTextLine(x, y, width, parts, size, font, rtl)  a line of styled pieces
+// and Sans Mono. The intrinsics (for kernel/src/text.ts):
+//   fontInfo(font, size, out)      the face, drawn size, baseline, line height
+//   fontDirection(texts)           whether a paragraph reads right to left
+//   fontShape(parts, rtl, out)     glyphs and their positions, in visual order
+//   fontRasterize(face, glyph, size, sub, box)  a glyph's coverage
+// and jsos_font_panic_text, the panic screen's (fb.c) when JS can't draw.
+
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/jsmath.h"
@@ -273,56 +274,7 @@ static kbts_shape_context *get_context(int fi) {
   return contexts[fi] = c;
 }
 
-// ---- Glyph cache ----
-
-typedef struct {
-  uint32_t key;  // (face << 16 | glyph) + 1; 0 marks an empty slot
-  uint16_t size, sub;
-  int16_t x, y;  // the bitmap's offset from the pen position on the baseline
-  uint16_t w, h;
-  uint8_t *bitmap;
-} cached;
-
 #define SUBPIXELS 4  // horizontal glyph positions per pixel
-#define CACHE_SLOTS 4096  // a power of two
-static cached cache[CACHE_SLOTS];
-static unsigned cache_count;
-
-// Bitmaps live in 256 KiB chunks from jsos_platform_alloc; emptying the
-// cache keeps the chunks and starts filling them again.
-#define CHUNK_BYTES (256 * 1024)
-typedef struct chunk {
-  struct chunk *next;
-  size_t used;
-} chunk;
-static chunk *chunks, *current;
-
-static uint8_t *bitmap_alloc(size_t n) {
-  if (n > CHUNK_BYTES - sizeof(chunk)) return 0;
-  while (!current || n > CHUNK_BYTES - current->used) {
-    if (current && current->next) {
-      current = current->next;
-      current->used = sizeof(chunk);
-      continue;
-    }
-    chunk *c = jsos_platform_alloc(CHUNK_BYTES, 4096);
-    if (!c) jsos_trap("out of memory (glyph cache)");
-    c->used = sizeof(chunk);
-    if (current) current->next = c;
-    else chunks = c;
-    current = c;
-  }
-  uint8_t *p = (uint8_t *)current + current->used;
-  current->used += n;
-  return p;
-}
-
-static void cache_clear(void) {
-  __builtin_memset(cache, 0, sizeof cache);
-  cache_count = 0;
-  current = chunks;
-  if (current) current->used = sizeof(chunk);
-}
 
 // Windows draws text darker than its coverage (its gamma and contrast
 // settings): Segoe UI's coverage goes through a 0.6 gamma, which matched a
@@ -336,38 +288,6 @@ static void segoe_contrast(uint8_t *p, size_t n) {
     ready = 1;
   }
   for (size_t i = 0; i < n; i++) p[i] = lut[p[i]];
-}
-
-static const cached *glyph_bitmap(int fi, int glyph, int size, int sub) {
-  uint32_t key = ((uint32_t)fi << 16 | (uint32_t)glyph) + 1;
-  unsigned h = (key * 2654435761u ^ (unsigned)size * 40503u ^ (unsigned)sub) & (CACHE_SLOTS - 1);
-  for (;; h = (h + 1) & (CACHE_SLOTS - 1)) {
-    cached *c = &cache[h];
-    if (c->key == 0) break;
-    if (c->key == key && c->size == size && c->sub == sub) return c;
-  }
-  if (cache_count >= CACHE_SLOTS * 3 / 4) {
-    cache_clear();
-    return glyph_bitmap(fi, glyph, size, sub);
-  }
-  face *f = &faces[fi];
-  float scale = f->em * size, shift = (float)sub / SUBPIXELS;
-  int x0, y0, x1, y1;
-  stbtt_GetGlyphBitmapBoxSubpixel(&f->info, glyph, scale, scale, shift, 0, &x0, &y0, &x1, &y1);
-  int w = x1 - x0, ht = y1 - y0;
-  uint8_t *bitmap = 0;
-  if (w > 0 && ht > 0 && w < 65536 && ht < 65536) {
-    bitmap = bitmap_alloc((size_t)w * ht);
-    if (bitmap) {
-      stbtt_MakeGlyphBitmapSubpixel(&f->info, bitmap, w, ht, w, scale, scale, shift, 0, glyph);
-      if (fi >= SEGOE_FIRST) segoe_contrast(bitmap, (size_t)w * ht);
-    }
-  }
-  if (!bitmap) w = ht = 0;
-  cached *c = &cache[h];
-  *c = (cached){key, (uint16_t)size, (uint16_t)sub, (int16_t)x0, (int16_t)y0, (uint16_t)w, (uint16_t)ht, bitmap};
-  cache_count++;
-  return c;
 }
 
 // ---- Shaping ----
@@ -516,31 +436,6 @@ static int line_height(int font, int size) {
   return (int)__builtin_ceil(f->em * size * (f->ascent - f->descent + f->line_gap));
 }
 
-// Draws the shaped line with its start at x and top at y, the line box being
-// in `font` (backgrounds fill it, glyphs sit on its baseline).
-static void draw(double x, int y, int font, int size) {
-  int lh = line_height(font, size), baseline = y + baseline_of(font, size);
-  for (size_t i = 0; i < glyph_count; i++) {
-    const placed *g = &glyphs[i];
-    const part *p = &parts[g->part];
-    if (!p->has_bg || g->advance <= 0) continue;
-    int x0 = (int)__builtin_floor(x + g->x), x1 = (int)__builtin_ceil(x + g->x + g->advance);
-    jsos_fb_fill(x0, y, x1 - x0, lh, p->bg);
-  }
-  for (size_t i = 0; i < glyph_count; i++) {
-    const placed *g = &glyphs[i];
-    double gx = x + g->x + g->dx;
-    if (is_pixel(g->face)) gx = __builtin_floor(gx + 0.5);  // on whole pixels, as drawn
-    double px = __builtin_floor(gx);
-    int sub = (int)((gx - px) * SUBPIXELS);
-    const cached *c = glyph_bitmap(g->face, g->glyph, g->size, sub);
-    if (c->bitmap) {
-      int gy = baseline - (int)__builtin_floor(g->dy + 0.5f);
-      jsos_fb_blend((int)px + c->x, gy + c->y, c->bitmap, c->w, c->h, parts[g->part].fg);
-    }
-  }
-}
-
 // ---- Arguments ----
 
 #define DEFAULT_SIZE 16
@@ -552,12 +447,6 @@ static int to_size(jsval v) {
   return d > 512 ? 512 : (int)d;
 }
 
-static double to_double(jsval v) {
-  double d = js_to_number(v);
-  if (d != d) return 0;
-  return d < -1e9 ? -1e9 : d > 1e9 ? 1e9 : d;
-}
-
 // A font number that has a usable face; 0 (sans) otherwise. (The pixel and
 // Segoe UI families' faces are checked by face_for, which falls back.)
 static int to_font(jsval v) {
@@ -567,89 +456,7 @@ static int to_font(jsval v) {
   return get_face(font >= PIXEL_FONT ? (font >= SEGOE_FONT ? font & 3 : dejavu_for(font)) : font) ? font : 0;
 }
 
-static part make_part(jsval text, uint32_t fg, jsval bg, int font, int size) {
-  part p = {text, fg & 0xFFFFFF, jsos_to_uint32(bg) & 0xFFFFFF, bg != JS_UNDEFINED, 0, 0};
-  p.face = face_for(font, size, &p.size);
-  return p;
-}
-
-static int one_part(jsval text, jsval fg, jsval bg, int font, int size) {
-  parts = grow(parts, &parts_cap, 1, sizeof *parts);
-  parts[0] = make_part(jsos_to_string(text), jsos_to_uint32(fg), bg, font, size);
-  return get_face(0) != 0;
-}
-
 // ---- Intrinsics ----
-
-// fbText(x, y, text, fg, bg, size, font): ToString(text) on one line with
-// the top of its line box at y (glyphs are clipped by fbClip, not by the
-// line box), in visual order from x on. With bg, the line box behind the
-// text is filled with it first. Returns the x where the pen ended up, which
-// can be fractional: passing it on to the next fbText keeps the spacing.
-jsval jsos_intrinsic_fbText(jsval vx, jsval vy, jsval vtext, jsval vfg, jsval vbg, jsval vsize, jsval vfont) {
-  double x = to_double(vx);
-  int y = (int)to_double(vy), size = to_size(vsize), font = to_font(vfont);
-  if (!one_part(vtext, vfg, vbg, font, size)) return js_from_double(x);
-  double w = shape(parts, 1, first_strong_rtl(parts, 1));
-  draw(x, y, font, size);
-  return js_from_double(x + w);
-}
-
-// fbTextWidth(text, size, font): how far fbText would move the pen.
-jsval jsos_intrinsic_fbTextWidth(jsval vtext, jsval vsize, jsval vfont) {
-  int size = to_size(vsize), font = to_font(vfont);
-  if (!one_part(vtext, JS_UNDEFINED, JS_UNDEFINED, font, size)) return js_from_double(0);
-  return js_from_double(shape(parts, 1, first_strong_rtl(parts, 1)));
-}
-
-// fbLineHeight(size, font): the height of a line of text, in whole pixels.
-jsval jsos_intrinsic_fbLineHeight(jsval vsize, jsval vfont) {
-  int size = to_size(vsize), font = to_font(vfont);
-  if (!get_face(font & 3)) return js_from_double(size);
-  return js_from_double(line_height(font, size));
-}
-
-// fbTextDirection(text): 1 if ToString(text) is a right-to-left paragraph
-// (its first strongly directional character is), else 0.
-jsval jsos_intrinsic_fbTextDirection(jsval vtext) {
-  if (!one_part(vtext, JS_UNDEFINED, JS_UNDEFINED, 0, DEFAULT_SIZE)) return js_from_double(0);
-  return js_from_double(first_strong_rtl(parts, 1));
-}
-
-// fbTextLine(x, y, width, parts, size, font, rtl): a line of a paragraph, top at y
-// and `width` wide, from pieces in different styles. `parts` is a flat array
-// [text, fg, bg, font, text, fg, bg, font, ...] (bg undefined for none) in
-// logical order; they are shaped and put in visual order by the bidi
-// algorithm with the paragraph direction `rtl` (undefined: from the line
-// itself). A right-to-left line is aligned to the right edge. The line box
-// is that of `font`.
-jsval jsos_intrinsic_fbTextLine(jsval vx, jsval vy, jsval vwidth, jsval vparts, jsval vsize, jsval vfont,
-                                jsval vrtl) {
-  double x = to_double(vx), width = to_double(vwidth);
-  int y = (int)to_double(vy), size = to_size(vsize), font = to_font(vfont);
-  if (!get_face(0) || !js_is_object(vparts) || jsos_class(vparts) != JSOS_CLASS_ARRAY) return JS_UNDEFINED;
-  size_t n = jsos_array_length_raw(vparts) / 4;
-  parts = grow(parts, &parts_cap, n ? n : 1, sizeof *parts);
-  size_t k = 0;
-  for (size_t i = 0; i < n; i++) {
-    jsval t = jsos_array_at_raw(vparts, 4 * i);
-    if (!js_is_string(t)) continue;  // converting could run code
-    jsval bg = jsos_array_at_raw(vparts, 4 * i + 2);
-    parts[k++] = make_part(t, jsos_to_uint32(jsos_array_at_raw(vparts, 4 * i + 1)), bg,
-                           to_font(jsos_array_at_raw(vparts, 4 * i + 3)), size);
-  }
-  if (!k) return JS_UNDEFINED;
-  int rtl = vrtl == JS_UNDEFINED ? first_strong_rtl(parts, k) : jsos_truthy(vrtl);
-  double w = shape(parts, k, rtl);
-  if (rtl && w < width) x += width - w;
-  draw(x, y, font, size);
-  return JS_UNDEFINED;
-}
-
-// ---- Stateless text (for kernel/src/text.ts) ----
-//
-// Shaping and rasterizing only: what to draw where, caching and blending
-// are TypeScript's.
 
 // fontInfo(font, size, out): for `font` (a font number) at `size`, writes
 // out[0] the face it's set in (-1: no fonts), out[1] the size that face is
@@ -756,4 +563,32 @@ void jsos_font_teardown(void) {
   free(parts), free(glyphs), free(runs), free(ordered);
   parts = 0, glyphs = 0, runs = ordered = 0;
   parts_cap = glyphs_cap = runs_cap = ordered_cap = glyph_count = run_count = 0;
+}
+
+// The panic screen's text (fb.c), when JS can't draw any more: a line of
+// Latin-1 text in `font` at `size`, its top at y, shaped and rasterized
+// (uncached) straight onto the back buffer.
+void jsos_font_panic_text(int x, int y, const char *text, uint32_t n, uint32_t color, int size, int font) {
+  static uint8_t mask[128 * 128];
+  if (!get_face(0)) return;
+  if (font < 0 || font >= FONTS) font = 0;
+  parts = grow(parts, &parts_cap, 1, sizeof *parts);
+  parts[0] = (part){jsos_string_latin1((const uint8_t *)text, n), color, 0, 0, 0, 0};
+  parts[0].face = face_for(font, size, &parts[0].size);
+  shape(parts, 1, 0);
+  int baseline = y + baseline_of(font, size);
+  for (size_t i = 0; i < glyph_count; i++) {
+    const placed *g = &glyphs[i];
+    face *f = &faces[g->face];
+    double gx = x + g->x + g->dx;
+    if (is_pixel(g->face)) gx = __builtin_floor(gx + 0.5);
+    double px = __builtin_floor(gx);
+    float scale = f->em * g->size, shift = (float)(int)((gx - px) * SUBPIXELS) / SUBPIXELS;
+    int x0, y0, x1, y1;
+    stbtt_GetGlyphBitmapBoxSubpixel(&f->info, g->glyph, scale, scale, shift, 0, &x0, &y0, &x1, &y1);
+    int w = x1 - x0, h = y1 - y0;
+    if (w <= 0 || h <= 0 || (size_t)w * h > sizeof mask) continue;
+    stbtt_MakeGlyphBitmapSubpixel(&f->info, mask, w, h, w, scale, scale, shift, 0, g->glyph);
+    jsos_fb_blend((int)px + x0, baseline - (int)__builtin_floor(g->dy + 0.5f) + y0, mask, w, h, color);
+  }
 }

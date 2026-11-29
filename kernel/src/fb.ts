@@ -1,9 +1,9 @@
 // The framebuffer, for the kernel's own code (./react-fb renders React on it).
 //
 // The drawing state is here: what drawing goes to (the back buffer, or a
-// surface: an offscreen image in a Uint32Array) and the clip rectangle, both
-// told to platform/fb.c, which still draws the pointer into the same
-// pixels. Everything is drawn here: fills, text (glyphs from ./text,
+// surface: an offscreen image in a Uint32Array) and the clip rectangle;
+// platform/fb.c only presents the back buffer (what fbDirty says was drawn)
+// and draws the pointer over the screen. Everything is drawn here: fills, text (glyphs from ./text,
 // which platform/font.c shapes and rasterizes), gradients, antialiased
 // rounded shapes, shadows, icons and compositing,
 // written in the number-and-typed-array style the compiler turns into tight
@@ -11,14 +11,11 @@
 // and numbers as parameters, and inline their color math rather than call).
 import {
   fbBackBuffer,
-  fbClip,
   fbCursorImage,
   fbDirty,
   fbHeight,
   fbIconFile,
   fbPresent,
-  fbTarget,
-  fbTouch,
   fbWidth,
 } from "jsos:intrinsics";
 import { glyph, isPixelFace, metrics, paragraphRtl, shape, textSize } from "./text";
@@ -87,8 +84,23 @@ function coord(v: number): number {
   return d | 0;
 }
 
+/** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1): fb.c's, which fbPresent copies to the screen. */
+const dirty = fbDirty();
+
+/** Drew in [x0, x1) x [y0, y1) of the target: on the back buffer, that waits to be presented. */
 function touched(x0: number, y0: number, x1: number, y1: number): void {
-  if (onScreen) fbTouch(x0, y0, x1, y1);
+  if (!onScreen) return;
+  if (dirty[0] >= dirty[2]) {
+    dirty[0] = x0;
+    dirty[1] = y0;
+    dirty[2] = x1;
+    dirty[3] = y1;
+    return;
+  }
+  if (x0 < dirty[0]) dirty[0] = x0;
+  if (y0 < dirty[1]) dirty[1] = y0;
+  if (x1 > dirty[2]) dirty[2] = x1;
+  if (y1 > dirty[3]) dirty[3] = y1;
 }
 
 /** A new transparent surface (at least 1 x 1). */
@@ -113,7 +125,6 @@ export function target(s?: Surface, x = 0, y = 0): void {
     ox = 0;
     oy = 0;
     onScreen = true;
-    fbTarget();
   } else {
     pixels = s.pixels;
     tw = s.width;
@@ -121,7 +132,6 @@ export function target(s?: Surface, x = 0, y = 0): void {
     ox = coord(x);
     oy = coord(y);
     onScreen = false;
-    fbTarget(s.pixels, tw, th, ox, oy);
   }
   cx0 = 0;
   cy0 = 0;
@@ -148,7 +158,6 @@ export function clip(x?: number, y?: number, w?: number, h?: number): void {
     cx1 = right > tw ? tw : right;
     cy1 = bottom > th ? th : bottom;
   }
-  fbClip(cx0, cy0, cx1, cy1);
 }
 
 // ---------------------------------------------------------------- primitives
@@ -815,7 +824,6 @@ export function setCursor(c: Cursor | undefined): void {
 // In between, the renderer repaints everything: a pixel that comes out
 // different was left stale by an incremental repaint.
 let saved: Uint32Array | null = null;
-const dirty = fbDirty();
 const savedDirty = new Int32Array(4);
 
 /** Saves the back buffer (and what waits to be presented) for `compare`. */

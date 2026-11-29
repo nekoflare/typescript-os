@@ -12,37 +12,6 @@ declare module "jsos:intrinsics" {
   export function fbWidth(): number;
   /** Framebuffer height in pixels, 0 if there is no framebuffer. */
   export function fbHeight(): number;
-  /**
-   * Draws ToString(text) on one line, shaped (with bidi reordering) in a
-   * TrueType font, with the top of the line box at y. `size` is in pixels
-   * per em (default 16); `font` is family * 4 + bold + 2 * italic, families
-   * 0 sans, 1 monospace, 2 serif (default 0). With bg, the line box is
-   * filled first; without it the background shows through. Returns the x
-   * where the pen ended up (can be fractional).
-   */
-  export function fbText(x: number, y: number, text: unknown, fg: number, bg?: number, size?: number, font?: number): number;
-  /** How far fbText would advance the pen over `text`. */
-  export function fbTextWidth(text: unknown, size?: number, font?: number): number;
-  /** The height of a line of text at `size`, in whole pixels. */
-  export function fbLineHeight(size?: number, font?: number): number;
-  /** 1 if ToString(text) is a right-to-left paragraph (by its first strong character), else 0. */
-  export function fbTextDirection(text: unknown): number;
-  /**
-   * Draws a line of a paragraph from pieces in different styles: `parts` is
-   * [text, fg, bg, font, ...] in logical order (bg undefined for none). They
-   * are shaped and reordered by the bidi algorithm in a paragraph of
-   * direction `rtl` (undefined: the line's own); a right-to-left line is
-   * aligned to the right of `width`. The line box is that of `font`.
-   */
-  export function fbTextLine(
-    x: number,
-    y: number,
-    width: number,
-    parts: unknown[],
-    size: number,
-    font: number,
-    rtl?: boolean,
-  ): void;
   /** For font number `font` at `size`: out[0] its face (-1: no fonts), [1] the size it's drawn at, [2] the baseline from a line's top, [3] the line height, [4] 1 for a pixel face. */
   export function fontInfo(font: number, size: number, out: Float64Array): void;
   /** 1 if the strings, as one paragraph, read right to left. */
@@ -51,11 +20,9 @@ declare module "jsos:intrinsics" {
   export function fontShape(parts: (string | number)[], rtl: number, out: Float64Array): number;
   /** A glyph's coverage at `size`, shifted right sub/4 px; box gets its offset from the pen and size (x, y, w, h); null without pixels. */
   export function fontRasterize(face: number, glyph: number, size: number, sub: number, box: Int32Array): Uint8Array | null;
-  /** Limits C's drawing (text, icons, shapes) to [x0, x1) x [y0, y1) of the target, in its coordinates: fb.ts keeps the clip. */
-  export function fbClip(x0: number, y0: number, x1: number, y1: number): void;
-  /** The back buffer: width * height 0xAARRGGBB pixels over the memory C draws into, or undefined without a framebuffer. */
+  /** The back buffer: width * height 0xAARRGGBB pixels over the memory fbPresent copies from, or undefined without a framebuffer. */
   export function fbBackBuffer(): Uint32Array | undefined;
-  /** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1), shared with C: reads and writes go to its copy. */
+  /** What waits to be presented, [x0, y0, x1, y1] (empty when x0 >= x1), shared with C: fb.ts grows it as it draws on the back buffer. */
   export function fbDirty(): Int32Array;
   /** Icon file `id` (fb.c's ICON_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
   export function fbIconFile(id: number): Uint8Array | undefined;
@@ -63,12 +30,8 @@ declare module "jsos:intrinsics" {
   export function doomWad(): Uint8Array;
   /** Image file `id` (kernel/platform/images.c, src/image.ts's IMAGE_FILES) as a view of its bytes in .rodata (never write it), or undefined. */
   export function imageFile(id: number): Uint8Array | undefined;
-  /** Marks [x0, x1) x [y0, y1) of the back buffer drawn, for fbPresent. */
-  export function fbTouch(x0: number, y0: number, x1: number, y1: number): void;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
-  /** C draws into a w x h surface as if its top left were at (x, y) on the screen; with no arguments, into the back buffer. */
-  export function fbTarget(pixels?: Uint32Array, w?: number, h?: number, x?: number, y?: number): void;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
   export function layoutFree(node: number): void;
