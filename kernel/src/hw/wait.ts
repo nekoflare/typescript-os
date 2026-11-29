@@ -3,9 +3,10 @@
 // does: the scripted boot's setTimeout runs on virtual time, but a device
 // being reset takes the time it takes. Due sleeps are resolved where
 // interrupts are dispatched: the Host's poll (input.ts) and, at boot,
-// waitFor, which runs interrupts and promise jobs until a promise settles
+// waitFor, which runs interrupts, workers' messages and promise jobs until a promise settles
 // (drivers' `ready`, before the desktop starts: device.ts settleDevices).
 import { irqWait, print, runMicrotasks, timeNow } from "jsos:intrinsics";
+import { deliverMessages } from "../globals";
 import { dispatch, interruptsRunning } from "./irq";
 
 type Sleeper = { at: number; resolve: () => void };
@@ -61,6 +62,7 @@ export function waitFor(p: Promise<unknown>, ms: number): boolean {
   for (;;) {
     if (irqs) dispatch();
     runTimers();
+    deliverMessages();
     drain();
     if (done) return true;
     if (timeNow() >= until) return false;

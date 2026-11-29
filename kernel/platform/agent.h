@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/tls.h"
+#include "../../runtime/src/value.h"
 
 // Vectors the scheduler owns: the LAPIC timer (src/hw/irq.ts programs it,
 // in TSC-deadline mode, for this vector) and the software interrupt an
@@ -37,14 +38,39 @@ uint64_t jsos_schedule(uint64_t frame, int timer);
 // A device interrupt was recorded: agents waiting for one may run.
 void jsos_agents_irq(void);
 
-// A new agent running the module with this ID (a worker's entry): its id
-// (> 0), or -1 if there is no such module.
+// A new agent running the module with this ID (a worker's entry), the
+// current agent its parent: its id (> 0), or -1 if there is no such module.
 int jsos_agent_spawn(const char *module, size_t len);
-// Whether agent `id` is still running (its module, then its jobs).
+// Whether agent `id` is still running (its module, then its event loop).
 int jsos_agent_alive(int id);
-// Gives the CPU up until the TSC reaches `deadline` (0: no deadline) or,
-// with on_irq, a device interrupt has been recorded.
+// Ends agent `id` (the current one: doesn't return) and frees all it had.
+// 0 if there's no such agent (or it's agent 0).
+int jsos_agent_kill(int id);
+_Noreturn void jsos_agent_exit(void);
+// What the current agent runs after its module: its event loop.
+void jsos_agent_set_loop(jsval fn);
+// Gives the CPU up until the TSC reaches `deadline` (0: no deadline), a
+// message arrives or, with on_irq, a device interrupt has been recorded.
 void jsos_agent_wait(uint64_t deadline, int on_irq);
+
+int jsos_agent_id(void);      // the current agent's: 0 for agent 0
+int jsos_agent_parent(void);  // its parent's, -1 for agent 0
+
+// Messages: bytes, copied into the receiver's mailbox (malloc'd).
+enum { JSOS_MESSAGE_DATA = 0, JSOS_MESSAGE_ERROR = 1 };
+typedef struct jsos_message {
+  struct jsos_message *next;
+  int from, kind;
+  uint32_t len;
+  uint8_t bytes[];
+} jsos_message;
+// Queues a copy for agent `to` and wakes it: 0 if there's no such agent.
+int jsos_agent_post(int to, int kind, const void *bytes, uint32_t len);
+// The current agent's oldest message (free() it), or 0.
+jsos_message *jsos_agent_take(void);
+// Whether every other agent waits for a message, with none queued and no
+// deadline: nothing will happen until someone posts one.
+int jsos_agents_quiet(void);
 // The current agent's stack.
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi);
 

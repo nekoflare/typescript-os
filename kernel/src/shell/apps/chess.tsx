@@ -1,11 +1,11 @@
 // Chess against js-chess-engine (an npm package: minimax with alpha-beta,
 // plain JS). You play white; click a piece, then one of its marked squares.
-// Pawns promote to queens (the engine's rule). The engine runs on the one
-// thread there is, so a hard move holds the desktop for a few seconds.
+// Pawns promote to queens (the engine's rule). The engine searches in a
+// worker (chess-engine.ts), so the desktop goes on while it thinks.
 import { useEffect, useRef, useState } from "react";
 import { Game } from "js-chess-engine/lib/js-chess-engine.mjs";
 import { Text, View } from "../../react-fb";
-import { clearTimeout, setTimeout } from "../../globals";
+import type { Reply, Request } from "./chess-engine";
 import type { AppProps } from "../apps";
 import { log } from "../log";
 import { mix, useClassic, useColors, useTheme } from "../theme";
@@ -66,19 +66,20 @@ export function Chess(_props: AppProps) {
   // The moves so far, and the engine's state before each of yours (Undo).
   const played = useRef<Move[]>([]);
   const undo = useRef<{ state: string; played: number }[]>([]);
-  const timer = useRef<number | null>(null);
+  const engine = useRef<Worker | null>(null);
+  // The request whose answer counts (Undo and New Game make older ones stale).
+  const request = useRef(0);
   const [, setVersion] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const [last, setLast] = useState<Move | null>(null);
   const [thinking, setThinking] = useState(false);
   const [level, setLevel] = useState(2);
   const bump = () => setVersion((v) => v + 1);
-  useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
+  const stopEngine = () => {
+    engine.current?.terminate();
+    engine.current = null;
+  };
+  useEffect(() => stopEngine, []);
 
   const g = game.current;
   const s: State = g.exportJson();
@@ -86,19 +87,24 @@ export function Chess(_props: AppProps) {
   const targets = selected === null ? [] : moves[selected] ?? [];
   const history = played.current;
 
+  const answer = (r: Reply) => {
+    if (r.id !== request.current) return;
+    const from = Object.keys(r.move)[0];
+    const to = r.move[from];
+    g.move(from, to);
+    played.current.push({ from, to });
+    setLast({ from, to });
+    setThinking(false);
+    const after = g.exportJson();
+    log("chess", `TypeScriptOS plays ${from}-${to}: ${status(after, false)}`);
+  };
+
   const reply = () => {
     setThinking(true);
-    // Late enough for a frame to show "Thinking…" first.
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      const m = g.aiMove(level);
-      const from = Object.keys(m)[0];
-      played.current.push({ from, to: m[from] });
-      setLast({ from, to: m[from] });
-      setThinking(false);
-      const after = g.exportJson();
-      log("chess", `TypeScriptOS plays ${from}-${m[from]}: ${status(after, false)}`);
-    }, 60);
+    if (engine.current === null) engine.current = new Worker(new URL("./chess-engine.ts", import.meta.url));
+    engine.current.onmessage = (e: MessageEvent<Reply>) => answer(e.data);
+    const r: Request = { id: ++request.current, game: g.exportJson(), level };
+    engine.current.postMessage(r);
   };
 
   const press = (sq: string) => {
@@ -118,8 +124,9 @@ export function Chess(_props: AppProps) {
   };
 
   const restart = (to?: { state: string; played: number }) => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
+    // A search that no longer counts: stop it rather than wait it out.
+    if (thinking) stopEngine();
+    request.current++;
     game.current = to === undefined ? new Game() : new Game(JSON.parse(to.state));
     played.current = played.current.slice(0, to === undefined ? 0 : to.played);
     if (to === undefined) undo.current = [];

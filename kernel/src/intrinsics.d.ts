@@ -165,8 +165,24 @@ declare module "jsos:intrinsics" {
   export function irqWait(until: number): void;
   /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry: its number, or -1 if there's no such module. */
   export function agentSpawn(id: string): number;
-  /** Whether agent `n` is still running (its module, then the jobs it queued). */
+  /** Whether agent `n` is still running (its module, then its event loop). */
   export function agentAlive(n: number): boolean;
+  /** Ends agent `n` and frees all it had (the current one: never returns); false if there's no such agent. */
+  export function agentKill(n: number): boolean;
+  /** The current agent's number: 0 for the main program. */
+  export function agentId(): number;
+  /** The number of the agent that started this one: -1 for the main program. */
+  export function agentParent(): number;
+  /** What the current agent runs once its module and the jobs it queued are done: its event loop. */
+  export function agentLoop(fn: () => void): void;
+  /** Queues a copy of `bytes` for agent `n` (kind 0: data, 1: an error's text); false if there's no such agent. */
+  export function agentPost(n: number, kind: number, bytes: Uint8Array): boolean;
+  /** The current agent's oldest message, or null. */
+  export function agentReceive(): { from: number; kind: number; data: Uint8Array } | null;
+  /** Gives the CPU up until a message arrives or `until` (timeNow() ms; Infinity: none). */
+  export function agentWait(until: number): void;
+  /** Whether every other agent waits for a message, with none queued and no deadline. */
+  export function agentsQuiet(): boolean;
   /** Samples where the CPU is, `hz` times a second, on the LAPIC timer (make perf only: nothing else may use the timer). */
   export function profileStart(hz: number): void;
   /** Stops sampling and prints the counts ("profile: rip count", hex) for tools/profile.py. */

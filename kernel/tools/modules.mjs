@@ -12,7 +12,8 @@
 // URL's string a literal, relative to the file; ".ts" means the ".js" tsc
 // made of it) makes w.js an entry point too, and becomes
 // `new Worker("ID", ...)`, its module ID, which the runtime starts an agent
-// with (globals.ts Worker, agentSpawn).
+// with (globals.ts Worker, agentSpawn). A worker's entry imports globals.js
+// first, whatever it references: that gives it its event loop.
 //
 // Writes OUT_DIR/ID.js for each module (ID: its path without .js; the
 // entry is "main"), only when its contents change (make goes by mtimes),
@@ -56,7 +57,12 @@ const workers = {
     build.onLoad({ filter: /build\/js\/.*\.js$/ }, (args) => {
       const text = fs.readFileSync(args.path, "utf8");
       const file = path.relative(".", args.path);
-      const contents = text.replace(WORKER, (_, _q, spec) => `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`);
+      let contents = text.replace(WORKER, (_, _q, spec) => `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`);
+      if (file !== ENTRY && entries.includes(file)) {
+        let rel = path.relative(path.dirname(file), "build/js/globals.js");
+        if (!rel.startsWith(".")) rel = "./" + rel;
+        contents = `import ${JSON.stringify(rel)};\n` + contents;
+      }
       return { contents, loader: "js" };
     });
   },
@@ -151,6 +157,21 @@ function prune(dir) {
   }
 }
 prune(outDir);
+
+// Depfiles naming a module that's gone would have make look for it: drop
+// them (their modules imported it, so their sources changed: they're
+// compiled again, which writes new ones).
+function pruneDeps(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) pruneDeps(p);
+    else if (p.endsWith(".d")) {
+      const deps = fs.readFileSync(p, "utf8").split(/\s+/).filter((d) => d.endsWith(".jsi"));
+      if (deps.some((d) => !wanted.has(path.resolve(d.replace(/\.jsi$/, ".js"))))) fs.rmSync(p);
+    }
+  }
+}
+if (fs.existsSync(outDir)) pruneDeps(outDir);
 
 const mk = `MODULES := ${[...ids.values()].sort().join(" ")}\n`;
 const mkFile = outDir.replace(/\/$/, "") + ".mk";

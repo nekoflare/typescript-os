@@ -91,6 +91,8 @@ int jsos_is_typed_array(jsval v);
 // A typed array of `length` elements of `kind` over memory outside the GC
 // heap, which must outlive it (the GC never frees it).
 jsval jsos_typed_array_external(uint64_t kind, void *data, uint64_t length);
+// A new typed array of `length` zeroed elements, in its own buffer.
+jsval jsos_typed_array_new(uint64_t kind, uint64_t length);
 // Element i (below the length) of typed array t.
 double jsos_ta_get(jsval t, uint64_t i);
 // TypedArraySetElement: ToNumber(v), then a write if i is below the length.

@@ -17,8 +17,10 @@ PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
 aml: DSDT (8479 bytes of AML): 265 names, 72 methods, 42 devices, 0 _INI run, S5 sleep type 0/0
 interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins), timer TSC deadline
 interrupts: self-IPI delivered and dispatched
-agents: a worker computed for 50 ms
-agents: the main program ran while the worker computed
+agents: the main program ran while a worker computed
+agents: a structured clone came back intact
+agents: a worker's exception reached its creator: Uncaught Error: thrown on purpose
+agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
 devices: 38 from ACPI, 8 PCI, 0 from the device tree; device tree: none
 devices: /PCI0/00:02.0 (Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)): e1000, starting
@@ -178,10 +180,10 @@ terminal: $ open chess
 wm: open Chess
 terminal: 
 chess: you play E2-E4: Your move
-chess: TypeScriptOS plays D7-D5: Your move
+chess: TypeScriptOS plays B8-C6: Your move
 script: chess: Your move
 chess: you play G1-F3: Your move
-chess: TypeScriptOS plays D5-E4: Your move
+chess: TypeScriptOS plays E7-E5: Your move
 script: chess after undo: Your move
 wm: open Paint
 script: paint: For Help, click Help Topics on the Help Menu.

@@ -173,6 +173,8 @@ static jsval typed_new(uint64_t kind, uint64_t length) {
   return view_new(kind, buffer_new(length * kinds[kind].size), 0, length);
 }
 
+jsval jsos_typed_array_new(uint64_t kind, uint64_t length) { return typed_new(kind, length); }
+
 // ToIndex for a length argument; a message ending in a space gets the value.
 static uint64_t to_length(jsval v, const char *what) {
   double d = jsos_to_integer(v);

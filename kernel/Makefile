@@ -33,7 +33,7 @@ LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls
-PLATFORM := boot libc fb font machine hw irq agent wad images
+PLATFORM := boot libc fb font machine hw irq agent workers wad images
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
 YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name '*.cpp'))

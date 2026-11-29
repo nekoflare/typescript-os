@@ -10,6 +10,12 @@
 // pop. An agent that waits (jsos_agent_wait) gives the CPU up the same way,
 // with a software interrupt.
 //
+// Agents share no JS values. They talk in messages: bytes (a structured
+// clone, src/clone.ts) queued in the receiver's mailbox, which wakes it.
+// An agent ends when its module and event loop are done or it's
+// terminated; its heap goes back with it (jsos_runtime_teardown, run in
+// its own TLS context even when another agent ends it).
+//
 // Policy: the runnable agent with the highest priority runs; equals take
 // turns, a slice each on the LAPIC timer (in TSC-deadline mode, also armed
 // for the earliest deadline an agent waits for). Agent 0 (drivers and the
@@ -26,6 +32,7 @@
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/platform.h"
 #include "io.h"
+#include "libc.h"
 #include "irq.h"
 #include "machine.h"
 
@@ -49,7 +56,9 @@ typedef struct agent {
   size_t tls_bytes;
   int id, state, priority;
   uint64_t wake_at;  // WAITING: the TSC deadline, or 0
-  int wake_on_irq;   // WAITING: a device interrupt wakes it
+  int wake_on_irq;   // WAITING: a device interrupt wakes it (a message always does)
+  int parent;        // the agent that started it (-1: none)
+  struct jsos_message *mail, **mail_tail;
   void (*init)(void);
   const char *module;
   struct agent *next;  // agents, or zombies
@@ -112,9 +121,10 @@ void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
   xsave_bytes = b;  // for what XCR0 enables (boot.c: x87, SSE, AVX)
   if (xsave_bytes > XSAVE_MAX) jsos_trap("XSAVE area too big");
   agent0 = (agent){.tp = tp, .stack = kernel_stack, .stack_bytes = KERNEL_STACK_SIZE, .id = 0,
-                   .state = RUNNABLE, .priority = PRIORITY_MAIN, .module = "main"};
+                   .state = RUNNABLE, .priority = PRIORITY_MAIN, .parent = -1, .module = "main"};
+  agent0.mail_tail = &agent0.mail;
   idle = (agent){.tp = tp, .stack = idle_stack, .stack_bytes = IDLE_STACK, .id = -1,
-                 .state = RUNNABLE, .priority = PRIORITY_IDLE, .module = "idle"};
+                 .state = RUNNABLE, .priority = PRIORITY_IDLE, .parent = -1, .module = "idle"};
   prepare(&idle, idle_loop);
 }
 
@@ -220,7 +230,7 @@ uint64_t jsos_schedule(uint64_t f, int timer) {
 
 void jsos_agent_wait(uint64_t deadline, int on_irq) {
   uint64_t flags = jsos_irq_save();
-  if ((on_irq && jsos_irq_any_pending()) || (deadline && deadline <= rdtsc())) {
+  if (current->mail || (on_irq && jsos_irq_any_pending()) || (deadline && deadline <= rdtsc())) {
     jsos_irq_restore(flags);
     return;
   }
@@ -231,32 +241,150 @@ void jsos_agent_wait(uint64_t deadline, int on_irq) {
   jsos_irq_restore(flags);
 }
 
-// ---------------------------------------------------------------- spawning
+// ---------------------------------------------------------------- messages
 
-// Where a new agent starts, on its own stack with its TLS block current:
-// a runtime of its own, every module instantiated, then its module and the
-// jobs that queued. An exception it doesn't catch ends it (reported on
-// serial), not the system. Then everything it had goes back.
-jsval jsos_intrinsic_print(jsval v);  // boot.c
+static agent *find(int id) {
+  for (agent *a = agents; a; a = a->next)
+    if (a->id == id && a->state != DEAD) return a;
+  return 0;
+}
 
+int jsos_agent_id(void) { return current->id; }
+int jsos_agent_parent(void) { return current->parent; }
+
+int jsos_agent_post(int to, int kind, const void *bytes, uint32_t len) {
+  jsos_message *m = malloc(sizeof(jsos_message) + len);
+  if (!m) jsos_trap("out of memory (message)");
+  m->next = 0;
+  m->from = current->id;
+  m->kind = kind;
+  m->len = len;
+  __builtin_memcpy(m->bytes, bytes, len);
+  uint64_t flags = jsos_irq_save();
+  agent *a = find(to);
+  if (!a) {
+    jsos_irq_restore(flags);
+    free(m);
+    return 0;
+  }
+  *a->mail_tail = m;
+  a->mail_tail = &m->next;
+  if (a->state == WAITING) wake(a);
+  // An agent that outranks this one runs now (a worker's reply to agent 0).
+  if (a->priority > current->priority) __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
+  jsos_irq_restore(flags);
+  return 1;
+}
+
+jsos_message *jsos_agent_take(void) {
+  uint64_t flags = jsos_irq_save();
+  jsos_message *m = current->mail;
+  if (m) {
+    current->mail = m->next;
+    if (!current->mail) current->mail_tail = &current->mail;
+  }
+  jsos_irq_restore(flags);
+  return m;
+}
+
+int jsos_agents_quiet(void) {
+  for (agent *a = agents; a; a = a->next)
+    if (a != current && (a->state != WAITING || a->wake_at || a->mail)) return 0;
+  return 1;
+}
+
+static void drop_mail(agent *a) {
+  for (jsos_message *m = a->mail, *next; m; m = next) {
+    next = m->next;
+    free(m);
+  }
+  a->mail = 0;
+  a->mail_tail = &a->mail;
+}
+
+// ---------------------------------------------------------------- spawning and ending
+
+static JSOS_AGENT jsval event_loop;  // what runs after the module (agentLoop)
+
+void jsos_agent_set_loop(jsval fn) { event_loop = fn; }
+
+// An exception nothing caught: to the parent, as an error message with its
+// string conversion (the Worker's error event), or on serial without one.
 static void report(agent *a, jsval e) {
   jsos_handler h;
   if (JSOS_TRY(&h)) {
     jsos_serial_puts("(an exception whose string conversion throws)\n");
     return;
   }
-  jsos_serial_puts("Uncaught (in worker ");
-  jsos_serial_puts(a->module);
-  jsos_serial_puts(") ");
-  jsos_intrinsic_print(jsos_to_string(e));
+  jsval s = jsos_to_string(e);
+  size_t n = jsos_string_to_utf8(s, 0);
+  char *text = (char *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)n + 1));
+  jsos_string_to_utf8(s, text);
+  if (!jsos_agent_post(a->parent, JSOS_MESSAGE_ERROR, text, (uint32_t)n)) {
+    jsos_serial_puts("Uncaught (in worker ");
+    jsos_serial_puts(a->module);
+    jsos_serial_puts(") ");
+    text[n] = 0;
+    jsos_serial_puts(text);
+    jsos_serial_puts("\n");
+  }
   JSOS_TRY_END(&h);
 }
 
+// Out of the agent list, its mail dropped: it never runs again.
+static void unlink_agent(agent *a) {
+  a->state = DEAD;
+  for (agent **link = &agents; *link; link = &(*link)->next)
+    if (*link == a) {
+      *link = a->next;
+      break;
+    }
+  drop_mail(a);
+}
+
+_Noreturn void jsos_agent_exit(void) {
+  agent *a = current;
+  if (a == &agent0) jsos_trap("agent 0 ended");
+  jsos_runtime_teardown();
+  jsos_irq_save();
+  unlink_agent(a);
+  a->next = zombies;
+  zombies = a;
+  __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
+  jsos_trap("a dead agent was resumed");
+}
+
+int jsos_agent_kill(int id) {
+  if (id == current->id) jsos_agent_exit();
+  uint64_t flags = jsos_irq_save();
+  agent *a = find(id);
+  if (!a || a == &agent0) {
+    jsos_irq_restore(flags);
+    return 0;
+  }
+  unlink_agent(a);
+  // Its runtime's variables are in its TLS block: borrow it to give its
+  // heap back. It isn't running, so its stack can go at once too.
+  wrmsr(FS_BASE_MSR, a->tp);
+  jsos_runtime_teardown();
+  wrmsr(FS_BASE_MSR, current->tp);
+  jsos_platform_free(a->stack, a->stack_bytes);
+  jsos_platform_free(a->tls, a->tls_bytes);
+  jsos_platform_free(a, 4096);
+  jsos_irq_restore(flags);
+  return 1;
+}
+
+// Where a new agent starts, on its own stack with its TLS block current:
+// a runtime of its own, every module instantiated, then its module, the
+// jobs that queued and the event loop the module registered (globals.ts).
+// An exception none of those catches goes to the parent, and the agent ends.
 static void agent_start(void) {
   agent *a = current;
   void *lo, *hi;
   jsos_tls_block_range(&tls_image, a->tp, &lo, &hi);
   jsos_gc_init(a->stack + a->stack_bytes, lo, hi);
+  event_loop = JS_UNDEFINED;
   jsos_handler h;
   if (JSOS_TRY(&h)) {
     report(a, jsos_caught());
@@ -264,20 +392,10 @@ static void agent_start(void) {
     jsos_modules_start();
     a->init();
     jsos_intrinsic_runMicrotasks();
+    if (js_is_function(event_loop)) jsos_call(event_loop, JS_UNDEFINED, 0, 0);
     JSOS_TRY_END(&h);
   }
-  jsos_runtime_teardown();
-  jsos_irq_save();
-  a->state = DEAD;
-  for (agent **link = &agents; *link; link = &(*link)->next)
-    if (*link == a) {
-      *link = a->next;
-      break;
-    }
-  a->next = zombies;
-  zombies = a;
-  __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory");
-  jsos_trap("a dead agent was resumed");
+  jsos_agent_exit();
 }
 
 int jsos_agent_spawn(const char *module, size_t len) {
@@ -296,6 +414,8 @@ int jsos_agent_spawn(const char *module, size_t len) {
   a->tp = jsos_tls_block_init(&tls_image, a->tls);
   a->priority = PRIORITY_WORKER;
   a->state = RUNNABLE;
+  a->parent = current->id;
+  a->mail_tail = &a->mail;
   a->init = init;
   a->module = jsos_module_id(init);
   prepare(a, agent_start);
@@ -308,8 +428,4 @@ int jsos_agent_spawn(const char *module, size_t len) {
   return a->id;
 }
 
-int jsos_agent_alive(int id) {
-  for (agent *a = agents; a; a = a->next)
-    if (a->id == id) return a->state != DEAD;
-  return 0;
-}
+int jsos_agent_alive(int id) { return find(id) != 0; }

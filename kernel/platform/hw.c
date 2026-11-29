@@ -328,25 +328,6 @@ jsval jsos_intrinsic_irqWait(jsval vuntil) {
   return JS_UNDEFINED;
 }
 
-// agentSpawn(id): a new agent (agent.c) running module `id` (a worker's
-// entry; modules.mjs puts its ID where `new Worker(new URL(...))` names it):
-// its number, or -1 when there's no such module.
-jsval jsos_intrinsic_agentSpawn(jsval vid) {
-  jsval s = jsos_to_string(vid);
-  uint32_t n = jsos_string_length(s);
-  char id[256];
-  if (n >= sizeof id) return js_from_double(-1);
-  for (uint32_t i = 0; i < n; i++) {
-    uint32_t c = jsos_string_at(s, i);
-    if (c > 0x7F) return js_from_double(-1);
-    id[i] = (char)c;
-  }
-  return js_from_double(jsos_agent_spawn(id, n));
-}
-
-// agentAlive(n): whether agent n is still running.
-jsval jsos_intrinsic_agentAlive(jsval vn) { return js_bool(jsos_agent_alive((int)js_to_number(vn))); }
-
 // profileStart(hz) / profileDump(): irq.c's sampling profiler, `hz`
 // samples a second (make perf only: it takes over the LAPIC timer).
 jsval jsos_intrinsic_profileStart(jsval vhz) {

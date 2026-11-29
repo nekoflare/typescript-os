@@ -14,7 +14,22 @@
 // microtask queue empties after every task. The queue is the runtime's
 // (runtime/src/promise.c), shared with promise jobs, so queueMicrotask
 // callbacks and then() handlers interleave as in node.
-import { agentAlive, agentSpawn, print, runMicrotasks, takeUnhandledRejections } from "jsos:intrinsics";
+import {
+  agentId,
+  agentKill,
+  agentLoop,
+  agentParent,
+  agentPost,
+  agentReceive,
+  agentSpawn,
+  agentsQuiet,
+  agentWait,
+  print,
+  runMicrotasks,
+  takeUnhandledRejections,
+  timeNow,
+} from "jsos:intrinsics";
+import { deserialize, serialize } from "./clone";
 import { clock as tsc, span } from "./profile";
 
 type Timer = { id: number; at: number; seq: number; fn: (...args: unknown[]) => void; args: unknown[] };
@@ -58,8 +73,13 @@ function tell(e: unknown): void {
   }
 }
 
-function report(e: unknown): void {
-  print(`Uncaught ${e}`);
+/** An exception nothing caught: printed (and told), or in a worker, sent to its creator's Worker as an error event. */
+function report(e: unknown, prefix = "Uncaught "): void {
+  if (inWorker) {
+    agentPost(agentParent(), MESSAGE_ERROR, new TextEncoder().encode(`${e}`));
+    return;
+  }
+  print(`${prefix}${e}`);
   tell(e);
 }
 
@@ -108,29 +128,160 @@ export const console = {
   error: (...args: unknown[]): void => print("error: " + args.join(" ")),
 };
 
-/**
- * Web Workers, so far without messages: `new Worker(new URL("./w.ts",
- * import.meta.url))` runs w.ts in an agent of its own (platform/agent.c):
- * its own heap and instances of the modules, preemptively scheduled below
- * the main program, so a worker that computes for seconds doesn't stop the
- * desktop. The build (tools/modules.mjs) turns the URL, which must be a
- * literal, into the module's ID. The worker runs its module and the jobs
- * that queued, then ends: it has no event loop yet (no timers, no messages).
- */
-export class Worker {
-  private readonly agent: number;
-  constructor(url: string | URL, _options?: { type?: "classic" | "module"; name?: string }) {
-    const n = agentSpawn(String(url));
-    if (n < 0) throw new Error(`Worker: no module ${String(url)} (name it with new URL("./file.ts", import.meta.url))`);
-    this.agent = n;
+// ---------------------------------------------------------------- workers
+
+// Agents' messages (platform/agent.h): data is a structured clone
+// (clone.ts), an error the text of an exception a worker didn't catch.
+const MESSAGE_DATA = 0;
+const MESSAGE_ERROR = 1;
+/** In a worker: the agent that started it gets its postMessage()s. */
+const inWorker = agentParent() >= 0;
+
+type Listener = (event: never) => void;
+/** addEventListener/removeEventListener/dispatch, for Worker and a worker's global object. */
+class Listeners {
+  private readonly map = new Map<string, Listener[]>();
+  add(type: string, fn: Listener): void {
+    const list = this.map.get(type) ?? [];
+    if (!list.includes(fn)) list.push(fn);
+    this.map.set(type, list);
   }
-  /** Non-standard, until there are messages: whether it's still running. */
-  get running(): boolean {
-    return agentAlive(this.agent);
+  remove(type: string, fn: Listener): void {
+    const list = this.map.get(type);
+    if (list) this.map.set(type, list.filter((f) => f !== fn));
+  }
+  /** Calls the `on<type>` handler, then the listeners; whether anyone was there. */
+  dispatch(target: object, type: string, event: object): boolean {
+    const on = (target as Record<string, unknown>)[`on${type}`];
+    const list = [...(this.map.get(type) ?? [])];
+    if (typeof on === "function") list.unshift(on as Listener);
+    for (const fn of list) {
+      try {
+        (fn as (this: object, e: object) => void).call(target, event);
+      } catch (e) {
+        report(e);
+      }
+      drainMicrotasks();
+    }
+    return list.length > 0;
   }
 }
 
-/** The WHATWG TextEncoder: strings to UTF-8 (lone surrogates become U+FFFD). */
+type ErrorEventLike = { type: "error"; message: string; filename: string; lineno: number; colno: number; error: null; defaultPrevented: boolean; preventDefault(): void };
+
+const workers = new Map<number, Worker>();
+
+/**
+ * Web Workers: `new Worker(new URL("./w.ts", import.meta.url))` runs w.ts
+ * in an agent of its own (platform/agent.c): its own heap and instances of
+ * the modules, preemptively scheduled below the main program, so a worker
+ * that computes for seconds doesn't stop the desktop. The build
+ * (tools/modules.mjs) turns the URL, which must be a literal, into the
+ * module's ID. Messages are structured clones (clone.ts), both ways; an
+ * exception the worker doesn't catch is an error event here (printed if
+ * nothing handles it), and the worker goes on. terminate() ends it at once,
+ * wherever it is, and frees all it had.
+ */
+export class Worker {
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  onerror: ((e: ErrorEventLike) => void) | null = null;
+  private readonly agent: number;
+  private readonly name: string;
+  private readonly listeners = new Listeners();
+  private ended = false;
+
+  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string }) {
+    const id = String(url);
+    const n = agentSpawn(id);
+    if (n < 0) throw new Error(`Worker: no module ${id} (name it with new URL("./file.ts", import.meta.url))`);
+    this.agent = n;
+    this.name = options?.name ?? id;
+    workers.set(n, this);
+  }
+  postMessage(message: unknown, _transfer?: unknown): void {
+    const bytes = serialize(message);
+    if (!this.ended) agentPost(this.agent, MESSAGE_DATA, bytes);
+  }
+  terminate(): void {
+    if (this.ended) return;
+    this.ended = true;
+    workers.delete(this.agent);
+    agentKill(this.agent);
+  }
+  addEventListener(type: string, fn: Listener): void {
+    this.listeners.add(type, fn);
+  }
+  removeEventListener(type: string, fn: Listener): void {
+    this.listeners.remove(type, fn);
+  }
+  /** A message from the worker (deliverMessages). */
+  receive(kind: number, data: Uint8Array): void {
+    if (kind === MESSAGE_DATA) {
+      this.listeners.dispatch(this, "message", { type: "message", data: deserialize(data), target: this });
+      return;
+    }
+    let prevented = false;
+    const message = `Uncaught ${new TextDecoder().decode(data)}`;
+    const event: ErrorEventLike = {
+      type: "error",
+      message,
+      filename: this.name,
+      lineno: 0,
+      colno: 0,
+      error: null,
+      get defaultPrevented() {
+        return prevented;
+      },
+      preventDefault: () => {
+        prevented = true;
+      },
+    };
+    this.listeners.dispatch(this, "error", event);
+    if (!prevented) report(`${message} (in worker ${this.name})`, "");
+  }
+}
+
+// A worker's side: its global object has onmessage, postMessage(),
+// close() and message listeners, and its event loop (runEventLoop, on real
+// time) waits for messages as the main program's waits for interrupts.
+const selfListeners = new Listeners();
+
+function receiveFromParent(data: Uint8Array): void {
+  selfListeners.dispatch(globalThis, "message", { type: "message", data: deserialize(data), target: globalThis });
+}
+
+/**
+ * Delivers the messages that arrived for this agent (to its Workers, or in
+ * a worker, from its creator), each a task; whether there were any. The
+ * event loop does this; so does boot's waitFor (hw/wait.ts).
+ */
+export function deliverMessages(): boolean {
+  let any = false;
+  for (let m = agentReceive(); m !== null; m = agentReceive()) {
+    any = true;
+    const w = workers.get(m.from);
+    if (w !== undefined) w.receive(m.kind, m.data);
+    else if (inWorker && m.from === agentParent() && m.kind === MESSAGE_DATA) receiveFromParent(m.data);
+    // Else from a worker since terminated: dropped.
+  }
+  return any;
+}
+
+/**
+ * Without a Host (the scripted boot's virtual clock), before the clock
+ * moves: waits until every worker is idle, waiting for a message, so what
+ * they send arrives at the same virtual time every run. Whether messages
+ * were delivered meanwhile (the loop then looks again).
+ */
+function settleAgents(): boolean {
+  for (;;) {
+    if (deliverMessages()) return true;
+    if (agentsQuiet()) return false;
+    agentWait(timeNow() + 1);
+  }
+}
+
+/** The WHATWG TextEncoder:/** The WHATWG TextEncoder: strings to UTF-8 (lone surrogates become U+FFFD). */
 export class TextEncoder {
   readonly encoding = "utf-8";
   encode(s = ""): Uint8Array {
@@ -215,10 +366,7 @@ function drainMicrotasks(): void {
       report(e);
     }
   }
-  for (const reason of takeUnhandledRejections()) {
-    print(`Uncaught (in promise) ${reason}`);
-    tell(reason);
-  }
+  for (const reason of takeUnhandledRejections()) report(reason, "Uncaught (in promise) ");
 }
 
 /**
@@ -238,8 +386,12 @@ export function runEventLoop(): void {
       drainMicrotasks();
       span("event loop: input", t0);
     }
+    deliverMessages();
     if (!timers.length) {
-      if (host === null) return;
+      if (host === null) {
+        if (settleAgents()) continue;
+        return;
+      }
       host.wait(Infinity);
       continue;
     }
@@ -250,7 +402,10 @@ export function runEventLoop(): void {
         host.wait(next.at);
         continue;
       }
-    } else clock = Math.max(clock, next.at);
+    } else {
+      if (settleAgents()) continue;
+      clock = Math.max(clock, next.at);
+    }
     timers = timers.filter((t) => t !== next);
     const t0 = tsc();
     try {
@@ -266,3 +421,19 @@ export function runEventLoop(): void {
 const global = globalThis as unknown as Record<string, unknown>;
 global.window = global.self = globalThis;
 Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, TextEncoder, TextDecoder, Worker });
+
+if (inWorker) {
+  Object.assign(global, {
+    onmessage: null,
+    postMessage: (message: unknown, _transfer?: unknown): void => {
+      agentPost(agentParent(), MESSAGE_DATA, serialize(message));
+    },
+    close: (): void => {
+      agentKill(agentId());
+    },
+    addEventListener: (type: string, fn: Listener): void => selfListeners.add(type, fn),
+    removeEventListener: (type: string, fn: Listener): void => selfListeners.remove(type, fn),
+  });
+  setHost({ now: timeNow, poll() {}, wait: (until) => agentWait(until) });
+  agentLoop(runEventLoop);
+}
