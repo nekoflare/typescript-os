@@ -45,6 +45,7 @@ const DECLS: &[&str] = &[
     "declare double @jsos_to_number_mix(i64)",
     "declare double @jsos_to_number_ushr(i64)",
     "declare double @jsos_fmod(double, double)",
+    "declare double @jsos_pow(double, double)",
     "declare i64 @jsos_get_ic(i64, i64, ptr)",
     "declare i64 @jsos_get_keyed(i64, i64)",
     "declare void @jsos_set_keyed(i64, i64, i64)",

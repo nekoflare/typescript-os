@@ -299,6 +299,12 @@ impl<'s> Compiler<'s> {
                 let y = self.as_f64(cx, r);
                 Val::F64(cx.fb.value(&format!("call double @jsos.fmod(double {x}, double {y})")))
             }
+            // The runtime's pow: ECMAScript's cases (NaN ** 0, 1 ** Infinity) aren't C's.
+            BinaryOperator::Exponential => {
+                let x = self.as_f64(cx, l);
+                let y = self.as_f64(cx, r);
+                Val::F64(cx.fb.value(&format!("call double @jsos_pow(double {x}, double {y})")))
+            }
             BinaryOperator::BitwiseAnd => Val::I32(int("and", self, cx, l, r, false)),
             BinaryOperator::BitwiseOR => Val::I32(int("or", self, cx, l, r, false)),
             BinaryOperator::BitwiseXOR => Val::I32(int("xor", self, cx, l, r, false)),
