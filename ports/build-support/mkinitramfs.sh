@@ -1,12 +1,13 @@
 #!/bin/sh
 
 # Builds the packages named in $PKGS_TO_INSTALL (base is implied; "*" is all)
-# and packs a root file system of them as initramfs.tar, which the kernel's
-# Makefile puts in the ISO. Run it in the build directory.
+# and packs a root file system of them as $IMAGE (initramfs.tar), which the
+# kernel's Makefile puts in the ISO. Run it in the build directory.
 
 set -e
 
 : "${PKGS_TO_INSTALL=bc cmatrix lua m4 make nyancat os-test tree vim}"
+: "${IMAGE=initramfs.tar}"
 
 script_dir="$(dirname "$0")"
 test -z "${script_dir}" && script_dir=.
@@ -116,8 +117,8 @@ as_root tar --append --file=initramfs.tar.tmp --directory=sysroot \
     --format=pax --pax-option=delete=atime,delete=ctime,exthdr.name=%d/PaxHeaders/%f \
     --sort=name --mtime=@0 --numeric-owner --owner=1000 --group=1000 \
     ./home/user
-mv initramfs.tar.tmp initramfs.tar
+mv initramfs.tar.tmp "${IMAGE}"
 rm -f exclude.tmp
 trap - EXIT HUP INT TERM
 
-ls -l initramfs.tar
+ls -l "${IMAGE}"

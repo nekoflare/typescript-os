@@ -408,9 +408,10 @@ $(B)/jsos.iso: $(B)/jsos.elf limine.conf $(LIMINE)
 # without, so what they print doesn't depend on it. INITRAMFS= for none.
 INITRAMFS ?= $(wildcard ../ports/build-riscv64/initramfs.tar)
 ifneq ($(INITRAMFS),)
-RUN_ISO := $(B)/jsos-userland.iso
+# (One ISO per archive: another one, even if older, isn't in the other's.)
+RUN_ISO := $(B)/jsos-$(basename $(notdir $(INITRAMFS))).iso
 MEMORY ?= 2560M
-$(B)/jsos-userland.iso: $(B)/jsos.elf limine.conf $(LIMINE) $(INITRAMFS)
+$(RUN_ISO): $(B)/jsos.elf limine.conf $(LIMINE) $(INITRAMFS)
 	$(call make_iso,$(B)/jsos.elf,$(B)/iso-userland,$@,$(INITRAMFS))
 QEMU_RUN_IMAGE = $(QEMU_IMAGE) -initrd $(INITRAMFS)
 else

@@ -28,6 +28,7 @@ The kernel (needs clang, ld.lld, xorriso, curl and QEMU with KVM on an x86-64-v3
     npm install         # tsc, esbuild and the npm packages the kernel uses
     make run            # build build/jsos.iso and boot the desktop (keyboard and mouse), serial on stdio
     make run INITRAMFS= # the same without a userland (else ports/build-riscv64/initramfs.tar, if it was built, is there: Ctrl+Alt+B opens Bash)
+    make run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar # another userland, say one with gcc (ports/README.md)
     make test           # boot headless and compare the serial output with test.expected
     make cases          # boot each tests/cases/*.js as its own kernel (build/cases/NAME.serial)
 

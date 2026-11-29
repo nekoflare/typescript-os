@@ -29,8 +29,14 @@ machine) and packs a root file system of them as
 `build-riscv64/initramfs.tar`, which `kernel/Makefile` puts in the ISO when it
 is there. `PKGS_TO_INSTALL` replaces that list: `""` leaves just base,
 `"bc gcc make vim"` makes a system that can compile (with gcc, headers and
-static libraries stay in the image), `"*"` is everything. What nothing on the
-system reads is left out of the image, though not of the packages: manuals,
+static libraries stay in the image), `"*"` is everything. `IMAGE` is the name
+of the archive, so that there can be several:
+
+    IMAGE=initramfs-gcc.tar PKGS_TO_INSTALL="bc gcc lua m4 make tree vim" \
+        ../build-support/mkinitramfs.sh
+    make -C ../../kernel run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar
+
+What nothing on the system reads is left out of the image, though not of the packages: manuals,
 translations, terminfo entries of unlikely terminals. The same packages give
 the same image, byte by byte.
 
