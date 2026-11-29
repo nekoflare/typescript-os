@@ -641,7 +641,8 @@ export function TaskManager({ id }: AppProps) {
               paddingX: 6,
               height: 18,
               justifyContent: "center",
-              ...(menu === m.name ? (classic ? { bevel: "status" as const } : { backgroundColor: C.surface1, borderRadius: 4 }) : {}),
+              // The sunken edge takes a pixel of padding, so the names don't move.
+              ...(menu === m.name ? (classic ? { bevel: "status" as const, paddingX: 5 } : { backgroundColor: C.surface1, borderRadius: 4 }) : {}),
             }}
             onMouseDown={(e) => {
               e.stopPropagation();

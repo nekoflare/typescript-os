@@ -94,7 +94,8 @@ export function MenuBar({ menus, open, setOpen, onPlace }: { menus: Menu[]; open
         <View
           key={m.name}
           testID={m.testID}
-          style={{ paddingX: 6, height: 18, justifyContent: "center", ...(open === m.name ? { bevel: "status" as const } : {}) }}
+          // The sunken edge (1 pixel) takes a pixel of padding, so the names don't move.
+          style={{ paddingX: 6, height: 18, justifyContent: "center", ...(open === m.name ? { bevel: "status" as const, paddingX: 5 } : {}) }}
           onMouseDown={(e) => {
             e.stopPropagation();
             setOpen(open === m.name ? null : m.name);
