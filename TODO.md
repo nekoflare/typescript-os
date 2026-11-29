@@ -109,6 +109,22 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] Viewer: no zoom, pan, next/previous, or checkerboard behind transparency; the box filter reruns on every resize step; thumbnails are decoded at desktop start (once, then cached)
 - [ ] The Image Viewer uses the Paint icon (no Windows 95 image-viewer icon in `kernel/icons/` yet)
 
+## Internet Explorer
+
+- [ ] `shell/apps/internet-explorer.tsx` (`ie`): IE 5.5's frame as on Windows 2000 with small icons, from IE 5.5 SP2's own bitmaps (`kernel/images/ie/`, pulled out of browseui.dll, shdocvw.dll, shdoclc.dll, iexplore.exe and inetcpl.cpl from the English installer on archive.org, `ie55sp2-en-jp-zh_tw`) and browselc.dll's menus. Not yet checked against a screenshot of the running app.
+- [ ] Basic HTML (`ie/html/`): pages over `net/http.ts` as "MSIE 5.5; Windows NT 5.0" (redirects, charset from the header, a `<meta>` or a UTF-8 check), parsed by parse5, laid out by our own engine (`layout.ts`: blocks with collapsing margins, inline text broken at spaces and aligned, `<font>`/bgcolor/align, the `style` attribute's simpler properties via style-to-object and color-string, lists, auto-sized tables with colspan/rowspan/cellpadding/cellspacing/borders, `<hr>`, `<pre>`, pictures with mshtml.dll's placeholder and broken icons, form controls drawn as Windows 2000's) and painted into one surface (`paint.ts`). Links (IE's hand, the URL in the status bar), `#anchors`, forms (`form.ts`: text fields and text areas typed in with a blinking caret, check boxes, radio groups, drop-down lists with the keyboard and the wheel, Tab between fields, Reset; sent by a submit or picture button or Enter as GET or POST urlencoded, a table-split form's fields still its own; what was typed kept for Back), pictures 3 at a time, Stop, Text Size. A page that can't be got shows IE's "The page cannot be displayed"; Stop while loading shows "Action canceled". Runs in the desktop's agent (the network is there). Not yet:
+  - No style sheets (`<style>`, `<link rel=stylesheet>`): modern pages come out as their bare markup. No floats (align=left/right images and tables stay in the flow), no `width`/`height`/padding/borders from CSS, no `position`.
+  - No JavaScript, frames or iframes; `<noscript>` is shown.
+  - Forms: no text selection, clipboard or undo in fields, text areas don't wrap or scroll by their bar, multi-line lists (`size`, `multiple`) are shown but can't be changed, `<label>` clicks do nothing, file fields are dead, no focus rectangle on buttons and boxes, forms sent as UTF-8 whatever the page's charset. No selection or Copy on the page; View > Source does nothing.
+  - https: goes without certificate checks (`insecure`), and no lock in the status bar.
+  - Pictures: GIFs show their first frame; no cache between windows; a large JPEG decodes on the UI thread.
+  - Not yet seen running: checked only by `tsc` and by running the layout in Node with fake font metrics.
+- [ ] The Explorer Bar (Search, Favorites, History) is only its caption and an empty pane; Print, Mail, Discuss, Internet Options, Organize Favorites, Page Setup, Properties and the Help pages do nothing.
+- [ ] No tooltips on the toolbar buttons; no progress bar in the status bar while loading; Text Size and Encoding are only check marks; Full Screen is missing.
+- [ ] Text is MS Sans Serif (`pixel`), not Windows 2000's Tahoma; the error pages' Verdana is DejaVu Sans. Window colors are the desktop's Win95 gray (0xC0C0C0), not 2000's 0xD4D0C8.
+- [ ] Dialog title bars have no icon (the About box's has IE's in Windows).
+- [ ] The Messenger button (an MSN Messenger add-on in the reference screenshot) isn't there: its picture isn't IE's.
+
 ## Video Player
 
 - [x] WebM demuxer (`kernel/src/media/webm.ts`, ours): EBML read as bytes arrive (any piece sizes), the EBML header's DocType, Info (TimestampScale, Duration), Tracks (number, type, CodecID, CodecPrivate, DefaultDuration, CodecDelay, name, language, Video pixel/display size, Audio rate/channels/bits), Clusters (also of unknown size: live files) with SimpleBlocks and BlockGroups (keyframe when no ReferenceBlock), Xiph/EBML/fixed lacing; everything else skipped. Checked on the host against ffprobe: the same packets, sizes, times and keyframes (`media/test-vp8.webm`, a 640x360 one with alt-refs, a `-live 1` one). Lacing untested (ffmpeg doesn't lace; mkvmerge does)

@@ -1,0 +1,991 @@
+// Internet Explorer 5.5, as it looks on Windows 2000 with small icons: the
+// rebar (the menu bar with the Windows logo throbbing at its end, the
+// Standard Buttons with their gray pictures turning to color under the
+// pointer, the Address Bar with its Go button, and the Links bar), the page,
+// and the status bar with its zone. The pictures are IE's own (./ie/art),
+// the menus browselc.dll's. Pages come over net/http.ts and are laid out by
+// ./ie/html (parse5 parses them); when there's no getting one, IE's own
+// "The page cannot be displayed".
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { font, textWidth } from "../../fb";
+import type { Surface } from "../../fb";
+import { Text, View } from "../../react-fb";
+import type { KeyEvent, PointerEvent } from "../../react-fb";
+import { clearInterval, setInterval } from "../../globals";
+import type { AppProps } from "../apps";
+import { useWM } from "../wm";
+import { OwnedWindow } from "../owned-window";
+import { BLACK, FACE, FONT, MenuPopup, Mnemonic, NAVY, Pixels, ScrollBar, SHADOW, WHITE, accessKey } from "./paint/widgets";
+import type { Menu, MenuItem } from "./paint/widgets";
+import { AboutIE } from "./ie/about";
+import { BRAND_FRAMES, BRAND_SIZE, COMBO_DROP, DROP, DROP_DISABLED, GRIP, SMALL_CLOSE, TB, brand, button, goButton, whole } from "./ie/art";
+import type { ButtonArt } from "./ie/art";
+import { PageView, canceled, pageFor } from "./ie/pages";
+import type { Page } from "./ie/pages";
+import { HtmlView, Pictures } from "./ie/html/view";
+import { Download, Stopped, loadPage } from "./ie/html/load";
+
+const PIXEL = font("pixel", false, false);
+const tw = (s: string) => Math.ceil(textWidth(s, FONT, PIXEL));
+
+const HOME = "about:blank";
+/** View > Text Size: Largest to Smallest. */
+const TEXT_ZOOM = [1.5, 1.25, 1, 0.875, 0.75];
+const APP_NAME = "Microsoft Internet Explorer";
+
+/** The rows of the rebar. */
+const MENU_ROW = 22;
+const TOOL_ROW = 24;
+const ADDRESS_ROW = 24;
+const BUTTON_H = 22;
+/** Where a band's child starts: after the gripper. */
+const BAND_INDENT = 11;
+
+/** The Links bar's buttons, as IE 5.5 installed them. */
+const LINKS: [string, string][] = [
+  ["Best of the Web", "http://home.microsoft.com/exploring/exploring.asp"],
+  ["Channel Guide", "http://windowsmedia.com/redir/channelguide.asp"],
+  ["Customize Links", "http://home.microsoft.com/links/links.asp"],
+  ["Free Hotmail", "http://www.hotmail.com/"],
+  ["Internet Start", "http://home.microsoft.com/"],
+  ["Microsoft", "http://www.microsoft.com/"],
+  ["Windows Update", "http://windowsupdate.microsoft.com/"],
+  ["Windows", "http://www.microsoft.com/windows/"],
+];
+
+// ---- The rebar's pieces ----
+
+/** An etched line across: shadow over white. */
+function Etched() {
+  return (
+    <View style={{ height: 2, flexShrink: 0 }}>
+      <View style={{ height: 1, backgroundColor: SHADOW }} />
+      <View style={{ height: 1, backgroundColor: WHITE }} />
+    </View>
+  );
+}
+
+/** An etched line down: shadow beside white. */
+function EtchedDown({ height }: { height: number }) {
+  return (
+    <View style={{ width: 2, height, flexDirection: "row", flexShrink: 0 }}>
+      <View style={{ width: 1, backgroundColor: SHADOW }} />
+      <View style={{ width: 1, backgroundColor: WHITE }} />
+    </View>
+  );
+}
+
+/** A band of the rebar: its gripper (a thin raised bar), then what is in it. */
+function Band({ height, children, testID }: { height: number; children?: ReactNode; testID?: string }) {
+  return (
+    <View testID={testID} style={{ height, flexDirection: "row", alignItems: "center", flexShrink: 0 }}>
+      <View style={{ position: "absolute", left: 2, top: 2, width: 3, height: height - 4, bevel: "thin" }} />
+      <View style={{ width: BAND_INDENT, flexShrink: 0 }} />
+      {children}
+    </View>
+  );
+}
+
+/** A flat button's frame: none, a thin raised edge under the pointer, sunk while pressed. */
+function Frame({ state }: { state: "flat" | "hot" | "down" }) {
+  if (state === "flat") return null;
+  return <View style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, bevel: state === "hot" ? "thin" : "status" }} />;
+}
+
+/** Text drawn disabled: gray, with a white copy a pixel down and right. */
+function Label({ text, disabled }: { text: string; disabled?: boolean }) {
+  return <Mnemonic label={text} embossed={disabled} />;
+}
+
+type ToolProps = {
+  art: ButtonArt;
+  label?: string;
+  tip: string;
+  disabled?: boolean;
+  checked?: boolean;
+  onClick?: () => void;
+  /** It has a drop-down part (an arrow): pressing that calls this with where the part is. */
+  onDrop?: (e: PointerEvent) => void;
+  onHelp?: (s: string | null) => void;
+  testID?: string;
+};
+
+/**
+ * A Standard Buttons button, as comctl32 draws a flat toolbar's: the gray
+ * picture, in color and raised under the pointer, sunk while pressed; a
+ * drop-down button's arrow is a part of its own.
+ */
+function ToolButton({ art, label, tip, disabled, checked, onClick, onDrop, onHelp, testID }: ToolProps) {
+  const [hot, setHot] = useState<"" | "main" | "drop">("");
+  const [down, setDown] = useState<"" | "main" | "drop">("");
+  const width = label === undefined ? 23 : 3 + 16 + 3 + tw(label) + 6;
+  const hover = hot !== "" && !disabled;
+  const pressedMain = (down === "main" && hot === "main") || checked === true;
+  const state = (part: "main" | "drop"): "flat" | "hot" | "down" => (disabled ? "flat" : (part === "main" ? pressedMain : down === "drop") ? "down" : hover || down === part ? "hot" : "flat");
+  const shift = pressedMain && !disabled ? 1 : 0;
+  const img: Surface = disabled ? art.disabled : hover || checked ? art.hot : art.cold;
+  const enter = (part: "main" | "drop") => () => {
+    setHot(part);
+    if (onHelp) onHelp(tip);
+  };
+  const leave = () => {
+    setHot("");
+    if (onHelp) onHelp(null);
+  };
+  return (
+    <View style={{ flexDirection: "row", height: BUTTON_H, flexShrink: 0 }}>
+      <View
+        testID={testID}
+        style={{ width, height: BUTTON_H }}
+        onMouseEnter={enter("main")}
+        onMouseLeave={leave}
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          if (e.button === 0 && !disabled) setDown("main");
+        }}
+        onMouseUp={() => setDown("")}
+        onClick={() => {
+          if (!disabled && onClick) onClick();
+        }}
+      >
+        <View style={{ position: "absolute", left: 3 + shift, top: 3 + shift, flexDirection: "row", alignItems: "center", gap: 3, height: 16 }}>
+          <Pixels img={img} />
+          {label !== undefined ? <Label text={label} disabled={disabled} /> : null}
+        </View>
+        <Frame state={state("main")} />
+      </View>
+      {onDrop !== undefined ? (
+        <View
+          testID={testID && `${testID}-drop`}
+          style={{ width: 11, height: BUTTON_H }}
+          onMouseEnter={enter("drop")}
+          onMouseLeave={leave}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+            if (e.button !== 0 || disabled) return;
+            setDown("drop");
+            onDrop(e);
+          }}
+          onMouseUp={() => setDown("")}
+        >
+          <View style={{ position: "absolute", left: 3 + (down === "drop" ? 1 : 0), top: 10 + (down === "drop" ? 1 : 0) }}>
+            <Pixels img={disabled ? DROP_DISABLED : DROP} />
+          </View>
+          <Frame state={state("drop")} />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** A separator between groups of buttons: an etched line down. */
+function ToolSeparator() {
+  return (
+    <View style={{ width: 6, height: BUTTON_H, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+      <EtchedDown height={18} />
+    </View>
+  );
+}
+
+// ---- The menu bar ----
+
+/** The menu bar, a toolbar of names: raised under the pointer, sunk while its menu is open. */
+const menuItemWidth = (name: string) => tw(name.replace("&", "")) + 14;
+
+function MenuBand({ menus, open, onOpen }: { menus: Menu[]; open: string | null; onOpen: (m: Menu, toggle: boolean) => void }) {
+  const [hot, setHot] = useState<string | null>(null);
+  return (
+    <View style={{ flexDirection: "row", height: MENU_ROW, alignItems: "center", flexShrink: 0 }}>
+      {menus.map((m) => {
+        const state = open === m.name ? "down" : hot === m.name && open === null ? "hot" : "flat";
+        return (
+          <View
+            key={m.name}
+            testID={m.testID}
+            style={{ height: 20, width: menuItemWidth(m.name), paddingLeft: 7, justifyContent: "center" }}
+            onMouseEnter={() => {
+              setHot(m.name);
+              if (open !== null && open !== m.name) onOpen(m, false);
+            }}
+            onMouseLeave={() => setHot(null)}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              if (e.button === 0) onOpen(m, true);
+            }}
+          >
+            <View style={state === "down" ? { marginLeft: 1, marginTop: 1 } : undefined}>
+              <Mnemonic label={m.name} />
+            </View>
+            <Frame state={state} />
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+// ---- The Address Bar ----
+
+/**
+ * The Address Bar's combo box: the page's icon, the address to edit (all of
+ * it selected on the first click, as IE does), and the drop-down button for
+ * the addresses typed before.
+ */
+function AddressBox({ url, onGo, typed, origin, textRef, blurRef, testID }: {
+  url: string;
+  onGo: (url: string) => void;
+  typed: string[];
+  /** Where the app's window's content is (list positions are in it). */
+  origin: { current: { x: number; y: number } };
+  /** Gets what is typed in it (for the Go button). */
+  textRef: { current: string };
+  /** Gets how to take the caret away (a press elsewhere in the window). */
+  blurRef: { current: () => void };
+  testID?: string;
+}) {
+  const [text, setText] = useState(url);
+  const [focus, setFocus] = useState(false);
+  const [all, setAll] = useState(false);
+  const [caret, setCaret] = useState(url.length);
+  const [blink, setBlink] = useState(true);
+  const [list, setList] = useState<{ x: number; y: number; w: number } | null>(null);
+  const width = useRef(0);
+  textRef.current = text;
+  blurRef.current = () => {
+    setFocus(false);
+    setAll(false);
+  };
+  // A new page's address replaces what was being typed.
+  useEffect(() => {
+    setText(url);
+    setCaret(url.length);
+    setAll(focus);
+  }, [url]);
+  useEffect(() => {
+    if (!focus) return;
+    setBlink(true);
+    const t = setInterval(() => setBlink((b) => !b), 530);
+    return () => clearInterval(t);
+  }, [focus, caret, all]);
+  const at = Math.min(caret, text.length);
+  const go = (to: string) => {
+    setList(null);
+    setAll(true);
+    onGo(to);
+  };
+  const keys = (e: KeyEvent) => {
+    const k = e.key;
+    if (e.altKey || (e.ctrlKey && k.length === 1 && k.toLowerCase() !== "a")) return;
+    e.stopPropagation();
+    setFocus(true);
+    if (k === "Enter") return go(text);
+    if (k === "Escape") {
+      setText(url);
+      setCaret(url.length);
+      setAll(true);
+      setList(null);
+      return;
+    }
+    if (e.ctrlKey && k.toLowerCase() === "a") return setAll(true);
+    let v = text;
+    let c = at;
+    if (all && (k.length === 1 || k === "Backspace" || k === "Delete")) {
+      v = "";
+      c = 0;
+    }
+    if (k === "ArrowLeft") c = all ? 0 : Math.max(0, c - 1);
+    else if (k === "ArrowRight") c = all ? v.length : Math.min(v.length, c + 1);
+    else if (k === "Home") c = 0;
+    else if (k === "End") c = v.length;
+    else if (k === "Backspace" && !all) {
+      if (c > 0) {
+        v = v.slice(0, c - 1) + v.slice(c);
+        c--;
+      }
+    } else if (k === "Delete" && !all) v = v.slice(0, c) + v.slice(c + 1);
+    else if (k.length === 1) {
+      v = v.slice(0, c) + k + v.slice(c);
+      c++;
+    } else if (k !== "Backspace" && k !== "Delete") return;
+    setAll(false);
+    setText(v);
+    setCaret(c);
+  };
+  /** The character the pointer is at, from the text's left edge. */
+  const indexAt = (x: number) => {
+    let best = 0;
+    for (let i = 1; i <= text.length; i++) if (Math.abs(tw(text.slice(0, i)) - x) < Math.abs(tw(text.slice(0, best)) - x)) best = i;
+    return best;
+  };
+  return (
+    <View
+      testID={testID}
+      style={{ flexGrow: 1, flexShrink: 1, height: 22, bevel: "sunken", backgroundColor: WHITE, flexDirection: "row", alignItems: "center" }}
+      onLayout={(r) => (width.current = r.w)}
+    >
+      <View style={{ width: 2 }} />
+      <Pixels img={whole("ie/page.png")} />
+      <View
+        style={{ flexGrow: 1, flexShrink: 1, height: 18, justifyContent: "center", marginLeft: 4 }}
+        onKeyDown={keys}
+        onMouseDown={(e) => {
+          if (e.button !== 0) return;
+          // The window's press handler has just taken the focus away: it's back.
+          setFocus(true);
+          if (!focus) {
+            setAll(true);
+            setCaret(text.length);
+          } else {
+            setAll(false);
+            setCaret(indexAt(e.localX));
+          }
+        }}
+        onDoubleClick={() => setAll(true)}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", height: 16 }}>
+          {all && focus && text !== "" ? (
+            <Text style={{ fontSize: FONT, color: WHITE, backgroundColor: NAVY }}>{text}</Text>
+          ) : (
+            <>
+              <Text style={{ fontSize: FONT, color: BLACK }}>{text.slice(0, at)}</Text>
+              {focus && blink ? <View style={{ width: 1, height: 13, backgroundColor: BLACK }} /> : null}
+              <Text style={{ fontSize: FONT, color: BLACK }}>{text.slice(at)}</Text>
+            </>
+          )}
+        </View>
+      </View>
+      <View
+        testID={testID && `${testID}-drop`}
+        style={{ width: 16, height: 18, backgroundColor: FACE, bevel: list !== null ? "status" : "raised", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+        onMouseDown={(e) => {
+          e.stopPropagation();
+          if (e.button !== 0) return;
+          const r = e.rect;
+          // The list hangs under the whole combo box, whose right edge is the button's (and its frame's 2 pixels).
+          setList(list === null ? { x: r.x + r.w + 2 - width.current - origin.current.x, y: r.y + r.h + 2 - origin.current.y, w: width.current } : null);
+        }}
+      >
+        <View style={list !== null ? { marginLeft: 1, marginTop: 1 } : undefined}>
+          <Pixels img={COMBO_DROP} />
+        </View>
+      </View>
+      {list !== null ? (
+        <AddressList
+          x={list.x}
+          y={list.y}
+          width={list.w}
+          typed={typed}
+          onPick={(u) => {
+            setText(u);
+            go(u);
+          }}
+          onClose={() => setList(null)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/** The combo box's list: the addresses typed before, in a white box with a black edge. */
+function AddressList({ x, y, width, typed, onPick, onClose }: { x: number; y: number; width: number; typed: string[]; onPick: (u: string) => void; onClose: () => void }) {
+  const [hot, setHot] = useState(-1);
+  const rows = typed.length === 0 ? [HOME] : typed;
+  return (
+    <OwnedWindow kind="popup" x={x} y={y} onDismiss={onClose} testID="ie-address-list">
+      <View style={{ fontFamily: "pixel", fontSize: FONT, color: BLACK, backgroundColor: WHITE, borderWidth: 1, borderColor: BLACK, width }}>
+        {rows.map((u, i) => (
+          <View
+            key={u}
+            style={{ height: 18, flexDirection: "row", alignItems: "center", gap: 4, paddingX: 2, backgroundColor: hot === i ? NAVY : WHITE }}
+            onMouseEnter={() => setHot(i)}
+            onMouseUp={() => onPick(u)}
+          >
+            <Pixels img={whole("ie/page.png")} />
+            <Text style={{ fontSize: FONT, color: hot === i ? WHITE : BLACK }}>{u}</Text>
+          </View>
+        ))}
+      </View>
+    </OwnedWindow>
+  );
+}
+
+// ---- The Explorer Bar ----
+
+function ExplorerBar({ kind, onClose }: { kind: "search" | "favorites" | "history"; onClose: () => void }) {
+  const title = kind === "search" ? "Search" : kind === "favorites" ? "Favorites" : "History";
+  return (
+    <View testID="ie-explorer-bar" style={{ width: 200, flexShrink: 0, backgroundColor: FACE, flexDirection: "row" }}>
+      <View style={{ flexGrow: 1, flexShrink: 1 }}>
+        <View style={{ height: 22, flexDirection: "row", alignItems: "center", paddingLeft: 4, paddingRight: 2, flexShrink: 0 }}>
+          <View style={{ flexGrow: 1 }}>
+            <Text style={{ fontSize: FONT }}>{title}</Text>
+          </View>
+          <View testID="ie-explorer-close" style={{ width: 16, height: 14, alignItems: "center", justifyContent: "center" }} onClick={onClose}>
+            <Pixels img={SMALL_CLOSE} />
+          </View>
+        </View>
+        <View style={{ flexGrow: 1, bevel: "sunken", backgroundColor: WHITE }} />
+      </View>
+      <View style={{ width: 4, flexShrink: 0 }} />
+    </View>
+  );
+}
+
+// ---- The window ----
+
+type Nav = { pages: Page[]; at: number };
+type Loading = { url: string; status: string } | null;
+type Bar = "search" | "favorites" | "history" | null;
+
+export function InternetExplorer({ id }: AppProps) {
+  const wm = useWM();
+  const [nav, setNav] = useState<Nav>({ pages: [pageFor(HOME)], at: 0 });
+  const page = nav.pages[nav.at];
+  const [loading, setLoading] = useState<Loading>(null);
+  const [frame, setFrame] = useState(0);
+  const [help, setHelp] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ menu: Menu; x: number; y: number } | null>(null);
+  const [menuName, setMenuName] = useState<string | null>(null);
+  const [about, setAbout] = useState(false);
+  const [bar, setBar] = useState<Bar>(null);
+  const [show, setShow] = useState({ buttons: true, address: true, links: false, status: true });
+  const [textSize, setTextSize] = useState(2);
+  const [offline, setOffline] = useState(false);
+  const [typed, setTyped] = useState<string[]>([]);
+  const [scroll, setScroll] = useState(0);
+  const [docSize, setDocSize] = useState({ w: 0, h: 0 });
+  const [contentH, setContentH] = useState(0);
+  const origin = useRef({ x: 0, y: 0 });
+  const download = useRef<Download | null>(null);
+  const pictures = useRef<Pictures | null>(null);
+  if (pictures.current === null) pictures.current = new Pictures();
+  const [pictureVersion, setPictureVersion] = useState(0);
+  const [hoverUrl, setHoverUrl] = useState<string | null>(null);
+  const addressText = useRef("");
+  const addressBlur = useRef<() => void>(() => {});
+  const pageBlur = useRef<() => void>(() => {});
+
+  useEffect(() => wm.setTitle(id, `${page.title} - ${APP_NAME}`), [page.title]);
+  useEffect(() => {
+    setScroll(0);
+    setHoverUrl(null);
+  }, [page]);
+  useEffect(() => {
+    const p = pictures.current as Pictures;
+    p.onChange = () => setPictureVersion((v) => v + 1);
+    return () => {
+      download.current?.stop();
+      p.dispose();
+    };
+  }, []);
+  // The throbber turns while a page is on its way.
+  useEffect(() => {
+    if (loading === null) {
+      setFrame(0);
+      return;
+    }
+    const t = setInterval(() => setFrame((f) => (f % (BRAND_FRAMES - 1)) + 1), 50);
+    return () => clearInterval(t);
+  }, [loading !== null]);
+
+  /** Stops the page on its way, if one is (and the pictures coming). */
+  const cancelDownload = () => {
+    download.current?.stop();
+    download.current = null;
+    pictures.current?.stop();
+  };
+
+  /** Shows page `p` as the next in the history (or in place of the current one). */
+  const arrive = (p: Page, replace = false) =>
+    setNav((n) => {
+      if (replace) return { pages: n.pages.map((x, i) => (i === n.at ? p : x)), at: n.at };
+      const pages = n.pages.slice(0, n.at + 1);
+      pages.push(p);
+      return { pages, at: pages.length - 1 };
+    });
+
+  /** What IE makes of what was typed: a scheme added, a bare host given its slash. */
+  const normalize = (raw: string): string => {
+    const s = raw.trim();
+    if (s === "" || s === "about:blank") return "about:blank";
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(about|mailto|javascript):/i.test(s)) return s;
+    return /\//.test(s) ? `http://${s}` : `http://${s}/`;
+  };
+  const hostOf = (url: string) => {
+    const m = /^[a-z]+:\/\/([^/:?#]+)/i.exec(url);
+    return m === null ? url : m[1];
+  };
+
+  const navigate = (raw: string, replace = false, post: string | null = null) => {
+    const url = normalize(raw);
+    if (/^(mailto|javascript):/i.test(url)) return;
+    cancelDownload();
+    if (url !== "about:blank") setTyped((t) => [url, ...t.filter((u) => u !== url)].slice(0, 25));
+    if (url === "about:blank") {
+      setLoading(null);
+      arrive(pageFor(url), replace);
+      return;
+    }
+    const hash = url.indexOf("#");
+    const bare = hash >= 0 ? url.slice(0, hash) : url;
+    const anchor = hash >= 0 ? url.slice(hash + 1) : null;
+    // Another place on the page shown: no going to the Web for it.
+    if (anchor !== null && !replace && post === null && page.kind === "html" && page.url.replace(/#.*$/, "") === bare) {
+      setLoading(null);
+      arrive({ ...page, url, anchor });
+      return;
+    }
+    const dl = new Download();
+    download.current = dl;
+    setLoading({ url, status: `Finding site: ${hostOf(url)}` });
+    loadPage(bare, dl, (status) => {
+      if (!dl.stopped) setLoading((l) => (l === null ? l : { ...l, status }));
+    }, post)
+      .then((doc) => {
+        if (dl.stopped) return;
+        download.current = null;
+        setLoading(null);
+        arrive({ kind: "html", url: anchor === null ? doc.url : `${doc.url}#${anchor}`, title: doc.title, doc, anchor }, replace);
+      })
+      .catch((e: unknown) => {
+        if (dl.stopped || e instanceof Stopped) return;
+        download.current = null;
+        setLoading(null);
+        arrive(pageFor(url), replace);
+      });
+  };
+
+  const stop = () => {
+    pictures.current?.stop();
+    if (loading === null) return;
+    cancelDownload();
+    const url = loading.url;
+    setLoading(null);
+    arrive(canceled(url));
+  };
+  const refresh = () => navigate(page.url, true);
+  const back = () => {
+    if (nav.at === 0) return;
+    cancelDownload();
+    setLoading(null);
+    setNav((n) => ({ ...n, at: Math.max(0, n.at - 1) }));
+  };
+  const forward = () => {
+    if (nav.at >= nav.pages.length - 1) return;
+    cancelDownload();
+    setLoading(null);
+    setNav((n) => ({ ...n, at: Math.min(n.pages.length - 1, n.at + 1) }));
+  };
+  const goTo = (i: number) => {
+    cancelDownload();
+    setLoading(null);
+    setNav((n) => ({ ...n, at: i }));
+  };
+  const toggleBar = (b: Exclude<Bar, null>) => setBar((x) => (x === b ? null : b));
+  const newWindow = () => wm.open("ie");
+  const canBack = nav.at > 0;
+  const canForward = nav.at < nav.pages.length - 1;
+
+  // ---- Menus ----
+
+  const toolbarsMenu: MenuItem[] = [
+    { label: "&Standard Buttons", checked: show.buttons, onClick: () => setShow((s) => ({ ...s, buttons: !s.buttons })) },
+    { label: "&Address Bar", checked: show.address, onClick: () => setShow((s) => ({ ...s, address: !s.address })) },
+    { label: "&Links", checked: show.links, onClick: () => setShow((s) => ({ ...s, links: !s.links })) },
+    { label: "", separator: true },
+    { label: "&Customize...", disabled: true },
+  ];
+  const MENUS: Menu[] = [
+    {
+      name: "&File",
+      testID: "ie-menu-file",
+      items: [
+        {
+          label: "&New",
+          submenu: [
+            { label: "&Window", shortcut: "Ctrl+N", onClick: newWindow },
+            { label: "", separator: true },
+            { label: "&Message" },
+            { label: "&Post" },
+            { label: "&Contact" },
+            { label: "&Internet Call" },
+          ],
+        },
+        { label: "&Open...", shortcut: "Ctrl+O" },
+        { label: "E&dit with Notepad", onClick: () => wm.open("notes") },
+        { label: "&Save", shortcut: "Ctrl+S", disabled: page.kind === "blank" },
+        { label: "Save &As..." },
+        { label: "", separator: true },
+        { label: "Page Set&up..." },
+        { label: "&Print...", shortcut: "Ctrl+P" },
+        { label: "Print Pre&view..." },
+        { label: "", separator: true },
+        { label: "S&end", submenu: [{ label: "&Page by E-mail..." }, { label: "&Link by E-mail..." }, { label: "&Shortcut to Desktop" }] },
+        { label: "&Import and Export..." },
+        { label: "", separator: true },
+        { label: "P&roperties" },
+        { label: "&Work Offline", checked: offline, onClick: () => setOffline((o) => !o) },
+        { label: "&Close", onClick: () => wm.close(id) },
+      ],
+    },
+    {
+      name: "&Edit",
+      testID: "ie-menu-edit",
+      items: [
+        { label: "Cu&t", shortcut: "Ctrl+X", disabled: true },
+        { label: "&Copy", shortcut: "Ctrl+C", disabled: true },
+        { label: "&Paste", shortcut: "Ctrl+V", disabled: true },
+        { label: "", separator: true },
+        { label: "Select &All", shortcut: "Ctrl+A" },
+        { label: "", separator: true },
+        { label: "&Find (on This Page)...", shortcut: "Ctrl+F" },
+      ],
+    },
+    {
+      name: "&View",
+      testID: "ie-menu-view",
+      items: [
+        { label: "&Toolbars", submenu: toolbarsMenu },
+        { label: "Status &Bar", checked: show.status, onClick: () => setShow((s) => ({ ...s, status: !s.status })) },
+        {
+          label: "&Explorer Bar",
+          submenu: [
+            { label: "&Search", shortcut: "Ctrl+E", checked: bar === "search", onClick: () => toggleBar("search") },
+            { label: "&Favorites", shortcut: "Ctrl+I", checked: bar === "favorites", onClick: () => toggleBar("favorites") },
+            { label: "&History", shortcut: "Ctrl+H", checked: bar === "history", onClick: () => toggleBar("history") },
+            { label: "F&olders", disabled: true },
+            { label: "", separator: true },
+            { label: "Tip of the Day" },
+            { label: "Discuss" },
+          ],
+        },
+        { label: "", separator: true },
+        {
+          label: "G&o To",
+          submenu: [
+            { label: "&Back", shortcut: "Alt+Left Arrow", disabled: !canBack, onClick: back },
+            { label: "&Forward", shortcut: "Alt+Right Arrow", disabled: !canForward, onClick: forward },
+            { label: "", separator: true },
+            { label: "&Home Page", shortcut: "Alt+Home", onClick: () => navigate(HOME) },
+          ],
+        },
+        { label: "Sto&p", shortcut: "Esc", onClick: stop },
+        { label: "&Refresh", shortcut: "F5", onClick: refresh },
+        { label: "", separator: true },
+        {
+          label: "Te&xt Size",
+          submenu: ["La&rgest", "&Larger", "&Medium", "&Smaller", "Sm&allest"].map((label, i) => ({ label, checked: textSize === i, onClick: () => setTextSize(i) })),
+        },
+        { label: "Enco&ding", submenu: [{ label: "&Auto-Select" }, { label: "", separator: true }, { label: "Western European (Windows)", checked: true }] },
+        { label: "", separator: true },
+        { label: "Sour&ce", disabled: page.kind === "blank" },
+        { label: "&Full Screen", shortcut: "F11" },
+      ],
+    },
+    {
+      name: "F&avorites",
+      testID: "ie-menu-favorites",
+      items: [
+        { label: "&Add to Favorites..." },
+        { label: "&Organize Favorites..." },
+        { label: "", separator: true },
+        { label: "Links", submenu: LINKS.map(([label, url]) => ({ label, onClick: () => navigate(url) })) },
+        { label: "Media", submenu: [{ label: "(Empty)", disabled: true }] },
+        { label: "MSN.com", onClick: () => navigate("http://www.msn.com/") },
+        { label: "Radio Station Guide", onClick: () => navigate("http://windowsmedia.com/radiotuner/") },
+      ],
+    },
+    {
+      name: "&Tools",
+      testID: "ie-menu-tools",
+      items: [
+        { label: "&Mail and News", submenu: MAIL_ITEMS },
+        { label: "&Synchronize..." },
+        { label: "Windows &Update", onClick: () => navigate("http://windowsupdate.microsoft.com/") },
+        { label: "", separator: true },
+        { label: "Show &Related Links" },
+        { label: "", separator: true },
+        { label: "Internet &Options..." },
+      ],
+    },
+    {
+      name: "&Help",
+      testID: "ie-menu-help",
+      items: [
+        { label: "&Contents and Index" },
+        { label: "Tip of the &Day" },
+        { label: "For &Netscape Users" },
+        { label: "&Tour" },
+        { label: "Online &Support" },
+        { label: "Send Feedbac&k" },
+        { label: "", separator: true },
+        { label: "&About Internet Explorer", onClick: () => setAbout(true), testID: "ie-about-item" },
+      ],
+    },
+  ];
+
+  /** Opens `m` under the box `e` happened on. */
+  const openMenu = (m: Menu, e: PointerEvent, name: string | null = null) => {
+    addressBlur.current();
+    setMenuName(name);
+    setMenu({ menu: m, x: e.rect.x - origin.current.x, y: e.rect.y + e.rect.h - origin.current.y });
+  };
+  /** Menu bar menu `m`, under its name. */
+  const openMenuBar = (m: Menu) => {
+    addressBlur.current();
+    let x = BAND_INDENT;
+    for (const o of MENUS) {
+      if (o === m) break;
+      x += menuItemWidth(o.name);
+    }
+    setMenuName(m.name);
+    setMenu({ menu: m, x, y: 2 + MENU_ROW - 1 });
+  };
+  const closeMenu = () => {
+    setMenu(null);
+    setMenuName(null);
+  };
+
+  const backList = (): Menu => ({
+    name: "back",
+    items: [
+      ...nav.pages
+        .slice(0, nav.at)
+        .map((p, i) => ({ p, i }))
+        .reverse()
+        .slice(0, 9)
+        .map(({ p, i }) => ({ label: p.title, onClick: () => goTo(i) })),
+      { label: "", separator: true },
+      { label: "&History", shortcut: "Ctrl+H", onClick: () => toggleBar("history") },
+    ],
+  });
+  const forwardList = (): Menu => ({
+    name: "forward",
+    items: [
+      ...nav.pages
+        .slice(nav.at + 1)
+        .slice(0, 9)
+        .map((p, i) => ({ label: p.title, onClick: () => goTo(nav.at + 1 + i) })),
+      { label: "", separator: true },
+      { label: "&History", shortcut: "Ctrl+H", onClick: () => toggleBar("history") },
+    ],
+  });
+
+  // ---- Scrolling ----
+
+  const docView = Math.max(0, docSize.h);
+  const maxScroll = Math.max(0, contentH - docView);
+  const scrollTo = (p: number) => setScroll(Math.max(0, Math.min(maxScroll, Math.round(p))));
+
+  // ---- Keys ----
+
+  const onKeyDown = (e: KeyEvent) => {
+    const k = e.key;
+    const run = (f: () => void) => {
+      e.stopPropagation();
+      f();
+    };
+    if (e.altKey && k.length === 1) {
+      const m = MENUS.find((x) => accessKey(x.name) === k.toLowerCase());
+      if (m !== undefined) return run(() => openMenuBar(m));
+      return;
+    }
+    if (e.altKey && k === "ArrowLeft") return run(back);
+    if (e.altKey && k === "ArrowRight") return run(forward);
+    if (e.altKey && k === "Home") return run(() => navigate(HOME));
+    if (k === "Backspace") return run(back);
+    // The page scrolls by lines, by pages, or to its ends.
+    const step = Math.max(19, docView - 19);
+    if (k === "ArrowDown") return run(() => scrollTo(scroll + 19));
+    if (k === "ArrowUp") return run(() => scrollTo(scroll - 19));
+    if (k === "PageDown" || (k === " " && !e.shiftKey)) return run(() => scrollTo(scroll + step));
+    if (k === "PageUp" || (k === " " && e.shiftKey)) return run(() => scrollTo(scroll - step));
+    if (k === "Home" && e.ctrlKey) return run(() => scrollTo(0));
+    if (k === "End" && e.ctrlKey) return run(() => scrollTo(maxScroll));
+    if (k === "F5") return run(refresh);
+    if (k === "Escape") return run(() => (menu !== null ? closeMenu() : stop()));
+    if (e.ctrlKey) {
+      const l = k.toLowerCase();
+      if (l === "n") return run(newWindow);
+      if (l === "e") return run(() => toggleBar("search"));
+      if (l === "i") return run(() => toggleBar("favorites"));
+      if (l === "h") return run(() => toggleBar("history"));
+      if (l === "r") return run(refresh);
+    }
+  };
+
+  // ---- What the status bar says ----
+
+  let status = "Done";
+  const coming = (pictures.current as Pictures).remaining();
+  if (help !== null) status = help;
+  else if (loading !== null) status = loading.status;
+  else if (hoverUrl !== null) status = hoverUrl;
+  else if (coming.count > 0) status = `(${coming.count} item${coming.count === 1 ? "" : "s"} remaining) Downloading picture ${coming.current ?? ""}...`;
+
+  const art = (cell: number) => button(cell);
+
+  const brandFrame = brand(loading !== null ? frame : 0);
+
+  return (
+    <View
+      testID="ie-window"
+      autoFocus={!about}
+      style={{ flexGrow: 1, backgroundColor: FACE, fontFamily: "pixel", fontSize: FONT, color: BLACK }}
+      onKeyDown={onKeyDown}
+      onLayout={(r) => (origin.current = { x: r.x, y: r.y })}
+      onMouseDownCapture={() => {
+        addressBlur.current();
+        pageBlur.current();
+      }}
+    >
+      {/* The rebar */}
+      <Etched />
+      <View style={{ flexDirection: "row", height: MENU_ROW, flexShrink: 0 }}>
+        <View style={{ flexGrow: 1, flexShrink: 1 }}>
+          <Band height={MENU_ROW} testID="ie-menubar">
+            <MenuBand menus={MENUS} open={menuName} onOpen={(m, toggle) => (toggle && menuName === m.name ? closeMenu() : openMenuBar(m))} />
+          </Band>
+        </View>
+        <EtchedDown height={MENU_ROW} />
+        <View testID="ie-brand" style={{ width: 36, height: MENU_ROW, backgroundColor: BLACK, alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+          <View style={{ width: BRAND_SIZE, height: BRAND_SIZE }}>
+            <Pixels img={brandFrame} />
+          </View>
+        </View>
+      </View>
+      {show.buttons ? (
+        <>
+          <Etched />
+          <Band height={TOOL_ROW} testID="ie-toolbar">
+            <View style={{ flexDirection: "row", alignItems: "center", paddingLeft: 2 }}>
+              <ToolButton art={art(TB.back)} label="Back" tip="Back" disabled={!canBack} onClick={back} onDrop={(e) => openMenu(backList(), e)} testID="ie-back" />
+              <ToolButton art={art(TB.forward)} tip="Forward" disabled={!canForward} onClick={forward} onDrop={(e) => openMenu(forwardList(), e)} testID="ie-forward" />
+              <ToolButton art={art(TB.stop)} tip="Stop" onClick={stop} testID="ie-stop" />
+              <ToolButton art={art(TB.refresh)} tip="Refresh" onClick={refresh} testID="ie-refresh" />
+              <ToolButton art={art(TB.home)} tip="Home" onClick={() => navigate(HOME)} testID="ie-home" />
+              <ToolSeparator />
+              <ToolButton art={art(TB.search)} label="Search" tip="Search" checked={bar === "search"} onClick={() => toggleBar("search")} testID="ie-search" />
+              <ToolButton art={art(TB.favorites)} label="Favorites" tip="Favorites" checked={bar === "favorites"} onClick={() => toggleBar("favorites")} testID="ie-favorites" />
+              <ToolButton art={art(TB.history)} label="History" tip="History" checked={bar === "history"} onClick={() => toggleBar("history")} testID="ie-history" />
+              <ToolSeparator />
+              <ToolButton art={art(TB.mail)} tip="Mail" onDrop={(e) => openMenu({ name: "mail", items: MAIL_ITEMS }, e)} testID="ie-mail" />
+              <ToolButton art={art(TB.print)} tip="Print" testID="ie-print" />
+              <ToolButton
+                art={art(TB.edit)}
+                tip="Edit with Notepad"
+                onClick={() => wm.open("notes")}
+                onDrop={(e) => openMenu({ name: "edit", items: [{ label: "Edit with &Notepad", onClick: () => wm.open("notes") }] }, e)}
+               
+                testID="ie-edit"
+              />
+              <ToolButton art={art(TB.discuss)} tip="Discuss" testID="ie-discuss" />
+            </View>
+          </Band>
+        </>
+      ) : null}
+      {show.address ? (
+        <>
+          <Etched />
+          <Band height={ADDRESS_ROW} testID="ie-address-band">
+            <View style={{ paddingRight: 4, justifyContent: "center", height: ADDRESS_ROW }}>
+              <Mnemonic label="A&ddress" />
+            </View>
+            <AddressBox url={loading !== null ? loading.url : page.url} onGo={(u) => navigate(u)} typed={typed} origin={origin} textRef={addressText} blurRef={addressBlur} testID="ie-address" />
+            <View style={{ width: 2 }} />
+            <ToolButton art={goButton()} label="Go" tip="Go to the address in the Address bar" onClick={() => navigate(addressText.current)} testID="ie-go" />
+            <View style={{ width: 2 }} />
+          </Band>
+        </>
+      ) : null}
+      {show.links ? (
+        <>
+          <Etched />
+          <Band height={ADDRESS_ROW} testID="ie-links">
+            <View style={{ paddingRight: 6, justifyContent: "center", height: ADDRESS_ROW }}>
+              <Text style={{ fontSize: FONT }}>Links</Text>
+            </View>
+            <View style={{ flexDirection: "row", flexShrink: 1 }}>
+              {LINKS.map(([label, url]) => (
+                <ToolButton key={label} art={{ cold: whole("ie/page.png"), hot: whole("ie/page.png"), disabled: whole("ie/page.png") }} label={label} tip={url} onClick={() => navigate(url)} />
+              ))}
+            </View>
+          </Band>
+        </>
+      ) : null}
+      <Etched />
+      {/* The Explorer Bar and the page */}
+      <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: "row" }}>
+        {bar !== null ? <ExplorerBar kind={bar} onClose={() => setBar(null)} /> : null}
+        <View style={{ flexGrow: 1, flexShrink: 1, bevel: "sunken", backgroundColor: WHITE, flexDirection: "row" }}>
+          <View
+            testID="ie-document"
+            style={{ flexGrow: 1, flexShrink: 1, backgroundColor: WHITE }}
+            onLayout={(r) => (r.w !== docSize.w || r.h !== docSize.h) && setDocSize({ w: r.w, h: r.h })}
+            onWheel={(e) => scrollTo(scroll + (e.deltaY > 0 ? 57 : -57))}
+          >
+            {page.kind === "html" ? (
+              <HtmlView
+                doc={page.doc}
+                anchor={page.anchor}
+                width={docSize.w}
+                height={docSize.h}
+                scroll={Math.min(scroll, Math.max(0, contentH - docSize.h))}
+                zoom={TEXT_ZOOM[textSize]}
+                pictures={pictures.current as Pictures}
+                version={pictureVersion}
+                onHeight={(h) => h !== contentH && setContentH(h)}
+                onScrollTo={(y) => setScroll(Math.max(0, Math.min(Math.max(0, contentH - docSize.h), y)))}
+                onNavigate={(u) => navigate(u)}
+                onSubmit={(s) => navigate(s.url, false, s.post)}
+                onHover={setHoverUrl}
+                blurRef={pageBlur}
+              />
+            ) : (
+              <View style={{ position: "absolute", left: 0, top: -scroll }} onLayout={(r) => r.h !== contentH && setContentH(r.h)}>
+                <PageView page={page} onRefresh={refresh} onBack={back} />
+              </View>
+            )}
+          </View>
+          <View style={{ width: 16, flexShrink: 0 }}>
+            <View style={{ position: "absolute", left: 0, top: 0 }}>
+              <ScrollBar vertical length={docView} view={docView} content={maxScroll > 0 ? contentH : 0} pos={scroll} line={19} onScroll={scrollTo} disabled={maxScroll === 0} testID="ie-vscroll" />
+            </View>
+          </View>
+        </View>
+      </View>
+      {/* The status bar */}
+      {show.status ? (
+        <View testID="ie-status" style={{ height: 20, flexDirection: "row", alignItems: "end", flexShrink: 0, paddingTop: 2, gap: 2 }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, height: 18, bevel: "status", flexDirection: "row", alignItems: "center", paddingLeft: 2, gap: 3 }}>
+            <Pixels img={whole("ie/page.png")} />
+            <Text numberOfLines={1} style={{ fontSize: FONT, flexShrink: 1 }}>
+              {status}
+            </Text>
+          </View>
+          <View style={{ width: 22, height: 18, bevel: "status", flexShrink: 0 }} />
+          <View style={{ width: 22, height: 18, bevel: "status", flexShrink: 0 }} />
+          <View style={{ width: 144, height: 18, bevel: "status", flexDirection: "row", alignItems: "center", paddingLeft: 2, gap: 6, flexShrink: 0 }}>
+            <Pixels img={whole("ie/zone-internet.png")} />
+            <Text style={{ fontSize: FONT }}>Internet</Text>
+          </View>
+          <View style={{ width: 13, height: 18, alignItems: "end", justifyContent: "end", flexShrink: 0 }}>
+            <Pixels img={GRIP} />
+          </View>
+        </View>
+      ) : null}
+      {menu !== null ? <MenuPopup menu={menu.menu} x={menu.x} y={menu.y} onClose={closeMenu} onHelp={setHelp} /> : null}
+      {about ? <AboutIE onClose={() => setAbout(false)} onNavigate={(u) => navigate(u)} /> : null}
+    </View>
+  );
+}
+
+const MAIL_ITEMS: MenuItem[] = [
+  { label: "Read &Mail" },
+  { label: "Ne&w Message..." },
+  { label: "Send a &Link..." },
+  { label: "Send &Page..." },
+  { label: "", separator: true },
+  { label: "Read &News" },
+];

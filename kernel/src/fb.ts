@@ -647,6 +647,8 @@ export const ICONS = [
   "pipes",
   // A Doom icon from 1994 (idgames graphics/doomicon.zip): 32x32 only
   "doom",
+  // Internet Explorer 5.5's (iexplore.exe's first icon): 16 colors, 16x16 and 32x32
+  "ie",
   // Device Manager's device classes (Windows 98's, the same pictures as 95's)
   "dev_computer",
   "dev_cdrom",

@@ -224,6 +224,17 @@ const ARROWS: Record<string, Surface> = {
   right: glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."]),
 };
 
+/** A disabled scroll bar's arrows: gray, with a white copy a pixel down and right. */
+const ARROWS_DISABLED: Record<string, Surface> = Object.fromEntries(
+  Object.entries(ARROWS).map(([k, a]) => {
+    const w = a.width + 1;
+    const px = new Uint32Array(w * (a.height + 1));
+    for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) if (a.pixels[y * a.width + x] >>> 24) px[(y + 1) * w + x + 1] = (0xff000000 | WHITE) >>> 0;
+    for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) if (a.pixels[y * a.width + x] >>> 24) px[y * w + x] = (0xff000000 | SHADOW) >>> 0;
+    return [k, { pixels: px, width: w, height: a.height + 1 }];
+  }),
+);
+
 type Hold = { kind: "back" | "fwd" | "pageBack" | "pageFwd"; inside: boolean; target: number } | { kind: "thumb"; at: number; pos: number };
 
 /**
@@ -232,7 +243,9 @@ type Hold = { kind: "back" | "fwd" | "pageBack" | "pageFwd"; inside: boolean; ta
  * Shorter than two arrows, the arrows share the length (as Windows squashes
  * them), without their glyphs once there's no room for them.
  */
-export function ScrollBar({ vertical, length, view, content, pos, onScroll, line, testID }: {
+export function ScrollBar({ vertical, length, view, content, pos, onScroll, line, testID, disabled }: {
+  /** Drawn as Windows draws a scroll bar with nothing to scroll: gray arrows, no thumb, deaf to the mouse. */
+  disabled?: boolean;
   vertical: boolean;
   length: number;
   view: number;
@@ -311,14 +324,14 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
   const handlers = (start: (e: PointerEvent) => Hold) => ({
     onMouseDown: (e: PointerEvent) => {
       e.stopPropagation();
-      if (e.button === 0) press(start(e));
+      if (e.button === 0 && !disabled) press(start(e));
     },
     onMouseMove: moved,
     onMouseUp: release,
   });
   const arrow = (kind: "back" | "fwd") => {
     const pressed = hold !== null && hold.kind === kind && hold.inside;
-    const img = ARROWS[vertical ? (kind === "back" ? "up" : "down") : kind === "back" ? "left" : "right"];
+    const img = (disabled ? ARROWS_DISABLED : ARROWS)[vertical ? (kind === "back" ? "up" : "down") : kind === "back" ? "left" : "right"];
     return (
       <View
         testID={testID && `${testID}-${kind}`}
@@ -361,7 +374,7 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
             }}
           />
         ) : null}
-        {thumb ? <View testID={testID && `${testID}-thumb`} style={{ position: "absolute", ...span(thumbAt, thumb), backgroundColor: FACE, bevel: "window" }} /> : null}
+        {thumb && !disabled ? <View testID={testID && `${testID}-thumb`} style={{ position: "absolute", ...span(thumbAt, thumb), backgroundColor: FACE, bevel: "window" }} /> : null}
       </View>
       {arrow("fwd")}
     </View>

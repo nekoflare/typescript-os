@@ -9,12 +9,33 @@ import { decode as decodeWebpRgba } from "@stacksjs/ts-webp";
 import { imageFile, print } from "jsos:intrinsics";
 import type { Surface } from "./fb";
 
-/** The image files, in platform/images.c's IMAGE_FILES order. */
+/** The pictures (the desktop's and the image viewer's), in platform/images.c's IMAGE_FILES order. */
 export const IMAGE_FILES = ["czapek.png", "qwinci.jpg", "catflare.gif", "mintsuki.webp"] as const;
+
+/** Apps' artwork, after the pictures in platform/images.c's IMAGE_FILES: not shown as pictures. */
+export const ART_FILES = [
+  "ie/toolbar-cold.png",
+  "ie/toolbar-hot.png",
+  "ie/go-cold.png",
+  "ie/go-hot.png",
+  "ie/brand.png",
+  "ie/page.png",
+  "ie/zone-internet.png",
+  "ie/about-logo.png",
+  "ie/flag.png",
+  "ie/pagerror.png",
+  "ie/refresh.png",
+  "ie/search.png",
+  "ie/back.png",
+  "ie/picture.png",
+  "ie/broken.png",
+] as const;
+
+const ALL_FILES: readonly string[] = [...IMAGE_FILES, ...ART_FILES];
 
 /** File `name`'s bytes (a view of .rodata: never write it), or undefined. */
 export function imageBytes(name: string): Uint8Array | undefined {
-  const id = IMAGE_FILES.indexOf(name as (typeof IMAGE_FILES)[number]);
+  const id = ALL_FILES.indexOf(name);
   return id < 0 ? undefined : imageFile(id);
 }
 

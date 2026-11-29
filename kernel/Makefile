@@ -255,7 +255,7 @@ fonts/windows/%.ttf: FORCE
 FORCE:
 $(B)/platform/font.o: $(SEGOE_FILES)
 
-$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/* sounds/*.wav) $(wildcard ../runtime/src/*.h)
+$(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/* images/ie/* sounds/*.wav) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 

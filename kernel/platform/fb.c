@@ -368,7 +368,7 @@ void jsos_fb_panic(const char *title, const char *details) {
 // src/fb.ts's ICONS.
 #define ICON_FILES(X) \
   X(msdos) X(notepad) X(calculator) X(minesweeper) X(sysmon) X(chip) X(package) X(fonts) X(settings) X(help) \
-  X(programs) X(shutdown) X(paint) X(pipes) X(doom) \
+  X(programs) X(shutdown) X(paint) X(pipes) X(doom) X(ie) \
   X(dev_computer) X(dev_cdrom) X(dev_disk) X(dev_display) X(dev_monitor) X(dev_floppy) \
   X(dev_hdc) X(dev_keyboard) X(dev_modem) X(dev_mouse) X(dev_network) X(dev_ports) \
   X(dev_printer) X(dev_scsi) X(dev_sound) X(dev_system) X(dev_usb) X(dev_hid) \

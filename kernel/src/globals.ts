@@ -128,6 +128,72 @@ export function clearInterval(id: number | undefined): void {
   intervals.delete(id);
 }
 
+// encodeURIComponent and the rest, which the runtime lacks: UTF-8, %XX.
+const HEX = "0123456789ABCDEF";
+const URI_UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()";
+
+function uriEncode(s: string, keep: string): string {
+  s = String(s);
+  let out = "";
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (URI_UNRESERVED.includes(ch) || keep.includes(ch)) {
+      out += ch;
+      continue;
+    }
+    const c = s.charCodeAt(i);
+    let cp = c;
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const d = s.charCodeAt(i + 1);
+      if (!(d >= 0xdc00 && d <= 0xdfff)) throw new URIError("URI malformed");
+      cp = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);
+      i++;
+    } else if (c >= 0xdc00 && c <= 0xdfff) throw new URIError("URI malformed");
+    const bytes =
+      cp < 0x80
+        ? [cp]
+        : cp < 0x800
+          ? [0xc0 | (cp >> 6), 0x80 | (cp & 63)]
+          : cp < 0x10000
+            ? [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63)]
+            : [0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63)];
+    for (const b of bytes) out += "%" + HEX[b >> 4] + HEX[b & 15];
+  }
+  return out;
+}
+
+function uriDecode(s: string, keep: string): string {
+  s = String(s);
+  let out = "";
+  for (let i = 0; i < s.length; ) {
+    if (s[i] !== "%") {
+      out += s[i++];
+      continue;
+    }
+    const start = i;
+    const bytes: number[] = [];
+    while (i < s.length && s[i] === "%") {
+      const b = parseInt(s.slice(i + 1, i + 3), 16);
+      if (!/^[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 3))) throw new URIError("URI malformed");
+      bytes.push(b);
+      i += 3;
+      // One character's bytes: stop after a whole sequence.
+      const lead = bytes[0];
+      const need = lead < 0x80 ? 1 : lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 0;
+      if (need === 0) throw new URIError("URI malformed");
+      if (bytes.length === need) break;
+    }
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+    out += text.length === 1 && keep.includes(text) ? s.slice(start, i) : text;
+  }
+  return out;
+}
+
+export const encodeURIComponent = (s: string): string => uriEncode(s, "");
+export const encodeURI = (s: string): string => uriEncode(s, ";/?:@&=+$,#");
+export const decodeURIComponent = (s: string): string => uriDecode(s, "");
+export const decodeURI = (s: string): string => uriDecode(s, ";/?:@&=+$,#");
+
 export const console = {
   log: (...args: unknown[]): void => print(args.join(" ")),
   warn: (...args: unknown[]): void => print("warning: " + args.join(" ")),
@@ -371,7 +437,7 @@ export function runEventLoop(): void {
 
 const global = globalThis as unknown as Record<string, unknown>;
 global.window = global.self = globalThis;
-Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, Worker });
+Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, Worker, encodeURIComponent, encodeURI, decodeURIComponent, decodeURI });
 
 if (inWorker) {
   Object.assign(global, {

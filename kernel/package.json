@@ -14,6 +14,7 @@
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
     "@stacksjs/ts-webp": "^0.1.7",
+    "color-string": "^2.1.4",
     "fast-png": "^8.0.0",
     "ipaddr.js": "^2.5.0",
     "jpeg-js": "^0.4.4",
@@ -21,9 +22,11 @@
     "jsvpx": "^0.0.4",
     "micro-rsa-dsa-dh": "^0.4.0",
     "omggif": "^1.0.10",
+    "parse5": "^8.1.1",
     "react": "19.3",
     "react-reconciler": "^0.34.0",
     "restructure": "^3.0.2",
+    "style-to-object": "^2.0.2",
     "zustand": "^5.1.0"
   }
 }

@@ -1,10 +1,17 @@
 // The pictures the kernel carries (kernel/images/), in .rodata, for the
-// shell to decode in TypeScript (src/image.ts) and show on the desktop.
-// The order is src/image.ts's IMAGE_FILES.
+// shell to decode in TypeScript (src/image.ts): the ones shown on the
+// desktop, then apps' artwork (images/ie/: Internet Explorer 5.5's own
+// bitmaps). The order is src/image.ts's IMAGE_FILES, then ART_FILES.
 #include <stdint.h>
 #include "../../runtime/src/object.h"
 
-#define IMAGE_FILES(X) X(czapek, "czapek.png") X(qwinci, "qwinci.jpg") X(catflare, "catflare.gif") X(mintsuki, "mintsuki.webp")
+#define IMAGE_FILES(X)                                                                                 \
+  X(czapek, "czapek.png") X(qwinci, "qwinci.jpg") X(catflare, "catflare.gif") X(mintsuki, "mintsuki.webp") \
+  X(ie_toolbar_cold, "ie/toolbar-cold.png") X(ie_toolbar_hot, "ie/toolbar-hot.png")                      \
+  X(ie_go_cold, "ie/go-cold.png") X(ie_go_hot, "ie/go-hot.png") X(ie_brand, "ie/brand.png")               \
+  X(ie_page, "ie/page.png") X(ie_zone_internet, "ie/zone-internet.png") X(ie_about_logo, "ie/about-logo.png") \
+  X(ie_flag, "ie/flag.png") X(ie_pagerror, "ie/pagerror.png") X(ie_refresh, "ie/refresh.png")            \
+  X(ie_search, "ie/search.png") X(ie_back, "ie/back.png") X(ie_picture, "ie/picture.png") X(ie_broken, "ie/broken.png")
 
 #define IMAGE_FILE(name, file)                \
   __asm__(".section .rodata\n"                \
