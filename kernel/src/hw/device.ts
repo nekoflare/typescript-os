@@ -27,7 +27,7 @@
 // Binding is first come: devices in tree order, each one's IDs in order
 // (an ACPI _HID before its _CIDs, the first compatible string first), and
 // drivers in the order they registered.
-import { print } from "jsos:intrinsics";
+import { print, timeNow } from "jsos:intrinsics";
 import type { Node } from "./aml";
 import type { FdtNode } from "./fdt";
 import { inb, inl, inw, outb, outl, outw, Phys, hex } from "./io";
@@ -331,11 +331,19 @@ export function unbind(dev: Device): void {
  * every driver's `ready` has settled, or `ms` milliseconds. Whether they all did.
  */
 export function settleDevices(ms: number): boolean {
-  const pending: Promise<void>[] = [];
-  eachDevice((d) => {
-    if (d.instance !== null && d.instance.ready !== undefined) pending.push(d.instance.ready);
-  });
-  return pending.length === 0 || waitFor(Promise.all(pending), ms);
+  // Drivers that start while it waits (on devices a controller found) count too.
+  const seen = new Set<Promise<void>>();
+  const until = timeNow() + ms;
+  for (;;) {
+    const pending: Promise<void>[] = [];
+    eachDevice((d) => {
+      const r = d.instance !== null ? d.instance.ready : undefined;
+      if (r !== undefined && !seen.has(r)) pending.push(r);
+    });
+    if (pending.length === 0) return true;
+    for (const r of pending) seen.add(r);
+    if (!waitFor(Promise.all(pending), Math.max(0, until - timeNow()))) return false;
+  }
 }
 
 /** Takes `dev` and everything under it out of the tree (unplugged), unbinding their drivers, deepest first. */

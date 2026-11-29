@@ -138,9 +138,9 @@ export class UsbDevice {
     await this.hc.control({ requestType: requestType & ~DIR_IN, request, value, index, length: data === undefined ? 0 : data.length }, data);
   }
 
-  /** GET_DESCRIPTOR: descriptor `type` number `index`, up to `length` bytes. */
-  getDescriptor(type: number, index: number, length: number, language = 0, recipient = RECIPIENT_DEVICE): Promise<Uint8Array> {
-    return this.controlIn(TYPE_STANDARD | recipient, REQ_GET_DESCRIPTOR, (type << 8) | index, language, length);
+  /** GET_DESCRIPTOR: descriptor `type` number `index`, up to `length` bytes; wIndex is a string's language, or an interface for class descriptors. */
+  getDescriptor(type: number, index: number, length: number, wIndex = 0, recipient = RECIPIENT_DEVICE): Promise<Uint8Array> {
+    return this.controlIn(TYPE_STANDARD | recipient, REQ_GET_DESCRIPTOR, (type << 8) | index, wIndex, length);
   }
 
   /** String descriptor `index` in its language ("" for 0, or if it fails: strings are optional). */
@@ -166,6 +166,36 @@ export class UsbDevice {
   async transfer(endpoint: number, data: number | Uint8Array): Promise<Uint8Array> {
     this.check();
     return this.hc.transfer(endpoint, data);
+  }
+
+  /**
+   * An interrupt (or bulk) IN endpoint as an async iterator: each transfer
+   * of up to `length` bytes, one after another while it's iterated. A stall
+   * is cleared and the endpoint read again; transaction errors (a flaky
+   * cable) are retried after a pause, up to 10 in a row. It ends when the
+   * device goes, or when the loop does (break: return()).
+   *
+   *   for await (const report of usb.interruptIn(0x81, 8)) handle(report);
+   */
+  async *interruptIn(endpoint: number, length: number): AsyncGenerator<Uint8Array, void, undefined> {
+    let errors = 0;
+    for (;;) {
+      let data: Uint8Array;
+      try {
+        data = await this.transfer(endpoint, length);
+      } catch (e) {
+        if (!(e instanceof UsbError) || e.status === "gone" || this.gone) return;
+        if (++errors > 10) throw e;
+        if (e.status === "stall") await this.clearHalt(endpoint);
+        else {
+          await sleep(10 * errors);
+          await this.hc.resetEndpoint(endpoint);
+        }
+        continue;
+      }
+      errors = 0;
+      yield data;
+    }
   }
 
   /** Clears a halted (stalled) endpoint, at the controller and the device. */

@@ -23,7 +23,9 @@ devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
 xhci 00:03.0: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X; No-Op command completed
 usb 1-5: QEMU USB Keyboard (QEMU, 0627:0001), high speed, address 1, 1 interface
+usbhid 1-5:1.0: keyboard (5 LEDs)
 usb 1-6: QEMU USB Tablet (QEMU, 0627:0001), high speed, address 2, 1 interface
+usbhid 1-6:1.0: tablet (5 buttons, wheel)
 --- jsOS desktop (scripted) ---
 script: desktop up, a desktop
 script: async: timer, caught rejection, finally
@@ -207,8 +209,10 @@ terminal:     mem 0xfebd4000 (16 KiB)
 terminal:     GSI 23 (level, active high, shared)
 terminal:     1-5 QEMU USB Keyboard
 terminal:       1-5:1.0 Human Interface Device (boot keyboard)
+terminal:         driver: usbhid (keyboard (5 LEDs))
 terminal:     1-6 QEMU USB Tablet
 terminal:       1-6:1.0 Human Interface Device
+terminal:         driver: usbhid (tablet (5 buttons, wheel))
 terminal:   00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal:     KBD PS/2 keyboard [PNP0303]
 terminal:       driver: i8042 (keyboard)

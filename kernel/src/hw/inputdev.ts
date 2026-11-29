@@ -26,7 +26,25 @@ export type InputSource = {
   pending(): boolean;
 };
 
+/** The keyboard lights: what input.ts says the locks are. */
+export type Leds = { numLock: boolean; capsLock: boolean; scrollLock: boolean };
+
 const sources: InputSource[] = [];
+let leds: Leds = { numLock: true, capsLock: false, scrollLock: false };
+const ledSinks = new Set<(l: Leds) => void>();
+
+/** Keyboard drivers: `f` lights the LEDs, now and whenever the locks change; returns how to stop. */
+export function watchLeds(f: (l: Leds) => void): () => void {
+  ledSinks.add(f);
+  f(leds);
+  return () => void ledSinks.delete(f);
+}
+
+/** input.ts: the locks changed. */
+export function setLeds(l: Leds): void {
+  leds = l;
+  for (const f of ledSinks) f(l);
+}
 let sink: ((events: InputEvent[]) => void) | null = null;
 
 export function addInputSource(s: InputSource): void {

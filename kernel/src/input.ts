@@ -6,7 +6,7 @@
 import { fbCursor, irqWait, timeNow } from "jsos:intrinsics";
 import { screen } from "./fb";
 import type { Host } from "./globals";
-import { inputPending, pollInput, setInputSink } from "./hw/inputdev";
+import { inputPending, pollInput, setInputSink, setLeds } from "./hw/inputdev";
 import type { InputEvent } from "./hw/inputdev";
 import { dispatch, interruptsRunning } from "./hw/irq";
 import { nextTimer, runTimers } from "./hw/wait";
@@ -29,7 +29,13 @@ const NAMED: Record<string, string> = {
   AltLeft: "Alt", AltRight: "Alt", MetaLeft: "Meta", MetaRight: "Meta",
 };
 
-const mods = { shift: 0, ctrl: 0, alt: 0, meta: 0, capsLock: false };
+const mods = { shift: 0, ctrl: 0, alt: 0, meta: 0, capsLock: false, numLock: true, scrollLock: false };
+
+// With Num Lock off, the keypad moves the cursor.
+const NUMPAD_NAV: Record<string, string> = {
+  Numpad0: "Insert", Numpad1: "End", Numpad2: "ArrowDown", Numpad3: "PageDown", Numpad4: "ArrowLeft",
+  Numpad5: "Clear", Numpad6: "ArrowRight", Numpad7: "Home", Numpad8: "ArrowUp", Numpad9: "PageUp", NumpadDecimal: "Delete",
+};
 
 /** KeyboardEvent.key for `code` with the modifiers held now. */
 export function keyFor(code: string): string {
@@ -38,7 +44,8 @@ export function keyFor(code: string): string {
     const c = code[3];
     return shift !== mods.capsLock ? c : c.toLowerCase();
   }
-  if (code.startsWith("Numpad") && code.length === 7) return code[6]; // Numpad0-9 (Num Lock on)
+  if (!mods.numLock && NUMPAD_NAV[code] !== undefined) return NUMPAD_NAV[code];
+  if (code.startsWith("Numpad") && code.length === 7) return code[6]; // Numpad0-9
   const p = PRINTABLE[code];
   if (p !== undefined) return shift ? p[1] : p[0];
   return NAMED[code] ?? code; // Enter, Backspace, ArrowUp, F1, ... are their own names
@@ -56,7 +63,12 @@ function modifier(code: string): "shift" | "ctrl" | "alt" | "meta" | null {
 export function keyInfo(code: string, down: boolean, repeat = false): KeyInfo {
   const m = modifier(code);
   if (m !== null) mods[m] = Math.max(0, mods[m] + (down ? 1 : -1));
-  if (code === "CapsLock" && down) mods.capsLock = !mods.capsLock;
+  if (down && (code === "CapsLock" || code === "NumLock" || code === "ScrollLock")) {
+    if (code === "CapsLock") mods.capsLock = !mods.capsLock;
+    else if (code === "NumLock") mods.numLock = !mods.numLock;
+    else mods.scrollLock = !mods.scrollLock;
+    if (!repeat) setLeds({ numLock: mods.numLock, capsLock: mods.capsLock, scrollLock: mods.scrollLock });
+  }
   return {
     code,
     key: keyFor(code),

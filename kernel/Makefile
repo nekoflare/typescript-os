@@ -301,23 +301,25 @@ endef
 $(B)/jsos.iso: $(B)/jsos.elf limine.conf $(LIMINE)
 	$(call make_iso,$(B)/jsos.elf,$(B)/iso,$@)
 
+# An xHCI controller with a keyboard and a tablet on it (x86-64: the only
+# port with interrupts), in `make run` and `make test`. QEMU sends input to
+# the newest keyboard and absolute pointer, so these get it rather than
+# PS/2 and vmmouse: USB=none leaves them out (for PS/2). qemu-xhci has
+# MSI-X; XHCI=qemu-xhci,msix=off,msi=on tries MSI, XHCI=qemu-xhci,msix=off INTx.
+XHCI ?= qemu-xhci
+USB ?= yes
+ifeq ($(ARCH)$(USB),x86_64yes)
+QEMU_USB = -device $(XHCI),id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
+endif
+
 # The RTC keeps local time so the taskbar clock shows it.
 run: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) $(QEMU_ISO) -serial stdio -rtc base=localtime
+	$(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_ISO) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
 test perf: QEMU_CPU := host,model-id=jsOS test CPU
-# An xHCI controller with a keyboard and a tablet on it (x86-64: the only
-# port with interrupts). Only here until there's a HID driver: QEMU sends
-# input to the newest keyboard and absolute pointer, which would leave
-# `make run`'s PS/2 keyboard and vmmouse with none. qemu-xhci has MSI-X;
-# XHCI=qemu-xhci,msix=off,msi=on tries MSI, XHCI=qemu-xhci,msix=off INTx.
-XHCI ?= qemu-xhci
-ifeq ($(ARCH),x86_64)
-QEMU_USB = -device $(XHCI),id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
-endif
 QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
