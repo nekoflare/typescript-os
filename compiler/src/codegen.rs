@@ -1660,8 +1660,9 @@ impl<'s> Compiler<'s> {
                             self.stmt(&mut cx, s)?;
                         }
                     } else {
-                        // Nine copies of a body for one kind each: small bodies only.
-                        let small = body.span.size() <= 4000;
+                        // Nine copies of a body for one kind each: small bodies
+                        // indexing a view in a loop only.
+                        let small = body.span.size() <= 4000 && typed::indexes_in_loop(body, &views);
                         self.versioned_body(&mut cx, src, &views, &nums, &body.statements, small)?;
                     }
                 }

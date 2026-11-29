@@ -575,6 +575,55 @@ impl View {
     }
 }
 
+/// Whether the body indexes one of `views` inside a loop: what copies per
+/// kind pay off for (a loop over one kind's elements vectorises; a few
+/// accesses outside loops cost only a switch each).
+pub(super) fn indexes_in_loop(body: &FunctionBody, views: &[String]) -> bool {
+    struct Scan<'v> {
+        views: &'v [String],
+        depth: u32,
+        found: bool,
+    }
+    impl<'a> Visit<'a> for Scan<'_> {
+        fn visit_computed_member_expression(&mut self, m: &ComputedMemberExpression<'a>) {
+            if self.depth > 0 {
+                if let Expression::Identifier(id) = strip_parens(&m.object) {
+                    self.found |= self.views.iter().any(|v| v == id.name.as_str());
+                }
+            }
+            walk::walk_computed_member_expression(self, m);
+        }
+        fn visit_for_statement(&mut self, s: &ForStatement<'a>) {
+            self.depth += 1;
+            walk::walk_for_statement(self, s);
+            self.depth -= 1;
+        }
+        fn visit_for_of_statement(&mut self, s: &ForOfStatement<'a>) {
+            self.depth += 1;
+            walk::walk_for_of_statement(self, s);
+            self.depth -= 1;
+        }
+        fn visit_for_in_statement(&mut self, s: &ForInStatement<'a>) {
+            self.depth += 1;
+            walk::walk_for_in_statement(self, s);
+            self.depth -= 1;
+        }
+        fn visit_while_statement(&mut self, s: &WhileStatement<'a>) {
+            self.depth += 1;
+            walk::walk_while_statement(self, s);
+            self.depth -= 1;
+        }
+        fn visit_do_while_statement(&mut self, s: &DoWhileStatement<'a>) {
+            self.depth += 1;
+            walk::walk_do_while_statement(self, s);
+            self.depth -= 1;
+        }
+    }
+    let mut scan = Scan { views, depth: 0, found: false };
+    scan.visit_function_body(body);
+    scan.found
+}
+
 /// The parameters a function's body never assigns that it indexes
 /// (`p[k]`: views if they are typed arrays) and that it uses as numbers
 /// (operands of arithmetic, bitwise operators and comparisons, keys, values
