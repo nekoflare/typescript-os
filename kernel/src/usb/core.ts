@@ -14,6 +14,14 @@
 // ("1-5:1.0": configuration 1, interface 0). Drivers match interfaces
 // ({ usb: { class: 3 } }) and talk to the device through `dev.usb.device`.
 // A disconnect unbinds and removes them.
+//
+// Hubs are walked the same way whatever they are: a Hub is a set of ports
+// (HubPorts) and what's on them. A controller's root hub gets its ports
+// from the HostController; a hub device's come from the hub class driver
+// (hub.ts), which calls usbAddHub. Devices behind a hub are named down
+// the ports ("1-6.1"), sit under the hub's node, and go when it goes. One
+// device is enumerated at a time per bus, whichever hub it's on: until
+// SET_ADDRESS it answers at address 0, which is the bus's to share.
 import { print } from "jsos:intrinsics";
 import { Device, addDevice, removeDevice } from "../hw/device";
 import { hex } from "../hw/io";
@@ -32,7 +40,7 @@ import {
 } from "./descriptors";
 import type { Configuration, DeviceDescriptor, Interface } from "./descriptors";
 import { UsbError } from "./hcd";
-import type { HcDevice, HostController, UsbRoute, UsbSpeed } from "./hcd";
+import type { HcDevice, HostController, HubInfo, PortState, UsbRoute, UsbSpeed } from "./hcd";
 
 // bmRequestType: direction, type, recipient.
 export const DIR_IN = 0x80;
@@ -58,21 +66,89 @@ const LANG_EN_US = 0x0409;
 /** How a USB node in the device tree links to the core: the device, and for an interface's node, the interface. */
 export type UsbLink = { device: UsbDevice; interface: Interface | null };
 
+/** A hub's ports, as the core walks them: a controller's root hub, or a hub device's (hub.ts). */
+export interface HubPorts {
+  readonly ports: number;
+  portState(port: number): Promise<PortState>;
+  /** Resets the port and enables it: the speed of what's there, or null. */
+  resetPort(port: number): Promise<UsbSpeed | null>;
+  /** "USB 3.0", for lsusb. */
+  portProtocol(port: number): string;
+}
+
+/** USB 2.0 11.1: the 5 tiers of hubs a route string has room for. */
+const MAX_HUB_DEPTH = 5;
+
+/** A hub as the core sees it: its ports and what's on them. */
+export class Hub {
+  /** Port -> what's on it (index 0 unused). */
+  readonly children: (UsbDevice | null)[] = [];
+  /** Unplugged or unbound: what's queued for it does nothing. */
+  gone = false;
+
+  constructor(
+    readonly host: UsbHost,
+    readonly ports: HubPorts,
+    /** The hub device (null: the controller's root hub). */
+    readonly device: UsbDevice | null,
+    /** Where the devices on it go in the device tree. */
+    readonly node: Device,
+  ) {
+    for (let p = 0; p <= ports.ports; p++) this.children.push(null);
+  }
+
+  /** "1-5" for root port 5, "1-5.2" for port 2 of the hub on 1-5. */
+  portName(port: number): string {
+    return this.device === null ? `${this.host.number}-${port}` : `${this.device.name}.${port}`;
+  }
+
+  /** How a device of `speed` on `port` is reached. */
+  route(port: number, speed: UsbSpeed): UsbRoute {
+    const d = this.device;
+    if (d === null) return { rootPort: port, hubPorts: [], tt: null };
+    if (d.route.hubPorts.length >= MAX_HUB_DEPTH) throw new Error(`hubs nest at most ${MAX_HUB_DEPTH} deep`);
+    // Low and full speed devices below a high speed hub go through its transaction translator.
+    let tt: UsbRoute["tt"] = null;
+    if (speed === "low" || speed === "full") {
+      let h: Hub = this;
+      let p = port;
+      while (h.device !== null) {
+        if (h.device.speed === "high") {
+          tt = { hub: h.device.hc, port: p, multi: false };
+          break;
+        }
+        p = h.device.port;
+        h = h.device.hub;
+      }
+    }
+    return { rootPort: d.route.rootPort, hubPorts: [...d.route.hubPorts, port], tt };
+  }
+}
+
 export class UsbHost {
-  /** Root port -> what's on it. */
-  readonly ports: (UsbDevice | null)[] = [];
-  /** Enumeration and removal, one at a time. */
+  /** The controller's root hub. */
+  readonly root: Hub;
+  /** Enumeration and removal, one at a time on the whole bus. */
   queue: Promise<void> = Promise.resolve();
 
   constructor(
     /** Bus number, from 1. */
     readonly number: number,
     readonly hc: HostController,
-    /** The controller's node: devices go under it. */
-    readonly node: Device,
+    /** The controller's node: root ports' devices go under it. */
+    node: Device,
   ) {
-    for (let p = 0; p <= hc.ports; p++) this.ports.push(null);
+    this.root = new Hub(this, rootPorts(hc), null, node);
   }
+}
+
+function rootPorts(hc: HostController): HubPorts {
+  return {
+    ports: hc.ports,
+    portState: async (p) => hc.portState(p),
+    resetPort: (p) => hc.resetPort(p),
+    portProtocol: (p) => hc.portProtocol(p),
+  };
 }
 
 const SPEED_NAMES: Record<UsbSpeed, string> = {
@@ -98,17 +174,26 @@ export class UsbDevice {
   gone = false;
   private language = 0;
 
+  /** If it's a hub (hub.ts registered it): its ports. */
+  downstream: Hub | null = null;
+
   constructor(
-    readonly host: UsbHost,
+    /** The hub it's on, and the port. */
+    readonly hub: Hub,
+    readonly port: number,
     readonly route: UsbRoute,
     readonly speed: UsbSpeed,
     /** The controller's handle on it. */
     readonly hc: HcDevice,
   ) {}
 
+  get host(): UsbHost {
+    return this.hub.host;
+  }
+
   /** "1-5", "1-5.2" (bus, then ports down from the root). */
   get name(): string {
-    return `${this.host.number}-${[this.route.rootPort, ...this.route.hubPorts].join(".")}`;
+    return this.hub.portName(this.port);
   }
 
   /** The vendor and product IDs, "0627:0001". */
@@ -198,6 +283,12 @@ export class UsbDevice {
     }
   }
 
+  /** Tells the controller it's a hub (hub.ts, before usbAddHub). */
+  async setHub(info: HubInfo): Promise<void> {
+    this.check();
+    await this.hc.setHub(info);
+  }
+
   /** Clears a halted (stalled) endpoint, at the controller and the device. */
   async clearHalt(endpoint: number): Promise<void> {
     this.check();
@@ -271,32 +362,39 @@ function attach(d: UsbDevice): void {
     node.add(child);
   }
   d.node = node;
-  addDevice(d.host.node, node);
+  addDevice(d.hub.node, node);
 }
 
-async function detach(host: UsbHost, port: number): Promise<void> {
-  const d = host.ports[port];
+/** What's on `port` is gone: what's behind it if it's a hub first, then it. */
+async function detach(hub: Hub, port: number): Promise<void> {
+  const d = hub.children[port];
   if (d === null) return;
-  host.ports[port] = null;
+  hub.children[port] = null;
+  if (d.downstream !== null) await detachAll(d.downstream);
   d.gone = true;
   if (d.node !== null) removeDevice(d.node);
   print(`usb ${d.name}: disconnected`);
   await d.hc.release();
 }
 
-async function connect(host: UsbHost, port: number): Promise<void> {
-  const name = `${host.number}-${port}`;
+async function detachAll(hub: Hub): Promise<void> {
+  hub.gone = true;
+  for (let p = 1; p < hub.children.length; p++) await detach(hub, p);
+}
+
+async function connect(hub: Hub, port: number): Promise<void> {
+  const name = hub.portName(port);
   await sleep(DEBOUNCE);
-  if (!host.hc.portState(port).connected) return;
-  const speed = await host.hc.resetPort(port);
+  if (hub.gone || !(await hub.ports.portState(port)).connected) return;
+  const speed = await hub.ports.resetPort(port);
   if (speed === null) {
     print(`usb ${name}: the port didn't come up after its reset`);
     return;
   }
   await sleep(RESET_RECOVERY);
   const mps0 = packet0(speed);
-  const route: UsbRoute = { rootPort: port, hubPorts: [] };
-  const d = new UsbDevice(host, route, speed, await host.hc.newDevice(route, speed, mps0));
+  const route = hub.route(port, speed);
+  const d = new UsbDevice(hub, port, route, speed, await hub.host.hc.newDevice(route, speed, mps0));
   try {
     await d.enumerate(mps0);
   } catch (e) {
@@ -304,32 +402,44 @@ async function connect(host: UsbHost, port: number): Promise<void> {
     await d.hc.release();
     throw e;
   }
-  host.ports[port] = d;
+  hub.children[port] = d;
   const n = d.interfaces().length;
   print(`usb ${d.name}: ${d.describe()}, ${n} interface${n === 1 ? "" : "s"}`);
   attach(d);
 }
 
-/** Brings what the core knows of root port `port` in line with what's there. */
-async function checkPort(host: UsbHost, port: number): Promise<void> {
-  const st = host.hc.portState(port);
+/** Brings what the core knows of a hub's port in line with what's there. */
+async function checkPort(hub: Hub, port: number): Promise<void> {
+  if (hub.gone) return;
+  const st = await hub.ports.portState(port);
   // A disconnect disables the port: a device whose port isn't enabled is gone (or was replaced).
-  if (host.ports[port] !== null && !(st.connected && st.enabled)) await detach(host, port);
-  if (st.connected && host.ports[port] === null) {
+  if (hub.children[port] !== null && !(st.connected && st.enabled)) await detach(hub, port);
+  if (st.connected && hub.children[port] === null) {
     try {
-      await connect(host, port);
+      await connect(hub, port);
     } catch (e) {
-      print(`usb ${host.number}-${port}: enumeration failed: ${e instanceof Error ? e.message : String(e)}`);
+      print(`usb ${hub.portName(port)}: enumeration failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 }
 
-function queuePort(host: UsbHost, port: number): Promise<void> {
-  host.queue = host.queue.then(
-    () => checkPort(host, port),
-    () => checkPort(host, port),
-  );
+/** Runs `task` after everything queued on the bus. */
+function enqueue(host: UsbHost, task: () => Promise<void>): Promise<void> {
+  const run = (): Promise<void> =>
+    task().catch((e: unknown) => {
+      print(`usb: ${e instanceof Error ? e.message : String(e)}`);
+    });
+  host.queue = host.queue.then(run, run);
   return host.queue;
+}
+
+const queuePort = (hub: Hub, port: number): Promise<void> => enqueue(hub.host, () => checkPort(hub, port));
+
+/** Every port of `hub` checked, in order: settles when they all are. */
+function scan(hub: Hub): Promise<void> {
+  let last: Promise<void> = Promise.resolve();
+  for (let p = 1; p <= hub.ports.ports; p++) last = queuePort(hub, p);
+  return last;
 }
 
 /**
@@ -340,10 +450,8 @@ function queuePort(host: UsbHost, port: number): Promise<void> {
 export function usbAddHost(hc: HostController, node: Device): Promise<void> {
   const host = new UsbHost(hosts.length + 1, hc, node);
   hosts.push(host);
-  hc.onPortChange = (port) => void queuePort(host, port);
-  let last: Promise<void> = Promise.resolve();
-  for (let p = 1; p <= hc.ports; p++) last = queuePort(host, p);
-  return last;
+  hc.onPortChange = (port) => void queuePort(host.root, port);
+  return scan(host.root);
 }
 
 /** A controller going away: its devices are removed. */
@@ -351,14 +459,45 @@ export async function usbRemoveHost(hc: HostController): Promise<void> {
   const host = hosts.find((h) => h.hc === hc);
   if (host === undefined) return;
   hc.onPortChange = null;
-  for (let p = 1; p <= hc.ports; p++) await detach(host, p);
+  await enqueue(host, () => detachAll(host.root));
   hosts.splice(hosts.indexOf(host), 1);
 }
 
-/** Every device on every bus, by bus then port. */
+/** What a hub driver holds: how to say a port changed, when the first scan is done, how to let go. */
+export type HubHandle = {
+  /** Port `port` changed (its change bits are the driver's to clear). */
+  changed(port: number): void;
+  /** Settles when what was on its ports at the start is enumerated. */
+  scanned: Promise<void>;
+  /** The driver lets go (unbound): what's behind it is removed. */
+  remove(): void;
+};
+
+/** Hub device `d` (configured, its driver bound) joins the core: its ports are walked like a root hub's. */
+export function usbAddHub(d: UsbDevice, ports: HubPorts): HubHandle {
+  if (d.node === null) throw new Error(`${d.name} isn't enumerated`);
+  const hub = new Hub(d.host, ports, d, d.node);
+  d.downstream = hub;
+  return {
+    changed: (port) => {
+      if (port >= 1 && port <= ports.ports) void queuePort(hub, port);
+    },
+    scanned: scan(hub),
+    remove: () => void enqueue(hub.host, () => detachAll(hub)),
+  };
+}
+
+/** Every device on every bus, a hub's devices after it, by port. */
 export function usbDevices(): UsbDevice[] {
   const out: UsbDevice[] = [];
-  for (const h of hosts) for (const d of h.ports) if (d !== null) out.push(d);
+  const walk = (h: Hub): void => {
+    for (const d of h.children) {
+      if (d === null) continue;
+      out.push(d);
+      if (d.downstream !== null) walk(d.downstream);
+    }
+  };
+  for (const h of hosts) walk(h.root);
   return out;
 }
 
@@ -371,12 +510,14 @@ export function lsusb(verbose: boolean): string[] {
   const out: string[] = [];
   for (const h of hosts) {
     out.push(`Bus ${pad3(h.number)}: ${h.hc.name}, ${h.hc.ports} ports`);
-    for (const d of h.ports) {
-      if (d === null) continue;
+    for (const d of usbDevices()) {
+      if (d.host !== h) continue;
       out.push(`Bus ${pad3(h.number)} Device ${pad3(d.address)}: ID ${d.ids} ${d.manufacturer} ${d.title}`.replace(/  +/g, " "));
       const dd = d.descriptor;
       if (!verbose || dd === null) continue;
-      out.push(`  port ${d.route.rootPort} (${h.hc.portProtocol(d.route.rootPort)}), ${SPEED_NAMES[d.speed]}`);
+      const where = d.hub.device === null ? `root port ${d.port}` : `port ${d.port} of hub ${d.hub.device.name}`;
+      out.push(`  ${where} (${d.hub.ports.portProtocol(d.port)}), ${SPEED_NAMES[d.speed]}`);
+      if (d.downstream !== null) out.push(`  hub: ${d.downstream.ports.ports} ports`);
       out.push(`  USB ${bcd(dd.usb)}, device ${bcd(dd.release)}, ${dd.class === 0 ? "classes per interface" : `class ${className(dd.class, dd.subclass, dd.protocol)}`}`);
       if (d.serial) out.push(`  serial ${d.serial}`);
       for (const c of d.configurations) {

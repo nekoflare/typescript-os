@@ -301,15 +301,17 @@ endef
 $(B)/jsos.iso: $(B)/jsos.elf limine.conf $(LIMINE)
 	$(call make_iso,$(B)/jsos.elf,$(B)/iso,$@)
 
-# An xHCI controller with a keyboard and a tablet on it (x86-64: the only
-# port with interrupts), in `make run` and `make test`. QEMU sends input to
+# An xHCI controller with a keyboard and a tablet on it, and a (full speed)
+# hub with a mouse on it (x86-64: the only port with interrupts), in
+# `make run` and `make test`. QEMU sends input to
 # the newest keyboard and absolute pointer, so these get it rather than
 # PS/2 and vmmouse: USB=none leaves them out (for PS/2). qemu-xhci has
 # MSI-X; XHCI=qemu-xhci,msix=off,msi=on tries MSI, XHCI=qemu-xhci,msix=off INTx.
 XHCI ?= qemu-xhci
 USB ?= yes
 ifeq ($(ARCH)$(USB),x86_64yes)
-QEMU_USB = -device $(XHCI),id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0
+QEMU_USB = -device $(XHCI),id=xhci -device usb-kbd,bus=xhci.0 -device usb-tablet,bus=xhci.0 \
+	-device usb-hub,bus=xhci.0,port=3 -device usb-mouse,bus=xhci.0,port=3.1
 endif
 
 # The RTC keeps local time so the taskbar clock shows it.

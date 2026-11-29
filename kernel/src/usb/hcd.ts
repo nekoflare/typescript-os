@@ -15,11 +15,32 @@
 //   SET_CONFIGURATION.
 // - root hub ports: their registers are the controller's, so it resets
 //   them and says what's on them, and calls onPortChange when that changes.
+//   Ports of hubs (hub.ts) are the hub driver's: the controller only
+//   learns that a device is a hub (HcDevice.setHub) and how a device
+//   behind one is reached (UsbRoute).
 
 export type UsbSpeed = "low" | "full" | "high" | "super" | "super+";
 
-/** How a device is reached: its root port (from 1), and the hub ports below that (none yet: no hubs). */
-export type UsbRoute = { rootPort: number; hubPorts: number[] };
+/**
+ * How a device is reached: its root port (from 1), then the port of each
+ * hub on the way down (xHCI's route string), and for a low or full speed
+ * device behind a high speed hub, the transaction translator that splits
+ * its transactions: that hub, and the hub port the device is below.
+ */
+export type UsbRoute = {
+  rootPort: number;
+  hubPorts: number[];
+  tt: { hub: HcDevice; port: number; multi: boolean } | null;
+};
+
+/** What a controller needs to know of a hub to reach the devices behind it. */
+export type HubInfo = {
+  ports: number;
+  /** A transaction translator per port (in use), rather than one for the hub. */
+  multiTT: boolean;
+  /** wHubCharacteristics' TT think time (0-3: 8-32 full speed bit times). */
+  thinkTime: number;
+};
 
 /** A root hub port, as the controller sees it now. */
 export type PortState = { connected: boolean; enabled: boolean; speed: UsbSpeed | null };
@@ -93,6 +114,8 @@ export interface HcDevice {
    * and nothing comes back. Throws a UsbError.
    */
   control(setup: Setup, data?: Uint8Array): Promise<Uint8Array>;
+  /** It's a hub: before devices behind it are addressed (xHCI's slot context says so; EHCI needs nothing). */
+  setHub(info: HubInfo): Promise<void>;
   /** Makes these endpoints usable (dropping the ones it had): before SET_CONFIGURATION or SET_INTERFACE. */
   configure(endpoints: EndpointInfo[]): Promise<void>;
   /**

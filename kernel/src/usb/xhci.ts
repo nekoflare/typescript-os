@@ -32,7 +32,7 @@ import type { PciVectors } from "../hw/msi";
 import { sleep } from "../hw/wait";
 import { usbAddHost, usbRemoveHost } from "./core";
 import { UsbError, XFER_CONTROL, XFER_INTERRUPT, XFER_ISOCHRONOUS } from "./hcd";
-import type { EndpointInfo, HcDevice, HostController, PortState, Setup, UsbRoute, UsbSpeed, UsbStatus } from "./hcd";
+import type { EndpointInfo, HcDevice, HostController, HubInfo, PortState, Setup, UsbRoute, UsbSpeed, UsbStatus } from "./hcd";
 
 // ---------------------------------------------------------------- registers
 
@@ -591,7 +591,7 @@ function interval(e: EndpointInfo, speed: UsbSpeed): number {
   if (speed === "high" || speed === "super" || speed === "super+") return Math.min(15, b - 1);
   if (e.type === XFER_ISOCHRONOUS) return Math.min(15, b + 2); // full speed: 2^(b-1) frames
   // Full and low speed interrupt: bInterval frames, rounded down to a power of two.
-  return Math.max(3, Math.min(10, Math.floor(Math.log2(b * 8))));
+  return Math.max(3, Math.min(10, 31 - Math.clz32(b * 8)));
 }
 
 /** A device slot: what the core's HcDevice is on xHCI. */
@@ -608,6 +608,10 @@ class XhciDevice implements HcDevice {
   private readonly busy: Promise<unknown>[] = [];
   /** The endpoints Configure Endpoint gave it (device context indexes). */
   private configured: number[] = [];
+  /** The slot context's Context Entries: the last endpoint context in use. */
+  private entries = 1;
+  /** If it's a hub: what the slot context says of it. */
+  private hubInfo: HubInfo | null = null;
   private released = false;
 
   constructor(
@@ -636,7 +640,12 @@ class XhciDevice implements HcDevice {
     return i * this.hc.contextSize;
   }
 
-  /** A fresh input context: drop and add flags, and the slot context with `entries` context entries. */
+  /**
+   * A fresh input context: drop and add flags, and the whole slot context:
+   * how it's reached (route string, root port, the transaction translator
+   * for a low or full speed device behind a high speed hub), its speed,
+   * whether it's a hub, and `entries` context entries.
+   */
   private begin(drop: number, add: number, entries: number): void {
     const inp = this.input;
     inp.clear();
@@ -645,8 +654,13 @@ class XhciDevice implements HcDevice {
     const s = this.at(1);
     let routeString = 0;
     this.route.hubPorts.forEach((p, i) => (routeString |= Math.min(p, 15) << (4 * i)));
-    inp.w32(s, routeString | (SPEED_IDS[this.speed] << 20) | (entries << 27));
-    inp.w32(s + 4, this.route.rootPort << 16);
+    const hub = this.hubInfo;
+    const tt = this.route.tt;
+    const mtt = (hub !== null && hub.multiTT) || (tt !== null && tt.multi);
+    inp.w32(s, (routeString | (SPEED_IDS[this.speed] << 20) | (mtt ? 1 << 25 : 0) | (hub !== null ? 1 << 26 : 0) | (entries << 27)) >>> 0);
+    inp.w32(s + 4, ((this.route.rootPort << 16) | ((hub === null ? 0 : hub.ports) << 24)) >>> 0);
+    const ttSlot = tt === null ? 0 : (tt.hub as XhciDevice).slot;
+    inp.w32(s + 8, ttSlot | ((tt === null ? 0 : tt.port) << 8) | ((hub === null ? 0 : hub.thinkTime) << 16));
   }
 
   /** Endpoint context `index` in the input context. */
@@ -673,7 +687,7 @@ class XhciDevice implements HcDevice {
 
   async setMaxPacket0(bytes: number): Promise<void> {
     this.maxPacket0 = bytes;
-    this.begin(0, 0b10, 1);
+    this.begin(0, 0b10, this.entries);
     this.endpoint(1, EP_CONTROL, bytes, { avgTrb: 8 });
     const inp = this.input.phys;
     await this.hc.run("Evaluate Context", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_EVALUATE_CONTEXT << 10) | (this.slot << 24));
@@ -723,6 +737,15 @@ class XhciDevice implements HcDevice {
     });
   }
 
+  /** The slot context's hub fields are taken by Configure Endpoint (xHCI 6.2.2.2), with only the slot context added. */
+  async setHub(info: HubInfo): Promise<void> {
+    if (this.released) throw this.gone();
+    this.hubInfo = info;
+    this.begin(0, 1, this.entries);
+    const inp = this.input.phys;
+    await this.hc.run("Configure Endpoint (hub)", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_CONFIGURE_ENDPOINT << 10) | (this.slot << 24));
+  }
+
   async configure(endpoints: EndpointInfo[]): Promise<void> {
     if (this.released) throw this.gone();
     let add = 1; // the slot context
@@ -757,6 +780,7 @@ class XhciDevice implements HcDevice {
     const inp = this.input.phys;
     await this.hc.run("Configure Endpoint", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_CONFIGURE_ENDPOINT << 10) | (this.slot << 24));
     this.configured = indexes;
+    this.entries = entries;
   }
 
   transfer(endpoint: number, data: number | Uint8Array): Promise<Uint8Array> {

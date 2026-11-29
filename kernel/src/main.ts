@@ -9,6 +9,7 @@ import { describePci, pciDevices } from "./hw/pci";
 import { registerPs2 } from "./hw/ps2";
 import { desktop } from "./shell";
 import { registerHid } from "./usb/hid";
+import { registerHub } from "./usb/hub";
 import { registerXhci } from "./usb/xhci";
 
 const tables = acpi();
@@ -29,6 +30,7 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
 if (__JSOS_ARCH__ === "x86_64") registerPs2();
 registerXhci();
 registerHid();
+registerHub();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");
