@@ -18,7 +18,9 @@ enum {
   SYS_dup3 = 24, SYS_fcntl = 25, SYS_ioctl = 29, SYS_mkdirat = 34, SYS_unlinkat = 35, SYS_openat = 56, SYS_close = 57, SYS_pipe2 = 59,
   SYS_lseek = 62, SYS_read = 63, SYS_write = 64, SYS_ppoll = 73, SYS_newfstatat = 79, SYS_exit = 93, SYS_exit_group = 94, SYS_futex = 98,
   SYS_nanosleep = 101, SYS_clock_gettime = 113, SYS_kill = 129, SYS_rt_sigaction = 134, SYS_rt_sigprocmask = 135, SYS_setpgid = 154,
-  SYS_setsid = 157, SYS_uname = 160, SYS_getpid = 172, SYS_getppid = 173, SYS_gettid = 178, SYS_socketpair = 199, SYS_brk = 214,
+  SYS_setsid = 157, SYS_uname = 160, SYS_getpid = 172, SYS_getppid = 173, SYS_gettid = 178, SYS_socket = 198, SYS_socketpair = 199,
+  SYS_bind = 200, SYS_listen = 201, SYS_accept = 202, SYS_connect = 203, SYS_getsockname = 204, SYS_getpeername = 205, SYS_sendto = 206,
+  SYS_recvfrom = 207, SYS_setsockopt = 208, SYS_getsockopt = 209, SYS_shutdown = 210, SYS_sendmsg = 211, SYS_recvmsg = 212, SYS_brk = 214,
   SYS_munmap = 215, SYS_clone = 220, SYS_execve = 221, SYS_mmap = 222, SYS_mprotect = 226, SYS_madvise = 233, SYS_riscv_flush_icache = 259,
   SYS_wait4 = 260,
 };

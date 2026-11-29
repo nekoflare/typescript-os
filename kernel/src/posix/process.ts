@@ -16,6 +16,8 @@ import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
 import { WaitQueue } from "./vfs";
 import type { Credentials, Directory, FileSystem, OpenFile, Walker } from "./vfs";
+import type { Inet } from "./inet";
+import type { ToNet } from "./protocol";
 import type { Tty } from "./tty";
 
 /** What block() throws. */
@@ -395,6 +397,8 @@ export type Host = {
   log(line: string): void;
   /** Guest memory to use, in bytes. */
   guestMemory: number;
+  /** Asks something of the network (its answers go to Kernel.inet); without it there's only this machine. */
+  network?: ((m: ToNet) => void) | undefined;
   /** Runs a hart (the JIT); the interpreter if absent. */
   run?: ((cpu: Cpu, count: number) => Exit) | undefined;
 };
@@ -436,6 +440,8 @@ export class Kernel {
   }
   /** What has no name: pipes, sockets, memfds, shared anonymous memory. */
   anonymous!: FileSystem;
+  /** AF_INET's sockets, and what's known of the network. */
+  inet!: Inet;
   newQueue(): WaitQueue {
     return new WaitQueue();
   }

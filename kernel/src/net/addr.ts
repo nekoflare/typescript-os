@@ -3,6 +3,10 @@
 import ipaddr from "ipaddr.js";
 
 export const BROADCAST = 0xffffffff;
+export const LOOPBACK = 0x7f000001;
+
+export const isLoopback = (ip: number): boolean => ip >>> 24 === 127;
+export const isMulticast = (ip: number): boolean => ip >>> 28 === 14;
 
 /** "10.0.2.15", from 0x0a00020f. */
 export function formatIp(ip: number): string {

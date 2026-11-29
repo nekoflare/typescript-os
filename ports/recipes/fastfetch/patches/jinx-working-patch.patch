@@ -1,5 +1,5 @@
 diff --git fastfetch-clean/CMakeLists.txt fastfetch-workdir/CMakeLists.txt
-index 687e89b..1b68618 100644
+index 687e89b..e820359 100644
 --- fastfetch-clean/CMakeLists.txt
 +++ fastfetch-workdir/CMakeLists.txt
 @@ -45,6 +45,8 @@ elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "Haiku")
@@ -11,7 +11,7 @@ index 687e89b..1b68618 100644
  elseif(NOT APPLE AND NOT WIN32)
      message(FATAL_ERROR "Unsupported platform: ${CMAKE_SYSTEM_NAME}")
  endif()
-@@ -1395,6 +1397,81 @@ elseif(GNU)
+@@ -1395,6 +1397,82 @@ elseif(GNU)
          src/detection/wmtheme/wmtheme_linux.c
          src/detection/camera/camera_nosupport.c
     )
@@ -59,6 +59,7 @@ index 687e89b..1b68618 100644
 +        src/detection/initsystem/initsystem_linux.c
 +        src/detection/keyboard/keyboard_nosupport.c
 +        src/detection/libc/libc_linux.c
++        src/detection/localip/localip_linux.c
 +        src/detection/lm/lm_linux.c
 +        src/detection/loadavg/loadavg_linux.c
 +        src/detection/locale/locale_linux.c
@@ -93,7 +94,7 @@ index 687e89b..1b68618 100644
  endif()
  
  if(ENABLE_TRACER)
-@@ -1573,6 +1650,8 @@ elseif(NetBSD)
+@@ -1573,6 +1651,8 @@ elseif(NetBSD)
      set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath,/usr/X11R7/lib -Wl,-rpath,/usr/pkg/lib") # ditto
  elseif(Haiku)
      target_compile_definitions(libfastfetch PUBLIC _GNU_SOURCE)
@@ -102,7 +103,7 @@ index 687e89b..1b68618 100644
  elseif(GNU)
      # On Hurd PATH_MAX is not defined. Set an arbitrary limit as workaround.
      target_compile_definitions(libfastfetch PUBLIC _GNU_SOURCE PATH_MAX=4096 O_PATH=O_NORW)
-@@ -2028,6 +2107,10 @@ elseif(Haiku)
+@@ -2028,6 +2108,10 @@ elseif(Haiku)
          PRIVATE "gnu"
          PRIVATE "bsd"
      )
@@ -126,6 +127,22 @@ index ec2ef16..6de5dfa 100644
      ssize_t exePathLen = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
      if (exePathLen > 0) {
          exePath[exePathLen] = '\0';
+diff --git fastfetch-clean/src/common/impl/netif_gnu.c fastfetch-workdir/src/common/impl/netif_gnu.c
+index 5e890dd..e650b8a 100644
+--- fastfetch-clean/src/common/impl/netif_gnu.c
++++ fastfetch-workdir/src/common/impl/netif_gnu.c
+@@ -6,7 +6,11 @@
+ #include <stdio.h>
+ 
+ bool ffNetifGetDefaultRouteImplV4(FFNetifDefaultRouteResult* result) {
++#ifdef __tsos__
++    FF_AUTO_CLOSE_FILE FILE* netRoute = fopen("/proc/net/route", "r");
++#else
+     FF_AUTO_CLOSE_FILE FILE* netRoute = fopen("/proc/route", "r");
++#endif
+ 
+     if (!netRoute) {
+         return false;
 diff --git fastfetch-clean/src/common/impl/networking_linux.c fastfetch-workdir/src/common/impl/networking_linux.c
 index 770c0ce..2f24f6d 100644
 --- fastfetch-clean/src/common/impl/networking_linux.c
@@ -280,6 +297,46 @@ index ab4c737..8f16ccd 100644
      // getloadavg requires higher ANDROID_API version
      struct sysinfo si;
      if (sysinfo(&si) < 0) {
+diff --git fastfetch-clean/src/detection/localip/localip_linux.c fastfetch-workdir/src/detection/localip/localip_linux.c
+index 203543c..903babe 100644
+--- fastfetch-clean/src/detection/localip/localip_linux.c
++++ fastfetch-workdir/src/detection/localip/localip_linux.c
+@@ -29,7 +29,7 @@
+ #if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__APPLE__) || defined(__NetBSD__) || defined(__HAIKU__)
+     #include <net/if_media.h>
+     #include <net/if_dl.h>
+-#elif !defined(__GNU__)
++#elif !defined(__GNU__) && !defined(__tsos__)
+     #include <netpacket/packet.h>
+ #endif
+ #if defined(__sun) || defined(__HAIKU__)
+@@ -370,7 +370,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
+                 adapter->mac = ifa;
+                 FF_DEBUG("Updated MAC entry for interface %s", ifa->ifa_name);
+                 break;
+-#elif !__sun && !__GNU__
++#elif !__sun && !__GNU__ && !__tsos__
+             case AF_PACKET:
+                 adapter->mac = ifa;
+                 FF_DEBUG("Updated MAC entry for interface %s", ifa->ifa_name);
+@@ -516,7 +516,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
+             }
+         }
+     mac:
+-#if !defined(__sun) && !defined(__GNU__)
++#if !defined(__sun) && !defined(__GNU__) && !defined(__tsos__)
+         if (options->showType & FF_LOCALIP_TYPE_MAC_BIT) {
+             if (adapter->mac->ifa_addr) {
+     #if __FreeBSD__ || __OpenBSD__ || __APPLE__ || __NetBSD__ || __HAIKU__
+@@ -973,7 +973,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
+ #endif
+                 }
+ 
+-#if __sun || __GNU__
++#if __sun || __GNU__ || __tsos__
+                 if ((options->showType & FF_LOCALIP_TYPE_MAC_BIT) && ioctl(sockfd, SIOCGIFHWADDR, &ifr) == 0) {
+                     const uint8_t* ptr = (uint8_t*) ifr.ifr_addr.sa_data; // NOT ifr_enaddr
+                     ffStrbufSetF(&iface->mac, "%02x:%02x:%02x:%02x:%02x:%02x", ptr[0], ptr[1], ptr[2], ptr[3], ptr[4], ptr[5]);
 diff --git fastfetch-clean/src/detection/os/os_linux.c fastfetch-workdir/src/detection/os/os_linux.c
 index 02dcb24..2429ac3 100644
 --- fastfetch-clean/src/detection/os/os_linux.c

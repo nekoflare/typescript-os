@@ -1,23 +1,117 @@
-// Sockets: AF_UNIX streams, sequenced packets and datagrams, with file
-// descriptors sent along (SCM_RIGHTS). AF_INET isn't here yet.
+// Sockets: what all kinds have in common, the system calls, and AF_UNIX's
+// streams, sequenced packets and datagrams, with file descriptors sent along
+// (SCM_RIGHTS). AF_INET's are in inet.ts.
 import * as E from "./errno";
 import { fail } from "./errno";
 import { ByteQueue } from "./pipe";
 import type { Cpu } from "../riscv/cpu";
-import type { Kernel, Thread } from "./process";
+import type { CallState, Kernel, Thread } from "./process";
 import { SIG } from "./signals";
 import { at, fileOf, gatherBytes, iovecLength, iovecs, newFd, scatterBytes } from "./syscalls";
 import {
-  FileSystem, Inode, O_CLOEXEC, O_NONBLOCK, OpenFile, POLLHUP, POLLIN, POLLOUT, S_IFSOCK, SocketNode, TmpDirectory, W_OK, WaitQueue, bytesOf, forCreation, resolve, stringOf,
+  FileSystem, Inode, O_CLOEXEC, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, POLLPRI, S_IFSOCK, SocketNode, TmpDirectory, W_OK, WaitQueue, bytesOf, forCreation, resolve, stringOf,
 } from "./vfs";
 
-const AF_UNIX = 1;
-const SOCK_STREAM = 1;
-const SOCK_DGRAM = 2;
-const SOCK_SEQPACKET = 5;
-const BUFFER = 212992;
+export const AF_UNSPEC = 0;
+export const AF_UNIX = 1;
+export const AF_INET = 2;
+export const SOCK_STREAM = 1;
+export const SOCK_DGRAM = 2;
+export const SOCK_RAW = 3;
+export const SOCK_SEQPACKET = 5;
+/** Bytes a socket holds that weren't read. */
+export const BUFFER = 212992;
+/** What a packet takes of that besides its bytes. */
+const PACKET_COST = 64;
 
-type Packet = { data: Uint8Array; files: OpenFile[]; from: string };
+const MSG_OOB = 1;
+const MSG_PEEK = 2;
+const MSG_CTRUNC = 8;
+const MSG_TRUNC = 0x20;
+const MSG_DONTWAIT = 0x40;
+const MSG_WAITALL = 0x100;
+const MSG_ERRQUEUE = 0x2000;
+const MSG_NOSIGNAL = 0x4000;
+const MSG_CMSG_CLOEXEC = 0x40000000;
+
+const SOL_SOCKET = 1;
+export const SO_REUSEADDR = 2;
+const SO_TYPE = 3;
+const SO_ERROR = 4;
+export const SO_BROADCAST = 6;
+const SO_SNDBUF = 7;
+const SO_RCVBUF = 8;
+const SO_OOBINLINE = 10;
+const SO_LINGER = 13;
+export const SO_REUSEPORT = 15;
+const SO_PEERCRED = 17;
+const SO_RCVTIMEO = 20;
+const SO_SNDTIMEO = 21;
+const SO_BINDTODEVICE = 25;
+const SO_ACCEPTCONN = 30;
+const SO_PROTOCOL = 38;
+const SO_DOMAIN = 39;
+/** Options that are kept and given back: reuse, dontroute, broadcast, keepalive, oobinline, priority, reuseport, passcred, rcvlowat, timestamp, busy_poll, ... */
+const KEPT = [2, 5, 6, 9, 10, 11, 12, 15, 16, 18, 29, 35, 36, 42, 46];
+
+/** A packet, or a datagram, and the address of who sent it (null: it has none). */
+export type Packet = { data: Uint8Array; files: OpenFile[]; from: Uint8Array | null };
+export type Received = { n: number; files: OpenFile[]; from: Uint8Array | null; flags: number };
+
+/** What was sent to a socket and not yet read. */
+export class Inbox {
+  readonly stream = new ByteQueue(BUFFER);
+  /** How much of the stream was read. */
+  taken = 0;
+  /** The files sent with it: with which byte. */
+  files: { at: number; files: OpenFile[] }[] = [];
+  /** The stream's urgent byte. */
+  urgent: { at: number; value: number; read: boolean } | null = null;
+  packets: Packet[] = [];
+  /** What the packets take. */
+  queued = 0;
+  /** Woken when something came, and when there's room again. */
+  readonly canRead = new WaitQueue();
+  readonly canWrite = new WaitQueue();
+
+  /** Something was put there. */
+  arrived(): void {
+    this.canRead.wake();
+  }
+  fits(p: Packet): boolean {
+    return this.queued === 0 || this.queued + p.data.length + PACKET_COST <= BUFFER;
+  }
+  put(p: Packet): void {
+    this.packets.push(p);
+    this.queued += p.data.length + PACKET_COST;
+    this.arrived();
+  }
+  next(): void {
+    const p = this.packets.shift();
+    if (p === undefined) return;
+    this.queued -= p.data.length + PACKET_COST;
+    this.canWrite.wake();
+  }
+  drop(): void {
+    for (const f of this.files) for (const x of f.files) x.unref();
+    for (const p of this.packets) for (const x of p.files) x.unref();
+    this.files = [];
+    this.packets = [];
+    this.queued = 0;
+    this.stream.clear();
+  }
+}
+
+/** The other end of a connection, as a socket knows it. */
+export interface Peer {
+  readonly inbox: Inbox;
+  /** We won't read any more, or won't write. */
+  peerShut(read: boolean, write: boolean): void;
+  /** We're gone; whether with something from it that we hadn't read. */
+  peerClosed(unread: boolean): void;
+  /** We read so many bytes of what it sent. */
+  peerRead(n: number): void;
+}
 
 class SocketInode extends Inode {
   constructor(fs: FileSystem) {
@@ -29,47 +123,424 @@ class SocketInode extends Inode {
   }
 }
 
-/** Names that aren't in a directory ("\0name"). */
-const abstract = new Map<string, Socket>();
-
-export class Socket extends OpenFile {
-  /** A stream's bytes, and the files sent with them (at which byte). */
-  private stream = new ByteQueue(BUFFER);
-  private received = 0;
-  private sentFiles: { at: number; files: OpenFile[] }[] = [];
-  /** Datagrams and packets. */
-  private packets: Packet[] = [];
-  private queued = 0;
-  peer: Socket | null = null;
-  name = "";
-  peerName = "";
-  private node: SocketNode | null = null;
-  listening = -1;
-  private backlog: Socket[] = [];
-  private readonly canRead = new WaitQueue();
-  private readonly canWrite = new WaitQueue();
-  private shutRead = false;
-  private shutWrite = false;
+export abstract class Socket extends OpenFile implements Peer {
+  readonly inbox = new Inbox();
+  peer: Peer | null = null;
   connected = false;
-  private error = 0;
+  /** How many connections may wait to be accepted (-1: it doesn't listen). */
+  listening = -1;
+  readonly backlog: Socket[] = [];
+  shutRead = false;
+  shutWrite = false;
+  /** An error to report, with the next call. */
+  error = 0;
   creds = { pid: 0, uid: 0, gid: 0 };
+  /** Connected, shut down, failed, or somebody connects. */
+  readonly changed = new WaitQueue();
+  protected readonly options = new Map<number, number>();
+  private receiveTimeout = Infinity;
+  private sendTimeout = Infinity;
+  private linger: number | null = null;
 
   constructor(
-    fs: FileSystem,
+    protected readonly kernel: Kernel,
+    readonly family: number,
     readonly kind: number,
+    readonly protocol: number,
     flags: number,
   ) {
-    super(new SocketInode(fs), 2 | flags);
+    super(new SocketInode(kernel.anonymous), 2 | flags);
   }
-  static pair(a: Socket, b: Socket): void {
+
+  // ------------------------------------------------------------ what families differ in
+
+  /** Addresses, as in memory (sockaddr_un, sockaddr_in). */
+  abstract localAddress(): Uint8Array;
+  /** Throws where it's not connected (any more), except for accept(). */
+  abstract remoteAddress(accepting: boolean): Uint8Array;
+  abstract bind(t: Thread, address: Uint8Array): void;
+  abstract listen(t: Thread, backlog: number): void;
+  abstract connect(t: Thread, address: Uint8Array): void;
+  /** A datagram. */
+  protected abstract sendPacket(t: Thread, data: Uint8Array, files: OpenFile[], to: Uint8Array | null, flags: number): number;
+  abstract peerShut(read: boolean, write: boolean): void;
+  abstract peerClosed(unread: boolean): void;
+  peerRead(_n: number): void {}
+  /** Sending to a peer that's gone: what send() gives, or null where it's EPIPE. */
+  protected sendToNobody(_n: number): number | null {
+    return null;
+  }
+
+  // ------------------------------------------------------------ waiting
+
+  protected nonblock(flags = 0): boolean {
+    return (this.flags & O_NONBLOCK) !== 0 || (flags & MSG_DONTWAIT) !== 0;
+  }
+  /** Waits (and then the call is made again), or gives an error where it shouldn't, or did for long enough. */
+  protected wait(t: Thread, queues: WaitQueue[], nonblock: boolean, timeout = Infinity, errno: number = E.EAGAIN): never {
+    if (nonblock || t.timedOut) fail(errno);
+    if (timeout === Infinity) return t.block(queues);
+    t.call.noRestart = true;
+    t.call.deadline ??= this.kernel.now() + timeout;
+    return t.block(queues, t.call.deadline);
+  }
+  protected waitToSend(t: Thread, queues: WaitQueue[], flags: number): never {
+    return this.wait(t, queues, this.nonblock(flags), this.sendTimeout);
+  }
+  protected waitToReceive(t: Thread, queues: WaitQueue[], flags: number): never {
+    return this.wait(t, queues, this.nonblock(flags), this.receiveTimeout);
+  }
+  protected waitToConnect(t: Thread, errno: number): never {
+    return this.wait(t, [this.changed], this.nonblock(), this.sendTimeout, errno);
+  }
+  /** The error to report, reported. */
+  protected takeError(): number {
+    const e = this.error;
+    this.error = 0;
+    return e;
+  }
+
+  // ------------------------------------------------------------ connections
+
+  static join(a: Socket, b: Socket): void {
     a.peer = b;
     b.peer = a;
     a.connected = b.connected = true;
-    a.peerName = b.name;
-    b.peerName = a.name;
+  }
+  accept(t: Thread): Socket {
+    if (this.listening < 0) fail(this.kind === SOCK_DGRAM ? E.EOPNOTSUPP : E.EINVAL);
+    const s = this.backlog.shift();
+    if (s === undefined) return this.waitToReceive(t, [this.changed], 0);
+    this.accepted();
+    return s;
+  }
+  /** There's room for another to connect. */
+  protected accepted(): void {
+    this.changed.wake();
+  }
+  shutdown(how: number): void {
+    if (how < 0 || how > 2) fail(E.EINVAL);
+    const read = how !== 1;
+    const write = how !== 0;
+    if (!this.connected) fail(E.ENOTCONN);
+    this.shut(read, write);
+    this.peer?.peerShut(read, write);
+  }
+  protected shut(read: boolean, write: boolean): void {
+    this.shutRead ||= read;
+    this.shutWrite ||= write;
+    this.changed.wake();
+    this.inbox.canWrite.wake();
+  }
+  /** The connection is lost. */
+  reset(errno: number): void {
+    this.error = errno;
+    this.peer = null;
+    this.connected = false;
+    this.shut(true, true);
+  }
+  protected override closed(): void {
+    for (const s of this.backlog.splice(0)) {
+      s.peer?.peerClosed(true);
+      s.peer = null;
+      s.ref().unref();
+    }
+    const unread = this.inbox.stream.length > 0 || this.inbox.packets.length > 0 || this.linger === 0;
+    this.inbox.drop();
+    const p = this.peer;
+    this.peer = null;
+    if (p !== null && this.connected) p.peerClosed(unread);
+    this.connected = false;
+    this.inbox.canWrite.wake();
+    this.changed.wake();
   }
 
-  bind(t: Thread, name: string): void {
+  // ------------------------------------------------------------ sending
+
+  read(t: Thread, out: Uint8Array): number {
+    return this.receive(t, out, 0).n;
+  }
+  write(t: Thread, data: Uint8Array): number {
+    return this.send(t, data, [], null, 0);
+  }
+
+  protected pipe(t: Thread, flags: number, signal = true): never {
+    if (signal && !(flags & MSG_NOSIGNAL)) t.proc.signalThread(t, { signo: SIG.PIPE, code: 0, pid: t.proc.pid, uid: t.proc.ruid });
+    return fail(E.EPIPE);
+  }
+  send(t: Thread, data: Uint8Array, files: OpenFile[], to: Uint8Array | null, flags: number): number {
+    if (this.kind === SOCK_DGRAM) return this.sendPacket(t, data, files, to, flags);
+    if (this.kind === SOCK_STREAM) return this.sendStream(t, data, files, flags);
+    if (this.error !== 0) fail(this.takeError());
+    if (this.shutWrite || (this.connected && this.peer === null)) return this.pipe(t, flags);
+    if (this.peer === null) return fail(E.ENOTCONN);
+    return this.deliver(t, this.peer.inbox, data, files, this.localAddress(), flags);
+  }
+  /** Puts a packet there, once there's room. */
+  protected deliver(t: Thread, to: Inbox, data: Uint8Array, files: OpenFile[], from: Uint8Array | null, flags: number): number {
+    if (data.length > BUFFER) fail(E.EMSGSIZE);
+    const p = { data: data.slice(), files, from };
+    if (!to.fits(p)) this.waitToSend(t, [to.canWrite, this.changed], flags);
+    for (const f of files) f.ref();
+    to.put(p);
+    return data.length;
+  }
+  /** Before anything is sent: not connected, or not any more. */
+  protected checkSend(t: Thread, flags: number): void {
+    if (this.error !== 0) {
+      const e = this.takeError();
+      if (e === E.EPIPE) this.pipe(t, flags);
+      fail(e);
+    }
+    if (this.shutWrite) this.pipe(t, flags);
+    if (!this.connected) fail(E.ENOTCONN);
+  }
+  private sendStream(t: Thread, data: Uint8Array, files: OpenFile[], flags: number): number {
+    let done = t.call.done ?? 0;
+    const stop = done > 0 && (this.error !== 0 || this.shutWrite || this.peer === null);
+    if (stop) return done;
+    this.checkSend(t, flags);
+    const peer = this.peer;
+    if (peer === null) return this.sendToNobody(data.length) ?? this.pipe(t, flags);
+    const to = peer.inbox;
+    if (files.length > 0 && done === 0) to.files.push({ at: to.taken + to.stream.length, files: files.map((f) => f.ref()) });
+    while (done < data.length) {
+      const n = Math.min(data.length - done, to.stream.room);
+      if (n === 0) {
+        if (done > 0 && (this.nonblock(flags) || t.timedOut)) return done;
+        this.waitToSend(t, [to.canWrite, this.changed], flags);
+      }
+      to.stream.push(data.subarray(done, done + n));
+      done += n;
+      t.call.done = done;
+      if (flags & MSG_OOB && done === data.length) to.urgent = { at: to.taken + to.stream.length - 1, value: data[done - 1], read: false };
+      to.arrived();
+    }
+    return done;
+  }
+
+  // ------------------------------------------------------------ receiving
+
+  receive(t: Thread, out: Uint8Array, flags: number): Received {
+    if (flags & MSG_ERRQUEUE) fail(E.EAGAIN);
+    return this.kind === SOCK_STREAM ? this.receiveStream(t, out, flags) : this.receivePacket(t, out, flags);
+  }
+  /** Nothing to receive, nor ever will be: the end, or an error. */
+  protected nothing(t: Thread, flags: number): Received {
+    if (this.error !== 0) fail(this.takeError());
+    if (this.shutRead) return { n: 0, files: [], from: null, flags: 0 };
+    if (!this.connected && this.kind !== SOCK_DGRAM) fail(E.ENOTCONN);
+    return this.waitToReceive(t, [this.inbox.canRead, this.changed], flags);
+  }
+  protected receivePacket(t: Thread, out: Uint8Array, flags: number): Received {
+    if (flags & MSG_OOB) fail(E.EOPNOTSUPP);
+    const p = this.inbox.packets[0];
+    if (p === undefined) return this.nothing(t, flags);
+    const n = Math.min(out.length, p.data.length);
+    out.set(p.data.subarray(0, n));
+    const peek = (flags & MSG_PEEK) !== 0;
+    if (!peek) this.inbox.next();
+    return { n: flags & MSG_TRUNC ? p.data.length : n, files: peek ? [] : p.files, from: p.from, flags: n < p.data.length ? MSG_TRUNC : 0 };
+  }
+  private receiveUrgent(out: Uint8Array, flags: number): Received {
+    const u = this.inbox.urgent;
+    if (u === null || u.read || this.options.get(SO_OOBINLINE)) return fail(this.kind === SOCK_STREAM && this.connected ? E.EINVAL : E.ENOTCONN);
+    if (!(flags & MSG_PEEK)) u.read = true;
+    if (out.length === 0) return { n: 0, files: [], from: null, flags: MSG_TRUNC };
+    out[0] = u.value;
+    return { n: 1, files: [], from: null, flags: MSG_OOB };
+  }
+  private receiveStream(t: Thread, out: Uint8Array, flags: number): Received {
+    if (flags & MSG_OOB) return this.receiveUrgent(out, flags);
+    const box = this.inbox;
+    const peek = (flags & MSG_PEEK) !== 0;
+    // Past the urgent byte: it's not part of what's read.
+    if (box.urgent !== null && box.urgent.at === box.taken && box.stream.length > 0 && !this.options.get(SO_OOBINLINE)) this.take(new Uint8Array(1));
+    let have = box.stream.length;
+    if (have === 0) return this.nothing(t, flags);
+    if (box.urgent !== null && box.urgent.at > box.taken) have = Math.min(have, box.urgent.at - box.taken);
+    // Files come with the byte they were sent with, and don't mix with later ones.
+    let files: OpenFile[] = [];
+    const first = box.files[0];
+    if (first !== undefined && first.at === box.taken && !peek) {
+      files = first.files;
+      box.files.shift();
+    }
+    const later = box.files.find((f) => f.at > box.taken);
+    if (later !== undefined) have = Math.min(have, later.at - box.taken);
+    const buf = out.subarray(0, Math.min(out.length, have));
+    const n = peek ? box.stream.peek(buf) : this.take(buf);
+    return { n, files, from: null, flags: 0 };
+  }
+  private take(out: Uint8Array): number {
+    const box = this.inbox;
+    const n = box.stream.take(out);
+    box.taken += n;
+    if (box.urgent !== null && box.urgent.at < box.taken) box.urgent = null;
+    box.canWrite.wake();
+    this.peer?.peerRead(n);
+    return n;
+  }
+
+  // ------------------------------------------------------------ poll, ioctl, options
+
+  override poll(t: Thread | null): number {
+    t?.watch(this.inbox.canRead);
+    t?.watch(this.changed);
+    const peer = this.peer;
+    if (peer !== null) t?.watch(peer.inbox.canWrite);
+    if (this.listening >= 0) return this.backlog.length > 0 ? POLLIN : 0;
+    let r = 0;
+    if (this.error !== 0) r |= POLLERR;
+    if (this.shutRead && this.shutWrite) r |= POLLHUP;
+    if (this.shutRead || this.inbox.stream.length > 0 || this.inbox.packets.length > 0) r |= POLLIN;
+    if (this.inbox.urgent !== null && !this.inbox.urgent.read) r |= POLLPRI;
+    return r | this.pollWrite();
+  }
+  protected pollWrite(): number {
+    if (this.kind === SOCK_DGRAM || this.shutWrite) return POLLOUT;
+    if (!this.connected) return POLLOUT | POLLHUP;
+    return this.peer === null || (this.peer.inbox.stream.room > BUFFER / 3 && this.peer.inbox.queued < BUFFER) ? POLLOUT : 0;
+  }
+  override ioctl(t: Thread, request: number, arg: number): number {
+    switch (request) {
+      case 0x541b: // FIONREAD
+        t.writeU32(arg, this.kind === SOCK_STREAM ? this.inbox.stream.length : (this.inbox.packets[0]?.data.length ?? 0));
+        return 0;
+      case 0x5411: // TIOCOUTQ
+        t.writeU32(arg, this.peer?.inbox.stream.length ?? 0);
+        return 0;
+      case 0x8905: // SIOCATMARK
+        t.writeU32(arg, this.inbox.urgent !== null && this.inbox.urgent.at === this.inbox.taken ? 1 : 0);
+        return 0;
+      default:
+        return this.kernel.inet.ioctl(t, request, arg);
+    }
+  }
+
+  setOption(t: Thread, level: number, name: number, addr: number, len: number): void {
+    if (level === SOL_SOCKET && name === SO_BINDTODEVICE) return this.kernel.inet.checkDevice(t, addr, len);
+    if (len < 4) fail(E.EINVAL);
+    const v = t.readU32(addr) | 0;
+    if (level !== SOL_SOCKET) return this.setProtocolOption(level, name, v);
+    switch (name) {
+      case SO_SNDBUF:
+      case SO_RCVBUF:
+        return void this.options.set(name, Math.max(4608, Math.min(2 * BUFFER, 2 * v)));
+      case SO_LINGER:
+        if (len < 8) fail(E.EINVAL);
+        this.linger = v === 0 ? null : t.readU32(addr + 4);
+        return;
+      case SO_RCVTIMEO:
+      case SO_SNDTIMEO: {
+        if (len < 16) fail(E.EINVAL);
+        const ms = t.readI64(addr) * 1000 + t.readI64(addr + 8) / 1000;
+        const timeout = ms === 0 ? Infinity : Math.max(0, ms);
+        if (name === SO_RCVTIMEO) this.receiveTimeout = timeout;
+        else this.sendTimeout = timeout;
+        return;
+      }
+    }
+    if (!KEPT.includes(name)) fail(E.ENOPROTOOPT);
+    this.options.set(name, name === 12 || name === 18 ? v : v === 0 ? 0 : 1);
+  }
+  protected setProtocolOption(_level: number, _name: number, _v: number): void {
+    fail(E.ENOPROTOOPT);
+  }
+  /** Its value, in words. */
+  option(level: number, name: number): number[] {
+    if (level !== SOL_SOCKET) return this.protocolOption(level, name);
+    const time = (ms: number): number[] => (ms === Infinity ? [0, 0, 0, 0] : [Math.floor(ms / 1000), 0, Math.floor((ms % 1000) * 1000), 0]);
+    switch (name) {
+      case SO_TYPE:
+        return [this.kind];
+      case SO_ERROR:
+        return [this.takeError()];
+      case SO_SNDBUF:
+      case SO_RCVBUF:
+        return [this.options.get(name) ?? BUFFER];
+      case SO_LINGER:
+        return this.linger === null ? [0, 0] : [1, this.linger];
+      case SO_PEERCRED:
+        return [this.creds.pid, this.creds.uid, this.creds.gid];
+      case SO_RCVTIMEO:
+        return time(this.receiveTimeout);
+      case SO_SNDTIMEO:
+        return time(this.sendTimeout);
+      case SO_BINDTODEVICE:
+        return [];
+      case SO_ACCEPTCONN:
+        return [this.listening >= 0 ? 1 : 0];
+      case SO_PROTOCOL:
+        return [this.protocol];
+      case SO_DOMAIN:
+        return [this.family];
+      case 18: // SO_RCVLOWAT
+      case 19: // SO_SNDLOWAT
+        return [this.options.get(name) ?? 1];
+    }
+    return KEPT.includes(name) ? [this.options.get(name) ?? 0] : fail(E.ENOPROTOOPT);
+  }
+  protected protocolOption(_level: number, _name: number): number[] {
+    return fail(E.ENOPROTOOPT);
+  }
+}
+
+// ------------------------------------------------------------ AF_UNIX
+
+/** Names that aren't in a directory ("\0name"). */
+const abstract = new Map<string, UnixSocket>();
+
+function unixAddress(name: string): Uint8Array {
+  const b = new Uint8Array(2 + name.length + (name !== "" && name.charCodeAt(0) !== 0 ? 1 : 0));
+  b[0] = AF_UNIX;
+  b.set(bytesOf(name), 2);
+  return b;
+}
+
+export class UnixSocket extends Socket {
+  private name = "";
+  private peerName = "";
+  private node: SocketNode | null = null;
+  /** Where its datagrams go. */
+  private target: UnixSocket | null = null;
+
+  localAddress(): Uint8Array {
+    return unixAddress(this.name);
+  }
+  remoteAddress(accepting: boolean): Uint8Array {
+    if (!accepting && !this.connected) fail(E.ENOTCONN);
+    return unixAddress(this.peerName);
+  }
+  static pair(a: UnixSocket, b: UnixSocket): void {
+    if (a.kind === SOCK_DGRAM) {
+      a.target = b;
+      b.target = a;
+      a.connected = b.connected = true;
+    } else Socket.join(a, b);
+  }
+
+  private static nameIn(b: Uint8Array): string {
+    if (b.length < 2 || b.length > 110) fail(E.EINVAL);
+    if ((b[0] | (b[1] << 8)) !== AF_UNIX) fail(E.EINVAL);
+    let s = stringOf(b.subarray(2));
+    if (s.charCodeAt(0) !== 0) {
+      const nul = s.indexOf("\0");
+      if (nul >= 0) s = s.slice(0, nul);
+    }
+    return s;
+  }
+  private static find(t: Thread, name: string): UnixSocket {
+    if (name === "") fail(E.ECONNREFUSED);
+    if (name.charCodeAt(0) === 0) return abstract.get(name) ?? fail(E.ECONNREFUSED);
+    const i = resolve(t.walker, at(t, -100, name), name);
+    if (!(i instanceof SocketNode)) fail(E.ECONNREFUSED);
+    i.check(t.proc, W_OK);
+    return i.bound instanceof UnixSocket ? i.bound : fail(E.ECONNREFUSED);
+  }
+  bind(t: Thread, address: Uint8Array): void {
+    const name = UnixSocket.nameIn(address);
+    if (name === "") fail(E.EINVAL);
     if (this.name !== "") fail(E.EINVAL);
     if (name.charCodeAt(0) === 0) {
       if (abstract.has(name)) fail(E.EADDRINUSE);
@@ -90,246 +561,126 @@ export class Socket extends OpenFile {
     }
     this.name = name;
   }
-  private static find(t: Thread, name: string): Socket {
-    if (name.charCodeAt(0) === 0) return abstract.get(name) ?? fail(E.ECONNREFUSED);
-    const i = resolve(t.walker, at(t, -100, name), name);
-    if (!(i instanceof SocketNode)) fail(E.ECONNREFUSED);
-    i.check(t.proc, W_OK);
-    return i.bound instanceof Socket ? i.bound : fail(E.ECONNREFUSED);
-  }
   listen(t: Thread, backlog: number): void {
     if (this.kind === SOCK_DGRAM) fail(E.EOPNOTSUPP);
-    if (this.name === "") fail(E.EINVAL);
-    this.listening = Math.max(1, Math.min(backlog, 128));
+    if (this.name === "" || this.connected) fail(E.EINVAL);
+    this.listening = backlog < 0 ? 4096 : Math.min(backlog, 4096);
     this.creds = { pid: t.proc.pid, uid: t.proc.euid, gid: t.proc.egid };
   }
-  connect(t: Thread, name: string): void {
+  connect(t: Thread, address: Uint8Array): void {
+    if (this.kind === SOCK_DGRAM && address.length >= 2 && (address[0] | (address[1] << 8)) === AF_UNSPEC) {
+      this.target = null;
+      this.peerName = "";
+      this.connected = false;
+      return;
+    }
+    const name = UnixSocket.nameIn(address);
     if (this.kind !== SOCK_DGRAM && this.connected) fail(E.EISCONN);
-    const to = Socket.find(t, name);
+    if (this.listening >= 0) fail(E.EINVAL);
+    const to = UnixSocket.find(t, name);
     if (to.kind !== this.kind) fail(E.EPROTOTYPE);
     if (this.kind === SOCK_DGRAM) {
-      this.peer = to;
+      this.target = to;
       this.peerName = name;
+      this.connected = true;
       return;
     }
     if (to.listening < 0) fail(E.ECONNREFUSED);
-    if (to.backlog.length >= to.listening) {
-      if (this.flags & O_NONBLOCK) fail(E.EAGAIN);
-      t.block([to.canWrite]);
+    if (to.backlog.length > to.listening) {
+      if (this.nonblock()) fail(E.EAGAIN);
+      t.block([to.changed]);
     }
-    const s = new Socket(this.inode.fs, this.kind, 0);
+    const s = new UnixSocket(this.kernel, AF_UNIX, this.kind, 0, 0);
     s.name = to.name;
+    s.peerName = this.name;
+    this.peerName = to.name;
     s.creds = { pid: t.proc.pid, uid: t.proc.euid, gid: t.proc.egid };
     this.creds = to.creds;
-    Socket.pair(this, s);
+    Socket.join(this, s);
     to.backlog.push(s);
-    to.canRead.wake();
+    to.changed.wake();
   }
-  accept(t: Thread): Socket {
-    if (this.listening < 0) fail(E.EINVAL);
-    const s = this.backlog.shift();
-    if (s === undefined) {
-      if (this.flags & O_NONBLOCK) fail(E.EAGAIN);
-      return t.block([this.canRead]);
-    }
-    this.canWrite.wake();
-    return s;
+  protected sendPacket(t: Thread, data: Uint8Array, files: OpenFile[], address: Uint8Array | null, flags: number): number {
+    if (flags & MSG_OOB) fail(E.EOPNOTSUPP);
+    if (this.shutWrite) this.pipe(t, flags);
+    const to = address !== null ? UnixSocket.find(t, UnixSocket.nameIn(address)) : this.target;
+    if (to === null) return fail(E.ENOTCONN);
+    if (to.refs === 0) return fail(E.ECONNREFUSED);
+    if (to.kind !== this.kind) fail(E.EPROTOTYPE);
+    if (to.shutRead) this.pipe(t, flags);
+    return this.deliver(t, to.inbox, data, files, this.name === "" ? null : this.localAddress(), flags);
   }
-
-  read(t: Thread, out: Uint8Array): number {
-    return this.receive(t, out, 0).n;
+  override send(t: Thread, data: Uint8Array, files: OpenFile[], to: Uint8Array | null, flags: number): number {
+    if (this.kind === SOCK_STREAM && to !== null) fail(this.connected ? E.EISCONN : E.EOPNOTSUPP);
+    if (flags & MSG_OOB) fail(E.EOPNOTSUPP);
+    return super.send(t, data, files, to, flags);
   }
-  write(t: Thread, data: Uint8Array): number {
-    return this.send(t, data, [], null, 0);
+  override shutdown(how: number): void {
+    if (this.kind !== SOCK_DGRAM) return super.shutdown(how);
+    if (how < 0 || how > 2) fail(E.EINVAL);
+    this.shut(how !== 1, how !== 0);
   }
-
-  send(t: Thread, data: Uint8Array, files: OpenFile[], name: string | null, flags: number): number {
-    const nonblock = (this.flags & O_NONBLOCK) !== 0 || (flags & 0x40) !== 0;
-    const pipe = (): never => {
-      if (!(flags & 0x4000)) t.proc.signalThread(t, { signo: SIG.PIPE, code: 0, pid: t.proc.pid, uid: t.proc.ruid });
-      return fail(E.EPIPE);
-    };
-    if (this.shutWrite) return pipe();
-    if (this.kind === SOCK_DGRAM) {
-      const to = name !== null ? Socket.find(t, name) : this.peer;
-      if (to === null) return fail(E.ENOTCONN);
-      if (to.refs === 0) return fail(E.ECONNREFUSED);
-      return to.deliver(t, data, files, this.name, nonblock);
-    }
-    const to = this.peer;
-    if (!this.connected) return fail(E.ENOTCONN);
-    if (to === null || to.shutRead) return pipe();
-    if (this.kind === SOCK_SEQPACKET) return to.deliver(t, data, files, this.name, nonblock);
-    let done = t.call.done ?? 0;
-    if (files.length > 0 && done === 0) {
-      to.sentFiles.push({ at: to.received + to.stream.length, files: files.map((f) => f.ref()) });
-    }
-    while (done < data.length) {
-      if (this.peer === null) return done > 0 ? done : pipe();
-      const n = Math.min(data.length - done, to.stream.room);
-      if (n === 0) {
-        if (nonblock) return done > 0 ? done : fail(E.EAGAIN);
-        t.block([to.canWrite]);
-      }
-      to.stream.push(data.subarray(done, done + n));
-      done += n;
-      t.call.done = done;
-      to.canRead.wake();
-    }
-    return done;
-  }
-  private deliver(t: Thread, data: Uint8Array, files: OpenFile[], from: string, nonblock: boolean): number {
-    if (data.length > BUFFER) fail(E.EMSGSIZE);
-    if (this.queued + data.length > BUFFER) {
-      if (nonblock) fail(E.EAGAIN);
-      t.block([this.canWrite]);
-    }
-    this.packets.push({ data: data.slice(), files: files.map((f) => f.ref()), from });
-    this.queued += data.length;
-    this.canRead.wake();
-    return data.length;
-  }
-
-  receive(t: Thread, out: Uint8Array, flags: number): { n: number; files: OpenFile[]; from: string; truncated: boolean } {
-    const nonblock = (this.flags & O_NONBLOCK) !== 0 || (flags & 0x40) !== 0;
-    const peek = (flags & 2) !== 0;
-    if (this.error !== 0) {
-      const e = this.error;
-      this.error = 0;
-      fail(e);
-    }
-    if (this.kind !== SOCK_STREAM) {
-      const p = this.packets[0];
-      if (p === undefined) {
-        if (this.shutRead || (this.kind === SOCK_SEQPACKET && this.peer === null)) {
-          if (!this.connected && this.kind === SOCK_SEQPACKET) fail(E.ENOTCONN);
-          return { n: 0, files: [], from: "", truncated: false };
-        }
-        if (nonblock) fail(E.EAGAIN);
-        return t.block([this.canRead]);
-      }
-      const n = Math.min(out.length, p.data.length);
-      out.set(p.data.subarray(0, n));
-      if (!peek) {
-        this.packets.shift();
-        this.queued -= p.data.length;
-        this.canWrite.wake();
-      }
-      return { n, files: peek ? [] : p.files, from: p.from, truncated: n < p.data.length };
-    }
-    if (!this.connected) fail(this.listening >= 0 ? E.EINVAL : E.ENOTCONN);
-    if (out.length === 0) return { n: 0, files: [], from: "", truncated: false };
-    let have = this.stream.length;
-    if (have === 0) {
-      if (this.shutRead || this.peer === null || this.peer.shutWrite) return { n: 0, files: [], from: "", truncated: false };
-      if (nonblock) fail(E.EAGAIN);
-      t.block([this.canRead]);
-    }
-    // MSG_WAITALL
-    if (flags & 0x100 && have < out.length && this.peer !== null && !this.peer.shutWrite && !peek) t.block([this.canRead]);
-    // Files come with the byte they were sent with, and don't mix with later ones.
-    let files: OpenFile[] = [];
-    const first = this.sentFiles[0];
-    if (first !== undefined && first.at === this.received) {
-      if (!peek) {
-        files = first.files;
-        this.sentFiles.shift();
-      }
-    }
-    const next = this.sentFiles[0];
-    if (next !== undefined) have = Math.min(have, next.at - this.received);
-    const buf = out.subarray(0, Math.min(out.length, have));
-    const n = peek ? this.stream.peek(buf) : this.stream.take(buf);
-    if (!peek) {
-      this.received += n;
-      this.canWrite.wake();
-    }
-    return { n, files, from: this.peerName, truncated: false };
-  }
-
   override poll(t: Thread | null): number {
-    t?.watch(this.canRead);
-    t?.watch(this.kind === SOCK_DGRAM ? this.canWrite : (this.peer ?? this).canWrite);
-    if (this.listening >= 0) return this.backlog.length > 0 ? POLLIN : 0;
-    let r = 0;
-    const gone = this.kind !== SOCK_DGRAM && this.connected && this.peer === null;
-    if (this.stream.length > 0 || this.packets.length > 0 || gone || this.shutRead || (this.peer !== null && this.kind !== SOCK_DGRAM && this.peer.shutWrite)) r |= POLLIN;
-    if (gone) r |= POLLHUP | POLLOUT;
-    else if (this.kind === SOCK_DGRAM || (this.connected && this.peer!.stream.room > 0 && this.peer!.queued < BUFFER)) r |= POLLOUT;
-    return r;
+    if (this.target !== null) t?.watch(this.target.inbox.canWrite);
+    const r = super.poll(t);
+    return this.kind === SOCK_DGRAM && this.target !== null && this.target.inbox.queued >= BUFFER ? r & ~POLLOUT : r;
   }
-  override ioctl(t: Thread, request: number, arg: number): number {
-    if (request === 0x541b) {
-      t.writeU32(arg, this.kind === SOCK_STREAM ? this.stream.length : (this.packets[0]?.data.length ?? 0));
-      return 0;
-    }
-    return fail(E.ENOTTY);
+  peerShut(read: boolean, write: boolean): void {
+    this.shut(write, read);
   }
-  shutdown(how: number): void {
-    if (!this.connected && this.kind !== SOCK_DGRAM) fail(E.ENOTCONN);
-    if (how === 0 || how === 2) this.shutRead = true;
-    if (how === 1 || how === 2) this.shutWrite = true;
-    this.canRead.wake();
-    this.canWrite.wake();
-    this.peer?.canRead.wake();
-    this.peer?.canWrite.wake();
+  peerClosed(unread: boolean): void {
+    this.peer = null;
+    if (unread) this.error = E.ECONNRESET;
+    this.shut(true, true);
   }
   protected override closed(): void {
     if (this.name.charCodeAt(0) === 0 && abstract.get(this.name) === this) abstract.delete(this.name);
     if (this.node !== null) this.node.bound = null;
-    for (const s of this.backlog) s.ref().unref();
-    for (const f of [...this.sentFiles.flatMap((x) => x.files), ...this.packets.flatMap((p) => p.files)]) f.unref();
-    const p = this.peer;
-    if (p !== null && this.kind !== SOCK_DGRAM) {
-      p.peer = null;
-      p.canRead.wake();
-      p.canWrite.wake();
-      this.canWrite.wake();
-    }
+    this.target = null;
+    super.closed();
   }
 }
+
+// ------------------------------------------------------------ system calls
 
 function socketOf(t: Thread, fd: number): Socket {
   const f = fileOf(t, fd);
   return f instanceof Socket ? f : fail(E.ENOTSOCK);
 }
-function readName(t: Thread, addr: number, len: number): string {
-  if (len < 2 || len > 110) fail(E.EINVAL);
-  const b = t.readBytes(addr, len);
-  if ((b[0] | (b[1] << 8)) !== AF_UNIX) fail(E.EAFNOSUPPORT);
-  let s = stringOf(b.subarray(2));
-  if (s.charCodeAt(0) !== 0) {
-    const nul = s.indexOf("\0");
-    if (nul >= 0) s = s.slice(0, nul);
-    if (s === "") fail(E.EINVAL);
-  }
-  return s;
+function readAddress(t: Thread, addr: number, len: number): Uint8Array {
+  if (len < 0 || len > 128) fail(E.EINVAL);
+  return t.readBytes(addr, len);
 }
-function writeName(t: Thread, name: string, addr: number, lenAt: number): void {
+function writeAddress(t: Thread, address: Uint8Array, addr: number, lenAt: number): void {
   if (addr === 0) return;
-  const b = new Uint8Array(2 + name.length + (name !== "" && name.charCodeAt(0) !== 0 ? 1 : 0));
-  b[0] = AF_UNIX;
-  b.set(bytesOf(name), 2);
-  const room = t.readU32(lenAt);
-  t.writeBytes(addr, b.subarray(0, Math.min(room, b.length)));
-  t.writeU32(lenAt, b.length);
+  const room = t.readU32(lenAt) | 0;
+  if (room < 0) fail(E.EINVAL);
+  t.writeBytes(addr, address.subarray(0, Math.min(room, address.length)));
+  t.writeU32(lenAt, address.length);
 }
+const NO_ADDRESS = new Uint8Array(0);
 
 const int = (c: Cpu, i: number): number => c.x[2 * (10 + i)];
 const ulong = (c: Cpu, i: number): number => c.reg(10 + i);
 
 export function socketCalls(k: Kernel): [number, string, (t: Thread, c: Cpu) => number][] {
-  const make = (domain: number, type: number): Socket => {
+  const make = (domain: number, type: number, protocol: number): Socket => {
+    if (type & ~(15 | O_NONBLOCK | O_CLOEXEC)) fail(E.EINVAL);
+    let kind = type & 15;
+    const flags = type & O_NONBLOCK;
+    if (domain === AF_INET) return k.inet.socket(kind, protocol, flags);
     if (domain !== AF_UNIX) fail(E.EAFNOSUPPORT);
-    const kind = type & 15;
-    if (kind !== SOCK_STREAM && kind !== SOCK_DGRAM && kind !== SOCK_SEQPACKET) fail(E.EPROTONOSUPPORT);
-    return new Socket(k.anonymous, kind, type & O_NONBLOCK);
+    if (protocol !== 0 && protocol !== AF_UNIX) fail(E.EPROTONOSUPPORT);
+    if (kind === SOCK_RAW) kind = SOCK_DGRAM;
+    if (kind !== SOCK_STREAM && kind !== SOCK_DGRAM && kind !== SOCK_SEQPACKET) fail(E.ESOCKTNOSUPPORT);
+    return new UnixSocket(k, AF_UNIX, kind, 0, flags);
   };
   const accept = (t: Thread, c: Cpu, flags: number): number => {
+    if (flags & ~(O_NONBLOCK | O_CLOEXEC)) fail(E.EINVAL);
     const s = socketOf(t, int(c, 0)).accept(t);
     s.flags |= flags & O_NONBLOCK;
     const fd = newFd(t, s, (flags & O_CLOEXEC) !== 0);
-    writeName(t, s.peerName, ulong(c, 1), ulong(c, 2));
+    writeAddress(t, s.remoteAddress(true), ulong(c, 1), ulong(c, 2));
     return fd;
   };
   /** The files SCM_RIGHTS names. */
@@ -343,12 +694,34 @@ export function socketCalls(k: Kernel): [number, string, (t: Thread, c: Cpu) => 
     }
     return files;
   };
+  /** Receives into what `place` puts bytes in (from where on): all of it with MSG_WAITALL, however often that has to wait. */
+  const receive = (t: Thread, s: Socket, size: number, flags: number, place: (from: number, b: Uint8Array) => void): Received => {
+    const b = new Uint8Array(size);
+    if (!(flags & MSG_WAITALL) || s.kind !== SOCK_STREAM || flags & (MSG_PEEK | MSG_OOB)) {
+      const r = s.receive(t, b, flags);
+      place(0, b.subarray(0, Math.min(r.n, size)));
+      return r;
+    }
+    const call = t.call as CallState & { files?: OpenFile[] };
+    let done = call.done ?? 0;
+    while (done < size) {
+      if (done > 0 && (s.error !== 0 || ((t.timedOut || s.flags & O_NONBLOCK || flags & MSG_DONTWAIT) && s.inbox.stream.length === 0))) break;
+      const r = s.receive(t, b.subarray(done), flags);
+      if (r.n === 0) break;
+      place(done, b.subarray(done, done + r.n));
+      done += r.n;
+      call.done = done;
+      if (r.files.length > 0) return { ...r, n: done };
+    }
+    return { n: done, files: [], from: null, flags: 0 };
+  };
   return [
-    [198, "socket", (t, c) => newFd(t, make(int(c, 0), int(c, 1)), (int(c, 1) & O_CLOEXEC) !== 0)],
+    [198, "socket", (t, c) => newFd(t, make(int(c, 0), int(c, 1), int(c, 2)), (int(c, 1) & O_CLOEXEC) !== 0)],
     [199, "socketpair", (t, c) => {
-      const a = make(int(c, 0), int(c, 1));
-      const b = make(int(c, 0), int(c, 1));
-      Socket.pair(a, b);
+      const a = make(int(c, 0), int(c, 1), int(c, 2));
+      const b = make(int(c, 0), int(c, 1), int(c, 2));
+      if (!(a instanceof UnixSocket) || !(b instanceof UnixSocket)) return fail(E.EOPNOTSUPP);
+      UnixSocket.pair(a, b);
       const cloexec = (int(c, 1) & O_CLOEXEC) !== 0;
       const x = newFd(t, a, cloexec);
       const y = newFd(t, b, cloexec);
@@ -357,7 +730,7 @@ export function socketCalls(k: Kernel): [number, string, (t: Thread, c: Cpu) => 
       return 0;
     }],
     [200, "bind", (t, c) => {
-      socketOf(t, int(c, 0)).bind(t, readName(t, ulong(c, 1), int(c, 2)));
+      socketOf(t, int(c, 0)).bind(t, readAddress(t, ulong(c, 1), int(c, 2)));
       return 0;
     }],
     [201, "listen", (t, c) => {
@@ -367,46 +740,39 @@ export function socketCalls(k: Kernel): [number, string, (t: Thread, c: Cpu) => 
     [202, "accept", (t, c) => accept(t, c, 0)],
     [242, "accept4", (t, c) => accept(t, c, int(c, 3))],
     [203, "connect", (t, c) => {
-      socketOf(t, int(c, 0)).connect(t, readName(t, ulong(c, 1), int(c, 2)));
+      socketOf(t, int(c, 0)).connect(t, readAddress(t, ulong(c, 1), int(c, 2)));
       return 0;
     }],
     [204, "getsockname", (t, c) => {
-      writeName(t, socketOf(t, int(c, 0)).name, ulong(c, 1), ulong(c, 2));
+      writeAddress(t, socketOf(t, int(c, 0)).localAddress(), ulong(c, 1), ulong(c, 2));
       return 0;
     }],
     [205, "getpeername", (t, c) => {
-      const s = socketOf(t, int(c, 0));
-      if (s.peer === null) fail(E.ENOTCONN);
-      writeName(t, s.peerName, ulong(c, 1), ulong(c, 2));
+      writeAddress(t, socketOf(t, int(c, 0)).remoteAddress(false), ulong(c, 1), ulong(c, 2));
       return 0;
     }],
     [206, "sendto", (t, c) => {
       const s = socketOf(t, int(c, 0));
-      const name = ulong(c, 4) === 0 ? null : readName(t, ulong(c, 4), int(c, 5));
-      return s.send(t, t.readBytes(ulong(c, 1), Math.min(ulong(c, 2), 1 << 20)), [], name, int(c, 3));
+      const to = ulong(c, 4) === 0 ? null : readAddress(t, ulong(c, 4), int(c, 5));
+      return s.send(t, t.readBytes(ulong(c, 1), Math.min(ulong(c, 2), 1 << 20)), [], to, int(c, 3));
     }],
     [207, "recvfrom", (t, c) => {
       const s = socketOf(t, int(c, 0));
-      const b = new Uint8Array(Math.min(ulong(c, 2), 1 << 20));
-      const r = s.receive(t, b, int(c, 3));
+      const r = receive(t, s, Math.min(ulong(c, 2), 1 << 20), int(c, 3), (from, b) => t.writeBytes(ulong(c, 1) + from, b));
       for (const f of r.files) f.unref();
-      t.writeBytes(ulong(c, 1), b.subarray(0, r.n));
-      writeName(t, r.from, ulong(c, 4), ulong(c, 5));
+      writeAddress(t, r.from ?? NO_ADDRESS, ulong(c, 4), ulong(c, 5));
       return r.n;
     }],
-    [208, "setsockopt", (t, c) => (socketOf(t, int(c, 0)), 0)],
+    [208, "setsockopt", (t, c) => {
+      socketOf(t, int(c, 0)).setOption(t, int(c, 1), int(c, 2), ulong(c, 3), int(c, 4));
+      return 0;
+    }],
     [209, "getsockopt", (t, c) => {
-      const s = socketOf(t, int(c, 0));
-      const level = int(c, 1);
-      const name = int(c, 2);
-      if (level !== 1) fail(E.ENOPROTOOPT);
-      const values: Record<number, number[]> = { 3: [s.kind], 4: [0], 7: [BUFFER], 8: [BUFFER], 30: [s.listening >= 0 ? 1 : 0], 17: [s.creds.pid, s.creds.uid, s.creds.gid], 39: [AF_UNIX], 38: [0] };
-      const v = values[name] ?? fail(E.ENOPROTOOPT);
-      const room = t.readU32(ulong(c, 4));
-      const n = Math.min(room, 4 * v.length);
-      const b = new Uint8Array(4 * v.length);
-      const d = new DataView(b.buffer);
-      v.forEach((x, i) => d.setInt32(4 * i, x, true));
+      const v = socketOf(t, int(c, 0)).option(int(c, 1), int(c, 2));
+      const room = t.readU32(ulong(c, 4)) | 0;
+      if (room < 0) fail(E.EINVAL);
+      const b = new Uint8Array(Int32Array.from(v).buffer);
+      const n = Math.min(room, b.length);
       t.writeBytes(ulong(c, 3), b.subarray(0, n));
       t.writeU32(ulong(c, 4), n);
       return 0;
@@ -419,30 +785,35 @@ export function socketCalls(k: Kernel): [number, string, (t: Thread, c: Cpu) => 
       const s = socketOf(t, int(c, 0));
       const h = ulong(c, 1);
       const nameAt = t.readU64(h);
-      const name = nameAt === 0 ? null : readName(t, nameAt, t.readU32(h + 8));
+      const to = nameAt === 0 ? null : readAddress(t, nameAt, t.readU32(h + 8) | 0);
       const v = iovecs(t, t.readU64(h + 16), t.readU64(h + 24));
       const ctl = t.readU64(h + 32);
       const files = ctl === 0 ? [] : control(t, ctl, t.readU64(h + 40));
-      return s.send(t, gatherBytes(t, v), files, name, int(c, 2));
+      return s.send(t, gatherBytes(t, v), files, to, int(c, 2));
     }],
     [212, "recvmsg", (t, c) => {
       const s = socketOf(t, int(c, 0));
       const h = ulong(c, 1);
       const v = iovecs(t, t.readU64(h + 16), t.readU64(h + 24));
-      const b = new Uint8Array(iovecLength(v));
-      const r = s.receive(t, b, int(c, 2));
-      scatterBytes(t, v, b.subarray(0, r.n));
-      const nameAt = t.readU64(h);
-      if (nameAt !== 0) writeName(t, r.from, nameAt, h + 8);
+      const r = receive(t, s, iovecLength(v), int(c, 2), (from, b) => {
+        // The part of the vector from there on.
+        const rest: typeof v = [];
+        for (const e of v) {
+          if (from < e.len) rest.push({ base: e.base + from, len: e.len - from });
+          from = Math.max(0, from - e.len);
+        }
+        scatterBytes(t, rest, b);
+      });
+      if (t.readU64(h) !== 0) writeAddress(t, r.from ?? NO_ADDRESS, t.readU64(h), h + 8);
       const ctl = t.readU64(h + 32);
       const room = t.readU64(h + 40);
-      let out = r.truncated ? 0x20 : 0;
+      let out = r.flags;
       let used = 0;
       if (r.files.length > 0) {
         const fit = ctl === 0 ? 0 : Math.min(r.files.length, Math.max(0, Math.floor((room - 16) / 4)));
-        if (fit < r.files.length) out |= 8;
+        if (fit < r.files.length) out |= MSG_CTRUNC;
         r.files.forEach((f, i) => {
-          if (i < fit) t.writeU32(ctl + 16 + 4 * i, newFd(t, f, (int(c, 2) & 0x40000000) !== 0));
+          if (i < fit) t.writeU32(ctl + 16 + 4 * i, newFd(t, f, (int(c, 2) & MSG_CMSG_CLOEXEC) !== 0));
           f.unref();
         });
         if (fit > 0) {

@@ -1,7 +1,7 @@
 # The TypeScriptOS userland ABI
 
 POSIX programs are riscv64 ELF executables, which the kernel emulates
-(`kernel/src/riscv/`: an interpreter, and a JIT on x86-64) on every
+(`kernel/src/riscv/`: an interpreter, and a JIT on x86-64 and aarch64) on every
 architecture it runs on. Nothing in userland runs natively, so a program can
 reach the kernel only by `ecall`. mlibc (`ports/recipes/mlibc`, sysdeps
 `tsos`) and the kernel (`kernel/src/posix/`) are the two sides of what's
@@ -45,6 +45,12 @@ What differs from Linux:
 - `clone` takes the flags of `fork` and `vfork`, and of a thread (CLONE_VM |
   CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD, with SETTLS,
   PARENT_SETTID, CHILD_SETTID, CHILD_CLEARTID); nothing in between.
+- Sockets: AF_UNIX (streams, datagrams, sequenced packets) and AF_INET (TCP
+  and UDP: no IPv6, raw sockets, multicast or netlink). 127.0.0.0/8 and the
+  machine's own addresses stay in this kernel (but `MSG_OOB` works only
+  there); the rest is the desktop's network stack's. Interfaces are asked
+  about by `SIOCGIF*` ioctls and `/proc/net` (dev, route, tcp, udp); they, and
+  routes, are configured by the desktop's DHCP client only.
 - No epoll, inotify, io_uring, rseq, robust futexes, ptrace, namespaces.
 - Signal frames are Linux's `rt_sigframe` (siginfo, then ucontext with the
   RISC-V sigcontext), returning through `sa_restorer` or, without one, a

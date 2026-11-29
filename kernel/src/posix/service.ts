@@ -1,7 +1,8 @@
 // The desktop's side of the POSIX agent (agent.ts): terminals for the
-// windows that show them.
+// windows that show them, and the network (netservice.ts).
 import { initramfs, print } from "jsos:intrinsics";
 import { powerOff, reboot } from "../hw/power";
+import { NetService } from "./netservice";
 import type { FromPosix, ToPosix } from "./protocol";
 
 export type Session = {
@@ -26,16 +27,19 @@ function start(): Worker {
   if (worker !== null) return worker;
   const w = new Worker(new URL("./agent.ts", import.meta.url));
   worker = w;
+  const net = new NetService((m) => w.postMessage(m));
   w.onmessage = (e: MessageEvent<FromPosix>) => {
     const m = e.data;
     if (m.type === "log") print(`posix: ${m.line}`);
     else if (m.type === "shutdown") m.restart ? reboot() : powerOff();
     else if (m.type === "output") sessions.get(m.id)?.onOutput(m.data);
-    else sessions.get(m.id)?.onExit(m.message);
+    else if (m.type === "exit") sessions.get(m.id)?.onExit(m.message);
+    else net.receive(m);
   };
   w.onerror = (e) => {
     print(`posix: ${e.message}`);
     e.preventDefault();
+    net.stop();
     for (const s of sessions.values()) s.onExit(`the POSIX kernel failed: ${e.message}`);
   };
   return w;

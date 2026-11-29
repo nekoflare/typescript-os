@@ -1,6 +1,7 @@
 // /proc: what programs look at processes and the system through.
 import { EINVAL, ENOENT, fail } from "./errno";
 import { PAGE } from "../riscv/pool";
+import type { TcpSocket } from "./inet";
 import type { Kernel, Process, Thread } from "./process";
 import { State } from "./process";
 import { SIG } from "./signals";
@@ -105,6 +106,15 @@ export class ProcFs extends FileSystem {
       stat: () => this.text(() => this.stat()),
       mounts: () => new Symlink(this, 0, 0, "self/mounts"),
       filesystems: () => this.text(() => "nodev\ttmpfs\nnodev\tproc\nnodev\tdevpts\n"),
+      net: () => {
+        const files: Record<string, () => Inode> = {
+          dev: () => this.text((t) => k.inet.devices(t)),
+          route: () => this.text(() => k.inet.routes()),
+          tcp: () => this.text(() => k.inet.table(k.inet.tcp.all(), (s) => (s as TcpSocket).state)),
+          udp: () => this.text(() => k.inet.table(k.inet.udp.all(), (s) => (s.connected ? 1 : 7))),
+        };
+        return new DynamicDirectory(this, null, (n) => files[n]?.(), () => Object.keys(files));
+      },
       sys: () =>
         new DynamicDirectory(this, null, (n) => (n === "kernel" ? this.sysKernel() : undefined), () => ["kernel"]),
     };

@@ -35,6 +35,7 @@ const posix = new Posix(
       for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(b.length, i + 65536)) as Uint8Array<ArrayBuffer>);
     },
     log: (line) => send({ type: "log", line }),
+    network: send,
     // Less than half of the machine's memory, and not more than a frame number can say.
     guestMemory: Math.floor(Math.min(1536 * MIB, machineInfo().memory * 0.45) / PAGE) * PAGE,
     run: code === undefined ? undefined : (cpu, count) => jit!.run(cpu, count),
@@ -104,6 +105,11 @@ onmessage = (e: MessageEvent<ToPosix>) => {
   const m = e.data;
   if (m.type === "open") {
     open(m);
+    soon();
+    return;
+  }
+  if (m.type !== "input" && m.type !== "resize" && m.type !== "ack" && m.type !== "close") {
+    posix.network(m);
     soon();
     return;
   }

@@ -6,8 +6,10 @@ import { AddressSpace } from "../riscv/space";
 import { SysError } from "./errno";
 import { mountSystem } from "./devices";
 import { findProgram, prepare, replace } from "./elf";
+import { Inet } from "./inet";
 import { Kernel } from "./process";
 import type { Host, Process } from "./process";
+import type { FromNet } from "./protocol";
 import { installCalls } from "./syscalls";
 import { unpack } from "./tar";
 import { Tty } from "./tty";
@@ -32,6 +34,7 @@ export class Posix {
     const anonymous = new FileSystem("anon", k.pool);
     anonymous.root = new TmpDirectory(anonymous, 0, 0, 0, null);
     k.anonymous = anonymous;
+    k.inet = new Inet(k);
     if (initramfs !== null) unpack(initramfs, root);
     k.root = root.root;
     this.ptys = mountSystem(k, root).ptys;
@@ -49,6 +52,11 @@ export class Posix {
   closeTerminal(tty: Tty): void {
     tty.hangUp();
     this.ptys.forget(tty);
+  }
+
+  /** The network says something. */
+  network(m: FromNet): void {
+    this.kernel.inet.net?.receive(m);
   }
 
   /** Starts a program in a session of its own, on a terminal (or with /dev/null). Throws SysError. */

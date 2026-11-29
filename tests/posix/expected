@@ -34,6 +34,136 @@ counted: 2000
 bad call: -38
 bad address: -14
 ended with 3
+--- sockets (interpreted)
+TCP
+fresh: 14
+not connected: -107
+send unconnected: -32
+pipe signals: 1
+bind: 0
+has a port: 1
+bind again: -22
+in use: -98
+not ours: -99
+refused: -111
+listen: 0
+is listening: 1
+listening: 0
+accept none: -11
+connect: 0
+connect again: -106
+to accept: 1
+accepted: 1
+from: 1
+peer: 1
+connected: 4
+sent: 13
+readable: 5
+peeked: 5 hello
+received: 7 hello, 
+rest: 6 socket
+nothing: -11
+times out: -11
+after a while: 1
+all: 12 first second
+long: 3000000
+wrong: 0
+writer: 0
+full: -11
+not writable: 0
+emptied: 3000000
+writable: 4
+urgent: 7
+before it: 2 ab
+at the mark: 1
+urgent byte: 1 c
+only once: -22
+after it: 3 def
+shutdown: 0
+write after: -32
+end: 0
+ended: 5
+other way: 5
+still there: 5 still
+both ended: 0
+over: 15
+into the void: 1
+broken pipe: -32
+signal: 1
+reset: 1d
+error: 104
+no more: 0
+its answer: 6 answer
+in progress: 1
+is connected: 4
+no error: 0
+refused later: -111
+reuse: 1
+no delay: 1
+no such option: -92
+type: 1
+domain: 2
+protocol: 6
+shutdown unconnected: -107
+accept unconnected: -22
+not a socket: -88
+no such family: -97
+no such protocol: -93
+UDP
+no address: -89
+a datagram socket: 4
+to: 3
+to: 0
+to: 12
+next: 3
+got: 3
+from: 1
+empty: 0
+cut: 12
+flags: 20
+none: -11
+connect: 0
+wrong sender: 5
+right sender: 5
+only: 5 right
+only: -11
+connected: 4
+came: 4 back
+nobody there: 1
+an error: c
+refused: -111
+refused: -11
+disconnect: 0
+no peer: -107
+in use: -98
+in use: -98
+reused: 0
+broadcast: -13
+too long: -90
+listen: -95
+shutdown: -107
+AF_UNIX
+pair: 0
+stream: 3 one
+stream: 4  two
+sent: 1
+received: 1
+through a sent pipe
+closed: 1d
+reset: -104
+end: 0
+broken pipe: -32
+packet: 3 one
+cut: 2 tw
+none: -11
+not there: -2
+bind: 0
+no listener: -111
+connect: 0
+no room: -11
+room: 0
+end: 0
+ended with 0
 --- vector (interpreted)
 copies: ab10cfc38d283293
 strings: ab10cfc38d2885db
@@ -80,6 +210,136 @@ counted: 2000
 bad call: -38
 bad address: -14
 ended with 3
+--- sockets (jit)
+TCP
+fresh: 14
+not connected: -107
+send unconnected: -32
+pipe signals: 1
+bind: 0
+has a port: 1
+bind again: -22
+in use: -98
+not ours: -99
+refused: -111
+listen: 0
+is listening: 1
+listening: 0
+accept none: -11
+connect: 0
+connect again: -106
+to accept: 1
+accepted: 1
+from: 1
+peer: 1
+connected: 4
+sent: 13
+readable: 5
+peeked: 5 hello
+received: 7 hello, 
+rest: 6 socket
+nothing: -11
+times out: -11
+after a while: 1
+all: 12 first second
+long: 3000000
+wrong: 0
+writer: 0
+full: -11
+not writable: 0
+emptied: 3000000
+writable: 4
+urgent: 7
+before it: 2 ab
+at the mark: 1
+urgent byte: 1 c
+only once: -22
+after it: 3 def
+shutdown: 0
+write after: -32
+end: 0
+ended: 5
+other way: 5
+still there: 5 still
+both ended: 0
+over: 15
+into the void: 1
+broken pipe: -32
+signal: 1
+reset: 1d
+error: 104
+no more: 0
+its answer: 6 answer
+in progress: 1
+is connected: 4
+no error: 0
+refused later: -111
+reuse: 1
+no delay: 1
+no such option: -92
+type: 1
+domain: 2
+protocol: 6
+shutdown unconnected: -107
+accept unconnected: -22
+not a socket: -88
+no such family: -97
+no such protocol: -93
+UDP
+no address: -89
+a datagram socket: 4
+to: 3
+to: 0
+to: 12
+next: 3
+got: 3
+from: 1
+empty: 0
+cut: 12
+flags: 20
+none: -11
+connect: 0
+wrong sender: 5
+right sender: 5
+only: 5 right
+only: -11
+connected: 4
+came: 4 back
+nobody there: 1
+an error: c
+refused: -111
+refused: -11
+disconnect: 0
+no peer: -107
+in use: -98
+in use: -98
+reused: 0
+broadcast: -13
+too long: -90
+listen: -95
+shutdown: -107
+AF_UNIX
+pair: 0
+stream: 3 one
+stream: 4  two
+sent: 1
+received: 1
+through a sent pipe
+closed: 1d
+reset: -104
+end: 0
+broken pipe: -32
+packet: 3 one
+cut: 2 tw
+none: -11
+not there: -2
+bind: 0
+no listener: -111
+connect: 0
+no room: -11
+room: 0
+end: 0
+ended with 0
 --- vector (jit)
 copies: ab10cfc38d283293
 strings: ab10cfc38d2885db

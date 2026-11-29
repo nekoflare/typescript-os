@@ -6,11 +6,83 @@ export type ToPosix =
   | { type: "resize"; id: number; rows: number; cols: number }
   /** So many bytes of output were taken: more may come. */
   | { type: "ack"; id: number; bytes: number }
-  | { type: "close"; id: number };
+  | { type: "close"; id: number }
+  | FromNet;
 
 export type FromPosix =
   | { type: "output"; id: number; data: Uint8Array }
   /** The program started on it ended, or couldn't start. */
   | { type: "exit"; id: number; message: string }
   | { type: "log"; line: string }
-  | { type: "shutdown"; restart: boolean };
+  | { type: "shutdown"; restart: boolean }
+  | ToNet;
+
+// The network stack is the desktop's agent's (netservice.ts); the POSIX kernel
+// (network.ts) opens connections and ports there. Connections have numbers,
+// even ones where the POSIX kernel opened them and odd ones where a peer did;
+// listeners and UDP sockets are named by their port. Both sides send no more
+// data than the other has room for.
+
+/** Bytes of a connection that may be on their way, not yet taken, in each direction. */
+export const TCP_WINDOW = 128 * 1024;
+/** The same for a UDP port, where a datagram counts for UDP_COST more than its data. */
+export const UDP_WINDOW = 256 * 1024;
+export const UDP_COST = 128;
+
+export type ToNet =
+  /** Asks for a net-config. */
+  | { type: "net-query" }
+  | { type: "tcp-connect"; id: number; ip: number; port: number; localPort: number }
+  /** Takes connections to a port (or changes how many may wait); answered by tcp-listening. */
+  | { type: "tcp-listen"; port: number; ip: number; backlog: number }
+  | { type: "tcp-unlisten"; port: number }
+  /** A connection to a port was accepted: one more may wait. */
+  | { type: "tcp-accepted"; port: number }
+  | { type: "tcp-send"; id: number; data: Uint8Array }
+  /** So many bytes were read. */
+  | { type: "tcp-taken"; id: number; bytes: number }
+  /** There's no more to send. */
+  | { type: "tcp-end"; id: number }
+  /** That, and nobody reads any more. */
+  | { type: "tcp-close"; id: number }
+  | { type: "tcp-abort"; id: number }
+  /** Takes datagrams to a port; answered by udp-opened. */
+  | { type: "udp-open"; port: number }
+  | { type: "udp-close"; port: number }
+  | { type: "udp-send"; port: number; ip: number; toPort: number; ttl: number; data: Uint8Array }
+  | { type: "udp-taken"; port: number; bytes: number };
+
+export type FromNet =
+  | { type: "net-config"; ifaces: NetIface[] }
+  | { type: "tcp-listening"; port: number; errno: number }
+  /** A peer has connected. */
+  | { type: "tcp-incoming"; port: number; id: number; ip: number; fromPort: number; localIp: number }
+  | { type: "tcp-open"; id: number; localIp: number }
+  | { type: "tcp-data"; id: number; data: Uint8Array }
+  /** So many bytes were taken: more may come. */
+  | { type: "tcp-sent"; id: number; bytes: number }
+  | { type: "tcp-eof"; id: number }
+  /** It's over (errno 0: both sides closed it). */
+  | { type: "tcp-gone"; id: number; errno: number }
+  | { type: "udp-opened"; port: number; errno: number }
+  | { type: "udp-data"; port: number; ip: number; fromPort: number; dst: number; data: Uint8Array }
+  | { type: "udp-sent"; port: number; bytes: number }
+  /** A datagram to there wasn't delivered. */
+  | { type: "udp-error"; port: number; ip: number; toPort: number; errno: number };
+
+/** A network interface; addresses are numbers (0: none). */
+export type NetIface = {
+  name: string;
+  mac: Uint8Array;
+  mtu: number;
+  up: boolean;
+  ip: number;
+  prefix: number;
+  gateway: number;
+  rxBytes: number;
+  rxPackets: number;
+  rxDropped: number;
+  txBytes: number;
+  txPackets: number;
+  txDropped: number;
+};

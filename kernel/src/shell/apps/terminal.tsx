@@ -20,7 +20,7 @@ import { HttpError, formatUrl, get, parseUrl, request, resolveUrl } from "../../
 import { TlsError } from "../../net/tls";
 import type { Header, HttpResponse, Url } from "../../net/http";
 import type { TcpSocket } from "../../net/socket";
-import { allConnections, tcpStats } from "../../net/tcp";
+import { allConnections, allListeners, tcpStats } from "../../net/tcp";
 import { sleep } from "../../hw/wait";
 import { allMixers, defaultMixer, describeMixer, findMixer } from "../../aud/mixer";
 import { AudioStream, sine } from "../../aud/stream";
@@ -567,7 +567,9 @@ function netstatCommand(c: Ctx): void {
   const conns = allConnections();
   c.out("Proto Local Address          Foreign Address        State", "subtext");
   for (const k of conns) c.out(`tcp   ${`${formatIp(k.localIp)}:${k.localPort}`.padEnd(22)} ${`${formatIp(k.remoteIp)}:${k.remotePort}`.padEnd(22)} ${k.describe()}`);
-  if (!conns.length) c.out("(no TCP connections)", "subtext");
+  const listeners = allListeners();
+  for (const l of listeners) c.out(`tcp   ${`${formatIp(l.ip)}:${l.port}`.padEnd(22)} ${"0.0.0.0:*".padEnd(22)} LISTEN`);
+  if (!conns.length && !listeners.length) c.out("(no TCP connections)", "subtext");
   const t = tcpStats;
   c.out(`TCP: ${t.segsIn} segments in, ${t.segsOut} out, ${t.retransmits} retransmitted, ${t.resetsIn} resets in, ${t.resetsOut} out, ${t.badChecksum} bad checksums`, "subtext");
 }

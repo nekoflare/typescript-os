@@ -2,11 +2,12 @@
 
 skip_pkg_check=yes
 version=0.0
-revision=1
+revision=2
 source_dir="base-files"
 deps="core-libs"
 conf_files="/etc/group /etc/hostname /etc/hosts /etc/locale.conf /etc/nsswitch.conf /etc/passwd"
-conf_files="${conf_files} /etc/profile /etc/resolv.conf /etc/shadow /etc/shells"
+conf_files="${conf_files} /etc/profile /etc/protocols /etc/resolv.conf /etc/services /etc/shadow"
+conf_files="${conf_files} /etc/shells"
 conf_files="${conf_files} /home/user/.bash_profile /home/user/.bashrc"
 
 package() {

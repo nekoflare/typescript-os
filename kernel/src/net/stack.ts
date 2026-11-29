@@ -81,14 +81,14 @@ export class Iface {
 }
 
 const ifaces: Iface[] = [];
-type IfaceWatcher = { added?: (i: Iface) => void; removed?: (i: Iface) => void; link?: (i: Iface, up: boolean) => void };
+type IfaceWatcher = { added?: (i: Iface) => void; removed?: (i: Iface) => void; link?: (i: Iface, up: boolean) => void; configured?: (i: Iface) => void };
 const ifaceWatchers: IfaceWatcher[] = [];
 
 export function allIfaces(): readonly Iface[] {
   return ifaces;
 }
 
-/** Told about every interface (those there are first), its link going up and down, and its going away (DHCP's hook). */
+/** Told about every interface (those there are first), its link going up and down, its address changing, and its going away. */
 export function watchIfaces(w: IfaceWatcher): void {
   ifaceWatchers.push(w);
   for (const i of ifaces) {
@@ -427,6 +427,7 @@ export function configure(i: Iface, ip: number, prefix: number, gateway: number,
   i.gateway = gateway;
   i.dns = dns;
   if (ip === 0) i.arp.clear();
+  for (const w of ifaceWatchers) w.configured?.(i);
 }
 
 /** Starts the stack: every NIC there is and will be gets an interface. */

@@ -1547,12 +1547,97 @@ index 0000000..3ea5b2e
 +	auto result = main_fn(mlibc::entry_stack.argc, mlibc::entry_stack.argv, environ);
 +	exit(result);
 +}
+diff --git mlibc-workdir/sysdeps/tsos/generic/ifaddrs.cpp mlibc-workdir/sysdeps/tsos/generic/ifaddrs.cpp
+new file mode 100644
+index 0000000..7d445ca
+--- /dev/null
++++ mlibc-workdir/sysdeps/tsos/generic/ifaddrs.cpp
+@@ -0,0 +1,79 @@
++#include <errno.h>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <netinet/in.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++namespace {
++
++struct Entry {
++	struct ifaddrs ifa;
++	struct sockaddr_in addr;
++	struct sockaddr_in netmask;
++	struct sockaddr_in broadcast;
++	char name[IF_NAMESIZE];
++};
++
++struct sockaddr *get_addr(int fd, unsigned long request, struct ifreq req, struct sockaddr_in *out) {
++	if(ioctl(fd, request, &req))
++		return nullptr;
++	memcpy(out, &req.ifr_addr, sizeof(*out));
++	return reinterpret_cast<struct sockaddr *>(out);
++}
++
++} // namespace
++
++// The interfaces that have an address, which is all the kernel has to say of them.
++int getifaddrs(struct ifaddrs **out) {
++	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++	if(fd < 0)
++		return -1;
++
++	struct ifreq reqs[32];
++	struct ifconf conf;
++	conf.ifc_len = sizeof(reqs);
++	conf.ifc_req = reqs;
++	if(ioctl(fd, SIOCGIFCONF, &conf)) {
++		close(fd);
++		return -1;
++	}
++
++	struct ifaddrs *list = nullptr, **end = &list;
++	for(size_t i = 0; i < conf.ifc_len / sizeof(struct ifreq); i++) {
++		auto entry = static_cast<Entry *>(calloc(1, sizeof(Entry)));
++		if(!entry) {
++			freeifaddrs(list);
++			close(fd);
++			errno = ENOMEM;
++			return -1;
++		}
++		*end = &entry->ifa;
++		end = &entry->ifa.ifa_next;
++
++		strlcpy(entry->name, reqs[i].ifr_name, sizeof(entry->name));
++		entry->ifa.ifa_name = entry->name;
++		memcpy(&entry->addr, &reqs[i].ifr_addr, sizeof(entry->addr));
++		entry->ifa.ifa_addr = reinterpret_cast<struct sockaddr *>(&entry->addr);
++		entry->ifa.ifa_netmask = get_addr(fd, SIOCGIFNETMASK, reqs[i], &entry->netmask);
++		struct ifreq req = reqs[i];
++		if(!ioctl(fd, SIOCGIFFLAGS, &req))
++			entry->ifa.ifa_flags = static_cast<unsigned short>(req.ifr_flags);
++		if(entry->ifa.ifa_flags & IFF_BROADCAST)
++			entry->ifa.ifa_broadaddr = get_addr(fd, SIOCGIFBRDADDR, reqs[i], &entry->broadcast);
++	}
++	close(fd);
++	*out = list;
++	return 0;
++}
++
++void freeifaddrs(struct ifaddrs *list) {
++	while(list) {
++		auto next = list->ifa_next;
++		free(list);
++		list = next;
++	}
++}
 diff --git mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp
 new file mode 100644
-index 0000000..7da0781
+index 0000000..bcc9016
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp
-@@ -0,0 +1,1908 @@
+@@ -0,0 +1,1970 @@
 +#include <asm/ioctls.h>
 +#include <errno.h>
 +#include <fcntl.h>
@@ -1576,6 +1661,7 @@ index 0000000..7da0781
 +#include <mlibc/thread-types.hpp>
 +
 +#if __MLIBC_POSIX_OPTION
++#include <net/if.h>
 +#include <pthread.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -2764,6 +2850,67 @@ index 0000000..7da0781
 +		return e;
 +	return 0;
 +}
++
++int Sysdeps<IfIndextoname>::operator()(unsigned int index, char *name) {
++	int fd = 0;
++	if (int e = sysdep<Socket>(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, &fd); e)
++		return e;
++
++	struct ifreq ifr;
++	ifr.ifr_ifindex = index;
++	int e = sysdep<Ioctl>(fd, SIOCGIFNAME, &ifr, nullptr);
++	sysdep<Close>(fd);
++	if (e)
++		return e == ENODEV ? ENXIO : e;
++
++	strncpy(name, ifr.ifr_name, IF_NAMESIZE);
++	return 0;
++}
++
++int Sysdeps<IfNametoindex>::operator()(const char *name, unsigned int *ret) {
++	int fd = 0;
++	if (int e = sysdep<Socket>(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, &fd); e)
++		return e;
++
++	struct ifreq ifr;
++	strncpy(ifr.ifr_name, name, sizeof ifr.ifr_name);
++	int e = sysdep<Ioctl>(fd, SIOCGIFINDEX, &ifr, nullptr);
++	sysdep<Close>(fd);
++	if (e)
++		return e;
++
++	*ret = ifr.ifr_ifindex;
++	return 0;
++}
++
++#if !defined(MLIBC_BUILDING_RTLD)
++// (Interfaces are numbered from 1 on, without gaps.)
++int Sysdeps<IfNameindex>::operator()(struct if_nameindex **out) {
++	char name[IF_NAMESIZE];
++	unsigned int n = 0;
++	while (!sysdep<IfIndextoname>(n + 1, name))
++		n++;
++
++	auto list = reinterpret_cast<struct if_nameindex *>(getAllocator().allocate((n + 1) * sizeof(struct if_nameindex)));
++	if (!list)
++		return ENOBUFS;
++	memset(list, 0, (n + 1) * sizeof(struct if_nameindex));
++	for (unsigned int i = 0; i < n && !sysdep<IfIndextoname>(i + 1, name); i++) {
++		list[i].if_index = i + 1;
++		list[i].if_name = strndup(name, IF_NAMESIZE);
++	}
++	*out = list;
++	return 0;
++}
++
++void Sysdeps<IfFreeNameindex>::operator()(struct if_nameindex *list) {
++	if (!list)
++		return;
++	for (auto i = list; i->if_name; i++)
++		getAllocator().free(i->if_name);
++	getAllocator().free(list);
++}
++#endif // !defined(MLIBC_BUILDING_RTLD)
 +
 +int Sysdeps<Sigtimedwait>::operator()(const sigset_t *__restrict set, siginfo_t *__restrict info, const struct timespec *__restrict timeout, int *out_signal) {
 +	auto ret = do_cp_syscall(SYS_rt_sigtimedwait, set, info, timeout, NSIG / 8);
@@ -3970,10 +4117,10 @@ index 0000000..feb2840
 \ No newline at end of file
 diff --git mlibc-workdir/sysdeps/tsos/include/asm/ioctls.h mlibc-workdir/sysdeps/tsos/include/asm/ioctls.h
 new file mode 100644
-index 0000000..b46f23e
+index 0000000..7a98146
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/include/asm/ioctls.h
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,48 @@
 +#ifndef _ASM_IOCTLS_H
 +#define _ASM_IOCTLS_H
 +
@@ -4008,8 +4155,28 @@ index 0000000..b46f23e
 +#define FIOASYNC 0x5452
 +
 +#define SIOCATMARK 0x8905
++#define SIOCGIFNAME 0x8910
++#define SIOCGIFCONF 0x8912
++#define SIOCGIFFLAGS 0x8913
++#define SIOCGIFADDR 0x8915
++#define SIOCGIFDSTADDR 0x8917
++#define SIOCGIFBRDADDR 0x8919
++#define SIOCGIFNETMASK 0x891B
++#define SIOCGIFMETRIC 0x891D
++#define SIOCGIFMTU 0x8921
++#define SIOCGIFHWADDR 0x8927
++#define SIOCGIFINDEX 0x8933
++#define SIOCGIFTXQLEN 0x8942
 +
 +#endif /* _ASM_IOCTLS_H */
+diff --git mlibc-workdir/sysdeps/tsos/include/ifaddrs.h mlibc-workdir/sysdeps/tsos/include/ifaddrs.h
+new file mode 120000
+index 0000000..4118dc7
+--- /dev/null
++++ mlibc-workdir/sysdeps/tsos/include/ifaddrs.h
+@@ -0,0 +1 @@
++../../../options/linux/include/ifaddrs.h
+\ No newline at end of file
 diff --git mlibc-workdir/sysdeps/tsos/include/malloc.h mlibc-workdir/sysdeps/tsos/include/malloc.h
 new file mode 120000
 index 0000000..1821ab1
@@ -4020,10 +4187,10 @@ index 0000000..1821ab1
 \ No newline at end of file
 diff --git mlibc-workdir/sysdeps/tsos/include/mlibc/sysdeps.hpp mlibc-workdir/sysdeps/tsos/include/mlibc/sysdeps.hpp
 new file mode 100644
-index 0000000..b14f38f
+index 0000000..392afbb
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/include/mlibc/sysdeps.hpp
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,221 @@
 +#pragma once
 +
 +#include <mlibc/sysdep-signatures.hpp>
@@ -4125,6 +4292,10 @@ index 0000000..b14f38f
 +	SetSockopt,
 +	Shutdown,
 +	Sockatmark,
++	IfIndextoname,
++	IfNametoindex,
++	IfNameindex,
++	IfFreeNameindex,
 +	Sigtimedwait,
 +	Accept,
 +	Bind,
@@ -4563,10 +4734,10 @@ index 0000000..174594d
 +#endif /* _TSOS_SYS_SYSCALL_H */
 diff --git mlibc-workdir/sysdeps/tsos/meson.build mlibc-workdir/sysdeps/tsos/meson.build
 new file mode 100644
-index 0000000..4677cc5
+index 0000000..f8afa90
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/meson.build
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,136 @@
 +# TypeScriptOS: its system calls are Linux's for riscv64, those of them it has (ports/ABI.md
 +# in its repository).
 +sysdep_supported_options = {
@@ -4593,6 +4764,7 @@ index 0000000..4677cc5
 +	host_machine.cpu_family() / 'cp_syscall.S',
 +	host_machine.cpu_family() / 'thread_entry.S',
 +	'generic/entry.cpp',
++	'generic/ifaddrs.cpp',
 +	'generic/sysdeps.cpp',
 +	'generic/thread.cpp',
 +	# What the Linux option has that isn't Linux's alone.
@@ -4663,6 +4835,7 @@ index 0000000..4677cc5
 +	)
 +
 +	install_headers(
++		'include/ifaddrs.h',
 +		'include/malloc.h',
 +		'include/mntent.h',
 +		'include/values.h',
