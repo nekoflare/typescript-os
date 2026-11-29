@@ -43,6 +43,14 @@ declare module "jsos:intrinsics" {
     font: number,
     rtl?: boolean,
   ): void;
+  /** For font number `font` at `size`: out[0] its face (-1: no fonts), [1] the size it's drawn at, [2] the baseline from a line's top, [3] the line height, [4] 1 for a pixel face. */
+  export function fontInfo(font: number, size: number, out: Float64Array): void;
+  /** 1 if the strings, as one paragraph, read right to left. */
+  export function fontDirection(texts: string[]): number;
+  /** Shapes [text, face, size, ...] in visual order: out[0] the width, then glyph, face, size, part, x, dx, dy per glyph; the glyph count, or minus the length out needs. */
+  export function fontShape(parts: (string | number)[], rtl: number, out: Float64Array): number;
+  /** A glyph's coverage at `size`, shifted right sub/4 px; box gets its offset from the pen and size (x, y, w, h); null without pixels. */
+  export function fontRasterize(face: number, glyph: number, size: number, sub: number, box: Int32Array): Uint8Array | null;
   /** Limits C's drawing (text, icons, shapes) to [x0, x1) x [y0, y1) of the target, in its coordinates: fb.ts keeps the clip. */
   export function fbClip(x0: number, y0: number, x1: number, y1: number): void;
   /** The back buffer: width * height 0xAARRGGBB pixels over the memory C draws into, or undefined without a framebuffer. */

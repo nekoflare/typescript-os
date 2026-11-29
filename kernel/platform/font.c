@@ -34,6 +34,7 @@
 #include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
 #include "../../runtime/src/value.h"
+#include "agent.h"
 #include "fb.h"
 #include "libc.h"
 
@@ -117,20 +118,12 @@ static const unsigned char *const face_data[FACES][2] = {
 };
 
 // ---- Memory ----
-
-// stb_truetype's allocations are short-lived (a glyph's outline and edges
-// while it is rasterized), so they come from a scratch arena that is
-// emptied after each glyph.
-static _Alignas(16) unsigned char scratch[256 * 1024];
-static size_t scratch_used;
-
-static void *scratch_alloc(size_t n) {
-  n = (n + 15) & ~(size_t)15;
-  if (n > sizeof scratch - scratch_used) jsos_trap("font: glyph too complex for the scratch arena");
-  void *p = scratch + scratch_used;
-  scratch_used += n;
-  return p;
-}
+//
+// Any agent may set text: faces are read-only once loaded (loading takes
+// the lock, agent.h), and what shaping keeps between calls (kb_text_shape's
+// contexts, the glyph arrays) is per agent (JSOS_AGENT), freed when it ends
+// (jsos_font_teardown). stb_truetype's short-lived allocations (a glyph's
+// outline and edges while it's rasterized) come from malloc.
 
 // A growable array of T, on the heap (libc.c).
 static void *grow(void *p, size_t *cap, size_t want, size_t elem) {
@@ -164,8 +157,8 @@ static size_t font_strlen(const char *s) {
 // Only the signed distance field code uses these, which the kernel doesn't.
 #define STBTT_cos(x) ((void)(x), jsos_trap("font: cos"), 0.0)
 #define STBTT_acos(x) ((void)(x), jsos_trap("font: acos"), 0.0)
-#define STBTT_malloc(x, u) ((void)(u), scratch_alloc(x))
-#define STBTT_free(x, u) ((void)(x), (void)(u))
+#define STBTT_malloc(x, u) ((void)(u), malloc(x))
+#define STBTT_free(x, u) ((void)(u), free(x))
 #define STBTT_assert(x) ((x) ? (void)0 : jsos_trap("font: stb_truetype assertion failed"))
 #define STBTT_strlen(x) font_strlen(x)
 #define STBTT_memcpy memcpy
@@ -207,19 +200,24 @@ static face faces[FACES];
 
 static face *get_face(int i) {
   face *f = &faces[i];
-  if (!f->loaded) {
-    const unsigned char *data = face_data[i][0];
-    int size = (int)(face_data[i][1] - data);
-    f->loaded = -1;
-    if (size >= 12 && stbtt_InitFont(&f->info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
-      f->kb = kbts_FontFromMemory((void *)data, size, 0, kb_allocator, 0);
-      if (kbts_FontIsValid(&f->kb)) {
-        f->kb.UserData = f;
-        f->em = stbtt_ScaleForMappingEmToPixels(&f->info, 1);
-        stbtt_GetFontVMetrics(&f->info, &f->ascent, &f->descent, &f->line_gap);
-        f->loaded = 1;
+  if (!__atomic_load_n(&f->loaded, __ATOMIC_ACQUIRE)) {
+    uint64_t flags = jsos_irq_save();
+    if (!f->loaded) {
+      const unsigned char *data = face_data[i][0];
+      int size = (int)(face_data[i][1] - data);
+      int ok = 0;
+      if (size >= 12 && stbtt_InitFont(&f->info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
+        f->kb = kbts_FontFromMemory((void *)data, size, 0, kb_allocator, 0);
+        if (kbts_FontIsValid(&f->kb)) {
+          f->kb.UserData = f;
+          f->em = stbtt_ScaleForMappingEmToPixels(&f->info, 1);
+          stbtt_GetFontVMetrics(&f->info, &f->ascent, &f->descent, &f->line_gap);
+          ok = 1;
+        }
       }
+      __atomic_store_n(&f->loaded, ok ? 1 : -1, __ATOMIC_RELEASE);
     }
+    jsos_irq_restore(flags);
   }
   return f->loaded == 1 ? f : 0;
 }
@@ -255,7 +253,7 @@ static int face_for(int font, int size, int *drawn) {
 // priority on top): the Noto fallbacks of its weight, DejaVu Sans of its
 // style if the face isn't, DejaVu Sans Mono under Fixedsys, and the face
 // itself.
-static kbts_shape_context *contexts[FACES];
+static JSOS_AGENT kbts_shape_context *contexts[FACES];
 
 static kbts_shape_context *get_context(int fi) {
   if (contexts[fi]) return contexts[fi];
@@ -362,7 +360,6 @@ static const cached *glyph_bitmap(int fi, int glyph, int size, int sub) {
     bitmap = bitmap_alloc((size_t)w * ht);
     if (bitmap) {
       stbtt_MakeGlyphBitmapSubpixel(&f->info, bitmap, w, ht, w, scale, scale, shift, 0, glyph);
-      scratch_used = 0;
       if (fi >= SEGOE_FIRST) segoe_contrast(bitmap, (size_t)w * ht);
     }
   }
@@ -397,12 +394,12 @@ typedef struct {
   int level;  // bidi embedding level: even left to right, odd right to left
 } run_t;
 
-static part *parts;
-static size_t parts_cap;
-static placed *glyphs;
-static size_t glyphs_cap, glyph_count;
-static run_t *runs, *ordered;
-static size_t runs_cap, ordered_cap, run_count;
+static JSOS_AGENT part *parts;
+static JSOS_AGENT size_t parts_cap;
+static JSOS_AGENT placed *glyphs;
+static JSOS_AGENT size_t glyphs_cap, glyph_count;
+static JSOS_AGENT run_t *runs, *ordered;
+static JSOS_AGENT size_t runs_cap, ordered_cap, run_count;
 
 static int next_code_point(jsval s, uint32_t n, uint32_t *i) {
   uint32_t cp = jsos_string_at(s, (*i)++);
@@ -415,9 +412,8 @@ static int next_code_point(jsval s, uint32_t n, uint32_t *i) {
 
 // Whether the first strongly directional character in the parts reads
 // right to left (the Unicode bidi algorithm's paragraph direction).
-static kbts_break_state break_state;
-
 static int first_strong_rtl(const part *ps, size_t n) {
+  kbts_break_state break_state;
   kbts_BreakBegin(&break_state, KBTS_DIRECTION_DONT_KNOW, KBTS_JAPANESE_LINE_BREAK_STYLE_NORMAL, 0);
   kbts_break b;
   int dir = 0;
@@ -648,4 +644,115 @@ jsval jsos_intrinsic_fbTextLine(jsval vx, jsval vy, jsval vwidth, jsval vparts, 
   if (rtl && w < width) x += width - w;
   draw(x, y, font, size);
   return JS_UNDEFINED;
+}
+
+// ---- Stateless text (for kernel/src/text.ts) ----
+//
+// Shaping and rasterizing only: what to draw where, caching and blending
+// are TypeScript's.
+
+// fontInfo(font, size, out): for `font` (a font number) at `size`, writes
+// out[0] the face it's set in (-1: no fonts), out[1] the size that face is
+// drawn at (a pixel family's strike's em), out[2] the baseline from the top
+// of a line, out[3] the line's height, out[4] 1 if the face is a pixel font
+// (glyphs go on whole pixels). out is a Float64Array of at least 5.
+jsval jsos_intrinsic_fontInfo(jsval vfont, jsval vsize, jsval vout) {
+  if (!jsos_is_typed_array(vout) || jsos_slots(vout)[TA_KIND] != JSOS_TA_FLOAT64 || jsos_ta_length(vout) < 5)
+    jsos_throw_message("TypeError: fontInfo: out must be a Float64Array of 5");
+  double *out = jsos_ta_data(vout);
+  int size = to_size(vsize), font = to_font(vfont);
+  if (!get_face(0)) {
+    out[0] = -1, out[1] = size, out[2] = size, out[3] = size, out[4] = 0;
+    return JS_UNDEFINED;
+  }
+  int drawn, fi = face_for(font, size, &drawn);
+  out[0] = fi, out[1] = drawn, out[2] = baseline_of(font, size), out[3] = line_height(font, size), out[4] = is_pixel(fi);
+  return JS_UNDEFINED;
+}
+
+// The parts of a flat [text, face, size, ...] array (faces and sizes from
+// fontInfo); how many.
+static size_t parts_from(jsval vparts) {
+  if (!js_is_object(vparts) || jsos_class(vparts) != JSOS_CLASS_ARRAY) return 0;
+  size_t n = jsos_array_length_raw(vparts) / 3, k = 0;
+  parts = grow(parts, &parts_cap, n ? n : 1, sizeof *parts);
+  for (size_t i = 0; i < n; i++) {
+    jsval t = jsos_array_at_raw(vparts, 3 * i);
+    double fi = js_to_number(jsos_array_at_raw(vparts, 3 * i + 1));
+    if (!js_is_string(t) || !(fi >= 0 && fi < FACES) || !get_face((int)fi)) continue;
+    parts[k++] = (part){t, 0, 0, 0, (int)fi, to_size(jsos_array_at_raw(vparts, 3 * i + 2))};
+  }
+  return k;
+}
+
+// fontDirection(texts): 1 if the strings, as one paragraph, read right to
+// left (the first strongly directional character does), else 0.
+jsval jsos_intrinsic_fontDirection(jsval vtexts) {
+  if (!js_is_object(vtexts) || jsos_class(vtexts) != JSOS_CLASS_ARRAY) return js_from_double(0);
+  size_t n = jsos_array_length_raw(vtexts), k = 0;
+  parts = grow(parts, &parts_cap, n ? n : 1, sizeof *parts);
+  for (size_t i = 0; i < n; i++) {
+    jsval t = jsos_array_at_raw(vtexts, i);
+    if (js_is_string(t)) parts[k++] = (part){t, 0, 0, 0, 0, DEFAULT_SIZE};
+  }
+  return js_from_double(first_strong_rtl(parts, k));
+}
+
+// fontShape(parts, rtl, out): shapes the parts ([text, face, size, ...],
+// logical order; pieces in a row with the same face and size join) and lays
+// them out in visual order with paragraph direction rtl (0 or 1). Writes the
+// line's width to out[0], then 7 numbers a glyph: glyph id, face, size, the
+// part it came from, its pen position from the line's start, its offset
+// from the pen (x, and y up). Returns the glyph count, or minus the length
+// out needs if it's too short. out is a Float64Array.
+jsval jsos_intrinsic_fontShape(jsval vparts, jsval vrtl, jsval vout) {
+  if (!jsos_is_typed_array(vout) || jsos_slots(vout)[TA_KIND] != JSOS_TA_FLOAT64)
+    jsos_throw_message("TypeError: fontShape: out must be a Float64Array");
+  size_t k = parts_from(vparts);
+  double width = k ? shape(parts, k, jsos_truthy(vrtl)) : 0;
+  size_t n = k ? glyph_count : 0, need = 1 + 7 * n;
+  if (jsos_ta_length(vout) < need) return js_from_double(-(double)need);
+  double *out = jsos_ta_data(vout);
+  out[0] = width;
+  for (size_t i = 0; i < n; i++) {
+    const placed *g = &glyphs[i];
+    double *o = out + 1 + 7 * i;
+    o[0] = g->glyph, o[1] = g->face, o[2] = g->size, o[3] = g->part, o[4] = g->x, o[5] = g->dx, o[6] = g->dy;
+  }
+  return js_from_double((double)n);
+}
+
+// fontRasterize(face, glyph, size, sub, box): glyph `glyph` of `face` at
+// `size` pixels per em, shifted right by sub/4 pixel: its coverage, a new
+// Uint8Array of box[2] x box[3] bytes (null when it has no pixels), whose
+// top left is box[0], box[1] from the pen on the baseline. box is an
+// Int32Array of at least 4.
+jsval jsos_intrinsic_fontRasterize(jsval vface, jsval vglyph, jsval vsize, jsval vsub, jsval vbox) {
+  if (!jsos_is_typed_array(vbox) || jsos_slots(vbox)[TA_KIND] != JSOS_TA_INT32 || jsos_ta_length(vbox) < 4)
+    jsos_throw_message("TypeError: fontRasterize: box must be an Int32Array of 4");
+  int32_t *box = jsos_ta_data(vbox);
+  box[0] = box[1] = box[2] = box[3] = 0;
+  double fd = js_to_number(vface);
+  if (!(fd >= 0 && fd < FACES) || !get_face((int)fd)) return JS_NULL;
+  int fi = (int)fd, glyph = (int)js_to_number(vglyph), size = to_size(vsize), sub = (int)js_to_number(vsub) & (SUBPIXELS - 1);
+  face *f = &faces[fi];
+  float scale = f->em * size, shift = (float)sub / SUBPIXELS;
+  int x0, y0, x1, y1;
+  stbtt_GetGlyphBitmapBoxSubpixel(&f->info, glyph, scale, scale, shift, 0, &x0, &y0, &x1, &y1);
+  int w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0 || w >= 65536 || h >= 65536) return JS_NULL;
+  jsval out = jsos_typed_array_new(JSOS_TA_UINT8, (uint64_t)w * h);
+  stbtt_MakeGlyphBitmapSubpixel(&f->info, jsos_ta_data(out), w, h, w, scale, scale, shift, 0, glyph);
+  if (fi >= SEGOE_FIRST) segoe_contrast(jsos_ta_data(out), (size_t)w * h);
+  box[0] = x0, box[1] = y0, box[2] = w, box[3] = h;
+  return out;
+}
+
+// An agent's shaping state goes when it ends (agent.c, in its TLS context).
+void jsos_font_teardown(void) {
+  for (int i = 0; i < FACES; i++)
+    if (contexts[i]) kbts_DestroyShapeContext(contexts[i]), contexts[i] = 0;
+  free(parts), free(glyphs), free(runs), free(ordered);
+  parts = 0, glyphs = 0, runs = ordered = 0;
+  parts_cap = glyphs_cap = runs_cap = ordered_cap = glyph_count = run_count = 0;
 }

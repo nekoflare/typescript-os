@@ -331,6 +331,14 @@ static void report(agent *a, jsval e) {
   JSOS_TRY_END(&h);
 }
 
+// What the platform keeps per agent (shaping state), in its TLS context.
+void jsos_font_teardown(void);  // font.c
+
+static void teardown(void) {
+  jsos_font_teardown();
+  jsos_runtime_teardown();
+}
+
 // Out of the agent list, its mail dropped: it never runs again.
 static void unlink_agent(agent *a) {
   a->state = DEAD;
@@ -345,7 +353,7 @@ static void unlink_agent(agent *a) {
 _Noreturn void jsos_agent_exit(void) {
   agent *a = current;
   if (a == &agent0) jsos_trap("agent 0 ended");
-  jsos_runtime_teardown();
+  teardown();
   jsos_irq_save();
   unlink_agent(a);
   a->next = zombies;
@@ -366,7 +374,7 @@ int jsos_agent_kill(int id) {
   // Its runtime's variables are in its TLS block: borrow it to give its
   // heap back. It isn't running, so its stack can go at once too.
   wrmsr(FS_BASE_MSR, a->tp);
-  jsos_runtime_teardown();
+  teardown();
   wrmsr(FS_BASE_MSR, current->tp);
   jsos_platform_free(a->stack, a->stack_bytes);
   jsos_platform_free(a->tls, a->tls_bytes);
