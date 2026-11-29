@@ -44,6 +44,7 @@ export const arp = new r.Struct({
 // ---------------------------------------------------------------- IPv4 (RFC 791)
 
 export const IP_ICMP = 1;
+export const IP_TCP = 6;
 export const IP_UDP = 17;
 export const IP_HEADER = 20;
 /** Flags and fragment offset: more fragments, and the offset (in 8 bytes). */
@@ -104,12 +105,78 @@ export const udp = new r.Struct({
   }),
 });
 
-/** UDP's checksum covers this pseudo-header too. */
-export const udpPseudo = new r.Struct({
+/** UDP's and TCP's checksums cover this pseudo-header too. */
+export const ipPseudo = new r.Struct({
   src: r.uint32,
   dst: r.uint32,
   zero: r.uint8,
   protocol: r.uint8,
+  length: r.uint16,
+});
+
+// ---------------------------------------------------------------- TCP (RFC 9293)
+
+export const TCP_HEADER = 20;
+export const TCP_FIN = 0x01;
+export const TCP_SYN = 0x02;
+export const TCP_RST = 0x04;
+export const TCP_PSH = 0x08;
+export const TCP_ACK = 0x10;
+export const TCP_URG = 0x20;
+/** Option kinds: end of list, no-op, maximum segment size. */
+export const TCPOPT_END = 0;
+export const TCPOPT_NOP = 1;
+export const TCPOPT_MSS = 2;
+
+/** The fixed 20 bytes; options (data offset > 5 words) and the data follow. */
+export const tcp = new r.Struct({
+  srcPort: r.uint16,
+  dstPort: r.uint16,
+  seq: r.uint32,
+  ack: r.uint32,
+  offsetFlags: r.uint16, // data offset (4 bits, in words), reserved, flags (TCP_*)
+  window: r.uint16,
+  checksum: r.uint16,
+  urgent: r.uint16,
+});
+
+// ---------------------------------------------------------------- DNS (RFC 1035)
+
+export const DNS_PORT = 53;
+export const DNS_HEADER = 12;
+/** Flags: a response, recursion desired, recursion available, truncated; the response code is the low 4 bits. */
+export const DNS_QR = 0x8000;
+export const DNS_TC = 0x0200;
+export const DNS_RD = 0x0100;
+export const DNS_RA = 0x0080;
+export const DNS_NOERROR = 0;
+export const DNS_SERVFAIL = 2;
+export const DNS_NXDOMAIN = 3;
+export const DNS_A = 1;
+export const DNS_CNAME = 5;
+export const DNS_SOA = 6;
+export const DNS_IN = 1;
+
+export const dnsHeader = new r.Struct({
+  id: r.uint16,
+  flags: r.uint16,
+  qdcount: r.uint16,
+  ancount: r.uint16,
+  nscount: r.uint16,
+  arcount: r.uint16,
+});
+
+/** What follows a question's name. */
+export const dnsQuestion = new r.Struct({
+  type: r.uint16,
+  class: r.uint16,
+});
+
+/** What follows a resource record's name; `length` bytes of data come next. */
+export const dnsRecord = new r.Struct({
+  type: r.uint16,
+  class: r.uint16,
+  ttl: r.uint32,
   length: r.uint16,
 });
 
@@ -228,6 +295,11 @@ export function checksum(...parts: Uint8Array[]): number {
   }
   while (sum > 0xffff) sum = (sum & 0xffff) + (sum >>> 16);
   return ~sum & 0xffff;
+}
+
+/** The UDP or TCP checksum of `segment` (its checksum field 0 to compute it, as it came to check it: 0 if right). */
+export function pseudoChecksum(src: number, dst: number, protocol: number, segment: Uint8Array): number {
+  return checksum(ipPseudo.toBuffer({ src, dst, zero: 0, protocol, length: segment.length }), segment);
 }
 
 /** `buf` decoded as a whole by `type`: a Struct whose last field takes the rest (its `_length` is the buffer's). */

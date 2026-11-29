@@ -2,7 +2,7 @@
 // completion, and commands that look at the machine and drive the desktop.
 // In the classic look it is a Command Prompt: Fixedsys, gray on black, a
 // C:\> prompt, a blinking underscore, cmd's messages and DOS's commands.
-// A command may keep running (ping): it returns a promise, the prompt
+// A command may keep running (ping, curl): it returns a promise, the prompt
 // waits for it, and Ctrl+C tells it to stop (c.job.cancelled).
 import { acpi, describeAcpi } from "../../hw/acpi";
 import { amlSummary, describeAml, describeValue, evaluate, namespaceLines, opsLine } from "../../hw/aml";
@@ -15,6 +15,11 @@ import { formatIp, parseIp } from "../../net/addr";
 import { formatMac } from "../../net/nic";
 import { allIfaces, describeIface, ping } from "../../net/stack";
 import type { PingResult } from "../../net/stack";
+import { DNS_SERVERS, DnsError, dnsCache, lookup as dnsLookup } from "../../net/dns";
+import { HttpError, formatUrl, parseUrl, request, resolveUrl } from "../../net/http";
+import type { Header, HttpResponse, Url } from "../../net/http";
+import type { TcpSocket } from "../../net/socket";
+import { allConnections, tcpStats } from "../../net/tcp";
 import { sleep } from "../../hw/wait";
 import { gc, gcStats, machineInfo, physRead, wallClock } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
@@ -75,7 +80,7 @@ const FS: Dir = {
   home: {
     root: {
       "readme.txt": README,
-      "todo.txt": "- interrupts and a real timer\n- a DOM, and react-dom on it\n- a filesystem that isn't made up\n- TCP and DNS",
+      "todo.txt": "- interrupts and a real timer\n- a DOM, and react-dom on it\n- a filesystem that isn't made up\n- TLS, for https",
       projects: { "kernel.ts": 'print("hello from ring 0");' },
     },
   },
@@ -266,14 +271,20 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
   }
   if (target === null) return c.out(c.classic ? "usage: ping [-t] [-n count] [-l size] host" : "usage: ping [-c count] [-s size] [-i interval] [-t] host", "red");
   if (!(count >= 1) || !Number.isInteger(size) || size < 0 || size > 1472 || !(interval >= 200)) return c.out("ping: bad count, size (0-1472) or interval (0.2 s at least)", "red");
-  const dst = parseIp(target);
+  let dst = parseIp(target);
   if (dst === null) {
-    // No DNS resolver yet: addresses only.
-    return c.out(c.classic ? `Ping request could not find host ${target}. Please check the name and try again.` : `ping: ${target}: Name or service not known (no DNS yet: use an address)`, "red");
+    try {
+      dst = (await dnsLookup(target)).addresses[0];
+    } catch (e) {
+      if (!(e instanceof DnsError)) throw e;
+      const why = e.code === "TIMEOUT" ? "Temporary failure in name resolution" : "Name or service not known";
+      return c.out(c.classic ? `Ping request could not find host ${target}. Please check the name and try again.` : `ping: ${target}: ${why}`, "red");
+    }
   }
   const ip = formatIp(dst);
+  const named = target !== ip;
   const id = pingId++ & 0xffff;
-  c.out(c.classic ? `Pinging ${ip} with ${size} bytes of data:` : `PING ${ip} (${ip}) ${size}(${size + 28}) bytes of data.`);
+  c.out(c.classic ? `Pinging ${named ? `${target} [${ip}]` : ip} with ${size} bytes of data:` : `PING ${target} (${ip}) ${size}(${size + 28}) bytes of data.`);
   const times: number[] = [];
   let sent = 0, errors = 0;
   const started = performance.now();
@@ -312,13 +323,241 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
     if (c.job.cancelled) c.out("Control-C");
   } else {
     c.out("");
-    c.out(`--- ${ip} ping statistics ---`);
+    c.out(`--- ${target} ping statistics ---`);
     c.out(`${sent} packets transmitted, ${got} received${errors ? `, +${errors} errors` : ""}, ${loss}% packet loss, time ${Math.round(performance.now() - started)}ms`);
     if (got) {
       const mdev = Math.sqrt(times.reduce((x, t) => x + (t - avg) * (t - avg), 0) / got);
       c.out(`rtt min/avg/max/mdev = ${r3(min)}/${r3(avg)}/${r3(max)}/${r3(mdev)} ms`);
     }
   }
+}
+
+// ---- curl: HTTP, as curl says it
+
+const CURL_USAGE = [
+  "Usage: curl [options...] <url>",
+  " -d, --data <data>          HTTP POST data",
+  " -H, --header <header>      Pass custom header(s) to server",
+  " -I, --head                 Show document info only",
+  " -i, --include              Include response headers in output",
+  " -L, --location             Follow redirects",
+  " -m, --max-time <seconds>   Maximum time allowed for the transfer",
+  " -X, --request <method>     Specify request method to use",
+  " -A, --user-agent <name>    Send User-Agent <name> to server",
+  " -s, --silent               Silent mode",
+  " -v, --verbose              Make the operation more talkative",
+];
+
+/** Text to show: tabs expanded, control characters (but the newline) gone. */
+function printable(line: string): string {
+  let out = "";
+  for (const ch of line) {
+    if (ch === "\t") out += " ".repeat(8 - (out.length % 8));
+    else if (ch >= " " && ch !== "\u007f") out += ch;
+  }
+  return out;
+}
+
+/** curl's exit code and message for a failure. */
+function curlError(e: unknown, url: Url | null, ms: number): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  const where = url !== null ? `${url.host} port ${url.port}` : "";
+  if (e instanceof DnsError) return e.code === "TIMEOUT" ? `curl: (6) Could not resolve host: ${url?.host} (no answer from the DNS servers)` : `curl: (6) Could not resolve host: ${url?.host}`;
+  if (msg === "Interrupted") return "";
+  if (msg === "Connection timed out") return `curl: (28) Failed to connect to ${where} after ${Math.round(ms)} ms: Timeout was reached`;
+  if (msg.startsWith("Operation timed out")) return `curl: (28) ${msg}`;
+  if (/refused|unreachable|Unreachable/.test(msg)) return `curl: (7) Failed to connect to ${where} after ${Math.round(ms)} ms: ${msg}`;
+  if (msg.startsWith("Empty reply")) return "curl: (52) Empty reply from server";
+  if (/^Transfer closed/.test(msg)) return `curl: (18) ${msg}`;
+  if (/reset by peer|aborted/.test(msg)) return `curl: (56) Recv failure: ${msg}`;
+  if (/not supported|https:/.test(msg)) return `curl: (1) ${msg}`;
+  if (e instanceof HttpError && url === null) return `curl: (3) URL rejected: ${msg}`;
+  if (e instanceof HttpError) return `curl: (8) ${msg}`;
+  return `curl: ${msg}`;
+}
+
+async function curlCommand(a: string[], c: Ctx): Promise<void> {
+  let target: string | null = null, method: string | null = null, data: string | undefined;
+  let include = false, head = false, verbose = false, follow = false, silent = false, maxTime = Infinity, maxRedirs = 50;
+  const headers: Header[] = [];
+  for (let k = 0; k < a.length; k++) {
+    const f = a[k];
+    const val = () => {
+      if (k + 1 >= a.length) throw new Error(`option ${f}: requires parameter`);
+      return a[++k];
+    };
+    if (f === "-i" || f === "--include") include = true;
+    else if (f === "-I" || f === "--head") head = true;
+    else if (f === "-v" || f === "--verbose") verbose = true;
+    else if (f === "-L" || f === "--location") follow = true;
+    else if (f === "-s" || f === "--silent") silent = true;
+    else if (f === "-X" || f === "--request") method = val();
+    else if (f === "-d" || f === "--data") data = data === undefined ? val() : `${data}&${val()}`;
+    else if (f === "-A" || f === "--user-agent") headers.push(["User-Agent", val()]);
+    else if (f === "-m" || f === "--max-time") maxTime = Number(val()) * 1000;
+    else if (f === "--max-redirs") maxRedirs = Number(val());
+    else if (f === "-H" || f === "--header") {
+      const h = val();
+      const colon = h.indexOf(":");
+      if (colon <= 0) return c.out(`curl: option -H: bad header ${h}`, "red");
+      headers.push([h.slice(0, colon).trim(), h.slice(colon + 1).trim()]);
+    } else if (f === "-h" || f === "--help") return CURL_USAGE.forEach((l) => c.out(l));
+    else if (f.startsWith("-") && f.length > 1) return c.out(`curl: option ${f}: is unknown (curl --help)`, "red");
+    else target = f;
+  }
+  if (target === null) {
+    c.out("curl: no URL specified!", "red");
+    return c.out("curl: try 'curl --help' for more information", "red");
+  }
+  if (!(maxTime > 0)) return c.out("curl: option -m: expected a proper numerical parameter", "red");
+
+  // Ctrl+C or --max-time: the socket aborts, or (before there is one) the wait ends.
+  let sock: TcpSocket | null = null;
+  let stopWith: ((e: Error) => void) | null = null;
+  const stopped = new Promise<never>((_, reject) => (stopWith = reject));
+  stopped.catch(() => {});
+  const stop = (why: string) => {
+    sock?.abort(why);
+    stopWith?.(new Error(why));
+  };
+  c.job.stop = () => stop("Interrupted");
+  const started = performance.now();
+  if (maxTime !== Infinity) void sleep(maxTime).then(() => stop(`Operation timed out after ${Math.round(performance.now() - started)} milliseconds`));
+
+  const info = (kind: "*" | ">" | "<", text: string) => {
+    if (verbose) c.out(`${kind} ${text}`, kind === "*" ? "subtext" : kind === ">" ? "sky" : "accent");
+  };
+  let url: Url | null = null;
+  let res: HttpResponse | null = null;
+  try {
+    url = parseUrl(target);
+    for (let redirects = 0; ; redirects++) {
+      res = await Promise.race([
+        request({
+          url,
+          method: method ?? (head ? "HEAD" : data !== undefined ? "POST" : "GET"),
+          headers,
+          body: data,
+          timeout: maxTime,
+          trace: info,
+          onSocket: (s) => {
+            sock = s;
+            if (c.job.cancelled) s.abort("Interrupted");
+          },
+        }),
+        stopped,
+      ]);
+      const status = `HTTP/${res.version} ${res.status}${res.statusText ? " " + res.statusText : ""}`;
+      info("<", status);
+      for (const [k, v] of res.headers) info("<", `${k}: ${v}`);
+      info("<", "");
+      if (!verbose && (include || head)) {
+        c.out(status, "accent");
+        for (const [k, v] of res.headers) c.out(`${k}: ${v}`, "accent");
+        c.out("");
+      }
+      const location = res.header("location");
+      if (follow && location !== null && res.status >= 300 && res.status < 400) {
+        if (redirects >= maxRedirs) throw new HttpError(`Maximum (${maxRedirs}) redirects followed`);
+        res.close();
+        url = resolveUrl(url, location);
+        info("*", `Issue another request to this URL: '${formatUrl(url)}'`);
+        // 301, 302 and 303 turn a POST into a GET, as curl does.
+        if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === null)) data = undefined;
+        continue;
+      }
+      break;
+    }
+    // The body, a line at a time as it comes; a part line waits for the rest (its UTF-8 may be split).
+    const decoder = new TextDecoder();
+    let pending = new Uint8Array(0);
+    let bytesIn = 0;
+    const iter = res.body[Symbol.asyncIterator]();
+    for (;;) {
+      const next = await Promise.race([iter.next(), stopped]);
+      if (next.done) break;
+      const chunk = next.value;
+      bytesIn += chunk.length;
+      if (chunk.includes(0)) {
+        res.close();
+        c.out("Warning: Binary output can mess up your terminal. Use \"--output -\" to tell", "red");
+        c.out("Warning: curl to output it to your terminal anyway, or consider \"--output", "red");
+        c.out("Warning: <FILE>\" to save to a file.", "red");
+        return;
+      }
+      const joined = new Uint8Array(pending.length + chunk.length);
+      joined.set(pending);
+      joined.set(chunk, pending.length);
+      const lastNl = joined.lastIndexOf(10);
+      if (lastNl < 0) {
+        pending = joined;
+        continue;
+      }
+      for (const l of decoder.decode(joined.subarray(0, lastNl)).split("\n")) c.out(printable(l.replace(/\r$/, "")));
+      pending = joined.slice(lastNl + 1);
+    }
+    if (pending.length) c.out(printable(decoder.decode(pending).replace(/\r$/, "")));
+    info("*", `shutting down connection #0 (${bytesIn} bytes in ${Math.round(performance.now() - started)} ms)`);
+  } catch (e) {
+    res?.close();
+    const m = curlError(e, url, performance.now() - started);
+    if (m !== "" && !(silent && !verbose)) c.out(m, "red");
+  } finally {
+    c.job.stop = null;
+  }
+}
+
+// ---- nslookup: what the resolver says
+
+async function nslookupCommand(a: string[], c: Ctx): Promise<void> {
+  const name = a.find((x) => !x.startsWith("-"));
+  if (name === undefined) {
+    const cached = dnsCache();
+    c.out(`Servers: ${DNS_SERVERS.map(formatIp).join(", ")}`);
+    if (!cached.length) return c.out("nothing cached", "subtext");
+    for (const e of cached) c.out(`${e.name.padEnd(32)} ${e.answer}  (${e.ttl} s)`, "subtext");
+    return;
+  }
+  try {
+    const r = await dnsLookup(name);
+    const server = r.server !== 0 ? formatIp(r.server) : formatIp(DNS_SERVERS[0]);
+    if (c.classic) {
+      c.out(`Server:  ${server === "1.1.1.1" ? "one.one.one.one" : server === "8.8.8.8" ? "dns.google" : "UnKnown"}`);
+      c.out(`Address:  ${server}`);
+      c.out("");
+      c.out("Non-authoritative answer:");
+      c.out(`Name:    ${r.canonical}`);
+      c.out(`${r.addresses.length > 1 ? "Addresses" : "Address"}:  ${r.addresses.map(formatIp).join("\n          ")}`);
+      if (r.canonical !== r.name) c.out(`Aliases:  ${r.name}`);
+    } else {
+      c.out(`Server:\t\t${server}`.replace(/\t/g, "    "));
+      c.out(`Address:\t${server}#53`.replace(/\t/g, "    "));
+      c.out("");
+      c.out("Non-authoritative answer:");
+      if (r.canonical !== r.name) c.out(`${r.name}\tcanonical name = ${r.canonical}.`.replace(/\t/g, "    "));
+      for (const ip of r.addresses) {
+        c.out(`Name:\t${r.canonical}`.replace(/\t/g, "    "));
+        c.out(`Address: ${formatIp(ip)}`);
+      }
+    }
+  } catch (e) {
+    if (!(e instanceof DnsError)) throw e;
+    const server = formatIp(DNS_SERVERS[0]);
+    if (e.code === "TIMEOUT") return c.out(";; connection timed out; no servers could be reached", "red");
+    c.out(`Server:    ${server}`);
+    c.out(`Address:   ${server}#53`);
+    c.out("");
+    c.out(e.code === "NODATA" ? `*** Can't find ${name}: No answer` : `** server can't find ${name}: NXDOMAIN`, "red");
+  }
+}
+
+function netstatCommand(c: Ctx): void {
+  const conns = allConnections();
+  c.out("Proto Local Address          Foreign Address        State", "subtext");
+  for (const k of conns) c.out(`tcp   ${`${formatIp(k.localIp)}:${k.localPort}`.padEnd(22)} ${`${formatIp(k.remoteIp)}:${k.remotePort}`.padEnd(22)} ${k.describe()}`);
+  if (!conns.length) c.out("(no TCP connections)", "subtext");
+  const t = tcpStats;
+  c.out(`TCP: ${t.segsIn} segments in, ${t.segsOut} out, ${t.retransmits} retransmitted, ${t.resetsIn} resets in, ${t.resetsOut} out, ${t.badChecksum} bad checksums`, "subtext");
 }
 
 function ifconfigCommand(c: Ctx): void {
@@ -612,7 +851,10 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       physRead(0x700000000000, 32);
     },
   },
-  ping: { help: "ping 10.0.2.2: ICMP echo (-c count, -s size, -t until Ctrl+C)", run: (a, c) => pingCommand(a, c) },
+  ping: { help: "ping example.com: ICMP echo (-c count, -s size, -t until Ctrl+C)", run: (a, c) => pingCommand(a, c) },
+  curl: { help: "curl http://example.com/: HTTP (-i, -I, -v, -L, -X, -H, -d; curl --help)", run: (a, c) => curlCommand(a, c) },
+  nslookup: { help: "nslookup example.com: ask DNS (1.1.1.1, then 8.8.8.8); alone: the cache", run: (a, c) => nslookupCommand(a, c) },
+  netstat: { help: "the TCP connections and counters", run: (_a, c) => netstatCommand(c) },
   ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
   ipconfig: { help: "the network interfaces, as Windows says it (/all)", run: (a, c) => ipconfigCommand(a, c) },
   arp: {
@@ -645,9 +887,35 @@ function done(name: string, c: Ctx): void {
   if (c.classic && name !== "cls" && name !== "clear") c.out("");
 }
 
+/** The words of a command line: spaces separate them, except in '...' or "..." (where \\" is a quote). */
+function splitArgs(line: string): string[] {
+  const out: string[] = [];
+  let cur = "", inWord = false, quote: string | null = null;
+  for (let k = 0; k < line.length; k++) {
+    const ch = line[k];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else if (quote === '"' && ch === "\\" && line[k + 1] === '"') cur += line[++k];
+      else cur += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      inWord = true;
+    } else if (ch === " " || ch === "\t") {
+      if (inWord) out.push(cur);
+      cur = "";
+      inWord = false;
+    } else {
+      cur += ch;
+      inWord = true;
+    }
+  }
+  if (inWord) out.push(cur);
+  return out;
+}
+
 function run(line: string, c: Ctx, refresh: () => void): void {
   c.out(PROMPT(c.st.cwd, c.classic) + line, "subtext");
-  const words = line.trim().split(" ").filter((w) => w !== "");
+  const words = splitArgs(line);
   if (!words.length) return;
   c.st.history.push(line.trim());
   log("terminal", `$ ${line.trim()}`);

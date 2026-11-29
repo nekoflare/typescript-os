@@ -11,6 +11,7 @@ import { registerPs2 } from "./hw/ps2";
 import { waitFor } from "./hw/wait";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
 import { flushNetLog, startNet } from "./net/stack";
+import { startTcp } from "./net/tcp";
 import { desktop } from "./shell";
 import { registerHid } from "./usb/hid";
 import { registerHub } from "./usb/hub";
@@ -36,7 +37,9 @@ registerXhci();
 registerHid();
 registerHub();
 // The network stack takes every NIC its driver adds; DHCP configures them.
+// TCP is a protocol on it (sockets, net/socket.ts, are the apps' side).
 startNet();
+startTcp();
 startDhcp();
 registerE1000();
 for (const line of startDevices()) print(line);

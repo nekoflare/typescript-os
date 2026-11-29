@@ -1,0 +1,314 @@
+// An HTTP/1.1 client (RFC 9112): one request per connection, on the
+// sockets (socket.ts) and the resolver (dns.ts) like any application.
+// It sends the request line, the headers (Host, User-Agent, Accept,
+// Connection: close, Content-Length for a body) and the body; it reads the
+// status line and headers, then the body as the response frames it: by
+// Content-Length, chunked (trailers skipped), or until the server closes.
+// HEAD, 1xx, 204 and 304 have none. No TLS, so http: only; no keep-alive,
+// no compression (nothing but identity is accepted).
+//
+//   const res = await request({ url: "http://example.com/" });
+//   res.status; res.header("content-type"); await res.text();
+import { formatIp } from "./addr";
+import { lookup } from "./dns";
+import { TcpSocket } from "./socket";
+
+export const USER_AGENT = "curl/8.11.0 (jsOS)";
+
+/** A parsed http: URL. */
+export type Url = { scheme: string; host: string; port: number; path: string };
+
+export class HttpError extends Error {}
+
+/** Parses "http://host[:port][/path][?query]" ("host/path" is http:// too, as curl takes it); the fragment goes. */
+export function parseUrl(s: string): Url {
+  let rest = s.trim();
+  const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(rest);
+  const scheme = m !== null ? m[1].toLowerCase() : "http";
+  if (m !== null) rest = rest.slice(m[0].length);
+  if (scheme === "https") throw new HttpError("https: isn't supported (no TLS yet): try http://");
+  if (scheme !== "http") throw new HttpError(`Protocol "${scheme}" not supported`);
+  const hash = rest.indexOf("#");
+  if (hash >= 0) rest = rest.slice(0, hash);
+  let slash = rest.search(/[/?]/);
+  if (slash < 0) slash = rest.length;
+  let authority = rest.slice(0, slash);
+  let path = rest.slice(slash) || "/";
+  if (path.startsWith("?")) path = "/" + path;
+  // No credentials in the URL.
+  const at = authority.lastIndexOf("@");
+  if (at >= 0) authority = authority.slice(at + 1);
+  if (authority.startsWith("[")) throw new HttpError("IPv6 addresses aren't supported");
+  let host = authority;
+  let port = 80;
+  const colon = authority.lastIndexOf(":");
+  if (colon >= 0) {
+    host = authority.slice(0, colon);
+    const p = authority.slice(colon + 1);
+    if (p !== "") {
+      port = Number(p);
+      if (!/^[0-9]+$/.test(p) || port < 1 || port > 65535) throw new HttpError(`Port number was not a decimal number between 0 and 65535`);
+    }
+  }
+  if (host === "") throw new HttpError("No host part in the URL");
+  return { scheme, host: host.toLowerCase(), port, path };
+}
+
+export function formatUrl(u: Url): string {
+  return `${u.scheme}://${u.host}${u.port === 80 ? "" : `:${u.port}`}${u.path}`;
+}
+
+/** `ref` (a Location header) against `base`. */
+export function resolveUrl(base: Url, ref: string): Url {
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(ref)) return parseUrl(ref);
+  if (ref.startsWith("//")) return parseUrl(`${base.scheme}:${ref}`);
+  let path: string;
+  if (ref.startsWith("/")) path = ref;
+  else if (ref.startsWith("?")) path = base.path.replace(/\?.*$/, "") + ref;
+  else path = base.path.replace(/\?.*$/, "").replace(/[^/]*$/, "") + ref;
+  // Dot segments (RFC 3986 5.2.4).
+  const [p, q] = path.split(/(?=\?)/);
+  const out: string[] = [];
+  const segs = p.split("/");
+  segs.forEach((s, k) => {
+    if (s === "..") {
+      if (out.length > 1) out.pop();
+      if (k === segs.length - 1) out.push("");
+    } else if (s === ".") {
+      if (k === segs.length - 1) out.push("");
+    } else out.push(s);
+  });
+  return { ...base, path: (out.join("/") || "/") + (q ?? "") };
+}
+
+/** Bytes off a socket, a line or a piece at a time. */
+class Reader {
+  private buf = new Uint8Array(0);
+  private pos = 0;
+  constructor(private readonly sock: TcpSocket) {}
+
+  /** More bytes into the buffer; false at EOF. */
+  private async fill(): Promise<boolean> {
+    const b = await this.sock.read();
+    if (b === null) return false;
+    const left = this.buf.subarray(this.pos);
+    const next = new Uint8Array(left.length + b.length);
+    next.set(left);
+    next.set(b, left.length);
+    this.buf = next;
+    this.pos = 0;
+    return true;
+  }
+
+  /** A line without its CRLF (or LF), as Latin-1; null at EOF before one. */
+  async line(limit = 64 * 1024): Promise<string | null> {
+    for (;;) {
+      for (let k = this.pos; k < this.buf.length; k++) {
+        if (this.buf[k] !== 10) continue;
+        let end = k;
+        if (end > this.pos && this.buf[end - 1] === 13) end--;
+        let s = "";
+        for (let j = this.pos; j < end; j++) s += String.fromCharCode(this.buf[j]);
+        this.pos = k + 1;
+        return s;
+      }
+      if (this.buf.length - this.pos > limit) throw new HttpError("A header line is too long");
+      if (!(await this.fill())) return null;
+    }
+  }
+
+  /** Up to `max` bytes; null at EOF. */
+  async some(max: number): Promise<Uint8Array | null> {
+    if (this.pos >= this.buf.length && !(await this.fill())) return null;
+    const n = Math.min(max, this.buf.length - this.pos);
+    const out = this.buf.slice(this.pos, this.pos + n);
+    this.pos += n;
+    return out;
+  }
+}
+
+export type Header = [name: string, value: string];
+
+export type RequestOptions = {
+  url: string | Url;
+  method?: string;
+  headers?: Header[];
+  body?: Uint8Array | string;
+  /** For connecting (ms). */
+  timeout?: number;
+  /** What happens, as curl -v says it: "*" for what it does, ">" for what it sends. */
+  trace?: (kind: "*" | ">", text: string) => void;
+  /** Told the socket once there is one (to abort it: Ctrl+C). */
+  onSocket?: (s: TcpSocket) => void;
+};
+
+function headerOf(headers: Header[], name: string): string | null {
+  const n = name.toLowerCase();
+  const vs = headers.filter(([k]) => k.toLowerCase() === n).map(([, v]) => v);
+  return vs.length ? vs.join(", ") : null;
+}
+
+export class HttpResponse {
+  constructor(
+    readonly url: Url,
+    readonly version: string,
+    readonly status: number,
+    readonly statusText: string,
+    readonly headers: Header[],
+    readonly body: AsyncIterable<Uint8Array>,
+    private readonly sock: TcpSocket,
+  ) {}
+
+  /** A header's value (several are joined with ", "); null if there is none. */
+  header(name: string): string | null {
+    return headerOf(this.headers, name);
+  }
+
+  async bytes(): Promise<Uint8Array> {
+    const parts: Uint8Array[] = [];
+    let n = 0;
+    for await (const b of this.body) {
+      parts.push(b);
+      n += b.length;
+    }
+    const out = new Uint8Array(n);
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  }
+
+  async text(): Promise<string> {
+    return new TextDecoder().decode(await this.bytes());
+  }
+
+  /** Done with it before the body's end: the connection is dropped. */
+  close(): void {
+    this.sock.abort("Response closed");
+  }
+}
+
+/** Sends a request and reads the response's head; the body comes as `body` is read. */
+export async function request(opts: RequestOptions): Promise<HttpResponse> {
+  const url = typeof opts.url === "string" ? parseUrl(opts.url) : opts.url;
+  const method = (opts.method ?? (opts.body !== undefined ? "POST" : "GET")).toUpperCase();
+  const trace = opts.trace ?? (() => {});
+
+  const answer = await lookup(url.host);
+  const ip = answer.addresses[0];
+  if (answer.server !== 0) trace("*", `Host ${url.host}:${url.port} was resolved.`);
+  if (answer.server !== 0) trace("*", `IPv4: ${answer.addresses.map(formatIp).join(", ")}`);
+  trace("*", `  Trying ${formatIp(ip)}:${url.port}...`);
+  const sock = await TcpSocket.connect(ip, url.port, { timeout: opts.timeout });
+  opts.onSocket?.(sock);
+  trace("*", `Connected to ${url.host} (${formatIp(ip)}) port ${url.port}`);
+
+  const body = typeof opts.body === "string" ? new TextEncoder().encode(opts.body) : opts.body;
+  const given = opts.headers ?? [];
+  const has = (n: string) => given.some(([k]) => k.toLowerCase() === n);
+  const headers: Header[] = [];
+  // Given headers replace the defaults; an empty value removes one (as curl -H "Accept:").
+  if (!has("host")) headers.push(["Host", url.port === 80 ? url.host : `${url.host}:${url.port}`]);
+  if (!has("user-agent")) headers.push(["User-Agent", USER_AGENT]);
+  if (!has("accept")) headers.push(["Accept", "*/*"]);
+  if (!has("connection")) headers.push(["Connection", "close"]);
+  if (body !== undefined && !has("content-length")) headers.push(["Content-Length", String(body.length)]);
+  if (body !== undefined && !has("content-type")) headers.push(["Content-Type", "application/x-www-form-urlencoded"]);
+  for (const [k, v] of given) if (v !== "") headers.push([k, v]);
+
+  const lines = [`${method} ${url.path} HTTP/1.1`, ...headers.map(([k, v]) => `${k}: ${v}`)];
+  for (const l of lines) trace(">", l);
+  trace(">", "");
+  // The head is ASCII (Latin-1 at most): a byte per character.
+  const head = lines.join("\r\n") + "\r\n\r\n";
+  const headBytes = new Uint8Array(head.length);
+  for (let k = 0; k < head.length; k++) headBytes[k] = head.charCodeAt(k) & 255;
+  await sock.write(headBytes);
+  if (body !== undefined) await sock.write(body);
+
+  const r = new Reader(sock);
+  // The status line; 1xx responses (100 Continue) come before the real one.
+  for (;;) {
+    const status = await r.line();
+    if (status === null) throw new HttpError("Empty reply from server");
+    const m = /^HTTP\/(\d\.\d) (\d{3})(?: (.*))?$/.exec(status);
+    if (m === null) throw new HttpError(`Unsupported HTTP response: ${status.slice(0, 80)}`);
+    const code = Number(m[2]);
+    const respHeaders: Header[] = [];
+    for (;;) {
+      const l = await r.line();
+      if (l === null) throw new HttpError("The connection closed in the headers");
+      if (l === "") break;
+      // A folded line continues the one before it (obsolete, but allowed to be read).
+      if ((l.startsWith(" ") || l.startsWith("\t")) && respHeaders.length) {
+        respHeaders[respHeaders.length - 1][1] += " " + l.trim();
+        continue;
+      }
+      const c = l.indexOf(":");
+      if (c <= 0) throw new HttpError(`A bad header line: ${l.slice(0, 80)}`);
+      respHeaders.push([l.slice(0, c), l.slice(c + 1).trim()]);
+    }
+    if (code >= 100 && code < 200 && code !== 101) continue;
+    const noBody = method === "HEAD" || code === 204 || code === 304 || (code >= 100 && code < 200);
+    const te = (headerOf(respHeaders, "transfer-encoding") ?? "").toLowerCase();
+    const cl = headerOf(respHeaders, "content-length");
+    let reader: AsyncIterable<Uint8Array>;
+    if (noBody) reader = emptyBody();
+    else if (te.split(",").some((t) => t.trim() === "chunked")) reader = chunked(r);
+    else if (cl !== null) {
+      const n = Number(cl.split(",")[0].trim());
+      if (!Number.isInteger(n) || n < 0) throw new HttpError(`A bad Content-Length: ${cl}`);
+      reader = sized(r, n);
+    } else reader = untilClose(r);
+    return new HttpResponse(url, m[1], code, m[3] ?? "", respHeaders, closing(reader, sock), sock);
+  }
+}
+
+async function* emptyBody(): AsyncGenerator<Uint8Array> {}
+
+async function* sized(r: Reader, n: number): AsyncGenerator<Uint8Array> {
+  while (n > 0) {
+    const b = await r.some(n);
+    if (b === null) throw new HttpError(`Transfer closed with ${n} bytes remaining to read`);
+    n -= b.length;
+    yield b;
+  }
+}
+
+async function* untilClose(r: Reader): AsyncGenerator<Uint8Array> {
+  for (;;) {
+    const b = await r.some(64 * 1024);
+    if (b === null) return;
+    yield b;
+  }
+}
+
+async function* chunked(r: Reader): AsyncGenerator<Uint8Array> {
+  for (;;) {
+    const sizeLine = await r.line();
+    if (sizeLine === null) throw new HttpError("Transfer closed in a chunk's size");
+    const hex = sizeLine.split(";")[0].trim();
+    if (!/^[0-9a-fA-F]+$/.test(hex)) throw new HttpError(`A bad chunk size: ${sizeLine.slice(0, 40)}`);
+    const n = parseInt(hex, 16);
+    if (n === 0) {
+      // Trailers, up to the empty line.
+      for (;;) {
+        const t = await r.line();
+        if (t === null || t === "") return;
+      }
+    }
+    yield* sized(r, n);
+    if ((await r.line()) !== "") throw new HttpError("A chunk didn't end with CRLF");
+  }
+}
+
+/** The body, and the connection closed after it (or after a failure). */
+async function* closing(body: AsyncIterable<Uint8Array>, sock: TcpSocket): AsyncGenerator<Uint8Array> {
+  try {
+    yield* body;
+  } finally {
+    sock.close();
+  }
+}

@@ -15,6 +15,8 @@
 // - ICMP: answers echo requests; echo replies, unreachables and time
 //   exceeded go to ping().
 // - UDP: ports bound with udpBind; checksums checked when there are.
+// - Other protocols (TCP: tcp.ts) register with ipProtocol and get their
+//   packets and the ICMP errors about the packets they sent.
 //
 // Headers are restructure Structs (packets.ts).
 import { print, timeNow } from "jsos:intrinsics";
@@ -45,8 +47,8 @@ import {
   icmp,
   icmpEcho,
   ipv4,
+  pseudoChecksum,
   udp,
-  udpPseudo,
 } from "./packets";
 
 const BROADCAST_MAC = new Uint8Array([255, 255, 255, 255, 255, 255]);
@@ -253,9 +255,23 @@ function ipInput(i: Iface, packet: Uint8Array): void {
   const payload = packet.subarray(ihl, h.totalLength);
   if (h.protocol === IP_ICMP) icmpInput(i, h, payload);
   else if (h.protocol === IP_UDP) udpInput(i, h, payload);
+  else protocols.get(h.protocol)?.input(i, h, payload);
 }
 
-type IpHeader = ReturnType<typeof ipv4.fromBuffer>;
+export type IpHeader = ReturnType<typeof ipv4.fromBuffer>;
+
+/** A transport protocol above IP: its packets, and ICMP errors about the ones it sent (the original header and the first bytes of its payload). */
+export type IpProtocol = {
+  input: (i: Iface, h: IpHeader, payload: Uint8Array) => void;
+  error?: (orig: IpHeader, head: Uint8Array, message: string, from: number) => void;
+};
+const protocols = new Map<number, IpProtocol>();
+
+/** Takes the packets of IP protocol `protocol` (6: TCP). */
+export function ipProtocol(protocol: number, p: IpProtocol): void {
+  if (protocol === IP_ICMP || protocol === IP_UDP || protocols.has(protocol)) throw new Error(`IP protocol ${protocol} is taken`);
+  protocols.set(protocol, p);
+}
 
 // ---------------------------------------------------------------- ICMP
 
@@ -297,13 +313,18 @@ function icmpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
     const orig = payload.subarray(8);
     if (orig.length < IP_HEADER + 8) return;
     const oh = ipv4.fromBuffer(orig);
-    if (oh.protocol !== IP_ICMP) return;
+    const message = m.type === ICMP_TIME_EXCEEDED ? "Time to live exceeded" : (UNREACHABLE[m.code] ?? `Destination Unreachable (code ${m.code})`);
+    if (oh.protocol !== IP_ICMP) {
+      const ihl = (oh.versionIhl & 15) * 4;
+      if (oh.protocol === IP_UDP) udpError(oh, orig.subarray(ihl), message, h.src);
+      else protocols.get(oh.protocol)?.error?.(oh, orig.subarray(ihl), message, h.src);
+      return;
+    }
     const oe = decodeWhole(icmpEcho, orig.subarray((oh.versionIhl & 15) * 4, (oh.versionIhl & 15) * 4 + 8));
     const key = (oe.id << 16) | oe.seq;
     const w = pings.get(key);
     if (w === undefined) return;
     pings.delete(key);
-    const message = m.type === ICMP_TIME_EXCEEDED ? "Time to live exceeded" : (UNREACHABLE[m.code] ?? `Destination Unreachable (code ${m.code})`);
     w.resolve({ kind: "error", from: h.src, message });
   }
 }
@@ -345,12 +366,25 @@ export async function ping(dst: number, id: number, seq: number, size = 56, time
 
 /** Where a datagram came from, and the interface it came in on. */
 export type UdpSource = { iface: Iface; src: number; srcPort: number; dst: number };
-const ports = new Map<number, (data: Uint8Array, from: UdpSource) => void>();
+/** An ICMP error about a datagram sent from a port: to whom it went and what was said. */
+export type UdpError = { dst: number; dstPort: number; message: string; from: number };
+type UdpPort = { handler: (data: Uint8Array, from: UdpSource) => void; error?: (e: UdpError) => void };
+const ports = new Map<number, UdpPort>();
 
-/** Takes datagrams to `port` (from any interface). Throws if it's taken. */
-export function udpBind(port: number, handler: (data: Uint8Array, from: UdpSource) => void): void {
+/** Takes datagrams to `port` (from any interface), and the ICMP errors about those it sent. Throws if it's taken. */
+export function udpBind(port: number, handler: (data: Uint8Array, from: UdpSource) => void, error?: (e: UdpError) => void): void {
   if (ports.has(port)) throw new Error(`UDP port ${port} is in use`);
-  ports.set(port, handler);
+  ports.set(port, { handler, error });
+}
+
+export function udpBound(port: number): boolean {
+  return ports.has(port);
+}
+
+function udpError(oh: IpHeader, head: Uint8Array, message: string, from: number): void {
+  if (head.length < 8) return;
+  const d = udp.fromBuffer(head.subarray(0, 8));
+  ports.get(d.srcPort)?.error?.({ dst: oh.dst, dstPort: d.dstPort, message, from });
 }
 
 export function udpUnbind(port: number): void {
@@ -358,8 +392,7 @@ export function udpUnbind(port: number): void {
 }
 
 function udpChecksum(src: number, dst: number, segment: Uint8Array): number {
-  const pseudo = udpPseudo.toBuffer({ src, dst, zero: 0, protocol: IP_UDP, length: segment.length });
-  const c = checksum(pseudo, segment);
+  const c = pseudoChecksum(src, dst, IP_UDP, segment);
   return c === 0 ? 0xffff : c;
 }
 
@@ -378,11 +411,11 @@ function udpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
   const d = udp.fromBuffer(payload);
   if (d.length < 8 || d.length > payload.length) return void i.stats.ipDropped++;
   const segment = payload.subarray(0, d.length);
-  if (d.checksum !== 0 && checksum(udpPseudo.toBuffer({ src: h.src, dst: h.dst, zero: 0, protocol: IP_UDP, length: d.length }), segment) !== 0) return void i.stats.ipDropped++;
+  if (d.checksum !== 0 && pseudoChecksum(h.src, h.dst, IP_UDP, segment) !== 0) return void i.stats.ipDropped++;
   i.stats.udpIn++;
-  const handler = ports.get(d.dstPort);
-  if (handler === undefined) return void i.stats.udpNoPort++;
-  handler(d.data, { iface: i, src: h.src, srcPort: d.srcPort, dst: h.dst });
+  const port = ports.get(d.dstPort);
+  if (port === undefined) return void i.stats.udpNoPort++;
+  port.handler(d.data, { iface: i, src: h.src, srcPort: d.srcPort, dst: h.dst });
 }
 
 // ---------------------------------------------------------------- interfaces
