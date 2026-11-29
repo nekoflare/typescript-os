@@ -47,7 +47,7 @@ declare module "jsos:intrinsics" {
   export function fontInfo(font: number, size: number, out: Float64Array): void;
   /** 1 if the strings, as one paragraph, read right to left. */
   export function fontDirection(texts: string[]): number;
-  /** Shapes [text, face, size, ...] in visual order: out[0] the width, then glyph, face, size, part, x, dx, dy per glyph; the glyph count, or minus the length out needs. */
+  /** Shapes [text, face, size, ...] in visual order: out[0] the width, then glyph, face, size, part, x, dx, dy, advance per glyph; the glyph count, or minus the length out needs. */
   export function fontShape(parts: (string | number)[], rtl: number, out: Float64Array): number;
   /** A glyph's coverage at `size`, shifted right sub/4 px; box gets its offset from the pen and size (x, y, w, h); null without pixels. */
   export function fontRasterize(face: number, glyph: number, size: number, sub: number, box: Int32Array): Uint8Array | null;

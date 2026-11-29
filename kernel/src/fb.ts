@@ -2,9 +2,10 @@
 //
 // The drawing state is here: what drawing goes to (the back buffer, or a
 // surface: an offscreen image in a Uint32Array) and the clip rectangle, both
-// told to platform/fb.c, which draws text into the same pixels. Everything
-// but text (font.c) is drawn here: fills,
-// gradients, antialiased rounded shapes, shadows, icons and compositing,
+// told to platform/fb.c, which still draws the pointer into the same
+// pixels. Everything is drawn here: fills, text (glyphs from ./text,
+// which platform/font.c shapes and rasterizes), gradients, antialiased
+// rounded shapes, shadows, icons and compositing,
 // written in the number-and-typed-array style the compiler turns into tight
 // loops (compiler/src/codegen/typed.rs; the pixel loops take their buffers
 // and numbers as parameters, and inline their color math rather than call).
@@ -15,16 +16,13 @@ import {
   fbDirty,
   fbHeight,
   fbIconFile,
-  fbLineHeight,
   fbPresent,
   fbTarget,
-  fbText,
-  fbTextDirection,
-  fbTextLine,
-  fbTextWidth,
   fbTouch,
   fbWidth,
 } from "jsos:intrinsics";
+import { glyph, isPixelFace, metrics, paragraphRtl, shape, textSize } from "./text";
+import type { Shaped } from "./text";
 
 /** The font size (pixels per em) text gets by default. */
 export const DEFAULT_FONT_SIZE = 16;
@@ -54,19 +52,6 @@ export function screen(): Screen | null {
   return width === 0 ? null : { width, height: fbHeight() };
 }
 
-/** Draws a line of text (top at y); returns the x the pen ended up at. */
-export const text = fbText;
-/** How far `text` would advance the pen. */
-export const textWidth = fbTextWidth;
-export const lineHeight = fbLineHeight;
-/** Whether `s` is a right-to-left paragraph (its first strong character is). */
-export const isRtl = (s: string): boolean => fbTextDirection(s) === 1;
-/**
- * Draws a line of a paragraph made of differently styled pieces,
- * [text, fg, bg, font, ...], shaped and bidi-reordered together;
- * right-to-left lines align to the right of `width`.
- */
-export const textLine = fbTextLine;
 export const present = fbPresent;
 
 // ---------------------------------------------------------------- state
@@ -996,4 +981,169 @@ export function frameApply(t: FrameTile, x: number, y: number, w: number, h: num
     put(X + W - 1, py);
   }
   touched(rx0, ry0, rx1, ry1);
+}
+
+// ---------------------------------------------------------------- text
+
+/** A font number as the text functions take it: 0 (sans) for anything but 0-23. */
+function fontNumber(f: unknown): number {
+  if (f === undefined) return 0;
+  const d = +(f as number);
+  return d >= 0 && d < 24 ? Math.trunc(d) : 0;
+}
+
+/** ToNumber, NaN as 0, clamped to +-1e9. */
+function position(v: number): number {
+  const d = +v;
+  if (d !== d) return 0;
+  return d < -1e9 ? -1e9 : d > 1e9 ? 1e9 : d;
+}
+
+function blendRows(
+  px: Uint32Array,
+  stride: number,
+  mask: Uint8Array,
+  mw: number,
+  mx: number,
+  my: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  color: number,
+): void {
+  const fr = (color >>> 16) & 255;
+  const fg = (color >>> 8) & 255;
+  const fb = color & 255;
+  for (let y = y0; y < y1; y++) {
+    const row = y * stride;
+    const m = (y - my) * mw - mx;
+    for (let x = x0; x < x1; x++) {
+      const a = mask[m + x];
+      if (a === 0) continue;
+      if (a === 255) {
+        px[row + x] = color;
+        continue;
+      }
+      // v / 255 rounded, as integers: (t + (t >> 8) + 1) >> 8 is t / 255
+      // floored for every t up to 255 * 255 + 127.
+      const c = px[row + x];
+      const na = 255 - a;
+      let t = 255 * a + (c >>> 24) * na + 127;
+      const al = (t + (t >> 8) + 1) >> 8;
+      t = fr * a + ((c >>> 16) & 255) * na + 127;
+      const r = (t + (t >> 8) + 1) >> 8;
+      t = fg * a + ((c >>> 8) & 255) * na + 127;
+      const g = (t + (t >> 8) + 1) >> 8;
+      t = fb * a + (c & 255) * na + 127;
+      const b = (t + (t >> 8) + 1) >> 8;
+      px[row + x] = (al << 24) | (r << 16) | (g << 8) | b;
+    }
+  }
+}
+
+/** Blends coverage `mask` (w x h) in color 0xRRGGBB with its top left at screen (x, y), clipped. */
+function blendMask(x: number, y: number, mask: Uint8Array, w: number, h: number, color: number): void {
+  const left = x - ox;
+  const top = y - oy;
+  const x0 = left < cx0 ? cx0 : left;
+  const y0 = top < cy0 ? cy0 : top;
+  const x1 = left + w > cx1 ? cx1 : left + w;
+  const y1 = top + h > cy1 ? cy1 : top + h;
+  if (x0 >= x1 || y0 >= y1) return;
+  blendRows(pixels, tw, mask, w, left, top, x0, y0, x1, y1, (color & 0xffffff) | OPAQUE);
+  touched(x0, y0, x1, y1);
+}
+
+/**
+ * Draws a shaped line with its start at x and top at y, the line box being
+ * in `lineFont`: each part's background (undefined: none) fills the line
+ * box behind its glyphs, which sit on the box's baseline in the part's color.
+ */
+function drawShaped(line: Shaped, x: number, y: number, lineFont: number, size: number, fgs: number[], bgs: (number | undefined)[]): void {
+  const m = metrics(lineFont, size);
+  const baseline = y + m.baseline;
+  const g = line.glyphs;
+  for (let i = 0; i < line.count; i++) {
+    const o = 1 + 8 * i;
+    const bg = bgs[g[o + 3]];
+    if (bg === undefined || g[o + 7] <= 0) continue;
+    const x0 = Math.floor(x + g[o + 4]);
+    fill(x0, y, Math.ceil(x + g[o + 4] + g[o + 7]) - x0, m.lineHeight, bg);
+  }
+  for (let i = 0; i < line.count; i++) {
+    const o = 1 + 8 * i;
+    const face = g[o + 1];
+    let gx = x + g[o + 4] + g[o + 5];
+    if (isPixelFace(face)) gx = Math.floor(gx + 0.5); // on whole pixels, as drawn
+    const px = Math.floor(gx);
+    const gl = glyph(face, g[o], g[o + 2], Math.trunc((gx - px) * 4));
+    if (gl.coverage === null) continue;
+    const gy = baseline - Math.floor(Math.fround(g[o + 6] + 0.5));
+    blendMask(px + gl.x, gy + gl.y, gl.coverage, gl.w, gl.h, fgs[g[o + 3]]);
+  }
+}
+
+/** Draws a line of text (top at y; with bg, its line box filled behind it first); returns the x the pen ended up at. */
+export function text(x: number, y: number, s: unknown, fg: number, bg?: number, size?: number, f?: number): number {
+  const px = position(x);
+  const sz = textSize(size);
+  const fn = fontNumber(f);
+  if (metrics(0, sz).face < 0) return px;
+  const str = String(s);
+  const line = shape([str], [fn], sz, paragraphRtl([str]));
+  drawShaped(line, px, Math.trunc(position(y)), fn, sz, [(fg >>> 0) & 0xffffff], [bg === undefined ? undefined : (bg >>> 0) & 0xffffff]);
+  return px + line.width;
+}
+
+/** How far `text` would advance the pen. */
+export function textWidth(s: unknown, size?: number, f?: number): number {
+  const sz = textSize(size);
+  if (metrics(0, sz).face < 0) return 0;
+  const str = String(s);
+  return shape([str], [fontNumber(f)], sz, paragraphRtl([str])).width;
+}
+
+/** The height of a line of text, in whole pixels. */
+export function lineHeight(size?: number, f?: number): number {
+  return metrics(fontNumber(f), textSize(size)).lineHeight;
+}
+
+/** Whether `s` is a right-to-left paragraph (its first strong character is). */
+export function isRtl(s: string): boolean {
+  return paragraphRtl([String(s)]);
+}
+
+/**
+ * Draws a line of a paragraph made of differently styled pieces,
+ * [text, fg, bg, font, ...] (bg undefined for none; pieces whose text isn't
+ * a string are left out), shaped and bidi-reordered together in a paragraph
+ * of direction `rtl` (undefined: the line's own); right-to-left lines align
+ * to the right of `width`. The line box is that of `lineFont`.
+ */
+export function textLine(x: number, y: number, width: number, parts: unknown[], size?: number, lineFont?: number, rtl?: boolean): void {
+  const sz = textSize(size);
+  if (metrics(0, sz).face < 0 || !Array.isArray(parts)) return;
+  const texts: string[] = [];
+  const fonts: number[] = [];
+  const fgs: number[] = [];
+  const bgs: (number | undefined)[] = [];
+  const n = Math.floor(parts.length / 4);
+  for (let k = 0; k < n; k++) {
+    const i = 4 * k;
+    const t = parts[i];
+    if (typeof t !== "string") continue;
+    texts.push(t);
+    fgs.push(((parts[i + 1] as number) >>> 0) & 0xffffff);
+    const bg = parts[i + 2];
+    bgs.push(bg === undefined ? undefined : ((bg as number) >>> 0) & 0xffffff);
+    fonts.push(fontNumber(parts[i + 3]));
+  }
+  if (!texts.length) return;
+  const r = rtl === undefined ? paragraphRtl(texts) : !!rtl;
+  const line = shape(texts, fonts, sz, r);
+  let px = position(x);
+  const w = position(width);
+  if (r && line.width < w) px += w - line.width;
+  drawShaped(line, px, Math.trunc(position(y)), fontNumber(lineFont), sz, fgs, bgs);
 }

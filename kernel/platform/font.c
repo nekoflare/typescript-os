@@ -701,23 +701,24 @@ jsval jsos_intrinsic_fontDirection(jsval vtexts) {
 // fontShape(parts, rtl, out): shapes the parts ([text, face, size, ...],
 // logical order; pieces in a row with the same face and size join) and lays
 // them out in visual order with paragraph direction rtl (0 or 1). Writes the
-// line's width to out[0], then 7 numbers a glyph: glyph id, face, size, the
+// line's width to out[0], then 8 numbers a glyph: glyph id, face, size, the
 // part it came from, its pen position from the line's start, its offset
-// from the pen (x, and y up). Returns the glyph count, or minus the length
+// from the pen (x, and y up), its advance. Returns the glyph count, or minus the length
 // out needs if it's too short. out is a Float64Array.
 jsval jsos_intrinsic_fontShape(jsval vparts, jsval vrtl, jsval vout) {
   if (!jsos_is_typed_array(vout) || jsos_slots(vout)[TA_KIND] != JSOS_TA_FLOAT64)
     jsos_throw_message("TypeError: fontShape: out must be a Float64Array");
   size_t k = parts_from(vparts);
   double width = k ? shape(parts, k, jsos_truthy(vrtl)) : 0;
-  size_t n = k ? glyph_count : 0, need = 1 + 7 * n;
+  size_t n = k ? glyph_count : 0, need = 1 + 8 * n;
   if (jsos_ta_length(vout) < need) return js_from_double(-(double)need);
   double *out = jsos_ta_data(vout);
   out[0] = width;
   for (size_t i = 0; i < n; i++) {
     const placed *g = &glyphs[i];
-    double *o = out + 1 + 7 * i;
+    double *o = out + 1 + 8 * i;
     o[0] = g->glyph, o[1] = g->face, o[2] = g->size, o[3] = g->part, o[4] = g->x, o[5] = g->dx, o[6] = g->dy;
+    o[7] = g->advance;
   }
   return js_from_double((double)n);
 }
