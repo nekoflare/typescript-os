@@ -66,6 +66,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fontShape", 3),
     ("fontRasterize", 5),
     ("fbPresent", 0),
+    ("fbAttach", 4),
     ("fbCursor", 2),
     ("fbCursorImage", 5),
     ("fbBackBuffer", 0),

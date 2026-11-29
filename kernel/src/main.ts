@@ -8,6 +8,8 @@ import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startGic, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
 import { registerE1000 } from "./hw/e1000";
+import { registerFwCfg } from "./hw/fwcfg";
+import { startRamfb } from "./hw/ramfb";
 import { registerHda } from "./hw/hda";
 import { registerPs2 } from "./hw/ps2";
 import { waitFor } from "./hw/wait";
@@ -50,6 +52,7 @@ startNet();
 startTcp();
 startDhcp();
 registerE1000();
+registerFwCfg();
 // The audio stack takes every PCM output its driver adds (a mixer each;
 // streams, aud/stream.ts, are the apps' side).
 startAudio();
@@ -61,5 +64,9 @@ if (!settleDevices(5000)) print("devices: some drivers are still starting");
 waitFor(dhcpSettled(), 5000);
 flushNetLog();
 flushAudioLog();
+// QEMU's ramfb, when nothing gave a framebuffer (aarch64 virt by the Linux
+// protocol); limine.conf's size.
+const ramfb = startRamfb(1280, 800);
+if (ramfb !== null) print(ramfb);
 // Last: interactive, it never returns.
 desktop();

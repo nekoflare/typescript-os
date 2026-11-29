@@ -33,6 +33,8 @@ declare module "jsos:intrinsics" {
   export function soundFile(id: number): Uint8Array | undefined;
   /** Copies what was drawn since the last present to the screen. */
   export function fbPresent(): void;
+  /** A display driver's XRGB8888 framebuffer (rows `pitch` bytes apart, at physical `phys`, in RAM) as the screen: false if there is one already. fb.ts's refreshScreen picks it up. */
+  export function fbAttach(phys: number, width: number, height: number, pitch: number): boolean;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
   export function layoutNew(text: boolean): number;
   export function layoutFree(node: number): void;

@@ -1,5 +1,7 @@
 // Framebuffer: the linear framebuffer the bootloader set up (jsos_boot.fb;
-// with Limine, limine.conf picks the mode), drawn through a back buffer. The jsos_intrinsic_fb* functions are
+// with Limine, limine.conf picks the mode), or the one a TypeScript display
+// driver set up and attached (fbAttach: QEMU's ramfb, src/hw/ramfb.ts),
+// drawn through a back buffer. The jsos_intrinsic_fb* functions are
 // kernel internals for the kernel's own TypeScript (kernel/src/fb.ts wraps
 // them). All drawing is fb.ts's, into the back buffer (fbBackBuffer shows it
 // to JS as a Uint32Array over the same memory) or its own surfaces; it
@@ -19,6 +21,7 @@
 #include "../../runtime/src/value.h"
 #include "fb.h"
 #include "bootinfo.h"
+#include "hw.h"
 
 
 static uint8_t *screen;  // 0 if there is no usable framebuffer
@@ -40,21 +43,40 @@ static int32_t dirty[4];
 
 static void build_cursor(void);
 
+// The screen from here on: `phys` (in the direct map), 32 bits a pixel,
+// channels at these shifts.
+static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, uint8_t rs, uint8_t gs, uint8_t bs) {
+  size_t bytes = ((size_t)w * h * 4 + 4095) & ~(size_t)4095;
+  back = jsos_platform_alloc(bytes, 4096);
+  if (!back) jsos_trap("out of memory (framebuffer back buffer)");
+  screen = (uint8_t *)(phys + jsos_boot.hhdm);
+  width = (int)w;
+  height = (int)h;
+  pitch = row_bytes;
+  r_shift = rs, g_shift = gs, b_shift = bs;
+  native = r_shift == 16 && g_shift == 8 && b_shift == 0;
+  build_cursor();
+}
+
 void jsos_fb_init(void) {
   const typeof(jsos_boot.fb) *f = &jsos_boot.fb;
   if (!f->phys) return;
   // 32-bit RGB with 8-bit channels only; anything else is left alone.
   if (f->bpp != 32 || !f->memory_rgb || f->red_size != 8 || f->green_size != 8 || f->blue_size != 8) return;
-  size_t bytes = ((size_t)f->width * f->height * 4 + 4095) & ~(size_t)4095;
-  back = jsos_platform_alloc(bytes, 4096);
-  if (!back) jsos_trap("out of memory (framebuffer back buffer)");
-  screen = (uint8_t *)(f->phys + jsos_boot.hhdm);
-  width = (int)f->width;
-  height = (int)f->height;
-  pitch = f->pitch;
-  r_shift = f->red_shift, g_shift = f->green_shift, b_shift = f->blue_shift;
-  native = r_shift == 16 && g_shift == 8 && b_shift == 0;
-  build_cursor();
+  attach(f->phys, (uint32_t)f->width, (uint32_t)f->height, f->pitch, f->red_shift, f->green_shift, f->blue_shift);
+}
+
+// fbAttach(phys, width, height, pitch): a display driver's framebuffer,
+// XRGB8888 (0x00RRGGBB) rows `pitch` bytes apart at physical `phys`, in
+// RAM (the direct map has it), as the screen: true, or false if there is
+// one already (the bootloader's) or it's unusable. fb.ts's refreshScreen
+// picks it up.
+jsval jsos_intrinsic_fbAttach(jsval vphys, jsval vw, jsval vh, jsval vpitch) {
+  uint64_t phys = jsos_to_phys(vphys);
+  uint32_t w = jsos_to_uint32(vw), h = jsos_to_uint32(vh), p = jsos_to_uint32(vpitch);
+  if (screen || !w || !h || w > 16384 || h > 16384 || p < w * 4) return JS_FALSE;
+  attach(phys, w, h, p, 16, 8, 0);
+  return JS_TRUE;
 }
 
 // ToNumber, truncated and clamped to what pixel coordinates need.

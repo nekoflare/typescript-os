@@ -157,6 +157,18 @@ export function resizeScreen(scr: Screen, s: Surface): void {
   if (scr === current) setScreen(scr);
 }
 
+/**
+ * Picks up the framebuffer a display driver attached (fbAttach: src/hw/
+ * ramfb.ts) after this module started without one: the framebuffer's
+ * screen gets its size and back buffer (and is drawn on again if current).
+ */
+export function refreshScreen(): void {
+  fbScreen.width = fbWidth();
+  fbScreen.height = fbHeight();
+  fbScreen.pixels = fbBackBuffer() ?? new Uint32Array(0);
+  if (current === fbScreen) setScreen(fbScreen);
+}
+
 /** Drew in [x0, x1) x [y0, y1) of the target: on the back buffer, that waits to be presented. */
 function touched(x0: number, y0: number, x1: number, y1: number): void {
   if (!onScreen) return;

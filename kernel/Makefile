@@ -338,13 +338,16 @@ image: $(B)/Image
 run-image: $(B)/Image
 	$(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -serial stdio
 
-# The Image's boot without a display, to its end: virt has no
-# isa-debug-exit, so the kernel ends QEMU by semihosting (opt/jsos/exit),
-# with status 1 when jsos_main returns, as on x86-64. No expected log yet:
-# it prints what it said.
+# The Image's boot without a display, through the scripted desktop session
+# (ramfb gives it a screen) to its end: virt has no isa-debug-exit, so the
+# kernel ends QEMU by semihosting (opt/jsos/exit), with status 1 when
+# jsos_main returns, as on x86-64. No expected log of its own yet (the
+# hardware lines differ from test.expected's): it prints what it said. TCG
+# takes about 90 s.
 test-image: $(B)/Image
-	timeout 120 $(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -display none -semihosting \
-		-fw_cfg name=opt/jsos/exit,string=semihosting -serial file:$(B)/serial-image.txt; \
+	timeout 300 $(QEMU) $(QEMUFLAGS) $(QEMU_IMAGE) -display none -semihosting \
+		-fw_cfg name=opt/jsos/exit,string=semihosting -fw_cfg name=opt/jsos/script,string=1 \
+		-serial file:$(B)/serial-image.txt; \
 		status=$$?; cat $(B)/serial-image.txt; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; exit 1; }
 endif
 
