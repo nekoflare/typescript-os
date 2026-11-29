@@ -2653,8 +2653,9 @@ impl<'s> Compiler<'s> {
             }
         }
         // A pure loop calling inline Math: a copy without the guards, for
-        // when Math is as the runtime made it (purity.rs).
-        if !cx.math_unguarded && cx.pending_labels.is_empty() && self.math_pure_loop(cx, s) {
+        // when Math is as the runtime made it (purity.rs). Not inside a rare
+        // copy of another loop: copies of copies grow exponentially with depth.
+        if !cx.math_unguarded && !cx.no_loop_versions && cx.pending_labels.is_empty() && self.math_pure_loop(cx, s) {
             let fast = cx.fb.label("for.pristine");
             let slow = cx.fb.label("for.guarded");
             let done = cx.fb.label("for.after");
@@ -2674,7 +2675,12 @@ impl<'s> Compiler<'s> {
             let budget_fast = cx.inlined;
             cx.inlined = budget_start;
             cx.fb.block(&slow);
-            self.for_after_init(cx, s, &per_iteration)?;
+            // The rare copy (something changed Math): loops inside it, and
+            // this one, aren't versioned again.
+            let outer = std::mem::replace(&mut cx.no_loop_versions, true);
+            let r = self.for_after_init(cx, s, &per_iteration);
+            cx.no_loop_versions = outer;
+            r?;
             cx.inlined = cx.inlined.max(budget_fast);
             if !cx.fb.is_terminated() {
                 cx.fb.terminate(&format!("br label %{done}"));
