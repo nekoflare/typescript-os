@@ -29,6 +29,9 @@ static inline int has_elems(jsval o) {
   return c == JSOS_CLASS_ARRAY || c == JSOS_CLASS_ARGUMENTS;
 }
 static inline int is_accessor(jsval v) { return js_is_object(v) && class_of(v) == JSOS_CLASS_ACCESSOR; }
+// The object's integrity flags (gc.h, JSOS_CELL_NOT_EXTENSIBLE ...).
+static inline uint16_t integrity(jsval o) { return js_as_cell(o)->flags; }
+static inline int extensible(jsval o) { return !(integrity(o) & JSOS_CELL_NOT_EXTENSIBLE); }
 
 // Called before anything changes object o's own properties: inline Math
 // functions in compiled code are only right while Math is untouched.
@@ -185,16 +188,35 @@ _Noreturn static void nullish_error(const char *what, const char *verb, jsval o,
   jsos_throw_message(msg_buf);
 }
 
+// The object in "read only" and "delete" errors: arrays as V8 says them.
+static jsval error_subject(jsval o) {
+  JSOS_STATIC_STRING(s_obj_array, "[object Array]");
+  return js_is_object(o) && class_of(o) == JSOS_CLASS_ARRAY ? JSOS_STR(s_obj_array) : jsos_describe(o);
+}
+
 // "TypeError: Cannot assign to read only property 'x' of object '#<Object>'"
 _Noreturn static void read_only_error(jsval o, jsval key) {
   size_t n = msg_append(0, "TypeError: Cannot assign to read only property '");
   n = msg_append_string(n, jsos_describe(property_key(key)));
   n = msg_append(n, js_is_function(o) ? "' of function '" : "' of object '");
-  n = msg_append_string(n, jsos_describe(o));
+  n = msg_append_string(n, error_subject(o));
   n = msg_append(n, "'");
   msg_buf[n] = 0;
   jsos_throw_message(msg_buf);
 }
+
+// "TypeError: Cannot add property x, object is not extensible" (or define).
+_Noreturn static void not_extensible_error(const char *verb, jsval key) {
+  size_t n = msg_append(0, "TypeError: Cannot ");
+  n = msg_append(n, verb);
+  n = msg_append(n, " property ");
+  n = msg_append_string(n, jsos_describe(property_key(key)));
+  n = msg_append(n, ", object is not extensible");
+  msg_buf[n] = 0;
+  jsos_throw_message(msg_buf);
+}
+
+_Noreturn static void delete_error(jsval o, jsval key);
 
 _Noreturn static void getter_only_error(jsval o, jsval key) {
   size_t n = msg_append(0, "TypeError: Cannot set property ");
@@ -403,22 +425,64 @@ void jsos_shape_teardown(void) {
   transitions_cap = transitions_count = 0;
 }
 
-// The shape `shape` with `key` (interned, not in it) added with `attrs`.
-static jsval shape_add(jsval shape, jsval key, uint64_t attrs) {
+// The transition from `shape` by (key, attrs), or 0.
+static jsval transition_find(jsval shape, jsval key, uint64_t attrs) {
   jsos_cell *p = js_as_cell(shape);
-  if (transitions_cap) {
-    for (size_t i = transition_hash(p, key, attrs) & (transitions_cap - 1); transitions[i].child;
-         i = (i + 1) & (transitions_cap - 1)) {
-      transition *t = &transitions[i];
-      if (t->parent == p && t->key == key && t->attrs == attrs) return js_from_cell(t->child);
-    }
+  if (!transitions_cap) return 0;
+  for (size_t i = transition_hash(p, key, attrs) & (transitions_cap - 1); transitions[i].child;
+       i = (i + 1) & (transitions_cap - 1)) {
+    transition *t = &transitions[i];
+    if (t->parent == p && t->key == key && t->attrs == attrs) return js_from_cell(t->child);
   }
-  jsval child = new_shape(shape, key, attrs, sh(shape)[SH_COUNT] + 1);
+  return 0;
+}
+
+static void transition_insert(jsval shape, jsval key, uint64_t attrs, jsval child) {
+  jsos_cell *p = js_as_cell(shape);
   if (2 * (transitions_count + 1) > transitions_cap) transitions_rebuild(transitions_cap ? transitions_cap * 2 : 1024, 0);
   size_t i = transition_hash(p, key, attrs) & (transitions_cap - 1);
   while (transitions[i].child) i = (i + 1) & (transitions_cap - 1);
   transitions[i] = (transition){p, js_as_cell(child), key, attrs};
   transitions_count++;
+}
+
+// The shape `shape` with `key` (interned, not in it) added with `attrs`.
+static jsval shape_add(jsval shape, jsval key, uint64_t attrs) {
+  jsval child = transition_find(shape, key, attrs);
+  if (child) return child;
+  child = new_shape(shape, key, attrs, sh(shape)[SH_COUNT] + 1);
+  transition_insert(shape, key, attrs, child);
+  return child;
+}
+
+// A sealed or frozen shape (Object.seal, Object.freeze): SH_KEY is
+// SH_INTEGRITY, SH_ATTRS the level, SH_PARENT the shape whose properties
+// it has, the same ones in the same slots, with fewer attributes: its
+// table, always made, says which. One per (shape, level), through the
+// transitions, so frozen objects built alike share a shape (and compiled
+// code's caches). Nothing extends one: its objects aren't extensible.
+#define SH_INTEGRITY JS_HOLE
+enum { LEVEL_SEALED = 1, LEVEL_FROZEN = 2 };
+
+static jsval shape_with_integrity(jsval shape, uint64_t level) {
+  if (sh(shape)[SH_KEY] == SH_INTEGRITY && sh(shape)[SH_ATTRS] >= level) return shape;
+  jsval child = transition_find(shape, SH_INTEGRITY, level);
+  if (child) return child;
+  uint64_t n = sh(shape)[SH_COUNT];
+  jsos_cell *from = shape_table(shape);  // may collect: shape is the caller's
+  jsos_cell *t = table_new(table_room(n));
+  jsval *src = jsos_cell_values(from), *e = jsos_cell_values(t);
+  for (uint64_t i = 0; i < n; i++) {
+    uint64_t attrs = src[PROP_WIDTH * i + 2] & ~(uint64_t)JSOS_ATTR_CONFIGURABLE;
+    if (level == LEVEL_FROZEN && !(attrs & ATTR_ACCESSOR)) attrs &= ~(uint64_t)JSOS_ATTR_WRITABLE;
+    e[PROP_WIDTH * i] = src[PROP_WIDTH * i];
+    e[PROP_WIDTH * i + 1] = i;
+    e[PROP_WIDTH * i + 2] = attrs;
+  }
+  reindex(t, n);
+  child = new_shape(shape, SH_INTEGRITY, level, n);  // t is on the stack: alive
+  sh(child)[SH_TABLE] = js_from_cell(t);
+  transition_insert(shape, SH_INTEGRITY, level, child);
   return child;
 }
 
@@ -525,6 +589,7 @@ static inline uint64_t interceptor_check(jsval v, uint64_t attrs) {
 
 // Add a property that o doesn't have yet.
 static void add_prop(jsval o, jsval key, jsval v, uint64_t attrs) {
+  if (!extensible(o)) not_extensible_error("add", key);
   if (js_is_string(key)) key = jsos_intern(key);
   attrs = interceptor_check(v, attrs);
   if (shaped(o)) {
@@ -677,6 +742,9 @@ static void set_array_length(jsval a, jsval v) {
     jsos_throw_message("RangeError: Invalid array length");
   uint64_t len = (uint32_t)d, old = slots(a)[OBJ_LENGTH];
   uint32_t cap = elems_cap(a);
+  if (integrity(a) & JSOS_CELL_SEALED_ELEMS)  // elements that can't be deleted stop it
+    for (uint64_t i = old < cap ? old : cap; i-- > len;)
+      if (elem_raw(a, i) != JS_HOLE) delete_error(a, index_string((uint32_t)i));
   for (uint64_t i = len; i < old && i < cap; i++)
     jsos_cell_values(js_as_cell(slots(a)[OBJ_ELEMS]))[i] = JS_HOLE;
   slots(a)[OBJ_LENGTH] = len;
@@ -754,11 +822,12 @@ static own_prop get_own(jsval o, pkey *k) {
     return (own_prop){DATA, js_from_double(jsos_ta_get(o, k->index)), -1};
   }
   if (has_elems(o)) {
+    int data = integrity(o) & JSOS_CELL_FROZEN_ELEMS ? READ_ONLY : DATA;
     if (k->is_index) {
       jsval v = elem_raw(o, k->index);
-      return (own_prop){v == JS_HOLE ? NONE : DATA, v, -1};  // indices are never named properties here
+      return (own_prop){v == JS_HOLE ? NONE : data, v, -1};  // indices are never named properties here
     }
-    if (key_is(k->key, JSOS_STR(s_length))) return (own_prop){DATA, js_from_double((double)slots(o)[OBJ_LENGTH]), -1};
+    if (key_is(k->key, JSOS_STR(s_length))) return (own_prop){data, js_from_double((double)slots(o)[OBJ_LENGTH]), -1};
   }
   jsval s = key_str(k);
   int64_t i = find_key(o, key_stored(k));
@@ -841,12 +910,20 @@ void jsos_set(jsval o, jsval key, jsval v) {
   if (js_is_object(o) && has_elems(o)) {
     uint64_t cls = class_of(o);
     if (k.is_index) {
+      if (integrity(o) & (JSOS_CELL_NOT_EXTENSIBLE | JSOS_CELL_FROZEN_ELEMS)) {
+        if (elem_raw(o, k.index) == JS_HOLE) {
+          if (!extensible(o)) not_extensible_error("add", key);
+        } else if (integrity(o) & JSOS_CELL_FROZEN_ELEMS) {
+          read_only_error(o, key);
+        }
+      }
       if (cls == JSOS_CLASS_ARGUMENTS && k.index >= slots(o)[OBJ_LENGTH])
         jsos_trap("adding elements to an arguments object is not supported yet");
       elem_put(o, k.index, v);
       return;
     }
     if (key_is(key, JSOS_STR(s_length))) {
+      if (integrity(o) & JSOS_CELL_FROZEN_ELEMS) read_only_error(o, key);
       if (cls == JSOS_CLASS_ARGUMENTS) jsos_trap("assigning arguments.length is not supported yet");
       set_array_length(o, v);
       return;
@@ -1006,7 +1083,8 @@ void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic) {
     return;
   }
   jsval before = slots(o)[OBJ_SHAPE];
-  if (before == ic[IC_ADD_FROM] && slots(o)[OBJ_PROTO] == ic[IC_ADD_PROTO] && ic[IC_ADD_EPOCH] == protos_epoch) {
+  if (before == ic[IC_ADD_FROM] && slots(o)[OBJ_PROTO] == ic[IC_ADD_PROTO] && ic[IC_ADD_EPOCH] == protos_epoch &&
+      extensible(o)) {
     add_cached(o, before, ic[IC_ADD_TO], v);
     return;
   }
@@ -1033,7 +1111,7 @@ void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic) {
 // is the shape transition it made last.
 void jsos_define_ic(jsval o, jsval key, jsval v, uint64_t attrs, jsval *ic) {
   jsval before = slots(o)[OBJ_SHAPE];
-  if (before == ic[0]) {
+  if (before == ic[0] && extensible(o)) {
     add_cached(o, before, ic[1], v);
     return;
   }
@@ -1096,7 +1174,7 @@ _Noreturn static void delete_error(jsval o, jsval key) {
   size_t n = msg_append(0, "TypeError: Cannot delete property '");
   n = msg_append_string(n, jsos_describe(property_key(key)));
   n = msg_append(n, "' of ");
-  n = msg_append_string(n, jsos_describe(o));
+  n = msg_append_string(n, error_subject(o));
   msg_buf[n] = 0;
   jsos_throw_message(msg_buf);
 }
@@ -1115,6 +1193,7 @@ jsval jsos_delete(jsval o, jsval key) {
   if (r.kind == NONE) return JS_TRUE;
   if (r.index < 0) {
     if (has_elems(o) && k.is_index) {
+      if (integrity(o) & JSOS_CELL_SEALED_ELEMS) delete_error(o, key);
       jsos_cell_values(js_as_cell(slots(o)[OBJ_ELEMS]))[k.index] = JS_HOLE;
       return JS_TRUE;
     }
@@ -1198,10 +1277,14 @@ JSOS_STATIC_STRING(s_set, "set");
 // The attributes of an own property found by get_own.
 static uint64_t own_attrs(jsval o, pkey *k, own_prop r) {
   if (r.index >= 0) return prop_attrs(o, (uint64_t)r.index);
-  if (has_elems(o) && k->is_index) return JSOS_ATTR_DEFAULT;
-  if (has_elems(o)) return JSOS_ATTR_WRITABLE;  // length
+  // Elements and virtual properties: as sealed or frozen as the object.
+  uint64_t lose = (integrity(o) & JSOS_CELL_SEALED_ELEMS ? JSOS_ATTR_CONFIGURABLE : 0) |
+                  (integrity(o) & JSOS_CELL_FROZEN_ELEMS ? JSOS_ATTR_WRITABLE : 0);
+  if (class_of(o) == JSOS_CLASS_TYPEDARRAY && k->is_index) return JSOS_ATTR_DEFAULT;
+  if (has_elems(o) && k->is_index) return JSOS_ATTR_DEFAULT & ~lose;
+  if (has_elems(o)) return JSOS_ATTR_WRITABLE & ~lose;  // length
   if (key_is(key_str(k), JSOS_STR(s_prototype))) return JSOS_ATTR_WRITABLE;
-  return JSOS_ATTR_CONFIGURABLE;  // a function's name and length
+  return JSOS_ATTR_CONFIGURABLE & ~lose;  // a function's name and length
 }
 
 jsval jsos_own_property_descriptor(jsval o, jsval key) {
@@ -1262,6 +1345,7 @@ void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
 
   pkey k = make_key(key);
   own_prop r = get_own(o, &k);
+  if (r.kind == NONE && !extensible(o)) not_extensible_error("define", key);
   uint64_t old = r.kind == NONE ? 0 : own_attrs(o, &k, r);
   if (r.kind != NONE && r.index < 0) {
     // Elements, array length, functions' virtual properties: only what an
@@ -1306,6 +1390,60 @@ void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
   if (has_writable ? jsos_truthy(writable) : (was_data && (old & JSOS_ATTR_WRITABLE))) attrs |= JSOS_ATTR_WRITABLE;
   jsval v = has_value ? value : was_data ? r.value : JS_UNDEFINED;
   jsos_define(o, key, v, attrs);
+}
+
+// ---------------------------------------------------------------- integrity levels
+
+// Objects that aren't extensible get no new properties or elements
+// (add_prop, jsos_set, and the additions caches check). Sealing and freezing
+// give the named properties a sealed or frozen shape (shape_with_integrity;
+// a dictionary's attributes change in place) and set flags that elements
+// and virtual properties (an array's length, a function's name and length)
+// take their attributes from (own_attrs, get_own). Compiled code's element
+// stores leave arrays that aren't extensible to jsos_set_keyed.
+
+void jsos_prevent_extensions(jsval o) {
+  // A function's `prototype` is made on first use: make it now, while it can be.
+  if (class_of(o) == JSOS_CLASS_FUNCTION && has_prototype(jsos_fn_desc_of(o)) && find_prop(o, JSOS_STR(s_prototype)) < 0)
+    function_prototype(o);
+  js_as_cell(o)->flags |= JSOS_CELL_NOT_EXTENSIBLE;
+}
+
+int jsos_is_extensible(jsval o) { return extensible(o); }
+
+void jsos_set_integrity(jsval o, int freeze) {
+  if (class_of(o) == JSOS_CLASS_TYPEDARRAY && slots(o)[OBJ_LENGTH])
+    jsos_throw_message(freeze ? "TypeError: Cannot freeze array buffer views with elements"
+                              : "TypeError: Cannot seal array buffer views with elements");
+  changing(o);
+  jsos_prevent_extensions(o);
+  js_as_cell(o)->flags |= JSOS_CELL_SEALED_ELEMS | (freeze ? JSOS_CELL_FROZEN_ELEMS : 0);
+  if (shaped(o)) {
+    slots(o)[OBJ_SHAPE] = shape_with_integrity(slots(o)[OBJ_SHAPE], freeze ? LEVEL_FROZEN : LEVEL_SEALED);
+  } else {
+    jsval *e = props(o);
+    for (uint64_t i = 0; i < prop_count(o); i++) {
+      uint64_t attrs = e[PROP_WIDTH * i + 2] & ~(uint64_t)JSOS_ATTR_CONFIGURABLE;
+      if (freeze && !(attrs & ATTR_ACCESSOR)) attrs &= ~(uint64_t)JSOS_ATTR_WRITABLE;
+      e[PROP_WIDTH * i + 2] = attrs;
+    }
+  }
+  // Read-only properties now, maybe on a prototype: cached additions may be wrong.
+  if (freeze) jsos_protos_changed();
+}
+
+int jsos_test_integrity(jsval o, int frozen) {
+  if (extensible(o)) return 0;
+  jsval keys = jsos_own_property_keys(o, JSOS_KEYS_STRINGS | JSOS_KEYS_SYMBOLS);
+  for (uint64_t i = 0; i < jsos_array_length_raw(keys); i++) {
+    pkey k = make_key(jsos_array_at_raw(keys, i));
+    own_prop r = get_own(o, &k);
+    if (r.kind == NONE) continue;
+    uint64_t attrs = own_attrs(o, &k, r);
+    if (attrs & JSOS_ATTR_CONFIGURABLE) return 0;
+    if (frozen && r.kind == DATA && (attrs & JSOS_ATTR_WRITABLE)) return 0;
+  }
+  return 1;
 }
 
 // TODO: walk the prototype chain, and skip keys deleted during the loop.

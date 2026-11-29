@@ -14,9 +14,9 @@
 // Typed arrays are integer-indexed exotic objects: object.c sends their
 // index keys here (jsos_ta_get/jsos_ta_put). A DataView is a view too: its
 // buffer, a raw pointer to its first byte, its offset and length in bytes,
-// read and written at any alignment in either byte order. Not yet:
-// BigInt64Array and BigUint64Array (and DataView's BigInt methods),
-// getFloat16/setFloat16, resizable and detached buffers, subclassing.
+// read and written at any alignment in either byte order (its BigInt
+// methods too). Not yet: BigInt64Array and BigUint64Array, getFloat16/setFloat16, resizable and detached buffers, subclassing.
+#include "bigint.h"
 #include "builtins.h"
 
 enum {
@@ -534,6 +534,31 @@ VIEW_ACCESSORS(Uint32, JSOS_TA_UINT32)
 VIEW_ACCESSORS(Float32, JSOS_TA_FLOAT32)
 VIEW_ACCESSORS(Float64, JSOS_TA_FLOAT64)
 
+// getBigInt64/setBigInt64 and the Uint ones: ToIndex, then (set) ToBigInt
+// of the value, then the byte order, then the bounds.
+static jsval view_get_big(jsval self, uint64_t argc, const jsval *argv, int is_signed, const char *method) {
+  jsval v = this_view(self, method);
+  double d = jsos_to_integer(ARG(0));
+  int little = jsos_truthy(ARG(1));
+  uint64_t x = load(view_at(v, jsos_num(d), 8), 8, little);
+  return is_signed ? jsos_bigint_from_int64((int64_t)x) : jsos_bigint_from_uint64(x);
+}
+
+static jsval view_set_big(jsval self, uint64_t argc, const jsval *argv, const char *method) {
+  jsval v = this_view(self, method);
+  double d = jsos_to_integer(ARG(0));
+  if (d < 0 || d > 9007199254740991.0) range_error("Offset is outside the bounds of the DataView", NO_NUM, "", "");
+  uint64_t x = jsos_bigint_low64(jsos_to_bigint(ARG(1)));
+  int little = jsos_truthy(ARG(2));
+  store(view_at(v, jsos_num(d), 8), 8, little, x);
+  return JS_UNDEFINED;
+}
+
+NATIVE(view_get_BigInt64, "getBigInt64", 1) { return view_get_big(self, argc, argv, 1, "getBigInt64"); }
+NATIVE(view_set_BigInt64, "setBigInt64", 2) { return view_set_big(self, argc, argv, "setBigInt64"); }
+NATIVE(view_get_BigUint64, "getBigUint64", 1) { return view_get_big(self, argc, argv, 0, "getBigUint64"); }
+NATIVE(view_set_BigUint64, "setBigUint64", 2) { return view_set_big(self, argc, argv, "setBigUint64"); }
+
 // ---------------------------------------------------------------- %TypedArray%.prototype
 
 static jsval this_typed(jsval self, const char *method) {
@@ -767,6 +792,7 @@ void jsos_typed_array_init(void) {
       &view_get_Int16_desc,  &view_set_Int16_desc,  &view_get_Uint16_desc,  &view_set_Uint16_desc,
       &view_get_Int32_desc,  &view_set_Int32_desc,  &view_get_Uint32_desc,  &view_set_Uint32_desc,
       &view_get_Float32_desc, &view_set_Float32_desc, &view_get_Float64_desc, &view_set_Float64_desc,
+      &view_get_BigInt64_desc, &view_set_BigInt64_desc, &view_get_BigUint64_desc, &view_set_BigUint64_desc,
   };
   for (size_t i = 0; i < sizeof view_methods / sizeof view_methods[0]; i++) jsos_method(proto_view, view_methods[i]);
   jsos_to_string_tag(proto_view, "DataView");

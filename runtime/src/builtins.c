@@ -193,6 +193,26 @@ static jsval object_construct(jsval f, jsval new_target, uint64_t argc, const js
   return object_call(f, JS_UNDEFINED, argc, argv);
 }
 NATIVE(object_keys, "keys", 1) { return jsos_own_keys(to_object(ARG(0))); }
+NATIVE(object_has_own, "hasOwn", 2) {
+  jsval o = to_object(ARG(0));
+  return js_bool(jsos_has_own(o, ARG(1)));
+}
+// Integrity levels (object.c): primitives are already as frozen as can be.
+NATIVE(object_prevent_extensions, "preventExtensions", 1) {
+  if (js_is_object(ARG(0))) jsos_prevent_extensions(ARG(0));
+  return ARG(0);
+}
+NATIVE(object_is_extensible, "isExtensible", 1) { return js_bool(js_is_object(ARG(0)) && jsos_is_extensible(ARG(0))); }
+NATIVE(object_seal, "seal", 1) {
+  if (js_is_object(ARG(0))) jsos_set_integrity(ARG(0), 0);
+  return ARG(0);
+}
+NATIVE(object_freeze, "freeze", 1) {
+  if (js_is_object(ARG(0))) jsos_set_integrity(ARG(0), 1);
+  return ARG(0);
+}
+NATIVE(object_is_sealed, "isSealed", 1) { return js_bool(!js_is_object(ARG(0)) || jsos_test_integrity(ARG(0), 0)); }
+NATIVE(object_is_frozen, "isFrozen", 1) { return js_bool(!js_is_object(ARG(0)) || jsos_test_integrity(ARG(0), 1)); }
 NATIVE(object_values, "values", 1) {
   jsval o = to_object(ARG(0)), keys = jsos_own_keys(o);
   uint64_t n = jsos_array_length_raw(keys);
@@ -257,6 +277,8 @@ NATIVE(object_set_prototype_of, "setPrototypeOf", 2) {
   if (js_is_nullish(o)) jsos_throw_message("TypeError: Object.setPrototypeOf called on null or undefined");
   if (!js_is_object(p) && p != JS_NULL) jsos_throw_with("TypeError: Object prototype may only be an Object or null: ", p, "");
   if (!js_is_object(o)) return o;
+  if (jsos_slots(o)[OBJ_PROTO] == p) return o;
+  if (!jsos_is_extensible(o)) jsos_throw_with("TypeError: ", o, " is not extensible");
   for (jsval q = p; js_is_object(q); q = jsos_slots(q)[OBJ_PROTO])
     if (q == o) jsos_throw_message("TypeError: Cyclic __proto__ value");
   jsos_slots(o)[OBJ_PROTO] = p;
@@ -1165,6 +1187,12 @@ NATIVE(number_is_integer, "isInteger", 1) {
   double d = js_as_double(v);
   return js_bool(d == d && d != __builtin_inf() && d != -__builtin_inf() && d == __builtin_trunc(d));
 }
+NATIVE(number_is_safe_integer, "isSafeInteger", 1) {
+  jsval v = ARG(0);
+  if (!js_is_number(v)) return JS_FALSE;
+  double d = js_as_double(v);
+  return js_bool(d == __builtin_trunc(d) && __builtin_fabs(d) <= 9007199254740991.0);
+}
 NATIVE(number_is_finite, "isFinite", 1) {
   jsval v = ARG(0);
   if (!js_is_number(v)) return JS_FALSE;
@@ -1322,6 +1350,13 @@ void jsos_runtime_init(void) {
   jsos_method(object, &object_get_own_property_names_desc);
   jsos_method(object, &object_get_own_property_symbols_desc);
   jsos_method(object, &object_is_desc);
+  jsos_method(object, &object_has_own_desc);
+  jsos_method(object, &object_prevent_extensions_desc);
+  jsos_method(object, &object_is_extensible_desc);
+  jsos_method(object, &object_seal_desc);
+  jsos_method(object, &object_is_sealed_desc);
+  jsos_method(object, &object_freeze_desc);
+  jsos_method(object, &object_is_frozen_desc);
 
   jsos_method(fp, &function_to_string_desc);
   jsos_method(fp, &function_call_method_desc);
@@ -1362,6 +1397,7 @@ void jsos_runtime_init(void) {
   jsos_method(jsos_proto_number, &number_value_of_desc);
   jsval number = jsos_global_Number = jsos_make_constructor(&number_call_desc, jsos_proto_number);
   jsos_method(number, &number_is_integer_desc);
+  jsos_method(number, &number_is_safe_integer_desc);
   jsos_method(number, &number_is_finite_desc);
   jsos_method(number, &number_is_nan_desc);
   jsos_global_parseInt = jsos_method(number, &global_parse_int_desc);

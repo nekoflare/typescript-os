@@ -230,6 +230,13 @@ enum { JSOS_KEYS_STRINGS = 1, JSOS_KEYS_SYMBOLS = 2, JSOS_KEYS_ENUMERABLE_ONLY =
 jsval jsos_own_property_keys(jsval v, int which);
 // [[GetOwnProperty]] as a descriptor object, or undefined.
 jsval jsos_own_property_descriptor(jsval o, jsval key);
+// Integrity levels (object.c): [[PreventExtensions]], [[IsExtensible]],
+// SetIntegrityLevel (sealed, or frozen when `freeze`) and
+// TestIntegrityLevel. Objects only.
+void jsos_prevent_extensions(jsval o);
+int jsos_is_extensible(jsval o);
+void jsos_set_integrity(jsval o, int freeze);
+int jsos_test_integrity(jsval o, int frozen);
 // [[DefineOwnProperty]] from a descriptor object (Object.defineProperty).
 void jsos_define_from_descriptor(jsval o, jsval key, jsval desc);
 

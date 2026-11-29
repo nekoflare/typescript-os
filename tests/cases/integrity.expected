@@ -1,0 +1,51 @@
+true false false
+false true true true 2
+frozen store: TypeError: Cannot assign to read only property 'x' of object '#<Object>'
+frozen add: TypeError: Cannot add property y, object is not extensible
+frozen keyed: TypeError: Cannot assign to read only property 'x' of object '#<Object>'
+frozen delete: TypeError: Cannot delete property 'x' of #<Object>
+frozen define: TypeError: Cannot define property z, object is not extensible
+2 undefined {"value":2,"writable":false,"enumerable":true,"configurable":false}
+added after: ok
+7
+4950 100 true true true
+frozen instance: TypeError: Cannot assign to read only property 'x' of object '#<Point>'
+frozen prototype method: TypeError: Cannot assign to read only property 'add' of object '#<Point>'
+frozen class static: TypeError: Cannot add property extra, object is not extensible
+inherited read-only: TypeError: Cannot assign to read only property 'add' of object '#<Point>'
+{"value":"Point","writable":false,"enumerable":false,"configurable":false} false
+false true false 3 2
+sealed add: TypeError: Cannot add property b, object is not extensible
+sealed delete: TypeError: Cannot delete property 'a' of #<Object>
+false true true
+false true true undefined true
+prevented add: TypeError: Cannot add property k, object is not extensible
+setPrototypeOf: TypeError: #<Object> is not extensible
+true
+dictionary store: TypeError: Cannot assign to read only property 'a' of object '#<Object>'
+false true true 1 3
+frozen element: TypeError: Cannot assign to read only property '0' of object '[object Array]'
+frozen hole: TypeError: Cannot add property 2, object is not extensible
+frozen push: TypeError: Cannot add property 4, object is not extensible
+frozen pop: TypeError: Cannot delete property '3' of [object Array]
+frozen length: TypeError: Cannot assign to read only property 'length' of object '[object Array]'
+frozen sort: TypeError: Cannot assign to read only property '0' of object '[object Array]'
+2,2,,4 4 false true true {"value":2,"writable":false,"enumerable":true,"configurable":false}
+1,2,5 false true false
+sealed push: TypeError: Cannot add property 3, object is not extensible
+sealed shrink: TypeError: Cannot delete property '2' of [object Array]
+sealed element delete: TypeError: Cannot delete property '0' of [object Array]
+prevented hole: TypeError: Cannot add property 1, object is not extensible
+7 1 false false false true
+freeze typed: TypeError: Cannot freeze array buffer views with elements
+seal typed: TypeError: Cannot seal array buffer views with elements
+false true true false
+5 false true true false true true null
+true false true true
+hasOwn null: TypeError: Cannot convert undefined or null to object
+true,true,false,true,false,true,false,false,false,false
+1,2,3,4,5,6,7,8,8,7,6,5,4,3,2,1
+-2 18446744073709551614 72623859790382856 578437695752307201
+5 360287970189639680
+bigint bounds: RangeError: Offset is outside the bounds of the DataView
+bigint number: TypeError: Cannot convert 1 to a BigInt

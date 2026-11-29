@@ -249,6 +249,8 @@ fn not() -> String {
 // runtime/src/gc.h (an 8-byte cell header) and object.h (the slots).
 
 const CELL_OBJECT: u16 = 5;
+/// runtime/src/gc.h: JSOS_CELL_NOT_EXTENSIBLE | JSOS_CELL_FROZEN_ELEMS.
+const CELL_LOCKED: u16 = 4 | 16;
 const CLASS_ARRAY: u64 = 1;
 const CLASS_TYPEDARRAY: u64 = 13;
 const fn slot(i: u64) -> u64 {
@@ -354,8 +356,12 @@ pub fn set_elem() -> String {
           %q2 = getelementptr i8, ptr %data, i64 %i\n  store i8 %t2, ptr %q2\n  ret void\n";
     s += "wr7:\n  %t7 = fptrunc double %x to float\n  %q7 = getelementptr float, ptr %data, i64 %i\n  store float %t7, ptr %q7\n  ret void\n";
     s += "wr8:\n  %q8 = getelementptr double, ptr %data, i64 %i\n  store double %x, ptr %q8\n  ret void\n";
-    // Arrays: any value, in place (a hole becomes the value, as elem_put does).
-    s += "elem:\n  store i64 %v, ptr %vp\n  ret void\n";
+    // Arrays: any value, in place (a hole becomes the value, as elem_put does),
+    // unless the array isn't extensible or is frozen (the cell's flags).
+    s += &format!(
+        "elem:\n  %flp = getelementptr i8, ptr %p, i64 2\n  %fl = load i16, ptr %flp\n  %fm = and i16 %fl, {CELL_LOCKED}\n  \
+         %locked = icmp ne i16 %fm, 0\n  br i1 %locked, label %slow, label %store\nstore:\n  store i64 %v, ptr %vp\n  ret void\n"
+    );
     s += "slow:\n  call void @jsos_set_keyed(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
     s
 }

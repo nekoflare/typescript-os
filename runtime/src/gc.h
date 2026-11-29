@@ -34,6 +34,14 @@ enum jsos_cell_flags {
   // A string that is the canonical one for its contents (jsos_intern): the
   // only kind of string objects use as a property key.
   JSOS_CELL_INTERNED = 2,
+  // Objects' integrity (object.c, "integrity levels"): no properties or
+  // elements can be added (Object.preventExtensions); an array's or
+  // arguments object's elements and length can't be deleted or redefined
+  // (Object.seal); nor written (Object.freeze). Keep JSOS_CELL_FROZEN_ELEMS
+  // in sync with compiler/src/fastpath.rs (element stores check it).
+  JSOS_CELL_NOT_EXTENSIBLE = 4,
+  JSOS_CELL_SEALED_ELEMS = 8,
+  JSOS_CELL_FROZEN_ELEMS = 16,
 };
 
 // Every cell starts with this header. Heap cells are 16-byte aligned.
