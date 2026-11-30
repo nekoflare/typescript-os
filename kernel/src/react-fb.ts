@@ -200,8 +200,9 @@ export type Props = {
   autoFocus?: boolean;
   /**
    * A press inside it on nothing that takes keys (no onKeyDown on the way up)
-   * focuses the first box inside it that does: a window passes the keyboard
-   * to its app when its frame or title bar is clicked.
+   * focuses the one inside it that asks for them (autoFocus), or the first
+   * that does take them: a window passes the keyboard to its app when its
+   * frame or title bar is clicked, or it comes to the front.
    */
   focusScope?: boolean;
   /** A press inside it leaves the focus where it was (a menu: the keys still go to the window it's for). */
@@ -1211,14 +1212,23 @@ function firstKeyTaker(n: Box): Box | null {
   return null;
 }
 
-/** What a press on `b` focuses: b, or (inside a focusScope) the first box there that takes keys. */
+/** The first box in `n` that takes keys and asks for them, with none in it that does. */
+function autoFocused(n: Box): Box | null {
+  for (const k of visible(n)) {
+    const f = autoFocused(k) ?? (k.props.autoFocus && k.props.onKeyDown !== undefined ? k : null);
+    if (f !== null) return f;
+  }
+  return null;
+}
+
+/** What a press on `b` focuses: b, or (inside a focusScope) the box there that asks for keys, or the first that takes them. */
 function focusFor(b: Box | null): Box | null {
   // The box that takes the keys, not the one pressed: keys reach the same
   // handlers either way, and a press on something that then goes away (a
   // menu item) leaves the keyboard where it was.
   for (let p = b; p !== null; p = p.parent) {
+    if (p.props.focusScope) return autoFocused(p) ?? firstKeyTaker(p) ?? b;
     if (p.props.onKeyDown !== undefined) return p;
-    if (p.props.focusScope) return firstKeyTaker(p) ?? b;
   }
   return b;
 }

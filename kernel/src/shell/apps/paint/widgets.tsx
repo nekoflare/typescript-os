@@ -653,7 +653,8 @@ export function TextField({ value, onChange, width, autoFocus, testID, onEnter }
   const onKeyDown = (e: KeyEvent) => {
     setFocus(true);
     setBlink(true);
-    if (e.key === "Enter") return;
+    // (The dialog's buttons'.)
+    if (e.key === "Enter" || e.key === "Escape") return;
     e.stopPropagation();
     const k = e.key;
     let v = value;
