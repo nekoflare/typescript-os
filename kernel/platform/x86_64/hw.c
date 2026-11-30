@@ -105,6 +105,7 @@ jsval jsos_intrinsic_vmwareBackdoor(jsval vcmd, jsval varg) {
 #define PTE_PWT 0x8ull
 #define PTE_PCD 0x10ull
 #define PTE_HUGE 0x80ull
+#define PTE_PAT 0x80ull  // in a 4 KiB page's entry (where a table's has PTE_HUGE)
 #define PTE_NX (1ull << 63)
 #define PTE_ADDR 0x000FFFFFFFFFF000ull
 #define EFER 0xC0000080
@@ -140,9 +141,14 @@ static void map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
   __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
 }
 
-// (Write-combining is uncached too: the PAT isn't set up for WC.)
+// A page's caching is the PAT entry its PAT, PCD and PWT bits pick (PAT
+// below): WB (none), UC (PCD | PWT) for devices, WC (PAT | PWT) for
+// framebuffers. Uncached, a framebuffer is slow to write (memcpy's
+// `rep movsb` does one byte a store on UC memory); write-combined, stores
+// go out in whole lines.
 void jsos_arch_map_page(uint64_t phys, int kind) {
-  map_page(phys + jsos_boot.hhdm, phys, PTE_WRITE | nx | (kind != JSOS_PAGE_CACHED ? PTE_PCD | PTE_PWT : 0));
+  uint64_t caching = kind == JSOS_PAGE_DEVICE ? PTE_PCD | PTE_PWT : kind == JSOS_PAGE_WRITE_COMBINING ? PTE_PAT | PTE_PWT : 0;
+  map_page(phys + jsos_boot.hhdm, phys, PTE_WRITE | nx | caching);
 }
 
 // Generated code runs from a read-only mapping of its own, as the direct map
@@ -230,7 +236,20 @@ jsval jsos_intrinsic_irqLevel(jsval vvector, jsval vioapic, jsval vpin) {
   return JS_UNDEFINED;
 }
 
+// The PAT, as Limine's protocol sets it up (so its mappings, the HHDM's
+// framebuffer among them, keep their caching): PA0 WB, PA1 WT, PA2 UC-,
+// PA3 UC, PA4 WP, PA5 WC; and PA6 UC-, PA7 UC, which it leaves open.
+#define IA32_PAT 0x277
+#define PAT_VALUE 0x0007010500070406ull
+
 void jsos_arch_hw_init(void) {
+  if (jsos_rdmsr(IA32_PAT) != PAT_VALUE) {
+    // Changing it under existing mappings: flush caches and TLB around the write.
+    uint64_t cr3;
+    __asm__ volatile("wbinvd; mov %%cr3, %0" : "=r"(cr3) : : "memory");
+    __asm__ volatile("wrmsr" ::"c"(IA32_PAT), "a"((uint32_t)PAT_VALUE), "d"((uint32_t)(PAT_VALUE >> 32)) : "memory");
+    __asm__ volatile("wbinvd; mov %0, %%cr3" ::"r"(cr3) : "memory");
+  }
   nx = jsos_rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
   uint32_t r[4];
   cpuid(1, 0, r);

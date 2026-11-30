@@ -21,8 +21,7 @@ void jsos_arch_exit(int code);
 // hw.c: once the direct map's offset is known (jsos_boot.hhdm).
 void jsos_arch_hw_init(void);
 // How a page is mapped: RAM; device registers (uncached, in order); a
-// framebuffer (uncached, but writes may be combined: x86 has no PAT set up
-// yet and maps it uncached).
+// framebuffer (uncached, but writes may be combined: WC).
 enum { JSOS_PAGE_CACHED = 0, JSOS_PAGE_DEVICE = 1, JSOS_PAGE_WRITE_COMBINING = 2 };
 // Maps the 4 KiB page at physical `page` at page + hhdm, as `kind`
 // (JSOS_PAGE_*), unless something maps it already.
