@@ -1,6 +1,6 @@
-// Video Player: a WebM over HTTP (src/media/webm.ts), its VP8 video decoded
+// Video Player: a WebM (src/media/webm.ts), a file or over HTTP, its VP8 video decoded
 // by jsvpx (src/media/vp8.ts) and shown at the timestamps the file gives,
-// as it downloads. Fitted to the window, keeping its shape. Vorbis sound
+// as it's read. Fitted to the window, keeping its shape. Vorbis sound
 // (src/media/vorbis.ts) plays on the default output, and while it does its
 // clock is the video's: what's been heard says which frame is due. Opus
 // isn't supported yet. Space or a click pauses, R starts over.
@@ -22,6 +22,10 @@ import { useAudioSession } from "../agent-app";
 import { formatUrl, get } from "../../net/http";
 import type { TcpSocket } from "../../net/socket";
 import type { AppProps } from "../apps";
+import { basename } from "../../fs/client";
+import { sessionFiles } from "../../session";
+import { ALL_FILES, FileDialog, homeFolder } from "../file-dialog";
+import { VIDEO_ENDINGS } from "../filetypes";
 import { log } from "../log";
 import { useColors } from "../theme";
 import { Button } from "../ui";
@@ -92,6 +96,7 @@ class Player {
   async load(): Promise<void> {
     const demux = new WebmDemuxer();
     try {
+      if (this.url.startsWith("/")) return await this.read(demux);
       const res = await get(this.url, {
         timeout: 10000,
         onSocket: (s) => {
@@ -109,18 +114,35 @@ class Player {
         this.take(demux, demux.push(bytes));
         if (this.phase === "error") return res.close();
       }
-      this.take(demux, demux.end());
-      this.loaded = true;
-      if (this.track === null) return this.fail("the file has no video track");
-      log("video", `${this.url}: ${this.packets.length} frames, ${this.bytes} bytes`);
-      if (this.phase === "buffering") this.tick();
-      this.onStatus();
+      this.finish(demux);
     } catch (e) {
       if (this.closed) return;
       const msg = e instanceof Error ? e.message : String(e);
       const hint = msg === "Connection refused" || msg === "Connection timed out" ? ` (is make serve-media running? it serves ${MEDIA})` : "";
       this.fail(msg + hint);
     }
+  }
+
+  /** A file, as fast as it's needed. */
+  private async read(demux: WebmDemuxer): Promise<void> {
+    const files = sessionFiles();
+    for (let pos = 0; ; ) {
+      const { data, size } = await files.read(this.url, pos, 256 * 1024);
+      if (this.closed) return;
+      pos += data.length;
+      this.bytes = pos;
+      this.take(demux, demux.push(data));
+      if (this.phase === "error") return;
+      if (pos >= size || data.length === 0) return this.finish(demux);
+    }
+  }
+  private finish(demux: WebmDemuxer): void {
+    this.take(demux, demux.end());
+    this.loaded = true;
+    if (this.track === null) return this.fail("the file has no video track");
+    log("video", `${this.url}: ${this.packets.length} frames, ${this.bytes} bytes`);
+    if (this.phase === "buffering") this.tick();
+    this.onStatus();
   }
 
   private take(demux: WebmDemuxer, packets: WebmPacket[]): void {
@@ -347,6 +369,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
   const box = useRef<unknown>(null);
   const [status, setStatus] = useState<Status>({ phase: "connecting", error: "", time: 0, fps: 0, dropped: 0, loaded: 0 });
   const [, setTracks] = useState(0);
+  const [opening, setOpening] = useState(false);
   const viewW = Math.max(1, width);
   const viewH = Math.max(1, height - BAR_H);
 
@@ -382,7 +405,7 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
 
   useEffect(() => {
     if (player === null) return;
-    wm.setTitle(id, `${arg} - Video Player`);
+    wm.setTitle(id, `${arg?.startsWith("/") ? basename(arg) : arg} - Video Player`);
     void player.load();
     return () => player.close();
   }, [player]);
@@ -397,13 +420,30 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
   if (player === null)
     return (
       <View style={{ flexGrow: 1, padding: 12, gap: 8 }}>
-        <Text>Open a video (WebM with VP8), from make serve-media:</Text>
+        <View style={{ alignItems: "start" }}>
+          <Button testID="video-open-file" onClick={() => setOpening(true)}>
+            Open a file...
+          </Button>
+        </View>
+        {opening ? (
+          <FileDialog
+            mode="open"
+            folder={homeFolder()}
+            filters={[{ label: "Videos", endings: VIDEO_ENDINGS }, ALL_FILES]}
+            onClose={() => setOpening(false)}
+            onOk={(path) => {
+              setOpening(false);
+              wm.open("video", path);
+            }}
+          />
+        ) : null}
+        <Text>Or a video (WebM with VP8) from make serve-media:</Text>
         {SAMPLES.map((f) => (
           <Button key={f} testID={`video-open-${f}`} onClick={() => wm.open("video", MEDIA + f)} style={{ alignItems: "start" }}>
             {f}
           </Button>
         ))}
-        <Text style={{ color: C.subtext, fontSize: 12 }}>Or in the Terminal: play http://host:port/file.webm</Text>
+        <Text style={{ color: C.subtext, fontSize: 12 }}>Or in the Terminal: play file.webm, play http://host:port/file.webm</Text>
       </View>
     );
 

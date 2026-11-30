@@ -1,11 +1,10 @@
 // Paint's dialogs, laid out as Windows 95's: Attributes, Flip and Rotate,
-// Stretch and Skew, Custom Zoom, Edit Colors, Open and Save As, About.
+// Stretch and Skew, Custom Zoom, Edit Colors, About.
 import { useMemo, useState } from "react";
 import { Text, View } from "../../../react-fb";
 import type { Surface } from "../../../fb";
 import { opaque } from "../../../fb";
-import { Dialog, FACE, FONT, Group, Mnemonic, Pixels, PushButton, Radio, SHADOW, TextField, WHITE, BLACK, NAVY } from "./widgets";
-import type { Img } from "./raster";
+import { Dialog, FACE, FONT, Group, Mnemonic, Pixels, PushButton, Radio, SHADOW, TextField, WHITE, BLACK } from "./widgets";
 import { ARCH_NAME } from "../../../archname";
 
 type Area = { w: number; h: number };
@@ -446,110 +445,6 @@ const LUM_ARROW: Surface = (() => {
   });
   return { pixels: px, width: 4, height: 7 };
 })();
-
-// ---- Open and Save As ----
-
-/** The pictures saved this session (there is no disk yet: they go when the machine does). */
-export const PICTURES = new Map<string, Img>();
-
-const BMP_ICON: Surface = (() => {
-  const rows = [
-    "kkkkkkkkkkkkkk..",
-    "kwwwwwwwwwwwwk..",
-    "kwccccccccccwk..",
-    "kwccyycccccbwk..",
-    "kwcyyyyccccbwk..",
-    "kwccyycccbbbwk..",
-    "kwcccccbbbbbwk..",
-    "kwggggbbbbbbwk..",
-    "kwgggggggggbwk..",
-    "kwggggggggggwk..",
-    "kwwwwwwwwwwwwk..",
-    "kkkkkkkkkkkkkk..",
-  ];
-  const C: Record<string, number> = { k: 0, w: 0xffffff, c: 0x00ffff, y: 0xffff00, b: 0x0000ff, g: 0x008000 };
-  const px = new Uint32Array(16 * 12);
-  rows.forEach((r, y) => {
-    for (let x = 0; x < 16; x++) if (C[r[x]] !== undefined) px[y * 16 + x] = opaque(C[r[x]]);
-  });
-  return { pixels: px, width: 16, height: 12 };
-})();
-
-/** What an Open or Save As dialog lists: Paint's pictures by default. */
-export type FileKind = { names: () => string[]; ext: string; type: string; folder: string; icon: Surface; empty: string };
-
-const PICTURE_FILES: FileKind = {
-  names: () => [...PICTURES.keys()],
-  ext: ".bmp",
-  type: "24-bit Bitmap (*.bmp)",
-  folder: "My Pictures (this session)",
-  icon: BMP_ICON,
-  empty: "(nothing saved yet: there is no disk, so pictures last until shutdown)",
-};
-
-export function FileDialog({ area, mode, name, onOk, onClose, files, testID }: {
-  area: Area;
-  mode: "open" | "save";
-  name: string;
-  onOk: (name: string) => void;
-  onClose: () => void;
-  files?: FileKind;
-  testID?: string;
-}) {
-  const kind = files ?? PICTURE_FILES;
-  const [file, setFile] = useState(mode === "save" ? name : "");
-  const [, setTick] = useState(0);
-  const names = kind.names().sort();
-  const ok = () => {
-    let n = file.trim();
-    if (!n) return;
-    if (!n.toLowerCase().endsWith(kind.ext)) n += kind.ext;
-    if (mode === "open" && !names.includes(n)) return;
-    onOk(n);
-  };
-  return (
-    <Dialog title={mode === "open" ? "Open" : "Save As"} area={area} width={420} height={262} onClose={onClose} onEnter={ok} testID={testID ?? "paint-filedlg"}>
-      <View style={{ gap: 8, flexGrow: 1 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Label width={56}>{mode === "open" ? "Look &in:" : "Save &in:"}</Label>
-          <View style={{ width: 200, height: 20, bevel: "sunken", backgroundColor: WHITE, flexDirection: "row", alignItems: "center", paddingLeft: 3 }}>
-            <Text style={{ fontSize: FONT, flexGrow: 1 }}>{kind.folder}</Text>
-          </View>
-        </View>
-        <View style={{ height: 120, bevel: "sunken", backgroundColor: WHITE, padding: 4, flexDirection: "column", flexWrap: "wrap", gap: 2 }}>
-          {names.length === 0 ? <Text style={{ fontSize: FONT, color: SHADOW }}>{kind.empty}</Text> : null}
-          {names.map((n) => (
-            <View
-              key={n}
-              style={{ flexDirection: "row", gap: 4, alignItems: "center", height: 16 }}
-              onMouseDown={(e) => {
-                e.stopPropagation();
-                setFile(n);
-                setTick((t) => t + 1);
-              }}
-              onDoubleClick={() => onOk(n)}
-            >
-              <Pixels img={kind.icon} />
-              <Text style={{ fontSize: FONT, color: n === file ? WHITE : BLACK, backgroundColor: n === file ? NAVY : undefined }}>{n}</Text>
-            </View>
-          ))}
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Label width={86}>File &name:</Label>
-          <TextField value={file} onChange={setFile} width={210} autoFocus testID={testID ? `${testID}-name` : "paint-filename"} onEnter={ok} />
-          <PushButton label={mode === "open" ? "&Open" : "&Save"} isDefault onClick={ok} testID={testID ? `${testID}-ok` : "paint-file-ok"} />
-        </View>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <Label width={86}>{mode === "open" ? "Files of &type:" : "Save as &type:"}</Label>
-          <View style={{ width: 210, height: 20, bevel: "sunken", backgroundColor: WHITE, justifyContent: "center", paddingLeft: 3 }}>
-            <Text style={{ fontSize: FONT }}>{kind.type}</Text>
-          </View>
-          <PushButton label="Cancel" onClick={onClose} />
-        </View>
-      </View>
-    </Dialog>
-  );
-}
 
 // ---- About ----
 

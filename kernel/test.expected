@@ -92,7 +92,7 @@ wm: open popup #1 over Untitled - Notepad
 script: notepad's edit menu: a window 171x181 at 245,145
 wm: open popup #2 over Untitled - Notepad
 wm: close popup #1
-script: slid to notepad's file menu: a window 111x154 at 217,145, under its name at 28x18 at 217,127
+script: slid to notepad's file menu: a window 181x154 at 217,145, under its name at 28x18 at 217,127
 wm: open popup #3 over Untitled - Notepad
 wm: close popup #2
 wm: close popup #3

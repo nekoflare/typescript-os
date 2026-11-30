@@ -1,8 +1,8 @@
 // Paint, as Windows 95 had it: sixteen tools with their option box, the
 // 28-color box, a canvas to zoom, scroll and stretch, selections to move,
 // stretch, flip and paste, text, three levels of undo, the menus with
-// their shortcuts and status bar help, and the dialogs. Pictures are kept
-// in memory (there is no disk yet); one can become the desktop's wallpaper.
+// their shortcuts and status bar help, and the dialogs. Pictures are files
+// (a window's `arg` is the one it opens with); one can become the desktop's wallpaper.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { font, newSurface, opaque, target, text as drawText, textWidth, lineHeight, fill as fbFill } from "../../../fb";
@@ -16,7 +16,13 @@ import { useTheme } from "../../theme";
 import { useWM } from "../../wm";
 import { TOOL_NAMES, paintCursor } from "./art";
 import type { CursorName, Tool } from "./art";
-import { AboutDialog, AttributesDialog, EditColorsDialog, FileDialog, FlipRotateDialog, PICTURES, StretchSkewDialog, ZoomDialog } from "./dialogs";
+import { AboutDialog, AttributesDialog, EditColorsDialog, FlipRotateDialog, StretchSkewDialog, ZoomDialog } from "./dialogs";
+import { encodeBmp } from "../../../bmp";
+import { basename, dirname } from "../../../fs/client";
+import { decodeImage } from "../../../image";
+import { sessionFiles } from "../../../session";
+import { ALL_FILES, FileDialog, homeFolder } from "../../file-dialog";
+import { PICTURE_ENDINGS } from "../../filetypes";
 import type { FlipRotate } from "./dialogs";
 import { BRUSHES, ColorBox, DEFAULT_OPTIONS, OptionBox, PALETTE, SPRAYS, ToolBox } from "./options";
 import type { Options } from "./options";
@@ -228,7 +234,25 @@ function renderText(t: TextBox, st: TextStyle, fg: number, bg: number, opaqueBg:
   return s;
 }
 
-export function Paint({ id, width, height }: AppProps) {
+/** What's opened, and what's saved; a picture bigger than that isn't. */
+const OPENED = [{ label: "Pictures", endings: [".bmp", ...PICTURE_ENDINGS.filter((e) => e !== ".bmp")] }, ALL_FILES];
+const SAVED = [{ label: "24-bit Bitmap", endings: [".bmp"] }];
+const FILE_MAX = 64 << 20;
+const SIDE_MAX = 4096;
+
+/** A picture on paper: what's transparent in it is white. */
+function onWhite(s: Surface): Img {
+  if (s.width > SIDE_MAX || s.height > SIDE_MAX) throw new Error(`The picture is too big for Paint (${s.width} x ${s.height}).`);
+  const out = R.newImage(s.width, s.height, WHITE);
+  for (let i = 0; i < out.pixels.length; i++) {
+    const p = s.pixels[i];
+    const left = 255 - (p >>> 24);
+    out.pixels[i] = (0xff000000 | (Math.min(255, ((p >> 16) & 255) + left) << 16) | (Math.min(255, ((p >> 8) & 255) + left) << 8) | Math.min(255, (p & 255) + left)) >>> 0;
+  }
+  return out;
+}
+
+export function Paint({ id, arg, width, height }: AppProps) {
   const wm = useWM();
   const { theme, setTheme } = useTheme();
   const area = { w: width, h: height };
@@ -236,11 +260,12 @@ export function Paint({ id, width, height }: AppProps) {
   // ---- The document ----
   // useState's initializer runs once; useRef's argument would make a new
   // canvas on every render.
-  const [docInit] = useState(() => ({ img: R.newImage(DEFAULT_W, DEFAULT_H, WHITE), undo: [] as Img[], redo: [] as Img[], dirty: false, name: "untitled", mono: false }));
+  const [docInit] = useState(() => ({ img: R.newImage(DEFAULT_W, DEFAULT_H, WHITE), undo: [] as Img[], redo: [] as Img[], dirty: false, path: null as string | null, mono: false }));
   const doc = useRef(docInit);
   const [, setVer] = useState(0);
   const bump = () => setVer((v) => v + 1);
   const d = doc.current;
+  const name = d.path === null ? "untitled" : basename(d.path);
 
   // ---- Tools and colors ----
   const [tool, setToolState] = useState<Tool>("pencil");
@@ -290,8 +315,11 @@ export function Paint({ id, width, height }: AppProps) {
   const live = useRef({ zoom, scroll, fg, bg, opts, tool });
 
   useEffect(() => {
-    wm.setTitle(id, `${d.name} - Paint`);
-  }, [d.name]);
+    wm.setTitle(id, `${name} - Paint`);
+  }, [name]);
+  useEffect(() => {
+    if (arg !== undefined) openPicture(arg);
+  }, []);
   useEffect(() => () => clearInterval(sprayTimer.current), []);
 
   const W = d.img.width;
@@ -927,9 +955,9 @@ export function Paint({ id, width, height }: AppProps) {
     setMessage({
       title: "Paint",
       icon: "warning",
-      text: `Save changes to ${d.name}?`,
+      text: `Save changes to ${name}?`,
       buttons: [
-        { label: "&Yes", onClick: () => setDialog({ kind: "save", arg: 1 }) },
+        { label: "&Yes", onClick: () => (d.path === null ? setDialog({ kind: "save", arg: 1 }) : savePicture(d.path)) },
         { label: "&No", onClick: then },
         { label: "Cancel", onClick: () => {} },
       ],
@@ -948,36 +976,51 @@ export function Paint({ id, width, height }: AppProps) {
       d.undo = [];
       d.redo = [];
       d.dirty = false;
-      d.name = "untitled";
+      d.path = null;
       setScroll({ x: 0, y: 0 });
       bump();
       log("paint", "new picture");
     });
 
-  const savePicture = (name: string) => {
+  const trouble = (e: unknown) => {
+    setMessage({ title: "Paint", icon: "error", text: e instanceof Error ? e.message : String(e), buttons: [{ label: "OK", onClick: () => {} }] });
+  };
+  const savePicture = (path: string) => {
     settle();
-    PICTURES.set(name, R.copyImage(d.img));
-    d.name = name;
-    d.dirty = false;
-    bump();
-    log("paint", `saved ${name} (${d.img.width}x${d.img.height})`);
-    const after = pendingAfterSave.current;
-    pendingAfterSave.current = null;
-    if (after) after();
+    sessionFiles()
+      .writeFile(path, encodeBmp(d.img))
+      .then(() => {
+        d.path = path;
+        d.dirty = false;
+        bump();
+        log("paint", `saved ${path} (${d.img.width}x${d.img.height})`);
+        const after = pendingAfterSave.current;
+        pendingAfterSave.current = null;
+        if (after) after();
+      })
+      .catch((e: unknown) => {
+        pendingAfterSave.current = null;
+        trouble(e);
+      });
   };
 
-  const openPicture = (name: string) => {
-    const p = PICTURES.get(name);
-    if (p === undefined) return;
-    setSel(null);
-    setTextBox(null);
-    d.img = R.copyImage(p);
-    d.undo = [];
-    d.redo = [];
-    d.dirty = false;
-    d.name = name;
-    setScroll({ x: 0, y: 0 });
-    bump();
+  const openPicture = (path: string) => {
+    sessionFiles()
+      .readFile(path, FILE_MAX)
+      .then((b) => {
+        const p = onWhite(decodeImage(b));
+        setSel(null);
+        setTextBox(null);
+        d.img = p;
+        d.undo = [];
+        d.redo = [];
+        d.dirty = false;
+        d.path = path;
+        setScroll({ x: 0, y: 0 });
+        bump();
+        log("paint", `opened ${path} (${p.width}x${p.height})`);
+      })
+      .catch(trouble);
   };
 
   const undo = () => {
@@ -1064,7 +1107,7 @@ export function Paint({ id, width, height }: AppProps) {
 
   const setWallpaper = (tile: boolean) => {
     settle();
-    setTheme({ ...theme, wallpaper: { name: d.name, colors: theme.wallpaper.colors, image: R.copyImage(d.img), tile } });
+    setTheme({ ...theme, wallpaper: { name, colors: theme.wallpaper.colors, image: R.copyImage(d.img), tile } });
     log("paint", `wallpaper ${tile ? "tiled" : "centered"}`);
   };
 
@@ -1086,7 +1129,7 @@ export function Paint({ id, width, height }: AppProps) {
       items: [
         { label: "&New", shortcut: "Ctrl+N", onClick: newPicture, help: "Creates a new document.", testID: "paint-new" },
         { label: "&Open...", shortcut: "Ctrl+O", onClick: () => setDialog({ kind: "open" }), help: "Opens an existing document." },
-        { label: "&Save", shortcut: "Ctrl+S", onClick: () => (d.name === "untitled" ? setDialog({ kind: "save" }) : savePicture(d.name)), help: "Saves the active document." },
+        { label: "&Save", shortcut: "Ctrl+S", onClick: () => (d.path === null ? setDialog({ kind: "save" }) : savePicture(d.path)), help: "Saves the active document." },
         { label: "Save &As...", onClick: () => setDialog({ kind: "save" }), help: "Saves the active document with a new name.", testID: "paint-saveas" },
         { separator: true, label: "" },
         { label: "Print Pre&view", onClick: noPrinter, help: "Displays full pages." },
@@ -1233,7 +1276,7 @@ export function Paint({ id, width, height }: AppProps) {
     const shortcuts: Record<string, () => void> = {
       n: e.shiftKey ? clearImage : newPicture,
       o: () => setDialog({ kind: "open" }),
-      s: () => (d.name === "untitled" ? setDialog({ kind: "save" }) : savePicture(d.name)),
+      s: () => (d.path === null ? setDialog({ kind: "save" }) : savePicture(d.path)),
       p: noPrinter,
       z: undo,
       x: () => (copy(), clearSel()),
@@ -1409,13 +1452,15 @@ export function Paint({ id, width, height }: AppProps) {
           }}
         />
       );
-    } else if (k === "open") dlg = <FileDialog area={area} mode="open" name="" onClose={close} onOk={(n) => (close(), confirmDiscard(() => openPicture(n)))} />;
+    } else if (k === "open") dlg = <FileDialog mode="open" folder={d.path === null ? homeFolder() : dirname(d.path)} filters={OPENED} testID="paint-filedlg" onClose={close} onOk={(path) => (close(), confirmDiscard(() => openPicture(path)))} />;
     else if (k === "save")
       dlg = (
         <FileDialog
-          area={area}
           mode="save"
-          name={d.name === "untitled" ? "untitled.bmp" : d.name}
+          folder={d.path === null ? homeFolder() : dirname(d.path)}
+          name={d.path === null ? "untitled.bmp" : `${basename(d.path).replace(/\.[^.]*$/, "")}.bmp`}
+          filters={SAVED}
+          testID="paint-filedlg"
           onClose={() => {
             pendingAfterSave.current = null;
             close();

@@ -10,6 +10,7 @@ import { Devices } from "./apps/devices";
 import { DisplayProperties } from "./apps/display";
 import { VolumeControl } from "./apps/volume";
 import { DOOM_H, DOOM_W, Doom } from "./apps/doom";
+import { FileManager } from "./apps/files";
 import { Fonts } from "./apps/fonts";
 import { ImageViewer } from "./apps/imageview";
 import { InternetExplorer } from "./apps/internet-explorer";
@@ -22,7 +23,7 @@ import { Settings } from "./apps/settings";
 import { TaskManager } from "./apps/taskmgr";
 import { Terminal } from "./apps/terminal";
 import { Users } from "./apps/users";
-import { USERS } from "./art";
+import { FOLDER, USERS } from "./art";
 import { VideoPlayer } from "./apps/video";
 import type { IconName, Surface } from "../fb";
 import { hasUserland } from "../posix/service";
@@ -61,6 +62,8 @@ export type App = {
 };
 
 export const APPS: App[] = [
+  // In the desktop's agent: it starts programs, and plays sounds.
+  { id: "files", title: "Files", blurb: "What's on the system", icon: FOLDER, size: [640, 440], single: false, component: FileManager },
   { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: "msdos", size: [640, 400], single: false, component: Terminal },
   { id: "bash", title: "Bash", blurb: "GNU, on an emulated RISC-V", icon: "msdos", size: [664, 424], single: false, component: Bash },
   { id: "bash-admin", title: "Bash (Administrator)", blurb: "As root", icon: "msdos", size: [664, 424], single: false, component: AdminBash },

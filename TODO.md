@@ -613,6 +613,11 @@ Decided 2026-11-30: files are native code's (`kernel/src/fs/`), and nobody's sub
 - [ ] Programs aren't asked whether a session may end (unsaved documents are lost); no session is locked (the screen saver has no password); sound, display mode and the network are the system's, not somebody's
 - [ ] A program that's started stays somebody's whose account was changed or removed meanwhile
 
+## Files (the file manager)
+
+- `shell/apps/files.tsx`: a tree and icons, list or details; opens with what files are for (`shell/filetypes.ts`), runs programs in a Bash window; copies, moves, renames, removes, links; properties with permissions, owner and group. `shell/art.ts` draws the pictures
+- [ ] No drag and drop, rubber band, undo, wastebasket, search, thumbnails, or columns to resize; desktop icons aren't files
+
 ## Wayland
 
 Decided 2026-11-30: programs of the POSIX side show windows through Wayland, whose server is ours and in TypeScript (`kernel/src/wayland/`; no libwayland, no wlroots), and there is no compositor process: each toplevel is a window of the desktop, which is the compositor of windows. It runs in the POSIX agent, where the programs' memory is: buffers (wl_shm) are read where they lie, and there are no file descriptors, copies through sockets or mappings in between. Programs reach it at a kernel-served socket, `/run/user/UID/wayland-0` (of who's logged on: `Posix.serve`, `sockets.ts`'s `Service`); libwayland-client, libxkbcommon and so on are ordinary ports.

@@ -2,13 +2,12 @@
 // Edit, Search and Help menus, an edit control in Fixedsys with a blinking
 // caret, selection by mouse and keyboard, a clipboard, one level of undo (as
 // an edit control has: undoing again redoes), Word Wrap, Find, Time/Date,
-// the ".LOG" trick, and the save-changes prompt. Files are kept in memory
-// for the session, as Paint's pictures are.
+// the ".LOG" trick, and the save-changes prompt. Files are the system's
+// (file-dialog.tsx); a window's `arg` is the one it opens with.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { wallClock } from "jsos:intrinsics";
 import { font, lineHeight, textWidth } from "../../fb";
-import type { Surface } from "../../fb";
 import { Text, View } from "../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../react-fb";
 import { clearInterval, setInterval } from "../../globals";
@@ -17,13 +16,13 @@ import { civil } from "../clock";
 import { log } from "../log";
 import { useWM } from "../wm";
 import { paintCursor } from "./paint/art";
-import { FileDialog } from "./paint/dialogs";
+import { FsError, basename, dirname } from "../../fs/client";
+import { sessionFiles } from "../../session";
+import { ALL_FILES, FileDialog, homeFolder } from "../file-dialog";
+import { TEXT_ENDINGS } from "../filetypes";
 import { BLACK, CheckBox, Dialog, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, Mnemonic, NAVY, PushButton, Radio, ScrollBar, SHADOW, TextField, WHITE, accessKey } from "./paint/widgets";
 import type { Menu, MessageSpec } from "./paint/widgets";
 import { ARCH_NAME } from "../../archname";
-
-/** The text files saved this session, shared by every Notepad (there is no disk yet). */
-export const DOCUMENTS = new Map<string, string>();
 
 /** The clipboard, shared by every Notepad window. */
 let clipboard: string | null = null;
@@ -35,36 +34,9 @@ const LH = Math.max(1, Math.round(lineHeight(SIZE, MONO)));
 const TAB = 8;
 const MARGIN = 1; // the edit control's left margin
 
-const TXT_ICON: Surface = (() => {
-  const rows = [
-    "..kkkkkkkkk.....",
-    "..kwwwwwwwkk....",
-    "..kwkkkkwwkwk...",
-    "..kwwwwwwwkkkk..",
-    "..kwkkkkkkwwwk..",
-    "..kwwwwwwwwwwk..",
-    "..kwkkkkkkkkwk..",
-    "..kwwwwwwwwwwk..",
-    "..kwkkkkkkkkwk..",
-    "..kwwwwwwwwwwk..",
-    "..kkkkkkkkkkkk..",
-  ];
-  const px = new Uint32Array(16 * rows.length);
-  rows.forEach((r, y) => {
-    for (let x = 0; x < 16; x++) if (r[x] === "k") px[y * 16 + x] = 0xff000000;
-    else if (r[x] === "w") px[y * 16 + x] = 0xffffffff;
-  });
-  return { pixels: px, width: 16, height: rows.length };
-})();
-
-const TEXT_FILES = {
-  names: () => [...DOCUMENTS.keys()],
-  ext: ".txt",
-  type: "Text Documents (*.txt)",
-  folder: "My Documents (this session)",
-  icon: TXT_ICON,
-  empty: "(nothing saved yet: there is no disk, so files last until shutdown)",
-};
+/** What's opened and saved; a file longer than that isn't text anybody reads here. */
+const TEXT_FILES = [{ label: "Text Documents", endings: [".txt", ...TEXT_ENDINGS.filter((e) => e !== ".txt")] }, ALL_FILES];
+const FILE_MAX = 8 << 20;
 
 // ---- The text: a string, a caret and an anchor (the selection is between them) ----
 
@@ -184,7 +156,7 @@ function expand(t: string, s: number, e: number): string {
 
 type Find = { what: string; matchCase: boolean; up: boolean };
 
-export function Notepad({ id, width, height }: AppProps) {
+export function Notepad({ id, arg, width, height }: AppProps) {
   const wm = useWM();
   const area = { w: width, h: height };
 
@@ -193,7 +165,8 @@ export function Notepad({ id, width, height }: AppProps) {
     undo: null as State | null,
     /** What the last edit was, so a run of typing undoes as one. */
     run: null as { kind: "type" | "delete"; at: number } | null,
-    name: "Untitled",
+    /** Its path; none until it's saved. */
+    path: null as string | null,
     dirty: false,
     /** The x (in columns) Up and Down keep to. */
     goal: -1,
@@ -225,8 +198,11 @@ export function Notepad({ id, width, height }: AppProps) {
   rowsRef.current = rows;
   const visible = Math.max(1, Math.floor(view.h / LH));
 
-  const title = d.name.replace(/\.txt$/i, "");
+  const title = d.path === null ? "Untitled" : basename(d.path).replace(/\.txt$/i, "");
   useEffect(() => wm.setTitle(id, `${title} - Notepad`), [title]);
+  useEffect(() => {
+    if (arg !== undefined) open(arg);
+  }, []);
   useEffect(() => {
     const t = setInterval(() => setBlink((b) => !b), 530);
     return () => clearInterval(t);
@@ -341,17 +317,31 @@ export function Notepad({ id, width, height }: AppProps) {
       icon: "warning",
       text: `The text in the ${title} file has changed.\n\nDo you want to save the changes?`,
       buttons: [
-        { label: "&Yes", onClick: () => (d.name === "Untitled" ? setDialog("save") : saveAs(d.name)) },
+        { label: "&Yes", onClick: () => (d.path === null ? setDialog("save") : saveAs(d.path)) },
         { label: "&No", onClick: () => ((afterSave.current = null), then()) },
         { label: "Cancel", onClick: () => (afterSave.current = null) },
       ],
     });
   };
-  const load = (name: string, text: string) => {
+  const trouble = (e: unknown) => {
+    if (!(e instanceof FsError)) throw e;
+    setMessage({ title: "Notepad", icon: "error", text: e.message, buttons: [{ label: "OK", onClick: () => {} }] });
+  };
+  const open = (path: string) => {
+    sessionFiles()
+      .readFile(path, FILE_MAX + 1)
+      .then((b) => {
+        if (b.length > FILE_MAX) return setMessage({ title: "Notepad", icon: "warning", text: `${path}\nis too big for Notepad.`, buttons: [{ label: "OK", onClick: () => {} }] });
+        load(path, new TextDecoder().decode(b).replace(/\r\n/g, "\n"));
+        log("notepad", `opened ${path} (${d.s.text.length} characters)`);
+      })
+      .catch(trouble);
+  };
+  const load = (path: string | null, text: string) => {
     d.s = { text, caret: 0, anchor: 0 };
     d.undo = null;
     d.run = null;
-    d.name = name;
+    d.path = path;
     d.dirty = false;
     d.goal = -1;
     setTop(0);
@@ -364,17 +354,26 @@ export function Notepad({ id, width, height }: AppProps) {
     }
     changed();
   };
-  const saveAs = (name: string) => {
-    DOCUMENTS.set(name, d.s.text);
-    d.name = name;
-    d.dirty = false;
-    bump();
-    log("notepad", `saved ${name} (${d.s.text.length} characters)`);
-    const then = afterSave.current;
-    afterSave.current = null;
-    if (then) then();
+  const saveAs = (path: string) => {
+    const { text } = d.s;
+    sessionFiles()
+      .writeFile(path, text)
+      .then(() => {
+        d.path = path;
+        // (It may have been changed meanwhile.)
+        if (d.s.text === text) d.dirty = false;
+        bump();
+        log("notepad", `saved ${path} (${text.length} characters)`);
+        const then = afterSave.current;
+        afterSave.current = null;
+        if (then) then();
+      })
+      .catch((e: unknown) => {
+        afterSave.current = null;
+        trouble(e);
+      });
   };
-  const save = () => (d.name === "Untitled" ? setDialog("save") : saveAs(d.name));
+  const save = () => (d.path === null ? setDialog("save") : saveAs(d.path));
   const noPrinter = () =>
     setMessage({
       title: "Notepad",
@@ -401,15 +400,17 @@ export function Notepad({ id, width, height }: AppProps) {
 
   // ---- Menus ----
 
+  const newFile = () => confirmDiscard(() => load(null, ""));
+  const openFile = () => confirmDiscard(() => setDialog("open"));
   const exit = () => confirmDiscard(() => wm.close(id));
   const MENUS: Menu[] = [
     {
       name: "&File",
       testID: "notepad-menu-file",
       items: [
-        { label: "&New", onClick: () => confirmDiscard(() => load("Untitled", "")), testID: "notepad-new" },
-        { label: "&Open...", onClick: () => confirmDiscard(() => setDialog("open")), testID: "notepad-open" },
-        { label: "&Save", onClick: save, testID: "notepad-save" },
+        { label: "&New", shortcut: "Ctrl+N", onClick: newFile, testID: "notepad-new" },
+        { label: "&Open...", shortcut: "Ctrl+O", onClick: openFile, testID: "notepad-open" },
+        { label: "&Save", shortcut: "Ctrl+S", onClick: save, testID: "notepad-save" },
         { label: "Save &As...", onClick: () => setDialog("save") },
         { separator: true, label: "" },
         { label: "Page Se&tup...", onClick: noPrinter },
@@ -513,6 +514,9 @@ export function Notepad({ id, width, height }: AppProps) {
     };
     if (e.ctrlKey) {
       const lower = k.toLowerCase();
+      if (lower === "n") return run(newFile);
+      if (lower === "o") return run(openFile);
+      if (lower === "s") return run(save);
       if (lower === "z") return run(undo);
       if (lower === "x") return run(cut);
       if (lower === "c" || k === "Insert") return run(copy);
@@ -651,29 +655,27 @@ export function Notepad({ id, width, height }: AppProps) {
   if (dialog === "open")
     dlg = (
       <FileDialog
-        area={area}
         mode="open"
-        name=""
-        files={TEXT_FILES}
+        folder={d.path === null ? homeFolder() : dirname(d.path)}
+        filters={TEXT_FILES}
         testID="notepad-filedlg"
         onClose={close}
-        onOk={(n) => {
+        onOk={(path) => {
           close();
-          const text = DOCUMENTS.get(n);
-          if (text !== undefined) load(n, text);
+          open(path);
         }}
       />
     );
   else if (dialog === "save")
     dlg = (
       <FileDialog
-        area={area}
         mode="save"
-        name={d.name === "Untitled" ? "Untitled.txt" : d.name}
-        files={TEXT_FILES}
+        folder={d.path === null ? homeFolder() : dirname(d.path)}
+        name={d.path === null ? "Untitled.txt" : basename(d.path)}
+        filters={TEXT_FILES}
         testID="notepad-filedlg"
         onClose={() => ((afterSave.current = null), close())}
-        onOk={(n) => (close(), saveAs(n))}
+        onOk={(path) => (close(), saveAs(path))}
       />
     );
   else if (dialog === "find") dlg = <FindDialog area={area} find={find} setFind={setFind} onFind={findNext} onClose={close} />;
