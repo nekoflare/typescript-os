@@ -11,7 +11,7 @@
 // can set modes (Display Properties' Settings): any of MODES that the
 // device's limits (DISPI's GETCAPS) and video memory allow, at 16, 24 or
 // 32 bits a pixel.
-import { fbAddress, fbHeight, fbSetMode, fbWidth, print } from "jsos:intrinsics";
+import { fbAddress, fbScreenHeight, fbScreenWidth, fbSetMode, print } from "jsos:intrinsics";
 import { refreshScreen, screen } from "../fb";
 import { registerDisplayAdapter } from "../display";
 import type { Mode } from "../display";
@@ -106,7 +106,7 @@ const bochsDriver: Driver = {
     if (takeover) {
       // Limine's mode stays (its depth as DISPI says, if it is a known one).
       const bpp = get(INDEX_BPP);
-      now = { width: fbWidth(), height: fbHeight(), bpp: DEPTHS.indexOf(bpp) >= 0 && get(INDEX_XRES) === fbWidth() ? bpp : 32 };
+      now = { width: fbScreenWidth(), height: fbScreenHeight(), bpp: DEPTHS.indexOf(bpp) >= 0 && get(INDEX_XRES) === fbScreenWidth() ? bpp : 32 };
     } else {
       now = { width: WIDTH, height: HEIGHT, bpp: 32 };
       if (!set(now)) throw new Error("the mode didn't take");

@@ -20,13 +20,14 @@ import { newSurface } from "../../../fb";
 import type { Surface } from "../../../fb";
 import { Text, View, redraw } from "../../../react-fb";
 import { IMAGE_FILES, fitSurface, loadImage } from "../../../image";
-import { sameMode, setDisplayMode, useDisplay } from "../../../display";
+import { SCALES, sameMode, setDisplayMode, setDisplayScale, useDisplay } from "../../../display";
 import type { Mode } from "../../../display";
 import { useSystem } from "../../../store";
 import type { SaverKind } from "../../../store";
 import { clearInterval, clearTimeout, setInterval, setTimeout } from "../../../globals";
 import type { AppProps } from "../../apps";
 import { log } from "../../log";
+import { saveSettings } from "../../disk-settings";
 import { PATTERNS, patternSurface } from "../../patterns";
 import type { Pattern } from "../../patterns";
 import { Pipes } from "../../pipes";
@@ -57,6 +58,8 @@ type Settings = {
   title: number;
   scheme: number;
   mode: Mode;
+  /** The UI scale, in percent (the Font size box). */
+  scale: number;
 };
 
 const same = (a: Settings, b: Settings) =>
@@ -67,7 +70,8 @@ const same = (a: Settings, b: Settings) =>
   a.minutes === b.minutes &&
   a.desktop === b.desktop &&
   a.title === b.title &&
-  sameMode(a.mode, b.mode);
+  sameMode(a.mode, b.mode) &&
+  a.scale === b.scale;
 
 /** A picture's name as Windows lists wallpapers: without its extension. */
 const baseName = (f: string) => f.replace(/\.[a-z]+$/i, "");
@@ -147,7 +151,8 @@ const DEPTH_NAMES: Record<number, string> = { 16: "High Color (16 bit)", 24: "Tr
 
 /** The desktop as it would look, `mode.width` pixels across shrunk into the monitor's screen. */
 function DesktopPreview({ s, gradient }: { s: Settings; gradient: [number, number] | null }) {
-  const k = SCREEN.w / Math.max(1, s.mode.width);
+  // The desktop is the mode's size over the scale, pictures on it in its pixels.
+  const k = (SCREEN.w * s.scale) / 100 / Math.max(1, s.mode.width);
   const tile = useMemo(() => (s.pattern === null ? null : patternSurface(s.pattern.bits, s.desktop)), [s.pattern, s.desktop]);
   const { theme } = useTheme();
   const picture = useMemo(() => {
@@ -526,6 +531,9 @@ function AppearanceTab({ s, set, popup }: { s: Settings; set: (p: Partial<Settin
 
 // ---------------------------------------------------------------- Settings
 
+/** A scale as the Font size box lists it: Windows' Small Fonts and Large Fonts are 100% and 125%. */
+const scaleName = (p: number) => (p === 100 ? "Small Fonts (100%)" : p === 125 ? "Large Fonts (125%)" : `${p}%`);
+
 function ChangeDisplayType({ area, onClose }: { area: Area; onClose: () => void }) {
   const adapter = useDisplay((d) => d.adapter);
   const field = (k: string, v: string) => (
@@ -581,6 +589,8 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
   const sizes = modes.filter((m) => m.bpp === s.mode.bpp).sort((a, b) => a.width * a.height - b.width * b.height);
   const at = Math.max(0, sizes.findIndex((m) => m.width === s.mode.width && m.height === s.mode.height));
   const bar = useMemo(() => paletteBar(156, 10, s.mode.bpp), [s.mode.bpp]);
+  // Scales that leave the mode picked at least 360 logical pixels a side (a phone's width), and the one in use.
+  const scales = SCALES.filter((p) => p === 100 || p === s.scale || (Math.min(s.mode.width, s.mode.height) * 100) / p >= 360);
   /** The closest mode at depth `bpp` to the size picked. */
   const atDepth = (bpp: number): Mode => {
     const at = modes.filter((m) => m.bpp === bpp);
@@ -625,7 +635,7 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
       <View style={{ height: 4 }} />
       <Mnemonic label="&Font size" />
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <ComboBox items={["Small Fonts"]} value={0} width={250} onChange={() => {}} />
+        <ComboBox testID="display-scale" items={scales.map(scaleName)} value={Math.max(0, scales.indexOf(s.scale))} width={250} onChange={(i) => set({ scale: scales[i] })} />
         <PushButton label="Custom..." disabled />
       </View>
       <View style={{ flexGrow: 1 }} />
@@ -670,6 +680,7 @@ export function DisplayProperties({ id }: AppProps) {
   const saverMinutes = useSystem((st) => st.saverMinutes);
   const setSaver = useSystem((st) => st.setSaver);
   const mode = useDisplay((d) => d.mode);
+  const scale = useDisplay((d) => d.scale);
   const [tab, setTab] = useState("Background");
   const [overlay, setOverlay] = useState<Popup>(null);
   const origin = useRef({ x: 0, y: 0 });
@@ -691,6 +702,7 @@ export function DisplayProperties({ id }: AppProps) {
       title: theme.accent,
       scheme: scheme >= 0 ? scheme : STANDARD,
       mode,
+      scale,
     };
   };
   const [applied, setApplied] = useState<Settings>(current);
@@ -699,7 +711,7 @@ export function DisplayProperties({ id }: AppProps) {
   // A gradient desktop (the original and modern looks') previews as one until its color is changed.
   const gradient = s.desktop === applied.desktop && theme.wallpaper.colors[0] !== theme.wallpaper.colors[1] ? theme.wallpaper.colors : null;
 
-  /** Applies all but the mode; then the mode, asking first and then whether to keep it. `done` after. */
+  /** Applies all but the mode and scale; then the scale and the mode, each asking whether to keep it. `done` after. */
   const apply = (done: () => void) => {
     const wp = theme.wallpaper;
     const colors: [number, number] = s.desktop === applied.desktop ? wp.colors : [s.desktop, s.desktop];
@@ -717,8 +729,33 @@ export function DisplayProperties({ id }: AppProps) {
     });
     if (s.saver !== saverKind || s.minutes !== saverMinutes) setSaver(s.saver, s.minutes);
     log("display", `applied: pattern ${s.pattern?.name ?? "none"}, wallpaper ${s.wallpaper ?? "none"}, saver ${s.saver} ${s.minutes} min`);
-    const settled = { ...s, mode: applied.mode };
+    const settled = { ...s, mode: applied.mode, scale: applied.scale };
     setApplied(settled);
+    if (s.scale !== scale) {
+      // The new scale at once (the desktop is laid out again), kept only if they say so in 15 seconds.
+      const before = scale;
+      const next = s.scale;
+      log("display", `scale ${next}%`);
+      setDisplayScale(next);
+      popup((a) => (
+        <KeepSettings
+          area={a}
+          onKeep={() => {
+            popup(null);
+            setApplied({ ...settled, scale: next });
+            void saveSettings("display", { scale: next });
+            if (sameMode(s.mode, mode)) done();
+          }}
+          onRevert={() => {
+            popup(null);
+            log("display", `back to ${before}%`);
+            setDisplayScale(before);
+            setS((o) => ({ ...o, scale: before }));
+          }}
+        />
+      ));
+      return;
+    }
     if (sameMode(s.mode, mode)) return done();
     const next = s.mode;
     const before = mode;

@@ -8,10 +8,16 @@ declare module "jsos:intrinsics" {
   // Kernel internals (kernel/platform/fb.c, font.c): use them through src/fb.ts.
   // Drawing goes to a back buffer; colors are 0xRRGGBB.
 
-  /** Framebuffer width in pixels, 0 if there is no framebuffer. */
+  /** Framebuffer width in logical pixels (the screen's divided by fbScale), 0 if there is no framebuffer. */
   export function fbWidth(): number;
-  /** Framebuffer height in pixels, 0 if there is no framebuffer. */
+  /** Framebuffer height in logical pixels, 0 if there is no framebuffer. */
   export function fbHeight(): number;
+  /** The screen's own width in pixels, 0 if there is no framebuffer. */
+  export function fbScreenWidth(): number;
+  /** The screen's own height in pixels, 0 if there is no framebuffer. */
+  export function fbScreenHeight(): number;
+  /** Sets the UI scale (screen pixels a logical one, in percent, 100 to 400; the back buffer is cleared and resized, fb.ts's refreshScreen picks it up); returns the scale now. */
+  export function fbScale(percent?: number): number;
   /** For font number `font` at `size`: out[0] its face (-1: no fonts), [1] the size it's drawn at, [2] the baseline from a line's top, [3] the line height, [4] 1 for a pixel face. */
   export function fontInfo(font: number, size: number, out: Float64Array): void;
   /** 1 if the strings, as one paragraph, read right to left. */

@@ -4,7 +4,7 @@
 // every repaint.
 import { bootOption, gcStats, print, profileDump, profileStart } from "jsos:intrinsics";
 import { screen } from "../fb";
-import { useDisplay } from "../display";
+import { autoScale, setDisplayScale, useDisplay } from "../display";
 import { onPowerButton } from "../hw/events";
 import { powerOff, reboot } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
@@ -26,6 +26,7 @@ import { runScript } from "./script";
 import { recordFrame } from "./stats";
 import { addSpans, clock, report, span } from "../profile";
 import { PALETTES } from "./theme";
+import { loadSettings } from "./disk-settings";
 
 function describeProblem(p: Problem): string {
   if (p.kind === "stale") return `frame ${p.frame} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
@@ -40,10 +41,22 @@ export function desktop(): void {
     return;
   }
   const scripted = bootOption("script") !== undefined;
+  // The UI scale: -fw_cfg opt/jsos/scale=PERCENT, else what Display
+  // Properties saved on the disk (once it's read), else by the screen's shape.
+  const asked = Number(bootOption("scale") ?? NaN);
+  if (asked >= 100) setDisplayScale(asked);
+  else {
+    setDisplayScale(autoScale(useDisplay.getState().mode.width, useDisplay.getState().mode.height));
+    if (!scripted)
+      void loadSettings("display").then((v) => {
+        const p = v !== null && typeof v === "object" ? (v as { scale?: unknown }).scale : undefined;
+        if (typeof p === "number" && p >= 100) setDisplayScale(p);
+      });
+  }
   print(`--- TypeScriptOS desktop (${scripted ? "scripted" : "interactive"}) ---`);
   // -fw_cfg opt/jsos/logon=NAME: who's logged on from the start (they must have no password); the scripted session is the first person's.
-  const asked = bootOption("logon") ?? (scripted ? "user" : undefined);
-  if (asked !== undefined && findAccount(asked)?.password === "none") waitFor(logOn(asked), 5000);
+  const logon = bootOption("logon") ?? (scripted ? "user" : undefined);
+  if (logon !== undefined && findAccount(logon)?.password === "none") waitFor(logOn(logon), 5000);
   void startPrograms();
   let root: Root | null = null;
   const onEnd = (what: End) => {
@@ -70,7 +83,7 @@ export function desktop(): void {
   // screen's size, which a new display mode (Display Properties) changes.
   // Nobody's is the logon screen; a session's is its own, and goes with it.
   const Sized = () => {
-    const { width, height } = useDisplay((d) => d.mode);
+    const { width, height } = useDisplay((d) => d.size);
     const number = useSession((s) => s.number);
     const someone = useSession((s) => s.user !== null);
     return (
@@ -91,7 +104,7 @@ export function desktop(): void {
   });
   // The root's box follows the screen to its new size, repainted whole.
   useDisplay.subscribe((d, prev) => {
-    if (root !== null && (d.mode.width !== prev.mode.width || d.mode.height !== prev.mode.height || d.mode.bpp !== prev.mode.bpp))
+    if (root !== null && (d.size !== prev.size || d.mode.bpp !== prev.mode.bpp))
       root.resize({ pixels: fbScreen.pixels, width: fbScreen.width, height: fbScreen.height });
   });
   if (scripted) {

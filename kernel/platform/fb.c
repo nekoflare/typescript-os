@@ -15,6 +15,11 @@
 // primitives are opaque, and blending one at coverage a over a pixel is
 // p * (1 - a) + c * a in all four channels, which is source-over whatever
 // the pixel's alpha. The back buffer is opaque.
+// UI scaling (fbScale): the back buffer is the logical screen, the screen's
+// size divided by the scale (300% on a 1080x2400 phone: 360x800), and
+// presenting enlarges it, each logical pixel a block of screen pixels
+// (nearest pixel: 3x3 at 300%, 2 or 3 a side alternately at 250%). Everything
+// above this file, the pointer's position included, is in logical pixels.
 #include <stddef.h>
 #include <stdint.h>
 #include "../../runtime/src/jsstring.h"
@@ -31,7 +36,12 @@ static uint8_t *screen;  // 0 if there is no usable framebuffer
 static uint64_t screen_phys;
 static uint32_t *back;
 static size_t back_bytes, row_bytes_cap;  // what back and row_buf were allocated with
-static int width, height;
+static int width, height;  // the back buffer's: the logical screen
+static int screen_w, screen_h;  // the screen's own pixels
+static int scale_pct = 100;  // screen pixels a logical one, in percent
+// Logical column x covers screen columns [col_at[x], col_at[x + 1]), row y
+// screen rows [row_at[y], row_at[y + 1]).
+static int col_at[16385], row_at[16385];
 static size_t pitch;  // bytes per screen row
 static int bytes_pp;  // bytes a screen pixel: 4, 3 or 2
 static uint8_t r_shift, g_shift, b_shift, r_size, g_size, b_size;
@@ -54,6 +64,7 @@ static void build_cursor(void);
 // The pointer's (further down).
 static int cursor_built;
 static int pointer_x, pointer_y, cursor_x, cursor_y, hot_x, hot_y;
+static int cursor_shown;
 
 // A screen format: `bpp` bits a pixel (32, 24 or 16; little-endian), each
 // channel `size` bits (at most 8) at `shift`.
@@ -74,6 +85,22 @@ static int usable(const struct format *f) {
 // The screen from here on: `phys` (in the direct map), in format `f`. The
 // back buffer and the row buffer are kept when big enough (a mode change),
 // else replaced.
+// The logical screen for the screen's size and scale_pct: its size, the
+// tables, an empty back buffer, nothing to present, the pointer kept on it.
+static void layout(void) {
+  width = (int)((int64_t)screen_w * 100 / scale_pct);
+  height = (int)((int64_t)screen_h * 100 / scale_pct);
+  if (width < 1) width = 1;
+  if (height < 1) height = 1;
+  for (int x = 0; x <= width; x++) col_at[x] = (int)((int64_t)x * screen_w / width);
+  for (int y = 0; y <= height; y++) row_at[y] = (int)((int64_t)y * screen_h / height);
+  __builtin_memset(back, 0, (size_t)width * height * 4);
+  dirty_x0 = dirty_x1 = 0;
+  if (pointer_x >= width) pointer_x = width - 1;
+  if (pointer_y >= height) pointer_y = height - 1;
+  cursor_x = pointer_x - hot_x, cursor_y = pointer_y - hot_y;
+}
+
 static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, const struct format *f) {
   size_t bytes = ((size_t)w * h * 4 + 4095) & ~(size_t)4095;
   if (bytes > back_bytes) {
@@ -82,28 +109,24 @@ static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, cons
     if (!back) jsos_trap("out of memory (framebuffer back buffer)");
     back_bytes = bytes;
   }
-  __builtin_memset(back, 0, (size_t)w * h * 4);
   screen = (uint8_t *)(phys + jsos_boot.hhdm);
   screen_phys = phys;
-  width = (int)w;
-  height = (int)h;
+  screen_w = (int)w;
+  screen_h = (int)h;
   pitch = row_bytes;
   bytes_pp = f->bpp / 8;
   r_shift = f->r_shift, g_shift = f->g_shift, b_shift = f->b_shift;
   r_size = f->r_size, g_size = f->g_size, b_size = f->b_size;
   native = bytes_pp == 4 && r_shift == 16 && g_shift == 8 && b_shift == 0 && r_size == 8 && g_size == 8 && b_size == 8;
   size_t rb = ((size_t)w * 4 + 4095) & ~(size_t)4095;
-  if (!native && rb > row_bytes_cap) {
+  if (rb > row_bytes_cap) {
     if (row_buf) jsos_platform_free(row_buf, row_bytes_cap);
     row_buf = jsos_platform_alloc(rb, 4096);
     if (!row_buf) jsos_trap("out of memory (framebuffer row)");
     row_bytes_cap = rb;
   }
-  dirty_x0 = dirty_x1 = 0;
-  if (pointer_x >= width) pointer_x = width - 1;
-  if (pointer_y >= height) pointer_y = height - 1;
   if (!cursor_built) build_cursor();
-  cursor_x = pointer_x - hot_x, cursor_y = pointer_y - hot_y;
+  layout();
 }
 
 void jsos_fb_init(void) {
@@ -159,6 +182,28 @@ static int to_coord(jsval v) {
 
 jsval jsos_intrinsic_fbWidth(void) { return js_from_double(screen ? width : 0); }
 jsval jsos_intrinsic_fbHeight(void) { return js_from_double(screen ? height : 0); }
+jsval jsos_intrinsic_fbScreenWidth(void) { return js_from_double(screen ? screen_w : 0); }
+jsval jsos_intrinsic_fbScreenHeight(void) { return js_from_double(screen ? screen_h : 0); }
+
+// fbScale(percent): screen pixels a logical one from now on, in percent
+// (100 to 400), when it differs: the back buffer is the new logical
+// screen's size and empty, and fb.ts's refreshScreen picks it up (and the
+// desktop repaints it whole). fbScale(): the scale now. Returns the scale.
+jsval jsos_intrinsic_fbScale(jsval vp) {
+  if (vp != JS_UNDEFINED) {
+    int p = to_coord(vp);
+    if (p < 100) p = 100;
+    if (p > 400) p = 400;
+    if (p != scale_pct) {
+      scale_pct = p;
+      if (screen) {
+        cursor_shown = 0;
+        layout();
+      }
+    }
+  }
+  return js_from_double(scale_pct);
+}
 
 // fbBackBuffer(): the back buffer as a Uint32Array (width * height pixels,
 // row after row), or undefined without a framebuffer.
@@ -215,13 +260,36 @@ static inline void put_pixel(volatile uint8_t *p, uint32_t c) {
   }
 }
 
-// Copies [x0, x1) x [y0, y1) of the back buffer to the screen.
+// Copies [x0, x1) x [y0, y1) of the back buffer to the screen, enlarged
+// when scaled: a logical row is converted (and widened) once into row_buf,
+// then copied to each screen row it covers.
 static void present_rect(int x0, int y0, int x1, int y1) {
   if (x0 < 0) x0 = 0;
   if (y0 < 0) y0 = 0;
   if (x1 > width) x1 = width;
   if (y1 > height) y1 = height;
   if (x0 >= x1 || y0 >= y1) return;
+  if (scale_pct != 100) {
+    int sx0 = col_at[x0], sx1 = col_at[x1];
+    size_t bytes = (size_t)(sx1 - sx0) * bytes_pp;
+    for (int row = y0; row < y1; row++) {
+      const uint32_t *src = back + (size_t)row * width;
+      uint8_t *out = row_buf;
+      for (int x = x0; x < x1; x++) {
+        uint32_t c = src[x];
+        int n = col_at[x + 1] - col_at[x];
+        if (bytes_pp == 4) {
+          uint32_t sc = to_screen(c);
+          for (int i = 0; i < n; i++, out += 4) *(uint32_t *)out = sc;
+        } else {
+          for (int i = 0; i < n; i++, out += bytes_pp) put_pixel(out, c);
+        }
+      }
+      for (int sy = row_at[row]; sy < row_at[row + 1]; sy++)
+        __builtin_memcpy(screen + sy * pitch + (size_t)sx0 * bytes_pp, row_buf, bytes);
+    }
+    return;
+  }
   size_t n = (size_t)(x1 - x0);
   for (int row = y0; row < y1; row++) {
     const uint32_t *src = back + (size_t)row * width + x0;
@@ -251,8 +319,6 @@ static void present_rect(int x0, int y0, int x1, int y1) {
 static uint32_t arrow[CURSOR_H * CURSOR_W];
 static uint32_t cursor_px[CURSOR_MAX * CURSOR_MAX];
 static int cursor_w, cursor_h;
-// Where the pointer's hot spot is, and the image's top left (x - hot_x, ...).
-static int cursor_shown;
 
 static void use_arrow(void) {
   for (int i = 0; i < CURSOR_W * CURSOR_H; i++) cursor_px[i] = arrow[i];
@@ -319,9 +385,14 @@ static void draw_cursor(void) {
       int x = cursor_x + c;
       uint32_t p = cursor_px[r * cursor_w + c], a = p >> 24;
       if (x < 0 || x >= width || !p) continue;
-      volatile uint8_t *at = row + (size_t)x * bytes_pp;
-      if (!a) put_pixel(at, OPAQUE | ((under[x] ^ p) & 0xFFFFFF));
-      else put_pixel(at, a == 255 ? p : p + scale4(under[x], 255 - a));
+      uint32_t out = !a ? OPAQUE | ((under[x] ^ p) & 0xFFFFFF) : a == 255 ? p : p + scale4(under[x], 255 - a);
+      if (scale_pct == 100) {
+        put_pixel(row + (size_t)x * bytes_pp, out);
+        continue;
+      }
+      // Its block of screen pixels.
+      for (int sy = row_at[y]; sy < row_at[y + 1]; sy++)
+        for (int sx = col_at[x]; sx < col_at[x + 1]; sx++) put_pixel(screen + sy * pitch + (size_t)sx * bytes_pp, out);
     }
   }
 }
@@ -378,6 +449,11 @@ void jsos_font_panic_text(int x, int y, const char *s, uint32_t n, uint32_t colo
 void jsos_fb_panic(const char *title, const char *details) {
   if (!screen) return;
   cursor_shown = 0;
+  // The panic screen is laid out for the screen's own pixels.
+  if (scale_pct != 100) {
+    scale_pct = 100;
+    layout();
+  }
   panic_fill(0, 0, width, height, 0x2a0e18);
   panic_fill(0, 0, width, 6, 0xf38ba8);
   int x = 48, y = 48;
