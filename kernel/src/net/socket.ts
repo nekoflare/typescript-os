@@ -147,9 +147,9 @@ export class TcpSocket {
     this.conn.close();
   }
 
-  /** Done with it: end() and, once both sides have closed, the connection goes. */
+  /** Done with it: what's written still goes, then the connection; what wasn't read, or comes yet, resets it. */
   close(): void {
-    this.conn.close();
+    this.conn.release();
   }
 
   /** Ends it now with a RST; reads and writes waiting reject. */
@@ -184,8 +184,8 @@ export class UdpSocket {
   /** Binds `port`, or (0) a free one of the ephemeral range. */
   static bind(port = 0): UdpSocket {
     if (port === 0) {
-      do port = 49152 + Math.floor(Math.random() * 16384);
-      while (udpBound(port));
+      const start = crypto.getRandomValues(new Uint16Array(1))[0];
+      for (let n = 0; n < 16384 && (port === 0 || udpBound(port)); n++) port = 49152 + ((start + n) & 16383);
     }
     const s = new UdpSocket(port);
     udpBind(

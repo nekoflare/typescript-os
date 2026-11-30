@@ -6,12 +6,13 @@
 //
 // What it does:
 // - Ethernet: frames for our MAC or broadcast; IPv4 and ARP.
-// - ARP: answers requests for our address, learns from what it sees, and
-//   resolves next hops (3 requests, a second apart), queuing nothing:
-//   sends wait on the resolution.
-// - IPv4: checks headers and checksums, takes packets for our address, the
-//   broadcasts and (while an interface has none: DHCP) anything; no
-//   fragments (dropped) and no options sent.
+// - ARP: answers requests for our address, learns from what it sees of its
+//   own subnet (so many entries), and resolves next hops (3 requests, a
+//   second apart), queuing nothing: sends wait on the resolution.
+// - IPv4: checks headers and checksums, takes packets for our address and
+//   the broadcasts, and (while an interface has none) DHCP's replies to
+//   anyone; none from addresses that can't send (broadcast, multicast,
+//   loopback, our own), no fragments (dropped) and no options sent.
 // - ICMP: answers echo requests; echo replies, unreachables and time
 //   exceeded go to ping().
 // - UDP: ports bound with udpBind; checksums checked when there are.
@@ -21,7 +22,7 @@
 // Headers are restructure Structs (packets.ts).
 import { print, timeNow } from "jsos:intrinsics";
 import { sleep } from "../hw/wait";
-import { BROADCAST, formatIp, sameSubnet, subnetBroadcast } from "./addr";
+import { BROADCAST, formatIp, isLoopback, isMulticast, sameSubnet, subnetBroadcast } from "./addr";
 import { formatMac, onNic } from "./nic";
 import type { Nic } from "./nic";
 import {
@@ -57,6 +58,10 @@ const ARP_TRIES = 3;
 const ARP_TIMEOUT = 1000;
 /** How long a resolved ARP entry is believed (ms). */
 const ARP_LIFETIME = 5 * 60 * 1000;
+/** Entries an interface's cache has at most. */
+const ARP_ENTRIES = 512;
+/** Where DHCP's replies come to. */
+const DHCP_CLIENT = 68;
 
 /** A cached MAC, or one being asked for: `pending` settles with it, `wake` ends the wait for the reply early. */
 type ArpEntry = { mac: Uint8Array | null; at: number; pending: Promise<Uint8Array> | null; wake: (() => void) | null };
@@ -97,6 +102,22 @@ export function watchIfaces(w: IfaceWatcher): void {
   }
 }
 
+/** So many of something per second. */
+export class Rate {
+  private n = 0;
+  private from = 0;
+  constructor(private readonly perSecond: number) {}
+  /** Whether there may be one more now. */
+  allow(): boolean {
+    const now = timeNow();
+    if (now - this.from >= 1000) {
+      this.from = now;
+      this.n = 0;
+    }
+    return ++this.n <= this.perSecond;
+  }
+}
+
 // ---------------------------------------------------------------- log
 
 // Until the boot has settled, lines are kept per interface and printed in
@@ -130,18 +151,22 @@ function sameMac(a: Uint8Array, b: Uint8Array): boolean {
   return true;
 }
 
+/** Lines about packets that can't be read. */
+const complaints = new Rate(2);
+
 function input(i: Iface, frame: Uint8Array): void {
   if (frame.length < ETH_HEADER) return;
   const eth = ethernet.fromBuffer(frame);
-  if (!sameMac(eth.dst, i.nic.mac) && !sameMac(eth.dst, BROADCAST_MAC)) return;
+  const broadcast = sameMac(eth.dst, BROADCAST_MAC);
+  if (!broadcast && !sameMac(eth.dst, i.nic.mac)) return;
   const payload = frame.subarray(ETH_HEADER);
   try {
     if (eth.type === ETH_ARP) arpInput(i, payload);
-    else if (eth.type === ETH_IPV4) ipInput(i, payload);
+    else if (eth.type === ETH_IPV4) ipInput(i, payload, broadcast);
   } catch (e) {
     // A malformed packet is dropped, not a crash.
     i.stats.ipDropped++;
-    print(`${i.name}: dropped a packet: ${e instanceof Error ? e.message : String(e)}`);
+    if (complaints.allow()) print(`${i.name}: dropped a packet: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -157,21 +182,41 @@ function arpInput(i: Iface, payload: Uint8Array): void {
   const a = arp.fromBuffer(payload);
   if (a.htype !== 1 || a.ptype !== ETH_IPV4 || a.hlen !== 6 || a.plen !== 4) return;
   // RFC 826: update an entry we have; add one if it was meant for us.
-  const forUs = i.ip !== 0 && a.tpa === i.ip;
+  // (Only of those on the link, with an address of their own. RFC 5227's
+  // probes, from 0.0.0.0, get their answer.)
+  if ((a.sha[0] & 1) !== 0 || i.ip === 0) return;
+  const forUs = a.tpa === i.ip;
   const e = i.arp.get(a.spa);
-  if (a.spa !== 0 && (e !== undefined || forUs)) {
+  if ((sameSubnet(i.ip, a.spa, i.prefix) || a.spa === i.gateway) && a.spa !== i.ip && !isBroadcast(i, a.spa) && (e !== undefined || (forUs && arpRoom(i)))) {
     i.arp.set(a.spa, { mac: a.sha, at: timeNow(), pending: null, wake: null });
     if (e !== undefined && e.wake !== null) e.wake();
-  }
+  } else if (a.spa !== 0) return;
   if (a.op === ARP_REQUEST && forUs) arpSend(i, ARP_REPLY, a.sha, a.spa, a.sha);
+}
+
+/** Whether the cache has room for one more entry, if need be where the oldest was. */
+function arpRoom(i: Iface): boolean {
+  if (i.arp.size < ARP_ENTRIES) return true;
+  for (const [ip, e] of i.arp)
+    if (e.mac !== null && ip !== i.gateway) {
+      i.arp.delete(ip);
+      return true;
+    }
+  return false;
+}
+
+/** Whether `ip` is everyone on the interface's link. */
+function isBroadcast(i: Iface, ip: number): boolean {
+  return ip === BROADCAST || (i.prefix > 0 && i.prefix < 31 && ip === subnetBroadcast(i.ip, i.prefix));
 }
 
 /** The MAC of `ip`, on the link of `i`: from the cache, or asked for. */
 export function resolveMac(i: Iface, ip: number): Promise<Uint8Array> {
-  if (ip === BROADCAST || (i.prefix > 0 && ip === subnetBroadcast(i.ip, i.prefix))) return Promise.resolve(BROADCAST_MAC);
+  if (isBroadcast(i, ip)) return Promise.resolve(BROADCAST_MAC);
   const e = i.arp.get(ip);
   if (e !== undefined && e.mac !== null && timeNow() - e.at < ARP_LIFETIME) return Promise.resolve(e.mac);
   if (e !== undefined && e.pending !== null) return e.pending;
+  if (e === undefined && !arpRoom(i) && ip !== i.gateway) return Promise.reject(new NetError("Destination Host Unreachable", i.ip));
   const entry: ArpEntry = { mac: null, at: 0, pending: null, wake: null };
   entry.pending = (async () => {
     for (let t = 0; t < ARP_TRIES; t++) {
@@ -200,10 +245,20 @@ export class NetError extends Error {
   }
 }
 
-let nextId = 1;
+// Packets' identification: nothing that tells one receiver what others get.
+const ids = new Uint16Array(256);
+let idsUsed = ids.length;
+function packetId(): number {
+  if (idsUsed === ids.length) {
+    crypto.getRandomValues(ids);
+    idsUsed = 0;
+  }
+  return ids[idsUsed++];
+}
 
 /** The interface for `dst`: the one whose subnet has it, else the first with a gateway. Null: no route. */
 export function route(dst: number): Iface | null {
+  if (isLoopback(dst)) return null;
   for (const i of ifaces) if (i.ip !== 0 && i.nic.link && sameSubnet(i.ip, dst, i.prefix)) return i;
   for (const i of ifaces) if (i.ip !== 0 && i.nic.link && i.gateway !== 0) return i;
   return null;
@@ -228,7 +283,7 @@ export async function ipSend(dst: number, protocol: number, payload: Uint8Array,
     versionIhl: 0x45,
     tos: 0,
     totalLength: IP_HEADER + payload.length,
-    id: nextId++ & 0xffff,
+    id: packetId(),
     flagsFragment: 0,
     ttl: opts.ttl ?? 64,
     protocol,
@@ -241,7 +296,12 @@ export async function ipSend(dst: number, protocol: number, payload: Uint8Array,
   sendFrame(i, mac, ETH_IPV4, concat(ipv4.toBuffer(header), payload));
 }
 
-function ipInput(i: Iface, packet: Uint8Array): void {
+/** Whether nobody can have sent a packet from `src`. */
+function impossibleSource(i: Iface, src: number): boolean {
+  return src >>> 24 === 0 || src >>> 28 >= 14 || isLoopback(src) || (i.ip !== 0 && (src === i.ip || isBroadcast(i, src)));
+}
+
+function ipInput(i: Iface, packet: Uint8Array, broadcast: boolean): void {
   i.stats.ipIn++;
   if (packet.length < IP_HEADER) return void i.stats.ipDropped++;
   const h = ipv4.fromBuffer(packet);
@@ -250,9 +310,10 @@ function ipInput(i: Iface, packet: Uint8Array): void {
   if (checksum(packet.subarray(0, ihl)) !== 0) return void i.stats.ipDropped++;
   // No reassembly.
   if (h.flagsFragment & (IP_MF | IP_OFFSET)) return void i.stats.ipDropped++;
-  const ours = i.ip === 0 || h.dst === i.ip || h.dst === BROADCAST || (i.prefix > 0 && h.dst === subnetBroadcast(i.ip, i.prefix));
-  if (!ours) return void i.stats.ipDropped++;
   const payload = packet.subarray(ihl, h.totalLength);
+  // (What's for one address comes in a frame for one: RFC 1122 3.3.6.)
+  const ours = i.ip === 0 ? h.protocol === IP_UDP && payload.length >= 8 && ((payload[2] << 8) | payload[3]) === DHCP_CLIENT : h.dst === i.ip ? !broadcast : isBroadcast(i, h.dst);
+  if (!ours || impossibleSource(i, h.src) || isMulticast(h.dst) || isLoopback(h.dst)) return void i.stats.ipDropped++;
   if (h.protocol === IP_ICMP) icmpInput(i, h, payload);
   else if (h.protocol === IP_UDP) udpInput(i, h, payload);
   else protocols.get(h.protocol)?.input(i, h, payload);
@@ -275,7 +336,7 @@ export function ipProtocol(protocol: number, p: IpProtocol): void {
 
 // ---------------------------------------------------------------- ICMP
 
-type PingWaiter = { resolve: (r: PingResult) => void; sent: number };
+type PingWaiter = { dst: number; resolve: (r: PingResult) => void; sent: number };
 const pings = new Map<number, PingWaiter>();
 
 export type PingResult =
@@ -303,7 +364,7 @@ function icmpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
     const rep = decodeWhole(icmpEcho, payload);
     const key = (rep.id << 16) | rep.seq;
     const w = pings.get(key);
-    if (w === undefined) return;
+    if (w === undefined || (w.dst !== h.src && !isBroadcast(i, w.dst))) return;
     pings.delete(key);
     w.resolve({ kind: "reply", from: h.src, ttl: h.ttl, bytes: payload.length, ms: timeNow() - w.sent });
     return;
@@ -313,6 +374,7 @@ function icmpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
     const orig = payload.subarray(8);
     if (orig.length < IP_HEADER + 8) return;
     const oh = ipv4.fromBuffer(orig);
+    if (i.ip === 0 || oh.src !== i.ip) return;
     const message = m.type === ICMP_TIME_EXCEEDED ? "Time to live exceeded" : (UNREACHABLE[m.code] ?? `Destination Unreachable (code ${m.code})`);
     if (oh.protocol !== IP_ICMP) {
       const ihl = (oh.versionIhl & 15) * 4;
@@ -323,7 +385,7 @@ function icmpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
     const oe = decodeWhole(icmpEcho, orig.subarray((oh.versionIhl & 15) * 4, (oh.versionIhl & 15) * 4 + 8));
     const key = (oe.id << 16) | oe.seq;
     const w = pings.get(key);
-    if (w === undefined) return;
+    if (w === undefined || w.dst !== oh.dst) return;
     pings.delete(key);
     w.resolve({ kind: "error", from: h.src, message });
   }
@@ -343,7 +405,7 @@ export async function ping(dst: number, id: number, seq: number, size = 56, time
   let resolve!: (r: PingResult) => void;
   const result = new Promise<PingResult>((res) => (resolve = res));
   const sent = timeNow();
-  pings.set(key, { resolve, sent });
+  pings.set(key, { dst, resolve, sent });
   try {
     await ipSend(dst, IP_ICMP, icmpEcho.toBuffer(msg));
     const i = route(dst);

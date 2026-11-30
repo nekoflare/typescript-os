@@ -37,6 +37,11 @@ export const DNS_SERVERS: readonly number[] = [parseIp("1.1.1.1")!, parseIp("8.8
 const TIMEOUT = 2000;
 const ROUNDS = 2;
 const NEGATIVE_TTL = 30;
+/** How long an answer is kept at most (s), and how many are. */
+const TTL_MAX = 86400;
+const CACHED = 1024;
+/** A name's length, with a byte for each label's. */
+const NAME_MAX = 255;
 
 /** What a lookup found: the addresses, the name they're really at (after CNAMEs), the server that said so. */
 export type DnsAnswer = { name: string; canonical: string; addresses: number[]; ttl: number; server: number };
@@ -53,6 +58,16 @@ export class DnsError extends NetError {
 
 const cache = new Map<string, { answer: DnsAnswer | DnsError; expires: number }>();
 
+/** Keeps an answer, where the oldest was if there are many. */
+function remember(key: string, answer: DnsAnswer | DnsError, ttl: number): void {
+  cache.delete(key);
+  if (cache.size >= CACHED) for (const oldest of cache.keys()) {
+    cache.delete(oldest);
+    break;
+  }
+  cache.set(key, { answer, expires: timeNow() + Math.min(ttl, TTL_MAX) * 1000 });
+}
+
 // ---------------------------------------------------------------- wire format
 
 /** example.com -> 7 example 3 com 0. */
@@ -65,13 +80,14 @@ function encodeName(name: string): Uint8Array {
     parts.push(b.length, ...b);
   }
   parts.push(0);
-  if (parts.length > 255) throw new DnsError(`${name}: over 255 bytes`, "BADNAME");
+  if (parts.length > NAME_MAX) throw new DnsError(`${name}: over 255 bytes`, "BADNAME");
   return new Uint8Array(parts);
 }
 
 /** The name at `at` (following compression pointers) and where what follows it starts. */
 function decodeName(msg: Uint8Array, at: number): { name: string; next: number } {
   const labels: string[] = [];
+  let length = 1;
   let next = -1;
   for (let hops = 0; ; hops++) {
     if (at >= msg.length || hops > 64) throw new Error("bad name");
@@ -86,9 +102,14 @@ function decodeName(msg: Uint8Array, at: number): { name: string; next: number }
       at = ((len & 0x3f) << 8) | msg[at + 1];
       continue;
     }
-    if (len > 63 || at + 1 + len > msg.length) throw new Error("bad name");
+    length += 1 + len;
+    if (len > 63 || at + 1 + len > msg.length || length > NAME_MAX) throw new Error("bad name");
     let s = "";
-    for (let k = 0; k < len; k++) s += String.fromCharCode(msg[at + 1 + k]);
+    for (let k = 0; k < len; k++) {
+      // (A dot in a label would make it look like two.)
+      if (msg[at + 1 + k] === 0x2e) throw new Error("bad name");
+      s += String.fromCharCode(msg[at + 1 + k]);
+    }
     labels.push(s);
     at += 1 + len;
   }
@@ -160,7 +181,11 @@ function answerOf(msg: Uint8Array, r: Response, name: string, server: number): D
   for (let hops = 0; hops < 16; hops++) {
     const cname = r.answers.find((a) => a.type === DNS_CNAME && same(a.name, canonical));
     if (cname === undefined) break;
-    canonical = decodeName(msg, cname.at).name;
+    try {
+      canonical = decodeName(msg, cname.at).name;
+    } catch {
+      break;
+    }
     ttl = Math.min(ttl, cname.ttl);
   }
   const addresses: number[] = [];
@@ -172,6 +197,9 @@ function answerOf(msg: Uint8Array, r: Response, name: string, server: number): D
   if (!addresses.length) return new DnsError(`${name}: No address associated with hostname`, "NODATA");
   return { name, canonical, addresses, ttl: ttl === Infinity ? 0 : ttl, server };
 }
+
+/** Whether a message is the response to what was asked. */
+const answers = (r: Response, id: number, name: string): boolean => r.id === id && (r.flags & DNS_QR) !== 0 && r.question !== null && same(r.question, name);
 
 // ---------------------------------------------------------------- asking
 
@@ -193,7 +221,7 @@ async function askUdp(server: number, name: string, timeout: number): Promise<{ 
       } catch {
         continue;
       }
-      if (r.id !== id || !(r.flags & DNS_QR) || r.question === null || !same(r.question, name)) continue;
+      if (!answers(r, id, name)) continue;
       return { msg: d.data, r };
     }
   } catch (e) {
@@ -226,8 +254,13 @@ async function askTcp(server: number, name: string, timeout: number): Promise<{ 
       buf = concat(buf, b);
       if (buf.length >= 2 && buf.length >= 2 + ((buf[0] << 8) | buf[1])) {
         const msg = buf.subarray(2, 2 + ((buf[0] << 8) | buf[1]));
-        const r = parse(msg);
-        return r.id === id ? { msg, r } : null;
+        let r: Response;
+        try {
+          r = parse(msg);
+        } catch {
+          return null;
+        }
+        return answers(r, id, name) ? { msg, r } : null;
       }
     }
     return null;
@@ -265,7 +298,7 @@ export async function lookup(name: string): Promise<DnsAnswer> {
       if (got.r.rcode !== DNS_NOERROR && got.r.rcode !== DNS_NXDOMAIN) continue;
       const answer = answerOf(got.msg, got.r, name, server);
       const ttl = answer instanceof DnsError ? negativeTtl(got.msg, got.r) : answer.ttl;
-      if (ttl > 0) cache.set(key, { answer, expires: timeNow() + ttl * 1000 });
+      if (ttl > 0) remember(key, answer, ttl);
       if (answer instanceof DnsError) throw answer;
       return answer;
     }

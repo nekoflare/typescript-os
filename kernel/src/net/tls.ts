@@ -113,6 +113,10 @@ const CLIENT_HELLO = 1, SERVER_HELLO = 2, NEW_SESSION_TICKET = 4, ENCRYPTED_EXTE
 const SERVER_NAME = 0, SUPPORTED_GROUPS = 10, SIGNATURE_ALGORITHMS = 13, ALPN = 16, COOKIE = 44,
   SUPPORTED_VERSIONS = 43, KEY_SHARE = 51;
 
+/** The longest handshake message (certificate chains are a few KiB), and the records with nothing for the caller between two that have. */
+const MESSAGE_MAX = 1 << 16;
+const IDLE_RECORDS = 32;
+
 type Hash = CHash;
 type Aead = (key: Uint8Array, nonce: Uint8Array, aad: Uint8Array) => { encrypt(b: Uint8Array): Uint8Array; decrypt(b: Uint8Array): Uint8Array };
 type Suite = { id: number; name: string; hash: Hash; keyLen: number; aead: Aead };
@@ -347,6 +351,10 @@ export class TlsSocket {
   private failed: Error | null = null;
   private closed = false;
   private seenCcs = false;
+  /** Records since the last one with application data, once the handshake is over. */
+  private idle = 0;
+  /** Our answer to a KeyUpdate is on its way. */
+  private updating = false;
   /** The handshake is over. */
   private done = false;
   /** Application data decrypted but not yet read. */
@@ -448,12 +456,20 @@ export class TlsSocket {
           this.eof = true;
           return null;
         }
-        if (data[1] === ALERT.user_canceled) continue;
+        if (data[1] === ALERT.user_canceled) {
+          this.idled();
+          continue;
+        }
         throw new TlsError(`The server sent an alert: ${alertName(data[1])}`, data[1], true);
       }
       if (type === HANDSHAKE && data.length === 0) fail(ALERT.unexpected_message, "An empty handshake record");
       return { type, data };
     }
+  }
+
+  /** A record with nothing in it for the caller: there aren't many in a row. */
+  private idled(): void {
+    if (++this.idle > IDLE_RECORDS) fail(ALERT.unexpected_message, "Too many records without data");
   }
 
   /** Queues a record: plaintext before there are keys, protected after. */
@@ -467,7 +483,7 @@ export class TlsSocket {
     for (;;) {
       if (this.hsBuf.length >= 4) {
         const len = (this.hsBuf[1] << 16) | (this.hsBuf[2] << 8) | this.hsBuf[3];
-        if (len > 1 << 18) fail(ALERT.decode_error, "A handshake message is too long");
+        if (len > MESSAGE_MAX) fail(ALERT.decode_error, "A handshake message is too long");
         if (this.hsBuf.length >= 4 + len) {
           const raw = this.hsBuf.slice(0, 4 + len);
           this.hsBuf = this.hsBuf.subarray(4 + len);
@@ -707,9 +723,15 @@ export class TlsSocket {
       if (m.body.length !== 1 || m.body[0] > 1) fail(ALERT.decode_error, "A bad KeyUpdate");
       this.boundary();
       this.readKeys = this.readKeys!.next();
-      if (m.body[0] === 1 && !this.closed) {
+      // (One answer does for those that come while it's on its way.)
+      if (m.body[0] === 1 && !this.closed && !this.updating) {
+        this.updating = true;
         this.sendRecord(HANDSHAKE, new Uint8Array([KEY_UPDATE, 0, 0, 1, 0]));
         this.writeKeys = this.writeKeys!.next();
+        const sent = () => {
+          this.updating = false;
+        };
+        void this.writing.then(sent, sent);
       }
       return;
     }
@@ -733,13 +755,18 @@ export class TlsSocket {
         }
         if (c.type === APPLICATION_DATA) {
           if (this.hsBuf.length > 0) fail(ALERT.unexpected_message, "Application data inside a handshake message");
-          if (c.data.length > 0) this.pending.push(c.data);
+          if (c.data.length > 0) {
+            this.pending.push(c.data);
+            this.idle = 0;
+          } else this.idled();
           continue;
         }
+        this.idled();
         if (c.type !== HANDSHAKE) fail(ALERT.unexpected_message, `An unexpected record (type ${c.type})`);
         this.hsBuf = this.hsBuf.length === 0 ? c.data : concat([this.hsBuf, c.data]);
         while (this.hsBuf.length >= 4) {
           const len = (this.hsBuf[1] << 16) | (this.hsBuf[2] << 8) | this.hsBuf[3];
+          if (len > MESSAGE_MAX) fail(ALERT.decode_error, "A handshake message is too long");
           if (this.hsBuf.length < 4 + len) break;
           const raw = this.hsBuf.slice(0, 4 + len);
           this.hsBuf = this.hsBuf.subarray(4 + len);

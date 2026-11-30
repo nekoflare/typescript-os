@@ -4,6 +4,10 @@
 
 export class DerError extends Error {}
 
+/** The largest RSA modulus and exponent (bits): checking a signature takes time that grows with both. */
+const RSA_BITS = 8192;
+const RSA_E_BITS = 64;
+
 /** One element: its tag byte and its contents. */
 export type Der = { tag: number; body: Uint8Array };
 
@@ -42,14 +46,15 @@ export function one(b: Uint8Array, tag: number): Der {
 }
 
 /** A constructed element's children, checking its tag. */
-export function children(d: Der, tag: number): Der[] {
+export function children(d: Der | undefined, tag: number): Der[] {
+  if (d === undefined) throw new DerError("An element is missing");
   if (d.tag !== tag) throw new DerError(`Expected tag ${tag}, got ${d.tag}`);
   return elements(d.body);
 }
 
 /** An OBJECT IDENTIFIER's dotted form. */
-export function oid(d: Der): string {
-  if (d.tag !== OID || d.body.length === 0) throw new DerError("Expected an OID");
+export function oid(d: Der | undefined): string {
+  if (d === undefined || d.tag !== OID || d.body.length === 0) throw new DerError("Expected an OID");
   const parts: number[] = [];
   let v = 0;
   for (const byte of d.body) {
@@ -63,17 +68,18 @@ export function oid(d: Der): string {
   return [first, parts[0] - first * 40, ...parts.slice(1)].join(".");
 }
 
-/** An INTEGER as a BigInt (non-negative ones; RSA's n and e). */
-export function bigint(d: Der): bigint {
-  if (d.tag !== INTEGER || d.body.length === 0) throw new DerError("Expected an INTEGER");
+/** An INTEGER of up to `max` bits as a BigInt (positive ones; RSA's n and e). */
+export function bigint(d: Der | undefined, max: number): bigint {
+  if (d === undefined || d.tag !== INTEGER || d.body.length === 0 || d.body[0] & 0x80) throw new DerError("Expected a positive INTEGER");
+  if (d.body.length > max / 8 + 1) throw new DerError("Too large an INTEGER");
   let v = 0n;
   for (const byte of d.body) v = (v << 8n) | BigInt(byte);
   return v;
 }
 
 /** A BIT STRING's bytes (no unused bits). */
-export function bits(d: Der): Uint8Array {
-  if (d.tag !== BIT_STRING || d.body.length === 0 || d.body[0] !== 0) throw new DerError("Expected a whole-byte BIT STRING");
+export function bits(d: Der | undefined): Uint8Array {
+  if (d === undefined || d.tag !== BIT_STRING || d.body.length === 0 || d.body[0] !== 0) throw new DerError("Expected a whole-byte BIT STRING");
   return d.body.subarray(1);
 }
 
@@ -95,7 +101,7 @@ export function publicKey(spki: Der): PublicKey {
   const id = oid(algOid);
   if (id === RSA) {
     const [n, e] = children(one(bits(key), SEQUENCE), SEQUENCE);
-    return { kind: "rsa", n: bigint(n), e: bigint(e) };
+    return { kind: "rsa", n: bigint(n, RSA_BITS), e: bigint(e, RSA_E_BITS) };
   }
   if (id === EC) {
     const curve = param !== undefined && param.tag === OID ? CURVES[oid(param)] : undefined;
@@ -109,6 +115,7 @@ export function publicKey(spki: Der): PublicKey {
 /** A certificate's TBSCertificate fields, in order. */
 export function tbs(cert: Uint8Array): Der[] {
   const [t] = children(one(cert, SEQUENCE), SEQUENCE);
+  if (t === undefined) throw new DerError("An empty certificate");
   return children(t, SEQUENCE);
 }
 
@@ -116,7 +123,7 @@ export function tbs(cert: Uint8Array): Der[] {
 export function certificateKey(cert: Uint8Array): PublicKey {
   const f = tbs(cert);
   // [0] version is optional (v1 certificates leave it out).
-  const at = f[0].tag === 0xa0 ? 1 : 0;
+  const at = f.length > 0 && f[0].tag === 0xa0 ? 1 : 0;
   // serialNumber, signature, issuer, validity, subject, subjectPublicKeyInfo.
   return publicKey(f[at + 5]);
 }

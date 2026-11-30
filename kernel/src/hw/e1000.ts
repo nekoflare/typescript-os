@@ -124,6 +124,9 @@ class E1000 {
   private tx: DmaBuffer | null = null;
   private txBuffers: DmaBuffer | null = null;
   private rxNext = 0;
+  /** In the middle of a frame that came in pieces; and going on with what's received later. */
+  private split = false;
+  private going = false;
   private txTail = 0;
   private vectors: PciVectors | null = null;
   private stopped = false;
@@ -249,19 +252,32 @@ class E1000 {
     if (cause & ICR_RXO) this.nic?.droppedByCard(this.r(MPC));
   }
 
-  /** Takes every frame the card has finished, and gives the descriptors back. */
+  /** Takes the frames the card has finished, and gives the descriptors back: a ring's worth, then whatever else is to be done gets its turn. */
   private receive(): void {
+    if (this.stopped) return;
     const rx = this.rx!, bufs = this.rxBuffers!;
     let last = -1;
-    for (;;) {
+    for (let n = 0; ; n++) {
+      if (n === RX_DESCS) {
+        if (!this.going) {
+          this.going = true;
+          void sleep(0).then(() => {
+            this.going = false;
+            this.receive();
+          });
+        }
+        break;
+      }
       dmaBarrier();
       const d = this.rxNext * 16;
       const status = rx.u8[d + 12];
       if ((status & DESC_DD) === 0) break;
       const length = rx.u8[d + 8] | (rx.u8[d + 9] << 8);
       const errors = rx.u8[d + 13];
-      // Frames bigger than a buffer (no long packets here) come split: dropped.
-      if (status & RX_EOP && errors === 0 && this.nic !== null) {
+      // Frames bigger than a buffer (no long packets here) come split: dropped, all of the pieces.
+      const whole = (status & RX_EOP) !== 0 && !this.split;
+      this.split = (status & RX_EOP) === 0;
+      if (whole && errors === 0 && length <= BUFFER && this.nic !== null) {
         const off = this.rxNext * BUFFER;
         this.nic.received(bufs.u8.slice(off, off + length));
       } else if (this.nic !== null) this.nic.droppedByCard(1);

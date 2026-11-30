@@ -22,6 +22,13 @@ export type Url = { scheme: string; host: string; port: number; path: string };
 
 export class HttpError extends Error {}
 
+/** A response's lines: one's length, a head's (or a chunked body's trailers') in all, and the 1xx heads before the real one. */
+const LINE_MAX = 32 * 1024;
+const HEAD_MAX = 256 * 1024;
+const INTERIM_MAX = 16;
+/** How much bytes() and text() take, unless told otherwise. */
+const BODY_MAX = 64 << 20;
+
 /** What a request reads and writes: a TcpSocket, or a TlsSocket over one. */
 export interface Stream {
   read(): Promise<Uint8Array | null>;
@@ -62,7 +69,17 @@ export function parseUrl(s: string): Url {
     }
   }
   if (host === "") throw new HttpError("No host part in the URL");
-  return { scheme, host: host.toLowerCase(), port, path };
+  host = host.toLowerCase();
+  if (!/^[a-z0-9._-]+$/.test(host)) throw new HttpError("URL rejected: Bad hostname");
+  return { scheme, host, port, path: escapePath(path) };
+}
+
+/** What a request line can carry: visible ASCII; the rest as %XX, in UTF-8. */
+function escapePath(path: string): string {
+  if (/^[\x21-\x7e]*$/.test(path)) return path;
+  let out = "";
+  for (const b of new TextEncoder().encode(path)) out += b > 0x20 && b < 0x7f ? String.fromCharCode(b) : `%${b < 16 ? "0" : ""}${b.toString(16).toUpperCase()}`;
+  return out;
 }
 
 export function formatUrl(u: Url): string {
@@ -89,13 +106,15 @@ export function resolveUrl(base: Url, ref: string): Url {
       if (k === segs.length - 1) out.push("");
     } else out.push(s);
   });
-  return { ...base, path: (out.join("/") || "/") + (q ?? "") };
+  return { ...base, path: escapePath((out.join("/") || "/") + (q ?? "")) };
 }
 
 /** Bytes off a socket, a line or a piece at a time. */
 class Reader {
   private buf = new Uint8Array(0);
   private pos = 0;
+  /** How far there's no line's end. */
+  private scanned = 0;
   constructor(private readonly sock: Stream) {}
 
   /** More bytes into the buffer; false at EOF. */
@@ -106,15 +125,16 @@ class Reader {
     const next = new Uint8Array(left.length + b.length);
     next.set(left);
     next.set(b, left.length);
+    this.scanned = Math.max(0, this.scanned - this.pos);
     this.buf = next;
     this.pos = 0;
     return true;
   }
 
   /** A line without its CRLF (or LF), as Latin-1; null at EOF before one. */
-  async line(limit = 64 * 1024): Promise<string | null> {
+  async line(limit = LINE_MAX): Promise<string | null> {
     for (;;) {
-      for (let k = this.pos; k < this.buf.length; k++) {
+      for (let k = Math.max(this.pos, this.scanned); k < this.buf.length; k++) {
         if (this.buf[k] !== 10) continue;
         let end = k;
         if (end > this.pos && this.buf[end - 1] === 13) end--;
@@ -123,6 +143,7 @@ class Reader {
         this.pos = k + 1;
         return s;
       }
+      this.scanned = this.buf.length;
       if (this.buf.length - this.pos > limit) throw new HttpError("A header line is too long");
       if (!(await this.fill())) return null;
     }
@@ -177,12 +198,14 @@ export class HttpResponse {
     return headerOf(this.headers, name);
   }
 
-  async bytes(): Promise<Uint8Array> {
+  /** The whole body, if it's no more than `max` bytes. */
+  async bytes(max = BODY_MAX): Promise<Uint8Array> {
     const parts: Uint8Array[] = [];
     let n = 0;
     for await (const b of this.body) {
       parts.push(b);
       n += b.length;
+      if (n > max) throw new HttpError("The response is too long");
     }
     const out = new Uint8Array(n);
     let at = 0;
@@ -193,8 +216,8 @@ export class HttpResponse {
     return out;
   }
 
-  async text(): Promise<string> {
-    return new TextDecoder().decode(await this.bytes());
+  async text(max = BODY_MAX): Promise<string> {
+    return new TextDecoder().decode(await this.bytes(max));
   }
 
   /** Done with it before the body's end: the connection is dropped. */
@@ -208,6 +231,7 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
   const url = typeof opts.url === "string" ? parseUrl(opts.url) : opts.url;
   const method = (opts.method ?? (opts.body !== undefined ? "POST" : "GET")).toUpperCase();
   const trace = opts.trace ?? (() => {});
+  if (!/^[!-~]+$/.test(method) || (opts.headers ?? []).some(([k, v]) => /[\x00-\x20:]/.test(k) || /[\x00\r\n]/.test(v))) throw new HttpError("A bad method or header");
 
   const answer = await lookup(url.host);
   const ip = answer.addresses[0];
@@ -259,17 +283,21 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
 
   const r = new Reader(sock);
   // The status line; 1xx responses (100 Continue) come before the real one.
-  for (;;) {
+  for (let heads = 0; ; heads++) {
+    if (heads > INTERIM_MAX) throw new HttpError("Too many interim responses");
     const status = await r.line();
     if (status === null) throw new HttpError("Empty reply from server");
     const m = /^HTTP\/(\d\.\d) (\d{3})(?: (.*))?$/.exec(status);
     if (m === null) throw new HttpError(`Unsupported HTTP response: ${status.slice(0, 80)}`);
     const code = Number(m[2]);
     const respHeaders: Header[] = [];
+    let size = 0;
     for (;;) {
       const l = await r.line();
       if (l === null) throw new HttpError("The connection closed in the headers");
       if (l === "") break;
+      size += l.length + 2;
+      if (size > HEAD_MAX) throw new HttpError("Too large response headers");
       // A folded line continues the one before it (obsolete, but allowed to be read).
       if ((l.startsWith(" ") || l.startsWith("\t")) && respHeaders.length) {
         respHeaders[respHeaders.length - 1][1] += " " + l.trim();
@@ -319,14 +347,16 @@ async function* chunked(r: Reader): AsyncGenerator<Uint8Array> {
     const sizeLine = await r.line();
     if (sizeLine === null) throw new HttpError("Transfer closed in a chunk's size");
     const hex = sizeLine.split(";")[0].trim();
-    if (!/^[0-9a-fA-F]+$/.test(hex)) throw new HttpError(`A bad chunk size: ${sizeLine.slice(0, 40)}`);
+    if (!/^[0-9a-fA-F]{1,13}$/.test(hex)) throw new HttpError(`A bad chunk size: ${sizeLine.slice(0, 40)}`);
     const n = parseInt(hex, 16);
     if (n === 0) {
       // Trailers, up to the empty line.
-      for (;;) {
+      for (let size = 0; size <= HEAD_MAX; ) {
         const t = await r.line();
         if (t === null || t === "") return;
+        size += t.length + 2;
       }
+      throw new HttpError("Too large trailers");
     }
     yield* sized(r, n);
     if ((await r.line()) !== "") throw new HttpError("A chunk didn't end with CRLF");
