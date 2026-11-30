@@ -803,7 +803,10 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     persist(arrange(order, {}, cols, rows), false);
   };
   const titleOf = (id: string) => icons.find((i) => i.id === id)?.title ?? id;
-  const byTitle = (a: string, b: string) => titleOf(a).localeCompare(titleOf(b));
+  const byTitle = (a: string, b: string) => {
+    const [x, y] = [titleOf(a).toLowerCase(), titleOf(b).toLowerCase()];
+    return x < y ? -1 : x > y ? 1 : 0;
+  };
   const typeRank = (id: string) => (id.startsWith("file-") ? 2 : id === "pipes" ? 1 : 0);
   /**
    * The selected icons dropped (`id` the one dragged, by `dx`, `dy`): each
