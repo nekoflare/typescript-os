@@ -188,5 +188,11 @@ export function makePipe(fs: FileSystem, flags: number, uid: number, gid: number
   if (flags & ~(O_NONBLOCK | O_CLOEXEC | O_CLOFORK)) fail(EINVAL);
   const p = new Pipe(fs, 0o600, uid, gid);
   p.nlink = 0;
-  return [new PipeEnd(p, flags & O_NONBLOCK), new PipeEnd(p, 1 | (flags & O_NONBLOCK))];
+  const r = new PipeEnd(p, flags & O_NONBLOCK);
+  try {
+    return [r, new PipeEnd(p, 1 | (flags & O_NONBLOCK))];
+  } catch (e) {
+    r.ref().unref();
+    throw e;
+  }
 }

@@ -21,6 +21,9 @@ function clockNow(t: Thread, clock: number): number {
   return fail(E.EINVAL);
 }
 
+/** Timers a process can have. */
+const TIMER_MAX = 256;
+
 type PosixTimer = {
   clock: number;
   notify: number;
@@ -90,6 +93,7 @@ export function timeCalls(k: Kernel): void {
     timer_create: (t, c) => {
       const p = t.proc;
       clockNow(t, int(c, 0));
+      if (p.posixTimers.size >= TIMER_MAX) fail(E.EAGAIN);
       let id = 0;
       while (p.posixTimers.has(id)) id++;
       const x: PosixTimer = { clock: int(c, 0), notify: SIGEV.SIGEV_SIGNAL, signo: SIG.ALRM, value: BigInt(id), thread: 0, timer: null, at: 0, interval: 0, queued: null, missed: 0, overrun: 0 };
@@ -99,7 +103,8 @@ export function timeCalls(k: Kernel): void {
         x.signo = TIMER_NOTIFY.get(b, "signo");
         x.thread = TIMER_NOTIFY.get(b, "thread");
         x.value = TIMER_NOTIFY.set(b, "value");
-        if (x.notify === SIGEV.SIGEV_SIGNAL && (x.signo < 1 || x.signo > 64)) fail(E.EINVAL);
+        if (x.notify !== SIGEV.SIGEV_NONE && (x.signo < 1 || x.signo > SIG.RTMAX)) fail(E.EINVAL);
+        if (x.thread !== 0 && k.threads.get(x.thread)?.proc !== p) fail(E.EINVAL);
       }
       p.posixTimers.set(id, x);
       return id;
@@ -124,7 +129,8 @@ export function timeCalls(k: Kernel): void {
       const id = int(c, 0);
       const fire = (): void => {
         x.timer = null;
-        const thread = x.thread !== 0 ? k.threads.get(x.thread) : undefined;
+        const named = x.thread !== 0 ? k.threads.get(x.thread) : undefined;
+        const thread = named?.proc === p ? named : undefined;
         if (x.queued !== null) x.missed++;
         else if (x.notify !== SIGEV.SIGEV_NONE) {
           const info: SigInfo = { signo: x.signo, code: SI.SI_TIMER, pid: id, value: x.value };

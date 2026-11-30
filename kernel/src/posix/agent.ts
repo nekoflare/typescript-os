@@ -1,13 +1,13 @@
 // The POSIX agent: the kernel of userland's programs (kernel.ts), in an
 // agent of its own, so that it neither delays the desktop nor is delayed by
 // its collections. Started by service.ts when the first terminal opens.
-import { execCall, execMemory, execSync, initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+import { execCall, execMemory, execSync, gc, gcStats, initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
 import { Jit } from "../riscv/jit";
 import { A64 } from "../riscv/jit-a64";
 import { X64 } from "../riscv/jit-x64";
-import { PAGE } from "../riscv/pool";
+import { OutOfMemory, PAGE } from "../riscv/pool";
 import type { FromPosix, ToPosix } from "./protocol";
 import { DISPLAY, RUNTIME_DIR, Server } from "../wayland/server";
 import type { ToWayland } from "../wayland/messages";
@@ -30,7 +30,7 @@ const posix = new Posix(
     wallClock,
     memory: (n) => {
       const m = rawMemory(n);
-      if (m === undefined) throw new Error("out of memory (POSIX)");
+      if (m === undefined) throw new OutOfMemory("out of memory (POSIX)");
       return m;
     },
     random: (b) => {
@@ -40,6 +40,8 @@ const posix = new Posix(
     network: send,
     // Less than half of the machine's memory, and not more than a frame number can say.
     guestMemory: Math.floor(Math.min(1536 * MIB, machineInfo().memory * 0.45) / PAGE) * PAGE,
+    // What's beyond that (and running out is the whole system's end) is for everybody else.
+    heap: { used: () => gcStats().inUse, limit: Math.max(64 * MIB, machineInfo().memory * 0.15), collect: gc },
     run: code === undefined ? undefined : (cpu, count) => jit!.run(cpu, count),
   },
   initramfs() ?? null,
@@ -93,7 +95,13 @@ let idleSince = timeNow();
 function pump(): void {
   timer = 0;
   posix.kernel.idleTime += timeNow() - idleSince;
-  const busy = posix.kernel.step(8);
+  let busy = true;
+  try {
+    busy = posix.kernel.step(8);
+  } catch (e) {
+    // (What can be blamed on a process is the kernel's to deal with.)
+    send({ type: "log", line: `the kernel failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}` });
+  }
   flush();
   idleSince = timeNow();
   const at = busy ? idleSince : posix.kernel.nextTimer;
@@ -107,7 +115,14 @@ function soon(): void {
 const isWayland = (m: ToPosix): m is ToWayland => m.type.startsWith("wl-");
 
 onmessage = (e: MessageEvent<ToPosix>) => {
-  const m = e.data;
+  try {
+    receive(e.data);
+  } catch (x) {
+    send({ type: "log", line: `${e.data.type} failed: ${x instanceof Error ? (x.stack ?? x.message) : String(x)}` });
+    soon();
+  }
+};
+function receive(m: ToPosix): void {
   if (m.type === "open") {
     open(m);
     soon();
@@ -143,4 +158,4 @@ onmessage = (e: MessageEvent<ToPosix>) => {
     posix.closeTerminal(t.tty);
   }
   soon();
-};
+}

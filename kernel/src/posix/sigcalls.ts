@@ -4,6 +4,7 @@ import { install, int, sigset, ulong, wait } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import { temporaryMask } from "./files";
+import { SIGQUEUE_MAX } from "./process";
 import type { Kernel, Process, Thread } from "./process";
 import { SIG, UNBLOCKABLE, altStackBytes, onAltStack, siginfoBytes, signalReturn } from "./signals";
 import type { SigInfo } from "./signals";
@@ -29,6 +30,7 @@ export function signalCalls(k: Kernel): void {
     if (list.length === 0) fail(E.ESRCH);
     const allowed = list.filter((q) => may(p, q, info.signo));
     if (allowed.length === 0) fail(E.EPERM);
+    if (info.signo >= 32 && allowed.every((q) => q.pending.length >= SIGQUEUE_MAX)) fail(E.EAGAIN);
     if (info.signo !== 0) for (const q of allowed) q.signal({ ...info });
     return 0;
   };

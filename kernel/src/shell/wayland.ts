@@ -48,6 +48,13 @@ export function attachWayland(wm: WM): () => void {
     wm.state().wins.find((w) => (key === 0 ? w.id === r.id : w.owner !== null && w.key === key && rootOf(wm.state().wins, w.id)?.id === r.id));
   onWayland((m: FromWayland) => {
     if (m.type === "wl-bell") return systemSound("ding");
+    if (m.type === "wl-reset") {
+      for (const r of [...roots.values()]) {
+        roots.delete(r.number);
+        if (r.id !== null) wm.close(r.id);
+      }
+      return;
+    }
     if (m.type === "wl-open") {
       const icon = m.icon ?? programs().find((p) => p.id === m.appId)?.icon ?? null;
       const r: Root = { number: m.root, window: m.window, icon, id: null, shown: null, queued: [], told: 0 };

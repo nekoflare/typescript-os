@@ -53,8 +53,15 @@ function fork(t: Thread, cpu: Cpu): number {
   const k = t.kernel;
   const p = t.proc;
   if (k.processes.size >= Math.min(p.limits[RLIMIT.RLIMIT_NPROC].cur, 4096)) fail(E.EAGAIN);
+  k.checkThreads();
   const child = k.createProcess(p, p.space.fork());
-  const n = k.createThread(child, child.pid);
+  let n: Thread;
+  try {
+    n = k.createThread(child, child.pid);
+  } catch (e) {
+    k.abandon(child);
+    throw e;
+  }
   n.cpu.copyRegisters(cpu);
   n.cpu.pc = cpu.pc + 4;
   n.cpu.setReg(10, 0);

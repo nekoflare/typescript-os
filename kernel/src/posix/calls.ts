@@ -61,6 +61,19 @@ export function newFd(t: Thread, f: OpenFile, flags: number, from = 0): number {
   }
   return fd;
 }
+/** Descriptors for all of them, or for none. */
+export function newFds(t: Thread, files: OpenFile[], flags: number): number[] {
+  const out: number[] = [];
+  for (const f of files) {
+    const fd = t.proc.fds.add(f, flags);
+    if (fd < 0) break;
+    out.push(fd);
+  }
+  if (out.length === files.length) return out;
+  for (const f of files.slice(out.length)) if (f.refs === 0) f.ref().unref();
+  for (const fd of out) t.proc.fds.close(fd);
+  return fail(EMFILE);
+}
 /** Where a dirfd says a relative path starts. */
 export function at(t: Thread, dirfd: number, path: string): Directory {
   if (path.charCodeAt(0) === 47 || dirfd === AT.AT_FDCWD) return t.proc.cwd;

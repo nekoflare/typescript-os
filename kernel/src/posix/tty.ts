@@ -578,7 +578,12 @@ export class PtyFs extends FileSystem {
   /** A new terminal's master (posix_openpt). */
   openMaster(t: Thread, flags: number): OpenFile {
     const tty = this.create(t.proc.euid, 5);
-    return new MasterOpen(new CharDevice(this, 0o600, 5, 2, () => fail(ENXIO)), flags, tty, this);
+    try {
+      return new MasterOpen(new CharDevice(this, 0o600, 5, 2, () => fail(ENXIO)), flags, tty, this);
+    } catch (e) {
+      this.forget(tty);
+      throw e;
+    }
   }
   node(tty: Tty): CharDevice | undefined {
     return this.ttys.get(tty.index)?.node;

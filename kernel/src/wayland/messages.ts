@@ -30,7 +30,9 @@ export type FromWayland =
   | { type: "wl-do"; root: number; win: number; what: "move" | "resize" | "minimize" | "maximize" | "unmaximize" | "fullscreen" | "unfullscreen" | "activate"; edges: number }
   /** The pointer over a window is one of cursor-shape-v1's shapes. */
   | { type: "wl-shape"; root: number; win: number; shape: number }
-  | { type: "wl-bell" };
+  | { type: "wl-bell" }
+  /** (posix/service.ts's:) the server is gone, and with it all windows. */
+  | { type: "wl-reset" };
 
 export type ToWayland =
   /** How big the desktop is, and what of it windows have. */

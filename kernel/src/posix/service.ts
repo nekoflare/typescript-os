@@ -56,8 +56,14 @@ function start(): Worker {
   w.onerror = (e) => {
     print(`posix: ${e.message}`);
     e.preventDefault();
+    // What a program does to it ends that program (process.ts): this is the end of all of it. The next to need it starts another.
+    w.terminate();
+    if (worker === w) worker = null;
     net.stop();
-    for (const s of sessions.values()) s.onExit(`the POSIX kernel failed: ${e.message}`);
+    const lost = [...sessions.values()];
+    sessions.clear();
+    for (const s of lost) s.onExit(`the POSIX kernel failed: ${e.message}`);
+    wayland?.({ type: "wl-reset" });
   };
   if (desktop !== null) w.postMessage(desktop);
   return w;

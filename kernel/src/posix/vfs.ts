@@ -4,7 +4,7 @@
 // whatever it means in UTF-8. Directories know their parent and name, so
 // `..` and getcwd need no record of how a directory was reached.
 import { ACCESS, MODE, OPEN, POLL } from "./abi";
-import { EACCES, EBUSY, EEXIST, EINVAL, EISDIR, ELOOP, ENAMETOOLONG, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, ENXIO, EPERM, EROFS, ESPIPE, EXDEV, fail } from "./errno";
+import { EACCES, EBUSY, EEXIST, EFBIG, EINVAL, EISDIR, ELOOP, ENAMETOOLONG, ENFILE, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, ENXIO, EPERM, EROFS, ESPIPE, EXDEV, fail } from "./errno";
 import { PAGE } from "../riscv/pool";
 import type { Pool } from "../riscv/pool";
 import type { PageSource } from "../riscv/space";
@@ -18,6 +18,12 @@ export const { POLLIN, POLLPRI, POLLOUT, POLLERR, POLLHUP, POLLNVAL } = POLL;
 const NAME_MAX = 255;
 const PATH_MAX = 4096;
 const MAX_LINKS = 40;
+/** Open files there can be, whoever has them. */
+const OPEN_MAX = 32768;
+/** Names a file system's directories can have in all (a long link's counts as more). */
+const NAMES_MAX = 131072;
+/** The longest a file can be. */
+const FILE_MAX = 2 ** 43;
 
 /** Who waits for something to change: threads, made runnable (to try again) by wake(). */
 export class WaitQueue {
@@ -43,6 +49,8 @@ let nextDevice = 1;
 export class FileSystem {
   readonly dev = nextDevice++;
   private nextInode = 1;
+  /** Names in its directories. */
+  names = 0;
   root!: Directory;
   constructor(
     readonly type: string,
@@ -110,9 +118,15 @@ export abstract class Inode {
   }
 }
 
+/** Open files whose last reference went, to be closed one after the other. */
+const ending: OpenFile[] = [];
+let closing = false;
+let openFiles = 0;
+
 /** An open file description: what file descriptors refer to. */
 export abstract class OpenFile {
   refs = 0;
+  private finished = false;
   pos = 0;
   /** Who's told of reading and writing becoming possible (FASYNC isn't there: poll's queue). */
   constructor(
@@ -120,6 +134,8 @@ export abstract class OpenFile {
     /** O_ flags: access mode, O_APPEND, O_NONBLOCK. */
     public flags: number,
   ) {
+    if (openFiles >= OPEN_MAX) fail(ENFILE);
+    openFiles++;
     inode.users++;
   }
   get readable(): boolean {
@@ -161,8 +177,21 @@ export abstract class OpenFile {
     this.refs++;
     return this;
   }
+  /** (What's closed may have held others, as a socket does the files on their way to it: those come after it.) */
   unref(): void {
-    if (--this.refs > 0) return;
+    if (--this.refs > 0 || this.finished) return;
+    this.finished = true;
+    ending.push(this);
+    if (closing) return;
+    closing = true;
+    try {
+      for (let f = ending.shift(); f !== undefined; f = ending.shift()) f.finish();
+    } finally {
+      closing = false;
+    }
+  }
+  private finish(): void {
+    openFiles--;
     this.inode.locks?.release(this);
     this.closed();
     this.inode.users--;
@@ -172,11 +201,14 @@ export abstract class OpenFile {
 
 // ------------------------------------------------------------ regular files
 
+/** Pages whose frames are kept together. */
+const CHUNK = 64;
+
 /** A file in memory: page frames, or the bytes it came with (the initramfs's) until they're touched. */
 export class RegularFile extends Inode implements PageSource {
   private length = 0;
-  /** Frames by page (0: none yet). */
-  private frames: number[] = [];
+  /** Frames by page (0: none yet), CHUNK of them at a time: a file may have holes. */
+  private readonly chunks = new Map<number, Int32Array>();
   private backing: Uint8Array | null = null;
   /** Writable shared mappings and executing programs, which rule each other out. */
   executing = 0;
@@ -192,7 +224,7 @@ export class RegularFile extends Inode implements PageSource {
   }
   override get blocks(): number {
     let n = 0;
-    for (const f of this.frames) if (f) n++;
+    for (const c of this.chunks.values()) for (let i = 0; i < CHUNK; i++) if (c[i] !== 0) n++;
     if (n === 0 && this.backing !== null) n = Math.ceil(this.backing.length / PAGE);
     return n * (PAGE / 512);
   }
@@ -200,24 +232,30 @@ export class RegularFile extends Inode implements PageSource {
     return new RegularOpen(this, flags);
   }
 
+  private frame(i: number): number {
+    const c = this.chunks.get(Math.floor(i / CHUNK));
+    return c === undefined ? 0 : c[i % CHUNK];
+  }
   /** Page i's frame, loaded; 0 if there's no room. */
   private load(i: number): number {
-    const f = this.frames[i];
-    if (f) return f;
+    const f = this.frame(i);
+    if (f !== 0) return f;
     const pool = this.fs.pool!;
     if (pool.available === 0) return 0;
     const frame = pool.allocZeroed();
     const b = this.backing;
     if (b !== null && i * PAGE < b.length) pool.u8.set(b.subarray(i * PAGE, Math.min(b.length, (i + 1) * PAGE)), frame * PAGE);
-    while (this.frames.length <= i) this.frames.push(0);
-    this.frames[i] = frame;
+    const at = Math.floor(i / CHUNK);
+    let c = this.chunks.get(at);
+    if (c === undefined) this.chunks.set(at, (c = new Int32Array(CHUNK)));
+    c[i % CHUNK] = frame;
     return frame;
   }
   /** Page i's frame to look at; 0: all zeros. */
   frameAt(i: number): number {
     if (i * PAGE >= this.length) return 0;
-    const f = this.frames[i];
-    return f ? f : this.backing === null ? 0 : this.load(i);
+    const f = this.frame(i);
+    return f !== 0 ? f : this.backing === null ? 0 : this.load(i);
   }
   pageFrame(index: number): number {
     if (index * PAGE >= this.length) return 0;
@@ -241,8 +279,8 @@ export class RegularFile extends Inode implements PageSource {
       const page = Math.floor((pos + i) / PAGE);
       const off = (pos + i) % PAGE;
       const k = Math.min(PAGE - off, n - i);
-      const frame = this.frames[page];
-      if (frame) out.set(pool.u8.subarray(frame * PAGE + off, frame * PAGE + off + k), i);
+      const frame = this.frame(page);
+      if (frame !== 0) out.set(pool.u8.subarray(frame * PAGE + off, frame * PAGE + off + k), i);
       else {
         const b = this.backing;
         const from = page * PAGE + off;
@@ -256,6 +294,7 @@ export class RegularFile extends Inode implements PageSource {
   }
   write(data: Uint8Array, pos: number): number {
     const pool = this.fs.pool!;
+    if (pos + data.length > FILE_MAX) fail(EFBIG);
     this.code = undefined;
     let i = 0;
     while (i < data.length) {
@@ -274,6 +313,7 @@ export class RegularFile extends Inode implements PageSource {
   }
   override truncate(length: number): void {
     const pool = this.fs.pool!;
+    if (length > FILE_MAX) fail(EFBIG);
     this.code = undefined;
     if (length < this.length) {
       const keep = Math.ceil(length / PAGE);
@@ -283,17 +323,26 @@ export class RegularFile extends Inode implements PageSource {
         const frame = this.load(last);
         if (frame !== 0) pool.u8.fill(0, frame * PAGE + (length % PAGE), (frame + 1) * PAGE);
       }
-      for (let i = keep; i < this.frames.length; i++) if (this.frames[i]) pool.unref(this.frames[i]);
-      this.frames.length = Math.min(this.frames.length, keep);
+      this.drop(keep);
       if (this.backing !== null && this.backing.length > length) this.backing = this.backing.subarray(0, length);
     }
     this.length = length;
     this.mtime = this.ctime = now();
   }
-  protected override destroy(): void {
+  /** Forgets the frames from page `from` on. */
+  private drop(from: number): void {
     const pool = this.fs.pool!;
-    for (const f of this.frames) if (f) pool.unref(f);
-    this.frames = [];
+    for (const [at, c] of [...this.chunks]) {
+      const first = Math.max(0, from - at * CHUNK);
+      for (let i = first; i < CHUNK; i++) {
+        if (c[i] !== 0) pool.unref(c[i]);
+        c[i] = 0;
+      }
+      if (first === 0) this.chunks.delete(at);
+    }
+  }
+  protected override destroy(): void {
+    this.drop(0);
     this.backing = null;
     this.length = 0;
   }
@@ -377,8 +426,16 @@ export class TmpDirectory extends Directory {
   override isEmpty(): boolean {
     return this.names.size === 0;
   }
+  /** Throws if there's no room for another name. */
+  checkRoom(): void {
+    if (this.fs.names >= NAMES_MAX) fail(ENOSPC);
+  }
+  private static cost(i: Inode): number {
+    return i instanceof Symlink ? 1 + (i.target.length >> 8) : 1;
+  }
   override insert(name: string, inode: Inode): void {
     this.names.set(name, inode);
+    this.fs.names += TmpDirectory.cost(inode);
     if (inode instanceof Directory) {
       inode.parent = this;
       inode.name = name;
@@ -390,6 +447,7 @@ export class TmpDirectory extends Directory {
     const inode = this.names.get(name);
     if (inode === undefined) return;
     this.names.delete(name);
+    this.fs.names -= TmpDirectory.cost(inode);
     if (inode instanceof Directory) this.nlink--;
     this.mtime = this.ctime = now();
   }
@@ -577,6 +635,7 @@ export function forCreation(w: Walker, at: Directory, path: string, directory = 
   if (f.dir.fs.readOnly) fail(EROFS);
   if (f.dir.nlink === 0) fail(ENOENT);
   f.dir.check(w.creds, W_OK | X_OK);
+  if (f.dir instanceof TmpDirectory) f.dir.checkRoom();
   return { dir: f.dir, name };
 }
 

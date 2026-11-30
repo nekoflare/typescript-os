@@ -93,6 +93,7 @@ export class Posix {
   /** Starts a program in a session of its own, on a terminal (or with /dev/null). Throws SysError. */
   start(path: string, args: string[], env: string[], tty: Tty | null, cwd = "/", uid = 0, gid = 0): Process {
     const k = this.kernel;
+    k.checkThreads();
     const space = new AddressSpace(k.pool);
     const p = k.createProcess(null, space);
     if (k.init === null) k.init = p;

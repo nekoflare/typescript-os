@@ -5,7 +5,7 @@ import { CMSGHDR, LINGER, MSG, MSGHDR, SO, SOCKET, SOCK_FLAGS, SOL_SOCKET } from
 import * as E from "./errno";
 import { fail } from "./errno";
 import { ByteQueue } from "./pipe";
-import { fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, newFd, scatterBytes, ulong } from "./calls";
+import { fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, newFd, newFds, scatterBytes, ulong } from "./calls";
 import type { CallState, Kernel, Thread } from "./process";
 import { SIG } from "./signals";
 import {
@@ -15,8 +15,14 @@ import {
 export const { AF_UNSPEC, AF_UNIX, AF_INET, SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, SOCK_SEQPACKET } = SOCKET;
 /** Bytes a socket holds that weren't read. */
 export const BUFFER = 212992;
-/** What a packet takes of that besides its bytes. */
+/** What a packet takes of that besides its bytes, and for each file sent with it. */
 const PACKET_COST = 64;
+const FILE_COST = 256;
+/** Files sent with one message, and on their way on a stream. */
+const FILES_MAX = 253;
+const FILES_QUEUED = 1024;
+/** The longest control data of a message. */
+const CONTROL_MAX = 16384;
 
 const { MSG_OOB, MSG_PEEK, MSG_CTRUNC, MSG_TRUNC, MSG_DONTWAIT, MSG_WAITALL, MSG_NOSIGNAL } = MSG;
 
@@ -25,6 +31,7 @@ const KEPT: number[] = [SO.SO_BROADCAST, SO.SO_DEBUG, SO.SO_DONTROUTE, SO.SO_KEE
 
 /** A packet, or a datagram, and the address of who sent it (null: it has none). */
 export type Packet = { data: Uint8Array; files: OpenFile[]; from: Uint8Array | null };
+const costOf = (p: Packet): number => p.data.length + PACKET_COST + p.files.length * FILE_COST;
 export type Received = { n: number; files: OpenFile[]; from: Uint8Array | null; flags: number };
 
 /** What was sent to a socket and not yet read. */
@@ -48,18 +55,22 @@ export class Inbox {
     this.canRead.wake();
   }
   fits(p: Packet): boolean {
-    return this.queued === 0 || this.queued + p.data.length + PACKET_COST <= BUFFER;
+    return this.queued === 0 || this.queued + costOf(p) <= BUFFER;
   }
   put(p: Packet): void {
     this.packets.push(p);
-    this.queued += p.data.length + PACKET_COST;
+    this.queued += costOf(p);
     this.arrived();
   }
   next(): void {
     const p = this.packets.shift();
     if (p === undefined) return;
-    this.queued -= p.data.length + PACKET_COST;
+    this.queued -= costOf(p);
     this.canWrite.wake();
+  }
+  /** Whether as many more files may be on their way with the stream. */
+  takesFiles(n: number): boolean {
+    return this.files.reduce((sum, f) => sum + f.files.length, n) <= FILES_QUEUED;
   }
   drop(): void {
     for (const f of this.files) for (const x of f.files) x.unref();
@@ -271,6 +282,7 @@ export abstract class Socket extends OpenFile implements Peer {
     const peer = this.peer;
     if (peer === null) return this.sendToNobody(data.length) ?? this.pipe(t, flags);
     const to = peer.inbox;
+    if (files.length > 0 && done === 0 && !to.takesFiles(files.length)) fail(E.ENOBUFS);
     if (files.length > 0 && done === 0) to.files.push({ at: to.taken + to.stream.length, files: files.map((f) => f.ref()) });
     while (done < data.length) {
       const n = Math.min(data.length - done, to.stream.room);
@@ -685,6 +697,7 @@ export function socketCalls(k: Kernel): void {
   /** The files SCM_RIGHTS names. */
   const control = (t: Thread, addr: number, len: number): OpenFile[] => {
     const files: OpenFile[] = [];
+    if (len > CONTROL_MAX) fail(E.ENOBUFS);
     const data = Math.ceil(CMSGHDR.size / 8) * 8;
     for (let o = 0; o + CMSGHDR.size <= len; ) {
       const h = t.readBytes(addr + o, CMSGHDR.size);
@@ -693,6 +706,7 @@ export function socketCalls(k: Kernel): void {
       if (CMSGHDR.get(h, "cmsg_level") === SOL_SOCKET && CMSGHDR.get(h, "cmsg_type") === SOCKET.SCM_RIGHTS) for (let i = o + data; i + 4 <= o + n; i += 4) files.push(fileOf(t, t.readU32(addr + i) | 0));
       o += Math.ceil(n / 8) * 8;
     }
+    if (files.length > FILES_MAX) fail(E.EINVAL);
     return files;
   };
   /** Receives into what `place` puts bytes in (from where on): all of it with MSG_WAITALL, however often that has to wait. */
@@ -720,11 +734,19 @@ export function socketCalls(k: Kernel): void {
     socket: (t, c) => newFd(t, make(int(c, 0), int(c, 1), int(c, 2)), fdFlags(int(c, 1))),
     socketpair: (t, c) => {
       const a = make(int(c, 0), int(c, 1), int(c, 2));
-      const b = make(int(c, 0), int(c, 1), int(c, 2));
-      if (!(a instanceof UnixSocket) || !(b instanceof UnixSocket)) return fail(E.EOPNOTSUPP);
+      let b: Socket;
+      try {
+        b = make(int(c, 0), int(c, 1), int(c, 2));
+      } catch (e) {
+        a.ref().unref();
+        throw e;
+      }
+      if (!(a instanceof UnixSocket) || !(b instanceof UnixSocket)) {
+        for (const s of [a, b]) s.ref().unref();
+        return fail(E.EOPNOTSUPP);
+      }
       UnixSocket.pair(a, b);
-      const x = newFd(t, a, fdFlags(int(c, 1)));
-      const y = newFd(t, b, fdFlags(int(c, 1)));
+      const [x, y] = newFds(t, [a, b], fdFlags(int(c, 1)));
       t.writeU32(ulong(c, 3), x);
       t.writeU32(ulong(c, 3) + 4, y);
       return 0;
@@ -802,13 +824,19 @@ export function socketCalls(k: Kernel): void {
       let used = 0;
       if (r.files.length > 0) {
         const data = Math.ceil(CMSGHDR.size / 8) * 8;
-        const fit = ctl === 0 ? 0 : Math.min(r.files.length, Math.max(0, Math.floor((room - data) / 4)));
-        if (fit < r.files.length) out |= MSG_CTRUNC;
+        const most = ctl === 0 ? 0 : Math.min(r.files.length, Math.max(0, Math.floor((room - data) / 4)));
         const fd = (flags & MSG.MSG_CMSG_CLOEXEC ? SOCK_FLAGS.SOCK_CLOEXEC : 0) | (flags & MSG.MSG_CMSG_CLOFORK ? SOCK_FLAGS.SOCK_CLOFORK : 0);
-        r.files.forEach((f, i) => {
-          if (i < fit) t.writeU32(ctl + data + 4 * i, newFd(t, f, fdFlags(fd)));
-          f.unref();
-        });
+        let fit = 0;
+        try {
+          for (; fit < most; fit++) {
+            const n = t.proc.fds.add(r.files[fit], fdFlags(fd));
+            if (n < 0) break;
+            t.writeU32(ctl + data + 4 * fit, n);
+          }
+        } finally {
+          for (const f of r.files) f.unref();
+        }
+        if (fit < r.files.length) out |= MSG_CTRUNC;
         if (fit > 0) {
           t.writeBytes(ctl, CMSGHDR.encode({ cmsg_len: data + 4 * fit, cmsg_level: SOL_SOCKET, cmsg_type: SOCKET.SCM_RIGHTS }));
           used = Math.min(room, Math.ceil((data + 4 * fit) / 8) * 8);

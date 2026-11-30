@@ -2,7 +2,7 @@
 import type { Cpu } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
 import { AT, DIRENT, FCNTL, FD, MODE, POLLFD, SEEK, STAT, STATVFS, TIME_NOW, TIME_OMIT } from "./abi";
-import { MAX_IO, at, fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, long, mayWrite, newFd, owns, readableFile, scatterBytes, target, ulong, wait, writableFile } from "./calls";
+import { MAX_IO, at, fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, long, mayWrite, newFd, newFds, owns, readableFile, scatterBytes, target, ulong, wait, writableFile } from "./calls";
 import type { Iovec } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
@@ -35,6 +35,7 @@ function open(t: Thread, dirfd: number, path: string, flags: number, mode: numbe
     if (dir.nlink === 0) fail(E.ENOENT);
     dir.check(p, W_OK | X_OK);
     if (!(dir instanceof TmpDirectory)) fail(E.EACCES);
+    dir.checkRoom();
     inode = new RegularFile(dir.fs, mode & ~p.umask & 0o7777, p.euid, dir.mode & S_ISGID ? dir.gid : p.egid);
     dir.insert(found.name, inode);
     made = true;
@@ -84,12 +85,15 @@ class SearchOpen extends OpenFile {
 
 // ------------------------------------------------------------ reading and writing
 
-// Pipes, terminals and so on take MAX_IO bytes at most in one call; of files,
-// programs expect all they ask for, which goes by pieces of that.
+// Pipes, terminals, devices and so on take MAX_IO bytes at most in one call; of
+// files, programs expect all they ask for, which goes by pieces of that (but
+// for more than MAX_FILE_IO, for which everybody else would have to wait).
+const MAX_FILE_IO = 1 << 30;
+const limited = (f: OpenFile, n: number): number => Math.min(n, f.inode instanceof RegularFile ? MAX_FILE_IO : MAX_IO);
 
 /** Reads at `pos`, or (null) at the file's position. */
 function read(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
-  if (!f.seekable) n = Math.min(n, MAX_IO);
+  n = limited(f, n);
   let done = 0;
   do {
     const b = new Uint8Array(Math.min(n - done, MAX_IO));
@@ -101,7 +105,7 @@ function read(t: Thread, f: OpenFile, addr: number, n: number, pos: number | nul
   return done;
 }
 function write(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
-  if (!f.seekable) n = Math.min(n, MAX_IO);
+  n = limited(f, n);
   let done = 0;
   do {
     const b = t.readBytes(addr + done, Math.min(n - done, MAX_IO));
@@ -123,7 +127,7 @@ function readv(t: Thread, f: OpenFile, v: Iovec, pos: number | null = null): num
   for (const e of v) {
     const n = e.len === 0 ? 0 : read(t, f, e.base, e.len, pos === null ? null : pos + done);
     done += n;
-    if (n < e.len) break;
+    if (n < e.len || done >= MAX_FILE_IO) break;
   }
   return done;
 }
@@ -133,7 +137,7 @@ function writev(t: Thread, f: OpenFile, v: Iovec, pos: number | null = null): nu
   for (const e of v) {
     const n = e.len === 0 ? 0 : write(t, f, e.base, e.len, pos === null ? null : pos + done);
     done += n;
-    if (n < e.len) break;
+    if (n < e.len || done >= MAX_FILE_IO) break;
   }
   return done;
 }
@@ -467,8 +471,7 @@ export function fileCalls(k: Kernel): void {
     pipe: (t, c) => {
       const flags = int(c, 1);
       const [r, w] = makePipe(k.anonymous, flags, t.proc.euid, t.proc.egid);
-      const a = newFd(t, r, fdFlags(flags));
-      const b = newFd(t, w, fdFlags(flags));
+      const [a, b] = newFds(t, [r, w], fdFlags(flags));
       t.writeU32(ulong(c, 0), a);
       t.writeU32(ulong(c, 0) + 4, b);
       return 0;

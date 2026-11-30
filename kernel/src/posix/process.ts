@@ -7,12 +7,12 @@
 // it named, and once one of them is woken the same call is made again from
 // the start. What a call must remember between its attempts (a deadline,
 // how much it has written) it keeps in thread.call.
-import { CTX_RESERVED_VALID, ContextArena, Cpu, Exit } from "../riscv/cpu";
+import { CTX_BYTES, CTX_RESERVED_VALID, ContextArena, Cpu, Exit } from "../riscv/cpu";
 import { interpret } from "../riscv/interp";
-import { Pool } from "../riscv/pool";
+import { OutOfMemory, Pool } from "../riscv/pool";
 import type { HostMemory } from "../riscv/pool";
 import { Access, AddressSpace, Fault } from "../riscv/space";
-import { EFAULT, EINTR, ENAMETOOLONG, ENOSYS, SysError } from "./errno";
+import { EAGAIN, EFAULT, EINTR, ENAMETOOLONG, ENOMEM, ENOSYS, SysError, fail } from "./errno";
 import { FD, RLIMIT, SA } from "./abi";
 import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
@@ -84,6 +84,9 @@ export const enum State {
   Waiting,
   Dead,
 }
+
+/** Realtime signals that can be pending for a process. */
+export const SIGQUEUE_MAX = 1024;
 
 /** A signal waiting to be delivered. */
 export type Pending = { info: SigInfo };
@@ -351,7 +354,7 @@ export class Process implements Credentials {
     if (isStop(sig)) this.pending = this.pending.filter((p) => p.signo !== SIG.CONT);
     if (this.ignores(sig) && !this.threads.some((t) => t.isBlocked(sig))) return;
     // Standard signals don't queue.
-    if (sig < 32 && this.pending.some((p) => p.signo === sig)) return;
+    if (sig < 32 ? this.pending.some((p) => p.signo === sig) : this.pending.length >= SIGQUEUE_MAX) return;
     this.pending.push(info);
     for (const t of this.threads)
       if (!t.isBlocked(sig)) {
@@ -365,7 +368,7 @@ export class Process implements Credentials {
     if (this.status !== null || t.state === State.Dead) return;
     if (info.signo === SIG.KILL || info.signo === SIG.CONT) return this.signal(info);
     if (this.ignores(info.signo) && !t.isBlocked(info.signo)) return;
-    if (info.signo < 32 && t.pending.some((p) => p.signo === info.signo)) return;
+    if (info.signo < 32 ? t.pending.some((p) => p.signo === info.signo) : t.pending.length >= SIGQUEUE_MAX) return;
     t.pending.push(info);
     if (!t.isBlocked(info.signo) || t.call.waitMask !== undefined) t.wake();
   }
@@ -400,6 +403,8 @@ export type Host = {
   guestMemory: number;
   /** Asks something of the network (its answers go to Kernel.inet); without it there's only this machine. */
   network?: ((m: ToNet) => void) | undefined;
+  /** What the kernel's own objects take, and the most they should, in bytes; and what makes garbage go. */
+  heap?: { used(): number; limit: number; collect(): void } | undefined;
   /** Runs a hart (the JIT); the interpreter if absent. */
   run?: ((cpu: Cpu, count: number) => Exit) | undefined;
 };
@@ -420,6 +425,8 @@ function setResult(cpu: Cpu, value: number | bigint, errno: number): void {
   cpu.x[22] = errno;
   cpu.x[23] = 0;
 }
+
+const describeError = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
 
 /** Instructions a thread runs before another gets a turn. */
 const SLICE = 100000;
@@ -445,10 +452,14 @@ export class Kernel {
   private readonly run: (cpu: Cpu, count: number) => Exit;
   onShutdown: ((restart: boolean) => void) | null = null;
   idleTime = 0;
+  /** Threads there can be: each has a context, which is none of the guest's memory. */
+  readonly maxThreads: number;
+  private callCount = 0;
 
   constructor(readonly host: Host) {
     this.pool = new Pool(host.memory(host.guestMemory));
     this.contexts = new ContextArena((n) => host.memory(n));
+    this.maxThreads = Math.max(256, Math.min(4096, Math.floor(host.guestMemory / 8 / CTX_BYTES)));
     this.bootTime = host.wallClock() - host.now();
     this.run = host.run ?? interpret;
   }
@@ -484,7 +495,14 @@ export class Kernel {
   }
   private runTimers(): void {
     const now = this.now();
-    while (this.timers.length > 0 && this.timers[0].at <= now) this.timers.shift()!.fn();
+    while (this.timers.length > 0 && this.timers[0].at <= now) {
+      const t = this.timers.shift()!;
+      try {
+        t.fn();
+      } catch (e) {
+        this.host.log(`a timer failed: ${describeError(e)}`);
+      }
+    }
   }
 
   // ------------------------------------------------------------ processes
@@ -501,7 +519,12 @@ export class Kernel {
     }
     return p;
   }
+  /** Throws if there's no room for another thread. */
+  checkThreads(): void {
+    if (this.threads.size >= this.maxThreads) fail(EAGAIN);
+  }
   createThread(p: Process, tid: number): Thread {
+    this.checkThreads();
     const t = new Thread(this, p, tid);
     p.threads.push(t);
     this.threads.set(tid, t);
@@ -516,6 +539,13 @@ export class Kernel {
   /** A process group's members; those that ended are until they're waited for. */
   group(pgid: number): Process[] {
     return [...this.processes.values()].filter((p) => p.pgid === pgid);
+  }
+
+  /** A process that never ran goes as if it hadn't been. */
+  abandon(p: Process): void {
+    p.fds.closeAll();
+    if (--p.space.users === 0) p.space.destroy();
+    this.reap(p);
   }
 
   /** Ends a thread; its process too if it was the last. */
@@ -647,9 +677,30 @@ export class Kernel {
       if (t === undefined) return false;
       t.queued = false;
       if (t.state !== State.Runnable || t.proc.stopped) continue;
-      this.runThread(t);
+      try {
+        this.runThread(t);
+      } catch (e) {
+        // A mistake of the kernel's: whoever ran into it doesn't go on, the others do.
+        this.kill(t.proc, `the kernel failed (${this.names[t.cpu.reg(17)] ?? "no call"}, pc ${t.cpu.pc.toString(16)}): ${describeError(e)}`);
+      }
     } while (this.now() < end);
     return this.queue.length > 0;
+  }
+
+  private kill(p: Process, why: string): void {
+    this.host.log(`${p.name}[${p.pid}]: killed: ${why}`);
+    try {
+      this.exitProcess(p, SIG.KILL);
+    } catch (e) {
+      this.host.log(`${p.name}[${p.pid}]: could not be ended: ${describeError(e)}`);
+    }
+  }
+  /** Whether the kernel's own objects take more than they should, even with the garbage gone. */
+  private get heapFull(): boolean {
+    const h = this.host.heap;
+    if (h === undefined || h.used() <= h.limit) return false;
+    h.collect();
+    return h.used() > h.limit * 0.75;
   }
 
   private runThread(t: Thread): void {
@@ -674,6 +725,7 @@ export class Kernel {
       if (exit === Exit.Ecall) {
         this.systemCall(t);
         p.stime += this.now() - t1;
+        if ((++this.callCount & 7) === 0 && this.heapFull) return this.kill(p, "out of kernel memory");
       } else this.trapped(t, exit);
       if (t.state !== State.Runnable || p.stopped) return;
       if ((t.pending.length > 0 || p.pending.length > 0) && !this.handleSignals(t)) return;
@@ -740,9 +792,9 @@ export class Kernel {
         return;
       }
       t.unwatch();
-      if (!(e instanceof SysError)) throw e;
+      if (!(e instanceof SysError || e instanceof OutOfMemory)) throw e;
       result = -1;
-      errno = e.errno;
+      errno = e instanceof SysError ? e.errno : ENOMEM;
     }
     t.unwatch();
     if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${errno === 0 ? result : new SysError(errno)}`);
