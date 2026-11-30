@@ -42,6 +42,13 @@ export function desktop(): void {
     return;
   }
   const scripted = bootOption("script") !== undefined;
+  // -fw_cfg opt/jsos/mode=WIDTHxHEIGHTxBPP: start in that mode, if the display adapter has it.
+  const wanted = /^(\d+)x(\d+)x(\d+)$/.exec(bootOption("mode") ?? "");
+  if (wanted !== null) {
+    const m: Mode = { width: Number(wanted[1]), height: Number(wanted[2]), bpp: Number(wanted[3]) };
+    const { adapter } = useDisplay.getState();
+    if (adapter !== null && adapter.modes.some((a) => sameMode(a, m))) setDisplayMode(m);
+  }
   // The UI scale: -fw_cfg opt/jsos/scale=PERCENT, else what Display
   // Properties saved on the disk (once it's read, with the mode it saved),
   // else by the screen's shape. A saved scale that would leave too small a

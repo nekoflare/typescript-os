@@ -43,9 +43,17 @@ static int scale_pct = 100;  // screen pixels a logical one, in percent
 // screen rows [row_at[y], row_at[y + 1]).
 static int col_at[16385], row_at[16385];
 static size_t pitch;  // bytes per screen row
-static int bytes_pp;  // bytes a screen pixel: 4, 3 or 2
+static int bytes_pp;  // bytes a screen pixel: 4, 3 or 2 (1 for an indexed screen, in row_buf)
 static uint8_t r_shift, g_shift, b_shift, r_size, g_size, b_size;
 static int native;  // the screen is 0x00RRGGBB too: rows are copied as they are
+// An indexed screen: 8 (a byte a pixel, an index into pal8) or 4 (16
+// colors, pal4, in the VGA's planes: 8 pixels in 4 bytes, one bit of each
+// pixel's index a plane, the leftmost pixel in bit 7), else 0. The
+// palettes are fixed (the display driver loads them into its DAC:
+// fbPalette); a color is drawn as its palette entry when it is one, else
+// dithered (a 4x4 Bayer matrix) to the nearest entries, through a table of
+// the nearest entry to each 15-bit color.
+static int indexed;
 // Otherwise a row is converted here first, then copied to the screen in one
 // memcpy: wide stores, which a write-combining mapping wants.
 static uint8_t *row_buf;
@@ -66,8 +74,8 @@ static int cursor_built;
 static int pointer_x, pointer_y, cursor_x, cursor_y, hot_x, hot_y;
 static int cursor_shown;
 
-// A screen format: `bpp` bits a pixel (32, 24 or 16; little-endian), each
-// channel `size` bits (at most 8) at `shift`.
+// A screen format: `bpp` bits a pixel (32, 24, 16 or 15; little-endian),
+// each channel `size` bits (at most 8) at `shift`; or 8 or 4, indexed.
 struct format {
   int bpp;
   uint8_t r_size, r_shift, g_size, g_shift, b_size, b_shift;
@@ -75,12 +83,95 @@ struct format {
 static const struct format XRGB8888 = {32, 8, 16, 8, 8, 8, 0};
 
 static int usable(const struct format *f) {
-  if (f->bpp != 32 && f->bpp != 24 && f->bpp != 16) return 0;
+  if (f->bpp != 32 && f->bpp != 24 && f->bpp != 16 && f->bpp != 15) return 0;
   const uint8_t sz[3] = {f->r_size, f->g_size, f->b_size}, sh[3] = {f->r_shift, f->g_shift, f->b_shift};
   for (int i = 0; i < 3; i++)
     if (!sz[i] || sz[i] > 8 || sh[i] + sz[i] > f->bpp) return 0;
   return 1;
 }
+
+// ---------------------------------------------------------------- palettes
+
+// Windows' 16 colors, in its VGA driver's order.
+static uint32_t pal4[16] = {0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xC0C0C0,
+                            0x808080, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0xFFFFFF};
+// Windows' 256-color palette as its halftone one: the 20 static colors (10
+// at each end), a 6x6x6 cube between them, and 20 grays.
+static uint32_t pal8[256];
+static uint8_t lut4[32768], lut8[32768];
+static int palettes_built;
+static const uint32_t *pal;  // the screen's: pal4 or pal8
+static const uint8_t *lut;   // its nearest entry to each 15-bit color
+static int dither_amp;       // how far dithering moves a channel: about the palette's step
+
+#define BUCKET(r, g, b) ((uint32_t)(r) >> 3 << 10 | (uint32_t)(g) >> 3 << 5 | (uint32_t)(b) >> 3)
+
+static void build_lut(uint8_t *t, const uint32_t *p, int n) {
+  for (uint32_t i = 0; i < 32768; i++) {
+    int r = (int)(i >> 10) << 3 | (int)(i >> 12), g = (int)(i >> 5 & 31) << 3 | (int)(i >> 7 & 7), b = (int)(i & 31) << 3 | (int)(i >> 2 & 7);
+    int best = 0, best_d = 0x7fffffff;
+    for (int k = 0; k < n; k++) {
+      int dr = r - (int)(p[k] >> 16 & 255), dg = g - (int)(p[k] >> 8 & 255), db = b - (int)(p[k] & 255);
+      int d = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+      if (d < best_d) best_d = d, best = k;
+    }
+    t[i] = (uint8_t)best;
+  }
+  // A palette color is itself, whatever else shares its bucket.
+  for (int k = n - 1; k >= 0; k--) t[BUCKET(p[k] >> 16 & 255, p[k] >> 8 & 255, p[k] & 255)] = (uint8_t)k;
+}
+
+static void build_palettes(void) {
+  if (palettes_built) return;
+  static const uint32_t first[10] = {0x000000, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xC0C0C0, 0xC0DCC0, 0xA6CAF0};
+  static const uint32_t last[10] = {0xFFFBF0, 0xA0A0A4, 0x808080, 0xFF0000, 0x00FF00, 0xFFFF00, 0x0000FF, 0xFF00FF, 0x00FFFF, 0xFFFFFF};
+  int n = 0;
+  for (int i = 0; i < 10; i++) pal8[n++] = first[i];
+  for (uint32_t r = 0; r < 6; r++)
+    for (uint32_t g = 0; g < 6; g++)
+      for (uint32_t b = 0; b < 6; b++) pal8[n++] = r * 51 << 16 | g * 51 << 8 | b * 51;
+  for (uint32_t i = 1; i <= 20; i++) {
+    uint32_t v = (i * 255 + 10) / 21;
+    pal8[n++] = v << 16 | v << 8 | v;
+  }
+  for (int i = 0; i < 10; i++) pal8[n++] = last[i];
+  build_lut(lut4, pal4, 16);
+  build_lut(lut8, pal8, 256);
+  palettes_built = 1;
+}
+
+static void use_palette(int bpp) {
+  build_palettes();
+  pal = bpp == 4 ? pal4 : pal8;
+  lut = bpp == 4 ? lut4 : lut8;
+  dither_amp = bpp == 4 ? 128 : 51;
+}
+
+// The index of color c at logical pixel (x, y) on an indexed screen.
+static inline uint32_t to_index(uint32_t c, int x, int y) {
+  static const int8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+  int r = (int)(c >> 16 & 255), g = (int)(c >> 8 & 255), b = (int)(c & 255);
+  uint32_t i = lut[BUCKET(r, g, b)];
+  if (pal[i] == (c & 0xFFFFFF)) return i;
+  int d = (bayer[y & 3][x & 3] * 2 - 15) * dither_amp / 32;
+  r += d, g += d, b += d;
+  r = r < 0 ? 0 : r > 255 ? 255 : r;
+  g = g < 0 ? 0 : g > 255 ? 255 : g;
+  b = b < 0 ? 0 : b > 255 ? 255 : b;
+  return lut[BUCKET(r, g, b)];
+}
+
+// fbPalette(bpp): the palette an indexed screen of `bpp` bits (8 or 4) is
+// drawn in, as a Uint32Array of 0xRRGGBB (256 or 16 of them; the display
+// driver loads it into its DAC); undefined for other depths.
+jsval jsos_intrinsic_fbPalette(jsval vbpp) {
+  uint32_t bpp = jsos_to_uint32(vbpp);
+  if (bpp != 4 && bpp != 8) return JS_UNDEFINED;
+  build_palettes();
+  return jsos_typed_array_external(JSOS_TA_UINT32, bpp == 4 ? pal4 : pal8, bpp == 4 ? 16 : 256);
+}
+
+// ----------------------------------------------------------------
 
 // The screen from here on: `phys` (in the direct map), in format `f`. The
 // back buffer and the row buffer are kept when big enough (a mode change),
@@ -114,10 +205,12 @@ static void attach(uint64_t phys, uint32_t w, uint32_t h, size_t row_bytes, cons
   screen_w = (int)w;
   screen_h = (int)h;
   pitch = row_bytes;
-  bytes_pp = f->bpp / 8;
+  indexed = f->bpp <= 8 ? f->bpp : 0;
+  bytes_pp = indexed ? 1 : (f->bpp + 7) / 8;
+  if (indexed) use_palette(indexed);
   r_shift = f->r_shift, g_shift = f->g_shift, b_shift = f->b_shift;
   r_size = f->r_size, g_size = f->g_size, b_size = f->b_size;
-  native = bytes_pp == 4 && r_shift == 16 && g_shift == 8 && b_shift == 0 && r_size == 8 && g_size == 8 && b_size == 8;
+  native = !indexed && bytes_pp == 4 && r_shift == 16 && g_shift == 8 && b_shift == 0 && r_size == 8 && g_size == 8 && b_size == 8;
   size_t rb = ((size_t)w * 4 + 4095) & ~(size_t)4095;
   if (rb > row_bytes_cap) {
     if (row_buf) jsos_platform_free(row_buf, row_bytes_cap);
@@ -133,8 +226,8 @@ void jsos_fb_init(void) {
   const typeof(jsos_boot.fb) *f = &jsos_boot.fb;
   if (!f->phys || !f->memory_rgb) return;
   struct format fmt = {(int)f->bpp, f->red_size, f->red_shift, f->green_size, f->green_shift, f->blue_size, f->blue_shift};
-  // RGB of 16, 24 or 32 bits, up to 8 a channel; anything else is left alone.
-  if (!usable(&fmt) || f->pitch < f->width * (uint32_t)(fmt.bpp / 8)) return;
+  // RGB of 15, 16, 24 or 32 bits, up to 8 a channel; anything else is left alone.
+  if (!usable(&fmt) || f->pitch < f->width * (uint32_t)((fmt.bpp + 7) / 8)) return;
   attach(f->phys, (uint32_t)f->width, (uint32_t)f->height, f->pitch, &fmt);
 }
 
@@ -155,14 +248,18 @@ jsval jsos_intrinsic_fbAttach(jsval vphys, jsval vw, jsval vh, jsval vpitch) {
 // fbSetMode(phys, width, height, pitch, bpp): the screen is now this one
 // (a display driver changed its mode, or took over the bootloader's
 // framebuffer to): rows `pitch` bytes apart at physical `phys`, XRGB8888
-// (bpp 32), RGB888 (24) or RGB565 (16). The back buffer is cleared, and
-// sized to it; fb.ts's refreshScreen picks it up. False if unusable.
+// (bpp 32), RGB888 (24), RGB565 (16), XRGB1555 (15), or indexed: a byte a
+// pixel (8) or VGA planes (4; the width a multiple of 8), in fbPalette's
+// colors. The back buffer is cleared, and sized to it; fb.ts's
+// refreshScreen picks it up. False if unusable.
 jsval jsos_intrinsic_fbSetMode(jsval vphys, jsval vw, jsval vh, jsval vpitch, jsval vbpp) {
   uint64_t phys = jsos_to_phys(vphys);
   uint32_t w = jsos_to_uint32(vw), h = jsos_to_uint32(vh), p = jsos_to_uint32(vpitch), bpp = jsos_to_uint32(vbpp);
-  static const struct format RGB888 = {24, 8, 16, 8, 8, 8, 0}, RGB565 = {16, 5, 11, 6, 5, 5, 0};
-  const struct format *f = bpp == 32 ? &XRGB8888 : bpp == 24 ? &RGB888 : bpp == 16 ? &RGB565 : 0;
-  if (!f || !w || !h || w > 16384 || h > 16384 || p < w * (bpp / 8)) return JS_FALSE;
+  static const struct format RGB888 = {24, 8, 16, 8, 8, 8, 0}, RGB565 = {16, 5, 11, 6, 5, 5, 0}, RGB555 = {15, 5, 10, 5, 5, 5, 0},
+                             I8 = {8, 0, 0, 0, 0, 0, 0}, I4 = {4, 0, 0, 0, 0, 0, 0};
+  const struct format *f = bpp == 32 ? &XRGB8888 : bpp == 24 ? &RGB888 : bpp == 16 ? &RGB565 : bpp == 15 ? &RGB555 : bpp == 8 ? &I8 : bpp == 4 ? &I4 : 0;
+  if (!f || !w || !h || w > 16384 || h > 16384 || (uint64_t)p * 8 < (uint64_t)w * (bpp == 15 ? 16 : bpp)) return JS_FALSE;
+  if (bpp == 4 && w % 8) return JS_FALSE;
   for (uint64_t a = phys & ~0xfffull; a < phys + (uint64_t)p * h; a += 4096) jsos_arch_map_page(a, JSOS_PAGE_WRITE_COMBINING);
   attach(phys, w, h, p, f);
   return JS_TRUE;
@@ -248,7 +345,8 @@ static inline uint32_t to_screen(uint32_t c) {
          ((c & 0xFF) >> (8 - b_size)) << b_shift;
 }
 
-// Pixel c in the screen's format at p: bytes_pp bytes, little-endian.
+// Pixel c in the screen's format at p: bytes_pp bytes, little-endian (not
+// for an indexed screen).
 static inline void put_pixel(volatile uint8_t *p, uint32_t c) {
   uint32_t s = to_screen(c);
   if (bytes_pp == 4) {
@@ -260,45 +358,102 @@ static inline void put_pixel(volatile uint8_t *p, uint32_t c) {
   }
 }
 
+// Screen pixel (sx, sy), in logical pixel (x, y), to color c, whatever the
+// format (the pointer's pixels).
+static void put_screen_pixel(int sx, int sy, int x, int y, uint32_t c) {
+  volatile uint8_t *line = screen + (size_t)sy * pitch;
+  if (indexed == 8) {
+    line[sx] = (uint8_t)to_index(c, x, y);
+  } else if (indexed == 4) {
+    volatile uint32_t *planes = (volatile uint32_t *)(line + (size_t)(sx >> 3) * 4);
+    uint32_t i = to_index(c, x, y), bit = 0x80u >> (sx & 7), all = bit * 0x01010101u, v = *planes & ~all;
+    for (int k = 0; k < 4; k++)
+      if (i >> k & 1) v |= bit << (8 * k);
+    *planes = v;
+  } else {
+    put_pixel(line + (size_t)sx * bytes_pp, c);
+  }
+}
+
+// The logical column that screen column s is in.
+static int column_of(int s) {
+  int x = (int)((int64_t)s * width / screen_w);
+  while (x > 0 && col_at[x] > s) x--;
+  while (x < width - 1 && col_at[x + 1] <= s) x++;
+  return x;
+}
+
+// [x0, x1) clipped to the screen and, on a planar screen, widened to cover
+// whole groups of 8 screen pixels (4 bytes, a byte a plane, are written
+// together).
+static void widen(int *x0, int *x1) {
+  if (*x0 < 0) *x0 = 0;
+  if (*x1 > width) *x1 = width;
+  if (indexed != 4 || *x0 >= *x1) return;
+  *x0 = column_of(col_at[*x0] & ~7);
+  int s1 = (col_at[*x1] + 7) & ~7;
+  *x1 = s1 >= screen_w ? width : column_of(s1 - 1) + 1;
+}
+
+// Logical row y, columns [x0, x1), as screen pixels in row_buf (bytes_pp
+// bytes each; an index a byte on an indexed screen), each logical pixel
+// widened to its screen columns when scaled.
+static void convert_row(int y, int x0, int x1) {
+  const uint32_t *src = back + (size_t)y * width;
+  uint8_t *out = row_buf;
+  int scaled = scale_pct != 100;
+  for (int x = x0; x < x1; x++) {
+    uint32_t c = src[x];
+    int n = scaled ? col_at[x + 1] - col_at[x] : 1;
+    if (indexed) {
+      uint8_t i = (uint8_t)to_index(c, x, y);
+      for (int k = 0; k < n; k++) *out++ = i;
+    } else if (bytes_pp == 4) {
+      uint32_t sc = to_screen(c);
+      for (int k = 0; k < n; k++, out += 4) *(uint32_t *)out = sc;
+    } else {
+      for (int k = 0; k < n; k++, out += bytes_pp) put_pixel(out, c);
+    }
+  }
+}
+
+// row_buf's indices, for screen columns [sx0, sx1), into screen row sy's
+// planes: the whole groups of 8 in it (widen makes them the ones wanted).
+static void put_planar(int sy, int sx0, int sx1) {
+  uint8_t *line = screen + (size_t)sy * pitch;
+  for (int g = (sx0 + 7) & ~7; g + 8 <= sx1; g += 8) {
+    const uint8_t *ix = row_buf + (g - sx0);
+    uint32_t v = 0;
+    for (int k = 0; k < 8; k++) {
+      uint32_t i = ix[k], bit = 0x80u >> k;
+      v |= (i & 1 ? bit : 0) | (i & 2 ? bit << 8 : 0) | (i & 4 ? bit << 16 : 0) | (i & 8 ? bit << 24 : 0);
+    }
+    *(uint32_t *)(line + g / 2) = v;
+  }
+}
+
 // Copies [x0, x1) x [y0, y1) of the back buffer to the screen, enlarged
 // when scaled: a logical row is converted (and widened) once into row_buf,
-// then copied to each screen row it covers.
+// then copied to each screen row it covers, in one memcpy (wide stores,
+// which a write-combining mapping wants) or packed into planes.
 static void present_rect(int x0, int y0, int x1, int y1) {
-  if (x0 < 0) x0 = 0;
+  widen(&x0, &x1);
   if (y0 < 0) y0 = 0;
-  if (x1 > width) x1 = width;
   if (y1 > height) y1 = height;
   if (x0 >= x1 || y0 >= y1) return;
-  if (scale_pct != 100) {
-    int sx0 = col_at[x0], sx1 = col_at[x1];
-    size_t bytes = (size_t)(sx1 - sx0) * bytes_pp;
-    for (int row = y0; row < y1; row++) {
-      const uint32_t *src = back + (size_t)row * width;
-      uint8_t *out = row_buf;
-      for (int x = x0; x < x1; x++) {
-        uint32_t c = src[x];
-        int n = col_at[x + 1] - col_at[x];
-        if (bytes_pp == 4) {
-          uint32_t sc = to_screen(c);
-          for (int i = 0; i < n; i++, out += 4) *(uint32_t *)out = sc;
-        } else {
-          for (int i = 0; i < n; i++, out += bytes_pp) put_pixel(out, c);
-        }
-      }
-      for (int sy = row_at[row]; sy < row_at[row + 1]; sy++)
-        __builtin_memcpy(screen + sy * pitch + (size_t)sx0 * bytes_pp, row_buf, bytes);
-    }
-    return;
-  }
-  size_t n = (size_t)(x1 - x0);
+  int sx0 = col_at[x0], sx1 = col_at[x1];
+  size_t bytes = (size_t)(sx1 - sx0) * bytes_pp;
   for (int row = y0; row < y1; row++) {
-    const uint32_t *src = back + (size_t)row * width + x0;
-    uint8_t *dst = screen + row * pitch + (size_t)x0 * bytes_pp;
-    if (native) {
-      __builtin_memcpy(dst, src, n * 4);
-    } else {
-      for (size_t i = 0; i < n; i++) put_pixel(row_buf + i * bytes_pp, src[i]);
-      __builtin_memcpy(dst, row_buf, n * bytes_pp);
+    if (native && scale_pct == 100) {
+      __builtin_memcpy(screen + (size_t)row * pitch + (size_t)x0 * 4, back + (size_t)row * width + x0, bytes);
+      continue;
+    }
+    convert_row(row, x0, x1);
+    for (int sy = row_at[row]; sy < row_at[row + 1]; sy++) {
+      if (indexed == 4)
+        put_planar(sy, sx0, sx1);
+      else
+        __builtin_memcpy(screen + (size_t)sy * pitch + (size_t)sx0 * bytes_pp, row_buf, bytes);
     }
   }
 }
@@ -379,20 +534,15 @@ static void draw_cursor(void) {
   for (int r = 0; r < cursor_h; r++) {
     int y = cursor_y + r;
     if (y < 0 || y >= height) continue;
-    volatile uint8_t *row = screen + y * pitch;
     const uint32_t *under = back + (size_t)y * width;
     for (int c = 0; c < cursor_w; c++) {
       int x = cursor_x + c;
       uint32_t p = cursor_px[r * cursor_w + c], a = p >> 24;
       if (x < 0 || x >= width || !p) continue;
       uint32_t out = !a ? OPAQUE | ((under[x] ^ p) & 0xFFFFFF) : a == 255 ? p : p + scale4(under[x], 255 - a);
-      if (scale_pct == 100) {
-        put_pixel(row + (size_t)x * bytes_pp, out);
-        continue;
-      }
       // Its block of screen pixels.
       for (int sy = row_at[y]; sy < row_at[y + 1]; sy++)
-        for (int sx = col_at[x]; sx < col_at[x + 1]; sx++) put_pixel(screen + sy * pitch + (size_t)sx * bytes_pp, out);
+        for (int sx = col_at[x]; sx < col_at[x + 1]; sx++) put_screen_pixel(sx, sy, x, y, out);
     }
   }
 }
@@ -436,8 +586,11 @@ jsval jsos_intrinsic_fbCursorImage(jsval vpx, jsval vw, jsval vh, jsval vhx, jsv
 // fbPresent(): shows what was drawn since the last present.
 jsval jsos_intrinsic_fbPresent(void) {
   if (!screen || dirty_x0 >= dirty_x1) return JS_UNDEFINED;
-  present_rect(dirty_x0, dirty_y0, dirty_x1, dirty_y1);
-  if (cursor_overlaps(dirty_x0, dirty_y0, dirty_x1, dirty_y1)) draw_cursor();
+  // What is presented (a planar screen's is wider) may cover the pointer.
+  int x0 = dirty_x0, x1 = dirty_x1;
+  widen(&x0, &x1);
+  present_rect(x0, dirty_y0, x1, dirty_y1);
+  if (cursor_overlaps(x0, dirty_y0, x1, dirty_y1)) draw_cursor();
   dirty_x0 = dirty_x1 = 0;
   return JS_UNDEFINED;
 }

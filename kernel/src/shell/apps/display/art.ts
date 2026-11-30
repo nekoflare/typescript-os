@@ -2,6 +2,7 @@
 // monitor whose screen previews the desktop (184 x 166, its screen 152 x
 // 112 at 16, 17), the desktop area slider's thumb (pointing down at its
 // ticks), the spin buttons' arrows and the color palette's sample bar.
+import { fbPalette } from "jsos:intrinsics";
 import { bitmap } from "../../../fb";
 import type { Surface } from "../../../fb";
 
@@ -130,10 +131,28 @@ export const COMBO_ARROW_OFF = bitmap(["sssssss", ".sssss.", "..sss..", "...s...
 
 /**
  * The color palette's sample: the hues across, darker to lighter down, in
- * as many colors as `bpp` bits a pixel gives (16: 5-6-5).
+ * as many colors as `bpp` bits a pixel gives (16: 5-6-5, 15: 5-5-5; 8 and
+ * 4: the nearest of the screen's palette at that depth, fb.c's).
  */
 export function paletteBar(w: number, h: number, bpp: number): Surface {
   const px = new Uint32Array(w * h);
+  const pal = fbPalette(bpp);
+  const nearest = (c: number): number => {
+    if (pal === undefined) return c;
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < pal.length; i++) {
+      const dr = ((c >> 16) & 255) - ((pal[i] >> 16) & 255);
+      const dg = ((c >> 8) & 255) - ((pal[i] >> 8) & 255);
+      const db = (c & 255) - (pal[i] & 255);
+      const d = 3 * dr * dr + 4 * dg * dg + 2 * db * db;
+      if (d < bestD) {
+        bestD = d;
+        best = pal[i];
+      }
+    }
+    return best;
+  };
   for (let x = 0; x < w; x++) {
     const hue = (x / w) * 6;
     const i = Math.floor(hue);
@@ -153,9 +172,9 @@ export function paletteBar(w: number, h: number, bpp: number): Surface {
         const levels = (1 << bits) - 1;
         return Math.round((Math.round(c * levels) / levels) * 255);
       };
-      const rb = bpp === 16 ? 5 : 8;
-      const gb = bpp === 16 ? 6 : 8;
-      px[y * w + x] = (0xff000000 | (ch(rgb[0], rb) << 16) | (ch(rgb[1], gb) << 8) | ch(rgb[2], rb)) >>> 0;
+      const rb = bpp === 16 || bpp === 15 ? 5 : 8;
+      const gb = bpp === 16 ? 6 : rb;
+      px[y * w + x] = (0xff000000 | nearest((ch(rgb[0], rb) << 16) | (ch(rgb[1], gb) << 8) | ch(rgb[2], rb))) >>> 0;
     }
   }
   return { pixels: px, width: w, height: h };

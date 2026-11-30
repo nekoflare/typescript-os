@@ -146,7 +146,7 @@ const ITEM_INFO: Record<string, { color: number | null; size: number | null; fon
   Window: { color: WHITE, size: null, font: false },
 };
 
-const DEPTH_NAMES: Record<number, string> = { 16: "High Color (16 bit)", 24: "True Color (24 bit)", 32: "True Color (32 bit)" };
+const DEPTH_NAMES: Record<number, string> = { 4: "16 Color", 8: "256 Color", 15: "High Color (15 bit)", 16: "High Color (16 bit)", 24: "True Color (24 bit)", 32: "True Color (32 bit)" };
 
 // ---------------------------------------------------------------- the monitor
 

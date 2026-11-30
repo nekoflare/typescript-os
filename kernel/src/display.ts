@@ -10,7 +10,7 @@ import { create } from "zustand";
 import { refreshScreen, screen } from "./fb";
 import { clampPointer } from "./input";
 
-/** A mode: so many pixels across and down, `bpp` bits a pixel (32, 24 or 16). */
+/** A mode: so many pixels across and down, `bpp` bits a pixel (32, 24, 16, 15, or indexed: 8 or 4). */
 export type Mode = { width: number; height: number; bpp: number };
 
 export type DisplayAdapter = {

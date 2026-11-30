@@ -69,6 +69,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fbAttach", 4),
     ("fbSetMode", 5),
     ("fbAddress", 0),
+    ("fbPalette", 1),
     ("fbScreenWidth", 0),
     ("fbScreenHeight", 0),
     ("fbScale", 1),

@@ -8,10 +8,15 @@
 // where the bootloader's framebuffer is this device's (Limine's, on x86's
 // std VGA) it keeps that mode and takes the screen over; another device's,
 // it declines. Either way it registers with ../display as the adapter that
-// can set modes (Display Properties' Settings): any of MODES that the
-// device's limits (DISPI's GETCAPS) and video memory allow, at 16, 24 or
-// 32 bits a pixel.
-import { fbAddress, fbScreenHeight, fbScreenWidth, fbSetMode, print } from "jsos:intrinsics";
+// can set modes (Display Properties' Settings): any of SIZES that the
+// device's limits (DISPI's GETCAPS) and video memory allow, at each depth
+// it shows. The std VGA shows them all: 4 bits a pixel (16 colors, in the
+// VGA's planes, through its attribute controller), 8 (256 colors), 15, 16,
+// 24 and 32; for the indexed ones fb.c's fixed palette goes into the DAC,
+// whose and the attribute controller's I/O ports the device also maps into
+// BAR 2, at 0x400 (port 0x3c0 there). bochs-display has no VGA: 16 and 32
+// bits only (QEMU won't show anything else).
+import { fbAddress, fbPalette, fbScreenHeight, fbScreenWidth, fbSetMode, print } from "jsos:intrinsics";
 import { refreshScreen, screen } from "../fb";
 import { registerDisplayAdapter } from "../display";
 import type { Mode } from "../display";
@@ -53,7 +58,23 @@ const SIZES: [number, number][] = [
   [1920, 1080],
   [1920, 1200],
 ];
-const DEPTHS = [16, 24, 32];
+/** The depths, in bits a pixel: the std VGA's, and bochs-display's. */
+const VGA_DEPTHS = [4, 8, 15, 16, 24, 32];
+const DISPLAY_DEPTHS = [16, 32];
+
+/** VGA port `port`'s place in BAR 2. */
+const VGA_PORTS = (port: number): number => 0x400 + port - 0x3c0;
+const ATTR = 0x3c0; // the attribute controller: an index, then its value
+const DAC_WRITE = 0x3c8;
+const DAC_DATA = 0x3c9;
+const STATUS = 0x3da; // reading it makes ATTR's next write an index
+const ATTR_SCREEN_ON = 0x20; // in ATTR's index: the palette is the display's again
+
+/** The VGA's planes show only their first 64 KiB each (QEMU wraps there, as a real VGA): 16 colors fit 640x480 and 800x600. */
+const PLANAR_MEMORY = 256 * 1024;
+
+/** Bytes a row of `width` pixels at `bpp` bits takes in the device's memory (4: 8 pixels in 4 bytes, a plane each). */
+const rowBytes = (width: number, bpp: number): number => (bpp === 4 ? width / 2 : width * Math.ceil(bpp / 8));
 
 const bochsDriver: Driver = {
   name: "bochs-display",
@@ -74,6 +95,8 @@ const bochsDriver: Driver = {
     const put = (i: number, v: number): void => regs.w16(DISPI + i * 2, v);
     const id = get(INDEX_ID);
     if (id < ID_MIN) throw new Error(`DISPI version ${id.toString(16)} is too old`);
+    const vga = f.classCode === 0x03 && f.subclass === 0x00;
+    const depths = vga ? VGA_DEPTHS : DISPLAY_DEPTHS;
 
     // The limits: GETCAPS makes XRES, YRES and BPP read as the maximums.
     const enable = get(INDEX_ENABLE);
@@ -83,8 +106,40 @@ const bochsDriver: Driver = {
     const maxBpp = get(INDEX_BPP);
     put(INDEX_ENABLE, enable);
     const modes: Mode[] = [];
-    for (const bpp of DEPTHS)
-      for (const [w, h] of SIZES) if (w <= maxW && h <= maxH && bpp <= maxBpp && w * h * (bpp / 8) <= fb.size) modes.push({ width: w, height: h, bpp });
+    for (const bpp of depths)
+      for (const [w, h] of SIZES)
+        if (w <= maxW && h <= maxH && bpp <= maxBpp && rowBytes(w, bpp) * h <= (bpp === 4 ? PLANAR_MEMORY : fb.size)) modes.push({ width: w, height: h, bpp });
+
+    /**
+     * Loads fb.c's palette for an indexed depth into the DAC (6 bits a
+     * channel); at 4 bits, the attribute controller's 16 entries are made
+     * to pick the DAC's first 16 as they are, with all 4 planes shown.
+     */
+    const loadPalette = (bpp: number): void => {
+      const pal = fbPalette(bpp);
+      if (pal === undefined) return;
+      const out = (port: number, v: number): void => regs.w8(VGA_PORTS(port), v);
+      out(DAC_WRITE, 0);
+      for (let i = 0; i < pal.length; i++) {
+        const c = pal[i];
+        out(DAC_DATA, (c >> 18) & 0x3f);
+        out(DAC_DATA, (c >> 10) & 0x3f);
+        out(DAC_DATA, (c >> 2) & 0x3f);
+      }
+      if (bpp !== 4) return;
+      regs.u8(VGA_PORTS(STATUS));
+      const attr = (i: number, v: number): void => {
+        out(ATTR, i);
+        out(ATTR, v);
+      };
+      for (let i = 0; i < 16; i++) attr(i, i);
+      attr(0x10, 0x01); // mode control: graphics
+      attr(0x11, 0x00); // overscan: black
+      attr(0x12, 0x0f); // all 4 planes
+      attr(0x13, 0x00); // no panning
+      attr(0x14, 0x00); // color select: the DAC's first 16
+      out(ATTR, ATTR_SCREEN_ON);
+    };
 
     const set = (m: Mode): boolean => {
       put(INDEX_ENABLE, 0);
@@ -98,15 +153,17 @@ const bochsDriver: Driver = {
       put(INDEX_ENABLE, ENABLED | LFB_ENABLED);
       if (get(INDEX_XRES) !== m.width || get(INDEX_YRES) !== m.height || get(INDEX_BPP) !== m.bpp) return false;
       // VIRT_WIDTH may come back wider (the device rounds it up).
-      const pitch = get(INDEX_VIRT_WIDTH) * (m.bpp / 8);
-      return fbSetMode(fb.address, m.width, m.height, pitch, m.bpp);
+      const pitch = rowBytes(get(INDEX_VIRT_WIDTH), m.bpp);
+      if (!fbSetMode(fb.address, m.width, m.height, pitch, m.bpp)) return false;
+      if (vga) loadPalette(m.bpp);
+      return true;
     };
 
     let now: Mode;
     if (takeover) {
       // Limine's mode stays (its depth as DISPI says, if it is a known one).
       const bpp = get(INDEX_BPP);
-      now = { width: fbScreenWidth(), height: fbScreenHeight(), bpp: DEPTHS.indexOf(bpp) >= 0 && get(INDEX_XRES) === fbScreenWidth() ? bpp : 32 };
+      now = { width: fbScreenWidth(), height: fbScreenHeight(), bpp: depths.indexOf(bpp) >= 0 && get(INDEX_XRES) === fbScreenWidth() ? bpp : 32 };
     } else {
       now = { width: WIDTH, height: HEIGHT, bpp: 32 };
       if (!set(now)) throw new Error("the mode didn't take");
@@ -116,7 +173,7 @@ const bochsDriver: Driver = {
       modes.push(now);
       modes.sort((a, b) => a.bpp - b.bpp || a.width * a.height - b.width * b.height);
     }
-    const name = dev.pci !== null && dev.pci.classCode === 0x03 && dev.pci.subclass === 0x00 ? "Standard VGA (Bochs display)" : "Bochs display";
+    const name = vga ? "Standard VGA (Bochs display)" : "Bochs display";
     registerDisplayAdapter({ name, modes, set }, now);
     const status = () => {
       const s = screen();

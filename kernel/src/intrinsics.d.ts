@@ -41,8 +41,10 @@ declare module "jsos:intrinsics" {
   export function fbPresent(): void;
   /** A display driver's XRGB8888 framebuffer (rows `pitch` bytes apart, at physical `phys`, in RAM) as the screen: false if there is one already. fb.ts's refreshScreen picks it up. */
   export function fbAttach(phys: number, width: number, height: number, pitch: number): boolean;
-  /** The screen is now this one, replacing any (a display driver's new mode): `bpp` 32 (XRGB8888), 24 (RGB888) or 16 (RGB565), rows `pitch` bytes apart. The back buffer is cleared and resized; fb.ts's refreshScreen picks it up. */
+  /** The screen is now this one, replacing any (a display driver's new mode): `bpp` 32 (XRGB8888), 24 (RGB888), 16 (RGB565), 15 (XRGB1555), 8 (a byte a pixel) or 4 (VGA planes, the width a multiple of 8), the last two in fbPalette's colors; rows `pitch` bytes apart. The back buffer is cleared and resized; fb.ts's refreshScreen picks it up. */
   export function fbSetMode(phys: number, width: number, height: number, pitch: number, bpp: number): boolean;
+  /** The fixed palette an indexed screen of `bpp` bits (8 or 4) is drawn in: 256 or 16 0xRRGGBB colors, for the driver's DAC (don't write to it); undefined for other depths. */
+  export function fbPalette(bpp: number): Uint32Array | undefined;
   /** The screen's physical address, 0 without one. */
   export function fbAddress(): number;
   // Flexbox layout (kernel/platform/layout.cpp, Yoga): use it through src/layout.ts.
