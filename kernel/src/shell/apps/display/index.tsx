@@ -10,9 +10,10 @@
 //   colors of the desktop and of active title bars (the theme's); the other
 //   items are there to look at.
 // - Settings: the color depth and desktop area, the modes the display
-//   adapter's driver can set (../../display: the Bochs display's); a new one
-//   is set at once and kept only if the user says so within 15 seconds, as
-//   Windows asks. Change Display Type names the adapter.
+//   adapter's driver can set (../../display: the Bochs display's), and the
+//   font size (the UI scale); new ones are set together at once and kept
+//   only if the user says so within 15 seconds, as Windows asks. Change
+//   Display Type names the adapter.
 import { wallClock } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -589,8 +590,10 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
   const sizes = modes.filter((m) => m.bpp === s.mode.bpp).sort((a, b) => a.width * a.height - b.width * b.height);
   const at = Math.max(0, sizes.findIndex((m) => m.width === s.mode.width && m.height === s.mode.height));
   const bar = useMemo(() => paletteBar(156, 10, s.mode.bpp), [s.mode.bpp]);
-  // Scales that leave the mode picked a usable desktop (usableScale), and the one in use.
-  const scales = SCALES.filter((p) => p === s.scale || usableScale(s.mode, p));
+  // Scales that leave the mode picked a usable desktop (usableScale).
+  const scales = SCALES.filter((p) => usableScale(s.mode, p));
+  // Another mode keeps the scale picked if it can, else the biggest it can take.
+  const pickMode = (m: Mode) => set({ mode: m, scale: usableScale(m, s.scale) ? s.scale : Math.max(...SCALES.filter((p) => p <= s.scale && usableScale(m, p))) });
   /** The closest mode at depth `bpp` to the size picked. */
   const atDepth = (bpp: number): Mode => {
     const at = modes.filter((m) => m.bpp === bpp);
@@ -610,7 +613,7 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
             value={Math.max(0, depths.indexOf(s.mode.bpp))}
             width={166}
             disabled={depths.length < 2}
-            onChange={(i) => set({ mode: atDepth(depths[i]) })}
+            onChange={(i) => pickMode(atDepth(depths[i]))}
           />
           <View style={{ height: 6 }} />
           <View style={{ width: 166, height: 14, bevel: "sunken", padding: 2 }}>
@@ -622,7 +625,7 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
             <View style={{ paddingTop: 4 }}>
               <Text style={{ fontSize: FONT }}>Less</Text>
             </View>
-            <Slider testID="display-area" steps={sizes.length} value={at} width={100} onChange={(i) => set({ mode: sizes[i] })} />
+            <Slider testID="display-area" steps={sizes.length} value={at} width={100} onChange={(i) => pickMode(sizes[i])} />
             <View style={{ paddingTop: 4 }}>
               <Text style={{ fontSize: FONT }}>More</Text>
             </View>
@@ -711,10 +714,12 @@ export function DisplayProperties({ id }: AppProps) {
   // A gradient desktop (the original and modern looks') previews as one until its color is changed.
   const gradient = s.desktop === applied.desktop && theme.wallpaper.colors[0] !== theme.wallpaper.colors[1] ? theme.wallpaper.colors : null;
 
-  /** Applies all but the mode and scale; then the scale and the mode, each asking whether to keep it. `done` after. */
-  const doneRef = useRef<() => void>(() => {});
+  /**
+   * Applies all but the mode and scale; then those two together, if either is
+   * new: the mode (after Windows' warning) and the scale at once, kept only if
+   * the user says so in 15 seconds. `done` after.
+   */
   const apply = (done: () => void) => {
-    doneRef.current = done;
     const wp = theme.wallpaper;
     const colors: [number, number] = s.desktop === applied.desktop ? wp.colors : [s.desktop, s.desktop];
     const image = s.wallpaper === null ? undefined : s.wallpaper === wp.name && wp.image !== undefined ? wp.image : (loadImage(s.wallpaper) ?? undefined);
@@ -733,41 +738,51 @@ export function DisplayProperties({ id }: AppProps) {
     log("display", `applied: pattern ${s.pattern?.name ?? "none"}, wallpaper ${s.wallpaper ?? "none"}, saver ${s.saver} ${s.minutes} min`);
     const settled = { ...s, mode: applied.mode, scale: applied.scale };
     setApplied(settled);
-    if (s.scale !== scale) {
-      // The new scale at once (the desktop is laid out again), kept only if they say so in 15 seconds.
-      const before = scale;
-      const next = s.scale;
-      log("display", `scale ${next}%`);
-      setDisplayScale(next);
+
+    const was = { mode, scale };
+    const to = { mode: s.mode, scale: s.scale };
+    const newMode = !sameMode(to.mode, was.mode);
+    if (!newMode && to.scale === was.scale) return done();
+    const describe = (m: Mode, p: number) => `${m.width}x${m.height}x${m.bpp} at ${p}%`;
+    const back = () => {
+      log("display", `back to ${describe(was.mode, was.scale)}`);
+      if (!usableScale(was.mode, to.scale)) setDisplayScale(100); // too big for the old mode, for a moment
+      setDisplayMode(was.mode);
+      setDisplayScale(was.scale);
+      setS((o) => ({ ...o, mode: was.mode, scale: was.scale }));
+    };
+    const change = () => {
+      log("display", describe(to.mode, to.scale));
+      if (newMode) {
+        if (!usableScale(to.mode, was.scale)) setDisplayScale(100); // the old scale too big for the new mode, for a moment
+        if (!setDisplayMode(to.mode)) {
+          log("display", `mode ${describe(to.mode, to.scale)} didn't take`);
+          setDisplayScale(was.scale);
+          setS((o) => ({ ...o, mode: was.mode, scale: was.scale }));
+          popup((a) => (
+            <MessageBox area={a} onClose={() => popup(null)} spec={{ title: "Display Properties", icon: "error", text: "The display adapter could not be set to this mode.", buttons: [{ label: "OK", onClick: () => {} }] }} />
+          ));
+          return;
+        }
+      }
+      setDisplayScale(to.scale);
       popup((a) => (
         <KeepSettings
           area={a}
           onKeep={() => {
             popup(null);
-            setApplied({ ...settled, scale: next });
-            void saveSettings("display", { scale: next, mode });
-            applyMode({ ...settled, scale: next });
+            setApplied({ ...settled, ...to });
+            void saveSettings("display", to);
+            done();
           }}
           onRevert={() => {
             popup(null);
-            log("display", `back to ${before}%`);
-            setDisplayScale(before);
-            setS((o) => ({ ...o, scale: before }));
+            back();
           }}
         />
       ));
-      return;
-    }
-    applyMode(settled);
-  };
-
-  /** Then the mode, if another is picked, asking whether to keep it (`settled` is what's applied so far). `done` after. */
-  const applyMode = (settled: Settings) => {
-    const done = doneRef.current;
-    if (sameMode(s.mode, mode)) return done();
-    const next = s.mode;
-    const before = mode;
-    const describe = (m: Mode) => `${m.width}x${m.height}x${m.bpp}`;
+    };
+    if (!newMode) return change();
     popup((area) => (
       <MessageBox
         area={area}
@@ -778,38 +793,8 @@ export function DisplayProperties({ id }: AppProps) {
           text:
             "Windows will now resize your desktop. This may take a few seconds,\nand your screen may flicker during the process. If the screen does not\nreappear correctly, wait 15 seconds and your original settings will be restored.",
           buttons: [
-            {
-              label: "OK",
-              onClick: () => {
-                log("display", `mode ${describe(next)}`);
-                if (!setDisplayMode(next)) {
-                  log("display", `mode ${describe(next)} didn't take`);
-                  setS((o) => ({ ...o, mode: before }));
-                  popup((a) => (
-                    <MessageBox area={a} onClose={() => popup(null)} spec={{ title: "Display Properties", icon: "error", text: "The display adapter could not be set to this mode.", buttons: [{ label: "OK", onClick: () => {} }] }} />
-                  ));
-                  return;
-                }
-                popup((a) => (
-                  <KeepSettings
-                    area={a}
-                    onKeep={() => {
-                      popup(null);
-                      setApplied({ ...settled, mode: next });
-                      void saveSettings("display", { scale: settled.scale, mode: next });
-                      done();
-                    }}
-                    onRevert={() => {
-                      popup(null);
-                      log("display", `back to ${describe(before)}`);
-                      setDisplayMode(before);
-                      setS((o) => ({ ...o, mode: before }));
-                    }}
-                  />
-                ));
-              },
-            },
-            { label: "Cancel", onClick: () => setS((o) => ({ ...o, mode: before })) },
+            { label: "OK", onClick: change },
+            { label: "Cancel", onClick: () => setS((o) => ({ ...o, mode: was.mode, scale: was.scale })) },
           ],
         }}
       />
