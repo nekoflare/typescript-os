@@ -11,7 +11,9 @@
 // same way (LocalApp), its messages calls.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { clearInterval, performance, queueMicrotask, setInterval } from "../globals";
+import { Worker, clearInterval, performance, queueMicrotask, setInterval } from "../globals";
+import { attach, detach, filesAgent } from "../fs/client";
+import { credentials, currentUser, rootUser } from "../session";
 import type { Cursor, Surface } from "../fb";
 import { View, addRemoteTestIds, findByTestId, redraw } from "../react-fb";
 import type { KeyEvent, PointerEvent, RemoteTestId } from "../react-fb";
@@ -238,6 +240,16 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
 }
 
 /** An app in the desktop's own agent: the windows it opens (OwnedWindow) go to the window manager as an agent's would. */
+/**
+ * Where an app's content is in its window, whose corner what a local app opens is placed
+ * from: `testID` is its whole content's.
+ */
+export function contentOrigin(wm: WM, id: number, testID: string): { x: number; y: number } {
+  const win = wm.state().wins.find((w) => w.id === id);
+  const at = findByTestId(testID);
+  return win === undefined || at === null ? { x: 0, y: 0 } : { x: at.x - win.x, y: at.y - win.y };
+}
+
 export function LocalApp({ id, appId, children }: { id: number; appId: string; children?: ReactNode }) {
   const wm = useWM();
   const [audio] = useState(() => newAudioSession(app(appId).title));
@@ -277,6 +289,8 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
 
   useEffect(() => {
     const w = new Worker(new URL("./app-agent.ts", import.meta.url), { name: `app ${appId}` });
+    const user = currentUser() ?? rootUser();
+    attach(w.agent, credentials(user));
     worker.current = w;
     const windows = appWindows(id, wm, () => look.current, send);
     // Pings, a second apart: one unanswered for HANG_MS means the app's
@@ -322,12 +336,13 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       } else if (m.type === "wm") (wm[m.call] as (...args: unknown[]) => void)(...m.args);
     };
     send({ type: "wm-state", state: wm.state() });
-    send({ type: "init", app: appId, id, arg, width: surface.width, height: surface.height, pixels: surface.pixels, look: theme.look, accent: theme.accent });
+    send({ type: "init", app: appId, id, arg, width: surface.width, height: surface.height, pixels: surface.pixels, look: theme.look, accent: theme.accent, files: filesAgent(), user });
     return () => {
       clearInterval(pinger);
       notResponding.delete(id);
       windows.stop();
       w.terminate();
+      detach(w.agent);
       worker.current = null;
     };
   }, []);

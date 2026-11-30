@@ -85,8 +85,10 @@ export const FILL: Style = { flexGrow: 1, flexShrink: 1, flexBasis: 0 };
  * selected one is dithered with `select`, as Windows marks it.
  */
 const scaled = new WeakMap<Surface, Map<number, Surface>>();
-/** A picture, as an icon of that size. */
-function iconOf(s: Surface, size: number): Surface {
+/** A picture, as an icon of that size (which may have one of its own for the small size). */
+function iconOf(s: Surface & { small?: Surface }, size: number): Surface {
+  if (s.small !== undefined && size <= s.small.width) return s.small;
+  if (size === s.width && size === s.height) return s;
   let sizes = scaled.get(s);
   if (sizes === undefined) scaled.set(s, (sizes = new Map()));
   let out = sizes.get(size);

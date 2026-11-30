@@ -1,5 +1,8 @@
 import { bootOption, print } from "jsos:intrinsics";
+import { startAccounts } from "./accounts";
 import { agentSelfTest } from "./agents";
+import { startConfig } from "./config";
+import { startFilesystem } from "./fs/service";
 import { acpi, describeAcpi } from "./hw/acpi";
 import { opsLine, startAml } from "./hw/aml";
 import { settleDevices } from "./hw/device";
@@ -46,6 +49,8 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   print(`interrupts: a pending SPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
   for (const line of agentSelfTest()) print(line);
 } else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : __JSOS_ARCH__ === "aarch64" ? "interrupts: no GIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
+// Files, which an agent of their own has, and what they say of the system and of who there is.
+if (!waitFor(startFilesystem().then(() => Promise.all([startAccounts(), startConfig()])), 20000)) print("the filesystem didn't start");
 // Drivers, then the devices (ACPI, PCI, device tree) bound to them.
 if (__JSOS_ARCH__ === "x86_64") registerPs2();
 registerXhci();

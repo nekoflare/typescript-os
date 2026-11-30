@@ -3,7 +3,7 @@
 // client's windows are the desktop's (messages.ts), drawn here.
 import type { Connection } from "../posix/sockets";
 import type { Posix } from "../posix/kernel";
-import { RegularFile } from "../posix/vfs";
+import { MemoryFile } from "../posix/vfs";
 import type { OpenFile } from "../posix/vfs";
 import { O_RDWR } from "../posix/vfs";
 import type { FromWayland, ToWayland } from "./messages";
@@ -49,9 +49,6 @@ export class Server {
   constructor(
     private readonly posix: Posix,
     readonly send: (m: FromWayland) => void,
-    /** Whose desktop it is: nobody else's programs (but root's) get at it. */
-    uid = 0,
-    gid = 0,
   ) {
     const global = <I extends Interface>(type: I, version: number, bind: (r: Resource<I>) => void): void =>
       void this.globals.push({ name: this.globals.length + 1, type, version, bind: bind as Global["bind"] });
@@ -111,7 +108,19 @@ export class Server {
       r.send("clock_id", CLOCK_MONOTONIC);
     });
     global(P.wl_fixes, 1, (r) => r.on({ destroy_registry: (x) => x.destroy() }));
-    posix.serve(runtimeDirectory(uid), DISPLAY, uid, gid, (c) => this.connected(c));
+  }
+
+  private stop: (() => void) | null = null;
+  /** Takes connections from a user's programs (nobody else's, but root's, get at it). */
+  listen(uid: number, gid: number): void {
+    this.close();
+    this.stop = this.posix.serve(runtimeDirectory(uid), DISPLAY, uid, gid, (c) => this.connected(c));
+  }
+  /** Takes none any more; those there are end. */
+  close(): void {
+    this.stop?.();
+    this.stop = null;
+    for (const c of [...this.clients]) c.close();
   }
 
   now(): number {
@@ -125,8 +134,7 @@ export class Server {
   }
   /** A file in memory that nobody can name, with a reference to it. */
   sharedFile(data: Uint8Array): OpenFile {
-    const f = new RegularFile(this.posix.kernel.anonymous, 0o600, 0, 0);
-    f.nlink = 0;
+    const f = new MemoryFile(this.posix.kernel.pool, 0o600, 0, 0);
     f.write(data, 0);
     return f.open(null, O_RDWR).ref();
   }

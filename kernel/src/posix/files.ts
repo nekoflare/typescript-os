@@ -1,86 +1,75 @@
 // System calls on files and directories.
 import type { Cpu } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
-import { AT, DIRENT, FCNTL, FD, MODE, POLLFD, SEEK, STAT, STATVFS, TIME_NOW, TIME_OMIT } from "./abi";
-import { MAX_IO, at, fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, long, mayWrite, newFd, newFds, owns, readableFile, scatterBytes, target, ulong, wait, writableFile } from "./calls";
-import type { Iovec } from "./calls";
+import { AT, DIRENT, FCNTL, FD, POLLFD, SEEK, ST, STAT, STATVFS, TIME_NOW, TIME_OMIT } from "./abi";
+import { MAX_IO, at, fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, long, newFd, newFds, onPath, onTarget, readPath, readableFile, scatterBytes, ulong, wait, withNames, writableFile } from "./calls";
+import type { InFiles, InMemory, Iovec } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import { fcntlLock } from "./locks";
-import { Pipe, makePipe } from "./pipe";
-import type { Kernel, Process, Thread } from "./process";
+import { FileNode, FileOpen } from "./nodes";
+import { makePipe } from "./pipe";
+import { OPEN_CREATE, OPEN_DIRECTORY, OPEN_EXCLUSIVE, OPEN_EXEC, OPEN_NOFOLLOW, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, unpack } from "../fs/protocol";
+import type { Opened, Space, Stat } from "../fs/protocol";
+import type { Kernel, Thread } from "./process";
 import { UNBLOCKABLE } from "./signals";
 import {
-  Directory, Inode, O_ACCMODE, O_APPEND, O_CLOEXEC, O_CLOFORK, O_CREAT, O_DIRECTORY, O_EXCL, O_EXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_TRUNC, O_WRONLY, OpenFile, POLLERR, POLLHUP, POLLNVAL,
-  R_OK, RegularFile, S_IFCHR, S_IFIFO, S_IFMT, S_IFREG, S_ISGID, Symlink, TmpDirectory, W_OK, X_OK, bytesOf, forCreation, now, pathOf, rename, resolve, unlink, walk,
+  MemoryFile, O_ACCMODE, O_APPEND, O_CLOEXEC, O_CLOFORK, O_CREAT, O_DIRECTORY, O_EXCL, O_EXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_TRUNC, OpenFile, POLLERR, POLLHUP, POLLNVAL,
+  R_OK, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG, SearchOpen, W_OK, bytesOf,
 } from "./vfs";
 import { isMaster, ttyOf } from "./tty";
 
 // ------------------------------------------------------------ opening
 
-function open(t: Thread, dirfd: number, path: string, flags: number, mode: number): number {
-  const p = t.proc;
-  const w = t.walker;
-  const create = (flags & O_CREAT) !== 0;
+/** How the filesystem is to open what O_ flags open. */
+function openBits(flags: number): number {
   const access = flags & O_ACCMODE;
-  const follow = !(flags & O_NOFOLLOW) && !(create && flags & O_EXCL);
-  const found = walk(w, at(t, dirfd, path), path, follow);
-  let inode = found.inode;
-  let made = false;
-  if (inode === undefined) {
-    if (!create) fail(E.ENOENT);
-    if (found.name.endsWith("/")) fail(E.EISDIR);
-    const dir = found.dir;
-    if (dir.fs.readOnly) fail(E.EROFS);
-    if (dir.nlink === 0) fail(E.ENOENT);
-    dir.check(p, W_OK | X_OK);
-    if (!(dir instanceof TmpDirectory)) fail(E.EACCES);
-    dir.checkRoom();
-    inode = new RegularFile(dir.fs, mode & ~p.umask & 0o7777, p.euid, dir.mode & S_ISGID ? dir.gid : p.egid);
-    dir.insert(found.name, inode);
-    made = true;
-  } else {
-    if (create && flags & O_EXCL) fail(E.EEXIST);
-    if (inode instanceof Symlink) fail(E.ELOOP);
-    if (flags & O_DIRECTORY && !(inode instanceof Directory)) fail(E.ENOTDIR);
-  }
-  let f: OpenFile;
-  if (access === O_EXEC) {
-    // To be executed, or searched: nothing's read through it.
-    inode.check(p, X_OK);
-    f = new SearchOpen(inode, O_EXEC);
-  } else {
-    if (inode instanceof Directory && (access !== 0 || create)) fail(E.EISDIR);
-    if (!made) {
-      const want = access === 0 ? R_OK : access === O_WRONLY ? W_OK : R_OK | W_OK;
-      inode.check(p, want | (flags & O_TRUNC ? W_OK : 0));
-      if (want & W_OK && inode.fs.readOnly && inode.type !== S_IFCHR) fail(E.EROFS);
-    }
-    f = inode.open(t, flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC | O_CLOFORK));
-    f.flags &= ~(O_NOCTTY | O_DIRECTORY | O_NOFOLLOW);
-    if (flags & O_TRUNC && !made && inode instanceof RegularFile) inode.truncate(0);
-  }
-  remember(f, found, p);
-  return newFd(t, f, fdFlags(flags));
+  return (
+    (access === O_EXEC ? OPEN_EXEC : [OPEN_READ, OPEN_WRITE, OPEN_READ | OPEN_WRITE][access]) |
+    (flags & O_CREAT ? OPEN_CREATE : 0) |
+    (flags & O_EXCL ? OPEN_EXCLUSIVE : 0) |
+    (flags & O_TRUNC ? OPEN_TRUNCATE : 0) |
+    (flags & O_NOFOLLOW ? OPEN_NOFOLLOW : 0) |
+    (flags & O_DIRECTORY ? OPEN_DIRECTORY : 0)
+  );
 }
-/** Keeps the path a file was opened by, for ttyname and fexecve's scripts. */
-function remember(f: OpenFile, found: { dir: Directory; name: string; inode?: Inode }, p: Process): void {
+/** The open file of what the filesystem opened. */
+function opened(t: Thread, o: Opened, flags: number): OpenFile {
+  const node = t.kernel.nodes.take(o);
+  node.users++;
+  try {
+    const f = (flags & O_ACCMODE) === O_EXEC ? new SearchOpen(node) : node.open(t, flags);
+    f.path = o.path;
+    return f;
+  } finally {
+    node.users--;
+    node.released();
+  }
+}
+function open(t: Thread, dirfd: number, path: string, flags: number, mode: number): number {
+  const k = t.kernel;
+  const kept = flags & ~(O_CREAT | O_EXCL | O_TRUNC | O_CLOEXEC | O_CLOFORK);
+  const f = onPath(
+    t,
+    at(t, dirfd, path),
+    path,
+    (root, dir, p, who) => opened(t, k.nodes.port.call("open", root, dir, p, who, openBits(flags), mode & ~t.proc.umask & 0o7777), kept),
+    (i, who) => {
+      if (flags & O_CREAT && flags & O_EXCL) fail(E.EEXIST);
+      if (flags & O_DIRECTORY) fail(E.ENOTDIR);
+      const access = flags & O_ACCMODE;
+      if (access === O_EXEC) return fail(E.EACCES);
+      i.check(who, (access === 1 ? 0 : R_OK) | (access === 0 ? 0 : W_OK) | (flags & O_TRUNC ? W_OK : 0));
+      const again = i.open(t, kept);
+      if (flags & O_TRUNC && i.type === S_IFREG) i.truncate(0);
+      return again;
+    },
+  );
+  f.flags &= ~(O_NOCTTY | O_DIRECTORY | O_NOFOLLOW);
+  // (ttyname's.)
   const tty = ttyOf(f);
-  const named = f as { path?: string };
-  if (tty !== null && !isMaster(f)) named.path = tty.path;
-  else if (found.inode instanceof Directory) named.path = pathOf(found.inode, p.root);
-  else {
-    const dir = pathOf(found.dir, p.root);
-    named.path = `${dir === "/" ? "" : dir}/${found.name}`;
-  }
-}
-class SearchOpen extends OpenFile {
-  read(): number {
-    return fail(E.EBADF);
-  }
-  write(): number {
-    return fail(E.EBADF);
-  }
+  if (tty !== null && !isMaster(f)) f.path = tty.path;
+  return newFd(t, f, fdFlags(flags));
 }
 
 // ------------------------------------------------------------ reading and writing
@@ -89,12 +78,24 @@ class SearchOpen extends OpenFile {
 // files, programs expect all they ask for, which goes by pieces of that (but
 // for more than MAX_FILE_IO, for which everybody else would have to wait).
 const MAX_FILE_IO = 1 << 30;
-const limited = (f: OpenFile, n: number): number => Math.min(n, f.inode instanceof RegularFile ? MAX_FILE_IO : MAX_IO);
+const limited = (f: OpenFile, n: number): number => Math.min(n, f.inode.type === S_IFREG ? MAX_FILE_IO : MAX_IO);
 
 /** Reads at `pos`, or (null) at the file's position. */
 function read(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
   n = limited(f, n);
   let done = 0;
+  if (f instanceof FileOpen) {
+    // (Without a copy of it in between.)
+    do {
+      const want = Math.min(n - done, MAX_IO);
+      const b = f.fetch(want, pos === null ? f.pos : pos + done);
+      t.writeBytes(addr + done, b);
+      if (pos === null) f.pos += b.length;
+      done += b.length;
+      if (b.length < want) break;
+    } while (done < n);
+    return done;
+  }
   do {
     const b = new Uint8Array(Math.min(n - done, MAX_IO));
     const got = pos === null ? f.read(t, b) : f.readAt(b, pos + done);
@@ -107,6 +108,16 @@ function read(t: Thread, f: OpenFile, addr: number, n: number, pos: number | nul
 function write(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
   n = limited(f, n);
   let done = 0;
+  if (f instanceof FileOpen) {
+    do {
+      const want = Math.min(n - done, MAX_IO);
+      t.readInto(addr + done, f.transfer(want));
+      const put = pos !== null ? f.put(want, pos + done, false) : f.put(want, f.flags & O_APPEND ? -1 : f.pos);
+      done += put;
+      if (put < want) break;
+    } while (done < n);
+    return done;
+  }
   do {
     const b = t.readBytes(addr + done, Math.min(n - done, MAX_IO));
     const put = pos === null ? f.write(t, b) : f.writeAt(b, pos + done);
@@ -175,69 +186,33 @@ function seek(f: OpenFile, off: number, whence: number): number {
 
 // ------------------------------------------------------------ what inodes say of themselves
 
-function statBytes(i: Inode): Uint8Array {
+function statBytes(s: Stat): Uint8Array {
   return STAT.encode({
-    st_dev: i.fs.dev, st_ino: i.ino, st_mode: i.mode, st_nlink: i.nlink, st_uid: i.uid, st_gid: i.gid, st_rdev: i.rdev, st_size: i instanceof Directory ? Math.max(i.size, 64) : i.size,
-    st_atim: i.atime, st_mtim: i.mtime, st_ctim: i.ctime, st_blksize: PAGE, st_blocks: i.blocks,
+    st_dev: s.dev, st_ino: s.ino, st_mode: s.mode, st_nlink: s.nlink, st_uid: s.uid, st_gid: s.gid, st_rdev: s.rdev, st_size: s.size,
+    st_atim: s.atime, st_mtim: s.mtime, st_ctim: s.ctime, st_blksize: PAGE, st_blocks: s.blocks,
   });
 }
-function statvfs(k: Kernel, i: Inode): Uint8Array {
-  const { frames, available, reserve } = k.pool;
-  return STATVFS.encode({ f_bsize: PAGE, f_frsize: PAGE, f_blocks: frames, f_bfree: available, f_bavail: Math.max(0, available - reserve), f_files: 1 << 20, f_ffree: 1 << 20, f_favail: 1 << 20, f_fsid: i.fs.dev, f_namemax: 255, f_basetype: i.fs.type });
+function statvfsBytes(s: Space): Uint8Array {
+  return STATVFS.encode({
+    f_bsize: PAGE, f_frsize: PAGE, f_blocks: s.total, f_bfree: s.free, f_bavail: s.available, f_files: s.files, f_ffree: s.filesFree, f_favail: s.filesFree,
+    f_fsid: s.dev, f_namemax: 255, f_flag: (s.readOnly ? ST.ST_RDONLY : 0) | (s.noSuid ? ST.ST_NOSUID : 0), f_basetype: s.type,
+  });
 }
-
-function setTimes(t: Thread, i: Inode, atime: number, mtime: number): void {
-  const explicit = (v: number): boolean => v !== TIME_NOW && v !== TIME_OMIT;
-  const changes = explicit(atime) || explicit(mtime) || atime !== mtime;
-  if (!owns(t.proc, i) && (changes || !i.allows(t.proc, W_OK))) fail(changes ? E.EPERM : E.EACCES);
-  mayWrite(i);
-  if (atime < TIME_OMIT || mtime < TIME_OMIT) fail(E.EINVAL);
-  if (atime !== TIME_OMIT) i.atime = atime === TIME_NOW ? now() : atime / 1e6;
-  if (mtime !== TIME_OMIT) i.mtime = mtime === TIME_NOW ? now() : mtime / 1e6;
-  i.ctime = now();
-}
-function chmod(t: Thread, i: Inode, mode: number): number {
-  if (!owns(t.proc, i)) fail(E.EPERM);
-  mayWrite(i);
-  if (i instanceof Symlink) fail(E.EOPNOTSUPP);
-  // (Only who's in a group makes programs that act for it.)
-  const p = t.proc;
-  if (p.euid !== 0 && i.type === S_IFREG && i.gid !== p.egid && !p.groups.includes(i.gid)) mode &= ~S_ISGID;
-  i.mode = (i.mode & S_IFMT) | (mode & 0o7777);
-  i.ctime = now();
-  return 0;
-}
-function chown(t: Thread, i: Inode, uid: number, gid: number): number {
-  const p = t.proc;
-  if (p.euid !== 0) {
-    if (uid !== -1 && uid !== i.uid) fail(E.EPERM);
-    if (gid !== -1 && gid !== i.gid && !(p.euid === i.uid && (gid === p.egid || p.groups.includes(gid)))) fail(E.EPERM);
-  }
-  mayWrite(i);
-  if (uid !== -1) i.uid = uid;
-  if (gid !== -1) i.gid = gid;
-  if (i.type === S_IFREG && i.mode & 0o111) i.mode &= ~(MODE.S_ISUID | MODE.S_ISGID);
-  i.ctime = now();
-  return 0;
-}
-function access(t: Thread, i: Inode, mode: number, flags: number): number {
-  if (mode & ~7) fail(E.EINVAL);
-  const p = t.proc;
-  const who = flags & AT.AT_EACCESS ? p : { euid: p.ruid, egid: p.rgid, groups: p.groups };
-  if (mode !== 0) i.check(who, mode);
-  if (mode & W_OK && i.fs.readOnly && i.type !== S_IFCHR) fail(E.EROFS);
-  return 0;
+/** A time as the filesystem takes it. */
+function timeOf(v: number): number {
+  if (v < TIME_OMIT) fail(E.EINVAL);
+  return v === TIME_NOW ? Infinity : v === TIME_OMIT ? -Infinity : v / 1e6;
 }
 
 function getdents(t: Thread, c: Cpu): number {
   const f = fileOf(t, int(c, 0));
-  if (!(f.inode instanceof Directory)) fail(E.ENOTDIR);
+  if (f.inode.type !== S_IFDIR) fail(E.ENOTDIR);
   const room = Math.min(ulong(c, 2), 65536);
   const out = new Uint8Array(room);
   const d = new DataView(out.buffer);
   let n = 0;
   let full = false;
-  f.readdir((ino, next, type, entry) => {
+  f.readdir(t, (ino, next, type, entry) => {
     const len = Math.ceil((DIRENT.d_name + entry.length + 1) / 8) * 8;
     if (n + len > room) {
       full = true;
@@ -358,16 +333,17 @@ const seekable = (f: OpenFile): OpenFile => (f.seekable ? f : fail(E.ESPIPE));
 const offset = (c: Cpu, i: number): number => (long(c, i) < 0 ? fail(E.EINVAL) : long(c, i));
 
 export function fileCalls(k: Kernel): void {
-  /** Puts something new where (dirfd, path) says. */
-  const create = (t: Thread, dirfd: number, pathAt: number, make: (dir: TmpDirectory, p: Process) => Inode, directory = false): number => {
-    const path = t.readString(pathAt);
-    const { dir, name } = forCreation(t.walker, at(t, dirfd, path), path, directory);
-    if (!(dir instanceof TmpDirectory)) fail(E.EACCES);
-    dir.insert(name, make(dir, t.proc));
-    return 0;
+  const { port } = k.nodes;
+  /** (dirfd, path)'s arguments are the first two. */
+  const on = <R>(t: Thread, c: Cpu, remote: InFiles<R>, local: InMemory<R>): R => onTarget(t, int(c, 0), ulong(c, 1), remote, local);
+  const follow = (flags: number): boolean => (flags & AT.AT_SYMLINK_NOFOLLOW) === 0;
+  /** Where (dirfd, path) is, for what makes or takes away names. */
+  const place = (t: Thread, dirfd: number, pathAt: number): [number, string] => {
+    const path = readPath(t, pathAt);
+    return [at(t, dirfd, path).id, path];
   };
   install(k, {
-    open: (t, c) => open(t, int(c, 0), t.readString(ulong(c, 1)), int(c, 2), int(c, 3)),
+    open: (t, c) => open(t, int(c, 0), readPath(t, ulong(c, 1)), int(c, 2), int(c, 3)),
     close: (t, c) => (t.proc.fds.close(int(c, 0)) ? 0 : fail(E.EBADF)),
     read: (t, c) => read(t, readableFile(t, int(c, 0)), ulong(c, 1), ulong(c, 2)),
     write: (t, c) => write(t, writableFile(t, int(c, 0)), ulong(c, 1), ulong(c, 2)),
@@ -380,86 +356,144 @@ export function fileCalls(k: Kernel): void {
     seek: (t, c) => seek(fileOf(t, int(c, 0)), long(c, 1), int(c, 2)),
     truncate: (t, c) => {
       const length = offset(c, 2);
-      let i: Inode;
-      if (ulong(c, 1) === 0) i = writableFile(t, int(c, 0)).inode;
-      else {
-        i = target(t, int(c, 0), ulong(c, 1), 0);
-        if (i instanceof Directory) fail(E.EISDIR);
-        i.check(t.proc, W_OK);
-      }
-      i.truncate(length);
+      if (ulong(c, 1) === 0) writableFile(t, int(c, 0));
+      on(
+        t,
+        c,
+        (root, dir, path, who) => {
+          const n = k.nodes.find(port.call("truncate", root, dir, path, who, length));
+          if (n instanceof FileNode) n.forget();
+        },
+        (i, who) => {
+          if (ulong(c, 1) !== 0) i.check(who, W_OK);
+          i.truncate(length);
+        },
+      );
       return 0;
     },
     allocate: (t, c) => {
       const f = writableFile(t, int(c, 0));
-      if (!(f.inode instanceof RegularFile)) fail(f.inode.type === S_IFIFO ? E.ESPIPE : E.ENODEV);
+      if (f.inode.type !== S_IFREG) fail(f.inode.type === S_IFIFO ? E.ESPIPE : E.ENODEV);
       if (offset(c, 1) < 0 || long(c, 2) <= 0) fail(E.EINVAL);
       const end = long(c, 1) + long(c, 2);
-      if (end > f.inode.size) f.inode.truncate(end);
+      if (f instanceof FileOpen) port.call("allocate", f.file.id, end);
+      else if (f.inode instanceof MemoryFile && end > f.inode.size) f.inode.truncate(end);
       return 0;
     },
     stat: (t, c) => {
-      t.writeBytes(ulong(c, 2), statBytes(target(t, int(c, 0), ulong(c, 1), int(c, 3))));
+      const s = on(
+        t,
+        c,
+        (root, dir, path, who) => unpack(port.call("stat", root, dir, path, who, follow(int(c, 3)))),
+        (i) => i.stat(),
+      );
+      t.writeBytes(ulong(c, 2), statBytes(s));
       return 0;
     },
-    access: (t, c) => access(t, target(t, int(c, 0), ulong(c, 1), int(c, 3)), int(c, 2), int(c, 3)),
-    chmod: (t, c) => chmod(t, target(t, int(c, 0), ulong(c, 1), int(c, 3)), int(c, 2)),
-    chown: (t, c) => chown(t, target(t, int(c, 0), ulong(c, 1), int(c, 4)), int(c, 2), int(c, 3)),
+    access: (t, c) => {
+      const mode = int(c, 2);
+      const flags = int(c, 3);
+      if (mode & ~7) fail(E.EINVAL);
+      const p = t.proc;
+      const who = flags & AT.AT_EACCESS ? p.who : { uid: p.ruid, gid: p.rgid, groups: p.groups };
+      on(
+        t,
+        c,
+        (root, dir, path) => void port.call("access", root, dir, path, who, follow(flags), mode),
+        (i) => i.check(who, mode),
+      );
+      return 0;
+    },
+    chmod: (t, c) => {
+      const mode = int(c, 2) & 0o7777;
+      on(
+        t,
+        c,
+        (root, dir, path, who) => port.call("chmod", root, dir, path, who, follow(int(c, 3)), mode),
+        (i, who) => i.chmod(who, mode),
+      );
+      return 0;
+    },
+    chown: (t, c) => {
+      on(
+        t,
+        c,
+        (root, dir, path, who) => port.call("chown", root, dir, path, who, follow(int(c, 4)), int(c, 2), int(c, 3)),
+        (i, who) => i.chown(who, int(c, 2), int(c, 3)),
+      );
+      return 0;
+    },
     utimens: (t, c) => {
-      setTimes(t, target(t, int(c, 0), ulong(c, 1), int(c, 4)), long(c, 2), long(c, 3));
+      const atime = timeOf(long(c, 2));
+      const mtime = timeOf(long(c, 3));
+      on(
+        t,
+        c,
+        (root, dir, path, who) => port.call("utimes", root, dir, path, who, follow(int(c, 4)), atime, mtime),
+        (i, who) => i.utimes(who, atime, mtime),
+      );
       return 0;
     },
     link: (t, c) => {
-      const path = t.readString(ulong(c, 1));
-      const i = resolve(t.walker, at(t, int(c, 0), path), path, (int(c, 4) & AT.AT_SYMLINK_FOLLOW) !== 0);
-      return create(t, int(c, 2), ulong(c, 3), (dir) => {
-        if (i instanceof Directory) fail(E.EPERM);
-        if (i.fs !== dir.fs) fail(E.EXDEV);
-        i.nlink++;
-        i.ctime = now();
-        return i;
-      });
+      const [dir, path] = place(t, int(c, 0), ulong(c, 1));
+      const [toDir, to] = place(t, int(c, 2), ulong(c, 3));
+      withNames(() => port.call("link", t.proc.root.id, dir, path, t.proc.who, toDir, to, (int(c, 4) & AT.AT_SYMLINK_FOLLOW) !== 0));
+      return 0;
     },
     unlink: (t, c) => {
-      const path = t.readString(ulong(c, 1));
-      unlink(t.walker, at(t, int(c, 0), path), path, (int(c, 2) & AT.AT_REMOVEDIR) !== 0);
+      const [dir, path] = place(t, int(c, 0), ulong(c, 1));
+      k.nodes.gone(withNames(() => port.call("unlink", t.proc.root.id, dir, path, t.proc.who, (int(c, 2) & AT.AT_REMOVEDIR) !== 0)));
       return 0;
     },
     rename: (t, c) => {
-      const from = t.readString(ulong(c, 1));
-      const to = t.readString(ulong(c, 3));
-      rename(t.walker, at(t, int(c, 0), from), from, at(t, int(c, 2), to), to);
+      const [dir, path] = place(t, int(c, 0), ulong(c, 1));
+      const [toDir, to] = place(t, int(c, 2), ulong(c, 3));
+      k.nodes.gone(withNames(() => port.call("rename", t.proc.root.id, dir, path, t.proc.who, toDir, to)));
       return 0;
     },
     symlink: (t, c) => {
       const to = t.readString(ulong(c, 0));
-      if (to === "") fail(E.ENOENT);
-      return create(t, int(c, 1), ulong(c, 2), (dir, p) => new Symlink(dir.fs, p.euid, p.egid, to));
+      const [dir, path] = place(t, int(c, 1), ulong(c, 2));
+      withNames(() => port.call("symlink", t.proc.root.id, dir, path, t.proc.who, to));
+      return 0;
     },
     readlink: (t, c) => {
-      const i = target(t, int(c, 0), ulong(c, 1), AT.AT_SYMLINK_NOFOLLOW);
-      if (!(i instanceof Symlink)) fail(E.EINVAL);
-      const to = i.resolve(t);
-      const b = bytesOf(typeof to === "string" ? to : i.target).subarray(0, Math.min(ulong(c, 3), 4096));
+      const to = on(
+        t,
+        c,
+        (root, dir, path, who) => port.call("readlink", root, dir, path, who),
+        () => fail(E.EINVAL),
+      );
+      const b = bytesOf(to).subarray(0, Math.min(ulong(c, 3), 4096));
       t.writeBytes(ulong(c, 2), b);
       return b.length;
     },
-    mkdir: (t, c) =>
-      create(t, int(c, 0), ulong(c, 1), (dir, p) => new TmpDirectory(dir.fs, (int(c, 2) & 0o1777 & ~p.umask) | (dir.mode & S_ISGID), p.euid, dir.mode & S_ISGID ? dir.gid : p.egid, dir), true),
-    mknod: (t, c) =>
-      create(t, int(c, 0), ulong(c, 1), (dir, p) => {
-        const perm = int(c, 2) & 0o7777 & ~p.umask;
-        const type = int(c, 2) & S_IFMT;
-        if (type === S_IFIFO) return new Pipe(dir.fs, perm, p.euid, p.egid);
-        return type === 0 || type === S_IFREG ? new RegularFile(dir.fs, perm, p.euid, p.egid) : fail(E.EPERM);
-      }),
+    mkdir: (t, c) => {
+      const [dir, path] = place(t, int(c, 0), ulong(c, 1));
+      withNames(() => port.call("mkdir", t.proc.root.id, dir, path, t.proc.who, int(c, 2) & ~t.proc.umask));
+      return 0;
+    },
+    mknod: (t, c) => {
+      const [dir, path] = place(t, int(c, 0), ulong(c, 1));
+      const type = int(c, 2) & S_IFMT || S_IFREG;
+      if (type !== S_IFIFO && type !== S_IFREG) fail(E.EPERM);
+      withNames(() => port.call("mknod", t.proc.root.id, dir, path, t.proc.who, type | (int(c, 2) & 0o7777 & ~t.proc.umask), 0, false));
+      return 0;
+    },
     getdents,
     statvfs: (t, c) => {
-      t.writeBytes(ulong(c, 2), statvfs(k, target(t, int(c, 0), ulong(c, 1), 0)));
+      const s = on(
+        t,
+        c,
+        (root, dir, path, who) => port.call("space", root, dir, path, who),
+        (i) => i.space(),
+      );
+      t.writeBytes(ulong(c, 2), statvfsBytes(s));
       return 0;
     },
     sync: (t, c) => {
       if (int(c, 0) !== -1) fileOf(t, int(c, 0)).sync();
+      else port.call("sync");
       return 0;
     },
     dup: (t, c) => newFd(t, fileOf(t, int(c, 0)), fdFlags(int(c, 2)), int(c, 1)),
@@ -473,7 +507,7 @@ export function fileCalls(k: Kernel): void {
     fcntl: (t, c) => fcntl(t, int(c, 0), int(c, 1), ulong(c, 2)),
     pipe: (t, c) => {
       const flags = int(c, 1);
-      const [r, w] = makePipe(k.anonymous, flags, t.proc.euid, t.proc.egid);
+      const [r, w] = makePipe(flags, t.proc.euid, t.proc.egid);
       const [a, b] = newFds(t, [r, w], fdFlags(flags));
       t.writeU32(ulong(c, 0), a);
       t.writeU32(ulong(c, 0) + 4, b);
@@ -481,14 +515,17 @@ export function fileCalls(k: Kernel): void {
     },
     poll,
     chdir: (t, c) => {
-      const d = target(t, int(c, 0), ulong(c, 1), 0);
-      if (!(d instanceof Directory)) fail(E.ENOTDIR);
-      d.check(t.proc, X_OK);
-      t.proc.cwd = d;
+      const d = on(
+        t,
+        c,
+        (root, dir, path, who) => k.nodes.directory(root, dir, path, who),
+        () => fail(E.ENOTDIR),
+      );
+      t.proc.changeDirectory(d);
       return 0;
     },
     getcwd: (t, c) => {
-      const s = pathOf(t.proc.cwd, t.proc.root);
+      const s = port.call("path", t.proc.cwd.id, t.proc.root.id);
       if (s.length + 1 > ulong(c, 1)) fail(E.ERANGE);
       t.writeBytes(ulong(c, 0), bytesOf(`${s}\0`));
       return s.length;

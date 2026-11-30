@@ -8,9 +8,17 @@ import type { KeyEvent, PointerEvent } from "../react-fb";
 import { MENU_APPS, SHOWN_APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
-import { DEFAULT_THEME, PALETTES, ThemeContext, mix, rootTextStyle, themeFor, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
-import type { Look, Theme } from "./theme";
+import { PALETTES, ThemeContext, mix, rootTextStyle, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
+import type { Theme } from "./theme";
+import { EndDialog } from "./logon";
+import type { End } from "./logon";
+import { keepTheme, sessionTheme } from "./settings";
+import { usePrograms } from "./programs";
+import { currentUser, useSession } from "../session";
+import { useHostname } from "../config";
+import { PICTURES } from "../pictures";
 import { AppIcon, Button } from "./ui";
+import { KEYS } from "./art";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "../store";
 import { hasUserland } from "../posix/service";
@@ -299,7 +307,8 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
     { id: "devices", label: "Devices" },
     { id: "about", label: "Help" },
   ];
-  const menuH = 2 * 3 + item * (top.length + 2) + 8;
+  const user = useSession((s) => s.user);
+  const menuH = 2 * 3 + item * (top.length + 3) + 8;
   // The menu stays put on the taskbar whatever opens beside it: were it
   // stretched to a taller submenu, it would ride up under the pointer, hover a
   // different item, close the submenu, drop back, and so on. The submenu
@@ -327,6 +336,7 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
             <MenuItem key={t.id} testID={`menu-${t.id}`} size={item} label={t.label} icon={<AppIcon icon={app(t.id).icon} size={32} />} onHover={() => setPrograms(false)} onClick={launch(t.id)} />
           ))}
           <Separator />
+          <MenuItem testID="menu-logoff" size={item} label={`Log Off ${user?.name ?? ""}...`} icon={<AppIcon icon={KEYS} size={32} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown("logoff")} />
           <MenuItem testID="menu-shutdown" size={item} label="Shut Down..." icon={<AppIcon icon="shutdown" size={32} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown()} />
         </View>
       </View>
@@ -353,6 +363,8 @@ function StartMenu(props: MenuProps) {
   const { theme } = useTheme();
   if (theme.look === "classic") return <ClassicStartMenu {...props} />;
   const { open, close, wm } = props;
+  const user = useSession((s) => s.user);
+  const host = useHostname((s) => s.name);
   // (An app takes 46 pixels with the gap; the header and Shut down about 120.)
   const lists = columns(MENU_APPS(), Math.max(6, Math.floor((wm.state().area.h - 120) / 46)));
   return (
@@ -375,11 +387,11 @@ function StartMenu(props: MenuProps) {
     >
       <View style={{ flexDirection: "row", gap: 10, alignItems: "center", padding: 8 }}>
         <View style={{ width: 36, height: 36, borderRadius: 18, backgroundGradient: [theme.accent, C.mauve], alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ color: C.crust, fontWeight: "bold" }}>R</Text>
+          <Text style={{ color: C.crust, fontWeight: "bold" }}>{user?.name[0]?.toUpperCase() ?? ""}</Text>
         </View>
         <View>
-          <Text style={{ fontWeight: "bold" }}>root</Text>
-          <Text style={{ fontSize: 12, color: C.subtext }}>jsos, React 19 desktop</Text>
+          <Text style={{ fontWeight: "bold" }}>{user?.name ?? ""}</Text>
+          <Text style={{ fontSize: 12, color: C.subtext }}>{host}, React 19 desktop</Text>
         </View>
       </View>
       <View style={{ height: 1, backgroundColor: C.surface0 }} />
@@ -410,9 +422,14 @@ function StartMenu(props: MenuProps) {
         ))}
       </View>
       <View style={{ height: 1, backgroundColor: C.surface0 }} />
-      <Button testID="menu-shutdown" onClick={() => wm.shutdown()} hoverColor={mix(C.red, C.base, 0.6)} style={{ flexDirection: "row", justifyContent: "start", gap: 12, paddingY: 8, paddingX: 8 }}>
-        <Text style={{ color: C.red }}>Shut down</Text>
-      </Button>
+      <View style={{ flexDirection: "row" }}>
+        <Button testID="menu-logoff" onClick={() => wm.shutdown("logoff")} hoverColor={C.surface0} style={{ flexGrow: 1, justifyContent: "start", paddingY: 8, paddingX: 8 }}>
+          <Text>Log off</Text>
+        </Button>
+        <Button testID="menu-shutdown" onClick={() => wm.shutdown()} hoverColor={mix(C.red, C.base, 0.6)} style={{ flexGrow: 1, justifyContent: "start", paddingY: 8, paddingX: 8 }}>
+          <Text style={{ color: C.red }}>Shut down</Text>
+        </Button>
+      </View>
     </View>
   );
 }
@@ -422,15 +439,19 @@ function StartMenu(props: MenuProps) {
 export type ShellProps = {
   width: number;
   height: number;
-  onShutdown: () => void;
+  /** The session is to end, or all of it. */
+  onEnd: (what: End) => void;
   /** Start the screen saver after this many milliseconds without input (never if undefined). */
   saverAfter?: number;
-  /** The look to start in (the default's if undefined). */
-  look?: Look;
 };
 
-export function Shell({ width, height, onShutdown, saverAfter, look: startLook }: ShellProps) {
-  const [theme, setTheme] = useState<Theme>(() => (startLook === undefined ? DEFAULT_THEME : themeFor(startLook)));
+export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
+  const [theme, setTheme] = useState<Theme>(sessionTheme);
+  useEffect(() => keepTheme(theme), [theme]);
+  /** The dialog that asks how to end is open, with that chosen. */
+  const [ending, setEnding] = useState<End | null>(null);
+  // (The menus have them.)
+  usePrograms((s) => s.programs);
   // Shell provides the theme, so it reads its colors straight from the palette.
   const C = PALETTES[theme.look];
   const classic = theme.look === "classic";
@@ -496,6 +517,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
       open: (id, arg) => {
         const a = app(id);
         if (a.start !== undefined) return a.start();
+        if (currentUser() === null) return;
         send({ type: "open", app: id, title: a.title, w: a.size[0], h: a.size[1], single: a.single, arg });
       },
       openSized: (id, arg, title, w, h, lk) => send({ type: "open", app: id, title, ...frameOf(look.current, { kind: "normal", ...lk }, w, h), single: false, arg, look: lk }),
@@ -518,7 +540,10 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
         systemSound("ding");
         send({ type: "flash", id: b });
       },
-      shutdown: onShutdown,
+      shutdown: (what = "shutdown") => {
+        setMenuOpen(false);
+        setEnding(what);
+      },
       state: () => current,
       sync: (s) => {
         current = s;
@@ -633,7 +658,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
                   onSelect={() => setSelected(`file-${name}`)}
                   onOpen={() => {
                     setSelected(null);
-                    wm.open("imageview", name);
+                    wm.open("imageview", `${PICTURES}/${name}`);
                   }}
                 />
               ))}
@@ -655,6 +680,20 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
           {whole ? null : <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />}
           <TrayFlyout open={tray} close={() => setTray(null)} bottom={taskbarHeight(classic)} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
+          {ending !== null ? (
+            <EndDialog
+              key={ending}
+              width={width}
+              height={height}
+              theme={theme}
+              first={ending}
+              onCancel={() => setEnding(null)}
+              onDone={(what) => {
+                setEnding(null);
+                onEnd(what);
+              }}
+            />
+          ) : null}
           {saver !== false ? <Screensaver width={width} height={height} blank={saver === "blank"} onExit={() => setSaver(false)} /> : null}
         </View>
       </WMContext.Provider>

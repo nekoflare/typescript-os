@@ -7,12 +7,13 @@ import jpeg from "jpeg-js";
 import { GifReader } from "omggif";
 import { decode as decodeWebpRgba } from "@stacksjs/ts-webp";
 import { imageFile, print } from "jsos:intrinsics";
+import { decodeBmp } from "./bmp";
 import type { Surface } from "./fb";
+import { IMAGE_FILES } from "./pictures";
 
 export { fitSurface } from "./scale";
 
-/** The pictures (the desktop's and the image viewer's), in platform/images.c's IMAGE_FILES order. */
-export const IMAGE_FILES = ["czapek.png", "qwinci.jpg", "catflare.gif", "mintsuki.webp"] as const;
+export { IMAGE_FILES };
 
 /** Apps' artwork, after the pictures in platform/images.c's IMAGE_FILES: not shown as pictures. */
 export const ART_FILES = [
@@ -168,6 +169,7 @@ export function decodeGif(bytes: Uint8Array, maxFrames = Infinity): Animation {
 export function decodeImage(bytes: Uint8Array): Surface {
   if (isGif(bytes)) return decodeGif(bytes, 1).frames[0];
   if (isWebp(bytes)) return decodeWebp(bytes);
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return decodeBmp(bytes);
   return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
 }
 
@@ -185,25 +187,14 @@ function unpackGray(data: Uint8Array, width: number, height: number, depth: numb
   return out;
 }
 
-const decoded = new Map<string, Surface | null>();
-const animations = new Map<string, Animation | null>();
-
-/** GIF file `name` decoded (once, shared), or null if it is not a readable GIF. */
-export function loadAnimation(name: string): Animation | null {
-  let a = animations.get(name);
-  if (a === undefined) {
-    const bytes = imageBytes(name);
-    a = null;
-    if (bytes !== undefined && isGif(bytes))
-      try {
-        a = decodeGif(bytes);
-      } catch (e) {
-        print(`image: ${name}: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    animations.set(name, a);
-  }
-  return a;
+/** A GIF's frames; null where it has one, or it isn't a GIF. */
+export function decodeAnimation(bytes: Uint8Array): Animation | null {
+  if (!isGif(bytes)) return null;
+  const a = decodeGif(bytes);
+  return a.frames.length > 1 ? a : null;
 }
+
+const decoded = new Map<string, Surface | null>();
 
 /** Image file `name` decoded (once; later calls share the surface), or null if it is missing or unreadable. */
 export function loadImage(name: string): Surface | null {

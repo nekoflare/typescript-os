@@ -2,8 +2,8 @@
 import { EAGAIN, EINVAL, ENXIO, EPIPE, fail } from "./errno";
 import type { Thread } from "./process";
 import { SIG } from "./signals";
-import { Inode, O_ACCMODE, O_CLOEXEC, O_CLOFORK, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFIFO, WaitQueue } from "./vfs";
-import type { FileSystem } from "./vfs";
+import { LocalInode, O_ACCMODE, O_CLOEXEC, O_CLOFORK, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFIFO, WaitQueue } from "./vfs";
+import type { Inode } from "./vfs";
 
 const CAPACITY = 65536;
 /** Writes up to this long are never mixed with others'. */
@@ -58,7 +58,8 @@ export class ByteQueue {
   }
 }
 
-export class Pipe extends Inode {
+/** What's between a pipe's two ends, or a FIFO's. */
+export class Pipe {
   readonly data = new ByteQueue(CAPACITY);
   readers = 0;
   writers = 0;
@@ -68,54 +69,71 @@ export class Pipe extends Inode {
   readonly canRead = new WaitQueue();
   readonly canWrite = new WaitQueue();
   readonly opened = new WaitQueue();
-  constructor(fs: FileSystem, mode: number, uid: number, gid: number) {
-    super(fs, S_IFIFO | (mode & 0o7777), uid, gid);
-  }
-  /** A FIFO's open: waits for the other end. */
-  open(t: Thread | null, flags: number): OpenFile {
-    const access = flags & O_ACCMODE;
-    if (access === 2 || t === null) return new PipeEnd(this, flags);
-    if (access === 0) {
-      if (this.writers === 0 && !(flags & O_NONBLOCK)) {
-        if (t.call.fifo === undefined) {
-          t.call.fifo = this.writerCount;
-          this.readers++;
-          this.readerCount++;
-          this.opened.wake();
-        }
-        if (this.writerCount === t.call.fifo) t.block([this.opened]);
-        this.readers--;
-      }
-    } else if (this.readers === 0) {
-      if (flags & O_NONBLOCK) fail(ENXIO);
-      if (t.call.fifo === undefined) {
-        t.call.fifo = this.readerCount;
-        this.writers++;
-        this.writerCount++;
-        this.opened.wake();
-      }
-      if (this.readerCount === t.call.fifo) t.block([this.opened]);
-      this.writers--;
+
+  begin(read: boolean, write: boolean): void {
+    if (read) {
+      this.readers++;
+      this.readerCount++;
     }
-    return new PipeEnd(this, flags);
+    if (write) {
+      this.writers++;
+      this.writerCount++;
+    }
+    this.opened.wake();
   }
+  end(read: boolean, write: boolean): void {
+    if (read && --this.readers === 0) this.canWrite.wake();
+    if (write && --this.writers === 0) this.canRead.wake();
+    if (this.readers === 0 && this.writers === 0) this.data.clear();
+  }
+}
+
+/** A pipe without a name. */
+class PipeInode extends LocalInode {
+  readonly pipe = new Pipe();
+  constructor(uid: number, gid: number) {
+    super(S_IFIFO | 0o600, uid, gid);
+  }
+  /** (By /dev/fd: there's nobody to wait for.) */
+  open(_t: Thread | null, flags: number): OpenFile {
+    return new PipeEnd(this, this.pipe, flags);
+  }
+}
+
+/** A FIFO's open: waits for the other end. */
+export function openFifo(t: Thread | null, inode: Inode, pipe: Pipe, flags: number): OpenFile {
+  const access = flags & O_ACCMODE;
+  if (access === 2 || t === null) return new PipeEnd(inode, pipe, flags);
+  const read = access === 0;
+  if ((read ? pipe.writers : pipe.readers) === 0) {
+    if (flags & O_NONBLOCK) {
+      if (!read) fail(ENXIO);
+    } else {
+      // (While it waits, it's an end that the other one's open finds.)
+      if (t.call.fifo === undefined) {
+        t.call.fifo = read ? pipe.writerCount : pipe.readerCount;
+        inode.users++;
+        pipe.begin(read, !read);
+        t.call.cleanup = () => {
+          pipe.end(read, !read);
+          inode.users--;
+          inode.released();
+        };
+      }
+      if ((read ? pipe.writerCount : pipe.readerCount) === t.call.fifo) t.block([pipe.opened]);
+    }
+  }
+  return new PipeEnd(inode, pipe, flags);
 }
 
 export class PipeEnd extends OpenFile {
   constructor(
+    inode: Inode,
     private readonly pipe: Pipe,
     flags: number,
   ) {
-    super(pipe, flags);
-    if (this.readable) {
-      pipe.readers++;
-      pipe.readerCount++;
-    }
-    if (this.writable) {
-      pipe.writers++;
-      pipe.writerCount++;
-    }
-    pipe.opened.wake();
+    super(inode, flags);
+    pipe.begin(this.readable, this.writable);
   }
   read(t: Thread, out: Uint8Array): number {
     const p = this.pipe;
@@ -176,21 +194,17 @@ export class PipeEnd extends OpenFile {
     return this.pipe.data.length;
   }
   protected override closed(): void {
-    const p = this.pipe;
-    if (this.readable && --p.readers === 0) p.canWrite.wake();
-    if (this.writable && --p.writers === 0) p.canRead.wake();
-    if (p.readers === 0 && p.writers === 0) p.data.clear();
+    this.pipe.end(this.readable, this.writable);
   }
 }
 
 /** A new pipe's two ends: for reading, for writing. */
-export function makePipe(fs: FileSystem, flags: number, uid: number, gid: number): [OpenFile, OpenFile] {
+export function makePipe(flags: number, uid: number, gid: number): [OpenFile, OpenFile] {
   if (flags & ~(O_NONBLOCK | O_CLOEXEC | O_CLOFORK)) fail(EINVAL);
-  const p = new Pipe(fs, 0o600, uid, gid);
-  p.nlink = 0;
-  const r = new PipeEnd(p, flags & O_NONBLOCK);
+  const i = new PipeInode(uid, gid);
+  const r = new PipeEnd(i, i.pipe, flags & O_NONBLOCK);
   try {
-    return [r, new PipeEnd(p, 1 | (flags & O_NONBLOCK))];
+    return [r, new PipeEnd(i, i.pipe, 1 | (flags & O_NONBLOCK))];
   } catch (e) {
     r.ref().unref();
     throw e;

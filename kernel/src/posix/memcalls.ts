@@ -2,13 +2,15 @@
 import type { Cpu } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
 import { Access, MMAP_TOP, PROT_WRITE } from "../riscv/space";
-import type { Mapping } from "../riscv/space";
+import type { Mapping, PageSource } from "../riscv/space";
 import { MAP, OPEN } from "./abi";
 import { fdFlags, fileOf, install, int, long, newFd, ulong, wait } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import type { Kernel, Thread } from "./process";
-import { CharDevice, O_ACCMODE, O_CREAT, O_EXCL, O_TRUNC, R_OK, RegularFile, W_OK } from "./vfs";
+import { ZERO } from "../fs/devices";
+import { FileNode, Node } from "./nodes";
+import { MemoryFile, O_ACCMODE, O_CREAT, O_EXCL, O_TRUNC, R_OK, W_OK } from "./vfs";
 
 /** No mapping goes past this. */
 const ADDRESS_TOP = 0xf0000000;
@@ -24,15 +26,15 @@ function mmap(t: Thread, cpu: Cpu): number {
   const shared = (flags & MAP.MAP_SHARED) !== 0;
   if (length === 0 || shared === ((flags & MAP.MAP_PRIVATE) !== 0) || offset < 0 || offset % PAGE !== 0) fail(E.EINVAL);
   if (length > MMAP_TOP) fail(E.ENOMEM);
-  let source: RegularFile | null = null;
+  let source: PageSource | null = null;
   let name = "";
   const anonymous = (flags & MAP.MAP_ANONYMOUS) !== 0;
   if (!anonymous) {
     const f = fileOf(t, fd);
-    if (f.inode instanceof RegularFile) source = f.inode;
-    else if (!(f.inode instanceof CharDevice && f.inode.zeros)) fail(E.ENODEV);
+    if (f.inode instanceof FileNode || f.inode instanceof MemoryFile) source = f.inode;
+    else if (!(f.inode instanceof Node && f.inode.rdev === ZERO)) fail(E.ENODEV);
     if (!f.readable || (shared && prot & PROT_WRITE && !f.writable)) fail(E.EACCES);
-    name = (f as { path?: string }).path ?? "";
+    name = f.path;
   }
   let start: number;
   if (flags & MAP.MAP_FIXED) {
@@ -46,9 +48,9 @@ function mmap(t: Thread, cpu: Cpu): number {
   }
   if (shared && source === null) {
     // Shared anonymous memory is a file nobody can name.
-    source = new RegularFile(t.kernel.anonymous, 0o600, 0, 0);
-    source.nlink = 0;
-    source.truncate(length);
+    const memory = new MemoryFile(t.kernel.pool, 0o600, 0, 0);
+    memory.truncate(length);
+    source = memory;
   }
   const m: Mapping = { start, end: start + length, prot, shared, source, offset: anonymous ? 0 : offset, stack: false, name, code: null };
   space.add(m);
@@ -121,7 +123,7 @@ function atomicNotify(t: Thread, c: Cpu): number {
 // ------------------------------------------------------------ shared memory objects
 
 /** POSIX's, by name: files in no directory. */
-const objects = new Map<string, RegularFile>();
+const objects = new Map<string, MemoryFile>();
 const OBJECTS_MAX = 4096;
 
 function shmName(t: Thread, addr: number): string {
@@ -139,11 +141,12 @@ function shmOpen(t: Thread, c: Cpu): number {
   if (f === undefined) {
     if (!(flags & O_CREAT)) fail(E.ENOENT);
     if (objects.size >= t.kernel.room(OBJECTS_MAX)) fail(E.ENOSPC);
-    f = new RegularFile(t.kernel.anonymous, int(c, 2) & ~p.umask & 0o777, p.euid, p.egid);
+    f = new MemoryFile(t.kernel.pool, int(c, 2) & ~p.umask & 0o777, p.euid, p.egid);
+    f.named = true;
     objects.set(name, f);
   } else {
     if (flags & O_CREAT && flags & O_EXCL) fail(E.EEXIST);
-    f.check(p, access === OPEN.O_RDWR ? R_OK | W_OK : R_OK);
+    f.check(p.who, access === OPEN.O_RDWR ? R_OK | W_OK : R_OK);
     if (flags & O_TRUNC) f.truncate(0);
   }
   return newFd(t, f.open(t, access), fdFlags(flags | OPEN.O_CLOEXEC));
@@ -184,7 +187,7 @@ export function memoryCalls(k: Kernel): void {
       if (f === undefined) fail(E.ENOENT);
       if (t.proc.euid !== 0 && t.proc.euid !== f.uid) fail(E.EACCES);
       objects.delete(name);
-      f.nlink = 0;
+      f.named = false;
       f.released();
       return 0;
     },

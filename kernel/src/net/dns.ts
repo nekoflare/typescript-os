@@ -1,6 +1,7 @@
-// A DNS stub resolver (RFC 1035): names to IPv4 addresses, asking
-// recursive servers over UDP. 1.1.1.1 is the primary server and 8.8.8.8
-// the secondary (DHCP's servers, kept on the interface, aren't asked). A
+// A DNS stub resolver (RFC 1035): names to IPv4 addresses, those /etc/hosts
+// has (../config.ts) or else asking recursive servers over UDP: /etc/resolv.conf's,
+// or where it names none, 1.1.1.1 first and 8.8.8.8 second (DHCP's servers, kept on the
+// interface, aren't asked). A
 // query goes to the primary, then the secondary if it doesn't answer or
 // fails (SERVFAIL, REFUSED, an ICMP error), for two rounds; a truncated
 // answer is asked again over TCP. CNAME chains are followed through the
@@ -31,8 +32,20 @@ import {
 import { NetError } from "./stack";
 import { TcpSocket, UdpSocket } from "./socket";
 
+const DEFAULT_SERVERS: readonly number[] = [parseIp("1.1.1.1")!, parseIp("8.8.8.8")!];
+let servers = DEFAULT_SERVERS;
+let hosts: ReadonlyMap<string, number> = new Map();
+
 /** The servers asked, in order. */
-export const DNS_SERVERS: readonly number[] = [parseIp("1.1.1.1")!, parseIp("8.8.8.8")!];
+export const dnsServers = (): readonly number[] => servers;
+/** These are asked from now on (none: the ones that are asked by default). */
+export function setServers(list: readonly number[]): void {
+  servers = list.length > 0 ? list : DEFAULT_SERVERS;
+}
+/** Names nobody needs to be asked for, in small letters. */
+export function setHosts(names: ReadonlyMap<string, number>): void {
+  hosts = names;
+}
 /** How long each try waits for an answer (ms), and how many rounds of the servers. */
 const TIMEOUT = 2000;
 const ROUNDS = 2;
@@ -284,13 +297,15 @@ export async function lookup(name: string): Promise<DnsAnswer> {
   name = name.replace(/\.$/, "");
   if (name === "" || name.length > 253) throw new DnsError(`${name}: not a valid name`, "BADNAME");
   const key = name.toLowerCase();
+  const known = hosts.get(key);
+  if (known !== undefined) return { name, canonical: name, addresses: [known], ttl: 0, server: 0 };
   const hit = cache.get(key);
   if (hit !== undefined && hit.expires > timeNow()) {
     if (hit.answer instanceof DnsError) throw hit.answer;
     return hit.answer;
   }
   for (let round = 0; round < ROUNDS; round++) {
-    for (const server of DNS_SERVERS) {
+    for (const server of servers) {
       let got = await askUdp(server, name, TIMEOUT * (round + 1));
       if (got !== null && got.r.flags & DNS_TC) got = (await askTcp(server, name, TIMEOUT * 2)) ?? got;
       if (got === null) continue;
@@ -303,7 +318,7 @@ export async function lookup(name: string): Promise<DnsAnswer> {
       return answer;
     }
   }
-  throw new DnsError(`${name}: Temporary failure in name resolution (no answer from ${DNS_SERVERS.map(formatIp).join(" or ")})`, "TIMEOUT");
+  throw new DnsError(`${name}: Temporary failure in name resolution (no answer from ${servers.map(formatIp).join(" or ")})`, "TIMEOUT");
 }
 
 /** The first address of `name`. */

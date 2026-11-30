@@ -44,8 +44,8 @@ is not a compositor here). What draws pixels is built with
 `-fno-tree-vectorize`: the JIT interprets much of the vector code GCC makes of
 such loops.
 
-The desktop's programs run as the first user with a uid of 1000 or more in
-`base-files/etc/passwd`. `mkinitramfs.sh` makes the files under `/home/user`
+The accounts there are at first are `base-files/etc/passwd`'s and `shadow`'s:
+`root` and `user`, without passwords. `mkinitramfs.sh` makes the files under `/home/user`
 theirs, all others root's, with the modes the packages have (set-ID bits
 too); what the install hooks would do for modes is repeated there.
 

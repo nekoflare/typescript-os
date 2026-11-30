@@ -15,7 +15,7 @@ import { formatIp, parseIp } from "../../net/addr";
 import { formatMac } from "../../net/nic";
 import { allIfaces, describeIface, ping } from "../../net/stack";
 import type { PingResult } from "../../net/stack";
-import { DNS_SERVERS, DnsError, dnsCache, lookup as dnsLookup } from "../../net/dns";
+import { DnsError, dnsServers, dnsCache, lookup as dnsLookup } from "../../net/dns";
 import { HttpError, formatUrl, get, parseUrl, request, resolveUrl } from "../../net/http";
 import { TlsError } from "../../net/tls";
 import type { Header, HttpResponse, Url } from "../../net/http";
@@ -525,14 +525,14 @@ async function nslookupCommand(a: string[], c: Ctx): Promise<void> {
   const name = a.find((x) => !x.startsWith("-"));
   if (name === undefined) {
     const cached = dnsCache();
-    c.out(`Servers: ${DNS_SERVERS.map(formatIp).join(", ")}`);
+    c.out(`Servers: ${dnsServers().map(formatIp).join(", ")}`);
     if (!cached.length) return c.out("nothing cached", "subtext");
     for (const e of cached) c.out(`${e.name.padEnd(32)} ${e.answer}  (${e.ttl} s)`, "subtext");
     return;
   }
   try {
     const r = await dnsLookup(name);
-    const server = r.server !== 0 ? formatIp(r.server) : formatIp(DNS_SERVERS[0]);
+    const server = r.server !== 0 ? formatIp(r.server) : formatIp(dnsServers()[0]);
     if (c.classic) {
       c.out(`Server:  ${server === "1.1.1.1" ? "one.one.one.one" : server === "8.8.8.8" ? "dns.google" : "UnKnown"}`);
       c.out(`Address:  ${server}`);
@@ -554,7 +554,7 @@ async function nslookupCommand(a: string[], c: Ctx): Promise<void> {
     }
   } catch (e) {
     if (!(e instanceof DnsError)) throw e;
-    const server = formatIp(DNS_SERVERS[0]);
+    const server = formatIp(dnsServers()[0]);
     if (e.code === "TIMEOUT") return c.out(";; connection timed out; no servers could be reached", "red");
     c.out(`Server:    ${server}`);
     c.out(`Address:   ${server}#53`);

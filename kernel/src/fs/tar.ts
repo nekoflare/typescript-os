@@ -1,8 +1,17 @@
 // The initramfs: a tar archive (ustar, with GNU's long names and pax
-// headers) unpacked into a tmpfs. Files keep pointing into the archive
-// until they're written or mapped.
-import { CharDevice, Directory, RegularFile, Symlink, TmpDirectory, device, stringOf } from "./vfs";
-import type { FileSystem, Inode } from "./vfs";
+// headers) unpacked into a filesystem. Files are made of views of the archive,
+// which a tmpfs keeps until they're written or mapped.
+import { device } from "./devices";
+import { create, find, link as addName, take } from "./vfs";
+import { Directory, ROOT, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, Symlink } from "./vnode";
+import type { New, Vnode } from "./vnode";
+
+const stringOf = (b: Uint8Array): string => {
+  let s = "";
+  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  return s;
+};
+const TYPES: Record<string, number> = { "0": S_IFREG, "\0": S_IFREG, "7": S_IFREG, "2": S_IFLNK, "3": S_IFCHR, "4": S_IFBLK, "5": S_IFDIR, "6": S_IFIFO };
 
 function octal(b: Uint8Array, at: number, n: number): number {
   // Base 256, for numbers too big for octal digits.
@@ -83,8 +92,8 @@ export function* entries(tar: Uint8Array, check: boolean): IterableIterator<Entr
   }
 }
 
-/** Unpacks `tar` into `fs`: how many entries there were. Throws what's wrong with it, if anything is. */
-export function unpack(tar: Uint8Array, fs: FileSystem): number {
+/** Unpacks `tar` into a directory: how many entries there were. Throws what's wrong with it, if anything is. */
+export function unpack(tar: Uint8Array, root: Directory): number {
   let count = 0;
   for (const { h, type, name, link, data } of entries(tar, true)) {
     const mode = octal(tar, h + 100, 8) & 0o7777;
@@ -93,74 +102,52 @@ export function unpack(tar: Uint8Array, fs: FileSystem): number {
     const mtime = octal(tar, h + 136, 12) * 1000;
     const parts = name.split("/").filter((p) => p !== "" && p !== ".");
     count++;
-    if (parts.length === 0) {
-      fs.root.mode = (fs.root.mode & ~0o7777) | mode;
+    if (type === "5" || parts.length === 0) {
+      const d = directory(root, parts);
+      d.mode = (d.mode & ~0o7777) | mode;
+      d.uid = uid;
+      d.gid = gid;
+      d.mtime = d.ctime = d.atime = mtime;
       continue;
     }
-    const dir = directory(fs, parts.slice(0, -1));
+    const dir = directory(root, parts.slice(0, -1));
     const base = parts[parts.length - 1];
-    let inode: Inode;
-    switch (type) {
-      case "0":
-      case "\0":
-      case "7":
-        inode = new RegularFile(fs, mode, uid, gid, data);
-        break;
-      case "1": {
-        const to = link.split("/").filter((p) => p !== "" && p !== ".");
-        const target = directory(fs, to.slice(0, -1)).lookup(to[to.length - 1]);
-        if (target === undefined) throw new Error(`tar: ${name} links to ${link}, which isn't there`);
-        target.nlink++;
-        dir.insert(base, target);
-        continue;
-      }
-      case "2":
-        inode = new Symlink(fs, uid, gid, link);
-        break;
-      case "3":
-        inode = new CharDevice(fs, mode, octal(tar, h + 329, 8), octal(tar, h + 337, 8), () => {
-          throw new Error("no such device");
-        });
-        inode.rdev = device(octal(tar, h + 329, 8), octal(tar, h + 337, 8));
-        break;
-      case "5": {
-        const d = directory(fs, parts);
-        d.mode = (d.mode & ~0o7777) | mode;
-        d.uid = uid;
-        d.gid = gid;
-        d.mtime = d.ctime = d.atime = mtime;
-        continue;
-      }
-      default:
-        throw new Error(`tar: ${name} is of type ${type}`);
+    const old = find(dir, base);
+    if (old !== undefined) take(dir, base, old);
+    if (type === "1") {
+      const to = link.split("/").filter((p) => p !== "" && p !== ".");
+      const target = find(directory(root, to.slice(0, -1)), to[to.length - 1]);
+      if (target === undefined) throw new Error(`tar: ${name} links to ${link}, which isn't there`);
+      addName(dir, base, target, ROOT);
+      continue;
     }
-    inode.mtime = inode.ctime = inode.atime = mtime;
-    const old = dir.lookup(base);
-    if (old !== undefined) dir.remove(base);
-    dir.insert(base, inode);
+    const what: New = { type: TYPES[type] ?? 0, mode, uid, gid };
+    if (what.type === 0) throw new Error(`tar: ${name} is of type ${type}`);
+    if (what.type === S_IFREG) what.contents = data;
+    if (what.type === S_IFLNK) what.target = link;
+    if (what.type === S_IFCHR || what.type === S_IFBLK) what.rdev = device(octal(tar, h + 329, 8), octal(tar, h + 337, 8));
+    const node = create(dir, base, what, ROOT);
+    node.mtime = node.ctime = node.atime = mtime;
   }
   return count;
 }
 
 /** The directory of those names, made if it isn't there (through links between directories, as /bin -> usr/bin). */
-function directory(fs: FileSystem, parts: string[], depth = 0): Directory {
-  let d = fs.root;
+function directory(root: Directory, parts: string[], depth = 0): Directory {
+  let d = root;
   for (let i = 0; i < parts.length; i++) {
     const name = parts[i];
     if (name === "..") {
       d = d.parent;
       continue;
     }
-    let next = d.lookup(name);
+    let next: Vnode | undefined = find(d, name);
     if (next instanceof Symlink && depth < 8) {
       const t = next.target;
       const base = t.startsWith("/") ? [] : parts.slice(0, i);
-      next = directory(fs, [...base, ...t.split("/").filter((p) => p !== "" && p !== ".")], depth + 1);
+      next = directory(root, [...base, ...t.split("/").filter((p) => p !== "" && p !== ".")], depth + 1);
     }
-    if (next === undefined) {
-      next = new TmpDirectory(fs, 0o755, 0, 0, d);
-      d.insert(name, next);
-    }
+    next ??= create(d, name, { type: S_IFDIR, mode: 0o755, uid: 0, gid: 0 }, ROOT);
     if (!(next instanceof Directory)) throw new Error(`tar: ${parts.join("/")} goes through something that isn't a directory`);
     d = next;
   }

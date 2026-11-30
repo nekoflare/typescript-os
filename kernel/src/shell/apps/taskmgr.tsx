@@ -18,6 +18,7 @@ import { APPS, app } from "../apps";
 import { formatDuration } from "../clock";
 import { useClassic, useColors, useTheme } from "../theme";
 import type { Win } from "../wm";
+import { useSession } from "../../session";
 import { useWM } from "../wm";
 import { AppIcon, Button } from "../ui";
 
@@ -518,6 +519,7 @@ function Networking() {
 
 function Users() {
   const wm = useWM();
+  const user = useSession((s) => s.user);
   const [sel, setSel] = useState<string | null>(null);
   return (
     <View style={{ flexGrow: 1, gap: 8 }}>
@@ -530,12 +532,12 @@ function Users() {
           { title: "Client Name", width: 90 },
           { title: "Session", width: 60 },
         ]}
-        rows={[{ key: "root", cells: ["root", 0, "Active", "", "Console"] }]}
+        rows={user === null ? [] : [{ key: user.name, cells: [user.name, user.uid, "Active", "", "Console"] }]}
         selected={sel}
         onSelect={setSel}
       />
       <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
-        <DialogButton testID="tm-logoff" disabled={sel === null} onClick={() => wm.shutdown()}>
+        <DialogButton testID="tm-logoff" disabled={sel === null} onClick={() => wm.shutdown("logoff")}>
           Logoff
         </DialogButton>
       </View>

@@ -6,18 +6,25 @@ import { bootOption, gcStats, print, profileDump, profileStart } from "jsos:intr
 import { screen } from "../fb";
 import { useDisplay } from "../display";
 import { onPowerButton } from "../hw/events";
-import { powerOff } from "../hw/power";
+import { powerOff, reboot } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
 import { machineHost } from "../input";
 import { render } from "../react-fb";
 import type { Problem, Root } from "../react-fb";
+import { findAccount } from "../accounts";
+import { waitFor } from "../hw/wait";
+import { logOff, logOn, useSession } from "../session";
+import { startPrograms } from "./programs";
 import { CrashGuard } from "./crash";
 import { Shell } from "./desktop";
+import { Logon } from "./logon";
+import type { End } from "./logon";
+import { sessionTheme } from "./settings";
 import { log } from "./log";
 import { runScript } from "./script";
 import { recordFrame } from "./stats";
 import { addSpans, clock, report, span } from "../profile";
-import { DEFAULT_THEME, PALETTES } from "./theme";
+import { PALETTES } from "./theme";
 
 function describeProblem(p: Problem): string {
   if (p.kind === "stale") return `frame ${p.frame} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
@@ -33,14 +40,21 @@ export function desktop(): void {
   }
   const scripted = bootOption("script") !== undefined;
   print(`--- TypeScriptOS desktop (${scripted ? "scripted" : "interactive"}) ---`);
+  // -fw_cfg opt/jsos/logon=NAME: who's logged on from the start (they must have no password); the scripted session is the first person's.
+  const asked = bootOption("logon") ?? (scripted ? "user" : undefined);
+  if (asked !== undefined && findAccount(asked)?.password === "none") waitFor(logOn(asked), 5000);
+  void startPrograms();
   let root: Root | null = null;
-  const onShutdown = () => {
-    log("shell", "shutting down");
-    if (!scripted) powerOff();
-    else if (root !== null) root.unmount();
+  const onEnd = (what: End) => {
+    log("shell", what === "shutdown" ? "shutting down" : what === "restart" ? "restarting" : "logging off");
+    if (what === "logoff") void logOff();
+    else if (scripted) {
+      if (root !== null) root.unmount();
+    } else if (what === "restart") reboot();
+    else powerOff();
   };
   // The power button shuts down the way the start menu does.
-  if (!scripted) onPowerButton(onShutdown);
+  if (!scripted) onPowerButton(() => onEnd("shutdown"));
   // Checking every frame's repaint against a full one is slow, so only the
   // scripted boot does it, or one with -fw_cfg opt/jsos/verify.
   // -fw_cfg opt/jsos/perf (make perf): the scripted session unchecked, timed.
@@ -51,22 +65,26 @@ export function desktop(): void {
   if (perf) profileStart(10000);
   // The screen saver comes on after two minutes without input; not in the
   // scripted session, whose clock is virtual.
-  // -fw_cfg opt/jsos/look=classic|original|modern: the look to start in.
-  const asked = bootOption("look");
-  const look = asked === "classic" || asked === "original" || asked === "modern" ? asked : DEFAULT_THEME.look;
   // Exceptions get Windows 9x's blue error screen. The desktop is the
   // screen's size, which a new display mode (Display Properties) changes.
+  // Nobody's is the logon screen; a session's is its own, and goes with it.
   const Sized = () => {
     const { width, height } = useDisplay((d) => d.mode);
+    const number = useSession((s) => s.number);
+    const someone = useSession((s) => s.user !== null);
     return (
       <CrashGuard width={width} height={height}>
-        <Shell width={width} height={height} onShutdown={onShutdown} saverAfter={scripted ? undefined : 120000} look={look} />
+        {someone ? (
+          <Shell key={number} width={width} height={height} onEnd={onEnd} saverAfter={scripted ? undefined : 120000} />
+        ) : (
+          <Logon key={number} width={width} height={height} theme={sessionTheme()} onShutdown={() => onEnd("shutdown")} />
+        )}
       </CrashGuard>
     );
   };
   const fbScreen = s;
   root = render(<Sized />, {
-    background: PALETTES[look].crust,
+    background: PALETTES[sessionTheme().look].crust,
     onFrame: (st) => recordFrame(st, fbScreen.width * fbScreen.height),
     verify: verify ? (p) => log("render", describeProblem(p)) : undefined,
   });

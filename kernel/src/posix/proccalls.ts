@@ -2,16 +2,16 @@
 import type { Cpu } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
 import { ID_TYPE, PRIO, RLIMIT, RLIMIT_STRUCT, RUSAGE, RUSAGE_STRUCT, SI_CODES, WAIT } from "./abi";
-import { at, fileOf, install, int, privileged, ulong } from "./calls";
-import { findProgram, prepare, replace } from "./elf";
+import { at, fileOf, install, int, privileged, readPath, ulong } from "./calls";
+import { findProgram, prepare, programOf, replace } from "./elf";
+import type { Executable } from "./elf";
 import * as E from "./errno";
 import { fail } from "./errno";
 import type { Kernel, Process, Thread } from "./process";
 import { SIG, siginfoBytes } from "./signals";
-import { RegularFile, X_OK } from "./vfs";
+import { FileNode } from "./nodes";
 
 function exec(t: Thread, c: Cpu): void {
-  const p = t.proc;
   const strings = (a: number): string[] => {
     const out: string[] = [];
     if (a === 0) return out;
@@ -26,22 +26,20 @@ function exec(t: Thread, c: Cpu): void {
     }
   };
   const dirfd = int(c, 0);
-  let path: string;
-  let file: RegularFile;
-  if (ulong(c, 1) === 0) {
-    const f = fileOf(t, dirfd);
-    if (!(f.inode instanceof RegularFile)) fail(E.EACCES);
-    f.inode.check(p, X_OK);
-    file = f.inode;
-    path = (f as { path?: string }).path ?? `/dev/fd/${dirfd}`;
-  } else {
-    path = t.readString(ulong(c, 1));
-    file = findProgram(t.walker, at(t, dirfd, path), path);
-  }
   const args = strings(ulong(c, 2));
   const env = strings(ulong(c, 3));
-  const program = prepare(t.kernel, t.walker, file, path, args.length > 0 ? args : [""], env, p);
-  replace(t, program, env);
+  let path: string;
+  let file: Executable;
+  if (ulong(c, 1) === 0) {
+    const f = fileOf(t, dirfd);
+    if (!(f.inode instanceof FileNode)) fail(E.EACCES);
+    file = programOf(t, f.inode);
+    path = f.path === "" ? `/dev/fd/${dirfd}` : f.path;
+  } else {
+    path = readPath(t, ulong(c, 1));
+    file = findProgram(t, at(t, dirfd, path), path);
+  }
+  replace(t, prepare(t, file, path, args.length > 0 ? args : [""], env), env);
   t.kernel.enqueue(t);
 }
 

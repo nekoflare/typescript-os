@@ -46,7 +46,11 @@ import type { DhcpOptions } from "./packets";
 import { configure, netLog, udpBind, udpSend, watchIfaces } from "./stack";
 import type { Iface } from "./stack";
 
-const HOSTNAME = "jsos";
+let hostname = "tsos";
+/** What servers are told the system is called. */
+export function setHostnameOption(name: string): void {
+  hostname = name;
+}
 /** The shortest lease believed (s): what asks for another every moment isn't a server. */
 const LEASE_MIN = 60;
 const DNS_SERVERS = 8;
@@ -74,7 +78,7 @@ function options(type: number, extra: [number, Uint8Array][], mac: Uint8Array): 
   o.set(OPT_MESSAGE_TYPE, optByte.toBuffer(type));
   o.set(OPT_CLIENT_ID, concat(new Uint8Array([1]), mac));
   for (const [code, v] of extra) o.set(code, v);
-  o.set(OPT_HOSTNAME, new TextEncoder().encode(HOSTNAME));
+  o.set(OPT_HOSTNAME, new TextEncoder().encode(hostname));
   o.set(OPT_PARAMETERS, optBytes.toBuffer([OPT_SUBNET_MASK, OPT_ROUTER, OPT_DNS, OPT_LEASE_TIME, OPT_RENEWAL_TIME, OPT_REBINDING_TIME]));
   return o;
 }

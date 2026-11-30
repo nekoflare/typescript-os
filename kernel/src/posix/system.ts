@@ -24,6 +24,7 @@ export function systemCalls(k: Kernel): void {
       privileged(t);
       if (ulong(c, 1) > 255) fail(EINVAL);
       k.hostname = stringOf(t.readBytes(ulong(c, 0), ulong(c, 1)));
+      k.onHostname?.(k.hostname);
       return 0;
     },
     system: (t, c) => {

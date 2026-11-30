@@ -25,7 +25,7 @@ export const MMAP_TOP = 0xe0000000;
 
 /** What a file mapping gets its pages from. */
 export interface PageSource {
-  /** Page `index`'s frame, with a reference for the caller; 0 past the end of the file. */
+  /** Page `index`'s frame, with a reference for the caller; 0 past the end of the file, -1 if there's no memory for it. */
   pageFrame(index: number): number;
   /** A page of it is about to be mapped writable and shared. */
   markDirty?(index: number): void;
@@ -168,10 +168,9 @@ export class AddressSpace {
         this.setPte(vpn, (frame << 4) | can | (m.prot & PROT_WRITE ? PTE_W : 0));
         return frame;
       }
-      if (pool.room === 0) return -Fault.OutOfMemory;
       const index = Math.floor((m.offset + (vpn * PAGE - m.start)) / PAGE);
       frame = m.source.pageFrame(index);
-      if (frame === 0) return -Fault.Bus;
+      if (frame <= 0) return frame === 0 ? -Fault.Bus : -Fault.OutOfMemory;
       this.setPte(vpn, (frame << 4) | can);
       if (access !== Access.Write) return frame;
     }

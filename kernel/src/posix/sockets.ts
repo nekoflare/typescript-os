@@ -5,12 +5,11 @@ import { CMSGHDR, LINGER, MSG, MSGHDR, SO, SOCKET, SOCK_FLAGS, SOL_SOCKET } from
 import * as E from "./errno";
 import { fail } from "./errno";
 import { ByteQueue } from "./pipe";
-import { fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, newFd, newFds, scatterBytes, ulong } from "./calls";
+import { fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, newFd, newFds, scatterBytes, ulong, withNames } from "./calls";
 import type { CallState, Kernel, Thread } from "./process";
 import { SIG } from "./signals";
-import {
-  FileSystem, Inode, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, POLLPRI, S_IFSOCK, SocketNode, TmpDirectory, W_OK, WaitQueue, bytesOf, forCreation, resolve, stringOf,
-} from "./vfs";
+import { Node } from "./nodes";
+import { LocalInode, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, POLLPRI, S_IFSOCK, W_OK, WaitQueue, bytesOf, stringOf } from "./vfs";
 
 export const { AF_UNSPEC, AF_UNIX, AF_INET, SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, SOCK_SEQPACKET } = SOCKET;
 /** Bytes a socket holds that weren't read. */
@@ -93,10 +92,9 @@ export interface Peer {
   peerRead(n: number): void;
 }
 
-class SocketInode extends Inode {
-  constructor(fs: FileSystem) {
-    super(fs, S_IFSOCK | 0o777, 0, 0);
-    this.nlink = 0;
+class SocketInode extends LocalInode {
+  constructor() {
+    super(S_IFSOCK | 0o777, 0, 0);
   }
   open(): OpenFile {
     return fail(E.ENXIO);
@@ -128,7 +126,7 @@ export abstract class Socket extends OpenFile implements Peer {
     readonly protocol: number,
     flags: number,
   ) {
-    super(new SocketInode(kernel.anonymous), 2 | flags);
+    super(new SocketInode(), 2 | flags);
   }
 
   // ------------------------------------------------------------ what families differ in
@@ -526,7 +524,7 @@ function unixAddress(name: string): Uint8Array {
 export class UnixSocket extends Socket {
   private name = "";
   private peerName = "";
-  private node: SocketNode | null = null;
+  private node: Node | null = null;
   /** Where its datagrams go. */
   private target: UnixSocket | null = null;
 
@@ -554,27 +552,27 @@ export class UnixSocket extends Socket {
   }
   private static find(t: Thread, name: string): UnixSocket | Service {
     if (name === "") fail(E.ECONNREFUSED);
-    const i = resolve(t.walker, t.proc.cwd, name);
-    if (!(i instanceof SocketNode)) fail(E.ECONNREFUSED);
-    i.check(t.proc, W_OK);
-    return i.bound instanceof UnixSocket || i.bound instanceof Service ? i.bound : fail(E.ECONNREFUSED);
+    const { nodes } = t.kernel;
+    const p = t.proc;
+    const s = withNames(() => nodes.port.call("access", p.root.id, p.cwd.id, name, p.who, true, W_OK));
+    const bound = nodes.find(s[0])?.bound;
+    return bound instanceof UnixSocket || bound instanceof Service ? bound : fail(E.ECONNREFUSED);
   }
   bind(t: Thread, address: Uint8Array): void {
     const name = UnixSocket.nameIn(address);
     if (name === "") fail(E.EINVAL);
     if (this.name !== "") fail(E.EINVAL);
-    let where;
+    const { nodes } = t.kernel;
+    const p = t.proc;
     try {
-      where = forCreation(t.walker, t.proc.cwd, name);
+      const stat = withNames(() => nodes.port.call("mknod", p.root.id, p.cwd.id, name, p.who, S_IFSOCK | (0o777 & ~p.umask), 0, true));
+      this.node = nodes.take({ stat, version: 0 });
     } catch (e) {
       if (e instanceof E.SysError && e.errno === E.EEXIST) fail(E.EADDRINUSE);
       throw e;
     }
-    if (!(where.dir instanceof TmpDirectory)) return fail(E.EACCES);
-    const node = new SocketNode(where.dir.fs, 0o777 & ~t.proc.umask, t.proc.euid, t.proc.egid);
-    node.bound = this;
-    where.dir.insert(where.name, node);
-    this.node = node;
+    this.node.users++;
+    this.node.bound = this;
     this.name = name;
   }
   listen(t: Thread, backlog: number): void {
@@ -657,7 +655,13 @@ export class UnixSocket extends Socket {
     this.shut(true, true);
   }
   protected override closed(): void {
-    if (this.node !== null) this.node.bound = null;
+    const { node } = this;
+    this.node = null;
+    if (node !== null) {
+      node.bound = null;
+      node.users--;
+      node.released();
+    }
     this.target = null;
     super.closed();
   }

@@ -10,9 +10,11 @@ import type { KeyInfo, RemoteTestId } from "../react-fb";
 import type { Look, Theme } from "./theme";
 import type { WinKind, WMState } from "./wm";
 import type { SystemSound } from "../aud/sounds";
+import type { User } from "../posix/protocol";
 
 export type ToApp =
-  | { type: "init"; app: string; id: number; arg?: string; width: number; height: number; pixels: Uint32Array; look: Look; accent: number }
+  /** Whose it is, and the agent that has files. */
+  | { type: "init"; app: string; id: number; arg?: string; width: number; height: number; pixels: Uint32Array; look: Look; accent: number; files: number; user: User }
   | { type: "resize"; width: number; height: number; pixels: Uint32Array }
   | { type: "theme"; look: Look; accent: number }
   /** Where the pointer is over window `win`'s content, which buttons are held, how far the wheel turned. */

@@ -38,7 +38,9 @@ The userland (bash, coreutils, nano, vim, make, GTK 3, ... as riscv64 programs, 
     cd ../../kernel && make run     # puts it in the ISO (2560 MB of memory): Ctrl+Alt+B, or the icon, opens Bash
                                     # (gtk3-demo, weston-terminal, ...: in the Start menu, too)
 
-Bash runs as `user`, like everything else that's started from the desktop. The Start menu's "Bash (Administrator)" is root's; `passwd` there gives root a password, for `su` (there is none at first).
+The system starts with a logon screen: `root` and `user`, neither with a password at first. Users (in the Start menu) adds, changes and removes accounts and sets passwords; they're the ones in `/etc/passwd`, `/etc/shadow` and `/etc/group`, so `useradd`, `passwd` and so on do the same. Whoever is logged on is who programs run as; "Bash (Administrator)" is root's, for whoever knows root's password once there is one. `-fw_cfg name=opt/jsos/logon,string=user` logs on without asking.
+
+There's one filesystem (`kernel/src/fs/`), which an agent of its own has, for the desktop's apps (Files, Notepad, Paint, Terminal, ...) and the POSIX programs alike: paths, mounts, owners and permissions are POSIX's. It's in memory (tmpfs), and gone at power off; `kernel/src/fs/driver.ts` says how to add other kinds.
 
 The default image has no compiler. One with GCC and binutils (about 350 MB, and some seconds more at boot), beside it:
 

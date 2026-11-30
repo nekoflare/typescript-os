@@ -622,3 +622,26 @@ desktop: open popup at 5,10 20x10: ff0000ff ff0000ff ff0000ff ff0000ff
 desktop: closed
 desktop: closed
 ended with 0
+--- files
+/ tmpfs, /dev tmpfs, /dev/fd fdescfs, /tmp tmpfs, /run tmpfs
+mount: EPERM, ENODEV, ENODEV, done
+long note: true, one two
+written: true, true
+too big: EFBIG, at 6189
+busy: done, EBUSY
+umount: EPERM, done, .
+read-only: true, one two, EROFS, EROFS
+broken: EIO
+mended: true
+renamed: long: one two; EXDEV, EPERM
+mounted on: EBUSY, EBUSY; /mnt/long
+permissions: EACCES, EACCES, EPERM, EPERM
+whose: 1000, EPERM, EPERM
+heard: watch 7, watch 7
+mapped: 1, o; unlinked: true
+its frame: true
+and then: true
+names: true, true, /a/c/d
+passwords: true, false, true
+6BQGAjRNENRhi5dyFmCZVY3.EOdIlyiYXV/xGwknHuddr2npjVylKiiUX3.9hktANmqQ7mB5UV79urHhRXxpt0
+{"wide":true,"rounds":1000,"salt":"roundstoolow","hash":"x"}, null, null

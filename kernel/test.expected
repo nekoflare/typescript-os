@@ -257,10 +257,10 @@ script: paint asks: Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 wm: close Paint
 script: paint closed: true
-wm: open Image Viewer: czapek.png
+wm: open Image Viewer: /usr/share/pictures/czapek.png
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close czapek.png - Image Viewer
-wm: open Image Viewer: qwinci.jpg
+wm: open Image Viewer: /usr/share/pictures/qwinci.jpg
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close qwinci.jpg - Image Viewer
 wm: open Packages
@@ -291,7 +291,7 @@ terminal:   io 0xcf8 (8)
 terminal:   window io 0x0 (3320)
 terminal:   window io 0xd00 (62208)
 terminal:   window mem 0xa0000 (128 KiB)
-terminal:   window mem 0x20000000 (2304 MiB)
+terminal:   window mem 0x30000000 (2048 MiB)
 terminal:   window mem 0xc0000000 (1004 MiB)
 terminal:   window mem 0x100000000 (32768 MiB)
 terminal:   PRES Generic container [PNP0A06]

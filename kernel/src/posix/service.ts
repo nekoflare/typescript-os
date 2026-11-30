@@ -1,9 +1,12 @@
 // The desktop's side of the POSIX agent (agent.ts): terminals for the
 // windows that show them, and the network (netservice.ts).
 import { initramfs, print } from "jsos:intrinsics";
+import { attach, detach, filesAgent } from "../fs/client";
+import { startFilesystem } from "../fs/service";
+import { Worker } from "../globals";
 import { powerOff, reboot } from "../hw/power";
 import { NetService } from "./netservice";
-import type { FromPosix, ToPosix } from "./protocol";
+import type { FromPosix, ToNet, ToPosix, User } from "./protocol";
 import type { FromWayland, ToWayland } from "../wayland/messages";
 
 export type Session = {
@@ -16,6 +19,8 @@ export type Session = {
 export type Events = { onOutput(data: Uint8Array): void; onExit(message: string): void };
 
 let worker: Worker | null = null;
+/** What it's told once it knows where the filesystem is (null: it does). */
+let waiting: ToPosix[] | null = null;
 let nextId = 1;
 const sessions = new Map<number, Events>();
 
@@ -25,8 +30,16 @@ export function hasUserland(): boolean {
 }
 
 let wayland: ((m: FromWayland) => void) | null = null;
-/** What its Wayland server was last told of the desktop, for when it starts. */
+/** What it was last told of the desktop, of who's logged on and of the system's name, for when it starts. */
 let desktop: ToWayland | null = null;
+let loggedOn: Extract<ToPosix, { type: "log-on" }> | null = null;
+let hostname = "tsos";
+let onHostname: ((name: string) => void) | null = null;
+
+function post(m: ToPosix): void {
+  if (waiting !== null) waiting.push(m);
+  else worker?.postMessage(m);
+}
 
 /** Clients' windows are `f`'s to show. */
 export function onWayland(f: ((m: FromWayland) => void) | null): void {
@@ -35,52 +48,76 @@ export function onWayland(f: ((m: FromWayland) => void) | null): void {
 /** Says something to the Wayland server, if it's there. */
 export function toWayland(m: ToWayland): void {
   if (m.type === "wl-desktop") desktop = m;
-  worker?.postMessage(m);
+  if (worker !== null) post(m);
+}
+/** Programs are somebody's session's from now on (null: nobody's; those of the last one end). */
+export function setSession(number: number, user: User | null): void {
+  loggedOn = user === null ? null : { type: "log-on", session: number, user };
+  if (worker !== null) post(loggedOn ?? { type: "log-off" });
+}
+/** The system is called that; `f` hears when a program calls it something else. */
+export function setHostname(name: string): void {
+  hostname = name;
+  if (worker !== null) post({ type: "hostname", name });
+}
+export function whenHostname(f: (name: string) => void): void {
+  onHostname = f;
 }
 const isWayland = (m: FromPosix): m is FromWayland => m.type.startsWith("wl-");
 
-function start(): Worker {
-  if (worker !== null) return worker;
+function start(): void {
+  if (worker !== null) return;
   const w = new Worker(new URL("./agent.ts", import.meta.url));
   worker = w;
-  const net = new NetService((m) => w.postMessage(m));
+  waiting = [];
+  let net: NetService | null = null;
   w.onmessage = (e: MessageEvent<FromPosix>) => {
     const m = e.data;
     if (m.type === "log") print(`posix: ${m.line}`);
     else if (m.type === "shutdown") m.restart ? reboot() : powerOff();
+    else if (m.type === "hostname") onHostname?.((hostname = m.name));
     else if (m.type === "output") sessions.get(m.id)?.onOutput(m.data);
     else if (m.type === "exit") sessions.get(m.id)?.onExit(m.message);
     else if (isWayland(m)) wayland?.(m);
-    else net.receive(m);
+    else net?.receive(m as ToNet);
   };
   w.onerror = (e) => {
     print(`posix: ${e.message}`);
     e.preventDefault();
     // What a program does to it ends that program (process.ts): this is the end of all of it. The next to need it starts another.
     w.terminate();
+    detach(w.agent);
     if (worker === w) worker = null;
-    net.stop();
+    net?.stop();
     const lost = [...sessions.values()];
     sessions.clear();
     for (const s of lost) s.onExit(`the POSIX kernel failed: ${e.message}`);
     wayland?.({ type: "wl-reset" });
   };
-  if (desktop !== null) w.postMessage(desktop);
-  return w;
+  void startFilesystem().then((memory) => {
+    if (worker !== w || memory === null) return;
+    attach(w.agent, null);
+    w.postMessage({ type: "start", files: filesAgent(), memory, hostname } satisfies ToPosix);
+    net = new NetService((m) => w.postMessage(m));
+    if (desktop !== null) w.postMessage(desktop);
+    if (loggedOn !== null) w.postMessage(loggedOn);
+    for (const m of waiting ?? []) w.postMessage(m);
+    waiting = null;
+  });
 }
 
 /** Starts a program that has windows of its own (a Wayland client). */
-export function launch(path: string, args: string[]): void {
-  start().postMessage({ type: "launch", path, args });
+export function launch(path: string, args: string[], user: User, cwd?: string): void {
+  start();
+  post({ type: "launch", path, args, user, cwd });
 }
 
-/** Runs a shell on a new terminal, the user's or (`admin`) root's. */
-export function openSession(rows: number, cols: number, admin: boolean, events: Events): Session {
-  const w = start();
+/** Runs somebody's shell on a new terminal, or a program: its path, and argv. */
+export function openSession(rows: number, cols: number, user: User, events: Events, argv?: string[], cwd?: string): Session {
+  start();
   const id = nextId++;
-  const post = (m: ToPosix): void => w.postMessage(m);
   sessions.set(id, events);
-  post({ type: "open", id, rows, cols, admin });
+  post({ type: "open", id, rows, cols, user, argv, cwd });
   return {
     input: (data) => post({ type: "input", id, data }),
     resize: (r, c) => post({ type: "resize", id, rows: r, cols: c }),

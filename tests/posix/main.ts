@@ -2,10 +2,14 @@
 // in the POSIX kernel on Linux, interpreted and by the JIT, and prints what
 // they print and how they end. compiler/tests/posix.rs builds and runs it.
 import { execCall, execMemory, execSync, imageFile, print, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+import { startFiles } from "../../kernel/src/fs/boot";
+import { create } from "../../kernel/src/fs/vfs";
+import { ROOT, S_IFREG } from "../../kernel/src/fs/vnode";
 import { Posix } from "../../kernel/src/posix/kernel";
-import { RegularFile } from "../../kernel/src/posix/vfs";
+import { LocalPort } from "../../kernel/src/posix/port";
 import { DISPLAY, Server, runtimeDirectory } from "../../kernel/src/wayland/server";
 import { Desktop } from "./desktop";
+import { filesTest } from "./files";
 import { Jit } from "../../kernel/src/riscv/jit";
 import { A64 } from "../../kernel/src/riscv/jit-a64";
 import { X64 } from "../../kernel/src/riscv/jit-x64";
@@ -16,22 +20,21 @@ function run(how: string): void {
   /** What the kernel has to say: printed where a program is killed. */
   const logged: string[] = [];
   let jit: Jit | null = null;
-  const posix = new Posix(
-    {
-      now: timeNow,
-      wallClock,
-      memory: (n) => rawMemory(n)!,
-      random: (b) => void b.fill(7),
-      log: (line) => void logged.push(line),
-      guestMemory: 64 << 20,
-      run: how === "jit" ? (cpu, count) => jit!.run(cpu, count) : undefined,
-    },
-    null,
-  );
+  const memory = rawMemory(64 << 20)!;
+  const files = startFiles({ memory: memory.bytes, initramfs: null, clock: wallClock });
+  const posix = new Posix({
+    now: timeNow,
+    wallClock,
+    files: new LocalPort(files, memory),
+    memory: (n) => rawMemory(n)!,
+    random: (b) => void b.fill(7),
+    log: (line) => void logged.push(line),
+    run: how === "jit" ? (cpu, count) => jit!.run(cpu, count) : undefined,
+  });
   if (how === "jit") {
     // (Little room for code: it's thrown away now and then.)
     const code = execMemory(256 << 10)!;
-    const guest = posix.kernel.pool.memory;
+    const guest = memory;
     jit =
       __JSOS_ARCH__ === "aarch64"
         ? new Jit(code, guest, new A64(), execCall, (offset, bytes) => {
@@ -44,7 +47,8 @@ function run(how: string): void {
   if (`${runtimeDirectory(0)}/${DISPLAY}` !== "/run/user/0/wayland-0") print("Wayland's socket is elsewhere");
   const desktop = new Desktop((f) => void posix.kernel.after(posix.kernel.now() + 60, f));
   desktop.server = new Server(posix, (m) => desktop.hear(m));
-  for (const name of names) posix.root.root.insert(name, new RegularFile(posix.root, 0o755, 0, 0, imageFile(name)!));
+  desktop.server.listen(0, 0);
+  for (const name of names) create(files.root, name, { type: S_IFREG, mode: 0o755, uid: 0, gid: 0, contents: imageFile(name)! }, ROOT);
   for (const name of names) {
     const tty = posix.openTerminal(24, 80);
     const p = posix.start(`/${name}`, [name], [], tty);
@@ -66,3 +70,6 @@ function run(how: string): void {
 // (The interpreter is the same everywhere, and slow under qemu.)
 if (__JSOS_ARCH__ === "x86_64") run("interpreted");
 run("jit");
+// (What's waited for there comes after this.)
+Object.assign(globalThis, { performance: { now: timeNow }, setTimeout: (f: () => void) => queueMicrotask(f) });
+filesTest(rawMemory(32 << 20)!.bytes).catch((e: unknown) => print(`files: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));

@@ -1,0 +1,60 @@
+// What the filesystem and its clients say to each other.
+import type { Credentials } from "./vnode";
+
+/** A vnode, as stat() has it: id, ino, dev, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime (milliseconds since 1970), blocks (of 512 bytes). */
+export type PackedStat = [number, number, number, number, number, number, number, number, number, number, number, number, number];
+export type Stat = {
+  id: number; ino: number; dev: number; mode: number; nlink: number; uid: number; gid: number; rdev: number; size: number; atime: number; mtime: number; ctime: number; blocks: number;
+};
+export function unpack(s: PackedStat): Stat {
+  const [id, ino, dev, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime, blocks] = s;
+  return { id, ino, dev, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime, blocks };
+}
+
+export type Opened = { stat: PackedStat; path: string; made: boolean; version: number; noSuid: boolean };
+/** What's in a directory that's open: its parent's number, and its entries' names, numbers and types. */
+export type Listing = { parent: number; portal: string | null; names: string[]; inos: number[]; types: number[] };
+/** What's in a directory, with all about it: for links where they lead, and the mode of what's there. */
+export type Entries = { path: string; names: string[]; stats: PackedStat[]; targets: string[]; leads: number[] };
+/** Room on a filesystem, in pages. */
+export type Space = { dev: number; type: string; readOnly: boolean; noSuid: boolean; total: number; free: number; available: number; files: number; filesFree: number };
+export type MountInfo = Space & { path: string; source: string };
+
+/** How a file is opened. */
+export const OPEN_READ = 1;
+export const OPEN_WRITE = 2;
+/** To be executed, or searched: nothing's read through it. */
+export const OPEN_EXEC = 4;
+export const OPEN_CREATE = 8;
+export const OPEN_EXCLUSIVE = 16;
+export const OPEN_TRUNCATE = 32;
+export const OPEN_NOFOLLOW = 64;
+export const OPEN_DIRECTORY = 128;
+/** Times that aren't one: now, and as it is. */
+export const TIME_NOW = Infinity;
+export const TIME_OMIT = -Infinity;
+
+/** What a client hears of without having asked: a file it has mapped changed; what it has lost its last name; what it watches changed. */
+export type Notice = { type: "changed" | "gone"; id: number } | { type: "watch"; key: number };
+
+// ------------------------------------------------------------ messages (between agents: globals.ts's peers)
+
+/** A call that's waited for: [calls..., [name, args...]], of which only the last is answered. */
+export const CALL = 16;
+/** Its answer. */
+export const ANSWER = 17;
+/** [number, name, args...], and its answer, [number, answer...]. */
+export const REQUEST = 18;
+export const RESPONSE = 19;
+/** Calls that aren't answered. */
+export const TELL = 20;
+/** A Notice. */
+export const NOTICE = 21;
+/** From who started it: another client, and that it's gone. */
+export const ATTACH = 22;
+export const DETACH = 23;
+
+export type Attach = { agent: number; who: Credentials | null };
+
+/** An answer: what it gave, what it failed with, or that the path went on at the client. */
+export type Answer = ["ok", unknown] | ["error", string, string] | ["portal", string, string];

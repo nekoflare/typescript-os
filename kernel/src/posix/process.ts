@@ -9,6 +9,9 @@
 // how much it has written) it keeps in thread.call.
 import { CTX_BYTES, CTX_RESERVED_VALID, ContextArena, Cpu, Exit } from "../riscv/cpu";
 import { interpret } from "../riscv/interp";
+import { FREE_WORD } from "../fs/frames";
+import { ROOT } from "../fs/vnode";
+import type { Credentials } from "../fs/vnode";
 import { OutOfMemory, PAGE, Pool } from "../riscv/pool";
 import type { HostMemory } from "../riscv/pool";
 import { Access, AddressSpace, Fault } from "../riscv/space";
@@ -16,8 +19,12 @@ import { EAGAIN, EFAULT, EINTR, ENAMETOOLONG, ENOMEM, ENOSYS, SysError, fail } f
 import { FD, RLIMIT, SA } from "./abi";
 import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
+import { Nodes } from "./nodes";
+import type { Node } from "./nodes";
+import type { FilePort } from "./port";
+import type { OpenDevice } from "./devices";
 import { WaitQueue, keepReserve } from "./vfs";
-import type { Credentials, Directory, FileSystem, OpenFile, Walker } from "./vfs";
+import type { OpenFile } from "./vfs";
 import type { Inet } from "./inet";
 import type { ToNet } from "./protocol";
 import type { Tty } from "./tty";
@@ -158,10 +165,6 @@ export class Thread {
     this.kernel.enqueue(this);
   }
 
-  get walker(): Walker {
-    return { root: this.proc.root, cwd: this.proc.cwd, creds: this.proc, thread: this };
-  }
-
   /** The next signal to deliver, taken; null if there's none. */
   nextSignal(): SigInfo | null {
     const take = (list: SigInfo[]): SigInfo | null => {
@@ -190,6 +193,9 @@ export class Thread {
     const b = new Uint8Array(n);
     if (n > 0 && !this.proc.space.read(addr, b)) throw new SysError(EFAULT);
     return b;
+  }
+  readInto(addr: number, b: Uint8Array): void {
+    if (b.length > 0 && !this.proc.space.read(addr, b)) throw new SysError(EFAULT);
   }
   writeBytes(addr: number, b: Uint8Array): void {
     if (b.length > 0 && !this.proc.space.write(addr, b)) throw new SysError(EFAULT);
@@ -247,11 +253,13 @@ export type CallState = {
   noRestart?: boolean;
   /** Called when it gives EINTR. */
   interrupted?: () => void;
+  /** Called when it's over, however that came. */
+  cleanup?: (() => void) | undefined;
   /** Anything else. */
   [key: string]: unknown;
 };
 
-export class Process implements Credentials {
+export class Process {
   readonly threads: Thread[] = [];
   children: Process[] = [];
   parent: Process | null = null;
@@ -265,8 +273,9 @@ export class Process implements Credentials {
   sgid = 0;
   groups: number[] = [];
   umask = 0o022;
-  cwd: Directory;
-  root: Directory;
+  /** Where its paths start: it uses it. */
+  cwd: Node;
+  readonly root: Node;
   fds!: FdTable;
   actions: SigAction[] = [];
   pending: SigInfo[] = [];
@@ -293,6 +302,8 @@ export class Process implements Credentials {
   hasExeced = false;
   /** Where its handlers are entered (the libc's: signals.ts). */
   signalEntry = 0;
+  /** The desktop's session it was started in (0: none). */
+  desktop = 0;
   /** Real-time interval timer. */
   itimer: Timer | null = null;
   itimerAt = 0;
@@ -311,6 +322,7 @@ export class Process implements Credentials {
       this.pgid = pid;
       this.session = new Session(pid);
       this.cwd = this.root = kernel.root;
+      this.cwd.users++;
       for (let i = 0; i < 10; i++) this.limits.push({ cur: Infinity, max: Infinity });
       this.limits[RLIMIT.RLIMIT_STACK] = { cur: 8 << 20, max: Infinity };
       this.limits[RLIMIT.RLIMIT_NOFILE] = { cur: 1024, max: 4096 };
@@ -318,8 +330,10 @@ export class Process implements Credentials {
       return;
     }
     this.pgid = from.pgid;
+    this.desktop = from.desktop;
     this.session = from.session;
     this.cwd = from.cwd;
+    this.cwd.users++;
     this.root = from.root;
     this.ruid = from.ruid;
     this.euid = from.euid;
@@ -343,6 +357,19 @@ export class Process implements Credentials {
     this.fds = fds;
     // A process's locks on a file go when it closes it, whichever descriptor that was.
     fds.onClose = (f) => f.inode.locks?.release(this);
+  }
+
+  /** Whom what it asks of the filesystem is for. */
+  get who(): Credentials {
+    return { uid: this.euid, gid: this.egid, groups: this.groups };
+  }
+  /** Its paths start there from now on. */
+  changeDirectory(to: Node): void {
+    const was = this.cwd;
+    to.users++;
+    this.cwd = to;
+    was.users--;
+    was.released();
   }
 
   /** Sends a signal to the process: to a thread that doesn't block it, if there's one. */
@@ -395,12 +422,12 @@ export type Host = {
   now(): number;
   /** Milliseconds since 1970. */
   wallClock(): number;
-  /** Memory for guest pages and for contexts. */
+  /** The filesystem, and the memory it lends frames of. */
+  files: FilePort;
+  /** Memory for contexts. */
   memory(bytes: number): HostMemory;
   random(into: Uint8Array): void;
   log(line: string): void;
-  /** Guest memory to use, in bytes. */
-  guestMemory: number;
   /** Asks something of the network (its answers go to Kernel.inet); without it there's only this machine. */
   network?: ((m: ToNet) => void) | undefined;
   /** What the kernel's own objects take, and the most they should, in bytes; and what makes garbage go. */
@@ -441,7 +468,11 @@ export class Kernel {
   readonly contexts: ContextArena;
   readonly processes = new Map<number, Process>();
   readonly threads = new Map<number, Thread>();
-  root!: Directory;
+  /** The filesystem's vnodes, as far as they're used here; its root. */
+  readonly nodes: Nodes;
+  readonly root: Node;
+  /** Opens devices (kernel.ts sets it). */
+  openDevice!: OpenDevice;
   hostname = "tsos";
   private queue: Thread[] = [];
   private timers: Timer[] = [];
@@ -457,6 +488,7 @@ export class Kernel {
   trace = false;
   private readonly run: (cpu: Cpu, count: number) => Exit;
   onShutdown: ((restart: boolean) => void) | null = null;
+  onHostname: ((name: string) => void) | null = null;
   idleTime = 0;
   /** Threads there can be: each has a context, which is none of the guest's memory. */
   readonly maxThreads: number;
@@ -465,14 +497,24 @@ export class Kernel {
   private unprivileged = false;
 
   constructor(readonly host: Host) {
-    this.pool = new Pool(host.memory(host.guestMemory));
+    const { files } = host;
+    const words = new Int32Array(files.memory.bytes.buffer, files.memory.bytes.byteOffset, 1024);
+    this.pool = new Pool({
+      memory: files.memory,
+      lend: (count, root) => files.call("lend", count, root),
+      give: (frames) => files.tell("give", frames),
+      free: () => words[FREE_WORD],
+    });
+    this.nodes = new Nodes(this, files);
+    this.root = this.nodes.directory(0, 0, "/", ROOT);
+    this.root.users++;
     // Where things are is another place each time the system starts. (Not for each
     // program: the JIT's code is shared by those that have the same at the same place.)
     const r = new Uint16Array(3);
     host.random(new Uint8Array(r.buffer));
     Object.assign(this.pool.slide, { mappings: r[0] * PAGE, stack: (r[1] & 0x3fff) * PAGE, program: (r[2] & 0x3fff) * PAGE });
     this.contexts = new ContextArena((n) => host.memory(n));
-    this.maxThreads = Math.max(256, Math.min(4096, Math.floor(host.guestMemory / 8 / CTX_BYTES)));
+    this.maxThreads = Math.max(256, Math.min(4096, Math.floor(files.memory.bytes.length / 8 / CTX_BYTES)));
     this.bootTime = host.wallClock() - host.now();
     this.run = host.run ?? interpret;
   }
@@ -480,8 +522,6 @@ export class Kernel {
   now(): number {
     return this.host.now();
   }
-  /** What has no name: pipes, sockets, memfds, shared anonymous memory. */
-  anonymous!: FileSystem;
   /** AF_INET's sockets, and what's known of the network. */
   inet!: Inet;
   newQueue(): WaitQueue {
@@ -576,6 +616,7 @@ export class Kernel {
   /** A process that never ran goes as if it hadn't been. */
   abandon(p: Process): void {
     p.fds.closeAll();
+    p.changeDirectory(this.root);
     if (--p.space.users === 0) p.space.destroy();
     this.reap(p);
   }
@@ -585,6 +626,7 @@ export class Kernel {
     if (t.state === State.Dead) return;
     const p = t.proc;
     t.unwatch();
+    this.finishCall(t);
     t.state = State.Dead;
     p.threads.splice(p.threads.indexOf(t), 1);
     this.threads.delete(t.tid);
@@ -610,6 +652,7 @@ export class Kernel {
       if (timer) this.cancel(timer);
     }
     p.fds.closeAll();
+    p.changeDirectory(this.root);
     if (--p.space.users === 0) p.space.destroy();
     // Its children become init's, which doesn't wait for them.
     for (const c of [...p.children]) {
@@ -790,6 +833,13 @@ export class Kernel {
     }
   }
 
+  /** A call is over. */
+  private finishCall(t: Thread): void {
+    const f = t.call.cleanup;
+    t.call.cleanup = undefined;
+    f?.();
+  }
+
   /** The system call a thread is at (or in), tried. */
   private systemCall(t: Thread): void {
     const cpu = t.cpu;
@@ -831,6 +881,7 @@ export class Kernel {
       errno = e instanceof SysError ? e.errno : ENOMEM;
     }
     t.unwatch();
+    this.finishCall(t);
     this.actFor(t.proc); // (who it runs as may be another now)
     if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${errno === 0 ? result : new SysError(errno)}`);
     if (t.state === State.Dead || result === undefined) return; // it ended, or set its own registers
@@ -844,6 +895,7 @@ export class Kernel {
     t.inCall = false;
     const done = t.call.done;
     if (done !== undefined && done > 0) {
+      this.finishCall(t);
       setResult(cpu, done, 0);
       cpu.pc += 4;
       return;
@@ -861,12 +913,14 @@ export class Kernel {
     }
     if (handler && (!restart || t.call.noRestart)) {
       t.call.interrupted?.();
+      this.finishCall(t);
       setResult(cpu, -1, EINTR);
       cpu.pc += 4;
       return;
     }
     // (A stop or an ignored signal: the call goes on afterwards. Relative timeouts keep their deadline.)
     if (!handler) t.inCall = true;
+    else this.finishCall(t);
   }
 
   private trapped(t: Thread, exit: Exit): void {

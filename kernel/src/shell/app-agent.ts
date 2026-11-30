@@ -18,6 +18,8 @@ import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
 import type { Look } from "./theme";
 import { WMContext } from "./wm";
 import { relaySounds } from "../aud/sounds";
+import { connect } from "../fs/client";
+import { adopt } from "../session";
 import { WindowHost, WindowHostContext } from "./owned-window";
 import type { WM, WMState } from "./wm";
 
@@ -88,6 +90,8 @@ onmessage = (e: MessageEvent<ToApp>) => {
   const m = e.data;
   switch (m.type) {
     case "init": {
+      connect(m.files);
+      adopt(m.user);
       width = m.width;
       height = m.height;
       const screen = newScreen(

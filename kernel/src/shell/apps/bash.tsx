@@ -7,13 +7,18 @@ import type { Surface } from "../../fb";
 import { clearInterval, setInterval, setTimeout } from "../../globals";
 import { Text, View, redraw } from "../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../react-fb";
+import { basename } from "../../fs/names";
 import { hasUserland, openSession } from "../../posix/service";
+import { currentUser, rootUser } from "../../session";
 import type { Session } from "../../posix/service";
 import { glyph, metrics, shape } from "../../text";
 import { BOLD, CONTINUED, DIM, HIDDEN, REVERSE, STRIKE, UNDERLINE, Vt, keyBytes, rgb } from "../../term/vt";
 import type { Row } from "../../term/vt";
 import type { AppProps } from "../apps";
+import { useAccounts } from "../../accounts";
 import { useClassic, useTerminalColors } from "../theme";
+import { Unlock } from "../unlock";
+import { useWM } from "../wm";
 
 // The 16 colors: VGA's in the classic look, gentler ones otherwise.
 const VGA = [0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa, 0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff];
@@ -83,12 +88,19 @@ function blit(pixels: Uint32Array, stride: number, x: number, y: number, cov: Ui
   }
 }
 
-/** Root's: nothing but the desktop's menu opens it. */
+/** Root's, for whoever can say root's password, once there's one: nothing but the desktop's menu opens it. */
 export function AdminBash(p: AppProps) {
-  return <Bash {...p} admin />;
+  const locked = useAccounts((s) => s.users.find((u) => u.uid === 0)?.password ?? "none") !== "none";
+  const [open, setOpen] = useState(() => !locked || currentUser()?.uid === 0);
+  return open ? <Bash {...p} admin /> : <Unlock text="This is the administrator's. Type the administrator's password:" onUnlock={() => setOpen(true)} onCancel={null} />;
 }
 
-export function Bash({ width, height, admin = false }: AppProps & { admin?: boolean }) {
+/** What's run instead of a shell (a window's `arg`): a program, its arguments, and where it starts. */
+export type Run = { argv: string[]; cwd?: string };
+export const runArg = (r: Run): string => JSON.stringify(r);
+
+export function Bash({ id, width, height, arg, admin = false }: AppProps & { admin?: boolean }) {
+  const wm = useWM();
   const colors = useTerminalColors();
   const classic = useClassic();
   const cells = useMemo(() => (classic ? new Cells("pixel-mono", 15) : new Cells("monospace", 14)), [classic]);
@@ -171,19 +183,23 @@ export function Bash({ width, height, admin = false }: AppProps & { admin?: bool
     if (!hasUserland()) return;
     const v = new Vt(cols, rows, (s) => session.current?.input(new TextEncoder().encode(s)));
     vt.current = v;
-    session.current = openSession(rows, cols, admin, {
-      onOutput: (data) => {
+    const run = arg === undefined ? null : (JSON.parse(arg) as Run);
+    if (run !== null) wm.setTitle(id, [basename(run.argv[0]), ...run.argv.slice(2)].join(" "));
+    const user = admin ? rootUser() : (currentUser() ?? rootUser());
+    const events = {
+      onOutput: (data: Uint8Array) => {
         v.write(data);
         session.current?.ack(data.length);
         latest.current();
       },
-      onExit: (message) => {
+      onExit: (message: string) => {
         v.write(new TextEncoder().encode(`\r\n[process ended${message === "" ? "" : `: ${message}`}]\r\n`));
         v.cursorVisible = false;
         latest.current();
         setEnded(message);
       },
-    });
+    };
+    session.current = openSession(rows, cols, user, events, run?.argv, run?.cwd);
     const t = setInterval(() => {
       blink.current = !blink.current;
       v.rows[v.y].dirty = true;

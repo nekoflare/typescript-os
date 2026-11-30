@@ -1,16 +1,27 @@
 // What the desktop's agent and the POSIX agent say to each other.
 import type { FromWayland, ToWayland } from "../wayland/messages";
 
+/** Whom programs run as. */
+export type User = { name: string; uid: number; gid: number; groups: number[]; home: string; shell: string };
+
+/** The first message: the filesystem's agent, and the memory it has. */
+export type Start = { type: "start"; files: number; memory: { lo: number; hi: number; bytes: number }; hostname: string };
+
 export type ToPosix =
-  /** A terminal with a shell: the desktop's user's, or root's. */
-  | { type: "open"; id: number; rows: number; cols: number; admin: boolean }
+  | Start
+  /** Somebody's session begins; it's over. */
+  | { type: "log-on"; session: number; user: User }
+  | { type: "log-off" }
+  | { type: "hostname"; name: string }
+  /** A terminal with somebody's shell, or with a program: its path, and argv. */
+  | { type: "open"; id: number; rows: number; cols: number; user: User; argv?: string[]; cwd?: string }
   | { type: "input"; id: number; data: Uint8Array }
   | { type: "resize"; id: number; rows: number; cols: number }
   /** So many bytes of output were taken: more may come. */
   | { type: "ack"; id: number; bytes: number }
   | { type: "close"; id: number }
   /** Starts a program that has windows of its own. */
-  | { type: "launch"; path: string; args: string[] }
+  | { type: "launch"; path: string; args: string[]; user: User; cwd?: string }
   | ToWayland
   | FromNet;
 
@@ -20,6 +31,8 @@ export type FromPosix =
   | { type: "exit"; id: number; message: string }
   | { type: "log"; line: string }
   | { type: "shutdown"; restart: boolean }
+  /** A program has given the system another name. */
+  | { type: "hostname"; name: string }
   | FromWayland
   | ToNet;
 

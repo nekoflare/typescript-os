@@ -21,10 +21,13 @@ import { Paint } from "./apps/paint";
 import { Settings } from "./apps/settings";
 import { TaskManager } from "./apps/taskmgr";
 import { Terminal } from "./apps/terminal";
+import { Users } from "./apps/users";
+import { USERS } from "./art";
 import { VideoPlayer } from "./apps/video";
 import type { IconName, Surface } from "../fb";
 import { hasUserland } from "../posix/service";
-import { programs } from "./programs";
+import { usePrograms } from "./programs";
+import type { Program } from "./programs";
 
 /** `arg` is what the window was opened with (WM's open), if anything. */
 export type AppProps = { id: number; width: number; height: number; arg?: string };
@@ -79,16 +82,23 @@ export const APPS: App[] = [
   { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, agent: true, component: Packages },
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, agent: true, component: Fonts },
   { id: "display", title: "Display Properties", blurb: "Wallpaper, saver and screen size", icon: "dev_display", size: [401, 420], single: true, fixed: true, component: DisplayProperties },
+  // In the desktop's agent: the accounts are there.
+  { id: "users", title: "Users", blurb: "Who may log on", icon: USERS, size: [480, 420], single: true, component: Users },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
   { id: "wayland", title: "Wayland", blurb: "A Wayland client's window", icon: "programs", size: [640, 480], single: false, wayland: true, hidden: true, component: () => null },
   { id: "busyloop", title: "Busy Loop", blurb: "An app that hangs", icon: "programs", size: [320, 160], single: true, agent: true, hidden: true, component: BusyLoop },
   { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, agent: true, component: About },
 ];
 
-let started: App[] | null = null;
+let known: Program[] = [];
+let started: App[] = [];
 /** The userland's programs, as apps. */
 function userland(): App[] {
-  started ??= programs().map((p) => ({ id: `run:${p.id}`, title: p.title, blurb: p.blurb, icon: p.icon ?? "programs", size: [0, 0], single: false, component: () => null, start: p.start }));
+  const { programs } = usePrograms.getState();
+  if (programs !== known) {
+    known = programs;
+    started = programs.map((p) => ({ id: `run:${p.id}`, title: p.title, blurb: p.blurb, icon: p.icon ?? "programs", size: [0, 0], single: false, component: () => null, start: p.start }));
+  }
   return started;
 }
 

@@ -2,11 +2,14 @@
 // job control) and pseudo-terminals, whose master ends are files
 // (posix_openpt's) or the desktop's terminal windows (Kernel.openTerminal).
 import { CC, CFLAG, IFLAG, LFLAG, NCCS, OFLAG, TC, TERMIOS } from "./abi";
-import { EAGAIN, EINVAL, EIO, ENOTTY, EPERM, ENXIO, fail } from "./errno";
+import { EAGAIN, EEXIST, EINVAL, EIO, ENOTTY, ENXIO, EPERM, SysError, fail } from "./errno";
 import { ByteQueue } from "./pipe";
 import type { Kernel, Process, Session, Thread } from "./process";
 import { SIG } from "./signals";
-import { CharDevice, Directory, FileSystem, O_NOCTTY, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, WaitQueue } from "./vfs";
+import { MASTER, PTS, TTY_GROUP, device } from "../fs/devices";
+import { ROOT } from "../fs/vnode";
+import type { Node } from "./nodes";
+import { LocalInode, O_NOCTTY, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFCHR, WaitQueue } from "./vfs";
 import type { Inode } from "./vfs";
 
 const { ISTRIP, INLCR, IGNCR, ICRNL, IXON, IXANY, IMAXBEL, IUTF8 } = IFLAG;
@@ -522,14 +525,24 @@ class SlaveOpen extends OpenFile {
   }
 }
 
+/** What a master's descriptors refer to: it has no name. */
+class MasterInode extends LocalInode {
+  constructor(uid: number, gid: number) {
+    super(S_IFCHR | 0o600, uid, gid, MASTER);
+  }
+  open(): OpenFile {
+    return fail(ENXIO);
+  }
+}
+
 class MasterOpen extends OpenFile {
   constructor(
-    node: Inode,
+    inode: Inode,
     flags: number,
     readonly tty: Tty,
-    private readonly ptys: PtyFs,
+    private readonly ptys: Ptys,
   ) {
-    super(node, flags);
+    super(inode, flags);
   }
   read(t: Thread, out: Uint8Array): number {
     const tty = this.tty;
@@ -580,54 +593,66 @@ export function ttyOf(f: OpenFile): Tty | null {
 }
 export const isMaster = (f: OpenFile): boolean => f instanceof MasterOpen;
 
-/** /dev/pts. */
-export class PtyFs extends FileSystem {
-  readonly ttys = new Map<number, { tty: Tty; node: CharDevice }>();
-  constructor(readonly kernel: Kernel) {
-    super("pts", null);
-    this.root = new PtsDirectory(this);
-  }
+/** The pseudo-terminals there are: /dev/pts's. */
+export class Ptys {
+  readonly ttys = new Map<number, Tty>();
+  /** Their slaves' nodes. */
+  private readonly nodes = new Map<Tty, Node>();
+  constructor(readonly kernel: Kernel) {}
+
   /** A new terminal, its slave at /dev/pts/N. */
-  create(uid: number, gid: number): Tty {
+  create(uid: number): Tty {
     let n = 0;
     while (this.ttys.has(n)) n++;
     const tty = new Tty(this.kernel, n);
-    const node = new CharDevice(this, 0o620, 136, n, (inode, t, flags) => openSlave(inode, t, flags, tty), uid, gid);
-    this.ttys.set(n, { tty, node });
+    const { nodes } = this.kernel;
+    const make = (): Node => nodes.take({ stat: nodes.port.call("mknod", 0, 0, tty.path, ROOT, S_IFCHR | 0o620, device(PTS, n), true), version: 0 });
+    let node: Node;
+    try {
+      node = make();
+    } catch (e) {
+      if (!(e instanceof SysError) || e.errno !== EEXIST) throw e;
+      // (A kernel's that's gone.)
+      nodes.port.call("unlink", 0, 0, tty.path, ROOT, false);
+      node = make();
+    }
+    nodes.port.call("chown", 0, node.id, "", ROOT, true, uid, TTY_GROUP);
+    node.users++;
+    this.ttys.set(n, tty);
+    this.nodes.set(tty, node);
     return tty;
   }
   forget(tty: Tty): void {
+    const node = this.nodes.get(tty);
+    if (node === undefined) return;
     this.ttys.delete(tty.index);
+    this.nodes.delete(tty);
+    try {
+      node.nodes.gone(node.nodes.port.call("unlink", 0, 0, tty.path, ROOT, false));
+    } catch (e) {
+      // (Somebody else took it away.)
+      if (!(e instanceof SysError)) throw e;
+    }
+    node.users--;
+    node.released();
   }
   /** A new terminal's master (posix_openpt). */
   openMaster(t: Thread, flags: number): OpenFile {
     if (this.ttys.size >= this.kernel.room(PTY_MAX)) fail(EAGAIN);
-    const tty = this.create(t.proc.euid, 5);
+    const tty = this.create(t.proc.euid);
     try {
-      return new MasterOpen(new CharDevice(this, 0o600, 5, 2, () => fail(ENXIO)), flags, tty, this);
+      return new MasterOpen(new MasterInode(t.proc.euid, TTY_GROUP), flags, tty, this);
     } catch (e) {
       this.forget(tty);
       throw e;
     }
   }
-  node(tty: Tty): CharDevice | undefined {
-    return this.ttys.get(tty.index)?.node;
+  node(tty: Tty): Node | undefined {
+    return this.nodes.get(tty);
   }
 }
 
-class PtsDirectory extends Directory {
-  constructor(private readonly pts: PtyFs) {
-    super(pts, 0o755, 0, 0, null);
-  }
-  lookup(name: string): Inode | undefined {
-    return this.pts.ttys.get(name === String(Number(name)) ? Number(name) : -1)?.node;
-  }
-  entries(): [string, Inode][] {
-    return [...this.pts.ttys].map(([n, { node }]) => [String(n), node]);
-  }
-}
-
-function openSlave(node: Inode, t: Thread | null, flags: number, tty: Tty): OpenFile {
+export function openSlave(node: Inode, t: Thread | null, flags: number, tty: Tty): OpenFile {
   if (tty.hungUp) fail(EIO);
   if (tty.locked && t !== null) fail(EIO);
   // A session leader without a terminal gets it.
@@ -636,10 +661,8 @@ function openSlave(node: Inode, t: Thread | null, flags: number, tty: Tty): Open
 }
 
 /** /dev/tty: the caller's controlling terminal. */
-export function openControlling(t: Thread | null, flags: number, ptys: PtyFs): OpenFile {
+export function openControlling(t: Thread | null, flags: number, ptys: Ptys): OpenFile {
   const tty = t?.proc.session.tty;
-  if (!tty) fail(ENXIO);
-  const node = ptys.node(tty);
-  if (node === undefined) fail(ENXIO);
-  return new SlaveOpen(node, flags, tty);
+  const node = tty ? ptys.node(tty) : undefined;
+  return tty && node !== undefined ? new SlaveOpen(node, flags, tty) : fail(ENXIO);
 }

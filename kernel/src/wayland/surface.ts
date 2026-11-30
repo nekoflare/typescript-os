@@ -2,9 +2,10 @@
 // they make (subsurfaces). A surface keeps a copy of what was committed (its
 // texture), so a buffer is its client's again at once.
 import { PAGE } from "../riscv/pool";
-import type { Pool } from "../riscv/pool";
 import type { OpenFile } from "../posix/vfs";
-import { RegularFile } from "../posix/vfs";
+import { MemoryFile } from "../posix/vfs";
+import type { PagedInode } from "../posix/vfs";
+import { FileNode } from "../posix/nodes";
 import type { wl_buffer, wl_callback, wl_region, wl_shm, wl_shm_pool, wl_subsurface, wl_surface, wp_presentation_feedback, wp_viewport } from "./protocols";
 import { wl_buffer as bufferType, wl_callback as callbackType, wl_shm_pool as poolType } from "./protocols";
 import type { Resource } from "./wire";
@@ -62,13 +63,11 @@ const INVALID_FD = 2;
 /** Shared memory a client draws in. */
 class ShmPool {
   users = 1;
-  readonly file: RegularFile;
   constructor(
     private readonly open: OpenFile,
+    readonly file: PagedInode,
     public size: number,
-  ) {
-    this.file = open.inode as RegularFile;
-  }
+  ) {}
   unref(): void {
     if (--this.users === 0) this.open.unref();
   }
@@ -107,7 +106,7 @@ class ShmBuffer extends Buffer {
   }
   read(to: Uint32Array, r: Rect): void {
     const file = this.pool.file;
-    const memory = file.fs.pool as Pool;
+    const memory = file.pool;
     const or = this.opaque ? 0xff000000 : 0;
     const row = new Uint8Array((r.x1 - r.x0) * 4);
     for (let y = r.y0; y < r.y1; y++) {
@@ -115,8 +114,10 @@ class ShmBuffer extends Buffer {
       let at = y * this.width + r.x0;
       let n = r.x1 - r.x0;
       if (pos % 4 !== 0) {
-        row.fill(0);
-        file.read(row, pos);
+        for (let i = 0; i < row.length; i++) {
+          const frame = file.frameAt(Math.floor((pos + i) / PAGE));
+          row[i] = frame === 0 ? 0 : memory.u8[frame * PAGE + ((pos + i) % PAGE)];
+        }
         copyPixels(to, at, new Uint32Array(row.buffer), 0, n, or);
         continue;
       }
@@ -150,7 +151,8 @@ export class ColorBuffer extends Buffer {
 export function bindShm(shm: Resource<typeof wl_shm>): void {
   shm.on({
     create_pool: (id, file, size) => {
-      if (!(file.inode instanceof RegularFile)) {
+      const memory = file.inode;
+      if (!(memory instanceof MemoryFile || memory instanceof FileNode)) {
         file.unref();
         return shm.error(INVALID_FD, "not shared memory");
       }
@@ -158,7 +160,7 @@ export function bindShm(shm: Resource<typeof wl_shm>): void {
         file.unref();
         return shm.error(INVALID_STRIDE, `invalid size (${size})`);
       }
-      const pool = new ShmPool(file, size);
+      const pool = new ShmPool(file, memory, size);
       const p: Resource<typeof wl_shm_pool> = shm.make(poolType, id, pool);
       p.onEnd(() => pool.unref()).on({
         create_buffer: (bid, offset, width, height, stride, format) => {

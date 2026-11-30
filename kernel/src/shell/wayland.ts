@@ -10,7 +10,7 @@ import { systemSound } from "../aud/sounds";
 import type { FromApp, ToApp } from "./app-protocol";
 import type { Desk } from "./agent-app";
 import { shapeCursor } from "./cursors";
-import { programs } from "./programs";
+import { usePrograms } from "./programs";
 import { rootOf } from "./wm";
 import type { WM, WinLook } from "./wm";
 
@@ -56,7 +56,7 @@ export function attachWayland(wm: WM): () => void {
       return;
     }
     if (m.type === "wl-open") {
-      const icon = m.icon ?? programs().find((p) => p.id === m.appId)?.icon ?? null;
+      const icon = m.icon ?? usePrograms.getState().programs.find((p) => p.id === m.appId)?.icon ?? null;
       const r: Root = { number: m.root, window: m.window, icon, id: null, shown: null, queued: [], told: 0 };
       roots.set(m.root, r);
       wm.openSized("wayland", String(m.root), m.window.title, m.window.w, m.window.h, lookOf(r));

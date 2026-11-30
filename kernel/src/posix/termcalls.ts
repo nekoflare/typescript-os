@@ -5,10 +5,10 @@ import { EINVAL, ENOTTY, ERANGE, fail } from "./errno";
 import type { Kernel, Thread } from "./process";
 import { SIG } from "./signals";
 import { isMaster, ttyOf } from "./tty";
-import type { PtyFs, Tty } from "./tty";
+import type { Ptys, Tty } from "./tty";
 import { O_NONBLOCK, O_RDWR, bytesOf } from "./vfs";
 
-export function terminalCalls(k: Kernel, ptys: PtyFs): void {
+export function terminalCalls(k: Kernel, ptys: Ptys): void {
   const tty = (t: Thread, fd: number): Tty => ttyOf(fileOf(t, fd)) ?? fail(ENOTTY);
   /** The caller's controlling terminal, or a master. */
   const own = (t: Thread, fd: number): Tty => {

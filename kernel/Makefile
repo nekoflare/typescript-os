@@ -63,7 +63,7 @@ EFI_LOADER := BOOTX64.EFI
 QEMU ?= qemu-system-x86_64
 # KVM only (the host CPU must have x86-64-v3); no TCG.
 QEMU_CPU := host
-QEMUFLAGS ?= -M q35 -m 512M -enable-kvm -cpu '$(QEMU_CPU)' -no-reboot
+QEMUFLAGS ?= -M q35 -m 768M -enable-kvm -cpu '$(QEMU_CPU)' -no-reboot
 # SeaBIOS, QEMU's default, boots the ISO's BIOS side.
 QEMU_FIRMWARE :=
 qemu_cdrom = -cdrom $(1)
@@ -83,7 +83,7 @@ EFI_LOADER := BOOTAA64.EFI
 QEMU ?= qemu-system-aarch64
 # The NIC is an e1000e, as on q35 (virt's default, virtio-net, has no
 # driver yet). The display device goes with the boot medium (below).
-QEMUFLAGS ?= -M virt -cpu max -m 512M -no-reboot -nic user,model=e1000e
+QEMUFLAGS ?= -M virt -cpu max -m 768M -no-reboot -nic user,model=e1000e
 # The display backend: QEMU's default when empty.
 QEMU_DISPLAY ?=
 # QEMU finds -bios files in its own firmware directories.
@@ -430,7 +430,7 @@ $(RUN_ISO): $(B)/jsos.elf limine.conf $(LIMINE) $(INITRAMFS)
 QEMU_RUN_IMAGE = $(QEMU_IMAGE) -initrd $(INITRAMFS)
 else
 RUN_ISO := $(B)/jsos.iso
-MEMORY ?= 512M
+MEMORY ?= 768M
 QEMU_RUN_IMAGE = $(QEMU_IMAGE)
 endif
 

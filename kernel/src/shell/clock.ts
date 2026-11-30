@@ -46,6 +46,12 @@ export function formatDate(ms: number, withTime = false, h24 = true): string {
   return withTime ? `${date} ${formatTime(ms, true, h24)}` : date;
 }
 
+/** "2026-11-28 15:04", as files' times are listed. */
+export function fileTime(ms: number): string {
+  const c = civil(ms);
+  return `${c.year}-${two(c.month)}-${two(c.day)} ${two(c.h)}:${two(c.m)}`;
+}
+
 /** 3725000 -> "1h 2m 5s" */
 export function formatDuration(ms: number): string {
   const s = Math.floor(ms / 1000);

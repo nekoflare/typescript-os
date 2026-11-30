@@ -3,10 +3,13 @@
 // reading their arguments, file descriptors, and the table of them.
 import type { Cpu } from "../riscv/cpu";
 import { AT, CALL, FD, IOVEC } from "./abi";
-import { EBADF, EINVAL, EMFILE, EPERM, EROFS, ENOTDIR, fail } from "./errno";
-import type { Process, SystemCall, Thread } from "./process";
-import { Directory, Inode, O_CLOEXEC, O_CLOFORK, OpenFile, resolve } from "./vfs";
-import type { Kernel } from "./process";
+import { EBADF, EINVAL, EMFILE, ENOENT, ENOTDIR, EPERM, fail } from "./errno";
+import type { Credentials } from "../fs/vnode";
+import { Node } from "./nodes";
+import { Portal } from "./port";
+import type { Kernel, SystemCall, Thread } from "./process";
+import { LocalInode, O_CLOEXEC, O_CLOFORK, OpenFile, S_IFDIR } from "./vfs";
+import type { Inode } from "./vfs";
 
 /** Some of the calls, by name. */
 export type Calls = { [N in keyof typeof CALL]?: SystemCall };
@@ -74,21 +77,62 @@ export function newFds(t: Thread, files: OpenFile[], flags: number): number[] {
   for (const fd of out) t.proc.fds.close(fd);
   return fail(EMFILE);
 }
+/** A path a program gave, which must be one. */
+export function readPath(t: Thread, addr: number): string {
+  const path = t.readString(addr);
+  return path === "" ? fail(ENOENT) : path;
+}
 /** Where a dirfd says a relative path starts. */
-export function at(t: Thread, dirfd: number, path: string): Directory {
+export function at(t: Thread, dirfd: number, path: string): Node {
   if (path.charCodeAt(0) === 47 || dirfd === AT.AT_FDCWD) return t.proc.cwd;
   const i = fileOf(t, dirfd).inode;
-  return i instanceof Directory ? i : fail(ENOTDIR);
+  return i instanceof Node && i.type === S_IFDIR ? i : fail(ENOTDIR);
 }
-/** The inode of (dirfd, path): dirfd's own where there's no path. */
-export function target(t: Thread, dirfd: number, pathAt: number, flags: number): Inode {
-  if (pathAt === 0) return dirfd === AT.AT_FDCWD ? t.proc.cwd : fileOf(t, dirfd).inode;
-  const path = t.readString(pathAt);
-  return resolve(t.walker, at(t, dirfd, path), path, (flags & AT.AT_SYMLINK_NOFOLLOW) === 0);
+/** What's done in the filesystem, at a path from a directory (both by their ids; an empty path is `at` itself). */
+export type InFiles<R> = (root: number, at: number, path: string, who: Credentials) => R;
+/** What's done with an inode of our own. */
+export type InMemory<R> = (i: LocalInode, who: Credentials) => R;
+
+function onInode<R>(t: Thread, i: Inode, remote: InFiles<R>, local: InMemory<R>): R {
+  const who = t.proc.who;
+  if (i instanceof Node) return remote(t.proc.root.id, i.id, "", who);
+  return i instanceof LocalInode ? local(i, who) : fail(EINVAL);
 }
-export const owns = (p: Process, i: Inode): boolean => p.euid === 0 || p.euid === i.uid;
-export function mayWrite(i: Inode): void {
-  if (i.fs.readOnly) fail(EROFS);
+/** Does something with what a path names, wherever that is. */
+export function onPath<R>(t: Thread, from: Node, path: string, remote: InFiles<R>, local: InMemory<R>): R {
+  for (;;) {
+    try {
+      return remote(t.proc.root.id, from.id, path, t.proc.who);
+    } catch (e) {
+      if (!(e instanceof Portal)) throw e;
+      // /dev/fd/N, and what's in it where that's a directory.
+      const slash = e.rest.indexOf("/");
+      const name = slash < 0 ? e.rest : e.rest.slice(0, slash);
+      const rest = slash < 0 ? "" : e.rest.slice(slash + 1);
+      const f = /^(0|[1-9]\d*)$/.test(name) ? t.proc.fds.get(Number(name)) : null;
+      if (f === null) fail(ENOENT);
+      const i = f.file.inode;
+      if (slash < 0) return onInode(t, i, remote, local);
+      if (!(i instanceof Node) || i.type !== S_IFDIR) return fail(ENOTDIR);
+      from = i;
+      path = rest === "" ? "." : rest;
+    }
+  }
+}
+/** The same for (dirfd, path): dirfd's own inode where there's no path. */
+export function onTarget<R>(t: Thread, dirfd: number, pathAt: number, remote: InFiles<R>, local: InMemory<R>): R {
+  if (pathAt === 0) return onInode(t, dirfd === AT.AT_FDCWD ? t.proc.cwd : fileOf(t, dirfd).inode, remote, local);
+  const path = readPath(t, pathAt);
+  return onPath(t, at(t, dirfd, path), path, remote, local);
+}
+/** Does something with names, which can't be /dev/fd's. */
+export function withNames<R>(f: () => R): R {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof Portal) fail(EPERM);
+    throw e;
+  }
 }
 export function privileged(t: Thread): void {
   if (t.proc.euid !== 0) fail(EPERM);

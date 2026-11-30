@@ -1,14 +1,16 @@
 // The POSIX agent: the kernel of userland's programs (kernel.ts), in an
 // agent of its own, so that it neither delays the desktop nor is delayed by
 // its collections. Started by service.ts when the first terminal opens.
-import { execCall, execMemory, execSync, gc, gcStats, initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+import { execCall, execMemory, execSync, gc, gcStats, machineInfo, rawMemory, rawMemoryAt, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix, SysError } from "./kernel";
-import type { Account, Process, Tty } from "./kernel";
+import type { Process, Tty } from "./kernel";
 import { Jit } from "../riscv/jit";
 import { A64 } from "../riscv/jit-a64";
 import { X64 } from "../riscv/jit-x64";
-import { OutOfMemory, PAGE } from "../riscv/pool";
-import type { FromPosix, ToPosix } from "./protocol";
+import { OutOfMemory } from "../riscv/pool";
+import type { HostMemory } from "../riscv/pool";
+import { PeerPort } from "./peerport";
+import type { FromPosix, Start, ToPosix, User } from "./protocol";
 import { DISPLAY, Server, runtimeDirectory } from "../wayland/server";
 import type { ToWayland } from "../wayland/messages";
 
@@ -24,10 +26,22 @@ const send = (m: FromPosix): void => postMessage(m);
 // Where the architecture has no executable memory yet, programs are interpreted.
 const code = execMemory(64 * MIB);
 
-const posix = new Posix(
-  {
+// (With the first message, which says where the filesystem is.)
+let posix!: Posix;
+let wayland!: Server;
+let port!: PeerPort;
+/** The desktop's session, and whose it is. */
+let session = 0;
+let user: User | null = null;
+
+function begin(m: Start): void {
+  const memory = rawMemoryAt(m.memory.lo, m.memory.hi, m.memory.bytes);
+  port = new PeerPort(m.files, memory);
+  const jit = jitFor(memory);
+  posix = new Posix({
     now: timeNow,
     wallClock,
+    files: port,
     memory: (n) => {
       const m = rawMemory(n);
       if (m === undefined) throw new OutOfMemory("out of memory (POSIX)");
@@ -38,55 +52,69 @@ const posix = new Posix(
     },
     log: (line) => send({ type: "log", line }),
     network: send,
-    // Less than half of the machine's memory, and not more than a frame number can say.
-    guestMemory: Math.floor(Math.min(1536 * MIB, machineInfo().memory * 0.45) / PAGE) * PAGE,
     // What's beyond that (and running out is the whole system's end) is for everybody else.
     heap: { used: () => gcStats().inUse, limit: Math.max(64 * MIB, machineInfo().memory * 0.15), collect: gc },
-    run: code === undefined ? undefined : (cpu, count) => jit!.run(cpu, count),
-  },
-  initramfs() ?? null,
-);
-const jit =
-  code === undefined
-    ? null
-    : __JSOS_ARCH__ === "aarch64"
-      ? new Jit(code, posix.kernel.pool.memory, new A64(), execCall, (offset, bytes) => {
-          const lo = code.lo + offset;
-          execSync(lo >>> 0, code.hi + (lo >= 4294967296 ? 1 : 0), bytes);
-        })
-      : new Jit(code, posix.kernel.pool.memory, new X64(), execCall);
-// The desktop is somebody's, and so is what's started from it; but for a terminal for root, which only
-// who's in front of the machine can open.
-const user = posix.desktopUser();
-const wayland = new Server(posix, send, user, posix.account(user).gid);
-posix.directory(runtimeDirectory(0), 0, 0);
-posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
+    run: jit === null ? undefined : (cpu, count) => jit.run(cpu, count),
+  });
+  wayland = new Server(posix, send);
+  posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
+  posix.kernel.onHostname = (name) => send({ type: "hostname", name });
+  posix.kernel.hostname = m.hostname;
+}
+function jitFor(memory: HostMemory): Jit | null {
+  if (code === undefined) return null;
+  if (__JSOS_ARCH__ !== "aarch64") return new Jit(code, memory, new X64(), execCall);
+  return new Jit(code, memory, new A64(), execCall, (offset, bytes) => {
+    const lo = code.lo + offset;
+    execSync(lo >>> 0, code.hi + (lo >= 4294967296 ? 1 : 0), bytes);
+  });
+}
 
-const environment = (a: Account): string[] => [
-  "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin",
-  `HOME=${a.home}`,
-  `USER=${a.name}`,
-  `LOGNAME=${a.name}`,
-  `SHELL=${a.shell}`,
-  "LANG=C.UTF-8",
-  `XDG_RUNTIME_DIR=${runtimeDirectory(a.uid)}`,
-  `WAYLAND_DISPLAY=${a.uid === user ? DISPLAY : `${runtimeDirectory(user)}/${DISPLAY}`}`,
-  "XDG_SESSION_TYPE=wayland",
-  "XDG_CURRENT_DESKTOP=TypeScriptOS",
-];
+/** Somebody logged on: windows are theirs from now on. */
+function logOn(number: number, who: User): void {
+  if (session !== 0) logOff();
+  session = number;
+  user = who;
+  wayland.listen(who.uid, who.gid);
+}
+function logOff(): void {
+  wayland.close();
+  posix.endDesktop(session);
+  session = 0;
+  user = null;
+}
+
+const environment = (a: User): string[] => {
+  const display = user === null || a.uid === user.uid ? DISPLAY : `${runtimeDirectory(user.uid)}/${DISPLAY}`;
+  return [
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin",
+    `HOME=${a.home}`,
+    `USER=${a.name}`,
+    `LOGNAME=${a.name}`,
+    `SHELL=${a.shell}`,
+    "LANG=C.UTF-8",
+    `XDG_RUNTIME_DIR=${runtimeDirectory(a.uid)}`,
+    `WAYLAND_DISPLAY=${display}`,
+    "XDG_SESSION_TYPE=wayland",
+    "XDG_CURRENT_DESKTOP=TypeScriptOS",
+  ];
+};
 
 function open(m: Extract<ToPosix, { type: "open" }>): void {
-  const a = posix.account(m.admin ? 0 : user);
-  const tty = posix.openTerminal(m.rows, m.cols, a.uid);
-  const t: Terminal = { tty, proc: null, unacked: 0, ended: false };
-  terminals.set(m.id, t);
+  const a = m.user;
   try {
-    // (A login shell.)
-    t.proc = posix.start(a.shell, [`-${a.shell.split("/").pop()}`], ["TERM=xterm-256color", ...environment(a)], tty, a.home, a);
+    posix.directory(runtimeDirectory(a.uid), a.uid, a.gid);
+    const tty = posix.openTerminal(m.rows, m.cols, a.uid);
+    const t: Terminal = { tty, proc: null, unacked: 0, ended: false };
+    terminals.set(m.id, t);
+    const argv = m.argv ?? [a.shell, `-${a.shell.split("/").pop()}`];
+    t.ended = true;
+    // (A login shell, or a program that isn't one.)
+    t.proc = posix.start(argv[0], argv.slice(1), ["TERM=xterm-256color", ...environment(a)], tty, m.cwd ?? a.home, a, session);
+    t.ended = false;
   } catch (e) {
     if (!(e instanceof SysError)) throw e;
-    t.ended = true;
-    send({ type: "exit", id: m.id, message: `cannot run ${a.shell}: ${e}` });
+    send({ type: "exit", id: m.id, message: `cannot run ${m.argv?.[0] ?? a.shell}: ${e}` });
   }
 }
 
@@ -120,6 +148,7 @@ function pump(): void {
     send({ type: "log", line: `the kernel failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}` });
   }
   flush();
+  port.flush();
   idleSince = timeNow();
   const at = busy ? idleSince : posix.kernel.nextTimer;
   if (at !== Infinity) timer = setTimeout(pump, Math.max(0, at - idleSince)) as unknown as number;
@@ -132,40 +161,45 @@ function soon(): void {
 const isWayland = (m: ToPosix): m is ToWayland => m.type.startsWith("wl-");
 
 onmessage = (e: MessageEvent<ToPosix>) => {
+  const m = e.data;
+  if (m.type === "start") return begin(m);
   try {
-    receive(e.data);
+    receive(m);
   } catch (x) {
-    send({ type: "log", line: `${e.data.type} failed: ${x instanceof Error ? (x.stack ?? x.message) : String(x)}` });
-    soon();
+    send({ type: "log", line: `${m.type} failed: ${x instanceof Error ? (x.stack ?? x.message) : String(x)}` });
   }
+  soon();
 };
-function receive(m: ToPosix): void {
-  if (m.type === "open") {
-    open(m);
-    soon();
-    return;
+function receive(m: Exclude<ToPosix, Start>): void {
+  switch (m.type) {
+    case "log-on":
+      return logOn(m.session, m.user);
+    case "log-off":
+      return logOff();
+    case "hostname":
+      posix.kernel.hostname = m.name;
+      return;
+    case "open":
+      return open(m);
+    case "launch":
+      try {
+        posix.directory(runtimeDirectory(m.user.uid), m.user.uid, m.user.gid);
+        posix.start(m.path, m.args, environment(m.user), null, m.cwd ?? m.user.home, m.user, session);
+      } catch (x) {
+        if (!(x instanceof SysError)) throw x;
+        send({ type: "log", line: `cannot run ${m.path}: ${x}` });
+      }
+      return;
+    case "input":
+    case "resize":
+    case "ack":
+    case "close":
+      return terminal(m);
   }
-  if (m.type === "launch") {
-    try {
-      const a = posix.account(user);
-      posix.start(m.path, m.args, environment(a), null, a.home, a);
-    } catch (x) {
-      if (!(x instanceof SysError)) throw x;
-      send({ type: "log", line: `cannot run ${m.path}: ${x}` });
-    }
-    soon();
-    return;
-  }
-  if (isWayland(m)) {
-    wayland.receive(m);
-    soon();
-    return;
-  }
-  if (m.type !== "input" && m.type !== "resize" && m.type !== "ack" && m.type !== "close") {
-    posix.network(m);
-    soon();
-    return;
-  }
+  if (isWayland(m)) wayland.receive(m);
+  else posix.network(m);
+}
+function terminal(m: Extract<ToPosix, { type: "input" | "resize" | "ack" | "close" }>): void {
   const t = terminals.get(m.id);
   if (t === undefined) return;
   if (m.type === "input") t.tty.input(m.data);
@@ -175,5 +209,4 @@ function receive(m: ToPosix): void {
     terminals.delete(m.id);
     posix.closeTerminal(t.tty);
   }
-  soon();
 }
