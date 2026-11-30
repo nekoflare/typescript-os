@@ -12,7 +12,9 @@ import { Text, View } from "../../react-fb";
 import type { Style } from "../../react-fb";
 import { performance } from "../../globals";
 import { idleTime } from "../../input";
-import { allNics } from "../../net/nic";
+import { allNics, formatMac } from "../../net/nic";
+import { allIfaces } from "../../net/stack";
+import { formatIp, maskOf } from "../../net/addr";
 import type { Nic } from "../../net/nic";
 import { interruptStats } from "../../hw/irq";
 import type { AppProps } from "../apps";
@@ -36,17 +38,25 @@ type Speed = "high" | "normal" | "low" | "paused";
 const SPEEDS: Record<Speed, number> = { high: 500, normal: 1000, low: 4000, paused: 0 };
 
 /** Per adapter: its utilization history (percent of link speed) and its byte count at the last sample. */
-type NetSample = { util: number[]; bytes: number };
+type NetSample = { util: number[]; rx: number; tx: number; rxRate: number; txRate: number };
 type Sample = { cpu: number[]; heap: number[]; peak: number; count: number; net: Map<string, NetSample> };
 
 /** The link speed in bits per second, from the driver's "1000 Mb/s full duplex" (0: link down). */
 const linkBps = (n: Nic): number => (n.link ? (parseInt(n.speed, 10) || 0) * 1e6 : 0);
-const nicBytes = (n: Nic): number => n.stats.rxBytes + n.stats.txBytes;
-/** "1 Gbps", "100 Mbps", as Windows shows a link speed. */
+/** "1 Gbps", "100 Mbps", "12.5 Kbps", as Windows shows a link speed or a throughput. */
 function formatSpeed(bps: number): string {
-  if (bps >= 1e9) return `${bps / 1e9} Gbps`;
-  if (bps >= 1e6) return `${bps / 1e6} Mbps`;
-  return `${bps / 1e3} Kbps`;
+  const unit = (v: number, u: string) => `${v >= 100 || Number.isInteger(v) ? Math.round(v) : v.toFixed(1)} ${u}`;
+  if (bps >= 1e9) return unit(bps / 1e9, "Gbps");
+  if (bps >= 1e6) return unit(bps / 1e6, "Mbps");
+  if (bps >= 1e3) return unit(bps / 1e3, "Kbps");
+  return unit(bps, "bps");
+}
+/** 1234567 -> "1,234,567", as Windows sets counts. */
+function grouped(n: number): string {
+  const d = String(Math.round(n));
+  let out = "";
+  for (let i = 0; i < d.length; i++) out += (i > 0 && (d.length - i) % 3 === 0 ? "," : "") + d[i];
+  return out;
 }
 /** "0 %", "0.12 %", "12 %": Windows shows small loads with decimals. */
 function formatUtil(u: number): string {
@@ -532,6 +542,23 @@ function Performance({ d }: { d: Data }) {
   );
 }
 
+/** label | sent | received, the Activity table's row. */
+function ActivityRow({ label, sent, received, head }: { label: string; sent: string; received: string; head?: boolean }) {
+  const C = useColors();
+  const t: Style = { fontSize: 13, color: head ? C.subtext : C.text };
+  return (
+    <View style={{ flexDirection: "row", height: 15, alignItems: "center" }}>
+      <Text style={{ ...t, flexGrow: 1 }}>{label}</Text>
+      <View style={{ width: 110, alignItems: "end" }}>
+        <Text style={t}>{sent}</Text>
+      </View>
+      <View style={{ width: 110, alignItems: "end" }}>
+        <Text style={t}>{received}</Text>
+      </View>
+    </View>
+  );
+}
+
 function Networking({ d }: { d: Data }) {
   const C = useColors();
   const nics = allNics();
@@ -547,6 +574,12 @@ function Networking({ d }: { d: Data }) {
     const u = d.s.net.get(n.name)?.util ?? [];
     return u.length ? u[u.length - 1] : 0;
   };
+  // The adapter the panels describe: the one selected in the list, else the first.
+  const nic = nics.find((n) => n.name === sel) ?? nics[0];
+  const iface = allIfaces().find((i) => i.nic === nic) ?? null;
+  const ns = d.s.net.get(nic.name);
+  const st = nic.stats;
+  const configured = iface !== null && iface.ip !== 0;
   return (
     <View style={{ flexGrow: 1, gap: 8 }}>
       {nics.map((n, i) => {
@@ -554,7 +587,7 @@ function Networking({ d }: { d: Data }) {
         const max = scaleFor(util);
         const axis: Style = { fontSize: 11, color: C.text };
         return (
-          <Group key={n.name} label={connectionName(i)} style={{ flexGrow: 1, minHeight: 90 }}>
+          <Group key={n.name} label={connectionName(i)} style={{ flexGrow: 1, flexBasis: 0, minHeight: 60 }}>
             <View style={{ flexDirection: "row", flexGrow: 1, gap: 4 }}>
               {/* The scale, top, middle and bottom, as Windows labels the graph. */}
               <View style={{ width: 34, justifyContent: "space-between", alignItems: "end" }}>
@@ -580,10 +613,25 @@ function Networking({ d }: { d: Data }) {
             key: n.name,
             cells: [connectionName(i), formatUtil(utilNow(n)), n.link ? formatSpeed(linkBps(n)) : "", n.link ? "Connected" : "Disconnected"],
           }))}
-          selected={sel}
+          selected={nic.name}
           onSelect={setSel}
         />
       </View>
+      <Group label={`${nic.describe()} (${nic.name})`}>
+        <Figure testID="tm-net-mac" label="Physical Address" value={formatMac(nic.mac).toUpperCase().split(":").join("-")} />
+        <Figure testID="tm-net-ip" label="IP Address" value={configured ? `${formatIp(iface.ip)} / ${formatIp(maskOf(iface.prefix))}` : "(none)"} />
+        <Figure label="Default Gateway" value={configured && iface.gateway ? formatIp(iface.gateway) : "(none)"} />
+        <Figure label="DNS Servers" value={configured && iface.dns.length ? iface.dns.map(formatIp).join(", ") : "(none)"} />
+        <Figure label="Configuration" value={iface === null ? "Not bound" : iface.how || (configured ? "Static" : "(none)")} />
+        <Figure label="MTU" value={`${grouped(nic.mtu)} bytes`} />
+      </Group>
+      <Group label="Activity">
+        <ActivityRow head label="" sent="Sent" received="Received" />
+        <ActivityRow label="Bytes" sent={grouped(st.txBytes)} received={grouped(st.rxBytes)} />
+        <ActivityRow label="Packets" sent={grouped(st.txPackets)} received={grouped(st.rxPackets)} />
+        <ActivityRow label="Discards" sent={grouped(st.txDropped)} received={grouped(st.rxDropped)} />
+        <ActivityRow label="Throughput" sent={formatSpeed(ns?.txRate ?? 0)} received={formatSpeed(ns?.rxRate ?? 0)} />
+      </Group>
     </View>
   );
 }
@@ -646,10 +694,14 @@ export function TaskManager({ id }: AppProps) {
       s.peak = Math.max(s.peak, inUse);
       for (const n of allNics()) {
         const prev = s.net.get(n.name);
-        const bytes = nicBytes(n);
+        const rx = n.stats.rxBytes;
+        const tx = n.stats.txBytes;
+        const secs = span / 1000;
+        const rxRate = prev ? ((rx - prev.rx) * 8) / secs : 0;
+        const txRate = prev ? ((tx - prev.tx) * 8) / secs : 0;
         const bps = linkBps(n);
-        const util = prev && bps > 0 ? Math.min(100, (((bytes - prev.bytes) * 8) / (span / 1000) / bps) * 100) : 0;
-        s.net.set(n.name, { util: [...(prev?.util ?? []).slice(-(HISTORY - 1)), util], bytes });
+        const util = bps > 0 ? Math.min(100, ((rxRate + txRate) / bps) * 100) : 0;
+        s.net.set(n.name, { util: [...(prev?.util ?? []).slice(-(HISTORY - 1)), util], rx, tx, rxRate, txRate });
       }
       s.count++;
     }
