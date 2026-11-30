@@ -360,7 +360,7 @@ export class Xhci implements HostController {
 
     // The command ring, starting with cycle 1.
     this.commands = new ProducerRing(below4G);
-    this.w64(this.op, CRCR, this.commands.phys | 1);
+    this.w64(this.op, CRCR, this.commands.phys + 1); // (not `|`: addresses have more than 32 bits)
 
     // The event ring: one segment, in a segment table of one entry.
     const events = dmaChunk(RING_TRBS * 16, 64, below4G);
@@ -461,7 +461,7 @@ export class Xhci implements HostController {
     }
     this.eventCount += handled;
     // Tell it how far we got (and clear Event Handler Busy).
-    this.w64(this.rt, ERDP, (events.phys + this.dequeue * 16) | ERDP_EHB);
+    this.w64(this.rt, ERDP, events.phys + this.dequeue * 16 + ERDP_EHB);
   }
 
   private event(e: XhciEvent): void {

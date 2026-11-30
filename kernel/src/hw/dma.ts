@@ -11,7 +11,7 @@
 //
 //   const ring = dmaChunk(256 * 16, 64);   // 64-byte aligned
 //   ring.w32(0, lo); ...; dmaBarrier(); doorbell.w32(0, 0);
-//   regs.w64(CRCR, ring.phys | 1);
+//   regs.w64(CRCR, ring.phys + 1);
 import { dmaAlloc, dmaBarrier as barrier } from "jsos:intrinsics";
 
 const PAGE = 4096;
