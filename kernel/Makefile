@@ -480,12 +480,22 @@ define make_disk
 	printf 'label: dos\nlabel-id: 0x4a534f53\nstart=2048, size=126976, type=c\n' | sfdisk -q $(1)
 	mkfs.fat -F 32 -s 1 -n JSOS --invariant --offset 2048 $(1) 63488 >/dev/null 2>&1
 endef
-# Both disks start with a Desktop folder of the four pictures (mtools, at the partition's 1 MiB):
-# the desktop's file icons are what's in it (shell/desktop-folder.ts).
+# Both disks get a Desktop folder of the four pictures (mtools, at the partition's 1 MiB):
+# the desktop's file icons are what's in it (shell/desktop-folder.ts). `make run` stages
+# it on a disk made before there was one too: only when the folder is missing, so what's
+# deleted from it in JSOS stays deleted (and a disk mtools can't read is left alone).
 DESKTOP_FILES = $(addprefix images/,czapek.png qwinci.jpg catflare.gif mintsuki.webp)
 define desktop_folder
 	MTOOLS_SKIP_CHECK=1 mmd -i $(1)@@1M ::/Desktop
 	MTOOLS_SKIP_CHECK=1 mcopy -i $(1)@@1M $(DESKTOP_FILES) ::/Desktop/
+endef
+define stage_desktop
+	@if MTOOLS_SKIP_CHECK=1 mdir -i $(1)@@1M ::/ >/dev/null 2>&1 && \
+	  ! MTOOLS_SKIP_CHECK=1 mdir -i $(1)@@1M ::/Desktop >/dev/null 2>&1; then \
+	  echo "staging Desktop on $(1)"; \
+	  MTOOLS_SKIP_CHECK=1 mmd -i $(1)@@1M ::/Desktop && \
+	  MTOOLS_SKIP_CHECK=1 mcopy -i $(1)@@1M $(DESKTOP_FILES) ::/Desktop/; \
+	fi
 endef
 $(B)/disk.img: $(DESKTOP_FILES)
 	$(call make_disk,$@)
@@ -507,6 +517,7 @@ serve-media:
 
 # The RTC keeps local time so the taskbar clock shows it.
 run: $(RUN_ISO) $(QEMU_FIRMWARE_FILES) $(RUN_DISK)
+	$(if $(RUN_DISK),$(call stage_desktop,$(RUN_DISK)))
 	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_RUN_DISK) $(QEMU_FIRMWARE) $(call qemu_cdrom,$(RUN_ISO)) $(QEMU_ISO_DEVICES) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
