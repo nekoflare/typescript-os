@@ -3,9 +3,10 @@
 //! A direct call (a top-level function nothing assigns, so the callee is
 //! known) to a small function with plain parameters and nothing that needs
 //! a frame of its own (no `this`, `arguments`, nested functions, `try`,
-//! `var`, `yield` or `await`) is compiled in place: the arguments are
-//! evaluated in order, the parameters become fresh bindings holding them
-//! (undefined when missing), and `return` stores into a result slot and
+//! `yield` or `await`) is compiled in place: the arguments are evaluated in
+//! order, the parameters become fresh bindings holding them (undefined when
+//! missing), its `var`s are hoisted into its own scope (undefined again at
+//! each call), and `return` stores into a result slot and
 //! jumps past the body. The callee's numeric analysis is redone assuming
 //! the parameters that receive numbers (and that it never assigns), so its
 //! locals stay unboxed; a parameter given a typed array with a view keeps
@@ -73,12 +74,6 @@ pub(super) fn simple(f: &Function) -> bool {
         fn visit_await_expression(&mut self, _: &AwaitExpression<'a>) {
             self.0 = false;
         }
-        fn visit_variable_declaration(&mut self, d: &VariableDeclaration<'a>) {
-            if d.kind == VariableDeclarationKind::Var {
-                self.0 = false;
-            }
-            walk::walk_variable_declaration(self, d);
-        }
         fn visit_identifier_reference(&mut self, id: &IdentifierReference<'a>) {
             if id.name == "arguments" {
                 self.0 = false;
@@ -98,7 +93,7 @@ pub(super) fn simple(f: &Function) -> bool {
 }
 
 /// The returns in `body` (not in nested functions: there are none).
-fn returns<'e>(body: &'e FunctionBody<'e>) -> Vec<&'e ReturnStatement<'e>> {
+pub(super) fn returns<'e>(body: &'e FunctionBody<'e>) -> Vec<&'e ReturnStatement<'e>> {
     struct Collect<'e>(Vec<&'e ReturnStatement<'e>>);
     impl<'e> Visit<'e> for Collect<'e> {
         fn visit_return_statement(&mut self, r: &ReturnStatement<'e>) {
@@ -142,7 +137,7 @@ impl<'s> Compiler<'s> {
             call.arguments.get(i).map(|a| a.to_expression())
         };
         let has_view = |e: Option<&Expression>| match e {
-            Some(Expression::Identifier(a)) => cx.resolve(&a.name, a.span).is_some_and(|b| b.init == Init::Yes && b.view.is_some()),
+            Some(Expression::Identifier(a)) => cx.resolve(&a.name, a.span).is_some_and(|b| b.has_view()),
             _ => false,
         };
         if !views.iter().all(|v| has_view(arg_for(v))) || !nums.iter().all(|n| arg_for(n).is_some_and(|e| self.is_num(cx, e))) {
@@ -171,7 +166,17 @@ impl<'s> Compiler<'s> {
             .filter(|(i, p)| numeric_arg(args.get(*i)) && !self.symbols.is_mutated(p.symbol_id()))
             .map(|(_, p)| p.symbol_id())
             .collect();
-        let callee_numeric = numeric_fn(&src, &|s| self.excluded(s), &assumed, &HashSet::new(), self.scoping);
+        self.attach_module_views(cx, src.span);
+        let mut views_in = module_view_syms(cx);
+        // Parameters given a typed array with a view keep it (below).
+        for (i, p) in params.iter().enumerate() {
+            if let (false, Some(Argument::Identifier(a))) = (self.symbols.is_mutated(p.symbol_id()), call.arguments.get(i)) {
+                if cx.resolve(&a.name, a.span).is_some_and(|ab| ab.has_view()) {
+                    views_in.insert(p.symbol_id());
+                }
+            }
+        }
+        let callee_numeric = numeric_fn(&src, &|s| self.excluded(s), &assumed, &views_in, self.scoping, &self.num_fns);
         let numeric_syms: HashSet<SymbolId> = callee_numeric.spans.iter().filter_map(|s| self.symbols.symbol(*s)).collect();
 
         // A numeric result if the last statement returns and every return gives a number.
@@ -185,6 +190,7 @@ impl<'s> Compiler<'s> {
             },
             global: &|r| self.scoping.get_reference(r.reference_id()).symbol_id().is_none(),
             view: &|_| false,
+            call: &|r| self.scoping.get_reference(r.reference_id()).symbol_id().and_then(|s| self.num_fns.get(&s).copied()),
         };
         let ends_in_return = matches!(body.statements.last(), Some(Statement::ReturnStatement(r)) if r.argument.is_some());
         let numeric = ends_in_return && rets.iter().all(|r| r.argument.as_ref().is_some_and(|e| crate::numeric::is_num(e, &names)));
@@ -226,12 +232,15 @@ impl<'s> Compiler<'s> {
                 write_binding(&mut cx.fb, &b, &boxed);
                 // A typed array with a view keeps it.
                 if let (true, Some(Argument::Identifier(a))) = (never_assigned, call.arguments.get(i)) {
-                    b.view = cx.resolve(&a.name, a.span).filter(|ab| ab.init == Init::Yes).and_then(|ab| ab.view.clone());
+                    b.view = cx.resolve(&a.name, a.span).filter(|ab| ab.has_view()).and_then(|ab| ab.view.clone());
                 }
             }
             b.init = Init::Yes;
             *cx.scopes.last_mut().unwrap().get_mut(p.name.as_str()).unwrap() = b;
         }
+
+        // Its `var`s, undefined again at each call (but where never read so).
+        hoist_vars(cx, &body.statements);
 
         cx.inlining.push(Frame { sym, end: end.clone(), numeric, slot: slot.clone(), ints: ints.clone(), all_int: true, lo: i64::MAX, hi: i64::MIN });
         let r = (|| -> Result<()> {

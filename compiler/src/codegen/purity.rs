@@ -206,7 +206,7 @@ impl<'s> Compiler<'s> {
             sym_of(id).is_some_and(|s| syms.contains(&s))
                 || cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes)
         };
-        let view = |id: &IdentifierReference| cx.resolve(&id.name, id.span).is_some_and(|b| b.init == Init::Yes && b.view.is_some());
+        let view = |id: &IdentifierReference| cx.resolve(&id.name, id.span).is_some_and(|b| b.has_view());
         let global = |id: &IdentifierReference| sym_of(id).is_none();
         let call = |c: &CallExpression, outer: &Purity| self.callee(c, outer, 1, &|p, body| body.statements.iter().all(|s| p.stmt(s)));
         let call_prim = |c: &CallExpression, outer: &Purity| self.callee(c, outer, 1, &|p, body| body.statements.iter().all(|s| p.returns_prim(s)));
@@ -278,7 +278,7 @@ impl<'s> Compiler<'s> {
             }
         }
         let src = FnSrc::function(f, false);
-        let numeric = numeric_fn(&src, &|s| self.excluded(s), &prim_params, &HashSet::new(), self.scoping);
+        let numeric = numeric_fn(&src, &|s| self.excluded(s), &prim_params, &HashSet::new(), self.scoping, &self.num_fns);
         let syms: HashSet<SymbolId> = numeric.spans.iter().filter_map(|sp| self.symbols.symbol(*sp)).collect();
         let sym_of = |id: &IdentifierReference| self.scoping.get_reference(id.reference_id()).symbol_id();
         let num = |id: &IdentifierReference| sym_of(id).is_some_and(|s| prim_params.contains(&s) || syms.contains(&s));

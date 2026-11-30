@@ -210,6 +210,20 @@ impl FunctionBuilder {
         name
     }
 
+    /// Emit `%tN = <rhs>` at the start of the entry block (after the
+    /// allocas made so far), where it runs once per call and dominates
+    /// everything; for loads that don't depend on anything but globals.
+    pub fn prelude(&mut self, rhs: &str) -> String {
+        let t = format!("%t{}", self.id());
+        self.allocas.push(format!("  {t} = {rhs}"));
+        t
+    }
+
+    /// Emit an instruction without a value at the start of the entry block.
+    pub fn prelude_emit(&mut self, instr: &str) {
+        self.allocas.push(format!("  {instr}"));
+    }
+
     pub fn emit(&mut self, instr: &str) {
         // Code after a terminator is unreachable but must still live in a block.
         if self.terminated {

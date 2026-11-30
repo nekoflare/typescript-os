@@ -548,6 +548,7 @@ fn numeric_fn(
     assumed: &HashSet<SymbolId>,
     views: &HashSet<SymbolId>,
     scoping: &oxc_semantic::Scoping,
+    num_fns: &HashMap<SymbolId, usize>,
 ) -> crate::numeric::Numeric {
     crate::numeric::numeric_bindings(
         &|v| {
@@ -565,6 +566,7 @@ fn numeric_fn(
         assumed,
         views,
         scoping,
+        num_fns,
     )
 }
 
@@ -644,6 +646,19 @@ struct Binding {
     /// A numeric `const` initialised with an integer of these bounds
     /// (typed.rs): its slot holds an i64 instead of a double.
     int_range: Option<(i64, i64)>,
+}
+
+/// The module's typed arrays (`module_views`) with views in this function.
+fn module_view_syms(cx: &FnCtx) -> HashSet<SymbolId> {
+    cx.scopes[0].values().filter(|b| b.view.as_ref().is_some_and(|v| v.module.is_some())).filter_map(|b| b.sym).collect()
+}
+
+impl Binding {
+    /// Whether it has a view that can be used here: it's initialised, or
+    /// it's a module's typed array, whose view falls back to the binding.
+    fn has_view(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| self.init == Init::Yes || v.module.is_some())
+    }
 }
 
 /// Whether a binding is known to be initialised at the code being compiled
@@ -1047,6 +1062,15 @@ pub struct Compiler<'s> {
     module_bindings: HashMap<String, Binding>,
     /// Names of top-level functions and imports.
     module_functions: HashSet<String>,
+    /// Top-level bindings that only ever hold one typed array, once
+    /// initialised (`const t = new Int8Array(...)`, or a `var` nothing
+    /// reassigns), and its kind: functions index them through views.
+    module_views: HashMap<SymbolId, u64>,
+    /// Top-level functions (never reassigned, of the shape inlining needs)
+    /// whose every return gives a number when their parameters are
+    /// numbers, and how many parameters they have: a call of one with that
+    /// many numbers is a number (numeric.rs's `is_num`).
+    num_fns: HashMap<SymbolId, usize>,
     /// Captured, volatile and assigned bindings (symbols.rs).
     symbols: Rc<Symbols>,
     /// Top-level functions calls may be inlined to (inline.rs), by symbol.
@@ -1100,6 +1124,8 @@ impl<'s> Compiler<'s> {
             scoping,
             module_bindings: HashMap::new(),
             module_functions: HashSet::new(),
+            module_views: HashMap::new(),
+            num_fns: HashMap::new(),
             symbols: Rc::default(),
             inlinable: HashMap::new(),
             simple_functions: HashMap::new(),
@@ -1183,6 +1209,8 @@ impl<'s> Compiler<'s> {
             }
         }
         self.register_module_bindings(program);
+        self.find_module_views(program);
+        self.find_num_fns();
         for (local, names) in &self.exports {
             let exportable = self.module_bindings.get(local).is_some_and(|b| b.ptr.starts_with("@\"jsx."));
             if !exportable {
@@ -1216,7 +1244,7 @@ impl<'s> Compiler<'s> {
         // Top-level bindings are LLVM globals, never numeric slots.
         let root = self.scoping.root_scope_id();
         let excluded = |sym| self.excluded(sym) || self.scoping.symbol_scope_id(sym) == root;
-        let n = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, &HashSet::new(), &HashSet::new(), self.scoping);
+        let n = crate::numeric::numeric_bindings(&|v| v.statements(&program.body), &excluded, &HashSet::new(), &HashSet::new(), self.scoping, &self.num_fns);
         cx.numeric = n.spans;
         cx.int_ranges = n.ranges;
         for name in &self.module_functions {
@@ -1499,6 +1527,137 @@ impl<'s> Compiler<'s> {
         self.module_functions.insert(name);
     }
 
+    /// Top-level `const t = new Int8Array(...)` and the like (`module_views`).
+    fn find_module_views(&mut self, program: &Program) {
+        let mut vars: HashMap<String, usize> = HashMap::new();
+        for (_, name) in var_names(&program.body) {
+            *vars.entry(name).or_default() += 1;
+        }
+        for stmt in &program.body {
+            let decl = match stmt {
+                Statement::VariableDeclaration(v) => v,
+                Statement::ExportDeclaration(e) => match &e.declaration {
+                    Declaration::VariableDeclaration(v) => v,
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            for d in &decl.declarations {
+                let (BindingPattern::BindingIdentifier(id), Some(Expression::NewExpression(n))) = (&d.id, &d.init) else { continue };
+                let Expression::Identifier(ctor) = &n.callee else { continue };
+                let unshadowed = self.symbols.reference(ctor.span) == Some(None);
+                let Some(kind) = crate::numeric::TA_NAMES.iter().position(|t| *t == ctor.name.as_str()).filter(|_| unshadowed) else { continue };
+                let sym = id.symbol_id();
+                let once = match decl.kind {
+                    VariableDeclarationKind::Const => true,
+                    VariableDeclarationKind::Var => vars.get(id.name.as_str()) == Some(&1) && !self.symbols.is_mutated(sym),
+                    _ => false,
+                };
+                if once {
+                    self.module_views.insert(sym, kind as u64);
+                }
+            }
+        }
+        if !self.module_views.is_empty() {
+            self.module.add_global(typed::ZERO_VIEW.to_string());
+        }
+    }
+
+    /// `num_fns`: the largest set of the module's simple functions whose
+    /// returns are all numbers, assuming its own calls give numbers too.
+    fn find_num_fns(&mut self) {
+        let views: HashSet<SymbolId> = self.module_views.keys().copied().collect();
+        let mut fns: Vec<(SymbolId, *const Function<'static>)> = self
+            .simple_functions
+            .iter()
+            .filter(|(sym, f)| {
+                // SAFETY: points into the parser's arena (see `Compiler::inlinable`).
+                let f: &Function = unsafe { &***f };
+                !self.symbols.is_mutated(**sym) && f.body.as_ref().is_some_and(|b| b.span.size() <= 2000)
+            })
+            .map(|(s, f)| (*s, *f))
+            .collect();
+        fns.sort_by_key(|(s, _)| s.index());
+        self.num_fns = fns
+            .iter()
+            .map(|(s, f)| {
+                let f: &Function = unsafe { &**f };
+                (*s, f.params.items.len())
+            })
+            .collect();
+        loop {
+            let mut out = vec![];
+            for (sym, f) in &fns {
+                if !self.num_fns.contains_key(sym) {
+                    continue;
+                }
+                let f: &Function = unsafe { &**f };
+                if !self.returns_numbers(f, &views) {
+                    out.push(*sym);
+                }
+            }
+            if out.is_empty() {
+                break;
+            }
+            for s in out {
+                self.num_fns.remove(&s);
+            }
+        }
+    }
+
+    /// Whether every return of `f` gives a number (and it doesn't fall off
+    /// its end) when its parameters are numbers.
+    fn returns_numbers(&self, f: &Function, views: &HashSet<SymbolId>) -> bool {
+        let Some(body) = &f.body else { return false };
+        if !matches!(body.statements.last(), Some(Statement::ReturnStatement(r)) if r.argument.is_some()) {
+            return false;
+        }
+        let params: HashSet<SymbolId> = f
+            .params
+            .items
+            .iter()
+            .filter_map(|p| match &p.pattern {
+                BindingPattern::BindingIdentifier(id) => Some(id.symbol_id()),
+                _ => None,
+            })
+            .collect();
+        let src = FnSrc::function(f, false);
+        let n = numeric_fn(&src, &|s| self.excluded(s), &params, views, self.scoping, &self.num_fns);
+        let syms: HashSet<SymbolId> = n.spans.iter().filter_map(|s| self.symbols.symbol(*s)).collect();
+        let names = crate::numeric::Names {
+            num: &|r| self.scoping.get_reference(r.reference_id()).symbol_id().is_some_and(|s| n.params.contains(&s) || syms.contains(&s)),
+            global: &|r| self.scoping.get_reference(r.reference_id()).symbol_id().is_none(),
+            view: &|r| self.scoping.get_reference(r.reference_id()).symbol_id().is_some_and(|s| views.contains(&s)),
+            call: &|r| self.scoping.get_reference(r.reference_id()).symbol_id().and_then(|s| self.num_fns.get(&s).copied()),
+        };
+        inline::returns(body).iter().all(|r| r.argument.as_ref().is_some_and(|e| crate::numeric::is_num(e, &names)))
+    }
+
+    /// Views of the module's typed arrays (`module_views`) that the
+    /// function at `span` mentions, loaded on entry; their symbols.
+    fn attach_module_views(&mut self, cx: &mut FnCtx, span: Span) -> HashSet<SymbolId> {
+        let mut syms = HashSet::new();
+        if self.module_views.is_empty() || cx.fb.coroutine || cx.coro.is_some() {
+            return syms;
+        }
+        let text = &self.source[span.start as usize..span.end as usize];
+        let mut names: Vec<String> = cx.scopes[0].keys().cloned().collect();
+        names.sort();
+        for name in names {
+            let b = &cx.scopes[0][&name];
+            let Some(&kind) = b.sym.and_then(|s| self.module_views.get(&s)) else { continue };
+            if b.view.is_some() || !text.contains(name.as_str()) {
+                continue;
+            }
+            let global = b.ptr.clone();
+            let view = typed::View::module(&mut cx.fb, &global, &name, kind);
+            let b = cx.scopes[0].get_mut(&name).unwrap();
+            b.view = Some(view);
+            syms.insert(b.sym.unwrap());
+        }
+        syms
+    }
+
     fn register_module_bindings(&mut self, program: &Program) {
         // (span, name, constant, lexical)
         let mut names: Vec<(Span, String, bool, bool)> = Vec::new();
@@ -1569,7 +1728,8 @@ impl<'s> Compiler<'s> {
         );
         // Called directly from other modules (interface.rs).
         cx.fb.external = code.starts_with("@\"jsf.");
-        let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), &HashSet::new(), self.scoping);
+        let module_views = if src.generator || src.is_async { HashSet::new() } else { self.attach_module_views(&mut cx, src.span) };
+        let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), &module_views, self.scoping, &self.num_fns);
         cx.numeric = n.spans;
         cx.int_ranges = n.ranges;
         cx.derived = src.derived;
@@ -1679,8 +1839,9 @@ impl<'s> Compiler<'s> {
                         }
                     } else {
                         // A copy of a body for each of seven kinds: small bodies
-                        // indexing a view in a loop only.
-                        let small = body.span.size() <= 4000 && typed::indexes_in_loop(body, &views);
+                        // indexing a view in a loop, and tiny ones (a kind switch
+                        // at every access costs more than the copies).
+                        let small = (body.span.size() <= 4000 && typed::indexes_in_loop(body, &views)) || body.span.size() <= 1200;
                         self.versioned_body(&mut cx, src, &views, &nums, &body.statements, small)?;
                     }
                 }
@@ -3297,7 +3458,9 @@ impl<'s> Compiler<'s> {
     fn bind_name(&mut self, cx: &mut FnCtx, name: &str, v: &str, kind: Bind) {
         let scope = match kind {
             Bind::Lexical => cx.scopes.len() - 1,
-            Bind::Var => cx.fn_scope,
+            // A versioned body's copy has its `var`s in a scope of its own;
+            // a parameter's name is in the function's.
+            Bind::Var => (0..=cx.fn_scope).rev().find(|&i| cx.scopes[i].contains_key(name)).unwrap_or(cx.fn_scope),
         };
         let b = cx.scopes[scope].get_mut(name).unwrap();
         if b.init == Init::No {
@@ -3440,6 +3603,20 @@ impl<'s> Compiler<'s> {
     /// the declaration is just an assignment (or nothing, without initialiser).
     fn var_var_decl(&mut self, cx: &mut FnCtx, v: &VariableDeclaration) -> Result<()> {
         for d in &v.declarations {
+            // A numeric binding is given the typed value, unboxed.
+            if let (BindingPattern::BindingIdentifier(id), Some(e)) = (&d.id, &d.init) {
+                if let Some(b) = cx.resolve(&id.name, id.span).filter(|b| b.numeric && b.sym == Some(id.symbol_id())).cloned() {
+                    let v = self.texpr(cx, e)?;
+                    if b.int_range.is_some() {
+                        let i = self.as_i64(cx, v);
+                        cx.fb.emit(&format!("store i64 {i}, ptr {}", b.ptr));
+                    } else {
+                        let x = self.as_f64(cx, v);
+                        cx.fb.emit(&format!("store double {x}, ptr {}", b.ptr));
+                    }
+                    continue;
+                }
+            }
             if let Some(e) = &d.init {
                 let v = self.init_expr(cx, e, &d.id)?;
                 self.bind_pattern(cx, &d.id, &v, Bind::Var)?;
@@ -4623,12 +4800,26 @@ fn lexical_names(stmt: &Statement) -> Vec<(Span, String, bool)> {
 /// Declare every `var` in `stmts` (not inside nested functions) in the
 /// function scope, initialised to `undefined`. Parameters keep their value.
 fn hoist_vars(cx: &mut FnCtx, stmts: &[Statement]) {
+    hoist_vars_except(cx, stmts, &HashSet::new());
+}
+
+/// `hoist_vars`, but for the names in `except` (parameters, declared in an
+/// outer scope).
+fn hoist_vars_except(cx: &mut FnCtx, stmts: &[Statement], except: &HashSet<String>) {
     for (span, name) in var_names(stmts) {
+        if except.contains(&name) {
+            continue;
+        }
         let scope = cx.fn_scope;
         if !cx.scopes[scope].contains_key(name.as_str()) {
             // Declared into the function scope, which is innermost here.
-            let b = cx.new_binding(&name, false, Init::Yes, false, Some(span));
-            write_binding(&mut cx.fb, &b, &c(UNDEFINED));
+            // A numeric one is never read before it's given a number
+            // (numeric.rs), so its slot needn't hold undefined.
+            let numeric = cx.numeric.contains(&span);
+            let b = cx.new_binding(&name, false, Init::Yes, numeric, Some(span));
+            if !b.numeric {
+                write_binding(&mut cx.fb, &b, &c(UNDEFINED));
+            }
             cx.scopes[scope].insert(name, b);
         }
     }

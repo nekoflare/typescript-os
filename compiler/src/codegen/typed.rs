@@ -40,7 +40,8 @@ impl<'s> Compiler<'s> {
         let names = crate::numeric::Names {
             num: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes),
             global: &|id| cx.resolve(&id.name, id.span).is_none(),
-            view: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.view.is_some() && b.init == Init::Yes),
+            view: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.has_view()),
+            call: &|id| self.num_fn(cx, id),
         };
         crate::numeric::is_num(e, &names)
     }
@@ -50,9 +51,20 @@ impl<'s> Compiler<'s> {
         let names = crate::numeric::Names {
             num: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.numeric && b.init == Init::Yes),
             global: &|id| cx.resolve(&id.name, id.span).is_none(),
-            view: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.view.is_some() && b.init == Init::Yes),
+            view: &|id| cx.resolve(&id.name, id.span).is_some_and(|b| b.has_view()),
+            call: &|id| self.num_fn(cx, id),
         };
         crate::numeric::never_big(e, &names)
+    }
+
+    /// `num_fns`' parameter count for a call of `id`, if it's one of those
+    /// functions (resolved here: not shadowed).
+    pub(super) fn num_fn(&self, cx: &FnCtx, id: &IdentifierReference) -> Option<usize> {
+        let b = cx.resolve(&id.name, id.span)?;
+        if !matches!(b.direct, Some(Direct::Function(_))) {
+            return None;
+        }
+        self.num_fns.get(&b.sym?).copied()
     }
 
     /// A numeric local that this code may read and write directly.
@@ -228,7 +240,7 @@ impl<'s> Compiler<'s> {
                     AssignmentOperator::Assign => true,
                     op => op.to_binary_operator().is_some_and(|b| {
                         (always_number(b) && b != BinaryOperator::Exponential)
-                            || (b == BinaryOperator::Addition && self.is_num(cx, &a.right))
+                            || (b == BinaryOperator::Addition && self.never_big(cx, &a.right))
                     }),
                 };
                 if m.optional || !numeric_op || !self.is_num(cx, &m.expression) {
@@ -245,7 +257,7 @@ impl<'s> Compiler<'s> {
                 let Some(b) = self.numeric_binding(cx, id) else { return Ok(None) };
                 let v = match a.operator {
                     AssignmentOperator::Assign => self.texpr(cx, &a.right)?,
-                    AssignmentOperator::Addition if !self.is_num(cx, &a.right) => return Ok(None),
+                    AssignmentOperator::Addition if !self.never_big(cx, &a.right) => return Ok(None),
                     op => match op.to_binary_operator() {
                         Some(bop) if always_number(bop) && bop != BinaryOperator::Exponential || bop == BinaryOperator::Addition => {
                             let old = self.read_numeric(cx, &b);
@@ -547,6 +559,10 @@ pub(super) struct View {
     data: String,
     len: String,
     kind: ViewKind,
+    /// A module's typed array (`View::module`): its global and name. What
+    /// isn't an element goes the generic way, through the binding as it is
+    /// then (in its TDZ, or undefined, the view is empty).
+    pub(super) module: Option<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -575,9 +591,39 @@ impl View {
             Some(k) => ViewKind::Static(k),
             None => ViewKind::Dynamic(field(fb, TA_KIND)),
         };
-        View { data, len, kind }
+        View { data, len, kind, module: None }
+    }
+
+    /// The view of a module's `const t = new Int8Array(...)` (or a `var`
+    /// nothing reassigns), from its global, in the function's entry block:
+    /// that binding only ever holds that typed array, once it's
+    /// initialised. Before, it holds `HOLE` (or undefined), and the view is
+    /// empty (`@jsos.zero_view`).
+    pub(super) fn module(fb: &mut FunctionBuilder, global: &str, name: &str, kind: u64) -> View {
+        let g = fb.prelude(&format!("load i64, ptr {global}"));
+        let hole = fb.prelude(&format!("icmp eq i64 {g}, {}", imm(crate::value::HOLE)));
+        let undef = fb.prelude(&format!("icmp eq i64 {g}, {}", imm(UNDEFINED)));
+        let none = fb.prelude(&format!("or i1 {hole}, {undef}"));
+        let sh = fb.prelude(&format!("shl i64 {g}, 16"));
+        let a = fb.prelude(&format!("ashr i64 {sh}, 16"));
+        let p = fb.prelude(&format!("inttoptr i64 {a} to ptr"));
+        let cell = fb.prelude(&format!("select i1 {none}, ptr @jsos.zero_view, ptr {p}"));
+        let field = |fb: &mut FunctionBuilder, off: u64| {
+            let q = fb.prelude(&format!("getelementptr i8, ptr {cell}, i64 {off}"));
+            let v = fb.prelude(&format!("load i64, ptr {q}"));
+            let slot = fb.alloca("view");
+            fb.prelude_emit(&format!("store i64 {v}, ptr {slot}"));
+            slot
+        };
+        let data = field(fb, TA_DATA);
+        let len = field(fb, OBJ_LENGTH);
+        View { data, len, kind: ViewKind::Static(kind), module: Some((global.to_string(), name.to_string())) }
     }
 }
+
+/// `@jsos.zero_view`: an empty object cell, the view of a module's typed
+/// array before it's initialised (`View::module`).
+pub(super) const ZERO_VIEW: &str = "@jsos.zero_view = internal constant [16 x i64] zeroinitializer";
 
 /// Whether the body indexes one of `views` inside a loop: what copies per
 /// kind pay off for (a loop over one kind's elements vectorises; a few
@@ -641,6 +687,8 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         /// Passed straight to a function call (helpers taking pixels and colors).
         call_args: HashSet<String>,
         assigned: HashSet<String>,
+        /// Names the body declares (shadowing a parameter somewhere).
+        shadowed: HashSet<String>,
         /// Indexed, but holding objects (`p[i].x`, `p.push(x)`): not a typed array.
         objects: HashSet<String>,
         /// Locals initialised to an element (`const v = p[i]`), by the indexed name.
@@ -756,7 +804,7 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         }
         fn visit_binding_identifier(&mut self, id: &BindingIdentifier<'a>) {
             // A body binding with a parameter's name shadows it somewhere.
-            self.assigned.insert(id.name.to_string());
+            self.shadowed.insert(id.name.to_string());
         }
         fn visit_static_member_expression(&mut self, m: &StaticMemberExpression<'a>) {
             // Numbers have no properties worth reading (an element's), and
@@ -792,14 +840,19 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
     for p in src.param_items() {
         if let BindingPattern::BindingIdentifier(id) = &p.pattern {
             let name = id.name.to_string();
-            if scan.assigned.contains(&name) || views.contains(&name) || nums.contains(&name) {
+            if scan.shadowed.contains(&name) || views.contains(&name) || nums.contains(&name) {
                 continue;
             }
             if scan.objects.contains(&name) {
                 continue;
             }
+            // An assigned parameter can't be a view (it's loaded once), but
+            // it can be a number if every assignment keeps it one (the
+            // typed copy's numeric analysis says; versioned_body).
             if scan.indexed.contains(&name) {
-                views.push(name);
+                if !scan.assigned.contains(&name) {
+                    views.push(name);
+                }
             } else if scan.numeric.contains(&name) {
                 nums.push(name);
             }
@@ -812,7 +865,7 @@ pub(super) fn version_params(src: &FnSrc, body: &FunctionBody) -> (Vec<String>, 
         for p in src.param_items() {
             if let BindingPattern::BindingIdentifier(id) = &p.pattern {
                 let name = id.name.to_string();
-                if scan.call_args.contains(&name) && !scan.assigned.contains(&name) && !scan.objects.contains(&name) && !views.contains(&name) && !nums.contains(&name) {
+                if scan.call_args.contains(&name) && !scan.shadowed.contains(&name) && !scan.indexed.contains(&name) && !scan.objects.contains(&name) && !views.contains(&name) && !nums.contains(&name) {
                     nums.push(name);
                 }
             }
@@ -912,13 +965,25 @@ impl<'s> Compiler<'s> {
         let generic_numeric = cx.numeric.clone();
         let generic_ranges = cx.int_ranges.clone();
         let assumed: HashSet<SymbolId> = nums.iter().filter_map(|n| cx.lookup(n).unwrap().sym).collect();
-        let view_syms: HashSet<SymbolId> = views.iter().filter_map(|n| cx.lookup(n).unwrap().sym).collect();
-        let (typed_numeric, typed_ranges) = if nums.is_empty() && views.is_empty() {
-            (generic_numeric.clone(), generic_ranges.clone())
+        let mut view_syms: HashSet<SymbolId> = views.iter().filter_map(|n| cx.lookup(n).unwrap().sym).collect();
+        view_syms.extend(module_view_syms(cx));
+        let (typed_numeric, typed_ranges, typed_params) = if nums.is_empty() && views.is_empty() {
+            (generic_numeric.clone(), generic_ranges.clone(), HashSet::new())
         } else {
-            let n = super::numeric_fn(src, &|sym| self.excluded(sym), &assumed, &view_syms, self.scoping);
-            (n.spans, n.ranges)
+            let n = super::numeric_fn(src, &|sym| self.excluded(sym), &assumed, &view_syms, self.scoping, &self.num_fns);
+            (n.spans, n.ranges, n.params)
         };
+        let mut param_names = HashSet::new();
+        for p in src.param_items() {
+            let mut names = Vec::new();
+            pattern_names(&p.pattern, &mut names);
+            param_names.extend(names.into_iter().map(|(_, n)| n));
+        }
+        if let Some(r) = src.params.and_then(|p| p.rest.as_ref()) {
+            let mut names = Vec::new();
+            pattern_names(&r.rest.argument, &mut names);
+            param_names.extend(names.into_iter().map(|(_, n)| n));
+        }
         let n = versions.len();
         // Only one copy runs per call: each gets the whole inlining budget.
         let budget_start = cx.inlined;
@@ -937,7 +1002,8 @@ impl<'s> Compiler<'s> {
             for ((name, slot), original) in nums.iter().zip(&num_slots).zip(&originals[views.len()..]) {
                 let b = cx.scopes[cx.fn_scope].get_mut(name.as_str()).unwrap();
                 *b = original.clone();
-                if typed {
+                // An assigned parameter some assignment may make a non-number stays boxed.
+                if typed && original.sym.is_some_and(|s| typed_params.contains(&s)) {
                     b.ptr = slot.clone();
                     b.numeric = true;
                 }
@@ -945,11 +1011,17 @@ impl<'s> Compiler<'s> {
             cx.numeric = if typed { typed_numeric.clone() } else { generic_numeric.clone() };
             cx.int_ranges = if typed { typed_ranges.clone() } else { generic_ranges.clone() };
             cx.scopes.push(HashMap::new());
+            // The body's `var`s again, as this copy's analysis has them
+            // (numeric ones may index views only this copy has).
+            let saved_fn_scope = cx.fn_scope;
+            cx.fn_scope = cx.scopes.len() - 1;
+            hoist_vars_except(cx, stmts, &param_names);
             self.predeclare(cx, &stmts.iter().collect::<Vec<_>>(), Init::No)?;
             for s in stmts {
                 self.stmt(cx, s)?;
             }
             cx.scopes.pop();
+            cx.fn_scope = saved_fn_scope;
             if !cx.fb.is_terminated() {
                 cx.fb.terminate(&format!("br label %{end}"));
             }
@@ -969,7 +1041,7 @@ impl<'s> Compiler<'s> {
     fn view_of(&self, cx: &FnCtx, obj: &Expression) -> Option<(View, Binding)> {
         let Expression::Identifier(id) = obj else { return None };
         let b = cx.resolve(&id.name, id.span)?;
-        if b.init != Init::Yes {
+        if !b.has_view() {
             return None;
         }
         Some((b.view.clone()?, b.clone()))
@@ -1100,9 +1172,20 @@ impl<'s> Compiler<'s> {
         let (i, ok) = self.view_index(cx, view, &k);
         let write = cx.fb.label("elem.write");
         let done = cx.fb.label("elem.written");
-        cx.fb.terminate(&format!("br i1 {ok}, label %{write}, label %{done}"));
+        let other = if view.module.is_some() { cx.fb.label("elem.other") } else { done.clone() };
+        cx.fb.terminate(&format!("br i1 {ok}, label %{write}, label %{other}"));
         cx.fb.block(&write);
         self.view_store(cx, view, &i, &v);
+        if let Some((global, name)) = &view.module {
+            // A module's typed array: the binding may not be one yet.
+            cx.fb.terminate(&format!("br label %{done}"));
+            cx.fb.block(&other);
+            let o = cx.fb.value(&format!("load i64, ptr {global}"));
+            self.check_hole(cx, &o, name);
+            let key = self.box_val(cx, k.clone());
+            let x = self.box_val(cx, v.clone());
+            cx.fb.emit(&format!("call void @jsos.set_elem(i64 {o}, i64 {key}, i64 {x})"));
+        }
         cx.fb.block(&done);
         Ok(result)
     }
@@ -1186,8 +1269,18 @@ impl<'s> Compiler<'s> {
         // keys of typed arrays never reach the prototype chain (ToNumber: NaN).
         cx.fb.block(&other);
         let _ = b;
-        let v = if boxed { imm(UNDEFINED) } else { f64_const(f64::NAN) };
-        cx.fb.emit(&format!("store {ty} {v}, ptr {out}"));
+        if let Some((global, name)) = &view.module {
+            // A module's typed array: the binding may not be one yet.
+            let o = cx.fb.value(&format!("load i64, ptr {global}"));
+            self.check_hole(cx, &o, name);
+            let key = self.box_val(cx, k.clone());
+            let r = cx.fb.value(&format!("call i64 @jsos.get_elem(i64 {o}, i64 {key})"));
+            let v = if boxed { r } else { self.as_f64(cx, Val::Boxed(r)) };
+            cx.fb.emit(&format!("store {ty} {v}, ptr {out}"));
+        } else {
+            let v = if boxed { imm(UNDEFINED) } else { f64_const(f64::NAN) };
+            cx.fb.emit(&format!("store {ty} {v}, ptr {out}"));
+        }
         cx.fb.block(&done);
         Ok(cx.fb.value(&format!("load {ty}, ptr {out}")))
     }
@@ -1285,7 +1378,8 @@ impl<'s> Compiler<'s> {
                 _ => false,
             },
             Expression::StaticMemberExpression(m) if m.property.name == "length" => {
-                matches!(&m.object, Expression::Identifier(o) if self.exact(cx, &o.name, o.span).is_some_and(|b| b.view.is_some()))
+                // (Not a module's typed array: its view is empty in the TDZ.)
+                matches!(&m.object, Expression::Identifier(o) if self.exact(cx, &o.name, o.span).is_some_and(|b| b.view.as_ref().is_some_and(|v| v.module.is_none())))
             }
             Expression::UnaryExpression(u) => {
                 matches!(u.operator, UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus | UnaryOperator::BitwiseNot)
@@ -1387,7 +1481,7 @@ impl<'s> Compiler<'s> {
         for m in members(&s.body) {
             let Expression::Identifier(obj) = &m.object else { continue };
             let Some(offset) = affine(&m.expression, name) else { continue };
-            if m.optional || !self.exact(cx, &obj.name, obj.span).is_some_and(|b| b.view.is_some() && b.init == Init::Yes) {
+            if m.optional || !self.exact(cx, &obj.name, obj.span).is_some_and(|b| b.has_view()) {
                 continue;
             }
             let mut reads = vec![];
