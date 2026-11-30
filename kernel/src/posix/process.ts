@@ -16,7 +16,7 @@ import { EAGAIN, EFAULT, EINTR, ENAMETOOLONG, ENOMEM, ENOSYS, SysError, fail } f
 import { FD, RLIMIT, SA } from "./abi";
 import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
-import { WaitQueue } from "./vfs";
+import { WaitQueue, keepReserve } from "./vfs";
 import type { Credentials, Directory, FileSystem, OpenFile, Walker } from "./vfs";
 import type { Inet } from "./inet";
 import type { ToNet } from "./protocol";
@@ -428,6 +428,11 @@ function setResult(cpu: Cpu, value: number | bigint, errno: number): void {
 
 const describeError = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
 
+/** Processes there can be. */
+const PROCESS_MAX = 4096;
+/** Of what there can be so many of, a part (one in this many) is kept for root. */
+const ROOTS_PART = 8;
+
 /** Instructions a thread runs before another gets a turn. */
 const SLICE = 100000;
 
@@ -441,7 +446,8 @@ export class Kernel {
   private queue: Thread[] = [];
   private timers: Timer[] = [];
   private nextPid = 1;
-  init: Process | null = null;
+  /** Process 1 (kernel.ts makes it). */
+  init!: Process;
   readonly bootTime: number;
   /** System calls, by number. */
   calls: (SystemCall | undefined)[] = [];
@@ -455,6 +461,8 @@ export class Kernel {
   /** Threads there can be: each has a context, which is none of the guest's memory. */
   readonly maxThreads: number;
   private callCount = 0;
+  /** Whoever runs isn't root: what's kept for root isn't there. */
+  private unprivileged = false;
 
   constructor(readonly host: Host) {
     this.pool = new Pool(host.memory(host.guestMemory));
@@ -526,7 +534,26 @@ export class Kernel {
   }
   /** Throws if there's no room for another thread. */
   checkThreads(): void {
-    if (this.threads.size >= this.maxThreads) fail(EAGAIN);
+    if (this.threads.size >= this.room(this.maxThreads)) fail(EAGAIN);
+  }
+  /** Throws if there's no room for another process of p's user. */
+  checkProcesses(p: Process): void {
+    if (this.processes.size >= this.room(PROCESS_MAX)) fail(EAGAIN);
+    const limit = p.limits[RLIMIT.RLIMIT_NPROC].cur;
+    if (p.euid === 0 || limit >= PROCESS_MAX) return;
+    let n = 0;
+    for (const q of this.processes.values()) if (q.ruid === p.ruid) n++;
+    if (n >= limit) fail(EAGAIN);
+  }
+  /** How much there is, where there can be `max`, for whoever runs. */
+  room(max: number): number {
+    return this.unprivileged ? max - Math.floor(max / ROOTS_PART) : max;
+  }
+  /** What's done from now on is for that process (null: the kernel's own). */
+  private actFor(p: Process | null): void {
+    this.unprivileged = p !== null && p.euid !== 0;
+    this.pool.floor = this.unprivileged ? this.pool.reserve : 0;
+    keepReserve(this.unprivileged);
   }
   createThread(p: Process, tid: number): Thread {
     this.checkThreads();
@@ -584,13 +611,12 @@ export class Kernel {
     }
     p.fds.closeAll();
     if (--p.space.users === 0) p.space.destroy();
-    // Its children become init's.
-    for (const c of p.children) {
-      c.parent = this.init === p ? null : this.init;
-      if (c.parent !== null) c.parent.children.push(c);
-      if (c.status !== null) {
-        if (c.parent === null) this.reap(c);
-        else c.parent.childChange.wake();
+    // Its children become init's, which doesn't wait for them.
+    for (const c of [...p.children]) {
+      if (c.status !== null) this.reap(c);
+      else {
+        c.parent = this.init;
+        this.init.children.push(c);
       }
     }
     p.children = [];
@@ -602,11 +628,7 @@ export class Kernel {
     }
     this.orphaned(p);
     const parent = p.parent;
-    if (parent === null) {
-      this.reap(p);
-      if (p === this.init) this.host.log(`init ended (status ${status})`);
-      return;
-    }
+    if (parent === null) return this.reap(p);
     const act = parent.actions[SIG.CHLD];
     const killed = (status & 0x7f) !== 0;
     parent.signal({ signo: SIG.CHLD, code: killed ? (status & 0x80 ? 3 : 2) : 1, pid: p.pid, uid: p.ruid, status: killed ? status & 0x7f : status >> 8 });
@@ -691,6 +713,7 @@ export class Kernel {
         // A mistake of the kernel's: whoever ran into it doesn't go on, the others do.
         this.kill(t.proc, `the kernel failed (${this.names[t.cpu.reg(17)] ?? "no call"}, pc ${t.cpu.pc.toString(16)}): ${describeError(e)}`);
       }
+      this.actFor(null);
     } while (this.now() < end);
     return this.queue.length > 0;
   }
@@ -706,14 +729,17 @@ export class Kernel {
   /** Whether the kernel's own objects take more than they should, even with the garbage gone. */
   private get heapFull(): boolean {
     const h = this.host.heap;
-    if (h === undefined || h.used() <= h.limit) return false;
+    if (h === undefined) return false;
+    const limit = this.room(h.limit);
+    if (h.used() <= limit) return false;
     h.collect();
-    return h.used() > h.limit * 0.75;
+    return h.used() > limit * 0.75;
   }
 
   private runThread(t: Thread): void {
     const p = t.proc;
     const start = this.now();
+    this.actFor(p);
     // Others may have written what it reserved.
     t.cpu.ctx[CTX_RESERVED_VALID >> 2] = 0;
     if (t.inCall) {
@@ -805,6 +831,7 @@ export class Kernel {
       errno = e instanceof SysError ? e.errno : ENOMEM;
     }
     t.unwatch();
+    this.actFor(t.proc); // (who it runs as may be another now)
     if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${errno === 0 ? result : new SysError(errno)}`);
     if (t.state === State.Dead || result === undefined) return; // it ended, or set its own registers
     setResult(cpu, result, errno);

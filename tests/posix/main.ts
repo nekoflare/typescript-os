@@ -4,7 +4,7 @@
 import { execCall, execMemory, execSync, imageFile, print, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix } from "../../kernel/src/posix/kernel";
 import { RegularFile } from "../../kernel/src/posix/vfs";
-import { DISPLAY, RUNTIME_DIR, Server } from "../../kernel/src/wayland/server";
+import { DISPLAY, Server, runtimeDirectory } from "../../kernel/src/wayland/server";
 import { Desktop } from "./desktop";
 import { Jit } from "../../kernel/src/riscv/jit";
 import { A64 } from "../../kernel/src/riscv/jit-a64";
@@ -40,8 +40,8 @@ function run(how: string): void {
           })
         : new Jit(code, guest, new X64(), execCall);
   }
-  // (DISPLAY in RUNTIME_DIR is where wayland.c looks.)
-  if (`${RUNTIME_DIR}/${DISPLAY}` !== "/run/user/0/wayland-0") print("Wayland's socket is elsewhere");
+  // (DISPLAY in root's runtime directory is where wayland.c looks.)
+  if (`${runtimeDirectory(0)}/${DISPLAY}` !== "/run/user/0/wayland-0") print("Wayland's socket is elsewhere");
   const desktop = new Desktop((f) => void posix.kernel.after(posix.kernel.now() + 60, f));
   desktop.server = new Server(posix, (m) => desktop.hear(m));
   for (const name of names) posix.root.root.insert(name, new RegularFile(posix.root, 0o755, 0, 0, imageFile(name)!));

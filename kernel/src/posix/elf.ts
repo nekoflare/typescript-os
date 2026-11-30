@@ -4,9 +4,9 @@ import { CTX_STATE_BYTES, CTX_VTYPE, VILL } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
 import { AddressSpace, MMAP_TOP, PROT_EXEC, PROT_READ, PROT_WRITE } from "../riscv/space";
 import type { Mapping } from "../riscv/space";
-import { E2BIG, EACCES, ENOENT, ENOEXEC, ENOMEM, ETXTBSY, fail } from "./errno";
+import { E2BIG, EACCES, ENOENT, ENOEXEC, ENOMEM, ETXTBSY, SysError, fail } from "./errno";
 import type { Kernel, Process, Thread } from "./process";
-import { Directory, RegularFile, S_ISGID, S_ISUID, X_OK, bytesOf, resolve, stringOf } from "./vfs";
+import { Directory, O_RDWR, RegularFile, S_ISGID, S_ISUID, X_OK, bytesOf, resolve, stringOf } from "./vfs";
 import type { Inode, Walker } from "./vfs";
 
 const PT_LOAD = 1;
@@ -129,7 +129,7 @@ function executable(w: Walker, at: Directory, path: string): { file: RegularFile
 }
 
 /** What exec replaces a process with, and who it is then. */
-export type Program = { space: AddressSpace; entry: number; sp: number; file: RegularFile; path: string; args: string[]; euid: number; egid: number };
+export type Program = { space: AddressSpace; entry: number; sp: number; file: RegularFile; path: string; args: string[]; euid: number; egid: number; secure: boolean };
 
 /** Builds the program a file is: throws (leaving the caller as it was) if it can't be. */
 export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, args: string[], env: string[], p: Process): Program {
@@ -223,7 +223,7 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
       d.setUint32(8 * i + 4, Math.floor(v / 4294967296), true);
     });
     if (!space.write(sp, b)) fail(ENOMEM);
-    return { space, entry, sp, file, path, args, euid, egid };
+    return { space, entry, sp, file, path, args, euid, egid, secure: secure === 1 };
   } catch (e) {
     space.destroy();
     throw e;
@@ -254,6 +254,17 @@ export function replace(t: Thread, program: Program, env: string[]): void {
   cpu.pc = program.entry;
   cpu.setReg(2, program.sp);
   p.fds.closeOnExec();
+  // What acts for somebody else doesn't take a file it opens for its standard streams.
+  if (program.secure)
+    for (let fd = 0; fd < 3; fd++)
+      if (p.fds.get(fd) === null) {
+        try {
+          p.fds.put(fd, resolve({ root: k.root, cwd: k.root, creds: { euid: 0, egid: 0, groups: [] }, thread: null }, k.root, "/dev/null").open(null, O_RDWR), 0);
+        } catch (e) {
+          if (!(e instanceof SysError)) throw e;
+          return k.exitProcess(p, 9); // SIGKILL's: there's no going back
+        }
+      }
   // Handlers are gone; what's ignored stays ignored.
   for (const a of p.actions)
     if (a.handler > 1) {

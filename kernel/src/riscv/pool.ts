@@ -31,6 +31,9 @@ export class Pool {
   private next = 2;
   /** Frames in use. */
   used = 2;
+  /** Frames kept for root, and how many aren't there now (those, or 0: whoever runs is root). */
+  readonly reserve: number;
+  floor = 0;
 
   constructor(readonly memory: HostMemory) {
     const b = memory.bytes;
@@ -39,6 +42,7 @@ export class Pool {
     this.i32 = new Int32Array(b.buffer, b.byteOffset, b.length >> 2);
     this.u32 = new Uint32Array(b.buffer, b.byteOffset, b.length >> 2);
     this.frames = Math.floor(b.length / PAGE);
+    this.reserve = Math.min(8192, this.frames >> 4);
     this.refs = new Int32Array(this.frames);
     this.refs[0] = this.refs[ZERO_FRAME] = 1;
     this.clear(ZERO_FRAME);
@@ -47,6 +51,10 @@ export class Pool {
   get available(): number {
     return this.frames - this.used;
   }
+  /** What there is for whoever runs. */
+  get room(): number {
+    return Math.max(0, this.available - this.floor);
+  }
 
   private clear(frame: number): void {
     this.i32.fill(0, frame << 10, (frame + 1) << 10);
@@ -54,6 +62,7 @@ export class Pool {
 
   /** A frame with one reference, its contents whatever they were. */
   alloc(): number {
+    if (this.frames - this.used <= this.floor) throw new OutOfMemory("out of guest memory");
     let f = this.free.pop();
     if (f === undefined) {
       if (this.next >= this.frames) throw new OutOfMemory("out of guest memory");

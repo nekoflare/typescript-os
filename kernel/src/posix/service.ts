@@ -74,13 +74,13 @@ export function launch(path: string, args: string[]): void {
   start().postMessage({ type: "launch", path, args });
 }
 
-/** Runs a program on a new terminal. */
-export function openSession(rows: number, cols: number, path: string, args: string[], events: Events): Session {
+/** Runs a shell on a new terminal, the user's or (`admin`) root's. */
+export function openSession(rows: number, cols: number, admin: boolean, events: Events): Session {
   const w = start();
   const id = nextId++;
   const post = (m: ToPosix): void => w.postMessage(m);
   sessions.set(id, events);
-  post({ type: "open", id, rows, cols, path, args, cwd: "/root" });
+  post({ type: "open", id, rows, cols, admin });
   return {
     input: (data) => post({ type: "input", id, data }),
     resize: (r, c) => post({ type: "resize", id, rows: r, cols: c }),

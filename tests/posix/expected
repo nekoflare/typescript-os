@@ -177,6 +177,52 @@ no room: -11
 room: 0
 end: 0
 ended with 0
+--- users (interpreted)
+ids 0 0 0 0 0 0
+parent: 1
+to a group: 0
+groups: 0
+group: 0
+user: 0
+ids 1000 1000 1000 1000 1000 1000
+root again: -1
+groups: -1
+secret: -13
+a group's, to read: 0
+a group's, to write: -13
+everybody's: 0
+chmod: -1
+chown: -1
+unlink: -1
+make in /: -13
+make in /tmp: 0
+give away: -1
+to a group of one's: 0
+to another group: -1
+set-group-ID: 0
+mode: 5ed
+write: 0
+mode: 1ff
+kill init: -1
+kill root's: -1
+low port: -13
+hostname: -1
+power: -1
+/tmp/set-user 1000 0 0 1000 1000 1000
+secure: 1
+standard input: 0
+status: 0
+/tmp/set-group 1000 1000 1000 1000 0 0
+secure: 1
+standard input: 0
+status: 0
+/tmp/plain 1000 1000 1000 1000 1000 1000
+secure: 0
+standard input: -9
+status: 0
+status: 0
+secret's mode: 180
+ended with 0
 --- vector (interpreted)
 copies: ab10cfc38d283293
 strings: ab10cfc38d2885db
@@ -442,6 +488,52 @@ connect: 0
 no room: -11
 room: 0
 end: 0
+ended with 0
+--- users (jit)
+ids 0 0 0 0 0 0
+parent: 1
+to a group: 0
+groups: 0
+group: 0
+user: 0
+ids 1000 1000 1000 1000 1000 1000
+root again: -1
+groups: -1
+secret: -13
+a group's, to read: 0
+a group's, to write: -13
+everybody's: 0
+chmod: -1
+chown: -1
+unlink: -1
+make in /: -13
+make in /tmp: 0
+give away: -1
+to a group of one's: 0
+to another group: -1
+set-group-ID: 0
+mode: 5ed
+write: 0
+mode: 1ff
+kill init: -1
+kill root's: -1
+low port: -13
+hostname: -1
+power: -1
+/tmp/set-user 1000 0 0 1000 1000 1000
+secure: 1
+standard input: 0
+status: 0
+/tmp/set-group 1000 1000 1000 1000 0 0
+secure: 1
+standard input: 0
+status: 0
+/tmp/plain 1000 1000 1000 1000 1000 1000
+secure: 0
+standard input: -9
+status: 0
+status: 0
+secret's mode: 180
 ended with 0
 --- vector (jit)
 copies: ab10cfc38d283293

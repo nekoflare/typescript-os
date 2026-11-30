@@ -122,6 +122,7 @@ function atomicNotify(t: Thread, c: Cpu): number {
 
 /** POSIX's, by name: files in no directory. */
 const objects = new Map<string, RegularFile>();
+const OBJECTS_MAX = 4096;
 
 function shmName(t: Thread, addr: number): string {
   const name = t.readString(addr, 1024).replace(/^\/+/, "");
@@ -137,6 +138,7 @@ function shmOpen(t: Thread, c: Cpu): number {
   let f = objects.get(name);
   if (f === undefined) {
     if (!(flags & O_CREAT)) fail(E.ENOENT);
+    if (objects.size >= t.kernel.room(OBJECTS_MAX)) fail(E.ENOSPC);
     f = new RegularFile(t.kernel.anonymous, int(c, 2) & ~p.umask & 0o777, p.euid, p.egid);
     objects.set(name, f);
   } else {

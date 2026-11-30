@@ -16,8 +16,8 @@ import { Client, ProtocolError, Resource } from "./wire";
 import type { Interface } from "./wire";
 import { Shown, Toplevel, bindDecorations, bindDialogs, bindIcons, bindKdeDecorations, bindWmBase } from "./xdg";
 
-/** Where the socket is, for programs' XDG_RUNTIME_DIR and WAYLAND_DISPLAY. */
-export const RUNTIME_DIR = "/run/user/0";
+/** Where a user's sockets and the like are (XDG_RUNTIME_DIR), and what the server's is called there (WAYLAND_DISPLAY). */
+export const runtimeDirectory = (uid: number): string => `/run/user/${uid}`;
 export const DISPLAY = "wayland-0";
 
 /** At least so long between two frames, in milliseconds. */
@@ -49,6 +49,9 @@ export class Server {
   constructor(
     private readonly posix: Posix,
     readonly send: (m: FromWayland) => void,
+    /** Whose desktop it is: nobody else's programs (but root's) get at it. */
+    uid = 0,
+    gid = 0,
   ) {
     const global = <I extends Interface>(type: I, version: number, bind: (r: Resource<I>) => void): void =>
       void this.globals.push({ name: this.globals.length + 1, type, version, bind: bind as Global["bind"] });
@@ -108,7 +111,7 @@ export class Server {
       r.send("clock_id", CLOCK_MONOTONIC);
     });
     global(P.wl_fixes, 1, (r) => r.on({ destroy_registry: (x) => x.destroy() }));
-    posix.serve(`${RUNTIME_DIR}/${DISPLAY}`, (c) => this.connected(c));
+    posix.serve(runtimeDirectory(uid), DISPLAY, uid, gid, (c) => this.connected(c));
   }
 
   now(): number {

@@ -182,8 +182,8 @@ function statBytes(i: Inode): Uint8Array {
   });
 }
 function statvfs(k: Kernel, i: Inode): Uint8Array {
-  const { frames, available } = k.pool;
-  return STATVFS.encode({ f_bsize: PAGE, f_frsize: PAGE, f_blocks: frames, f_bfree: available, f_bavail: available, f_files: 1 << 20, f_ffree: 1 << 20, f_favail: 1 << 20, f_fsid: i.fs.dev, f_namemax: 255, f_basetype: i.fs.type });
+  const { frames, available, reserve } = k.pool;
+  return STATVFS.encode({ f_bsize: PAGE, f_frsize: PAGE, f_blocks: frames, f_bfree: available, f_bavail: Math.max(0, available - reserve), f_files: 1 << 20, f_ffree: 1 << 20, f_favail: 1 << 20, f_fsid: i.fs.dev, f_namemax: 255, f_basetype: i.fs.type });
 }
 
 function setTimes(t: Thread, i: Inode, atime: number, mtime: number): void {
@@ -200,6 +200,9 @@ function chmod(t: Thread, i: Inode, mode: number): number {
   if (!owns(t.proc, i)) fail(E.EPERM);
   mayWrite(i);
   if (i instanceof Symlink) fail(E.EOPNOTSUPP);
+  // (Only who's in a group makes programs that act for it.)
+  const p = t.proc;
+  if (p.euid !== 0 && i.type === S_IFREG && i.gid !== p.egid && !p.groups.includes(i.gid)) mode &= ~S_ISGID;
   i.mode = (i.mode & S_IFMT) | (mode & 0o7777);
   i.ctime = now();
   return 0;

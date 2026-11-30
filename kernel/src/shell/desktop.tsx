@@ -596,7 +596,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
               </View>
             )}
             <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, bottom: classic ? 6 : 14, flexWrap: "wrap", gap: classic ? 10 : 6 }}>
-              {SHOWN_APPS().filter((a) => a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview" && a.id !== "volume").map((a) => (
+              {SHOWN_APPS().filter((a) => a.id !== "bash-admin" && a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview" && a.id !== "volume").map((a) => (
                 <DesktopIcon
                   key={a.id}
                   id={a.id}

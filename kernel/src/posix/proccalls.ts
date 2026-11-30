@@ -48,7 +48,7 @@ function exec(t: Thread, c: Cpu): void {
 function fork(t: Thread, cpu: Cpu): number {
   const k = t.kernel;
   const p = t.proc;
-  if (k.processes.size >= Math.min(p.limits[RLIMIT.RLIMIT_NPROC].cur, 4096)) fail(E.EAGAIN);
+  k.checkProcesses(p);
   k.checkThreads();
   const child = k.createProcess(p, p.space.fork());
   let n: Thread;
@@ -216,7 +216,7 @@ export function processCalls(k: Kernel): void {
     set_priority: (t, c) => {
       const nice = Math.max(-20, Math.min(19, int(c, 2)));
       for (const p of prioritized(t, int(c, 0), int(c, 1))) {
-        if (t.proc.euid !== 0 && t.proc.euid !== p.euid) fail(E.EPERM);
+        if (t.proc.euid !== 0 && t.proc.euid !== p.euid && t.proc.ruid !== p.euid) fail(E.EPERM);
         if (nice < p.nice && t.proc.euid !== 0) fail(E.EACCES);
         p.nice = nice;
       }

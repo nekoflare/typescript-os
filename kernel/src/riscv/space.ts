@@ -163,12 +163,12 @@ export class AddressSpace {
           this.setPte(vpn, (ZERO_FRAME << 4) | can);
           return ZERO_FRAME;
         }
-        if (pool.available === 0) return -Fault.OutOfMemory;
+        if (pool.room === 0) return -Fault.OutOfMemory;
         frame = pool.allocZeroed();
         this.setPte(vpn, (frame << 4) | can | (m.prot & PROT_WRITE ? PTE_W : 0));
         return frame;
       }
-      if (pool.available === 0) return -Fault.OutOfMemory;
+      if (pool.room === 0) return -Fault.OutOfMemory;
       const index = Math.floor((m.offset + (vpn * PAGE - m.start)) / PAGE);
       frame = m.source.pageFrame(index);
       if (frame === 0) return -Fault.Bus;
@@ -193,7 +193,7 @@ export class AddressSpace {
       this.setPte(vpn, (frame << 4) | can | PTE_W);
       return frame;
     }
-    if (pool.available === 0) return -Fault.OutOfMemory;
+    if (pool.room === 0) return -Fault.OutOfMemory;
     const copy = frame === ZERO_FRAME ? pool.allocZeroed() : pool.copy(frame);
     this.setPte(vpn, (copy << 4) | can | PTE_W);
     // Other threads (and this one) may have the old frame in their TLBs.

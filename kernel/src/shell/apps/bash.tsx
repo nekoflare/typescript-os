@@ -1,5 +1,5 @@
 // A terminal window on the POSIX side of the system (posix/): an
-// xterm-256color (term/vt.ts) with bash in it. The screen is drawn cell by
+// xterm-256color (term/vt.ts) with a shell in it, the user's or root's. The screen is drawn cell by
 // cell into a surface, from a cache of each character's coverage.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { font, newSurface } from "../../fb";
@@ -83,7 +83,12 @@ function blit(pixels: Uint32Array, stride: number, x: number, y: number, cov: Ui
   }
 }
 
-export function Bash({ width, height }: AppProps) {
+/** Root's: nothing but the desktop's menu opens it. */
+export function AdminBash(p: AppProps) {
+  return <Bash {...p} admin />;
+}
+
+export function Bash({ width, height, admin = false }: AppProps & { admin?: boolean }) {
   const colors = useTerminalColors();
   const classic = useClassic();
   const cells = useMemo(() => (classic ? new Cells("pixel-mono", 15) : new Cells("monospace", 14)), [classic]);
@@ -166,7 +171,7 @@ export function Bash({ width, height }: AppProps) {
     if (!hasUserland()) return;
     const v = new Vt(cols, rows, (s) => session.current?.input(new TextEncoder().encode(s)));
     vt.current = v;
-    session.current = openSession(rows, cols, "/bin/bash", ["-bash"], {
+    session.current = openSession(rows, cols, admin, {
       onOutput: (data) => {
         v.write(data);
         session.current?.ack(data.length);

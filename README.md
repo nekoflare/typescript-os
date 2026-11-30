@@ -38,6 +38,8 @@ The userland (bash, coreutils, nano, vim, make, GTK 3, ... as riscv64 programs, 
     cd ../../kernel && make run     # puts it in the ISO (2560 MB of memory): Ctrl+Alt+B, or the icon, opens Bash
                                     # (gtk3-demo, weston-terminal, ...: in the Start menu, too)
 
+Bash runs as `user`, like everything else that's started from the desktop. The Start menu's "Bash (Administrator)" is root's; `passwd` there gives root a password, for `su` (there is none at first).
+
 The default image has no compiler. One with GCC and binutils (about 350 MB, and some seconds more at boot), beside it:
 
     cd ports/build-riscv64

@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { About } from "./apps/about";
 import { BusyLoop } from "./apps/busyloop";
-import { Bash } from "./apps/bash";
+import { AdminBash, Bash } from "./apps/bash";
 import { Calculator } from "./apps/calculator";
 import { Chess } from "./apps/chess";
 import { Devices } from "./apps/devices";
@@ -60,6 +60,7 @@ export type App = {
 export const APPS: App[] = [
   { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: "msdos", size: [640, 400], single: false, component: Terminal },
   { id: "bash", title: "Bash", blurb: "GNU, on an emulated RISC-V", icon: "msdos", size: [664, 424], single: false, component: Bash },
+  { id: "bash-admin", title: "Bash (Administrator)", blurb: "As root", icon: "msdos", size: [664, 424], single: false, component: AdminBash },
   { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, agent: true, component: Notepad },
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, agent: true, component: Calculator },
   { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, agent: true, component: Paint },
@@ -92,7 +93,7 @@ function userland(): App[] {
 }
 
 /** The apps the desktop offers: Bash only with a userland to run it in. */
-export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true && (a.id !== "bash" || hasUserland()));
+export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true && ((a.id !== "bash" && a.id !== "bash-admin") || hasUserland()));
 /** The apps the menus offer: those, and the userland's. */
 export const MENU_APPS = (): App[] => [...SHOWN_APPS(), ...userland()];
 

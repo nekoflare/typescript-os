@@ -22,6 +22,13 @@ const MAX_LINKS = 40;
 const OPEN_MAX = 32768;
 /** Names a file system's directories can have in all (a long link's counts as more). */
 const NAMES_MAX = 131072;
+/** Of those, what's kept for root is one in so many; whoever runs now isn't root. */
+const ROOTS_PART = 8;
+let reserved = false;
+export function keepReserve(on: boolean): void {
+  reserved = on;
+}
+const room = (max: number): number => (reserved ? max - max / ROOTS_PART : max);
 /** The longest a file can be. */
 const FILE_MAX = 2 ** 43;
 
@@ -134,7 +141,7 @@ export abstract class OpenFile {
     /** O_ flags: access mode, O_APPEND, O_NONBLOCK. */
     public flags: number,
   ) {
-    if (openFiles >= OPEN_MAX) fail(ENFILE);
+    if (openFiles >= room(OPEN_MAX)) fail(ENFILE);
     openFiles++;
     inode.users++;
   }
@@ -241,7 +248,7 @@ export class RegularFile extends Inode implements PageSource {
     const f = this.frame(i);
     if (f !== 0) return f;
     const pool = this.fs.pool!;
-    if (pool.available === 0) return 0;
+    if (pool.room === 0) return 0;
     const frame = pool.allocZeroed();
     const b = this.backing;
     if (b !== null && i * PAGE < b.length) pool.u8.set(b.subarray(i * PAGE, Math.min(b.length, (i + 1) * PAGE)), frame * PAGE);
@@ -268,8 +275,13 @@ export class RegularFile extends Inode implements PageSource {
     if (delta < 0) this.released();
   }
   markDirty(): void {
-    this.mtime = this.ctime = now();
+    this.changed();
+  }
+  /** What's in it is something else now: not what had its set-ID bits. */
+  private changed(): void {
     this.code = undefined;
+    this.mtime = this.ctime = now();
+    if (this.mode & (S_ISUID | S_ISGID)) this.mode &= ~(S_ISUID | (this.mode & 0o10 ? S_ISGID : 0));
   }
 
   read(out: Uint8Array, pos: number): number {
@@ -308,7 +320,7 @@ export class RegularFile extends Inode implements PageSource {
     }
     if (i === 0 && data.length > 0) fail(ENOSPC);
     this.length = Math.max(this.length, pos + i);
-    this.mtime = this.ctime = now();
+    this.changed();
     return i;
   }
   override truncate(length: number): void {
@@ -327,7 +339,7 @@ export class RegularFile extends Inode implements PageSource {
       if (this.backing !== null && this.backing.length > length) this.backing = this.backing.subarray(0, length);
     }
     this.length = length;
-    this.mtime = this.ctime = now();
+    this.changed();
   }
   /** Forgets the frames from page `from` on. */
   private drop(from: number): void {
@@ -372,10 +384,7 @@ class RegularOpen extends OpenFile {
     return n;
   }
   override writeAt(data: Uint8Array, pos: number): number {
-    const n = this.file.write(data, pos);
-    // Writing a set-id file takes that away.
-    if (this.file.mode & (S_ISUID | S_ISGID)) this.file.mode &= ~(S_ISUID | (this.file.mode & 0o10 ? S_ISGID : 0));
-    return n;
+    return this.file.write(data, pos);
   }
 }
 
@@ -428,7 +437,7 @@ export class TmpDirectory extends Directory {
   }
   /** Throws if there's no room for another name. */
   checkRoom(): void {
-    if (this.fs.names >= NAMES_MAX) fail(ENOSPC);
+    if (this.fs.names >= room(NAMES_MAX)) fail(ENOSPC);
   }
   private static cost(i: Inode): number {
     return i instanceof Symlink ? 1 + (i.target.length >> 8) : 1;

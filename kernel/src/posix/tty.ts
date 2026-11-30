@@ -601,7 +601,7 @@ export class PtyFs extends FileSystem {
   }
   /** A new terminal's master (posix_openpt). */
   openMaster(t: Thread, flags: number): OpenFile {
-    if (this.ttys.size >= PTY_MAX) fail(EAGAIN);
+    if (this.ttys.size >= this.kernel.room(PTY_MAX)) fail(EAGAIN);
     const tty = this.create(t.proc.euid, 5);
     try {
       return new MasterOpen(new CharDevice(this, 0o600, 5, 2, () => fail(ENXIO)), flags, tty, this);

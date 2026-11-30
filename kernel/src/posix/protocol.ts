@@ -2,7 +2,8 @@
 import type { FromWayland, ToWayland } from "../wayland/messages";
 
 export type ToPosix =
-  | { type: "open"; id: number; rows: number; cols: number; path: string; args: string[]; cwd: string }
+  /** A terminal with a shell: the desktop's user's, or root's. */
+  | { type: "open"; id: number; rows: number; cols: number; admin: boolean }
   | { type: "input"; id: number; data: Uint8Array }
   | { type: "resize"; id: number; rows: number; cols: number }
   /** So many bytes of output were taken: more may come. */

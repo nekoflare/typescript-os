@@ -3,13 +3,13 @@
 // its collections. Started by service.ts when the first terminal opens.
 import { execCall, execMemory, execSync, gc, gcStats, initramfs, machineInfo, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix, SysError } from "./kernel";
-import type { Process, Tty } from "./kernel";
+import type { Account, Process, Tty } from "./kernel";
 import { Jit } from "../riscv/jit";
 import { A64 } from "../riscv/jit-a64";
 import { X64 } from "../riscv/jit-x64";
 import { OutOfMemory, PAGE } from "../riscv/pool";
 import type { FromPosix, ToPosix } from "./protocol";
-import { DISPLAY, RUNTIME_DIR, Server } from "../wayland/server";
+import { DISPLAY, Server, runtimeDirectory } from "../wayland/server";
 import type { ToWayland } from "../wayland/messages";
 
 /** Output a terminal may have on its way before it's acknowledged. */
@@ -55,21 +55,38 @@ const jit =
           execSync(lo >>> 0, code.hi + (lo >= 4294967296 ? 1 : 0), bytes);
         })
       : new Jit(code, posix.kernel.pool.memory, new X64(), execCall);
-const wayland = new Server(posix, send);
+// The desktop is somebody's, and so is what's started from it; but for a terminal for root, which only
+// who's in front of the machine can open.
+const user = posix.desktopUser();
+const wayland = new Server(posix, send, user, posix.account(user).gid);
+posix.directory(runtimeDirectory(0), 0, 0);
 posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
 
-const ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash", "LANG=C.UTF-8", `XDG_RUNTIME_DIR=${RUNTIME_DIR}`, `WAYLAND_DISPLAY=${DISPLAY}`, "XDG_SESSION_TYPE=wayland", "XDG_CURRENT_DESKTOP=TypeScriptOS"];
+const environment = (a: Account): string[] => [
+  "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin",
+  `HOME=${a.home}`,
+  `USER=${a.name}`,
+  `LOGNAME=${a.name}`,
+  `SHELL=${a.shell}`,
+  "LANG=C.UTF-8",
+  `XDG_RUNTIME_DIR=${runtimeDirectory(a.uid)}`,
+  `WAYLAND_DISPLAY=${a.uid === user ? DISPLAY : `${runtimeDirectory(user)}/${DISPLAY}`}`,
+  "XDG_SESSION_TYPE=wayland",
+  "XDG_CURRENT_DESKTOP=TypeScriptOS",
+];
 
 function open(m: Extract<ToPosix, { type: "open" }>): void {
-  const tty = posix.openTerminal(m.rows, m.cols);
+  const a = posix.account(m.admin ? 0 : user);
+  const tty = posix.openTerminal(m.rows, m.cols, a.uid);
   const t: Terminal = { tty, proc: null, unacked: 0, ended: false };
   terminals.set(m.id, t);
   try {
-    t.proc = posix.start(m.path, m.args, ["TERM=xterm-256color", ...ENV], tty, m.cwd);
+    // (A login shell.)
+    t.proc = posix.start(a.shell, [`-${a.shell.split("/").pop()}`], ["TERM=xterm-256color", ...environment(a)], tty, a.home, a);
   } catch (e) {
     if (!(e instanceof SysError)) throw e;
     t.ended = true;
-    send({ type: "exit", id: m.id, message: `cannot run ${m.path}: ${e}` });
+    send({ type: "exit", id: m.id, message: `cannot run ${a.shell}: ${e}` });
   }
 }
 
@@ -130,7 +147,8 @@ function receive(m: ToPosix): void {
   }
   if (m.type === "launch") {
     try {
-      posix.start(m.path, m.args, ENV, null, "/root");
+      const a = posix.account(user);
+      posix.start(m.path, m.args, environment(a), null, a.home, a);
     } catch (x) {
       if (!(x instanceof SysError)) throw x;
       send({ type: "log", line: `cannot run ${m.path}: ${x}` });
