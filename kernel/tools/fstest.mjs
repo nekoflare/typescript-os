@@ -8,7 +8,8 @@
 //   node tools/fstest.mjs [SEED] [OPS]     (from kernel/; needs mkfs.fat, fsck.fat)
 //
 // The kernel's modules are bundled by esbuild with jsos:intrinsics and
-// hw/wait replaced by what Node has.
+// hw/wait replaced by what Node has, and hw/link and hw/device (drivers'
+// agents, which the block layer passes disks on to) by nothing.
 import esbuild from "esbuild";
 import { execFileSync, spawnSync } from "child_process";
 import fs from "fs";
@@ -23,6 +24,17 @@ const shims = {
   setup(b) {
     b.onResolve({ filter: /^jsos:intrinsics$/ }, () => ({ path: "intrinsics", namespace: "shim" }));
     b.onResolve({ filter: /\/hw\/wait$/ }, () => ({ path: "wait", namespace: "shim" }));
+    b.onResolve({ filter: /\/hw\/(link|device)$/ }, (a) => ({ path: a.path.slice(a.path.lastIndexOf("/") + 1), namespace: "shim" }));
+    b.onLoad({ filter: /^link$/, namespace: "shim" }, () => ({
+      contents: `
+        export const isDriverAgent = () => false;
+        export const handle = () => {};
+        export const tell = () => false;
+        export const ask = () => Promise.reject(new Error("no agents here"));
+        export const askNow = () => { throw new Error("no agents here"); };`,
+      loader: "js",
+    }));
+    b.onLoad({ filter: /^device$/, namespace: "shim" }, () => ({ contents: `export const deviceAt = () => null;`, loader: "js" }));
     b.onLoad({ filter: /^intrinsics$/, namespace: "shim" }, () => ({
       contents: `
         export const wallClock = () => Date.now();

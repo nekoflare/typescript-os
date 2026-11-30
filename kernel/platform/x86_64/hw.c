@@ -12,6 +12,7 @@
 #include "../bootinfo.h"
 #include "../hw.h"
 #include "io.h"
+#include "../irq.h"
 #include "x86.h"
 
 static int to_width(jsval v) {
@@ -234,6 +235,19 @@ jsval jsos_intrinsic_irqLevel(jsval vvector, jsval vioapic, jsval vpin) {
   jsos_irq_level[v].reg = 0x10 + 2 * (jsos_to_uint32(vpin) & 0xFF);
   jsos_irq_level[v].ioapic = io ? (volatile uint32_t *)(io + jsos_boot.hhdm) : 0;
   return JS_UNDEFINED;
+}
+
+// A level-triggered line's pin is unmasked at its IOAPIC (the entry masked
+// it). TypeScript may be between choosing a register and using it: the
+// selector is put back. (Interrupts are off: hw.c.)
+void jsos_arch_irq_done(uint32_t vector) {
+  if (vector >= 256) return;
+  struct jsos_level_line *l = &jsos_irq_level[vector];
+  if (!l->ioapic) return;
+  uint32_t sel = l->ioapic[0];
+  l->ioapic[0] = l->reg;
+  l->ioapic[0x10 / 4] &= ~0x10000u;
+  l->ioapic[0] = sel;
 }
 
 // The PAT, as Limine's protocol sets it up (so its mappings, the HHDM's

@@ -88,6 +88,9 @@ void jsos_aarch64_irq_enable(uint32_t intid) {
   if (gic && intid < GIC_SPURIOUS) gic->enable(intid, 1);
 }
 
+// Taken interrupts were disabled (jsos_aarch64_irq): enabled again.
+void jsos_arch_irq_done(uint32_t intid) { jsos_aarch64_irq_enable(intid); }
+
 void jsos_aarch64_irq_disable(uint32_t intid) {
   if (gic && intid < GIC_SPURIOUS) gic->enable(intid, 0);
 }

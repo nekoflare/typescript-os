@@ -1,4 +1,4 @@
-// The disks, for the filesystem's agent (fs/disks.ts), whose drivers are this agent's:
+// The disks, for the filesystem's agent (fs/disks.ts), which are this agent's block layer's:
 // which there are, as they come and go, and their sectors when it asks. And what's on
 // them that it can mount, mounted under /mnt as they're found.
 import { print } from "jsos:intrinsics";

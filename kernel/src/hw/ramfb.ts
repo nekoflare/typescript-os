@@ -6,11 +6,16 @@
 // whose firmware gives no framebuffer: aarch64's virt booted through the
 // Linux protocol. (Booted by edk2 and Limine, ramfb is already the GOP
 // framebuffer Limine reports, and this finds a screen and does nothing.)
+// fw_cfg's driver runs in an agent of its own (hw/agent.ts), which sets
+// the ramfb up when agent 0 asks; drawing to it is agent 0's.
 import { fbAttach } from "jsos:intrinsics";
 import { screenAttached } from "../display";
 import { screen } from "../fb";
+import { agentOfDevice } from "./agent";
+import { findDevice } from "./device";
 import { dmaChunk, dmaPages } from "./dma";
 import { fwCfg } from "./fwcfg";
+import { askNow, handle } from "./link";
 
 const XRGB8888 = 0x34325258; // "XR24"
 const CONFIG_BYTES = 28; // addr u64, fourcc, flags, width, height, stride
@@ -18,6 +23,18 @@ const CONFIG_BYTES = 28; // addr u64, fourcc, flags, width, height, stride
 /** Sets the ramfb up at width x height and makes it the screen: a line for the boot log, or null without one. */
 export function startRamfb(width: number, height: number): string | null {
   if (screen() !== null) return null;
+  const dev = findDevice("qemu,fw-cfg-mmio");
+  const agent = dev !== null ? agentOfDevice(dev) : null;
+  if (agent === null) return null;
+  const at = askNow(agent, "ramfb", [width, height], 5000) as number | null;
+  if (at === null) return null;
+  if (!fbAttach(at, width, height, width * 4)) return "ramfb: the screen is taken";
+  screenAttached();
+  return `ramfb: ${width}x${height} XRGB8888 at 0x${at.toString(16)}`;
+}
+
+/** In fw_cfg's agent: configures the ramfb, with pixels of its own: where they are, or null without one. */
+handle("ramfb", (_from, width: number, height: number) => {
   const fw = fwCfg();
   const file = fw?.file("etc/ramfb") ?? null;
   if (fw === null || file === null) return null;
@@ -33,7 +50,5 @@ export function startRamfb(width: number, height: number): string | null {
   v.setUint32(20, height);
   v.setUint32(24, stride);
   fw.write(file, cfg, CONFIG_BYTES);
-  if (!fbAttach(pixels.phys, width, height, stride)) return "ramfb: the screen is taken";
-  screenAttached();
-  return `ramfb: ${width}x${height} XRGB8888 at 0x${pixels.phys.toString(16)}`;
-}
+  return pixels.phys;
+});

@@ -9,6 +9,10 @@
 // fractions of the screen). There is one pointer, input.ts's. Keys go down
 // once and up once: a keyboard's own repeats (PS/2's typematic) are dropped
 // there, and input.ts repeats held keys itself (USB keyboards don't).
+//
+// Drivers run in agents of their own (hw/agent.ts): there, events go to
+// agent 0 as news, and the locks come from it.
+import { handle, isDriverAgent, tell, tellDriverAgents } from "./link";
 
 /** Pointer events' `buttons` are 1 left, 2 right, 4 middle; `wheel` is in notches, positive toward the user (scrolling down). */
 export type InputEvent =
@@ -44,6 +48,7 @@ export function watchLeds(f: (l: Leds) => void): () => void {
 export function setLeds(l: Leds): void {
   leds = l;
   for (const f of ledSinks) f(l);
+  if (!isDriverAgent()) tellDriverAgents("leds", l);
 }
 let sink: ((events: InputEvent[]) => void) | null = null;
 
@@ -67,8 +72,13 @@ export function setInputSink(f: ((events: InputEvent[]) => void) | null): void {
 
 /** Drivers: events to deliver. */
 export function emitInput(events: InputEvent[]): void {
-  if (events.length && sink !== null) sink(events);
+  if (!events.length) return;
+  if (isDriverAgent()) tell(0, "input", events);
+  else if (sink !== null) sink(events);
 }
+
+handle("input", (_from, events: InputEvent[]) => emitInput(events));
+handle("leds", (_from, l: Leds) => setLeds(l));
 
 /** Polls every source (no interrupts). */
 export function pollInput(): void {

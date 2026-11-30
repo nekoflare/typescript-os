@@ -119,9 +119,12 @@ declare module "jsos:intrinsics" {
    * `bytes` (rounded up to whole pages) of zeroed, page-aligned, physically
    * contiguous memory for a device to read and write, and its physical
    * address; undefined if there is none (or none below 4 GiB, if
-   * `below4G`). Never freed. Use it through src/hw/dma.ts.
+   * `below4G`). Never freed. With `shared`, the bytes are a
+   * SharedArrayBuffer, which a message passes to another agent as it is.
+   * Use it through src/hw/dma.ts.
    */
-  export function dmaAlloc(bytes: number, below4G: boolean): { bytes: Uint8Array; phys: number } | undefined;
+  export function dmaAlloc(bytes: number, below4G: boolean, shared: false): { bytes: Uint8Array; phys: number } | undefined;
+  export function dmaAlloc(bytes: number, below4G: boolean, shared: true): { bytes: SharedArrayBuffer; phys: number } | undefined;
   // The emulator of userland's programs (kernel/platform/exec.c).
 
   /** `bytes` of zeroed, page-aligned, contiguous memory, and its address (two unsigned halves); never freed. Undefined if there isn't that much. */
@@ -169,12 +172,16 @@ declare module "jsos:intrinsics" {
   export function psciCall(fn: number, a1: number, a2: number, a3: number): number;
   /** Interrupts on (sti) or off (cli). */
   export function irqEnable(on: boolean): void;
-  /** The lowest vector that arrived and hasn't been taken, or -1. */
+  /** The lowest of the current agent's vectors that arrived and haven't been taken, or -1. */
   export function irqTake(): number;
+  /** `vector`'s interrupts are agent `agent`'s from now on (its driver's): irqTake gives them to it, and they wake it. */
+  export function irqOwner(vector: number, agent: number): void;
+  /** `vector`'s handlers ran: a line the entry held off (an IOAPIC's level-triggered pin, a GIC interrupt) may interrupt again. */
+  export function irqDone(vector: number): void;
   /** Gives the CPU to other agents (or halts) until an interrupt or `until` (timeNow() ms; Infinity: none). */
   export function irqWait(until: number): void;
-  /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry, with a `service`'s priority (above workers') or a worker's: its number, or -1 if there's no such module. */
-  export function agentSpawn(id: string, service: boolean): number;
+  /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry, with a worker's priority (0), a service's (1: above workers') or a driver's (2: above services'): its number, or -1 if there's no such module. */
+  export function agentSpawn(id: string, priority: 0 | 1 | 2): number;
   /** Whether agent `n` is still running (its module, then its event loop). */
   export function agentAlive(n: number): boolean;
   /** Ends agent `n` and frees all it had (the current one: never returns); false if there's no such agent. */

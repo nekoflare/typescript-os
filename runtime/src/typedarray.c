@@ -308,7 +308,8 @@ NATIVE(buffer_is_view, "isView", 1) {
 
 typedef struct shared_block {
   uint64_t refs, bytes;
-  uint64_t pad[6];  // the bytes start 64-byte aligned
+  uint64_t fixed;   // memory that's never freed (jsos_shared_fixed)
+  uint64_t pad[5];  // the bytes start 64-byte aligned
 } shared_block;
 typedef struct {
   jsos_cell *object;
@@ -320,7 +321,7 @@ static JSOS_AGENT size_t shared_count, shared_cap;
 static size_t shared_block_size(uint64_t bytes) { return (sizeof(shared_block) + bytes + 4095) & ~(size_t)4095; }
 
 static void shared_release(shared_block *b) {
-  if (__atomic_sub_fetch(&b->refs, 1, __ATOMIC_ACQ_REL) == 0) jsos_platform_free(b, shared_block_size(b->bytes));
+  if (__atomic_sub_fetch(&b->refs, 1, __ATOMIC_ACQ_REL) == 0 && !b->fixed) jsos_platform_free(b, shared_block_size(b->bytes));
 }
 
 // A SharedArrayBuffer object over b, holding a reference this takes over.
@@ -368,6 +369,14 @@ static jsval shared_new(uint64_t bytes) {
   if (!b) range_error("Array buffer allocation failed", NO_NUM, "", "");
   b->refs = 1;
   b->bytes = bytes;
+  return shared_wrap(b);
+}
+
+jsval jsos_shared_fixed(void *data, uint64_t bytes) {
+  shared_block *b = (shared_block *)data - 1;
+  b->refs = 1;
+  b->bytes = bytes;
+  b->fixed = 1;
   return shared_wrap(b);
 }
 

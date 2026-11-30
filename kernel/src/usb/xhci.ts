@@ -21,7 +21,6 @@
 // the controller's (Address Device sends SET_ADDRESS itself). Data goes
 // through DMA buffers of its own: the core only sees bytes.
 import { print } from "jsos:intrinsics";
-import { registerDriver } from "../hw/device";
 import type { Device, Driver, DriverInstance } from "../hw/device";
 import { dmaBarrier, dmaChunk, dmaPages } from "../hw/dma";
 import type { DmaBuffer } from "../hw/dma";
@@ -832,7 +831,7 @@ class XhciDevice implements HcDevice {
   }
 }
 
-const xhciDriver: Driver = {
+export const xhciDriver: Driver = {
   name: "xhci",
   matches: [{ pci: { classCode: 0x0c, subclass: 0x03, progIf: 0x30 } }],
   probe(dev): DriverInstance | null {
@@ -860,6 +859,3 @@ const xhciDriver: Driver = {
   },
 };
 
-export function registerXhci(): void {
-  registerDriver(xhciDriver);
-}

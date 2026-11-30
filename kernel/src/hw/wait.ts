@@ -2,7 +2,8 @@
 // milliseconds of real time (the TSC), whatever the event loop's clock
 // does: the scripted boot's setTimeout runs on virtual time, but a device
 // being reset takes the time it takes. Due sleeps are resolved where
-// interrupts are dispatched: the Host's poll (input.ts) and, at boot,
+// interrupts are dispatched: the Host's poll (input.ts; a driver's agent's,
+// hw/driver-agent.ts) and, at boot,
 // waitFor, which runs interrupts, workers' messages and promise jobs until a promise settles
 // (drivers' `ready`, before the desktop starts: device.ts settleDevices).
 import { irqWait, print, runMicrotasks, timeNow } from "jsos:intrinsics";

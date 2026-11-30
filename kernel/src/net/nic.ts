@@ -13,7 +13,13 @@
 // Frames are whole Ethernet frames without the FCS (the card adds and
 // checks it): destination MAC, source MAC, EtherType, payload. Short ones
 // are padded to the 60-byte minimum here.
+//
+// Drivers run in agents of their own (hw/agent.ts): there, a card added is
+// added in agent 0 too (which names it), and frames, the link and drops go
+// there as news; what agent 0 sends comes back the same way.
+import { deviceAt, root } from "../hw/device";
 import type { Device } from "../hw/device";
+import { askNow, handle, isDriverAgent, tell } from "../hw/link";
 
 /** What a NIC driver gives for each card. */
 export type NicOps = {
@@ -114,7 +120,11 @@ export class Nic {
   /** Frames the card dropped itself (no receive descriptors left). */
   droppedByCard(n: number): void {
     this.stats.rxDropped += n;
+    if (this.remote !== 0) tell(0, "nic.dropped", this.remote, n);
   }
+
+  /** In a driver's agent: its number there, by which agent 0 knows it (0: it's here). */
+  remote = 0;
 }
 
 type Watcher = { added: (nic: Nic) => void; removed: (nic: Nic) => void };
@@ -134,6 +144,7 @@ export function findNic(name: string): Nic | null {
 
 /** Adds a card (from its driver, once it's ready to send): eth0, eth1, ... in that order. */
 export function addNic(device: Device, ops: NicOps): Nic {
+  if (isDriverAgent()) return addRemote(device, ops);
   let i = 0;
   while (nics.some((n) => n.name === `eth${i}`)) i++;
   const nic = new Nic(`eth${i}`, device, ops);
@@ -144,6 +155,11 @@ export function addNic(device: Device, ops: NicOps): Nic {
 
 /** Takes a card away (its driver is going): watchers are told first. */
 export function removeNic(nic: Nic): void {
+  if (nic.remote !== 0) {
+    tell(0, "nic.remove", nic.remote);
+    remoteNics.delete(nic.remote);
+    return;
+  }
   const i = nics.indexOf(nic);
   if (i < 0) return;
   nics.splice(i, 1);
@@ -165,3 +181,40 @@ export function formatMac(mac: Uint8Array): string {
   for (let i = 0; i < mac.length; i++) s += (i ? ":" : "") + (mac[i] < 16 ? "0" : "") + mac[i].toString(16);
   return s;
 }
+
+// ---------------------------------------------------------------- drivers' agents
+
+let lastRemote = 0;
+/** In a driver's agent: its cards, by their numbers. */
+const remoteNics = new Map<number, Nic>();
+
+function addRemote(device: Device, ops: NicOps): Nic {
+  const id = ++lastRemote;
+  const name = askNow(0, "nic.add", [id, device.path(), ops.mac, ops.mtu ?? 1500, ops.describe()]) as string;
+  const nic = new Nic(name, device, ops);
+  nic.remote = id;
+  nic.onFrame = (frame) => void tell(0, "nic.rx", id, frame);
+  nic.onLink = (up) => void tell(0, "nic.link", id, up, nic.speed);
+  remoteNics.set(id, nic);
+  return nic;
+}
+
+handle("nic.tx", (_from, id: number, frame: Uint8Array) => void remoteNics.get(id)?.send(frame));
+
+/** Agent 0: the cards drivers' agents have, by agent and number. */
+const fromAgents = new Map<string, Nic>();
+const at = (from: number, id: number): Nic | undefined => fromAgents.get(`${from}:${id}`);
+
+handle("nic.add", (from, id: number, path: string, mac: Uint8Array, mtu: number, what: string) => {
+  const nic = addNic(deviceAt(path) ?? root, { mac, mtu, describe: () => what, transmit: (frame) => tell(from, "nic.tx", id, frame) });
+  fromAgents.set(`${from}:${id}`, nic);
+  return nic.name;
+});
+handle("nic.rx", (from, id: number, frame: Uint8Array) => at(from, id)?.received(frame));
+handle("nic.link", (from, id: number, up: boolean, speed: string) => at(from, id)?.setLink(up, speed));
+handle("nic.dropped", (from, id: number, n: number) => at(from, id)?.droppedByCard(n));
+handle("nic.remove", (from, id: number) => {
+  const nic = at(from, id);
+  fromAgents.delete(`${from}:${id}`);
+  if (nic !== undefined) removeNic(nic);
+});

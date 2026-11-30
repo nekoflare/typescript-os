@@ -24,8 +24,8 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## Agents
 
 - An agent is one JavaScript world: its heap, built-ins, job queue and top-level bindings are its own (thread-local storage). Agents share nothing but `SharedArrayBuffer`s; messages are structured clones.
-- Scheduling is preemptive. Agent 0 comes before services, those before workers.
-- Agent 0 has the devices: drivers, the network stack, sound, disks and the desktop. Intrinsics that keep JavaScript objects or device state are its alone.
+- Scheduling is preemptive. Agent 0 comes before drivers' agents, those before services, those before workers.
+- Every driver runs in an agent of its own; drivers that need each other share one (xHCI and the USB class drivers, PS/2's keyboard and mouse, a GPIO controller and gpio-keys). Agent 0 keeps the buses (ACPI, the device tree, PCI's enumeration) and the interrupt controllers: it matches drivers, starts a driver's agent when a device first matches it, and routes the agent's interrupts to it. It has what's above the drivers: the network stack, sound, the block layer and the desktop. Intrinsics that keep JavaScript objects or drawing state are its alone.
 - An app runs in an agent of its own, unless it needs agent 0's state. It draws into shared memory, and the desktop composites its windows. Apps that hang are shown as Not Responding, and End Task ends their agent wherever it is.
 - The scripted session (`make test`) runs on a virtual clock, and prints the same every time.
 
@@ -33,9 +33,9 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - What's specific to an architecture is in `kernel/platform/ARCH/`; the rest of the platform is generic C. Whatever booted the kernel (Limine, the Linux boot protocol), the rest of it sees one structure, `jsos_boot`.
 - Drivers are TypeScript (`kernel/src/hw/`). C does only what takes an instruction: port I/O, MSRs, page tables, the interrupt entry.
-- TypeScript never runs inside an interrupt, as the runtime isn't reentrant: the C entry records which it was, and handlers run from the event loop.
+- TypeScript never runs inside an interrupt, as the runtime isn't reentrant: the C entry records which it was, and handlers run from the event loop of the agent whose driver has the vector.
 - There is one tree of devices, whatever described them (ACPI, a device tree, PCI, USB), and no platform bus. Drivers match ACPI IDs, compatible strings, PCI or USB IDs and classes.
-- Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`) whose drivers know nothing of what's above it.
+- Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`) whose drivers know nothing of what's above it. In a driver's agent the layer passes what its drivers give it on to agent 0, by messages; memory both sides use as it changes (a sound ring) is shared.
 - Drivers use no BigInt: 64-bit registers are read as halves; addresses, sizes and block numbers are doubles, exact below 2^53.
 
 ## Graphics and the desktop
@@ -62,7 +62,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## Storage
 
 - Storage is TypeScript throughout; host tools (`mkfs.fat`, `mtools`, `sfdisk`, `fsck.fat`) only make and check test images.
-- Disk drivers and the block layer are agent 0's, as they need its interrupts. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices.
+- Disk drivers are their own agents'; the block layer (caches, partitions) is agent 0's, and reaches them by messages. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices.
 - Disks are `sda`, `sdb`, ..., optical drives `sr0`, partitions `sda1`; to come, `nvme0n1` and `vda`.
 
 ## Filesystem

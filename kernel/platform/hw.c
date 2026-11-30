@@ -25,6 +25,7 @@
 static uint64_t hhdm;  // virtual = physical + hhdm
 
 volatile uint64_t jsos_irq_pending[JSOS_IRQ_WORDS];  // irq.h
+volatile int32_t jsos_irq_owner[JSOS_IRQ_VECTORS];
 
 // ToNumber as a physical address or length: an integer in [0, 2^52).
 uint64_t jsos_to_phys(jsval v) {
@@ -48,7 +49,10 @@ static int to_width(jsval v) {
 jsval jsos_intrinsic_mapPhys(jsval vaddr, jsval vlen, jsval vuncached) {
   uint64_t addr = jsos_to_phys(vaddr), len = jsos_to_phys(vlen);
   int uncached = jsos_truthy(vuncached);
+  // Page tables are every agent's: nobody else changes them meanwhile.
+  uint64_t flags = jsos_irq_save();
   for (uint64_t p = addr & ~0xFFFull; p < addr + len; p += 4096) jsos_arch_map_page(p, uncached ? JSOS_PAGE_DEVICE : JSOS_PAGE_CACHED);
+  jsos_irq_restore(flags);
   return JS_UNDEFINED;
 }
 
@@ -84,23 +88,29 @@ jsval jsos_intrinsic_physWrite(jsval vaddr, jsval vwidth, jsval vvalue) {
 JSOS_STATIC_STRING(s_bytes, "bytes");
 JSOS_STATIC_STRING(s_phys, "phys");
 
-// dmaAlloc(bytes, below4G): {bytes: Uint8Array, phys} for `bytes` (rounded
-// up to whole pages) of zeroed, page-aligned, physically contiguous memory,
+// dmaAlloc(bytes, below4G, shared): {bytes, phys} for `bytes` (rounded up
+// to whole pages) of zeroed, page-aligned, physically contiguous memory,
 // or undefined if there is none (or none below 4 GiB, if asked: for
-// devices with 32-bit addresses). It is never freed.
-jsval jsos_intrinsic_dmaAlloc(jsval vbytes, jsval vbelow) {
+// devices with 32-bit addresses). It is never freed. `bytes` is a
+// Uint8Array, or with `shared` a SharedArrayBuffer, which a message to
+// another agent passes as it is (a ring a driver's agent gives the layer
+// above it): its header takes the page before.
+jsval jsos_intrinsic_dmaAlloc(jsval vbytes, jsval vbelow, jsval vshared) {
   uint64_t n = jsos_to_phys(vbytes);
   if (n == 0 || n > 0x40000000) jsos_trap("dmaAlloc: size must be between 1 byte and 1 GiB");
   n = (n + 4095) & ~4095ull;
-  uint8_t *p = jsos_platform_alloc(n, 4096);
+  int shared = jsos_truthy(vshared);
+  uint64_t extra = shared ? 4096 : 0;
+  uint8_t *p = jsos_platform_alloc(n + extra, 4096);
   if (!p) return JS_UNDEFINED;
-  uint64_t phys = (uint64_t)p - hhdm;
+  uint64_t phys = (uint64_t)p + extra - hhdm;
   if (jsos_truthy(vbelow) && phys + n > 0x100000000ull) {
-    jsos_platform_free(p, n);
+    jsos_platform_free(p, n + extra);
     return JS_UNDEFINED;
   }
   jsval o = jsos_object_new();
-  jsos_define(o, JSOS_STR(s_bytes), jsos_typed_array_external(JSOS_TA_UINT8, p, n), JSOS_ATTR_DEFAULT);
+  jsval bytes = shared ? jsos_shared_fixed(p + extra, n) : jsos_typed_array_external(JSOS_TA_UINT8, p, n);
+  jsos_define(o, JSOS_STR(s_bytes), bytes, JSOS_ATTR_DEFAULT);
   jsos_define(o, JSOS_STR(s_phys), js_from_double((double)phys), JSOS_ATTR_DEFAULT);
   return o;
 }
@@ -133,7 +143,7 @@ jsval jsos_intrinsic_fdtAddress(void) {
 // The entry (irq.c) records vectors; these let TypeScript (src/hw/irq.ts)
 // take them, wait for them, and tell the entry what it needs to know.
 
-static int any_pending(void) { return jsos_irq_any_pending(); }
+static int any_pending(void) { return jsos_irq_pending_for(jsos_agent_id()); }
 
 // irqEnable(on): interrupts on or off.
 jsval jsos_intrinsic_irqEnable(jsval von) {
@@ -142,18 +152,42 @@ jsval jsos_intrinsic_irqEnable(jsval von) {
   return JS_UNDEFINED;
 }
 
-// irqTake(): the lowest vector that arrived since it was last taken, or -1.
+// irqTake(): the lowest of the current agent's vectors that arrived since
+// it was last taken, or -1.
 jsval jsos_intrinsic_irqTake(void) {
+  int me = jsos_agent_id();
   for (int w = 0; w < JSOS_IRQ_WORDS; w++) {
     uint64_t bits = jsos_irq_pending[w];
     while (bits) {
       int b = __builtin_ctzll(bits);
+      bits &= bits - 1;
+      if (jsos_irq_owner[w * 64 + b] != me) continue;
       uint64_t old = __atomic_fetch_and(&jsos_irq_pending[w], ~(1ull << b), __ATOMIC_SEQ_CST);
       if (old & (1ull << b)) return js_from_double(w * 64 + b);
-      bits = jsos_irq_pending[w];
     }
   }
   return js_from_double(-1);
+}
+
+// irqOwner(vector, agent): `vector`'s interrupts are agent `agent`'s from
+// now on (its driver's: irqTake gives them to it, and they wake it).
+jsval jsos_intrinsic_irqOwner(jsval vvector, jsval vagent) {
+  uint32_t v = jsos_to_uint32(vvector);
+  if (v >= JSOS_IRQ_VECTORS) jsos_trap("irqOwner: no such vector");
+  jsos_irq_owner[v] = (int32_t)js_to_number(vagent);
+  return JS_UNDEFINED;
+}
+
+// irqDone(vector): its handlers ran; a line the entry held off when it
+// arrived (an IOAPIC's level-triggered pin, any GIC interrupt) may
+// interrupt again.
+jsval jsos_intrinsic_irqDone(jsval vvector) {
+  uint32_t v = jsos_to_uint32(vvector);
+  if (v >= JSOS_IRQ_VECTORS) jsos_trap("irqDone: no such vector");
+  uint64_t flags = jsos_irq_save();
+  jsos_arch_irq_done(v);
+  jsos_irq_restore(flags);
+  return JS_UNDEFINED;
 }
 
 // irqWait(until): gives the CPU up (to other agents, or halts) until an

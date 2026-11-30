@@ -15,7 +15,13 @@
 // Requests are checked against the disk's size, split at what the driver
 // takes in one go, and queued to the depth it allows. Sector numbers and
 // counts are doubles: exact up to 2^53 sectors.
+//
+// Drivers run in agents of their own (hw/agent.ts): there, a disk added is
+// added in agent 0 (which names it, and reads its partitions), whose reads,
+// writes and flushes are calls to the driver's agent, the data copied.
+import { deviceAt } from "../hw/device";
 import type { Device } from "../hw/device";
+import { ask, askNow, handle, isDriverAgent, tell } from "../hw/link";
 import { print, timeNow } from "jsos:intrinsics";
 import { BlockCache } from "./cache";
 
@@ -245,6 +251,7 @@ function letters(n: number): string {
  * takes numbers instead: sr0, ram0.
  */
 export function addDisk(device: Device | null, kind: string, ops: DiskOps): Disk {
+  if (isDriverAgent()) return addRemote(device, kind, ops);
   const name = (i: number): string => (kind === "sd" ? `sd${letters(i)}` : `${kind}${i}`);
   let i = 0;
   while (disks.some((d) => d.name === name(i))) i++;
@@ -288,6 +295,14 @@ function add(disk: Disk): Disk {
 
 /** Takes a disk away (its driver is going, the media went), its partitions first: watchers are told, requests fail from now on. */
 export function removeDisk(disk: Disk): void {
+  const id = remoteIds.get(disk);
+  if (id !== undefined) {
+    tell(0, "disk.remove", id);
+    remoteOps.delete(id);
+    remoteIds.delete(disk);
+    disk.gone = true;
+    return;
+  }
   for (const p of [...disk.partitions].reverse()) removeDisk(p);
   const i = disks.indexOf(disk);
   if (i < 0) return;
@@ -313,6 +328,7 @@ let held: { name: string; text: string }[] | null = [];
 
 /** Prints "sda: ..." (held back while the boot settles). */
 export function diskLog(name: string, text: string): void {
+  if (isDriverAgent()) return void tell(0, "disk.log", name, text);
   if (held !== null) held.push({ name, text });
   else print(`${name}: ${text}`);
 }
@@ -337,3 +353,89 @@ export function formatSize(bytes: number): string {
   }
   return `${u === 0 || v >= 100 || v === Math.floor(v) ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
 }
+
+// ---------------------------------------------------------------- drivers' agents
+
+/** What a disk is, for agent 0 (DiskOps without the functions). */
+type DiskInfo = Omit<DiskOps, "read" | "write" | "flush" | "describe"> & { describe: string; flush: boolean };
+
+let lastRemote = 0;
+/** In a driver's agent: its disks' ops, by their numbers, and their numbers. */
+const remoteOps = new Map<number, DiskOps>();
+const remoteIds = new Map<Disk, number>();
+
+function addRemote(device: Device | null, kind: string, ops: DiskOps): Disk {
+  const id = ++lastRemote;
+  const info: DiskInfo = {
+    sectorSize: ops.sectorSize,
+    sectors: ops.sectors,
+    readOnly: ops.readOnly,
+    removable: ops.removable,
+    partitioned: ops.partitioned,
+    maxSectors: ops.maxSectors,
+    depth: ops.depth,
+    model: ops.model,
+    serial: ops.serial,
+    describe: ops.describe?.() ?? "",
+    flush: ops.flush !== undefined,
+  };
+  remoteOps.set(id, ops);
+  const name = askNow(0, "disk.add", [id, device !== null ? device.path() : null, kind, info]) as string;
+  const disk = new Disk(name, device, ops);
+  remoteIds.set(disk, id);
+  return disk;
+}
+
+function opsOf(id: number): DiskOps {
+  const ops = remoteOps.get(id);
+  if (ops === undefined) throw Object.assign(new Error("the disk is gone"), { fault: "gone" });
+  return ops;
+}
+
+handle("disk.read", async (_from, id: number, lba: number, count: number) => {
+  const ops = opsOf(id);
+  const into = new Uint8Array(count * ops.sectorSize);
+  await ops.read(lba, count, into);
+  return into;
+});
+handle("disk.write", (_from, id: number, lba: number, count: number, data: Uint8Array) => opsOf(id).write(lba, count, data));
+handle("disk.flush", (_from, id: number) => opsOf(id).flush?.());
+
+/** Agent 0: the disks drivers' agents have, by agent and number. */
+const fromAgents = new Map<string, Disk>();
+
+/** A failure in a driver's agent, as the BlockError it was there. */
+function rethrow(name: string, lba: number, e: unknown): never {
+  const x = e as Error & { fault?: BlockFault; lba?: number };
+  if (x.fault === undefined) throw e;
+  const b = new BlockError(name, x.fault, x.lba ?? lba, "");
+  b.message = x.message;
+  throw b;
+}
+
+handle("disk.add", (from, id: number, path: string | null, kind: string, info: DiskInfo) => {
+  let disk: Disk | null = null;
+  const call = async (lba: number, f: () => Promise<unknown>): Promise<unknown> => {
+    try {
+      return await f();
+    } catch (e) {
+      return rethrow(disk !== null ? disk.name : kind, lba, e);
+    }
+  };
+  const ops: DiskOps = {
+    ...info,
+    describe: () => info.describe,
+    read: async (lba, count, into) => void into.set((await call(lba, () => ask(from, "disk.read", id, lba, count))) as Uint8Array),
+    write: async (lba, count, data) => void (await call(lba, () => ask(from, "disk.write", id, lba, count, data))),
+    flush: info.flush ? async () => void (await call(-1, () => ask(from, "disk.flush", id))) : undefined,
+  };
+  disk = addDisk(path !== null ? deviceAt(path) : null, kind, ops);
+  fromAgents.set(`${from}:${id}`, disk);
+  return disk.name;
+});
+handle("disk.remove", (from, id: number) => {
+  const disk = fromAgents.get(`${from}:${id}`);
+  fromAgents.delete(`${from}:${id}`);
+  if (disk !== undefined) removeDisk(disk);
+});
+handle("disk.log", (_from, name: string, text: string) => diskLog(name, text));

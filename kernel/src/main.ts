@@ -10,20 +10,12 @@ import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startGic, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
-import { registerE1000 } from "./hw/e1000";
-import { registerFwCfg } from "./hw/fwcfg";
-import { registerGpioKeys } from "./hw/gpio";
-import { registerBochsDisplay } from "./hw/bochs";
 import { registerPciHosts } from "./hw/pcihost";
-import { registerPl061 } from "./hw/pl061";
 import { startRamfb } from "./hw/ramfb";
-import { registerHda } from "./hw/hda";
-import { registerPs2 } from "./hw/ps2";
 import { waitFor } from "./hw/wait";
 import { flushAudioLog, startAudio } from "./aud/mixer";
 import { flushDiskLog } from "./block/disk";
 import { startBlock } from "./block";
-import { registerAhci } from "./block/ata/ahci";
 import { partitionsSettled } from "./block/partition";
 import { automount, serveDisks } from "./block/serve";
 import { blockSelfTest } from "./block/selftest";
@@ -31,9 +23,7 @@ import { dhcpSettled, startDhcp } from "./net/dhcp";
 import { flushNetLog, startNet } from "./net/stack";
 import { startTcp } from "./net/tcp";
 import { desktop } from "./shell";
-import { registerHid } from "./usb/hid";
-import { registerHub } from "./usb/hub";
-import { registerXhci } from "./usb/xhci";
+import { registerDrivers } from "./drivers";
 
 const tables = acpi();
 for (const line of tables ? describeAcpi(tables) : ["no ACPI"]) print(line);
@@ -57,31 +47,22 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
 } else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : __JSOS_ARCH__ === "aarch64" ? "interrupts: no GIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
 // Files, which an agent of their own has, and what they say of the system and of who there is.
 if (!waitFor(startFilesystem().then(() => Promise.all([startAccounts(), startConfig()])), 20000)) print("the filesystem didn't start");
-// Drivers, then the devices (ACPI, PCI, device tree) bound to them.
-if (__JSOS_ARCH__ === "x86_64") registerPs2();
-registerXhci();
-registerHid();
-registerHub();
 // The network stack takes every NIC its driver adds; DHCP configures them.
 // TCP is a protocol on it (sockets, net/socket.ts, are the apps' side).
 startNet();
 startTcp();
 startDhcp();
-registerE1000();
-registerFwCfg();
-registerPciHosts();
-registerBochsDisplay();
-registerPl061();
-registerGpioKeys();
 // The audio stack takes every PCM output its driver adds (a mixer each;
 // streams, aud/stream.ts, are the apps' side).
 startAudio();
-registerHda();
 // The block layer takes every disk its driver adds (and scans it for
 // partitions); file systems read and write through it.
 startBlock();
 serveDisks();
-registerAhci();
+// The buses' drivers (agent 0's), the devices' (each in an agent of its
+// own: hw/agent.ts), then the devices (ACPI, PCI, device tree) bound to them.
+registerPciHosts();
+registerDrivers();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");

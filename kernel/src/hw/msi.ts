@@ -39,7 +39,7 @@ export interface MsiController {
 const lapicMsi: MsiController = { name: "LAPIC", alloc: onMsi };
 
 /** Where `f`'s messages go: its host's controller, x86's LAPIC if the host doesn't say, or null. */
-function controllerFor(f: PciFunction): MsiController | null {
+export function controllerFor(f: PciFunction): MsiController | null {
   if (f.host.msi !== undefined) return f.host.msi;
   return __JSOS_ARCH__ === "x86_64" ? lapicMsi : null;
 }

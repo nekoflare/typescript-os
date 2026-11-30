@@ -17,7 +17,6 @@
 // speed hub (usb-hub): high speed hubs' transaction translators and
 // SuperSpeed hubs are written to the specification, untried.
 import { print } from "jsos:intrinsics";
-import { registerDriver } from "../hw/device";
 import type { Driver, DriverInstance } from "../hw/device";
 import { sleep } from "../hw/wait";
 import { RECIPIENT_DEVICE, REQ_CLEAR_FEATURE, REQ_GET_DESCRIPTOR, REQ_GET_STATUS, REQ_SET_FEATURE, TYPE_CLASS, usbAddHub } from "./core";
@@ -175,7 +174,7 @@ class UsbHub implements HubPorts {
   }
 }
 
-const hubDriver: Driver = {
+export const hubDriver: Driver = {
   name: "hub",
   matches: [{ usb: { class: 9 } }],
   probe(dev): DriverInstance | null {
@@ -197,6 +196,3 @@ const hubDriver: Driver = {
   },
 };
 
-export function registerHub(): void {
-  registerDriver(hubDriver);
-}

@@ -8,7 +8,7 @@
 // Linux input code: KEY_POWER (116) is the power button (QEMU virt's,
 // pressed by system_powerdown), the rest are only counted, yet.
 import { print } from "jsos:intrinsics";
-import { type Device, type Driver, type DriverInstance, registerDriver } from "./device";
+import { type Device, type Driver, type DriverInstance } from "./device";
 import { powerButton } from "./events";
 
 export interface GpioController {
@@ -45,7 +45,7 @@ export function watchGpio(phandle: number, pin: number, rising: boolean, onEdge:
 const KEY_POWER = 116;
 const GPIO_ACTIVE_LOW = 1;
 
-const gpioKeysDriver: Driver = {
+export const gpioKeysDriver: Driver = {
   name: "gpio-keys",
   matches: [{ compatible: "gpio-keys" }],
   probe(dev: Device): DriverInstance | null {
@@ -70,6 +70,3 @@ const gpioKeysDriver: Driver = {
   },
 };
 
-export function registerGpioKeys(): void {
-  registerDriver(gpioKeysDriver);
-}

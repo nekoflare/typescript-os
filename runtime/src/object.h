@@ -90,6 +90,9 @@ void jsos_shape_teardown(void);  // jsos_runtime_teardown
 // ones nothing reached go; at an agent's end, all of its.
 void jsos_shared_sweep(void);
 void jsos_shared_teardown(void);
+// A SharedArrayBuffer over `bytes` at `data` (page aligned), which is
+// never freed (DMA memory): the 64 bytes before it are its header.
+jsval jsos_shared_fixed(void *data, uint64_t bytes);
 // A [[Get]] of o.key answered from shapes alone (key a string or symbol
 // that isn't an array index): 1 and *out, or 0 when it needs jsos_get.
 int jsos_quick_get(jsval o, jsval key, jsval *out);

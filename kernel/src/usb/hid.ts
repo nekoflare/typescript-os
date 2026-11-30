@@ -13,7 +13,6 @@
 // It talks to the device only through the core (core.ts): control
 // requests and an interrupt IN pipe, whatever the host controller.
 import { print } from "jsos:intrinsics";
-import { registerDriver } from "../hw/device";
 import type { Driver, DriverInstance } from "../hw/device";
 import { emitInput, watchLeds } from "../hw/inputdev";
 import type { InputEvent, Leds } from "../hw/inputdev";
@@ -309,7 +308,7 @@ class HidDevice {
   }
 }
 
-const hidDriver: Driver = {
+export const hidDriver: Driver = {
   name: "usbhid",
   matches: [{ usb: { class: 3 } }],
   probe(dev): DriverInstance | null {
@@ -349,6 +348,3 @@ const hidDriver: Driver = {
   },
 };
 
-export function registerHid(): void {
-  registerDriver(hidDriver);
-}

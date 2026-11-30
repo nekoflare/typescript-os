@@ -8,7 +8,7 @@
 // bits, big-endian), the DMA address at +16 (64 bits, big-endian; writing
 // its low half starts the transfer, which QEMU completes before the write
 // returns). A DMA descriptor is {control, length, address}, big-endian.
-import { type Device, type Driver, type DriverInstance, registerDriver } from "./device";
+import { type Device, type Driver, type DriverInstance } from "./device";
 import { dmaBarrier, dmaChunk, type DmaBuffer } from "./dma";
 import type { Phys } from "./io";
 
@@ -107,7 +107,7 @@ export function fwCfg(): FwCfg | null {
   return device;
 }
 
-const fwCfgDriver: Driver = {
+export const fwCfgDriver: Driver = {
   name: "fw_cfg",
   matches: [{ compatible: "qemu,fw-cfg-mmio" }],
   probe(dev: Device): DriverInstance | null {
@@ -124,6 +124,3 @@ const fwCfgDriver: Driver = {
   },
 };
 
-export function registerFwCfg(): void {
-  registerDriver(fwCfgDriver);
-}

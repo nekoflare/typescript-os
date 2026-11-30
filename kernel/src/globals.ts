@@ -279,10 +279,13 @@ export class Worker {
   private readonly listeners = new Listeners();
   private ended = false;
 
-  /** A `service` outranks other workers: what they ask of it is done before they go on. */
-  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string; service?: boolean }) {
+  /**
+   * A `service` outranks other workers: what they ask of it is done before
+   * they go on. A `driver`'s agent (hw/agent.ts) outranks services.
+   */
+  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string; service?: boolean; driver?: boolean }) {
     const id = String(url);
-    const n = agentSpawn(id, options?.service ?? false);
+    const n = agentSpawn(id, options?.driver ? 2 : options?.service ? 1 : 0);
     if (n < 0) throw new Error(`Worker: no module ${id} (name it with new URL("./file.ts", import.meta.url))`);
     this.agent = n;
     this.name = options?.name ?? id;
@@ -340,15 +343,16 @@ function receiveFromParent(data: Uint8Array): void {
 }
 
 // Peers: messages between any two agents, of kinds they agree on (fs/agent.ts
-// and its clients). What isn't waited for is given to onPeer's function; what
-// arrives while callPeer() waits for something else is delivered afterwards.
+// and its clients, drivers' agents and agent 0: hw/link.ts). What isn't waited
+// for is given to every onPeer function, each of which takes what's its own;
+// what arrives while callPeer() waits for something else is delivered afterwards.
 type Message = { from: number; kind: number; data: Uint8Array };
 type PeerHandler = (from: number, kind: number, data: Uint8Array) => void;
-let onPeerMessage: PeerHandler | null = null;
+const peerHandlers: PeerHandler[] = [];
 let deferred: Message[] = [];
 
-export function onPeer(f: PeerHandler | null): void {
-  onPeerMessage = f;
+export function onPeer(f: PeerHandler): void {
+  peerHandlers.push(f);
 }
 /** Posts a structured clone of something: whether there's such an agent. */
 export function postPeer(agent: number, kind: number, message: unknown): boolean {
@@ -370,13 +374,36 @@ export function callPeer(agent: number, kind: number, message: unknown, answer: 
   }
 }
 
+/**
+ * Waits (nothing else of this agent's runs) until `done()`, or the time is
+ * `until` (timeNow() ms): whether it was done. Agent `agent`'s messages are
+ * given to `take` as they come (what it doesn't take is delivered later,
+ * as everyone else's is).
+ */
+export function awaitPeer(agent: number, until: number, take: (kind: number, data: Uint8Array) => boolean, done: () => boolean): boolean {
+  // What it sent before comes first.
+  const earlier = deferred.filter((m) => m.from === agent);
+  deferred = deferred.filter((m) => m.from !== agent);
+  for (const m of earlier) if (!take(m.kind, m.data)) deferred.push(m);
+  for (;;) {
+    if (done()) return true;
+    const m = agentReceive();
+    if (m === null) {
+      if (timeNow() >= until) return false;
+      agentWait(until);
+    } else if (m.from !== agent || !take(m.kind, m.data)) deferred.push(m);
+  }
+}
+
 function deliver(m: Message): void {
   const w = workers.get(m.from);
   if (m.kind >= PEERS) {
-    try {
-      onPeerMessage?.(m.from, m.kind, m.data);
-    } catch (e) {
-      report(e);
+    for (const f of peerHandlers) {
+      try {
+        f(m.from, m.kind, m.data);
+      } catch (e) {
+        report(e);
+      }
     }
     drainMicrotasks();
   } else if (w !== undefined) w.receive(m.kind, m.data);

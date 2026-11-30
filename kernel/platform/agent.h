@@ -26,8 +26,8 @@
 // Shared C state (the platform allocator, malloc, serial) is guarded by
 // turning interrupts off: cpu.h's jsos_irq_save/jsos_irq_restore.
 
-// Boot: what runs now is agent 0 (the kernel's main program: drivers and
-// the desktop), on kernel_stack, with the TLS block whose thread pointer is
+// Boot: what runs now is agent 0 (the kernel's main program: the desktop,
+// buses and interrupt controllers), on kernel_stack, with the TLS block whose thread pointer is
 // tp (made from img).
 void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp);
 
@@ -40,8 +40,9 @@ void jsos_agents_irq(void);
 
 // A new agent running the module with this ID (a worker's entry), the
 // current agent its parent: its id (> 0), or -1 if there is no such module.
-// A service outranks workers.
-int jsos_agent_spawn(const char *module, size_t len, int service);
+// A service outranks workers, a driver services (agent 0 outranks all).
+enum { JSOS_AGENT_WORKER = 0, JSOS_AGENT_SERVICE = 1, JSOS_AGENT_DRIVER = 2 };
+int jsos_agent_spawn(const char *module, size_t len, int priority);
 // Whether agent `id` is still running (its module, then its event loop).
 int jsos_agent_alive(int id);
 // Ends agent `id` (the current one: doesn't return) and frees all it had.

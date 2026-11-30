@@ -22,7 +22,7 @@
 // multiplier or enclosure (not driven). Devices are identified on all
 // ports at once, then added in port order, so sda is always the first.
 import { print } from "jsos:intrinsics";
-import { Device, addDevice, registerDriver } from "../../hw/device";
+import { Device, addDevice } from "../../hw/device";
 import type { Driver, DriverInstance } from "../../hw/device";
 import { dmaBarrier, dmaChunk, dmaPages } from "../../hw/dma";
 import type { DmaBuffer } from "../../hw/dma";
@@ -486,7 +486,7 @@ class Ahci {
   }
 }
 
-const ahciDriver: Driver = {
+export const ahciDriver: Driver = {
   name: "ahci",
   matches: [{ pci: { classCode: 0x01, subclass: 0x06, progIf: 0x01 } }],
   probe(dev): DriverInstance | null {
@@ -501,6 +501,3 @@ const ahciDriver: Driver = {
   },
 };
 
-export function registerAhci(): void {
-  registerDriver(ahciDriver);
-}

@@ -13,11 +13,30 @@
 #define JSOS_IRQ_WORDS 16
 extern volatile uint64_t jsos_irq_pending[JSOS_IRQ_WORDS];
 
-static inline int jsos_irq_any_pending(void) {
-  uint64_t any = 0;
-  for (int w = 0; w < JSOS_IRQ_WORDS; w++) any |= jsos_irq_pending[w];
-  return any != 0;
+#define JSOS_IRQ_VECTORS (64 * JSOS_IRQ_WORDS)
+
+// Which agent each vector's interrupts are for: the one whose driver has
+// it (src/hw/irq.ts says, irqOwner), agent 0 otherwise. irqTake gives an
+// agent only its own; an interrupt wakes only its agent.
+extern volatile int32_t jsos_irq_owner[JSOS_IRQ_VECTORS];
+
+// Whether a vector of agent `id`'s has arrived and not been taken.
+static inline int jsos_irq_pending_for(int id) {
+  for (int w = 0; w < JSOS_IRQ_WORDS; w++) {
+    uint64_t bits = jsos_irq_pending[w];
+    while (bits) {
+      int b = __builtin_ctzll(bits);
+      if (jsos_irq_owner[w * 64 + b] == id) return 1;
+      bits &= bits - 1;
+    }
+  }
+  return 0;
 }
+
+// The architecture's (x86_64/hw.c, aarch64/gic.c): vector's handlers have
+// run, so a line the entry held off (an IOAPIC's level-triggered pin, a
+// GIC interrupt) may interrupt again.
+void jsos_arch_irq_done(uint32_t vector);
 
 // The sampling profiler (make perf): samples every `period` ticks on the
 // timer; the dump prints the counts and stops it (x86-64 only, yet).

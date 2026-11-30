@@ -17,6 +17,7 @@ import type { Node } from "./aml";
 import { inb, inw, mapPhysRegister, outb, outw } from "./io";
 import { interruptsRunning, onGsi } from "./irq";
 import type { Line } from "./irq";
+import { handle, isDriverAgent, tell } from "./link";
 import { powerOff } from "./power";
 
 // PM1 status/enable bits.
@@ -134,12 +135,16 @@ export function onNotify(handler: ((node: Node, value: number) => void) | null):
 
 /** The power button was pressed (`how`: which event said so): the handler, or power off. Also gpio-keys' KEY_POWER (gpio.ts). */
 export function powerButton(how: string): void {
+  // (A driver's agent's button: gpio-keys.)
+  if (isDriverAgent()) return void tell(0, "power.button", how);
   presses++;
   print(`power button pressed (${how})`);
   const h = powerButtonHandler;
   if (h !== null) h();
   else powerOff();
 }
+
+handle("power.button", (_from, how: string) => powerButton(how));
 
 function notify(node: Node, value: number): void {
   const hid = hardwareIdOf(node);

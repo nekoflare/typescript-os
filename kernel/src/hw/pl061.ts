@@ -1,7 +1,7 @@
 // Arm's PL061 GPIO controller (QEMU virt's, whose pin 3 is the power
 // button): 8 pins, each an interrupt source on the controller's one line.
 // Here only for edges on inputs (gpio.ts's watch).
-import { type Device, type Driver, type DriverInstance, registerDriver } from "./device";
+import { type Device, type Driver, type DriverInstance } from "./device";
 import { addGpioController, removeGpioController, type GpioController } from "./gpio";
 import type { Phys } from "./io";
 
@@ -52,7 +52,7 @@ class Pl061 implements GpioController {
   }
 }
 
-const pl061Driver: Driver = {
+export const pl061Driver: Driver = {
   name: "pl061",
   matches: [{ compatible: "arm,pl061" }],
   probe(dev: Device): DriverInstance | null {
@@ -72,6 +72,3 @@ const pl061Driver: Driver = {
   },
 };
 
-export function registerPl061(): void {
-  registerDriver(pl061Driver);
-}

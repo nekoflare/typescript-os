@@ -63,11 +63,20 @@ export class DmaBuffer {
 
 /**
  * `bytes` (rounded up to whole pages) of zeroed memory, page aligned. Below
- * 4 GiB for devices with 32-bit addresses. Throws if there's none.
+ * 4 GiB for devices with 32-bit addresses. `shared`: over a
+ * SharedArrayBuffer, which a message passes to another agent as it is (a
+ * driver's agent's ring for the layer above it, in agent 0). Throws if
+ * there's none.
  */
-export function dmaPages(bytes: number, below4G = false): DmaBuffer {
-  const m = dmaAlloc(bytes, below4G);
-  if (m === undefined) throw new Error(`out of DMA memory (${bytes} bytes${below4G ? " below 4 GiB" : ""})`);
+export function dmaPages(bytes: number, below4G = false, shared = false): DmaBuffer {
+  const fail = (): Error => new Error(`out of DMA memory (${bytes} bytes${below4G ? " below 4 GiB" : ""})`);
+  if (shared) {
+    const m = dmaAlloc(bytes, below4G, true);
+    if (m === undefined) throw fail();
+    return new DmaBuffer(new Uint8Array(m.bytes), m.phys);
+  }
+  const m = dmaAlloc(bytes, below4G, false);
+  if (m === undefined) throw fail();
   return new DmaBuffer(m.bytes, m.phys);
 }
 

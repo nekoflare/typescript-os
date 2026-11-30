@@ -20,6 +20,7 @@
 // one closes), so an idle machine takes no audio interrupts.
 import { print, timeNow } from "jsos:intrinsics";
 import { realTime, setTimeout } from "../globals";
+import { handle, isDriverAgent, tell } from "../hw/link";
 import { onPcm } from "./pcm";
 import type { Pcm, PcmFormat } from "./pcm";
 
@@ -500,9 +501,12 @@ let held: { name: string; text: string }[] | null = [];
 
 /** Prints "hw0: ..." (held back while the boot settles). */
 export function audioLog(name: string, text: string): void {
+  if (isDriverAgent()) return void tell(0, "audio.log", name, text);
   if (held !== null) held.push({ name, text });
   else print(`${name}: ${text}`);
 }
+
+handle("audio.log", (_from, name: string, text: string) => audioLog(name, text));
 
 export function flushAudioLog(): void {
   if (held === null) return;

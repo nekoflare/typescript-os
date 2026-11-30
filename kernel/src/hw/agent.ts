@@ -1,0 +1,305 @@
+// Drivers' agents, agent 0's side. Every driver runs in an agent of its
+// own (drivers that need each other share one: xHCI and the USB class
+// drivers, PS/2's keyboard and mouse), which agent 0 starts when a device
+// first matches: it keeps the buses and the interrupt controllers, finds
+// the devices, matches drivers as ever (device.ts), and then asks the
+// driver's agent to probe (driver-agent.ts), with what the device is.
+//
+// Agent 0 also routes the agent's interrupts (irq.route, irq.msi) and makes
+// their vectors the agent's, whose own dispatch runs them; mirrors what
+// the agent's drivers add to the tree (an ATA port's disk, USB devices:
+// device.added, .bound, .removed) so the Devices app sees one tree; and
+// keeps the statuses the agent says. What a driver gives the layers above
+// it (NICs, PCM outputs, disks, input, the display) comes as calls and news
+// too, which each layer's agent-0 half handles (net/nic.ts, ...).
+//
+//   registerAgentDrivers("e1000", () => new Worker(new URL("../drivers/e1000.ts", import.meta.url), { name: "e1000", driver: true }), [e1000Driver]);
+import { fbAddress, fbScreenHeight, fbScreenWidth, irqOwner, print } from "jsos:intrinsics";
+import type { Worker } from "../globals";
+import { screen } from "../fb";
+import { Device, deviceAt, registerDriver, removeDevice } from "./device";
+import type { Bus, Driver, DriverInstance, Match } from "./device";
+import { interruptStats, interruptsRunning, requestIrq, setCount } from "./irq";
+import type { Line } from "./irq";
+import { Phys } from "./io";
+import { addDriverAgent, askNow, handle } from "./link";
+import { controllerFor } from "./msi";
+import type { Bar, Capability, PciFunction } from "./pci";
+import type { Irq, Resource } from "./resource";
+import type { Interface } from "../usb/descriptors";
+import type { DeviceDescriptor } from "../usb/descriptors";
+
+/** A PCI function as a driver's agent gets it: configuration space by its (ECAM) address. */
+export type PciInfo = {
+  segment: number;
+  bus: number;
+  device: number;
+  fn: number;
+  vendorId: number;
+  deviceId: number;
+  classCode: number;
+  subclass: number;
+  progIf: number;
+  revision: number;
+  headerType: number;
+  subsystemVendor: number;
+  subsystemId: number;
+  bars: Bar[];
+  capabilities: Capability[];
+  interruptPin: number;
+  interruptLine: number;
+  secondaryBus: number | null;
+  subordinateBus: number | null;
+  configBase: number;
+  host: string;
+  /** Whether its host has an MSI controller (agent 0's, which irq.msi allocates from). */
+  msi: boolean;
+};
+
+/** What a device is, for a driver's agent to probe. */
+export type DeviceInfo = {
+  path: string;
+  bus: Bus;
+  name: string;
+  description: string;
+  ids: string[];
+  resources: Resource[];
+  /** Its device tree node's path (the agent reads the tree itself). */
+  fdt: string | null;
+  pci: PciInfo | null;
+  /** Whether interrupts are running (else drivers poll). */
+  interrupts: boolean;
+  /** The screen the bootloader left, if any (a display adapter takes it over). */
+  screen: { address: number; width: number; height: number } | null;
+};
+
+/** A USB device's or interface's node, as Devices shows it. */
+export type UsbInfo = {
+  device: { title: string; manufacturer: string; descriptor: DeviceDescriptor | null; hub: boolean };
+  interface: Interface | null;
+};
+
+/** A device a driver's agent added to the tree. */
+export type MirrorInfo = {
+  parent: string;
+  bus: Bus;
+  name: string;
+  description: string;
+  ids: string[];
+  resources: Resource[];
+  usb: UsbInfo | null;
+};
+
+/** How long a probe may take. */
+const PROBE_MS = 10000;
+
+type Agent = { name: string; spawn: () => Worker; worker: Worker | null };
+
+/** Drivers' agents by number. */
+const agents = new Map<number, Agent>();
+/** What their drivers say of how they're going, by device path. */
+const statuses = new Map<string, string>();
+/** Drivers whose start the boot waits for (settleDevices), by device path. */
+const readies = new Map<string, () => void>();
+/** Interrupts routed for agents: vector -> its owner and the lines (one each time it was asked). */
+const routed = new Map<number, { agent: number; lines: Line[] }>();
+
+/** The drivers' agents there are. */
+export function driverAgents(): number[] {
+  return [...agents.keys()];
+}
+
+function agentOf(a: Agent): number {
+  if (a.worker === null) {
+    const w = a.spawn();
+    w.onerror = (e) => {
+      print(`${a.name}: ${e.message}`);
+      e.preventDefault();
+    };
+    a.worker = w;
+    agents.set(w.agent, a);
+    addDriverAgent(w.agent);
+  }
+  return a.worker.agent;
+}
+
+function pciInfo(f: PciFunction): PciInfo {
+  if (!(f.config instanceof Phys)) throw new Error("its configuration space isn't memory (ECAM)");
+  return {
+    segment: f.segment,
+    bus: f.bus,
+    device: f.device,
+    fn: f.fn,
+    vendorId: f.vendorId,
+    deviceId: f.deviceId,
+    classCode: f.classCode,
+    subclass: f.subclass,
+    progIf: f.progIf,
+    revision: f.revision,
+    headerType: f.headerType,
+    subsystemVendor: f.subsystemVendor,
+    subsystemId: f.subsystemId,
+    bars: f.bars,
+    capabilities: f.capabilities,
+    interruptPin: f.interruptPin,
+    interruptLine: f.interruptLine,
+    secondaryBus: f.secondaryBus,
+    subordinateBus: f.subordinateBus,
+    configBase: f.config.base,
+    host: f.host.name,
+    msi: controllerFor(f) !== null,
+  };
+}
+
+function describe(dev: Device): DeviceInfo {
+  return {
+    path: dev.path(),
+    bus: dev.bus,
+    name: dev.name,
+    description: dev.description,
+    ids: dev.ids,
+    resources: dev.resources,
+    fdt: dev.fdt !== null ? dev.fdt.path() : null,
+    pci: dev.pci !== null ? pciInfo(dev.pci) : null,
+    interrupts: interruptsRunning(),
+    screen: screen() !== null ? { address: fbAddress(), width: fbScreenWidth(), height: fbScreenHeight() } : null,
+  };
+}
+
+/** A driver's instance in another agent: what it said its status was, and how to let it go. */
+export type AgentInstance = DriverInstance & { agent: number };
+
+/** The agent a device's driver runs in, or null (none, or agent 0's own: a bus). */
+export function agentOfDevice(dev: Device): number | null {
+  const i = dev.instance as AgentInstance | null;
+  return i !== null && typeof i.agent === "number" ? i.agent : null;
+}
+
+function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
+  const agent = agentOf(a);
+  const path = dev.path();
+  const r = askNow(agent, "probe", [driver, describe(dev)], PROBE_MS) as { status: string; ready: boolean } | null;
+  if (r === null) return null;
+  statuses.set(path, r.status);
+  const inst: AgentInstance = {
+    agent,
+    status: () => statuses.get(path) ?? "",
+    remove: () => void askNow(agent, "remove", [path], PROBE_MS),
+  };
+  if (r.ready) inst.ready = new Promise<void>((resolve) => readies.set(path, resolve));
+  return inst;
+}
+
+/**
+ * Drivers that run in an agent `spawn` starts (once, when a device first
+ * matches one of them): each matched here by its `name` and `matches`, and
+ * probed there. (Only those for devices agent 0 finds: what drivers there
+ * find, the agent's other drivers bind.)
+ */
+export function registerAgentDrivers(name: string, spawn: () => Worker, drivers: Pick<Driver, "name" | "matches">[]): void {
+  const a: Agent = { name, spawn, worker: null };
+  for (const d of drivers) registerDriver({ name: d.name, matches: d.matches as Match[], probe: (dev) => probe(a, d.name, dev) });
+}
+
+// ---------------------------------------------------------------- what agents ask
+
+function route(from: number, line: Line, before: Set<number>, what: string): number {
+  const v = line.vector;
+  const had = routed.get(v);
+  if ((before.has(v) && had === undefined) || (had !== undefined && had.agent !== from)) {
+    line.free();
+    throw new Error(`${what}: its interrupt is shared with a device another agent has`);
+  }
+  if (had !== undefined) had.lines.push(line);
+  else routed.set(v, { agent: from, lines: [line] });
+  irqOwner(v, from);
+  return v;
+}
+
+const busy = (): Set<number> => new Set(interruptStats().map((s) => s.vector));
+
+handle("irq.route", (from, irq: Irq, name: string, source: string) => {
+  if (!agents.has(from)) throw new Error("not a driver's agent");
+  const before = busy();
+  return route(from, requestIrq(irq, name, source, () => {}), before, source);
+});
+
+handle("irq.msi", (from, path: string, name: string, source: string) => {
+  if (!agents.has(from)) throw new Error("not a driver's agent");
+  const f = deviceAt(path)?.pci ?? null;
+  const mc = f !== null ? controllerFor(f) : null;
+  if (mc === null) throw new Error(`${path}: no MSI controller`);
+  const before = busy();
+  // Masking and turning it off are at the device: the agent's.
+  const m = mc.alloc(name, source, { mask: () => {}, release: () => {} }, () => {});
+  route(from, m.line, before, source);
+  return { vector: m.line.vector, address: m.address, data: m.data };
+});
+
+handle("irq.mask", (from, v: number, masked: boolean) => {
+  const r = routed.get(v);
+  if (r === undefined || r.agent !== from) return;
+  if (masked) r.lines[0].mask();
+  else r.lines[0].unmask();
+});
+
+handle("irq.free", (from, v: number) => {
+  const r = routed.get(v);
+  if (r === undefined || r.agent !== from) return;
+  const line = r.lines.pop();
+  if (r.lines.length === 0) {
+    routed.delete(v);
+    irqOwner(v, 0);
+  }
+  line?.free();
+});
+
+function mirrorUsb(u: UsbInfo | null, node: Device): Device["usb"] {
+  if (u === null) return null;
+  const d = u.device;
+  // What Devices reads of the core's UsbDevice.
+  const device = { title: d.title, manufacturer: d.manufacturer, descriptor: d.descriptor, downstream: d.hub ? {} : null, node };
+  return { device, interface: u.interface } as unknown as Device["usb"];
+}
+
+handle("device.added", (from, m: MirrorInfo) => {
+  if (!agents.has(from)) return;
+  const parent = deviceAt(m.parent);
+  if (parent === null) return;
+  const d = new Device(m.bus, m.name, m.description);
+  d.mirror = true;
+  d.ids = m.ids;
+  d.resources = m.resources;
+  d.usb = mirrorUsb(m.usb, d);
+  // (Not addDevice: its drivers are the agent's, not agent 0's to bind.)
+  parent.add(d);
+});
+
+handle("device.bound", (from, path: string, driver: string | null, problem: string | null, status: string, usb: UsbInfo | null) => {
+  const d = deviceAt(path);
+  if (d === null || !agents.has(from)) return;
+  statuses.set(path, status);
+  d.driver = driver === null ? null : { name: driver, matches: [], probe: () => null };
+  d.instance = driver === null ? null : ({ agent: from, status: () => statuses.get(path) ?? "" } as AgentInstance);
+  d.problem = problem;
+  if (usb !== null) d.usb = mirrorUsb(usb, d);
+});
+
+handle("device.removed", (from, path: string) => {
+  const d = deviceAt(path);
+  if (d === null || !agents.has(from)) return;
+  removeDevice(d);
+  statuses.delete(path);
+});
+
+handle("status", (from, changed: [string, string][], counts: [number, number][]) => {
+  if (!agents.has(from)) return;
+  for (const [path, s] of changed) statuses.set(path, s);
+  for (const [v, n] of counts) if (routed.get(v)?.agent === from) setCount(v, n);
+});
+
+handle("ready", (from, path: string) => {
+  if (!agents.has(from)) return;
+  readies.get(path)?.();
+  readies.delete(path);
+});

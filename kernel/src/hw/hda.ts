@@ -28,7 +28,6 @@
 // It knows nothing of mixing or apps: it's a Pcm (aud/pcm.ts), a ring that
 // plays, to whatever takes it (aud/mixer.ts).
 import { timeNow } from "jsos:intrinsics";
-import { registerDriver } from "./device";
 import type { Device, Driver, DriverInstance } from "./device";
 import { dmaBarrier, dmaChunk, dmaPages } from "./dma";
 import type { DmaBuffer } from "./dma";
@@ -554,7 +553,8 @@ class Hda {
     const periods = frames / period;
     if (periods < 2 || periods > 256 || periodBytes % 128 !== 0) throw new Error(`${periods} periods of ${periodBytes} bytes`);
     // DMA memory is never freed: the ring is kept and reused while it's big enough.
-    if (this.ring === null || this.ring.size < bytes) this.ring = dmaPages(bytes);
+    // Shared memory: the mixer (agent 0's) writes into it.
+    if (this.ring === null || this.ring.size < bytes) this.ring = dmaPages(bytes, false, true);
     if (this.bdl === null) this.bdl = dmaChunk(256 * 16, 128);
     const ring = this.ring, bdl = this.bdl;
     ring.u8.fill(0, 0, bytes);
@@ -642,7 +642,7 @@ function orderRates(rates: number[]): number[] {
   return [...rates].sort((a, b) => rank(a) - rank(b));
 }
 
-const hdaDriver: Driver = {
+export const hdaDriver: Driver = {
   name: "hda",
   matches: [{ pci: { classCode: 0x04, subclass: 0x03 } }],
   probe(dev): DriverInstance | null {
@@ -657,6 +657,3 @@ const hdaDriver: Driver = {
   },
 };
 
-export function registerHda(): void {
-  registerDriver(hdaDriver);
-}

@@ -120,6 +120,8 @@ export class Device {
   problem: string | null = null;
   /** The interrupts its driver has: freed when it goes. */
   readonly lines: Line[] = [];
+  /** A device a driver's agent found (hw/agent.ts), shown here: its drivers are that agent's, not bound here. */
+  mirror = false;
 
   constructor(
     public bus: Bus,
@@ -223,6 +225,13 @@ export class Device {
 export const root = new Device("root", "", "The machine");
 const drivers: Driver[] = [];
 
+/** In a driver's agent (hw/agent.ts): what's told of the devices its drivers add, bind and take away. */
+export type TreeWatcher = { added(dev: Device): void; bound(dev: Device): void; removed(dev: Device): void };
+let watcher: TreeWatcher | null = null;
+export function watchTree(w: TreeWatcher): void {
+  watcher = w;
+}
+
 function pciMatches(m: PciMatch, f: PciFunction): boolean {
   return (
     (m.vendor === undefined || m.vendor === f.vendorId) &&
@@ -268,6 +277,7 @@ function candidates(dev: Device): Driver[] {
 
 function tryBind(dev: Device): boolean {
   if (dev.driver !== null) return true;
+  if (dev.mirror) return false;
   for (const d of candidates(dev)) {
     let inst: DriverInstance | null = null;
     try {
@@ -285,8 +295,10 @@ function tryBind(dev: Device): boolean {
     dev.driver = d;
     dev.instance = inst;
     dev.problem = null;
+    watcher?.bound(dev);
     return true;
   }
+  if (dev.problem !== null) watcher?.bound(dev);
   return false;
 }
 
@@ -307,6 +319,7 @@ export function registerDriver(d: Driver): void {
 /** Adds `dev` under `parent` and, once binding has started, finds it a driver. */
 export function addDevice(parent: Device, dev: Device): Device {
   parent.add(dev);
+  if (watcher !== null) eachDevice((x) => watcher!.added(x), dev);
   if (started) eachDevice((x) => void tryBind(x), dev);
   return dev;
 }
@@ -355,10 +368,21 @@ export function removeDevice(dev: Device): void {
   visit(dev);
   const p = dev.parent;
   if (p !== null) {
+    watcher?.removed(dev);
     const i = p.children.indexOf(dev);
     if (i >= 0) p.children.splice(i, 1);
     dev.parent = null;
   }
+}
+
+/** The device at `path` ("/PCI0/00:1f.0/KBD_"), or null. */
+export function deviceAt(path: string): Device | null {
+  let d: Device | null = root;
+  for (const name of path.split("/")) {
+    if (name === "" || d === null) continue;
+    d = d.children.find((c) => c.name === name) ?? null;
+  }
+  return d;
 }
 
 /** Every device, in tree order. */

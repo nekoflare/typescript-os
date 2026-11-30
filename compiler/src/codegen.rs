@@ -111,7 +111,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("fdtAddress", 0),
     ("halt", 0),
     ("vmwareBackdoor", 2),
-    ("dmaAlloc", 2),
+    ("dmaAlloc", 3),
     // kernel/platform/exec.c
     ("rawMemory", 1),
     ("rawMemoryAt", 3),
@@ -131,6 +131,8 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("psciCall", 4),
     ("irqEnable", 1),
     ("irqTake", 0),
+    ("irqOwner", 2),
+    ("irqDone", 1),
     ("irqWait", 1),
     ("agentSpawn", 2),
     ("agentAlive", 1),

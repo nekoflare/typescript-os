@@ -8,7 +8,6 @@
 // relative moves. QEMU's vmmouse, if present, gives absolute positions
 // instead. The events go out through inputdev.ts.
 import { timeNow } from "jsos:intrinsics";
-import { registerDriver } from "./device";
 import type { Device, Driver, DriverInstance, IoPorts } from "./device";
 import { addInputSource, emitInput } from "./inputdev";
 import type { InputEvent } from "./inputdev";
@@ -191,13 +190,7 @@ function attachMouse(dev: Device, irq: number): void {
 
 const mouseStatus = () => (state.mouse ? `mouse${state.wheel ? " (wheel)" : ""}${state.vmmouse ? ", vmmouse" : ""}` : "waiting for the controller");
 
-/** Registers the keyboard's and the mouse's drivers (x86's: main.ts calls it behind an __JSOS_ARCH__ check). */
-export function registerPs2(): void {
-  registerDriver(keyboardDriver);
-  registerDriver(mouseDriver);
-}
-
-const keyboardDriver: Driver = {
+export const keyboardDriver: Driver = {
   name: "i8042",
   matches: [{ acpi: "PNP0303" }, { acpi: "PNP030B" }, { acpi: "PNP0320" }],
   probe(dev): DriverInstance | null {
@@ -218,7 +211,7 @@ const keyboardDriver: Driver = {
   },
 };
 
-const mouseDriver: Driver = {
+export const mouseDriver: Driver = {
   name: "i8042-mouse",
   matches: [{ acpi: "PNP0F13" }, { acpi: "PNP0F03" }, { acpi: "PNP0F0E" }, { acpi: "PNP0F12" }],
   probe(dev): DriverInstance | null {

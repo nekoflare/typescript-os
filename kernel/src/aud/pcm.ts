@@ -12,7 +12,14 @@
 // Samples are signed 16-bit, interleaved (L R L R ... for stereo), native
 // (little) endian. The ring is the driver's DMA memory: whoever started it
 // writes straight into it, ahead of where the hardware reads (position()).
+//
+// Drivers run in agents of their own (hw/agent.ts): there, an output added
+// is added in agent 0 too (which names it), whose start, position, stop and
+// volume are calls to the driver's agent; the ring is shared memory there
+// (dmaPages' `shared`), and elapsed periods come as news.
+import { deviceAt, root } from "../hw/device";
 import type { Device } from "../hw/device";
+import { askNow, handle, isDriverAgent, tell } from "../hw/link";
 
 export type PcmFormat = {
   /** Frames a second: 48000, 44100, ... */
@@ -140,6 +147,7 @@ export function findPcm(name: string): Pcm | null {
 
 /** Adds an output (from its driver, once it can play): hw0, hw1, ... in that order. */
 export function addPcm(device: Device, ops: PcmOps): Pcm {
+  if (isDriverAgent()) return addRemote(device, ops);
   let i = 0;
   while (pcms.some((p) => p.name === `hw${i}`)) i++;
   const pcm = new Pcm(`hw${i}`, device, ops);
@@ -150,6 +158,14 @@ export function addPcm(device: Device, ops: PcmOps): Pcm {
 
 /** Takes an output away (its driver is going): watchers are told first, then it's stopped. */
 export function removePcm(pcm: Pcm): void {
+  const id = remoteIds.get(pcm);
+  if (id !== undefined) {
+    tell(0, "pcm.remove", id);
+    remotePcms.delete(id);
+    remoteIds.delete(pcm);
+    pcm.stop();
+    return;
+  }
   const i = pcms.indexOf(pcm);
   if (i < 0) return;
   pcms.splice(i, 1);
@@ -163,3 +179,71 @@ export function onPcm(added: (pcm: Pcm) => void, removed: (pcm: Pcm) => void): v
   watchers.push({ added, removed });
   for (const p of pcms) added(p);
 }
+
+// ---------------------------------------------------------------- drivers' agents
+
+let lastRemote = 0;
+/** In a driver's agent: its outputs, by their numbers (and the other way). */
+const remotePcms = new Map<number, Pcm>();
+const remoteIds = new Map<Pcm, number>();
+
+function addRemote(device: Device, ops: PcmOps): Pcm {
+  const id = ++lastRemote;
+  const name = askNow(0, "pcm.add", [id, device.path(), ops.describe(), ops.rates, ops.channels, ops.setVolume !== undefined]) as string;
+  const pcm = new Pcm(name, device, ops);
+  pcm.onElapsed = () => void tell(0, "pcm.elapsed", id);
+  remotePcms.set(id, pcm);
+  remoteIds.set(pcm, id);
+  return pcm;
+}
+
+function local(id: number): Pcm {
+  const pcm = remotePcms.get(id);
+  if (pcm === undefined) throw new Error(`no output ${id} here`);
+  return pcm;
+}
+
+handle("pcm.start", (_from, id: number, format: PcmFormat, frames: number, period: number) => {
+  const ring = local(id).start(format, frames, period);
+  if (!(ring.buffer instanceof SharedArrayBuffer)) throw new Error("the driver's ring isn't shared memory (dmaPages' `shared`)");
+  return ring;
+});
+handle("pcm.position", (_from, id: number) => local(id).position());
+handle("pcm.stop", (_from, id: number) => remotePcms.get(id)?.stop());
+handle("pcm.volume", (_from, id: number, volume: number, muted: boolean) => remotePcms.get(id)?.setVolume(volume, muted));
+
+/** How long agent 0 waits for a driver's agent to start an output, or say where it is. */
+const START_MS = 2000;
+const POSITION_MS = 50;
+
+/** Agent 0: the outputs drivers' agents have, by agent and number. */
+const fromAgents = new Map<string, Pcm>();
+
+handle("pcm.add", (from, id: number, path: string, what: string, rates: number[], channels: number, volume: boolean) => {
+  let last = 0;
+  const ops: PcmOps = {
+    describe: () => what,
+    rates,
+    channels,
+    start: (format, frames, period) => askNow(from, "pcm.start", [id, format, frames, period], START_MS) as Int16Array,
+    position: () => {
+      try {
+        last = askNow(from, "pcm.position", [id], POSITION_MS) as number;
+      } catch {
+        // (It's busy, or gone: where it was.)
+      }
+      return last;
+    },
+    stop: () => void tell(from, "pcm.stop", id),
+  };
+  if (volume) ops.setVolume = (v, muted) => void tell(from, "pcm.volume", id, v, muted);
+  const pcm = addPcm(deviceAt(path) ?? root, ops);
+  fromAgents.set(`${from}:${id}`, pcm);
+  return pcm.name;
+});
+handle("pcm.elapsed", (from, id: number) => fromAgents.get(`${from}:${id}`)?.elapsed());
+handle("pcm.remove", (from, id: number) => {
+  const pcm = fromAgents.get(`${from}:${id}`);
+  fromAgents.delete(`${from}:${id}`);
+  if (pcm !== undefined) removePcm(pcm);
+});

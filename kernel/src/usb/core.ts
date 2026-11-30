@@ -25,6 +25,7 @@
 import { print } from "jsos:intrinsics";
 import { Device, addDevice, removeDevice } from "../hw/device";
 import { hex } from "../hw/io";
+import { askDriverAgents, handle, isDriverAgent } from "../hw/link";
 import { sleep } from "../hw/wait";
 import {
   DESC_CONFIGURATION,
@@ -505,8 +506,18 @@ export function usbDevices(): UsbDevice[] {
 
 const pad3 = (n: number): string => String(n).padStart(3, "0");
 
-/** lsusb's lines: one a device, or (verbose) its descriptors too. */
+/** How long lsusb waits for each driver's agent. */
+const LSUSB_MS = 500;
+
+/** lsusb's lines: one a device, or (verbose) its descriptors too; agent 0 asks the agents controllers' drivers run in. */
 export function lsusb(verbose: boolean): string[] {
+  if (!isDriverAgent()) return (askDriverAgents("usb.lsusb", [verbose], LSUSB_MS) as string[][]).flat();
+  return localLsusb(verbose);
+}
+
+handle("usb.lsusb", (_from, verbose: boolean) => localLsusb(verbose));
+
+function localLsusb(verbose: boolean): string[] {
   const out: string[] = [];
   for (const h of hosts) {
     out.push(`Bus ${pad3(h.number)}: ${h.hc.name}, ${h.hc.ports} ports`);

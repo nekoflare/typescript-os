@@ -16,10 +16,9 @@
 // whose and the attribute controller's I/O ports the device also maps into
 // BAR 2, at 0x400 (port 0x3c0 there). bochs-display has no VGA: 16 and 32
 // bits only (QEMU won't show anything else).
-import { fbAddress, fbPalette, fbScreenHeight, fbScreenWidth, fbSetMode, print } from "jsos:intrinsics";
-import { refreshScreen, screen } from "../fb";
-import { registerDisplayAdapter } from "../display";
-import type { Mode } from "../display";
+import { fbPalette, print } from "jsos:intrinsics";
+import { bootFramebuffer, registerDisplayAdapter } from "../display";
+import type { Framebuffer, Mode } from "../display";
 import { type Device, type Driver, type DriverInstance, registerDriver } from "./device";
 import { pciBar } from "./pci";
 
@@ -76,7 +75,7 @@ const PLANAR_MEMORY = 256 * 1024;
 /** Bytes a row of `width` pixels at `bpp` bits takes in the device's memory (4: 8 pixels in 4 bytes, a plane each). */
 const rowBytes = (width: number, bpp: number): number => (bpp === 4 ? width / 2 : width * Math.ceil(bpp / 8));
 
-const bochsDriver: Driver = {
+export const bochsDriver: Driver = {
   name: "bochs-display",
   matches: [{ pci: { vendor: 0x1234, device: 0x1111 } }],
   probe(dev: Device): DriverInstance | null {
@@ -85,8 +84,9 @@ const bochsDriver: Driver = {
     const fb = pciBar(f, 0);
     if (fb === null || fb.kind !== "memory") return null;
     // The bootloader's screen, if any, must be this framebuffer.
-    const takeover = screen() !== null;
-    if (takeover && fbAddress() !== fb.address) return null;
+    const boot = bootFramebuffer();
+    const takeover = boot !== null;
+    if (boot !== null && boot.address !== fb.address) return null;
     if (!takeover && fb.size < WIDTH * HEIGHT * 4) return null;
     dev.pciEnable(false);
     const regs = dev.bar(2);
@@ -141,7 +141,8 @@ const bochsDriver: Driver = {
       out(ATTR, ATTR_SCREEN_ON);
     };
 
-    const set = (m: Mode): boolean => {
+    let now: Mode;
+    const set = (m: Mode): Framebuffer | null => {
       put(INDEX_ENABLE, 0);
       put(INDEX_XRES, m.width);
       put(INDEX_YRES, m.height);
@@ -151,34 +152,31 @@ const bochsDriver: Driver = {
       put(INDEX_X_OFFSET, 0);
       put(INDEX_Y_OFFSET, 0);
       put(INDEX_ENABLE, ENABLED | LFB_ENABLED);
-      if (get(INDEX_XRES) !== m.width || get(INDEX_YRES) !== m.height || get(INDEX_BPP) !== m.bpp) return false;
+      if (get(INDEX_XRES) !== m.width || get(INDEX_YRES) !== m.height || get(INDEX_BPP) !== m.bpp) return null;
       // VIRT_WIDTH may come back wider (the device rounds it up).
       const pitch = rowBytes(get(INDEX_VIRT_WIDTH), m.bpp);
-      if (!fbSetMode(fb.address, m.width, m.height, pitch, m.bpp)) return false;
       if (vga) loadPalette(m.bpp);
-      return true;
+      now = { ...m };
+      return { address: fb.address, pitch };
     };
 
-    let now: Mode;
-    if (takeover) {
+    let set0: Framebuffer | null = null;
+    if (boot !== null) {
       // Limine's mode stays (its depth as DISPI says, if it is a known one).
       const bpp = get(INDEX_BPP);
-      now = { width: fbScreenWidth(), height: fbScreenHeight(), bpp: depths.indexOf(bpp) >= 0 && get(INDEX_XRES) === fbScreenWidth() ? bpp : 32 };
+      now = { width: boot.width, height: boot.height, bpp: depths.indexOf(bpp) >= 0 && get(INDEX_XRES) === boot.width ? bpp : 32 };
     } else {
       now = { width: WIDTH, height: HEIGHT, bpp: 32 };
-      if (!set(now)) throw new Error("the mode didn't take");
-      refreshScreen();
+      set0 = set(now);
+      if (set0 === null) throw new Error("the mode didn't take");
     }
     if (!modes.some((m) => m.width === now.width && m.height === now.height && m.bpp === now.bpp)) {
       modes.push(now);
       modes.sort((a, b) => a.bpp - b.bpp || a.width * a.height - b.width * b.height);
     }
     const name = vga ? "Standard VGA (Bochs display)" : "Bochs display";
-    registerDisplayAdapter({ name, modes, set }, now);
-    const status = () => {
-      const s = screen();
-      return `${s ? s.width : 0}x${s ? s.height : 0} at 0x${fb.address.toString(16)}, ${fb.size >> 20} MiB`;
-    };
+    registerDisplayAdapter({ name, modes, set }, now, set0);
+    const status = () => `${now.width}x${now.height} at 0x${fb.address.toString(16)}, ${fb.size >> 20} MiB`;
     print(`bochs-display ${dev.name}: ${status()}${takeover ? " (the bootloader's)" : ""}`);
     return { status };
   },

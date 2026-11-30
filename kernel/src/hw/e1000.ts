@@ -24,7 +24,6 @@
 // frames: MSI, or INTx. It knows nothing of protocols: it's a Nic
 // (net/nic.ts) to whatever stack takes it.
 import { print } from "jsos:intrinsics";
-import { registerDriver } from "./device";
 import type { Device, Driver, DriverInstance } from "./device";
 import { dmaBarrier, dmaPages } from "./dma";
 import type { DmaBuffer } from "./dma";
@@ -330,7 +329,7 @@ class E1000 {
   }
 }
 
-const e1000Driver: Driver = {
+export const e1000Driver: Driver = {
   name: "e1000",
   matches: Object.keys(MODELS).map((id) => ({ pci: { vendor: 0x8086, device: Number(id) } })),
   probe(dev): DriverInstance | null {
@@ -345,7 +344,4 @@ const e1000Driver: Driver = {
   },
 };
 
-export function registerE1000(): void {
-  registerDriver(e1000Driver);
-}
 

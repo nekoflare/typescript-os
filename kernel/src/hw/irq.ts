@@ -12,9 +12,13 @@
 // onGic. The C entry disables an interrupt as it records it; dispatch
 // enables it again after the handlers (unless a driver masked it there).
 //
+// In a driver's agent (hw/agent.ts) the controllers are agent 0's: it
+// routes the agent's interrupts (an IrqRouter here asks it) and makes
+// their vectors the agent's (irqOwner), whose own dispatch then runs them.
+//
 //   const kbd = onIsaIrq(1, "keyboard", () => ps2.service());
 //   kbd.mask(); kbd.unmask(); kbd.free();
-import { gicEnable, gicInfo, gicLine, gicPend, irqController, irqEnable, irqLevel, irqTake, print } from "jsos:intrinsics";
+import { gicEnable, gicInfo, gicLine, gicPend, irqController, irqDone, irqEnable, irqLevel, irqTake, print } from "jsos:intrinsics";
 import { acpi } from "./acpi";
 import { fdt } from "./fdt";
 import type { Madt, Polarity, Trigger } from "./acpi";
@@ -59,7 +63,27 @@ type Entry = {
   /** aarch64: an INTID on the GIC (the vector), and whether a driver masked it (dispatch leaves it so). */
   gic: boolean;
   masked: boolean;
+  /** In a driver's agent: agent 0 routed it (and masks and frees it at the controller). */
+  remote: boolean;
 };
+
+/** A driver's agent's way to its interrupts: agent 0's (hw/agent.ts). */
+export type IrqRouter = {
+  /** Whether agent 0 has interrupts running. */
+  running: boolean;
+  /** Routes an interrupt as the firmware described it, for this agent: its vector. */
+  route(irq: Irq, name: string, source: string): number;
+  /** A message-signalled interrupt for PCI function `device` (a path), from its host's controller. */
+  msi(device: string, name: string, source: string): { vector: number; address: number; data: number };
+  mask(vector: number, masked: boolean): void;
+  free(vector: number): void;
+};
+let router: IrqRouter | null = null;
+
+/** In a driver's agent: interrupts are routed through `r` from now on. */
+export function setIrqRouter(r: IrqRouter): void {
+  router = r;
+}
 
 /** What a message-signalled interrupt's Line does at the device. */
 export type MsiOps = { mask(masked: boolean): void; release(): void };
@@ -71,6 +95,7 @@ const entries: (Entry | undefined)[] = [];
 let unexpected = 0;
 
 function line(e: Entry, handler: () => void): Line {
+  if (e.remote) return remoteLine(e, handler);
   return {
     vector: e.vector,
     name: e.name,
@@ -103,13 +128,52 @@ function line(e: Entry, handler: () => void): Line {
   };
 }
 
+function remoteLine(e: Entry, handler: () => void): Line {
+  const r = router!;
+  const mask = (masked: boolean): void => {
+    if (e.msi) e.msi.mask(masked);
+    else r.mask(e.vector, masked);
+    e.masked = masked;
+  };
+  return {
+    vector: e.vector,
+    name: e.name,
+    source: e.source,
+    count: () => e.count,
+    mask: () => mask(true),
+    unmask: () => mask(false),
+    free: () => {
+      const i = e.handlers.indexOf(handler);
+      if (i >= 0) e.handlers.splice(i, 1);
+      if (e.handlers.length) return;
+      if (e.msi) e.msi.release();
+      r.free(e.vector);
+      entries[e.vector] = undefined;
+    },
+  };
+}
+
+/** In a driver's agent: a vector agent 0 gave it, for `handler` (shared with what has it already). */
+function remoteClaim(vector: number, name: string, source: string, msi: MsiOps | null, handler: () => void): Line {
+  const had = entries[vector];
+  if (had !== undefined && had.remote && msi === null) {
+    had.handlers.push(handler);
+    had.name += ", " + name;
+    return line(had, handler);
+  }
+  const e = claim(vector, name, source, handler);
+  e.remote = true;
+  e.msi = msi;
+  return line(e, handler);
+}
+
 function freeVector(): number {
   for (let v = FIRST_VECTOR; v <= LAST_VECTOR; v++) if (entries[v] === undefined) return v;
   throw new Error("out of interrupt vectors");
 }
 
 function claim(vector: number, name: string, source: string, handler: () => void): Entry {
-  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false, msi: null, gic: false, masked: false };
+  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false, msi: null, gic: false, masked: false, remote: false };
   entries[vector] = e;
   return e;
 }
@@ -119,7 +183,7 @@ let gic: { version: number; lines: number; path: string | null } | null = null;
 
 /** Whether interrupts are running (startInterrupts found an APIC, or startGic a GIC). */
 export function interruptsRunning(): boolean {
-  return lapic !== null || gic !== null;
+  return router !== null ? router.running : lapic !== null || gic !== null;
 }
 
 /**
@@ -221,6 +285,7 @@ export function onGsi(gsi: number, trigger: Trigger, polarity: Polarity, name: s
  */
 export function onMsi(name: string, source: string, ops: MsiOps, handler: () => void): { line: Line; address: number; data: number } {
   if (lapic === null) throw new Error("interrupts aren't running");
+  if (router !== null) throw new Error("a driver's agent's MSIs are its device's host's (hw/agent.ts)");
   const e = claim(freeVector(), name, source, handler);
   e.msi = ops;
   // Destination ID in bits 19:12, physical mode, no redirection hint.
@@ -241,6 +306,7 @@ export function onIsaIrq(irq: number, name: string, handler: () => void): Line {
  * Throws for what there's no controller driver for yet (device trees').
  */
 export function requestIrq(irq: Irq, name: string, source: string, handler: () => void): Line {
+  if (router !== null) return remoteClaim(router.route(irq, name, source), name, source, null, handler);
   if (irq.type === "isa") {
     const o = madt ? madt.overrides.find((x) => x.source === irq.irq) : undefined;
     const gsi = o ? o.gsi : irq.irq;
@@ -254,9 +320,25 @@ export function requestIrq(irq: Irq, name: string, source: string, handler: () =
   throw new Error(irq.why);
 }
 
-/** Runs the handlers of the interrupts that arrived (the event loop calls it). */
-export function dispatch(): void {
+/**
+ * In a driver's agent: a message-signalled interrupt agent 0 routed for
+ * PCI function `device` (a path), as its host's MsiController gives one.
+ */
+export function remoteMsi(device: string, name: string, source: string, ops: MsiOps, handler: () => void): { line: Line; address: number; data: number } {
+  if (router === null) throw new Error("not in a driver's agent");
+  const m = router.msi(device, name, source);
+  return { line: remoteClaim(m.vector, name, source, ops, handler), address: m.address, data: m.data };
+}
+
+/**
+ * Runs the handlers of the interrupts that arrived (the event loop calls
+ * it), this agent's: then a line the entry held off (a level-triggered
+ * IOAPIC pin, a GIC interrupt) may interrupt again, unless a driver masked it.
+ */
+export function dispatch(): boolean {
+  let any = false;
   for (let v = irqTake(); v >= 0; v = irqTake()) {
+    any = true;
     const e = entries[v];
     if (e === undefined) {
       if (v < PIC_VECTORS || v >= PIC_VECTORS + 16) unexpected++;
@@ -270,9 +352,22 @@ export function dispatch(): void {
         print(`interrupt handler ${e.name} threw: ${err}`);
       }
     }
-    if (e.level && e.chip && entries[v] === e) e.chip.mask(e.pin, false);
-    if (__JSOS_ARCH__ === "aarch64" && e.gic && !e.masked && entries[v] === e) gicEnable(v, true);
+    if (entries[v] === e && !e.masked && (e.remote || (e.level && e.chip) || e.gic)) irqDone(v);
   }
+  return any;
+}
+
+/** Agent 0: how often a driver's agent ran vector `v`'s handlers (it says). */
+export function setCount(v: number, count: number): void {
+  const e = entries[v];
+  if (e !== undefined) e.count = count;
+}
+
+/** In a driver's agent: [vector, how often its handlers ran] for each of its own. */
+export function counts(): [number, number][] {
+  const out: [number, number][] = [];
+  for (const e of entries) if (e !== undefined && e.remote) out.push([e.vector, e.count]);
+  return out;
 }
 
 /**
