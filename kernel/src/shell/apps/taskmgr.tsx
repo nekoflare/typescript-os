@@ -574,7 +574,8 @@ function Networking({ d }: { d: Data }) {
     const u = d.s.net.get(n.name)?.util ?? [];
     return u.length ? u[u.length - 1] : 0;
   };
-  // The adapter the panels describe: the one selected in the list, else the first.
+  // The adapter the panels describe: the one selected in the list, else the
+  // first. Nothing is highlighted until a row is clicked, as in Windows.
   const nic = nics.find((n) => n.name === sel) ?? nics[0];
   const iface = allIfaces().find((i) => i.nic === nic) ?? null;
   const ns = d.s.net.get(nic.name);
@@ -587,7 +588,7 @@ function Networking({ d }: { d: Data }) {
         const max = scaleFor(util);
         const axis: Style = { fontSize: 11, color: C.text };
         return (
-          <Group key={n.name} label={connectionName(i)} style={{ flexGrow: 1, flexBasis: 0, minHeight: 60 }}>
+          <Group key={n.name} label={connectionName(i)} style={{ flexGrow: 1, flexBasis: 0, minHeight: 40 }}>
             <View style={{ flexDirection: "row", flexGrow: 1, gap: 4 }}>
               {/* The scale, top, middle and bottom, as Windows labels the graph. */}
               <View style={{ width: 34, justifyContent: "space-between", alignItems: "end" }}>
@@ -600,7 +601,8 @@ function Networking({ d }: { d: Data }) {
           </Group>
         );
       })}
-      <View style={{ height: 18 + 17 * nics.length + 4 }}>
+      {/* The list and the panels keep their height in a short window: the graphs give it up. */}
+      <View style={{ height: 18 + 17 * nics.length + 4, flexShrink: 0 }}>
         <ListView
           testID="tm-net"
           columns={[
@@ -613,11 +615,11 @@ function Networking({ d }: { d: Data }) {
             key: n.name,
             cells: [connectionName(i), formatUtil(utilNow(n)), n.link ? formatSpeed(linkBps(n)) : "", n.link ? "Connected" : "Disconnected"],
           }))}
-          selected={nic.name}
+          selected={sel}
           onSelect={setSel}
         />
       </View>
-      <Group label={`${nic.describe()} (${nic.name})`}>
+      <Group label={`${nic.describe()} (${nic.name})`} style={{ flexShrink: 0 }}>
         <Figure testID="tm-net-mac" label="Physical Address" value={formatMac(nic.mac).toUpperCase().split(":").join("-")} />
         <Figure testID="tm-net-ip" label="IP Address" value={configured ? `${formatIp(iface.ip)} / ${formatIp(maskOf(iface.prefix))}` : "(none)"} />
         <Figure label="Default Gateway" value={configured && iface.gateway ? formatIp(iface.gateway) : "(none)"} />
@@ -625,7 +627,7 @@ function Networking({ d }: { d: Data }) {
         <Figure label="Configuration" value={iface === null ? "Not bound" : iface.how || (configured ? "Static" : "(none)")} />
         <Figure label="MTU" value={`${grouped(nic.mtu)} bytes`} />
       </Group>
-      <Group label="Activity">
+      <Group label="Activity" style={{ flexShrink: 0 }}>
         <ActivityRow head label="" sent="Sent" received="Received" />
         <ActivityRow label="Bytes" sent={grouped(st.txBytes)} received={grouped(st.rxBytes)} />
         <ActivityRow label="Packets" sent={grouped(st.txPackets)} received={grouped(st.rxPackets)} />
