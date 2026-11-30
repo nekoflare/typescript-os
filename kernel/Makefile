@@ -504,8 +504,8 @@ $(B)/test-disk.img: FORCE $(DESKTOP_FILES)
 	$(call make_disk,$@)
 	$(call desktop_folder,$@)
 
-# The FAT driver on the host: random operations against a model on FAT12,
-# 16 and 32 images, fsck.fat after each (SEED=n OPS=n; needs mtools too).
+# The filesystem drivers on the host: random operations against a model on FAT12,
+# 16 and 32 and ext2 images, fsck.fat or e2fsck after each (SEED=n OPS=n; needs mtools too).
 fstest:
 	node tools/fstest.mjs $(or $(SEED),1) $(or $(OPS),1500)
 
@@ -539,7 +539,7 @@ ifneq ($(TEST_DISK),)
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/A long file name.txt" | grep -qx "written by JSOS"
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/Read Me.txt" | grep -qx "short"
 endif
-	@# The FAT driver on the host, briefly (make fstest for more).
+	@# The filesystem drivers on the host, briefly (make fstest for more).
 	node tools/fstest.mjs 1 500 > $(B)/fstest.txt || { cat $(B)/fstest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
