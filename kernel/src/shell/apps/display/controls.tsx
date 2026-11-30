@@ -60,7 +60,7 @@ export function ComboBox({ items, value, onChange, width, disabled, testID, rend
   return (
     <View
       testID={testID}
-      style={{ width, height: 21, flexShrink: 0, flexDirection: "row", backgroundColor: disabled ? FACE : WHITE, bevel: "sunken", padding: 2 }}
+      style={{ width, height: 21, flexShrink: 0, flexDirection: "row", backgroundColor: disabled ? FACE : WHITE, bevel: "sunken" }}
       onMouseDown={toggle}
       onKeyDown={(e) => {
         if (disabled) return;
@@ -70,11 +70,16 @@ export function ComboBox({ items, value, onChange, width, disabled, testID, rend
         onChange(Math.max(0, Math.min(items.length - 1, value + step)));
       }}
     >
-      <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", paddingLeft: 1, marginRight: 1 }}>
+      <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: "row", alignItems: "center", paddingLeft: 3, marginRight: 1 }}>
         {render ? render(value, false) : <Text numberOfLines={1} style={{ fontSize: FONT, color: disabled ? SHADOW : BLACK }}>{text}</Text>}
       </View>
-      <View style={{ width: 16, height: 17, backgroundColor: FACE, bevel: list !== null ? "status" : "raised", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-        <View style={list !== null ? { marginLeft: 1, marginTop: 1 } : undefined}>
+      {/* The 16x17 button fills the field inside its sunken edge, flush on the top,
+          right and bottom, as in Windows 95. The 7x4 arrow sits at (4, 6) in it, as
+          Windows puts it, one further down and right while pressed; centering it
+          rounded the half pixels the other way. Margins are inside the bevel: 2
+          pixels raised, 1 pressed. */}
+      <View style={{ width: 16, height: 17, backgroundColor: FACE, bevel: list !== null ? "status" : "raised", alignItems: "flex-start", flexShrink: 0 }}>
+        <View style={{ marginLeft: list !== null ? 4 : 2, marginTop: list !== null ? 6 : 4 }}>
           <Pixels img={disabled ? COMBO_ARROW_OFF : COMBO_ARROW} />
         </View>
       </View>
