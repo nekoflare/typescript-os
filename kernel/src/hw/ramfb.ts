@@ -7,7 +7,8 @@
 // Linux protocol. (Booted by edk2 and Limine, ramfb is already the GOP
 // framebuffer Limine reports, and this finds a screen and does nothing.)
 import { fbAttach } from "jsos:intrinsics";
-import { refreshScreen, screen } from "../fb";
+import { screenAttached } from "../display";
+import { screen } from "../fb";
 import { dmaChunk, dmaPages } from "./dma";
 import { fwCfg } from "./fwcfg";
 
@@ -33,6 +34,6 @@ export function startRamfb(width: number, height: number): string | null {
   v.setUint32(24, stride);
   fw.write(file, cfg, CONFIG_BYTES);
   if (!fbAttach(pixels.phys, width, height, stride)) return "ramfb: the screen is taken";
-  refreshScreen();
+  screenAttached();
   return `ramfb: ${width}x${height} XRGB8888 at 0x${pixels.phys.toString(16)}`;
 }

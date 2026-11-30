@@ -33,6 +33,12 @@ const fallback = (): Mode => {
 
 export const useDisplay = create<DisplayState>()(() => ({ mode: fallback(), adapter: null }));
 
+/** There's a screen now, where there was none when this started: a driver without modes attached it. */
+export function screenAttached(): void {
+  refreshScreen();
+  useDisplay.setState({ mode: fallback() });
+}
+
 /** A driver that can set modes, in mode `now`. */
 export function registerDisplayAdapter(a: DisplayAdapter, now: Mode): void {
   useDisplay.setState({ adapter: a, mode: now });
