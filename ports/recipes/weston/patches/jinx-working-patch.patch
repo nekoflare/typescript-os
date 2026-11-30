@@ -1,0 +1,817 @@
+diff --git weston-clean/clients/calibrator.c weston-workdir/clients/calibrator.c
+index b98a676..2711124 100644
+--- weston-clean/clients/calibrator.c
++++ weston-workdir/clients/calibrator.c
+@@ -34,7 +34,7 @@
+ #include <getopt.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ 
+ #include "window.h"
+diff --git weston-clean/clients/clickdot.c weston-workdir/clients/clickdot.c
+index 4a946df..2821d3e 100644
+--- weston-clean/clients/clickdot.c
++++ weston-workdir/clients/clickdot.c
+@@ -36,7 +36,7 @@
+ #include <time.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ 
+ #include "window.h"
+diff --git weston-clean/clients/cliptest.c weston-workdir/clients/cliptest.c
+index bdff3db..b7c09f4 100644
+--- weston-clean/clients/cliptest.c
++++ weston-workdir/clients/cliptest.c
+@@ -51,7 +51,7 @@
+ #include <assert.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ 
+ #include "libweston/matrix.h"
+diff --git weston-clean/clients/constraints.c weston-workdir/clients/constraints.c
+index e53389f..6df049b 100644
+--- weston-clean/clients/constraints.c
++++ weston-workdir/clients/constraints.c
+@@ -27,7 +27,7 @@
+ #include <stdbool.h>
+ #include <getopt.h>
+ #include <sys/mman.h>
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-cursor.h>
+ 
+ #include "shared/helpers.h"
+diff --git weston-clean/clients/content_protection.c weston-workdir/clients/content_protection.c
+index 6a5c63c..77f4cc9 100644
+--- weston-clean/clients/content_protection.c
++++ weston-workdir/clients/content_protection.c
+@@ -32,7 +32,7 @@
+ #include <cairo.h>
+ #include <sys/time.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ #include "weston-content-protection-client-protocol.h"
+ #include "window.h"
+diff --git weston-clean/clients/desktop-shell.c weston-workdir/clients/desktop-shell.c
+index 0722e95..de36fd3 100644
+--- weston-clean/clients/desktop-shell.c
++++ weston-workdir/clients/desktop-shell.c
+@@ -34,7 +34,7 @@
+ #include <math.h>
+ #include <cairo.h>
+ #include <sys/wait.h>
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <libgen.h>
+ #include <ctype.h>
+ #include <time.h>
+diff --git weston-clean/clients/dnd.c weston-workdir/clients/dnd.c
+index 1475a64..fa82185 100644
+--- weston-clean/clients/dnd.c
++++ weston-workdir/clients/dnd.c
+@@ -33,7 +33,6 @@
+ #include <math.h>
+ #include <sys/time.h>
+ #include <cairo.h>
+-#include <sys/epoll.h>
+ #include <stdbool.h>
+ #include <errno.h>
+ 
+diff --git weston-clean/clients/editor.c weston-workdir/clients/editor.c
+index ed67fd1..bdb4396 100644
+--- weston-clean/clients/editor.c
++++ weston-workdir/clients/editor.c
+@@ -33,7 +33,7 @@
+ #include <stdbool.h>
+ #include <unistd.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <cairo.h>
+ 
+ #include <pango/pangocairo.h>
+diff --git weston-clean/clients/flower.c weston-workdir/clients/flower.c
+index 3676c40..065027d 100644
+--- weston-clean/clients/flower.c
++++ weston-workdir/clients/flower.c
+@@ -33,7 +33,7 @@
+ #include <errno.h>
+ #include <sys/time.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ #include "window.h"
+ 
+diff --git weston-clean/clients/fullscreen.c weston-workdir/clients/fullscreen.c
+index 5b3c906..8238ccc 100644
+--- weston-clean/clients/fullscreen.c
++++ weston-workdir/clients/fullscreen.c
+@@ -33,7 +33,7 @@
+ #include <errno.h>
+ #include <cairo.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ #include "window.h"
+ #include <libweston/zalloc.h>
+diff --git weston-clean/clients/image.c weston-workdir/clients/image.c
+index b48d7f4..269b6fd 100644
+--- weston-clean/clients/image.c
++++ weston-workdir/clients/image.c
+@@ -37,7 +37,7 @@
+ #include <cairo.h>
+ #include <assert.h>
+ #include <errno.h>
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include <wayland-client.h>
+ 
+diff --git weston-clean/clients/ivi-shell-user-interface.c weston-workdir/clients/ivi-shell-user-interface.c
+index 2bf164e..9441fe2 100644
+--- weston-clean/clients/ivi-shell-user-interface.c
++++ weston-workdir/clients/ivi-shell-user-interface.c
+@@ -29,7 +29,7 @@
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <string.h>
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <assert.h>
+ #include <fcntl.h>
+ #include <signal.h>
+diff --git weston-clean/clients/keyboard.c weston-workdir/clients/keyboard.c
+index 49b94ba..a3a6b53 100644
+--- weston-clean/clients/keyboard.c
++++ weston-workdir/clients/keyboard.c
+@@ -31,7 +31,7 @@
+ #include <string.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <cairo.h>
+ 
+ #include "window.h"
+diff --git weston-clean/clients/resizor.c weston-workdir/clients/resizor.c
+index 3caad55..c0734d2 100644
+--- weston-clean/clients/resizor.c
++++ weston-workdir/clients/resizor.c
+@@ -33,7 +33,7 @@
+ #include <assert.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ 
+ #include "window.h"
+diff --git weston-clean/clients/scaler.c weston-workdir/clients/scaler.c
+index 3948fa2..7d2f3f0 100644
+--- weston-clean/clients/scaler.c
++++ weston-workdir/clients/scaler.c
+@@ -29,9 +29,10 @@
+ #include <string.h>
+ #include <assert.h>
+ #include <errno.h>
++#include <sys/time.h>
+ #include <cairo.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include "window.h"
+ #include "viewporter-client-protocol.h"
+diff --git weston-clean/clients/simple-dmabuf-v4l.c weston-workdir/clients/simple-dmabuf-v4l.c
+index 8ed3a0b..e8b0617 100644
+--- weston-clean/clients/simple-dmabuf-v4l.c
++++ weston-workdir/clients/simple-dmabuf-v4l.c
+@@ -42,7 +42,7 @@
+ #include <fcntl.h>
+ #include <errno.h>
+ #include <linux/videodev2.h>
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include <wayland-client.h>
+ #include <wayland-cursor.h>
+diff --git weston-clean/clients/simple-egl.c weston-workdir/clients/simple-egl.c
+index a9ab3c1..a0210bf 100644
+--- weston-clean/clients/simple-egl.c
++++ weston-workdir/clients/simple-egl.c
+@@ -32,7 +32,7 @@
+ #include <assert.h>
+ #include <signal.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include <wayland-client.h>
+ #include <wayland-egl.h>
+diff --git weston-clean/clients/simple-im.c weston-workdir/clients/simple-im.c
+index a9ed27f..76b4c3b 100644
+--- weston-clean/clients/simple-im.c
++++ weston-workdir/clients/simple-im.c
+@@ -32,7 +32,7 @@
+ #include <sys/mman.h>
+ #include <signal.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include "window.h"
+ #include "input-method-unstable-v1-client-protocol.h"
+diff --git weston-clean/clients/simple-shm.c weston-workdir/clients/simple-shm.c
+index 534acfa..fee8128 100644
+--- weston-clean/clients/simple-shm.c
++++ weston-workdir/clients/simple-shm.c
+@@ -36,7 +36,7 @@
+ #include <errno.h>
+ #include <assert.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include <wayland-client.h>
+ #include "shared/os-compatibility.h"
+diff --git weston-clean/clients/simple-timing.c weston-workdir/clients/simple-timing.c
+index ed5b6ea..dfd262d 100644
+--- weston-clean/clients/simple-timing.c
++++ weston-workdir/clients/simple-timing.c
+@@ -37,7 +37,7 @@
+ #include <errno.h>
+ #include <assert.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include <wayland-client.h>
+ #include "shared/os-compatibility.h"
+diff --git weston-clean/clients/simple-vulkan.c weston-workdir/clients/simple-vulkan.c
+index f9ea9f8..36432a2 100644
+--- weston-clean/clients/simple-vulkan.c
++++ weston-workdir/clients/simple-vulkan.c
+@@ -38,7 +38,7 @@
+ #include <assert.h>
+ #include <signal.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include <wayland-client.h>
+ #include <wayland-cursor.h>
+diff --git weston-clean/clients/stacking.c weston-workdir/clients/stacking.c
+index 6802559..334cd8b 100644
+--- weston-clean/clients/stacking.c
++++ weston-workdir/clients/stacking.c
+@@ -31,7 +31,7 @@
+ #include <stdbool.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <cairo.h>
+ #include <wayland-util.h>
+ 
+diff --git weston-clean/clients/subsurfaces.c weston-workdir/clients/subsurfaces.c
+index 530ee19..3e50d44 100644
+--- weston-clean/clients/subsurfaces.c
++++ weston-workdir/clients/subsurfaces.c
+@@ -34,7 +34,7 @@
+ #include <assert.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ 
+ #include <wayland-egl.h>
+diff --git weston-clean/clients/tablet.c weston-workdir/clients/tablet.c
+index 112fc4b..c1f5836 100644
+--- weston-clean/clients/tablet.c
++++ weston-workdir/clients/tablet.c
+@@ -30,7 +30,7 @@
+ #include <assert.h>
+ #include <stdbool.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ 
+ #include "window.h"
+diff --git weston-clean/clients/terminal.c weston-workdir/clients/terminal.c
+index beeea4b..670ca52 100644
+--- weston-clean/clients/terminal.c
++++ weston-workdir/clients/terminal.c
+@@ -34,14 +34,14 @@
+ #include <math.h>
+ #include <time.h>
+ #include <pty.h>
++#include <sys/ioctl.h>
+ #include <ctype.h>
+ #include <cairo.h>
+-#include <sys/epoll.h>
+ #include <wchar.h>
+ #include <locale.h>
+ #include <errno.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include <wayland-client.h>
+ 
+diff --git weston-clean/clients/transformed.c weston-workdir/clients/transformed.c
+index 1c1b9e9..daccac5 100644
+--- weston-clean/clients/transformed.c
++++ weston-workdir/clients/transformed.c
+@@ -32,7 +32,7 @@
+ #include <errno.h>
+ #include <cairo.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ #include "window.h"
+ 
+diff --git weston-clean/clients/window.c weston-workdir/clients/window.c
+index 90440c1..d6036b6 100644
+--- weston-clean/clients/window.c
++++ weston-workdir/clients/window.c
+@@ -38,8 +38,6 @@
+ #include <time.h>
+ #include <cairo.h>
+ #include <sys/mman.h>
+-#include <sys/epoll.h>
+-#include <sys/timerfd.h>
+ #include <stdbool.h>
+ 
+ 
+@@ -47,7 +45,7 @@
+ #include <xkbcommon/xkbcommon-compose.h>
+ #include <wayland-cursor.h>
+ 
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ #include <wayland-client.h>
+ #include "shared/cairo-util.h"
+ #include "shared/helpers.h"
+@@ -105,7 +103,8 @@ struct display {
+ 	uint32_t display_fd_events;
+ 	struct task display_task;
+ 
+-	int epoll_fd;
++	struct wl_array watches;
++	struct wl_list timer_list;
+ 	struct wl_list deferred_list;
+ 
+ 	int running;
+@@ -6907,12 +6906,27 @@ init_dummy_surface(struct display *display)
+ 	display->dummy_surface_data = data;
+ }
+ 
++struct watch {
++	int fd;
++	uint32_t events;
++	struct task *task;
++};
++
++static void
++display_rewatch_fd(struct display *display, int fd, uint32_t events)
++{
++	struct watch *w;
++
++	wl_array_for_each(w, &display->watches)
++		if (w->fd == fd)
++			w->events = events;
++}
++
+ static void
+ handle_display_data(struct task *task, uint32_t events)
+ {
+ 	struct display *display =
+ 		container_of(task, struct display, display_task);
+-	struct epoll_event ep;
+ 	int ret;
+ 
+ 	display->display_fd_events = events;
+@@ -6934,10 +6948,8 @@ handle_display_data(struct task *task, uint32_t events)
+ 	if (events & EPOLLOUT) {
+ 		ret = wl_display_flush(display->display);
+ 		if (ret == 0) {
+-			ep.events = EPOLLIN | EPOLLERR | EPOLLHUP;
+-			ep.data.ptr = &display->display_task;
+-			epoll_ctl(display->epoll_fd, EPOLL_CTL_MOD,
+-				  display->display_fd, &ep);
++			display_rewatch_fd(display, display->display_fd,
++					   EPOLLIN | EPOLLERR | EPOLLHUP);
+ 		} else if (ret == -1 && errno != EAGAIN) {
+ 			display_exit(display);
+ 			return;
+@@ -6983,7 +6995,8 @@ display_create(int *argc, char *argv[])
+ 		return NULL;
+ 	}
+ 
+-	d->epoll_fd = os_epoll_create_cloexec();
++	wl_array_init(&d->watches);
++	wl_list_init(&d->timer_list);
+ 	d->display_fd = wl_display_get_fd(d->display);
+ 	d->display_task.run = handle_display_data;
+ 	display_watch_fd(d, d->display_fd, EPOLLIN | EPOLLERR | EPOLLHUP,
+@@ -7093,7 +7106,7 @@ display_destroy(struct display *display)
+ 		wl_compositor_destroy(display->compositor);
+ 	wl_registry_destroy(display->registry);
+ 
+-	close(display->epoll_fd);
++	wl_array_release(&display->watches);
+ 
+ 	if (!(display->display_fd_events & EPOLLERR) &&
+ 	    !(display->display_fd_events & EPOLLHUP))
+@@ -7178,17 +7191,82 @@ void
+ display_watch_fd(struct display *display,
+ 		 int fd, uint32_t events, struct task *task)
+ {
+-	struct epoll_event ep;
++	struct watch *w = wl_array_add(&display->watches, sizeof *w);
+ 
+-	ep.events = events;
+-	ep.data.ptr = task;
+-	epoll_ctl(display->epoll_fd, EPOLL_CTL_ADD, fd, &ep);
++	w->fd = fd;
++	w->events = events;
++	w->task = task;
+ }
+ 
+ void
+ display_unwatch_fd(struct display *display, int fd)
+ {
+-	epoll_ctl(display->epoll_fd, EPOLL_CTL_DEL, fd, NULL);
++	struct watch *w = display->watches.data;
++	size_t i, count = display->watches.size / sizeof *w;
++
++	for (i = 0; i < count && w[i].fd != fd; i++)
++		;
++	if (i == count)
++		return;
++	memmove(w + i, w + i + 1, (count - i - 1) * sizeof *w);
++	display->watches.size -= sizeof *w;
++}
++
++/* How long until the next timer fires (milliseconds; -1: there is none). */
++static int
++timers_timeout(struct display *display)
++{
++	struct toytimer *tt;
++	struct timespec now;
++	int64_t ms, least = -1;
++
++	wl_list_for_each(tt, &display->timer_list, link) {
++		if (!tt->armed)
++			continue;
++		clock_gettime(tt->clock, &now);
++		ms = (tt->next.tv_sec - now.tv_sec) * 1000 +
++		     (tt->next.tv_nsec - now.tv_nsec + 999999) / 1000000;
++		if (ms < 0)
++			ms = 0;
++		if (least < 0 || ms < least)
++			least = ms;
++	}
++	return least > 1000000 ? 1000000 : least;
++}
++
++static void
++run_timers(struct display *display)
++{
++	struct toytimer *tt;
++	struct timespec now;
++	bool fired;
++
++	/* (A callback may change the list.) */
++	do {
++		fired = false;
++		wl_list_for_each(tt, &display->timer_list, link) {
++			if (!tt->armed)
++				continue;
++			clock_gettime(tt->clock, &now);
++			if (now.tv_sec < tt->next.tv_sec ||
++			    (now.tv_sec == tt->next.tv_sec &&
++			     now.tv_nsec < tt->next.tv_nsec))
++				continue;
++			tt->armed = tt->interval.tv_sec || tt->interval.tv_nsec;
++			if (tt->armed) {
++				tt->next = now;
++				tt->next.tv_sec += tt->interval.tv_sec;
++				tt->next.tv_nsec += tt->interval.tv_nsec;
++				if (tt->next.tv_nsec >= 1000000000) {
++					tt->next.tv_sec++;
++					tt->next.tv_nsec -= 1000000000;
++				}
++			}
++			fired = true;
++			tt->callback(tt);
++			break;
++		}
++	} while (fired);
+ }
+ 
+ static void
+@@ -7207,8 +7285,8 @@ run_deferred_tasks(struct display *display)
+ void
+ display_run(struct display *display)
+ {
+-	struct task *task;
+-	struct epoll_event ep[16];
++	struct pollfd fds[64];
++	struct watch *w;
+ 	int i, count, ret;
+ 
+ 	display->running = 1;
+@@ -7249,26 +7327,37 @@ display_run(struct display *display)
+ 
+ 		ret = wl_display_flush(display->display);
+ 		if (ret < 0 && errno == EAGAIN) {
+-			ep[0].events =
+-				EPOLLIN | EPOLLOUT | EPOLLERR | EPOLLHUP;
+-			ep[0].data.ptr = &display->display_task;
+-
+-			epoll_ctl(display->epoll_fd, EPOLL_CTL_MOD,
+-				  display->display_fd, &ep[0]);
++			display_rewatch_fd(display, display->display_fd,
++					   EPOLLIN | EPOLLOUT | EPOLLERR |
++					   EPOLLHUP);
+ 		} else if (ret < 0) {
+ 			wl_display_cancel_read(display->display);
+ 			break;
+ 		}
+ 
+-		count = epoll_wait(display->epoll_fd,
+-				   ep, ARRAY_LENGTH(ep), -1);
++		count = 0;
++		wl_array_for_each(w, &display->watches) {
++			if (count == ARRAY_LENGTH(fds))
++				break;
++			fds[count].fd = w->fd;
++			fds[count++].events = w->events;
++		}
++		ret = poll(fds, count, timers_timeout(display));
+ 		display->display_fd_was_read = false;
+-		for (i = 0; i < count; i++) {
+-			task = ep[i].data.ptr;
+-			task->run(task, ep[i].events);
++		for (i = 0; ret > 0 && i < count; i++) {
++			if (!fds[i].revents)
++				continue;
++			/* If it's still watched, after what ran before it. */
++			wl_array_for_each(w, &display->watches) {
++				if (w->fd != fds[i].fd)
++					continue;
++				w->task->run(w->task, fds[i].revents);
++				break;
++			}
+ 		}
+ 		if (!display->display_fd_was_read)
+ 			wl_display_cancel_read(display->display);
++		run_timers(display);
+ 	}
+ }
+ 
+@@ -7329,69 +7418,37 @@ keysym_modifiers_get_mask(struct wl_array *modifiers_map,
+ 	return 1 << index;
+ }
+ 
+-static void
+-toytimer_fire(struct task *tsk, uint32_t events)
+-{
+-	uint64_t e;
+-	struct toytimer *tt;
+-
+-	tt = container_of(tsk, struct toytimer, tsk);
+-
+-	if (events != EPOLLIN)
+-		fprintf(stderr, "unexpected timerfd events %x\n", events);
+-
+-	if (!(events & EPOLLIN))
+-		return;
+-
+-	if (read(tt->fd, &e, sizeof e) != sizeof e) {
+-		/* If we change the timer between the fd becoming
+-		 * readable and getting here, there'll be nothing to
+-		 * read and we get EAGAIN. */
+-		if (errno != EAGAIN)
+-			fprintf(stderr, "timer read failed: %s\n",
+-				strerror(errno));
+-		return;
+-	}
+-
+-	tt->callback(tt);
+-}
+-
+ void
+ toytimer_init(struct toytimer *tt, clockid_t clock, struct display *display,
+ 	      toytimer_cb callback)
+ {
+ 	memset(tt, 0, sizeof *tt);
+ 
+-	tt->fd = timerfd_create(clock, TFD_CLOEXEC | TFD_NONBLOCK);
+-	if (tt->fd == -1) {
+-		fprintf(stderr, "creating timer failed: %s\n",
+-			strerror(errno));
+-		abort();
+-	}
+-
++	tt->clock = clock;
+ 	tt->display = display;
+ 	tt->callback = callback;
+-	tt->tsk.run = toytimer_fire;
+-	display_watch_fd(display, tt->fd, EPOLLIN, &tt->tsk);
++	wl_list_insert(&display->timer_list, &tt->link);
+ }
+ 
+ void
+ toytimer_fini(struct toytimer *tt)
+ {
+-	display_unwatch_fd(tt->display, tt->fd);
+-	close(tt->fd);
+-	tt->fd = -1;
++	wl_list_remove(&tt->link);
++	wl_list_init(&tt->link);
++	tt->armed = false;
+ }
+ 
+ void
+ toytimer_arm(struct toytimer *tt, const struct itimerspec *its)
+ {
+-	int ret;
+-
+-	ret = timerfd_settime(tt->fd, 0, its, NULL);
+-	if (ret < 0) {
+-		fprintf(stderr, "timer setup failed: %s\n", strerror(errno));
+-		abort();
++	tt->armed = its->it_value.tv_sec || its->it_value.tv_nsec;
++	tt->interval = its->it_interval;
++	clock_gettime(tt->clock, &tt->next);
++	tt->next.tv_sec += its->it_value.tv_sec;
++	tt->next.tv_nsec += its->it_value.tv_nsec;
++	if (tt->next.tv_nsec >= 1000000000) {
++		tt->next.tv_sec++;
++		tt->next.tv_nsec -= 1000000000;
+ 	}
+ }
+ 
+diff --git weston-clean/clients/window.h weston-workdir/clients/window.h
+index 8b3d9d1..04780f7 100644
+--- weston-clean/clients/window.h
++++ weston-workdir/clients/window.h
+@@ -26,6 +26,8 @@
+ 
+ #include "config.h"
+ 
++#include <poll.h>
++#include <stdbool.h>
+ #include <stdint.h>
+ #include <time.h>
+ #include <xkbcommon/xkbcommon.h>
+@@ -35,6 +37,12 @@
+ #include <libweston/zalloc.h>
+ #include "shared/platform.h"
+ 
++/* What file descriptors are watched for, and found to be. */
++#define EPOLLIN POLLIN
++#define EPOLLOUT POLLOUT
++#define EPOLLERR POLLERR
++#define EPOLLHUP POLLHUP
++
+ struct window;
+ struct widget;
+ struct display;
+@@ -832,8 +840,11 @@ typedef void (*toytimer_cb)(struct toytimer *);
+ 
+ struct toytimer {
+ 	struct display *display;
+-	struct task tsk;
+-	int fd;
++	struct wl_list link;
++	clockid_t clock;
++	bool armed;
++	struct timespec next;
++	struct timespec interval;
+ 	toytimer_cb callback;
+ };
+ 
+diff --git weston-clean/shared/frame.c weston-workdir/shared/frame.c
+index e8d4cde..67bacae 100644
+--- weston-clean/shared/frame.c
++++ weston-workdir/shared/frame.c
+@@ -31,7 +31,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <wayland-util.h>
+-#include <linux/input.h>
++#include "shared/input-codes.h"
+ 
+ #include "cairo-util.h"
+ #include "shared/file-util.h"
+diff --git weston-workdir/shared/input-codes.h weston-workdir/shared/input-codes.h
+new file mode 100644
+index 0000000..ae057cc
+--- /dev/null
++++ weston-workdir/shared/input-codes.h
+@@ -0,0 +1,36 @@
++#ifndef WESTON_INPUT_CODES_H
++#define WESTON_INPUT_CODES_H
++
++/* The keys and buttons clients name by the codes the protocol has for them. */
++#define KEY_ESC 1
++#define KEY_1 2
++#define KEY_2 3
++#define KEY_3 4
++#define KEY_4 5
++#define KEY_5 6
++#define KEY_6 7
++#define KEY_7 8
++#define KEY_8 9
++#define KEY_9 10
++#define KEY_F1 59
++#define KEY_F2 60
++#define KEY_F3 61
++#define KEY_F4 62
++#define KEY_F5 63
++#define KEY_F6 64
++#define KEY_F7 65
++#define KEY_F8 66
++#define KEY_F9 67
++#define KEY_F10 68
++#define KEY_F11 87
++#define KEY_F12 88
++#define BTN_LEFT 0x110
++#define BTN_RIGHT 0x111
++#define BTN_MIDDLE 0x112
++#define BTN_SIDE 0x113
++#define BTN_EXTRA 0x114
++#define BTN_FORWARD 0x115
++#define BTN_BACK 0x116
++#define BTN_TASK 0x117
++
++#endif
+diff --git weston-clean/shared/os-compatibility.c weston-workdir/shared/os-compatibility.c
+index d19d0a4..4d8b098 100644
+--- weston-clean/shared/os-compatibility.c
++++ weston-workdir/shared/os-compatibility.c
+@@ -30,7 +30,6 @@
+ #include <unistd.h>
+ #include <fcntl.h>
+ #include <errno.h>
+-#include <sys/epoll.h>
+ #include <string.h>
+ #include <stdlib.h>
+ #include <libweston/zalloc.h>
+@@ -114,23 +113,6 @@ os_socketpair_cloexec(int domain, int type, int protocol, int *sv)
+ 	return -1;
+ }
+ 
+-int
+-os_epoll_create_cloexec(void)
+-{
+-	int fd;
+-
+-#ifdef EPOLL_CLOEXEC
+-	fd = epoll_create1(EPOLL_CLOEXEC);
+-	if (fd >= 0)
+-		return fd;
+-	if (errno != EINVAL)
+-		return -1;
+-#endif
+-
+-	fd = epoll_create(1);
+-	return set_cloexec_or_close(fd);
+-}
+-
+ static int
+ create_tmpfile_cloexec(char *tmpname)
+ {
+diff --git weston-clean/shared/os-compatibility.h weston-workdir/shared/os-compatibility.h
+index 85f6585..8aa70ca 100644
+--- weston-clean/shared/os-compatibility.h
++++ weston-workdir/shared/os-compatibility.h
+@@ -39,9 +39,6 @@ os_fd_set_cloexec(int fd);
+ int
+ os_socketpair_cloexec(int domain, int type, int protocol, int *sv);
+ 
+-int
+-os_epoll_create_cloexec(void);
+-
+ int
+ os_create_anonymous_file(off_t size);
+ 

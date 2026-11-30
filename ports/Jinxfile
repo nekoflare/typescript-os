@@ -115,6 +115,10 @@ generate_info_catchall_hook() {
 done"
 }
 
+generate_font_cache_hook() {
+    install_hook_add "fc-cache ${1:--s} >/dev/null 2>&1 || true"
+}
+
 autotools_configure() {
         CFLAGS="$TARGET_CFLAGS" \
         CXXFLAGS="$TARGET_CXXFLAGS" \

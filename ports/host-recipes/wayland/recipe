@@ -1,0 +1,33 @@
+#! /bin/sh
+
+# wayland-scanner, of the same version as the libraries.
+from_source=wayland
+revision=1
+imagedeps="build-essential libexpat1-dev pkg-config"
+
+configure() {
+        CFLAGS="$HOST_CFLAGS" \
+        CXXFLAGS="$HOST_CXXFLAGS" \
+        LDFLAGS="$HOST_LDFLAGS" \
+    meson setup "${source_dir}" \
+        --prefix="${prefix}" \
+        --libdir=lib \
+        --sbindir=bin \
+        --buildtype=release \
+        --wrap-mode=nodownload \
+        -Dlibraries=false \
+        -Dtests=false \
+        -Ddocumentation=false \
+        -Ddtd_validation=false
+}
+
+build() {
+    meson compile --verbose -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" meson install --no-rebuild
+
+        strip_command=strip \
+    post_package_strip
+}

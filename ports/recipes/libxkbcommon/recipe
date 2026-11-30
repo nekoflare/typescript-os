@@ -1,0 +1,29 @@
+#! /bin/sh
+
+version=1.13.2
+revision=1
+git_url="https://github.com/xkbcommon/libxkbcommon.git"
+commit=d1442aaa6b635551182e83c3b55037f4c118c962
+hostdeps="gcc pkg-config"
+deps="core-libs xkeyboard-config"
+
+configure() {
+    meson_configure \
+        -Dxkb-config-root="$prefix"/share/X11/xkb \
+        -Dxkb-config-versioned-extensions-path="$prefix"/share/xkeyboard-config-2.d \
+        -Dxkb-config-unversioned-extensions-path="$prefix"/share/xkeyboard-config.d \
+        -Denable-x11=false \
+        -Denable-xkbregistry=false \
+        -Denable-tools=false \
+        -Denable-wayland=false
+}
+
+build() {
+    meson compile --verbose -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" meson install --no-rebuild
+
+    post_package_strip
+}

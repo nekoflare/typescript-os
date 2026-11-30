@@ -11,6 +11,7 @@
 // A popup (a menu) has no decorations, is above every other window and
 // never takes the focus from its owner; the app closes it.
 import { createContext, useContext } from "react";
+import type { Surface } from "../fb";
 import { log } from "./log";
 
 export type Win = {
@@ -32,6 +33,17 @@ export type Win = {
   modal: boolean;
   /** Which of its app's windows it is, as the app numbers them (0: its main window). */
   key: number;
+} & WinLook;
+
+/** What a window's decorations are like, where that's not its app's (or kind's) to say. */
+export type WinLook = {
+  /** The app draws its title bar itself: there's only a border around it. */
+  frameless?: boolean;
+  /** Whether it has a grip (a dialog has none unless this says so). */
+  resizable?: boolean;
+  /** Over the whole screen, without decorations. */
+  fullscreen?: boolean;
+  icon?: Surface;
 };
 
 export type WinKind = "normal" | "dialog" | "popup";
@@ -46,7 +58,7 @@ export type WMState = {
 };
 
 export type WMAction =
-  | { type: "open"; app: string; title: string; w: number; h: number; single: boolean; arg?: string }
+  | { type: "open"; app: string; title: string; w: number; h: number; single: boolean; arg?: string; look?: WinLook }
   | { type: "close"; id: number }
   | { type: "focus"; id: number }
   | { type: "move"; id: number; x: number; y: number }
@@ -54,9 +66,10 @@ export type WMAction =
   | { type: "minimize"; id: number }
   | { type: "maximize"; id: number }
   | { type: "title"; id: number; title: string }
+  | { type: "look"; id: number; look: WinLook }
   | { type: "area"; w: number; h: number }
   /** A window owned by `owner` (its app's), at (x, y) on the desktop. */
-  | { type: "open-owned"; owner: number; kind: WinKind; modal: boolean; key: number; title: string; x: number; y: number; w: number; h: number }
+  | { type: "open-owned"; owner: number; kind: WinKind; modal: boolean; key: number; title: string; x: number; y: number; w: number; h: number; look?: WinLook }
   /** Flashes window `id`'s title bar (a press on the window it blocks). */
   | { type: "flash"; id: number };
 
@@ -157,7 +170,7 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
       const h = Math.min(a.h, s.area.h - 40);
       const x = Math.min(140 + ((n * 36) % 300), s.area.w - w - 20);
       const y = Math.min(40 + ((n * 30) % 240), s.area.h - h - 20);
-      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false, arg: a.arg, owner: null, kind: "normal", modal: false, key: 0 };
+      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false, arg: a.arg, owner: null, kind: "normal", modal: false, key: 0, ...a.look };
       return { ...s, wins: raise([...s.wins, win], win.id), focus: win.id, nextId: s.nextId + 1 };
     }
     case "open-owned": {
@@ -170,7 +183,7 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
         a.kind === "popup"
           ? { x: Math.max(0, Math.min(a.x, s.area.w - w)), y: Math.max(0, Math.min(a.y, s.area.h - h)) }
           : clampPosition(s.area.w, s.area.h, a.x, a.y);
-      const win: Win = { id: s.nextId, app: owner.app, title: a.title, ...at, w, h, minimized: false, maximized: false, owner: owner.id, kind: a.kind, modal: a.kind === "dialog" && a.modal, key: a.key };
+      const win: Win = { id: s.nextId, app: owner.app, title: a.title, ...at, w, h, minimized: false, maximized: false, owner: owner.id, kind: a.kind, modal: a.kind === "dialog" && a.modal, key: a.key, ...a.look };
       const opened = { ...s, wins: [...s.wins, win], nextId: s.nextId + 1 };
       // A dialog takes the focus; a popup leaves it with its owner.
       return a.kind === "popup" ? { ...opened, wins: raise(opened.wins, win.id) } : focus(opened, win.id);
@@ -230,6 +243,8 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
     }
     case "title":
       return { ...s, wins: update(a.id, (w) => ({ ...w, title: a.title })) };
+    case "look":
+      return { ...s, wins: update(a.id, (w) => ({ ...w, ...a.look })) };
     case "flash":
       return s.wins.some((w) => w.id === a.id) ? { ...s, flash: { id: a.id, n: (s.flash?.n ?? 0) + 1 } } : s;
   }
@@ -238,6 +253,8 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
 export type WM = {
   /** Opens app `app`, with `arg` for apps that open something (the image viewer: a file name). */
   open(app: string, arg?: string): void;
+  /** Opens a window of an app's with a title, and a content size, of its own. */
+  openSized(app: string, arg: string, title: string, w: number, h: number, look: WinLook): void;
   close(id: number): void;
   focus(id: number): void;
   move(id: number, x: number, y: number): void;
@@ -247,12 +264,13 @@ export type WM = {
   minimize(id: number): void;
   maximize(id: number): void;
   setTitle(id: number, title: string): void;
+  setLook(id: number, look: WinLook): void;
   /**
    * Opens a window owned by window `owner` (its app's: a dialog or a menu),
    * at (x, y) on the desktop, w x h with its decorations; `key` is the app's
    * own number for it. The window manager gives it an id (the next one).
    */
-  openOwned(owner: number, kind: WinKind, modal: boolean, key: number, title: string, x: number, y: number, w: number, h: number): void;
+  openOwned(owner: number, kind: WinKind, modal: boolean, key: number, title: string, x: number, y: number, w: number, h: number, look?: WinLook): void;
   /** A press on a window a modal dialog blocks: the system dings and the dialog's title bar flashes. */
   blocked(id: number): void;
   /** The shell's own actions, for apps that drive it (the terminal's `open`). */

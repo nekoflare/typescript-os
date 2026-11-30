@@ -14,14 +14,15 @@ import { fileCalls } from "./files";
 import { memoryCalls } from "./memcalls";
 import { processCalls } from "./proccalls";
 import { signalCalls } from "./sigcalls";
-import { socketCalls } from "./sockets";
+import { Service, socketCalls } from "./sockets";
+import type { Connection } from "./sockets";
 import { systemCalls } from "./system";
 import { terminalCalls } from "./termcalls";
 import { timeCalls } from "./timecalls";
 import { unpack } from "./tar";
 import { Tty } from "./tty";
 import type { PtyFs } from "./tty";
-import { Directory, FileSystem, TmpDirectory, resolve, setWallClock, tmpfs } from "./vfs";
+import { Directory, FileSystem, SocketNode, TmpDirectory, resolve, setWallClock, tmpfs } from "./vfs";
 
 export type { Host, Process } from "./process";
 export { Kernel, Tty };
@@ -66,6 +67,22 @@ export class Posix {
   closeTerminal(tty: Tty): void {
     tty.hangUp();
     this.ptys.forget(tty);
+  }
+
+  /** Makes `path` a socket whose connections are the kernel's to serve, with the directories it's in. */
+  serve(path: string, connected: (c: Connection) => void): void {
+    const root = this.kernel.root;
+    const walker = { root, cwd: root, creds: { euid: 0, egid: 0, groups: [] }, thread: null };
+    const parts = path.split("/").filter((p) => p !== "");
+    const name = parts.pop()!;
+    let dir: Directory = root;
+    for (const [i, p] of parts.entries()) {
+      if (dir.lookup(p) === undefined) (dir as TmpDirectory).insert(p, new TmpDirectory(dir.fs, i === parts.length - 1 ? 0o700 : 0o755, 0, 0, dir));
+      dir = resolve(walker, dir, p) as Directory;
+    }
+    const node = new SocketNode(dir.fs, 0o777, 0, 0);
+    node.bound = new Service(connected);
+    (dir as TmpDirectory).insert(name, node);
   }
 
   /** The network says something. */

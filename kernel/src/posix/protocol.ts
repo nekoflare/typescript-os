@@ -1,4 +1,5 @@
 // What the desktop's agent and the POSIX agent say to each other.
+import type { FromWayland, ToWayland } from "../wayland/messages";
 
 export type ToPosix =
   | { type: "open"; id: number; rows: number; cols: number; path: string; args: string[]; cwd: string }
@@ -7,6 +8,9 @@ export type ToPosix =
   /** So many bytes of output were taken: more may come. */
   | { type: "ack"; id: number; bytes: number }
   | { type: "close"; id: number }
+  /** Starts a program that has windows of its own. */
+  | { type: "launch"; path: string; args: string[] }
+  | ToWayland
   | FromNet;
 
 export type FromPosix =
@@ -15,6 +19,7 @@ export type FromPosix =
   | { type: "exit"; id: number; message: string }
   | { type: "log"; line: string }
   | { type: "shutdown"; restart: boolean }
+  | FromWayland
   | ToNet;
 
 // The network stack is the desktop's agent's (netservice.ts); the POSIX kernel

@@ -47,6 +47,9 @@ const wm: WM = {
   setTitle: wmCall("setTitle"),
   // Its own windows open with owned-window.tsx's OwnedWindow.
   openOwned: () => print("app agent: open owned windows with OwnedWindow"),
+  // (Wayland clients' windows.)
+  openSized: () => {},
+  setLook: () => {},
   blocked: () => {},
   shutdown: () => {},
   state: (): WMState => wmState ?? { wins: [], focus: null, nextId: 0, area: { w: width, h: height }, flash: null },

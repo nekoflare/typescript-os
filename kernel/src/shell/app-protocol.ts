@@ -33,11 +33,15 @@ export type FromApp =
   /**
    * The app opened window `win`, owned by its window `owner`: content w x h
    * at (x, y) from the top left of the owner's content (centered over the
-   * owner if undefined), drawn into `pixels`.
+   * owner if undefined), drawn into `pixels`. Frameless: the app draws its
+   * title bar itself; resizable: a dialog that has a grip.
    */
-  | { type: "open"; win: number; owner: number; kind: WinKind; modal: boolean; title: string; x?: number; y?: number; w: number; h: number; pixels: Uint32Array }
-  /** Window `win` has a new title, or content size (and pixels). */
-  | { type: "update"; win: number; title: string; w: number; h: number; pixels: Uint32Array }
+  | {
+      type: "open"; win: number; owner: number; kind: WinKind; modal: boolean; title: string; x?: number; y?: number; w: number; h: number; pixels: Uint32Array;
+      frameless?: boolean; resizable?: boolean;
+    }
+  /** Window `win` has a new title, or content size (and pixels), or place (as in open), or decorations. */
+  | { type: "update"; win: number; title: string; w: number; h: number; pixels: Uint32Array; x?: number; y?: number; frameless?: boolean; resizable?: boolean; configured?: number }
   /** The app closed window `win`. */
   | { type: "closed"; win: number }
   /** A window manager call the app made (its window's id among the arguments, as in the shell). */

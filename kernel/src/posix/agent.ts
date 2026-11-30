@@ -9,6 +9,8 @@ import { A64 } from "../riscv/jit-a64";
 import { X64 } from "../riscv/jit-x64";
 import { PAGE } from "../riscv/pool";
 import type { FromPosix, ToPosix } from "./protocol";
+import { DISPLAY, RUNTIME_DIR, Server } from "../wayland/server";
+import type { ToWayland } from "../wayland/messages";
 
 /** Output a terminal may have on its way before it's acknowledged. */
 const WINDOW = 65536;
@@ -51,16 +53,17 @@ const jit =
           execSync(lo >>> 0, code.hi + (lo >= 4294967296 ? 1 : 0), bytes);
         })
       : new Jit(code, posix.kernel.pool.memory, new X64(), execCall);
+const wayland = new Server(posix, send);
 posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
 
-const ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash", "TERM=xterm-256color", "LANG=C.UTF-8"];
+const ENV = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin", "HOME=/root", "USER=root", "LOGNAME=root", "SHELL=/bin/bash", "LANG=C.UTF-8", `XDG_RUNTIME_DIR=${RUNTIME_DIR}`, `WAYLAND_DISPLAY=${DISPLAY}`, "XDG_SESSION_TYPE=wayland", "XDG_CURRENT_DESKTOP=TypeScriptOS"];
 
 function open(m: Extract<ToPosix, { type: "open" }>): void {
   const tty = posix.openTerminal(m.rows, m.cols);
   const t: Terminal = { tty, proc: null, unacked: 0, ended: false };
   terminals.set(m.id, t);
   try {
-    t.proc = posix.start(m.path, m.args, ENV, tty, m.cwd);
+    t.proc = posix.start(m.path, m.args, ["TERM=xterm-256color", ...ENV], tty, m.cwd);
   } catch (e) {
     if (!(e instanceof SysError)) throw e;
     t.ended = true;
@@ -101,10 +104,27 @@ function soon(): void {
   timer = setTimeout(pump, 0) as unknown as number;
 }
 
+const isWayland = (m: ToPosix): m is ToWayland => m.type.startsWith("wl-");
+
 onmessage = (e: MessageEvent<ToPosix>) => {
   const m = e.data;
   if (m.type === "open") {
     open(m);
+    soon();
+    return;
+  }
+  if (m.type === "launch") {
+    try {
+      posix.start(m.path, m.args, ENV, null, "/root");
+    } catch (x) {
+      if (!(x instanceof SysError)) throw x;
+      send({ type: "log", line: `cannot run ${m.path}: ${x}` });
+    }
+    soon();
+    return;
+  }
+  if (isWayland(m)) {
+    wayland.receive(m);
     soon();
     return;
   }

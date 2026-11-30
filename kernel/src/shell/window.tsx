@@ -9,7 +9,7 @@ import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
-import { AgentApp, AgentWindow, LocalApp, askToClose } from "./agent-app";
+import { AgentApp, AgentWindow, LocalApp, WaylandApp, askToClose } from "./agent-app";
 import { clearInterval, setInterval } from "../globals";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
@@ -30,6 +30,27 @@ const CLASSIC_TITLE_H = 20;
 export function frameSize(look: Look, w: number, h: number): { w: number; h: number } {
   if (look === "modern") return fluent.frameSize(w, h);
   return look === "classic" ? { w: w + 8, h: h + 8 + CLASSIC_TITLE_H + 2 } : { w: w + 10, h: h + TITLE_H + 6 };
+}
+
+/** What a window's decorations depend on. */
+type Decorated = Pick<Win, "kind" | "frameless" | "fullscreen">;
+
+/** What the frame of a window that draws its own title bar takes, on each side. */
+function border(look: Look): number {
+  return look === "modern" ? fluent.BORDER : look === "classic" ? 4 : 1;
+}
+/** The content area of a w x h window, as it's decorated (maximized or not). */
+export function contentOf(look: Look, win: Decorated, max: boolean, w: number, h: number): { w: number; h: number } {
+  if (win.kind === "popup" || win.fullscreen === true) return { w, h };
+  if (win.frameless !== true) return contentSize(look, max, w, h);
+  const b = max ? 0 : border(look);
+  return { w: w - 2 * b, h: h - 2 * b };
+}
+/** contentOf's inverse, for a window that's not maximized. */
+export function frameOf(look: Look, win: Decorated, w: number, h: number): { w: number; h: number } {
+  if (win.kind === "popup" || win.fullscreen === true) return { w, h };
+  if (win.frameless !== true) return frameSize(look, w, h);
+  return { w: w + 2 * border(look), h: h + 2 * border(look) };
 }
 
 /** A drag in progress: where the pointer and the window started, and (moving) where the window is shown. */
@@ -161,23 +182,27 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
   const drag = useRef<Drag | null>(null);
   const active = useFlashing(focused, flash);
   const dialog = win.kind === "dialog";
-  const max = win.maximized;
+  const max = win.maximized || win.fullscreen === true;
   const x = max ? 0 : win.x;
   const y = max ? 0 : win.y;
   const w = max ? areaW : win.w;
   const h = max ? areaH : win.h;
-  const icon = app(win.app).icon;
+  const icon = win.icon ?? app(win.app).icon;
   // A window that fits its content (Minesweeper) has no grip and can't be maximized.
-  const fixed = app(win.app).fixed === true || dialog;
+  const fixed = app(win.app).fixed === true || !(win.resizable ?? !dialog);
   const maximize = () => {
-    if (!fixed) wm.maximize(win.id);
+    if (!fixed && !dialog) wm.maximize(win.id);
   };
-  const inner = win.kind === "popup" ? { w, h } : contentSize(theme.look, max, w, h);
+  const inner = contentOf(theme.look, win, max, w, h);
   // Only apps in agents get `active` (the window manager's state goes to them as messages).
   // An owned window shows what its app draws for it.
   const children =
     win.owner !== null ? (
-      <AgentWindow win={win} width={inner.w} height={inner.h} />
+      <AgentWindow win={win} width={inner.w} height={inner.h} active={focused} shown={shown} />
+    ) : app(win.app).wayland === true ? (
+      <WaylandApp id={win.id} arg={win.arg ?? ""}>
+        <AgentWindow win={win} width={inner.w} height={inner.h} active={focused} shown={shown} />
+      </WaylandApp>
     ) : (
       <AppContent id={win.id} appId={win.app} arg={win.arg} width={inner.w} height={inner.h} active={app(win.app).agent === true && focused} />
     );
@@ -227,6 +252,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
       </View>
     );
   const minimize = () => wm.minimize(win.id);
+  // Whatever is around it, what's in a window has the same key: it stays, as the frame changes.
   const grip = max || fixed ? null : (
     <View
       testID={`${tid}-grip`}
@@ -240,6 +266,42 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
       onMouseUp={stop}
     />
   );
+  if (win.fullscreen === true)
+    return (
+      <View testID={tid} hidden={!shown} style={{ position: "absolute", left: 0, top: 0, width: w, height: h, backgroundColor: 0x000000 }} ref={frame} layer focusScope autoFocus={active} onMouseDown={() => wm.focus(win.id)}>
+        <View key="content" style={{ flexGrow: 1 }}>{children}</View>
+        {veil}
+      </View>
+    );
+  if (win.frameless === true)
+    return (
+      <View
+        testID={tid}
+        hidden={!shown}
+        style={{
+          position: "absolute",
+          left: x,
+          top: y,
+          width: w,
+          height: h,
+          backgroundColor: theme.look === "modern" ? undefined : classic ? C.base : active ? theme.accent : C.surface2,
+          bevel: classic && !max ? "window" : undefined,
+          frame: theme.look === "modern" && !max ? fluent.FRAME : undefined,
+          borderRadius: max || classic ? 0 : theme.look === "modern" ? 8 : 10,
+          shadow: max || classic ? 0 : active ? 14 : 6,
+          padding: max ? 0 : border(theme.look),
+        }}
+        ref={frame}
+        layer
+        focusScope
+        autoFocus={active}
+        onMouseDown={() => wm.focus(win.id)}
+      >
+        <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        {grip}
+        {veil}
+      </View>
+    );
   if (classic)
     return (
       <View
@@ -281,7 +343,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
             <CaptionButton testID={`${tid}-close`} glyph="close" onClick={close} />
           </View>
         </View>
-        <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
         {veil}
       </View>
@@ -321,7 +383,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           onClose={close}
           handlers={{ onMouseDown: start("move"), onMouseMove: follow, onMouseUp: stop, onDoubleClick: maximize }}
         />
-        <View style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
         {veil}
       </View>
@@ -368,7 +430,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
         {fixed ? null : <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={maximize} />}
         <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={close} />
       </View>
-      <View style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
+      <View key="content" style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
       {grip}
       {veil}
     </View>

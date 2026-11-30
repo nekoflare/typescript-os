@@ -1,0 +1,97 @@
+diff --git wayland-clean/meson.build wayland-workdir/meson.build
+index 2c010be..d045599 100644
+--- wayland-clean/meson.build
++++ wayland-workdir/meson.build
+@@ -84,11 +84,19 @@ if get_option('libraries')
+ 	endif
+ 	ffi_dep = dependency('libffi')
+ 
++	# TypeScriptOS: the server is the kernel's, and libwayland-server's event loop
++	# is made of what only Linux has.
++	have_server = host_machine.system() != 'tsos'
++
+ 	decls = [
+-		{ 'header': 'sys/signalfd.h', 'symbol': 'SFD_CLOEXEC' },
+-		{ 'header': 'sys/timerfd.h', 'symbol': 'TFD_CLOEXEC' },
+ 		{ 'header': 'time.h', 'symbol': 'CLOCK_MONOTONIC' },
+ 	]
++	if have_server
++		decls += [
++			{ 'header': 'sys/signalfd.h', 'symbol': 'SFD_CLOEXEC' },
++			{ 'header': 'sys/timerfd.h', 'symbol': 'TFD_CLOEXEC' },
++		]
++	endif
+ 
+ 	foreach d: decls
+ 		if not cc.has_header_symbol(d['header'], d['symbol'], dependencies: epoll_dep, args: cc_args)
+diff --git wayland-clean/src/meson.build wayland-workdir/src/meson.build
+index b3b9ea5..aaedc8c 100644
+--- wayland-clean/src/meson.build
++++ wayland-workdir/src/meson.build
+@@ -169,6 +169,7 @@ if get_option('libraries')
+ 		error('We probably need to bump the SONAME of libwayland-server and -client')
+ 	endif
+ 
++	if have_server
+ 	wayland_server = library(
+ 		'wayland-server',
+ 		sources: [
+@@ -221,6 +222,7 @@ if get_option('libraries')
+ 	if meson.version().version_compare('>= 0.54.0')
+ 		meson.override_dependency('wayland-server', wayland_server_dep)
+ 	endif
++	endif
+ 
+ 	wayland_client = library(
+ 		'wayland-client',
+diff --git wayland-clean/src/wayland-os.c wayland-workdir/src/wayland-os.c
+index f00ead4..f1f1430 100644
+--- wayland-clean/src/wayland-os.c
++++ wayland-workdir/src/wayland-os.c
+@@ -33,7 +33,9 @@
+ #include <fcntl.h>
+ #include <errno.h>
+ #include <string.h>
++#ifndef __tsos__
+ #include <sys/epoll.h>
++#endif
+ #include <sys/mman.h>
+ #include <sys/un.h>
+ #ifdef HAVE_SYS_UCRED_H
+@@ -46,7 +48,9 @@
+ int (*wl_fcntl)(int fildes, int cmd, ...) = fcntl;
+ int (*wl_socket)(int domain, int type, int protocol) = socket;
+ ssize_t (*wl_recvmsg)(int socket, struct msghdr *message, int flags) = recvmsg;
++#ifndef __tsos__
+ int (*wl_epoll_create1)(int flags) = epoll_create1;
++#endif
+ 
+ static int
+ set_cloexec_or_close(int fd)
+@@ -85,7 +89,9 @@ wl_os_socket_cloexec(int domain, int type, int protocol)
+ 	return set_cloexec_or_close(fd);
+ }
+ 
+-#if defined(__FreeBSD__)
++#if defined(__tsos__)
++/* (For the server only, as is epoll.) */
++#elif defined(__FreeBSD__)
+ int
+ wl_os_socket_peercred(int sockfd, uid_t *uid, gid_t *gid, pid_t *pid)
+ {
+@@ -198,6 +204,7 @@ wl_os_recvmsg_cloexec(int sockfd, struct msghdr *msg, int flags)
+ 	return recvmsg_cloexec_fallback(sockfd, msg, flags);
+ }
+ 
++#ifndef __tsos__
+ int
+ wl_os_epoll_create_cloexec(void)
+ {
+@@ -214,6 +221,7 @@ wl_os_epoll_create_cloexec(void)
+ 	fd = epoll_create(1);
+ 	return set_cloexec_or_close(fd);
+ }
++#endif
+ 
+ int
+ wl_os_accept_cloexec(int sockfd, struct sockaddr *addr, socklen_t *addrlen)

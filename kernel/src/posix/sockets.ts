@@ -446,6 +446,64 @@ export abstract class Socket extends OpenFile implements Peer {
 
 // ------------------------------------------------------------ AF_UNIX
 
+/** A name programs connect to whose other end is the kernel's: given each connection. */
+export class Service {
+  constructor(readonly connected: (c: Connection) => void) {}
+}
+
+/** The kernel's end of a program's connection to a service. */
+export class Connection implements Peer {
+  readonly inbox: Inbox;
+  /** The program sent something; it's gone. */
+  onData: () => void = () => {};
+  onClose: () => void = () => {};
+
+  constructor(
+    private readonly socket: UnixSocket,
+    readonly pid: number,
+  ) {
+    const inbox = new Inbox();
+    inbox.arrived = () => this.onData();
+    this.inbox = inbox;
+  }
+  /** Everything it sent, so far. */
+  take(): Uint8Array {
+    const b = new Uint8Array(this.inbox.stream.length);
+    this.inbox.taken += this.inbox.stream.take(b);
+    this.inbox.canWrite.wake();
+    return b;
+  }
+  /** The files it sent, each with a reference. */
+  takeFiles(): OpenFile[] {
+    return this.inbox.files.splice(0).flatMap((f) => f.files);
+  }
+  send(data: Uint8Array, files: OpenFile[] = []): void {
+    const box = this.socket.inbox;
+    if (files.length > 0) box.files.push({ at: box.taken + box.stream.length, files: files.map((f) => f.ref()) });
+    box.stream.push(data);
+    box.arrived();
+  }
+  /** How much of what was sent to it it hasn't read. */
+  get unread(): number {
+    return this.socket.inbox.stream.length;
+  }
+  close(): void {
+    this.inbox.drop();
+    this.onClose = this.onData = () => {};
+    this.socket.peerClosed(false);
+  }
+  peerShut(_read: boolean, write: boolean): void {
+    if (write) this.peerClosed();
+  }
+  peerClosed(): void {
+    const gone = this.onClose;
+    this.onClose = this.onData = () => {};
+    gone();
+    this.inbox.drop();
+  }
+  peerRead(): void {}
+}
+
 function unixAddress(name: string): Uint8Array {
   const b = new Uint8Array(2 + name.length + (name !== "" ? 1 : 0));
   b[0] = AF_UNIX;
@@ -482,12 +540,12 @@ export class UnixSocket extends Socket {
     const nul = s.indexOf("\0");
     return nul >= 0 ? s.slice(0, nul) : s;
   }
-  private static find(t: Thread, name: string): UnixSocket {
+  private static find(t: Thread, name: string): UnixSocket | Service {
     if (name === "") fail(E.ECONNREFUSED);
     const i = resolve(t.walker, t.proc.cwd, name);
     if (!(i instanceof SocketNode)) fail(E.ECONNREFUSED);
     i.check(t.proc, W_OK);
-    return i.bound instanceof UnixSocket ? i.bound : fail(E.ECONNREFUSED);
+    return i.bound instanceof UnixSocket || i.bound instanceof Service ? i.bound : fail(E.ECONNREFUSED);
   }
   bind(t: Thread, address: Uint8Array): void {
     const name = UnixSocket.nameIn(address);
@@ -523,6 +581,15 @@ export class UnixSocket extends Socket {
     if (this.kind !== SOCK_DGRAM && this.connected) fail(E.EISCONN);
     if (this.listening >= 0) fail(E.EINVAL);
     const to = UnixSocket.find(t, name);
+    if (to instanceof Service) {
+      if (this.kind !== SOCK_STREAM) fail(E.EPROTOTYPE);
+      const c = new Connection(this, t.proc.pid);
+      this.peerName = name;
+      this.peer = c;
+      this.connected = true;
+      to.connected(c);
+      return;
+    }
     if (to.kind !== this.kind) fail(E.EPROTOTYPE);
     if (this.kind === SOCK_DGRAM) {
       this.target = to;
@@ -548,6 +615,7 @@ export class UnixSocket extends Socket {
     if (this.shutWrite) this.pipe(t, flags);
     const to = address !== null ? UnixSocket.find(t, UnixSocket.nameIn(address)) : this.target;
     if (to === null) return fail(E.ENOTCONN);
+    if (to instanceof Service) return fail(E.EPROTOTYPE);
     if (to.refs === 0) return fail(E.ECONNREFUSED);
     if (to.kind !== this.kind) fail(E.EPROTOTYPE);
     if (to.shutRead) this.pipe(t, flags);

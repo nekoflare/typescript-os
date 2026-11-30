@@ -4,6 +4,8 @@
 import { execCall, execMemory, execSync, imageFile, print, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
 import { Posix } from "../../kernel/src/posix/kernel";
 import { RegularFile } from "../../kernel/src/posix/vfs";
+import { DISPLAY, RUNTIME_DIR, Server } from "../../kernel/src/wayland/server";
+import { Desktop } from "./desktop";
 import { Jit } from "../../kernel/src/riscv/jit";
 import { A64 } from "../../kernel/src/riscv/jit-a64";
 import { X64 } from "../../kernel/src/riscv/jit-x64";
@@ -11,6 +13,8 @@ import { X64 } from "../../kernel/src/riscv/jit-x64";
 const names = String.fromCharCode(...imageFile("NAMES")!).split("\n").filter((n) => n !== "");
 
 function run(how: string): void {
+  /** What the kernel has to say: printed where a program is killed. */
+  const logged: string[] = [];
   let jit: Jit | null = null;
   const posix = new Posix(
     {
@@ -18,7 +22,7 @@ function run(how: string): void {
       wallClock,
       memory: (n) => rawMemory(n)!,
       random: (b) => void b.fill(7),
-      log: () => {},
+      log: (line) => void logged.push(line),
       guestMemory: 64 << 20,
       run: how === "jit" ? (cpu, count) => jit!.run(cpu, count) : undefined,
     },
@@ -36,6 +40,10 @@ function run(how: string): void {
           })
         : new Jit(code, guest, new X64(), execCall);
   }
+  // (DISPLAY in RUNTIME_DIR is where wayland.c looks.)
+  if (`${RUNTIME_DIR}/${DISPLAY}` !== "/run/user/0/wayland-0") print("Wayland's socket is elsewhere");
+  const desktop = new Desktop((f) => void posix.kernel.after(posix.kernel.now() + 60, f));
+  desktop.server = new Server(posix, (m) => desktop.hear(m));
   for (const name of names) posix.root.root.insert(name, new RegularFile(posix.root, 0o755, 0, 0, imageFile(name)!));
   for (const name of names) {
     const tty = posix.openTerminal(24, 80);
@@ -48,7 +56,10 @@ function run(how: string): void {
     }
     print(`--- ${name} (${how})`);
     for (const line of out.split("\n").slice(0, -1)) print(line);
-    print(p.status === null ? "never ends" : `ended with ${p.status >> 8}`);
+    for (const line of desktop.log.splice(0)) print(`desktop: ${line}`);
+    print(p.status === null ? "never ends" : p.status & 0x7f ? `killed by signal ${p.status & 0x7f}` : `ended with ${p.status >> 8}`);
+    if (p.status !== null && p.status & 0x7f) for (const line of logged) print(line);
+    logged.length = 0;
     posix.closeTerminal(tty);
   }
 }

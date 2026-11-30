@@ -4,6 +4,7 @@ import { initramfs, print } from "jsos:intrinsics";
 import { powerOff, reboot } from "../hw/power";
 import { NetService } from "./netservice";
 import type { FromPosix, ToPosix } from "./protocol";
+import type { FromWayland, ToWayland } from "../wayland/messages";
 
 export type Session = {
   input(data: Uint8Array): void;
@@ -23,6 +24,21 @@ export function hasUserland(): boolean {
   return initramfs() !== undefined;
 }
 
+let wayland: ((m: FromWayland) => void) | null = null;
+/** What its Wayland server was last told of the desktop, for when it starts. */
+let desktop: ToWayland | null = null;
+
+/** Clients' windows are `f`'s to show. */
+export function onWayland(f: ((m: FromWayland) => void) | null): void {
+  wayland = f;
+}
+/** Says something to the Wayland server, if it's there. */
+export function toWayland(m: ToWayland): void {
+  if (m.type === "wl-desktop") desktop = m;
+  worker?.postMessage(m);
+}
+const isWayland = (m: FromPosix): m is FromWayland => m.type.startsWith("wl-");
+
 function start(): Worker {
   if (worker !== null) return worker;
   const w = new Worker(new URL("./agent.ts", import.meta.url));
@@ -34,6 +50,7 @@ function start(): Worker {
     else if (m.type === "shutdown") m.restart ? reboot() : powerOff();
     else if (m.type === "output") sessions.get(m.id)?.onOutput(m.data);
     else if (m.type === "exit") sessions.get(m.id)?.onExit(m.message);
+    else if (isWayland(m)) wayland?.(m);
     else net.receive(m);
   };
   w.onerror = (e) => {
@@ -42,7 +59,13 @@ function start(): Worker {
     net.stop();
     for (const s of sessions.values()) s.onExit(`the POSIX kernel failed: ${e.message}`);
   };
+  if (desktop !== null) w.postMessage(desktop);
   return w;
+}
+
+/** Starts a program that has windows of its own (a Wayland client). */
+export function launch(path: string, args: string[]): void {
+  start().postMessage({ type: "launch", path, args });
 }
 
 /** Runs a program on a new terminal. */

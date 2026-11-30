@@ -109,7 +109,7 @@ function CaptionButton({ kind, active, max, disabled, onClick, testID }: Caption
 type TitleBarProps = {
   tid: string;
   title: string;
-  icon: IconName;
+  icon: IconName | Surface;
   active: boolean;
   max: boolean;
   /** No maximize button (a window that fits its content). */

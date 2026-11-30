@@ -22,8 +22,9 @@ import { Settings } from "./apps/settings";
 import { TaskManager } from "./apps/taskmgr";
 import { Terminal } from "./apps/terminal";
 import { VideoPlayer } from "./apps/video";
-import type { IconName } from "../fb";
+import type { IconName, Surface } from "../fb";
 import { hasUserland } from "../posix/service";
+import { programs } from "./programs";
 
 /** `arg` is what the window was opened with (WM's open), if anything. */
 export type AppProps = { id: number; width: number; height: number; arg?: string };
@@ -34,7 +35,7 @@ export type App = {
   /** What the start menu says under the title. */
   blurb: string;
   /** A Windows 95 icon (../fb's ICONS). */
-  icon: IconName;
+  icon: IconName | Surface;
   size: [number, number];
   /** One window at most: opening it again focuses that one. */
   single: boolean;
@@ -47,9 +48,13 @@ export type App = {
    * desktop (the WM's `popup`).
    */
   agent?: boolean;
+  /** Wayland clients' windows (wayland.ts): what's in them is theirs. */
+  wayland?: boolean;
   /** Not in the start menu or on the desktop (open it by id: the terminal's `open`). */
   hidden?: boolean;
   component: (props: AppProps) => ReactNode;
+  /** A program of the userland's, whose windows are its own: how it's started. */
+  start?: () => void;
 };
 
 export const APPS: App[] = [
@@ -74,15 +79,25 @@ export const APPS: App[] = [
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, agent: true, component: Fonts },
   { id: "display", title: "Display Properties", blurb: "Wallpaper, saver and screen size", icon: "dev_display", size: [401, 420], single: true, fixed: true, component: DisplayProperties },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
+  { id: "wayland", title: "Wayland", blurb: "A Wayland client's window", icon: "programs", size: [640, 480], single: false, wayland: true, hidden: true, component: () => null },
   { id: "busyloop", title: "Busy Loop", blurb: "An app that hangs", icon: "programs", size: [320, 160], single: true, agent: true, hidden: true, component: BusyLoop },
   { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, agent: true, component: About },
 ];
 
-/** The apps the menus and the desktop offer: Bash only with a userland to run it in. */
+let started: App[] | null = null;
+/** The userland's programs, as apps. */
+function userland(): App[] {
+  started ??= programs().map((p) => ({ id: `run:${p.id}`, title: p.title, blurb: p.blurb, icon: p.icon ?? "programs", size: [0, 0], single: false, component: () => null, start: p.start }));
+  return started;
+}
+
+/** The apps the desktop offers: Bash only with a userland to run it in. */
 export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true && (a.id !== "bash" || hasUserland()));
+/** The apps the menus offer: those, and the userland's. */
+export const MENU_APPS = (): App[] => [...SHOWN_APPS(), ...userland()];
 
 export function app(id: string): App {
-  const a = APPS.find((x) => x.id === id);
+  const a = APPS.find((x) => x.id === id) ?? (id.startsWith("run:") ? userland().find((x) => x.id === id) : undefined);
   if (a === undefined) throw new Error(`no app ${id}`);
   return a;
 }

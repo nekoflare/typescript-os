@@ -10,32 +10,17 @@ import { inputPending, pollInput, setInputSink, setLeds } from "./hw/inputdev";
 import type { InputEvent } from "./hw/inputdev";
 import { dispatch, interruptsRunning } from "./hw/irq";
 import { nextTimer, runTimers } from "./hw/wait";
+import { NUMPAD_NAV, PRINTABLE, REPEAT_DELAY, REPEAT_EVERY } from "./keyboard";
 import { dispatchKey, dispatchPointer } from "./react-fb";
 import type { KeyInfo } from "./react-fb";
 import { useSystem } from "./store";
 
-// US layout: what printable keys type, unshifted and shifted.
-const PRINTABLE: Record<string, [string, string]> = {
-  Backquote: ["`", "~"], Minus: ["-", "_"], Equal: ["=", "+"], BracketLeft: ["[", "{"], BracketRight: ["]", "}"],
-  Backslash: ["\\", "|"], Semicolon: [";", ":"], Quote: ["'", '"'], Comma: [",", "<"], Period: [".", ">"],
-  Slash: ["/", "?"], Space: [" ", " "], IntlBackslash: ["\\", "|"],
-  Digit1: ["1", "!"], Digit2: ["2", "@"], Digit3: ["3", "#"], Digit4: ["4", "$"], Digit5: ["5", "%"],
-  Digit6: ["6", "^"], Digit7: ["7", "&"], Digit8: ["8", "*"], Digit9: ["9", "("], Digit0: ["0", ")"],
-  NumpadDivide: ["/", "/"], NumpadMultiply: ["*", "*"], NumpadSubtract: ["-", "-"], NumpadAdd: ["+", "+"],
-  NumpadDecimal: [".", "."],
-};
 const NAMED: Record<string, string> = {
   NumpadEnter: "Enter", ShiftLeft: "Shift", ShiftRight: "Shift", ControlLeft: "Control", ControlRight: "Control",
   AltLeft: "Alt", AltRight: "Alt", MetaLeft: "Meta", MetaRight: "Meta",
 };
 
 const mods = { shift: 0, ctrl: 0, alt: 0, meta: 0, capsLock: false, numLock: true, scrollLock: false };
-
-// With Num Lock off, the keypad moves the cursor.
-const NUMPAD_NAV: Record<string, string> = {
-  Numpad0: "Insert", Numpad1: "End", Numpad2: "ArrowDown", Numpad3: "PageDown", Numpad4: "ArrowLeft",
-  Numpad5: "Clear", Numpad6: "ArrowRight", Numpad7: "Home", Numpad8: "ArrowUp", Numpad9: "PageUp", NumpadDecimal: "Delete",
-};
 
 /** KeyboardEvent.key for `code` with the modifiers held now. */
 export function keyFor(code: string): string {
@@ -76,15 +61,13 @@ export function keyInfo(code: string, down: boolean, repeat = false): KeyInfo {
     ctrlKey: mods.ctrl > 0,
     altKey: mods.alt > 0,
     metaKey: mods.meta > 0,
+    capsLock: mods.capsLock,
+    numLock: mods.numLock,
     repeat,
   };
 }
 
-// Held keys repeat after REPEAT_DELAY ms, every REPEAT_EVERY ms (PS/2's
-// default typematic: 500 ms, about 10.9 a second; Windows' are close),
-// the last one pressed only. Modifiers and locks don't.
-const REPEAT_DELAY = 500;
-const REPEAT_EVERY = 92;
+// Held keys repeat, the last one pressed only. Modifiers and locks don't.
 const held = new Set<string>();
 let repeating: string | null = null;
 let repeatTimer: number | undefined = undefined;

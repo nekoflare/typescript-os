@@ -25,19 +25,23 @@ function text(b: Uint8Array, at: number, n: number): string {
   return stringOf(b.subarray(at, end));
 }
 
-/** Unpacks `tar` into `fs`: how many entries there were. Throws what's wrong with it, if anything is. */
-export function unpack(tar: Uint8Array, fs: FileSystem): number {
+/** An entry, with its header at h. */
+type Entry = { h: number; type: string; name: string; link: string; data: Uint8Array };
+
+/** The entries of an archive, whose headers are checked if `check`: throws what's wrong, if anything is. */
+export function* entries(tar: Uint8Array, check: boolean): IterableIterator<Entry> {
   let pos = 0;
-  let count = 0;
   let longName: string | null = null;
   let longLink: string | null = null;
   let pax: Map<string, string> = new Map();
   while (pos + 512 <= tar.length) {
     const h = pos;
     if (tar[h] === 0) break;
-    let sum = 0;
-    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : tar[h + i];
-    if (sum !== octal(tar, h + 148, 8)) throw new Error(`tar: bad checksum at ${pos}`);
+    if (check) {
+      let sum = 0;
+      for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : tar[h + i];
+      if (sum !== octal(tar, h + 148, 8)) throw new Error(`tar: bad checksum at ${pos}`);
+    }
     let size = octal(tar, h + 124, 12);
     const type = String.fromCharCode(tar[h + 156]);
     let name = text(tar, h, 100);
@@ -75,7 +79,14 @@ export function unpack(tar: Uint8Array, fs: FileSystem): number {
     link = pax.get("linkpath") ?? longLink ?? link;
     pax = new Map();
     longName = longLink = null;
+    yield { h, type, name, link, data };
+  }
+}
 
+/** Unpacks `tar` into `fs`: how many entries there were. Throws what's wrong with it, if anything is. */
+export function unpack(tar: Uint8Array, fs: FileSystem): number {
+  let count = 0;
+  for (const { h, type, name, link, data } of entries(tar, true)) {
     const mode = octal(tar, h + 100, 8) & 0o7777;
     const uid = octal(tar, h + 108, 8);
     const gid = octal(tar, h + 116, 8);

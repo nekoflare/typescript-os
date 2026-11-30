@@ -1,0 +1,31 @@
+#! /bin/sh
+
+version=3.8.1
+revision=1
+tarball_url="https://github.com/libffi/libffi/releases/download/v${version}/libffi-${version}.tar.gz"
+tarball_blake2b="67a84bb411d4cdf6eb0d307c2b9e733f731f58780aa8f7d817b63605d0f8ac5e87224fffa212d6f560e38bed98a5ccc19f15fe54b74274da4f8908f55d6d4377"
+hostdeps="gcc pkg-config"
+deps="core-libs texinfo"
+
+prepare() {
+    autotools_recursive_regen
+}
+
+configure() {
+    autotools_configure \
+        --disable-exec-static-tramp \
+        --disable-multi-os-directory \
+        --enable-pax_emutramp
+}
+
+build() {
+    make -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" make install
+
+    post_package_strip
+
+    generate_info_hooks
+}

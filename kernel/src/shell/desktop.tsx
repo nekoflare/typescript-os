@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } fro
 import type { ReactNode } from "react";
 import { Text, View, setSquareCorners } from "../react-fb";
 import type { KeyEvent, PointerEvent } from "../react-fb";
-import { SHOWN_APPS, app } from "./apps";
+import { MENU_APPS, SHOWN_APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
 import { DEFAULT_THEME, PALETTES, ThemeContext, mix, rootTextStyle, themeFor, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
@@ -18,8 +18,9 @@ import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
 import type { IconName, Surface } from "../fb";
 import { IMAGE_FILES, fitSurface, loadImage } from "../image";
-import { Window, frameSize } from "./window";
+import { Window, frameOf } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
+import { attachWayland, desktopSize } from "./wayland";
 import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm";
 import { systemSound } from "../aud/sounds";
 import { askToClose, dismissPopup } from "./agent-app";
@@ -40,7 +41,7 @@ export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TA
 // ---- Desktop icons ----
 
 /** `thumb` (at most 32x32) is drawn in place of the icon: an image file's picture. */
-type IconProps = { id: string; title: string; icon: IconName; thumb?: Surface; selected: boolean; onSelect: () => void; onOpen: () => void };
+type IconProps = { id: string; title: string; icon: IconName | Surface; thumb?: Surface; selected: boolean; onSelect: () => void; onOpen: () => void };
 
 function DesktopIcon({ id, title, icon, thumb, selected, onSelect, onOpen }: IconProps) {
   const C = useColors();
@@ -166,7 +167,7 @@ function ClassicTaskbar({ state, menuOpen, toggleMenu, wm, tray, setTray }: Task
               }}
               onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
             >
-              <AppIcon icon={app(w.app).icon} size={16} />
+              <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
               <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: active ? "bold" : "normal", flexShrink: 1 }}>
                 {w.title}
               </Text>
@@ -222,7 +223,7 @@ function Taskbar(props: TaskbarProps) {
             textColor={w.minimized ? C.overlay1 : C.text}
             style={{ height: 34, flexDirection: "row", gap: 8, paddingX: 10, borderRadius: 8, width: 168, flexShrink: 1, minWidth: 48, justifyContent: "start" }}
           >
-            <AppIcon icon={app(w.app).icon} size={16} />
+            <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
             <Text numberOfLines={1} style={{ fontSize: 14, flexShrink: 1 }}>
               {w.title}
             </Text>
@@ -272,6 +273,13 @@ const Separator = () => (
   </View>
 );
 
+/** In columns of at most `rows`. */
+function columns<T>(items: T[], rows: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += rows) out.push(items.slice(i, i + rows));
+  return out;
+}
+
 /**
  * The classic start menu: a banner up the side, Programs (a submenu of every
  * app), a few shortcuts, Shut Down.
@@ -297,7 +305,8 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
   // different item, close the submenu, drop back, and so on. The submenu
   // starts level with Programs, or ends level with the menu's foot when it is
   // taller, as far up as it has to go.
-  const listH = SHOWN_APPS().length * 26 + 2 * 3;
+  const lists = columns(MENU_APPS(), Math.max(8, Math.floor((wm.state().area.h + 2 - 2 * 3) / 26)));
+  const listH = lists[0].length * 26 + 2 * 3;
   return (
     <View
       testID="start-menu"
@@ -322,9 +331,16 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
         </View>
       </View>
       {programs ? (
-        <View testID="menu-programs-list" style={{ width: 210, alignSelf: listH > menuH ? "end" : "start", backgroundColor: C.base, bevel: "window", padding: 1 }}>
-          {SHOWN_APPS().map((a) => (
-            <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={16} />} onClick={launch(a.id)} />
+        <View
+          testID="menu-programs-list"
+          style={{ width: lists.length * 206 + 4, alignSelf: listH > menuH ? "end" : "start", backgroundColor: C.base, bevel: "window", padding: 1, flexDirection: "row" }}
+        >
+          {lists.map((apps, i) => (
+            <View key={i} style={{ flexGrow: 1 }}>
+              {apps.map((a) => (
+                <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={16} />} onClick={launch(a.id)} />
+              ))}
+            </View>
           ))}
         </View>
       ) : null}
@@ -337,6 +353,8 @@ function StartMenu(props: MenuProps) {
   const { theme } = useTheme();
   if (theme.look === "classic") return <ClassicStartMenu {...props} />;
   const { open, close, wm } = props;
+  // (An app takes 46 pixels with the gap; the header and Shut down about 120.)
+  const lists = columns(MENU_APPS(), Math.max(6, Math.floor((wm.state().area.h - 120) / 46)));
   return (
     <View
       testID="start-menu"
@@ -344,7 +362,7 @@ function StartMenu(props: MenuProps) {
         position: "absolute",
         left: 6,
         bottom: TASKBAR_H + 6,
-        width: 300,
+        width: 300 * lists.length,
         backgroundColor: C.base,
         borderWidth: 1,
         borderColor: C.surface1,
@@ -365,24 +383,32 @@ function StartMenu(props: MenuProps) {
         </View>
       </View>
       <View style={{ height: 1, backgroundColor: C.surface0 }} />
-      {SHOWN_APPS().map((a) => (
-        <Button
-          key={a.id}
-          testID={`menu-${a.id}`}
-          onClick={() => {
-            open(a.id);
-            close();
-          }}
-          hoverColor={C.surface0}
-          style={{ flexDirection: "row", justifyContent: "start", gap: 12, paddingY: 6, paddingX: 8 }}
-        >
-          <AppIcon icon={a.icon} size={32} />
-          <View>
-            <Text>{a.title}</Text>
-            <Text style={{ fontSize: 12, color: C.subtext }}>{a.blurb}</Text>
+      <View style={{ flexDirection: "row", gap: 2 }}>
+        {lists.map((apps, i) => (
+          <View key={i} style={{ width: 282, gap: 2 }}>
+            {apps.map((a) => (
+              <Button
+                key={a.id}
+                testID={`menu-${a.id}`}
+                onClick={() => {
+                  open(a.id);
+                  close();
+                }}
+                hoverColor={C.surface0}
+                style={{ flexDirection: "row", justifyContent: "start", gap: 12, paddingY: 6, paddingX: 8 }}
+              >
+                <AppIcon icon={a.icon} size={32} />
+                <View style={{ flexShrink: 1 }}>
+                  <Text numberOfLines={1}>{a.title}</Text>
+                  <Text numberOfLines={1} style={{ fontSize: 12, color: C.subtext }}>
+                    {a.blurb}
+                  </Text>
+                </View>
+              </Button>
+            ))}
           </View>
-        </Button>
-      ))}
+        ))}
+      </View>
       <View style={{ height: 1, backgroundColor: C.surface0 }} />
       <Button testID="menu-shutdown" onClick={() => wm.shutdown()} hoverColor={mix(C.red, C.base, 0.6)} style={{ flexDirection: "row", justifyContent: "start", gap: 12, paddingY: 8, paddingX: 8 }}>
         <Text style={{ color: C.red }}>Shut down</Text>
@@ -410,8 +436,10 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
   const classic = theme.look === "classic";
   // Before the frame that paints the new look.
   useLayoutEffect(() => setSquareCorners(classic), [classic]);
-  const area = { w: width, h: height - taskbarHeight(classic) };
-  const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area, flash: null });
+  const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area: { w: width, h: height }, flash: null });
+  // A window that has the whole screen, while it's in front.
+  const whole = state.wins.some((w) => w.fullscreen === true && state.focus !== null && rootOf(state.wins, state.focus)?.id === w.id && !w.minimized);
+  const area = { w: width, h: height - (whole ? 0 : taskbarHeight(classic)) };
   // The taskbar's height changes with the look.
   useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -467,19 +495,23 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
     const wmApi: WM & { sync(s: WMState): void } = {
       open: (id, arg) => {
         const a = app(id);
+        if (a.start !== undefined) return a.start();
         send({ type: "open", app: id, title: a.title, w: a.size[0], h: a.size[1], single: a.single, arg });
       },
+      openSized: (id, arg, title, w, h, lk) => send({ type: "open", app: id, title, ...frameOf(look.current, { kind: "normal", ...lk }, w, h), single: false, arg, look: lk }),
       close: (id) => send({ type: "close", id }),
       focus: (id) => send({ type: "focus", id }),
       move: (id, x, y) => send({ type: "move", id, x, y }),
       resize: (id, w, h) => send({ type: "resize", id, w, h }),
-      // A popup is all content, no decorations.
-      fit: (id, w, h) =>
-        send({ type: "resize", id, ...(current.wins.find((x) => x.id === id)?.kind === "popup" ? { w, h } : frameSize(look.current, w, h)), exact: true }),
+      fit: (id, w, h) => {
+        const win = current.wins.find((x) => x.id === id);
+        if (win !== undefined) send({ type: "resize", id, ...frameOf(look.current, win, w, h), exact: true });
+      },
       minimize: (id) => send({ type: "minimize", id }),
       maximize: (id) => send({ type: "maximize", id }),
       setTitle: (id, title) => send({ type: "title", id, title }),
-      openOwned: (owner, kind, modal, key, title, x, y, w, h) => send({ type: "open-owned", owner, kind, modal, key, title, x, y, w, h }),
+      setLook: (id, lk) => send({ type: "look", id, look: lk }),
+      openOwned: (owner, kind, modal, key, title, x, y, w, h, lk) => send({ type: "open-owned", owner, kind, modal, key, title, x, y, w, h, look: lk }),
       blocked: (id) => {
         const b = blockerOf(current.wins, id);
         if (b === null) return;
@@ -495,6 +527,9 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
     return wmApi;
   }, []);
   (wm as WM & { sync(s: WMState): void }).sync(state);
+  // Wayland clients' windows are windows here.
+  useEffect(() => attachWayland(wm), []);
+  useEffect(() => desktopSize(width, height, area.w, area.h), [width, height, area.w, area.h]);
 
   const themeState = useMemo(() => stateOf(theme, setTheme), [theme]);
 
@@ -617,7 +652,7 @@ export function Shell({ width, height, onShutdown, saverAfter, look: startLook }
               />
             ))}
           </View>
-          <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />
+          {whole ? null : <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />}
           <TrayFlyout open={tray} close={() => setTray(null)} bottom={taskbarHeight(classic)} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
           {saver !== false ? <Screensaver width={width} height={height} blank={saver === "blank"} onExit={() => setSaver(false)} /> : null}

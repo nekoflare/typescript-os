@@ -187,6 +187,83 @@ longs: 84c21aee951c3f8e
 floats: 46288
 shorts: e2ec94e4cad9de1
 ended with 0
+--- wayland (interpreted)
+connect: 0
+shm event 0 0
+shm event 0 1
+seat event 0 3
+seat event 1 6 1952540019 48
+decoration event 0 2
+toplevel event 0 0 0 0
+xdg_surface event 0
+red event 0
+frame event 0
+keyboard event 0 keymap
+keyboard event 5 11 500
+toplevel event 0 0 0 4 4
+xdg_surface event 0
+keyboard event 1 13 0
+keyboard event 4 0 0 0 0
+pointer event 0 13 1280 1536
+pointer event 5
+pointer event 2 1280 1536
+pointer event 5
+pointer event 2 1792 2048
+pointer event 3 272 1
+pointer event 5
+pointer event 2 17920 20480
+pointer event 5
+pointer event 2 1792 2048
+pointer event 3 272 0
+pointer event 5
+pointer event 2 1792 2048
+pointer event 6 0
+pointer event 8 0 1
+pointer event 4 0 3840
+pointer event 5
+keyboard event 3 42 1
+keyboard event 4 1 0 0 0
+keyboard event 3 30 1
+keyboard event 3 30 0
+keyboard event 3 42 0
+keyboard event 4 0 0 0 0
+a keymap
+red event 0
+half event 0
+one event 0
+toplevel event 0 80 60 4 4
+xdg_surface event 0
+big event 0
+popup event 0 5 10 20 10
+popup's xdg_surface event 0
+blue event 0
+keyboard event 2 13
+keyboard event 1 32 0
+keyboard event 4 0 0 0 0
+pointer event 1 13
+pointer event 5
+pointer event 0 32 768 1024
+pointer event 5
+pointer event 2 768 1024
+pointer event 5
+pointer event 1 32
+pointer event 5
+keyboard event 2 32
+keyboard event 1 13 0
+keyboard event 4 0 0 0 0
+popup event 1
+keyboard event 2 13
+error on pool, code: 1
+  invalid width, height or stride
+the server hung up: 0
+desktop: open "A window" 64x48: ffff0000 ffff0000 ffff0000 ffff0000
+desktop: the arrow
+desktop: drawn window 0,0 to 64,48 64x48: ff00ff00 ffff0000 ff7f0080 ff0000ff
+desktop: now "A window" 80x60: ff112233 ff112233 ff081199 ff112233, answers 1
+desktop: open popup at 5,10 20x10: ff0000ff ff0000ff ff0000ff ff0000ff
+desktop: closed
+desktop: closed
+ended with 0
 --- cpu (jit)
 integers: 481fb96e4107b79
 double: 3ff01b19424d92f2
@@ -375,4 +452,81 @@ odd: 9900
 longs: 84c21aee951c3f8e
 floats: 46288
 shorts: e2ec94e4cad9de1
+ended with 0
+--- wayland (jit)
+connect: 0
+shm event 0 0
+shm event 0 1
+seat event 0 3
+seat event 1 6 1952540019 48
+decoration event 0 2
+toplevel event 0 0 0 0
+xdg_surface event 0
+red event 0
+frame event 0
+keyboard event 0 keymap
+keyboard event 5 11 500
+toplevel event 0 0 0 4 4
+xdg_surface event 0
+keyboard event 1 13 0
+keyboard event 4 0 0 0 0
+pointer event 0 13 1280 1536
+pointer event 5
+pointer event 2 1280 1536
+pointer event 5
+pointer event 2 1792 2048
+pointer event 3 272 1
+pointer event 5
+pointer event 2 17920 20480
+pointer event 5
+pointer event 2 1792 2048
+pointer event 3 272 0
+pointer event 5
+pointer event 2 1792 2048
+pointer event 6 0
+pointer event 8 0 1
+pointer event 4 0 3840
+pointer event 5
+keyboard event 3 42 1
+keyboard event 4 1 0 0 0
+keyboard event 3 30 1
+keyboard event 3 30 0
+keyboard event 3 42 0
+keyboard event 4 0 0 0 0
+a keymap
+red event 0
+half event 0
+one event 0
+toplevel event 0 80 60 4 4
+xdg_surface event 0
+big event 0
+popup event 0 5 10 20 10
+popup's xdg_surface event 0
+blue event 0
+keyboard event 2 13
+keyboard event 1 32 0
+keyboard event 4 0 0 0 0
+pointer event 1 13
+pointer event 5
+pointer event 0 32 768 1024
+pointer event 5
+pointer event 2 768 1024
+pointer event 5
+pointer event 1 32
+pointer event 5
+keyboard event 2 32
+keyboard event 1 13 0
+keyboard event 4 0 0 0 0
+popup event 1
+keyboard event 2 13
+error on pool, code: 1
+  invalid width, height or stride
+the server hung up: 0
+desktop: open "A window" 64x48: ffff0000 ffff0000 ffff0000 ffff0000
+desktop: the arrow
+desktop: drawn window 0,0 to 64,48 64x48: ff00ff00 ffff0000 ff7f0080 ff0000ff
+desktop: now "A window" 80x60: ff112233 ff112233 ff081199 ff112233, answers 1
+desktop: open popup at 5,10 20x10: ff0000ff ff0000ff ff0000ff ff0000ff
+desktop: closed
+desktop: closed
 ended with 0

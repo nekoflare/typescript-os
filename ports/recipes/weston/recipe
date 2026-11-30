@@ -1,0 +1,97 @@
+#! /bin/sh
+
+# Weston's demo clients, and its terminal: the compositor is the kernel's. Their
+# toolkit's event loop is made of poll() (the patch), as there's no epoll.
+version=16.0.2
+revision=1
+tarball_url="https://gitlab.freedesktop.org/wayland/weston/-/releases/${version}/downloads/weston-${version}.tar.xz"
+tarball_blake2b="f4c95cafb7d24376975d02d608ac192a75f6784be86e45cd442c5af751e7d8e723eb3f403dd0fd700b53abcbf269cd9548b2c0ec384119151bdf7bde9b2c9cdc"
+hostdeps="gcc pkg-config wayland"
+deps="core-libs wayland cairo libpng pixman libxkbcommon ttf-dejavu"
+builddeps="wayland-protocols"
+
+toy_clients="clickdot cliptest dnd eventdemo flower fullscreen resizor scaler smoke stacking terminal transformed"
+simple_clients="presentation-shm simple-damage simple-shm"
+
+configure() {
+    cat >config.h <<EOF2
+#define PACKAGE_STRING "weston ${version}"
+#define VERSION "${version}"
+#define DATADIR "${prefix}/share"
+#define LIBEXECDIR "${prefix}/libexec"
+#define BINDIR "${prefix}/bin"
+#define MODULEDIR "${prefix}/lib/weston"
+#define HAVE_MKOSTEMP 1
+#define HAVE_POSIX_FALLOCATE 1
+#define HAVE_STRCHRNUL 1
+EOF2
+    protocols="${sysroot}${prefix}/share/wayland-protocols"
+    for xml in stable/xdg-shell/xdg-shell.xml stable/viewporter/viewporter.xml \
+               stable/presentation-time/presentation-time.xml \
+               unstable/tablet/tablet-unstable-v2.xml \
+               unstable/relative-pointer/relative-pointer-unstable-v1.xml \
+               unstable/pointer-constraints/pointer-constraints-unstable-v1.xml \
+               staging/single-pixel-buffer/single-pixel-buffer-v1.xml \
+               staging/color-management/color-management-v1.xml \
+               staging/fractional-scale/fractional-scale-v1.xml \
+               "${source_dir}"/protocol/text-cursor-position.xml "${source_dir}"/protocol/ivi-application.xml; do
+        case "${xml}" in
+            /*) ;;
+            *) xml="${protocols}/${xml}" ;;
+        esac
+        [ -f "${xml}" ] || continue
+        name="$(basename "${xml}" .xml)"
+        wayland-scanner client-header "${xml}" "${name}-client-protocol.h"
+        wayland-scanner private-code "${xml}" "${name}-protocol.c"
+    done
+}
+
+build() {
+    flags="${TARGET_CFLAGS} -D_GNU_SOURCE -I. -I${source_dir} -I${source_dir}/include -I${source_dir}/shared -I${source_dir}/clients"
+    flags="${flags} $(${OS_TRIPLET}-pkg-config --cflags wayland-client wayland-cursor cairo pixman-1 xkbcommon libpng)"
+    libs="$(${OS_TRIPLET}-pkg-config --libs wayland-client wayland-cursor cairo pixman-1 xkbcommon libpng) -lm"
+
+    objects=""
+    for c in "${source_dir}"/shared/config-parser.c "${source_dir}"/shared/option-parser.c "${source_dir}"/shared/file-util.c \
+             "${source_dir}"/shared/os-compatibility.c "${source_dir}"/shared/process-util.c "${source_dir}"/shared/hash.c \
+             "${source_dir}"/shared/image-loader.c "${source_dir}"/shared/cairo-util.c "${source_dir}"/shared/frame.c \
+             "${source_dir}"/shared/matrix.c "${source_dir}"/shared/xalloc.c "${source_dir}"/clients/window.c \
+             "${source_dir}"/libweston/vertex-clipping.c ./*-protocol.c; do
+        [ -f "${c}" ] || continue
+        o="$(basename "${c}" .c).o"
+        ${OS_TRIPLET}-gcc ${flags} -c "${c}" -o "${o}" &
+        objects="${objects} ${o}"
+    done
+    wait
+    for client in ${toy_clients} ${simple_clients}; do
+        ${OS_TRIPLET}-gcc ${flags} ${TARGET_LDFLAGS} "${source_dir}/clients/${client}.c" ${objects} ${libs} -o "weston-${client}" &
+    done
+    wait
+    for client in ${toy_clients} ${simple_clients}; do
+        test -f "weston-${client}"
+    done
+}
+
+package() {
+    for client in ${toy_clients} ${simple_clients}; do
+        install -Dm755 "weston-${client}" "${dest_dir}${prefix}/bin/weston-${client}"
+    done
+    install -Dm644 "${source_dir}"/data/*.png -t "${dest_dir}${prefix}"/share/weston
+
+    for entry in "flower:Flower:A flower, drawn with cairo" "terminal:Weston Terminal:A terminal, over Wayland" \
+                 "smoke:Smoke:Smoke follows the pointer" "simple-shm:Simple SHM:Moving stripes in shared memory" \
+                 "dnd:Drag and Drop:Things to drag between windows" "eventdemo:Event Demo:What the pointer and keys do"; do
+        client="${entry%%:*}"
+        rest="${entry#*:}"
+        mkdir -p "${dest_dir}${prefix}"/share/applications
+        cat >"${dest_dir}${prefix}/share/applications/weston-${client}.desktop" <<EOF2
+[Desktop Entry]
+Type=Application
+Name=${rest%%:*}
+Comment=${rest#*:}
+Exec=weston-${client}
+EOF2
+    done
+
+    post_package_strip
+}

@@ -143,6 +143,9 @@ export type KeyEvent = {
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;
+  /** Caps Lock and Num Lock are on. */
+  capsLock: boolean;
+  numLock: boolean;
   /** KeyboardEvent.repeat: a keydown from the key being held. */
   repeat: boolean;
   stopPropagation(): void;

@@ -1,0 +1,63 @@
+diff --git glib2-clean/gio/gipv6tclassmessage.c glib2-workdir/gio/gipv6tclassmessage.c
+index a1bef5f..241cfdd 100644
+--- glib2-clean/gio/gipv6tclassmessage.c
++++ glib2-workdir/gio/gipv6tclassmessage.c
+@@ -39,6 +39,10 @@
+ 
+ #include <gio/gnetworking.h>
+ 
++#ifndef IPV6_TCLASS
++#define IPV6_TCLASS (-1) /* TypeScriptOS: there is none */
++#endif
++
+ struct _GIPv6TclassMessage
+ {
+   GSocketControlMessage parent_instance;
+diff --git glib2-clean/gio/gkeyfilesettingsbackend.c glib2-workdir/gio/gkeyfilesettingsbackend.c
+index 0a4bcd6..ce0ad6f 100644
+--- glib2-clean/gio/gkeyfilesettingsbackend.c
++++ glib2-workdir/gio/gkeyfilesettingsbackend.c
+@@ -30,6 +30,7 @@
+ #include <string.h>
+ 
+ #include "gfile.h"
++#include "gioerror.h"
+ #include "gfileinfo.h"
+ #include "gfileenumerator.h"
+ #include "gfilemonitor.h"
+@@ -762,7 +763,9 @@ g_keyfile_settings_backend_constructed (GObject *object)
+   kfsb->file_monitor = g_file_monitor (kfsb->file, G_FILE_MONITOR_NONE, NULL, &error);
+   if (!kfsb->file_monitor)
+     {
+-      g_warning ("Failed to create file monitor for %s: %s", g_file_peek_path (kfsb->file), error->message);
++      /* (TypeScriptOS has no way to watch files.) */
++      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED))
++        g_warning ("Failed to create file monitor for %s: %s", g_file_peek_path (kfsb->file), error->message);
+       g_clear_error (&error);
+     }
+   else
+@@ -774,7 +777,8 @@ g_keyfile_settings_backend_constructed (GObject *object)
+   kfsb->dir_monitor = g_file_monitor (kfsb->dir, G_FILE_MONITOR_NONE, NULL, &error);
+   if (!kfsb->dir_monitor)
+     {
+-      g_warning ("Failed to create file monitor for %s: %s", g_file_peek_path (kfsb->file), error->message);
++      if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_FAILED))
++        g_warning ("Failed to create file monitor for %s: %s", g_file_peek_path (kfsb->file), error->message);
+       g_clear_error (&error);
+     }
+   else
+diff --git glib2-clean/glib/glib-unix.c glib2-workdir/glib/glib-unix.c
+index 24a20df..b5f183b 100644
+--- glib2-clean/glib/glib-unix.c
++++ glib2-workdir/glib/glib-unix.c
+@@ -1006,6 +1006,10 @@ g_unix_fd_query_path (int      fd,
+   g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_NOSYS,
+                "g_unix_fd_query_path() not supported on HURD");
+   return NULL;
++#elif defined (__tsos__)
++  g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_NOSYS,
++               "g_unix_fd_query_path() not supported on TypeScriptOS");
++  return NULL;
+ #else
+   #error "g_unix_fd_query_path() not supported on this platform"
+ #endif

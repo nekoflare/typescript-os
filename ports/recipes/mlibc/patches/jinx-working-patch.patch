@@ -366,6 +366,35 @@ index f0a263e..86a0756 100644
  
  	*mfd = ptmx_fd;
  	*sfd = pts_fd;
+diff --git mlibc-clean/options/internal/generic/locale.cpp mlibc-workdir/options/internal/generic/locale.cpp
+index 3e2e637..282579d 100644
+--- mlibc-clean/options/internal/generic/locale.cpp
++++ mlibc-workdir/options/internal/generic/locale.cpp
+@@ -826,12 +826,23 @@ char *nl_langinfo_l(nl_item item, localeinfo * loc) {
+ 	if (item_num == 0xFFFF && category != LC_ALL)
+ 		return l->getCategoryLocaleName(category).data();
+ 
++	// Items that aren't strings are numbers, returned as the pointer, or bytes.
++	auto itemOf = [] (const category_item &entry) {
++		if (auto word = std::get_if<uint32_t>(&entry.value))
++			return reinterpret_cast<char *>(static_cast<uintptr_t>(*word));
++		if (auto bytes = std::get_if<frg::span<const uint8_t>>(&entry.value))
++			return const_cast<char *>(reinterpret_cast<const char *>(bytes->data()));
++		return const_cast<char *>(entry.asString().data());
++	};
++
+ 	switch(item) {
+ 		case CODESET:
+ 			return const_cast<char *>(l->ctype.get(CODESET).asString().data());
+ 
+ 		case ABDAY_1 ... (_NL_NUM_LC_TIME - 1):
+-			return const_cast<char *>(l->time.get(item).asString().data());
++			return itemOf(l->time.get(item));
++		case _NL_PAPER_HEIGHT ... (_NL_NUM_LC_PAPER - 1):
++			return itemOf(l->paper.get(item));
+ 
+ 		case DECIMAL_POINT:
+ 			return const_cast<char *>(l->numeric.get(DECIMAL_POINT).asString().data());
 diff --git mlibc-workdir/options/internal/include/mlibc/fmtfp.hpp mlibc-workdir/options/internal/include/mlibc/fmtfp.hpp
 new file mode 100644
 index 0000000..bbddd66
@@ -1592,6 +1621,35 @@ index 8efdcf5..263713c 100644
  		errno = e;
  		return -1;
  	}
+diff --git mlibc-clean/options/posix/generic/pthread.cpp mlibc-workdir/options/posix/generic/pthread.cpp
+index 67ea70a..c94dd7a 100644
+--- mlibc-clean/options/posix/generic/pthread.cpp
++++ mlibc-workdir/options/posix/generic/pthread.cpp
+@@ -418,7 +418,7 @@ int pthread_attr_get_np(pthread_t thread, pthread_attr_t *attr) {
+ }
+ #endif // !__MLIBC_LINUX_OPTION || __MLIBC_ABI < 8
+ 
+-#if !__MLIBC_LINUX_OPTION
++#if !__MLIBC_LINUX_OPTION && !defined(__tsos__)
+ 
+ void pthread_set_name_np(pthread_t thread, const char *name) {
+ 	auto tcb = reinterpret_cast<Tcb*>(thread);
+@@ -509,6 +509,7 @@ void pthread_cleanup_pop(int execute) {
+ 	frg::destruct(getAllocator(), hand);
+ }
+ 
++#ifndef __tsos__
+ int pthread_setname_np(pthread_t thread, const char *name) {
+ 	auto tcb = reinterpret_cast<Tcb*>(thread);
+ 	return mlibc::sysdep_or_enosys<ThreadSetname>(tcb, name);
+@@ -518,6 +519,7 @@ int pthread_getname_np(pthread_t thread, char *name, size_t size) {
+ 	auto tcb = reinterpret_cast<Tcb*>(thread);
+ 	return mlibc::sysdep_or_enosys<ThreadGetname>(tcb, name, size);
+ }
++#endif
+ 
+ int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param *param) {
+ 	auto tcb = reinterpret_cast<Tcb*>(thread);
 diff --git mlibc-clean/options/posix/generic/sys-mman.cpp mlibc-workdir/options/posix/generic/sys-mman.cpp
 index 4596ea9..a9a1cb4 100644
 --- mlibc-clean/options/posix/generic/sys-mman.cpp
@@ -1627,6 +1685,36 @@ index 4596ea9..a9a1cb4 100644
  	char buf[NAME_MAX + 10];
  	if(!(name = shm_mapname(name, buf)))
  		return -1;
+diff --git mlibc-clean/options/posix/generic/sys-socket.cpp mlibc-workdir/options/posix/generic/sys-socket.cpp
+index 35bdf0e..1d62619 100644
+--- mlibc-clean/options/posix/generic/sys-socket.cpp
++++ mlibc-workdir/options/posix/generic/sys-socket.cpp
+@@ -137,10 +137,12 @@ ssize_t recvmsg(int fd, struct msghdr *hdr, int flags) {
+ 	return length;
+ }
+ 
++#ifndef __tsos__
+ int recvmmsg(int, struct mmsghdr *, unsigned int, int, struct timespec *) {
+ 	__ensure(!"Not implemented");
+ 	__builtin_unreachable();
+ }
++#endif
+ 
+ ssize_t send(int fd, const void *buffer, size_t size, int flags) {
+ 	return sendto(fd, buffer, size, flags, nullptr, 0);
+@@ -179,10 +181,12 @@ ssize_t sendmsg(int fd, const struct msghdr *hdr, int flags) {
+ 	return length;
+ }
+ 
++#ifndef __tsos__
+ int sendmmsg(int, struct mmsghdr *, unsigned int, int) {
+ 	__ensure(!"Not implemented");
+ 	__builtin_unreachable();
+ }
++#endif
+ 
+ int setsockopt(int fd, int layer, int number,
+ 		const void *buffer, socklen_t size) {
 diff --git mlibc-clean/options/posix/generic/termios.cpp mlibc-workdir/options/posix/generic/termios.cpp
 index eb129fa..438f220 100644
 --- mlibc-clean/options/posix/generic/termios.cpp
@@ -1703,6 +1791,34 @@ index 84e5fb7..ad20a80 100644
  
  #define TCP_ESTABLISHED 1
  #define TCP_SYN_SENT 2
+diff --git mlibc-clean/options/posix/include/pthread.h mlibc-workdir/options/posix/include/pthread.h
+index 38bcb85..67d8631 100644
+--- mlibc-clean/options/posix/include/pthread.h
++++ mlibc-workdir/options/posix/include/pthread.h
+@@ -155,8 +155,10 @@ int pthread_detach(pthread_t __thrd);
+ void pthread_cleanup_push(void (*__fn) (void *__arg), void *__arg);
+ void pthread_cleanup_pop(int __execute);
+ 
++#ifndef __tsos__
+ int pthread_setname_np(pthread_t __thrd, const char *__name);
+ int pthread_getname_np(pthread_t __thrd, char *__name, size_t __size);
++#endif
+ 
+ int pthread_attr_setstack(pthread_attr_t *__attr, void *__stackaddr, size_t __stacksize);
+ int pthread_attr_getstack(const pthread_attr_t *, void **__stackaddr, size_t *__stacksize);
+diff --git mlibc-clean/options/posix/include/sys/socket.h mlibc-workdir/options/posix/include/sys/socket.h
+index 17873fc..2d12c34 100644
+--- mlibc-clean/options/posix/include/sys/socket.h
++++ mlibc-workdir/options/posix/include/sys/socket.h
+@@ -104,7 +104,7 @@ int sockatmark(int __sockfd);
+ int socket(int __domain, int __type, int __protocol);
+ int socketpair(int __domain, int __type, int __protocol, int __sv[2]);
+ 
+-#if defined(_GNU_SOURCE)
++#if defined(_GNU_SOURCE) && !defined(__tsos__)
+ int recvmmsg(int __sockfd, struct mmsghdr *__msgvec, unsigned int __vlen, int __flags, struct timespec *__timeout);
+ int sendmmsg(int __sockfd, struct mmsghdr *__msgvec, unsigned int __vlen, int __flags);
+ #endif
 diff --git mlibc-clean/options/rtld/generic/linker.cpp mlibc-workdir/options/rtld/generic/linker.cpp
 index 1168f03..a446941 100644
 --- mlibc-clean/options/rtld/generic/linker.cpp

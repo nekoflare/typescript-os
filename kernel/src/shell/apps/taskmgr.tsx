@@ -384,7 +384,7 @@ function Applications({ d, minimizeOnUse, self, newTask }: { d: Data; minimizeOn
           key: String(w.id),
           cells: [
             <View key="t" style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
-              <AppIcon icon={app(w.app).icon} size={16} />
+              <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
               <Text numberOfLines={1} style={{ fontSize: 13 }}>
                 {w.title}
               </Text>

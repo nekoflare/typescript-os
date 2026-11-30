@@ -20,6 +20,7 @@ export class Pool {
   readonly u8: Uint8Array;
   readonly u16: Uint16Array;
   readonly i32: Int32Array;
+  readonly u32: Uint32Array;
   readonly frames: number;
   /** References to each frame: page tables' entries and files' page caches. */
   readonly refs: Int32Array;
@@ -34,6 +35,7 @@ export class Pool {
     this.u8 = b;
     this.u16 = new Uint16Array(b.buffer, b.byteOffset, b.length >> 1);
     this.i32 = new Int32Array(b.buffer, b.byteOffset, b.length >> 2);
+    this.u32 = new Uint32Array(b.buffer, b.byteOffset, b.length >> 2);
     this.frames = Math.floor(b.length / PAGE);
     this.refs = new Int32Array(this.frames);
     this.refs[0] = this.refs[ZERO_FRAME] = 1;

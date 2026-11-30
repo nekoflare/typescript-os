@@ -36,6 +36,13 @@ of the archive, so that there can be several:
         ../build-support/mkinitramfs.sh
     make -C ../../kernel run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar
 
+Programs with windows speak Wayland, to the kernel (`kernel/src/wayland/`): the
+libraries are ports like others (`wayland`, without its server's side, and
+`libxkbcommon`), and so are Weston's demo clients and terminal (`weston`, which
+is not a compositor here). What draws pixels is built with
+`-fno-tree-vectorize`: the JIT interprets much of the vector code GCC makes of
+such loops.
+
 What nothing on the system reads is left out of the image, though not of the
 packages: manuals, translations, terminfo entries of unlikely terminals. The
 same packages give the same image, byte by byte.

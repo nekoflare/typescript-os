@@ -213,6 +213,12 @@ export class RegularFile extends Inode implements PageSource {
     this.frames[i] = frame;
     return frame;
   }
+  /** Page i's frame to look at; 0: all zeros. */
+  frameAt(i: number): number {
+    if (i * PAGE >= this.length) return 0;
+    const f = this.frames[i];
+    return f ? f : this.backing === null ? 0 : this.load(i);
+  }
   pageFrame(index: number): number {
     if (index * PAGE >= this.length) return 0;
     const frame = this.load(index);

@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { Text, View } from "../react-fb";
 import type { PointerEvent, Props, Style } from "../react-fb";
 import { clearTimeout, setTimeout } from "../globals";
-import type { IconName } from "../fb";
+import type { IconName, Surface } from "../fb";
+import { fitSurface } from "../scale";
 import { mix, useClassic, useColors, useTheme } from "./theme";
 import type { Palette } from "./theme";
 
@@ -83,7 +84,24 @@ export const FILL: Style = { flexGrow: 1, flexShrink: 1, flexBasis: 0 };
  * An app's icon, Windows 95's: 16 or 32 pixels show it pixel for pixel. A
  * selected one is dithered with `select`, as Windows marks it.
  */
-export function AppIcon({ icon, size, select }: { icon: IconName; size: number; select?: number }) {
+const scaled = new WeakMap<Surface, Map<number, Surface>>();
+/** A picture, as an icon of that size. */
+function iconOf(s: Surface, size: number): Surface {
+  let sizes = scaled.get(s);
+  if (sizes === undefined) scaled.set(s, (sizes = new Map()));
+  let out = sizes.get(size);
+  if (out === undefined) sizes.set(size, (out = fitSurface(s, size, size)));
+  return out;
+}
+
+/** One of the system's icons, or a picture. */
+export function AppIcon({ icon, size, select }: { icon: IconName | Surface; size: number; select?: number }) {
+  if (typeof icon !== "string")
+    return (
+      <View style={{ width: size, height: size, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+        <View image={iconOf(icon, size)} style={{ width: iconOf(icon, size).width, height: iconOf(icon, size).height }} />
+      </View>
+    );
   return <View style={{ width: size, height: size, flexShrink: 0, icon, iconSelect: select }} />;
 }
 
