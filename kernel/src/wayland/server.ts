@@ -10,7 +10,7 @@ import type { FromWayland, ToWayland } from "./messages";
 import * as P from "./protocols";
 import { Data } from "./data";
 import { Seat } from "./seat";
-import { ColorBuffer, Region, Subsurface, Surface, bindShm, bindViewport } from "./surface";
+import { ColorBuffer, DEPTH, Region, Subsurface, Surface, bindShm, bindViewport } from "./surface";
 import type { Rect } from "./surface";
 import { Client, ProtocolError, Resource } from "./wire";
 import type { Interface } from "./wire";
@@ -23,6 +23,9 @@ export const DISPLAY = "wayland-0";
 /** At least so long between two frames, in milliseconds. */
 const FRAME = 16;
 const CLOCK_MONOTONIC = 1;
+/** Activation tokens there can be, and how long one is good for, in milliseconds. */
+const TOKENS = 64;
+const TOKEN_TIME = 30000;
 
 type Global = { name: number; type: Interface; version: number; bind: (r: Resource<never>) => void };
 
@@ -63,6 +66,7 @@ export class Server {
         get_subsurface: (id, s, p) => {
           const [surface, parent] = [s.as(Surface), p.as(Surface)];
           if (surface === parent || parent.root === surface) r.error(1, "a surface can't be its own parent");
+          if (parent.depth + 1 + surface.levels > DEPTH) r.error(1, "subsurfaces are nested too deep");
           const sub = new Subsurface(r.make(P.wl_subsurface, id), surface, parent);
           surface.setRole(sub, () => r.error(0, "the surface has another role"));
         },
@@ -183,7 +187,8 @@ export class Server {
     x.send("name", "desktop");
     x.send("description", "The desktop");
   }
-  private readonly tokens = new Set<string>();
+  /** Tokens that may pass the focus on, once, and until when. */
+  private readonly tokens = new Map<string, number>();
   private bindActivation(r: Resource<typeof P.xdg_activation_v1>): void {
     r.on({
       get_activation_token: (id) => {
@@ -192,16 +197,23 @@ export class Server {
         t.on({
           set_serial: (n, _seat) => void (serial = n),
           commit: () => {
-            const token = `tsos-${this.serial()}`;
+            const b = new Uint8Array(16);
+            this.posix.kernel.host.random(b);
+            const token = [...b].map((v) => v.toString(16).padStart(2, "0")).join("");
             // Who was last spoken to by the user may pass the focus on.
-            if (serial === this.seat.lastSerial) this.tokens.add(token);
+            if (serial === this.seat.lastSerial && this.seat.lastClient === r.client) {
+              for (const [k, until] of this.tokens) if (until < this.now() || this.tokens.size >= TOKENS) this.tokens.delete(k);
+              this.tokens.set(token, this.now() + TOKEN_TIME);
+            }
             t.send("done", token);
           },
         });
       },
       activate: (token, s) => {
         const role = s.as(Surface).root.role;
-        if (this.tokens.delete(token) && role instanceof Toplevel && role.open) this.send({ type: "wl-do", root: role.top.number, win: role.key, what: "activate", edges: 0 });
+        const until = this.tokens.get(token) ?? 0;
+        this.tokens.delete(token);
+        if (until >= this.now() && role instanceof Toplevel && role.open) this.send({ type: "wl-do", root: role.top.number, win: role.key, what: "activate", edges: 0 });
       },
     });
   }

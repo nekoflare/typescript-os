@@ -45,6 +45,13 @@ function clip(r: Rect, w: number, h: number): Rect {
 
 // ------------------------------------------------------------ buffers
 
+/** The longest side of a buffer, or of what's shown of one. */
+export const SIDE = 8192;
+/** How deep surfaces (and windows) can be in others, parts a region has, and changes that wait for a commit. */
+export const DEPTH = 64;
+const PARTS = 4096;
+const MOVES = 65536;
+
 const ARGB8888 = 0;
 const XRGB8888 = 1;
 /** wl_shm's errors. */
@@ -156,6 +163,7 @@ export function bindShm(shm: Resource<typeof wl_shm>): void {
       p.onEnd(() => pool.unref()).on({
         create_buffer: (bid, offset, width, height, stride, format) => {
           if (format !== ARGB8888 && format !== XRGB8888) p.error(INVALID_FORMAT, `invalid format 0x${format.toString(16)}`);
+          if (width > SIDE || height > SIDE) p.error(INVALID_STRIDE, "the buffer is too big");
           if (offset < 0 || width <= 0 || height <= 0 || stride < width * 4 || offset + stride * height > pool.size) p.error(INVALID_STRIDE, "invalid width, height or stride");
           new ShmBuffer(p.make(bufferType, bid), pool, offset, width, height, stride, format);
         },
@@ -174,9 +182,13 @@ export class Region {
   static bind(r: Resource<typeof wl_region>): void {
     const region = new Region();
     r.data = region;
+    const part = (add: boolean, r_: Rect): void => {
+      if (region.parts.length >= PARTS) r.client.refuse("too many parts of a region");
+      region.parts.push({ add, r: r_ });
+    };
     r.on({
-      add: (x, y, w, h) => void region.parts.push({ add: true, r: rect(x, y, w, h) }),
-      subtract: (x, y, w, h) => void region.parts.push({ add: false, r: rect(x, y, w, h) }),
+      add: (x, y, w, h) => part(true, rect(x, y, w, h)),
+      subtract: (x, y, w, h) => part(false, rect(x, y, w, h)),
     });
   }
   copy(): Region {
@@ -288,6 +300,7 @@ export class Surface {
       })
       .onEnd(() => {
         this.alive = false;
+        this.drop();
         for (const f of this.onEnd.splice(0)) f();
         this.role?.ended();
         this.sub?.end();
@@ -309,6 +322,7 @@ export class Surface {
   }
   /** Something in its tree moved with the next commit. */
   move(f: () => void): void {
+    if (this.pending.moves.length >= MOVES) this.resource.client.refuse("too many changes without a commit");
     this.pending.moves.push(f);
   }
   setViewport(source: Viewport | undefined, destination: { w: number; h: number } | null | undefined): void {
@@ -341,6 +355,12 @@ export class Surface {
     this.cached = null;
     this.apply(c);
   }
+  /** It shows nothing any more. */
+  private drop(): void {
+    if (this.texture !== null) this.resource.client.charge(-4 * this.tw * this.th);
+    this.texture = null;
+    this.tw = this.th = 0;
+  }
   private apply(s: State): void {
     const was = { w: this.width, h: this.height, mapped: this.mapped };
     if (s.scale !== undefined) this.scale = s.scale;
@@ -350,13 +370,15 @@ export class Surface {
     if (s.input !== undefined) this.input = s.input;
     this.offset = { x: s.dx, y: s.dy };
     let all = s.scale !== undefined || s.transform !== undefined || s.source !== undefined || s.destination !== undefined;
-    if (s.buffer === null) this.texture = null;
+    if (s.buffer === null) this.drop();
     else if (s.buffer !== undefined) {
       const b = s.buffer;
       let texture = this.texture;
       if (texture === null || this.tw !== b.width || this.th !== b.height) {
-        texture = new Uint32Array(b.width * b.height);
-        this.texture = texture;
+        // (Before there is one: it may be refused.)
+        this.drop();
+        this.resource.client.charge(b.width * b.height * 4);
+        this.texture = texture = new Uint32Array(b.width * b.height);
         this.tw = b.width;
         this.th = b.height;
         all = true;
@@ -461,6 +483,18 @@ export class Surface {
   /** The surface its tree hangs from. */
   get root(): Surface {
     return this.sub === null || this.sub.parent === null ? this : this.sub.parent.root;
+  }
+  /** How many surfaces it's below. */
+  get depth(): number {
+    let n = 0;
+    for (let s: Surface = this; s.sub !== null && s.sub.parent !== null; s = s.sub.parent) n++;
+    return n;
+  }
+  /** How many are below it, one under the other (never more than DEPTH, so this ends). */
+  get levels(): number {
+    let n = 0;
+    for (const s of this.stack) if (s !== this) n = Math.max(n, 1 + s.levels);
+    return n;
   }
   /** Its tree, from the lowest, and where each is in it. */
   *tree(x = 0, y = 0): IterableIterator<{ surface: Surface; x: number; y: number }> {
@@ -627,13 +661,13 @@ export function bindViewport(v: Resource<typeof wp_viewport>, surface: Surface):
     set_source: (x, y, w, h) => {
       check();
       if (x === -1 && y === -1 && w === -1 && h === -1) return surface.setViewport(null, undefined);
-      if (x < 0 || y < 0 || w <= 0 || h <= 0) v.error(BAD_VALUE, "invalid source");
+      if (x < 0 || y < 0 || w <= 0 || h <= 0 || w > SIDE || h > SIDE) v.error(BAD_VALUE, "invalid source");
       surface.setViewport({ x, y, w, h }, undefined);
     },
     set_destination: (w, h) => {
       check();
       if (w === -1 && h === -1) return surface.setViewport(undefined, null);
-      if (w <= 0 || h <= 0) v.error(BAD_VALUE, "invalid destination");
+      if (w <= 0 || h <= 0 || w > SIDE || h > SIDE) v.error(BAD_VALUE, "invalid destination");
       surface.setViewport(undefined, { w, h });
     },
   }).onEnd(() => {

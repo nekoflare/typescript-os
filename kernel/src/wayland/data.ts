@@ -20,6 +20,8 @@ const ASK = 4;
 /** wl_data_device's and wl_data_source's errors. */
 const ROLE = 0;
 const INVALID_ACTION_MASK = 0;
+/** Types one source can have. */
+const TYPES = 256;
 
 type Device = Resource<typeof wl_data_device>;
 type Offer = Resource<typeof wl_data_offer>;
@@ -30,6 +32,10 @@ class Source {
   actions = 0;
   constructor(readonly resource: Resource<typeof wl_data_source> | Resource<typeof zwp_primary_selection_source_v1>) {
     resource.data = this;
+  }
+  offer(type: string): void {
+    if (this.types.length >= TYPES) this.resource.client.refuse("too many types");
+    this.types.push(type);
   }
   /** Writes it, as that type, into a file. */
   send(type: string, file: OpenFile): void {
@@ -56,7 +62,7 @@ export class Data {
         const s: Resource<typeof wl_data_source> = r.make(sourceType, id);
         const source = new Source(s);
         s.on({
-          offer: (t) => void source.types.push(t),
+          offer: (t) => source.offer(t),
           set_actions: (a) => {
             if (a & ~(COPY | MOVE | ASK)) s.error(INVALID_ACTION_MASK, "invalid actions");
             source.actions = a;
@@ -68,7 +74,7 @@ export class Data {
       get_data_device: (id, seat) => {
         const d: Device = r.make(deviceType, id, seat.data);
         d.on({
-          set_selection: (s, _serial) => this.setSelection(s === null ? null : s.as(Source)),
+          set_selection: (s, _serial) => this.select(r.client, s === null ? null : s.as(Source), (x) => this.setSelection(x)),
           start_drag: (s, origin, icon, _serial) => this.startDrag(d, s === null ? null : s.as(Source), origin.as(Surface), icon === null ? null : icon.as(Surface)),
         });
         if (this.server.seat.keysClient === r.client) this.sendSelection(d);
@@ -80,13 +86,13 @@ export class Data {
       create_source: (id) => {
         const s: Resource<typeof zwp_primary_selection_source_v1> = r.make(primarySourceType, id);
         const source = new Source(s);
-        s.on({ offer: (t) => void source.types.push(t) }).onEnd(() => {
+        s.on({ offer: (t) => source.offer(t) }).onEnd(() => {
           if (this.primary === source) this.setPrimary(null);
         });
       },
       get_device: (id, _seat) => {
         const d: Resource<typeof zwp_primary_selection_device_v1> = r.make(primaryDeviceType, id);
-        d.on({ set_selection: (s, _serial) => this.setPrimary(s === null ? null : s.as(Source)) });
+        d.on({ set_selection: (s, _serial) => this.select(r.client, s === null ? null : s.as(Source), (x) => this.setPrimary(x)) });
         if (this.server.seat.keysClient === r.client) this.sendPrimary(d);
       },
     });
@@ -94,6 +100,11 @@ export class Data {
 
   // ------------------------------------------------------------ selections
 
+  /** Only who has the keyboard changes a selection. */
+  private select(c: Client, s: Source | null, set: (s: Source | null) => void): void {
+    if (this.server.seat.keysClient === c) set(s);
+    else s?.cancelled();
+  }
   private setSelection(s: Source | null): void {
     if (s === this.selection) return;
     this.selection?.cancelled();

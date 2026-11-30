@@ -3,6 +3,7 @@
 // which surface that is, and what its client hears of it, is decided here.
 import type { Cursor } from "../fb";
 import type { KeyInfo } from "../react-fb";
+import type { OpenFile } from "../posix/vfs";
 import { REPEAT_DELAY, REPEAT_EVERY } from "../keyboard";
 import { BUTTONS, KEYS, MODS, keymap } from "./keymap";
 import type { wl_keyboard, wl_pointer, wl_seat, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1 } from "./protocols";
@@ -80,6 +81,10 @@ export class Seat {
   private cursor: CursorRole | null = null;
   /** The serial of the last press or key, for who asks to prove one. */
   lastSerial = 0;
+  /** Whose that was. */
+  lastClient: Client | null = null;
+  /** The keymap, as each client has it. */
+  private readonly keymaps = new WeakMap<Client, OpenFile>();
 
   constructor(private readonly server: Server) {}
 
@@ -104,10 +109,13 @@ export class Seat {
     r.send("name", "seat0");
   }
   private sendKeymap(k: Keyboard): void {
-    const text = new TextEncoder().encode(`${keymap()}\0`);
-    const file = this.server.sharedFile(text);
-    k.send("keymap", 1, file, text.length);
-    file.unref();
+    let file = this.keymaps.get(k.client);
+    if (file === undefined) {
+      const f = this.server.sharedFile(new TextEncoder().encode(`${keymap()}\0`));
+      this.keymaps.set(k.client, (file = f));
+      k.client.display.onEnd(() => f.unref());
+    }
+    k.send("keymap", 1, file, file.inode.size);
   }
   private pointersOf(c: Client): Pointer[] {
     return [...c.all(pointerType)];
@@ -149,7 +157,10 @@ export class Seat {
     BUTTONS.forEach((code, i) => {
       if (!(changed & (1 << i))) return;
       const serial = this.server.serial();
-      if (buttons & (1 << i)) this.lastSerial = serial;
+      if (buttons & (1 << i)) {
+        this.lastSerial = serial;
+        this.lastClient = s.resource.client;
+      }
       for (const r of pointers) r.send("button", serial, t, code, buttons & (1 << i) ? 1 : 0);
     });
     if (wheel !== 0)
@@ -352,7 +363,10 @@ export class Seat {
     const s = this.keys;
     if (s === null) return;
     const serial = this.server.serial();
-    if (down) this.lastSerial = serial;
+    if (down) {
+      this.lastSerial = serial;
+      this.lastClient = s.resource.client;
+    }
     for (const k of this.keyboardsOf(s.resource.client)) {
       k.send("key", serial, this.time(), code, down ? 1 : 0);
       if (changed) this.sendMods(k);

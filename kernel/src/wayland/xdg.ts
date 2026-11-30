@@ -14,9 +14,9 @@ import {
 } from "./protocols";
 import type { ToWayland, WindowState } from "./messages";
 import type { Server } from "./server";
-import { Buffer, Surface, rect, union } from "./surface";
+import { Buffer, DEPTH, SIDE, Surface, rect, union } from "./surface";
 import type { Rect, Role } from "./surface";
-import type { Resource } from "./wire";
+import type { Client, Resource } from "./wire";
 
 /** xdg_wm_base's errors. */
 const ROLE = 0;
@@ -98,6 +98,7 @@ export class XdgSurface {
   }
   configure(): number {
     const serial = this.server.serial();
+    if (this.serials.length >= SERIALS) this.serials.shift();
     this.serials.push(serial);
     this.resource.send("configure", serial);
     return serial;
@@ -137,6 +138,16 @@ export class XdgSurface {
 
 // ------------------------------------------------------------ windows
 
+/** Windows a client can have, the longest title and application ID, and an icon's pictures and their biggest size. */
+const WINDOWS = 256;
+const TITLE = 1024;
+const APP_ID = 256;
+const PICTURES = 16;
+const PICTURE = 512;
+/** Configurations that weren't acknowledged, which are remembered. */
+const SERIALS = 1024;
+const windowsOf = new WeakMap<Client, number>();
+
 /** A toplevel or popup, as a window of the desktop's. */
 export abstract class Shown implements Role {
   abstract readonly name: string;
@@ -156,7 +167,12 @@ export abstract class Shown implements Role {
   private dirty: Rect | null = null;
   private geometry: Box = { x: 0, y: 0, w: 0, h: 0 };
 
-  constructor(readonly xdg: XdgSurface) {}
+  constructor(readonly xdg: XdgSurface) {
+    const c = xdg.resource.client;
+    const n = (windowsOf.get(c) ?? 0) + 1;
+    if (n > WINDOWS) c.refuse("too many windows");
+    windowsOf.set(c, n);
+  }
   get server(): Server {
     return this.xdg.server;
   }
@@ -206,8 +222,9 @@ export abstract class Shown implements Role {
     const { x: gx, y: gy, w, h } = this.geometry;
     const resized = w !== this.w || h !== this.h;
     if (resized) {
-      this.w = w;
-      this.h = h;
+      if (w > 2 * SIDE || h > 2 * SIDE) this.surface.resource.client.refuse("the window is too big");
+      this.resize(0, 0);
+      this.resize(w, h);
       this.pixels = new Uint32Array(new SharedArrayBuffer(Math.max(1, w * h) * 4));
     }
     const opened = !this.open;
@@ -220,6 +237,11 @@ export abstract class Shown implements Role {
     }
     this.present(opened, resized);
     if (some && !opened && !resized) this.say({ type: "frame", win: this.key, ...r, ids: {} });
+  }
+  private resize(w: number, h: number): void {
+    this.surface.resource.client.charge((w * h - this.w * this.h) * 4);
+    this.w = w;
+    this.h = h;
   }
   private compose(r: Rect, gx: number, gy: number): void {
     let first = true;
@@ -238,7 +260,8 @@ export abstract class Shown implements Role {
     if (!this.open) return;
     this.open = this.hidden = false;
     this.place = null;
-    this.w = this.h = 0;
+    this.resize(0, 0);
+    this.pixels = new Uint32Array(0);
     this.server.seat.hidden(this);
     this.server.left(this.surface);
     this.hide();
@@ -268,6 +291,8 @@ export abstract class Shown implements Role {
     this.end();
   }
   protected finish(): void {
+    const c = this.xdg.resource.client;
+    windowsOf.set(c, (windowsOf.get(c) ?? 1) - 1);
     this.close();
     this.server.dirty.delete(this);
     if (this.surface.role === this) this.surface.role = null;
@@ -311,6 +336,8 @@ export class Toplevel extends Shown {
     super(xdg);
     resource.data = this;
     const ask = (what: Extract<Parameters<Server["send"]>[0], { type: "wl-do" }>["what"], edges = 0): void => {
+      // (All of the screen is only for who has the keyboard: a window that was opened, or that the user is in.)
+      if (what === "fullscreen" && this.open && this.server.seat.keysClient !== resource.client) return;
       if (this.open) this.server.send({ type: "wl-do", root: this.top.number, win: this.key, what, edges });
       else if (what === "maximize" || what === "unmaximize") this.wanted.maximized = what === "maximize";
       else if (what === "fullscreen" || what === "unfullscreen") this.wanted.fullscreen = what === "fullscreen";
@@ -319,10 +346,10 @@ export class Toplevel extends Shown {
       .on({
         set_parent: (p) => this.setParent(p === null ? null : p.as(Toplevel)),
         set_title: (t) => {
-          this.title = t;
+          this.title = t.slice(0, TITLE);
           this.renamed();
         },
-        set_app_id: (id) => void (this.appId = id),
+        set_app_id: (id) => void (this.appId = id.slice(0, APP_ID)),
         set_min_size: (w, h) => void (this.min = { w, h }),
         set_max_size: (w, h) => void (this.max = { w, h }),
         move: (_seat, _serial) => {
@@ -348,9 +375,22 @@ export class Toplevel extends Shown {
   }
   private setParent(p: Toplevel | null): void {
     for (let t = p; t !== null; t = t.parent) if (t === this) return;
+    // (One of too many has none.)
+    if (p !== null && p.depth + 1 + this.levels > DEPTH) p = null;
     this.parent?.children.splice(this.parent.children.indexOf(this), 1);
     this.parent = p;
     p?.children.push(this);
+  }
+  /** How many it's the child of, and how many generations it has. */
+  private get depth(): number {
+    let n = 0;
+    for (let t = this.parent; t !== null; t = t.parent) n++;
+    return n;
+  }
+  private get levels(): number {
+    let n = 0;
+    for (const c of this.children) n = Math.max(n, 1 + c.levels);
+    return n;
   }
   /** The client draws its decorations: it said so, or it looks so. */
   get frameless(): boolean {
@@ -385,6 +425,7 @@ export class Toplevel extends Shown {
     if (!always && what === this.last && this.wanted.n === (this.sent.at(-1)?.n ?? this.configuredTo)) return;
     this.last = what;
     this.resource.send("configure", w, h, u32s(states));
+    if (this.sent.length >= SERIALS) this.sent.shift();
     this.sent.push({ serial: this.xdg.configure(), n: this.wanted.n });
   }
   override acknowledged(serial: number): void {
@@ -601,6 +642,8 @@ export class Popup extends Shown {
     super(xdg);
     resource.data = this;
     if (!positioner.complete) xdg.resource.error(INVALID_POSITIONER, "the positioner isn't complete");
+    let depth = 1;
+    for (let o: Shown = over; o instanceof Popup; o = o.over) if (++depth > DEPTH) xdg.resource.error(INVALID_POPUP_PARENT, "popups are nested too deep");
     over.popups.push(this);
     resource
       .on({
@@ -761,10 +804,14 @@ export function bindIcons(r: Resource<typeof xdg_toplevel_icon_manager_v1>): voi
       icon.on({
         add_buffer: (b) => {
           const buffer = b.as(Buffer);
+          const images = icon.data as Image[];
           if (buffer.width !== buffer.height) icon.error(1, "the icon isn't square");
-          (icon.data as Image[]).push(imageOf(buffer));
+          // (Nobody shows them so big.)
+          if (buffer.width > PICTURE || images.length >= PICTURES) return;
+          r.client.charge(buffer.width * buffer.height * 4);
+          images.push(imageOf(buffer));
         },
-      });
+      }).onEnd(() => r.client.charge(-4 * (icon.data as Image[]).reduce((n, i) => n + i.width * i.height, 0)));
     },
     set_icon: (t, i) => {
       const images = (i === null ? [] : (i.data as Image[])).slice().sort((a, b) => a.width - b.width);

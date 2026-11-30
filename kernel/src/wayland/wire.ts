@@ -68,6 +68,7 @@ export class ProtocolError extends Error {
 /** wl_display's errors. */
 const INVALID_OBJECT = 0;
 const INVALID_METHOD = 1;
+const NO_MEMORY = 2;
 const IMPLEMENTATION = 3;
 
 /** An object a client knows. */
@@ -133,6 +134,12 @@ const decoder = new TextDecoder();
 const SERVER_IDS = 0xff000000;
 /** What a client may leave unread. */
 const UNREAD = 4 << 20;
+/** Objects a client may have, files it may send ahead of what they're for, and pixels kept for it, and for all, in bytes. */
+const OBJECTS = 65536;
+const FILES = 1024;
+const BYTES = 256 << 20;
+const ALL_BYTES = 512 << 20;
+let allBytes = 0;
 
 /** fixed: 24.8 */
 const toFixed = (v: number): number => Math.round(v * 256) | 0;
@@ -157,6 +164,7 @@ export class Client {
   private pending: Uint8Array = new Uint8Array(0);
   private readonly files: OpenFile[] = [];
   private gone = false;
+  private bytes = 0;
   readonly display: Resource;
 
   constructor(
@@ -172,14 +180,30 @@ export class Client {
   }
 
   make<I extends Interface>(type: I, version: number, id: number, data: unknown = null): Resource<I> {
-    if (id === 0 || this.objects.has(id)) throw new ProtocolError(this.display, INVALID_OBJECT, `object ${id} exists`);
+    if (id === 0 || id >= SERVER_IDS || this.objects.has(id)) throw new ProtocolError(this.display, INVALID_OBJECT, `invalid new object ${id}`);
+    if (this.objects.size >= OBJECTS) this.refuse("too many objects");
+    return this.enter(type, version, id, data);
+  }
+  private enter<I extends Interface>(type: I, version: number, id: number, data: unknown): Resource<I> {
     const r = new Resource(this, type, version, id, data);
     this.objects.set(id, r as unknown as Resource);
     return r;
   }
   /** An object of the server's making. */
   makeOwn<I extends Interface>(type: I, version: number, data: unknown = null): Resource<I> {
-    return this.make(type, version, this.nextId++, data);
+    if (this.nextId > 0xffffffff) this.refuse("too many objects");
+    return this.enter(type, version, this.nextId++, data);
+  }
+  /** It wants more than it can have. */
+  refuse(why: string): never {
+    throw new ProtocolError(this.display, NO_MEMORY, why);
+  }
+  /** So many more bytes are kept for it (or fewer). */
+  charge(n: number): void {
+    if (this.gone || n === 0) return;
+    this.bytes += n;
+    allBytes += n;
+    if (n > 0 && (this.bytes > BYTES || allBytes > ALL_BYTES)) this.refuse("too many pixels");
   }
   forget(r: Resource): void {
     if (this.objects.get(r.id) !== r) return;
@@ -229,6 +253,7 @@ export class Client {
 
   private receive(): void {
     for (const f of this.connection.takeFiles()) this.files.push(f);
+    if (this.files.length > FILES) return this.close();
     const b = this.connection.take();
     if (this.pending.length === 0) this.pending = b;
     else {
@@ -338,6 +363,8 @@ export class Client {
   private disconnected(): void {
     if (this.gone) return;
     this.gone = true;
+    allBytes -= this.bytes;
+    this.bytes = 0;
     for (const f of this.files.splice(0)) f.unref();
     // What was made last goes first: a role before its surface.
     for (const r of [...this.objects.values()].reverse()) {
