@@ -1567,6 +1567,383 @@ index 9e44631..5c0d865 100644
  		va_list args;
  		va_start(args, flags);
  		mode = va_arg(args, mode_t);
+diff --git mlibc-clean/options/posix/generic/lookup.cpp mlibc-workdir/options/posix/generic/lookup.cpp
+index 265b4ea..ca576d9 100644
+--- mlibc-clean/options/posix/generic/lookup.cpp
++++ mlibc-workdir/options/posix/generic/lookup.cpp
+@@ -48,39 +48,98 @@ namespace {
+ 	}
+ } // namespace
+ 
+-static frg::string<MemoryAllocator> read_dns_name(char *buf, char *&it) {
+-	frg::string<MemoryAllocator> res{getAllocator()};
+-	while (true) {
+-		char code = *it++;
+-		if ((code & 0xC0) == 0xC0) {
+-			// pointer
+-			uint16_t offset = (static_cast<uint8_t>(code & 0x3F) << 8) | static_cast<uint8_t>(*it++);
+-			auto offset_it = buf + offset;
+-			return res + read_dns_name(buf, offset_it);
+-		} else if (!(code & 0xC0)) {
+-			if (!code)
+-				break;
+-
+-			for (int i = 0; i < code; i++)
+-				res += (*it++);
++namespace {
+ 
+-			if (*it)
+-				res += '.';
+-		} else {
+-			break;
++// A DNS message that came from the network. Nothing past its end is read,
++// whatever it says about itself: once something isn't there, ok is false.
++struct DnsReader {
++	const uint8_t *data;
++	size_t size;
++	size_t at = 0;
++	bool ok = true;
++
++	bool has(size_t n) {
++		if (!ok || size - at < n)
++			ok = false;
++		return ok;
++	}
++	void skip(size_t n) {
++		if (has(n))
++			at += n;
++	}
++	uint16_t u16() {
++		if (!has(2))
++			return 0;
++		uint16_t v = (data[at] << 8) | data[at + 1];
++		at += 2;
++		return v;
++	}
++	frg::string<MemoryAllocator> name() {
++		frg::string<MemoryAllocator> res{getAllocator()};
++		// Where it goes on, once a pointer was followed. Those only lead
++		// backwards, so that there's an end to them.
++		size_t pos = at, limit = at;
++		bool jumped = false;
++		while (ok) {
++			if (pos >= size) {
++				ok = false;
++				break;
++			}
++			uint8_t code = data[pos];
++			if ((code & 0xC0) == 0xC0) {
++				if (size - pos < 2) {
++					ok = false;
++					break;
++				}
++				size_t to = ((code & 0x3F) << 8) | data[pos + 1];
++				if (!jumped)
++					at = pos + 2;
++				jumped = true;
++				if (to >= limit) {
++					ok = false;
++					break;
++				}
++				pos = limit = to;
++			} else if (code & 0xC0) {
++				ok = false;
++			} else {
++				pos++;
++				if (!code)
++					break;
++				if (size - pos < code || res.size() + code + 1 > 255) {
++					ok = false;
++					break;
++				}
++				if (res.size())
++					res += '.';
++				for (int i = 0; i < code; i++)
++					res += static_cast<char>(data[pos + i]);
++				pos += code;
++			}
+ 		}
++		if (!jumped)
++			at = pos;
++		return res;
+ 	}
+-
+-	return res;
++};
++
++// A number for a query that others can't guess.
++uint16_t query_id() {
++	uint16_t id = 0;
++	if (mlibc::sysdep_or_enosys<GetEntropy>(&id, sizeof(id)))
++		id = getpid() ^ clock();
++	return id;
+ }
+ 
++} // namespace
++
+ int lookup_name_dns(struct lookup_result &buf, const char *name,
+ 		frg::string<MemoryAllocator> &canon_name, int family) {
+ 	frg::string<MemoryAllocator> request{getAllocator()};
+ 
+ 	int num_q = 1;
+ 	struct dns_header header;
+-	header.identification = htons(123);
++	header.identification = query_id();
+ 	header.flags = htons(0x100);
+ 	header.no_q = htons(num_q);
+ 	header.no_ans = htons(0);
+@@ -94,6 +153,8 @@ int lookup_name_dns(struct lookup_result &buf, const char *name,
+ 	while (*end != '\0') {
+ 		end = strchrnul(name, '.');
+ 		size_t length = end - name;
++		if (length > 63 || request.size() + length > 255 + sizeof(header))
++			return -EAI_NONAME;
+ 		frg::string_view substring{name, length};
+ 		name += length + 1;
+ 		request += char(length);
+@@ -139,15 +200,18 @@ int lookup_name_dns(struct lookup_result &buf, const char *name,
+ 		close(fd);
+ 	}};
+ 
+-	size_t sent = sendto(fd, request.data(), request.size(), 0,
+-			(struct sockaddr*)&sin, sizeof(sin));
++	// (Connected, so that nobody else's answers come.)
++	if (connect(fd, (struct sockaddr*)&sin, sizeof(sin))) {
++		mlibc::infoLogger() << "lookup_name_dns(): connect() failed" << frg::endlog;
++		return -EAI_SYSTEM;
++	}
++	size_t sent = ::send(fd, request.data(), request.size(), 0);
+ 	if (sent != request.size()) {
+ 		mlibc::infoLogger() << "lookup_name_dns(): sendto() failed to send everything" << frg::endlog;
+ 		return -EAI_SYSTEM;
+ 	}
+ 
+ 	char response[512];
+-	int num_ans = 0;
+ 	int fds_ready;
+ 	struct timespec start_time;
+ 
+@@ -168,70 +232,67 @@ int lookup_name_dns(struct lookup_result &buf, const char *name,
+ 		if ((size_t)rlen < sizeof(struct dns_header))
+ 			continue;
+ 
+-		auto response_header = reinterpret_cast<struct dns_header*>(response);
+-		if (response_header->identification != header.identification)
+-			return -EAI_FAIL;
++		struct dns_header response_header;
++		memcpy(&response_header, response, sizeof(response_header));
++		// Not an answer, or not to this.
++		if (response_header.identification != header.identification || !(ntohs(response_header.flags) & 0x8000))
++			continue;
+ 
+-		if ((ntohs(response_header->flags) & 0xF) == RETURN_NXDOMAIN)
++		if ((ntohs(response_header.flags) & 0xF) == RETURN_NXDOMAIN)
+ 			return -EAI_NONAME;
+ 
+-		auto it = response + sizeof(struct dns_header);
+-		for (int i = 0; i < ntohs(response_header->no_q); i++) {
+-			auto dns_name = read_dns_name(response, it);
+-			(void) dns_name;
+-			it += 4;
++		DnsReader it{reinterpret_cast<const uint8_t *>(response), (size_t)rlen, sizeof(struct dns_header)};
++		for (int i = 0; i < ntohs(response_header.no_q) && it.ok; i++) {
++			it.name();
++			it.skip(4);
+ 		}
+ 
+-		for (int i = 0; i < ntohs(response_header->no_ans); i++) {
++		for (int i = 0; i < ntohs(response_header.no_ans) && it.ok; i++) {
+ 			struct dns_addr_buf buffer;
+-			auto dns_name = read_dns_name(response, it);
++			auto dns_name = it.name();
+ 
+-			uint16_t rr_type = (static_cast<uint8_t>(it[0]) << 8) | static_cast<uint8_t>(it[1]);
+-			uint16_t rr_class = (static_cast<uint8_t>(it[2]) << 8) | static_cast<uint8_t>(it[3]);
+-			uint16_t rr_length = (static_cast<uint8_t>(it[8]) << 8) | static_cast<uint8_t>(it[9]);
+-			it += 10;
+-			(void)rr_class;
++			uint16_t rr_type = it.u16();
++			it.skip(6);
++			uint16_t rr_length = it.u16();
++			if (!it.has(rr_length))
++				break;
++			const uint8_t *rr = it.data + it.at;
++			size_t after = it.at + rr_length;
+ 
+ 			switch (rr_type) {
+ 				case RECORD_A:
+-					if (family != AF_UNSPEC && family != AF_INET) {
+-						it += rr_length;
+-						continue;
++					if ((family == AF_UNSPEC || family == AF_INET) && rr_length == 4) {
++						memcpy(buffer.addr, rr, 4);
++						buffer.family = AF_INET;
++						buffer.name = std::move(dns_name);
++						buf.buf.push(std::move(buffer));
+ 					}
+-
+-					memcpy(buffer.addr, it, rr_length);
+-					it += rr_length;
+-					buffer.family = AF_INET;
+-					buffer.name = std::move(dns_name);
+-					buf.buf.push(std::move(buffer));
+ 					break;
+ 				case RECORD_AAAA:
+-					if (family != AF_UNSPEC && family != AF_INET6) {
+-						it += rr_length;
+-						continue;
++					if ((family == AF_UNSPEC || family == AF_INET6) && rr_length == 16) {
++						memcpy(buffer.addr, rr, 16);
++						buffer.family = AF_INET6;
++						buffer.name = std::move(dns_name);
++						buf.buf.push(std::move(buffer));
+ 					}
+-
+-					memcpy(buffer.addr, it, rr_length);
+-					it += rr_length;
+-					buffer.family = AF_INET6;
+-					buffer.name = std::move(dns_name);
+-					buf.buf.push(std::move(buffer));
+ 					break;
+-				case RECORD_CNAME:
+-					canon_name = read_dns_name(response, it);
+-					buf.aliases.push(std::move(dns_name));
++				case RECORD_CNAME: {
++					auto canon = it.name();
++					if (it.ok) {
++						canon_name = std::move(canon);
++						buf.aliases.push(std::move(dns_name));
++					}
+ 					break;
++				}
+ 				default:
+ 					mlibc::infoLogger() << "lookup_name_dns: unknown rr type "
+ 						<< rr_type << frg::endlog;
+-					it += rr_length;
+ 					break;
+ 			}
++			it.at = after;
+ 		}
+-		num_ans += ntohs(response_header->no_ans);
+-
+-		if (num_ans >= num_q)
+-			break;
++		// That was the answer, whatever is in it.
++		break;
+ 	}
+ 
+ 	if (fds_ready == 0)
+@@ -245,7 +306,7 @@ int lookup_addr_dns(frg::span<char> name, frg::array<uint8_t, 16> &addr, int fam
+ 
+ 	int num_q = 1;
+ 	struct dns_header header;
+-	header.identification = htons(123);
++	header.identification = query_id();
+ 	header.flags = htons(0x100);
+ 	header.no_q = htons(num_q);
+ 	header.no_ans = htons(0);
+@@ -315,8 +376,12 @@ int lookup_addr_dns(frg::span<char> name, frg::array<uint8_t, 16> &addr, int fam
+ 		close(fd);
+ 	}};
+ 
+-	size_t sent = sendto(fd, request.data(), request.size(), 0,
+-			(struct sockaddr*)&sin, sizeof(sin));
++	// (Connected, so that nobody else's answers come.)
++	if (connect(fd, (struct sockaddr*)&sin, sizeof(sin))) {
++		mlibc::infoLogger() << "lookup_name_dns(): connect() failed" << frg::endlog;
++		return -EAI_SYSTEM;
++	}
++	size_t sent = ::send(fd, request.data(), request.size(), 0);
+ 
+ 	if (sent != request.size()) {
+ 		mlibc::infoLogger() << "lookup_name_dns(): sendto() failed to send everything" << frg::endlog;
+@@ -324,7 +389,6 @@ int lookup_addr_dns(frg::span<char> name, frg::array<uint8_t, 16> &addr, int fam
+ 	}
+ 
+ 	char response[256];
+-	int num_ans = 0;
+ 	int fds_ready;
+ 	struct timespec start_time;
+ 
+@@ -336,7 +400,7 @@ int lookup_addr_dns(frg::span<char> name, frg::array<uint8_t, 16> &addr, int fam
+ 		mlibc::panicLogger() << "mlibc: sys_clock_get() failed with error code: " << e << frg::endlog;
+ 
+ 	while ((fds_ready = poll(&pollfd, 1, get_poll_timeout(&start_time))) > 0) {
+-		ssize_t rlen = recvfrom(fd, response, 256, 0, nullptr, nullptr);
++		ssize_t rlen = recvfrom(fd, response, sizeof(response), 0, nullptr, nullptr);
+ 		if (rlen < 0) {
+ 			mlibc::infoLogger() << "lookup_name_dns(): recvfrom() failed" << frg::endlog;
+ 			return -EAI_SYSTEM;
+@@ -345,32 +409,31 @@ int lookup_addr_dns(frg::span<char> name, frg::array<uint8_t, 16> &addr, int fam
+ 		if ((size_t)rlen < sizeof(struct dns_header))
+ 			continue;
+ 
+-		auto response_header = reinterpret_cast<struct dns_header*>(response);
+-		if (response_header->identification != header.identification)
+-			return -EAI_FAIL;
++		struct dns_header response_header;
++		memcpy(&response_header, response, sizeof(response_header));
++		if (response_header.identification != header.identification || !(ntohs(response_header.flags) & 0x8000))
++			continue;
+ 
+-		auto it = response + sizeof(struct dns_header);
+-		for (int i = 0; i < ntohs(response_header->no_q); i++) {
+-			auto dns_name = read_dns_name(response, it);
+-			(void) dns_name;
+-			it += 4;
++		DnsReader it{reinterpret_cast<const uint8_t *>(response), (size_t)rlen, sizeof(struct dns_header)};
++		for (int i = 0; i < ntohs(response_header.no_q) && it.ok; i++) {
++			it.name();
++			it.skip(4);
+ 		}
+ 
+-		for (int i = 0; i < ntohs(response_header->no_ans); i++) {
+-			struct dns_addr_buf buffer;
+-			auto dns_name = read_dns_name(response, it);
+-
+-			uint16_t rr_type = (static_cast<uint8_t>(it[0]) << 8) | static_cast<uint8_t>(it[1]);
+-			uint16_t rr_class = (static_cast<uint8_t>(it[2]) << 8) | static_cast<uint8_t>(it[3]);
+-			uint16_t rr_length = (static_cast<uint8_t>(it[8]) << 8) | static_cast<uint8_t>(it[9]);
+-			it += 10;
+-			(void)rr_class;
+-
+-			(void)dns_name;
++		for (int i = 0; i < ntohs(response_header.no_ans) && it.ok; i++) {
++			it.name();
++			uint16_t rr_type = it.u16();
++			it.skip(6);
++			uint16_t rr_length = it.u16();
++			if (!it.has(rr_length))
++				break;
++			size_t after = it.at + rr_length;
+ 
+ 			switch (rr_type) {
+ 				case RECORD_PTR: {
+-					auto ptr_name = read_dns_name(response, it);
++					auto ptr_name = it.name();
++					if (!it.ok)
++						return -EAI_FAIL;
+ 					if (ptr_name.size() >= name.size())
+ 						return -EAI_OVERFLOW;
+ 					std::copy(ptr_name.begin(), ptr_name.end(), name.data());
+@@ -380,14 +443,12 @@ int lookup_addr_dns(frg::span<char> name, frg::array<uint8_t, 16> &addr, int fam
+ 				default:
+ 					mlibc::infoLogger() << "lookup_addr_dns: unknown rr type "
+ 						<< rr_type << frg::endlog;
+-					it += rr_length;
+ 					break;
+ 			}
+-			num_ans += ntohs(response_header->no_ans);
+-
+-			if (num_ans >= num_q)
+-				break;
++			it.at = after;
+ 		}
++		// That was the answer, whatever is in it.
++		return 0;
+ 	}
+ 
+ 	if (fds_ready == 0)
 diff --git mlibc-clean/options/posix/generic/posix_signal.cpp mlibc-workdir/options/posix/generic/posix_signal.cpp
 index c11820b..2491ec3 100644
 --- mlibc-clean/options/posix/generic/posix_signal.cpp
