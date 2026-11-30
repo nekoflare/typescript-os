@@ -120,7 +120,10 @@ function load(space: AddressSpace, file: FileNode, image: Image, base: number, n
       space.add(mapping(Math.max(start, mapEnd), end, null));
     }
     // The rest of the last page of the file part is bss, not the file's next bytes.
-    if (s.memsz > s.filesz && fileEnd % PAGE !== 0 && prot & PROT_WRITE) space.zero(fileEnd, Math.min(pageUp(fileEnd), s.vaddr + bias + s.memsz) - fileEnd);
+    if (s.memsz > s.filesz && fileEnd % PAGE !== 0 && prot & PROT_WRITE && !space.zero(fileEnd, Math.min(pageUp(fileEnd), s.vaddr + bias + s.memsz) - fileEnd)) {
+      file.nodes.orWait();
+      fail(ENOMEM);
+    }
   }
   return { bias, end: high + bias };
 }
@@ -150,7 +153,7 @@ export class Executable {
 
 /** The file (at, path) names, as a program of p's (path may be empty: at's own). */
 function executable(k: Kernel, p: Process, root: number, at: number, path: string): Executable {
-  const o = k.nodes.port.call("open", root, at, path, p.who, OPEN_EXEC, 0);
+  const o = k.nodes.call("open", root, at, path, p.who, OPEN_EXEC, 0);
   const node = k.nodes.take(o);
   const [, , , mode, , uid, gid, , size] = o.stat;
   if (node instanceof FileNode) return new Executable(node, size, mode, uid, gid, o.noSuid, o.path);
@@ -308,6 +311,8 @@ export function openNull(k: Kernel): OpenFile {
 export function replace(t: Thread, program: Program, env: string[]): void {
   const p = t.proc;
   const k = t.kernel;
+  // (There's no going back, and so no waiting.)
+  k.nodes.mayWait = false;
   for (const other of [...p.threads]) if (other !== t) k.endThread(other, 0);
   if (--p.space.users === 0) p.space.destroy();
   p.space = program.space;

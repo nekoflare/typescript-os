@@ -1,7 +1,7 @@
 // What's the same whatever the filesystem: paths, through links and mounts, and what
 // changes directories, once permissions allow it.
 import { fail } from "./errors";
-import { Directory, Mount, ROOT, S_IFDIR, S_ISVTX, Symlink, W_OK, X_OK } from "./vnode";
+import { Directory, Mount, ROOT, S_IFDIR, S_ISVTX, Symlink, W_OK, Wait, X_OK } from "./vnode";
 import type { Credentials, FileSystem, New, Vnode } from "./vnode";
 
 const NAME_MAX = 255;
@@ -39,12 +39,35 @@ export class MountTable {
     const m = root.fs.mount;
     if (m === null || root !== m.fs.root) return fail("EINVAL");
     if (m.covered === null || m.fs.held > 0 || root.mountedHere !== null || this.mounts.some((o) => o.covered?.fs === m.fs)) fail("EBUSY");
-    m.fs.sync();
-    m.fs.finish();
+    // (What's written to it meanwhile is, too: nobody has anything of it open.)
+    if (m.problem === null && (!m.finished || m.fs.unsynced)) throw new Wait(this.finish(m).catch((e) => void (m.problem = e)));
     m.covered.mountedHere = null;
     this.mounts.splice(this.mounts.indexOf(m), 1);
     m.fs.mount = null;
     m.fs.unmounted();
+    // (What can't be written any more is lost, but it's gone all the same.)
+    if (m.problem !== null) throw m.problem;
+  }
+  /** Writes everything there is to write of a filesystem, which is as if it weren't mounted then. */
+  private async finish(m: Mount): Promise<void> {
+    do await m.fs.sync();
+    while (m.fs.unsynced);
+    await m.fs.finish?.();
+    m.finished = !m.fs.unsynced;
+  }
+  /** The power's about to go: so it is with all of them, and none can be written any more. Those that couldn't be written, and why. */
+  async finishAll(): Promise<{ mount: Mount; error: unknown }[]> {
+    const failed: { mount: Mount; error: unknown }[] = [];
+    for (const m of [...this.mounts].reverse()) {
+      try {
+        await m.fs.sync();
+        m.ended = true;
+        await this.finish(m);
+      } catch (error) {
+        failed.push({ mount: m, error });
+      }
+    }
+    return failed;
   }
   /** Where something's mounted. */
   path(m: Mount): string {

@@ -56,8 +56,8 @@ export const DETACH = 23;
 
 export type Attach = { agent: number; who: Credentials | null };
 
-/** An answer: what it gave, what it failed with, or that the path went on at the client. */
-export type Answer = ["ok", unknown] | ["error", string, string] | ["portal", string, string];
+/** An answer: what it gave, what it failed with, or that the path went on at the client; to a TRY, also the number of a READY to come. */
+export type Answer = ["ok", unknown] | ["error", string, string] | ["portal", string, string] | ["wait", number];
 
 /** From the agent that has the disks (block/serve.ts): a disk that's there, or that's gone. */
 export const DISK = 24;
@@ -65,6 +65,10 @@ export const DISK = 24;
 export const BLOCK = 25;
 /** Its answer: [id, "ok", bytes | null] or [id, "error", message]. */
 export const BLOCK_DONE = 26;
+
+/** As CALL is, but answered at once: where it would have to wait, by that, and then comes READY, [number, what failed ("": nothing)]: it's worth being made again, or (sync) done. */
+export const TRY = 27;
+export const READY = 28;
 
 export type DiskInfo = { name: string; sectorSize: number; sectors: number; readOnly: boolean; gone?: boolean };
 export type BlockRequest = [number, string, "read", number, number] | [number, string, "write", number, Uint8Array] | [number, string, "flush"];

@@ -36,7 +36,7 @@ let user: User | null = null;
 
 function begin(m: Start): void {
   const memory = rawMemoryAt(m.memory.lo, m.memory.hi, m.memory.bytes);
-  port = new PeerPort(m.files, memory);
+  port = new PeerPort(m.files, memory, soon);
   const jit = jitFor(memory);
   posix = new Posix({
     now: timeNow,
@@ -110,8 +110,12 @@ function open(m: Extract<ToPosix, { type: "open" }>): void {
     terminals.set(m.id, t);
     const argv = m.argv ?? [a.shell, `-${a.shell.split("/").pop()}`];
     t.ended = true;
+    const failed = (e: SysError): void => {
+      t.ended = true;
+      send({ type: "exit", id: m.id, message: `cannot run ${argv[0]}: ${e}` });
+    };
     // (A login shell, or a program that isn't one.)
-    t.proc = posix.start(argv[0], argv.slice(1), ["TERM=xterm-256color", ...environment(a)], tty, m.cwd ?? a.home, a, session);
+    t.proc = posix.start(argv[0], argv.slice(1), ["TERM=xterm-256color", ...environment(a)], tty, m.cwd ?? a.home, a, session, failed);
     t.ended = false;
   } catch (e) {
     if (!(e instanceof SysError)) throw e;
@@ -185,7 +189,7 @@ function receive(m: Exclude<ToPosix, Start>): void {
     case "launch":
       try {
         posix.directory(runtimeDirectory(m.user.uid), m.user.uid, m.user.gid);
-        posix.start(m.path, m.args, environment(m.user), null, m.cwd ?? m.user.home, m.user, session);
+        posix.start(m.path, m.args, environment(m.user), null, m.cwd ?? m.user.home, m.user, session, (x) => send({ type: "log", line: `cannot run ${m.path}: ${x}` }));
       } catch (x) {
         if (!(x instanceof SysError)) throw x;
         send({ type: "log", line: `cannot run ${m.path}: ${x}` });

@@ -633,7 +633,13 @@ umount: EPERM, done, .
 read-only: true, one two, EROFS, EROFS
 broken: EIO
 mended: true
-renamed: long: one two; EXDEV, EPERM
+broken: EIO
+mended: done
+mapped: true
+unmapped: true, 0
+lent: true, 0; read and written all the same: ENOSPC, ENOSPC
+given back: ONe two, true
+renamed: long: ONe two; EXDEV, EPERM
 mounted on: EBUSY, EBUSY; /mnt/long
 permissions: EACCES, EACCES, EPERM, EPERM
 whose: 1000, EPERM, EPERM

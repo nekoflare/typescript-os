@@ -19,7 +19,7 @@ import type { Entries, Listing, MountInfo, Notice, Opened, PackedStat, Space } f
 import { MountTable, create, forCreation, link, list, makeDirectories, mayAdd, parentOf, pathOf, rename, resolve, throughMounts, unlink, walk } from "./vfs";
 import type { Walker } from "./vfs";
 import {
-  Directory, R_OK, RegularFile, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, S_ISGID, S_ISUID, Symlink, W_OK, X_OK, now,
+  Directory, R_OK, RegularFile, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, S_ISGID, S_ISUID, Symlink, W_OK, Wait, X_OK, now,
 } from "./vnode";
 import type { Credentials, FileSystem, Vnode } from "./vnode";
 
@@ -124,7 +124,7 @@ export class FileServer {
   unmap(c: Client, id: number): void {
     const n = this.vnodes.get(id);
     if (!c.mapped.delete(id) || !(n instanceof RegularFile)) return;
-    if (--n.mapped === 0) n.unmapped();
+    n.removeMapping();
     this.forget(n);
   }
   /** A file changed, by `by`'s doing: the others that have it mapped are told. */
@@ -210,8 +210,10 @@ export class FileServer {
   list(_c: Client, id: number): Listing {
     const d = this.directory(id);
     d.atime = now();
-    const all = list(d);
-    return { parent: parentOf(d).ino, portal: d.portal, names: all.map((e) => e.name), inos: all.map((e) => throughMounts(e.node).ino), types: all.map((e) => e.node.type) };
+    const all = d.listing();
+    const covered = new Map<string, number>();
+    for (const e of d.known()) if (e.node instanceof Directory && e.node.mountedHere !== null) covered.set(e.name, throughMounts(e.node).ino);
+    return { parent: parentOf(d).ino, portal: d.portal, names: all.map((e) => e.name), inos: all.map((e) => covered.get(e.name) ?? e.ino), types: all.map((e) => e.type) };
   }
   // (Data goes through the transfer area.)
   read(_c: Client, id: number, pos: number, length: number): number {
@@ -237,11 +239,12 @@ export class FileServer {
   }
   pages(c: Client, id: number, first: number, count: number, root: boolean): { frames: Int32Array; version: number } {
     const n = this.file(id);
+    const frames = n.pages(first, count, root);
     if (!c.mapped.has(id)) {
       c.mapped.add(id);
-      n.mapped++;
+      n.addMapping();
     }
-    return { frames: n.pages(first, count, root), version: n.version };
+    return { frames, version: n.version };
   }
   /** A page is about to be written where it's mapped. */
   touched(c: Client, id: number, index: number): void {
@@ -251,6 +254,10 @@ export class FileServer {
   }
   lend(c: Client, count: number, root: boolean): Int32Array {
     const out = this.frames.lend(count, root);
+    if (out.length === 0 && this.frames.available > 0) {
+      const cleaned = this.frames.clean();
+      if (cleaned !== null) throw new Wait(cleaned);
+    }
     for (let i = 0; i < out.length; i++) this.lentTo[out[i]] = c.id;
     return out;
   }
@@ -286,7 +293,8 @@ export class FileServer {
         if (!(e.node instanceof Symlink)) return 0;
         try {
           return resolve(w, d, e.name).mode;
-        } catch {
+        } catch (x) {
+          if (x instanceof Wait) throw x;
           return 0;
         }
       }),
@@ -299,19 +307,18 @@ export class FileServer {
     n.check(who, R_OK);
     if (!(n instanceof RegularFile)) return fail("ENXIO");
     const data = new Uint8Array(Math.max(0, Math.min(length, IO_MAX, n.size - pos)));
-    n.read(data, pos);
+    const got = n.read(data, pos);
     n.atime = now();
-    return { data, size: n.size };
+    return { data: got < data.length ? data.slice(0, got) : data, size: n.size };
   }
-  /** Writes a file at `pos` (-1: at its end), opened as OPEN_* say: how long it is then. */
+  /** Writes a file at `pos` (-1: at its end), opened as OPEN_* say: how much of it there was room for, so far. */
   save(c: Client, root: number, at: number, path: string, who: Credentials, pos: number, data: Uint8Array, flags: number, mode: number): number {
     const { node: n, made } = this.lookup(root, at, path, who, flags | OPEN_WRITE, mode);
     if (!(n instanceof RegularFile)) return fail("ENXIO");
     if (flags & OPEN_TRUNCATE && !made) n.truncate(0);
-    const to = pos < 0 ? n.size : pos;
-    for (let i = 0; i < data.length; ) i += n.write(data.subarray(i), to + i, who.uid === 0);
+    const done = n.write(data, pos < 0 ? n.size : pos, who.uid === 0);
     this.changed(c, n);
-    return n.size;
+    return done;
   }
   truncate(c: Client, root: number, at: number, path: string, who: Credentials, length: number): number {
     const n = this.place(root, at, path, who, true);
@@ -453,8 +460,9 @@ export class FileServer {
     for (const [, v] of [...this.vnodes]) if (v.fs === n.fs) for (const c of this.clients) if (c.mapped.has(v.id)) c.tell({ type: "gone", id: v.id });
     covered?.notify();
   }
-  sync(_c: Client): void {
-    for (const m of this.mounts.mounts) m.fs.sync();
+  /** Settles once everything's where it's kept. */
+  async sync(_c: Client): Promise<void> {
+    await Promise.all(this.mounts.mounts.map((m) => m.fs.sync()));
   }
 
   // ------------------------------------------------------------ watching

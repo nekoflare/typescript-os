@@ -11,7 +11,7 @@ import { startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
 import { PAGE } from "./frames";
 import { diskAnswer, diskDevice, diskNews } from "./disks";
-import { ANSWER, ATTACH, BLOCK_DONE, CALL, DETACH, DISK, NOTICE, REQUEST, RESPONSE, TELL } from "./protocol";
+import { ANSWER, ATTACH, BLOCK_DONE, CALL, DETACH, DISK, NOTICE, READY, REQUEST, RESPONSE, TELL, TRY } from "./protocol";
 import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
 import { perform } from "./server";
 import type { Client, FileServer } from "./server";
@@ -71,27 +71,59 @@ function detach(agent: number): void {
 
 // ------------------------------------------------------------ calls
 
+/** What a call failed with, as an answer. */
+function failure(name: string, e: unknown): Answer {
+  if (e instanceof AtPortal) return ["portal", e.portal, e.rest];
+  const code = codeOf(e);
+  if (code === "EIO") print(`filesystem: ${name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  return ["error", code, ""];
+}
+/** Makes a call: its answer, or what it waits for, or (what takes its time) a promise of the answer. */
+function attempt(c: Client, name: string, args: unknown[]): Answer | Wait | Promise<Answer> {
+  try {
+    const r = perform(server, c, name, args);
+    if (r instanceof Promise) return r.then((v): Answer => ["ok", v], (e: unknown) => failure(name, e));
+    if (name === "mount" || name === "umount") void writeMountTable(server);
+    return ["ok", r];
+  } catch (e) {
+    return e instanceof Wait ? e : failure(name, e);
+  }
+}
 /** Makes a call, again once there is what its driver waits for, and gives what came of it to `done`. */
 function call(c: Client, name: string, args: unknown[], done: (a: Answer) => void): void {
-  let answer: Answer;
-  try {
-    answer = ["ok", perform(server, c, name, args)];
-    if (name === "mount" || name === "umount") writeMountTable(server);
-  } catch (e) {
-    if (e instanceof Wait) {
-      const again = (): void => call(c, name, args, done);
-      e.ready.then(again, again);
-      return;
-    }
-    if (e instanceof AtPortal) answer = ["portal", e.portal, e.rest];
-    else {
-      const code = codeOf(e);
-      if (code === "EIO") print(`filesystem: ${name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-      answer = ["error", code, ""];
-    }
+  const r = attempt(c, name, args);
+  const end = (a: Answer): void => {
+    done(a);
+    syncSoon();
+  };
+  if (r instanceof Wait) {
+    const again = (): void => call(c, name, args, done);
+    r.ready.then(again, again);
+  } else if (r instanceof Promise) void r.then(end);
+  else end(r);
+}
+
+let nextTicket = 1;
+/**
+ * Makes a call that's answered at once: where it would have to wait, by the number of
+ * a READY that comes when it's worth being made again (or, of what takes its time,
+ * when it's done, with what it failed with).
+ */
+function tryCall(from: number, c: Client, name: string, args: unknown[]): void {
+  const r = attempt(c, name, args);
+  if (!(r instanceof Wait || r instanceof Promise)) {
+    postPeer(from, ANSWER, r);
+    return syncSoon();
   }
-  done(answer);
-  syncSoon();
+  const ticket = nextTicket++;
+  postPeer(from, ANSWER, ["wait", ticket]);
+  const ready = (code: string): void => {
+    if (clients.get(from) !== c) return;
+    postPeer(from, READY, [ticket, code]);
+    server.frames.posted();
+  };
+  if (r instanceof Promise) void r.then((a) => ready(a[0] === "error" ? a[1] : ""));
+  else r.ready.then(() => ready(""), () => ready(""));
 }
 
 let syncing = false;
@@ -127,6 +159,12 @@ onPeer((from, kind, data) => {
     if (c === undefined) return void postPeer(from, ANSWER, ["error", "EPERM", ""]);
     for (const [n, ...a] of calls) call(c, n, a, () => {});
     call(c, name, args, (a) => postPeer(from, ANSWER, a));
+  } else if (kind === TRY) {
+    const calls = message as [string, ...unknown[]][];
+    const [name, ...args] = calls.pop()!;
+    if (c === undefined) return void postPeer(from, ANSWER, ["error", "EPERM", ""]);
+    for (const [n, ...a] of calls) call(c, n, a, () => {});
+    tryCall(from, c, name, args);
   } else if (kind === TELL) {
     if (c !== undefined) for (const [n, ...a] of message as [string, ...unknown[]][]) call(c, n, a, () => {});
   } else if (kind === REQUEST) {

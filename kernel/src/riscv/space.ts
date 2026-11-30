@@ -25,10 +25,10 @@ export const MMAP_TOP = 0xe0000000;
 
 /** What a file mapping gets its pages from. */
 export interface PageSource {
-  /** Page `index`'s frame, with a reference for the caller; 0 past the end of the file, -1 if there's no memory for it. */
+  /** Page `index`'s frame, with a reference for the caller; 0 past the end of the file (or if it can't be read), -1 if there's no memory for it, -2 if it isn't there yet. */
   pageFrame(index: number): number;
-  /** A page of it is about to be mapped writable and shared. */
-  markDirty?(index: number): void;
+  /** A page of it is about to be mapped writable and shared: what's said of that as pageFrame does (or more than 0). */
+  markDirty?(index: number): number;
   /** Mappings of it come and go (and keep it alive). */
   mapped(delta: number): void;
   /** Translations of code in it, by the mapping (jit.ts); forgotten when it's written. */
@@ -76,7 +76,10 @@ export const enum Fault {
   /** Past the end of the mapped file. */
   Bus,
   OutOfMemory,
+  /** It isn't there yet: the same again, later. */
+  Wait,
 }
+const unavailable = (frame: number): number => (frame === 0 ? -Fault.Bus : frame === -2 ? -Fault.Wait : -Fault.OutOfMemory);
 
 export class AddressSpace {
   /** Sorted by address, not overlapping. */
@@ -170,7 +173,7 @@ export class AddressSpace {
       }
       const index = Math.floor((m.offset + (vpn * PAGE - m.start)) / PAGE);
       frame = m.source.pageFrame(index);
-      if (frame <= 0) return frame === 0 ? -Fault.Bus : -Fault.OutOfMemory;
+      if (frame <= 0) return unavailable(frame);
       this.setPte(vpn, (frame << 4) | can);
       if (access !== Access.Write) return frame;
     }
@@ -181,7 +184,8 @@ export class AddressSpace {
       return frame;
     }
     if (m.shared) {
-      if (m.source !== null) m.source.markDirty?.(Math.floor((m.offset + (vpn * PAGE - m.start)) / PAGE));
+      const marked = m.source?.markDirty?.(Math.floor((m.offset + (vpn * PAGE - m.start)) / PAGE)) ?? 1;
+      if (marked <= 0) return unavailable(marked);
       pool.ref(frame);
       this.setPte(vpn, (frame << 4) | can | PTE_W);
       return frame;

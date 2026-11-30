@@ -204,7 +204,6 @@ export abstract class OpenFile {
   readdir(_t: Thread, _emit: (ino: number, next: number, type: number, name: string) => boolean): void {
     fail(ENOTDIR);
   }
-  sync(): void {}
   /** The last reference went. */
   protected closed(): void {}
   ref(): this {
@@ -315,8 +314,9 @@ export class MemoryFile extends LocalInode implements PagedInode {
     this.users += delta;
     if (delta < 0) this.released();
   }
-  markDirty(): void {
+  markDirty(): number {
     this.changed();
+    return 1;
   }
   private changed(): void {
     this.code = undefined;

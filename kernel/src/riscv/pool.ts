@@ -24,6 +24,8 @@ export interface FrameSource {
   give(frames: Int32Array): void;
   /** How many there are that aren't lent. */
   free(): number;
+  /** There are none: whether some may have been given up for it. */
+  short?(): boolean;
 }
 
 /** Frames asked for at once, and how many given back to the pool are kept in it. */
@@ -67,12 +69,14 @@ export class Pool {
   }
   /** What there is for whoever runs. */
   get room(): number {
-    const n = this.available - this.floor;
+    let n = this.available - this.floor;
+    while (n <= 0 && this.source.short?.()) n = this.available - this.floor;
     if (n <= 0 || (this.free.length === 0 && !this.refill())) return 0;
     return n;
   }
   private refill(): boolean {
-    for (const f of this.source.lend(LEND, this.floor === 0)) this.free.push(f);
+    do for (const f of this.source.lend(LEND, this.floor === 0)) this.free.push(f);
+    while (this.free.length === 0 && this.source.short?.());
     return this.free.length > 0;
   }
 

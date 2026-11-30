@@ -7,7 +7,8 @@ import type { InFiles, InMemory, Iovec } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import { fcntlLock } from "./locks";
-import { FileNode, FileOpen } from "./nodes";
+import { FileNode, FileOpen, Node } from "./nodes";
+import { errnoOf } from "./port";
 import { makePipe } from "./pipe";
 import { OPEN_CREATE, OPEN_DIRECTORY, OPEN_EXCLUSIVE, OPEN_EXEC, OPEN_NOFOLLOW, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, unpack } from "../fs/protocol";
 import type { Opened, Space, Stat } from "../fs/protocol";
@@ -53,7 +54,7 @@ function open(t: Thread, dirfd: number, path: string, flags: number, mode: numbe
     t,
     at(t, dirfd, path),
     path,
-    (root, dir, p, who) => opened(t, k.nodes.port.call("open", root, dir, p, who, openBits(flags), mode & ~t.proc.umask & 0o7777), kept),
+    (root, dir, p, who) => opened(t, k.nodes.call("open", root, dir, p, who, openBits(flags), mode & ~t.proc.umask & 0o7777), kept),
     (i, who) => {
       if (flags & O_CREAT && flags & O_EXCL) fail(E.EEXIST);
       if (flags & O_DIRECTORY) fail(E.ENOTDIR);
@@ -80,22 +81,52 @@ function open(t: Thread, dirfd: number, path: string, flags: number, mode: numbe
 const MAX_FILE_IO = 1 << 30;
 const limited = (f: OpenFile, n: number): number => Math.min(n, f.inode.type === S_IFREG ? MAX_FILE_IO : MAX_IO);
 
+/**
+ * Reads or writes a file of the filesystem's, piece by piece (`one` does one: how much
+ * of it there was). Where one has to wait, the call goes on there when it's made again;
+ * where one fails, what there was before counts.
+ */
+function pieces(t: Thread, v: Iovec, one: (addr: number, n: number, done: number) => number): number {
+  let done = t.call.fileDone ?? 0;
+  let skip = done;
+  for (const e of v) {
+    let at = Math.min(skip, e.len);
+    skip -= at;
+    while (at < e.len && done < MAX_FILE_IO) {
+      const want = Math.min(e.len - at, MAX_IO, MAX_FILE_IO - done);
+      let n: number;
+      try {
+        n = one(e.base + at, want, done);
+      } catch (x) {
+        if (done > 0 && x instanceof E.SysError) return done;
+        throw x;
+      }
+      at += n;
+      t.call.fileDone = done += n;
+      if (n < want) return done;
+    }
+  }
+  return done;
+}
+/** (Without a copy of it in between.) */
+const fileRead = (t: Thread, f: FileOpen, v: Iovec, pos: number | null): number =>
+  pieces(t, v, (addr, n, done) => {
+    const b = f.fetch(n, pos === null ? f.pos : pos + done);
+    t.writeBytes(addr, b);
+    if (pos === null) f.pos += b.length;
+    return b.length;
+  });
+const fileWrite = (t: Thread, f: FileOpen, v: Iovec, pos: number | null): number =>
+  pieces(t, v, (addr, n, done) => {
+    t.readInto(addr, f.transfer(n));
+    return pos !== null ? f.put(n, pos + done, false) : f.put(n, f.flags & O_APPEND ? -1 : f.pos);
+  });
+
 /** Reads at `pos`, or (null) at the file's position. */
 function read(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
+  if (f instanceof FileOpen) return fileRead(t, f, [{ base: addr, len: n }], pos);
   n = limited(f, n);
   let done = 0;
-  if (f instanceof FileOpen) {
-    // (Without a copy of it in between.)
-    do {
-      const want = Math.min(n - done, MAX_IO);
-      const b = f.fetch(want, pos === null ? f.pos : pos + done);
-      t.writeBytes(addr + done, b);
-      if (pos === null) f.pos += b.length;
-      done += b.length;
-      if (b.length < want) break;
-    } while (done < n);
-    return done;
-  }
   do {
     const b = new Uint8Array(Math.min(n - done, MAX_IO));
     const got = pos === null ? f.read(t, b) : f.readAt(b, pos + done);
@@ -106,18 +137,9 @@ function read(t: Thread, f: OpenFile, addr: number, n: number, pos: number | nul
   return done;
 }
 function write(t: Thread, f: OpenFile, addr: number, n: number, pos: number | null = null): number {
+  if (f instanceof FileOpen) return fileWrite(t, f, [{ base: addr, len: n }], pos);
   n = limited(f, n);
   let done = 0;
-  if (f instanceof FileOpen) {
-    do {
-      const want = Math.min(n - done, MAX_IO);
-      t.readInto(addr + done, f.transfer(want));
-      const put = pos !== null ? f.put(want, pos + done, false) : f.put(want, f.flags & O_APPEND ? -1 : f.pos);
-      done += put;
-      if (put < want) break;
-    } while (done < n);
-    return done;
-  }
   do {
     const b = t.readBytes(addr + done, Math.min(n - done, MAX_IO));
     const put = pos === null ? f.write(t, b) : f.writeAt(b, pos + done);
@@ -128,6 +150,7 @@ function write(t: Thread, f: OpenFile, addr: number, n: number, pos: number | nu
 }
 /** The same for several pieces of memory: of files one after the other, of what else there is all at once. */
 function readv(t: Thread, f: OpenFile, v: Iovec, pos: number | null = null): number {
+  if (f instanceof FileOpen) return fileRead(t, f, v, pos);
   if (!f.seekable) {
     const b = new Uint8Array(iovecLength(v));
     const n = f.read(t, b);
@@ -143,6 +166,7 @@ function readv(t: Thread, f: OpenFile, v: Iovec, pos: number | null = null): num
   return done;
 }
 function writev(t: Thread, f: OpenFile, v: Iovec, pos: number | null = null): number {
+  if (f instanceof FileOpen) return fileWrite(t, f, v, pos);
   if (!f.seekable) return f.write(t, gatherBytes(t, v));
   let done = 0;
   for (const e of v) {
@@ -332,8 +356,17 @@ function restoreMask(t: Thread): void {
 const seekable = (f: OpenFile): OpenFile => (f.seekable ? f : fail(E.ESPIPE));
 const offset = (c: Cpu, i: number): number => (long(c, i) < 0 ? fail(E.EINVAL) : long(c, i));
 
+/** Everything there is to write goes to where it's kept: what's waited for is the whole of it. */
+export function sync(t: Thread): number {
+  if (t.call.synced === undefined) {
+    t.call.synced = "";
+    t.kernel.nodes.call("sync");
+  }
+  return t.call.synced === "" ? 0 : fail(errnoOf(t.call.synced));
+}
+
 export function fileCalls(k: Kernel): void {
-  const { port } = k.nodes;
+
   /** (dirfd, path)'s arguments are the first two. */
   const on = <R>(t: Thread, c: Cpu, remote: InFiles<R>, local: InMemory<R>): R => onTarget(t, int(c, 0), ulong(c, 1), remote, local);
   const follow = (flags: number): boolean => (flags & AT.AT_SYMLINK_NOFOLLOW) === 0;
@@ -361,7 +394,7 @@ export function fileCalls(k: Kernel): void {
         t,
         c,
         (root, dir, path, who) => {
-          const n = k.nodes.find(port.call("truncate", root, dir, path, who, length));
+          const n = k.nodes.find(k.nodes.call("truncate", root, dir, path, who, length));
           if (n instanceof FileNode) n.forget();
         },
         (i, who) => {
@@ -376,7 +409,7 @@ export function fileCalls(k: Kernel): void {
       if (f.inode.type !== S_IFREG) fail(f.inode.type === S_IFIFO ? E.ESPIPE : E.ENODEV);
       if (offset(c, 1) < 0 || long(c, 2) <= 0) fail(E.EINVAL);
       const end = long(c, 1) + long(c, 2);
-      if (f instanceof FileOpen) port.call("allocate", f.file.id, end);
+      if (f instanceof FileOpen) k.nodes.call("allocate", f.file.id, end);
       else if (f.inode instanceof MemoryFile && end > f.inode.size) f.inode.truncate(end);
       return 0;
     },
@@ -384,7 +417,7 @@ export function fileCalls(k: Kernel): void {
       const s = on(
         t,
         c,
-        (root, dir, path, who) => unpack(port.call("stat", root, dir, path, who, follow(int(c, 3)))),
+        (root, dir, path, who) => unpack(k.nodes.call("stat", root, dir, path, who, follow(int(c, 3)))),
         (i) => i.stat(),
       );
       t.writeBytes(ulong(c, 2), statBytes(s));
@@ -399,7 +432,7 @@ export function fileCalls(k: Kernel): void {
       on(
         t,
         c,
-        (root, dir, path) => void port.call("access", root, dir, path, who, follow(flags), mode),
+        (root, dir, path) => void k.nodes.call("access", root, dir, path, who, follow(flags), mode),
         (i) => i.check(who, mode),
       );
       return 0;
@@ -409,7 +442,7 @@ export function fileCalls(k: Kernel): void {
       on(
         t,
         c,
-        (root, dir, path, who) => port.call("chmod", root, dir, path, who, follow(int(c, 3)), mode),
+        (root, dir, path, who) => k.nodes.call("chmod", root, dir, path, who, follow(int(c, 3)), mode),
         (i, who) => i.chmod(who, mode),
       );
       return 0;
@@ -418,7 +451,7 @@ export function fileCalls(k: Kernel): void {
       on(
         t,
         c,
-        (root, dir, path, who) => port.call("chown", root, dir, path, who, follow(int(c, 4)), int(c, 2), int(c, 3)),
+        (root, dir, path, who) => k.nodes.call("chown", root, dir, path, who, follow(int(c, 4)), int(c, 2), int(c, 3)),
         (i, who) => i.chown(who, int(c, 2), int(c, 3)),
       );
       return 0;
@@ -429,7 +462,7 @@ export function fileCalls(k: Kernel): void {
       on(
         t,
         c,
-        (root, dir, path, who) => port.call("utimes", root, dir, path, who, follow(int(c, 4)), atime, mtime),
+        (root, dir, path, who) => k.nodes.call("utimes", root, dir, path, who, follow(int(c, 4)), atime, mtime),
         (i, who) => i.utimes(who, atime, mtime),
       );
       return 0;
@@ -437,31 +470,31 @@ export function fileCalls(k: Kernel): void {
     link: (t, c) => {
       const [dir, path] = place(t, int(c, 0), ulong(c, 1));
       const [toDir, to] = place(t, int(c, 2), ulong(c, 3));
-      withNames(() => port.call("link", t.proc.root.id, dir, path, t.proc.who, toDir, to, (int(c, 4) & AT.AT_SYMLINK_FOLLOW) !== 0));
+      withNames(() => k.nodes.call("link", t.proc.root.id, dir, path, t.proc.who, toDir, to, (int(c, 4) & AT.AT_SYMLINK_FOLLOW) !== 0));
       return 0;
     },
     unlink: (t, c) => {
       const [dir, path] = place(t, int(c, 0), ulong(c, 1));
-      k.nodes.gone(withNames(() => port.call("unlink", t.proc.root.id, dir, path, t.proc.who, (int(c, 2) & AT.AT_REMOVEDIR) !== 0)));
+      k.nodes.gone(withNames(() => k.nodes.call("unlink", t.proc.root.id, dir, path, t.proc.who, (int(c, 2) & AT.AT_REMOVEDIR) !== 0)));
       return 0;
     },
     rename: (t, c) => {
       const [dir, path] = place(t, int(c, 0), ulong(c, 1));
       const [toDir, to] = place(t, int(c, 2), ulong(c, 3));
-      k.nodes.gone(withNames(() => port.call("rename", t.proc.root.id, dir, path, t.proc.who, toDir, to)));
+      k.nodes.gone(withNames(() => k.nodes.call("rename", t.proc.root.id, dir, path, t.proc.who, toDir, to)));
       return 0;
     },
     symlink: (t, c) => {
       const to = t.readString(ulong(c, 0));
       const [dir, path] = place(t, int(c, 1), ulong(c, 2));
-      withNames(() => port.call("symlink", t.proc.root.id, dir, path, t.proc.who, to));
+      withNames(() => k.nodes.call("symlink", t.proc.root.id, dir, path, t.proc.who, to));
       return 0;
     },
     readlink: (t, c) => {
       const to = on(
         t,
         c,
-        (root, dir, path, who) => port.call("readlink", root, dir, path, who),
+        (root, dir, path, who) => k.nodes.call("readlink", root, dir, path, who),
         () => fail(E.EINVAL),
       );
       const b = bytesOf(to).subarray(0, Math.min(ulong(c, 3), 4096));
@@ -470,14 +503,14 @@ export function fileCalls(k: Kernel): void {
     },
     mkdir: (t, c) => {
       const [dir, path] = place(t, int(c, 0), ulong(c, 1));
-      withNames(() => port.call("mkdir", t.proc.root.id, dir, path, t.proc.who, int(c, 2) & ~t.proc.umask));
+      withNames(() => k.nodes.call("mkdir", t.proc.root.id, dir, path, t.proc.who, int(c, 2) & ~t.proc.umask));
       return 0;
     },
     mknod: (t, c) => {
       const [dir, path] = place(t, int(c, 0), ulong(c, 1));
       const type = int(c, 2) & S_IFMT || S_IFREG;
       if (type !== S_IFIFO && type !== S_IFREG) fail(E.EPERM);
-      withNames(() => port.call("mknod", t.proc.root.id, dir, path, t.proc.who, type | (int(c, 2) & 0o7777 & ~t.proc.umask), 0, false));
+      withNames(() => k.nodes.call("mknod", t.proc.root.id, dir, path, t.proc.who, type | (int(c, 2) & 0o7777 & ~t.proc.umask), 0, false));
       return 0;
     },
     getdents,
@@ -485,16 +518,15 @@ export function fileCalls(k: Kernel): void {
       const s = on(
         t,
         c,
-        (root, dir, path, who) => port.call("space", root, dir, path, who),
+        (root, dir, path, who) => k.nodes.call("space", root, dir, path, who),
         (i) => i.space(),
       );
       t.writeBytes(ulong(c, 2), statvfsBytes(s));
       return 0;
     },
     sync: (t, c) => {
-      if (int(c, 0) !== -1) fileOf(t, int(c, 0)).sync();
-      else port.call("sync");
-      return 0;
+      if (int(c, 0) !== -1 && !(fileOf(t, int(c, 0)).inode instanceof Node)) return 0;
+      return sync(t);
     },
     dup: (t, c) => newFd(t, fileOf(t, int(c, 0)), fdFlags(int(c, 2)), int(c, 1)),
     dup2: (t, c) => {
@@ -525,7 +557,7 @@ export function fileCalls(k: Kernel): void {
       return 0;
     },
     getcwd: (t, c) => {
-      const s = port.call("path", t.proc.cwd.id, t.proc.root.id);
+      const s = k.nodes.call("path", t.proc.cwd.id, t.proc.root.id);
       if (s.length + 1 > ulong(c, 1)) fail(E.ERANGE);
       t.writeBytes(ulong(c, 0), bytesOf(`${s}\0`));
       return s.length;

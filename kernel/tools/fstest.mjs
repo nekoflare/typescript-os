@@ -99,14 +99,14 @@ const device = {
   },
   flush: later,
 };
-const server = k.startFiles({ memory: new Uint8Array(64 << 20), initramfs: null, clock: () => Date.now(), device: (s) => (s === "img" ? device : null) });
+const server = k.startFiles({ memory: new Uint8Array(Number(process.env.FSTEST_KIB ?? 65536) << 10), initramfs: null, clock: () => Date.now(), device: (s) => (s === "img" ? device : null) });
 const client = server.connect(null, () => {});
 
 /** A call, made again as often as it has to wait. */
 async function call(name, ...args) {
   for (let tries = 0; ; tries++) {
     try {
-      return k.perform(server, client, name, args);
+      return await k.perform(server, client, name, args);
     } catch (e) {
       if (!(e instanceof k.Wait) || tries > 100000) throw e;
       await e.ready;
@@ -116,9 +116,15 @@ async function call(name, ...args) {
 const at = (name, p, ...rest) => call(name, 0, 0, k.toBytes(p), k.ROOT, ...rest);
 const api = {
   space: async (p) => (await at("space", p)).available * k.PAGE,
-  writeFile: (p, data) => at("save", p, 0, data, OPEN_CREATE | OPEN_TRUNCATE, 0o644),
-  appendFile: (p, data) => at("save", p, -1, data, OPEN_CREATE, 0o644),
-  pwrite: (p, pos, data) => at("save", p, pos, data, 0, 0),
+  async put(p, pos, data, flags, mode) {
+    for (let done = 0; ; flags = 0) {
+      done += await at("save", p, pos < 0 ? -1 : pos + done, data.subarray(done), flags, mode);
+      if (done >= data.length) return;
+    }
+  },
+  writeFile: (p, data) => api.put(p, 0, data, OPEN_CREATE | OPEN_TRUNCATE, 0o644),
+  appendFile: (p, data) => api.put(p, -1, data, OPEN_CREATE, 0o644),
+  pwrite: (p, pos, data) => api.put(p, pos, data, 0, 0),
   truncate: (p, length) => at("truncate", p, length),
   mkdir: (p) => at("mkdir", p, 0o755),
   unlink: (p) => at("unlink", p, false),
@@ -129,7 +135,14 @@ const api = {
   size: async (p) => (await at("stat", p, true))[8],
   readFile: async (p) => {
     const size = await api.size(p);
-    return size === 0 ? new Uint8Array(0) : (await at("load", p, 0, size)).data;
+    const out = new Uint8Array(size);
+    for (let pos = 0; pos < size; ) {
+      const { data } = await at("load", p, pos, size - pos);
+      if (data.length === 0) fail(`${p}: ends at ${pos} of ${size}`);
+      out.set(data, pos);
+      pos += data.length;
+    }
+    return out;
   },
   async rm(p) {
     if (await api.isDir(p)) {
@@ -140,8 +153,14 @@ const api = {
   /** Opens a file to read: its id. */
   open: async (p) => (await at("open", p, OPEN_READ, 0)).stat[0],
   readId: async (id, length) => {
-    const n = await call("read", id, 0, length);
-    return server.frames.transfer(length).slice(0, n);
+    const out = new Uint8Array(length);
+    for (let pos = 0; pos < length; ) {
+      const n = await call("read", id, pos, length - pos);
+      if (n === 0) fail(`ends at ${pos} of ${length}`);
+      out.set(server.frames.transfer(n), pos);
+      pos += n;
+    }
+    return out;
   },
   release: (id) => call("release", id, 1),
   mount: (p) => at("mount", p, "vfat", "img", {}),

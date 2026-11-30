@@ -3,12 +3,13 @@ import type { Cpu } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
 import { Access, MMAP_TOP, PROT_WRITE } from "../riscv/space";
 import type { Mapping, PageSource } from "../riscv/space";
-import { MAP, OPEN } from "./abi";
+import { MAP, MS, OPEN } from "./abi";
 import { fdFlags, fileOf, install, int, long, newFd, ulong, wait } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import type { Kernel, Thread } from "./process";
 import { ZERO } from "../fs/devices";
+import { sync } from "./files";
 import { FileNode, Node } from "./nodes";
 import { MemoryFile, O_ACCMODE, O_CREAT, O_EXCL, O_TRUNC, R_OK, W_OK } from "./vfs";
 
@@ -68,7 +69,10 @@ function keyOf(t: Thread, addr: number): string {
   if (addr % 4 !== 0) fail(E.EINVAL);
   const space = t.proc.space;
   const frame = space.touch(addr, Access.Read);
-  if (frame < 0) fail(E.EFAULT);
+  if (frame < 0) {
+    t.kernel.nodes.orWait();
+    fail(E.EFAULT);
+  }
   const m = space.find(addr);
   if (m !== null && m.shared) return `s${frame * PAGE + (addr % PAGE)}`;
   let id = spaceIds.get(space);
@@ -178,7 +182,7 @@ export function memoryCalls(k: Kernel): void {
         if (m === null) fail(E.ENOMEM);
         at = m.end;
       }
-      return 0;
+      return int(c, 2) & MS.MS_SYNC ? sync(t) : 0;
     },
     shm_open: shmOpen,
     shm_unlink: (t, c) => {

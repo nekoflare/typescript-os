@@ -5,8 +5,9 @@
 export const PAGE = 4096;
 /** Frame 0 is none, and has what the block's agents tell each other; frame 1 is all zeros, for good. */
 export const ZERO_FRAME = 1;
-/** In frame 0, as 32-bit words: how many frames are free here. */
+/** In frame 0, as 32-bit words: how many frames are free here, and how many READYs were posted. */
 export const FREE_WORD = 0;
+export const READY_WORD = 1;
 /** What goes from one agent to the other: data read and written, a megabyte of it at most. */
 export const TRANSFER_FRAME = 2;
 export const TRANSFER_BYTES = 1 << 20;
@@ -18,18 +19,42 @@ const PIECE = 256;
 /** Memory to be taken as it's needed: so much in all. */
 export type Supply = { bytes: number; take(bytes: number): Uint8Array | undefined };
 
+/** A file whose pages are kept elsewhere too (block.ts), so that memory can do without those that are there as they are here. */
+export interface Keeper {
+  /** Forgets up to `count` pages that are kept elsewhere as they are: how many. */
+  evict(count: number): number;
+  /** Writes the pages that changed to where they're kept. */
+  writeBack(): Promise<void>;
+  /** Pages it has in memory. */
+  readonly resident: number;
+}
+
+/** Pages that are looked for at once, when there's no free frame. */
+const RECLAIM = 64;
+
 export class Frames {
-  readonly total: number;
+  total = 0;
   /** Frames kept for root. */
-  readonly reserve: number;
+  reserve = 0;
   private readonly free: number[] = [];
   private next = FIRST;
   /** The memory, PIECE frames at a time, as far as it's there. */
   private readonly pieces: Uint8Array[] = [];
-  private readonly words: Int32Array | null;
-  private readonly supply: Supply | null;
+  private words: Int32Array | null = null;
+  private supply: Supply | null = null;
 
-  constructor(memory: Uint8Array | Supply) {
+  /** Files with pages that are kept elsewhere too, the one something was read of longest ago first; and those of them with pages that changed. */
+  readonly keepers = new Set<Keeper>();
+  readonly changed = new Set<Keeper>();
+  /** Such pages (those of files that are mapped aside), and how many of all changed. */
+  private spare = 0;
+  dirty = 0;
+
+  constructor(memory: Uint8Array | Supply | null = null) {
+    if (memory !== null) this.start(memory);
+  }
+  /** The memory there is, where that wasn't known from the start. */
+  start(memory: Uint8Array | Supply): void {
     if (memory instanceof Uint8Array) {
       this.supply = null;
       this.words = new Int32Array(memory.buffer, memory.byteOffset, PAGE / 4);
@@ -44,8 +69,40 @@ export class Frames {
     this.reserve = Math.min(8192, this.total >> 4);
     this.publish();
   }
+  /** Frames nothing is in. */
+  private get unused(): number {
+    return this.free.length + Math.max(0, this.total - this.next);
+  }
+  /** Those, and those whose pages could go. */
   get available(): number {
-    return this.free.length + this.total - this.next;
+    return this.unused + this.spare;
+  }
+  /** So many more pages (or less) could go. */
+  spared(delta: number): void {
+    this.spare += delta;
+    this.publish();
+  }
+  /** Forgets pages that are kept elsewhere as they are: whether there were any. */
+  private reclaim(count: number): boolean {
+    let n = 0;
+    let left = this.keepers.size;
+    for (const k of this.keepers) {
+      if (n >= count || left-- <= 0) break;
+      // (What it keeps comes to the end of the line.)
+      this.keepers.delete(k);
+      n += k.evict(count - n);
+      if (k.resident > 0) this.keepers.add(k);
+    }
+    return n > 0;
+  }
+  /** Writes pages that changed, so that they can go: what to wait for (null: there are none). */
+  clean(): Promise<void> | null {
+    for (const k of this.changed) return k.writeBack();
+    return null;
+  }
+  /** A READY was posted: whoever runs programs looks for it. */
+  posted(): void {
+    if (this.words !== null) this.words[READY_WORD]++;
   }
   private publish(): void {
     if (this.words !== null) this.words[FREE_WORD] = this.available;
@@ -64,6 +121,7 @@ export class Frames {
   /** A frame, its contents whatever they were; 0 if there's none (but the `reserve`, if it isn't root's). */
   take(root: boolean): number {
     if (this.available <= (root ? 0 : this.reserve)) return 0;
+    if (this.unused === 0 && !this.reclaim(RECLAIM)) return 0;
     const f = this.free.pop() ?? this.fresh();
     this.publish();
     return f;
@@ -84,7 +142,9 @@ export class Frames {
   }
   /** Many at once, as many as there are; what's kept for root stays. */
   lend(count: number, root: boolean): Int32Array {
-    const n = Math.max(0, Math.min(count, this.available - (root ? 0 : this.reserve)));
+    let n = Math.max(0, Math.min(count, this.available - (root ? 0 : this.reserve)));
+    if (n > this.unused) this.reclaim(n - this.unused);
+    n = Math.min(n, this.unused);
     const out = new Int32Array(n);
     for (let i = 0; i < n; i++) out[i] = this.free.pop() ?? this.fresh();
     this.publish();

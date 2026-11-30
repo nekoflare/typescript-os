@@ -11,20 +11,21 @@
 // - A directory's bytes are read whole when it's first used, and kept with its vnode.
 //   Entries are changed there and the disk's blocks that hold them written whole, which
 //   needs nothing read.
-// - A file's clusters are kept as runs. Its pages are filled from them and stored to them
-//   by whole blocks. FAT has no holes: what a file grew by, unwritten, reads as zeros
-//   until sync() writes them (`valid` is how much of it is the disk's to say).
+// - A file's clusters are kept as runs. FAT has no holes: what a file grew by, unwritten,
+//   reads as zeros until those are written, before what's written after them or by
+//   sync() (`valid` is how much of it is the disk's to say).
 //
 // FAT has no inode numbers: a file is its directory entry. A directory's vnode keeps its
 // entries' vnodes by the slot of their 8.3 entry, as long as it's there; move() moves one.
 import { registerDriver } from "../driver";
 import type { BlockDevice, Options } from "../driver";
-import { BlockCache } from "../block";
+import { BlockCache, BlockFile } from "../block";
+import type { Extent } from "../block";
 import { FsError, fail } from "../errors";
 import { PAGE } from "../frames";
 import type { Frames } from "../frames";
 import { toBytes, toText } from "../names";
-import { Directory, FileSystem, RegularFile, S_IFDIR, S_IFREG, Wait, now } from "../vnode";
+import { Directory, FileSystem, S_IFDIR, S_IFREG, Wait, now, settle } from "../vnode";
 import type { Credentials, Entry as VEntry, New, Vnode } from "../vnode";
 import {
   ATTR_ARCHIVE,
@@ -56,8 +57,8 @@ const MAX_SIZE = 0xffffffff;
 const MAX_DIR = 65536 * ENTRY;
 /** The most clusters a mounted volume may have (the FAT in memory: 64 MiB). */
 const MAX_CLUSTERS = 16 << 20;
-/** Blocks of zeros written in one go, before what's written so far goes to the disk. */
-const ZEROS_STEP = 2048;
+/** Bytes of zeros written in one go. */
+const ZEROS_STEP = 1 << 20;
 /** Bytes read in one request at mount (the FAT). */
 const READ_STEP = 1 << 20;
 
@@ -295,6 +296,10 @@ export class FatFs extends FileSystem {
       i += k;
     }
   }
+  /** Blocks aren't a directory's any more. */
+  forget(pos: number, length: number): void {
+    for (let b = pos / this.bs; b < (pos + length) / this.bs; b++) this.cache.forget(b);
+  }
   /** Cluster c's first byte. */
   clusterPos(c: number): number {
     return this.g.dataStart + (c - 2) * this.g.clusterSize;
@@ -436,8 +441,10 @@ export class FatFs extends FileSystem {
   }
   /** Puts what's only in memory (entries, the FAT, FSInfo) into the cache. */
   private gather(): void {
-    for (const n of [...this.dirtyEntries]) n.saveEntry();
-    this.dirtyEntries.clear();
+    for (const n of [...this.dirtyEntries]) {
+      n.saveEntry();
+      this.dirtyEntries.delete(n);
+    }
     const g = this.g;
     const bps = g.bytesPerSector;
     const copies = g.mirrored ? [...Array(g.fats).keys()] : [g.activeFat];
@@ -451,25 +458,23 @@ export class FatFs extends FileSystem {
     }
     this.fsInfoStale = false;
   }
-  protected override flush(): void {
-    if (this.readOnly) return;
-    for (const f of [...this.unzeroed]) f.zeroTail();
+  protected override async flush(): Promise<void> {
+    if (this.unwritable) return;
+    for (const f of [...this.unzeroed]) await f.writeBack();
     if (this.wrote || this.dirtyEntries.size > 0 || this.dirtyFat.size > 0 || this.fsInfoStale) {
       if (!this.marked) this.mark(true);
-      this.gather();
+      await settle(() => this.gather());
       this.wrote = false;
     }
-    this.cache.flush();
+    if (this.cache.dirty) await this.cache.write();
   }
-  override finish(): void {
+  override async finish(): Promise<void> {
     // (sync() wrote the rest: the marks go last.)
-    if (this.readOnly) return;
-    if (this.marked) {
-      this.mark(false);
-      this.gather();
-      this.wrote = false;
-    }
-    this.cache.flush();
+    if (this.unwritable || !this.marked) return;
+    this.mark(false);
+    await settle(() => this.gather());
+    this.wrote = false;
+    await this.cache.write();
   }
 }
 
@@ -740,7 +745,6 @@ export class FatDir extends Directory implements Home {
     }
     const node = dir ? new FatDir(v, this, at.slot, at.first, attr, cluster, t) : new FatFile(v, this, at.slot, at.first, attr, 0, 0, t, t);
     if (node instanceof FatDir) node.has(first!);
-    if (what.contents !== undefined && what.contents.length > 0 && node instanceof FatFile) node.write(what.contents, 0, true);
     this.children.set(at.slot, node);
     this.touch();
     return node;
@@ -794,6 +798,8 @@ export class FatDir extends Directory implements Home {
     writeEntry(this, 0);
   }
   protected override destroy(): void {
+    // (What was written into them is nobody's: they may be a file's next.)
+    for (const [pos, n] of this.pieces()) this.fat.forget(pos, n);
     if (this.cluster !== 0) this.fat.freeChain(this.cluster);
     this.cluster = 0;
     this.runs = [];
@@ -802,7 +808,7 @@ export class FatDir extends Directory implements Home {
 
 // ------------------------------------------------------------ files
 
-export class FatFile extends RegularFile implements Home {
+export class FatFile extends BlockFile implements Home {
   gone = false;
   private runs: Run[] | null = null;
   /** The index (in the file) of each run's first cluster. */
@@ -821,7 +827,7 @@ export class FatFile extends RegularFile implements Home {
     mtime: number,
     atime: number,
   ) {
-    super(fat, modeOf(fat, attr), fat.uid, fat.gid);
+    super(fat, fat.device, modeOf(fat, attr), fat.uid, fat.gid);
     this.valid = length;
     if (mtime !== 0) this.mtime = this.ctime = mtime;
     if (atime !== 0) this.atime = atime;
@@ -919,20 +925,16 @@ export class FatFile extends RegularFile implements Home {
 
   // ---- its pages
 
-  protected fill(index: number, page: Uint8Array): void {
-    const pos = index * PAGE;
-    const n = Math.min(PAGE, Math.min(this.length, this.valid) - pos);
-    if (n <= 0) return;
-    const pieces = this.pieces(pos, n);
-    all(pieces.map(([at, k]) => () => this.fat.need(at, k)));
-    let done = 0;
-    for (const [at, k] of pieces) {
-      this.fat.read(at, page.subarray(done, done + k));
-      done += k;
-    }
-    // (What comes next is likely to be asked for next.)
-    const [at, k] = pieces[pieces.length - 1];
-    this.fat.cache.ahead(Math.floor((at + k) / this.fat.bs), 64);
+  protected extents(pos: number, length: number): Extent[] {
+    return this.pieces(pos, length).map(([at, n]) => ({ at, length: n }));
+  }
+  protected override get known(): number {
+    return this.valid;
+  }
+  protected allocate(_first: number, _count: number, size: number): void {
+    if (size > MAX_SIZE) fail("EFBIG");
+    // (resize() takes the clusters.)
+    if (Math.ceil(size / this.fat.g.clusterSize) - this.clusterCount() > this.fat.free) fail("ENOSPC");
   }
   protected resize(length: number): void {
     if (length > MAX_SIZE) fail("EFBIG");
@@ -949,49 +951,34 @@ export class FatFile extends RegularFile implements Home {
     this.saveAttributes();
   }
   /** Writes zeros where the disk has more of it than it says (from `valid` to `to`). */
-  private zeros(to: number): void {
-    const v = this.fat;
-    const bs = v.bs;
-    if (to <= this.valid) return;
-    // The block it ends in has what's before it.
-    const head = this.valid % bs;
-    if (head !== 0) {
-      const [[at]] = this.pieces(this.valid, 1);
-      v.need(at, 1);
-      v.write(at, new Uint8Array(Math.min(bs - head, to - this.valid)));
-      this.valid = Math.min(to, this.valid + bs - head);
+  private async zeros(to: number): Promise<void> {
+    const { bs, device } = this.fat;
+    for (;;) {
+      const from = this.valid;
+      const end = Math.min(to, this.length);
+      if (from >= end) break;
+      const head = from % bs;
+      const n = Math.min(end - from, head !== 0 ? bs - head : ZEROS_STEP);
+      if (head !== 0) {
+        // The block it ends in has what's before it.
+        const at = this.pieces(from - head, 1)[0][0];
+        const block = await device.read(at / bs, 1);
+        block.fill(0, head);
+        await device.write(at / bs, block);
+      } else for (const [at, k] of this.pieces(from, Math.ceil(n / bs) * bs)) await device.write(at / bs, new Uint8Array(k));
+      this.valid = Math.max(this.valid, Math.min(from + n, this.length));
     }
-    let written = 0;
-    while (this.valid < to) {
-      const n = Math.min(to - this.valid, ZEROS_STEP * bs);
-      for (const [at, k] of this.pieces(this.valid, n)) v.writeBlocks(at, new Uint8Array(Math.ceil(k / bs) * bs));
-      this.valid += n;
-      written += n;
-      // (Not all at once in memory: what's there so far goes to the disk.)
-      if (written >= ZEROS_STEP * bs && this.valid < to) v.cache.flush();
-    }
-  }
-  /** The zeros it's owed up to its end. */
-  zeroTail(): void {
-    this.zeros(this.length);
-    this.fat.unzeroed.delete(this);
-  }
-  protected override store(index: number, page: Uint8Array): void {
-    const pos = index * PAGE;
-    const n = Math.min(PAGE, this.length - pos);
-    if (n <= 0) return;
-    this.zeros(pos);
-    const bs = this.fat.bs;
-    let done = 0;
-    for (const [at, k] of this.pieces(pos, n)) {
-      const whole = Math.ceil(k / bs) * bs;
-      const part = new Uint8Array(whole);
-      part.set(page.subarray(done, Math.min(PAGE, done + whole)));
-      this.fat.writeBlocks(at, part);
-      done += k;
-    }
-    this.valid = Math.max(this.valid, pos + n);
     if (this.valid >= this.length) this.fat.unzeroed.delete(this);
+  }
+  protected override before(pos: number): Promise<void> {
+    return this.zeros(pos);
+  }
+  protected override wrote(end: number): void {
+    this.valid = Math.max(this.valid, end);
+    if (this.valid >= this.length) this.fat.unzeroed.delete(this);
+  }
+  protected override after(): Promise<void> {
+    return this.zeros(this.length);
   }
 
   override saveAttributes(): void {
@@ -1003,12 +990,27 @@ export class FatFile extends RegularFile implements Home {
   protected override destroy(): void {
     super.destroy();
     this.fat.unzeroed.delete(this);
-    if (this.cluster !== 0) this.fat.freeChain(this.cluster);
+    this.length = this.valid = 0;
+    const { cluster } = this;
     this.cluster = 0;
     this.runs = [];
     this.starts = [];
-    this.length = 0;
+    if (cluster !== 0) this.afterWrites(() => this.fat.freeChain(cluster));
   }
 }
 
-for (const name of ["vfat", "fat"]) registerDriver({ name, mount });
+registerDriver({
+  name: "vfat",
+  mount,
+  identify: (head, bytes) => {
+    const g = head[510] === 0x55 && head[511] === 0xaa ? parseBoot(head, bytes) : "";
+    if (typeof g === "string") return null;
+    // The extended boot record: an ID and a label.
+    const at = g.kind === 32 ? 66 : 38;
+    if (head[at] !== 0x29) return { label: "", uuid: "" };
+    const id = u32(head, at + 1).toString(16).toUpperCase().padStart(8, "0");
+    const label = String.fromCharCode(...head.subarray(at + 5, at + 16)).trimEnd();
+    return { label: label === "NO NAME" ? "" : label, uuid: `${id.slice(0, 4)}-${id.slice(4)}` };
+  },
+});
+registerDriver({ name: "fat", mount });

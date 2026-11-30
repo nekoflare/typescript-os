@@ -175,26 +175,23 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Storage
 
-- [ ] With a disk attached every call to the filesystem takes about 950 µs instead of 40 (`find /usr`: 5.3 s instead of 0.25): after each, `fs/agent.ts` evaluates `unsynced`, which is `BlockCache.dirty`, which looks at every block cached. A count of dirty blocks would do (tried: 39 µs)
 - [ ] Shutting down and restarting don't end the session first (`shell/index.tsx`: `powerOff` directly), so a program that uses a disk keeps it from being unmounted, and FAT stays marked dirty
-- [ ] A sync copies all of a file's dirty pages into the block cache (the filesystem agent's heap) at once
-- [ ] FAT: read-ahead asks for about one 4 KiB block at a time once its window slides (4 MB at 40 requests a second took 37 s); renaming onto a name that exists, in a full directory, can lose the old file (found by reading)
+- [ ] FAT: renaming onto a name that exists, in a full directory, can lose the old file (found by reading)
 - [ ] Block layer, left: read-ahead is synchronous (the read that triggers it waits for the whole window) and its window fixed; a partition and its disk have caches of their own (only partition tables read whole disks, directly, so they never alias yet); the cache takes sectors up to 4 KiB; a removed disk's dirty pages are lost; no merging of different callers' requests or I/O priorities; powering down from an interrupt handler or a promise job runs a nested event loop (`waitFor`) to sync
 - [ ] ATA/AHCI, left: no media polling, so a CD put into an empty drive isn't seen until something reads it; no NCQ, hotplug (PhyRdy), port multipliers or power management; one PRD entry per command (128 KiB bounce buffer) rather than scatter-gather; the error and recovery paths are only lightly tested by hand (blkdebug's injected errors land in SeaBIOS's reads first), with no self-test of them; ports are numbered `ata<n>` across controllers in the order they're found
 - [ ] Legacy IDE (skipped for now: AHCI covers the disks we need): PIIX bus-master DMA, PIO through `rep insw/outsw` intrinsics, compatibility and native modes, IRQ 14/15. `make test` gets a second image on `-device piix3-ide`
-- [ ] FAT, left: no backup boot sector when sector 0 is bad (FAT32's at 6 is only written by mkfs); no symlinks or hard links (EPERM), chown is kept in memory only (the mount's owner is what's written); a directory's vnodes are kept as long as it is (nothing trims them); no crash ordering: a sync writes data, then entries, the FAT and FSInfo, sorted by block; files' readahead is a fixed 64 blocks past what was read; renaming to the same name in another case does nothing (the VFS finds the same entry); disks' sizes over 2^53 bytes, and sectors over 4 KiB, aren't handled
+- [ ] FAT, left: no backup boot sector when sector 0 is bad (FAT32's at 6 is only written by mkfs); no symlinks or hard links (EPERM), chown is kept in memory only (the mount's owner is what's written); a directory's vnodes are kept as long as it is (nothing trims them); no crash ordering: a sync writes data, then entries, the FAT and FSInfo, sorted by block; renaming to the same name in another case does nothing (the VFS finds the same entry); disks' sizes over 2^53 bytes, and sectors over 4 KiB, aren't handled
 - [ ] Next: ext2 (a GCC install, with its symlinks, doesn't fit on FAT); ISO 9660 for sr0; /dev/sda nodes (the source is only a name now); Doom saves
 - [ ] TRIM
 - [ ] aarch64/riscv64 `virt` machines have no AHCI by default (`-device ahci` works there); virtio-blk is the natural next driver for them, then NVMe
 
 ## Filesystem
 
-- [ ] The POSIX kernel waits for each call it makes: while one program waits for a disk, all programs stop. Only that thread should
-- [ ] Memory for files that's full of dirty pages isn't written back to make room: writing a big file to a disk ends in ENOSPC though the disk has room (64 MiB of frames: stopped at 62 MiB with 192 MiB free)
-- [ ] `vnode.ts`'s `reclaim()` goes by `blocks`, which FAT's files say of the disk: files without pages in memory stay in `cached`
 - [ ] Quotas; files' holes (`SEEK_DATA`, `SEEK_HOLE`); noexec
 - [ ] A watch tells that something changed, not what
-- [ ] Reclaiming: a disk's pages that are mapped stay in memory, as do those the POSIX kernel remembers of up to 256 files nobody has open
+- [ ] Reclaiming: a disk's pages that are mapped stay in memory, as do those the POSIX kernel remembers of up to 256 files nobody has open (an eighth of the memory for files, at the most); a running program's are never given up
+- [ ] What can't be written to a disk that fails is lost: whoever syncs next hears of it, and nobody else
+- [ ] What a system call writes to a program (into pages of a file it has mapped privately, which aren't there yet) is waited for by all programs; a write to a page that has no place on a full disk is a SIGBUS
 - [ ] A call by messages takes some 40 microseconds (most of it making and reading the messages), which programs that stat a great deal notice
 - [ ] The memory for files and programs is taken whole at boot (45% of the machine's, at most 1.5 GiB; without a userland as it's needed, up to a quarter) and never given back
 - [ ] The system's own files are gone at power off (there is only FAT for disks)

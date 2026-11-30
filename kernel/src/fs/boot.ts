@@ -10,7 +10,7 @@ import type { Supply } from "./frames";
 import { FileServer } from "./server";
 import { unpack } from "./tar";
 import { create, find, makeDirectories, pathOf, resolve } from "./vfs";
-import { Directory, ROOT, RegularFile, S_IFCHR, S_IFLNK, S_IFREG, setClock } from "./vnode";
+import { Directory, ROOT, RegularFile, S_IFCHR, S_IFLNK, S_IFREG, setClock, settle } from "./vnode";
 
 const bytes = (s: string): Uint8Array => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
@@ -100,18 +100,18 @@ export function startFiles(b: Boot): FileServer {
 }
 
 /** Says in /etc/mtab what's mounted, for programs (getmntent). */
-export function writeMountTable(s: FileServer): void {
+export async function writeMountTable(s: FileServer): Promise<void> {
   const escape = (t: string): string => t.replace(/[ \t\n\\]/g, (c) => `\\${c.charCodeAt(0).toString(8).padStart(3, "0")}`);
   const lines = s.mounts.mounts.map((m) => {
     const options = [m.fs.readOnly ? "ro" : "rw", ...(m.noSuid ? ["nosuid"] : [])].join(",");
     return `${escape(m.source)} ${escape(m.covered === null ? "/" : pathOf(m.covered, s.root))} ${m.fs.type} ${options} 0 0\n`;
   });
   try {
-    const n = resolve({ root: s.root, who: ROOT }, s.root, "/etc/mtab");
+    const n = await settle(() => resolve({ root: s.root, who: ROOT }, s.root, "/etc/mtab"));
     if (!(n instanceof RegularFile)) return;
     const text = bytes(lines.join(""));
-    n.truncate(0);
-    n.write(text, 0, true);
+    await settle(() => n.truncate(0));
+    await settle(() => n.write(text, 0, true));
   } catch (e) {
     // (It's nobody's duty to have one.)
     if (codeOf(e) === "EIO") throw e;

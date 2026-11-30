@@ -164,7 +164,10 @@ function pushFrame(t: Thread, info: SigInfo, handler: number, flags: number): bo
 /** signal_return: goes on as a ucontext_t says. False if it can't be read. */
 export function signalReturn(t: Thread, at: number): boolean {
   const b = new Uint8Array(UCONTEXT.size);
-  if (!t.proc.space.read(at, b)) return false;
+  if (!t.proc.space.read(at, b)) {
+    t.kernel.nodes.orWait();
+    return false;
+  }
   const cpu = t.cpu;
   const c = cpu.ctx;
   const m = UCONTEXT.bytes(b, "uc_mcontext").slice();

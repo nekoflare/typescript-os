@@ -4,7 +4,8 @@ import { setClock } from "../riscv/interp";
 import { AddressSpace } from "../riscv/space";
 import { ROOT } from "../fs/vnode";
 import type { Credentials } from "../fs/vnode";
-import { EEXIST, SysError } from "./errno";
+import { EEXIST, ENOMEM, SysError } from "./errno";
+import { OutOfMemory } from "../riscv/pool";
 import { devices } from "./devices";
 import { findProgram, openNull, prepare, replace } from "./elf";
 import { Inet } from "./inet";
@@ -120,8 +121,12 @@ export class Posix {
     });
   }
 
-  /** Starts a program in a session of its own, on a terminal (or with /dev/null), for a session of the desktop's. Throws SysError. */
-  start(path: string, args: string[], env: string[], tty: Tty | null, cwd = "/", who: Credentials = ROOT, desktop = 0): Process {
+  /**
+   * Starts a program in a session of its own, on a terminal (or with /dev/null), for a
+   * session of the desktop's: what there is to read for that is read while others go on,
+   * and `failed` hears of it if it can't be. Throws a SysError if there can't be another.
+   */
+  start(path: string, args: string[], env: string[], tty: Tty | null, cwd = "/", who: Credentials = ROOT, desktop = 0, failed: (e: SysError) => void = () => {}): Process {
     const k = this.kernel;
     k.checkThreads();
     const space = new AddressSpace(k.pool);
@@ -130,29 +135,34 @@ export class Posix {
     p.parent = k.init;
     k.init.children.push(p);
     const t = k.createThread(p, p.pid);
-    try {
-      p.ruid = p.euid = p.suid = who.uid;
-      p.rgid = p.egid = p.sgid = who.gid;
-      p.groups = [...who.groups];
+    p.ruid = p.euid = p.suid = who.uid;
+    p.rgid = p.egid = p.sgid = who.gid;
+    p.groups = [...who.groups];
+    t.starting = () => {
       try {
-        p.changeDirectory(k.nodes.directory(0, 0, cwd, who));
+        try {
+          p.changeDirectory(k.nodes.directory(0, 0, cwd, who));
+        } catch (e) {
+          // (Somebody whose home isn't there starts at the root.)
+          if (!(e instanceof SysError)) throw e;
+        }
+        const file = findProgram(t, p.cwd, path);
+        replace(t, prepare(t, file, path, args, env), env);
+        t.starting = null;
+        let f: OpenFile;
+        if (tty === null) f = openNull(k);
+        else {
+          f = this.ptys.node(tty)!.open(t, 2);
+          f.path = tty.path;
+        }
+        for (let fd = 0; fd < 3; fd++) p.fds.add(f, 0);
       } catch (e) {
-        // (Somebody whose home isn't there starts at the root.)
-        if (!(e instanceof SysError)) throw e;
+        if (!(e instanceof SysError || e instanceof OutOfMemory)) throw e;
+        k.exitProcess(p, 127 << 8);
+        failed(e instanceof SysError ? e : new SysError(ENOMEM));
       }
-      const file = findProgram(t, p.cwd, path);
-      replace(t, prepare(t, file, path, args, env), env);
-      let f: OpenFile;
-      if (tty === null) f = openNull(k);
-      else {
-        f = this.ptys.node(tty)!.open(t, 2);
-        f.path = tty.path;
-      }
-      for (let fd = 0; fd < 3; fd++) p.fds.add(f, 0);
-    } catch (e) {
-      k.exitProcess(p, 127 << 8);
-      throw e;
-    }
+    };
+    t.inCall = true;
     k.enqueue(t);
     return p;
   }

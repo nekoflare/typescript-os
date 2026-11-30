@@ -168,9 +168,7 @@ export class Files {
     const b = typeof data === "string" ? new TextEncoder().encode(data) : data;
     let flags = OPEN_CREATE | (options.exclusive ? OPEN_EXCLUSIVE : 0) | (options.append ? 0 : OPEN_TRUNCATE);
     for (let pos = 0; ; ) {
-      const part = b.subarray(pos, pos + CHUNK);
-      await this.at("save", path, options.append ? -1 : pos, part.slice(), flags, options.mode ?? 0o644);
-      pos += part.length;
+      pos += await this.at("save", path, options.append ? -1 : pos, b.slice(pos, pos + CHUNK), flags, options.mode ?? 0o644);
       flags = 0;
       if (pos >= b.length) return;
     }
@@ -312,8 +310,11 @@ export class Files {
     let flags = OPEN_CREATE | OPEN_EXCLUSIVE;
     for (let pos = 0; ; ) {
       const { data, size } = await this.read(from, pos, CHUNK);
-      await this.at("save", to, pos, data, flags, mode | 0o200);
-      flags = 0;
+      for (let done = 0; ; ) {
+        done += await this.at("save", to, pos + done, done === 0 ? data : data.slice(done), flags, mode | 0o200);
+        flags = 0;
+        if (done >= data.length) break;
+      }
       pos += data.length;
       job.progress?.(from, data.length);
       if (pos >= size || data.length === 0) break;

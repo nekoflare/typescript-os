@@ -554,7 +554,7 @@ export class UnixSocket extends Socket {
     if (name === "") fail(E.ECONNREFUSED);
     const { nodes } = t.kernel;
     const p = t.proc;
-    const s = withNames(() => nodes.port.call("access", p.root.id, p.cwd.id, name, p.who, true, W_OK));
+    const s = withNames(() => nodes.call("access", p.root.id, p.cwd.id, name, p.who, true, W_OK));
     const bound = nodes.find(s[0])?.bound;
     return bound instanceof UnixSocket || bound instanceof Service ? bound : fail(E.ECONNREFUSED);
   }
@@ -565,7 +565,7 @@ export class UnixSocket extends Socket {
     const { nodes } = t.kernel;
     const p = t.proc;
     try {
-      const stat = withNames(() => nodes.port.call("mknod", p.root.id, p.cwd.id, name, p.who, S_IFSOCK | (0o777 & ~p.umask), 0, true));
+      const stat = withNames(() => nodes.call("mknod", p.root.id, p.cwd.id, name, p.who, S_IFSOCK | (0o777 & ~p.umask), 0, true));
       this.node = nodes.take({ stat, version: 0 });
     } catch (e) {
       if (e instanceof E.SysError && e.errno === E.EEXIST) fail(E.EADDRINUSE);

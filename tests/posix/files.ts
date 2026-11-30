@@ -4,7 +4,8 @@
 // the same as if everything were.
 import { print } from "jsos:intrinsics";
 import { digest, parse, verify } from "../../kernel/src/shacrypt";
-import { BlockCache, VnodeCache } from "../../kernel/src/fs/block";
+import { BlockCache, BlockFile, VnodeCache } from "../../kernel/src/fs/block";
+import type { Extent } from "../../kernel/src/fs/block";
 import { startFiles } from "../../kernel/src/fs/boot";
 import { registerDriver } from "../../kernel/src/fs/driver";
 import type { BlockDevice } from "../../kernel/src/fs/driver";
@@ -14,7 +15,7 @@ import { join, toBytes, toText } from "../../kernel/src/fs/names";
 import { OPEN_CREATE, OPEN_TRUNCATE, unpack } from "../../kernel/src/fs/protocol";
 import { perform } from "../../kernel/src/fs/server";
 import type { Client, FileServer } from "../../kernel/src/fs/server";
-import { Directory, FileSystem, ROOT, RegularFile, S_IFDIR, S_IFREG, Wait } from "../../kernel/src/fs/vnode";
+import { Directory, FileSystem, ROOT, S_IFDIR, S_IFREG, Wait } from "../../kernel/src/fs/vnode";
 import type { Credentials, Entry, New, Vnode } from "../../kernel/src/fs/vnode";
 
 // ------------------------------------------------------------ a disk, and a filesystem on it
@@ -52,13 +53,13 @@ class Disk implements BlockDevice {
   }
 }
 
-class SlotFile extends RegularFile {
+class SlotFile extends BlockFile {
   constructor(
     readonly slot: SlotFs,
     readonly index: number,
   ) {
     const e = slot.entry(index);
-    super(slot, S_IFREG | e.getUint32(16, true), e.getUint32(20, true), e.getUint32(20, true));
+    super(slot, slot.cache.device, S_IFREG | e.getUint32(16, true), e.getUint32(20, true), e.getUint32(20, true));
   }
   override get ino(): number {
     return this.index + 2;
@@ -66,11 +67,14 @@ class SlotFile extends RegularFile {
   override get size(): number {
     return this.slot.entry(this.index).getUint32(24, true);
   }
-  protected fill(index: number, page: Uint8Array): void {
-    for (let i = 0; i < 8; i++) page.set(this.slot.cache.get(this.block(index * 8 + i)), i * BLOCK);
+  protected extents(pos: number, length: number): Extent[] {
+    // (In pieces, as if they were somewhere else each.)
+    const out: Extent[] = [];
+    for (let i = 0; i < length; i += 3 * BLOCK) out.push({ at: (1 + this.index * FILE_BLOCKS) * BLOCK + pos + i, length: Math.min(3 * BLOCK, length - i) });
+    return out;
   }
-  protected override store(index: number, page: Uint8Array): void {
-    for (let i = 0; i < 8; i++) this.slot.cache.blank(this.block(index * 8 + i)).set(page.subarray(i * BLOCK, (i + 1) * BLOCK));
+  protected allocate(_first: number, _count: number, size: number): void {
+    if (size > FILE_BLOCKS * BLOCK) fail("EFBIG");
   }
   protected resize(length: number): void {
     if (length > FILE_BLOCKS * BLOCK) fail("EFBIG");
@@ -82,9 +86,6 @@ class SlotFile extends RegularFile {
     e.setUint32(16, this.mode & 0o7777, true);
     e.setUint32(20, this.uid, true);
     this.slot.cache.changed(0);
-  }
-  private block(i: number): number {
-    return 1 + this.index * FILE_BLOCKS + i;
   }
   protected override destroy(): void {
     super.destroy();
@@ -166,8 +167,11 @@ class SlotFs extends FileSystem {
     const b = this.cache.get(0);
     return new DataView(b.buffer, b.byteOffset + index * ENTRY, ENTRY);
   }
-  protected override flush(): void {
-    this.cache.flush();
+  override get unsynced(): boolean {
+    return super.unsynced || this.cache.dirty;
+  }
+  protected override async flush(): Promise<void> {
+    await this.cache.write();
   }
 }
 registerDriver({ name: "slotfs", mount: (device, _options, frames) => new SlotFs(device ?? fail("ENODEV"), frames) });
@@ -182,7 +186,7 @@ const text = (b: Uint8Array): string => String.fromCharCode(...b);
 async function call(s: FileServer, c: Client, name: string, ...args: unknown[]): Promise<any> {
   for (let tries = 0; ; tries++) {
     try {
-      return perform(s, c, name, args);
+      return await perform(s, c, name, args);
     } catch (e) {
       if (!(e instanceof Wait) || tries > 1000) throw e;
       await e.ready;
@@ -235,6 +239,33 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
   print(`broken: ${await error(load("/mnt/long"))}`);
   disk.broken = false;
   print(`mended: ${(await load("/mnt/long")) === long}`);
+  await load("/mnt/note");
+  disk.broken = true;
+  await at("save", "/mnt/note", ROOT, 0, bytes("ONE"), 0, 0);
+  print(`broken: ${await error(call(s, c, "sync"))}`);
+  disk.broken = false;
+  print(`mended: ${await error(call(s, c, "sync"))}`);
+  await at("save", "/mnt/note", ROOT, 0, bytes("one"), 0, 0);
+
+  // Read and written where they're mapped, and what memory there is for them.
+  {
+    const o = unpack((await at("open", "/mnt/note", ROOT, 3, 0)).stat);
+    const { frames } = await call(s, c, "pages", o.id, 0, 1, true);
+    await call(s, c, "touched", o.id, 0);
+    s.frames.bytes(frames[0])[0] = 79; // O
+    await call(s, c, "sync");
+    print(`mapped: ${text(disk.data).includes("One two")}`);
+    s.frames.bytes(frames[0])[1] = 78; // N
+    await call(s, c, "unmap", o.id);
+    await call(s, c, "sync");
+    print(`unmapped: ${text(disk.data).includes("ONe two")}, ${s.frames.dirty}`);
+    await call(s, c, "release", o.id, 1);
+    const before = s.frames.available;
+    const held = await call(s, c, "lend", 1 << 20, true);
+    print(`lent: ${held.length === before}, ${s.frames.available}; read and written all the same: ${await error(at("save", "/mnt/note", ROOT, 0, bytes("one"), 0, 0))}, ${await error(load("/mnt/note"))}`);
+    await call(s, c, "give", held);
+    print(`given back: ${await load("/mnt/note")}, ${s.frames.available === before}`);
+  }
 
   // Names: renamed over, taken away, linked; across filesystems.
   await at("rename", "/mnt/note", ROOT, 0, "/mnt/long");

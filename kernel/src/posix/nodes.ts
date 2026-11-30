@@ -8,17 +8,20 @@ import { ROOT } from "../fs/vnode";
 import type { Credentials } from "../fs/vnode";
 import { PAGE } from "../riscv/pool";
 import type { Pool } from "../riscv/pool";
-import { EISDIR, EOPNOTSUPP, fail } from "./errno";
+import { EISDIR, EOPNOTSUPP, SysError, fail } from "./errno";
 import { Pipe, openFifo } from "./pipe";
-import type { FilePort } from "./port";
+import { Later } from "./port";
+import type { Args, FilePort, Result } from "./port";
+import type { CallName } from "../fs/server";
 import type { Kernel, Thread } from "./process";
 import { Inode, O_APPEND, OpenFile, S_IFCHR, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG } from "./vfs";
 import type { PagedInode } from "./vfs";
 
-/** Files nobody uses whose pages (and translated code) are remembered. */
+/** Files nobody uses whose pages (and translated code) are remembered; of all memory, how much those pages may be. */
 const IDLE_MAX = 256;
+const IDLE_PART = 8;
 /** Pages asked for at once. */
-const CLUSTER = 8;
+const CLUSTER = 16;
 
 export class Node extends Inode {
   readonly type: number;
@@ -41,7 +44,7 @@ export class Node extends Inode {
     this.rdev = s[7];
   }
   stat(): Stat {
-    return unpack(this.nodes.port.call("stat", 0, this.id, "", ROOT, true));
+    return unpack(this.nodes.call("stat", 0, this.id, "", ROOT, true));
   }
   override released(): void {
     if (this.users === 0) this.nodes.drop(this);
@@ -94,13 +97,13 @@ export class FileNode extends Node implements PagedInode {
   }
 
   override open(_t: Thread | null, flags: number): OpenFile {
-    return new FileOpen(this, flags, this.nodes.port);
+    return new FileOpen(this, flags, this.nodes);
   }
   /** A page's frame: 0 past the end, -1 if there's no memory for it. */
   private load(index: number): number {
     const f = this.frames.get(index);
     if (f !== undefined) return f;
-    const { frames, version } = this.nodes.port.call("pages", this.id, index, CLUSTER - (index % CLUSTER), this.pool.floor === 0);
+    const { frames, version } = this.nodes.call("pages", this.id, index, CLUSTER - (index % CLUSTER), this.pool.floor === 0);
     if (version !== this.version) this.forget();
     this.version = version;
     for (let i = 0; i < frames.length && frames[i] !== 0; i++) {
@@ -109,8 +112,17 @@ export class FileNode extends Node implements PagedInode {
     }
     return frames.length === 0 ? 0 : frames[0] === 0 ? -1 : frames[0];
   }
+  /** Its pages that are known, whoever uses them. */
+  get pages(): number {
+    return this.known.length;
+  }
   pageFrame(index: number): number {
-    const f = this.load(index);
+    let f: number;
+    try {
+      f = this.load(index);
+    } catch (e) {
+      return this.nodes.unavailable(e);
+    }
     if (f > 0) this.pool.ref(f);
     return f;
   }
@@ -121,9 +133,14 @@ export class FileNode extends Node implements PagedInode {
     this.users += delta;
     if (delta < 0) this.released();
   }
-  markDirty(index: number): void {
+  markDirty(index: number): number {
     this.code = undefined;
-    this.nodes.port.tell("touched", this.id, index);
+    try {
+      this.nodes.call("touched", this.id, index);
+      return 1;
+    } catch (e) {
+      return this.nodes.unavailable(e);
+    }
   }
   /** Reads what's mapped anyway (programs' headers). */
   peek(out: Uint8Array, pos: number, size: number): number {
@@ -144,7 +161,7 @@ export class FileOpen extends OpenFile {
   constructor(
     readonly file: FileNode,
     flags: number,
-    private readonly port: FilePort,
+    private readonly nodes: Nodes,
   ) {
     super(file, flags);
   }
@@ -174,21 +191,18 @@ export class FileOpen extends OpenFile {
 
   /** Where data to be written is put. */
   transfer(length: number): Uint8Array {
-    return this.port.memory.bytes.subarray(TRANSFER_FRAME * PAGE, TRANSFER_FRAME * PAGE + length);
+    return this.nodes.port.memory.bytes.subarray(TRANSFER_FRAME * PAGE, TRANSFER_FRAME * PAGE + length);
   }
   /** Reads: as much as there is of it. */
   fetch(length: number, pos: number): Uint8Array {
-    return this.transfer(this.port.call("read", this.file.id, pos, Math.min(length, TRANSFER_BYTES)));
+    return this.transfer(this.nodes.call("read", this.file.id, pos, Math.min(length, TRANSFER_BYTES)));
   }
   /** Writes what's there: how much of it was; the position goes to the end of it. */
   put(length: number, pos: number, move = true): number {
     this.file.code = undefined;
-    const [n, end] = this.port.call("write", this.file.id, pos, length, this.file.pool.floor === 0);
+    const [n, end] = this.nodes.call("write", this.file.id, pos, length, this.file.pool.floor === 0);
     if (move) this.pos = end;
     return n;
-  }
-  override sync(): void {
-    this.port.call("sync");
   }
 }
 
@@ -213,7 +227,7 @@ class DirectoryOpen extends OpenFile {
   }
   override readdir(t: Thread, emit: (ino: number, next: number, type: number, name: string) => boolean): void {
     if (this.listing === null || this.pos === 0) {
-      this.listing = this.nodes.port.call("list", this.node.id);
+      this.listing = this.nodes.call("list", this.node.id);
       if (this.listing.portal !== null) {
         // /dev/fd: whoever looks sees its own descriptors.
         for (const [fd, e] of t.proc.fds.fds.entries()) {
@@ -239,12 +253,50 @@ export class Nodes {
   private readonly nodes = new Map<number, Node>();
   /** Files nobody uses, which are remembered: the one used longest ago first. */
   private readonly idle = new Set<FileNode>();
+  /** A thread can wait: what it's for is done again once there's what it waits for. */
+  mayWait = false;
+  /** What a page that isn't there waits for. */
+  private awaited: Later | null = null;
 
   constructor(
     readonly kernel: Kernel,
     readonly port: FilePort,
   ) {
     port.onNotice = (n) => this.notice(n);
+  }
+  /** Asks the filesystem: throws a Later where that takes a while, if a thread can wait, and else waits. */
+  call<K extends CallName>(name: K, ...args: Args<K>): Awaited<Result<K>> {
+    return this.mayWait ? this.port.attempt(name, ...args) : this.port.call(name, ...args);
+  }
+  /** Does something whole: what it asks is waited for. */
+  whole<R>(f: () => R): R {
+    const was = this.mayWait;
+    this.mayWait = false;
+    try {
+      return f();
+    } finally {
+      this.mayWait = was;
+    }
+  }
+  /** Why a page can't be had, as PageSource says it. */
+  unavailable(e: unknown): number {
+    if (e instanceof Later) {
+      this.awaited = e;
+      return -2;
+    }
+    if (e instanceof SysError) return 0;
+    throw e;
+  }
+  /** What the page that wasn't there last waits for (null: nothing). */
+  takeAwaited(): Later | null {
+    const l = this.awaited;
+    this.awaited = null;
+    return l;
+  }
+  /** Guest memory couldn't be had: if that's because it isn't there yet, it's waited for. */
+  orWait(): void {
+    const l = this.takeAwaited();
+    if (l !== null) throw l;
   }
   /** What the filesystem holds for us from now on, as a node: for somebody to use, or to be released(). */
   take(o: Pick<Opened, "stat" | "version">): Node {
@@ -271,15 +323,28 @@ export class Nodes {
     if (n instanceof FileNode && n.cached) {
       this.idle.delete(n);
       this.idle.add(n);
-      if (this.idle.size > IDLE_MAX) for (const oldest of this.idle) return this.forget(oldest);
+      let pages = 0;
+      for (const i of this.idle) pages += i.pages;
+      for (const oldest of this.idle) {
+        if (this.idle.size <= IDLE_MAX && pages <= this.port.memory.bytes.length / PAGE / IDLE_PART) return;
+        pages -= oldest.pages;
+        this.forget(oldest);
+      }
       return;
     }
     this.forget(n);
   }
   /** Files nobody uses are forgotten, and all files' translated code. */
   reclaim(): void {
-    for (const n of [...this.idle]) this.forget(n);
+    this.letGo();
     for (const n of this.nodes.values()) if (n instanceof FileNode) n.code = undefined;
+  }
+  /** Files nobody uses are forgotten: whether there were any. */
+  letGo(): boolean {
+    const any = this.idle.size > 0;
+    for (const n of [...this.idle]) this.forget(n);
+    this.port.flush();
+    return any;
   }
   private forget(n: Node): void {
     if (n instanceof FileNode) {
@@ -304,6 +369,6 @@ export class Nodes {
   }
   /** A directory that may be searched, to be used (and then released()). */
   directory(root: number, at: number, path: string, who: Credentials): Node {
-    return this.take(this.port.call("open", root, at, path, who, OPEN_EXEC | OPEN_DIRECTORY, 0));
+    return this.take(this.call("open", root, at, path, who, OPEN_EXEC | OPEN_DIRECTORY, 0));
   }
 }

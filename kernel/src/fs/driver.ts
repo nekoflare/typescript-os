@@ -29,12 +29,27 @@ export interface Driver {
    * kind, ENODEV where it needs a device and there's none.
    */
   mount(device: BlockDevice | null, options: Options, frames: Frames): FileSystem;
+  /** Whether what begins like that (IDENTIFY_BYTES, at the most), on a device of so many bytes, is its kind: what it calls itself then. */
+  identify?(head: Uint8Array, bytes: number): Identity | null;
 }
+export type Identity = { label: string; uuid: string };
+export const IDENTIFY_BYTES = 4096;
 
 const drivers = new Map<string, Driver>();
 
 export function registerDriver(d: Driver): void {
   drivers.set(d.name, d);
+}
+
+/** What's on a device: its driver's name, and what it calls itself (null: nothing that's known). */
+export async function identify(device: BlockDevice): Promise<(Identity & { type: string }) | null> {
+  const bytes = device.blocks * device.blockSize;
+  const head = await device.read(0, Math.ceil(Math.min(IDENTIFY_BYTES, bytes) / device.blockSize));
+  for (const d of drivers.values()) {
+    const found = d.identify?.(head, bytes) ?? null;
+    if (found !== null) return { type: d.name, ...found };
+  }
+  return null;
 }
 
 export function makeFileSystem(type: string, device: BlockDevice | null, options: Options, frames: Frames): FileSystem {

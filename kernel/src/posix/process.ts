@@ -21,6 +21,7 @@ import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
 import { Nodes } from "./nodes";
 import type { Node } from "./nodes";
+import { Later } from "./port";
 import type { FilePort } from "./port";
 import type { OpenDevice } from "./devices";
 import { WaitQueue, keepReserve } from "./vfs";
@@ -120,6 +121,12 @@ export class Thread {
   private timer: Timer | null = null;
   /** What it sleeps on, if it does (memory.ts's atomic_wait). */
   waitKey: string | null = null;
+  /** What of the filesystem's it waits for (0: nothing), which nothing else ends. */
+  ticket = 0;
+  /** That came: what it waits in goes on, whatever signals there are. */
+  resumed = false;
+  /** What it does before it's a program (starting one). */
+  starting: (() => void) | null = null;
 
   constructor(
     readonly kernel: Kernel,
@@ -159,7 +166,7 @@ export class Thread {
     }
   }
   wake(): void {
-    if (this.state !== State.Waiting) return;
+    if (this.state !== State.Waiting || this.ticket !== 0) return;
     this.unwatch();
     this.state = State.Runnable;
     this.kernel.enqueue(this);
@@ -188,21 +195,28 @@ export class Thread {
     return this.pending.some(wanted) || this.proc.pending.some(wanted);
   }
 
-  // Guest memory, for system calls: EFAULT where it can't be reached.
+  // Guest memory, for system calls: EFAULT where it can't be reached. What's read and
+  // isn't there yet is waited for: a call reads what it's given before it changes
+  // anything. (What's written, which comes after that, is at once.)
   readBytes(addr: number, n: number): Uint8Array {
     const b = new Uint8Array(n);
-    if (n > 0 && !this.proc.space.read(addr, b)) throw new SysError(EFAULT);
+    this.readInto(addr, b);
     return b;
   }
   readInto(addr: number, b: Uint8Array): void {
-    if (b.length > 0 && !this.proc.space.read(addr, b)) throw new SysError(EFAULT);
+    if (b.length === 0 || this.proc.space.read(addr, b)) return;
+    this.kernel.nodes.orWait();
+    throw new SysError(EFAULT);
   }
   writeBytes(addr: number, b: Uint8Array): void {
-    if (b.length > 0 && !this.proc.space.write(addr, b)) throw new SysError(EFAULT);
+    if (b.length > 0 && !this.kernel.nodes.whole(() => this.proc.space.write(addr, b))) throw new SysError(EFAULT);
   }
   readString(addr: number, max = 4096): string {
     const b = this.proc.space.readString(addr, max);
-    if (b === null) throw new SysError(addr === 0 || this.proc.space.touch(addr, Access.Read) < 0 ? EFAULT : ENAMETOOLONG);
+    if (b === null) {
+      this.kernel.nodes.orWait();
+      throw new SysError(addr === 0 || this.proc.space.touch(addr, Access.Read) < 0 ? EFAULT : ENAMETOOLONG);
+    }
     let s = "";
     for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
     return s;
@@ -249,6 +263,9 @@ export type CallState = {
   deadline?: number;
   /** Bytes done so far: the result if a signal interrupts it. */
   done?: number;
+  /** Bytes of a file's done so far; what came of waiting for all to be written. */
+  fileDone?: number;
+  synced?: string;
   /** It gives EINTR even to a handler with SA_RESTART. */
   noRestart?: boolean;
   /** Called when it gives EINTR. */
@@ -506,7 +523,9 @@ export class Kernel {
       lend: (count, root) => files.call("lend", count, root),
       give: (frames) => files.tell("give", frames),
       free: () => words[FREE_WORD],
+      short: () => this.nodes.letGo(),
     });
+    files.onReady = (ticket, code) => this.ready(ticket, code);
     this.nodes = new Nodes(this, files);
     this.root = this.nodes.directory(0, 0, "/", ROOT);
     this.root.users++;
@@ -608,6 +627,25 @@ export class Kernel {
     if (t.queued) return;
     t.queued = true;
     this.queue.push(t);
+  }
+  /** Threads that wait for the filesystem, by what they wait for. */
+  private readonly later = new Map<number, Thread>();
+  /** A thread does what it was about to once the filesystem is ready for it. */
+  private defer(t: Thread, l: Later): void {
+    t.unwatch();
+    t.state = State.Waiting;
+    t.ticket = l.ticket;
+    this.later.set(l.ticket, t);
+  }
+  private ready(ticket: number, code: string): void {
+    const t = this.later.get(ticket);
+    this.later.delete(ticket);
+    if (t === undefined || t.state !== State.Waiting || t.ticket !== ticket) return;
+    if (t.call.synced !== undefined) t.call.synced = code;
+    t.ticket = 0;
+    t.resumed = true;
+    t.state = State.Runnable;
+    this.enqueue(t);
   }
 
   /** A process group's members; those that ended are until they're waited for. */
@@ -759,7 +797,8 @@ export class Kernel {
         this.kill(t.proc, `the kernel failed (${this.names[t.cpu.reg(17)] ?? "no call"}, pc ${t.cpu.pc.toString(16)}): ${describeError(e)}`);
       }
       this.actFor(null);
-    } while (this.now() < end);
+      // (What somebody waits for comes first.)
+    } while (this.now() < end && !(this.later.size > 0 && this.host.files.pending));
     return this.queue.length > 0;
   }
 
@@ -812,7 +851,11 @@ export class Kernel {
     let budget = SLICE;
     for (;;) {
       const t0 = this.now();
+      t.resumed = false;
+      this.nodes.takeAwaited();
+      this.nodes.mayWait = true;
       const exit = this.run(t.cpu, budget);
+      this.nodes.mayWait = false;
       const t1 = this.now();
       p.utime += t1 - t0;
       if (exit === Exit.Fuel) break;
@@ -865,23 +908,34 @@ export class Kernel {
     if (!t.inCall) {
       t.call = {};
       t.timedOut = false;
-    } else if (t.hasSignal() && t.call.waitMask === undefined) {
+    } else if (!t.resumed && t.hasSignal() && t.call.waitMask === undefined) {
       // Interrupted.
       this.interrupted(t);
       return;
     }
     t.inCall = false;
+    t.resumed = false;
     this.current = t;
-    let result: number | bigint | void;
+    let result: number | bigint | void = undefined;
     let errno = 0;
     try {
+      this.nodes.takeAwaited();
+      this.nodes.mayWait = true;
       const f = n < this.calls.length ? this.calls[n] : undefined;
-      if (f === undefined) {
+      if (t.starting !== null) t.starting();
+      else if (f === undefined) {
         this.unknown(n, t);
         result = -1;
         errno = ENOSYS;
       } else result = f(t, cpu);
     } catch (e) {
+      this.nodes.mayWait = false;
+      if (e instanceof Later) {
+        t.inCall = true;
+        this.defer(t, e);
+        if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} ... waits for the filesystem`);
+        return;
+      }
       if (e === BLOCKED) {
         t.inCall = true;
         t.state = State.Waiting;
@@ -897,6 +951,7 @@ export class Kernel {
       result = -1;
       errno = e instanceof SysError ? e.errno : ENOMEM;
     }
+    this.nodes.mayWait = false;
     t.unwatch();
     this.finishCall(t);
     this.actFor(t.proc); // (who it runs as may be another now)
@@ -947,6 +1002,12 @@ export class Kernel {
     let addr = cpu.pc;
     if (exit === Exit.Fault || exit === Exit.Misaligned) {
       addr = cpu.faultAddr;
+      if (exit === Exit.Fault && cpu.faultKind === Fault.Wait) {
+        const l = this.nodes.takeAwaited();
+        // (The same instruction again.)
+        if (l !== null) this.defer(t, l);
+        return;
+      }
       if (exit === Exit.Misaligned) sig = SIG.BUS;
       else if (cpu.faultKind === Fault.Bus) {
         sig = SIG.BUS;
