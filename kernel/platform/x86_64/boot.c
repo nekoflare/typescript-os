@@ -58,10 +58,10 @@ __asm__(
     "  and $0x128, %ebx\n"
     "  cmp $0x128, %ebx\n"
     "  jne .Lno_v3\n"
-    // CR0: clear EM (2), set MP (1) and NE (5).
+    // CR0: clear EM (2), set MP (1), NE (5) and WP (16).
     "  mov %cr0, %rax\n"
     "  and $~0x4, %rax\n"
-    "  or $0x22, %rax\n"
+    "  or $0x10022, %rax\n"
     "  mov %rax, %cr0\n"
     // CR4: OSFXSR (9), OSXMMEXCPT (10), OSXSAVE (18).
     "  mov %cr4, %rax\n"

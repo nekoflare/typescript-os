@@ -28,10 +28,17 @@ enum { JSOS_PAGE_CACHED = 0, JSOS_PAGE_DEVICE = 1, JSOS_PAGE_WRITE_COMBINING = 2
 // (JSOS_PAGE_*), unless something maps it already.
 void jsos_arch_map_page(uint64_t page, int kind);
 // exec.c: where the `bytes` of memory at physical `phys` can be run from
-// (mapped writable and executable), or 0 if generated code can't run here.
+// (a read-only mapping of it, besides the one it's written through), or 0 if
+// generated code can't run here.
 uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes);
 // Makes the `bytes` of code at `at`, as it's run, what was written there.
 void jsos_arch_exec_sync(uint64_t at, uint64_t bytes);
+// Maps the `bytes` of memory at physical `phys` for a stack: what's below it
+// isn't mapped. Where, or 0 if it can't.
+void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes);
+// Makes the page at `at`, the lowest of agent 0's stack, one nobody can
+// touch, where that can be done.
+void jsos_arch_guard_page(void *at);
 // Whether the scheduler's timer fires at a tick count (else irqWait spins
 // for a deadline).
 int jsos_arch_deadline_timer(void);

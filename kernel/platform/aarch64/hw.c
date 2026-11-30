@@ -58,6 +58,21 @@ uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
   return EXEC_BASE + phys;
 }
 
+// Agents' stacks, one above the other, a page apart.
+#define STACK_BASE 0xfffff00000000000ull
+static uint64_t next_stack = STACK_BASE;
+void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes) {
+  uint64_t at = next_stack + 4096;
+  if (jsos_aarch64_map(at, phys, bytes, JSOS_MAP_NORMAL)) return 0;
+  next_stack = at + bytes;
+  jsos_aarch64_flush_tlb();
+  return (void *)at;
+}
+
+// (The kernel's own mapping may be by large pages, which would have to be
+// broken up while in use.)
+void jsos_arch_guard_page(void *at) { (void)at; }
+
 // The data cache's lines (as written, through the direct map) go to where
 // instruction fetches see them, and the instruction cache's (as fetched)
 // go away.

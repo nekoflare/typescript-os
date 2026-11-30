@@ -101,6 +101,14 @@ static const char *const EXCEPTIONS[32] = {
 
 static int reporting;
 
+// Whether that's in the page below the current agent's stack (a double fault
+// then: what the CPU pushes for the page fault has no room either).
+static int stack_overflow(uint64_t address) {
+  uint64_t lo, hi;
+  jsos_agent_stack(&lo, &hi);
+  return address < lo + 4096 && address >= lo - 4096;
+}
+
 _Noreturn static void exception(frame *f) {
   if (reporting) jsos_trap("CPU exception while reporting a CPU exception");
   reporting = 1;
@@ -120,6 +128,8 @@ _Noreturn static void exception(frame *f) {
     put(head, &h, f->error & 1 ? " (protection, " : " (not mapped, ");
     put(head, &h, f->error & 2 ? "write" : f->error & 16 ? "instruction fetch" : "read");
     put(head, &h, ")");
+  } else if (f->vector == 8 && stack_overflow(cr2)) {
+    put(head, &h, ": out of stack");
   } else if (f->vector == 8 || (f->vector >= 10 && f->vector <= 14) || f->vector == 17 || f->vector == 21) {
     put(head, &h, ", error ");
     put_hex(head, &h, f->error);
@@ -415,6 +425,38 @@ __attribute__((used)) uint64_t jsos_interrupt(frame *f) {
 
 int jsos_profiling(void) { return profile_period != 0; }
 
+// The stack double faults are reported on: whatever came before may have had
+// none left. (The CPU has the segments it was started with, and this besides.)
+static __attribute__((aligned(16))) uint8_t fault_stack[65536];
+static struct __attribute__((packed)) {
+  uint32_t reserved0;
+  uint64_t rsp[3], reserved1, ist[7], reserved2;
+  uint16_t reserved3, iomap;
+} tss;
+static __attribute__((aligned(16))) uint64_t gdt[64];
+
+static void tss_init(void) {
+  struct __attribute__((packed)) {
+    uint16_t limit;
+    uint64_t base;
+  } gdtr;
+  __asm__ volatile("sgdt %0" : "=m"(gdtr));
+  size_t n = ((size_t)gdtr.limit + 1) / 8;
+  if (n + 2 > sizeof gdt / sizeof gdt[0]) return;
+  for (size_t i = 0; i < n; i++) gdt[i] = ((const uint64_t *)gdtr.base)[i];
+  tss.ist[0] = (uint64_t)(fault_stack + sizeof fault_stack);
+  tss.iomap = sizeof tss;
+  uint64_t at = (uint64_t)&tss;
+  // An available 64-bit TSS, which takes two entries.
+  gdt[n] = (sizeof tss - 1) | (at & 0xFFFFFF) << 16 | 0x89ull << 40 | (at >> 24 & 0xFF) << 56;
+  gdt[n + 1] = at >> 32;
+  gdtr.limit = (uint16_t)((n + 2) * 8 - 1);
+  gdtr.base = (uint64_t)gdt;
+  __asm__ volatile("lgdt %0" ::"m"(gdtr));
+  __asm__ volatile("ltr %w0" ::"r"((uint16_t)(n * 8)));
+  idt[8].ist = 1;
+}
+
 void jsos_arch_init(void) {
   uint16_t cs;
   __asm__ volatile("mov %%cs, %0" : "=r"(cs));
@@ -435,4 +477,5 @@ void jsos_arch_init(void) {
     uint64_t base;
   } idtr = {sizeof idt - 1, (uint64_t)idt};
   __asm__ volatile("lidt %0" ::"m"(idtr));
+  tss_init();
 }

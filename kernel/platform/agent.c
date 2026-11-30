@@ -33,6 +33,8 @@
 #include "../../runtime/src/gc.h"
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/platform.h"
+#include "arch.h"
+#include "bootinfo.h"
 #include "cpu.h"
 #include "libc.h"
 #include "irq.h"
@@ -183,11 +185,40 @@ void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
   idle = (agent){.tp = tp, .stack = idle_stack, .stack_bytes = IDLE_STACK, .id = -1,
                  .state = RUNNABLE, .priority = PRIORITY_IDLE, .parent = -1, .module = "idle"};
   prepare(&idle, idle_loop);
+  jsos_arch_guard_page(kernel_stack);
 }
 
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi) {
   *lo = (uint64_t)current->stack;
   *hi = *lo + current->stack_bytes;
+}
+
+// ---------------------------------------------------------------- stacks
+//
+// Each is mapped above a page that isn't, so that running out of one is an
+// exception and not somebody else's memory. Those of agents that ended are
+// kept, mapped, for the next ones: the lowest word of one leads to the next.
+
+static uint8_t *free_stacks;
+
+static uint8_t *take_stack(void) {
+  uint64_t flags = jsos_irq_save();
+  uint8_t *s = free_stacks;
+  if (s) free_stacks = *(uint8_t **)s;
+  jsos_irq_restore(flags);
+  if (s) return s;
+  void *memory = jsos_platform_alloc(AGENT_STACK, 4096);
+  if (!memory) return 0;
+  flags = jsos_irq_save();
+  s = jsos_arch_map_stack((uint64_t)memory - jsos_boot.hhdm, AGENT_STACK);
+  jsos_irq_restore(flags);
+  return s ? s : memory;
+}
+
+// (Interrupts are off.)
+static void give_stack(uint8_t *s) {
+  *(uint8_t **)s = free_stacks;
+  free_stacks = s;
 }
 
 // ---------------------------------------------------------------- scheduling
@@ -200,7 +231,7 @@ static void reap(void) {
       continue;
     }
     *link = z->next;
-    jsos_platform_free(z->stack, z->stack_bytes);
+    give_stack(z->stack);
     jsos_platform_free(z->tls, z->tls_bytes);
     jsos_platform_free(z, 4096);
   }
@@ -494,7 +525,7 @@ int jsos_agent_kill(int id) {
   jsos_set_thread_pointer(a->tp);
   teardown();
   jsos_set_thread_pointer(current->tp);
-  jsos_platform_free(a->stack, a->stack_bytes);
+  give_stack(a->stack);
   jsos_platform_free(a->tls, a->tls_bytes);
   jsos_platform_free(a, 4096);
   jsos_irq_restore(flags);
@@ -532,7 +563,7 @@ int jsos_agent_spawn(const char *module, size_t len) {
   agent *a = jsos_platform_alloc(4096, 4096);
   if (!a) jsos_trap("out of memory (agent)");
   a->stack_bytes = AGENT_STACK;
-  a->stack = jsos_platform_alloc(AGENT_STACK, 4096);
+  a->stack = take_stack();
   a->tls_bytes = (jsos_tls_block_size(&tls_image) + 4095) & ~(size_t)4095;
   size_t align = jsos_tls_block_align(&tls_image);
   a->tls = jsos_platform_alloc(a->tls_bytes, align < 4096 ? 4096 : align);

@@ -124,7 +124,8 @@ static uint64_t *next_table(volatile uint64_t *entry) {
   return t;
 }
 
-// Maps the 4 KiB page at `phys` at `virt` with `flags`, unless something maps
+// Maps the 4 KiB page at `phys` at `virt` with `flags` (read-only, if that's
+// all), unless something maps
 // `virt` already (then that mapping, and its caching, stays).
 static void map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
   uint64_t cr3;
@@ -135,17 +136,17 @@ static void map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
   if (!pt) return;
   volatile uint64_t *e = &pt[virt >> 12 & 511];
   if (*e & PTE_PRESENT) return;
-  *e = phys | PTE_PRESENT | PTE_WRITE | flags;
+  *e = phys | PTE_PRESENT | flags;
   __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
 }
 
 // (Write-combining is uncached too: the PAT isn't set up for WC.)
 void jsos_arch_map_page(uint64_t phys, int kind) {
-  map_page(phys + jsos_boot.hhdm, phys, nx | (kind != JSOS_PAGE_CACHED ? PTE_PCD | PTE_PWT : 0));
+  map_page(phys + jsos_boot.hhdm, phys, PTE_WRITE | nx | (kind != JSOS_PAGE_CACHED ? PTE_PCD | PTE_PWT : 0));
 }
 
-// Generated code runs from a mapping of its own, as the direct map isn't
-// executable: physical address p at EXEC_BASE + p, by 2 MiB pages where they
+// Generated code runs from a read-only mapping of its own, as the direct map
+// isn't executable: physical address p at EXEC_BASE + p, by 2 MiB pages where they
 // fit.
 #define EXEC_BASE 0xffffe00000000000ull
 uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
@@ -158,7 +159,7 @@ uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
       uint64_t *pd = pdpt ? next_table(&pdpt[virt >> 30 & 511]) : 0;
       volatile uint64_t *e = pd ? &pd[virt >> 21 & 511] : 0;
       if (e && !(*e & PTE_PRESENT)) {
-        *e = p | PTE_PRESENT | PTE_WRITE | PTE_HUGE;
+        *e = p | PTE_PRESENT | PTE_HUGE;
         __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
         p += 0x200000;
         continue;
@@ -168,6 +169,38 @@ uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
     p += 4096;
   }
   return EXEC_BASE + phys;
+}
+
+// Agents' stacks, one above the other, a page apart.
+#define STACK_BASE 0xfffff00000000000ull
+static uint64_t next_stack = STACK_BASE;
+void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes) {
+  uint64_t at = next_stack + 4096;
+  next_stack = at + bytes;
+  for (uint64_t o = 0; o < bytes; o += 4096) map_page(at + o, phys + o, PTE_WRITE | nx);
+  return (void *)at;
+}
+
+void jsos_arch_guard_page(void *at) {
+  uint64_t cr3, virt = (uint64_t)at;
+  __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+  uint64_t *t = table_at(cr3 & PTE_ADDR);
+  for (int shift = 39; shift > 12; shift -= 9) {
+    volatile uint64_t *e = &t[virt >> shift & 511];
+    if (!(*e & PTE_PRESENT)) return;
+    if (*e & PTE_HUGE) {
+      // A large page becomes a table of smaller ones that say the same (and are large again, below 1 GiB).
+      uint64_t *n = jsos_platform_alloc(4096, 4096);
+      if (!n) return;
+      uint64_t step = 1ull << (shift - 9), flags = *e & ~(shift == 21 ? PTE_HUGE : 0);
+      for (uint64_t i = 0; i < 512; i++) n[i] = flags + i * step;
+      *e = ((uint64_t)n - jsos_boot.hhdm) | PTE_PRESENT | PTE_WRITE;
+      __asm__ volatile("mov %0, %%cr3" ::"r"(cr3) : "memory");
+    }
+    t = table_at(*e & PTE_ADDR);
+  }
+  t[virt >> 12 & 511] = 0;
+  __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
 }
 
 // Caches and pipelines find out by themselves.

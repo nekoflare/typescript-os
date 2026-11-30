@@ -145,8 +145,9 @@ void jsos_platform_free(void *p, size_t bytes) {
 
 // ---------------------------------------------------------------- entry
 
-// Agent 0's (irq.h). Not static: the entries switch to it by name.
-__attribute__((aligned(16))) uint8_t kernel_stack[KERNEL_STACK_SIZE];
+// Agent 0's (irq.h). Not static: the entries switch to it by name. Its lowest
+// page isn't there to be used (agent.c).
+__attribute__((aligned(4096))) uint8_t kernel_stack[KERNEL_STACK_SIZE];
 
 // The TLS image (kernel/sections.ld; runtime/src/tls.h).
 extern const uint8_t __tdata_start[], __tdata_end[], __tbss_end[], __tls_align[];
