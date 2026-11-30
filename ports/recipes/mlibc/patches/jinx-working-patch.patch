@@ -420,6 +420,20 @@ index 5447fd3..f258fb3 100644
  
  struct SgetspentBuffer {
  	SgetspentBuffer() : string{getAllocator()} {}
+diff --git mlibc-clean/options/glibc/generic/stdio_ext.cpp mlibc-workdir/options/glibc/generic/stdio_ext.cpp
+index ccb3725..8bb8155 100644
+--- mlibc-clean/options/glibc/generic/stdio_ext.cpp
++++ mlibc-workdir/options/glibc/generic/stdio_ext.cpp
+@@ -32,7 +32,8 @@ int __fwritable(FILE *) {
+ }
+ 
+ int __freading(FILE *file_base) {
+-	return file_base->__io_mode == 0;
++	// (Streams begin with __io_mode 0: one that nothing was read from isn't being read.)
++	return file_base->__io_mode == 0 && file_base->__valid_limit != 0;
+ }
+ 
+ int __fwriting(FILE *file_base) {
 diff --git mlibc-clean/options/internal/generic/locale.cpp mlibc-workdir/options/internal/generic/locale.cpp
 index 3e2e637..282579d 100644
 --- mlibc-clean/options/internal/generic/locale.cpp
