@@ -257,10 +257,12 @@ script: paint asks: Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 wm: close Paint
 script: paint closed: true
-wm: open Image Viewer: /usr/share/pictures/czapek.png
+shell: opens /mnt/sda1/Desktop/czapek.png
+wm: open Image Viewer: /mnt/sda1/Desktop/czapek.png
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close czapek.png - Image Viewer
-wm: open Image Viewer: /usr/share/pictures/qwinci.jpg
+shell: opens /mnt/sda1/Desktop/qwinci.jpg
+wm: open Image Viewer: /mnt/sda1/Desktop/qwinci.jpg
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close qwinci.jpg - Image Viewer
 wm: minimize Terminal

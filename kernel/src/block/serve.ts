@@ -2,7 +2,8 @@
 // which there are, as they come and go, and their sectors when it asks. And what's on
 // them that it can mount, mounted under /mnt as they're found.
 import { print } from "jsos:intrinsics";
-import { postPeer } from "../globals";
+import { postPeer, setDeviceSettler } from "../globals";
+import { waitFor } from "../hw/wait";
 import { Files, filesAgent, serveBlocks } from "../fs/client";
 import { BLOCK_DONE, DISK } from "../fs/protocol";
 import type { BlockAnswer, BlockRequest, DiskInfo } from "../fs/protocol";
@@ -11,6 +12,18 @@ import { allDisks, diskLog, findDisk, onDisk } from "./disk";
 import type { Disk } from "./disk";
 
 const info = (d: Disk, gone = false): DiskInfo => ({ name: d.name, sectorSize: d.sectorSize, sectors: d.sectors, readOnly: d.readOnly, gone });
+
+/** The answers being worked out. */
+const working = new Set<Promise<void>>();
+/** How long the scripted session waits for a disk (ms). */
+const SETTLE_MS = 10000;
+
+/** Answers a request, as one of `working` until it's done. */
+function serve(r: BlockRequest): void {
+  const p = answer(r);
+  working.add(p);
+  void p.finally(() => working.delete(p));
+}
 
 async function answer(r: BlockRequest): Promise<void> {
   const [id, name, op] = r;
@@ -37,7 +50,13 @@ async function answer(r: BlockRequest): Promise<void> {
 
 /** Tells the filesystem's agent of the disks, and answers it. */
 export function serveDisks(): void {
-  serveBlocks((r) => void answer(r as BlockRequest));
+  serveBlocks((r) => serve(r as BlockRequest));
+  // The scripted session's loop runs no interrupts: it waits here for what the disks were asked.
+  setDeviceSettler(() => {
+    if (working.size === 0) return false;
+    waitFor(Promise.all(working), SETTLE_MS);
+    return true;
+  });
   onDisk(
     (d) => void postPeer(filesAgent(), DISK, info(d)),
     (d) => void postPeer(filesAgent(), DISK, info(d, true)),

@@ -19,7 +19,7 @@
 // The output runs only while it has streams (and a second after the last
 // one closes), so an idle machine takes no audio interrupts.
 import { print, timeNow } from "jsos:intrinsics";
-import { setTimeout } from "../globals";
+import { realTime, setTimeout } from "../globals";
 import { onPcm } from "./pcm";
 import type { Pcm, PcmFormat } from "./pcm";
 
@@ -346,7 +346,9 @@ export class Mixer {
     this.last = pos;
     this.lastTime = now;
     if (this.written < this.played) {
-      if (this.sounding) {
+      // (On the scripted boot's virtual clock fills come only while something waits for a
+      // device, so the hardware is always ahead then: that says nothing.)
+      if (this.sounding && realTime()) {
         this.stats.underruns++;
         this.pcm.stats.underruns++;
       }

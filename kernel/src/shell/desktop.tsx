@@ -16,7 +16,6 @@ import { keepTheme, sessionTheme } from "./settings";
 import { usePrograms } from "./programs";
 import { currentUser, useSession } from "../session";
 import { useHostname } from "../config";
-import { PICTURES } from "../pictures";
 import { AppIcon, Button } from "./ui";
 import { Dropdown, MENU_TEXT, itemTop } from "./apps/paint/widgets";
 import type { MenuItem as DropItem } from "./apps/paint/widgets";
@@ -27,7 +26,6 @@ import { hasUserland } from "../posix/service";
 import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
 import type { IconName, Surface } from "../fb";
-import { IMAGE_FILES, fitSurface, loadImage } from "../image";
 import { Window, frameOf } from "./window";
 import type { WM, WMAction, WMState } from "./wm";
 import { attachWayland, desktopSize } from "./wayland";
@@ -37,6 +35,11 @@ import { askToClose, dismissPopup } from "./agent-app";
 import { Tray, TrayFlyout } from "./tray";
 import { patternSurface } from "./patterns";
 import { loadSettings, saveSettings } from "./disk-settings";
+import { useDesktopFolder } from "./desktop-folder";
+import type { DeskFile } from "./desktop-folder";
+import { artOf, kindOf, looksLikeText } from "./filetypes";
+import { sessionFiles } from "../session";
+import { runArg } from "./apps/bash";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
 function groupFocused(s: WMState, id: number): boolean {
@@ -623,6 +626,37 @@ function StartMenu(props: MenuProps) {
   );
 }
 
+/** A Desktop folder file double-clicked: opened with what the Files app would. */
+function openDeskFile(wm: WM, { name, path, entry }: DeskFile): void {
+  log("shell", `opens ${path}`);
+  const run = () => {
+    if (hasUserland()) wm.open("bash", runArg({ argv: [path, path], cwd: path.slice(0, path.lastIndexOf("/")) }));
+  };
+  switch (kindOf(entry)) {
+    case "folder":
+      return wm.open("files", path);
+    case "picture":
+      return wm.open("imageview", path);
+    case "video":
+      return wm.open("video", path);
+    case "text":
+      return wm.open("notes", path);
+    case "program":
+      return run();
+    case "file":
+      void sessionFiles()
+        .readFile(path, 4096)
+        .then((b) => {
+          if (looksLikeText(b)) wm.open("notes", path);
+          else log("shell", `no program for ${name}`);
+        })
+        .catch(() => {});
+      return;
+    default:
+      return wm.open("files", path.slice(0, path.lastIndexOf("/")));
+  }
+}
+
 // ---- The shell ----
 
 export type ShellProps = {
@@ -665,15 +699,8 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [focusIcon, setFocusIcon] = useState<string | null>(null);
   const anchor = useRef<string | null>(null);
   const iconBoxes = useRef(new Map<string, unknown>()).current;
-  // The image files, as desktop icons showing their pictures.
-  const thumbs = useMemo(
-    () =>
-      IMAGE_FILES.flatMap((name) => {
-        const img = loadImage(name);
-        return img === null ? [] : [{ name, thumb: fitSurface(img, 32, 32) }];
-      }),
-    [],
-  );
+  // What's in the disk's Desktop folder (C:\DESKTOP), as icons; pictures show themselves.
+  const deskFiles = useDesktopFolder();
   // Where the desktop's icons are, as saved (once read from the disk).
   const [savedIcons, setSavedIcons] = useState<Layout | null>(null);
   /** Auto Arrange: the icons always packed from the top left, in the order they are in. */
@@ -780,7 +807,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         setSaver("pipes");
       },
     },
-    ...thumbs.map(({ name, thumb }) => ({ id: `file-${name}`, title: name, icon: "paint" as IconName, thumb, open: () => wm.open("imageview", `${PICTURES}/${name}`) })),
+    ...deskFiles.map((f) => ({ id: `file-${f.name}`, title: f.name, icon: artOf(f.entry), thumb: f.thumb, open: () => openDeskFile(wm, f) })),
   ];
   const ids = icons.map((i) => i.id);
   const grid = gridOf(classic);

@@ -480,10 +480,19 @@ define make_disk
 	printf 'label: dos\nlabel-id: 0x4a534f53\nstart=2048, size=126976, type=c\n' | sfdisk -q $(1)
 	mkfs.fat -F 32 -s 1 -n JSOS --invariant --offset 2048 $(1) 63488 >/dev/null 2>&1
 endef
-$(B)/disk.img:
+# Both disks start with a Desktop folder of the four pictures (mtools, at the partition's 1 MiB):
+# the desktop's file icons are what's in it (shell/desktop-folder.ts).
+DESKTOP_FILES = $(addprefix images/,czapek.png qwinci.jpg catflare.gif mintsuki.webp)
+define desktop_folder
+	MTOOLS_SKIP_CHECK=1 mmd -i $(1)@@1M ::/Desktop
+	MTOOLS_SKIP_CHECK=1 mcopy -i $(1)@@1M $(DESKTOP_FILES) ::/Desktop/
+endef
+$(B)/disk.img: $(DESKTOP_FILES)
 	$(call make_disk,$@)
-$(B)/test-disk.img: FORCE
+	$(call desktop_folder,$@)
+$(B)/test-disk.img: FORCE $(DESKTOP_FILES)
 	$(call make_disk,$@)
+	$(call desktop_folder,$@)
 
 # The FAT driver on the host: random operations against a model on FAT12,
 # 16 and 32 images, fsck.fat after each (SEED=n OPS=n; needs mtools too).

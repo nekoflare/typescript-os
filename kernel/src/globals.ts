@@ -58,6 +58,20 @@ export function setHost(h: Host): void {
   host = h;
 }
 
+/** Whether timers run on the machine's clock (a Host is set), not the scripted boot's virtual one. */
+export const realTime = (): boolean => host !== null;
+
+/** On the virtual clock: finishes devices' work under way (a disk's reads), true if there was some. */
+let settleDevices: () => boolean = () => false;
+/**
+ * Without a Host, the loop runs no interrupts: before it moves the clock it calls `f`,
+ * which waits for what drivers were asked to do (block/serve.ts), so that arrives at the
+ * same virtual time every run, as workers' messages do (settleAgents).
+ */
+export function setDeviceSettler(f: () => boolean): void {
+  settleDevices = f;
+}
+
 const now = (): number => (host !== null ? host.now() : clock);
 let nextId = 1;
 let seq = 0;
@@ -454,7 +468,7 @@ export function runEventLoop(): void {
     } else {
       // The virtual clock: once the workers are idle, on to the earliest
       // timer, this agent's or a worker's (moving the clock wakes those).
-      if (settleAgents()) continue;
+      if (settleAgents() || settleDevices()) continue;
       const theirs = agentsNextTimer();
       if (next === null && theirs === Infinity) return;
       if (next === null || theirs < next.at) {

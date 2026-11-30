@@ -7,7 +7,7 @@ import { sessionFiles } from "../session";
 const DIR = "JSOS";
 
 /** Where the first disk volume is mounted (/mnt/sda1), or null with none. */
-async function firstVolume(): Promise<string | null> {
+export async function firstVolume(): Promise<string | null> {
   try {
     const disks = (await sessionFiles().mounts()).filter((m) => m.source.startsWith("/dev/") && !m.readOnly).map((m) => m.path).sort();
     return disks[0] ?? null;
