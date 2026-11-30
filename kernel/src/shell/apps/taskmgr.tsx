@@ -12,6 +12,8 @@ import { Text, View } from "../../react-fb";
 import type { Style } from "../../react-fb";
 import { performance } from "../../globals";
 import { idleTime } from "../../input";
+import { allNics } from "../../net/nic";
+import type { Nic } from "../../net/nic";
 import { interruptStats } from "../../hw/irq";
 import type { AppProps } from "../apps";
 import { APPS, app } from "../apps";
@@ -33,7 +35,30 @@ const CELL = 12;
 type Speed = "high" | "normal" | "low" | "paused";
 const SPEEDS: Record<Speed, number> = { high: 500, normal: 1000, low: 4000, paused: 0 };
 
-type Sample = { cpu: number[]; heap: number[]; peak: number; count: number };
+/** Per adapter: its utilization history (percent of link speed) and its byte count at the last sample. */
+type NetSample = { util: number[]; bytes: number };
+type Sample = { cpu: number[]; heap: number[]; peak: number; count: number; net: Map<string, NetSample> };
+
+/** The link speed in bits per second, from the driver's "1000 Mb/s full duplex" (0: link down). */
+const linkBps = (n: Nic): number => (n.link ? (parseInt(n.speed, 10) || 0) * 1e6 : 0);
+const nicBytes = (n: Nic): number => n.stats.rxBytes + n.stats.txBytes;
+/** "1 Gbps", "100 Mbps", as Windows shows a link speed. */
+function formatSpeed(bps: number): string {
+  if (bps >= 1e9) return `${bps / 1e9} Gbps`;
+  if (bps >= 1e6) return `${bps / 1e6} Mbps`;
+  return `${bps / 1e3} Kbps`;
+}
+/** "0 %", "0.12 %", "12 %": Windows shows small loads with decimals. */
+function formatUtil(u: number): string {
+  if (u === 0) return "0 %";
+  if (u < 1) return `${u.toFixed(2)} %`;
+  return `${Math.round(u)} %`;
+}
+/** The graph's top: the smallest of Windows' scales the history fits under. */
+const SCALES = [1, 5, 10, 25, 50, 100];
+const scaleFor = (util: number[]): number => SCALES.find((m) => util.every((u) => u <= m)) ?? 100;
+/** Windows calls the first adapter's connection "Local Area Connection", the next "Local Area Connection 2". */
+const connectionName = (i: number): string => (i === 0 ? "Local Area Connection" : `Local Area Connection ${i + 1}`);
 
 const K = (b: number) => Math.round(b / 1024);
 const MB = (b: number) => Math.round(b / (1024 * 1024));
@@ -507,12 +532,58 @@ function Performance({ d }: { d: Data }) {
   );
 }
 
-function Networking() {
+function Networking({ d }: { d: Data }) {
   const C = useColors();
+  const nics = allNics();
+  const [sel, setSel] = useState<string | null>(null);
+  if (nics.length === 0) {
+    return (
+      <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}>
+        <Text style={{ fontSize: 13 }}>No active network adapters were found.</Text>
+      </View>
+    );
+  }
+  const utilNow = (n: Nic) => {
+    const u = d.s.net.get(n.name)?.util ?? [];
+    return u.length ? u[u.length - 1] : 0;
+  };
   return (
-    <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 4 }}>
-      <Text style={{ fontSize: 13 }}>No network adapters were found.</Text>
-      <Text style={{ fontSize: 13, color: C.subtext }}>TypeScriptOS has no network drivers yet.</Text>
+    <View style={{ flexGrow: 1, gap: 8 }}>
+      {nics.map((n, i) => {
+        const util = d.s.net.get(n.name)?.util ?? [];
+        const max = scaleFor(util);
+        const axis: Style = { fontSize: 11, color: C.text };
+        return (
+          <Group key={n.name} label={connectionName(i)} style={{ flexGrow: 1, minHeight: 90 }}>
+            <View style={{ flexDirection: "row", flexGrow: 1, gap: 4 }}>
+              {/* The scale, top, middle and bottom, as Windows labels the graph. */}
+              <View style={{ width: 34, justifyContent: "space-between", alignItems: "end" }}>
+                <Text style={axis}>{`${max} %`}</Text>
+                <Text style={axis}>{`${max / 2} %`}</Text>
+                <Text style={axis}>0 %</Text>
+              </View>
+              <Graph values={util} count={d.s.count} max={max} color={GREEN} />
+            </View>
+          </Group>
+        );
+      })}
+      <View style={{ height: 18 + 17 * nics.length + 4 }}>
+        <ListView
+          testID="tm-net"
+          columns={[
+            { title: "Adapter Name", width: 130 },
+            { title: "Network Utilization", width: 108, right: true },
+            { title: "Link Speed", width: 72, right: true },
+            { title: "State", width: 70 },
+          ]}
+          rows={nics.map((n, i) => ({
+            key: n.name,
+            cells: [connectionName(i), formatUtil(utilNow(n)), n.link ? formatSpeed(linkBps(n)) : "", n.link ? "Connected" : "Disconnected"],
+          }))}
+          selected={sel}
+          onSelect={setSel}
+        />
+      </View>
     </View>
   );
 }
@@ -559,7 +630,7 @@ export function TaskManager({ id }: AppProps) {
   // Where each menu bar item starts, for its drop-down.
   const [tabX, setTabX] = useState<Partial<Record<Tab, [number, number]>>>({});
   const [menuX, setMenuX] = useState<Record<string, number>>({});
-  const sample = useRef<Sample>({ cpu: [], heap: [], peak: 0, count: 0 });
+  const sample = useRef<Sample>({ cpu: [], heap: [], peak: 0, count: 0, net: new Map() });
   const cpuNow = useRef(0);
   const last = useRef({ at: performance.now(), idle: idleTime() });
 
@@ -573,6 +644,13 @@ export function TaskManager({ id }: AppProps) {
       s.cpu = [...s.cpu.slice(-(HISTORY - 1)), cpuNow.current];
       s.heap = [...s.heap.slice(-(HISTORY - 1)), inUse];
       s.peak = Math.max(s.peak, inUse);
+      for (const n of allNics()) {
+        const prev = s.net.get(n.name);
+        const bytes = nicBytes(n);
+        const bps = linkBps(n);
+        const util = prev && bps > 0 ? Math.min(100, (((bytes - prev.bytes) * 8) / (span / 1000) / bps) * 100) : 0;
+        s.net.set(n.name, { util: [...(prev?.util ?? []).slice(-(HISTORY - 1)), util], bytes });
+      }
       s.count++;
     }
     last.current = now;
@@ -620,7 +698,7 @@ export function TaskManager({ id }: AppProps) {
   if (tab === "Applications") page = <Applications d={d} minimizeOnUse={minimizeOnUse} self={id} newTask={() => setMenu("New Task")} />;
   else if (tab === "Processes") page = <Processes d={d} />;
   else if (tab === "Performance") page = <Performance d={d} />;
-  else if (tab === "Networking") page = <Networking />;
+  else if (tab === "Networking") page = <Networking d={d} />;
   else page = <Users />;
 
   const status = (text: string, style: Style, testID?: string) => (
