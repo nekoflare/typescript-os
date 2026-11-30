@@ -1,0 +1,38 @@
+diff --git shadow-clean/lib/btrfs.h shadow-workdir/lib/btrfs.h
+index 50b7048..3677f4f 100644
+--- shadow-clean/lib/btrfs.h
++++ shadow-workdir/lib/btrfs.h
+@@ -9,7 +9,9 @@
+ #include "config.h"
+ 
+ #include <stdbool.h>
++#ifdef WITH_BTRFS
+ #include <sys/statfs.h>
++#endif
+ 
+ 
+ #ifdef WITH_BTRFS
+diff --git shadow-clean/lib/user_busy.c shadow-workdir/lib/user_busy.c
+index 2f21ca0..5374527 100644
+--- shadow-clean/lib/user_busy.c
++++ shadow-workdir/lib/user_busy.c
+@@ -10,6 +10,7 @@
+ #include "config.h"
+ 
+ #include <stddef.h>
++#include <signal.h>
+ #include <stdio.h>
+ #include <sys/types.h>
+ #include <dirent.h>
+diff --git shadow-clean/src/useradd.c shadow-workdir/src/useradd.c
+index 5404b46..f283991 100644
+--- shadow-clean/src/useradd.c
++++ shadow-workdir/src/useradd.c
+@@ -25,7 +25,6 @@
+ #include <stdio.h>
+ #include <string.h>
+ #include <sys/stat.h>
+-#include <sys/statfs.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
+ #include <time.h>

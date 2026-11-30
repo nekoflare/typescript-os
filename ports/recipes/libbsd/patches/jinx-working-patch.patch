@@ -1,0 +1,32 @@
+diff --git libbsd-clean/src/getpeereid.c libbsd-workdir/src/getpeereid.c
+index 193f366..9d735d6 100644
+--- libbsd-clean/src/getpeereid.c
++++ libbsd-workdir/src/getpeereid.c
+@@ -121,6 +121,14 @@ getpeereid(int s, uid_t *euid, gid_t *egid)
+ 
+ 	return 0;
+ }
++#elif defined(__tsos__)
++/* Nothing says who a socket's peer is. */
++int
++getpeereid(int s, uid_t *euid, gid_t *egid)
++{
++	errno = ENOTSUP;
++	return -1;
++}
+ #else
+ #warning "This platform needs an implementation of getpeereid()"
+ int
+diff --git libbsd-clean/src/progname.c libbsd-workdir/src/progname.c
+index 83e8652..54ab297 100644
+--- libbsd-clean/src/progname.c
++++ libbsd-workdir/src/progname.c
+@@ -50,7 +50,7 @@
+ #endif
+ 
+ #ifdef HAVE___PROGNAME
+-extern const char *__progname;
++extern char *__progname;
+ #else
+ static const char *__progname = NULL;
+ #endif

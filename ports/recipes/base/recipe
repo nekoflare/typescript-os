@@ -2,12 +2,12 @@
 
 skip_pkg_check=yes
 version=0.0
-revision=1
+revision=2
 
 deps="core-libs locales base-files bash"
 
 # Standard POSIX tools that are expected on POSIX system scripting.
-deps+=" coreutils diffutils file findutils gawk grep sed tar"
+deps+=" coreutils diffutils file findutils gawk grep sed tar shadow"
 
 # Standard toolset that we provide for some semblance of normalcy.
 deps+=" less ncurses patch which xz bzip2 gzip zstd"

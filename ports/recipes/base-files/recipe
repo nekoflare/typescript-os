@@ -2,7 +2,7 @@
 
 skip_pkg_check=yes
 version=0.0
-revision=3
+revision=4
 source_dir="base-files"
 deps="core-libs"
 conf_files="/etc/group /etc/hostname /etc/hosts /etc/locale.conf /etc/nsswitch.conf /etc/passwd"
@@ -14,7 +14,9 @@ package() {
     cp -r ${source_dir}/. "${dest_dir}"/
 
     install_hook_add 'chown -R 1000:1000 home/user' \
+                     'chmod 600 etc/shadow' \
                      'chmod 750 root' \
                      'chmod -R 1777 tmp' \
+                     'chmod 1777 var/spool/mail' \
                      'chmod 710 home/user'
 }

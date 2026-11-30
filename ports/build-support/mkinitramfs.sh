@@ -61,8 +61,9 @@ set +f
 if ls sysroot/usr/share/glib-2.0/schemas/*.gschema.xml >/dev/null 2>&1; then
     "${source_dir}"/jinx run-in gsettings-desktop-schemas glib-compile-schemas /build_dir/sysroot/usr/share/glib-2.0/schemas
 fi
+as_root chmod 600 sysroot/etc/shadow
 as_root chmod 750 sysroot/root
-as_root chmod 1777 sysroot/tmp
+as_root chmod 1777 sysroot/tmp sysroot/var/spool/mail
 as_root chmod 710 sysroot/home/user
 
 trap 'rm -f initramfs.tar.tmp exclude.tmp' EXIT HUP INT TERM

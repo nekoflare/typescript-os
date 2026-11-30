@@ -366,6 +366,60 @@ index f0a263e..86a0756 100644
  
  	*mfd = ptmx_fd;
  	*sfd = pts_fd;
+diff --git mlibc-clean/options/glibc/generic/shadow.cpp mlibc-workdir/options/glibc/generic/shadow.cpp
+index 5447fd3..f258fb3 100644
+--- mlibc-clean/options/glibc/generic/shadow.cpp
++++ mlibc-workdir/options/glibc/generic/shadow.cpp
+@@ -178,14 +178,35 @@ int getspnam_r(const char *name, struct spwd *sp, char *buf, size_t size, struct
+ 	return rv;
+ }
+ 
++// The lock that those who change the password files take, for at most 15 seconds' waiting.
++static int pwdf_fd = -1;
++
+ int lckpwdf(void) {
+-	mlibc::infoLogger() << "mlibc: lckpwdf is unimplemented like musl" << frg::endlog;
++	if(pwdf_fd >= 0)
++		return -1;
++	int fd = open("/etc/.pwd.lock", O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
++	if(fd < 0)
++		return -1;
++	struct flock lock = {};
++	lock.l_type = F_WRLCK;
++	lock.l_whence = SEEK_SET;
++	for(int tries = 0; fcntl(fd, F_SETLK, &lock) < 0; tries++) {
++		if((errno != EAGAIN && errno != EACCES) || tries == 150) {
++			close(fd);
++			return -1;
++		}
++		usleep(100000);
++	}
++	pwdf_fd = fd;
+ 	return 0;
+ }
+ 
+ int ulckpwdf(void) {
+-	mlibc::infoLogger() << "mlibc: ulckpwdf is unimplemented like musl" << frg::endlog;
+-	return 0;
++	if(pwdf_fd < 0)
++		return -1;
++	int e = close(pwdf_fd);
++	pwdf_fd = -1;
++	return e;
+ }
+ 
+ // Musl defines LINE_LIM to 256
+@@ -223,9 +244,7 @@ struct spwd *fgetspent(FILE *f) {
+ 	return res;
+ }
+ 
+-void endspent(void) {
+-	mlibc::infoLogger() << "mlibc: endspent is a stub" << frg::endlog;
+-}
++void endspent(void) {}
+ 
+ struct SgetspentBuffer {
+ 	SgetspentBuffer() : string{getAllocator()} {}
 diff --git mlibc-clean/options/internal/generic/locale.cpp mlibc-workdir/options/internal/generic/locale.cpp
 index 3e2e637..282579d 100644
 --- mlibc-clean/options/internal/generic/locale.cpp
@@ -2092,6 +2146,68 @@ index 35bdf0e..1d62619 100644
  
  int setsockopt(int fd, int layer, int number,
  		const void *buffer, socklen_t size) {
+diff --git mlibc-clean/options/posix/generic/syslog.cpp mlibc-workdir/options/posix/generic/syslog.cpp
+index 75071ad..660bfb2 100644
+--- mlibc-clean/options/posix/generic/syslog.cpp
++++ mlibc-workdir/options/posix/generic/syslog.cpp
+@@ -24,7 +24,6 @@ static int log_fd = -1;
+ static int log_opt;
+ static int log_mask = 0xff;
+ 
+-static int use_mlibc_logger = 0;
+ static FutexLock __syslog_lock;
+ 
+ static const struct sockaddr_un log_addr {AF_UNIX, "/dev/log"};
+@@ -37,13 +36,9 @@ void closelog(void) {
+ 
+ static void __openlog() {
+ 	log_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+-	if(log_fd >= 0) {
+-		int ret = connect(log_fd, (const sockaddr *)&log_addr, sizeof log_addr);
+-		if(ret) {
+-			mlibc::infoLogger() << "\e[31mmlibc: syslog: connect returned an error, falling back to infoLogger\e[39m" << frg::endlog;
+-			use_mlibc_logger = 1;
+-		}
+-	}
++	// (Where nobody takes messages, they're lost: sending one tries again.)
++	if(log_fd >= 0)
++		connect(log_fd, (const sockaddr *)&log_addr, sizeof log_addr);
+ }
+ 
+ void openlog(const char *ident, int options, int facility) {
+@@ -55,7 +50,7 @@ void openlog(const char *ident, int options, int facility) {
+ 	} else {
+ 		log_ident[0] = 0;
+ 	}
+-	log_options = options;
++	log_options = log_opt = options;
+ 	log_facility = facility;
+ 
+ 	if((options & LOG_NDELAY) && log_fd < 0)
+@@ -75,10 +70,6 @@ static void _vsyslog(int priority, const char *message, va_list ap) {
+ 		return e == ECONNREFUSED || e == ECONNRESET || e == ENOTCONN || e == EPIPE;
+ 	};
+ 
+-	if(!(priority & log_mask)) {
+-		return;
+-	}
+-
+ 	char timebuf[16];
+ 	time_t now;
+ 	struct tm tm;
+@@ -92,12 +83,6 @@ static void _vsyslog(int priority, const char *message, va_list ap) {
+ 	if(log_fd < 0)
+ 		__openlog();
+ 
+-	if(use_mlibc_logger) {
+-		vsnprintf(buf, sizeof buf, message, ap);
+-		mlibc::infoLogger() << "mlibc: syslog: " << buf << frg::endlog;
+-		return;
+-	}
+-
+ 	if(!(priority & LOG_FACMASK))
+ 		priority |= log_facility;
+ 
 diff --git mlibc-clean/options/posix/generic/termios.cpp mlibc-workdir/options/posix/generic/termios.cpp
 index eb129fa..438f220 100644
 --- mlibc-clean/options/posix/generic/termios.cpp
