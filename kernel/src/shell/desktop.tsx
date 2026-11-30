@@ -3,7 +3,7 @@
 import { wallClock } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Text, View, setSquareCorners } from "../react-fb";
+import { Text, View, findByTestId, nudge, setSquareCorners } from "../react-fb";
 import type { KeyEvent, PointerEvent } from "../react-fb";
 import { MENU_APPS, SHOWN_APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
@@ -34,6 +34,7 @@ import { systemSound } from "../aud/sounds";
 import { askToClose, dismissPopup } from "./agent-app";
 import { Tray, TrayFlyout } from "./tray";
 import { patternSurface } from "./patterns";
+import { loadSettings, saveSettings } from "./disk-settings";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
 function groupFocused(s: WMState, id: number): boolean {
@@ -48,40 +49,151 @@ export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TA
 
 // ---- Desktop icons ----
 
-/** `thumb` (at most 32x32) is drawn in place of the icon: an image file's picture. */
-type IconProps = { id: string; title: string; icon: IconName | Surface; thumb?: Surface; selected: boolean; onSelect: () => void; onOpen: () => void };
+// Icons sit on a grid of cells, filled down then across. Dragging drops the
+// selected icons the same number of cells on (icons in their way take the
+// cells they left); where each is goes to the disk (JSOS/desktop.json), by
+// cell, so it stays put across boots and either look. An icon without a
+// cell (new, or off a smaller screen) takes the first free one.
 
-function DesktopIcon({ id, title, icon, thumb, selected, onSelect, onOpen }: IconProps) {
+/** The grid: its top left and a cell's size. */
+const gridOf = (classic: boolean) => (classic ? { x0: 4, y0: 6, w: 96, h: 70 } : { x0: 14, y0: 14, w: 94, h: 78 });
+type Cell = { c: number; r: number };
+type Layout = Record<string, Cell>;
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** Each of `ids` in a cell of a `cols` x `rows` grid: its own from `saved` if that's on the grid and free, else the first free one. */
+function arrange(ids: string[], saved: Layout, cols: number, rows: number): Layout {
+  const out: Layout = {};
+  const taken = new Set<string>();
+  const key = (p: Cell) => `${p.c},${p.r}`;
+  for (const id of ids) {
+    const p = saved[id];
+    if (p === undefined || p.c >= cols || p.r >= rows || taken.has(key(p))) continue;
+    out[id] = p;
+    taken.add(key(p));
+  }
+  let next = 0;
+  for (const id of ids) {
+    if (out[id] !== undefined) continue;
+    // A full grid stacks the rest in its last cell.
+    while (next < cols * rows - 1 && taken.has(key({ c: Math.floor(next / rows), r: next % rows }))) next++;
+    const p = { c: Math.floor(next / rows), r: next % rows };
+    out[id] = p;
+    taken.add(key(p));
+  }
+  return out;
+}
+
+/** A layout as saved: only well-formed cells. */
+function readLayout(v: unknown): Layout {
+  const out: Layout = {};
+  if (typeof v !== "object" || v === null || typeof (v as { icons?: unknown }).icons !== "object") return out;
+  for (const [id, p] of Object.entries((v as { icons: Record<string, unknown> }).icons)) {
+    const { c, r } = (p ?? {}) as Partial<Cell>;
+    if (typeof c === "number" && typeof r === "number" && Number.isInteger(c) && Number.isInteger(r) && c >= 0 && r >= 0) out[id] = { c, r };
+  }
+  return out;
+}
+
+/** A dotted rectangle round the whole of the box it's in, as Windows' DrawFocusRect draws it (every other pixel inverted). */
+function DottedFrame() {
+  const edge = (st: { left?: number; right?: number; top?: number; bottom?: number; width?: number; height?: number }) => (
+    <View style={{ position: "absolute", ...st, invertDots: true }} />
+  );
+  return (
+    <>
+      {edge({ left: 0, top: 0, right: 0, height: 1 })}
+      {edge({ left: 0, bottom: 0, right: 0, height: 1 })}
+      {edge({ left: 0, top: 1, bottom: 1, width: 1 })}
+      {edge({ right: 0, top: 1, bottom: 1, width: 1 })}
+    </>
+  );
+}
+
+/** What an icon tells the desktop: a press on it (with the keys held), a drag of it (and the other selected icons) under way or done, a double-click. */
+type IconEvents = {
+  press: (id: string, e: PointerEvent) => void;
+  /** A press that didn't become a drag, released. */
+  release: (id: string, e: PointerEvent) => void;
+  dragging: (id: string, dx: number, dy: number) => void;
+  drop: (id: string, dx: number, dy: number) => void;
+  open: (id: string) => void;
+  /** Where each icon's box is drawn, for nudging it along with a drag. */
+  boxes: Map<string, unknown>;
+};
+
+/** `thumb` (at most 32x32) is drawn in place of the icon: an image file's picture. `focused`: the dotted rectangle round its label. */
+type IconProps = { id: string; title: string; icon: IconName | Surface; thumb?: Surface; x: number; y: number; selected: boolean; focused: boolean; on: IconEvents };
+
+function DesktopIcon({ id, title, icon, thumb, x, y, selected, focused, on }: IconProps) {
   const C = useColors();
   const { theme } = useTheme();
+  // A press on it: where it was, whether it has moved (past Windows' drag threshold, SM_CXDRAG: 2 pixels; less is a click).
+  const drag = useRef<{ mx: number; my: number; dx: number; dy: number; moved: boolean } | null>(null);
+  const dragged = useRef(false);
+  const handlers = {
+    onMouseDown: (e: PointerEvent) => {
+      e.stopPropagation();
+      dragged.current = false;
+      on.press(id, e);
+      if (e.button === 0) drag.current = { mx: e.x, my: e.y, dx: 0, dy: 0, moved: false };
+    },
+    onMouseMove: (e: PointerEvent) => {
+      const d = drag.current;
+      if (d === null || !(e.buttons & 1)) return;
+      d.dx = e.x - d.mx;
+      d.dy = e.y - d.my;
+      if (!d.moved && Math.abs(d.dx) <= 2 && Math.abs(d.dy) <= 2) return;
+      d.moved = true;
+      on.dragging(id, d.dx, d.dy);
+    },
+    onMouseUp: (e: PointerEvent) => {
+      const d = drag.current;
+      drag.current = null;
+      if (d === null) return;
+      if (!d.moved) return on.release(id, e);
+      dragged.current = true;
+      on.dragging(id, 0, 0);
+      on.drop(id, d.dx, d.dy);
+    },
+    // Not the end of a drag.
+    onDoubleClick: () => {
+      if (!dragged.current) on.open(id);
+    },
+  };
+  const ref = (b: unknown) => {
+    if (b === null) on.boxes.delete(id);
+    else on.boxes.set(id, b);
+  };
   const label = title.length > 12 && title.includes(" ") ? title.split(" ")[0] : title;
   const picture =
     thumb === undefined ? null : (
-      <View style={{ width: 32, height: 32, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
+      <View testID={`icon-${id}-image`} style={{ width: 32, height: 32, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
         <View image={thumb} style={{ width: thumb.width, height: thumb.height }} />
       </View>
     );
   if (theme.look === "classic")
     return (
-      <View
-        testID={`icon-${id}`}
-        style={{ width: 86, paddingY: 4, gap: 4, alignItems: "center" }}
-        onMouseDown={(e) => {
-          e.stopPropagation();
-          onSelect();
-        }}
-        onDoubleClick={onOpen}
-      >
-        {picture ?? <AppIcon icon={icon} size={32} select={selected ? 0x000080 : undefined} />}
-        <View style={{ paddingX: 2, backgroundColor: selected ? 0x000080 : undefined }}>
+      <View testID={`icon-${id}`} ref={ref} style={{ position: "absolute", left: x, top: y, width: 86, paddingY: 4, gap: 4, alignItems: "center" }} {...handlers}>
+        {picture ?? (
+          <View testID={`icon-${id}-image`}>
+            <AppIcon icon={icon} size={32} select={selected ? 0x000080 : undefined} />
+          </View>
+        )}
+        <View testID={`icon-${id}-label`} style={{ paddingX: 2, paddingY: 1, backgroundColor: selected ? 0x000080 : undefined }}>
           <Text style={{ fontSize: 12, color: 0xffffff }}>{label}</Text>
+          {focused ? <DottedFrame /> : null}
         </View>
       </View>
     );
   return (
     <View
       testID={`icon-${id}`}
+      ref={ref}
       style={{
+        position: "absolute",
+        left: x,
+        top: y,
         width: 88,
         paddingY: 8,
         gap: 6,
@@ -89,15 +201,81 @@ function DesktopIcon({ id, title, icon, thumb, selected, onSelect, onOpen }: Ico
         borderRadius: 8,
         backgroundColor: selected ? mix(theme.accent, C.crust, 0.65) : undefined,
       }}
-      onMouseDown={(e) => {
-        e.stopPropagation();
-        onSelect();
-      }}
-      onDoubleClick={onOpen}
+      {...handlers}
     >
-      {picture ?? <AppIcon icon={icon} size={32} />}
-      <Text style={{ fontSize: 13, color: C.text }}>{label}</Text>
+      {picture ?? (
+        <View testID={`icon-${id}-image`}>
+          <AppIcon icon={icon} size={32} />
+        </View>
+      )}
+      <View testID={`icon-${id}-label`}>
+        <Text style={{ fontSize: 13, color: C.text }}>{label}</Text>
+      </View>
     </View>
+  );
+}
+
+/** Whether rectangles `a` and `b` overlap. */
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * The desktop under its icons: a press there starts a rubber band (a dotted
+ * rectangle from where it was pressed to the pointer) selecting the icons
+ * whose picture or label it touches; with Ctrl, those it touches are
+ * toggled in what was selected before. A press without Ctrl deselects all
+ * first. The rectangle is its own state, so the desktop renders only when
+ * the selection changes. The icons (`children`) go between the two, so the
+ * rectangle is drawn over them.
+ */
+function RubberBand({ ids, selected, setSelected, children }: { ids: string[]; selected: Set<string>; setSelected: (s: Set<string>) => void; children: ReactNode }) {
+  const [band, setBand] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
+  const start = useRef<{ before: Set<string>; ctrl: boolean; shown: string }>({ before: new Set(), ctrl: false, shown: "" });
+  const surface = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const rectOf = (b: { x0: number; y0: number; x1: number; y1: number }): Rect => ({ x: Math.min(b.x0, b.x1), y: Math.min(b.y0, b.y1), w: Math.abs(b.x1 - b.x0) + 1, h: Math.abs(b.y1 - b.y0) + 1 });
+  const pick = (r: Rect) => {
+    const { before, ctrl } = start.current;
+    const next = new Set(ctrl ? before : []);
+    for (const id of ids) {
+      if (![findByTestId(`icon-${id}-image`), findByTestId(`icon-${id}-label`)].some((b) => b !== null && overlaps(r, b))) continue;
+      if (ctrl && before.has(id)) next.delete(id);
+      else next.add(id);
+    }
+    const key = [...next].sort().join("\n");
+    if (key === start.current.shown) return;
+    start.current.shown = key;
+    setSelected(next);
+  };
+  const r = band === null ? null : rectOf(band);
+  return (
+    <>
+      <View
+        testID="desktop-surface"
+        style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
+        onMouseDown={(e) => {
+          if (e.button !== 0) return;
+          surface.current = { x: e.rect.x, y: e.rect.y };
+          start.current = { before: new Set(selected), ctrl: e.ctrlKey, shown: [...selected].sort().join("\n") };
+          if (!e.ctrlKey && selected.size !== 0) {
+            start.current.shown = "";
+            setSelected(new Set());
+          }
+          setBand({ x0: e.x, y0: e.y, x1: e.x, y1: e.y });
+        }}
+        onMouseMove={(e) => {
+          if (band === null || !(e.buttons & 1)) return;
+          const b = { ...band, x1: e.x, y1: e.y };
+          setBand(b);
+          pick(rectOf(b));
+        }}
+        onMouseUp={() => setBand(null)}
+      />
+      {children}
+      {r !== null ? (
+        <View testID="desktop-band" style={{ position: "absolute", left: r.x - surface.current.x, top: r.y - surface.current.y, width: r.w, height: r.h }}>
+          <DottedFrame />
+        </View>
+      ) : null}
+    </>
   );
 }
 
@@ -467,7 +645,11 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [tray, setTray] = useState<string | null>(null);
   // Windows 98's startup sound, once the desktop is up.
   useEffect(() => systemSound("startup"), []);
-  const [selected, setSelected] = useState<string | null>(null);
+  // The selected icons; the one with the focus (the last pressed: its label's dotted rectangle), and where a Shift+click's range starts.
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [focusIcon, setFocusIcon] = useState<string | null>(null);
+  const anchor = useRef<string | null>(null);
+  const iconBoxes = useRef(new Map<string, unknown>()).current;
   // The image files, as desktop icons showing their pictures.
   const thumbs = useMemo(
     () =>
@@ -477,6 +659,11 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       }),
     [],
   );
+  // Where the desktop's icons are, as saved (once read from the disk).
+  const [savedIcons, setSavedIcons] = useState<Layout | null>(null);
+  useEffect(() => {
+    void loadSettings("desktop").then((v) => setSavedIcons(readLayout(v)));
+  }, []);
   // The screen saver running: 3D Pipes, Blank Screen, or none.
   const [saver, setSaver] = useState<false | "pipes" | "blank">(false);
   const look = useRef(theme.look);
@@ -558,6 +745,96 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
 
   const themeState = useMemo(() => stateOf(theme, setTheme), [theme]);
 
+  // The desktop's icons: apps, 3D Pipes, the image files; laid out on this screen's grid.
+  type DeskIcon = { id: string; title: string; icon: IconName | Surface; thumb?: Surface; open: () => void };
+  const icons: DeskIcon[] = [
+    ...SHOWN_APPS()
+      .filter((a) => a.id !== "bash-admin" && a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview" && a.id !== "volume")
+      .map((a) => ({ id: a.id, title: a.title, icon: a.icon, open: () => wm.open(a.id) })),
+    {
+      id: "pipes",
+      title: "3D Pipes",
+      icon: "pipes",
+      open: () => {
+        log("shell", "screen saver");
+        setSaver("pipes");
+      },
+    },
+    ...thumbs.map(({ name, thumb }) => ({ id: `file-${name}`, title: name, icon: "paint" as IconName, thumb, open: () => wm.open("imageview", `${PICTURES}/${name}`) })),
+  ];
+  const ids = icons.map((i) => i.id);
+  const grid = gridOf(classic);
+  const cols = Math.max(1, Math.floor((area.w - grid.x0) / grid.w));
+  const rows = Math.max(1, Math.floor((area.h - grid.y0) / grid.h));
+  const layout = arrange(ids, savedIcons ?? {}, cols, rows);
+  /**
+   * The selected icons dropped (`id` the one dragged, by `dx`, `dy`): each
+   * moves by the same number of cells, as near the drop as keeps them all on
+   * the screen; icons that were in their way take the cells they left (or
+   * the first free ones). Then where they all are is saved.
+   */
+  const dropIcons = (id: string, dx: number, dy: number) => {
+    const moving = selected.has(id) ? ids.filter((k) => selected.has(k)) : [id];
+    const from = layout[id];
+    let dc = Math.round((from.c * grid.w + dx) / grid.w) - from.c;
+    let dr = Math.round((from.r * grid.h + dy) / grid.h) - from.r;
+    for (const k of moving) {
+      dc = Math.min(cols - 1 - layout[k].c, Math.max(-layout[k].c, dc));
+      dr = Math.min(rows - 1 - layout[k].r, Math.max(-layout[k].r, dr));
+    }
+    if (dc === 0 && dr === 0) return;
+    const key = (p: Cell) => `${p.c},${p.r}`;
+    const next: Layout = { ...savedIcons, ...layout };
+    const targets = new Set<string>();
+    for (const k of moving) {
+      next[k] = { c: layout[k].c + dc, r: layout[k].r + dr };
+      targets.add(key(next[k]));
+    }
+    const vacated = moving.map((k) => layout[k]).filter((p) => !targets.has(key(p)));
+    for (const k of ids.filter((k) => !moving.includes(k) && targets.has(key(layout[k])))) {
+      const to = vacated.shift();
+      // No cell left behind for it: arrange() gives it the first free one.
+      if (to === undefined) delete next[k];
+      else next[k] = to;
+    }
+    const placed = { ...savedIcons, ...arrange(ids, next, cols, rows) };
+    setSavedIcons(placed);
+    log("shell", `${moving.length === 1 ? `icon ${id}` : `${moving.length} icons`} moved ${dc} column${Math.abs(dc) === 1 ? "" : "s"}, ${dr} row${Math.abs(dr) === 1 ? "" : "s"}`);
+    void saveSettings("desktop", { icons: placed }).then((ok) => {
+      if (!ok) log("shell", "the desktop's icons couldn't be saved");
+    });
+  };
+  const iconEvents: IconEvents = {
+    // Windows' rules: Ctrl toggles one, Shift selects the range from the anchor (Ctrl+Shift adds it), a plain press on an
+    // unselected icon selects only it; on a selected one it waits for the release (it may start dragging them all).
+    press: (id, e) => {
+      setFocusIcon(id);
+      if (e.shiftKey && anchor.current !== null && ids.includes(anchor.current)) {
+        const [a, b] = [ids.indexOf(anchor.current), ids.indexOf(id)].sort((m, n) => m - n);
+        const next = new Set(e.ctrlKey ? selected : []);
+        for (const k of ids.slice(a, b + 1)) next.add(k);
+        setSelected(next);
+        return;
+      }
+      anchor.current = id;
+      if (e.ctrlKey) {
+        const next = new Set(selected);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        setSelected(next);
+      } else if (!selected.has(id)) setSelected(new Set([id]));
+    },
+    release: (id, e) => {
+      if (!e.ctrlKey && !e.shiftKey && (selected.size !== 1 || !selected.has(id))) setSelected(new Set([id]));
+    },
+    dragging: (id, dx, dy) => {
+      for (const [k, b] of iconBoxes) if (selected.has(id) ? selected.has(k) : k === id) nudge(b, dx, dy);
+    },
+    drop: dropIcons,
+    open: (id) => icons.find((i) => i.id === id)?.open(),
+    boxes: iconBoxes,
+  };
+
   // Popups (menus) go when the focus leaves the window they're in: the app is asked to close them.
   useEffect(() => {
     const focusRoot = state.focus === null ? undefined : rootOf(state.wins, state.focus);
@@ -590,7 +867,6 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
           style={{ flexGrow: 1, ...rootTextStyle(theme.look, C) }}
           onMouseDown={() => {
             setMenuOpen(false);
-            setSelected(null);
             setTray(null);
           }}
           onKeyDown={onKeyDown}
@@ -620,49 +896,24 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                 <Text style={{ color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22) }}>TypeScript, all the way down</Text>
               </View>
             )}
-            <View style={{ position: "absolute", left: classic ? 4 : 14, top: classic ? 6 : 14, bottom: classic ? 6 : 14, flexWrap: "wrap", gap: classic ? 10 : 6 }}>
-              {SHOWN_APPS().filter((a) => a.id !== "bash-admin" && a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview" && a.id !== "volume").map((a) => (
-                <DesktopIcon
-                  key={a.id}
-                  id={a.id}
-                  title={a.title}
-                  icon={a.icon}
-                  selected={selected === a.id}
-                  onSelect={() => setSelected(a.id)}
-                  onOpen={() => {
-                    setSelected(null);
-                    wm.open(a.id);
-                  }}
-                />
-              ))}
-              <DesktopIcon
-                id="pipes"
-                title="3D Pipes"
-                icon="pipes"
-                selected={selected === "pipes"}
-                onSelect={() => setSelected("pipes")}
-                onOpen={() => {
-                  setSelected(null);
-                  log("shell", "screen saver");
-                  setSaver("pipes");
-                }}
-              />
-              {thumbs.map(({ name, thumb }) => (
-                <DesktopIcon
-                  key={name}
-                  id={`file-${name}`}
-                  title={name}
-                  icon="paint"
-                  thumb={thumb}
-                  selected={selected === `file-${name}`}
-                  onSelect={() => setSelected(`file-${name}`)}
-                  onOpen={() => {
-                    setSelected(null);
-                    wm.open("imageview", `${PICTURES}/${name}`);
-                  }}
-                />
-              ))}
-            </View>
+            <RubberBand ids={ids} selected={selected} setSelected={setSelected}>
+              {savedIcons === null
+                ? null
+                : icons.map((ic) => (
+                    <DesktopIcon
+                      key={ic.id}
+                      id={ic.id}
+                      title={ic.title}
+                      icon={ic.icon}
+                      thumb={ic.thumb}
+                      x={grid.x0 + layout[ic.id].c * grid.w}
+                      y={grid.y0 + layout[ic.id].r * grid.h}
+                      selected={selected.has(ic.id)}
+                      focused={focusIcon === ic.id}
+                      on={iconEvents}
+                    />
+                  ))}
+            </RubberBand>
             {/* Minimized windows stay mounted (hidden), so their apps keep their state. */}
             {state.wins.map((w) => (
               <Window

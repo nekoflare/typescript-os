@@ -57,7 +57,7 @@ import {
   textWidth,
 } from "./fb";
 import type { Cursor, FontFamily, FrameTile, IconName, Screen, Surface } from "./fb";
-import { wash, clear, compose, dither, frameApply, frameSave, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
+import { wash, clear, compose, dither, invertDots, frameApply, frameSave, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
 import { baseHostConfig, renderRoot } from "./react-host";
@@ -90,6 +90,8 @@ export type Style = LayoutStyle & {
   backgroundGradient?: [number, number];
   /** A checkerboard of two colors instead of backgroundColor, as Windows 95 paints a scroll bar's track. Square corners only. */
   dither?: [number, number];
+  /** Inverts every other pixel under the box, after its background (Windows' dotted focus and rubber-band rectangles, as 1-pixel-thin boxes). */
+  invertDots?: boolean;
   /** A soft shadow this many pixels deep below and around the box (which should be opaque: the shadow skips what it covers). */
   shadow?: number;
   /**
@@ -947,6 +949,7 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
     if (s.backgroundAlpha !== undefined && s.backgroundAlpha < 255) wash(r.x, r.y, r.w, r.h, s.backgroundColor, s.backgroundAlpha);
     else fill(r.x, r.y, r.w, r.h, s.backgroundColor);
   }
+  if (s.invertDots) invertDots(r.x, r.y, r.w, r.h);
   if (s.borderWidth && !radius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
   if (s.bevel) paintBevel(r, s.bevel);
   const img = b.props.image;

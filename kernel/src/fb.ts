@@ -330,6 +330,17 @@ export function dither(x: number, y: number, w: number, h: number, a: number, b:
   touched(rx0, ry0, rx1, ry1);
 }
 
+/** Inverts every other pixel of a rectangle (what is there, XORed in a checkerboard): Windows' DrawFocusRect, for 1-pixel-thin edges. */
+export function invertDots(x: number, y: number, w: number, h: number): void {
+  if (!clipped(x, y, w, h)) return;
+  const parity = (ox + oy) & 1;
+  for (let y = ry0; y < ry1; y++) {
+    const row = y * tw;
+    for (let x = rx0 + ((rx0 + y + parity) & 1); x < rx1; x += 2) pixels[row + x] ^= 0xffffff;
+  }
+  touched(rx0, ry0, rx1, ry1);
+}
+
 /** Blends a surface over the target, its top left at (x, y), clipped (source-over). */
 export function compose(s: Surface, x: number, y: number): void {
   if (!clipped(x, y, s.width, s.height)) return;
