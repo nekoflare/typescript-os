@@ -101,7 +101,8 @@ const diskOf = (image) => ({
   flush: later,
 });
 let device;
-const server = k.startFiles({ memory: new Uint8Array(Number(process.env.FSTEST_KIB ?? 65536) << 10), initramfs: null, clock: () => Date.now(), device: (s) => (s === "img" ? device : null) });
+const memory = new Uint8Array(Number(process.env.FSTEST_KIB ?? 65536) << 10);
+const server = await k.startFiles({ memory: () => memory, root: null, clock: () => Date.now(), device: (s) => (s === "img" ? device : null) });
 const client = server.connect(null, () => {});
 
 /** A call, made again as often as it has to wait. */

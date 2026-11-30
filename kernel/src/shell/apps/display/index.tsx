@@ -28,7 +28,7 @@ import type { SaverKind } from "../../../store";
 import { clearInterval, clearTimeout, setInterval, setTimeout } from "../../../globals";
 import type { AppProps } from "../../apps";
 import { log } from "../../log";
-import { saveSettings } from "../../disk-settings";
+import { saveSettings } from "../../settings";
 import { PATTERNS, patternSurface } from "../../patterns";
 import type { Pattern } from "../../patterns";
 import { Pipes } from "../../pipes";

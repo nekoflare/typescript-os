@@ -13,6 +13,7 @@ import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { lsusb } from "../../usb/core";
 import { allDisks, findDisk, formatSize } from "../../block/disk";
 import type { Disk } from "../../block/disk";
+import { tellDisk } from "../../block/serve";
 import { formatFat } from "../../fs/fat/mkfs";
 import type { FatKind } from "../../fs/fat/layout";
 import { cacheStats } from "../../block/cache";
@@ -44,7 +45,7 @@ import type { AppProps } from "../apps";
 import { APPS } from "../apps";
 import { hostname } from "../../config";
 import { FsError } from "../../fs/client";
-import { hasUserland } from "../../posix/service";
+import { hasUserland } from "../../fs/service";
 import { currentUser, sessionFiles } from "../../session";
 import { kindOf } from "../filetypes";
 import { runArg } from "./bash";
@@ -862,6 +863,7 @@ const COMMANDS: Record<string, Command> = {
       try {
         const got = await formatFat(disk, { kind, label });
         c.out(`${disk.name}: FAT${got}, ${formatSize(disk.size)}${label ? `, label ${label.toUpperCase()}` : ""}`);
+        tellDisk(disk);
       } catch (e) {
         c.out(`mkfs: ${e instanceof Error ? e.message : String(e)}`, "red");
       }

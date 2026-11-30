@@ -23,6 +23,8 @@ export type Options = Readonly<Record<string, string>>;
 
 export interface Driver {
   readonly name: string;
+  /** Files have no owners there: they're all whose the options uid and gid say, with permissions without what umask (or dmask and fmask) says. */
+  readonly ownerless?: boolean;
   /**
    * Makes a filesystem of what's on `device` (null: it's on nothing). It may throw a
    * Wait, as the filesystem's methods may, or an FsError: EINVAL where that isn't its
@@ -33,6 +35,8 @@ export interface Driver {
   identify?(head: Uint8Array, bytes: number): Identity | null;
 }
 export type Identity = { label: string; uuid: string };
+/** What's on a device: its driver's name, whether that's ownerless, and what it calls itself. */
+export type Contents = Identity & { type: string; ownerless: boolean };
 export const IDENTIFY_BYTES = 4096;
 
 const drivers = new Map<string, Driver>();
@@ -41,13 +45,13 @@ export function registerDriver(d: Driver): void {
   drivers.set(d.name, d);
 }
 
-/** What's on a device: its driver's name, and what it calls itself (null: nothing that's known). */
-export async function identify(device: BlockDevice): Promise<(Identity & { type: string }) | null> {
+/** What's on a device (null: nothing that's known). */
+export async function identify(device: BlockDevice): Promise<Contents | null> {
   const bytes = device.blocks * device.blockSize;
   const head = await device.read(0, Math.ceil(Math.min(IDENTIFY_BYTES, bytes) / device.blockSize));
   for (const d of drivers.values()) {
     const found = d.identify?.(head, bytes) ?? null;
-    if (found !== null) return { type: d.name, ...found };
+    if (found !== null) return { type: d.name, ownerless: d.ownerless === true, ...found };
   }
   return null;
 }

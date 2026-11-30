@@ -19,7 +19,7 @@ REQUEST struct limine_memmap_request memmap_request = {.id = LIMINE_MEMMAP_REQUE
 REQUEST struct limine_executable_address_request kernel_request = {.id = LIMINE_EXECUTABLE_ADDRESS_REQUEST_ID};
 REQUEST struct limine_framebuffer_request framebuffer_request = {.id = LIMINE_FRAMEBUFFER_REQUEST_ID};
 REQUEST struct limine_rsdp_request rsdp_request = {.id = LIMINE_RSDP_REQUEST_ID};
-REQUEST struct limine_module_request module_request = {.id = LIMINE_MODULE_REQUEST_ID};
+REQUEST struct limine_executable_cmdline_request cmdline_request = {.id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID};
 REQUEST struct limine_dtb_request dtb_request = {.id = LIMINE_DTB_REQUEST_ID};
 
 // Limine's types are bootinfo.h's (the same order).
@@ -51,11 +51,8 @@ const char *jsos_limine_boot_info(void) {
     jsos_boot.rsdp = physical((uint64_t)rsdp_request.response->address);
   if (dtb_request.response && dtb_request.response->dtb_ptr)
     jsos_boot.dtb = physical((uint64_t)dtb_request.response->dtb_ptr);
-  struct limine_module_response *mr = module_request.response;
-  if (mr && mr->module_count) {  // limine.conf's module_path, if there is one
-    jsos_boot.initramfs_phys = physical((uint64_t)mr->modules[0]->address);
-    jsos_boot.initramfs_size = mr->modules[0]->size;
-  }
+  if (cmdline_request.response && cmdline_request.response->cmdline)
+    jsos_boot_set_cmdline(cmdline_request.response->cmdline, sizeof jsos_boot.cmdline);
   struct limine_framebuffer_response *fr = framebuffer_request.response;
   if (fr && fr->framebuffer_count) {
     struct limine_framebuffer *f = fr->framebuffers[0];

@@ -1,15 +1,18 @@
 # Builds the kernel: TypeScript --tsc--> JS --esbuild--> the kernel's modules
 # and the npm packages they import, a JS file each --jsosc--> LLVM IR each
-# --clang, ThinLTO--> ELF, then a Limine ISO bootable from BIOS and UEFI.
+# --clang, ThinLTO--> ELF, then a disk image Limine boots it from, with BIOS
+# and UEFI: an MBR, a FAT partition with Limine and the kernel, and the root,
+# an ext2 one (with the userland, if ports/ has built it).
 #
 # ARCH=x86_64 (the default) builds into build/. ARCH=aarch64 or riscv64 build
-# into build/ARCH/, an ISO for UEFI only, which `make run` boots in QEMU's
+# into build/ARCH/, an image for UEFI only, which `make run` boots in QEMU's
 # virt machine (TCG) with QEMU's edk2 firmware, and a Linux boot protocol
 # Image too. riscv64 doesn't build yet (the platform layer's #errors say
 # what it needs).
 #
-#   make          build/jsos.iso (build/ARCH/jsos.iso)
+#   make          the disk image, build/jsos-rootfs.img (build/jsos.img without a userland)
 #   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
+#                 (what's done in it stays: only the kernel in it is replaced; make new-image for another)
 #   make image    aarch64, riscv64: build/ARCH/Image, for the Linux boot protocol
 #                 (a bootloader, or QEMU's -kernel, loads it and jumps to its start)
 #   make run-image  boot that Image in QEMU, by QEMU's own loader
@@ -17,14 +20,16 @@
 #
 # QEMU runs as $(QEMU) $(QEMUFLAGS) and a boot medium: QEMUFLAGS is the
 # machine and its devices (make QEMUFLAGS=... to change them), the medium the
-# firmware and the ISO, or the Image.
+# firmware and the disk, or the Image. UEFI=yes has x86-64 boot by OVMF, and
+# DISKS=usb from a USB stick.
 #   make test     boot it headless and compare the serial output with test.expected
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
-# Needs clang, ld.lld, llvm-objcopy (the Image), xorriso, sfdisk, mkfs.fat
-# and fsck.fat (the disk images: util-linux, dosfstools), mtools (make test),
+# Needs clang, ld.lld, llvm-objcopy, sfdisk, mtools and mke2fs (the disk
+# image: util-linux, mtools, e2fsprogs 1.47.1 or later, with libarchive),
+# mkfs.fat, fsck.fat and e2fsck (make test: dosfstools, e2fsprogs),
 # qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
 # and `npm install` here for tsc and esbuild. Limine comes from its binary
 # release, downloaded into build/.
@@ -33,6 +38,8 @@ CLANG ?= clang
 CLANGXX ?= clang++
 LINKER ?= ld.lld
 OBJCOPY ?= llvm-objcopy
+
+comma := ,
 
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls bigint date random encoding
 # The platform layer: what any architecture builds, and platform/ARCH/'s
@@ -65,9 +72,11 @@ QEMU ?= qemu-system-x86_64
 # KVM only (the host CPU must have x86-64-v3); no TCG.
 QEMU_CPU := host
 QEMUFLAGS ?= -M q35 -m 768M -enable-kvm -cpu '$(QEMU_CPU)' -no-reboot
-# SeaBIOS, QEMU's default, boots the ISO's BIOS side.
-QEMU_FIRMWARE :=
-qemu_cdrom = -cdrom $(1)
+# SeaBIOS, QEMU's default, boots the disk's BIOS side; OVMF its UEFI one.
+OVMF ?= $(firstword $(wildcard /usr/share/edk2/x64/OVMF.4m.fd /usr/share/ovmf/OVMF.fd /usr/share/OVMF/OVMF.fd /usr/share/edk2/ovmf/OVMF.fd))
+QEMU_FIRMWARE := $(if $(filter yes,$(UEFI)),-bios $(OVMF))
+# q35 has an AHCI controller; DISKS=usb has USB sticks instead.
+DISKS ?= ahci
 # isa-debug-exit lets the kernel end QEMU (tests); `make run` leaves it out so
 # the window stays up with what the kernel drew.
 QEMU_TEST_DEVICES := -device isa-debug-exit,iobase=0xf4,iosize=0x04
@@ -107,29 +116,41 @@ else
 $(error ARCH=$(ARCH): x86_64, aarch64 or riscv64)
 endif
 ifneq ($(ARCH),x86_64)
-# The virt machines have no IDE: the ISO is a SCSI CD-ROM.
-qemu_cdrom = -drive if=none,id=boot,format=raw,media=cdrom,readonly=on,file=$(1) \
-	-device virtio-scsi-pci -device scsi-cd,drive=boot
+# The virt machines have no disk controller, and edk2 there no AHCI driver.
+DISKS ?= usb
 # No isa-debug-exit: nothing ends QEMU yet (TODO.md).
 QEMU_TEST_DEVICES :=
 endif
-# The boot media: the firmware and the Limine ISO, or the Linux-protocol Image
+ifeq ($(DISKS),usb)
+QEMU_DISKS := -device qemu-xhci,id=disks
+qemu_disk_device = usb-storage,bus=disks.0
+else
+QEMU_DISKS :=
+qemu_disk_device = ide-hd,bus=ide.$(1)
+endif
+# $(call qemu_disk,N,FILE,MORE): disk N (0: the one that's booted), a file.
+qemu_disk = -drive if=none,id=disk$(1),format=raw,file=$(2) -device $(qemu_disk_device),drive=disk$(1),bootindex=$(1)$(3)
+# The boot media: the firmware and the disk, or the Linux-protocol Image
 # (QEMU's loader puts it in RAM and jumps to it: no firmware).
-# QEMU_ISO_DEVICES go with any ISO (`make run`'s too).
-QEMU_ISO_DEVICES :=
-QEMU_IMAGE = -kernel $(B)/Image
+# QEMU_DISK_DEVICES go with what Limine boots from a disk.
+QEMU_DISK_DEVICES :=
+QEMU_IMAGE = -kernel $(B)/Image -append 'root=$(ROOT)'
 ifeq ($(ARCH),aarch64)
 # The display: ramfb for edk2 to hand Limine (UEFI GOP); for the Image,
 # bochs-display (src/hw/bochs.ts), whose dirty-page tracking lets QEMU
 # redraw only what changed (ramfb's every refresh is the whole screen,
 # which under TCG starves the guest: TODO.md).
-QEMU_ISO_DEVICES += -device ramfb
+QEMU_DISK_DEVICES += -device ramfb
 # edk2 hands over a device tree only without ACPI tables, and aarch64's
 # platform C (the GIC, the UART) knows only the device tree (TODO.md).
-QEMU_ISO_DEVICES += -machine acpi=off
+QEMU_DISK_DEVICES += -machine acpi=off
 QEMU_IMAGE += -device bochs-display
 endif
-QEMU_ISO = $(QEMU_FIRMWARE) $(call qemu_cdrom,$(B)/jsos.iso) $(QEMU_ISO_DEVICES)
+# The root: the image's second partition (limine.conf says so, too).
+DISK_ID := 54534f53
+ROOT := PARTUUID=$(DISK_ID)-02
+# What `make test` boots with (below).
+TEST_DISKS := $(B)/test.img $(B)/test-disk.img $(B)/test.iso
 
 # Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
 CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \
@@ -155,10 +176,10 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run serve-media image run-image test-image test perf cases clean fstest FORCE
-# Keep the intermediate files of the pattern rules (.ll, .o, .elf, .iso).
+.PHONY: all run new-image serve-media image run-image test-image test perf cases clean fstest FORCE
+# Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
-all: $(B)/jsos.iso
+all: run-disk
 
 # From scratch: a deleted source's old .js would otherwise stay and still be
 # bundled (apps/minesweeper.js shadowed apps/minesweeper/index.js).
@@ -361,8 +382,8 @@ $(B)/Image: $(B)/jsos-image.elf
 
 image: $(B)/Image
 
-run-image: $(B)/Image
-	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_RUN_IMAGE) -serial stdio
+run-image: $(B)/Image run-disk
+	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) $(QEMU_DISKS) $(call qemu_disk,0,$(RUN_DISK)) $(QEMU_MORE_DISKS) -serial stdio
 
 # The Image's boot without a display, through the scripted desktop session
 # (ramfb gives it a screen) to its end: virt has no isa-debug-exit, so the
@@ -371,69 +392,84 @@ run-image: $(B)/Image
 # hardware lines differ from test.expected's): it prints what it said. TCG
 # takes about 90 s.
 test-image: AUDIODEV = none
-test-image: $(B)/Image
-	timeout 300 $(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) -display none -semihosting \
+test-image: $(B)/Image $(TEST_DISKS)
+	timeout 300 $(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) $(QEMU_TEST_DISKS) -display none -semihosting \
 		-fw_cfg name=opt/jsos/exit,string=semihosting -fw_cfg name=opt/jsos/script,string=1 \
 		-serial file:$(B)/serial-image.txt; \
 		status=$$?; cat $(B)/serial-image.txt; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; exit 1; }
+	@# (QEMU exits with 1 when it couldn't start, too.)
+	grep -qx "shell: script done" $(B)/serial-image.txt
 endif
 
-# $(call make_iso,ELF,STAGING_DIR,ISO,INITRAMFS): the initramfs, if any, is
-# a module Limine loads.
-define make_iso
-	rm -rf $(2)
-	mkdir -p $(2)/boot/limine $(2)/EFI/BOOT
-	cp $(1) $(2)/boot/jsos.elf
-	cp limine.conf $(2)/boot/limine/
-$(if $(4),$(call make_iso_initramfs,$(2),$(4)))
-	cp $(LIMINE_DIR)/limine-uefi-cd.bin $(2)/boot/limine/
-	cp $(LIMINE_DIR)/$(EFI_LOADER) $(2)/EFI/BOOT/
-$(if $(filter x86_64,$(ARCH)),$(make_iso_bios),$(make_iso_uefi))
-	rm -rf $(2)
+# What's booted: the kernel without what only a debugger reads.
+$(B)/%.boot.elf: $(B)/%.elf
+	$(OBJCOPY) --strip-debug $< $@
+
+# $(call make_boot,IMAGE,ELF,MIB,MORE): a disk image with an MBR and a FAT32
+# partition of so many MiB, from the first on, which has Limine and the kernel:
+# EFI's system partition, and where Limine's BIOS side (which `bios-install` puts
+# between the MBR and it) looks, too. MORE is how many MiB there are after it: the
+# second partition, if any.
+define make_boot
+	@mkdir -p $(dir $(1))
+	rm -f $(1) && truncate -s $$((1 + $(3) + $(or $(4),0)))M $(1)
+	printf '%s\n' 'label: dos' 'label-id: 0x$(DISK_ID)' "start=2048, size=$$(($(3) * 2048)), type=ef, bootable" \
+		$(if $(4),"start=$$(((1 + $(3)) * 2048))$(comma) size=$$(($(4) * 2048))$(comma) type=83") | sfdisk -q $(1)
+	mformat -i $(1)@@1M -F -T $$(($(3) * 2048)) -h 255 -s 63 -H 2048 -v TSOS_BOOT -N $(DISK_ID) ::
+	mmd -i $(1)@@1M ::/EFI ::/EFI/BOOT ::/boot ::/boot/limine
+	mcopy -i $(1)@@1M $(2) ::/boot/jsos.elf
+	mcopy -i $(1)@@1M limine.conf ::/boot/limine/limine.conf
+	mcopy -i $(1)@@1M $(LIMINE_DIR)/$(EFI_LOADER) ::/EFI/BOOT/$(EFI_LOADER)
+$(if $(filter x86_64,$(ARCH)),$(call make_boot_bios,$(1)))
+endef
+define make_boot_bios
+	mcopy -i $(1)@@1M $(LIMINE_DIR)/limine-bios.sys ::/boot/limine/limine-bios.sys
+	$(LIMINE) bios-install --quiet $(1)
 endef
 
-define make_iso_initramfs
-	cp $(2) $(1)/boot/initramfs.tar
-	printf '    module_path: boot():/boot/initramfs.tar\n' >> $(1)/boot/limine/limine.conf
+# $(call make_disk_image,IMAGE,ELF,ROOTFS,MIB): that, and the root, an ext2
+# partition of so many MiB with what's in an archive (none: empty; the kernel
+# makes what every system has). What it's made of says what it is, down to the
+# times and the IDs.
+BOOT_MIB := 256
+ROOT_OFFSET := $(shell echo $$(((1 + $(BOOT_MIB)) << 20)))
+define make_disk_image
+$(call make_boot,$(1),$(2),$(BOOT_MIB),$(4))
+	SOURCE_DATE_EPOCH=0 mke2fs -q -F -t ext2 -b 4096 -I 256 -m 1 -L TSOS -U $(DISK_ID)-0000-4000-8000-000000000001 \
+		-E offset=$(ROOT_OFFSET),hash_seed=$(DISK_ID)-0000-4000-8000-000000000002,root_owner=0:0 \
+		$(if $(3),-d $(3)) $(1) $(4)M
 endef
 
-# x86-64: BIOS (El Torito, then limine bios-install) and UEFI.
-define make_iso_bios
-	cp $(LIMINE_DIR)/limine-bios.sys $(LIMINE_DIR)/limine-bios-cd.bin $(2)/boot/limine/
-	xorriso -as mkisofs -quiet -R -r -J -b boot/limine/limine-bios-cd.bin \
-		-no-emul-boot -boot-load-size 4 -boot-info-table -hfsplus \
-		-apm-block-size 2048 --efi-boot boot/limine/limine-uefi-cd.bin \
-		-efi-boot-part --efi-boot-image --protective-msdos-label \
-		$(2) -o $(3)
-	$(LIMINE) bios-install $(3) 2>/dev/null
-endef
-
-# Elsewhere: UEFI only.
-define make_iso_uefi
-	xorriso -as mkisofs -quiet -R -r -J -hfsplus -apm-block-size 2048 \
-		--efi-boot boot/limine/limine-uefi-cd.bin -efi-boot-part --efi-boot-image \
-		--protective-msdos-label $(2) -o $(3)
-endef
-
-$(B)/jsos.iso: $(B)/jsos.elf limine.conf $(LIMINE)
-	$(call make_iso,$(B)/jsos.elf,$(B)/iso,$@)
-
-# Userland (ports/): the initramfs its build makes, when there is one, in an
-# ISO of its own that `make run` boots, with more memory. The tests boot
-# without, so what they print doesn't depend on it. INITRAMFS= for none.
-INITRAMFS ?= $(wildcard ../ports/build-riscv64/initramfs.tar)
-ifneq ($(INITRAMFS),)
-# (One ISO per archive: another one, even if older, isn't in the other's.)
-RUN_ISO := $(B)/jsos-$(basename $(notdir $(INITRAMFS))).iso
-MEMORY ?= 2560M
-$(RUN_ISO): $(B)/jsos.elf limine.conf $(LIMINE) $(INITRAMFS)
-	$(call make_iso,$(B)/jsos.elf,$(B)/iso-userland,$@,$(INITRAMFS))
-QEMU_RUN_IMAGE = $(QEMU_IMAGE) -initrd $(INITRAMFS)
+# Userland (ports/): what its build makes, when it was built, in an image of
+# its own that `make run` boots, with more memory. The tests boot without, so
+# what they print doesn't depend on it. ROOTFS= for none.
+ROOTFS ?= $(wildcard ../ports/build-riscv64/rootfs.tar)
+# (One image per archive.)
+RUN_DISK := $(B)/jsos$(if $(ROOTFS),-$(basename $(notdir $(ROOTFS)))).img
+ifneq ($(ROOTFS),)
+MEMORY ?= 2048M
+ROOT_MIB ?= 3072
 else
-RUN_ISO := $(B)/jsos.iso
 MEMORY ?= 768M
-QEMU_RUN_IMAGE = $(QEMU_IMAGE)
+ROOT_MIB ?= 256
 endif
+
+# What's done in it stays, until the archive it was made of is another: then
+# it's made anew, and the old one is kept beside it.
+$(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.boot.elf
+	@if [ -e $@ ]; then echo "$@ is made anew; the old one is $@.old"; mv -f $@ $@.old; fi
+	$(call make_disk_image,$@.new,$(B)/jsos.boot.elf,$(ROOTFS),$(ROOT_MIB))
+	mv $@.new $@
+# The kernel and Limine in it are the newest there are.
+$(RUN_DISK).kernel: $(B)/jsos.boot.elf limine.conf $(LIMINE) $(RUN_DISK)
+	mcopy -o -i $(RUN_DISK)@@1M $(B)/jsos.boot.elf ::/boot/jsos.elf
+	mcopy -o -i $(RUN_DISK)@@1M limine.conf ::/boot/limine/limine.conf
+	@touch $@
+.PHONY: run-disk
+run-disk: $(RUN_DISK).kernel
+new-image:
+	rm -f $(RUN_DISK) $(RUN_DISK).kernel
+	$(MAKE) run-disk
 
 # An xHCI controller with a keyboard and a tablet on it, and a (full speed)
 # hub with a mouse on it (not on riscv64: no interrupts there yet), in
@@ -459,50 +495,30 @@ ifeq ($(AUDIO)$(filter riscv64,$(ARCH)),yes)
 QEMU_AUDIO = -device ich9-intel-hda -device hda-output,audiodev=snd0 -audiodev $(AUDIODEV),id=snd0
 endif
 
-# A disk on q35's AHCI, port 0 (the ISO is on port 2), x86_64 only (the
-# virt machines have no AHCI): 64 MiB, an MBR with one FAT32 partition from
-# 1 MiB to 1 MiB before the end. `make run`'s ($(DISK), made once) lasts;
-# `make test`'s is made anew each time, and its serial (JSOS-SCRATCH) lets
-# the boot self-test write to its last, unpartitioned MiB. DISK=none: no disk.
-# The firmware boots the CD first (the disk has no boot code).
-DISK ?= $(B)/disk.img
+# `make test`'s disks, made anew each time: one to boot from, whose root is
+# empty (so that the kernel makes what every system has), and another, 64 MiB,
+# an MBR with one FAT32 partition from 1 MiB to 1 MiB before the end. Its serial
+# (JSOS-SCRATCH) lets the boot self-test write to its last, unpartitioned MiB.
+# And a disc in a CD drive: all it has is a volume descriptor.
+# `make run` has DISK=file besides its own, if it's given.
+DISK ?=
+QEMU_MORE_DISKS = $(if $(DISK),$(call qemu_disk,1,$(DISK)))
+TEST_ROOT_MIB := 64
+$(B)/test.img: FORCE $(B)/jsos.boot.elf limine.conf $(LIMINE)
+	$(call make_disk_image,$@,$(B)/jsos.boot.elf,,$(TEST_ROOT_MIB))
+$(B)/test-disk.img: FORCE
+	@mkdir -p $(dir $@)
+	rm -f $@ && truncate -s 64M $@
+	printf 'label: dos\nlabel-id: 0x4a534f53\nstart=2048, size=126976, type=c\n' | sfdisk -q $@
+	mkfs.fat -F 32 -s 1 -n JSOS --invariant --offset 2048 $@ 63488 >/dev/null 2>&1
+$(B)/test.iso: Makefile
+	@mkdir -p $(dir $@)
+	printf '\001CD001\001' | dd of=$@ bs=2048 seek=16 status=none
+	truncate -s 1M $@
+QEMU_TEST_DISKS = $(QEMU_DISKS) $(call qemu_disk,0,$(B)/test.img) $(call qemu_disk,1,$(B)/test-disk.img,$(comma)serial=JSOS-SCRATCH) $(QEMU_TEST_CD)
 ifeq ($(ARCH),x86_64)
-ifneq ($(DISK),none)
-QEMU_RUN_DISK = -drive if=none,id=disk0,format=raw,file=$(DISK) -device ide-hd,drive=disk0,bus=ide.0 -boot order=d
-RUN_DISK = $(DISK)
+QEMU_TEST_CD = -drive if=none,id=cd,format=raw,media=cdrom,readonly=on,file=$(B)/test.iso -device ide-cd,bus=ide.2,drive=cd
 endif
-QEMU_TEST_DISK = -drive if=none,id=disk0,format=raw,file=$(B)/test-disk.img -device ide-hd,drive=disk0,bus=ide.0,serial=JSOS-SCRATCH -boot order=d
-TEST_DISK = $(B)/test-disk.img
-endif
-define make_disk
-	@mkdir -p $(dir $(1))
-	rm -f $(1) && truncate -s 64M $(1)
-	printf 'label: dos\nlabel-id: 0x4a534f53\nstart=2048, size=126976, type=c\n' | sfdisk -q $(1)
-	mkfs.fat -F 32 -s 1 -n JSOS --invariant --offset 2048 $(1) 63488 >/dev/null 2>&1
-endef
-# Both disks get a Desktop folder of the four pictures (mtools, at the partition's 1 MiB):
-# the desktop's file icons are what's in it (shell/desktop-folder.ts). `make run` stages
-# it on a disk made before there was one too: only when the folder is missing, so what's
-# deleted from it in JSOS stays deleted (and a disk mtools can't read is left alone).
-DESKTOP_FILES = $(addprefix images/,czapek.png qwinci.jpg catflare.gif mintsuki.webp)
-define desktop_folder
-	MTOOLS_SKIP_CHECK=1 mmd -i $(1)@@1M ::/Desktop
-	MTOOLS_SKIP_CHECK=1 mcopy -i $(1)@@1M $(DESKTOP_FILES) ::/Desktop/
-endef
-define stage_desktop
-	@if MTOOLS_SKIP_CHECK=1 mdir -i $(1)@@1M ::/ >/dev/null 2>&1 && \
-	  ! MTOOLS_SKIP_CHECK=1 mdir -i $(1)@@1M ::/Desktop >/dev/null 2>&1; then \
-	  echo "staging Desktop on $(1)"; \
-	  MTOOLS_SKIP_CHECK=1 mmd -i $(1)@@1M ::/Desktop && \
-	  MTOOLS_SKIP_CHECK=1 mcopy -i $(1)@@1M $(DESKTOP_FILES) ::/Desktop/; \
-	fi
-endef
-$(B)/disk.img: $(DESKTOP_FILES)
-	$(call make_disk,$@)
-	$(call desktop_folder,$@)
-$(B)/test-disk.img: FORCE $(DESKTOP_FILES)
-	$(call make_disk,$@)
-	$(call desktop_folder,$@)
 
 # The filesystem drivers on the host: random operations against a model on FAT12,
 # 16 and 32 and ext2 images, fsck.fat or e2fsck after each (SEED=n OPS=n; needs mtools too).
@@ -516,34 +532,33 @@ serve-media:
 	python3 -m http.server -d ../media $(MEDIA_PORT)
 
 # The RTC keeps local time so the taskbar clock shows it.
-run: $(RUN_ISO) $(QEMU_FIRMWARE_FILES) $(RUN_DISK)
-	$(if $(RUN_DISK),$(call stage_desktop,$(RUN_DISK)))
-	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_RUN_DISK) $(QEMU_FIRMWARE) $(call qemu_cdrom,$(RUN_ISO)) $(QEMU_ISO_DEVICES) -serial stdio -rtc base=localtime
+run: run-disk $(QEMU_FIRMWARE_FILES)
+	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$(RUN_DISK)) $(QEMU_MORE_DISKS) $(QEMU_DISK_DEVICES) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
 test perf: QEMU_CPU := host,model-id=TypeScriptOS test CPU
 test perf: AUDIODEV = none
-QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_TEST_DISK) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
+QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_TEST_DISKS) $(QEMU_DISK_DEVICES) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
-test: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES) $(TEST_DISK)
+test: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
 	timeout 120 $(QEMU_TEST) -display none -serial file:$(B)/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/serial.txt; exit 1; }
 	diff -u test.expected $(B)/serial.txt
-ifneq ($(TEST_DISK),)
-	@# What the session wrote to the FAT32 partition: a clean filesystem, read back by mtools.
-	dd if=$(TEST_DISK) of=$(B)/test-part.img bs=512 skip=2048 count=126976 status=none
+	@# What the session wrote: clean filesystems, both, and what's on the FAT one read back by mtools.
+	e2fsck -fn "$(B)/test.img?offset=$(ROOT_OFFSET)" > $(B)/fsck.txt 2>&1 || { cat $(B)/fsck.txt; exit 1; }
+	debugfs -R "cat /home/user/note.txt" "$(B)/test.img?offset=$(ROOT_OFFSET)" 2>/dev/null | grep -qx "kept on the root"
+	dd if=$(B)/test-disk.img of=$(B)/test-part.img bs=512 skip=2048 count=126976 status=none
 	fsck.fat -n $(B)/test-part.img > $(B)/fsck.txt || { cat $(B)/fsck.txt; exit 1; }
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/A long file name.txt" | grep -qx "written by JSOS"
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/Read Me.txt" | grep -qx "short"
-endif
 	@# The filesystem drivers on the host, briefly (make fstest for more).
 	node tools/fstest.mjs 1 500 > $(B)/fstest.txt || { cat $(B)/fstest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
-perf: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES) $(TEST_DISK)
+perf: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
 	timeout 120 $(QEMU_TEST) -fw_cfg name=opt/jsos/perf,string=1 -display none -serial file:$(B)/perf.txt -debugcon file:$(B)/profile.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/perf.txt; exit 1; }
 	grep '^perf:' $(B)/perf.txt
@@ -562,11 +577,11 @@ $(B)/cases/%.o: $(B)/cases/%.ll
 $(B)/cases/%.elf: $(B)/cases/%.o $(RUNTIME_OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
 	$(LINKER) $(LDFLAGS) -T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(RUNTIME_OBJS) $< -o $@
 
-$(B)/cases/%.iso: $(B)/cases/%.elf limine.conf $(LIMINE)
-	$(call make_iso,$<,$(B)/cases/$*.isodir,$@,)
+$(B)/cases/%.img: $(B)/cases/%.boot.elf limine.conf $(LIMINE)
+	$(call make_boot,$@,$<,48)
 
-$(B)/cases/%.status: $(B)/cases/%.iso $(QEMU_FIRMWARE_FILES)
-	timeout 60 $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_FIRMWARE) $(call qemu_cdrom,$<) -display none -serial file:$(B)/cases/$*.serial; \
+$(B)/cases/%.status: $(B)/cases/%.img $(QEMU_FIRMWARE_FILES)
+	timeout 60 $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$<) -display none -serial file:$(B)/cases/$*.serial; \
 		status=$$?; [ $$status -ne 124 ] || { echo "$*: QEMU timed out"; exit 1; }; echo $$status > $@
 
 clean:

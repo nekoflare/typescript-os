@@ -17,7 +17,6 @@ import { flushAudioLog, startAudio } from "./aud/mixer";
 import { flushDiskLog } from "./block/disk";
 import { startBlock } from "./block";
 import { partitionsSettled } from "./block/partition";
-import { automount, serveDisks } from "./block/serve";
 import { blockSelfTest } from "./block/selftest";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
 import { flushNetLog, startNet } from "./net/stack";
@@ -45,8 +44,6 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   print(`interrupts: a pending SPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
   for (const line of agentSelfTest()) print(line);
 } else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : __JSOS_ARCH__ === "aarch64" ? "interrupts: no GIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
-// Files, which an agent of their own has, and what they say of the system and of who there is.
-if (!waitFor(startFilesystem().then(() => Promise.all([startAccounts(), startConfig()])), 20000)) print("the filesystem didn't start");
 // The network stack takes every NIC its driver adds; DHCP configures them.
 // TCP is a protocol on it (sockets, net/socket.ts, are the apps' side).
 startNet();
@@ -56,9 +53,8 @@ startDhcp();
 // streams, aud/stream.ts, are the apps' side).
 startAudio();
 // The block layer takes every disk its driver adds (and scans it for
-// partitions); file systems read and write through it.
+// partitions); the filesystem's agent reads and writes through it.
 startBlock();
-serveDisks();
 // The buses' drivers (agent 0's), the devices' (each in an agent of its
 // own: hw/agent.ts), then the devices (ACPI, PCI, device tree) bound to them.
 registerPciHosts();
@@ -66,18 +62,19 @@ registerDrivers();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");
+// And the disks' partition tables are read.
+waitFor(partitionsSettled(), 5000);
+// Files, which an agent of their own has, and what they say of the system and of who
+// there is: the root is on what the command line (root=) says, or in memory.
+if (!waitFor(startFilesystem(bootOption("root") ?? null).then(() => Promise.all([startAccounts(), startConfig()])), 20000)) print("the filesystem didn't start");
 // And the network has its addresses (or the first try gave up).
 waitFor(dhcpSettled(), 5000);
 flushNetLog();
 flushAudioLog();
-// And the disks' partition tables are read.
-waitFor(partitionsSettled(), 5000);
 flushDiskLog();
 let blockLines: string[] = ["block: the self-test didn't finish"];
 waitFor(blockSelfTest().then((lines) => (blockLines = lines)), 2000);
 for (const line of blockLines) print(line);
-// What's on them that can be mounted is, on /mnt.
-waitFor(automount(), 5000);
 // QEMU's ramfb, when nothing gave a framebuffer (aarch64 virt by the Linux
 // protocol); limine.conf's size.
 const ramfb = startRamfb(1280, 800);

@@ -61,6 +61,25 @@ export function linked(a: Art): Art {
 // ------------------------------------------------------------ places
 
 export const DISK = ico("disk");
+export const DISC = ico("dev_cdrom");
+
+/** A light, so many pixels across. */
+function light(n: number): Surface {
+  const out = blank(n);
+  for (let y = 0; y < n; y++)
+    for (let x = 0; x < n; x++) {
+      const d = Math.hypot(x - (n - 1) / 2, y - (n - 1) / 2);
+      if (d < n / 2) out.pixels[y * n + x] = d > n / 2 - 1.3 ? 0xff004000 : x + y < n * 0.7 ? 0xff80ff80 : 0xff00c000;
+    }
+  return out;
+}
+const lit = new Map<Art, Art>();
+/** The same, with a green light on: it's mounted. */
+export function mounted(a: Art): Art {
+  let l = lit.get(a);
+  if (l === undefined) lit.set(a, (l = { ...over(a, light(10), 1, 21), small: over(a.small, light(6), 0, 10) }));
+  return l;
+}
 export const HOME = ico("home");
 
 // ------------------------------------------------------------ people

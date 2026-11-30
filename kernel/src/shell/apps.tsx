@@ -14,6 +14,7 @@ import { FileManager } from "./apps/files";
 import { Fonts } from "./apps/fonts";
 import { ImageViewer } from "./apps/imageview";
 import { InternetExplorer } from "./apps/internet-explorer";
+import { Message } from "./apps/message";
 import { Minesweeper } from "./apps/minesweeper";
 import { Monitor } from "./apps/monitor";
 import { Notepad } from "./apps/notepad";
@@ -26,7 +27,7 @@ import { Users } from "./apps/users";
 import { FOLDER, USERS } from "./art";
 import { VideoPlayer } from "./apps/video";
 import type { IconName, Surface } from "../fb";
-import { hasUserland } from "../posix/service";
+import { hasUserland } from "../fs/service";
 import { usePrograms } from "./programs";
 import type { Program } from "./programs";
 
@@ -89,6 +90,7 @@ export const APPS: App[] = [
   { id: "users", title: "Users", blurb: "Who may log on", icon: USERS, size: [480, 420], single: true, component: Users },
   { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
   { id: "wayland", title: "Wayland", blurb: "A Wayland client's window", icon: "programs", size: [640, 480], single: false, wayland: true, hidden: true, component: () => null },
+  { id: "message", title: "Message", blurb: "", icon: "help", size: [300, 100], single: false, fixed: true, hidden: true, component: Message },
   { id: "busyloop", title: "Busy Loop", blurb: "An app that hangs", icon: "programs", size: [320, 160], single: true, agent: true, hidden: true, component: BusyLoop },
   { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, agent: true, component: About },
 ];

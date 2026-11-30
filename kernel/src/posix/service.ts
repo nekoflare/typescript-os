@@ -1,10 +1,9 @@
 // The desktop's side of the POSIX agent (agent.ts): terminals for the
 // windows that show them, and the network (netservice.ts).
-import { initramfs, print } from "jsos:intrinsics";
+import { print } from "jsos:intrinsics";
 import { attach, detach, filesAgent } from "../fs/client";
 import { startFilesystem } from "../fs/service";
 import { Worker } from "../globals";
-import { powerOff, reboot } from "../hw/power";
 import { NetService } from "./netservice";
 import type { FromPosix, ToNet, ToPosix, User } from "./protocol";
 import type { FromWayland, ToWayland } from "../wayland/messages";
@@ -24,17 +23,31 @@ let waiting: ToPosix[] | null = null;
 let nextId = 1;
 const sessions = new Map<number, Events>();
 
-/** Whether the system was started with a userland to run. */
-export function hasUserland(): boolean {
-  return initramfs() !== undefined;
-}
-
 let wayland: ((m: FromWayland) => void) | null = null;
 /** What it was last told of the desktop, of who's logged on and of the system's name, for when it starts. */
 let desktop: ToWayland | null = null;
 let loggedOn: Extract<ToPosix, { type: "log-on" }> | null = null;
 let hostname = "tsos";
 let onHostname: ((name: string) => void) | null = null;
+
+let onShutdown: ((restart: boolean) => void) | null = null;
+/** Programs may end the system: `f` does. */
+export function whenShutdown(f: (restart: boolean) => void): void {
+  onShutdown = f;
+}
+let stopped: (() => void) | null = null;
+/** Every program ends, and what they had of files is given back. */
+export async function stopPrograms(): Promise<void> {
+  const w = worker;
+  if (w === null) return;
+  await new Promise<void>((resolve) => {
+    stopped = resolve;
+    post({ type: "stop" });
+  });
+  worker = null;
+  w.terminate();
+  detach(w.agent);
+}
 
 function post(m: ToPosix): void {
   if (waiting !== null) waiting.push(m);
@@ -74,7 +87,8 @@ function start(): void {
   w.onmessage = (e: MessageEvent<FromPosix>) => {
     const m = e.data;
     if (m.type === "log") print(`posix: ${m.line}`);
-    else if (m.type === "shutdown") m.restart ? reboot() : powerOff();
+    else if (m.type === "shutdown") onShutdown?.(m.restart);
+    else if (m.type === "stopped") stopped?.();
     else if (m.type === "hostname") onHostname?.((hostname = m.name));
     else if (m.type === "output") sessions.get(m.id)?.onOutput(m.data);
     else if (m.type === "exit") sessions.get(m.id)?.onExit(m.message);

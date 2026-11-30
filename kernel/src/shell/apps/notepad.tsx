@@ -770,16 +770,13 @@ function FindDialog({ area, find, setFind, onFind, onClose }: { area: { w: numbe
 
 function AboutNotepad({ onClose }: { onClose: () => void }) {
   return (
-    <Dialog title="About Notepad" area={{ w: 0, h: 0 }} width={360} height={200} onClose={onClose} onEnter={onClose} testID="notepad-about">
+    <Dialog title="About Notepad" area={{ w: 0, h: 0 }} width={360} height={160} onClose={onClose} onEnter={onClose} testID="notepad-about">
       <View style={{ flexDirection: "row", gap: 14, flexGrow: 1 }}>
         <View style={{ width: 32, height: 32, icon: "notepad" }} />
         <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>Notepad</Text>
           <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
           <Text style={{ fontSize: FONT }}>Written in TypeScript, compiled ahead of time to {ARCH_NAME} by jsosc.</Text>
-          <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
-          <View style={{ height: 1, backgroundColor: WHITE, marginBottom: 6 }} />
-          <Text style={{ fontSize: FONT }}>Files are kept in memory until shutdown: there is no disk yet.</Text>
         </View>
       </View>
       <View style={{ alignItems: "end" }}>

@@ -7,7 +7,7 @@ import { FsError } from "./errors";
 import type { Code } from "./errors";
 import { basename, dirname, join, toBytes, toText } from "./names";
 import { ATTACH, BLOCK, DETACH, NOTICE, OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_TRUNCATE, REQUEST, RESPONSE, TIME_OMIT, unpack } from "./protocol";
-import type { Attach, MountInfo, Notice, Space, Stat } from "./protocol";
+import type { Device, Attach, MountInfo, Notice, Space, Stat } from "./protocol";
 import type { Client, CallName, FileServer } from "./server";
 import type { Credentials } from "./vnode";
 
@@ -21,7 +21,7 @@ const S_IFIFO = 0o010000;
 const CHUNK = 256 * 1024;
 
 type Args<K extends CallName> = FileServer[K] extends (c: Client, ...a: infer A) => unknown ? A : never;
-type Result<K extends CallName> = FileServer[K] extends (c: Client, ...a: never[]) => infer R ? R : never;
+type Result<K extends CallName> = FileServer[K] extends (c: Client, ...a: never[]) => infer R ? Awaited<R> : never;
 
 // ------------------------------------------------------------ asking
 
@@ -227,6 +227,23 @@ export class Files {
   }
   async sync(): Promise<void> {
     await call("", "sync");
+  }
+  /** The power's about to go: everything's written, and nothing can be any more. What couldn't be, and why. */
+  end(): Promise<string[]> {
+    return call("", "end");
+  }
+  /** The disks and partitions there are, and what's on them. */
+  async devices(): Promise<Device[]> {
+    return (await call("", "devices")).map((d) => ({ ...d, label: toText(d.label), mounted: d.mounted === null ? null : toText(d.mounted) }));
+  }
+  /** Calls `f` when that changes, until the function it gives is called. */
+  async watchDevices(f: () => void): Promise<() => void> {
+    const key = nextId++;
+    watches.set(key, f);
+    await call("", "watchDevices", key);
+    return () => {
+      if (watches.delete(key)) void call("", "unwatch", key).catch(() => {});
+    };
   }
 
   /** Calls `f` when something about what's there changes (and, of a directory, about what's in it), until the function it gives is called. */

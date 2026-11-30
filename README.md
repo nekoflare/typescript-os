@@ -24,35 +24,33 @@ to native code through LLVM IR.
     clang -O2 -march=x86-64-v3 out.ll ../runtime/src/ops.c ../runtime/src/jsstring.c ../runtime/src/object.c ../runtime/src/function.c ../runtime/src/builtins.c ../runtime/src/map.c ../runtime/src/exception.c ../runtime/src/symbol.c ../runtime/src/math.c ../runtime/src/regexp.c ../runtime/src/iterator.c ../runtime/src/number.c ../runtime/src/numparse.c ../runtime/src/jsmath.c ../runtime/src/global.c ../runtime/src/typedarray.c ../runtime/src/gc.c ../runtime/src/host.c -o out
     cargo test          # runs tests/cases/*.js (also on aarch64 and riscv64, with qemu-user), tests/errors/*.js, runtime/tests/*.c, tests/posix/ and boots the kernel
 
-The kernel (needs clang, ld.lld, xorriso, curl and QEMU with KVM on an x86-64-v3 host; the first build downloads Limine's binary release into `kernel/build/`):
+The kernel (needs clang, ld.lld, sfdisk, mtools, mke2fs (e2fsprogs 1.47.1 or later, with libarchive), curl and QEMU with KVM on an x86-64-v3 host; the first build downloads Limine's binary release into `kernel/build/`):
 
     cd kernel
     npm install         # tsc, esbuild and the npm packages the kernel uses
-    make run            # build build/jsos.iso and boot the desktop (keyboard and mouse), serial on stdio
-    make run INITRAMFS= # the same without the userland, if it was built (below)
+    make run            # build the disk image and boot the desktop (keyboard and mouse), serial on stdio
+    make run ROOTFS=    # the same without the userland, if it was built (below)
+    make run UEFI=yes   # with UEFI firmware (OVMF) rather than BIOS; DISKS=usb boots from a USB stick
+    make new-image      # the image as it was at first: what's done in it stays otherwise
     make test           # boot headless and compare the serial output with test.expected
     make cases          # boot each tests/cases/*.js as its own kernel (build/cases/NAME.serial)
     make fstest         # random operations on FAT and ext2 images, checked by fsck.fat and e2fsck
     make perf           # profile the scripted session (tools/profile.py)
 
-Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`): `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint).
+The image (`build/jsos-rootfs.img`; `build/jsos.img` without the userland) is a whole disk: an MBR, a FAT partition with Limine and the kernel, which BIOS and UEFI both boot, and the root, an ext2 one. Written to a disk or a USB stick (`dd if=build/jsos-rootfs.img of=/dev/... bs=4M`) it's a system that runs from there, and keeps what's done in it. `make` puts a new kernel in it, and makes it anew when the userland's archive is another (the old one stays, as `.old`).
 
-The userland (bash, coreutils, nano, vim, make, GTK 3, ... as riscv64 programs, which the kernel emulates) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, mlibc) and takes about half an hour:
+Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `PARTUUID=...`, `UUID=...`, `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint).
+
+The userland (bash, coreutils, nano, vim, GCC, make, GTK 3, ... as riscv64 programs, which the kernel emulates) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, mlibc) and takes about half an hour:
 
     mkdir -p ports/build-riscv64 && cd ports/build-riscv64
-    ../build-support/mkinitramfs.sh # makes initramfs.tar (about 175 MB)
-    cd ../../kernel && make run     # puts it in the ISO (2560 MB of memory): Ctrl+Alt+B, or the icon, opens Bash
+    ../build-support/mkrootfs.sh    # makes rootfs.tar (about 770 MB)
+    cd ../../kernel && make run     # an image of it (with 2 GB of memory): Ctrl+Alt+B, or the icon, opens Bash
                                     # (gtk3-demo, weston-terminal, ...: in the Start menu, too)
 
 The system starts with a logon screen: `root` and `user`, neither with a password at first. Users (in the Start menu) adds, changes and removes accounts and sets passwords; they're the ones in `/etc/passwd`, `/etc/shadow` and `/etc/group`, so `useradd`, `passwd` and so on do the same. Whoever is logged on is who programs run as; "Bash (Administrator)" is root's, for whoever knows root's password once there is one. `-fw_cfg name=opt/jsos/logon,string=user` logs on without asking.
 
-There's one filesystem (`kernel/src/fs/`), which an agent of its own has, for the desktop's apps (Files, Notepad, Paint, Terminal, ...) and the POSIX programs alike: paths, mounts, owners and permissions are POSIX's. The root is in memory (tmpfs), and gone at power off; FAT volumes on disks are mounted on `/mnt/sda1` and so on. `kernel/src/fs/driver.ts` says how to add other kinds.
-
-The default image has no compiler. One with GCC and binutils (about 350 MB, and some seconds more at boot), beside it:
-
-    cd ports/build-riscv64
-    IMAGE=initramfs-gcc.tar PKGS_TO_INSTALL="bc cmatrix fastfetch gcc lua m4 make nyancat tree vim" ../build-support/mkinitramfs.sh
-    cd ../../kernel && make run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar
+There's one filesystem (`kernel/src/fs/`), which an agent of its own has, for the desktop's apps (Files, Notepad, Paint, Terminal, ...) and the POSIX programs alike: paths, mounts, owners and permissions are POSIX's. The root is the image's ext2 partition (in memory, without one). Other partitions with a filesystem it knows (ext2, FAT) have icons on the desktop: a double click mounts one, on `/mnt/sda1` and so on, as whoever is logged on, until they log off. `kernel/src/fs/driver.ts` says how to add other kinds.
 
 `ports/README.md` says how to build, change and try single packages.
 

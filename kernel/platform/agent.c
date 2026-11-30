@@ -404,7 +404,8 @@ int jsos_agents_quiet(void) {
 // moves it from timer to timer. Workers then keep their timers on it too,
 // so they fire in the same order every run: a worker waiting for one is
 // idle (jsos_agents_quiet), says when it's due, and moving the clock past
-// that wakes it.
+// that wakes it. One that waited for another clock when this one began is
+// woken then, to look again.
 static int virtual_clock;
 static int64_t virtual_now;  // µs
 
@@ -413,6 +414,9 @@ int64_t jsos_clock_now(void) { return virtual_now; }
 
 void jsos_clock_set(int64_t now) {
   uint64_t flags = jsos_irq_save();
+  if (!virtual_clock)
+    for (agent *a = agents; a; a = a->next)
+      if (a->state == WAITING && a->wake_at) wake(a);
   virtual_clock = 1;
   if (now > virtual_now) virtual_now = now;
   for (agent *a = agents; a; a = a->next)

@@ -1,13 +1,13 @@
 #!/bin/sh
 
 # Builds the packages named in $PKGS_TO_INSTALL (base is implied; "*" is all)
-# and packs a root file system of them as $IMAGE (initramfs.tar), which the
-# kernel's Makefile puts in the ISO. Run it in the build directory.
+# and packs a root file system of them as $IMAGE (rootfs.tar), which the
+# kernel's Makefile makes its disk image of. Run it in the build directory.
 
 set -e
 
-: "${PKGS_TO_INSTALL=bc cmatrix fastfetch gtk3 lua m4 make nyancat os-test tree vim weston}"
-: "${IMAGE=initramfs.tar}"
+: "${PKGS_TO_INSTALL=bc cmatrix fastfetch gcc gtk3 lua m4 make nyancat os-test tree vim weston}"
+: "${IMAGE=rootfs.tar}"
 
 script_dir="$(dirname "$0")"
 test -z "${script_dir}" && script_dir=.
@@ -66,65 +66,18 @@ as_root chmod 750 sysroot/root
 as_root chmod 1777 sysroot/tmp sysroot/var/spool/mail
 as_root chmod 710 sysroot/home/user
 
-trap 'rm -f initramfs.tar.tmp exclude.tmp' EXIT HUP INT TERM
+trap 'rm -f rootfs.tar.tmp' EXIT HUP INT TERM
 
-# It all stays in memory, so without what nothing there reads: translations,
-# what man and Perl would, every terminal but the ones somebody may have, what
-# the same zone's file is twice.
-cat >exclude.tmp <<'EOF'
-./var/db/xbps
-./usr/lib/gcc/*/*/plugin
-./usr/bin/lto-dump
-./usr/share/doc
-./usr/share/locale
-./usr/share/info
-./usr/share/man
-./usr/share/texi2any
-./usr/share/texinfo
-./usr/bin/makeinfo
-./usr/bin/pod2texi
-./usr/bin/texi2any
-./usr/bin/texi2dvi
-./usr/bin/texi2pdf
-./usr/bin/texindex
-./usr/bin/pdftexi2dvi
-./usr/share/vim/*/lang/*
-./usr/share/zoneinfo/posix
-./usr/share/zoneinfo/right
-EOF
-
-( cd sysroot && find usr/share/terminfo ! -type d | grep -Ev \
-    '/(ansi|dumb|linux|screen|screen-256color|tmux|tmux-256color|vt100|vt102|vt220|xterm|xterm-16color|xterm-256color|xterm-color)$' \
-    | sed 's|^|./|' ) >>exclude.tmp
-
-if ! [ -e sysroot/usr/bin/gcc ]; then
-    cat >>exclude.tmp <<'EOF'
-./usr/include
-./usr/lib/gcc
-./usr/lib/pkgconfig
-./usr/lib/*.a
-./usr/lib/*.o
-./usr/lib/*.modules.json
-./usr/share/aclocal
-./usr/share/os-test/include
-./usr/share/os-test/namespace
-./usr/share/os-test/out
-./usr/share/pkgconfig
-EOF
-fi
-
-# The same sysroot yields the same archive.
-as_root tar --create --file=initramfs.tar.tmp --directory=sysroot \
+# The same packages yield the same archive (what XBPS notes of them has dates).
+as_root tar --create --file=rootfs.tar.tmp --directory=sysroot \
     --format=pax --pax-option=delete=atime,delete=ctime,exthdr.name=%d/PaxHeaders/%f \
     --sort=name --mtime=@0 --numeric-owner --owner=0 --group=0 \
-    --anchored --wildcards --no-wildcards-match-slash \
-    --exclude-from=exclude.tmp --exclude=./home/user .
-as_root tar --append --file=initramfs.tar.tmp --directory=sysroot \
+    --anchored --exclude=./var/db/xbps --exclude=./home/user .
+as_root tar --append --file=rootfs.tar.tmp --directory=sysroot \
     --format=pax --pax-option=delete=atime,delete=ctime,exthdr.name=%d/PaxHeaders/%f \
     --sort=name --mtime=@0 --numeric-owner --owner=1000 --group=1000 \
     ./home/user
-mv initramfs.tar.tmp "${IMAGE}"
-rm -f exclude.tmp
+mv rootfs.tar.tmp "${IMAGE}"
 trap - EXIT HUP INT TERM
 
 ls -l "${IMAGE}"

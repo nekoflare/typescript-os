@@ -12,6 +12,8 @@ export type ToPosix =
   /** Somebody's session begins; it's over. */
   | { type: "log-on"; session: number; user: User }
   | { type: "log-off" }
+  /** Everything ends: answered by stopped. */
+  | { type: "stop" }
   | { type: "hostname"; name: string }
   /** A terminal with somebody's shell, or with a program: its path, and argv. */
   | { type: "open"; id: number; rows: number; cols: number; user: User; argv?: string[]; cwd?: string }
@@ -31,6 +33,7 @@ export type FromPosix =
   | { type: "exit"; id: number; message: string }
   | { type: "log"; line: string }
   | { type: "shutdown"; restart: boolean }
+  | { type: "stopped" }
   /** A program has given the system another name. */
   | { type: "hostname"; name: string }
   | FromWayland

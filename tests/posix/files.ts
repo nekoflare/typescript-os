@@ -196,7 +196,7 @@ async function call(s: FileServer, c: Client, name: string, ...args: unknown[]):
 
 export async function filesTest(memory: Uint8Array): Promise<void> {
   const disk = new Disk();
-  const s = startFiles({ memory, initramfs: null, clock: () => 1000, device: (source) => (source === "disk0" ? disk : null) });
+  const s = await startFiles({ memory: () => memory, root: null, clock: () => 1000, device: (source) => (source === "disk0" ? disk : null) });
   const heard: string[] = [];
   const c = s.connect(null, (n) => void heard.push(n.type === "watch" ? `watch ${n.key}` : `${n.type}`));
   const user = s.connect(USER, () => {});

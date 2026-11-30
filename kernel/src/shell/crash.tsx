@@ -10,7 +10,7 @@ import { print } from "jsos:intrinsics";
 import { Text, View, forceCursor } from "../react-fb";
 import type { KeyEvent } from "../react-fb";
 import { clearInterval, setInterval, setUncaughtHandler } from "../globals";
-import { reboot } from "../hw/power";
+import { shutDown } from "../shutdown";
 import { newSurface } from "../fb";
 import type { Cursor } from "../fb";
 
@@ -51,7 +51,7 @@ export function ErrorScreen({ error, width, height, onContinue }: { error: unkno
     return () => forceCursor(null);
   }, []);
   const onKeyDown = (e: KeyEvent) => {
-    if (e.ctrlKey && e.altKey && (e.key === "Delete" || e.code === "Delete" || e.code === "NumpadDecimal")) reboot();
+    if (e.ctrlKey && e.altKey && (e.key === "Delete" || e.code === "Delete" || e.code === "NumpadDecimal")) shutDown(true);
     // Ctrl and Alt on their way to Del don't count as "any key".
     else if (!MODIFIERS.has(e.key)) onContinue();
   };

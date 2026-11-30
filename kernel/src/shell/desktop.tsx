@@ -12,17 +12,18 @@ import { PALETTES, ThemeContext, mix, rootTextStyle, themeState as stateOf, useC
 import type { Theme } from "./theme";
 import { EndDialog } from "./logon";
 import type { End } from "./logon";
-import { keepTheme, sessionTheme } from "./settings";
+import { keepTheme, loadSettings, saveSettings, sessionTheme } from "./settings";
 import { usePrograms } from "./programs";
 import { currentUser, useSession } from "../session";
 import { useHostname } from "../config";
 import { AppIcon, Button } from "./ui";
 import { Dropdown, MENU_TEXT, itemTop } from "./apps/paint/widgets";
 import type { MenuItem as DropItem } from "./apps/paint/widgets";
-import { KEYS } from "./art";
+import { DISC, DISK, KEYS, mounted } from "./art";
+import type { Art } from "./art";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "../store";
-import { hasUserland } from "../posix/service";
+import { hasUserland } from "../fs/service";
 import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
 import type { IconName, Surface } from "../fb";
@@ -34,12 +35,14 @@ import { systemSound } from "../aud/sounds";
 import { askToClose, dismissPopup } from "./agent-app";
 import { Tray, TrayFlyout } from "./tray";
 import { patternSurface } from "./patterns";
-import { loadSettings, saveSettings } from "./disk-settings";
 import { useDesktopFolder } from "./desktop-folder";
 import type { DeskFile } from "./desktop-folder";
 import { artOf, kindOf, looksLikeText } from "./filetypes";
 import { sessionFiles } from "../session";
+import { mountDrive, unmountDrive, useDrives } from "../drives";
+import type { Device } from "../fs/protocol";
 import { runArg } from "./apps/bash";
+import { showError } from "./apps/message";
 
 /** Whether the focus is in top-level window `id` or a window it owns (its taskbar button looks pressed). */
 function groupFocused(s: WMState, id: number): boolean {
@@ -56,9 +59,9 @@ export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TA
 
 // Icons sit on a grid of cells, filled down then across. Dragging drops the
 // selected icons the same number of cells on (icons in their way take the
-// cells they left); where each is goes to the disk (JSOS/desktop.json), by
-// cell, so it stays put across boots and either look. An icon without a
-// cell (new, or off a smaller screen) takes the first free one.
+// cells they left); where each is is kept (settings.ts), by cell, so it stays
+// put across boots and either look. An icon without a cell (new, or off a
+// smaller screen) takes the first free one.
 
 /** The grid: its top left and a cell's size. */
 const gridOf = (classic: boolean) => (classic ? { x0: 4, y0: 6, w: 96, h: 70 } : { x0: 14, y0: 14, w: 94, h: 78 });
@@ -126,6 +129,8 @@ type IconEvents = {
   dragging: (id: string, dx: number, dy: number) => void;
   drop: (id: string, dx: number, dy: number) => void;
   open: (id: string) => void;
+  /** A right click on it. */
+  context: (id: string, x: number, y: number) => void;
   /** Where each icon's box is drawn, for nudging it along with a drag. */
   boxes: Map<string, unknown>;
 };
@@ -144,6 +149,7 @@ function DesktopIcon({ id, title, icon, thumb, x, y, selected, focused, on }: Ic
       e.stopPropagation();
       dragged.current = false;
       on.press(id, e);
+      if (e.button === 2) on.context(id, e.x, e.y);
       if (e.button === 0) drag.current = { mx: e.x, my: e.y, dx: 0, dy: 0, moved: false };
     },
     onMouseMove: (e: PointerEvent) => {
@@ -657,6 +663,30 @@ function openDeskFile(wm: WM, { name, path, entry }: DeskFile): void {
   }
 }
 
+/** A drive's icon double-clicked: it's mounted, if it isn't, and shown. */
+async function openDrive(wm: WM, d: Device): Promise<void> {
+  try {
+    const place = await mountDrive(d);
+    log("shell", `opens ${place}`);
+    wm.open("files", place);
+  } catch (e) {
+    showError(wm, driveTitle(d), `${driveTitle(d)} can't be opened.\n${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+async function closeDrive(wm: WM, d: Device): Promise<void> {
+  try {
+    await unmountDrive(d);
+    log("shell", `${d.name} unmounted`);
+  } catch (e) {
+    showError(wm, driveTitle(d), `${driveTitle(d)} can't be unmounted.\n${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+const driveTitle = (d: Device): string => d.label || d.name;
+const driveArt = (d: Device): Art => {
+  const art = d.name.startsWith("sr") ? DISC : DISK;
+  return d.mounted === null ? art : mounted(art);
+};
+
 // ---- The shell ----
 
 export type ShellProps = {
@@ -690,6 +720,8 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   /** The desktop's right-click menu: where it is, and the item whose submenu is open. */
   const [deskMenu, setDeskMenu] = useState<{ x: number; y: number } | null>(null);
   const [deskSub, setDeskSub] = useState(-1);
+  /** A drive's: whose, and where. */
+  const [driveMenu, setDriveMenu] = useState<{ name: string; x: number; y: number } | null>(null);
   const [deskW, setDeskW] = useState(0);
   const [tray, setTray] = useState<string | null>(null);
   // Windows 98's startup sound, once the desktop is up.
@@ -699,9 +731,10 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [focusIcon, setFocusIcon] = useState<string | null>(null);
   const anchor = useRef<string | null>(null);
   const iconBoxes = useRef(new Map<string, unknown>()).current;
-  // What's in the disk's Desktop folder (/mnt/sda1/Desktop), as icons; pictures show themselves.
+  // What's in the Desktop folder (~/Desktop), as icons; pictures show themselves.
   const deskFiles = useDesktopFolder();
-  // Where the desktop's icons are, as saved (once read from the disk).
+  const drives = useDrives((s) => s.drives);
+  // Where the desktop's icons are, as saved (once read).
   const [savedIcons, setSavedIcons] = useState<Layout | null>(null);
   /** Auto Arrange: the icons always packed from the top left, in the order they are in. */
   const [auto, setAuto] = useState(false);
@@ -792,7 +825,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
 
   const themeState = useMemo(() => stateOf(theme, setTheme), [theme]);
 
-  // The desktop's icons: apps, 3D Pipes, the image files; laid out on this screen's grid.
+  // The desktop's icons: apps, 3D Pipes, what's on the disks, files; laid out on this screen's grid.
   type DeskIcon = { id: string; title: string; icon: IconName | Surface; thumb?: Surface; open: () => void };
   const icons: DeskIcon[] = [
     ...SHOWN_APPS()
@@ -807,6 +840,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         setSaver("pipes");
       },
     },
+    ...drives.map((d) => ({ id: `drive-${d.name}`, title: driveTitle(d), icon: driveArt(d), open: () => void openDrive(wm, d) })),
     ...deskFiles.map((f) => ({ id: `file-${f.name}`, title: f.name, icon: artOf(f.entry), thumb: f.thumb, open: () => openDeskFile(wm, f) })),
   ];
   const ids = icons.map((i) => i.id);
@@ -834,7 +868,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     const [x, y] = [titleOf(a).toLowerCase(), titleOf(b).toLowerCase()];
     return x < y ? -1 : x > y ? 1 : 0;
   };
-  const typeRank = (id: string) => (id.startsWith("file-") ? 2 : id === "pipes" ? 1 : 0);
+  const typeRank = (id: string) => (id.startsWith("file-") ? 3 : id.startsWith("drive-") ? 2 : id === "pipes" ? 1 : 0);
   /**
    * The selected icons dropped (`id` the one dragged, by `dx`, `dy`): each
    * moves by the same number of cells, as near the drop as keeps them all on
@@ -897,6 +931,12 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     },
     drop: dropIcons,
     open: (id) => icons.find((i) => i.id === id)?.open(),
+    context: (id, x, y) => {
+      setMenuOpen(false);
+      setTray(null);
+      setDeskMenu(null);
+      setDriveMenu(id.startsWith("drive-") ? { name: id.slice(6), x, y } : null);
+    },
     boxes: iconBoxes,
   };
 
@@ -949,9 +989,24 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     if (it.onClick) it.onClick();
   };
 
+  // A drive's.
+  const drive = driveMenu === null ? undefined : drives.find((d) => d.name === driveMenu.name);
+  const DRIVE_MENU: DropItem[] =
+    drive === undefined
+      ? []
+      : [
+          { label: "&Open", testID: "drive-open", onClick: () => void openDrive(wm, drive) },
+          { separator: true, label: "" },
+          drive.mounted === null
+            ? { label: "&Mount", testID: "drive-mount", onClick: () => void mountDrive(drive).catch((e: unknown) => showError(wm, driveTitle(drive), `${driveTitle(drive)} can't be mounted.\n${e instanceof Error ? e.message : String(e)}`)) }
+            : { label: "Un&mount", testID: "drive-unmount", onClick: () => void closeDrive(wm, drive) },
+        ];
+  const driveH = itemTop(DRIVE_MENU, DRIVE_MENU.length) + 3;
+
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
     if (e.key === "Escape" && deskMenu !== null) setDeskMenu(null);
+    else if (e.key === "Escape" && driveMenu !== null) setDriveMenu(null);
     else if (e.key === "Escape" && menuOpen) setMenuOpen(false);
     else if (e.key === "Meta" || (e.ctrlKey && e.code === "Space")) setMenuOpen((o) => !o);
     else if (e.ctrlKey && e.altKey && e.code === "KeyT") wm.open("terminal");
@@ -972,6 +1027,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
             setMenuOpen(false);
             setTray(null);
             setDeskMenu(null);
+            setDriveMenu(null);
           }}
           onKeyDown={onKeyDown}
           onMouseDownCapture={pressed}
@@ -1007,6 +1063,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
               onContext={(x, y) => {
                 setMenuOpen(false);
                 setTray(null);
+                setDriveMenu(null);
                 setDeskSub(-1);
                 setDeskMenu({ x, y });
               }}
@@ -1066,6 +1123,18 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                 );
               })()}
             </>
+          ) : null}
+          {driveMenu !== null && drive !== undefined ? (
+            <View testID="drive-menu" style={{ position: "absolute", left: Math.max(0, Math.min(driveMenu.x, width - 120)), top: Math.max(0, Math.min(driveMenu.y, height - driveH)), ...MENU_TEXT }}>
+              <Dropdown
+                items={DRIVE_MENU}
+                onPick={(it) => {
+                  setDriveMenu(null);
+                  it.onClick?.();
+                }}
+                onHelp={() => {}}
+              />
+            </View>
           ) : null}
           {ending !== null ? (
             <EndDialog

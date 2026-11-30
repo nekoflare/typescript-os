@@ -437,7 +437,7 @@ export const FILE_COMMANDS: Record<string, Command> = {
   mount: help("what's mounted; mount -t tmpfs tmpfs /mnt [-o ro,mode=755]", async (a, c) => {
     const files = sessionFiles();
     if (a.length === 0) {
-      for (const m of await files.mounts()) c.out(`${m.source} on ${m.path} type ${m.type} (${[m.readOnly ? "ro" : "rw", ...(m.noSuid ? ["nosuid"] : [])].join(",")})`);
+      for (const m of await files.mounts()) c.out(`${m.source} on ${m.path} type ${m.type} (${[m.readOnly ? "ro" : "rw", ...(m.noSuid ? ["nosuid"] : []), ...(m.noDev ? ["nodev"] : [])].join(",")})`);
       return;
     }
     let type = "";

@@ -118,7 +118,6 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("execMemory", 1),
     ("execSync", 3),
     ("execCall", 4),
-    ("initramfs", 0),
     ("dmaBarrier", 0),
     ("irqController", 1),
     ("irqLevel", 3),

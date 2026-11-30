@@ -13,7 +13,7 @@ import type { Entry, Job } from "../../fs/client";
 import type { MountInfo, Stat } from "../../fs/protocol";
 import { Text, View } from "../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../react-fb";
-import { hasUserland } from "../../posix/service";
+import { hasUserland } from "../../fs/service";
 import { currentUser, sessionFiles } from "../../session";
 import { contentOrigin, useAudioSession } from "../agent-app";
 import type { AppProps } from "../apps";

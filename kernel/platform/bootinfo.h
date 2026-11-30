@@ -44,9 +44,9 @@ struct jsos_boot_info {
   // Physical addresses, 0 when there is none.
   uint64_t rsdp;  // ACPI
   uint64_t dtb;   // the flattened device tree
-  // The initramfs (userland's root file system, a tar archive), in the
-  // direct map; size 0 without one.
-  uint64_t initramfs_phys, initramfs_size;
+  // The command line (limine.conf's, or the device tree's /chosen bootargs):
+  // words "name=value", where bootOption looks after QEMU's fw_cfg.
+  char cmdline[1024];
   // Where the kernel is: linked at kernel_virt, loaded at kernel_phys.
   uint64_t kernel_phys, kernel_virt;
   // A linear framebuffer, mapped at phys + hhdm (phys 0: none).
@@ -63,5 +63,10 @@ struct jsos_boot_info {
 };
 
 extern struct jsos_boot_info jsos_boot;
+
+// Keeps a command line (at most so many bytes; as much as fits).
+void jsos_boot_set_cmdline(const char *s, uint64_t max);
+// The value of the command line's word "name=...": its length, or -1 without one.
+int jsos_boot_cmdline_value(const char *name, const char **value);
 
 #endif

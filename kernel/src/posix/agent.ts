@@ -181,6 +181,11 @@ function receive(m: Exclude<ToPosix, Start>): void {
       return logOn(m.session, m.user);
     case "log-off":
       return logOff();
+    case "stop":
+      return posix.end(() => {
+        port.flush();
+        send({ type: "stopped" });
+      });
     case "hostname":
       posix.kernel.hostname = m.name;
       return;

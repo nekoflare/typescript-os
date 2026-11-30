@@ -18,7 +18,7 @@ export type Listing = { parent: number; portal: string | null; names: string[]; 
 export type Entries = { path: string; names: string[]; stats: PackedStat[]; targets: string[]; leads: number[] };
 /** Room on a filesystem, in pages. */
 export type Space = { dev: number; type: string; readOnly: boolean; noSuid: boolean; total: number; free: number; available: number; files: number; filesFree: number };
-export type MountInfo = Space & { path: string; source: string };
+export type MountInfo = Space & { path: string; source: string; noDev: boolean };
 
 /** How a file is opened. */
 export const OPEN_READ = 1;
@@ -70,6 +70,41 @@ export const BLOCK_DONE = 26;
 export const TRY = 27;
 export const READY = 28;
 
-export type DiskInfo = { name: string; sectorSize: number; sectors: number; readOnly: boolean; gone?: boolean };
+/** From who started it, once: what the root filesystem is on, as `root=` says it (null: nothing, it's in memory). The disks there are were told of. */
+export const BOOT = 29;
+
+export type DiskInfo = {
+  name: string;
+  sectorSize: number;
+  sectors: number;
+  readOnly: boolean;
+  /** A partition's identity, as its table has it ("54534f53-02"), or "". */
+  partUuid: string;
+  /** It's in partitions: there's nothing on it by itself. */
+  parted: boolean;
+  /** What it is, for people. */
+  description: string;
+  /** Its media come and go. */
+  removable: boolean;
+  /** The disk it's a partition of, or itself. */
+  disk: string;
+  gone?: boolean;
+};
+/** A disk, or a partition of one, and what's on it. */
+export type Device = {
+  name: string;
+  size: number;
+  readOnly: boolean;
+  removable: boolean;
+  disk: string;
+  description: string;
+  /** The filesystem's driver (null: nothing known), whether files have no owners there, and what it calls itself. */
+  type: string | null;
+  ownerless: boolean;
+  label: string;
+  uuid: string;
+  /** Where it's mounted (null: nowhere). */
+  mounted: string | null;
+};
 export type BlockRequest = [number, string, "read", number, number] | [number, string, "write", number, Uint8Array] | [number, string, "flush"];
 export type BlockAnswer = [number, "ok", Uint8Array | null] | [number, "error", string];

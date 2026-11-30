@@ -4,10 +4,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Open decisions
 
-- [ ] Where users' data is kept past power off: `/home` and `/etc` need a filesystem with owners and permissions (ext2, say), which FAT isn't. Until then, where do the desktop's icons and folder go? Now they're on the first FAT disk (`JSOS/desktop.json`, `Desktop`), one for all users, and the display's settings with them (`JSOS/display.json`)
-- [ ] Who owns a FAT disk that's mounted as it's found: everybody (now: dmask 000, fmask 111, and chmod only keeps whether a file can be written), or who's logged on (uid=), as desktops do?
-- [ ] A dirty FAT volume is only noted: is an fsck (or read-only until checked) wanted?
-- [ ] GCC in the default image: it was to wait for a disk driver, and there is one, but FAT can't hold it (no symlinks), and in an initramfs it makes the image 377 MB and the boot 7.5 s longer. Without lto1, libstdc++.a and os-test it would be about 110 MB less; a compressed archive (which the kernel would have to decompress) would be faster still
+- [ ] A FAT or ext2 filesystem that wasn't unmounted (the root, after a power cut) is only noted: is an fsck (or read-only until checked) wanted?
 - [ ] Icons: they're Microsoft's artwork, fine for a hobby desktop but not for anything distributed; only the ones the shell uses are embedded, by name in two lists (`ICON_FILES` in fb.c, `ICONS` in fb.ts) that must agree
 
 ## Compiler: language features
@@ -175,17 +172,17 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Storage
 
-- [ ] Shutting down and restarting don't end the session first (`shell/index.tsx`: `powerOff` directly), so a program that uses a disk keeps it from being unmounted, and FAT stays marked dirty
 - [ ] FAT: renaming onto a name that exists, in a full directory, can lose the old file (found by reading)
 - [ ] Block layer, left: read-ahead is synchronous (the read that triggers it waits for the whole window) and its window fixed; a partition and its disk have caches of their own (only partition tables read whole disks, directly, so they never alias yet); the cache takes sectors up to 4 KiB; a removed disk's dirty pages are lost; no merging of different callers' requests or I/O priorities; powering down from an interrupt handler or a promise job runs a nested event loop (`waitFor`) to sync
 - [ ] ATA/AHCI, left: no media polling, so a CD put into an empty drive isn't seen until something reads it; no NCQ, hotplug (PhyRdy), port multipliers or power management; one PRD entry per command (128 KiB bounce buffer) rather than scatter-gather; the error and recovery paths are only lightly tested by hand (blkdebug's injected errors land in SeaBIOS's reads first), with no self-test of them; ports are numbered `ata<n>` across controllers in the order they're found
 - [ ] Legacy IDE (skipped for now: AHCI covers the disks we need): PIIX bus-master DMA, PIO through `rep insw/outsw` intrinsics, compatibility and native modes, IRQ 14/15. `make test` gets a second image on `-device piix3-ide`
 - [ ] FAT, left: no backup boot sector when sector 0 is bad (FAT32's at 6 is only written by mkfs); no symlinks or hard links (EPERM), chown is kept in memory only (the mount's owner is what's written); a directory's vnodes are kept as long as it is (nothing trims them); no crash ordering: a sync writes data, then entries, the FAT and FSInfo, sorted by block; renaming to the same name in another case does nothing (the VFS finds the same entry); disks' sizes over 2^53 bytes, and sectors over 4 KiB, aren't handled
 - [ ] ext2, left: no check of one that wasn't unmounted (a warning only: e2fsck is the host's); no journal (ext3's that needs replaying is refused), extents or other things of ext4's; extended attributes are kept and not understood; a directory's index is dropped when it's changed; new blocks are the first free ones after the file's last (nothing is set aside for files that grow together)
-- [ ] Next: ISO 9660 for sr0; /dev/sda nodes (the source is only a name now); Doom saves
+- [ ] Next: ISO 9660 for sr0; /dev/sda nodes (the source is only a name now); Doom saves, and Minesweeper's best times
 - [ ] TRIM
+- [ ] NVMe and virtio-blk have no drivers, so a root there isn't found (`virt` machines boot from a USB stick)
 - [ ] USB storage, left: no UAS, and none of the older transports (floppies); one command at a time, of 64 KiB at the most; what goes wrong (stalls, timeouts, resets) was never met on real sticks, and only READ, WRITE and the like are sent: no START STOP UNIT (spinning down, ejecting)
-- [ ] aarch64/riscv64 `virt` machines have no AHCI by default (`-device ahci` works there); virtio-blk is the natural next driver for them, then NVMe
+- [ ] Drives on the desktop: no Eject or Format; one that's pulled out while something of it is open stays mounted until that's closed; nothing is said while one is being mounted
 
 ## Filesystem
 
@@ -196,7 +193,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] What a system call writes to a program (into pages of a file it has mapped privately, which aren't there yet) is waited for by all programs; a write to a page that has no place on a full disk is a SIGBUS
 - [ ] A call by messages takes some 40 microseconds (most of it making and reading the messages), which programs that stat a great deal notice
 - [ ] The memory for files and programs is taken whole at boot (45% of the machine's, at most 1.5 GiB; without a userland as it's needed, up to a quarter) and never given back
-- [ ] The system's own files are gone at power off (there is only FAT for disks)
 
 ## Networking
 
@@ -284,12 +280,12 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Modern look: title text sits where Windows puts it (same baseline and advances) but isn't hinted: stb_truetype has no hinter, so stems are softer than DirectWrite's, even with Segoe UI's 0.6 coverage gamma
 - [ ] Modern look: only the decorations are Windows 11's: the taskbar, start menu, desktop icons and controls are the original look's shapes in Windows' dark colors; the shadow is react-fb's, not DWM's; no light mode; measured at 96 dpi only
 - [ ] Menus: pressing on a menu's name and releasing on an item does nothing (the press is captured by the window it began in)
-- [ ] Desktop folder: no file icons without a disk (aarch64's `virt`, say), no Delete/Rename/drag-out on the desktop's file icons, sounds open their folder instead of playing, an icon's saved place is by file name (a renamed file starts over)
+- [ ] Desktop folder: no Delete/Rename/drag-out on the desktop's file icons, sounds open their folder instead of playing, an icon's saved place is by file name (a renamed file starts over)
 - [ ] Desktop icons, left: always lined up on a grid (Windows 95 drops them where they land unless Line Up Icons/Auto Arrange); no ghosted outline left at the old place while dragging, no drag onto apps or the Recycle Bin, no keyboard (arrows, Enter, Ctrl+A), no renaming; the selection doesn't turn gray when the desktop loses the focus; Shift ranges go by the icons' order, not their places; a drag in the scripted session would hang the disk's later calls (no interrupts there, so a read of the disk never finishes)
 - [ ] The desktop's right-click menu isn't exercised by the script (`desk-menu`, `desk-arrange`, `desk-properties`, ...)
 - [ ] Arrange Icons has no "by Size" or "by Date"; Line up Icons does nothing visible since icons always sit on the grid
 - [ ] Right-click menu: Paste and Paste Shortcut are never enabled (Files has a clipboard of files), New Folder and New Shortcut are grayed (the Desktop folder would be where they go)
-- [ ] No right-click menu on an icon (Open, Delete, Rename, Properties), the taskbar or windows' title bars; the menu is Win95's whatever the look; no keyboard navigation inside it; it opens on the press, not the release
+- [ ] No right-click menu on an icon but a drive's (Open, Delete, Rename, Properties), the taskbar or windows' title bars; the menu is Win95's whatever the look; no keyboard navigation inside it; it opens on the press, not the release
 - [ ] Keys a window stops (`stopPropagation`) still count as input for the screen saver, since the idle clock is `input.ts`'s `lastInput()`
 - [ ] 3D Pipes: not imitated: the teapot easter egg at joints (needs the Utah teapot's patches), the settings dialog (single/multiple pipes, joint types, flexible pipes, textures), the exact grid size, speed and colors of the original
 - [ ] Files: no drag and drop, rubber band, undo, wastebasket, search, thumbnails, or columns to resize

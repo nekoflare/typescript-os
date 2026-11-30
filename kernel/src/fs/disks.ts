@@ -3,8 +3,9 @@
 // their sectors when asked. A filesystem on one reads and writes it as a BlockDevice.
 import { postPeer } from "../globals";
 import { BLOCK } from "./protocol";
-import type { BlockAnswer, BlockRequest, DiskInfo } from "./protocol";
-import type { BlockDevice } from "./driver";
+import type { BlockAnswer, BlockRequest, Device, DiskInfo } from "./protocol";
+import { identify } from "./driver";
+import type { BlockDevice, Contents } from "./driver";
 
 /** The agent that has them. */
 const OWNER = 0;
@@ -17,11 +18,55 @@ const asked = new Map<number, { resolve(v: Uint8Array | null): void; reject(e: u
 
 export class DiskError extends Error {}
 
+/** What's on each, as far as it was looked for. */
+const found = new Map<string, Promise<Contents | null>>();
+/** Called when there's another disk, or one less. */
+let onNews: () => void = () => {};
+export function whenDisks(f: () => void): void {
+  onNews = f;
+}
+
 /** What that agent said of a disk. */
 export function diskNews(d: DiskInfo): void {
   devices.delete(d.name);
+  found.delete(d.name);
   if (d.gone) disks.delete(d.name);
   else disks.set(d.name, d);
+  onNews();
+}
+/** What's on a disk (which is looked at once). */
+function contents(d: DiskInfo): Promise<Contents | null> {
+  let f = found.get(d.name);
+  if (f === undefined) {
+    const device = diskDevice(d.name);
+    f = device === null || d.parted ? Promise.resolve(null) : identify(device).catch(() => null);
+    found.set(d.name, f);
+  }
+  return f;
+}
+/** All disks and partitions (but for disks that are in partitions), and what's on them. */
+export async function listDevices(): Promise<Omit<Device, "mounted">[]> {
+  const all = [...disks.values()].filter((d) => !d.parted);
+  return Promise.all(
+    all.map(async (d) => {
+      const c = await contents(d);
+      return {
+        name: d.name, size: d.sectors * d.sectorSize, readOnly: d.readOnly, removable: d.removable, disk: d.disk, description: d.description,
+        type: c?.type ?? null, ownerless: c?.ownerless ?? false, label: c?.label ?? "", uuid: c?.uuid ?? "",
+      };
+    }),
+  );
+}
+/** The disk that `root=` names: /dev/sda2, PARTUUID=54534f53-02, UUID=... or LABEL=...; its name, and what's on it. */
+export async function findDisk(spec: string): Promise<{ name: string; type: string } | null> {
+  const [, kind, value] = /^(PARTUUID|UUID|LABEL)=(.*)$/.exec(spec) ?? ["", "name", spec.replace(/^\/dev\//, "")];
+  for (const d of disks.values()) {
+    if (d.parted || (kind === "name" && d.name !== value) || (kind === "PARTUUID" && d.partUuid.toLowerCase() !== value.toLowerCase())) continue;
+    const c = await contents(d);
+    if (c === null || (kind === "UUID" && c.uuid.toLowerCase() !== value.toLowerCase()) || (kind === "LABEL" && c.label !== value)) continue;
+    return { name: d.name, type: c.type };
+  }
+  return null;
 }
 /** Its answer to a request. */
 export function diskAnswer([id, how, what]: BlockAnswer): void {

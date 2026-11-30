@@ -42,16 +42,19 @@ usb 1-7: QEMU USB Hub (QEMU, 0409:55aa), full speed, address 3, 1 interface
 hub 1-7: 8 ports, USB 1.1
 usb 1-7.1: QEMU USB Mouse (QEMU, 0627:0001), full speed, address 4, 1 interface
 usbhid 1-7.1:1.0: mouse (5 buttons, wheel)
+filesystem: the root is /dev/sda2 (ext2)
 eth0: Intel 82574L Gigabit Ethernet, 52:54:00:12:34:56
 eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
 hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
 hw0: QEMU hda-output, Line Out (green jack)
-sda: ATA QEMU HARDDISK, 64 MiB (131072 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
-sda: MBR: sda1 (62 MiB, FAT32 (LBA))
+sda: ATA QEMU HARDDISK, 321 MiB (657408 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
+sda: MBR: sda1 (256 MiB, EFI (FAT-12/16/32)), sda2 (64 MiB, Linux)
+sdb: ATA QEMU HARDDISK, 64 MiB (131072 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 1
+sdb: MBR: sdb1 (62 MiB, FAT32 (LBA))
 sr0: ATAPI QEMU DVD-ROM, CD/DVD, a medium is in, AHCI port 2
 ram0: MBR: ram0p1 (1 MiB, FAT32 (LBA)), ram0p5 (993 KiB, Linux), ram0p6 (993 KiB, HPFS/NTFS/exFAT)
-sda: wrote, flushed and read back 300 sectors (2 requests of at most 256)
+sdb: wrote, flushed and read back 300 sectors (2 requests of at most 256)
 sr0: read the ISO 9660 volume descriptor
 block: partition tables read (MBR with logical partitions; GPT from its backup)
 block: cache: shared reads, write-back and read-ahead intact
@@ -69,7 +72,7 @@ terminal: $ calc 2^10 + sqrt(16) * 3
 terminal: 1036
 terminal: user@tsos:~$ ls /etc
 terminal: $ ls /etc
-terminal: group     hosts  mtab        passwd       shadow  skel/
+terminal: group     hosts  mtab@       passwd       shadow  skel/
 terminal: hostname  motd   os-release  resolv.conf  shells
 terminal: user@tsos:~$ cat /etc/os-release
 terminal: $ cat /etc/os-release
@@ -110,7 +113,7 @@ script: notepad after find: Hello from the OS | ! :)
 wm: open popup #6 over Untitled - Notepad
 wm: open modal dialog About Notepad over Untitled - Notepad
 wm: close popup #6
-script: about notepad: window 354x176 at 275,214, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | Files are kept in memory until shutdown: there is no disk yet. | OK
+script: about notepad: window 354x136 at 275,234, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | OK
 wm: ding, flash About Notepad
 wm: focus Untitled - Notepad
 wm: close About Notepad
@@ -257,14 +260,23 @@ script: paint asks: Save changes to untitled? | Yes | No | Cancel
 wm: close untitled - Paint
 wm: close Paint
 script: paint closed: true
-shell: opens /mnt/sda1/Desktop/czapek.png
-wm: open Image Viewer: /mnt/sda1/Desktop/czapek.png
+wm: focus Untitled - Notepad
+wm: minimize Untitled - Notepad
+wm: focus Calculator
+wm: minimize Calculator
+shell: opens /home/user/Desktop/czapek.png
+wm: open Image Viewer: /home/user/Desktop/czapek.png
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close czapek.png - Image Viewer
-shell: opens /mnt/sda1/Desktop/qwinci.jpg
-wm: open Image Viewer: /mnt/sda1/Desktop/qwinci.jpg
+shell: opens /home/user/Desktop/qwinci.jpg
+wm: open Image Viewer: /home/user/Desktop/qwinci.jpg
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close qwinci.jpg - Image Viewer
+script: drives: sda1 TSOS_BOOT, sda2 -, sdb1 JSOS
+shell: opens /mnt/sdb1
+wm: open Files: /mnt/sdb1
+script: drive: 640x440 at 356,220
+wm: close sdb1
 wm: minimize Terminal
 wm: focus Terminal
 terminal: user@tsos:~$ whoami
@@ -275,12 +287,12 @@ terminal: $ pwd
 terminal: /home/user
 terminal: user@tsos:~$ mount
 terminal: $ mount
-terminal: tmpfs on / type tmpfs (rw)
+terminal: /dev/sda2 on / type ext2 (rw)
 terminal: tmpfs on /dev type tmpfs (rw,nosuid)
 terminal: fdescfs on /dev/fd type fdescfs (ro)
 terminal: tmpfs on /tmp type tmpfs (rw)
 terminal: tmpfs on /run type tmpfs (rw,nosuid)
-terminal: /dev/sda1 on /mnt/sda1 type vfat (rw)
+terminal: /dev/sdb1 on /mnt/sdb1 type vfat (rw,nosuid,nodev)
 terminal: user@tsos:~$ mkdir /tmp/one
 terminal: $ mkdir /tmp/one
 terminal: user@tsos:~$ echo what the terminal wrote > /tmp/one/a.txt
@@ -304,7 +316,7 @@ terminal: user@tsos:/tmp/two$ ls
 terminal: $ ls
 terminal: a.txt  link@
 wm: open Files
-script: files: 640x440 at 356,220, 0 items (and 1 hidden)
+script: files: 640x440 at 356,220, 1 item (and 1 hidden)
 files: shows /tmp/two
 script: files shows 2 items: a.txt 78x74 at 536,329, link 78x74 at 614,329
 files: renamed /tmp/two/a.txt to /tmp/two/b.txt
@@ -458,12 +470,14 @@ terminal:     RTC CMOS real-time clock [PNP0B00]
 terminal:       io 0x70 (8)
 terminal:       IRQ 8 (edge, active high)
 terminal:   00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
-terminal:     driver: ahci (AHCI 1.0, 6 ports (2 in use), 64-bit DMA, MSI)
+terminal:     driver: ahci (AHCI 1.0, 6 ports (3 in use), 64-bit DMA, MSI)
 terminal:     io 0xc060 (32)
 terminal:     mem 0xfebdd000 (4 KiB)
 terminal:     GSI 16 (level, active high, shared)
 terminal:     ata1 SATA port 0 (1.5 Gb/s)
 terminal:       ata1.00 QEMU HARDDISK [ata-disk]
+terminal:     ata2 SATA port 1 (1.5 Gb/s)
+terminal:       ata2.00 QEMU HARDDISK [ata-disk]
 terminal:     ata3 SATA port 2 (1.5 Gb/s)
 terminal:       ata3.00 QEMU DVD-ROM [atapi-cdrom]
 terminal:   00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
@@ -539,24 +553,33 @@ terminal:   serial 89126-0000:00:03.0-3.1
 terminal:   configuration 1 (current): 100 mA, remote wakeup
 terminal:     interface 0: Human Interface Device (boot mouse), 1 class descriptor
 terminal:       EP 1 IN interrupt, 4 bytes, interval 10
-terminal: user@tsos:/tmp/two$ lsblk sda
-terminal: $ lsblk sda
-terminal: NAME     SIZE RO TYPE DESCRIPTION
-terminal: sda    64 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
-terminal: `-sda1 62 MiB  0 part FAT32 (LBA), partition 1 of sda
-terminal: user@tsos:/tmp/two$ mkdir "/mnt/sda1/My Documents"
-terminal: $ mkdir "/mnt/sda1/My Documents"
-terminal: user@tsos:/tmp/two$ echo written by JSOS > "/mnt/sda1/My Documents/A long file name.txt"
-terminal: $ echo written by JSOS > "/mnt/sda1/My Documents/A long file name.txt"
-terminal: user@tsos:/tmp/two$ echo short > /mnt/sda1/readme.txt
-terminal: $ echo short > /mnt/sda1/readme.txt
-terminal: user@tsos:/tmp/two$ mv /mnt/sda1/readme.txt "/mnt/sda1/my documents/Read Me.txt"
-terminal: $ mv /mnt/sda1/readme.txt "/mnt/sda1/my documents/Read Me.txt"
-terminal: user@tsos:/tmp/two$ ls /mnt/sda1/MYDOCU~1
-terminal: $ ls /mnt/sda1/MYDOCU~1
+terminal: user@tsos:/tmp/two$ lsblk
+terminal: $ lsblk
+terminal: NAME      SIZE RO TYPE DESCRIPTION
+terminal: sda    321 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
+terminal: |-sda1 256 MiB  0 part EFI (FAT-12/16/32), partition 1 of sda
+terminal: `-sda2  64 MiB  0 part Linux, partition 2 of sda
+terminal: sdb     64 MiB  0 disk ATA QEMU HARDDISK, AHCI port 1
+terminal: `-sdb1  62 MiB  0 part FAT32 (LBA), partition 1 of sdb
+terminal: sr0      1 MiB  1 rom  ATAPI QEMU DVD-ROM, AHCI port 2
+terminal: user@tsos:/tmp/two$ echo kept on the root > /home/user/note.txt
+terminal: $ echo kept on the root > /home/user/note.txt
+terminal: user@tsos:/tmp/two$ ls /mnt
+terminal: $ ls /mnt
+terminal: sdb1/
+terminal: user@tsos:/tmp/two$ mkdir "/mnt/sdb1/My Documents"
+terminal: $ mkdir "/mnt/sdb1/My Documents"
+terminal: user@tsos:/tmp/two$ echo written by JSOS > "/mnt/sdb1/My Documents/A long file name.txt"
+terminal: $ echo written by JSOS > "/mnt/sdb1/My Documents/A long file name.txt"
+terminal: user@tsos:/tmp/two$ echo short > /mnt/sdb1/readme.txt
+terminal: $ echo short > /mnt/sdb1/readme.txt
+terminal: user@tsos:/tmp/two$ mv /mnt/sdb1/readme.txt "/mnt/sdb1/my documents/Read Me.txt"
+terminal: $ mv /mnt/sdb1/readme.txt "/mnt/sdb1/my documents/Read Me.txt"
+terminal: user@tsos:/tmp/two$ ls /mnt/sdb1/MYDOCU~1
+terminal: $ ls /mnt/sdb1/MYDOCU~1
 terminal: A long file name.txt  Read Me.txt
-terminal: user@tsos:/tmp/two$ cat "/mnt/sda1/MY DOCUMENTS/a long file name.TXT"
-terminal: $ cat "/mnt/sda1/MY DOCUMENTS/a long file name.TXT"
+terminal: user@tsos:/tmp/two$ cat "/mnt/sdb1/MY DOCUMENTS/a long file name.TXT"
+terminal: $ cat "/mnt/sdb1/MY DOCUMENTS/a long file name.TXT"
 terminal: written by JSOS
 terminal: user@tsos:/tmp/two$ ipconfig /all
 terminal: $ ipconfig /all

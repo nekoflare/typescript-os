@@ -1001,6 +1001,7 @@ export class FatFile extends BlockFile implements Home {
 
 registerDriver({
   name: "vfat",
+  ownerless: true,
   mount,
   identify: (head, bytes) => {
     const g = head[510] === 0x55 && head[511] === 0xaa ? parseBoot(head, bytes) : "";
@@ -1013,4 +1014,4 @@ registerDriver({
     return { label: label === "NO NAME" ? "" : label, uuid: `${id.slice(0, 4)}-${id.slice(4)}` };
   },
 });
-registerDriver({ name: "fat", mount });
+registerDriver({ name: "fat", ownerless: true, mount });

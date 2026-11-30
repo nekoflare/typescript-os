@@ -1,7 +1,7 @@
 // What the emulator of userland's programs (src/riscv/, src/posix/) needs of
 // the machine: big pieces of memory it knows the addresses of, memory that
-// generated code can run from, calling that code, and the initramfs the
-// bootloader loaded. Everything above that is TypeScript.
+// generated code can run from, and calling that code. Everything above that
+// is TypeScript.
 #include <stdint.h>
 #include "../../runtime/src/jsstring.h"
 #include "../../runtime/src/object.h"
@@ -73,10 +73,4 @@ jsval jsos_intrinsic_execCall(jsval vlo, jsval vhi, jsval alo, jsval ahi) {
   uint64_t f = (uint64_t)jsos_to_uint32(vhi) << 32 | jsos_to_uint32(vlo);
   uint64_t a = (uint64_t)jsos_to_uint32(ahi) << 32 | jsos_to_uint32(alo);
   return js_from_double((double)((int32_t (*)(void *))(uintptr_t)f)((void *)(uintptr_t)a));
-}
-
-// initramfs(): the archive the bootloader loaded (never write it), or undefined.
-jsval jsos_intrinsic_initramfs(void) {
-  if (!jsos_boot.initramfs_size) return JS_UNDEFINED;
-  return jsos_typed_array_external(JSOS_TA_UINT8, (void *)(jsos_boot.initramfs_phys + jsos_boot.hhdm), jsos_boot.initramfs_size);
 }

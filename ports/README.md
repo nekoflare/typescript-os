@@ -21,20 +21,17 @@ Needs what Jinx does: `awk`, `bash`, `curl`, `git`, `grep`, `gzip`, `sed`,
 `jinx` script here fetches the commit of Jinx it is pinned to on first use.
 
     mkdir -p build-riscv64 && cd build-riscv64
-    ../build-support/mkinitramfs.sh
+    ../build-support/mkrootfs.sh
 
 builds everything that `recipes/base` and the packages listed at the top of
-`mkinitramfs.sh` pull in (the toolchain first: about half an hour on a fast
-machine) and packs a root file system of them as
-`build-riscv64/initramfs.tar`, which `kernel/Makefile` puts in the ISO when it
-is there. `PKGS_TO_INSTALL` replaces that list: `""` leaves just base,
-`"bc gcc make vim"` makes a system that can compile (with gcc, headers and
-static libraries stay in the image), `"*"` is everything. `IMAGE` is the name
-of the archive, so that there can be several:
+`mkrootfs.sh` pull in (the toolchain first: about half an hour on a fast
+machine) and packs a root file system of them as `build-riscv64/rootfs.tar`,
+which `kernel/Makefile` makes the disk image's root of when it is there.
+`PKGS_TO_INSTALL` replaces that list: `""` leaves just base, `"*"` is
+everything. `IMAGE` is the name of the archive, so that there can be several:
 
-    IMAGE=initramfs-gcc.tar PKGS_TO_INSTALL="bc gcc lua m4 make tree vim" \
-        ../build-support/mkinitramfs.sh
-    make -C ../../kernel run INITRAMFS=../ports/build-riscv64/initramfs-gcc.tar
+    IMAGE=small.tar PKGS_TO_INSTALL="nano tree" ../build-support/mkrootfs.sh
+    make -C ../../kernel run ROOTFS=../ports/build-riscv64/small.tar
 
 Programs with windows speak Wayland, to the kernel (`kernel/src/wayland/`): the
 libraries are ports like others (`wayland`, without its server's side, and
@@ -45,13 +42,11 @@ is not a compositor here). What draws pixels is built with
 such loops.
 
 The accounts there are at first are `base-files/etc/passwd`'s and `shadow`'s:
-`root` and `user`, without passwords. `mkinitramfs.sh` makes the files under `/home/user`
+`root` and `user`, without passwords. `mkrootfs.sh` makes the files under `/home/user`
 theirs, all others root's, with the modes the packages have (set-ID bits
 too); what the install hooks would do for modes is repeated there.
 
-What nothing on the system reads is left out of the image, though not of the
-packages: manuals, translations, terminfo entries of unlikely terminals. The
-same packages give the same image, byte by byte.
+The same packages give the same archive, byte by byte.
 
 A single package is built with `../jinx build NAME`; after its recipe changed,
 `../jinx rebuild NAME` builds it anew.
@@ -63,4 +58,4 @@ The system calls are our own (`ABI.md`), so programs run on TypeScriptOS only.
 After a change of the interface (`kernel/src/posix/abi.ts`), `node tools/abi.mjs`
 in `kernel/` makes the headers in `abi/` anew, and mlibc has to be rebuilt; when
 constants or structures changed, everything does: `../jinx revbump mlibc`, and
-`mkinitramfs.sh` again.
+`mkrootfs.sh` again.

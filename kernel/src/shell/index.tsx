@@ -7,32 +7,49 @@ import { screen } from "../fb";
 import { autoScale, sameMode, setDisplayMode, setDisplayScale, usableScale, useDisplay } from "../display";
 import type { Mode } from "../display";
 import { onPowerButton } from "../hw/events";
-import { powerOff, reboot } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
 import { machineHost } from "../input";
 import { render } from "../react-fb";
 import type { Problem, Root } from "../react-fb";
 import { findAccount } from "../accounts";
 import { waitFor } from "../hw/wait";
-import { unmountDisks } from "../block/serve";
-import { logOff, logOn, useSession } from "../session";
+import { endFiles, shutDown } from "../shutdown";
+import { logOff, logOn, onSession, useSession } from "../session";
+import { whenShutdown } from "../posix/service";
 import { startPrograms } from "./programs";
 import { CrashGuard } from "./crash";
 import { Shell } from "./desktop";
 import { Logon } from "./logon";
 import type { End } from "./logon";
-import { sessionTheme } from "./settings";
+import { loadSettings, sessionTheme } from "./settings";
 import { log } from "./log";
 import { runScript } from "./script";
 import { recordFrame } from "./stats";
 import { addSpans, clock, report, span } from "../profile";
 import { PALETTES } from "./theme";
-import { loadSettings } from "./disk-settings";
 
 function describeProblem(p: Problem): string {
   if (p.kind === "stale") return `frame ${p.frame} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
   const sides = (["left", "top", "right", "bottom"] as const).filter((s) => p[s] > 0).map((s) => `${p[s]} px ${s}`);
   return `frame ${p.frame}: a ${p.box.w}x${p.box.h} box in ${p.where} sticks out ${sides.join(", ")}`;
+}
+
+/** The display is as who logs on left it, or (who never changed it) as it was at first. */
+function keepDisplay(first: Mode, scale: number): void {
+  onSession({
+    begin: async (user) => {
+      const v = await loadSettings("display", user);
+      const o = v !== null && typeof v === "object" ? (v as { scale?: unknown; mode?: unknown }) : {};
+      const { adapter } = useDisplay.getState();
+      const m = o.mode as Mode | undefined;
+      const mode = adapter !== null && m !== null && typeof m === "object" && adapter.modes.some((a) => sameMode(a, m)) ? m : first;
+      if (!sameMode(mode, useDisplay.getState().mode) && !usableScale(mode, useDisplay.getState().scale)) setDisplayScale(100);
+      if (!sameMode(mode, useDisplay.getState().mode)) setDisplayMode(mode);
+      // (Not one that would leave too small a desktop to undo it in.)
+      const p = typeof o.scale === "number" ? o.scale : scale;
+      if (p !== useDisplay.getState().scale && p >= 100 && usableScale(useDisplay.getState().mode, p)) setDisplayScale(p);
+    },
+  });
 }
 
 export function desktop(): void {
@@ -50,22 +67,13 @@ export function desktop(): void {
     if (adapter !== null && adapter.modes.some((a) => sameMode(a, m))) setDisplayMode(m);
   }
   // The UI scale: -fw_cfg opt/jsos/scale=PERCENT, else what Display
-  // Properties saved on the disk (once it's read, with the mode it saved),
-  // else by the screen's shape. A saved scale that would leave too small a
-  // desktop to undo it in (usableScale) is ignored.
+  // Properties saved of who logs on (with the mode it saved), else by the
+  // screen's shape.
   const asked = Number(bootOption("scale") ?? NaN);
   if (asked >= 100) setDisplayScale(asked);
   else {
     setDisplayScale(autoScale(useDisplay.getState().mode.width, useDisplay.getState().mode.height));
-    if (!scripted)
-      void loadSettings("display").then((v) => {
-        const o = v !== null && typeof v === "object" ? (v as { scale?: unknown; mode?: unknown }) : {};
-        const { adapter } = useDisplay.getState();
-        const m = o.mode as Mode | undefined;
-        if (adapter !== null && m !== null && typeof m === "object" && adapter.modes.some((a) => sameMode(a, m))) setDisplayMode(m);
-        const p = o.scale;
-        if (typeof p === "number" && p >= 100 && usableScale(useDisplay.getState().mode, p)) setDisplayScale(p);
-      });
+    if (!scripted) keepDisplay(useDisplay.getState().mode, useDisplay.getState().scale);
   }
   print(`--- TypeScriptOS desktop (${scripted ? "scripted" : "interactive"}) ---`);
   // -fw_cfg opt/jsos/logon=NAME: who's logged on from the start (they must have no password); the scripted session is the first person's.
@@ -78,11 +86,11 @@ export function desktop(): void {
     if (what === "logoff") void logOff();
     else if (scripted) {
       if (root !== null) root.unmount();
-    } else if (what === "restart") reboot();
-    else powerOff();
+    } else shutDown(what === "restart");
   };
-  // The power button shuts down the way the start menu does.
+  // The power button shuts down the way the start menu does; programs can, too.
   if (!scripted) onPowerButton(() => onEnd("shutdown"));
+  whenShutdown(shutDown);
   // Checking every frame's repaint against a full one is slow, so only the
   // scripted boot does it, or one with -fw_cfg opt/jsos/verify.
   // -fw_cfg opt/jsos/perf (make perf): the scripted session unchecked, timed.
@@ -125,7 +133,7 @@ export function desktop(): void {
     // Unmounting stops the clock and the other timers, so the loop can end.
     runScript(() => {
       // What the session wrote to disks goes to them, as at shutdown.
-      waitFor(unmountDisks(), 5000);
+      waitFor(endFiles(), 5000);
       if (root !== null) root.unmount();
       log("shell", "script done");
       if (perf) {

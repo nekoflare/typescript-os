@@ -371,6 +371,11 @@ const STEPS: Step[] = [
   () => log("script", `paint asks: ${textByTestId("paint-message")}`),
   () => click("paint-msg-No"),
   () => log("script", `paint closed: ${findByTestId("win-paint") === null}`),
+  // (Out of the way of the icons.)
+  ...raise("notes"),
+  () => click("win-notes-min"),
+  ...raise("calculator"),
+  () => click("win-calculator-min"),
   // A picture on the desktop, opened in the image viewer (decoded by fast-png).
   () => doubleClick("icon-file-czapek.png"),
   () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
@@ -379,6 +384,11 @@ const STEPS: Step[] = [
   () => doubleClick("icon-file-qwinci.jpg"),
   () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
   () => click("win-imageview-close"),
+  // What's on the other disk is mounted from its icon, on /mnt/sdb1.
+  () => log("script", `drives: ${["sda1", "sda2", "sdb1"].map((d) => `${d} ${textByTestId(`icon-drive-${d}`) ?? "-"}`).join(", ")}`),
+  () => doubleClick("icon-drive-sdb1"),
+  () => log("script", `drive: ${where("win-files")}`),
+  () => click("win-files-close"),
   // Files: the terminal's are the system's...
   ...raise("terminal"),
   () => type("whoami\n"),
@@ -508,16 +518,19 @@ const STEPS: Step[] = [
   () => type("lspci\n"),
   () => type("lsdev -v\n"),
   () => type("lsusb -v\n"),
-  // The disk on AHCI and its partition (not the ISO's drive: its size changes with every build).
-  () => type("lsblk sda\n"),
-  // Its FAT32 partition, mounted on /mnt/sda1: a long name, an 8.3 one, a move, an 8.3 alias, case.
+  // The disks on AHCI and their partitions.
+  () => type("lsblk\n"),
+  // The root is on one, and stays (make test looks, and runs e2fsck).
+  () => type("echo kept on the root > /home/user/note.txt\n"),
+  // The other's FAT32 partition is mounted: a long name, an 8.3 one, a move, an 8.3 alias, case.
   // (The session's end unmounts it; make test then runs fsck.fat on the image and reads the files back with mtools.)
-  () => type('mkdir "/mnt/sda1/My Documents"\n'),
-  () => type('echo written by JSOS > "/mnt/sda1/My Documents/A long file name.txt"\n'),
-  () => type("echo short > /mnt/sda1/readme.txt\n"),
-  () => type('mv /mnt/sda1/readme.txt "/mnt/sda1/my documents/Read Me.txt"\n'),
-  () => type("ls /mnt/sda1/MYDOCU~1\n"),
-  () => type('cat "/mnt/sda1/MY DOCUMENTS/a long file name.TXT"\n'),
+  () => type("ls /mnt\n"),
+  () => type('mkdir "/mnt/sdb1/My Documents"\n'),
+  () => type('echo written by JSOS > "/mnt/sdb1/My Documents/A long file name.txt"\n'),
+  () => type("echo short > /mnt/sdb1/readme.txt\n"),
+  () => type('mv /mnt/sdb1/readme.txt "/mnt/sdb1/my documents/Read Me.txt"\n'),
+  () => type("ls /mnt/sdb1/MYDOCU~1\n"),
+  () => type('cat "/mnt/sdb1/MY DOCUMENTS/a long file name.TXT"\n'),
   // The network: DHCP configured it before the desktop started.
   () => type("ipconfig /all\n"),
   // Sound: the HDA codec's output, idle (nothing has played).

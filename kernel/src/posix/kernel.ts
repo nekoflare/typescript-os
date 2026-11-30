@@ -113,12 +113,29 @@ export class Posix {
 
   /** A session of the desktop's is over: what was started in it is to end, and soon has to. */
   endDesktop(desktop: number): void {
+    this.finish((p) => p.desktop === desktop);
+  }
+  /** The system's end: all programs are to; `done` hears when they have (or won't). */
+  end(done: () => void): void {
+    this.finish(() => true, done);
+  }
+  private finish(which: (p: Process) => boolean, done: () => void = () => {}): void {
     const k = this.kernel;
-    const all = (): Process[] => [...k.processes.values()].filter((p) => p.desktop === desktop && p.status === null);
+    const all = (): Process[] => [...k.processes.values()].filter((p) => p !== k.init && p.status === null && which(p));
     for (const p of all()) for (const signo of [SIG.HUP, SIG.TERM, SIG.CONT]) p.signal({ signo, code: 0 });
-    k.after(k.now() + LAST_WORDS, () => {
-      for (const p of all()) p.signal({ signo: SIG.KILL, code: 0 });
-    });
+    const start = k.now();
+    let killed = false;
+    const look = (): void => {
+      const left = all();
+      const time = k.now() - start;
+      if (left.length === 0 || time > 2 * LAST_WORDS) return done();
+      if (time >= LAST_WORDS && !killed) {
+        killed = true;
+        for (const p of left) p.signal({ signo: SIG.KILL, code: 0 });
+      }
+      k.after(k.now() + 20, look);
+    };
+    look();
   }
 
   /**

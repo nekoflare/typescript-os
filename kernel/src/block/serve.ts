@@ -1,17 +1,21 @@
 // The disks, for the filesystem's agent (fs/disks.ts), which are this agent's block layer's:
-// which there are, as they come and go, and their sectors when it asks. And what's on
-// them that it can mount, mounted under /mnt as they're found.
-import { print } from "jsos:intrinsics";
+// which there are, as they come and go, and their sectors when it asks.
 import { postPeer, setDeviceSettler } from "../globals";
 import { waitFor } from "../hw/wait";
-import { Files, filesAgent, serveBlocks } from "../fs/client";
+import { filesAgent, serveBlocks } from "../fs/client";
 import { BLOCK_DONE, DISK } from "../fs/protocol";
 import type { BlockAnswer, BlockRequest, DiskInfo } from "../fs/protocol";
-import { parseBoot } from "../fs/fat/layout";
-import { allDisks, diskLog, findDisk, onDisk } from "./disk";
+import { findDisk, onDisk } from "./disk";
 import type { Disk } from "./disk";
 
-const info = (d: Disk, gone = false): DiskInfo => ({ name: d.name, sectorSize: d.sectorSize, sectors: d.sectors, readOnly: d.readOnly, gone });
+const info = (d: Disk, gone = false): DiskInfo => ({
+  name: d.name, sectorSize: d.sectorSize, sectors: d.sectors, readOnly: d.readOnly, partUuid: d.partition?.uuid ?? "", parted: d.partitions.length > 0,
+  description: d.describe(), removable: d.removable, disk: d.parent?.name ?? d.name, gone,
+});
+/** Tells it what a disk is: there's another one, or other things on it. */
+export function tellDisk(d: Disk): void {
+  if (filesAgent() >= 0) postPeer(filesAgent(), DISK, info(d));
+}
 
 /** The answers being worked out. */
 const working = new Set<Promise<void>>();
@@ -58,49 +62,11 @@ export function serveDisks(): void {
     return true;
   });
   onDisk(
-    (d) => void postPeer(filesAgent(), DISK, info(d)),
+    (d) => {
+      tellDisk(d);
+      // (It's in partitions, then.)
+      if (d.parent !== null) tellDisk(d.parent);
+    },
     (d) => void postPeer(filesAgent(), DISK, info(d, true)),
   );
-}
-
-/** Whether a disk (a partition, or one without any) has a FAT filesystem. */
-async function isFat(d: Disk): Promise<boolean> {
-  if (d.partitions.length > 0 || d.size < 512 * 8 || d.sectorSize > 4096) return false;
-  const b = new Uint8Array(d.sectorSize);
-  await d.read(0, 1, b);
-  return b[510] === 0x55 && b[511] === 0xaa && typeof parseBoot(b, d.size) !== "string";
-}
-
-/**
- * Mounts what can be of the disks there are, each on /mnt/NAME: FAT, which has no owners,
- * as everybody's to read and write (but not to run). Once the partition tables are read.
- */
-export async function automount(): Promise<void> {
-  const files = new Files({ uid: 0, gid: 0, groups: [] });
-  const mounted = new Set((await files.mounts()).map((m) => m.source));
-  for (const d of [...allDisks()].sort((x, y) => (x.name < y.name ? -1 : 1))) {
-    if (mounted.has(`/dev/${d.name}`)) continue;
-    try {
-      if (!(await isFat(d))) continue;
-      const path = `/mnt/${d.name}`;
-      await files.mkdirs(path);
-      await files.mount("vfat", `/dev/${d.name}`, path, { uid: "0", gid: "0", dmask: "000", fmask: "111" });
-    } catch (e) {
-      diskLog(d.name, `not mounted: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-}
-
-/** Unmounts what's mounted from disks (what's in use is only synced): before the power goes, or the scripted session ends. */
-export async function unmountDisks(): Promise<void> {
-  const files = new Files({ uid: 0, gid: 0, groups: [] });
-  for (const m of await files.mounts()) {
-    if (!m.source.startsWith("/dev/")) continue;
-    try {
-      await files.umount(m.path);
-    } catch (e) {
-      print(`${m.source}: not unmounted (${e instanceof Error ? e.message : String(e)}): only synced`);
-      await files.sync().catch(() => {});
-    }
-  }
 }

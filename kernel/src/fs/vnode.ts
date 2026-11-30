@@ -174,6 +174,8 @@ export class Mount {
     readonly readOnly = false,
     /** Set-ID bits of programs on it mean nothing. */
     readonly noSuid = false,
+    /** Nor do devices on it: they can't be opened. */
+    readonly noDev = false,
   ) {}
 }
 

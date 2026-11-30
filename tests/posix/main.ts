@@ -16,12 +16,12 @@ import { X64 } from "../../kernel/src/riscv/jit-x64";
 
 const names = String.fromCharCode(...imageFile("NAMES")!).split("\n").filter((n) => n !== "");
 
-function run(how: string): void {
+async function run(how: string): Promise<void> {
   /** What the kernel has to say: printed where a program is killed. */
   const logged: string[] = [];
   let jit: Jit | null = null;
   const memory = rawMemory(64 << 20)!;
-  const files = startFiles({ memory: memory.bytes, initramfs: null, clock: wallClock });
+  const files = await startFiles({ memory: () => memory.bytes, root: null, clock: wallClock });
   const posix = new Posix({
     now: timeNow,
     wallClock,
@@ -67,9 +67,11 @@ function run(how: string): void {
     posix.closeTerminal(tty);
   }
 }
-// (The interpreter is the same everywhere, and slow under qemu.)
-if (__JSOS_ARCH__ === "x86_64") run("interpreted");
-run("jit");
-// (What's waited for there comes after this.)
-Object.assign(globalThis, { performance: { now: timeNow }, setTimeout: (f: () => void) => queueMicrotask(f) });
-filesTest(rawMemory(32 << 20)!.bytes).catch((e: unknown) => print(`files: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));
+async function all(): Promise<void> {
+  // (The interpreter is the same everywhere, and slow under qemu.)
+  if (__JSOS_ARCH__ === "x86_64") await run("interpreted");
+  await run("jit");
+  Object.assign(globalThis, { performance: { now: timeNow }, setTimeout: (f: () => void) => queueMicrotask(f) });
+  await filesTest(rawMemory(32 << 20)!.bytes);
+}
+all().catch((e: unknown) => print(`posix: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));

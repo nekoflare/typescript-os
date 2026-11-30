@@ -155,7 +155,7 @@ async function readMbr(disk: Disk, mbr: Uint8Array, warnings: string[]): Promise
       type: hex(e.type, 2).toLowerCase(),
       typeName: MBR_TYPES[e.type] ?? "",
       label: "",
-      uuid: "",
+      uuid: `${hex(u32(mbr, 440), 8).toLowerCase()}-${hex(number, 2).toLowerCase()}`,
       bootable: e.boot,
     });
   };

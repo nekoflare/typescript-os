@@ -61,9 +61,11 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## Storage
 
-- Storage is TypeScript throughout; host tools (`mkfs.fat`, `mtools`, `sfdisk`, `fsck.fat`) only make and check test images.
+- Storage is TypeScript throughout; host tools (`mkfs.fat`, `mtools`, `mke2fs`, `sfdisk`, `fsck.fat`, `e2fsck`) only make and check images.
+- What's booted is a disk image, by BIOS and by UEFI, as Limine's own templates make them: an MBR, a FAT partition with Limine and the kernel, and the root, an ext2 partition, which `root=` on the command line names. The system runs from it: no ISO, no initramfs.
 - Disk drivers are their own agents'; the block layer (caches, partitions) is agent 0's, and reaches them by messages. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices.
 - Disks are `sda`, `sdb`, ..., optical drives `sr0`, partitions `sda1`; to come, `nvme0n1` and `vda`.
+- Nothing but the root is mounted by itself. What else there is on the disks shows on the desktop of who's logged on, as in Puppy Linux: a double click mounts it, with their permissions.
 
 ## Filesystem
 
@@ -73,7 +75,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - A driver is synchronous code: it reads all it needs before it changes anything, and throws a `Wait` for what isn't in memory; the call is made again then. One for disks says where files' bytes are there (`block.ts`); reading them, reading ahead, writing them back and giving their memory up is common code.
 - A file's pages in memory are what reads, writes and mappings use, natively and in POSIX programs: the same frames.
 - Agent 0 and the POSIX kernel say whom they ask for; other agents always ask for who's logged on.
-- It's there with or without a userland. The root filesystem is a tmpfs, which the initramfs (if there is one) is unpacked into; what's on disks is mounted in it.
+- It's there with or without a userland. The root filesystem is ext2, on a disk: what's changed stays. On a machine without one it's a tmpfs.
 
 ## Accounts and configuration
 
@@ -81,7 +83,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - There is a native app for users and groups (Users), and a native file manager (Files).
 - A logon screen asks who it is: `root`, or anyone else there's an account of. The accounts there are at first are `root` and `user` (uid 1000), neither with a password.
 - While root has no password, whoever sits at the machine can be root, "Bash (Administrator)" included, without being asked; programs can't (`su` refuses). Once it has one (from Users or `passwd`), it's asked for everywhere.
-- What somebody starts runs as them; their session's end ends it. What their desktop looks like is kept in their home (`~/.config/tsos/settings.json`), and `/run/user/UID` is theirs alone.
+- What somebody starts runs as them; their session's end ends it, and the system's end ends their session first. What their desktop looks like is kept in their home (`~/.config/tsos/`), what's on it is `~/Desktop`, and `/run/user/UID` is theirs alone.
 
 ## POSIX userland
 
@@ -98,8 +100,8 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - The C library is mlibc, its latest commit rather than a release, with system dependent code of our own (`tsos`). Not glibc, and not after Ironclad's port.
 - The target is `riscv64-tsos-mlibc`; the OS is `tsos` in names like that. The compiler is GCC; ports are built for `-march=rva23u64`, as this machine is the only one they run on.
 - Ports are in this repository (`ports/`), built with Jinx, and follow Gloire strictly: its layout, its recipes, its conventions. Packages aren't autoreconfed where that can be avoided, but patched; patches are next to their recipe.
-- The userland is optional, built on its own, and an initramfs. The same packages give the same image, byte for byte. `README.md` says how to build it.
-- The default image has no GCC for now; an image with it can be made beside it.
+- The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.
+- The default image has GCC.
 
 ## Wayland
 

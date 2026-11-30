@@ -1,5 +1,6 @@
-// What somebody's desktop looks like, kept in their home (~/.config/tsos/settings.json),
-// so that it's there again when they log on.
+// What somebody's desktop looks like, kept in their home (~/.config/tsos/settings.json), so
+// that it's there again when they log on; and what else of theirs is kept there, by name
+// (where the desktop's icons are: desktop.json; the display's mode and scale: display.json).
 import { bootOption, print } from "jsos:intrinsics";
 import { clearTimeout, setTimeout } from "../globals";
 import { IMAGE_FILES, loadImage } from "../image";
@@ -40,6 +41,42 @@ const startTheme = (): Theme => {
 /** The theme of the session that begins, or of the last one: the logon screen has it too. */
 let theme: Theme = startTheme();
 export const sessionTheme = (): Theme => theme;
+
+// ------------------------------------------------------------ by name
+
+/** Puts a file in place of another at once. */
+async function put(files: Files, dir: string, name: string, text: string): Promise<void> {
+  const next = join(dir, `${name}+`);
+  await files.writeFile(next, text);
+  await files.rename(next, join(dir, name));
+}
+/** The folder, which is made if it isn't there. */
+async function folder(files: Files, home: string): Promise<string> {
+  const dir = join(home, FOLDER);
+  for (const d of [join(home, ".config"), dir]) if ((await files.find(d)) === null) await files.mkdir(d, 0o700);
+  return dir;
+}
+/** What's kept as `name` of who's logged on, or logs on (null: nothing). */
+export async function loadSettings(name: string, user = currentUser()): Promise<unknown> {
+  if (user === null) return null;
+  try {
+    return JSON.parse(await sessionFiles().readText(join(user.home, `${FOLDER}/${name}.json`), FILE_MAX));
+  } catch {
+    return null;
+  }
+}
+/** Keeps it as that: whether that worked. */
+export async function saveSettings(name: string, value: unknown): Promise<boolean> {
+  const user = currentUser();
+  if (user === null) return false;
+  const files = sessionFiles();
+  try {
+    await put(files, await folder(files, user.home), `${name}.json`, `${JSON.stringify(value, null, 1)}\n`);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // ------------------------------------------------------------ reading
 
@@ -107,15 +144,12 @@ async function write(): Promise<void> {
     wallpaper: { name, colors, ...(image === undefined ? {} : { picture: own ? "wallpaper.bmp" : name, tile: tile === true }), ...(pattern === undefined ? {} : { pattern }) },
   };
   try {
-    const dir = join(user.home, FOLDER);
-    for (const d of [join(user.home, ".config"), dir]) if ((await files.find(d)) === null) await files.mkdir(d, 0o700);
+    const dir = await folder(files, user.home);
     if (own && kept !== image) {
       await files.writeFile(join(dir, "wallpaper.bmp"), encodeBmp(image));
       kept = image;
     }
-    const next = join(dir, "settings.json+");
-    await files.writeFile(next, `${JSON.stringify(s, null, 2)}\n`);
-    await files.rename(next, join(dir, "settings.json"));
+    await put(files, dir, "settings.json", `${JSON.stringify(s, null, 2)}\n`);
   } catch (e) {
     // (Whose home can't be written has them as they are by default.)
     print(`settings: ${e instanceof Error ? e.message : String(e)}`);

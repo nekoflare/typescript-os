@@ -8,6 +8,7 @@
 #include "../../../runtime/src/jsstring.h"
 #include "../../../runtime/src/object.h"
 #include "../../../runtime/src/value.h"
+#include "../bootinfo.h"
 #include "../fdt.h"
 #include "aarch64.h"
 
@@ -88,7 +89,8 @@ int jsos_arch_boot_option_set(const char *name) {
   return read_file(name, &b, 0) >= 0;
 }
 
-// bootOption(name): the string QEMU passed as opt/jsos/<name>, or undefined.
+// bootOption(name): the string QEMU passed as opt/jsos/<name>, or the command
+// line has as <name>=..., or undefined.
 jsval jsos_intrinsic_bootOption(jsval vname) {
   char want[56] = "opt/jsos/";
   size_t n = 9;
@@ -99,5 +101,8 @@ jsval jsos_intrinsic_bootOption(jsval vname) {
   want[n + len] = 0;
   static uint8_t buf[4096];
   int size = read_file(want, buf, sizeof buf);
-  return size < 0 ? JS_UNDEFINED : jsos_string_latin1(buf, (size_t)size);
+  if (size >= 0) return jsos_string_latin1(buf, (size_t)size);
+  const char *value;
+  size = jsos_boot_cmdline_value(want + 9, &value);
+  return size < 0 ? JS_UNDEFINED : jsos_string_latin1((const uint8_t *)value, (size_t)size);
 }

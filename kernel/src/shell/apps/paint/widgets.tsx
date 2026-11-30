@@ -850,7 +850,7 @@ function iconArt(kind: "error" | "warning" | "question" | "info"): Surface {
   return { pixels: px, width: 32, height: 32 };
 }
 const ICONS: Record<string, Surface> = {};
-function messageIcon(k: "error" | "warning" | "question" | "info"): Surface {
+export function messageIcon(k: "error" | "warning" | "question" | "info"): Surface {
   if (ICONS[k] === undefined) ICONS[k] = iconArt(k);
   return ICONS[k];
 }

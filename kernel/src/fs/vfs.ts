@@ -10,20 +10,20 @@ const LINKS_MAX = 40;
 
 // ------------------------------------------------------------ mounts
 
-export type MountOptions = { source?: string; readOnly?: boolean; noSuid?: boolean };
+export type MountOptions = { source?: string | undefined; readOnly?: boolean; noSuid?: boolean; noDev?: boolean };
 
 /** What's mounted, from the root filesystem on, oldest first. */
 export class MountTable {
   readonly mounts: Mount[] = [];
 
-  constructor(root: FileSystem) {
-    this.add(root, null, {});
+  constructor(root: FileSystem, source?: string) {
+    this.add(root, null, { source });
   }
   get root(): Directory {
     return this.mounts[0].fs.root;
   }
   private add(fs: FileSystem, covered: Directory | null, o: MountOptions): Mount {
-    const m = new Mount(fs, covered, o.source ?? fs.type, o.readOnly, o.noSuid);
+    const m = new Mount(fs, covered, o.source ?? fs.type, o.readOnly, o.noSuid, o.noDev);
     fs.mount = m;
     this.mounts.push(m);
     return m;

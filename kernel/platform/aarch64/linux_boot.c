@@ -57,9 +57,10 @@ void jsos_linux_boot(uint64_t dtb) {
   jsos_boot.dtb = dtb;
 
   struct jsos_fdt_node chosen;
-  if (jsos_fdt_path(&t, "/chosen", &chosen)) {  // the initrd, reserved in the memory map (and so mapped)
-    uint64_t start = jsos_fdt_u64(&chosen, "linux,initrd-start", 0), end = jsos_fdt_u64(&chosen, "linux,initrd-end", 0);
-    if (end > start) jsos_boot.initramfs_phys = start, jsos_boot.initramfs_size = end - start;
+  if (jsos_fdt_path(&t, "/chosen", &chosen)) {
+    uint32_t len = 0;
+    const uint8_t *args = jsos_fdt_prop(&chosen, "bootargs", &len);
+    if (args) jsos_boot_set_cmdline((const char *)args, len);
   }
   jsos_fdt_memory_map(&t, jsos_boot.kernel_phys, kernel_size, dtb);
   // Before RAM: a framebuffer in it must be mapped write-combining first.

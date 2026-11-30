@@ -15,11 +15,11 @@ import type { Frames } from "./frames";
 import { makeFileSystem } from "./driver";
 import type { BlockDevice, Options } from "./driver";
 import { OPEN_CREATE, OPEN_DIRECTORY, OPEN_EXCLUSIVE, OPEN_EXEC, OPEN_NOFOLLOW, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, TIME_NOW, TIME_OMIT } from "./protocol";
-import type { Entries, Listing, MountInfo, Notice, Opened, PackedStat, Space } from "./protocol";
+import type { Device, Entries, Listing, MountInfo, Notice, Opened, PackedStat, Space } from "./protocol";
 import { MountTable, create, forCreation, link, list, makeDirectories, mayAdd, parentOf, pathOf, rename, resolve, throughMounts, unlink, walk } from "./vfs";
 import type { Walker } from "./vfs";
 import {
-  Directory, R_OK, RegularFile, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, S_ISGID, S_ISUID, Symlink, W_OK, Wait, X_OK, now,
+  Directory, R_OK, RegularFile, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, S_ISGID, S_ISUID, Symlink, W_OK, Wait, X_OK, now,
 } from "./vnode";
 import type { Credentials, FileSystem, Vnode } from "./vnode";
 
@@ -61,10 +61,16 @@ export class FileServer {
   constructor(
     root: FileSystem,
     readonly frames: Frames,
-    /** Finds what `mount` is told to mount. */
-    private readonly device: (source: string) => BlockDevice | null = () => null,
+    private readonly on: {
+      /** Finds what `mount` is told to mount. */
+      device?: ((source: string) => BlockDevice | null) | undefined;
+      /** The devices there are. */
+      devices?: (() => Promise<Omit<Device, "mounted">[]>) | undefined;
+      /** What the root is. */
+      source?: string | undefined;
+    } = {},
   ) {
-    this.mounts = new MountTable(root);
+    this.mounts = new MountTable(root, on.source);
     this.lentTo = new Uint8Array(frames.total);
   }
   get root(): Directory {
@@ -195,6 +201,7 @@ export class FileServer {
     if (made) return { node, made, where };
     if (making && flags & OPEN_EXCLUSIVE) fail("EEXIST");
     if (node instanceof Symlink) fail("ELOOP");
+    if ((node.type === S_IFCHR || node.type === S_IFBLK) && node.fs.mount?.noDev) fail("EACCES");
     if (flags & OPEN_DIRECTORY && !(node instanceof Directory)) fail("ENOTDIR");
     if (flags & OPEN_EXEC) node.check(who, X_OK);
     else {
@@ -438,17 +445,21 @@ export class FileServer {
     return { dev: fs.dev, type: fs.type, readOnly: fs.readOnly, noSuid: fs.mount?.noSuid ?? false, ...fs.space() };
   }
   mounted(_c: Client): MountInfo[] {
-    return this.mounts.mounts.map((m) => ({ path: this.mounts.path(m), type: m.fs.type, source: m.source, dev: m.fs.dev, readOnly: m.fs.readOnly, noSuid: m.noSuid, ...m.fs.space() }));
+    return this.mounts.mounts.map((m) => ({ path: this.mounts.path(m), type: m.fs.type, source: m.source, dev: m.fs.dev, readOnly: m.fs.readOnly, noSuid: m.noSuid, noDev: m.noDev, ...m.fs.space() }));
   }
   /** Mounts a filesystem of that type on a directory. */
   mount(_c: Client, root: number, at: number, path: string, who: Credentials, type: string, source: string, options: Options): void {
     if (who.uid !== 0) fail("EPERM");
     const on = this.place(root, at, path, who, true);
     if (!(on instanceof Directory)) return fail("ENOTDIR");
-    const { ro, nosuid, ...own } = options;
-    const fs = makeFileSystem(type, this.device(source), own, this.frames);
-    this.mounts.mount(fs, on, { source, readOnly: ro !== undefined, noSuid: nosuid !== undefined });
+    const { ro, nosuid, nodev, ...own } = options;
+    const device = this.on.device?.(source) ?? null;
+    if (device !== null && !source.startsWith("/dev/")) source = `/dev/${source}`;
+    if (device !== null && this.mounts.mounts.some((m) => m.source === source)) fail("EBUSY");
+    const fs = makeFileSystem(type, device, own, this.frames);
+    this.mounts.mount(fs, on, { source, readOnly: ro !== undefined, noSuid: nosuid !== undefined, noDev: nodev !== undefined });
     on.notify();
+    this.devicesChanged();
   }
   /** Unmounts what's mounted on a directory. */
   umount(_c: Client, root: number, at: number, path: string, who: Credentials): void {
@@ -459,10 +470,38 @@ export class FileServer {
     this.mounts.unmount(n);
     for (const [, v] of [...this.vnodes]) if (v.fs === n.fs) for (const c of this.clients) if (c.mapped.has(v.id)) c.tell({ type: "gone", id: v.id });
     covered?.notify();
+    this.devicesChanged();
   }
   /** Settles once everything's where it's kept. */
   async sync(_c: Client): Promise<void> {
     await Promise.all(this.mounts.mounts.map((m) => m.fs.sync()));
+  }
+  /** The power's about to go: everything's written, and nothing can be any more. What couldn't be, and why. */
+  async end(_c: Client): Promise<string[]> {
+    return (await this.mounts.finishAll()).map(({ mount, error }) => `${mount.source}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  // ------------------------------------------------------------ devices
+
+  /** The disks and partitions there are, what's on them, and where that's mounted. */
+  async devices(_c: Client): Promise<Device[]> {
+    const all = (await this.on.devices?.()) ?? [];
+    return all.map((d) => {
+      const m = this.mounts.mounts.find((x) => x.source === `/dev/${d.name}`);
+      return { ...d, mounted: m === undefined ? null : this.mounts.path(m) };
+    });
+  }
+  private readonly deviceWatchers = new Set<() => void>();
+  /** There's another, or one less, or one was mounted or unmounted. */
+  devicesChanged(): void {
+    for (const w of [...this.deviceWatchers]) w();
+  }
+  /** Tells the caller, by `key`, when that's so. */
+  watchDevices(c: Client, key: number): void {
+    this.unwatch(c, key);
+    const heard = (): void => c.tell({ type: "watch", key });
+    this.deviceWatchers.add(heard);
+    c.watches.set(key, () => void this.deviceWatchers.delete(heard));
   }
 
   // ------------------------------------------------------------ watching
@@ -492,11 +531,11 @@ const groupIn = (dir: Directory, who: Credentials): number => (dir.mode & S_ISGI
 export type CallName = {
   [K in keyof FileServer]: FileServer[K] extends (c: Client, ...args: never[]) => unknown ? K : never;
 }[keyof FileServer];
-const TRUSTED = ["release", "unmap", "open", "list", "read", "write", "allocate", "pages", "touched", "lend", "give", "path"] as const;
+const TRUSTED = ["release", "unmap", "open", "list", "read", "write", "allocate", "pages", "touched", "lend", "give", "path", "end"] as const;
 const PLACES = [
   "stat", "entries", "load", "save", "truncate", "readlink", "realpath", "mkdir", "mkdirs", "mknod", "symlink", "link", "unlink", "rename", "chmod", "chown", "utimes", "access", "space", "mount", "umount", "watch",
 ] as const;
-const OTHERS = ["mounted", "sync", "unwatch"] as const;
+const OTHERS = ["mounted", "sync", "unwatch", "devices", "watchDevices"] as const;
 const trusted = new Set<string>(TRUSTED);
 const places = new Set<string>(PLACES);
 const others = new Set<string>(OTHERS);

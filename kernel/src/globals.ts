@@ -472,6 +472,7 @@ function drainMicrotasks(): void {
  * when nothing is left to do; with one it never returns.
  */
 export function runEventLoop(): void {
+  if (host === null) clockSet(clock);
   drainMicrotasks();
   for (;;) {
     if (host !== null) {

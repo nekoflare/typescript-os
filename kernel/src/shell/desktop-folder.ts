@@ -1,13 +1,11 @@
-// The desktop's files: what's in the Desktop folder of the first disk volume
-// (/mnt/sda1/Desktop; its name in any case), as icons in the folder's order, kept
-// up to date by watching it. Pictures show their thumbnails.
+// The desktop's files: what's in the Desktop folder of who's logged on (~/Desktop), as
+// icons, kept up to date by watching it. Pictures show their thumbnails.
 import { useEffect, useState } from "react";
 import type { Entry } from "../fs/client";
 import { join } from "../fs/names";
 import type { Surface } from "../fb";
 import { decodeImage, fitSurface } from "../image";
-import { sessionFiles } from "../session";
-import { firstVolume } from "./disk-settings";
+import { currentUser, sessionFiles } from "../session";
 import { kindOf } from "./filetypes";
 import { log } from "./log";
 
@@ -33,16 +31,10 @@ async function thumbOf(path: string, e: Entry): Promise<Surface | undefined> {
   return thumb ?? undefined;
 }
 
-/** The Desktop folder's path, or null (no disk, or no such folder). */
-async function desktopFolder(): Promise<string | null> {
-  const root = await firstVolume();
-  if (root === null) return null;
-  try {
-    const e = (await sessionFiles().list(root)).find((x) => x.name.toLowerCase() === "desktop" && kindOf(x) === "folder");
-    return e === undefined ? null : join(root, e.name);
-  } catch {
-    return null;
-  }
+/** The Desktop folder's path. */
+function desktopFolder(): string | null {
+  const user = currentUser();
+  return user === null ? null : join(user.home, "Desktop");
 }
 
 /** What's in the Desktop folder; empty while it's read, or without one. */
@@ -81,15 +73,18 @@ export function useDesktopFolder(): DeskFile[] {
         setFiles(out);
       }
     };
-    void desktopFolder().then(async (dir) => {
-      if (dir === null || !alive) return;
+    void (async () => {
+      const dir = desktopFolder();
+      if (dir === null) return;
       await load(dir);
       try {
         const unwatch = await sessionFiles().watch(dir, () => void load(dir));
         if (alive) stop = unwatch;
         else unwatch();
-      } catch {}
-    });
+      } catch {
+        // (There's no such folder.)
+      }
+    })();
     return () => {
       alive = false;
       stop?.();

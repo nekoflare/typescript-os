@@ -137,8 +137,6 @@ declare module "jsos:intrinsics" {
   export function execSync(lo: number, hi: number, bytes: number): void;
   /** Calls code at hi:lo as `int32_t f(void *arg)`. */
   export function execCall(lo: number, hi: number, argLo: number, argHi: number): number;
-  /** The initramfs the bootloader loaded, a view of it (never write it). */
-  export function initramfs(): Uint8Array | undefined;
   /** A full memory barrier, which compiled code doesn't move loads or stores across: see src/hw/dma.ts. */
   export function dmaBarrier(): void;
   /** The ACPI RSDP's physical address (0 if the firmware has none). */

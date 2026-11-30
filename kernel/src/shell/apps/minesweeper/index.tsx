@@ -22,7 +22,7 @@ import type { Field, Game, Level } from "./game";
 
 const MENU_H = 19;
 
-// What winmine keeps in its .ini, kept for the session (there is no disk yet).
+// What winmine keeps in its .ini, kept for the session.
 const prefs = { level: "beginner" as Level, field: LEVELS.beginner as Field, marks: true, color: true, sound: false };
 type Best = { time: number; name: string };
 const best: Record<Exclude<Level, "custom">, Best> = {
@@ -403,7 +403,7 @@ function AboutMinesweeper({ area, onClose }: { area: Area; onClose: () => void }
           <Text style={{ fontSize: FONT }}>After Windows' Minesweeper, by Robert Donner and Curt Johnson.</Text>
           <View style={{ height: 1, backgroundColor: SHADOW, marginTop: 6 }} />
           <View style={{ height: 1, backgroundColor: WHITE, marginBottom: 6 }} />
-          <Text style={{ fontSize: FONT }}>Best times are kept until shutdown: there is no disk yet.</Text>
+          <Text style={{ fontSize: FONT }}>Best times are kept until shutdown.</Text>
         </View>
       </View>
       <View style={{ alignItems: "end" }}>

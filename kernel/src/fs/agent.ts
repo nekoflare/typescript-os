@@ -4,14 +4,15 @@
 //
 // Who may ask it is up to the agent that started it, which is trusted, as the POSIX
 // kernel is (they say whom each call is for); apps' agents ask for who's logged on.
-import { imageFile, initramfs, machineInfo, print, rawMemory, wallClock } from "jsos:intrinsics";
+import { imageFile, machineInfo, print, rawMemory, wallClock } from "jsos:intrinsics";
 import { deserialize } from "../clone";
 import { onPeer, postPeer } from "../globals";
 import { startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
 import { PAGE } from "./frames";
-import { diskAnswer, diskDevice, diskNews } from "./disks";
-import { ANSWER, ATTACH, BLOCK_DONE, CALL, DETACH, DISK, NOTICE, READY, REQUEST, RESPONSE, TELL, TRY } from "./protocol";
+import type { Supply } from "./frames";
+import { diskAnswer, diskDevice, diskNews, findDisk, listDevices, whenDisks } from "./disks";
+import { ANSWER, ATTACH, BLOCK_DONE, BOOT, CALL, DETACH, DISK, NOTICE, READY, REQUEST, RESPONSE, TELL, TRY } from "./protocol";
 import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
 import { perform } from "./server";
 import type { Client, FileServer } from "./server";
@@ -25,20 +26,77 @@ const SYNC_AFTER = 5000;
 /** Changes of what's watched are told of together (ms). */
 const WATCH_DELAY = 60;
 
-// With a userland, whose programs' memory it is too, a block of less than half of the
-// machine's, and not more than a frame number can say. Without, what's needed, up to a
-// quarter.
-const image = initramfs() ?? null;
-const total = machineInfo().memory;
-const block = image === null ? null : rawMemory(Math.floor(Math.min(1536 * MIB, total * 0.45) / PAGE) * PAGE);
-if (block === undefined) throw new Error("no memory for files");
-const memory = block?.bytes ?? { bytes: total / 4, take: (bytes: number) => rawMemory(bytes)?.bytes };
-
 const pictures = IMAGE_FILES.flatMap((name, i): [string, Uint8Array][] => {
   const b = imageFile(i);
   return b === undefined ? [] : [[`${PICTURES}/${name}`, b]];
 });
-const server: FileServer = startFiles({ memory, initramfs: image, clock: wallClock, files: pictures, device: diskDevice });
+
+let server!: FileServer;
+/** Where the memory for files is, if programs' is there too. */
+let block: ReturnType<typeof rawMemory> | null = null;
+/**
+ * With a userland, whose programs' memory it is too, a block of less than half of the
+ * machine's, and not more than a frame number can say. Without, what's needed, up to a
+ * quarter.
+ */
+function memory(userland: boolean): Uint8Array | Supply {
+  const total = machineInfo().memory;
+  if (!userland) return { bytes: total / 4, take: (bytes) => rawMemory(bytes)?.bytes };
+  block = rawMemory(Math.floor(Math.min(1536 * MIB, total * 0.45) / PAGE) * PAGE);
+  if (block === undefined) throw new Error("no memory for files");
+  return block.bytes;
+}
+/** How long the disk the root is on may take to be there (ms). */
+const ROOT_WAIT = 10000;
+/** The disk that `root` names, once it's there. */
+async function rootDisk(root: string): Promise<Awaited<ReturnType<typeof findDisk>>> {
+  const end = performance.now() + ROOT_WAIT;
+  for (;;) {
+    let wake: () => void = () => {};
+    const news = new Promise<void>((resolve) => (wake = resolve));
+    whenDisks(wake);
+    const found = await findDisk(root);
+    const left = end - performance.now();
+    if (found !== null || left <= 0) return found;
+    const late = setTimeout(wake, left);
+    await news;
+    clearTimeout(late);
+  }
+}
+/** Starts, with the root on what `root` says. */
+async function boot(root: string | null): Promise<void> {
+  const common = { memory, clock: wallClock, files: pictures, device: diskDevice, devices: listDevices };
+  const found = root === null ? null : await rootDisk(root);
+  const device = found === null ? null : diskDevice(found.name);
+  if (root !== null && device === null) print(`filesystem: the root, ${root}, isn't there: files are in memory`);
+  if (found !== null && device !== null) {
+    const source = `/dev/${found.name}`;
+    try {
+      server = await startFiles({ ...common, root: { type: found.type, source, device } });
+      print(`filesystem: the root is ${source} (${found.type})`);
+    } catch (e) {
+      print(`filesystem: ${source} can't be the root: ${e instanceof Error ? e.message : String(e)}: files are in memory`);
+    }
+  }
+  server ??= await startFiles({ ...common, root: null });
+  warn();
+  whenDisks(() => server.devicesChanged());
+  attach({ agent: 0, who: null });
+  const early = waiting!;
+  waiting = null;
+  for (const m of early) hear(...m);
+  // Where the block is, for who maps files.
+  postMessage(block === null || block === undefined ? null : { lo: block.lo, hi: block.hi, bytes: block.bytes.length });
+}
+const warned = new Set<object>();
+/** What's mounted and wasn't unmounted as it should be, the last time, is told of. */
+function warn(): void {
+  for (const m of server.mounts.mounts) {
+    if (!m.fs.unclean || warned.has(m)) continue;
+    warned.add(m);
+    print(`filesystem: ${m.source} wasn't unmounted: it should be checked`);
+  }
+}
 
 // ------------------------------------------------------------ clients
 
@@ -83,7 +141,10 @@ function attempt(c: Client, name: string, args: unknown[]): Answer | Wait | Prom
   try {
     const r = perform(server, c, name, args);
     if (r instanceof Promise) return r.then((v): Answer => ["ok", v], (e: unknown) => failure(name, e));
-    if (name === "mount" || name === "umount") void writeMountTable(server);
+    if (name === "mount" || name === "umount") {
+      void writeMountTable(server);
+      warn();
+    }
     return ["ok", r];
   } catch (e) {
     return e instanceof Wait ? e : failure(name, e);
@@ -129,7 +190,7 @@ function tryCall(from: number, c: Client, name: string, args: unknown[]): void {
 let syncing = false;
 /** Writes what's kept elsewhere there, after a while. */
 function syncSoon(): void {
-  if (syncing || !server.mounts.mounts.some((m) => m.fs.unsynced)) return;
+  if (syncing || !server.mounts.mounts.some((m) => m.fs.unsynced && !m.ended)) return;
   syncing = true;
   setTimeout(() => {
     syncing = false;
@@ -137,14 +198,25 @@ function syncSoon(): void {
   }, SYNC_AFTER);
 }
 
+/** What came before it had started (null: it has). */
+let waiting: [number, number, unknown][] | null = [];
+let booted = false;
 onPeer((from, kind, data) => {
   const message = deserialize(data);
-  if (kind === DISK || kind === BLOCK_DONE) {
+  if (kind === DISK || kind === BLOCK_DONE || kind === BOOT) {
     if (from !== 0) return;
     if (kind === DISK) diskNews(message as DiskInfo);
-    else diskAnswer(message as BlockAnswer);
+    else if (kind === BLOCK_DONE) diskAnswer(message as BlockAnswer);
+    else if (!booted) {
+      booted = true;
+      void boot(message as string | null);
+    }
     return;
   }
+  if (waiting !== null) waiting.push([from, kind, message]);
+  else hear(from, kind, message);
+});
+function hear(from: number, kind: number, message: unknown): void {
   if (kind === ATTACH || kind === DETACH) {
     // (Who may ask, only who started this says.)
     if (from !== 0) return;
@@ -172,9 +244,4 @@ onPeer((from, kind, data) => {
     if (c === undefined) return void postPeer(from, RESPONSE, [id, "error", "EPERM", ""]);
     call(c, name, args, (a) => postPeer(from, RESPONSE, [id, ...a]));
   }
-});
-
-attach({ agent: 0, who: null });
-
-// Where the block is, for who maps files.
-postMessage(block === null ? null : { lo: block.lo, hi: block.hi, bytes: block.bytes.length });
+}
