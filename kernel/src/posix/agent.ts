@@ -55,6 +55,7 @@ function begin(m: Start): void {
     // What's beyond that (and running out is the whole system's end) is for everybody else.
     heap: { used: () => gcStats().inUse, limit: Math.max(64 * MIB, machineInfo().memory * 0.15), collect: gc },
     run: jit === null ? undefined : (cpu, count) => jit.run(cpu, count),
+    forgetCode: jit === null ? undefined : () => jit.flush(),
   });
   wayland = new Server(posix, send);
   posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });

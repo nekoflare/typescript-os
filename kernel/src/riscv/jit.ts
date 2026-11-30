@@ -68,27 +68,32 @@ export const MAX_GUARDS = 24;
 /** More than a block comes to. */
 const BLOCK_ROOM = 64 << 10;
 
+/** A page's where nothing is translated. */
+const NO_PARTS: (Int32Array | null)[] = Array.from({ length: 16 }, () => null);
+
 /** The translations of one mapping's code. */
 export class CodeSpace {
-  /** Per page of it: the offset of the block that begins at each halfword, or 0. */
-  readonly pages: (Int32Array | null)[] = [];
+  /** Per page of it, 256 bytes of that: the offset of the block that begins at each halfword, or 0. */
+  private readonly pages: (Int32Array | null)[][] = [];
   constructor(
     readonly number: number,
     readonly epoch: number,
     readonly start: number,
     readonly end: number,
   ) {
-    for (let a = start; a < end; a += PAGE) this.pages.push(null);
+    for (let a = start; a < end; a += PAGE) this.pages.push(NO_PARTS);
   }
   get(pc: number): number {
-    const p = this.pages[(pc - this.start) >>> 12];
-    return p === null ? 0 : p[(pc & 4095) >>> 1];
+    const p = this.pages[(pc - this.start) >>> 12][(pc & 4095) >>> 8];
+    return p === null ? 0 : p[(pc & 255) >>> 1];
   }
   set(pc: number, offset: number): void {
     const i = (pc - this.start) >>> 12;
-    let p = this.pages[i];
-    if (p === null) p = this.pages[i] = new Int32Array(2048);
-    p[(pc & 4095) >>> 1] = offset;
+    if (this.pages[i] === NO_PARTS) this.pages[i] = NO_PARTS.slice();
+    const parts = this.pages[i];
+    const k = (pc & 4095) >>> 8;
+    const p = (parts[k] ??= new Int32Array(128));
+    p[(pc & 255) >>> 1] = offset;
   }
 }
 
@@ -388,8 +393,8 @@ export class Jit {
     return code;
   }
 
-  /** Throws all code away. */
-  private flush(): void {
+  /** Throws all code away (it's made again as it's run). */
+  flush(): void {
     this.epoch++;
     this.flushes++;
     this.host.seek(this.first);

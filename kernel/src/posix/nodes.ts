@@ -276,6 +276,11 @@ export class Nodes {
     }
     this.forget(n);
   }
+  /** Files nobody uses are forgotten, and all files' translated code. */
+  reclaim(): void {
+    for (const n of [...this.idle]) this.forget(n);
+    for (const n of this.nodes.values()) if (n instanceof FileNode) n.code = undefined;
+  }
   private forget(n: Node): void {
     if (n instanceof FileNode) {
       this.idle.delete(n);

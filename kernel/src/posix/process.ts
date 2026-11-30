@@ -434,6 +434,8 @@ export type Host = {
   heap?: { used(): number; limit: number; collect(): void } | undefined;
   /** Runs a hart (the JIT); the interpreter if absent. */
   run?: ((cpu: Cpu, count: number) => Exit) | undefined;
+  /** The code that was made for that goes. */
+  forgetCode?: (() => void) | undefined;
 };
 
 /** A system call: its result (nothing: it set the registers itself, or ended the thread), or it throws a SysError. */
@@ -776,7 +778,22 @@ export class Kernel {
     const limit = this.room(h.limit);
     if (h.used() <= limit) return false;
     h.collect();
+    if (h.used() <= limit * 0.75) return false;
+    this.host.log(`the kernel's memory is full (${Math.round(h.used() / 1048576)} of ${Math.round(limit / 1048576)} MiB): what can be made again goes`);
+    this.reclaim();
+    h.collect();
     return h.used() > limit * 0.75;
+  }
+  /** Gives up translated code, and what's remembered of files nobody uses. */
+  private reclaim(): void {
+    for (const p of this.processes.values()) {
+      for (const m of p.space.mappings) {
+        m.code = null;
+        if (m.source !== null) m.source.code = undefined;
+      }
+    }
+    this.nodes.reclaim();
+    this.host.forgetCode?.();
   }
 
   private runThread(t: Thread): void {
