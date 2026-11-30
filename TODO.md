@@ -643,7 +643,7 @@ Decided 2026-11-30: files are native code's (`kernel/src/fs/`), and nobody's sub
 
 ## Files (the file manager)
 
-- `shell/apps/files.tsx`: a tree and icons, list or details; opens with what files are for (`shell/filetypes.ts`), runs programs in a Bash window; copies, moves, renames, removes, links; properties with permissions, owner and group. `shell/art.ts` draws the pictures
+- `shell/apps/files.tsx`: a tree and icons, list or details; opens with what files are for (`shell/filetypes.ts`), runs programs in a Bash window; copies, moves, renames, removes, links; properties with permissions, owner and group. `shell/art.ts` has the pictures: Windows 95's icons (98's for keys, people, a home and some file types)
 - [ ] No drag and drop, rubber band, undo, wastebasket, search, thumbnails, or columns to resize; desktop icons aren't files
 
 ## Wayland

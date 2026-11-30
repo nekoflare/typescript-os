@@ -687,6 +687,28 @@ export const ICONS = [
   "speaker",
   "speaker_muted",
   "mixer",
+  // Files, places and people (shell/art.ts). Windows 95's shell32 (folder, folder_open, file,
+  // program_file, disk, script_file: an MS-DOS batch file's, shortcut: the arrow of a link), and
+  // Windows 98's: keys (Passwords), users (Users), user and admin (the address book's and Users'
+  // with a key), no, text_file (Notepad's), picture_file (Paint's), video_file (Media Player's),
+  // sound_file (Sound Recorder's), home (the address book's house)
+  "keys",
+  "users",
+  "user",
+  "admin",
+  "no",
+  "folder",
+  "folder_open",
+  "file",
+  "text_file",
+  "script_file",
+  "picture_file",
+  "video_file",
+  "sound_file",
+  "program_file",
+  "disk",
+  "home",
+  "shortcut",
 ] as const;
 export type IconName = (typeof ICONS)[number];
 
@@ -773,6 +795,16 @@ function strike(id: number, big: number): Uint32Array | null {
     strikes[id][big] = s;
   }
   return s;
+}
+
+/**
+ * An icon's n x n image (16 or 32) as a surface of its own, premultiplied; a
+ * 32x32-only icon's 16x16 is every other pixel. Shared: never draw into it.
+ */
+export function iconImage(name: IconName, n: 16 | 32): Surface | null {
+  const id = ICONS.indexOf(name);
+  const px = id < 0 ? null : strike(id, n === 32 ? 1 : 0);
+  return px === null ? null : { pixels: px, width: n, height: n };
 }
 
 /** The channels of premultiplied c scaled by k/255 (as fb.c's scale4). */
