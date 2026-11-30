@@ -51,34 +51,28 @@ script: desktop up, a desktop
 script: wm: dialog focused 2, blocks 1: 2; focus 1 -> 2, order 3,1,2; popup at x 924, order 1,2,3,4, focus 3; minimized: shown 3, focus 3; closed 1: left 3, flash none
 script: async: timer, caught rejection, finally
 wm: open Terminal
-terminal: C:\HOME\ROOT>echo hello from React in ring 0
+terminal: user@tsos:~$ echo hello from React in ring 0
 terminal: $ echo hello from React in ring 0
 terminal: hello from React in ring 0
-terminal: 
-terminal: C:\HOME\ROOT>calc 2^10 + sqrt(16) * 3
+terminal: user@tsos:~$ calc 2^10 + sqrt(16) * 3
 terminal: $ calc 2^10 + sqrt(16) * 3
 terminal: 1036
-terminal: 
-terminal: C:\HOME\ROOT>ls /etc
+terminal: user@tsos:~$ ls /etc
 terminal: $ ls /etc
-terminal: hostname  motd  os-release
-terminal: 
-terminal: C:\HOME\ROOT>cat /etc/os-release
+terminal: group     hosts  mtab        passwd       shadow  skel/
+terminal: hostname  motd   os-release  resolv.conf  shells
+terminal: user@tsos:~$ cat /etc/os-release
 terminal: $ cat /etc/os-release
 terminal: NAME="TypeScriptOS"
-terminal: VERSION="0.1"
+terminal: PRETTY_NAME="TypeScriptOS 0.1"
 terminal: ID=tsos
-terminal: PRETTY_NAME="TypeScriptOS 0.1 (TypeScript on bare metal)"
-terminal: 
-terminal: C:\HOME\ROOT>fib 20
+terminal: VERSION="0.1"
+terminal: user@tsos:~$ fib 20
 terminal: $ fib 20
 terminal: fib(20) = 6765 in 0 ms
-terminal: 
-terminal: C:\HOME\ROOT>nope
+terminal: user@tsos:~$ nope
 terminal: $ nope
-terminal: 'nope' is not recognized as an internal or external command,
-terminal: operable program or batch file.
-terminal: 
+terminal: nope: command not found (try help)
 wm: open Calculator
 calculator: 7 × 6 = 42
 script: calculator shows 42
@@ -112,24 +106,23 @@ wm: focus Untitled - Notepad
 wm: close About Notepad
 script: about closed: true, notepad not greyed
 script: terminal window 640x400 at 140,40
-wm: focus Command Prompt
+wm: focus Terminal
 script: dragged: terminal window 640x400 at 260,100
 wm: minimize Calculator
 script: minimized: calculator window not on screen
 wm: focus Calculator
 script: restored: calculator window 282x406 at 176,70
 script: calculator still shows 6
-wm: maximize Command Prompt
+wm: maximize Terminal
 script: maximized: terminal window 1280x770 at 0,0
-wm: maximize Command Prompt
+wm: maximize Terminal
 script: restored: terminal window 640x400 at 260,100
 wm: focus Untitled - Notepad
 script: resized: notes window 540x400 at 212,100
-wm: focus Command Prompt
-terminal: C:\HOME\ROOT>open settings
+wm: focus Terminal
+terminal: user@tsos:~$ open settings
 terminal: $ open settings
 wm: open Settings
-terminal: 
 settings: accent #800080
 settings: wallpaper Ocean
 settings: look original
@@ -192,11 +185,10 @@ wm: close Chess
 wm: focus Settings
 settings: look classic
 settings: wallpaper Ocean
-wm: focus Command Prompt
-terminal: C:\HOME\ROOT>open minesweeper
+wm: focus Terminal
+terminal: user@tsos:~$ open minesweeper
 terminal: $ open minesweeper
 wm: open Minesweeper
-terminal: 
 minesweeper: 1 open, 0 flagged
 minesweeper: 1 open, 1 flagged
 script: minesweeper: window 176x260 at 284,160
@@ -206,25 +198,23 @@ wm: open modal dialog Fastest Mine Sweepers over Minesweeper
 wm: close popup #1
 script: minesweeper's best times: a window 284x116 at 230,254, says Beginner: | 999 seconds | Anonymous | Intermediate: | 999 seconds | Anonymous | Expert: | 999 seconds | Anonymous | Reset Scores | OK
 wm: close Fastest Mine Sweepers
-wm: focus Command Prompt
-terminal: C:\HOME\ROOT>open chess
+wm: focus Terminal
+terminal: user@tsos:~$ open chess
 terminal: $ open chess
 wm: open Chess
-terminal: 
 chess: you play E2-E4: Your move
 chess: TypeScriptOS plays B8-C6: Your move
 script: chess: Your move
 chess: you play G1-F3: Your move
 chess: TypeScriptOS plays E7-E5: Your move
 script: chess after undo: Your move
-wm: focus Command Prompt
-terminal: C:\HOME\ROOT>open busyloop
+wm: focus Terminal
+terminal: user@tsos:~$ open busyloop
 terminal: $ open busyloop
 wm: open Busy Loop
-terminal: 
 script: busy loop: Busy Loop (Not Responding)
 wm: open Task Manager
-script: task manager: Task | Status | Calculator | Running | Untitled - Notepad | Running | Settings | Running | Minesweeper | Running | Chess | Running | Command Prompt | Running | Busy Loop (Not Responding) | Not Responding
+script: task manager: Task | Status | Calculator | Running | Untitled - Notepad | Running | Settings | Running | Minesweeper | Running | Chess | Running | Terminal | Running | Busy Loop (Not Responding) | Not Responding
 wm: close Busy Loop (Not Responding)
 script: after End Task: busy loop window not on screen
 wm: close Task Manager
@@ -263,6 +253,108 @@ wm: close czapek.png - Image Viewer
 wm: open Image Viewer: /usr/share/pictures/qwinci.jpg
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close qwinci.jpg - Image Viewer
+wm: minimize Terminal
+wm: focus Terminal
+terminal: user@tsos:~$ whoami
+terminal: $ whoami
+terminal: user
+terminal: user@tsos:~$ pwd
+terminal: $ pwd
+terminal: /home/user
+terminal: user@tsos:~$ mount
+terminal: $ mount
+terminal: tmpfs on / type tmpfs (rw)
+terminal: tmpfs on /dev type tmpfs (rw,nosuid)
+terminal: fdescfs on /dev/fd type fdescfs (ro)
+terminal: tmpfs on /tmp type tmpfs (rw)
+terminal: tmpfs on /run type tmpfs (rw,nosuid)
+terminal: user@tsos:~$ mkdir /tmp/one
+terminal: $ mkdir /tmp/one
+terminal: user@tsos:~$ echo what the terminal wrote > /tmp/one/a.txt
+terminal: $ echo what the terminal wrote > /tmp/one/a.txt
+terminal: user@tsos:~$ cp -r /tmp/one /tmp/two
+terminal: $ cp -r /tmp/one /tmp/two
+terminal: user@tsos:~$ ln -s a.txt /tmp/two/link
+terminal: $ ln -s a.txt /tmp/two/link
+terminal: user@tsos:~$ cat /tmp/two/link
+terminal: $ cat /tmp/two/link
+terminal: what the terminal wrote
+terminal: user@tsos:~$ rm /tmp/one
+terminal: $ rm /tmp/one
+terminal: rm: cannot remove '/tmp/one': Is a directory
+terminal: user@tsos:~$ touch /etc/mine
+terminal: $ touch /etc/mine
+terminal: touch: /etc/mine: Permission denied
+terminal: user@tsos:~$ cd /tmp/two
+terminal: $ cd /tmp/two
+terminal: user@tsos:/tmp/two$ ls
+terminal: $ ls
+terminal: a.txt  link@
+wm: open Files
+script: files: 640x440 at 356,220, 0 items (and 1 hidden)
+files: shows /tmp/two
+script: files shows 2 items: a.txt 78x74 at 536,329, link 78x74 at 614,329
+files: renamed /tmp/two/a.txt to /tmp/two/b.txt
+script: renamed: true, b.txt 78x74 at 536,329
+files: copied /tmp/two/b.txt to /tmp/two
+script: copied: 1 selected, 24 B, true
+wm: open popup #1 over two
+script: its view menu 192x217 at 419,265, under 35x18 at 419,247
+wm: close popup #1
+script: details: b.txt 488x17 at 536,343
+wm: open popup #2 over two
+wm: close popup #2
+wm: open modal dialog Properties of b.txt over two
+script: properties of b.txt: 356x398 at 498,252
+wm: close Properties of b.txt
+wm: open modal dialog Files over two
+wm: close Files
+files: deleted /tmp/two/b.txt
+script: deleted: true
+files: shows /usr
+wm: open popup #5 over usr
+wm: close popup #5
+script: files shows 1 item
+files: shows /tmp/two
+wm: open popup #6 over two
+wm: close popup #6
+wm: close two
+wm: open Users
+script: users: You can change your own password. Unlock to change more.
+wm: open modal dialog Unlock Users over Users
+wm: close Unlock Users
+script: users: Unlocked.
+wm: open popup #2 over Users
+wm: open modal dialog New User over Users
+wm: close popup #2
+script: new user: The passwords are not the same.
+users: added anna
+wm: close New User
+script: new user: dialog gone: true, listed: anna | Anna Example | Password set
+wm: focus Terminal
+terminal: user@tsos:/tmp/two$ id anna
+terminal: $ id anna
+terminal: uid=1001(anna) gid=1001(anna) groups=1001(anna)
+terminal: user@tsos:/tmp/two$ ls /home
+terminal: $ ls /home
+terminal: anna/  user/
+terminal: user@tsos:/tmp/two$ cat /etc/passwd
+terminal: $ cat /etc/passwd
+terminal: root:x:0:0:Administrator Account:/root:/bin/bash
+terminal: nobody:x:65534:65534:Nobody:/:/usr/bin/nologin
+terminal: user:x:1000:1000:Default User:/home/user:/bin/bash
+terminal: anna:x:1001:1001:Anna Example:/home/anna:/bin/bash
+wm: focus Users
+wm: open modal dialog Properties of anna over Users
+script: user properties: 456x300 at 368,291
+users: changed anna
+wm: close Properties of anna
+script: disabled: anna | Anna Example | Disabled
+wm: open modal dialog Delete anna over Users
+users: deleted anna
+wm: close Delete anna
+script: deleted: true
+wm: close Users
 wm: open Packages
 script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves, @noble/hashes, @stacksjs/ts-webp, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, color-name, color-string, csstype, entities, esbuild, fast-png, fflate, inline-style-parser, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, jsvpx, micro-rsa-dsa-dh, omggif, parse5, react, react-reconciler, restructure, scheduler, style-to-object, typescript, zustand
 wm: open System Properties
@@ -271,8 +363,8 @@ wm: open modal dialog Computer Properties over System Properties
 script: computer properties: 398x423 at 397,274
 wm: close Computer Properties
 script: device manager by connection: 14 of 20 top-level devices
-wm: focus Command Prompt
-terminal: C:\HOME\ROOT>lspci
+wm: focus Terminal
+terminal: user@tsos:/tmp/two$ lspci
 terminal: $ lspci
 terminal: 00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 host bridge)
 terminal: 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
@@ -282,8 +374,7 @@ terminal: 00:04.0 Audio device: Intel 82801I (ICH9) HD Audio
 terminal: 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal: 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal: 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
-terminal: 
-terminal: C:\HOME\ROOT>lsdev -v
+terminal: user@tsos:/tmp/two$ lsdev -v
 terminal: $ lsdev -v
 terminal: PCI0 PCI Express host bridge [PNP0A08, PNP0A03]
 terminal:   buses 0-255
@@ -397,8 +488,7 @@ terminal: HPET HPET timer [PNP0103]
 terminal:   mem 0xfed00000 (1 KiB)
 terminal: CPUS Processor container [ACPI0010, PNP0A05]
 terminal:   C000 Processor [ACPI0007]
-terminal: 
-terminal: C:\HOME\ROOT>lsusb -v
+terminal: user@tsos:/tmp/two$ lsusb -v
 terminal: $ lsusb -v
 terminal: Bus 001: xhci 00:03.0, 8 ports
 terminal: Bus 001 Device 001: ID 0627:0001 QEMU QEMU USB Keyboard
@@ -430,8 +520,7 @@ terminal:   serial 89126-0000:00:03.0-3.1
 terminal:   configuration 1 (current): 100 mA, remote wakeup
 terminal:     interface 0: Human Interface Device (boot mouse), 1 class descriptor
 terminal:       EP 1 IN interrupt, 4 bytes, interval 10
-terminal: 
-terminal: C:\HOME\ROOT>ipconfig /all
+terminal: user@tsos:/tmp/two$ ipconfig /all
 terminal: $ ipconfig /all
 terminal: 
 terminal: Windows IP Configuration
@@ -445,11 +534,9 @@ terminal:         IP Address. . . . . . . . . . . . : 10.0.2.15
 terminal:         Subnet Mask . . . . . . . . . . . : 255.255.255.0
 terminal:         Default Gateway . . . . . . . . . : 10.0.2.2
 terminal:         DNS Servers . . . . . . . . . . . : 10.0.2.3
-terminal: 
-terminal: C:\HOME\ROOT>audio
+terminal: user@tsos:/tmp/two$ audio
 terminal: $ audio
 terminal: hw0: QEMU hda-output, Line Out (green jack); 48000 Hz stereo, idle, volume 15%; 0 underruns
-terminal: 
 wm: open System Monitor
 wm: open Fonts & Scripts
 wm: open About TypeScriptOS
@@ -492,8 +579,21 @@ wm: focus Untitled - Notepad
 wm: close Untitled - Notepad
 wm: focus Calculator
 wm: close Calculator
-wm: minimize Command Prompt
-wm: focus Command Prompt
-wm: close Command Prompt
+wm: minimize Terminal
+wm: focus Terminal
+wm: close Terminal
 script: windows left: 0
+script: the end: 1280x800 at 0,0
+shell: logging off
+script: logon screen: 1280x800 at 0,0, desktop gone
+shell: root logs on
+script: desktop there
+wm: open Terminal
+terminal: root@tsos:~# whoami
+terminal: $ whoami
+terminal: root
+terminal: root@tsos:~# pwd
+terminal: $ pwd
+terminal: /root
+wm: close Terminal
 shell: script done

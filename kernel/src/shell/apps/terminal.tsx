@@ -1,9 +1,9 @@
-// A terminal with a small shell: a made-up filesystem, history, tab
-// completion, and commands that look at the machine and drive the desktop.
-// In the classic look it is a Command Prompt: Fixedsys, gray on black, a
-// C:\> prompt, a blinking underscore, cmd's messages and DOS's commands.
+// A terminal with a small shell, TypeScript's own: history, tab completion, and
+// commands that look at files (terminal-files.ts), at the machine, and drive the desktop.
+// In the classic look it's Fixedsys, gray on black, with a blinking underscore.
 // A command may keep running (ping, curl): it returns a promise, the prompt
-// waits for it, and Ctrl+C tells it to stop (c.job.cancelled).
+// waits for it, and Ctrl+C tells it to stop (c.job.cancelled). What isn't one of its
+// commands but a POSIX program runs in a window of its own (bash.tsx).
 import { acpi, describeAcpi } from "../../hw/acpi";
 import { amlSummary, describeAml, describeValue, evaluate, namespaceLines, opsLine } from "../../hw/aml";
 import { eachDevice } from "../../hw/device";
@@ -37,6 +37,13 @@ import { clearInterval, performance, setInterval } from "../../globals";
 import { idleTime } from "../../input";
 import type { AppProps } from "../apps";
 import { APPS } from "../apps";
+import { hostname } from "../../config";
+import { FsError } from "../../fs/client";
+import { hasUserland } from "../../posix/service";
+import { currentUser, sessionFiles } from "../../session";
+import { kindOf } from "../filetypes";
+import { runArg } from "./bash";
+import { FILE_COMMANDS, completions, pathOf, reason } from "./terminal-files";
 import { formatDate, formatDuration } from "../clock";
 import { useSystem } from "../../store";
 import { log } from "../log";
@@ -45,7 +52,6 @@ import type { Palette, TerminalColors } from "../theme";
 import { bytes } from "../ui";
 import { useWM } from "../wm";
 import type { WM } from "../wm";
-import { ARCH_BASELINE, ARCH_NAME } from "../../archname";
 
 /** A line of output, in one of the terminal's colors (the look's, when shown) or a color of its own. */
 type Line = { text: string; color?: Shade | number };
@@ -54,20 +60,6 @@ type Shade = Exclude<keyof TerminalColors, "background">;
 const SIZE = 14;
 const MONO = font("monospace", false, false);
 const CONSOLE = font("pixel-mono", false, false);
-
-// ---- The filesystem ----
-
-type File = string | (() => string);
-type Dir = { [name: string]: Dir | File };
-
-const README = `Welcome to TypeScriptOS!
-
-Everything here is TypeScript: compiled to JavaScript by tsc, bundled with
-React 19 by esbuild, and compiled ahead of time to ${ARCH_NAME} by jsosc (Rust,
-LLVM). There is no interpreter and no JIT. The desktop is React, rendered by
-react-fb onto the framebuffer.
-
-Try: neofetch, ls /proc, cat /proc/meminfo, fib 25, calc 2^10 + sqrt(2), open notes`;
 
 function meminfo(): string {
   const g = gcStats();
@@ -79,57 +71,6 @@ function meminfo(): string {
     `GCInUse:      ${bytes(g.inUse)}`,
     `Collections:  ${g.collections}`,
   ].join("\n");
-}
-
-const BIN: Dir = {};
-
-const FS: Dir = {
-  home: {
-    root: {
-      "readme.txt": README,
-      "todo.txt": "- interrupts and a real timer\n- a DOM, and react-dom on it\n- a filesystem that isn't made up\n- TLS, for https",
-      projects: { "kernel.ts": 'print("hello from ring 0");' },
-    },
-  },
-  etc: {
-    hostname: "jsos",
-    motd: "Have a nice day.",
-    "os-release": 'NAME="TypeScriptOS"\nVERSION="0.1"\nID=tsos\nPRETTY_NAME="TypeScriptOS 0.1 (TypeScript on bare metal)"',
-  },
-  proc: {
-    meminfo,
-    cpuinfo: () => {
-      const m = machineInfo();
-      return `model name: ${m.cpu}\ntsc:        ${Math.round(m.tscHz / 1e6)} MHz\nflags:      ${ARCH_BASELINE}`;
-    },
-    uptime: () => formatDuration(performance.now()),
-    version: () => `TypeScriptOS 0.1, React ${reactVersion}, compiled by jsosc`,
-  },
-  bin: BIN,
-};
-
-/** An absolute path; DOS's (C:\HOME, ..\ROOT) work too. */
-function resolve(cwd: string, path: string): string {
-  path = path.replace(/\\/g, "/").replace(/^[cC]:/, "");
-  const parts = (path.startsWith("/") ? path : `${cwd}/${path}`).split("/");
-  const out: string[] = [];
-  for (const p of parts) {
-    if (p === "" || p === ".") continue;
-    if (p === "..") out.pop();
-    else out.push(p);
-  }
-  return "/" + out.join("/");
-}
-
-function lookup(path: string): Dir | File | undefined {
-  let node: Dir | File = FS;
-  for (const p of path.split("/")) {
-    if (p === "") continue;
-    if (typeof node !== "object") return undefined;
-    node = node[p];
-    if (node === undefined) return undefined;
-  }
-  return node;
 }
 
 // ---- calc: + - * / % ^, parentheses, a few functions ----
@@ -226,7 +167,7 @@ function fib(n: number): number {
 /** A command still running: Ctrl+C sets `cancelled`, and `stop` (if it has one) wakes it to notice. */
 type Job = { cancelled: boolean; stop: (() => void) | null };
 
-type State = { lines: Line[]; input: string; history: string[]; hpos: number; cwd: string; job: Job | null };
+type State = { lines: Line[]; input: string; history: string[]; hpos: number; cwd: string; /** Where it was before that. */ before: string; job: Job | null };
 
 const LOGO = [
   "      _      ___  ____  ",
@@ -237,13 +178,21 @@ const LOGO = [
   "   |__/                 ",
 ];
 
-type Ctx = { st: State; wm: WM; id: number; audio: AudioSession; colors: Palette; classic: boolean; out: (text: string, color?: Shade | number) => void; job: Job };
-
-/** A path as DOS shows it: C:\HOME\ROOT. */
-const dosPath = (path: string) => "C:" + (path === "/" ? "\\" : path.replace(/\//g, "\\").toUpperCase());
-
-/** How big a file is: its text's length. */
-const fileSize = (f: File) => (typeof f === "function" ? f() : f).length;
+export type Ctx = {
+  st: State;
+  wm: WM;
+  id: number;
+  audio: AudioSession;
+  colors: Palette;
+  classic: boolean;
+  /** Characters in a line. */
+  cols: number;
+  /** What it says goes into a file. */
+  redirected: boolean;
+  out: (text: string, color?: Shade | number) => void;
+  job: Job;
+};
+export type Command = { help: string; run: (args: string[], c: Ctx) => void | Promise<void> };
 
 // ---- ping: ICMP echo, as iputils' ping says it (cmd's in the classic look)
 
@@ -603,9 +552,10 @@ async function beepCommand(a: string[], c: Ctx): Promise<void> {
   }
 }
 
-/** aplay <url>: a WAV over HTTP, played as it arrives (Ctrl+C stops it). */
+/** aplay <file or url>: a WAV, played as it's read, or as it arrives over HTTP (Ctrl+C stops it). */
 async function aplayCommand(a: string[], c: Ctx): Promise<void> {
-  if (a.length !== 1 || a[0].startsWith("-")) return c.out("usage: aplay http://host[:port]/file.wav (the host machine is 10.0.2.2: make serve-media)", "red");
+  if (a.length !== 1 || a[0].startsWith("-")) return c.out("usage: aplay file.wav, or http://host[:port]/file.wav (the host machine is 10.0.2.2: make serve-media)", "red");
+  if (!/^https?:\/\//.test(a[0])) return playFile(pathOf(c, a[0]), a[0], c);
   const held: { sock: TcpSocket | null } = { sock: null };
   let s: AudioStream | null = null;
   c.job.stop = () => held.sock?.abort("Interrupted");
@@ -642,6 +592,33 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (!c.job.cancelled && msg !== "Interrupted") c.out(`aplay: ${a[0]}: ${msg}${msg === "Connection timed out" ? " (is make serve-media running? the host is 10.0.2.2)" : ""}`, "red");
+  } finally {
+    s?.close();
+  }
+}
+
+/** A WAV file, played as it's read. */
+async function playFile(path: string, typed: string, c: Ctx): Promise<void> {
+  const files = sessionFiles();
+  let s: AudioStream | null = null;
+  try {
+    const wav = new WavReader();
+    for (let pos = 0; !c.job.cancelled && !wav.done; ) {
+      const { data, size } = await files.read(path, pos, 65536);
+      pos += data.length;
+      const samples = wav.push(data);
+      if (s === null && wav.format !== null) {
+        const f = wav.format;
+        c.out(`Playing WAVE '${typed}' : ${f.codec === 3 ? `Float ${f.bits} bit` : f.bits === 8 ? "Unsigned 8 bit" : `Signed ${f.bits} bit`} Little Endian, Rate ${f.rate} Hz, ${f.channels === 1 ? "Mono" : f.channels === 2 ? "Stereo" : `Channels ${f.channels}`}`);
+        s = AudioStream.open({ rate: f.rate, channels: f.channels, session: c.audio });
+      }
+      if (samples !== null && s !== null) await s.write(samples);
+      if (pos >= size) break;
+    }
+    if (s === null) throw new WavError("the file ended in its header");
+    if (!c.job.cancelled) await s.drain();
+  } catch (e) {
+    c.out(`aplay: ${typed}: ${reason(e)}`, "red");
   } finally {
     s?.close();
   }
@@ -697,7 +674,7 @@ function ipconfigCommand(a: string[], c: Ctx): void {
   }
 }
 
-const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => void | Promise<void> }> = {
+const COMMANDS: Record<string, Command> = {
   help: {
     help: "list the commands",
     run: (_a, c) => {
@@ -705,64 +682,8 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     },
   },
   clear: { help: "clear the screen (or Ctrl+L)", run: (_a, c) => void (c.st.lines = []) },
-  cls: { help: "clear the screen, as DOS says it", run: (_a, c) => void (c.st.lines = []) },
-  dir: {
-    help: "list a directory, the DOS way",
-    run: (a, c) => {
-      const p = resolve(c.st.cwd, a[0] ?? ".");
-      const node = lookup(p);
-      if (typeof node !== "object") return c.out("File Not Found", "red");
-      c.out(" Volume in drive C is TSOS");
-      c.out(` Directory of ${dosPath(p)}`);
-      c.out("");
-      let files = 0;
-      let total = 0;
-      for (const name of Object.keys(node).sort()) {
-        const f = node[name];
-        if (typeof f === "object") c.out(`<DIR>          ${name}`);
-        else {
-          const n = fileSize(f);
-          files++;
-          total += n;
-          c.out(`${String(n).padStart(14)} ${name}`);
-        }
-      }
-      c.out(`${String(files).padStart(16)} File(s) ${String(total).padStart(14)} bytes`);
-    },
-  },
   echo: { help: "print its arguments", run: (a, c) => c.out(a.join(" ")) },
-  pwd: { help: "the current directory", run: (_a, c) => c.out(c.st.cwd) },
-  cd: {
-    help: "change directory",
-    run: (a, c) => {
-      const p = resolve(c.st.cwd, a[0] ?? "/home/root");
-      if (typeof lookup(p) !== "object") return c.out(`cd: ${a[0]}: no such directory`, "red");
-      c.st.cwd = p;
-    },
-  },
-  ls: {
-    help: "list a directory",
-    run: (a, c) => {
-      const p = resolve(c.st.cwd, a[0] ?? ".");
-      const node = lookup(p);
-      if (node === undefined) return c.out(`ls: ${a[0]}: no such file or directory`, "red");
-      if (typeof node !== "object") return c.out(a[0]);
-      const names = Object.keys(node).sort();
-      c.out(names.map((n) => (typeof node[n] === "object" ? n + "/" : n)).join("  ") || "(empty)", "sky");
-    },
-  },
-  cat: {
-    help: "print a file (or type)",
-    run: (a, c) => {
-      if (!a.length) return c.out("cat: which file?", "red");
-      for (const name of a) {
-        const node = lookup(resolve(c.st.cwd, name));
-        if (node === undefined) c.out(`cat: ${name}: no such file`, "red");
-        else if (typeof node === "object") c.out(`cat: ${name}: is a directory`, "red");
-        else for (const l of (typeof node === "function" ? node() : node).split("\n")) c.out(l);
-      }
-    },
-  },
+  ...FILE_COMMANDS,
   date: { help: "the date and time (by the RTC)", run: (_a, c) => c.out(formatDate(wallClock(), true, useSystem.getState().clock24)) },
   uptime: {
     help: "time since boot (and how much of it the CPU was halted)",
@@ -787,17 +708,16 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
       c.out(`freed ${bytes(Math.max(0, before - after))} in ${Math.round((performance.now() - t) * 10) / 10} ms, ${bytes(after)} in use`);
     },
   },
-  ver: { help: "which version this is", run: (_a, c) => c.out("TypeScriptOS [Version 0.1]") },
-  uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? `TypeScriptOS tsos 0.1 ${__JSOS_ARCH__} TypeScript/jsosc React/` + reactVersion : "TypeScriptOS") },
-  whoami: { help: "who you are", run: (_a, c) => c.out("root") },
+  uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? `TypeScriptOS ${hostname()} 0.1 ${__JSOS_ARCH__} TypeScript/jsosc React/` + reactVersion : "TypeScriptOS") },
   neofetch: {
     help: "the system, with a logo",
     run: (_a, c) => {
       const m = machineInfo();
       const g = gcStats();
+      const title = (): string => `${currentUser()?.name ?? "nobody"}@${hostname()}`;
       const info = [
-        "root@jsos",
-        "---------",
+        title(),
+        "-".repeat(title().length),
         `OS: TypeScriptOS 0.1 ${__JSOS_ARCH__}`,
         "Kernel: TypeScript, AOT-compiled",
         `Uptime: ${formatDuration(performance.now())}`,
@@ -832,11 +752,21 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
     },
   },
   open: {
-    help: "open an app: open notes",
-    run: (a, c) => {
+    help: "open an app, or a file or folder with one: open notes, open .",
+    run: async (a, c) => {
       const app = APPS.find((x) => x.id === a[0] || x.title.toLowerCase() === (a[0] ?? "").toLowerCase());
-      if (app === undefined) return c.out(`open: try one of ${APPS.map((x) => x.id).join(", ")}`, "red");
-      c.wm.open(app.id);
+      if (app !== undefined) return c.wm.open(app.id, a[1] === undefined ? undefined : pathOf(c, a[1]));
+      if (a.length === 0) return c.out(`open: try one of ${APPS.map((x) => x.id).join(", ")}`, "red");
+      const path = pathOf(c, a[0]);
+      const stat = await sessionFiles().find(path);
+      if (stat === null) return c.out(`open: ${a[0]}: neither an app nor a file`, "red");
+      const kind = kindOf({ name: path, stat, leads: 0, target: "" });
+      if (kind === "folder") c.wm.open("files", path);
+      else if (kind === "picture") c.wm.open("imageview", path);
+      else if (kind === "video") c.wm.open("video", path);
+      else if (kind === "program") c.wm.open("bash", runArg({ argv: [path, path], cwd: c.st.cwd }));
+      else if (kind === "sound") return playFile(path, a[0], c);
+      else c.wm.open("notes", path);
     },
   },
   history: { help: "the commands so far", run: (_a, c) => c.st.history.forEach((h, i) => c.out(`${String(i + 1).padStart(4)}  ${h}`)) },
@@ -959,12 +889,12 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
   audio: { help: "the audio outputs: what they are, format, volume, underruns", run: (_a, c) => audioCommand(c) },
   beep: { help: "beep [hz] [ms]: play a tone on the default audio output", run: (a, c) => beepCommand(a, c) },
-  aplay: { help: "aplay http://10.0.2.2:8642/song.wav: play a WAV over HTTP (Ctrl+C stops it)", run: (a, c) => aplayCommand(a, c) },
+  aplay: { help: "aplay song.wav, aplay http://10.0.2.2:8642/song.wav: play a WAV (Ctrl+C stops it)", run: (a, c) => aplayCommand(a, c) },
   play: {
-    help: "play http://10.0.2.2:8642/video.webm: open a WebM (VP8) in Video Player",
+    help: "play video.webm, play http://10.0.2.2:8642/video.webm: open a WebM (VP8) in Video Player",
     run: (a, c) => {
-      if (a.length !== 1 || !/^https?:\/\//.test(a[0])) return c.out("usage: play http://host[:port]/file.webm (the host machine is 10.0.2.2: make serve-media)", "red");
-      c.wm.open("video", a[0]);
+      if (a.length !== 1) return c.out("usage: play file.webm, or http://host[:port]/file.webm (the host machine is 10.0.2.2: make serve-media)", "red");
+      c.wm.open("video", /^https?:\/\//.test(a[0]) ? a[0] : pathOf(c, a[0]));
     },
   },
   volume: { help: "volume [output] [0-100 | mute | unmute]: the master volume", run: (a, c) => volumeCommand(a, c) },
@@ -986,23 +916,23 @@ const COMMANDS: Record<string, { help: string; run: (args: string[], c: Ctx) => 
   shutdown: { help: "power off", run: (_a, c) => c.wm.shutdown() },
 };
 
-COMMANDS.type = { ...COMMANDS.cat, help: "print a file, as DOS says it" };
-
-const PROMPT = (cwd: string, classic: boolean) =>
-  classic ? `${dosPath(cwd)}>` : `root@jsos:${cwd.startsWith("/home/root") ? "~" + cwd.slice(10) : cwd}$ `;
-
-// /bin has an entry per command.
-for (const name of Object.keys(COMMANDS)) BIN[name] = `#!builtin ${name}`;
-
-/** cmd leaves a blank line before the next prompt. */
-function done(name: string, c: Ctx): void {
-  if (c.classic && name !== "cls" && name !== "clear") c.out("");
+/** user@host:~/folder$, and # for root. */
+function prompt(cwd: string): string {
+  const u = currentUser();
+  const home = u?.home ?? "/";
+  const where = home !== "/" && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
+  return `${u?.name ?? "nobody"}@${hostname()}:${where}${u?.uid === 0 ? "#" : "$"} `;
 }
 
-/** The words of a command line: spaces separate them, except in '...' or "..." (where \\" is a quote). */
-function splitArgs(line: string): string[] {
-  const out: string[] = [];
+/** A line's commands (semicolons separate them) as words (spaces do), except in '...' or "..." (where \\" is a quote). */
+function commandsOf(line: string): string[][] {
+  const out: string[][] = [[]];
   let cur = "", inWord = false, quote: string | null = null;
+  const end = (): void => {
+    if (inWord) out[out.length - 1].push(cur);
+    cur = "";
+    inWord = false;
+  };
   for (let k = 0; k < line.length; k++) {
     const ch = line[k];
     if (quote !== null) {
@@ -1012,89 +942,134 @@ function splitArgs(line: string): string[] {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       inWord = true;
-    } else if (ch === " " || ch === "\t") {
-      if (inWord) out.push(cur);
-      cur = "";
-      inWord = false;
+    } else if (ch === " " || ch === "\t") end();
+    else if (ch === ";") {
+      end();
+      out.push([]);
     } else {
       cur += ch;
       inWord = true;
     }
   }
-  if (inWord) out.push(cur);
-  return out;
+  end();
+  return out.filter((words) => words.length > 0);
+}
+
+/** Takes "> file" or ">> file" off the end of a command. */
+function redirection(words: string[]): { file: string; append: boolean } | null {
+  for (let i = 0; i < words.length; i++) {
+    const m = /^(>>?)(.*)$/.exec(words[i]);
+    if (m === null) continue;
+    const file = m[2] !== "" ? m[2] : words[i + 1];
+    if (file === undefined) return null;
+    words.splice(i, m[2] !== "" ? 1 : 2);
+    return { file, append: m[1] === ">>" };
+  }
+  return null;
+}
+
+/** Runs a POSIX program, if there's one of that name, in a window of its own. */
+async function program(words: string[], c: Ctx): Promise<void> {
+  const unknown = (): void => c.out(`${words[0]}: command not found (try help)`, "red");
+  if (!hasUserland()) return unknown();
+  const files = sessionFiles();
+  const places = words[0].includes("/") ? [pathOf(c, words[0])] : ["/usr/local/bin", "/usr/bin", "/bin"].map((d) => `${d}/${words[0]}`);
+  for (const path of places) {
+    const s = await files.find(path);
+    if (s === null || (s.mode & 0o170000) !== 0o100000 || !(await files.access(path, 1))) continue;
+    c.wm.open("bash", runArg({ argv: [path, ...words], cwd: c.st.cwd }));
+    return;
+  }
+  unknown();
+}
+
+/** Runs a command: a promise if it isn't done yet. What goes wrong is said. */
+function runOne(words: string[], c: Ctx): void | Promise<void> {
+  const name = words[0];
+  // What it says may go into a file instead.
+  const to = redirection(words);
+  const said: string[] = [];
+  const cc: Ctx = to === null ? c : { ...c, redirected: true, out: (text, color) => (color === "red" ? c.out(text, color) : void said.push(text)) };
+  const trouble = (e: unknown): void => c.out(`${name}: ${e instanceof FsError ? `${e.path === "" ? "" : `${e.path}: `}${reason(e)}` : reason(e)}`, "red");
+  const finish = async (): Promise<void> => {
+    if (to !== null) await sessionFiles().writeFile(pathOf(c, to.file), said.map((l) => `${l}\n`).join(""), { append: to.append });
+  };
+  const cmd = COMMANDS[name];
+  let result: void | Promise<void> = undefined;
+  try {
+    result = cmd === undefined ? program(words, cc) : cmd.run(words.slice(1), cc);
+  } catch (e) {
+    trouble(e);
+  }
+  if (result === undefined && to === null) return;
+  return Promise.resolve(result).then(finish).catch(trouble);
 }
 
 function run(line: string, c: Ctx, refresh: () => void): void {
-  c.out(PROMPT(c.st.cwd, c.classic) + line, "subtext");
-  const words = splitArgs(line);
-  if (!words.length) return;
+  c.out(prompt(c.st.cwd) + line, "subtext");
+  const commands = commandsOf(line);
+  if (!commands.length) return;
   c.st.history.push(line.trim());
   log("terminal", `$ ${line.trim()}`);
-  // DOS's commands don't mind case; cd.. is cd ..
-  const name = c.classic ? words[0].toLowerCase().replace(/^cd(\.\.|\\)$/, "cd") : words[0];
-  if (name === "cd" && words[0].length > 2) words.splice(1, 0, words[0].slice(2));
-  const cmd = COMMANDS[name];
-  if (cmd === undefined && c.classic) {
-    c.out(`'${words[0]}' is not recognized as an internal or external command,`, "red");
-    c.out("operable program or batch file.", "red");
-  } else if (cmd === undefined) return c.out(`${words[0]}: command not found (try help)`, "red");
-  else {
-    let result: void | Promise<void> = undefined;
-    try {
-      result = cmd.run(words.slice(1), c);
-    } catch (e) {
-      c.out(`${name}: ${e instanceof Error ? e.message : String(e)}`, "red");
+  // The prompt comes back when they're done.
+  c.st.job = c.job;
+  let at = 0;
+  const next = (): void => {
+    while (at < commands.length && !c.job.cancelled) {
+      c.job.stop = null;
+      const r = runOne(commands[at++], c);
+      if (r !== undefined) return void r.then(next);
     }
-    if (result instanceof Promise) {
-      // It keeps running: the prompt comes back when it's done.
-      c.st.job = c.job;
-      result
-        .catch((e: unknown) => c.out(`${name}: ${e instanceof Error ? e.message : String(e)}`, "red"))
-        .then(() => {
-          c.st.job = null;
-          done(name, c);
-          refresh();
-        });
-      return;
-    }
-  }
-  done(name, c);
+    if (c.st.job === c.job) c.st.job = null;
+    refresh();
+  };
+  next();
 }
 
-function initial(classic: boolean): State {
+function initial(): State {
   return {
-    lines: classic
-      ? [{ text: "TypeScriptOS [Version 0.1]" }, { text: "(C) TypeScriptOS. TypeScript all the way down." }, { text: "" }]
-      : [{ text: "TypeScriptOS terminal. Type help for the commands.", color: "subtext" }, { text: "" }],
+    lines: [{ text: "TypeScriptOS terminal. Type help for the commands.", color: "subtext" }, { text: "" }],
     input: "",
     history: [],
     hpos: -1,
-    cwd: "/home/root",
+    cwd: currentUser()?.home ?? "/",
+    before: "/",
     job: null,
   };
 }
 
-export function Terminal({ id, width, height }: AppProps) {
+export function Terminal({ id, arg, width, height }: AppProps) {
   const wm = useWM();
   const audio = useAudioSession();
   const { theme } = useTheme();
   const T = useTerminalColors();
   const colors = useColors();
   const classic = theme.look === "classic";
-  const state = useRef<State>(initial(classic));
+  const [first] = useState(initial);
+  const state = useRef<State>(first);
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const st = state.current;
   const mono = classic ? CONSOLE : MONO;
 
-  // cmd's cursor blinks (unless you're typing) and its title says what it is.
+  // The classic look's cursor blinks (unless you're typing).
   const [blink, setBlink] = useState(true);
   useEffect(() => {
     if (!classic) return;
     const t = setInterval(() => setBlink((b) => !b), 530);
     return () => clearInterval(t);
   }, [classic]);
-  useEffect(() => wm.setTitle(id, classic ? "Command Prompt" : "Terminal"), [classic]);
+  useEffect(() => {
+    if (arg !== undefined) st.cwd = arg;
+    // (Whose home isn't there, or is nobody's to look into, starts at the root.)
+    sessionFiles()
+      .access(st.cwd, 5)
+      .then((ok) => {
+        if (ok) return;
+        st.cwd = "/";
+        rerender();
+      })
+      .catch(() => {});
+  }, []);
 
   const padX = classic ? 2 : 10;
   const padY = classic ? 1 : 8;
@@ -1111,7 +1086,7 @@ export function Terminal({ id, width, height }: AppProps) {
       log("terminal", text);
       if (st.job !== null) rerender();
     };
-    const c: Ctx = { st, wm, id, audio, colors, classic, out, job: { cancelled: false, stop: null } };
+    const c: Ctx = { st, wm, id, audio, colors, classic, cols, redirected: false, out, job: { cancelled: false, stop: null } };
     const job = st.job;
     if (job !== null) {
       // While a command runs, Ctrl+C is the only key it takes.
@@ -1123,7 +1098,7 @@ export function Terminal({ id, width, height }: AppProps) {
       else st.lines = [];
     } else if (e.ctrlKey && e.code === "KeyL") st.lines = [];
     else if (e.ctrlKey && e.code === "KeyC") {
-      out(PROMPT(st.cwd, classic) + st.input + "^C", "subtext");
+      out(prompt(st.cwd) + st.input + "^C", "subtext");
       st.input = "";
     } else if (e.ctrlKey && e.code === "KeyU") st.input = "";
     else if (e.key === "Enter") {
@@ -1140,11 +1115,21 @@ export function Terminal({ id, width, height }: AppProps) {
       st.input = st.hpos < 0 ? "" : st.history[st.hpos];
     } else if (e.key === "Tab") {
       const words = st.input.split(" ");
-      if (words.length === 1) {
-        const matches = Object.keys(COMMANDS).filter((n) => n.startsWith(words[0]));
-        if (matches.length === 1) st.input = matches[0] + " ";
-        else if (matches.length > 1) out(matches.join("  "), "subtext");
-      }
+      const word = words[words.length - 1];
+      const before = st.input;
+      const complete = (matches: string[]): void => {
+        if (st.input !== before || matches.length === 0) return;
+        const stem = before.slice(0, before.length - word.length);
+        // As far as they're all the same.
+        let same = matches[0];
+        for (const m of matches) while (!m.startsWith(same)) same = same.slice(0, -1);
+        if (matches.length === 1) st.input = stem + matches[0] + (matches[0].endsWith("/") ? "" : " ");
+        else if (same.length > word.length) st.input = stem + same;
+        else out(matches.join("  "), "subtext");
+        rerender();
+      };
+      if (words.length === 1 && !word.includes("/")) complete(Object.keys(COMMANDS).filter((n) => n.startsWith(word)));
+      else void completions(c, word).then(complete);
     } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) st.input += e.key;
     else return; // the shell's shortcuts, say
     e.stopPropagation();
@@ -1159,14 +1144,14 @@ export function Terminal({ id, width, height }: AppProps) {
     if (l.text.length <= cols) wrapped.push(l);
     else for (let i = 0; i < l.text.length; i += cols) wrapped.push({ text: l.text.slice(i, i + cols), color: l.color });
   }
-  const prompt = PROMPT(st.cwd, classic) + st.input;
+  const typed = prompt(st.cwd) + st.input;
   const promptRows: string[] = [];
   // No prompt while a command runs: just the cursor.
   if (st.job !== null) promptRows.push("");
-  else for (let i = 0; i < prompt.length + 1; i += cols) promptRows.push(prompt.slice(i, i + cols));
+  else for (let i = 0; i < typed.length + 1; i += cols) promptRows.push(typed.slice(i, i + cols));
   const shown = wrapped.slice(Math.max(0, wrapped.length - (rows - promptRows.length)));
   const style = { fontFamily: classic ? ("pixel-mono" as const) : ("monospace" as const), fontSize: SIZE };
-  // cmd's cursor: an underscore, the bottom of a cell, after the input.
+  // The classic look's cursor: an underscore, the bottom of a cell, after the input.
   const cursor = classic ? (
     <View style={{ width: charW, height: lh, justifyContent: "end" }}>
       <View style={{ height: 2, backgroundColor: blink ? T.text : T.background }} />
