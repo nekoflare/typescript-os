@@ -7,6 +7,8 @@
 #include "../../../runtime/src/value.h"
 #include "../arch.h"
 #include "../bootinfo.h"
+#include "../cpu.h"
+#include "../irq.h"
 #include "../fdt.h"
 #include "aarch64.h"
 #include "mmu.h"
@@ -69,9 +71,11 @@ void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes) {
   return (void *)at;
 }
 
-// (The kernel's own mapping may be by large pages, which would have to be
-// broken up while in use.)
-void jsos_arch_guard_page(void *at) { (void)at; }
+void jsos_arch_guard_page(void *at) {
+  uint64_t flags = jsos_irq_save();
+  if (jsos_aarch64_unmap_page((uint64_t)at)) jsos_serial_puts("no guard page for agent 0's stack\n");
+  jsos_irq_restore(flags);
+}
 
 // The data cache's lines (as written, through the direct map) go to where
 // instruction fetches see them, and the instruction cache's (as fetched)

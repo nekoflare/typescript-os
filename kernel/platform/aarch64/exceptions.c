@@ -20,7 +20,10 @@
 
 extern char jsos_vectors[];
 
-void jsos_arch_init(void) { __asm__ volatile("msr vbar_el1, %0; isb" ::"r"(jsos_vectors) : "memory"); }
+void jsos_arch_init(void) {
+  jsos_set_stack_limit(0);  // agent.c's jsos_agents_init knows it
+  __asm__ volatile("msr vbar_el1, %0; isb" ::"r"(jsos_vectors) : "memory");
+}
 
 // ---------------------------------------------------------------- reports
 
@@ -85,7 +88,8 @@ _Noreturn static void fault(jsos_frame *f, uint64_t kind) {
   char head[REPORT], regs[REPORT];
   size_t h = 0, r = 0;
   put(head, &h, "CPU exception: ");
-  put(head, &h, kind == 0 ? exception_class(ec) : KINDS[kind & 15]);
+  put(head, &h, kind == 0 || kind == JSOS_OUT_OF_STACK ? exception_class(ec) : KINDS[kind & 15]);
+  if (kind == JSOS_OUT_OF_STACK) put(head, &h, ", out of stack,");
   put(head, &h, " at pc ");
   put_hex(head, &h, f->elr);
   if (kind == 0 && (ec == 0x20 || ec == 0x21 || ec == 0x24 || ec == 0x25)) {
@@ -106,7 +110,7 @@ _Noreturn static void fault(jsos_frame *f, uint64_t kind) {
                                         "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21",
                                         "x22", "x23", "x24", "x25", "x26", "x27", "x28", "fp",  "lr"};
   for (int i = 0; i < 31; i++) put_reg(regs, &r, names[i], f->x[i]);
-  put_reg(regs, &r, "sp", (uint64_t)f + JSOS_FRAME_BYTES);
+  put_reg(regs, &r, "sp", kind == JSOS_OUT_OF_STACK ? f->sp : (uint64_t)f + JSOS_FRAME_BYTES);
   put_reg(regs, &r, "spsr", f->spsr);
   regs[r] = 0;
   jsos_serial_puts(regs);

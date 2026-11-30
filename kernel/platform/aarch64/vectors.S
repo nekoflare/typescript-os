@@ -7,6 +7,11 @@
 // it returns: the same one, or another agent's (agent.c switched). FP/SIMD
 // registers aren't touched: the C it calls is built -mgeneral-regs-only,
 // and the scheduler saves them when it switches.
+//
+// Where that stack has no room left (it's below TPIDRRO_EL0, which nobody
+// else uses: cpu.h's jsos_set_stack_limit), the frame goes on a stack for
+// that, and jsos_exception is told so: what comes next is the report.
+// TPIDR_EL1 is where x0 is kept meanwhile.
 
 #include "frame.h"
 
@@ -18,7 +23,12 @@ jsos_vectors:
 // the kernel never uses); 8-15 from EL0 (AArch64, AArch32): none runs.
 .macro slot kind
     .balign 128
+    msr tpidr_el1, x0
+    mrs x0, tpidrro_el0
+    cmp sp, x0
+    b.lo out_of_stack
     sub sp, sp, #JSOS_FRAME_BYTES
+    mrs x0, tpidr_el1
     stp x0, x1, [sp, #0]
     mov x0, #\kind
     b entry
@@ -39,6 +49,21 @@ jsos_vectors:
     slot 13
     slot 14
     slot 15
+
+out_of_stack:
+    msr tpidrro_el0, x1
+    mov x1, sp
+    ldr x0, =fault_stack_top
+    sub x0, x0, #JSOS_FRAME_BYTES
+    str x1, [x0, #JSOS_FRAME_SP]
+    mov sp, x0
+    mrs x0, tpidr_el1
+    mrs x1, tpidrro_el0
+    stp x0, x1, [sp, #0]
+    msr tpidrro_el0, xzr            // this stack will do for whatever else comes
+    mov x0, #JSOS_OUT_OF_STACK
+    b entry
+    .ltorg
 
 entry:
     stp x2, x3, [sp, #16]
@@ -86,6 +111,12 @@ entry:
     ldp x28, x29, [sp, #224]
     add sp, sp, #JSOS_FRAME_BYTES
     eret
+
+    .bss
+    .balign 16
+    .skip 65536
+fault_stack_top:
+    .text
 
 // jsos_aarch64_fp_save(area), jsos_aarch64_fp_restore(area): q0-q31, FPCR
 // and FPSR (JSOS_FP_STATE_BYTES, 16-byte aligned).

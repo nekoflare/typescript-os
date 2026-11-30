@@ -328,7 +328,7 @@ IMAGE_OBJS += $(ENTRY_OBJS)
 READELF ?= llvm-readelf
 NM ?= llvm-nm
 MMU_OFF_SYMBOLS := __boot_tables __boot_tables_end __image_start __rodata_start __data_start __boot_end \
-	jsos_idmap_start jsos_idmap_end
+	jsos_idmap_start jsos_idmap_end kernel_stack
 endif
 
 $(B)/platform/image.o: platform/$(ARCH)/image.S

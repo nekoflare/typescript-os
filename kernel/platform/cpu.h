@@ -37,6 +37,9 @@ static inline void jsos_set_thread_pointer(uintptr_t tp) {
 // Every memory access before it (DMA memory, device registers) before every one after.
 static inline void jsos_memory_barrier(void) { __asm__ volatile("mfence" ::: "memory"); }
 
+// (A stack's end is a page that isn't mapped, and a double fault's has its own: irq.c.)
+static inline void jsos_set_stack_limit(uint64_t limit) { (void)limit; }
+
 _Noreturn static inline void jsos_halt(void) {
   for (;;) __asm__ volatile("cli; hlt");
 }
@@ -66,6 +69,9 @@ static inline void jsos_cpu_relax(void) { __asm__ volatile("yield"); }
 
 // TPIDR_EL0: what clang's TLS code reads (there is no EL0 to hide it from).
 static inline void jsos_set_thread_pointer(uintptr_t tp) { __asm__ volatile("msr tpidr_el0, %0" ::"r"(tp) : "memory"); }
+
+// TPIDRRO_EL0: how far down the stack in use goes (vectors.S; 0: wherever).
+static inline void jsos_set_stack_limit(uint64_t limit) { __asm__ volatile("msr tpidrro_el0, %0; isb" ::"r"(limit) : "memory"); }
 
 static inline void jsos_memory_barrier(void) { __asm__ volatile("dsb sy" ::: "memory"); }
 

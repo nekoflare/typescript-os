@@ -27,6 +27,7 @@
 #define PTE_RO (1ull << 7)  // AP[2]; AP[1] clear: EL0 has no access
 #define PTE_ISH (3ull << 8)
 #define PTE_AF (1ull << 10)
+#define PTE_CONTIGUOUS (1ull << 52)
 #define PTE_PXN (1ull << 53)
 #define PTE_UXN (1ull << 54)
 #define PTE_ADDR 0x0000fffffffff000ull
@@ -63,6 +64,7 @@ static BOOT uint32_t pa_bits;
 extern uint64_t __boot_tables[], __boot_tables_end[];
 extern char __image_start[], __rodata_start[], __data_start[], __boot_end[];
 extern char jsos_idmap_start[], jsos_idmap_end[];  // entry.S
+extern char kernel_stack[];                        // boot.c
 
 void *(*jsos_aarch64_table_alloc)(void);  // .bss: read only once the MMU is on
 
@@ -140,6 +142,47 @@ int jsos_aarch64_map_code(uint64_t va, uint64_t pa, uint64_t len) {
   return map(table_virt(jsos_boot_regs.ttbr1), va, pa, len, KERNEL_TEXT);
 }
 
+// A block becomes a table of smaller blocks, or pages, that say the same.
+// What's in use can't change in one step (break before make): there's no
+// mapping for a moment, in which nothing but these instructions is fetched
+// (from another mapping: the kernel's code has permissions of its own) and
+// nothing at all is read or written but the entry, which mustn't be in it.
+static int split(volatile uint64_t *e, uint64_t va, int level) {
+  uint64_t size = 1ull << (39 - 9 * level), step = size >> 9, old = *e;
+  if ((uint64_t)e - (va & ~(size - 1)) < size || (uint64_t)(void *)split - (va & ~(size - 1)) < size) return -1;
+  uint64_t *n = new_table();
+  if (!n) return -1;
+  uint64_t pa = old & PTE_ADDR & ~(size - 1), attrs = old & ~PTE_ADDR & ~(PTE_CONTIGUOUS | PTE_TABLE);
+  for (uint64_t i = 0; i < 512; i++) ((volatile uint64_t *)n)[i] = (pa + i * step) | attrs | (level + 1 == 3 ? PTE_TABLE : 0);
+  uint64_t table = table_phys(n) | PTE_TABLE | PTE_VALID;
+  __asm__ volatile(
+      "dsb ish\n"
+      "str xzr, [%0]\n"
+      "dsb ish\n"
+      "tlbi vmalle1is\n"
+      "dsb ish\n"
+      "isb\n"
+      "str %1, [%0]\n"
+      "dsb ish\n"
+      "isb\n" ::"r"(e), "r"(table) : "memory");
+  return 0;
+}
+
+int jsos_aarch64_unmap_page(uint64_t va) {
+  uint64_t *t = table_virt(jsos_boot_regs.ttbr1);
+  for (int level = 0; level < 3; level++) {
+    volatile uint64_t *e = &t[(va >> (39 - 9 * level)) & 511];
+    if (!(*e & PTE_VALID)) return -1;
+    if (!(*e & PTE_TABLE) && split(e, va, level)) return -1;
+    t = table_virt(*e & PTE_ADDR);
+  }
+  volatile uint64_t *e = &t[(va >> 12) & 511];
+  if (*e & PTE_CONTIGUOUS) return -1;
+  *e = 0;
+  __asm__ volatile("dsb ish; tlbi vmalle1is; dsb ish; isb" ::: "memory");
+  return 0;
+}
+
 void jsos_aarch64_flush_tlb(void) { __asm__ volatile("dsb ishst; tlbi vmalle1; dsb ish; isb" ::: "memory"); }
 
 // ---------------------------------------------------------------- stage one
@@ -173,8 +216,11 @@ uint64_t jsos_boot_map_early(uint64_t phys, uint64_t virt) {
   if (!root0) return 3;
   // The kernel, one permission per segment: code (the header too), read-only data, the rest.
   uint64_t text = (uint64_t)(__rodata_start - __image_start), rodata = (uint64_t)(__data_start - __rodata_start);
+  // (The lowest page of agent 0's stack is one of its own, to be unmapped: jsos_arch_guard_page.)
+  uint64_t data = text + rodata, guard = (uint64_t)(kernel_stack - __image_start), rest = guard + PAGE;
   if (map(root1, virt, phys, text, KERNEL_TEXT) || map(root1, virt + text, phys + text, rodata, KERNEL_RODATA) ||
-      map(root1, virt + text + rodata, phys + text + rodata, kernel_size - text - rodata, KERNEL_DATA))
+      map(root1, virt + data, phys + data, guard - data, KERNEL_DATA) || map(root1, virt + guard, phys + guard, PAGE, KERNEL_DATA) ||
+      map(root1, virt + rest, phys + rest, kernel_size - rest, KERNEL_DATA))
     return 3;
   // The code that turns the MMU on, where it runs now (TTBR0's half).
   uint64_t lo = (uint64_t)jsos_idmap_start & ~(PAGE - 1), hi = ((uint64_t)jsos_idmap_end + PAGE - 1) & ~(PAGE - 1);

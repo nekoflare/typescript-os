@@ -314,7 +314,7 @@ What's missing, known bugs and open decisions. Keep this up to date.
 - [ ] A worker that's quiet waiting for a message costs its whole TLS block, stack and heap until terminated; nothing ends a worker whose creator is gone
 - [ ] A worker instantiates every module in the kernel (a closure for each top-level function) and copies the whole TLS image (~4 MB, mostly inline caches), not just what its entry reaches
 - [ ] Intrinsics whose C side keeps JS objects or device state (`fb*`, fonts, layout, the hardware ones) belong to agent 0: a worker that calls them corrupts its heap or races the drivers. Nothing enforces it
-- [ ] No guard pages under agent stacks
+- [x] Guard pages under agents' stacks (2026-11-30): they're mapped a page apart (`jsos_arch_map_stack`), and agent 0's lowest page is unmapped (`jsos_arch_guard_page`: x86-64 splits a large page, aarch64's `jsos_aarch64_unmap_page` does by break-before-make). Running out of one is reported as that: x86-64's double fault has a stack of its own (TSS, IST), aarch64's vectors compare SP with the current agent's limit (TPIDRRO_EL0) and take the exception elsewhere. Tried with a deep recursion in agent 0 and in a worker, on x86-64 and aarch64 (the Image and Limine)
 - [ ] Scheduling policy is C (agent.c), not a TypeScript system agent; priorities are fixed (main, worker, idle); one CPU (no SMP yet)
 - [ ] Task Manager doesn't list agents or their CPU time
 - [ ] Task Manager's lists: the selected row shows nothing but its highlight (the highlight is an absolute box, which react-fb paints over what isn't)

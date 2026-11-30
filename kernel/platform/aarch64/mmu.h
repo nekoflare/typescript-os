@@ -27,6 +27,9 @@ int jsos_aarch64_map_code(uint64_t va, uint64_t pa, uint64_t len);
 // A zeroed, page-aligned page in the direct map (the platform allocator's):
 // for page tables once the boot pool is used up. 0 until the port sets it.
 extern void *(*jsos_aarch64_table_alloc)(void);
+// Unmaps the 4 KiB page at `va`, which nobody uses, whatever it's mapped by
+// (interrupts masked). 0, or -1 if it can't.
+int jsos_aarch64_unmap_page(uint64_t va);
 // After jsos_aarch64_map calls: makes the new entries visible to the
 // table walker and drops what the TLB cached.
 void jsos_aarch64_flush_tlb(void);

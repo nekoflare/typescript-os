@@ -43,6 +43,7 @@
 #define FP_STATE_MAX 1024
 #define AGENT_STACK ((size_t)2 << 20)
 #define IDLE_STACK 16384
+#define STACK_RESERVE 8192
 #define SLICE_MS 10
 enum { RUNNABLE, WAITING, DEAD };
 enum { PRIORITY_IDLE = 0, PRIORITY_WORKER = 1, PRIORITY_MAIN = 2 };
@@ -176,6 +177,10 @@ static void idle_loop(void) {
 #error "agent.c: this architecture's FP/SIMD save and restore, timer, yield, idle and first frame"
 #endif
 
+// How far down an agent's stack may go: there's a page, which agent 0's
+// hasn't, and room for what exceptions need.
+static uint64_t stack_limit(const agent *a) { return a == &idle ? 0 : (uint64_t)a->stack + 4096 + STACK_RESERVE; }
+
 void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
   tls_image = *img;
   fp_init();
@@ -186,6 +191,7 @@ void jsos_agents_init(const struct jsos_tls_image *img, uintptr_t tp) {
                  .state = RUNNABLE, .priority = PRIORITY_IDLE, .parent = -1, .module = "idle"};
   prepare(&idle, idle_loop);
   jsos_arch_guard_page(kernel_stack);
+  jsos_set_stack_limit(stack_limit(&agent0));
 }
 
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi) {
@@ -307,6 +313,7 @@ uint64_t jsos_schedule(uint64_t f, int timer) {
     fp_save(cur);
     fp_restore(next);
     if (next->tp != cur->tp) jsos_set_thread_pointer(next->tp);
+    jsos_set_stack_limit(stack_limit(next));
     current = next;
     if (!ticks_hz_cached) ticks_hz_cached = jsos_ticks_hz();
     slice_end = now + ticks_hz_cached / 1000 * SLICE_MS;
