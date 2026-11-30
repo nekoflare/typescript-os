@@ -4,7 +4,7 @@
 // network (network.ts).
 import { IFF, INTERFACE, IP, IPPROTO, MSG, SO, TCP } from "./abi";
 import * as E from "./errno";
-import { fail } from "./errno";
+import { SysError, fail } from "./errno";
 import { BROADCAST, LOOPBACK, isLoopback, isMulticast, maskOf, subnetBroadcast } from "../net/addr";
 import { Network } from "./network";
 import type { Remote } from "./network";
@@ -35,6 +35,7 @@ function sockaddr(ip: number, port: number): Uint8Array {
 /** The sockets that have a port, by port. */
 class Ports<S extends InetSocket> {
   private readonly bound = new Map<number, Set<S>>();
+  constructor(private readonly kernel: Kernel) {}
   on(port: number): Iterable<S> {
     return this.bound.get(port) ?? [];
   }
@@ -55,7 +56,9 @@ class Ports<S extends InetSocket> {
   /** A port nobody has; 0 if there's none. */
   free(): number {
     const n = EPHEMERAL_LAST - EPHEMERAL_FIRST + 1;
-    const from = Math.floor(Math.random() * n);
+    const random = new Uint8Array(2);
+    this.kernel.host.random(random);
+    const from = ((random[0] << 8) | random[1]) % n;
     for (let i = 0; i < n; i++) {
       const port = EPHEMERAL_FIRST + ((from + i) % n);
       if (!this.bound.has(port)) return port;
@@ -79,6 +82,8 @@ export abstract class InetSocket extends Socket {
     kind: number,
     protocol: number,
     flags: number,
+    /** Whose it is: who made it. */
+    readonly uid: number,
   ) {
     super(inet.kernel, AF_INET, kind, protocol, flags);
   }
@@ -152,9 +157,8 @@ export abstract class InetSocket extends Socket {
     if (this.inet.isLocal(ip)) return this.localIp !== 0 && !this.inet.isBroadcast(this.localIp) ? this.localIp : isLoopback(ip) ? LOOPBACK : ip;
     const i = this.inet.net?.route(ip) ?? null;
     if (i === null) return fail(E.ENETUNREACH);
-    if (this.localIp === 0 || this.inet.isBroadcast(this.localIp)) return i.ip;
     if (isLoopback(this.localIp)) fail(E.EINVAL);
-    return this.localIp;
+    return this.localIp === 0 || this.inet.isBroadcast(this.localIp) ? i.ip : this.localIp;
   }
 
   /** (IP's options are kept apart from TCP's by the level.) */
@@ -201,8 +205,8 @@ export class TcpSocket extends InetSocket {
   private external = false;
   protected readonly protocolOptions: number[] = Object.values(TCP);
 
-  constructor(inet: Inet, flags: number) {
-    super(inet, SOCK_STREAM, IPPROTO_TCP, flags);
+  constructor(inet: Inet, flags: number, uid: number) {
+    super(inet, SOCK_STREAM, IPPROTO_TCP, flags, uid);
   }
   protected get ports(): Ports<InetSocket> {
     return this.inet.tcp as Ports<InetSocket>;
@@ -234,9 +238,9 @@ export class TcpSocket extends InetSocket {
   private get full(): boolean {
     return this.backlog.length > this.listening;
   }
-  /** A connection that came for this socket, from there. */
+  /** A connection that came for this socket, from there. (Throws where there can be no more sockets.) */
   arrival(localIp: number, remoteIp: number, remotePort: number, external: boolean): TcpSocket {
-    const s = new TcpSocket(this.inet, 0);
+    const s = new TcpSocket(this.inet, 0, this.uid);
     for (const [k, v] of this.options) s.options.set(k, v);
     s.localIp = localIp;
     s.localPort = this.localPort;
@@ -261,7 +265,20 @@ export class TcpSocket extends InetSocket {
     while (!this.full) {
       const c = this.waiting.shift();
       if (c === undefined) return;
-      c.joinListener(this);
+      try {
+        c.joinListener(this);
+      } catch (e) {
+        if (!(e instanceof SysError)) throw e;
+        c.fails(E.ECONNREFUSED);
+      }
+    }
+  }
+  /** It connects no more. */
+  private stopConnecting(): void {
+    this.connecting = false;
+    for (const l of this.inet.tcp.on(this.remotePort)) {
+      const i = l.waiting.indexOf(this);
+      if (i >= 0) l.waiting.splice(i, 1);
     }
   }
   private joinListener(l: TcpSocket): void {
@@ -328,8 +345,9 @@ export class TcpSocket extends InetSocket {
     this.peer = null;
     if (p !== null) p.peerClosed(true);
     if (this.listening >= 0) this.stopListening();
+    if (this.connecting) this.stopConnecting();
     this.phase = Phase.Unconnected;
-    this.connecting = this.connected = false;
+    this.connected = false;
     this.remoteIp = this.remotePort = 0;
     if (!this.ipFixed) this.localIp = 0;
     if (!this.portFixed) this.unbind();
@@ -410,13 +428,9 @@ export class TcpSocket extends InetSocket {
   protected override closed(): void {
     if (this.listening >= 0) this.stopListening();
     if (this.connecting) {
-      this.connecting = false;
       this.peer?.peerClosed(true);
       this.peer = null;
-      for (const l of this.inet.tcp.on(this.remotePort)) {
-        const i = l.waiting.indexOf(this);
-        if (i >= 0) l.waiting.splice(i, 1);
-      }
+      this.stopConnecting();
     }
     super.closed();
   }
@@ -427,14 +441,15 @@ export class TcpSocket extends InetSocket {
 export class UdpSocket extends InetSocket {
   protected readonly protocolOptions: number[] = [];
 
-  constructor(inet: Inet, flags: number) {
-    super(inet, SOCK_DGRAM, IPPROTO_UDP, flags);
+  constructor(inet: Inet, flags: number, uid: number) {
+    super(inet, SOCK_DGRAM, IPPROTO_UDP, flags, uid);
   }
   protected get ports(): Ports<InetSocket> {
     return this.inet.udp as Ports<InetSocket>;
   }
   protected conflicts(other: InetSocket): boolean {
-    return !(this.reuse && other.reuse) && !(this.reusePort && other.reusePort);
+    // (What comes to a port is nobody else's.)
+    return this.uid !== other.uid || (!(this.reuse && other.reuse) && !(this.reusePort && other.reusePort));
   }
   /** Whether the network has its port open for it. */
   private open = false;
@@ -555,19 +570,21 @@ const LO: NetIface = {
 };
 
 export class Inet {
-  readonly tcp = new Ports<TcpSocket>();
-  readonly udp = new Ports<UdpSocket>();
+  readonly tcp: Ports<TcpSocket>;
+  readonly udp: Ports<UdpSocket>;
   /** What's beyond this machine (null: nothing). */
   readonly net: Network | null;
 
   constructor(readonly kernel: Kernel) {
+    this.tcp = new Ports(kernel);
+    this.udp = new Ports(kernel);
     const post = kernel.host.network;
     this.net = post === undefined ? null : new Network(this, post);
   }
 
-  socket(kind: number, protocol: number, flags: number): Socket {
-    if (kind === SOCK_STREAM) return protocol === 0 || protocol === IPPROTO_TCP ? new TcpSocket(this, flags) : fail(E.EPROTONOSUPPORT);
-    if (kind === SOCK_DGRAM) return protocol === 0 || protocol === IPPROTO_UDP ? new UdpSocket(this, flags) : fail(E.EPROTONOSUPPORT);
+  socket(kind: number, protocol: number, flags: number, uid: number): Socket {
+    if (kind === SOCK_STREAM) return protocol === 0 || protocol === IPPROTO_TCP ? new TcpSocket(this, flags, uid) : fail(E.EPROTONOSUPPORT);
+    if (kind === SOCK_DGRAM) return protocol === 0 || protocol === IPPROTO_UDP ? new UdpSocket(this, flags, uid) : fail(E.EPROTONOSUPPORT);
     return fail(kind === SOCK_RAW && protocol === 0 ? E.EPROTONOSUPPORT : E.ESOCKTNOSUPPORT);
   }
 

@@ -16,6 +16,12 @@ const { VINTR, VQUIT, VERASE, VKILL, VEOF, VTIME, VMIN, VSTART, VSTOP, VSUSP, VE
 
 const INPUT_LIMIT = 65536;
 const OUTPUT_LIMIT = 65536;
+/** The longest line in canonical mode (MAX_CANON), without what ends it. */
+const LINE_LIMIT = 4095;
+/** What a master's write types at once, before others get a turn. */
+const TYPED = 4096;
+/** Terminals programs can have made. */
+const PTY_MAX = 1024;
 
 type Termios = { iflag: number; oflag: number; cflag: number; lflag: number; cc: Uint8Array; ispeed: number; ospeed: number };
 
@@ -82,9 +88,15 @@ export class Tty {
     for (const p of this.kernel.group(this.foreground)) p.signal({ signo: sig, code: 0 });
   }
 
-  /** How many bytes of input there's room for. */
+  /** How many bytes of input there's room for. (Lines count too: an end of file has no bytes.) */
   get inputRoom(): number {
-    return Math.max(0, INPUT_LIMIT - this.ready.length - this.edit.length);
+    return Math.max(0, INPUT_LIMIT - this.ready.length - this.edit.length - this.lines.length);
+  }
+  /** Whether there's none; the bell rings. */
+  private full(): boolean {
+    if (this.inputRoom > 0) return false;
+    if (this.termios.iflag & IMAXBEL) this.put([7]);
+    return true;
   }
 
   /** Bytes from the master: what was typed. */
@@ -163,6 +175,8 @@ export class Tty {
       for (const b of this.edit) this.echo(b);
       return;
     }
+    const ends = c === 10 || (c !== 0 && (c === cc[VEOF] || c === cc[VEOL] || c === cc[VEOL2]));
+    if (ends && this.full()) return;
     if (c === 10) {
       if (lflag & (ECHO | ECHONL)) this.put([10]);
       this.edit.push(c);
@@ -182,7 +196,8 @@ export class Tty {
     this.add(c);
   }
   private add(c: number): void {
-    if (this.inputRoom === 0) {
+    if (this.full()) return;
+    if (this.termios.lflag & ICANON && this.edit.length >= LINE_LIMIT) {
       if (this.termios.iflag & IMAXBEL) this.put([7]);
       return;
     }
@@ -222,7 +237,9 @@ export class Tty {
     if (lflag & ECHOCTL && (c < 32 || c === 127) && c !== 9 && c !== 10) this.put([94, c ^ 64]);
     else this.put([c]);
   }
+  /** What the terminal itself says, if there's room for it (tabs and newlines may take more). */
   private put(bytes: number[]): void {
+    if (this.output.room < 2 * bytes.length) return;
     this.process(Uint8Array.from(bytes));
     this.outputReady();
   }
@@ -527,13 +544,20 @@ class MasterOpen extends OpenFile {
   }
   write(t: Thread, data: Uint8Array): number {
     const tty = this.tty;
-    const n = Math.min(data.length, tty.inputRoom);
-    if (n === 0 && data.length > 0) {
-      if (this.flags & O_NONBLOCK) fail(EAGAIN);
+    const nonblock = (this.flags & O_NONBLOCK) !== 0;
+    let done = t.call.done ?? 0;
+    const n = Math.min(data.length - done, tty.inputRoom, TYPED);
+    if (n === 0 && data.length > done) {
+      if (done > 0) return done;
+      if (nonblock) fail(EAGAIN);
       t.block([tty.masterWrite]);
     }
-    tty.input(data.subarray(0, n));
-    return n;
+    tty.input(data.subarray(done, done + n));
+    done += n;
+    if (done === data.length || nonblock || tty.inputRoom === 0) return done;
+    // (The rest when the others have had their turn.)
+    t.call.done = done;
+    return t.block([], tty.kernel.now());
   }
   override poll(t: Thread | null): number {
     const tty = this.tty;
@@ -577,6 +601,7 @@ export class PtyFs extends FileSystem {
   }
   /** A new terminal's master (posix_openpt). */
   openMaster(t: Thread, flags: number): OpenFile {
+    if (this.ttys.size >= PTY_MAX) fail(EAGAIN);
     const tty = this.create(t.proc.euid, 5);
     try {
       return new MasterOpen(new CharDevice(this, 0o600, 5, 2, () => fail(ENXIO)), flags, tty, this);

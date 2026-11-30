@@ -615,8 +615,11 @@ export class Kernel {
   }
   /** Stopped process groups nobody can continue any more get SIGHUP and SIGCONT. */
   private orphaned(p: Process): void {
+    const stopped = new Set([...this.processes.values()].filter((m) => m.stopped && m.status === null).map((m) => m.pgid));
+    if (stopped.size === 0) return;
     const groups = new Set([p.pgid, ...[...this.processes.values()].filter((c) => c.parent === this.init).map((c) => c.pgid)]);
     for (const g of groups) {
+      if (!stopped.has(g)) continue;
       const members = this.group(g).filter((m) => m.status === null);
       if (!members.some((m) => m.stopped)) continue;
       const guarded = members.some((m) => m.parent !== null && m.parent !== this.init && m.parent.pgid !== g && m.parent.session === m.session);

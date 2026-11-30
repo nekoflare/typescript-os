@@ -684,11 +684,11 @@ const NO_ADDRESS = new Uint8Array(0);
 
 export function socketCalls(k: Kernel): void {
   const FLAGS = SOCK_FLAGS.SOCK_NONBLOCK | SOCK_FLAGS.SOCK_CLOEXEC | SOCK_FLAGS.SOCK_CLOFORK;
-  const make = (domain: number, type: number, protocol: number): Socket => {
+  const make = (t: Thread, domain: number, type: number, protocol: number): Socket => {
     if (type & ~(15 | FLAGS)) fail(E.EINVAL);
     const kind = type & 15;
     const flags = type & O_NONBLOCK;
-    if (domain === AF_INET) return k.inet.socket(kind, protocol, flags);
+    if (domain === AF_INET) return k.inet.socket(kind, protocol, flags, t.proc.euid);
     if (domain !== AF_UNIX) fail(E.EAFNOSUPPORT);
     if (protocol !== 0) fail(E.EPROTONOSUPPORT);
     if (kind !== SOCK_STREAM && kind !== SOCK_DGRAM && kind !== SOCK_SEQPACKET) fail(E.ESOCKTNOSUPPORT);
@@ -731,12 +731,12 @@ export function socketCalls(k: Kernel): void {
     return { n: done, files: [], from: null, flags: 0 };
   };
   install(k, {
-    socket: (t, c) => newFd(t, make(int(c, 0), int(c, 1), int(c, 2)), fdFlags(int(c, 1))),
+    socket: (t, c) => newFd(t, make(t, int(c, 0), int(c, 1), int(c, 2)), fdFlags(int(c, 1))),
     socketpair: (t, c) => {
-      const a = make(int(c, 0), int(c, 1), int(c, 2));
+      const a = make(t, int(c, 0), int(c, 1), int(c, 2));
       let b: Socket;
       try {
-        b = make(int(c, 0), int(c, 1), int(c, 2));
+        b = make(t, int(c, 0), int(c, 1), int(c, 2));
       } catch (e) {
         a.ref().unref();
         throw e;

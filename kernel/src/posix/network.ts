@@ -2,6 +2,7 @@
 // (netservice.ts), and what's said to it goes by messages (protocol.ts). A
 // connection there is, here, the other end of a TCP socket (Remote).
 import { sameSubnet, subnetBroadcast } from "../net/addr";
+import { SysError } from "./errno";
 import type { Inet, TcpSocket } from "./inet";
 import { TCP_WINDOW, UDP_COST, UDP_WINDOW } from "./protocol";
 import type { FromNet, NetIface, ToNet } from "./protocol";
@@ -10,6 +11,8 @@ import type { Peer } from "./sockets";
 import { WaitQueue } from "./vfs";
 
 const CHUNK = 16384;
+/** Connections that go on sending what nobody has open any more. */
+const ORPHANS = 256;
 
 /** What goes out to a peer: sent as it comes. */
 class Outbox extends Inbox {
@@ -31,7 +34,7 @@ export class Remote implements Peer {
   /** Bytes read that weren't said to be. */
   private read = 0;
   private ending = false;
-  private closing = false;
+  closing = false;
   private ended = false;
 
   constructor(
@@ -76,8 +79,9 @@ export class Remote implements Peer {
   }
   peerClosed(unread: boolean): void {
     this.socket = null;
-    if (unread) return this.abort();
+    if (unread || this.net.orphans >= ORPHANS) return this.abort();
     this.closing = true;
+    this.net.orphans++;
     this.pump();
   }
   peerRead(n: number): void {
@@ -101,6 +105,7 @@ export class Network {
   /** Woken when more datagrams can be sent. */
   readonly canSend = new WaitQueue();
   private readonly remotes = new Map<number, Remote>();
+  orphans = 0;
   private readonly listeners = new Map<number, { socket: TcpSocket; errno: number | null }>();
   private readonly udpPorts = new Map<number, UdpPort>();
   private nextId = 2;
@@ -124,7 +129,14 @@ export class Network {
       case "tcp-incoming": {
         const l = this.listeners.get(m.port);
         if (l === undefined) return this.post({ type: "tcp-abort", id: m.id });
-        const s = l.socket.arrival(m.localIp, m.ip, m.fromPort, true);
+        let s: TcpSocket;
+        try {
+          s = l.socket.arrival(m.localIp, m.ip, m.fromPort, true);
+        } catch (e) {
+          if (!(e instanceof SysError)) throw e;
+          this.accepted(m.port);
+          return this.post({ type: "tcp-abort", id: m.id });
+        }
         const r = new Remote(this, m.id, s);
         this.remotes.set(m.id, r);
         s.opened(r);
@@ -175,7 +187,7 @@ export class Network {
     }
   }
   forget(r: Remote): void {
-    this.remotes.delete(r.id);
+    if (this.remotes.delete(r.id) && r.closing) this.orphans--;
   }
 
   /** The interface whose subnet has `ip`, else the first with a gateway. */
@@ -238,7 +250,8 @@ export class Network {
   }
   /** Sends a datagram; false if there are too many on their way. */
   udpSend(port: number, ip: number, toPort: number, ttl: number, data: Uint8Array): boolean {
-    const p = this.udpPorts.get(port)!;
+    const p = this.udpPorts.get(port);
+    if (p === undefined) return true;
     const cost = data.length + UDP_COST;
     if (p.inFlight + cost > UDP_WINDOW) return false;
     p.inFlight += cost;

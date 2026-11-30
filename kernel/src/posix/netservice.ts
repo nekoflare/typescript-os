@@ -3,31 +3,36 @@
 import { NetError, allIfaces, udpBind, udpSend, udpUnbind, watchIfaces } from "../net/stack";
 import { tcpConnect, tcpListen } from "../net/tcp";
 import type { TcpConnection, TcpListener } from "../net/tcp";
+import * as E from "./errno";
 import { TCP_WINDOW, UDP_COST, UDP_WINDOW } from "./protocol";
 import type { FromNet, ToNet } from "./protocol";
 
 const CHUNK = 16384;
 const MIN_BACKLOG = 16;
+/** Bytes that wait for a connection's room, or for a datagram's next hop, in all. */
+const QUEUED_MAX = 64 << 20;
+const SENDING_MAX = 16 << 20;
 
 /** Error numbers for what the stack says. */
 const ERRORS: [string, number][] = [
-  ["Connection refused", 111],
-  ["Connection reset", 104],
-  ["Connection timed out", 110],
-  ["Network is unreachable", 101],
-  ["Cannot assign", 99],
-  ["Address already in use", 98],
-  ["Message too long", 90],
-  ["Destination Net Unreachable", 101],
-  ["Destination Host Unreachable", 113],
-  ["Destination Protocol Unreachable", 92],
-  ["Destination Port Unreachable", 111],
-  ["Frag needed", 90],
-  ["Source Route Failed", 95],
+  ["Connection refused", E.ECONNREFUSED],
+  ["Connection reset", E.ECONNRESET],
+  ["Connection timed out", E.ETIMEDOUT],
+  ["Network is unreachable", E.ENETUNREACH],
+  ["Cannot assign", E.EADDRNOTAVAIL],
+  ["Address already in use", E.EADDRINUSE],
+  ["No buffer space", E.ENOBUFS],
+  ["Message too long", E.EMSGSIZE],
+  ["Destination Net Unreachable", E.ENETUNREACH],
+  ["Destination Host Unreachable", E.EHOSTUNREACH],
+  ["Destination Protocol Unreachable", E.ENOPROTOOPT],
+  ["Destination Port Unreachable", E.ECONNREFUSED],
+  ["Frag needed", E.EMSGSIZE],
+  ["Source Route Failed", E.EOPNOTSUPP],
 ];
 function errnoOf(e: unknown): number {
-  if (!(e instanceof Error)) return 5;
-  return ERRORS.find(([m]) => e.message.startsWith(m))?.[1] ?? (e instanceof NetError ? 113 : 5);
+  if (!(e instanceof Error)) return E.EIO;
+  return ERRORS.find(([m]) => e.message.startsWith(m))?.[1] ?? (e instanceof NetError ? E.EHOSTUNREACH : E.EIO);
 }
 
 type Connection = {
@@ -50,6 +55,8 @@ export class NetService {
   /** What's handed over and not yet taken, by port. */
   private readonly udpPorts = new Map<number, { outstanding: number }>();
   private nextId = 1;
+  private queued = 0;
+  private sending = 0;
 
   constructor(private readonly post: (m: FromNet) => void) {
     const config = (): void => this.config();
@@ -90,8 +97,21 @@ export class NetService {
       this.drop(c);
       return c.tcp.abort();
     }
-    if (m.type === "tcp-send") c.queue.push(m.data);
-    else if (m.type === "tcp-taken") c.outstanding -= m.bytes;
+    if (m.type === "tcp-send") {
+      // (Those nobody has open any more make room first.)
+      if (this.queued + m.data.length > QUEUED_MAX)
+        for (const o of [...this.connections.values()].filter((x) => x.release)) {
+          this.drop(o);
+          o.tcp.abort();
+        }
+      if (this.queued + m.data.length > QUEUED_MAX) {
+        this.drop(c);
+        c.tcp.abort();
+        return this.post({ type: "tcp-gone", id: c.id, errno: E.ENOBUFS });
+      }
+      c.queue.push(m.data);
+      this.queued += m.data.length;
+    } else if (m.type === "tcp-taken") c.outstanding -= m.bytes;
     else if (m.type === "tcp-end") c.end = true;
     else c.end = c.release = true;
     this.serve(c);
@@ -127,6 +147,8 @@ export class NetService {
   private drop(c: Connection): void {
     c.tcp.wake = () => {};
     this.connections.delete(c.id);
+    for (const data of c.queue) this.queued -= data.length;
+    c.queue = [];
   }
 
   private connect(m: Extract<ToNet, { type: "tcp-connect" }>): void {
@@ -176,6 +198,7 @@ export class NetService {
       if (n === data.length) c.queue.shift();
       else c.queue[0] = data.subarray(n);
     }
+    this.queued -= sent;
     if (sent > 0) this.post({ type: "tcp-sent", id: c.id, bytes: sent });
     if (c.open && c.queue.length === 0) {
       if (c.release) {
@@ -216,14 +239,20 @@ export class NetService {
         (e) => this.post({ type: "udp-error", port, ip: e.dst, toPort: e.dstPort, errno: errnoOf(new NetError(e.message)) }),
       );
     } catch {
-      return this.post({ type: "udp-opened", port, errno: 98 });
+      return this.post({ type: "udp-opened", port, errno: E.EADDRINUSE });
     }
     this.udpPorts.set(port, p);
     this.post({ type: "udp-opened", port, errno: 0 });
   }
   private udpSend(m: Extract<ToNet, { type: "udp-send" }>): void {
-    void udpSend(m.ip, m.port, m.toPort, m.data, { ttl: m.ttl })
+    const cost = m.data.length + UDP_COST;
+    this.sending += cost;
+    const sent = this.sending > SENDING_MAX ? Promise.reject(new NetError("No buffer space available")) : udpSend(m.ip, m.port, m.toPort, m.data, { ttl: m.ttl });
+    void sent
       .catch((e: unknown) => this.post({ type: "udp-error", port: m.port, ip: m.ip, toPort: m.toPort, errno: errnoOf(e) }))
-      .then(() => this.post({ type: "udp-sent", port: m.port, bytes: m.data.length + UDP_COST }));
+      .then(() => {
+        this.sending -= cost;
+        this.post({ type: "udp-sent", port: m.port, bytes: cost });
+      });
   }
 }

@@ -23,6 +23,17 @@ function clockNow(t: Thread, clock: number): number {
 
 /** Timers a process can have. */
 const TIMER_MAX = 256;
+/** A timer doesn't go off again sooner than this (ms): whatever it missed counts as overrun. */
+const TIMER_GAP = 0.5;
+/** The largest overrun that's counted (DELAYTIMER_MAX). */
+const OVERRUN_MAX = 0x7fffffff;
+
+/** When a timer that went off at `at` does so next, and how often it should have in between. */
+function rearmed(at: number, interval: number, now: number): { at: number; missed: number } {
+  const next = at + interval;
+  const missed = Math.max(0, Math.ceil((now + TIMER_GAP - next) / interval));
+  return { at: Math.max(next + missed * interval, now + TIMER_GAP), missed };
+}
 
 type PosixTimer = {
   clock: number;
@@ -60,7 +71,7 @@ export function timeCalls(k: Kernel): void {
         p.itimer = null;
         p.itimerAt = 0;
         p.signal({ signo: SIG.ALRM, code: SI.SI_USER });
-        if (p.itimerInterval > 0) arm(Math.max(when + p.itimerInterval, k.now()));
+        if (p.itimerInterval > 0) arm(rearmed(when, p.itimerInterval, k.now()).at);
       });
     };
     arm(k.now() + value);
@@ -131,7 +142,7 @@ export function timeCalls(k: Kernel): void {
         x.timer = null;
         const named = x.thread !== 0 ? k.threads.get(x.thread) : undefined;
         const thread = named?.proc === p ? named : undefined;
-        if (x.queued !== null) x.missed++;
+        if (x.queued !== null) x.missed = Math.min(OVERRUN_MAX, x.missed + 1);
         else if (x.notify !== SIGEV.SIGEV_NONE) {
           const info: SigInfo = { signo: x.signo, code: SI.SI_TIMER, pid: id, value: x.value };
           info.taken = () => {
@@ -143,7 +154,11 @@ export function timeCalls(k: Kernel): void {
           else p.signal(info);
           if ((thread !== undefined ? thread.pending : p.pending).includes(info)) x.queued = info;
         }
-        if (x.interval > 0 && p.status === null) arm(Math.max(x.at + x.interval, k.now()));
+        if (x.interval > 0 && p.status === null) {
+          const next = rearmed(x.at, x.interval, k.now());
+          if (x.queued !== null) x.missed = Math.min(OVERRUN_MAX, x.missed + next.missed);
+          arm(next.at);
+        }
       };
       const arm = (when: number): void => {
         x.at = when;

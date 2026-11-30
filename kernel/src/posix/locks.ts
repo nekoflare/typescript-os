@@ -3,10 +3,13 @@
 // which go with it. Nobody looks for deadlocks.
 import { FCNTL, FLOCK, LOCK, SEEK } from "./abi";
 import type { Thread } from "./process";
-import { EAGAIN, EBADF, EINVAL, fail } from "./errno";
+import { EAGAIN, EBADF, EINVAL, ENOLCK, fail } from "./errno";
 import type { Inode, OpenFile, WaitQueue } from "./vfs";
 
 const { F_RDLCK, F_WRLCK, F_UNLCK } = LOCK;
+
+/** Records one file can have. */
+const RECORDS_MAX = 4096;
 
 type Lock = { owner: object; type: number; start: number; end: number; pid: number };
 
@@ -40,6 +43,7 @@ export class FileLocks {
       }
     }
     if (type !== F_UNLCK) kept.push({ owner, type, start, end, pid: owner === t.proc ? t.proc.pid : -1 });
+    if (kept.length > RECORDS_MAX && kept.length > this.records.length) fail(ENOLCK);
     this.records = kept;
     this.wait.wake();
   }
