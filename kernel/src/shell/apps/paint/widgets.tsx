@@ -79,7 +79,7 @@ export type MenuItem = {
 };
 export type Menu = { name: string; items: MenuItem[]; testID?: string };
 
-const ITEM_H = 18;
+export const ITEM_H = 18;
 const SEP_H = 9;
 const CHECK = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."]);
 const CHECK_W = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."], WHITE);
@@ -110,9 +110,9 @@ export function MenuBar({ menus, open, setOpen, onPlace }: { menus: Menu[]; open
   );
 }
 
-const itemTop = (items: MenuItem[], i: number) => items.slice(0, i).reduce((y, it) => y + (it.separator ? SEP_H : ITEM_H), 3);
+export const itemTop = (items: MenuItem[], i: number) => items.slice(0, i).reduce((y, it) => y + (it.separator ? SEP_H : ITEM_H), 3);
 
-function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
+export function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
   items: MenuItem[];
   /** Where it goes in its parent (undefined: it's a window's whole content). */
   left?: number;
@@ -182,7 +182,7 @@ let dismissed = { name: "", at: -1e9 };
 export const justDismissed = (name: string) => dismissed.name === name && performance.now() - dismissed.at < 400;
 
 /** A menu window's text: the app's window's isn't inherited. */
-const MENU_TEXT: Style = { fontFamily: "pixel", fontSize: FONT, color: BLACK };
+export const MENU_TEXT: Style = { fontFamily: "pixel", fontSize: FONT, color: BLACK };
 
 /**
  * The open menu's drop-down (and submenu), at (x, y) in the app's window:

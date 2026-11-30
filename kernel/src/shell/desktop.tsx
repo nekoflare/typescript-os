@@ -18,6 +18,8 @@ import { currentUser, useSession } from "../session";
 import { useHostname } from "../config";
 import { PICTURES } from "../pictures";
 import { AppIcon, Button } from "./ui";
+import { Dropdown, MENU_TEXT, itemTop } from "./apps/paint/widgets";
+import type { MenuItem as DropItem } from "./apps/paint/widgets";
 import { KEYS } from "./art";
 import { Screensaver } from "./screensaver";
 import { useSystem } from "../store";
@@ -83,6 +85,9 @@ function arrange(ids: string[], saved: Layout, cols: number, rows: number): Layo
   }
   return out;
 }
+
+/** Whether Auto Arrange was left on, as saved. */
+const readAuto = (v: unknown): boolean => typeof v === "object" && v !== null && (v as { auto?: unknown }).auto === true;
 
 /** A layout as saved: only well-formed cells. */
 function readLayout(v: unknown): Layout {
@@ -227,7 +232,7 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
  * the selection changes. The icons (`children`) go between the two, so the
  * rectangle is drawn over them.
  */
-function RubberBand({ ids, selected, setSelected, children }: { ids: string[]; selected: Set<string>; setSelected: (s: Set<string>) => void; children: ReactNode }) {
+function RubberBand({ ids, selected, setSelected, onContext, children }: { ids: string[]; selected: Set<string>; setSelected: (s: Set<string>) => void; onContext: (x: number, y: number) => void; children: ReactNode }) {
   const [band, setBand] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const start = useRef<{ before: Set<string>; ctrl: boolean; shown: string }>({ before: new Set(), ctrl: false, shown: "" });
   const surface = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -252,6 +257,12 @@ function RubberBand({ ids, selected, setSelected, children }: { ids: string[]; s
         testID="desktop-surface"
         style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
         onMouseDown={(e) => {
+          // The right button opens the desktop's menu (and keeps the root from closing it again).
+          if (e.button === 2) {
+            e.stopPropagation();
+            onContext(e.x, e.y);
+            return;
+          }
           if (e.button !== 0) return;
           surface.current = { x: e.rect.x, y: e.rect.y };
           start.current = { before: new Set(selected), ctrl: e.ctrlKey, shown: [...selected].sort().join("\n") };
@@ -642,6 +653,10 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   // The taskbar's height changes with the look.
   useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** The desktop's right-click menu: where it is, and the item whose submenu is open. */
+  const [deskMenu, setDeskMenu] = useState<{ x: number; y: number } | null>(null);
+  const [deskSub, setDeskSub] = useState(-1);
+  const [deskW, setDeskW] = useState(0);
   const [tray, setTray] = useState<string | null>(null);
   // Windows 98's startup sound, once the desktop is up.
   useEffect(() => systemSound("startup"), []);
@@ -661,8 +676,13 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   );
   // Where the desktop's icons are, as saved (once read from the disk).
   const [savedIcons, setSavedIcons] = useState<Layout | null>(null);
+  /** Auto Arrange: the icons always packed from the top left, in the order they are in. */
+  const [auto, setAuto] = useState(false);
   useEffect(() => {
-    void loadSettings("desktop").then((v) => setSavedIcons(readLayout(v)));
+    void loadSettings("desktop").then((v) => {
+      setSavedIcons(readLayout(v));
+      setAuto(readAuto(v));
+    });
   }, []);
   // The screen saver running: 3D Pipes, Blank Screen, or none.
   const [saver, setSaver] = useState<false | "pipes" | "blank">(false);
@@ -766,7 +786,25 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const grid = gridOf(classic);
   const cols = Math.max(1, Math.floor((area.w - grid.x0) / grid.w));
   const rows = Math.max(1, Math.floor((area.h - grid.y0) / grid.h));
-  const layout = arrange(ids, savedIcons ?? {}, cols, rows);
+  const byPlace = (l: Layout) => [...ids].sort((a, b) => l[a].c - l[b].c || l[a].r - l[b].r);
+  const placedNow = arrange(ids, savedIcons ?? {}, cols, rows);
+  // Auto Arrange packs them, keeping their order.
+  const layout = auto ? arrange(byPlace(placedNow), {}, cols, rows) : placedNow;
+  const persist = (icons: Layout, autoOn: boolean) => {
+    setSavedIcons(icons);
+    setAuto(autoOn);
+    void saveSettings("desktop", { icons, auto: autoOn }).then((ok) => {
+      if (!ok) log("shell", "the desktop's icons couldn't be saved");
+    });
+  };
+  /** Arrange Icons: the icons in `order`, down then across from the top left. */
+  const arrangeBy = (name: string, order: string[]) => {
+    log("shell", `icons arranged by ${name}`);
+    persist(arrange(order, {}, cols, rows), false);
+  };
+  const titleOf = (id: string) => icons.find((i) => i.id === id)?.title ?? id;
+  const byTitle = (a: string, b: string) => titleOf(a).localeCompare(titleOf(b));
+  const typeRank = (id: string) => (id.startsWith("file-") ? 2 : id === "pipes" ? 1 : 0);
   /**
    * The selected icons dropped (`id` the one dragged, by `dx`, `dy`): each
    * moves by the same number of cells, as near the drop as keeps them all on
@@ -798,11 +836,8 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       else next[k] = to;
     }
     const placed = { ...savedIcons, ...arrange(ids, next, cols, rows) };
-    setSavedIcons(placed);
     log("shell", `${moving.length === 1 ? `icon ${id}` : `${moving.length} icons`} moved ${dc} column${Math.abs(dc) === 1 ? "" : "s"}, ${dr} row${Math.abs(dr) === 1 ? "" : "s"}`);
-    void saveSettings("desktop", { icons: placed }).then((ok) => {
-      if (!ok) log("shell", "the desktop's icons couldn't be saved");
-    });
+    persist(placed, auto);
   };
   const iconEvents: IconEvents = {
     // Windows' rules: Ctrl toggles one, Shift selects the range from the anchor (Ctrl+Shift adds it), a plain press on an
@@ -847,9 +882,47 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     for (const w of popups) if (!inside.includes(rootOf(state.wins, w.id))) dismissPopup(state.wins, w);
   };
 
+  // ---- The desktop's right-click menu (Windows 95's) ----
+  const closeDesk = () => setDeskMenu(null);
+  const DESK_MENU: DropItem[] = [
+    {
+      label: "Arrange &Icons",
+      testID: "desk-arrange",
+      submenu: [
+        { label: "by &Name", testID: "desk-by-name", onClick: () => arrangeBy("name", [...ids].sort(byTitle)) },
+        { label: "by &Type", testID: "desk-by-type", onClick: () => arrangeBy("type", [...ids].sort((a, b) => typeRank(a) - typeRank(b) || byTitle(a, b))) },
+        { separator: true, label: "" },
+        { label: "&Auto Arrange", testID: "desk-auto", checked: auto, onClick: () => persist(auto ? layout : arrange(byPlace(layout), {}, cols, rows), !auto) },
+      ],
+    },
+    { label: "Line &up Icons", testID: "desk-lineup", onClick: () => persist(layout, auto) },
+    { separator: true, label: "" },
+    { label: "&Paste", disabled: true },
+    { label: "Paste &Shortcut", disabled: true },
+    { separator: true, label: "" },
+    {
+      label: "Ne&w",
+      testID: "desk-new",
+      submenu: [
+        { label: "&Folder", disabled: true },
+        { label: "&Shortcut", disabled: true },
+        { separator: true, label: "" },
+        { label: "&Text Document", testID: "desk-new-text", onClick: () => wm.open("notes") },
+      ],
+    },
+    { separator: true, label: "" },
+    { label: "P&roperties", testID: "desk-properties", onClick: () => wm.open("display") },
+  ];
+  const deskH = itemTop(DESK_MENU, DESK_MENU.length) + 3;
+  const deskPick = (it: DropItem) => {
+    closeDesk();
+    if (it.onClick) it.onClick();
+  };
+
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
-    if (e.key === "Escape" && menuOpen) setMenuOpen(false);
+    if (e.key === "Escape" && deskMenu !== null) setDeskMenu(null);
+    else if (e.key === "Escape" && menuOpen) setMenuOpen(false);
     else if (e.key === "Meta" || (e.ctrlKey && e.code === "Space")) setMenuOpen((o) => !o);
     else if (e.ctrlKey && e.altKey && e.code === "KeyT") wm.open("terminal");
     else if (e.ctrlKey && e.altKey && e.code === "KeyB" && hasUserland()) wm.open("bash");
@@ -868,6 +941,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
           onMouseDown={() => {
             setMenuOpen(false);
             setTray(null);
+            setDeskMenu(null);
           }}
           onKeyDown={onKeyDown}
           onMouseDownCapture={pressed}
@@ -896,7 +970,17 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                 <Text style={{ color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22) }}>TypeScript, all the way down</Text>
               </View>
             )}
-            <RubberBand ids={ids} selected={selected} setSelected={setSelected}>
+            <RubberBand
+              ids={ids}
+              selected={selected}
+              setSelected={setSelected}
+              onContext={(x, y) => {
+                setMenuOpen(false);
+                setTray(null);
+                setDeskSub(-1);
+                setDeskMenu({ x, y });
+              }}
+            >
               {savedIcons === null
                 ? null
                 : icons.map((ic) => (
@@ -931,6 +1015,28 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
           {whole ? null : <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />}
           <TrayFlyout open={tray} close={() => setTray(null)} bottom={taskbarHeight(classic)} />
           {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
+          {deskMenu !== null ? (
+            <>
+              {(() => {
+                const left = Math.max(0, Math.min(deskMenu.x, width - Math.max(deskW, 120)));
+                const top = Math.max(0, Math.min(deskMenu.y, height - deskH));
+                const sub = deskSub >= 0 ? DESK_MENU[deskSub] : undefined;
+                const subLeft = left + deskW - 3 + 120 > width ? Math.max(0, left - 117) : left + deskW - 3;
+                return (
+                  <>
+                    <View testID="desk-menu" style={{ position: "absolute", left, top, ...MENU_TEXT }}>
+                      <Dropdown items={DESK_MENU} onPick={deskPick} onHelp={() => {}} sub={deskSub} setSub={setDeskSub} onWidth={setDeskW} />
+                    </View>
+                    {sub?.submenu && deskW > 0 ? (
+                      <View key={deskSub} testID="desk-submenu" style={{ position: "absolute", left: subLeft, top: top + itemTop(DESK_MENU, deskSub) - 3, ...MENU_TEXT }}>
+                        <Dropdown items={sub.submenu} onPick={deskPick} onHelp={() => {}} />
+                      </View>
+                    ) : null}
+                  </>
+                );
+              })()}
+            </>
+          ) : null}
           {ending !== null ? (
             <EndDialog
               key={ending}

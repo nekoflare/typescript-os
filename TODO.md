@@ -711,3 +711,11 @@ CSS:
 - [ ] Layout: block and inline formatting contexts (normal flow, line boxes, inline text wrapping), margins (with collapsing), box-sizing, flexbox (reuse react-fb's), position relative/absolute/fixed, overflow clipping and scrolling, `display: none`
 - [ ] Paint: backgrounds, borders (per side), border-radius, text, opacity, z-index stacking contexts
 - [ ] Input: wire react-fb's pointer and key dispatch (interrupt-driven PS/2, see Hardware) to DOM events for `:hover`, clicks and keyboard events
+
+## Desktop right-click menu
+
+- [x] Right-clicking the empty desktop opens Windows 95's menu (`shell/desktop.tsx`, drawn with Paint's `Dropdown` widget): Arrange Icons (by Name, by Type, Auto Arrange, checked while on and saved with the layout in `JSOS/desktop.json`), Line up Icons, Paste and Paste Shortcut (always grayed), New (Text Document opens an empty Notepad; Folder and Shortcut grayed), Properties (opens Display Properties). It closes on a press elsewhere, Escape or a choice.
+- [ ] Not written in a build: typechecked only, never run in QEMU or the `make test` script (no testIDs exercised: `desk-menu`, `desk-arrange`, `desk-properties`...)
+- [ ] Arrange Icons has no "by Size" or "by Date" (the desktop's icons are apps and pictures, which have neither); Line up Icons does nothing visible since icons always sit on the grid
+- [ ] Paste and Paste Shortcut never enable: there is no file clipboard (Files can't copy). New Folder and New Shortcut are grayed: the desktop's icons aren't a folder in the filesystem, so a new one would have nowhere to appear
+- [ ] No right-click menu on an icon (Open, Delete, Rename, Properties), the taskbar or windows' title bars; the menu is Win95's whatever the look; no keyboard navigation inside it; it opens on the press, not the release
