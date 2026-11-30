@@ -8,6 +8,16 @@ reach the kernel only by `ecall`. mlibc (`ports/recipes/mlibc`, sysdeps
 below. The target is `riscv64-tsos-mlibc`; the preprocessor defines
 `__tsos__`.
 
+The interface is POSIX's (POSIX.1-2024), not Linux's or anyone else's: a call
+is a POSIX function or what one is made of, and what POSIX has no function for
+isn't there unless something needs it. The numbers are our own, and all of
+them, with the structures, are in one place, `kernel/src/posix/abi.ts`, which
+the kernel uses as it is. `node tools/abi.mjs` in `kernel/` makes `ports/abi/`
+from it: the headers mlibc is built with and installs (`abi-bits/`, `asm/`,
+`tsos/calls.h`), and `tsos/abi.h`, everything at once for programs without a
+libc (`tests/posix/`). Changing anything there needs mlibc rebuilt and, if it's
+a constant or a structure, everything else (`jinx revbump mlibc`).
+
 ## The machine
 
 - The RVA23U64 profile (with Zifencei), lp64d, little-endian, 4 KiB pages:
@@ -22,38 +32,69 @@ below. The target is `riscv64-tsos-mlibc`; the preprocessor defines
 - An executable is `ET_EXEC` or `ET_DYN`, with PT_INTERP for the dynamic
   linker (`/usr/lib/ld.so`), or starts with `#!`. PT_GNU_STACK is ignored
   but for its size; the stack is 8 MiB and grows on demand.
-- At the entry point `sp` points to argc, argv, 0, envp, 0, auxv (AT_PHDR,
-  AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_BASE, AT_ENTRY, AT_UID, AT_EUID, AT_GID,
-  AT_EGID, AT_SECURE, AT_RANDOM, AT_EXECFN, AT_HWCAP, AT_CLKTCK, AT_PLATFORM),
-  as on Linux.
+- At the entry point `sp` points to argc, argv, 0, envp, 0, and pairs of a kind
+  (`<abi-bits/auxv.h>`) and a value, up to kind 0: where the program headers
+  are, how big one is and how many there are, the page size, where the dynamic
+  linker is, the entry point, whether the program was given rights its caller
+  hasn't, 16 random bytes, and the executable's path.
 
-## System calls
+## Calls
 
-`ecall` with the number in a7 and the arguments in a0 to a5; the result, or
-`-errno`, is in a0. Every other register is preserved. Numbers, structures
-and constants are Linux's for riscv64 (asm-generic) for every call that Linux
-has too, so ported programs also run under `qemu-riscv64`; calls of our own,
-when there are any, start at 0x1000. A call the kernel doesn't know returns
-`-ENOSYS`. `kernel/src/posix/syscalls.ts` has the list of those it does.
+`ecall` with the number in a7 and the arguments in a0 to a5. The result comes
+back in a0 and an error number, or 0, in a1; every other register is kept. A
+call the kernel doesn't know gives ENOSYS. `abi.ts` lists them with their
+arguments; throughout,
 
-What differs from Linux:
+- a (dirfd, path) is what POSIX's *at() functions mean by it, and the file
+  dirfd itself where path is a null pointer;
+- times, and how long to wait, are signed 64-bit nanoseconds in a register,
+  negative waits having no end;
+- signal sets are 64 bits in a register, signal n being bit n - 1;
+- flags that aren't known are errors.
 
-- uname: sysname `TypeScriptOS`, machine `riscv64`.
+So there is one `stat`, `chmod`, `poll` and so on, whatever number of functions
+POSIX makes of it. What's behind some of them:
+
+- `atomic_wait` and `atomic_notify` are JavaScript's: a thread sleeps while an
+  int has the value expected, until notified. All of pthreads is made of them.
+- `thread_create(entry, argument, sp, tp)` starts a thread of the process at
+  `entry` with the argument in a0 and those two registers; `thread_exit` ends
+  the one it's called in.
 - `mmap`: all there is of a file is its pages in memory, which MAP_SHARED
   mappings share with `read` and `write`; its times change with the first
-  write to a page through a mapping only.
-- `clone` takes the flags of `fork` and `vfork`, and of a thread (CLONE_VM |
-  CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD, with SETTLS,
-  PARENT_SETTID, CHILD_SETTID, CHILD_CLEARTID); nothing in between.
-- Sockets: AF_UNIX (streams, datagrams, sequenced packets) and AF_INET (TCP
-  and UDP: no IPv6, raw sockets, multicast or netlink). 127.0.0.0/8 and the
-  machine's own addresses stay in this kernel (but `MSG_OOB` works only
-  there); the rest is the desktop's network stack's. Interfaces are asked
-  about by `SIOCGIF*` ioctls and `/proc/net` (dev, route, tcp, udp); they, and
-  routes, are configured by the desktop's DHCP client only.
-- No epoll, inotify, io_uring, rseq, robust futexes, ptrace, namespaces.
-- Signal frames are Linux's `rt_sigframe` (siginfo, then ucontext with the
-  RISC-V sigcontext), returning through `sa_restorer` or, without one, a
-  trampoline the kernel maps.
+  write to a page through a mapping only. `shm_open`'s objects have names of
+  their own, in no directory.
+- `exec` runs the file (dirfd, path).
+- `alarm` is what `alarm()` and `setitimer(ITIMER_REAL)` set.
+- `power`, `sethostname`, `set_groups`, `available` (how much a read would
+  give), `tcsetctty`, `interfaces` (the network's) and `system` (memory,
+  processes) aren't POSIX's. `<tsos/system.h>` declares functions for the last
+  two and `power`.
 
-Changing anything here changes both sides: it comes first here.
+There is no ioctl, brk, clone, futex, epoll, memfd, netlink or getrandom, and no
+/proc or /sys. mlibc's `ioctl()` does what programs use it for where there are
+POSIX functions (`TIOCGWINSZ` and the like, `FIONREAD`, `FIONBIO`), its `flock()`
+locks the file as `F_OFD_SETLK` does, and its `getifaddrs()` asks `interfaces`.
+
+## Signals
+
+1 to 15 are what they've always been; SIGUSR1 and the others POSIX has follow.
+32 and 33 are the libc's, 34 (SIGRTMIN) to 64 (SIGRTMAX) queue.
+
+A libc tells the kernel with `signal_entry` where handlers are to be entered.
+There, `a0` has the signal, `a1` points to its `siginfo_t`, `a2` to the
+`ucontext_t` of what it interrupts, and `a3` is the handler; `sp` is where the
+siginfo_t is, 16-byte aligned, with the ucontext_t after it. After calling the
+handler the entry calls `signal_return` with the ucontext_t, as it left or
+changed it. In `uc_mcontext`, the program counter has x0's place.
+
+## Files
+
+`/dev` has null, zero, random, urandom, console, tty, fd (with stdin, stdout and
+stderr) and pts. Terminals are made with `posix_openpt` only.
+
+Sockets are AF_UNIX (streams, datagrams, sequenced packets) and AF_INET (TCP and
+UDP: no IPv6, raw sockets or multicast). 127.0.0.0/8 and the machine's own
+addresses stay in this kernel (but `MSG_OOB` works only there); the rest is the
+desktop's network stack's, as are interfaces and routes, which its DHCP client
+configures.

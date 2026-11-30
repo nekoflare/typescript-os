@@ -87,9 +87,6 @@ export class AddressSpace {
   readonly changes = new Int32Array(2 * CHANGES);
   /** The same for code: what the JIT's lookups depend on. */
   codeVersion = 1;
-  /** The program break. */
-  brkStart = 0;
-  brk = 0;
   /** Pages with a frame of their own or a file's: the resident set. */
   resident = 0;
   users = 1;
@@ -378,8 +375,6 @@ export class AddressSpace {
       s.tables[i] = copy;
     }
     s.resident = this.resident;
-    s.brkStart = this.brkStart;
-    s.brk = this.brk;
     this.changed(0, 0x100000);
     return s;
   }

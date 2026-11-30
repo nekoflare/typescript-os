@@ -62,11 +62,11 @@ int main(int argc, char **argv) {
   show("atomics", (i64)(old * 1000 + cell * 10 + (u64)swapped));
   showx("small", __atomic_fetch_xor(&small, 1, __ATOMIC_SEQ_CST));
   // Code that writes code.
-  unsigned *code = (unsigned *)sys(SYS_mmap, 0, 4096, 7, 0x22, -1, 0);
+  unsigned *code = (unsigned *)sys(mmap, 0, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   for (unsigned k = 1; k <= 3; k++) {
     code[0] = 0x00000513 | (k * 11) << 20; // li a0, k * 11
     code[1] = 0x00008067;                  // ret
-    sys(SYS_riscv_flush_icache, code, code + 2, 0);
+    __asm__ volatile("fence.i");
     show("wrote", ((i64(*)(void))code)());
   }
   return 0;

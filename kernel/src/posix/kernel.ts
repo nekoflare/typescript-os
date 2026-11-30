@@ -10,7 +10,14 @@ import { Inet } from "./inet";
 import { Kernel } from "./process";
 import type { Host, Process } from "./process";
 import type { FromNet } from "./protocol";
-import { installCalls } from "./syscalls";
+import { fileCalls } from "./files";
+import { memoryCalls } from "./memcalls";
+import { processCalls } from "./proccalls";
+import { signalCalls } from "./sigcalls";
+import { socketCalls } from "./sockets";
+import { systemCalls } from "./system";
+import { terminalCalls } from "./termcalls";
+import { timeCalls } from "./timecalls";
 import { unpack } from "./tar";
 import { Tty } from "./tty";
 import type { PtyFs } from "./tty";
@@ -38,7 +45,14 @@ export class Posix {
     if (initramfs !== null) unpack(initramfs, root);
     k.root = root.root;
     this.ptys = mountSystem(k, root).ptys;
-    installCalls(k);
+    processCalls(k);
+    memoryCalls(k);
+    timeCalls(k);
+    signalCalls(k);
+    fileCalls(k);
+    terminalCalls(k, this.ptys);
+    socketCalls(k);
+    systemCalls(k);
   }
 
   /** A new terminal whose master is the caller: what's typed goes in by input(), output comes out by takeOutput(). */
@@ -80,7 +94,7 @@ export class Posix {
       const node = tty === null ? resolve(t.walker, p.cwd, "/dev/null") : this.ptys.node(tty)!;
       const f = node.open(t, 2);
       (f as { path?: string }).path = tty === null ? "/dev/null" : `/dev/pts/${tty.index}`;
-      for (let fd = 0; fd < 3; fd++) p.fds.add(f, false);
+      for (let fd = 0; fd < 3; fd++) p.fds.add(f, 0);
     } catch (e) {
       if (k.init === p) k.init = null;
       k.exitProcess(p, 127 << 8);

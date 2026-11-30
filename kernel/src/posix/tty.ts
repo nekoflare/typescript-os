@@ -1,72 +1,43 @@
 // Terminals: the line discipline (termios, canonical input, echo, signals,
 // job control) and pseudo-terminals, whose master ends are files
-// (/dev/ptmx) or the desktop's terminal windows (Kernel.openTerminal).
-import { EAGAIN, EINVAL, EIO, ENOTTY, EPERM, ESRCH, ENXIO, fail } from "./errno";
+// (posix_openpt's) or the desktop's terminal windows (Kernel.openTerminal).
+import { CC, CFLAG, IFLAG, LFLAG, NCCS, OFLAG, TC, TERMIOS } from "./abi";
+import { EAGAIN, EINVAL, EIO, ENOTTY, EPERM, ENXIO, fail } from "./errno";
 import { ByteQueue } from "./pipe";
 import type { Kernel, Process, Session, Thread } from "./process";
 import { SIG } from "./signals";
 import { CharDevice, Directory, FileSystem, O_NOCTTY, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, WaitQueue } from "./vfs";
 import type { Inode } from "./vfs";
 
-// c_iflag
-const ISTRIP = 0o40;
-const INLCR = 0o100;
-const IGNCR = 0o200;
-const ICRNL = 0o400;
-const IXON = 0o2000;
-const IXANY = 0o4000;
-const IMAXBEL = 0o20000;
-const IUTF8 = 0o40000;
-// c_oflag
-const OPOST = 0o1;
-const ONLCR = 0o4;
-const OCRNL = 0o10;
-const ONOCR = 0o20;
-const ONLRET = 0o40;
-// c_lflag
-const ISIG = 0o1;
-const ICANON = 0o2;
-const ECHO = 0o10;
-const ECHOE = 0o20;
-const ECHOK = 0o40;
-const ECHONL = 0o100;
-const NOFLSH = 0o200;
-const TOSTOP = 0o400;
-const ECHOCTL = 0o1000;
-const ECHOKE = 0o4000;
-const IEXTEN = 0o100000;
-// c_cc
-const VINTR = 0;
-const VQUIT = 1;
-const VERASE = 2;
-const VKILL = 3;
-const VEOF = 4;
-const VTIME = 5;
-const VMIN = 6;
-const VSTART = 8;
-const VSTOP = 9;
-const VSUSP = 10;
-const VEOL = 11;
-const VREPRINT = 12;
-const VWERASE = 14;
-const VLNEXT = 15;
-const VEOL2 = 16;
+const { ISTRIP, INLCR, IGNCR, ICRNL, IXON, IXANY, IMAXBEL, IUTF8 } = IFLAG;
+const { OPOST, ONLCR, OCRNL, ONOCR, ONLRET } = OFLAG;
+const { ISIG, ICANON, ECHO, ECHOE, ECHOK, ECHONL, NOFLSH, TOSTOP, ECHOCTL, ECHOKE, IEXTEN } = LFLAG;
+const { VINTR, VQUIT, VERASE, VKILL, VEOF, VTIME, VMIN, VSTART, VSTOP, VSUSP, VEOL, VREPRINT, VWERASE, VLNEXT, VEOL2, VDISCARD } = CC;
 
 const INPUT_LIMIT = 65536;
 const OUTPUT_LIMIT = 65536;
 
-type Termios = { iflag: number; oflag: number; cflag: number; lflag: number; line: number; cc: Uint8Array; ispeed: number; ospeed: number };
+type Termios = { iflag: number; oflag: number; cflag: number; lflag: number; cc: Uint8Array; ispeed: number; ospeed: number };
+
+/** The control characters to start with: ^C ^\\ ^? ^U ^D, none, none, ^Q ^S ^Z, 1 and 0, ^R ^W ^V ^O. */
+function defaults(): Uint8Array {
+  const cc = new Uint8Array(NCCS);
+  const set: [number, number][] = [
+    [VINTR, 3], [VQUIT, 28], [VERASE, 127], [VKILL, 21], [VEOF, 4], [VSTART, 17], [VSTOP, 19], [VSUSP, 26], [VMIN, 1], [VTIME, 0], [VREPRINT, 18], [VWERASE, 23], [VLNEXT, 22], [VDISCARD, 15],
+  ];
+  for (const [i, c] of set) cc[i] = c;
+  return cc;
+}
 
 export class Tty {
   termios: Termios = {
     iflag: ICRNL | IXON | IUTF8,
     oflag: OPOST | ONLCR,
-    cflag: 0o277, // B38400, CS8, CREAD
+    cflag: CFLAG.CS8 | CFLAG.CREAD,
     lflag: ISIG | ICANON | ECHO | ECHOE | ECHOK | ECHOCTL | ECHOKE | IEXTEN,
-    line: 0,
-    cc: new Uint8Array(32),
-    ispeed: 15,
-    ospeed: 15,
+    cc: defaults(),
+    ispeed: 38400,
+    ospeed: 38400,
   };
   rows = 0;
   cols = 0;
@@ -98,15 +69,17 @@ export class Tty {
   constructor(
     readonly kernel: Kernel,
     readonly index: number,
-  ) {
-    this.termios.cc.set([3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22, 0]);
+  ) {}
+
+  get path(): string {
+    return `/dev/pts/${this.index}`;
   }
 
   // ------------------------------------------------------------ input
 
   private signal(sig: number): void {
     if (this.foreground === 0) return;
-    for (const p of this.kernel.group(this.foreground)) p.signal({ signo: sig, code: 128 });
+    for (const p of this.kernel.group(this.foreground)) p.signal({ signo: sig, code: 0 });
   }
 
   /** How many bytes of input there's room for. */
@@ -326,7 +299,7 @@ export class Tty {
   // ------------------------------------------------------------ the slave's calls
 
   /** Job control: a background process may not (EIO, or a signal that stops it). */
-  private background(t: Thread, sig: number): void {
+  background(t: Thread, sig: number): void {
     const p = t.proc;
     if (this.session !== p.session || p.session.tty !== this || p.pgid === this.foreground || this.foreground === 0) return;
     if (t.isBlocked(sig) || p.actions[sig].handler === 1) {
@@ -336,7 +309,7 @@ export class Tty {
     const group = this.kernel.group(p.pgid);
     const guarded = group.some((m) => m.status === null && m.parent !== null && m.parent.pgid !== p.pgid && m.parent.session === m.session);
     if (!guarded) fail(EIO);
-    for (const m of group) m.signal({ signo: sig, code: 128 });
+    for (const m of group) m.signal({ signo: sig, code: 0 });
     t.block([this.canRead]);
   }
 
@@ -405,129 +378,67 @@ export class Tty {
     return (this.canBeRead() ? POLLIN : 0) | (!this.stopped && this.output.room > 1 ? POLLOUT : 0);
   }
 
-  ioctl(t: Thread, request: number, arg: number, master: boolean): number {
-    const p = t.proc;
-    switch (request) {
-      case 0x802c542a: // TCGETS2: the same, and the speeds
-      case 0x5401: {
-        // TCGETS: asm-generic's struct termios (36 bytes), as the kernel interface has it.
-        const b = new Uint8Array(60);
-        const d = new DataView(b.buffer);
-        const s = this.termios;
-        d.setUint32(0, s.iflag, true);
-        d.setUint32(4, s.oflag, true);
-        d.setUint32(8, s.cflag, true);
-        d.setUint32(12, s.lflag, true);
-        b[16] = s.line;
-        b.set(s.cc.subarray(0, 19), 17);
-        d.setUint32(36, 38400, true);
-        d.setUint32(40, 38400, true);
-        t.writeBytes(arg, b.subarray(0, request === 0x5401 ? 36 : 44));
-        return 0;
+  // ------------------------------------------------------------ what POSIX's tc functions do
+
+  attributes(): Uint8Array {
+    const s = this.termios;
+    return TERMIOS.encode({ c_iflag: s.iflag, c_oflag: s.oflag, c_cflag: s.cflag, c_lflag: s.lflag, c_cc: s.cc, c_ispeed: s.ispeed, c_ospeed: s.ospeed });
+  }
+  setAttributes(b: Uint8Array, when: number): void {
+    const s = this.termios;
+    const was = s.lflag;
+    s.iflag = TERMIOS.get(b, "c_iflag");
+    s.oflag = TERMIOS.get(b, "c_oflag");
+    s.cflag = TERMIOS.get(b, "c_cflag");
+    s.lflag = TERMIOS.get(b, "c_lflag");
+    s.ispeed = TERMIOS.get(b, "c_ispeed");
+    s.ospeed = TERMIOS.get(b, "c_ospeed");
+    s.cc.set(TERMIOS.bytes(b, "c_cc"));
+    if (when === TC.TCSAFLUSH) this.flushInput();
+    if ((was ^ s.lflag) & ICANON) {
+      // What's there becomes one line, or lines become bytes.
+      if (s.lflag & ICANON) this.lines = this.ready.length > 0 ? [this.ready.length] : [];
+      else {
+        this.ready.push(Uint8Array.from(this.edit));
+        this.edit = [];
+        this.lines = [];
       }
-      case 0x402c542b: // TCSETS2, TCSETSW2, TCSETSF2
-      case 0x402c542c:
-      case 0x402c542d:
-      case 0x5402:
-      case 0x5403:
-      case 0x5404: {
-        if (!master) this.background(t, SIG.TTOU);
-        const b = t.readBytes(arg, 36);
-        const d = new DataView(b.buffer);
-        const s = this.termios;
-        const was = s.lflag;
-        s.iflag = d.getUint32(0, true);
-        s.oflag = d.getUint32(4, true);
-        s.cflag = d.getUint32(8, true);
-        s.lflag = d.getUint32(12, true);
-        s.line = b[16];
-        s.cc.set(b.subarray(17, 36));
-        if (request === 0x5404 || request === 0x402c542d) this.flushInput();
-        if ((was ^ s.lflag) & ICANON) {
-          // What's there becomes one line, or lines become bytes.
-          if (s.lflag & ICANON) this.lines = this.ready.length > 0 ? [this.ready.length] : [];
-          else {
-            this.ready.push(Uint8Array.from(this.edit));
-            this.edit = [];
-            this.lines = [];
-          }
-        }
-        if (!(s.iflag & IXON)) this.start();
-        this.canRead.wake();
-        return 0;
-      }
-      case 0x5409: // TCSBRK: tcdrain, when arg isn't 0
-        return 0;
-      case 0x540a: // TCXONC
-        if (arg === 0) this.stopped = true;
-        else if (arg === 1) this.start();
-        return 0;
-      case 0x540b: // TCFLSH
-        if (arg === 0 || arg === 2) this.flushInput();
-        if (arg === 1 || arg === 2) this.flushOutput();
-        return 0;
-      case 0x540e: // TIOCSCTTY
-        if (p.session.id !== p.pid) fail(EPERM);
-        if (p.session.tty === this) return 0;
-        if (p.session.tty !== null || (this.session !== null && this.session !== p.session)) fail(EPERM);
-        this.control(p);
-        return 0;
-      case 0x5422: // TIOCNOTTY
-        if (p.session.tty !== this) fail(ENOTTY);
-        if (p.session.id === p.pid) this.sessionEnded();
-        p.session.tty = null;
-        return 0;
-      case 0x540f: // TIOCGPGRP
-        if (!master && p.session.tty !== this) fail(ENOTTY);
-        t.writeU32(arg, this.foreground === 0 ? 0x7fffffff : this.foreground);
-        return 0;
-      case 0x5410: {
-        // TIOCSPGRP
-        if (p.session.tty !== this || this.session !== p.session) fail(ENOTTY);
-        this.background(t, SIG.TTOU);
-        const pgid = t.readU32(arg) | 0;
-        if (pgid < 0) fail(EINVAL);
-        const group = this.kernel.group(pgid);
-        if (!group.some((m) => m.session === p.session)) fail(EPERM);
-        this.foreground = pgid;
-        return 0;
-      }
-      case 0x5429: // TIOCGSID
-        if (this.session === null || (!master && p.session.tty !== this)) fail(ENOTTY);
-        t.writeU32(arg, this.session.id);
-        return 0;
-      case 0x5413: {
-        t.writeBytes(arg, Uint8Array.of(this.rows, this.rows >> 8, this.cols, this.cols >> 8, 0, 0, 0, 0));
-        return 0;
-      }
-      case 0x5414: {
-        const b = t.readBytes(arg, 8);
-        this.resize(b[0] | (b[1] << 8), b[2] | (b[3] << 8));
-        return 0;
-      }
-      case 0x541b: // FIONREAD
-        t.writeU32(arg, master ? this.output.length : this.termios.lflag & ICANON ? (this.lines[0] ?? 0) : this.ready.length);
-        return 0;
-      case 0x5411: // TIOCOUTQ
-        t.writeU32(arg, master ? this.ready.length : this.output.length);
-        return 0;
-      case 0x5412: {
-        // TIOCSTI
-        this.input(t.readBytes(arg, 1));
-        return 0;
-      }
-      case 0x80045430: // TIOCGPTN
-        if (!master) fail(ENOTTY);
-        t.writeU32(arg, this.index);
-        return 0;
-      case 0x40045431: // TIOCSPTLCK
-        if (!master) fail(ENOTTY);
-        this.locked = t.readU32(arg) !== 0;
-        return 0;
-      case 0x5420: // TIOCPKT
-        return 0;
     }
-    return fail(ENOTTY);
+    if (!(s.iflag & IXON)) this.start();
+    this.canRead.wake();
+  }
+  flow(action: number): void {
+    if (action === TC.TCOOFF) this.stopped = true;
+    else if (action === TC.TCOON) this.start();
+    else if (action !== TC.TCIOFF && action !== TC.TCION) fail(EINVAL);
+  }
+  flush(queue: number): void {
+    if (queue !== TC.TCIFLUSH && queue !== TC.TCOFLUSH && queue !== TC.TCIOFLUSH) fail(EINVAL);
+    if (queue !== TC.TCOFLUSH) this.flushInput();
+    if (queue !== TC.TCIFLUSH) this.flushOutput();
+  }
+  /** Waits until what was written is on its way. */
+  drain(t: Thread): void {
+    if (this.output.length > 0 && !this.hungUp) t.block([this.canWrite]);
+  }
+  setForeground(t: Thread, pgid: number): void {
+    const p = t.proc;
+    if (p.session.tty !== this || this.session !== p.session) fail(ENOTTY);
+    this.background(t, SIG.TTOU);
+    if (pgid < 0) fail(EINVAL);
+    if (!this.kernel.group(pgid).some((m) => m.session === p.session)) fail(EPERM);
+    this.foreground = pgid;
+  }
+  /** It becomes the caller's session's. */
+  attach(p: Process): void {
+    if (p.session.id !== p.pid) fail(EPERM);
+    if (p.session.tty === this) return;
+    if (p.session.tty !== null || (this.session !== null && this.session !== p.session)) fail(EPERM);
+    this.control(p);
+  }
+  /** What can be read. */
+  get available(): number {
+    return this.termios.lflag & ICANON ? (this.lines[0] ?? 0) : this.ready.length;
   }
 
   /** Becomes the controlling terminal of p's session. */
@@ -540,8 +451,8 @@ export class Tty {
   sessionEnded(): void {
     if (this.foreground !== 0)
       for (const p of this.kernel.group(this.foreground)) {
-        p.signal({ signo: SIG.HUP, code: 128 });
-        p.signal({ signo: SIG.CONT, code: 128 });
+        p.signal({ signo: SIG.HUP, code: 0 });
+        p.signal({ signo: SIG.CONT, code: 0 });
       }
     this.session = null;
     this.foreground = 0;
@@ -553,8 +464,8 @@ export class Tty {
     const s = this.session;
     if (s !== null) {
       const leader = this.kernel.processes.get(s.id);
-      leader?.signal({ signo: SIG.HUP, code: 128 });
-      leader?.signal({ signo: SIG.CONT, code: 128 });
+      leader?.signal({ signo: SIG.HUP, code: 0 });
+      leader?.signal({ signo: SIG.CONT, code: 0 });
       for (const p of this.kernel.processes.values()) if (p.session === s) p.session.tty = null;
       this.sessionEnded();
     }
@@ -583,8 +494,8 @@ class SlaveOpen extends OpenFile {
   override poll(t: Thread | null): number {
     return this.tty.poll(t);
   }
-  override ioctl(t: Thread, request: number, arg: number): number {
-    return this.tty.ioctl(t, request, arg, false);
+  override available(): number {
+    return this.tty.available;
   }
   protected override closed(): void {
     if (--this.tty.slaves === 0) {
@@ -630,8 +541,8 @@ class MasterOpen extends OpenFile {
     t?.watch(tty.masterWrite);
     return (tty.output.length > 0 ? POLLIN : 0) | (tty.inputRoom > 0 ? POLLOUT : 0) | (tty.slaveOpened && tty.slaves === 0 ? POLLHUP : 0);
   }
-  override ioctl(t: Thread, request: number, arg: number): number {
-    return this.tty.ioctl(t, request, arg, true);
+  override available(): number {
+    return this.tty.output.length;
   }
   protected override closed(): void {
     this.tty.hangUp();
@@ -639,7 +550,7 @@ class MasterOpen extends OpenFile {
   }
 }
 
-/** The slave a file is, if it's one. */
+/** The terminal a file is an end of, if it's one. */
 export function ttyOf(f: OpenFile): Tty | null {
   return f instanceof SlaveOpen ? f.tty : f instanceof MasterOpen ? f.tty : null;
 }
@@ -649,7 +560,7 @@ export const isMaster = (f: OpenFile): boolean => f instanceof MasterOpen;
 export class PtyFs extends FileSystem {
   readonly ttys = new Map<number, { tty: Tty; node: CharDevice }>();
   constructor(readonly kernel: Kernel) {
-    super("devpts", null);
+    super("pts", null);
     this.root = new PtsDirectory(this);
   }
   /** A new terminal, its slave at /dev/pts/N. */
@@ -664,10 +575,10 @@ export class PtyFs extends FileSystem {
   forget(tty: Tty): void {
     this.ttys.delete(tty.index);
   }
-  /** /dev/ptmx's open. */
-  openMaster(node: Inode, t: Thread | null, flags: number): OpenFile {
-    const tty = this.create(t?.proc.euid ?? 0, 5);
-    return new MasterOpen(node, flags, tty, this);
+  /** A new terminal's master (posix_openpt). */
+  openMaster(t: Thread, flags: number): OpenFile {
+    const tty = this.create(t.proc.euid, 5);
+    return new MasterOpen(new CharDevice(this, 0o600, 5, 2, () => fail(ENXIO)), flags, tty, this);
   }
   node(tty: Tty): CharDevice | undefined {
     return this.ttys.get(tty.index)?.node;

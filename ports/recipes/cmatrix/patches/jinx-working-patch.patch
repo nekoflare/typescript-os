@@ -1,0 +1,17 @@
+diff --git cmatrix-clean/CMakeLists.txt cmatrix-workdir/CMakeLists.txt
+index c5548b3..0753ac0 100644
+--- cmatrix-clean/CMakeLists.txt
++++ cmatrix-workdir/CMakeLists.txt
+@@ -14,7 +14,11 @@ set(MKFONTDIR "/usr/bin/mkfontdir")
+ 
+ add_definitions(-DEXCLUDE_CONFIG_H)
+ add_definitions(-DVERSION="${VERSION}")
+-add_definitions(-DUSE_TIOCSTI)
++include(CheckSymbolExists)
++check_symbol_exists(TIOCSTI "sys/ioctl.h" HAVE_TIOCSTI)
++if (HAVE_TIOCSTI)
++	add_definitions(-DUSE_TIOCSTI)
++endif ()
+ 
+ include(CheckIncludeFiles)
+ check_include_files("sys/ioctl.h" HAVE_SYS_IOCTL_H)

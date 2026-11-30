@@ -7,6 +7,9 @@
 //! The same for aarch64, by the JIT only, under qemu-aarch64 (skipped, with a
 //! note, where there's none): its part of `expected` is the "(jit)" one.
 //!
+//! And `ports/abi/` must be what `kernel/tools/abi.mjs` makes of the
+//! interface's definition.
+//!
 //! Skipped, with a note, when the kernel's npm dependencies are missing or
 //! the host isn't x86-64.
 
@@ -95,6 +98,14 @@ fn programs_on(arch: &str) -> String {
 
 fn expected() -> String {
     std::fs::read_to_string(repo_root().join("tests/posix/expected")).unwrap_or_default()
+}
+
+#[test]
+fn abi_headers() {
+    if !available() {
+        return;
+    }
+    run(Command::new("node").args(["tools/abi.mjs", "--check"]).current_dir(repo_root().join("kernel")));
 }
 
 #[test]

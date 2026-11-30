@@ -1,8 +1,8 @@
 // Pipes and FIFOs.
-import { EAGAIN, EINVAL, ENXIO, EPIPE, ENOTTY, fail } from "./errno";
+import { EAGAIN, EINVAL, ENXIO, EPIPE, fail } from "./errno";
 import type { Thread } from "./process";
 import { SIG } from "./signals";
-import { Inode, O_ACCMODE, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFIFO, WaitQueue } from "./vfs";
+import { Inode, O_ACCMODE, O_CLOEXEC, O_CLOFORK, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFIFO, WaitQueue } from "./vfs";
 import type { FileSystem } from "./vfs";
 
 const CAPACITY = 65536;
@@ -172,12 +172,8 @@ export class PipeEnd extends OpenFile {
     }
     return r;
   }
-  override ioctl(t: Thread, request: number, arg: number): number {
-    if (request === 0x541b) {
-      t.writeU32(arg, this.pipe.data.length);
-      return 0;
-    }
-    return fail(ENOTTY);
+  override available(): number {
+    return this.pipe.data.length;
   }
   protected override closed(): void {
     const p = this.pipe;
@@ -189,7 +185,7 @@ export class PipeEnd extends OpenFile {
 
 /** A new pipe's two ends: for reading, for writing. */
 export function makePipe(fs: FileSystem, flags: number, uid: number, gid: number): [OpenFile, OpenFile] {
-  if (flags & ~(O_NONBLOCK | 0o2000000)) fail(EINVAL);
+  if (flags & ~(O_NONBLOCK | O_CLOEXEC | O_CLOFORK)) fail(EINVAL);
   const p = new Pipe(fs, 0o600, uid, gid);
   p.nlink = 0;
   return [new PipeEnd(p, flags & O_NONBLOCK), new PipeEnd(p, 1 | (flags & O_NONBLOCK))];

@@ -3,16 +3,17 @@
 
 static int global = 1;
 static volatile int signals, word;
-struct sigaction { void (*handler)(int); u64 flags; u64 mask; };
 static void on_signal(int s) { signals = signals * 100 + s; }
 static u64 stack[512];
 static char big[3 << 20];
 
-static int thread(void) {
-  for (int i = 0; i < 1000; i++) __atomic_fetch_add(&word, 1, __ATOMIC_SEQ_CST);
-  return 0;
+static volatile int done;
+static void thread(void *arg) {
+  for (int i = 0; i < 1000; i++) __atomic_fetch_add((int *)arg, 1, __ATOMIC_SEQ_CST);
+  done = 1;
+  sys(atomic_notify, &done, 1);
+  sys(thread_exit);
 }
-static i64 fork(void) { return sys(SYS_clone, 17, 0, 0, 0, 0); }
 
 int main(int argc, char **argv) {
   if (argc > 1) {
@@ -21,104 +22,126 @@ int main(int argc, char **argv) {
     put("\n");
     return 42;
   }
-  int status = 0, fds[2];
+  int fds[2];
   i64 child = fork();
   if (child == 0) {
     global = 5;
-    sys(SYS_exit_group, global + 10);
+    sys(exit, global + 10);
   }
-  show("waited", sys(SYS_wait4, child, &status, 0, 0) == child);
-  show("status", status);
+  show("waited", wait_for(child));
+  show("child", waited.si_pid == child && waited.si_code == CLD_EXITED);
+  show("status", waited.si_status);
   show("global", global);
 
-  sys(SYS_pipe2, fds, 0);
+  sys(pipe, fds, 0);
   if (fork() == 0) {
-    sys(SYS_close, fds[0]);
-    for (int i = 0; i < 3; i++) sys(SYS_write, fds[1], "through a pipe\n", 15);
-    sys(SYS_exit_group, 0);
+    sys(close, fds[0]);
+    for (int i = 0; i < 3; i++) sys(write, fds[1], "through a pipe\n", 15);
+    sys(exit, 0);
   }
-  sys(SYS_close, fds[1]);
+  sys(close, fds[1]);
   char b[256];
   i64 n, total = 0;
-  while ((n = sys(SYS_read, fds[0], b, sizeof b)) > 0) total += n;
+  while ((n = sys(read, fds[0], b, sizeof b)) > 0) total += n;
   show("piped", total);
-  sys(SYS_wait4, -1, &status, 0, 0);
-  show("no children", sys(SYS_wait4, -1, &status, 0, 0));
+  wait_for(-1);
+  show("no children", wait_for(-1) == -ECHILD);
 
-  struct sigaction act = {on_signal, 0, 0};
-  sys(SYS_rt_sigaction, 10, &act, 0, 8);
-  sys(SYS_rt_sigaction, 12, &act, 0, 8);
-  sys(SYS_kill, getpid(), 10);
+  on(SIGUSR1, on_signal);
+  on(SIGUSR2, on_signal);
+  sys(kill, getpid(), SIGUSR1);
   show("signals", signals);
-  u64 block = 1ul << 9;
-  sys(SYS_rt_sigprocmask, 0, &block, 0, 8);
-  sys(SYS_kill, getpid(), 10);
-  sys(SYS_kill, getpid(), 12);
+  u64 block = 1ul << (SIGUSR1 - 1);
+  show("mask", sys(sigmask, SIG_BLOCK, block));
+  sys(kill, getpid(), SIGUSR1);
+  sys(kill, getpid(), SIGUSR2);
   show("blocked", signals);
-  sys(SYS_rt_sigprocmask, 1, &block, 0, 8);
+  show("pending", sys(sigpending) == (i64)block);
+  show("mask", sys(sigmask, SIG_UNBLOCK, block) == (i64)block);
   show("unblocked", signals);
   child = fork();
   if (child == 0) *(volatile int *)8 = 1;
-  sys(SYS_wait4, child, &status, 0, 0);
-  show("fault", status & 127);
+  wait_for(child);
+  show("fault", waited.si_code == CLD_DUMPED ? waited.si_status : -1);
 
   child = fork();
   if (child == 0) {
     char *args[] = {"process", "new program", 0}, *env[] = {0};
-    sys(SYS_execve, "/process", args, env);
-    sys(SYS_exit_group, 1);
+    sys(exec, AT_FDCWD, "/process", args, env);
+    sys(exit, 1);
   }
-  sys(SYS_wait4, child, &status, 0, 0);
-  show("exec status", status >> 8);
+  wait_for(child);
+  show("exec status", waited.si_status);
 
-  i64 fd = sys(SYS_openat, AT_FDCWD, "/tmp/file", 0102 | 01000, 0644);
-  sys(SYS_write, fd, "hello, file", 11);
-  char *map = (char *)sys(SYS_mmap, 0, 4096, 3, 1, fd, 0);
+  i64 fd = sys(open, AT_FDCWD, "/tmp/file", O_RDWR | O_CREAT | O_TRUNC, 0644);
+  sys(write, fd, "hello, file", 11);
+  char *map = (char *)sys(mmap, 0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   map[0] = 'J';
-  sys(SYS_lseek, fd, 0, 0);
-  n = sys(SYS_read, fd, b, 11);
+  sys(seek, fd, 0, 0);
+  n = sys(read, fd, b, 11);
   b[n] = 0;
   put(b);
   put("\n");
-  show("unlinked", sys(SYS_unlinkat, AT_FDCWD, "/tmp/file", 0));
+  show("unlinked", sys(unlink, AT_FDCWD, "/tmp/file", 0));
   // (More than the kernel copies in one piece.)
-  fd = sys(SYS_openat, AT_FDCWD, "/tmp/big", 0102 | 01000, 0644);
+  fd = sys(open, AT_FDCWD, "/tmp/big", O_RDWR | O_CREAT | O_TRUNC, 0644);
   big[sizeof big - 1] = 9;
-  show("wrote", sys(SYS_write, fd, big, sizeof big));
+  show("wrote", sys(write, fd, big, sizeof big));
   big[sizeof big - 1] = 0;
-  sys(SYS_lseek, fd, 0, 0);
-  show("read", sys(SYS_read, fd, big, sizeof big));
+  sys(seek, fd, 0, 0);
+  show("read", sys(read, fd, big, sizeof big));
   show("last", big[sizeof big - 1]);
-  sys(SYS_unlinkat, AT_FDCWD, "/tmp/big", 0);
-  show("not there", sys(SYS_openat, AT_FDCWD, "/tmp/file", 0, 0));
+  sys(unlink, AT_FDCWD, "/tmp/big", 0);
+  show("not there", sys(open, AT_FDCWD, "/tmp/file", O_RDONLY, 0) == -ENOENT);
 
-  int *shared = (int *)sys(SYS_mmap, 0, 4096, 3, 0x21, -1, 0);
+  int *shared = (int *)sys(mmap, 0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (fork() == 0) {
     *shared = 77;
-    sys(SYS_futex, shared, 1, 1);
-    sys(SYS_exit_group, 0);
+    sys(atomic_notify, shared, 1);
+    sys(exit, 0);
   }
-  while (*(volatile int *)shared == 0) sys(SYS_futex, shared, 0, 0, 0);
+  while (*(volatile int *)shared == 0) sys(atomic_wait, shared, 0, -1);
   show("shared", *shared);
-  sys(SYS_wait4, -1, 0, 0, 0);
-
-  // A thread, which shows when it's done in the word the kernel clears.
-  volatile int tid = 1;
-  u64 *top = stack + 512;
-  *--top = (u64)thread;
-  i64 r;
-  {
-    register i64 a0 __asm__("a0") = 0x350f00 | 0x200000;
-    register i64 a1 __asm__("a1") = (i64)top;
-    register i64 a2 __asm__("a2") = 0, a3 __asm__("a3") = 0, a4 __asm__("a4") = (i64)&tid, a7 __asm__("a7") = SYS_clone;
-    __asm__ volatile("ecall\n bnez a0, 1f\n ld t0, 0(sp)\n jalr t0\n li a7, 93\n ecall\n 1:" : "+r"(a0) : "r"(a1), "r"(a2), "r"(a3), "r"(a4), "r"(a7) : "memory", "t0", "ra");
-    r = a0;
+  wait_for(-1);
+  // Objects in shared memory, by name.
+  fd = sys(shm_open, "/object", O_RDWR | O_CREAT | O_EXCL, 0600);
+  sys(truncate, fd, 0, 8192);
+  int *object = (int *)sys(mmap, 0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (fork() == 0) {
+    i64 other = sys(shm_open, "/object", O_RDWR, 0);
+    *(int *)sys(mmap, 0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, other, 0) = 88;
+    quit(0);
   }
-  show("thread", r > 0);
+  wait_for(-1);
+  show("object", *object);
+  show("once", sys(shm_open, "/object", O_RDWR | O_CREAT | O_EXCL, 0600) == -EEXIST);
+  show("unlinked", sys(shm_unlink, "/object"));
+  // Clocks are nanoseconds.
+  i64 t0 = sys(clock_get, CLOCK_MONOTONIC);
+  sys(sleep, CLOCK_MONOTONIC, 0, 20000000l, 0);
+  i64 took = sys(clock_get, CLOCK_MONOTONIC) - t0;
+  show("slept", took >= 19000000l && took < 2000000000l);
+  show("real", sys(clock_get, CLOCK_REALTIME) > 1700000000000000000l);
+  // Files by their descriptors, and what forks and execs don't keep.
+  struct stat st;
+  fd = sys(open, AT_FDCWD, "/tmp", O_SEARCH | O_DIRECTORY, 0);
+  i64 f = sys(open, fd, "x", O_RDWR | O_CREAT | O_CLOFORK, 0640);
+  sys(write, f, "four", 4);
+  show("stat", sys(stat, f, 0, &st, 0));
+  show("size", st.st_size * 10000 + (st.st_mode & 0777));
+  child = fork();
+  if (child == 0) quit(sys(read, f, b, 1) == -EBADF && sys(read, fd, b, 1) == -EBADF);
+  wait_for(child);
+  show("not kept", waited.si_status);
+  sys(unlink, fd, "x", 0);
+  show("gone", sys(stat, fd, "x", &st, 0) == -ENOENT);
+
+
+  show("thread", sys(thread_create, thread, &word, stack + 512, 0) > 0);
   for (int i = 0; i < 1000; i++) __atomic_fetch_add(&word, 1, __ATOMIC_SEQ_CST);
-  while (tid != 0) sys(SYS_futex, &tid, 0, 1, 0);
+  while (!done) sys(atomic_wait, &done, 0, -1);
   show("counted", word);
-  show("bad call", sys(5000));
-  show("bad address", sys(SYS_write, 1, 16, 4));
+  show("bad call", sys6(5000, 0, 0, 0, 0, 0, 0) == -ENOSYS);
+  show("bad address", sys(write, 1, 16, 4) == -EFAULT);
   return 3;
 }

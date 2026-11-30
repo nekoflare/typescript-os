@@ -46,8 +46,8 @@ A single package is built with `../jinx build NAME`; after its recipe changed,
 To change the patch of a package, edit `sources/NAME-workdir/`, then run
 `../jinx regen NAME` and `../jinx rebuild NAME`.
 
-Programs can be tried on the host under qemu-user, since the system calls are
-Linux's: install packages into a directory with `../jinx install DIR NAME...`
-and run `qemu-riscv64 -cpu rva23u64 -L DIR DIR/usr/bin/PROGRAM`. Where
-binfmt_misc has a static qemu-riscv64, a whole system works too:
-`QEMU_CPU=rva23u64 unshare -rm chroot build-riscv64/sysroot /usr/bin/bash -l`.
+The system calls are our own (`ABI.md`), so programs run on TypeScriptOS only.
+After a change of the interface (`kernel/src/posix/abi.ts`), `node tools/abi.mjs`
+in `kernel/` makes the headers in `abi/` anew, and mlibc has to be rebuilt; when
+constants or structures changed, everything does: `../jinx revbump mlibc`, and
+`mkinitramfs.sh` again.

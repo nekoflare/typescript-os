@@ -1,11 +1,9 @@
-// /dev: null, zero, full, random, the terminals; and the file systems a
-// system starts with.
-import { EINVAL, ENOSPC, fail } from "./errno";
+// /dev: null, zero, random, the terminals, and a process's own descriptors;
+// and the file systems a system starts with.
 import type { Kernel, Thread } from "./process";
-import { ProcFs } from "./procfs";
 import { PtyFs, openControlling } from "./tty";
-import { CharDevice, Directory, OpenFile, Symlink, TmpDirectory, mount, tmpfs } from "./vfs";
-import type { FileSystem, Inode } from "./vfs";
+import { CharDevice, Directory, FileSystem, Inode, MagicLink, OpenFile, Symlink, TmpDirectory, mount, tmpfs } from "./vfs";
+import { ENOENT, fail } from "./errno";
 
 class DeviceOpen extends OpenFile {
   constructor(
@@ -33,7 +31,27 @@ class DeviceOpen extends OpenFile {
   }
 }
 
-/** Mounts /dev, /dev/pts, /dev/shm, /proc, /tmp and /run on `root`'s directories (made if they aren't there). */
+/** /dev/fd: whoever looks sees its own descriptors, and opening one opens what it's of. */
+class FdDirectory extends Directory {
+  /** Who looks: what runs a system call (one at a time does). */
+  constructor(
+    fs: FileSystem,
+    private readonly k: Kernel,
+  ) {
+    super(fs, 0o555, 0, 0, null);
+  }
+  lookup(name: string): Inode | undefined {
+    const fd = Number(name);
+    if (String(fd) !== name || this.k.current?.proc.fds.get(fd) == null) return undefined;
+    return new MagicLink(this.fs, name, (t) => t?.proc.fds.get(fd)?.file.inode ?? fail(ENOENT));
+  }
+  entries(): [string, Inode][] {
+    const fds = this.k.current?.proc.fds.fds ?? [];
+    return fds.flatMap((e, fd): [string, Inode][] => (e === null ? [] : [[String(fd), this.lookup(String(fd))!]]));
+  }
+}
+
+/** Mounts /dev, /dev/pts, /tmp and /run on `root`'s directories (made if they aren't there). */
 export function mountSystem(k: Kernel, root: FileSystem): { ptys: PtyFs } {
   const dirAt = (name: string): Directory => {
     let d = root.root.lookup(name);
@@ -46,8 +64,11 @@ export function mountSystem(k: Kernel, root: FileSystem): { ptys: PtyFs } {
   };
   const dev = tmpfs(k.pool);
   const ptys = new PtyFs(k);
-  const add = (name: string, mode: number, major: number, minor: number, open: (n: CharDevice, t: Thread | null, flags: number) => OpenFile, gid = 0): void =>
-    dev.root.insert(name, new CharDevice(dev, mode, major, minor, open, 0, gid));
+  const add = (name: string, mode: number, major: number, minor: number, open: (n: CharDevice, t: Thread | null, flags: number) => OpenFile, gid = 0): CharDevice => {
+    const node = new CharDevice(dev, mode, major, minor, open, 0, gid);
+    dev.root.insert(name, node);
+    return node;
+  };
   const simple = (read: (out: Uint8Array) => number, write: (d: Uint8Array) => number) => (n: CharDevice, _t: Thread | null, flags: number) =>
     new DeviceOpen(n, flags, read, write);
   const zero = (out: Uint8Array): number => {
@@ -59,32 +80,30 @@ export function mountSystem(k: Kernel, root: FileSystem): { ptys: PtyFs } {
     return out.length;
   };
   const all = (d: Uint8Array): number => d.length;
-  add("null", 0o666, 1, 3, simple(() => 0, all));
-  add("zero", 0o666, 1, 5, simple(zero, all));
-  add("full", 0o666, 1, 7, simple(zero, () => fail(ENOSPC)));
-  add("random", 0o666, 1, 8, simple(random, all));
-  add("urandom", 0o666, 1, 9, simple(random, all));
   const log = (d: Uint8Array): number => {
     let s = "";
     for (let i = 0; i < d.length; i++) s += String.fromCharCode(d[i]);
     k.host.log(s.replace(/\n$/, ""));
     return d.length;
   };
-  add("kmsg", 0o600, 1, 11, simple(() => fail(EINVAL), log));
-  add("console", 0o600, 5, 1, simple(() => 0, log));
-  add("tty", 0o666, 5, 0, (_n, t, flags) => openControlling(t, flags, ptys), 5);
-  add("ptmx", 0o666, 5, 2, (n, t, flags) => ptys.openMaster(n, t, flags), 5);
-  for (const [name, to] of [["fd", "/proc/self/fd"], ["stdin", "/proc/self/fd/0"], ["stdout", "/proc/self/fd/1"], ["stderr", "/proc/self/fd/2"]] as const)
-    dev.root.insert(name, new Symlink(dev, 0, 0, to));
-  const pts = new TmpDirectory(dev, 0o755, 0, 0, dev.root);
-  dev.root.insert("pts", pts);
-  const shm = new TmpDirectory(dev, 0o1777, 0, 0, dev.root);
-  dev.root.insert("shm", shm);
-  mount(ptys, pts);
+  add("null", 0o666, 1, 1, simple(() => 0, all));
+  add("zero", 0o666, 1, 2, simple(zero, all)).zeros = true;
+  add("random", 0o666, 1, 3, simple(random, all));
+  add("urandom", 0o666, 1, 4, simple(random, all));
+  add("console", 0o600, 2, 1, simple(() => 0, log));
+  add("tty", 0o666, 2, 2, (_n, t, flags) => openControlling(t, flags, ptys), 5);
+  const fds = new FileSystem("fd", null);
+  fds.root = new FdDirectory(fds, k);
+  const own = (name: string): void => {
+    const d = new TmpDirectory(dev, 0o755, 0, 0, dev.root);
+    dev.root.insert(name, d);
+    mount(name === "fd" ? fds : ptys, d);
+  };
+  own("fd");
+  own("pts");
+  for (const [fd, name] of ["stdin", "stdout", "stderr"].entries()) dev.root.insert(name, new Symlink(dev, 0, 0, `fd/${fd}`));
   mount(dev, dirAt("dev"));
-  mount(new ProcFs(k), dirAt("proc"));
-  const tmp = tmpfs(k.pool, 0o1777);
-  mount(tmp, dirAt("tmp"));
+  mount(tmpfs(k.pool, 0o1777), dirAt("tmp"));
   mount(tmpfs(k.pool, 0o755), dirAt("run"));
   return { ptys };
 }

@@ -36,8 +36,8 @@ int main(int argc, char **argv) {
     }
   showx("copies", h);
   // A string that ends at the end of what's mapped.
-  char *page = (char *)sys(SYS_mmap, 0, 8192, 3, 0x22, -1, 0);
-  sys(SYS_munmap, page + 4096, 4096);
+  char *page = (char *)sys(mmap, 0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  sys(munmap, page + 4096, 4096);
   for (int i = 0; i < 4095; i++) page[i] = 'x';
   for (int n = 0; n < 40; n++) h += vlen(page + 4095 - n) * (u64)(n + 1);
   showx("strings", h);

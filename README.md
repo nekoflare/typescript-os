@@ -11,7 +11,7 @@ to native code through LLVM IR.
 - `runtime/tests/` — C unit tests for the runtime (each defines `jsos_main`)
 - `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message, e.g. `Uncaught TypeError: ...` for an uncaught exception). Each runs on the host and, as a kernel of its own, in QEMU, with the same output
 - `ports/` — the userland: GNU programs for `riscv64-tsos-mlibc`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
-- `tests/posix/` — riscv64 programs the POSIX kernel must run as Linux does, on the host, interpreted and by the JIT (aarch64's too, under qemu-aarch64; `expected` is what they print under qemu-riscv64)
+- `tests/posix/` — riscv64 programs (without a libc) for the POSIX kernel, run on the host, interpreted and by the JIT (aarch64's too, under qemu-aarch64); `expected` is what they have to print
 - `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
 - `TODO.md` — everything missing, known bugs and open decisions
 

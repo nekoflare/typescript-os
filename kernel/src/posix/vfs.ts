@@ -3,46 +3,17 @@
 // File names and paths are strings of bytes: a character for each byte,
 // whatever it means in UTF-8. Directories know their parent and name, so
 // `..` and getcwd need no record of how a directory was reached.
-import { EACCES, EEXIST, EINVAL, EISDIR, ELOOP, ENAMETOOLONG, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY, EPERM, EROFS, ESPIPE, fail } from "./errno";
+import { ACCESS, MODE, OPEN, POLL } from "./abi";
+import { EACCES, EBUSY, EEXIST, EINVAL, EISDIR, ELOOP, ENAMETOOLONG, ENOENT, ENOSPC, ENOTDIR, ENOTEMPTY, ENOTTY, ENXIO, EPERM, EROFS, ESPIPE, EXDEV, fail } from "./errno";
 import { PAGE } from "../riscv/pool";
 import type { Pool } from "../riscv/pool";
 import type { PageSource } from "../riscv/space";
 import type { FileLocks } from "./locks";
 import type { Thread } from "./process";
 
-export const S_IFMT = 0o170000;
-export const S_IFSOCK = 0o140000;
-export const S_IFLNK = 0o120000;
-export const S_IFREG = 0o100000;
-export const S_IFBLK = 0o060000;
-export const S_IFDIR = 0o040000;
-export const S_IFCHR = 0o020000;
-export const S_IFIFO = 0o010000;
-export const S_ISUID = 0o4000;
-export const S_ISGID = 0o2000;
-export const S_ISVTX = 0o1000;
-
-export const O_ACCMODE = 3;
-export const O_WRONLY = 1;
-export const O_RDWR = 2;
-export const O_CREAT = 0o100;
-export const O_EXCL = 0o200;
-export const O_NOCTTY = 0o400;
-export const O_TRUNC = 0o1000;
-export const O_APPEND = 0o2000;
-export const O_NONBLOCK = 0o4000;
-export const O_DIRECTORY = 0o200000;
-export const O_NOFOLLOW = 0o400000;
-export const O_CLOEXEC = 0o2000000;
-export const O_PATH = 0o10000000;
-export const O_TMPFILE = 0o20200000;
-
-export const POLLIN = 1;
-export const POLLPRI = 2;
-export const POLLOUT = 4;
-export const POLLERR = 8;
-export const POLLHUP = 16;
-export const POLLNVAL = 32;
+export const { S_IFMT, S_IFSOCK, S_IFLNK, S_IFREG, S_IFBLK, S_IFDIR, S_IFCHR, S_IFIFO, S_ISUID, S_ISGID, S_ISVTX } = MODE;
+export const { O_ACCMODE, O_RDONLY, O_WRONLY, O_RDWR, O_EXEC, O_CREAT, O_EXCL, O_NOCTTY, O_TRUNC, O_APPEND, O_NONBLOCK, O_DIRECTORY, O_NOFOLLOW, O_CLOEXEC, O_CLOFORK } = OPEN;
+export const { POLLIN, POLLPRI, POLLOUT, POLLERR, POLLHUP, POLLNVAL } = POLL;
 
 const NAME_MAX = 255;
 const PATH_MAX = 4096;
@@ -60,9 +31,7 @@ export class WaitQueue {
 /** Whose access is checked. */
 export type Credentials = { euid: number; egid: number; groups: number[] };
 
-export const R_OK = 4;
-export const W_OK = 2;
-export const X_OK = 1;
+export const { R_OK, W_OK, X_OK } = ACCESS;
 
 /** Milliseconds since 1970, set by the kernel. */
 export let now: () => number = () => 0;
@@ -154,10 +123,12 @@ export abstract class OpenFile {
     inode.users++;
   }
   get readable(): boolean {
-    return (this.flags & O_ACCMODE) !== O_WRONLY && (this.flags & O_PATH) === 0;
+    const a = this.flags & O_ACCMODE;
+    return a === O_RDONLY || a === O_RDWR;
   }
   get writable(): boolean {
-    return (this.flags & O_ACCMODE) !== 0 && (this.flags & O_PATH) === 0;
+    const a = this.flags & O_ACCMODE;
+    return a === O_WRONLY || a === O_RDWR;
   }
   get seekable(): boolean {
     return false;
@@ -175,8 +146,9 @@ export abstract class OpenFile {
   poll(_t: Thread | null): number {
     return POLLIN | POLLOUT;
   }
-  ioctl(_t: Thread, _request: number, _arg: number): number {
-    return fail(25); // ENOTTY
+  /** How much there is to read. */
+  available(): number {
+    return fail(ENOTTY);
   }
   /** Directory entries from the position on, each given to `emit` until it returns false. */
   readdir(_emit: (ino: number, next: number, type: number, name: string) => boolean): void {
@@ -457,7 +429,7 @@ export class Symlink extends Inode {
   ) {
     super(fs, S_IFLNK | 0o777, uid, gid);
   }
-  /** Where it leads, for links that decide when followed (/proc's). */
+  /** Where it leads, for links that decide when followed (/dev/fd's). */
   resolve(_t: Thread | null): string | Inode {
     return this.target;
   }
@@ -469,7 +441,7 @@ export class Symlink extends Inode {
   }
 }
 
-/** A link that leads to an inode itself (/proc/self/fd/3). */
+/** A link that leads to an inode itself (/dev/fd/3). */
 export class MagicLink extends Symlink {
   constructor(
     fs: FileSystem,
@@ -491,12 +463,14 @@ export class SocketNode extends Inode {
     super(fs, S_IFSOCK | (mode & 0o7777), uid, gid);
   }
   open(): OpenFile {
-    return fail(6); // ENXIO
+    return fail(ENXIO);
   }
 }
 
 /** A character device: opened by its driver. */
 export class CharDevice extends Inode {
+  /** Mapping it gives zeros (/dev/zero). */
+  zeros = false;
   constructor(
     fs: FileSystem,
     mode: number,
@@ -615,7 +589,7 @@ export function unlink(w: Walker, at: Directory, path: string, directory: boolea
   checkRemoval(w.creds, f.dir, inode);
   if (directory) {
     if (!(inode instanceof Directory)) fail(ENOTDIR);
-    if (inode.mounted !== null) fail(16); // EBUSY
+    if (inode.mounted !== null) fail(EBUSY);
     if (!inode.isEmpty()) fail(ENOTEMPTY);
     f.dir.remove(f.name);
     inode.nlink = 0;
@@ -629,21 +603,20 @@ export function unlink(w: Walker, at: Directory, path: string, directory: boolea
   inode.released();
 }
 
-export function rename(w: Walker, fromAt: Directory, from: string, toAt: Directory, to: string, noReplace: boolean): void {
+export function rename(w: Walker, fromAt: Directory, from: string, toAt: Directory, to: string): void {
   const a = walk(w, fromAt, from, false);
   const b = walk(w, toAt, to, false);
   if (a.inode === undefined) fail(ENOENT);
-  if (a.name === "." || a.name === ".." || b.name === "." || b.name === "..") fail(16);
+  if (a.name === "." || a.name === ".." || b.name === "." || b.name === "..") fail(EBUSY);
   const inode = a.dir.lookup(a.name)!;
   const toName = b.name.endsWith("/") ? b.name.slice(0, -1) : b.name;
   if (b.name !== toName && !(inode instanceof Directory)) fail(ENOTDIR);
-  if (a.dir.fs !== b.dir.fs) fail(18); // EXDEV
+  if (a.dir.fs !== b.dir.fs) fail(EXDEV);
   checkRemoval(w.creds, a.dir, inode);
   if (b.dir.fs.readOnly) fail(EROFS);
   b.dir.check(w.creds, W_OK | X_OK);
   const old = b.dir.lookup(toName);
   if (old !== undefined) {
-    if (noReplace) fail(EEXIST);
     if (old === inode) return;
     checkRemoval(w.creds, b.dir, old);
     if (inode instanceof Directory) {
@@ -653,7 +626,7 @@ export function rename(w: Walker, fromAt: Directory, from: string, toAt: Directo
   }
   // A directory can't go into itself.
   if (inode instanceof Directory) {
-    if (inode.mounted !== null) fail(16);
+    if (inode.mounted !== null) fail(EBUSY);
     for (let d = b.dir; ; d = d.parent) {
       if (d === inode) fail(EINVAL);
       if (d.parent === d) break;

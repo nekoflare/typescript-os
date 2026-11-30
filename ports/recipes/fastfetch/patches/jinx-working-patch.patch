@@ -1,5 +1,5 @@
 diff --git fastfetch-clean/CMakeLists.txt fastfetch-workdir/CMakeLists.txt
-index 687e89b..e820359 100644
+index 687e89b..a1d4b73 100644
 --- fastfetch-clean/CMakeLists.txt
 +++ fastfetch-workdir/CMakeLists.txt
 @@ -45,6 +45,8 @@ elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "Haiku")
@@ -19,7 +19,7 @@ index 687e89b..e820359 100644
 +    list(APPEND LIBFASTFETCH_SRC
 +        src/common/impl/dbus.c
 +        src/common/impl/io_unix.c
-+        src/common/impl/netif_gnu.c
++        src/common/impl/netif_tsos.c
 +        src/common/impl/networking_linux.c
 +        src/common/impl/processing_linux.c
 +        src/common/impl/FFPlatform_unix.c
@@ -32,14 +32,14 @@ index 687e89b..e820359 100644
 +        src/detection/brightness/brightness_nosupport.c
 +        src/detection/btrfs/btrfs_nosupport.c
 +        src/detection/chassis/chassis_nosupport.c
-+        src/detection/cpu/cpu_linux.c
++        src/detection/cpu/cpu_tsos.c
 +        src/detection/cpucache/cpucache_nosupport.c
-+        src/detection/cpuusage/cpuusage_linux.c
++        src/detection/cpuusage/cpuusage_nosupport.c
 +        src/detection/cursor/cursor_linux.c
 +        src/detection/bluetooth/bluetooth_nosupport.c
 +        src/detection/bluetoothradio/bluetoothradio_nosupport.c
 +        src/detection/codec/codec_linux.c
-+        src/detection/disk/disk_linux.c
++        src/detection/disk/disk_tsos.c
 +        src/detection/dns/dns_linux.c
 +        src/detection/physicaldisk/physicaldisk_nosupport.c
 +        src/detection/physicalmemory/physicalmemory_nosupport.c
@@ -56,16 +56,16 @@ index 687e89b..e820359 100644
 +        src/detection/gtk_qt/gtk.c
 +        src/detection/host/host_nosupport.c
 +        src/detection/icons/icons_linux.c
-+        src/detection/initsystem/initsystem_linux.c
++        src/detection/initsystem/initsystem_nosupport.c
 +        src/detection/keyboard/keyboard_nosupport.c
-+        src/detection/libc/libc_linux.c
++        src/detection/libc/libc_tsos.c
 +        src/detection/localip/localip_linux.c
 +        src/detection/lm/lm_linux.c
-+        src/detection/loadavg/loadavg_linux.c
++        src/detection/loadavg/loadavg_nosupport.c
 +        src/detection/locale/locale_linux.c
 +        src/detection/gamepad/gamepad_nosupport.c
 +        src/detection/media/media_linux.c
-+        src/detection/memory/memory_linux.c
++        src/detection/memory/memory_tsos.c
 +        src/detection/mouse/mouse_nosupport.c
 +        src/detection/netio/netio_nosupport.c
 +        src/detection/opengl/opengl_linux.c
@@ -73,16 +73,16 @@ index 687e89b..e820359 100644
 +        src/detection/packages/packages_linux.c
 +        src/detection/packages/packages_nix.c
 +        src/detection/poweradapter/poweradapter_nosupport.c
-+        src/detection/processes/processes_linux.c
++        src/detection/processes/processes_tsos.c
 +        src/detection/gtk_qt/qt.c
 +        src/detection/sound/sound_linux.c
-+        src/detection/swap/swap_linux.c
++        src/detection/swap/swap_tsos.c
 +        src/detection/terminalfont/terminalfont_linux.c
 +        src/detection/terminalshell/terminalshell_linux.c
 +        src/detection/terminalsize/terminalsize_linux.c
 +        src/detection/theme/theme_linux.c
 +        src/detection/tpm/tpm_nosupport.c
-+        src/detection/uptime/uptime_linux.c
++        src/detection/uptime/uptime_tsos.c
 +        src/detection/users/users_linux.c
 +        src/detection/wallpaper/wallpaper_linux.c
 +        src/detection/wifi/wifi_nosupport.c
@@ -115,34 +115,50 @@ index 687e89b..e820359 100644
  
  target_include_directories(libfastfetch
 diff --git fastfetch-clean/src/common/impl/FFPlatform_unix.c fastfetch-workdir/src/common/impl/FFPlatform_unix.c
-index ec2ef16..6de5dfa 100644
+index ec2ef16..9c489fc 100644
 --- fastfetch-clean/src/common/impl/FFPlatform_unix.c
 +++ fastfetch-workdir/src/common/impl/FFPlatform_unix.c
-@@ -28,7 +28,7 @@
+@@ -28,7 +28,9 @@
  
  static void getExePath(FFPlatform* platform) {
      char exePath[PATH_MAX];
 -#if defined(__linux__) || defined(__GNU__)
-+#if defined(__linux__) || defined(__GNU__) || defined(__tsos__)
++#if defined(__tsos__)
++    size_t exePathLen = 0; // There's no telling
++#elif defined(__linux__) || defined(__GNU__)
      ssize_t exePathLen = readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
      if (exePathLen > 0) {
          exePath[exePathLen] = '\0';
-diff --git fastfetch-clean/src/common/impl/netif_gnu.c fastfetch-workdir/src/common/impl/netif_gnu.c
-index 5e890dd..e650b8a 100644
---- fastfetch-clean/src/common/impl/netif_gnu.c
-+++ fastfetch-workdir/src/common/impl/netif_gnu.c
-@@ -6,7 +6,11 @@
- #include <stdio.h>
- 
- bool ffNetifGetDefaultRouteImplV4(FFNetifDefaultRouteResult* result) {
-+#ifdef __tsos__
-+    FF_AUTO_CLOSE_FILE FILE* netRoute = fopen("/proc/net/route", "r");
-+#else
-     FF_AUTO_CLOSE_FILE FILE* netRoute = fopen("/proc/route", "r");
-+#endif
- 
-     if (!netRoute) {
-         return false;
+diff --git fastfetch-workdir/src/common/impl/netif_tsos.c fastfetch-workdir/src/common/impl/netif_tsos.c
+new file mode 100644
+index 0000000..09ae5ec
+--- /dev/null
++++ fastfetch-workdir/src/common/impl/netif_tsos.c
+@@ -0,0 +1,24 @@
++#include "common/netif.h"
++
++#include <string.h>
++#include <tsos/system.h>
++
++bool ffNetifGetDefaultRouteImplV4(FFNetifDefaultRouteResult* result) {
++    struct tsos_interface interfaces[16];
++    int count = tsos_get_interfaces(interfaces, 16);
++    for (int i = 0; i < count && i < 16; i++) {
++        if (interfaces[i].gateway == 0) {
++            continue;
++        }
++        strlcpy(result->ifName, interfaces[i].name, sizeof(result->ifName));
++        result->ifIndex = interfaces[i].index;
++        result->preferredSourceAddrV4 = htonl(interfaces[i].address);
++        return true;
++    }
++    return false;
++}
++
++bool ffNetifGetDefaultRouteImplV6(FFNetifDefaultRouteResult* result) {
++    FF_UNUSED(result);
++    return false;
++}
 diff --git fastfetch-clean/src/common/impl/networking_linux.c fastfetch-workdir/src/common/impl/networking_linux.c
 index 770c0ce..2f24f6d 100644
 --- fastfetch-clean/src/common/impl/networking_linux.c
@@ -166,24 +182,29 @@ index 770c0ce..2f24f6d 100644
          #elif defined(__APPLE__)
              FF_DEBUG("Successfully set TCP_FASTOPEN_FORCE_ENABLE option");
 diff --git fastfetch-clean/src/common/impl/processing_linux.c fastfetch-workdir/src/common/impl/processing_linux.c
-index e43aff2..4fadbba 100644
+index e43aff2..41768ac 100644
 --- fastfetch-clean/src/common/impl/processing_linux.c
 +++ fastfetch-workdir/src/common/impl/processing_linux.c
-@@ -215,7 +215,7 @@ void ffProcessGetInfoLinux(pid_t pid, FFstrbuf* processName, FFstrbuf* exe, cons
+@@ -215,7 +215,9 @@ void ffProcessGetInfoLinux(pid_t pid, FFstrbuf* processName, FFstrbuf* exe, cons
          ffStrbufClear(exePath);
      }
  
 -#if defined(__linux__) || defined(__GNU__)
-+#if defined(__linux__) || defined(__GNU__) || defined(__tsos__)
++#if defined(__tsos__)
++    FF_UNUSED(pid);
++#elif defined(__linux__) || defined(__GNU__)
  
      char filePath[64];
      snprintf(filePath, sizeof(filePath), "/proc/%d/cmdline", (int) pid);
-@@ -473,7 +473,7 @@ const char* ffProcessGetBasicInfoLinux(pid_t pid, FFstrbuf* name, pid_t* ppid, i
+@@ -473,7 +475,10 @@ const char* ffProcessGetBasicInfoLinux(pid_t pid, FFstrbuf* name, pid_t* ppid, i
          return "Invalid pid";
      }
  
 -#if defined(__linux__) || defined(__GNU__)
-+#if defined(__linux__) || defined(__GNU__) || defined(__tsos__)
++#if defined(__tsos__)
++    FF_UNUSED(name, ppid, tty);
++    return "Not supported on this platform";
++#elif defined(__linux__) || defined(__GNU__)
  
      char procFilePath[64];
      #if __linux__
@@ -200,53 +221,76 @@ index fc7df14..0ea9ef5 100644
      #include <fcntl.h>
      #include <sys/stat.h>
      #include <sys/types.h>
-diff --git fastfetch-clean/src/detection/cpu/cpu_linux.c fastfetch-workdir/src/detection/cpu/cpu_linux.c
-index e41aeab..1053bc1 100644
---- fastfetch-clean/src/detection/cpu/cpu_linux.c
-+++ fastfetch-workdir/src/detection/cpu/cpu_linux.c
-@@ -6,7 +6,12 @@
- #include "common/strutil.h"
- #include "common/path.h"
- 
--#include <sys/sysinfo.h>
-+#ifndef __tsos__
-+    #include <sys/sysinfo.h>
-+#else
-+    #define get_nprocs_conf() sysconf(_SC_NPROCESSORS_CONF)
-+    #define get_nprocs() sysconf(_SC_NPROCESSORS_ONLN)
-+#endif
- #include <stdlib.h>
- #include <unistd.h>
- #include <dirent.h>
-diff --git fastfetch-clean/src/detection/displayserver/linux/wayland/wayland.c fastfetch-workdir/src/detection/displayserver/linux/wayland/wayland.c
-index 29c1d46..f8a5fb5 100644
---- fastfetch-clean/src/detection/displayserver/linux/wayland/wayland.c
-+++ fastfetch-workdir/src/detection/displayserver/linux/wayland/wayland.c
-@@ -24,9 +24,9 @@
-     #endif
- 
- static bool waylandDetectWM(int fd, FFDisplayServerResult* result) {
--    #if __linux__ || __GNU__ || (__FreeBSD__ && !__DragonFly__)
-+    #if __linux__ || __GNU__ || __tsos__ || (__FreeBSD__ && !__DragonFly__)
- 
--        #if __linux__ || __GNU__
-+        #if __linux__ || __GNU__ || __tsos__
-     struct ucred ucred = {};
-     socklen_t len = sizeof(ucred);
-     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &ucred, &len) == -1 || ucred.pid <= 0) {
+diff --git fastfetch-workdir/src/detection/cpu/cpu_tsos.c fastfetch-workdir/src/detection/cpu/cpu_tsos.c
+new file mode 100644
+index 0000000..47ef0c4
+--- /dev/null
++++ fastfetch-workdir/src/detection/cpu/cpu_tsos.c
+@@ -0,0 +1,17 @@
++#include "cpu.h"
++
++#include <tsos/system.h>
++
++const char* ffDetectCPUImpl([[maybe_unused]] const FFCPUOptions* options, FFCPUResult* cpu) {
++    struct tsos_system system;
++    if (tsos_get_system(&system) < 0) {
++        return "tsos_get_system() failed";
++    }
++
++    // What programs run on is the kernel's making.
++    ffStrbufSetStatic(&cpu->name, "TypeScript");
++    cpu->march = "RVA23U64";
++    cpu->packages = 1;
++    cpu->coresPhysical = cpu->coresLogical = cpu->coresOnline = (uint16_t) system.cpus;
++    return nullptr;
++}
+diff --git fastfetch-workdir/src/detection/disk/disk_tsos.c fastfetch-workdir/src/detection/disk/disk_tsos.c
+new file mode 100644
+index 0000000..d0c2483
+--- /dev/null
++++ fastfetch-workdir/src/detection/disk/disk_tsos.c
+@@ -0,0 +1,25 @@
++#include "disk.h"
++
++#include <sys/statvfs.h>
++
++const char* ffDetectDisksImpl([[maybe_unused]] FFDiskOptions* options, FFlist* disks) {
++    struct statvfs fs;
++    if (statvfs("/", &fs) != 0) {
++        return "statvfs(\"/\") failed";
++    }
++
++    FFDisk* disk = FF_LIST_ADD(FFDisk, *disks);
++    disk->type = FF_DISK_VOLUME_TYPE_REGULAR_BIT;
++    ffStrbufInitStatic(&disk->mountFrom, "tmpfs");
++    ffStrbufInitStatic(&disk->mountpoint, "/");
++    ffStrbufInitStatic(&disk->filesystem, "tmpfs");
++    ffStrbufInit(&disk->name);
++    disk->bytesTotal = fs.f_blocks * fs.f_frsize;
++    disk->bytesFree = fs.f_bfree * fs.f_frsize;
++    disk->bytesAvailable = fs.f_bavail * fs.f_frsize;
++    disk->bytesUsed = 0; // To be filled in ./disk.c
++    disk->filesTotal = (uint32_t) fs.f_files;
++    disk->filesUsed = (uint32_t) (disk->filesTotal - fs.f_ffree);
++    disk->createTime = 0;
++    return nullptr;
++}
 diff --git fastfetch-clean/src/detection/displayserver/linux/wmde.c fastfetch-workdir/src/detection/displayserver/linux/wmde.c
-index 8044c4a..d136880 100644
+index 8044c4a..6b8cf7a 100644
 --- fastfetch-clean/src/detection/displayserver/linux/wmde.c
 +++ fastfetch-workdir/src/detection/displayserver/linux/wmde.c
-@@ -369,7 +369,7 @@ static const char* getFromProcesses(FFDisplayServerResult* result) {
-             }
-         }
-     }
--#elif __linux__ || __GNU__
-+#elif __linux__ || __GNU__ || __tsos__
-     FF_AUTO_CLOSE_DIR DIR* procdir = opendir("/proc");
-     if (procdir == nullptr) {
-         return "opendir(\"/proc\") failed";
+@@ -275,7 +275,11 @@ static void applyPrettyNameIfDE(FFDisplayServerResult* result, const char* name)
+ }
+ 
+ static const char* getFromProcesses(FFDisplayServerResult* result) {
++#if __tsos__
++    FF_UNUSED(result);
++#else
+     uint32_t userId = instance.state.platform.uid;
++#endif
+ 
+ #if __FreeBSD__
+     #ifdef __DragonFly__
 diff --git fastfetch-clean/src/detection/gpu/gpu.h fastfetch-workdir/src/detection/gpu/gpu.h
 index 546de07..e813f25 100644
 --- fastfetch-clean/src/detection/gpu/gpu.h
@@ -260,57 +304,41 @@ index 546de07..e813f25 100644
  void ffGPUFillVendorAndName(uint8_t subclass, uint16_t vendor, uint16_t device, FFGPUResult* gpu);
  void ffGPUQueryAmdGpuName(uint16_t deviceId, uint8_t revisionId, FFGPUResult* gpu);
  
-diff --git fastfetch-clean/src/detection/initsystem/initsystem_linux.c fastfetch-workdir/src/detection/initsystem/initsystem_linux.c
-index 12243bb..8ae9e55 100644
---- fastfetch-clean/src/detection/initsystem/initsystem_linux.c
-+++ fastfetch-workdir/src/detection/initsystem/initsystem_linux.c
-@@ -45,7 +45,7 @@ const char* ffDetectInitSystem(FFInitSystemResult* result) {
-     }
- 
-     if (instance.config.general.detectVersion) {
--#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__GNU__)
-+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__GNU__) || defined(__tsos__)
-         if (ffStrbufEqualS(&result->name, "systemd")) {
-             ffBinaryExtractStrings(result->exe.chars, extractSystemdVersion, &result->version, (uint32_t) strlen("systemd 0.0 running in x"));
-             if (result->version.length == 0) {
-diff --git fastfetch-clean/src/detection/loadavg/loadavg_linux.c fastfetch-workdir/src/detection/loadavg/loadavg_linux.c
-index ab4c737..8f16ccd 100644
---- fastfetch-clean/src/detection/loadavg/loadavg_linux.c
-+++ fastfetch-workdir/src/detection/loadavg/loadavg_linux.c
-@@ -1,7 +1,9 @@
- #include "detection/loadavg/loadavg.h"
- #include "common/io.h"
- 
--#include <sys/sysinfo.h>
-+#ifndef __tsos__
-+    #include <sys/sysinfo.h>
+diff --git fastfetch-workdir/src/detection/libc/libc_tsos.c fastfetch-workdir/src/detection/libc/libc_tsos.c
+new file mode 100644
+index 0000000..1eb44d6
+--- /dev/null
++++ fastfetch-workdir/src/detection/libc/libc_tsos.c
+@@ -0,0 +1,15 @@
++#include "libc.h"
++#include "common/strutil.h"
++
++#include <mlibc-config.h>
++#include <features.h>
++
++const char* ffDetectLibc(FFLibcResult* result) {
++    result->name = "mlibc";
++#ifdef __MLIBC_VERSION__
++    result->version = FF_STR(__MLIBC_VERSION__);
++#else
++    result->version = nullptr;
 +#endif
- 
- const char* ffDetectLoadavg(double result[3]) {
- #ifndef __ANDROID__ // cat: /proc/loadavg: Permission denied
-@@ -18,7 +20,7 @@ const char* ffDetectLoadavg(double result[3]) {
-     }
- 
- #endif
--#ifndef __GNU__
-+#if !defined(__GNU__) && !defined(__tsos__)
-     // getloadavg requires higher ANDROID_API version
-     struct sysinfo si;
-     if (sysinfo(&si) < 0) {
++    return nullptr;
++}
 diff --git fastfetch-clean/src/detection/localip/localip_linux.c fastfetch-workdir/src/detection/localip/localip_linux.c
-index 203543c..903babe 100644
+index 203543c..89aee70 100644
 --- fastfetch-clean/src/detection/localip/localip_linux.c
 +++ fastfetch-workdir/src/detection/localip/localip_linux.c
-@@ -29,7 +29,7 @@
+@@ -29,6 +29,8 @@
  #if defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__APPLE__) || defined(__NetBSD__) || defined(__HAIKU__)
      #include <net/if_media.h>
      #include <net/if_dl.h>
--#elif !defined(__GNU__)
-+#elif !defined(__GNU__) && !defined(__tsos__)
++#elif defined(__tsos__)
++    #include <tsos/system.h>
+ #elif !defined(__GNU__)
      #include <netpacket/packet.h>
  #endif
- #if defined(__sun) || defined(__HAIKU__)
-@@ -370,7 +370,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
+@@ -370,7 +372,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
                  adapter->mac = ifa;
                  FF_DEBUG("Updated MAC entry for interface %s", ifa->ifa_name);
                  break;
@@ -319,7 +347,7 @@ index 203543c..903babe 100644
              case AF_PACKET:
                  adapter->mac = ifa;
                  FF_DEBUG("Updated MAC entry for interface %s", ifa->ifa_name);
-@@ -516,7 +516,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
+@@ -516,7 +518,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
              }
          }
      mac:
@@ -328,15 +356,59 @@ index 203543c..903babe 100644
          if (options->showType & FF_LOCALIP_TYPE_MAC_BIT) {
              if (adapter->mac->ifa_addr) {
      #if __FreeBSD__ || __OpenBSD__ || __APPLE__ || __NetBSD__ || __HAIKU__
-@@ -973,7 +973,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
- #endif
-                 }
+@@ -546,6 +548,24 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
+         FF_DEBUG("Cleaned up interface address structures");
+     }
  
--#if __sun || __GNU__
-+#if __sun || __GNU__ || __tsos__
-                 if ((options->showType & FF_LOCALIP_TYPE_MAC_BIT) && ioctl(sockfd, SIOCGIFHWADDR, &ifr) == 0) {
-                     const uint8_t* ptr = (uint8_t*) ifr.ifr_addr.sa_data; // NOT ifr_enaddr
-                     ffStrbufSetF(&iface->mac, "%02x:%02x:%02x:%02x:%02x:%02x", ptr[0], ptr[1], ptr[2], ptr[3], ptr[4], ptr[5]);
++#ifdef __tsos__
++    struct tsos_interface interfaces[16];
++    int count = tsos_get_interfaces(interfaces, 16);
++    FF_LIST_FOR_EACH (FFLocalIpResult, iface, *results) {
++        for (int i = 0; i < count && i < 16; i++) {
++            if (!ffStrbufEqualS(&iface->name, interfaces[i].name)) {
++                continue;
++            }
++            if (options->showType & FF_LOCALIP_TYPE_MTU_BIT) {
++                iface->mtu = (int32_t) interfaces[i].mtu;
++            }
++            if (options->showType & FF_LOCALIP_TYPE_MAC_BIT) {
++                const uint8_t* ptr = interfaces[i].mac;
++                ffStrbufSetF(&iface->mac, "%02x:%02x:%02x:%02x:%02x:%02x", ptr[0], ptr[1], ptr[2], ptr[3], ptr[4], ptr[5]);
++            }
++        }
++    }
++#else
+     if ((options->showType & FF_LOCALIP_TYPE_MTU_BIT) || (options->showType & FF_LOCALIP_TYPE_SPEED_BIT)
+ #ifdef __sun
+         || (options->showType & FF_LOCALIP_TYPE_MAC_BIT)
+@@ -1005,6 +1025,7 @@ const char* ffDetectLocalIps(const FFLocalIpOptions* options, FFlist* results) {
+             FF_DEBUG("Failed to create socket for interface property retrieval");
+         }
+     }
++#endif
+ 
+     FF_DEBUG("Local IP detection completed, found %u interfaces", results->length);
+     return nullptr;
+diff --git fastfetch-workdir/src/detection/memory/memory_tsos.c fastfetch-workdir/src/detection/memory/memory_tsos.c
+new file mode 100644
+index 0000000..87229a2
+--- /dev/null
++++ fastfetch-workdir/src/detection/memory/memory_tsos.c
+@@ -0,0 +1,14 @@
++#include "memory.h"
++
++#include <tsos/system.h>
++
++const char* ffDetectMemory(FFMemoryResult* ram) {
++    struct tsos_system system;
++    if (tsos_get_system(&system) < 0) {
++        return "tsos_get_system() failed";
++    }
++
++    ram->bytesTotal = system.memory;
++    ram->bytesUsed = system.memory - system.memory_free;
++    return nullptr;
++}
 diff --git fastfetch-clean/src/detection/os/os_linux.c fastfetch-workdir/src/detection/os/os_linux.c
 index 02dcb24..2429ac3 100644
 --- fastfetch-clean/src/detection/os/os_linux.c
@@ -363,6 +435,36 @@ index 2119349..3375c5d 100644
  uint32_t ffPackagesGetNix(FFstrbuf* baseDir, const char* dirname);
  #endif
  #ifndef _WIN32
+diff --git fastfetch-workdir/src/detection/processes/processes_tsos.c fastfetch-workdir/src/detection/processes/processes_tsos.c
+new file mode 100644
+index 0000000..6e60653
+--- /dev/null
++++ fastfetch-workdir/src/detection/processes/processes_tsos.c
+@@ -0,0 +1,13 @@
++#include "processes.h"
++
++#include <tsos/system.h>
++
++const char* ffDetectProcesses(uint32_t* result) {
++    struct tsos_system system;
++    if (tsos_get_system(&system) < 0) {
++        return "tsos_get_system() failed";
++    }
++
++    *result = system.processes;
++    return nullptr;
++}
+diff --git fastfetch-workdir/src/detection/swap/swap_tsos.c fastfetch-workdir/src/detection/swap/swap_tsos.c
+new file mode 100644
+index 0000000..8c1dad9
+--- /dev/null
++++ fastfetch-workdir/src/detection/swap/swap_tsos.c
+@@ -0,0 +1,5 @@
++#include "swap.h"
++
++const char* ffDetectSwap([[maybe_unused]] FFlist* result) {
++    return nullptr; // There's none
++}
 diff --git fastfetch-clean/src/detection/terminalshell/terminalshell.c fastfetch-workdir/src/detection/terminalshell/terminalshell.c
 index fa323aa..a5a2a2e 100644
 --- fastfetch-clean/src/detection/terminalshell/terminalshell.c
@@ -411,28 +513,27 @@ index ae7e07b..84be8f0 100644
  
      else if (ffStrbufStartsWithS(&result->processName, "gnome-terminal"))
          ffStrbufInitStatic(&result->prettyName, "GNOME Terminal");
-diff --git fastfetch-clean/src/detection/users/users_linux.c fastfetch-workdir/src/detection/users/users_linux.c
-index a5f31d2..3ab023c 100644
---- fastfetch-clean/src/detection/users/users_linux.c
-+++ fastfetch-workdir/src/detection/users/users_linux.c
-@@ -14,7 +14,7 @@
-     #define setutxent setutent
-     #define getutxent getutent
- #endif
--#if __linux__ || __GNU__
-+#if __linux__ || __GNU__ || __tsos__
-     #include <netinet/in.h>
-     #include <arpa/inet.h>
- #endif
-@@ -120,7 +120,7 @@ const char* detectBySystemd(FFUsersOptions* options, FFlist* users) {
- }
- #endif
- 
--#if __linux__ || __GNU__
-+#if __linux__ || __GNU__ || __tsos__
- static void fillUtmpIpAddr(FFUserResult* user, struct utmpx* n) {
-     bool isIpv6 = false;
-     for (int i = 1; i < 4; ++i) {
+diff --git fastfetch-workdir/src/detection/uptime/uptime_tsos.c fastfetch-workdir/src/detection/uptime/uptime_tsos.c
+new file mode 100644
+index 0000000..fb4594f
+--- /dev/null
++++ fastfetch-workdir/src/detection/uptime/uptime_tsos.c
+@@ -0,0 +1,15 @@
++#include "uptime.h"
++#include "common/time.h"
++
++#include <time.h>
++
++const char* ffDetectUptime(FFUptimeResult* result) {
++    struct timespec uptime;
++    if (clock_gettime(CLOCK_MONOTONIC, &uptime) != 0) {
++        return "clock_gettime(CLOCK_MONOTONIC) failed";
++    }
++
++    result->uptime = (uint64_t) uptime.tv_sec * 1000 + (uint64_t) uptime.tv_nsec / 1000000;
++    result->bootTime = ffTimeGetNow() - result->uptime;
++    return nullptr;
++}
 diff --git fastfetch-clean/src/detection/version/version.c fastfetch-workdir/src/detection/version/version.c
 index b3c3514..144cfb4 100644
 --- fastfetch-clean/src/detection/version/version.c

@@ -2,6 +2,7 @@
 // addresses) never leaves the kernel: two TCP sockets are joined as AF_UNIX's
 // are, and datagrams put in their socket's inbox. The rest goes through the
 // network (network.ts).
+import { IFF, INTERFACE, IP, IPPROTO, MSG, SO, TCP } from "./abi";
 import * as E from "./errno";
 import { fail } from "./errno";
 import { BROADCAST, LOOPBACK, isLoopback, isMulticast, maskOf, subnetBroadcast } from "../net/addr";
@@ -9,19 +10,17 @@ import { Network } from "./network";
 import type { Remote } from "./network";
 import type { Kernel, Thread } from "./process";
 import type { NetIface } from "./protocol";
-import { AF_INET, AF_UNSPEC, SOCK_DGRAM, SOCK_RAW, SOCK_STREAM, SO_BROADCAST, SO_REUSEADDR, SO_REUSEPORT, Socket } from "./sockets";
+import { AF_INET, AF_UNSPEC, SOCK_DGRAM, SOCK_RAW, SOCK_STREAM, Socket } from "./sockets";
 import type { Received } from "./sockets";
-import { POLLHUP, POLLOUT, stringOf } from "./vfs";
+import { POLLHUP, POLLOUT } from "./vfs";
 import type { OpenFile } from "./vfs";
 
-const IPPROTO_IP = 0;
-const IPPROTO_TCP = 6;
-const IPPROTO_UDP = 17;
-const IP_TTL = 2;
+const { IPPROTO_IP, IPPROTO_TCP, IPPROTO_UDP } = IPPROTO;
+const { IP_TOS, IP_TTL } = IP;
 /** Ports for sockets that don't say which: below those the desktop's programs use. */
 const EPHEMERAL_FIRST = 32768;
 const EPHEMERAL_LAST = 49151;
-const MSG_OOB = 1;
+const { MSG_OOB } = MSG;
 /** The longest datagram there can be, and an IP and UDP header. */
 const MAX_DATAGRAM = 65507;
 const UDP_HEADERS = 28;
@@ -95,10 +94,10 @@ export abstract class InetSocket extends Socket {
     return sockaddr(this.remoteIp, this.remotePort);
   }
   get reuse(): boolean {
-    return this.options.get(SO_REUSEADDR) === 1;
+    return this.options.get(SO.SO_REUSEADDR) === 1;
   }
   get reusePort(): boolean {
-    return this.options.get(SO_REUSEPORT) === 1;
+    return this.options.get(SO.SO_REUSEPORT) === 1;
   }
   /** Whether what's sent to one's address is sent to the other's. */
   protected overlaps(other: InetSocket): boolean {
@@ -158,20 +157,23 @@ export abstract class InetSocket extends Socket {
     return this.localIp;
   }
 
+  /** (IP's options are kept apart from TCP's by the level.) */
+  private optionKey(level: number, name: number): number {
+    const known = level === IPPROTO_IP ? name === IP_TOS || name === IP_TTL : level === this.protocol && this.protocolOptions.includes(name);
+    return known ? (level + 1) * 65536 + name : fail(E.ENOPROTOOPT);
+  }
   protected override setProtocolOption(level: number, name: number, v: number): void {
-    if (level === IPPROTO_IP ? ![1, 2, 6, 8, 10, 11, 12, 13, 15, 24, 33, 34].includes(name) : level !== this.protocol || !this.protocolOptions.includes(name)) fail(E.ENOPROTOOPT);
+    const key = this.optionKey(level, name);
     if (level === IPPROTO_IP && name === IP_TTL && v !== -1 && (v < 1 || v > 255)) fail(E.EINVAL);
-    this.options.set(level * 65536 + name, v);
+    this.options.set(key, v);
   }
   protected override protocolOption(level: number, name: number): number[] {
-    const v = this.options.get(level * 65536 + name);
-    if (level === IPPROTO_IP && name === IP_TTL) return [this.ttl];
-    if (v !== undefined) return [v];
-    return (level === IPPROTO_IP && [1, 8, 10, 11, 12, 13].includes(name)) || (level === this.protocol && this.protocolOptions.includes(name)) ? [0] : fail(E.ENOPROTOOPT);
+    const key = this.optionKey(level, name);
+    return [level === IPPROTO_IP && name === IP_TTL ? this.ttl : (this.options.get(key) ?? 0)];
   }
   protected abstract readonly protocolOptions: number[];
   protected get ttl(): number {
-    const v = this.options.get(IP_TTL);
+    const v = this.options.get(65536 + IP_TTL);
     return v === undefined || v === -1 ? 64 : v;
   }
   protected override closed(): void {
@@ -197,7 +199,7 @@ export class TcpSocket extends InetSocket {
   private readonly waiting: TcpSocket[] = [];
   /** A connection to accept() that came from the network. */
   private external = false;
-  protected readonly protocolOptions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 18, 23];
+  protected readonly protocolOptions: number[] = Object.values(TCP);
 
   constructor(inet: Inet, flags: number) {
     super(inet, SOCK_STREAM, IPPROTO_TCP, flags);
@@ -208,13 +210,6 @@ export class TcpSocket extends InetSocket {
   protected conflicts(other: InetSocket): boolean {
     return !(this.reuse && other.reuse && other.listening < 0);
   }
-  get state(): number {
-    if (this.listening >= 0) return 10; // LISTEN
-    if (this.connecting) return 2; // SYN_SENT
-    if (!this.connected) return 7; // CLOSE
-    return this.shutWrite ? (this.shutRead ? 11 : 5) : this.shutRead ? 8 : 1; // CLOSING, FIN_WAIT2, CLOSE_WAIT, ESTABLISHED
-  }
-
   listen(t: Thread, backlog: number): void {
     if (this.connected || this.connecting) fail(E.EINVAL);
     const n = backlog < 0 || backlog > 4096 ? 4096 : backlog;
@@ -430,7 +425,7 @@ export class TcpSocket extends InetSocket {
 // ------------------------------------------------------------ UDP
 
 export class UdpSocket extends InetSocket {
-  protected readonly protocolOptions = [1, 100, 101, 102];
+  protected readonly protocolOptions: number[] = [];
 
   constructor(inet: Inet, flags: number) {
     super(inet, SOCK_DGRAM, IPPROTO_UDP, flags);
@@ -474,7 +469,7 @@ export class UdpSocket extends InetSocket {
     if (address.length < 16) fail(E.EINVAL);
     if (family !== AF_INET) fail(E.EAFNOSUPPORT);
     const ip = ipIn(address) || LOOPBACK;
-    if (this.inet.isBroadcast(ip) && !this.options.get(SO_BROADCAST)) fail(E.EACCES);
+    if (this.inet.isBroadcast(ip) && !this.options.get(SO.SO_BROADCAST)) fail(E.EACCES);
     const from = this.source(ip);
     if (this.localIp === 0) this.localIp = from;
     this.remoteIp = ip;
@@ -512,7 +507,7 @@ export class UdpSocket extends InetSocket {
     if (ip === 0) ip = LOOPBACK;
     const from = this.source(ip);
     const broadcast = this.inet.isBroadcast(ip);
-    if (broadcast && !this.options.get(SO_BROADCAST)) fail(E.EACCES);
+    if (broadcast && !this.options.get(SO.SO_BROADCAST)) fail(E.EACCES);
     if (isMulticast(ip)) fail(E.ENETUNREACH);
     if (data.length > MAX_DATAGRAM) fail(E.EMSGSIZE);
     const local = this.inet.isLocal(ip);
@@ -555,7 +550,6 @@ export class UdpSocket extends InetSocket {
 // ------------------------------------------------------------ all of it
 
 const LO_MTU = 65536;
-const IFF = { UP: 1, BROADCAST: 2, LOOPBACK: 8, RUNNING: 0x40, MULTICAST: 0x1000 };
 const LO: NetIface = {
   name: "lo", mac: new Uint8Array(6), mtu: LO_MTU, up: true, ip: LOOPBACK, prefix: 8, gateway: 0, rxBytes: 0, rxPackets: 0, rxDropped: 0, txBytes: 0, txPackets: 0, txDropped: 0,
 };
@@ -624,126 +618,29 @@ export class Inet {
   get ifaces(): NetIface[] {
     return [LO, ...(this.net?.ifaces ?? [])];
   }
-  /** SO_BINDTODEVICE: there's one way to everywhere, so the name only has to be one. */
-  checkDevice(t: Thread, addr: number, len: number): void {
-    const name = stringOf(t.readBytes(addr, Math.max(0, Math.min(len, 16)))).split("\0")[0];
-    if (name !== "" && !this.ifaces.some((i) => i.name === name)) fail(E.ENODEV);
-  }
-  /** SIOCGIF...: what there is to know about interfaces, in a struct ifreq. */
-  ioctl(t: Thread, request: number, arg: number): number {
-    const ifaces = this.ifaces;
-    if (request === 0x8912) {
-      // SIOCGIFCONF
-      const room = t.readU32(arg) | 0;
-      const buf = t.readU64(arg + 8);
-      const list = ifaces.filter((i) => i.ip !== 0);
-      const n = buf === 0 ? list.length : Math.min(list.length, Math.floor(room / 40));
-      for (let k = 0; buf !== 0 && k < n; k++) {
-        const b = new Uint8Array(40);
-        for (let j = 0; j < list[k].name.length; j++) b[j] = list[k].name.charCodeAt(j);
-        b.set(sockaddr(list[k].ip, 0), 16);
-        t.writeBytes(buf + 40 * k, b);
-      }
-      t.writeU32(arg, 40 * n);
-      return 0;
-    }
-    if (request < 0x8910 || request > 0x8970) return fail(E.ENOTTY);
-    if (request === 0x8910) {
-      // SIOCGIFNAME
-      const i = ifaces[(t.readU32(arg + 16) | 0) - 1];
-      if (i === undefined) return fail(E.ENODEV);
-      const b = new Uint8Array(16);
-      for (let j = 0; j < i.name.length; j++) b[j] = i.name.charCodeAt(j);
-      t.writeBytes(arg, b);
-      return 0;
-    }
-    const name = stringOf(t.readBytes(arg, 16)).split("\0")[0];
-    const index = ifaces.findIndex((x) => x.name === name);
-    const i = ifaces[index];
-    if (i === undefined) return fail(E.ENODEV);
-    const address = (ip: number): number => {
-      if (i.ip === 0) fail(E.EADDRNOTAVAIL);
-      t.writeBytes(arg + 16, sockaddr(ip, 0));
-      return 0;
-    };
-    switch (request) {
-      case 0x8913: // SIOCGIFFLAGS
-        t.writeBytes(arg + 16, Uint8Array.of(interfaceFlags(i), interfaceFlags(i) >>> 8));
-        return 0;
-      case 0x8915: // SIOCGIFADDR
-      case 0x8917: // SIOCGIFDSTADDR
-        return address(i.ip);
-      case 0x8919: // SIOCGIFBRDADDR
-        return address(i === LO ? 0 : subnetBroadcast(i.ip, i.prefix));
-      case 0x891b: // SIOCGIFNETMASK
-        return address(maskOf(i.prefix));
-      case 0x891d: // SIOCGIFMETRIC
-        t.writeU32(arg + 16, 0);
-        return 0;
-      case 0x8921: // SIOCGIFMTU
-        t.writeU32(arg + 16, i.mtu);
-        return 0;
-      case 0x8927: {
-        // SIOCGIFHWADDR
-        const b = new Uint8Array(16);
-        const type = i === LO ? 772 : 1;
-        b[0] = type;
-        b[1] = type >>> 8;
-        b.set(i.mac, 2);
-        t.writeBytes(arg + 16, b);
-        return 0;
-      }
-      case 0x8933: // SIOCGIFINDEX
-        t.writeU32(arg + 16, index + 1);
-        return 0;
-      case 0x8942: // SIOCGIFTXQLEN
-        t.writeU32(arg + 16, 1000);
-        return 0;
-    }
-    return fail(request >= 0x8914 && request < 0x8940 ? E.EPERM : E.ENOTTY);
-  }
-
-  // ------------------------------------------------------------ /proc/net
-
-  /** /proc/net/dev: the counters there are now, which have to be asked for. */
-  devices(t: Thread | null): string {
+  /** What there is to know about interfaces: as many as there's room for, with the counters there are now (which have to be asked for). */
+  interfaces(t: Thread, addr: number, room: number): number {
     const net = this.net;
-    if (net !== null && t !== null) {
+    if (net !== null) {
       if (t.call.configs === undefined) {
         t.call.configs = net.configs;
         net.post({ type: "net-query" });
       }
       if (net.configs === t.call.configs) t.block([net.answered]);
     }
-    const lines = this.ifaces.map((i) => {
-      const n = (v: number, w: number): string => String(v).padStart(w);
-      return `${i.name.padStart(6)}: ${n(i.rxBytes, 7)} ${n(i.rxPackets, 7)}    0 ${n(i.rxDropped, 4)}    0     0          0         0 ${n(i.txBytes, 8)} ${n(i.txPackets, 7)}    0 ${n(i.txDropped, 4)}    0     0       0          0\n`;
+    const list = this.ifaces;
+    list.slice(0, Math.max(0, room)).forEach((i, n) => {
+      const b = INTERFACE.encode({
+        name: i.name, index: n + 1, flags: interfaceFlags(i), mtu: i.mtu, address: i.ip, prefix: i.prefix, gateway: i.gateway, mac: i.mac,
+        rx_bytes: i.rxBytes, rx_packets: i.rxPackets, tx_bytes: i.txBytes, tx_packets: i.txPackets,
+      });
+      t.writeBytes(addr + INTERFACE.size * n, b);
     });
-    return `Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n${lines.join("")}`;
-  }
-  /** /proc/net/route. */
-  routes(): string {
-    const hex = (ip: number): string => [ip & 255, (ip >>> 8) & 255, (ip >>> 16) & 255, ip >>> 24].map((b) => b.toString(16).toUpperCase().padStart(2, "0")).join("");
-    const line = (i: NetIface, to: number, gateway: number, flags: number, mask: number): string =>
-      `${i.name}\t${hex(to)}\t${hex(gateway)}\t${String(flags).padStart(4, "0")}\t0\t0\t0\t${hex(mask)}\t0\t0\t0`.padEnd(127) + "\n";
-    const up = (this.net?.ifaces ?? []).filter((i) => i.up && i.ip !== 0);
-    const gateway = up.filter((i) => i.gateway !== 0).map((i) => line(i, 0, i.gateway, 3, 0));
-    const subnets = up.map((i) => line(i, (i.ip & maskOf(i.prefix)) >>> 0, 0, 1, maskOf(i.prefix)));
-    const head = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT".padEnd(127);
-    return `${head}\n${[...gateway, ...subnets].join("")}`;
-  }
-  /** /proc/net/tcp, /proc/net/udp. */
-  table(sockets: InetSocket[], state: (s: InetSocket) => number): string {
-    const hex = (v: number, w: number): string => v.toString(16).toUpperCase().padStart(w, "0");
-    const address = (ip: number, port: number): string => `${hex(((ip & 255) << 24 | (ip >>> 8 & 255) << 16 | (ip >>> 16 & 255) << 8 | ip >>> 24) >>> 0, 8)}:${hex(port, 4)}`;
-    const lines = sockets.map((s, n) =>
-      `${String(n).padStart(4)}: ${address(s.localIp, s.localPort)} ${address(s.remoteIp, s.remotePort)} ${hex(state(s), 2)} ${hex(s.peer?.inbox.stream.length ?? 0, 8)}:${hex(s.inbox.stream.length + s.inbox.queued, 8)} 00:00000000 00000000 ${String(s.inode.uid).padStart(5)}        0 ${s.inode.ino} 1 0000000000000000 100 0 0 10 0\n`,
-    );
-    return `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n${lines.join("")}`;
+    return list.length;
   }
 }
 
 function interfaceFlags(i: NetIface): number {
-  if (i === LO) return IFF.UP | IFF.LOOPBACK | IFF.RUNNING;
-  return IFF.BROADCAST | IFF.MULTICAST | (i.ip !== 0 || i.up ? IFF.UP : 0) | (i.up ? IFF.RUNNING : 0);
+  if (i === LO) return IFF.IFF_UP | IFF.IFF_LOOPBACK | IFF.IFF_RUNNING;
+  return IFF.IFF_BROADCAST | IFF.IFF_MULTICAST | (i.ip !== 0 || i.up ? IFF.IFF_UP : 0) | (i.up ? IFF.IFF_RUNNING : 0);
 }

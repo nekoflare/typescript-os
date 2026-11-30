@@ -5,7 +5,6 @@ import { AddressSpace, MMAP_TOP, PROT_EXEC, PROT_READ, PROT_WRITE } from "../ris
 import type { Mapping } from "../riscv/space";
 import { E2BIG, EACCES, ENOENT, ENOEXEC, ENOMEM, ETXTBSY, fail } from "./errno";
 import type { Kernel, Process, Thread } from "./process";
-import { TRAMPOLINE, TRAMPOLINE_CODE } from "./signals";
 import { Directory, RegularFile, X_OK, bytesOf, resolve, stringOf } from "./vfs";
 import type { Inode, Walker } from "./vfs";
 
@@ -160,7 +159,6 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
   const space = new AddressSpace(k.pool);
   try {
     const main = load(space, file, image, PIE_BASE, path);
-    space.brkStart = space.brk = pageUp(main.end);
     let entry = image.entry + main.bias;
     let interpBase = 0;
     if (interpreter !== null) {
@@ -168,10 +166,6 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
       interpBase = i.bias + pageDown(Math.min(...interpreter.image.segments.filter((s) => s.type === PT_LOAD).map((s) => s.vaddr)));
       entry = interpreter.image.entry + i.bias;
     }
-    // The code signal handlers return to, and the stack.
-    space.add({ start: TRAMPOLINE, end: TRAMPOLINE + PAGE, prot: PROT_READ | PROT_WRITE, shared: false, source: null, offset: 0, stack: false, name: "[vdso]", code: null });
-    space.write(TRAMPOLINE, TRAMPOLINE_CODE);
-    space.protect(TRAMPOLINE, TRAMPOLINE + PAGE, PROT_READ | PROT_EXEC);
     space.add({
       start: STACK_TOP - STACK_PAGES * PAGE,
       end: STACK_TOP,
@@ -203,35 +197,15 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
     const execfn = putString(path);
     const envAt = env.map(putString);
     const argAt = args.map(putString);
-    const platform = putString("riscv64");
     const random = new Uint8Array(16);
     k.host.random(random);
     const randomAt = put(random);
     const phdr = image.segments.find((s) => s.type === PT_PHDR);
     const first = image.segments.find((s) => s.type === PT_LOAD && s.offset <= image.phoff && image.phoff < s.offset + s.filesz);
     const phAt = phdr !== undefined ? phdr.vaddr + main.bias : first !== undefined ? first.vaddr + main.bias + image.phoff - first.offset : 0;
-    const aux: [number, number][] = [
-      [33, 0], // (no vdso)
-      [3, phAt],
-      [4, 56],
-      [5, image.phnum],
-      [6, PAGE],
-      [7, interpBase],
-      [8, 0],
-      [9, image.entry + main.bias],
-      [11, p.ruid],
-      [12, p.euid],
-      [13, p.rgid],
-      [14, p.egid],
-      [15, platform],
-      [16, 0x20112d], // AT_HWCAP: the letters a, c, d, f, i, m, v
-      [17, 100],
-      [23, 0],
-      [25, randomAt],
-      [31, execfn],
-      [0, 0],
-    ];
-    const words = [args.length, ...argAt, 0, ...envAt, 0, ...aux.slice(1).flat()];
+    // The auxiliary vector, as System V's ABI has it: AT_PHDR, AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_BASE, AT_ENTRY, AT_SECURE, AT_RANDOM, AT_EXECFN.
+    const aux: [number, number][] = [[3, phAt], [4, 56], [5, image.phnum], [6, PAGE], [7, interpBase], [9, image.entry + main.bias], [23, 0], [25, randomAt], [31, execfn], [0, 0]];
+    const words = [args.length, ...argAt, 0, ...envAt, 0, ...aux.flat()];
     sp = Math.floor((sp - 8 * words.length) / 16) * 16;
     const b = new Uint8Array(8 * words.length);
     const d = new DataView(b.buffer);
@@ -276,16 +250,14 @@ export function replace(t: Thread, program: Program, env: string[]): void {
       a.flags = 0;
       a.mask = 0n;
     }
-  t.altStack = { sp: 0, size: 0, flags: 2 };
-  t.clearTid = 0;
+  t.altStack = null;
+  p.signalEntry = 0;
   p.args = program.args;
   p.env = env;
   p.exe = program.path;
   const base = program.path.slice(program.path.lastIndexOf("/") + 1);
-  p.name = t.name = base.slice(0, 15);
+  p.name = base;
   p.hasExeced = true;
-  p.vforkDone = true;
-  p.released.wake();
   for (const x of p.posixTimers.values()) {
     const timer = (x as { timer?: { dead: boolean } | null }).timer;
     if (timer) k.cancel(timer as never);

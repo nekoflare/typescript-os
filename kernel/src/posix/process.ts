@@ -1,5 +1,6 @@
 // Processes and threads: what they are, waiting, signals, forking, ending,
-// and the loop that runs them. System calls are in syscalls.ts.
+// and the loop that runs them. System calls are in files.ts, processes.ts,
+// and so on (calls.ts).
 //
 // A system call is a function that does all it has to at once, or calls
 // block() to wait for something: that throws, the thread waits on the queues
@@ -11,7 +12,8 @@ import { interpret } from "../riscv/interp";
 import { Pool } from "../riscv/pool";
 import type { HostMemory } from "../riscv/pool";
 import { Access, AddressSpace, Fault } from "../riscv/space";
-import { EFAULT, EINTR, ENOSYS, SysError } from "./errno";
+import { EFAULT, EINTR, ENAMETOOLONG, ENOSYS, SysError } from "./errno";
+import { FD, RLIMIT, SA } from "./abi";
 import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
 import { WaitQueue } from "./vfs";
@@ -23,7 +25,8 @@ import type { Tty } from "./tty";
 /** What block() throws. */
 const BLOCKED = { blocked: true };
 
-export type FdEntry = { file: OpenFile; cloexec: boolean };
+/** A file descriptor: the file, and FD_CLOEXEC and FD_CLOFORK. */
+export type FdEntry = { file: OpenFile; flags: number };
 
 /** File descriptors, shared by a process's threads. */
 export class FdTable {
@@ -35,19 +38,19 @@ export class FdTable {
     return fd >= 0 && fd < this.fds.length ? this.fds[fd] : null;
   }
   /** Puts `file` at the lowest free number from `from` on; -1 if there are too many. */
-  add(file: OpenFile, cloexec: boolean, from = 0): number {
+  add(file: OpenFile, flags: number, from = 0): number {
     let fd = from;
     while (fd < this.fds.length && this.fds[fd] !== null) fd++;
     if (fd >= this.limit) return -1;
     while (this.fds.length <= fd) this.fds.push(null);
-    this.fds[fd] = { file: file.ref(), cloexec };
+    this.fds[fd] = { file: file.ref(), flags };
     return fd;
   }
-  put(fd: number, file: OpenFile, cloexec: boolean): void {
+  put(fd: number, file: OpenFile, flags: number): void {
     file.ref();
     this.close(fd);
     while (this.fds.length <= fd) this.fds.push(null);
-    this.fds[fd] = { file, cloexec };
+    this.fds[fd] = { file, flags };
   }
   close(fd: number): boolean {
     const e = this.get(fd);
@@ -60,14 +63,14 @@ export class FdTable {
   clone(): FdTable {
     const t = new FdTable();
     t.limit = this.limit;
-    t.fds = this.fds.map((e) => (e === null ? null : { file: e.file.ref(), cloexec: e.cloexec }));
+    t.fds = this.fds.map((e) => (e === null || e.flags & FD.FD_CLOFORK ? null : { file: e.file.ref(), flags: e.flags }));
     return t;
   }
   closeAll(): void {
     for (let i = 0; i < this.fds.length; i++) this.close(i);
   }
   closeOnExec(): void {
-    for (let i = 0; i < this.fds.length; i++) if (this.fds[i]?.cloexec) this.close(i);
+    for (let i = 0; i < this.fds.length; i++) if ((this.fds[i]?.flags ?? 0) & FD.FD_CLOEXEC) this.close(i);
   }
 }
 
@@ -96,7 +99,7 @@ export class Thread {
   /** The mask to put back once a handler has run (sigsuspend, ppoll, pselect). */
   savedMask: bigint | null = null;
   pending: SigInfo[] = [];
-  altStack = { sp: 0, size: 0, flags: 2 };
+  altStack: { sp: number; size: number } | null = null;
   /** In a system call that blocked: it's made again when the thread runs. */
   inCall = false;
   /** What that call keeps between attempts. */
@@ -105,10 +108,8 @@ export class Thread {
   timedOut = false;
   private readonly queues: WaitQueue[] = [];
   private timer: Timer | null = null;
-  clearTid = 0;
-  name: string;
-  /** Sleeping threads of this futex word, if it is one (futex.ts's key). */
-  futexKey: string | null = null;
+  /** What it sleeps on, if it does (memory.ts's atomic_wait). */
+  waitKey: string | null = null;
 
   constructor(
     readonly kernel: Kernel,
@@ -116,7 +117,6 @@ export class Thread {
     tid: number,
   ) {
     this.tid = tid;
-    this.name = proc.name;
     this.cpu = new Cpu(kernel.pool, proc.space, kernel.contexts);
   }
 
@@ -193,7 +193,7 @@ export class Thread {
   }
   readString(addr: number, max = 4096): string {
     const b = this.proc.space.readString(addr, max);
-    if (b === null) throw new SysError(addr === 0 || this.proc.space.touch(addr, Access.Read) < 0 ? EFAULT : 36);
+    if (b === null) throw new SysError(addr === 0 || this.proc.space.touch(addr, Access.Read) < 0 ? EFAULT : ENAMETOOLONG);
     let s = "";
     for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
     return s;
@@ -242,6 +242,8 @@ export type CallState = {
   done?: number;
   /** It gives EINTR even to a handler with SA_RESTART. */
   noRestart?: boolean;
+  /** Called when it gives EINTR. */
+  interrupted?: () => void;
   /** Anything else. */
   [key: string]: unknown;
 };
@@ -285,16 +287,14 @@ export class Process implements Credentials {
   continued = false;
   /** Woken when a child changes state. */
   readonly childChange = new WaitQueue();
-  /** Woken when this process execs or ends (vfork). */
-  readonly released = new WaitQueue();
   hasExeced = false;
-  vforkDone = true;
+  /** Where its handlers are entered (the libc's: signals.ts). */
+  signalEntry = 0;
   /** Real-time interval timer. */
   itimer: Timer | null = null;
   itimerAt = 0;
   itimerInterval = 0;
   posixTimers = new Map<number, unknown>();
-  dumpable = true;
 
   constructor(
     readonly kernel: Kernel,
@@ -308,9 +308,9 @@ export class Process implements Credentials {
       this.pgid = pid;
       this.session = new Session(pid);
       this.cwd = this.root = kernel.root;
-      for (let i = 0; i < 16; i++) this.limits.push({ cur: Infinity, max: Infinity });
-      this.limits[3] = { cur: 8 << 20, max: Infinity }; // RLIMIT_STACK
-      this.limits[7] = { cur: 1024, max: 4096 }; // RLIMIT_NOFILE
+      for (let i = 0; i < 10; i++) this.limits.push({ cur: Infinity, max: Infinity });
+      this.limits[RLIMIT.RLIMIT_STACK] = { cur: 8 << 20, max: Infinity };
+      this.limits[RLIMIT.RLIMIT_NOFILE] = { cur: 1024, max: 4096 };
       for (let i = 0; i <= 64; i++) this.actions.push({ handler: 0, flags: 0, mask: 0n });
       return;
     }
@@ -333,6 +333,7 @@ export class Process implements Credentials {
     this.nice = from.nice;
     this.limits = from.limits.map((l) => ({ ...l }));
     this.actions = from.actions.map((a) => ({ ...a }));
+    this.signalEntry = from.signalEntry;
     this.ownFds(from.fds.clone());
   }
   private ownFds(fds: FdTable): void {
@@ -403,7 +404,22 @@ export type Host = {
   run?: ((cpu: Cpu, count: number) => Exit) | undefined;
 };
 
-export type SystemCall = (t: Thread, cpu: Cpu) => number | void;
+/** A system call: its result (nothing: it set the registers itself, or ended the thread), or it throws a SysError. */
+export type SystemCall = (t: Thread, cpu: Cpu) => number | bigint | void;
+
+/** A call's result and error number go in a0 and a1. */
+function setResult(cpu: Cpu, value: number | bigint, errno: number): void {
+  if (typeof value === "bigint") {
+    cpu.x[20] = Number(value & 0xffffffffn) | 0;
+    cpu.x[21] = Number((value >> 32n) & 0xffffffffn) | 0;
+  } else {
+    const hi = Math.floor(value / 4294967296);
+    cpu.x[20] = value - hi * 4294967296;
+    cpu.x[21] = hi;
+  }
+  cpu.x[22] = errno;
+  cpu.x[23] = 0;
+}
 
 /** Instructions a thread runs before another gets a turn. */
 const SLICE = 100000;
@@ -422,6 +438,8 @@ export class Kernel {
   readonly bootTime: number;
   /** System calls, by number. */
   calls: (SystemCall | undefined)[] = [];
+  /** Whose call is being tried. */
+  current: Thread | null = null;
   /** -fw_cfg opt/jsos/strace: prints every system call. */
   trace = false;
   private readonly run: (cpu: Cpu, count: number) => Exit;
@@ -506,21 +524,11 @@ export class Kernel {
     const p = t.proc;
     t.unwatch();
     t.state = State.Dead;
-    if (t.clearTid !== 0 && p.threads.length > 1) {
-      try {
-        t.writeU32(t.clearTid, 0);
-        this.futexWake(t, t.clearTid, 1);
-      } catch (e) {
-        if (!(e instanceof SysError)) throw e;
-      }
-    }
     p.threads.splice(p.threads.indexOf(t), 1);
     this.threads.delete(t.tid);
     t.cpu.release();
     if (p.threads.length === 0) this.ended(p, status);
   }
-  futexWake: (t: Thread, addr: number, n: number) => number = () => 0;
-
   /** Ends a process (its threads are gone, or go with it): a zombie until its parent waits for it. */
   exitProcess(p: Process, status: number): void {
     if (p.status !== null) return;
@@ -541,8 +549,6 @@ export class Kernel {
     }
     p.fds.closeAll();
     if (--p.space.users === 0) p.space.destroy();
-    p.vforkDone = true;
-    p.released.wake();
     // Its children become init's.
     for (const c of p.children) {
       c.parent = this.init === p ? null : this.init;
@@ -569,7 +575,7 @@ export class Kernel {
     const act = parent.actions[SIG.CHLD];
     const killed = (status & 0x7f) !== 0;
     parent.signal({ signo: SIG.CHLD, code: killed ? (status & 0x80 ? 3 : 2) : 1, pid: p.pid, uid: p.ruid, status: killed ? status & 0x7f : status >> 8 });
-    if (act.handler === 1 || act.flags & 2) this.reap(p); // ignored, or SA_NOCLDWAIT
+    if (act.handler === 1 || act.flags & SA.SA_NOCLDWAIT) this.reap(p);
     parent.childChange.wake();
   }
   /** Stopped process groups nobody can continue any more get SIGHUP and SIGCONT. */
@@ -581,8 +587,8 @@ export class Kernel {
       const guarded = members.some((m) => m.parent !== null && m.parent !== this.init && m.parent.pgid !== g && m.parent.session === m.session);
       if (guarded) continue;
       for (const m of members) {
-        m.signal({ signo: SIG.HUP, code: 128 });
-        m.signal({ signo: SIG.CONT, code: 128 });
+        m.signal({ signo: SIG.HUP, code: 0 });
+        m.signal({ signo: SIG.CONT, code: 0 });
       }
     }
   }
@@ -602,7 +608,7 @@ export class Kernel {
     p.continued = false;
     const parent = p.parent;
     if (parent !== null) {
-      if (!(parent.actions[SIG.CHLD].flags & 1)) parent.signal({ signo: SIG.CHLD, code: 5, pid: p.pid, uid: p.ruid, status: sig });
+      if (!(parent.actions[SIG.CHLD].flags & SA.SA_NOCLDSTOP)) parent.signal({ signo: SIG.CHLD, code: 5, pid: p.pid, uid: p.ruid, status: sig });
       parent.childChange.wake();
     }
   }
@@ -712,11 +718,16 @@ export class Kernel {
       return;
     }
     t.inCall = false;
-    let result: number | void;
+    this.current = t;
+    let result: number | bigint | void;
+    let errno = 0;
     try {
       const f = n < this.calls.length ? this.calls[n] : undefined;
-      result = f === undefined ? -ENOSYS : f(t, cpu);
-      if (f === undefined) this.unknown(n, t);
+      if (f === undefined) {
+        this.unknown(n, t);
+        result = -1;
+        errno = ENOSYS;
+      } else result = f(t, cpu);
     } catch (e) {
       if (e === BLOCKED) {
         t.inCall = true;
@@ -730,16 +741,13 @@ export class Kernel {
       }
       t.unwatch();
       if (!(e instanceof SysError)) throw e;
-      result = -e.errno;
+      result = -1;
+      errno = e.errno;
     }
     t.unwatch();
-    if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${result}`);
+    if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${errno === 0 ? result : new SysError(errno)}`);
     if (t.state === State.Dead || result === undefined) return; // it ended, or set its own registers
-    cpu.setReg(10, result < 0 ? result + 18446744073709551616 : result);
-    if (result < 0) {
-      cpu.x[20] = result;
-      cpu.x[21] = -1;
-    }
+    setResult(cpu, result, errno);
     cpu.pc += 4;
   }
 
@@ -749,7 +757,7 @@ export class Kernel {
     t.inCall = false;
     const done = t.call.done;
     if (done !== undefined && done > 0) {
-      cpu.setReg(10, done);
+      setResult(cpu, done, 0);
       cpu.pc += 4;
       return;
     }
@@ -761,12 +769,12 @@ export class Kernel {
       const a = t.proc.actions[i.signo];
       if (a.handler > 1) {
         handler = true;
-        if (!(a.flags & 0x10000000)) restart = false;
+        if (!(a.flags & SA.SA_RESTART)) restart = false;
       }
     }
     if (handler && (!restart || t.call.noRestart)) {
-      cpu.x[20] = -EINTR;
-      cpu.x[21] = -1;
+      t.call.interrupted?.();
+      setResult(cpu, -1, EINTR);
       cpu.pc += 4;
       return;
     }

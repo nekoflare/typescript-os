@@ -11,14 +11,18 @@ wrote: 22
 wrote: 33
 ended with 0
 --- process (interpreted)
-waited: 1
-status: 3840
+waited: 0
+child: 1
+status: 15
 global: 1
 piped: 45
-no children: -10
-signals: 10
-blocked: 1012
-unblocked: 101210
+no children: 1
+signals: 16
+mask: 0
+blocked: 1617
+pending: 1
+mask: 1
+unblocked: 161716
 fault: 11
 exec: new program
 exec status: 42
@@ -27,31 +31,40 @@ unlinked: 0
 wrote: 3145728
 read: 3145728
 last: 9
-not there: -2
+not there: 1
 shared: 77
+object: 88
+once: 1
+unlinked: 0
+slept: 1
+real: 1
+stat: 0
+size: 40416
+not kept: 1
+gone: 1
 thread: 1
 counted: 2000
-bad call: -38
-bad address: -14
+bad call: 1
+bad address: 1
 ended with 3
 --- sockets (interpreted)
 TCP
 fresh: 14
-not connected: -107
+not connected: -65
 send unconnected: -32
 pipe signals: 1
 bind: 0
 has a port: 1
 bind again: -22
-in use: -98
-not ours: -99
-refused: -111
+in use: -35
+not ours: -36
+refused: -42
 listen: 0
 is listening: 1
 listening: 0
 accept none: -11
 connect: 0
-connect again: -106
+connect again: -51
 to accept: 1
 accepted: 1
 from: 1
@@ -91,26 +104,26 @@ into the void: 1
 broken pipe: -32
 signal: 1
 reset: 1d
-error: 104
+error: 43
 no more: 0
 its answer: 6 answer
 in progress: 1
 is connected: 4
 no error: 0
-refused later: -111
+refused later: -42
 reuse: 1
 no delay: 1
-no such option: -92
+no such option: -63
 type: 1
 domain: 2
 protocol: 6
-shutdown unconnected: -107
+shutdown unconnected: -65
 accept unconnected: -22
-not a socket: -88
-no such family: -97
-no such protocol: -93
+not a socket: -68
+no such family: -37
+no such protocol: -74
 UDP
-no address: -89
+no address: -45
 a datagram socket: 4
 to: 3
 to: 0
@@ -120,7 +133,7 @@ got: 3
 from: 1
 empty: 0
 cut: 12
-flags: 20
+truncated: 1
 none: -11
 connect: 0
 wrong sender: 5
@@ -131,17 +144,17 @@ connected: 4
 came: 4 back
 nobody there: 1
 an error: c
-refused: -111
+refused: -42
 refused: -11
 disconnect: 0
-no peer: -107
-in use: -98
-in use: -98
+no peer: -65
+in use: -35
+in use: -35
 reused: 0
 broadcast: -13
-too long: -90
-listen: -95
-shutdown: -107
+too long: -53
+listen: -70
+shutdown: -65
 AF_UNIX
 pair: 0
 stream: 3 one
@@ -150,7 +163,7 @@ sent: 1
 received: 1
 through a sent pipe
 closed: 1d
-reset: -104
+reset: -43
 end: 0
 broken pipe: -32
 packet: 3 one
@@ -158,7 +171,7 @@ cut: 2 tw
 none: -11
 not there: -2
 bind: 0
-no listener: -111
+no listener: -42
 connect: 0
 no room: -11
 room: 0
@@ -187,14 +200,18 @@ wrote: 22
 wrote: 33
 ended with 0
 --- process (jit)
-waited: 1
-status: 3840
+waited: 0
+child: 1
+status: 15
 global: 1
 piped: 45
-no children: -10
-signals: 10
-blocked: 1012
-unblocked: 101210
+no children: 1
+signals: 16
+mask: 0
+blocked: 1617
+pending: 1
+mask: 1
+unblocked: 161716
 fault: 11
 exec: new program
 exec status: 42
@@ -203,31 +220,40 @@ unlinked: 0
 wrote: 3145728
 read: 3145728
 last: 9
-not there: -2
+not there: 1
 shared: 77
+object: 88
+once: 1
+unlinked: 0
+slept: 1
+real: 1
+stat: 0
+size: 40416
+not kept: 1
+gone: 1
 thread: 1
 counted: 2000
-bad call: -38
-bad address: -14
+bad call: 1
+bad address: 1
 ended with 3
 --- sockets (jit)
 TCP
 fresh: 14
-not connected: -107
+not connected: -65
 send unconnected: -32
 pipe signals: 1
 bind: 0
 has a port: 1
 bind again: -22
-in use: -98
-not ours: -99
-refused: -111
+in use: -35
+not ours: -36
+refused: -42
 listen: 0
 is listening: 1
 listening: 0
 accept none: -11
 connect: 0
-connect again: -106
+connect again: -51
 to accept: 1
 accepted: 1
 from: 1
@@ -267,26 +293,26 @@ into the void: 1
 broken pipe: -32
 signal: 1
 reset: 1d
-error: 104
+error: 43
 no more: 0
 its answer: 6 answer
 in progress: 1
 is connected: 4
 no error: 0
-refused later: -111
+refused later: -42
 reuse: 1
 no delay: 1
-no such option: -92
+no such option: -63
 type: 1
 domain: 2
 protocol: 6
-shutdown unconnected: -107
+shutdown unconnected: -65
 accept unconnected: -22
-not a socket: -88
-no such family: -97
-no such protocol: -93
+not a socket: -68
+no such family: -37
+no such protocol: -74
 UDP
-no address: -89
+no address: -45
 a datagram socket: 4
 to: 3
 to: 0
@@ -296,7 +322,7 @@ got: 3
 from: 1
 empty: 0
 cut: 12
-flags: 20
+truncated: 1
 none: -11
 connect: 0
 wrong sender: 5
@@ -307,17 +333,17 @@ connected: 4
 came: 4 back
 nobody there: 1
 an error: c
-refused: -111
+refused: -42
 refused: -11
 disconnect: 0
-no peer: -107
-in use: -98
-in use: -98
+no peer: -65
+in use: -35
+in use: -35
 reused: 0
 broadcast: -13
-too long: -90
-listen: -95
-shutdown: -107
+too long: -53
+listen: -70
+shutdown: -65
 AF_UNIX
 pair: 0
 stream: 3 one
@@ -326,7 +352,7 @@ sent: 1
 received: 1
 through a sent pipe
 closed: 1d
-reset: -104
+reset: -43
 end: 0
 broken pipe: -32
 packet: 3 one
@@ -334,7 +360,7 @@ cut: 2 tw
 none: -11
 not there: -2
 bind: 0
-no listener: -111
+no listener: -42
 connect: 0
 no room: -11
 room: 0

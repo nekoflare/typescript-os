@@ -48,7 +48,8 @@ if ! [ -f .jinx-parameters ]; then
     "${source_dir}"/jinx init "${source_dir}" ARCH="${ARCH}"
 fi
 
-"${source_dir}"/jinx update -b base $PKGS_TO_INSTALL
+# (With all they need when they run: those may be out of date, too.)
+"${source_dir}"/jinx update -b $("${source_dir}"/jinx closure base $PKGS_TO_INSTALL)
 
 as_root "${source_dir}"/jinx install "sysroot" base $PKGS_TO_INSTALL
 

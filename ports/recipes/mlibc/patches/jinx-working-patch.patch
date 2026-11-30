@@ -1,78 +1,5 @@
-diff --git mlibc-workdir/abis/tsos/ioctls.h mlibc-workdir/abis/tsos/ioctls.h
-new file mode 100644
-index 0000000..e051720
---- /dev/null
-+++ mlibc-workdir/abis/tsos/ioctls.h
-@@ -0,0 +1,7 @@
-+#ifndef _ABIBITS_IOCTLS_H
-+#define _ABIBITS_IOCTLS_H
-+
-+#include <asm/ioctls.h>
-+#include <bits/winsize.h>
-+
-+#endif /* _ABIBITS_IOCTLS_H */
-diff --git mlibc-workdir/abis/tsos/random.h mlibc-workdir/abis/tsos/random.h
-new file mode 100644
-index 0000000..a06d929
---- /dev/null
-+++ mlibc-workdir/abis/tsos/random.h
-@@ -0,0 +1,10 @@
-+#ifndef _ABIBITS_RANDOM_H
-+#define _ABIBITS_RANDOM_H
-+
-+#include <mlibc-config.h>
-+
-+#define GRND_NONBLOCK 0x0001
-+#define GRND_RANDOM 0x0002
-+#define GRND_INSECURE 0x0004
-+
-+#endif /* _ABIBITS_RANDOM_H */
-diff --git mlibc-workdir/abis/tsos/statvfs.h mlibc-workdir/abis/tsos/statvfs.h
-new file mode 100644
-index 0000000..bea0a76
---- /dev/null
-+++ mlibc-workdir/abis/tsos/statvfs.h
-@@ -0,0 +1,38 @@
-+#ifndef _ABIBITS_STATVFS_H
-+#define _ABIBITS_STATVFS_H
-+
-+#include <mlibc-config.h>
-+
-+#include <abi-bits/fsblkcnt_t.h>
-+#include <abi-bits/fsfilcnt_t.h>
-+
-+#define ST_RDONLY 1
-+#define ST_NOSUID 2
-+#define ST_NODEV 4
-+#define ST_NOEXEC 8
-+#define ST_SYNCHRONOUS 16
-+#define ST_MANDLOCK 64
-+#define ST_WRITE 128
-+#define ST_APPEND 256
-+#define ST_IMMUTABLE 512
-+#define ST_NOATIME 1024
-+#define ST_NODIRATIME 2048
-+
-+/* Not the kernel's, which is Linux's struct statfs. */
-+struct statvfs {
-+	unsigned long f_bsize;
-+	unsigned long f_frsize;
-+	fsblkcnt_t f_blocks;
-+	fsblkcnt_t f_bfree;
-+	fsblkcnt_t f_bavail;
-+	fsfilcnt_t f_files;
-+	fsfilcnt_t f_ffree;
-+	fsfilcnt_t f_favail;
-+	unsigned long f_fsid;
-+	unsigned long f_flag;
-+	unsigned long f_namemax;
-+	unsigned int f_type;
-+	unsigned int f_spare[5];
-+};
-+
-+#endif /* _ABIBITS_STATVFS_H */
 diff --git mlibc-clean/meson.build mlibc-workdir/meson.build
-index f40c7b5..c3be48a 100644
+index f40c7b5..085ebae 100644
 --- mlibc-clean/meson.build
 +++ mlibc-workdir/meson.build
 @@ -346,6 +346,13 @@ elif host_machine.system() == 'cryptix'
@@ -89,6 +16,24 @@ index f40c7b5..c3be48a 100644
  # ANCHOR: demo-sysdeps
  elif host_machine.system() == 'demo'
  	subdir('sysdeps/demo')
+@@ -528,7 +535,7 @@ internal_sources = [
+ 	'options/internal' / host_machine.cpu_family() / 'fenv.S',
+ ]
+ 
+-if host_machine.cpu_family() == 'riscv64'
++if host_machine.cpu_family() == 'riscv64' and host_machine.system() != 'tsos'
+ 	internal_sources += [
+ 		'options/internal/riscv64/hwprobe.cpp',
+ 	]
+@@ -539,7 +546,7 @@ if not no_headers
+ 		'options/internal/include/stdint.h'
+ 	)
+ 
+-	if host_machine.cpu_family() == 'riscv64'
++	if host_machine.cpu_family() == 'riscv64' and host_machine.system() != 'tsos'
+ 		install_headers(
+ 			'options/internal/riscv64-include/sys/hwprobe.h',
+ 			subdir: 'sys'
 diff --git mlibc-clean/options/ansi/generic/stdio.cpp mlibc-workdir/options/ansi/generic/stdio.cpp
 index 09b1c9a..b5eeca8 100644
 --- mlibc-clean/options/ansi/generic/stdio.cpp
@@ -311,6 +256,116 @@ index 09b1c9a..b5eeca8 100644
  				break;
  			}
  		}
+diff --git mlibc-clean/options/ansi/generic/string.cpp mlibc-workdir/options/ansi/generic/string.cpp
+index cb8f070..74dca0f 100644
+--- mlibc-clean/options/ansi/generic/string.cpp
++++ mlibc-workdir/options/ansi/generic/string.cpp
+@@ -561,35 +561,77 @@ char *strerror(int e) {
+ 	case EXDEV: s = "Invalid cross-device link (EXDEV)"; break;
+ 	case ENODATA: s = "No data available (ENODATA)"; break;
+ 	case ETIME: s = "Timer expired (ETIME)"; break;
++#ifdef ENOKEY
+ 	case ENOKEY: s = "Required key not available (ENOKEY)"; break;
++#endif
+ 	case ESHUTDOWN: s = "Cannot send after transport endpoint shutdown (ESHUTDOWN)"; break;
+ 	case EHOSTDOWN: s = "Host is down (EHOSTDOWN)"; break;
++#ifdef EBADFD
+ 	case EBADFD: s = "File descriptor in bad state (EBADFD)"; break;
++#endif
++#ifdef ENOMEDIUM
+ 	case ENOMEDIUM: s = "No medium found (ENOMEDIUM)"; break;
++#endif
+ 	case ENOTBLK: s = "Block device required (ENOTBLK)"; break;
++#ifdef ENONET
+ 	case ENONET: s = "Machine is not on the network (ENONET)"; break;
++#endif
+ 	case EPFNOSUPPORT: s = "Protocol family not supported (EPFNOSUPPORT)"; break;
+ 	case ESOCKTNOSUPPORT: s = "Socket type not supported (ESOCKTNOSUPPORT)"; break;
++#ifdef ESTRPIPE
+ 	case ESTRPIPE: s = "Streams pipe error (ESTRPIPE)"; break;
++#endif
++#ifdef EREMOTEIO
+ 	case EREMOTEIO: s = "Remote I/O error (EREMOTEIO)"; break;
++#endif
++#ifdef ERFKILL
+ 	case ERFKILL: s = "Operation not possible due to RF-kill (ERFKILL)"; break;
++#endif
++#ifdef EBADR
+ 	case EBADR: s = "Invalid request descriptor (EBADR)"; break;
++#endif
++#ifdef EUNATCH
+ 	case EUNATCH: s = "Protocol driver not attached (EUNATCH)"; break;
++#endif
++#ifdef EMEDIUMTYPE
+ 	case EMEDIUMTYPE: s = "Wrong medium type (EMEDIUMTYPE)"; break;
++#endif
+ 	case EREMOTE: s = "Object is remote (EREMOTE)"; break;
++#ifdef EKEYREJECTED
+ 	case EKEYREJECTED: s = "Key was rejected by service (EKEYREJECTED)"; break;
++#endif
++#ifdef EUCLEAN
+ 	case EUCLEAN: s = "Structure needs cleaning (EUCLEAN)"; break;
++#endif
++#ifdef EBADSLT
+ 	case EBADSLT: s = "Invalid slot (EBADSLT)"; break;
++#endif
++#ifdef ENOANO
+ 	case ENOANO: s = "No anode (ENOANO)"; break;
++#endif
++#ifdef ENOCSI
+ 	case ENOCSI: s = "No CSI structure available (ENOCSI)"; break;
++#endif
+ 	case ENOSTR: s = "Device not a stream (ENOSTR)"; break;
+ 	case ETOOMANYREFS: s = "Too many references: cannot splice (ETOOMANYREFS)"; break;
++#ifdef ENOPKG
+ 	case ENOPKG: s = "Package not installed (ENOPKG)"; break;
++#endif
++#ifdef EKEYREVOKED
+ 	case EKEYREVOKED: s = "Key has been revoked (EKEYREVOKED)"; break;
++#endif
++#ifdef EXFULL
+ 	case EXFULL: s = "Exchange full (EXFULL)"; break;
++#endif
++#ifdef ELNRNG
+ 	case ELNRNG: s = "Link number out of range (ELNRNG)"; break;
++#endif
++#ifdef ENOTUNIQ
+ 	case ENOTUNIQ: s = "Name not unique on network (ENOTUNIQ)"; break;
++#endif
++#ifdef ERESTART
+ 	case ERESTART: s = "Interrupted system call should be restarted (ERESTART)"; break;
++#endif
+ 	case EUSERS: s = "Too many users (EUSERS)"; break;
+ 
+ #ifdef EIEIO
+diff --git mlibc-clean/options/bsd/generic/pty.cpp mlibc-workdir/options/bsd/generic/pty.cpp
+index f0a263e..86a0756 100644
+--- mlibc-clean/options/bsd/generic/pty.cpp
++++ mlibc-workdir/options/bsd/generic/pty.cpp
+@@ -25,11 +25,10 @@ int openpty(int *mfd, int *sfd, char *name, const struct termios *ios, const str
+ 		return 0;
+ 	}
+ 
+-	int ptmx_fd;
+-	if(int e = mlibc::sysdep<Open>("/dev/ptmx", O_RDWR | O_NOCTTY, 0, &ptmx_fd); e) {
+-		errno = e;
++	int ptmx_fd = posix_openpt(O_RDWR | O_NOCTTY);
++	if(ptmx_fd < 0)
+ 		goto fail_noclose;
+-	}
++	grantpt(ptmx_fd);
+ 
+ 	char spath[TTY_NAME_MAX];
+ 	if(!name)
+@@ -48,7 +47,7 @@ int openpty(int *mfd, int *sfd, char *name, const struct termios *ios, const str
+ 		tcsetattr(ptmx_fd, TCSAFLUSH, ios);
+ 
+ 	if(win)
+-		ioctl(ptmx_fd, TIOCSWINSZ, (void*)win);
++		tcsetwinsize(ptmx_fd, win);
+ 
+ 	*mfd = ptmx_fd;
+ 	*sfd = pts_fd;
 diff --git mlibc-workdir/options/internal/include/mlibc/fmtfp.hpp mlibc-workdir/options/internal/include/mlibc/fmtfp.hpp
 new file mode 100644
 index 0000000..bbddd66
@@ -1399,133 +1454,368 @@ index 28858e3..e651d16 100644
  }
  
  } // namespace mlibc
-diff --git mlibc-workdir/sysdeps/tsos/generic/cxx-syscall.hpp mlibc-workdir/sysdeps/tsos/generic/cxx-syscall.hpp
+diff --git mlibc-clean/options/internal/include/mlibc/sysdep-signatures.hpp mlibc-workdir/options/internal/include/mlibc/sysdep-signatures.hpp
+index 027ae09..3efc6f1 100644
+--- mlibc-clean/options/internal/include/mlibc/sysdep-signatures.hpp
++++ mlibc-workdir/options/internal/include/mlibc/sysdep-signatures.hpp
+@@ -53,7 +53,7 @@ SYSDEP_FUNC(VmMap, void *hint, size_t size, int prot, int flags, int fd, off_t o
+ SYSDEP_FUNC(VmUnmap, void *pointer, size_t size);
+ SYSDEP_FUNC(VmProtect, void *pointer, size_t size, int prot);
+ SYSDEP_FUNC(TpSet, void *pointer);
+-#if defined(__riscv)
++#if defined(__riscv) && __has_include(<abi-bits/riscv-hwprobe.h>)
+ SYSDEP_FUNC(RiscvHwprobe, struct riscv_hwprobe *pairs, size_t pair_count, size_t cpusetsize, cpu_set_t *cpus, unsigned int flags);
+ #endif
+ 
+@@ -268,6 +268,8 @@ SYSDEP_FUNC(Shmget, int *shm_id, key_t key, size_t size, int shmflg);
+ SYSDEP_FUNC(InetConfigured, bool *ipv4, bool *ipv6);
+ SYSDEP_FUNC(Nice, int nice, int *new_nice);
+ SYSDEP_FUNC(Openpt, int oflags, int *fd);
++SYSDEP_FUNC(ShmOpen, const char *name, int flags, mode_t mode, int *fd);
++SYSDEP_FUNC(ShmUnlink, const char *name);
+ SYSDEP_FUNC(Msgctl, int q, int cmd, struct msqid_ds *buf);
+ SYSDEP_FUNC(Msgget, key_t k, int flag, int *out);
+ SYSDEP_FUNC(Msgrcv, int msqid, void *msgp, size_t msgsz, long msgtyp, int msgflg, ssize_t *out);
+diff --git mlibc-clean/options/internal/include/mlibc/sysdep-tags.hpp mlibc-workdir/options/internal/include/mlibc/sysdep-tags.hpp
+index 9a72e99..46b111e 100644
+--- mlibc-clean/options/internal/include/mlibc/sysdep-tags.hpp
++++ mlibc-workdir/options/internal/include/mlibc/sysdep-tags.hpp
+@@ -135,7 +135,7 @@ struct VmUnmap {};
+ // int sys_vm_protect(void *pointer, size_t size, int prot);
+ struct VmProtect {};
+ 
+-#if defined(__riscv)
++#if defined(__riscv) && __has_include(<abi-bits/riscv-hwprobe.h>)
+ #include <sys/hwprobe.h>
+ 
+ // int sys_riscv_hwprobe(struct riscv_hwprobe *pairs, size_t pair_count, size_t cpusetsize, cpu_set_t *cpus, unsigned int flags);
+@@ -552,6 +552,8 @@ struct InetConfigured {};
+ struct Nice {};
+ // int sys_openpt(int oflags, int *fd);
+ struct Openpt {};
++struct ShmOpen {};
++struct ShmUnlink {};
+ // int sys_msgctl(int q, int cmd, struct msqid_ds *buf);
+ struct Msgctl {};
+ // int sys_msgget(key_t k, int flag, int *out);
+diff --git mlibc-clean/options/posix/generic/fcntl.cpp mlibc-workdir/options/posix/generic/fcntl.cpp
+index 9e44631..5c0d865 100644
+--- mlibc-clean/options/posix/generic/fcntl.cpp
++++ mlibc-workdir/options/posix/generic/fcntl.cpp
+@@ -25,13 +25,25 @@ int fcntl(int fd, int command, ...) {
+ 	return result;
+ }
+ 
++namespace {
++
++bool needsMode(int flags) {
++#ifdef O_TMPFILE
++	if((flags & O_TMPFILE) == O_TMPFILE)
++		return true;
++#endif
++	return flags & O_CREAT;
++}
++
++} // namespace
++
+ int openat(int dirfd, const char *pathname, int flags, ...) {
+ 	va_list args;
+ 	va_start(args, flags);
+ 	mode_t mode = 0;
+ 	int fd;
+ 
+-	if((flags & O_CREAT || (flags & O_TMPFILE) == O_TMPFILE))
++	if(needsMode(flags))
+ 		mode = va_arg(args, mode_t);
+ 
+ 	if(int e = mlibc::sysdep_or_enosys<Openat>(dirfd, pathname, flags, mode, &fd); e) {
+@@ -56,7 +68,7 @@ int posix_fallocate(int fd, off_t offset, off_t size) {
+ int open(const char *pathname, int flags, ...) {
+ 	mode_t mode = 0;
+ 
+-	if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
++	if (needsMode(flags)) {
+ 		va_list args;
+ 		va_start(args, flags);
+ 		mode = va_arg(args, mode_t);
+diff --git mlibc-clean/options/posix/generic/posix_signal.cpp mlibc-workdir/options/posix/generic/posix_signal.cpp
+index c11820b..2491ec3 100644
+--- mlibc-clean/options/posix/generic/posix_signal.cpp
++++ mlibc-workdir/options/posix/generic/posix_signal.cpp
+@@ -186,7 +186,9 @@ int sig2str(int signum, char *str) {
+ 		CASE_FOR(PROF)
+ 		CASE_FOR(WINCH)
+ 		CASE_FOR(POLL)
++#ifdef SIGPWR
+ 		CASE_FOR(PWR)
++#endif
+ 		CASE_FOR(SYS)
+ 		CASE_FOR(CANCEL)
+ #ifdef SIGTIMER
+@@ -241,7 +243,9 @@ int str2sig(const char *__restrict str, int *__restrict pnum) {
+ 	CASE_FOR(PROF)
+ 	CASE_FOR(WINCH)
+ 	CASE_FOR(POLL)
++#ifdef SIGPWR
+ 	CASE_FOR(PWR)
++#endif
+ 	CASE_FOR(SYS)
+ 	CASE_FOR(CANCEL)
+ #ifdef SIGTIMER
+diff --git mlibc-clean/options/posix/generic/posix_string.cpp mlibc-workdir/options/posix/generic/posix_string.cpp
+index 7e81076..0544335 100644
+--- mlibc-clean/options/posix/generic/posix_string.cpp
++++ mlibc-workdir/options/posix/generic/posix_string.cpp
+@@ -94,7 +94,9 @@ char *strsignal(int sig) {
+ 	CASE_FOR(SIGTERM)
+ 	CASE_FOR(SIGPROF)
+ 	CASE_FOR(SIGIO)
++#ifdef SIGPWR
+ 	CASE_FOR(SIGPWR)
++#endif
+ 	CASE_FOR(SIGALRM)
+ 	CASE_FOR(SIGBUS)
+ 	CASE_FOR(SIGCHLD)
+diff --git mlibc-clean/options/posix/generic/posix_time.cpp mlibc-workdir/options/posix/generic/posix_time.cpp
+index 8efdcf5..263713c 100644
+--- mlibc-clean/options/posix/generic/posix_time.cpp
++++ mlibc-workdir/options/posix/generic/posix_time.cpp
+@@ -71,7 +71,11 @@ int futimes(int fd, const struct timeval times[2]) {
+ 		time[1].tv_nsec = times[1].tv_usec * 1000;
+ 	}
+ 
++#ifdef AT_EMPTY_PATH
+ 	if (int e = mlibc::sysdep_or_enosys<Utimensat>(fd, "", time, AT_EMPTY_PATH); e) {
++#else
++	if (int e = mlibc::sysdep_or_enosys<Utimensat>(fd, nullptr, time, 0); e) {
++#endif
+ 		errno = e;
+ 		return -1;
+ 	}
+diff --git mlibc-clean/options/posix/generic/sys-mman.cpp mlibc-workdir/options/posix/generic/sys-mman.cpp
+index 4596ea9..a9a1cb4 100644
+--- mlibc-clean/options/posix/generic/sys-mman.cpp
++++ mlibc-workdir/options/posix/generic/sys-mman.cpp
+@@ -106,6 +106,15 @@ namespace {
+ } // namespace
+ 
+ int shm_open(const char *name, int flags, mode_t mode) {
++	if constexpr (mlibc::IsImplemented<ShmOpen>) {
++		int fd;
++		if(int e = mlibc::sysdep_or_enosys<ShmOpen>(name, flags, mode, &fd); e) {
++			errno = e;
++			return -1;
++		}
++		return fd;
++	}
++
+ 	int cs;
+ 	char buf[NAME_MAX + 10];
+ 	if(!(name = shm_mapname(name, buf)))
+@@ -117,6 +126,14 @@ int shm_open(const char *name, int flags, mode_t mode) {
+ }
+ 
+ int shm_unlink(const char *name) {
++	if constexpr (mlibc::IsImplemented<ShmUnlink>) {
++		if(int e = mlibc::sysdep_or_enosys<ShmUnlink>(name); e) {
++			errno = e;
++			return -1;
++		}
++		return 0;
++	}
++
+ 	char buf[NAME_MAX + 10];
+ 	if(!(name = shm_mapname(name, buf)))
+ 		return -1;
+diff --git mlibc-clean/options/posix/generic/termios.cpp mlibc-workdir/options/posix/generic/termios.cpp
+index eb129fa..438f220 100644
+--- mlibc-clean/options/posix/generic/termios.cpp
++++ mlibc-workdir/options/posix/generic/termios.cpp
+@@ -13,6 +13,7 @@
+ #include <sys/ioctl.h>
+ #endif
+ 
++#ifdef CBAUD
+ speed_t cfgetispeed(const struct termios *tios) {
+ 	return tios->c_cflag & CBAUD;
+ }
+@@ -36,6 +37,25 @@ int cfsetospeed(struct termios *termios, speed_t speed) {
+ 
+ 	return 0;
+ }
++#else
++speed_t cfgetispeed(const struct termios *tios) {
++	return tios->c_ispeed;
++}
++
++speed_t cfgetospeed(const struct termios *tios) {
++	return tios->c_ospeed;
++}
++
++int cfsetispeed(struct termios *termios, speed_t speed) {
++	termios->c_ispeed = speed;
++	return 0;
++}
++
++int cfsetospeed(struct termios *termios, speed_t speed) {
++	termios->c_ospeed = speed;
++	return 0;
++}
++#endif
+ 
+ void cfmakeraw(struct termios *t) {
+ 	t->c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
+diff --git mlibc-clean/options/posix/generic/unistd.cpp mlibc-workdir/options/posix/generic/unistd.cpp
+index cec5ab3..bc54c7b 100644
+--- mlibc-clean/options/posix/generic/unistd.cpp
++++ mlibc-workdir/options/posix/generic/unistd.cpp
+@@ -236,7 +236,11 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
+ }
+ 
+ int fchown(int fd, uid_t uid, gid_t gid) {
++#ifdef AT_EMPTY_PATH
+ 	if(int e = mlibc::sysdep_or_enosys<Fchownat>(fd, "", uid, gid, AT_EMPTY_PATH); e) {
++#else
++	if(int e = mlibc::sysdep_or_enosys<Fchownat>(fd, nullptr, uid, gid, 0); e) {
++#endif
+ 		errno = e;
+ 		return -1;
+ 	}
+diff --git mlibc-clean/options/posix/include/netinet/tcp.h mlibc-workdir/options/posix/include/netinet/tcp.h
+index 84e5fb7..ad20a80 100644
+--- mlibc-clean/options/posix/include/netinet/tcp.h
++++ mlibc-workdir/options/posix/include/netinet/tcp.h
+@@ -7,6 +7,9 @@
+ extern "C" {
+ #endif
+ 
++#ifdef __tsos__
++#include <tsos/tcp.h>
++#else
+ /* Define some macros using same ABI as Linux */
+ #define TCP_NODELAY 1
+ #define TCP_MAXSEG 2
+@@ -17,6 +20,7 @@ extern "C" {
+ #define TCP_INFO 11
+ #define TCP_CONGESTION 13
+ #define TCP_FASTOPEN 23
++#endif
+ 
+ #define TCP_ESTABLISHED 1
+ #define TCP_SYN_SENT 2
+diff --git mlibc-clean/options/rtld/generic/linker.cpp mlibc-workdir/options/rtld/generic/linker.cpp
+index 1168f03..a446941 100644
+--- mlibc-clean/options/rtld/generic/linker.cpp
++++ mlibc-workdir/options/rtld/generic/linker.cpp
+@@ -80,7 +80,7 @@ unsigned long getauxval(unsigned long type) {
+ }
+ 
+ 
+-#if defined(__riscv)
++#if defined(__riscv) && __has_include(<abi-bits/riscv-hwprobe.h>)
+ 
+ #include <sys/hwprobe.h>
+ 
+@@ -115,6 +115,8 @@ elf_addr handleIfunc(elf_addr addr) {
+ 		};
+ 
+ 		return reinterpret_cast<ifunc_handler>(addr)(hwcap | (1ULL << 62), &ifunc_arg);
++	#elif defined(__riscv) && !__has_include(<abi-bits/riscv-hwprobe.h>)
++		return reinterpret_cast<ifunc_handler>(addr)(0, nullptr, nullptr);
+ 	#elif defined(__riscv)
+ 		auto hwcap = getauxval(AT_HWCAP);
+ 		return reinterpret_cast<ifunc_handler>(addr)
+diff --git mlibc-clean/options/rtld/riscv64/elf.hpp mlibc-workdir/options/rtld/riscv64/elf.hpp
+index 9fb2360..aa36bc5 100644
+--- mlibc-clean/options/rtld/riscv64/elf.hpp
++++ mlibc-workdir/options/rtld/riscv64/elf.hpp
+@@ -1,7 +1,11 @@
+ #pragma once
+ 
+ #include <elf.h>
++#if __has_include(<abi-bits/riscv-hwprobe.h>)
+ #include <sys/hwprobe.h>
++#else
++using __riscv_hwprobe_t = void *;
++#endif
+ #include <stddef.h>
+ 
+ #define ELF_CLASS ELFCLASS64
+diff --git mlibc-workdir/sysdeps/tsos/generic/call.hpp mlibc-workdir/sysdeps/tsos/generic/call.hpp
 new file mode 100644
-index 0000000..0dd01d3
+index 0000000..aefd362
 --- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/generic/cxx-syscall.hpp
-@@ -0,0 +1,121 @@
++++ mlibc-workdir/sysdeps/tsos/generic/call.hpp
+@@ -0,0 +1,69 @@
 +#pragma once
 +
 +#include <errno.h>
 +#include <mlibc/tcb.hpp>
 +#include <mlibc/thread.hpp>
 +#include <mlibc-config.h>
-+#include <utility>
 +
-+#include <sys/syscall.h>
-+#include <bits/syscall.h>
-+
-+using sc_word_t = __sc_word_t;
-+
-+extern "C" {
-+	extern sc_word_t __mlibc_do_asm_cp_syscall(int sc, sc_word_t arg1, sc_word_t arg2,
-+			sc_word_t arg3, sc_word_t arg4, sc_word_t arg5, sc_word_t arg6);
-+
-+	extern void __mlibc_do_cancel();
-+}
++#include <tsos/calls.h>
 +
 +namespace mlibc {
-+	// C++ wrappers for the extern "C" functions.
-+	inline sc_word_t do_nargs_syscall(int sc) {
-+		return __do_syscall0(sc);
-+	}
-+	inline sc_word_t do_nargs_syscall(int sc, sc_word_t arg1) {
-+		return __do_syscall1(sc, arg1);
-+	}
-+	inline sc_word_t do_nargs_syscall(int sc, sc_word_t arg1, sc_word_t arg2) {
-+		return __do_syscall2(sc, arg1, arg2);
-+	}
-+	inline sc_word_t do_nargs_syscall(int sc, sc_word_t arg1, sc_word_t arg2, sc_word_t arg3) {
-+		return __do_syscall3(sc, arg1, arg2, arg3);
-+	}
-+	inline sc_word_t do_nargs_syscall(int sc, sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+			sc_word_t arg4) {
-+		return __do_syscall4(sc, arg1, arg2, arg3, arg4);
-+	}
-+	inline sc_word_t do_nargs_syscall(int sc, sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+			sc_word_t arg4, sc_word_t arg5) {
-+		return __do_syscall5(sc, arg1, arg2, arg3, arg4, arg5);
-+	}
-+	inline sc_word_t do_nargs_syscall(int sc, sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+			sc_word_t arg4, sc_word_t arg5, sc_word_t arg6) {
-+		return __do_syscall6(sc, arg1, arg2, arg3, arg4, arg5, arg6);
-+	}
 +
-+	inline sc_word_t do_nargs_cp_syscall(int sc) {
-+		return __mlibc_do_asm_cp_syscall(sc, 0, 0, 0, 0, 0, 0);
-+	}
-+	inline sc_word_t do_nargs_cp_syscall(int sc, sc_word_t arg1) {
-+		return __mlibc_do_asm_cp_syscall(sc, arg1, 0, 0, 0, 0, 0);
-+	}
-+	inline sc_word_t do_nargs_cp_syscall(int sc, sc_word_t arg1, sc_word_t arg2) {
-+		return __mlibc_do_asm_cp_syscall(sc, arg1, arg2, 0, 0, 0, 0);
-+	}
-+	inline sc_word_t do_nargs_cp_syscall(int sc, sc_word_t arg1, sc_word_t arg2,
-+			sc_word_t arg3) {
-+		return __mlibc_do_asm_cp_syscall(sc, arg1, arg2, arg3, 0, 0, 0);
-+	}
-+	inline sc_word_t do_nargs_cp_syscall(int sc, sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+			sc_word_t arg4) {
-+		return __mlibc_do_asm_cp_syscall(sc, arg1, arg2, arg3, arg4, 0, 0);
-+	}
-+	inline sc_word_t do_nargs_cp_syscall(int sc, sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+			sc_word_t arg4, sc_word_t arg5) {
-+		return __mlibc_do_asm_cp_syscall(sc, arg1, arg2, arg3, arg4, arg5, 0);
-+	}
-+	inline sc_word_t do_nargs_cp_syscall(int sc, sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+			sc_word_t arg4, sc_word_t arg5, sc_word_t arg6) {
-+		return __mlibc_do_asm_cp_syscall(sc, arg1, arg2, arg3, arg4, arg5, arg6);
-+	}
++/** What a system call gives: a0 and a1. */
++struct Result {
++	long value;
++	long error;
 +
-+	// Type-safe syscall result type.
-+	enum class sc_result_t : sc_word_t { };
-+
-+	// Cast to the argument type of the extern "C" functions.
-+	inline sc_word_t sc_cast(long x) { return x; }
-+	inline sc_word_t sc_cast(const void *x) { return reinterpret_cast<sc_word_t>(x); }
-+
-+	template<typename... T>
-+	sc_result_t do_syscall(int sc, T... args) {
-+		return static_cast<sc_result_t>(do_nargs_syscall(sc, sc_cast(args)...));
-+	}
-+
-+	inline int sc_error(sc_result_t ret) {
-+		auto v = static_cast<sc_word_t>(ret);
-+		if(static_cast<unsigned long>(v) > -4096UL)
-+			return -v;
-+		return 0;
-+	}
-+
-+	template<typename... T>
-+	sc_result_t do_cp_syscall(int sc, T... args) {
-+#if __MLIBC_POSIX_OPTION && !MLIBC_BUILDING_RTLD
-+		auto result = static_cast<sc_result_t>(do_nargs_cp_syscall(sc, sc_cast(args)...));
-+		if (int e = sc_error(result); e) {
-+			auto tcb = get_current_tcb();
-+			if (tcb_cancelled(tcb->cancelBits) && e == EINTR) {
-+				__mlibc_do_cancel();
-+				__builtin_unreachable();
-+			}
-+		}
-+		return result;
-+#else
-+		return do_syscall(sc, std::forward<T>(args)...);
-+#endif // __MLIBC_POSIX_OPTION || !MLIBC_BUILDING_RTLD
-+	}
-+	// Cast from the syscall result type.
++	/** Puts the value there if there's no error, which it returns. */
 +	template<typename T>
-+	T sc_int_result(sc_result_t ret) {
-+		auto v = static_cast<sc_word_t>(ret);
-+		return v;
++	int to(T *out) const {
++		if (!error && out)
++			*out = (T) value;
++		return error;
 +	}
++};
 +
-+	template<typename T>
-+	T *sc_ptr_result(sc_result_t ret) {
-+		auto v = static_cast<sc_word_t>(ret);
-+		return reinterpret_cast<T *>(v);
-+	}
++inline long call_argument(long v) { return v; }
++inline long call_argument(const void *v) { return reinterpret_cast<long>(v); }
++template<typename R, typename... A>
++long call_argument(R (*f)(A...)) { return reinterpret_cast<long>(f); }
++
++inline Result raw_call(long n, long a = 0, long b = 0, long c = 0, long d = 0, long e = 0, long f = 0) {
++	register long a7 asm("a7") = n;
++	register long a0 asm("a0") = a;
++	register long a1 asm("a1") = b;
++	register long a2 asm("a2") = c;
++	register long a3 asm("a3") = d;
++	register long a4 asm("a4") = e;
++	register long a5 asm("a5") = f;
++	asm volatile ("ecall" : "+r"(a0), "+r"(a1) : "r"(a7), "r"(a2), "r"(a3), "r"(a4), "r"(a5) : "memory");
++	return {a0, a1};
 +}
++
++extern "C" Result __mlibc_do_asm_cp_syscall(long n, long a, long b, long c, long d, long e, long f);
++extern "C" void __mlibc_do_cancel();
++
++template<typename... T>
++Result call(long n, T... args) { return raw_call(n, call_argument(args)...); }
++
++inline Result raw_cp_call(long n, long a = 0, long b = 0, long c = 0, long d = 0, long e = 0, long f = 0) {
++#if __MLIBC_POSIX_OPTION && !MLIBC_BUILDING_RTLD
++	auto r = __mlibc_do_asm_cp_syscall(n, a, b, c, d, e, f);
++	if (r.error == EINTR && tcb_cancelled(get_current_tcb()->cancelBits)) {
++		__mlibc_do_cancel();
++		__builtin_unreachable();
++	}
++	return r;
++#else
++	return raw_call(n, a, b, c, d, e, f);
++#endif
++}
++
++template<typename... T>
++Result cp_call(long n, T... args) { return raw_cp_call(n, call_argument(args)...); }
++
++} // namespace mlibc
++
++/** A system call, and one that's a cancellation point. */
++#define CALL(name, ...) ::mlibc::call(TSOS_CALL_##name __VA_OPT__(,) __VA_ARGS__)
++#define CP_CALL(name, ...) ::mlibc::cp_call(TSOS_CALL_##name __VA_OPT__(,) __VA_ARGS__)
 diff --git mlibc-workdir/sysdeps/tsos/generic/entry.cpp mlibc-workdir/sysdeps/tsos/generic/entry.cpp
 new file mode 100644
 index 0000000..3ea5b2e
@@ -1549,19 +1839,19 @@ index 0000000..3ea5b2e
 +}
 diff --git mlibc-workdir/sysdeps/tsos/generic/ifaddrs.cpp mlibc-workdir/sysdeps/tsos/generic/ifaddrs.cpp
 new file mode 100644
-index 0000000..7d445ca
+index 0000000..02b46dc
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/generic/ifaddrs.cpp
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,86 @@
 +#include <errno.h>
 +#include <ifaddrs.h>
 +#include <net/if.h>
 +#include <netinet/in.h>
 +#include <stdlib.h>
 +#include <string.h>
-+#include <sys/ioctl.h>
 +#include <sys/socket.h>
-+#include <unistd.h>
++
++#include "call.hpp"
 +
 +namespace {
 +
@@ -1573,54 +1863,61 @@ index 0000000..7d445ca
 +	char name[IF_NAMESIZE];
 +};
 +
-+struct sockaddr *get_addr(int fd, unsigned long request, struct ifreq req, struct sockaddr_in *out) {
-+	if(ioctl(fd, request, &req))
-+		return nullptr;
-+	memcpy(out, &req.ifr_addr, sizeof(*out));
++struct sockaddr *put(struct sockaddr_in *out, uint32_t address) {
++	out->sin_family = AF_INET;
++	out->sin_addr.s_addr = htonl(address);
 +	return reinterpret_cast<struct sockaddr *>(out);
++}
++
++unsigned int flags_of(const struct tsos_interface &i) {
++	constexpr unsigned int flags[][2] = {
++		{TSOS_IFF_UP, IFF_UP},
++		{TSOS_IFF_BROADCAST, IFF_BROADCAST},
++		{TSOS_IFF_LOOPBACK, IFF_LOOPBACK},
++		{TSOS_IFF_POINTOPOINT, IFF_POINTOPOINT},
++		{TSOS_IFF_RUNNING, IFF_RUNNING},
++		{TSOS_IFF_MULTICAST, IFF_MULTICAST},
++	};
++	unsigned int out = 0;
++	for(auto &[is, as] : flags)
++		if(i.flags & is)
++			out |= as;
++	return out;
 +}
 +
 +} // namespace
 +
-+// The interfaces that have an address, which is all the kernel has to say of them.
 +int getifaddrs(struct ifaddrs **out) {
-+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-+	if(fd < 0)
-+		return -1;
-+
-+	struct ifreq reqs[32];
-+	struct ifconf conf;
-+	conf.ifc_len = sizeof(reqs);
-+	conf.ifc_req = reqs;
-+	if(ioctl(fd, SIOCGIFCONF, &conf)) {
-+		close(fd);
++	struct tsos_interface interfaces[32];
++	auto r = CALL(interfaces, interfaces, 32);
++	if(r.error) {
++		errno = r.error;
 +		return -1;
 +	}
 +
 +	struct ifaddrs *list = nullptr, **end = &list;
-+	for(size_t i = 0; i < conf.ifc_len / sizeof(struct ifreq); i++) {
++	for(long i = 0; i < r.value && i < 32; i++) {
++		auto &interface = interfaces[i];
 +		auto entry = static_cast<Entry *>(calloc(1, sizeof(Entry)));
 +		if(!entry) {
 +			freeifaddrs(list);
-+			close(fd);
 +			errno = ENOMEM;
 +			return -1;
 +		}
 +		*end = &entry->ifa;
 +		end = &entry->ifa.ifa_next;
 +
-+		strlcpy(entry->name, reqs[i].ifr_name, sizeof(entry->name));
++		strlcpy(entry->name, interface.name, sizeof(entry->name));
 +		entry->ifa.ifa_name = entry->name;
-+		memcpy(&entry->addr, &reqs[i].ifr_addr, sizeof(entry->addr));
-+		entry->ifa.ifa_addr = reinterpret_cast<struct sockaddr *>(&entry->addr);
-+		entry->ifa.ifa_netmask = get_addr(fd, SIOCGIFNETMASK, reqs[i], &entry->netmask);
-+		struct ifreq req = reqs[i];
-+		if(!ioctl(fd, SIOCGIFFLAGS, &req))
-+			entry->ifa.ifa_flags = static_cast<unsigned short>(req.ifr_flags);
-+		if(entry->ifa.ifa_flags & IFF_BROADCAST)
-+			entry->ifa.ifa_broadaddr = get_addr(fd, SIOCGIFBRDADDR, reqs[i], &entry->broadcast);
++		entry->ifa.ifa_flags = flags_of(interface);
++		if(!interface.address)
++			continue;
++		uint32_t mask = interface.prefix ? ~0U << (32 - interface.prefix) : 0;
++		entry->ifa.ifa_addr = put(&entry->addr, interface.address);
++		entry->ifa.ifa_netmask = put(&entry->netmask, mask);
++		if(interface.flags & TSOS_IFF_BROADCAST)
++			entry->ifa.ifa_broadaddr = put(&entry->broadcast, interface.address | ~mask);
 +	}
-+	close(fd);
 +	*out = list;
 +	return 0;
 +}
@@ -1634,22 +1931,19 @@ index 0000000..7d445ca
 +}
 diff --git mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp
 new file mode 100644
-index 0000000..bcc9016
+index 0000000..312e650
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp
-@@ -0,0 +1,1970 @@
+@@ -0,0 +1,920 @@
++#include <abi-bits/fcntl.h>
 +#include <asm/ioctls.h>
 +#include <errno.h>
 +#include <fcntl.h>
 +#include <limits.h>
 +#include <time.h>
 +
-+#include <algorithm>
-+
 +#include <mlibc-config.h>
 +
-+#include <abi-bits/clone-flags.h>
-+#include <abi-bits/fcntl.h>
 +#include <abi-bits/socklen_t.h>
 +#include <bits/ensure.h>
 +#include <frg/scope_exit.hpp>
@@ -1662,1244 +1956,581 @@ index 0000000..bcc9016
 +
 +#if __MLIBC_POSIX_OPTION
 +#include <net/if.h>
++#include <poll.h>
 +#include <pthread.h>
++#include <signal.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <sys/mman.h>
 +#include <sys/resource.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
 +#include <sys/statvfs.h>
++#include <sys/wait.h>
 +#endif // __MLIBC_POSIX_OPTION
 +
-+#include <sys/syscall.h>
-+#include "cxx-syscall.hpp"
++#include <tsos/calls.h>
++#include "call.hpp"
 +
-+// TypeScriptOS's system calls are Linux's for riscv64 (asm-generic), those of them it has
-+// (ports/ABI.md in its repository), and so is most of this: see sysdeps/linux.
-+
-+#define FUTEX_WAIT 0
-+#define FUTEX_WAKE 1
++// TypeScriptOS's system calls are POSIX's functions, or nearly (ports/ABI.md in its
++// repository); what there's of those and isn't a call is made of calls here.
 +
 +namespace mlibc {
++
++namespace {
++
++constexpr long second = 1000000000;
++
++long to_ns(const struct timespec &t) { return t.tv_sec * second + t.tv_nsec; }
++long to_ns(const struct timeval &t) { return t.tv_sec * second + t.tv_usec * 1000; }
++/** How long to wait: without a time, for ever. */
++long timeout_ns(const struct timespec *t) { return t ? to_ns(*t) : -1; }
++struct timespec to_timespec(long ns) { return {.tv_sec = ns / second, .tv_nsec = ns % second}; }
++struct timeval to_timeval(long ns) { return {.tv_sec = ns / second, .tv_usec = ns % second / 1000}; }
++bool valid(const struct timespec &t) { return t.tv_sec >= 0 && t.tv_nsec >= 0 && t.tv_nsec < second; }
++
++} // namespace
 +
 +void Sysdeps<LibcLog>::operator()(const char *message) {
 +	size_t n = 0;
 +	while(message[n])
 +		n++;
-+	do_syscall(SYS_write, 2, message, n);
++	CALL(write, 2, message, n);
 +	char lf = '\n';
-+	do_syscall(SYS_write, 2, &lf, 1);
++	CALL(write, 2, &lf, 1);
 +}
 +
-+void Sysdeps<LibcPanic>::operator()() {
-+	__builtin_trap();
-+}
++void Sysdeps<LibcPanic>::operator()() { __builtin_trap(); }
 +
-+pid_t Sysdeps<FutexTid>::operator()() {
-+	auto ret = do_syscall(SYS_gettid);
-+	// gettid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
++pid_t Sysdeps<FutexTid>::operator()() { return CALL(thread_self).value; }
 +
 +int Sysdeps<AnonAllocate>::operator()(size_t size, void **pointer) {
-+	return sysdep<VmMap>(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
-+			-1, 0, pointer);
++	return sysdep<VmMap>(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0, pointer);
 +}
 +
-+int Sysdeps<AnonFree>::operator()(void *pointer, size_t size) {
-+	return sysdep<VmUnmap>(pointer, size);
-+}
++int Sysdeps<AnonFree>::operator()(void *pointer, size_t size) { return sysdep<VmUnmap>(pointer, size); }
 +
 +int Sysdeps<Stat>::operator()(fsfd_target fsfdt, int fd, const char *path, int flags, struct stat *statbuf) {
 +	if (fsfdt == fsfd_target::path)
 +		fd = AT_FDCWD;
 +	else if (fsfdt == fsfd_target::fd)
-+		flags |= AT_EMPTY_PATH;
-+	else
-+		__ensure(fsfdt == fsfd_target::fd_path);
-+
-+	auto ret = do_cp_syscall(SYS_newfstatat, fd, path, statbuf, flags | AT_NO_AUTOMOUNT);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+
-+	return 0;
++		path = nullptr;
++	return CALL(stat, fd, path, statbuf, flags).error;
 +}
 +
-+int Sysdeps<VmMap>::operator()(void *hint, size_t size, int prot, int flags,
-+		int fd, off_t offset, void **window) {
-+	if(offset % 4096)
-+		return EINVAL;
-+	if(size >= PTRDIFF_MAX)
++int Sysdeps<VmMap>::operator()(void *hint, size_t size, int prot, int flags, int fd, off_t offset, void **window) {
++	if (size >= PTRDIFF_MAX)
 +		return ENOMEM;
-+	auto ret = do_syscall(SYS_mmap, hint, size, prot, flags, fd, offset);
-+	// TODO: musl fixes up EPERM errors from the kernel.
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*window = sc_ptr_result<void>(ret);
-+	return 0;
++	auto r = CALL(mmap, hint, size, prot, flags, fd, offset);
++	*window = reinterpret_cast<void *>(r.value);
++	return r.error;
 +}
 +
-+int Sysdeps<VmUnmap>::operator()(void *pointer, size_t size) {
-+	auto ret = do_syscall(SYS_munmap, pointer, size);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<VmProtect>::operator()(void *pointer, size_t size, int prot) {
-+	auto ret = do_syscall(SYS_mprotect, pointer, size, prot);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
++int Sysdeps<VmUnmap>::operator()(void *pointer, size_t size) { return CALL(munmap, pointer, size).error; }
++int Sysdeps<VmProtect>::operator()(void *pointer, size_t size, int prot) { return CALL(mprotect, pointer, size, prot).error; }
 +
 +int Sysdeps<TpSet>::operator()(void *pointer) {
 +	asm volatile ("mv tp, %0" :: "r"(pointer));
 +	return 0;
 +}
 +
-+[[noreturn]]
-+void Sysdeps<Exit>::operator()(int status) {
-+	do_syscall(SYS_exit_group, status);
++[[noreturn]] void Sysdeps<Exit>::operator()(int status) {
++	CALL(exit, status);
 +	__builtin_trap();
 +}
 +
-+[[noreturn]]
-+void Sysdeps<ThreadExit>::operator()() {
-+	do_syscall(SYS_exit, 0);
++[[noreturn]] void Sysdeps<ThreadExit>::operator()() {
++	CALL(thread_exit);
 +	__builtin_trap();
 +}
 +
 +#if !MLIBC_BUILDING_RTLD
 +int Sysdeps<Clone>::operator()(void *tp, pid_t *pid_out, void *stack) {
-+	// The kernel sets the thread pointer and stores the thread's ID.
-+	unsigned long flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND
-+		| CLONE_THREAD | CLONE_SYSVSEM | CLONE_SETTLS
-+		| CLONE_PARENT_SETTID;
-+
-+	auto ret = __mlibc_spawn_thread(flags, stack, pid_out, nullptr, tp);
-+	if (ret < 0)
-+		return ret;
-+
-+	return 0;
++	auto r = CALL(thread_create, __mlibc_start_thread, stack, stack, tp);
++	*pid_out = r.value;
++	return r.error;
 +}
 +#endif // !MLIBC_BUILDING_RTLD
 +
 +int Sysdeps<FutexWait>::operator()(int *pointer, int expected, const struct timespec *time) {
-+	auto ret = do_cp_syscall(SYS_futex, pointer, FUTEX_WAIT, expected, time);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	return CP_CALL(atomic_wait, pointer, expected, timeout_ns(time)).error;
 +}
 +
 +int Sysdeps<FutexWake>::operator()(int *pointer, bool all) {
-+	auto ret = do_syscall(SYS_futex, pointer, FUTEX_WAKE, all ? INT_MAX : 1);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	return CALL(atomic_notify, pointer, all ? INT_MAX : 1).error;
 +}
 +
 +int Sysdeps<Open>::operator()(const char *path, int flags, mode_t mode, int *fd) {
-+	auto ret = do_cp_syscall(SYS_openat, AT_FDCWD, path, flags, mode);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*fd = sc_int_result<int>(ret);
-+	return 0;
++	return CP_CALL(open, AT_FDCWD, path, flags, mode).to(fd);
 +}
 +
++// BSD's: the lock of the whole file that its open file description can have.
 +int Sysdeps<Flock>::operator()(int fd, int options) {
-+	auto ret = do_syscall(SYS_flock, fd, options);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	struct flock lock{};
++	switch (options & ~4) {
++		case 1: lock.l_type = F_RDLCK; break;
++		case 2: lock.l_type = F_WRLCK; break;
++		case 8: lock.l_type = F_UNLCK; break;
++		default: return EINVAL;
++	}
++	return CP_CALL(fcntl, fd, options & 4 ? F_OFD_SETLK : F_OFD_SETLKW, &lock).error;
 +}
 +
-+int Sysdeps<OpenDir>::operator()(const char *path, int *fd) {
-+	return sysdep<Open>(path, O_DIRECTORY, 0, fd);
-+}
++int Sysdeps<OpenDir>::operator()(const char *path, int *fd) { return sysdep<Open>(path, O_DIRECTORY, 0, fd); }
 +
 +int Sysdeps<ReadEntries>::operator()(int handle, void *buffer, size_t max_size, size_t *bytes_read) {
-+	auto ret = do_syscall(SYS_getdents64, handle, buffer, max_size);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*bytes_read = sc_int_result<int>(ret);
-+	return 0;
++	return CALL(getdents, handle, buffer, max_size).to(bytes_read);
 +}
 +
 +int Sysdeps<Read>::operator()(int fd, void *buffer, size_t size, ssize_t *bytes_read) {
-+	auto ret = do_cp_syscall(SYS_read, fd, buffer, size);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*bytes_read = sc_int_result<ssize_t>(ret);
-+	return 0;
++	return CP_CALL(read, fd, buffer, size).to(bytes_read);
 +}
 +
 +int Sysdeps<Write>::operator()(int fd, const void *buffer, size_t size, ssize_t *bytes_written) {
-+	auto ret = do_cp_syscall(SYS_write, fd, buffer, size);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	if(bytes_written)
-+		*bytes_written = sc_int_result<ssize_t>(ret);
-+	return 0;
++	return CP_CALL(write, fd, buffer, size).to(bytes_written);
 +}
 +
 +int Sysdeps<Pread>::operator()(int fd, void *buf, size_t n, off_t off, ssize_t *bytes_read) {
-+	auto ret = do_cp_syscall(SYS_pread64, fd, buf, n, off);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*bytes_read = sc_int_result<ssize_t>(ret);
-+	return 0;
++	return CP_CALL(pread, fd, buf, n, off).to(bytes_read);
 +}
 +
 +int Sysdeps<Seek>::operator()(int fd, off_t offset, int whence, off_t *new_offset) {
-+	auto ret = do_syscall(SYS_lseek, fd, offset, whence);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*new_offset = sc_int_result<off_t>(ret);
-+	return 0;
++	return CALL(seek, fd, offset, whence).to(new_offset);
 +}
 +
-+int Sysdeps<Close>::operator()(int fd) {
-+	auto ret = do_cp_syscall(SYS_close, fd);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
++int Sysdeps<Close>::operator()(int fd) { return CP_CALL(close, fd).error; }
 +
 +int Sysdeps<ClockGet>::operator()(int clock, time_t *secs, long *nanos) {
-+	struct timespec tp = {};
-+	auto ret = do_syscall(SYS_clock_gettime, clock, &tp);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*secs = tp.tv_sec;
-+	*nanos = tp.tv_nsec;
-+	return 0;
++	auto r = CALL(clock_get, clock);
++	*secs = r.value / second;
++	*nanos = r.value % second;
++	return r.error;
 +}
 +
 +int Sysdeps<ClockSet>::operator()(int clock, time_t secs, long nanos) {
-+	struct timespec tp{};
-+	tp.tv_sec = secs;
-+	tp.tv_nsec = nanos;
-+	auto ret = do_syscall(SYS_clock_settime, clock, &tp);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	return CALL(clock_set, clock, secs * second + nanos).error;
 +}
 +
 +int Sysdeps<ClockGetres>::operator()(int clock, time_t *secs, long *nanos) {
-+	struct timespec tp = {};
-+	auto ret = do_syscall(SYS_clock_getres, clock, &tp);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*secs = tp.tv_sec;
-+	*nanos = tp.tv_nsec;
-+	return 0;
++	auto r = CALL(clock_resolution, clock);
++	*secs = r.value / second;
++	*nanos = r.value % second;
++	return r.error;
 +}
 +
-+int Sysdeps<Sleep>::operator()(clockid_t clockid, time_t *secs, long *nanos) {
-+	struct timespec req = {
-+		.tv_sec = *secs,
-+		.tv_nsec = *nanos
-+	};
-+	struct timespec rem = {};
-+
-+	auto ret = do_cp_syscall(SYS_clock_nanosleep, clockid, 0, &req, &rem);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+
-+	*secs = rem.tv_sec;
-+	*nanos = rem.tv_nsec;
-+	return 0;
++int Sysdeps<Sleep>::operator()(clockid_t clock, time_t *secs, long *nanos) {
++	long remaining = 0;
++	auto r = CP_CALL(sleep, clock, 0, *secs * second + *nanos, &remaining);
++	if (r.error)
++		*secs = remaining / second, *nanos = remaining % second;
++	else
++		*secs = 0, *nanos = 0;
++	return r.error;
 +}
 +
 +int Sysdeps<Isatty>::operator()(int fd) {
-+	unsigned short winsizeHack[4];
-+	auto ret = do_syscall(SYS_ioctl, fd, TIOCGWINSZ, &winsizeHack);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+
-+	return 0;
++	struct winsize size;
++	return CALL(tcgetwinsize, fd, &size).error;
 +}
 +
-+int Sysdeps<Rmdir>::operator()(const char *path) {
-+	auto ret = do_syscall(SYS_unlinkat, AT_FDCWD, path, AT_REMOVEDIR);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Unlinkat>::operator()(int dfd, const char *path, int flags) {
-+	auto ret = do_syscall(SYS_unlinkat, dfd, path, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Rename>::operator()(const char *old_path, const char *new_path) {
-+	auto ret = do_syscall(SYS_renameat2, AT_FDCWD, old_path, AT_FDCWD, new_path, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
++int Sysdeps<Rmdir>::operator()(const char *path) { return CALL(unlink, AT_FDCWD, path, AT_REMOVEDIR).error; }
++int Sysdeps<Unlinkat>::operator()(int dfd, const char *path, int flags) { return CALL(unlink, dfd, path, flags).error; }
++int Sysdeps<Rename>::operator()(const char *old_path, const char *new_path) { return CALL(rename, AT_FDCWD, old_path, AT_FDCWD, new_path).error; }
 +
 +int Sysdeps<Sigprocmask>::operator()(int how, const sigset_t *set, sigset_t *old) {
-+	auto ret = do_syscall(SYS_rt_sigprocmask, how, set, old, NSIG / 8);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	auto r = CALL(sigmask, set ? how : 0, set ? set->__sig[0] : 0);
++	if (!r.error && old)
++		old->__sig[0] = r.value;
++	return r.error;
 +}
 +
 +#if !MLIBC_BUILDING_RTLD
 +int Sysdeps<FdToPath>::operator()(int fd, char **out) {
 +	frg::string path{getAllocator()};
-+	frg::output_to(path) << frg::fmt("/proc/self/fd/{}", fd);
++	frg::output_to(path) << frg::fmt("/dev/fd/{}", fd);
 +	*out = path.data();
 +	path.detach();
 +	return 0;
 +}
-+#endif // !MLIBC_BUILDING_RTLD
 +
-+#if !MLIBC_BUILDING_RTLD
-+int Sysdeps<Sigaction>::operator()(int signum, const struct sigaction *act,
-+		struct sigaction *oldact) {
-+	struct ksigaction {
-+		void (*handler)(int);
-+		unsigned long flags;
-+		uint32_t mask[2];
-+	};
++extern "C" void __mlibc_signal_entry();
 +
-+	struct ksigaction kernel_act, kernel_oldact;
-+	if (act) {
-+		kernel_act.handler = act->sa_handler;
-+		kernel_act.flags = static_cast<unsigned long>(static_cast<unsigned int>(act->sa_flags));
-+		memcpy(&kernel_act.mask, &act->sa_mask, sizeof(kernel_act.mask));
-+	}
-+
-+	static_assert(sizeof(kernel_act.mask) == 8);
-+
-+	auto ret = do_syscall(SYS_rt_sigaction, signum, act ?
-+		&kernel_act : nullptr, oldact ?
-+		&kernel_oldact : nullptr, sizeof(kernel_act.mask));
-+	if (int e = sc_error(ret); e)
-+		return e;
-+
-+	if (oldact) {
-+		oldact->sa_handler = kernel_oldact.handler;
-+		oldact->sa_flags = kernel_oldact.flags;
-+		memcpy(&oldact->sa_mask, &kernel_oldact.mask, sizeof(kernel_oldact.mask));
-+	}
-+	return 0;
++int Sysdeps<Sigaction>::operator()(int signum, const struct sigaction *act, struct sigaction *oldact) {
++	if (act && act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN)
++		CALL(signal_entry, __mlibc_signal_entry);
++	return CALL(sigaction, signum, act, oldact).error;
 +}
 +#endif // !MLIBC_BUILDING_RTLD
 +
-+int Sysdeps<Fork>::operator()(pid_t *child) {
-+	auto ret = do_syscall(SYS_clone, SIGCHLD, 0);
-+	if (int e = sc_error(ret); e)
-+			return e;
-+	*child = sc_int_result<int>(ret);
-+	return 0;
-+}
++int Sysdeps<Fork>::operator()(pid_t *child) { return CALL(fork).to(child); }
 +
 +int Sysdeps<Waitpid>::operator()(pid_t pid, int *status, int flags, struct rusage *ru, pid_t *ret_pid) {
-+	auto ret = do_cp_syscall(SYS_wait4, pid, status, flags, ru);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*ret_pid = sc_int_result<pid_t>(ret);
++	siginfo_t info{};
++	idtype_t type = pid == -1 ? P_ALL : pid > 0 ? P_PID : P_PGID;
++	id_t id = pid == -1 ? 0 : pid > 0 ? pid : -pid;
++	if (flags & ~(WNOHANG | WUNTRACED | WCONTINUED))
++		return EINVAL;
++	auto r = CP_CALL(wait, type, id, &info, flags | WEXITED, ru);
++	if (r.error)
++		return r.error;
++	*ret_pid = info.si_pid;
++	if (!status || !info.si_pid)
++		return 0;
++	switch (info.si_code) {
++		case CLD_EXITED: *status = info.si_status << 8; break;
++		case CLD_KILLED: *status = info.si_status; break;
++		case CLD_DUMPED: *status = info.si_status | 0x80; break;
++		case CLD_STOPPED: *status = info.si_status << 8 | 0x7f; break;
++		default: *status = 0xffff; break;
++	}
 +	return 0;
 +}
 +
 +int Sysdeps<Execve>::operator()(const char *path, char *const argv[], char *const envp[]) {
-+	auto ret = do_syscall(SYS_execve, path, argv, envp);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	return CALL(exec, AT_FDCWD, path, argv, envp).error;
 +}
 +
-+void Sysdeps<Yield>::operator()() {
-+	do_syscall(SYS_sched_yield);
-+}
-+
-+pid_t Sysdeps<GetPid>::operator()() {
-+	auto ret = do_syscall(SYS_getpid);
-+	// getpid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
-+
-+int Sysdeps<Kill>::operator()(pid_t pid, int sig) {
-+	auto ret = do_syscall(SYS_kill, pid, sig);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tgkill>::operator()(int tgid, int tid, int sig) {
-+	auto ret = do_syscall(SYS_tgkill, tgid, tid, sig);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
++void Sysdeps<Yield>::operator()() { CALL(yield); }
++pid_t Sysdeps<GetPid>::operator()() { return CALL(get_pid).value; }
++int Sysdeps<Kill>::operator()(pid_t pid, int sig) { return CALL(kill, pid, sig).error; }
++int Sysdeps<Tgkill>::operator()(int, int tid, int sig) { return CALL(thread_kill, tid, sig).error; }
 +
 +#if !MLIBC_BUILDING_RTLD
 +#if __MLIBC_POSIX_OPTION
 +
-+int Sysdeps<Readv>::operator()(int fd, const struct iovec *iovs, int iovc, ssize_t *bytes_read) {
-+	auto ret = do_cp_syscall(SYS_readv, fd, iovs, iovc);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*bytes_read = sc_int_result<ssize_t>(ret);
-+	return 0;
++// ---------------------------------------------------------------- files
++
++int Sysdeps<Readv>::operator()(int fd, const struct iovec *iovs, int iovc, ssize_t *n) { return CP_CALL(readv, fd, iovs, iovc).to(n); }
++int Sysdeps<Writev>::operator()(int fd, const struct iovec *iovs, int iovc, ssize_t *n) { return CP_CALL(writev, fd, iovs, iovc).to(n); }
++int Sysdeps<Preadv>::operator()(int fd, const struct iovec *iovs, int iovc, off_t off, ssize_t *n) { return CP_CALL(preadv, fd, iovs, iovc, off).to(n); }
++int Sysdeps<Pwritev>::operator()(int fd, const struct iovec *iovs, int iovc, off_t off, ssize_t *n) { return CP_CALL(pwritev, fd, iovs, iovc, off).to(n); }
++int Sysdeps<Pwrite>::operator()(int fd, const void *buf, size_t n, off_t off, ssize_t *written) { return CP_CALL(pwrite, fd, buf, n, off).to(written); }
++int Sysdeps<Access>::operator()(const char *path, int mode) { return CALL(access, AT_FDCWD, path, mode, 0).error; }
++int Sysdeps<Faccessat>::operator()(int dirfd, const char *path, int mode, int flags) { return CALL(access, dirfd, path, mode, flags).error; }
++int Sysdeps<Dup>::operator()(int fd, int flags, int *newfd) { return CP_CALL(dup, fd, 0, flags).to(newfd); }
++int Sysdeps<Dup2>::operator()(int fd, int flags, int newfd) { return CP_CALL(dup2, fd, newfd, flags).error; }
++int Sysdeps<Statvfs>::operator()(const char *path, struct statvfs *out) { return CALL(statvfs, AT_FDCWD, path, out).error; }
++int Sysdeps<Fstatvfs>::operator()(int fd, struct statvfs *out) { return CALL(statvfs, fd, nullptr, out).error; }
++int Sysdeps<Readlink>::operator()(const char *path, void *buf, size_t size, ssize_t *len) { return CALL(readlink, AT_FDCWD, path, buf, size).to(len); }
++int Sysdeps<Readlinkat>::operator()(int dirfd, const char *path, void *buf, size_t size, ssize_t *len) { return CALL(readlink, dirfd, path, buf, size).to(len); }
++int Sysdeps<Truncate>::operator()(const char *path, off_t length) { return CALL(truncate, AT_FDCWD, path, length).error; }
++int Sysdeps<Ftruncate>::operator()(int fd, size_t size) { return CALL(truncate, fd, nullptr, size).error; }
++int Sysdeps<Fallocate>::operator()(int fd, off_t offset, size_t size) { return CALL(allocate, fd, offset, size).error; }
++int Sysdeps<Openat>::operator()(int dirfd, const char *path, int flags, mode_t mode, int *fd) { return CP_CALL(open, dirfd, path, flags, mode).to(fd); }
++int Sysdeps<GetCwd>::operator()(char *buf, size_t size) { return CALL(getcwd, buf, size).error; }
++int Sysdeps<Chdir>::operator()(const char *path) { return CALL(chdir, AT_FDCWD, path).error; }
++int Sysdeps<Fchdir>::operator()(int fd) { return CALL(chdir, fd, nullptr).error; }
++int Sysdeps<Mkdir>::operator()(const char *path, mode_t mode) { return CALL(mkdir, AT_FDCWD, path, mode).error; }
++int Sysdeps<Mkdirat>::operator()(int dirfd, const char *path, mode_t mode) { return CALL(mkdir, dirfd, path, mode).error; }
++int Sysdeps<Link>::operator()(const char *old_path, const char *new_path) { return CALL(link, AT_FDCWD, old_path, AT_FDCWD, new_path, 0).error; }
++int Sysdeps<Linkat>::operator()(int olddirfd, const char *old_path, int newdirfd, const char *new_path, int flags) { return CALL(link, olddirfd, old_path, newdirfd, new_path, flags).error; }
++int Sysdeps<Symlink>::operator()(const char *target, const char *path) { return CALL(symlink, target, AT_FDCWD, path).error; }
++int Sysdeps<Symlinkat>::operator()(const char *target, int dirfd, const char *path) { return CALL(symlink, target, dirfd, path).error; }
++int Sysdeps<Renameat>::operator()(int old_dirfd, const char *old_path, int new_dirfd, const char *new_path) { return CALL(rename, old_dirfd, old_path, new_dirfd, new_path).error; }
++void Sysdeps<Sync>::operator()() { CALL(sync, -1); }
++int Sysdeps<Fsync>::operator()(int fd) { return fd < 0 ? EBADF : CP_CALL(sync, fd).error; }
++int Sysdeps<Fdatasync>::operator()(int fd) { return fd < 0 ? EBADF : CP_CALL(sync, fd).error; }
++int Sysdeps<Chmod>::operator()(const char *path, mode_t mode) { return CALL(chmod, AT_FDCWD, path, mode, 0).error; }
++int Sysdeps<Fchmod>::operator()(int fd, mode_t mode) { return CALL(chmod, fd, nullptr, mode, 0).error; }
++int Sysdeps<Fchmodat>::operator()(int fd, const char *path, mode_t mode, int flags) { return CALL(chmod, fd, path, mode, flags).error; }
++int Sysdeps<Fchownat>::operator()(int dirfd, const char *path, uid_t owner, gid_t group, int flags) {
++	return CALL(chown, dirfd, path, owner, group, flags).error;
 +}
++int Sysdeps<Umask>::operator()(mode_t mode, mode_t *old) { return CALL(umask, mode).to(old); }
++int Sysdeps<Mkfifoat>::operator()(int dirfd, const char *path, mode_t mode) { return CALL(mknod, dirfd, path, (mode & 07777) | S_IFIFO).error; }
++int Sysdeps<Mknodat>::operator()(int dirfd, const char *path, int mode, int) { return CALL(mknod, dirfd, path, mode).error; }
++int Sysdeps<Pipe>::operator()(int *fds, int flags) { return CALL(pipe, fds, flags).error; }
 +
-+int Sysdeps<Writev>::operator()(int fd, const struct iovec *iovs, int iovc, ssize_t *bytes_written) {
-+	auto ret = do_cp_syscall(SYS_writev, fd, iovs, iovc);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	if(bytes_written)
-+		*bytes_written = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Preadv>::operator()(int fd, const struct iovec *iovs, int iovc, off_t off, ssize_t *bytes_read) {
-+	auto ret = do_cp_syscall(SYS_preadv, fd, iovs, iovc, off, 0);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*bytes_read = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Pwritev>::operator()(int fd, const struct iovec *iovs, int iovc, off_t off, ssize_t *bytes_written) {
-+	auto ret = do_cp_syscall(SYS_pwritev, fd, iovs, iovc, off, 0);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*bytes_written = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Pwrite>::operator()(int fd, const void *buf, size_t n, off_t off, ssize_t *bytes_written) {
-+	auto ret = do_cp_syscall(SYS_pwrite64, fd, buf, n, off);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*bytes_written = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Access>::operator()(const char *path, int mode) {
-+	auto ret = do_syscall(SYS_faccessat, AT_FDCWD, path, mode, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Faccessat>::operator()(int dirfd, const char *pathname, int mode, int flags) {
-+	auto ret = do_syscall(SYS_faccessat2, dirfd, pathname, mode, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Dup>::operator()(int fd, int flags, int *newfd) {
-+	auto ret = flags & O_CLOEXEC ? do_cp_syscall(SYS_fcntl, fd, F_DUPFD_CLOEXEC, 0) : do_cp_syscall(SYS_dup, fd);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*newfd = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Dup2>::operator()(int fd, int flags, int newfd) {
-+	auto ret = do_cp_syscall(SYS_dup3, fd, newfd, flags);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+namespace {
-+
-+// The kernel's, as the Linux option's <sys/statfs.h> has it.
-+struct kstatfs {
-+	long f_type;
-+	long f_bsize;
-+	uint64_t f_blocks;
-+	uint64_t f_bfree;
-+	uint64_t f_bavail;
-+	uint64_t f_files;
-+	uint64_t f_ffree;
-+	int f_fsid[2];
-+	long f_namelen;
-+	long f_frsize;
-+	long f_flags;
-+	long f_spare[4];
-+};
-+
-+void statfs_to_statvfs(const kstatfs *from, struct statvfs *to) {
-+	*to = {
-+		.f_bsize = (unsigned long) from->f_bsize,
-+		.f_frsize = (unsigned long) (from->f_frsize ? from->f_frsize : from->f_bsize),
-+		.f_blocks = from->f_blocks,
-+		.f_bfree = from->f_bfree,
-+		.f_bavail = from->f_bavail,
-+		.f_files = from->f_files,
-+		.f_ffree = from->f_ffree,
-+		.f_favail = from->f_ffree,
-+		.f_fsid = (unsigned long) from->f_fsid[0],
-+		.f_flag = (unsigned long) from->f_flags,
-+		.f_namemax = (unsigned long) from->f_namelen,
-+		.f_type = (unsigned int) from->f_type,
-+		.f_spare = { 0 },
-+	};
-+}
-+
-+} // namespace
-+
-+int Sysdeps<Statvfs>::operator()(const char *path, struct statvfs *out) {
-+	kstatfs buf;
-+	auto ret = do_syscall(SYS_statfs, path, &buf);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	statfs_to_statvfs(&buf, out);
-+	return 0;
-+}
-+
-+int Sysdeps<Fstatvfs>::operator()(int fd, struct statvfs *out) {
-+	kstatfs buf;
-+	auto ret = do_syscall(SYS_fstatfs, fd, &buf);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	statfs_to_statvfs(&buf, out);
-+	return 0;
-+}
-+
-+int Sysdeps<Readlink>::operator()(const char *path, void *buf, size_t bufsiz, ssize_t *len) {
-+	auto ret = do_syscall(SYS_readlinkat, AT_FDCWD, path, buf, bufsiz);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*len = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Readlinkat>::operator()(int dirfd, const char *path, void *buffer, size_t max_size, ssize_t *length) {
-+	auto ret = do_syscall(SYS_readlinkat, dirfd, path, buffer, max_size);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*length = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Truncate>::operator()(const char *path, off_t length) {
-+	auto ret = do_syscall(SYS_truncate, path, length);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Ftruncate>::operator()(int fd, size_t size) {
-+	auto ret = do_syscall(SYS_ftruncate, fd, size);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Fallocate>::operator()(int fd, off_t offset, size_t size) {
-+	auto ret = do_syscall(SYS_fallocate, fd, 0, offset, size);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Openat>::operator()(int dirfd, const char *path, int flags, mode_t mode, int *fd) {
-+	auto ret = do_syscall(SYS_openat, dirfd, path, flags, mode);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*fd = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Socket>::operator()(int domain, int type, int protocol, int *fd) {
-+	auto ret = do_syscall(SYS_socket, domain, type, protocol);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*fd = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<MsgSend>::operator()(int sockfd, const struct msghdr *msg, int flags, ssize_t *length) {
-+	// Work around ABI mismatches: POSIX requires us to expose some members of a particular type,
-+	// and Linux kernel ABI is using larger types. Our fix is to add padding members to preserve
-+	// struct layout and zero them out here.
-+	const_cast<msghdr *>(msg)->__pad0 = 0;
-+	const_cast<msghdr *>(msg)->__pad1 = 0;
-+
-+	for (auto cmsg = CMSG_FIRSTHDR(msg); cmsg; cmsg = CMSG_NXTHDR(msg, cmsg))
-+		cmsg->__pad = 0;
-+
-+	auto ret = do_cp_syscall(SYS_sendmsg, sockfd, msg, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*length = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Sendto>::operator()(int fd, const void *buffer, size_t size, int flags, const sockaddr *sock_addr, socklen_t addr_length, ssize_t *length) {
-+	auto ret = do_cp_syscall(SYS_sendto, fd, buffer, size, flags, sock_addr, addr_length);
-+	if(int e = sc_error(ret); e) {
-+		return e;
++int Sysdeps<Utimensat>::operator()(int dirfd, const char *path, const struct timespec times[2], int flags) {
++	long ns[2] = {TSOS_TIME_NOW, TSOS_TIME_NOW};
++	for (int i = 0; times && i < 2; i++) {
++		if (times[i].tv_nsec == UTIME_OMIT)
++			ns[i] = TSOS_TIME_OMIT;
++		else if (times[i].tv_nsec != UTIME_NOW) {
++			if (!valid(times[i]))
++				return EINVAL;
++			ns[i] = to_ns(times[i]);
++		}
 +	}
-+	*length = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<MsgRecv>::operator()(int sockfd, struct msghdr *msg, int flags, ssize_t *length) {
-+	// Work around ABI mismatches: POSIX requires us to expose some members of a particular type,
-+	// and Linux kernel ABI is using larger types. Our fix is to add padding members to preserve
-+	// struct layout and zero them out here.
-+	const_cast<msghdr *>(msg)->__pad0 = 0;
-+	const_cast<msghdr *>(msg)->__pad1 = 0;
-+
-+	auto ret = do_cp_syscall(SYS_recvmsg, sockfd, msg, flags);
-+	if (int e = sc_error(ret); e)
-+			return e;
-+	*length = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Recvfrom>::operator()(int fd, void *buffer, size_t size, int flags, struct sockaddr *sock_addr, socklen_t *addr_length, ssize_t *length) {
-+	auto ret = do_cp_syscall(SYS_recvfrom, fd, buffer, size, flags, sock_addr, addr_length);
-+	if(int e = sc_error(ret); e) {
-+		return e;
-+	}
-+	*length = sc_int_result<ssize_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Listen>::operator()(int fd, int backlog) {
-+	auto ret = do_syscall(SYS_listen, fd, backlog, 0, 0, 0, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+gid_t Sysdeps<GetGid>::operator()() {
-+	auto ret = do_syscall(SYS_getgid);
-+	// getgid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
-+
-+gid_t Sysdeps<GetEgid>::operator()() {
-+	auto ret = do_syscall(SYS_getegid);
-+	// getegid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
-+
-+uid_t Sysdeps<GetUid>::operator()() {
-+	auto ret = do_syscall(SYS_getuid);
-+	// getuid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
-+
-+uid_t Sysdeps<GetEuid>::operator()() {
-+	auto ret = do_syscall(SYS_geteuid);
-+	// geteuid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
-+
-+pid_t Sysdeps<GetTid>::operator()() {
-+	auto ret = do_syscall(SYS_gettid);
-+	// gettid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
-+
-+pid_t Sysdeps<GetPpid>::operator()() {
-+	auto ret = do_syscall(SYS_getppid);
-+	// getppid() always succeeds.
-+	return sc_int_result<pid_t>(ret);
-+}
-+
-+int Sysdeps<GetPgid>::operator()(pid_t pid, pid_t *out) {
-+	auto ret = do_syscall(SYS_getpgid, pid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*out = sc_int_result<pid_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<SetPgid>::operator()(pid_t pid, pid_t pgid) {
-+	auto ret = do_syscall(SYS_setpgid, pid, pgid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetSid>::operator()(pid_t pid, pid_t *sid) {
-+	auto ret = do_syscall(SYS_getsid, pid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*sid = sc_int_result<pid_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<SetUid>::operator()(uid_t uid) {
-+	auto ret = do_syscall(SYS_setuid, uid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetEuid>::operator()(uid_t euid) {
-+	return sysdep<SetResuid>(-1, euid, -1);
-+}
-+
-+int Sysdeps<SetGid>::operator()(gid_t gid) {
-+	auto ret = do_syscall(SYS_setgid, gid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetEgid>::operator()(gid_t egid) {
-+	return sysdep<SetResgid>(-1, egid, -1);
-+}
-+
-+int Sysdeps<GetGroups>::operator()(size_t size, gid_t *list, int *retval) {
-+	auto ret = do_syscall(SYS_getgroups, size, list);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*retval = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Pselect>::operator()(int nfds, fd_set *readfds, fd_set *writefds,
-+		fd_set *exceptfds, const struct timespec *timeout, const sigset_t *sigmask, int *num_events) {
-+	// The Linux kernel sometimes modifies the timeout argument.
-+	struct timespec local_timeout;
-+	if(timeout)
-+		local_timeout = *timeout;
-+
-+	// The Linux kernel really wants 7 arguments, even tho this is not supported
-+	// To fix that issue, they use a struct as the last argument.
-+	// See the man page of pselect and the glibc source code
-+	struct {
-+		const sigset_t *sigmask;
-+		size_t ss_len;
-+	} data;
-+	data.sigmask = sigmask;
-+	data.ss_len = NSIG / 8;
-+
-+	auto ret = do_cp_syscall(SYS_pselect6, nfds, readfds, writefds,
-+			exceptfds, timeout ? &local_timeout : nullptr, &data);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*num_events = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<GetRusage>::operator()(int scope, struct rusage *usage) {
-+	auto ret = do_syscall(SYS_getrusage, scope, usage);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetRlimit>::operator()(int resource, struct rlimit *limit) {
-+	auto ret = do_syscall(SYS_prlimit64, 0, resource, 0, limit);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetRlimit>::operator()(int resource, const struct rlimit *limit) {
-+	auto ret = do_syscall(SYS_prlimit64, 0, resource, limit, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetPriority>::operator()(int which, id_t who, int *value) {
-+	auto ret = do_syscall(SYS_getpriority, which, who);
-+	if (int e = sc_error(ret); e) {
-+		return e;
-+	}
-+	*value = 20 - sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<SetPriority>::operator()(int which, id_t who, int prio) {
-+	auto ret = do_syscall(SYS_setpriority, which, who, prio);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+namespace {
-+
-+struct ksched_param {
-+	int sched_priority;
-+};
-+
-+} // namespace
-+
-+int Sysdeps<GetSchedparam>::operator()(void *tcb, int *policy, struct sched_param *param) {
-+	auto t = reinterpret_cast<Tcb *>(tcb);
-+
-+	if(!t->tid) {
-+		return ESRCH;
-+	} else if (!param) {
-+		return EINVAL;
-+	}
-+
-+	struct ksched_param p = {};
-+	auto ret_param = do_syscall(SYS_sched_getparam, t->tid, &p);
-+	if (int e = sc_error(ret_param); e)
-+		return e;
-+	param->sched_priority = p.sched_priority;
-+
-+	auto ret_sched = do_syscall(SYS_sched_getscheduler, t->tid);
-+	if (int e = sc_error(ret_sched); e)
-+		return e;
-+	*policy = sc_int_result<int>(ret_sched);
-+
-+	return 0;
-+}
-+
-+int Sysdeps<SetSchedparam>::operator()(void *tcb, int policy, const struct sched_param *param) {
-+	auto t = reinterpret_cast<Tcb *>(tcb);
-+
-+	if(!t->tid) {
-+		return ESRCH;
-+	} else if (!param) {
-+		return EINVAL;
-+	}
-+
-+	struct ksched_param p = {
-+		.sched_priority = param->sched_priority
-+	};
-+	auto ret = do_syscall(SYS_sched_setscheduler, t->tid, policy, &p);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetScheduler>::operator()(pid_t pid, int *sched) {
-+	auto ret = do_syscall(SYS_sched_getscheduler, pid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*sched = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<SetScheduler>::operator()(pid_t pid, int policy, const struct sched_param *param) {
-+	auto ret = do_syscall(SYS_sched_setscheduler, pid, policy, param);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetParam>::operator()(pid_t pid, struct sched_param *param) {
-+	auto ret = do_syscall(SYS_sched_getparam, pid, param);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetParam>::operator()(pid_t pid, const struct sched_param *param) {
-+	auto ret = do_syscall(SYS_sched_setparam, pid, param);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetMaxPriority>::operator()(int policy, int *out) {
-+	auto ret = do_syscall(SYS_sched_get_priority_max, policy);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*out = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<GetMinPriority>::operator()(int policy, int *out) {
-+	auto ret = do_syscall(SYS_sched_get_priority_min, policy);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*out = sc_int_result<int>(ret);
-+
-+	return 0;
-+}
-+
-+int Sysdeps<GetCwd>::operator()(char *buf, size_t size) {
-+	auto ret = do_syscall(SYS_getcwd, buf, size);
-+	if (int e = sc_error(ret); e) {
-+		return e;
-+	}
-+	return 0;
-+}
-+
-+int Sysdeps<Chdir>::operator()(const char *path) {
-+	auto ret = do_syscall(SYS_chdir, path);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Fchdir>::operator()(int fd) {
-+	auto ret = do_syscall(SYS_fchdir, fd);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Chroot>::operator()(const char *path) {
-+	auto ret = do_syscall(SYS_chroot, path);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Mkdir>::operator()(const char *path, mode_t mode) {
-+	auto ret = do_syscall(SYS_mkdirat, AT_FDCWD, path, mode);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Mkdirat>::operator()(int dirfd, const char *path, mode_t mode) {
-+	auto ret = do_syscall(SYS_mkdirat, dirfd, path, mode);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Link>::operator()(const char *old_path, const char *new_path) {
-+	return sysdep<Linkat>(AT_FDCWD, old_path, AT_FDCWD, new_path, 0);
-+}
-+
-+int Sysdeps<Linkat>::operator()(int olddirfd, const char *old_path, int newdirfd, const char *new_path, int flags) {
-+	auto ret = do_syscall(SYS_linkat, olddirfd, old_path, newdirfd, new_path, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Symlink>::operator()(const char *target_path, const char *link_path) {
-+	auto ret = do_syscall(SYS_symlinkat, target_path, AT_FDCWD, link_path);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Symlinkat>::operator()(const char *target_path, int dirfd, const char *link_path) {
-+	auto ret = do_syscall(SYS_symlinkat, target_path, dirfd, link_path);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Renameat>::operator()(int old_dirfd, const char *old_path, int new_dirfd, const char *new_path) {
-+	auto ret = do_syscall(SYS_renameat2, old_dirfd, old_path, new_dirfd, new_path, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	return CALL(utimens, dirfd, path, ns[0], ns[1], flags).error;
 +}
 +
 +int Sysdeps<Fcntl>::operator()(int fd, int cmd, va_list args, int *result) {
 +	auto arg = va_arg(args, unsigned long);
-+	// TODO: the api for linux differs for each command so fcntl()s might fail with -EINVAL
-+	// we should implement all the different fcntl()s
-+	// TODO(geert): only some fcntl()s can fail with -EINTR, making do_cp_syscall useless
-+	// on most fcntls(). Another reason to handle different fcntl()s seperately.
-+	auto ret = do_cp_syscall(SYS_fcntl, fd, cmd, arg);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*result = sc_int_result<int>(ret);
-+	return 0;
++	return CP_CALL(fcntl, fd, cmd, arg).to(result);
 +}
 +
-+int Sysdeps<Ttyname>::operator()(int fd, char *buf, size_t size) {
-+	if (int e = sysdep<Isatty>(fd); e)
-+		return e;
-+
-+	frg::string<MemoryAllocator> str {getAllocator()};
-+	frg::output_to(str) << frg::fmt("/proc/self/fd/{}", fd);
-+
-+	ssize_t l;
-+	if (int e = sysdep<Readlink>(str.data(), buf, size, &l); e)
-+		return e;
-+
-+	if ((size_t)l >= size)
-+		return ERANGE;
-+
-+	buf[l] = '\0';
-+	struct stat st1, st2;
-+
-+	if (int e1 = sysdep<Stat>(fsfd_target::path, -1, buf, 0, &st1),
-+		e2 = sysdep<Stat>(fsfd_target::fd, fd, "", 0, &st2);
-+		e1 || e2)
-+		return e1 ? e1 : e2;
-+
-+	if (st1.st_dev != st2.st_dev || st1.st_ino != st2.st_ino)
-+		return ENODEV;
-+
-+	return 0;
-+}
-+
-+void Sysdeps<Sync>::operator()() {
-+	do_syscall(SYS_sync);
-+}
-+
-+int Sysdeps<Fsync>::operator()(int fd) {
-+	auto ret = do_cp_syscall(SYS_fsync, fd);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Fdatasync>::operator()(int fd) {
-+	auto ret = do_cp_syscall(SYS_fdatasync, fd);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Chmod>::operator()(const char *pathname, mode_t mode) {
-+	auto ret = do_cp_syscall(SYS_fchmodat, AT_FDCWD, pathname, mode);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Fchmod>::operator()(int fd, mode_t mode) {
-+	auto ret = do_cp_syscall(SYS_fchmod, fd, mode);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Fchmodat>::operator()(int fd, const char *pathname, mode_t mode, int flags) {
-+	// Without flags, the older call.
-+	auto ret = flags ? do_cp_syscall(SYS_fchmodat2, fd, pathname, mode, flags)
-+			: do_cp_syscall(SYS_fchmodat, fd, pathname, mode);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Utimensat>::operator()(int dirfd, const char *pathname, const struct timespec times[2], int flags) {
-+	auto ret = do_cp_syscall(SYS_utimensat, dirfd, pathname, times, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<VmRemap>::operator()(void *pointer, size_t size, size_t new_size, int flags, void *new_address, void **window) {
-+	auto ret = do_syscall(SYS_mremap, pointer, size, new_size, flags, new_address);
-+	// TODO: musl fixes up EPERM errors from the kernel.
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	*window = sc_ptr_result<void>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<SetSid>::operator()(pid_t *sid) {
-+	auto ret = do_syscall(SYS_setsid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*sid = sc_int_result<pid_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Tcgetattr>::operator()(int fd, struct termios *attr) {
-+	auto ret = do_syscall(SYS_ioctl, fd, TCGETS, attr);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tcsetattr>::operator()(int fd, int optional_action, const struct termios *attr) {
-+	int req;
-+
-+	switch (optional_action) {
-+		case TCSANOW: req = TCSETS; break;
-+		case TCSADRAIN: req = TCSETSW; break;
-+		case TCSAFLUSH: req = TCSETSF; break;
-+		default: return EINVAL;
-+	}
-+
-+	auto ret = do_syscall(SYS_ioctl, fd, req, attr);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tcsendbreak>::operator()(int fd, int) {
-+	auto ret = do_syscall(SYS_ioctl, fd, TCSBRK, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tcflow>::operator()(int fd, int action) {
-+	auto ret = do_syscall(SYS_ioctl, fd, TCXONC, action);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tcflush>::operator()(int fd, int queue) {
-+	auto ret = do_syscall(SYS_ioctl, fd, TCFLSH, queue);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tcdrain>::operator()(int fd) {
-+	auto ret = do_cp_syscall(SYS_ioctl, fd, TCSBRK, 1);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tcgetwinsize>::operator()(int fd, struct winsize *winsz) {
-+	auto ret = do_syscall(SYS_ioctl, fd, TIOCGWINSZ, winsz);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Tcsetwinsize>::operator()(int fd, const struct winsize *winsz) {
-+	auto ret = do_syscall(SYS_ioctl, fd, TIOCSWINSZ, winsz);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Pipe>::operator()(int *fds, int flags) {
-+	auto ret = do_syscall(SYS_pipe2, fds, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Socketpair>::operator()(int domain, int type_and_flags, int proto, int *fds) {
-+	auto ret = do_syscall(SYS_socketpair, domain, type_and_flags, proto, fds, 0, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
++// A hint, and one the kernel has no use for.
++int Sysdeps<Fadvise>::operator()(int, off_t, off_t, int) { return 0; }
 +
 +int Sysdeps<Poll>::operator()(struct pollfd *fds, nfds_t count, int timeout, int *num_events) {
-+	struct timespec tm;
-+	tm.tv_sec = timeout / 1000;
-+	tm.tv_nsec = timeout % 1000 * 1000000;
-+	auto ret = do_cp_syscall(SYS_ppoll, fds, count, timeout >= 0 ? &tm : nullptr, 0, NSIG / 8);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*num_events = sc_int_result<int>(ret);
-+	return 0;
++	return CP_CALL(poll, fds, count, timeout < 0 ? -1 : timeout * 1000000L, nullptr).to(num_events);
 +}
 +
 +int Sysdeps<Ppoll>::operator()(struct pollfd *fds, nfds_t count, const struct timespec *ts, const sigset_t *mask, int *num_events) {
-+	auto ret = do_cp_syscall(SYS_ppoll, fds, count, ts, mask, NSIG / 8);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*num_events = sc_int_result<int>(ret);
++	if (ts && !valid(*ts))
++		return EINVAL;
++	return CP_CALL(poll, fds, count, timeout_ns(ts), mask).to(num_events);
++}
++
++int Sysdeps<Pselect>::operator()(int nfds, fd_set *readfds, fd_set *writefds, fd_set *exceptfds,
++		const struct timespec *timeout, const sigset_t *sigmask, int *num_events) {
++	if (nfds < 0 || nfds > FD_SETSIZE || (timeout && !valid(*timeout)))
++		return EINVAL;
++	struct pollfd fds[FD_SETSIZE];
++	int count = 0;
++	for (int fd = 0; fd < nfds; fd++) {
++		short events = (readfds && FD_ISSET(fd, readfds) ? POLLIN : 0) | (writefds && FD_ISSET(fd, writefds) ? POLLOUT : 0)
++			| (exceptfds && FD_ISSET(fd, exceptfds) ? POLLPRI : 0);
++		if (events)
++			fds[count++] = {.fd = fd, .events = events, .revents = 0};
++	}
++	auto r = CP_CALL(poll, fds, count, timeout_ns(timeout), sigmask);
++	if (r.error)
++		return r.error;
++	for (int i = 0; i < count; i++)
++		if (fds[i].revents & POLLNVAL)
++			return EBADF;
++	int ready = 0;
++	auto put = [&] (fd_set *set, int i, short asked, short is) {
++		if (!(fds[i].events & asked))
++			return;
++		if (fds[i].revents & is)
++			ready++;
++		else
++			FD_CLR(fds[i].fd, set);
++	};
++	for (int i = 0; i < count; i++) {
++		put(readfds, i, POLLIN, POLLIN | POLLHUP | POLLERR);
++		put(writefds, i, POLLOUT, POLLOUT | POLLERR);
++		put(exceptfds, i, POLLPRI, POLLPRI);
++	}
++	*num_events = ready;
 +	return 0;
 +}
 +
++// ---------------------------------------------------------------- processes and threads
++
++gid_t Sysdeps<GetGid>::operator()() { return CALL(get_id, TSOS_ID_rgid).value; }
++gid_t Sysdeps<GetEgid>::operator()() { return CALL(get_id, TSOS_ID_egid).value; }
++uid_t Sysdeps<GetUid>::operator()() { return CALL(get_id, TSOS_ID_ruid).value; }
++uid_t Sysdeps<GetEuid>::operator()() { return CALL(get_id, TSOS_ID_euid).value; }
++pid_t Sysdeps<GetTid>::operator()() { return CALL(thread_self).value; }
++pid_t Sysdeps<GetPpid>::operator()() { return CALL(get_ppid).value; }
++int Sysdeps<GetPgid>::operator()(pid_t pid, pid_t *out) { return CALL(get_pgid, pid).to(out); }
++int Sysdeps<SetPgid>::operator()(pid_t pid, pid_t pgid) { return CALL(set_pgid, pid, pgid).error; }
++int Sysdeps<GetSid>::operator()(pid_t pid, pid_t *sid) { return CALL(get_sid, pid).to(sid); }
++int Sysdeps<SetSid>::operator()(pid_t *sid) { return CALL(set_sid).to(sid); }
++
++int Sysdeps<SetResuid>::operator()(uid_t r, uid_t e, uid_t s) { return CALL(set_ids, 0, r, e, s).error; }
++int Sysdeps<SetResgid>::operator()(gid_t r, gid_t e, gid_t s) { return CALL(set_ids, 1, r, e, s).error; }
++int Sysdeps<SetEuid>::operator()(uid_t e) { return CALL(set_ids, 0, -1, e, -1).error; }
++int Sysdeps<SetEgid>::operator()(gid_t e) { return CALL(set_ids, 1, -1, e, -1).error; }
++int Sysdeps<SetUid>::operator()(uid_t uid) {
++	return sysdep<GetEuid>() == 0 ? CALL(set_ids, 0, uid, uid, uid).error : CALL(set_ids, 0, -1, uid, -1).error;
++}
++int Sysdeps<SetGid>::operator()(gid_t gid) {
++	return sysdep<GetEuid>() == 0 ? CALL(set_ids, 1, gid, gid, gid).error : CALL(set_ids, 1, -1, gid, -1).error;
++}
++int Sysdeps<SetReuid>::operator()(uid_t r, uid_t e) {
++	// The saved one goes with the effective one, if the real one is set or that isn't.
++	uid_t ruid = sysdep<GetUid>(), euid = sysdep<GetEuid>();
++	uid_t next = e == (uid_t) -1 ? euid : e;
++	return CALL(set_ids, 0, r, e, r != (uid_t) -1 || next != ruid ? next : (uid_t) -1).error;
++}
++int Sysdeps<SetRegid>::operator()(gid_t r, gid_t e) {
++	gid_t rgid = sysdep<GetGid>(), egid = sysdep<GetEgid>();
++	gid_t next = e == (gid_t) -1 ? egid : e;
++	return CALL(set_ids, 1, r, e, r != (gid_t) -1 || next != rgid ? next : (gid_t) -1).error;
++}
++int Sysdeps<GetResuid>::operator()(uid_t *r, uid_t *e, uid_t *s) {
++	*r = CALL(get_id, TSOS_ID_ruid).value, *e = CALL(get_id, TSOS_ID_euid).value, *s = CALL(get_id, TSOS_ID_suid).value;
++	return 0;
++}
++int Sysdeps<GetResgid>::operator()(gid_t *r, gid_t *e, gid_t *s) {
++	*r = CALL(get_id, TSOS_ID_rgid).value, *e = CALL(get_id, TSOS_ID_egid).value, *s = CALL(get_id, TSOS_ID_sgid).value;
++	return 0;
++}
++int Sysdeps<GetGroups>::operator()(size_t size, gid_t *list, int *n) { return CALL(get_groups, size, list).to(n); }
++int Sysdeps<SetGroups>::operator()(size_t size, const gid_t *list) { return CALL(set_groups, size, list).error; }
++
++int Sysdeps<GetRusage>::operator()(int who, struct rusage *usage) { return CALL(get_rusage, who, usage).error; }
++int Sysdeps<GetRlimit>::operator()(int resource, struct rlimit *limit) { return CALL(get_rlimit, resource, limit).error; }
++int Sysdeps<SetRlimit>::operator()(int resource, const struct rlimit *limit) { return CALL(set_rlimit, resource, limit).error; }
++int Sysdeps<GetPriority>::operator()(int which, id_t who, int *value) { return CALL(get_priority, which, who).to(value); }
++int Sysdeps<SetPriority>::operator()(int which, id_t who, int prio) { return CALL(set_priority, which, who, prio).error; }
++int Sysdeps<Waitid>::operator()(idtype_t type, id_t id, siginfo_t *info, int options) {
++	return CP_CALL(wait, type, id, info, options, nullptr).error;
++}
++int Sysdeps<Fexecve>::operator()(int fd, char *const argv[], char *const envp[]) { return CALL(exec, fd, nullptr, argv, envp).error; }
++
++// There is one way of scheduling, whatever is asked for.
++namespace {
++int check_policy(int policy, const struct sched_param *param) {
++	if (policy != SCHED_OTHER && policy != SCHED_FIFO && policy != SCHED_RR)
++		return EINVAL;
++	int most = policy == SCHED_OTHER ? 0 : 99, least = policy == SCHED_OTHER ? 0 : 1;
++	return param->sched_priority < least || param->sched_priority > most ? EINVAL : 0;
++}
++int check_process(pid_t pid) { return pid < 0 ? EINVAL : CALL(get_pgid, pid).error; }
++} // namespace
++int Sysdeps<GetSchedparam>::operator()(void *, int *policy, struct sched_param *param) {
++	*policy = SCHED_OTHER;
++	param->sched_priority = 0;
++	return 0;
++}
++int Sysdeps<SetSchedparam>::operator()(void *, int policy, const struct sched_param *param) { return check_policy(policy, param); }
++int Sysdeps<GetScheduler>::operator()(pid_t pid, int *policy) {
++	*policy = SCHED_OTHER;
++	return check_process(pid);
++}
++int Sysdeps<SetScheduler>::operator()(pid_t pid, int policy, const struct sched_param *param) {
++	int e = check_process(pid);
++	return e ? e : check_policy(policy, param);
++}
++int Sysdeps<GetParam>::operator()(pid_t pid, struct sched_param *param) {
++	param->sched_priority = 0;
++	return check_process(pid);
++}
++int Sysdeps<SetParam>::operator()(pid_t pid, const struct sched_param *param) {
++	int e = check_process(pid);
++	return e ? e : check_policy(SCHED_OTHER, param);
++}
++int Sysdeps<GetMaxPriority>::operator()(int policy, int *out) {
++	*out = policy == SCHED_OTHER ? 0 : 99;
++	return policy == SCHED_OTHER || policy == SCHED_FIFO || policy == SCHED_RR ? 0 : EINVAL;
++}
++int Sysdeps<GetMinPriority>::operator()(int policy, int *out) {
++	*out = policy == SCHED_OTHER ? 0 : 1;
++	return policy == SCHED_OTHER || policy == SCHED_FIFO || policy == SCHED_RR ? 0 : EINVAL;
++}
++
++// ---------------------------------------------------------------- terminals
++
++int Sysdeps<Ttyname>::operator()(int fd, char *buf, size_t size) { return CALL(ttyname, fd, buf, size).error; }
++int Sysdeps<Tcgetattr>::operator()(int fd, struct termios *attr) { return CALL(tcgetattr, fd, attr).error; }
++int Sysdeps<Tcsetattr>::operator()(int fd, int when, const struct termios *attr) { return CALL(tcsetattr, fd, when, attr).error; }
++// (There are no lines to send breaks on.)
++int Sysdeps<Tcsendbreak>::operator()(int fd, int) { return CALL(tcflow, fd, TCOON).error; }
++int Sysdeps<Tcflow>::operator()(int fd, int action) { return CALL(tcflow, fd, action).error; }
++int Sysdeps<Tcflush>::operator()(int fd, int queue) { return CALL(tcflush, fd, queue).error; }
++int Sysdeps<Tcdrain>::operator()(int fd) { return CP_CALL(tcdrain, fd).error; }
++int Sysdeps<Tcgetwinsize>::operator()(int fd, struct winsize *size) { return CALL(tcgetwinsize, fd, size).error; }
++int Sysdeps<Tcsetwinsize>::operator()(int fd, const struct winsize *size) { return CALL(tcsetwinsize, fd, size).error; }
++int Sysdeps<Tcgetsid>::operator()(int fd, pid_t *sid) { return CALL(tcgetsid, fd).to(sid); }
++int Sysdeps<Tcgetpgrp>::operator()(int fd, pid_t *pgrp) { return CALL(tcgetpgrp, fd).to(pgrp); }
++int Sysdeps<Tcsetpgrp>::operator()(int fd, pid_t pgrp) { return CALL(tcsetpgrp, fd, pgrp).error; }
++int Sysdeps<Openpt>::operator()(int flags, int *fd) { return CALL(posix_openpt, flags).to(fd); }
++int Sysdeps<Ptsname>::operator()(int fd, char *buffer, size_t length) { return CALL(ptsname, fd, buffer, length).error; }
++int Sysdeps<Unlockpt>::operator()(int fd) { return CALL(unlockpt, fd).error; }
++
++// No call: what programs use it for where POSIX has functions.
 +int Sysdeps<Ioctl>::operator()(int fd, unsigned long request, void *arg, int *result) {
-+	auto ret = do_syscall(SYS_ioctl, fd, request, arg);
-+	if (int e = sc_error(ret); e)
-+		return e;
 +	if (result)
-+		*result = sc_int_result<unsigned long>(ret);
-+	return 0;
++		*result = 0;
++	switch (request) {
++		case TIOCGWINSZ: return CALL(tcgetwinsize, fd, arg).error;
++		case TIOCSWINSZ: return CALL(tcsetwinsize, fd, arg).error;
++		case TIOCGPGRP: return CALL(tcgetpgrp, fd).to(static_cast<pid_t *>(arg));
++		case TIOCSPGRP: return CALL(tcsetpgrp, fd, *static_cast<pid_t *>(arg)).error;
++		case TIOCGSID: return CALL(tcgetsid, fd).to(static_cast<pid_t *>(arg));
++		case TIOCSCTTY: return CALL(tcsetctty, fd).error;
++		case TIOCNOTTY: return CALL(tcsetctty, -1).error;
++		case FIONREAD: return CALL(available, fd).to(static_cast<int *>(arg));
++		case SIOCATMARK: return CALL(sockatmark, fd).to(static_cast<int *>(arg));
++		case FIOCLEX: return CALL(fcntl, fd, F_SETFD, FD_CLOEXEC).error;
++		case FIONCLEX: return CALL(fcntl, fd, F_SETFD, 0).error;
++		case FIONBIO: {
++			auto r = CALL(fcntl, fd, F_GETFL);
++			if (r.error)
++				return r.error;
++			return CALL(fcntl, fd, F_SETFL, *static_cast<int *>(arg) ? r.value | O_NONBLOCK : r.value & ~O_NONBLOCK).error;
++		}
++	}
++	return ENOTTY;
 +}
 +
++// ---------------------------------------------------------------- sockets
++
++int Sysdeps<Socket>::operator()(int domain, int type, int protocol, int *fd) { return CALL(socket, domain, type, protocol).to(fd); }
++int Sysdeps<Socketpair>::operator()(int domain, int type, int protocol, int *fds) { return CALL(socketpair, domain, type, protocol, fds).error; }
++int Sysdeps<MsgSend>::operator()(int fd, const struct msghdr *msg, int flags, ssize_t *n) { return CP_CALL(sendmsg, fd, msg, flags).to(n); }
++int Sysdeps<MsgRecv>::operator()(int fd, struct msghdr *msg, int flags, ssize_t *n) { return CP_CALL(recvmsg, fd, msg, flags).to(n); }
++int Sysdeps<Sendto>::operator()(int fd, const void *buffer, size_t size, int flags, const sockaddr *addr, socklen_t length, ssize_t *n) {
++	return CP_CALL(sendto, fd, buffer, size, flags, addr, length).to(n);
++}
++int Sysdeps<Recvfrom>::operator()(int fd, void *buffer, size_t size, int flags, struct sockaddr *addr, socklen_t *length, ssize_t *n) {
++	return CP_CALL(recvfrom, fd, buffer, size, flags, addr, length).to(n);
++}
++int Sysdeps<Listen>::operator()(int fd, int backlog) { return CALL(listen, fd, backlog).error; }
++int Sysdeps<Accept>::operator()(int fd, int *newfd, struct sockaddr *addr, socklen_t *length, int flags) {
++	return CP_CALL(accept, fd, addr, length, flags).to(newfd);
++}
++int Sysdeps<Bind>::operator()(int fd, const struct sockaddr *addr, socklen_t length) { return CALL(bind, fd, addr, length).error; }
++int Sysdeps<Connect>::operator()(int fd, const struct sockaddr *addr, socklen_t length) { return CP_CALL(connect, fd, addr, length).error; }
++int Sysdeps<Sockname>::operator()(int fd, struct sockaddr *addr, socklen_t max, socklen_t *actual) {
++	auto r = CALL(getsockname, fd, addr, &max);
++	*actual = max;
++	return r.error;
++}
++int Sysdeps<Peername>::operator()(int fd, struct sockaddr *addr, socklen_t max, socklen_t *actual) {
++	auto r = CALL(getpeername, fd, addr, &max);
++	*actual = max;
++	return r.error;
++}
 +int Sysdeps<GetSockopt>::operator()(int fd, int layer, int number, void *__restrict buffer, socklen_t *__restrict size) {
-+	auto ret = do_syscall(SYS_getsockopt, fd, layer, number, buffer, size, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	return CALL(getsockopt, fd, layer, number, buffer, size).error;
 +}
-+
 +int Sysdeps<SetSockopt>::operator()(int fd, int layer, int number, const void *buffer, socklen_t size) {
-+	int64_t ktimeval[2];
-+	if (layer == SOL_SOCKET && (number == SO_RCVTIMEO || number == SO_SNDTIMEO)) {
-+		if (size < sizeof(timeval))
-+			return EINVAL;
-+		if (!buffer)
-+			return EFAULT;
-+		auto tv = reinterpret_cast<const timeval *>(buffer);
-+		ktimeval[0] = tv->tv_sec;
-+		ktimeval[1] = tv->tv_usec;
-+		buffer = &ktimeval;
-+	}
-+
-+	auto ret = do_syscall(SYS_setsockopt, fd, layer, number, buffer, size, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++	return CALL(setsockopt, fd, layer, number, buffer, size).error;
 +}
++int Sysdeps<Shutdown>::operator()(int fd, int how) { return CALL(shutdown, fd, how).error; }
++int Sysdeps<Sockatmark>::operator()(int fd, int *out) { return CALL(sockatmark, fd).to(out); }
 +
-+int Sysdeps<Shutdown>::operator()(int sockfd, int how) {
-+	auto ret = do_syscall(SYS_shutdown, sockfd, how);
-+	if (int e = sc_error(ret); e) {
-+		return e;
-+	}
-+	return 0;
++namespace {
++constexpr int max_interfaces = 32;
++/** What interfaces there are; how many. */
++int interfaces(struct tsos_interface *list) {
++	auto r = CALL(interfaces, list, max_interfaces);
++	return r.error ? 0 : r.value < max_interfaces ? r.value : max_interfaces;
 +}
-+
-+int Sysdeps<Sockatmark>::operator()(int sockfd, int *out) {
-+	auto ret = do_syscall(SYS_ioctl, sockfd, SIOCATMARK, out);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
++} // namespace
 +
 +int Sysdeps<IfIndextoname>::operator()(unsigned int index, char *name) {
-+	int fd = 0;
-+	if (int e = sysdep<Socket>(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, &fd); e)
-+		return e;
-+
-+	struct ifreq ifr;
-+	ifr.ifr_ifindex = index;
-+	int e = sysdep<Ioctl>(fd, SIOCGIFNAME, &ifr, nullptr);
-+	sysdep<Close>(fd);
-+	if (e)
-+		return e == ENODEV ? ENXIO : e;
-+
-+	strncpy(name, ifr.ifr_name, IF_NAMESIZE);
-+	return 0;
++	struct tsos_interface list[max_interfaces];
++	int n = interfaces(list);
++	for (int i = 0; i < n; i++) {
++		if (list[i].index != index)
++			continue;
++		strcpy(name, list[i].name);
++		return 0;
++	}
++	return ENXIO;
 +}
 +
 +int Sysdeps<IfNametoindex>::operator()(const char *name, unsigned int *ret) {
-+	int fd = 0;
-+	if (int e = sysdep<Socket>(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, &fd); e)
-+		return e;
-+
-+	struct ifreq ifr;
-+	strncpy(ifr.ifr_name, name, sizeof ifr.ifr_name);
-+	int e = sysdep<Ioctl>(fd, SIOCGIFINDEX, &ifr, nullptr);
-+	sysdep<Close>(fd);
-+	if (e)
-+		return e;
-+
-+	*ret = ifr.ifr_ifindex;
-+	return 0;
++	struct tsos_interface list[max_interfaces];
++	int n = interfaces(list);
++	for (int i = 0; i < n; i++) {
++		if (strcmp(list[i].name, name))
++			continue;
++		*ret = list[i].index;
++		return 0;
++	}
++	return ENODEV;
 +}
 +
-+#if !defined(MLIBC_BUILDING_RTLD)
-+// (Interfaces are numbered from 1 on, without gaps.)
 +int Sysdeps<IfNameindex>::operator()(struct if_nameindex **out) {
-+	char name[IF_NAMESIZE];
-+	unsigned int n = 0;
-+	while (!sysdep<IfIndextoname>(n + 1, name))
-+		n++;
-+
-+	auto list = reinterpret_cast<struct if_nameindex *>(getAllocator().allocate((n + 1) * sizeof(struct if_nameindex)));
-+	if (!list)
++	struct tsos_interface list[max_interfaces];
++	int n = interfaces(list);
++	auto names = reinterpret_cast<struct if_nameindex *>(getAllocator().allocate((n + 1) * sizeof(struct if_nameindex)));
++	if (!names)
 +		return ENOBUFS;
-+	memset(list, 0, (n + 1) * sizeof(struct if_nameindex));
-+	for (unsigned int i = 0; i < n && !sysdep<IfIndextoname>(i + 1, name); i++) {
-+		list[i].if_index = i + 1;
-+		list[i].if_name = strndup(name, IF_NAMESIZE);
-+	}
-+	*out = list;
++	for (int i = 0; i < n; i++)
++		names[i] = {.if_index = list[i].index, .if_name = strdup(list[i].name)};
++	names[n] = {};
++	*out = names;
 +	return 0;
 +}
 +
@@ -2910,242 +2541,62 @@ index 0000000..bcc9016
 +		getAllocator().free(i->if_name);
 +	getAllocator().free(list);
 +}
-+#endif // !defined(MLIBC_BUILDING_RTLD)
++
++int Sysdeps<InetConfigured>::operator()(bool *ipv4, bool *ipv6) {
++	*ipv4 = true;
++	*ipv6 = false;
++	return 0;
++}
++
++// ---------------------------------------------------------------- signals
 +
 +int Sysdeps<Sigtimedwait>::operator()(const sigset_t *__restrict set, siginfo_t *__restrict info, const struct timespec *__restrict timeout, int *out_signal) {
-+	auto ret = do_cp_syscall(SYS_rt_sigtimedwait, set, info, timeout, NSIG / 8);
-+
-+	if (int e = sc_error(ret); e)
-+		return e;
-+
-+	*out_signal = sc_int_result<int>(ret);
-+
-+	return 0;
++	if (timeout && !valid(*timeout))
++		return EINVAL;
++	return CP_CALL(sigwait, set->__sig[0], info, timeout_ns(timeout)).to(out_signal);
 +}
-+
-+int Sysdeps<Accept>::operator()(int fd, int *newfd, struct sockaddr *addr_ptr, socklen_t *addr_length, int flags) {
-+	auto ret = do_cp_syscall(SYS_accept4, fd, addr_ptr, addr_length, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*newfd = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Bind>::operator()(int fd, const struct sockaddr *addr_ptr, socklen_t addr_length) {
-+	auto ret = do_syscall(SYS_bind, fd, addr_ptr, addr_length, 0, 0, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Connect>::operator()(int sockfd, const struct sockaddr *addr, socklen_t addrlen) {
-+	auto ret = do_cp_syscall(SYS_connect, sockfd, addr, addrlen);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Sockname>::operator()(int fd, struct sockaddr *addr_ptr, socklen_t max_addr_length,
-+		socklen_t *actual_length) {
-+	auto ret = do_syscall(SYS_getsockname, fd, addr_ptr, &max_addr_length);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*actual_length = max_addr_length;
-+	return 0;
-+}
-+
-+int Sysdeps<Peername>::operator()(int fd, struct sockaddr *addr_ptr, socklen_t max_addr_length,
-+		socklen_t *actual_length) {
-+	auto ret = do_syscall(SYS_getpeername, fd, addr_ptr, &max_addr_length);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*actual_length = max_addr_length;
-+	return 0;
-+}
-+
-+int Sysdeps<GetHostname>::operator()(char *buf, size_t bufsize) {
-+	struct utsname uname_buf;
-+	if (auto e = sysdep<Uname>(&uname_buf); e)
-+		return e;
-+
-+	auto node_len = strlen(uname_buf.nodename);
-+	if (node_len >= bufsize)
-+		return ENAMETOOLONG;
-+
-+	memcpy(buf, uname_buf.nodename, node_len);
-+	buf[node_len] = '\0';
-+	return 0;
-+}
-+
-+int Sysdeps<SetHostname>::operator()(const char *buffer, size_t bufsize) {
-+	auto ret = do_syscall(SYS_sethostname, buffer, bufsize);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Mkfifoat>::operator()(int dirfd, const char *path, mode_t mode) {
-+	return sysdep<Mknodat>(dirfd, path, mode | S_IFIFO, 0);
-+}
-+
-+int Sysdeps<GetEntropy>::operator()(void *buffer, size_t length) {
-+	auto ret = do_syscall(SYS_getrandom, buffer, length, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Mknodat>::operator()(int dirfd, const char *path, int mode, int dev) {
-+	auto ret = do_syscall(SYS_mknodat, dirfd, path, mode, dev);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Umask>::operator()(mode_t mode, mode_t *old) {
-+	auto ret = do_syscall(SYS_umask, mode);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*old = sc_int_result<mode_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Fchownat>::operator()(int dirfd, const char *pathname, uid_t owner, gid_t group, int flags) {
-+	auto ret = do_cp_syscall(SYS_fchownat, dirfd, pathname, owner, group, flags);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Sigaltstack>::operator()(const stack_t *ss, stack_t *oss) {
-+	auto ret = do_syscall(SYS_sigaltstack, ss, oss);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Sigsuspend>::operator()(const sigset_t *set) {
-+	auto ret = do_cp_syscall(SYS_rt_sigsuspend, set, NSIG / 8);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
++int Sysdeps<Sigaltstack>::operator()(const stack_t *ss, stack_t *oss) { return CALL(sigaltstack, ss, oss).error; }
++int Sysdeps<Sigsuspend>::operator()(const sigset_t *set) { return CP_CALL(sigsuspend, set->__sig[0]).error; }
 +int Sysdeps<Sigpending>::operator()(sigset_t *set) {
-+	auto ret = do_syscall(SYS_rt_sigpending, set, NSIG / 8);
-+	if (int e = sc_error(ret); e)
-+		return e;
++	set->__sig[0] = CALL(sigpending).value;
 +	return 0;
 +}
++int Sysdeps<Sigqueue>::operator()(pid_t pid, int sig, const union sigval val) { return CALL(sigqueue, pid, sig, val.sival_ptr).error; }
++int Sysdeps<Pause>::operator()() { return CP_CALL(sigsuspend, CALL(sigmask, 0, 0).value).error; }
 +
-+int Sysdeps<Sigqueue>::operator()(pid_t pid, int sig, const union sigval val) {
-+	siginfo_t si;
-+	memset(&si, 0, sizeof(si));
-+	si.si_signo = sig;
-+	si.si_code = SI_QUEUE;
-+	si.si_value = val;
-+	si.si_uid = Sysdeps<GetUid>::operator()();
-+	si.si_pid = Sysdeps<GetPid>::operator()();
++// ---------------------------------------------------------------- memory
 +
-+	auto ret = do_syscall(SYS_rt_sigqueueinfo, pid, sig, &si);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
++int Sysdeps<Msync>::operator()(void *addr, size_t length, int flags) { return CP_CALL(msync, addr, length, flags).error; }
++// Memory is memory here: it's never anywhere else.
++int Sysdeps<Mlock>::operator()(const void *, size_t) { return 0; }
++int Sysdeps<Munlock>::operator()(const void *, size_t) { return 0; }
++int Sysdeps<Mlockall>::operator()(int flags) { return flags && !(flags & ~(MCL_CURRENT | MCL_FUTURE)) ? 0 : EINVAL; }
++int Sysdeps<Munlockall>::operator()() { return 0; }
++// (Hints.)
++int Sysdeps<PosixMadvise>::operator()(void *, size_t, int advice) { return advice >= POSIX_MADV_NORMAL && advice <= POSIX_MADV_DONTNEED ? 0 : EINVAL; }
++int Sysdeps<ShmOpen>::operator()(const char *name, int flags, mode_t mode, int *fd) { return CALL(shm_open, name, flags, mode).to(fd); }
++int Sysdeps<ShmUnlink>::operator()(const char *name) { return CALL(shm_unlink, name).error; }
++
++// ---------------------------------------------------------------- time
++
++int Sysdeps<SetItimer>::operator()(int which, const struct itimerval *value, struct itimerval *old) {
++	if (which != ITIMER_REAL)
++		return EINVAL;
++	long was[2]{};
++	auto r = value ? CALL(alarm, to_ns(value->it_value), to_ns(value->it_interval), was) : CALL(alarm, 0, 0, was);
++	if (!r.error && old)
++		*old = {.it_interval = to_timeval(was[1]), .it_value = to_timeval(was[0])};
++	return r.error;
 +}
 +
-+int Sysdeps<SetGroups>::operator()(size_t size, const gid_t *list) {
-+	auto ret = do_syscall(SYS_setgroups, size, list);
-+	if(int e = sc_error(ret); e) {
-+		return e;
-+	}
-+	return 0;
++int Sysdeps<GetItimer>::operator()(int which, struct itimerval *value) {
++	if (which != ITIMER_REAL)
++		return EINVAL;
++	long is[2]{};
++	auto r = CALL(alarm, -1, 0, is);
++	*value = {.it_interval = to_timeval(is[1]), .it_value = to_timeval(is[0])};
++	return r.error;
 +}
-+
-+int Sysdeps<MemfdCreate>::operator()(const char *name, int flags, int *fd) {
-+	auto ret = do_syscall(SYS_memfd_create, name, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*fd = sc_int_result<int>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<Madvise>::operator()(void *addr, size_t length, int advice) {
-+	auto ret = do_syscall(SYS_madvise, addr, length, advice);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<PosixMadvise>::operator()(void *, size_t, int advice) {
-+	switch (advice) {
-+		case POSIX_MADV_NORMAL:
-+		case POSIX_MADV_RANDOM:
-+		case POSIX_MADV_SEQUENTIAL:
-+		case POSIX_MADV_WILLNEED:
-+		case POSIX_MADV_DONTNEED:
-+			// Hints, and ones the kernel has no use for.
-+			return 0;
-+		default:
-+			return EINVAL;
-+	}
-+}
-+
-+int Sysdeps<Msync>::operator()(void *addr, size_t length, int flags) {
-+	auto ret = do_cp_syscall(SYS_msync, addr, length, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Mlock>::operator()(const void *addr, size_t length) {
-+	auto ret = do_syscall(SYS_mlock, addr, length);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Munlock>::operator()(const void *addr, size_t length) {
-+	auto ret = do_syscall(SYS_munlock, addr, length);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Mlockall>::operator()(int flags) {
-+	auto ret = do_syscall(SYS_mlockall, flags);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Munlockall>::operator()() {
-+	auto ret = do_syscall(SYS_munlockall);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Fexecve>::operator()(int fd, char *const argv[], char *const envp[]) {
-+	auto ret = do_syscall(SYS_execveat, fd, "", argv, envp, AT_EMPTY_PATH);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetItimer>::operator()(int which, const struct itimerval *new_value, struct itimerval *old_value) {
-+	auto ret = do_syscall(SYS_setitimer, which, new_value, old_value);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+/* Linux' uapi does some weird union stuff in place of `sigev_tid`, which we conveniently ignore */
-+struct linux_uapi_sigevent {
-+	union sigval sigev_value;
-+	int sigev_signo;
-+	int sigev_notify;
-+	int sigev_tid;
-+};
 +
 +namespace {
 +
@@ -3194,26 +2645,19 @@ index 0000000..bcc9016
 +} // namespace
 +
 +int Sysdeps<TimerCreate>::operator()(clockid_t clk, struct sigevent *__restrict evp, timer_t *__restrict res) {
-+	struct linux_uapi_sigevent ksev;
-+	struct linux_uapi_sigevent *ksevp = nullptr;
++	struct timer_notify notify;
++	struct timer_notify *notifyp = nullptr;
 +	int timer_id;
 +
 +	switch(evp ? evp->sigev_notify : SIGEV_SIGNAL) {
 +		case SIGEV_NONE:
-+		case SIGEV_SIGNAL:
-+		case SIGEV_THREAD_ID: {
++		case SIGEV_SIGNAL: {
 +			if(evp) {
-+				ksev.sigev_value = evp->sigev_value;
-+				ksev.sigev_signo = evp->sigev_signo;
-+				ksev.sigev_notify = evp->sigev_notify;
-+				ksev.sigev_tid = (evp && evp->sigev_notify == SIGEV_THREAD_ID) ? evp->sigev_notify_thread_id : 0;
-+				ksevp = &ksev;
++				notify = {.notify = evp->sigev_notify, .signo = evp->sigev_signo, .thread = 0, .value = (long) evp->sigev_value.sival_ptr};
++				notifyp = &notify;
 +			}
-+
-+			auto ret = do_syscall(SYS_timer_create, clk, ksevp, &timer_id);
-+			if (int e = sc_error(ret); e) {
++			if (int e = CALL(timer_create, clk, notifyp).to(&timer_id); e)
 +				return e;
-+			}
 +			*res = (void *) (intptr_t) timer_id;
 +			break;
 +		}
@@ -3246,36 +2690,25 @@ index 0000000..bcc9016
 +			PosixTimerContext context{};
 +			context.sigev = evp;
 +
-+			// mask for all signals except the libc-reserved RT signal range
-+			sigset_t mask = {
-+					0xFFFF'FFFC'7FFF'FFFF
-+			};
-+			// but also mask SIGTIMER
-+			sigaddset(&mask, SIGTIMER);
-+			sigset_t original_set;
-+			do_syscall(SYS_rt_sigprocmask, SIG_BLOCK, &mask, &original_set, _NSIG / 8);
++			// The new thread takes no signals but the one pthread_cancel sends.
++			sigset_t mask, original_set;
++			sigfillset(&mask);
++			sigdelset(&mask, SIGCANCEL);
++			sysdep<Sigprocmask>(SIG_BLOCK, &mask, &original_set);
 +
 +			pthread_t pthread;
 +			ret = pthread_create(&pthread, &attr, timer_setup, &context);
 +
 +			// restore previous signal mask
-+			do_syscall(SYS_rt_sigprocmask, SIG_SETMASK, &original_set, 0, _NSIG / 8);
++			sysdep<Sigprocmask>(SIG_SETMASK, &original_set, nullptr);
 +
 +			if(ret)
 +				return ret;
 +
 +			auto tid = reinterpret_cast<Tcb*>(pthread)->tid;
 +
-+			linux_uapi_sigevent sigev{
-+				.sigev_value = { .sival_ptr = nullptr },
-+				.sigev_signo = SIGTIMER,
-+				.sigev_notify = SIGEV_THREAD_ID,
-+				.sigev_tid = tid,
-+			};
-+			ksevp = &sigev;
-+
-+			auto syscallret = do_syscall(SYS_timer_create, clk, ksevp, &timer_id);
-+			if (int e = sc_error(syscallret); e) {
++			notify = {.notify = SIGEV_SIGNAL, .signo = SIGTIMER, .thread = tid, .value = 0};
++			if (int e = CALL(timer_create, clk, &notify).to(&timer_id); e) {
 +				pthread_cancel(pthread);
 +				__atomic_store_n(&context.setupSem, 1, __ATOMIC_RELEASE);
 +				return e;
@@ -3297,140 +2730,59 @@ index 0000000..bcc9016
 +}
 +
 +int Sysdeps<TimerSettime>::operator()(timer_t t, int flags, const struct itimerspec *__restrict val, struct itimerspec *__restrict old) {
-+	auto ret = do_syscall(SYS_timer_settime, t, flags, val, old);
-+	if (int e = sc_error(ret); e) {
-+		return e;
-+	}
-+	return 0;
++	if (!valid(val->it_value) || !valid(val->it_interval))
++		return EINVAL;
++	long was[2]{};
++	auto r = CALL(timer_set, t, flags, to_ns(val->it_value), to_ns(val->it_interval), was);
++	if (!r.error && old)
++		*old = {.it_interval = to_timespec(was[1]), .it_value = to_timespec(was[0])};
++	return r.error;
 +}
 +
 +int Sysdeps<TimerGettime>::operator()(timer_t t, struct itimerspec *val) {
-+	auto ret = do_syscall(SYS_timer_gettime, t, val);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+
-+	return 0;
++	long is[2]{};
++	auto r = CALL(timer_get, t, is);
++	if (!r.error)
++		*val = {.it_interval = to_timespec(is[1]), .it_value = to_timespec(is[0])};
++	return r.error;
 +}
 +
-+int Sysdeps<TimerDelete>::operator()(timer_t t) {
-+	__ensure((intptr_t) t >= 0);
-+	auto ret = do_syscall(SYS_timer_delete, t);
-+	if (int e = sc_error(ret); e) {
-+		return e;
-+	}
-+	return 0;
-+}
-+
-+int Sysdeps<TimerGetoverrun>::operator()(timer_t t, int *out) {
-+	auto ret = do_syscall(SYS_timer_getoverrun, t);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+
-+	*out = sc_int_result<int>(ret);
-+	return 0;
-+}
++int Sysdeps<TimerDelete>::operator()(timer_t t) { return CALL(timer_delete, t).error; }
++int Sysdeps<TimerGetoverrun>::operator()(timer_t t, int *out) { return CALL(timer_overrun, t).to(out); }
 +
 +int Sysdeps<Times>::operator()(struct tms *tms, clock_t *out) {
-+	auto ret = do_syscall(SYS_times, tms);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	*out = sc_int_result<long>(ret);
++	// Hundredths of a second, as _SC_CLK_TCK says.
++	constexpr long tick = second / 100;
++	struct rusage self, children;
++	CALL(get_rusage, RUSAGE_SELF, &self);
++	CALL(get_rusage, RUSAGE_CHILDREN, &children);
++	if (tms)
++		*tms = {
++			.tms_utime = to_ns(self.ru_utime) / tick,
++			.tms_stime = to_ns(self.ru_stime) / tick,
++			.tms_cutime = to_ns(children.ru_utime) / tick,
++			.tms_cstime = to_ns(children.ru_stime) / tick,
++		};
++	*out = CALL(clock_get, CLOCK_MONOTONIC).value / tick;
 +	return 0;
 +}
 +
-+int Sysdeps<Uname>::operator()(struct utsname *buf) {
-+	auto ret = do_syscall(SYS_uname, buf);
-+	if (int e = sc_error(ret); e)
-+		return e;
++// ---------------------------------------------------------------- the system
++
++int Sysdeps<Uname>::operator()(struct utsname *buf) { return CALL(uname, buf).error; }
++
++int Sysdeps<GetHostname>::operator()(char *buf, size_t bufsize) {
++	struct utsname name;
++	CALL(uname, &name);
++	auto n = strlen(name.nodename);
++	if (n >= bufsize)
++		return ENAMETOOLONG;
++	memcpy(buf, name.nodename, n + 1);
 +	return 0;
 +}
 +
-+int Sysdeps<Pause>::operator()() {
-+	auto ret = do_cp_syscall(SYS_ppoll, 0, 0, 0, 0);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return EINTR;
-+}
-+
-+int Sysdeps<SetResuid>::operator()(uid_t ruid, uid_t euid, uid_t suid) {
-+	auto ret = do_syscall(SYS_setresuid, ruid, euid, suid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetResgid>::operator()(gid_t rgid, gid_t egid, gid_t sgid) {
-+	auto ret = do_syscall(SYS_setresgid, rgid, egid, sgid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetResuid>::operator()(uid_t *ruid, uid_t *euid, uid_t *suid) {
-+	auto ret = do_syscall(SYS_getresuid, ruid, euid, suid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<GetResgid>::operator()(gid_t *rgid, gid_t *egid, gid_t *sgid) {
-+	auto ret = do_syscall(SYS_getresgid, rgid, egid, sgid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetReuid>::operator()(uid_t ruid, uid_t euid) {
-+	auto ret = do_syscall(SYS_setreuid, ruid, euid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<SetRegid>::operator()(gid_t rgid, gid_t egid) {
-+	auto ret = do_syscall(SYS_setregid, rgid, egid);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<Ptsname>::operator()(int fd, char *buffer, size_t length) {
-+	int index;
-+	if(int e = sysdep<Ioctl>(fd, TIOCGPTN, &index, nullptr); e)
-+		return e;
-+	if((size_t)snprintf(buffer, length, "/dev/pts/%d", index) >= length) {
-+		return ERANGE;
-+	}
-+	return 0;
-+}
-+
-+int Sysdeps<Unlockpt>::operator()(int fd) {
-+	int unlock = 0;
-+
-+	if(int e = sysdep<Ioctl>(fd, TIOCSPTLCK, &unlock, nullptr); e)
-+		return e;
-+
-+	return 0;
-+}
-+
-+int Sysdeps<Waitid>::operator()(idtype_t idtype, id_t id, siginfo_t *info, int options) {
-+	auto ret = do_syscall(SYS_waitid, idtype, id, info, options, 0);
-+	if(int e = sc_error(ret); e)
-+		return e;
-+	return sc_int_result<int>(ret);
-+}
-+
-+// ---------------------------------------------------------------- TypeScriptOS's own
-+
-+// A hint, and one the kernel has no use for.
-+int Sysdeps<Fadvise>::operator()(int, off_t, off_t, int) { return 0; }
-+
-+int Sysdeps<GetItimer>::operator()(int which, struct itimerval *value) {
-+	auto ret = do_syscall(SYS_getitimer, which, value);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
++int Sysdeps<SetHostname>::operator()(const char *buffer, size_t size) { return CALL(sethostname, buffer, size).error; }
++int Sysdeps<GetEntropy>::operator()(void *buffer, size_t length) { return CALL(getentropy, buffer, length).error; }
 +
 +int Sysdeps<GetLoginR>::operator()(char *name, size_t name_len) {
 +	// There is no login record; the environment is the next best thing.
@@ -3443,106 +2795,38 @@ index 0000000..bcc9016
 +	return 0;
 +}
 +
-+// Names are for debuggers, which there are none of, but the kernel keeps the caller's.
-+int Sysdeps<ThreadSetname>::operator()(void *tcb, const char *name) {
-+	if (strlen(name) > 15)
-+		return ERANGE;
-+	if (tcb != get_current_tcb())
-+		return 0;
-+	auto ret = do_syscall(SYS_prctl, 15 /* PR_SET_NAME */, name);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+int Sysdeps<ThreadGetname>::operator()(void *tcb, char *name, size_t size) {
-+	char buffer[16]{};
-+	if (size < sizeof(buffer))
-+		return ERANGE;
-+	if (tcb == get_current_tcb()) {
-+		auto ret = do_syscall(SYS_prctl, 16 /* PR_GET_NAME */, buffer);
-+		if (int e = sc_error(ret); e)
-+			return e;
-+	}
-+	memcpy(name, buffer, sizeof(buffer));
-+	return 0;
-+}
-+
-+namespace {
-+
-+// The kernel's struct sysinfo, as the Linux option's <sys/sysinfo.h> has it.
-+struct ksysinfo {
-+	long uptime;
-+	unsigned long loads[3];
-+	unsigned long totalram;
-+	unsigned long freeram;
-+	unsigned long sharedram;
-+	unsigned long bufferram;
-+	unsigned long totalswap;
-+	unsigned long freeswap;
-+	unsigned short procs;
-+	unsigned long totalhigh;
-+	unsigned long freehigh;
-+	unsigned int mem_unit;
-+};
-+
-+} // namespace
-+
 +int Sysdeps<Sysconf>::operator()(int num, long *ret) {
++	auto limit_of = [&] (int resource) {
++		struct rlimit limit;
++		int e = sysdep<GetRlimit>(resource, &limit);
++		*ret = limit.rlim_cur == RLIM_INFINITY ? -1 : limit.rlim_cur;
++		return e;
++	};
++	struct tsos_system system;
 +	switch (num) {
-+		case _SC_OPEN_MAX: {
-+			struct rlimit limit;
-+			if (int e = sysdep<GetRlimit>(RLIMIT_NOFILE, &limit); e)
-+				return e;
-+			*ret = limit.rlim_cur == RLIM_INFINITY ? -1 : limit.rlim_cur;
-+			return 0;
-+		}
-+		case _SC_CHILD_MAX: {
-+			struct rlimit limit;
-+			if (int e = sysdep<GetRlimit>(RLIMIT_NPROC, &limit); e)
-+				return e;
-+			*ret = limit.rlim_cur == RLIM_INFINITY ? -1 : limit.rlim_cur;
-+			return 0;
-+		}
++		case _SC_OPEN_MAX: return limit_of(RLIMIT_NOFILE);
++		case _SC_CHILD_MAX: return limit_of(RLIMIT_NPROC);
 +		case _SC_CLK_TCK:
-+			*ret = 100; // times()'s, which the kernel counts in
++			*ret = 100; // Times's
 +			return 0;
 +		case _SC_MINSIGSTKSZ:
-+			*ret = MINSIGSTKSZ; // The frame, its vector state included, is smaller
++			*ret = MINSIGSTKSZ; // What a handler is entered with, vector state included, is smaller
 +			return 0;
 +		case _SC_SIGSTKSZ:
 +			*ret = SIGSTKSZ;
 +			return 0;
 +		case _SC_NPROCESSORS_CONF:
-+		case _SC_NPROCESSORS_ONLN: {
-+			unsigned long mask[16]{};
-+			auto res = do_syscall(SYS_sched_getaffinity, 0, sizeof(mask), mask);
-+			if (int e = sc_error(res); e)
-+				return e;
-+			*ret = 0;
-+			for (auto word : mask)
-+				*ret += __builtin_popcountl(word);
-+			return 0;
-+		}
++		case _SC_NPROCESSORS_ONLN:
 +		case _SC_PHYS_PAGES:
 +		case _SC_AVPHYS_PAGES: {
-+			ksysinfo info{};
-+			auto result = do_syscall(SYS_sysinfo, &info);
-+			if (int e = sc_error(result); e)
++			if (int e = CALL(system, &system).error; e)
 +				return e;
-+			unsigned long unit = info.mem_unit ? info.mem_unit : 1;
-+			*ret = (num == _SC_PHYS_PAGES ? info.totalram : info.freeram) * unit / page_size;
++			*ret = num == _SC_PHYS_PAGES ? system.memory / page_size : num == _SC_AVPHYS_PAGES ? system.memory_free / page_size : system.cpus;
 +			return 0;
 +		}
 +		default:
 +			return EINVAL;
 +	}
-+}
-+
-+int Sysdeps<InetConfigured>::operator()(bool *ipv4, bool *ipv6) {
-+	*ipv4 = true;
-+	*ipv6 = false;
-+	return 0;
 +}
 +
 +extern "C" uintptr_t *__dlapi_entrystack();
@@ -3563,54 +2847,42 @@ index 0000000..bcc9016
 +extern "C" const char __mlibc_syscall_end[1];
 +
 +int Sysdeps<BeforeCancellableSyscall>::operator()(ucontext_t *uct) {
-+	auto pc = reinterpret_cast<void *>(uct->uc_mcontext.gregs[REG_PC]);
-+	if (pc < __mlibc_syscall_begin || pc > __mlibc_syscall_end)
-+		return 0;
-+	return 1;
++	auto pc = reinterpret_cast<void *>(uct->uc_mcontext.__gregs[REG_PC]);
++	return pc >= __mlibc_syscall_begin && pc <= __mlibc_syscall_end;
 +}
 +
 +#endif // __MLIBC_POSIX_OPTION
-+
-+#if __MLIBC_LINUX_REBOOT_OPTION
-+
-+int Sysdeps<Reboot>::operator()(int cmd) {
-+	auto ret = do_syscall(SYS_reboot, 0xfee1dead, 672274793, cmd, nullptr);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	return 0;
-+}
-+
-+#endif // __MLIBC_LINUX_REBOOT_OPTION
-+
-+#if __MLIBC_BSD_OPTION
-+
-+int Sysdeps<Brk>::operator()(void **out) {
-+	auto ret = do_syscall(SYS_brk, 0);
-+	if(int e = sc_error(ret); e) {
-+		return e;
-+	}
-+
-+	*out = (void *) sc_int_result<uintptr_t>(ret);
-+	return 0;
-+}
-+
-+int Sysdeps<GetLoadavg>::operator()(double *samples) {
-+	ksysinfo info{};
-+	auto ret = do_syscall(SYS_sysinfo, &info);
-+	if (int e = sc_error(ret); e)
-+		return e;
-+	for (int i = 0; i < 3; i++)
-+		samples[i] = info.loads[i] / 65536.0;
-+	return 0;
-+}
-+
-+#endif // __MLIBC_BSD_OPTION
 +#endif // !MLIBC_BUILDING_RTLD
 +
 +} // namespace mlibc
+diff --git mlibc-workdir/sysdeps/tsos/generic/system.cpp mlibc-workdir/sysdeps/tsos/generic/system.cpp
+new file mode 100644
+index 0000000..560dac1
+--- /dev/null
++++ mlibc-workdir/sysdeps/tsos/generic/system.cpp
+@@ -0,0 +1,19 @@
++#include <errno.h>
++#include <tsos/system.h>
++
++#include "call.hpp"
++
++namespace {
++
++int result(mlibc::Result r) {
++	if(!r.error)
++		return r.value;
++	errno = r.error;
++	return -1;
++}
++
++} // namespace
++
++int tsos_get_system(struct tsos_system *system) { return result(CALL(system, system)); }
++int tsos_get_interfaces(struct tsos_interface *interfaces, int count) { return result(CALL(interfaces, interfaces, count)); }
++int tsos_power(int how) { return result(CALL(power, how)); }
 diff --git mlibc-workdir/sysdeps/tsos/generic/thread.cpp mlibc-workdir/sysdeps/tsos/generic/thread.cpp
 new file mode 100644
-index 0000000..9d893d2
+index 0000000..918eae8
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/generic/thread.cpp
 @@ -0,0 +1,61 @@
@@ -3624,7 +2896,7 @@ index 0000000..9d893d2
 +#include <errno.h>
 +
 +extern "C" void __mlibc_enter_thread(void *entry, void *user_arg) {
-+	// The linux kernel already sets the TCB in sys_clone().
++	// The kernel has set the thread pointer.
 +	auto tcb = mlibc::get_current_tcb();
 +
 +	// Wait until our parent sets up the TID.
@@ -3675,500 +2947,6 @@ index 0000000..9d893d2
 +}
 +
 +} // namespace mlibc
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/access.h mlibc-workdir/sysdeps/tsos/include/abi-bits/access.h
-new file mode 120000
-index 0000000..cb83931
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/access.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/access.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/aio.h mlibc-workdir/sysdeps/tsos/include/abi-bits/aio.h
-new file mode 120000
-index 0000000..79b4168
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/aio.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/aio.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/auxv.h mlibc-workdir/sysdeps/tsos/include/abi-bits/auxv.h
-new file mode 120000
-index 0000000..c43f878
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/auxv.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/auxv.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/blkcnt_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/blkcnt_t.h
-new file mode 120000
-index 0000000..0b0ec27
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/blkcnt_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/blkcnt_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/blksize_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/blksize_t.h
-new file mode 120000
-index 0000000..7dc8d7c
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/blksize_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/blksize_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/clockid_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/clockid_t.h
-new file mode 120000
-index 0000000..6a42da5
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/clockid_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/clockid_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/clone-flags.h mlibc-workdir/sysdeps/tsos/include/abi-bits/clone-flags.h
-new file mode 120000
-index 0000000..ed3dfd6
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/clone-flags.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/clone-flags.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/dev_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/dev_t.h
-new file mode 120000
-index 0000000..bca881e
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/dev_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/dev_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/errno.h mlibc-workdir/sysdeps/tsos/include/abi-bits/errno.h
-new file mode 120000
-index 0000000..6e507de
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/errno.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/errno.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/fcntl.h mlibc-workdir/sysdeps/tsos/include/abi-bits/fcntl.h
-new file mode 120000
-index 0000000..463e2c9
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/fcntl.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/fcntl.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/fd_set.h mlibc-workdir/sysdeps/tsos/include/abi-bits/fd_set.h
-new file mode 120000
-index 0000000..b43142c
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/fd_set.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/fd_set.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/fsblkcnt_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/fsblkcnt_t.h
-new file mode 120000
-index 0000000..898dfb2
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/fsblkcnt_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/fsblkcnt_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/fsfilcnt_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/fsfilcnt_t.h
-new file mode 120000
-index 0000000..791755c
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/fsfilcnt_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/fsfilcnt_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/gid_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/gid_t.h
-new file mode 120000
-index 0000000..abce6d6
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/gid_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/gid_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/in.h mlibc-workdir/sysdeps/tsos/include/abi-bits/in.h
-new file mode 120000
-index 0000000..418d1d5
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/in.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/in.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/ino_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/ino_t.h
-new file mode 120000
-index 0000000..4c20aca
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/ino_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/ino_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/ioctls.h mlibc-workdir/sysdeps/tsos/include/abi-bits/ioctls.h
-new file mode 120000
-index 0000000..ae2c938
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/ioctls.h
-@@ -0,0 +1 @@
-+../../../../abis/tsos/ioctls.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/ipc.h mlibc-workdir/sysdeps/tsos/include/abi-bits/ipc.h
-new file mode 120000
-index 0000000..2c7ffc4
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/ipc.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/ipc.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/limits.h mlibc-workdir/sysdeps/tsos/include/abi-bits/limits.h
-new file mode 120000
-index 0000000..6c88db2
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/limits.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/limits.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/mode_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/mode_t.h
-new file mode 120000
-index 0000000..5d78fdf
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/mode_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/mode_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/mqueue.h mlibc-workdir/sysdeps/tsos/include/abi-bits/mqueue.h
-new file mode 120000
-index 0000000..fa87b07
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/mqueue.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/mqueue.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/msg.h mlibc-workdir/sysdeps/tsos/include/abi-bits/msg.h
-new file mode 120000
-index 0000000..f402b49
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/msg.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/msg.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/nlink_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/nlink_t.h
-new file mode 120000
-index 0000000..bb3b625
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/nlink_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/nlink_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/pid_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/pid_t.h
-new file mode 120000
-index 0000000..baa90f6
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/pid_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/pid_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/poll.h mlibc-workdir/sysdeps/tsos/include/abi-bits/poll.h
-new file mode 120000
-index 0000000..8ea6a0a
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/poll.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/poll.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/random.h mlibc-workdir/sysdeps/tsos/include/abi-bits/random.h
-new file mode 120000
-index 0000000..ae4b000
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/random.h
-@@ -0,0 +1 @@
-+../../../../abis/tsos/random.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/reboot.h mlibc-workdir/sysdeps/tsos/include/abi-bits/reboot.h
-new file mode 120000
-index 0000000..77013a4
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/reboot.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/reboot.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/resource.h mlibc-workdir/sysdeps/tsos/include/abi-bits/resource.h
-new file mode 120000
-index 0000000..88d7402
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/resource.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/resource.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/riscv-hwprobe.h mlibc-workdir/sysdeps/tsos/include/abi-bits/riscv-hwprobe.h
-new file mode 120000
-index 0000000..e651325
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/riscv-hwprobe.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/riscv-hwprobe.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/rlim_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/rlim_t.h
-new file mode 120000
-index 0000000..e92eb5f
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/rlim_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/rlim_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/route.h mlibc-workdir/sysdeps/tsos/include/abi-bits/route.h
-new file mode 120000
-index 0000000..313ead6
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/route.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/route.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sa_family_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sa_family_t.h
-new file mode 120000
-index 0000000..a75e229
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sa_family_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sa_family_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sched_param.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sched_param.h
-new file mode 120000
-index 0000000..fa4eb2c
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sched_param.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sched_param.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/seek-whence.h mlibc-workdir/sysdeps/tsos/include/abi-bits/seek-whence.h
-new file mode 120000
-index 0000000..df7bccf
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/seek-whence.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/seek-whence.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sem.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sem.h
-new file mode 120000
-index 0000000..699d7af
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sem.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sem.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/shm.h mlibc-workdir/sysdeps/tsos/include/abi-bits/shm.h
-new file mode 120000
-index 0000000..067d8c4
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/shm.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/shm.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sig-limits.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sig-limits.h
-new file mode 120000
-index 0000000..f829738
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sig-limits.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sig-limits.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sigevent.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sigevent.h
-new file mode 120000
-index 0000000..83d069b
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sigevent.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sigevent.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/signal.h mlibc-workdir/sysdeps/tsos/include/abi-bits/signal.h
-new file mode 120000
-index 0000000..4dcb0b7
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/signal.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/signal.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sigset_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sigset_t.h
-new file mode 120000
-index 0000000..8b8e81e
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sigset_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sigset_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sigval.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sigval.h
-new file mode 120000
-index 0000000..ccd43a5
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sigval.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sigval.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/sockaddr_storage.h mlibc-workdir/sysdeps/tsos/include/abi-bits/sockaddr_storage.h
-new file mode 120000
-index 0000000..b374865
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/sockaddr_storage.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/sockaddr_storage.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/socket.h mlibc-workdir/sysdeps/tsos/include/abi-bits/socket.h
-new file mode 120000
-index 0000000..f1dc016
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/socket.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/socket.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/socklen_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/socklen_t.h
-new file mode 120000
-index 0000000..41f3b11
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/socklen_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/socklen_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/stat.h mlibc-workdir/sysdeps/tsos/include/abi-bits/stat.h
-new file mode 120000
-index 0000000..1f63b41
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/stat.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/stat.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/statvfs.h mlibc-workdir/sysdeps/tsos/include/abi-bits/statvfs.h
-new file mode 120000
-index 0000000..05590ce
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/statvfs.h
-@@ -0,0 +1 @@
-+../../../../abis/tsos/statvfs.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/suseconds_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/suseconds_t.h
-new file mode 120000
-index 0000000..9ed6597
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/suseconds_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/suseconds_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/termios.h mlibc-workdir/sysdeps/tsos/include/abi-bits/termios.h
-new file mode 120000
-index 0000000..ee8f0b0
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/termios.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/termios.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/time.h mlibc-workdir/sysdeps/tsos/include/abi-bits/time.h
-new file mode 120000
-index 0000000..2a02625
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/time.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/time.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/uid_t.h mlibc-workdir/sysdeps/tsos/include/abi-bits/uid_t.h
-new file mode 120000
-index 0000000..b306777
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/uid_t.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/uid_t.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/utmp-defines.h mlibc-workdir/sysdeps/tsos/include/abi-bits/utmp-defines.h
-new file mode 120000
-index 0000000..8617643
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/utmp-defines.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/utmp-defines.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/utmpx.h mlibc-workdir/sysdeps/tsos/include/abi-bits/utmpx.h
-new file mode 120000
-index 0000000..c6a2677
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/utmpx.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/utmpx.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/utsname.h mlibc-workdir/sysdeps/tsos/include/abi-bits/utsname.h
-new file mode 120000
-index 0000000..b285754
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/utsname.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/utsname.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/vm-flags.h mlibc-workdir/sysdeps/tsos/include/abi-bits/vm-flags.h
-new file mode 120000
-index 0000000..bbe258c
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/vm-flags.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/vm-flags.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/abi-bits/wait.h mlibc-workdir/sysdeps/tsos/include/abi-bits/wait.h
-new file mode 120000
-index 0000000..feb2840
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/abi-bits/wait.h
-@@ -0,0 +1 @@
-+../../../../abis/linux/wait.h
-\ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/asm/ioctls.h mlibc-workdir/sysdeps/tsos/include/asm/ioctls.h
-new file mode 100644
-index 0000000..7a98146
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/asm/ioctls.h
-@@ -0,0 +1,48 @@
-+#ifndef _ASM_IOCTLS_H
-+#define _ASM_IOCTLS_H
-+
-+/* asm-generic's (Linux's riscv64) numbers. */
-+#define TCGETS 0x5401
-+#define TCSETS 0x5402
-+#define TCSETSW 0x5403
-+#define TCSETSF 0x5404
-+#define TCSBRK 0x5409
-+#define TCXONC 0x540A
-+#define TCFLSH 0x540B
-+#define TIOCEXCL 0x540C
-+#define TIOCNXCL 0x540D
-+#define TIOCSCTTY 0x540E
-+#define TIOCGPGRP 0x540F
-+#define TIOCSPGRP 0x5410
-+#define TIOCOUTQ 0x5411
-+#define TIOCSTI 0x5412
-+#define TIOCGWINSZ 0x5413
-+#define TIOCSWINSZ 0x5414
-+#define FIONREAD 0x541B
-+#define TIOCINQ FIONREAD
-+#define TIOCPKT 0x5420
-+#define FIONBIO 0x5421
-+#define TIOCNOTTY 0x5422
-+#define TCSBRKP 0x5425
-+#define TIOCGSID 0x5429
-+#define TIOCGPTN 0x80045430
-+#define TIOCSPTLCK 0x40045431
-+#define FIONCLEX 0x5450
-+#define FIOCLEX 0x5451
-+#define FIOASYNC 0x5452
-+
-+#define SIOCATMARK 0x8905
-+#define SIOCGIFNAME 0x8910
-+#define SIOCGIFCONF 0x8912
-+#define SIOCGIFFLAGS 0x8913
-+#define SIOCGIFADDR 0x8915
-+#define SIOCGIFDSTADDR 0x8917
-+#define SIOCGIFBRDADDR 0x8919
-+#define SIOCGIFNETMASK 0x891B
-+#define SIOCGIFMETRIC 0x891D
-+#define SIOCGIFMTU 0x8921
-+#define SIOCGIFHWADDR 0x8927
-+#define SIOCGIFINDEX 0x8933
-+#define SIOCGIFTXQLEN 0x8942
-+
-+#endif /* _ASM_IOCTLS_H */
 diff --git mlibc-workdir/sysdeps/tsos/include/ifaddrs.h mlibc-workdir/sysdeps/tsos/include/ifaddrs.h
 new file mode 120000
 index 0000000..4118dc7
@@ -4187,10 +2965,10 @@ index 0000000..1821ab1
 \ No newline at end of file
 diff --git mlibc-workdir/sysdeps/tsos/include/mlibc/sysdeps.hpp mlibc-workdir/sysdeps/tsos/include/mlibc/sysdeps.hpp
 new file mode 100644
-index 0000000..392afbb
+index 0000000..0a63649
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/include/mlibc/sysdeps.hpp
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,212 @@
 +#pragma once
 +
 +#include <mlibc/sysdep-signatures.hpp>
@@ -4255,7 +3033,6 @@ index 0000000..392afbb
 +	GetCwd,
 +	Chdir,
 +	Fchdir,
-+	Chroot,
 +	Mkdir,
 +	Mkdirat,
 +	Link,
@@ -4273,7 +3050,6 @@ index 0000000..392afbb
 +	Fchmod,
 +	Fchmodat,
 +	Utimensat,
-+	VmRemap,
 +	SetSid,
 +	Tcgetattr,
 +	Tcsetattr,
@@ -4283,6 +3059,10 @@ index 0000000..392afbb
 +	Tcdrain,
 +	Tcgetwinsize,
 +	Tcsetwinsize,
++	Tcgetsid,
++	Tcgetpgrp,
++	Tcsetpgrp,
++	Openpt,
 +	Pipe,
 +	Socketpair,
 +	Poll,
@@ -4314,9 +3094,9 @@ index 0000000..392afbb
 +	Sigsuspend,
 +	Sigpending,
 +	Sigqueue,
-+	MemfdCreate,
-+	Madvise,
 +	PosixMadvise,
++	ShmOpen,
++	ShmUnlink,
 +	Msync,
 +	Mlock,
 +	Munlock,
@@ -4342,22 +3122,11 @@ index 0000000..392afbb
 +	GetLoginR,
 +	Ptsname,
 +	Unlockpt,
-+	ThreadSetname,
-+	ThreadGetname,
 +	Sysconf,
 +	GetCurrentStackInfo,
 +	Waitid,
 +	InetConfigured,
 +#endif // __MLIBC_POSIX_OPTION
-+
-+#if __MLIBC_BSD_OPTION
-+	Brk,
-+	GetLoadavg,
-+#endif // __MLIBC_BSD_OPTION
-+
-+#if __MLIBC_LINUX_REBOOT_OPTION
-+	Reboot,
-+#endif // __MLIBC_LINUX_REBOOT_OPTION
 +
 +	LibcLog,
 +	LibcPanic,
@@ -4414,7 +3183,7 @@ index 0000000..392afbb
 +} // namespace mlibc
 diff --git mlibc-workdir/sysdeps/tsos/include/mlibc/thread-entry.hpp mlibc-workdir/sysdeps/tsos/include/mlibc/thread-entry.hpp
 new file mode 100644
-index 0000000..dd57216
+index 0000000..7749f69
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/include/mlibc/thread-entry.hpp
 @@ -0,0 +1,12 @@
@@ -4422,7 +3191,7 @@ index 0000000..dd57216
 +
 +#include <mlibc/tcb.hpp>
 +
-+extern "C" int __mlibc_spawn_thread(int flags, void *stack, void *pid_out, void *child_tid, void *tp);
++extern "C" void __mlibc_start_thread(void *stack);
 +extern "C" void __mlibc_enter_thread(void *entry, void *user_arg);
 +
 +namespace mlibc {
@@ -4438,14 +3207,6 @@ index 0000000..99d59b8
 @@ -0,0 +1 @@
 +../../../options/linux/include/mntent.h
 \ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include/sys/random.h mlibc-workdir/sysdeps/tsos/include/sys/random.h
-new file mode 120000
-index 0000000..c46501a
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include/sys/random.h
-@@ -0,0 +1 @@
-+../../../../options/linux/include/sys/random.h
-\ No newline at end of file
 diff --git mlibc-workdir/sysdeps/tsos/include/sys/sysmacros.h mlibc-workdir/sysdeps/tsos/include/sys/sysmacros.h
 new file mode 120000
 index 0000000..adfabbf
@@ -4454,6 +3215,36 @@ index 0000000..adfabbf
 @@ -0,0 +1 @@
 +../../../../options/linux/include/sys/sysmacros.h
 \ No newline at end of file
+diff --git mlibc-workdir/sysdeps/tsos/include/tsos/system.h mlibc-workdir/sysdeps/tsos/include/tsos/system.h
+new file mode 100644
+index 0000000..8ade6a8
+--- /dev/null
++++ mlibc-workdir/sysdeps/tsos/include/tsos/system.h
+@@ -0,0 +1,24 @@
++#ifndef _TSOS_SYSTEM_H
++#define _TSOS_SYSTEM_H
++
++/* What TypeScriptOS has that POSIX has no functions for. */
++#include <tsos/calls.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/* What there's of memory, processes and processors, and how much is in use. */
++int tsos_get_system(struct tsos_system *__system);
++
++/* The network interfaces (up to that many); how many there are. */
++int tsos_get_interfaces(struct tsos_interface *__interfaces, int __count);
++
++/* TSOS_POWER_off or TSOS_POWER_restart. */
++int tsos_power(int __how);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* _TSOS_SYSTEM_H */
 diff --git mlibc-workdir/sysdeps/tsos/include/values.h mlibc-workdir/sysdeps/tsos/include/values.h
 new file mode 120000
 index 0000000..7940edb
@@ -4462,315 +3253,36 @@ index 0000000..7940edb
 @@ -0,0 +1 @@
 +../../../options/linux/include/values.h
 \ No newline at end of file
-diff --git mlibc-workdir/sysdeps/tsos/include-internal/bits/syscall.h mlibc-workdir/sysdeps/tsos/include-internal/bits/syscall.h
-new file mode 100644
-index 0000000..680bb8c
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include-internal/bits/syscall.h
-@@ -0,0 +1,100 @@
-+#ifndef _MLIBC_SYSCALL_H
-+#define _MLIBC_SYSCALL_H
-+
-+#ifdef __cplusplus
-+extern "C" {
-+#endif
-+
-+typedef long __sc_word_t;
-+
-+/* These functions are implemented in arch-syscall.cpp. */
-+__sc_word_t __do_syscall0(long);
-+__sc_word_t __do_syscall1(long, __sc_word_t);
-+__sc_word_t __do_syscall2(long, __sc_word_t, __sc_word_t);
-+__sc_word_t __do_syscall3(long, __sc_word_t, __sc_word_t, __sc_word_t);
-+__sc_word_t __do_syscall4(long, __sc_word_t, __sc_word_t, __sc_word_t, __sc_word_t);
-+__sc_word_t __do_syscall5(long, __sc_word_t, __sc_word_t, __sc_word_t, __sc_word_t,
-+		__sc_word_t);
-+__sc_word_t __do_syscall6(long, __sc_word_t, __sc_word_t, __sc_word_t, __sc_word_t,
-+		__sc_word_t, __sc_word_t);
-+__sc_word_t __do_syscall7(long, __sc_word_t, __sc_word_t, __sc_word_t, __sc_word_t,
-+		__sc_word_t, __sc_word_t, __sc_word_t);
-+long __do_syscall_ret(unsigned long);
-+
-+#ifdef __cplusplus
-+extern "C++" {
-+
-+/* Defining a syscall as a macro is more problematic in C++, since there's a high chance of
-+ * a name collision e.g foo.syscall() or foo::syscall.
-+ */
-+inline long syscall(long n) {
-+	return __do_syscall_ret(__do_syscall0(n));
-+}
-+template<typename Arg0>
-+long syscall(long n, Arg0 a0) {
-+	return __do_syscall_ret(__do_syscall1(n, (long)a0));
-+}
-+template<typename Arg0, typename Arg1>
-+long syscall(long n, Arg0 a0, Arg1 a1) {
-+	return __do_syscall_ret(__do_syscall2(n, (long)a0, (long)a1));
-+}
-+template<typename Arg0, typename Arg1, typename Arg2>
-+long syscall(long n, Arg0 a0, Arg1 a1, Arg2 a2) {
-+	return __do_syscall_ret(__do_syscall3(n, (long)a0, (long)a1, (long)a2));
-+}
-+template<typename Arg0, typename Arg1, typename Arg2, typename Arg3>
-+long syscall(long n, Arg0 a0, Arg1 a1, Arg2 a2, Arg3 a3) {
-+	return __do_syscall_ret(__do_syscall4(n, (long)a0, (long)a1, (long)a2, (long)a3));
-+}
-+template<typename Arg0, typename Arg1, typename Arg2, typename Arg3, typename Arg4>
-+long syscall(long n, Arg0 a0, Arg1 a1, Arg2 a2, Arg3 a3, Arg4 a4) {
-+	return __do_syscall_ret(__do_syscall5(n, (long)a0, (long)a1, (long)a2, (long)a3, (long)a4));
-+}
-+template<typename Arg0, typename Arg1, typename Arg2, typename Arg3, typename Arg4, typename Arg5>
-+long syscall(long n, Arg0 a0, Arg1 a1, Arg2 a2, Arg3 a3, Arg4 a4, Arg5 a5) {
-+	return __do_syscall_ret(__do_syscall6(n, (long)a0, (long)a1, (long)a2, (long)a3, (long)a4, (long)a5));
-+}
-+template<typename Arg0, typename Arg1, typename Arg2, typename Arg3, typename Arg4, typename Arg5, typename Arg6>
-+long syscall(long n, Arg0 a0, Arg1 a1, Arg2 a2, Arg3 a3, Arg4 a4, Arg5 a5, Arg6 a6) {
-+	return __do_syscall_ret(__do_syscall7(n, (long)a0, (long)a1, (long)a2, (long)a3, (long)a4, (long)a5, (long)a6));
-+}
-+
-+} /* extern C++ */
-+#else
-+
-+/*
-+ * Variadic macros are not supported in C89.
-+ * glibc implements syscall() as a variadic function, which we've ruled out.
-+ * musl uses them without checking the C standard in use. So suppressing
-+ * the check here seems reasonable.
-+ */
-+#pragma GCC diagnostic push
-+#pragma GCC diagnostic ignored "-Wvariadic-macros"
-+
-+/* These syscall macros were copied from musl. */
-+#define __scc(x) ((__sc_word_t)(x))
-+#define __syscall0(n) __do_syscall0(n)
-+#define __syscall1(n,a) __do_syscall1(n,__scc(a))
-+#define __syscall2(n,a,b) __do_syscall2(n,__scc(a),__scc(b))
-+#define __syscall3(n,a,b,c) __do_syscall3(n,__scc(a),__scc(b),__scc(c))
-+#define __syscall4(n,a,b,c,d) __do_syscall4(n,__scc(a),__scc(b),__scc(c),__scc(d))
-+#define __syscall5(n,a,b,c,d,e) __do_syscall5(n,__scc(a),__scc(b),__scc(c),__scc(d),__scc(e))
-+#define __syscall6(n,a,b,c,d,e,f) __do_syscall6(n,__scc(a),__scc(b),__scc(c),__scc(d),__scc(e),__scc(f))
-+#define __syscall7(n,a,b,c,d,e,f,g) __do_syscall7(n,__scc(a),__scc(b),__scc(c),__scc(d),__scc(e),__scc(f),__scc(g))
-+#define __SYSCALL_NARGS_X(a,b,c,d,e,f,g,h,n,...) n
-+#define __SYSCALL_NARGS(...) __SYSCALL_NARGS_X(__VA_ARGS__,7,6,5,4,3,2,1,0,)
-+#define __SYSCALL_CONCAT_X(a,b) a##b
-+#define __SYSCALL_CONCAT(a,b) __SYSCALL_CONCAT_X(a,b)
-+#define __SYSCALL_DISP(b,...) __SYSCALL_CONCAT(b,__SYSCALL_NARGS(__VA_ARGS__))(__VA_ARGS__)
-+#define __syscall(...) __SYSCALL_DISP(__syscall,__VA_ARGS__)
-+#define syscall(...) __do_syscall_ret(__syscall(__VA_ARGS__))
-+
-+#pragma GCC diagnostic pop
-+
-+#endif
-+
-+#ifdef __cplusplus
-+}
-+#endif
-+
-+#endif /* _MLIBC_SYSCALL_H */
-diff --git mlibc-workdir/sysdeps/tsos/include-internal/sys/syscall.h mlibc-workdir/sysdeps/tsos/include-internal/sys/syscall.h
-new file mode 100644
-index 0000000..174594d
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/include-internal/sys/syscall.h
-@@ -0,0 +1,158 @@
-+#ifndef _TSOS_SYS_SYSCALL_H
-+#define _TSOS_SYS_SYSCALL_H
-+
-+/* Linux's numbers for riscv64 (asm-generic); which of them the kernel knows is in
-+ * ports/ABI.md in TypeScriptOS's repository. */
-+#define SYS_getcwd 17
-+#define SYS_dup 23
-+#define SYS_dup3 24
-+#define SYS_fcntl 25
-+#define SYS_ioctl 29
-+#define SYS_flock 32
-+#define SYS_mknodat 33
-+#define SYS_mkdirat 34
-+#define SYS_unlinkat 35
-+#define SYS_symlinkat 36
-+#define SYS_linkat 37
-+#define SYS_statfs 43
-+#define SYS_fstatfs 44
-+#define SYS_truncate 45
-+#define SYS_ftruncate 46
-+#define SYS_fallocate 47
-+#define SYS_faccessat 48
-+#define SYS_chdir 49
-+#define SYS_fchdir 50
-+#define SYS_chroot 51
-+#define SYS_fchmod 52
-+#define SYS_fchmodat 53
-+#define SYS_fchownat 54
-+#define SYS_fchown 55
-+#define SYS_openat 56
-+#define SYS_close 57
-+#define SYS_pipe2 59
-+#define SYS_getdents64 61
-+#define SYS_lseek 62
-+#define SYS_read 63
-+#define SYS_write 64
-+#define SYS_readv 65
-+#define SYS_writev 66
-+#define SYS_pread64 67
-+#define SYS_pwrite64 68
-+#define SYS_preadv 69
-+#define SYS_pwritev 70
-+#define SYS_pselect6 72
-+#define SYS_ppoll 73
-+#define SYS_readlinkat 78
-+#define SYS_newfstatat 79
-+#define SYS_fstat 80
-+#define SYS_sync 81
-+#define SYS_fsync 82
-+#define SYS_fdatasync 83
-+#define SYS_utimensat 88
-+#define SYS_exit 93
-+#define SYS_exit_group 94
-+#define SYS_waitid 95
-+#define SYS_set_tid_address 96
-+#define SYS_futex 98
-+#define SYS_nanosleep 101
-+#define SYS_getitimer 102
-+#define SYS_setitimer 103
-+#define SYS_timer_create 107
-+#define SYS_timer_gettime 108
-+#define SYS_timer_getoverrun 109
-+#define SYS_timer_settime 110
-+#define SYS_timer_delete 111
-+#define SYS_clock_settime 112
-+#define SYS_clock_gettime 113
-+#define SYS_clock_getres 114
-+#define SYS_clock_nanosleep 115
-+#define SYS_sched_setparam 118
-+#define SYS_sched_setscheduler 119
-+#define SYS_sched_getscheduler 120
-+#define SYS_sched_getparam 121
-+#define SYS_sched_getaffinity 123
-+#define SYS_sched_yield 124
-+#define SYS_sched_get_priority_max 125
-+#define SYS_sched_get_priority_min 126
-+#define SYS_kill 129
-+#define SYS_tkill 130
-+#define SYS_tgkill 131
-+#define SYS_sigaltstack 132
-+#define SYS_rt_sigsuspend 133
-+#define SYS_rt_sigaction 134
-+#define SYS_rt_sigprocmask 135
-+#define SYS_rt_sigpending 136
-+#define SYS_rt_sigtimedwait 137
-+#define SYS_rt_sigqueueinfo 138
-+#define SYS_rt_sigreturn 139
-+#define SYS_setpriority 140
-+#define SYS_getpriority 141
-+#define SYS_reboot 142
-+#define SYS_setregid 143
-+#define SYS_setgid 144
-+#define SYS_setreuid 145
-+#define SYS_setuid 146
-+#define SYS_setresuid 147
-+#define SYS_getresuid 148
-+#define SYS_setresgid 149
-+#define SYS_getresgid 150
-+#define SYS_times 153
-+#define SYS_setpgid 154
-+#define SYS_getpgid 155
-+#define SYS_getsid 156
-+#define SYS_setsid 157
-+#define SYS_getgroups 158
-+#define SYS_setgroups 159
-+#define SYS_uname 160
-+#define SYS_sethostname 161
-+#define SYS_getrusage 165
-+#define SYS_umask 166
-+#define SYS_prctl 167
-+#define SYS_gettimeofday 169
-+#define SYS_getpid 172
-+#define SYS_getppid 173
-+#define SYS_getuid 174
-+#define SYS_geteuid 175
-+#define SYS_getgid 176
-+#define SYS_getegid 177
-+#define SYS_gettid 178
-+#define SYS_sysinfo 179
-+#define SYS_socket 198
-+#define SYS_socketpair 199
-+#define SYS_bind 200
-+#define SYS_listen 201
-+#define SYS_accept 202
-+#define SYS_connect 203
-+#define SYS_getsockname 204
-+#define SYS_getpeername 205
-+#define SYS_sendto 206
-+#define SYS_recvfrom 207
-+#define SYS_setsockopt 208
-+#define SYS_getsockopt 209
-+#define SYS_shutdown 210
-+#define SYS_sendmsg 211
-+#define SYS_recvmsg 212
-+#define SYS_brk 214
-+#define SYS_munmap 215
-+#define SYS_mremap 216
-+#define SYS_clone 220
-+#define SYS_execve 221
-+#define SYS_mmap 222
-+#define SYS_mprotect 226
-+#define SYS_msync 227
-+#define SYS_mlock 228
-+#define SYS_munlock 229
-+#define SYS_mlockall 230
-+#define SYS_munlockall 231
-+#define SYS_madvise 233
-+#define SYS_accept4 242
-+#define SYS_wait4 260
-+#define SYS_prlimit64 261
-+#define SYS_renameat2 276
-+#define SYS_getrandom 278
-+#define SYS_memfd_create 279
-+#define SYS_execveat 281
-+#define SYS_faccessat2 439
-+#define SYS_fchmodat2 452
-+
-+#endif /* _TSOS_SYS_SYSCALL_H */
 diff --git mlibc-workdir/sysdeps/tsos/meson.build mlibc-workdir/sysdeps/tsos/meson.build
 new file mode 100644
-index 0000000..f8afa90
+index 0000000..5528153
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/meson.build
-@@ -0,0 +1,136 @@
-+# TypeScriptOS: its system calls are Linux's for riscv64, those of them it has (ports/ABI.md
-+# in its repository).
+@@ -0,0 +1,126 @@
++# TypeScriptOS. The headers of its interface (abi-bits, asm, tsos) are made from its kernel's
++# sources, and put into include/ before this is built (ports/ABI.md in its repository).
 +sysdep_supported_options = {
 +	'posix': true,
 +	'glibc': true,
 +	'bsd': true,
-+	'linux-reboot': true,
 +}
 +
-+tsos_include_dirs = [
-+	include_directories('include-internal/'),
-+]
-+
-+rtld_include_dirs += tsos_include_dirs
-+libc_include_dirs += tsos_include_dirs
-+
 +rtld_dso_sources += files(
-+	host_machine.cpu_family() / 'arch-syscall.cpp',
 +	'generic/sysdeps.cpp',
 +)
 +
 +libc_sources += files(
-+	host_machine.cpu_family() / 'arch-syscall.cpp',
 +	host_machine.cpu_family() / 'cp_syscall.S',
++	host_machine.cpu_family() / 'signal_entry.S',
 +	host_machine.cpu_family() / 'thread_entry.S',
 +	'generic/entry.cpp',
 +	'generic/ifaddrs.cpp',
 +	'generic/sysdeps.cpp',
++	'generic/system.cpp',
 +	'generic/thread.cpp',
 +	# What the Linux option has that isn't Linux's alone.
 +	'../../options/linux/generic/malloc.cpp',
 +	'../../options/linux/generic/mntent.cpp',
-+	'../../options/linux/generic/sys-random.cpp',
 +)
 +
 +if not no_headers
@@ -4781,7 +3293,6 @@ index 0000000..f8afa90
 +		'include/abi-bits/blkcnt_t.h',
 +		'include/abi-bits/blksize_t.h',
 +		'include/abi-bits/clockid_t.h',
-+		'include/abi-bits/clone-flags.h',
 +		'include/abi-bits/dev_t.h',
 +		'include/abi-bits/errno.h',
 +		'include/abi-bits/fcntl.h',
@@ -4800,12 +3311,8 @@ index 0000000..f8afa90
 +		'include/abi-bits/nlink_t.h',
 +		'include/abi-bits/pid_t.h',
 +		'include/abi-bits/poll.h',
-+		'include/abi-bits/random.h',
-+		'include/abi-bits/reboot.h',
 +		'include/abi-bits/resource.h',
-+		'include/abi-bits/riscv-hwprobe.h',
 +		'include/abi-bits/rlim_t.h',
-+		'include/abi-bits/route.h',
 +		'include/abi-bits/sa_family_t.h',
 +		'include/abi-bits/sched_param.h',
 +		'include/abi-bits/seek-whence.h',
@@ -4830,8 +3337,7 @@ index 0000000..f8afa90
 +		'include/abi-bits/utsname.h',
 +		'include/abi-bits/vm-flags.h',
 +		'include/abi-bits/wait.h',
-+		subdir: 'abi-bits',
-+		follow_symlinks: true
++		subdir: 'abi-bits'
 +	)
 +
 +	install_headers(
@@ -4842,7 +3348,6 @@ index 0000000..f8afa90
 +		follow_symlinks: true
 +	)
 +	install_headers(
-+		'include/sys/random.h',
 +		'include/sys/sysmacros.h',
 +		subdir: 'sys',
 +		follow_symlinks: true
@@ -4850,6 +3355,12 @@ index 0000000..f8afa90
 +	install_headers(
 +		'include/asm/ioctls.h',
 +		subdir: 'asm'
++	)
++	install_headers(
++		'include/tsos/calls.h',
++		'include/tsos/system.h',
++		'include/tsos/tcp.h',
++		subdir: 'tsos'
 +	)
 +endif
 +
@@ -4874,129 +3385,6 @@ index 0000000..f8afa90
 +
 +	# On RISC-V, crti.o and crtn.o are provided by GCC.
 +endif
-diff --git mlibc-workdir/sysdeps/tsos/riscv64/arch-syscall.cpp mlibc-workdir/sysdeps/tsos/riscv64/arch-syscall.cpp
-new file mode 100644
-index 0000000..18ac6b0
---- /dev/null
-+++ mlibc-workdir/sysdeps/tsos/riscv64/arch-syscall.cpp
-@@ -0,0 +1,117 @@
-+#include <sys/syscall.h>
-+#include <bits/syscall.h>
-+
-+using sc_word_t = __sc_word_t;
-+
-+sc_word_t __do_syscall0(long sc) {
-+	register int sc_reg asm("a7") = sc;
-+	register sc_word_t ret asm("a0");
-+	asm volatile ("ecall" : "=r"(ret) : "r"(sc_reg) : "memory", "a1");
-+	return ret;
-+}
-+
-+sc_word_t __do_syscall1(long sc,
-+		sc_word_t arg1) {
-+	register int sc_reg asm("a7") = sc;
-+	register sc_word_t arg1_reg asm("a0") = arg1;
-+	register sc_word_t ret asm("a0");
-+	asm volatile ("ecall" : "=r"(ret) :
-+			"r"(sc_reg),
-+			"r"(arg1_reg)
-+			: "memory", "a1");
-+	return ret;
-+}
-+
-+sc_word_t __do_syscall2(long sc,
-+		sc_word_t arg1, sc_word_t arg2) {
-+	register int sc_reg asm("a7") = sc;
-+	register sc_word_t arg1_reg asm("a0") = arg1;
-+	register sc_word_t arg2_reg asm("a1") = arg2;
-+	register sc_word_t ret asm("a0");
-+	asm volatile ("ecall" : "=r"(ret) :
-+			"r"(sc_reg),
-+			"r"(arg1_reg),
-+			"r"(arg2_reg)
-+			: "memory");
-+	return ret;
-+}
-+
-+sc_word_t __do_syscall3(long sc,
-+		sc_word_t arg1, sc_word_t arg2, sc_word_t arg3) {
-+	register int sc_reg asm("a7") = sc;
-+	register sc_word_t arg1_reg asm("a0") = arg1;
-+	register sc_word_t arg2_reg asm("a1") = arg2;
-+	register sc_word_t arg3_reg asm("a2") = arg3;
-+	register sc_word_t ret asm("a0");
-+	asm volatile ("ecall" : "=r"(ret) :
-+			"r"(sc_reg),
-+			"r"(arg1_reg),
-+			"r"(arg2_reg),
-+			"r"(arg3_reg)
-+			: "memory");
-+	return ret;
-+}
-+
-+sc_word_t __do_syscall4(long sc,
-+		sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+		sc_word_t arg4) {
-+	register int sc_reg asm("a7") = sc;
-+	register sc_word_t arg1_reg asm("a0") = arg1;
-+	register sc_word_t arg2_reg asm("a1") = arg2;
-+	register sc_word_t arg3_reg asm("a2") = arg3;
-+	register sc_word_t arg4_reg asm("a3") = arg4;
-+	register sc_word_t ret asm("a0");
-+	asm volatile ("ecall" : "=r"(ret) :
-+			"r"(sc_reg),
-+			"r"(arg1_reg),
-+			"r"(arg2_reg),
-+			"r"(arg3_reg),
-+			"r"(arg4_reg)
-+			: "memory");
-+	return ret;
-+}
-+
-+sc_word_t __do_syscall5(long sc,
-+		sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+		sc_word_t arg4, sc_word_t arg5) {
-+	register int sc_reg asm("a7") = sc;
-+	register sc_word_t arg1_reg asm("a0") = arg1;
-+	register sc_word_t arg2_reg asm("a1") = arg2;
-+	register sc_word_t arg3_reg asm("a2") = arg3;
-+	register sc_word_t arg4_reg asm("a3") = arg4;
-+	register sc_word_t arg5_reg asm("a4") = arg5;
-+	register sc_word_t ret asm("a0");
-+	asm volatile ("ecall" : "=r"(ret) :
-+			"r"(sc_reg),
-+			"r"(arg1_reg),
-+			"r"(arg2_reg),
-+			"r"(arg3_reg),
-+			"r"(arg4_reg),
-+			"r"(arg5_reg)
-+			: "memory");
-+	return ret;
-+}
-+
-+sc_word_t __do_syscall6(long sc,
-+		sc_word_t arg1, sc_word_t arg2, sc_word_t arg3,
-+		sc_word_t arg4, sc_word_t arg5, sc_word_t arg6) {
-+	register int sc_reg asm("a7") = sc;
-+	register sc_word_t arg1_reg asm("a0") = arg1;
-+	register sc_word_t arg2_reg asm("a1") = arg2;
-+	register sc_word_t arg3_reg asm("a2") = arg3;
-+	register sc_word_t arg4_reg asm("a3") = arg4;
-+	register sc_word_t arg5_reg asm("a4") = arg5;
-+	register sc_word_t arg6_reg asm("a5") = arg6;
-+	register sc_word_t ret asm("a0");
-+	asm volatile ("ecall" : "=r"(ret) :
-+			"r"(sc_reg),
-+			"r"(arg1_reg),
-+			"r"(arg2_reg),
-+			"r"(arg3_reg),
-+			"r"(arg4_reg),
-+			"r"(arg5_reg),
-+			"r"(arg6_reg)
-+			: "memory"
-+			);
-+	return ret;
-+}
 diff --git mlibc-workdir/sysdeps/tsos/riscv64/cp_syscall.S mlibc-workdir/sysdeps/tsos/riscv64/cp_syscall.S
 new file mode 100644
 index 0000000..3b768d8
@@ -5107,38 +3495,68 @@ index 0000000..b43494c
 +	.dword load_gp
 +
 +.section .note.GNU-stack,"",%progbits
+diff --git mlibc-workdir/sysdeps/tsos/riscv64/signal_entry.S mlibc-workdir/sysdeps/tsos/riscv64/signal_entry.S
+new file mode 100644
+index 0000000..c2d2e5d
+--- /dev/null
++++ mlibc-workdir/sysdeps/tsos/riscv64/signal_entry.S
+@@ -0,0 +1,40 @@
++# Where the kernel enters signal handlers (call signal_entry): with the signal in a0, its
++# siginfo_t in a1, the ucontext_t of what it interrupts in a2 and the handler in a3. The
++# siginfo_t is where the stack pointer is, and the ucontext_t after it.
++#include <tsos/calls.h>
++
++#define SIGINFO_SIZE 48
++#define UC_MCONTEXT 40
++#define GREGS (SIGINFO_SIZE + UC_MCONTEXT)
++#define FPREGS 256
++
++.section .text
++.global __mlibc_signal_entry
++.hidden __mlibc_signal_entry
++.type __mlibc_signal_entry, "function"
++__mlibc_signal_entry:
++	# For unwinders: what's interrupted is in the ucontext_t, its pc where x0 would be.
++	.cfi_startproc simple
++	.cfi_signal_frame
++	.cfi_return_column 64
++	.cfi_def_cfa sp, GREGS
++	.cfi_offset 64, 0
++	.altmacro
++	.macro saved from, to, at
++		.cfi_offset \from, \at
++		.if \to - \from
++			saved %(\from + 1), \to, %(\at + 8)
++		.endif
++	.endm
++	saved 1, 31, 8
++	saved 32, 63, FPREGS
++	mv s0, a2
++	jalr a3
++	mv a0, s0
++	li a7, TSOS_CALL_signal_return
++	ecall
++	unimp
++	.cfi_endproc
++.size __mlibc_signal_entry, . - __mlibc_signal_entry
++
++.section .note.GNU-stack,"",%progbits
 diff --git mlibc-workdir/sysdeps/tsos/riscv64/thread_entry.S mlibc-workdir/sysdeps/tsos/riscv64/thread_entry.S
 new file mode 100644
-index 0000000..fe170fa
+index 0000000..717b88d
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/riscv64/thread_entry.S
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,13 @@
 +.section .text
-+.global __mlibc_spawn_thread
-+.type __mlibc_spawn_thread, "function"
-+__mlibc_spawn_thread:
-+	// __mlibc_spawn_thread(flags, stack, pid_out, child_tid, tls)
-+	//                         a0,     a1,     a2,        a3,  a4
-+	//           syscall(NR_clone, flags, stack, ptid, tls, ctid)
-+	//                         a7,    a0,    a1,   a2,  a3,   a4
-+
-+	// Swap a3 <-> a4
-+	mv a5, a4
-+	mv a4, a3
-+	mv a3, a5
-+
-+	li a7, 220 // NR_clone
-+	ecall
-+	bnez a0, .parent
-+
++.global __mlibc_start_thread
++.type __mlibc_start_thread, "function"
++__mlibc_start_thread:
++	// Where a thread begins: PrepareStack's words are on its stack.
 +	ld a0, 0(sp)
 +	ld a1, 8(sp)
-+	addi sp, sp, 8
++	addi sp, sp, 16
 +	andi sp, sp, -16
 +	call __mlibc_enter_thread
 +	unimp
 +
-+.parent:
-+	ret
 +.section .note.GNU-stack,"",%progbits
-+
