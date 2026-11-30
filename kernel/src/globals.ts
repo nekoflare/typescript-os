@@ -513,17 +513,30 @@ if (inWorker) {
   });
   // On the scripted boot's virtual clock (agent 0 moves it) when that's in
   // use, so timers fire in the same order every run; on real time otherwise.
-  if (clockVirtual())
-    setHost({
-      // The clock counts whole µs: a timer within one of it is due.
-      now: () => clockNow() + 0.001,
-      poll() {},
-      wait: (until) => {
-        agentNextTimer(until);
-        agentWait(Infinity);
-        agentNextTimer(Infinity);
-      },
-    });
-  else setHost({ now: timeNow, poll() {}, wait: (until) => agentWait(until) });
+  // A worker of the boot's (the filesystem's) was there before that clock: it
+  // goes over, with the timers it has. (One on real time isn't idle to
+  // settleAgents while it waits for a timer.)
+  let onVirtual = false;
+  const virtual = (): boolean => {
+    if (onVirtual || !clockVirtual()) return onVirtual;
+    onVirtual = true;
+    const ahead = timeNow() - clockNow();
+    for (const t of timers) t.at -= ahead;
+    return true;
+  };
+  setHost({
+    // The clock counts whole µs: a timer within one of it is due.
+    now: () => (virtual() ? clockNow() + 0.001 : timeNow()),
+    poll() {},
+    wait: (until) => {
+      const was = onVirtual;
+      if (!virtual()) return agentWait(until);
+      // (`until` is the other clock's: the loop looks again.)
+      if (!was) return;
+      agentNextTimer(until);
+      agentWait(Infinity);
+      agentNextTimer(Infinity);
+    },
+  });
   agentLoop(runEventLoop);
 }
