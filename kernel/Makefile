@@ -23,7 +23,8 @@
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
-# Needs clang, ld.lld, llvm-objcopy (the Image), xorriso,
+# Needs clang, ld.lld, llvm-objcopy (the Image), xorriso, sfdisk and mkfs.fat
+# (the disk images: util-linux, dosfstools),
 # qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
 # and `npm install` here for tsc and esbuild. Limine comes from its binary
 # release, downloaded into build/.
@@ -458,6 +459,32 @@ ifeq ($(AUDIO)$(filter riscv64,$(ARCH)),yes)
 QEMU_AUDIO = -device ich9-intel-hda -device hda-output,audiodev=snd0 -audiodev $(AUDIODEV),id=snd0
 endif
 
+# A disk on q35's AHCI, port 0 (the ISO is on port 2), x86_64 only (the
+# virt machines have no AHCI): 64 MiB, an MBR with one FAT32 partition from
+# 1 MiB to 1 MiB before the end. `make run`'s ($(DISK), made once) lasts;
+# `make test`'s is made anew each time, and its serial (JSOS-SCRATCH) lets
+# the boot self-test write to its last, unpartitioned MiB. DISK=none: no disk.
+# The firmware boots the CD first (the disk has no boot code).
+DISK ?= $(B)/disk.img
+ifeq ($(ARCH),x86_64)
+ifneq ($(DISK),none)
+QEMU_RUN_DISK = -drive if=none,id=disk0,format=raw,file=$(DISK) -device ide-hd,drive=disk0,bus=ide.0 -boot order=d
+RUN_DISK = $(DISK)
+endif
+QEMU_TEST_DISK = -drive if=none,id=disk0,format=raw,file=$(B)/test-disk.img -device ide-hd,drive=disk0,bus=ide.0,serial=JSOS-SCRATCH -boot order=d
+TEST_DISK = $(B)/test-disk.img
+endif
+define make_disk
+	@mkdir -p $(dir $(1))
+	rm -f $(1) && truncate -s 64M $(1)
+	printf 'label: dos\nlabel-id: 0x4a534f53\nstart=2048, size=126976, type=c\n' | sfdisk -q $(1)
+	mkfs.fat -F 32 -s 1 -n JSOS --invariant --offset 2048 $(1) 63488 >/dev/null 2>&1
+endef
+$(B)/disk.img:
+	$(call make_disk,$@)
+$(B)/test-disk.img: FORCE
+	$(call make_disk,$@)
+
 # Serves ../media/ (your own sound files: not in git) over HTTP to the
 # guest, which reaches the host at 10.0.2.2: aplay http://10.0.2.2:8642/x.wav
 MEDIA_PORT ?= 8642
@@ -465,24 +492,24 @@ serve-media:
 	python3 -m http.server -d ../media $(MEDIA_PORT)
 
 # The RTC keeps local time so the taskbar clock shows it.
-run: $(RUN_ISO) $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(call qemu_cdrom,$(RUN_ISO)) $(QEMU_ISO_DEVICES) -serial stdio -rtc base=localtime
+run: $(RUN_ISO) $(QEMU_FIRMWARE_FILES) $(RUN_DISK)
+	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_RUN_DISK) $(QEMU_FIRMWARE) $(call qemu_cdrom,$(RUN_ISO)) $(QEMU_ISO_DEVICES) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
 test perf: QEMU_CPU := host,model-id=TypeScriptOS test CPU
 test perf: AUDIODEV = none
-QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
+QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_TEST_DISK) $(QEMU_ISO) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
-test: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
+test: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES) $(TEST_DISK)
 	timeout 120 $(QEMU_TEST) -display none -serial file:$(B)/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/serial.txt; exit 1; }
 	diff -u test.expected $(B)/serial.txt
 
 # The scripted session without the repaint checks, and where its time went.
-perf: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES)
+perf: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES) $(TEST_DISK)
 	timeout 120 $(QEMU_TEST) -fw_cfg name=opt/jsos/perf,string=1 -display none -serial file:$(B)/perf.txt -debugcon file:$(B)/profile.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/perf.txt; exit 1; }
 	grep '^perf:' $(B)/perf.txt

@@ -1,7 +1,8 @@
 // A self-test of the block layer at boot, on disks in memory that aren't
 // registered (so nothing else sees them): partition tables (an MBR with
 // logical partitions, a GPT whose primary header is broken) and the buffer
-// cache (reads that share a request, writes that stay in it until sync).
+// cache (reads that share a request, writes that stay in it until sync);
+// then what the drivers found, when they found a disk to try (real()).
 import { Disk, allDisks, removeDisk } from "./disk";
 import { addRamDisk } from "./ramdisk";
 import type { DiskOps } from "./disk";
@@ -172,7 +173,8 @@ async function cache(): Promise<string> {
 async function registry(): Promise<string> {
   const disk = addRamDisk(mbrImage());
   await partitionsSettled();
-  const names = allDisks().map((d) => d.name).join(" ");
+  const ours = (): string[] => allDisks().filter((d) => d.name.startsWith("ram")).map((d) => d.name);
+  const names = ours().join(" ");
   const parts = disk.partitions.map((p) => `${p.name}:${p.sectors}`).join(" ");
   // A partition reads its own sectors: ram0p5's first is the disk's 4159.
   const first = new Uint8Array(512);
@@ -183,13 +185,55 @@ async function registry(): Promise<string> {
   if (parts !== "ram0p1:2048 ram0p5:1985 ram0p6:1985") return `block: partitions of a RAM disk WRONG: ${parts}`;
   if (names !== "ram0 ram0p1 ram0p5 ram0p6") return `block: disks WRONG: ${names}`;
   if (first.join() !== raw.join()) return "block: a partition read the wrong sectors";
-  if (allDisks().length !== 0) return `block: disks left after removing: ${allDisks().map((d) => d.name).join(" ")}`;
+  if (ours().length !== 0) return `block: disks left after removing: ${ours().join(" ")}`;
   return "block: a disk added is scanned, its partitions added (ram0p1, ram0p5, ram0p6) and removed with it";
+}
+
+/**
+ * What the drivers found: on a disk whose serial is JSOS-SCRATCH (make
+ * test's), a write, flush and read back of 300 sectors in its last,
+ * unpartitioned MiB, which the driver takes as more than one request; on a
+ * CD with a medium, the ISO 9660 volume descriptor (make's ISO).
+ */
+async function real(): Promise<string[]> {
+  const out: string[] = [];
+  for (const d of allDisks()) {
+    if (d.parent !== null) continue;
+    if (d.serial === "JSOS-SCRATCH" && d.sectorSize === 512 && d.sectors >= 4096) {
+      const n = 300, lba = d.sectors - 2048;
+      const data = new Uint8Array(n * 512);
+      for (let i = 0; i < data.length; i++) data[i] = (i * 13 + (i >> 9) * 7 + 1) & 0xff;
+      const before = { ...d.stats };
+      await d.write(lba, n, data);
+      await d.flush();
+      const back = new Uint8Array(n * 512);
+      await d.read(lba, n, back);
+      const mbr = new Uint8Array(512);
+      await d.read(0, 1, mbr);
+      let same = true;
+      for (let i = 0; i < data.length && same; i++) same = data[i] === back[i];
+      const requests = d.stats.reads - before.reads - 1;
+      if (!same) out.push(`${d.name}: what was written read back WRONG`);
+      else if (mbr[510] !== 0x55 || mbr[511] !== 0xaa) out.push(`${d.name}: sector 0 has no MBR signature`);
+      else out.push(`${d.name}: wrote, flushed and read back ${n} sectors (${requests} requests of at most ${d.maxSectors})`);
+    } else if (d.name.startsWith("sr") && d.sectors > 16) {
+      const pvd = new Uint8Array(d.sectorSize);
+      await d.read(16, 1, pvd);
+      const id = String.fromCharCode(pvd[1], pvd[2], pvd[3], pvd[4], pvd[5]);
+      out.push(id === "CD001" ? `${d.name}: read the ISO 9660 volume descriptor` : `${d.name}: sector 16 isn't an ISO 9660 volume descriptor`);
+    }
+  }
+  return out;
 }
 
 /** Lines for the boot log. */
 export async function blockSelfTest(): Promise<string[]> {
   const out: string[] = [];
+  try {
+    out.push(...(await real()));
+  } catch (e) {
+    out.push(`block: a disk failed: ${e instanceof Error ? e.message : e}`);
+  }
   for (const test of [tables, cache, registry])
     try {
       out.push(await test());

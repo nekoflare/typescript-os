@@ -11,7 +11,7 @@ import { eventStats } from "../../hw/events";
 import { describeResource } from "../../hw/resource";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { lsusb } from "../../usb/core";
-import { allDisks, formatSize } from "../../block/disk";
+import { allDisks, findDisk, formatSize } from "../../block/disk";
 import type { Disk } from "../../block/disk";
 import { cacheStats } from "../../block/cache";
 import { formatIp, parseIp } from "../../net/addr";
@@ -834,10 +834,12 @@ const COMMANDS: Record<string, Command> = {
     },
   },
   lsblk: {
-    help: "list disks and their partitions (-v: models, tables, counters, the cache)",
+    help: "list disks and their partitions (-v: models, tables, counters, the cache); lsblk [-v] [disk...]",
     run: (a, c) => {
-      const verbose = a[0] === "-v";
-      const whole = allDisks().filter((d) => d.parent === null);
+      const verbose = a.includes("-v");
+      const names = a.filter((x) => x !== "-v");
+      for (const n of names) if (findDisk(n) === null) return c.out(`lsblk: ${n}: no such disk`, "red");
+      const whole = allDisks().filter((d) => d.parent === null && (!names.length || names.includes(d.name)));
       if (!whole.length) return c.out("lsblk: no disks (no disk controller with a driver: lsdev)", "red");
       const rows: [string, Disk][] = [];
       for (const d of whole) {

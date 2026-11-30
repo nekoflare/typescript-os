@@ -494,6 +494,8 @@ const STEPS: Step[] = [
   () => type("lspci\n"),
   () => type("lsdev -v\n"),
   () => type("lsusb -v\n"),
+  // The disk on AHCI and its partition (not the ISO's drive: its size changes with every build).
+  () => type("lsblk sda\n"),
   // The network: DHCP configured it before the desktop started.
   () => type("ipconfig /all\n"),
   // Sound: the HDA codec's output, idle (nothing has played).

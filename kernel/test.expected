@@ -32,6 +32,7 @@ devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller
 devices: /PCI0/00:04.0 (Audio device: Intel 82801I (ICH9) HD Audio): hda, starting
 devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
+devices: /PCI0/00:1f.2 (SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller): ahci, starting
 xhci 00:03.0: xHCI 1.0, 64 slots, 8 ports (USB 2.0: 5-8, USB 3.0: 1-4), 32-byte contexts, MSI-X; No-Op command completed
 usb 1-5: QEMU USB Keyboard (QEMU, 0627:0001), high speed, address 1, 1 interface
 usbhid 1-5:1.0: keyboard (5 LEDs)
@@ -46,7 +47,12 @@ eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
 hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
 hw0: QEMU hda-output, Line Out (green jack)
+sda: ATA QEMU HARDDISK, 64 MiB (131072 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
+sda: MBR: sda1 (62 MiB, FAT32 (LBA))
+sr0: ATAPI QEMU DVD-ROM, CD/DVD, a medium is in, AHCI port 2
 ram0: MBR: ram0p1 (1 MiB, FAT32 (LBA)), ram0p5 (993 KiB, Linux), ram0p6 (993 KiB, HPFS/NTFS/exFAT)
+sda: wrote, flushed and read back 300 sectors (2 requests of at most 256)
+sr0: read the ISO 9660 volume descriptor
 block: partition tables read (MBR with logical partitions; GPT from its backup)
 block: cache: shared reads, write-back and read-ahead intact
 block: a disk added is scanned, its partitions added (ram0p1, ram0p5, ram0p6) and removed with it
@@ -362,7 +368,7 @@ wm: close Users
 wm: open Packages
 script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves, @noble/hashes, @stacksjs/ts-webp, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, color-name, color-string, csstype, entities, esbuild, fast-png, fflate, inline-style-parser, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, jsvpx, micro-rsa-dsa-dh, omggif, parse5, react, react-reconciler, restructure, scheduler, style-to-object, typescript, zustand
 wm: open System Properties
-script: device manager lists display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
+script: device manager lists cdrom, disk, display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
 wm: open modal dialog Computer Properties over System Properties
 script: computer properties: 398x423 at 397,274
 wm: close Computer Properties
@@ -448,9 +454,14 @@ terminal:     RTC CMOS real-time clock [PNP0B00]
 terminal:       io 0x70 (8)
 terminal:       IRQ 8 (edge, active high)
 terminal:   00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
+terminal:     driver: ahci (AHCI 1.0, 6 ports (2 in use), 64-bit DMA, MSI)
 terminal:     io 0xc060 (32)
 terminal:     mem 0xfebdd000 (4 KiB)
 terminal:     GSI 16 (level, active high, shared)
+terminal:     ata1 SATA port 0 (1.5 Gb/s)
+terminal:       ata1.00 QEMU HARDDISK [ata-disk]
+terminal:     ata3 SATA port 2 (1.5 Gb/s)
+terminal:       ata3.00 QEMU DVD-ROM [atapi-cdrom]
 terminal:   00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
 terminal:     io 0x700 (64)
 terminal:     GSI 16 (level, active high, shared)
@@ -524,6 +535,11 @@ terminal:   serial 89126-0000:00:03.0-3.1
 terminal:   configuration 1 (current): 100 mA, remote wakeup
 terminal:     interface 0: Human Interface Device (boot mouse), 1 class descriptor
 terminal:       EP 1 IN interrupt, 4 bytes, interval 10
+terminal: user@tsos:/tmp/two$ lsblk sda
+terminal: $ lsblk sda
+terminal: NAME     SIZE RO TYPE DESCRIPTION
+terminal: sda    64 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
+terminal: `-sda1 62 MiB  0 part FAT32 (LBA), partition 1 of sda
 terminal: user@tsos:/tmp/two$ ipconfig /all
 terminal: $ ipconfig /all
 terminal: 

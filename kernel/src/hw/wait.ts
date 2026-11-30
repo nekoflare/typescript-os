@@ -19,6 +19,25 @@ export function sleep(ms: number): Promise<void> {
   });
 }
 
+/**
+ * A sleep that can be called off: a timeout that usually isn't needed
+ * (`cancel()` takes it out of the list, and `done` then never resolves).
+ */
+export function timer(ms: number): { done: Promise<void>; cancel(): void } {
+  let sleeper: Sleeper | null = null;
+  const done = new Promise<void>((resolve) => {
+    sleeper = { at: timeNow() + Math.max(0, ms), resolve };
+    sleepers.push(sleeper);
+  });
+  return {
+    done,
+    cancel: () => {
+      const i = sleepers.indexOf(sleeper!);
+      if (i >= 0) sleepers.splice(i, 1);
+    },
+  };
+}
+
 /** Resolves the sleeps that are due. */
 export function runTimers(): void {
   if (!sleepers.length) return;

@@ -121,6 +121,8 @@ function pciClass(cls: number, sub: number): ClassId {
  */
 function classify(d: Device): ClassId | null {
   if (d === root) return null;
+  // ATA: a port's node isn't listed, its device is.
+  if (d.bus === "ata") return d.ids[0] === "atapi-cdrom" ? "cdrom" : d.ids[0] === "ata-disk" ? "disk" : null;
   const u = d.usb;
   if (u !== null) {
     const i = u.interface;

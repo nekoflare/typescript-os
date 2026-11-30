@@ -23,6 +23,7 @@ import { waitFor } from "./hw/wait";
 import { flushAudioLog, startAudio } from "./aud/mixer";
 import { flushDiskLog } from "./block/disk";
 import { startBlock } from "./block";
+import { registerAhci } from "./block/ata/ahci";
 import { partitionsSettled } from "./block/partition";
 import { blockSelfTest } from "./block/selftest";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
@@ -78,6 +79,7 @@ registerHda();
 // The block layer takes every disk its driver adds (and scans it for
 // partitions); file systems read and write through it.
 startBlock();
+registerAhci();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");

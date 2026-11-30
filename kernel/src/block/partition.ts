@@ -303,7 +303,7 @@ export async function scan(disk: Disk): Promise<void> {
 export function startPartitions(): void {
   onDisk(
     (disk) => {
-      if (disk.parent !== null) return;
+      if (disk.parent !== null || !disk.partitioned) return;
       const s = scan(disk);
       scans.add(s);
       void s.finally(() => scans.delete(s));

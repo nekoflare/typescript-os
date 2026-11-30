@@ -26,6 +26,8 @@ export type DiskOps = {
   sectors: number;
   readOnly?: boolean;
   removable?: boolean;
+  /** Whether a partition table is looked for (default true; not on optical discs, as Linux has it). */
+  partitioned?: boolean;
   /** The most sectors one read or write may ask for (default: 128 KiB worth). */
   maxSectors?: number;
   /** How many requests may be in flight at once (default 1). */
@@ -92,6 +94,7 @@ export class Disk {
   readonly sectors: number;
   readonly readOnly: boolean;
   readonly removable: boolean;
+  readonly partitioned: boolean;
   readonly maxSectors: number;
   readonly depth: number;
   readonly model: string;
@@ -125,6 +128,7 @@ export class Disk {
     this.sectors = ops.sectors;
     this.readOnly = ops.readOnly ?? false;
     this.removable = ops.removable ?? false;
+    this.partitioned = ops.partitioned ?? true;
     this.maxSectors = Math.max(1, ops.maxSectors ?? Math.floor(DEFAULT_MAX_BYTES / ss));
     this.depth = Math.max(1, ops.depth ?? 1);
     this.model = ops.model ?? "";
