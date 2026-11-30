@@ -61,8 +61,11 @@ function cloneError(what: string): Error {
   return e;
 }
 
+/** A buffer is used again unless it has grown past this. */
+const KEEP = 1 << 16;
+
 class Writer {
-  buf = new Uint8Array(256);
+  buf = new Uint8Array(1024);
   view = new DataView(this.buf.buffer);
   len = 0;
   seen = new Map<object, number>();
@@ -207,11 +210,22 @@ class Writer {
   }
 }
 
-/** `value` and all it reaches, as bytes; throws a DataCloneError for what can't be cloned. */
-export function serialize(value: unknown): Uint8Array {
-  const w = new Writer();
+let spare: Writer | null = null;
+
+/** Gives `f` `value` and all it reaches as bytes, which are its until it returns; throws a DataCloneError for what can't be cloned. */
+export function withSerialized<R>(value: unknown, f: (bytes: Uint8Array) => R): R {
+  const w = spare ?? new Writer();
+  spare = null;
+  w.len = 0;
+  w.seen.clear();
   w.value(value);
-  return w.buf.slice(0, w.len);
+  const r = f(w.buf.subarray(0, w.len));
+  if (w.buf.length <= KEEP) spare = w;
+  return r;
+}
+/** The same, as bytes to keep. */
+export function serialize(value: unknown): Uint8Array {
+  return withSerialized(value, (b) => b.slice());
 }
 
 class Reader {

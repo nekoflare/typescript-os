@@ -35,7 +35,7 @@ import {
   takeUnhandledRejections,
   timeNow,
 } from "jsos:intrinsics";
-import { deserialize, serialize } from "./clone";
+import { deserialize, withSerialized } from "./clone";
 import { clock as tsc, span } from "./profile";
 
 type Timer = { id: number; at: number; seq: number; fn: (...args: unknown[]) => void; args: unknown[] };
@@ -206,6 +206,8 @@ export const console = {
 // (clone.ts), an error the text of an exception a worker didn't catch.
 const MESSAGE_DATA = 0;
 const MESSAGE_ERROR = 1;
+/** Kinds from this on are peers': between agents that needn't be one the other's worker. */
+const PEERS = 16;
 /** In a worker: the agent that started it gets its postMessage()s. */
 const inWorker = agentParent() >= 0;
 
@@ -257,22 +259,23 @@ const workers = new Map<number, Worker>();
 export class Worker {
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: ((e: ErrorEventLike) => void) | null = null;
-  private readonly agent: number;
+  /** Its agent's number, by which peers speak to it. */
+  readonly agent: number;
   private readonly name: string;
   private readonly listeners = new Listeners();
   private ended = false;
 
-  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string }) {
+  /** A `service` outranks other workers: what they ask of it is done before they go on. */
+  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string; service?: boolean }) {
     const id = String(url);
-    const n = agentSpawn(id);
+    const n = agentSpawn(id, options?.service ?? false);
     if (n < 0) throw new Error(`Worker: no module ${id} (name it with new URL("./file.ts", import.meta.url))`);
     this.agent = n;
     this.name = options?.name ?? id;
     workers.set(n, this);
   }
   postMessage(message: unknown, _transfer?: unknown): void {
-    const bytes = serialize(message);
-    if (!this.ended) agentPost(this.agent, MESSAGE_DATA, bytes);
+    withSerialized(message, (bytes) => !this.ended && agentPost(this.agent, MESSAGE_DATA, bytes));
   }
   terminate(): void {
     if (this.ended) return;
@@ -322,6 +325,51 @@ function receiveFromParent(data: Uint8Array): void {
   selfListeners.dispatch(globalThis, "message", { type: "message", data: deserialize(data), target: globalThis });
 }
 
+// Peers: messages between any two agents, of kinds they agree on (fs/agent.ts
+// and its clients). What isn't waited for is given to onPeer's function; what
+// arrives while callPeer() waits for something else is delivered afterwards.
+type Message = { from: number; kind: number; data: Uint8Array };
+type PeerHandler = (from: number, kind: number, data: Uint8Array) => void;
+let onPeerMessage: PeerHandler | null = null;
+let deferred: Message[] = [];
+
+export function onPeer(f: PeerHandler | null): void {
+  onPeerMessage = f;
+}
+/** Posts a structured clone of something: whether there's such an agent. */
+export function postPeer(agent: number, kind: number, message: unknown): boolean {
+  return withSerialized(message, (bytes) => agentPost(agent, kind, bytes));
+}
+/**
+ * Posts something and waits (nothing else of this agent's runs) for that agent's answer,
+ * a message of the kind `answer`; null if the agent isn't there. `meanwhile` is given its
+ * other messages that arrive before that: those it says it took aren't delivered later.
+ */
+export function callPeer(agent: number, kind: number, message: unknown, answer: number, meanwhile: (kind: number, data: Uint8Array) => boolean): Uint8Array | null {
+  if (!postPeer(agent, kind, message)) return null;
+  for (;;) {
+    const m = agentReceive();
+    if (m === null) agentWait(Infinity);
+    else if (m.from !== agent) deferred.push(m);
+    else if (m.kind === answer) return m.data;
+    else if (!meanwhile(m.kind, m.data)) deferred.push(m);
+  }
+}
+
+function deliver(m: Message): void {
+  const w = workers.get(m.from);
+  if (m.kind >= PEERS) {
+    try {
+      onPeerMessage?.(m.from, m.kind, m.data);
+    } catch (e) {
+      report(e);
+    }
+    drainMicrotasks();
+  } else if (w !== undefined) w.receive(m.kind, m.data);
+  else if (inWorker && m.from === agentParent() && m.kind === MESSAGE_DATA) receiveFromParent(m.data);
+  // Else from a worker since terminated: dropped.
+}
+
 /**
  * Delivers the messages that arrived for this agent (to its Workers, or in
  * a worker, from its creator), each a task; whether there were any. The
@@ -329,14 +377,12 @@ function receiveFromParent(data: Uint8Array): void {
  */
 export function deliverMessages(): boolean {
   let any = false;
-  for (let m = agentReceive(); m !== null; m = agentReceive()) {
+  for (;;) {
+    const m = deferred.shift() ?? agentReceive();
+    if (m === null) return any;
     any = true;
-    const w = workers.get(m.from);
-    if (w !== undefined) w.receive(m.kind, m.data);
-    else if (inWorker && m.from === agentParent() && m.kind === MESSAGE_DATA) receiveFromParent(m.data);
-    // Else from a worker since terminated: dropped.
+    deliver(m);
   }
-  return any;
 }
 
 /** Workers settleAgents stopped waiting for: busy for longer than SETTLE_MS (one that hangs), until they're quiet again. */
@@ -443,7 +489,7 @@ if (inWorker) {
   Object.assign(global, {
     onmessage: null,
     postMessage: (message: unknown, _transfer?: unknown): void => {
-      agentPost(agentParent(), MESSAGE_DATA, serialize(message));
+      withSerialized(message, (bytes) => agentPost(agentParent(), MESSAGE_DATA, bytes));
     },
     close: (): void => {
       agentKill(agentId());

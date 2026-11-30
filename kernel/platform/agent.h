@@ -40,7 +40,8 @@ void jsos_agents_irq(void);
 
 // A new agent running the module with this ID (a worker's entry), the
 // current agent its parent: its id (> 0), or -1 if there is no such module.
-int jsos_agent_spawn(const char *module, size_t len);
+// A service outranks workers.
+int jsos_agent_spawn(const char *module, size_t len, int service);
 // Whether agent `id` is still running (its module, then its event loop).
 int jsos_agent_alive(int id);
 // Ends agent `id` (the current one: doesn't return) and frees all it had.

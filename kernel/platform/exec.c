@@ -39,6 +39,12 @@ jsval jsos_intrinsic_rawMemory(jsval vbytes) {
   return p ? memory(p, n, (uint64_t)p) : JS_UNDEFINED;
 }
 
+// rawMemoryAt(lo, hi, bytes): what another agent's rawMemory gave it.
+jsval jsos_intrinsic_rawMemoryAt(jsval vlo, jsval vhi, jsval vbytes) {
+  uint64_t p = (uint64_t)jsos_to_uint32(vhi) << 32 | jsos_to_uint32(vlo);
+  return memory((void *)(uintptr_t)p, pages(vbytes), p);
+}
+
 // execMemory(bytes): the same, where code written to it can be run (at the
 // address given, which isn't the one it's written through); undefined where
 // the architecture has no such thing yet.

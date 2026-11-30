@@ -22,8 +22,10 @@
 // mode; aarch64: the generic timer's virtual one), also armed for the
 // earliest deadline an agent waits for. Agent 0 (drivers and the
 // desktop) outranks workers, so a worker that computes for seconds never
-// delays it: an interrupt it waits for switches to it at once. With nothing
-// runnable the idle agent halts the CPU.
+// delays it: an interrupt it waits for switches to it at once. Services
+// (the filesystem) are in between: what a worker asks of one is done while
+// it waits, and then its turn goes on where it was. With nothing runnable
+// the idle agent halts the CPU.
 //
 // Built with -mgeneral-regs-only, like the interrupt entry: this runs inside interrupts,
 // with the interrupted agent's FP/SIMD registers live until they're saved.
@@ -46,7 +48,7 @@
 #define STACK_RESERVE 8192
 #define SLICE_MS 10
 enum { RUNNABLE, WAITING, DEAD };
-enum { PRIORITY_IDLE = 0, PRIORITY_WORKER = 1, PRIORITY_MAIN = 2 };
+enum { PRIORITY_IDLE, PRIORITY_WORKER, PRIORITY_SERVICE, PRIORITY_MAIN, PRIORITIES };
 
 typedef struct agent {
   uint8_t fpstate[FP_STATE_MAX];  // first: XSAVE wants 64-byte alignment
@@ -57,6 +59,7 @@ typedef struct agent {
   void *tls;  // 0 for agent 0 and idle (not freed)
   size_t tls_bytes;
   int id, state, priority;
+  uint64_t slice_left;  // of its turn, when one with a higher priority ran in between (ticks; 0: its turn begins)
   uint64_t wake_at;  // WAITING: the deadline (cpu.h ticks), or 0
   int wake_on_irq;   // WAITING: a device interrupt wakes it (a message always does)
   int parent;        // the agent that started it (-1: none)
@@ -74,6 +77,7 @@ static __attribute__((aligned(16))) uint8_t idle_stack[IDLE_STACK];
 static agent *current = &agent0;
 static agent *agents = &agent0;  // all but idle
 static agent *zombies;           // dead, freed once off their stack
+static agent *turn[PRIORITIES];  // whose turn it is among equals (0: nobody's)
 static int next_id = 1;
 static struct jsos_tls_image tls_image;
 static uint64_t slice_end, ticks_hz_cached;
@@ -271,12 +275,17 @@ static int has_peer(agent *a) {
 static agent *pick(int rotate) {
   int best = top_priority();
   if (best == PRIORITY_IDLE) return &idle;
-  if (current->state == RUNNABLE && current->priority == best && !rotate) return current;
-  // The next one with that priority after the current agent, round the list.
-  agent *start = current == &idle || current->state == DEAD ? agents : current->next;
+  // Whose turn it is goes on with it, whoever ran in between.
+  agent *t = turn[best];
+  if (t && t->state == RUNNABLE && !(rotate && t == current)) return t;
+  // The next one with that priority after it, round the list.
+  agent *start = t ? t->next : agents;
   for (int pass = 0; pass < 2; pass++)
     for (agent *a = pass ? agents : start; a; a = a->next)
-      if (a->state == RUNNABLE && a->priority == best) return a;
+      if (a->state == RUNNABLE && a->priority == best) {
+        a->slice_left = 0;
+        return turn[best] = a;
+      }
   return &idle;
 }
 
@@ -310,13 +319,14 @@ uint64_t jsos_schedule(uint64_t f, int timer) {
   if (woke_waiter) __atomic_fetch_or(&jsos_irq_pending[JSOS_TIMER_VECTOR >> 6], 1ull << (JSOS_TIMER_VECTOR & 63), __ATOMIC_SEQ_CST);
   agent *next = pick(timer && now >= slice_end);
   if (next != cur) {
+    cur->slice_left = cur->state == RUNNABLE && slice_end > now ? slice_end - now : 0;
     fp_save(cur);
     fp_restore(next);
     if (next->tp != cur->tp) jsos_set_thread_pointer(next->tp);
     jsos_set_stack_limit(stack_limit(next));
     current = next;
     if (!ticks_hz_cached) ticks_hz_cached = jsos_ticks_hz();
-    slice_end = now + ticks_hz_cached / 1000 * SLICE_MS;
+    slice_end = now + (next->slice_left ? next->slice_left : ticks_hz_cached / 1000 * SLICE_MS);
   }
   arm_timer(now);
   return next->frame;
@@ -485,6 +495,7 @@ static void teardown(void) {
 // Out of the agent list, its mail dropped: it never runs again.
 static void unlink_agent(agent *a) {
   a->state = DEAD;
+  if (turn[a->priority] == a) turn[a->priority] = 0;
   for (agent **link = &agents; *link; link = &(*link)->next)
     if (*link == a) {
       *link = a->next;
@@ -562,7 +573,7 @@ static void agent_start(void) {
   jsos_agent_exit();
 }
 
-int jsos_agent_spawn(const char *module, size_t len) {
+int jsos_agent_spawn(const char *module, size_t len, int service) {
   void (*init)(void) = jsos_module_init(module, len);
   if (!init) return -1;
   // Static strings interned from now on are per agent (jsstring.c).
@@ -576,7 +587,7 @@ int jsos_agent_spawn(const char *module, size_t len) {
   a->tls = jsos_platform_alloc(a->tls_bytes, align < 4096 ? 4096 : align);
   if (!a->stack || !a->tls) jsos_trap("out of memory (agent)");
   a->tp = jsos_tls_block_init(&tls_image, a->tls);
-  a->priority = PRIORITY_WORKER;
+  a->priority = service ? PRIORITY_SERVICE : PRIORITY_WORKER;
   a->state = RUNNABLE;
   a->parent = current->id;
   a->next_timer = -1;

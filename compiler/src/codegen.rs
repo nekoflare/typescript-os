@@ -110,6 +110,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("dmaAlloc", 2),
     // kernel/platform/exec.c
     ("rawMemory", 1),
+    ("rawMemoryAt", 3),
     ("execMemory", 1),
     ("execSync", 3),
     ("execCall", 4),
@@ -127,7 +128,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("irqEnable", 1),
     ("irqTake", 0),
     ("irqWait", 1),
-    ("agentSpawn", 1),
+    ("agentSpawn", 2),
     ("agentAlive", 1),
     ("agentKill", 1),
     ("agentId", 0),

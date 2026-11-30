@@ -118,6 +118,8 @@ declare module "jsos:intrinsics" {
 
   /** `bytes` of zeroed, page-aligned, contiguous memory, and its address (two unsigned halves); never freed. Undefined if there isn't that much. */
   export function rawMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
+  /** A view of what another agent's rawMemory gave it. */
+  export function rawMemoryAt(lo: number, hi: number, bytes: number): { bytes: Uint8Array; lo: number; hi: number };
   /** The same for code, which runs at the address given; undefined where generated code can't run. */
   export function execMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
   /** Makes `bytes` of code written to execMemory's memory what's run at hi:lo (it needn't be everywhere). */
@@ -163,8 +165,8 @@ declare module "jsos:intrinsics" {
   export function irqTake(): number;
   /** Gives the CPU to other agents (or halts) until an interrupt or `until` (timeNow() ms; Infinity: none). */
   export function irqWait(until: number): void;
-  /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry: its number, or -1 if there's no such module. */
-  export function agentSpawn(id: string): number;
+  /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry, with a `service`'s priority (above workers') or a worker's: its number, or -1 if there's no such module. */
+  export function agentSpawn(id: string, service: boolean): number;
   /** Whether agent `n` is still running (its module, then its event loop). */
   export function agentAlive(n: number): boolean;
   /** Ends agent `n` and frees all it had (the current one: never returns); false if there's no such agent. */
