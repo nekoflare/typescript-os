@@ -25,6 +25,7 @@ import type { Win } from "../wm";
 import { useSession } from "../../session";
 import { useWM } from "../wm";
 import { AppIcon, Button } from "../ui";
+import { TAB_H, TabFace as ClassicTabFace } from "./paint/widgets";
 
 const HISTORY = 240;
 const GREEN = 0x00ff00;
@@ -343,33 +344,23 @@ function Dropdown({ items, at, close }: { items: MenuItem[]; at: Style; close: (
 
 const TABS = ["Applications", "Processes", "Performance", "Networking", "Users"] as const;
 type Tab = (typeof TABS)[number];
-const TAB_H = 20;
 
-/** A tab's face: raised on three sides, open at the bottom. */
+/** A tab's face: classic, Windows 95's; otherwise a rounded one. */
 function TabFace({ label, selected, style }: { label: string; selected: boolean; style: Style }) {
   const C = useColors();
   const classic = useClassic();
-  const line = (s: Style, color: number) => <View style={{ position: "absolute", backgroundColor: color, ...s }} />;
+  if (classic) return <ClassicTabFace label={label} color={C.text} style={style} />;
   return (
     <View
       style={{
         position: "absolute",
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: C.base,
-        ...(classic ? {} : { borderRadius: 4, backgroundColor: selected ? C.surface1 : C.surface0 }),
+        borderRadius: 4,
+        backgroundColor: selected ? C.surface1 : C.surface0,
         ...style,
       }}
     >
-      {classic ? (
-        <>
-          {line({ left: 0, top: 2, width: 1, bottom: 0 }, 0xffffff)}
-          {line({ left: 1, top: 1, width: 1, height: 1 }, 0xffffff)}
-          {line({ left: 2, top: 0, right: 2, height: 1 }, 0xffffff)}
-          {line({ right: 1, top: 1, width: 1, bottom: 0 }, 0x808080)}
-          {line({ right: 0, top: 2, width: 1, bottom: 0 }, 0x000000)}
-        </>
-      ) : null}
       <Text numberOfLines={1} style={{ fontSize: 13, marginTop: selected ? -2 : 0 }}>
         {label}
       </Text>
@@ -378,14 +369,15 @@ function TabFace({ label, selected, style }: { label: string; selected: boolean;
 }
 
 /**
- * One tab's place in the row. The selected one stands 2 pixels taller and
- * wider over its neighbors, joined to the page: the row draws it last.
+ * One tab's place in the row: its face 2 pixels down, over the page's top
+ * edge. The selected one stands 2 pixels taller and wider over its neighbors,
+ * joined to the page: the row draws it last.
  */
 function TabButton({ label, selected, onClick, onPlace }: { label: string; selected: boolean; onClick: () => void; onPlace: (x: number, w: number) => void }) {
   return (
     <View
       testID={`tm-tab-${label}`}
-      style={{ height: TAB_H + 2, paddingX: 6, paddingTop: 4, justifyContent: "center" }}
+      style={{ height: TAB_H, paddingX: 6, paddingTop: 2, justifyContent: "center" }}
       onMouseDown={onClick}
       onLayout={(r) => onPlace(r.x, r.w)}
     >
@@ -393,7 +385,7 @@ function TabButton({ label, selected, onClick, onPlace }: { label: string; selec
       <Text numberOfLines={1} style={{ fontSize: 13 }}>
         {label}
       </Text>
-      {selected ? null : <TabFace label={label} selected={false} style={{ left: 0, right: 0, top: 4, bottom: 0 }} />}
+      {selected ? null : <TabFace label={label} selected={false} style={{ left: 0, right: 0, top: 2, bottom: 0 }} />}
     </View>
   );
 }
@@ -805,7 +797,7 @@ export function TaskManager({ id }: AppProps) {
         >
           {page}
         </View>
-        <View style={{ position: "absolute", left: 0, top: 0, height: TAB_H + 2, paddingX: 2, flexDirection: "row", alignItems: "end" }}>
+        <View style={{ position: "absolute", left: 0, top: 0, height: TAB_H, paddingX: 2, flexDirection: "row" }}>
           {TABS.map((t) => (
             <TabButton
               key={t}

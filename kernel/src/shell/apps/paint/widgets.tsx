@@ -569,21 +569,37 @@ export function Etched({ style }: { style?: Style }) {
 
 // ---- Tabs ----
 
-const TAB_H = 20;
+export const TAB_H = 20;
+/** The page's raised edge's inner top-left color, which a tab's edge carries on (react-fb's LIGHT). */
+const TAB_LIGHT = 0xdfdfdf;
 
-/** A tab's face: white over the top and left, black and shadow down the right, open at the bottom. */
-function TabFace({ label, style, selected }: { label: string; style: Style; selected: boolean }) {
-  const line = (s: Style, color: number) => <View style={{ position: "absolute", backgroundColor: color, ...s }} />;
+/**
+ * A tab's face, as comctl32 draws it: the page's raised edge (white, then
+ * light, over the top and left; black, then shadow, down the right), open at
+ * the bottom, its top corners cut: a white pixel at the left, a black one at
+ * the right. The label sits 3 pixels below the top, so the selected tab's,
+ * which stands 2 higher, is 2 higher than its neighbors'.
+ */
+export function TabFace({ label, style, color }: { label: string; style: Style; color?: number }) {
+  const line = (s: Style, c: number) => <View style={{ position: "absolute", backgroundColor: c, ...s }} />;
   return (
-    <View style={{ position: "absolute", alignItems: "center", justifyContent: "center", backgroundColor: FACE, ...style }}>
-      {line({ left: 0, top: 2, width: 1, bottom: 0 }, WHITE)}
-      {line({ left: 1, top: 1, width: 1, height: 1 }, WHITE)}
+    <View style={{ position: "absolute", alignItems: "center", backgroundColor: FACE, ...style }}>
       {line({ left: 2, top: 0, right: 2, height: 1 }, WHITE)}
+      {line({ left: 1, top: 1, width: 1, height: 1 }, WHITE)}
+      {line({ left: 0, top: 2, width: 1, bottom: 0 }, WHITE)}
+      {line({ left: 2, top: 1, right: 2, height: 1 }, TAB_LIGHT)}
+      {line({ left: 1, top: 2, width: 1, bottom: 0 }, TAB_LIGHT)}
       {line({ right: 1, top: 1, width: 1, height: 1 }, BLACK)}
-      {line({ right: 1, top: 2, width: 1, bottom: 0 }, SHADOW)}
       {line({ right: 0, top: 2, width: 1, bottom: 0 }, BLACK)}
-      <View style={{ marginTop: selected ? -1 : 1 }}>
-        <Mnemonic label={label} />
+      {line({ right: 1, top: 2, width: 1, bottom: 0 }, SHADOW)}
+      <View style={{ marginTop: 3 }}>
+        {typeof color === "number" ? (
+          <Text numberOfLines={1} style={{ color, fontSize: FONT }}>
+            {label}
+          </Text>
+        ) : (
+          <Mnemonic label={label} />
+        )}
       </View>
     </View>
   );
@@ -620,11 +636,11 @@ export function TabControl({ tabs, selected, onSelect, children, style, testID }
           >
             {/* Sizes the tab; a face goes over it (the selected one's below, over its neighbors). */}
             <Mnemonic label={t} />
-            {t === selected ? null : <TabFace label={t} selected={false} style={{ left: 0, right: 0, top: 2, bottom: 0 }} />}
+            {t === selected ? null : <TabFace label={t} style={{ left: 0, right: 0, top: 2, bottom: 0 }} />}
           </View>
         ))}
       </View>
-      {place ? <TabFace label={selected} selected style={{ left: place[0], top: 0, width: place[1] + 4, height: TAB_H + 2 }} /> : null}
+      {place ? <TabFace label={selected} style={{ left: place[0], top: 0, width: place[1] + 4, height: TAB_H + 2 }} /> : null}
     </View>
   );
 }
