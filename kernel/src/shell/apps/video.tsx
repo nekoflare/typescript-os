@@ -35,8 +35,12 @@ const BAR_H = 34;
 /** `make serve-media` serves ../media/ here. */
 const MEDIA = "http://10.0.2.2:8642/";
 const SAMPLES = ["test-vp8.webm", "bad-apple.webm"];
-/** Frames decoded at most per timer callback when behind, so the desktop still gets time. */
-const MAX_CATCHUP = 4;
+/**
+ * Frames decoded at most per timer callback when behind: one, so the
+ * desktop and the mixer's fills (from the same event loop) get their turn
+ * between frames.
+ */
+const MAX_CATCHUP = 1;
 
 type Phase = "connecting" | "buffering" | "playing" | "paused" | "ended" | "error";
 

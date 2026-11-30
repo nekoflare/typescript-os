@@ -1,7 +1,7 @@
 // VP8 video: frames decoded by jsvpx (a JavaScript port of libvpx's
-// decoder, from npm), and the decoded YUV turned into pixels.
-import JsVpx from "jsvpx";
-import type { VpxImage } from "jsvpx";
+// decoder, vendored in ./jsvpx/), and the decoded YUV turned into pixels.
+import JsVpx from "./jsvpx/index.js";
+import type { VpxImage } from "./jsvpx/index.js";
 import type { Surface } from "../fb";
 
 export type { VpxImage };
@@ -28,52 +28,37 @@ export class Vp8Decoder {
   }
 }
 
-// BT.601, studio range (what VP8 is), in 8.8 fixed point, by table.
-const Y = new Int32Array(256);
-const RV = new Int32Array(256);
-const GU = new Int32Array(256);
-const GV = new Int32Array(256);
-const BU = new Int32Array(256);
-/** A component, clamped: CLAMP[v + 512] for v in [-512, 768). */
-const CLAMP = new Uint8Array(1280);
-for (let i = 0; i < 256; i++) {
-  Y[i] = 298 * (i - 16) + 128;
-  RV[i] = 409 * (i - 128);
-  GU[i] = -100 * (i - 128);
-  GV[i] = -208 * (i - 128);
-  BU[i] = 516 * (i - 128);
-}
-for (let i = 0; i < CLAMP.length; i++) CLAMP[i] = Math.max(0, Math.min(255, i - 512));
-
 /**
  * The picture scaled to `out`'s size (nearest pixel) and turned into
- * opaque 0xFFRRGGBB.
+ * opaque 0xFFRRGGBB: BT.601, studio range (what VP8 is), in 8.8 fixed point.
  */
 export function yuvToSurface(img: VpxImage, out: Surface): void {
-  const src = img.img_data;
-  const [yOff, uOff, vOff] = img.planes_off;
-  const [yStride, cStride] = img.stride;
   const dw = out.width;
   const dh = out.height;
-  const px = out.pixels;
   // For each output column, its source column.
   const xs = new Int32Array(dw);
   for (let x = 0; x < dw; x++) xs[x] = Math.min(img.d_w - 1, ((x * img.d_w) / dw) | 0);
-  let o = 0;
+  const yOff = img.planes_off[0], uOff = img.planes_off[1], vOff = img.planes_off[2];
+  const yStride = img.stride[0], cStride = img.stride[1];
   for (let y = 0; y < dh; y++) {
     const sy = Math.min(img.d_h - 1, ((y * img.d_h) / dh) | 0);
-    const yRow = yOff + sy * yStride;
-    const uRow = uOff + (sy >> 1) * cStride;
-    const vRow = vOff + (sy >> 1) * cStride;
-    for (let x = 0; x < dw; x++) {
-      const sx = xs[x];
-      const l = Y[src[yRow + sx]];
-      const u = src[uRow + (sx >> 1)];
-      const v = src[vRow + (sx >> 1)];
-      const r = CLAMP[((l + RV[v]) >> 8) + 512];
-      const g = CLAMP[((l + GU[u] + GV[v]) >> 8) + 512];
-      const b = CLAMP[((l + BU[u]) >> 8) + 512];
-      px[o++] = (0xff000000 | (r << 16) | (g << 8) | b) >>> 0;
-    }
+    yuvRow(img.img_data, yOff + sy * yStride, uOff + (sy >> 1) * cStride, vOff + (sy >> 1) * cStride, xs, out.pixels, y * dw, dw);
+  }
+}
+
+/** One row: the arrays as parameters, so jsosc indexes them directly. */
+function yuvRow(src: Uint8Array, yRow: number, uRow: number, vRow: number, xs: Int32Array, px: Uint32Array, o: number, dw: number): void {
+  for (let x = 0; x < dw; x++) {
+    const sx = xs[x];
+    const l = 298 * (src[yRow + sx] - 16) + 128;
+    const u = src[uRow + (sx >> 1)] - 128;
+    const v = src[vRow + (sx >> 1)] - 128;
+    let r = (l + 409 * v) >> 8;
+    let g = (l - 100 * u - 208 * v) >> 8;
+    let b = (l + 516 * u) >> 8;
+    r = r < 0 ? 0 : r > 255 ? 255 : r;
+    g = g < 0 ? 0 : g > 255 ? 255 : g;
+    b = b < 0 ? 0 : b > 255 ? 255 : b;
+    px[o + x] = (0xff000000 | (r << 16) | (g << 8) | b) >>> 0;
   }
 }
