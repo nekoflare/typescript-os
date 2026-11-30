@@ -91,8 +91,14 @@ export abstract class FileSystem {
   }
   /** Writes what's only in memory (attributes, directories) to where it's kept: files' pages were. */
   protected flush?(): void;
+  /** It's about to be unmounted, synced: what's left to write (it may throw a Wait, and is called again). */
+  finish(): void {}
   /** It isn't mounted any more. */
   unmounted(): void {}
+  /** Something's changed that sync() would write. */
+  get unsynced(): boolean {
+    return this.changedFiles.size > 0;
+  }
 
   // ----
 

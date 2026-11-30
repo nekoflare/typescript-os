@@ -10,8 +10,9 @@ import { onPeer, postPeer } from "../globals";
 import { startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
 import { PAGE } from "./frames";
-import { ANSWER, ATTACH, CALL, DETACH, NOTICE, REQUEST, RESPONSE, TELL } from "./protocol";
-import type { Answer, Attach, Notice } from "./protocol";
+import { diskAnswer, diskDevice, diskNews } from "./disks";
+import { ANSWER, ATTACH, BLOCK_DONE, CALL, DETACH, DISK, NOTICE, REQUEST, RESPONSE, TELL } from "./protocol";
+import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
 import { perform } from "./server";
 import type { Client, FileServer } from "./server";
 import { IMAGE_FILES, PICTURES } from "../pictures";
@@ -37,7 +38,7 @@ const pictures = IMAGE_FILES.flatMap((name, i): [string, Uint8Array][] => {
   const b = imageFile(i);
   return b === undefined ? [] : [[`${PICTURES}/${name}`, b]];
 });
-const server: FileServer = startFiles({ memory, initramfs: image, clock: wallClock, files: pictures });
+const server: FileServer = startFiles({ memory, initramfs: image, clock: wallClock, files: pictures, device: diskDevice });
 
 // ------------------------------------------------------------ clients
 
@@ -96,7 +97,7 @@ function call(c: Client, name: string, args: unknown[], done: (a: Answer) => voi
 let syncing = false;
 /** Writes what's kept elsewhere there, after a while. */
 function syncSoon(): void {
-  if (syncing || !server.mounts.mounts.some((m) => m.fs.changedFiles.size > 0)) return;
+  if (syncing || !server.mounts.mounts.some((m) => m.fs.unsynced)) return;
   syncing = true;
   setTimeout(() => {
     syncing = false;
@@ -106,6 +107,12 @@ function syncSoon(): void {
 
 onPeer((from, kind, data) => {
   const message = deserialize(data);
+  if (kind === DISK || kind === BLOCK_DONE) {
+    if (from !== 0) return;
+    if (kind === DISK) diskNews(message as DiskInfo);
+    else diskAnswer(message as BlockAnswer);
+    return;
+  }
   if (kind === ATTACH || kind === DETACH) {
     // (Who may ask, only who started this says.)
     if (from !== 0) return;

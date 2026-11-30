@@ -23,8 +23,8 @@
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
 #
-# Needs clang, ld.lld, llvm-objcopy (the Image), xorriso, sfdisk and mkfs.fat
-# (the disk images: util-linux, dosfstools),
+# Needs clang, ld.lld, llvm-objcopy (the Image), xorriso, sfdisk, mkfs.fat
+# and fsck.fat (the disk images: util-linux, dosfstools), mtools (make test),
 # qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
 # and `npm install` here for tsc and esbuild. Limine comes from its binary
 # release, downloaded into build/.
@@ -155,7 +155,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run serve-media image run-image test-image test perf cases clean FORCE
+.PHONY: all run serve-media image run-image test-image test perf cases clean fstest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .iso).
 .SECONDARY:
 all: $(B)/jsos.iso
@@ -485,6 +485,11 @@ $(B)/disk.img:
 $(B)/test-disk.img: FORCE
 	$(call make_disk,$@)
 
+# The FAT driver on the host: random operations against a model on FAT12,
+# 16 and 32 images, fsck.fat after each (SEED=n OPS=n; needs mtools too).
+fstest:
+	node tools/fstest.mjs $(or $(SEED),1) $(or $(OPS),1500)
+
 # Serves ../media/ (your own sound files: not in git) over HTTP to the
 # guest, which reaches the host at 10.0.2.2: aplay http://10.0.2.2:8642/x.wav
 MEDIA_PORT ?= 8642
@@ -507,6 +512,15 @@ test: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES) $(TEST_DISK)
 	timeout 120 $(QEMU_TEST) -display none -serial file:$(B)/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/serial.txt; exit 1; }
 	diff -u test.expected $(B)/serial.txt
+ifneq ($(TEST_DISK),)
+	@# What the session wrote to the FAT32 partition: a clean filesystem, read back by mtools.
+	dd if=$(TEST_DISK) of=$(B)/test-part.img bs=512 skip=2048 count=126976 status=none
+	fsck.fat -n $(B)/test-part.img > $(B)/fsck.txt || { cat $(B)/fsck.txt; exit 1; }
+	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/A long file name.txt" | grep -qx "written by JSOS"
+	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/Read Me.txt" | grep -qx "short"
+endif
+	@# The FAT driver on the host, briefly (make fstest for more).
+	node tools/fstest.mjs 1 500 > $(B)/fstest.txt || { cat $(B)/fstest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
 perf: $(B)/jsos.iso $(QEMU_FIRMWARE_FILES) $(TEST_DISK)

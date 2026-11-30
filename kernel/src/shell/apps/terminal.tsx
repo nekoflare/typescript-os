@@ -13,6 +13,8 @@ import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { lsusb } from "../../usb/core";
 import { allDisks, findDisk, formatSize } from "../../block/disk";
 import type { Disk } from "../../block/disk";
+import { formatFat } from "../../fs/fat/mkfs";
+import type { FatKind } from "../../fs/fat/layout";
 import { cacheStats } from "../../block/cache";
 import { formatIp, parseIp } from "../../net/addr";
 import { formatMac } from "../../net/nic";
@@ -831,6 +833,38 @@ const COMMANDS: Record<string, Command> = {
       const lines = lsusb(a[0] === "-v");
       if (!lines.length) return c.out("lsusb: no USB host controllers", "red");
       for (const line of lines) c.out(line, line.startsWith("Bus") ? undefined : "subtext");
+    },
+  },
+  mkfs: {
+    help: "make a FAT filesystem on a disk, losing all on it; mkfs [-F 12|16|32] [-n LABEL] disk (a partition such as sda1, or a whole disk)",
+    run: async (a, c) => {
+      let kind: FatKind | undefined;
+      let label = "";
+      const rest: string[] = [];
+      for (let k = 0; k < a.length; k++) {
+        if (a[k] === "-F") {
+          const n = Number(a[++k]);
+          if (n !== 12 && n !== 16 && n !== 32) return c.out("mkfs: -F takes 12, 16 or 32", "red");
+          kind = n;
+        } else if (a[k] === "-n") label = a[++k] ?? "";
+        else if (a[k] === "-t") {
+          if (a[++k] !== "vfat" && a[k] !== "fat") return c.out("mkfs: only vfat", "red");
+        } else rest.push(a[k]);
+      }
+      if (rest.length !== 1) return c.out("usage: mkfs [-F 12|16|32] [-n LABEL] disk", "red");
+      if (currentUser()?.uid !== 0) return c.out("mkfs: only root may (su)", "red");
+      const disk = findDisk(rest[0].replace(/^\/dev\//, ""));
+      if (disk === null) return c.out(`mkfs: ${rest[0]}: no such disk (lsblk)`, "red");
+      if (disk.readOnly) return c.out(`mkfs: ${disk.name} is read-only`, "red");
+      if (disk.partitions.length) return c.out(`mkfs: ${disk.name} has partitions: make it on one of them (${disk.partitions.map((p) => p.name).join(", ")})`, "red");
+      const busy = (await sessionFiles().mounts()).find((m) => m.source === `/dev/${disk.name}` || m.source === disk.name);
+      if (busy !== undefined) return c.out(`mkfs: ${disk.name} is mounted on ${busy.path} (umount it first)`, "red");
+      try {
+        const got = await formatFat(disk, { kind, label });
+        c.out(`${disk.name}: FAT${got}, ${formatSize(disk.size)}${label ? `, label ${label.toUpperCase()}` : ""}`);
+      } catch (e) {
+        c.out(`mkfs: ${e instanceof Error ? e.message : String(e)}`, "red");
+      }
     },
   },
   lsblk: {

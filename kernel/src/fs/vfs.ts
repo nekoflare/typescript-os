@@ -40,6 +40,7 @@ export class MountTable {
     if (m === null || root !== m.fs.root) return fail("EINVAL");
     if (m.covered === null || m.fs.held > 0 || root.mountedHere !== null || this.mounts.some((o) => o.covered?.fs === m.fs)) fail("EBUSY");
     m.fs.sync();
+    m.fs.finish();
     m.covered.mountedHere = null;
     this.mounts.splice(this.mounts.indexOf(m), 1);
     m.fs.mount = null;

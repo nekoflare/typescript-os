@@ -67,7 +67,7 @@ export class BlockCache {
       throw e;
     }
     const c = this.blocks.get(block);
-    if (c === undefined) throw new Wait(this.fetch(block));
+    if (c === undefined) throw new Wait(this.coming.get(block) ?? this.fetch(block));
     // (The one looked at last is the last to go.)
     this.blocks.delete(block);
     this.blocks.set(block, c);
@@ -75,24 +75,57 @@ export class BlockCache {
   }
   /** Asks for blocks that will be needed, without waiting for them. */
   ahead(block: number, count: number): void {
-    for (let b = block; b < block + count && b < this.device.blocks; b++) if (!this.blocks.has(b)) void this.fetch(b);
+    void this.missing(block, Math.min(count, this.device.blocks - block));
   }
-  private fetch(block: number): Promise<void> {
-    let p = this.coming.get(block);
-    if (p === undefined) {
-      p = this.device.read(block, 1).then(
-        (data) => {
-          this.coming.delete(block);
-          this.blocks.set(block, { data, dirty: false });
-          this.trim();
-        },
-        (e: unknown) => {
-          this.coming.delete(block);
-          this.failed = e;
-        },
-      );
-      this.coming.set(block, p);
+  /** Blocks from `block` on, all there: throws a Wait (for all that aren't, at once) until they are. */
+  need(block: number, count: number): void {
+    if (this.failed !== null) {
+      const e = this.failed;
+      this.failed = null;
+      throw e;
     }
+    const p = this.missing(block, count);
+    if (p !== null) throw new Wait(p);
+  }
+  /** Reads what of those isn't there or coming, a request for each stretch; what that's waited for (null: they're all there). */
+  private missing(block: number, count: number): Promise<unknown> | null {
+    const waits = new Set<Promise<void>>();
+    let run = -1;
+    const end = block + count;
+    for (let b = block; b <= end; b++) {
+      const absent = b < end && !this.blocks.has(b) && !this.coming.has(b);
+      if (absent) {
+        if (run < 0) run = b;
+        continue;
+      }
+      if (run >= 0) {
+        waits.add(this.fetch(run, b - run));
+        run = -1;
+      }
+      if (b < end) {
+        const c = this.coming.get(b);
+        if (c !== undefined) waits.add(c);
+      }
+    }
+    return waits.size === 0 ? null : Promise.all(waits);
+  }
+  private fetch(block: number, count = 1): Promise<void> {
+    const size = this.device.blockSize;
+    const p = this.device.read(block, count).then(
+      (data) => {
+        for (let i = 0; i < count; i++) {
+          this.coming.delete(block + i);
+          // (A block written whole meanwhile is newer than what was read.)
+          if (!this.blocks.has(block + i)) this.blocks.set(block + i, { data: data.slice(i * size, (i + 1) * size), dirty: false });
+        }
+        this.trim();
+      },
+      (e: unknown) => {
+        for (let i = 0; i < count; i++) this.coming.delete(block + i);
+        this.failed = e;
+      },
+    );
+    for (let i = 0; i < count; i++) this.coming.set(block + i, p);
     return p;
   }
   private trim(): void {
@@ -113,7 +146,12 @@ export class BlockCache {
     this.blocks.set(block, { data, dirty: true });
     return data;
   }
-  /** Writes what was changed: throws a Wait until that's done. */
+  /** Whether something was changed that isn't written yet. */
+  get dirty(): boolean {
+    for (const [, c] of this.blocks) if (c.dirty) return true;
+    return false;
+  }
+  /** Writes what was changed (blocks in a row together): throws a Wait until that's done. */
   flush(): void {
     if (this.failed !== null) {
       const e = this.failed;
@@ -122,11 +160,22 @@ export class BlockCache {
     }
     const dirty = [...this.blocks].filter(([, c]) => c.dirty).sort(([a], [b]) => a - b);
     if (dirty.length === 0) return;
+    const size = this.device.blockSize;
+    const runs: [number, Cached[]][] = [];
+    for (const [b, c] of dirty) {
+      const last = runs[runs.length - 1];
+      if (last !== undefined && last[0] + last[1].length === b && last[1].length < 256) last[1].push(c);
+      else runs.push([b, [c]]);
+    }
     const write = async (): Promise<void> => {
       try {
-        for (const [b, c] of dirty) {
-          c.dirty = false;
-          await this.device.write(b, c.data);
+        for (const [b, cs] of runs) {
+          const data = new Uint8Array(cs.length * size);
+          cs.forEach((c, i) => {
+            data.set(c.data, i * size);
+            c.dirty = false;
+          });
+          await this.device.write(b, data);
         }
         await this.device.flush();
         this.trim();

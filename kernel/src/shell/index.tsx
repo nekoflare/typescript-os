@@ -13,6 +13,7 @@ import { render } from "../react-fb";
 import type { Problem, Root } from "../react-fb";
 import { findAccount } from "../accounts";
 import { waitFor } from "../hw/wait";
+import { unmountDisks } from "../block/serve";
 import { logOff, logOn, useSession } from "../session";
 import { startPrograms } from "./programs";
 import { CrashGuard } from "./crash";
@@ -96,6 +97,8 @@ export function desktop(): void {
   if (scripted) {
     // Unmounting stops the clock and the other timers, so the loop can end.
     runScript(() => {
+      // What the session wrote to disks goes to them, as at shutdown.
+      waitFor(unmountDisks(), 5000);
       if (root !== null) root.unmount();
       log("shell", "script done");
       if (perf) {

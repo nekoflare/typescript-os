@@ -70,7 +70,7 @@ const PAIRS: [string, string, string][] = [
   ["Digit1", "1", "!"], ["Digit2", "2", "@"], ["Digit3", "3", "#"], ["Digit4", "4", "$"], ["Digit5", "5", "%"],
   ["Digit6", "6", "^"], ["Digit7", "7", "&"], ["Digit8", "8", "*"], ["Digit9", "9", "("], ["Digit0", "0", ")"],
   ["Minus", "-", "_"], ["Equal", "=", "+"], ["Comma", ",", "<"], ["Period", ".", ">"], ["Slash", "/", "?"],
-  ["Semicolon", ";", ":"], ["Quote", "'", '"'],
+  ["Semicolon", ";", ":"], ["Quote", "'", '"'], ["Backquote", "`", "~"],
 ];
 for (const [code, plain, shifted] of PAIRS) {
   KEYS[plain] = [code, false];
@@ -496,6 +496,14 @@ const STEPS: Step[] = [
   () => type("lsusb -v\n"),
   // The disk on AHCI and its partition (not the ISO's drive: its size changes with every build).
   () => type("lsblk sda\n"),
+  // Its FAT32 partition, mounted on /mnt/sda1: a long name, an 8.3 one, a move, an 8.3 alias, case.
+  // (The session's end unmounts it; make test then runs fsck.fat on the image and reads the files back with mtools.)
+  () => type('mkdir "/mnt/sda1/My Documents"\n'),
+  () => type('echo written by JSOS > "/mnt/sda1/My Documents/A long file name.txt"\n'),
+  () => type("echo short > /mnt/sda1/readme.txt\n"),
+  () => type('mv /mnt/sda1/readme.txt "/mnt/sda1/my documents/Read Me.txt"\n'),
+  () => type("ls /mnt/sda1/MYDOCU~1\n"),
+  () => type('cat "/mnt/sda1/MY DOCUMENTS/a long file name.TXT"\n'),
   // The network: DHCP configured it before the desktop started.
   () => type("ipconfig /all\n"),
   // Sound: the HDA codec's output, idle (nothing has played).

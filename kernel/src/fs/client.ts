@@ -6,7 +6,7 @@ import { onPeer, postPeer } from "../globals";
 import { FsError } from "./errors";
 import type { Code } from "./errors";
 import { basename, dirname, join, toBytes, toText } from "./names";
-import { ATTACH, DETACH, NOTICE, OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_TRUNCATE, REQUEST, RESPONSE, TIME_OMIT, unpack } from "./protocol";
+import { ATTACH, BLOCK, DETACH, NOTICE, OPEN_CREATE, OPEN_EXCLUSIVE, OPEN_TRUNCATE, REQUEST, RESPONSE, TIME_OMIT, unpack } from "./protocol";
 import type { Attach, MountInfo, Notice, Space, Stat } from "./protocol";
 import type { Client, CallName, FileServer } from "./server";
 import type { Credentials } from "./vnode";
@@ -30,13 +30,19 @@ let agent = -1;
 let nextId = 1;
 const asked = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void; path: string }>();
 const watches = new Map<number, () => void>();
+/** Who answers the filesystem's agent's requests for disks' sectors (block/serve.ts). */
+let blockServer: ((request: unknown) => void) | null = null;
+export function serveBlocks(f: (request: unknown) => void): void {
+  blockServer = f;
+}
 
 /** Files are that agent's from now on. */
 export function connect(to: number): void {
   agent = to;
   onPeer((from, kind, data) => {
     if (from !== agent) return;
-    if (kind === NOTICE) {
+    if (kind === BLOCK) blockServer?.(deserialize(data));
+    else if (kind === NOTICE) {
       const n = deserialize(data) as Notice;
       if (n.type === "watch") watches.get(n.key)?.();
     } else if (kind === RESPONSE) {

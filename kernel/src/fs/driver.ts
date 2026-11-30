@@ -10,6 +10,8 @@ export interface BlockDevice {
   readonly blockSize: number;
   /** How many blocks it has. */
   readonly blocks: number;
+  /** It can't be written. */
+  readonly readOnly?: boolean;
   read(block: number, count: number): Promise<Uint8Array>;
   write(block: number, data: Uint8Array): Promise<void>;
   /** Settles once all that was written would survive the power going. */

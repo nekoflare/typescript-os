@@ -58,3 +58,14 @@ export type Attach = { agent: number; who: Credentials | null };
 
 /** An answer: what it gave, what it failed with, or that the path went on at the client. */
 export type Answer = ["ok", unknown] | ["error", string, string] | ["portal", string, string];
+
+/** From the agent that has the disks (block/serve.ts): a disk that's there, or that's gone. */
+export const DISK = 24;
+/** A disk's sectors, asked of that agent: [id, disk, "read", sector, count], [id, disk, "write", sector, bytes] or [id, disk, "flush"]. */
+export const BLOCK = 25;
+/** Its answer: [id, "ok", bytes | null] or [id, "error", message]. */
+export const BLOCK_DONE = 26;
+
+export type DiskInfo = { name: string; sectorSize: number; sectors: number; readOnly: boolean; gone?: boolean };
+export type BlockRequest = [number, string, "read", number, number] | [number, string, "write", number, Uint8Array] | [number, string, "flush"];
+export type BlockAnswer = [number, "ok", Uint8Array | null] | [number, "error", string];

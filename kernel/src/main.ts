@@ -25,6 +25,7 @@ import { flushDiskLog } from "./block/disk";
 import { startBlock } from "./block";
 import { registerAhci } from "./block/ata/ahci";
 import { partitionsSettled } from "./block/partition";
+import { automount, serveDisks } from "./block/serve";
 import { blockSelfTest } from "./block/selftest";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
 import { flushNetLog, startNet } from "./net/stack";
@@ -79,6 +80,7 @@ registerHda();
 // The block layer takes every disk its driver adds (and scans it for
 // partitions); file systems read and write through it.
 startBlock();
+serveDisks();
 registerAhci();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
@@ -93,6 +95,8 @@ flushDiskLog();
 let blockLines: string[] = ["block: the self-test didn't finish"];
 waitFor(blockSelfTest().then((lines) => (blockLines = lines)), 2000);
 for (const line of blockLines) print(line);
+// What's on them that can be mounted is, on /mnt.
+waitFor(automount(), 5000);
 // QEMU's ramfb, when nothing gave a framebuffer (aarch64 virt by the Linux
 // protocol); limine.conf's size.
 const ramfb = startRamfb(1280, 800);
