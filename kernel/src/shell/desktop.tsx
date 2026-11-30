@@ -699,7 +699,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const [focusIcon, setFocusIcon] = useState<string | null>(null);
   const anchor = useRef<string | null>(null);
   const iconBoxes = useRef(new Map<string, unknown>()).current;
-  // What's in the disk's Desktop folder (C:\DESKTOP), as icons; pictures show themselves.
+  // What's in the disk's Desktop folder (/mnt/sda1/Desktop), as icons; pictures show themselves.
   const deskFiles = useDesktopFolder();
   // Where the desktop's icons are, as saved (once read from the disk).
   const [savedIcons, setSavedIcons] = useState<Layout | null>(null);

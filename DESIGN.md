@@ -1,0 +1,108 @@
+# Design
+
+What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don't deviate from it. A decision changes only when that's asked for, explicitly; then this file changes in the same commit. What's still open is in `TODO.md`.
+
+## Language and compiler
+
+- The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to native code. C is for the runtime, for what takes an instruction TypeScript has no way to say, and for a few vendored libraries (Yoga, stb_truetype, kb_text_shape).
+- `jsosc` compiles JavaScript as it's specified (modules, strict mode), not a typed subset of it. npm packages that need nothing of Node's (freestanding ones) have to work unmodified.
+- What V8 does is right, its error messages included. node is the oracle for `tests/cases`, each of which runs on the host and as a kernel of its own, with the same output; test262 is run besides.
+- Errors the language raises are thrown, as real `Error` objects. Traps are for an exception nobody catches, features that aren't supported, and running out of memory. A name that isn't bound is a ReferenceError when the code that uses it runs, not an error of the compiler's.
+- `jsosc` is written in Rust (self-hosting is not a goal), parses with oxc, resolves names with `oxc_semantic`, and emits LLVM IR as text (no inkwell, no llvm-sys).
+- The kernel is compiled a module at a time and linked with ThinLTO.
+- Baselines: x86-64-v3, ARMv8.0-A, rv64gc. Code for one architecture is behind a direct test of `__JSOS_ARCH__`, which esbuild folds.
+- Everything is freestanding: the runtime and the kernel bring their own math, `mem*` and C++ headers, and use no libc, libm or hosted C++ library.
+
+## Runtime
+
+- Values are NaN-boxed. Strings are UTF-16 code units, stored a byte each where all of them fit in Latin-1. Objects have shapes, and compiled code inline caches.
+- The collector is a mark-sweep one that doesn't move anything: conservative over stacks and registers, precise over the heap.
+- Every function, compiled or native, has the same calling convention.
+- Exceptions are setjmp and longjmp, without unwind tables. A native that has state to restore when a callback throws uses `JSOS_TRY`.
+- Async functions and generators are stackless LLVM coroutines. Promise jobs are one queue, the runtime's, in V8's order.
+
+## Agents
+
+- An agent is one JavaScript world: its heap, built-ins, job queue and top-level bindings are its own (thread-local storage). Agents share nothing but `SharedArrayBuffer`s; messages are structured clones.
+- Scheduling is preemptive. Agent 0 comes before services, those before workers.
+- Agent 0 has the devices: drivers, the network stack, sound, disks and the desktop. Intrinsics that keep JavaScript objects or device state are its alone.
+- An app runs in an agent of its own, unless it needs agent 0's state. It draws into shared memory, and the desktop composites its windows. Apps that hang are shown as Not Responding, and End Task ends their agent wherever it is.
+- The scripted session (`make test`) runs on a virtual clock, and prints the same every time.
+
+## Platform and drivers
+
+- What's specific to an architecture is in `kernel/platform/ARCH/`; the rest of the platform is generic C. Whatever booted the kernel (Limine, the Linux boot protocol), the rest of it sees one structure, `jsos_boot`.
+- Drivers are TypeScript (`kernel/src/hw/`). C does only what takes an instruction: port I/O, MSRs, page tables, the interrupt entry.
+- TypeScript never runs inside an interrupt, as the runtime isn't reentrant: the C entry records which it was, and handlers run from the event loop.
+- There is one tree of devices, whatever described them (ACPI, a device tree, PCI, USB), and no platform bus. Drivers match ACPI IDs, compatible strings, PCI or USB IDs and classes.
+- Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`) whose drivers know nothing of what's above it.
+- Drivers use no BigInt: 64-bit registers are read as halves; addresses, sizes and block numbers are doubles, exact below 2^53.
+
+## Graphics and the desktop
+
+- All drawing is TypeScript (`fb.ts`, `text.ts`). C presents what was drawn, draws the pointer and the panic screen, and shapes and rasterizes text on request, keeping no drawing state.
+- Everything above `fb.c` is in logical pixels: the screen's, divided by the UI scale.
+- UIs are React, through `react-fb`: React Native's `View` and `Text`, laid out by Yoga with React Native's defaults (boxes don't shrink unless told to). Repaints are of what's damaged only, and each can be checked against a whole one (`verify`).
+- The desktop (`kernel/src/shell/`) is React all the way. Windows are a reducer's; dialogs, menus and popups are windows owned by their app's; state that many share is a zustand store.
+- There are three looks: classic (the default, Windows 95's), original and modern. Components take colors by role from the theme's context. Apps that imitate a program of Windows 95's keep its look whatever the desktop's.
+- Ctrl+Alt+... and the Meta keys are the desktop's and never reach programs.
+- A sound plays in a session, and whose it is the system says, never the app. Every output has a mixer.
+
+## DOM and CSS (planned)
+
+- Real, unmodified `react-dom`, on a DOM we implement; not `react-fb` host components that look like one.
+- Flexbox is Yoga's; block and inline formatting are written in TypeScript. Not Taffy.
+
+## Network
+
+- One stack, in TypeScript, for every NIC and for native and POSIX programs alike. Wire formats are declared with restructure.
+- What comes from the network isn't trusted: it's checked, and what it can make us keep is bounded.
+- TLS is ours; its primitives are npm's (`@noble/*`, `micro-rsa-dsa-dh`).
+
+## Storage
+
+- Storage is TypeScript throughout; host tools (`mkfs.fat`, `mtools`, `sfdisk`, `fsck.fat`) only make and check test images.
+- Disk drivers and the block layer are agent 0's, as they need its interrupts. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices.
+- Disks are `sda`, `sdb`, ..., optical drives `sr0`, partitions `sda1`; to come, `nvme0n1` and `vda`.
+
+## Filesystem
+
+- The filesystem (`kernel/src/fs/`) is native code, generic, and nobody's subsystem's. It runs in an agent of its own. Native apps and the POSIX kernel are equals: clients that ask it by messages, and see the same files.
+- Everything is as POSIX has it, for native code too: one tree from `/`, mount points, vnodes, owners, permissions, links. No drive letters, no backslashes, nothing like them. The native Terminal shows and takes the same paths, of the same VFS.
+- Filesystem drivers are separate from all that, and adding one has to stay clean and easy: a file that extends `vnode.ts`'s classes and registers itself (`driver.ts`, `drivers.ts`). Paths, permissions, mounts, the page cache, mapping and watching are common code and never a driver's.
+- A driver is synchronous code: it reads all it needs before it changes anything, and throws a `Wait` for what isn't in memory; the call is made again then.
+- A file's pages in memory are what reads, writes and mappings use, natively and in POSIX programs: the same frames.
+- Agent 0 and the POSIX kernel say whom they ask for; other agents always ask for who's logged on.
+- It's there with or without a userland. The root filesystem is a tmpfs, which the initramfs (if there is one) is unpacked into; what's on disks is mounted in it.
+
+## Accounts and configuration
+
+- Native code and POSIX programs use the same configuration files: `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/etc/hostname`, `/etc/hosts`, `/etc/resolv.conf`. Neither has a copy of its own: an account made with `useradd` is there natively at once, and the other way round. Both use the same lock files, put a new file in place of the old, and hash passwords alike (SHA-crypt).
+- There is a native app for users and groups (Users), and a native file manager (Files).
+- A logon screen asks who it is: `root`, or anyone else there's an account of. The accounts there are at first are `root` and `user` (uid 1000), neither with a password.
+- While root has no password, whoever sits at the machine can be root, "Bash (Administrator)" included, without being asked; programs can't (`su` refuses). Once it has one (from Users or `passwd`), it's asked for everywhere.
+- What somebody starts runs as them; their session's end ends it. What their desktop looks like is kept in their home (`~/.config/tsos/settings.json`), and `/run/user/UID` is theirs alone.
+
+## POSIX userland
+
+- POSIX programs are riscv64 ELF executables (RVA23U64), which the kernel emulates in TypeScript on every architecture: an interpreter, and a JIT on x86-64 and aarch64. Nothing in userland runs natively. No WebAssembly.
+- The interface is POSIX's (POSIX.1-2024), not Linux's: no Linux interfaces, so no ioctl, brk, clone, futex, epoll, inotify, netlink, `/proc` or `/sys`. What POSIX has no function for isn't there unless something needs it, and then it's ours (`tsos/*.h`). Flags that aren't known are errors.
+- Numbers and structures are our own, all in `kernel/src/posix/abi.ts`, which `ports/abi/` is made from (`node tools/abi.mjs`). `ports/ABI.md` describes them.
+- The POSIX kernel runs in an agent of its own, and needs of the machine only `Host`, so that it runs on the host too (`tests/posix/`). Files are the filesystem's, IP sockets the network stack's. Process 1 is the kernel's own.
+- What comes from programs is checked before anything counts on it, everything they can make us keep is limited, and a part of it is kept for root (an eighth; a sixteenth of memory). A call the kernel fails at ends the process, not the kernel.
+- Code the JIT made is mapped read-only where it runs. Address spaces are laid out anew at each boot. Writing to a file takes its set-ID bits; set-ID programs get `AT_SECURE`, and `/dev/null` for standard descriptors that aren't open.
+- For now: no mitigations against Spectre and its like, and sockets don't say who their peer is.
+
+## Ports
+
+- The C library is mlibc, its latest commit rather than a release, with system dependent code of our own (`tsos`). Not glibc, and not after Ironclad's port.
+- The target is `riscv64-tsos-mlibc`; the OS is `tsos` in names like that. The compiler is GCC; ports are built for `-march=rva23u64`, as this machine is the only one they run on.
+- Ports are in this repository (`ports/`), built with Jinx, and follow Gloire strictly: its layout, its recipes, its conventions. Packages aren't autoreconfed where that can be avoided, but patched; patches are next to their recipe.
+- The userland is optional, built on its own, and an initramfs. The same packages give the same image, byte for byte. `README.md` says how to build it.
+- The default image has no GCC for now; an image with it can be made beside it.
+
+## Wayland
+
+- Programs of the userland show windows through Wayland. The server and compositor are ours, in TypeScript (`kernel/src/wayland/`), in the POSIX agent, where the programs' memory is: no libwayland or wlroots on that side, no compositor process. Programs use libwayland-client and so on as ordinary ports.
+- A toplevel is a window of the desktop's like any other, and has its decorations unless it asks otherwise. Buffers are read where they lie.
+- Clients have limits, too. Only who has the keyboard sets a selection or takes the whole screen.

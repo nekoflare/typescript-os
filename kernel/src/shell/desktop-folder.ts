@@ -1,6 +1,6 @@
 // The desktop's files: what's in the Desktop folder of the first disk volume
-// (C:\DESKTOP, /mnt/sda1/Desktop; its name in any case), as icons in the folder's
-// order, kept up to date by watching it. Pictures show their thumbnails.
+// (/mnt/sda1/Desktop; its name in any case), as icons in the folder's order, kept
+// up to date by watching it. Pictures show their thumbnails.
 import { useEffect, useState } from "react";
 import type { Entry } from "../fs/client";
 import { join } from "../fs/names";

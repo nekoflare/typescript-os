@@ -125,7 +125,6 @@ export function interruptsRunning(): boolean {
 /**
  * aarch64: the platform's C has set up the GIC and the generic timer
  * (platform/aarch64/gic.c) for the scheduler; this turns interrupts on.
- * Devices' interrupts reach no driver yet (TODO.md).
  */
 export function startGic(): boolean {
   if (__JSOS_ARCH__ !== "aarch64") return false;
