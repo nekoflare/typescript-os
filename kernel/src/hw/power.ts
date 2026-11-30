@@ -12,6 +12,25 @@ import type { Gas } from "./acpi";
 import { aml, amlInt, evaluate, sleepType } from "./aml";
 import { clearWakeStatus, disableAllEvents, enableAcpiMode } from "./events";
 import { inw, mapPhysRegister, outb, outw } from "./io";
+import { waitFor } from "./wait";
+
+const downHooks: (() => Promise<void> | null)[] = [];
+let going = false;
+/** `before` runs, and what it returns is waited for (up to 5 s in all), before every power off and restart; null: nothing to wait for. */
+export function onPowerDown(before: () => Promise<void> | null): void {
+  downHooks.push(before);
+}
+/** Runs what must happen before the power goes (disks' caches written back). */
+function powerDown(): void {
+  if (going) return;
+  going = true;
+  const waits: Promise<unknown>[] = [];
+  for (const h of downHooks) {
+    const p = h();
+    if (p !== null) waits.push(p.catch((e) => print(`power down: ${e instanceof Error ? e.message : e}`)));
+  }
+  if (waits.length && !waitFor(Promise.all(waits), 5000)) print("power down: gave up waiting after 5 s");
+}
 
 const SLP_EN = 1 << 13;
 const SLP_TYP = 7 << 10;
@@ -43,6 +62,7 @@ function psci(fn: number, what: string): void {
 
 /** Turns the machine off. */
 export function powerOff(): never {
+  powerDown();
   const a = acpi();
   if (__JSOS_ARCH__ === "aarch64" && a === null) {
     psci(PSCI_SYSTEM_OFF, "SYSTEM_OFF");
@@ -80,6 +100,7 @@ export function powerOff(): never {
  * reset), then a halt if nothing worked.
  */
 export function reboot(): never {
+  powerDown();
   if (__JSOS_ARCH__ === "aarch64" && acpi() === null) psci(PSCI_SYSTEM_RESET, "SYSTEM_RESET");
   const a = acpi();
   const r = a && a.fadt ? a.fadt.resetRegister : null;

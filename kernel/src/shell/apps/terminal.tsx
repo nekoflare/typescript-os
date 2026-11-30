@@ -11,6 +11,9 @@ import { eventStats } from "../../hw/events";
 import { describeResource } from "../../hw/resource";
 import { describeBars, describePci, pciDevices } from "../../hw/pci";
 import { lsusb } from "../../usb/core";
+import { allDisks, formatSize } from "../../block/disk";
+import type { Disk } from "../../block/disk";
+import { cacheStats } from "../../block/cache";
 import { formatIp, parseIp } from "../../net/addr";
 import { formatMac } from "../../net/nic";
 import { allIfaces, describeIface, ping } from "../../net/stack";
@@ -828,6 +831,42 @@ const COMMANDS: Record<string, Command> = {
       const lines = lsusb(a[0] === "-v");
       if (!lines.length) return c.out("lsusb: no USB host controllers", "red");
       for (const line of lines) c.out(line, line.startsWith("Bus") ? undefined : "subtext");
+    },
+  },
+  lsblk: {
+    help: "list disks and their partitions (-v: models, tables, counters, the cache)",
+    run: (a, c) => {
+      const verbose = a[0] === "-v";
+      const whole = allDisks().filter((d) => d.parent === null);
+      if (!whole.length) return c.out("lsblk: no disks (no disk controller with a driver: lsdev)", "red");
+      const rows: [string, Disk][] = [];
+      for (const d of whole) {
+        rows.push([d.name, d]);
+        d.partitions.forEach((p, i) => rows.push([`${i === d.partitions.length - 1 ? "`-" : "|-"}${p.name}`, p]));
+      }
+      const w = Math.max(4, ...rows.map(([n]) => n.length));
+      const sizes = rows.map(([, d]) => formatSize(d.size));
+      const sw = Math.max(4, ...sizes.map((x) => x.length));
+      c.out(`${"NAME".padEnd(w)} ${"SIZE".padStart(sw)} RO TYPE DESCRIPTION`, "subtext");
+      rows.forEach(([n, d], i) => {
+        const type = d.parent !== null ? "part" : d.name.startsWith("sr") ? "rom " : "disk";
+        c.out(`${n.padEnd(w)} ${sizes[i].padStart(sw)}  ${d.readOnly ? 1 : 0} ${type} ${d.describe()}`);
+        if (!verbose) return;
+        const pad = " ".repeat(w + 1);
+        if (d.parent === null) {
+          c.out(`${pad}${d.sectors} sectors of ${d.sectorSize} bytes${d.model ? `, model ${d.model}` : ""}${d.serial ? `, serial ${d.serial}` : ""}${d.removable ? ", removable" : ""}`, "subtext");
+          c.out(`${pad}partition table: ${d.scheme === null ? "not read yet" : d.scheme === "none" ? "none" : d.scheme.toUpperCase()}`, "subtext");
+        } else if (d.partition !== null) {
+          const p = d.partition;
+          c.out(`${pad}sectors ${p.start}..${p.start + d.sectors - 1}, type ${p.type}${p.uuid ? `, ${p.uuid}` : ""}${p.bootable ? ", bootable" : ""}`, "subtext");
+        }
+        const s = d.stats;
+        c.out(`${pad}${s.reads} reads (${formatSize(s.sectorsRead * d.sectorSize)}), ${s.writes} writes (${formatSize(s.sectorsWritten * d.sectorSize)}), ${s.flushes} flushes, ${s.errors} errors, busy ${Math.round(s.busy)} ms`, "subtext");
+      });
+      if (verbose) {
+        const k = cacheStats();
+        c.out(`cache: ${formatSize(k.pages * 4096)} of ${formatSize(k.budget * 4096)} (${k.dirty} pages dirty), ${k.hits} hits, ${k.misses} misses`, "subtext");
+      }
     },
   },
   lsdev: {

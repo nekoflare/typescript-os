@@ -21,6 +21,10 @@ import { registerHda } from "./hw/hda";
 import { registerPs2 } from "./hw/ps2";
 import { waitFor } from "./hw/wait";
 import { flushAudioLog, startAudio } from "./aud/mixer";
+import { flushDiskLog } from "./block/disk";
+import { startBlock } from "./block";
+import { partitionsSettled } from "./block/partition";
+import { blockSelfTest } from "./block/selftest";
 import { dhcpSettled, startDhcp } from "./net/dhcp";
 import { flushNetLog, startNet } from "./net/stack";
 import { startTcp } from "./net/tcp";
@@ -71,6 +75,9 @@ registerGpioKeys();
 // streams, aud/stream.ts, are the apps' side).
 startAudio();
 registerHda();
+// The block layer takes every disk its driver adds (and scans it for
+// partitions); file systems read and write through it.
+startBlock();
 for (const line of startDevices()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");
@@ -78,6 +85,12 @@ if (!settleDevices(5000)) print("devices: some drivers are still starting");
 waitFor(dhcpSettled(), 5000);
 flushNetLog();
 flushAudioLog();
+// And the disks' partition tables are read.
+waitFor(partitionsSettled(), 5000);
+flushDiskLog();
+let blockLines: string[] = ["block: the self-test didn't finish"];
+waitFor(blockSelfTest().then((lines) => (blockLines = lines)), 2000);
+for (const line of blockLines) print(line);
 // QEMU's ramfb, when nothing gave a framebuffer (aarch64 virt by the Linux
 // protocol); limine.conf's size.
 const ramfb = startRamfb(1280, 800);

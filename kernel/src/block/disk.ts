@@ -1,0 +1,335 @@
+// Block devices, whatever their driver: what file systems and partition
+// tables read and write, after Linux's gendisk. A disk driver (ATA, later
+// NVMe or virtio) adds a Disk for each disk it finds, with how to read and
+// write sectors; partitions (partition.ts) are Disks too, viewing a range
+// of theirs. Everything else watches disks come and go with onDisk.
+//
+//   const disk = addDisk(dev, "sd", {
+//     sectorSize: 512, sectors, model: "QEMU HARDDISK",
+//     read: (lba, count, into) => port.read(lba, count, into),
+//     write: (lba, count, data) => port.write(lba, count, data),
+//     flush: () => port.flush(),
+//   });
+//
+// Data is plain bytes: a driver bounces it through DMA memory of its own.
+// Requests are checked against the disk's size, split at what the driver
+// takes in one go, and queued to the depth it allows. Sector numbers and
+// counts are doubles: exact up to 2^53 sectors.
+import type { Device } from "../hw/device";
+import { print, timeNow } from "jsos:intrinsics";
+import { BlockCache } from "./cache";
+
+/** What a disk driver gives for each disk. */
+export type DiskOps = {
+  /** Bytes per logical sector: 512, 2048 (optical), 4096. */
+  sectorSize: number;
+  sectors: number;
+  readOnly?: boolean;
+  removable?: boolean;
+  /** The most sectors one read or write may ask for (default: 128 KiB worth). */
+  maxSectors?: number;
+  /** How many requests may be in flight at once (default 1). */
+  depth?: number;
+  model?: string;
+  serial?: string;
+  /** Reads `count` sectors from `lba` into `into` (exactly count * sectorSize bytes). */
+  read(lba: number, count: number, into: Uint8Array): Promise<void>;
+  write(lba: number, count: number, data: Uint8Array): Promise<void>;
+  /** Puts what the disk's own write cache holds on the media. */
+  flush?(): Promise<void>;
+  /** What the disk is, for lsblk -v and the Devices app ("ATA QEMU HARDDISK, AHCI port 0"). */
+  describe?(): string;
+};
+
+/** What a request failed of. */
+export type BlockFault = "io" | "range" | "readonly" | "gone" | "timeout" | "media";
+
+export class BlockError extends Error {
+  constructor(
+    readonly disk: string,
+    readonly fault: BlockFault,
+    /** The first sector the failed request asked for (-1: none). */
+    readonly lba: number,
+    message: string,
+  ) {
+    super(`${disk}: ${message}${lba >= 0 ? ` (sector ${lba})` : ""}`);
+    this.name = "BlockError";
+  }
+}
+
+export type DiskStats = {
+  reads: number;
+  writes: number;
+  flushes: number;
+  sectorsRead: number;
+  sectorsWritten: number;
+  errors: number;
+  /** Milliseconds with a request in flight. */
+  busy: number;
+};
+
+/** Where a partition is in its disk, and what its table says of it. */
+export type PartitionInfo = {
+  /** 1-based, as in its name: MBR primaries 1-4, logicals from 5; GPT entries in order. */
+  number: number;
+  /** Its first sector on the parent. */
+  start: number;
+  scheme: "mbr" | "gpt";
+  /** MBR: the type byte ("0c"); GPT: the type GUID. */
+  type: string;
+  /** What that type usually holds ("FAT32 (LBA)", "EFI System"), or "". */
+  typeName: string;
+  /** GPT: the partition's name and GUID. */
+  label: string;
+  uuid: string;
+  bootable: boolean;
+};
+
+const DEFAULT_MAX_BYTES = 128 * 1024;
+
+export class Disk {
+  readonly sectorSize: number;
+  readonly sectors: number;
+  readonly readOnly: boolean;
+  readonly removable: boolean;
+  readonly maxSectors: number;
+  readonly depth: number;
+  readonly model: string;
+  readonly serial: string;
+  readonly stats: DiskStats = { reads: 0, writes: 0, flushes: 0, sectorsRead: 0, sectorsWritten: 0, errors: 0, busy: 0 };
+  /** Its partitions (a whole disk's), as the table says them. */
+  readonly partitions: Disk[] = [];
+  /** Which table, once it was read ("mbr", "gpt"; "none": no table or a superfloppy). */
+  scheme: "mbr" | "gpt" | "none" | null = null;
+  /** Set once it's removed: requests fail. */
+  gone = false;
+  private inFlight = 0;
+  private waiting: (() => void)[] = [];
+  private busySince = 0;
+  private cacheOf: BlockCache | null = null;
+
+  constructor(
+    /** "sda", "sda1". */
+    readonly name: string,
+    /** The device its driver is bound to (a partition: its disk's; null for a RAM disk). */
+    readonly device: Device | null,
+    private readonly ops: DiskOps,
+    /** For a partition: its disk, and where it is. */
+    readonly parent: Disk | null = null,
+    readonly partition: PartitionInfo | null = null,
+  ) {
+    const ss = ops.sectorSize;
+    if (!(ss >= 512 && ss <= 65536 && (ss & (ss - 1)) === 0)) throw new Error(`${name}: a sector of ${ss} bytes`);
+    if (!Number.isSafeInteger(ops.sectors) || ops.sectors < 0) throw new Error(`${name}: ${ops.sectors} sectors`);
+    this.sectorSize = ss;
+    this.sectors = ops.sectors;
+    this.readOnly = ops.readOnly ?? false;
+    this.removable = ops.removable ?? false;
+    this.maxSectors = Math.max(1, ops.maxSectors ?? Math.floor(DEFAULT_MAX_BYTES / ss));
+    this.depth = Math.max(1, ops.depth ?? 1);
+    this.model = ops.model ?? "";
+    this.serial = ops.serial ?? "";
+  }
+
+  /** Its size in bytes. */
+  get size(): number {
+    return this.sectors * this.sectorSize;
+  }
+
+  describe(): string {
+    return this.ops.describe ? this.ops.describe() : this.model;
+  }
+
+  /** Its buffer cache (cache.ts), made when first asked for: what file systems read and write through. */
+  get cache(): BlockCache {
+    if (this.cacheOf === null) this.cacheOf = new BlockCache(this);
+    return this.cacheOf;
+  }
+  /** Whether it has one (for sync: one that was never made has nothing to write). */
+  get hasCache(): boolean {
+    return this.cacheOf !== null;
+  }
+
+  /** Reads `count` sectors from `lba` into `into` (at least count * sectorSize bytes). */
+  read(lba: number, count: number, into: Uint8Array): Promise<void> {
+    return this.transfer(false, lba, count, into);
+  }
+  write(lba: number, count: number, data: Uint8Array): Promise<void> {
+    return this.transfer(true, lba, count, data);
+  }
+
+  async flush(): Promise<void> {
+    if (this.gone) throw new BlockError(this.name, "gone", -1, "the disk is gone");
+    if (this.readOnly) return;
+    if (this.parent !== null) return this.parent.flush();
+    if (this.ops.flush === undefined) return;
+    await this.queued(async () => {
+      this.stats.flushes++;
+      await this.ops.flush!();
+    }, -1);
+  }
+
+  private async transfer(writing: boolean, lba: number, count: number, buf: Uint8Array): Promise<void> {
+    const what = writing ? "write" : "read";
+    if (this.gone) throw new BlockError(this.name, "gone", lba, "the disk is gone");
+    if (writing && this.readOnly) throw new BlockError(this.name, "readonly", lba, "the disk is read-only");
+    if (!Number.isSafeInteger(lba) || !Number.isSafeInteger(count) || lba < 0 || count < 0 || lba + count > this.sectors)
+      throw new BlockError(this.name, "range", lba, `a ${what} of ${count} sectors past its end (${this.sectors})`);
+    if (buf.length < count * this.sectorSize) throw new RangeError(`${this.name}: ${buf.length} bytes for ${count} sectors`);
+    for (let done = 0; done < count; ) {
+      const n = Math.min(this.maxSectors, count - done);
+      const part = buf.subarray(done * this.sectorSize, (done + n) * this.sectorSize);
+      const at = lba + done;
+      await this.queued(() => (writing ? this.ops.write(at, n, part) : this.ops.read(at, n, part)), at);
+      if (writing) {
+        this.stats.writes++;
+        this.stats.sectorsWritten += n;
+      } else {
+        this.stats.reads++;
+        this.stats.sectorsRead += n;
+      }
+      done += n;
+    }
+  }
+
+  /** Runs `request` when there's room in the queue; a failure is counted and made a BlockError. */
+  private async queued(request: () => Promise<void>, lba: number): Promise<void> {
+    while (this.inFlight >= this.depth) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    if (this.gone) throw new BlockError(this.name, "gone", lba, "the disk is gone");
+    if (this.inFlight++ === 0) this.busySince = timeNow();
+    try {
+      await request();
+    } catch (e) {
+      this.stats.errors++;
+      if (e instanceof BlockError) throw e;
+      throw new BlockError(this.name, "io", lba, e instanceof Error ? e.message : String(e));
+    } finally {
+      if (--this.inFlight === 0) this.stats.busy += timeNow() - this.busySince;
+      const next = this.waiting.shift();
+      if (next !== undefined) next();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the disks
+
+type Watcher = { added: (disk: Disk) => void; removed: (disk: Disk) => void };
+
+const disks: Disk[] = [];
+const watchers: Watcher[] = [];
+
+/** Every disk and partition, in the order they came. */
+export function allDisks(): readonly Disk[] {
+  return disks;
+}
+
+/** A disk or partition by name ("sda1"), or null. */
+export function findDisk(name: string): Disk | null {
+  return disks.find((d) => d.name === name) ?? null;
+}
+
+/** "a".."z", "aa".."zz", ...: Linux's letters for the nth disk of a kind. */
+function letters(n: number): string {
+  let s = "";
+  for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s;
+  return s;
+}
+
+/**
+ * Adds a disk (from its driver, once it can read): `kind` "sd" names it
+ * sda, sdb, ...; a kind ending in a digit's place ("sr", "ram", "nvme0n")
+ * takes numbers instead: sr0, ram0.
+ */
+export function addDisk(device: Device | null, kind: string, ops: DiskOps): Disk {
+  const name = (i: number): string => (kind === "sd" ? `sd${letters(i)}` : `${kind}${i}`);
+  let i = 0;
+  while (disks.some((d) => d.name === name(i))) i++;
+  return add(new Disk(name(i), device, ops));
+}
+
+/** Adds partition `info` of `disk` (partition.ts): sda1, or ram0p1 where the disk's name ends in a digit. */
+export function addPartition(disk: Disk, info: PartitionInfo, sectors: number): Disk {
+  const name = /[0-9]$/.test(disk.name) ? `${disk.name}p${info.number}` : `${disk.name}${info.number}`;
+  const start = info.start;
+  const part = new Disk(
+    name,
+    disk.device,
+    {
+      sectorSize: disk.sectorSize,
+      sectors,
+      readOnly: disk.readOnly,
+      removable: disk.removable,
+      // The disk splits and queues: a partition passes requests on whole.
+      maxSectors: Number.MAX_SAFE_INTEGER,
+      depth: Number.MAX_SAFE_INTEGER,
+      model: disk.model,
+      serial: disk.serial,
+      read: (lba, count, into) => disk.read(start + lba, count, into),
+      write: (lba, count, data) => disk.write(start + lba, count, data),
+      flush: () => disk.flush(),
+      describe: () => `${info.typeName || info.type}${info.label ? ` "${info.label}"` : ""}, partition ${info.number} of ${disk.name}`,
+    },
+    disk,
+    info,
+  );
+  disk.partitions.push(part);
+  return add(part);
+}
+
+function add(disk: Disk): Disk {
+  disks.push(disk);
+  for (const w of watchers) w.added(disk);
+  return disk;
+}
+
+/** Takes a disk away (its driver is going, the media went), its partitions first: watchers are told, requests fail from now on. */
+export function removeDisk(disk: Disk): void {
+  for (const p of [...disk.partitions].reverse()) removeDisk(p);
+  const i = disks.indexOf(disk);
+  if (i < 0) return;
+  disks.splice(i, 1);
+  disk.gone = true;
+  if (disk.hasCache) disk.cache.drop();
+  for (const w of watchers) w.removed(disk);
+  if (disk.parent !== null) disk.parent.partitions.splice(disk.parent.partitions.indexOf(disk), 1);
+}
+
+/** Calls `added` with every disk there is and every one that comes, `removed` with every one that goes. */
+export function onDisk(added: (disk: Disk) => void, removed: (disk: Disk) => void): void {
+  watchers.push({ added, removed });
+  for (const d of [...disks]) added(d);
+}
+
+// ---------------------------------------------------------------- the log
+
+// Disks are found concurrently, so the boot log holds their lines back until
+// the boot settles, then prints them a disk at a time (by name): the boot log
+// is compared line by line.
+let held: { name: string; text: string }[] | null = [];
+
+/** Prints "sda: ..." (held back while the boot settles). */
+export function diskLog(name: string, text: string): void {
+  if (held !== null) held.push({ name, text });
+  else print(`${name}: ${text}`);
+}
+
+/** Prints what was held back, a disk at a time, and from now on prints as it comes. */
+export function flushDiskLog(): void {
+  if (held === null) return;
+  const lines = held;
+  held = null;
+  const names = [...new Set(lines.map((l) => l.name))].sort();
+  for (const n of names) for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
+}
+
+/** "64 MiB", "1.5 GiB", "512 B". */
+export function formatSize(bytes: number): string {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+  let u = 0;
+  let v = bytes;
+  while (v >= 1024 && u < units.length - 1) {
+    v /= 1024;
+    u++;
+  }
+  return `${u === 0 || v >= 100 || v === Math.floor(v) ? Math.round(v) : v.toFixed(1)} ${units[u]}`;
+}

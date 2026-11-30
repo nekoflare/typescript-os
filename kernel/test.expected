@@ -46,6 +46,10 @@ eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
 hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
 hw0: QEMU hda-output, Line Out (green jack)
+ram0: MBR: ram0p1 (1 MiB, FAT32 (LBA)), ram0p5 (993 KiB, Linux), ram0p6 (993 KiB, HPFS/NTFS/exFAT)
+block: partition tables read (MBR with logical partitions; GPT from its backup)
+block: cache: shared reads, write-back and read-ahead intact
+block: a disk added is scanned, its partitions added (ram0p1, ram0p5, ram0p6) and removed with it
 --- TypeScriptOS desktop (scripted) ---
 script: desktop up, a desktop
 script: wm: dialog focused 2, blocks 1: 2; focus 1 -> 2, order 3,1,2; popup at x 924, order 1,2,3,4, focus 3; minimized: shown 3, focus 3; closed 1: left 3, flash none
