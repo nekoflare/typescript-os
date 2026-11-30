@@ -38,7 +38,8 @@ of the archive, so that there can be several:
 
 Programs with windows speak Wayland, to the kernel (`kernel/src/wayland/`): the
 libraries are ports like others (`wayland`, without its server's side, and
-`libxkbcommon`), and so are Weston's demo clients and terminal (`weston`, which
+`libxkbcommon`), and so are GTK 3 (`gtk3`: `gtk3-demo`, `gtk3-widget-factory`,
+`gtk3-icon-browser`) and Weston's demo clients and terminal (`weston`, which
 is not a compositor here). What draws pixels is built with
 `-fno-tree-vectorize`: the JIT interprets much of the vector code GCC makes of
 such loops.

@@ -6,7 +6,7 @@
 
 set -e
 
-: "${PKGS_TO_INSTALL=bc cmatrix fastfetch lua m4 make nyancat os-test tree vim}"
+: "${PKGS_TO_INSTALL=bc cmatrix fastfetch gtk3 lua m4 make nyancat os-test tree vim weston}"
 : "${IMAGE=initramfs.tar}"
 
 script_dir="$(dirname "$0")"
@@ -56,7 +56,11 @@ as_root "${source_dir}"/jinx install "sysroot" base $PKGS_TO_INSTALL
 set +f
 
 # The packages' INSTALL scripts run on the target, which has no XBPS yet: what
-# they do that matters is in base-files already, but for ownership (below).
+# they do that matters is in base-files already, but for what they make of
+# several packages' files together, and for ownership (below).
+if ls sysroot/usr/share/glib-2.0/schemas/*.gschema.xml >/dev/null 2>&1; then
+    "${source_dir}"/jinx run-in gsettings-desktop-schemas glib-compile-schemas /build_dir/sysroot/usr/share/glib-2.0/schemas
+fi
 as_root chmod 750 sysroot/root
 as_root chmod 1777 sysroot/tmp
 as_root chmod 710 sysroot/home/user

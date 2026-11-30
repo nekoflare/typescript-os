@@ -92,6 +92,10 @@ remove_hook_add() {
     _write_hook pre REMOVE "${_remove_hook_actions}"
 }
 
+generate_glib_schemas_hook() {
+    install_hook_add 'glib-compile-schemas /usr/share/glib-2.0/schemas/ >/dev/null'
+}
+
 generate_info_hooks() {
     _gih_list=""
     for _gih in "${dest_dir}${prefix}"/share/info/*.info \

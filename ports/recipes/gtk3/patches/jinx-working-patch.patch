@@ -1,0 +1,49 @@
+diff --git gtk3-clean/gdk/wayland/gdkdevice-wayland.c gtk3-workdir/gdk/wayland/gdkdevice-wayland.c
+index 973005a..2a65be5 100644
+--- gtk3-clean/gdk/wayland/gdkdevice-wayland.c
++++ gtk3-workdir/gdk/wayland/gdkdevice-wayland.c
+@@ -45,6 +45,15 @@
+ #include <dev/evdev/input.h>
+ #elif defined(HAVE_LINUX_INPUT_H)
+ #include <linux/input.h>
++#elif defined(__tsos__)
++/* The codes the protocol has for buttons. */
++#define BTN_LEFT 0x110
++#define BTN_RIGHT 0x111
++#define BTN_MIDDLE 0x112
++#define BTN_FORWARD 0x115
++#define BTN_BACK 0x116
++#define BTN_STYLUS 0x14b
++#define BTN_STYLUS2 0x14c
+ #endif
+ 
+ #define BUTTON_BASE (BTN_LEFT - 1) /* Used to translate to 1-indexed buttons */
+diff --git gtk3-clean/gdk/wayland/gdkdisplay-wayland.c gtk3-workdir/gdk/wayland/gdkdisplay-wayland.c
+index 094f3d8..417f4dc 100644
+--- gtk3-clean/gdk/wayland/gdkdisplay-wayland.c
++++ gtk3-workdir/gdk/wayland/gdkdisplay-wayland.c
+@@ -28,7 +28,9 @@
+ #endif
+ 
+ #include <sys/mman.h>
++#ifndef __tsos__
+ #include <sys/syscall.h>
++#endif
+ 
+ #include <glib.h>
+ #include "gdkwayland.h"
+diff --git gtk3-clean/gdk/wayland/gdkglcontext-wayland.c gtk3-workdir/gdk/wayland/gdkglcontext-wayland.c
+index d73e6e6..68f9ed7 100644
+--- gtk3-clean/gdk/wayland/gdkglcontext-wayland.c
++++ gtk3-workdir/gdk/wayland/gdkglcontext-wayland.c
+@@ -320,6 +320,10 @@ gdk_wayland_display_init_gl (GdkDisplay *display,
+   if (display_wayland->have_egl)
+     return TRUE;
+ 
++  /* (libepoxy aborts where it's asked for anything else and there's none.) */
++  if (!epoxy_has_egl ())
++    return FALSE;
++
+   dpy = gdk_wayland_get_display (display_wayland);
+ 
+   if (dpy == NULL)

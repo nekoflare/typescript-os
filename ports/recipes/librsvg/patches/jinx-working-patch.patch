@@ -1,0 +1,38 @@
+diff --git librsvg-clean/rsvg-base.c librsvg-workdir/rsvg-base.c
+index 756f149..87ab337 100644
+--- librsvg-clean/rsvg-base.c
++++ librsvg-workdir/rsvg-base.c
+@@ -1197,7 +1197,7 @@ rsvg_error_quark (void)
+ static void
+ rsvg_set_error (GError **error, xmlParserCtxtPtr ctxt)
+ {
+-    xmlErrorPtr xerr;
++    const xmlError *xerr;
+ 
+     xerr = xmlCtxtGetLastError (ctxt);
+     if (xerr) {
+diff --git librsvg-clean/rsvg-css.c librsvg-workdir/rsvg-css.c
+index 5b359a2..17b2323 100644
+--- librsvg-clean/rsvg-css.c
++++ librsvg-workdir/rsvg-css.c
+@@ -839,7 +839,7 @@ rsvg_css_parse_overflow (const char *str, gboolean * inherit)
+ }
+ 
+ static void
+-rsvg_xml_noerror (void *data, xmlErrorPtr error)
++rsvg_xml_noerror (void *data, const xmlError *error)
+ {
+ }
+ 
+diff --git librsvg-clean/rsvg-private.h librsvg-workdir/rsvg-private.h
+index 82157bc..07fb5ac 100644
+--- librsvg-clean/rsvg-private.h
++++ librsvg-workdir/rsvg-private.h
+@@ -32,6 +32,7 @@
+ #include "rsvg.h"
+ 
+ #include <libxml/SAX.h>
++#include <libxml/parser.h>
+ #include <libxml/xmlmemory.h>
+ #include <pango/pango.h>
+ #include <glib.h>
