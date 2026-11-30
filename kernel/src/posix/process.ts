@@ -9,7 +9,7 @@
 // how much it has written) it keeps in thread.call.
 import { CTX_BYTES, CTX_RESERVED_VALID, ContextArena, Cpu, Exit } from "../riscv/cpu";
 import { interpret } from "../riscv/interp";
-import { OutOfMemory, Pool } from "../riscv/pool";
+import { OutOfMemory, PAGE, Pool } from "../riscv/pool";
 import type { HostMemory } from "../riscv/pool";
 import { Access, AddressSpace, Fault } from "../riscv/space";
 import { EAGAIN, EFAULT, EINTR, ENAMETOOLONG, ENOMEM, ENOSYS, SysError, fail } from "./errno";
@@ -458,6 +458,11 @@ export class Kernel {
 
   constructor(readonly host: Host) {
     this.pool = new Pool(host.memory(host.guestMemory));
+    // Where things are is another place each time the system starts. (Not for each
+    // program: the JIT's code is shared by those that have the same at the same place.)
+    const r = new Uint16Array(3);
+    host.random(new Uint8Array(r.buffer));
+    Object.assign(this.pool.slide, { mappings: r[0] * PAGE, stack: (r[1] & 0x3fff) * PAGE, program: (r[2] & 0x3fff) * PAGE });
     this.contexts = new ContextArena((n) => host.memory(n));
     this.maxThreads = Math.max(256, Math.min(4096, Math.floor(host.guestMemory / 8 / CTX_BYTES)));
     this.bootTime = host.wallClock() - host.now();

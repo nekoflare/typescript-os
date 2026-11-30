@@ -302,7 +302,7 @@ export class AddressSpace {
       const i = this.indexAt(hint);
       if (i >= this.mappings.length || this.mappings[i].start >= hint + length) return hint;
     }
-    let top = MMAP_TOP;
+    let top = MMAP_TOP - this.pool.slide.mappings;
     for (let i = this.mappings.length - 1; i >= 0; i--) {
       const m = this.mappings[i];
       if (m.start >= top) continue;

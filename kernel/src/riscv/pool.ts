@@ -24,6 +24,8 @@ export class Pool {
   readonly frames: number;
   /** References to each frame: page tables' entries and files' page caches. */
   readonly refs: Int32Array;
+  /** How much lower than it could be what address spaces have is, in bytes: mappings, stacks; and how much higher programs. */
+  readonly slide = { mappings: 0, stack: 0, program: 0 };
   /** Frames given back, and where those never given out begin. */
   private readonly free: number[] = [];
   private next = 2;

@@ -1,11 +1,12 @@
 // Programs: ELF executables and the dynamic linker they ask for, scripts
 // (#!), and the stack a program starts with.
+import { CTX_STATE_BYTES, CTX_VTYPE, VILL } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
 import { AddressSpace, MMAP_TOP, PROT_EXEC, PROT_READ, PROT_WRITE } from "../riscv/space";
 import type { Mapping } from "../riscv/space";
 import { E2BIG, EACCES, ENOENT, ENOEXEC, ENOMEM, ETXTBSY, fail } from "./errno";
 import type { Kernel, Process, Thread } from "./process";
-import { Directory, RegularFile, X_OK, bytesOf, resolve, stringOf } from "./vfs";
+import { Directory, RegularFile, S_ISGID, S_ISUID, X_OK, bytesOf, resolve, stringOf } from "./vfs";
 import type { Inode, Walker } from "./vfs";
 
 const PT_LOAD = 1;
@@ -15,7 +16,7 @@ const ET_EXEC = 2;
 const ET_DYN = 3;
 const EM_RISCV = 243;
 
-/** Where position-independent programs go, and the linker. */
+/** Where position-independent programs go, and where stacks begin, at the most (but for Pool.slide). */
 const PIE_BASE = 0x10000;
 const STACK_TOP = 0xf0000000;
 const STACK_PAGES = 33;
@@ -127,8 +128,8 @@ function executable(w: Walker, at: Directory, path: string): { file: RegularFile
   return { file: inode, inode };
 }
 
-/** What exec replaces a process with. */
-export type Program = { space: AddressSpace; entry: number; sp: number; file: RegularFile; path: string; args: string[] };
+/** What exec replaces a process with, and who it is then. */
+export type Program = { space: AddressSpace; entry: number; sp: number; file: RegularFile; path: string; args: string[]; euid: number; egid: number };
 
 /** Builds the program a file is: throws (leaving the caller as it was) if it can't be. */
 export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, args: string[], env: string[], p: Process): Program {
@@ -157,9 +158,16 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
   }
   if (file.executing < 0) fail(ETXTBSY);
 
+  // (Scripts' set-ID bits mean nothing.)
+  const euid = file === found && file.mode & S_ISUID ? file.uid : p.euid;
+  const egid = file === found && file.mode & S_ISGID ? file.gid : p.egid;
+  // It acts for somebody else: its libc is to mind what it's told by the environment.
+  const secure = euid !== p.ruid || egid !== p.rgid ? 1 : 0;
+
+  const stackTop = STACK_TOP - k.pool.slide.stack;
   const space = new AddressSpace(k.pool);
   try {
-    const main = load(space, file, image, PIE_BASE, path);
+    const main = load(space, file, image, PIE_BASE + k.pool.slide.program, path);
     let entry = image.entry + main.bias;
     let interpBase = 0;
     if (interpreter !== null) {
@@ -168,8 +176,8 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
       entry = interpreter.image.entry + i.bias;
     }
     space.add({
-      start: STACK_TOP - STACK_PAGES * PAGE,
-      end: STACK_TOP,
+      start: stackTop - STACK_PAGES * PAGE,
+      end: stackTop,
       prot: PROT_READ | PROT_WRITE,
       shared: false,
       source: null,
@@ -180,10 +188,10 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
     });
 
     // Strings from the top down, then the vectors.
-    let sp = STACK_TOP - 16;
+    let sp = stackTop - 16;
     const put = (b: Uint8Array): number => {
       sp -= b.length;
-      if (sp < STACK_TOP - ARG_MAX - 65536) fail(E2BIG);
+      if (sp < stackTop - ARG_MAX - 65536) fail(E2BIG);
       if (!space.write(sp, b)) fail(ENOMEM);
       return sp;
     };
@@ -205,7 +213,7 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
     const first = image.segments.find((s) => s.type === PT_LOAD && s.offset <= image.phoff && image.phoff < s.offset + s.filesz);
     const phAt = phdr !== undefined ? phdr.vaddr + main.bias : first !== undefined ? first.vaddr + main.bias + image.phoff - first.offset : 0;
     // The auxiliary vector, as System V's ABI has it: AT_PHDR, AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_BASE, AT_ENTRY, AT_SECURE, AT_RANDOM, AT_EXECFN.
-    const aux: [number, number][] = [[3, phAt], [4, 56], [5, image.phnum], [6, PAGE], [7, interpBase], [9, image.entry + main.bias], [23, 0], [25, randomAt], [31, execfn], [0, 0]];
+    const aux: [number, number][] = [[3, phAt], [4, 56], [5, image.phnum], [6, PAGE], [7, interpBase], [9, image.entry + main.bias], [23, secure], [25, randomAt], [31, execfn], [0, 0]];
     const words = [args.length, ...argAt, 0, ...envAt, 0, ...aux.flat()];
     sp = Math.floor((sp - 8 * words.length) / 16) * 16;
     const b = new Uint8Array(8 * words.length);
@@ -215,7 +223,7 @@ export function prepare(k: Kernel, w: Walker, found: RegularFile, path: string, 
       d.setUint32(8 * i + 4, Math.floor(v / 4294967296), true);
     });
     if (!space.write(sp, b)) fail(ENOMEM);
-    return { space, entry, sp, file, path, args };
+    return { space, entry, sp, file, path, args, euid, egid };
   } catch (e) {
     space.destroy();
     throw e;
@@ -235,9 +243,11 @@ export function replace(t: Thread, program: Program, env: string[]): void {
   for (const other of [...p.threads]) if (other !== t) k.endThread(other, 0);
   if (--p.space.users === 0) p.space.destroy();
   p.space = program.space;
+  p.euid = p.suid = program.euid;
+  p.egid = p.sgid = program.egid;
   const cpu = t.cpu;
-  cpu.ctx.fill(0, 0, 0x800 >> 2);
-  cpu.ctx[0x434 >> 2] = 0x80000000 | 0; // vtype: vill
+  cpu.ctx.fill(0, 0, CTX_STATE_BYTES >> 2);
+  cpu.ctx[CTX_VTYPE >> 2] = VILL;
   cpu.space = program.space;
   cpu.version = 0;
   cpu.codeVersion = 0;

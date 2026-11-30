@@ -41,10 +41,6 @@ function exec(t: Thread, c: Cpu): void {
   const args = strings(ulong(c, 2));
   const env = strings(ulong(c, 3));
   const program = prepare(t.kernel, t.walker, file, path, args.length > 0 ? args : [""], env, p);
-  if (program.file === file) {
-    if (file.mode & 0o4000) p.euid = p.suid = file.uid;
-    if (file.mode & 0o2000) p.egid = p.sgid = file.gid;
-  }
   replace(t, program, env);
   t.kernel.enqueue(t);
 }
