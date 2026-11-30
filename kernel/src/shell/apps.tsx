@@ -82,7 +82,7 @@ export const APPS: App[] = [
   { id: "devices", title: "System Properties", blurb: "Device Manager", icon: "dev_computer", size: [409, 450], single: true, fixed: true, component: Devices },
   // In the desktop's agent: the mixer is there. The tray's speaker opens it too.
   { id: "volume", title: "Volume Control", blurb: "Master, system and app volume", icon: "mixer", size: [300, 280], single: true, fixed: true, component: VolumeControl },
-  { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [560, 560], single: true, agent: true, component: Packages },
+  { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [412, 477], single: true, fixed: true, agent: true, component: Packages },
   { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, agent: true, component: Fonts },
   { id: "display", title: "Display Properties", blurb: "Wallpaper, saver and screen size", icon: "dev_display", size: [401, 420], single: true, fixed: true, component: DisplayProperties },
   // In the desktop's agent: the accounts are there.

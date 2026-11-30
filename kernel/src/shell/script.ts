@@ -472,11 +472,25 @@ const STEPS: Step[] = [
   () => click("win-users-close"),
   // Every npm package in the kernel, from the start menu, by name (their
   // sizes, which order the window, change with every build).
+  // Its Kernel and Build tabs, paged through, list them all.
   ...fromMenu("packages"),
-  () => {
+  () => log("script", `packages pie: ${findByTestId("pkg-pie") !== null}`),
+  ...((): Step[] => {
     const all = [...__JSOS_PACKAGES__.bundled, ...__JSOS_PACKAGES__.build].map((p) => p.name).sort();
-    log("script", `packages window lists ${all.filter((n) => findByTestId(`pkg-${n}`) !== null).join(", ")}`);
-  },
+    const seen = new Set<string>();
+    const look: Step = () => all.forEach((n) => findByTestId(`pkg-${n}`) !== null && seen.add(n));
+    const page = (tab: string, list: string): Step[] => [
+      () => click(`pkg-tabs-${tab}`),
+      look,
+      () => click(list),
+      ...([] as Step[]).concat(...[0, 1, 2, 3].map((): Step[] => [() => key("PageDown"), look])),
+    ];
+    return [
+      ...page("Kernel", "pkg-kernel-list"),
+      ...page("Build", "pkg-build-list"),
+      () => log("script", `packages window lists ${all.filter((n) => seen.has(n)).join(", ")}`),
+    ];
+  })(),
   // The hardware, as the TypeScript drivers found it.
   ...fromMenu("devices"),
   () => {
