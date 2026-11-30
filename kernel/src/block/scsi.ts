@@ -1,0 +1,305 @@
+// SCSI disks and CD/DVD drives, whatever carries their commands: the command
+// layer over a transport (USB's bulk-only one, usb/storage.ts), after SPC and
+// SBC. A transport moves one command at a time, with its data, and says how it
+// ended (a SenseError: why the device refused it); this layer knows what to
+// send.
+//
+// INQUIRY says what's there; TEST UNIT READY and READ CAPACITY whether there's
+// a medium, and how big. With one it's a Disk (block/disk.ts): sda, sdb, ...,
+// or sr0, sr1, ... (read-only). Media that come and go (card readers) are asked
+// after every two seconds; one that changed takes the disk away, and what's in
+// now makes another.
+import type { Device } from "../hw/device";
+import { sleep } from "../hw/wait";
+import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "./disk";
+import type { Disk } from "./disk";
+
+/** Which way a command's data goes. */
+export type Direction = "none" | "in" | "out";
+
+/** What carries commands to one logical unit. */
+export interface ScsiTransport {
+  /** "USB", for people. */
+  readonly where: string;
+  /** The most bytes one command may move. */
+  readonly maxBytes: number;
+  /**
+   * Runs a command with `data` (in: filled; out: sent; its length is the
+   * transfer's): how many bytes of it counted. Throws a SenseError when the
+   * device refused it, anything else when it couldn't be carried.
+   */
+  command(cdb: Uint8Array, dir: Direction, data: Uint8Array | null, ms: number): Promise<number>;
+}
+
+const SENSE_KEYS = ["NO SENSE", "RECOVERED ERROR", "NOT READY", "MEDIUM ERROR", "HARDWARE ERROR", "ILLEGAL REQUEST", "UNIT ATTENTION", "DATA PROTECT", "BLANK CHECK", "VENDOR SPECIFIC", "COPY ABORTED", "ABORTED COMMAND", "", "VOLUME OVERFLOW", "MISCOMPARE", ""];
+
+/** A command that ended in a check condition: what REQUEST SENSE said. */
+export class SenseError extends Error {
+  constructor(
+    readonly key: number,
+    readonly asc: number,
+    readonly ascq: number,
+  ) {
+    super(`${SENSE_KEYS[key] || `sense key ${key}`}, ASC/ASCQ ${asc.toString(16).padStart(2, "0")}/${ascq.toString(16).padStart(2, "0")}`);
+    this.name = "SenseError";
+  }
+}
+
+// Commands.
+const TEST_UNIT_READY = 0x00;
+export const REQUEST_SENSE = 0x03;
+const INQUIRY = 0x12;
+const MODE_SENSE_6 = 0x1a;
+const READ_CAPACITY_10 = 0x25;
+const READ_10 = 0x28;
+const WRITE_10 = 0x2a;
+const SYNCHRONIZE_CACHE_10 = 0x35;
+const READ_16 = 0x88;
+const WRITE_16 = 0x8a;
+const SERVICE_ACTION_IN_16 = 0x9e;
+const READ_CAPACITY_16 = 0x10;
+
+export const SENSE_BYTES = 18;
+const SENSE_NOT_READY = 2;
+const SENSE_MEDIUM_ERROR = 3;
+const SENSE_ILLEGAL_REQUEST = 5;
+const SENSE_UNIT_ATTENTION = 6;
+const SENSE_DATA_PROTECT = 7;
+const ASC_BECOMING_READY = 0x04;
+const ASC_MEDIUM_CHANGED = 0x28;
+const ASC_NO_MEDIUM = 0x3a;
+
+// Peripheral device types.
+const TYPE_DISK = 0x00;
+const TYPE_CD = 0x05;
+const TYPE_OPTICAL = 0x07;
+const TYPE_RBC = 0x0e;
+
+const COMMAND_MS = 30000;
+const RETRIES = 3;
+/** How often it's looked whether there's another medium (ms). */
+const POLL_MS = 2000;
+/** How long a medium may take to be ready (ms). */
+const READY_MS = 20000;
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const text = (b: Uint8Array): string => [...b].map((c) => (c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : " ")).join("").trim();
+const be32 = (b: Uint8Array, at: number): number => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+
+function put32(b: Uint8Array, at: number, v: number): void {
+  b[at] = v >>> 24;
+  b[at + 1] = v >>> 16;
+  b[at + 2] = v >>> 8;
+  b[at + 3] = v;
+}
+
+/** REQUEST SENSE's answer, as an error. */
+export function senseError(b: Uint8Array): SenseError {
+  // (Descriptor format, 72h and 73h, has them elsewhere.)
+  return (b[0] & 0x7f) >= 0x72 ? new SenseError(b[1] & 0xf, b[2], b[3]) : new SenseError(b[2] & 0xf, b[12], b[13]);
+}
+
+/** A logical unit: a disk or a drive, with or without a medium. */
+export class ScsiDrive {
+  private disk: Disk | null = null;
+  private node: Device | null = null;
+  private type = TYPE_DISK;
+  private removable = false;
+  private model = "";
+  private sectors = 0;
+  private sectorSize = 512;
+  private readOnly = false;
+  private cached = true;
+  private state = "starting";
+
+  constructor(
+    private readonly t: ScsiTransport,
+    private readonly serial: string,
+  ) {}
+
+  status(): string {
+    return this.disk === null ? this.state : `${this.disk.name}, ${formatSize(this.disk.size)}`;
+  }
+
+  /** Asks what it is, and adds its Disk, as a child of `node`, if there's a medium. */
+  async start(node: Device): Promise<void> {
+    this.node = node;
+    const b = new Uint8Array(36);
+    const c = new Uint8Array(6);
+    c[0] = INQUIRY;
+    c[4] = b.length;
+    await this.retried(() => this.t.command(c, "in", b, COMMAND_MS));
+    this.type = b[0] & 0x1f;
+    // (Qualifier 0: there's something there.)
+    if (b[0] >>> 5 !== 0 || (this.type !== TYPE_DISK && this.type !== TYPE_CD && this.type !== TYPE_OPTICAL && this.type !== TYPE_RBC)) {
+      this.state = `a SCSI device of type ${this.type}`;
+      return;
+    }
+    this.removable = (b[1] & 0x80) !== 0;
+    this.model = `${text(b.subarray(8, 16))} ${text(b.subarray(16, 32))}`.trim();
+    await this.look();
+    if (this.removable) void this.poll();
+  }
+
+  /** It's gone (or its driver goes). */
+  stop(): void {
+    this.node = null;
+    this.drop();
+  }
+
+  private drop(): void {
+    if (this.disk !== null) removeDisk(this.disk);
+    this.disk = null;
+  }
+
+  /** Runs `op`, again where the device only had something to say first, or it couldn't be carried. */
+  private async retried<T>(op: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await op();
+      } catch (e) {
+        if (attempt === RETRIES || this.node === null) throw e;
+        if (e instanceof SenseError && (e.key !== SENSE_UNIT_ATTENTION || e.asc === ASC_MEDIUM_CHANGED)) throw e;
+      }
+    }
+  }
+
+  /** Whether there's a medium, once it's ready. */
+  private async ready(): Promise<boolean> {
+    for (let waited = 0; ; waited += 100) {
+      try {
+        await this.t.command(Uint8Array.of(TEST_UNIT_READY, 0, 0, 0, 0, 0), "none", null, COMMAND_MS);
+        return true;
+      } catch (e) {
+        if (!(e instanceof SenseError)) throw e;
+        if (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM) return false;
+        if (waited >= READY_MS) throw e;
+        if (e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY) await sleep(100);
+        else if (e.key !== SENSE_UNIT_ATTENTION) throw e;
+      }
+    }
+  }
+
+  /** Adds the disk, if there's one to add. */
+  private async look(): Promise<void> {
+    this.state = "no medium";
+    if (!(await this.ready())) return;
+    await this.capacity();
+    this.readOnly = this.type === TYPE_CD || (await this.writeProtected());
+    if (this.node === null) return;
+    const cd = this.type === TYPE_CD;
+    const most = Math.max(1, Math.min(Math.floor(this.t.maxBytes / this.sectorSize), 65535));
+    const disk = addDisk(this.node, cd ? "sr" : "sd", {
+      sectorSize: this.sectorSize,
+      sectors: this.sectors,
+      readOnly: this.readOnly,
+      removable: this.removable,
+      partitioned: !cd,
+      maxSectors: most,
+      model: this.model,
+      serial: this.serial,
+      read: (lba, count, into) => this.transfer(false, lba, count, into),
+      write: (lba, count, data) => this.transfer(true, lba, count, data),
+      flush: () => this.flush(),
+      describe: () => `${this.model}, ${this.t.where}`,
+    });
+    this.disk = disk;
+    const features = [this.removable ? "removable" : "", this.readOnly ? "read-only" : ""].filter((x) => x);
+    diskLog(disk.name, `SCSI ${this.model}, ${formatSize(disk.size)} (${this.sectors} sectors of ${this.sectorSize} bytes)${features.map((f) => `, ${f}`).join("")}, ${this.t.where}`);
+  }
+
+  private async capacity(): Promise<void> {
+    const b = new Uint8Array(8);
+    const c = new Uint8Array(10);
+    c[0] = READ_CAPACITY_10;
+    await this.retried(() => this.t.command(c, "in", b, COMMAND_MS));
+    let last = be32(b, 0);
+    let size = be32(b, 4);
+    if (last === 0xffffffff) {
+      const big = new Uint8Array(32);
+      const c16 = new Uint8Array(16);
+      c16[0] = SERVICE_ACTION_IN_16;
+      c16[1] = READ_CAPACITY_16;
+      put32(c16, 10, big.length);
+      await this.retried(() => this.t.command(c16, "in", big, COMMAND_MS));
+      last = be32(big, 0) * 4294967296 + be32(big, 4);
+      size = be32(big, 8);
+    }
+    // (Some drives say 2352, or 0, of audio discs: data is read in 2048s.)
+    if (this.type === TYPE_CD && size !== 512 && size !== 4096) size = 2048;
+    if (!(size >= 512 && size <= 65536 && (size & (size - 1)) === 0)) throw new Error(`blocks of ${size} bytes`);
+    if (!Number.isSafeInteger(last + 1)) throw new Error("it's too big");
+    this.sectors = last + 1;
+    this.sectorSize = size;
+  }
+
+  /** Whether the mode parameters' header says so (what doesn't have them can be written). */
+  private async writeProtected(): Promise<boolean> {
+    const b = new Uint8Array(192);
+    const c = new Uint8Array(6);
+    c[0] = MODE_SENSE_6;
+    c[2] = 0x3f;
+    c[4] = b.length;
+    try {
+      return (await this.retried(() => this.t.command(c, "in", b, COMMAND_MS))) >= 4 && (b[2] & 0x80) !== 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Looks every now and then whether there's a medium, or not any more. */
+  private async poll(): Promise<void> {
+    while (this.node !== null) {
+      await sleep(POLL_MS);
+      if (this.node === null) return;
+      try {
+        if (this.disk === null) await this.look();
+        else if (!(await this.ready())) this.drop();
+      } catch {
+        // (It's asked again.)
+      }
+    }
+  }
+
+  private async transfer(writing: boolean, lba: number, count: number, buf: Uint8Array): Promise<void> {
+    const big = lba + count > 0xffffffff;
+    const c = new Uint8Array(big ? 16 : 10);
+    c[0] = writing ? (big ? WRITE_16 : WRITE_10) : big ? READ_16 : READ_10;
+    if (big) {
+      put32(c, 2, Math.floor(lba / 4294967296));
+      put32(c, 6, lba >>> 0);
+      put32(c, 10, count);
+    } else {
+      put32(c, 2, lba);
+      c[7] = count >>> 8;
+      c[8] = count;
+    }
+    const data = buf.subarray(0, count * this.sectorSize);
+    const name = this.disk?.name ?? "scsi";
+    try {
+      const done = await this.retried(() => this.t.command(c, writing ? "out" : "in", data, COMMAND_MS));
+      if (done < data.length) throw new Error(`only ${done} of ${data.length} bytes came`);
+    } catch (e) {
+      if (!(e instanceof SenseError)) throw new BlockError(name, "io", lba, message(e));
+      const changed = e.key === SENSE_UNIT_ATTENTION || (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM);
+      if (changed && this.removable) {
+        this.drop();
+        throw new BlockError(name, "gone", lba, "the medium was changed");
+      }
+      throw new BlockError(name, e.key === SENSE_MEDIUM_ERROR ? "media" : e.key === SENSE_DATA_PROTECT ? "readonly" : "io", lba, e.message);
+    }
+  }
+
+  private async flush(): Promise<void> {
+    if (!this.cached) return;
+    const c = new Uint8Array(10);
+    c[0] = SYNCHRONIZE_CACHE_10;
+    try {
+      await this.retried(() => this.t.command(c, "none", null, COMMAND_MS));
+    } catch (e) {
+      // (It has no such command, and so no cache to speak of.)
+      if (e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST) this.cached = false;
+      else throw new BlockError(this.disk?.name ?? "scsi", "io", -1, message(e));
+    }
+  }
+}

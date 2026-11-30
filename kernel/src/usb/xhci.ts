@@ -28,7 +28,7 @@ import { Phys, hex } from "../hw/io";
 import { interruptsRunning } from "../hw/irq";
 import { describeVectors, pciVectors } from "../hw/msi";
 import type { PciVectors } from "../hw/msi";
-import { sleep } from "../hw/wait";
+import { sleep, timer } from "../hw/wait";
 import { usbAddHost, usbRemoveHost } from "./core";
 import { UsbError, XFER_CONTROL, XFER_INTERRUPT, XFER_ISOCHRONOUS } from "./hcd";
 import type { EndpointInfo, HcDevice, HostController, HubInfo, PortState, Setup, UsbRoute, UsbSpeed, UsbStatus } from "./hcd";
@@ -103,6 +103,7 @@ export const TRB_ADDRESS_DEVICE = 11;
 export const TRB_CONFIGURE_ENDPOINT = 12;
 export const TRB_EVALUATE_CONTEXT = 13;
 export const TRB_RESET_ENDPOINT = 14;
+export const TRB_STOP_ENDPOINT = 15;
 export const TRB_SET_TR_DEQUEUE = 16;
 export const TRB_NOOP_COMMAND = 23;
 export const TRB_TRANSFER_EVENT = 32;
@@ -138,12 +139,13 @@ const COMPLETION: Record<number, string> = {
   25: "command aborted",
   26: "stopped",
   27: "stopped, length invalid",
+  28: "stopped, short packet",
 };
 export const COMPLETION_SUCCESS = 1;
 const COMPLETION_SHORT_PACKET = 13;
 
 function usbStatus(code: number): UsbStatus {
-  return code === 6 ? "stall" : code === 3 ? "babble" : code === 4 ? "transaction" : code === 2 ? "data buffer" : "error";
+  return code === 6 ? "stall" : code >= 26 && code <= 28 ? "timeout" : code === 3 ? "babble" : code === 4 ? "transaction" : code === 2 ? "data buffer" : "error";
 }
 
 /** A completion code's name. */
@@ -424,6 +426,14 @@ export class Xhci implements HostController {
     for (const a of t.trbs) this.transfers.delete(a);
   }
 
+  /** Fails a transfer, by its last TRB, if it's still in flight. */
+  fail(trb: number, e: Error): void {
+    const t = this.transfers.get(trb);
+    if (t === undefined) return;
+    this.finish(t);
+    t.reject(e);
+  }
+
   /** Fails every transfer of `slot` (it's being disabled). */
   failTransfers(slot: number, e: Error): void {
     const seen = new Set<Transfer>();
@@ -577,6 +587,19 @@ const EP_CONTROL = 4;
 /** Isochronous, bulk, interrupt: OUT is the type, IN adds 4. */
 const EP_TYPES = [EP_CONTROL, 1, 2, 3];
 const CONTROL_BUFFER = 4096;
+/** What one TRB can say, and its buffer mustn't cross. */
+const TRB_MAX = 65536;
+// Endpoint states, as the output context says them.
+const EP_RUNNING = 1;
+const EP_HALTED = 2;
+
+/** Memory for transfers of so many bytes, which doesn't cross a 64 KiB boundary. */
+function transferBuffer(bytes: number, below4G: boolean): DmaBuffer {
+  if (bytes <= 4096) return dmaChunk(Math.max(bytes, 64), 64, below4G);
+  const twice = dmaPages(2 * bytes, below4G);
+  const over = twice.phys % TRB_MAX;
+  return twice.slice(over + bytes > TRB_MAX ? TRB_MAX - over : 0, bytes);
+}
 
 /** The device context index of endpoint address `ep`: 1 for the default pipe, then 2n (OUT) and 2n + 1 (IN). */
 function dci(ep: number): number {
@@ -606,8 +629,9 @@ class XhciDevice implements HcDevice {
   private readonly buffers: (DmaBuffer | null)[] = [];
   /** One transfer at a time per endpoint, by device context index. */
   private readonly busy: Promise<unknown>[] = [];
-  /** The endpoints Configure Endpoint gave it (device context indexes). */
+  /** The endpoints Configure Endpoint gave it (device context indexes), and what they're like. */
   private configured: number[] = [];
+  private readonly infos: (EndpointInfo | null)[] = [];
   /** The slot context's Context Entries: the last endpoint context in use. */
   private entries = 1;
   /** If it's a hub: what the slot context says of it. */
@@ -628,6 +652,7 @@ class XhciDevice implements HcDevice {
     for (let i = 0; i < 32; i++) {
       this.rings.push(null);
       this.buffers.push(null);
+      this.infos.push(null);
       this.busy.push(Promise.resolve());
     }
     this.rings[1] = new ProducerRing(below4G);
@@ -763,27 +788,30 @@ class XhciDevice implements HcDevice {
     }
     drop &= ~add;
     this.begin(drop >>> 0, add >>> 0, entries);
-    for (const e of endpoints) {
-      if (e.type === XFER_CONTROL) continue;
-      const i = dci(e.address);
-      const type = EP_TYPES[e.type] + ((e.address & 0x80) !== 0 ? 4 : 0);
-      const periodic = e.type === XFER_INTERRUPT || e.type === XFER_ISOCHRONOUS;
-      // High speed: extra transactions per microframe; SuperSpeed: the burst.
-      const burst = this.speed === "high" && periodic ? e.extraTransactions : e.maxBurst;
-      this.endpoint(i, type, e.maxPacket, {
-        interval: interval(e, this.speed),
-        burst,
-        avgTrb: periodic ? Math.min(e.maxPacket * (burst + 1), 1024) : 3072,
-        esit: periodic ? e.maxPacket * (burst + 1) : 0,
-      });
-    }
+    for (const e of endpoints) if (e.type !== XFER_CONTROL) this.describe(e);
     const inp = this.input.phys;
     await this.hc.run("Configure Endpoint", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_CONFIGURE_ENDPOINT << 10) | (this.slot << 24));
     this.configured = indexes;
     this.entries = entries;
   }
 
-  transfer(endpoint: number, data: number | Uint8Array): Promise<Uint8Array> {
+  /** A configuration's endpoint, in the input context. */
+  private describe(e: EndpointInfo): void {
+    const i = dci(e.address);
+    this.infos[i] = e;
+    const type = EP_TYPES[e.type] + ((e.address & 0x80) !== 0 ? 4 : 0);
+    const periodic = e.type === XFER_INTERRUPT || e.type === XFER_ISOCHRONOUS;
+    // High speed: extra transactions per microframe; SuperSpeed: the burst.
+    const burst = this.speed === "high" && periodic ? e.extraTransactions : e.maxBurst;
+    this.endpoint(i, type, e.maxPacket, {
+      interval: interval(e, this.speed),
+      burst,
+      avgTrb: periodic ? Math.min(e.maxPacket * (burst + 1), 1024) : 3072,
+      esit: periodic ? e.maxPacket * (burst + 1) : 0,
+    });
+  }
+
+  transfer(endpoint: number, data: number | Uint8Array, ms?: number): Promise<Uint8Array> {
     const i = dci(endpoint);
     return this.serial(i, async () => {
       if (this.released) throw this.gone();
@@ -792,26 +820,70 @@ class XhciDevice implements HcDevice {
       const dirIn = (endpoint & 0x80) !== 0;
       const len = typeof data === "number" ? data : data.length;
       if (dirIn !== (typeof data === "number")) throw new UsbError("error", `endpoint ${hex(endpoint)}: IN reads a length, OUT writes bytes`);
+      if (len > TRB_MAX) throw new UsbError("error", `transfers are limited to ${TRB_MAX} bytes (${len} asked)`);
       let buf = this.buffers[i];
-      if (buf === null || buf.size < len) buf = this.buffers[i] = dmaChunk(Math.max(len, 64), 64, !this.hc.ac64);
+      if (buf === null || buf.size < len) buf = this.buffers[i] = transferBuffer(len, !this.hc.ac64);
       if (typeof data !== "number") buf.u8.set(data);
       const trb = ring.push(buf.phys % TWO_32, Math.floor(buf.phys / TWO_32), len, (TRB_NORMAL << 10) | TRB_ISP | TRB_IOC);
       const done = this.hc.track(this.slot, [trb]);
       this.hc.ring(this.slot, i);
-      const residual = await done;
+      const residual = await (ms === undefined ? done : this.timed(i, trb, done, ms));
       dmaBarrier();
       return dirIn ? buf.u8.slice(0, len - residual) : new Uint8Array(0);
     });
   }
 
-  /** A halted endpoint running again: Reset Endpoint, then its ring taken up after what failed. */
-  private async recover(index: number): Promise<void> {
-    const ring = this.rings[index];
-    if (ring === null || this.released) return;
+  /** Settles as a transfer does, which is called off after `ms` milliseconds. */
+  private async timed(index: number, trb: number, done: Promise<number>, ms: number): Promise<number> {
+    const late = timer(ms);
+    const off: Promise<void>[] = [];
+    void late.done.then(() => off.push(this.callOff(index, trb).catch(() => {})));
+    try {
+      return await done;
+    } finally {
+      late.cancel();
+      await Promise.all(off);
+    }
+  }
+  /** A transfer that takes too long: the endpoint is stopped, and it taken off its ring. */
+  private async callOff(index: number, trb: number): Promise<void> {
+    if (this.released) return;
     const ep = (this.slot << 24) | (index << 16);
-    await this.hc.run("Reset Endpoint", 0, 0, (TRB_RESET_ENDPOINT << 10) | ep);
-    const p = ring.dequeuePointer();
-    await this.hc.run("Set TR Dequeue Pointer", p % TWO_32, Math.floor(p / TWO_32), (TRB_SET_TR_DEQUEUE << 10) | ep);
+    try {
+      if (this.state(index) === EP_RUNNING) await this.hc.run("Stop Endpoint", 0, 0, (TRB_STOP_ENDPOINT << 10) | ep);
+      await this.skip(index);
+    } finally {
+      this.hc.fail(trb, new UsbError("timeout", "the transfer timed out"));
+    }
+  }
+  /** An endpoint's state, as the controller last said. */
+  private state(index: number): number {
+    dmaBarrier();
+    return this.output.r32(index * this.hc.contextSize) & 7;
+  }
+  /** A stopped endpoint's ring is taken up where the next transfer goes. */
+  private async skip(index: number): Promise<void> {
+    const p = (this.rings[index] as ProducerRing).dequeuePointer();
+    await this.hc.run("Set TR Dequeue Pointer", p % TWO_32, Math.floor(p / TWO_32), (TRB_SET_TR_DEQUEUE << 10) | (this.slot << 24) | (index << 16));
+  }
+  /**
+   * A cleared endpoint: one that's halted runs again (Reset Endpoint, then
+   * its ring taken up after what failed); another is configured anew.
+   */
+  private async recover(index: number): Promise<void> {
+    if (this.rings[index] === null || this.released) return;
+    const ep = (this.slot << 24) | (index << 16);
+    const state = this.state(index);
+    const info = this.infos[index];
+    if (state === EP_HALTED || info === null) {
+      await this.hc.run("Reset Endpoint", 0, 0, (TRB_RESET_ENDPOINT << 10) | ep);
+      return this.skip(index);
+    }
+    if (state === EP_RUNNING) await this.hc.run("Stop Endpoint", 0, 0, (TRB_STOP_ENDPOINT << 10) | ep);
+    this.begin(1 << index, ((1 << index) | 1) >>> 0, this.entries);
+    this.describe(info);
+    const inp = this.input.phys;
+    await this.hc.run("Configure Endpoint", inp % TWO_32, Math.floor(inp / TWO_32), (TRB_CONFIGURE_ENDPOINT << 10) | (this.slot << 24));
   }
 
   resetEndpoint(endpoint: number): Promise<void> {

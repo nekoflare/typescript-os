@@ -71,7 +71,7 @@ export type EndpointInfo = {
 };
 
 /** Why a transfer failed, whatever the controller. */
-export type UsbStatus = "stall" | "babble" | "transaction" | "data buffer" | "gone" | "error";
+export type UsbStatus = "stall" | "babble" | "transaction" | "data buffer" | "timeout" | "gone" | "error";
 
 export class UsbError extends Error {
   constructor(
@@ -121,10 +121,12 @@ export interface HcDevice {
   /**
    * A bulk or interrupt transfer on a configured endpoint: IN reads up to
    * `data` bytes (a number) and gives what came, OUT writes `data` (bytes).
-   * Throws a UsbError; after a stall the endpoint is halted until resetEndpoint.
+   * At most 64 KiB. Throws a UsbError; after a stall the endpoint is halted
+   * until resetEndpoint. One that isn't done after `ms` milliseconds (if
+   * that's given) is called off: "timeout".
    */
-  transfer(endpoint: number, data: number | Uint8Array): Promise<Uint8Array>;
-  /** The controller's side of clearing a halt (the core sends CLEAR_FEATURE(ENDPOINT_HALT) too). */
+  transfer(endpoint: number, data: number | Uint8Array, ms?: number): Promise<Uint8Array>;
+  /** The controller's side of clearing an endpoint, halted or not: its toggle or sequence starts anew (the core sends CLEAR_FEATURE(ENDPOINT_HALT) too). */
   resetEndpoint(endpoint: number): Promise<void>;
   /** It's gone, or nobody wants it: frees what the controller had for it. Transfers in flight fail with "gone". */
   release(): Promise<void>;

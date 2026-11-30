@@ -248,10 +248,10 @@ export class UsbDevice {
     this.configuration = config;
   }
 
-  /** A bulk or interrupt transfer: IN reads up to `data` bytes, OUT writes `data`. */
-  async transfer(endpoint: number, data: number | Uint8Array): Promise<Uint8Array> {
+  /** A bulk or interrupt transfer: IN reads up to `data` bytes, OUT writes `data`; called off after `ms` milliseconds, if that's given. */
+  async transfer(endpoint: number, data: number | Uint8Array, ms?: number): Promise<Uint8Array> {
     this.check();
-    return this.hc.transfer(endpoint, data);
+    return this.hc.transfer(endpoint, data, ms);
   }
 
   /**
@@ -290,7 +290,7 @@ export class UsbDevice {
     await this.hc.setHub(info);
   }
 
-  /** Clears a halted (stalled) endpoint, at the controller and the device. */
+  /** Clears an endpoint (a stall halts it), at the controller and the device. */
   async clearHalt(endpoint: number): Promise<void> {
     this.check();
     await this.hc.resetEndpoint(endpoint);

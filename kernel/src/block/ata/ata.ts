@@ -21,6 +21,7 @@ import type { Device } from "../../hw/device";
 import { sleep } from "../../hw/wait";
 import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "../disk";
 import type { BlockFault, Disk } from "../disk";
+import { SenseError } from "../scsi";
 
 /** An ATA command's registers (48-bit LBA as a double). */
 export type TaskFile = {
@@ -331,20 +332,6 @@ const SENSE_MEDIUM_ERROR = 3;
 const SENSE_UNIT_ATTENTION = 6;
 const ASC_NO_MEDIUM = 0x3a;
 const ASC_BECOMING_READY = 0x04;
-
-const SENSE_KEYS = ["NO SENSE", "RECOVERED ERROR", "NOT READY", "MEDIUM ERROR", "HARDWARE ERROR", "ILLEGAL REQUEST", "UNIT ATTENTION", "DATA PROTECT", "BLANK CHECK", "VENDOR SPECIFIC", "COPY ABORTED", "ABORTED COMMAND", "", "VOLUME OVERFLOW", "MISCOMPARE", ""];
-
-/** A packet that ended in a check condition: what REQUEST SENSE said. */
-class SenseError extends Error {
-  constructor(
-    readonly key: number,
-    readonly asc: number,
-    readonly ascq: number,
-  ) {
-    super(`${SENSE_KEYS[key] || `sense key ${key}`}, ASC/ASCQ ${asc.toString(16).padStart(2, "0")}/${ascq.toString(16).padStart(2, "0")}`);
-    this.name = "SenseError";
-  }
-}
 
 function cdb(op: number): Uint8Array {
   const c = new Uint8Array(12);
