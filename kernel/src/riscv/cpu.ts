@@ -55,6 +55,19 @@ export const enum Exit {
 export const VLEN = 128;
 export const VLENB = VLEN / 8;
 
+/** VLMAX for a vtype; 0 if there's no such vtype (vill among them). */
+export function vectorLength(vtype: number): number {
+  const s = (vtype >> 3) & 7;
+  const l = vtype & 7;
+  if (vtype >>> 8 !== 0 || s > 3 || l === 4) return 0;
+  const lmul8 = l < 4 ? 8 << l : 8 >> (8 - l);
+  // Elements must fit: SEW <= LMUL * ELEN for fractional LMUL.
+  if (lmul8 < 8 && (8 << s) * 8 > lmul8 * 64) return 0;
+  return (16 * lmul8) / (8 << s);
+}
+/** vtype when it's none there is. */
+export const VILL = 0x80000000 | 0;
+
 /** Contexts, from blocks of host memory; given back to be used again. */
 export class ContextArena {
   private readonly free: { memory: HostMemory; offset: number }[] = [];
@@ -125,7 +138,7 @@ export class Cpu {
     this.f32 = new Float32Array(buffer, at + CTX_F, 64);
     this.f64 = new Float64Array(buffer, at + CTX_F, 32);
     this.v8 = new Uint8Array(buffer, at + CTX_V, 512);
-    this.ctx[CTX_VTYPE >> 2] = 0x80000000 | 0; // vill
+    this.ctx[CTX_VTYPE >> 2] = VILL;
   }
 
   release(): void {
@@ -135,8 +148,9 @@ export class Cpu {
   get pc(): number {
     return this.ctx[CTX_PC >> 2] >>> 0;
   }
+  /** (Instructions begin at even addresses.) */
   set pc(v: number) {
-    this.ctx[CTX_PC >> 2] = v;
+    this.ctx[CTX_PC >> 2] = v & ~1;
     this.ctx[(CTX_PC >> 2) + 1] = 0;
   }
 
@@ -180,6 +194,18 @@ export class Cpu {
         }
       }
     this.version = now;
+  }
+
+  /**
+   * Puts back a vector state that came from the program. Only one the
+   * instructions could have made: generated code counts on that.
+   */
+  restoreVector(vtype: number, vl: number, vstart: number): void {
+    const c = this.ctx;
+    const max = vectorLength(vtype);
+    c[CTX_VTYPE >> 2] = max === 0 ? VILL : vtype;
+    c[CTX_VL >> 2] = Math.min(Math.max(0, vl), max);
+    c[CTX_VSTART >> 2] = max === 0 ? 0 : vstart & (VLEN - 1);
   }
 
   /** A copy of another hart's registers. */

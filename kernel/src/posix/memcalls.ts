@@ -153,7 +153,7 @@ export function memoryCalls(k: Kernel): void {
     munmap: (t, c) => {
       const a = ulong(c, 0);
       const len = Math.ceil(ulong(c, 1) / PAGE) * PAGE;
-      if (a % PAGE !== 0 || len === 0) fail(E.EINVAL);
+      if (a % PAGE !== 0 || len === 0 || a + len > ADDRESS_TOP) fail(E.EINVAL);
       t.proc.space.unmap(a, a + len);
       return 0;
     },
@@ -161,6 +161,7 @@ export function memoryCalls(k: Kernel): void {
       const a = ulong(c, 0);
       const len = Math.ceil(ulong(c, 1) / PAGE) * PAGE;
       if (a % PAGE !== 0) fail(E.EINVAL);
+      if (a + len > ADDRESS_TOP) fail(E.ENOMEM);
       return len === 0 || t.proc.space.protect(a, a + len, int(c, 2) & 7) ? 0 : fail(E.ENOMEM);
     },
     // (Mappings and files are the same memory.)

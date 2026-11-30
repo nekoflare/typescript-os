@@ -31,7 +31,7 @@
 // first vector instruction after they're in doubt checks them (guard()). If
 // they're others, there's another block from that instruction on, for those;
 // its own check, if it fails, leads to a third, and so on.
-import { CACHE_ENTRIES, CTX_ADDR, CTX_BYTES, CTX_FUEL, CTX_JUMPS, CTX_MXCSR, CTX_RESUME, CTX_TLB_READ, CTX_TLB_WRITE, CTX_VL, CTX_VSTART, CTX_VTYPE, Exit, JUMP_ENTRIES } from "./cpu";
+import { CACHE_ENTRIES, CTX_ADDR, CTX_BYTES, CTX_FUEL, CTX_JUMPS, CTX_MXCSR, CTX_RESUME, CTX_TLB_READ, CTX_TLB_WRITE, CTX_VL, CTX_VSTART, CTX_VTYPE, Exit, JUMP_ENTRIES, VILL, vectorLength } from "./cpu";
 import type { Cpu } from "./cpu";
 import { EXPANDED } from "./decode";
 import { interpret, translate } from "./interp";
@@ -203,6 +203,15 @@ export class Jit {
 
   /** Runs a hart for about `count` instructions, as interpret() does. */
   run(cpu: Cpu, count: number): Exit {
+    try {
+      return this.loop(cpu, count);
+    } catch (e) {
+      // Whatever it was making isn't whole.
+      this.flush();
+      throw e;
+    }
+  }
+  private loop(cpu: Cpu, count: number): Exit {
     const c = cpu.ctx;
     const context = cpu.context;
     const lo = context.memory.lo + context.offset;
@@ -409,6 +418,8 @@ export class Jit {
     h.vectorKnown = h.typeKnown = h.startKnown = false;
     h.vtype = cpu.ctx[CTX_VTYPE >> 2];
     h.vl = cpu.ctx[CTX_VL >> 2];
+    // (What's made for them writes that much: never more than there is.)
+    if (h.vl < 0 || h.vl > vectorLength(h.vtype)) h.vtype = VILL;
     h.vstart = cpu.ctx[CTX_VSTART >> 2];
     let page = -1;
     let base = 0;

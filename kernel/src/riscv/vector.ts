@@ -2,7 +2,7 @@
 // Elements of 8 to 32 bits are numbers, of 64 bits BigInts. Agnostic tail
 // and masked-off elements keep their values. What the specification calls
 // reserved mostly does something harmless rather than being illegal.
-import { CTX_FRM, CTX_VL, CTX_VSTART, CTX_VTYPE, CTX_VXRM, CTX_VXSAT, Exit, VLENB } from "./cpu";
+import { CTX_FRM, CTX_VL, CTX_VSTART, CTX_VTYPE, CTX_VXRM, CTX_VXSAT, Exit, VILL, VLENB, vectorLength } from "./cpu";
 import type { Cpu } from "./cpu";
 import { NV, RTZ, arithmetic, fma, fromHalf, integer, narrow, raise, roundHalf, squareRoot, toHalf, toInteger } from "./fp";
 import { slowLoad, slowStore } from "./interp";
@@ -46,16 +46,17 @@ function done(): Exit {
 const active = (i: number): boolean => !masked || ((V8[i >> 3] >> (i & 7)) & 1) !== 0;
 const maskBit = (reg: number, i: number): number => (V8[reg * VLENB + (i >> 3)] >> (i & 7)) & 1;
 
-// Elements: of register group `reg`, number i, `w` bits wide.
+// Elements: of register group `reg`, number i, `w` bits wide. (Past v31, for
+// a group that isn't all there: 0, and nothing is written.)
 function getU(reg: number, i: number, w: number): number {
-  if (w === 8) return V8[reg * 16 + i];
-  if (w === 16) return V16[reg * 8 + i];
+  if (w === 8) return V8[reg * 16 + i] | 0;
+  if (w === 16) return V16[reg * 8 + i] | 0;
   return V32[reg * 4 + i] >>> 0;
 }
 function getS(reg: number, i: number, w: number): number {
   if (w === 8) return (V8[reg * 16 + i] << 24) >> 24;
   if (w === 16) return (V16[reg * 8 + i] << 16) >> 16;
-  return V32[reg * 4 + i];
+  return V32[reg * 4 + i] | 0;
 }
 const getN = (reg: number, i: number, w: number, signed: boolean): number => (signed ? getS(reg, i, w) : getU(reg, i, w));
 function putN(reg: number, i: number, w: number, v: number): void {
@@ -66,7 +67,7 @@ function putN(reg: number, i: number, w: number, v: number): void {
 function getB(reg: number, i: number, w: number, signed: boolean): bigint {
   if (w < 64) return BigInt(getN(reg, i, w, signed));
   const k = reg * 4 + 2 * i;
-  return (BigInt(signed ? V32[k + 1] : V32[k + 1] >>> 0) << 32n) | BigInt(V32[k] >>> 0);
+  return (BigInt(signed ? V32[k + 1] | 0 : V32[k + 1] >>> 0) << 32n) | BigInt(V32[k] >>> 0);
 }
 function putB(reg: number, i: number, w: number, v: bigint): void {
   if (w < 64) {
@@ -80,23 +81,16 @@ function putB(reg: number, i: number, w: number, v: bigint): void {
 
 // ------------------------------------------------------------ configuration
 
-const VILL = 0x80000000 | 0;
-
 /** Sets vtype and vl; the new vl. */
 function configure(cpu: Cpu, vtype: number, high: boolean, avl: number | null): number {
   const c = cpu.ctx;
-  const s = (vtype >> 3) & 7;
-  const l = vtype & 7;
-  const lm = l < 4 ? 8 << l : 8 >> (8 - l);
-  const width = 8 << s;
-  // Elements must fit: SEW <= LMUL * ELEN for fractional LMUL.
-  if (high || vtype >>> 8 !== 0 || s > 3 || l === 4 || (lm < 8 && width * 8 > lm * 64)) {
+  const max = vectorLength(vtype);
+  if (high || max === 0) {
     c[CTX_VTYPE >> 2] = VILL;
     c[CTX_VL >> 2] = 0;
     c[CTX_VSTART >> 2] = 0;
     return 0;
   }
-  const max = (16 * lm) / width;
   let n = avl === null ? c[CTX_VL >> 2] : Math.min(avl, max);
   if (avl === null && n > max) n = max;
   c[CTX_VTYPE >> 2] = vtype;
@@ -872,16 +866,16 @@ function opm(ins: number): Exit {
 let snan = false;
 function getF(reg: number, i: number, w: number): number {
   if (w === 64) {
-    const v = F64[reg * 2 + i];
+    const v = Number(F64[reg * 2 + i]);
     if (v !== v && (V32[reg * 4 + 2 * i + 1] & 0x80000) === 0) snan = true;
     return v;
   }
   if (w === 32) {
-    const v = F32[reg * 4 + i];
+    const v = Number(F32[reg * 4 + i]);
     if (v !== v && (V32[reg * 4 + i] & 0x400000) === 0) snan = true;
     return v;
   }
-  const h = V16[reg * 8 + i];
+  const h = V16[reg * 8 + i] | 0;
   const v = fromHalf(h);
   if (v !== v && (h & 0x200) === 0) snan = true;
   return v;

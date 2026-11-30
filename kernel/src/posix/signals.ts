@@ -3,7 +3,7 @@
 // kernel (call signal_entry): with the signal in a0, its siginfo_t in a1, the
 // ucontext_t of what it interrupts in a2 and the handler in a3. It's on the
 // entry to call that, and then signal_return with the ucontext_t.
-import { CTX_F, CTX_FFLAGS, CTX_FRM, CTX_VL, CTX_VSTART, CTX_VTYPE, CTX_VXRM, CTX_VXSAT, VLENB } from "../riscv/cpu";
+import { CTX_F, CTX_FFLAGS, CTX_FRM, CTX_VL, CTX_VSTART, CTX_VTYPE, CTX_VXRM, CTX_VXSAT, VILL, VLENB } from "../riscv/cpu";
 import { MCONTEXT, SA, SIGINFO, SIGNAL, SS, STACK, UCONTEXT } from "./abi";
 import type { Thread } from "./process";
 
@@ -180,10 +180,8 @@ export function signalReturn(t: Thread, at: number): boolean {
   const vcsr = MCONTEXT.get(m, "__vcsr");
   c[CTX_VXSAT >> 2] = vcsr & 1;
   c[CTX_VXRM >> 2] = (vcsr >> 1) & 3;
-  c[CTX_VSTART >> 2] = MCONTEXT.get(m, "__vstart");
-  c[CTX_VL >> 2] = MCONTEXT.get(m, "__vl");
   const vtype = MCONTEXT.offset("__vtype");
-  c[CTX_VTYPE >> 2] = d.getInt32(vtype, true) | d.getInt32(vtype + 4, true);
+  cpu.restoreVector(d.getInt32(vtype + 4, true) !== 0 ? VILL : d.getInt32(vtype, true), MCONTEXT.get(m, "__vl"), MCONTEXT.get(m, "__vstart"));
   cpu.v8.set(MCONTEXT.bytes(m, "__v").subarray(0, 32 * VLENB));
   t.mask = UCONTEXT.set(b, "uc_sigmask") & ~UNBLOCKABLE;
   return true;

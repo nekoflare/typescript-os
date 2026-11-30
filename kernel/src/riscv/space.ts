@@ -15,6 +15,8 @@ export const PROT_EXEC = 4;
 
 /** Addresses end here. */
 export const SPACE_END = 0x100000000;
+/** How many pages that is. */
+const PAGES = SPACE_END / PAGE;
 /** Changes of translations that are remembered (a power of two). */
 export const CHANGES = 32;
 /** The lowest address mmap gives out, and where it starts looking from (downwards). */
@@ -136,8 +138,8 @@ export class AddressSpace {
   /** The translations of pages [first, end) aren't what they were. */
   private changed(first: number, end: number): void {
     const i = (++this.version & (CHANGES - 1)) << 1;
-    this.changes[i] = first;
-    this.changes[i + 1] = end;
+    this.changes[i] = Math.max(0, Math.min(first, PAGES));
+    this.changes[i + 1] = Math.max(0, Math.min(end, PAGES));
   }
 
   /** The page at `addr` made ready for `access`: its frame, or minus a Fault. */
@@ -262,6 +264,7 @@ export class AddressSpace {
 
   /** Removes every mapping in [start, end), page-aligned. */
   unmap(start: number, end: number): void {
+    end = Math.min(end, SPACE_END);
     const first = this.indexAt(start);
     if (first >= this.mappings.length || this.mappings[first].start >= end) return;
     this.split(start);
@@ -311,6 +314,7 @@ export class AddressSpace {
 
   /** mprotect: whether all of [start, end) is mapped (else what was is changed up to the hole, as on Linux). */
   protect(start: number, end: number, prot: number): boolean {
+    if (end > SPACE_END) return false;
     this.split(start);
     this.split(end);
     let at = start;

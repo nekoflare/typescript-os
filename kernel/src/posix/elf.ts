@@ -54,6 +54,7 @@ function parse(file: RegularFile): Image {
       memsz: u64(t, o + 40),
     };
     segments.push(s);
+    if (s.type === PT_LOAD && s.filesz > s.memsz) fail(ENOEXEC);
     if (s.type === PT_INTERP) {
       if (s.filesz > 4096) fail(ENOEXEC);
       const name = new Uint8Array(s.filesz);
