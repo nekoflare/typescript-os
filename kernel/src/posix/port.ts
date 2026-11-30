@@ -1,6 +1,7 @@
 // How this kernel asks the filesystem (fs/server.ts): by calls that are waited for, and
 // by what's only said, which goes with the next call. Errors are the filesystem's, as
 // this kernel's error numbers.
+import { deserialize, serialize } from "../clone";
 import { MESSAGES, codeOf } from "../fs/errors";
 import type { Code } from "../fs/errors";
 import type { Answer, Notice } from "../fs/protocol";
@@ -10,7 +11,7 @@ import { AtPortal } from "../fs/vfs";
 import { Wait } from "../fs/vnode";
 import type { HostMemory } from "../riscv/pool";
 import { ERRNO } from "./abi";
-import { SysError, fail } from "./errno";
+import { fail } from "./errno";
 
 export type Args<K extends CallName> = FileServer[K] extends (c: Client, ...a: infer A) => unknown ? A : never;
 export type Result<K extends CallName> = FileServer[K] extends (c: Client, ...a: never[]) => infer R ? R : never;
@@ -45,35 +46,71 @@ export function result(a: Answer): unknown {
   return fail(numbers.get(a[1]) ?? ERRNO.EIO);
 }
 
-/** A filesystem in this agent (where the kernel runs by itself: tests). */
-export class LocalPort implements FilePort {
-  private readonly client: Client;
+/** Things said that wait for a call to go with, at the most. */
+const WAITING_MAX = 256;
+
+/** What's said goes with the next call that's waited for. */
+export abstract class QueuedPort implements FilePort {
+  /** What's to be said. */
+  private waiting: unknown[][] = [];
   onNotice: (n: Notice) => void = () => {};
+
+  constructor(readonly memory: HostMemory) {}
+  /** Makes calls: the last one's answer (null: there's nobody). */
+  protected abstract ask(calls: unknown[][]): Answer | null;
+  /** Makes calls whose answers don't matter. */
+  protected abstract say(calls: unknown[][]): void;
+
+  call<K extends CallName>(name: K, ...args: Args<K>): Result<K> {
+    const calls = this.take();
+    calls.push([name, ...args]);
+    const answer = this.ask(calls);
+    if (answer === null) return fail(ERRNO.EIO);
+    return result(answer) as Result<K>;
+  }
+  tell<K extends CallName>(name: K, ...args: Args<K>): void {
+    this.waiting.push([name, ...args]);
+    if (this.waiting.length >= WAITING_MAX) this.flush();
+  }
+  flush(): void {
+    if (this.waiting.length > 0) this.say(this.take());
+  }
+  private take(): unknown[][] {
+    const calls = this.waiting;
+    this.waiting = [];
+    return calls;
+  }
+}
+
+/** A filesystem in this agent (where the kernel runs by itself: tests), asked as by messages. */
+export class LocalPort extends QueuedPort {
+  private readonly client: Client;
 
   constructor(
     readonly server: FileServer,
-    readonly memory: HostMemory,
+    memory: HostMemory,
   ) {
+    super(memory);
     this.client = server.connect(null, (n) => this.onNotice(n));
   }
-  call<K extends CallName>(name: K, ...args: Args<K>): Result<K> {
+  protected override ask(calls: unknown[][]): Answer {
+    let answer: Answer = ["ok", undefined];
+    for (const [name, ...args] of deserialize(serialize(calls)) as [string, ...unknown[]][]) answer = this.perform(name, args);
+    return deserialize(serialize(answer)) as Answer;
+  }
+  protected override say(calls: unknown[][]): void {
+    this.ask(calls);
+  }
+  private perform(name: string, args: unknown[]): Answer {
     try {
-      return perform(this.server, this.client, name, args) as Result<K>;
+      return ["ok", perform(this.server, this.client, name, args)];
     } catch (e) {
       // (Nothing that would have to be waited for is mounted here.)
-      if (e instanceof Wait) fail(ERRNO.EIO);
-      if (e instanceof AtPortal) throw new Portal(e.portal, e.rest);
+      if (e instanceof Wait) return ["error", "EIO", ""];
+      if (e instanceof AtPortal) return ["portal", e.portal, e.rest];
       const code: Code = codeOf(e);
       if (code === "EIO") throw e;
-      return fail(numbers.get(code) ?? ERRNO.EIO);
+      return ["error", code, ""];
     }
   }
-  tell<K extends CallName>(name: K, ...args: Args<K>): void {
-    try {
-      this.call(name, ...args);
-    } catch (e) {
-      if (!(e instanceof SysError)) throw e;
-    }
-  }
-  flush(): void {}
 }
