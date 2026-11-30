@@ -20,7 +20,7 @@ import { newSurface } from "../../../fb";
 import type { Surface } from "../../../fb";
 import { Text, View, redraw } from "../../../react-fb";
 import { IMAGE_FILES, fitSurface, loadImage } from "../../../image";
-import { SCALES, sameMode, setDisplayMode, setDisplayScale, useDisplay } from "../../../display";
+import { SCALES, sameMode, setDisplayMode, setDisplayScale, usableScale, useDisplay } from "../../../display";
 import type { Mode } from "../../../display";
 import { useSystem } from "../../../store";
 import type { SaverKind } from "../../../store";
@@ -589,8 +589,8 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
   const sizes = modes.filter((m) => m.bpp === s.mode.bpp).sort((a, b) => a.width * a.height - b.width * b.height);
   const at = Math.max(0, sizes.findIndex((m) => m.width === s.mode.width && m.height === s.mode.height));
   const bar = useMemo(() => paletteBar(156, 10, s.mode.bpp), [s.mode.bpp]);
-  // Scales that leave the mode picked at least 360 logical pixels a side (a phone's width), and the one in use.
-  const scales = SCALES.filter((p) => p === 100 || p === s.scale || (Math.min(s.mode.width, s.mode.height) * 100) / p >= 360);
+  // Scales that leave the mode picked a usable desktop (usableScale), and the one in use.
+  const scales = SCALES.filter((p) => p === s.scale || usableScale(s.mode, p));
   /** The closest mode at depth `bpp` to the size picked. */
   const atDepth = (bpp: number): Mode => {
     const at = modes.filter((m) => m.bpp === bpp);
@@ -712,7 +712,9 @@ export function DisplayProperties({ id }: AppProps) {
   const gradient = s.desktop === applied.desktop && theme.wallpaper.colors[0] !== theme.wallpaper.colors[1] ? theme.wallpaper.colors : null;
 
   /** Applies all but the mode and scale; then the scale and the mode, each asking whether to keep it. `done` after. */
+  const doneRef = useRef<() => void>(() => {});
   const apply = (done: () => void) => {
+    doneRef.current = done;
     const wp = theme.wallpaper;
     const colors: [number, number] = s.desktop === applied.desktop ? wp.colors : [s.desktop, s.desktop];
     const image = s.wallpaper === null ? undefined : s.wallpaper === wp.name && wp.image !== undefined ? wp.image : (loadImage(s.wallpaper) ?? undefined);
@@ -743,8 +745,8 @@ export function DisplayProperties({ id }: AppProps) {
           onKeep={() => {
             popup(null);
             setApplied({ ...settled, scale: next });
-            void saveSettings("display", { scale: next });
-            if (sameMode(s.mode, mode)) done();
+            void saveSettings("display", { scale: next, mode });
+            applyMode({ ...settled, scale: next });
           }}
           onRevert={() => {
             popup(null);
@@ -756,6 +758,12 @@ export function DisplayProperties({ id }: AppProps) {
       ));
       return;
     }
+    applyMode(settled);
+  };
+
+  /** Then the mode, if another is picked, asking whether to keep it (`settled` is what's applied so far). `done` after. */
+  const applyMode = (settled: Settings) => {
+    const done = doneRef.current;
     if (sameMode(s.mode, mode)) return done();
     const next = s.mode;
     const before = mode;
@@ -788,6 +796,7 @@ export function DisplayProperties({ id }: AppProps) {
                     onKeep={() => {
                       popup(null);
                       setApplied({ ...settled, mode: next });
+                      void saveSettings("display", { scale: settled.scale, mode: next });
                       done();
                     }}
                     onRevert={() => {

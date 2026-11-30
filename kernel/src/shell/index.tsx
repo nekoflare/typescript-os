@@ -4,7 +4,8 @@
 // every repaint.
 import { bootOption, gcStats, print, profileDump, profileStart } from "jsos:intrinsics";
 import { screen } from "../fb";
-import { autoScale, setDisplayScale, useDisplay } from "../display";
+import { autoScale, sameMode, setDisplayMode, setDisplayScale, usableScale, useDisplay } from "../display";
+import type { Mode } from "../display";
 import { onPowerButton } from "../hw/events";
 import { powerOff, reboot } from "../hw/power";
 import { runEventLoop, setHost } from "../globals";
@@ -42,15 +43,21 @@ export function desktop(): void {
   }
   const scripted = bootOption("script") !== undefined;
   // The UI scale: -fw_cfg opt/jsos/scale=PERCENT, else what Display
-  // Properties saved on the disk (once it's read), else by the screen's shape.
+  // Properties saved on the disk (once it's read, with the mode it saved),
+  // else by the screen's shape. A saved scale that would leave too small a
+  // desktop to undo it in (usableScale) is ignored.
   const asked = Number(bootOption("scale") ?? NaN);
   if (asked >= 100) setDisplayScale(asked);
   else {
     setDisplayScale(autoScale(useDisplay.getState().mode.width, useDisplay.getState().mode.height));
     if (!scripted)
       void loadSettings("display").then((v) => {
-        const p = v !== null && typeof v === "object" ? (v as { scale?: unknown }).scale : undefined;
-        if (typeof p === "number" && p >= 100) setDisplayScale(p);
+        const o = v !== null && typeof v === "object" ? (v as { scale?: unknown; mode?: unknown }) : {};
+        const { adapter } = useDisplay.getState();
+        const m = o.mode as Mode | undefined;
+        if (adapter !== null && m !== null && typeof m === "object" && adapter.modes.some((a) => sameMode(a, m))) setDisplayMode(m);
+        const p = o.scale;
+        if (typeof p === "number" && p >= 100 && usableScale(useDisplay.getState().mode, p)) setDisplayScale(p);
       });
   }
   print(`--- TypeScriptOS desktop (${scripted ? "scripted" : "interactive"}) ---`);

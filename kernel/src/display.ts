@@ -46,6 +46,19 @@ export const useDisplay = create<DisplayState>()(() => ({ mode: fallback(), adap
 export const SCALES = [100, 125, 150, 200, 250, 300, 400];
 
 /**
+ * Whether `percent` leaves a desktop big enough to use on a screen in mode
+ * `m`: on a landscape screen (a monitor's) at least 640x480, where Display
+ * Properties fits to undo it; on a portrait one (a phone's) at least 360
+ * logical pixels a side.
+ */
+export function usableScale(m: { width: number; height: number }, percent: number): boolean {
+  if (percent === 100) return true;
+  const w = (m.width * 100) / percent;
+  const h = (m.height * 100) / percent;
+  return m.height > m.width ? Math.min(w, h) >= 360 : w >= 640 && h >= 480;
+}
+
+/**
  * The scale a screen this size gets when nothing says otherwise: a
  * portrait one is taken for a phone's (a 1080x2400 one at about 400 dpi,
  * where 100% is a quarter of a monitor's size), scaled to about 360
