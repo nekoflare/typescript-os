@@ -524,6 +524,118 @@ Drivers are TypeScript (`kernel/src/hw/`); C (`kernel/platform/hw.c`, `x86_64/hw
 - [ ] Devices: interrupt controllers in device trees have no drivers (an FDT device's interrupts stay unresolved specifiers), and nothing boots on a machine with only a device tree yet; PCI host bridges from a device tree (`pci-host-ecam-generic`) aren't enumerated; FDT devices are only made when there's no ACPI
 - [ ] Devices: no hotplug (ACPI device check/eject Notify, PCIe hotplug), no _SRS (interrupt links stay as the firmware left them), no _PRS, no power management (_PSx, D-states), no driver unbinding beyond `unbind()`; one PS/2 controller, and only if the namespace describes it (a PC without ACPI, or whose namespace lacks PNP0303, has no keyboard: the FADT's 8042 flag isn't used)
 
+## Storage: block devices, VFS, FAT32 (planned)
+
+Goal: disks that last past power off. Drivers hand the system block devices, partitions are found on them, file systems are mounted from them into one VFS, and the desktop and the POSIX side use that VFS. Nothing here exists yet.
+
+Decided (2026-11-30):
+- Agent 0 owns every disk and the one VFS: drivers need its interrupts and MMIO, and a volume must have one owner (two agents caching the same FAT would corrupt it). The VFS is async (promises), like the drivers under it. Apps in agent 0 call it directly; apps in agents of their own and the POSIX agent reach it by messages.
+- `kernel/src/posix/` is other contributors' work and stays theirs. Storage provides a file service in agent 0 and the protocol it speaks (`fs/service.ts`, `fs/protocol.ts`, the way `netservice.ts` serves the network). The POSIX side's client (a FileSystem whose inodes proxy over messages, its page cache and mmap) is theirs to write; we propose its shape (below) and don't edit `posix/`.
+- ATA is one command layer (`block/ata/ata.ts`) over two transports: AHCI (q35's ICH9, where `-cdrom` and `-drive if=ide` go, and real PCs since ~2008) and legacy IDE (PIIX bus-master DMA, PIO fallback; QEMU's `-device piix3-ide`). AHCI comes first.
+- Names are Linux's: ATA disks on either transport are `sda`, `sdb`, ... in the order they're found, ATAPI drives `sr0`, partitions `sda1`; later NVMe `nvme0n1`, virtio `vda`.
+- Block numbers and sizes are doubles (exact below 2^53, i.e. 4 PiB of 512-byte sectors); 48-bit LBAs go to registers as halves. No BigInt, as elsewhere in hw/.
+- Pure TypeScript throughout; host tools (`mkfs.fat`, `mtools`, `sfdisk`, `fsck.fat`) only make and check the test images.
+
+### Layers (`kernel/src/block/`, `kernel/src/fs/`)
+
+Block device (`block/device.ts`), what a driver implements and everything above uses. After `net/nic.ts`: `addDisk(dev, ops)` registers one and `onDisk` watches them come and go.
+```ts
+interface BlockDevice {
+  readonly name: string;            // "sda", "sda1", "sr0"
+  readonly sectorSize: number;      // logical: 512, 4096; ATAPI 2048
+  readonly sectors: number;
+  readonly readOnly: boolean;
+  readonly removable: boolean;
+  readonly maxSectors: number;      // per request (the layer splits)
+  readonly model: string; readonly serial: string;
+  read(lba: number, count: number, into: Uint8Array): Promise<void>;
+  write(lba: number, count: number, data: Uint8Array): Promise<void>;
+  flush(): Promise<void>;           // the device's write cache, to the media
+  discard?(lba: number, count: number): Promise<void>;
+}
+```
+- Data is plain bytes: a driver bounces it through DMA memory of its own, as USB's controllers do. A failed request rejects with a `BlockError` (I/O error, media gone, out of range, read-only, timeout) that names the sector.
+- `block/queue.ts`: requests split at `maxSectors`, bounds checked, queued per device to the depth the driver allows (1 for now; NCQ later). Counters per device (reads, writes, sectors, errors, time busy) for the Devices app and `lsblk`.
+- `block/cache.ts`, the buffer cache: 4 KiB pages of a device, in one preallocated buffer (no GC churn), LRU, with a promise per page in flight so two readers of a page share its read. Consecutive misses are one request, and sequential reads get readahead. Writes are write-back: dirty pages go out in order at `sync()`, at unmount, 5 s after the first page of a burst was dirtied, and at shutdown. Size: 1/16 of memory, at least 8 MiB.
+- `block/partition.ts`: MBR (four primaries, extended/logical chains, 0xEE meaning GPT) and GPT (headers at LBA 1 and the end, CRC32 of header and entries, the backup used when the primary is bad, UTF-16 names, type GUIDs). Each partition is a BlockDevice that views a range of its disk. A disk without a table whose sector 0 is a FAT boot sector (a "superfloppy") is one volume.
+- Devices tree: the controller's node gets a child per port or channel and per device (`ata1`, `ata1.00`), so Device Manager's empty "Disk drives" and "CDROM" fill in.
+
+ATA (`block/ata/`):
+- `ata.ts`, the core, given an `AtaTransport` (`command(taskFile, data?)`, `packet(cdb, data?)`, `reset()`): IDENTIFY (DEVICE or PACKET DEVICE). It decodes model, serial and firmware (byte-swapped words), LBA28/LBA48 and capacity, logical/physical sector size (words 106, 117-118), DMA modes, write cache, FLUSH CACHE EXT and TRIM. It picks commands: READ/WRITE DMA EXT (0x25/0x35), READ/WRITE DMA (0xC8/0xCA) on LBA28-only disks, PIO READ/WRITE SECTORS (EXT) when there is no DMA, FLUSH CACHE (EXT). Errors decode status and error registers into Linux's words (UNC, IDNF, ABRT, ICRC). A command times out after 10 s (flushes 30 s), is retried 3 times with a reset between tries, then fails.
+- ATAPI: TEST UNIT READY, READ CAPACITY(10), READ(10) at 2048 bytes, REQUEST SENSE on check condition; read-only `sr0`, media changes noticed by sense key 6. Optional within the AHCI milestone (the boot ISO is on it), with no ISO 9660 yet.
+- `ahci.ts` (PCI 01/06/01, ABAR in BAR 5): BIOS/OS handoff (CAP2.BOH), GHC.AE, HBA reset, then per implemented port: stop (ST, FRE, wait for CR, FR), command list (32 x 32 B), received-FIS area, a command table per slot (CFIS plus PRDT; entries up to 4 MiB, even byte counts), clear SERR and IS, start. A device is present when SSTS.DET = 3; the signature (PxSIG) says ATA, ATAPI or port multiplier (skipped). Staggered spin-up if CAP.SSS, COMRESET through SCTL when a port is stuck, 64-bit DMA if CAP.S64A. Interrupts through `pciVectors` (MSI, else INTx), PxIS per port; a command completes when its PxCI bit clears; TFES/HBFS errors read PxTFD, then stop the port, CLO if BSY stays set, and restart. One non-queued command per port at a time, queued in JS (NCQ: later).
+- `ide.ts` (PCI 01/01/xx): each channel in compatibility mode (0x1F0/0x3F6 with ISA IRQ 14, 0x170/0x376 with IRQ 15, through `onIsaIrq`) or native mode (BARs 0-3 and the PCI interrupt), as prog-if says. Bus-master DMA from BAR 4 (a PRD table below 4 GiB with no entry crossing 64 KiB, so `dmaPages(n, true)`). Probing: soft reset (SRST), select master/slave, the floating-bus 0xFF check, signatures (ATA 00/00, ATAPI 14/EB, SATA-on-IDE 3C/C3). Master and slave share a channel: one command per channel. PIO wants a `rep insw`/`rep outsw` intrinsic (`portReadRep`/`portWriteRep` in `platform/x86_64/hw.c`) rather than 256 `inw` calls per sector. x86 only (port I/O); AHCI is MMIO, so it works wherever there's PCI.
+
+VFS (`fs/`), after Linux's: file system types, mounted volumes (superblocks), vnodes (one in-memory object per file while anyone holds it), and the generic code above them.
+```ts
+interface FileSystemType {
+  name: string;                                      // "vfat"
+  probe(dev: BlockDevice): Promise<boolean>;         // cheap: its boot sector
+  mount(dev: BlockDevice, opts: MountOptions): Promise<Volume>;
+}
+interface Volume {
+  readonly root: VNode; readonly label: string; readonly id: string; readonly readOnly: boolean;
+  readonly fold?: (name: string) => string;          // case-insensitive names (FAT)
+  statfs(): Promise<StatFs>;
+  sync(): Promise<void>;
+  unmount(): Promise<void>;                          // syncs; fails EBUSY while files are open
+}
+interface VNode {
+  readonly volume: Volume; readonly ino: number;
+  stat(): Stat;                                      // kept in memory, so sync
+  lookup(name: string): Promise<VNode | null>;
+  readdir(cookie: number, max: number): Promise<{ entries: DirEntry[]; next: number | null }>;
+  create(name: string, type: "file" | "dir", attrs: Attrs): Promise<VNode>;
+  unlink(name: string): Promise<void>;               // files; rmdir for directories
+  rmdir(name: string): Promise<void>;
+  rename(name: string, to: VNode, toName: string, replace: boolean): Promise<void>;
+  read(pos: number, into: Uint8Array): Promise<number>;
+  write(pos: number, data: Uint8Array): Promise<number>;  // past the end: the gap reads as zeros
+  truncate(length: number): Promise<void>;
+  setattr(a: Partial<Attrs>): Promise<void>;         // mode, uid, gid, times, DOS attributes
+  fsync(): Promise<void>;
+  readlink?(): Promise<string>; symlink?(name: string, target: string): Promise<VNode>;  // not FAT's
+  released(): void;                                  // the VFS dropped its last use: an unlinked file's data can go
+}
+```
+- `fs/vfs.ts`, the generic part. The mount table mounts a volume over a directory vnode, and `..` at a volume's root goes to the directory it covers. Path resolution: absolute paths only at the API (apps keep their own cwd), at most 40 symlinks, ENAMETOOLONG/ENOTDIR/ELOOP. A name cache per directory vnode, with negative entries, keyed by `fold(name)`. Vnodes are cached by volume and ino, so a file always has the same vnode. Open handles (position, flags, close) count as uses. An async mutex per directory for changes to its entries; rename between directories takes the volume's rename lock, then both directories in ino order. One error type, `FsError`, with POSIX errno numbers and Node's `code` strings (ENOENT, EEXIST, ENOTEMPTY, EROFS, ENOSPC, EIO, ...), so the file service passes them on unchanged.
+- `fs/api.ts`, what apps call, shaped after Node's `fs/promises` so npm code written against it can work: `readFile`, `writeFile`, `appendFile`, `readdir` (withFileTypes), `stat`/`lstat`, `mkdir` (recursive), `rm`/`rmdir`/`unlink`, `rename`, `copyFile`, `open()` giving a FileHandle (`read`, `write`, `truncate`, `sync`, `stat`, `close`), plus `mount`/`umount`/`statfs`/`volumes()`/`onVolume`.
+- `fs/ramfs.ts`: the VFS root is a small in-memory file system with `/mnt` (later perhaps `/system` for the pictures, sounds and WADs built into the kernel, which would retire `IMAGE_FILES` lists).
+- Automount (`fs/automount.ts`): partitions and superfloppies are probed against each registered type; a match mounts at `/mnt/<name>` (`/mnt/sda1`), and a removal unmounts it (forced: open handles get EIO). Shutdown and restart `syncAll()` and unmount before `powerOff`.
+- Apps in agents get the API through their message channel (requests by id; FileHandles by number), not only agent 0's apps.
+
+FAT (`fs/fat/`): one driver, `vfat`, for FAT12, FAT16 and FAT32. They differ only in the FAT entry's width and FAT12/16's fixed root directory, so FAT12/16 cost about a hundred lines.
+- Mount: BPB checks (jump byte, power-of-two sector and cluster sizes, FAT count, total sectors 16/32, FAT size 16/32, root cluster). The type comes from the cluster count (below 4085 FAT12, below 65525 FAT16, else FAT32), as Microsoft's spec says. FSInfo gives the free count and the next-free hint (counted in the background when invalid). The backup boot sector is read when sector 0 is bad. ExtFlags' mirroring decides which FAT copies are written. The volume-dirty bit (FAT[1]) is cleared on a read-write mount and set again at a clean unmount; a volume found dirty is mounted with a warning (no fsck).
+- The FAT goes through the block cache. A file's cluster chain is kept as runs (extents), built on first use, so seeking costs no FAT walk. Contiguous runs make one block request.
+- Directory entries: 32-byte 8.3 entries and their VFAT long names (sequence numbers, the last-entry flag, the 8.3 name's checksum, 13 UTF-16 units each), deleted (0xE5) and end (0x00) markers, the 0x05 escape. Volume labels are skipped. Attributes (read-only, hidden, system, archive) are exposed. NT's lowercase bits (byte 12) are read and written, so `readme.txt` needs no long name.
+- Names: case-insensitive and case-preserving (simple uppercasing per UTF-16 unit, as Windows' upcase table does), Windows' forbidden characters (`"*/:<>?\|` and controls) refused, trailing dots and spaces stripped. 8.3 names are made as Windows makes them (basis name, `~1`..`~4`, then a hash tail), in CP437.
+- Identity: FAT has no inode numbers. Like Linux's `i_pos`, a file is found by its directory entry's position, and its vnode gets an ino from a counter. Rename moves that entry and the vnode with it.
+- Writing: clusters are allocated from the next-free hint, the chain is linked and extended, and a gap past the end is zero-filled (FAT has no sparse files). Truncate frees the tail. mkdir zeroes the new cluster and writes `.` and `..` (0 for the root). unlink removes the entries now; the chain is freed when the last user lets go (POSIX unlink-while-open). rmdir checks the directory is empty. rename within a directory rewrites the entries; between directories the new entries are written before the old are deleted, and a moved directory's `..` is fixed. Ordering for a crash: the FAT before the entry that points into it when allocating, the entry before the FAT when freeing; no journal. Times are stored as FAT stores them (local time, 2 s, creation in 10 ms units, access date only), with the clock the desktop shows.
+- POSIX view: no owners or permissions on FAT, so mount options give them, as Linux's vfat does (`uid`, `gid`, `fmask`, `dmask`, default 0755/0755 owned by root). chmod only changes read-only (the w bits). No symlinks or hard links (EPERM). Files can hold 4 GiB - 1 at most (EFBIG).
+
+File service for the POSIX side (`fs/service.ts`, `fs/protocol.ts`; the client in `posix/` is the POSIX contributors'):
+- Messages by request id: `fs-lookup` (dir handle, name), `fs-readdir`, `fs-stat`, `fs-read`, `fs-write` (up to 64 KiB each), `fs-create`, `fs-unlink`, `fs-rmdir`, `fs-rename`, `fs-truncate`, `fs-setattr`, `fs-fsync`, `fs-statfs`, `fs-forget` (handle released), each answered by `fs-reply { id, errno, ... }`. Handles are numbers for vnodes the POSIX side holds; `fs-root` gives the root of a subtree (`/mnt`), which they'd mount at `/mnt`.
+- Coherence: every change goes through agent 0's VFS, so it knows which handles the POSIX side holds and sends `fs-changed { handle, what: data range | attrs | entries }` when something else (a desktop app) changes one. The client drops what it cached.
+- What we'd propose for their client, for them to decide: a FileSystem whose lookup or read miss sends the request and blocks the thread on a WaitQueue until the reply fills the cache, so the retried syscall hits. Calls with side effects keep their reply on the thread, so the retry takes it rather than sending again. A page cache in pool frames, so `PageSource.pageFrame` and mmap work, which needs a way for a fault to wait (pageFrame saying "not yet"). Writes go through to agent 0 (done when they're in its cache, as on Linux).
+- Caveat for the userland: FAT has no symlinks, hard links or permissions, so a GCC install (with symlinks) doesn't fit on it as is. A real root for `/usr` on disk wants ext2 later. FAT32 is the format other machines can read.
+
+### Milestones (a commit each)
+
+- [ ] 1. Block layer: `BlockDevice`, `addDisk`/`onDisk`, the queue (splitting, bounds, counters), the buffer cache, MBR/GPT/superfloppy scanning, a RAM disk for tests; Terminal `lsblk`
+- [ ] 2. ATA core plus AHCI: IDENTIFY, DMA read/write/flush, MSI, errors, timeouts and resets; ATAPI read-only `sr0` if cheap; disks in the Devices tree. `make run`/`make test` get a disk image on q35's AHCI
+- [ ] 3. Legacy IDE: PIIX bus-master DMA, PIO through `rep insw/outsw` intrinsics, compatibility and native modes, IRQ 14/15. `make test` gets a second image on `-device piix3-ide`
+- [ ] 4. VFS: types, volumes, vnodes, mounts, path resolution, name cache, handles, locks, `FsError`; `fs/promises`-shaped API, ramfs root, automount, sync and unmount at shutdown and restart. Terminal: `mount`, `umount`, `df`, `sync`, and `ls`/`cat`/`cd`/`mkdir`/`rm`/`cp`/`mv` over the VFS instead of its made-up file system
+- [ ] 5. FAT read-only: mount, FAT12/16/32, extents, long names, lookup, readdir, read; a boot self-test over an mtools-made image (long names, nested directories, a fragmented file whose checksum is known)
+- [ ] 6. FAT read-write: allocation, write, truncate, create, mkdir, unlink, rmdir, rename, times, FSInfo, the dirty bit, sync. `make test`'s session writes and renames files, and afterwards the host runs `fsck.fat -n` on the image and `mcopy` reads back what was written. A host harness (esbuild + node, `kernel/tools/fstest.mjs`) runs random operations on the driver over a memory disk against a model, with fsck.fat after each run
+- [ ] 7. File service: `fs/protocol.ts` and `fs/service.ts` with coherence notices, tested from a worker in agent 0's boot self-test. Handed to the POSIX contributors with the client proposal above
+- [ ] After: Notepad, Paint and Image Viewer open and save through the VFS (file dialogs over volumes), Doom saves, drive letters in the shell (C: for the first fixed volume, mapped to `/mnt/...`; the VFS keeps POSIX paths), an Explorer/My Computer, the trust store and settings on disk
+
+Open:
+- [ ] Desktop drive letters: assigned by the shell in the order volumes appear, or remembered per volume ID?
+- [ ] A dirty FAT volume is only warned about: is an fsck (or read-only until checked) wanted?
+- [ ] NCQ (AHCI's queued commands), TRIM, power management (standby), hotplug (AHCI's PhyRdy changes) come after the milestones
+- [ ] aarch64/riscv64 `virt` machines have no AHCI by default (`-device ahci` works there); virtio-blk is the natural next driver for them, then NVMe; both just implement `BlockDevice`
+
 ## Networking
 
 - [x] NICs (`kernel/src/net/nic.ts`), after Linux's net_device: a driver adds a `Nic` per card (`addNic(dev, { mac, mtu, transmit, describe })`: eth0, eth1, ... in the order they start), hands it every received frame (`nic.received`) and link change (`setLink`), and takes frames to send; it knows nothing of protocols. The stack, or anything else, watches them with `onNic` and takes frames through `nic.onFrame`. Counters per NIC (packets, bytes, drops)
