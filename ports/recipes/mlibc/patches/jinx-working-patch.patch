@@ -1754,7 +1754,7 @@ index eb129fa..438f220 100644
  void cfmakeraw(struct termios *t) {
  	t->c_iflag &= ~(IGNBRK | BRKINT | PARMRK | ISTRIP | INLCR | IGNCR | ICRNL | IXON);
 diff --git mlibc-clean/options/posix/generic/unistd.cpp mlibc-workdir/options/posix/generic/unistd.cpp
-index cec5ab3..bc54c7b 100644
+index cec5ab3..7831bbf 100644
 --- mlibc-clean/options/posix/generic/unistd.cpp
 +++ mlibc-workdir/options/posix/generic/unistd.cpp
 @@ -236,7 +236,11 @@ int faccessat(int dirfd, const char *pathname, int mode, int flags) {
@@ -1768,6 +1768,15 @@ index cec5ab3..bc54c7b 100644
 +#endif
  		errno = e;
  		return -1;
+ 	}
+@@ -1647,7 +1651,7 @@ int getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid) {
+ 
+ #if __MLIBC_BSD_OPTION
+ void *sbrk(intptr_t increment) {
+-	if(increment) {
++	if(increment || !mlibc::IsImplemented<Brk>) {
+ 		errno = ENOMEM;
+ 		return (void *)-1;
  	}
 diff --git mlibc-clean/options/posix/include/netinet/tcp.h mlibc-workdir/options/posix/include/netinet/tcp.h
 index 84e5fb7..ad20a80 100644
