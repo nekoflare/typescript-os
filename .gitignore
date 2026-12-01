@@ -5,3 +5,5 @@ main.o
 # Segoe UI, copied from a Windows installation by kernel/Makefile: not ours to commit.
 kernel/fonts/windows/
 /media/
+# A USB stick to plug in from the QEMU monitor (drive_add/device_add).
+kernel/stick.img
