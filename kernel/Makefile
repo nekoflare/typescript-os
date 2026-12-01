@@ -13,6 +13,7 @@
 #   make          the disk image, build/jsos-rootfs.img (build/jsos.img without a userland)
 #   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
 #                 (what's done in it stays: only the kernel in it is replaced; make new-image for another)
+#   make run-profile  the same, with the live profiler in the browser (tools/kprof)
 #   make image    aarch64, riscv64: build/ARCH/Image, for the Linux boot protocol
 #                 (a bootloader, or QEMU's -kernel, loads it and jumps to its start)
 #   make run-image  boot that Image in QEMU, by QEMU's own loader
@@ -592,8 +593,28 @@ QEMU_NET := -nic tap,ifname=tap0,script=no,downscript=no,model=e1000e
 endif
 
 # The RTC keeps local time so the taskbar clock shows it.
+QEMU_RUN = $(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$(RUN_DISK)) $(QEMU_MORE_DISKS) $(QEMU_DISK_DEVICES) $(QEMU_NET) -serial stdio -rtc base=localtime
 run: run-disk $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$(RUN_DISK)) $(QEMU_MORE_DISKS) $(QEMU_DISK_DEVICES) $(QEMU_NET) -serial stdio -rtc base=localtime
+	$(QEMU_RUN)
+
+# make run with the live profiler (tools/kprof): host perf events sample the
+# vCPUs and a web app at PROFILE_PORT, opened in the browser, shows where the
+# guest's time goes, by jsos.elf's symbols, as it runs. Needs KVM and
+# kernel.perf_event_paranoid <= 0. PROFILE_PERIOD is guest cycles a sample
+# (1000000: ~4 kHz a busy vCPU); PROFILE_BROWSER=0 opens no browser. Profiles
+# are saved in build/profiles; make profile-view PROFILE=FILE shows one again.
+PROFILE_PORT ?= 8765
+PROFILE_PERIOD ?= 1000000
+PROFILE_BROWSER ?= 1
+PROFILE_DIR ?= $(B)/profiles
+KPROF = python3 tools/kprof/kprof.py --port $(PROFILE_PORT) --browser $(PROFILE_BROWSER) --elf $(B)/jsos.elf --out $(PROFILE_DIR)
+.PHONY: run-profile profile-view
+run-profile: run-disk $(QEMU_FIRMWARE_FILES)
+	@echo "Profiler: http://127.0.0.1:$(PROFILE_PORT)/ (log: $(PROFILE_DIR)/kprof.log)"
+	$(KPROF) --period $(PROFILE_PERIOD) -- $(QEMU_RUN)
+profile-view:
+	@test -n "$(PROFILE)" || { echo "Set PROFILE to a saved kprof-*.json.gz (see $(PROFILE_DIR))."; exit 1; }
+	$(KPROF) --load "$(PROFILE)"
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
