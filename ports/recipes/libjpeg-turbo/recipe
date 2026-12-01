@@ -1,19 +1,16 @@
 #! /bin/sh
 
 version=3.2.1
-revision=1
+revision=2
 tarball_url="https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/${version}/libjpeg-turbo-${version}.tar.gz"
 tarball_blake2b="eeae531ca1dd7665f72e97eb77d47f00251e965758cc6808434082b13c9ef193a86de9281a2e1c541339d00a8641d324452a8654c39e10c45530f5ea39175b5c"
+imagedeps="nasm"
 hostdeps="gcc pkg-config"
 deps="core-libs zlib"
 
 configure() {
-    # As pixman's: scalar, what's done to pixels is what the kernel's JIT is good at.
-    TARGET_CFLAGS="${TARGET_CFLAGS} -fno-tree-vectorize"
-
     cmake_configure \
         -DWITH_TESTS=OFF \
-        -DWITH_SIMD=OFF \
         -DWITH_JPEG8=ON \
         -DWITH_SYSTEM_ZLIB=ON
 }

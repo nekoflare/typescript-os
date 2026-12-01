@@ -1,0 +1,13 @@
+[binaries]
+c = 'aarch64-tsos-gnu-gcc'
+cpp = 'aarch64-tsos-gnu-g++'
+ar = 'aarch64-tsos-gnu-ar'
+nm = 'aarch64-tsos-gnu-nm'
+strip = 'aarch64-tsos-gnu-strip'
+pkg-config = 'aarch64-tsos-gnu-pkg-config'
+
+[host_machine]
+system = 'tsos'
+cpu_family = 'aarch64'
+cpu = 'aarch64'
+endian = 'little'

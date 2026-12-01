@@ -1,5 +1,5 @@
 diff --git fastfetch-clean/CMakeLists.txt fastfetch-workdir/CMakeLists.txt
-index 687e89b..a1d4b73 100644
+index 687e89b..a3baa07 100644
 --- fastfetch-clean/CMakeLists.txt
 +++ fastfetch-workdir/CMakeLists.txt
 @@ -45,6 +45,8 @@ elseif("${CMAKE_SYSTEM_NAME}" STREQUAL "Haiku")
@@ -58,7 +58,7 @@ index 687e89b..a1d4b73 100644
 +        src/detection/icons/icons_linux.c
 +        src/detection/initsystem/initsystem_nosupport.c
 +        src/detection/keyboard/keyboard_nosupport.c
-+        src/detection/libc/libc_tsos.c
++        src/detection/libc/libc_linux.c
 +        src/detection/localip/localip_linux.c
 +        src/detection/lm/lm_linux.c
 +        src/detection/loadavg/loadavg_nosupport.c
@@ -223,13 +223,18 @@ index fc7df14..0ea9ef5 100644
      #include <sys/types.h>
 diff --git fastfetch-workdir/src/detection/cpu/cpu_tsos.c fastfetch-workdir/src/detection/cpu/cpu_tsos.c
 new file mode 100644
-index 0000000..47ef0c4
+index 0000000..419060c
 --- /dev/null
 +++ fastfetch-workdir/src/detection/cpu/cpu_tsos.c
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,33 @@
 +#include "cpu.h"
 +
++#include <string.h>
 +#include <tsos/system.h>
++
++#if __x86_64__
++    #include <cpuid.h>
++#endif
 +
 +const char* ffDetectCPUImpl([[maybe_unused]] const FFCPUOptions* options, FFCPUResult* cpu) {
 +    struct tsos_system system;
@@ -237,21 +242,34 @@ index 0000000..47ef0c4
 +        return "tsos_get_system() failed";
 +    }
 +
-+    // What programs run on is the kernel's making.
-+    ffStrbufSetStatic(&cpu->name, "TypeScript");
-+    cpu->march = "RVA23U64";
++#if __x86_64__
++    uint32_t regs[12];
++    if (__get_cpuid(0x80000002, &regs[0], &regs[1], &regs[2], &regs[3]) &&
++        __get_cpuid(0x80000003, &regs[4], &regs[5], &regs[6], &regs[7]) &&
++        __get_cpuid(0x80000004, &regs[8], &regs[9], &regs[10], &regs[11])) {
++        ffStrbufSetNS(&cpu->name, (uint32_t) strnlen((const char*) regs, sizeof(regs)), (const char*) regs);
++        ffStrbufTrim(&cpu->name, ' ');
++    }
++    ffCPUDetectByCpuid(cpu);
++#else
++    // Programs can't read the registers that say it.
++    ffStrbufSetStatic(&cpu->name, "AArch64");
++#endif
++
 +    cpu->packages = 1;
 +    cpu->coresPhysical = cpu->coresLogical = cpu->coresOnline = (uint16_t) system.cpus;
 +    return nullptr;
 +}
 diff --git fastfetch-workdir/src/detection/disk/disk_tsos.c fastfetch-workdir/src/detection/disk/disk_tsos.c
 new file mode 100644
-index 0000000..d0c2483
+index 0000000..93d6297
 --- /dev/null
 +++ fastfetch-workdir/src/detection/disk/disk_tsos.c
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,38 @@
 +#include "disk.h"
 +
++#include <mntent.h>
++#include <string.h>
 +#include <sys/statvfs.h>
 +
 +const char* ffDetectDisksImpl([[maybe_unused]] FFDiskOptions* options, FFlist* disks) {
@@ -262,10 +280,21 @@ index 0000000..d0c2483
 +
 +    FFDisk* disk = FF_LIST_ADD(FFDisk, *disks);
 +    disk->type = FF_DISK_VOLUME_TYPE_REGULAR_BIT;
-+    ffStrbufInitStatic(&disk->mountFrom, "tmpfs");
++    ffStrbufInit(&disk->mountFrom);
 +    ffStrbufInitStatic(&disk->mountpoint, "/");
-+    ffStrbufInitStatic(&disk->filesystem, "tmpfs");
++    ffStrbufInit(&disk->filesystem);
 +    ffStrbufInit(&disk->name);
++    FILE* mtab = setmntent("/etc/mtab", "r");
++    if (mtab != nullptr) {
++        struct mntent* m;
++        while ((m = getmntent(mtab)) != nullptr) {
++            if (strcmp(m->mnt_dir, "/") == 0) {
++                ffStrbufSetS(&disk->mountFrom, m->mnt_fsname);
++                ffStrbufSetS(&disk->filesystem, m->mnt_type);
++            }
++        }
++        endmntent(mtab);
++    }
 +    disk->bytesTotal = fs.f_blocks * fs.f_frsize;
 +    disk->bytesFree = fs.f_bfree * fs.f_frsize;
 +    disk->bytesAvailable = fs.f_bavail * fs.f_frsize;
@@ -304,27 +333,6 @@ index 546de07..e813f25 100644
  void ffGPUFillVendorAndName(uint8_t subclass, uint16_t vendor, uint16_t device, FFGPUResult* gpu);
  void ffGPUQueryAmdGpuName(uint16_t deviceId, uint8_t revisionId, FFGPUResult* gpu);
  
-diff --git fastfetch-workdir/src/detection/libc/libc_tsos.c fastfetch-workdir/src/detection/libc/libc_tsos.c
-new file mode 100644
-index 0000000..1eb44d6
---- /dev/null
-+++ fastfetch-workdir/src/detection/libc/libc_tsos.c
-@@ -0,0 +1,15 @@
-+#include "libc.h"
-+#include "common/strutil.h"
-+
-+#include <mlibc-config.h>
-+#include <features.h>
-+
-+const char* ffDetectLibc(FFLibcResult* result) {
-+    result->name = "mlibc";
-+#ifdef __MLIBC_VERSION__
-+    result->version = FF_STR(__MLIBC_VERSION__);
-+#else
-+    result->version = nullptr;
-+#endif
-+    return nullptr;
-+}
 diff --git fastfetch-clean/src/detection/localip/localip_linux.c fastfetch-workdir/src/detection/localip/localip_linux.c
 index 203543c..89aee70 100644
 --- fastfetch-clean/src/detection/localip/localip_linux.c

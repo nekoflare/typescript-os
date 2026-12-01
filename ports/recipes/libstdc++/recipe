@@ -2,10 +2,10 @@
 
 skip_pkg_check=yes
 version="$(. "${base_dir}/recipes/gcc/recipe" && echo ${version})"
-revision=3
+revision=5
 hostdeps="gcc pkg-config"
 imagedeps="build-essential"
-deps="mlibc libgcc"
+deps="glibc libgcc"
 
 package() {
     cd "${build_dir}"/host-builds/gcc/build

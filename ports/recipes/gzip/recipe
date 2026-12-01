@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=1.15
-revision=2
+revision=3
 tarball_url="https://ftpmirror.gnu.org/gnu/gzip/gzip-${version}.tar.xz"
 tarball_blake2b="efa81df3df766502c5ffde551570b568c73d3b2ad0b2c76bd79b0ed5cea4deb5e0a3d803b942a078efdc4df9cde355863aadc51752498a9e7dec8737be559850"
 hostdeps="gcc pkg-config"

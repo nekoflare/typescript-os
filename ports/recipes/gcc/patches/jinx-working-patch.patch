@@ -1,67 +1,138 @@
-diff --git gcc-clean/fixincludes/mkfixinc.sh gcc-workdir/fixincludes/mkfixinc.sh
-index 7112f4d..7aadf83 100755
---- gcc-clean/fixincludes/mkfixinc.sh
-+++ gcc-workdir/fixincludes/mkfixinc.sh
-@@ -12,6 +12,7 @@ target=fixinc.sh
- # Check for special fix rules for particular targets
- case $machine in
-     i?86-*-cygwin* | \
-+    *-mlibc* | \
-     *-mingw32* | \
-     powerpc-*-eabisim* | \
-     powerpc-*-eabi*    | \
-diff --git gcc-workdir/gcc/config/riscv/tsos.h gcc-workdir/gcc/config/riscv/tsos.h
+diff --git gcc-workdir/gcc/config/aarch64/t-tsos gcc-workdir/gcc/config/aarch64/t-tsos
 new file mode 100644
-index 0000000..ebc7cfa
+index 0000000..6517c53
 --- /dev/null
-+++ gcc-workdir/gcc/config/riscv/tsos.h
-@@ -0,0 +1,46 @@
-+#undef TARGET_TSOS
-+#define TARGET_TSOS 1
++++ gcc-workdir/gcc/config/aarch64/t-tsos
+@@ -0,0 +1,7 @@
++# TypeScriptOS uses /lib for all libraries (no /lib64).
 +
-+#undef LIB_SPEC
-+#define LIB_SPEC "-lc"
++LIB1ASMSRC   = aarch64/lib1funcs.asm
++LIB1ASMFUNCS = _aarch64_sync_cache_range
 +
-+#define LD_EMUL_SUFFIX \
-+  "%{mabi=lp64d:}" \
-+  "%{mabi=lp64f:_lp64f}" \
-+  "%{mabi=lp64:_lp64}" \
-+  "%{mabi=ilp32d:}" \
-+  "%{mabi=ilp32f:_ilp32f}" \
-+  "%{mabi=ilp32:_ilp32}"
++MULTILIB_OSDIRNAMES = mabi.lp64=../lib$(call if_multiarch,:aarch64-tsos-gnu)
++MULTIARCH_DIRNAME = $(call if_multiarch,aarch64-tsos-gnu)
+diff --git gcc-workdir/gcc/config/aarch64/tsos-gnu.h gcc-workdir/gcc/config/aarch64/tsos-gnu.h
+new file mode 100644
+index 0000000..7a78f9c
+--- /dev/null
++++ gcc-workdir/gcc/config/aarch64/tsos-gnu.h
+@@ -0,0 +1,49 @@
++#define GLIBC_DYNAMIC_LINKER "/lib/ld-tsos-aarch64.so.1"
 +
-+#define GNU_USER_LINK_EMULATION "elf64lriscv"
-+#define GNU_USER_DYNAMIC_LINKER "/usr/lib/ld.so"
++#define CPP_SPEC "%{pthread:-D_REENTRANT}"
 +
-+#define LINK_SPEC "\
-+-melf" XLEN_SPEC DEFAULT_ENDIAN_SPEC "riscv" LD_EMUL_SUFFIX " \
-+%{mno-relax:--no-relax} \
-+%{mbig-endian:-EB} \
-+%{mlittle-endian:-EL} \
-+%{shared} \
-+  %{!shared: \
-+    %{!static: \
-+      %{!static-pie: \
-+	%{rdynamic:-export-dynamic} \
-+	-dynamic-linker " GNU_USER_DYNAMIC_LINKER "}} \
-+    %{static:-static} %{static-pie:-static -pie --no-dynamic-linker -z text}}"
++#define TSOS_TARGET_LINK_SPEC  "%{h*}		\
++   %{static:-Bstatic}				\
++   %{shared:-shared}				\
++   %{symbolic:-Bsymbolic}			\
++   %{!static:%{!static-pie:			\
++     %{rdynamic:-export-dynamic}		\
++     %{!shared:-dynamic-linker " GNU_USER_DYNAMIC_LINKER "}}} \
++   %{static-pie:-Bstatic -pie --no-dynamic-linker -z text} \
++   -X						\
++   -z max-page-size=4096			\
++   -maarch64gnu"
 +
-+#undef STARTFILE_SPEC
-+#define STARTFILE_SPEC "%{!shared: %{static-pie|pie|!no-pie:Scrt1.o%s;:crt1.o%s}} crti.o%s %{shared|static-pie|pie|!no-pie:crtbeginS.o%s;:crtbegin.o%s}"
++#define LINK_SPEC TSOS_TARGET_LINK_SPEC AARCH64_ERRATA_LINK_SPEC
++
++#undef CC1_SPEC
++#define CC1_SPEC GNU_USER_TARGET_CC1_SPEC AARCH64_ERRATA_COMPILE_SPEC
++
++#undef CC1PLUS_SPEC
++#define CC1PLUS_SPEC AARCH64_ERRATA_COMPILE_SPEC
++
++#define GNU_USER_TARGET_MATHFILE_SPEC \
++  "%{Ofast|ffast-math|funsafe-math-optimizations:%{!shared:crtfastmath.o%s}}"
 +
 +#undef ENDFILE_SPEC
-+#define ENDFILE_SPEC "%{shared|static-pie|pie|!no-pie:crtendS.o%s;:crtend.o%s} crtn.o%s"
++#define ENDFILE_SPEC   \
++  GNU_USER_TARGET_MATHFILE_SPEC " " \
++  GNU_USER_TARGET_ENDFILE_SPEC
 +
-+#undef TARGET_OS_CPP_BUILTINS
-+#define TARGET_OS_CPP_BUILTINS()         \
-+  do {                                   \
-+    builtin_define ("__tsos__");         \
-+    builtin_define ("__mlibc__");        \
-+    builtin_define ("__unix__");         \
-+    builtin_assert ("system=tsos");      \
-+    builtin_assert ("system=unix");      \
-+    builtin_assert ("system=posix");     \
-+  } while (0);
++#define TARGET_OS_CPP_BUILTINS()		\
++  do						\
++    {						\
++	GNU_USER_TARGET_OS_CPP_BUILTINS();	\
++    }						\
++  while (0)
++
++#define TARGET_ASM_FILE_END aarch64_file_end_indicate_exec_stack
++
++/* Uninitialized common symbols in non-PIE executables, even with
++   strong definitions in dependent shared libraries, will resolve
++   to COPY relocated symbol in the executable.  See PR65780.  */
++#undef TARGET_BINDS_LOCAL_P
++#define TARGET_BINDS_LOCAL_P default_binds_local_p_2
++
++/* Define this to be nonzero if static stack checking is supported.  */
++#define STACK_CHECK_STATIC_BUILTIN 1
+diff --git gcc-workdir/gcc/config/i386/t-tsos64 gcc-workdir/gcc/config/i386/t-tsos64
+new file mode 100644
+index 0000000..9475ac8
+--- /dev/null
++++ gcc-workdir/gcc/config/i386/t-tsos64
+@@ -0,0 +1,26 @@
++# Copyright (C) 2002-2025 Free Software Foundation, Inc.
++#
++# This file is part of GCC.
++#
++# GCC is free software; you can redistribute it and/or modify
++# it under the terms of the GNU General Public License as published by
++# the Free Software Foundation; either version 3, or (at your option)
++# any later version.
++#
++# GCC is distributed in the hope that it will be useful,
++# but WITHOUT ANY WARRANTY; without even the implied warranty of
++# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++# GNU General Public License for more details.
++#
++# You should have received a copy of the GNU General Public License
++# along with GCC; see the file COPYING3.  If not see
++# <http://www.gnu.org/licenses/>.
++
++# TypeScriptOS uses /lib for all libraries (no /lib64).
++
++comma=,
++MULTILIB_OPTIONS    = $(subst $(comma),/,$(TM_MULTILIB_CONFIG))
++MULTILIB_DIRNAMES   = $(patsubst m%, %, $(subst /, ,$(MULTILIB_OPTIONS)))
++MULTILIB_OSDIRNAMES = m64=../lib$(call if_multiarch,:x86_64-tsos-gnu)
++MULTILIB_OSDIRNAMES+= m32=$(if $(wildcard $(shell echo $(SYSTEM_HEADER_DIR))/../../usr/lib32),../lib32,../lib)$(call if_multiarch,:i386-tsos-gnu)
++MULTILIB_OSDIRNAMES+= mx32=../libx32$(call if_multiarch,:x86_64-tsos-gnux32)
+diff --git gcc-workdir/gcc/config/i386/tsos-gnu.h gcc-workdir/gcc/config/i386/tsos-gnu.h
+new file mode 100644
+index 0000000..81d8568
+--- /dev/null
++++ gcc-workdir/gcc/config/i386/tsos-gnu.h
+@@ -0,0 +1,8 @@
++
++#define GNU_USER_LINK_EMULATION32 "elf_i386"
++#define GNU_USER_LINK_EMULATION64 "elf_x86_64"
++#define GNU_USER_LINK_EMULATIONX32 "elf32_x86_64"
++
++#define GLIBC_DYNAMIC_LINKER32 "/lib/ld-tsos-i386.so.1"
++#define GLIBC_DYNAMIC_LINKER64 "/lib/ld-tsos-x86-64.so.1"
++#define GLIBC_DYNAMIC_LINKERX32 "/lib/ld-tsos-x32.so.1"
+diff --git gcc-workdir/gcc/config/tsos-gnu.h gcc-workdir/gcc/config/tsos-gnu.h
+new file mode 100644
+index 0000000..1b53f3a
+--- /dev/null
++++ gcc-workdir/gcc/config/tsos-gnu.h
+@@ -0,0 +1,15 @@
++
++#define GNU_USER_TARGET_OS_CPP_BUILTINS()		\
++  do						\
++    {						\
++	builtin_define ("__tsos__");	\
++	builtin_define_std ("unix");		\
++	builtin_assert ("system=unix");		\
++	builtin_assert ("system=posix");	\
++    }						\
++  while (0)
++
++#define GNU_USER_DYNAMIC_LINKER        GLIBC_DYNAMIC_LINKER
++#define GNU_USER_DYNAMIC_LINKER32      GLIBC_DYNAMIC_LINKER32
++#define GNU_USER_DYNAMIC_LINKER64      GLIBC_DYNAMIC_LINKER64
++#define GNU_USER_DYNAMIC_LINKERX32     GLIBC_DYNAMIC_LINKERX32
 diff --git gcc-clean/gcc/config.build gcc-workdir/gcc/config.build
 index 0eed252..8b28aae 100644
 --- gcc-clean/gcc/config.build
@@ -76,81 +147,100 @@ index 0eed252..8b28aae 100644
  
  # System-specific settings.
 diff --git gcc-clean/gcc/config.gcc gcc-workdir/gcc/config.gcc
-index 7434217..b045424 100644
+index 7434217..cf29728 100644
 --- gcc-clean/gcc/config.gcc
 +++ gcc-workdir/gcc/config.gcc
-@@ -932,6 +932,17 @@ case ${target} in
-   rust_target_objs="${rust_target_objs} freebsd-rust.o"
+@@ -938,7 +938,7 @@ case ${target} in
+   rust_target_objs="${rust_target_objs} fuchsia-rust.o"
    target_has_targetrustm=yes
    ;;
-+*-*-*-mlibc)
-+  extra_options="$extra_options gnu-user.opt"
-+  gas=yes
-+  gnu_ld=yes
-+  default_use_cxa_atexit=yes
-+  use_gcc_stdint=wrap
-+  tmake_file="${tmake_file} t-slibgcc"
-+  case ${enable_threads} in
-+    "" | yes | posix) thread_file='posix' ;;
-+  esac
-+  ;;
- *-*-fuchsia*)
-   native_system_header_dir=/include
-   tmake_file="t-fuchsia"
-@@ -2575,6 +2586,14 @@ microblaze*-*-elf)
- 	cxx_target_objs="${cxx_target_objs} microblaze-c.o"
- 	tmake_file="${tmake_file} microblaze/t-microblaze"
-         ;;
-+riscv*-*-tsos*)
-+	tm_file="${tm_file} elfos.h gnu-user.h glibc-stdint.h riscv/tsos.h"
-+	tmake_file="${tmake_file} riscv/t-riscv"
-+	gnu_ld=yes
-+	gas=yes
-+	gcc_cv_initfini_array=yes
-+	with_tls=${with_tls:-trad}
-+	;;
- riscv*-*-linux*)
- 	tm_file="elfos.h gnu-user.h linux.h glibc-stdint.h ${tm_file} riscv/linux.h"
- 	case "x${enable_multilib}" in
-diff --git gcc-clean/gcc/cp/module.cc gcc-workdir/gcc/cp/module.cc
-index dcd8e77..e2ff621 100644
---- gcc-clean/gcc/cp/module.cc
-+++ gcc-workdir/gcc/cp/module.cc
-@@ -1698,8 +1698,10 @@ elf_in::defrost (const char *name)
- 	      set_error (errno);
- 	  else
- 	    {
-+#ifndef __tsos__
- 	      if (madvise (mapping, hdr.pos, MADV_RANDOM))
- 		goto fail;
-+#endif
- 
- 	      /* These buffers are never NULL in this case.  */
- 	      strtab.buffer = mapping + strtab.pos;
-@@ -1809,8 +1811,10 @@ elf_in::begin (location_t loc)
-     }
-   /* We'll be hopping over this randomly.  Some systems declare the
-      first parm as char *, and other declare it as void *.  */
-+#ifndef __tsos__
-   if (madvise (reinterpret_cast <char *> (mapping), size, MADV_RANDOM))
-     goto fail;
-+#endif
- 
-   hdr.buffer = (char *)mapping;
- #else
-diff --git gcc-clean/libatomic/configure.tgt gcc-workdir/libatomic/configure.tgt
-index 026856e..0f2d4fa 100644
---- gcc-clean/libatomic/configure.tgt
-+++ gcc-workdir/libatomic/configure.tgt
-@@ -175,7 +175,7 @@ case "${target}" in
-   *-*-linux* | *-*-gnu* | *-*-k*bsd*-gnu \
-   | *-*-netbsd* | *-*-freebsd* | *-*-openbsd* | *-*-dragonfly* \
-   | *-*-solaris2* | *-*-sysv4* | *-*-irix6* | *-*-osf* | *-*-hpux11* \
--  | *-*-darwin* | *-*-aix* | *-*-cygwin*)
-+  | *-*-darwin* | *-*-aix* | *-*-cygwin* | *-*-mlibc*)
- 	# POSIX system.  The OS is supported.
- 	config_path="${config_path} posix"
+-*-*-linux* | frv-*-*linux* | *-*-kfreebsd*-gnu | *-*-gnu* | *-*-kopensolaris*-gnu | *-*-uclinuxfdpiceabi)
++*-*-linux* | frv-*-*linux* | *-*-tsos*-gnu | *-*-kfreebsd*-gnu | *-*-gnu* | *-*-kopensolaris*-gnu | *-*-uclinuxfdpiceabi)
+   extra_options="$extra_options gnu-user.opt"
+   gas=yes
+   gnu_ld=yes
+@@ -947,7 +947,7 @@ case ${target} in
+   esac
+   tmake_file="t-slibgcc"
+   case $target in
+-    *-*-linux* | frv-*-*linux* | *-*-kfreebsd*-gnu | *-*-kopensolaris*-gnu)
++    *-*-linux* | frv-*-*linux* | *-*-tsos*-gnu | *-*-kfreebsd*-gnu | *-*-kopensolaris*-gnu)
+       :;;
+     *-*-gnu*)
+       native_system_header_dir=/include
+@@ -1010,6 +1010,8 @@ case ${target} in
+       rust_target_objs="${rust_target_objs} linux-rust.o"
+       target_has_targetrustm=yes
+       ;;
++    *-*-tsos*-gnu)
++      ;;
+     *-*-kfreebsd*-gnu)
+       d_target_objs="${d_target_objs} kfreebsd-d.o"
+       target_has_targetdm=yes
+@@ -1315,6 +1317,12 @@ aarch64*-*-linux*)
+ 	done
+ 	TM_MULTILIB_CONFIG=`echo $TM_MULTILIB_CONFIG | sed 's/^,//'`
  	;;
++aarch64*-*-tsos*-gnu)
++	tm_file="${tm_file} elfos.h gnu-user.h glibc-stdint.h"
++	tm_file="${tm_file} aarch64/aarch64-elf.h aarch64/aarch64-errata.h tsos-gnu.h aarch64/tsos-gnu.h"
++	tmake_file="${tmake_file} aarch64/t-aarch64 aarch64/t-tsos"
++	tm_defines="${tm_defines}  TARGET_DEFAULT_ASYNC_UNWIND_TABLES=1"
++	;;
+ aarch64*-*-gnu*)
+         tm_file="${tm_file} elfos.h gnu-user.h gnu.h glibc-stdint.h"
+         tm_file="${tm_file} aarch64/aarch64-elf.h aarch64/aarch64-errata.h aarch64/aarch64-gnu.h"
+@@ -2120,7 +2128,7 @@ i[34567]86-*-linux* | i[34567]86-*-kfreebsd*-gnu | i[34567]86-*-gnu* | i[34567]8
+ 		;;
+ 	esac
+ 	;;
+-x86_64-*-linux* | x86_64-*-kfreebsd*-gnu | x86_64-*-gnu*)
++x86_64-*-linux* | x86_64-*-tsos*-gnu | x86_64-*-kfreebsd*-gnu | x86_64-*-gnu*)
+ 	tm_file="${tm_file} i386/unix.h i386/att.h elfos.h gnu-user.h glibc-stdint.h \
+ 		 i386/x86-64.h i386/gnu-user-common.h i386/gnu-user64.h"
+ 	case ${target} in
+@@ -2128,6 +2136,9 @@ x86_64-*-linux* | x86_64-*-kfreebsd*-gnu | x86_64-*-gnu*)
+ 		tm_file="${tm_file} linux.h linux-android.h i386/linux-common.h i386/linux64.h"
+ 		extra_options="${extra_options} linux-android.opt"
+ 	  	;;
++	x86_64-*-tsos*-gnu)
++		tm_file="${tm_file} tsos-gnu.h i386/tsos-gnu.h"
++		;;
+ 	x86_64-*-kfreebsd*-gnu)
+ 		tm_file="${tm_file} kfreebsd-gnu.h i386/kfreebsd-gnu64.h"
+ 		;;
+@@ -3759,7 +3770,7 @@ esac
+ case ${target} in
+ *-*-linux*android*|*-*-linux*uclibc*|*-*-linux*musl*)
+         ;;
+-*-*-kfreebsd*-gnu | *-*-kopensolaris*-gnu)
++*-*-tsos*-gnu | *-*-kfreebsd*-gnu | *-*-kopensolaris*-gnu)
+         ;;
+ *-*-linux* | *-*-gnu*)
+ 	case ${target} in
+@@ -6302,6 +6313,9 @@ case ${target} in
+ 	visium-*-*)
+ 		target_cpu_default2="TARGET_CPU_$with_cpu"
+ 		;;
++	x86_64-*-tsos*-gnu*)
++		tmake_file="$tmake_file i386/t-tsos64"
++		;;
+ 	x86_64-*-gnu*)
+ 		tmake_file="$tmake_file i386/t-gnu64"
+ 		;;
+diff --git gcc-clean/gcc/config.host gcc-workdir/gcc/config.host
+index 8b809a8..db6a2b5 100644
+--- gcc-clean/gcc/config.host
++++ gcc-workdir/gcc/config.host
+@@ -99,7 +99,7 @@ case ${host} in
+ esac
+ 
+ case ${host} in
+-  aarch64*-*-freebsd* | aarch64*-*-linux* | aarch64*-*-fuchsia* |\
++  aarch64*-*-freebsd* | aarch64*-*-tsos* | aarch64*-*-linux* | aarch64*-*-fuchsia* |\
+   aarch64*-*-darwin*)
+     case ${target} in
+       aarch64*-*-*)
 diff --git gcc-clean/libcpp/Makefile.in gcc-workdir/libcpp/Makefile.in
 index ba4b44b..e3e0b41 100644
 --- gcc-clean/libcpp/Makefile.in
@@ -178,34 +268,45 @@ index ba4b44b..e3e0b41 100644
  LIBINTL = @LIBINTL@
  PACKAGE = @PACKAGE@
 diff --git gcc-clean/libgcc/config.host gcc-workdir/libgcc/config.host
-index ac10ccc..0caec40 100644
+index ac10ccc..cdd9983 100644
 --- gcc-clean/libgcc/config.host
 +++ gcc-workdir/libgcc/config.host
-@@ -297,6 +297,11 @@ case ${host} in
+@@ -297,7 +297,7 @@ case ${host} in
    tmake_file="$tmake_file t-crtstuff-pic t-libgcc-pic t-eh-dw2-dip t-slibgcc t-slibgcc-fuchsia"
    extra_parts="crtbegin.o crtend.o"
    ;;
-+*-*-*-mlibc)
-+  extra_parts="$extra_parts crtbegin.o crtbeginS.o crtend.o crtendS.o"
-+  tmake_file="$tmake_file t-crtstuff-pic"
-+  tmake_file="$tmake_file t-slibgcc t-slibgcc-gld t-slibgcc-elf-ver t-libgcc-pic"
-+  ;;
- *-*-linux* | frv-*-*linux* | *-*-kfreebsd*-gnu | *-*-gnu* | *-*-kopensolaris*-gnu | *-*-uclinuxfdpiceabi)
+-*-*-linux* | frv-*-*linux* | *-*-kfreebsd*-gnu | *-*-gnu* | *-*-kopensolaris*-gnu | *-*-uclinuxfdpiceabi)
++*-*-linux* | frv-*-*linux* | *-*-tsos*-gnu | *-*-kfreebsd*-gnu | *-*-gnu* | *-*-kopensolaris*-gnu | *-*-uclinuxfdpiceabi)
    tmake_file="$tmake_file t-crtstuff-pic t-libgcc-pic t-eh-dw2-dip t-slibgcc t-slibgcc-gld t-slibgcc-elf-ver t-linux"
    extra_parts="crtbegin.o crtbeginS.o crtbeginT.o crtend.o crtendS.o"
-@@ -1347,6 +1352,10 @@ pru-*-*)
- 	tmake_file="${tmake_file} t-softfp-sfdf t-softfp-excl t-softfp t-gnu-prefix pru/t-pru"
- 	tm_file="$tm_file pru/pru-abi.h"
+   if test x$enable_vtable_verify = xyes; then
+@@ -432,6 +432,15 @@ aarch64*-*-linux*)
+ 	tmake_file="${tmake_file} t-dfprules"
+ 	tmake_file="${tmake_file} ${cpu_type}/t-heap-trampoline"
  	;;
-+riscv*-*-mlibc*)
-+	tmake_file="${tmake_file} riscv/t-crtstuff riscv/t-softfp${host_address} t-softfp riscv/t-elf riscv/t-elf${host_address} t-slibgcc-libgcc"
-+	extra_parts="$extra_parts crtbegin.o crtend.o crti.o crtn.o crtendS.o crtbeginT.o"
++aarch64*-*-tsos*-gnu)
++	extra_parts="$extra_parts crtfastmath.o"
++	md_unwind_def_header=aarch64/aarch64-unwind-def.h
++	md_unwind_header=aarch64/aarch64-unwind.h
++	tmake_file="${tmake_file} ${cpu_type}/t-aarch64"
++	tmake_file="${tmake_file} ${cpu_type}/t-lse t-slibgcc-libgcc"
++	tmake_file="${tmake_file} ${cpu_type}/t-softfp t-softfp t-crtfm"
++	tmake_file="${tmake_file} t-dfprules"
 +	;;
- riscv*-*-linux*)
- 	tmake_file="${tmake_file} riscv/t-crtstuff riscv/t-softfp${host_address} t-softfp riscv/t-elf riscv/t-elf${host_address} t-slibgcc-libgcc"
- 	extra_parts="$extra_parts crtbegin.o crtend.o crti.o crtn.o crtendS.o crtbeginT.o"
+ aarch64*-*-gnu*)
+ 	extra_parts="$extra_parts crtfastmath.o"
+ 	md_unwind_def_header=aarch64/aarch64-unwind-def.h
+@@ -808,7 +817,7 @@ x86_64-*-linux*)
+ 	md_unwind_header=i386/linux-unwind.h
+ 	tmake_file="${tmake_file} i386/t-heap-trampoline"
+ 	;;
+-x86_64-*-kfreebsd*-gnu)
++x86_64-*-tsos*-gnu | x86_64-*-kfreebsd*-gnu)
+ 	extra_parts="$extra_parts crtprec32.o crtprec64.o crtprec80.o crtfastmath.o"
+ 	tmake_file="${tmake_file} i386/t-crtpc t-crtfm i386/t-crtstuff t-dfprules"
+ 	tm_file="${tm_file} i386/elf-lib.h"
 diff --git gcc-clean/libstdc++-v3/configure gcc-workdir/libstdc++-v3/configure
-index bc9dce5..b721ada 100755
+index bc9dce5..041fe8c 100755
 --- gcc-clean/libstdc++-v3/configure
 +++ gcc-workdir/libstdc++-v3/configure
 @@ -21486,7 +21486,7 @@ ac_compiler_gnu=$ac_cv_cxx_compiler_gnu
@@ -217,15 +318,6 @@ index bc9dce5..b721ada 100755
          # Don't use link test for freestanding library, in case gcc_no_link=yes
          if test x"$is_hosted" = xyes; then
            # Versions of glibc before 2.17 needed -lrt for clock_gettime.
-@@ -39204,7 +39204,7 @@ $as_echo "#define HAVE_TLS 1" >>confdefs.h
- 
-   fi
-     ;;
--  *-linux* | *-uclinux* | *-gnu* | *-kfreebsd*-gnu | *-cygwin* | *-solaris*)
-+  *-linux* | *-uclinux* | *-gnu* | *-kfreebsd*-gnu | *-cygwin* | *-solaris* | *-mlibc*)
- 
-   # All these tests are for C++; save the language and the compiler flags.
-   # The CXXFLAGS thing is suspicious, but based on similar bits previously
 @@ -54759,7 +54759,7 @@ fi
    if test "x${with_libstdcxx_zoneinfo}" = xyes; then
      # Pick a default when no specific path is set.
@@ -235,6 +327,28 @@ index bc9dce5..b721ada 100755
  	# Not all distros ship tzdata.zi in this dir.
  	zoneinfo_dir="/usr/share/zoneinfo"
  	;;
+@@ -55277,7 +55277,7 @@ $as_echo "#define HAVE_FWRITE_UNLOCKED 1" >>confdefs.h
+ 
+       # Check for Glibc-specific FILE members and <stdio_ext.h> extensions.
+       case "${target_os}" in
+-	gnu* | linux* | kfreebsd*-gnu | knetbsd*-gnu)
++	gnu* | linux* | kfreebsd*-gnu | knetbsd*-gnu | tsos*)
+ 	  { $as_echo "$as_me:${as_lineno-$LINENO}: checking for FILE::_IO_write_ptr and <stdio_ext.h>" >&5
+ $as_echo_n "checking for FILE::_IO_write_ptr and <stdio_ext.h>... " >&6; }
+ 	  cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+diff --git gcc-clean/libstdc++-v3/configure.host gcc-workdir/libstdc++-v3/configure.host
+index ff97216..a0e2a54 100644
+--- gcc-clean/libstdc++-v3/configure.host
++++ gcc-workdir/libstdc++-v3/configure.host
+@@ -268,7 +268,7 @@ case "${host_os}" in
+   linux-musl*)
+     os_include_dir="os/generic"
+     ;;
+-  gnu* | linux* | kfreebsd*-gnu | uclinux*)
++  gnu* | linux* | kfreebsd*-gnu | uclinux* | tsos*)
+     if [ "$uclibc" = "yes" ]; then
+       os_include_dir="os/uclibc"
+     elif [ "$bionic" = "yes" ]; then
 diff --git gcc-clean/libstdc++-v3/src/Makefile.in gcc-workdir/libstdc++-v3/src/Makefile.in
 index 811d0a5..323d38f 100644
 --- gcc-clean/libstdc++-v3/src/Makefile.in

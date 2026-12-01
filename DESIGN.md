@@ -102,8 +102,8 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## Ports
 
-- The C library is mlibc, its latest commit rather than a release, with system dependent code of our own (`tsos`). Not glibc.
-- The target is `riscv64-tsos-mlibc`; the OS is `tsos` in names like that. The compiler is GCC; ports are built for `-march=rva23u64`, as this machine is the only one they run on.
+- The C library is glibc, its latest release's tarball, patched here with system dependent code of our own (`sysdeps/unix/sysv/tsos`).
+- The targets are `x86_64-tsos-gnu` and `aarch64-tsos-gnu`; the OS is `tsos` in names like that. The compiler is GCC; ports are built for the kernel's baselines.
 - Ports are in this repository (`ports/`), built with Jinx, and follow Gloire strictly: its layout, its recipes, its conventions. Packages aren't autoreconfed where that can be avoided, but patched; patches are next to their recipe.
 - The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.
 - The default image has GCC.

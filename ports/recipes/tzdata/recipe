@@ -1,12 +1,12 @@
 #! /bin/sh
 
 version=2026f
-revision=1
+revision=2
 tarball_url="https://data.iana.org/time-zones/releases/tzdata${version}.tar.gz"
 tarball_blake2b="eb7ca7804c69d3dd63767644fb5061ebd1c396c9a6946c8dae47fc5b190f50da6e3ede6476fb90cbf9ac2689f91fc3c5d20151a03482f5cb4e519dda7842bf1a"
 imagedeps="tzdata"
 hostdeps="gcc"
-deps="mlibc libgcc libstdc++ libatomic"
+deps="glibc libgcc libstdc++ libatomic"
 
 early_prepare() {
     curl -fLo tzcode.tar.gz "https://data.iana.org/time-zones/releases/tzcode${version}.tar.gz"
@@ -25,7 +25,7 @@ build() {
     make -j${parallelism} \
         CC="${OS_TRIPLET}-gcc" \
         AR="${OS_TRIPLET}-ar" \
-        CFLAGS="${TARGET_CFLAGS} -DHAVE_MEMPCPY=1" \
+        CFLAGS="${TARGET_CFLAGS}" \
         LDFLAGS="${TARGET_LDFLAGS}"
 }
 

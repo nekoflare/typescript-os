@@ -1,18 +1,3 @@
-diff --git glib2-clean/gio/gipv6tclassmessage.c glib2-workdir/gio/gipv6tclassmessage.c
-index a1bef5f..241cfdd 100644
---- glib2-clean/gio/gipv6tclassmessage.c
-+++ glib2-workdir/gio/gipv6tclassmessage.c
-@@ -39,6 +39,10 @@
- 
- #include <gio/gnetworking.h>
- 
-+#ifndef IPV6_TCLASS
-+#define IPV6_TCLASS (-1) /* TypeScriptOS: there is none */
-+#endif
-+
- struct _GIPv6TclassMessage
- {
-   GSocketControlMessage parent_instance;
 diff --git glib2-clean/gio/gkeyfilesettingsbackend.c glib2-workdir/gio/gkeyfilesettingsbackend.c
 index 0a4bcd6..ce0ad6f 100644
 --- glib2-clean/gio/gkeyfilesettingsbackend.c

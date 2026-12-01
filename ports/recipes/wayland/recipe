@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=1.26.0
-revision=1
+revision=2
 tarball_url="https://gitlab.freedesktop.org/wayland/wayland/-/releases/${version}/downloads/wayland-${version}.tar.xz"
 tarball_blake2b="f5a9179f5e82d564812dfdc0bbca2e4bed6ff9963b9a1ff181489774eb10946a37f5ec004a87354bf1e8ac012553926dcc6e65feb9eacdb9a18cbc034590a325"
 imagedeps="pkgconf"

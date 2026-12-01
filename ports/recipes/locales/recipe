@@ -1,12 +1,12 @@
 #! /bin/sh
 
-# mlibc reads glibc's compiled locales, but has nothing to compile them with:
-# the one every system needs, from the build container's glibc.
+# The locale every system needs, compiled by the build container's glibc (which
+# locale-gen would compile as well, on the system itself).
 
 skip_pkg_check=yes
 version=0.0
-revision=1
-deps="mlibc"
+revision=2
+deps="glibc"
 
 package() {
     mkdir -p "${dest_dir}${prefix}"/lib/locale

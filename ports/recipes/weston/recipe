@@ -3,7 +3,7 @@
 # Weston's demo clients, and its terminal: the compositor is the kernel's. Their
 # toolkit's event loop is made of poll() (the patch), as there's no epoll.
 version=16.0.2
-revision=1
+revision=2
 tarball_url="https://gitlab.freedesktop.org/wayland/weston/-/releases/${version}/downloads/weston-${version}.tar.xz"
 tarball_blake2b="f4c95cafb7d24376975d02d608ac192a75f6784be86e45cd442c5af751e7d8e723eb3f403dd0fd700b53abcbf269cd9548b2c0ec384119151bdf7bde9b2c9cdc"
 hostdeps="gcc pkg-config wayland"

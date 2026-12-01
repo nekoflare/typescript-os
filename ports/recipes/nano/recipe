@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=9.3
-revision=2
+revision=3
 tarball_url="https://ftpmirror.gnu.org/gnu/nano/nano-${version}.tar.xz"
 tarball_blake2b="fc1ad405e70086cd37e88e09d78891023b514c2b9a0ab724d7bcef2063f1503d4beb38f1cf5a50df52b8abec9acf8f718c57ab68f01686d6a95a167e96776b34"
 hostdeps="gcc pkg-config"

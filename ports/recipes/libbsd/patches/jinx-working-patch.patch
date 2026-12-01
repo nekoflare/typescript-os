@@ -17,16 +17,3 @@ index 193f366..9d735d6 100644
  #else
  #warning "This platform needs an implementation of getpeereid()"
  int
-diff --git libbsd-clean/src/progname.c libbsd-workdir/src/progname.c
-index 83e8652..54ab297 100644
---- libbsd-clean/src/progname.c
-+++ libbsd-workdir/src/progname.c
-@@ -50,7 +50,7 @@
- #endif
- 
- #ifdef HAVE___PROGNAME
--extern const char *__progname;
-+extern char *__progname;
- #else
- static const char *__progname = NULL;
- #endif

@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=1.6.59
-revision=1
+revision=2
 tarball_url="https://prdownloads.sourceforge.net/libpng/libpng-${version}.tar.xz"
 tarball_blake2b="f2656b0d9a3865faf957e8600a7617516d9139d15c6d7581c06b4829b4c9338ec5f747e4ccfcc49b6b9f5a96f0476121eda99457469c8e1cfecd8ecc3b1697ed"
 hostdeps="gcc pkg-config"

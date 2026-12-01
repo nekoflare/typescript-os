@@ -449,7 +449,7 @@ endef
 # Userland (ports/): what its build makes, when it was built, in an image of
 # its own that `make run` boots, with more memory. The tests boot without, so
 # what they print doesn't depend on it. ROOTFS= for none.
-ROOTFS ?= $(wildcard ../ports/build-riscv64/rootfs.tar)
+ROOTFS ?= $(wildcard ../ports/build-$(ARCH)/rootfs.tar)
 # (One image per archive.)
 RUN_DISK := $(B)/jsos$(if $(ROOTFS),-$(basename $(notdir $(ROOTFS)))).img
 ifneq ($(ROOTFS),)

@@ -16,8 +16,8 @@ import { create, find, makeDirectories, pathOf, resolve } from "./vfs";
 import { Directory, ROOT, RegularFile, S_IFCHR, S_IFLNK, S_IFREG, setClock, settle } from "./vnode";
 import type { Vnode } from "./vnode";
 
-/** What a system with programs to run has: what runs them. */
-const USERLAND = "/usr/lib/ld.so";
+/** What a system with programs to run has: what loads them, for this CPU. */
+const USERLAND = __JSOS_ARCH__ === "aarch64" ? "/usr/lib/ld-tsos-aarch64.so.1" : "/usr/lib/ld-tsos-x86-64.so.1";
 
 const bytes = (s: string): Uint8Array => Uint8Array.from(s, (c) => c.charCodeAt(0));
 

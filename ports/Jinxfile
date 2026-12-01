@@ -9,9 +9,8 @@ HOST_CFLAGS="-O2 -pipe -fstack-clash-protection -Wp,-D_FORTIFY_SOURCE=3"
 HOST_CXXFLAGS="${HOST_CFLAGS} -Wp,-D_GLIBCXX_ASSERTIONS"
 HOST_LDFLAGS="-Wl,-O1 -Wl,--sort-common -Wl,--as-needed -Wl,-z,relro -Wl,-z,now"
 
-# mlibc has no _FORTIFY_SOURCE.
-TARGET_CFLAGS="${HOST_CFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
-TARGET_CXXFLAGS="${HOST_CXXFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
+TARGET_CFLAGS="$HOST_CFLAGS"
+TARGET_CXXFLAGS="$HOST_CXXFLAGS"
 TARGET_LDFLAGS="$HOST_LDFLAGS"
 
 TARGET_CFLAGS="$TARGET_CFLAGS -ffile-prefix-map=/base_dir=/usr/src -ffile-prefix-map=/build_dir=/usr/src -ffile-prefix-map=/sysroot= -ffile-prefix-map=../../../base_dir=/usr/src"
@@ -20,14 +19,20 @@ TARGET_CXXFLAGS="$TARGET_CXXFLAGS -ffile-prefix-map=/base_dir=/usr/src -ffile-pr
 TARGET_CFLAGS="$TARGET_CFLAGS -ffile-prefix-map=/usr/local/lib/gcc=/usr/lib/gcc"
 TARGET_CXXFLAGS="$TARGET_CXXFLAGS -ffile-prefix-map=/usr/local/lib/gcc=/usr/lib/gcc"
 
-OS_TRIPLET=${JINX_ARCH}-tsos-mlibc
+OS_TRIPLET=${JINX_ARCH}-tsos-gnu
 
 TARGET_CXXFLAGS="$TARGET_CXXFLAGS -ffile-prefix-map=/usr/local/${OS_TRIPLET}/include=/usr/include"
 
+# The kernel's baselines: what programs run on is what the kernel does.
 case "${JINX_ARCH}" in
-    riscv64)
-        TARGET_CFLAGS="$TARGET_CFLAGS -march=rva23u64 -mabi=lp64d"
-        TARGET_CXXFLAGS="$TARGET_CXXFLAGS -march=rva23u64 -mabi=lp64d"
+    x86_64)
+        TARGET_CFLAGS="$TARGET_CFLAGS -march=x86-64-v3 -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
+        TARGET_CXXFLAGS="$TARGET_CXXFLAGS -march=x86-64-v3 -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
+        TARGET_LDFLAGS="$TARGET_LDFLAGS -Wl,-z,pack-relative-relocs"
+        ;;
+    aarch64)
+        TARGET_CFLAGS="$TARGET_CFLAGS -march=armv8-a -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
+        TARGET_CXXFLAGS="$TARGET_CXXFLAGS -march=armv8-a -mtune=generic -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer"
         ;;
 esac
 
@@ -191,7 +196,7 @@ autotools_recursive_regen() {
     done
 
     if ! [ -z "$(grep -rl "# No shared lib support for Linux oldld, aout, or coff.")" ]; then
-        echo "*** Missing libtool support for tsos-mlibc - trying to patch support in :3 ***"
+        echo "*** Missing libtool support for tsos-gnu - trying to patch support in :3 ***"
         for f in $(grep -rl "We cannot seem to hardcode it, guess we'll fake it."); do
             if grep -q 'add_dir="\?-L$lt_sysroot$libdir"\?' "$f"; then
                 continue
@@ -205,7 +210,7 @@ autotools_recursive_regen() {
             if grep -q 'ltconfig - Create a system-specific libtool' "$f"; then
                 continue
             fi
-            checked_subst 's/(kopensolaris\*-gnu)/\1 | tsos*-mlibc/g' "$f"
+            checked_subst 's/(kopensolaris\*-gnu)/\1 | tsos*-gnu/g' "$f"
         done
     fi
 

@@ -1,11 +1,13 @@
 #! /bin/sh
 
 from_source=gcc
-revision=1
+revision=2
 imagedeps="build-essential pkg-config libmpfr-dev libgmp-dev libisl-dev libmpc-dev"
 imagerundeps="libmpfr6 libgmp10 libisl23 libmpc3"
 hostdeps="pkg-config"
 hostrundeps="binutils"
+
+_glibc_version="$(. "${base_dir}/recipes/glibc/recipe" && echo "${version}")"
 
 configure() {
     mkdir -p build && cd build
@@ -20,8 +22,7 @@ configure() {
         --prefix="${prefix}" \
         --target=${OS_TRIPLET} \
         --with-sysroot="${sysroot}" \
-        --with-arch=rva23u64 \
-        --with-abi=lp64d \
+        --with-glibc-version=${_glibc_version} \
         --with-newlib \
         --without-headers \
         --disable-fixincludes \
@@ -30,6 +31,8 @@ configure() {
         --enable-checking=release \
         --enable-default-pie \
         --enable-default-ssp \
+        --enable-gnu-indirect-function \
+        --enable-gnu-unique-object \
         --enable-link-serialization=1 \
         --enable-linker-build-id \
         --enable-languages=c,c++,lto \

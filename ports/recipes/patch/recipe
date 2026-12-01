@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=2.8.1
-revision=2
+revision=3
 tarball_url="https://ftpmirror.gnu.org/gnu/patch/patch-${version}.tar.xz"
 tarball_blake2b="bee49679ca7b823b5d0c8c380402c8a395c64a55f30669344dc645c2566c7bc5ae98aa363e59efe580ed2f1e783bed3b54e34bbd716d70f3f41aae8c8f7c082b"
 hostdeps="gcc pkg-config"

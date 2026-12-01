@@ -1,5 +1,5 @@
 diff --git os-test-clean/misc/GNUmakefile.shared os-test-workdir/misc/GNUmakefile.shared
-index 362796e..872a325 100644
+index 362796e..215b8ae 100644
 --- os-test-clean/misc/GNUmakefile.shared
 +++ os-test-workdir/misc/GNUmakefile.shared
 @@ -13,20 +13,23 @@ EXTRA_LDFLAGS =
@@ -25,7 +25,7 @@ index 362796e..872a325 100644
  endif
  endif
 +ifeq ($(OS),TypeScriptOS)
-+  EXTRA_LDFLAGS += -liconv -lintl -lcrypt
++  EXTRA_LDFLAGS += -lcrypt
 +endif
  ifeq ($(OS),AIX)
    EXTRA_LDFLAGS += -liconv -latomic

@@ -2,7 +2,7 @@
 
 skip_pkg_check=yes
 version=0.0
-revision=1
+revision=2
 source_dir="util-tsos"
 hostdeps="gcc pkg-config"
 deps="core-libs"

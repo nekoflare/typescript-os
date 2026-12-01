@@ -11,7 +11,7 @@ to native code through LLVM IR.
 - `runtime/tests/` — C unit tests for the runtime (each defines `jsos_main`)
 - `tests/cases/` — end-to-end test programs (`*.js` + `*.expected`; a line `// expect-trap MESSAGE` means the program must trap with that message, e.g. `Uncaught TypeError: ...` for an uncaught exception). Each runs on the host and, as a kernel of its own, in QEMU, with the same output. `node tests/node.mjs CASE.js` writes the `.expected` node gives it (`--check` compares)
 - `tests/test262.py` — runs test262 (or the directories given) through jsosc; what's known to fail is in `tests/test262.known`
-- `ports/` — the userland: GNU programs for `riscv64-tsos-mlibc`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
+- `ports/` — the userland: GNU programs for `x86_64-tsos-gnu` and `aarch64-tsos-gnu`, built with Jinx (`ports/README.md`; `ports/ABI.md` is the interface to the kernel)
 - `tests/posix/` — programs (without a libc) for the POSIX kernel, which run on one of their own that has nothing else in it, in QEMU; `expected` is what they have to print
 - `tests/errors/` — programs jsosc must reject (first line: `// error LINE:COL: MESSAGE`)
 - `DESIGN.md` — what's decided about how the system is made; nothing deviates from it
@@ -41,9 +41,9 @@ The image (`build/jsos-rootfs.img`; `build/jsos.img` without the userland) is a 
 
 Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `PARTUUID=...`, `UUID=...`, `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint).
 
-The userland (bash, coreutils, nano, vim, GCC, make, GTK 3, ... as riscv64 programs, which the kernel emulates) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, mlibc) and takes about half an hour:
+The userland (bash, coreutils, nano, vim, GCC, make, GTK 3, ... on glibc) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, glibc) and takes about half an hour:
 
-    mkdir -p ports/build-riscv64 && cd ports/build-riscv64
+    mkdir -p ports/build-x86_64 && cd ports/build-x86_64      # or build-aarch64
     ../build-support/mkrootfs.sh    # makes rootfs.tar (about 770 MB)
     cd ../../kernel && make run     # an image of it (with 2 GB of memory): Ctrl+Alt+B, or the icon, opens Bash
                                     # (gtk3-demo, weston-terminal, ...: in the Start menu, too)

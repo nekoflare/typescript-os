@@ -24,7 +24,8 @@ as_root() {
 
 # Set ARCH based on the build directory.
 case "$(basename "${build_dir}")" in
-    build-riscv64) ARCH=riscv64 ;;
+    build-x86_64)  ARCH=x86_64  ;;
+    build-aarch64) ARCH=aarch64 ;;
     *)
         echo "error: The build directory must be called 'build-<architecture>'." 1>&2
         exit 1

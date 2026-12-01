@@ -1535,7 +1535,7 @@ EOF
 		;;
 	tsos*)
 		kernel=tsos
-		os=`echo "$basic_os" | sed -e 's|tsos|mlibc|'`
+		os=`echo "$basic_os" | sed -e 's|tsos|gnu|'`
 		;;
 	managarm*)
 		kernel=managarm
@@ -2228,7 +2228,7 @@ case $kernel-$os-$obj in
 		;;
 	ironclad-gnu*- | ironclad-mlibc*- )
 		;;
-	tsos-mlibc*- )
+	tsos-gnu*- )
 		;;
 	managarm-mlibc*- | managarm-kernel*- )
 		;;

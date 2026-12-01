@@ -1,0 +1,55 @@
+#! /bin/sh
+
+version=2.44
+revision=2
+tarball_url="https://ftpmirror.gnu.org/gnu/glibc/glibc-${version}.tar.xz"
+tarball_blake2b="f943e302ad4e44a204e4c5d85460653bec030717c2a502f16764d74bd6d87c280e126f37820b96ec726aff611a8c4e0dba95a7b4d72907adcb0aa88d304e4823"
+hostdeps="bootstrap-gcc pkg-config"
+
+prepare() {
+    # The headers of the kernel's interface, which are made from its sources.
+    cp -r "${base_dir}"/abi/. sysdeps/unix/sysv/tsos/
+
+    autotools_recursive_regen
+}
+
+configure() {
+    # glibc handles fortify internally via --enable-fortify-source.
+    TARGET_CFLAGS="${TARGET_CFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
+    TARGET_CXXFLAGS="${TARGET_CXXFLAGS//-Wp,-D_FORTIFY_SOURCE=?/}"
+
+    TARGET_CFLAGS="${TARGET_CFLAGS} -g"
+    TARGET_CXXFLAGS="${TARGET_CXXFLAGS} -g"
+
+    for _m in /base_dir=/usr/src /build_dir=/usr/src /sysroot= /usr/local/lib/gcc=/usr/lib/gcc; do
+        TARGET_CFLAGS="${TARGET_CFLAGS} -fdebug-prefix-map=${_m}"
+        TARGET_CXXFLAGS="${TARGET_CXXFLAGS} -fdebug-prefix-map=${_m}"
+    done
+
+    echo "slibdir=${prefix}/lib" >> configparms
+    echo "rtlddir=${prefix}/lib" >> configparms
+    echo "sbindir=${prefix}/bin" >> configparms
+    echo "rootsbindir=${prefix}/bin" >> configparms
+
+    autotools_configure \
+        --with-headers=${sysroot}${prefix}/include \
+        --enable-bind-now \
+        --enable-fortify-source \
+        --enable-stack-protector=strong \
+        --disable-nscd \
+        --disable-profile \
+        --disable-timezone-tools \
+        --disable-werror
+}
+
+build() {
+    make -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" make install
+
+    post_package_strip
+
+    generate_info_hooks
+}

@@ -33,7 +33,7 @@ index 502b3e7..16e7fa4 100644
  
  AUTO_SRC	= \
 diff --git ncurses-clean/configure ncurses-workdir/configure
-index 48ad381..0d57852 100755
+index 48ad381..3bac40a 100755
 --- ncurses-clean/configure
 +++ ncurses-workdir/configure
 @@ -3827,7 +3827,7 @@ echo $ECHO_N "checking if $CXX works... $ECHO_C" >&6
@@ -92,36 +92,6 @@ index 48ad381..0d57852 100755
  
  cf_gnu_xopen_source=$cf_XOPEN_SOURCE
  
-@@ -10807,6 +10811,8 @@ main (void)
- 		return 0;
- 	#elif __NEWLIB__ > 0 && __NEWLIB_MINOR__ >= 0
- 		return 0;
-+	#elif defined(__mlibc__)
-+		return 0;
- 	#else
- 	#	error not GNU C library
- 	#endif
-@@ -10866,6 +10872,8 @@ main (void)
- 				return 0;
- 			#elif (__NEWLIB__ == 2 && __NEWLIB_MINOR__ >= 4) || (__GLIBC__ > 3)
- 				return 0;
-+			#elif defined(__mlibc__)
-+				return 0;
- 			#else
- 			#	error GNU C library __GLIBC__.__GLIBC_MINOR__ is too old
- 			#endif
-diff --git ncurses-clean/ncurses/tty/tty_update.c ncurses-workdir/ncurses/tty/tty_update.c
-index 93dd597..75464a9 100644
---- ncurses-clean/ncurses/tty/tty_update.c
-+++ ncurses-workdir/ncurses/tty/tty_update.c
-@@ -84,6 +84,7 @@
- #endif
- 
- #include <ctype.h>
-+#include <wctype.h>
- 
- #if USE_WIDEC_SUPPORT
- #if HAVE_WCTYPE_H
 diff --git ncurses-clean/progs/Makefile.in ncurses-workdir/progs/Makefile.in
 index 0e1fc01..f3245f0 100644
 --- ncurses-clean/progs/Makefile.in

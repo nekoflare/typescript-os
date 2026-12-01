@@ -3,10 +3,12 @@
 version=16.2.0
 tarball_url="https://ftpmirror.gnu.org/gnu/gcc/gcc-${version}/gcc-${version}.tar.xz"
 tarball_blake2b="ab3ffe16e042da767f3f1eac170da518d6d7de3b0f92e068f79e3bf25fdc0bdf56eea0cd586bd4b9b6e9baebadd110c2ebd77b75c99c45853814f4bea5a98ef0"
-revision=2
+revision=4
 hostdeps="gcc pkg-config"
 deps="core-libs binutils gmp mpc mpfr zlib zstd texinfo"
+builddeps="gettext"
 imagedeps="build-essential"
+_glibc_version="$(. "${base_dir}/recipes/glibc/recipe" && echo "${version}")"
 
 prepare() {
     autotools_recursive_regen
@@ -21,16 +23,17 @@ configure() {
         CXXFLAGS_FOR_TARGET="$TARGET_CXXFLAGS" \
         LDFLAGS_FOR_TARGET="$TARGET_LDFLAGS" \
         --target=${OS_TRIPLET} \
-        --with-arch=rva23u64 \
-        --with-abi=lp64d \
         --with-sysroot= \
         --with-build-sysroot=${sysroot} \
+        --with-glibc-version=${_glibc_version} \
         --enable-__cxa_atexit \
         --enable-checking=release \
-        --enable-clocale=generic \
+        --enable-clocale=gnu \
         --with-linker-hash-style=gnu \
         --enable-default-pie \
         --enable-default-ssp \
+        --enable-gnu-indirect-function \
+        --enable-gnu-unique-object \
         --enable-libstdcxx-backtrace \
         --enable-link-serialization=1 \
         --enable-linker-build-id \

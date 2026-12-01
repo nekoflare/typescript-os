@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=3.8.1
-revision=1
+revision=2
 tarball_url="https://github.com/libffi/libffi/releases/download/v${version}/libffi-${version}.tar.gz"
 tarball_blake2b="67a84bb411d4cdf6eb0d307c2b9e733f731f58780aa8f7d817b63605d0f8ac5e87224fffa212d6f560e38bed98a5ccc19f15fe54b74274da4f8908f55d6d4377"
 hostdeps="gcc pkg-config"
