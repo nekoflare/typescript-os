@@ -93,6 +93,8 @@ POSIX makes of it. What's behind some of them:
   their own, in no directory.
 - `exec` runs the file (dirfd, path).
 - `alarm` is what `alarm()` and `setitimer(ITIMER_REAL)` set.
+- `getpeereid` is the BSDs': whose a connected UNIX stream's other end was, as it
+  connected, or listened (the effective IDs).
 - `power`, `sethostname`, `set_groups`, `available` (how much a read would
   give), `tcsetctty`, `interfaces` (the network's) and `system` (memory,
   processes) aren't POSIX's. `<tsos/system.h>` declares functions for the last

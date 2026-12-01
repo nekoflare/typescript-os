@@ -1,18 +1,19 @@
 diff --git libbsd-clean/src/getpeereid.c libbsd-workdir/src/getpeereid.c
-index 193f366..9d735d6 100644
+index 193f366..5a2435b 100644
 --- libbsd-clean/src/getpeereid.c
 +++ libbsd-workdir/src/getpeereid.c
-@@ -121,6 +121,14 @@ getpeereid(int s, uid_t *euid, gid_t *egid)
+@@ -121,6 +121,15 @@ getpeereid(int s, uid_t *euid, gid_t *egid)
  
  	return 0;
  }
 +#elif defined(__tsos__)
-+/* Nothing says who a socket's peer is. */
++/* (The C library's.) */
++#include <tsos/calls.h>
++
 +int
 +getpeereid(int s, uid_t *euid, gid_t *egid)
 +{
-+	errno = ENOTSUP;
-+	return -1;
++	return syscall(TSOS_CALL_getpeereid, s, euid, egid);
 +}
  #else
  #warning "This platform needs an implementation of getpeereid()"

@@ -126,6 +126,7 @@
 #define __NR_shutdown 134
 #define __NR_sockatmark 135
 #define __NR_interfaces 136
+#define __NR_getpeereid 137
 #define __NR_getentropy 140
 #define __NR_uname 141
 #define __NR_sethostname 142

@@ -127,6 +127,7 @@
 #define TSOS_CALL_shutdown 134
 #define TSOS_CALL_sockatmark 135
 #define TSOS_CALL_interfaces 136
+#define TSOS_CALL_getpeereid 137
 #define TSOS_CALL_getentropy 140
 #define TSOS_CALL_uname 141
 #define TSOS_CALL_sethostname 142

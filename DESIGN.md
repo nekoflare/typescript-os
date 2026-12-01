@@ -98,7 +98,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Programs play sound through OSS 4's `/dev/dsp`, a device for each output. There are no mixer devices: mixing and volumes are the desktop's, where each program is a session.
 - What comes from programs is checked before anything counts on it, everything they can make us keep is limited, and a part of it is kept for root (an eighth; a sixteenth of memory). A call the kernel fails at ends the process, not the kernel.
 - Where a program's things are is another place each time one starts. Writing to a file takes its set-ID bits; set-ID programs get `AT_SECURE`, and `/dev/null` for standard descriptors that aren't open.
-- For now: no mitigations against Spectre and its like, and sockets don't say who their peer is.
+- For now: no mitigations against Spectre and its like.
 
 ## Ports
 

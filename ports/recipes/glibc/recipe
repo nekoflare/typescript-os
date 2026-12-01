@@ -1,7 +1,7 @@
 #! /bin/sh
 
 version=2.44
-revision=4
+revision=5
 tarball_url="https://ftpmirror.gnu.org/gnu/glibc/glibc-${version}.tar.xz"
 tarball_blake2b="f943e302ad4e44a204e4c5d85460653bec030717c2a502f16764d74bd6d87c280e126f37820b96ec726aff611a8c4e0dba95a7b4d72907adcb0aa88d304e4823"
 hostdeps="bootstrap-gcc pkg-config"

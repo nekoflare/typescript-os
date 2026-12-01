@@ -521,13 +521,26 @@ function unixAddress(name: string): Uint8Array {
   return b;
 }
 
+/** Who somebody at the other end of a socket is (was, then). */
+type Id = { readonly uid: number; readonly gid: number };
+const idOf = (t: Thread): Id => ({ uid: t.proc.euid, gid: t.proc.egid });
+const KERNEL: Id = { uid: 0, gid: 0 };
+
 export class UnixSocket extends Socket {
   private name = "";
   private peerName = "";
   private node: Node | null = null;
   /** Where its datagrams go. */
   private target: UnixSocket | null = null;
+  /** Who listened; and who its peer was when they connected (or listened). */
+  private listener: Id = KERNEL;
+  private peerId: Id | null = null;
 
+  /** Whose the other end is. */
+  get peerIs(): Id {
+    if (this.kind === SOCK_DGRAM) return fail(E.EINVAL);
+    return this.peerId ?? fail(E.ENOTCONN);
+  }
   localAddress(): Uint8Array {
     return unixAddress(this.name);
   }
@@ -535,12 +548,15 @@ export class UnixSocket extends Socket {
     if (!accepting && !this.connected) fail(E.ENOTCONN);
     return unixAddress(this.peerName);
   }
-  static pair(a: UnixSocket, b: UnixSocket): void {
+  static pair(a: UnixSocket, b: UnixSocket, t: Thread): void {
     if (a.kind === SOCK_DGRAM) {
       a.target = b;
       b.target = a;
       a.connected = b.connected = true;
-    } else Socket.join(a, b);
+    } else {
+      Socket.join(a, b);
+      a.peerId = b.peerId = idOf(t);
+    }
   }
 
   private static nameIn(b: Uint8Array): string {
@@ -578,6 +594,7 @@ export class UnixSocket extends Socket {
   listen(t: Thread, backlog: number): void {
     if (this.kind === SOCK_DGRAM) fail(E.EOPNOTSUPP);
     if (this.name === "" || this.connected) fail(E.EINVAL);
+    this.listener = idOf(t);
     this.listening = backlog < 0 ? 4096 : Math.min(backlog, 4096);
   }
   connect(t: Thread, address: Uint8Array): void {
@@ -596,6 +613,7 @@ export class UnixSocket extends Socket {
       const c = new Connection(this, t.proc.pid);
       this.peerName = name;
       this.peer = c;
+      this.peerId = KERNEL;
       this.connected = true;
       to.connected(c);
       return;
@@ -616,6 +634,8 @@ export class UnixSocket extends Socket {
     s.name = to.name;
     s.peerName = this.name;
     this.peerName = to.name;
+    this.peerId = to.listener;
+    s.peerId = idOf(t);
     Socket.join(this, s);
     to.backlog.push(s);
     to.changed.wake();
@@ -753,7 +773,7 @@ export function socketCalls(k: Kernel): void {
         for (const s of [a, b]) s.ref().unref();
         return fail(E.EOPNOTSUPP);
       }
-      UnixSocket.pair(a, b);
+      UnixSocket.pair(a, b, t);
       const [x, y] = newFds(t, [a, b], fdFlags(openFlags(int(c, 1))));
       t.writeU32(ulong(c, 3), x);
       t.writeU32(ulong(c, 3) + 4, y);
@@ -786,6 +806,13 @@ export function socketCalls(k: Kernel): void {
     },
     getpeername: (t, c) => {
       writeAddress(t, socketOf(t, int(c, 0)).remoteAddress(false), ulong(c, 1), ulong(c, 2));
+      return 0;
+    },
+    getpeereid: (t, c) => {
+      const s = socketOf(t, int(c, 0));
+      const { uid, gid } = s instanceof UnixSocket ? s.peerIs : fail(E.EINVAL);
+      t.writeU32(ulong(c, 1), uid);
+      t.writeU32(ulong(c, 2), gid);
       return 0;
     },
     sendto: (t, c) => {

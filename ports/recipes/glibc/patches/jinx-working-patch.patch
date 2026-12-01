@@ -239,10 +239,10 @@ index 0000000..a50f751
 +unix/inet
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/Makefile glibc-workdir/sysdeps/unix/sysv/tsos/Makefile
 new file mode 100644
-index 0000000..1bfdbf4
+index 0000000..25cc231
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/Makefile
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,71 @@
 +# Makefile for TypeScriptOS-specific code.
 +
 +# There are no system calls that can be had from their names and arguments
@@ -280,6 +280,7 @@ index 0000000..1bfdbf4
 +ifeq ($(subdir),socket)
 +sysdep_routines += \
 +  cmsg_nxthdr \
++  getpeereid \
 +  # sysdep_routines
 +endif
 +
@@ -323,10 +324,10 @@ index 0000000..6ce6ce1
 +inhibit nptl_db
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/Versions glibc-workdir/sysdeps/unix/sysv/tsos/Versions
 new file mode 100644
-index 0000000..dc3483f
+index 0000000..c61788e
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/Versions
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,33 @@
 +libc {
 +  GLIBC_2.44 {
 +    # Functions used in inline functions or macros, or by other libraries.
@@ -342,6 +343,7 @@ index 0000000..dc3483f
 +    setresuid;
 +
 +    # The BSDs'.
++    getpeereid;
 +    mount;
 +    unmount;
 +
@@ -1242,10 +1244,10 @@ index 0000000..932837b
 +#endif
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/bits/unistd_ext.h glibc-workdir/sysdeps/unix/sysv/tsos/bits/unistd_ext.h
 new file mode 100644
-index 0000000..17457c0
+index 0000000..82bfeb1
 --- /dev/null
 +++ glibc-workdir/sysdeps/unix/sysv/tsos/bits/unistd_ext.h
-@@ -0,0 +1,10 @@
+@@ -0,0 +1,17 @@
 +#ifndef _UNISTD_H
 +# error "Never use <bits/unistd_ext.h> directly; include <unistd.h> instead."
 +#endif
@@ -1254,6 +1256,13 @@ index 0000000..17457c0
 +
 +/* Return the number of the caller's thread.  */
 +extern __pid_t gettid (void) __THROW;
++
++#endif
++
++#ifdef __USE_MISC
++
++/* Whose the other end of a UNIX stream was, as it connected or listened.  */
++extern int getpeereid (int __fd, __uid_t *__euid, __gid_t *__egid) __THROW;
 +
 +#endif
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/brk.c glibc-workdir/sysdeps/unix/sysv/tsos/brk.c
@@ -2900,6 +2909,20 @@ index 0000000..7fc050f
 +  return 0;
 +}
 +weak_alias (__getitimer, getitimer)
+diff --git glibc-workdir/sysdeps/unix/sysv/tsos/getpeereid.c glibc-workdir/sysdeps/unix/sysv/tsos/getpeereid.c
+new file mode 100644
+index 0000000..afbabf0
+--- /dev/null
++++ glibc-workdir/sysdeps/unix/sysv/tsos/getpeereid.c
+@@ -0,0 +1,8 @@
++#include <unistd.h>
++#include <sysdep.h>
++
++int
++getpeereid (int fd, uid_t *euid, gid_t *egid)
++{
++  return INLINE_SYSCALL_CALL (getpeereid, fd, euid, egid);
++}
 diff --git glibc-workdir/sysdeps/unix/sysv/tsos/getpeername.c glibc-workdir/sysdeps/unix/sysv/tsos/getpeername.c
 new file mode 100644
 index 0000000..0bdedd7

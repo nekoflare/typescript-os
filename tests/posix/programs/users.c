@@ -114,7 +114,39 @@ int main(int argc, char **argv) {
   copy(argv[0], "/tmp/set-user", 04755);
   copy(argv[0], "/tmp/set-group", 02755);
   copy(argv[0], "/tmp/plain", 0755);
+  // Who's at the other end of a socket: root listens, a user connects, and another becomes of it.
+  struct { unsigned short family; char path[108]; } a = {AF_UNIX, "/tmp/who"};
+  int pair[2];
+  unsigned uid = 7, gid = 7;
+  i64 l = sys(socket, AF_UNIX, SOCK_STREAM, 0), d = sys(socket, AF_UNIX, SOCK_DGRAM, 0), in = sys(socket, AF_INET, SOCK_STREAM, 0);
+  sys(bind, l, &a, sizeof a);
+  sys(chmod, AT_FDCWD, "/tmp/who", 0666, 0);
+  show("nobody there", sys(getpeereid, l, &uid, &gid));
+  show("a datagram socket", sys(getpeereid, d, &uid, &gid));
+  show("an internet one", sys(getpeereid, in, &uid, &gid));
+  sys(listen, l, 5);
   i64 pid = fork();
+  if (pid == 0) {
+    i64 c = sys(socket, AF_UNIX, SOCK_STREAM, 0);
+    sys(set_ids, 1, -1, 20, -1);
+    sys(set_ids, 0, -1, 10, -1);
+    sys(connect, c, &a, sizeof a);
+    sys(set_ids, 0, -1, 0, -1);
+    uid = gid = 7;
+    quit(sys(getpeereid, c, &uid, &gid) == 0 && uid == 0 && gid == 0);
+  }
+  i64 c = sys(accept, l, 0, 0, 0);
+  show("the peer", sys(getpeereid, c, &uid, &gid));
+  show("user", uid);
+  show("group", gid);
+  wait_for(pid);
+  show("who listened", waited.si_status);
+  sys(set_ids, 0, -1, 30, -1);
+  sys(socketpair, AF_UNIX, SOCK_STREAM, 0, pair);
+  sys(set_ids, 0, -1, 0, -1);
+  show("of a pair", sys(getpeereid, pair[1], &uid, &gid));
+  show("user", uid);
+  pid = fork();
   if (pid == 0) as_user();
   wait_for(pid);
   show("status", waited.si_status);

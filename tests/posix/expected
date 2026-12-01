@@ -337,6 +337,15 @@ ended with 0
 ids 0 0 0 0 0 0
 parent: 1
 to a group: 0
+nobody there: -65
+a datagram socket: -22
+an internet one: -22
+the peer: 0
+user: 10
+group: 20
+who listened: 1
+of a pair: 0
+user: 30
 groups: 0
 group: 0
 user: 0

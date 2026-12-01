@@ -160,6 +160,7 @@ export const CALL = {
   shutdown: 134, // (fd, how)
   sockatmark: 135, // (fd) -> 0 or 1
   interfaces: 136, // (struct tsos_interface *, n) -> how many there are; not POSIX's
+  getpeereid: 137, // (fd, uid_t *, gid_t *): of a connected UNIX stream; the BSDs'
 
   // The system.
   getentropy: 140, // (buffer, n)
