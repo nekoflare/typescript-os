@@ -50,7 +50,7 @@ eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
 hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
 hw0: QEMU hda-output, Line Out (green jack)
-nvme0n1: NVMe QEMU NVMe Ctrl, 64 MiB (131072 sectors of 512 bytes), write cache, nvme0
+nvme0n1: NVMe QEMU NVMe Ctrl, 64 MiB (131072 sectors of 512 bytes), write cache on, nvme0
 nvme0n1: MBR: nvme0n1p1 (62 MiB, FAT32 (LBA))
 sda: ATA QEMU HARDDISK, 321 MiB (657408 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
 sda: MBR: sda1 (256 MiB, EFI (FAT-12/16/32)), sda2 (64 MiB, Linux)
@@ -476,7 +476,7 @@ terminal:     driver: hda (hw0, idle, MSI)
 terminal:     mem 0xfebd8000 (16 KiB)
 terminal:     GSI 20 (level, active high, shared)
 terminal:   00:05.0 NVM controller: Red Hat (QEMU) QEMU NVM Express controller
-terminal:     driver: nvme (NVMe 1.4, nvme0, 1 namespace, 16 commands at once, MSI-X)
+terminal:     driver: nvme (NVMe 1.4, nvme0, 1 namespace, 16 commands at once, shadow doorbells, MSI-X)
 terminal:     mem 0xfebdc000 (16 KiB)
 terminal:     GSI 21 (level, active high, shared)
 terminal:     nvme0n1 QEMU NVMe Ctrl [nvme-namespace]
