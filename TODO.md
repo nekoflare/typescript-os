@@ -114,7 +114,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 ## Agents and workers
 
 - [ ] Not yet: transferring (`postMessage`'s transfer list copies), `MessageChannel`/`MessagePort`, `Atomics` (agents sync by messages; Atomics.wait/notify need the scheduler), growable SharedArrayBuffers, `importScripts` and classic workers, `messageerror`, an error event's filename/line/column
-- [ ] Apps still in agent 0, for its state: Terminal (network, audio, devices, store), System Monitor and Task Manager (the system's heap, interrupts, the WM itself), System Properties (the device tree), Settings (theme and store), Users (accounts), Files (it starts programs), Internet Explorer, Video Player and Audio Player (the network). Each Notepad and Paint window has its own clipboard (they were shared)
+- [ ] Apps still in agent 0, for its state: Terminal (network, audio, devices, store), System Monitor and Task Manager (the system's heap, interrupts, the WM itself), System Properties (the device tree), Settings (theme and store), Users (accounts), Files (it starts programs), Internet Explorer, Video Player, Audio Player and mIRC (the network). Each Notepad and Paint window has its own clipboard (they were shared)
 - [ ] A SharedArrayBuffer handle in a message that's never delivered (its receiver ended, or serialize threw after writing it) keeps its memory forever
 - [ ] A worker that's quiet waiting for a message costs its whole TLS block, stack and heap until terminated; nothing ends a worker whose creator is gone
 - [ ] A worker instantiates every module in the kernel (a closure for each top-level function) and copies the whole TLS image (~4 MB, mostly inline caches), not just what its entry reaches
@@ -357,6 +357,12 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Text is MS Sans Serif (`pixel`), not Windows 2000's Tahoma; the error pages' Verdana is DejaVu Sans. Window colors are the desktop's Win95 gray (0xC0C0C0), not 2000's 0xD4D0C8.
 - [ ] Dialog title bars have no icon (the About box's has IE's in Windows).
 - [ ] The Messenger button (an MSN Messenger add-on in the reference screenshot) isn't there: its picture isn't IE's.
+
+## mIRC
+
+- [ ] No DCC: Send, Chat and Get (the menu, toolbar and `/dcc`) only say it isn't there
+- [ ] No address book (Tools > Address Book is grayed out; its toolbar button says it isn't there)
+- [ ] Remote scripts are one line each (`on 1:TEXT:...:/cmd`): no `{ }` blocks, no `if`/`elseif`/`while`, no `alias` sections in the remote file
 
 ## Video Player
 

@@ -441,7 +441,7 @@ type Nav = { pages: Page[]; at: number };
 type Loading = { url: string; status: string } | null;
 type Bar = "search" | "favorites" | "history" | null;
 
-export function InternetExplorer({ id }: AppProps) {
+export function InternetExplorer({ id, arg }: AppProps) {
   const wm = useWM();
   const [nav, setNav] = useState<Nav>({ pages: [pageFor(HOME)], at: 0 });
   const page = nav.pages[nav.at];
@@ -558,6 +558,10 @@ export function InternetExplorer({ id }: AppProps) {
         arrive(pageFor(url), replace);
       });
   };
+  // Opened with an address (another app's link): it goes there.
+  useEffect(() => {
+    if (arg !== undefined && arg !== "") navigate(arg);
+  }, []);
 
   const stop = () => {
     pictures.current?.stop();

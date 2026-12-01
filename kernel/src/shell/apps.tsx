@@ -16,6 +16,8 @@ import { ImageViewer } from "./apps/imageview";
 import { InternetExplorer } from "./apps/internet-explorer";
 import { Message } from "./apps/message";
 import { Minesweeper } from "./apps/minesweeper";
+import { Mirc } from "./apps/irc";
+import { MIRC_ICON } from "./apps/irc/art";
 import { Monitor } from "./apps/monitor";
 import { Notepad } from "./apps/notepad";
 import { Packages } from "./apps/packages";
@@ -76,6 +78,7 @@ export const APPS: App[] = [
   // In the desktop's agent: the network is there.
   { id: "ie", title: "Internet Explorer", blurb: "Browse the Web, as in 2000", icon: "ie", size: [640, 480], single: false, component: InternetExplorer },
   { id: "audio", title: "Audio Player", blurb: "Sounds, internet radio, HLS", icon: "mixer", size: [400, 230], single: false, component: AudioPlayer },
+  { id: "mirc", title: "mIRC", blurb: "Chat on IRC, as in 1997", icon: MIRC_ICON, size: [640, 460], single: false, component: Mirc },
   { id: "video", title: "Video Player", blurb: "WebM, VP8, over HTTP", icon: "dev_cdrom", size: [480, 394], single: false, component: VideoPlayer },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, agent: true, component: Minesweeper },
   { id: "doom", title: "DOOM", blurb: "Rip and tear, shareware", icon: "doom", size: [DOOM_W, DOOM_H], single: true, fixed: true, agent: true, component: Doom },
