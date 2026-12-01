@@ -42,7 +42,10 @@ static const struct {
     {"Int32Array", 4}, {"Uint32Array", 4}, {"Float32Array", 4},      {"Float64Array", 8},
 };
 
-static JSOS_AGENT jsval proto_buffer, proto_shared, proto_typed, proto_view, protos[JSOS_TA_KINDS];
+static JSOS_AGENT jsval proto_buffer, proto_shared, proto_view, protos[JSOS_TA_KINDS];
+// %TypedArray%.prototype, and the getter it was made with for `length`
+// (object.c answers t.length without calling it while it's still there).
+JSOS_AGENT jsval jsos_proto_typed, jsos_typed_length_getter;
 JSOS_AGENT jsval jsos_global_DataView, jsos_global_ArrayBuffer, jsos_global_Int8Array, jsos_global_Uint8Array, jsos_global_Uint8ClampedArray,
     jsos_global_Int16Array, jsos_global_Uint16Array, jsos_global_Int32Array, jsos_global_Uint32Array,
     jsos_global_Float32Array, jsos_global_Float64Array, jsos_global_SharedArrayBuffer;
@@ -804,7 +807,7 @@ static const char *const shared[] = {
 
 // After the iterators (keys/values/entries are Array.prototype's).
 void jsos_typed_array_init(void) {
-  jsval *roots[] = {&proto_buffer, &proto_typed, &jsos_global_ArrayBuffer};
+  jsval *roots[] = {&proto_buffer, &jsos_proto_typed, &jsos_typed_length_getter, &jsos_global_ArrayBuffer};
   for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++) jsos_gc_add_root(roots[i]);
 
   proto_buffer = jsos_object_new();
@@ -840,8 +843,9 @@ void jsos_typed_array_init(void) {
   for (size_t i = 0; i < sizeof view_methods / sizeof view_methods[0]; i++) jsos_method(proto_view, view_methods[i]);
   jsos_to_string_tag(proto_view, "DataView");
 
-  jsval tp = proto_typed = jsos_object_new();
-  getter(tp, JSOS_STR(s_length), &typed_length_desc);
+  jsval tp = jsos_proto_typed = jsos_object_new();
+  jsos_typed_length_getter = jsos_closure_new(&typed_length_desc, JS_UNDEFINED);
+  jsos_define_getter(tp, JSOS_STR(s_length), jsos_typed_length_getter, JSOS_ATTR_CONFIGURABLE);
   getter(tp, JSOS_STR(s_byte_length), &typed_byte_length_desc);
   getter(tp, JSOS_STR(s_byte_offset), &typed_byte_offset_desc);
   getter(tp, JSOS_STR(s_buffer), &typed_buffer_desc);

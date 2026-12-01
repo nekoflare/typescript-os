@@ -246,6 +246,8 @@ export class Mixer {
   /** Absolute frames the hardware has played, and the mixer written. */
   played = 0;
   written = 0;
+  /** The ring is silence from `written` up to this absolute frame (only what's played since needs zeroing). */
+  private zeroedTo = 0;
   private streams: MixerStream[] = [];
   private ring: Int16Array | null = null;
   private last = 0;
@@ -331,7 +333,7 @@ export class Mixer {
     this.pcm.setVolume(this.volume, this.muted);
     this.last = this.pcm.position();
     this.lastTime = timeNow();
-    this.played = this.written = 0;
+    this.played = this.written = this.zeroedTo = 0;
     this.sounding = false;
     this.fill();
   }
@@ -351,7 +353,7 @@ export class Mixer {
   private fill(): void {
     const ring = this.ring;
     if (ring === null) return;
-    const frames = this.pcm.frames, ch = this.format.channels;
+    const frames = this.pcm.frames, ch = this.format.channels, len = ring.length;
     const pos = this.pcm.position(), now = timeNow();
     // The position wraps: if the fill came more than a ring late, the clock says how many times.
     let delta = (pos - this.last + frames) % frames;
@@ -387,18 +389,21 @@ export class Mixer {
         const s = Math.round(v);
         if (s !== 0) loud = true;
         ring[at++] = s;
-        if (at === ring.length) at = 0;
+        if (at === len) at = 0;
       }
       this.sounding = loud;
       this.written += n;
       this.stats.frames += n;
     }
-    // What the hardware would reach after what's written is silence.
-    let at = (this.written % frames) * ch;
-    for (let i = (frames - (this.written - this.played)) * ch; i > 0; i--) {
+    // What the hardware would reach after what's written is silence: of
+    // that, only what it has played since the last fill isn't zero yet.
+    const from = Math.max(this.written, this.zeroedTo), to = this.played + frames;
+    let at = (from % frames) * ch;
+    for (let i = (to - from) * ch; i > 0; i--) {
       ring[at++] = 0;
-      if (at === ring.length) at = 0;
+      if (at === len) at = 0;
     }
+    this.zeroedTo = Math.max(this.zeroedTo, to);
     for (const s of [...this.streams]) s.wake();
   }
 

@@ -313,11 +313,17 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
   stats.in_use_bytes += cell_size;
   if (__builtin_expect(jsos_gc_sample != 0, 0)) sample(kind, cell_size);
 
-  __builtin_memset(c, 0, size);
+  // Values start out undefined, everything else zero: each byte written once.
+  size_t filled = sizeof(jsos_cell);
+  if (jsos_cell_traced(kind)) {
+    jsval *v = jsos_cell_values(c);
+    for (uint32_t i = 0; i < count; i++) v[i] = JS_UNDEFINED;
+    filled += (size_t)count * sizeof(jsval);
+  }
+  __builtin_memset((uint8_t *)c + filled, 0, size - filled);
   c->kind = (uint16_t)kind;
+  c->flags = 0;
   c->count = count;
-  if (jsos_cell_traced(kind))
-    for (uint32_t i = 0; i < count; i++) jsos_cell_values(c)[i] = JS_UNDEFINED;
   return c;
 }
 

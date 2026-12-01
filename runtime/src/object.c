@@ -988,9 +988,22 @@ enum {
   IC_PSHAPE,       // receivers of this shape don't have it...
   IC_PROTO,        // ...and when their prototype is this object...
   IC_PROTO_SHAPE,  // ...of this shape, it has it as a data property...
-  IC_PSLOT,        // ...in this slot, or (MISSING) nowhere, if its prototype is null
+  IC_PSLOT,        // ...in this slot, or (MISSING) nowhere, if its prototype is null,
+                   // or (TA_LENGTH) a typed array's length, from %TypedArray%.prototype
 };
 #define MISSING (~0ull)
+#define TA_LENGTH (~1ull)
+
+// Whether p (the prototype of a typed array's prototype) is
+// %TypedArray%.prototype with the `length` getter it was made with: then
+// t.length is t's length, without calling it.
+static int typed_length_intact(jsval p) {
+  if (p != jsos_proto_typed) return 0;
+  int64_t i = find_key(p, stored_key(JSOS_STR(s_length)));
+  if (i < 0) return 0;
+  jsval acc = prop_value(p, (uint64_t)i);
+  return is_accessor(acc) && slots(acc)[ACC_GET] == jsos_typed_length_getter;
+}
 
 // Whether a lookup of `key` on o may find a property its shape doesn't
 // list: arrays' length, functions' name, length and prototype.
@@ -1063,9 +1076,20 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
     }
     return v;
   }
+  jsval p = slots(o)[OBJ_PROTO];
+  // A typed array's length, when nothing on the way to the getter has a
+  // `length` of its own (the receiver's and its prototype's shapes say so).
+  if (class_of(o) == JSOS_CLASS_TYPEDARRAY && key_is(key, JSOS_STR(s_length))) {
+    if (js_is_object(p) && shaped(p) && find_key(p, k) < 0 && typed_length_intact(slots(p)[OBJ_PROTO])) {
+      ic[IC_PSHAPE] = slots(o)[OBJ_SHAPE];
+      ic[IC_PROTO] = p;
+      ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
+      ic[IC_PSLOT] = TA_LENGTH;
+    }
+    return v;
+  }
   // (Not for these: a function of the same shape has them itself.)
   if (virtual_name(key)) return v;
-  jsval p = slots(o)[OBJ_PROTO];
   if (!js_is_object(p)) return v;
   if (!shaped(p)) return v;
   int64_t j = find_key(p, k);
@@ -1087,7 +1111,10 @@ jsval jsos_get_ic(jsval o, jsval key, jsval *ic) {
   if (js_is_object(o) && slots(o)[OBJ_SHAPE] == ic[IC_PSHAPE]) {
     jsval p = slots(o)[OBJ_PROTO];
     if (p == ic[IC_PROTO] && slots(p)[OBJ_SHAPE] == ic[IC_PROTO_SHAPE]) {
-      if (ic[IC_PSLOT] != MISSING) return props(p)[ic[IC_PSLOT]];
+      if (ic[IC_PSLOT] == TA_LENGTH) {
+        if (class_of(o) == JSOS_CLASS_TYPEDARRAY && typed_length_intact(slots(p)[OBJ_PROTO]))
+          return js_from_double((double)slots(o)[OBJ_LENGTH]);
+      } else if (ic[IC_PSLOT] != MISSING) return props(p)[ic[IC_PSLOT]];
       if (slots(p)[OBJ_PROTO] == JS_NULL) return JS_UNDEFINED;
     }
   }

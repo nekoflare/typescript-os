@@ -132,6 +132,8 @@ static inline uint64_t jsos_ta_length(jsval t) { return jsos_slots(t)[OBJ_LENGTH
 // Prototypes and constructors, set up by jsos_runtime_init (builtins.c).
 extern JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map,
     jsos_proto_string, jsos_proto_number, jsos_proto_boolean, jsos_proto_symbol, jsos_proto_bigint;
+// %TypedArray%.prototype and its own `length` getter (typedarray.c).
+extern JSOS_AGENT jsval jsos_proto_typed, jsos_typed_length_getter;
 void jsos_runtime_init(void);
 // An agent that's done: gives back everything its runtime got from the
 // platform (the heap, the intern and transition tables). Nothing of the

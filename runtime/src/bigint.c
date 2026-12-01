@@ -107,8 +107,8 @@ static void mag_mul(uint32_t *r, const uint32_t *a, uint32_t an, const uint32_t 
 }
 
 // Knuth's algorithm D: q = u / v (m - n + 1 limbs), r = u % v (n limbs, or
-// none), for m >= n and v[n - 1] != 0.
-static void mag_divmod(uint32_t *q, uint32_t *r, const uint32_t *u, uint32_t m, const uint32_t *v, uint32_t n) {
+// none), for m >= n and v[n - 1] != 0. w is working space of m + 1 + n limbs.
+static void mag_divmod(uint32_t *q, uint32_t *r, const uint32_t *u, uint32_t m, const uint32_t *v, uint32_t n, uint32_t *w) {
   if (n == 1) {
     uint64_t k = 0;
     for (uint32_t j = m; j-- > 0;) {
@@ -119,7 +119,7 @@ static void mag_divmod(uint32_t *q, uint32_t *r, const uint32_t *u, uint32_t m, 
     if (r) r[0] = (uint32_t)k;
     return;
   }
-  uint32_t *un = scratch(m + 1), *vn = scratch(n);
+  uint32_t *un = w, *vn = w + m + 1;
   int s = __builtin_clz(v[n - 1]);
   for (uint32_t i = n - 1; i > 0; i--) vn[i] = (v[i] << s) | (s ? v[i - 1] >> (32 - s) : 0);
   vn[0] = v[0] << s;
@@ -228,13 +228,20 @@ static void divmod(jsval a, jsval b, jsval *q, jsval *r) {
     if (r) *r = a;
     return;
   }
+  // Working space, and the quotient when only the remainder is wanted: on
+  // the stack for the sizes cryptography uses (a % m after every product
+  // would otherwise make garbage of three cells), else on the heap.
+  uint32_t m = x->len, n = y->len;
+  uint32_t local[640];
+  uint64_t need = (uint64_t)m + 1 + n + (q ? 0 : m - n + 1);
+  uint32_t *w = need <= sizeof local / sizeof local[0] ? local : scratch(need);
   jsval qv = 0, rv = 0;
-  jsos_bigint *qb = alloc(x->len - y->len + 1, &qv);
-  jsos_bigint *rb = alloc(y->len, &rv);
+  jsos_bigint *qb = q ? alloc(m - n + 1, &qv) : 0;
+  jsos_bigint *rb = r ? alloc(n, &rv) : 0;
   x = jsos_bigint_of(a), y = jsos_bigint_of(b);
-  mag_divmod(qb->d, rb->d, x->d, x->len, y->d, y->len);
-  qb->neg = x->neg ^ y->neg;
-  rb->neg = x->neg;
+  mag_divmod(qb ? qb->d : w + m + 1 + n, rb ? rb->d : 0, x->d, m, y->d, n, w);
+  if (qb) qb->neg = x->neg ^ y->neg;
+  if (rb) rb->neg = x->neg;
   if (q) *q = done(qv);
   if (r) *r = done(rv);
 }
