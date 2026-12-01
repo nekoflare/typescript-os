@@ -171,7 +171,6 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Storage
 
-- [ ] FAT: renaming onto a name that exists, in a full directory, can lose the old file (found by reading)
 - [ ] Block layer, left: read-ahead is synchronous (the read that triggers it waits for the whole window) and its window fixed; a partition and its disk have caches of their own (only partition tables read whole disks, directly, so they never alias yet); the cache takes sectors up to 4 KiB; a removed disk's dirty pages are lost; no merging of different callers' requests or I/O priorities; powering down from an interrupt handler or a promise job runs a nested event loop (`waitFor`) to sync
 - [ ] ATA/AHCI, left: no media polling, so a CD put into an empty drive isn't seen until something reads it; no NCQ, hotplug (PhyRdy), port multipliers or power management; one PRD entry per command (128 KiB bounce buffer) rather than scatter-gather; the error and recovery paths are only lightly tested by hand (blkdebug's injected errors land in SeaBIOS's reads first), with no self-test of them; ports are numbered `ata<n>` across controllers in the order they're found
 - [ ] Legacy IDE (skipped for now: AHCI covers the disks we need): PIIX bus-master DMA, PIO through `rep insw/outsw` intrinsics, compatibility and native modes, IRQ 14/15. `make test` gets a second image on `-device piix3-ide`

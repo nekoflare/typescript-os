@@ -644,51 +644,70 @@ export class FatDir extends Directory implements Home {
     return n;
   }
   /** The 8.3 name for `name` here, and whether a long name is needed too (`except`: an entry that doesn't count, being renamed). */
-  private shortFor(name: string, except: number): { short: string; nt: number; lfn: boolean } {
+  private shortFor(name: string, except: number, also = -1): { short: string; nt: number; lfn: boolean } {
     const list = this.list_();
-    const taken = (s: string): boolean => list.some((e) => e.slot !== except && e.short === s);
+    const taken = (s: string): boolean => list.some((e) => e.slot !== except && e.slot !== also && e.short === s);
     const exact = exact83(name);
     if (exact !== null && !taken(exact.short)) return { ...exact, lfn: false };
     return { short: makeShort(name, taken), nt: 0, lfn: true };
   }
+  /** The first of `count` free slots in a row, counting slots `from` to `to` (an entry that's to go) as free; -1 if there aren't. */
+  private freeRun(count: number, from = -1, to = -1): number {
+    const raw = this.raw();
+    const slots = this.slots;
+    let end = slots;
+    let run = 0;
+    for (let i = 0; i < slots; i++) {
+      const b0 = raw[i * ENTRY];
+      if (b0 === 0 && end === slots) end = i;
+      if (b0 === 0 || b0 === DELETED || i >= end || (i >= from && i <= to)) run++;
+      else run = 0;
+      if (run === count) return i - count + 1;
+    }
+    return -1;
+  }
+  /** More clusters, for `count` slots at least (FAT12/16's root can't grow). ENOSPC changes nothing. */
+  private grow(count: number): void {
+    const v = this.fat;
+    const raw = this.raw();
+    if (this.fixed || raw.length + count * ENTRY > MAX_DIR) fail("ENOSPC");
+    const more = Math.ceil((count * ENTRY) / v.g.clusterSize);
+    const runs = this.chain();
+    const last = runs[runs.length - 1];
+    const added = v.allocate(more, last.cluster + last.count - 1);
+    v.zero(added);
+    for (const r of added) {
+      const tail = runs[runs.length - 1];
+      if (tail.cluster + tail.count === r.cluster) tail.count += r.count;
+      else runs.push({ ...r });
+    }
+    const bigger = new Uint8Array(raw.length + more * v.g.clusterSize);
+    bigger.set(raw);
+    this.bytes = bigger;
+    this.entries = null;
+  }
+  /** There are `count` free slots in a row once slots `from` to `to` are deleted (the directory grown if it must be), or ENOSPC. */
+  private makeRoom(count: number, from: number, to: number): void {
+    while (this.freeRun(count, from, to) < 0) this.grow(count);
+  }
   /** `count` free slots in a row (the directory grown if it must be): the first. */
   private findSlots(count: number): number {
-    const v = this.fat;
     for (;;) {
+      const first = this.freeRun(count);
+      if (first < 0) {
+        this.grow(count);
+        continue;
+      }
+      // What's after the end marker needn't be zeros: the slot after these is the new end.
       const raw = this.raw();
-      const slots = this.slots;
-      let end = slots;
-      let run = 0;
-      for (let i = 0; i < slots; i++) {
-        const b0 = raw[i * ENTRY];
-        if (b0 === 0 && end === slots) end = i;
-        if (b0 === 0 || b0 === DELETED || i >= end) run++;
-        else run = 0;
-        if (run === count) {
-          // What's after the end marker needn't be zeros: the slot after these is the new end.
-          if (i + 1 > end && i + 1 < slots && raw[(i + 1) * ENTRY] !== 0) {
-            raw.fill(0, (i + 1) * ENTRY, (i + 2) * ENTRY);
-            this.writeSlots(i + 1, 1);
-          }
-          return i - count + 1;
-        }
+      const after = first + count;
+      let end = 0;
+      while (end < after && raw[end * ENTRY] !== 0) end++;
+      if (after > end && after < this.slots && raw[after * ENTRY] !== 0) {
+        raw.fill(0, after * ENTRY, (after + 1) * ENTRY);
+        this.writeSlots(after, 1);
       }
-      // No room: more clusters (FAT12/16's root can't grow).
-      if (this.fixed || raw.length + count * ENTRY > MAX_DIR) fail("ENOSPC");
-      const more = Math.ceil((count * ENTRY) / v.g.clusterSize);
-      const runs = this.chain();
-      const last = runs[runs.length - 1];
-      const added = v.allocate(more, last.cluster + last.count - 1);
-      v.zero(added);
-      for (const r of added) {
-        const tail = runs[runs.length - 1];
-        if (tail.cluster + tail.count === r.cluster) tail.count += r.count;
-        else runs.push({ ...r });
-      }
-      const bigger = new Uint8Array(raw.length + more * v.g.clusterSize);
-      bigger.set(raw);
-      this.bytes = bigger;
-      this.entries = null;
+      return first;
     }
   }
   /** Marks an entry's slots deleted. */
@@ -768,7 +787,14 @@ export class FatDir extends Directory implements Home {
     const name = FatDir.named(toName);
     // All that's read first.
     all([() => this.raw(), () => dst.raw(), () => (n instanceof FatDir ? n.raw() : undefined)]);
-    if (old !== undefined) dst.unlink(toName, old);
+    if (old !== undefined) {
+      // Room for the new name is made before the old file goes (it may need more slots than
+      // the old one had, in a directory that's full): ENOSPC leaves both.
+      const o = old as FatDir | FatFile;
+      const s = dst.shortFor(name, dst === this ? n.slot : -1, o.slot);
+      dst.makeRoom(s.lfn ? Math.ceil(name.length / 13) + 1 : 1, o.first, o.slot);
+      dst.unlink(toName, old);
+    }
     // The new entry first, then the old one goes: a crash leaves two names, not none.
     const entry = this.raw().slice(n.slot * ENTRY, (n.slot + 1) * ENTRY);
     const at = dst.put(name, entry, dst === this ? n.slot : -1);

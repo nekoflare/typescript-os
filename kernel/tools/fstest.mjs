@@ -507,6 +507,44 @@ async function checkAll(M) {
   }
 }
 
+// ---------------------------------------------------------------- directed cases
+
+/** FAT12/16's root is full (a, README.TXT, F0, F1, ... in that order): renaming onto a name that needs more slots than the old file's took is ENOSPC, and leaves both; with room, the old file goes. */
+async function fullRename(M) {
+  const a = bytes(700);
+  const old_ = bytes(1300);
+  await api.writeFile(`${M}/a`, a);
+  await api.writeFile(`${M}/README.TXT`, old_);
+  const fillers = [];
+  for (let n = 0; ; n++) {
+    try {
+      await api.writeFile(`${M}/F${n}`, new Uint8Array(0));
+    } catch (e) {
+      if (k.codeOf(e) !== "ENOSPC") throw e;
+      break;
+    }
+    fillers.push(`${M}/F${n}`);
+  }
+  // "ReadMe.txt" is README.TXT's name, in mixed case: an 8.3 entry and a long name's.
+  let code = "none";
+  try {
+    await api.rename(`${M}/a`, `${M}/ReadMe.txt`);
+  } catch (e) {
+    code = k.codeOf(e);
+  }
+  if (code !== "ENOSPC") fail(`rename in a full root: ${code}, not ENOSPC`);
+  same(await api.readFile(`${M}/README.TXT`), old_, "README.TXT, after a rename onto it failed");
+  same(await api.readFile(`${M}/a`), a, "a, after its rename failed");
+  // One slot more is enough, next to README.TXT's (a long name's slots are in a row).
+  await api.unlink(fillers.shift());
+  await api.rename(`${M}/a`, `${M}/ReadMe.txt`);
+  const names = await api.readdir(M);
+  if (!names.includes("ReadMe.txt") || names.includes("a") || names.includes("README.TXT")) fail(`after the rename: ${JSON.stringify(names.filter((n) => !n.startsWith("F")))}`);
+  same(await api.readFile(`${M}/ReadMe.txt`), a, "ReadMe.txt, renamed from a");
+  for (const f of fillers) await api.unlink(f);
+  await api.unlink(`${M}/ReadMe.txt`);
+}
+
 // ---------------------------------------------------------------- runs
 
 const atPath = (p, pos, length) => at("load", p, pos, length);
@@ -555,6 +593,10 @@ for (const [i, img] of images.entries()) {
   const log = (s) => history.push(s);
   try {
     await api.mount(M, type);
+    if (/FAT1[26]/.test(img.what)) {
+      log("a rename in a full root");
+      await fullRename(M);
+    }
     for (let n = 0; n < OPS; n++) await step(M, log);
     await checkAll(M);
     await api.umount(M);
