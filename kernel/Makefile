@@ -263,7 +263,7 @@ $(B)/mods/%.js.map: $(B)/mods.mk ;
 # Debug information for the JavaScript too (compiler/src/debug.rs): each
 # function named as in the source (`Mixer.fill`) and its lines, the
 # TypeScript's through the modules' source maps (tools/modules.mjs), for
-# kprof, objdump -S and llvm-symbolizer. jsos.boot.elf is stripped of it.
+# kprof, objdump -S and llvm-symbolizer, in jsos.debug (link, below).
 # JSOSC_DEBUG= leaves it out.
 JSOSC_DEBUG ?= -g
 
@@ -354,9 +354,21 @@ $(B)/edk2-riscv-code.fd: $(EDK2_RISCV)
 # linker.ld (linker-aarch64.ld) and linker-image.ld lay out the same
 # sections (sections.ld); aarch64's two share their boot area (boot-area.ld).
 LDS := $(KERNEL_LD) linker-image.ld sections.ld boot-area.ld
+# $(call link,ARGS): links $@, the kernel that's booted, without its debug
+# information, which goes to $(@:.elf=.debug) (its symbols and DWARF, none
+# of its code or data): $@ only says where that is (.gnu_debuglink), and
+# gdb, llvm-symbolizer, llvm-addr2line and objdump -l/-S find it there. So
+# nothing is kept twice.
+define link
+$(LINKER) $(LDFLAGS) $(1) -o $@.full
+$(OBJCOPY) --only-keep-debug $@.full $(@:.elf=.debug)
+$(OBJCOPY) --strip-debug --add-gnu-debuglink=$(@:.elf=.debug) $@.full $@
+rm $@.full
+endef
+
 $(B)/jsos.elf: $(OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
 	@mkdir -p $(@D)
-	$(LINKER) $(LDFLAGS) -T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(OBJS) -o $@
+	$(call link,-T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(OBJS))
 
 # The Linux boot protocol's Image (aarch64, riscv64): the kernel as a flat
 # file, starting with the header the protocol defines (platform/ARCH/image.S),
@@ -403,7 +415,7 @@ $(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o: $(B)/platfor
 
 $(B)/jsos-image.elf: $(OBJS) $(IMAGE_OBJS) $(LDS)
 	@mkdir -p $(@D)
-	$(LINKER) $(LDFLAGS) -T linker-image.ld $(IMAGE_OBJS) $(OBJS) -o $@
+	$(call link,-T linker-image.ld $(IMAGE_OBJS) $(OBJS))
 
 $(B)/Image: $(B)/jsos-image.elf
 	$(OBJCOPY) -O binary $< $@
@@ -428,10 +440,6 @@ test-image: $(B)/Image $(TEST_DISKS)
 	@# (QEMU exits with 1 when it couldn't start, too.)
 	grep -qx "shell: script done" $(B)/serial-image.txt
 endif
-
-# What's booted: the kernel without what only a debugger reads.
-$(B)/%.boot.elf: $(B)/%.elf
-	$(OBJCOPY) --strip-debug $< $@
 
 # $(call make_boot,IMAGE,ELF,MIB,MORE): a disk image with an MBR and a FAT32
 # partition of so many MiB, from the first on, which has Limine and the kernel:
@@ -484,13 +492,13 @@ endif
 
 # What's done in it stays, until the archive it was made of is another: then
 # it's made anew, and the old one is kept beside it.
-$(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.boot.elf
+$(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.elf
 	@if [ -e $@ ]; then echo "$@ is made anew; the old one is $@.old"; mv -f $@ $@.old; fi
-	$(call make_disk_image,$@.new,$(B)/jsos.boot.elf,$(ROOTFS),$(ROOT_MIB))
+	$(call make_disk_image,$@.new,$(B)/jsos.elf,$(ROOTFS),$(ROOT_MIB))
 	mv $@.new $@
 # The kernel and Limine in it are the newest there are.
-$(RUN_DISK).kernel: $(B)/jsos.boot.elf limine.conf $(LIMINE) $(RUN_DISK)
-	mcopy -o -i $(RUN_DISK)@@1M $(B)/jsos.boot.elf ::/boot/jsos.elf
+$(RUN_DISK).kernel: $(B)/jsos.elf limine.conf $(LIMINE) $(RUN_DISK)
+	mcopy -o -i $(RUN_DISK)@@1M $(B)/jsos.elf ::/boot/jsos.elf
 	mcopy -o -i $(RUN_DISK)@@1M limine.conf ::/boot/limine/limine.conf
 	@touch $@
 .PHONY: run-disk
@@ -532,8 +540,8 @@ endif
 DISK ?=
 QEMU_MORE_DISKS = $(if $(DISK),$(call qemu_disk,1,$(DISK)))
 TEST_ROOT_MIB := 64
-$(B)/test.img: FORCE $(B)/jsos.boot.elf limine.conf $(LIMINE)
-	$(call make_disk_image,$@,$(B)/jsos.boot.elf,,$(TEST_ROOT_MIB))
+$(B)/test.img: FORCE $(B)/jsos.elf limine.conf $(LIMINE)
+	$(call make_disk_image,$@,$(B)/jsos.elf,,$(TEST_ROOT_MIB))
 $(B)/test-disk.img: FORCE
 	@mkdir -p $(dir $@)
 	rm -f $@ && truncate -s 64M $@
@@ -686,9 +694,9 @@ $(B)/cases/%.o: $(B)/cases/%.ll
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
 $(B)/cases/%.elf: $(B)/cases/%.o $(RUNTIME_OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
-	$(LINKER) $(LDFLAGS) -T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(RUNTIME_OBJS) $< -o $@
+	$(call link,-T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(RUNTIME_OBJS) $<)
 
-$(B)/cases/%.img: $(B)/cases/%.boot.elf limine.conf $(LIMINE)
+$(B)/cases/%.img: $(B)/cases/%.elf limine.conf $(LIMINE)
 	$(call make_boot,$@,$<,48)
 
 $(B)/cases/%.status: $(B)/cases/%.img $(QEMU_FIRMWARE_FILES)
@@ -712,15 +720,15 @@ $(B)/posix/main.ll: $(B)/posix/main.js $(JSOSC)
 $(B)/posix/main.o: $(B)/posix/main.ll
 	$(CLANG) $(CFLAGS) -c $< -o $@
 $(B)/posix/main.elf: $(B)/posix/main.o $(RUNTIME_OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
-	$(LINKER) $(LDFLAGS) -T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(RUNTIME_OBJS) $< -o $@
+	$(call link,-T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(RUNTIME_OBJS) $<)
 ifeq ($(ARCH),x86_64)
-$(B)/posix/main.img: $(B)/posix/main.boot.elf limine.conf $(LIMINE)
+$(B)/posix/main.img: $(B)/posix/main.elf limine.conf $(LIMINE)
 	$(call make_boot,$@,$<,48)
 POSIX_MEDIUM := $(B)/posix/main.img
 POSIX_BOOT = $(QEMU_TEST_DEVICES) $(QEMU_DISKS) $(call qemu_disk,0,$(POSIX_MEDIUM)) -snapshot
 else
 $(B)/posix/main-image.elf: $(B)/posix/main.o $(RUNTIME_OBJS) $(IMAGE_OBJS) $(LDS)
-	$(LINKER) $(LDFLAGS) -T linker-image.ld $(IMAGE_OBJS) $(RUNTIME_OBJS) $< -o $@
+	$(call link,-T linker-image.ld $(IMAGE_OBJS) $(RUNTIME_OBJS) $<)
 $(B)/posix/Image: $(B)/posix/main-image.elf
 	$(OBJCOPY) -O binary $< $@
 POSIX_MEDIUM := $(B)/posix/Image
