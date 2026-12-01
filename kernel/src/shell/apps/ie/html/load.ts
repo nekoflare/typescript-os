@@ -15,6 +15,7 @@ import type { Header, HttpResponse, RequestOptions } from "../../../../net/http"
 import type { TcpSocket } from "../../../../net/socket";
 import { StyleSheets, mediaMatches } from "./css";
 import { textOf } from "./layout";
+import { note, now, round } from "./perf";
 import type { Element } from "./style";
 
 export const USER_AGENT = "Mozilla/4.0 (compatible; MSIE 5.5; Windows NT 5.0)";
@@ -118,6 +119,7 @@ export type Progress = (status: string) => void;
 export async function loadPage(url: string, dl: Download, progress: Progress, post: string | null = null): Promise<HtmlDoc> {
   const host = parseUrl(url).host;
   progress(`Finding site: ${host}`);
+  const t0 = now();
   const res = await (post === null ? get : (u: string, o: Opts) => postThenGet(u, post ?? "", o))(url, {
     headers: HEADERS,
     insecure: true,
@@ -137,13 +139,17 @@ export async function loadPage(url: string, dl: Download, progress: Progress, po
   const final = formatUrl(res.url);
   progress(`Opening page ${final}...`);
   const type = (res.header("content-type") ?? "text/html").toLowerCase();
+  const t1 = now();
   const bytes = await readAll(res.body, type.startsWith("image/") ? MAX_PICTURE : MAX_PAGE, dl);
+  const t2 = now();
   let html: string;
   if (type.startsWith("image/")) html = `<html><head><title>${escapeHtml(final.replace(/^.*\//, "") || final)}</title></head><body><img src="${escapeHtml(final)}"></body></html>`;
   else if (type.includes("html") || type.includes("xml")) html = decodeText(bytes, charsetOf(type, bytes));
   else if (type.startsWith("text/") || !bytes.subarray(0, 1024).includes(0)) html = `<html><body><pre>${escapeHtml(decodeText(bytes, charsetOf(type, bytes)))}</pre></body></html>`;
   else html = `<html><body><p>Internet Explorer can't show this file (${escapeHtml(type)}, ${bytes.length} bytes).</p></body></html>`;
+  const t3 = now();
   const document = parse(html);
+  const t4 = now();
   const titleEl = findElement(document, "title");
   const title = titleEl === null ? "" : textOf(titleEl).replace(/\s+/g, " ").trim();
   const baseEl = findElement(document, "base");
@@ -157,6 +163,7 @@ export async function loadPage(url: string, dl: Download, progress: Progress, po
     }
   }
   const sheets = await loadSheets(document, base, dl);
+  note(`load ${final}: ${bytes.length} bytes; reply ${round(t1 - t0)} ms, body ${round(t2 - t1)} ms, decode ${round(t3 - t2)} ms, parse5 ${round(t4 - t3)} ms, style sheets ${round(now() - t4)} ms (${sheets.rules.length} rules)`);
   return { url: final, title: title === "" ? final : title, document, sheets, base };
 }
 
@@ -194,6 +201,7 @@ function importsOf(text: string, base: string): string[] {
 
 /** The page's style sheets: <style> and <link rel=stylesheet> in the page's order, and their @imports (a few levels of them), got all at once. */
 async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: string, dl: Download): Promise<StyleSheets> {
+  const t0 = now();
   type Source = { text: string | null; url: string; media: string };
   const sources: Source[] = [];
   const walk = (n: DefaultTreeAdapterTypes.ParentNode) => {
@@ -227,6 +235,7 @@ async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: stri
     from = done.map((u) => ({ text: texts.get(u) ?? null, url: u }));
   }
   if (dl.stopped) throw new Stopped();
+  const tp = now();
   const sheets = new StyleSheets();
   const imported = (href: string, sheetBase: string) => {
     const url = resolveRef(sheetBase, href);
@@ -237,6 +246,10 @@ async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: stri
     const text = s.text ?? texts.get(s.url) ?? null;
     if (text !== null) sheets.add(text, s.url, s.media.trim() === "" ? [] : [s.media], imported);
   }
+  let size = 0;
+  for (const t of texts.values()) size += t?.length ?? 0;
+  for (const s of sources) size += s.text?.length ?? 0;
+  note(`style sheets: ${sources.length} (${texts.size} fetched), ${size} chars; fetched in ${round(tp - t0)} ms, parsed in ${round(now() - tp)} ms`);
   return sheets;
 }
 
@@ -268,11 +281,15 @@ export function resolveRef(base: string, ref: string): string | null {
 
 /** Gets and decodes a picture. */
 export async function loadPicture(url: string, dl: Download): Promise<Surface> {
+  const t0 = now();
   const res = await get(url, { headers: HEADERS, insecure: true, timeout: 20000, onSocket: (s) => dl.watch(s) });
   if (res.status !== 200) {
     res.close();
     throw new Error(`HTTP ${res.status}`);
   }
   const bytes = await readAll(res.body, MAX_PICTURE, dl);
-  return decodeImage(bytes);
+  const t1 = now();
+  const s = decodeImage(bytes);
+  note(`picture ${url}: ${bytes.length} bytes, ${s.width}x${s.height}; got in ${round(t1 - t0)} ms, decoded in ${round(now() - t1)} ms`);
+  return s;
 }

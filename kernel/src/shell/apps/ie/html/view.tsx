@@ -4,6 +4,7 @@
 // address in the status bar. Its forms work: text typed in the fields
 // (the caret blinking), boxes ticked, a list's options dropped down, and
 // the form sent by its buttons or Enter.
+import { gcStats } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { font, newSurface, textWidth } from "../../../../fb";
 import type { Surface } from "../../../../fb";
@@ -21,6 +22,7 @@ import type { FieldBox, ImageSize, LinkBox } from "./layout";
 import { Download, Stopped, loadPicture, resolveRef } from "./load";
 import type { HtmlDoc } from "./load";
 import { paintPage, scaleTo } from "./paint";
+import { PERF, note, now, round } from "./perf";
 import type { Dropped } from "./paint";
 import { attr } from "./style";
 import type { Element } from "./style";
@@ -212,6 +214,21 @@ function typeIn(form: FormState, el: Element, e: KeyEvent): boolean {
 }
 
 export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, version, onHeight, onScrollTo, onNavigate, onSubmit, onHover, blurRef }: Props) {
+  const renderStart = now();
+  // Times the event loop was held up (a timer late by more than a quarter second), with the collector's part.
+  useEffect(() => {
+    if (!PERF) return;
+    let last = now();
+    let gc = gcStats().pauseMs;
+    const t = setInterval(() => {
+      const t1 = now();
+      const g = gcStats().pauseMs;
+      if (t1 - last > 350) note(`event loop held up ${round(t1 - last - 100)} ms (gc ${round(g - gc)} ms of it)`);
+      last = t1;
+      gc = g;
+    }, 100);
+    return () => clearInterval(t);
+  }, []);
   const box = useRef<unknown>(null);
   const [hot, setHot] = useState<LinkBox | null>(null);
   const [overText, setOverText] = useState(false);
@@ -260,9 +277,16 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
     return () => clearInterval(t);
   }, [typing, tick]);
   const surface = useMemo(() => newSurface(Math.max(1, width), Math.max(1, height)), [width, height]);
+  const lastLaid = useRef(laid);
   useLayoutEffect(() => {
+    const t0 = now();
     paintPage(surface, laid, scroll, (src, w, h) => pictures.picture(src, w, h), { form, caretOn: blink, dropped });
+    const t1 = now();
     if (box.current !== null) redraw(box.current);
+    const t2 = now();
+    // A frame of the page's that took long enough to notice: render (layout in it, if it was laid out again), paint, redraw.
+    if (t2 - renderStart >= 30) note(`frame ${round(t2 - renderStart)} ms: render ${round(t0 - renderStart)} ms${laid !== lastLaid.current ? " (laid out again)" : ""}, paint ${round(t1 - t0)} ms, redraw ${round(t2 - t1)} ms`);
+    lastLaid.current = laid;
   }, [surface, laid, scroll, tick, blink, dropped]);
 
   const linkAt = (x: number, y: number): LinkBox | null => {

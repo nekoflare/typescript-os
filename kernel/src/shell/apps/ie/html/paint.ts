@@ -10,6 +10,7 @@ import { FONT } from "../../paint/widgets";
 import { whole } from "../art";
 import type { FormState } from "./form";
 import type { Item, Laid } from "./layout";
+import { discard, now, report, span } from "./perf";
 import type { Element } from "./style";
 
 const WHITE = 0xffffff;
@@ -252,13 +253,18 @@ function border(it: Extract<Item, { t: "border" }>, y: number): void {
 
 /** Paints `laid` into `s`, the part `scroll` pixels down the page; the fields as `live` has them. */
 export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pictures, live: Live | null = null): void {
+  discard();
+  const t0 = now();
   target(s, 0, 0);
   fill(0, 0, s.width, s.height, laid.background);
   const top = scroll;
   const bottom = scroll + s.height;
+  let drawn = 0;
   for (const it of laid.items) {
     if (it.y >= bottom || it.y + it.h <= top) continue;
+    drawn++;
     const y = it.y - scroll;
+    const ti = now();
     switch (it.t) {
       case "rect":
         fill(it.x, y, it.w, it.h, it.color);
@@ -317,9 +323,15 @@ export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pict
       case "field":
         break;
     }
+    span(it.t, ti);
   }
   if (live !== null && live.dropped !== null) dropList(live.dropped, live.dropped.y - scroll);
   target();
+  // Only paints slow enough to notice.
+  if (now() - t0 >= 8) {
+    span("paint", t0);
+    report(`paint ${s.width}x${s.height} at ${Math.round(scroll)}: ${drawn} of ${laid.items.length} items`);
+  } else discard();
 }
 
 const scaled = new Map<string, Surface>();
@@ -330,6 +342,7 @@ export function scaleTo(key: string, s: Surface, w: number, h: number): Surface 
   const k = `${key}|${w}x${h}`;
   let out = scaled.get(k);
   if (out === undefined) {
+    const t0 = now();
     const px = new Uint32Array(Math.max(1, w * h));
     for (let y = 0; y < h; y++) {
       const sy = Math.min(s.height - 1, Math.floor(((y + 0.5) * s.height) / h));
@@ -338,6 +351,7 @@ export function scaleTo(key: string, s: Surface, w: number, h: number): Surface 
     out = { pixels: px, width: Math.max(1, w), height: Math.max(1, h) };
     if (scaled.size > 200) scaled.clear();
     scaled.set(k, out);
+    span("picture scaled", t0);
   }
   return out;
 }

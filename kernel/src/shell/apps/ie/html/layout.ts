@@ -13,6 +13,7 @@ import { font, textWidth } from "../../../../fb";
 import { metrics } from "../../../../text";
 import { FONT } from "../../paint/widgets";
 import type { Cascade, StyleSheets } from "./css";
+import { count, discard, now, report, span } from "./perf";
 import { attr, borderOf, computeCss, lenPx, parseColor, rootCss } from "./style";
 import type { Css, Element, Node, PageColors, Sides } from "./style";
 import type { DefaultTreeAdapterTypes } from "parse5";
@@ -152,7 +153,9 @@ function measure(s: string, f: number, size: number): number {
   const key = `${f}:${size}:${s}`;
   let w = widths.get(key);
   if (w === undefined) {
+    const t0 = now();
     w = textWidth(s, size, f);
+    span("textWidth", t0);
     if (widths.size > 20000) widths.clear();
     widths.set(key, w);
   }
@@ -240,6 +243,7 @@ const hasContent = (line: Token[]) => line.some((x) => x.k === "word" || x.k ===
 /** Lays out a run of inline tokens in lines at (x, y), `width` wide (the block's `css`), beside the floats. */
 function layoutInline(tokens: Token[], x: number, y: number, width: number, css: Css, out: Item[] | null, ctx: Ctx): Box {
   if (!tokens.some((t) => t.k !== "space" && t.k !== "anchor")) return EMPTY;
+  count(out === null ? "lines measured" : "lines laid");
   const align = css.align;
   const fl = ctx.floats;
   // How tall a line is taken to be, to see which floats are beside it.
@@ -840,6 +844,7 @@ function specWidth(css: Css, cb: number): number | null {
 function intrinsic(el: Element, css: Css, ctx: Ctx): { min: number; max: number } {
   let v = ctx.intrinsic.get(el);
   if (v === undefined) {
+    count("intrinsic widths");
     const saved = ctx.baseline;
     const min = layoutBlock(el, css, 0, 0, 0, null, ctx, null).used;
     const max = layoutBlock(el, css, 0, 0, BIG, null, ctx, null).used;
@@ -853,6 +858,7 @@ function intrinsic(el: Element, css: Css, ctx: Ctx): { min: number; max: number 
 /** A float's or inline block's box in a containing block `avail` wide: as wide as CSS says, or as its content (shrink to fit); with its margins. */
 function shrinkBox(el: Element, css: Css, avail: number, ctx: Ctx): Atom {
   const tag = el.tagName;
+  count("shrink boxes");
   const mt = css.marginTop;
   const mb = css.marginBottom;
   const ml = css.marginLeft;
@@ -915,6 +921,7 @@ function measureCell(el: Element, css: Css, width: number, ctx: Ctx): Box {
   }
   let r = byWidth.get(width);
   if (r === undefined) {
+    count("cell measured");
     const saved = ctx.baseline;
     const links = ctx.links;
     ctx.links = null;
@@ -929,6 +936,7 @@ function measureCell(el: Element, css: Css, width: number, ctx: Ctx): Box {
 const BIG = 1 << 20;
 
 function layoutTable(el: Element, css: Css, x: number, y: number, avail: number, out: Item[] | null, ctx: Ctx): Box {
+  count(out === null ? "tables measured" : "tables laid");
   const borderAttr = attr(el, "border");
   const oldBorder = borderAttr === null ? 0 : borderAttr.trim() === "" ? 1 : Math.max(0, parseInt(borderAttr, 10) || 0);
   // A border CSS gave is drawn as CSS has it (the same width all round, for the grid).
@@ -1160,6 +1168,8 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
 
 /** Lays out document `doc` (with its style sheets) at `width`; `resolve` makes a page's link or picture address absolute (null: not one to follow). */
 export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleSheets | null, width: number, resolve: (ref: string) => string | null, imageSize: (src: string) => ImageSize, zoom = 1): Laid {
+  discard();
+  const t0 = now();
   const html = doc.childNodes.find((n) => n.nodeName === "html") as Element | undefined;
   const body = html?.childNodes.find((n) => n.nodeName === "body" || n.nodeName === "frameset") as Element | undefined;
   const colors: PageColors = {
@@ -1199,6 +1209,8 @@ export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleS
   const fields = items.filter((it): it is FieldBox => it.t === "control" || it.t === "field");
   // Floats paint over the blocks round them.
   if (items.some((it) => it.top)) items = [...items.filter((it) => !it.top), ...items.filter((it) => it.top)];
+  span("layout", t0);
+  report(`layout at ${width} px: ${items.length} items, ${Math.round(height)} px tall`);
   return { items, links: ctx.links ?? [], anchors: ctx.anchors ?? new Map(), height, width: used, background: colors.background, images: [...ctx.images], fields };
 }
 

@@ -7,6 +7,7 @@
 // only tried against those that could match it. Media queries are
 // evaluated against the window's width when the page is laid out.
 import type { DefaultTreeAdapterTypes } from "parse5";
+import { count, now, span } from "./perf";
 
 type Element = DefaultTreeAdapterTypes.Element;
 
@@ -648,8 +649,10 @@ export class StyleSheets {
     for (const r of this.rules) for (const q of r.media) queries.add(q);
     const key = [...queries].map((q) => (mediaMatches(q, media) ? "1" : "0")).join("");
     if (this.cascade === null || this.cascade.key !== key) {
+      const t0 = now();
       const ok = new Map([...queries].map((q) => [q, mediaMatches(q, media)]));
       this.cascade = { key, c: new Cascade(this.rules.filter((r) => r.media.every((q) => ok.get(q)))) };
+      span("cascade made", t0);
     }
     return this.cascade.c;
   }
@@ -681,7 +684,11 @@ export class Cascade {
   /** The declarations that apply to `el`, in the order they're to be applied (by specificity and order): the normal ones and the !important ones. */
   declsFor(el: Element): Matched {
     const hit = this.matched.get(el);
-    if (hit !== undefined) return hit;
+    if (hit !== undefined) {
+      count("match cached");
+      return hit;
+    }
+    const t0 = now();
     const found: Rule[] = [];
     const tryAll = (l: Rule[] | undefined) => {
       if (l !== undefined) for (const r of l) if (matchComplex(el, r.sel)) found.push(r);
@@ -697,6 +704,7 @@ export class Cascade {
     for (const r of found) for (const d of r.decls) (d.important ? important : normal).push(d);
     const out = { normal, important };
     this.matched.set(el, out);
+    span("match", t0);
     return out;
   }
 }

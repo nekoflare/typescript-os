@@ -10,6 +10,7 @@ import colorString from "color-string";
 import type { FontFamily } from "../../../../fb";
 import { parseDecls } from "./css";
 import type { Cascade, Decl } from "./css";
+import { now, span } from "./perf";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
 export type Element = DefaultTreeAdapterTypes.Element;
@@ -593,6 +594,7 @@ function customProps(css: Css, groups: Decl[][]): void {
 
 /** Element `el`'s look, inside `parent`'s. */
 export function computeCss(el: Element, parent: Css, colors: PageColors, cascade: Cascade | null = null): Css {
+  const t0 = now();
   const tag = el.tagName;
   const css: Css = { ...parent, ...boxDefaults() };
   if (NONE.has(tag) || attr(el, "hidden") !== null) css.display = "none";
@@ -779,6 +781,7 @@ export function computeCss(el: Element, parent: Css, colors: PageColors, cascade
   // What's cut to a box of a pixel or none (the "visually hidden" text of screen readers) shows nothing.
   const tiny = (l: Len | null) => l !== null && !l.pct && l.v <= 1;
   if (css.overflow && (tiny(css.width) || tiny(css.height))) css.display = "none";
+  span("computeCss (with match)", t0);
   return css;
 }
 
