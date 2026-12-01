@@ -49,7 +49,9 @@ fn make(kernel: &Path, args: &[&str]) -> std::process::Output {
 fn kernel_boots() {
     let Some(kernel) = kernel_dir() else { return };
     let _lock = KERNEL_BUILD.lock().unwrap_or_else(|e| e.into_inner());
-    let out = make(&kernel, &["test"]);
+    // In parallel: after a change to jsosc every module is compiled again.
+    let jobs = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let out = make(&kernel, &[&format!("-j{jobs}"), "test"]);
     assert!(
         out.status.success(),
         "kernel boot test failed:\n{}{}",
