@@ -17,6 +17,7 @@ import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
 import { perform } from "./server";
 import type { Client, FileServer } from "./server";
 import { IMAGE_FILES, PICTURES } from "../pictures";
+import { layoutFiles } from "../layout-files";
 import { AtPortal } from "./vfs";
 import { Wait } from "./vnode";
 
@@ -68,7 +69,7 @@ async function boot(root: string | null): Promise<void> {
   const random = (b: Uint8Array): void => {
     for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(b.length, i + 65536)) as Uint8Array<ArrayBuffer>);
   };
-  const common = { memory, clock: wallClock, files: pictures, device: diskDevice, devices: listDevices, random };
+  const common = { memory, clock: wallClock, files: pictures, current: layoutFiles(), device: diskDevice, devices: listDevices, random };
   const found = root === null ? null : await rootDisk(root);
   const device = found === null ? null : diskDevice(found.name);
   if (root !== null && device === null) print(`filesystem: the root, ${root}, isn't there: files are in memory`);

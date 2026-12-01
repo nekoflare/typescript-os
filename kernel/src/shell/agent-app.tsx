@@ -125,7 +125,7 @@ function inputTo(send: (m: ToApp) => void, key: number) {
   const keys = (down: boolean) => (e: KeyEvent) =>
     send({
       type: "key", win: key, down,
-      info: { code: e.code, key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, capsLock: e.capsLock, numLock: e.numLock, repeat: e.repeat },
+      info: { code: e.code, key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, altGraph: e.altGraph, ...(e.extra ? { extra: true } : {}), capsLock: e.capsLock, numLock: e.numLock, repeat: e.repeat },
     });
   return {
     onMouseMove: pointer(0),

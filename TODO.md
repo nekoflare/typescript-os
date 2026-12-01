@@ -166,7 +166,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] xHCI: rings don't grow (a transfer that doesn't fit fails; there's one TD in flight per endpoint or stream, so only the command ring fills, and waits); an event ring of more than one segment is untried (QEMU's takes one); linear primary stream arrays only; interrupter 0 only; restarting after a host controller error was tried only on one QEMU made fail
 - [ ] Devices: a device tree's devices are only made when there's no ACPI
 - [ ] Devices: no hotplug (ACPI device check/eject Notify, PCIe hotplug), no _SRS (interrupt links stay as the firmware left them), no _PRS, no power management (_PSx, D-states), no driver unbinding beyond `unbind()`; one PS/2 controller, and only if the namespace describes it (a PC without ACPI, or whose namespace lacks PNP0303, has no keyboard: the FADT's 8042 flag isn't used)
-- [ ] Keyboard layouts other than US
+- [ ] Keyboard layouts: none is chosen for the machine, so the logon screen types with US's until somebody has logged on (then with the last session's); the keys only Japanese and Brazilian keyboards have (IntlRo, IntlYen, NumpadComma) type nothing; no editor for layouts (they're JSON files)
 - [ ] PS/2 keyboard LEDs aren't set (command 0xED)
 - [ ] The keyboard's repeat delay and rate are fixed (no setting)
 

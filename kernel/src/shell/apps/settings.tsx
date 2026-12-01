@@ -1,7 +1,8 @@
 // Settings: the look (classic, original or modern), the accent color (classic: the
 // title bars) and the wallpaper, through the theme context; the clock (12 or
-// 24 hours), through the system store. The page scrolls when the window is
-// too short for it.
+// 24 hours), and the keyboard layouts that are one's own (which Meta+Space
+// and the taskbar's indicator go between), through the system store. The
+// page scrolls when the window is too short for it.
 import { Text, View } from "../../react-fb";
 import type { AppProps } from "../apps";
 import { log } from "../log";
@@ -27,6 +28,17 @@ export function Settings(_props: AppProps) {
   const classic = theme.look === "classic";
   const clock24 = useSystem((s) => s.clock24);
   const setClock24 = useSystem((s) => s.setClock24);
+  const layouts = useSystem((s) => s.layouts);
+  const keyboards = useSystem((s) => s.keyboards);
+  const keyboard = useSystem((s) => s.keyboard);
+  const setKeyboards = useSystem((s) => s.setKeyboards);
+  const toggle = (id: string): void => {
+    const on = keyboards.includes(id);
+    if (on && keyboards.length === 1) return;
+    const next = on ? keyboards.filter((k) => k !== id) : [...keyboards, id];
+    log("settings", `keyboard ${on ? "-" : "+"}${id}`);
+    setKeyboards(next, next.includes(keyboard) ? keyboard : next[0]);
+  };
   return (
     <View style={{ flexGrow: 1, padding: classic ? 0 : 8 }}>
       <ScrollView testID="settings">
@@ -118,6 +130,26 @@ export function Settings(_props: AppProps) {
               </Button>
             ))}
           </View>
+          <View style={{ height: 4 }} />
+          <Heading>Keyboard layouts</Heading>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+            {layouts.map((l) => {
+              const on = keyboards.includes(l.id);
+              return (
+                <Button
+                  key={l.id}
+                  testID={`keyboard-${l.id}`}
+                  color={on ? theme.accent : C.surface0}
+                  textColor={on && !classic ? C.crust : C.text}
+                  style={{ width: 180 }}
+                  onClick={() => toggle(l.id)}
+                >
+                  <Text style={{ fontWeight: l.id === keyboard ? "bold" : "normal" }}>{`${l.short}  ${l.name}`}</Text>
+                </Button>
+              );
+            })}
+          </View>
+          <Text style={{ fontSize: 12, color: C.subtext }}>Meta+Space or the taskbar goes to the next of those chosen; the one typed with is in bold.</Text>
         </View>
       </ScrollView>
     </View>

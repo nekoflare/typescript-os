@@ -1,6 +1,7 @@
 // The keyboard, as clients see it: evdev's key codes, and the desktop's layout
-// (../keyboard.ts) as an XKB keymap.
-import { NUMPAD_NAV, PRINTABLE } from "../keyboard";
+// (../keyboard.ts) as an XKB keymap, which they're sent again when it changes.
+import { NUMPAD_NAV, capital } from "../keyboard";
+import type { Layout, Level } from "../keyboard";
 
 /** evdev's codes of the keys, by KeyboardEvent.code. */
 export const KEYS: Record<string, number> = {
@@ -18,7 +19,7 @@ export const KEYS: Record<string, number> = {
 export const BUTTONS = [0x110, 0x111, 0x112];
 
 /** The modifiers' bits, in the order XKB has its real ones. */
-export const MODS = { Shift: 1, Lock: 2, Control: 4, Mod1: 8, Mod2: 16, Mod4: 64 };
+export const MODS = { Shift: 1, Lock: 2, Control: 4, Mod1: 8, Mod2: 16, Mod4: 64, Mod5: 128 };
 
 /** Keysyms of keys that type nothing, or the control characters they're named after. */
 const NAMED: Record<string, string> = {
@@ -31,27 +32,45 @@ const KEYPAD: Record<string, string> = {
   Insert: "KP_Insert", End: "KP_End", ArrowDown: "KP_Down", PageDown: "KP_Next", ArrowLeft: "KP_Left", Clear: "KP_Begin", ArrowRight: "KP_Right", Home: "KP_Home", ArrowUp: "KP_Up", PageUp: "KP_Prior",
   Delete: "KP_Delete",
 };
-const keysym = (c: string): string => `0x${c.charCodeAt(0).toString(16)}`;
-
-function symbols(code: string): string[] {
-  const named = NAMED[code];
-  if (named !== undefined) return [named];
-  if (code in NUMPAD_NAV) return [KEYPAD[NUMPAD_NAV[code]], code === "NumpadDecimal" ? "KP_Decimal" : `KP_${code[6]}`];
-  if (/^Key[A-Z]$/.test(code)) return [keysym(code[3].toLowerCase()), keysym(code[3])];
-  if (/^F\d+$/.test(code)) return [code];
-  const p = PRINTABLE[code];
-  return p[0] === p[1] ? [keysym(p[0])] : [keysym(p[0]), keysym(p[1])];
+/** Dead keys' keysyms, by their accents (../keyboard.ts's DEAD). */
+const DEAD_SYMS: Record<string, string> = {
+  "´": "dead_acute", "'": "dead_acute", "`": "dead_grave", "^": "dead_circumflex", "~": "dead_tilde", "¨": "dead_diaeresis", '"': "dead_diaeresis",
+  "°": "dead_abovering", "¸": "dead_cedilla", "ˇ": "dead_caron", "˘": "dead_breve", "˛": "dead_ogonek", "˙": "dead_abovedot", "˝": "dead_doubleacute", "¯": "dead_macron",
+};
+/** A character's keysym: Latin-1's are their code points, the others U+ theirs. */
+function keysym(l: Level): string {
+  if (l === null) return "NoSymbol";
+  if (typeof l === "object") return DEAD_SYMS[l.dead];
+  const c = l.codePointAt(0) as number;
+  return (c >= 0x20 && c < 0x7f) || (c >= 0xa0 && c <= 0xff) ? `0x${c.toString(16)}` : `U${c.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
-/** The whole keymap. (XKB's key codes are evdev's, plus 8.) */
-export function keymap(): string {
+/** A key's symbols and their type. */
+function symbols(layout: Layout, code: string): [string, string[]] {
+  if (code === "AltRight" && layout.altGr) return ["ONE_LEVEL", ["ISO_Level3_Shift"]];
+  const named = NAMED[code];
+  if (named !== undefined) return ["ONE_LEVEL", [named]];
+  if (code in NUMPAD_NAV) {
+    const decimal = layout.keys.NumpadDecimal?.[0] === "," ? "KP_Separator" : "KP_Decimal";
+    return ["KEYPAD", [KEYPAD[NUMPAD_NAV[code]], code === "NumpadDecimal" ? decimal : `KP_${code[6]}`]];
+  }
+  if (/^F\d+$/.test(code)) return ["ONE_LEVEL", [code]];
+  const levels = layout.keys[code];
+  if (levels === undefined) return ["ONE_LEVEL", ["NoSymbol"]];
+  if (levels.length === 1) return ["ONE_LEVEL", [keysym(levels[0])]];
+  if (levels.length <= 2) return [capital(levels, 0) ? "ALPHABETIC" : "TWO_LEVEL", levels.map(keysym)];
+  const four = [0, 1, 2, 3].map((i) => keysym(levels[i] ?? null));
+  return [capital(levels, 0) ? "FOUR_LEVEL_ALPHABETIC" : "FOUR_LEVEL", four];
+}
+
+/** The whole keymap, of a layout. (XKB's key codes are evdev's, plus 8.) */
+export function keymap(layout: Layout): string {
   const keys = Object.entries(KEYS);
   const codes = keys.map(([, n]) => `  <K${n}> = ${n + 8};`).join("\n");
-  const type = (code: string, s: string[]): string => (/^Key[A-Z]$/.test(code) ? "ALPHABETIC" : code in NUMPAD_NAV ? "KEYPAD" : s.length === 2 ? "TWO_LEVEL" : "ONE_LEVEL");
   const syms = keys
     .map(([code, n]) => {
-      const s = symbols(code);
-      return `  key <K${n}> { type = "${type(code, s)}", symbols[Group1] = [ ${s.join(", ")} ] };`;
+      const [type, s] = symbols(layout, code);
+      return `  key <K${n}> { type = "${type}", symbols[Group1] = [ ${s.join(", ")} ] };`;
     })
     .join("\n");
   const modifier = (name: string, ...codes: string[]): string => `  modifier_map ${name} { ${codes.map((c) => `<K${KEYS[c]}>`).join(", ")} };`;
@@ -65,7 +84,7 @@ ${codes}
   indicator 3 = "Scroll Lock";
 };
 xkb_types "tsos" {
-  virtual_modifiers NumLock, Alt, Super;
+  virtual_modifiers NumLock, Alt, Super, LevelThree;
   type "ONE_LEVEL" {
     modifiers = none;
     level_name[1] = "Any";
@@ -90,9 +109,32 @@ xkb_types "tsos" {
     level_name[1] = "Base";
     level_name[2] = "Number";
   };
+  type "FOUR_LEVEL" {
+    modifiers = Shift+LevelThree;
+    map[Shift] = 2;
+    map[LevelThree] = 3;
+    map[Shift+LevelThree] = 4;
+    level_name[1] = "Base";
+    level_name[2] = "Shift";
+    level_name[3] = "AltGr";
+    level_name[4] = "Shift AltGr";
+  };
+  type "FOUR_LEVEL_ALPHABETIC" {
+    modifiers = Shift+Lock+LevelThree;
+    map[Shift] = 2;
+    map[Lock] = 2;
+    map[LevelThree] = 3;
+    map[Shift+LevelThree] = 4;
+    map[Lock+LevelThree] = 3;
+    map[Lock+Shift+LevelThree] = 4;
+    level_name[1] = "Base";
+    level_name[2] = "Caps";
+    level_name[3] = "AltGr";
+    level_name[4] = "Shift AltGr";
+  };
 };
 xkb_compatibility "tsos" {
-  virtual_modifiers NumLock, Alt, Super;
+  virtual_modifiers NumLock, Alt, Super, LevelThree;
   interpret.useModMapMods = AnyLevel;
   interpret.repeat = False;
   interpret Shift_L+AnyOf(all) { action = SetMods(modifiers=Shift,clearLocks); };
@@ -105,16 +147,17 @@ xkb_compatibility "tsos" {
   interpret Alt_R+AnyOf(all) { virtualModifier = Alt; action = SetMods(modifiers=Alt,clearLocks); };
   interpret Super_L+AnyOf(all) { virtualModifier = Super; action = SetMods(modifiers=Super,clearLocks); };
   interpret Super_R+AnyOf(all) { virtualModifier = Super; action = SetMods(modifiers=Super,clearLocks); };
+  interpret ISO_Level3_Shift+AnyOf(all) { virtualModifier = LevelThree; useModMapMods = level1; action = SetMods(modifiers=LevelThree,clearLocks); };
   indicator "Caps Lock" { whichModState = locked; modifiers = Lock; };
   indicator "Num Lock" { whichModState = locked; modifiers = NumLock; };
 };
 xkb_symbols "tsos" {
-  name[Group1] = "English (US)";
+  name[Group1] = ${JSON.stringify(layout.name)};
 ${syms}
 ${modifier("Shift", "ShiftLeft", "ShiftRight")}
 ${modifier("Lock", "CapsLock")}
 ${modifier("Control", "ControlLeft", "ControlRight")}
-${modifier("Mod1", "AltLeft", "AltRight")}
+${layout.altGr ? `${modifier("Mod1", "AltLeft")}\n${modifier("Mod5", "AltRight")}` : modifier("Mod1", "AltLeft", "AltRight")}
 ${modifier("Mod2", "NumLock")}
 ${modifier("Mod4", "MetaLeft", "MetaRight")}
 };

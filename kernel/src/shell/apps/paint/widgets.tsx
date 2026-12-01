@@ -81,7 +81,7 @@ export type Menu = { name: string; items: MenuItem[]; testID?: string };
 
 export const ITEM_H = 18;
 const SEP_H = 9;
-const CHECK = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."]);
+export const CHECK = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."]);
 const CHECK_W = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."], WHITE);
 const SUB = glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."]);
 const SUB_W = glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."], WHITE);

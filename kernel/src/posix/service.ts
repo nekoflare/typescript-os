@@ -27,6 +27,7 @@ const sessions = new Map<number, Events>();
 let wayland: ((m: FromWayland) => void) | null = null;
 /** What it was last told of the desktop, of who's logged on and of the system's name, for when it starts. */
 let desktop: ToWayland | null = null;
+let keymap: ToWayland | null = null;
 let loggedOn: Extract<ToPosix, { type: "log-on" }> | null = null;
 let hostname = "tsos";
 let onHostname: ((name: string) => void) | null = null;
@@ -62,6 +63,7 @@ export function onWayland(f: ((m: FromWayland) => void) | null): void {
 /** Says something to the Wayland server, if it's there. */
 export function toWayland(m: ToWayland): void {
   if (m.type === "wl-desktop") desktop = m;
+  if (m.type === "wl-keymap") keymap = m;
   if (worker !== null) post(m);
 }
 /** Programs are somebody's session's from now on (null: nobody's; those of the last one end). */
@@ -120,6 +122,7 @@ function start(): void {
     net = new NetService((m) => w.postMessage(m));
     sound = new SoundService((m) => w.postMessage(m));
     if (desktop !== null) w.postMessage(desktop);
+    if (keymap !== null) w.postMessage(keymap);
     if (loggedOn !== null) w.postMessage(loggedOn);
     for (const m of waiting ?? []) w.postMessage(m);
     waiting = null;

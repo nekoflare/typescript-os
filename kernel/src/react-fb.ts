@@ -145,6 +145,14 @@ export type KeyEvent = {
   ctrlKey: boolean;
   altKey: boolean;
   metaKey: boolean;
+  /** AltGr (the right Alt, where the layout has it: ./keyboard.ts) is held: it isn't Alt then. */
+  altGraph: boolean;
+  /**
+   * The accent of a dead key pressed before, typed by itself because the
+   * key after it (the event after this one) isn't one it goes on. It's what
+   * it types that counts: no key went down for it.
+   */
+  extra?: boolean;
   /** Caps Lock and Num Lock are on. */
   capsLock: boolean;
   numLock: boolean;

@@ -1,0 +1,31 @@
+{
+ "name": "German",
+ "short": "DE",
+ "keys": {
+  "Backquote": [{ "dead": "^" }, "°"],
+  "Digit2": ["2", "\"", "²"],
+  "Digit3": ["3", "§", "³"],
+  "Digit6": ["6", "&"],
+  "Digit7": ["7", "/", "{"],
+  "Digit8": ["8", "(", "["],
+  "Digit9": ["9", ")", "]"],
+  "Digit0": ["0", "=", "}"],
+  "Minus": ["ß", "?", "\\"],
+  "Equal": [{ "dead": "´" }, { "dead": "`" }],
+  "KeyQ": ["q", "Q", "@"],
+  "KeyE": ["e", "E", "€"],
+  "KeyY": ["z", "Z"],
+  "BracketLeft": ["ü", "Ü"],
+  "BracketRight": ["+", "*", "~"],
+  "Semicolon": ["ö", "Ö"],
+  "Quote": ["ä", "Ä"],
+  "Backslash": ["#", "'"],
+  "IntlBackslash": ["<", ">", "|"],
+  "KeyZ": ["y", "Y"],
+  "KeyM": ["m", "M", "µ"],
+  "Comma": [",", ";"],
+  "Period": [".", ":"],
+  "Slash": ["-", "_"],
+  "NumpadDecimal": [",", ","]
+ }
+}

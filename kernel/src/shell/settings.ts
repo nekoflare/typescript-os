@@ -1,6 +1,7 @@
 // What somebody's desktop looks like, kept in their home (~/.config/tsos/settings.json), so
 // that it's there again when they log on; and what else of theirs is kept there, by name
-// (where the desktop's icons are: desktop.json; the display's mode and scale: display.json).
+// (where the desktop's icons are: desktop.json; the display's mode and scale: display.json);
+// and their keyboard layouts (./layouts.ts), which the logon screen keeps typing with after.
 import { bootOption, print } from "jsos:intrinsics";
 import { clearTimeout, setTimeout } from "../globals";
 import { IMAGE_FILES, loadImage } from "../image";
@@ -10,6 +11,7 @@ import { useSystem } from "../store";
 import { decodeBmp, encodeBmp } from "../bmp";
 import { FsError, join } from "../fs/client";
 import type { Files } from "../fs/client";
+import { chooseKeyboards, loadLayouts } from "./layouts";
 import { DEFAULT_THEME, themeFor } from "./theme";
 import type { Look, Theme } from "./theme";
 
@@ -26,6 +28,7 @@ type Saved = {
   clock24: boolean;
   saver: SaverKind;
   saverMinutes: number;
+  keyboard: { layouts: string[]; current: string };
 };
 
 /** The look the system was told to start in, if it was. */
@@ -88,6 +91,8 @@ async function read(files: Files, home: string): Promise<void> {
   theme = startTheme();
   system.setClock24(true);
   system.setSaver("pipes", 2);
+  await loadLayouts(files, home);
+  chooseKeyboards(null, null);
   let s: Partial<Saved>;
   try {
     s = JSON.parse(await files.readText(join(home, `${FOLDER}/settings.json`), FILE_MAX)) as Partial<Saved>;
@@ -96,6 +101,7 @@ async function read(files: Files, home: string): Promise<void> {
     return;
   }
   if (typeof s !== "object" || s === null) return;
+  if (typeof s.keyboard === "object" && s.keyboard !== null) chooseKeyboards(s.keyboard.layouts, s.keyboard.current);
   const look = lookAsked() ?? s.look;
   if (look === "classic" || look === "original" || look === "modern") theme = themeFor(look);
   // (Another look's colors aren't this one's.)
@@ -136,11 +142,11 @@ async function write(): Promise<void> {
   const user = currentUser();
   if (user === null) return;
   const files = sessionFiles();
-  const { clock24, saver, saverMinutes } = useSystem.getState();
+  const { clock24, saver, saverMinutes, keyboards, keyboard } = useSystem.getState();
   const { name, colors, image, tile, pattern } = theme.wallpaper;
   const own = image !== undefined && !(IMAGE_FILES as readonly string[]).includes(name);
   const s: Saved = {
-    look: theme.look, accent: theme.accent, clock24, saver, saverMinutes,
+    look: theme.look, accent: theme.accent, clock24, saver, saverMinutes, keyboard: { layouts: keyboards, current: keyboard },
     wallpaper: { name, colors, ...(image === undefined ? {} : { picture: own ? "wallpaper.bmp" : name, tile: tile === true }), ...(pattern === undefined ? {} : { pattern }) },
   };
   try {
@@ -171,7 +177,7 @@ export function keepTheme(t: Theme): void {
   changed();
 }
 useSystem.subscribe((s, was) => {
-  if (s.clock24 !== was.clock24 || s.saver !== was.saver || s.saverMinutes !== was.saverMinutes) changed();
+  if (s.clock24 !== was.clock24 || s.saver !== was.saver || s.saverMinutes !== was.saverMinutes || s.keyboards !== was.keyboards || s.keyboard !== was.keyboard) changed();
 });
 
 onSession({

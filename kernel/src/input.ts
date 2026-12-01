@@ -10,7 +10,7 @@ import { inputPending, pollInput, setInputSink, setLeds } from "./hw/inputdev";
 import type { InputEvent } from "./hw/inputdev";
 import { dispatch, interruptsRunning } from "./hw/irq";
 import { nextTimer, runTimers } from "./hw/wait";
-import { NUMPAD_NAV, PRINTABLE, REPEAT_DELAY, REPEAT_EVERY } from "./keyboard";
+import { NUMPAD_NAV, REPEAT_DELAY, REPEAT_EVERY, US, compose, currentLayout, levelOf } from "./keyboard";
 import { dispatchKey, dispatchPointer } from "./react-fb";
 import type { KeyInfo } from "./react-fb";
 import { useSystem } from "./store";
@@ -20,25 +20,37 @@ const NAMED: Record<string, string> = {
   AltLeft: "Alt", AltRight: "Alt", MetaLeft: "Meta", MetaRight: "Meta",
 };
 
-const mods = { shift: 0, ctrl: 0, alt: 0, meta: 0, capsLock: false, numLock: true, scrollLock: false };
+type Modifier = "shift" | "ctrl" | "alt" | "altGr" | "meta";
+const mods = { shift: 0, ctrl: 0, alt: 0, altGr: 0, meta: 0, capsLock: false, numLock: true, scrollLock: false };
+/** What each modifier held down is (the right Alt's depends on the layout it went down with). */
+const heldMods = new Map<string, Modifier>();
 
-/** KeyboardEvent.key for `code` with the modifiers held now. */
+/**
+ * KeyboardEvent.key for `code` with the modifiers held now, in the current
+ * layout (./keyboard.ts): "Dead" for a dead key, "Unidentified" for one that
+ * types nothing. With Ctrl, Alt or Meta, a key that would type what isn't
+ * ASCII is US's, so that shortcuts are there in every layout (Ctrl+C in
+ * Russian's).
+ */
 export function keyFor(code: string): string {
-  const shift = mods.shift > 0;
-  if (code.startsWith("Key") && code.length === 4) {
-    const c = code[3];
-    return shift !== mods.capsLock ? c : c.toLowerCase();
-  }
+  const layout = currentLayout();
+  if (code === "AltRight" && layout.altGr) return "AltGraph";
   if (!mods.numLock && NUMPAD_NAV[code] !== undefined) return NUMPAD_NAV[code];
   if (code.startsWith("Numpad") && code.length === 7) return code[6]; // Numpad0-9
-  const p = PRINTABLE[code];
-  if (p !== undefined) return shift ? p[1] : p[0];
-  return NAMED[code] ?? code; // Enter, Backspace, ArrowUp, F1, ... are their own names
+  const shift = mods.shift > 0;
+  const l = levelOf(layout, code, shift, mods.altGr > 0, mods.capsLock);
+  if (l === undefined) return NAMED[code] ?? code; // Enter, Backspace, ArrowUp, F1, ... are their own names
+  if ((mods.ctrl > 0 || mods.alt > 0 || mods.meta > 0) && (typeof l !== "string" || l.charCodeAt(0) > 0x7e)) {
+    const us = levelOf(US, code, shift, false, mods.capsLock);
+    if (typeof us === "string") return us;
+  }
+  return l === null ? "Unidentified" : typeof l === "string" ? l : "Dead";
 }
 
-function modifier(code: string): "shift" | "ctrl" | "alt" | "meta" | null {
+function modifier(code: string): Modifier | null {
   if (code.startsWith("Shift")) return "shift";
   if (code.startsWith("Control")) return "ctrl";
+  if (code === "AltRight" && currentLayout().altGr) return "altGr";
   if (code.startsWith("Alt")) return "alt";
   if (code.startsWith("Meta")) return "meta";
   return null;
@@ -46,8 +58,12 @@ function modifier(code: string): "shift" | "ctrl" | "alt" | "meta" | null {
 
 /** Tracks the modifiers and describes the key, as react-fb wants it (`repeat`: a held key's repeat). */
 export function keyInfo(code: string, down: boolean, repeat = false): KeyInfo {
-  const m = modifier(code);
-  if (m !== null) mods[m] = Math.max(0, mods[m] + (down ? 1 : -1));
+  const m = down ? modifier(code) : heldMods.get(code);
+  if (m !== null && m !== undefined && !(down && heldMods.has(code))) {
+    mods[m] = Math.max(0, mods[m] + (down ? 1 : -1));
+    if (down) heldMods.set(code, m);
+    else heldMods.delete(code);
+  }
   if (down && (code === "CapsLock" || code === "NumLock" || code === "ScrollLock")) {
     if (code === "CapsLock") mods.capsLock = !mods.capsLock;
     else if (code === "NumLock") mods.numLock = !mods.numLock;
@@ -61,19 +77,64 @@ export function keyInfo(code: string, down: boolean, repeat = false): KeyInfo {
     ctrlKey: mods.ctrl > 0,
     altKey: mods.alt > 0,
     metaKey: mods.meta > 0,
+    altGraph: mods.altGr > 0,
     capsLock: mods.capsLock,
     numLock: mods.numLock,
     repeat,
   };
 }
 
-// Held keys repeat, the last one pressed only. Modifiers and locks don't.
+// A dead key's accent waits for the next key that types something: it goes
+// on that, or both are typed (the accent first, as a key of its own). Keys
+// that type nothing (Escape, the arrows) drop it; modifiers don't.
+let dead: { code: string; accent: string } | null = null;
+
+const types = (key: string): boolean => [...key].length === 1;
+
+function typed(info: KeyInfo): void {
+  if (info.key === "Dead") {
+    const accent = deadAccent(info.code);
+    if (accent === null) return dispatchKey(true, info);
+    if (dead === null) {
+      dead = { code: info.code, accent };
+      return dispatchKey(true, info);
+    }
+    // A second: the accent by itself if it's the same one, else both.
+    const first = dead;
+    dead = null;
+    return typeOut(info, compose(currentLayout(), first.accent, accent), first.code);
+  }
+  if (dead === null || modifier(info.code) !== null) return dispatchKey(true, info);
+  const d = dead;
+  dead = null;
+  if (!types(info.key) || info.ctrlKey || info.altKey || info.metaKey) return dispatchKey(true, info);
+  typeOut(info, compose(currentLayout(), d.accent, info.key), d.code);
+}
+
+/** The accent of the dead key `code` is, with what's held now (null: it isn't one). */
+function deadAccent(code: string): string | null {
+  const l = levelOf(currentLayout(), code, mods.shift > 0, mods.altGr > 0, mods.capsLock);
+  return l !== null && typeof l === "object" ? l.dead : null;
+}
+
+/** Key `info` typing `text`: one character, or an accent and then one (`extra`, of the dead key's `code`). */
+function typeOut(info: KeyInfo, text: string, code = info.code): void {
+  const chars = [...text];
+  if (chars.length === 2) {
+    const accent: KeyInfo = { ...info, code, key: chars[0], extra: true };
+    dispatchKey(true, accent);
+    dispatchKey(false, accent);
+  }
+  dispatchKey(true, { ...info, key: chars[chars.length - 1] });
+}
+
+// Held keys repeat, the last one pressed only. Modifiers, locks and dead keys don't.
 const held = new Set<string>();
 let repeating: string | null = null;
 let repeatTimer: number | undefined = undefined;
 
-function noRepeat(code: string): boolean {
-  return modifier(code) !== null || code === "CapsLock" || code === "NumLock" || code === "ScrollLock";
+function noRepeat(code: string, key: string): boolean {
+  return modifier(code) !== null || code === "CapsLock" || code === "NumLock" || code === "ScrollLock" || key === "Dead";
 }
 
 function stopRepeat(): void {
@@ -86,8 +147,9 @@ function key(code: string, down: boolean): void {
   if (down) {
     if (held.has(code)) return; // the keyboard's own repeat
     held.add(code);
-    dispatchKey(true, keyInfo(code, true));
-    if (noRepeat(code)) return;
+    const info = keyInfo(code, true);
+    typed(info);
+    if (noRepeat(code, info.key)) return;
     stopRepeat();
     repeating = code;
     const tick = (): void => {

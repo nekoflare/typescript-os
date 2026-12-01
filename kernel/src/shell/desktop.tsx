@@ -37,6 +37,7 @@ import { systemSound } from "../aud/sounds";
 import { defaultMixer } from "../aud/mixer";
 import { askToClose, dismissPopup } from "./agent-app";
 import { Tray, TrayFlyout } from "./tray";
+import { nextKeyboard } from "./layouts";
 import { patternSurface } from "./patterns";
 import { useDesktopFolder } from "./desktop-folder";
 import type { DeskFile } from "./desktop-folder";
@@ -1054,6 +1055,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     else if (e.metaKey) {
       metaAlone.current = false;
       if (e.key.startsWith("Arrow")) arrow(e.key);
+      else if (e.code === "Space") nextKeyboard();
     } else if (e.ctrlKey && e.altKey) {
       if (e.code === "KeyT") wm.open("terminal");
       else if (e.code === "KeyB" && hasUserland()) wm.open("bash");

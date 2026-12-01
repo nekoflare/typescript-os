@@ -141,6 +141,11 @@ export class Server {
 
   // ------------------------------------------------------------ clients
 
+  /** The clients connected. */
+  get connections(): Iterable<Client> {
+    return this.clients;
+  }
+
   private connected(connection: Connection): void {
     const client = new Client(
       connection,
@@ -284,6 +289,10 @@ export class Server {
         }
       return;
     }
+    if (m.type === "wl-keymap") {
+      this.seat.setLayout(m.layout);
+      return;
+    }
     if (m.type === "wl-gone") {
       const w = this.windows.get(`${m.root}/0`);
       w?.surface.resource.client.close();
@@ -294,7 +303,7 @@ export class Server {
     if (w === undefined) return;
     w.surface.resource.client.guard(() => this.about(w, m));
   }
-  private about(w: Shown, m: Exclude<ToWayland, { type: "wl-desktop" | "wl-gone" }>): void {
+  private about(w: Shown, m: Exclude<ToWayland, { type: "wl-desktop" | "wl-gone" | "wl-keymap" }>): void {
     if (m.type === "wl-place") w.place = { x: m.x, y: m.y };
     else if (m.type === "wl-show") w.show(m.shown);
     else if (m.type === "wl-focus") {

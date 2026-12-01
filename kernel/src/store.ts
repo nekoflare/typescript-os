@@ -2,6 +2,7 @@
 // with the hook (`useSystem((s) => s.pointerVisible)`), other code with
 // `useSystem.getState()` and `useSystem.subscribe`.
 import { create } from "zustand";
+import type { LayoutInfo } from "./keyboard";
 
 export interface SystemState {
   /** Whether the mouse pointer is drawn (input.ts follows this). */
@@ -17,6 +18,13 @@ export interface SystemState {
   /** Bumped to show screen saver `kind` now (its Preview button). */
   saverPreview: { n: number; kind: SaverKind };
   previewSaver(kind: SaverKind): void;
+  /** The keyboard layouts there are (shell/layouts.ts), by name. */
+  layouts: LayoutInfo[];
+  setLayouts(layouts: LayoutInfo[]): void;
+  /** Those of who's logged on, in the order Meta+Space goes through them, and the one keys are typed with. */
+  keyboards: string[];
+  keyboard: string;
+  setKeyboards(ids: string[], current: string): void;
 }
 
 export type SaverKind = "none" | "blank" | "pipes";
@@ -31,4 +39,9 @@ export const useSystem = create<SystemState>()((set) => ({
   setSaver: (saver, saverMinutes) => set({ saver, saverMinutes }),
   saverPreview: { n: 0, kind: "none" },
   previewSaver: (kind) => set((s) => ({ saverPreview: { n: s.saverPreview.n + 1, kind } })),
+  layouts: [{ id: "us", name: "English (US)", short: "US" }],
+  setLayouts: (layouts) => set({ layouts }),
+  keyboards: ["us"],
+  keyboard: "us",
+  setKeyboards: (keyboards, keyboard) => set({ keyboards, keyboard }),
 }));

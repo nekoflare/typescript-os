@@ -64,15 +64,28 @@ const split = (path: string): [string, string] => {
   const slash = path.lastIndexOf("/");
   return [path.slice(0, slash), path.slice(slash + 1)];
 };
-/** Makes a file, if there isn't one (nor a link that leads nowhere). */
-async function makeFile(root: Directory, path: string, mode: number, contents: Uint8Array): Promise<void> {
+/** Makes a file, if there isn't one (nor a link that leads nowhere); `current`: or puts these contents in the one there is, if they're others. */
+async function makeFile(root: Directory, path: string, mode: number, contents: Uint8Array, current = false): Promise<void> {
   const [parent, name] = split(path);
-  const node = await settle((): Vnode | null => {
+  const [node, made] = await settle((): [Vnode | undefined, boolean] => {
     const dir = makeDirectories(root, parent);
-    return find(dir, name) === undefined ? create(dir, name, { type: S_IFREG, mode, uid: 0, gid: 0 }, ROOT) : null;
+    const there = find(dir, name);
+    return there === undefined ? [create(dir, name, { type: S_IFREG, mode, uid: 0, gid: 0 }, ROOT), true] : [there, false];
   });
-  if (!(node instanceof RegularFile)) return;
+  if (!(node instanceof RegularFile) || (!made && (!current || (await same(node, contents))))) return;
+  if (!made) await settle(() => node.truncate(0));
   for (let done = 0; done < contents.length; ) done += await settle(() => node.write(contents.subarray(done), done, true));
+}
+/** Whether a file has these contents. */
+async function same(node: RegularFile, contents: Uint8Array): Promise<boolean> {
+  if (node.size !== contents.length) return false;
+  const have = new Uint8Array(contents.length);
+  for (let done = 0; done < have.length; ) {
+    const n = await settle(() => node.read(have.subarray(done), done));
+    if (n === 0) return false;
+    done += n;
+  }
+  return have.every((b, i) => b === contents[i]);
 }
 async function makeLink(root: Directory, path: string, target: string, owner = 0): Promise<void> {
   const [parent, name] = split(path);
@@ -96,8 +109,9 @@ export type Boot = {
   memory: (userland: boolean) => Uint8Array | Supply;
   /** What the root is on (null: it's in memory). */
   root: { type: string; source: string; device: BlockDevice } | null;
-  /** Files of the kernel's own, for everybody to read: path, contents. */
+  /** Files of the kernel's own, for everybody to read: path, contents; and those it keeps as it has them (the stock keyboard layouts). */
   files?: readonly (readonly [string, Uint8Array])[];
+  current?: readonly (readonly [string, Uint8Array])[];
   clock: () => number;
   device?: (source: string) => BlockDevice | null;
   /** The devices there are. */
@@ -116,6 +130,7 @@ export async function startFiles(b: Boot): Promise<FileServer> {
   const root = server.root;
   await seed(root);
   for (const [path, contents] of b.files ?? []) await makeFile(root, path, 0o644, contents);
+  for (const [path, contents] of b.current ?? []) await makeFile(root, path, 0o644, contents, true);
   const mount = async (type: string, path: string, options: Options, more: { noSuid?: boolean } = {}): Promise<Directory> => {
     const m = makeFileSystem(type, null, options, frames);
     const dir = await settle(() => makeDirectories(root, path));

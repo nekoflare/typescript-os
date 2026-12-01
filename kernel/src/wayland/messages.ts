@@ -4,6 +4,7 @@
 // of, are windows that window owns, about which they speak as the desktop and
 // an app's agent do (shell/app-protocol.ts; the toplevel itself is window 0).
 import type { Surface as Image } from "../fb";
+import type { Layout } from "../keyboard";
 import type { FromApp, ToApp } from "../shell/app-protocol";
 
 /** A toplevel's window, as the client wants it. */
@@ -47,4 +48,6 @@ export type ToWayland =
   /** Where a window's contents are on the desktop. */
   | { type: "wl-place"; root: number; win: number; x: number; y: number }
   /** The desktop closed a toplevel's window, whatever the client says. */
-  | { type: "wl-gone"; root: number };
+  | { type: "wl-gone"; root: number }
+  /** Keys are typed with this layout from now on. */
+  | { type: "wl-keymap"; layout: Layout };

@@ -4,7 +4,8 @@
 import type { Cursor } from "../fb";
 import type { KeyInfo } from "../react-fb";
 import type { OpenFile } from "../posix/vfs";
-import { REPEAT_DELAY, REPEAT_EVERY } from "../keyboard";
+import { REPEAT_DELAY, REPEAT_EVERY, US } from "../keyboard";
+import type { Layout } from "../keyboard";
 import { BUTTONS, KEYS, MODS, keymap } from "./keymap";
 import type { wl_keyboard, wl_pointer, wl_seat, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1 } from "./protocols";
 import { wl_keyboard as keyboardType, wl_pointer as pointerType, wl_touch as touchType, wp_cursor_shape_device_v1 as shapeDeviceType } from "./protocols";
@@ -83,8 +84,13 @@ export class Seat {
   lastSerial = 0;
   /** Whose that was. */
   lastClient: Client | null = null;
+  /** The layout keys are typed with, as a keymap. */
+  private layout: Layout = US;
+  private keymap: Uint8Array | null = null;
   /** The keymap, as each client has it. */
-  private readonly keymaps = new WeakMap<Client, OpenFile>();
+  private readonly keymaps = new Map<Client, OpenFile>();
+  /** Clients whose end gives theirs back. */
+  private readonly hooked = new WeakSet<Client>();
 
   constructor(private readonly server: Server) {}
 
@@ -111,11 +117,35 @@ export class Seat {
   private sendKeymap(k: Keyboard): void {
     let file = this.keymaps.get(k.client);
     if (file === undefined) {
-      const f = this.server.sharedFile(new TextEncoder().encode(`${keymap()}\0`));
+      this.keymap ??= new TextEncoder().encode(`${keymap(this.layout)}\0`);
+      const f = this.server.sharedFile(this.keymap);
+      if (!this.hooked.has(k.client)) {
+        this.hooked.add(k.client);
+        k.client.display.onEnd(() => {
+          this.keymaps.get(k.client)?.unref();
+          this.keymaps.delete(k.client);
+        });
+      }
       this.keymaps.set(k.client, (file = f));
-      k.client.display.onEnd(() => f.unref());
     }
     k.send("keymap", 1, file, file.inode.size);
+  }
+  /** Keys are typed with `l` from now on: every keyboard has its keymap again. */
+  setLayout(l: Layout): void {
+    this.layout = l;
+    this.keymap = null;
+    for (const c of this.server.connections) {
+      const old = this.keymaps.get(c);
+      if (old === undefined) continue;
+      old.unref();
+      this.keymaps.delete(c);
+      c.guard(() => {
+        for (const k of this.keyboardsOf(c)) {
+          this.sendKeymap(k);
+          this.sendMods(k);
+        }
+      });
+    }
   }
   private pointersOf(c: Client): Pointer[] {
     return [...c.all(pointerType)];
@@ -352,11 +382,11 @@ export class Seat {
   }
   key(down: boolean, info: KeyInfo): void {
     const code = KEYS[info.code];
-    if (code === undefined || info.repeat) return;
+    if (code === undefined || info.repeat || info.extra) return;
     if (down === this.held.has(code)) return;
     if (down) this.held.add(code);
     else this.held.delete(code);
-    const depressed = (info.shiftKey ? MODS.Shift : 0) | (info.ctrlKey ? MODS.Control : 0) | (info.altKey ? MODS.Mod1 : 0) | (info.metaKey ? MODS.Mod4 : 0);
+    const depressed = (info.shiftKey ? MODS.Shift : 0) | (info.ctrlKey ? MODS.Control : 0) | (info.altKey ? MODS.Mod1 : 0) | (info.metaKey ? MODS.Mod4 : 0) | (info.altGraph ? MODS.Mod5 : 0);
     const locked = (info.capsLock ? MODS.Lock : 0) | (info.numLock ? MODS.Mod2 : 0);
     const changed = depressed !== this.mods.depressed || locked !== this.mods.locked;
     this.mods = { depressed, locked };
