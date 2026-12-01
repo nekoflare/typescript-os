@@ -1,0 +1,702 @@
+// Style sheets for IE: <style> and <link rel=stylesheet> text parsed into
+// rules (comments, strings and escapes as CSS Syntax has them; @media and
+// @supports taken in, @import followed by ./load, other at-rules skipped),
+// selectors matched against parse5's tree, and the cascade: what applies to
+// an element, by specificity and order, !important last. Rules are kept in
+// buckets by the id, class or tag their selector ends in, so an element is
+// only tried against those that could match it. Media queries are
+// evaluated against the window's width when the page is laid out.
+import type { DefaultTreeAdapterTypes } from "parse5";
+
+type Element = DefaultTreeAdapterTypes.Element;
+
+export type Decl = { prop: string; value: string; important: boolean };
+
+// ---- Text ----
+
+/** `s` without its comments (strings kept as they are). */
+function stripComments(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "/" && s[i + 1] === "*") {
+      const end = s.indexOf("*/", i + 2);
+      i = end < 0 ? s.length : end + 2;
+      out += " ";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const j = skipString(s, i);
+      out += s.slice(i, j);
+      i = j;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/** Where the string that starts at `i` ends (after its closing quote). */
+function skipString(s: string, i: number): number {
+  const q = s[i];
+  let j = i + 1;
+  while (j < s.length && s[j] !== q && s[j] !== "\n") j += s[j] === "\\" ? 2 : 1;
+  return Math.min(s.length, j + 1);
+}
+
+/** Where the next of `stops` is in `s` from `i`, outside strings, (), [] and {} (s.length if none). */
+function scanTo(s: string, i: number, stops: string): number {
+  let depth = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '"' || c === "'") {
+      i = skipString(s, i);
+      continue;
+    }
+    if (c === "\\") {
+      i += 2;
+      continue;
+    }
+    if (depth === 0 && stops.includes(c)) return i;
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if ((c === ")" || c === "]" || c === "}") && depth > 0) depth--;
+    i++;
+  }
+  return s.length;
+}
+
+/** `s` split at top-level `sep`s. */
+function splitTop(s: string, sep: string): string[] {
+  const parts: string[] = [];
+  let i = 0;
+  while (i <= s.length) {
+    const j = scanTo(s, i, sep);
+    parts.push(s.slice(i, j));
+    i = j + 1;
+  }
+  return parts;
+}
+
+/** CSS escapes (\41, \:) undone. */
+function unescape(s: string): string {
+  if (!s.includes("\\")) return s;
+  return s.replace(/\\([0-9a-fA-F]{1,6}\s?|[^\n])/g, (_, e: string) => {
+    if (/^[0-9a-fA-F]/.test(e)) {
+      const n = parseInt(e, 16);
+      return n === 0 || n > 0x10ffff ? "�" : String.fromCodePoint(n);
+    }
+    return e;
+  });
+}
+
+/** A block's declarations (nested rules skipped). */
+export function parseDecls(block: string): Decl[] {
+  const out: Decl[] = [];
+  let i = 0;
+  while (i < block.length) {
+    const j = scanTo(block, i, ";{");
+    if (block[j] === "{") {
+      // A nested rule: skipped, with what it holds.
+      const close = scanTo(block, j + 1, "}");
+      i = close + 1;
+      continue;
+    }
+    const d = block.slice(i, j);
+    i = j + 1;
+    const colon = scanTo(d, 0, ":");
+    if (colon >= d.length) continue;
+    const prop = d.slice(0, colon).trim();
+    let value = d.slice(colon + 1).trim();
+    if (prop === "" || value === "") continue;
+    let important = false;
+    const imp = /!\s*important\s*$/i.exec(value);
+    if (imp !== null) {
+      important = true;
+      value = value.slice(0, imp.index).trim();
+    }
+    out.push({ prop: prop.startsWith("--") ? prop : prop.toLowerCase(), value, important });
+  }
+  return out;
+}
+
+// ---- Selectors ----
+
+type Attr = { name: string; op: string; value: string; i: boolean };
+type Pseudo =
+  | { k: "nth"; a: number; b: number; ofType: boolean; last: boolean }
+  | { k: "not" | "is"; list: Complex[] }
+  | { k: "first-child" | "last-child" | "only-child" | "first-of-type" | "last-of-type" | "only-of-type" | "root" | "empty" | "link" | "checked" | "disabled" | "enabled" | "never" | "any" };
+type Compound = { tag: string | null; id: string | null; classes: string[]; attrs: Attr[]; pseudos: Pseudo[] };
+/** Compounds from the right, each with the combinator to the one left of it. */
+type Complex = { parts: { c: Compound; comb: string }[]; spec: number };
+
+/** Pseudo-classes that are states we never have (hover, focus, ...), and those of forms we treat as always so. */
+const NEVER = new Set([
+  "hover", "active", "focus", "focus-within", "focus-visible", "visited", "target", "target-within", "indeterminate", "invalid", "user-invalid", "placeholder-shown",
+  "autofill", "-webkit-autofill", "fullscreen", "modal", "popover-open", "playing", "paused", "defined", "scope", "current", "past", "future", "open", "closed",
+  "read-only", "default", "optional", "required", "valid", "user-valid", "in-range", "out-of-range", "blank", "local-link", "any-link-hover", "host", "state",
+]);
+
+class Bad extends Error {}
+
+function ident(s: string, i: number): [string, number] {
+  let j = i;
+  while (j < s.length && (/[-\w -￿]/.test(s[j]) || s[j] === "\\")) j += s[j] === "\\" ? 2 : 1;
+  if (j === i) throw new Bad();
+  return [unescape(s.slice(i, j)), j];
+}
+
+/** an+b as :nth-child takes it. */
+function parseNth(s: string): [number, number] {
+  const t = s.trim().toLowerCase().replace(/\s+/g, "");
+  if (t === "odd") return [2, 1];
+  if (t === "even") return [2, 0];
+  const m = /^([+-]?\d*)n([+-]\d+)?$/.exec(t);
+  if (m !== null) return [m[1] === "" || m[1] === "+" ? 1 : m[1] === "-" ? -1 : Number(m[1]), m[2] === undefined ? 0 : Number(m[2])];
+  if (/^[+-]?\d+$/.test(t)) return [0, Number(t)];
+  throw new Bad();
+}
+
+function parseCompound(s: string, i: number): [Compound, number] {
+  const c: Compound = { tag: null, id: null, classes: [], attrs: [], pseudos: [] };
+  const start = i;
+  if (s[i] === "*") i++;
+  else if (/[-\w\\ -￿]/.test(s[i] ?? "")) {
+    const [name, j] = ident(s, i);
+    c.tag = name.toLowerCase();
+    i = j;
+  }
+  for (;;) {
+    const ch = s[i];
+    if (ch === "#") {
+      const [name, j] = ident(s, i + 1);
+      c.id = name;
+      i = j;
+    } else if (ch === ".") {
+      const [name, j] = ident(s, i + 1);
+      c.classes.push(name);
+      i = j;
+    } else if (ch === "[") {
+      const close = scanTo(s, i + 1, "]");
+      if (close >= s.length) throw new Bad();
+      const m = /^\s*([-\w|*]+)\s*(?:([~|^$*]?=)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s\]]+)\s*([iIsS])?)?\s*$/.exec(s.slice(i + 1, close));
+      if (m === null) throw new Bad();
+      let v = m[3] ?? "";
+      if (v.startsWith('"') || v.startsWith("'")) v = v.slice(1, -1);
+      c.attrs.push({ name: m[1].replace(/^\*?\|/, "").toLowerCase(), op: m[2] ?? "", value: unescape(v), i: (m[4] ?? "").toLowerCase() === "i" });
+      i = close + 1;
+    } else if (ch === ":") {
+      if (s[i + 1] === ":") {
+        // Pseudo-elements: nothing we make (no generated content).
+        let [, j] = ident(s, i + 2);
+        if (s[j] === "(") j = scanTo(s, j + 1, ")") + 1;
+        c.pseudos.push({ k: "never" });
+        i = j;
+        continue;
+      }
+      const [raw, j0] = ident(s, i + 1);
+      const name = raw.toLowerCase();
+      let j = j0;
+      let arg: string | null = null;
+      if (s[j] === "(") {
+        const close = scanTo(s, j + 1, ")");
+        if (close >= s.length) throw new Bad();
+        arg = s.slice(j + 1, close);
+        j = close + 1;
+      }
+      i = j;
+      if (arg !== null) {
+        switch (name) {
+          case "not":
+          case "is":
+          case "matches":
+          case "-webkit-any":
+          case "where":
+          case "has": {
+            if (name === "has") {
+              c.pseudos.push({ k: "never" });
+              break;
+            }
+            const list = parseList(arg, name !== "not");
+            if (name === "where") for (const x of list) x.spec = 0;
+            c.pseudos.push({ k: name === "not" ? "not" : "is", list });
+            break;
+          }
+          case "nth-child":
+          case "nth-last-child":
+          case "nth-of-type":
+          case "nth-last-of-type": {
+            const [a, b] = parseNth(arg.replace(/\s+of\s+.*$/i, ""));
+            c.pseudos.push({ k: "nth", a, b, ofType: name.endsWith("of-type"), last: name.includes("last") });
+            break;
+          }
+          case "lang":
+          case "dir":
+          case "host":
+          case "host-context":
+          case "state":
+          case "current":
+          case "past":
+          case "future":
+            c.pseudos.push({ k: "never" });
+            break;
+          default:
+            throw new Bad();
+        }
+        continue;
+      }
+      switch (name) {
+        case "first-child":
+        case "last-child":
+        case "only-child":
+        case "first-of-type":
+        case "last-of-type":
+        case "only-of-type":
+        case "root":
+        case "empty":
+        case "link":
+        case "checked":
+        case "disabled":
+        case "enabled":
+          c.pseudos.push({ k: name });
+          break;
+        case "any-link":
+          c.pseudos.push({ k: "link" });
+          break;
+        // CSS 2's pseudo-elements, written with one colon.
+        case "before":
+        case "after":
+        case "first-line":
+        case "first-letter":
+          c.pseudos.push({ k: "never" });
+          break;
+        default:
+          if (NEVER.has(name) || name.startsWith("-")) c.pseudos.push({ k: "never" });
+          else throw new Bad();
+      }
+    } else break;
+  }
+  if (i === start) throw new Bad();
+  return [c, i];
+}
+
+function specOf(c: Compound): number {
+  let a = c.id !== null ? 1 : 0;
+  let b = c.classes.length + c.attrs.length;
+  let t = c.tag !== null ? 1 : 0;
+  for (const p of c.pseudos) {
+    if (p.k === "not" || p.k === "is") {
+      const m = Math.max(0, ...p.list.map((x) => x.spec));
+      a += Math.floor(m / 1e6);
+      b += Math.floor(m / 1e3) % 1e3;
+      t += m % 1e3;
+    } else if (p.k !== "never") b++;
+  }
+  return a * 1e6 + b * 1e3 + t;
+}
+
+function parseComplex(s: string): Complex {
+  const t = s.trim();
+  if (t === "") throw new Bad();
+  const seq: { c: Compound; comb: string }[] = [];
+  let i = 0;
+  let comb = "";
+  while (i < t.length) {
+    const [c, j] = parseCompound(t, i);
+    seq.push({ c, comb });
+    i = j;
+    let k = i;
+    while (k < t.length && /\s/.test(t[k])) k++;
+    if (k >= t.length) break;
+    if (t[k] === ">" || t[k] === "+" || t[k] === "~") {
+      comb = t[k];
+      k++;
+      while (k < t.length && /\s/.test(t[k])) k++;
+    } else if (k > i) comb = " ";
+    else throw new Bad();
+    i = k;
+  }
+  if (i < t.length || seq.length === 0) throw new Bad();
+  // From the right: each part's comb says how it relates to the one left of it.
+  const parts: { c: Compound; comb: string }[] = [];
+  for (let k = seq.length - 1; k >= 0; k--) parts.push({ c: seq[k].c, comb: k > 0 ? seq[k].comb : "" });
+  return { parts, spec: seq.reduce((s2, p) => s2 + specOf(p.c), 0) };
+}
+
+/** A selector list; with `forgiving` (:is, :where) the ones that don't parse are left out. */
+function parseList(s: string, forgiving = false): Complex[] {
+  const out: Complex[] = [];
+  for (const part of splitTop(s, ",")) {
+    try {
+      out.push(parseComplex(part));
+    } catch (e) {
+      if (!forgiving || !(e instanceof Bad)) throw e;
+    }
+  }
+  return out;
+}
+
+// ---- Matching ----
+
+const isEl = (n: unknown): n is Element => typeof n === "object" && n !== null && "tagName" in n;
+
+function attrOf(el: Element, name: string): string | null {
+  for (const a of el.attrs) if (a.name === name) return a.value;
+  return null;
+}
+
+function parentEl(el: Element): Element | null {
+  const p = el.parentNode;
+  return isEl(p) ? p : null;
+}
+
+function siblings(el: Element): Element[] {
+  const p = el.parentNode;
+  return p === null ? [el] : (p.childNodes.filter(isEl) as Element[]);
+}
+
+function classesOf(el: Element): string[] {
+  const c = attrOf(el, "class");
+  return c === null ? [] : c.split(/[ \t\n\r\f]+/).filter((x) => x !== "");
+}
+
+function nthMatches(a: number, b: number, n: number): boolean {
+  if (a === 0) return n === b;
+  const k = (n - b) / a;
+  return Number.isInteger(k) && k >= 0;
+}
+
+function matchAttr(el: Element, a: Attr): boolean {
+  let v = attrOf(el, a.name);
+  if (v === null) return false;
+  let want = a.value;
+  if (a.i || a.name === "type") {
+    v = v.toLowerCase();
+    want = want.toLowerCase();
+  }
+  switch (a.op) {
+    case "":
+      return true;
+    case "=":
+      return v === want;
+    case "~=":
+      return want !== "" && v.split(/\s+/).includes(want);
+    case "|=":
+      return v === want || v.startsWith(want + "-");
+    case "^=":
+      return want !== "" && v.startsWith(want);
+    case "$=":
+      return want !== "" && v.endsWith(want);
+    case "*=":
+      return want !== "" && v.includes(want);
+  }
+  return false;
+}
+
+function matchCompound(el: Element, c: Compound): boolean {
+  if (c.tag !== null && el.tagName !== c.tag) return false;
+  if (c.id !== null && attrOf(el, "id") !== c.id) return false;
+  if (c.classes.length > 0) {
+    const cls = classesOf(el);
+    for (const k of c.classes) if (!cls.includes(k)) return false;
+  }
+  for (const a of c.attrs) if (!matchAttr(el, a)) return false;
+  for (const p of c.pseudos) {
+    switch (p.k) {
+      case "never":
+        return false;
+      case "any":
+        break;
+      case "not":
+        if (p.list.some((x) => matchComplex(el, x))) return false;
+        break;
+      case "is":
+        if (!p.list.some((x) => matchComplex(el, x))) return false;
+        break;
+      case "root":
+        if (parentEl(el) !== null) return false;
+        break;
+      case "empty":
+        if (el.childNodes.some((n) => isEl(n) || (n.nodeName === "#text" && (n as DefaultTreeAdapterTypes.TextNode).value !== ""))) return false;
+        break;
+      case "link":
+        if (!((el.tagName === "a" || el.tagName === "area") && attrOf(el, "href") !== null)) return false;
+        break;
+      case "checked":
+        if (attrOf(el, "checked") === null && attrOf(el, "selected") === null) return false;
+        break;
+      case "disabled":
+      case "enabled": {
+        const form = ["input", "button", "select", "textarea", "option", "optgroup", "fieldset"].includes(el.tagName);
+        if (!form || (attrOf(el, "disabled") !== null) !== (p.k === "disabled")) return false;
+        break;
+      }
+      default: {
+        const all = siblings(el);
+        const list = p.k === "nth" ? (p.ofType ? all.filter((s) => s.tagName === el.tagName) : all) : p.k.endsWith("of-type") ? all.filter((s) => s.tagName === el.tagName) : all;
+        const at = list.indexOf(el);
+        if (p.k === "nth") {
+          const n = p.last ? list.length - at : at + 1;
+          if (!nthMatches(p.a, p.b, n)) return false;
+        } else if (p.k.startsWith("first")) {
+          if (at !== 0) return false;
+        } else if (p.k.startsWith("last")) {
+          if (at !== list.length - 1) return false;
+        } else if (list.length !== 1) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function matchFrom(el: Element, parts: Complex["parts"], k: number): boolean {
+  if (!matchCompound(el, parts[k].c)) return false;
+  if (k === parts.length - 1) return true;
+  const comb = parts[k].comb;
+  if (comb === ">") {
+    const p = parentEl(el);
+    return p !== null && matchFrom(p, parts, k + 1);
+  }
+  if (comb === " ") {
+    for (let p = parentEl(el); p !== null; p = parentEl(p)) if (matchFrom(p, parts, k + 1)) return true;
+    return false;
+  }
+  const sib = siblings(el);
+  const at = sib.indexOf(el);
+  if (comb === "+") return at > 0 && matchFrom(sib[at - 1], parts, k + 1);
+  for (let j = at - 1; j >= 0; j--) if (matchFrom(sib[j], parts, k + 1)) return true;
+  return false;
+}
+
+function matchComplex(el: Element, x: Complex): boolean {
+  return matchFrom(el, x.parts, 0);
+}
+
+// ---- Media queries ----
+
+/** How wide the window is, for a query. */
+export type Media = { width: number };
+
+function lengthPx(v: string): number | null {
+  const m = /^\s*(-?[0-9]*\.?[0-9]+)\s*(px|em|rem|pt)?\s*$/i.exec(v);
+  if (m === null) return null;
+  const n = Number(m[1]);
+  const u = (m[2] ?? "px").toLowerCase();
+  return u === "em" || u === "rem" ? n * 16 : u === "pt" ? (n * 4) / 3 : n;
+}
+
+function feature(f: string, media: Media): boolean {
+  const t = f.trim().toLowerCase();
+  // Ranges: (width >= 600px), (400px < width <= 800px).
+  const range = /^(?:([^<>=]+?)\s*(<=|<|>=|>|=)\s*)?(width|height|aspect-ratio)\s*(?:(<=|<|>=|>|=)\s*([^<>=]+))?$/.exec(t);
+  if (range !== null && (range[1] !== undefined || range[4] !== undefined) && range[3] === "width") {
+    const cmp = (a: number, op: string, b: number) => (op === "<" ? a < b : op === "<=" ? a <= b : op === ">" ? a > b : op === ">=" ? a >= b : a === b);
+    if (range[1] !== undefined) {
+      const v = lengthPx(range[1]);
+      if (v === null || !cmp(v, range[2], media.width)) return false;
+    }
+    if (range[4] !== undefined) {
+      const v = lengthPx(range[5]);
+      if (v === null || !cmp(media.width, range[4], v)) return false;
+    }
+    return true;
+  }
+  const colon = t.indexOf(":");
+  const name = (colon < 0 ? t : t.slice(0, colon)).trim();
+  const value = colon < 0 ? null : t.slice(colon + 1).trim();
+  const px = value === null ? null : lengthPx(value);
+  switch (name) {
+    case "min-width":
+    case "min-device-width":
+      return px !== null && media.width >= px;
+    case "max-width":
+    case "max-device-width":
+      return px !== null && media.width <= px;
+    case "width":
+      return px !== null && media.width === px;
+    case "orientation":
+      return value === "landscape";
+    case "prefers-color-scheme":
+      return value === "light";
+    case "prefers-reduced-motion":
+    case "prefers-reduced-transparency":
+    case "prefers-contrast":
+      return value === "no-preference";
+    case "hover":
+    case "any-hover":
+      return value === null || value === "hover";
+    case "pointer":
+    case "any-pointer":
+      return value === null || value === "fine";
+    case "color":
+      return true;
+    case "min-resolution":
+    case "-webkit-min-device-pixel-ratio":
+    case "min--moz-device-pixel-ratio": {
+      const n = value === null ? NaN : parseFloat(value);
+      return !Number.isNaN(n) && n <= (value !== null && value.endsWith("dpi") ? 96 : 1);
+    }
+    case "max-resolution":
+    case "-webkit-max-device-pixel-ratio":
+      return true;
+    case "grid":
+      return value === "0";
+    case "scripting":
+      return value === "none";
+  }
+  return false;
+}
+
+/** Whether a media query list ("screen and (max-width: 600px), print") is true here. Empty is all. */
+export function mediaMatches(list: string, media: Media): boolean {
+  if (list.trim() === "") return true;
+  return splitTop(list, ",").some((q) => {
+    let t = q.trim().toLowerCase();
+    if (t === "") return false;
+    let not = false;
+    if (t.startsWith("not ")) {
+      not = true;
+      t = t.slice(4).trim();
+    } else if (t.startsWith("only ")) t = t.slice(5).trim();
+    let ok = true;
+    for (const part of splitTop(t.replace(/\)\s+and\s+/g, ") and ").replace(/^(\w+)\s+and\s+/, "$1 and "), " ").filter((p) => p !== "" && p !== "and")) {
+      if (part.startsWith("(")) ok &&= feature(part.slice(1, -1), media);
+      else ok &&= part === "all" || part === "screen";
+    }
+    return not ? !ok : ok;
+  });
+}
+
+// ---- Sheets and the cascade ----
+
+/** A sheet an @import names (`href`, in a sheet at `base`): its text and address, or null if there's none. */
+export type Imported = (href: string, base: string) => { text: string; url: string } | null;
+
+export type Matched = { normal: Decl[]; important: Decl[] };
+
+type Rule = { sel: Complex; decls: Decl[]; order: number; media: string[] };
+
+/** A page's style sheets, parsed (in the page's order). */
+export class StyleSheets {
+  readonly rules: Rule[] = [];
+  private cascade: { key: string; c: Cascade } | null = null;
+
+  /**
+   * Adds sheet `text`, from `base` (with `media` around it: <link media>,
+   * @import's). Its @imports are what `imported` gives for an address in a
+   * sheet from a base (the sheet and its own address), in their place.
+   */
+  add(text: string, base: string, media: string[] = [], imported: Imported = () => null, depth = 0): void {
+    this.parse(stripComments(text), base, media, imported, depth);
+  }
+
+  private parse(s: string, base: string, media: string[], imported: Imported, depth: number): void {
+    let i = 0;
+    while (i < s.length) {
+      while (i < s.length && /[\s;]/.test(s[i])) i++;
+      if (i >= s.length) break;
+      if (s.startsWith("<!--", i) || s.startsWith("-->", i)) {
+        i += s[i] === "<" ? 4 : 3;
+        continue;
+      }
+      const end = scanTo(s, i, "{;");
+      const prelude = s.slice(i, end).trim();
+      if (s[end] !== "{") {
+        // A statement: @import, @charset, @namespace...
+        if (/^@import\b/i.test(prelude) && depth < 4) {
+          const m = /^@import\s+(?:url\(\s*(["']?)(.*?)\1\s*\)|(["'])(.*?)\3)\s*(.*)$/i.exec(prelude);
+          if (m !== null) {
+            const href = m[2] ?? m[4] ?? "";
+            const sheet = imported(href, base);
+            const q = (m[5] ?? "").replace(/\b(layer|supports)\([^)]*\)|\blayer\b/gi, "").trim();
+            if (sheet !== null) this.add(sheet.text, sheet.url, q === "" ? media : [...media, q], imported, depth + 1);
+          }
+        }
+        i = end + 1;
+        continue;
+      }
+      const close = scanTo(s, end + 1, "}");
+      const body = s.slice(end + 1, close);
+      i = close + 1;
+      if (prelude.startsWith("@")) {
+        const name = (/^@([-\w]+)/.exec(prelude)?.[1] ?? "").toLowerCase();
+        const rest = prelude.slice(name.length + 1).trim();
+        if (name === "media") this.parse(body, base, [...media, rest], imported, depth);
+        else if (name === "supports" || name === "layer" || name === "document" || name === "-moz-document" || name === "container" || name === "scope" || name === "starting-style") {
+          if (name !== "starting-style") this.parse(body, base, media, imported, depth);
+        }
+        continue;
+      }
+      let sels: Complex[];
+      try {
+        sels = parseList(prelude);
+      } catch (e) {
+        if (e instanceof Bad) continue;
+        throw e;
+      }
+      const decls = parseDecls(body);
+      if (decls.length === 0) continue;
+      for (const sel of sels) this.rules.push({ sel, decls, order: this.rules.length, media });
+    }
+  }
+
+  /** The cascade at a window `width` (the one made last is kept while the same queries are true). */
+  at(media: Media): Cascade {
+    const queries = new Set<string>();
+    for (const r of this.rules) for (const q of r.media) queries.add(q);
+    const key = [...queries].map((q) => (mediaMatches(q, media) ? "1" : "0")).join("");
+    if (this.cascade === null || this.cascade.key !== key) {
+      const ok = new Map([...queries].map((q) => [q, mediaMatches(q, media)]));
+      this.cascade = { key, c: new Cascade(this.rules.filter((r) => r.media.every((q) => ok.get(q)))) };
+    }
+    return this.cascade.c;
+  }
+}
+
+/** The rules that hold at one width, in buckets, and what they gave each element. */
+export class Cascade {
+  private byId = new Map<string, Rule[]>();
+  private byClass = new Map<string, Rule[]>();
+  private byTag = new Map<string, Rule[]>();
+  private rest: Rule[] = [];
+  private matched = new WeakMap<Element, Matched>();
+
+  constructor(rules: Rule[]) {
+    const put = (m: Map<string, Rule[]>, k: string, r: Rule) => {
+      const l = m.get(k);
+      if (l === undefined) m.set(k, [r]);
+      else l.push(r);
+    };
+    for (const r of rules) {
+      const c = r.sel.parts[0].c;
+      if (c.id !== null) put(this.byId, c.id, r);
+      else if (c.classes.length > 0) put(this.byClass, c.classes[0], r);
+      else if (c.tag !== null) put(this.byTag, c.tag, r);
+      else this.rest.push(r);
+    }
+  }
+
+  /** The declarations that apply to `el`, in the order they're to be applied (by specificity and order): the normal ones and the !important ones. */
+  declsFor(el: Element): Matched {
+    const hit = this.matched.get(el);
+    if (hit !== undefined) return hit;
+    const found: Rule[] = [];
+    const tryAll = (l: Rule[] | undefined) => {
+      if (l !== undefined) for (const r of l) if (matchComplex(el, r.sel)) found.push(r);
+    };
+    const id = attrOf(el, "id");
+    if (id !== null) tryAll(this.byId.get(id));
+    for (const c of new Set(classesOf(el))) tryAll(this.byClass.get(c));
+    tryAll(this.byTag.get(el.tagName));
+    tryAll(this.rest);
+    found.sort((a, b) => a.sel.spec - b.sel.spec || a.order - b.order);
+    const normal: Decl[] = [];
+    const important: Decl[] = [];
+    for (const r of found) for (const d of r.decls) (d.important ? important : normal).push(d);
+    const out = { normal, important };
+    this.matched.set(el, out);
+    return out;
+  }
+}

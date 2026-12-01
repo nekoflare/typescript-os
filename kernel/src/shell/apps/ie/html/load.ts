@@ -1,7 +1,9 @@
 // Getting pages and pictures off the Web for IE: over net/http.ts (redirects
 // followed), saying it is IE 5.5 on Windows 2000, telling the status bar what
 // it's doing as IE did ("Finding site", "Web site found. Waiting for
-// reply..."), decoding the text in its charset and parsing it with parse5.
+// reply..."), decoding the text in its charset and parsing it with parse5,
+// and getting its style sheets (<link rel=stylesheet>, @import) before it's
+// shown.
 // https: goes without checking certificates (net/http's `insecure`: there is
 // no X.509 yet).
 import { parse } from "parse5";
@@ -11,6 +13,7 @@ import type { Surface } from "../../../../fb";
 import { formatUrl, get, parseUrl, request, resolveUrl } from "../../../../net/http";
 import type { Header, HttpResponse, RequestOptions } from "../../../../net/http";
 import type { TcpSocket } from "../../../../net/socket";
+import { StyleSheets, mediaMatches } from "./css";
 import { textOf } from "./layout";
 import type { Element } from "./style";
 
@@ -23,9 +26,12 @@ const HEADERS: Header[] = [
 /** The most of a page or picture read. */
 const MAX_PAGE = 8 << 20;
 const MAX_PICTURE = 4 << 20;
+/** The most of a style sheet read, and the most sheets (with their @imports) a page gets. */
+const MAX_SHEET = 2 << 20;
+const MAX_SHEETS = 40;
 
-/** A page IE got: its address (after redirects), title, parsed document and the base its links are against. */
-export type HtmlDoc = { url: string; title: string; document: DefaultTreeAdapterTypes.Document; base: string };
+/** A page IE got: its address (after redirects), title, parsed document, style sheets and the base its links are against. */
+export type HtmlDoc = { url: string; title: string; document: DefaultTreeAdapterTypes.Document; sheets: StyleSheets; base: string };
 
 /** What can stop a download: Stop, or going elsewhere. */
 export class Download {
@@ -150,7 +156,88 @@ export async function loadPage(url: string, dl: Download, progress: Progress, po
       base = final;
     }
   }
-  return { url: final, title: title === "" ? final : title, document, base };
+  const sheets = await loadSheets(document, base, dl);
+  return { url: final, title: title === "" ? final : title, document, sheets, base };
+}
+
+/** Gets a style sheet's text (null if there's no getting it). */
+async function getSheet(url: string, dl: Download): Promise<string | null> {
+  try {
+    const res = await get(url, { headers: HEADERS, insecure: true, timeout: 15000, onSocket: (s) => dl.watch(s) });
+    if (res.status !== 200) {
+      res.close();
+      return null;
+    }
+    const bytes = await readAll(res.body, MAX_SHEET, dl);
+    const type = res.header("content-type");
+    const fromType = type === null ? null : /charset\s*=\s*["']?([\w.:-]+)/i.exec(type);
+    let head = "";
+    for (let i = 0; i < Math.min(bytes.length, 64); i++) head += String.fromCharCode(bytes[i]);
+    const fromRule = /^@charset\s+"([^"]+)"/.exec(head);
+    return decodeText(bytes, fromType?.[1] ?? fromRule?.[1] ?? "utf-8").replace(/^\ufeff/, "");
+  } catch {
+    if (dl.stopped) throw new Stopped();
+    return null;
+  }
+}
+
+/** The addresses a sheet's @imports name, made absolute against the sheet's. */
+function importsOf(text: string, base: string): string[] {
+  const out: string[] = [];
+  const re = /@import\s+(?:url\(\s*(["']?)(.*?)\1\s*\)|(["'])(.*?)\3)/gi;
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const url = resolveRef(base, m[2] ?? m[4] ?? "");
+    if (url !== null) out.push(url);
+  }
+  return out;
+}
+
+/** The page's style sheets: <style> and <link rel=stylesheet> in the page's order, and their @imports (a few levels of them), got all at once. */
+async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: string, dl: Download): Promise<StyleSheets> {
+  type Source = { text: string | null; url: string; media: string };
+  const sources: Source[] = [];
+  const walk = (n: DefaultTreeAdapterTypes.ParentNode) => {
+    for (const c of n.childNodes) {
+      if (!("tagName" in c)) continue;
+      const media = c.attrs.find((a) => a.name === "media")?.value ?? "";
+      if (c.tagName === "style") sources.push({ text: textOf(c), url: base, media });
+      else if (c.tagName === "link") {
+        const rel = (c.attrs.find((a) => a.name === "rel")?.value ?? "").toLowerCase().split(/\s+/);
+        const href = c.attrs.find((a) => a.name === "href")?.value ?? null;
+        const url = href === null ? null : resolveRef(base, href);
+        // Alternate style sheets aren't used unless chosen; ones only for print aren't fetched.
+        if (rel.includes("stylesheet") && !rel.includes("alternate") && url !== null && (media.includes("(") || mediaMatches(media, { width: 800 }))) sources.push({ text: null, url, media });
+      }
+      if (c.tagName !== "template" && c.tagName !== "svg") walk(c);
+    }
+  };
+  walk(document);
+  // What's fetched, by address (a sheet a page names twice is got once).
+  const texts = new Map<string, string | null>();
+  const fetchAll = async (urls: string[]) => {
+    const todo = [...new Set(urls)].filter((u) => !texts.has(u)).slice(0, Math.max(0, MAX_SHEETS - texts.size));
+    const got = await Promise.all(todo.map((u) => getSheet(u, dl)));
+    todo.forEach((u, i) => texts.set(u, got[i]));
+    return todo;
+  };
+  await fetchAll(sources.flatMap((s) => (s.text === null ? [s.url] : [])));
+  let from: { text: string | null; url: string }[] = sources.map((s) => ({ text: s.text ?? texts.get(s.url) ?? null, url: s.url }));
+  for (let depth = 0; depth < 4 && from.length > 0; depth++) {
+    const done = await fetchAll(from.flatMap((s) => (s.text === null ? [] : importsOf(s.text, s.url))));
+    from = done.map((u) => ({ text: texts.get(u) ?? null, url: u }));
+  }
+  if (dl.stopped) throw new Stopped();
+  const sheets = new StyleSheets();
+  const imported = (href: string, sheetBase: string) => {
+    const url = resolveRef(sheetBase, href);
+    const text = url === null ? null : texts.get(url) ?? null;
+    return url === null || text === null ? null : { text, url };
+  };
+  for (const s of sources) {
+    const text = s.text ?? texts.get(s.url) ?? null;
+    if (text !== null) sheets.add(text, s.url, s.media.trim() === "" ? [] : [s.media], imported);
+  }
+  return sheets;
 }
 
 type Opts = Omit<RequestOptions, "url" | "method" | "body">;

@@ -343,7 +343,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 - [ ] Not yet seen running, or checked against a screenshot: checked only by `tsc` and by running the layout in Node with fake font metrics
 - [ ] The pages (`ie/html/`):
-  - [ ] No style sheets (`<style>`, `<link rel=stylesheet>`): modern pages come out as their bare markup. No floats (align=left/right images and tables stay in the flow), no `width`/`height`/padding/borders from CSS, no `position`.
+  - [ ] CSS not done: `position` (absolute and fixed boxes stay in the flow), `flex` and `grid` (laid out as blocks, one under another), padding and borders on inline elements, `line-height`, `vertical-align`, `text-indent`, `letter-spacing`, `text-transform`, background images and gradients, `::before`/`::after` content, `visibility`, `overflow` clipping and scrolling, percentage heights, `:hover`/`:focus` (states are never on), `@font-face`. A table's CSS border is as wide all round as its widest side, and a cell's CSS padding of 0 falls back to `cellpadding`. Style sheets are fetched one at a time per level of `@import`, all before the page shows; no caching between pages.
+  - [ ] Laying out a large page with a large sheet (Wikipedia: 1,400 rules, 300 ms in Node with fake font metrics) may be slow compiled; not yet timed in the guest.
   - [ ] No JavaScript, frames or iframes; `<noscript>` is shown.
   - [ ] Forms: no text selection, clipboard or undo in fields, text areas don't wrap or scroll by their bar, multi-line lists (`size`, `multiple`) are shown but can't be changed, `<label>` clicks do nothing, file fields are dead, no focus rectangle on buttons and boxes, forms sent as UTF-8 whatever the page's charset. No selection or Copy on the page; View > Source does nothing.
   - [ ] https: goes without certificate checks (`insecure`), and no lock in the status bar.

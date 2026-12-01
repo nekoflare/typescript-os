@@ -221,7 +221,7 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
   const [blink, setBlink] = useState(true);
   const [dropped, setDropped] = useState<Dropped | null>(null);
   const form = useMemo(() => formStateOf(doc.document), [doc]);
-  const laid = useMemo(() => layoutPage(doc.document, Math.max(0, width), (ref) => resolveRef(doc.base, ref), (src) => pictures.size(src), zoom), [doc, width, zoom, version]);
+  const laid = useMemo(() => layoutPage(doc.document, doc.sheets, Math.max(0, width), (ref) => resolveRef(doc.base, ref), (src) => pictures.size(src), zoom), [doc, width, zoom, version]);
   useEffect(() => onHeight(laid.height), [laid.height]);
   useEffect(() => pictures.want(laid.images), [laid]);
   // The fragment, once for each time it's asked for.

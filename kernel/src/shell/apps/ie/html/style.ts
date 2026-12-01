@@ -1,11 +1,15 @@
 // What each element of a page looks like: IE 5.5's built-in look for the
 // HTML elements (its defaults: Times New Roman 12pt, blue links, 15 and 10
 // pixel body margins), the old presentational attributes (<font>, bgcolor,
-// align, ...) and the `style` attribute's simpler properties. No style
-// sheets yet. Colors are parsed by color-string, `style` by style-to-object.
+// align, ...), then the page's style sheets (./css's cascade) and the
+// `style` attribute, !important ones last. Boxes are as IE 5.5 has them: a
+// width or height is the border box's (padding and border in it) unless
+// `box-sizing: content-box` says otherwise, and a height is only the least
+// the box is. Colors are parsed by color-string.
 import colorString from "color-string";
-import styleToObject from "style-to-object";
 import type { FontFamily } from "../../../../fb";
+import { parseDecls } from "./css";
+import type { Cascade, Decl } from "./css";
 import type { DefaultTreeAdapterTypes } from "parse5";
 
 export type Element = DefaultTreeAdapterTypes.Element;
@@ -13,6 +17,10 @@ export type Node = DefaultTreeAdapterTypes.Node;
 
 export type Display = "block" | "inline" | "none" | "list-item" | "table" | "row" | "cell" | "inline-block";
 export type Align = "left" | "center" | "right";
+/** A length CSS gave: pixels, or a percentage of the containing block's width. */
+export type Len = { v: number; pct: boolean };
+/** Top, right, bottom, left. */
+export type Sides<T> = [T, T, T, T];
 
 /** An element's computed look. The first group is inherited. */
 export type Css = {
@@ -32,6 +40,8 @@ export type Css = {
   listStyle: "disc" | "circle" | "square" | "decimal" | "lower-alpha" | "upper-alpha" | "lower-roman" | "upper-roman" | "none";
   /** How many lists it's in. */
   lists: number;
+  /** Custom properties (--name), for var(). */
+  vars: Record<string, string> | null;
   /** Not inherited. */
   display: Display;
   background: number | null;
@@ -39,8 +49,69 @@ export type Css = {
   marginBottom: number;
   marginLeft: number;
   marginRight: number;
-  paddingLeft: number;
+  /** margin-left/right: auto. */
+  autoLeft: boolean;
+  autoRight: boolean;
+  padding: Sides<number>;
+  borderWidth: Sides<number>;
+  borderStyle: Sides<string>;
+  /** null: the text's color. */
+  borderColor: Sides<number | null>;
+  /** Whether CSS said anything of the border (an image in a link then has none of its own). */
+  borderSet: boolean;
+  width: Len | null;
+  height: Len | null;
+  minWidth: Len | null;
+  maxWidth: Len | null;
+  minHeight: Len | null;
+  contentBox: boolean;
+  float: "none" | "left" | "right";
+  clear: "none" | "left" | "right" | "both";
+  /** overflow other than visible (then it holds its floats). */
+  overflow: boolean;
+  /** A table's border-collapse: collapse (no spacing between its cells). */
+  collapse: boolean;
 };
+
+/** What isn't inherited, as each element starts. */
+function boxDefaults(): Pick<Css, "display" | "background" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse"> {
+  return {
+    display: "inline",
+    background: null,
+    marginTop: 0,
+    marginBottom: 0,
+    marginLeft: 0,
+    marginRight: 0,
+    autoLeft: false,
+    autoRight: false,
+    padding: [0, 0, 0, 0],
+    borderWidth: [0, 0, 0, 0],
+    borderStyle: ["none", "none", "none", "none"],
+    borderColor: [null, null, null, null],
+    borderSet: false,
+    width: null,
+    height: null,
+    minWidth: null,
+    maxWidth: null,
+    minHeight: null,
+    contentBox: false,
+    float: "none",
+    clear: "none",
+    overflow: false,
+    collapse: false,
+  };
+}
+
+/** A border's width as it's drawn (none and hidden have none). */
+export function borderOf(css: Css): Sides<number> {
+  return css.borderWidth.map((w, k) => (css.borderStyle[k] === "none" || css.borderStyle[k] === "hidden" ? 0 : w)) as Sides<number>;
+}
+
+/** Length `l` against `of` (the containing block's width). */
+export function lenPx(l: Len | null, of: number): number | null {
+  if (l === null) return null;
+  return l.pct ? (l.v * of) / 100 : l.v;
+}
 
 /** The page's own colors (<body>'s attributes). */
 export type PageColors = { text: number; link: number; background: number };
@@ -63,13 +134,9 @@ export function rootCss(colors: PageColors): Css {
     href: null,
     listStyle: "disc",
     lists: 0,
+    vars: null,
+    ...boxDefaults(),
     display: "block",
-    background: null,
-    marginTop: 0,
-    marginBottom: 0,
-    marginLeft: 0,
-    marginRight: 0,
-    paddingLeft: 0,
   };
 }
 
@@ -154,132 +221,380 @@ function fontSize(v: string, base: number): number {
   return FONT_SIZES[Math.max(1, Math.min(7, index)) - 1];
 }
 
-/** Applies a `style` attribute's properties. */
-function applyStyle(css: Css, style: string, parent: Css): void {
-  let decls: Record<string, string> | null = null;
-  try {
-    decls = styleToObject(style);
-  } catch {
+const SIDES = ["top", "right", "bottom", "left"];
+const BORDER_STYLES = new Set(["none", "hidden", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset"]);
+const BORDER_WIDTHS: Record<string, number> = { thin: 1, medium: 3, thick: 5 };
+
+/** `value`'s var()s put in from `vars` (null if one isn't there and has no fallback). */
+function substitute(value: string, vars: Record<string, string> | null, depth = 0): string | null {
+  if (!value.includes("var(")) return value;
+  if (depth > 8) return null;
+  let out = "";
+  let i = 0;
+  for (;;) {
+    const at = value.indexOf("var(", i);
+    if (at < 0) break;
+    out += value.slice(i, at);
+    // The matching parenthesis.
+    let d = 1;
+    let j = at + 4;
+    while (j < value.length && d > 0) {
+      if (value[j] === "(") d++;
+      else if (value[j] === ")") d--;
+      j++;
+    }
+    const inner = value.slice(at + 4, j - 1);
+    const comma = inner.indexOf(",");
+    const name = (comma < 0 ? inner : inner.slice(0, comma)).trim();
+    let v: string | null = vars !== null && name in vars ? vars[name] : comma < 0 ? null : inner.slice(comma + 1).trim();
+    if (v !== null) v = substitute(v, vars, depth + 1);
+    if (v === null) return null;
+    out += v;
+    i = j;
+  }
+  return out + value.slice(i);
+}
+
+/** Words of a value, not split inside parentheses ("1px solid rgb(0, 0, 0)"). */
+const words = (v: string) => v.split(/\s+(?![^(]*\))/).filter((w) => w !== "");
+
+/** 1 to 4 values for the four sides, as margin and padding take them. */
+function fourSides<T>(vals: (T | null)[]): Sides<T> | null {
+  if (vals.length === 0 || vals.length > 4 || vals.some((v) => v === null)) return null;
+  const [t, r = t, b = t, l = r] = vals as T[];
+  return [t, r, b, l];
+}
+
+/** A length or percentage for width and the like; undefined if it isn't one, null for auto/none. */
+function boxLen(value: string, em: number): Len | null | undefined {
+  const lower = value.toLowerCase();
+  if (lower === "auto" || lower === "none" || lower === "initial" || lower === "fit-content" || lower === "max-content" || lower === "min-content") return null;
+  const pct = /^\s*(-?[0-9]*\.?[0-9]+)%\s*$/.exec(value);
+  if (pct !== null) return { v: Number(pct[1]), pct: true };
+  const n = parseLength(value, em, 0);
+  if (n === null || n < 0) return undefined;
+  return { v: n, pct: false };
+}
+
+function borderWidth(w: string, em: number): number | null {
+  const lower = w.toLowerCase();
+  if (lower in BORDER_WIDTHS) return BORDER_WIDTHS[lower];
+  const n = parseLength(w, em, 0);
+  return n === null || n < 0 ? null : Math.round(n);
+}
+
+/** border, border-top, ...: width, style and color in any order. */
+function borderShorthand(css: Css, sides: number[], value: string): void {
+  let width = 3;
+  let style = "none";
+  let color: number | null = null;
+  for (const w of words(value)) {
+    const lower = w.toLowerCase();
+    if (BORDER_STYLES.has(lower)) style = lower;
+    else if (borderWidth(w, css.size) !== null) width = borderWidth(w, css.size) as number;
+    else {
+      const c = parseColor(w);
+      if (c !== null) color = c;
+    }
+  }
+  for (const k of sides) {
+    css.borderWidth[k] = width;
+    css.borderStyle[k] = style;
+    css.borderColor[k] = color;
+  }
+  css.borderSet = true;
+}
+
+/** Applies declarations, in order. */
+function applyDecls(css: Css, decls: Decl[], parent: Css): void {
+  for (const d of decls) applyDecl(css, d.prop, d.value, parent);
+}
+
+/** Applies one property. */
+function applyDecl(css: Css, prop: string, raw: string, parent: Css): void {
+  if (prop.startsWith("--")) return;
+  const sub = substitute(raw, css.vars);
+  if (sub === null) return;
+  const value = sub.trim();
+  const lower = value.toLowerCase();
+  if (lower === "inherit") {
+    inherit(css, prop, parent);
     return;
   }
-  if (decls === null) return;
-  for (const key of Object.keys(decls)) {
-    const prop = key.toLowerCase();
-    const value = decls[key].replace(/\s*!important\s*$/i, "").trim();
-    const lower = value.toLowerCase();
-    switch (prop) {
-      case "color": {
-        const c = parseColor(value);
-        if (c !== null) css.color = c;
-        break;
-      }
-      case "background-color":
-      case "background": {
-        // `background` takes the first word that is a color.
-        const words = prop === "background" ? value.split(/\s+(?![^(]*\))/) : [value];
-        for (const w of words) {
-          const c = parseColor(w);
-          if (c !== null) {
-            css.background = c;
-            break;
-          }
-        }
-        break;
-      }
-      case "font-weight":
-        css.bold = lower === "bold" || lower === "bolder" || Number(lower) >= 600;
-        break;
-      case "font-style":
-        css.italic = lower === "italic" || lower === "oblique";
-        break;
-      case "font-family": {
-        const f = familyOf(value);
-        if (f !== null) css.family = f;
-        break;
-      }
-      case "font-size": {
-        if (lower in KEYWORD_SIZES) css.size = KEYWORD_SIZES[lower];
-        else if (lower === "smaller") css.size = Math.max(9, Math.round(parent.size / 1.2));
-        else if (lower === "larger") css.size = Math.round(parent.size * 1.2);
-        else {
-          const n = parseLength(value, parent.size, parent.size);
-          if (n !== null && n > 0) css.size = Math.max(6, Math.min(96, Math.round(n)));
-        }
-        break;
-      }
-      case "font": {
-        // The size and the family, as "bold 12px Verdana, sans-serif" has them.
-        const m = /(?:^|\s)([0-9.]+(?:px|pt|em|%))(?:\/\S+)?\s+(.+)$/.exec(value);
-        if (m !== null) {
-          const n = parseLength(m[1], parent.size, parent.size);
-          if (n !== null && n > 0) css.size = Math.max(6, Math.min(96, Math.round(n)));
-          const f = familyOf(m[2]);
-          if (f !== null) css.family = f;
-        }
-        if (/\bbold\b/.test(lower)) css.bold = true;
-        if (/\bitalic\b/.test(lower)) css.italic = true;
-        break;
-      }
-      case "text-align":
-        if (lower === "center" || lower === "right" || lower === "left") css.align = lower;
-        break;
-      case "text-decoration":
-      case "text-decoration-line":
-        css.underline = lower.includes("underline");
-        css.strike = lower.includes("line-through");
-        break;
-      case "white-space":
-        css.pre = lower === "pre" || lower === "pre-wrap";
-        css.nowrap = lower === "nowrap";
-        break;
-      case "display":
-        if (lower === "none") css.display = "none";
-        else if (lower === "block" || lower === "flex" || lower === "grid") css.display = "block";
-        else if (lower === "inline" || lower === "inline-flex") css.display = "inline";
-        else if (lower === "inline-block") css.display = "inline-block";
-        else if (lower === "list-item") css.display = "list-item";
-        break;
-      case "visibility":
-        break;
-      case "list-style-type":
-      case "list-style":
-        for (const w of lower.split(/\s+/)) if (/^(disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman|none)$/.test(w)) css.listStyle = w as Css["listStyle"];
-        break;
-      case "margin-top":
-      case "margin-bottom":
-      case "margin-left":
-      case "margin-right": {
-        const n = parseLength(value, css.size, 0);
-        if (n === null) break;
-        if (prop === "margin-top") css.marginTop = n;
-        else if (prop === "margin-bottom") css.marginBottom = n;
-        else if (prop === "margin-left") css.marginLeft = n;
-        else css.marginRight = n;
-        break;
-      }
-      case "margin": {
-        const parts = value.split(/\s+/).map((p) => parseLength(p, css.size, 0));
-        if (parts.some((p) => p === null)) break;
-        const [t, r = t, b = t, l = r] = parts as number[];
-        css.marginTop = t;
-        css.marginRight = r;
-        css.marginBottom = b;
-        css.marginLeft = l;
-        break;
-      }
-      case "padding-left": {
-        const n = parseLength(value, css.size, 0);
-        if (n !== null) css.paddingLeft = n;
-        break;
-      }
+  if (lower === "initial" || lower === "unset" || lower === "revert" || lower === "revert-layer") return;
+  const sideOf = (p: string) => SIDES.indexOf(p);
+  switch (prop) {
+    case "color": {
+      const c = lower === "currentcolor" ? parent.color : parseColor(value);
+      if (c !== null) css.color = c;
+      break;
     }
+    case "background-color":
+    case "background": {
+      // `background` takes the first word that is a color; none (only a picture, `none`) is none.
+      if (prop === "background" && /^(none|transparent)$/.test(lower)) {
+        css.background = null;
+        break;
+      }
+      let found: number | null = null;
+      for (const w of prop === "background" ? words(value) : [value]) {
+        const c = parseColor(w);
+        if (c !== null) {
+          found = c;
+          break;
+        }
+      }
+      if (found !== null) css.background = found;
+      else if (prop === "background-color" ? lower === "transparent" : !/url\(|gradient\(/.test(lower)) css.background = null;
+      break;
+    }
+    case "font-weight":
+      css.bold = lower === "bold" || lower === "bolder" || Number(lower) >= 600;
+      break;
+    case "font-style":
+      css.italic = lower === "italic" || lower.startsWith("oblique");
+      break;
+    case "font-family": {
+      const f = familyOf(value);
+      if (f !== null) css.family = f;
+      break;
+    }
+    case "font-size": {
+      if (lower in KEYWORD_SIZES) css.size = KEYWORD_SIZES[lower];
+      else if (lower === "smaller") css.size = Math.max(9, Math.round(parent.size / 1.2));
+      else if (lower === "larger") css.size = Math.round(parent.size * 1.2);
+      else {
+        const n = parseLength(value, parent.size, parent.size);
+        if (n !== null && n > 0) css.size = Math.max(6, Math.min(96, Math.round(n)));
+      }
+      break;
+    }
+    case "font": {
+      // The size and the family, as "bold 12px Verdana, sans-serif" has them; what it doesn't say goes back to normal.
+      const m = /(?:^|\s)([0-9.]+(?:px|pt|em|rem|%)|xx-small|x-small|small|medium|large|x-large|xx-large)(?:\/\S+)?\s+(.+)$/.exec(lower);
+      if (m === null) break;
+      if (m[1] in KEYWORD_SIZES) css.size = KEYWORD_SIZES[m[1]];
+      else {
+        const n = parseLength(m[1], parent.size, parent.size);
+        if (n !== null && n > 0) css.size = Math.max(6, Math.min(96, Math.round(n)));
+      }
+      const f = familyOf(m[2]);
+      if (f !== null) css.family = f;
+      const before = lower.slice(0, m.index + 1);
+      css.bold = /\b(bold|bolder|[6-9]00)\b/.test(before);
+      css.italic = /\b(italic|oblique)\b/.test(before);
+      break;
+    }
+    case "text-align":
+      if (lower === "center" || lower === "-webkit-center" || lower === "-moz-center") css.align = "center";
+      else if (lower === "right" || lower === "end") css.align = "right";
+      else if (lower === "left" || lower === "start" || lower === "justify") css.align = "left";
+      break;
+    case "text-decoration":
+    case "text-decoration-line":
+      css.underline = lower.includes("underline");
+      css.strike = lower.includes("line-through");
+      break;
+    case "white-space":
+      css.pre = lower === "pre" || lower === "pre-wrap" || lower === "break-spaces";
+      css.nowrap = lower === "nowrap";
+      break;
+    case "display":
+      if (lower === "none") css.display = "none";
+      else if (lower === "block" || lower === "flex" || lower === "grid" || lower === "table" || lower === "table-row" || lower === "flow-root" || lower === "table-row-group" || lower === "table-caption") css.display = "block";
+      else if (lower === "inline" || lower === "contents") css.display = "inline";
+      else if (lower === "inline-block" || lower === "inline-flex" || lower === "inline-grid" || lower === "table-cell" || lower === "inline-table") css.display = "inline-block";
+      else if (lower === "list-item") css.display = "list-item";
+      if (lower === "flow-root") css.overflow = true;
+      break;
+    case "list-style-type":
+    case "list-style":
+      for (const w of lower.split(/\s+/)) if (/^(disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman|none|lower-latin|upper-latin|decimal-leading-zero)$/.test(w)) css.listStyle = (w === "lower-latin" ? "lower-alpha" : w === "upper-latin" ? "upper-alpha" : w === "decimal-leading-zero" ? "decimal" : w) as Css["listStyle"];
+      break;
+    case "margin-top":
+    case "margin-bottom":
+    case "margin-left":
+    case "margin-right": {
+      const k = sideOf(prop.slice(7));
+      if (k === 3 || k === 1) {
+        if (k === 3) css.autoLeft = lower === "auto";
+        else css.autoRight = lower === "auto";
+      }
+      const n = lower === "auto" ? 0 : parseLength(value, css.size, 0);
+      if (n === null) break;
+      if (k === 0) css.marginTop = n;
+      else if (k === 1) css.marginRight = n;
+      else if (k === 2) css.marginBottom = n;
+      else css.marginLeft = n;
+      break;
+    }
+    case "margin": {
+      const ws = words(value);
+      const sides = fourSides(ws.map((p) => (p.toLowerCase() === "auto" ? 0 : parseLength(p, css.size, 0))));
+      if (sides === null) break;
+      [css.marginTop, css.marginRight, css.marginBottom, css.marginLeft] = sides;
+      const autos = fourSides(ws.map((p) => p.toLowerCase() === "auto"));
+      if (autos !== null) {
+        css.autoRight = autos[1];
+        css.autoLeft = autos[3];
+      }
+      break;
+    }
+    case "padding": {
+      const sides = fourSides(words(value).map((p) => parseLength(p, css.size, 0)));
+      if (sides !== null && sides.every((n) => n >= 0)) css.padding = sides;
+      break;
+    }
+    case "padding-top":
+    case "padding-right":
+    case "padding-bottom":
+    case "padding-left": {
+      const n = parseLength(value, css.size, 0);
+      if (n !== null && n >= 0) css.padding[sideOf(prop.slice(8))] = n;
+      break;
+    }
+    case "border":
+      borderShorthand(css, [0, 1, 2, 3], value);
+      break;
+    case "border-top":
+    case "border-right":
+    case "border-bottom":
+    case "border-left":
+      borderShorthand(css, [sideOf(prop.slice(7))], value);
+      break;
+    case "border-width": {
+      const sides = fourSides(words(value).map((w) => borderWidth(w, css.size)));
+      if (sides !== null) css.borderWidth = sides;
+      css.borderSet = true;
+      break;
+    }
+    case "border-style": {
+      const sides = fourSides(words(lower).map((w) => (BORDER_STYLES.has(w) ? w : null)));
+      if (sides !== null) css.borderStyle = sides;
+      css.borderSet = true;
+      break;
+    }
+    case "border-color": {
+      const sides = fourSides(words(value).map((w) => (w.toLowerCase() === "currentcolor" ? -1 : parseColor(w))));
+      if (sides !== null) css.borderColor = sides.map((c) => (c === -1 ? null : c)) as Sides<number | null>;
+      break;
+    }
+    case "border-top-width":
+    case "border-right-width":
+    case "border-bottom-width":
+    case "border-left-width": {
+      const n = borderWidth(value, css.size);
+      if (n !== null) css.borderWidth[sideOf(prop.split("-")[1])] = n;
+      css.borderSet = true;
+      break;
+    }
+    case "border-top-style":
+    case "border-right-style":
+    case "border-bottom-style":
+    case "border-left-style":
+      if (BORDER_STYLES.has(lower)) css.borderStyle[sideOf(prop.split("-")[1])] = lower;
+      css.borderSet = true;
+      break;
+    case "border-top-color":
+    case "border-right-color":
+    case "border-bottom-color":
+    case "border-left-color": {
+      const c = lower === "currentcolor" ? null : parseColor(value);
+      if (c !== null || lower === "currentcolor") css.borderColor[sideOf(prop.split("-")[1])] = c;
+      break;
+    }
+    case "width":
+    case "height":
+    case "min-width":
+    case "max-width":
+    case "min-height": {
+      const l = boxLen(value, css.size);
+      if (l === undefined) break;
+      if (prop === "width") css.width = l;
+      else if (prop === "height") css.height = l;
+      else if (prop === "min-width") css.minWidth = l;
+      else if (prop === "max-width") css.maxWidth = l;
+      else css.minHeight = l;
+      break;
+    }
+    case "border-collapse":
+      css.collapse = lower === "collapse";
+      break;
+    case "box-sizing":
+      css.contentBox = lower === "content-box";
+      break;
+    case "float":
+      if (lower === "left" || lower === "right" || lower === "none") css.float = lower;
+      else if (lower === "inline-start") css.float = "left";
+      else if (lower === "inline-end") css.float = "right";
+      break;
+    case "clear":
+      if (lower === "left" || lower === "right" || lower === "both" || lower === "none") css.clear = lower;
+      break;
+    case "overflow":
+    case "overflow-x":
+    case "overflow-y":
+      css.overflow = lower.split(/\s+/).some((w) => w !== "visible" && w !== "clip");
+      break;
   }
 }
 
+/** `prop: inherit`. */
+function inherit(css: Css, prop: string, parent: Css): void {
+  switch (prop) {
+    case "color":
+      css.color = parent.color;
+      break;
+    case "background-color":
+    case "background":
+      css.background = parent.background;
+      break;
+    case "font-weight":
+      css.bold = parent.bold;
+      break;
+    case "font-style":
+      css.italic = parent.italic;
+      break;
+    case "font-family":
+      css.family = parent.family;
+      break;
+    case "font-size":
+      css.size = parent.size;
+      break;
+    case "font":
+      css.bold = parent.bold;
+      css.italic = parent.italic;
+      css.size = parent.size;
+      css.family = parent.family;
+      break;
+    case "text-align":
+      css.align = parent.align;
+      break;
+    case "width":
+      css.width = parent.width;
+      break;
+    case "float":
+      css.float = parent.float;
+      break;
+  }
+}
+
+/** The custom properties of `decls` over the inherited ones. */
+function customProps(css: Css, groups: Decl[][]): void {
+  let vars: Record<string, string> | null = null;
+  for (const decls of groups)
+    for (const d of decls)
+      if (d.prop.startsWith("--")) {
+        if (vars === null) vars = { ...(css.vars ?? {}) };
+        vars[d.prop] = d.value;
+      }
+  if (vars !== null) css.vars = vars;
+}
+
 /** Element `el`'s look, inside `parent`'s. */
-export function computeCss(el: Element, parent: Css, colors: PageColors): Css {
+export function computeCss(el: Element, parent: Css, colors: PageColors, cascade: Cascade | null = null): Css {
   const tag = el.tagName;
-  const css: Css = { ...parent, display: "inline", background: null, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, paddingLeft: 0 };
+  const css: Css = { ...parent, ...boxDefaults() };
   if (NONE.has(tag) || attr(el, "hidden") !== null) css.display = "none";
   else if (BLOCK.has(tag)) css.display = "block";
   else if (tag === "li") css.display = "list-item";
@@ -353,7 +668,7 @@ export function computeCss(el: Element, parent: Css, colors: PageColors): Css {
     case "ol":
     case "menu":
     case "dir":
-      css.paddingLeft = 40;
+      css.padding[3] = 40;
       // Only a list that isn't in another list has margins; the bullets go disc, circle, square as they nest.
       css.marginTop = css.marginBottom = parent.lists === 0 ? em(1) : 0;
       css.listStyle = tag === "ol" ? "decimal" : parent.lists === 0 ? "disc" : parent.lists === 1 ? "circle" : "square";
@@ -385,6 +700,24 @@ export function computeCss(el: Element, parent: Css, colors: PageColors): Css {
     case "hr":
       css.marginTop = css.marginBottom = 7;
       break;
+    case "body": {
+      // IE's body margins: 10 pixels at the sides, 15 at the top and bottom (or what the page says).
+      const n = (name: string) => {
+        const v = attr(el, name);
+        const k = v === null ? NaN : parseInt(v, 10);
+        return Number.isNaN(k) ? null : Math.max(0, k);
+      };
+      css.marginLeft = css.marginRight = n("leftmargin") ?? n("marginwidth") ?? 10;
+      css.marginTop = css.marginBottom = n("topmargin") ?? n("marginheight") ?? 15;
+      break;
+    }
+    case "fieldset":
+      css.marginLeft = css.marginRight = 2;
+      css.padding = [Math.round(css.size * 0.35), Math.round(css.size * 0.75), Math.round(css.size * 0.625), Math.round(css.size * 0.75)];
+      css.borderWidth = [2, 2, 2, 2];
+      css.borderStyle = ["groove", "groove", "groove", "groove"];
+      css.borderColor = [0xc0c0c0, 0xc0c0c0, 0xc0c0c0, 0xc0c0c0];
+      break;
     case "a":
       if (attr(el, "href") !== null) {
         css.href = attr(el, "href");
@@ -415,6 +748,8 @@ export function computeCss(el: Element, parent: Css, colors: PageColors): Css {
   // align="center" and friends (not on images and tables, which float or center themselves).
   const align = (attr(el, "align") ?? "").toLowerCase();
   if ((align === "center" || align === "right" || align === "left") && tag !== "img" && tag !== "table") css.align = align;
+  // Pictures and tables with align=left/right float.
+  if ((tag === "img" || tag === "table") && (align === "left" || align === "right")) css.float = align;
   if (tag === "div" && align === "middle") css.align = "center";
   if (tag === "td" || tag === "th" || tag === "table" || tag === "tr" || tag === "body") {
     const bg = parseColor(attr(el, "bgcolor"));
@@ -427,7 +762,35 @@ export function computeCss(el: Element, parent: Css, colors: PageColors): Css {
     const raw = attr(el, "type") ?? "";
     css.listStyle = map[raw] ?? map[type] ?? css.listStyle;
   }
+  // Then the page's style sheets and the style attribute, the !important ones of both last.
+  const matched = cascade === null ? null : cascade.declsFor(el);
   const style = attr(el, "style");
-  if (style !== null) applyStyle(css, style, parent);
+  const inline = style === null ? [] : inlineDecls(style);
+  if (matched !== null || inline.length > 0) {
+    const groups = [matched?.normal ?? [], inline, matched?.important ?? [], inline.filter((d) => d.important)];
+    customProps(css, groups);
+    applyDecls(css, groups[0], parent);
+    applyDecls(css, inline.filter((d) => !d.important), parent);
+    applyDecls(css, groups[2], parent);
+    applyDecls(css, groups[3], parent);
+  }
+  // Floats are blocks.
+  if (css.float !== "none" && (css.display === "inline" || css.display === "list-item")) css.display = "block";
+  // What's cut to a box of a pixel or none (the "visually hidden" text of screen readers) shows nothing.
+  const tiny = (l: Len | null) => l !== null && !l.pct && l.v <= 1;
+  if (css.overflow && (tiny(css.width) || tiny(css.height))) css.display = "none";
   return css;
+}
+
+const inlineCache = new Map<string, Decl[]>();
+
+/** A style attribute's declarations. */
+function inlineDecls(style: string): Decl[] {
+  let d = inlineCache.get(style);
+  if (d === undefined) {
+    d = parseDecls(style);
+    if (inlineCache.size > 5000) inlineCache.clear();
+    inlineCache.set(style, d);
+  }
+  return d;
 }

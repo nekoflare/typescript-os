@@ -25,7 +25,6 @@
     "react": "19.3",
     "react-reconciler": "^0.34.0",
     "restructure": "^3.0.2",
-    "style-to-object": "^2.0.2",
     "zustand": "^5.1.0"
   }
 }

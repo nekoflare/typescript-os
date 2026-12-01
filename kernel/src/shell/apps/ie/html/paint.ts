@@ -1,8 +1,8 @@
 // Paints the part of a laid-out page (./layout's display list) that shows
-// through the window, into a surface: text, backgrounds, IE's 3D table
-// edges, the pictures (scaled to the size the page gives, nearest pixel, as
-// IE 5.5 did) or IE's placeholder for one still coming or broken, and form
-// controls as Windows 2000 draws them.
+// through the window, into a surface: text, backgrounds, CSS borders, IE's
+// 3D table edges, the pictures (scaled to the size the page gives, nearest
+// pixel, as IE 5.5 did) or IE's placeholder for one still coming or broken,
+// and form controls as Windows 2000 draws them.
 import { fill, font, image, target, text, textWidth } from "../../../../fb";
 import type { Surface } from "../../../../fb";
 import { metrics } from "../../../../text";
@@ -188,6 +188,68 @@ function dropList(d: Dropped, y: number): void {
   }
 }
 
+/** A color `k` of the way to white (k > 0) or black (k < 0). */
+function shade(c: number, k: number): number {
+  const ch = (v: number) => Math.round(k > 0 ? v + (255 - v) * k : v * (1 + k));
+  return (ch((c >> 16) & 255) << 16) | (ch((c >> 8) & 255) << 8) | ch(c & 255);
+}
+
+/** One side of a border: a band from (x, y), w x h, along x (top, bottom) or y; dashes and dots as `style` has them. */
+function side(x: number, y: number, w: number, h: number, color: number, style: string, alongX: boolean): void {
+  if (w <= 0 || h <= 0) return;
+  if (style === "dashed" || style === "dotted") {
+    const thick = alongX ? h : w;
+    const len = alongX ? w : h;
+    const on = style === "dotted" ? thick : Math.max(3, thick * 3);
+    const step = on * 2;
+    for (let p = 0; p < len; p += step) {
+      const n = Math.min(on, len - p);
+      if (alongX) fill(x + p, y, n, h, color);
+      else fill(x, y + p, w, n, color);
+    }
+    return;
+  }
+  fill(x, y, w, h, color);
+}
+
+/** A CSS border: each side within the box, the top and bottom taking the corners. */
+function border(it: Extract<Item, { t: "border" }>, y: number): void {
+  const [t, r, b, l] = it.widths;
+  const { x, w, h } = it;
+  // Each side's bands, outside in: (offset, width, color).
+  const bands = (k: number, width: number): [number, number, number][] => {
+    const c = it.colors[k];
+    const st = it.styles[k];
+    // Top and left are "light" for outset/ridge's outer half, dark for inset/groove's.
+    const lit = k === 0 || k === 3;
+    const dark = shade(c, -0.5);
+    const light = shade(c, 0.5);
+    switch (st) {
+      case "double": {
+        if (width < 3) return [[0, width, c]];
+        const third = Math.floor(width / 3);
+        return [[0, third, c], [width - third, third, c]];
+      }
+      case "inset":
+        return [[0, width, lit ? dark : light]];
+      case "outset":
+        return [[0, width, lit ? light : dark]];
+      case "groove":
+      case "ridge": {
+        const half = Math.ceil(width / 2);
+        const outerDark = st === "groove" === lit;
+        return [[0, half, outerDark ? dark : light], [half, width - half, outerDark ? light : dark]];
+      }
+    }
+    return [[0, width, c]];
+  };
+  const plain = (k: number) => (it.styles[k] === "dashed" || it.styles[k] === "dotted" ? it.styles[k] : "solid");
+  for (const [o, n, c] of bands(0, t)) side(x, y + o, w, n, c, plain(0), true);
+  for (const [o, n, c] of bands(2, b)) side(x, y + h - b + o, w, n, c, plain(2), true);
+  for (const [o, n, c] of bands(3, l)) side(x + o, y + t, n, h - t - b, c, plain(3), false);
+  for (const [o, n, c] of bands(1, r)) side(x + w - r + o, y + t, n, h - t - b, c, plain(1), false);
+}
+
 /** Paints `laid` into `s`, the part `scroll` pixels down the page; the fields as `live` has them. */
 export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pictures, live: Live | null = null): void {
   target(s, 0, 0);
@@ -248,6 +310,9 @@ export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pict
       }
       case "control":
         control(it, y, live);
+        break;
+      case "border":
+        border(it, y);
         break;
       case "field":
         break;
