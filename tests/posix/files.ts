@@ -27,13 +27,14 @@ const BLOCK = 512;
 const FILE_BLOCKS = 16;
 const ENTRY = 32;
 
-class Disk implements BlockDevice {
+export class Disk implements BlockDevice {
   readonly blockSize = BLOCK;
   readonly blocks = 1 + 16 * FILE_BLOCKS;
   readonly data = new Uint8Array(this.blocks * BLOCK);
   reads = 0;
   writes = 0;
   broken = false;
+  onWrite = (): void => {};
   private async later(): Promise<void> {
     for (let i = 0; i < 3; i++) await null;
     if (this.broken) fail("EIO");
@@ -45,6 +46,7 @@ class Disk implements BlockDevice {
   }
   async write(block: number, data: Uint8Array): Promise<void> {
     this.writes++;
+    this.onWrite();
     await this.later();
     this.data.set(data, block * BLOCK);
   }
@@ -196,7 +198,8 @@ async function call(s: FileServer, c: Client, name: string, ...args: unknown[]):
 
 export async function filesTest(memory: Uint8Array): Promise<void> {
   const disk = new Disk();
-  const s = await startFiles({ memory: () => memory, root: null, clock: () => 1000, device: (source) => (source === "disk0" ? disk : null) });
+  const part: BlockDevice = { blockSize: BLOCK, blocks: 8, readOnly: true, read: (block, count) => disk.read(block, count), write: (block, data) => disk.write(block, data), flush: () => disk.flush() };
+  const s = await startFiles({ memory: () => memory, root: null, clock: () => 1000, device: (source) => (source === "disk0" ? disk : source === "disk0p1" ? part : null) });
   const heard: string[] = [];
   const c = s.connect(null, (n) => void heard.push(n.type === "watch" ? `watch ${n.key}` : `${n.type}`));
   const user = s.connect(USER, () => {});
@@ -295,6 +298,48 @@ export async function filesTest(memory: Uint8Array): Promise<void> {
   print(`its frame: ${s.frames.available === free}`);
   await call(s, c, "unmap", o.id);
   print(`and then: ${s.frames.available === free + 1}`);
+
+  // The disk itself, as /dev has it, and a partition of it.
+  {
+    const about = { sectorSize: BLOCK, readOnly: false, partUuid: "", parted: false, description: "", removable: false, disk: "disk0" };
+    const whole = { ...about, name: "disk0", sectors: disk.blocks };
+    const part = { ...about, name: "disk0p1", sectors: 8, readOnly: true };
+    const rewritten: string[] = [];
+    s.devfs!.onWritten = (d) => void rewritten.push(d.name);
+    disk.onWrite = () => s.devfs!.written("disk0", "disk0");
+    s.setDisks([whole, part]);
+    const dev = await names("/dev");
+    const open = async (path: string, flags: number): Promise<number> => unpack((await at("open", path, ROOT, flags, 0)).stat).id;
+    const close = async (id: number): Promise<void> => void (await call(s, c, "release", id, 1));
+    print(`disks: ${dev.includes("disk0 ")}, ${dev.includes("disk0p1")}; mounted: ${await error(open("/dev/disk0", 2))}, ${await error(open("/dev/disk0p1", 2))}`);
+    // (The first two names in the directory.)
+    const named = (b: Uint8Array): string => text(b.filter((_, i) => i % ENTRY < 6)).replaceAll("\0", ".");
+    const raw = async (): Promise<string> => named((await at("load", "/dev/disk0", ROOT, 0, 2 * ENTRY)).data);
+    const before = await raw();
+    await at("rename", "/mnt/long", ROOT, 0, "/mnt/LONG");
+    await call(s, c, "sync");
+    print(`written where it's mounted: ${before}, ${await raw()}`);
+    await at("umount", "/mnt", ROOT);
+    const id = await open("/dev/disk0", 3);
+    print(`written: ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}, ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0p1", {}))}; ${rewritten.length}`);
+    await close(id);
+    // (Nobody waits for it but who mounts it.)
+    await at("save", "/dev/disk0", ROOT, 1, bytes("xx"), 0, 0);
+    print(`mounted then: ${await error(at("mount", "/mnt", ROOT, "slotfs", "disk0", {}))}, ${await names("/mnt")}; ${rewritten.length > 0}, ${named(disk.data.subarray(0, 2 * ENTRY))}`);
+    await at("umount", "/mnt", ROOT);
+    print(`its end: ${await error(at("save", "/dev/disk0", ROOT, disk.blocks * BLOCK, bytes("x"), 0, 0))}, ${await error(at("truncate", "/dev/disk0", ROOT, 0))}`);
+    disk.broken = true;
+    await error(at("save", "/dev/disk0", ROOT, 0, bytes("Lo"), 0, 0));
+    print(`broken: ${await error(call(s, c, "sync"))}`);
+    disk.broken = false;
+    const held = await open("/dev/disk0", 1);
+    s.setDisks([part]);
+    print(`gone: ${await error(load("/dev/disk0"))}, ${await error(call(s, c, "read", held, 0, 10))}, ${(await names("/dev")).includes("disk0 ")}`);
+    await close(held);
+    s.setDisks([whole, part]);
+    print(`back: ${await raw()}`);
+    print(`memory: ${(await at("load", "/dev/zero", ROOT, 0, 5)).data.join("")}, ${(await at("load", "/dev/null", ROOT, 0, 5)).data.length}, ${await error(at("save", "/dev/full", ROOT, 0, bytes("x"), 0, 0))}, ${await error(at("save", "/dev/null", ROOT, 0, bytes("x"), 0, 0))}`);
+  }
 
   print(`names: ${toText(toBytes("naïve ☃ 😀")) === "naïve ☃ 😀"}, ${toBytes(toText("a\xff\xc3(")) === "a\xff\xc3("}, ${join("/a/b", "../c//./d")}`);
 

@@ -7,6 +7,7 @@ import { BLOCK_DONE, DISK } from "../fs/protocol";
 import type { BlockAnswer, BlockRequest, DiskInfo } from "../fs/protocol";
 import { findDisk, onDisk } from "./disk";
 import type { Disk } from "./disk";
+import { rescan } from "./partition";
 
 const info = (d: Disk, gone = false): DiskInfo => ({
   name: d.name, sectorSize: d.sectorSize, sectors: d.sectors, readOnly: d.readOnly, partUuid: d.partition?.uuid ?? "", parted: d.partitions.length > 0,
@@ -43,7 +44,8 @@ async function answer(r: BlockRequest): Promise<void> {
       await d.write(r[3], r[4].length / d.sectorSize, r[4]);
       a = [id, "ok", null];
     } else {
-      await d.flush();
+      if (op === "flush") await d.flush();
+      else await rescan(d);
       a = [id, "ok", null];
     }
   } catch (e) {

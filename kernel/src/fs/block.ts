@@ -555,6 +555,11 @@ export abstract class BlockFile extends RegularFile implements Keeper {
     }
     return n;
   }
+  /** What's here, or on its way, isn't what it's kept as any more (but for what was changed here). */
+  protected refetch(): void {
+    this.coming.clear();
+    this.evict(Infinity);
+  }
   protected override drop(from: number): void {
     for (const p of [...this.coming.keys()]) if (p >= from) this.coming.delete(p);
     super.drop(from);

@@ -106,5 +106,5 @@ export type Device = {
   /** Where it's mounted (null: nowhere). */
   mounted: string | null;
 };
-export type BlockRequest = [number, string, "read", number, number] | [number, string, "write", number, Uint8Array] | [number, string, "flush"];
+export type BlockRequest = [number, string, "read", number, number] | [number, string, "write", number, Uint8Array] | [number, string, "flush" | "rescan"];
 export type BlockAnswer = [number, "ok", Uint8Array | null] | [number, "error", string];

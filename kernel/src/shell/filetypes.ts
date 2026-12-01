@@ -1,7 +1,7 @@
 // What files are, as people see them: by their types, and their names' endings.
 import type { Entry } from "../fs/client";
 import { extension } from "../fs/names";
-import { DEVICE_FILE, FILE, FOLDER, PICTURE_FILE, PROGRAM_FILE, SCRIPT_FILE, SOUND_FILE, TEXT_FILE, VIDEO_FILE, linked } from "./art";
+import { DEVICE_FILE, DISK, FILE, FOLDER, PICTURE_FILE, PROGRAM_FILE, SCRIPT_FILE, SOUND_FILE, TEXT_FILE, VIDEO_FILE, linked } from "./art";
 import type { Art } from "./art";
 
 export type Kind = "folder" | "text" | "picture" | "video" | "sound" | "program" | "file" | "other" | "broken";
@@ -42,7 +42,7 @@ export function kindOf(e: Seen): Kind {
 const ART: Record<Kind, Art> = { folder: FOLDER, text: TEXT_FILE, picture: PICTURE_FILE, video: VIDEO_FILE, sound: SOUND_FILE, program: PROGRAM_FILE, file: FILE, other: DEVICE_FILE, broken: FILE };
 export function artOf(e: Seen): Art {
   const kind = kindOf(e);
-  const a = kind === "program" && extension(e.name) in TEXTS ? SCRIPT_FILE : ART[kind];
+  const a = kind === "program" && extension(e.name) in TEXTS ? SCRIPT_FILE : kind === "other" && (reached(e) & S_IFMT) === 0o060000 ? DISK : ART[kind];
   return isLinkEntry(e) ? linked(a) : a;
 }
 

@@ -288,7 +288,7 @@ terminal: /home/user
 terminal: user@tsos:~$ mount
 terminal: $ mount
 terminal: /dev/sda2 on / type ext2 (rw)
-terminal: tmpfs on /dev type tmpfs (rw,nosuid)
+terminal: devfs on /dev type devfs (rw,nosuid)
 terminal: fdescfs on /dev/fd type fdescfs (ro)
 terminal: tmpfs on /tmp type tmpfs (rw)
 terminal: tmpfs on /run type tmpfs (rw,nosuid)

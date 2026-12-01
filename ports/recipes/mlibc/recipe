@@ -2,7 +2,7 @@
 
 skip_pkg_check=yes
 version=7.0.0git
-revision=9
+revision=10
 git_url="https://github.com/managarm/mlibc.git"
 commit=051023ec1262b809e0cc0422283d55f58bc083e5
 hostdeps="bootstrap-gcc pkg-config"

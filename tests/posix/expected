@@ -10,6 +10,75 @@ wrote: 11
 wrote: 22
 wrote: 33
 ended with 0
+--- devices (interpreted)
+stat: 0
+block device: 1
+mode: 384
+has a number: 1
+end: 131584
+all of it: 131584
+as it is: 1
+part of it: 1000
+as it is: 1
+after it: 0
+written: 5
+written at the end: 4
+after it: -28
+longer: -22
+shorter: -22
+read again: 1
+DIOCGSECTORSIZE: 0
+a sector: 512
+DIOCGMEDIASIZE: 0
+of it: 131584
+DIOCGFLUSH: 0
+something else: -25
+to nowhere: -14
+no file: -9
+a terminal: -25
+mapped: 1
+msync: 0
+read: 77
+mount while it's written: -16
+mount: 0
+mount again: -16
+written while it's mounted: -16
+its first byte: 0
+a file on it: 11
+unmount while it's open: -16
+unmount: 0
+unmount again: -22
+note: note's text
+cleared: 512
+as a directory: -20
+run: -13
+/dev/full written: -28
+read: 2
+zeros: 1
+/dev/zero: 1
+/dev/null: 1
+ioctl: -25
+/dev/ptmx: 1
+typed: 5
+read: 5
+tmpfs: 0
+its mode: 488
+set-ID bits count: 0
+a directory in use: -16
+on itself: 0
+read-only: 0
+a file there: -30
+unmount: 0
+a flag nobody knows: -22
+no such type: -19
+nowhere: -2
+from nowhere: -14
+no such disk: -19
+with a flag: -22
+a user's: -1
+a user's: -1
+a user's disk: -13
+ended with 0
 --- process (interpreted)
 waited: 0
 child: 1
@@ -322,6 +391,75 @@ wrote: 11
 wrote: 22
 wrote: 33
 ended with 0
+--- devices (jit)
+stat: 0
+block device: 1
+mode: 384
+has a number: 1
+end: 131584
+all of it: 131584
+as it is: 1
+part of it: 1000
+as it is: 1
+after it: 0
+written: 5
+written at the end: 4
+after it: -28
+longer: -22
+shorter: -22
+read again: 1
+DIOCGSECTORSIZE: 0
+a sector: 512
+DIOCGMEDIASIZE: 0
+of it: 131584
+DIOCGFLUSH: 0
+something else: -25
+to nowhere: -14
+no file: -9
+a terminal: -25
+mapped: 1
+msync: 0
+read: 77
+mount while it's written: -16
+mount: 0
+mount again: -16
+written while it's mounted: -16
+its first byte: 0
+a file on it: 11
+unmount while it's open: -16
+unmount: 0
+unmount again: -22
+note: note's text
+cleared: 512
+as a directory: -20
+run: -13
+/dev/full written: -28
+read: 2
+zeros: 1
+/dev/zero: 1
+/dev/null: 1
+ioctl: -25
+/dev/ptmx: 1
+typed: 5
+read: 5
+tmpfs: 0
+its mode: 488
+set-ID bits count: 0
+a directory in use: -16
+on itself: 0
+read-only: 0
+a file there: -30
+unmount: 0
+a flag nobody knows: -22
+no such type: -19
+nowhere: -2
+from nowhere: -14
+no such disk: -19
+with a flag: -22
+a user's: -1
+a user's: -1
+a user's disk: -13
+ended with 0
 --- process (jit)
 waited: 0
 child: 1
@@ -623,7 +761,7 @@ desktop: closed
 desktop: closed
 ended with 0
 --- files
-/ tmpfs, /dev tmpfs, /dev/fd fdescfs, /tmp tmpfs, /run tmpfs
+/ tmpfs, /dev devfs, /dev/fd fdescfs, /tmp tmpfs, /run tmpfs
 mount: EPERM, ENODEV, ENODEV, done
 long note: true, one two
 written: true, true
@@ -647,6 +785,15 @@ heard: watch 7, watch 7
 mapped: 1, o; unlinked: true
 its frame: true
 and then: true
+disks: true, true; mounted: EBUSY, EROFS
+written where it's mounted: long..note.., ......LONG..
+written: EBUSY, EBUSY; 0
+mounted then: done, LONG; true, .xx...LONG..
+its end: ENOSPC, EINVAL
+broken: EIO
+gone: ENOENT, ENXIO, false
+back: .xx...LONG..
+memory: 00000, 0, ENOSPC, done
 names: true, true, /a/c/d
 passwords: true, false, true
 6BQGAjRNENRhi5dyFmCZVY3.EOdIlyiYXV/xGwknHuddr2npjVylKiiUX3.9hktANmqQ7mB5UV79urHhRXxpt0

@@ -20,11 +20,16 @@ export class DiskError extends Error {}
 
 /** What's on each, as far as it was looked for. */
 const found = new Map<string, Promise<Contents | null>>();
-/** Called when there's another disk, or one less. */
+/** Called when there's another disk, or one less, or other things on one; and when one is written. */
 let onNews: () => void = () => {};
+let onWrite: (name: string, disk: string) => void = () => {};
 export function whenDisks(f: () => void): void {
   onNews = f;
 }
+export function whenWritten(f: (name: string, disk: string) => void): void {
+  onWrite = f;
+}
+export const allDisks = (): DiskInfo[] => [...disks.values()];
 
 /** What that agent said of a disk. */
 export function diskNews(d: DiskInfo): void {
@@ -33,6 +38,12 @@ export function diskNews(d: DiskInfo): void {
   if (d.gone) disks.delete(d.name);
   else disks.set(d.name, d);
   onNews();
+}
+/** Something else may be on a disk, which nobody writes any more: its table is read again, and what's on it looked for. */
+export function rewritten(d: DiskInfo): void {
+  for (const o of disks.values()) if (o.disk === d.disk) found.delete(o.name);
+  if (d.name === d.disk) ask([nextId++, d.name, "rescan"]).then(onNews, onNews);
+  else onNews();
 }
 /** What's on a disk (which is looked at once). */
 function contents(d: DiskInfo): Promise<Contents | null> {
@@ -98,7 +109,10 @@ export function diskDevice(source: string): BlockDevice | null {
     blocks: d.sectors,
     readOnly: d.readOnly,
     read: async (block, count) => (await ask([nextId++, name, "read", block, count]))!,
-    write: async (block, data) => void (await ask([nextId++, name, "write", block, data])),
+    write: (block, data) => {
+      onWrite(name, d.disk);
+      return ask([nextId++, name, "write", block, data]).then(() => {});
+    },
     flush: async () => void (await ask([nextId++, name, "flush"])),
   };
   devices.set(name, dev);

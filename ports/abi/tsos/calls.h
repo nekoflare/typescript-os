@@ -92,6 +92,9 @@
 #define TSOS_CALL_chdir 97
 #define TSOS_CALL_getcwd 98
 #define TSOS_CALL_available 99
+#define TSOS_CALL_ioctl 100
+#define TSOS_CALL_mount 101
+#define TSOS_CALL_unmount 102
 #define TSOS_CALL_tcgetattr 104
 #define TSOS_CALL_tcsetattr 105
 #define TSOS_CALL_tcflow 106

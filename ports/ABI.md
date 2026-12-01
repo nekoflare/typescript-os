@@ -8,14 +8,14 @@ reach the kernel only by `ecall`. mlibc (`ports/recipes/mlibc`, sysdeps
 below. The target is `riscv64-tsos-mlibc`; the preprocessor defines
 `__tsos__`.
 
-The interface is POSIX's (POSIX.1-2024), not Linux's or anyone else's: a call
-is a POSIX function or what one is made of, and what POSIX has no function for
-isn't there unless something needs it. The numbers are our own, and all of
-them, with the structures, are in one place, `kernel/src/posix/abi.ts`, which
-the kernel uses as it is. `node tools/abi.mjs` in `kernel/` makes `ports/abi/`
-from it: the headers mlibc is built with and installs (`abi-bits/`, `asm/`,
-`tsos/calls.h`), and `tsos/abi.h`, everything at once for programs without a
-libc (`tests/posix/`). Changing anything there needs mlibc rebuilt and, if it's
+The interface is POSIX's (POSIX.1-2024), not Linux's: a call is a POSIX function
+or what one is made of, and what POSIX has no function for isn't there unless
+something needs it; then it's as the BSDs have it, where they do. The numbers
+are our own, and all of them, with the structures, are in one place,
+`kernel/src/posix/abi.ts`, which the kernel uses as it is. `node tools/abi.mjs`
+in `kernel/` makes `ports/abi/` from it: the headers mlibc is built with and
+installs (`abi-bits/`, `asm/`, `sys/`, `tsos/calls.h`), and `tsos/abi.h`, nearly
+everything at once for programs without a libc (`tests/posix/`). Changing anything there needs mlibc rebuilt and, if it's
 a constant or a structure, everything else (`jinx revbump mlibc`).
 
 ## The machine
@@ -71,10 +71,21 @@ POSIX makes of it. What's behind some of them:
   processes) aren't POSIX's. `<tsos/system.h>` declares functions for the last
   two and `power`.
 
-There is no ioctl, brk, clone, futex, epoll, memfd, netlink or getrandom, and no
-/proc or /sys. mlibc's `ioctl()` does what programs use it for where there are
-POSIX functions (`TIOCGWINSZ` and the like, `FIONREAD`, `FIONBIO`), its `flock()`
-locks the file as `F_OFD_SETLK` does, and its `getifaddrs()` asks `interfaces`.
+There is no brk, clone, futex, epoll, memfd, netlink or getrandom, and no /proc or
+/sys. mlibc's `flock()` locks the file as `F_OFD_SETLK` does, and its
+`getifaddrs()` asks `interfaces`.
+
+As the BSDs have them:
+
+- `ioctl(fd, request, argument)` is for devices (below). The request says which
+  way the argument goes and how big it is, as `<sys/ioccom.h>` puts it together,
+  so the kernel copies it before and after without knowing what it is. What there
+  are POSIX functions for (`TIOCGWINSZ` and the like, `FIONREAD`, `FIONBIO`) is
+  mlibc's `ioctl()` by those, with numbers of their own.
+- `mount(type, directory, flags, data)` and `unmount(directory, flags)` are
+  `<sys/mount.h>`'s. The flags are `MNT_RDONLY`, `MNT_NOSUID` and `MNT_NODEV`;
+  `data` is a `struct mount_args` whatever the type: what's mounted, and the type's
+  options as text. Only root mounts, and what's in use isn't unmounted (EBUSY).
 
 ## Signals
 
@@ -90,8 +101,17 @@ changed it. In `uc_mcontext`, the program counter has x0's place.
 
 ## Files
 
-`/dev` has null, zero, random, urandom, console, tty, fd (with stdin, stdout and
-stderr) and pts. Terminals are made with `posix_openpt` only.
+`/dev` has null, zero, full, random, urandom, console, tty, ptmx (which is
+`posix_openpt`), fd (with stdin, stdout and stderr), pts, and:
+
+- the disks, partitions and CD drives there are, as block devices (`sda`, `sda1`,
+  `sr0`; root's), as they come and go. They're read, written and mapped at any
+  offset, and end where the disk does: a write there is ENOSPC, and O_TRUNC does
+  nothing. One that's mounted, or overlaps what is, isn't opened for writing
+  (EBUSY), nor mounted while it's open for that. When the last who wrote to one
+  has closed it, it's written back, and its partition table read again. `fsync`
+  makes sure it's there. `<sys/disk.h>` has FreeBSD's `DIOCGSECTORSIZE`,
+  `DIOCGMEDIASIZE` and `DIOCGFLUSH`.
 
 Sockets are AF_UNIX (streams, datagrams, sequenced packets) and AF_INET (TCP and
 UDP: no IPv6, raw sockets or multicast). 127.0.0.0/8 and the machine's own

@@ -1,15 +1,15 @@
 // Runs programs (those the file NAMES lists, all in the current directory)
 // in the POSIX kernel on Linux, interpreted and by the JIT, and prints what
 // they print and how they end. compiler/tests/posix.rs builds and runs it.
-import { execCall, execMemory, execSync, imageFile, print, rawMemory, timeNow, wallClock } from "jsos:intrinsics";
+import { execCall, execMemory, execSync, imageFile, print, rawMemory, runMicrotasks, timeNow, wallClock } from "jsos:intrinsics";
 import { startFiles } from "../../kernel/src/fs/boot";
 import { create } from "../../kernel/src/fs/vfs";
 import { ROOT, S_IFREG } from "../../kernel/src/fs/vnode";
 import { Posix } from "../../kernel/src/posix/kernel";
-import { LocalPort } from "../../kernel/src/posix/port";
+import { LocalPort } from "../../kernel/src/posix/localport";
 import { DISPLAY, Server, runtimeDirectory } from "../../kernel/src/wayland/server";
 import { Desktop } from "./desktop";
-import { filesTest } from "./files";
+import { Disk, filesTest } from "./files";
 import { Jit } from "../../kernel/src/riscv/jit";
 import { A64 } from "../../kernel/src/riscv/jit-a64";
 import { X64 } from "../../kernel/src/riscv/jit-x64";
@@ -21,7 +21,12 @@ async function run(how: string): Promise<void> {
   const logged: string[] = [];
   let jit: Jit | null = null;
   const memory = rawMemory(64 << 20)!;
-  const files = await startFiles({ memory: () => memory.bytes, root: null, clock: wallClock });
+  // (A disk, which has some of everything on it, but for where a filesystem would begin.)
+  const disk = new Disk();
+  for (let i = disk.blockSize; i < disk.data.length; i++) disk.data[i] = i * 7 + (i >> 9);
+  const files = await startFiles({ memory: () => memory.bytes, root: null, clock: wallClock, device: (source) => (source.replace("/dev/", "") === "sda" ? disk : null) });
+  disk.onWrite = () => files.devfs!.written("sda", "sda");
+  files.setDisks([{ name: "sda", sectorSize: disk.blockSize, sectors: disk.blocks, readOnly: false, partUuid: "", parted: false, description: "a disk", removable: false, disk: "sda" }]);
   const posix = new Posix({
     now: timeNow,
     wallClock,
@@ -56,6 +61,7 @@ async function run(how: string): Promise<void> {
     let out = "";
     while (p.status === null && timeNow() < end) {
       posix.kernel.step(10);
+      runMicrotasks();
       for (const c of tty.takeOutput(1 << 20)) if (c !== 13) out += String.fromCharCode(c);
     }
     print(`--- ${name} (${how})`);

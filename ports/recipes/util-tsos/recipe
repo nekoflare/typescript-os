@@ -1,0 +1,21 @@
+#! /bin/sh
+
+skip_pkg_check=yes
+version=0.0
+revision=1
+source_dir="util-tsos"
+hostdeps="gcc pkg-config"
+deps="core-libs"
+
+build() {
+    for program in mount umount; do
+        ${OS_TRIPLET}-gcc ${TARGET_CFLAGS} "${source_dir}/${program}.c" -o ${program} ${TARGET_LDFLAGS}
+    done
+}
+
+package() {
+    install -d "${dest_dir}${prefix}"/bin
+    install mount umount "${dest_dir}${prefix}"/bin/
+
+    post_package_strip
+}

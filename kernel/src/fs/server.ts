@@ -12,10 +12,12 @@
 // others change such a file.
 import { fail } from "./errors";
 import type { Frames } from "./frames";
+import { DevFs, DiskFile } from "./devfs";
+import { readMemory, writeMemory } from "./devices";
 import { makeFileSystem } from "./driver";
 import type { BlockDevice, Options } from "./driver";
 import { OPEN_CREATE, OPEN_DIRECTORY, OPEN_EXCLUSIVE, OPEN_EXEC, OPEN_NOFOLLOW, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, TIME_NOW, TIME_OMIT } from "./protocol";
-import type { Device, Entries, Listing, MountInfo, Notice, Opened, PackedStat, Space } from "./protocol";
+import type { Device, DiskInfo, Entries, Listing, MountInfo, Notice, Opened, PackedStat, Space } from "./protocol";
 import { MountTable, create, forCreation, link, list, makeDirectories, mayAdd, parentOf, pathOf, rename, resolve, throughMounts, unlink, walk } from "./vfs";
 import type { Walker } from "./vfs";
 import {
@@ -51,6 +53,8 @@ export function pack(n: Vnode): PackedStat {
 
 export class FileServer {
   readonly mounts: MountTable;
+  /** /dev, once it's there. */
+  devfs: DevFs | null = null;
   /** Vnodes clients hold or have mapped, by their ids. */
   private readonly vnodes = new Map<number, Vnode>();
   private readonly clients: Client[] = [];
@@ -68,6 +72,8 @@ export class FileServer {
       devices?: (() => Promise<Omit<Device, "mounted">[]>) | undefined;
       /** What the root is. */
       source?: string | undefined;
+      /** What random bytes are from. */
+      random?: ((out: Uint8Array) => void) | undefined;
     } = {},
   ) {
     this.mounts = new MountTable(root, on.source);
@@ -166,7 +172,7 @@ export class FileServer {
   /** Opens what a path names, as OPEN_* say; the caller then holds it. */
   open(c: Client, root: number, at: number, path: string, who: Credentials, flags: number, mode: number): Opened {
     const { node, made, where } = this.lookup(root, at, path, who, flags, mode);
-    if (flags & OPEN_TRUNCATE && !made && node instanceof RegularFile) {
+    if (flags & OPEN_TRUNCATE && !made && node.type === S_IFREG && node instanceof RegularFile) {
       node.truncate(0);
       this.changed(c, node);
     }
@@ -202,12 +208,14 @@ export class FileServer {
     if (making && flags & OPEN_EXCLUSIVE) fail("EEXIST");
     if (node instanceof Symlink) fail("ELOOP");
     if ((node.type === S_IFCHR || node.type === S_IFBLK) && node.fs.mount?.noDev) fail("EACCES");
+    if (node.type === S_IFBLK && !(node instanceof DiskFile)) fail("ENXIO");
     if (flags & OPEN_DIRECTORY && !(node instanceof Directory)) fail("ENOTDIR");
     if (flags & OPEN_EXEC) node.check(who, X_OK);
     else {
       if (node instanceof Directory && (flags & OPEN_WRITE || making)) fail("EISDIR");
       node.check(who, (flags & OPEN_READ ? R_OK : 0) | (flags & (OPEN_WRITE | OPEN_TRUNCATE) ? W_OK : 0));
       if (flags & (OPEN_WRITE | OPEN_TRUNCATE) && node.type !== S_IFCHR) this.writable(node);
+      if (flags & OPEN_WRITE && node instanceof DiskFile) node.claim(this.mounts.mounts);
     }
     return { node, made, where };
   }
@@ -273,6 +281,11 @@ export class FileServer {
     for (let i = 0; i < mine.length; i++) this.lentTo[mine[i]] = 0;
     this.frames.giveAll(mine);
   }
+  /** How big a disk's sectors are. */
+  sectorSize(_c: Client, id: number): number {
+    const n = this.vnode(id);
+    return n instanceof DiskFile ? n.device.blockSize : fail("EINVAL");
+  }
   /** The path of a directory that's held. */
   path(_c: Client, id: number, root: number): string {
     return pathOf(this.directory(id), this.directory(root));
@@ -307,11 +320,19 @@ export class FileServer {
       }),
     };
   }
+  /** What a device of memory's gives. */
+  private memory(n: Vnode, out: Uint8Array): Uint8Array {
+    if (n.fs.mount?.noDev) fail("EACCES");
+    const { random } = this.on;
+    const got = readMemory(n.rdev, out, random ?? (() => fail("ENXIO")));
+    return got === undefined ? fail("ENXIO") : out.subarray(0, got);
+  }
   /** What's at `pos` in a file, and how long that is. */
   load(_c: Client, root: number, at: number, path: string, who: Credentials, pos: number, length: number): { data: Uint8Array; size: number } {
     const n = this.place(root, at, path, who, true);
     if (n instanceof Directory) fail("EISDIR");
     n.check(who, R_OK);
+    if (n.type === S_IFCHR) return { data: this.memory(n, new Uint8Array(Math.max(0, Math.min(length, IO_MAX)))), size: 0 };
     if (!(n instanceof RegularFile)) return fail("ENXIO");
     const data = new Uint8Array(Math.max(0, Math.min(length, IO_MAX, n.size - pos)));
     const got = n.read(data, pos);
@@ -321,8 +342,12 @@ export class FileServer {
   /** Writes a file at `pos` (-1: at its end), opened as OPEN_* say: how much of it there was room for, so far. */
   save(c: Client, root: number, at: number, path: string, who: Credentials, pos: number, data: Uint8Array, flags: number, mode: number): number {
     const { node: n, made } = this.lookup(root, at, path, who, flags | OPEN_WRITE, mode);
+    if (n.type === S_IFCHR) {
+      const took = writeMemory(n.rdev, data) ?? fail("ENXIO");
+      return took < 0 ? fail("ENOSPC") : took;
+    }
     if (!(n instanceof RegularFile)) return fail("ENXIO");
-    if (flags & OPEN_TRUNCATE && !made) n.truncate(0);
+    if (flags & OPEN_TRUNCATE && !made && n.type === S_IFREG) n.truncate(0);
     const done = n.write(data, pos < 0 ? n.size : pos, who.uid === 0);
     this.changed(c, n);
     return done;
@@ -456,6 +481,7 @@ export class FileServer {
     const device = this.on.device?.(source) ?? null;
     if (device !== null && !source.startsWith("/dev/")) source = `/dev/${source}`;
     if (device !== null && this.mounts.mounts.some((m) => m.source === source)) fail("EBUSY");
+    if (device !== null) this.devfs?.find(source.slice("/dev/".length))?.settle();
     const fs = makeFileSystem(type, device, own, this.frames);
     this.mounts.mount(fs, on, { source, readOnly: ro !== undefined, noSuid: nosuid !== undefined, noDev: nodev !== undefined });
     on.notify();
@@ -490,6 +516,11 @@ export class FileServer {
       const m = this.mounts.mounts.find((x) => x.source === `/dev/${d.name}`);
       return { ...d, mounted: m === undefined ? null : this.mounts.path(m) };
     });
+  }
+  /** These are the disks there are: /dev has them. */
+  setDisks(disks: readonly DiskInfo[]): void {
+    this.devfs?.update(disks, (name) => this.on.device?.(name) ?? null);
+    this.devicesChanged();
   }
   private readonly deviceWatchers = new Set<() => void>();
   /** There's another, or one less, or one was mounted or unmounted. */
@@ -531,7 +562,7 @@ const groupIn = (dir: Directory, who: Credentials): number => (dir.mode & S_ISGI
 export type CallName = {
   [K in keyof FileServer]: FileServer[K] extends (c: Client, ...args: never[]) => unknown ? K : never;
 }[keyof FileServer];
-const TRUSTED = ["release", "unmap", "open", "list", "read", "write", "allocate", "pages", "touched", "lend", "give", "path", "end"] as const;
+const TRUSTED = ["release", "unmap", "open", "list", "read", "write", "allocate", "pages", "touched", "lend", "give", "path", "sectorSize", "end"] as const;
 const PLACES = [
   "stat", "entries", "load", "save", "truncate", "readlink", "realpath", "mkdir", "mkdirs", "mknod", "symlink", "link", "unlink", "rename", "chmod", "chown", "utimes", "access", "space", "mount", "umount", "watch",
 ] as const;

@@ -1,4 +1,5 @@
 // Every filesystem driver.
+import "./devfs";
 import "./fdescfs";
 import "./tmpfs";
 import "./ext2/ext2";

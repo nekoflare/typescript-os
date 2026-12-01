@@ -1,14 +1,13 @@
 // System calls on files and directories.
 import type { Cpu } from "../riscv/cpu";
 import { PAGE } from "../riscv/pool";
-import { AT, DIRENT, FCNTL, FD, POLLFD, SEEK, ST, STAT, STATVFS, TIME_NOW, TIME_OMIT } from "./abi";
+import { AT, DIRENT, FCNTL, FD, IOC, IOCPARM_MASK, MNT, MOUNT_ARGS, POLLFD, SEEK, ST, STAT, STATVFS, TIME_NOW, TIME_OMIT } from "./abi";
 import { MAX_IO, at, fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, long, newFd, newFds, onPath, onTarget, readPath, readableFile, scatterBytes, ulong, wait, withNames, writableFile } from "./calls";
 import type { InFiles, InMemory, Iovec } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import { fcntlLock } from "./locks";
-import { FileNode, FileOpen, Node } from "./nodes";
-import { errnoOf } from "./port";
+import { FileNode, FileOpen, Node, sync } from "./nodes";
 import { makePipe } from "./pipe";
 import { OPEN_CREATE, OPEN_DIRECTORY, OPEN_EXCLUSIVE, OPEN_EXEC, OPEN_NOFOLLOW, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, unpack } from "../fs/protocol";
 import type { Opened, Space, Stat } from "../fs/protocol";
@@ -356,13 +355,34 @@ function restoreMask(t: Thread): void {
 const seekable = (f: OpenFile): OpenFile => (f.seekable ? f : fail(E.ESPIPE));
 const offset = (c: Cpu, i: number): number => (long(c, i) < 0 ? fail(E.EINVAL) : long(c, i));
 
-/** Everything there is to write goes to where it's kept: what's waited for is the whole of it. */
-export function sync(t: Thread): number {
-  if (t.call.synced === undefined) {
-    t.call.synced = "";
-    t.kernel.nodes.call("sync");
+/** What a device is asked, whose argument goes as the request says. */
+function ioctl(t: Thread, f: OpenFile, request: number, at: number): number {
+  const data = new Uint8Array((request >>> 16) & IOCPARM_MASK);
+  if (request & IOC.IOC_IN) data.set(t.readBytes(at, data.length));
+  const r = f.control(t, request, data);
+  if (request & IOC.IOC_OUT) t.writeBytes(at, data);
+  return r;
+}
+
+/** Mounts a filesystem, as the BSDs' mount() does. */
+function mount(t: Thread, type: string, path: string, flags: number, at: number): number {
+  if (flags & ~(MNT.MNT_RDONLY | MNT.MNT_NOSUID | MNT.MNT_NODEV)) fail(E.EINVAL);
+  let source = type;
+  const options: Record<string, string> = {};
+  if (at !== 0) {
+    const b = t.readBytes(at, MOUNT_ARGS.size);
+    const string = (name: "fspec" | "options"): string => (MOUNT_ARGS.get(b, name) === 0 ? "" : t.readString(MOUNT_ARGS.get(b, name)));
+    source = string("fspec") || type;
+    for (const o of string("options").split(",")) {
+      const equals = o.indexOf("=");
+      if (o !== "") options[equals < 0 ? o : o.slice(0, equals)] = equals < 0 ? "" : o.slice(equals + 1);
+    }
   }
-  return t.call.synced === "" ? 0 : fail(errnoOf(t.call.synced));
+  if (flags & MNT.MNT_RDONLY) options.ro = "";
+  if (flags & MNT.MNT_NOSUID) options.nosuid = "";
+  if (flags & MNT.MNT_NODEV) options.nodev = "";
+  withNames(() => t.kernel.nodes.call("mount", t.proc.root.id, t.proc.cwd.id, path, t.proc.who, type, source, options));
+  return 0;
 }
 
 export function fileCalls(k: Kernel): void {
@@ -522,6 +542,16 @@ export function fileCalls(k: Kernel): void {
         (i) => i.space(),
       );
       t.writeBytes(ulong(c, 2), statvfsBytes(s));
+      return 0;
+    },
+    ioctl: (t, c) => ioctl(t, fileOf(t, int(c, 0)), int(c, 1) >>> 0, ulong(c, 2)),
+    mount: (t, c) => mount(t, t.readString(ulong(c, 0)), readPath(t, ulong(c, 1)), int(c, 2), ulong(c, 3)),
+    unmount: (t, c) => {
+      if (int(c, 1) !== 0) fail(E.EINVAL);
+      const path = readPath(t, ulong(c, 0));
+      // (What nobody uses any more isn't in the way.)
+      k.nodes.letGo();
+      withNames(() => k.nodes.call("umount", t.proc.root.id, t.proc.cwd.id, path, t.proc.who));
       return 0;
     },
     sync: (t, c) => {

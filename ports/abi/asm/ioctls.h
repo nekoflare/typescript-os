@@ -1,4 +1,4 @@
-/* Made by kernel/tools/abi.mjs. ioctl() is no system call: the libc knows these, for programs that use no POSIX function for them. */
+/* Made by kernel/tools/abi.mjs. These the libc knows, for programs that use no POSIX function for them. */
 #ifndef _ASM_IOCTLS_H
 #define _ASM_IOCTLS_H
 

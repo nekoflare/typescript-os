@@ -102,6 +102,10 @@ class TmpDirectory extends Directory {
     this.mtime = this.ctime = now();
   }
 
+  /** Has an entry from now on. */
+  adopt(name: string, node: Vnode): void {
+    this.put(name, node);
+  }
   /** Everything in it goes. */
   empty(): void {
     for (const [name, node] of [...this.names]) {
@@ -153,8 +157,8 @@ export class Tmpfs extends FileSystem {
   /** Names in its directories. */
   names = 0;
   readonly root: TmpDirectory;
-  constructor(frames: Frames, mode: number) {
-    super("tmpfs", frames);
+  constructor(frames: Frames, mode: number, type = "tmpfs") {
+    super(type, frames);
     this.root = new TmpDirectory(this, mode, 0, 0);
   }
   override space(): ReturnType<FileSystem["space"]> {

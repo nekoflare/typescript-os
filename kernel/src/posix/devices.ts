@@ -1,7 +1,7 @@
-// What's behind device nodes: memory's, the console, the terminals (tty.ts). The nodes are
-// the filesystem's (fs/devices.ts).
-import { CONSOLE, NULL, PTS, RANDOM, TTY, URANDOM, ZERO, major, minor } from "../fs/devices";
-import { ENXIO, fail } from "./errno";
+// What's behind character devices' nodes: memory (fs/devices.ts), the console, the
+// terminals (tty.ts).
+import { CONSOLE, MASTER, MEMORY, PTS, TTY, major, minor, readMemory, writeMemory } from "../fs/devices";
+import { ENOSPC, ENXIO, fail } from "./errno";
 import type { Kernel, Thread } from "./process";
 import { openControlling, openSlave } from "./tty";
 import type { Ptys } from "./tty";
@@ -38,16 +38,8 @@ export type OpenDevice = (node: Inode & { rdev: number }, t: Thread | null, flag
 
 /** Opens devices by their numbers. */
 export function devices(k: Kernel, ptys: Ptys): OpenDevice {
-  const zero = (out: Uint8Array): number => {
-    out.fill(0);
-    return out.length;
-  };
-  const random = (out: Uint8Array): number => {
-    k.host.random(out);
-    return out.length;
-  };
   const nothing = (): number => 0;
-  const all = (d: Uint8Array): number => d.length;
+  const random = (out: Uint8Array): void => k.host.random(out);
   const log = (d: Uint8Array): number => {
     let s = "";
     for (let i = 0; i < d.length; i++) s += String.fromCharCode(d[i]);
@@ -57,18 +49,17 @@ export function devices(k: Kernel, ptys: Ptys): OpenDevice {
   return (node, t, flags) => {
     const { rdev } = node;
     switch (rdev) {
-      case NULL:
-        return new DeviceOpen(node, flags, nothing, all);
-      case ZERO:
-        return new DeviceOpen(node, flags, zero, all);
-      case RANDOM:
-      case URANDOM:
-        return new DeviceOpen(node, flags, random, all);
       case CONSOLE:
         return new DeviceOpen(node, flags, nothing, log);
       case TTY:
         return openControlling(t, flags, ptys);
+      case MASTER:
+        return t === null ? fail(ENXIO) : ptys.openMaster(t, flags);
     }
+    if (major(rdev) === MEMORY) return new DeviceOpen(node, flags, (out) => readMemory(rdev, out, random) ?? fail(ENXIO), (d) => {
+        const took = writeMemory(rdev, d) ?? fail(ENXIO);
+        return took < 0 ? fail(ENOSPC) : took;
+      });
     const tty = major(rdev) === PTS ? ptys.ttys.get(minor(rdev)) : undefined;
     return tty === undefined ? fail(ENXIO) : openSlave(node, t, flags, tty);
   };

@@ -1,14 +1,9 @@
 // How this kernel asks the filesystem (fs/server.ts): by calls that are waited for (or,
 // where they'd have to wait for a disk, aren't: Later), and by what's only said, which
 // goes with the next call. Errors are the filesystem's, as this kernel's error numbers.
-import { deserialize, serialize } from "../clone";
-import { MESSAGES, codeOf } from "../fs/errors";
-import type { Code } from "../fs/errors";
+import { MESSAGES } from "../fs/errors";
 import type { Answer, Notice } from "../fs/protocol";
-import { perform } from "../fs/server";
 import type { CallName, Client, FileServer } from "../fs/server";
-import { AtPortal } from "../fs/vfs";
-import { Wait } from "../fs/vnode";
 import type { HostMemory } from "../riscv/pool";
 import { ERRNO } from "./abi";
 import { fail } from "./errno";
@@ -102,39 +97,5 @@ export abstract class QueuedPort implements FilePort {
     const calls = this.waiting;
     this.waiting = [];
     return calls;
-  }
-}
-
-/** A filesystem in this agent (where the kernel runs by itself: tests), asked as by messages. */
-export class LocalPort extends QueuedPort {
-  private readonly client: Client;
-
-  constructor(
-    readonly server: FileServer,
-    memory: HostMemory,
-  ) {
-    super(memory);
-    this.client = server.connect(null, (n) => this.onNotice(n));
-  }
-  protected override ask(calls: unknown[][], _now: boolean): Answer {
-    let answer: Answer = ["ok", undefined];
-    for (const [name, ...args] of deserialize(serialize(calls)) as [string, ...unknown[]][]) answer = this.perform(name, args);
-    return deserialize(serialize(answer)) as Answer;
-  }
-  protected override say(calls: unknown[][]): void {
-    this.ask(calls, false);
-  }
-  private perform(name: string, args: unknown[]): Answer {
-    try {
-      const r = perform(this.server, this.client, name, args);
-      return ["ok", r instanceof Promise ? undefined : r];
-    } catch (e) {
-      // (Nothing that would have to be waited for is mounted here.)
-      if (e instanceof Wait) return ["error", "EIO", ""];
-      if (e instanceof AtPortal) return ["portal", e.portal, e.rest];
-      const code: Code = codeOf(e);
-      if (code === "EIO") throw e;
-      return ["error", code, ""];
-    }
   }
 }

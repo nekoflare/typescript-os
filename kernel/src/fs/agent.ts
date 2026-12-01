@@ -11,7 +11,7 @@ import { startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
 import { PAGE } from "./frames";
 import type { Supply } from "./frames";
-import { diskAnswer, diskDevice, diskNews, findDisk, listDevices, whenDisks } from "./disks";
+import { allDisks, diskAnswer, diskDevice, diskNews, findDisk, listDevices, rewritten, whenDisks, whenWritten } from "./disks";
 import { ANSWER, ATTACH, BLOCK_DONE, BOOT, CALL, DETACH, DISK, NOTICE, READY, REQUEST, RESPONSE, TELL, TRY } from "./protocol";
 import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
 import { perform } from "./server";
@@ -65,7 +65,10 @@ async function rootDisk(root: string): Promise<Awaited<ReturnType<typeof findDis
 }
 /** Starts, with the root on what `root` says. */
 async function boot(root: string | null): Promise<void> {
-  const common = { memory, clock: wallClock, files: pictures, device: diskDevice, devices: listDevices };
+  const random = (b: Uint8Array): void => {
+    for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(b.length, i + 65536)) as Uint8Array<ArrayBuffer>);
+  };
+  const common = { memory, clock: wallClock, files: pictures, device: diskDevice, devices: listDevices, random };
   const found = root === null ? null : await rootDisk(root);
   const device = found === null ? null : diskDevice(found.name);
   if (root !== null && device === null) print(`filesystem: the root, ${root}, isn't there: files are in memory`);
@@ -80,7 +83,11 @@ async function boot(root: string | null): Promise<void> {
   }
   server ??= await startFiles({ ...common, root: null });
   warn();
-  whenDisks(() => server.devicesChanged());
+  server.devfs!.onWritten = rewritten;
+  whenWritten((name, disk) => server.devfs!.written(name, disk));
+  const disksChanged = (): void => server.setDisks(allDisks());
+  whenDisks(disksChanged);
+  disksChanged();
   attach({ agent: 0, who: null });
   const early = waiting!;
   waiting = null;

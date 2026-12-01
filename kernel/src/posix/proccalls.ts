@@ -10,6 +10,7 @@ import { fail } from "./errno";
 import type { Kernel, Process, Thread } from "./process";
 import { SIG, siginfoBytes } from "./signals";
 import { FileNode } from "./nodes";
+import { S_IFREG } from "./vfs";
 
 function exec(t: Thread, c: Cpu): void {
   const strings = (a: number): string[] => {
@@ -32,7 +33,7 @@ function exec(t: Thread, c: Cpu): void {
   let file: Executable;
   if (ulong(c, 1) === 0) {
     const f = fileOf(t, dirfd);
-    if (!(f.inode instanceof FileNode)) fail(E.EACCES);
+    if (!(f.inode instanceof FileNode) || f.inode.type !== S_IFREG) fail(E.EACCES);
     file = programOf(t, f.inode);
     path = f.path === "" ? `/dev/fd/${dirfd}` : f.path;
   } else {

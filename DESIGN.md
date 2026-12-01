@@ -74,6 +74,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Filesystem drivers are separate from all that, and adding one has to stay clean and easy: a file that extends `vnode.ts`'s classes and registers itself (`driver.ts`, `drivers.ts`). Paths, permissions, mounts, the page cache, mapping and watching are common code and never a driver's.
 - A driver is synchronous code: it reads all it needs before it changes anything, and throws a `Wait` for what isn't in memory; the call is made again then. One for disks says where files' bytes are there (`block.ts`); reading them, reading ahead, writing them back and giving their memory up is common code.
 - A file's pages in memory are what reads, writes and mappings use, natively and in POSIX programs: the same frames.
+- `/dev` is a filesystem of its own (devfs), where disks, partitions and CD drives are block devices, as they come and go. One isn't written through that while a filesystem on it is mounted.
 - Agent 0 and the POSIX kernel say whom they ask for; other agents always ask for who's logged on.
 - It's there with or without a userland. The root filesystem is ext2, on a disk: what's changed stays. On a machine without one it's a tmpfs.
 
@@ -88,7 +89,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## POSIX userland
 
 - POSIX programs are riscv64 ELF executables (RVA23U64), which the kernel emulates in TypeScript on every architecture: an interpreter, and a JIT on x86-64 and aarch64. Nothing in userland runs natively. No WebAssembly.
-- The interface is POSIX's (POSIX.1-2024), not Linux's: no Linux interfaces, so no ioctl, brk, clone, futex, epoll, inotify, netlink, `/proc` or `/sys`. What POSIX has no function for isn't there unless something needs it, and then it's ours (`tsos/*.h`). Flags that aren't known are errors.
+- The interface is POSIX's (POSIX.1-2024), not Linux's: no Linux interfaces, so no brk, clone, futex, epoll, inotify, netlink, `/proc` or `/sys`. What POSIX has no function for isn't there unless something needs it; then it's what other POSIX systems commonly have (`ioctl`, `mount`: as the BSDs), or else ours (`tsos/*.h`). Flags that aren't known are errors.
 - Numbers and structures are our own, all in `kernel/src/posix/abi.ts`, which `ports/abi/` is made from (`node tools/abi.mjs`). `ports/ABI.md` describes them.
 - The POSIX kernel runs in an agent of its own, and needs of the machine only `Host`, so that it runs on the host too (`tests/posix/`). Files are the filesystem's, IP sockets the network stack's. What takes a disk is waited for by the thread it's for, and nobody else. Process 1 is the kernel's own.
 - What comes from programs is checked before anything counts on it, everything they can make us keep is limited, and a part of it is kept for root (an eighth; a sixteenth of memory). A call the kernel fails at ends the process, not the kernel.

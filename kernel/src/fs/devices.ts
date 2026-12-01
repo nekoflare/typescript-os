@@ -1,23 +1,26 @@
-// The device nodes a system has, by their numbers: what's behind each is whoever's that
-// opens it (the POSIX kernel's, posix/devices.ts).
+// The devices every system has, by their numbers. Memory's are the same for whoever opens
+// them, natively or not (here); what's behind the others is the POSIX kernel's
+// (posix/devices.ts). Disks are devfs.ts's.
 
 /** A device's number, of its major and minor ones. */
 export const device = (major: number, minor: number): number => (major << 8) | (minor & 0xff) | ((minor & ~0xff) << 12);
 export const major = (rdev: number): number => (rdev >>> 8) & 0xfff;
 export const minor = (rdev: number): number => (rdev & 0xff) | ((rdev >>> 12) & ~0xff);
 
-/** Memory's, the terminals', and pseudo-terminals' (a minor number for each). */
+/** Memory's, the terminals', disks' (block devices), and pseudo-terminals' (a minor number for each). */
 export const MEMORY = 1;
 export const TERMINAL = 2;
+export const DISK = 3;
 export const PTS = 136;
 
 export const NULL = device(MEMORY, 1);
 export const ZERO = device(MEMORY, 2);
 export const RANDOM = device(MEMORY, 3);
 export const URANDOM = device(MEMORY, 4);
+export const FULL = device(MEMORY, 5);
 export const CONSOLE = device(TERMINAL, 1);
 export const TTY = device(TERMINAL, 2);
-/** posix_openpt's. */
+/** posix_openpt's: whoever opens it has a new pseudo-terminal. */
 export const MASTER = device(5, 2);
 
 /** The group terminals are for writing to. */
@@ -29,6 +32,30 @@ export const DEVICES: readonly (readonly [string, number, number, number])[] = [
   ["zero", 0o666, ZERO, 0],
   ["random", 0o666, RANDOM, 0],
   ["urandom", 0o666, URANDOM, 0],
+  ["full", 0o666, FULL, 0],
   ["console", 0o600, CONSOLE, 0],
   ["tty", 0o666, TTY, TTY_GROUP],
+  ["ptmx", 0o666, MASTER, TTY_GROUP],
 ];
+
+/** Reads one of memory's devices: how much (undefined: it isn't one). */
+export function readMemory(rdev: number, out: Uint8Array, random: (out: Uint8Array) => void): number | undefined {
+  switch (rdev) {
+    case NULL:
+      return 0;
+    case ZERO:
+    case FULL:
+      out.fill(0);
+      return out.length;
+    case RANDOM:
+    case URANDOM:
+      random(out);
+      return out.length;
+  }
+  return undefined;
+}
+/** Writes to one: how much (-1: there's no room in it; undefined: it isn't one). */
+export function writeMemory(rdev: number, data: Uint8Array): number | undefined {
+  if (rdev === FULL) return data.length === 0 ? 0 : -1;
+  return major(rdev) === MEMORY && minor(rdev) <= minor(URANDOM) ? data.length : undefined;
+}

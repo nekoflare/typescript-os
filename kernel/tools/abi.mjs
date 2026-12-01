@@ -156,10 +156,41 @@ ${typedef(abi.UCONTEXT, "__ucontext", { uc_link: "\tstruct __ucontext *uc_link;"
 // Terminals.
 const termios = more("#define EXTA 19200\n#define EXTB 38400\n#define XTABS TAB3");
 header("termios", `typedef unsigned char cc_t;\ntypedef unsigned int speed_t;\ntypedef unsigned int tcflag_t;\n\n#define NCCS ${abi.NCCS}\n${defines(abi.CC)}\n\n${defines(abi.IFLAG)}\n\n${defines(abi.OFLAG)}\n\n${defines(abi.CFLAG)}\n\n${defines(abi.LFLAG)}\n\n${defines(abi.TC)}\n\n${abi.BAUD.map((b) => `#define B${b} ${b}`).join("\n")}\n${termios}\n\n${struct(abi.TERMIOS)}`);
-header("ioctls", "#include <asm/ioctls.h>\n#include <bits/winsize.h>");
+header("ioctls", "#include <sys/ioccom.h>\n#include <asm/ioctls.h>\n#include <bits/winsize.h>");
 files.set(
   "asm/ioctls.h",
-  `/* Made by kernel/tools/abi.mjs. ioctl() is no system call: the libc knows these, for programs that use no POSIX function for them. */\n#ifndef _ASM_IOCTLS_H\n#define _ASM_IOCTLS_H\n\n${["TIOCGWINSZ", "TIOCSWINSZ", "TIOCGPGRP", "TIOCSPGRP", "TIOCGSID", "TIOCSCTTY", "TIOCNOTTY", "TIOCOUTQ", "FIONREAD", "FIONBIO", "FIOCLEX", "FIONCLEX", "SIOCATMARK"].map((n, i) => `#define ${n} ${i + 1}`).join("\n")}\n#define TIOCINQ FIONREAD\n\n#endif /* _ASM_IOCTLS_H */\n`,
+  `/* Made by kernel/tools/abi.mjs. These the libc knows, for programs that use no POSIX function for them. */\n#ifndef _ASM_IOCTLS_H\n#define _ASM_IOCTLS_H\n\n${["TIOCGWINSZ", "TIOCSWINSZ", "TIOCGPGRP", "TIOCSPGRP", "TIOCGSID", "TIOCSCTTY", "TIOCNOTTY", "TIOCOUTQ", "FIONREAD", "FIONBIO", "FIOCLEX", "FIONCLEX", "SIOCATMARK"].map((n, i) => `#define ${n} ${i + 1}`).join("\n")}\n#define TIOCINQ FIONREAD\n\n#endif /* _ASM_IOCTLS_H */\n`,
+);
+
+// What devices are asked, and mounting: as the BSDs have them.
+const bsd = (name, body) => files.set(`sys/${name}.h`, `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _SYS_${name.toUpperCase()}_H\n#define _SYS_${name.toUpperCase()}_H\n\n${body.trim()}\n\n#endif /* _SYS_${name.toUpperCase()}_H */\n`);
+bsd(
+  "ioccom",
+  `/* A request: which way its argument goes, how big that is, a group and a number. */
+#define IOCPARM_SHIFT 13
+#define IOCPARM_MASK ((1 << IOCPARM_SHIFT) - 1)
+#define IOCPARM_MAX (1 << IOCPARM_SHIFT)
+#define IOCPARM_LEN(x) (((x) >> 16) & IOCPARM_MASK)
+#define IOCBASECMD(x) ((x) & ~(IOCPARM_MASK << 16))
+#define IOCGROUP(x) (((x) >> 8) & 0xff)
+
+${Object.entries(abi.IOC).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).join("\n")}
+#define IOC_INOUT (IOC_IN | IOC_OUT)
+#define IOC_DIRMASK (IOC_VOID | IOC_OUT | IOC_IN)
+
+#define _IOC(inout, group, num, len) ((unsigned long)((inout) | (((len) & IOCPARM_MASK) << 16) | ((group) << 8) | (num)))
+#define _IO(g, n) _IOC(IOC_VOID, (g), (n), 0)
+#define _IOR(g, n, t) _IOC(IOC_OUT, (g), (n), sizeof(t))
+#define _IOW(g, n, t) _IOC(IOC_IN, (g), (n), sizeof(t))
+#define _IOWR(g, n, t) _IOC(IOC_INOUT, (g), (n), sizeof(t))`,
+);
+bsd(
+  "disk",
+  `#include <sys/ioccom.h>\n#include <sys/types.h>\n\n/* How big a sector is (unsigned int); how many bytes there are (off_t); what it keeps in a cache is written. */\n${Object.entries(abi.DISK).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).join("\n")}`,
+);
+bsd(
+  "mount",
+  `${extern(`${defines(abi.MNT)}\n#define MOUNT_EXT2FS "ext2"\n#define MOUNT_MSDOSFS "vfat"\n#define MOUNT_TMPFS "tmpfs"\n\n/* mount()'s data: the device, or what it's to be called (NULL: the type), and the type's own options, as "name=value,name" (NULL: none). */\n${struct(abi.MOUNT_ARGS, { fspec: "\tconst char *fspec;", options: "\tconst char *options;" })}\n\nint mount(const char *__type, const char *__dir, int __flags, void *__data);\nint unmount(const char *__dir, int __flags);`)}`,
 );
 
 // Sockets.

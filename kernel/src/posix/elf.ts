@@ -11,7 +11,7 @@ import { onPath } from "./calls";
 import { FileNode } from "./nodes";
 import type { Node } from "./nodes";
 import type { Kernel, Process, Thread } from "./process";
-import { O_RDWR, S_ISGID, S_ISUID, bytesOf, stringOf } from "./vfs";
+import { O_RDWR, S_IFREG, S_ISGID, S_ISUID, bytesOf, stringOf } from "./vfs";
 import type { OpenFile } from "./vfs";
 
 const PT_LOAD = 1;
@@ -156,7 +156,7 @@ function executable(k: Kernel, p: Process, root: number, at: number, path: strin
   const o = k.nodes.call("open", root, at, path, p.who, OPEN_EXEC, 0);
   const node = k.nodes.take(o);
   const [, , , mode, , uid, gid, , size] = o.stat;
-  if (node instanceof FileNode) return new Executable(node, size, mode, uid, gid, o.noSuid, o.path);
+  if (node instanceof FileNode && node.type === S_IFREG) return new Executable(node, size, mode, uid, gid, o.noSuid, o.path);
   node.released();
   return fail(EACCES);
 }

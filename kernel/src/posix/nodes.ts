@@ -8,13 +8,14 @@ import { ROOT } from "../fs/vnode";
 import type { Credentials } from "../fs/vnode";
 import { PAGE } from "../riscv/pool";
 import type { Pool } from "../riscv/pool";
-import { EISDIR, EOPNOTSUPP, SysError, fail } from "./errno";
+import { DISK } from "./abi";
+import { EISDIR, ENOTTY, EOPNOTSUPP, SysError, fail } from "./errno";
 import { Pipe, openFifo } from "./pipe";
-import { Later } from "./port";
+import { Later, errnoOf } from "./port";
 import type { Args, FilePort, Result } from "./port";
 import type { CallName } from "../fs/server";
 import type { Kernel, Thread } from "./process";
-import { Inode, O_APPEND, OpenFile, S_IFCHR, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG } from "./vfs";
+import { Inode, O_APPEND, OpenFile, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG } from "./vfs";
 import type { PagedInode } from "./vfs";
 
 /** Files nobody uses whose pages (and translated code) are remembered; of all memory, how much those pages may be. */
@@ -62,7 +63,7 @@ export class Node extends Inode {
   }
 }
 
-/** A regular file. */
+/** A regular file, or a block device. */
 export class FileNode extends Node implements PagedInode {
   /** Its pages' frames, as far as they're known, and all those it was ever told of. */
   private readonly frames = new Map<number, number>();
@@ -85,7 +86,7 @@ export class FileNode extends Node implements PagedInode {
   }
   /** Something of it is worth remembering. */
   get cached(): boolean {
-    return !this.gone && (this.frames.size > 0 || this.code !== undefined);
+    return !this.gone && this.type === S_IFREG && (this.frames.size > 0 || this.code !== undefined);
   }
   /** Its frames are the filesystem's again. */
   unmap(): void {
@@ -186,6 +187,21 @@ export class FileOpen extends OpenFile {
     this.transfer(data.length).set(data);
     return this.put(data.length, pos, false);
   }
+  override control(t: Thread, request: number, data: Uint8Array): number {
+    if (this.file.type !== S_IFBLK) return fail(ENOTTY);
+    const d = new DataView(data.buffer);
+    switch (request) {
+      case DISK.DIOCGSECTORSIZE:
+        d.setUint32(0, this.nodes.call("sectorSize", this.file.id), true);
+        return 0;
+      case DISK.DIOCGMEDIASIZE:
+        d.setBigInt64(0, BigInt(this.file.size), true);
+        return 0;
+      case DISK.DIOCGFLUSH:
+        return sync(t);
+    }
+    return fail(ENOTTY);
+  }
 
   // What's read and written is in the transfer area, until the next call.
 
@@ -248,6 +264,15 @@ class DirectoryOpen extends OpenFile {
   }
 }
 
+/** Everything there is to write goes to where it's kept: what's waited for is the whole of it. */
+export function sync(t: Thread): number {
+  if (t.call.synced === undefined) {
+    t.call.synced = "";
+    t.kernel.nodes.call("sync");
+  }
+  return t.call.synced === "" ? 0 : fail(errnoOf(t.call.synced));
+}
+
 /** All the nodes there are. */
 export class Nodes {
   private readonly nodes = new Map<number, Node>();
@@ -303,7 +328,8 @@ export class Nodes {
     const id = o.stat[0];
     let n = this.nodes.get(id);
     if (n === undefined) {
-      n = (o.stat[3] & S_IFMT) === S_IFREG ? new FileNode(this, id, o.stat) : new Node(this, id, o.stat);
+      const type = o.stat[3] & S_IFMT;
+      n = type === S_IFREG || type === S_IFBLK ? new FileNode(this, id, o.stat) : new Node(this, id, o.stat);
       this.nodes.set(id, n);
     }
     if (n instanceof FileNode) {

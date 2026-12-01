@@ -1,0 +1,173 @@
+// Devices: a disk (257 sectors of 512 bytes), memory's, a pseudo-terminal's master; and
+// filesystems mounted, on the disk and elsewhere. (It's started by root.)
+#include "../sys.h"
+#include "../../../ports/abi/sys/ioccom.h"
+#include "../../../ports/abi/sys/mount.h"
+
+#define SECTOR 512
+#define SIZE (257 * SECTOR)
+
+#define DIOCGSECTORSIZE _IOR('d', 128, unsigned int)
+#define DIOCGMEDIASIZE _IOR('d', 129, off_t)
+#define DIOCGFLUSH _IO('d', 135)
+
+static i64 open_(const char *path, int flags) { return sys(open, AT_FDCWD, path, flags, 0); }
+static void try_open(const char *what, const char *path, int flags) {
+  i64 fd = open_(path, flags);
+  show(what, fd < 0 ? fd : 0);
+  if (fd >= 0) sys(close, fd);
+}
+/** What's on the disk at first. */
+static unsigned char first(u64 at) { return at < SECTOR ? 0 : (unsigned char)(at * 7 + (at >> 9)); }
+static int matches(const unsigned char *b, u64 at, i64 n) {
+  for (i64 i = 0; i < n; i++)
+    if (b[i] != first(at + i)) return 0;
+  return 1;
+}
+
+static unsigned char b[SIZE + 4096];
+
+static void disk(void) {
+  struct stat st;
+  show("stat", sys(stat, AT_FDCWD, "/dev/sda", &st, 0));
+  show("block device", (st.st_mode & S_IFMT) == S_IFBLK);
+  show("mode", st.st_mode & 0777);
+  show("has a number", st.st_rdev != 0);
+  i64 fd = open_("/dev/sda", O_RDWR | O_TRUNC);
+  show("end", sys(seek, fd, 0, SEEK_END));
+  show("all of it", sys(pread, fd, b, sizeof b, 0));
+  show("as it is", matches(b, 0, SIZE));
+  show("part of it", sys(pread, fd, b, 1000, 70001));
+  show("as it is", matches(b, 70001, 1000));
+  show("after it", sys(pread, fd, b, 10, SIZE));
+  show("written", sys(pwrite, fd, "hello", 5, 5001));
+  show("written at the end", sys(pwrite, fd, "0123456789", 10, SIZE - 4));
+  show("after it", sys(pwrite, fd, "x", 1, SIZE));
+  show("longer", sys(truncate, fd, 0, SIZE + 1));
+  show("shorter", sys(truncate, fd, 0, 0));
+  sys(pread, fd, b, 7, 5000);
+  b[7] = 0;
+  show("read again", b[0] == first(5000) && b[1] == 'h' && b[5] == 'o' && b[6] == first(5006));
+
+  unsigned int sector = 0;
+  off_t size = 0;
+  show("DIOCGSECTORSIZE", sys(ioctl, fd, DIOCGSECTORSIZE, &sector));
+  show("a sector", sector);
+  show("DIOCGMEDIASIZE", sys(ioctl, fd, DIOCGMEDIASIZE, &size));
+  show("of it", size);
+  show("DIOCGFLUSH", sys(ioctl, fd, DIOCGFLUSH, 0));
+  show("something else", sys(ioctl, fd, _IOR('d', 200, int), &sector));
+  show("to nowhere", sys(ioctl, fd, DIOCGMEDIASIZE, 8));
+  show("no file", sys(ioctl, 99, DIOCGMEDIASIZE, &size));
+  show("a terminal", sys(ioctl, 1, DIOCGMEDIASIZE, &size));
+
+  // Where it's mapped.
+  unsigned char *m = (unsigned char *)sys(mmap, 0, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 8192);
+  show("mapped", matches(m, 8192, 8192));
+  m[100] = 'M';
+  show("msync", sys(msync, m, 8192, MS_SYNC));
+  sys(pread, fd, b, 1, 8292);
+  show("read", b[0]);
+  sys(munmap, m, 8192);
+
+  // Nobody else may write it as something else while it's open for writing.
+  struct mount_args args = {"/dev/sda", 0};
+  sys(mkdir, AT_FDCWD, "/tmp/disk", 0755);
+  show("mount while it's written", sys(mount, "slotfs", "/tmp/disk", 0, &args));
+  sys(close, fd);
+  show("mount", sys(mount, "slotfs", "/tmp/disk", 0, &args));
+  show("mount again", sys(mount, "slotfs", "/tmp/disk", 0, &args));
+  try_open("written while it's mounted", "/dev/sda", O_WRONLY);
+  fd = open_("/dev/sda", O_RDONLY);
+  sys(pread, fd, b, 16, 0);
+  show("its first byte", b[0]);
+  i64 file = sys(open, AT_FDCWD, "/tmp/disk/note", O_WRONLY | O_CREAT, 0644);
+  show("a file on it", sys(write, file, "note's text", 11));
+  show("unmount while it's open", sys(unmount, "/tmp/disk", 0));
+  sys(close, file);
+  show("unmount", sys(unmount, "/tmp/disk", 0));
+  show("unmount again", sys(unmount, "/tmp/disk", 0));
+  sys(pread, fd, b, SECTOR + 16, 0);
+  b[4] = b[SECTOR + 11] = 0;
+  put((char *)b);
+  put(": ");
+  put((char *)b + SECTOR);
+  put("\n");
+  sys(close, fd);
+  fd = open_("/dev/sda", O_WRONLY);
+  memset(b, 0, SECTOR);
+  show("cleared", sys(write, fd, b, SECTOR));
+  for (int i = 0; i < SECTOR; i++) b[i] = first(SECTOR + i);
+  sys(write, fd, b, SECTOR);
+  // (As it was, for who runs this after.)
+  for (int i = 0; i < 4; i++) b[i] = first(SIZE - 4 + i);
+  sys(pwrite, fd, b, 4, SIZE - 4);
+  sys(close, fd);
+  try_open("as a directory", "/dev/sda", O_RDONLY | O_DIRECTORY);
+  show("run", sys(exec, AT_FDCWD, "/dev/sda", 0, 0));
+}
+
+static void memory(void) {
+  i64 fd = open_("/dev/full", O_RDWR);
+  show("/dev/full written", sys(write, fd, "x", 1));
+  b[0] = b[1] = 1;
+  show("read", sys(read, fd, b, 2));
+  show("zeros", b[0] == 0 && b[1] == 0);
+  sys(close, fd);
+  fd = open_("/dev/zero", O_RDWR);
+  b[0] = 1;
+  show("/dev/zero", sys(read, fd, b, 100) == 100 && b[0] == 0 && sys(write, fd, b, 100) == 100);
+  sys(close, fd);
+  fd = open_("/dev/null", O_RDWR);
+  show("/dev/null", sys(read, fd, b, 100) == 0 && sys(write, fd, b, 100) == 100);
+  show("ioctl", sys(ioctl, fd, DIOCGFLUSH, 0));
+  sys(close, fd);
+  i64 master = open_("/dev/ptmx", O_RDWR | O_NOCTTY);
+  show("/dev/ptmx", sys(ptsname, master, b, 100) > 0 && sys(unlockpt, master) == 0);
+  i64 slave = open_((char *)b, O_RDWR | O_NOCTTY);
+  show("typed", sys(write, master, "line\n", 5));
+  show("read", sys(read, slave, b, 100));
+  sys(close, slave);
+  sys(close, master);
+}
+
+static void mounts(void) {
+  struct mount_args args = {"things", "mode=750"};
+  struct statvfs v;
+  struct stat st;
+  sys(mkdir, AT_FDCWD, "/tmp/there", 0755);
+  show("tmpfs", sys(mount, "tmpfs", "/tmp/there", MNT_NOSUID | MNT_NODEV, &args));
+  sys(stat, AT_FDCWD, "/tmp/there", &st, 0);
+  show("its mode", st.st_mode & 0777);
+  sys(statvfs, AT_FDCWD, "/tmp/there", &v);
+  show("set-ID bits count", !(v.f_flag & 2));
+  show("a directory in use", (sys(chdir, AT_FDCWD, "/tmp/there"), sys(unmount, "/tmp/there", 0)));
+  sys(chdir, AT_FDCWD, "/");
+  show("on itself", sys(unmount, "/tmp/there", 0));
+  show("read-only", sys(mount, "tmpfs", "/tmp/there", MNT_RDONLY, 0));
+  show("a file there", sys(open, AT_FDCWD, "/tmp/there/x", O_WRONLY | O_CREAT, 0644));
+  show("unmount", sys(unmount, "/tmp/there", 0));
+  show("a flag nobody knows", sys(mount, "tmpfs", "/tmp/there", 1 << 20, 0));
+  show("no such type", sys(mount, "nofs", "/tmp/there", 0, 0));
+  show("nowhere", sys(mount, "tmpfs", "/tmp/nowhere", 0, 0));
+  show("from nowhere", sys(mount, "tmpfs", (char *)8, 0, 0));
+  args.fspec = "/dev/sdb";
+  show("no such disk", sys(mount, "slotfs", "/tmp/there", 0, &args));
+  show("with a flag", sys(unmount, "/tmp/there", 1));
+  i64 pid = fork();
+  if (pid == 0) {
+    sys(set_ids, 0, 1000, 1000, 1000);
+    show("a user's", sys(mount, "tmpfs", "/tmp/there", 0, 0));
+    show("a user's", sys(unmount, "/tmp", 0));
+    try_open("a user's disk", "/dev/sda", O_RDONLY);
+    quit(0);
+  }
+  wait_for(pid);
+}
+
+int main(int argc, char **argv) {
+  disk();
+  memory();
+  mounts();
+  return 0;
+}

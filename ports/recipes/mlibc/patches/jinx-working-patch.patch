@@ -2563,10 +2563,10 @@ index 0000000..02b46dc
 +}
 diff --git mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp
 new file mode 100644
-index 0000000..312e650
+index 0000000..822fb3e
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/generic/sysdeps.cpp
-@@ -0,0 +1,920 @@
+@@ -0,0 +1,924 @@
 +#include <abi-bits/fcntl.h>
 +#include <asm/ioctls.h>
 +#include <errno.h>
@@ -3080,7 +3080,11 @@ index 0000000..312e650
 +			return CALL(fcntl, fd, F_SETFL, *static_cast<int *>(arg) ? r.value | O_NONBLOCK : r.value & ~O_NONBLOCK).error;
 +		}
 +	}
-+	return ENOTTY;
++	// What's asked of a device is the device's to say.
++	auto r = CALL(ioctl, fd, request, arg);
++	if (result && !r.error)
++		*result = r.value;
++	return r.error;
 +}
 +
 +// ---------------------------------------------------------------- sockets
@@ -3489,11 +3493,12 @@ index 0000000..312e650
 +} // namespace mlibc
 diff --git mlibc-workdir/sysdeps/tsos/generic/system.cpp mlibc-workdir/sysdeps/tsos/generic/system.cpp
 new file mode 100644
-index 0000000..560dac1
+index 0000000..8f150a9
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/generic/system.cpp
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,23 @@
 +#include <errno.h>
++#include <sys/mount.h>
 +#include <tsos/system.h>
 +
 +#include "call.hpp"
@@ -3512,6 +3517,9 @@ index 0000000..560dac1
 +int tsos_get_system(struct tsos_system *system) { return result(CALL(system, system)); }
 +int tsos_get_interfaces(struct tsos_interface *interfaces, int count) { return result(CALL(interfaces, interfaces, count)); }
 +int tsos_power(int how) { return result(CALL(power, how)); }
++
++int mount(const char *type, const char *dir, int flags, void *data) { return result(CALL(mount, type, dir, flags, data)); }
++int unmount(const char *dir, int flags) { return result(CALL(unmount, dir, flags)); }
 diff --git mlibc-workdir/sysdeps/tsos/generic/thread.cpp mlibc-workdir/sysdeps/tsos/generic/thread.cpp
 new file mode 100644
 index 0000000..918eae8
@@ -3887,10 +3895,10 @@ index 0000000..7940edb
 \ No newline at end of file
 diff --git mlibc-workdir/sysdeps/tsos/meson.build mlibc-workdir/sysdeps/tsos/meson.build
 new file mode 100644
-index 0000000..5528153
+index 0000000..1fae85d
 --- /dev/null
 +++ mlibc-workdir/sysdeps/tsos/meson.build
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,129 @@
 +# TypeScriptOS. The headers of its interface (abi-bits, asm, tsos) are made from its kernel's
 +# sources, and put into include/ before this is built (ports/ABI.md in its repository).
 +sysdep_supported_options = {
@@ -3980,6 +3988,9 @@ index 0000000..5528153
 +		follow_symlinks: true
 +	)
 +	install_headers(
++		'include/sys/disk.h',
++		'include/sys/ioccom.h',
++		'include/sys/mount.h',
 +		'include/sys/sysmacros.h',
 +		subdir: 'sys',
 +		follow_symlinks: true

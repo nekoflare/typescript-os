@@ -200,6 +200,10 @@ export abstract class OpenFile {
   available(): number {
     return fail(ENOTTY);
   }
+  /** What ioctl asks of it: `data` is what the request's argument has in it, and what goes there. */
+  control(_t: Thread, _request: number, _data: Uint8Array): number {
+    return fail(ENOTTY);
+  }
   /** Directory entries from the position on, each given to `emit` until it returns false. */
   readdir(_t: Thread, _emit: (ino: number, next: number, type: number, name: string) => boolean): void {
     fail(ENOTDIR);

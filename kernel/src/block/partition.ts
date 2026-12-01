@@ -7,7 +7,7 @@
 // the whole disk), has no partitions: file systems look at the disk itself.
 //
 // Tables are read straight from the disk, never through its cache (cache.ts).
-import { addPartition, diskLog, formatSize, onDisk } from "./disk";
+import { addPartition, diskLog, formatSize, onDisk, removeDisk } from "./disk";
 import type { Disk, PartitionInfo } from "./disk";
 
 /** A partition as its table says it: where it is (in sectors) and what it is. */
@@ -297,6 +297,17 @@ export async function scan(disk: Disk): Promise<void> {
     parts.push(`${p.name} (${formatSize(p.size)}${f.typeName ? `, ${f.typeName}` : ""})`);
   }
   diskLog(disk.name, `${t.scheme === "mbr" ? "MBR" : "GPT"}: ${parts.length ? parts.join(", ") : "no partitions"}`);
+}
+
+/** A whole disk's table may be another: if it is, its partitions are. */
+export async function rescan(disk: Disk): Promise<void> {
+  if (disk.parent !== null || !disk.partitioned) return;
+  const t = await readTable(disk);
+  if (disk.gone) return;
+  const same = (p: Disk, f: Found): boolean => p.partition!.number === f.number && p.partition!.start === f.start && p.sectors === f.sectors && p.partition!.type === f.type && p.partition!.uuid === f.uuid;
+  if (t.partitions.length === disk.partitions.length && t.partitions.every((f, i) => same(disk.partitions[i], f))) return;
+  for (const p of [...disk.partitions].reverse()) removeDisk(p);
+  await scan(disk);
 }
 
 /** Every whole disk that's added is scanned for partitions. */

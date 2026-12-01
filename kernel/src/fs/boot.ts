@@ -2,6 +2,7 @@
 // has it, in memory), with what every system has where that isn't there; and what's
 // mounted on it: /dev, /dev/fd, /tmp and /run.
 import { DEVICES } from "./devices";
+import type { DevFs } from "./devfs";
 import { makeFileSystem } from "./driver";
 import type { BlockDevice, Options } from "./driver";
 import "./drivers";
@@ -101,6 +102,8 @@ export type Boot = {
   device?: (source: string) => BlockDevice | null;
   /** The devices there are. */
   devices?: () => Promise<Omit<Device, "mounted">[]>;
+  /** What random bytes are from. */
+  random?: (out: Uint8Array) => void;
 };
 
 export async function startFiles(b: Boot): Promise<FileServer> {
@@ -109,7 +112,7 @@ export async function startFiles(b: Boot): Promise<FileServer> {
   const { root: on } = b;
   const fs = await settle(() => (on === null ? makeFileSystem("tmpfs", null, {}, frames) : makeFileSystem(on.type, on.device, {}, frames)));
   frames.start(b.memory(on !== null && (await there(fs.root, USERLAND))));
-  const server = new FileServer(fs, frames, { device: b.device, devices: b.devices, source: on?.source });
+  const server = new FileServer(fs, frames, { device: b.device, devices: b.devices, source: on?.source, random: b.random });
   const root = server.root;
   await seed(root);
   for (const [path, contents] of b.files ?? []) await makeFile(root, path, 0o644, contents);
@@ -119,7 +122,8 @@ export async function startFiles(b: Boot): Promise<FileServer> {
     server.mounts.mount(m, dir, more);
     return m.root;
   };
-  const dev = await mount("tmpfs", "/dev", { mode: "755" }, { noSuid: true });
+  const dev = await mount("devfs", "/dev", {}, { noSuid: true });
+  server.devfs = dev.fs as DevFs;
   for (const [name, mode, rdev, gid] of DEVICES) create(dev, name, { type: S_IFCHR, mode, uid: 0, gid, rdev }, ROOT);
   for (const [fd, name] of ["stdin", "stdout", "stderr"].entries()) create(dev, name, { type: S_IFLNK, mode: 0o777, uid: 0, gid: 0, target: `fd/${fd}` }, ROOT);
   makeDirectories(dev, "pts");

@@ -4,8 +4,9 @@
 // tools/abi.mjs; ports/ABI.md says in words what isn't here.
 //
 // It's POSIX.1-2024's interface: what a program is given is what POSIX's
-// functions need, and little else (what there's no POSIX for is marked so).
-// Numbers are our own where POSIX and Unix leave them open.
+// functions need, and little else (what there's no POSIX for is marked so, and
+// is the BSDs' where they have something for it). Numbers are our own where
+// POSIX and Unix leave them open.
 
 // ------------------------------------------------------------ calls
 
@@ -118,6 +119,9 @@ export const CALL = {
   chdir: 97, // (dirfd, path)
   getcwd: 98, // (buffer, n) -> length
   available: 99, // (fd) -> bytes that can be read; not POSIX's
+  ioctl: 100, // (fd, request, argument) -> whatever it says; not POSIX's
+  mount: 101, // (type, path, flags, struct mount_args *); the BSDs'
+  unmount: 102, // (path, flags); the BSDs'
 
   // Terminals.
   tcgetattr: 104, // (fd, struct termios *)
@@ -285,6 +289,23 @@ export const TC = { TCSANOW: 0, TCSADRAIN: 1, TCSAFLUSH: 2, TCIFLUSH: 0, TCOFLUS
 export const BAUD = [0, 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600] as const;
 
 export const POWER = { off: 0, restart: 1 } as const;
+
+/**
+ * What's asked of a device with ioctl is as the BSDs number it: which way the
+ * argument goes, how big it is, a letter and a number.
+ */
+export const IOC = { IOC_VOID: 0x20000000, IOC_OUT: 0x40000000, IOC_IN: 0x80000000 } as const;
+export const IOCPARM_MASK = 0x1fff;
+const request = (way: number, group: string, n: number, size: number): number => (way | (size << 16) | (group.charCodeAt(0) << 8) | n) >>> 0;
+export const io = (group: string, n: number): number => request(IOC.IOC_VOID, group, n, 0);
+export const ior = (group: string, n: number, size: number): number => request(IOC.IOC_OUT, group, n, size);
+export const iow = (group: string, n: number, size: number): number => request(IOC.IOC_IN, group, n, size);
+export const iowr = (group: string, n: number, size: number): number => request(IOC.IOC_IN | IOC.IOC_OUT, group, n, size);
+/** Of disks (FreeBSD's <sys/disk.h>): the size of a sector, how many bytes there are, and what it keeps in a cache written. */
+export const DISK = { DIOCGSECTORSIZE: ior("d", 128, 4), DIOCGMEDIASIZE: ior("d", 129, 8), DIOCGFLUSH: io("d", 135) } as const;
+
+/** How a filesystem is mounted. */
+export const MNT = { MNT_RDONLY: 1, MNT_NOSUID: 8, MNT_NODEV: 16 } as const;
 
 // ------------------------------------------------------------ structures
 
@@ -456,6 +477,9 @@ export const INTERFACE = new Layout("struct tsos_interface", {
   name: "char[16]", index: "unsigned int", flags: "unsigned int", mtu: "unsigned int", address: "unsigned int", prefix: "unsigned int", gateway: "unsigned int", mac: "unsigned char[8]",
   rx_bytes: "unsigned long", rx_packets: "unsigned long", tx_bytes: "unsigned long", tx_packets: "unsigned long",
 });
+
+/** What mount()'s data is: the device, or what it's to be called (NULL: the type), and the type's own options, as "name=value,name" (NULL: none). */
+export const MOUNT_ARGS = new Layout("struct mount_args", { fspec: "void *", options: "void *" });
 
 export const UTSNAME = new Layout("struct utsname", { sysname: "char[65]", nodename: "char[256]", release: "char[65]", version: "char[65]", machine: "char[65]" });
 export const SYSTEM = new Layout("struct tsos_system", { memory: "unsigned long", memory_free: "unsigned long", processes: "unsigned int", runnable: "unsigned int", cpus: "unsigned int" });
