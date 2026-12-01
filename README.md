@@ -42,7 +42,7 @@ The image (`build/jsos-rootfs.img`; `build/jsos.img` without the userland) is a 
 
 Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `PARTUUID=...`, `UUID=...`, `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint), `usbhid.quirks` (USB HID devices that need them: `VID:PID:FLAGS,...`, the flags `boot`, `noidle` and `ignore` joined by `+`).
 
-The userland (bash, coreutils, nano, vim, GCC, make, GTK 3, ... on glibc) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, glibc) and takes about half an hour:
+The userland (bash, coreutils, nano, vim, GCC, make, git, GTK 3, ... on glibc) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, glibc) and takes about half an hour:
 
     mkdir -p ports/build-x86_64 && cd ports/build-x86_64      # or build-aarch64
     ../build-support/mkrootfs.sh    # makes rootfs.tar (about 770 MB)
