@@ -10,7 +10,7 @@ import { X64 } from "../riscv/jit-x64";
 import { OutOfMemory } from "../riscv/pool";
 import type { HostMemory } from "../riscv/pool";
 import { PeerPort } from "./peerport";
-import type { FromPosix, Start, ToPosix, User } from "./protocol";
+import type { FromPosix, FromSound, Start, ToPosix, User } from "./protocol";
 import { DISPLAY, Server, runtimeDirectory } from "../wayland/server";
 import type { ToWayland } from "../wayland/messages";
 
@@ -52,6 +52,7 @@ function begin(m: Start): void {
     },
     log: (line) => send({ type: "log", line }),
     network: send,
+    sound: send,
     // What's beyond that (and running out is the whole system's end) is for everybody else.
     heap: { used: () => gcStats().inUse, limit: Math.max(64 * MIB, machineInfo().memory * 0.15), collect: gc },
     run: jit === null ? undefined : (cpu, count) => jit.run(cpu, count),
@@ -164,6 +165,7 @@ function soon(): void {
 }
 
 const isWayland = (m: ToPosix): m is ToWayland => m.type.startsWith("wl-");
+const isSound = (m: ToPosix): m is FromSound => m.type.startsWith("sound-");
 
 onmessage = (e: MessageEvent<ToPosix>) => {
   const m = e.data;
@@ -207,6 +209,7 @@ function receive(m: Exclude<ToPosix, Start>): void {
       return terminal(m);
   }
   if (isWayland(m)) wayland.receive(m);
+  else if (isSound(m)) posix.sound(m);
   else posix.network(m);
 }
 function terminal(m: Extract<ToPosix, { type: "input" | "resize" | "ack" | "close" }>): void {

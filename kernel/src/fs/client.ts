@@ -184,6 +184,10 @@ export class Files {
   async mkdirs(path: string, mode = 0o755, uid = 0, gid = 0): Promise<void> {
     await this.at("mkdirs", path, mode, uid, gid);
   }
+  /** (Root's, but for FIFOs:) a FIFO, or a character device. */
+  async mknod(path: string, mode: number, rdev = 0): Promise<void> {
+    await this.at("mknod", path, mode, rdev, false);
+  }
   async symlink(target: string, path: string): Promise<void> {
     await this.at("symlink", path, toBytes(target));
   }
@@ -317,7 +321,7 @@ export class Files {
         await this.unlink(to);
       }
       if (isLink(s.mode)) return this.symlink(await this.readlink(from), to);
-      if ((s.mode & S_IFMT) === S_IFIFO) return void (await this.at("mknod", to, S_IFIFO | (s.mode & 0o777), 0, false));
+      if ((s.mode & S_IFMT) === S_IFIFO) return this.mknod(to, S_IFIFO | (s.mode & 0o777));
       if (!isFile(s.mode)) throw new FsError("ENXIO", from);
       await this.copyFile(from, to, s.mode & 0o777, job);
     }

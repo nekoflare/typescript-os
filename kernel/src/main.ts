@@ -2,6 +2,7 @@ import { bootOption, print } from "jsos:intrinsics";
 import { startAccounts } from "./accounts";
 import { agentSelfTest } from "./agents";
 import { startConfig } from "./config";
+import { startDeviceNodes } from "./devnodes";
 import { startFilesystem } from "./fs/service";
 import { acpi, describeAcpi } from "./hw/acpi";
 import { opsLine, startAml } from "./hw/aml";
@@ -66,7 +67,7 @@ if (!settleDevices(5000)) print("devices: some drivers are still starting");
 waitFor(partitionsSettled(), 5000);
 // Files, which an agent of their own has, and what they say of the system and of who
 // there is: the root is on what the command line (root=) says, or in memory.
-if (!waitFor(startFilesystem(bootOption("root") ?? null).then(() => Promise.all([startAccounts(), startConfig()])), 20000)) print("the filesystem didn't start");
+if (!waitFor(startFilesystem(bootOption("root") ?? null).then(() => Promise.all([startAccounts(), startConfig(), startDeviceNodes()])), 20000)) print("the filesystem didn't start");
 // And the network has its addresses (or the first try gave up).
 waitFor(dhcpSettled(), 5000);
 flushNetLog();

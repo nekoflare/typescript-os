@@ -1,5 +1,5 @@
-// Devices: a disk (257 sectors of 512 bytes), memory's, a pseudo-terminal's master; and
-// filesystems mounted, on the disk and elsewhere. (It's started by root.)
+// Devices: a disk (257 sectors of 512 bytes), memory's, a pseudo-terminal's master, and
+// sound; and filesystems mounted, on the disk and elsewhere. (It's started by root.)
 #include "../sys.h"
 #include "../../../ports/abi/sys/ioccom.h"
 #include "../../../ports/abi/sys/mount.h"
@@ -160,14 +160,122 @@ static void mounts(void) {
     show("a user's", sys(mount, "tmpfs", "/tmp/there", 0, 0));
     show("a user's", sys(unmount, "/tmp", 0));
     try_open("a user's disk", "/dev/sda", O_RDONLY);
+    try_open("a user's sound", "/dev/dsp", O_WRONLY);
     quit(0);
   }
   wait_for(pid);
+}
+
+typedef struct {
+  int fragments, fragstotal, fragsize, bytes;
+} audio_buf_info;
+typedef struct {
+  long samples;
+  int fifo_samples, filler[32];
+} oss_count_t;
+#define OSS_GETVERSION _IOR('M', 118, int)
+#define SNDCTL_DSP_HALT _IO('P', 0)
+#define SNDCTL_DSP_SYNC _IO('P', 1)
+#define SNDCTL_DSP_SPEED _IOWR('P', 2, int)
+#define SNDCTL_DSP_SETFMT _IOWR('P', 5, int)
+#define SNDCTL_DSP_CHANNELS _IOWR('P', 6, int)
+#define SNDCTL_DSP_SETFRAGMENT _IOWR('P', 10, int)
+#define SNDCTL_DSP_GETFMTS _IOR('P', 11, int)
+#define SNDCTL_DSP_GETOSPACE _IOR('P', 12, audio_buf_info)
+#define SNDCTL_DSP_SETTRIGGER _IOW('P', 16, int)
+#define SNDCTL_DSP_GETODELAY _IOR('P', 23, int)
+#define SNDCTL_DSP_SETPLAYVOL _IOWR('P', 24, int)
+#define SNDCTL_DSP_CURRENT_OPTR _IOR('P', 36, oss_count_t)
+#define SNDCTL_ENGINEINFO _IOWR('X', 12, char[1180])
+_Static_assert(sizeof(audio_buf_info) == 16 && sizeof(oss_count_t) == 144, "OSS");
+
+static i64 set(i64 fd, u64 request, int v) {
+  i64 r = sys(ioctl, fd, request, &v);
+  return r < 0 ? r : v;
+}
+
+static void sound(void) {
+  try_open("to record", "/dev/dsp", O_RDONLY);
+  i64 fd = open_("/dev/dsp", O_WRONLY);
+  showx("version", set(fd, OSS_GETVERSION, 0));
+  show("rate", set(fd, SNDCTL_DSP_SPEED, 0));
+  show("rate", set(fd, SNDCTL_DSP_SPEED, 48000));
+  show("channels", set(fd, SNDCTL_DSP_CHANNELS, 2));
+  show("a format nobody knows", set(fd, SNDCTL_DSP_SETFMT, 0x400));
+  show("format", set(fd, SNDCTL_DSP_SETFMT, 0x10));
+  showx("formats", set(fd, SNDCTL_DSP_GETFMTS, 0));
+  show("something else", set(fd, _IOWR('P', 99, int), 0));
+  show("a disk's", set(fd, DIOCGSECTORSIZE, 0));
+  show("read", sys(read, fd, b, 10));
+  static short s[4000];
+  for (int i = 0; i < 4000; i++) s[i] = (short)(i & 1 ? 3 : -1);
+  for (int i = 0; i < 5; i++) sys(write, fd, (char *)s + 1600 * i, 1600);
+  // (In pieces that aren't whole frames.)
+  sys(write, fd, s, 3);
+  sys(write, fd, (char *)s + 3, 5);
+  show("sync", sys(ioctl, fd, SNDCTL_DSP_SYNC, 0));
+  show("to be heard", set(fd, SNDCTL_DSP_GETODELAY, -1));
+  oss_count_t at;
+  show("CURRENT_OPTR", sys(ioctl, fd, SNDCTL_DSP_CURRENT_OPTR, &at));
+  show("frames", at.samples);
+
+  // Its buffer, full.
+  show("fragments", set(fd, SNDCTL_DSP_SETFRAGMENT, (4 << 16) | 10));
+  show("paused", sys(ioctl, fd, SNDCTL_DSP_SETTRIGGER, &(int){0}));
+  audio_buf_info space;
+  sys(ioctl, fd, SNDCTL_DSP_GETOSPACE, &space);
+  show("free", space.bytes);
+  show("pieces", space.fragments);
+  sys(fcntl, fd, F_SETFL, O_WRONLY | O_NONBLOCK);
+  show("written", sys(write, fd, s, 8000));
+  show("written", sys(write, fd, s, 8000));
+  struct pollfd p = {(int)fd, POLLOUT, 0};
+  show("poll", sys(poll, &p, 1, 0, 0));
+  show("to be heard", set(fd, SNDCTL_DSP_GETODELAY, -1));
+  sys(ioctl, fd, SNDCTL_DSP_SETTRIGGER, &(int){2});
+  show("poll", sys(poll, &p, 1, -1, 0));
+  sys(fcntl, fd, F_SETFL, O_WRONLY);
+  show("written, waiting", sys(write, fd, s, 8000));
+  show("volume", set(fd, SNDCTL_DSP_SETPLAYVOL, 50 | 50 << 8));
+  sys(close, fd);
+
+  // Other formats, one after another; and what's halted.
+  fd = open_("/dev/dsp", O_WRONLY);
+  memset(b, 128 + 2, 100);
+  show("U8", sys(write, fd, b, 100));
+  set(fd, SNDCTL_DSP_SETFMT, 0x4000);
+  float f[10];
+  for (int i = 0; i < 10; i++) f[i] = 0.5f;
+  show("float", sys(write, fd, f, sizeof f));
+  set(fd, SNDCTL_DSP_SETFMT, 0x20);
+  show("S16_BE", sys(write, fd, "\1\0\1\0", 4));
+  show("halt", sys(ioctl, fd, SNDCTL_DSP_HALT, 0));
+  static char info[1180];
+  *(int *)info = 0;
+  show("ENGINEINFO", sys(ioctl, fd, SNDCTL_ENGINEINFO, info));
+  put(info + 4);
+  put("\n");
+  *(int *)info = 1;
+  show("no such engine", sys(ioctl, fd, SNDCTL_ENGINEINFO, info));
+  sys(close, fd);
+
+  // Whoever is killed is heard no more.
+  i64 pid = fork();
+  if (pid == 0) {
+    fd = open_("/dev/dsp", O_WRONLY);
+    sys(write, fd, s, 800);
+    for (;;) sys(poll, 0, 0, -1, 0);
+  }
+  sys(poll, 0, 0, 30000000, 0);
+  sys(kill, pid, 9, 0);
+  wait_for(pid);
+  show("killed", waited.si_status);
 }
 
 int main(int argc, char **argv) {
   disk();
   memory();
   mounts();
+  sound();
   return 0;
 }

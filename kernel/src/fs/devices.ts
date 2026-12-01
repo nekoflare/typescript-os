@@ -7,10 +7,11 @@ export const device = (major: number, minor: number): number => (major << 8) | (
 export const major = (rdev: number): number => (rdev >>> 8) & 0xfff;
 export const minor = (rdev: number): number => (rdev & 0xff) | ((rdev >>> 12) & ~0xff);
 
-/** Memory's, the terminals', disks' (block devices), and pseudo-terminals' (a minor number for each). */
+/** Memory's, the terminals', disks' (block devices), sound's, and pseudo-terminals' (a minor number for each). */
 export const MEMORY = 1;
 export const TERMINAL = 2;
 export const DISK = 3;
+export const SOUND = 4;
 export const PTS = 136;
 
 export const NULL = device(MEMORY, 1);

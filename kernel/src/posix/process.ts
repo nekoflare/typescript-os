@@ -27,7 +27,8 @@ import type { OpenDevice } from "./devices";
 import { WaitQueue, keepReserve } from "./vfs";
 import type { OpenFile } from "./vfs";
 import type { Inet } from "./inet";
-import type { ToNet } from "./protocol";
+import type { Sound } from "./oss";
+import type { ToNet, ToSound } from "./protocol";
 import type { Tty } from "./tty";
 
 /** What block() throws. */
@@ -447,6 +448,8 @@ export type Host = {
   log(line: string): void;
   /** Asks something of the network (its answers go to Kernel.inet); without it there's only this machine. */
   network?: ((m: ToNet) => void) | undefined;
+  /** Plays sound (what's said of it goes to Kernel.sound); without it there's none. */
+  sound?: ((m: ToSound) => void) | undefined;
   /** What the kernel's own objects take, and the most they should, in bytes; and what makes garbage go. */
   heap?: { used(): number; limit: number; collect(): void } | undefined;
   /** Runs a hart (the JIT); the interpreter if absent. */
@@ -545,6 +548,7 @@ export class Kernel {
   }
   /** AF_INET's sockets, and what's known of the network. */
   inet!: Inet;
+  sound!: Sound;
   newQueue(): WaitQueue {
     return new WaitQueue();
   }

@@ -1,0 +1,116 @@
+diff --git oss-workdir/Makefile.tsos oss-workdir/Makefile.tsos
+new file mode 100644
+index 0000000..3547013
+--- /dev/null
++++ oss-workdir/Makefile.tsos
+@@ -0,0 +1,110 @@
++#
++# Makefile for what TypeScriptOS has of Open Sound System: <sys/soundcard.h>
++# and ossplay, and what there is to read about them.
++#
++# OSS normally builds through configure -> setup/setupdir.sh -> srcconf, which
++# derives the target OS from `uname -s`, builds and runs helper programs on the
++# build host, and then builds the kernel drivers along with the user land.
++# None of that survives cross compilation. This is after Gloire's
++# Makefile.ironclad, which says more; what's left out here besides is all that
++# needs mixer devices (TypeScriptOS has none: volumes are the desktop's), MIDI,
++# or something to record from.
++#
++# Usage:
++#	make -f Makefile.tsos          CC=... CFLAGS=... LDFLAGS=...
++#	make -f Makefile.tsos install  DESTDIR=...
++#
++
++SHELL		= /bin/sh
++
++prefix		?= /usr
++bindir		?= $(prefix)/bin
++includedir	?= $(prefix)/include
++mandir		?= $(prefix)/share/man
++
++CC		?= cc
++HOSTCC		?= cc
++INSTALL		?= install
++CFLAGS		?= -O2
++CPPFLAGS	?=
++LDFLAGS		?=
++GZIP		?= gzip -9n
++
++DESTDIR		?=
++
++# ossplay can read Ogg Vorbis files by dlopen()ing libvorbisfile.  Needs
++# <vorbis/vorbisfile.h> at build time, nothing at link time.
++OGG_SUPPORT	?= 0
++
++ALL_CFLAGS	= $(CFLAGS) -DOSS_LITTLE_ENDIAN $(CPPFLAGS) -Iinclude -Ikernel/framework/include
++
++PROGS		= target/bin/ossplay
++
++.PHONY: all clean install install-headers install-progs install-man man
++.SUFFIXES:
++
++all: $(PROGS) man
++
++#
++# ------------------------------------------------------------------ utilities
++#
++
++OSSPLAY_SRCS	= cmd/ossplay/ossplay.c \
++		  cmd/ossplay/ossplay_console.c \
++		  cmd/ossplay/ossplay_decode.c \
++		  cmd/ossplay/ossplay_parser.c \
++		  cmd/ossplay/ossplay_wparser.c
++ifeq ($(OGG_SUPPORT),1)
++OSSPLAY_CFLAGS	= -DOGG_SUPPORT
++endif
++
++target/bin/ossplay: $(OSSPLAY_SRCS)
++	@mkdir -p target/bin
++	$(CC) $(ALL_CFLAGS) $(OSSPLAY_CFLAGS) -o $@ $(OSSPLAY_SRCS) $(LDFLAGS) -ldl
++
++#
++# ---------------------------------------------------------------- manual pages
++#
++# Upstream renders the .man sources with txt2man; the gawk script is preferred
++# when available, but the C version shipped in setup/ is the documented
++# fallback and needs nothing but a host compiler.
++#
++
++MAN_PAGES	= target/man/man1/ossplay.1.gz target/man/man7/dsp.7.gz
++
++man: $(MAN_PAGES)
++
++target/txt2man: setup/txt2man.c
++	@mkdir -p target
++	@echo "  HOSTCC  $@"
++	@$(HOSTCC) -O2 -o $@ $<
++
++target/man/man1/ossplay.1.gz: cmd/ossplay/ossplay.man target/txt2man
++	@mkdir -p target/man/man1
++	./target/txt2man -t ossplay -v "OSS User Commands" -s 1 $< | $(GZIP) > $@
++
++target/man/man7/dsp.7.gz: misc/man7/dsp.man target/txt2man
++	@mkdir -p target/man/man7
++	./target/txt2man -t dsp -v "OSS Devices" -s 7 $< | $(GZIP) > $@
++
++#
++# -------------------------------------------------------------------- install
++#
++
++install: install-headers install-progs install-man
++
++install-headers:
++	$(INSTALL) -d "$(DESTDIR)$(includedir)/sys"
++	$(INSTALL) -m 644 include/soundcard.h "$(DESTDIR)$(includedir)/sys/soundcard.h"
++
++install-progs: $(PROGS)
++	$(INSTALL) -d "$(DESTDIR)$(bindir)"
++	$(INSTALL) -m 755 $(PROGS) "$(DESTDIR)$(bindir)/"
++
++install-man: man
++	$(INSTALL) -d "$(DESTDIR)$(mandir)/man1" "$(DESTDIR)$(mandir)/man7"
++	$(INSTALL) -m 644 target/man/man1/ossplay.1.gz "$(DESTDIR)$(mandir)/man1/"
++	$(INSTALL) -m 644 target/man/man7/dsp.7.gz "$(DESTDIR)$(mandir)/man7/"
++
++clean:
++	rm -rf target

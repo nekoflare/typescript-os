@@ -112,6 +112,13 @@ changed it. In `uc_mcontext`, the program counter has x0's place.
   has closed it, it's written back, and its partition table read again. `fsync`
   makes sure it's there. `<sys/disk.h>` has FreeBSD's `DIOCGSECTORSIZE`,
   `DIOCGMEDIASIZE` and `DIOCGFLUSH`.
+- `dsp0`, `dsp1` and so on (`dsp` is the first), an output for sound each, as Open
+  Sound System 4 has them (`<sys/soundcard.h>` is the port `oss`'s), for playing
+  only. Any number of programs may have one open. Samples may be of any of OSS's
+  formats but the compressed ones, 4 to 192 kHz, 1 to 8 channels: they're
+  converted. What's written and not played yet is half a second at the most. There
+  are no mixer devices: volumes are Volume Control's, which shows each program that
+  plays by its name.
 
 Sockets are AF_UNIX (streams, datagrams, sequenced packets) and AF_INET (TCP and
 UDP: no IPv6, raw sockets or multicast). 127.0.0.0/8 and the machine's own

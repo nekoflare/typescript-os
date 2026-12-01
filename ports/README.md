@@ -41,7 +41,10 @@ is not a compositor here). What draws pixels is built with
 `-fno-tree-vectorize`: the JIT interprets much of the vector code GCC makes of
 such loops.
 
-`util-tsos/` has the sources of what's TypeScriptOS's own: `mount` and `umount`.
+`oss` is Open Sound System's `<sys/soundcard.h>` and `ossplay`: the devices are the
+kernel's (`ABI.md`), and its mixers' programs aren't there, as volumes are the
+desktop's. `util-tsos/` has the sources of what's TypeScriptOS's own: `mount` and
+`umount`.
 
 The accounts there are at first are `base-files/etc/passwd`'s and `shadow`'s:
 `root` and `user`, without passwords. `mkrootfs.sh` makes the files under `/home/user`

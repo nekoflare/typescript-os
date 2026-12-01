@@ -231,7 +231,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Not there: limits by user other than root's part; `RLIMIT_AS`, `_DATA` and `_FSIZE` (kept, not enforced); POSIX message queues, System V IPC, process CPU-time timers. Memory for code and contexts the POSIX agent had isn't given back if it fails
 - [ ] Sockets: no IPv6, raw or ICMP sockets (so no ping), multicast; MSG_OOB only within the machine; SO_REUSEPORT doesn't share a TCP port; buffers have one size whatever SO_SNDBUF and SO_RCVBUF say; connecting to a full backlog within the machine waits for as long as that takes; SIGURG isn't sent. The desktop's own programs can't reach POSIX servers (their stack has no loopback), and interfaces and routes can't be configured from userland
 - [ ] `MAP_SHARED` writes don't update a file's times except at the first write; no deadlock detection for file locks
-- [ ] Devices: serial ports have no driver, and so no nodes; CDs aren't ejected (no ioctl for it); what's mapped of a disk isn't read again when somebody else has written it.
+- [ ] Devices: serial ports have no driver, and so no nodes; CDs aren't ejected (no ioctl for it); what's mapped of a disk isn't read again when somebody else has written it. `/dev/dsp` is for playing only, isn't mapped (`SNDCTL_DSP_MAPOUTBUF`), and has no `/dev/sndstat`; `ossplay` plays no Ogg Vorbis (libvorbis isn't ported)
 - [ ] Bash window: no selection or copy and paste (and so no bracketed paste), no mouse reporting; no bell; CJK and emoji are boxes (no font has them); 2000 lines of scrollback, not rewrapped when the window's width changes
 
 ## Wayland

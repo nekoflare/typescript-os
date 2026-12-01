@@ -3,13 +3,15 @@
 // they print and how they end. compiler/tests/posix.rs builds and runs it.
 import { execCall, execMemory, execSync, imageFile, print, rawMemory, runMicrotasks, timeNow, wallClock } from "jsos:intrinsics";
 import { startFiles } from "../../kernel/src/fs/boot";
+import { SOUND, device } from "../../kernel/src/fs/devices";
 import { create } from "../../kernel/src/fs/vfs";
-import { ROOT, S_IFREG } from "../../kernel/src/fs/vnode";
+import { ROOT, S_IFCHR, S_IFREG } from "../../kernel/src/fs/vnode";
 import { Posix } from "../../kernel/src/posix/kernel";
 import { LocalPort } from "../../kernel/src/posix/localport";
 import { DISPLAY, Server, runtimeDirectory } from "../../kernel/src/wayland/server";
 import { Desktop } from "./desktop";
 import { Disk, filesTest } from "./files";
+import { Speaker } from "./sound";
 import { Jit } from "../../kernel/src/riscv/jit";
 import { A64 } from "../../kernel/src/riscv/jit-a64";
 import { X64 } from "../../kernel/src/riscv/jit-x64";
@@ -27,6 +29,8 @@ async function run(how: string): Promise<void> {
   const files = await startFiles({ memory: () => memory.bytes, root: null, clock: wallClock, device: (source) => (source.replace("/dev/", "") === "sda" ? disk : null) });
   disk.onWrite = () => files.devfs!.written("sda", "sda");
   files.setDisks([{ name: "sda", sectorSize: disk.blockSize, sectors: disk.blocks, readOnly: false, partUuid: "", parted: false, description: "a disk", removable: false, disk: "sda" }]);
+  create(files.devfs!.root, "dsp", { type: S_IFCHR, mode: 0o666, uid: 0, gid: 0, rdev: device(SOUND, 0) }, ROOT);
+  const speaker = new Speaker((f) => void posix.kernel.after(posix.kernel.now() + 5, f), (m) => posix.sound(m));
   const posix = new Posix({
     now: timeNow,
     wallClock,
@@ -34,8 +38,10 @@ async function run(how: string): Promise<void> {
     memory: (n) => rawMemory(n)!,
     random: (b) => void b.fill(7),
     log: (line) => void logged.push(line),
+    sound: (m) => speaker.receive(m),
     run: how === "jit" ? (cpu, count) => jit!.run(cpu, count) : undefined,
   });
+  posix.sound({ type: "sound-outputs", outputs: [{ name: "speaker", description: "A speaker" }] });
   if (how === "jit") {
     // (Little room for code: it's thrown away now and then.)
     const code = execMemory(256 << 10)!;
@@ -67,6 +73,7 @@ async function run(how: string): Promise<void> {
     print(`--- ${name} (${how})`);
     for (const line of out.split("\n").slice(0, -1)) print(line);
     for (const line of desktop.log.splice(0)) print(`desktop: ${line}`);
+    for (const line of speaker.log.splice(0)) print(`speaker: ${line}`);
     print(p.status === null ? "never ends" : p.status & 0x7f ? `killed by signal ${p.status & 0x7f}` : `ended with ${p.status >> 8}`);
     if (p.status !== null && p.status & 0x7f) for (const line of logged) print(line);
     logged.length = 0;

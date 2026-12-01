@@ -23,6 +23,8 @@ export type AudioStreamOptions = {
   output?: string;
   /** The session it plays in (at its level): the one the shell gave the app (agent-app.tsx's useAudioSession). */
   session?: AudioSession;
+  /** How much of it is queued before write() waits (ms; 200 by default). */
+  queue?: number;
 };
 
 export class AudioStream {
@@ -36,7 +38,7 @@ export class AudioStream {
     if (!Number.isInteger(channels) || channels < 1 || channels > 8) throw new RangeError(`audio: ${channels} channels`);
     const m = opts.output !== undefined ? findMixer(opts.output) : defaultMixer();
     if (m === null) throw new Error(opts.output !== undefined ? `audio: no output ${opts.output}` : "audio: no output (no sound device with a driver)");
-    return new AudioStream(m.attach(rate, channels, opts.session));
+    return new AudioStream(m.attach(rate, channels, opts.session, opts.queue));
   }
 
   get rate(): number {

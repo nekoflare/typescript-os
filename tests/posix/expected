@@ -78,6 +78,52 @@ with a flag: -22
 a user's: -1
 a user's: -1
 a user's disk: -13
+a user's sound: 0
+to record: -69
+version: 40100
+rate: 8000
+rate: 48000
+channels: 2
+a format nobody knows: 16
+format: 16
+formats: 5f1fb
+something else: -22
+a disk's: -22
+read: -9
+sync: 0
+to be heard: 0
+CURRENT_OPTR: 0
+frames: 2002
+fragments: 262154
+paused: 0
+free: 4096
+pieces: 4
+written: 4096
+written: -11
+poll: 0
+to be heard: 4096
+poll: 1
+written, waiting: 8000
+volume: 12850
+U8: 100
+float: 40
+S16_BE: 4
+halt: 0
+ENGINEINFO: 0
+A speaker
+no such engine: -6
+killed: 9
+speaker: stream on 0: 48000 Hz, 2 channels, devices's
+speaker: volume 50%
+speaker: closed: 5026 frames, sum 10052
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 100 frames, sum 51200
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 10 frames, sum 163840
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 0 frames, sum 0, and what wasn't heard
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 800 frames, sum 51200
 ended with 0
 --- process (interpreted)
 waited: 0
@@ -459,6 +505,52 @@ with a flag: -22
 a user's: -1
 a user's: -1
 a user's disk: -13
+a user's sound: 0
+to record: -69
+version: 40100
+rate: 8000
+rate: 48000
+channels: 2
+a format nobody knows: 16
+format: 16
+formats: 5f1fb
+something else: -22
+a disk's: -22
+read: -9
+sync: 0
+to be heard: 0
+CURRENT_OPTR: 0
+frames: 2002
+fragments: 262154
+paused: 0
+free: 4096
+pieces: 4
+written: 4096
+written: -11
+poll: 0
+to be heard: 4096
+poll: 1
+written, waiting: 8000
+volume: 12850
+U8: 100
+float: 40
+S16_BE: 4
+halt: 0
+ENGINEINFO: 0
+A speaker
+no such engine: -6
+killed: 9
+speaker: stream on 0: 48000 Hz, 2 channels, devices's
+speaker: volume 50%
+speaker: closed: 5026 frames, sum 10052
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 100 frames, sum 51200
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 10 frames, sum 163840
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 0 frames, sum 0, and what wasn't heard
+speaker: stream on 0: 8000 Hz, 1 channels, devices's
+speaker: closed: 800 frames, sum 51200
 ended with 0
 --- process (jit)
 waited: 0

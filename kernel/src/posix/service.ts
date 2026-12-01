@@ -5,7 +5,8 @@ import { attach, detach, filesAgent } from "../fs/client";
 import { startFilesystem } from "../fs/service";
 import { Worker } from "../globals";
 import { NetService } from "./netservice";
-import type { FromPosix, ToNet, ToPosix, User } from "./protocol";
+import type { FromPosix, ToNet, ToPosix, ToSound, User } from "./protocol";
+import { SoundService } from "./soundservice";
 import type { FromWayland, ToWayland } from "../wayland/messages";
 
 export type Session = {
@@ -77,6 +78,7 @@ export function whenHostname(f: (name: string) => void): void {
   onHostname = f;
 }
 const isWayland = (m: FromPosix): m is FromWayland => m.type.startsWith("wl-");
+const isSound = (m: FromPosix): m is ToSound => m.type.startsWith("sound-");
 
 function start(): void {
   if (worker !== null) return;
@@ -84,6 +86,7 @@ function start(): void {
   worker = w;
   waiting = [];
   let net: NetService | null = null;
+  let sound: SoundService | null = null;
   w.onmessage = (e: MessageEvent<FromPosix>) => {
     const m = e.data;
     if (m.type === "log") print(`posix: ${m.line}`);
@@ -93,6 +96,7 @@ function start(): void {
     else if (m.type === "output") sessions.get(m.id)?.onOutput(m.data);
     else if (m.type === "exit") sessions.get(m.id)?.onExit(m.message);
     else if (isWayland(m)) wayland?.(m);
+    else if (isSound(m)) sound?.receive(m);
     else net?.receive(m as ToNet);
   };
   w.onerror = (e) => {
@@ -103,6 +107,7 @@ function start(): void {
     detach(w.agent);
     if (worker === w) worker = null;
     net?.stop();
+    sound?.stop();
     const lost = [...sessions.values()];
     sessions.clear();
     for (const s of lost) s.onExit(`the POSIX kernel failed: ${e.message}`);
@@ -113,6 +118,7 @@ function start(): void {
     attach(w.agent, null);
     w.postMessage({ type: "start", files: filesAgent(), memory, hostname } satisfies ToPosix);
     net = new NetService((m) => w.postMessage(m));
+    sound = new SoundService((m) => w.postMessage(m));
     if (desktop !== null) w.postMessage(desktop);
     if (loggedOn !== null) w.postMessage(loggedOn);
     for (const m of waiting ?? []) w.postMessage(m);

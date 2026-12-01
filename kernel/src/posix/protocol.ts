@@ -25,7 +25,8 @@ export type ToPosix =
   /** Starts a program that has windows of its own. */
   | { type: "launch"; path: string; args: string[]; user: User; cwd?: string }
   | ToWayland
-  | FromNet;
+  | FromNet
+  | FromSound;
 
 export type FromPosix =
   | { type: "output"; id: number; data: Uint8Array }
@@ -37,7 +38,8 @@ export type FromPosix =
   /** A program has given the system another name. */
   | { type: "hostname"; name: string }
   | FromWayland
-  | ToNet;
+  | ToNet
+  | ToSound;
 
 // The network stack is the desktop's agent's (netservice.ts); the POSIX kernel
 // (network.ts) opens connections and ports there. Connections have numbers,
@@ -91,6 +93,27 @@ export type FromNet =
   | { type: "udp-sent"; port: number; bytes: number }
   /** A datagram to there wasn't delivered. */
   | { type: "udp-error"; port: number; ip: number; toPort: number; errno: number };
+
+// Sound is the desktop's agent's, too (soundservice.ts); what programs play comes as streams,
+// by numbers of the POSIX kernel's (oss.ts), which sends no more than was taken makes room for.
+
+export type SoundOutput = { name: string; description: string };
+export type ToSound =
+  | { type: "sound-open"; id: number; output: number; rate: number; channels: number; pid: number; program: string }
+  | { type: "sound-data"; id: number; bytes: number; samples: Int16Array | Float32Array }
+  /** Answered by sound-drained, once all of it was heard. */
+  | { type: "sound-drain"; id: number }
+  | { type: "sound-pause"; id: number; paused: boolean }
+  | { type: "sound-volume"; id: number; volume: number }
+  /** It's over: at once, or once it was heard. */
+  | { type: "sound-close"; id: number; play: boolean };
+export type FromSound =
+  | { type: "sound-outputs"; outputs: SoundOutput[] }
+  /** So much of it the mixer has; so many frames in all it has that weren't heard yet. */
+  | { type: "sound-taken"; id: number; bytes: number; waiting: number }
+  | { type: "sound-drained"; id: number }
+  /** There's nothing it could be heard on any more. */
+  | { type: "sound-gone"; id: number };
 
 /** A network interface; addresses are numbers (0: none). */
 export type NetIface = {

@@ -68,6 +68,8 @@ export class MixerStream {
     readonly channels: number,
     /** The session it plays in (whose level it's played at). */
     readonly session: AudioSession,
+    /** How much of it may be queued before a writer waits (ms). */
+    readonly queueMs: number = QUEUE_MS,
   ) {
     this.prev = new Float32Array(channels);
   }
@@ -128,10 +130,10 @@ export class MixerStream {
     return n / this.mixer.format.channels;
   }
 
-  /** Resolves once it has room (less than QUEUE_MS queued). */
+  /** Resolves once it has room (less than queueMs queued). */
   room(): Promise<void> {
     if (this.closed) return Promise.reject(new Error("the stream is closed"));
-    if (this.pending * 1000 < QUEUE_MS * this.mixer.format.rate) return Promise.resolve();
+    if (this.pending * 1000 < this.queueMs * this.mixer.format.rate) return Promise.resolve();
     return new Promise((resolve, reject) => this.writers.push({ resolve, reject }));
   }
 
@@ -190,7 +192,7 @@ export class MixerStream {
 
   /** After a fill: wakes writers with room and drainers that are done. */
   wake(): void {
-    if (this.writers.length && this.pending * 1000 < QUEUE_MS * this.mixer.format.rate) {
+    if (this.writers.length && this.pending * 1000 < this.queueMs * this.mixer.format.rate) {
       const w = this.writers;
       this.writers = [];
       for (const x of w) x.resolve();
@@ -272,8 +274,8 @@ export class Mixer {
   }
 
   /** A new stream on it, at the app's rate and channels; starts the output. */
-  attach(rate: number, channels: number, session: AudioSession = otherSession): MixerStream {
-    const s = new MixerStream(this, rate, channels, session);
+  attach(rate: number, channels: number, session: AudioSession = otherSession, queueMs = QUEUE_MS): MixerStream {
+    const s = new MixerStream(this, rate, channels, session, queueMs);
     heardIn(session);
     this.streams.push(s);
     try {
