@@ -25,7 +25,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - An agent is one JavaScript world: its heap, built-ins, job queue and top-level bindings are its own (thread-local storage). Agents share nothing but `SharedArrayBuffer`s; messages are structured clones.
 - Scheduling is preemptive. Agent 0 comes before drivers' agents, those before services, those before workers.
-- Every driver runs in an agent of its own; drivers that need each other share one (xHCI and the USB class drivers, PS/2's keyboard and mouse, a GPIO controller and gpio-keys). Agent 0 keeps the buses (ACPI, the device tree, PCI's enumeration) and the interrupt controllers: it matches drivers, starts a driver's agent when a device first matches it, and routes the agent's interrupts to it. It has what's above the drivers: the network stack, sound, the block layer and the desktop. Intrinsics that keep JavaScript objects or drawing state are its alone.
+- Every driver runs in an agent of its own; drivers that need each other share one (xHCI and the USB class drivers, PS/2's keyboard and mouse, a GPIO controller and gpio-keys). Agent 0 keeps the buses (ACPI, the device tree, PCI's enumeration) and the interrupt, clock, regulator, power domain and reset controllers: it matches drivers, starts a driver's agent when a device first matches it, and routes the agent's interrupts to it. It has what's above the drivers: the network stack, sound, the block layer and the desktop. Intrinsics that keep JavaScript objects or drawing state are its alone.
 - An app runs in an agent of its own, unless it needs agent 0's state. It draws into shared memory, and the desktop composites its windows. Apps that hang are shown as Not Responding, and End Task ends their agent wherever it is.
 - The scripted session (`make test`) runs on a virtual clock, and prints the same every time.
 
@@ -38,6 +38,14 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - There is one tree of devices, whatever described them (ACPI, a device tree, PCI, USB), and no platform bus. Drivers match ACPI IDs, compatible strings, PCI or USB IDs and classes.
 - Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`) whose drivers know nothing of what's above it. In a driver's agent the layer passes what its drivers give it on to agent 0, by messages; memory both sides use as it changes (a sound ring) is shared.
 - Drivers use no BigInt: 64-bit registers are read as halves; addresses, sizes and block numbers are doubles, exact below 2^53.
+
+## Clocks, rails and power
+
+- Clocks, rails (regulators), power domains and resets are one graph, agent 0's (`kernel/src/hw/pwr/`). Drivers' agents ask for what they need by messages.
+- The graph's core knows no SoC and no vendor. Providers (the drivers of clock controllers, regulators, PMICs) describe their hardware with its few kinds of node, and say of each operation what it needs and what it does to what's downstream (a contract: inputs running, old and new running, or stopped; itself off; a clean switch, a stop, glitches or garbage), not with flags. Each provider is a file of its own.
+- Users don't enable or disable: each says what it wants of each node it uses (running, a range of rates, a voltage window, a load, what it can take while things change), all at once, and that replaces what it wanted before. What's done is what everybody's wants come to: nothing a user wants running stops because another lets go of it. Wants are kept by user, by name, and refusals say whose they were.
+- The system plans the change, a step a write, and checks every state between: no clock faster than both before and after, rails at what running clocks need first, supplies before what they supply, nothing anybody uses stopped or glitched unless they said they can take it. The order comes from that, not from drivers. A plan can be made without being carried out, and what can't be done is refused with why.
+- Qualcomm's clock, power domain and regulator descriptions are generated from Linux's sources, mainline's and the vendor's, for every SoC's controllers, by a tool that compiles them (not by hand). The device tree's indices are the table of the controller's compatible string, since mainline's and the vendor's differ. What's generated is JSON of our own form, committed, and MIT like the rest.
 
 ## Graphics and the desktop
 

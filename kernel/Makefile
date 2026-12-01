@@ -27,6 +27,7 @@
 #   make posix    tests/posix: a kernel that runs programs, and what they print in build/posix/serial
 #   make posix-amd  the same on an x86-64 CPU that has no sysenter (build/posix/serial-amd)
 #   make usbtest  the USB core, hubs, HID and storage on the host, against simulated devices
+#   make pwrtest  the planner of clocks, rails, power domains and resets on the host, against a simulated SoC
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
@@ -187,7 +188,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image test perf cases posix posix-amd clean fstest usbtest FORCE
+.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image test perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -549,6 +550,11 @@ usbtest:
 fstest:
 	node tools/fstest.mjs $(or $(SEED),1) $(or $(OPS),1500)
 
+# The power graph's planner (clocks, rails, domains, resets) on the host,
+# against a simulated SoC that checks every step (SEED=n ROUNDS=n).
+pwrtest:
+	node tools/pwrtest.mjs $(or $(SEED),1) $(or $(ROUNDS),2000)
+
 # Serves ../media/ (your own sound files: not in git) over HTTP to the
 # guest, which reaches the host at 10.0.2.2: aplay http://10.0.2.2:8642/x.wav
 MEDIA_PORT ?= 8642
@@ -651,6 +657,8 @@ test: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
 	node tools/fstest.mjs 1 500 > $(B)/fstest.txt || { cat $(B)/fstest.txt; exit 1; }
 	@# The USB core and class drivers on the host, against simulated devices.
 	node tools/usbtest.mjs > $(B)/usbtest.txt || { cat $(B)/usbtest.txt; exit 1; }
+	@# The power graph's planner on the host, against a simulated SoC.
+	node tools/pwrtest.mjs 1 2000 > $(B)/pwrtest.txt || { cat $(B)/pwrtest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
 perf: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
