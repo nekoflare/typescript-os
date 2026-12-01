@@ -791,7 +791,7 @@ export function allListeners(): TcpListener[] {
 }
 
 /** A port nothing uses, from a random one on. */
-function ephemeralPort(): number {
+export function ephemeralPort(): number {
   const used = new Set(listeners.keys());
   for (const c of connections.values()) used.add(c.localPort);
   const count = 65536 - EPHEMERAL_FIRST;

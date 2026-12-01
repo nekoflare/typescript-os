@@ -50,6 +50,7 @@ import { currentUser, sessionFiles } from "../../session";
 import { kindOf } from "../filetypes";
 import { runArg } from "./bash";
 import { FILE_COMMANDS, completions, pathOf, reason } from "./terminal-files";
+import { ftpCommand } from "./ftp";
 import { formatDate, formatDuration } from "../clock";
 import { useSystem } from "../../store";
 import { log } from "../log";
@@ -171,9 +172,23 @@ function fib(n: number): number {
 // ---- The shell ----
 
 /** A command still running: Ctrl+C sets `cancelled`, and `stop` (if it has one) wakes it to notice. */
-type Job = { cancelled: boolean; stop: (() => void) | null };
+/** A command that runs: Ctrl+C cancels it (and calls stop), unless its interrupt takes the key (and says so). */
+type Job = { cancelled: boolean; stop: (() => void) | null; interrupt?: (() => boolean) | null };
 
-type State = { lines: Line[]; input: string; history: string[]; hpos: number; cwd: string; /** Where it was before that. */ before: string; job: Job | null };
+/** A line a running command asks for: what it's shown after, whether what's typed shows, and who gets it (null: Ctrl+C). */
+type Reading = { prompt: string; echo: boolean; resolve: (line: string | null) => void };
+
+type State = {
+  lines: Line[];
+  input: string;
+  history: string[];
+  hpos: number;
+  cwd: string;
+  /** Where it was before that. */
+  before: string;
+  job: Job | null;
+  reading: Reading | null;
+};
 
 const LOGO = [
   "      _      ___  ____  ",
@@ -196,6 +211,10 @@ export type Ctx = {
   /** What it says goes into a file. */
   redirected: boolean;
   out: (text: string, color?: Shade | number) => void;
+  /** A line typed (after `prompt`, shown unless `echo` is false); null if Ctrl+C ended the command. */
+  read: (prompt: string, echo?: boolean) => Promise<string | null>;
+  /** Shows what was changed in st.lines since. */
+  redraw: () => void;
   job: Job;
 };
 export type Command = { help: string; run: (args: string[], c: Ctx) => void | Promise<void> };
@@ -961,6 +980,13 @@ const COMMANDS: Record<string, Command> = {
   },
   ping: { help: "ping example.com: ICMP echo (-c count, -s size, -t until Ctrl+C)", run: (a, c) => pingCommand(a, c) },
   curl: { help: "curl http://example.com/: HTTP (-i, -I, -v, -L, -X, -H, -d; curl --help)", run: (a, c) => curlCommand(a, c) },
+  ftp: {
+    help: "Transfers files to and from a computer running an FTP server service (ftp -? for its options)",
+    run: (a, c) =>
+      ftpCommand(a, c, async (line) => {
+        for (const words of commandsOf(line)) await runOne(words, c);
+      }),
+  },
   nslookup: { help: "nslookup example.com: ask DNS (1.1.1.1, then 8.8.8.8); alone: the cache", run: (a, c) => nslookupCommand(a, c) },
   netstat: { help: "the TCP connections and counters", run: (_a, c) => netstatCommand(c) },
   ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
@@ -1097,7 +1123,11 @@ function run(line: string, c: Ctx, refresh: () => void): void {
       const r = runOne(commands[at++], c);
       if (r !== undefined) return void r.then(next);
     }
-    if (c.st.job === c.job) c.st.job = null;
+    if (c.st.job === c.job) {
+      c.st.job = null;
+      c.st.reading = null;
+      c.st.input = "";
+    }
     refresh();
   };
   next();
@@ -1112,6 +1142,7 @@ function initial(): State {
     cwd: currentUser()?.home ?? "/",
     before: "/",
     job: null,
+    reading: null,
   };
 }
 
@@ -1163,16 +1194,42 @@ export function Terminal({ id, arg, width, height }: AppProps) {
       log("terminal", text);
       if (st.job !== null) rerender();
     };
-    const c: Ctx = { st, wm, id, audio, colors, classic, cols, redirected: false, out, job: { cancelled: false, stop: null } };
+    const read = (prompt: string, echo = true): Promise<string | null> =>
+      new Promise((resolve) => {
+        st.input = "";
+        st.reading = { prompt, echo, resolve };
+        rerender();
+      });
+    const c: Ctx = { st, wm, id, audio, colors, classic, cols, redirected: false, out, read, redraw: rerender, job: { cancelled: false, stop: null } };
     const job = st.job;
+    const reading = st.reading;
     if (job !== null) {
-      // While a command runs, Ctrl+C is the only key it takes.
+      // While a command runs, Ctrl+C is the only key it takes, but for the lines it asks for.
       if (e.ctrlKey && e.code === "KeyC" && !job.cancelled) {
-        job.cancelled = true;
         out("^C", "subtext");
-        if (job.stop !== null) job.stop();
-      } else if (!(e.ctrlKey && e.code === "KeyL")) return;
-      else st.lines = [];
+        if (job.interrupt != null && job.interrupt()) {
+          // (The command's own.)
+        } else {
+          job.cancelled = true;
+          if (job.stop !== null) job.stop();
+          if (reading !== null) {
+            st.reading = null;
+            st.input = "";
+            reading.resolve(null);
+          }
+        }
+      } else if (e.ctrlKey && e.code === "KeyL") st.lines = [];
+      else if (reading === null) return;
+      else if (e.key === "Enter") {
+        const line = st.input;
+        st.reading = null;
+        st.input = "";
+        out(reading.prompt + (reading.echo ? line : ""));
+        reading.resolve(line);
+      } else if (e.key === "Backspace") st.input = st.input.slice(0, -1);
+      else if (e.ctrlKey && e.code === "KeyU") st.input = "";
+      else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) st.input += e.key;
+      else return;
     } else if (e.ctrlKey && e.code === "KeyL") st.lines = [];
     else if (e.ctrlKey && e.code === "KeyC") {
       out(prompt(st.cwd) + st.input + "^C", "subtext");
@@ -1223,8 +1280,10 @@ export function Terminal({ id, arg, width, height }: AppProps) {
   }
   const typed = prompt(st.cwd) + st.input;
   const promptRows: string[] = [];
-  // No prompt while a command runs: just the cursor.
-  if (st.job !== null) promptRows.push("");
+  // No prompt while a command runs, but one it asked a line with: just the cursor.
+  const reading = st.job !== null ? st.reading : null;
+  const asked = reading === null ? "" : reading.prompt + (reading.echo ? st.input : "");
+  if (st.job !== null) for (let i = 0; i < asked.length + 1; i += cols) promptRows.push(asked.slice(i, i + cols));
   else for (let i = 0; i < typed.length + 1; i += cols) promptRows.push(typed.slice(i, i + cols));
   const shown = wrapped.slice(Math.max(0, wrapped.length - (rows - promptRows.length)));
   const style = { fontFamily: classic ? ("pixel-mono" as const) : ("monospace" as const), fontSize: SIZE };

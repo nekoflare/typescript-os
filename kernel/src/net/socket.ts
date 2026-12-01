@@ -14,8 +14,8 @@ import { timeNow } from "jsos:intrinsics";
 import { sleep } from "../hw/wait";
 import { NetError, udpBind, udpBound, udpSend, udpUnbind } from "./stack";
 import type { UdpError, UdpSource } from "./stack";
-import { tcpConnect } from "./tcp";
-import type { TcpConnection } from "./tcp";
+import { ephemeralPort, tcpConnect, tcpListen } from "./tcp";
+import type { TcpConnection, TcpListener } from "./tcp";
 
 const encoder = new TextEncoder();
 
@@ -63,7 +63,8 @@ export class TcpSocket {
   /** abort() was called: whatever is waiting rejects with this. */
   private aborted: NetError | null = null;
 
-  private constructor(private readonly conn: TcpConnection) {
+  /** (Of a connection tcp.ts has: connect() and TcpServer make them.) */
+  constructor(private readonly conn: TcpConnection) {
     conn.wake = () => this.changed.wake();
   }
 
@@ -165,6 +166,52 @@ export class TcpSocket {
       if (b === null) return;
       yield b;
     }
+  }
+}
+
+/** A port that takes connections, each a TcpSocket for accept(). */
+export class TcpServer {
+  private readonly queue: TcpSocket[] = [];
+  private readonly changed = new Signal();
+  private readonly listener: TcpListener;
+  private closed = false;
+
+  /** Listens on `port` (0: a free one) of `ip` (0: any of ours); throws if it's taken. */
+  constructor(port = 0, ip = 0, backlog = 4) {
+    this.listener = tcpListen(port === 0 ? ephemeralPort() : port, ip, backlog, (conn) => {
+      if (this.closed) return conn.abort();
+      this.queue.push(new TcpSocket(conn));
+      this.changed.wake();
+    });
+  }
+
+  get port(): number {
+    return this.listener.port;
+  }
+
+  /** The next connection, or null once closed (or after `timeout` ms). */
+  async accept(timeout = Infinity): Promise<TcpSocket | null> {
+    const until = timeNow() + timeout;
+    for (;;) {
+      const s = this.queue.shift();
+      if (s !== undefined) {
+        this.listener.accepted();
+        return s;
+      }
+      const left = until - timeNow();
+      if (this.closed || left <= 0) return null;
+      const woke = this.changed.wait();
+      await (timeout === Infinity ? woke : Promise.race([woke, sleep(left)]));
+    }
+  }
+
+  /** Takes no more; connections nobody accepted are reset. */
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.listener.close();
+    for (const s of this.queue.splice(0)) s.abort();
+    this.changed.wake();
   }
 }
 
