@@ -67,7 +67,7 @@ static inline uint64_t jsos_ticks(void) {
 
 static inline void jsos_cpu_relax(void) { __asm__ volatile("yield"); }
 
-// TPIDR_EL0: what clang's TLS code reads (there is no EL0 to hide it from).
+// TPIDR_EL0: what clang's TLS code reads (a program has its own meanwhile: aarch64/user.c).
 static inline void jsos_set_thread_pointer(uintptr_t tp) { __asm__ volatile("msr tpidr_el0, %0" ::"r"(tp) : "memory"); }
 
 // TPIDRRO_EL0: how far down the stack in use goes (vectors.S; 0: wherever).

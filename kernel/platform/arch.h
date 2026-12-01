@@ -26,12 +26,6 @@ enum { JSOS_PAGE_CACHED = 0, JSOS_PAGE_DEVICE = 1, JSOS_PAGE_WRITE_COMBINING = 2
 // Maps the 4 KiB page at physical `page` at page + hhdm, as `kind`
 // (JSOS_PAGE_*), unless something maps it already.
 void jsos_arch_map_page(uint64_t page, int kind);
-// exec.c: where the `bytes` of memory at physical `phys` can be run from
-// (a read-only mapping of it, besides the one it's written through), or 0 if
-// generated code can't run here.
-uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes);
-// Makes the `bytes` of code at `at`, as it's run, what was written there.
-void jsos_arch_exec_sync(uint64_t at, uint64_t bytes);
 // Maps the `bytes` of memory at physical `phys` for a stack: what's below it
 // isn't mapped. Where, or 0 if it can't.
 void *jsos_arch_map_stack(uint64_t phys, uint64_t bytes);

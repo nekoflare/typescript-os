@@ -7,6 +7,13 @@ static void on_signal(int s) { signals = signals * 100 + s; }
 static u64 stack[512];
 static char big[3 << 20];
 
+static volatile int number;
+static void ending(void *arg) { sys(thread_exit, &number); }
+struct mutex {
+  void *next;
+  volatile unsigned word;
+  volatile int locked;
+};
 static volatile int done;
 static void thread(void *arg) {
   for (int i = 0; i < 1000; i++) __atomic_fetch_add((int *)arg, 1, __ATOMIC_SEQ_CST);
@@ -137,10 +144,32 @@ int main(int argc, char **argv) {
   show("gone", sys(stat, fd, "x", &st, 0) == -ENOENT);
 
 
-  show("thread", sys(thread_create, thread, &word, stack + 512, 0) > 0);
+  show("thread", sys(thread_create, thread, &word, stack + 512, 0) == 0);
   for (int i = 0; i < 1000; i++) __atomic_fetch_add(&word, 1, __ATOMIC_SEQ_CST);
-  while (!done) sys(atomic_wait, &done, 0, -1);
+  while (!done) sys(atomic_wait, &done, 0, CLOCK_MONOTONIC, 0, -1);
   show("counted", word);
+  // One whose number is known before it runs, and which says when it's off its stack.
+  show("thread", sys(thread_create, ending, 0, stack + 512, 0, &number) == 0);
+  while (number) sys(atomic_wait, &number, number, CLOCK_MONOTONIC, 0, -1);
+  show("ended", number);
+  show("in time", sys(atomic_wait, &done, 1, CLOCK_REALTIME, 0, 1000000) == -ETIMEDOUT);
+  show("too late", sys(atomic_wait, &done, 1, CLOCK_MONOTONIC, TIMER_ABSTIME, 1) == -ETIMEDOUT);
+  // A robust mutex in shared memory, whose owner ends.
+  struct mutex *m = (struct mutex *)sys(mmap, 0, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  child = fork();
+  if (child == 0) {
+    struct tsos_robust_list list = {&m->next, (long)&m->word - (long)&m->next, 0};
+    m->next = &list;
+    m->word = 0x80000000u | (unsigned)sys(thread_self);
+    sys(thread_robust, &list);
+    m->locked = 1;
+    sys(atomic_notify, &m->locked, 1);
+    sys(kill, getpid(), SIGKILL);
+  }
+  while (!m->locked) sys(atomic_wait, &m->locked, 0, CLOCK_MONOTONIC, 0, 1000000);
+  for (unsigned v; (v = __atomic_load_n(&m->word, __ATOMIC_SEQ_CST)) & 0x3fffffff;) sys(atomic_wait, &m->word, v, CLOCK_MONOTONIC, 0, -1);
+  showx("robust", m->word);
+  wait_for(child);
   show("bad call", sys6(5000, 0, 0, 0, 0, 0, 0) == -ENOSYS);
   show("bad address", sys(write, 1, 16, 4) == -EFAULT);
   return 3;

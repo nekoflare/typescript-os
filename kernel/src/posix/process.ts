@@ -7,24 +7,25 @@
 // it named, and once one of them is woken the same call is made again from
 // the start. What a call must remember between its attempts (a deadline,
 // how much it has written) it keeps in thread.call.
-import { CTX_BYTES, CTX_RESERVED_VALID, ContextArena, Cpu, Exit } from "../riscv/cpu";
-import { interpret } from "../riscv/interp";
+import { ContextArena, Cpu, Exit } from "./cpu";
 import { FREE_WORD } from "../fs/frames";
 import { ROOT } from "../fs/vnode";
 import type { Credentials } from "../fs/vnode";
-import { OutOfMemory, PAGE, Pool } from "../riscv/pool";
-import type { HostMemory } from "../riscv/pool";
-import { Access, AddressSpace, Fault } from "../riscv/space";
+import { OutOfMemory, Pool } from "./pool";
+import type { HostMemory } from "./pool";
+import { Access, AddressSpace, Fault, setMachine } from "./space";
+import type { Machine } from "./space";
 import { EAGAIN, EFAULT, EINTR, ENAMETOOLONG, ENOMEM, ENOSYS, SysError, fail } from "./errno";
-import { FD, RLIMIT, SA } from "./abi";
-import { SIG, SIGNAL_NAMES, defaultAction, deliver } from "./signals";
+import { FD, RLIMIT, SA, SI_CODES } from "./abi";
+import { releaseRobust } from "./atomics";
+import { SIG, SIGNAL_NAMES, defaultAction, deliver, signalOf } from "./signals";
 import type { SigAction, SigInfo } from "./signals";
 import { Nodes } from "./nodes";
 import type { Node } from "./nodes";
 import { Later } from "./port";
 import type { FilePort } from "./port";
 import type { OpenDevice } from "./devices";
-import { WaitQueue, keepReserve } from "./vfs";
+import { WaitQueue, keepReserve, stringOf } from "./vfs";
 import type { OpenFile } from "./vfs";
 import type { Inet } from "./inet";
 import type { Sound } from "./oss";
@@ -120,8 +121,9 @@ export class Thread {
   timedOut = false;
   private readonly queues: WaitQueue[] = [];
   private timer: Timer | null = null;
-  /** What it sleeps on, if it does (memory.ts's atomic_wait). */
+  /** What it sleeps on, if it does, and where the list of its robust mutexes is (atomics.ts). */
   waitKey: string | null = null;
+  robustList = 0;
   /** What of the filesystem's it waits for (0: nothing), which nothing else ends. */
   ticket = 0;
   /** That came: what it waits in goes on, whatever signals there are. */
@@ -135,7 +137,7 @@ export class Thread {
     tid: number,
   ) {
     this.tid = tid;
-    this.cpu = new Cpu(kernel.pool, proc.space, kernel.contexts);
+    this.cpu = new Cpu(proc.space, kernel.contexts);
   }
 
   /** Waits until one of `queues` is woken or `deadline` (the kernel's clock, ms) passes. Never returns. */
@@ -196,7 +198,7 @@ export class Thread {
     return this.pending.some(wanted) || this.proc.pending.some(wanted);
   }
 
-  // Guest memory, for system calls: EFAULT where it can't be reached. What's read and
+  // The program's memory, for system calls: EFAULT where it can't be reached. What's read and
   // isn't there yet is waited for: a call reads what it's given before it changes
   // anything. (What's written, which comes after that, is at once.)
   readBytes(addr: number, n: number): Uint8Array {
@@ -213,14 +215,15 @@ export class Thread {
     if (b.length > 0 && !this.kernel.nodes.whole(() => this.proc.space.write(addr, b))) throw new SysError(EFAULT);
   }
   readString(addr: number, max = 4096): string {
+    return stringOf(this.readStringBytes(addr, max));
+  }
+  readStringBytes(addr: number, max: number): Uint8Array {
     const b = this.proc.space.readString(addr, max);
     if (b === null) {
       this.kernel.nodes.orWait();
       throw new SysError(addr === 0 || this.proc.space.touch(addr, Access.Read) < 0 ? EFAULT : ENAMETOOLONG);
     }
-    let s = "";
-    for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
-    return s;
+    return b;
   }
   readU32(addr: number): number {
     const b = this.readBytes(addr, 4);
@@ -300,8 +303,6 @@ export class Process {
   name = "";
   exe = "";
   args: string[] = [];
-  /** Where the environment is, for /proc. */
-  env: string[] = [];
   limits: { cur: number; max: number }[] = [];
   nice = 0;
   startTime: number;
@@ -364,7 +365,6 @@ export class Process {
     this.name = from.name;
     this.exe = from.exe;
     this.args = from.args;
-    this.env = from.env;
     this.nice = from.nice;
     this.limits = from.limits.map((l) => ({ ...l }));
     this.actions = from.actions.map((a) => ({ ...a }));
@@ -452,38 +452,30 @@ export type Host = {
   sound?: ((m: ToSound) => void) | undefined;
   /** What the kernel's own objects take, and the most they should, in bytes; and what makes garbage go. */
   heap?: { used(): number; limit: number; collect(): void } | undefined;
-  /** Runs a hart (the JIT); the interpreter if absent. */
-  run?: ((cpu: Cpu, count: number) => Exit) | undefined;
-  /** The code that was made for that goes. */
-  forgetCode?: (() => void) | undefined;
+  /** Runs a thread until something stops it, or that time comes (the clock's). */
+  run(cpu: Cpu, until: number): Exit;
+  /** What address spaces need; a frame that was written is about to be run. */
+  machine: Machine;
+  code(lo: number, hi: number): void;
+  /** Whether somebody else has something to say to this kernel. */
+  waited?: (() => boolean) | undefined;
 };
 
 /** A system call: its result (nothing: it set the registers itself, or ended the thread), or it throws a SysError. */
 export type SystemCall = (t: Thread, cpu: Cpu) => number | bigint | void;
 
-/** A call's result and error number go in a0 and a1. */
-function setResult(cpu: Cpu, value: number | bigint, errno: number): void {
-  if (typeof value === "bigint") {
-    cpu.x[20] = Number(value & 0xffffffffn) | 0;
-    cpu.x[21] = Number((value >> 32n) & 0xffffffffn) | 0;
-  } else {
-    const hi = Math.floor(value / 4294967296);
-    cpu.x[20] = value - hi * 4294967296;
-    cpu.x[21] = hi;
-  }
-  cpu.x[22] = errno;
-  cpu.x[23] = 0;
-}
-
 const describeError = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
 
-/** Processes there can be. */
+/** Processes and threads there can be. */
 const PROCESS_MAX = 4096;
+const THREAD_MAX = 4096;
+/** x86-64's #UD. */
+const INVALID_OPCODE = 6;
 /** Of what there can be so many of, a part (one in this many) is kept for root. */
 const ROOTS_PART = 8;
 
-/** Instructions a thread runs before another gets a turn. */
-const SLICE = 100000;
+/** How long a thread runs before another gets a turn (ms). */
+const SLICE = 4;
 
 export class Kernel {
   readonly pool: Pool;
@@ -504,11 +496,12 @@ export class Kernel {
   readonly bootTime: number;
   /** System calls, by number. */
   calls: (SystemCall | undefined)[] = [];
+  /** What they give when they fail, where that isn't -1. */
+  fails: ("null" | "error" | undefined)[] = [];
   /** Whose call is being tried. */
   current: Thread | null = null;
   /** -fw_cfg opt/jsos/strace: prints every system call. */
   trace = false;
-  private readonly run: (cpu: Cpu, count: number) => Exit;
   onShutdown: ((restart: boolean) => void) | null = null;
   onHostname: ((name: string) => void) | null = null;
   idleTime = 0;
@@ -527,20 +520,15 @@ export class Kernel {
       give: (frames) => files.tell("give", frames),
       free: () => words[FREE_WORD],
       short: () => this.nodes.letGo(),
-    });
+    }, (lo, hi) => host.code(lo, hi));
+    setMachine(host.machine);
     files.onReady = (ticket, code) => this.ready(ticket, code);
     this.nodes = new Nodes(this, files);
     this.root = this.nodes.directory(0, 0, "/", ROOT);
     this.root.users++;
-    // Where things are is another place each time the system starts. (Not for each
-    // program: the JIT's code is shared by those that have the same at the same place.)
-    const r = new Uint16Array(3);
-    host.random(new Uint8Array(r.buffer));
-    Object.assign(this.pool.slide, { mappings: r[0] * PAGE, stack: (r[1] & 0x3fff) * PAGE, program: (r[2] & 0x3fff) * PAGE });
     this.contexts = new ContextArena((n) => host.memory(n));
-    this.maxThreads = Math.max(256, Math.min(4096, Math.floor(files.memory.bytes.length / 8 / CTX_BYTES)));
+    this.maxThreads = THREAD_MAX;
     this.bootTime = host.wallClock() - host.now();
-    this.run = host.run ?? interpret;
   }
 
   now(): number {
@@ -671,6 +659,7 @@ export class Kernel {
     const p = t.proc;
     t.unwatch();
     this.finishCall(t);
+    releaseRobust(t);
     t.state = State.Dead;
     p.threads.splice(p.threads.indexOf(t), 1);
     this.threads.delete(t.tid);
@@ -798,11 +787,11 @@ export class Kernel {
         this.runThread(t);
       } catch (e) {
         // A mistake of the kernel's: whoever ran into it doesn't go on, the others do.
-        this.kill(t.proc, `the kernel failed (${this.names[t.cpu.reg(17)] ?? "no call"}, pc ${t.cpu.pc.toString(16)}): ${describeError(e)}`);
+        this.kill(t.proc, `the kernel failed (${this.names[t.cpu.number] ?? "no call"}, pc ${t.cpu.pc.toString(16)}): ${describeError(e)}`);
       }
       this.actFor(null);
       // (What somebody waits for comes first.)
-    } while (this.now() < end && !(this.later.size > 0 && this.host.files.pending));
+    } while (this.now() < end && !(this.later.size > 0 && this.host.files.pending) && !this.host.waited?.());
     return this.queue.length > 0;
   }
 
@@ -823,28 +812,15 @@ export class Kernel {
     h.collect();
     if (h.used() <= limit * 0.75) return false;
     this.host.log(`the kernel's memory is full (${Math.round(h.used() / 1048576)} of ${Math.round(limit / 1048576)} MiB): what can be made again goes`);
-    this.reclaim();
+    this.nodes.letGo();
     h.collect();
     return h.used() > limit * 0.75;
-  }
-  /** Gives up translated code, and what's remembered of files nobody uses. */
-  private reclaim(): void {
-    for (const p of this.processes.values()) {
-      for (const m of p.space.mappings) {
-        m.code = null;
-        if (m.source !== null) m.source.code = undefined;
-      }
-    }
-    this.nodes.reclaim();
-    this.host.forgetCode?.();
   }
 
   private runThread(t: Thread): void {
     const p = t.proc;
     const start = this.now();
     this.actFor(p);
-    // Others may have written what it reserved.
-    t.cpu.ctx[CTX_RESERVED_VALID >> 2] = 0;
     if (t.inCall) {
       // The call it waits in, again, unless a signal comes first.
       this.systemCall(t);
@@ -852,31 +828,43 @@ export class Kernel {
     }
     if (t.state !== State.Runnable) return;
     if ((t.pending.length > 0 || p.pending.length > 0) && !this.handleSignals(t)) return;
-    let budget = SLICE;
+    const end = start + SLICE;
     for (;;) {
       const t0 = this.now();
       t.resumed = false;
-      this.nodes.takeAwaited();
-      this.nodes.mayWait = true;
-      const exit = this.run(t.cpu, budget);
-      this.nodes.mayWait = false;
+      // (Until it's another's turn, or a timer's.)
+      const until = this.timers.length > 0 ? Math.min(end, this.timers[0].at) : end;
+      if (until <= t0) break;
+      p.space.load();
+      const exit = this.host.run(t.cpu, until);
       const t1 = this.now();
       p.utime += t1 - t0;
-      if (exit === Exit.Fuel) break;
-      if (exit === Exit.Ecall) {
+      if (exit === Exit.Interrupted) {
+        if (t1 >= until || this.host.waited?.()) break;
+        continue;
+      }
+      if (exit === Exit.Call || (exit === Exit.Exception && this.isCall(t))) {
         this.systemCall(t);
         p.stime += this.now() - t1;
         if ((++this.callCount & 7) === 0 && this.heapFull) return this.kill(p, "out of kernel memory");
-      } else this.trapped(t, exit);
+      } else if (exit === Exit.Fault) {
+        this.nodes.takeAwaited();
+        this.nodes.mayWait = true;
+        const frame = p.space.touch(t.cpu.address, t.cpu.code);
+        this.nodes.mayWait = false;
+        if (frame >= 0) continue;
+        this.failed(t, -frame, t.cpu.address);
+      } else this.raise(t, signalOf(t.cpu));
       if (t.state !== State.Runnable || p.stopped) return;
       if ((t.pending.length > 0 || p.pending.length > 0) && !this.handleSignals(t)) return;
-      // Others wait: after a few calls, it's their turn.
-      budget -= 2000;
-      if (budget <= 0 && this.queue.length > 0) break;
-      if (budget <= 0) budget = SLICE;
-      if (this.timers.length > 0 && this.timers[0].at <= t1) break;
     }
     this.enqueue(t);
+  }
+  /** Whether what a thread failed at is a call after all: an AMD CPU has no sysenter, which is an instruction there isn't to it. */
+  private isCall(t: Thread): boolean {
+    if (__JSOS_ARCH__ !== "x86_64" || t.cpu.code !== INVALID_OPCODE) return false;
+    const b = new Uint8Array(2);
+    return t.proc.space.read(t.cpu.pc, b) && b[0] === 0x0f && b[1] === 0x34;
   }
 
   /** Delivers what signals there are; whether the thread can go on. */
@@ -907,8 +895,8 @@ export class Kernel {
   /** The system call a thread is at (or in), tried. */
   private systemCall(t: Thread): void {
     const cpu = t.cpu;
-    const n = cpu.reg(17);
-    const a0lo = cpu.x[20];
+    const n = cpu.number;
+    const a0lo = cpu.x[cpu.argument(0)];
     if (!t.inCall) {
       t.call = {};
       t.timedOut = false;
@@ -929,7 +917,6 @@ export class Kernel {
       if (t.starting !== null) t.starting();
       else if (f === undefined) {
         this.unknown(n, t);
-        result = -1;
         errno = ENOSYS;
       } else result = f(t, cpu);
     } catch (e) {
@@ -952,28 +939,38 @@ export class Kernel {
       }
       t.unwatch();
       if (!(e instanceof SysError || e instanceof OutOfMemory)) throw e;
-      result = -1;
       errno = e instanceof SysError ? e.errno : ENOMEM;
     }
+    if (errno !== 0) result = this.failure(n, errno);
     this.nodes.mayWait = false;
     t.unwatch();
     this.finishCall(t);
     this.actFor(t.proc); // (who it runs as may be another now)
     if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${errno === 0 ? result : new SysError(errno)}`);
     if (t.state === State.Dead || result === undefined) return; // it ended, or set its own registers
-    setResult(cpu, result, errno);
-    cpu.pc += 4;
+    cpu.setResult(result, errno);
+  }
+
+  /** What a call that failed gives. */
+  private failure(n: number, errno: number): number {
+    const as = n < this.fails.length ? this.fails[n] : undefined;
+    return as === undefined ? -1 : as === "null" ? 0 : errno;
   }
 
   /** A signal came while a thread waited in a call: it gives what it did, or EINTR, or is made again after the handler. */
   private interrupted(t: Thread): void {
     const cpu = t.cpu;
     t.inCall = false;
+    if (t.call.woken) {
+      // (What woke it isn't anybody else's.)
+      this.finishCall(t);
+      cpu.setResult(0, 0);
+      return;
+    }
     const done = t.call.done;
     if (done !== undefined && done > 0) {
       this.finishCall(t);
-      setResult(cpu, done, 0);
-      cpu.pc += 4;
+      cpu.setResult(done, 0);
       return;
     }
     // Which signal it'll be decides.
@@ -990,8 +987,7 @@ export class Kernel {
     if (handler && (!restart || t.call.noRestart)) {
       t.call.interrupted?.();
       this.finishCall(t);
-      setResult(cpu, -1, EINTR);
-      cpu.pc += 4;
+      cpu.setResult(this.failure(cpu.number, EINTR), EINTR);
       return;
     }
     // (A stop or an ignored signal: the call goes on afterwards. Relative timeouts keep their deadline.)
@@ -999,40 +995,32 @@ export class Kernel {
     else this.finishCall(t);
   }
 
-  private trapped(t: Thread, exit: Exit): void {
-    const cpu = t.cpu;
-    let sig: number = SIG.ILL;
-    let code = 1;
-    let addr = cpu.pc;
-    if (exit === Exit.Fault || exit === Exit.Misaligned) {
-      addr = cpu.faultAddr;
-      if (exit === Exit.Fault && cpu.faultKind === Fault.Wait) {
-        const l = this.nodes.takeAwaited();
-        // (The same instruction again.)
-        if (l !== null) this.defer(t, l);
-        return;
-      }
-      if (exit === Exit.Misaligned) sig = SIG.BUS;
-      else if (cpu.faultKind === Fault.Bus) {
-        sig = SIG.BUS;
-        code = 2;
-      } else if (cpu.faultKind === Fault.OutOfMemory) {
-        this.host.log(`out of memory: killed process ${t.proc.pid} (${t.proc.name})`);
-        sig = SIG.KILL;
-      } else {
-        sig = SIG.SEGV;
-        code = cpu.faultKind === Fault.Protection ? 2 : 1;
-      }
-    } else if (exit === Exit.Ebreak) sig = SIG.TRAP;
+  /** A thread can't reach its memory. */
+  private failed(t: Thread, fault: Fault, addr: number): void {
+    if (fault === Fault.Wait) {
+      const l = this.nodes.takeAwaited();
+      // (The same instruction again.)
+      if (l !== null) this.defer(t, l);
+      return;
+    }
+    if (fault === Fault.OutOfMemory) {
+      this.host.log(`out of memory: killed process ${t.proc.pid} (${t.proc.name})`);
+      return this.raise(t, { signo: SIG.KILL, code: 0, addr });
+    }
+    this.raise(t, fault === Fault.Bus ? { signo: SIG.BUS, code: SI_CODES.BUS_ADRERR, addr } : { signo: SIG.SEGV, code: fault === Fault.Protection ? SI_CODES.SEGV_ACCERR : SI_CODES.SEGV_MAPERR, addr });
+  }
+  /** A thread did what there's a signal for. */
+  private raise(t: Thread, info: SigInfo): void {
+    const sig = info.signo;
     if (this.trace || t.proc.actions[sig].handler < 2)
-      this.host.log(`${t.proc.name}[${t.proc.pid}]: ${SIGNAL_NAMES[sig]} at pc ${cpu.pc.toString(16)}, address ${addr.toString(16)}, ra ${cpu.reg(1).toString(16)}`);
+      this.host.log(`${t.proc.name}[${t.proc.pid}]: ${SIGNAL_NAMES[sig]} at pc ${t.cpu.pc.toString(16)}, address ${(info.addr ?? 0).toString(16)}`);
     // A fault can't be blocked or ignored: the default happens.
     const a = t.proc.actions[sig];
     if (t.isBlocked(sig) || a.handler === 1) {
       a.handler = 0;
       t.mask &= ~(1n << BigInt(sig - 1));
     }
-    t.pending.unshift({ signo: sig, code, addr });
+    t.pending.unshift(info);
   }
 
   private readonly reported = new Set<number>();
@@ -1043,7 +1031,7 @@ export class Kernel {
   }
   names: (string | undefined)[] = [];
   private describe(n: number, a0: number, cpu: Cpu): string {
-    const args = [a0 >>> 0, cpu.reg(11), cpu.reg(12), cpu.reg(13)].map((v) => (v > 0xffffffff ? `-${(18446744073709551616 - v).toString()}` : v > 65535 ? v.toString(16) : String(v)));
+    const args = [a0 >>> 0, ...[1, 2, 3].map((i) => cpu.reg(cpu.argument(i) >> 1))].map((v) => (v > 0xffffffff ? `-${(18446744073709551616 - v).toString()}` : v > 65535 ? v.toString(16) : String(v)));
     return `${this.names[n] ?? n}(${args.join(", ")})`;
   }
 }

@@ -1,12 +1,12 @@
 // Programs: ELF executables and the dynamic linker they ask for, scripts
 // (#!), and the stack a program starts with.
-import { CTX_STATE_BYTES, CTX_VTYPE, VILL } from "../riscv/cpu";
-import { PAGE } from "../riscv/pool";
-import { AddressSpace, MMAP_TOP, PROT_EXEC, PROT_READ, PROT_WRITE } from "../riscv/space";
-import type { Mapping } from "../riscv/space";
+import { PAGE } from "./pool";
+import { AddressSpace, MMAP_TOP, PROT_EXEC, PROT_READ, PROT_WRITE } from "./space";
+import type { Mapping } from "./space";
 import { OPEN_EXEC, OPEN_READ, OPEN_WRITE } from "../fs/protocol";
 import { ROOT } from "../fs/vnode";
 import { E2BIG, EACCES, ELOOP, ENOEXEC, ENOMEM, SysError, fail } from "./errno";
+import { releaseRobust } from "./atomics";
 import { onPath } from "./calls";
 import { FileNode } from "./nodes";
 import type { Node } from "./nodes";
@@ -19,11 +19,13 @@ const PT_INTERP = 3;
 const PT_PHDR = 6;
 const ET_EXEC = 2;
 const ET_DYN = 3;
-const EM_RISCV = 243;
+/** This architecture's. */
+const MACHINE = __JSOS_ARCH__ === "x86_64" ? 62 : 183;
 
-/** Where position-independent programs go, and where stacks begin, at the most (but for Pool.slide). */
-const PIE_BASE = 0x10000;
-const STACK_TOP = 0xf0000000;
+/** Where position-independent programs go, where stacks begin, at the most, and how much elsewhere each of them, and mappings, may be (in pages): where, is another place each time. */
+const PIE_BASE = 0x550000000000;
+const STACK_TOP = 0x7ffe00000000;
+const SLIDE = 1 << 28;
 const STACK_PAGES = 33;
 /** The most bytes arguments and environment may have. */
 const ARG_MAX = 1 << 20;
@@ -40,7 +42,7 @@ function parse(file: Executable): Image {
   if (file.read(h, 0) < 64 || h[0] !== 0x7f || h[1] !== 69 || h[2] !== 76 || h[3] !== 70) fail(ENOEXEC);
   const d = new DataView(h.buffer);
   const type = d.getUint16(16, true);
-  if (h[4] !== 2 || h[5] !== 1 || (type !== ET_EXEC && type !== ET_DYN) || d.getUint16(18, true) !== EM_RISCV) fail(ENOEXEC);
+  if (h[4] !== 2 || h[5] !== 1 || (type !== ET_EXEC && type !== ET_DYN) || d.getUint16(18, true) !== MACHINE) fail(ENOEXEC);
   const phoff = u64(d, 32);
   const phnum = d.getUint16(56, true);
   if (d.getUint16(54, true) !== 56 || phnum === 0 || phnum > 512) fail(ENOEXEC);
@@ -109,7 +111,6 @@ function load(space: AddressSpace, file: FileNode, image: Image, base: number, n
       offset: source === null ? 0 : pageDown(s.offset),
       stack: false,
       name,
-      code: null,
     });
     if (mapEnd > start) {
       space.unmap(start, mapEnd);
@@ -179,7 +180,7 @@ export function programOf(t: Thread, node: FileNode): Executable {
 export type Program = { space: AddressSpace; entry: number; sp: number; path: string; args: string[]; euid: number; egid: number; secure: boolean };
 
 /** Builds the program a file is: throws (leaving the caller as it was) if it can't be. */
-export function prepare(t: Thread, found: Executable, path: string, args: string[], env: string[]): Program {
+export function prepare(t: Thread, found: Executable, path: string, args: string[], env: Uint8Array[]): Program {
   // (Those it's made of are kept meanwhile.)
   const files = [found];
   try {
@@ -188,7 +189,7 @@ export function prepare(t: Thread, found: Executable, path: string, args: string
     for (const f of files) f.done();
   }
 }
-function build(t: Thread, found: Executable, path: string, args: string[], env: string[], files: Executable[]): Program {
+function build(t: Thread, found: Executable, path: string, args: string[], env: Uint8Array[], files: Executable[]): Program {
   const k = t.kernel;
   const p = t.proc;
   const find = (path: string): Executable => {
@@ -227,10 +228,14 @@ function build(t: Thread, found: Executable, path: string, args: string[], env: 
   // It acts for somebody else: its libc is to mind what it's told by the environment.
   const secure = euid !== p.ruid || egid !== p.rgid ? 1 : 0;
 
-  const stackTop = STACK_TOP - k.pool.slide.stack;
+  const slides = new Uint32Array(3);
+  k.host.random(new Uint8Array(slides.buffer));
+  const slide = (i: number, pages = SLIDE): number => (slides[i] % pages) * PAGE;
+  const stackTop = STACK_TOP - slide(0, SLIDE / 64);
   const space = new AddressSpace(k.pool);
+  space.top = MMAP_TOP - slide(1);
   try {
-    const main = load(space, file.node, image, PIE_BASE + k.pool.slide.program, path);
+    const main = load(space, file.node, image, PIE_BASE + slide(2), path);
     let entry = image.entry + main.bias;
     let interpBase = 0;
     if (interpreter !== null) {
@@ -247,7 +252,6 @@ function build(t: Thread, found: Executable, path: string, args: string[], env: 
       offset: 0,
       stack: true,
       name: "[stack]",
-      code: null,
     });
 
     // Strings from the top down, then the vectors.
@@ -258,17 +262,17 @@ function build(t: Thread, found: Executable, path: string, args: string[], env: 
       if (!space.write(sp, b)) fail(ENOMEM);
       return sp;
     };
-    const putString = (s: string): number => {
-      const b = new Uint8Array(s.length + 1);
-      b.set(bytesOf(s));
+    const putString = (b: Uint8Array): number => {
+      // (The 0 at its end is there.)
+      sp--;
       return put(b);
     };
     let total = 0;
     for (const s of [...args, ...env]) total += s.length + 9;
     if (total > ARG_MAX) fail(E2BIG);
-    const execfn = putString(path);
+    const execfn = putString(bytesOf(path));
     const envAt = env.map(putString);
-    const argAt = args.map(putString);
+    const argAt = args.map((s) => putString(bytesOf(s)));
     const random = new Uint8Array(16);
     k.host.random(random);
     const randomAt = put(random);
@@ -308,24 +312,22 @@ export function openNull(k: Kernel): OpenFile {
 }
 
 /** Puts a program in a thread's process, of which it's then the only thread. */
-export function replace(t: Thread, program: Program, env: string[]): void {
+export function replace(t: Thread, program: Program): void {
   const p = t.proc;
   const k = t.kernel;
   // (There's no going back, and so no waiting.)
   k.nodes.mayWait = false;
   for (const other of [...p.threads]) if (other !== t) k.endThread(other, 0);
+  releaseRobust(t);
   if (--p.space.users === 0) p.space.destroy();
   p.space = program.space;
   p.euid = p.suid = program.euid;
   p.egid = p.sgid = program.egid;
   const cpu = t.cpu;
-  cpu.ctx.fill(0, 0, CTX_STATE_BYTES >> 2);
-  cpu.ctx[CTX_VTYPE >> 2] = VILL;
+  cpu.reset();
   cpu.space = program.space;
-  cpu.version = 0;
-  cpu.codeVersion = 0;
   cpu.pc = program.entry;
-  cpu.setReg(2, program.sp);
+  cpu.sp = program.sp;
   p.fds.closeOnExec();
   // What acts for somebody else doesn't take a file it opens for its standard streams.
   if (program.secure)
@@ -348,7 +350,6 @@ export function replace(t: Thread, program: Program, env: string[]): void {
   t.altStack = null;
   p.signalEntry = 0;
   p.args = program.args;
-  p.env = env;
   p.exe = program.path;
   const base = program.path.slice(program.path.lastIndexOf("/") + 1);
   p.name = base;

@@ -125,18 +125,25 @@ declare module "jsos:intrinsics" {
    */
   export function dmaAlloc(bytes: number, below4G: boolean, shared: false): { bytes: Uint8Array; phys: number } | undefined;
   export function dmaAlloc(bytes: number, below4G: boolean, shared: true): { bytes: SharedArrayBuffer; phys: number } | undefined;
-  // The emulator of userland's programs (kernel/platform/exec.c).
+  // Running programs (kernel/platform/user.c).
 
-  /** `bytes` of zeroed, page-aligned, contiguous memory, and its address (two unsigned halves); never freed. Undefined if there isn't that much. */
-  export function rawMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
+  /** `bytes` of zeroed, page-aligned, contiguous memory, its address (two unsigned halves) and its physical one; never freed. Undefined if there isn't that much. */
+  export function rawMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number; phys: number } | undefined;
   /** A view of what another agent's rawMemory gave it. */
-  export function rawMemoryAt(lo: number, hi: number, bytes: number): { bytes: Uint8Array; lo: number; hi: number };
-  /** The same for code, which runs at the address given; undefined where generated code can't run. */
-  export function execMemory(bytes: number): { bytes: Uint8Array; lo: number; hi: number } | undefined;
-  /** Makes `bytes` of code written to execMemory's memory what's run at hi:lo (it needn't be everywhere). */
-  export function execSync(lo: number, hi: number, bytes: number): void;
-  /** Calls code at hi:lo as `int32_t f(void *arg)`. */
-  export function execCall(lo: number, hi: number, argLo: number, argHi: number): number;
+  export function rawMemoryAt(lo: number, hi: number, bytes: number): { bytes: Uint8Array; lo: number; hi: number; phys: number };
+  /** Programs can be run from now on; false if the CPU can't. */
+  export function userBegin(): boolean;
+  /** The page at that address (of rawMemory's) is the top table of an address space: its lower half is cleared, the kernel's is the kernel's. */
+  export function userRoot(lo: number, hi: number): void;
+  /** It isn't any more. */
+  export function userForget(lo: number, hi: number): void;
+  /** What the CPU knows of where an address of the address space that ran last is goes; of all of it. */
+  export function userFlush(address: number): void;
+  export function userFlushAll(): void;
+  /** The page at that address was written, and may be run by programs. */
+  export function userCode(lo: number, hi: number): void;
+  /** Runs the thread whose context (platform/user.h) is at that address in the address space whose top table is at the other, until something stops it or `until` (timeNow() ms): why. */
+  export function userRun(lo: number, hi: number, rootLo: number, rootHi: number, until: number): number;
   /** A full memory barrier, which compiled code doesn't move loads or stores across: see src/hw/dma.ts. */
   export function dmaBarrier(): void;
   /** The ACPI RSDP's physical address (0 if the firmware has none). */
@@ -194,6 +201,8 @@ declare module "jsos:intrinsics" {
   export function agentPost(n: number, kind: number, bytes: Uint8Array): boolean;
   /** The current agent's oldest message, or null. */
   export function agentReceive(): { from: number; kind: number; data: Uint8Array } | null;
+  /** Whether there's one. */
+  export function agentMail(): boolean;
   /** Gives the CPU up until a message arrives or `until` (timeNow() ms; Infinity: none). */
   export function agentWait(until: number): void;
   /** Whether every other agent waits for a message, with none queued and no deadline. */

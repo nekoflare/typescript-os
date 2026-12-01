@@ -68,7 +68,7 @@ export function fcntlLock(t: Thread, f: OpenFile, cmd: number, arg: number): num
   const length = FLOCK.get(b, "l_len");
   const ofd = cmd >= FCNTL.F_OFD_GETLK;
   const what = cmd - (ofd ? FCNTL.F_OFD_GETLK : FCNTL.F_GETLK);
-  if (type < F_RDLCK || type > F_UNLCK || whence < 0 || whence > 2 || (ofd && FLOCK.get(b, "l_pid") !== 0)) fail(EINVAL);
+  if ((type !== F_RDLCK && type !== F_WRLCK && type !== F_UNLCK) || whence < 0 || whence > 2 || (ofd && FLOCK.get(b, "l_pid") !== 0)) fail(EINVAL);
   start += whence === SEEK.SEEK_CUR ? f.pos : whence === SEEK.SEEK_END ? f.inode.size : 0;
   let end = length === 0 ? Infinity : start + length;
   if (length < 0) [start, end] = [start + length, start];
@@ -79,7 +79,8 @@ export function fcntlLock(t: Thread, f: OpenFile, cmd: number, arg: number): num
     const c = locks.conflict(owner, type, start, end);
     const found = c === undefined ? { l_type: F_UNLCK } : { l_type: c.type, l_whence: 0, l_start: c.start, l_len: c.end === Infinity ? 0 : c.end - c.start, l_pid: c.pid };
     if (c === undefined) {
-      b.set(FLOCK.encode(found).subarray(0, 2));
+      const at = FLOCK.offset("l_type");
+      b.set(FLOCK.encode(found).subarray(at, at + 2), at);
       t.writeBytes(arg, b);
     } else t.writeBytes(arg, FLOCK.encode(found));
     return 0;

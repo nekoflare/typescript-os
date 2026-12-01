@@ -1,5 +1,5 @@
 // System calls on terminals.
-import { TC, TERMIOS, WINSIZE } from "./abi";
+import { TC, TERMIOS, TTY, WINSIZE } from "./abi";
 import { fdFlags, fileOf, install, int, newFd, ulong } from "./calls";
 import { EINVAL, ENOTTY, ERANGE, fail } from "./errno";
 import type { Kernel, Thread } from "./process";
@@ -8,13 +8,62 @@ import { isMaster, ttyOf } from "./tty";
 import type { Ptys, Tty } from "./tty";
 import { O_NONBLOCK, O_RDWR, bytesOf } from "./vfs";
 
+const tty = (t: Thread, fd: number): Tty => ttyOf(fileOf(t, fd)) ?? fail(ENOTTY);
+/** The caller's controlling terminal, or a master. */
+const own = (t: Thread, fd: number): Tty => {
+  const x = tty(t, fd);
+  return isMaster(fileOf(t, fd)) || t.proc.session.tty === x ? x : fail(ENOTTY);
+};
+const foreground = (t: Thread, fd: number): number => own(t, fd).foreground || 0x7fffffff;
+const sessionOf = (t: Thread, fd: number): number => own(t, fd).session?.id ?? fail(ENOTTY);
+const setSize = (t: Thread, fd: number, b: Uint8Array): void => tty(t, fd).resize(WINSIZE.get(b, "ws_row"), WINSIZE.get(b, "ws_col"));
+const size = (t: Thread, fd: number): Uint8Array => {
+  const x = tty(t, fd);
+  return WINSIZE.encode({ ws_row: x.rows, ws_col: x.cols });
+};
+/** The session has no terminal any more. */
+function leave(t: Thread): void {
+  const p = t.proc;
+  const x = p.session.tty;
+  if (x === null) return fail(ENOTTY);
+  if (p.session.id === p.pid) x.sessionEnded();
+  p.session.tty = null;
+}
+
+/** What terminals are asked by ioctl: whether it's that. */
+export function terminalControl(t: Thread, fd: number, request: number, data: Uint8Array): boolean {
+  const d = new DataView(data.buffer);
+  switch (request) {
+    case TTY.TIOCGWINSZ:
+      data.set(size(t, fd));
+      return true;
+    case TTY.TIOCSWINSZ:
+      setSize(t, fd, data);
+      return true;
+    case TTY.TIOCGPGRP:
+      d.setInt32(0, foreground(t, fd), true);
+      return true;
+    case TTY.TIOCSPGRP:
+      tty(t, fd).setForeground(t, d.getInt32(0, true));
+      return true;
+    case TTY.TIOCGSID:
+      d.setInt32(0, sessionOf(t, fd), true);
+      return true;
+    case TTY.TIOCOUTQ:
+      d.setInt32(0, tty(t, fd).output.length, true);
+      return true;
+    case TTY.TIOCSCTTY:
+      tty(t, fd).attach(t.proc);
+      return true;
+    case TTY.TIOCNOTTY:
+      tty(t, fd);
+      leave(t);
+      return true;
+  }
+  return false;
+}
+
 export function terminalCalls(k: Kernel, ptys: Ptys): void {
-  const tty = (t: Thread, fd: number): Tty => ttyOf(fileOf(t, fd)) ?? fail(ENOTTY);
-  /** The caller's controlling terminal, or a master. */
-  const own = (t: Thread, fd: number): Tty => {
-    const x = tty(t, fd);
-    return isMaster(fileOf(t, fd)) || t.proc.session.tty === x ? x : fail(ENOTTY);
-  };
   /** A background process may not change its terminal. */
   const changing = (t: Thread, fd: number): Tty => {
     const x = tty(t, fd);
@@ -25,7 +74,7 @@ export function terminalCalls(k: Kernel, ptys: Ptys): void {
   const putName = (t: Thread, name: string, addr: number, room: number): number => {
     if (name.length + 1 > room) fail(ERANGE);
     t.writeBytes(addr, bytesOf(`${name}\0`));
-    return name.length;
+    return 0;
   };
   install(k, {
     tcgetattr: (t, c) => {
@@ -53,23 +102,18 @@ export function terminalCalls(k: Kernel, ptys: Ptys): void {
       changing(t, int(c, 0)).drain(t);
       return 0;
     },
-    tcgetpgrp: (t, c) => {
-      const x = own(t, int(c, 0));
-      return x.foreground === 0 ? 0x7fffffff : x.foreground;
-    },
+    tcgetpgrp: (t, c) => foreground(t, int(c, 0)),
     tcsetpgrp: (t, c) => {
       tty(t, int(c, 0)).setForeground(t, int(c, 1));
       return 0;
     },
-    tcgetsid: (t, c) => own(t, int(c, 0)).session?.id ?? fail(ENOTTY),
+    tcgetsid: (t, c) => sessionOf(t, int(c, 0)),
     tcgetwinsize: (t, c) => {
-      const x = tty(t, int(c, 0));
-      t.writeBytes(ulong(c, 1), WINSIZE.encode({ ws_row: x.rows, ws_col: x.cols }));
+      t.writeBytes(ulong(c, 1), size(t, int(c, 0)));
       return 0;
     },
     tcsetwinsize: (t, c) => {
-      const b = t.readBytes(ulong(c, 1), WINSIZE.size);
-      tty(t, int(c, 0)).resize(WINSIZE.get(b, "ws_row"), WINSIZE.get(b, "ws_col"));
+      setSize(t, int(c, 0), t.readBytes(ulong(c, 1), WINSIZE.size));
       return 0;
     },
     ttyname: (t, c) => {
@@ -86,18 +130,6 @@ export function terminalCalls(k: Kernel, ptys: Ptys): void {
     ptsname: (t, c) => putName(t, master(t, int(c, 0)).path, ulong(c, 1), ulong(c, 2)),
     unlockpt: (t, c) => {
       master(t, int(c, 0)).locked = false;
-      return 0;
-    },
-    tcsetctty: (t, c) => {
-      const p = t.proc;
-      if (int(c, 0) !== -1) {
-        tty(t, int(c, 0)).attach(p);
-        return 0;
-      }
-      const x = p.session.tty;
-      if (x === null) fail(ENOTTY);
-      if (p.session.id === p.pid) x.sessionEnded();
-      p.session.tty = null;
       return 0;
     },
   });

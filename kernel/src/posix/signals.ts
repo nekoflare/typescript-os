@@ -1,10 +1,11 @@
 // Signals: what they do by default, and running handlers. A handler is
 // entered by way of the process's signal entry, an address its libc gave the
-// kernel (call signal_entry): with the signal in a0, its siginfo_t in a1, the
-// ucontext_t of what it interrupts in a2 and the handler in a3. It's on the
-// entry to call that, and then signal_return with the ucontext_t.
-import { CTX_F, CTX_FFLAGS, CTX_FRM, CTX_VL, CTX_VSTART, CTX_VTYPE, CTX_VXRM, CTX_VXSAT, VILL, VLENB } from "../riscv/cpu";
-import { MCONTEXT, SA, SIGINFO, SIGNAL, SS, STACK, UCONTEXT } from "./abi";
+// kernel (call signal_entry), as a function of the signal, its siginfo_t, the
+// ucontext_t of what it interrupts and the handler. It's on the entry to call
+// that, and then signal_return with the ucontext_t.
+import { FP_BYTES, REGISTERS, RED_ZONE } from "./cpu";
+import type { Cpu } from "./cpu";
+import { MCONTEXT, SA, SIGINFO, SIGNAL, SI_CODES, SS, STACK, UCONTEXT } from "./abi";
 import type { Thread } from "./process";
 
 /** The signals, by their names without SIG. */
@@ -62,9 +63,51 @@ export function defaultAction(sig: number): "terminate" | "core" | "stop" | "con
   return "terminate";
 }
 
-// The frame: the siginfo_t, then the ucontext_t.
+// The frame: the siginfo_t, then the ucontext_t, at whose end the mcontext_t is: the
+// registers as they are in the context, then those of the FPU.
 const UC = SIGINFO.size;
-const FRAME = UC + UCONTEXT.size;
+const REGS = UC + UCONTEXT.size;
+const FRAME = REGS + MCONTEXT[__JSOS_ARCH__ as keyof typeof MCONTEXT].size;
+
+/** What an exception of the architecture's is to a program. */
+export function signalOf(cpu: Cpu): SigInfo {
+  const { code, pc: addr, address } = cpu;
+  if (__JSOS_ARCH__ === "x86_64") {
+    switch (code) {
+      case 0:
+        return { signo: SIG.FPE, code: SI_CODES.FPE_INTDIV, addr };
+      case 1:
+        return { signo: SIG.TRAP, code: SI_CODES.TRAP_TRACE, addr };
+      case 3:
+        return { signo: SIG.TRAP, code: SI_CODES.TRAP_BRKPT, addr };
+      case 6:
+        return { signo: SIG.ILL, code: SI_CODES.ILL_ILLOPC, addr };
+      case 16:
+      case 19:
+        return { signo: SIG.FPE, code: SI_CODES.FPE_FLTINV, addr };
+      case 17:
+        return { signo: SIG.BUS, code: SI_CODES.BUS_ADRALN, addr };
+    }
+    return { signo: SIG.SEGV, code: SI_CODES.SEGV_MAPERR };
+  }
+  switch (code) {
+    case 0x20:
+    case 0x24:
+      // (The memory, or an exclusive access, failed.)
+      return { signo: SIG.BUS, code: SI_CODES.BUS_ADRALN, addr: address };
+    case 0x22:
+    case 0x26:
+      return { signo: SIG.BUS, code: SI_CODES.BUS_ADRALN, addr };
+    case 0x2c:
+      return { signo: SIG.FPE, code: SI_CODES.FPE_FLTINV, addr };
+    case 0x30:
+    case 0x3c:
+      return { signo: SIG.TRAP, code: SI_CODES.TRAP_BRKPT, addr };
+    case 0x32:
+      return { signo: SIG.TRAP, code: SI_CODES.TRAP_TRACE, addr };
+  }
+  return { signo: SIG.ILL, code: SI_CODES.ILL_ILLOPC, addr };
+}
 
 export function siginfoBytes(info: SigInfo): Uint8Array {
   return SIGINFO.encode({
@@ -122,70 +165,43 @@ export function onAltStack(t: Thread, sp: number): boolean {
 /** What sigaltstack says of a thread. */
 export function altStackBytes(t: Thread): Uint8Array {
   const s = t.altStack;
-  return s === null ? STACK.encode({ ss_flags: SS.SS_DISABLE }) : STACK.encode({ ss_sp: s.sp, ss_size: s.size, ss_flags: onAltStack(t, t.cpu.reg(2)) ? SS.SS_ONSTACK : 0 });
+  return s === null ? STACK.encode({ ss_flags: SS.SS_DISABLE }) : STACK.encode({ ss_sp: s.sp, ss_size: s.size, ss_flags: onAltStack(t, t.cpu.sp) ? SS.SS_ONSTACK : 0 });
 }
 
 function pushFrame(t: Thread, info: SigInfo, handler: number, flags: number): boolean {
-  const cpu = t.cpu;
-  const c = cpu.ctx;
-  let sp = cpu.reg(2);
-  if (flags & SA_ONSTACK && t.altStack !== null && !onAltStack(t, sp)) sp = t.altStack.sp + t.altStack.size;
+  const { cpu } = t;
+  let sp = cpu.sp - RED_ZONE;
+  if (flags & SA_ONSTACK && t.altStack !== null && !onAltStack(t, cpu.sp)) sp = t.altStack.sp + t.altStack.size;
   const at = Math.floor((sp - FRAME) / 16) * 16;
   if (at < 0 || t.proc.signalEntry === 0) return false;
   const mask = t.savedMask ?? t.mask;
   t.savedMask = null;
-  const m = MCONTEXT.encode({
-    __fcsr: c[CTX_FFLAGS >> 2] | (c[CTX_FRM >> 2] << 5), __vcsr: c[CTX_VXSAT >> 2] | (c[CTX_VXRM >> 2] << 1), __vstart: c[CTX_VSTART >> 2], __vl: c[CTX_VL >> 2], __v: cpu.v8,
-  });
-  const d = new DataView(m.buffer);
-  const x = MCONTEXT.offset("__gregs");
-  for (let i = 2; i < 64; i++) d.setInt32(x + 4 * i, cpu.x[i], true);
-  d.setUint32(x, cpu.pc, true);
-  const f = MCONTEXT.offset("__fpregs");
-  for (let i = 0; i < 64; i++) d.setInt32(f + 4 * i, c[(CTX_F >> 2) + i], true);
-  // (vtype's top bit, vill, is kept in bit 31.)
-  const vtype = MCONTEXT.offset("__vtype");
-  d.setUint32(vtype, c[CTX_VTYPE >> 2] & 0x7fffffff, true);
-  d.setUint32(vtype + 4, c[CTX_VTYPE >> 2] & 0x80000000, true);
   const b = new Uint8Array(FRAME);
   b.set(siginfoBytes(info));
-  b.set(UCONTEXT.encode({ uc_sigmask: mask, uc_stack: altStackBytes(t), uc_mcontext: m }), UC);
+  b.set(UCONTEXT.encode({ uc_sigmask: mask, uc_stack: altStackBytes(t) }), UC);
+  b.set(cpu.registers(), REGS);
+  b.set(cpu.fp, REGS + 8 * REGISTERS);
   if (!t.proc.space.write(at, b)) return false;
-  cpu.setReg(1, 0);
-  cpu.setReg(2, at);
-  cpu.setReg(10, info.signo);
-  cpu.setReg(11, at);
-  cpu.setReg(12, at + UC);
-  cpu.setReg(13, handler);
+  cpu.flags = 0;
+  cpu.sp = at;
+  cpu.setArgument(0, info.signo);
+  cpu.setArgument(1, at);
+  cpu.setArgument(2, at + UC);
+  cpu.setArgument(3, handler);
   cpu.pc = t.proc.signalEntry;
   return true;
 }
 
 /** signal_return: goes on as a ucontext_t says. False if it can't be read. */
 export function signalReturn(t: Thread, at: number): boolean {
-  const b = new Uint8Array(UCONTEXT.size);
+  const b = new Uint8Array(FRAME - UC);
   if (!t.proc.space.read(at, b)) {
     t.kernel.nodes.orWait();
     return false;
   }
-  const cpu = t.cpu;
-  const c = cpu.ctx;
-  const m = UCONTEXT.bytes(b, "uc_mcontext").slice();
-  const d = new DataView(m.buffer);
-  const x = MCONTEXT.offset("__gregs");
-  for (let i = 2; i < 64; i++) cpu.x[i] = d.getInt32(x + 4 * i, true);
-  cpu.pc = d.getUint32(x, true);
-  const f = MCONTEXT.offset("__fpregs");
-  for (let i = 0; i < 64; i++) c[(CTX_F >> 2) + i] = d.getInt32(f + 4 * i, true);
-  const fcsr = MCONTEXT.get(m, "__fcsr");
-  c[CTX_FFLAGS >> 2] = fcsr & 31;
-  c[CTX_FRM >> 2] = (fcsr >> 5) & 7;
-  const vcsr = MCONTEXT.get(m, "__vcsr");
-  c[CTX_VXSAT >> 2] = vcsr & 1;
-  c[CTX_VXRM >> 2] = (vcsr >> 1) & 3;
-  const vtype = MCONTEXT.offset("__vtype");
-  cpu.restoreVector(d.getInt32(vtype + 4, true) !== 0 ? VILL : d.getInt32(vtype, true), MCONTEXT.get(m, "__vl"), MCONTEXT.get(m, "__vstart"));
-  cpu.v8.set(MCONTEXT.bytes(m, "__v").subarray(0, 32 * VLENB));
+  const regs = REGS - UC;
+  const fp = regs + 8 * REGISTERS;
+  t.cpu.restore(b.subarray(regs, fp), b.subarray(fp, fp + FP_BYTES));
   t.mask = UCONTEXT.set(b, "uc_sigmask") & ~UNBLOCKABLE;
   return true;
 }

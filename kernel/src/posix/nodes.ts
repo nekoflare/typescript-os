@@ -6,8 +6,8 @@ import { OPEN_DIRECTORY, OPEN_EXEC, unpack } from "../fs/protocol";
 import type { Listing, Notice, Opened, PackedStat, Stat } from "../fs/protocol";
 import { ROOT } from "../fs/vnode";
 import type { Credentials } from "../fs/vnode";
-import { PAGE } from "../riscv/pool";
-import type { Pool } from "../riscv/pool";
+import { PAGE } from "./pool";
+import type { Pool } from "./pool";
 import { DISK } from "./abi";
 import { EISDIR, ENOTTY, EOPNOTSUPP, SysError, fail } from "./errno";
 import { Pipe, openFifo } from "./pipe";
@@ -18,7 +18,7 @@ import type { Kernel, Thread } from "./process";
 import { Inode, O_APPEND, OpenFile, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG } from "./vfs";
 import type { PagedInode } from "./vfs";
 
-/** Files nobody uses whose pages (and translated code) are remembered; of all memory, how much those pages may be. */
+/** Files nobody uses whose pages are remembered; of all memory, how much those pages may be. */
 const IDLE_MAX = 256;
 const IDLE_PART = 8;
 /** Pages asked for at once. */
@@ -69,7 +69,6 @@ export class FileNode extends Node implements PagedInode {
   private readonly frames = new Map<number, number>();
   private known: number[] = [];
   private version = 0;
-  code: Map<string, object> | undefined = undefined;
 
   get pool(): Pool {
     return this.nodes.kernel.pool;
@@ -82,11 +81,11 @@ export class FileNode extends Node implements PagedInode {
   /** It isn't what it was. */
   forget(): void {
     this.frames.clear();
-    this.code = undefined;
+    for (const f of this.known) this.pool.wrote(f);
   }
   /** Something of it is worth remembering. */
   get cached(): boolean {
-    return !this.gone && this.type === S_IFREG && (this.frames.size > 0 || this.code !== undefined);
+    return !this.gone && this.type === S_IFREG && this.frames.size > 0;
   }
   /** Its frames are the filesystem's again. */
   unmap(): void {
@@ -134,8 +133,13 @@ export class FileNode extends Node implements PagedInode {
     this.users += delta;
     if (delta < 0) this.released();
   }
+  knownFrame(index: number): number {
+    const f = this.frames.get(index);
+    if (f === undefined) return 0;
+    this.pool.ref(f);
+    return f;
+  }
   markDirty(index: number): number {
-    this.code = undefined;
     try {
       this.nodes.call("touched", this.id, index);
       return 1;
@@ -215,7 +219,6 @@ export class FileOpen extends OpenFile {
   }
   /** Writes what's there: how much of it was; the position goes to the end of it. */
   put(length: number, pos: number, move = true): number {
-    this.file.code = undefined;
     const [n, end] = this.nodes.call("write", this.file.id, pos, length, this.file.pool.floor === 0);
     if (move) this.pos = end;
     return n;
@@ -359,11 +362,6 @@ export class Nodes {
       return;
     }
     this.forget(n);
-  }
-  /** Files nobody uses are forgotten, and all files' translated code. */
-  reclaim(): void {
-    this.letGo();
-    for (const n of this.nodes.values()) if (n instanceof FileNode) n.code = undefined;
   }
   /** Files nobody uses are forgotten: whether there were any. */
   letGo(): boolean {

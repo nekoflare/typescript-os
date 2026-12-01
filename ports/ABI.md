@@ -1,49 +1,71 @@
 # The TypeScriptOS userland ABI
 
-POSIX programs are riscv64 ELF executables, which the kernel emulates
-(`kernel/src/riscv/`: an interpreter, and a JIT on x86-64 and aarch64) on every
-architecture it runs on. Nothing in userland runs natively, so a program can
-reach the kernel only by `ecall`. mlibc (`ports/recipes/mlibc`, sysdeps
-`tsos`) and the kernel (`kernel/src/posix/`) are the two sides of what's
-below. The target is `riscv64-tsos-mlibc`; the preprocessor defines
-`__tsos__`.
+POSIX programs are ELF executables for the CPU the kernel runs on, x86-64 or
+aarch64, and run in user mode (ring 3, EL0): they reach the kernel only by its
+calls. glibc (`ports/recipes/glibc`, sysdeps `unix/sysv/tsos`) and the kernel
+(`kernel/src/posix/`) are the two sides of what's below. The targets are
+`x86_64-tsos-gnu` and `aarch64-tsos-gnu`; the preprocessor defines `__tsos__`.
 
 The interface is POSIX's (POSIX.1-2024), not Linux's: a call is a POSIX function
 or what one is made of, and what POSIX has no function for isn't there unless
 something needs it; then it's as the BSDs have it, where they do. The numbers
-are our own, and all of them, with the structures, are in one place,
-`kernel/src/posix/abi.ts`, which the kernel uses as it is. `node tools/abi.mjs`
-in `kernel/` makes `ports/abi/` from it: the headers mlibc is built with and
-installs (`abi-bits/`, `asm/`, `sys/`, `tsos/calls.h`), and `tsos/abi.h`, nearly
-everything at once for programs without a libc (`tests/posix/`). Changing anything there needs mlibc rebuilt and, if it's
-a constant or a structure, everything else (`jinx revbump mlibc`).
+are our own. Where programs count on something usual that POSIX doesn't say (that
+`SEEK_SET` is 0), it's as they expect; of other values POSIX names but doesn't
+give, most are the BSDs'. All are the same on both architectures. All of it is
+in one place, with the structures: `kernel/src/posix/abi.ts`, which the kernel
+uses as it is. `node tools/abi.mjs` in `kernel/` makes `ports/abi/` from it: the
+headers glibc is built with and installs (`bits/`, `sys/`, `tsos/`, and
+`arch-syscall.h`, with the calls' numbers), and `tsos/abi.h`, nearly everything
+at once for programs without a libc (`tests/posix/`). Changing anything there
+needs glibc rebuilt and, if it's a constant or a structure, everything else
+(`jinx revbump glibc`).
 
 ## The machine
 
-- The RVA23U64 profile (with Zifencei), lp64d, little-endian, 4 KiB pages:
-  RV64GC, the B extensions (Zba, Zbb, Zbs), vectors (V 1.0, VLEN 128, with
-  Zvfhmin, Zvbb and Zvkt), Zfhmin, Zfa, Zicond, Zcb, Zimop and Zcmop, Zawrs,
-  Zicntr and Zihpm, the cache block operations (64-byte blocks), pointer
-  masking (Supm). Ports are built with GCC for `-march=rva23u64`: this
-  machine is the only one they run on, so there is no lower baseline to keep.
-  Misaligned loads and stores work, slowly. `rdtime` ticks at 10 MHz;
-  `rdcycle` and `rdinstret` count time too.
-- Addresses are below 4 GiB: anything above is never mapped.
-- An executable is `ET_EXEC` or `ET_DYN`, with PT_INTERP for the dynamic
-  linker (`/usr/lib/ld.so`), or starts with `#!`. PT_GNU_STACK is ignored
-  but for its size; the stack is 8 MiB and grows on demand.
-- At the entry point `sp` points to argc, argv, 0, envp, 0, and pairs of a kind
-  (`<abi-bits/auxv.h>`) and a value, up to kind 0: where the program headers
-  are, how big one is and how many there are, the page size, where the dynamic
-  linker is, the entry point, whether the program was given rights its caller
-  hasn't, 16 random bytes, and the executable's path.
+- The baselines are the kernel's: x86-64-v3 and ARMv8.0-A, little-endian, LP64,
+  with 4 KiB pages. On x86-64 a program may use AVX2, but nothing with more
+  registers; on aarch64 floating point and Advanced SIMD.
+- Addresses are below 2^47; the highest page, and the lowest 64 KiB, aren't
+  given out. Where things are is another place each time.
+- An executable is `ET_EXEC` or `ET_DYN`, with PT_INTERP for the dynamic linker
+  (`/lib/ld-tsos-x86-64.so.1`, `/lib/ld-tsos-aarch64.so.1`), or starts with
+  `#!`. PT_GNU_STACK is ignored; the stack grows on demand, to 8 MiB.
+- At the entry point the stack pointer points to argc, argv, 0, envp, 0, and
+  pairs of a kind and a value, up to kind 0 (System V's auxiliary vector):
+  where the program headers are, how big one is and how many there are, the page
+  size, where the dynamic linker is, the entry point, whether the program was
+  given rights its caller hasn't, 16 random bytes, and the executable's path.
+  All other registers are 0.
+- The thread pointer is fs's base, which `thread_pointer` sets, or `tpidr_el0`,
+  which programs set themselves.
 
 ## Calls
 
-`ecall` with the number in a7 and the arguments in a0 to a5. The result comes
-back in a0 and an error number, or 0, in a1; every other register is kept. A
-call the kernel doesn't know gives ENOSYS. `abi.ts` lists them with their
-arguments; throughout,
+| | x86-64 | aarch64 |
+|---|---|---|
+| instruction | `sysenter` | `svc #0` |
+| number | rax | x8 |
+| arguments | rdi, rsi, rdx, rcx, r8, r9 | x0 to x5 |
+| the stack pointer, and where to go on | r10, r11 | |
+| result | rax | x0 |
+| the error's number | r10 | x1 |
+| lost | rcx, rdx | |
+
+The error's number is 0 if there's none. If there is one, the result is what
+POSIX has the function return then: -1 (which is `MAP_FAILED`, too), but a null
+pointer of `getcwd`, and the error's number of `thread_create`, `sleep`,
+`thread_kill`, `allocate`, `ttyname` and `ptsname`, which are `pthread_create`,
+`clock_nanosleep`, `pthread_kill`, `posix_fallocate`, `ttyname_r` and
+`ptsname_r`, and give 0 otherwise. Every other register is kept, the vectors
+too. A call the kernel doesn't know gives -1 and ENOSYS.
+
+`sysenter` says neither where it was nor what the stack pointer was, so the
+program does: rsp doesn't count after it, r10 does. (rcx and rdx are what
+`sysexit` takes for the way back.) An AMD CPU has none of it in 64-bit mode,
+where it's an invalid instruction: the kernel sees to that, and a program
+needn't know (it takes longer).
+
+`abi.ts` lists the calls with their arguments; throughout,
 
 - a (dirfd, path) is what POSIX's *at() functions mean by it, and the file
   dirfd itself where path is a null pointer;
@@ -56,10 +78,15 @@ So there is one `stat`, `chmod`, `poll` and so on, whatever number of functions
 POSIX makes of it. What's behind some of them:
 
 - `atomic_wait` and `atomic_notify` are JavaScript's: a thread sleeps while an
-  int has the value expected, until notified. All of pthreads is made of them.
-- `thread_create(entry, argument, sp, tp)` starts a thread of the process at
-  `entry` with the argument in a0 and those two registers; `thread_exit` ends
-  the one it's called in.
+  int has the value expected, until notified, a signal comes, or a time, which
+  a clock may say (with `TIMER_ABSTIME`). All of pthreads is made of them.
+- `thread_create(entry, argument, sp, tp, number)` starts a thread of the process
+  at `entry` with the argument as a function has it, and those two registers; the
+  thread's number is at `number` before it runs. `thread_exit(word)` ends the one it's
+  called in, and then makes that int 0 and notifies who waits for it.
+  `thread_robust` says where a thread keeps the robust mutexes it has: when it
+  ends, each one's word gets 0x40000000, if its number is in the low 30 bits, and
+  a waiter is notified.
 - `mmap`: all there is of a file is its pages in memory, which MAP_SHARED
   mappings share with `read` and `write`; its times change with the first
   write to a page through a mapping only. `shm_open`'s objects have names of
@@ -71,9 +98,11 @@ POSIX makes of it. What's behind some of them:
   processes) aren't POSIX's. `<tsos/system.h>` declares functions for the last
   two and `power`.
 
-There is no brk, clone, futex, epoll, memfd, netlink or getrandom, and no /proc or
-/sys. mlibc's `flock()` locks the file as `F_OFD_SETLK` does, and its
-`getifaddrs()` asks `interfaces`.
+There is no brk, clone, epoll, memfd, netlink or getrandom, and no /proc or
+/sys. glibc's `flock()` locks the file as `F_OFD_SETLK` does, and its
+`getifaddrs()` asks `interfaces`. Its `malloc` has `mmap` only; `posix_spawn` is
+`fork` and `exec`; named semaphores are shared memory objects, with names that
+begin with `sem.`.
 
 As the BSDs have them:
 
@@ -81,7 +110,7 @@ As the BSDs have them:
   way the argument goes and how big it is, as `<sys/ioccom.h>` puts it together,
   so the kernel copies it before and after without knowing what it is. What there
   are POSIX functions for (`TIOCGWINSZ` and the like, `FIONREAD`, `FIONBIO`) is
-  mlibc's `ioctl()` by those, with numbers of their own.
+  glibc's `ioctl()` by those, with numbers of their own.
 - `mount(type, directory, flags, data)` and `unmount(directory, flags)` are
   `<sys/mount.h>`'s. The flags are `MNT_RDONLY`, `MNT_NOSUID` and `MNT_NODEV`;
   `data` is a `struct mount_args` whatever the type: what's mounted, and the type's
@@ -89,15 +118,19 @@ As the BSDs have them:
 
 ## Signals
 
-1 to 15 are what they've always been; SIGUSR1 and the others POSIX has follow.
-32 and 33 are the libc's, 34 (SIGRTMIN) to 64 (SIGRTMAX) queue.
+They're numbered as the BSDs do. 32 and 33 are the libc's, 34 (SIGRTMIN) to 64
+(SIGRTMAX) queue.
 
 A libc tells the kernel with `signal_entry` where handlers are to be entered.
-There, `a0` has the signal, `a1` points to its `siginfo_t`, `a2` to the
-`ucontext_t` of what it interrupts, and `a3` is the handler; `sp` is where the
-siginfo_t is, 16-byte aligned, with the ucontext_t after it. After calling the
-handler the entry calls `signal_return` with the ucontext_t, as it left or
-changed it. In `uc_mcontext`, the program counter has x0's place.
+There it has, as a function would (rdi, rsi, rdx, rcx; x0 to x3), the signal,
+where its `siginfo_t` is, where the `ucontext_t` of what it interrupts is, and
+the handler; the stack pointer is where the siginfo_t is, 16-byte aligned, with
+the ucontext_t after it. After calling the handler the entry calls
+`signal_return` with the ucontext_t, as it left or changed it. `uc_mcontext` has
+the registers: on x86-64 in the order instructions number them (rax, rcx, rdx,
+rbx, rsp, rbp, rsi, rdi, r8 to r15), then rip, rflags, and what XSAVE keeps of
+the x87, SSE and AVX; on aarch64 x0 to x30, sp, pc and pstate, then the vectors,
+fpcr and fpsr. An invalid instruction is SIGILL with ILL_ILLOPC on both.
 
 ## Files
 

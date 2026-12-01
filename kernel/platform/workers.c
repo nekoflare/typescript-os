@@ -72,6 +72,9 @@ jsval jsos_intrinsic_agentReceive(void) {
   return o;
 }
 
+// agentMail(): whether there's a message for the current agent.
+jsval jsos_intrinsic_agentMail(void) { return js_bool(jsos_agent_has_mail()); }
+
 // agentWait(until): gives the CPU up until a message arrives or `until`
 // (timeNow() milliseconds; Infinity: no deadline).
 jsval jsos_intrinsic_agentWait(jsval vuntil) {

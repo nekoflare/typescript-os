@@ -9,7 +9,7 @@ import { fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, newFd,
 import type { CallState, Kernel, Thread } from "./process";
 import { SIG } from "./signals";
 import { Node } from "./nodes";
-import { LocalInode, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, POLLPRI, S_IFSOCK, W_OK, WaitQueue, bytesOf, stringOf } from "./vfs";
+import { LocalInode, O_CLOEXEC, O_CLOFORK, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, POLLPRI, S_IFSOCK, W_OK, WaitQueue, bytesOf, stringOf } from "./vfs";
 
 export const { AF_UNSPEC, AF_UNIX, AF_INET, SOCK_STREAM, SOCK_DGRAM, SOCK_RAW, SOCK_SEQPACKET } = SOCKET;
 /** Bytes a socket holds that weren't read. */
@@ -669,7 +669,7 @@ export class UnixSocket extends Socket {
 
 // ------------------------------------------------------------ system calls
 
-function socketOf(t: Thread, fd: number): Socket {
+export function socketOf(t: Thread, fd: number): Socket {
   const f = fileOf(t, fd);
   return f instanceof Socket ? f : fail(E.ENOTSOCK);
 }
@@ -686,12 +686,16 @@ function writeAddress(t: Thread, address: Uint8Array, addr: number, lenAt: numbe
 }
 const NO_ADDRESS = new Uint8Array(0);
 
+/** What open() has for the flags in a socket's type. */
+const openFlags = (type: number): number =>
+  (type & SOCK_FLAGS.SOCK_NONBLOCK ? O_NONBLOCK : 0) | (type & SOCK_FLAGS.SOCK_CLOEXEC ? O_CLOEXEC : 0) | (type & SOCK_FLAGS.SOCK_CLOFORK ? O_CLOFORK : 0);
+
 export function socketCalls(k: Kernel): void {
   const FLAGS = SOCK_FLAGS.SOCK_NONBLOCK | SOCK_FLAGS.SOCK_CLOEXEC | SOCK_FLAGS.SOCK_CLOFORK;
   const make = (t: Thread, domain: number, type: number, protocol: number): Socket => {
     if (type & ~(15 | FLAGS)) fail(E.EINVAL);
     const kind = type & 15;
-    const flags = type & O_NONBLOCK;
+    const flags = openFlags(type) & O_NONBLOCK;
     if (domain === AF_INET) return k.inet.socket(kind, protocol, flags, t.proc.euid);
     if (domain !== AF_UNIX) fail(E.EAFNOSUPPORT);
     if (protocol !== 0) fail(E.EPROTONOSUPPORT);
@@ -735,7 +739,7 @@ export function socketCalls(k: Kernel): void {
     return { n: done, files: [], from: null, flags: 0 };
   };
   install(k, {
-    socket: (t, c) => newFd(t, make(t, int(c, 0), int(c, 1), int(c, 2)), fdFlags(int(c, 1))),
+    socket: (t, c) => newFd(t, make(t, int(c, 0), int(c, 1), int(c, 2)), fdFlags(openFlags(int(c, 1)))),
     socketpair: (t, c) => {
       const a = make(t, int(c, 0), int(c, 1), int(c, 2));
       let b: Socket;
@@ -750,7 +754,7 @@ export function socketCalls(k: Kernel): void {
         return fail(E.EOPNOTSUPP);
       }
       UnixSocket.pair(a, b);
-      const [x, y] = newFds(t, [a, b], fdFlags(int(c, 1)));
+      const [x, y] = newFds(t, [a, b], fdFlags(openFlags(int(c, 1))));
       t.writeU32(ulong(c, 3), x);
       t.writeU32(ulong(c, 3) + 4, y);
       return 0;
@@ -767,8 +771,8 @@ export function socketCalls(k: Kernel): void {
       const flags = int(c, 3);
       if (flags & ~FLAGS) fail(E.EINVAL);
       const s = socketOf(t, int(c, 0)).accept(t);
-      s.flags |= flags & O_NONBLOCK;
-      const fd = newFd(t, s, fdFlags(flags));
+      s.flags |= openFlags(flags) & O_NONBLOCK;
+      const fd = newFd(t, s, fdFlags(openFlags(flags)));
       writeAddress(t, s.remoteAddress(true), ulong(c, 1), ulong(c, 2));
       return fd;
     },
@@ -829,7 +833,7 @@ export function socketCalls(k: Kernel): void {
       if (r.files.length > 0) {
         const data = Math.ceil(CMSGHDR.size / 8) * 8;
         const most = ctl === 0 ? 0 : Math.min(r.files.length, Math.max(0, Math.floor((room - data) / 4)));
-        const fd = (flags & MSG.MSG_CMSG_CLOEXEC ? SOCK_FLAGS.SOCK_CLOEXEC : 0) | (flags & MSG.MSG_CMSG_CLOFORK ? SOCK_FLAGS.SOCK_CLOFORK : 0);
+        const fd = (flags & MSG.MSG_CMSG_CLOEXEC ? O_CLOEXEC : 0) | (flags & MSG.MSG_CMSG_CLOFORK ? O_CLOFORK : 0);
         let fit = 0;
         try {
           for (; fit < most; fit++) {

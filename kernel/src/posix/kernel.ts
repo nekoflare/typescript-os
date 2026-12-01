@@ -1,11 +1,10 @@
 // The POSIX kernel put together, and programs started on terminals. Nothing here needs
 // the machine: what it needs of it (the filesystem, too) is process.ts's Host.
-import { setClock } from "../riscv/interp";
-import { AddressSpace } from "../riscv/space";
+import { AddressSpace } from "./space";
 import { ROOT } from "../fs/vnode";
 import type { Credentials } from "../fs/vnode";
 import { EEXIST, ENOMEM, SysError } from "./errno";
-import { OutOfMemory } from "../riscv/pool";
+import { OutOfMemory } from "./pool";
 import { devices } from "./devices";
 import { findProgram, openNull, prepare, replace } from "./elf";
 import { Inet } from "./inet";
@@ -25,7 +24,7 @@ import { systemCalls } from "./system";
 import { terminalCalls } from "./termcalls";
 import { timeCalls } from "./timecalls";
 import { Ptys, Tty } from "./tty";
-import { S_IFSOCK, setWallClock } from "./vfs";
+import { S_IFSOCK, bytesOf, setWallClock } from "./vfs";
 import type { OpenFile } from "./vfs";
 
 export type { Host, Process } from "./process";
@@ -42,7 +41,6 @@ export class Posix {
     const k = new Kernel(host);
     this.kernel = k;
     setWallClock(() => host.wallClock());
-    setClock(() => Math.floor(host.now() * 10000));
     k.inet = new Inet(k);
     // Process 1 is the kernel's own: it runs nothing, and whoever else's parent is gone is its child.
     k.init = k.createProcess(null, new AddressSpace(k.pool));
@@ -170,7 +168,7 @@ export class Posix {
           if (!(e instanceof SysError)) throw e;
         }
         const file = findProgram(t, p.cwd, path);
-        replace(t, prepare(t, file, path, args, env), env);
+        replace(t, prepare(t, file, path, args, env.map(bytesOf)));
         t.starting = null;
         let f: OpenFile;
         if (tty === null) f = openNull(k);

@@ -16,12 +16,14 @@
 #define JSOS_OUT_OF_STACK 16
 // EL1 on SP_EL1 (EL1h), nothing masked: what a fresh agent starts with.
 #define JSOS_SPSR_EL1H 0x5
+// The same with D, A, I and F masked.
+#define JSOS_SPSR_EL1H_MASKED 0x3c5
 // q0-q31, then FPCR and FPSR.
 #define JSOS_FP_STATE_BYTES 528
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
-typedef struct {
+typedef struct jsos_frame {
   uint64_t x[31];
   uint64_t elr, spsr, sp;
 } jsos_frame;

@@ -1,14 +1,10 @@
 // The POSIX agent: the kernel of userland's programs (kernel.ts), in an
 // agent of its own, so that it neither delays the desktop nor is delayed by
 // its collections. Started by service.ts when the first terminal opens.
-import { execCall, execMemory, execSync, gc, gcStats, machineInfo, rawMemory, rawMemoryAt, timeNow, wallClock } from "jsos:intrinsics";
+import { agentMail, gc, gcStats, machineInfo, rawMemory, rawMemoryAt, timeNow, userBegin, userCode, userFlush, userFlushAll, userForget, userRoot, userRun, wallClock } from "jsos:intrinsics";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
-import { Jit } from "../riscv/jit";
-import { A64 } from "../riscv/jit-a64";
-import { X64 } from "../riscv/jit-x64";
-import { OutOfMemory } from "../riscv/pool";
-import type { HostMemory } from "../riscv/pool";
+import { OutOfMemory } from "./pool";
 import { PeerPort } from "./peerport";
 import type { FromPosix, FromSound, Start, ToPosix, User } from "./protocol";
 import { DISPLAY, Server, runtimeDirectory } from "../wayland/server";
@@ -23,9 +19,6 @@ type Terminal = { tty: Tty; proc: Process | null; unacked: number; ended: boolea
 const terminals = new Map<number, Terminal>();
 const send = (m: FromPosix): void => postMessage(m);
 
-// Where the architecture has no executable memory yet, programs are interpreted.
-const code = execMemory(64 * MIB);
-
 // (With the first message, which says where the filesystem is.)
 let posix!: Posix;
 let wayland!: Server;
@@ -37,7 +30,7 @@ let user: User | null = null;
 function begin(m: Start): void {
   const memory = rawMemoryAt(m.memory.lo, m.memory.hi, m.memory.bytes);
   port = new PeerPort(m.files, memory, soon);
-  const jit = jitFor(memory);
+  if (!userBegin()) throw new Error("this CPU can't run programs");
   posix = new Posix({
     now: timeNow,
     wallClock,
@@ -55,21 +48,18 @@ function begin(m: Start): void {
     sound: send,
     // What's beyond that (and running out is the whole system's end) is for everybody else.
     heap: { used: () => gcStats().inUse, limit: Math.max(64 * MIB, machineInfo().memory * 0.15), collect: gc },
-    run: jit === null ? undefined : (cpu, count) => jit.run(cpu, count),
-    forgetCode: jit === null ? undefined : () => jit.flush(),
+    run: (cpu, until) => {
+      const { pool, root } = cpu.space;
+      return userRun(cpu.lo, cpu.hi, pool.lo(root), pool.hi(root), until);
+    },
+    machine: { root: userRoot, forget: userForget, flush: userFlush, flushAll: userFlushAll },
+    code: userCode,
+    waited: agentMail,
   });
   wayland = new Server(posix, send);
   posix.kernel.onShutdown = (restart) => send({ type: "shutdown", restart });
   posix.kernel.onHostname = (name) => send({ type: "hostname", name });
   posix.kernel.hostname = m.hostname;
-}
-function jitFor(memory: HostMemory): Jit | null {
-  if (code === undefined) return null;
-  if (__JSOS_ARCH__ !== "aarch64") return new Jit(code, memory, new X64(), execCall);
-  return new Jit(code, memory, new A64(), execCall, (offset, bytes) => {
-    const lo = code.lo + offset;
-    execSync(lo >>> 0, code.hi + (lo >= 4294967296 ? 1 : 0), bytes);
-  });
 }
 
 /** Somebody logged on: windows are theirs from now on. */

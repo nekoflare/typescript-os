@@ -1,6 +1,7 @@
 // System calls on processes and threads.
-import type { Cpu } from "../riscv/cpu";
-import { PAGE } from "../riscv/pool";
+import type { Cpu } from "./cpu";
+import { PAGE } from "./pool";
+import { notify } from "./atomics";
 import { ID_TYPE, PRIO, RLIMIT, RLIMIT_STRUCT, RUSAGE, RUSAGE_STRUCT, SI_CODES, WAIT } from "./abi";
 import { at, fileOf, install, int, privileged, readPath, ulong } from "./calls";
 import { findProgram, prepare, programOf, replace } from "./elf";
@@ -10,24 +11,24 @@ import { fail } from "./errno";
 import type { Kernel, Process, Thread } from "./process";
 import { SIG, siginfoBytes } from "./signals";
 import { FileNode } from "./nodes";
-import { S_IFREG } from "./vfs";
+import { S_IFREG, stringOf } from "./vfs";
 
 function exec(t: Thread, c: Cpu): void {
-  const strings = (a: number): string[] => {
-    const out: string[] = [];
+  const strings = (a: number): Uint8Array[] => {
+    const out: Uint8Array[] = [];
     if (a === 0) return out;
     let total = 0;
     for (let i = 0; ; i++) {
       const s = t.readU64(a + 8 * i);
       if (s === 0) return out;
-      const v = t.readString(s, 131072);
+      const v = t.readStringBytes(s, 131072);
       total += v.length;
       if (total > 1 << 20 || i > 65536) fail(E.E2BIG);
       out.push(v);
     }
   };
   const dirfd = int(c, 0);
-  const args = strings(ulong(c, 2));
+  const args = strings(ulong(c, 2)).map(stringOf);
   const env = strings(ulong(c, 3));
   let path: string;
   let file: Executable;
@@ -40,7 +41,7 @@ function exec(t: Thread, c: Cpu): void {
     path = readPath(t, ulong(c, 1));
     file = findProgram(t, at(t, dirfd, path), path);
   }
-  replace(t, prepare(t, file, path, args.length > 0 ? args : [""], env), env);
+  replace(t, prepare(t, file, path, args.length > 0 ? args : [""], env));
   t.kernel.enqueue(t);
 }
 
@@ -58,9 +59,7 @@ function fork(t: Thread, cpu: Cpu): number {
     throw e;
   }
   n.cpu.copyRegisters(cpu);
-  n.cpu.pc = cpu.pc + 4;
-  n.cpu.setReg(10, 0);
-  n.cpu.setReg(11, 0);
+  n.cpu.setResult(0, 0);
   n.mask = t.mask;
   n.altStack = t.altStack;
   k.enqueue(n);
@@ -69,16 +68,30 @@ function fork(t: Thread, cpu: Cpu): number {
 
 function threadCreate(t: Thread, cpu: Cpu): number {
   const k = t.kernel;
-  const n = k.createThread(t.proc, k.newPid());
-  n.cpu.copyRegisters(cpu);
+  const tid = k.newPid();
+  if (ulong(cpu, 4) !== 0) t.writeU32(ulong(cpu, 4), tid);
+  const n = k.createThread(t.proc, tid);
   n.cpu.pc = ulong(cpu, 0);
-  n.cpu.setReg(10, ulong(cpu, 1));
-  n.cpu.setReg(2, ulong(cpu, 2));
-  n.cpu.setReg(4, ulong(cpu, 3));
-  n.cpu.setReg(1, 0);
+  n.cpu.setArgument(0, ulong(cpu, 1));
+  n.cpu.sp = ulong(cpu, 2);
+  n.cpu.tp = ulong(cpu, 3);
   n.mask = t.mask;
   k.enqueue(n);
-  return n.tid;
+  return 0;
+}
+function threadExit(t: Thread, cpu: Cpu): void {
+  const at = ulong(cpu, 0);
+  if (at !== 0) {
+    t.writeU32(at, 0);
+    notify(t, at, Infinity);
+  }
+  t.kernel.endThread(t, 0);
+}
+/** x86-64's: elsewhere that's a register the program sets itself. */
+function threadPointer(t: Thread, cpu: Cpu): number {
+  if (__JSOS_ARCH__ !== "x86_64") fail(E.ENOSYS);
+  t.cpu.tp = ulong(cpu, 0);
+  return 0;
 }
 
 /** The next change of a child `match` wants: taken, unless WNOWAIT says not. */
@@ -177,8 +190,13 @@ export function processCalls(k: Kernel): void {
       return p.pid;
     },
     thread_create: threadCreate,
-    thread_exit: (t) => k.endThread(t, 0),
+    thread_exit: threadExit,
     thread_self: (t) => t.tid,
+    thread_pointer: threadPointer,
+    thread_robust: (t, c) => {
+      t.robustList = ulong(c, 0);
+      return 0;
+    },
     yield: () => 0,
     get_id: (t, c) => {
       const p = t.proc;

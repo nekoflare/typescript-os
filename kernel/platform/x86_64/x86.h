@@ -12,6 +12,13 @@ void jsos_irq(uint64_t vector);
 // level-triggered line its IOAPIC and redirection register (to mask it on
 // arrival).
 extern volatile uint32_t *jsos_lapic;
+#define LAPIC_EOI (0xB0 / 4)
+#define LAPIC_TIMER_INITIAL (0x380 / 4)
+#define LAPIC_TIMER_CURRENT (0x390 / 4)
+#define LAPIC_TIMER_DIVIDE (0x3E0 / 4)
+#define LAPIC_DIVIDE_BY_1 0xB
+// What the LAPIC timer counts in a tick of the TSC, times 2^32 (0: not known yet).
+extern uint64_t jsos_lapic_rate;
 struct jsos_level_line {
   volatile uint32_t *ioapic;
   uint32_t reg;

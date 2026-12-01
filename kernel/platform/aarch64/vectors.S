@@ -1,8 +1,9 @@
 // aarch64's exception vectors (VBAR_EL1, set by exceptions.c's
 // jsos_arch_init) and FP/SIMD save and restore for the scheduler.
 //
-// Every exception the kernel takes comes from EL1 on SP_EL1 (the second
-// group of four). The entry saves x0-x30, ELR and SPSR on the interrupted
+// Exceptions come from EL1 on SP_EL1 (the second group of four), or from
+// programs (EL0, AArch64: the third), whose frame is on the stack
+// jsos_user_enter left. The entry saves x0-x30, ELR and SPSR on the interrupted
 // stack (frame.h), calls jsos_exception(frame, kind), and resumes the frame
 // it returns: the same one, or another agent's (agent.c switched). FP/SIMD
 // registers aren't touched: the C it calls is built -mgeneral-regs-only,
@@ -20,7 +21,7 @@
     .globl jsos_vectors
 jsos_vectors:
 // kind: 0-3 sync, IRQ, FIQ, SError from EL1h; 4-7 from EL1t (SP_EL0, which
-// the kernel never uses); 8-15 from EL0 (AArch64, AArch32): none runs.
+// the kernel never uses); 8-11 from EL0 (programs); 12-15 from AArch32: none runs.
 .macro slot kind
     .balign 128
     msr tpidr_el1, x0

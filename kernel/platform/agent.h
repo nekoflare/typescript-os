@@ -10,8 +10,8 @@
 #include "../../runtime/src/value.h"
 #include "cpu.h"
 
-// Vectors the scheduler owns: the LAPIC timer (src/hw/irq.ts programs it,
-// in TSC-deadline mode, for this vector) and the software interrupt an
+// Vectors the scheduler owns: the LAPIC timer (src/hw/irq.ts programs it
+// for this vector) and the software interrupt an
 // agent gives the CPU up with. On aarch64 interrupts are the GIC's INTIDs,
 // the timer is a PPI the GIC hides from TypeScript, and the timer's
 // "vector" (what irqTake returns when a deadline woke agent 0) is 1020,
@@ -21,6 +21,11 @@
 #else
 #define JSOS_TIMER_VECTOR 0x40
 #define JSOS_YIELD_VECTOR 0xF0
+#endif
+
+#if defined(__x86_64__)
+// The timer is to fire at a count of the TSC (0: not to) (x86_64/irq.c).
+void jsos_x86_timer_set(uint64_t at);
 #endif
 
 // Shared C state (the platform allocator, malloc, serial) is guarded by
@@ -70,6 +75,8 @@ typedef struct jsos_message {
 int jsos_agent_post(int to, int kind, const void *bytes, uint32_t len);
 // The current agent's oldest message (free() it), or 0.
 jsos_message *jsos_agent_take(void);
+// Whether there is one.
+int jsos_agent_has_mail(void);
 // Whether every other agent waits for a message, with none queued and no
 // deadline: nothing will happen until someone posts one.
 int jsos_agents_quiet(void);
@@ -86,6 +93,11 @@ int64_t jsos_clock_now(void);
 void jsos_clock_set(int64_t now);
 void jsos_agent_next_timer(int64_t at);
 int64_t jsos_agents_next_timer(void);
+// A program is about to run (user.c), until `until` at the most (ticks; 0: as
+// long as it likes): the timer sees to that. (Interrupts are off.)
+void jsos_agent_user(uint64_t until);
+// The current agent's thread pointer, which a program's takes the place of meanwhile.
+uintptr_t jsos_agent_thread_pointer(void);
 // The current agent's stack.
 void jsos_agent_stack(uint64_t *lo, uint64_t *hi);
 

@@ -4,7 +4,7 @@
 import { MESSAGES } from "../fs/errors";
 import type { Answer, Notice } from "../fs/protocol";
 import type { CallName, Client, FileServer } from "../fs/server";
-import type { HostMemory } from "../riscv/pool";
+import type { HostMemory } from "./pool";
 import { ERRNO } from "./abi";
 import { fail } from "./errno";
 

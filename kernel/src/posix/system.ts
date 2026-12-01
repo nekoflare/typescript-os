@@ -2,7 +2,7 @@
 import { POWER, SYSTEM, UTSNAME } from "./abi";
 import { install, int, privileged, ulong } from "./calls";
 import { EINVAL, fail } from "./errno";
-import { PAGE } from "../riscv/pool";
+import { PAGE } from "./pool";
 import { State } from "./process";
 import type { Kernel } from "./process";
 import { stringOf } from "./vfs";
@@ -17,7 +17,7 @@ export function systemCalls(k: Kernel): void {
       return 0;
     },
     uname: (t, c) => {
-      t.writeBytes(ulong(c, 0), UTSNAME.encode({ sysname: "TypeScriptOS", nodename: k.hostname, release: "0.1", version: "1", machine: "riscv64" }));
+      t.writeBytes(ulong(c, 0), UTSNAME.encode({ sysname: "TypeScriptOS", nodename: k.hostname, release: "0.1", version: "1", machine: __JSOS_ARCH__ }));
       return 0;
     },
     sethostname: (t, c) => {

@@ -15,7 +15,7 @@ PCI 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 PCI 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
 aml: DSDT (8479 bytes of AML): 265 names, 72 methods, 42 devices, 0 _INI run, S5 sleep type 0/0
-interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins), timer TSC deadline
+interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins)
 interrupts: self-IPI delivered and dispatched
 agents: the main program ran while a worker computed
 agents: a structured clone came back intact

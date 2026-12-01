@@ -2,14 +2,9 @@
 // sound; and filesystems mounted, on the disk and elsewhere. (It's started by root.)
 #include "../sys.h"
 #include "../../../ports/abi/sys/ioccom.h"
-#include "../../../ports/abi/sys/mount.h"
 
 #define SECTOR 512
 #define SIZE (257 * SECTOR)
-
-#define DIOCGSECTORSIZE _IOR('d', 128, unsigned int)
-#define DIOCGMEDIASIZE _IOR('d', 129, off_t)
-#define DIOCGFLUSH _IO('d', 135)
 
 static i64 open_(const char *path, int flags) { return sys(open, AT_FDCWD, path, flags, 0); }
 static void try_open(const char *what, const char *path, int flags) {
@@ -123,7 +118,7 @@ static void memory(void) {
   show("ioctl", sys(ioctl, fd, DIOCGFLUSH, 0));
   sys(close, fd);
   i64 master = open_("/dev/ptmx", O_RDWR | O_NOCTTY);
-  show("/dev/ptmx", sys(ptsname, master, b, 100) > 0 && sys(unlockpt, master) == 0);
+  show("/dev/ptmx", sys(ptsname, master, b, 100) == 0 && sys(unlockpt, master) == 0);
   i64 slave = open_((char *)b, O_RDWR | O_NOCTTY);
   show("typed", sys(write, master, "line\n", 5));
   show("read", sys(read, slave, b, 100));

@@ -23,6 +23,8 @@
 # firmware and the disk, or the Image. UEFI=yes has x86-64 boot by OVMF, and
 # DISKS=usb from a USB stick.
 #   make test     boot it headless and compare the serial output with test.expected
+#   make posix    tests/posix: a kernel that runs programs, and what they print in build/posix/serial
+#   make posix-amd  the same on an x86-64 CPU that has no sysenter (build/posix/serial-amd)
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
@@ -46,9 +48,9 @@ RUNTIME := ops jsstring object function builtins map exception symbol math regex
 # own part (arch.h, cpu.h): on aarch64 its exceptions, MMU and the devices
 # the platform's C drives itself (the console's UART, the GIC, the RTC,
 # fw_cfg), found in the device tree.
-PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw exec agent workers wad images sounds
-PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine
-PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu aarch64/limine \
+PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw user agent workers wad images sounds
+PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine x86_64/user x86_64/user_entry
+PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu aarch64/limine aarch64/user aarch64/user_entry \
 	aarch64/serial aarch64/uart_pl011 aarch64/uart_8250 aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc aarch64/fw_cfg
 PLATFORM_riscv64 :=
 PLATFORM_CXX := layout cxx
@@ -66,6 +68,8 @@ B := build
 # code model. No red zone: interrupts land on the kernel's stack.
 CPU := x86-64-v3
 ARCH_FLAGS := -march=$(CPU) -mno-red-zone -mcmodel=kernel
+# What programs are built for.
+POSIX_FLAGS := -march=$(CPU)
 THINLTO_ARCH := -mllvm -mcpu=$(CPU) -mllvm -code-model=kernel
 EFI_LOADER := BOOTX64.EFI
 QEMU ?= qemu-system-x86_64
@@ -88,6 +92,7 @@ KERNEL_EXTRA_OBJS := $(ENTRY_OBJS)
 # The small code model is PC-relative (±4 GiB), so it works in the higher
 # half too; AAPCS64 has no red zone.
 ARCH_FLAGS := -march=armv8-a
+POSIX_FLAGS := -march=armv8-a
 THINLTO_ARCH := -mllvm -mcpu=generic
 EFI_LOADER := BOOTAA64.EFI
 QEMU ?= qemu-system-aarch64
@@ -96,8 +101,9 @@ QEMU ?= qemu-system-aarch64
 QEMUFLAGS ?= -M virt -cpu max -m 768M -no-reboot -nic user,model=e1000e
 # The display backend: QEMU's default when empty.
 QEMU_DISPLAY ?=
-# QEMU finds -bios files in its own firmware directories.
-QEMU_FIRMWARE := -bios edk2-aarch64-code.fd
+# QEMU's own edk2, or the distribution's.
+EDK2_AARCH64 ?= $(firstword $(wildcard $(addsuffix /edk2-aarch64-code.fd,$(shell $(QEMU) -L help 2>/dev/null)) /usr/share/edk2/aarch64/QEMU_EFI.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd))
+QEMU_FIRMWARE = -bios $(EDK2_AARCH64)
 else ifeq ($(ARCH),riscv64)
 B := build/$(ARCH)
 # medany: PC-relative within ±2 GiB, wherever the kernel is.
@@ -176,7 +182,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media image run-image test-image test perf cases clean fstest FORCE
+.PHONY: all run new-image serve-media image run-image test-image test perf cases posix posix-amd clean fstest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -298,7 +304,7 @@ $(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h') $(wi
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
 # doubles in FP/SIMD registers the entry doesn't save: the C it runs mustn't
 # touch them.
-$(B)/platform/x86_64/irq.o $(B)/platform/aarch64/exceptions.o $(B)/platform/agent.o: CFLAGS += -mgeneral-regs-only
+$(B)/platform/x86_64/irq.o $(B)/platform/x86_64/user.o $(B)/platform/aarch64/exceptions.o $(B)/platform/aarch64/user.o $(B)/platform/agent.o: CFLAGS += -mgeneral-regs-only
 
 # Limine's binary release, pinned and checked; its `limine` tool (for
 # bios-install) is built from the limine.c it ships.
@@ -583,6 +589,50 @@ $(B)/cases/%.img: $(B)/cases/%.boot.elf limine.conf $(LIMINE)
 $(B)/cases/%.status: $(B)/cases/%.img $(QEMU_FIRMWARE_FILES)
 	timeout 60 $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$<) -display none -serial file:$(B)/cases/$*.serial; \
 		status=$$?; [ $$status -ne 124 ] || { echo "$*: QEMU timed out"; exit 1; }; echo $$status > $@
+
+# tests/posix: its programs, for programs' half of the CPU, and main.ts, which has them in it.
+POSIX_DIR := ../tests/posix
+POSIX_PROGRAMS := $(patsubst $(POSIX_DIR)/programs/%.c,%,$(wildcard $(POSIX_DIR)/programs/*.c))
+$(B)/posix/%.bin: $(POSIX_DIR)/programs/%.c $(POSIX_DIR)/sys.h $(wildcard ../ports/abi/tsos/*.h ../ports/abi/sys/*.h)
+	@mkdir -p $(@D)
+	$(CLANG) --target=$(ARCH)-unknown-none-elf $(POSIX_FLAGS) -O2 -ffreestanding -fno-stack-protector -fno-pic -nostdlib -static -fuse-ld=lld \
+		-Wall -Wno-unused-function -o $@ $<
+$(B)/posix/programs.ts: $(POSIX_PROGRAMS:%=$(B)/posix/%.bin)
+	{ $(foreach p,$(POSIX_PROGRAMS),echo 'import $(p) from "./$(p).bin";';) echo 'export const programs: Record<string, Uint8Array> = { $(POSIX_PROGRAMS:%=%$(comma)) };'; } > $@
+$(B)/posix/main.js: $(B)/posix/programs.ts $(wildcard $(POSIX_DIR)/*.ts) $(shell find src -name '*.ts') package-lock.json
+	node_modules/.bin/esbuild $(POSIX_DIR)/main.ts --bundle --format=esm --platform=neutral --external:jsos:intrinsics --target=es2022 --loader:.bin=binary \
+		--alias:programs=./$(B)/posix/programs.ts --define:__JSOS_ARCH__='"$(ARCH)"' --main-fields=module,main --log-level=warning --outfile=$@
+$(B)/posix/main.ll: $(B)/posix/main.js $(JSOSC)
+	$(JSOSC) --arch $(ARCH) $< -o $@
+$(B)/posix/main.o: $(B)/posix/main.ll
+	$(CLANG) $(CFLAGS) -c $< -o $@
+$(B)/posix/main.elf: $(B)/posix/main.o $(RUNTIME_OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
+	$(LINKER) $(LDFLAGS) -T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(RUNTIME_OBJS) $< -o $@
+ifeq ($(ARCH),x86_64)
+$(B)/posix/main.img: $(B)/posix/main.boot.elf limine.conf $(LIMINE)
+	$(call make_boot,$@,$<,48)
+POSIX_MEDIUM := $(B)/posix/main.img
+POSIX_BOOT = $(QEMU_TEST_DEVICES) $(QEMU_DISKS) $(call qemu_disk,0,$(POSIX_MEDIUM)) -snapshot
+else
+$(B)/posix/main-image.elf: $(B)/posix/main.o $(RUNTIME_OBJS) $(IMAGE_OBJS) $(LDS)
+	$(LINKER) $(LDFLAGS) -T linker-image.ld $(IMAGE_OBJS) $(RUNTIME_OBJS) $< -o $@
+$(B)/posix/Image: $(B)/posix/main-image.elf
+	$(OBJCOPY) -O binary $< $@
+POSIX_MEDIUM := $(B)/posix/Image
+POSIX_BOOT = -kernel $(POSIX_MEDIUM) -semihosting -fw_cfg name=opt/jsos/exit,string=semihosting
+endif
+# $(call run_posix,SERIAL,FLAGS)
+define run_posix
+	rm -f $(1)
+	timeout 300 $(QEMU) $(2) $(POSIX_BOOT) -display none -serial file:$(1); \
+		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; tail -n 40 $(1); exit 1; }
+	@# (QEMU exits with 1 when it couldn't start, too.)
+	[ -s $(1) ]
+endef
+posix: $(POSIX_MEDIUM)
+	$(call run_posix,$(B)/posix/serial,$(QEMUFLAGS))
+posix-amd: $(POSIX_MEDIUM)
+	$(call run_posix,$(B)/posix/serial-amd,-M q35 -m 768M -accel tcg -cpu max$(comma)vendor=AuthenticAMD -no-reboot)
 
 clean:
 	rm -rf $(B)

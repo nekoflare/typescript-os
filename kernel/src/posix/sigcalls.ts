@@ -37,12 +37,17 @@ export function signalCalls(k: Kernel): void {
   const from = (t: Thread, signo: number, code: number): SigInfo => ({ signo, code, pid: t.proc.pid, uid: t.proc.ruid });
   install(k, {
     kill: (t, c) => kill(t, int(c, 0), from(t, int(c, 1), SI.SI_USER)),
-    sigqueue: (t, c) => kill(t, int(c, 0), { ...from(t, int(c, 1), SI.SI_QUEUE), value: sigset(c, 2) }),
+    sigqueue: (t, c) => {
+      const code = int(c, 3);
+      if (code !== SI.SI_QUEUE && code !== SI.SI_ASYNCIO && code !== SI.SI_MESGQ) fail(E.EINVAL);
+      return kill(t, int(c, 0), { ...from(t, int(c, 1), code), value: sigset(c, 2) });
+    },
     thread_kill: (t, c) => {
-      const n = k.threads.get(int(c, 0));
-      check(int(c, 1));
-      if (n === undefined || n.proc !== t.proc) fail(E.ESRCH);
-      if (int(c, 1) !== 0) n.proc.signalThread(n, from(t, int(c, 1), SI.SI_TKILL));
+      const n = k.threads.get(int(c, 1));
+      const sig = int(c, 2);
+      check(sig);
+      if (n === undefined || n.proc !== t.proc || t.proc.pid !== int(c, 0)) fail(E.ESRCH);
+      if (sig !== 0) n.proc.signalThread(n, from(t, sig, SI.SI_TKILL));
       return 0;
     },
     sigaction: (t, c) => {
@@ -119,7 +124,7 @@ export function signalCalls(k: Kernel): void {
     sigaltstack: (t, c) => {
       const old = altStackBytes(t);
       if (ulong(c, 0) !== 0) {
-        if (onAltStack(t, t.cpu.reg(2))) fail(E.EPERM);
+        if (onAltStack(t, t.cpu.sp)) fail(E.EPERM);
         const b = t.readBytes(ulong(c, 0), STACK.size);
         const flags = STACK.get(b, "ss_flags");
         const size = STACK.get(b, "ss_size");

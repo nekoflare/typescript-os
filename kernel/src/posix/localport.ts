@@ -9,7 +9,7 @@ import { perform } from "../fs/server";
 import type { Client, FileServer } from "../fs/server";
 import { AtPortal } from "../fs/vfs";
 import { Wait } from "../fs/vnode";
-import type { HostMemory } from "../riscv/pool";
+import type { HostMemory } from "./pool";
 import { QueuedPort } from "./port";
 
 export class LocalPort extends QueuedPort {

@@ -10,9 +10,11 @@
 #include "../../../runtime/src/value.h"
 #include "../arch.h"
 #include "../bootinfo.h"
+#include "../cpu.h"
 #include "../hw.h"
 #include "io.h"
 #include "../irq.h"
+#include "../machine.h"
 #include "x86.h"
 
 static int to_width(jsval v) {
@@ -126,8 +128,7 @@ static uint64_t *next_table(volatile uint64_t *entry) {
   return t;
 }
 
-// Maps the 4 KiB page at `phys` at `virt` with `flags` (read-only, if that's
-// all), unless something maps
+// Maps the 4 KiB page at `phys` at `virt` with `flags`, unless something maps
 // `virt` already (then that mapping, and its caching, stays).
 static void map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
   uint64_t cr3;
@@ -150,32 +151,6 @@ static void map_page(uint64_t virt, uint64_t phys, uint64_t flags) {
 void jsos_arch_map_page(uint64_t phys, int kind) {
   uint64_t caching = kind == JSOS_PAGE_DEVICE ? PTE_PCD | PTE_PWT : kind == JSOS_PAGE_WRITE_COMBINING ? PTE_PAT | PTE_PWT : 0;
   map_page(phys + jsos_boot.hhdm, phys, PTE_WRITE | nx | caching);
-}
-
-// Generated code runs from a read-only mapping of its own, as the direct map
-// isn't executable: physical address p at EXEC_BASE + p, by 2 MiB pages where they
-// fit.
-#define EXEC_BASE 0xffffe00000000000ull
-uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
-  uint64_t cr3;
-  __asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
-  for (uint64_t p = phys; p < phys + bytes;) {
-    uint64_t virt = EXEC_BASE + p;
-    if (!(p & 0x1FFFFF) && phys + bytes - p >= 0x200000) {
-      uint64_t *pdpt = next_table(&table_at(cr3 & PTE_ADDR)[virt >> 39 & 511]);
-      uint64_t *pd = pdpt ? next_table(&pdpt[virt >> 30 & 511]) : 0;
-      volatile uint64_t *e = pd ? &pd[virt >> 21 & 511] : 0;
-      if (e && !(*e & PTE_PRESENT)) {
-        *e = p | PTE_PRESENT | PTE_HUGE;
-        __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
-        p += 0x200000;
-        continue;
-      }
-    }
-    map_page(virt, p, 0);
-    p += 4096;
-  }
-  return EXEC_BASE + phys;
 }
 
 // Agents' stacks, one above the other, a page apart.
@@ -210,19 +185,25 @@ void jsos_arch_guard_page(void *at) {
   __asm__ volatile("invlpg (%0)" ::"r"(virt) : "memory");
 }
 
-// Caches and pipelines find out by themselves.
-void jsos_arch_exec_sync(uint64_t at, uint64_t bytes) { (void)at, (void)bytes; }
-
 // ---------------------------------------------------------------- interrupts
 
-static int tsc_deadline;  // CPUID.1:ECX.24: the LAPIC timer can fire at a TSC value
-
-int jsos_arch_deadline_timer(void) { return tsc_deadline; }
+int jsos_arch_deadline_timer(void) { return jsos_lapic_rate != 0; }
 
 // irqController(lapic): the local APIC's registers are at physical `lapic`
-// (mapped by TypeScript); interrupts send their EOI there.
+// (mapped by TypeScript); interrupts send their EOI there. What its timer
+// counts by is measured.
 jsval jsos_intrinsic_irqController(jsval vlapic) {
-  jsos_lapic = (volatile uint32_t *)(jsos_to_phys(vlapic) + jsos_boot.hhdm);
+  volatile uint32_t *lapic = (volatile uint32_t *)(jsos_to_phys(vlapic) + jsos_boot.hhdm);
+  uint64_t flags = jsos_irq_save();
+  lapic[LAPIC_TIMER_DIVIDE] = LAPIC_DIVIDE_BY_1;
+  uint64_t ticks = jsos_ticks_at(10) - jsos_ticks_at(0), start = jsos_ticks(), took;
+  lapic[LAPIC_TIMER_INITIAL] = 0xffffffff;
+  while ((took = jsos_ticks() - start) < ticks) jsos_cpu_relax();
+  uint32_t counted = 0xffffffff - lapic[LAPIC_TIMER_CURRENT];
+  lapic[LAPIC_TIMER_INITIAL] = 0;
+  jsos_lapic = lapic;
+  jsos_lapic_rate = ((uint64_t)counted << 32) / took;
+  jsos_irq_restore(flags);
   return JS_UNDEFINED;
 }
 
@@ -265,9 +246,6 @@ void jsos_arch_hw_init(void) {
     __asm__ volatile("wbinvd; mov %0, %%cr3" ::"r"(cr3) : "memory");
   }
   nx = jsos_rdmsr(EFER) & (1u << 11) ? PTE_NX : 0;
-  uint32_t r[4];
-  cpuid(1, 0, r);
-  tsc_deadline = (r[2] >> 24) & 1;
   uint64_t cr4;
   __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
   if (cr4 & (1u << 12)) jsos_trap("5-level paging is not supported");

@@ -1,5 +1,6 @@
 // Sockets: TCP and UDP on the loopback interface, and AF_UNIX ones.
 #include "../sys.h"
+#include "../../../ports/abi/sys/ioccom.h"
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -14,7 +15,7 @@ static volatile int pipes;
 static void on_pipe(int s) { pipes++; }
 
 static i64 tcp(void) { return sys(socket, INET, STREAM, 0); }
-static i64 udp(void) { return sys(socket, INET, DGRAM | NONBLOCK, 0); }
+static i64 udp(void) { return sys(socket, INET, DGRAM | SOCK_NONBLOCK, 0); }
 static struct in at(u32 ip, u16 port) { return (struct in){INET, port, ip, {0}}; }
 static i64 bind_to(i64 s, u32 ip, u16 port) {
   struct in a = at(ip, port);
@@ -55,6 +56,11 @@ static void polled(const char *what, i64 s) {
   struct pollfd p = {s, POLLIN | POLLPRI | POLLOUT, 0};
   sys(poll, &p, 1, 0, 0);
   showx(what, p.revents & 0xff);
+}
+static i64 available(i64 s) {
+  int n = -1;
+  i64 r = sys(ioctl, s, _IOR('f', 127, int), &n);
+  return r < 0 ? r : n;
 }
 static void pause_ms(i64 ms) { sys(sleep, CLOCK_MONOTONIC, 0, ms * 1000000, 0); }
 static i64 now(void) { return sys(clock_get, CLOCK_MONOTONIC) / 1000000; }
@@ -197,7 +203,7 @@ static void streams(void) {
   sys(close, c);
 
   // Without waiting.
-  c = sys(socket, INET, STREAM | NONBLOCK, 0);
+  c = sys(socket, INET, STREAM | SOCK_NONBLOCK, 0);
   i64 r = connect_to(c, port);
   show("in progress", r == -EINPROGRESS || r == 0);
   pause_ms(10);
@@ -205,7 +211,7 @@ static void streams(void) {
   show("no error", option(c, SOL_SOCKET, SO_ERROR));
   sys(close, c);
   sys(close, l);
-  c = sys(socket, INET, STREAM | NONBLOCK, 0);
+  c = sys(socket, INET, STREAM | SOCK_NONBLOCK, 0);
   r = connect_to(c, port);
   pause_ms(10);
   show("refused later", r == -ECONNREFUSED ? -ECONNREFUSED : -option(c, SOL_SOCKET, SO_ERROR));
@@ -236,7 +242,7 @@ static void datagrams(void) {
   show("to", sys(sendto, a, "one", 3, 0, &bn, 16));
   show("to", sys(sendto, a, "", 0, 0, &bn, 16));
   show("to", sys(sendto, a, "a longer one", 12, 0, &bn, 16));
-  show("next", sys(available, b));
+  show("next", available(b));
   show("got", sys(recvfrom, b, buf, 100, 0, &from, &len));
   show("from", from.port == an.port && from.ip == LOOPBACK && len == 16);
   got("empty", b, 100, 0);
@@ -321,7 +327,7 @@ static void unix_sockets(void) {
   show("no listener", sys(connect, c, &un, sizeof un));
   sys(listen, l, 0);
   show("connect", sys(connect, c, &un, sizeof un));
-  i64 x = sys(socket, UNIX, STREAM | NONBLOCK, 0);
+  i64 x = sys(socket, UNIX, STREAM | SOCK_NONBLOCK, 0);
   show("no room", sys(connect, x, &un, sizeof un));
   i64 a = sys(accept, l, 0, 0, 0);
   show("room", sys(connect, x, &un, sizeof un));

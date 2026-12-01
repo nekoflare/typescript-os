@@ -1,6 +1,7 @@
 // aarch64's exceptions (vectors.S calls jsos_exception with the frame): an
 // SVC is an agent giving the CPU up (agent.c's yield), an IRQ is the
-// interrupt controller's to take (gic.c), anything else is fatal: reported
+// interrupt controller's to take (gic.c), whatever comes of a program (EL0)
+// is where jsos_user_enter returns (user.c), anything else is fatal: reported
 // on the console and the screen with the registers, ESR and FAR decoded,
 // and the machine stops. As on x86-64, TypeScript never runs here: device
 // interrupts are only recorded (jsos_irq_pending) for its event loop.
@@ -144,7 +145,10 @@ __attribute__((used)) uint64_t jsos_exception(jsos_frame *f, uint64_t kind) {
     if ((esr >> 26 & 0x3f) == EC_SVC64) return jsos_schedule((uint64_t)f, 0);  // yield
     fault(f, kind);
   }
-  if (kind == 1) {
+  // A program's: what it did, or an IRQ.
+  if (kind == 8 || kind == 9) jsos_aarch64_leave_user(f, kind == 9);
+  if (kind == 8) return (uint64_t)f;
+  if (kind == 1 || kind == 9) {
     int timer = jsos_aarch64_irq();
     if (!timer) jsos_agents_irq();
     return jsos_schedule((uint64_t)f, timer);

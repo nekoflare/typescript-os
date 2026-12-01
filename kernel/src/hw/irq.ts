@@ -242,7 +242,7 @@ export function startInterrupts(): boolean {
   for (const c of chips) c.maskAll();
   const l = new LocalApic(madt.lapicAddress);
   const me = madt.cpus.find((c) => c.apicId === l.id());
-  claim(TIMER_VECTOR, "timer", "LAPIC timer (TSC deadline)", () => {});
+  claim(TIMER_VECTOR, "timer", "LAPIC timer", () => {});
   claim(ERROR_VECTOR, "APIC error", "LAPIC", () => print(`APIC error ${hex(l.errors())}`));
   l.enable(SPURIOUS_VECTOR, ERROR_VECTOR, TIMER_VECTOR, madt.lapicNmis, me ? me.uid : 0);
   if (__JSOS_ARCH__ === "x86_64") irqController(l.address);
@@ -440,5 +440,5 @@ export function describeInterrupts(): string[] {
   }
   if (lapic === null) return ["interrupts: no APIC, so none"];
   const io = chips.map((c) => `IOAPIC ${c.id} (${c.pins} pins)`).join(", ");
-  return [`interrupts: LAPIC ${lapic.id()} (version ${hex(lapic.version())}), ${io}, timer ${lapic.tscDeadline ? "TSC deadline" : "none (spins)"}`];
+  return [`interrupts: LAPIC ${lapic.id()} (version ${hex(lapic.version())}), ${io}`];
 }

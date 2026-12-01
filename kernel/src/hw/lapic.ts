@@ -1,9 +1,9 @@
 // The local APIC: the CPU's own interrupt controller. Interrupts from the
-// IOAPICs arrive through it, its timer wakes the event loop (TSC-deadline
-// mode: one shot at a TSC value, armed by irqWait), and it can interrupt
-// itself (a self-IPI: how the interrupt path is tested).
+// IOAPICs arrive through it, its timer wakes the event loop (one shot; the
+// scheduler sets it: agent.c), and it can interrupt itself (a self-IPI: how
+// the interrupt path is tested).
 import type { LapicNmi } from "./acpi";
-import { Phys, bit, cpuidRegs, rdmsr, wrmsr } from "./io";
+import { Phys, bit, rdmsr, wrmsr } from "./io";
 
 const ID = 0x20;
 const VERSION = 0x30;
@@ -22,12 +22,9 @@ const MASKED = 1 << 16;
 
 export class LocalApic {
   readonly regs: Phys;
-  /** The timer can fire at a TSC value (CPUID.1:ECX.24). */
-  readonly tscDeadline: boolean;
 
   constructor(readonly address: number) {
     this.regs = new Phys(address, 4096, true);
-    this.tscDeadline = bit(cpuidRegs(1)[2], 24);
   }
   read(reg: number): number {
     return this.regs.u32(reg);
@@ -44,7 +41,7 @@ export class LocalApic {
 
   /**
    * Turns it on: spurious interrupts on `spurious`, errors on `error`, the
-   * timer on `timer` (masked without TSC-deadline mode), LINT0 (the 8259s'
+   * timer on `timer`, LINT0 (the 8259s'
    * virtual wire) masked, and the LINT pins the MADT wires to NMI as NMIs.
    */
   enable(spurious: number, error: number, timer: number, nmis: LapicNmi[], cpuUid: number): void {
@@ -60,7 +57,7 @@ export class LocalApic {
       this.write(n.lint === 0 ? LVT_LINT0 : LVT_LINT1, v);
     }
     this.write(LVT_ERROR, error);
-    this.write(LVT_TIMER, this.tscDeadline ? timer | (2 << 17) : MASKED | timer);
+    this.write(LVT_TIMER, timer);
     this.write(ESR, 0);
     this.write(ESR, 0);
   }

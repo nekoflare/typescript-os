@@ -1,8 +1,8 @@
 // What the system calls (files.ts, processes.ts, memory.ts, time.ts,
 // signalcalls.ts, terminals.ts, sockets.ts, system.ts) have in common:
 // reading their arguments, file descriptors, and the table of them.
-import type { Cpu } from "../riscv/cpu";
-import { AT, CALL, FD, IOVEC } from "./abi";
+import type { Cpu } from "./cpu";
+import { AT, CALL, FAILS, FD, IOVEC } from "./abi";
 import { EBADF, EINVAL, EMFILE, ENOENT, ENOTDIR, EPERM, fail } from "./errno";
 import type { Credentials } from "../fs/vnode";
 import { Node } from "./nodes";
@@ -19,23 +19,24 @@ export function install(k: Kernel, calls: Calls): void {
     const n = CALL[name as keyof typeof CALL];
     k.calls[n] = f;
     k.names[n] = name;
+    k.fails[n] = FAILS[name as keyof typeof CALL];
   }
 }
 
 // ------------------------------------------------------------ arguments
 
 /** An int argument. */
-export const int = (c: Cpu, i: number): number => c.x[2 * (10 + i)];
+export const int = (c: Cpu, i: number): number => c.x[c.argument(i)];
 /** A pointer, size or other unsigned one. */
-export const ulong = (c: Cpu, i: number): number => c.reg(10 + i);
+export const ulong = (c: Cpu, i: number): number => (c.x[c.argument(i)] >>> 0) + (c.x[c.argument(i) + 1] >>> 0) * 4294967296;
 /** A signed 64-bit one. */
-export const long = (c: Cpu, i: number): number => c.x[2 * (10 + i) + 1] * 4294967296 + (c.x[2 * (10 + i)] >>> 0);
+export const long = (c: Cpu, i: number): number => c.x[c.argument(i) + 1] * 4294967296 + (c.x[c.argument(i)] >>> 0);
 /** A signal set. */
-export const sigset = (c: Cpu, i: number): bigint => (BigInt(c.x[2 * (10 + i) + 1] >>> 0) << 32n) | BigInt(c.x[2 * (10 + i)] >>> 0);
+export const sigset = (c: Cpu, i: number): bigint => (BigInt(c.x[c.argument(i) + 1] >>> 0) << 32n) | BigInt(c.x[c.argument(i)] >>> 0);
 /** Nanoseconds, as the milliseconds everything here counts in. */
 export const time = (c: Cpu, i: number): number => long(c, i) / 1e6;
 /** How long to wait: milliseconds, or Infinity. */
-export const wait = (c: Cpu, i: number): number => (c.x[2 * (10 + i) + 1] < 0 ? Infinity : long(c, i) / 1e6);
+export const wait = (c: Cpu, i: number): number => (c.x[c.argument(i) + 1] < 0 ? Infinity : long(c, i) / 1e6);
 /** Milliseconds, as a result. */
 export const nanoseconds = (ms: number): number => Math.floor(ms * 1e6);
 

@@ -2,7 +2,7 @@
 #ifndef _TSOS_CALLS_H
 #define _TSOS_CALLS_H
 
-/* What goes in a7; ports/ABI.md has the rest. */
+/* By number; ports/ABI.md has the rest. */
 #define TSOS_CALL_exit 1
 #define TSOS_CALL_fork 2
 #define TSOS_CALL_exec 3
@@ -29,6 +29,8 @@
 #define TSOS_CALL_set_rlimit 24
 #define TSOS_CALL_get_rusage 25
 #define TSOS_CALL_umask 26
+#define TSOS_CALL_thread_pointer 27
+#define TSOS_CALL_thread_robust 28
 #define TSOS_CALL_mmap 32
 #define TSOS_CALL_munmap 33
 #define TSOS_CALL_mprotect 34
@@ -91,10 +93,9 @@
 #define TSOS_CALL_poll 96
 #define TSOS_CALL_chdir 97
 #define TSOS_CALL_getcwd 98
-#define TSOS_CALL_available 99
-#define TSOS_CALL_ioctl 100
-#define TSOS_CALL_mount 101
-#define TSOS_CALL_unmount 102
+#define TSOS_CALL_ioctl 99
+#define TSOS_CALL_mount 100
+#define TSOS_CALL_unmount 101
 #define TSOS_CALL_tcgetattr 104
 #define TSOS_CALL_tcsetattr 105
 #define TSOS_CALL_tcflow 106
@@ -109,7 +110,6 @@
 #define TSOS_CALL_posix_openpt 115
 #define TSOS_CALL_ptsname 116
 #define TSOS_CALL_unlockpt 117
-#define TSOS_CALL_tcsetctty 118
 #define TSOS_CALL_socket 120
 #define TSOS_CALL_socketpair 121
 #define TSOS_CALL_bind 122
@@ -149,13 +149,9 @@
 #define TSOS_POWER_off 0
 #define TSOS_POWER_restart 1
 
-/* For the interfaces call. */
-#define TSOS_IFF_UP 1
-#define TSOS_IFF_BROADCAST 2
-#define TSOS_IFF_LOOPBACK 4
-#define TSOS_IFF_POINTOPOINT 8
-#define TSOS_IFF_RUNNING 16
-#define TSOS_IFF_MULTICAST 32
+/* The signals that are the libc's. */
+#define TSOS_SIGCANCEL 32
+#define TSOS_SIGSETXID 33
 
 #ifndef __ASSEMBLER__
 /* For the timer_create call. */
@@ -164,6 +160,13 @@ struct timer_notify {
 	int signo;
 	int thread;
 	long value;
+};
+
+/* For the thread_robust call. */
+struct tsos_robust_list {
+	void *list;
+	long offset;
+	void *pending;
 };
 
 /* For the system call. */

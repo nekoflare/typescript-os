@@ -1,7 +1,7 @@
 // System calls on files and directories.
-import type { Cpu } from "../riscv/cpu";
-import { PAGE } from "../riscv/pool";
-import { AT, DIRENT, FCNTL, FD, IOC, IOCPARM_MASK, MNT, MOUNT_ARGS, POLLFD, SEEK, ST, STAT, STATVFS, TIME_NOW, TIME_OMIT } from "./abi";
+import type { Cpu } from "./cpu";
+import { PAGE } from "./pool";
+import { AT, DIRENT, FCNTL, FD, IOC, IOCPARM_MASK, MNT, MOUNT_ARGS, POLLFD, SEEK, ST, STAT, STATVFS, TIME_NOW, TIME_OMIT, TTY } from "./abi";
 import { MAX_IO, at, fdFlags, fileOf, gatherBytes, install, int, iovecLength, iovecs, long, newFd, newFds, onPath, onTarget, readPath, readableFile, scatterBytes, ulong, wait, withNames, writableFile } from "./calls";
 import type { InFiles, InMemory, Iovec } from "./calls";
 import * as E from "./errno";
@@ -17,6 +17,8 @@ import {
   MemoryFile, O_ACCMODE, O_APPEND, O_CLOEXEC, O_CLOFORK, O_CREAT, O_DIRECTORY, O_EXCL, O_EXEC, O_NOCTTY, O_NOFOLLOW, O_NONBLOCK, O_TRUNC, OpenFile, POLLERR, POLLHUP, POLLNVAL,
   R_OK, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG, SearchOpen, W_OK, bytesOf,
 } from "./vfs";
+import { socketOf } from "./sockets";
+import { terminalControl } from "./termcalls";
 import { isMaster, ttyOf } from "./tty";
 
 // ------------------------------------------------------------ opening
@@ -355,11 +357,30 @@ function restoreMask(t: Thread): void {
 const seekable = (f: OpenFile): OpenFile => (f.seekable ? f : fail(E.ESPIPE));
 const offset = (c: Cpu, i: number): number => (long(c, i) < 0 ? fail(E.EINVAL) : long(c, i));
 
-/** What a device is asked, whose argument goes as the request says. */
-function ioctl(t: Thread, f: OpenFile, request: number, at: number): number {
+/** What a device (or any file) is asked, whose argument goes as the request says. */
+function ioctl(t: Thread, fd: number, request: number, at: number): number {
+  const f = fileOf(t, fd);
   const data = new Uint8Array((request >>> 16) & IOCPARM_MASK);
   if (request & IOC.IOC_IN) data.set(t.readBytes(at, data.length));
-  const r = f.control(t, request, data);
+  const d = new DataView(data.buffer);
+  let r = 0;
+  switch (request) {
+    case TTY.FIOCLEX:
+    case TTY.FIONCLEX:
+      fcntl(t, fd, FCNTL.F_SETFD, request === TTY.FIOCLEX ? FD.FD_CLOEXEC : 0);
+      break;
+    case TTY.FIONBIO:
+      f.flags = d.getInt32(0, true) !== 0 ? f.flags | O_NONBLOCK : f.flags & ~O_NONBLOCK;
+      break;
+    case TTY.FIONREAD:
+      d.setInt32(0, f.available(), true);
+      break;
+    case TTY.SIOCATMARK:
+      d.setInt32(0, socketOf(t, fd).atMark ? 1 : 0, true);
+      break;
+    default:
+      r = terminalControl(t, fd, request, data) ? 0 : f.control(t, request, data);
+  }
   if (request & IOC.IOC_OUT) t.writeBytes(at, data);
   return r;
 }
@@ -544,7 +565,7 @@ export function fileCalls(k: Kernel): void {
       t.writeBytes(ulong(c, 2), statvfsBytes(s));
       return 0;
     },
-    ioctl: (t, c) => ioctl(t, fileOf(t, int(c, 0)), int(c, 1) >>> 0, ulong(c, 2)),
+    ioctl: (t, c) => ioctl(t, int(c, 0), int(c, 1) >>> 0, ulong(c, 2)),
     mount: (t, c) => mount(t, t.readString(ulong(c, 0)), readPath(t, ulong(c, 1)), int(c, 2), ulong(c, 3)),
     unmount: (t, c) => {
       if (int(c, 1) !== 0) fail(E.EINVAL);
@@ -587,11 +608,12 @@ export function fileCalls(k: Kernel): void {
       return 0;
     },
     getcwd: (t, c) => {
+      const room = ulong(c, 1);
+      if (room === 0) fail(E.EINVAL);
       const s = k.nodes.call("path", t.proc.cwd.id, t.proc.root.id);
-      if (s.length + 1 > ulong(c, 1)) fail(E.ERANGE);
+      if (s.length + 1 > room) fail(E.ERANGE);
       t.writeBytes(ulong(c, 0), bytesOf(`${s}\0`));
-      return s.length;
+      return ulong(c, 0);
     },
-    available: (t, c) => fileOf(t, int(c, 0)).available(),
   });
 }

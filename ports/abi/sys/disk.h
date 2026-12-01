@@ -1,6 +1,6 @@
 /* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */
 #ifndef _SYS_DISK_H
-#define _SYS_DISK_H
+#define _SYS_DISK_H 1
 
 #include <sys/ioccom.h>
 #include <sys/types.h>

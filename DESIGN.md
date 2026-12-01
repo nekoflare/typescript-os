@@ -33,6 +33,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - What's specific to an architecture is in `kernel/platform/ARCH/`; the rest of the platform is generic C. Whatever booted the kernel (Limine, the Linux boot protocol), the rest of it sees one structure, `jsos_boot`.
 - Drivers are TypeScript (`kernel/src/hw/`). C does only what takes an instruction: port I/O, MSRs, page tables, the interrupt entry.
+- The scheduler's timer on x86-64 is the local APIC's, one-shot (no TSC deadlines).
 - TypeScript never runs inside an interrupt, as the runtime isn't reentrant: the C entry records which it was, and handlers run from the event loop of the agent whose driver has the vector.
 - There is one tree of devices, whatever described them (ACPI, a device tree, PCI, USB), and no platform bus. Drivers match ACPI IDs, compatible strings, PCI or USB IDs and classes.
 - Each kind of device has a layer (`nic.ts`, `pcm.ts`, `disk.ts`, `hcd.ts`, `display.ts`) whose drivers know nothing of what's above it. In a driver's agent the layer passes what its drivers give it on to agent 0, by messages; memory both sides use as it changes (a sound ring) is shared.
@@ -88,18 +89,20 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## POSIX userland
 
-- POSIX programs are riscv64 ELF executables (RVA23U64), which the kernel emulates in TypeScript on every architecture: an interpreter, and a JIT on x86-64 and aarch64. Nothing in userland runs natively. No WebAssembly.
-- The interface is POSIX's (POSIX.1-2024), not Linux's: no Linux interfaces, so no brk, clone, futex, epoll, inotify, netlink, `/proc` or `/sys`. What POSIX has no function for isn't there unless something needs it; then it's what other POSIX systems commonly have (`ioctl`, `mount`: as the BSDs), or else ours (`tsos/*.h`). Flags that aren't known are errors.
-- Numbers and structures are our own, all in `kernel/src/posix/abi.ts`, which `ports/abi/` is made from (`node tools/abi.mjs`). `ports/ABI.md` describes them.
-- The POSIX kernel runs in an agent of its own, and needs of the machine only `Host`, so that it runs on the host too (`tests/posix/`). Files are the filesystem's, IP sockets the network stack's. What takes a disk is waited for by the thread it's for, and nobody else. Process 1 is the kernel's own.
+- POSIX programs are native ELF executables, for x86-64-v3 and ARMv8.0-A, and run in user mode (ring 3, EL0). Nothing is emulated. No WebAssembly. What they ask for, their faults, whose turn it is and their address spaces, page tables included, are TypeScript's; C enters user mode, and says what came back from there.
+- The kernel doesn't use addresses of programs' (SMEP, SMAP and UMIP, PXN and PAN are on where the CPU has them): it reaches their memory by frames.
+- Calls are made with `sysenter` on x86-64, which isn't there on AMD's CPUs: the kernel takes the invalid instruction (#UD) for the call. On aarch64 they're `svc`. The result is in `rax` or `x0`, the error's number (0: none) in `r10` or `x1`. What a call that failed returns is what POSIX has the function return then.
+- The interface is POSIX's (POSIX.1-2024), not Linux's: no Linux interfaces, so no brk, clone, epoll, inotify, netlink, `/proc` or `/sys`. What POSIX has no function for isn't there unless something needs it; then it's what other POSIX systems commonly have (`ioctl`, `mount`: as the BSDs), or else ours (`tsos/*.h`). Threads wait on memory as JavaScript's `Atomics` do (`atomic_wait`, `atomic_notify`), and pthreads are made of that. Flags that aren't known are errors.
+- Numbers and structures are our own, the same on both architectures but for what registers there are. What's usual is followed as far as programs would otherwise break, or need patching, though POSIX allows it (the values of `SEEK_SET` and the like), and no further. All of it is in `kernel/src/posix/abi.ts`, which `ports/abi/` is made from (`node tools/abi.mjs`). `ports/ABI.md` describes them.
+- The POSIX kernel runs in an agent of its own, and needs of the machine only `Host`, so that it runs alone too, in a kernel with nothing else in it (`tests/posix/`). Files are the filesystem's, IP sockets the network stack's. What takes a disk is waited for by the thread it's for, and nobody else. Process 1 is the kernel's own.
 - Programs play sound through OSS 4's `/dev/dsp`, a device for each output. There are no mixer devices: mixing and volumes are the desktop's, where each program is a session.
 - What comes from programs is checked before anything counts on it, everything they can make us keep is limited, and a part of it is kept for root (an eighth; a sixteenth of memory). A call the kernel fails at ends the process, not the kernel.
-- Code the JIT made is mapped read-only where it runs. Address spaces are laid out anew at each boot. Writing to a file takes its set-ID bits; set-ID programs get `AT_SECURE`, and `/dev/null` for standard descriptors that aren't open.
+- Where a program's things are is another place each time one starts. Writing to a file takes its set-ID bits; set-ID programs get `AT_SECURE`, and `/dev/null` for standard descriptors that aren't open.
 - For now: no mitigations against Spectre and its like, and sockets don't say who their peer is.
 
 ## Ports
 
-- The C library is mlibc, its latest commit rather than a release, with system dependent code of our own (`tsos`). Not glibc, and not after Ironclad's port.
+- The C library is mlibc, its latest commit rather than a release, with system dependent code of our own (`tsos`). Not glibc.
 - The target is `riscv64-tsos-mlibc`; the OS is `tsos` in names like that. The compiler is GCC; ports are built for `-march=rva23u64`, as this machine is the only one they run on.
 - Ports are in this repository (`ports/`), built with Jinx, and follow Gloire strictly: its layout, its recipes, its conventions. Packages aren't autoreconfed where that can be avoided, but patched; patches are next to their recipe.
 - The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.

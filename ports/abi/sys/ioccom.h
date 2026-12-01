@@ -1,6 +1,6 @@
 /* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */
 #ifndef _SYS_IOCCOM_H
-#define _SYS_IOCCOM_H
+#define _SYS_IOCCOM_H 1
 
 /* A request: which way its argument goes, how big that is, a group and a number. */
 #define IOCPARM_SHIFT 13
@@ -16,10 +16,10 @@
 #define IOC_INOUT (IOC_IN | IOC_OUT)
 #define IOC_DIRMASK (IOC_VOID | IOC_OUT | IOC_IN)
 
-#define _IOC(inout, group, num, len) ((unsigned long)((inout) | (((len) & IOCPARM_MASK) << 16) | ((group) << 8) | (num)))
-#define _IO(g, n) _IOC(IOC_VOID, (g), (n), 0)
-#define _IOR(g, n, t) _IOC(IOC_OUT, (g), (n), sizeof(t))
-#define _IOW(g, n, t) _IOC(IOC_IN, (g), (n), sizeof(t))
-#define _IOWR(g, n, t) _IOC(IOC_INOUT, (g), (n), sizeof(t))
+#define _IOC(inout, group, num, len) ((unsigned long) ((inout) | (((len) & IOCPARM_MASK) << 16) | ((group) << 8) | (num)))
+#define _IO(g, n) _IOC (IOC_VOID, (g), (n), 0)
+#define _IOR(g, n, t) _IOC (IOC_OUT, (g), (n), sizeof (t))
+#define _IOW(g, n, t) _IOC (IOC_IN, (g), (n), sizeof (t))
+#define _IOWR(g, n, t) _IOC (IOC_INOUT, (g), (n), sizeof (t))
 
 #endif /* _SYS_IOCCOM_H */

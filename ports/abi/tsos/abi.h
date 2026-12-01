@@ -130,49 +130,49 @@ union sigval {
 #define O_EXEC 3
 #define O_SEARCH 3
 #define O_ACCMODE 3
-#define O_CREAT 16
-#define O_EXCL 32
-#define O_NOCTTY 64
-#define O_TRUNC 128
-#define O_APPEND 0x100
-#define O_NONBLOCK 0x200
-#define O_DSYNC 0x400
-#define O_RSYNC 0x400
-#define O_SYNC 0xc00
-#define O_DIRECTORY 0x1000
-#define O_NOFOLLOW 0x2000
-#define O_CLOEXEC 0x4000
-#define O_CLOFORK 0x8000
+#define O_NONBLOCK 4
+#define O_APPEND 8
+#define O_SYNC 128
+#define O_NOFOLLOW 0x100
+#define O_CREAT 0x200
+#define O_TRUNC 0x400
+#define O_EXCL 0x800
+#define O_NOCTTY 0x8000
+#define O_DIRECTORY 0x20000
+#define O_CLOEXEC 0x100000
+#define O_DSYNC 0x1000000
+#define O_RSYNC 0x1000000
+#define O_CLOFORK 0x8000000
 #define O_TTY_INIT 0
 
 #define FD_CLOEXEC 1
 #define FD_CLOFORK 2
 
-#define F_DUPFD 1
-#define F_DUPFD_CLOEXEC 2
-#define F_DUPFD_CLOFORK 3
-#define F_GETFD 4
-#define F_SETFD 5
-#define F_GETFL 6
-#define F_SETFL 7
-#define F_GETLK 8
-#define F_SETLK 9
-#define F_SETLKW 10
-#define F_OFD_GETLK 11
-#define F_OFD_SETLK 12
-#define F_OFD_SETLKW 13
-#define F_GETOWN 14
-#define F_SETOWN 15
+#define F_DUPFD 0
+#define F_GETFD 1
+#define F_SETFD 2
+#define F_GETFL 3
+#define F_SETFL 4
+#define F_GETOWN 5
+#define F_SETOWN 6
+#define F_GETLK 7
+#define F_SETLK 8
+#define F_SETLKW 9
+#define F_DUPFD_CLOEXEC 10
+#define F_DUPFD_CLOFORK 11
+#define F_OFD_GETLK 12
+#define F_OFD_SETLK 13
+#define F_OFD_SETLKW 14
 
 #define F_RDLCK 1
-#define F_WRLCK 2
-#define F_UNLCK 3
+#define F_UNLCK 2
+#define F_WRLCK 3
 
-#define AT_FDCWD (-2)
-#define AT_EACCESS 1
-#define AT_SYMLINK_NOFOLLOW 2
-#define AT_SYMLINK_FOLLOW 4
-#define AT_REMOVEDIR 8
+#define AT_FDCWD (-100)
+#define AT_SYMLINK_NOFOLLOW 0x100
+#define AT_REMOVEDIR 0x200
+#define AT_EACCESS 0x200
+#define AT_SYMLINK_FOLLOW 0x400
 
 #define F_OK 0
 #define X_OK 1
@@ -182,8 +182,8 @@ union sigval {
 #define SEEK_SET 0
 #define SEEK_CUR 1
 #define SEEK_END 2
-#define SEEK_HOLE 3
-#define SEEK_DATA 4
+#define SEEK_DATA 3
+#define SEEK_HOLE 4
 
 #define PROT_NONE 0
 #define PROT_READ 1
@@ -192,8 +192,8 @@ union sigval {
 
 #define MAP_SHARED 1
 #define MAP_PRIVATE 2
-#define MAP_FIXED 4
-#define MAP_ANONYMOUS 8
+#define MAP_FIXED 16
+#define MAP_ANONYMOUS 0x1000
 
 #define MS_ASYNC 1
 #define MS_SYNC 2
@@ -216,48 +216,48 @@ union sigval {
 #define SIGILL 4
 #define SIGTRAP 5
 #define SIGABRT 6
-#define SIGBUS 10
 #define SIGFPE 8
 #define SIGKILL 9
+#define SIGBUS 10
 #define SIGSEGV 11
 #define SIGSYS 12
 #define SIGPIPE 13
 #define SIGALRM 14
 #define SIGTERM 15
-#define SIGUSR1 16
-#define SIGUSR2 17
-#define SIGCHLD 18
+#define SIGURG 16
+#define SIGSTOP 17
+#define SIGTSTP 18
 #define SIGCONT 19
-#define SIGSTOP 20
-#define SIGTSTP 21
-#define SIGTTIN 22
-#define SIGTTOU 23
-#define SIGURG 24
-#define SIGXCPU 25
-#define SIGXFSZ 26
-#define SIGVTALRM 27
-#define SIGPROF 28
-#define SIGWINCH 29
-#define SIGIO 30
+#define SIGCHLD 20
+#define SIGTTIN 21
+#define SIGTTOU 22
+#define SIGPOLL 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGWINCH 28
+#define SIGUSR1 30
+#define SIGUSR2 31
 #define SIGCANCEL 32
-#define SIGTIMER 33
+#define SIGSETXID 33
 #define SIGRTMIN 34
 #define SIGRTMAX 64
 
-#define SA_NOCLDSTOP 1
-#define SA_NOCLDWAIT 2
-#define SA_SIGINFO 4
-#define SA_ONSTACK 8
-#define SA_RESTART 16
-#define SA_NODEFER 32
-#define SA_RESETHAND 64
+#define SA_ONSTACK 1
+#define SA_RESTART 2
+#define SA_RESETHAND 4
+#define SA_NOCLDSTOP 8
+#define SA_NODEFER 16
+#define SA_NOCLDWAIT 32
+#define SA_SIGINFO 64
 
 #define SIG_BLOCK 1
 #define SIG_UNBLOCK 2
 #define SIG_SETMASK 3
 
 #define SS_ONSTACK 1
-#define SS_DISABLE 2
+#define SS_DISABLE 4
 
 #define SI_USER 0
 #define SI_QUEUE (-1)
@@ -295,17 +295,23 @@ union sigval {
 #define CLD_TRAPPED 4
 #define CLD_STOPPED 5
 #define CLD_CONTINUED 6
+#define POLL_IN 1
+#define POLL_OUT 2
+#define POLL_MSG 3
+#define POLL_ERR 4
+#define POLL_PRI 5
+#define POLL_HUP 6
 
-#define SIGEV_SIGNAL 0
-#define SIGEV_NONE 1
+#define SIGEV_NONE 0
+#define SIGEV_SIGNAL 1
 #define SIGEV_THREAD 2
 
 #define WNOHANG 1
 #define WUNTRACED 2
 #define WSTOPPED 2
-#define WEXITED 4
-#define WCONTINUED 8
-#define WNOWAIT 16
+#define WCONTINUED 4
+#define WNOWAIT 8
+#define WEXITED 16
 
 #define P_ALL 0
 #define P_PID 1
@@ -315,16 +321,16 @@ union sigval {
 #define PRIO_PGRP 1
 #define PRIO_USER 2
 
-#define RLIMIT_CORE 0
-#define RLIMIT_CPU 1
+#define RLIMIT_CPU 0
+#define RLIMIT_FSIZE 1
 #define RLIMIT_DATA 2
-#define RLIMIT_FSIZE 3
-#define RLIMIT_NOFILE 4
-#define RLIMIT_STACK 5
-#define RLIMIT_AS 6
+#define RLIMIT_STACK 3
+#define RLIMIT_CORE 4
+#define RLIMIT_RSS 5
+#define RLIMIT_MEMLOCK 6
 #define RLIMIT_NPROC 7
-#define RLIMIT_RSS 8
-#define RLIMIT_MEMLOCK 9
+#define RLIMIT_NOFILE 8
+#define RLIMIT_AS 10
 
 #define RUSAGE_SELF 0
 #define RUSAGE_CHILDREN (-1)
@@ -339,53 +345,53 @@ union sigval {
 #define AF_UNSPEC 0
 #define AF_UNIX 1
 #define AF_INET 2
-#define AF_INET6 3
+#define AF_INET6 24
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define SOCK_RAW 3
-#define SOCK_SEQPACKET 4
+#define SOCK_SEQPACKET 5
 #define SHUT_RD 0
 #define SHUT_WR 1
 #define SHUT_RDWR 2
 #define SCM_RIGHTS 1
 
-#define SOCK_NONBLOCK 0x200
-#define SOCK_CLOEXEC 0x4000
-#define SOCK_CLOFORK 0x8000
+#define SOCK_CLOEXEC 0x10000000
+#define SOCK_NONBLOCK 0x20000000
+#define SOCK_CLOFORK 0x40000000
 
 #define MSG_OOB 1
 #define MSG_PEEK 2
 #define MSG_DONTROUTE 4
-#define MSG_CTRUNC 8
+#define MSG_EOR 8
 #define MSG_TRUNC 16
-#define MSG_EOR 32
+#define MSG_CTRUNC 32
 #define MSG_WAITALL 64
-#define MSG_NOSIGNAL 128
-#define MSG_CMSG_CLOEXEC 0x100
-#define MSG_CMSG_CLOFORK 0x200
-#define MSG_DONTWAIT 0x400
+#define MSG_DONTWAIT 128
+#define MSG_NOSIGNAL 0x400
+#define MSG_CMSG_CLOEXEC 0x800
+#define MSG_CMSG_CLOFORK 0x1000
 
 #define SOL_SOCKET 0xffff
 
-#define SO_ACCEPTCONN 1
-#define SO_BROADCAST 2
-#define SO_DEBUG 3
-#define SO_DOMAIN 4
-#define SO_DONTROUTE 5
-#define SO_ERROR 6
-#define SO_KEEPALIVE 7
-#define SO_LINGER 8
-#define SO_OOBINLINE 9
-#define SO_PROTOCOL 10
-#define SO_RCVBUF 11
-#define SO_RCVLOWAT 12
-#define SO_RCVTIMEO 13
-#define SO_REUSEADDR 14
-#define SO_SNDBUF 15
-#define SO_SNDLOWAT 16
-#define SO_SNDTIMEO 17
-#define SO_TYPE 18
-#define SO_REUSEPORT 19
+#define SO_DEBUG 1
+#define SO_ACCEPTCONN 2
+#define SO_REUSEADDR 4
+#define SO_KEEPALIVE 8
+#define SO_DONTROUTE 16
+#define SO_BROADCAST 32
+#define SO_LINGER 128
+#define SO_OOBINLINE 0x100
+#define SO_REUSEPORT 0x200
+#define SO_SNDBUF 0x1001
+#define SO_RCVBUF 0x1002
+#define SO_SNDLOWAT 0x1003
+#define SO_RCVLOWAT 0x1004
+#define SO_SNDTIMEO 0x1005
+#define SO_RCVTIMEO 0x1006
+#define SO_ERROR 0x1007
+#define SO_TYPE 0x1008
+#define SO_PROTOCOL 0x1016
+#define SO_DOMAIN 0x1019
 
 #define IPPROTO_IP 0
 #define IPPROTO_ICMP 1
@@ -394,118 +400,144 @@ union sigval {
 #define IPPROTO_IPV6 41
 #define IPPROTO_RAW 255
 
-#define IP_TOS 1
-#define IP_TTL 2
-#define IP_MULTICAST_IF 3
-#define IP_MULTICAST_TTL 4
-#define IP_MULTICAST_LOOP 5
-#define IP_ADD_MEMBERSHIP 6
-#define IP_DROP_MEMBERSHIP 7
+#define IP_TOS 3
+#define IP_TTL 4
+#define IP_MULTICAST_IF 9
+#define IP_MULTICAST_TTL 10
+#define IP_MULTICAST_LOOP 11
+#define IP_ADD_MEMBERSHIP 12
+#define IP_DROP_MEMBERSHIP 13
 
 #define TCP_NODELAY 1
-#define TCP_KEEPIDLE 2
-#define TCP_KEEPINTVL 3
-#define TCP_KEEPCNT 4
+#define TCP_KEEPIDLE 0x100
+#define TCP_KEEPINTVL 0x200
+#define TCP_KEEPCNT 0x400
 
-#define NCCS 16
+#define NCCS 20
 
-#define VINTR 0
-#define VQUIT 1
-#define VERASE 2
-#define VKILL 3
-#define VEOF 4
-#define VEOL 5
-#define VEOL2 6
-#define VSTART 7
-#define VSTOP 8
-#define VSUSP 9
-#define VMIN 10
-#define VTIME 11
-#define VREPRINT 12
-#define VWERASE 13
+#define VEOF 0
+#define VEOL 1
+#define VEOL2 2
+#define VERASE 3
+#define VWERASE 4
+#define VKILL 5
+#define VREPRINT 6
+#define VINTR 8
+#define VQUIT 9
+#define VSUSP 10
+#define VSTART 12
+#define VSTOP 13
 #define VLNEXT 14
 #define VDISCARD 15
+#define VMIN 16
+#define VTIME 17
 
-#define BRKINT 1
-#define ICRNL 2
-#define IGNBRK 4
-#define IGNCR 8
-#define IGNPAR 16
-#define INLCR 32
-#define INPCK 64
-#define ISTRIP 128
-#define IXANY 0x100
-#define IXOFF 0x200
-#define IXON 0x400
-#define PARMRK 0x800
-#define IMAXBEL 0x1000
-#define IUTF8 0x2000
+#define IGNBRK 1
+#define BRKINT 2
+#define IGNPAR 4
+#define PARMRK 8
+#define INPCK 16
+#define ISTRIP 32
+#define INLCR 64
+#define IGNCR 128
+#define ICRNL 0x100
+#define IXON 0x200
+#define IXOFF 0x400
+#define IXANY 0x800
+#define IMAXBEL 0x2000
+#define IUTF8 0x4000
 
 #define OPOST 1
 #define ONLCR 2
-#define OCRNL 4
-#define ONOCR 8
-#define ONLRET 16
-#define OFILL 32
-#define OFDEL 64
-#define NLDLY 0x100
+#define OCRNL 16
+#define ONOCR 32
+#define ONLRET 64
+#define NLDLY 0x300
 #define NL0 0
 #define NL1 0x100
-#define CRDLY 0x600
-#define CR0 0
-#define CR1 0x200
-#define CR2 0x400
-#define CR3 0x600
-#define TABDLY 0x1800
+#define TABDLY 0xc04
 #define TAB0 0
-#define TAB1 0x800
-#define TAB2 0x1000
-#define TAB3 0x1800
-#define BSDLY 0x2000
-#define BS0 0
-#define BS1 0x2000
-#define VTDLY 0x4000
-#define VT0 0
-#define VT1 0x4000
-#define FFDLY 0x8000
+#define TAB1 0x400
+#define TAB2 0x800
+#define TAB3 4
+#define CRDLY 0x3000
+#define CR0 0
+#define CR1 0x1000
+#define CR2 0x2000
+#define CR3 0x3000
+#define FFDLY 0x4000
 #define FF0 0
-#define FF1 0x8000
+#define FF1 0x4000
+#define BSDLY 0x8000
+#define BS0 0
+#define BS1 0x8000
+#define VTDLY 0x10000
+#define VT0 0
+#define VT1 0x10000
+#define OFILL 0x40000
+#define OFDEL 0x80000
 
-#define CSIZE 3
+#define CSIZE 0x300
 #define CS5 0
-#define CS6 1
-#define CS7 2
-#define CS8 3
-#define CSTOPB 4
-#define CREAD 8
-#define PARENB 16
-#define PARODD 32
-#define HUPCL 64
-#define CLOCAL 128
-#define CRTSCTS 0x100
+#define CS6 0x100
+#define CS7 0x200
+#define CS8 0x300
+#define CSTOPB 0x400
+#define CREAD 0x800
+#define PARENB 0x1000
+#define PARODD 0x2000
+#define HUPCL 0x4000
+#define CLOCAL 0x8000
+#define CRTSCTS 0x30000
 
-#define ECHO 1
+#define ECHOKE 1
 #define ECHOE 2
 #define ECHOK 4
-#define ECHONL 8
-#define ICANON 16
-#define IEXTEN 32
-#define ISIG 64
-#define NOFLSH 128
-#define TOSTOP 0x100
-#define ECHOCTL 0x200
-#define ECHOKE 0x400
+#define ECHO 8
+#define ECHONL 16
+#define ECHOCTL 64
+#define ISIG 128
+#define ICANON 0x100
+#define IEXTEN 0x400
+#define TOSTOP 0x400000
+#define NOFLSH 0x80000000
 
 #define TCSANOW 0
 #define TCSADRAIN 1
 #define TCSAFLUSH 2
-#define TCIFLUSH 0
-#define TCOFLUSH 1
-#define TCIOFLUSH 2
-#define TCOOFF 0
-#define TCOON 1
-#define TCIOFF 2
-#define TCION 3
+#define TCIFLUSH 1
+#define TCOFLUSH 2
+#define TCIOFLUSH 3
+#define TCOOFF 1
+#define TCOON 2
+#define TCIOFF 3
+#define TCION 4
+
+#define MNT_RDONLY 1
+#define MNT_NOSUID 8
+#define MNT_NODEV 16
+
+#define IOC_VOID 0x20000000UL
+#define IOC_OUT 0x40000000UL
+#define IOC_IN 0x80000000UL
+
+#define TIOCGSID 0x40047463UL
+#define TIOCSCTTY 0x20007461UL
+#define TIOCSWINSZ 0x80087467UL
+#define TIOCGWINSZ 0x40087468UL
+#define TIOCNOTTY 0x20007471UL
+#define TIOCOUTQ 0x40047473UL
+#define TIOCSPGRP 0x80047476UL
+#define TIOCGPGRP 0x40047477UL
+#define FIOCLEX 0x20006601UL
+#define FIONCLEX 0x20006602UL
+#define FIONBIO 0x8004667eUL
+#define FIONREAD 0x4004667fUL
+#define SIOCATMARK 0x40047307UL
+
+#define DIOCGSECTORSIZE 0x40046480UL
+#define DIOCGMEDIASIZE 0x40086481UL
+#define DIOCGFLUSH 0x20006487UL
 
 #define S_IFMT 0170000
 #define S_IFIFO 010000
@@ -561,11 +593,11 @@ struct statvfs {
 	char f_basetype[16];
 };
 struct flock {
-	short l_type;
-	short l_whence;
-	pid_t l_pid;
 	off_t l_start;
 	off_t l_len;
+	pid_t l_pid;
+	short l_type;
+	short l_whence;
 };
 struct pollfd {
 	int fd;
@@ -603,7 +635,7 @@ struct termios {
 	tcflag_t c_oflag;
 	tcflag_t c_cflag;
 	tcflag_t c_lflag;
-	cc_t c_cc[16];
+	cc_t c_cc[20];
 	speed_t c_ispeed;
 	speed_t c_ospeed;
 };
@@ -654,23 +686,35 @@ struct sigaction {
 	sigset_t sa_mask;
 	int sa_flags;
 };
+struct mount_args {
+	void *fspec;
+	void *options;
+};
 typedef struct stack {
 	void *ss_sp;
 	size_t ss_size;
 	int ss_flags;
 } stack_t;
+#if defined __x86_64__
 typedef struct mcontext {
-	unsigned long __gregs[32];
-	unsigned long __fpregs[32];
-	unsigned int __fcsr;
-	unsigned int __vcsr;
-	unsigned long __vstart;
-	unsigned long __vl;
-	unsigned long __vtype;
-	unsigned char __v[512];
+	unsigned long __gregs[16];
+	unsigned long __pc;
+	unsigned long __flags;
+	unsigned char __fpregs[832];
 } mcontext_t;
+#elif defined __aarch64__
+typedef struct mcontext {
+	unsigned long __gregs[31];
+	unsigned long __sp;
+	unsigned long __pc;
+	unsigned long __pstate;
+	unsigned long __fpregs[64];
+	unsigned long __fpcr;
+	unsigned long __fpsr;
+} mcontext_t;
+#endif
 typedef struct ucontext {
-	void *uc_link;
+	struct ucontext *uc_link;
 	sigset_t uc_sigmask;
 	stack_t uc_stack;
 	mcontext_t uc_mcontext;

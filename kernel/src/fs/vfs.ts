@@ -247,7 +247,7 @@ export function unlink(w: Walker, at: Directory, path: string, directory: boolea
     if (node.mountedHere !== null) fail("EBUSY");
     if (!node.isEmpty()) fail("ENOTEMPTY");
   } else {
-    if (node instanceof Directory) fail("EISDIR");
+    if (node instanceof Directory) fail("EPERM");
     if (path.endsWith("/")) fail("ENOTDIR");
   }
   take(f.dir, f.name, node);

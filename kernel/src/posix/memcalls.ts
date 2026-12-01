@@ -1,19 +1,17 @@
-// System calls on memory, and waiting on what's in it.
-import type { Cpu } from "../riscv/cpu";
-import { PAGE } from "../riscv/pool";
-import { Access, MMAP_TOP, PROT_WRITE } from "../riscv/space";
-import type { Mapping, PageSource } from "../riscv/space";
+// System calls on memory.
+import type { Cpu } from "./cpu";
+import { PAGE } from "./pool";
+import { Access, MMAP_TOP, PROT_WRITE, SPACE_END } from "./space";
+import type { Mapping, PageSource } from "./space";
 import { MAP, MS, OPEN } from "./abi";
-import { fdFlags, fileOf, install, int, long, newFd, ulong, wait } from "./calls";
+import { atomicWait, notify } from "./atomics";
+import { fdFlags, fileOf, install, int, long, newFd, ulong } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import type { Kernel, Thread } from "./process";
 import { ZERO } from "../fs/devices";
 import { FileNode, Node, sync } from "./nodes";
 import { MemoryFile, O_ACCMODE, O_CREAT, O_EXCL, O_TRUNC, R_OK, W_OK } from "./vfs";
-
-/** No mapping goes past this. */
-const ADDRESS_TOP = 0xf0000000;
 
 function mmap(t: Thread, cpu: Cpu): number {
   const space = t.proc.space;
@@ -39,7 +37,7 @@ function mmap(t: Thread, cpu: Cpu): number {
   let start: number;
   if (flags & MAP.MAP_FIXED) {
     if (addr % PAGE !== 0 || addr < PAGE) fail(E.EINVAL);
-    if (addr + length > ADDRESS_TOP) fail(E.ENOMEM);
+    if (addr + length > SPACE_END) fail(E.ENOMEM);
     start = addr;
     space.unmap(start, start + length);
   } else {
@@ -52,75 +50,9 @@ function mmap(t: Thread, cpu: Cpu): number {
     memory.truncate(length);
     source = memory;
   }
-  const m: Mapping = { start, end: start + length, prot, shared, source, offset: anonymous ? 0 : offset, stack: false, name, code: null };
+  const m: Mapping = { start, end: start + length, prot, shared, source, offset: anonymous ? 0 : offset, stack: false, name };
   space.add(m);
   return start;
-}
-
-// ------------------------------------------------------------ waiting on memory
-
-const sleepers = new Map<string, Thread[]>();
-const spaceIds = new WeakMap<object, number>();
-let nextSpaceId = 1;
-
-/** What names a word, for whoever shares it. */
-function keyOf(t: Thread, addr: number): string {
-  if (addr % 4 !== 0) fail(E.EINVAL);
-  const space = t.proc.space;
-  const frame = space.touch(addr, Access.Read);
-  if (frame < 0) {
-    t.kernel.nodes.orWait();
-    fail(E.EFAULT);
-  }
-  const m = space.find(addr);
-  if (m !== null && m.shared) return `s${frame * PAGE + (addr % PAGE)}`;
-  let id = spaceIds.get(space);
-  if (id === undefined) {
-    id = nextSpaceId++;
-    spaceIds.set(space, id);
-  }
-  return `${id}:${addr}`;
-}
-function leave(t: Thread): void {
-  if (t.waitKey === null) return;
-  const list = sleepers.get(t.waitKey);
-  if (list !== undefined) {
-    const i = list.indexOf(t);
-    if (i >= 0) list.splice(i, 1);
-    if (list.length === 0) sleepers.delete(t.waitKey);
-  }
-  t.waitKey = null;
-}
-function atomicWait(t: Thread, c: Cpu): number {
-  if (t.call.woken) return 0;
-  if (t.timedOut) {
-    leave(t);
-    return fail(E.ETIMEDOUT);
-  }
-  if (t.waitKey === null) {
-    const addr = ulong(c, 0);
-    const key = keyOf(t, addr);
-    if ((t.readU32(addr) | 0) !== int(c, 1)) fail(E.EAGAIN);
-    t.call.deadline = t.kernel.now() + wait(c, 2);
-    t.waitKey = key;
-    const list = sleepers.get(key);
-    if (list === undefined) sleepers.set(key, [t]);
-    else list.push(t);
-  }
-  return t.block([], t.call.deadline);
-}
-function atomicNotify(t: Thread, c: Cpu): number {
-  const key = keyOf(t, ulong(c, 0));
-  const list = sleepers.get(key);
-  if (list === undefined) return 0;
-  const woken = list.splice(0, Math.max(0, int(c, 1)));
-  if (list.length === 0) sleepers.delete(key);
-  for (const n of woken) {
-    n.waitKey = null;
-    n.call.woken = true;
-    n.wake();
-  }
-  return woken.length;
 }
 
 // ------------------------------------------------------------ shared memory objects
@@ -161,7 +93,7 @@ export function memoryCalls(k: Kernel): void {
     munmap: (t, c) => {
       const a = ulong(c, 0);
       const len = Math.ceil(ulong(c, 1) / PAGE) * PAGE;
-      if (a % PAGE !== 0 || len === 0 || a + len > ADDRESS_TOP) fail(E.EINVAL);
+      if (a % PAGE !== 0 || len === 0 || a + len > SPACE_END) fail(E.EINVAL);
       t.proc.space.unmap(a, a + len);
       return 0;
     },
@@ -169,7 +101,7 @@ export function memoryCalls(k: Kernel): void {
       const a = ulong(c, 0);
       const len = Math.ceil(ulong(c, 1) / PAGE) * PAGE;
       if (a % PAGE !== 0) fail(E.EINVAL);
-      if (a + len > ADDRESS_TOP) fail(E.ENOMEM);
+      if (a + len > SPACE_END) fail(E.ENOMEM);
       return len === 0 || t.proc.space.protect(a, a + len, int(c, 2) & 7) ? 0 : fail(E.ENOMEM);
     },
     // (Mappings and files are the same memory.)
@@ -195,6 +127,6 @@ export function memoryCalls(k: Kernel): void {
       return 0;
     },
     atomic_wait: atomicWait,
-    atomic_notify: atomicNotify,
+    atomic_notify: (t, c) => notify(t, ulong(c, 0), Math.max(0, int(c, 1))),
   });
 }

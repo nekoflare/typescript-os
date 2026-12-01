@@ -1,0 +1,124 @@
+/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */
+#ifndef _BITS_SIGINFO_CONSTS_H
+#define _BITS_SIGINFO_CONSTS_H 1
+
+enum
+{
+  SI_USER = 0,
+#define SI_USER SI_USER
+  SI_QUEUE = -1,
+#define SI_QUEUE SI_QUEUE
+  SI_TIMER = -2,
+#define SI_TIMER SI_TIMER
+  SI_MESGQ = -3,
+#define SI_MESGQ SI_MESGQ
+  SI_ASYNCIO = -4,
+#define SI_ASYNCIO SI_ASYNCIO
+};
+#ifdef __USE_MISC
+/* pthread_kill's. */
+# define SI_TKILL (-5)
+#endif
+
+#if defined __USE_XOPEN_EXTENDED || defined __USE_XOPEN2K8
+enum
+{
+  ILL_ILLOPC = 1,
+#define ILL_ILLOPC ILL_ILLOPC
+  ILL_ILLOPN = 2,
+#define ILL_ILLOPN ILL_ILLOPN
+  ILL_ILLADR = 3,
+#define ILL_ILLADR ILL_ILLADR
+  ILL_ILLTRP = 4,
+#define ILL_ILLTRP ILL_ILLTRP
+  ILL_PRVOPC = 5,
+#define ILL_PRVOPC ILL_PRVOPC
+  ILL_PRVREG = 6,
+#define ILL_PRVREG ILL_PRVREG
+  ILL_COPROC = 7,
+#define ILL_COPROC ILL_COPROC
+  ILL_BADSTK = 8,
+#define ILL_BADSTK ILL_BADSTK
+};
+
+enum
+{
+  FPE_INTDIV = 1,
+#define FPE_INTDIV FPE_INTDIV
+  FPE_INTOVF = 2,
+#define FPE_INTOVF FPE_INTOVF
+  FPE_FLTDIV = 3,
+#define FPE_FLTDIV FPE_FLTDIV
+  FPE_FLTOVF = 4,
+#define FPE_FLTOVF FPE_FLTOVF
+  FPE_FLTUND = 5,
+#define FPE_FLTUND FPE_FLTUND
+  FPE_FLTRES = 6,
+#define FPE_FLTRES FPE_FLTRES
+  FPE_FLTINV = 7,
+#define FPE_FLTINV FPE_FLTINV
+  FPE_FLTSUB = 8,
+#define FPE_FLTSUB FPE_FLTSUB
+};
+
+enum
+{
+  SEGV_MAPERR = 1,
+#define SEGV_MAPERR SEGV_MAPERR
+  SEGV_ACCERR = 2,
+#define SEGV_ACCERR SEGV_ACCERR
+};
+
+enum
+{
+  BUS_ADRALN = 1,
+#define BUS_ADRALN BUS_ADRALN
+  BUS_ADRERR = 2,
+#define BUS_ADRERR BUS_ADRERR
+  BUS_OBJERR = 3,
+#define BUS_OBJERR BUS_OBJERR
+};
+
+enum
+{
+  CLD_EXITED = 1,
+#define CLD_EXITED CLD_EXITED
+  CLD_KILLED = 2,
+#define CLD_KILLED CLD_KILLED
+  CLD_DUMPED = 3,
+#define CLD_DUMPED CLD_DUMPED
+  CLD_TRAPPED = 4,
+#define CLD_TRAPPED CLD_TRAPPED
+  CLD_STOPPED = 5,
+#define CLD_STOPPED CLD_STOPPED
+  CLD_CONTINUED = 6,
+#define CLD_CONTINUED CLD_CONTINUED
+};
+
+enum
+{
+  POLL_IN = 1,
+#define POLL_IN POLL_IN
+  POLL_OUT = 2,
+#define POLL_OUT POLL_OUT
+  POLL_MSG = 3,
+#define POLL_MSG POLL_MSG
+  POLL_ERR = 4,
+#define POLL_ERR POLL_ERR
+  POLL_PRI = 5,
+#define POLL_PRI POLL_PRI
+  POLL_HUP = 6,
+#define POLL_HUP POLL_HUP
+};
+#endif
+#if defined __USE_XOPEN_EXTENDED
+enum
+{
+  TRAP_BRKPT = 1,
+#define TRAP_BRKPT TRAP_BRKPT
+  TRAP_TRACE = 2,
+#define TRAP_TRACE TRAP_TRACE
+};
+#endif
+
+#endif /* _BITS_SIGINFO_CONSTS_H */

@@ -20,6 +20,12 @@ void jsos_aarch64_irq_configure(uint32_t intid, int edge);
 void jsos_aarch64_irq_enable(uint32_t intid);
 void jsos_aarch64_irq_disable(uint32_t intid);
 
+// A program (EL0) was stopped, by an interrupt or by what it did: what it was
+// goes into its struct jsos_user, and the frame becomes one that goes on in
+// the kernel, where jsos_user_enter returns (user.c).
+struct jsos_frame;
+void jsos_aarch64_leave_user(struct jsos_frame *f, int interrupt);
+
 // A device's registers, physical [pa, pa + len), mapped as Device-nGnRE at
 // their direct-map address (hw.c): the pointer, or 0 if it can't be mapped.
 // Works from the first thing kmain does (the console's).

@@ -1,10 +1,10 @@
 /* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */
 #ifndef _SYS_MOUNT_H
-#define _SYS_MOUNT_H
+#define _SYS_MOUNT_H 1
 
-#ifdef __cplusplus
-extern "C" {
-#endif
+#include <features.h>
+
+__BEGIN_DECLS
 
 #define MNT_RDONLY 1
 #define MNT_NOSUID 8
@@ -19,11 +19,9 @@ struct mount_args {
 	const char *options;
 };
 
-int mount(const char *__type, const char *__dir, int __flags, void *__data);
-int unmount(const char *__dir, int __flags);
+extern int mount (const char *__type, const char *__dir, int __flags, void *__data) __THROW;
+extern int unmount (const char *__dir, int __flags) __THROW;
 
-#ifdef __cplusplus
-}
-#endif
+__END_DECLS
 
 #endif /* _SYS_MOUNT_H */

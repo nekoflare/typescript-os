@@ -51,15 +51,6 @@ void jsos_arch_map_page(uint64_t page, int kind) {
   jsos_aarch64_flush_tlb();
 }
 
-// Generated code runs from a read-only mapping of its own, as the direct map
-// isn't executable: physical address p at EXEC_BASE + p.
-#define EXEC_BASE 0xffffe00000000000ull
-uint64_t jsos_arch_exec_alias(uint64_t phys, uint64_t bytes) {
-  if (phys + bytes > 1ull << 40 || jsos_aarch64_map_code(EXEC_BASE + phys, phys, bytes)) return 0;
-  jsos_aarch64_flush_tlb();
-  return EXEC_BASE + phys;
-}
-
 // Agents' stacks, one above the other, a page apart.
 #define STACK_BASE 0xfffff00000000000ull
 static uint64_t next_stack = STACK_BASE;
@@ -75,20 +66,6 @@ void jsos_arch_guard_page(void *at) {
   uint64_t flags = jsos_irq_save();
   if (jsos_aarch64_unmap_page((uint64_t)at)) jsos_serial_puts("no guard page for agent 0's stack\n");
   jsos_irq_restore(flags);
-}
-
-// The data cache's lines (as written, through the direct map) go to where
-// instruction fetches see them, and the instruction cache's (as fetched)
-// go away.
-void jsos_arch_exec_sync(uint64_t at, uint64_t bytes) {
-  uint64_t ctr;
-  __asm__("mrs %0, ctr_el0" : "=r"(ctr));
-  uint64_t dline = 4ull << ((ctr >> 16) & 15), iline = 4ull << (ctr & 15), end = at + bytes;
-  uint64_t direct = jsos_boot.hhdm - EXEC_BASE;
-  for (uint64_t p = at & ~(dline - 1); p < end; p += dline) __asm__ volatile("dc cvau, %0" ::"r"(p + direct) : "memory");
-  __asm__ volatile("dsb ish" ::: "memory");
-  for (uint64_t p = at & ~(iline - 1); p < end; p += iline) __asm__ volatile("ic ivau, %0" ::"r"(p) : "memory");
-  __asm__ volatile("dsb ish; isb" ::: "memory");
 }
 
 // The generic timer fires at a count (CNTV_CVAL_EL0): always.

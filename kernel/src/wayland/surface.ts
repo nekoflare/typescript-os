@@ -1,7 +1,7 @@
 // Surfaces: what clients draw, in buffers of shared memory, and the trees
 // they make (subsurfaces). A surface keeps a copy of what was committed (its
 // texture), so a buffer is its client's again at once.
-import { PAGE } from "../riscv/pool";
+import { PAGE } from "../posix/pool";
 import type { OpenFile } from "../posix/vfs";
 import { MemoryFile } from "../posix/vfs";
 import type { PagedInode } from "../posix/vfs";

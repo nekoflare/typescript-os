@@ -1,6 +1,8 @@
 // Interrupts and CPU exceptions: the IDT, an entry stub per vector, and what
-// happens on entry. A CPU exception is fatal: it's reported (serial and the
-// screen) with the registers, and the machine stops. A device interrupt is
+// happens on entry. A CPU exception of the kernel's is fatal: it's reported (serial and the
+// screen) with the registers, and the machine stops. A program's (user_entry.S), like
+// anything that interrupts one, is where jsos_user_enter returns, with what it was in the
+// struct jsos_user. A device interrupt is
 // for TypeScript, but TypeScript can't run here (the runtime isn't
 // reentrant: the interrupted code may be mid-allocation, mid-GC, mid-try),
 // so this only records it for the event loop (src/hw/irq.ts) to dispatch.
@@ -21,6 +23,7 @@
 #include "../irq.h"
 #include "../report.h"
 #include "io.h"
+#include "user.h"
 #include "x86.h"
 
 // The registers as the entry stub leaves them on the stack: what it pushed
@@ -178,7 +181,21 @@ volatile uint32_t *jsos_lapic;
 struct jsos_level_line jsos_irq_level[256];
 
 #define SPURIOUS 0xFF
-#define LAPIC_EOI (0xB0 / 4)
+
+// The timer, for the scheduler (agent.c): the LAPIC's, which counts down
+// once. (It may be longer until then than it can count: it comes too early,
+// and the scheduler sets it again.)
+uint64_t jsos_lapic_rate;
+void jsos_x86_timer_set(uint64_t at) {
+  if (!jsos_lapic_rate) return;
+  uint64_t now = jsos_ticks(), n = 0;
+  if (at) {
+    n = (uint64_t)((unsigned __int128)(at > now ? at - now : 0) * jsos_lapic_rate >> 32) + 1;
+    if (n > 0xffffffff) n = 0xffffffff;
+  }
+  jsos_lapic[LAPIC_TIMER_INITIAL] = (uint32_t)n;  // 0: it stops
+}
+
 #define IOREGSEL 0
 #define IOWIN (0x10 / 4)
 #define MASKED 0x10000
@@ -203,7 +220,7 @@ void jsos_irq(uint64_t vector) {
 
 // ---------------------------------------------------------------- sampling profiler
 
-// profileStart(hz) (hw.c): the LAPIC timer (TSC-deadline mode, on
+// profileStart(hz) (hw.c): the LAPIC timer (on
 // TIMER_VECTOR in src/hw/irq.ts), re-armed on every tick, records where the
 // CPU was and the return addresses up the stack (walk_stack); profileDump() prints them for
 // tools/profile.py. Only for make perf: the scripted session runs on the
@@ -211,7 +228,6 @@ void jsos_irq(uint64_t vector) {
 #define PROFILE_VECTOR 0x40
 #define PROFILE_SAMPLES 32768
 #define PROFILE_DEPTH 16
-#define TSC_DEADLINE_MSR 0x6E0
 static uint64_t profile[PROFILE_SAMPLES][PROFILE_DEPTH];
 static uint32_t profile_count;
 static uint64_t profile_period, profile_lost;
@@ -238,10 +254,6 @@ static void alloc_sample(uint32_t kind, size_t size, size_t marks) {
   while (n < ALLOC_DEPTH) out[n++] = 0;
 }
 
-static inline void arm(uint64_t at) {
-  __asm__ volatile("wrmsr" ::"c"(TSC_DEADLINE_MSR), "a"((uint32_t)at), "d"((uint32_t)(at >> 32)) : "memory");
-}
-
 static void profile_tick(frame *f) {
   if (profile_count < PROFILE_SAMPLES) {
     uint64_t *out = profile[profile_count++];
@@ -251,7 +263,7 @@ static void profile_tick(frame *f) {
   } else {
     profile_lost++;
   }
-  arm(jsos_ticks() + profile_period);
+  jsos_x86_timer_set(jsos_ticks() + profile_period);
   if (jsos_lapic) jsos_lapic[LAPIC_EOI] = 0;
 }
 
@@ -261,7 +273,7 @@ void jsos_profile_start(uint64_t period) {
   alloc_count = 0;
   jsos_gc_sample_bytes = ALLOC_EVERY;
   jsos_gc_sample = alloc_sample;
-  arm(jsos_ticks() + period);
+  jsos_x86_timer_set(jsos_ticks() + period);
 }
 
 // The dump is megabytes of text: when QEMU has a debug console on port
@@ -379,7 +391,7 @@ static void dump_rows(const char *tag, const uint64_t *rows, int w, uint32_t n, 
 void jsos_profile_dump(void) {
   debugcon = inb(0xE9) == 0xE9;  // QEMU's debug console reads back its port
   profile_period = 0;
-  arm(0);  // disarms
+  jsos_x86_timer_set(0);  // disarms
   jsos_gc_sample = 0;
   char line[REPORT];
   dump_rows("profile:", &profile[0][0], PROFILE_DEPTH, profile_count, 1, 0);
@@ -406,10 +418,48 @@ void jsos_profile_dump(void) {
 
 // ---------------------------------------------------------------- entry
 
+// A program was interrupted, or did something: what it was goes into its
+// struct jsos_user, and the frame becomes one that goes on in the kernel,
+// where jsos_user_enter returns.
+static void leave_user(frame *f) {
+  struct jsos_user *u = jsos_user_current;
+  u->regs[0] = f->rax, u->regs[1] = f->rcx, u->regs[2] = f->rdx, u->regs[3] = f->rbx;
+  u->regs[4] = f->rsp, u->regs[5] = f->rbp, u->regs[6] = f->rsi, u->regs[7] = f->rdi;
+  u->regs[8] = f->r8, u->regs[9] = f->r9, u->regs[10] = f->r10, u->regs[11] = f->r11;
+  u->regs[12] = f->r12, u->regs[13] = f->r13, u->regs[14] = f->r14, u->regs[15] = f->r15;
+  u->regs[16] = f->rip, u->regs[17] = f->rflags;
+  u->reason = JSOS_USER_INTERRUPT;
+  if (f->vector == 14) {
+    u->reason = JSOS_USER_FAULT;
+    u->code = f->error & 16 ? 4 : f->error & 2 ? 2 : 1;
+    u->error = f->error;
+    __asm__ volatile("mov %%cr2, %0" : "=r"(u->address));
+  } else if (f->vector < 32) {
+    u->reason = JSOS_USER_EXCEPTION;
+    u->code = (uint32_t)f->vector;
+    u->error = f->error;
+  }
+  f->rip = (uint64_t)jsos_user_return;
+  f->cs = JSOS_KERNEL_CS;
+  f->rflags = 2;
+  f->rsp = jsos_user_sp;
+  f->ss = JSOS_KERNEL_SS;
+}
+
 // Every interrupt: handled, then the scheduler says which frame to resume.
 __attribute__((used)) uint64_t jsos_interrupt(frame *f) {
   int timer = 0;
-  if (f->vector < 32) exception(f);
+  // (An NMI, a double fault and a machine check are the machine's, whoever runs.)
+  if (f->cs & 3 && f->vector != 2 && f->vector != 8 && f->vector != 18) {
+    leave_user(f);
+    if (f->vector < 32) return (uint64_t)f;
+  } else if (f->vector == 1) {
+    // A program that's stepped through made a call: the kernel isn't.
+    f->rflags &= ~0x100ull;
+    return (uint64_t)f;
+  } else if (f->vector < 32) {
+    exception(f);
+  }
   if (f->vector == PROFILE_VECTOR && profile_period) {
     profile_tick(f);
     timer = 1;
@@ -426,14 +476,18 @@ __attribute__((used)) uint64_t jsos_interrupt(frame *f) {
 int jsos_profiling(void) { return profile_period != 0; }
 
 // The stack double faults are reported on: whatever came before may have had
-// none left. (The CPU has the segments it was started with, and this besides.)
+// none left. One for what comes wherever it likes: NMIs, machine checks, and
+// the #DB of a program that steps into a call. (The CPU has the segments it was started
+// with, and besides these programs' and the TSS.)
 static __attribute__((aligned(16))) uint8_t fault_stack[65536];
+static __attribute__((aligned(16))) uint8_t any_stack[16384];
 static struct __attribute__((packed)) {
   uint32_t reserved0;
   uint64_t rsp[3], reserved1, ist[7], reserved2;
   uint16_t reserved3, iomap;
 } tss;
 static __attribute__((aligned(16))) uint64_t gdt[64];
+uint64_t *jsos_tss_rsp0;
 
 static void tss_init(void) {
   struct __attribute__((packed)) {
@@ -442,9 +496,14 @@ static void tss_init(void) {
   } gdtr;
   __asm__ volatile("sgdt %0" : "=m"(gdtr));
   size_t n = ((size_t)gdtr.limit + 1) / 8;
-  if (n + 2 > sizeof gdt / sizeof gdt[0]) return;
+  if (n > JSOS_USER_CS / 8) return;
   for (size_t i = 0; i < n; i++) gdt[i] = ((const uint64_t *)gdtr.base)[i];
+  // Programs' code and stack: what's 64-bit, present, and ring 3's.
+  gdt[JSOS_USER_CS / 8] = 0x0020FA0000000000ull;
+  gdt[JSOS_USER_SS / 8] = 0x0000F20000000000ull;
+  n = JSOS_USER_SS / 8 + 1;
   tss.ist[0] = (uint64_t)(fault_stack + sizeof fault_stack);
+  tss.ist[1] = (uint64_t)(any_stack + sizeof any_stack);
   tss.iomap = sizeof tss;
   uint64_t at = (uint64_t)&tss;
   // An available 64-bit TSS, which takes two entries.
@@ -455,6 +514,10 @@ static void tss_init(void) {
   __asm__ volatile("lgdt %0" ::"m"(gdtr));
   __asm__ volatile("ltr %w0" ::"r"((uint16_t)(n * 8)));
   idt[8].ist = 1;
+  idt[1].ist = idt[2].ist = idt[18].ist = 2;
+  // (int3 and into are programs' to use.)
+  idt[3].type = idt[4].type = 0xEE;
+  jsos_tss_rsp0 = (uint64_t *)((uint8_t *)&tss + __builtin_offsetof(__typeof__(tss), rsp));
 }
 
 void jsos_arch_init(void) {

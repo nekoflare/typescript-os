@@ -18,8 +18,8 @@
 // its own TLS context even when another agent ends it).
 //
 // Policy: the runnable agent with the highest priority runs; equals take
-// turns, a slice each on the timer (x86-64: the LAPIC's in TSC-deadline
-// mode; aarch64: the generic timer's virtual one), also armed for the
+// turns, a slice each on the timer (x86-64: the LAPIC's; aarch64: the
+// generic timer's virtual one), also armed for the
 // earliest deadline an agent waits for. Agent 0 (the desktop, and the
 // buses and interrupt controllers) outranks workers, so a worker that
 // computes for seconds never delays it: an interrupt it waits for switches
@@ -82,6 +82,8 @@ static agent *turn[PRIORITIES];  // whose turn it is among equals (0: nobody's)
 static int next_id = 1;
 static struct jsos_tls_image tls_image;
 static uint64_t slice_end, ticks_hz_cached;
+static uint64_t armed;       // what the timer is set for (0: nothing)
+static uint64_t user_until;  // when the program that runs is to stop (0: no time, or none runs)
 
 // ---------------------------------------------------------------- the architecture's part
 //
@@ -89,13 +91,7 @@ static uint64_t slice_end, ticks_hz_cached;
 // CPU up, idling, and a fresh agent's first frame (the time and the thread
 // pointer are cpu.h's).
 #if defined(__x86_64__)
-#define TSC_DEADLINE_MSR 0x6E0
-
 static uint32_t fp_state_bytes;
-
-static inline void wrmsr(uint32_t msr, uint64_t v) {
-  __asm__ volatile("wrmsr" ::"c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)) : "memory");
-}
 
 static void fp_init(void) {
   uint32_t a, b, c, d;
@@ -105,7 +101,7 @@ static void fp_init(void) {
 }
 static void fp_save(agent *a) { __asm__ volatile("xsave64 %0" : "+m"(a->fpstate) : "a"(7), "d"(0) : "memory"); }
 static void fp_restore(agent *a) { __asm__ volatile("xrstor64 %0" ::"m"(a->fpstate), "a"(7), "d"(0) : "memory"); }
-static void timer_set(uint64_t at) { wrmsr(TSC_DEADLINE_MSR, at); }  // 0 disarms
+static void timer_set(uint64_t at) { jsos_x86_timer_set(at); }  // 0 disarms
 static inline void yield(void) { __asm__ volatile("int %0" ::"i"(JSOS_YIELD_VECTOR) : "memory"); }
 
 // A frame as the entry stub (x86_64/irq.c) leaves it: what iretq resumes.
@@ -299,15 +295,28 @@ static void arm_timer(uint64_t now) {
   for (agent *a = agents; a; a = a->next)
     if (a->state == WAITING && a->wake_at && (!at || a->wake_at < at)) at = a->wake_at;
   if (current != &idle && has_peer(current) && (!at || slice_end < at)) at = slice_end;
+  if (user_until && (!at || user_until < at)) at = user_until;
   if (at && at <= now) at = now + 1;
   // Written every time rather than when it changes: a deadline that fired
   // (a slice that ended without a switch) reads the same as one pending.
+  armed = at;
   timer_set(at);  // 0 disarms
 }
+
+void jsos_agent_user(uint64_t until) {
+  uint64_t now = jsos_ticks();
+  user_until = until && until <= now ? now + 1 : until;
+  // (Setting it is slow under a hypervisor. One that comes too early is nothing but an interrupt.)
+  if (user_until && !jsos_profiling() && (!armed || armed <= now || armed > user_until)) timer_set(armed = user_until);
+}
+
+uintptr_t jsos_agent_thread_pointer(void) { return current->tp; }
 
 uint64_t jsos_schedule(uint64_t f, int timer) {
   agent *cur = current;
   cur->frame = f;
+  user_until = 0;
+  if (timer) armed = 0;
   reap();
   uint64_t now = jsos_ticks();
   int woke_waiter = 0;
@@ -391,6 +400,8 @@ jsos_message *jsos_agent_take(void) {
   jsos_irq_restore(flags);
   return m;
 }
+
+int jsos_agent_has_mail(void) { return current->mail != 0; }
 
 int jsos_agents_quiet(void) {
   for (agent *a = agents; a; a = a->next)

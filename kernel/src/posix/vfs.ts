@@ -7,9 +7,9 @@
 import type { Space, Stat } from "../fs/protocol";
 import type { Credentials } from "../fs/vnode";
 import { TIME_NOW, TIME_OMIT } from "../fs/protocol";
-import { PAGE } from "../riscv/pool";
-import type { Pool } from "../riscv/pool";
-import type { PageSource } from "../riscv/space";
+import { PAGE } from "./pool";
+import type { Pool } from "./pool";
+import type { PageSource } from "./space";
 import { ACCESS, MODE, OPEN, POLL } from "./abi";
 import { EACCES, EFBIG, EINVAL, ENFILE, ENOSPC, ENOTDIR, ENOTTY, EPERM, ESPIPE, fail } from "./errno";
 import type { FileLocks } from "./locks";
@@ -259,7 +259,6 @@ export class MemoryFile extends LocalInode implements PagedInode {
   private length = 0;
   /** Frames by page (0: none yet), CHUNK of them at a time: it may have holes. */
   private readonly chunks = new Map<number, Int32Array>();
-  code: Map<string, object> | undefined = undefined;
   /** It has a name (shm_open's). */
   named = false;
 
@@ -323,7 +322,6 @@ export class MemoryFile extends LocalInode implements PagedInode {
     return 1;
   }
   private changed(): void {
-    this.code = undefined;
     this.mtime = this.ctime = now();
   }
 
@@ -415,6 +413,6 @@ export function bytesOf(s: string): Uint8Array {
 }
 export function stringOf(b: Uint8Array): string {
   let s = "";
-  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]);
+  for (let i = 0; i < b.length; i += 4096) s += String.fromCharCode.apply(null, b.subarray(i, i + 4096) as unknown as number[]);
   return s;
 }

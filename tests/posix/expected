@@ -1,16 +1,49 @@
---- cpu (interpreted)
-integers: 481fb96e4107b79
-double: 3ff01b19424d92f2
-sum: 4141a3f0211f3b32
-float: 490bbea3
-nan: 7ff8000000000000
-atomics: 15071
-small: 80000003
+--- cpu
+kept: 1
+kill: 0
+status: 9
+thread pointer: 1
+no such call: -1
+is: 1
+get_pid: 1
+is: 1
+close: -1
+is: 1
+mmap: -1
+is: 1
+getcwd: 0
+is: 1
+getcwd: 1
+is: 1
+sleep: 1
+is: 1
+ttyname: 1
+is: 1
+nowhere: 11, 1
+at: 8
+read_only: 11, 2
+there: 1
+no_access: 11, 2
+not_code: 11, 2
+the_kernels: 11, 1
+the_kernels_code: 11, 1
+no_address: 11, 1
+privileged: 1
+interrupts_off: 1
+no_instruction: 4, 1
+breakpoint: 5, 1
+no end: 77
+kept: 1
 wrote: 11
 wrote: 22
+wrote: 22
 wrote: 33
+wrote: 33
+wrote: 44
+wrote: 44
+wrote: 55
 ended with 0
---- devices (interpreted)
+--- devices
 stat: 0
 block device: 1
 mode: 384
@@ -125,19 +158,19 @@ speaker: closed: 0 frames, sum 0, and what wasn't heard
 speaker: stream on 0: 8000 Hz, 1 channels, devices's
 speaker: closed: 800 frames, sum 51200
 ended with 0
---- process (interpreted)
+--- process
 waited: 0
 child: 1
 status: 15
 global: 1
 piped: 45
 no children: 1
-signals: 16
+signals: 30
 mask: 0
-blocked: 1617
+blocked: 3031
 pending: 1
 mask: 1
-unblocked: 161716
+unblocked: 303130
 fault: 11
 exec: new program
 exec status: 42
@@ -159,10 +192,15 @@ not kept: 1
 gone: 1
 thread: 1
 counted: 2000
+thread: 1
+ended: 0
+in time: 1
+too late: 1
+robust: c0000000
 bad call: 1
 bad address: 1
 ended with 3
---- sockets (interpreted)
+--- sockets
 TCP
 fresh: 14
 not connected: -65
@@ -292,7 +330,7 @@ no room: -11
 room: 0
 end: 0
 ended with 0
---- users (interpreted)
+--- users
 ids 0 0 0 0 0 0
 parent: 1
 to a group: 0
@@ -338,444 +376,7 @@ status: 0
 status: 0
 secret's mode: 180
 ended with 0
---- vector (interpreted)
-copies: ab10cfc38d283293
-strings: ab10cfc38d2885db
-sum: 4940100
-most: 34601
-odd: 9900
-longs: 84c21aee951c3f8e
-floats: 46288
-shorts: e2ec94e4cad9de1
-ended with 0
---- wayland (interpreted)
-connect: 0
-shm event 0 0
-shm event 0 1
-seat event 0 3
-seat event 1 6 1952540019 48
-decoration event 0 2
-toplevel event 0 0 0 0
-xdg_surface event 0
-red event 0
-frame event 0
-keyboard event 0 keymap
-keyboard event 5 11 500
-toplevel event 0 0 0 4 4
-xdg_surface event 0
-keyboard event 1 13 0
-keyboard event 4 0 0 0 0
-pointer event 0 13 1280 1536
-pointer event 5
-pointer event 2 1280 1536
-pointer event 5
-pointer event 2 1792 2048
-pointer event 3 272 1
-pointer event 5
-pointer event 2 17920 20480
-pointer event 5
-pointer event 2 1792 2048
-pointer event 3 272 0
-pointer event 5
-pointer event 2 1792 2048
-pointer event 6 0
-pointer event 8 0 1
-pointer event 4 0 3840
-pointer event 5
-keyboard event 3 42 1
-keyboard event 4 1 0 0 0
-keyboard event 3 30 1
-keyboard event 3 30 0
-keyboard event 3 42 0
-keyboard event 4 0 0 0 0
-a keymap
-red event 0
-half event 0
-one event 0
-toplevel event 0 80 60 4 4
-xdg_surface event 0
-big event 0
-popup event 0 5 10 20 10
-popup's xdg_surface event 0
-blue event 0
-keyboard event 2 13
-keyboard event 1 32 0
-keyboard event 4 0 0 0 0
-pointer event 1 13
-pointer event 5
-pointer event 0 32 768 1024
-pointer event 5
-pointer event 2 768 1024
-pointer event 5
-pointer event 1 32
-pointer event 5
-keyboard event 2 32
-keyboard event 1 13 0
-keyboard event 4 0 0 0 0
-popup event 1
-keyboard event 2 13
-error on pool, code: 1
-  invalid width, height or stride
-the server hung up: 0
-desktop: open "A window" 64x48: ffff0000 ffff0000 ffff0000 ffff0000
-desktop: the arrow
-desktop: drawn window 0,0 to 64,48 64x48: ff00ff00 ffff0000 ff7f0080 ff0000ff
-desktop: now "A window" 80x60: ff112233 ff112233 ff081199 ff112233, answers 1
-desktop: open popup at 5,10 20x10: ff0000ff ff0000ff ff0000ff ff0000ff
-desktop: closed
-desktop: closed
-ended with 0
---- cpu (jit)
-integers: 481fb96e4107b79
-double: 3ff01b19424d92f2
-sum: 4141a3f0211f3b32
-float: 490bbea3
-nan: 7ff8000000000000
-atomics: 15071
-small: 80000003
-wrote: 11
-wrote: 22
-wrote: 33
-ended with 0
---- devices (jit)
-stat: 0
-block device: 1
-mode: 384
-has a number: 1
-end: 131584
-all of it: 131584
-as it is: 1
-part of it: 1000
-as it is: 1
-after it: 0
-written: 5
-written at the end: 4
-after it: -28
-longer: -22
-shorter: -22
-read again: 1
-DIOCGSECTORSIZE: 0
-a sector: 512
-DIOCGMEDIASIZE: 0
-of it: 131584
-DIOCGFLUSH: 0
-something else: -25
-to nowhere: -14
-no file: -9
-a terminal: -25
-mapped: 1
-msync: 0
-read: 77
-mount while it's written: -16
-mount: 0
-mount again: -16
-written while it's mounted: -16
-its first byte: 0
-a file on it: 11
-unmount while it's open: -16
-unmount: 0
-unmount again: -22
-note: note's text
-cleared: 512
-as a directory: -20
-run: -13
-/dev/full written: -28
-read: 2
-zeros: 1
-/dev/zero: 1
-/dev/null: 1
-ioctl: -25
-/dev/ptmx: 1
-typed: 5
-read: 5
-tmpfs: 0
-its mode: 488
-set-ID bits count: 0
-a directory in use: -16
-on itself: 0
-read-only: 0
-a file there: -30
-unmount: 0
-a flag nobody knows: -22
-no such type: -19
-nowhere: -2
-from nowhere: -14
-no such disk: -19
-with a flag: -22
-a user's: -1
-a user's: -1
-a user's disk: -13
-a user's sound: 0
-to record: -69
-version: 40100
-rate: 8000
-rate: 48000
-channels: 2
-a format nobody knows: 16
-format: 16
-formats: 5f1fb
-something else: -22
-a disk's: -22
-read: -9
-sync: 0
-to be heard: 0
-CURRENT_OPTR: 0
-frames: 2002
-fragments: 262154
-paused: 0
-free: 4096
-pieces: 4
-written: 4096
-written: -11
-poll: 0
-to be heard: 4096
-poll: 1
-written, waiting: 8000
-volume: 12850
-U8: 100
-float: 40
-S16_BE: 4
-halt: 0
-ENGINEINFO: 0
-A speaker
-no such engine: -6
-killed: 9
-speaker: stream on 0: 48000 Hz, 2 channels, devices's
-speaker: volume 50%
-speaker: closed: 5026 frames, sum 10052
-speaker: stream on 0: 8000 Hz, 1 channels, devices's
-speaker: closed: 100 frames, sum 51200
-speaker: stream on 0: 8000 Hz, 1 channels, devices's
-speaker: closed: 10 frames, sum 163840
-speaker: stream on 0: 8000 Hz, 1 channels, devices's
-speaker: closed: 0 frames, sum 0, and what wasn't heard
-speaker: stream on 0: 8000 Hz, 1 channels, devices's
-speaker: closed: 800 frames, sum 51200
-ended with 0
---- process (jit)
-waited: 0
-child: 1
-status: 15
-global: 1
-piped: 45
-no children: 1
-signals: 16
-mask: 0
-blocked: 1617
-pending: 1
-mask: 1
-unblocked: 161716
-fault: 11
-exec: new program
-exec status: 42
-Jello, file
-unlinked: 0
-wrote: 3145728
-read: 3145728
-last: 9
-not there: 1
-shared: 77
-object: 88
-once: 1
-unlinked: 0
-slept: 1
-real: 1
-stat: 0
-size: 40416
-not kept: 1
-gone: 1
-thread: 1
-counted: 2000
-bad call: 1
-bad address: 1
-ended with 3
---- sockets (jit)
-TCP
-fresh: 14
-not connected: -65
-send unconnected: -32
-pipe signals: 1
-bind: 0
-has a port: 1
-bind again: -22
-in use: -35
-not ours: -36
-refused: -42
-listen: 0
-is listening: 1
-listening: 0
-accept none: -11
-connect: 0
-connect again: -51
-to accept: 1
-accepted: 1
-from: 1
-peer: 1
-connected: 4
-sent: 13
-readable: 5
-peeked: 5 hello
-received: 7 hello, 
-rest: 6 socket
-nothing: -11
-times out: -11
-after a while: 1
-all: 12 first second
-long: 3000000
-wrong: 0
-writer: 0
-full: -11
-not writable: 0
-emptied: 3000000
-writable: 4
-urgent: 7
-before it: 2 ab
-at the mark: 1
-urgent byte: 1 c
-only once: -22
-after it: 3 def
-shutdown: 0
-write after: -32
-end: 0
-ended: 5
-other way: 5
-still there: 5 still
-both ended: 0
-over: 15
-into the void: 1
-broken pipe: -32
-signal: 1
-reset: 1d
-error: 43
-no more: 0
-its answer: 6 answer
-in progress: 1
-is connected: 4
-no error: 0
-refused later: -42
-reuse: 1
-no delay: 1
-no such option: -63
-type: 1
-domain: 2
-protocol: 6
-shutdown unconnected: -65
-accept unconnected: -22
-not a socket: -68
-no such family: -37
-no such protocol: -74
-UDP
-no address: -45
-a datagram socket: 4
-to: 3
-to: 0
-to: 12
-next: 3
-got: 3
-from: 1
-empty: 0
-cut: 12
-truncated: 1
-none: -11
-connect: 0
-wrong sender: 5
-right sender: 5
-only: 5 right
-only: -11
-connected: 4
-came: 4 back
-nobody there: 1
-an error: c
-refused: -42
-refused: -11
-disconnect: 0
-no peer: -65
-in use: -35
-in use: -35
-reused: 0
-broadcast: -13
-too long: -53
-listen: -70
-shutdown: -65
-AF_UNIX
-pair: 0
-stream: 3 one
-stream: 4  two
-sent: 1
-received: 1
-through a sent pipe
-closed: 1d
-reset: -43
-end: 0
-broken pipe: -32
-packet: 3 one
-cut: 2 tw
-none: -11
-not there: -2
-bind: 0
-no listener: -42
-connect: 0
-no room: -11
-room: 0
-end: 0
-ended with 0
---- users (jit)
-ids 0 0 0 0 0 0
-parent: 1
-to a group: 0
-groups: 0
-group: 0
-user: 0
-ids 1000 1000 1000 1000 1000 1000
-root again: -1
-groups: -1
-secret: -13
-a group's, to read: 0
-a group's, to write: -13
-everybody's: 0
-chmod: -1
-chown: -1
-unlink: -1
-make in /: -13
-make in /tmp: 0
-give away: -1
-to a group of one's: 0
-to another group: -1
-set-group-ID: 0
-mode: 5ed
-write: 0
-mode: 1ff
-kill init: -1
-kill root's: -1
-low port: -13
-hostname: -1
-power: -1
-/tmp/set-user 1000 0 0 1000 1000 1000
-secure: 1
-standard input: 0
-status: 0
-/tmp/set-group 1000 1000 1000 1000 0 0
-secure: 1
-standard input: 0
-status: 0
-/tmp/plain 1000 1000 1000 1000 1000 1000
-secure: 0
-standard input: -9
-status: 0
-status: 0
-secret's mode: 180
-ended with 0
---- vector (jit)
-copies: ab10cfc38d283293
-strings: ab10cfc38d2885db
-sum: 4940100
-most: 34601
-odd: 9900
-longs: 84c21aee951c3f8e
-floats: 46288
-shorts: e2ec94e4cad9de1
-ended with 0
---- wayland (jit)
+--- wayland
 connect: 0
 shm event 0 0
 shm event 0 1
