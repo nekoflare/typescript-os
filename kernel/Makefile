@@ -183,7 +183,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp tap untap image run-image test-image test perf cases posix posix-amd clean fstest usbtest FORCE
+.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image test perf cases posix posix-amd clean fstest usbtest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -239,7 +239,7 @@ $(B)/mods.mk: build/js/main.js package-lock.json $(B)/packages.json tools/module
 	@mkdir -p $(B)/mods
 	node tools/modules.mjs $(B)/mods $(ARCH) $(B)/packages.json
 	@touch $@
-ifeq ($(filter serve-media serve-ftp,$(MAKECMDGOALS)),)
+ifeq ($(filter serve-media serve-ftp start-ircserver,$(MAKECMDGOALS)),)
 -include $(B)/mods.mk
 endif
 MOD_OBJS := $(MODULES:%=$(B)/mods/%.o)
@@ -556,6 +556,17 @@ serve-ftp:
 	cp -r ../ftp/. $(FTP_ROOT)/
 	head -c 262144 /dev/urandom > $(FTP_ROOT)/pub/random.bin
 	sudo python3 -m pyftpdlib -p 21 -w -d $(FTP_ROOT)
+
+# An IRC server with things to try mIRC on (tools/ircserver.py says what:
+# bots, ServBot's !help, channels with keys, invites, limits and bans, a
+# crowd, 40 more for List Channels). The guest reaches it at 10.0.2.2, which
+# is mIRC's "Random Local Server" (or /server 10.0.2.2); a client on the host
+# can join at 127.0.0.1. IRC_HOST=10.0.3.1 for a guest on tap0 (make run
+# NET=tap); IRC_QUIET=1 for no chatter.
+IRC_HOST ?= 127.0.0.1
+IRC_PORT ?= 6667
+start-ircserver:
+	python3 tools/ircserver.py --host $(IRC_HOST) --port $(IRC_PORT) $(if $(IRC_QUIET),--quiet)
 
 # tap0: a network of the host's and the guest's alone (10.0.3.0/24, the host
 # 10.0.3.1, the guest's address by DHCP from dnsmasq), where the host can
