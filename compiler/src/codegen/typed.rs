@@ -157,6 +157,13 @@ impl<'s> Compiler<'s> {
 
     /// The typed form of `e`, if it has one (else nothing is evaluated).
     pub(super) fn try_texpr(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<Option<Val>> {
+        let before = self.debug_at(cx, e.span().start);
+        let r = self.try_texpr_at(cx, e);
+        cx.fb.loc = before;
+        r
+    }
+
+    fn try_texpr_at(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<Option<Val>> {
         Ok(Some(match e {
             Expression::NumericLiteral(n) => {
                 let x = n.value;

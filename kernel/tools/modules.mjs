@@ -18,6 +18,11 @@
 // Writes OUT_DIR/ID.js for each module (ID: its path without .js; the
 // entry is "main"), only when its contents change (make goes by mtimes),
 // removes modules that are gone, and writes OUT_DIR.mk with MODULES := IDs.
+//
+// Each module's source map goes next to it (ID.js.map), through tsc's to
+// the TypeScript: jsosc -g reads it for the debug information's lines. Its
+// sources are relative to the kernel's directory (its sourceRoot). Nothing
+// here moves code from one line to another, so the lines stay right.
 import esbuild from "esbuild";
 import fs from "fs";
 import path from "path";
@@ -61,7 +66,8 @@ const workers = {
       if (file !== ENTRY && entries.includes(file)) {
         let rel = path.relative(path.dirname(file), "build/js/globals.js");
         if (!rel.startsWith(".")) rel = "./" + rel;
-        contents = `import ${JSON.stringify(rel)};\n` + contents;
+        // (On the first line, which keeps the lines tsc's source map has.)
+        contents = `import ${JSON.stringify(rel)}; ` + contents;
       }
       return { contents, loader: "js" };
     });
@@ -89,6 +95,8 @@ for (;;) {
 const split = await esbuild.build({
   ...options,
   entryPoints: inputs,
+  sourcemap: "external",
+  sourcesContent: false,
   splitting: true,
   outdir: "/split",
   outbase: ".",
@@ -139,10 +147,25 @@ for (const [abs, id] of ids) {
   });
   const file = path.join(outDir, id + ".js");
   wanted.add(path.resolve(file));
+  writeIfChanged(file, text);
+  writeIfChanged(file + ".map", sourceMap(abs + ".map"));
+}
+
+function writeIfChanged(file, text) {
   if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text);
   }
+}
+
+/** esbuild's map for an output (at /split/PATH), its sources relative to the kernel's directory. */
+function sourceMap(out) {
+  const text = files.get(out);
+  if (text === undefined) return JSON.stringify({ version: 3, sources: [], mappings: "" });
+  const map = JSON.parse(text);
+  map.sources = map.sources.map((s) => path.relative(".", path.resolve(path.dirname(out), s)));
+  map.sourceRoot = path.resolve(".");
+  return JSON.stringify(map);
 }
 
 // Remove what's gone (and its compiled files: make would keep them).
@@ -152,7 +175,7 @@ function prune(dir) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) prune(p);
     else if (p.endsWith(".js") && !wanted.has(path.resolve(p))) {
-      for (const ext of [".js", ".ll", ".o", ".jsi", ".d"]) fs.rmSync(p.replace(/\.js$/, ext), { force: true });
+      for (const ext of [".js", ".js.map", ".ll", ".o", ".jsi", ".d"]) fs.rmSync(p.replace(/\.js$/, ext), { force: true });
     }
   }
 }

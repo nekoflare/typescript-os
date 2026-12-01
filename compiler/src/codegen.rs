@@ -29,6 +29,7 @@ use oxc_syntax::scope::ScopeFlags;
 
 use crate::arch::Arch;
 use crate::constant;
+use crate::debug::{self, Locator};
 use crate::ir::{FunctionBuilder, ModuleBuilder};
 use crate::interface::Interface;
 use crate::symbols::Symbols;
@@ -1107,6 +1108,11 @@ pub struct Compiler<'s> {
     /// This module's interface, and those of the modules it imports.
     interface: Interface,
     dep_interfaces: HashMap<String, Interface>,
+    /// Debug information (`-g`), and where the input's offsets came from.
+    debug: Option<(debug::Shared, Locator)>,
+    /// The classes and functions being compiled, outermost first: what a
+    /// function's name is qualified with in the debug information.
+    debug_names: Vec<String>,
 }
 
 /// What compiling a module gives besides its IR: its interface, and the
@@ -1147,7 +1153,43 @@ impl<'s> Compiler<'s> {
             module_root: std::path::PathBuf::new(),
             interface: Interface::new(),
             dep_interfaces: HashMap::new(),
+            debug: None,
+            debug_names: Vec::new(),
         }
+    }
+
+    /// Emit debug information: `info` for the module, `locator` saying
+    /// where offsets of the input came from.
+    pub fn debug(mut self, info: debug::Shared, locator: Locator) -> Self {
+        self.module.debug = Some(info.clone());
+        self.debug = Some((info, locator));
+        self
+    }
+
+    /// Gives `fb` a subprogram, `name` qualified by what encloses it (a
+    /// class's constructor is the class's name alone), for code at `offset`
+    /// of the input.
+    fn debug_function(&mut self, fb: &mut FunctionBuilder, name: &str, offset: u32) {
+        let Some((info, locator)) = &self.debug else { return };
+        let Some(at) = locator.locate(offset) else { return };
+        let own = if name.is_empty() { "<anonymous>" } else { name };
+        let mut parts: Vec<&str> = self.debug_names.iter().map(String::as_str).collect();
+        if parts.last() != Some(&own) {
+            parts.push(own);
+        }
+        let sp = info.borrow_mut().subprogram(&parts.join("."), at);
+        fb.set_debug(info.clone(), sp, at);
+    }
+
+    /// Code emitted from now on comes from `offset`; returns where it came from before.
+    fn debug_at(&self, cx: &mut FnCtx, offset: u32) -> Option<debug::Loc> {
+        let before = cx.fb.loc;
+        if let Some((_, locator)) = &self.debug {
+            if let Some(at) = locator.locate(offset) {
+                cx.fb.loc = Some(at);
+            }
+        }
+        before
     }
 
     /// Compile as module `id` of a program of several (`entry`: the one
@@ -1247,6 +1289,12 @@ impl<'s> Compiler<'s> {
             nested.0,
             self.symbols.clone(),
         );
+        let top = match &self.module_id {
+            Some(id) => format!("<module {id}>"),
+            None => "<top level>".into(),
+        };
+        let start = program.body.iter().find(|s| top_level_function(s).is_none()).map_or(0, |s| s.span().start);
+        self.debug_function(&mut cx.fb, &top, start);
         // Top-level bindings are LLVM globals, never numeric slots.
         let root = self.scoping.root_scope_id();
         let excluded = |sym| self.excluded(sym) || self.scoping.symbol_scope_id(sym) == root;
@@ -1734,6 +1782,8 @@ impl<'s> Compiler<'s> {
         );
         // Called directly from other modules (interface.rs).
         cx.fb.external = code.starts_with("@\"jsf.");
+        self.debug_function(&mut cx.fb, name, src.span.start);
+        self.debug_names.push(if name.is_empty() { "<anonymous>".into() } else { name.to_string() });
         let module_views = if src.generator || src.is_async { HashSet::new() } else { self.attach_module_views(&mut cx, src.span) };
         let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), &module_views, self.scoping, &self.num_fns);
         cx.numeric = n.spans;
@@ -1888,6 +1938,7 @@ impl<'s> Compiler<'s> {
             self.async_epilogue(&mut cx);
         }
         self.module.add_function(cx.fb.finish(&format!("ret i64 {}", c(UNDEFINED))));
+        self.debug_names.pop();
         let flags = match (src.constructor, src.class) {
             (_, true) if src.derived => FN_CONSTRUCTOR | FN_CLASS | FN_DERIVED,
             (_, true) => FN_CONSTRUCTOR | FN_CLASS,
@@ -2674,6 +2725,13 @@ impl<'s> Compiler<'s> {
     // ---------------------------------------------------------------- statements
 
     fn stmt(&mut self, cx: &mut FnCtx, stmt: &Statement) -> Result<()> {
+        let before = self.debug_at(cx, stmt.span().start);
+        let r = self.stmt_at(cx, stmt);
+        cx.fb.loc = before;
+        r
+    }
+
+    fn stmt_at(&mut self, cx: &mut FnCtx, stmt: &Statement) -> Result<()> {
         match stmt {
             Statement::EmptyStatement(_) => {}
             Statement::ExpressionStatement(s) => {
@@ -3663,6 +3721,13 @@ impl<'s> Compiler<'s> {
     }
 
     fn expr(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
+        let before = self.debug_at(cx, e.span().start);
+        let r = self.expr_at(cx, e);
+        cx.fb.loc = before;
+        r
+    }
+
+    fn expr_at(&mut self, cx: &mut FnCtx, e: &Expression) -> Result<String> {
         // Numbers stay unboxed inside typed expressions (typed.rs).
         if !matches!(e, Expression::NumericLiteral(_) | Expression::Identifier(_)) {
             if let Expression::ComputedMemberExpression(m) = e {
@@ -4443,6 +4508,13 @@ impl<'s> Compiler<'s> {
 
     /// ClassDefinitionEvaluation (no private members or static blocks yet).
     fn class(&mut self, cx: &mut FnCtx, class: &Class, name: &str) -> Result<String> {
+        self.debug_names.push(if name.is_empty() { "<class>".into() } else { name.to_string() });
+        let r = self.class_eval(cx, class, name);
+        self.debug_names.pop();
+        r
+    }
+
+    fn class_eval(&mut self, cx: &mut FnCtx, class: &Class, name: &str) -> Result<String> {
         let mut ctor = None;
         let mut fields = Vec::new();
         let mut static_fields = Vec::new();

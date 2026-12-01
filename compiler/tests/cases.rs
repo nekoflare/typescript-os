@@ -167,7 +167,9 @@ fn run_case(t: Target, js: &Path, out_dir: &Path) -> Result<(), String> {
     let ll = out_dir.join(format!("{name}.ll"));
     let exe = out_dir.join(name);
 
-    let out = Command::new(env!("CARGO_BIN_EXE_jsosc")).args(["--arch", t.arch]).arg(js).arg("-o").arg(&ll).output().unwrap();
+    // Natively with debug information (-g), elsewhere without: both are compiled.
+    let debug: &[&str] = if t.native { &["-g"] } else { &[] };
+    let out = Command::new(env!("CARGO_BIN_EXE_jsosc")).args(["--arch", t.arch]).args(debug).arg(js).arg("-o").arg(&ll).output().unwrap();
     if !out.status.success() {
         return Err(format!("jsosc failed:\n{}", String::from_utf8_lossy(&out.stderr)));
     }
@@ -223,7 +225,7 @@ fn run_modules(t: Target, dir: &Path, out_dir: &Path) -> Result<(), String> {
         let id = m.with_extension("").to_str().unwrap().to_string();
         let ll = build.join(format!("{}.ll", id.replace('/', "__")));
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_jsosc"));
-        cmd.args(["--arch", t.arch, "--module-id", &id]);
+        cmd.args(["--arch", t.arch, "-g", "--module-id", &id]);
         if id == "main" {
             cmd.arg("--entry");
         }

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::debug::{Loc, Shared};
 use crate::value::{CELL_BIGINT, CELL_STATIC, CELL_STR16, CELL_STR8};
 
 /// LLVM data layout for x86-64 ELF (what clang uses for x86_64-linux and x86_64-elf).
@@ -23,6 +24,8 @@ pub struct ModuleBuilder {
     /// The string literals' globals, in the order they were made.
     js_string_names: Vec<String>,
     bigints: HashMap<Vec<u32>, String>,
+    /// Debug information (`-g`): its metadata goes at the end.
+    pub debug: Option<Shared>,
 }
 
 impl ModuleBuilder {
@@ -124,6 +127,10 @@ impl ModuleBuilder {
         // would clobber it (clang's -mno-red-zone only affects C sources).
         // Frame pointers, so the kernel's profiler can walk the stack.
         out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #1 = { alwaysinline noredzone \"frame-pointer\"=\"all\" }\n";
+        if let Some(d) = &self.debug {
+            out += "\n";
+            out += &d.borrow().finish();
+        }
         out
     }
 }
@@ -165,11 +172,41 @@ pub struct FunctionBuilder {
     body: Vec<String>,
     next_id: usize,
     terminated: bool,
+    /// With debug information: the metadata, the function's subprogram,
+    /// and where it starts (the entry block's location).
+    debug: Option<(Shared, usize, Loc)>,
+    /// Where what's emitted now comes from.
+    pub loc: Option<Loc>,
 }
 
 impl FunctionBuilder {
     pub fn new(signature: String) -> Self {
-        Self { signature, coroutine: false, external: false, allocas: vec![], body: vec![], next_id: 0, terminated: false }
+        Self {
+            signature,
+            coroutine: false,
+            external: false,
+            allocas: vec![],
+            body: vec![],
+            next_id: 0,
+            terminated: false,
+            debug: None,
+            loc: None,
+        }
+    }
+
+    /// Gives the function debug information: subprogram `sp`, starting at `at`.
+    pub fn set_debug(&mut self, debug: Shared, sp: usize, at: Loc) {
+        self.debug = Some((debug, sp, at));
+        self.loc = Some(at);
+    }
+
+    /// `, !dbg !N` for an instruction at `loc`, if there's debug information.
+    fn dbg(&self, loc: Option<Loc>) -> String {
+        match (&self.debug, loc) {
+            (Some((d, sp, _)), Some(at)) => format!(", !dbg !{}", d.borrow_mut().location(*sp, at)),
+            (Some((d, sp, start)), None) => format!(", !dbg !{}", d.borrow_mut().location(*sp, *start)),
+            _ => String::new(),
+        }
     }
 
     fn id(&mut self) -> usize {
@@ -215,13 +252,15 @@ impl FunctionBuilder {
     /// everything; for loads that don't depend on anything but globals.
     pub fn prelude(&mut self, rhs: &str) -> String {
         let t = format!("%t{}", self.id());
-        self.allocas.push(format!("  {t} = {rhs}"));
+        let dbg = self.dbg(None);
+        self.allocas.push(format!("  {t} = {rhs}{dbg}"));
         t
     }
 
     /// Emit an instruction without a value at the start of the entry block.
     pub fn prelude_emit(&mut self, instr: &str) {
-        self.allocas.push(format!("  {instr}"));
+        let dbg = self.dbg(None);
+        self.allocas.push(format!("  {instr}{dbg}"));
     }
 
     pub fn emit(&mut self, instr: &str) {
@@ -230,7 +269,8 @@ impl FunctionBuilder {
             let l = self.label("dead");
             self.block(&l);
         }
-        self.body.push(format!("  {instr}"));
+        let dbg = self.dbg(self.loc);
+        self.body.push(format!("  {instr}{dbg}"));
     }
 
     /// Emit `%tN = <rhs>` and return `%tN`.
@@ -252,7 +292,8 @@ impl FunctionBuilder {
     /// Start a new basic block, falling through from the current one if it is open.
     pub fn block(&mut self, label: &str) {
         if !self.terminated {
-            self.body.push(format!("  br label %{label}"));
+            let dbg = self.dbg(self.loc);
+            self.body.push(format!("  br label %{label}{dbg}"));
         }
         self.body.push(format!("{label}:"));
         self.terminated = false;
@@ -260,11 +301,13 @@ impl FunctionBuilder {
 
     pub fn finish(mut self, default_terminator: &str) -> String {
         if !self.terminated {
-            self.body.push(format!("  {default_terminator}"));
+            let dbg = self.dbg(self.loc);
+            self.body.push(format!("  {default_terminator}{dbg}"));
         }
         let attrs = if self.coroutine { "presplitcoroutine #0" } else { "#0" };
         let linkage = if self.external { "" } else { "internal " };
-        let mut out = format!("define {linkage}{} {attrs} {{\nentry:\n", self.signature);
+        let sp = self.debug.as_ref().map_or(String::new(), |(_, sp, _)| format!(" !dbg !{sp}"));
+        let mut out = format!("define {linkage}{} {attrs}{sp} {{\nentry:\n", self.signature);
         for l in self.allocas.iter().chain(&self.body) { out += l; out += "\n"; }
         out += "}";
         out

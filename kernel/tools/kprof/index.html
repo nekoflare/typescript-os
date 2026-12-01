@@ -90,6 +90,7 @@ pre.asm div { padding: 0 6px; white-space: pre; display: flex; gap: 10px; }
 pre.asm .c { width: 56px; text-align: right; color: var(--ink2); flex: none; }
 pre.asm .a { color: var(--muted); flex: none; }
 pre.asm .hotline { font-weight: 600; }
+pre.asm div.where { color: var(--ink2); font-weight: 600; padding-top: 4px; border-top: 1px solid var(--grid); }
 .empty { color: var(--muted); padding: 20px 0; text-align: center; }
 #tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink);
   border: 1px solid var(--ring); border-radius: 8px; padding: 7px 10px; font-size: 12px;
@@ -292,7 +293,14 @@ async function loadAsm(sym) {
   const max = Math.max(1, ...r.lines.map(l => l[2]));
   $("asmTitle").textContent = `Disassembly with samples per instruction, whole run (${total.toLocaleString()} samples; sampling skid shifts counts onto the next instruction)`;
   let hot = null;
-  for (const [addr, text, n] of r.lines) {
+  let at = null;
+  for (const [addr, text, n, where] of r.lines) {
+    // The source line (and the function, if inlined) a run of instructions came from.
+    if (where && where !== at) {
+      const sum = r.lines.filter(l => l[3] === where).reduce((a, l) => a + l[2], 0);
+      pre.append(el("div", {cls: "where"}, el("span", {cls: "c"}, ""), el("span", {}, where + (sum ? `  (${sum} in all)` : ""))));
+    }
+    at = where;
     const row = el("div", {}, el("span", {cls: "c"}, n ? n : ""), el("span", {cls: "a"}, addr.slice(-6)), el("span", {}, text));
     if (n) {
       const a = 0.08 + 0.55 * n / max;
@@ -526,7 +534,7 @@ function renderTop() {
   let rows = t.rows.filter(r => {
     const s = S.symbols[r.sym]; if (!s) return false;
     if (S.kernelOnly && s.cat !== "kernel") return false;
-    if (filter && !(s.name.toLowerCase().includes(filter))) return false;
+    if (filter && ![s.name, s.src, s.sym].some(x => x && x.toLowerCase().includes(filter))) return false;
     return true;
   });
   const shown = rows.reduce((a, r) => a + r.n, 0);
@@ -536,8 +544,9 @@ function renderTop() {
   const frag = document.createDocumentFragment();
   rows.slice(0, 300).forEach((r, i) => {
     const s = S.symbols[r.sym];
-    const name = el("td", {cls: "name", title: s.name});
+    const name = el("td", {cls: "name", title: [s.name, s.src, s.sym].filter(Boolean).join("\n")});
     name.append(s.name);
+    if (s.src) name.append(el("span", {cls: "full"}, s.src));
     const lb = el("div", {cls: "lanebars"});
     const lmax = Math.max(1, ...lanes.map(l => r.lanes[l] || 0));
     for (const l of lanes) {
@@ -566,7 +575,7 @@ function selectSym(sym) {
   history.replaceState(null, "", "#sym=" + encodeURIComponent(S.symbols[sym].name));
   const s = S.symbols[sym];
   $("dTitle").textContent = s.name;
-  $("dSub").textContent = (s.hex ? `${s.hex}, ${s.size} bytes. ` : "") +
+  $("dSub").textContent = (s.src ? `${s.src}. ` : "") + (s.sym ? `${s.sym}, ` : "") + (s.hex ? `${s.hex}, ${s.size} bytes. ` : "") +
     "CPUs spent in this symbol over the selected window and lanes.";
   for (const tr of $("top").tBodies[0].rows) tr.classList.remove("selected");
   renderTop();

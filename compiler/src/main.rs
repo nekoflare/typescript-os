@@ -1,6 +1,6 @@
 //! jsosc: ahead-of-time compiler from JavaScript to LLVM IR.
 //!
-//! Usage: jsosc [--arch x86_64|aarch64|riscv64] [--module-id ID [--entry]
+//! Usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--module-id ID [--entry]
 //!              [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]
 //!
 //! With `--module-id`, the input is one module of a program of several (ES
@@ -9,11 +9,14 @@
 //! program starts with. `--interface` writes the module's interface
 //! (interface.rs), only if it changed; `-MF` a make depfile: the output
 //! depends on ROOT/DEP.jsi, the interface of each module it imports.
+//! `-g` emits debug information (debug.rs): line tables, by the sources
+//! `<input.js>.map` names if there is one.
 
 mod arch;
 mod codegen;
 mod interface;
 mod constant;
+mod debug;
 mod fastpath;
 mod numeric;
 mod symbols;
@@ -46,7 +49,7 @@ fn report<'d>(input: &str, source: &str, diagnostics: impl Iterator<Item = &'d o
 }
 
 fn main() -> ExitCode {
-    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]";
+    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]";
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut arch = arch::Arch::X86_64;
     if let Some(i) = args.iter().position(|a| a == "--arch") {
@@ -71,6 +74,13 @@ fn main() -> ExitCode {
     let (Ok(module_id), Ok(interface_file), Ok(depfile)) = (take("--module-id"), take("--interface"), take("-MF")) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
+    };
+    let debug = match args.iter().position(|a| a == "-g") {
+        Some(i) => {
+            args.remove(i);
+            true
+        }
+        None => false,
     };
     let entry = match args.iter().position(|a| a == "--entry") {
         Some(i) => {
@@ -124,6 +134,36 @@ fn main() -> ExitCode {
         };
         root = std::path::PathBuf::from(if r.is_empty() { "." } else { r });
         compiler = compiler.module(id.clone(), entry, root.clone());
+    }
+    if debug {
+        let path = std::path::Path::new(&input);
+        let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let dir = abs.parent().map_or(String::new(), |d| d.display().to_string());
+        let own = (abs.file_name().map_or(input.clone(), |f| f.to_string_lossy().into_owned()), dir.clone());
+        let map_path = format!("{input}.map");
+        let map = match std::fs::read_to_string(&map_path) {
+            Ok(text) => match debug::SourceMap::parse(&text) {
+                Ok(m) => Some(m),
+                Err(e) => {
+                    eprintln!("jsosc: {map_path}: {e}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            Err(_) => None,
+        };
+        // The input first (the compile unit's file), then the map's sources.
+        let mut files = vec![own];
+        let locator = match &map {
+            Some(m) => {
+                let root = if m.source_root.is_empty() { dir.clone() } else { m.source_root.clone() };
+                files.extend(m.sources.iter().map(|s| (s.clone(), root.clone())));
+                let indices: Vec<usize> = (1..=m.sources.len()).collect();
+                debug::Locator::mapped(&source, m, &indices)
+            }
+            None => debug::Locator::plain(&source),
+        };
+        let info = std::rc::Rc::new(std::cell::RefCell::new(debug::DebugInfo::new(&files)));
+        compiler = compiler.debug(info, locator);
     }
     let compiled = match compiler.compile(&parsed.program) {
         Ok(ir) => ir,

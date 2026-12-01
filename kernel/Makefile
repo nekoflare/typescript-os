@@ -246,14 +246,22 @@ endif
 MOD_OBJS := $(MODULES:%=$(B)/mods/%.o)
 
 $(B)/mods/%.js: $(B)/mods.mk ;
+$(B)/mods/%.js.map: $(B)/mods.mk ;
+
+# Debug information for the JavaScript too (compiler/src/debug.rs): each
+# function named as in the source (`Mixer.fill`) and its lines, the
+# TypeScript's through the modules' source maps (tools/modules.mjs), for
+# kprof, objdump -S and llvm-symbolizer. jsos.boot.elf is stripped of it.
+# JSOSC_DEBUG= leaves it out.
+JSOSC_DEBUG ?= -g
 
 # Calls to another module's functions are direct where its interface says
 # they can be (compiler/src/interface.rs): jsosc writes each module's
 # interface to ID.jsi, only when it changes, and a depfile making the
 # module's IR depend on the interfaces of the modules it imports, so
 # editing a function's body recompiles only its own module.
-$(B)/mods/%.ll: $(B)/mods/%.js $(JSOSC)
-	$(JSOSC) --arch $(ARCH) --module-id $* $(if $(filter main,$*),--entry) \
+$(B)/mods/%.ll: $(B)/mods/%.js $(B)/mods/%.js.map $(JSOSC)
+	$(JSOSC) --arch $(ARCH) $(JSOSC_DEBUG) --module-id $* $(if $(filter main,$*),--entry) \
 		--interface $(@:.ll=.jsi) -MF $(@:.ll=.d) $< -o $@
 
 $(B)/mods/%.jsi: $(B)/mods/%.ll ;
@@ -599,7 +607,8 @@ run: run-disk $(QEMU_FIRMWARE_FILES)
 
 # make run with the live profiler (tools/kprof): host perf events sample the
 # vCPUs and a web app at PROFILE_PORT, opened in the browser, shows where the
-# guest's time goes, by jsos.elf's symbols, as it runs. Needs KVM and
+# guest's time goes, by jsos.elf's functions (named, and their lines found,
+# by its debug information: JSOSC_DEBUG), as it runs. Needs KVM and
 # kernel.perf_event_paranoid <= 0. PROFILE_PERIOD is guest cycles a sample
 # (1000000: ~4 kHz a busy vCPU); PROFILE_BROWSER=0 opens no browser. Profiles
 # are saved in build/profiles; make profile-view PROFILE=FILE shows one again.

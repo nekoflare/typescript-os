@@ -3,7 +3,10 @@
 
 Runs QEMU (the command after "--"), samples its threads with perf events (the
 kernel interface behind `perf kvm`), attributes guest samples to jsos.elf
-symbols, and serves a web app with the results while the VM runs.
+symbols, and serves a web app with the results while the VM runs. Where
+jsos.elf has debug information (jsosc -g), symbols are shown by the names
+and places it gives them (Mixer.fill, src/aud/mixer.ts:339), and hot
+instructions by the source lines they came from.
 
 Two perf events are recorded on the QEMU process:
   cycles:G  counts only while a vCPU executes guest code.  A sample whose IP
@@ -115,6 +118,52 @@ class Symbols:
             self.ends.append(addr + size)
             self.ids.append(sid)
         log("loaded", len(self.starts), "symbols from", elf)
+        self._debug_names(elf)
+
+    def _debug_names(self, elf):
+        """Names and places from the debug information, where it has them:
+        jsosc -g names a function as its source does (Mixer.fill rather
+        than js.fill.90.llvm.123) and says where it is (src/aud/mixer.ts:339).
+        The symbol's own name is kept as "sym"."""
+        entries = [e for e in self.info if "addr" in e]
+        try:
+            out = subprocess.run(
+                ["llvm-symbolizer", "--obj", elf, "--functions=short", "--inlining=false"],
+                input="".join(f"{e['addr']:#x}\n" for e in entries),
+                capture_output=True, text=True, check=True).stdout
+        except (OSError, subprocess.CalledProcessError) as e:
+            log("no debug names:", e)
+            return
+        lines = out.split("\n")
+        named = 0
+        for i, e in enumerate(entries):
+            if 3 * i + 1 >= len(lines):
+                break
+            fn, loc = lines[3 * i], lines[3 * i + 1]
+            src = self.source_place(loc)
+            if src:
+                e["src"] = src
+            if fn and fn != "??" and fn != e["name"]:
+                e["sym"] = e["name"]
+                e["name"] = fn
+                self.names[self._sid(e)] = fn
+                named += 1
+        log("named", named, "symbols from the debug information")
+
+    def _sid(self, entry):
+        return self.ids[bisect.bisect_left(self.starts, entry["addr"])]
+
+    def source_place(self, loc):
+        """FILE:LINE[:COL] from llvm-symbolizer or objdump -l as a short
+        "path:line" (relative to the kernel's directory), or None."""
+        m = re.match(r"(.*?):(\d+)(?::\d+)?(?: \(discriminator \d+\))?$", loc.strip())
+        if not m or m.group(1) in ("", "??") or m.group(2) == "0":
+            return None
+        path = m.group(1)
+        if os.path.isabs(path):
+            base = os.path.dirname(os.path.dirname(os.path.abspath(self.elf)))
+            path = os.path.relpath(path, base)
+        return f"{path}:{m.group(2)}"
 
     def lookup(self, ip):
         i = bisect.bisect_right(self.starts, ip) - 1
@@ -655,27 +704,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
         start, end = info["addr"], info["addr"] + info["size"]
         lines = self.annotate_cache.get(sym)
         if lines is None:
+            # -l: the source lines (and functions inlined) instructions came from.
             out = subprocess.run(
-                ["objdump", "-d", "--no-show-raw-insn", "-M", "intel",
+                ["objdump", "-d", "-l", "--no-show-raw-insn", "-M", "intel",
                  f"--start-address={start:#x}", f"--stop-address={end:#x}",
                  p.syms.elf], capture_output=True, text=True).stdout
             lines = []
+            fn, src = None, None
             for line in out.splitlines():
                 m = re.match(r"\s*([0-9a-f]+):\s+(.*)", line)
                 if m:
-                    lines.append([int(m.group(1), 16), m.group(2).strip()])
+                    lines.append([int(m.group(1), 16), m.group(2).strip(), (fn or "") + (" " if fn and src else "") + (src or "")])
+                    continue
+                f = re.match(r"^(\S.*)\(\):$", line)
+                if f:
+                    fn = f.group(1)
+                    continue
+                place = p.syms.source_place(line) if line.strip() and not line.startswith(" ") else None
+                if place:
+                    src = place
             self.annotate_cache[sym] = lines
         with p.lock:
-            counts = [p.ip_counts.get(addr, 0) for addr, _ in lines]
+            counts = [p.ip_counts.get(addr, 0) for addr, _, _ in lines]
             # Skid: attribute IPs that fall between instructions to the
             # previous instruction.
-            addrs = [a for a, _ in lines]
+            addrs = [a for a, _, _ in lines]
             for ip, n in p.ip_counts.items():
                 if start <= ip < end:
                     i = bisect.bisect_right(addrs, ip) - 1
                     if i >= 0 and addrs[i] != ip:
                         counts[i] += n
-        return {"sym": sym, "lines": [[f"{a:x}", t, c] for (a, t), c in zip(lines, counts)]}
+        # (Where an instruction is from, without the function when it's this one: not inlined.)
+        own = info["name"] + " "
+        return {"sym": sym, "lines": [[f"{a:x}", t, c, where[len(own):] if where.startswith(own) else where]
+                                      for (a, t, where), c in zip(lines, counts)]}
 
 
 def serve(prof, port):
