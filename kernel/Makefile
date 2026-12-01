@@ -182,7 +182,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp image run-image test-image test perf cases posix posix-amd clean fstest FORCE
+.PHONY: all run new-image serve-media serve-ftp tap untap image run-image test-image test perf cases posix posix-amd clean fstest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -537,11 +537,13 @@ MEDIA_PORT ?= 8642
 serve-media:
 	python3 -m http.server -d ../media $(MEDIA_PORT)
 
-# Serves ../ftp/ over FTP to the guest: ftp 10.0.2.2, as anonymous (any
-# password). A copy of it, in build/ftp/, with 256 KiB of random bytes besides
-# (pub/random.bin): what's put there stays from one run to the next. Port 21,
-# as QEMU's user networking takes part in active transfers (PORT) only for
-# that port, so sudo. Needs pyftpdlib (pacman -S python-pyftpdlib).
+# Serves ../ftp/ over FTP, as anonymous (any password), on port 21 (so sudo).
+# What's served is a copy, in build/ftp/, with 256 KiB of random bytes besides
+# (pub/random.bin): what's put there stays from one run to the next. The
+# client's transfers are active (PORT): the server connects to the guest,
+# which QEMU's user networking doesn't let it, so the guest has to be on
+# tap0 (make tap, then make run NET=tap) and reach this at 10.0.3.1:
+# ftp 10.0.3.1. Needs pyftpdlib (pacman -S python-pyftpdlib).
 FTP_ROOT := build/ftp
 serve-ftp:
 	mkdir -p $(FTP_ROOT)/incoming
@@ -549,9 +551,29 @@ serve-ftp:
 	head -c 262144 /dev/urandom > $(FTP_ROOT)/pub/random.bin
 	sudo python3 -m pyftpdlib -p 21 -w -d $(FTP_ROOT)
 
+# tap0: a network of the host's and the guest's alone (10.0.3.0/24, the host
+# 10.0.3.1, the guest's address by DHCP from dnsmasq), where the host can
+# reach the guest. No routing beyond it, and no DNS. make untap takes it away.
+TAP_DNSMASQ_PID := /run/jsos-tap-dnsmasq.pid
+tap:
+	ip link show tap0 >/dev/null 2>&1 || sudo ip tuntap add dev tap0 mode tap user $(USER)
+	sudo ip addr replace 10.0.3.1/24 dev tap0
+	sudo ip link set tap0 up
+	[ -f $(TAP_DNSMASQ_PID) ] && sudo kill -0 $$(cat $(TAP_DNSMASQ_PID)) 2>/dev/null || \
+	  sudo dnsmasq --interface=tap0 --bind-interfaces --except-interface=lo --port=0 \
+	    --dhcp-range=10.0.3.10,10.0.3.50,12h --dhcp-option=3 --dhcp-option=6 --pid-file=$(TAP_DNSMASQ_PID)
+untap:
+	-[ -f $(TAP_DNSMASQ_PID) ] && sudo kill $$(cat $(TAP_DNSMASQ_PID)) && sudo rm -f $(TAP_DNSMASQ_PID)
+	-sudo ip link del tap0
+
+# NET=tap: make run's guest is on tap0 instead of QEMU's user networking.
+ifeq ($(NET),tap)
+QEMU_NET := -nic tap,ifname=tap0,script=no,downscript=no,model=e1000e
+endif
+
 # The RTC keeps local time so the taskbar clock shows it.
 run: run-disk $(QEMU_FIRMWARE_FILES)
-	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$(RUN_DISK)) $(QEMU_MORE_DISKS) $(QEMU_DISK_DEVICES) -serial stdio -rtc base=localtime
+	$(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$(RUN_DISK)) $(QEMU_MORE_DISKS) $(QEMU_DISK_DEVICES) $(QEMU_NET) -serial stdio -rtc base=localtime
 
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
