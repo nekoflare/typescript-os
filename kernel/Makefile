@@ -182,7 +182,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media image run-image test-image test perf cases posix posix-amd clean fstest FORCE
+.PHONY: all run new-image serve-media serve-ftp image run-image test-image test perf cases posix posix-amd clean fstest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -238,7 +238,7 @@ $(B)/mods.mk: build/js/main.js package-lock.json $(B)/packages.json tools/module
 	@mkdir -p $(B)/mods
 	node tools/modules.mjs $(B)/mods $(ARCH) $(B)/packages.json
 	@touch $@
-ifneq ($(MAKECMDGOALS),serve-media)
+ifeq ($(filter serve-media serve-ftp,$(MAKECMDGOALS)),)
 -include $(B)/mods.mk
 endif
 MOD_OBJS := $(MODULES:%=$(B)/mods/%.o)
@@ -536,6 +536,18 @@ fstest:
 MEDIA_PORT ?= 8642
 serve-media:
 	python3 -m http.server -d ../media $(MEDIA_PORT)
+
+# Serves ../ftp/ over FTP to the guest: ftp 10.0.2.2, as anonymous (any
+# password). A copy of it, in build/ftp/, with 256 KiB of random bytes besides
+# (pub/random.bin): what's put there stays from one run to the next. Port 21,
+# as QEMU's user networking takes part in active transfers (PORT) only for
+# that port, so sudo. Needs pyftpdlib (pacman -S python-pyftpdlib).
+FTP_ROOT := build/ftp
+serve-ftp:
+	mkdir -p $(FTP_ROOT)/incoming
+	cp -r ../ftp/. $(FTP_ROOT)/
+	head -c 262144 /dev/urandom > $(FTP_ROOT)/pub/random.bin
+	sudo python3 -m pyftpdlib -p 21 -w -d $(FTP_ROOT)
 
 # The RTC keeps local time so the taskbar clock shows it.
 run: run-disk $(QEMU_FIRMWARE_FILES)

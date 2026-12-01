@@ -1,0 +1,6 @@
+ascii (TYPE A): text goes over the wire with CR LF at the ends of lines, and
+each side turns those into its own: here, a line feed alone. A file got this
+way can come out smaller than the server says it is.
+
+binary (TYPE I): the bytes as they are. Anything that isn't text (random.bin)
+needs it, or ascii mode's turning CR LF into LF damages it.
