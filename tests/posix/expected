@@ -184,6 +184,7 @@ shared: 77
 object: 88
 once: 1
 unlinked: 0
+no clock: 1
 slept: 1
 real: 1
 stat: 0

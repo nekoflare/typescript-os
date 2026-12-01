@@ -124,6 +124,7 @@ int main(int argc, char **argv) {
   show("once", sys(shm_open, "/object", O_RDWR | O_CREAT | O_EXCL, 0600) == -EEXIST);
   show("unlinked", sys(shm_unlink, "/object"));
   // Clocks are nanoseconds.
+  show("no clock", sys(sleep, 99, 0, 1000000l, 0) == -EINVAL);
   i64 t0 = sys(clock_get, CLOCK_MONOTONIC);
   sys(sleep, CLOCK_MONOTONIC, 0, 20000000l, 0);
   i64 took = sys(clock_get, CLOCK_MONOTONIC) - t0;

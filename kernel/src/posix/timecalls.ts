@@ -93,7 +93,8 @@ export function timeCalls(k: Kernel): void {
       if (t.call.deadline === undefined) {
         if (clock === CLOCK.CLOCK_THREAD_CPUTIME_ID) fail(E.EINVAL);
         if (long(c, 2) < 0 && !absolute) fail(E.EINVAL);
-        t.call.deadline = k.now() + time(c, 2) - (absolute ? clockNow(t, clock) : 0);
+        const there = clockNow(t, clock);
+        t.call.deadline = k.now() + time(c, 2) - (absolute ? there : 0);
       }
       const until = t.call.deadline;
       if (until <= k.now() || t.timedOut) return 0;
