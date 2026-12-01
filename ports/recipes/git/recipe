@@ -1,12 +1,12 @@
 #! /bin/sh
 
 version=2.56.1
-revision=1
+revision=2
 tarball_url="https://www.kernel.org/pub/software/scm/git/git-${version}.tar.xz"
 tarball_blake2b="21ebca20f19268b9a17ab28e855dbc5d6fd46d41203139a3c800ae8e0ea594e8e21d6f5ea4220e1cac0de6d893202a6c4217e226100787402c066015de9f9bc7"
 imagedeps="build-essential asciidoc"
 hostdeps="gcc pkg-config"
-deps="core-libs zlib curl openssl openssh libexpat pcre2"
+deps="core-libs python zlib curl openssl openssh libexpat pcre2"
 
 prepare() {
     autotools_recursive_regen
@@ -22,14 +22,14 @@ configure() {
     autotools_configure \
         CFLAGS="$TARGET_CFLAGS" \
         --with-gitconfig=/etc/gitconfig \
-        --with-libpcre2
+        --with-libpcre2 \
+        --with-python=/usr/bin/python3
 
-    # There are no Perl, Python, Tcl/Tk and Rust (yet).
+    # There are no Perl, Tcl/Tk and Rust (yet).
     {
         echo "HAVE_DEV_TTY = YesPlease"
         echo "CSPRNG_METHOD = getentropy"
         echo "NO_PERL = YesPlease"
-        echo "NO_PYTHON = YesPlease"
         echo "NO_TCLTK = YesPlease"
         echo "NO_RUST = YesPlease"
     } >config.mak

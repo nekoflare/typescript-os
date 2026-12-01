@@ -1,0 +1,73 @@
+#! /bin/sh
+
+repology_srcname=python
+_major_version=3.14
+version=${_major_version}.10
+revision=1
+tarball_url="https://www.python.org/ftp/python/${version}/Python-${version}.tar.xz"
+tarball_blake2b="520434d4a1ab0d33ce0a7c5ae207fb0b9861b18c560501175c369c2696cde9d916938f432306c50ca0570cc397ee3e60af44574a170b27d507e03c5c11130d7f"
+hostdeps="gcc pkg-config"
+deps="core-libs bzip2 xz zlib zstd openssl ncurses readline gdbm libexpat libffi sqlite e2fsprogs"
+
+prepare() {
+    autotools_recursive_regen
+}
+
+configure() {
+        ac_cv_file__dev_ptmx=no \
+        ac_cv_file__dev_ptc=no \
+        ac_cv_buggy_getaddrinfo=no \
+        ac_cv_func_lchmod=no \
+    autotools_configure \
+        --build=${JINX_ARCH} \
+        --with-computed-gotos \
+        --disable-optimizations \
+        --enable-ipv6 \
+        --with-system-expat \
+        --with-dbmliborder=gdbm:ndbm \
+        --enable-loadable-sqlite-extensions \
+        --without-ensurepip \
+        --with-tzpath=${prefix}/share/zoneinfo \
+        --with-build-python=python3 \
+        --without-static-libpython \
+        --disable-test-modules
+}
+
+build() {
+    make -j${parallelism}
+}
+
+package() {
+    # (Files in the image have no times of their own for the bytecode's to match.)
+    DESTDIR="${dest_dir}" make install \
+        COMPILEALL_OPTS="-j0 --invalidation-mode=checked-hash"
+
+    ln -sfv python3 "${dest_dir}${prefix}"/bin/python
+    ln -sfv python3-config "${dest_dir}${prefix}"/bin/python-config
+    ln -sfv pydoc3 "${dest_dir}${prefix}"/bin/pydoc
+    ln -sfv idle3 "${dest_dir}${prefix}"/bin/idle
+
+    ln -sfv python${_major_version}.1 "${dest_dir}${prefix}"/share/man/man1/python.1
+
+    mv "${dest_dir}${prefix}"/lib/python${_major_version} "${dest_dir}${prefix}"/lib/python3
+
+    ln -sfv python3 "${dest_dir}${prefix}"/lib/python${_major_version}
+
+    for _f in "${dest_dir}${prefix}"/bin/python${_major_version}-config \
+              "${dest_dir}${prefix}"/lib/python3/_sysconfigdata__typescriptos_.py \
+              "${dest_dir}${prefix}"/lib/python3/_sysconfig_vars__typescriptos_.json \
+              "${dest_dir}${prefix}"/lib/python3/config-${_major_version}/Makefile \
+              "${dest_dir}${prefix}"/lib/python3/config-${_major_version}/config.c; do
+        sed -i -e "s|/usr/local/bin/${OS_TRIPLET}-|${OS_TRIPLET}-|g" \
+               -e "s| -ffile-prefix-map=[^ '\"]*||g" \
+               -e "s| -I/base_dir/sources/python/Include||g" \
+               -e "s|/base_dir/sources/python/|/usr/src/|g" "${_f}"
+    done
+
+    rm -f "${dest_dir}${prefix}"/lib/python3/__pycache__/_sysconfigdata__typescriptos_.*.pyc
+    python3 -m compileall -q -o 0 -o 1 -o 2 --invalidation-mode=checked-hash \
+        -d "${prefix}/lib/python${_major_version}" \
+        "${dest_dir}${prefix}"/lib/python3/_sysconfigdata__typescriptos_.py
+
+    post_package_strip
+}
