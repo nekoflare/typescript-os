@@ -871,7 +871,7 @@ void jsos_typed_array_init(void) {
     protos[k] = jsos_object_create(tp);
     jsos_to_string_tag(protos[k], kinds[k].name);
     jsval c = *ctor(k) = jsos_make_constructor(ctor_descs[k], protos[k]);
-    jsos_slots(c)[OBJ_PROTO] = typed_array;  // Uint8Array.__proto__ is %TypedArray%
+    jsos_slot_set(c, OBJ_PROTO, typed_array);  // Uint8Array.__proto__ is %TypedArray%
     jsos_define(c, JSOS_STR(s_bytes_per_element), jsos_num(kinds[k].size), 0);
     jsos_define(protos[k], JSOS_STR(s_bytes_per_element), jsos_num(kinds[k].size), 0);
   }

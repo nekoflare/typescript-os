@@ -23,6 +23,9 @@
 #define PROP_WIDTH 3
 
 static inline jsval *slots(jsval o) { return jsos_slots(o); }
+// Stores into an object's slot, a VALUES cell's slot (gc.h: the barrier).
+static inline void slot_set(jsval o, uint32_t i, jsval v) { jsos_cell_set(js_as_cell(o), i, v); }
+static inline void cell_set(jsval c, uint32_t i, jsval v) { jsos_cell_set(js_as_cell(c), i, v); }
 static inline uint64_t class_of(jsval o) { return slots(o)[OBJ_CLASS]; }
 static inline int has_elems(jsval o) {
   uint64_t c = class_of(o);
@@ -42,12 +45,13 @@ static inline void changing(jsval o) {
 }
 
 jsval jsos_new_object(uint64_t cls, uint32_t nslots, jsval proto) {
+  jsval shape = jsos_root_shape();  // first: the new cell is filled before anything allocates
   jsos_cell *c = jsos_gc_alloc(JSOS_CELL_OBJECT, nslots);
   jsval *s = jsos_cell_values(c);
   s[OBJ_CLASS] = cls;
   // Before jsos_runtime_init the prototypes are still 0: no prototype.
   s[OBJ_PROTO] = js_is_object(proto) ? proto : JS_NULL;
-  s[OBJ_SHAPE] = jsos_root_shape();
+  s[OBJ_SHAPE] = shape;
   s[OBJ_LENGTH] = 0;
   return js_from_cell(c);
 }
@@ -287,17 +291,19 @@ static int64_t table_find(jsos_cell *t, uint64_t n, jsval key) {
   return -1;
 }
 
-// Appends a property to the table in *slot (undefined: none yet), holding n.
-static void table_append(jsval *slot, uint64_t n, jsval key, jsval v, uint64_t attrs) {
-  uint32_t cap = js_is_cell(*slot) ? table_cap(js_as_cell(*slot)) : 0;
+// Appends a property to dictionary object o's table (undefined: none yet), holding n.
+static void table_append(jsval o, uint64_t n, jsval key, jsval v, uint64_t attrs) {
+  jsval cur = slots(o)[OBJ_PROPS];
+  uint32_t cap = js_is_cell(cur) ? table_cap(js_as_cell(cur)) : 0;
   if (n == cap) {
-    jsos_cell *t = table_new(cap ? cap * 2 : 4);  // may collect; *slot's owner is the caller's
-    if (n) __builtin_memcpy(jsos_cell_values(t), jsos_cell_values(js_as_cell(*slot)), n * PROP_WIDTH * sizeof(jsval));
+    jsos_cell *t = table_new(cap ? cap * 2 : 4);  // may collect; o is the caller's
+    if (n) __builtin_memcpy(jsos_cell_values(t), jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])), n * PROP_WIDTH * sizeof(jsval));
     reindex(t, n);
-    *slot = js_from_cell(t);
+    slot_set(o, OBJ_PROPS, js_from_cell(t));
     cap = table_cap(t);
   }
-  jsval *e = jsos_cell_values(js_as_cell(*slot));
+  jsos_cell *table = js_as_cell(slots(o)[OBJ_PROPS]);
+  jsval *e = jsos_cell_values(table);
   e[PROP_WIDTH * n] = key;
   e[PROP_WIDTH * n + 1] = v;
   e[PROP_WIDTH * n + 2] = attrs;
@@ -308,6 +314,7 @@ static void table_append(jsval *slot, uint64_t n, jsval key, jsval v, uint64_t a
     index[2 * h] = key;
     index[2 * h + 1] = n + 1;
   }
+  jsos_gc_barrier(table);
 }
 
 // ---------------------------------------------------------------- shapes
@@ -376,7 +383,7 @@ static jsos_cell *shape_table(jsval shape) {
     e[PROP_WIDTH * i + 2] = sh(s)[SH_ATTRS];
   }
   reindex(t, n);
-  sh(shape)[SH_TABLE] = js_from_cell(t);
+  cell_set(shape, SH_TABLE, js_from_cell(t));
   return t;
 }
 
@@ -484,7 +491,7 @@ static jsval shape_with_integrity(jsval shape, uint64_t level) {
   }
   reindex(t, n);
   child = new_shape(shape, SH_INTEGRITY, level, n);  // t is on the stack: alive
-  sh(child)[SH_TABLE] = js_from_cell(t);
+  cell_set(child, SH_TABLE, js_from_cell(t));
   transition_insert(shape, SH_INTEGRITY, level, child);
   return child;
 }
@@ -503,7 +510,7 @@ static void dictionary(jsval o) {
     e[PROP_WIDTH * i + 2] = k[PROP_WIDTH * i + 2];
   }
   reindex(t, n);
-  slots(o)[OBJ_PROPS] = js_from_cell(t);
+  slot_set(o, OBJ_PROPS, js_from_cell(t));
   slots(o)[OBJ_SHAPE] = n;
 }
 
@@ -523,8 +530,7 @@ static inline uint64_t prop_count(jsval o) {
 // Property i of o (below prop_count): its value, attributes and key.
 static inline jsval prop_value(jsval o, uint64_t i) { return shaped(o) ? props(o)[i] : props(o)[PROP_WIDTH * i + 1]; }
 static inline void set_prop_value(jsval o, uint64_t i, jsval v) {
-  if (shaped(o)) props(o)[i] = v;
-  else props(o)[PROP_WIDTH * i + 1] = v;
+  cell_set(slots(o)[OBJ_PROPS], (uint32_t)(shaped(o) ? i : PROP_WIDTH * i + 1), v);
 }
 static inline jsval *prop_entry(jsval o, uint64_t i) {
   jsval *e = shaped(o) ? jsos_cell_values(shape_table(slots(o)[OBJ_SHAPE])) : props(o);
@@ -605,16 +611,16 @@ static void add_prop(jsval o, jsval key, jsval v, uint64_t attrs) {
       if (n == cap) {
         jsos_cell *c = jsos_gc_alloc(JSOS_CELL_VALUES, cap ? cap * 2 : 4);
         if (n) __builtin_memcpy(jsos_cell_values(c), jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])), n * sizeof(jsval));
-        slots(o)[OBJ_PROPS] = js_from_cell(c);
+        slot_set(o, OBJ_PROPS, js_from_cell(c));
       }
-      props(o)[n] = v;
-      slots(o)[OBJ_SHAPE] = next;
+      cell_set(slots(o)[OBJ_PROPS], (uint32_t)n, v);
+      slot_set(o, OBJ_SHAPE, next);
       return;
     }
     dictionary(o);
   }
   uint64_t n = slots(o)[OBJ_SHAPE];
-  table_append(&slots(o)[OBJ_PROPS], n, key, v, attrs);
+  table_append(o, n, key, v, attrs);
   slots(o)[OBJ_SHAPE] = n + 1;
 }
 
@@ -627,10 +633,10 @@ static void add_cached(jsval o, jsval from, jsval to, jsval v) {
   if (n == cap) {
     jsos_cell *c = jsos_gc_alloc(JSOS_CELL_VALUES, cap ? cap * 2 : 4);  // to is the cache's: alive
     if (n) __builtin_memcpy(jsos_cell_values(c), jsos_cell_values(js_as_cell(slots(o)[OBJ_PROPS])), n * sizeof(jsval));
-    slots(o)[OBJ_PROPS] = js_from_cell(c);
+    slot_set(o, OBJ_PROPS, js_from_cell(c));
   }
-  props(o)[n] = v;
-  slots(o)[OBJ_SHAPE] = to;
+  cell_set(slots(o)[OBJ_PROPS], (uint32_t)n, v);
+  slot_set(o, OBJ_SHAPE, to);
 }
 
 // Remove property i, keeping the others in order.
@@ -671,7 +677,7 @@ static void define_accessor_half(jsval o, jsval key, jsval f, int slot, uint64_t
     slots(acc)[ACC_SET] = JS_UNDEFINED;
     jsos_define(o, key, acc, attrs);
   }
-  slots(acc)[slot] = f;
+  slot_set(acc, (uint32_t)slot, f);  // acc may be old by now
 }
 
 void jsos_define_getter(jsval o, jsval key, jsval getter, uint64_t attrs) {
@@ -704,9 +710,9 @@ static void elem_put(jsval o, uint32_t i, jsval v) {
     jsval *dst = jsos_cell_values(e);
     if (cap) __builtin_memcpy(dst, jsos_cell_values(js_as_cell(slots(o)[OBJ_ELEMS])), cap * sizeof(jsval));
     for (uint32_t k = cap; k < new_cap; k++) dst[k] = JS_HOLE;
-    slots(o)[OBJ_ELEMS] = js_from_cell(e);
+    slot_set(o, OBJ_ELEMS, js_from_cell(e));
   }
-  jsos_cell_values(js_as_cell(slots(o)[OBJ_ELEMS]))[i] = v;
+  cell_set(slots(o)[OBJ_ELEMS], i, v);
   if (i >= slots(o)[OBJ_LENGTH]) slots(o)[OBJ_LENGTH] = (uint64_t)i + 1;
 }
 
@@ -720,7 +726,7 @@ jsval jsos_array_from(const jsval *table, uint64_t n) {
   if (n) {
     jsos_cell *e = jsos_gc_alloc(JSOS_CELL_VALUES, (uint32_t)n);
     __builtin_memcpy(jsos_cell_values(e), table, n * sizeof(jsval));
-    slots(a)[OBJ_ELEMS] = js_from_cell(e);
+    slot_set(a, OBJ_ELEMS, js_from_cell(e));
   }
   return a;
 }
@@ -978,8 +984,8 @@ void jsos_set(jsval o, jsval key, jsval v) {
 
 // ---------------------------------------------------------------- inline caches
 
-// What compiled code remembers at an `o.name` site (codegen.rs puts it in
-// the jsos_roots section, so the shapes and object it holds stay alive):
+// What compiled code remembers at an `o.name` site (codegen.rs makes it
+// thread-local, a root, so the shapes and object it holds stay alive):
 // where the property was for one shape of receiver. Compiled code checks
 // IC_SHAPE itself; the runtime the prototype case.
 enum {
@@ -993,6 +999,8 @@ enum {
 };
 #define MISSING (~0ull)
 #define TA_LENGTH (~1ull)
+// After filling a cache: the collector looks at it again (gc.h).
+static inline void ic_written(jsval *ic) { jsos_gc_cache_written(ic, 6 * sizeof(jsval)); }
 
 // Whether p (the prototype of a typed array's prototype) is
 // %TypedArray%.prototype with the `length` getter it was made with: then
@@ -1073,6 +1081,7 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
     if (!(prop_attrs(o, (uint64_t)i) & ATTR_ACCESSOR)) {
       ic[IC_SHAPE] = slots(o)[OBJ_SHAPE];
       ic[IC_SLOT] = (uint64_t)i;
+      ic_written(ic);
     }
     return v;
   }
@@ -1085,6 +1094,7 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
       ic[IC_PROTO] = p;
       ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
       ic[IC_PSLOT] = TA_LENGTH;
+      ic_written(ic);
     }
     return v;
   }
@@ -1101,6 +1111,7 @@ static __attribute__((noinline)) jsval get_ic_fill(jsval o, jsval key, jsval *ic
   ic[IC_PROTO] = p;
   ic[IC_PROTO_SHAPE] = slots(p)[OBJ_SHAPE];
   ic[IC_PSLOT] = slot;
+  ic_written(ic);
   return v;
 }
 
@@ -1153,12 +1164,14 @@ void jsos_set_ic(jsval o, jsval key, jsval v, jsval *ic) {
     ic[IC_ADD_TO] = after;
     ic[IC_ADD_PROTO] = slots(o)[OBJ_PROTO];
     ic[IC_ADD_EPOCH] = epoch;
+    ic_written(ic);
     return;
   }
   int64_t i = data_slot(o, stored_key(key));
   if (i >= 0 && (prop_attrs(o, (uint64_t)i) & JSOS_ATTR_WRITABLE)) {
     ic[IC_SHAPE] = slots(o)[OBJ_SHAPE];
     ic[IC_SLOT] = (uint64_t)i;
+    ic_written(ic);
   }
 }
 
@@ -1176,6 +1189,7 @@ void jsos_define_ic(jsval o, jsval key, jsval v, uint64_t attrs, jsval *ic) {
   if (js_is_cell(before) && js_is_cell(after) && after != before && sh(after)[SH_PARENT] == before) {
     ic[0] = before;
     ic[1] = after;
+    ic_written(ic);
   }
 }
 
@@ -1201,7 +1215,7 @@ void jsos_set_keyed(jsval o, jsval k, jsval v) {
     if (i >= 0) {
       uint64_t a = prop_attrs(o, (uint64_t)i);
       if ((a & JSOS_ATTR_WRITABLE) && !(a & ATTR_ACCESSOR)) {
-        props(o)[i] = v;
+        cell_set(slots(o)[OBJ_PROPS], (uint32_t)i, v);
         return;
       }
     }
@@ -1445,8 +1459,8 @@ void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
       slots(acc)[ACC_GET] = JS_UNDEFINED;
       slots(acc)[ACC_SET] = JS_UNDEFINED;
     }
-    if (has_get) slots(acc)[ACC_GET] = get;
-    if (has_set) slots(acc)[ACC_SET] = set;
+    if (has_get) slot_set(acc, ACC_GET, get);
+    if (has_set) slot_set(acc, ACC_SET, set);
     jsos_define(o, key, acc, attrs);
     return;
   }
@@ -1483,7 +1497,7 @@ void jsos_set_integrity(jsval o, int freeze) {
   jsos_prevent_extensions(o);
   js_as_cell(o)->flags |= JSOS_CELL_SEALED_ELEMS | (freeze ? JSOS_CELL_FROZEN_ELEMS : 0);
   if (shaped(o)) {
-    slots(o)[OBJ_SHAPE] = shape_with_integrity(slots(o)[OBJ_SHAPE], freeze ? LEVEL_FROZEN : LEVEL_SEALED);
+    slot_set(o, OBJ_SHAPE, shape_with_integrity(slots(o)[OBJ_SHAPE], freeze ? LEVEL_FROZEN : LEVEL_SEALED));
   } else {
     jsval *e = props(o);
     for (uint64_t i = 0; i < prop_count(o); i++) {
@@ -1514,7 +1528,7 @@ int jsos_test_integrity(jsval o, int frozen) {
 jsval jsos_for_in_keys(jsval v) { return jsos_own_keys(v); }
 
 void jsos_object_literal_proto(jsval o, jsval proto) {
-  if (js_is_object(proto) || proto == JS_NULL) slots(o)[OBJ_PROTO] = proto;
+  if (js_is_object(proto) || proto == JS_NULL) slot_set(o, OBJ_PROTO, proto);
   jsos_protos_changed();
 }
 

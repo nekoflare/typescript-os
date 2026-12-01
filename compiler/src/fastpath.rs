@@ -50,6 +50,7 @@ const DECLS: &[&str] = &[
     "declare i64 @jsos_get_keyed(i64, i64)",
     "declare void @jsos_set_keyed(i64, i64, i64)",
     "declare void @jsos_set_ic(i64, i64, i64, ptr)",
+    "declare void @jsos_gc_remember(ptr)",
 ];
 
 /// The `@jsos.<op>` helper definitions (and `@jsos.truthy`, which yields an i1).
@@ -83,7 +84,30 @@ pub fn helpers() -> Vec<String> {
     out.push(set_elem());
     out.push(get_ic());
     out.push(set_ic());
+    out.push(write_barrier());
     out
+}
+
+// ------------------------------------------------------------- write barrier
+//
+// After a store of `v` into the heap cell at `c` (a box, an object's
+// properties, an array's elements): when v is a cell and c is old and not
+// remembered yet (runtime/src/gc.h, JSOS_CELL_OLD), the collector has to
+// hear of it (jsos_gc_remember), or a minor collection would miss v.
+
+/// runtime/src/gc.h: JSOS_CELL_OLD.
+const CELL_OLD: u16 = 32;
+
+pub fn write_barrier() -> String {
+    format!(
+        "define internal void @jsos.wb(ptr %c, i64 %v) #1 {{\nentry:\n  %t = lshr i64 %v, 48\n  %isc = icmp eq i64 %t, {cell}\n  \
+         br i1 %isc, label %cell, label %done\n\
+         cell:\n  %fp = getelementptr i8, ptr %c, i64 2\n  %f = load i16, ptr %fp\n  %o = and i16 %f, {CELL_OLD}\n  \
+         %old = icmp ne i16 %o, 0\n  br i1 %old, label %remember, label %done\n\
+         remember:\n  call void @jsos_gc_remember(ptr %c)\n  br label %done\n\
+         done:\n  ret void\n}}",
+        cell = 0xFFFC,
+    )
 }
 
 /// Both operands numbers: every number's bits are below `TAG_SPECIAL`, so
@@ -361,7 +385,8 @@ pub fn set_elem() -> String {
     // unless the array isn't extensible or is frozen (the cell's flags).
     s += &format!(
         "elem:\n  %flp = getelementptr i8, ptr %p, i64 2\n  %fl = load i16, ptr %flp\n  %fm = and i16 %fl, {CELL_LOCKED}\n  \
-         %locked = icmp ne i16 %fm, 0\n  br i1 %locked, label %slow, label %store\nstore:\n  store i64 %v, ptr %vp\n  ret void\n"
+         %locked = icmp ne i16 %fm, 0\n  br i1 %locked, label %slow, label %store\nstore:\n  store i64 %v, ptr %vp\n  \
+         call void @jsos.wb(ptr %eq, i64 %v)\n  ret void\n"
     );
     s += "slow:\n  call void @jsos_set_keyed(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
     s
@@ -443,7 +468,8 @@ pub fn get_ic() -> String {
 
 pub fn set_ic() -> String {
     format!(
-        "define internal void @jsos.set_ic(i64 %o, i64 %k, i64 %v, ptr %ic) #1 {{\n{}  store i64 %v, ptr %vp\n  ret void\n\
+        "define internal void @jsos.set_ic(i64 %o, i64 %k, i64 %v, ptr %ic) #1 {{\n{}  store i64 %v, ptr %vp\n  \
+         call void @jsos.wb(ptr %q, i64 %v)\n  ret void\n\
          slow:\n  call void @jsos_set_ic(i64 %o, i64 %k, i64 %v, ptr %ic)\n  ret void\n}}",
         ic_prologue()
     )

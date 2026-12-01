@@ -85,7 +85,9 @@ declare module "jsos:intrinsics" {
     /** The most `live` has been. */
     peakLive: number;
     inUse: number;
+    /** Collections, minor and full, and the full ones of them. */
     collections: number;
+    fullCollections: number;
     /** Total time spent collecting, and the part of it spent sweeping. */
     pauseMs: number;
     sweepMs: number;

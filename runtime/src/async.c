@@ -92,7 +92,7 @@ void jsos_async_init(void) {
   jsos_gc_add_root(&jsos_proto_async_function);
   jsval proto = jsos_proto_async_function = jsos_object_create(jsos_proto_function);
   jsval ctor = jsos_make_constructor(&async_function_call_desc, proto);
-  jsos_slots(ctor)[OBJ_PROTO] = jsos_global_Function;
+  jsos_slot_set(ctor, OBJ_PROTO, jsos_global_Function);
   jsos_define(proto, JSOS_STR(s_constructor), ctor, JSOS_ATTR_CONFIGURABLE);
   jsos_to_string_tag(proto, "AsyncFunction");
 }

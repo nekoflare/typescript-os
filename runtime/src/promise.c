@@ -131,6 +131,7 @@ static void enqueue(uint64_t kind, jsval a, jsval b, jsval c) {
   j[1] = a;
   j[2] = b;
   j[3] = c;
+  jsos_gc_barrier(js_as_cell(jobs));
   job_count++;
 }
 
@@ -147,7 +148,7 @@ static void track_handled(jsval p) {
 static void settle(jsval p, uint64_t state, jsval result) {
   jsval reactions = pslots(p)[P_REACTIONS];
   pslots(p)[P_STATE] = state;
-  pslots(p)[P_RESULT] = result;
+  jsos_slot_set(p, P_RESULT, result);
   pslots(p)[P_REACTIONS] = JS_UNDEFINED;
   if (state == REJECTED && !pslots(p)[P_HANDLED]) track_rejection(p);
   if (reactions == JS_UNDEFINED) return;
@@ -238,6 +239,7 @@ NATIVE(capability_executor, "", 2) {
     jsos_throw_message("TypeError: Promise executor has already been invoked with non-undefined arguments");
   e[0] = ARG(0);
   e[1] = ARG(1);
+  jsos_gc_barrier(js_as_cell(jsos_closure_env(callee)));
   return JS_UNDEFINED;
 }
 
@@ -278,7 +280,7 @@ static void perform_then(jsval p, jsval on_fulfilled, jsval on_rejected, capabil
   values(r)[R_ON_REJECTED] = js_is_function(on_rejected) ? on_rejected : JS_UNDEFINED;
   uint64_t state = pslots(p)[P_STATE];
   if (state == PENDING) {
-    if (pslots(p)[P_REACTIONS] == JS_UNDEFINED) pslots(p)[P_REACTIONS] = jsos_array_new(0);
+    if (pslots(p)[P_REACTIONS] == JS_UNDEFINED) jsos_slot_set(p, P_REACTIONS, jsos_array_new(0));
     jsos_array_push(pslots(p)[P_REACTIONS], r);
   } else if (state == FULFILLED) {
     enqueue(JOB_FULFILL, r, pslots(p)[P_RESULT], JS_UNDEFINED);
@@ -627,10 +629,12 @@ static jsval combinator(jsval c, jsval iterable, int kind) {
   it = jsos_get_iterator(iterable, "");
   jsval next = jsos_iterator_next_method(it);
   jsval state = jsos_env_new(S_SLOTS);
-  values(state)[S_VALUES] = jsos_array_new(0);
+  jsval list = jsos_array_new(0);
+  values(state)[S_VALUES] = list;
   values(state)[S_REMAINING] = jsos_num(1);
   values(state)[S_RESOLVE] = cap.resolve;
   values(state)[S_REJECT] = cap.reject;
+  jsos_gc_barrier(js_as_cell(state));  // making the list may have made it old
   for (uint64_t index = 0;; index++) {
     stepping = 1;
     jsval v = jsos_iterator_next(it, next);

@@ -283,7 +283,7 @@ NATIVE(object_set_prototype_of, "setPrototypeOf", 2) {
   if (!jsos_is_extensible(o)) jsos_throw_with("TypeError: ", o, " is not extensible");
   for (jsval q = p; js_is_object(q); q = jsos_slots(q)[OBJ_PROTO])
     if (q == o) jsos_throw_message("TypeError: Cyclic __proto__ value");
-  jsos_slots(o)[OBJ_PROTO] = p;
+  jsos_slot_set(o, OBJ_PROTO, p);
   jsos_protos_changed();
   return o;
 }
@@ -356,7 +356,7 @@ static jsval list_from_array_like(jsval a, uint64_t *n) {
   *n = jsos_length_of(a);
   if (*n > (1u << 24)) jsos_throw_message("RangeError: Maximum call stack size exceeded");
   jsval list = jsos_env_new(*n);
-  for (uint64_t i = 0; i < *n; i++) jsos_cell_values(js_as_cell(list))[i] = jsos_get(a, jsos_num(i));
+  for (uint64_t i = 0; i < *n; i++) jsos_cell_set(js_as_cell(list), (uint32_t)i, jsos_get(a, jsos_num(i)));
   return list;
 }
 
@@ -877,17 +877,24 @@ static int sort_less(jsval cmp, jsval a, jsval b) {
   return jsos_string_cmp(jsos_to_string(a), jsos_to_string(b)) < 0;
 }
 
-// Stable merge sort of v[0..n) using tmp.
-static void merge_sort(jsval cmp, jsval *v, jsval *tmp, uint64_t n) {
+// Stable merge sort of v[0..n) using tmp, which are in the VALUES cells vc
+// and tc: the comparisons can collect, so each store into them is followed
+// by a barrier (gc.h).
+static void merge_sort(jsval cmp, jsval *v, jsval *tmp, uint64_t n, jsos_cell *vc, jsos_cell *tc) {
   if (n < 2) return;
   uint64_t mid = n / 2;
-  merge_sort(cmp, v, tmp, mid);
-  merge_sort(cmp, v + mid, tmp, n - mid);
+  merge_sort(cmp, v, tmp, mid, vc, tc);
+  merge_sort(cmp, v + mid, tmp, n - mid, vc, tc);
   uint64_t i = 0, j = mid, k = 0;
-  while (i < mid && j < n) tmp[k++] = sort_less(cmp, v[j], v[i]) ? v[j++] : v[i++];
+  while (i < mid && j < n) {
+    tmp[k++] = sort_less(cmp, v[j], v[i]) ? v[j++] : v[i++];
+    jsos_gc_barrier(tc);
+  }
   while (i < mid) tmp[k++] = v[i++];
   while (j < n) tmp[k++] = v[j++];
+  jsos_gc_barrier(tc);
   for (k = 0; k < n; k++) v[k] = tmp[k];
+  jsos_gc_barrier(vc);
 }
 
 NATIVE(array_sort, "sort", 1) {
@@ -899,8 +906,8 @@ NATIVE(array_sort, "sort", 1) {
   jsval items = jsos_env_new(len), tmp = jsos_env_new(len);
   uint64_t n = 0;
   for (uint64_t k = 0; k < len; k++)
-    if (HAS(o, k)) jsos_cell_values(js_as_cell(items))[n++] = GET(o, k);
-  merge_sort(cmp, jsos_cell_values(js_as_cell(items)), jsos_cell_values(js_as_cell(tmp)), n);
+    if (HAS(o, k)) jsos_cell_set(js_as_cell(items), (uint32_t)n++, GET(o, k));
+  merge_sort(cmp, jsos_cell_values(js_as_cell(items)), jsos_cell_values(js_as_cell(tmp)), n, js_as_cell(items), js_as_cell(tmp));
   for (uint64_t k = 0; k < n; k++) SET(o, k, jsos_cell_values(js_as_cell(items))[k]);
   for (uint64_t k = n; k < len; k++) DEL(o, k);
   return o;
@@ -1596,7 +1603,7 @@ void jsos_runtime_init(void) {
   jsval op = jsos_proto_object = jsos_new_object(JSOS_CLASS_OBJECT, OBJ_SLOTS, JS_NULL);
   // Function.prototype is itself a function that returns undefined.
   jsval fp = jsos_new_object(JSOS_CLASS_FUNCTION, FN_SLOTS, op);
-  jsos_slots(fp)[FN_DESC] = (uint64_t)(uintptr_t)&function_proto_call_desc;
+  jsos_slot_set(fp, FN_DESC, (uint64_t)(uintptr_t)&function_proto_call_desc);
   jsos_slots(fp)[FN_ENV] = JS_UNDEFINED;
   jsos_proto_function = fp;
   jsos_proto_array = jsos_new_object(JSOS_CLASS_ARRAY, OBJ_SLOTS, op);

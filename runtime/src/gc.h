@@ -42,6 +42,11 @@ enum jsos_cell_flags {
   JSOS_CELL_NOT_EXTENSIBLE = 4,
   JSOS_CELL_SEALED_ELEMS = 8,
   JSOS_CELL_FROZEN_ELEMS = 16,
+  // Set by the collector on a traced cell that survived a collection (an
+  // old one) and isn't in the remembered set: a store of a cell into it
+  // must go through jsos_gc_barrier, which puts it there (gc.c,
+  // "generations"). Keep in sync with compiler/src/fastpath.rs.
+  JSOS_CELL_OLD = 32,
 };
 
 // Every cell starts with this header. Heap cells are 16-byte aligned.
@@ -55,6 +60,22 @@ typedef struct jsos_cell {
 static inline jsval *jsos_cell_values(jsos_cell *c) { return (jsval *)(c + 1); }
 static inline uint8_t *jsos_cell_bytes(jsos_cell *c) { return (uint8_t *)(c + 1); }
 
+// The write barrier. A minor collection traces only what's new, plus the
+// old cells something was stored into since the last collection: every
+// store of a jsval into a traced cell (VALUES, OBJECT, SYMBOL) is followed
+// by jsos_gc_barrier on that cell, before anything can allocate (or by
+// jsos_cell_set, which does both). Storing a value that isn't a cell needs
+// none, nor does filling a cell that nothing has been allocated since. A
+// bulk copy needs one, after it.
+void jsos_gc_remember(jsos_cell *c);
+static inline void jsos_gc_barrier(jsos_cell *c) {
+  if (__builtin_expect(c->flags & JSOS_CELL_OLD, 0)) jsos_gc_remember(c);
+}
+static inline void jsos_cell_set(jsos_cell *c, uint32_t i, jsval v) {
+  jsos_cell_values(c)[i] = v;
+  if (js_is_cell(v)) jsos_gc_barrier(c);
+}
+
 // Call once per agent before anything else, with an address at or above
 // every stack frame that may hold heap pointers (e.g.
 // __builtin_frame_address(0) in main) and the bounds of the agent's
@@ -65,7 +86,10 @@ void jsos_gc_init(void *stack_base, void *tls_lo, void *tls_hi);
 // May collect first. Traps when out of memory.
 jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count);
 
+// A full collection (the whole heap); jsos_gc_alloc decides for itself.
 void jsos_gc_collect(void);
+// A minor one: what was allocated since the last collection.
+void jsos_gc_collect_minor(void);
 
 // Gives the agent's whole heap back to the platform (an agent that's done:
 // jsos_runtime_teardown).
@@ -78,8 +102,14 @@ int jsos_gc_marked(jsos_cell *c);
 // Keep *slot (a jsval outside the heap, e.g. a C static) alive and up to date.
 void jsos_gc_add_root(jsval *slot);
 
+// `bytes` at p, in the agent's thread-local block, were written: the
+// runtime calls this after filling an inline cache (object.c), which a
+// minor collection otherwise doesn't look at again (gc.c, "roots").
+void jsos_gc_cache_written(void *p, size_t bytes);
+
 struct jsos_gc_stats {
-  size_t collections;
+  size_t collections;   // minor and full
+  size_t full_collections;
   size_t live_bytes;    // in cells that survived the last collection
   size_t in_use_bytes;  // in cells right now (live + allocated since)
   size_t heap_bytes;    // obtained from the platform and not given back

@@ -45,6 +45,31 @@ __attribute__((noinline)) static void wipe_stack(void) {
 }
 
 static jsval list_root = JS_UNDEFINED;
+static jsval old_root = JS_UNDEFINED;
+
+// Generations: an old cell given a new one (through the write barrier)
+// keeps it through minor collections, which don't trace the old cell's
+// other contents again.
+__attribute__((noinline)) static void old_holds_young(void) {
+  jsos_cell *old = pair(JS_NULL, JS_NULL);
+  old_root = js_from_cell(old);
+  jsos_gc_collect();
+  CHECK(old->flags & JSOS_CELL_OLD);
+  jsos_cell_set(old, 0, js_from_cell(pair(js_from_double(42), JS_NULL)));
+  CHECK(!(old->flags & JSOS_CELL_OLD));  // remembered
+  jsos_cell_set(old, 1, js_from_cell(pair(js_from_double(43), JS_NULL)));
+}
+
+static int old_still_holds(void) {
+  jsos_cell *old = js_as_cell(old_root);
+  for (int i = 0; i < 2; i++) {
+    jsval v = jsos_cell_values(old)[i];
+    if (!js_is_cell(v)) return 0;
+    jsos_cell *c = js_as_cell(v);
+    if (c->kind != JSOS_CELL_VALUES || js_as_double(jsos_cell_values(c)[0]) != 42 + i) return 0;
+  }
+  return 1;
+}
 
 __attribute__((noinline)) static void build_list(int n) {
   for (int i = 0; i < n; i++) list_root = js_from_cell(pair(js_from_double(i), list_root));
@@ -64,7 +89,7 @@ static int check_list(int n) {
 
 __attribute__((noinline)) static void make_cycle(void) {
   jsos_cell *a = pair(JS_NULL, JS_NULL), *b = pair(js_from_cell(a), JS_NULL);
-  jsos_cell_values(a)[1] = js_from_cell(b);
+  jsos_cell_set(a, 1, js_from_cell(b));
   for (int i = 0; i < 10000; i++) pair(js_from_cell(a), js_from_cell(b));
 }
 
@@ -74,6 +99,7 @@ __attribute__((noinline)) static void make_large_garbage(int n) {
 
 void jsos_main(void) {
   jsos_gc_add_root(&list_root);
+  jsos_gc_add_root(&old_root);
 
   // Unreachable garbage is reclaimed, and the heap stays bounded.
   churn(200u << 20);
@@ -127,6 +153,22 @@ void jsos_main(void) {
   live_after_gc();
   jsos_gc_stats(&s);
   CHECK(s.heap_bytes < (32u << 20));
+
+  // Minor collections: an old cell keeps what was stored into it since.
+  struct jsos_gc_stats before;
+  jsos_gc_stats(&before);
+  old_holds_young();
+  wipe_stack();
+  churn(50u << 20);
+  CHECK(old_still_holds());
+  jsos_gc_stats(&s);
+  CHECK(s.collections - before.collections > 5);
+  CHECK(s.full_collections - before.full_collections <= 1);  // the one in old_holds_young
+  jsos_gc_collect_minor();
+  CHECK(old_still_holds());
+  jsos_gc_collect();
+  CHECK(old_still_holds());
+  old_root = JS_UNDEFINED;
 
   // New cells are initialised.
   jsos_cell *v = jsos_gc_alloc(JSOS_CELL_VALUES, 300);

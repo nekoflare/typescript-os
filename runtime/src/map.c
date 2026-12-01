@@ -19,6 +19,8 @@ static inline jsval *entries(jsval m) { return jsos_cell_values(js_as_cell(slots
 static inline uint32_t entry_cap(jsval m) { return js_as_cell(slots(m)[MAP_ENTRIES])->count / 2; }
 static inline uint32_t *table(jsval m) { return (uint32_t *)jsos_cell_bytes(js_as_cell(slots(m)[MAP_INDEX])); }
 static inline uint32_t table_cap(jsval m) { return js_as_cell(slots(m)[MAP_INDEX])->count / 4; }
+// The write barrier (gc.h) for what was stored into m's entries.
+static inline void entries_stored(jsval m) { jsos_gc_barrier(js_as_cell(slots(m)[MAP_ENTRIES])); }
 
 // -0 and +0 are the same key, so normalise before hashing.
 static jsval normalize(jsval k) {
@@ -50,8 +52,8 @@ static int same(jsval a, jsval b) {
 }
 
 static void alloc_storage(jsval m, uint32_t cap) {
-  slots(m)[MAP_ENTRIES] = js_from_cell(jsos_gc_alloc(JSOS_CELL_VALUES, cap * 2));
-  slots(m)[MAP_INDEX] = js_from_cell(jsos_gc_alloc(JSOS_CELL_BYTES, cap * 2 * 4));
+  jsos_slot_set(m, MAP_ENTRIES, js_from_cell(jsos_gc_alloc(JSOS_CELL_VALUES, cap * 2)));
+  jsos_slot_set(m, MAP_INDEX, js_from_cell(jsos_gc_alloc(JSOS_CELL_BYTES, cap * 2 * 4)));
   __builtin_memset(table(m), 0, (size_t)cap * 2 * 4);
   slots(m)[MAP_USED] = 0;
   slots(m)[MAP_SIZE] = 0;
@@ -107,6 +109,7 @@ static void make_room(jsval m) {
     if (k != JS_HOLE) index_entry(m, n);
     n++;
   }
+  entries_stored(m);  // the index's allocation may have made them old
   slots(m)[MAP_USED] = n;
   slots(m)[MAP_SIZE] = size;
 }
@@ -135,12 +138,14 @@ static void map_put(jsval m, jsval k, jsval v) {
   int64_t e = find(m, k);
   if (e >= 0) {
     entries(m)[2 * e + 1] = v;
+    entries_stored(m);
     return;
   }
   make_room(m);
   uint32_t n = (uint32_t)slots(m)[MAP_USED];
   entries(m)[2 * n] = k;
   entries(m)[2 * n + 1] = v;
+  entries_stored(m);
   index_entry(m, n);
   slots(m)[MAP_USED] = n + 1;
   slots(m)[MAP_SIZE]++;

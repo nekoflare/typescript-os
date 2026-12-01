@@ -18,9 +18,14 @@
        inline caches; runtime/src/tls.h). An agent's block starts as a copy
        of it; boot.c makes the first agent's from these symbols. It starts
        at its alignment: lld puts the thread pointer at the end rounded up
-       from there, and runtime/src/tls.c assumes the start is aligned. */
+       from there, and runtime/src/tls.c assumes the start is aligned. The
+       inline caches come first, together: a minor collection scans only
+       those written since the last one (runtime/src/gc.c, "roots"). */
     .tdata : ALIGN(MAX(ALIGNOF(.tdata), ALIGNOF(.tbss))) {
         __tdata_start = .;
+        __jsos_ics_start = .;
+        *(.tdata.jsos_ics)
+        __jsos_ics_end = .;
         *(.tdata .tdata.*)
         __tdata_end = .;
     } :data :tls

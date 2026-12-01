@@ -1247,10 +1247,10 @@ static jsval make(jsval source, jsval flags, jsval proto) {
   flags = canonical_flags(flags);
   compiled c = compile(source, flags);
   jsval re = jsos_new_object(JSOS_CLASS_REGEXP, RE_SLOTS, proto);
-  jsos_slots(re)[RE_SOURCE] = source;
-  jsos_slots(re)[RE_FLAGS] = flags;
-  jsos_slots(re)[RE_CODE] = c.code;
-  jsos_slots(re)[RE_NAMES] = c.names;
+  jsos_slot_set(re, RE_SOURCE, source);
+  jsos_slot_set(re, RE_FLAGS, flags);
+  jsos_slot_set(re, RE_CODE, c.code);
+  jsos_slot_set(re, RE_NAMES, c.names);
   jsos_define(re, JSOS_STR(s_last_index), jsos_num(0), JSOS_ATTR_WRITABLE);
   return re;
 }
@@ -1633,7 +1633,7 @@ NATIVE(regexp_match_all, "[Symbol.matchAll]", 1) {
   jsval matcher = species_new(self, flags);
   set_last_index(matcher, to_length(jsos_get(self, JSOS_STR(s_last_index))));
   jsval it = jsos_iterator_new(proto_regexp_string_iterator, matcher, 0);
-  jsos_slots(it)[IT_INDEX] = s;
+  jsos_slot_set(it, IT_INDEX, s);  // here the string
   jsos_slots(it)[IT_KIND] = (uint64_t)string_has(flags, 'g') | (uint64_t)full_unicode(flags) << 1;
   return it;
 }

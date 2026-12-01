@@ -17,8 +17,8 @@ jsval jsos_closure_new(const jsos_fn_desc *d, jsval env) {
                 : d->flags & JSOS_FN_ASYNC   ? jsos_proto_async_function
                                              : jsos_proto_function;
   jsval f = jsos_new_object(JSOS_CLASS_FUNCTION, FN_SLOTS, proto);
-  jsos_slots(f)[FN_DESC] = (uint64_t)(uintptr_t)d;
-  jsos_slots(f)[FN_ENV] = env;
+  jsos_slot_set(f, FN_DESC, (uint64_t)(uintptr_t)d);
+  jsos_slot_set(f, FN_ENV, env);
   return f;
 }
 
@@ -26,9 +26,9 @@ jsval jsos_closure_env(jsval f) { return jsos_slots(f)[FN_ENV]; }
 
 jsval jsos_class_new(const jsos_fn_desc *d, jsval env, jsval fields) {
   jsval f = jsos_new_object(JSOS_CLASS_FUNCTION, CLS_SLOTS, jsos_proto_function);
-  jsos_slots(f)[FN_DESC] = (uint64_t)(uintptr_t)d;
-  jsos_slots(f)[FN_ENV] = env;
-  jsos_slots(f)[CLS_FIELDS] = fields;
+  jsos_slot_set(f, FN_DESC, (uint64_t)(uintptr_t)d);
+  jsos_slot_set(f, FN_ENV, env);
+  jsos_slot_set(f, CLS_FIELDS, fields);
   return f;
 }
 
@@ -93,7 +93,7 @@ jsval jsos_construct_new(jsval f, uint64_t argc, const jsval *argv, jsval new_ta
     jsval r = d->construct(f, new_target, argc, argv);
     if (new_target != f && js_is_object(r)) {
       jsval proto = jsos_get(new_target, JSOS_STR(s_prototype));
-      if (js_is_object(proto)) jsos_slots(r)[OBJ_PROTO] = proto;
+      if (js_is_object(proto)) jsos_slot_set(r, OBJ_PROTO, proto);
     }
     return r;
   }
@@ -123,8 +123,8 @@ void jsos_class_extend(jsval cls, jsval proto, jsval parent) {
     if (!js_is_object(proto_parent) && proto_parent != JS_NULL)
       jsos_throw_with("TypeError: Class extends value does not have valid prototype property ", proto_parent, "");
   }
-  jsos_slots(cls)[OBJ_PROTO] = cls_parent;
-  jsos_slots(proto)[OBJ_PROTO] = proto_parent;
+  jsos_slot_set(cls, OBJ_PROTO, cls_parent);
+  jsos_slot_set(proto, OBJ_PROTO, proto_parent);
   jsos_protos_changed();
 }
 

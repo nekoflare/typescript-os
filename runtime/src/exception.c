@@ -309,7 +309,7 @@ void jsos_error_init(void) {
     // constructors from Error.
     jsval proto = error_protos[k] = jsos_object_create(k ? error_protos[ERR_ERROR] : jsos_proto_object);
     jsval ctor = *error_global(k) = jsos_make_constructor(error_descs[k], proto);
-    if (k) jsos_slots(ctor)[OBJ_PROTO] = jsos_global_Error;
+    if (k) jsos_slot_set(ctor, OBJ_PROTO, jsos_global_Error);
     jsos_define(proto, JSOS_STR(s_name), cstr(error_names[k]), JSOS_ATTR_BUILTIN);
     jsos_define(proto, JSOS_STR(s_message), JSOS_STR(s_empty), JSOS_ATTR_BUILTIN);
   }

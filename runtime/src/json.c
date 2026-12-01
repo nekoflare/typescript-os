@@ -180,12 +180,13 @@ static void enter(stringifier *st, jsval o, jsval key) {
     jsos_cell *s = jsos_gc_alloc(JSOS_CELL_VALUES, cap), *k = jsos_gc_alloc(JSOS_CELL_VALUES, cap);
     __builtin_memcpy(jsos_cell_values(s), objs, st->depth * sizeof(jsval));
     __builtin_memcpy(jsos_cell_values(k), jsos_cell_values(st->keys), st->depth * sizeof(jsval));
+    jsos_gc_barrier(s);  // k's allocation may have made s old
     st->stack = s;
     st->keys = k;
     st->cap = cap;
   }
-  jsos_cell_values(st->stack)[st->depth] = o;
-  jsos_cell_values(st->keys)[st->depth] = key;
+  jsos_cell_set(st->stack, st->depth, o);
+  jsos_cell_set(st->keys, st->depth, key);
   st->depth++;
 }
 

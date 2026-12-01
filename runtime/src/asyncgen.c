@@ -51,17 +51,17 @@ static void enqueue(jsval g, uint64_t mode, jsval value, jsval promise) {
   values(r)[R_VALUE] = value;
   values(r)[R_PROMISE] = promise;
   values(r)[R_NEXT] = JS_UNDEFINED;
-  jsval *s = jsos_slots(g);
-  if (s[AG_TAIL] == JS_UNDEFINED) s[AG_HEAD] = r;
-  else values(s[AG_TAIL])[R_NEXT] = r;
-  s[AG_TAIL] = r;
+  jsval tail = jsos_slots(g)[AG_TAIL];
+  if (tail == JS_UNDEFINED) jsos_slot_set(g, AG_HEAD, r);
+  else jsos_cell_set(js_as_cell(tail), R_NEXT, r);
+  jsos_slot_set(g, AG_TAIL, r);
 }
 
 // AsyncGeneratorCompleteStep: the oldest request is settled.
 static void complete_step(jsval g, int threw, jsval value, int done) {
   jsval *s = jsos_slots(g);
   jsval r = s[AG_HEAD];
-  s[AG_HEAD] = values(r)[R_NEXT];
+  jsos_slot_set(g, AG_HEAD, values(r)[R_NEXT]);
   if (s[AG_HEAD] == JS_UNDEFINED) s[AG_TAIL] = JS_UNDEFINED;
   jsval p = values(r)[R_PROMISE];
   if (threw) jsos_reject_promise(p, value);
@@ -273,15 +273,15 @@ static void continuation(jsval result, jsval p, jsval sync, int close_on_rejecti
   jsval on_rejected = JS_UNDEFINED;
   if (!done && close_on_rejection) {
     on_rejected = jsos_closure_new(&async_from_sync_close_desc, jsos_env_new(1));
-    values(jsos_closure_env(on_rejected))[0] = sync;
+    jsos_cell_set(js_as_cell(jsos_closure_env(on_rejected)), 0, sync);  // the env may be old by now
   }
   jsos_promise_then_into(wrapper, unwrap, on_rejected, p);
 }
 
 static jsval async_from_sync_new(jsval sync, jsval next) {
   jsval o = jsos_new_object(JSOS_CLASS_ASYNC_FROM_SYNC, AS_SLOTS, proto_async_from_sync);
-  jsos_slots(o)[AS_SYNC] = sync;
-  jsos_slots(o)[AS_NEXT] = next;
+  jsos_slot_set(o, AS_SYNC, sync);
+  jsos_slot_set(o, AS_NEXT, next);
   return o;
 }
 
@@ -462,7 +462,7 @@ void jsos_async_generator_init(void) {
   jsos_define(gp, JSOS_STR(s_constructor), fp, JSOS_ATTR_CONFIGURABLE);
   jsos_to_string_tag(fp, "AsyncGeneratorFunction");
   jsval ctor = jsos_make_constructor(&async_generator_function_call_desc, fp);
-  jsos_slots(ctor)[OBJ_PROTO] = jsos_global_Function;
+  jsos_slot_set(ctor, OBJ_PROTO, jsos_global_Function);
   jsos_define(fp, JSOS_STR(s_constructor), ctor, JSOS_ATTR_CONFIGURABLE);
   // %AsyncFromSyncIteratorPrototype%.
   jsval as = proto_async_from_sync = jsos_object_create(ai);

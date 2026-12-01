@@ -22,7 +22,7 @@ JSOS_STATIC_STRING(s_return, "return");
 
 jsval jsos_iterator_new(jsval proto, jsval target, uint64_t kind) {
   jsval it = jsos_new_object(JSOS_CLASS_ITERATOR, IT_SLOTS, proto);
-  jsos_slots(it)[IT_TARGET] = target;
+  jsos_slot_set(it, IT_TARGET, target);
   jsos_slots(it)[IT_INDEX] = 0;
   jsos_slots(it)[IT_KIND] = kind;
   return it;

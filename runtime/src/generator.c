@@ -44,7 +44,7 @@ jsval jsos_generator_prototype_for(void) { return jsos_object_create(proto_gener
 jsval jsos_generator_start(void *hdl, jsval callee) {
   jsval proto = jsos_get(callee, JSOS_STR(s_prototype));
   jsval g = jsos_new_object(JSOS_CLASS_GENERATOR, G_SLOTS, js_is_object(proto) ? proto : proto_generator);
-  jsos_slots(g)[G_FRAME] = js_from_cell(coro_cell(hdl));
+  jsos_slot_set(g, G_FRAME, js_from_cell(coro_cell(hdl)));
   coro_header(hdl)[H_STATE] = START;
   return g;
 }
@@ -192,6 +192,6 @@ void jsos_generator_init(void) {
   jsos_define(gp, JSOS_STR(s_constructor), fp, JSOS_ATTR_CONFIGURABLE);
   jsos_to_string_tag(fp, "GeneratorFunction");
   jsval ctor = jsos_make_constructor(&generator_function_call_desc, fp);
-  jsos_slots(ctor)[OBJ_PROTO] = jsos_global_Function;
+  jsos_slot_set(ctor, OBJ_PROTO, jsos_global_Function);
   jsos_define(fp, JSOS_STR(s_constructor), ctor, JSOS_ATTR_CONFIGURABLE);
 }

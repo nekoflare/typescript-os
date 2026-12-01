@@ -121,6 +121,8 @@ enum {
 };
 
 static inline jsval *jsos_slots(jsval o) { return jsos_cell_values(js_as_cell(o)); }
+// A store into slot i of object o, with the write barrier (gc.h).
+static inline void jsos_slot_set(jsval o, uint32_t i, jsval v) { jsos_cell_set(js_as_cell(o), i, v); }
 static inline int js_is_object(jsval v) { return js_is_cell(v) && js_as_cell(v)->kind == JSOS_CELL_OBJECT; }
 static inline uint64_t jsos_class(jsval o) { return jsos_slots(o)[OBJ_CLASS]; }
 static inline int js_is_function(jsval v) { return js_is_object(v) && jsos_class(v) == JSOS_CLASS_FUNCTION; }

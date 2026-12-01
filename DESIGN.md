@@ -16,7 +16,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 ## Runtime
 
 - Values are NaN-boxed. Strings are UTF-16 code units, stored a byte each where all of them fit in Latin-1. Objects have shapes, and compiled code inline caches.
-- The collector is a mark-sweep one that doesn't move anything: conservative over stacks and registers, precise over the heap.
+- The collector is a mark-sweep one that doesn't move anything: conservative over stacks and registers, precise over the heap. It's generational by sticky mark bits: what survives a collection stays marked, a write barrier (compiled code's and the runtime's alike) remembers old cells that a cell is stored into, and a minor collection traces only what's new and what was remembered. Coroutine frames, which LLVM writes, are scanned again instead.
 - Every function, compiled or native, has the same calling convention.
 - Exceptions are setjmp and longjmp, without unwind tables. A native that has state to restore when a callback throws uses `JSOS_TRY`.
 - Async functions and generators are stackless LLVM coroutines. Promise jobs are one queue, the runtime's, in V8's order.

@@ -14,6 +14,10 @@
 //! Each `runtime/tests/*.c` is a C program (defining `jsos_main`) linked with
 //! the runtime; it must exit successfully.
 //!
+//! `JSOS_CFLAGS` in the environment adds flags for the runtime:
+//! `-DJSOS_GC_STRESS -DJSOS_GC_VERIFY` runs everything with collections every
+//! few allocations, each minor one checking the write barrier first.
+//!
 //! The cases also run on aarch64 and riscv64, under qemu-user (skipped,
 //! with a note, without `qemu-aarch64`/`qemu-riscv64`): jsosc's `--arch`,
 //! the runtime built for that Linux, without libc (runtime/src/host_nolibc.c
@@ -48,6 +52,9 @@ const RISCV64: Target = Target { arch: "riscv64", native: false };
 impl Target {
     fn cflags(self) -> Vec<String> {
         let mut f: Vec<String> = CFLAGS.iter().map(|s| s.to_string()).collect();
+        // More for the runtime, e.g. JSOS_CFLAGS="-DJSOS_GC_STRESS -DJSOS_GC_VERIFY"
+        // to collect every few allocations and check the write barrier.
+        f.extend(std::env::var("JSOS_CFLAGS").unwrap_or_default().split_whitespace().map(String::from));
         if self.native {
             f.push("-march=x86-64-v3".into());
         } else {

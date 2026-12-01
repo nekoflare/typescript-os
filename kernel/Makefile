@@ -163,7 +163,10 @@ TEST_DISKS := $(B)/test.img $(B)/test-disk.img $(B)/test.iso
 # Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
 CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-fno-omit-frame-pointer -Wall -Wextra -Wno-override-module
+	-fno-omit-frame-pointer -Wall -Wextra -Wno-override-module $(JSOS_CFLAGS)
+# JSOS_CFLAGS adds to them, e.g. "-DJSOS_GC_STRESS -DJSOS_GC_VERIFY" to collect
+# every few allocations and check the write barrier (make clean first: the
+# objects don't depend on the flags).
 # C++ (Yoga and its glue): freestanding, against the kernel's own C++ headers
 # (platform/std/) and clang's C ones only, and none of what needs a C++
 # runtime: exceptions, RTTI, thread-safe statics (platform/cxx.cpp has the

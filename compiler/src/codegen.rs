@@ -166,6 +166,10 @@ const INTRINSICS: &[(&str, usize)] = &[
 
 /// `jsos_fn_desc` in runtime/src/object.h: call, construct, name, source, length, flags.
 const FN_DESC_TYPE: &str = "{ ptr, ptr, ptr, ptr, i32, i32 }";
+/// The section of the inline caches: together in the TLS block, so that the
+/// collector can scan only those written since its last collection
+/// (runtime/src/gc.c; kernel/sections.ld puts them first).
+const IC_SECTION: &str = ".tdata.jsos_ics";
 /// `JSOS_FN_CONSTRUCTOR`: `new` makes an object and calls the function with it.
 const FN_CONSTRUCTOR: u32 = 1;
 /// `JSOS_FN_CLASS`: a class constructor, which can't be called without `new`.
@@ -812,6 +816,9 @@ fn write_binding(fb: &mut FunctionBuilder, b: &Binding, v: &str) {
         let bx = fb.value(&format!("load {vol}i64, ptr {}", b.ptr));
         let slot = cell_slot(fb, &bx, 0);
         fb.emit(&format!("store i64 {v}, ptr {slot}"));
+        // The box may be old (runtime/src/gc.h, the write barrier).
+        let cell = fb.value(&format!("getelementptr i8, ptr {slot}, i64 -8"));
+        fb.emit(&format!("call void @jsos.wb(ptr {cell}, i64 {v})"));
     } else {
         fb.emit(&format!("store {vol}i64 {v}, ptr {}", b.ptr));
     }
@@ -4283,14 +4290,14 @@ impl<'s> Compiler<'s> {
     /// The object and key of `o.x` / `o[k]`, evaluated in that order.
     /// A new inline cache (runtime/src/object.c, "inline caches"): per agent
     /// (thread-local), in the block the GC scans, so the shapes and
-    /// prototype it holds stay alive.
+    /// prototype it holds stay alive. In IC_SECTION, with the others.
     /// Shapes start as undefined, which no object's OBJ_SHAPE ever is.
     fn ic_global(&mut self) -> String {
         let name = format!("@.ic.{}", self.next_ic);
         self.next_ic += 1;
         let u = c(UNDEFINED);
         self.module.add_global(format!(
-            "{name} = internal thread_local(localexec) global [6 x i64] [i64 {u}, i64 0, i64 {u}, i64 0, i64 0, i64 0], align 8"
+            "{name} = internal thread_local(localexec) global [6 x i64] [i64 {u}, i64 0, i64 {u}, i64 0, i64 0, i64 0], section \"{IC_SECTION}\", align 8"
         ));
         name
     }
@@ -4458,7 +4465,7 @@ impl<'s> Compiler<'s> {
         let u = c(UNDEFINED);
         let ic = format!("[6 x i64] [i64 {u}, i64 0, i64 {u}, i64 0, i64 0, i64 0]");
         let ics = vec![ic.as_str(); n].join(", ");
-        self.module.add_global(format!("@.ics.{id} = internal thread_local(localexec) global [{n} x [6 x i64]] [{ics}], align 8"));
+        self.module.add_global(format!("@.ics.{id} = internal thread_local(localexec) global [{n} x [6 x i64]] [{ics}], section \"{IC_SECTION}\", align 8"));
         let is_global = |name: &str, s: Span| cx.resolve(name, s).is_none();
         let consts: Option<Vec<u64>> = props
             .iter()
