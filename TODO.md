@@ -13,7 +13,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 - [ ] Tagged templates
 - [ ] StringToNumber's slow path divides bignums a bit at a time (a few µs); add Eisel-Lemire before it if parsing numbers ever shows up in a profile
-- [ ] Case mapping beyond Latin-1 (traps), `codePointAt`, `normalize`, `localeCompare`; no `substr` (Annex B, but npm code uses it: a call is a TypeError, "substr is not a function")
+- [ ] No `localeCompare`; no `substr` (Annex B, but npm code uses it: a call is a TypeError, "substr is not a function")
 - [ ] String concatenation copies, so `s += x` in a loop is quadratic (ropes, or a builder). `repeat`, `replace` and `replaceAll` use buffers
 - [ ] Inline caches: one shape per site (no polymorphic caches), prototype hits only one level up and through a C call, misses cached only for plain objects; `in`/`hasOwnProperty` and deleting use the generic path; the epoch is global, so defining any setter or read-only property drops every cached addition
 - [ ] No `Reflect` at all; `defineProperty` on array elements with non-default attributes or on functions' `name`/`length` traps (so an element can't be frozen alone); arguments objects' `length` is described like an array's

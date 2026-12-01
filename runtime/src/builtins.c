@@ -8,6 +8,7 @@
 #include "number.h"
 #include "jsmath.h"
 #include "casemap.h"
+#include "normalize.h"
 
 JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map, jsos_proto_string,
     jsos_proto_number, jsos_proto_boolean;
@@ -1219,6 +1220,150 @@ NATIVE(string_code_point_at, "codePointAt", 1) {
   uint32_t units;
   return jsos_num(code_point_at(s, len, (uint32_t)d, &units));
 }
+// Normalization (NFC, NFD, NFKC, NFKD), Unicode's algorithm: decomposed
+// fully, marks put in canonical order, and composed again for NFC and NFKC.
+// The tables are made from node's (normalize.h). Hangul syllables are
+// arithmetic. Lone surrogates are starters that stay as they are.
+enum { HANGUL_S = 0xAC00, HANGUL_L = 0x1100, HANGUL_V = 0x1161, HANGUL_T = 0x11A7 };
+enum { HANGUL_LN = 19, HANGUL_VN = 21, HANGUL_TN = 28, HANGUL_NN = 21 * 28, HANGUL_SN = 11172 };
+static const jsos_norm_decomp *norm_decomp(const jsos_norm_decomp *t, uint32_t n, uint32_t c) {
+  uint32_t lo = 0, hi = n;
+  while (lo < hi) {
+    uint32_t mid = (lo + hi) / 2;
+    if (t[mid].cp < c) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < n && t[lo].cp == c ? &t[lo] : 0;
+}
+static uint8_t norm_class(uint32_t c) {
+  if (c < 0x300) return 0;
+  uint32_t lo = 0, hi = COUNT(jsos_norm_classes);
+  while (lo < hi) {
+    uint32_t mid = (lo + hi) / 2;
+    if (jsos_norm_classes[mid].hi < c) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < COUNT(jsos_norm_classes) && jsos_norm_classes[lo].lo <= c ? jsos_norm_classes[lo].rank : 0;
+}
+// What a and b compose to (0: nothing).
+static uint32_t norm_pair(uint32_t a, uint32_t b) {
+  if (a >= HANGUL_L && a < HANGUL_L + HANGUL_LN && b >= HANGUL_V && b < HANGUL_V + HANGUL_VN)
+    return HANGUL_S + ((a - HANGUL_L) * HANGUL_VN + (b - HANGUL_V)) * HANGUL_TN;
+  if (a >= HANGUL_S && a < HANGUL_S + HANGUL_SN && (a - HANGUL_S) % HANGUL_TN == 0 && b > HANGUL_T && b < HANGUL_T + HANGUL_TN)
+    return a + (b - HANGUL_T);
+  uint32_t lo = 0, hi = COUNT(jsos_norm_pairs);
+  while (lo < hi) {
+    uint32_t mid = (lo + hi) / 2;
+    const jsos_norm_pair *p = &jsos_norm_pairs[mid];
+    if (p->a < a || (p->a == a && p->b < b)) lo = mid + 1;
+    else hi = mid;
+  }
+  const jsos_norm_pair *p = &jsos_norm_pairs[lo];
+  return lo < COUNT(jsos_norm_pairs) && p->a == a && p->b == b ? p->c : 0;
+}
+// The full decomposition of c, into out if it isn't null; how many code points it is.
+static uint32_t norm_decompose(uint32_t c, int compat, uint32_t *out) {
+  if (c >= HANGUL_S && c < HANGUL_S + HANGUL_SN) {
+    uint32_t s = c - HANGUL_S, t = s % HANGUL_TN;
+    if (out) {
+      out[0] = HANGUL_L + s / HANGUL_NN;
+      out[1] = HANGUL_V + (s % HANGUL_NN) / HANGUL_TN;
+      if (t) out[2] = HANGUL_T + t;
+    }
+    return t ? 3 : 2;
+  }
+  const jsos_norm_decomp *d = 0;
+  if (c >= 0xA0) {
+    if (compat) d = norm_decomp(jsos_norm_compat, COUNT(jsos_norm_compat), c);
+    if (!d) d = norm_decomp(jsos_norm_canonical, COUNT(jsos_norm_canonical), c);
+  }
+  if (!d) {
+    if (out) out[0] = c;
+    return 1;
+  }
+  if (out)
+    for (uint32_t k = 0; k < d->n; k++) out[k] = jsos_norm_pool[d->off + k];
+  return d->n;
+}
+static jsval normalize(jsval s, int compose, int compat) {
+  uint32_t len = jsos_string_length(s);
+  // What none of the forms changes (below U+00A0), or NFC doesn't (below U+0300: starters that compose with nothing).
+  uint32_t stable = compose && !compat ? 0x300 : 0xA0, i = 0;
+  while (i < len && jsos_string_at(s, i) < stable) i++;
+  if (i == len) return s;
+  uint32_t n = 0, units;
+  for (uint32_t j = 0; j < len; j += units) n += norm_decompose(code_point_at(s, len, j, &units), compat, 0);
+  uint32_t *cp = (uint32_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, n * 4 + 4));
+  uint32_t m = 0;
+  for (uint32_t j = 0; j < len; j += units) m += norm_decompose(code_point_at(s, len, j, &units), compat, cp + m);
+  // Canonical order: each mark moved back past those of a greater class (stably).
+  for (uint32_t j = 1; j < n; j++) {
+    uint32_t c = cp[j];
+    uint8_t cc = norm_class(c);
+    if (!cc) continue;
+    uint32_t k = j;
+    while (k > 0 && norm_class(cp[k - 1]) > cc) {
+      cp[k] = cp[k - 1];
+      k--;
+    }
+    cp[k] = c;
+  }
+  if (compose) {
+    // A mark composes with the last starter unless something of its class or
+    // greater came between; a starter only if it comes right after it.
+    uint32_t out = 0, last = 0;
+    int64_t starter = -1;
+    for (uint32_t j = 0; j < n; j++) {
+      uint32_t c = cp[j];
+      uint8_t cc = norm_class(c);
+      if (starter >= 0 && (last < cc || (last == 0 && out - 1 == (uint32_t)starter))) {
+        uint32_t p = norm_pair(cp[starter], c);
+        if (p) {
+          cp[starter] = p;
+          continue;
+        }
+      }
+      if (cc == 0) {
+        starter = out;
+        last = 0;
+      } else last = cc;
+      cp[out++] = c;
+    }
+    n = out;
+  }
+  uint32_t w = 0;
+  for (uint32_t j = 0; j < n; j++) w += cp[j] >= 0x10000 ? 2 : 1;
+  if (w > JSOS_STRING_MAX) jsos_throw_message("RangeError: Invalid string length");
+  uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, w * 2 + 2));
+  w = 0;
+  for (uint32_t j = 0; j < n; j++) {
+    uint32_t c = cp[j];
+    if (c >= 0x10000) {
+      buf[w++] = (uint16_t)(0xD800 + ((c - 0x10000) >> 10));
+      buf[w++] = (uint16_t)(0xDC00 + ((c - 0x10000) & 0x3FF));
+    } else buf[w++] = (uint16_t)c;
+  }
+  return jsos_string_utf16(buf, w);
+}
+NATIVE(string_normalize, "normalize", 0) {
+  jsval s = jsos_this_string(self, "String.prototype.normalize");
+  int compose = 1, compat = 0;
+  if (ARG(0) != JS_UNDEFINED) {
+    jsval f = jsos_to_string(ARG(0));
+    uint32_t fl = jsos_string_length(f);
+    char name[5] = {0};
+    for (uint32_t k = 0; k < fl && k < 4; k++) {
+      uint16_t u = jsos_string_at(f, k);
+      name[k] = u < 128 ? (char)u : '?';
+    }
+    if (fl == 3 && name[0] == 'N' && name[1] == 'F' && (name[2] == 'C' || name[2] == 'D')) compose = name[2] == 'C';
+    else if (fl == 4 && name[0] == 'N' && name[1] == 'F' && name[2] == 'K' && (name[3] == 'C' || name[3] == 'D')) {
+      compose = name[3] == 'C';
+      compat = 1;
+    } else jsos_throw_message("RangeError: The normalization form should be one of NFC, NFD, NFKC, NFKD.");
+  }
+  return normalize(s, compose, compat);
+}
 NATIVE(string_concat, "concat", 1) {
   jsval s = jsos_this_string(self, "String.prototype.concat");
   for (uint64_t i = 0; i < argc; i++) s = jsos_string_concat(s, jsos_to_string(argv[i]));
@@ -1516,7 +1661,7 @@ void jsos_runtime_init(void) {
       &string_pad_end_desc,    &string_pad_start_desc,  &string_repeat_desc,       &string_slice_desc,
       &string_starts_with_desc, &string_substring_desc,   &string_to_string_desc,
       &string_to_lower_case_desc, &string_to_upper_case_desc, &string_to_locale_lower_case_desc,
-      &string_to_locale_upper_case_desc, &string_code_point_at_desc, &string_trim_desc,
+      &string_to_locale_upper_case_desc, &string_code_point_at_desc, &string_normalize_desc, &string_trim_desc,
       &string_trim_end_desc,   &string_trim_start_desc,   &string_value_of_desc,
   };
   for (size_t i = 0; i < sizeof string_methods / sizeof string_methods[0]; i++) jsos_method(sp, string_methods[i]);
