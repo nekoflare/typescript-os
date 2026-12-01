@@ -553,18 +553,21 @@ serve-ftp:
 
 # tap0: a network of the host's and the guest's alone (10.0.3.0/24, the host
 # 10.0.3.1, the guest's address by DHCP from dnsmasq), where the host can
-# reach the guest. No routing beyond it, and no DNS. make untap takes it away.
+# reach the guest. No routing beyond it, and no DNS. ufw, if it's on, lets in
+# what comes on tap0 (DHCP, FTP). make untap takes all that away.
 TAP_DNSMASQ_PID := /run/jsos-tap-dnsmasq.pid
 tap:
 	ip link show tap0 >/dev/null 2>&1 || sudo ip tuntap add dev tap0 mode tap user $(USER)
 	sudo ip addr replace 10.0.3.1/24 dev tap0
 	sudo ip link set tap0 up
+	! sudo ufw status 2>/dev/null | grep -q "Status: active" || sudo ufw allow in on tap0
 	[ -f $(TAP_DNSMASQ_PID) ] && sudo kill -0 $$(cat $(TAP_DNSMASQ_PID)) 2>/dev/null || \
 	  sudo dnsmasq --interface=tap0 --bind-interfaces --except-interface=lo --port=0 \
 	    --dhcp-range=10.0.3.10,10.0.3.50,12h --dhcp-option=3 --dhcp-option=6 --pid-file=$(TAP_DNSMASQ_PID)
 untap:
 	-[ -f $(TAP_DNSMASQ_PID) ] && sudo kill $$(cat $(TAP_DNSMASQ_PID)) && sudo rm -f $(TAP_DNSMASQ_PID)
 	-sudo ip link del tap0
+	-! sudo ufw status 2>/dev/null | grep -q "Status: active" || sudo ufw delete allow in on tap0
 
 # NET=tap: make run's guest is on tap0 instead of QEMU's user networking.
 ifeq ($(NET),tap)
