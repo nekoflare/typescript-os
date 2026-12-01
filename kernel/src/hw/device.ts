@@ -41,7 +41,7 @@ import { waitFor } from "./wait";
 import type { Irq, Resource } from "./resource";
 
 /** Where a device was found. */
-export type Bus = "root" | "acpi" | "pci" | "fdt" | "usb" | "ata";
+export type Bus = "root" | "acpi" | "pci" | "fdt" | "usb" | "ata" | "nvme";
 
 export type PciMatch = { vendor?: number; device?: number; classCode?: number; subclass?: number; progIf?: number };
 

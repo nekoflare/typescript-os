@@ -1,6 +1,6 @@
 // Block devices, whatever their driver: what file systems and partition
-// tables read and write, after Linux's gendisk. A disk driver (ATA, later
-// NVMe or virtio) adds a Disk for each disk it finds, with how to read and
+// tables read and write, after Linux's gendisk. A disk driver (ATA, NVMe,
+// later virtio) adds a Disk for each disk it finds, with how to read and
 // write sectors; partitions (partition.ts) are Disks too, viewing a range
 // of theirs. Everything else watches disks come and go with onDisk.
 //
@@ -271,13 +271,15 @@ function letters(n: number): string {
 
 /**
  * Adds a disk (from its driver, once it can read): `kind` "sd" names it
- * sda, sdb, ...; a kind ending in a digit's place ("sr", "ram", "nvme0n")
- * takes numbers instead: sr0, ram0.
+ * sda, sdb, ...; a kind ending in a digit's place ("sr", "ram") takes
+ * numbers instead: sr0, ram0. `number` is the number the driver says it is
+ * (an NVMe namespace's ID: nvme0n1), not the first one free.
  */
-export function addDisk(device: Device | null, kind: string, ops: DiskOps): Disk {
-  if (isDriverAgent()) return addRemote(device, kind, ops);
+export function addDisk(device: Device | null, kind: string, ops: DiskOps, number?: number): Disk {
+  if (isDriverAgent()) return addRemote(device, kind, ops, number);
   const name = (i: number): string => (kind === "sd" ? `sd${letters(i)}` : `${kind}${i}`);
-  let i = 0;
+  let i = number ?? 0;
+  if (number !== undefined && disks.some((d) => d.name === name(i))) throw new Error(`there is a disk ${name(i)} already`);
   while (disks.some((d) => d.name === name(i))) i++;
   return add(new Disk(name(i), device, ops));
 }
@@ -388,7 +390,7 @@ let lastRemote = 0;
 const remoteOps = new Map<number, DiskOps>();
 const remoteIds = new Map<Disk, number>();
 
-function addRemote(device: Device | null, kind: string, ops: DiskOps): Disk {
+function addRemote(device: Device | null, kind: string, ops: DiskOps, number: number | undefined): Disk {
   const id = ++lastRemote;
   const info: DiskInfo = {
     sectorSize: ops.sectorSize,
@@ -406,7 +408,7 @@ function addRemote(device: Device | null, kind: string, ops: DiskOps): Disk {
     stop: ops.stop !== undefined,
   };
   remoteOps.set(id, ops);
-  const name = askNow(0, "disk.add", [id, device !== null ? device.path() : null, kind, info]) as string;
+  const name = askNow(0, "disk.add", [id, device !== null ? device.path() : null, kind, info, number ?? null]) as string;
   const disk = new Disk(name, device, ops);
   remoteIds.set(disk, id);
   return disk;
@@ -441,7 +443,7 @@ function rethrow(name: string, lba: number, e: unknown): never {
   throw b;
 }
 
-handle("disk.add", (from, id: number, path: string | null, kind: string, info: DiskInfo) => {
+handle("disk.add", (from, id: number, path: string | null, kind: string, info: DiskInfo, number: number | null) => {
   let disk: Disk | null = null;
   const call = async (lba: number, f: () => Promise<unknown>): Promise<unknown> => {
     try {
@@ -459,7 +461,7 @@ handle("disk.add", (from, id: number, path: string | null, kind: string, info: D
     eject: info.eject ? async () => void (await call(-1, () => ask(from, "disk.eject", id))) : undefined,
     stop: info.stop ? async () => void (await call(-1, () => ask(from, "disk.stop", id))) : undefined,
   };
-  disk = addDisk(path !== null ? deviceAt(path) : null, kind, ops);
+  disk = addDisk(path !== null ? deviceAt(path) : null, kind, ops, number ?? undefined);
   fromAgents.set(`${from}:${id}`, disk);
   return disk.name;
 });

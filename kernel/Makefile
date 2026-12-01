@@ -551,8 +551,13 @@ $(B)/test.iso: Makefile
 	@mkdir -p $(dir $@)
 	printf '\001CD001\001' | dd of=$@ bs=2048 seek=16 status=none
 	truncate -s 1M $@
-QEMU_TEST_DISKS = $(QEMU_DISKS) $(call qemu_disk,0,$(B)/test.img) $(call qemu_disk,1,$(B)/test-disk.img,$(comma)serial=JSOS-SCRATCH) $(QEMU_TEST_CD)
+QEMU_TEST_DISKS = $(QEMU_DISKS) $(call qemu_disk,0,$(B)/test.img) $(QEMU_TEST_SCRATCH) $(QEMU_TEST_CD)
+QEMU_TEST_SCRATCH = $(call qemu_disk,1,$(B)/test-disk.img,$(comma)serial=JSOS-SCRATCH)
 ifeq ($(ARCH),x86_64)
+# On x86-64 the scratch disk is an NVMe controller's namespace (its serial is the controller's).
+ifeq ($(DISKS),ahci)
+QEMU_TEST_SCRATCH = -drive if=none,id=disk1,format=raw,file=$(B)/test-disk.img -device nvme,serial=JSOS-SCRATCH,drive=disk1
+endif
 QEMU_TEST_CD = -drive if=none,id=cd,format=raw,media=cdrom,readonly=on,file=$(B)/test.iso -device ide-cd,bus=ide.2,drive=cd
 endif
 
@@ -655,7 +660,8 @@ profile-view:
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
 test test-session perf: QEMU_CPU := host,model-id=TypeScriptOS test CPU
 test test-session perf: AUDIODEV = none
-QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_TEST_DISKS) $(QEMU_DISK_DEVICES) -fw_cfg name=opt/jsos/script,string=1
+# 1 GiB: three Image Viewers' agents on a 171-frame GIF, besides every driver's agent.
+QEMU_TEST = $(QEMU) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_TEST_DISKS) $(QEMU_DISK_DEVICES) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
 # The scripted session, and beside it (make -j) the host's tests of the

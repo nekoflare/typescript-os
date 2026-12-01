@@ -185,7 +185,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] ext2, left: no check of one that wasn't unmounted (a warning only: e2fsck is the host's); no journal (ext3's that needs replaying is refused), extents or other things of ext4's; extended attributes are kept and not understood; a directory's index is dropped when it's changed; new blocks are the first free ones after the file's last (nothing is set aside for files that grow together)
 - [ ] Next: ISO 9660 for sr0; Doom saves, and Minesweeper's best times
 - [ ] TRIM
-- [ ] NVMe and virtio-blk have no drivers, so a root there isn't found (`virt` machines boot from a USB stick)
+- [ ] virtio-blk has no driver, so a root there isn't found (`virt` machines boot from a USB stick)
+- [ ] NVMe, left: data is copied through a bounce buffer per command (128 KiB) rather than PRPs to the caller's memory; one I/O queue pair and one vector; no Dataset Management (TRIM); no asynchronous events (namespaces attached or changed, the SMART/health log's warnings); no APST or power states; namespaces with metadata or protection information, zoned ones and other command sets aren't driven; a timeout resets the whole controller (no Abort first); no hotplug; no quirks, and never run on real hardware, only QEMU's
 - [ ] USB storage, left: no quirks for devices that need them (Linux's unusual_devs); UAS has no task management (a command that times out resets the device) and has at most 32 commands under way; CBI, CB and UFI floppy drives, and what goes wrong on Bulk-Only (stalls, phase errors, hangs, port resets), were tried only against tools/usbtest.mjs's simulated devices, never on real ones
 - [ ] Drives on the desktop: no Eject or Format; one that's pulled out while something of it is open stays mounted until that's closed; nothing is said while one is being mounted
 

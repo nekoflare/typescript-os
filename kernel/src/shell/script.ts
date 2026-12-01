@@ -3,6 +3,7 @@
 // keyboard and mouse, finding things by testID, on the virtual clock, and
 // logs what it sees, so the serial output shows the shell works.
 import { allDevices, root } from "../hw/device";
+import { allDisks } from "../block/disk";
 import { setTimeout } from "../globals";
 import { keyInfo } from "../input";
 import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../react-fb";
@@ -17,6 +18,11 @@ const APP_IDS = APPS.map((a) => a.id);
 type Step = () => void;
 
 let pointer = { x: 0, y: 0 };
+
+/** The scratch disk's partition (make test's disk with the serial JSOS-SCRATCH): sdb1, or nvme0n1p1 on x86-64. */
+function scratch(): string {
+  return allDisks().find((d) => d.parent !== null && d.serial === "JSOS-SCRATCH")?.name ?? "sdb1";
+}
 
 function center(id: string): { x: number; y: number } | null {
   const r = findByTestId(id);
@@ -404,9 +410,9 @@ const STEPS: Step[] = [
   () => chord("AltLeft", "F4"),
   () => chord("AltLeft", "F4"),
   () => log("script", `image viewers closed: ${findByTestId("win-imageview") === null}`),
-  // What's on the other disk is mounted from its icon, on /mnt/sdb1.
-  () => log("script", `drives: ${["sda1", "sda2", "sdb1"].map((d) => `${d} ${textByTestId(`icon-drive-${d}`) ?? "-"}`).join(", ")}`),
-  () => doubleClick("icon-drive-sdb1"),
+  // What's on the other disk is mounted from its icon, on /mnt/ and its name.
+  () => log("script", `drives: ${["sda1", "sda2", scratch()].map((d) => `${d} ${textByTestId(`icon-drive-${d}`) ?? "-"}`).join(", ")}`),
+  () => doubleClick(`icon-drive-${scratch()}`),
   () => log("script", `drive: ${where("win-files")}`),
   () => click("win-files-close"),
   // Files: the terminal's are the system's...
@@ -538,19 +544,19 @@ const STEPS: Step[] = [
   () => type("lspci\n"),
   () => type("lsdev -v\n"),
   () => type("lsusb -v\n"),
-  // The disks on AHCI and their partitions.
+  // The disks (AHCI's and NVMe's) and their partitions.
   () => type("lsblk\n"),
   // The root is on one, and stays (make test looks, and runs e2fsck).
   () => type("echo kept on the root > /home/user/note.txt\n"),
   // The other's FAT32 partition is mounted: a long name, an 8.3 one, a move, an 8.3 alias, case.
   // (The session's end unmounts it; make test then runs fsck.fat on the image and reads the files back with mtools.)
   () => type("ls /mnt\n"),
-  () => type('mkdir "/mnt/sdb1/My Documents"\n'),
-  () => type('echo written by JSOS > "/mnt/sdb1/My Documents/A long file name.txt"\n'),
-  () => type("echo short > /mnt/sdb1/readme.txt\n"),
-  () => type('mv /mnt/sdb1/readme.txt "/mnt/sdb1/my documents/Read Me.txt"\n'),
-  () => type("ls /mnt/sdb1/MYDOCU~1\n"),
-  () => type('cat "/mnt/sdb1/MY DOCUMENTS/a long file name.TXT"\n'),
+  () => type(`mkdir "/mnt/${scratch()}/My Documents"\n`),
+  () => type(`echo written by JSOS > "/mnt/${scratch()}/My Documents/A long file name.txt"\n`),
+  () => type(`echo short > /mnt/${scratch()}/readme.txt\n`),
+  () => type(`mv /mnt/${scratch()}/readme.txt "/mnt/${scratch()}/my documents/Read Me.txt"\n`),
+  () => type(`ls /mnt/${scratch()}/MYDOCU~1\n`),
+  () => type(`cat "/mnt/${scratch()}/MY DOCUMENTS/a long file name.TXT"\n`),
   // The network: DHCP configured it before the desktop started.
   () => type("ipconfig /all\n"),
   // Sound: the HDA codec's output, idle (nothing has played).

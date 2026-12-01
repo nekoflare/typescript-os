@@ -13,6 +13,7 @@ import { hdaDriver } from "../hw/hda";
 import { pl061Driver } from "../hw/pl061";
 import { keyboardDriver, mouseDriver } from "../hw/ps2";
 import { ahciDriver } from "../block/ata/ahci";
+import { nvmeDriver } from "../block/nvme";
 import { xhciDriver } from "../usb/xhci";
 
 export function registerDrivers(): void {
@@ -24,4 +25,5 @@ export function registerDrivers(): void {
   registerAgentDrivers("gpio", () => new Worker(new URL("./gpio.ts", import.meta.url), { name: "gpio", driver: true }), [pl061Driver, gpioKeysDriver]);
   registerAgentDrivers("hda", () => new Worker(new URL("./hda.ts", import.meta.url), { name: "hda", driver: true }), [hdaDriver]);
   registerAgentDrivers("ahci", () => new Worker(new URL("./ahci.ts", import.meta.url), { name: "ahci", driver: true }), [ahciDriver]);
+  registerAgentDrivers("nvme", () => new Worker(new URL("./nvme.ts", import.meta.url), { name: "nvme", driver: true }), [nvmeDriver]);
 }

@@ -8,6 +8,6 @@
 
 ## Workflow
 
-- Commit when you finish a task, without being asked. One commit per task, so history stays easy to bisect. Run `cargo test` (in `compiler/`) first and make sure it passes.
+- Commit when you finish a task, without being asked. One commit per task, so history stays easy to bisect. Run the tests that what changed can affect first, and make sure they pass: `cargo test` (in `compiler/`) when the compiler or the runtime changed (it builds and runs every case kernel and test262); for the kernel alone (`kernel/src`, its platform C, its Makefile), `make test` (in `kernel/`) is enough. Don't run tests that can't be affected.
 - Commit directly to `master`; no feature branches.
 - Keep `TODO.md` up to date with anything missing, known bugs and open decisions. It's only that list: no decisions or directives, no descriptions of what there is, no finished items (take an item out when it's done).

@@ -11,10 +11,11 @@ PCI 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 PCI 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 PCI 00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
 PCI 00:04.0 Audio device: Intel 82801I (ICH9) HD Audio
+PCI 00:05.0 NVM controller: Red Hat (QEMU) QEMU NVM Express controller
 PCI 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 PCI 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 PCI 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
-aml: DSDT (8479 bytes of AML): 265 names, 72 methods, 42 devices, 0 _INI run, S5 sleep type 0/0
+aml: DSDT (8496 bytes of AML): 267 names, 72 methods, 43 devices, 0 _INI run, S5 sleep type 0/0
 interrupts: LAPIC 0 (version 0x14), IOAPIC 0 (24 pins)
 interrupts: self-IPI delivered and dispatched
 agents: the main program ran while a worker computed
@@ -25,11 +26,12 @@ agents: a worker's exception reached its creator: Uncaught Error: thrown on purp
 agents: terminated a worker stuck in a loop
 acpi events: SCI on ISA IRQ 9 (GSI 9), fixed power button, GPEs _E02 _E01
 bochs-display 00:01.0: 1280x800 at 0xfd000000, 16 MiB (the bootloader's)
-devices: 38 from ACPI, 8 PCI, 0 from the device tree; device tree: none
+devices: 39 from ACPI, 9 PCI, 0 from the device tree; device tree: none
 devices: /PCI0/00:01.0 (VGA compatible controller: QEMU Standard VGA (Bochs display)): bochs-display, 1280x800 at 0xfd000000, 16 MiB
 devices: /PCI0/00:02.0 (Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)): e1000, starting
 devices: /PCI0/00:03.0 (USB controller: Red Hat (QEMU) QEMU XHCI host controller): xhci, starting
 devices: /PCI0/00:04.0 (Audio device: Intel 82801I (ICH9) HD Audio): hda, starting
+devices: /PCI0/00:05.0 (NVM controller: Red Hat (QEMU) QEMU NVM Express controller): nvme, starting
 devices: /PCI0/00:1f.0/KBD (PNP0303): i8042, keyboard
 devices: /PCI0/00:1f.0/MOU (PNP0F13): i8042-mouse, mouse (wheel), vmmouse
 devices: /PCI0/00:1f.2 (SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller): ahci, starting
@@ -48,13 +50,13 @@ eth0: link up, 1000 Mb/s full duplex
 eth0: DHCP: 10.0.2.15/24, gateway 10.0.2.2, DNS 10.0.2.3, lease 86400 s (from 10.0.2.2)
 hda 00:04.0: HDA 1.0, 4 output streams, codec 0: QEMU hda-output (1af4:0012), MSI
 hw0: QEMU hda-output, Line Out (green jack)
+nvme0n1: NVMe QEMU NVMe Ctrl, 64 MiB (131072 sectors of 512 bytes), write cache, nvme0
+nvme0n1: MBR: nvme0n1p1 (62 MiB, FAT32 (LBA))
 sda: ATA QEMU HARDDISK, 321 MiB (657408 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 0
 sda: MBR: sda1 (256 MiB, EFI (FAT-12/16/32)), sda2 (64 MiB, Linux)
-sdb: ATA QEMU HARDDISK, 64 MiB (131072 sectors of 512 bytes), LBA48, UDMA/100, write cache on, TRIM, AHCI port 1
-sdb: MBR: sdb1 (62 MiB, FAT32 (LBA))
 sr0: ATAPI QEMU DVD-ROM, CD/DVD, a medium is in, AHCI port 2
 ram0: MBR: ram0p1 (1 MiB, FAT32 (LBA)), ram0p5 (993 KiB, Linux), ram0p6 (993 KiB, HPFS/NTFS/exFAT)
-sdb: wrote, flushed and read back 300 sectors (2 requests of at most 256)
+nvme0n1: wrote, flushed and read back 300 sectors (2 requests of at most 256)
 sr0: read the ISO 9660 volume descriptor
 block: partition tables read (MBR with logical partitions; GPT from its backup)
 block: cache: shared reads, write-back and read-ahead intact
@@ -293,11 +295,11 @@ wm: close catflare.gif - Image Viewer
 wm: close catflare.gif - Image Viewer
 wm: close catflare.gif - Image Viewer
 script: image viewers closed: true
-script: drives: sda1 TSOS_BOOT, sda2 -, sdb1 JSOS
-shell: opens /mnt/sdb1
-wm: open Files: /mnt/sdb1
+script: drives: sda1 TSOS_BOOT, sda2 -, nvme0n1p1 JSOS
+shell: opens /mnt/nvme0n1p1
+wm: open Files: /mnt/nvme0n1p1
 script: drive: 640x440 at 356,220
-wm: close sdb1
+wm: close nvme0n1p1
 wm: minimize Terminal
 wm: focus Terminal
 terminal: user@tsos:~$ whoami
@@ -313,7 +315,7 @@ terminal: devfs on /dev type devfs (rw,nosuid)
 terminal: fdescfs on /dev/fd type fdescfs (ro)
 terminal: tmpfs on /tmp type tmpfs (rw)
 terminal: tmpfs on /run type tmpfs (rw,nosuid)
-terminal: /dev/sdb1 on /mnt/sdb1 type vfat (rw,nosuid,nodev)
+terminal: /dev/nvme0n1p1 on /mnt/nvme0n1p1 type vfat (rw,nosuid,nodev)
 terminal: user@tsos:~$ mkdir /tmp/one
 terminal: $ mkdir /tmp/one
 terminal: user@tsos:~$ echo what the terminal wrote > /tmp/one/a.txt
@@ -418,6 +420,7 @@ terminal: 00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 terminal: 00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal: 00:03.0 USB controller: Red Hat (QEMU) QEMU XHCI host controller
 terminal: 00:04.0 Audio device: Intel 82801I (ICH9) HD Audio
+terminal: 00:05.0 NVM controller: Red Hat (QEMU) QEMU NVM Express controller
 terminal: 00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal: 00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
 terminal: 00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
@@ -429,7 +432,7 @@ terminal:   io 0xcf8 (8)
 terminal:   window io 0x0 (3320)
 terminal:   window io 0xd00 (62208)
 terminal:   window mem 0xa0000 (128 KiB)
-terminal:   window mem 0x30000000 (2048 MiB)
+terminal:   window mem 0x40000000 (1792 MiB)
 terminal:   window mem 0xc0000000 (1004 MiB)
 terminal:   window mem 0x100000000 (32768 MiB)
 terminal:   PRES Generic container [PNP0A06]
@@ -444,7 +447,7 @@ terminal:   00:00.0 Host bridge: Intel 82G33/G31/P35/P31 DRAM controller (Q35 ho
 terminal:   00:01.0 VGA compatible controller: QEMU Standard VGA (Bochs display)
 terminal:     driver: bochs-display (1280x800 at 0xfd000000, 16 MiB)
 terminal:     mem 0xfd000000 (16 MiB, prefetchable)
-terminal:     mem 0xfebdc000 (4 KiB)
+terminal:     mem 0xfebe0000 (4 KiB)
 terminal:   00:02.0 Ethernet controller: Intel 82574L Gigabit Ethernet (e1000e)
 terminal:     driver: e1000 (eth0, link 1000 Mb/s full duplex, MSI)
 terminal:     mem 0xfeb80000 (128 KiB)
@@ -472,6 +475,11 @@ terminal:   00:04.0 Audio device: Intel 82801I (ICH9) HD Audio
 terminal:     driver: hda (hw0, idle, MSI)
 terminal:     mem 0xfebd8000 (16 KiB)
 terminal:     GSI 20 (level, active high, shared)
+terminal:   00:05.0 NVM controller: Red Hat (QEMU) QEMU NVM Express controller
+terminal:     driver: nvme (NVMe 1.4, nvme0, 1 namespace, 16 commands at once, MSI-X)
+terminal:     mem 0xfebdc000 (16 KiB)
+terminal:     GSI 21 (level, active high, shared)
+terminal:     nvme0n1 QEMU NVMe Ctrl [nvme-namespace]
 terminal:   00:1f.0 ISA bridge: Intel 82801IB (ICH9) LPC interface
 terminal:     KBD PS/2 keyboard [PNP0303]
 terminal:       driver: i8042 (keyboard)
@@ -491,14 +499,12 @@ terminal:     RTC CMOS real-time clock [PNP0B00]
 terminal:       io 0x70 (8)
 terminal:       IRQ 8 (edge, active high)
 terminal:   00:1f.2 SATA controller: Intel 82801IR/IO/IH (ICH9R) SATA AHCI controller
-terminal:     driver: ahci (AHCI 1.0, 6 ports (3 in use), 64-bit DMA, MSI)
+terminal:     driver: ahci (AHCI 1.0, 6 ports (2 in use), 64-bit DMA, MSI)
 terminal:     io 0xc060 (32)
-terminal:     mem 0xfebdd000 (4 KiB)
+terminal:     mem 0xfebe1000 (4 KiB)
 terminal:     GSI 16 (level, active high, shared)
 terminal:     ata1 SATA port 0 (1.5 Gb/s)
 terminal:       ata1.00 QEMU HARDDISK [ata-disk]
-terminal:     ata2 SATA port 1 (1.5 Gb/s)
-terminal:       ata2.00 QEMU HARDDISK [ata-disk]
 terminal:     ata3 SATA port 2 (1.5 Gb/s)
 terminal:       ata3.00 QEMU DVD-ROM [atapi-cdrom]
 terminal:   00:1f.3 SMBus: Intel 82801I (ICH9) SMBus controller
@@ -576,31 +582,31 @@ terminal:     interface 0: Human Interface Device (boot mouse), 1 class descript
 terminal:       EP 1 IN interrupt, 4 bytes, interval 10
 terminal: user@tsos:/tmp/two$ lsblk
 terminal: $ lsblk
-terminal: NAME      SIZE RO TYPE DESCRIPTION
-terminal: sda    321 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
-terminal: |-sda1 256 MiB  0 part EFI (FAT-12/16/32), partition 1 of sda
-terminal: `-sda2  64 MiB  0 part Linux, partition 2 of sda
-terminal: sdb     64 MiB  0 disk ATA QEMU HARDDISK, AHCI port 1
-terminal: `-sdb1  62 MiB  0 part FAT32 (LBA), partition 1 of sdb
-terminal: sr0      1 MiB  1 rom  ATAPI QEMU DVD-ROM, AHCI port 2
+terminal: NAME           SIZE RO TYPE DESCRIPTION
+terminal: nvme0n1      64 MiB  0 disk NVMe QEMU NVMe Ctrl, nvme0 namespace 1
+terminal: `-nvme0n1p1  62 MiB  0 part FAT32 (LBA), partition 1 of nvme0n1
+terminal: sda         321 MiB  0 disk ATA QEMU HARDDISK, AHCI port 0
+terminal: |-sda1      256 MiB  0 part EFI (FAT-12/16/32), partition 1 of sda
+terminal: `-sda2       64 MiB  0 part Linux, partition 2 of sda
+terminal: sr0           1 MiB  1 rom  ATAPI QEMU DVD-ROM, AHCI port 2
 terminal: user@tsos:/tmp/two$ echo kept on the root > /home/user/note.txt
 terminal: $ echo kept on the root > /home/user/note.txt
 terminal: user@tsos:/tmp/two$ ls /mnt
 terminal: $ ls /mnt
-terminal: sdb1/
-terminal: user@tsos:/tmp/two$ mkdir "/mnt/sdb1/My Documents"
-terminal: $ mkdir "/mnt/sdb1/My Documents"
-terminal: user@tsos:/tmp/two$ echo written by JSOS > "/mnt/sdb1/My Documents/A long file name.txt"
-terminal: $ echo written by JSOS > "/mnt/sdb1/My Documents/A long file name.txt"
-terminal: user@tsos:/tmp/two$ echo short > /mnt/sdb1/readme.txt
-terminal: $ echo short > /mnt/sdb1/readme.txt
-terminal: user@tsos:/tmp/two$ mv /mnt/sdb1/readme.txt "/mnt/sdb1/my documents/Read Me.txt"
-terminal: $ mv /mnt/sdb1/readme.txt "/mnt/sdb1/my documents/Read Me.txt"
-terminal: user@tsos:/tmp/two$ ls /mnt/sdb1/MYDOCU~1
-terminal: $ ls /mnt/sdb1/MYDOCU~1
+terminal: nvme0n1p1/
+terminal: user@tsos:/tmp/two$ mkdir "/mnt/nvme0n1p1/My Documents"
+terminal: $ mkdir "/mnt/nvme0n1p1/My Documents"
+terminal: user@tsos:/tmp/two$ echo written by JSOS > "/mnt/nvme0n1p1/My Documents/A long file name.txt"
+terminal: $ echo written by JSOS > "/mnt/nvme0n1p1/My Documents/A long file name.txt"
+terminal: user@tsos:/tmp/two$ echo short > /mnt/nvme0n1p1/readme.txt
+terminal: $ echo short > /mnt/nvme0n1p1/readme.txt
+terminal: user@tsos:/tmp/two$ mv /mnt/nvme0n1p1/readme.txt "/mnt/nvme0n1p1/my documents/Read Me.txt"
+terminal: $ mv /mnt/nvme0n1p1/readme.txt "/mnt/nvme0n1p1/my documents/Read Me.txt"
+terminal: user@tsos:/tmp/two$ ls /mnt/nvme0n1p1/MYDOCU~1
+terminal: $ ls /mnt/nvme0n1p1/MYDOCU~1
 terminal: A long file name.txt  Read Me.txt
-terminal: user@tsos:/tmp/two$ cat "/mnt/sdb1/MY DOCUMENTS/a long file name.TXT"
-terminal: $ cat "/mnt/sdb1/MY DOCUMENTS/a long file name.TXT"
+terminal: user@tsos:/tmp/two$ cat "/mnt/nvme0n1p1/MY DOCUMENTS/a long file name.TXT"
+terminal: $ cat "/mnt/nvme0n1p1/MY DOCUMENTS/a long file name.TXT"
 terminal: written by JSOS
 terminal: user@tsos:/tmp/two$ ipconfig /all
 terminal: $ ipconfig /all

@@ -78,7 +78,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Storage is TypeScript throughout; host tools (`mkfs.fat`, `mtools`, `mke2fs`, `sfdisk`, `fsck.fat`, `e2fsck`) only make and check images.
 - What's booted is a disk image, by BIOS and by UEFI, as Limine's own templates make them: an MBR, a FAT partition with Limine and the kernel, and the root, an ext2 partition, which `root=` on the command line names. The system runs from it: no ISO, no initramfs.
 - Disk drivers are their own agents'; the block layer (caches, partitions) is agent 0's, and reaches them by messages. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices.
-- Disks are `sda`, `sdb`, ..., optical drives `sr0`, partitions `sda1`; to come, `nvme0n1` and `vda`.
+- Disks are `sda`, `sdb`, ..., optical drives `sr0`, NVMe namespaces `nvme0n1`, partitions `sda1` and `nvme0n1p1`; to come, `vda`.
 - Nothing but the root is mounted by itself. What else there is on the disks shows on the desktop of who's logged on: a double click mounts it, with their permissions.
 
 ## Filesystem
