@@ -25,6 +25,7 @@
 #   make test     boot it headless and compare the serial output with test.expected
 #   make posix    tests/posix: a kernel that runs programs, and what they print in build/posix/serial
 #   make posix-amd  the same on an x86-64 CPU that has no sysenter (build/posix/serial-amd)
+#   make usbtest  the USB core, hubs, HID and storage on the host, against simulated devices
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
 #                 exit status (compiler/tests/boot.rs compares them with the host's)
@@ -182,7 +183,7 @@ OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp tap untap image run-image test-image test perf cases posix posix-amd clean fstest FORCE
+.PHONY: all run new-image serve-media serve-ftp tap untap image run-image test-image test perf cases posix posix-amd clean fstest usbtest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -526,6 +527,11 @@ ifeq ($(ARCH),x86_64)
 QEMU_TEST_CD = -drive if=none,id=cd,format=raw,media=cdrom,readonly=on,file=$(B)/test.iso -device ide-cd,bus=ide.2,drive=cd
 endif
 
+# The USB core, hubs, HID and storage on the host, against simulated devices
+# (hubs of every speed, digitizers, floppies on CBI, sticks that misbehave): -v prints all.
+usbtest:
+	node tools/usbtest.mjs $(if $(V),-v)
+
 # The filesystem drivers on the host: random operations against a model on FAT12,
 # 16 and 32 and ext2 images, fsck.fat or e2fsck after each (SEED=n OPS=n; needs mtools too).
 fstest:
@@ -599,6 +605,8 @@ test: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/Read Me.txt" | grep -qx "short"
 	@# The filesystem drivers on the host, briefly (make fstest for more).
 	node tools/fstest.mjs 1 500 > $(B)/fstest.txt || { cat $(B)/fstest.txt; exit 1; }
+	@# The USB core and class drivers on the host, against simulated devices.
+	node tools/usbtest.mjs > $(B)/usbtest.txt || { cat $(B)/usbtest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
 perf: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)

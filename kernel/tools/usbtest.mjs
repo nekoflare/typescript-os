@@ -1,0 +1,1308 @@
+// The USB core and class drivers on the host, against devices simulated
+// here: what QEMU can't be (high speed and SuperSpeed hubs, a TT per port,
+// over-currents, devices that fail to enumerate or draw too much, pens,
+// touchscreens and touchpads, media keys, USB floppy drives on CBI) and
+// what it won't do wrong (Bulk-Only devices that stall, lose their phase,
+// stop answering). The host controller (xHCI's place) is a fake one that
+// hands transfers to the simulated devices; the core (usb/core.ts), the hub,
+// HID and storage drivers, the device tree and the block layer are the
+// kernel's own, bundled by esbuild with jsos:intrinsics, hw/wait, hw/link,
+// hw/inputdev and hw/events replaced by what's here. Time runs ten times
+// as fast as it says.
+//
+//   node tools/usbtest.mjs [-v]     (from kernel/; -v prints what the kernel prints)
+import esbuild from "esbuild";
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+const VERBOSE = process.argv.includes("-v");
+const SPEED = 10;
+globalThis.__usbtest = { log: [], input: [], power: [], leds: null, verbose: VERBOSE, options: {} };
+
+const shims = {
+  name: "shims",
+  setup(b) {
+    b.onResolve({ filter: /^jsos:intrinsics$/ }, () => ({ path: "intrinsics", namespace: "shim" }));
+    b.onResolve({ filter: /(^|\/)(wait|link|io|irq|pci|resource|inputdev|events|aml|fdt|dma|msi)$/ }, (a) => {
+      const m = /\/src\/hw\/(\w+)$/.exec(path.resolve(a.resolveDir, a.path));
+      return m ? { path: m[1], namespace: "shim" } : undefined;
+    });
+    const T = "globalThis.__usbtest";
+    const contents = {
+      intrinsics: `
+        export const print = (s) => { ${T}.log.push(s); if (${T}.verbose) console.log("  | " + s); };
+        export const timeNow = () => performance.now() * ${SPEED};
+        export const wallClock = () => Date.now();
+        export const machineInfo = () => ({ memory: 1 << 30 });
+        export const bootOption = (n) => ${T}.options[n];`,
+      wait: `
+        export const sleep = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms) / ${SPEED}));
+        export function timer(ms) {
+          let h; const done = new Promise((r) => { h = setTimeout(r, Math.max(0, ms) / ${SPEED}); });
+          return { done, cancel: () => clearTimeout(h) };
+        }
+        export const waitFor = () => { throw new Error("waitFor on the host"); };`,
+      link: `
+        export const handlers = new Map();
+        export const isDriverAgent = () => false;
+        export const handle = (name, f) => void handlers.set(name, f);
+        export const tell = () => false;
+        export const tellDriverAgents = () => {};
+        export const ask = () => Promise.reject(new Error("no agents here"));
+        export const askNow = () => { throw new Error("no agents here"); };
+        export const askDriverAgents = (name, args) => [handlers.get(name)(1, ...args)];`,
+      io: `
+        export function hex(v, n = 0) { let s = v.toString(16); while (s.length < n) s = "0" + s; return "0x" + s; }
+        export class Phys {}
+        const no = () => { throw new Error("no ports here"); };
+        export const inb = no, inw = no, inl = no, outb = no, outw = no, outl = no;`,
+      irq: `export const requestIrq = () => { throw new Error("no interrupts here"); }; export const interruptsRunning = () => false;`,
+      pci: `
+        export const COMMAND_IO = 1, COMMAND_MEMORY = 2, COMMAND_BUS_MASTER = 4, COMMAND_INTX_DISABLE = 0x400;
+        export const pciBar = () => null; export const pciCommand = () => 0;`,
+      resource: `export const describeResource = () => "";`,
+      inputdev: `
+        export const emitInput = (events) => void ${T}.input.push(...events);
+        export const watchLeds = (f) => { ${T}.leds = f; f({ numLock: true, capsLock: false, scrollLock: false }); return () => { ${T}.leds = null; }; };`,
+      events: `export const powerButton = (how) => void ${T}.power.push(how);`,
+      aml: ``,
+      fdt: ``,
+      msi: `export const pciVectors = () => { throw new Error("no MSIs here"); }; export const describeVectors = () => "";`,
+      // DMA memory: plain memory, at made-up physical addresses (a page apart, from 1 MiB).
+      dma: `
+        let next = 0x100000;
+        export class DmaBuffer {
+          constructor(u8, phys) { this.u8 = u8; this.u32 = new Uint32Array(u8.buffer, u8.byteOffset, u8.length >>> 2); this.phys = phys; }
+          get size() { return this.u8.length; }
+          slice(off, n) { return new DmaBuffer(new Uint8Array(this.u8.buffer, this.u8.byteOffset + off, n), this.phys + off); }
+          r32(o) { return this.u32[o >>> 2]; } w32(o, v) { this.u32[o >>> 2] = v; }
+          r64(o) { return this.u32[(o >>> 2) + 1] * 4294967296 + this.u32[o >>> 2]; }
+          w64(o, v) { this.u32[o >>> 2] = v % 4294967296; this.u32[(o >>> 2) + 1] = Math.floor(v / 4294967296); }
+          clear() { this.u8.fill(0); }
+        }
+        export const dmaPages = (bytes) => { const n = Math.ceil(bytes / 4096) * 4096; const b = new DmaBuffer(new Uint8Array(n), next); next += n; return b; };
+        export const dmaChunk = (bytes) => dmaPages(bytes);
+        export const dmaBarrier = () => {};
+        export const memory = () => next;`,
+    };
+    b.onLoad({ filter: /.*/, namespace: "shim" }, (a) => ({ contents: contents[a.path], loader: "js" }));
+  },
+};
+
+const entry = `
+  export { usbAddHost, usbDevices, lsusb } from "./src/usb/core";
+  export { hubDriver } from "./src/usb/hub";
+  export { hidDriver } from "./src/usb/hid";
+  export { storageDriver } from "./src/usb/storage";
+  export { UsbError } from "./src/usb/hcd";
+  export { Device, root, addDevice, registerDriver, bindDrivers, allDevices } from "./src/hw/device";
+  export { allDisks, findDisk } from "./src/block/disk";
+  export { parseReportDescriptor } from "./src/usb/hidreport";
+  export { ProducerRing } from "./src/usb/xhci";
+`;
+const out = path.join(os.tmpdir(), `jsos-usbtest-${process.pid}.mjs`);
+await esbuild.build({
+  stdin: { contents: entry, resolveDir: process.cwd(), loader: "ts" },
+  bundle: true,
+  format: "esm",
+  platform: "node",
+  define: { __JSOS_ARCH__: '"x86_64"' },
+  outfile: out,
+  plugins: [shims],
+  logLevel: "error",
+});
+const k = await import(out);
+fs.unlinkSync(out);
+const T = globalThis.__usbtest;
+
+// ---------------------------------------------------------------- checks
+
+let failures = 0;
+let checks = 0;
+function check(what, ok, detail = "") {
+  checks++;
+  if (ok) {
+    if (VERBOSE) console.log(`ok   ${what}`);
+    return;
+  }
+  failures++;
+  console.log(`FAIL ${what}${detail ? `: ${detail}` : ""}`);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms / SPEED));
+/** Waits (kernel time) until `f()` holds, or `ms` passes: whether it did. */
+async function until(f, ms = 3000) {
+  for (let t = 0; t < ms; t += 10) {
+    if (f()) return true;
+    await sleep(10);
+  }
+  return f();
+}
+const logged = (re) => T.log.some((l) => re.test(l));
+const node = (name) => k.allDevices().find((d) => d.name === name) ?? null;
+const device = (name) => k.usbDevices().find((d) => d.name === name) ?? null;
+
+// ---------------------------------------------------------------- descriptors
+
+const le16 = (v) => [v & 0xff, (v >> 8) & 0xff];
+const bytes = (...parts) => Uint8Array.from(parts.flat(Infinity));
+
+function deviceDescriptor(o) {
+  return bytes(18, 1, le16(o.usb ?? 0x200), o.cls ?? 0, o.sub ?? 0, o.proto ?? 0, o.mps0 ?? 64, le16(o.vid ?? 0x1234), le16(o.pid ?? 0x5678), le16(o.release ?? 0x100), 1, 2, o.serial === false ? 0 : 3, o.configs?.length ?? 1);
+}
+function endpoint(e) {
+  const d = [7, 5, e.addr, e.type, le16(e.mps ?? 64), e.interval ?? 0];
+  if (e.companion) d.push(6, 0x30, e.burst ?? 0, e.streams ?? 0, 0, 0);
+  return [d, ...(e.extra ?? [])];
+}
+function configuration(c, value) {
+  const body = [];
+  for (const i of c.interfaces) {
+    body.push([9, 4, i.number ?? 0, i.alt ?? 0, i.endpoints.length, i.cls, i.sub ?? 0, i.proto ?? 0, 0], ...(i.extra ?? []));
+    for (const e of i.endpoints) body.push(endpoint(e));
+  }
+  const flat = body.flat(Infinity);
+  const n = new Set(c.interfaces.map((i) => i.number ?? 0)).size;
+  return bytes(9, 2, le16(9 + flat.length), n, value, 0, c.attributes ?? 0x80, (c.maxPower ?? 100) / (c.superSpeed ? 8 : 2), flat);
+}
+function stringDescriptor(s) {
+  const out = [2 + s.length * 2, 3];
+  for (const ch of s) out.push(...le16(ch.charCodeAt(0)));
+  return bytes(out);
+}
+
+// HID report descriptor items: main, global and local, the value in as few bytes as it fits.
+function item(prefix, v = null) {
+  if (v === null) return [prefix];
+  const size = v >= -128 && v <= 255 && !(v > 127 && (prefix & 0xfc) === 0x14) ? 1 : v >= -32768 && v <= 65535 ? 2 : 4;
+  const code = size === 4 ? 3 : size;
+  const out = [prefix | code];
+  for (let i = 0; i < size; i++) out.push((v >> (8 * i)) & 0xff);
+  return out;
+}
+const H = {
+  page: (v) => item(0x04, v),
+  min: (v) => item(0x14, v),
+  max: (v) => item(0x24, v),
+  size: (v) => item(0x74, v),
+  id: (v) => item(0x84, v),
+  count: (v) => item(0x94, v),
+  usage: (v) => item(0x08, v),
+  umin: (v) => item(0x18, v),
+  umax: (v) => item(0x28, v),
+  input: (v) => item(0x80, v),
+  output: (v) => item(0x90, v),
+  feature: (v) => item(0xb0, v),
+  collection: (v) => item(0xa0, v),
+  end: () => [0xc0],
+};
+const DATA_VAR = 0x02;
+const DATA_VAR_REL = 0x06;
+const DATA_ARRAY = 0x00;
+const CONST = 0x01;
+
+// ---------------------------------------------------------------- simulated devices
+
+const stall = () => new k.UsbError("stall", "stall");
+
+/** A device: its descriptors, the standard requests; classes add theirs. */
+class Model {
+  constructor(o) {
+    this.o = o;
+    this.speed = o.speed ?? "high";
+    this.desc = deviceDescriptor(o);
+    this.configs = (o.configs ?? [o.config]).map((c, i) => configuration({ ...c, superSpeed: this.speed === "super" }, i + 1));
+    this.strings = ["", o.manufacturer ?? "Test", o.product ?? "Device", o.serialNumber ?? "SN1"];
+    this.config = 0;
+    this.alts = new Map();
+    this.requests = [];
+    this.failEnumerations = o.failEnumerations ?? 0;
+    this.selfPowered = o.selfPowered ?? false;
+  }
+  /** Reset: back at address 0, unconfigured. */
+  reset() {
+    this.config = 0;
+    this.alts.clear();
+  }
+  async control(s, data) {
+    this.requests.push({ ...s, data });
+    if ((s.requestType & 0x60) !== 0) return this.classRequest(s, data);
+    switch (s.request) {
+      case 6: {
+        const type = s.value >> 8;
+        const index = s.value & 0xff;
+        let d;
+        if (type === 1) {
+          if (this.failEnumerations > 0 && s.length === 18) {
+            this.failEnumerations--;
+            throw new k.UsbError("transaction", "USB transaction error");
+          }
+          d = this.desc;
+        } else if (type === 2) d = this.configs[index];
+        else if (type === 3) d = index === 0 ? bytes(4, 3, le16(0x409)) : this.strings[index] !== undefined ? stringDescriptor(this.strings[index]) : null;
+        else d = this.descriptor(type, index, s);
+        if (d === null || d === undefined) throw stall();
+        return d.slice(0, s.length);
+      }
+      case 9:
+        this.config = s.value;
+        this.alts.clear();
+        return new Uint8Array(0);
+      case 11: {
+        const ok = this.configs[this.config - 1] !== undefined && this.hasAlt(s.index, s.value);
+        if (!ok) throw stall();
+        this.alts.set(s.index, s.value);
+        return new Uint8Array(0);
+      }
+      case 0:
+        return bytes(this.selfPowered ? 1 : 0, 0);
+      case 1:
+      case 3:
+        return new Uint8Array(0);
+    }
+    throw stall();
+  }
+  hasAlt(iface, alt) {
+    return (this.o.configs ?? [this.o.config])[this.config - 1].interfaces.some((i) => (i.number ?? 0) === iface && (i.alt ?? 0) === alt);
+  }
+  descriptor() {
+    return null;
+  }
+  async classRequest() {
+    throw stall();
+  }
+  async transfer() {
+    throw stall();
+  }
+}
+
+/** Something to wait on: interrupt IN reports, as they're given. */
+class Queue {
+  constructor() {
+    this.items = [];
+    this.waiters = [];
+  }
+  push(x) {
+    const w = this.waiters.shift();
+    if (w) w(x);
+    else this.items.push(x);
+  }
+  take() {
+    if (this.items.length) return Promise.resolve(this.items.shift());
+    return new Promise((r) => this.waiters.push(r));
+  }
+}
+
+// Hubs.
+const HUB_DESC = 0x29;
+const SS_HUB_DESC = 0x2a;
+
+class HubModel extends Model {
+  constructor(o) {
+    const ss = o.speed === "super";
+    const multi = o.multiTT === true;
+    const intr = { addr: 0x81, type: 3, mps: 2, interval: ss ? 8 : 12, companion: ss };
+    const interfaces = [{ number: 0, alt: 0, cls: 9, sub: 0, proto: o.speed === "high" ? 1 : 0, endpoints: [intr] }];
+    if (multi) interfaces.push({ number: 0, alt: 1, cls: 9, sub: 0, proto: 2, endpoints: [intr] });
+    super({ ...o, usb: ss ? 0x300 : 0x200, cls: 9, proto: ss ? 3 : multi ? 2 : o.speed === "high" ? 1 : 0, mps0: ss ? 9 : 64, config: { interfaces, attributes: o.selfPowered ? 0xc0 : 0x80, maxPower: ss ? 96 : 100 } });
+    this.ss = ss;
+    this.n = o.ports ?? 4;
+    this.ports = [];
+    for (let p = 0; p <= this.n; p++) this.ports.push({ child: null, status: 0, change: 0, indicator: 0, stuck: false });
+    this.changes = new Queue();
+    this.pending = 0;
+    this.depth = -1;
+  }
+  powerBit() {
+    return this.ss ? 1 << 9 : 1 << 8;
+  }
+  plug(p, child, { stuck = false } = {}) {
+    const port = this.ports[p];
+    port.child = child;
+    port.stuck = stuck;
+    if (port.status & this.powerBit()) {
+      port.status |= 1;
+      if (this.ss) port.status = (port.status & ~(0xf << 5)) | ((stuck ? 6 : 0) << 5);
+      port.change |= 1;
+      this.notify(p);
+    }
+  }
+  unplug(p) {
+    const port = this.ports[p];
+    port.child = null;
+    port.status &= ~(1 | 2 | 4);
+    port.change |= 1;
+    this.notify(p);
+  }
+  overCurrent(p, on) {
+    const port = this.ports[p];
+    if (on) {
+      port.status = (port.status | 8) & ~(this.powerBit() | 1 | 2);
+    } else port.status &= ~8;
+    port.change |= 8;
+    this.notify(p);
+  }
+  notify(p) {
+    this.pending |= 1 << p;
+    if (this.changes.waiters.length) {
+      const bits = this.pending;
+      this.pending = 0;
+      this.changes.push(bits);
+    }
+  }
+  descriptor() {
+    return null;
+  }
+  async classRequest(s, data) {
+    const recipient = s.requestType & 0x1f;
+    const port = this.ports[s.index & 0xff];
+    if (s.request === 6 && recipient === 0) {
+      const type = s.value >> 8;
+      if (type !== (this.ss ? SS_HUB_DESC : HUB_DESC)) throw stall();
+      const chars = (this.o.indicators ? 0x80 : 0) | 0x01; // individual power switching
+      const d = this.ss ? bytes(12, SS_HUB_DESC, this.n, le16(chars), 50, 0, 0, 0, 0, 0, 0) : bytes(9, HUB_DESC, this.n, le16(chars), 50, 0, 0, 0xff);
+      return d.slice(0, s.length);
+    }
+    if (s.request === 12) {
+      this.depth = s.value;
+      return new Uint8Array(0);
+    }
+    if (s.request === 0 && recipient === 0) return bytes(0, 0, 0, 0);
+    if (s.request === 0 && recipient === 3) {
+      if (port === undefined) throw stall();
+      return bytes(le16(port.status), le16(port.change)).slice(0, s.length);
+    }
+    if ((s.request === 3 || s.request === 1) && recipient === 3) return this.feature(s.request === 3, s.value, s.index & 0xff, s.index >> 8);
+    throw stall();
+  }
+  async feature(set, f, p, selector) {
+    const port = this.ports[p];
+    if (port === undefined) throw stall();
+    if (!set && f >= 16) {
+      // Change bits.
+      const bit = { 16: 0, 17: 1, 18: 2, 19: 3, 20: 4, 29: 5, 25: 6, 26: 7 }[f];
+      port.change &= ~(1 << bit);
+      return new Uint8Array(0);
+    }
+    if (f === 8) {
+      if (set) {
+        port.status |= this.powerBit();
+        if (port.child) {
+          port.status |= 1;
+          if (this.ss) port.status = (port.status & ~(0xf << 5)) | ((port.stuck ? 6 : 0) << 5);
+          port.change |= 1;
+        }
+        if (port.child) setTimeout(() => this.notify(p), 1);
+      } else port.status &= ~(this.powerBit() | 1 | 2);
+      return new Uint8Array(0);
+    }
+    if (f === 4 || f === 28) {
+      if (!set || !port.child) return new Uint8Array(0);
+      const warm = f === 28;
+      port.status |= 16;
+      this.requests.push({ reset: p, warm });
+      setTimeout(() => {
+        port.status &= ~16;
+        if (this.ss && port.stuck && !warm) {
+          port.change |= 1 << 4;
+          this.notify(p);
+          return;
+        }
+        port.stuck = false;
+        port.status |= 2;
+        if (this.ss) port.status &= ~(0xf << 5);
+        else {
+          port.status &= ~((1 << 9) | (1 << 10));
+          if (port.child.speed === "low") port.status |= 1 << 9;
+          if (port.child.speed === "high") port.status |= 1 << 10;
+        }
+        port.change |= warm ? 1 << 5 : 1 << 4;
+        port.child.reset();
+        this.notify(p);
+      }, 2);
+      return new Uint8Array(0);
+    }
+    if (f === 2) {
+      if (set) port.status |= 4;
+      else {
+        port.status &= ~4;
+        port.change |= 4;
+      }
+      return new Uint8Array(0);
+    }
+    if (f === 5 && set) {
+      port.status = (port.status & ~(0xf << 5)) | (selector << 5);
+      if (selector === 4) port.status &= ~2;
+      return new Uint8Array(0);
+    }
+    if (f === 1 && !set) {
+      port.status &= ~2;
+      return new Uint8Array(0);
+    }
+    if (f === 22 && set) {
+      port.indicator = selector;
+      return new Uint8Array(0);
+    }
+    throw stall();
+  }
+  async transfer(ep, length) {
+    if (ep !== 0x81) throw stall();
+    let bits = this.pending;
+    if (bits === 0) bits = await this.changes.take();
+    else this.pending = 0;
+    const out = new Uint8Array(Math.max(1, Math.ceil((this.n + 1) / 8)));
+    for (let p = 0; p <= this.n; p++) if (bits & (1 << p)) out[p >> 3] |= 1 << (p & 7);
+    return out.slice(0, length);
+  }
+}
+
+// HID devices.
+class HidModel extends Model {
+  constructor(o) {
+    const hidDesc = [9, 0x21, 0x11, 0x01, 0, 1, 0x22, le16(o.report.flat(Infinity).length)];
+    super({ ...o, config: { interfaces: [{ number: 0, alt: 0, cls: 3, sub: o.boot ? 1 : 0, proto: o.boot ?? 0, extra: [hidDesc], endpoints: [{ addr: 0x81, type: 3, mps: 64, interval: 4 }] }], attributes: 0xa0 } });
+    this.report = Uint8Array.from(o.report.flat(Infinity));
+    this.reports = new Queue();
+    this.sets = [];
+  }
+  descriptor(type, index, s) {
+    if (type === 0x22) {
+      if (this.o.noReportDescriptor) throw stall();
+      return this.report;
+    }
+    return null;
+  }
+  async classRequest(s, data) {
+    if (s.request === 0x0a || s.request === 0x0b || s.request === 0x09) {
+      this.sets.push({ request: s.request, value: s.value, data: data ? Uint8Array.from(data) : null });
+      return new Uint8Array(0);
+    }
+    throw stall();
+  }
+  async transfer(ep) {
+    if (ep !== 0x81) throw stall();
+    return this.reports.take();
+  }
+  send(...b) {
+    this.reports.push(Uint8Array.from(b.flat(Infinity)));
+  }
+}
+
+// A USB floppy drive: CBI with UFI commands, 1.44 MB.
+class FloppyModel extends Model {
+  constructor(o = {}) {
+    super({ ...o, speed: "full", config: { interfaces: [{ number: 0, alt: 0, cls: 8, sub: 4, proto: 0, endpoints: [{ addr: 0x81, type: 2, mps: 64 }, { addr: 0x02, type: 2, mps: 64 }, { addr: 0x83, type: 3, mps: 2, interval: 32 }] }] } });
+    this.media = new Uint8Array(2880 * 512);
+    for (let i = 0; i < this.media.length; i++) this.media[i] = (i * 7) & 0xff;
+    this.sense = [6, 0x28, 0]; // a medium changed, at first
+    this.command = null;
+    this.commands = [];
+  }
+  setSense(key, asc, ascq = 0) {
+    this.sense = [key, asc, ascq];
+  }
+  async classRequest(s, data) {
+    if (s.request !== 0 || data === undefined) throw stall();
+    if (data.length !== 12) throw stall();
+    const c = Uint8Array.from(data);
+    this.commands.push(c[0]);
+    const lba = (c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5];
+    const count = (c[7] << 8) | c[8];
+    this.status = [0, 0];
+    this.data = null;
+    this.out = null;
+    const fail = (key, asc) => {
+      this.setSense(key, asc);
+      this.status = [asc, 0];
+    };
+    switch (c[0]) {
+      case 0x00:
+        if (this.sense[0] === 6) this.status = [this.sense[1], 0];
+        else this.setSense(0, 0);
+        break;
+      case 0x03:
+        this.data = bytes(0x70, 0, this.sense[0], 0, 0, 0, 0, 10, 0, 0, 0, 0, this.sense[1], this.sense[2], 0, 0, 0, 0);
+        this.setSense(0, 0);
+        break;
+      case 0x12:
+        this.data = bytes(0, 0x80, 0, 1, 31, 0, 0, 0, [..."TEAC    "].map((x) => x.charCodeAt(0)), [..."FD-05PUB        "].map((x) => x.charCodeAt(0)), [..."1026"].map((x) => x.charCodeAt(0)));
+        break;
+      case 0x25:
+        this.data = bytes(0, 0, 0x0b, 0x3f, 0, 0, 2, 0);
+        break;
+      case 0x28:
+        this.data = this.media.slice(lba * 512, (lba + count) * 512);
+        break;
+      case 0x2a:
+        this.out = { lba, length: count * 512 };
+        break;
+      case 0x5a:
+        this.data = bytes(0, 6, 0x1e, this.o.writeProtected ? 0x80 : 0, 0, 0, 0, 0);
+        break;
+      case 0x1b:
+      case 0x1e:
+        break;
+      default:
+        fail(5, 0x20); // invalid command operation code
+    }
+    return new Uint8Array(0);
+  }
+  async transfer(ep, data) {
+    if (ep === 0x81) {
+      if (this.data === null) throw stall();
+      const d = this.data.slice(0, data);
+      this.data = null;
+      return d;
+    }
+    if (ep === 0x02) {
+      if (this.out === null) throw stall();
+      this.media.set(data.subarray(0, this.out.length), this.out.lba * 512);
+      this.out = null;
+      return new Uint8Array(0);
+    }
+    if (ep === 0x83) return bytes(this.status);
+    throw stall();
+  }
+}
+
+// A stick on Bulk-Only, with faults to inject.
+class StickModel extends Model {
+  constructor(o = {}) {
+    super({ ...o, config: { interfaces: [{ number: 0, alt: 0, cls: 8, sub: 6, proto: 0x50, endpoints: [{ addr: 0x81, type: 2, mps: 512 }, { addr: 0x02, type: 2, mps: 512 }] }], maxPower: o.maxPower ?? 200 } });
+    this.blocks = o.blocks ?? 2048;
+    this.media = new Uint8Array(this.blocks * 512);
+    this.faults = [];
+    this.resets = 0;
+    this.csw = null;
+    this.halted = new Set();
+    this.inFlight = null;
+    this.commands = [];
+  }
+  reset() {
+    super.reset();
+    this.csw = null;
+    this.halted.clear();
+    this.data = null;
+    this.out = null;
+  }
+  async classRequest(s) {
+    if (s.request === 0xfe) return bytes(0);
+    if (s.request === 0xff) {
+      if (this.o.deafToResets) throw stall();
+      this.resets++;
+      this.csw = null;
+      this.data = null;
+      this.out = null;
+      return new Uint8Array(0);
+    }
+    throw stall();
+  }
+  async control(s, data) {
+    // CLEAR_FEATURE(ENDPOINT_HALT).
+    if (s.requestType === 2 && s.request === 1) this.halted.delete(s.index);
+    return super.control(s, data);
+  }
+  cbw(b) {
+    const v = new DataView(b.buffer, b.byteOffset);
+    const tag = v.getUint32(4, true);
+    const length = v.getUint32(8, true);
+    const c = b.subarray(15, 15 + b[14]);
+    const lba = (c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5];
+    const count = (c[7] << 8) | c[8];
+    this.data = null;
+    this.out = null;
+    let status = 0;
+    const fault = this.faults.shift() ?? null;
+    this.commands.push(c[0]);
+    switch (c[0]) {
+      case 0x00:
+      case 0x1b:
+      case 0x1e:
+      case 0x35:
+        break;
+      case 0x03:
+        this.data = bytes(0x70, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        break;
+      case 0x12:
+        this.data = bytes(0, 0x80, 6, 2, 31, 0, 0, 0, [..."JSOS    TEST STICK      0001"].map((x) => x.charCodeAt(0)));
+        break;
+      case 0x25:
+        this.data = bytes(((this.blocks - 1) >>> 24) & 0xff, ((this.blocks - 1) >> 16) & 0xff, ((this.blocks - 1) >> 8) & 0xff, (this.blocks - 1) & 0xff, 0, 0, 2, 0);
+        break;
+      case 0x1a:
+        this.data = bytes(3, 0, 0, 0);
+        break;
+      case 0x28:
+        this.data = this.media.slice(lba * 512, (lba + count) * 512);
+        break;
+      case 0x2a:
+        this.out = { lba, length: count * 512 };
+        break;
+      default:
+        status = 1;
+    }
+    this.csw = { tag, length, done: 0, status, fault };
+    if (fault === "stall-data" && (this.data || this.out)) this.halted.add(this.data ? 0x81 : 0x02);
+  }
+  async transfer(ep, data) {
+    if (this.halted.has(ep)) throw stall();
+    if (ep === 0x02 && this.out === null && this.csw === null) {
+      this.cbw(data);
+      return new Uint8Array(0);
+    }
+    const csw = this.csw;
+    if (csw && csw.fault === "hang") return new Promise(() => {});
+    if (ep === 0x02 && this.out !== null) {
+      this.media.set(data.subarray(0, this.out.length), this.out.lba * 512);
+      csw.done = this.out.length;
+      this.out = null;
+      return new Uint8Array(0);
+    }
+    if (ep === 0x81 && this.data !== null) {
+      const d = this.data.slice(0, data);
+      csw.done = d.length;
+      this.data = null;
+      return d;
+    }
+    if (ep === 0x81 && csw !== null) {
+      this.csw = null;
+      const b = new Uint8Array(13);
+      const v = new DataView(b.buffer);
+      v.setUint32(0, 0x53425355, true);
+      v.setUint32(4, csw.fault === "bad-csw" ? csw.tag + 1 : csw.tag, true);
+      v.setUint32(8, csw.length - csw.done, true);
+      b[12] = csw.fault === "phase" ? 2 : csw.status;
+      return b;
+    }
+    throw stall();
+  }
+}
+
+/** A device of a vendor's own class: nothing drives it. */
+class VendorModel extends Model {
+  constructor(o = {}) {
+    super({ ...o, config: { interfaces: [{ number: 0, alt: 0, cls: 0xff, endpoints: [{ addr: 0x81, type: 2, mps: 512 }] }], attributes: 0xa0 } });
+  }
+}
+
+// ---------------------------------------------------------------- the host controller
+
+/** A slot: the core's HcDevice, handing everything to a model. */
+class Slot {
+  constructor(hc, model, route, speed) {
+    this.hc = hc;
+    this.model = model;
+    this.route = route;
+    this.speed = speed;
+    this.endpoints = [];
+    this.hub = null;
+    this.inFlight = new Map();
+    this.streams = 0;
+    this.released = false;
+  }
+  check() {
+    if (this.released) throw new k.UsbError("gone", "released");
+    if (this.model.suspended) throw new k.UsbError("transaction", "the device is suspended");
+  }
+  async setAddress() {
+    this.check();
+    this.model.address = ++this.hc.addresses;
+    return this.model.address;
+  }
+  async resetDevice() {
+    for (const f of this.inFlight.values()) f(new k.UsbError("cancelled", "reset"));
+    this.endpoints = [];
+  }
+  async setMaxPacket0() {}
+  guard(key, p, ms) {
+    return new Promise((resolve, reject) => {
+      const fail = (e) => {
+        this.inFlight.delete(key);
+        reject(e);
+      };
+      this.inFlight.set(key, fail);
+      let h = null;
+      if (ms !== undefined) h = setTimeout(() => fail(new k.UsbError("timeout", "the transfer timed out")), ms / SPEED);
+      p.then(
+        (v) => {
+          if (h) clearTimeout(h);
+          if (this.inFlight.get(key) !== fail) return;
+          this.inFlight.delete(key);
+          resolve(v);
+        },
+        (e) => {
+          if (h) clearTimeout(h);
+          if (this.inFlight.get(key) !== fail) return;
+          this.inFlight.delete(key);
+          reject(e);
+        },
+      );
+    });
+  }
+  async control(setup, data, ms = 5000) {
+    this.check();
+    return this.guard(0, this.model.control(setup, data), ms);
+  }
+  async setHub(info) {
+    this.hub = info;
+  }
+  async configure(eps) {
+    this.check();
+    this.endpoints = eps.map((e) => e.address);
+  }
+  async setStreams(eps, n) {
+    this.streams = n;
+    return n;
+  }
+  async transfer(ep, data, opts = {}) {
+    this.check();
+    if (!this.endpoints.includes(ep)) throw new k.UsbError("error", `endpoint ${ep} isn't configured`);
+    const key = ep + (opts.stream ?? 0) * 256;
+    if (this.inFlight.has(key)) throw new Error(`two transfers at once on endpoint ${ep}`);
+    return this.guard(key, this.model.transfer(ep, data, opts), opts.ms);
+  }
+  async cancel(ep, stream = 0) {
+    const f = this.inFlight.get(ep + stream * 256);
+    if (f) f(new k.UsbError("cancelled", "called off"));
+  }
+  async resetEndpoint() {}
+  async release() {
+    this.released = true;
+    for (const f of this.inFlight.values()) f(new k.UsbError("gone", "released"));
+    this.hc.released++;
+  }
+}
+
+class FakeHc {
+  constructor(ports) {
+    this.name = "fake 0";
+    this.ports = ports;
+    this.root = [];
+    for (let p = 0; p <= ports; p++) this.root.push({ model: null, enabled: false, suspended: false, changes: 0, seen: 0, protocol: p > ports / 2 ? 3 : 2 });
+    this.onPortChange = null;
+    this.addresses = 0;
+    this.released = 0;
+    this.slots = [];
+  }
+  plug(p, model) {
+    const port = this.root[p];
+    port.model = model;
+    port.enabled = false;
+    port.changes++;
+    this.onPortChange?.(p);
+  }
+  unplug(p) {
+    const port = this.root[p];
+    port.model = null;
+    port.enabled = false;
+    port.changes++;
+    this.onPortChange?.(p);
+  }
+  portState(p) {
+    const port = this.root[p];
+    const changed = port.changes !== port.seen;
+    port.seen = port.changes;
+    return { connected: port.model !== null, enabled: port.enabled, speed: port.model?.speed ?? null, suspended: port.suspended, overCurrent: false, changed };
+  }
+  portProtocol(p) {
+    return this.root[p].protocol === 3 ? "USB 3.0" : "USB 2.0";
+  }
+  async resetPort(p) {
+    const port = this.root[p];
+    if (!port.model) return null;
+    await sleep(10);
+    port.model.reset();
+    port.enabled = true;
+    port.suspended = false;
+    return port.model.speed;
+  }
+  async disablePort(p) {
+    this.root[p].enabled = false;
+  }
+  async suspendPort(p) {
+    this.root[p].suspended = true;
+    this.root[p].model.suspended = true;
+  }
+  async resumePort(p) {
+    this.root[p].suspended = false;
+    this.root[p].model.suspended = false;
+  }
+  /** The device woke itself (remote wakeup): its port is in U0 again. */
+  wake(p) {
+    this.root[p].suspended = false;
+    this.root[p].model.suspended = false;
+    this.onPortChange?.(p);
+  }
+  portPower(p) {
+    return this.root[p].protocol === 3 ? 900 : 500;
+  }
+  async newDevice(route, speed) {
+    let m = this.root[route.rootPort].model;
+    for (const p of route.hubPorts) m = m.ports[p].child;
+    if (!m) throw new Error("no device there");
+    const s = new Slot(this, m, route, speed);
+    m.slot = s;
+    this.slots.push(s);
+    return s;
+  }
+}
+
+// ---------------------------------------------------------------- the tests
+
+// --- xHCI's producer rings: segments linked, the last back to the first toggling the cycle bit, as a controller follows them.
+{
+  const ring = new k.ProducerRing(false, 3);
+  const segs = ring.segments;
+  const at = (phys) => {
+    const s = segs.find((m) => phys >= m.phys && phys < m.phys + m.size);
+    return { s, off: phys - s.phys };
+  };
+  let dq = segs[0].phys;
+  let cycle = 1;
+  let consumed = 0;
+  let ok = true;
+  let why = "";
+  /** The controller: takes what's its (cycle bit), following links. */
+  const consume = () => {
+    for (;;) {
+      const { s, off } = at(dq);
+      const control = s.r32(off + 12);
+      if ((control & 1) !== cycle) return;
+      const type = (control >>> 10) & 0x3f;
+      if (type === 6) {
+        if (control & 2) cycle ^= 1;
+        dq = s.r64(off);
+        continue;
+      }
+      if (s.r32(off) !== consumed) {
+        ok = false;
+        why = `TRB ${consumed} came as ${s.r32(off)}`;
+      }
+      consumed++;
+      dq += 16;
+    }
+  };
+  let full = false;
+  for (let i = 0; i < 2000; i++) {
+    if (ring.room() === 0) {
+      full = true;
+      consume();
+      ring.retire();
+    }
+    ring.push(i, 0, 0, 1 << 10);
+  }
+  consume();
+  check("a ring of 3 segments: 2000 TRBs come to the controller in order, round it several times", ok && consumed === 2000, why || `${consumed} consumed`);
+  check("it fills, and says so (room 0) rather than overrunning", full && ring.capacity === 3 * 255 - 1);
+  let threw = false;
+  const small = new k.ProducerRing(false, 1);
+  try {
+    for (let i = 0; i <= small.capacity; i++) small.push(i, 0, 0, 1 << 10);
+  } catch {
+    threw = true;
+  }
+  check("a push onto a full ring throws", threw);
+}
+
+for (const d of [k.hubDriver, k.hidDriver, k.storageDriver]) k.registerDriver(d);
+k.bindDrivers();
+const hcNode = k.addDevice(k.root, new k.Device("pci", "00:03.0", "fake xHCI"));
+const hc = new FakeHc(8);
+await k.usbAddHost(hc, hcNode);
+
+async function settled() {
+  // What's queued on the bus, and drivers' starts.
+  for (let i = 0; i < 3; i++) {
+    await sleep(200);
+    await Promise.all(k.allDevices().map((d) => d.instance?.ready).filter((r) => r));
+  }
+}
+
+// --- A high speed hub with a TT per port, a SuperSpeed hub, and what's on them.
+{
+  const hs = new HubModel({ speed: "high", ports: 4, multiTT: true, selfPowered: true, indicators: true, product: "HS Hub" });
+  const kbd = new HidModel({ speed: "low", product: "Low Keyboard", boot: 1, report: bootKeyboard() });
+  const fsMouse = new HidModel({ speed: "full", product: "Full Mouse", boot: 2, report: bootMouse() });
+  hs.ports[1].child = null;
+  hc.plug(1, hs);
+  await settled();
+  hs.plug(1, kbd);
+  hs.plug(3, fsMouse);
+  await settled();
+  const hub = device("1-1");
+  check("high speed hub enumerated", hub !== null && hub.downstream !== null, T.log.slice(-5).join(" | "));
+  check("its TT per port chosen (SET_INTERFACE to alternate setting 1)", hs.alts.get(0) === 1 && hub?.multiTT === true);
+  check("the controller told it's a multi-TT hub", hs.slot?.hub?.multiTT === true && hs.slot?.hub?.ports === 4);
+  check("a low speed keyboard behind it", device("1-1.1")?.speed === "low");
+  const kslot = kbd.slot;
+  check("which goes through the hub's TT, on its port", kslot?.route.tt?.hub === hs.slot && kslot?.route.tt?.port === 1 && kslot?.route.tt?.multi === true, JSON.stringify(kslot?.route.tt?.port));
+  check("route string down the hub", kslot?.route.rootPort === 1 && kslot?.route.hubPorts.join(".") === "1");
+  check("a full speed mouse on port 3, its TT port 3", fsMouse.slot?.route.tt?.port === 3);
+  check("lsusb says the TT per port", k.lsusb(true).some((l) => /a transaction translator each/.test(l)));
+
+  // Unplugged from the hub, then the hub itself.
+  hs.unplug(3);
+  await settled();
+  check("a device unplugged from a hub is gone", device("1-1.3") === null && node("1-1.3") === null);
+  // Over-current on port 1: the keyboard's power goes; when it's over, the port is powered again and the keyboard comes back.
+  hs.overCurrent(1, true);
+  await settled();
+  check("over-current printed", logged(/hub 1-1: port 1: over-current$/));
+  check("its device gone", device("1-1.1") === null);
+  hs.overCurrent(1, false);
+  await settled();
+  await settled();
+  check("powered again after it", (hs.ports[1].status & (1 << 8)) !== 0, hs.ports[1].status.toString(16));
+  check("and its device enumerated again", device("1-1.1") !== null, T.log.slice(-6).join(" | "));
+  hc.unplug(1);
+  await settled();
+  check("a hub unplugged takes what's behind it", device("1-1") === null && device("1-1.1") === null && node("1-1.1") === null);
+}
+
+{
+  const ss = new HubModel({ speed: "super", ports: 2, selfPowered: true, product: "SS Hub" });
+  const stuckStick = new StickModel({ speed: "super", product: "SS Stick" });
+  hc.plug(5, ss);
+  await settled();
+  const hub = device("1-5");
+  check("SuperSpeed hub enumerated", hub !== null && hub.downstream !== null, T.log.slice(-5).join(" | "));
+  check("told its depth (SET_HUB_DEPTH 0)", ss.depth === 0);
+  ss.plug(2, stuckStick, { stuck: true });
+  await settled();
+  await settled();
+  check("a stuck link gets a warm reset", ss.requests.some((r) => r.reset === 2 && r.warm), JSON.stringify(ss.requests.filter((r) => r.reset)));
+  check("and its device comes up", device("1-5.2") !== null, T.log.slice(-6).join(" | "));
+  check("its disk", k.allDisks().some((d) => d.model.includes("TEST STICK")));
+  hc.unplug(5);
+  await settled();
+}
+
+// --- Enumeration that fails, and power.
+{
+  const flaky = new VendorModel({ product: "Flaky", failEnumerations: 1 });
+  hc.plug(2, flaky);
+  await settled();
+  check("a device that failed once is tried again", device("1-2") !== null && logged(/1-2: enumeration failed \(.*\); trying again/));
+  hc.unplug(2);
+  await settled();
+  const broken = new VendorModel({ product: "Broken", failEnumerations: 99 });
+  hc.plug(2, broken);
+  await settled();
+  await settled();
+  const n = node("1-2");
+  check("one that always fails is an unknown device", n !== null && n.description === "Unknown USB device" && /enumeration failed/.test(n.problem ?? ""), n?.problem);
+  check("its port disabled", hc.root[2].enabled === false);
+  hc.unplug(2);
+  await settled();
+  check("and gone when it's unplugged", node("1-2") === null);
+
+  const hungry = new StickModel({ product: "Hungry", maxPower: 500 });
+  const bus = new HubModel({ speed: "high", ports: 2, selfPowered: false, product: "Bus-powered hub" });
+  hc.plug(3, bus);
+  await settled();
+  bus.plug(1, hungry);
+  await settled();
+  const h = device("1-3.1");
+  check("a device that wants more than a bus-powered hub's port has isn't configured", h !== null && h.configuration === null && /needs 500 mA/.test(h.unconfigured), h?.unconfigured);
+  check("and says so", /not configured/.test(node("1-3.1")?.problem ?? ""));
+  hc.unplug(3);
+  await settled();
+
+  // Two configurations: the vendor-specific one first, a standard one second: the standard one is chosen.
+  const two = new Model({
+    product: "Two configs",
+    configs: [
+      { interfaces: [{ number: 0, alt: 0, cls: 0xff, endpoints: [] }] },
+      { interfaces: [{ number: 0, alt: 0, cls: 3, sub: 0, proto: 0, extra: [[9, 0x21, 0x11, 1, 0, 1, 0x22, 0, 0]], endpoints: [{ addr: 0x81, type: 3, mps: 8, interval: 10 }] }] },
+    ],
+  });
+  hc.plug(4, two);
+  await settled();
+  check("of two configurations, the one that isn't vendor-specific", device("1-4")?.configuration?.value === 2, String(device("1-4")?.configuration?.value));
+  hc.unplug(4);
+  await settled();
+}
+
+// --- SET_INTERFACE, suspend and resume.
+{
+  const audio = new Model({
+    product: "Alt settings",
+    config: {
+      interfaces: [
+        { number: 0, alt: 0, cls: 0xff, endpoints: [] },
+        { number: 0, alt: 1, cls: 0xff, endpoints: [{ addr: 0x81, type: 1, mps: 192, interval: 1 }] },
+      ],
+    },
+  });
+  hc.plug(6, audio);
+  await settled();
+  const d = device("1-6");
+  const iface = await d.setInterface(0, 1);
+  check("SET_INTERFACE to alternate setting 1", audio.alts.get(0) === 1 && iface.alternate === 1);
+  check("its endpoints configured with the controller", audio.slot.endpoints.includes(0x81));
+  check("its node's link says the setting", node("1-6:1.0")?.usb?.interface?.alternate === 1);
+  await d.setInterface(0, 0);
+  check("and back", audio.alts.get(0) === 0 && !audio.slot.endpoints.includes(0x81));
+  // Nothing drives it: it's suspended after two seconds.
+  await until(() => d.suspended, 4000);
+  check("a device no driver has is suspended after it's idle", d.suspended && hc.root[6].suspended);
+  check("lsusb says so", k.lsusb(false).some((l) => /Alt settings \(suspended\)/.test(l)));
+  await d.controlIn(0, 0, 0, 0, 2);
+  check("talking to it resumes it", !d.suspended && !hc.root[6].suspended);
+  await until(() => d.suspended, 4000);
+  hc.wake(6);
+  await settled();
+  check("a remote wakeup is seen", !d.suspended && logged(/usb 1-6: woke up/));
+  hc.unplug(6);
+  await settled();
+}
+
+// --- Suspend and resume through a hub's port (a USB 2 hub's PORT_SUSPEND, a SuperSpeed one's link state U3).
+for (const speed of ["high", "super"]) {
+  const hub = new HubModel({ speed, ports: 2, selfPowered: true, product: `${speed} hub` });
+  const idle = new VendorModel({ product: "Idle", speed: speed === "super" ? "super" : "high" });
+  hc.plug(6, hub);
+  await settled();
+  hub.plug(2, idle);
+  await settled();
+  const d = device("1-6.2");
+  await until(() => d?.suspended === true, 4000);
+  const port = hub.ports[2];
+  const suspendedThere = speed === "super" ? ((port.status >> 5) & 0xf) === 3 : (port.status & 4) !== 0;
+  check(`a ${speed === "super" ? "SuperSpeed" : "USB 2"} hub's port suspended`, d?.suspended === true && suspendedThere, port.status.toString(16));
+  await d?.controlIn(0, 0, 0, 0, 2);
+  const awake = speed === "super" ? ((port.status >> 5) & 0xf) === 0 : (port.status & 4) === 0;
+  check(`and resumed through it`, d?.suspended === false && awake, port.status.toString(16));
+  hc.unplug(6);
+  await settled();
+}
+
+// --- HID: media and power keys, boot fallback, quirks, digitizers, unbinding.
+function bootKeyboard() {
+  return [5, 1, 9, 6, 0xa1, 1, 5, 7, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0, 0x25, 1, 0x75, 1, 0x95, 8, 0x81, 2, 0x95, 1, 0x75, 8, 0x81, 1, 0x95, 5, 0x75, 1, 5, 8, 0x19, 1, 0x29, 5, 0x91, 2, 0x95, 1, 0x75, 3, 0x91, 1, 0x95, 6, 0x75, 8, 0x15, 0, 0x25, 0x65, 5, 7, 0x19, 0, 0x29, 0x65, 0x81, 0, 0xc0];
+}
+function bootMouse() {
+  return [5, 1, 9, 2, 0xa1, 1, 9, 1, 0xa1, 0, 5, 9, 0x19, 1, 0x29, 3, 0x15, 0, 0x25, 1, 0x95, 3, 0x75, 1, 0x81, 2, 0x95, 1, 0x75, 5, 0x81, 1, 5, 1, 9, 0x30, 9, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 8, 0x95, 2, 0x81, 6, 0xc0, 0xc0];
+}
+const keyEvents = () => T.input.filter((e) => e.type === "key").map((e) => `${e.code}${e.down ? "+" : "-"}`);
+{
+  // A keyboard with report IDs: 1 the keys, 2 consumer controls (a 16-bit array), 3 system controls.
+  const report = [
+    H.page(1), H.usage(6), H.collection(1), H.id(1),
+    H.page(7), H.umin(0xe0), H.umax(0xe7), H.min(0), H.max(1), H.size(1), H.count(8), H.input(DATA_VAR),
+    H.size(8), H.count(6), H.min(0), H.max(0xff), H.umin(0), H.umax(0xff), H.input(DATA_ARRAY),
+    H.end(),
+    H.page(0x0c), H.usage(1), H.collection(1), H.id(2),
+    H.min(0), H.max(0x3ff), H.umin(0), H.umax(0x3ff), H.size(16), H.count(2), H.input(DATA_ARRAY),
+    H.end(),
+    H.page(1), H.usage(0x80), H.collection(1), H.id(3),
+    H.umin(0x81), H.umax(0x83), H.min(0), H.max(1), H.size(1), H.count(3), H.input(DATA_VAR), H.count(5), H.input(CONST),
+    H.end(),
+  ];
+  const kbd = new HidModel({ product: "Media Keyboard", report });
+  hc.plug(7, kbd);
+  await settled();
+  check("a keyboard with media and power keys", /keyboard, media keys, power keys/.test(node("1-7:1.0")?.instance?.status() ?? ""), node("1-7:1.0")?.instance?.status());
+  T.input.length = 0;
+  kbd.send(1, 0, 0, 4, 0, 0, 0, 0, 0); // A down
+  kbd.send(2, le16(0xe9), 0, 0); // volume up down
+  kbd.send(1, 0, 0, 0, 0, 0, 0, 0, 0); // A up: volume up stays held (another report's)
+  kbd.send(2, 0, 0, 0, 0);
+  kbd.send(2, le16(0xcd), le16(0xe2)); // play/pause and mute together
+  kbd.send(2, 0, 0, 0, 0);
+  kbd.send(3, 1); // power
+  kbd.send(3, 0);
+  await sleep(50);
+  check("keys from both reports, each as it comes and goes", keyEvents().join(" ") === "KeyA+ AudioVolumeUp+ KeyA- AudioVolumeUp- MediaPlayPause+ AudioVolumeMute+ MediaPlayPause- AudioVolumeMute- Power+ Power-", keyEvents().join(" "));
+  check("the power key presses the power button", T.power.length === 1 && /usbhid 1-7/.test(T.power[0]));
+  // Unbound (its driver let go): its interrupt transfer is called off.
+  const n = node("1-7:1.0");
+  n.instance.remove();
+  await sleep(20);
+  check("an unbound HID driver's interrupt transfer is called off", kbd.slot.inFlight.size === 0, `${kbd.slot.inFlight.size} in flight`);
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A boot keyboard whose report descriptor can't be read: the boot protocol.
+  const kbd = new HidModel({ product: "Boot only", boot: 1, report: bootKeyboard(), noReportDescriptor: true });
+  hc.plug(7, kbd);
+  await settled();
+  check("a boot keyboard without a report descriptor runs the boot protocol", kbd.sets.some((s) => s.request === 0x0b && s.value === 0) && /boot protocol/.test(node("1-7:1.0")?.instance?.status() ?? ""), node("1-7:1.0")?.instance?.status());
+  T.input.length = 0;
+  kbd.send(0x02, 0, 0x05, 0, 0, 0, 0, 0); // shift + B
+  await sleep(20);
+  check("its reports read as the boot layout", keyEvents().join(" ") === "ShiftLeft+ KeyB+", keyEvents().join(" "));
+  hc.unplug(7);
+  await settled();
+  // The quirks option: the boot protocol even with a report descriptor, and no SET_IDLE.
+  T.options["usbhid.quirks"] = "1234:5678:boot+noidle";
+  const q = new HidModel({ product: "Quirky", boot: 2, report: bootMouse() });
+  hc.plug(7, q);
+  await settled();
+  check("usbhid.quirks: boot and noidle", q.sets.some((s) => s.request === 0x0b && s.value === 0) && !q.sets.some((s) => s.request === 0x0a) && !q.requests.some((r) => r.value === 0x2200));
+  delete T.options["usbhid.quirks"];
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A descriptor with a usage range backwards and a maximum that's only right unsigned.
+  const report = [H.page(1), H.usage(2), H.collection(1), H.page(9), H.umin(3), H.umax(1), H.min(0), H.max(1), H.size(1), H.count(3), H.input(DATA_VAR), H.count(5), H.input(CONST),
+    H.page(1), H.usage(0x30), H.usage(0x31), H.min(0), [0x26, 0xff, 0xff], H.size(16), H.count(2), H.input(DATA_VAR), H.end()];
+  const t = new HidModel({ product: "Odd tablet", report });
+  hc.plug(7, t);
+  await settled();
+  T.input.length = 0;
+  t.send(1, le16(0xc000), le16(0x4000)); // button 1; X, Y unsigned as the maximum says
+  await sleep(20);
+  const p = T.input.find((e) => e.type === "position");
+  check("a backwards usage range and an unsigned maximum read as meant", p !== undefined && p.buttons === 1 && Math.abs(p.x - 0.75) < 0.01, JSON.stringify(p));
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A touchscreen: two fingers a report, contact count; its Input Mode set to multi-input.
+  const finger = [H.page(0x0d), H.usage(0x22), H.collection(2), H.usage(0x42), H.min(0), H.max(1), H.size(1), H.count(1), H.input(DATA_VAR), H.count(7), H.input(CONST),
+    H.usage(0x51), H.max(255), H.size(8), H.count(1), H.input(DATA_VAR),
+    H.page(1), H.usage(0x30), H.usage(0x31), H.min(0), H.max(4095), H.size(16), H.count(2), H.input(DATA_VAR), H.end()];
+  const report = [H.page(0x0d), H.usage(4), H.collection(1), H.id(1), ...finger, ...finger,
+    H.page(0x0d), H.usage(0x54), H.min(0), H.max(10), H.size(8), H.count(1), H.input(DATA_VAR), H.end(),
+    H.page(0x0d), H.usage(0x0e), H.collection(1), H.usage(0x23), H.collection(2), H.id(2), H.usage(0x52), H.usage(0x53), H.min(0), H.max(10), H.size(8), H.count(2), H.feature(DATA_VAR), H.end(), H.end()];
+  const ts = new HidModel({ product: "Touchscreen", report });
+  hc.plug(7, ts);
+  await settled();
+  check("a touchscreen", /touchscreen/.test(node("1-7:1.0")?.instance?.status() ?? ""), node("1-7:1.0")?.instance?.status());
+  const mode = ts.sets.find((s) => s.request === 0x09 && s.value === 0x302);
+  check("its Input Mode set to multi-input", mode !== undefined && mode.data[1] === 2, JSON.stringify(mode));
+  T.input.length = 0;
+  const f = (tip, id, x, y) => [tip, id, le16(x), le16(y)];
+  ts.send(1, f(1, 7, 1024, 2048), f(0, 0, 0, 0), 1); // finger 7 down
+  ts.send(1, f(1, 7, 1100, 2048), f(1, 9, 3000, 100), 2); // and finger 9: 7 stays the pointer
+  // Hybrid mode: three fingers over two reports (count 3, then 0).
+  ts.send(1, f(1, 9, 3000, 100), f(1, 4, 10, 10), 3);
+  ts.send(1, f(1, 7, 1200, 2048), f(0, 0, 0, 0), 0);
+  ts.send(1, f(0, 7, 1200, 2048), f(0, 9, 3000, 100), 2); // all up
+  await sleep(30);
+  const ps = T.input.filter((e) => e.type === "position").map((e) => `${Math.round(e.x * 4096)},${Math.round(e.y * 4096)}:${e.buttons}`);
+  check("the first finger is the pointer, the left button held, frames gathered", ps.join(" ") === "1024,2048:1 1100,2048:1 1200,2048:1 1200,2048:0", ps.join(" "));
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A pen: in range, tip, barrel.
+  const report = [H.page(0x0d), H.usage(2), H.collection(1), H.usage(0x20), H.collection(0), H.usage(0x42), H.usage(0x44), H.usage(0x45), H.usage(0x32), H.min(0), H.max(1), H.size(1), H.count(4), H.input(DATA_VAR), H.count(4), H.input(CONST),
+    H.page(1), H.usage(0x30), H.usage(0x31), H.min(0), H.max(1000), H.size(16), H.count(2), H.input(DATA_VAR), H.end(), H.end()];
+  const pen = new HidModel({ product: "Pen", report });
+  hc.plug(7, pen);
+  await settled();
+  T.input.length = 0;
+  pen.send(0b1000, le16(500), le16(250)); // hovering
+  pen.send(0b1001, le16(500), le16(250)); // tip down
+  pen.send(0b1010, le16(510), le16(250)); // barrel
+  pen.send(0b0000, le16(510), le16(250)); // out of range
+  await sleep(30);
+  const ps = T.input.filter((e) => e.type === "position").map((e) => e.buttons);
+  check("a pen: hover, tip as the left button, barrel as the right, out of range", ps.join(",") === "0,1,2,0", ps.join(","));
+  hc.unplug(7);
+  await settled();
+}
+{
+  // A touchpad: one finger moves, two scroll, its button clicks.
+  const finger = [H.page(0x0d), H.usage(0x22), H.collection(2), H.usage(0x47), H.usage(0x42), H.min(0), H.max(1), H.size(1), H.count(2), H.input(DATA_VAR), H.count(6), H.input(CONST),
+    H.usage(0x51), H.max(255), H.size(8), H.count(1), H.input(DATA_VAR),
+    H.page(1), H.usage(0x30), H.usage(0x31), H.min(0), H.max(1000), H.size(16), H.count(2), H.input(DATA_VAR), H.end()];
+  const report = [H.page(0x0d), H.usage(5), H.collection(1), H.id(1), ...finger, ...finger,
+    H.page(0x0d), H.usage(0x54), H.min(0), H.max(5), H.size(8), H.count(1), H.input(DATA_VAR),
+    H.page(9), H.usage(1), H.min(0), H.max(1), H.size(1), H.count(1), H.input(DATA_VAR), H.count(7), H.input(CONST), H.end(),
+    H.page(0x0d), H.usage(0x0e), H.collection(1), H.id(2), H.usage(0x52), H.min(0), H.max(10), H.size(8), H.count(1), H.feature(DATA_VAR), H.end()];
+  const pad = new HidModel({ product: "Touchpad", report });
+  hc.plug(7, pad);
+  await settled();
+  const mode = pad.sets.find((s) => s.request === 0x09 && s.value === 0x302);
+  check("a touchpad's Input Mode set to the touchpad's (3)", mode !== undefined && mode.data[1] === 3, JSON.stringify(mode));
+  T.input.length = 0;
+  const f = (on, id, x, y) => [on ? 3 : 0, id, le16(x), le16(y)];
+  const none = f(false, 0, 0, 0);
+  pad.send(1, f(1, 1, 500, 500), none, 1, 0); // down: no move yet
+  pad.send(1, f(1, 1, 510, 495), none, 1, 0); // 10 right, 5 up
+  pad.send(1, f(1, 1, 510, 495), none, 1, 1); // click
+  pad.send(1, f(1, 1, 510, 495), none, 1, 0);
+  pad.send(1, f(1, 1, 510, 495), f(1, 2, 600, 495), 2, 0); // a second finger
+  pad.send(1, f(1, 1, 510, 595), f(1, 2, 600, 595), 2, 0); // both down a tenth: scroll
+  await sleep(30);
+  const ms = T.input.filter((e) => e.type === "move").map((e) => `${e.dx},${e.dy},${e.buttons},${e.wheel}`);
+  check("a touchpad moves, clicks and scrolls", ms.join(" ") === "10,-5,0,0 0,0,1,0 0,0,0,0 0,0,0,-2", ms.join(" "));
+  hc.unplug(7);
+  await settled();
+}
+
+// --- Storage: a floppy drive on CBI, a stick that misbehaves.
+{
+  const floppy = new FloppyModel({ product: "USB Floppy" });
+  hc.plug(8, floppy);
+  await settled();
+  const disk = k.allDisks().find((d) => d.model.includes("FD-05PUB"));
+  check("a USB floppy drive on CBI: its disk", disk !== undefined && disk.sectors === 2880 && disk.sectorSize === 512, k.allDisks().map((d) => `${d.name} ${d.model}`).join(", "));
+  check("UFI's MODE SENSE(10), as (6) isn't there", floppy.commands.includes(0x5a));
+  if (disk) {
+    const b = new Uint8Array(1024);
+    await disk.read(10, 2, b);
+    check("read through CBI", b[0] === ((10 * 512 * 7) & 0xff) && b[513] === (((10 * 512 + 513) * 7) & 0xff));
+    const w = new Uint8Array(512).fill(0x5a);
+    await disk.write(100, 1, w);
+    check("written through CBI", floppy.media[100 * 512] === 0x5a && floppy.media[100 * 512 + 511] === 0x5a);
+    // A command the drive refuses: its status says the ASC, REQUEST SENSE the key.
+    floppy.media.fill(1, 0, 512);
+    await disk.flush();
+    check("SYNCHRONIZE CACHE refused (ILLEGAL REQUEST) is taken as no cache", floppy.commands.includes(0x35));
+    check("ejectable", disk.ejectable);
+    await disk.eject();
+    check("ejected: START STOP UNIT with LoEj, after PREVENT ALLOW", floppy.commands.includes(0x1e) && floppy.commands.includes(0x1b) && disk.gone);
+  }
+  hc.unplug(8);
+  await settled();
+}
+{
+  const stick = new StickModel({ product: "Stick" });
+  hc.plug(8, stick);
+  await settled();
+  const disk = k.allDisks().find((d) => d.device?.path().includes("1-8") && d.parent === null);
+  check("a Bulk-Only stick", disk !== undefined && disk.sectors === 2048);
+  check("its transfers up to 120 KiB at high speed", disk?.maxSectors === 240, String(disk?.maxSectors));
+  if (disk) {
+    const b = new Uint8Array(512);
+    stick.media.fill(9, 0, 4096);
+    stick.faults.push("stall-data");
+    let ok = true;
+    await disk.read(0, 1, b).catch(() => (ok = false));
+    check("a stalled data stage is cleared, the status read, the read tried again", ok && b[0] === 9 && stick.commands.filter((c) => c === 0x28).length === 2);
+    stick.faults.push("phase");
+    await disk.read(1, 1, b).catch(() => {});
+    check("a phase error gets a reset recovery", stick.resets >= 1 && logged(/a phase error: a reset recovery/));
+    stick.faults.push("bad-csw");
+    await disk.read(2, 1, b).catch(() => {});
+    check("a status that makes no sense too", logged(/its status makes no sense: a reset recovery/));
+    await disk.read(3, 1, b);
+    check("and it goes on after", b[0] === 9);
+    // A stick that stops answering and won't take the class's reset: its port is reset, and it goes on.
+    stick.o.deafToResets = true;
+    const before = T.log.length;
+    stick.faults.push("hang");
+    const r = disk.read(4, 1, b);
+    await r.catch(() => {});
+    await until(() => T.log.slice(before).some((l) => /usb 1-8: resetting it/.test(l)), 8000);
+    check("one that hangs and won't take a reset recovery: its port is reset", T.log.slice(before).some((l) => /the reset recovery failed/.test(l)) && T.log.slice(before).some((l) => /usb 1-8: resetting it/.test(l)), T.log.slice(before).join(" | "));
+    stick.o.deafToResets = false;
+    await settled();
+    await disk.read(5, 1, b);
+    check("still the same device after its reset, and it reads", device("1-8") !== null && !disk.gone && b[0] === 9);
+    await disk.stop();
+    check("stopped (spun down) as before the power goes: START STOP UNIT", stick.commands[stick.commands.length - 1] === 0x1b);
+  }
+  hc.unplug(8);
+  await settled();
+  check("its disk goes with it", disk?.gone === true);
+}
+
+console.log(`${checks - failures} of ${checks} checks passed`);
+process.exit(failures ? 1 : 0);

@@ -855,6 +855,24 @@ const COMMANDS: Record<string, Command> = {
       for (const line of lines) c.out(line, line.startsWith("Bus") ? undefined : "subtext");
     },
   },
+  eject: {
+    help: "take a disk's medium out (a card, a stick's, a disc), once nothing on it is mounted; eject disk",
+    run: async (a, c) => {
+      if (a.length !== 1) return c.out("usage: eject disk", "red");
+      const disk = findDisk(a[0].replace(/^\/dev\//, ""));
+      if (disk === null || disk.parent !== null) return c.out(`eject: ${a[0]}: no such disk (lsblk)`, "red");
+      if (!disk.ejectable) return c.out(`eject: ${disk.name} can't eject its medium`, "red");
+      const names = [disk.name, ...disk.partitions.map((p) => p.name)];
+      const busy = (await sessionFiles().mounts()).find((m) => names.some((n) => m.source === `/dev/${n}` || m.source === n));
+      if (busy !== undefined) return c.out(`eject: ${busy.source.replace(/^\/dev\//, "")} is mounted on ${busy.path} (umount it first)`, "red");
+      try {
+        await disk.eject();
+        c.out(`${disk.name}: ejected`);
+      } catch (e) {
+        c.out(`eject: ${e instanceof Error ? e.message : String(e)}`, "red");
+      }
+    },
+  },
   mkfs: {
     help: "make a FAT filesystem on a disk, losing all on it; mkfs [-F 12|16|32] [-n LABEL] disk (a partition such as sda1, or a whole disk)",
     run: async (a, c) => {

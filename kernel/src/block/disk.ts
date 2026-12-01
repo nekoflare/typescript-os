@@ -45,6 +45,10 @@ export type DiskOps = {
   write(lba: number, count: number, data: Uint8Array): Promise<void>;
   /** Puts what the disk's own write cache holds on the media. */
   flush?(): Promise<void>;
+  /** Takes the medium out (a CD's tray opens; a stick's card reader lets go): the disk goes. */
+  eject?(): Promise<void>;
+  /** Stops it (spins it down) before the power goes. */
+  stop?(): Promise<void>;
   /** What the disk is, for lsblk -v and the Devices app ("ATA QEMU HARDDISK, AHCI port 0"). */
   describe?(): string;
 };
@@ -166,6 +170,26 @@ export class Disk {
   }
   write(lba: number, count: number, data: Uint8Array): Promise<void> {
     return this.transfer(true, lba, count, data);
+  }
+
+  /** Whether it can eject its medium. */
+  get ejectable(): boolean {
+    return this.parent === null && this.ops.eject !== undefined;
+  }
+
+  /** Ejects its medium (a whole disk's): what's cached of it that's dirty is lost, so it's synced before. */
+  async eject(): Promise<void> {
+    if (this.gone) throw new BlockError(this.name, "gone", -1, "the disk is gone");
+    if (this.ops.eject === undefined || this.parent !== null) throw new BlockError(this.name, "io", -1, "it can't eject its medium");
+    for (const d of [this, ...this.partitions]) if (d.hasCache) await d.cache.sync();
+    await this.flush();
+    await this.queued(() => this.ops.eject!(), -1);
+  }
+
+  /** Stops it (before the power goes): a whole disk that can. */
+  async stop(): Promise<void> {
+    if (this.gone || this.parent !== null || this.ops.stop === undefined) return;
+    await this.queued(() => this.ops.stop!(), -1);
   }
 
   async flush(): Promise<void> {
@@ -357,7 +381,7 @@ export function formatSize(bytes: number): string {
 // ---------------------------------------------------------------- drivers' agents
 
 /** What a disk is, for agent 0 (DiskOps without the functions). */
-type DiskInfo = Omit<DiskOps, "read" | "write" | "flush" | "describe"> & { describe: string; flush: boolean };
+type DiskInfo = Omit<DiskOps, "read" | "write" | "flush" | "describe" | "eject" | "stop"> & { describe: string; flush: boolean; eject: boolean; stop: boolean };
 
 let lastRemote = 0;
 /** In a driver's agent: its disks' ops, by their numbers, and their numbers. */
@@ -378,6 +402,8 @@ function addRemote(device: Device | null, kind: string, ops: DiskOps): Disk {
     serial: ops.serial,
     describe: ops.describe?.() ?? "",
     flush: ops.flush !== undefined,
+    eject: ops.eject !== undefined,
+    stop: ops.stop !== undefined,
   };
   remoteOps.set(id, ops);
   const name = askNow(0, "disk.add", [id, device !== null ? device.path() : null, kind, info]) as string;
@@ -400,6 +426,8 @@ handle("disk.read", async (_from, id: number, lba: number, count: number) => {
 });
 handle("disk.write", (_from, id: number, lba: number, count: number, data: Uint8Array) => opsOf(id).write(lba, count, data));
 handle("disk.flush", (_from, id: number) => opsOf(id).flush?.());
+handle("disk.eject", (_from, id: number) => opsOf(id).eject?.());
+handle("disk.stop", (_from, id: number) => opsOf(id).stop?.());
 
 /** Agent 0: the disks drivers' agents have, by agent and number. */
 const fromAgents = new Map<string, Disk>();
@@ -428,6 +456,8 @@ handle("disk.add", (from, id: number, path: string | null, kind: string, info: D
     read: async (lba, count, into) => void into.set((await call(lba, () => ask(from, "disk.read", id, lba, count))) as Uint8Array),
     write: async (lba, count, data) => void (await call(lba, () => ask(from, "disk.write", id, lba, count, data))),
     flush: info.flush ? async () => void (await call(-1, () => ask(from, "disk.flush", id))) : undefined,
+    eject: info.eject ? async () => void (await call(-1, () => ask(from, "disk.eject", id))) : undefined,
+    stop: info.stop ? async () => void (await call(-1, () => ask(from, "disk.stop", id))) : undefined,
   };
   disk = addDisk(path !== null ? deviceAt(path) : null, kind, ops);
   fromAgents.set(`${from}:${id}`, disk);

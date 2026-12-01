@@ -39,7 +39,7 @@ usbhid 1-5:1.0: keyboard (5 LEDs)
 usb 1-6: QEMU USB Tablet (QEMU, 0627:0001), high speed, address 2, 1 interface
 usbhid 1-6:1.0: tablet (5 buttons, wheel)
 usb 1-7: QEMU USB Hub (QEMU, 0409:55aa), full speed, address 3, 1 interface
-hub 1-7: 8 ports, USB 1.1
+hub 1-7: 8 ports, USB 1.1, self-powered
 usb 1-7.1: QEMU USB Mouse (QEMU, 0627:0001), full speed, address 4, 1 interface
 usbhid 1-7.1:1.0: mouse (5 buttons, wheel)
 filesystem: the root is /dev/sda2 (ext2)
@@ -443,7 +443,7 @@ terminal:       1-6:1.0 Human Interface Device
 terminal:         driver: usbhid (tablet (5 buttons, wheel))
 terminal:     1-7 QEMU USB Hub
 terminal:       1-7:1.0 Hub (full speed)
-terminal:         driver: hub (8 ports, USB 1.1)
+terminal:         driver: hub (8 ports, USB 1.1, self-powered)
 terminal:       1-7.1 QEMU USB Mouse
 terminal:         1-7.1:1.0 Human Interface Device (boot mouse)
 terminal:           driver: usbhid (mouse (5 buttons, wheel))

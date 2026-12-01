@@ -3,7 +3,7 @@
 // descriptors; and names for the classes, for people. Class-specific
 // descriptors (HID's, for one) stay as bytes on the interface or endpoint
 // they follow, for the class driver.
-import { XFER_CONTROL, XFER_INTERRUPT, XFER_ISOCHRONOUS } from "./hcd";
+import { XFER_BULK, XFER_CONTROL, XFER_INTERRUPT, XFER_ISOCHRONOUS } from "./hcd";
 import type { EndpointInfo } from "./hcd";
 
 export const DESC_DEVICE = 1;
@@ -98,10 +98,11 @@ export function parseConfiguration(b: Uint8Array, superSpeed: boolean): Configur
       ep = null;
     } else if (type === DESC_ENDPOINT && len >= 7 && iface !== null) {
       const mps = u16(d, 4);
-      ep = { address: d[2], type: d[3] & 3, maxPacket: mps & 0x7ff, extraTransactions: (mps >> 11) & 3, interval: d[6], maxBurst: 0, extra: [] };
+      ep = { address: d[2], type: d[3] & 3, maxPacket: mps & 0x7ff, extraTransactions: (mps >> 11) & 3, interval: d[6], maxBurst: 0, maxStreams: 0, extra: [] };
       iface.endpoints.push(ep);
     } else if (type === DESC_SS_ENDPOINT_COMPANION && len >= 6 && ep !== null) {
       ep.maxBurst = d[2];
+      if (ep.type === XFER_BULK) ep.maxStreams = d[3] & 0x1f;
     } else if (ep !== null) {
       ep.extra.push(d.slice());
     } else if (iface !== null) {
@@ -164,7 +165,8 @@ export function describeEndpoint(e: EndpointInfo): string {
   const t = TYPES[e.type];
   const every = e.type === XFER_INTERRUPT || e.type === XFER_ISOCHRONOUS ? `, interval ${e.interval}` : "";
   const dir = e.type === XFER_CONTROL ? "" : (e.address & 0x80) !== 0 ? " IN" : " OUT";
-  return `EP ${e.address & 0xf}${dir} ${t}, ${e.maxPacket} bytes${e.extraTransactions ? ` x${e.extraTransactions + 1}` : ""}${every}`;
+  const streams = e.maxStreams ? `, ${2 ** e.maxStreams} streams` : "";
+  return `EP ${e.address & 0xf}${dir} ${t}, ${e.maxPacket} bytes${e.extraTransactions ? ` x${e.extraTransactions + 1}` : ""}${every}${streams}`;
 }
 
 /** "2.00" for a BCD version. */

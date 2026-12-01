@@ -1,14 +1,15 @@
 // SCSI disks and CD/DVD drives, whatever carries their commands: the command
-// layer over a transport (USB's bulk-only one, usb/storage.ts), after SPC and
-// SBC. A transport moves one command at a time, with its data, and says how it
-// ended (a SenseError: why the device refused it); this layer knows what to
-// send.
+// layer over a transport (USB's Bulk-Only, UAS and CBI ones, usb/storage.ts),
+// after SPC and SBC. A transport moves commands (one at a time, or as many as
+// its depth), with their data, and says how they ended (a SenseError: why the
+// device refused one); this layer knows what to send.
 //
 // INQUIRY says what's there; TEST UNIT READY and READ CAPACITY whether there's
 // a medium, and how big. With one it's a Disk (block/disk.ts): sda, sdb, ...,
 // or sr0, sr1, ... (read-only). Media that come and go (card readers) are asked
 // after every two seconds; one that changed takes the disk away, and what's in
-// now makes another.
+// now makes another. A medium is ejected (PREVENT ALLOW MEDIUM REMOVAL, then
+// START STOP UNIT), and a disk spun down before the power goes.
 import type { Device } from "../hw/device";
 import { sleep } from "../hw/wait";
 import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "./disk";
@@ -23,6 +24,10 @@ export interface ScsiTransport {
   readonly where: string;
   /** The most bytes one command may move. */
   readonly maxBytes: number;
+  /** How many commands may be under way at once (default 1). */
+  readonly depth?: number;
+  /** Whether it may be asked for vital product data (the unit's serial number): USB's Bulk-Only devices often can't take it, as Linux has it. */
+  readonly vpd?: boolean;
   /**
    * Runs a command with `data` (in: filled; out: sent; its length is the
    * transfer's): how many bytes of it counted. Throws a SenseError when the
@@ -49,7 +54,11 @@ export class SenseError extends Error {
 const TEST_UNIT_READY = 0x00;
 export const REQUEST_SENSE = 0x03;
 const INQUIRY = 0x12;
+const VPD_SERIAL = 0x80;
 const MODE_SENSE_6 = 0x1a;
+const START_STOP_UNIT = 0x1b;
+const PREVENT_ALLOW_MEDIUM_REMOVAL = 0x1e;
+const MODE_SENSE_10 = 0x5a;
 const READ_CAPACITY_10 = 0x25;
 const READ_10 = 0x28;
 const WRITE_10 = 0x2a;
@@ -114,7 +123,7 @@ export class ScsiDrive {
 
   constructor(
     private readonly t: ScsiTransport,
-    private readonly serial: string,
+    private serial: string,
   ) {}
 
   status(): string {
@@ -137,8 +146,22 @@ export class ScsiDrive {
     }
     this.removable = (b[1] & 0x80) !== 0;
     this.model = `${text(b.subarray(8, 16))} ${text(b.subarray(16, 32))}`.trim();
+    if (this.t.vpd) this.serial = (await this.unitSerial()) || this.serial;
     await this.look();
     if (this.removable) void this.poll();
+  }
+
+  /** The Unit Serial Number VPD page's, if it has one. */
+  private async unitSerial(): Promise<string> {
+    const b = new Uint8Array(252);
+    const c = Uint8Array.of(INQUIRY, 1, VPD_SERIAL, 0, b.length, 0);
+    try {
+      const n = await this.t.command(c, "in", b, COMMAND_MS);
+      if (n < 4 || b[1] !== VPD_SERIAL) return "";
+      return text(b.subarray(4, 4 + Math.min(b[3], n - 4)));
+    } catch {
+      return "";
+    }
   }
 
   /** It's gone (or its driver goes). */
@@ -196,11 +219,14 @@ export class ScsiDrive {
       removable: this.removable,
       partitioned: !cd,
       maxSectors: most,
+      depth: this.t.depth ?? 1,
       model: this.model,
       serial: this.serial,
       read: (lba, count, into) => this.transfer(false, lba, count, into),
       write: (lba, count, data) => this.transfer(true, lba, count, data),
       flush: () => this.flush(),
+      eject: this.removable ? () => this.eject() : undefined,
+      stop: cd ? undefined : () => this.spinDown(),
       describe: () => `${this.model}, ${this.t.where}`,
     });
     this.disk = disk;
@@ -233,7 +259,7 @@ export class ScsiDrive {
     this.sectorSize = size;
   }
 
-  /** Whether the mode parameters' header says so (what doesn't have them can be written). */
+  /** Whether the mode parameters' header says so (what doesn't have them can be written): MODE SENSE(6), or (10) where that isn't there (UFI's floppies). */
   private async writeProtected(): Promise<boolean> {
     const b = new Uint8Array(192);
     const c = new Uint8Array(6);
@@ -243,7 +269,42 @@ export class ScsiDrive {
     try {
       return (await this.retried(() => this.t.command(c, "in", b, COMMAND_MS))) >= 4 && (b[2] & 0x80) !== 0;
     } catch {
+      // (Not there: the ten-byte one.)
+    }
+    const c10 = new Uint8Array(10);
+    c10[0] = MODE_SENSE_10;
+    c10[2] = 0x3f;
+    c10[7] = b.length >> 8;
+    c10[8] = b.length;
+    try {
+      return (await this.retried(() => this.t.command(c10, "in", b, COMMAND_MS))) >= 8 && (b[3] & 0x80) !== 0;
+    } catch {
       return false;
+    }
+  }
+
+  /** The medium out: its removal allowed, then START STOP UNIT with LoEj; the disk goes. */
+  private async eject(): Promise<void> {
+    const allow = new Uint8Array(6);
+    allow[0] = PREVENT_ALLOW_MEDIUM_REMOVAL;
+    try {
+      await this.t.command(allow, "none", null, COMMAND_MS);
+    } catch (e) {
+      // (A device that can't be kept from having it out needn't be let.)
+      if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST)) throw e;
+    }
+    const c = Uint8Array.of(START_STOP_UNIT, 0, 0, 0, 0x02, 0); // LoEj, not Start
+    await this.retried(() => this.t.command(c, "none", null, COMMAND_MS));
+    this.drop();
+  }
+
+  /** Stopped (spun down), as before the power goes: START STOP UNIT without Start. */
+  private async spinDown(): Promise<void> {
+    try {
+      await this.t.command(Uint8Array.of(START_STOP_UNIT, 0, 0, 0, 0, 0), "none", null, COMMAND_MS);
+    } catch (e) {
+      // (It has no motor to stop.)
+      if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST)) throw e;
     }
   }
 

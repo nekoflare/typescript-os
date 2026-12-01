@@ -32,6 +32,7 @@ import type { WM, WMAction, WMState } from "./wm";
 import { attachWayland, desktopSize } from "./wayland";
 import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm";
 import { systemSound } from "../aud/sounds";
+import { defaultMixer } from "../aud/mixer";
 import { askToClose, dismissPopup } from "./agent-app";
 import { Tray, TrayFlyout } from "./tray";
 import { patternSurface } from "./patterns";
@@ -1003,12 +1004,20 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         ];
   const driveH = itemTop(DRIVE_MENU, DRIVE_MENU.length) + 3;
 
+  // A keyboard's volume keys: the master volume a step (a twentieth) up or down, or muted.
+  const volumeKey = (code: string): void => {
+    const m = defaultMixer();
+    if (m === null) return;
+    if (code === "AudioVolumeMute") m.setVolume(m.volume, !m.muted);
+    else m.setVolume(Math.max(0, Math.min(1, Math.round((m.volume + (code === "AudioVolumeUp" ? 0.05 : -0.05)) * 20) / 20)), false);
+  };
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
     if (e.key === "Escape" && deskMenu !== null) setDeskMenu(null);
     else if (e.key === "Escape" && driveMenu !== null) setDriveMenu(null);
     else if (e.key === "Escape" && menuOpen) setMenuOpen(false);
     else if (e.key === "Meta" || (e.ctrlKey && e.code === "Space")) setMenuOpen((o) => !o);
+    else if (e.code === "AudioVolumeUp" || e.code === "AudioVolumeDown" || e.code === "AudioVolumeMute") volumeKey(e.code);
     else if (e.ctrlKey && e.altKey && e.code === "KeyT") wm.open("terminal");
     else if (e.ctrlKey && e.altKey && e.code === "KeyB" && hasUserland()) wm.open("bash");
     else if (e.ctrlKey && e.shiftKey && e.code === "Escape") wm.open("taskmgr");

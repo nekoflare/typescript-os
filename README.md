@@ -35,11 +35,12 @@ The kernel (needs clang, ld.lld, sfdisk, mtools, mke2fs (e2fsprogs 1.47.1 or lat
     make test           # boot headless and compare the serial output with test.expected
     make cases          # boot each tests/cases/*.js as its own kernel (build/cases/NAME.serial)
     make fstest         # random operations on FAT and ext2 images, checked by fsck.fat and e2fsck
+    make usbtest        # the USB core and class drivers against simulated devices (V=1: all of it)
     make perf           # profile the scripted session (tools/profile.py)
 
 The image (`build/jsos-rootfs.img`; `build/jsos.img` without the userland) is a whole disk: an MBR, a FAT partition with Limine and the kernel, which BIOS and UEFI both boot, and the root, an ext2 one. Written to a disk or a USB stick (`dd if=build/jsos-rootfs.img of=/dev/... bs=4M`) it's a system that runs from there, and keeps what's done in it. `make` puts a new kernel in it, and makes it anew when the userland's archive is another (the old one stays, as `.old`).
 
-Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `PARTUUID=...`, `UUID=...`, `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint).
+Options for a boot go in fw_cfg (`QEMUFLAGS`: `-fw_cfg name=opt/jsos/NAME,string=VALUE`) or on the command line (`limine.conf`: `cmdline: NAME=VALUE`): `root` (what the root is on: `PARTUUID=...`, `UUID=...`, `LABEL=...` or `/dev/sda2`), `look` (classic, original, modern), `mode` (WIDTHxHEIGHTxBPP), `scale` (percent), `logon` (who logs on without being asked), `verify` (1: check every repaint), `usbhid.quirks` (USB HID devices that need them: `VID:PID:FLAGS,...`, the flags `boot`, `noidle` and `ignore` joined by `+`).
 
 The userland (bash, coreutils, nano, vim, GCC, make, GTK 3, ... on glibc) is optional and built on its own, with [Jinx](https://github.com/Mintsuki/Jinx). That needs user namespaces and what Jinx needs (`ports/README.md` has the list: the usual Unix tools, curl, wget, git, zstd, perl; no root); it downloads the sources and a Debian image to build in, builds a cross toolchain first (binutils, GCC, glibc) and takes about half an hour:
 
