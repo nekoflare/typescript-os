@@ -8,7 +8,8 @@ import { DnsError, lookup as dnsLookup } from "../../net/dns";
 import { TcpServer, TcpSocket } from "../../net/socket";
 import { NetError } from "../../net/stack";
 import { AudioStream, sine } from "../../aud/stream";
-import { isDirectory, join } from "../../fs/client";
+import { dirname, isDirectory, join } from "../../fs/client";
+import { reason } from "./terminal-files";
 import { sessionFiles } from "../../session";
 import { performance } from "../../globals";
 import type { Ctx } from "./terminal";
@@ -330,8 +331,37 @@ class Session {
     return true;
   }
 
+  /** What's said when a local file can't be written: the file, then why. */
+  cantOpen(local: string, why: string): void {
+    this.out(`Error opening local file ${local}.`);
+    this.out(`>${local}:${why}`);
+  }
+
+  /** Whether `local` can be written, looked at before anything's transferred (as BSD's recvrequest does); said if not. */
+  async writable(local: string): Promise<boolean> {
+    const files = sessionFiles();
+    const path = this.local(local);
+    let why: string | null = null;
+    try {
+      const st = await files.find(path);
+      if (st !== null) {
+        if (isDirectory(st.mode) || !(await files.access(path, 2))) why = "Permission denied";
+      } else {
+        const dir = await files.find(dirname(path));
+        if (dir === null || !isDirectory(dir.mode)) why = "No such file or directory";
+        else if (!(await files.access(dirname(path), 3))) why = "Permission denied";
+      }
+    } catch (e) {
+      why = reason(e);
+    }
+    if (why === null) return true;
+    this.cantOpen(local, why);
+    return false;
+  }
+
   /** A listing (LIST or NLST): to the screen, or to a local file; its lines, too. */
   async listing(cmd: string, to: string | null, quiet = false): Promise<string[] | null> {
+    if (to !== null && !(await this.writable(to))) return null;
     const lines: string[] = [];
     let rest = "";
     const chunks: Uint8Array[] = [];
@@ -365,14 +395,15 @@ class Session {
       const text = this.binary ? concat(chunks) : encoder.encode(lines.map((l) => `${l}\n`).join(""));
       try {
         await sessionFiles().writeFile(this.local(to), text);
-      } catch {
-        this.out(`Error opening local file ${to}.`);
+      } catch (e) {
+        this.cantOpen(to, reason(e));
       }
     }
     return lines;
   }
 
   async get(remote: string, local: string, append = false): Promise<void> {
+    if (!(await this.writable(local))) return;
     const chunks: Uint8Array[] = [];
     const ok = await this.transfer(`RETR ${remote}`, true, async (s, count) => {
       for (;;) {
@@ -387,8 +418,8 @@ class Session {
     if (!this.binary) data = fromNetAscii(data);
     try {
       await sessionFiles().writeFile(this.local(local), data, { append });
-    } catch {
-      this.out(`Error opening local file ${local}.`);
+    } catch (e) {
+      this.cantOpen(local, reason(e));
     }
   }
 
@@ -585,6 +616,7 @@ async function multiDir(s: Session, a: string[], cmd: "LIST" | "NLST", name: str
   if (a.length < 3 && !(await need(s, a, 2, "Local file "))) return;
   const to = a[a.length - 1];
   const dirs = a.slice(1, -1);
+  if (to !== "-" && !(await s.writable(to))) return;
   if (to !== "-" && s.prompting) {
     const ok = await s.ask(`output to local-file: ${to}? `);
     if (ok === null || ok.trim().toLowerCase().startsWith("n")) return;
@@ -602,8 +634,8 @@ async function multiDir(s: Session, a: string[], cmd: "LIST" | "NLST", name: str
   if (to !== "-") {
     try {
       await sessionFiles().writeFile(s.local(to), all.map((l) => `${l}\n`).join(""));
-    } catch {
-      s.out(`Error opening local file ${to}.`);
+    } catch (e) {
+      s.cantOpen(to, reason(e));
     }
   }
 }
