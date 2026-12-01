@@ -12,7 +12,6 @@ import { Text, View } from "../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../react-fb";
 import { hasUserland } from "../../fs/service";
 import { currentUser, sessionFiles } from "../../session";
-import { contentOrigin } from "../agent-app";
 import type { AppProps } from "../apps";
 import { DISK, FILE, FOLDER, FOLDER_OPEN, HOME } from "../art";
 import type { Art } from "../art";
@@ -413,7 +412,6 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   ];
   const selectAll = (): void => setSel(new Set(shown.map((e) => e.name)));
   const openMenu = menus.find((m) => m.name === menu);
-  const origin = contentOrigin(wm, id, `files-${id}`);
 
   // ---- Where things are in the pane
 
@@ -697,8 +695,8 @@ export function FileManager({ id, arg, width, height }: AppProps) {
         <Pane text={free} width={120} />
         <Pane text={one === null ? "" : `${typeLetter(one.stat.mode)}${modeText(one.stat.mode)} ${users.find((u) => u.uid === one.stat.uid)?.name ?? one.stat.uid}`} width={140} />
       </View>
-      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={origin.x + (menuX[openMenu.name] ?? 0)} y={origin.y + MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
-      {context !== null ? <MenuPopup menu={{ name: "context", items: contextMenu, testID: "files-context" }} x={origin.x + context.x} y={origin.y + context.y} onClose={() => setContext(null)} onHelp={() => {}} /> : null}
+      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} y={MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
+      {context !== null ? <MenuPopup menu={{ name: "context", items: contextMenu, testID: "files-context" }} x={context.x} y={context.y} onClose={() => setContext(null)} onHelp={() => {}} /> : null}
       {props !== null ? <Properties paths={props} mounts={mounts} groups={groups} users={users} failed={failed} onClose={() => (setProps(null), load(path))} /> : null}
       {linking ? (
         <NewLink

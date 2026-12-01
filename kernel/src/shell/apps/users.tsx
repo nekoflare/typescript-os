@@ -10,7 +10,6 @@ import { FsError } from "../../fs/client";
 import { Text, View } from "../../react-fb";
 import type { KeyEvent } from "../../react-fb";
 import { currentUser, sessionFiles, useSession } from "../../session";
-import { contentOrigin } from "../agent-app";
 import type { AppProps } from "../apps";
 import { KEYS, USERS } from "../art";
 import { FormView, ListBox, TextInput, useForm } from "../form";
@@ -115,7 +114,6 @@ export function Users({ id, width, height }: AppProps) {
     { name: "&Help", testID: "users-menu-help", items: [{ label: "&About Users", onClick: () => setDialog({ kind: "about" }) }] },
   ];
   const openMenu = menus.find((m) => m.name === menu);
-  const origin = contentOrigin(wm, id, "users");
   const onKeyDown = (e: KeyEvent): void => {
     if (e.key === "Delete") remove();
     else if (e.key === "F2") menus[0].items[5].onClick?.();
@@ -167,7 +165,7 @@ export function Users({ id, width, height }: AppProps) {
         </View>
         {admin ? null : <PushButton label="Un&lock..." onClick={() => setDialog({ kind: "unlock" })} testID="users-unlock-button" />}
       </View>
-      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={origin.x + (menuX[openMenu.name] ?? 0)} y={origin.y + MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
+      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} y={MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
       {dialog?.kind === "new-user" ? <NewUser groups={groups} run={run} onClose={close} /> : null}
       {dialog?.kind === "user" ? <UserProperties key={dialog.name} name={dialog.name} run={run} onClose={close} onPassword={() => setDialog({ kind: "password", name: dialog.name })} /> : null}
       {dialog?.kind === "password" ? <Password name={dialog.name} ask={!admin} run={run} onClose={close} onDone={(text) => setMessage({ title: "Users", text, icon: "info", buttons: [{ label: "OK", onClick: () => {} }] })} /> : null}

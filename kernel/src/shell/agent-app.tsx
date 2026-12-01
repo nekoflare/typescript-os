@@ -150,7 +150,7 @@ function placement(m: { kind: WinKind; frameless?: boolean; x?: number; y?: numb
   // The content's offset in the frame: the same border all round but the top (its title bar).
   const side = Math.floor((frame.w - m.w) / 2);
   const top = frame.h - m.h - side;
-  const at = findByTestId(`agent-${owner.id}`) ?? { x: owner.x, y: owner.y, w: owner.w, h: owner.h };
+  const at = findByTestId(`agent-${owner.id}`) ?? findByTestId(`content-${owner.id}`) ?? { x: owner.x, y: owner.y, w: owner.w, h: owner.h };
   if (m.x === undefined || m.y === undefined)
     return { x: at.x + Math.floor((at.w - frame.w) / 2), y: at.y + Math.floor((at.h - frame.h) / 2), ...frame };
   return { x: at.x + m.x - side, y: at.y + m.y - top, ...frame };
@@ -240,19 +240,6 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
 }
 
 /** An app in the desktop's own agent: the windows it opens (OwnedWindow) go to the window manager as an agent's would. */
-/**
- * Where an app's content is in its window, whose corner what a local app opens is placed
- * from: `testID` is its whole content's.
- */
-export function contentOrigin(wm: WM, id: number, testID: string): { x: number; y: number } {
-  const win = wm.state().wins.find((w) => w.id === id);
-  const at = findByTestId(testID);
-  if (win === undefined || at === null) return { x: 0, y: 0 };
-  const { area } = wm.state();
-  const place = placeOf(win, area.w, area.h);
-  return { x: at.x - place.x, y: at.y - place.y };
-}
-
 export function LocalApp({ id, appId, children }: { id: number; appId: string; children?: ReactNode }) {
   const wm = useWM();
   const [audio] = useState(() => newAudioSession(app(appId).title));

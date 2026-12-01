@@ -310,7 +310,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
   if (win.fullscreen === true)
     return (
       <View testID={tid} hidden={!shown} style={{ position: "absolute", left: 0, top: 0, width: w, height: h, backgroundColor: 0x000000 }} ref={frame} layer focusScope autoFocus={active} onMouseDownCapture={focus}>
-        <View key="content" style={{ flexGrow: 1 }}>{children}</View>
+        <View key="content" testID={`content-${win.id}`} style={{ flexGrow: 1 }}>{children}</View>
         {veil}
       </View>
     );
@@ -338,7 +338,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
         autoFocus={active}
         onMouseDownCapture={focus}
       >
-        <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        <View key="content" testID={`content-${win.id}`} style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
         {veil}
       </View>
@@ -384,7 +384,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
             <CaptionButton testID={`${tid}-close`} glyph="close" onClick={close} />
           </View>
         </View>
-        <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        <View key="content" testID={`content-${win.id}`} style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
         {veil}
       </View>
@@ -425,7 +425,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           handlers={{ onMouseDown: start("move"), onMouseMove: follow, onMouseUp: release, onDoubleClick: maximize }}
           captions={captions}
         />
-        <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
+        <View key="content" testID={`content-${win.id}`} style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
         {veil}
       </View>
@@ -474,7 +474,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={close} />
         </View>
       </View>
-      <View key="content" style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
+      <View key="content" testID={`content-${win.id}`} style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
       {grip}
       {veil}
     </View>

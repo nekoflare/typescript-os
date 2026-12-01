@@ -340,7 +340,7 @@ script: details: b.txt 488x17 at 536,343
 wm: open popup #2 over two
 wm: close popup #2
 wm: open modal dialog Properties of b.txt over two
-script: properties of b.txt: 356x398 at 498,252
+script: properties of b.txt: 356x398 at 498,263
 wm: close Properties of b.txt
 wm: open modal dialog Files over two
 wm: close Files
@@ -381,7 +381,7 @@ terminal: user:x:1000:1000:Default User:/home/user:/bin/bash
 terminal: anna:x:1001:1001:Anna Example:/home/anna:/bin/bash
 wm: focus Users
 wm: open modal dialog Properties of anna over Users
-script: user properties: 456x300 at 368,291
+script: user properties: 456x300 at 368,302
 users: changed anna
 wm: close Properties of anna
 script: disabled: anna | Anna Example | Disabled
@@ -396,7 +396,7 @@ script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves,
 wm: open System Properties
 script: device manager lists cdrom, disk, display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
 wm: open modal dialog Computer Properties over System Properties
-script: computer properties: 398x423 at 397,274
+script: computer properties: 398x423 at 397,285
 wm: close Computer Properties
 script: device manager by connection: 14 of 20 top-level devices
 wm: focus Terminal
