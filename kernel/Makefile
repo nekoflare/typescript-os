@@ -30,7 +30,7 @@
 #   make pwrtest  the planner of clocks, rails, power domains and resets on the host, against a simulated SoC
 #   make cases    build each ../tests/cases/*.js as a kernel of its own and boot it:
 #                 build/cases/NAME.serial gets its serial output, NAME.status QEMU's
-#                 exit status (compiler/tests/boot.rs compares them with the host's)
+#                 exit status (compiler/tests/all/boot.rs compares them with the host's)
 #
 # Needs clang, ld.lld, llvm-objcopy, sfdisk, mtools and mke2fs (the disk
 # image: util-linux, mtools, e2fsprogs 1.47.1 or later, with libarchive),
@@ -183,7 +183,7 @@ CXXFLAGS := --target=$(ARCH)-unknown-none-elf -std=c++20 $(ARCH_FLAGS) -O2 -g -D
 # doesn't use. (ThinLTO's code comes in sections of their own anyway.)
 LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 --gc-sections
 
-# `cargo test` (compiler/tests/boot.rs) passes its own jsosc and no-op BUILD_JSOSC.
+# `cargo test` (compiler/tests/all/main.rs) passes its own jsosc and no-op BUILD_JSOSC.
 JSOSC ?= ../compiler/target/debug/jsosc
 BUILD_JSOSC ?= cargo build --quiet --manifest-path ../compiler/Cargo.toml
 RUNTIME_OBJS := $(RUNTIME:%=$(B)/runtime/%.o) $(PLATFORM:%=$(B)/platform/%.o) $(PLATFORM_$(ARCH):%=$(B)/platform/%.o)
@@ -194,7 +194,7 @@ OBJS := $(RUNTIME_OBJS) $(B)/platform/fontdata.o $(PLATFORM_CXX:%=$(B)/platform/
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image test perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
+.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image test test-session test-fs test-usb test-pwr perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -653,12 +653,18 @@ profile-view:
 # opt/jsos/script: the desktop runs its scripted session and returns. The
 # windows show the CPU's name, so the session gets the same one on every host
 # (a long one wraps, and the windows' content sticks out: see TODO.md).
-test perf: QEMU_CPU := host,model-id=TypeScriptOS test CPU
-test perf: AUDIODEV = none
+test test-session perf: QEMU_CPU := host,model-id=TypeScriptOS test CPU
+test test-session perf: AUDIODEV = none
 QEMU_TEST = $(QEMU) $(QEMUFLAGS) $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_TEST_DISKS) $(QEMU_DISK_DEVICES) -fw_cfg name=opt/jsos/script,string=1
 
 # isa-debug-exit makes QEMU exit with 1 when jsos_main returns, 3 on a trap.
-test: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
+# The scripted session, and beside it (make -j) the host's tests of the
+# filesystem drivers, the USB core and the power graph. test.passed says
+# it all passed, for cargo test, whose one make does other things besides
+# (compiler/tests/all/main.rs).
+test: test-session test-fs test-usb test-pwr
+	@touch $(B)/test.passed
+test-session: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
 	timeout 120 $(QEMU_TEST) -display none -serial file:$(B)/serial.txt; \
 		status=$$?; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; cat $(B)/serial.txt; exit 1; }
 	diff -u test.expected $(B)/serial.txt
@@ -669,11 +675,17 @@ test: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
 	fsck.fat -n $(B)/test-part.img > $(B)/fsck.txt || { cat $(B)/fsck.txt; exit 1; }
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/A long file name.txt" | grep -qx "written by JSOS"
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/Read Me.txt" | grep -qx "short"
-	@# The filesystem drivers on the host, briefly (make fstest for more).
+# The filesystem drivers on the host, briefly (make fstest for more).
+test-fs:
+	@mkdir -p $(B)
 	node tools/fstest.mjs 1 500 > $(B)/fstest.txt || { cat $(B)/fstest.txt; exit 1; }
-	@# The USB core and class drivers on the host, against simulated devices.
+# The USB core and class drivers on the host, against simulated devices.
+test-usb:
+	@mkdir -p $(B)
 	node tools/usbtest.mjs > $(B)/usbtest.txt || { cat $(B)/usbtest.txt; exit 1; }
-	@# The power graph's planner on the host, against a simulated SoC.
+# The power graph's planner on the host, against a simulated SoC.
+test-pwr:
+	@mkdir -p $(B)
 	node tools/pwrtest.mjs 1 2000 > $(B)/pwrtest.txt || { cat $(B)/pwrtest.txt; exit 1; }
 
 # The scripted session without the repaint checks, and where its time went.
