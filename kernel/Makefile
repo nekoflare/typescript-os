@@ -511,15 +511,33 @@ $(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.elf
 	$(call make_disk_image,$@.new,$(B)/jsos.elf,$(ROOTFS),$(ROOT_MIB))
 	mv $@.new $@
 # The kernel and Limine in it are the newest there are.
-$(RUN_DISK).kernel: $(B)/jsos.elf limine.conf $(LIMINE) $(RUN_DISK)
-	mcopy -o -i $(RUN_DISK)@@1M $(B)/jsos.elf ::/boot/jsos.elf
-	mcopy -o -i $(RUN_DISK)@@1M limine.conf ::/boot/limine/limine.conf
+%.img.kernel: %.img $(B)/jsos.elf limine.conf $(LIMINE)
+	mcopy -o -i $<@@1M $(B)/jsos.elf ::/boot/jsos.elf
+	mcopy -o -i $<@@1M limine.conf ::/boot/limine/limine.conf
 	@touch $@
 .PHONY: run-disk
 run-disk: $(RUN_DISK).kernel
 new-image:
 	rm -f $(RUN_DISK) $(RUN_DISK).kernel
 	$(MAKE) run-disk
+
+# VM=N (1-9): another machine, with a disk of its own (a copy of the run
+# disk, made once, named vmN), and its own MAC and tap (NET=tap: tapN), so
+# that two can run at once and reach each other (make tap).
+VM ?= 0
+ifeq ($(VM),0)
+VM_DISK := $(RUN_DISK)
+else
+VM_DISK := $(RUN_DISK:.img=-vm$(VM).img)
+$(VM_DISK): | $(RUN_DISK).kernel
+	cp --reflink=auto --sparse=always $(RUN_DISK) $@.new
+	printf 'vm%s\n' $(VM) > $@.hostname
+	debugfs -w -R 'rm /etc/hostname' '$@.new?offset=$(ROOT_OFFSET)' >/dev/null 2>&1 || true
+	printf '%s\n' 'write $@.hostname /etc/hostname' 'sif /etc/hostname uid 0' 'sif /etc/hostname gid 0' 'sif /etc/hostname mode 0100644' | \
+	  debugfs -w -f - '$@.new?offset=$(ROOT_OFFSET)' >/dev/null
+	rm -f $@.hostname
+	mv $@.new $@
+endif
 
 # An xHCI controller with a keyboard and a tablet on it, and a (full speed)
 # hub with a mouse on it (not on riscv64: no interrupts there yet), in
@@ -601,7 +619,7 @@ serve-media:
 # (pub/random.bin): what's put there stays from one run to the next. The
 # client's transfers are active (PORT): the server connects to the guest,
 # which QEMU's user networking doesn't let it, so the guest has to be on
-# tap0 (make tap, then make run NET=tap) and reach this at 10.0.3.1:
+# the tap network (make tap, then make run NET=tap) and reach this at 10.0.3.1:
 # ftp 10.0.3.1. Needs pyftpdlib (pacman -S python-pyftpdlib).
 FTP_ROOT := build/ftp
 serve-ftp:
@@ -614,39 +632,57 @@ serve-ftp:
 # bots, ServBot's !help, channels with keys, invites, limits and bans, a
 # crowd, 40 more for List Channels). The guest reaches it at 10.0.2.2, which
 # is mIRC's "Random Local Server" (or /server 10.0.2.2); a client on the host
-# can join at 127.0.0.1. IRC_HOST=10.0.3.1 for a guest on tap0 (make run
+# can join at 127.0.0.1. IRC_HOST=10.0.3.1 for a guest on the tap network (make run
 # NET=tap); IRC_QUIET=1 for no chatter.
 IRC_HOST ?= 127.0.0.1
 IRC_PORT ?= 6667
 start-ircserver:
 	python3 tools/ircserver.py --host $(IRC_HOST) --port $(IRC_PORT) $(if $(IRC_QUIET),--quiet)
 
-# tap0: a network of the host's and the guest's alone (10.0.3.0/24, the host
-# 10.0.3.1, the guest's address by DHCP from dnsmasq), where the host can
-# reach the guest. No routing beyond it, and no DNS. ufw, if it's on, lets in
-# what comes on tap0 (DHCP, FTP). make untap takes all that away.
+# A LAN of the host's and the guests' alone: tap0, tap1, ... (TAPS of them)
+# on a bridge, br-jsos (10.0.3.0/24, the host 10.0.3.1, the guests' addresses
+# by DHCP from dnsmasq), where the guests reach each other and the host
+# reaches them. No routing beyond it, and no DNS. ufw, if it's on, lets in
+# what comes on the bridge (DHCP, FTP); the bridge's frames are forwarded
+# should br_netfilter put them through iptables (Docker's FORWARD drops).
+# make untap takes all that away.
 TAP_DNSMASQ_PID := /run/jsos-tap-dnsmasq.pid
+TAP_BRIDGE := br-jsos
+TAPS ?= 2
+TAP_NAMES = $(addprefix tap,$(shell seq 0 $$(($(TAPS) - 1))))
+ufw_active = sudo ufw status 2>/dev/null | grep -q "Status: active"
 tap:
-	ip link show tap0 >/dev/null 2>&1 || sudo ip tuntap add dev tap0 mode tap user $(USER)
-	sudo ip addr replace 10.0.3.1/24 dev tap0
-	sudo ip link set tap0 up
-	! sudo ufw status 2>/dev/null | grep -q "Status: active" || sudo ufw allow in on tap0
+	ip link show $(TAP_BRIDGE) >/dev/null 2>&1 || sudo ip link add $(TAP_BRIDGE) type bridge
+	for t in $(TAP_NAMES); do \
+	  ip link show $$t >/dev/null 2>&1 || sudo ip tuntap add dev $$t mode tap user $(USER) || exit 1; \
+	  sudo ip addr flush dev $$t && sudo ip link set $$t master $(TAP_BRIDGE) up || exit 1; \
+	done
+	sudo ip addr replace 10.0.3.1/24 dev $(TAP_BRIDGE)
+	sudo ip link set $(TAP_BRIDGE) up
+	! $(ufw_active) || sudo ufw allow in on $(TAP_BRIDGE)
+	sudo iptables -C FORWARD -i $(TAP_BRIDGE) -o $(TAP_BRIDGE) -j ACCEPT 2>/dev/null || \
+	  sudo iptables -I FORWARD -i $(TAP_BRIDGE) -o $(TAP_BRIDGE) -j ACCEPT
+	! { [ -f $(TAP_DNSMASQ_PID) ] && sudo kill -0 $$(cat $(TAP_DNSMASQ_PID)) 2>/dev/null; } || \
+	  grep -qa -- "--interface=$(TAP_BRIDGE)" /proc/$$(cat $(TAP_DNSMASQ_PID))/cmdline || \
+	  { sudo kill $$(cat $(TAP_DNSMASQ_PID)); sleep 0.2; }
 	[ -f $(TAP_DNSMASQ_PID) ] && sudo kill -0 $$(cat $(TAP_DNSMASQ_PID)) 2>/dev/null || \
-	  sudo dnsmasq --interface=tap0 --bind-interfaces --except-interface=lo --port=0 \
+	  sudo dnsmasq --interface=$(TAP_BRIDGE) --bind-interfaces --except-interface=lo --port=0 \
 	    --dhcp-range=10.0.3.10,10.0.3.50,12h --dhcp-option=3 --dhcp-option=6 --pid-file=$(TAP_DNSMASQ_PID)
 untap:
 	-[ -f $(TAP_DNSMASQ_PID) ] && sudo kill $$(cat $(TAP_DNSMASQ_PID)) && sudo rm -f $(TAP_DNSMASQ_PID)
-	-sudo ip link del tap0
-	-! sudo ufw status 2>/dev/null | grep -q "Status: active" || sudo ufw delete allow in on tap0
+	-for t in $(TAP_NAMES); do sudo ip link del $$t; done
+	-sudo ip link del $(TAP_BRIDGE)
+	-sudo iptables -D FORWARD -i $(TAP_BRIDGE) -o $(TAP_BRIDGE) -j ACCEPT
+	-! $(ufw_active) || sudo ufw delete allow in on $(TAP_BRIDGE)
 
-# NET=tap: make run's guest is on tap0 instead of QEMU's user networking.
+# NET=tap: make run's guest is on tapN (VM=N) instead of QEMU's user networking.
 ifeq ($(NET),tap)
-QEMU_NET := -nic tap,ifname=tap0,script=no,downscript=no,model=e1000e
+QEMU_NET := -nic tap,ifname=tap$(VM),script=no,downscript=no,model=e1000e$(if $(filter-out 0,$(VM)),$(comma)mac=52:54:00:12:35:0$(VM))
 endif
 
 # The RTC keeps local time so the taskbar clock shows it.
-QEMU_RUN = $(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$(RUN_DISK)) $(QEMU_MORE_DISKS) $(QEMU_DISK_DEVICES) $(QEMU_NET) -serial stdio -rtc base=localtime
-run: run-disk $(QEMU_FIRMWARE_FILES)
+QEMU_RUN = $(QEMU) $(QEMUFLAGS) -m $(MEMORY) $(QEMU_DISPLAY) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_FIRMWARE) $(QEMU_DISKS) $(call qemu_disk,0,$(VM_DISK)) $(QEMU_MORE_DISKS) $(QEMU_DISK_DEVICES) $(QEMU_NET) -serial stdio -rtc base=localtime
+run: $(VM_DISK).kernel $(QEMU_FIRMWARE_FILES)
 	$(QEMU_RUN)
 
 # make run with the live profiler (tools/kprof): host perf events sample the
@@ -662,7 +698,7 @@ PROFILE_BROWSER ?= 1
 PROFILE_DIR ?= $(B)/profiles
 KPROF = python3 tools/kprof/kprof.py --port $(PROFILE_PORT) --browser $(PROFILE_BROWSER) --elf $(B)/jsos.elf --out $(PROFILE_DIR)
 .PHONY: run-profile profile-view
-run-profile: run-disk $(QEMU_FIRMWARE_FILES)
+run-profile: $(VM_DISK).kernel $(QEMU_FIRMWARE_FILES)
 	@echo "Profiler: http://127.0.0.1:$(PROFILE_PORT)/ (log: $(PROFILE_DIR)/kprof.log)"
 	$(KPROF) --period $(PROFILE_PERIOD) -- $(QEMU_RUN)
 profile-view:
