@@ -155,7 +155,7 @@ int jsos_string_eq(jsval a, jsval b) {
 // table of its own for its heap strings (and for static ones interned after
 // the freeze, which stay unflagged: canonical in that agent only). The own
 // table is weak: jsos_intern_sweep (called by the collector after marking)
-// rebuilds it without the strings nothing else reached.
+// drops the strings nothing else reached, in place.
 typedef struct {
   jsos_cell *cell;
   uint64_t hash;
@@ -184,21 +184,19 @@ static size_t intern_slot(intern_table *t, jsos_cell *c, uint64_t h) {
   }
 }
 
-static void intern_rebuild(intern_table *t, size_t cap, int sweeping) {
+static void intern_grow(intern_table *t) {
   intern_entry *old = t->entries;
-  size_t old_cap = t->cap;
+  size_t old_cap = t->cap, cap = old_cap ? old_cap * 2 : 1024;
   t->entries = jsos_platform_alloc(cap * sizeof *t->entries, 4096);
   if (!t->entries) jsos_trap("out of memory (intern table)");
   __builtin_memset(t->entries, 0, cap * sizeof *t->entries);
   t->cap = cap;
-  t->count = 0;
   for (size_t i = 0; i < old_cap; i++) {
     intern_entry e = old[i];
-    if (!e.cell || (sweeping && !jsos_gc_marked(e.cell))) continue;
+    if (!e.cell) continue;
     size_t j = e.hash & (cap - 1);  // entries are all different: the first empty slot
     while (t->entries[j].cell) j = (j + 1) & (cap - 1);
     t->entries[j] = e;
-    t->count++;
   }
   if (old) jsos_platform_free(old, old_cap * sizeof *old);
 }
@@ -208,7 +206,7 @@ static jsos_cell *intern_find(intern_table *t, jsos_cell *c, uint64_t h) {
 }
 
 static void intern_add(intern_table *t, jsos_cell *c, uint64_t h) {
-  if (2 * (t->count + 1) > t->cap) intern_rebuild(t, t->cap ? t->cap * 2 : 1024, 0);
+  if (2 * (t->count + 1) > t->cap) intern_grow(t);
   t->entries[intern_slot(t, c, h)] = (intern_entry){c, h};
   t->count++;
 }
@@ -270,7 +268,25 @@ void jsos_intern_teardown(void) {
 
 void jsos_intern_sweep(void) {
   __builtin_memset(seen, 0, sizeof seen);
-  if (own.cap) intern_rebuild(&own, own.cap, 1);
+  if (!own.cap) return;
+  // In place, allocating nothing, as object.c's jsos_shape_sweep does (see
+  // there): from a slot that was empty, each entry taken out and, if
+  // reached, put back where its probe first finds room.
+  size_t mask = own.cap - 1, start = 0;
+  while (own.entries[start].cell) start++;  // at most half full: there is one
+  for (size_t n = 1; n < own.cap; n++) {
+    size_t i = (start + n) & mask;
+    intern_entry e = own.entries[i];
+    if (!e.cell) continue;
+    own.entries[i].cell = 0;
+    if (!jsos_gc_marked(e.cell)) {
+      own.count--;
+      continue;
+    }
+    size_t j = e.hash & mask;
+    while (own.entries[j].cell) j = (j + 1) & mask;
+    own.entries[j] = e;
+  }
 }
 
 int jsos_string_cmp(jsval a, jsval b) {

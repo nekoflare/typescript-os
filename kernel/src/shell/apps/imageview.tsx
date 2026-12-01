@@ -8,7 +8,7 @@ import { clearTimeout, setTimeout } from "../../globals";
 import type { Surface } from "../../fb";
 import { basename, join } from "../../fs/client";
 import { decodeAnimation, decodeImage, fitSurface } from "../../image";
-import type { Animation } from "../../image";
+import type { Gif } from "../../image";
 import { PICTURES } from "../../pictures";
 import { sessionFiles } from "../../session";
 import type { AppProps } from "../apps";
@@ -25,7 +25,7 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
   const C = useColors();
   const wm = useWM();
   const [img, setImg] = useState<Surface | null>(null);
-  const [anim, setAnim] = useState<Animation | null>(null);
+  const [anim, setAnim] = useState<Gif | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [known, setKnown] = useState<string[]>([]);
   const [opening, setOpening] = useState(false);
@@ -39,7 +39,7 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
       }
       const b = await sessionFiles().readFile(arg, FILE_MAX);
       const a = decodeAnimation(b);
-      const first = a === null ? decodeImage(b) : a.frames[0];
+      const first = a === null ? decodeImage(b) : a.frame(0);
       if (gone) return;
       setAnim(a);
       setImg(first);
@@ -68,7 +68,7 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
         since = now;
       }
       setFrame(i);
-      t = setTimeout(() => step((i + 1) % anim.frames.length), anim.delays[i]);
+      t = setTimeout(() => step((i + 1) % anim.count), anim.delay(i));
     };
     step(0);
     return () => clearTimeout(t);
@@ -82,11 +82,11 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
     wm.fit(id, Math.max(240, Math.min(img.width, area.w - 60)), Math.max(120, Math.min(img.height, area.h - 80)) + STATUS_H);
   }, [img]);
   const viewH = Math.max(1, height - STATUS_H);
-  const fitted = useMemo(
-    () => (anim !== null ? anim.frames.map((f) => fitSurface(f, Math.max(1, width), viewH)) : img === null ? null : [fitSurface(img, Math.max(1, width), viewH)]),
-    [anim, img, width, viewH],
+  // A GIF's frames are decoded as they're shown, and only the one shown is fitted.
+  const shown = useMemo(
+    () => (anim !== null ? fitSurface(anim.frame(frame % anim.count), Math.max(1, width), viewH) : img === null ? null : fitSurface(img, Math.max(1, width), viewH)),
+    [anim, img, frame, width, viewH],
   );
-  const shown = fitted === null ? null : fitted[frame % fitted.length];
 
   if (arg === undefined)
     return (

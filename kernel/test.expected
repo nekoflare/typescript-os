@@ -282,6 +282,17 @@ shell: opens /home/user/Desktop/qwinci.jpg
 wm: open Image Viewer: /home/user/Desktop/qwinci.jpg
 script: image viewer: picture 512x512 at 360,232, 512 × 512
 wm: close qwinci.jpg - Image Viewer
+shell: opens /home/user/Desktop/catflare.gif
+wm: open Image Viewer: /home/user/Desktop/catflare.gif
+shell: opens /home/user/Desktop/catflare.gif
+wm: open Image Viewer: /home/user/Desktop/catflare.gif
+shell: opens /home/user/Desktop/catflare.gif
+wm: open Image Viewer: /home/user/Desktop/catflare.gif
+script: image viewer: picture 320x320 at 360,246, 320 × 320, 0 FPS
+wm: close catflare.gif - Image Viewer
+wm: close catflare.gif - Image Viewer
+wm: close catflare.gif - Image Viewer
+script: image viewers closed: true
 script: drives: sda1 TSOS_BOOT, sda2 -, sdb1 JSOS
 shell: opens /mnt/sdb1
 wm: open Files: /mnt/sdb1

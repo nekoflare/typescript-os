@@ -117,26 +117,51 @@ export function decodeWebp(bytes: Uint8Array): Surface {
 const isWebp = (b: Uint8Array) =>
   b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
 
-/** A GIF, whole: every frame composed onto the full canvas, and how long each is shown. */
-export type Animation = { frames: Surface[]; delays: number[]; width: number; height: number };
-
 const isGif = (b: Uint8Array) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46;
 
 /**
- * A GIF as an animation (omggif): frames composed with their disposal
- * methods, premultiplied 0xAARRGGBB. Delays are in ms; like browsers, 0 or
- * 10 ms mean 100 ms. Throws (omggif's errors) on a file it can't read.
- * Only the first `maxFrames` frames are decoded (each is width x height x 4
- * bytes: a still needs one).
+ * A GIF (omggif), decoded a frame at a time as it's shown: frames composed
+ * with their disposal methods, premultiplied 0xAARRGGBB. Only the canvas and
+ * the frame last asked for are kept (catflare.gif's 171 frames would be
+ * 70 MB); asking for an earlier one starts over. Delays are in ms; like
+ * browsers, 0 or 10 ms mean 100 ms. Throws (omggif's errors) on a file it
+ * can't read.
  */
-export function decodeGif(bytes: Uint8Array, maxFrames = Infinity): Animation {
-  const reader = new GifReader(bytes);
-  const { width, height } = reader;
-  const n = width * height;
-  const canvas = new Uint8Array(n * 4); // straight RGBA, what omggif blits
-  const frames: Surface[] = [];
-  const delays: number[] = [];
-  for (let f = 0; f < Math.min(reader.numFrames(), maxFrames); f++) {
+export class Gif {
+  readonly width: number;
+  readonly height: number;
+  readonly count: number;
+  private readonly reader: GifReader;
+  private readonly canvas: Uint8Array; // straight RGBA, what omggif blits
+  private next = 0;
+  private current: Surface | null = null;
+
+  constructor(bytes: Uint8Array) {
+    this.reader = new GifReader(bytes);
+    this.width = this.reader.width;
+    this.height = this.reader.height;
+    this.count = this.reader.numFrames();
+    if (this.count === 0) throw new Error("GIF has no frames");
+    this.canvas = new Uint8Array(this.width * this.height * 4);
+  }
+
+  delay(f: number): number {
+    const d = this.reader.frameInfo(f).delay;
+    return d <= 1 ? 100 : d * 10;
+  }
+
+  frame(f: number): Surface {
+    if (f < this.next - 1) {
+      this.canvas.fill(0);
+      this.next = 0;
+    }
+    while (this.next <= f) this.current = this.step(this.next++);
+    return this.current!;
+  }
+
+  private step(f: number): Surface {
+    const { reader, canvas, width, height } = this;
+    const n = width * height;
     const info = reader.frameInfo(f);
     const before = info.disposal === 3 ? canvas.slice() : null;
     reader.decodeAndBlitFrameRGBA(f, canvas);
@@ -153,21 +178,18 @@ export function decodeGif(bytes: Uint8Array, maxFrames = Infinity): Animation {
       }
       out[i] = ((a << 24) | (r << 16) | (g << 8) | b) >>> 0;
     }
-    frames.push({ pixels: out, width, height });
-    delays.push(info.delay <= 1 ? 100 : info.delay * 10);
     if (info.disposal === 2) {
       // Back to the background (transparent) inside the frame's rectangle.
       for (let y = info.y; y < Math.min(info.y + info.height, height); y++)
         canvas.fill(0, (y * width + info.x) * 4, (y * width + Math.min(info.x + info.width, width)) * 4);
     } else if (before !== null) canvas.set(before);
+    return { pixels: out, width, height };
   }
-  if (frames.length === 0) throw new Error("GIF has no frames");
-  return { frames, delays, width, height };
 }
 
 /** The picture in `bytes`, whichever format (by its magic number); a GIF gives its first frame. */
 export function decodeImage(bytes: Uint8Array): Surface {
-  if (isGif(bytes)) return decodeGif(bytes, 1).frames[0];
+  if (isGif(bytes)) return new Gif(bytes).frame(0);
   if (isWebp(bytes)) return decodeWebp(bytes);
   if (bytes[0] === 0x42 && bytes[1] === 0x4d) return decodeBmp(bytes);
   return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
@@ -187,11 +209,11 @@ function unpackGray(data: Uint8Array, width: number, height: number, depth: numb
   return out;
 }
 
-/** A GIF's frames; null where it has one, or it isn't a GIF. */
-export function decodeAnimation(bytes: Uint8Array): Animation | null {
+/** A GIF that has more than one frame; null if it has one, or isn't a GIF. */
+export function decodeAnimation(bytes: Uint8Array): Gif | null {
   if (!isGif(bytes)) return null;
-  const a = decodeGif(bytes);
-  return a.frames.length > 1 ? a : null;
+  const g = new Gif(bytes);
+  return g.count > 1 ? g : null;
 }
 
 const decoded = new Map<string, Surface | null>();
@@ -202,7 +224,6 @@ export function loadImage(name: string): Surface | null {
   if (s === undefined) {
     const bytes = imageBytes(name);
     s = null;
-    // A GIF's first frame only (catflare.gif's 171 would be 70 MB, for a desktop icon).
     if (bytes !== undefined)
       try {
         s = decodeImage(bytes);

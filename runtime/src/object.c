@@ -403,30 +403,49 @@ static size_t transition_hash(jsos_cell *parent, jsval key, uint64_t attrs) {
   return (size_t)(h ^ (h >> 29));
 }
 
-static void transitions_rebuild(size_t cap, int sweeping) {
+static void transitions_grow(void) {
   transition *old = transitions;
-  size_t old_cap = transitions_cap;
+  size_t old_cap = transitions_cap, cap = old_cap ? old_cap * 2 : 1024;
   transitions = jsos_platform_alloc(cap * sizeof *transitions, 4096);
   if (!transitions) jsos_trap("out of memory (shape transitions)");
   __builtin_memset(transitions, 0, cap * sizeof *transitions);
   transitions_cap = cap;
-  transitions_count = 0;
   for (size_t i = 0; i < old_cap; i++) {
     transition t = old[i];
-    if (!t.child || (sweeping && !jsos_gc_marked(t.child))) continue;
+    if (!t.child) continue;
     size_t j = transition_hash(t.parent, t.key, t.attrs) & (cap - 1);
     while (transitions[j].child) j = (j + 1) & (cap - 1);
     transitions[j] = t;
-    transitions_count++;
   }
   if (old) jsos_platform_free(old, old_cap * sizeof *old);
 }
 
 void jsos_shape_lookups_clear(void);
 
+// In place, allocating nothing: the collection that sweeps may be the one
+// an allocation that failed made, to find memory. From a slot that was
+// empty, around the table once, each entry is taken out and, if its child
+// was reached, put back where its probe from home first finds room: no
+// later than where it was, and every slot from its home to there is one
+// already done, so no probe is cut short.
 void jsos_shape_sweep(void) {
   jsos_shape_lookups_clear();
-  if (transitions_cap) transitions_rebuild(transitions_cap, 1);
+  if (!transitions_cap) return;
+  size_t mask = transitions_cap - 1, start = 0;
+  while (transitions[start].child) start++;  // at most half full: there is one
+  for (size_t n = 1; n < transitions_cap; n++) {
+    size_t i = (start + n) & mask;
+    transition t = transitions[i];
+    if (!t.child) continue;
+    transitions[i].child = 0;
+    if (!jsos_gc_marked(t.child)) {
+      transitions_count--;
+      continue;
+    }
+    size_t j = transition_hash(t.parent, t.key, t.attrs) & mask;
+    while (transitions[j].child) j = (j + 1) & mask;
+    transitions[j] = t;
+  }
 }
 
 void jsos_shape_teardown(void) {
@@ -449,7 +468,7 @@ static jsval transition_find(jsval shape, jsval key, uint64_t attrs) {
 
 static void transition_insert(jsval shape, jsval key, uint64_t attrs, jsval child) {
   jsos_cell *p = js_as_cell(shape);
-  if (2 * (transitions_count + 1) > transitions_cap) transitions_rebuild(transitions_cap ? transitions_cap * 2 : 1024, 0);
+  if (2 * (transitions_count + 1) > transitions_cap) transitions_grow();
   size_t i = transition_hash(p, key, attrs) & (transitions_cap - 1);
   while (transitions[i].child) i = (i + 1) & (transitions_cap - 1);
   transitions[i] = (transition){p, js_as_cell(child), key, attrs};

@@ -395,6 +395,15 @@ const STEPS: Step[] = [
   () => doubleClick("icon-file-qwinci.jpg"),
   () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
   () => click("win-imageview-close"),
+  // A GIF that's 171 frames (omggif), in three viewers at once: each decodes a frame at a time.
+  () => doubleClick("icon-file-catflare.gif"),
+  () => doubleClick("icon-file-catflare.gif"),
+  () => doubleClick("icon-file-catflare.gif"),
+  () => log("script", `image viewer: picture ${where("imageview-picture")}, ${textByTestId("imageview-status")}`),
+  () => chord("AltLeft", "F4"),
+  () => chord("AltLeft", "F4"),
+  () => chord("AltLeft", "F4"),
+  () => log("script", `image viewers closed: ${findByTestId("win-imageview") === null}`),
   // What's on the other disk is mounted from its icon, on /mnt/sdb1.
   () => log("script", `drives: ${["sda1", "sda2", "sdb1"].map((d) => `${d} ${textByTestId(`icon-drive-${d}`) ?? "-"}`).join(", ")}`),
   () => doubleClick("icon-drive-sdb1"),
