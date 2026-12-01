@@ -66,7 +66,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - What's booted is a disk image, by BIOS and by UEFI, as Limine's own templates make them: an MBR, a FAT partition with Limine and the kernel, and the root, an ext2 partition, which `root=` on the command line names. The system runs from it: no ISO, no initramfs.
 - Disk drivers are their own agents'; the block layer (caches, partitions) is agent 0's, and reaches them by messages. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices.
 - Disks are `sda`, `sdb`, ..., optical drives `sr0`, partitions `sda1`; to come, `nvme0n1` and `vda`.
-- Nothing but the root is mounted by itself. What else there is on the disks shows on the desktop of who's logged on, as in Puppy Linux: a double click mounts it, with their permissions.
+- Nothing but the root is mounted by itself. What else there is on the disks shows on the desktop of who's logged on: a double click mounts it, with their permissions.
 
 ## Filesystem
 
@@ -104,7 +104,9 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - The C library is glibc, its latest release's tarball, patched here with system dependent code of our own (`sysdeps/unix/sysv/tsos`).
 - The targets are `x86_64-tsos-gnu` and `aarch64-tsos-gnu`; the OS is `tsos` in names like that. The compiler is GCC; ports are built for the kernel's baselines.
-- Ports are in this repository (`ports/`), built with Jinx, and follow Gloire strictly: its layout, its recipes, its conventions. Packages aren't autoreconfed where that can be avoided, but patched; patches are next to their recipe.
+- Ports are in this repository (`ports/`), built with Jinx, which makes XBPS packages. Each package has a recipe (`recipes/`; the cross toolchain's are in `host-recipes/`): its version and revision, its release's tarball and that one's checksum, what it needs, and how it's prepared, configured, built and installed. What recipes have in common is functions in `Jinxfile` (`autotools_configure`, `meson_configure`, `cmake_configure`, `post_package_strip` and so on), and the metapackages `base` and `core-libs`.
+- Sources are used as released: what has to change in them is a patch next to the recipe. Packages aren't autoreconfed where that can be avoided, but patched: `autotools_recursive_regen` puts in current `config.sub` and `config.guess`, and teaches the libtool scripts that are there about `tsos`.
+- Libraries are shared ones, but for those of the C library and the compiler. All programs are in `/usr/bin` and all libraries in `/usr/lib`; `/bin`, `/sbin`, `/usr/sbin`, `/lib` and `/lib64` are links to them.
 - The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.
 - The default image has GCC.
 
