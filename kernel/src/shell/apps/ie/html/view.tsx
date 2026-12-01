@@ -18,7 +18,7 @@ import { HAND } from "../art";
 import { fieldType, formStateOf, isSubmit, isTextField, optionsOf } from "./form";
 import type { FormState, Submission } from "./form";
 import { layoutPage, textOf } from "./layout";
-import type { FieldBox, ImageSize, LinkBox } from "./layout";
+import type { FieldBox, ImageSize, Laid, LinkBox } from "./layout";
 import { Download, Stopped, loadPicture, resolveRef } from "./load";
 import type { HtmlDoc } from "./load";
 import { paintPage, scaleTo } from "./paint";
@@ -47,9 +47,10 @@ export class Pictures {
     return { w: g.width, h: g.height };
   }
 
-  picture(src: string, w: number, h: number): Surface | null {
+  picture(src: string, w: number, h: number): Surface | "error" | null {
     const g = this.got.get(src);
-    if (g === undefined || g === "loading" || g === "error") return null;
+    if (g === "error") return "error";
+    if (g === undefined || g === "loading") return null;
     return scaleTo(src, g, w, h);
   }
 
@@ -238,7 +239,16 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
   const [blink, setBlink] = useState(true);
   const [dropped, setDropped] = useState<Dropped | null>(null);
   const form = useMemo(() => formStateOf(doc.document), [doc]);
-  const laid = useMemo(() => layoutPage(doc.document, doc.sheets, Math.max(0, width), (ref) => resolveRef(doc.base, ref), (src) => pictures.size(src), zoom), [doc, width, zoom, version]);
+  // Laid out again for another page, width or zoom, or when a picture whose size the layout took comes (not for each picture).
+  const last = useRef<{ doc: HtmlDoc; width: number; zoom: number; laid: Laid; sizes: string } | null>(null);
+  const sizesOf = (srcs: string[]) => srcs.map((src) => JSON.stringify(pictures.size(src))).join();
+  const laid = useMemo(() => {
+    const l = last.current;
+    if (l !== null && l.doc === doc && l.width === width && l.zoom === zoom && sizesOf(l.laid.sizedBy) === l.sizes) return l.laid;
+    const fresh = layoutPage(doc.document, doc.sheets, Math.max(0, width), (ref) => resolveRef(doc.base, ref), (src) => pictures.size(src), zoom);
+    last.current = { doc, width, zoom, laid: fresh, sizes: sizesOf(fresh.sizedBy) };
+    return fresh;
+  }, [doc, width, zoom, version]);
   useEffect(() => onHeight(laid.height), [laid.height]);
   useEffect(() => pictures.want(laid.images), [laid]);
   // The fragment, once for each time it's asked for.
@@ -287,7 +297,7 @@ export function HtmlView({ doc, anchor, width, height, scroll, zoom, pictures, v
     // A frame of the page's that took long enough to notice: render (layout in it, if it was laid out again), paint, redraw.
     if (t2 - renderStart >= 30) note(`frame ${round(t2 - renderStart)} ms: render ${round(t0 - renderStart)} ms${laid !== lastLaid.current ? " (laid out again)" : ""}, paint ${round(t1 - t0)} ms, redraw ${round(t2 - t1)} ms`);
     lastLaid.current = laid;
-  }, [surface, laid, scroll, tick, blink, dropped]);
+  }, [surface, laid, scroll, tick, blink, dropped, version]);
 
   const linkAt = (x: number, y: number): LinkBox | null => {
     const py = y + scroll;

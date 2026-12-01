@@ -15,58 +15,82 @@ export type Decl = { prop: string; value: string; important: boolean };
 
 // ---- Text ----
 
+// Text is scanned by char code, and cut with slice: no string is made for
+// a character (that, and joining a sheet back a character at a time, made
+// Wikipedia's sheets take seconds).
+const BACKSLASH = 92;
+const NEWLINE = 10;
+
 /** `s` without its comments (strings kept as they are). */
 function stripComments(s: string): string {
-  let out = "";
+  if (s.indexOf("/*") < 0) return s;
+  const parts: string[] = [];
+  let from = 0;
   let i = 0;
-  while (i < s.length) {
-    const c = s[i];
-    if (c === "/" && s[i + 1] === "*") {
+  const n = s.length;
+  while (i < n) {
+    const c = s.charCodeAt(i);
+    if (c === 47 && s.charCodeAt(i + 1) === 42) {
+      parts.push(s.slice(from, i), " ");
       const end = s.indexOf("*/", i + 2);
-      i = end < 0 ? s.length : end + 2;
-      out += " ";
+      i = end < 0 ? n : end + 2;
+      from = i;
       continue;
     }
-    if (c === '"' || c === "'") {
-      const j = skipString(s, i);
-      out += s.slice(i, j);
-      i = j;
+    if (c === 34 || c === 39) {
+      i = skipString(s, i);
       continue;
     }
-    out += c;
     i++;
   }
-  return out;
+  parts.push(s.slice(from));
+  return parts.join("");
 }
 
 /** Where the string that starts at `i` ends (after its closing quote). */
 function skipString(s: string, i: number): number {
-  const q = s[i];
+  const q = s.charCodeAt(i);
+  const n = s.length;
   let j = i + 1;
-  while (j < s.length && s[j] !== q && s[j] !== "\n") j += s[j] === "\\" ? 2 : 1;
-  return Math.min(s.length, j + 1);
+  for (;;) {
+    if (j >= n) return n;
+    const c = s.charCodeAt(j);
+    if (c === q || c === NEWLINE) return j + 1;
+    j += c === BACKSLASH ? 2 : 1;
+  }
 }
 
-/** Where the next of `stops` is in `s` from `i`, outside strings, (), [] and {} (s.length if none). */
+/** Where the next of `stops` (one or two characters) is in `s` from `i`, outside strings, (), [] and {} (s.length if none). */
 function scanTo(s: string, i: number, stops: string): number {
   let depth = 0;
-  while (i < s.length) {
-    const c = s[i];
-    if (c === '"' || c === "'") {
+  const n = s.length;
+  const a = stops.charCodeAt(0);
+  const b = stops.length > 1 ? stops.charCodeAt(1) : -1;
+  while (i < n) {
+    const c = s.charCodeAt(i);
+    if (c === 34 || c === 39) {
       i = skipString(s, i);
       continue;
     }
-    if (c === "\\") {
+    if (c === BACKSLASH) {
       i += 2;
       continue;
     }
-    if (depth === 0 && stops.includes(c)) return i;
-    if (c === "(" || c === "[" || c === "{") depth++;
-    else if ((c === ")" || c === "]" || c === "}") && depth > 0) depth--;
+    if (depth === 0 && (c === a || c === b)) return i;
+    if (c === 40 || c === 91 || c === 123) depth++;
+    else if ((c === 41 || c === 93 || c === 125) && depth > 0) depth--;
     i++;
   }
-  return s.length;
+  return n;
 }
+
+/** Whether char code `c` can be in an identifier (letters, digits, -, _, and all past ASCII). */
+function identCode(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c === 45 || c === 95 || c >= 0xa0;
+}
+
+/** Whether char code `c` is white space. */
+const spaceCode = (c: number) => c === 32 || c === 10 || c === 9 || c === 13 || c === 12;
 
 /** `s` split at top-level `sep`s. */
 function splitTop(s: string, sep: string): string[] {
@@ -131,7 +155,8 @@ type Pseudo =
   | { k: "first-child" | "last-child" | "only-child" | "first-of-type" | "last-of-type" | "only-of-type" | "root" | "empty" | "link" | "checked" | "disabled" | "enabled" | "never" | "any" };
 type Compound = { tag: string | null; id: string | null; classes: string[]; attrs: Attr[]; pseudos: Pseudo[] };
 /** Compounds from the right, each with the combinator to the one left of it. */
-type Complex = { parts: { c: Compound; comb: string }[]; spec: number };
+/** `need`: the ancestor filter's bits the tags, ids and classes its ancestors must have set (see bloomOf). */
+type Complex = { parts: { c: Compound; comb: string }[]; spec: number; need: number[] };
 
 /** Pseudo-classes that are states we never have (hover, focus, ...), and those of forms we treat as always so. */
 const NEVER = new Set([
@@ -144,7 +169,12 @@ class Bad extends Error {}
 
 function ident(s: string, i: number): [string, number] {
   let j = i;
-  while (j < s.length && (/[-\w -￿]/.test(s[j]) || s[j] === "\\")) j += s[j] === "\\" ? 2 : 1;
+  for (; j < s.length; ) {
+    const c = s.charCodeAt(j);
+    if (c === BACKSLASH) j += 2;
+    else if (identCode(c)) j++;
+    else break;
+  }
   if (j === i) throw new Bad();
   return [unescape(s.slice(i, j)), j];
 }
@@ -163,14 +193,15 @@ function parseNth(s: string): [number, number] {
 function parseCompound(s: string, i: number): [Compound, number] {
   const c: Compound = { tag: null, id: null, classes: [], attrs: [], pseudos: [] };
   const start = i;
-  if (s[i] === "*") i++;
-  else if (/[-\w\\ -￿]/.test(s[i] ?? "")) {
+  const first = s.charCodeAt(i);
+  if (first === 42) i++;
+  else if (identCode(first) || first === BACKSLASH) {
     const [name, j] = ident(s, i);
     c.tag = name.toLowerCase();
     i = j;
   }
   for (;;) {
-    const ch = s[i];
+    const ch = s.charAt(i);
     if (ch === "#") {
       const [name, j] = ident(s, i + 1);
       c.id = name;
@@ -309,12 +340,12 @@ function parseComplex(s: string): Complex {
     seq.push({ c, comb });
     i = j;
     let k = i;
-    while (k < t.length && /\s/.test(t[k])) k++;
+    while (k < t.length && spaceCode(t.charCodeAt(k))) k++;
     if (k >= t.length) break;
     if (t[k] === ">" || t[k] === "+" || t[k] === "~") {
       comb = t[k];
       k++;
-      while (k < t.length && /\s/.test(t[k])) k++;
+      while (k < t.length && spaceCode(t.charCodeAt(k))) k++;
     } else if (k > i) comb = " ";
     else throw new Bad();
     i = k;
@@ -323,7 +354,18 @@ function parseComplex(s: string): Complex {
   // From the right: each part's comb says how it relates to the one left of it.
   const parts: { c: Compound; comb: string }[] = [];
   for (let k = seq.length - 1; k >= 0; k--) parts.push({ c: seq[k].c, comb: k > 0 ? seq[k].comb : "" });
-  return { parts, spec: seq.reduce((s2, p) => s2 + specOf(p.c), 0) };
+  // What the compounds that are ancestors' must have (those past a descendant or child combinator).
+  const need: number[] = [];
+  let up = false;
+  for (let m = 1; m < parts.length; m++) {
+    if (parts[m - 1].comb === " " || parts[m - 1].comb === ">") up = true;
+    if (!up) continue;
+    const c = parts[m].c;
+    if (c.tag !== null) need.push(hashKey(c.tag));
+    if (c.id !== null) need.push(hashKey("#" + c.id));
+    for (const k of c.classes) need.push(hashKey("." + k));
+  }
+  return { parts, spec: seq.reduce((s2, p) => s2 + specOf(p.c), 0), need };
 }
 
 /** A selector list; with `forgiving` (:is, :where) the ones that don't parse are left out. */
@@ -348,19 +390,80 @@ function attrOf(el: Element, name: string): string | null {
   return null;
 }
 
-function parentEl(el: Element): Element | null {
-  const p = el.parentNode;
-  return isEl(p) ? p : null;
+/** What matching asks of an element, worked out once: its id, classes, parent, its parent's element children, and its ancestors' filter. */
+type Info = { id: string | null; classes: string[]; parent: Element | null; children: Element[] | null; bloom: Int32Array | null };
+const infos = new WeakMap<Element, Info>();
+
+function info(el: Element): Info {
+  let i = infos.get(el);
+  if (i === undefined) {
+    const c = attrOf(el, "class");
+    const p = el.parentNode;
+    i = {
+      id: attrOf(el, "id"),
+      classes: c === null ? [] : c.split(/[ \t\n\r\f]+/).filter((x) => x !== ""),
+      parent: isEl(p) ? p : null,
+      children: null,
+      bloom: null,
+    };
+    infos.set(el, i);
+  }
+  return i;
 }
+
+const parentEl = (el: Element): Element | null => info(el).parent;
 
 function siblings(el: Element): Element[] {
-  const p = el.parentNode;
-  return p === null ? [el] : (p.childNodes.filter(isEl) as Element[]);
+  const p = info(el).parent;
+  if (p === null) {
+    const q = el.parentNode;
+    return q === null ? [el] : (q.childNodes.filter(isEl) as Element[]);
+  }
+  const pi = info(p);
+  if (pi.children === null) pi.children = p.childNodes.filter(isEl) as Element[];
+  return pi.children;
 }
 
-function classesOf(el: Element): string[] {
-  const c = attrOf(el, "class");
-  return c === null ? [] : c.split(/[ \t\n\r\f]+/).filter((x) => x !== "");
+const classesOf = (el: Element): string[] => info(el).classes;
+
+/** A tag, #id or .class as one of the ancestor filter's 256 bits. */
+function hashKey(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0) & 255;
+}
+
+function setBit(b: Int32Array, k: number): void {
+  b[k >> 5] |= 1 << (k & 31);
+}
+
+/**
+ * The tags, ids and classes of `el`'s ancestors, as bits (a Bloom filter):
+ * a rule whose ancestors' bits aren't all there can't match, and isn't
+ * tried. Most rules of a large sheet are let go of that way.
+ */
+function bloomOf(el: Element): Int32Array {
+  const i = info(el);
+  if (i.bloom !== null) return i.bloom;
+  const b = new Int32Array(8);
+  const p = i.parent;
+  if (p !== null) {
+    b.set(bloomOf(p));
+    const pi = info(p);
+    setBit(b, hashKey(p.tagName));
+    if (pi.id !== null) setBit(b, hashKey("#" + pi.id));
+    for (const c of pi.classes) setBit(b, hashKey("." + c));
+  }
+  i.bloom = b;
+  return b;
+}
+
+/** Whether `el`'s ancestors may be what `x` needs of them. */
+function mayMatch(el: Element, x: Complex): boolean {
+  if (x.need.length === 0) return true;
+  const b = bloomOf(el);
+  for (const k of x.need) if ((b[k >> 5] & (1 << (k & 31))) === 0) return false;
+  return true;
 }
 
 function nthMatches(a: number, b: number, n: number): boolean {
@@ -398,7 +501,7 @@ function matchAttr(el: Element, a: Attr): boolean {
 
 function matchCompound(el: Element, c: Compound): boolean {
   if (c.tag !== null && el.tagName !== c.tag) return false;
-  if (c.id !== null && attrOf(el, "id") !== c.id) return false;
+  if (c.id !== null && info(el).id !== c.id) return false;
   if (c.classes.length > 0) {
     const cls = classesOf(el);
     for (const k of c.classes) if (!cls.includes(k)) return false;
@@ -596,7 +699,7 @@ export class StyleSheets {
   private parse(s: string, base: string, media: string[], imported: Imported, depth: number): void {
     let i = 0;
     while (i < s.length) {
-      while (i < s.length && /[\s;]/.test(s[i])) i++;
+      while (i < s.length && (spaceCode(s.charCodeAt(i)) || s.charCodeAt(i) === 59)) i++;
       if (i >= s.length) break;
       if (s.startsWith("<!--", i) || s.startsWith("-->", i)) {
         i += s[i] === "<" ? 4 : 3;
@@ -691,9 +794,9 @@ export class Cascade {
     const t0 = now();
     const found: Rule[] = [];
     const tryAll = (l: Rule[] | undefined) => {
-      if (l !== undefined) for (const r of l) if (matchComplex(el, r.sel)) found.push(r);
+      if (l !== undefined) for (const r of l) if (mayMatch(el, r.sel) && matchComplex(el, r.sel)) found.push(r);
     };
-    const id = attrOf(el, "id");
+    const id = info(el).id;
     if (id !== null) tryAll(this.byId.get(id));
     for (const c of new Set(classesOf(el))) tryAll(this.byClass.get(c));
     tryAll(this.byTag.get(el.tagName));

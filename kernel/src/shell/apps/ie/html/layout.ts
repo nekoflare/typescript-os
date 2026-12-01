@@ -26,7 +26,8 @@ export type Item = (
   | { t: "rect"; x: number; y: number; w: number; h: number; color: number }
   /** A 3D edge `width` pixels wide: light top left (raised) or dark (sunken); or all one color. */
   | { t: "edge"; x: number; y: number; w: number; h: number; width: number; raised: boolean; color?: number }
-  | { t: "image"; x: number; y: number; w: number; h: number; src: string }
+  /** A picture: drawn if it's come, else IE's frame with its alt text (./paint decides, so a picture coming needs no layout). */
+  | { t: "image"; x: number; y: number; w: number; h: number; src: string; alt: string }
   /** A picture that isn't there (yet): IE's frame with its alt text. */
   | { t: "missing"; x: number; y: number; w: number; h: number; alt: string; broken: boolean }
   | { t: "bullet"; x: number; y: number; w: number; h: number; kind: "disc" | "circle" | "square"; color: number }
@@ -53,6 +54,8 @@ export type Laid = {
   background: number;
   /** Every picture the page shows (resolved URLs). */
   images: string[];
+  /** The pictures whose sizes the layout took (no width and height given): a new layout is needed only when one of these comes. */
+  sizedBy: string[];
   /** The form fields, in the page's order. */
   fields: FieldBox[];
 };
@@ -65,12 +68,15 @@ type Ctx = {
   cascade: Cascade | null;
   /** The floats of the block that holds them now. */
   floats: Floats;
+  /** Elements' looks, as they were computed in the parent's (the same parent object: the same look). */
+  styles: Map<Element, { parent: Css; css: Css }>;
   /** Elements' narrowest and widest (for floats and inline blocks). */
   intrinsic: Map<Element, { min: number; max: number }>;
   zoom: number;
   resolve: (ref: string) => string | null;
   imageSize: (src: string) => ImageSize;
   images: Set<string>;
+  sizedBy: Set<string>;
   links: LinkBox[] | null;
   anchors: Map<string, number> | null;
   /** The first line's baseline, for a list item's marker. */
@@ -83,6 +89,15 @@ type Ctx = {
 type Box = { height: number; used: number; trailing: number };
 
 const EMPTY: Box = { height: 0, used: 0, trailing: 0 };
+
+/** Element `el`'s look inside `parent`'s, computed once a layout. */
+function styleOf(el: Element, parent: Css, ctx: Ctx): Css {
+  const hit = ctx.styles.get(el);
+  if (hit !== undefined && hit.parent === parent) return hit.css;
+  const css = computeCss(el, parent, ctx.colors, ctx.cascade);
+  ctx.styles.set(el, { parent, css });
+  return css;
+}
 
 // ---- Floats ----
 
@@ -431,6 +446,7 @@ function imageAtom(el: Element, css: Css, width: number, ctx: Ctx): Atom | null 
   let w = cssW !== null ? Math.round(cssW) : lengthAttr(el, "width", width);
   let h = cssH !== null ? Math.round(cssH) : lengthAttr(el, "height", width);
   const alt = attr(el, "alt") ?? "";
+  if ((w === null || h === null) && src !== null) ctx.sizedBy.add(src);
   if (size !== null && size !== "error") {
     if (w === null && h === null) {
       w = size.w;
@@ -467,8 +483,8 @@ function imageAtom(el: Element, css: Css, width: number, ctx: Ctx): Atom | null 
       const iy = y + vspace + sides[0] + pt;
       if (css.borderSet) pushBorder(out, css, x + hspace, y + vspace, bw, bh);
       else if (old > 0) out.push({ t: "edge", x: x + hspace, y: y + vspace, w: bw, h: bh, width: old, raised: false, color: css.color });
-      if (size !== null && size !== "error" && src !== null) out.push({ t: "image", x: ix, y: iy, w: iw, h: ih, src });
-      else out.push({ t: "missing", x: ix, y: iy, w: iw, h: ih, alt, broken: size === "error" });
+      if (src !== null) out.push({ t: "image", x: ix, y: iy, w: iw, h: ih, src, alt });
+      else out.push({ t: "missing", x: ix, y: iy, w: iw, h: ih, alt, broken: true });
     },
   };
 }
@@ -552,7 +568,7 @@ function hasBlock(el: Element, css: Css, ctx: Ctx): boolean {
   v = false;
   for (const c of el.childNodes) {
     if (!("tagName" in c)) continue;
-    const cc = computeCss(c, css, ctx.colors, ctx.cascade);
+    const cc = styleOf(c, css, ctx);
     if (cc.display === "none" || cc.float !== "none") continue;
     if (blockLevel(cc) || (cc.display === "inline" && hasBlock(c, cc, ctx))) {
       v = true;
@@ -571,7 +587,7 @@ function collectInline(node: ChildNode, css: Css, bg: number | null, width: numb
   }
   if (!("tagName" in node)) return;
   const el = node as Element;
-  const c = computeCss(el, css, ctx.colors, ctx.cascade);
+  const c = styleOf(el, css, ctx);
   if (c.display === "none") return;
   const name = attr(el, "id") ?? (el.tagName === "a" ? attr(el, "name") : null);
   if (name !== null) tokens.push({ k: "anchor", name });
@@ -635,7 +651,7 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
       continue;
     }
     const el = node as Element;
-    const c = computeCss(el, css, ctx.colors, ctx.cascade);
+    const c = styleOf(el, css, ctx);
     if (c.display === "none") continue;
     if (c.float !== "none") {
       tokens.push({ k: "float", el, css: c, atom: null });
@@ -954,8 +970,8 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
     for (const c of parent.childNodes) {
       if (!("tagName" in c)) continue;
       const e = c as Element;
-      if (e.tagName === "tr") rows.push({ el: e, css: computeCss(e, pcss, ctx.colors, ctx.cascade) });
-      else if (e.tagName === "thead" || e.tagName === "tbody" || e.tagName === "tfoot") addRows(e, computeCss(e, pcss, ctx.colors, ctx.cascade));
+      if (e.tagName === "tr") rows.push({ el: e, css: styleOf(e, pcss, ctx) });
+      else if (e.tagName === "thead" || e.tagName === "tbody" || e.tagName === "tfoot") addRows(e, styleOf(e, pcss, ctx));
       else if (e.tagName === "caption") caption.push(e);
     }
   };
@@ -977,7 +993,7 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
         taken[rr] = taken[rr] ?? [];
         for (let cc = col; cc < col + colspan; cc++) taken[rr][cc] = true;
       }
-      const cellCss = computeCss(e, row.css, ctx.colors, ctx.cascade);
+      const cellCss = styleOf(e, row.css, ctx);
       if (cellCss.background === null && row.css.background !== null) cellCss.background = row.css.background;
       const wv = attr(e, "width");
       let pct = wv !== null && wv.trim().endsWith("%") ? parseFloat(wv) : null;
@@ -1085,7 +1101,7 @@ function layoutTable(el: Element, css: Css, x: number, y: number, avail: number,
   // The caption, above.
   let cy = y;
   for (const cap of caption) {
-    const cc = computeCss(cap, css, ctx.colors, ctx.cascade);
+    const cc = styleOf(cap, css, ctx);
     const r = layoutChildren(cap.childNodes, { ...cc, align: "center" }, tx, cy, realW, out, ctx);
     cy += r.height;
   }
@@ -1182,10 +1198,12 @@ export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleS
     cascade: sheets === null ? null : sheets.at({ width: width / zoom }),
     floats: new Floats(),
     intrinsic: new Map(),
+    styles: new Map(),
     zoom,
     resolve,
     imageSize,
     images: new Set(),
+    sizedBy: new Set(),
     links: [],
     anchors: new Map(),
     baseline: null,
@@ -1211,7 +1229,7 @@ export function layoutPage(doc: DefaultTreeAdapterTypes.Document, sheets: StyleS
   if (items.some((it) => it.top)) items = [...items.filter((it) => !it.top), ...items.filter((it) => it.top)];
   span("layout", t0);
   report(`layout at ${width} px: ${items.length} items, ${Math.round(height)} px tall`);
-  return { items, links: ctx.links ?? [], anchors: ctx.anchors ?? new Map(), height, width: used, background: colors.background, images: [...ctx.images], fields };
+  return { items, links: ctx.links ?? [], anchors: ctx.anchors ?? new Map(), height, width: used, background: colors.background, images: [...ctx.images], sizedBy: [...ctx.sizedBy], fields };
 }
 
 export { textOf };

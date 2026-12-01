@@ -22,8 +22,8 @@ const PIXEL = font("pixel", false, false);
 /** A check box's mark. */
 const CHECK = ["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."];
 
-/** The pictures, scaled: `src` at w x h (null while it's coming). */
-export type Pictures = (src: string, w: number, h: number) => Surface | null;
+/** The pictures, scaled: `src` at w x h (null while it's coming, "error" if it can't). */
+export type Pictures = (src: string, w: number, h: number) => Surface | "error" | null;
 
 /** A select's list, dropped down: where (on the page), its rows, the first one shown and the one under the pointer. */
 export type Dropped = { el: Element; x: number; y: number; w: number; rowH: number; rows: string[]; first: number; shown: number; hot: number };
@@ -213,6 +213,14 @@ function side(x: number, y: number, w: number, h: number, color: number, style: 
   fill(x, y, w, h, color);
 }
 
+/** A picture that isn't there (yet): IE's frame (etched in), its icon at the top left and the alt text beside it. */
+function missing(x: number, y: number, w: number, h: number, alt: string, broken: boolean): void {
+  if (w >= 4 && h >= 4) frame(x, y, w, h, SHADOW, WHITE);
+  const icon = whole(broken ? "ie/broken.png" : "ie/picture.png");
+  if (w > 6 && h > 6) image(icon, x + 2, y + 2, Math.min(icon.width, w - 4), Math.min(icon.height, h - 4));
+  if (alt !== "" && w > 24) label(x + 20, y + 3, alt, w - 22);
+}
+
 /** A CSS border: each side within the box, the top and bottom taking the corners. */
 function border(it: Extract<Item, { t: "border" }>, y: number): void {
   const [t, r, b, l] = it.widths;
@@ -285,17 +293,13 @@ export function paintPage(s: Surface, laid: Laid, scroll: number, pictures: Pict
         break;
       case "image": {
         const p = pictures(it.src, it.w, it.h);
-        if (p !== null) image(p, it.x, y, it.w, it.h);
+        if (p !== null && p !== "error") image(p, it.x, y, it.w, it.h);
+        else missing(it.x, y, it.w, it.h, it.alt, p === "error");
         break;
       }
-      case "missing": {
-        // IE's frame (etched in), its icon at the top left and the alt text beside it.
-        if (it.w >= 4 && it.h >= 4) frame(it.x, y, it.w, it.h, SHADOW, WHITE);
-        const icon = whole(it.broken ? "ie/broken.png" : "ie/picture.png");
-        if (it.w > 6 && it.h > 6) image(icon, it.x + 2, y + 2, Math.min(icon.width, it.w - 4), Math.min(icon.height, it.h - 4));
-        if (it.alt !== "" && it.w > 24) label(it.x + 20, y + 3, it.alt, it.w - 22);
+      case "missing":
+        missing(it.x, y, it.w, it.h, it.alt, it.broken);
         break;
-      }
       case "bullet": {
         const d = it.w;
         if (it.kind === "square") fill(it.x, y, d, d, it.color);
