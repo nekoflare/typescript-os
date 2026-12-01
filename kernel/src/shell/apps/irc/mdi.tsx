@@ -64,7 +64,8 @@ export function ChildFrame({ title, icon, active, place, minimized, onFocus, onP
     e.stopPropagation();
     onFocus();
     if (e.button !== 0) return;
-    drag.current = { kind, mx: e.x, my: e.y, at: place };
+    // A copy: where it was when the drag began, whatever happens to `place` since.
+    drag.current = { kind, mx: e.x, my: e.y, at: { x: place.x, y: place.y, w: place.w, h: place.h } };
   };
   const follow = (e: PointerEvent) => {
     const d = drag.current;

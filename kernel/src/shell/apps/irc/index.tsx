@@ -525,7 +525,7 @@ function Main({ id, irc }: AppProps & { irc: Irc }) {
           {content(w)}
         </View>
       );
-    const at = f.min ? { ...iconPlace(icons++), ...(f.x !== 0 || f.y !== 0 ? {} : {}) } : f;
+    const at = f.min ? iconPlace(icons++) : f;
     return (
       <ChildFrame
         key={w.id}
@@ -538,7 +538,7 @@ function Main({ id, irc }: AppProps & { irc: Irc }) {
         onFocus={() => !isActive && activate(w)}
         onPlace={(p) => {
           if (f.min) return;
-          Object.assign(f, p);
+          frames.set(w.id, { ...f, ...p });
           redraw();
         }}
         onMinimize={() => minimize(w)}
