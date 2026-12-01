@@ -1,7 +1,8 @@
 // The wall clock at boot (arch.h's jsos_arch_rtc_ms): the first available
 // RTC in the device tree a driver here knows. Arm's PL031 (QEMU virt) only,
 // yet: a Raspberry Pi 5's is the firmware's (its mailbox), a Qualcomm
-// phone's the PMIC's (over SPMI); without one the clock starts at 0.
+// phone's the PMIC's (over SPMI); UEFI may keep it to itself, and has it
+// disabled in the device tree.
 #include <stddef.h>
 #include <stdint.h>
 #include "../arch.h"

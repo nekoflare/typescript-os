@@ -44,6 +44,9 @@ struct jsos_boot_info {
   // Physical addresses, 0 when there is none.
   uint64_t rsdp;  // ACPI
   uint64_t dtb;   // the flattened device tree
+  // When it was booted, as the firmware told the bootloader: seconds since
+  // 1970, 0 if nobody says.
+  int64_t time;
   // The command line (limine.conf's, or the device tree's /chosen bootargs):
   // words "name=value", where bootOption looks after QEMU's fw_cfg.
   char cmdline[1024];

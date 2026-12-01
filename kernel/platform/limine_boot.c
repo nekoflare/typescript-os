@@ -21,6 +21,7 @@ REQUEST struct limine_framebuffer_request framebuffer_request = {.id = LIMINE_FR
 REQUEST struct limine_rsdp_request rsdp_request = {.id = LIMINE_RSDP_REQUEST_ID};
 REQUEST struct limine_executable_cmdline_request cmdline_request = {.id = LIMINE_EXECUTABLE_CMDLINE_REQUEST_ID};
 REQUEST struct limine_dtb_request dtb_request = {.id = LIMINE_DTB_REQUEST_ID};
+REQUEST struct limine_date_at_boot_request date_request = {.id = LIMINE_DATE_AT_BOOT_REQUEST_ID};
 
 // Limine's types are bootinfo.h's (the same order).
 _Static_assert(JSOS_MEM_FRAMEBUFFER == LIMINE_MEMMAP_FRAMEBUFFER, "memory map types");
@@ -51,6 +52,7 @@ const char *jsos_limine_boot_info(void) {
     jsos_boot.rsdp = physical((uint64_t)rsdp_request.response->address);
   if (dtb_request.response && dtb_request.response->dtb_ptr)
     jsos_boot.dtb = physical((uint64_t)dtb_request.response->dtb_ptr);
+  if (date_request.response && date_request.response->timestamp > 0) jsos_boot.time = date_request.response->timestamp;
   if (cmdline_request.response && cmdline_request.response->cmdline)
     jsos_boot_set_cmdline(cmdline_request.response->cmdline, sizeof jsos_boot.cmdline);
   struct limine_framebuffer_response *fr = framebuffer_request.response;

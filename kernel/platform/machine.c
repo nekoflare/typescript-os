@@ -10,6 +10,7 @@
 #include "../../runtime/src/object.h"
 #include "../../runtime/src/platform.h"
 #include "arch.h"
+#include "bootinfo.h"
 #include "cpu.h"
 #include "machine.h"
 
@@ -135,5 +136,7 @@ void jsos_machine_init(void) {
   ticks_hz = jsos_arch_ticks_hz();
   ticks_boot = jsos_ticks();
   epoch_ms_at_boot = jsos_arch_rtc_ms();
+  // (A few seconds late at the most.)
+  if (epoch_ms_at_boot == 0) epoch_ms_at_boot = (double)jsos_boot.time * 1000;
   jsos_arch_cpu_name(cpu_brand, sizeof cpu_brand);
 }
