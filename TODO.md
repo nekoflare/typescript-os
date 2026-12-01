@@ -34,7 +34,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] BigInt in typed code (numeric.rs): `a - b` is a number only when an operand is known not to be a BigInt (a number, or a typed array element), so arithmetic on two unknown values (`o.x * o.y`) is boxed and generic now, and a numeric `let` needs a known operand. A mixed operation's TypeError comes before the other operand's ToPrimitive in typed code (the spec converts both first)
 - [ ] Date: no time zones: local time is UTC (getTimezoneOffset() is 0), and the RTC is taken as UTC, but `make run` starts QEMU with `-rtc base=localtime`, so there Date's UTC is really local time. No `Intl` (toLocale*String ignore their arguments); legacy parsing accepts less than V8's; `getYear` but no `setYear`; no NTP (an RTC that's wrong stays wrong)
 - [ ] RegExp: `\p{...}` property escapes trap; `v`-flag set operations and nested classes trap; modifiers `(?i:...)` trap; duplicate named groups (in different alternatives) are a SyntaxError; `RegExp.escape`, `compile`, the legacy `RegExp.$1`
-- [ ] RegExp case-insensitive matching only knows ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic (no Unicode case-folding tables, also missing for `toUpperCase` of non-Latin-1 strings)
+- [ ] RegExp case-insensitive matching only knows ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic (no simple case folding tables; `runtime/src/casemap.h` has the case mappings, which `/i` without `u` could use)
+- [ ] `toLocaleLowerCase`/`toLocaleUpperCase` ignore their locale argument (no Turkish, Azeri or Lithuanian mappings)
 - [ ] RegExp literals are compiled each time they are evaluated; cache per literal
 - [ ] Invalid RegExp literals are a runtime SyntaxError, not an early error
 - [ ] int32 fast path in the value representation (tags 0xFFFA..0xFFFF reserved)

@@ -7,6 +7,7 @@
 #include "builtins.h"
 #include "number.h"
 #include "jsmath.h"
+#include "casemap.h"
 
 JSOS_AGENT jsval jsos_proto_object, jsos_proto_array, jsos_proto_function, jsos_proto_map, jsos_proto_string,
     jsos_proto_number, jsos_proto_boolean;
@@ -1073,37 +1074,151 @@ static jsval trim(jsval self, int start, int end, const char *method) {
 NATIVE(string_trim, "trim", 0) { return trim(self, 1, 1, "String.prototype.trim"); }
 NATIVE(string_trim_start, "trimStart", 0) { return trim(self, 1, 0, "String.prototype.trimStart"); }
 NATIVE(string_trim_end, "trimEnd", 0) { return trim(self, 0, 1, "String.prototype.trimEnd"); }
-// Case mapping, exact for Latin-1 strings. TODO: Unicode case tables.
-static jsval change_case(jsval self, int upper, const char *method) {
-  jsval s = jsos_this_string(self, method);
-  if (js_as_cell(s)->kind != JSOS_CELL_STR8) jsos_trap("case mapping of non-Latin-1 strings is not supported yet");
-  uint32_t len = jsos_string_length(s);
-  uint16_t buf[256];  // mapped in chunks; ß -> SS may add a unit
-  jsval out = JSOS_STR(s_empty);
-  uint32_t n = 0;
-  for (uint32_t i = 0; i < len; i++) {
-    uint16_t u = jsos_string_at(s, i);
-    if (upper) {
-      if ((u >= 'a' && u <= 'z') || (u >= 0xE0 && u <= 0xFE && u != 0xF7)) u -= 0x20;
-      else if (u == 0xFF) u = 0x178;
-      else if (u == 0xB5) u = 0x39C;
-      else if (u == 0xDF) {
-        buf[n++] = 'S';
-        u = 'S';
-      }
-    } else if ((u >= 'A' && u <= 'Z') || (u >= 0xC0 && u <= 0xDE && u != 0xD7)) {
-      u += 0x20;
-    }
-    buf[n++] = u;
-    if (n >= 254 || i + 1 == len) {
-      out = jsos_string_concat(out, jsos_string_utf16(buf, n));
-      n = 0;
+// Case mapping, Unicode's (the full mappings, ß to SS, and the final sigma),
+// as V8 does it: the tables are made from node's (casemap.h). Latin-1 strings
+// take a short way, as they're most of them.
+static uint32_t case_simple(const jsos_case_run *t, uint32_t n, uint32_t c) {
+  uint32_t lo = 0, hi = n;  // the last run starting at or before c
+  while (lo < hi) {
+    uint32_t mid = (lo + hi) / 2;
+    if (t[mid].lo <= c) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo == 0) return c;
+  const jsos_case_run *r = &t[lo - 1];
+  uint32_t off = c - r->lo;
+  if (off % r->stride || off / r->stride >= r->len) return c;
+  return (uint32_t)((int32_t)c + r->delta);
+}
+static const jsos_case_special *case_special(const jsos_case_special *t, uint32_t n, uint32_t c) {
+  uint32_t lo = 0, hi = n;
+  while (lo < hi) {
+    uint32_t mid = (lo + hi) / 2;
+    if (t[mid].cp < c) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < n && t[lo].cp == c ? &t[lo] : 0;
+}
+static int case_has(const uint32_t (*t)[2], uint32_t n, uint32_t c) {
+  uint32_t lo = 0, hi = n;
+  while (lo < hi) {
+    uint32_t mid = (lo + hi) / 2;
+    if (t[mid][1] < c) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < n && t[lo][0] <= c;
+}
+#define COUNT(a) (uint32_t)(sizeof(a) / sizeof((a)[0]))
+// The code point at unit i of s (a lone surrogate is itself), and its length in units.
+static uint32_t code_point_at(jsval s, uint32_t len, uint32_t i, uint32_t *units) {
+  uint16_t u = jsos_string_at(s, i);
+  *units = 1;
+  if (u >= 0xD800 && u <= 0xDBFF && i + 1 < len) {
+    uint16_t v = jsos_string_at(s, i + 1);
+    if (v >= 0xDC00 && v <= 0xDFFF) {
+      *units = 2;
+      return 0x10000 + ((uint32_t)(u - 0xD800) << 10) + (v - 0xDC00);
     }
   }
-  return out;
+  return u;
+}
+// Whether the capital sigma at unit i ends a word (Final_Sigma): a cased
+// letter before it and none after it, case-ignorables skipped on both sides.
+static int final_sigma(jsval s, uint32_t len, uint32_t i) {
+  int before = 0;
+  for (uint32_t j = i; j > 0;) {
+    uint32_t c = jsos_string_at(s, j - 1), n = 1;
+    if (c >= 0xDC00 && c <= 0xDFFF && j >= 2) {
+      uint16_t h = jsos_string_at(s, j - 2);
+      if (h >= 0xD800 && h <= 0xDBFF) {
+        c = 0x10000 + ((uint32_t)(h - 0xD800) << 10) + (c - 0xDC00);
+        n = 2;
+      }
+    }
+    j -= n;
+    if (case_has(jsos_case_ignorable, COUNT(jsos_case_ignorable), c)) continue;
+    before = case_has(jsos_cased, COUNT(jsos_cased), c);
+    break;
+  }
+  if (!before) return 0;
+  for (uint32_t j = i + 1; j < len;) {
+    uint32_t n;
+    uint32_t c = code_point_at(s, len, j, &n);
+    j += n;
+    if (case_has(jsos_case_ignorable, COUNT(jsos_case_ignorable), c)) continue;
+    return !case_has(jsos_cased, COUNT(jsos_cased), c);
+  }
+  return 1;
+}
+static jsval change_case(jsval self, int upper, const char *method) {
+  jsval s = jsos_this_string(self, method);
+  uint32_t len = jsos_string_length(s);
+  if (js_as_cell(s)->kind == JSOS_CELL_STR8) {
+    uint16_t buf[256];  // mapped in chunks; ß -> SS may add a unit
+    jsval out = JSOS_STR(s_empty);
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < len; i++) {
+      uint16_t u = jsos_string_at(s, i);
+      if (upper) {
+        if ((u >= 'a' && u <= 'z') || (u >= 0xE0 && u <= 0xFE && u != 0xF7)) u -= 0x20;
+        else if (u == 0xFF) u = 0x178;
+        else if (u == 0xB5) u = 0x39C;
+        else if (u == 0xDF) {
+          buf[n++] = 'S';
+          u = 'S';
+        }
+      } else if ((u >= 'A' && u <= 'Z') || (u >= 0xC0 && u <= 0xDE && u != 0xD7)) {
+        u += 0x20;
+      }
+      buf[n++] = u;
+      if (n >= 254 || i + 1 == len) {
+        out = jsos_string_concat(out, jsos_string_utf16(buf, n));
+        n = 0;
+      }
+    }
+    return out;
+  }
+  // A unit maps to three at most (casemap.mjs checks).
+  uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, len * 6 + 2));
+  const jsos_case_run *runs = upper ? jsos_upper_runs : jsos_lower_runs;
+  uint32_t nruns = upper ? COUNT(jsos_upper_runs) : COUNT(jsos_lower_runs);
+  const jsos_case_special *specials = upper ? jsos_upper_specials : jsos_lower_specials;
+  uint32_t nspecials = upper ? COUNT(jsos_upper_specials) : COUNT(jsos_lower_specials);
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < len;) {
+    uint32_t units;
+    uint32_t c = code_point_at(s, len, i, &units);
+    const jsos_case_special *sp;
+    if (!upper && c == 0x3A3) {
+      buf[n++] = final_sigma(s, len, i) ? 0x3C2 : 0x3C3;
+    } else if ((sp = case_special(specials, nspecials, c))) {
+      for (uint32_t k = 0; k < sp->n; k++) buf[n++] = sp->units[k];
+    } else {
+      uint32_t m = case_simple(runs, nruns, c);
+      if (m >= 0x10000) {
+        buf[n++] = (uint16_t)(0xD800 + ((m - 0x10000) >> 10));
+        buf[n++] = (uint16_t)(0xDC00 + ((m - 0x10000) & 0x3FF));
+      } else buf[n++] = (uint16_t)m;
+    }
+    i += units;
+  }
+  if (n > JSOS_STRING_MAX) jsos_throw_message("RangeError: Invalid string length");
+  return jsos_string_utf16(buf, n);
 }
 NATIVE(string_to_upper_case, "toUpperCase", 0) { return change_case(self, 1, "String.prototype.toUpperCase"); }
 NATIVE(string_to_lower_case, "toLowerCase", 0) { return change_case(self, 0, "String.prototype.toLowerCase"); }
+// The locale's own mappings (Turkish, Lithuanian) aren't known: these are
+// the default ones, which V8 uses too for every other locale.
+NATIVE(string_to_locale_upper_case, "toLocaleUpperCase", 0) { return change_case(self, 1, "String.prototype.toLocaleUpperCase"); }
+NATIVE(string_to_locale_lower_case, "toLocaleLowerCase", 0) { return change_case(self, 0, "String.prototype.toLocaleLowerCase"); }
+NATIVE(string_code_point_at, "codePointAt", 1) {
+  jsval s = jsos_this_string(self, "String.prototype.codePointAt");
+  uint32_t len = jsos_string_length(s);
+  double d = jsos_to_integer(ARG(0));
+  if (d < 0 || d >= len) return JS_UNDEFINED;
+  uint32_t units;
+  return jsos_num(code_point_at(s, len, (uint32_t)d, &units));
+}
 NATIVE(string_concat, "concat", 1) {
   jsval s = jsos_this_string(self, "String.prototype.concat");
   for (uint64_t i = 0; i < argc; i++) s = jsos_string_concat(s, jsos_to_string(argv[i]));
@@ -1400,7 +1515,9 @@ void jsos_runtime_init(void) {
       &string_ends_with_desc,  &string_includes_desc,   &string_index_of_desc,     &string_last_index_of_desc,
       &string_pad_end_desc,    &string_pad_start_desc,  &string_repeat_desc,       &string_slice_desc,
       &string_starts_with_desc, &string_substring_desc,   &string_to_string_desc,
-      &string_to_lower_case_desc, &string_to_upper_case_desc, &string_trim_desc,       &string_trim_end_desc,   &string_trim_start_desc,   &string_value_of_desc,
+      &string_to_lower_case_desc, &string_to_upper_case_desc, &string_to_locale_lower_case_desc,
+      &string_to_locale_upper_case_desc, &string_code_point_at_desc, &string_trim_desc,
+      &string_trim_end_desc,   &string_trim_start_desc,   &string_value_of_desc,
   };
   for (size_t i = 0; i < sizeof string_methods / sizeof string_methods[0]; i++) jsos_method(sp, string_methods[i]);
   jsval string = jsos_global_String = jsos_make_constructor(&string_call_desc, sp);
