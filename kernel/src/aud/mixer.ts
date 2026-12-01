@@ -42,6 +42,12 @@ export class MixerStream {
   muted = false;
   /** Paused: nothing more of it is mixed (what already was, ~AHEAD_MS, still plays). */
   paused = false;
+  /**
+   * How fast it plays, from what's queued next: 1.002 a fifth of a percent
+   * faster (and higher). A live stream's player follows its source's clock
+   * with it, rather than the output's.
+   */
+  speed = 1;
   closed = false;
   /** Frames it has queued in all (at the output's rate), and played. */
   queuedFrames = 0;
@@ -99,13 +105,19 @@ export class MixerStream {
     this.mixer.kick();
   }
 
-  /** Linear interpolation from the stream's rate to the output's (nothing if they're the same). */
+  /** Linear interpolation from the stream's rate (times its speed) to the output's (nothing if they're the same). */
   private resample(x: Float32Array, ch: number): Float32Array {
     const to = this.mixer.format.rate;
-    if (to === this.rate) return x;
     if (this.prev.length !== ch) this.prev = new Float32Array(ch);
     const m = x.length / ch;
-    const step = this.rate / to;
+    if (m === 0) return x;
+    if (to === this.rate && this.speed === 1) {
+      // The last frame kept, for when the speed changes.
+      this.phase = 1;
+      for (let c = 0; c < ch; c++) this.prev[c] = x[(m - 1) * ch + c];
+      return x;
+    }
+    const step = (this.rate * this.speed) / to;
     const count = Math.max(0, Math.ceil((m - this.phase) / step));
     const y = new Float32Array(count * ch);
     let pos = this.phase;

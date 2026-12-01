@@ -19,6 +19,7 @@ import type { HttpResponse } from "../../../net/http";
 import type { TcpSocket } from "../../../net/socket";
 import { sessionFiles } from "../../../session";
 import { log } from "../../log";
+import { timeNow } from "jsos:intrinsics";
 
 export type Phase = "connecting" | "buffering" | "playing" | "paused" | "stopped" | "ended" | "error";
 
@@ -41,6 +42,33 @@ const AHEAD_LOCAL = 0.5;
 const AHEAD_NETWORK = 3;
 /** Seconds of it there before a stream starts (or goes on after running dry). */
 const START_NETWORK = 1.5;
+/**
+ * Seconds of it, still to decode, that a stream that ran dry waits for
+ * before it goes on: an HLS segment's worth, so a source a little slower
+ * than the output's clock stops once for a while, not every segment.
+ */
+const REFILL = 6;
+/**
+ * Following a live source's clock: the output's runs a little fast or slow
+ * against it, and what's in hand would run out, or pile up, over hours. So
+ * what's in hand is smoothed (over SMOOTH seconds: HLS brings it a segment at
+ * a time), what it averages from WARMUP seconds to SETTLE (after the burst a
+ * stream starts with, HLS's three segments) is kept to, and the speed
+ * is moved by GAIN for each second it's off, and by what INTEGRAL has added up
+ * of that (so a steady drift is followed with nothing left off), at most
+ * SPEED_MAX either way (0.4%: 7 cents, not heard). Simulated: a source 0.3%
+ * slow or fast is followed within ±0.02%, and an HLS station keeps 11.5 s of
+ * its 12 in hand (a stream without HLS's head start, 0.8 s of 1.5), where
+ * without the INTEGRAL it ran dry. A source more than SPEED_MAX slow still
+ * runs dry now and then (REFILL).
+ */
+const TICK = 0.25;
+const SMOOTH = 30;
+const WARMUP = 30;
+const SETTLE = 60;
+const GAIN = 0.002;
+const INTEGRAL = 0.00002;
+const SPEED_MAX = 0.004;
 /** Playlists that lead to others: how many, at most. */
 const HOPS_MAX = 5;
 
@@ -167,6 +195,17 @@ export class Player {
   readonly network: boolean;
   private wantPaused = false;
   private ticker: number | undefined;
+  /** Bytes the queue holds before a stream that ran dry goes on (0: as soon as it can). */
+  private refill = 0;
+  /** Seconds in hand, smoothed, and what they settled at (null: not yet); seconds played since they were last unsettled. */
+  private inHand: number | null = null;
+  private target: number | null = null;
+  private steady = 0;
+  /** What's in hand added up, and how many times, from WARMUP to SETTLE. */
+  private settling = 0;
+  private settled = 0;
+  /** The speed's part that follows a steady drift (what INTEGRAL has added up). */
+  private drift = 0;
   /** The tags shown (the decoder's, as the samples written said them). */
   private tags: Tags = {};
 
@@ -265,6 +304,10 @@ export class Player {
     const gen = this.gen;
     const alive = () => gen === this.gen && !this.closed;
     this.queue = new ByteQueue();
+    this.refill = 0;
+    this.inHand = this.target = null;
+    this.steady = this.settling = this.settled = 0;
+    this.drift = 0;
     if (from === null) {
       this.dec = new AudioDecoder();
       this.tags = this.dec.tags;
@@ -277,7 +320,7 @@ export class Player {
       this.phase = "buffering";
     }
     this.error = "";
-    this.ticker = setInterval(() => this.tick(), 250);
+    this.ticker = setInterval(() => this.tick(), TICK * 1000);
     this.onChange();
     const load = this.load(gen, from?.offset ?? 0).catch((e: unknown) => {
       if (alive()) this.fail(e);
@@ -296,7 +339,15 @@ export class Player {
     if (s !== null && this.phase === "playing" && !this.queue.ended && s.buffered <= 0.02) {
       s.paused = true;
       this.phase = "buffering";
+      // What REFILL seconds are, in its bytes (as many as it's taken a second so far).
+      this.refill = this.dec.seconds > 0 ? Math.round((REFILL * this.dec.bytes) / this.dec.seconds) : 0;
+      log("audio", `${this.name}: ran dry, at ${Math.round(this.time)} s`);
+      s.speed = 1;
+      this.inHand = this.target = null;
+      this.steady = this.settling = this.settled = 0;
     }
+    this.resume();
+    this.follow();
     if (this.size !== null) this.duration = this.dec.duration(this.size);
     this.onChange();
   }
@@ -381,6 +432,19 @@ export class Player {
     return res.bytes(max);
   }
 
+  /** fetch(), tried again (twice, a second apart) when the network fails it: a live stream goes on through a hiccup. */
+  private async fetchAgain(uri: string, max: number, gen: number): Promise<Uint8Array> {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await this.fetch(uri, max, gen);
+      } catch (e) {
+        if (tries >= 3 || gen !== this.gen || this.closed || e instanceof AudioError) throw e;
+        log("audio", `${uri}: ${e instanceof Error ? e.message : String(e)}; trying again`);
+        await sleep(1000);
+      }
+    }
+  }
+
   private async readFile(path: string, offset: number, alive: () => boolean): Promise<void> {
     const files = sessionFiles();
     this.seekable = true;
@@ -438,6 +502,8 @@ export class Player {
     const firstSeq = (p: typeof media) => p.segments[0]?.sequence ?? 0;
     // Live: three segments from the end (6.3.3), so there's some in hand.
     let next = media.ended ? firstSeq(media) : Math.max(firstSeq(media), firstSeq(media) + media.segments.length - 3);
+    /** When the playlist last began to be loaded: the next load is timed from then (6.3.4), not from when its segments were in. */
+    let loadedAt = timeNow();
     for (;;) {
       // Fallen behind (the segments wanted are gone): from the oldest there is.
       if (next < firstSeq(media)) {
@@ -446,17 +512,20 @@ export class Player {
       }
       const todo = media.segments.filter((s) => s.sequence >= next);
       for (const s of todo) {
-        const bytes = await this.fetch(resolve(uri, s.uri), SEGMENT_MAX, gen);
+        const bytes = await this.fetchAgain(resolve(uri, s.uri), SEGMENT_MAX, gen);
         if (!alive()) return;
         this.bytes += bytes.length;
         await this.queue.put(bytes, alive);
         next = s.sequence + 1;
       }
       if (media.ended || !alive()) break;
-      // Again after a target duration; half of one when nothing was new (6.3.4).
-      await sleep((todo.length ? media.targetDuration : media.targetDuration / 2) * 1000);
+      // Again a target duration after it was last loaded; half of one when nothing was new (6.3.4).
+      // (After the segments came, it would fall behind by as long as they took, every time.)
+      const wait = (todo.length ? media.targetDuration : media.targetDuration / 2) * 1000;
+      await sleep(Math.max(0, loadedAt + wait - timeNow()));
       if (!alive()) return;
-      const again = parsePlaylist(new TextDecoder().decode(await this.fetch(uri, PLAYLIST_MAX, gen)));
+      loadedAt = timeNow();
+      const again = parsePlaylist(new TextDecoder().decode(await this.fetchAgain(uri, PLAYLIST_MAX, gen)));
       if (again.kind !== "media") throw new AudioError("a live HLS playlist that changed into something else");
       media = again;
     }
@@ -524,12 +593,40 @@ export class Player {
       s.paused = true;
       if (this.phase !== "paused") this.phase = "buffering";
     }
-    if (this.phase === "buffering" && s.buffered >= (this.network ? START_NETWORK : 0)) {
-      this.phase = this.wantPaused ? "paused" : "playing";
-      s.paused = this.wantPaused;
-      this.onChange();
-    }
+    this.resume();
     await s.write(p.samples);
+  }
+
+  /** A live stream at the speed that keeps what's in hand where it settled (see SMOOTH). */
+  private follow(): void {
+    const s = this.stream;
+    if (s === null || !this.live || this.phase !== "playing" || this.dec.bytes === 0 || this.dec.seconds === 0) return;
+    // Seconds in hand: what's still to decode (at the bytes a second it's had so far), and what's decoded.
+    const level = (this.queue.size * this.dec.seconds) / this.dec.bytes + s.buffered;
+    this.steady += TICK;
+    if (this.steady < WARMUP) return;
+    if (this.steady < SETTLE) {
+      this.settling += level;
+      this.settled++;
+      return;
+    }
+    if (this.target === null || this.inHand === null) this.target = this.inHand = this.settling / Math.max(1, this.settled);
+    this.inHand += ((level - this.inHand) * TICK) / SMOOTH;
+    const off = this.inHand - this.target;
+    this.drift = Math.max(-SPEED_MAX, Math.min(SPEED_MAX, this.drift + off * INTEGRAL * TICK));
+    s.speed = 1 + Math.max(-SPEED_MAX, Math.min(SPEED_MAX, off * GAIN + this.drift));
+  }
+
+  /** A stream that's buffering goes on once it has enough (for a start, and after running dry). */
+  private resume(): void {
+    const s = this.stream;
+    if (s === null || this.phase !== "buffering") return;
+    if (s.buffered < (this.network ? START_NETWORK : 0) && !this.queue.ended) return;
+    if (this.queue.size < this.refill && !this.queue.ended) return;
+    this.refill = 0;
+    this.phase = this.wantPaused ? "paused" : "playing";
+    s.paused = this.wantPaused;
+    this.onChange();
   }
 
   private setTags(t: Tags): void {

@@ -66,6 +66,14 @@ export class AudioStream {
     this.s.muted = m;
   }
 
+  /** How fast it plays (0.95 to 1.05; 1 as written): a little faster or slower, to follow a live source's clock. */
+  get speed(): number {
+    return this.s.speed;
+  }
+  set speed(v: number) {
+    this.s.speed = Math.max(0.95, Math.min(1.05, v));
+  }
+
   /** Paused: it stops where it is (after the few ms already sent to the hardware) and goes on from there. */
   get paused(): boolean {
     return this.s.paused;
