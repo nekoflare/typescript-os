@@ -1,34 +1,22 @@
 #! /bin/sh
 
-# Mozilla's list of certificates, which is in NSS.
 skip_pkg_check=yes
-version=3.133
-fixed_version=$(echo ${version} | sed 's/\./_/g')
+version="$(. "${base_dir}/recipes/nss/recipe" && echo "${version}")"
 revision=1
-tarball_url="https://archive.mozilla.org/pub/security/nss/releases/NSS_${fixed_version}_RTM/src/nss-${version}.tar.gz"
-tarball_blake2b="3d3c10ded63fb025dc4749122074bc1d5cc1722d2cecb2530d9de19be5f8b12f7b5bbe3b625ec29b90bf16aa11a0d6c8b5b57b18ff797a9244f476f03b93c67f"
+git_url="https://github.com/lfs-book/make-ca.git"
+commit=c52f1373f5d91d8d7078fe129ac28664d3bbd941
 imagedeps="p11-kit openssl"
-deps="core-libs"
-
-_make_ca_commit=c52f1373f5d91d8d7078fe129ac28664d3bbd941
-_make_ca_blake2b=a2fe5250f73f3108da24ed3845f2f951d3c392432fc5b461dd64676d9424ab17d05fb4296deba75e8ab37cad6ea9e9e01760c113a55ac119926178392aede76d
-
-early_prepare() {
-    curl -fLo make-ca https://raw.githubusercontent.com/lfs-book/make-ca/${_make_ca_commit}/make-ca
-    if ! b2sum make-ca | grep -q ${_make_ca_blake2b}; then
-        die "b2sum checksum fail for make-ca"
-    fi
-    chmod +x make-ca
-}
+hostdeps="gcc pkg-config"
+deps="core-libs p11-kit"
+builddeps="nss"
 
 build() {
-    # (The list's revision, which make-ca takes the time for otherwise.)
-    echo "# Revision:${version}" >certdata.txt
-    cat "${source_dir}"/nss/lib/ckfw/builtins/certdata.txt >>certdata.txt
+    cp -rp "${source_dir}"/. ./
 }
 
 package() {
-    "${source_dir}"/make-ca -f -C certdata.txt -D "${dest_dir}"
+    chmod +x ./make-ca
+    ./make-ca -f -C "${sysroot}${prefix}/share/nss/certdata.txt" -D "${dest_dir}"
 
     # Compatibility link for utilities that expect historically certain paths:
     # - OpenSSL using /etc/ssl as CAdir: cert.pem
