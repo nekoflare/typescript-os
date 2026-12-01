@@ -1,0 +1,13 @@
+diff --git libffi-clean/configure libffi-workdir/configure
+index 321c640..0e65452 100755
+--- libffi-clean/configure
++++ libffi-workdir/configure
+@@ -21211,7 +21211,7 @@ case "$target" in
+ printf "%s\n" "#define FFI_EXEC_TRAMPOLINE_TABLE 1" >>confdefs.h
+ 
+      ;;
+-     *-apple-* | *-*-dragonfly* | *-*-freebsd* | *-*-kfreebsd* | *-*-openbsd* | *-pc-solaris* | *-linux-android*)
++     *-apple-* | *-*-dragonfly* | *-*-freebsd* | *-*-kfreebsd* | *-*-openbsd* | *-pc-solaris* | *-*-tsos* | *-linux-android*)
+ 
+ printf "%s\n" "#define FFI_MMAP_EXEC_WRIT 1" >>confdefs.h
+ 
