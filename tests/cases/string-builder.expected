@@ -1,0 +1,10 @@
+a,b,c a---d []
+61 100 62 | 61 3a9 62
+true
+true 2 12345ab abΩéΩé
+abc abc|
+true
+53 54 52 41 53 53 45 20 178 20 39c | àéî abc
+128889 650761220 true true
+100000 108891
+RangeError: Invalid string length

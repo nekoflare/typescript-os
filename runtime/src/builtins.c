@@ -656,15 +656,17 @@ NATIVE(array_join, "join", 1) {
     jsos_throw(jsos_caught());
   }
   joining[joining_depth++] = o;
-  jsval out = JSOS_STR(s_empty);
+  jsos_strbuf out;
+  jsos_strbuf_init(&out);
   for (uint64_t k = 0; k < len; k++) {
-    if (k) out = jsos_string_concat(out, sep);
+    if (k) jsos_strbuf_append(&out, sep);
     jsval v = GET(o, k);
-    if (!js_is_nullish(v)) out = jsos_string_concat(out, jsos_to_string(v));
+    if (!js_is_nullish(v)) jsos_strbuf_append(&out, jsos_to_string(v));
   }
+  jsval s = jsos_strbuf_finish(&out);
   JSOS_TRY_END(&h);
   joining_depth--;
-  return out;
+  return s;
 }
 
 NATIVE(array_to_string, "toString", 0) {
@@ -1162,8 +1164,8 @@ static jsval change_case(jsval self, int upper, const char *method) {
   jsval s = jsos_this_string(self, method);
   uint32_t len = jsos_string_length(s);
   if (js_as_cell(s)->kind == JSOS_CELL_STR8) {
-    uint16_t buf[256];  // mapped in chunks; ß -> SS may add a unit
-    jsval out = JSOS_STR(s_empty);
+    // Two units for each at most (ß -> SS).
+    uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, len * 4 + 2));
     uint32_t n = 0;
     for (uint32_t i = 0; i < len; i++) {
       uint16_t u = jsos_string_at(s, i);
@@ -1179,12 +1181,9 @@ static jsval change_case(jsval self, int upper, const char *method) {
         u += 0x20;
       }
       buf[n++] = u;
-      if (n >= 254 || i + 1 == len) {
-        out = jsos_string_concat(out, jsos_string_utf16(buf, n));
-        n = 0;
-      }
     }
-    return out;
+    if (n > JSOS_STRING_MAX) jsos_throw_message("RangeError: Invalid string length");
+    return jsos_string_utf16(buf, n);
   }
   // A unit maps to three at most (casemap.mjs checks).
   uint16_t *buf = (uint16_t *)jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, len * 6 + 2));
@@ -1373,8 +1372,11 @@ NATIVE(string_normalize, "normalize", 0) {
 }
 NATIVE(string_concat, "concat", 1) {
   jsval s = jsos_this_string(self, "String.prototype.concat");
-  for (uint64_t i = 0; i < argc; i++) s = jsos_string_concat(s, jsos_to_string(argv[i]));
-  return s;
+  jsos_strbuf out;
+  jsos_strbuf_init(&out);
+  jsos_strbuf_append(&out, s);
+  for (uint64_t i = 0; i < argc; i++) jsos_strbuf_append(&out, jsos_to_string(argv[i]));
+  return jsos_strbuf_finish(&out);
 }
 NATIVE(string_repeat, "repeat", 1) {
   jsval s = jsos_this_string(self, "String.prototype.repeat");
@@ -1397,11 +1399,13 @@ static jsval pad(jsval self, uint64_t argc, const jsval *argv, int at_start, con
   uint32_t m = jsos_string_length(fill);
   if (m == 0) return s;
   if (max > JSOS_STRING_MAX) jsos_throw_message("RangeError: Invalid string length");
-  uint64_t need = (uint64_t)max - len;
-  jsval filler = JSOS_STR(s_empty);
-  while (jsos_string_length(filler) < need) filler = jsos_string_concat(filler, fill);
-  filler = jsos_substring(filler, 0, need);
-  return at_start ? jsos_string_concat(filler, s) : jsos_string_concat(s, filler);
+  uint32_t need = (uint32_t)max - len;
+  jsos_strbuf out;
+  jsos_strbuf_init(&out);
+  if (!at_start) jsos_strbuf_append(&out, s);
+  for (uint32_t done = 0; done < need; done += m) jsos_strbuf_append_slice(&out, fill, 0, need - done < m ? need - done : m);
+  if (at_start) jsos_strbuf_append(&out, s);
+  return jsos_strbuf_finish(&out);
 }
 NATIVE(string_pad_start, "padStart", 2) { return pad(self, argc, argv, 1, "String.prototype.padStart"); }
 NATIVE(string_pad_end, "padEnd", 2) { return pad(self, argc, argv, 0, "String.prototype.padEnd"); }

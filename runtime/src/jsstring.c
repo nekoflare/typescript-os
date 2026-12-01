@@ -45,7 +45,8 @@ static void widen_into(uint16_t *dst, jsos_cell *s) {
   }
 }
 
-// TODO: ropes, so that building a string with `+=` in a loop isn't quadratic.
+// (Building a string with `+=` in a loop is quadratic: TODO.md. Natives that
+// build one a piece at a time use a jsos_strbuf, below.)
 jsval jsos_string_concat(jsval a, jsval b) {
   jsos_cell *x = js_as_cell(a), *y = js_as_cell(b);
   if (y->count == 0) return a;
@@ -61,6 +62,72 @@ jsval jsos_string_concat(jsval a, jsval b) {
   uint16_t *dst = (uint16_t *)jsos_cell_bytes(c);
   widen_into(dst, x);
   widen_into(dst + x->count, y);
+  return js_from_cell(c);
+}
+
+// ---------------------------------------------------------------- builder
+
+void jsos_strbuf_init(jsos_strbuf *b) {
+  b->buf = 0;
+  b->len = b->cap = 0;
+  b->wide = 0;
+}
+
+// Room for `n` more units, as wide ones if `wide`.
+static void strbuf_reserve(jsos_strbuf *b, uint32_t n, int wide) {
+  uint64_t need = (uint64_t)b->len + n;
+  if (need > JSOS_STRING_MAX) jsos_throw_message("RangeError: Invalid string length");
+  if (need <= b->cap && wide <= b->wide) return;
+  uint64_t cap = b->cap < 64 ? 64 : b->cap;
+  while (cap < need) cap *= 2;
+  if (cap > JSOS_STRING_MAX) cap = JSOS_STRING_MAX;
+  int w = b->wide | wide;
+  uint8_t *buf = jsos_cell_bytes(jsos_gc_alloc(JSOS_CELL_BYTES, (uint32_t)(cap << w)));
+  if (w && !b->wide) {
+    for (uint32_t i = 0; i < b->len; i++) ((uint16_t *)buf)[i] = b->buf[i];
+  } else if (b->len) {
+    __builtin_memcpy(buf, b->buf, (size_t)b->len << w);
+  }
+  b->buf = buf;
+  b->cap = (uint32_t)cap;
+  b->wide = w;
+}
+
+void jsos_strbuf_append_slice(jsos_strbuf *b, jsval s, uint32_t from, uint32_t to) {
+  if (to <= from) return;
+  uint32_t n = to - from;
+  jsos_cell *c = js_as_cell(s);
+  if (c->kind == JSOS_CELL_STR8) {
+    strbuf_reserve(b, n, 0);
+    const uint8_t *src = jsos_cell_bytes(c) + from;
+    if (b->wide) {
+      for (uint32_t i = 0; i < n; i++) ((uint16_t *)b->buf)[b->len + i] = src[i];
+    } else {
+      __builtin_memcpy(b->buf + b->len, src, n);
+    }
+  } else {
+    const uint16_t *src = (const uint16_t *)jsos_cell_bytes(c) + from;
+    // Widen only for a unit that needs it (a slice may have none).
+    int wide = b->wide;
+    for (uint32_t i = 0; i < n && !wide; i++) wide = src[i] > 0xFF;
+    strbuf_reserve(b, n, wide);
+    if (b->wide) {
+      __builtin_memcpy((uint16_t *)b->buf + b->len, src, (size_t)n * 2);
+    } else {
+      for (uint32_t i = 0; i < n; i++) b->buf[b->len + i] = (uint8_t)src[i];
+    }
+  }
+  b->len += n;
+}
+
+void jsos_strbuf_append(jsos_strbuf *b, jsval s) { jsos_strbuf_append_slice(b, s, 0, jsos_string_length(s)); }
+
+JSOS_STATIC_STRING(s_strbuf_empty, "");
+
+jsval jsos_strbuf_finish(jsos_strbuf *b) {
+  if (!b->len) return JSOS_STR(s_strbuf_empty);
+  jsos_cell *c = new_string(b->wide ? JSOS_CELL_STR16 : JSOS_CELL_STR8, b->len);
+  __builtin_memcpy(jsos_cell_bytes(c), b->buf, (size_t)b->len << b->wide);
   return js_from_cell(c);
 }
 

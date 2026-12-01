@@ -29,6 +29,20 @@ jsval jsos_string_latin1(const uint8_t *units, uint32_t len);
 jsval jsos_string_utf16(const uint16_t *units, uint32_t len);
 
 jsval jsos_string_concat(jsval a, jsval b);  // both strings
+
+// Builds a string out of pieces in time linear in its length (concatenating
+// in a loop copies everything before each piece again): a buffer that
+// doubles, Latin-1 until a unit that isn't. Kept on the C stack, where the
+// collector finds the buffer. Past JSOS_STRING_MAX units, a RangeError.
+typedef struct {
+  uint8_t *buf;  // in a JSOS_CELL_BYTES cell
+  uint32_t len, cap;
+  int wide;      // buf holds UTF-16 units
+} jsos_strbuf;
+void jsos_strbuf_init(jsos_strbuf *b);
+void jsos_strbuf_append(jsos_strbuf *b, jsval s);  // a string
+void jsos_strbuf_append_slice(jsos_strbuf *b, jsval s, uint32_t from, uint32_t to);
+jsval jsos_strbuf_finish(jsos_strbuf *b);
 int jsos_string_eq(jsval a, jsval b);        // both strings: same code units
 int jsos_string_cmp(jsval a, jsval b);       // both strings: <0, 0, >0 by code units
 
