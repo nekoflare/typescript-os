@@ -328,7 +328,7 @@ ${Object.entries(abi.IOC).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).
 );
 bsd(
   "disk",
-  `#include <sys/ioccom.h>\n#include <sys/types.h>\n\n/* How big a sector is (unsigned int); how many bytes there are (off_t); what it keeps in a cache is written. */\n${Object.entries(abi.DISK).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).join("\n")}`,
+  `#include <sys/ioctl.h>\n#include <sys/types.h>\n\n/* How big a sector is (unsigned int); how many bytes there are (off_t); what it keeps in a cache is written. */\n${Object.entries(abi.DISK).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).join("\n")}`,
 );
 bsd(
   "mount",

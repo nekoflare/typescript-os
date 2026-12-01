@@ -2,7 +2,7 @@
 #ifndef _SYS_DISK_H
 #define _SYS_DISK_H 1
 
-#include <sys/ioccom.h>
+#include <sys/ioctl.h>
 #include <sys/types.h>
 
 /* How big a sector is (unsigned int); how many bytes there are (off_t); what it keeps in a cache is written. */
