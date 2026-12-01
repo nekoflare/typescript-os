@@ -237,12 +237,14 @@ $(B)/packages.json: $(B)/meta.json tools/packages.mjs package-lock.json
 # for them in parallel into main.o, with functions imported across modules
 # for inlining (an import limit of 1000 instructions: with the default 100,
 # `make perf`'s session took 5% longer). Its cache keeps the code of
-# modules that didn't change.
+# modules that didn't change, 1 GiB of it at most (a few builds' worth),
+# the oldest going first; it's pruned on every link.
 #
 # ThinLTO's code generation sees none of clang's flags, so the CPU and code
 # model go to it through -mllvm (jsosc's functions carry noredzone and the
 # frame pointer themselves).
-THINLTO_FLAGS := $(THINLTO_ARCH) -mllvm -import-instr-limit=1000 --thinlto-cache-dir=$(B)/thinlto-cache
+THINLTO_FLAGS := $(THINLTO_ARCH) -mllvm -import-instr-limit=1000 --thinlto-cache-dir=$(B)/thinlto-cache \
+	--thinlto-cache-policy=cache_size_bytes=1g:prune_interval=0s
 
 # Rewritten whenever the bundle's inputs change; mods.mk only when the list
 # of modules does (and each ID.js only when its code does).
