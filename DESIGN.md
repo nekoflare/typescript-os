@@ -10,6 +10,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Errors the language raises are thrown, as real `Error` objects. Traps are for an exception nobody catches, features that aren't supported, and agent 0's running out of memory. A name that isn't bound is a ReferenceError when the code that uses it runs, not an error of the compiler's.
 - `jsosc` is written in Rust (self-hosting is not a goal), parses with oxc, resolves names with `oxc_semantic`, and emits LLVM IR as text (no inkwell, no llvm-sys).
 - The kernel is compiled a module at a time and linked with ThinLTO.
+- Compiled code inlines its fast paths (operators, property and element access) where it's hot: in loops, and in the functions a profile of the scripted session lists (`kernel/hot.txt`, `make hot`). Elsewhere they're calls, so code that runs once stays small.
 - Baselines: x86-64-v3, ARMv8.0-A, rv64gc. Code for one architecture is behind a direct test of `__JSOS_ARCH__`, which esbuild folds.
 - Everything is freestanding: the runtime and the kernel bring their own math, `mem*` and C++ headers, and use no libc, libm or hosted C++ library.
 

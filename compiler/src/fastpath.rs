@@ -1,10 +1,12 @@
 //! Inline fast paths for operators on numbers.
 //!
 //! Each operator the code generator emits as `call i64 @jsos.<op>(...)` is
-//! defined here as an `internal alwaysinline` function: when its operands are
-//! numbers (raw doubles, see runtime/src/value.h) it computes the result in
-//! place, else it calls the runtime's generic `@jsos_<op>`. LLVM inlines them
-//! into every call site and drops the ones a module doesn't use.
+//! defined here as an `internal` function: when its operands are numbers
+//! (raw doubles, see runtime/src/value.h) it computes the result in place,
+//! else it calls the runtime's generic `@jsos_<op>`. Inside loops each call
+//! is inlined (`alwaysinline` on the call); elsewhere it's a call (`noinline`)
+//! of the module's one copy (ir.rs, FunctionBuilder::emit). LLVM drops the
+//! ones a module doesn't use.
 
 use crate::value::{imm, FALSE, TAG_SPECIAL, TRUE};
 
@@ -260,7 +262,7 @@ fn truthy() -> String {
 
 fn not() -> String {
     format!(
-        "define internal i64 @jsos.not(i64 %a) #1 {{\nentry:\n  %t = call i1 @jsos.truthy(i64 %a)\n  \
+        "define internal i64 @jsos.not(i64 %a) #1 {{\nentry:\n  %t = call i1 @jsos.truthy(i64 %a) #3\n  \
          %v = select i1 %t, i64 {}, i64 {}\n  ret i64 %v\n}}",
         imm(FALSE),
         imm(TRUE)
@@ -375,7 +377,7 @@ pub fn set_elem() -> String {
     s += &format!(
         "elem:\n  %flp = getelementptr i8, ptr %p, i64 2\n  %fl = load i16, ptr %flp\n  %fm = and i16 %fl, {CELL_LOCKED}\n  \
          %locked = icmp ne i16 %fm, 0\n  br i1 %locked, label %slow, label %store\nstore:\n  store i64 %v, ptr %vp\n  \
-         call void @jsos.wb(ptr %eq, i64 %v)\n  ret void\n"
+         call void @jsos.wb(ptr %eq, i64 %v) #3\n  ret void\n"
     );
     s += "slow:\n  call void @jsos_set_keyed(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
     s
@@ -444,8 +446,8 @@ fn conversions() -> String {
          %es = select i1 %inr, i64 %e, i64 0\n  %sh = shl i64 %mant, %es\n  %bigv = select i1 %inr, i64 %sh, i64 0\n  \
          %neg = icmp slt i64 %bits, 0\n  %nv = sub i64 0, %bigv\n  %sv = select i1 %neg, i64 %nv, i64 %bigv\n  \
          %hi = trunc i64 %sv to i32\n  ret i32 %hi\n}}\n\n\
-         define internal i32 @jsos.to_i32(i64 %a) #1 {{\nentry:\n  %d = call double @jsos.to_double(i64 %a)\n  \
-         %i = call i32 @jsos.f64_to_i32(double %d)\n  ret i32 %i\n}}\n\n\
+         define internal i32 @jsos.to_i32(i64 %a) #1 {{\nentry:\n  %d = call double @jsos.to_double(i64 %a) #3\n  \
+         %i = call i32 @jsos.f64_to_i32(double %d) #3\n  ret i32 %i\n}}\n\n\
          define internal double @jsos.fmod(double %x, double %y) #1 {{\nentry:\n  \
          %ax = call double @llvm.fabs.f64(double %x)\n  %ay = call double @llvm.fabs.f64(double %y)\n  \
          %xs = fcmp olt double %ax, {lim}\n  %ys = fcmp olt double %ay, {lim}\n  %y0 = fcmp one double %y, 0.0\n  \
@@ -491,7 +493,7 @@ pub fn get_ic() -> String {
 pub fn set_ic() -> String {
     format!(
         "define internal void @jsos.set_ic(i64 %o, i64 %k, i64 %v, ptr %ic) #1 {{\n{}  store i64 %v, ptr %vp\n  \
-         call void @jsos.wb(ptr %q, i64 %v)\n  ret void\n\
+         call void @jsos.wb(ptr %q, i64 %v) #3\n  ret void\n\
          slow:\n  call void @jsos_set_ic(i64 %o, i64 %k, i64 %v, ptr %ic)\n  ret void\n}}",
         ic_prologue()
     )

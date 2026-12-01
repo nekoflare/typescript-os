@@ -126,9 +126,11 @@ impl ModuleBuilder {
         // No red zone: the same code runs in the kernel, where interrupts
         // would clobber it (clang's -mno-red-zone only affects C sources).
         // Frame pointers, so the kernel's profiler can walk the stack.
-        // #1: the fast paths inlined at every use (fastpath.rs); #2: the
-        // rarer ones they call, a copy per module.
-        out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #1 = { alwaysinline noredzone \"frame-pointer\"=\"all\" }\nattributes #2 = { noinline noredzone \"frame-pointer\"=\"all\" }\n";
+        // #1: the fast paths (fastpath.rs), inlined or called as each call
+        // says (#3, #4: FunctionBuilder::emit); #2: the rarer ones they
+        // call, a copy per module.
+        out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #1 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #2 = { noinline noredzone \"frame-pointer\"=\"all\" }\n\
+                 attributes #3 = { alwaysinline }\nattributes #4 = { noinline }\n";
         if let Some(d) = &self.debug {
             out += "\n";
             out += &d.borrow().finish();
@@ -163,6 +165,15 @@ fn escape_bytes(bytes: &[u8]) -> String {
     out
 }
 
+/// The fast path (fastpath.rs) `instr` calls, if it's a call of one: those
+/// are inlined in loops and called elsewhere, so that code that runs once
+/// stays small. (`jsos.get_typed`/`set_typed` are never inlined.)
+fn fast_path_call(instr: &str) -> Option<&str> {
+    let call = instr.strip_prefix("call ").or_else(|| instr.split_once(" = call ").map(|(_, c)| c))?;
+    let name = call.split_once("@jsos.")?.1.split('(').next()?;
+    (!matches!(name, "get_typed" | "set_typed")).then_some(name)
+}
+
 pub struct FunctionBuilder {
     signature: String,
     /// An LLVM coroutine (async functions): `presplitcoroutine`, for CoroSplit.
@@ -179,6 +190,9 @@ pub struct FunctionBuilder {
     debug: Option<(Shared, usize, Loc)>,
     /// Where what's emitted now comes from.
     pub loc: Option<Loc>,
+    /// How many loops what's emitted now is in: there the fast paths are
+    /// inlined (hot code), elsewhere called (`emit`).
+    pub hot: u32,
 }
 
 impl FunctionBuilder {
@@ -193,6 +207,7 @@ impl FunctionBuilder {
             terminated: false,
             debug: None,
             loc: None,
+            hot: 0,
         }
     }
 
@@ -272,7 +287,8 @@ impl FunctionBuilder {
             self.block(&l);
         }
         let dbg = self.dbg(self.loc);
-        self.body.push(format!("  {instr}{dbg}"));
+        let site = fast_path_call(instr).map_or("", |_| if self.hot > 0 { " #3" } else { " #4" });
+        self.body.push(format!("  {instr}{site}{dbg}"));
     }
 
     /// Emit `%tN = <rhs>` and return `%tN`.

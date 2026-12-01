@@ -1,6 +1,6 @@
 //! jsosc: ahead-of-time compiler from JavaScript to LLVM IR.
 //!
-//! Usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--module-id ID [--entry]
+//! Usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--hot FILE] [--module-id ID [--entry]
 //!              [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]
 //!
 //! With `--module-id`, the input is one module of a program of several (ES
@@ -49,7 +49,7 @@ fn report<'d>(input: &str, source: &str, diagnostics: impl Iterator<Item = &'d o
 }
 
 fn main() -> ExitCode {
-    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]";
+    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--hot FILE] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]";
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut arch = arch::Arch::X86_64;
     if let Some(i) = args.iter().position(|a| a == "--arch") {
@@ -71,7 +71,7 @@ fn main() -> ExitCode {
         args.drain(i..i + 2);
         Ok(Some(v))
     };
-    let (Ok(module_id), Ok(interface_file), Ok(depfile)) = (take("--module-id"), take("--interface"), take("-MF")) else {
+    let (Ok(module_id), Ok(interface_file), Ok(depfile), Ok(hot_file)) = (take("--module-id"), take("--interface"), take("-MF"), take("--hot")) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
@@ -135,20 +135,16 @@ fn main() -> ExitCode {
         root = std::path::PathBuf::from(if r.is_empty() { "." } else { r });
         compiler = compiler.module(id.clone(), entry, root.clone());
     }
-    if debug {
+    // Where the input's offsets came from (its source map's sources, if it
+    // has one), for debug information and for --hot's names.
+    let locate = || -> Result<(Vec<(String, String)>, debug::Locator), String> {
         let path = std::path::Path::new(&input);
         let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let dir = abs.parent().map_or(String::new(), |d| d.display().to_string());
         let own = (abs.file_name().map_or(input.clone(), |f| f.to_string_lossy().into_owned()), dir.clone());
         let map_path = format!("{input}.map");
         let map = match std::fs::read_to_string(&map_path) {
-            Ok(text) => match debug::SourceMap::parse(&text) {
-                Ok(m) => Some(m),
-                Err(e) => {
-                    eprintln!("jsosc: {map_path}: {e}");
-                    return ExitCode::FAILURE;
-                }
-            },
+            Ok(text) => Some(debug::SourceMap::parse(&text).map_err(|e| format!("{map_path}: {e}"))?),
             Err(_) => None,
         };
         // The input first (the compile unit's file), then the map's sources.
@@ -162,8 +158,35 @@ fn main() -> ExitCode {
             }
             None => debug::Locator::plain(&source),
         };
+        Ok((files, locator))
+    };
+    if debug {
+        let (files, locator) = match locate() {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("jsosc: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
         let info = std::rc::Rc::new(std::cell::RefCell::new(debug::DebugInfo::new(&files)));
         compiler = compiler.debug(info, locator);
+    }
+    if let Some(hot_file) = &hot_file {
+        let list = match std::fs::read_to_string(hot_file) {
+            Ok(text) => text,
+            Err(e) => {
+                eprintln!("jsosc: cannot read {hot_file}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let (files, locator) = match locate() {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("jsosc: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        compiler = compiler.hot(&list, &files, locator);
     }
     let compiled = match compiler.compile(&parsed.program) {
         Ok(ir) => ir,

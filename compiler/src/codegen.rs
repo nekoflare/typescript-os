@@ -354,6 +354,15 @@ enum FnBody<'b, 'a> {
 
 /// A function, arrow, method, accessor, class constructor or class field
 /// initialiser to compile.
+/// The functions inlining their fast paths throughout (`Compiler::hot`).
+struct Hot {
+    /// `NAME|FILE` of each.
+    names: HashSet<String>,
+    /// Base names of the input's files, by `debug::Loc::file`.
+    files: Vec<String>,
+    locator: Locator,
+}
+
 struct FnSrc<'b, 'a> {
     span: Span,
     /// The text `toString` returns (the whole class, for constructors).
@@ -1117,6 +1126,8 @@ pub struct Compiler<'s> {
     dep_interfaces: HashMap<String, Interface>,
     /// Debug information (`-g`), and where the input's offsets came from.
     debug: Option<(debug::Shared, Locator)>,
+    /// The functions a profile found hot (`--hot`; `hot`).
+    hot: Option<Hot>,
     /// The classes and functions being compiled, outermost first: what a
     /// function's name is qualified with in the debug information.
     debug_names: Vec<String>,
@@ -1162,6 +1173,7 @@ impl<'s> Compiler<'s> {
             dep_interfaces: HashMap::new(),
             debug: None,
             debug_names: Vec::new(),
+            hot: None,
         }
     }
 
@@ -1171,6 +1183,31 @@ impl<'s> Compiler<'s> {
         self.module.debug = Some(info.clone());
         self.debug = Some((info, locator));
         self
+    }
+
+    /// Inline the fast paths in the functions `list` names (one a line,
+    /// `NAME|FILE`: a function as debug information names it, qualified by
+    /// what encloses it, and the base name of the file it's in; `#` starts a
+    /// comment), as well as in loops (ir.rs, FunctionBuilder::hot).
+    /// `files` and `locator` say where the input's offsets came from.
+    pub fn hot(mut self, list: &str, files: &[(String, String)], locator: Locator) -> Self {
+        let names = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
+        let files = files.iter().map(|(name, _)| name.rsplit('/').next().unwrap_or(name).to_string()).collect();
+        self.hot = Some(Hot { names, files, locator });
+        self
+    }
+
+    /// Whether the function at `offset`, `name` qualified as for
+    /// debug_function, is on the hot list.
+    fn listed_hot(&self, name: &str, offset: u32) -> bool {
+        let Some(hot) = &self.hot else { return false };
+        let Some(at) = hot.locator.locate(offset) else { return false };
+        let own = if name.is_empty() { "<anonymous>" } else { name };
+        let mut parts: Vec<&str> = self.debug_names.iter().map(String::as_str).collect();
+        if parts.last() != Some(&own) {
+            parts.push(own);
+        }
+        hot.names.contains(&format!("{}|{}", parts.join("."), hot.files[at.file]))
     }
 
     /// Gives `fb` a subprogram, `name` qualified by what encloses it (a
@@ -1790,6 +1827,7 @@ impl<'s> Compiler<'s> {
         // Called directly from other modules (interface.rs).
         cx.fb.external = code.starts_with("@\"jsf.");
         self.debug_function(&mut cx.fb, name, src.span.start);
+        cx.fb.hot = self.listed_hot(name, src.span.start) as u32;
         self.debug_names.push(if name.is_empty() { "<anonymous>".into() } else { name.to_string() });
         let module_views = if src.generator || src.is_async { HashSet::new() } else { self.attach_module_views(&mut cx, src.span) };
         let n = numeric_fn(src, &|sym| self.excluded(sym), &HashSet::new(), &module_views, self.scoping, &self.num_fns);
@@ -2733,7 +2771,12 @@ impl<'s> Compiler<'s> {
 
     fn stmt(&mut self, cx: &mut FnCtx, stmt: &Statement) -> Result<()> {
         let before = self.debug_at(cx, stmt.span().start);
+        // A loop's code is hot: the fast paths are inlined there (ir.rs,
+        // FunctionBuilder::hot).
+        let hot = is_loop(stmt) as u32;
+        cx.fb.hot += hot;
         let r = self.stmt_at(cx, stmt);
+        cx.fb.hot -= hot;
         cx.fb.loc = before;
         r
     }
