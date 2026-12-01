@@ -1,6 +1,6 @@
 {
   "name": "acpi.js",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "An ACPI Machine Language (AML) interpreter in TypeScript, for kernels that run JavaScript: no dependencies, no BigInt, the hardware through a host interface",
   "license": "MIT",
   "author": "catflare",
