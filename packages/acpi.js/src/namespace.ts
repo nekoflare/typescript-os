@@ -1,13 +1,14 @@
 // What an OS does with the namespace once its tables are loaded, after
-// uACPI's uacpi_namespace_initialize: _REG for the address spaces the host
-// has handlers for, then \_INI, \_SB._INI and each present device's _INI
+// uACPI's uacpi_namespace_initialize: _REG for the regions in address spaces
+// the host has handlers for (but memory, I/O and tables), and for ECs that
+// have no EmbeddedControl region of their own; then \_INI, \_SB._INI and
+// each present device's _INI
 // (_STA says what's present; children of a device that is neither present
 // nor functioning are skipped). And what's asked of it afterwards: a
 // device's _STA, a sleep state's SLP_TYP values, evaluating a name.
 import { AmlError, Interpreter } from "./interpreter.js";
-import { DEVICE, INTEGER, Integer, METHOD, Node, PACKAGE, POWER_RESOURCE, PROCESSOR, Package, REFERENCE, REGION, Ref, Region, THERMAL_ZONE, walk } from "./objects.js";
+import { DEVICE, INTEGER, Integer, METHOD, Node, PACKAGE, POWER_RESOURCE, PROCESSOR, Package, REFERENCE, REGION, Ref, Region, SPACE_EC, THERMAL_ZONE, walk } from "./objects.js";
 import type { Obj } from "./objects.js";
-import { spaceSupported } from "./regions.js";
 import * as U from "./u64.js";
 
 /** What initialize() did. */
@@ -53,12 +54,13 @@ export function integer(n: number): Integer {
 /** Runs _REG and the _INI methods, as an OS does once the DSDT and SSDTs are loaded. */
 export function initialize(aml: Interpreter): InitResult {
   const r: InitResult = { initialized: 0, errors: 0 };
+  aml.ready = true;
   const run = (n: Node, args: Obj[]): boolean => {
     const v = evaluateNode(aml, n, args);
     if (v === null) r.errors++;
     return v !== null;
   };
-  runRegs(aml, run);
+  runRegs(aml);
   for (const path of ["\\_INI", "\\_SB_._INI"]) {
     const n = aml.find(path);
     if (n !== null && n.obj.type === METHOD && run(n, [])) r.initialized++;
@@ -88,22 +90,40 @@ export function initialize(aml: Interpreter): InitResult {
   return r;
 }
 
-// _REG(space, 1) in every device with a region in a space there's a handler
-// for, once per space: the region can be used now.
-function runRegs(aml: Interpreter, run: (n: Node, args: Obj[]) => boolean): void {
-  const done = new Set<string>();
+// _REG (space, 1) of each region's scope, region by region, a space at a
+// time: the region can be used now. (_REG may change the namespace: the
+// regions are found first.)
+function runRegs(aml: Interpreter): void {
+  const regions: Region[] = [];
   walk(aml.root, (n) => {
-    if (n.obj.type !== REGION) return true;
-    const r = n.obj as Region;
-    const parent = n.parent;
-    if (parent === null || r.space >= 0x100 || !spaceSupported(aml.host, r.space)) return true;
-    const reg = parent.child("_REG");
-    const key = parent.path() + "/" + r.space;
-    if (reg === undefined || done.has(key)) return true;
-    done.add(key);
-    run(reg, [integer(r.space), integer(1)]);
+    if (n.obj.type === REGION && aml.needsReg((n.obj as Region).space)) regions.push(n.obj as Region);
     return true;
   });
+  const spaces = Array.from(new Set(regions.map((r) => r.space))).sort((a, b) => a - b);
+  if (aml.needsReg(SPACE_EC) && spaces.indexOf(SPACE_EC) < 0) spaces.push(SPACE_EC);
+  for (const space of spaces) {
+    for (const r of regions) if (r.space === space && r.node.obj === r) aml.connect(r);
+    if (space === SPACE_EC) runOrphanEcRegs(aml);
+  }
+}
+
+// An EC (PNP0C09) without an EmbeddedControl region of its own still gets
+// _REG (EmbeddedControl, 1): firmware that reaches it only through memory
+// expects it.
+function runOrphanEcRegs(aml: Interpreter): void {
+  const ecs: Node[] = [];
+  walk(aml.root, (n) => {
+    if (n.obj.type === DEVICE && aml.isDevice(n, ["PNP0C09"])) ecs.push(n);
+    return true;
+  });
+  for (const ec of ecs) {
+    let own = false;
+    ec.children.forEach((c) => {
+      if (c.obj.type === REGION && (c.obj as Region).space === SPACE_EC) own = true;
+    });
+    const reg = ec.child("_REG");
+    if (!own && reg !== undefined && reg.obj.type === METHOD) aml.runReg(reg, SPACE_EC, 1);
+  }
 }
 
 function isScope(n: Node): boolean {

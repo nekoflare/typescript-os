@@ -1,0 +1,569 @@
+{
+  "commit": "c0edecef62bcac6ce3f783540099190bafadadda",
+  "cases": [
+    {
+      "file": "2080-buffer-reads.aml",
+      "name": "(generated) Reads from buffer fields",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "2080-buffer-writes.aml",
+      "name": "(generated) Writes to buffer fields",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "bad-opcodes.aml",
+      "name": "Bad opcode handling",
+      "type": "int",
+      "value": "3"
+    },
+    {
+      "file": "bogus-pci.aml",
+      "name": "Access to non-existent PCI devices should work",
+      "type": "int",
+      "value": "18446744073709551615"
+    },
+    {
+      "file": "complex-package.aml",
+      "name": "Nested Package Doesn't Leak Memory",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "concat-res.aml",
+      "name": "Concatenate Resources",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "copy-a-method.aml",
+      "name": "Copy a local method and execute it",
+      "type": "int",
+      "value": "3735928559"
+    },
+    {
+      "file": "copy-object-opregion.aml",
+      "name": "CopyObject with Operation Region works",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "copy-object-self.aml",
+      "name": "CopyObject on yourself works",
+      "type": "str",
+      "value": "Hello World"
+    },
+    {
+      "file": "copy-object-to-predefined.aml",
+      "name": "CopyObject to predefined works",
+      "type": "str",
+      "value": "HelloWorld"
+    },
+    {
+      "file": "duplicate-fields-existing-name.aml",
+      "name": "Fields with already existing names are skipped",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "duplicate-fields.aml",
+      "name": "Duplicate fields within the same field list are skipped",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "duplicate-named.aml",
+      "name": "Duplicate named objects are skipped correctly",
+      "type": "int",
+      "value": "11"
+    },
+    {
+      "file": "empty-buffer-conversions.aml",
+      "name": "Empty buffers can be concatenated and converted to strings",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "empty-buffer-fields.aml",
+      "name": "CreateField with a length of 0 makes a buffer field that does nothing",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "empty-buffers.aml",
+      "name": "Empty buffers can be created",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "empty-fields.aml",
+      "name": "Fields declared with a length of 0 are never accessed",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "empty-objects.aml",
+      "name": "Empty objects behave correctly",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "eval-supports-plain-objects.aml",
+      "name": "Eval supports plain objects",
+      "type": "str",
+      "value": "This is a plain string, not a method"
+    },
+    {
+      "file": "event-reset.aml",
+      "name": "Event reset",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "event.aml",
+      "name": "Event signal & wait",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "fields-are-never-replaced.aml",
+      "name": "Fields are always written to, never replaced",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "global-lock-is-shared-with-firmware.aml",
+      "name": "The global lock is taken from and given back to the firmware",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "global-lock.aml",
+      "name": "Global lock works",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "hanging-while.aml",
+      "name": "Infinite While loops eventually ends",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "increment-fields.aml",
+      "name": "Increment And Decrement Fields & Indices",
+      "type": "int",
+      "value": "150"
+    },
+    {
+      "file": "index-bank-fields.aml",
+      "name": "Index & bank fields work",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "index-references.aml",
+      "name": "Index() references keep pointing at the element they were made for",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "indices-0.aml",
+      "name": "Buffer Indices",
+      "type": "str",
+      "value": "HfVXoWorld"
+    },
+    {
+      "file": "indices-1.aml",
+      "name": "Dump Package Contents",
+      "type": "str",
+      "value": "{ HelloWorld, 123, deadbeef, { some string, { ffffffffeeeeeeee, middle package }, cafebabe } }"
+    },
+    {
+      "file": "indices-2.aml",
+      "name": "Package Indices w/ References",
+      "type": "int",
+      "value": "1062815831"
+    },
+    {
+      "file": "infinite-recursion.aml",
+      "name": "Infinite recursion eventually ends",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "io-port-filter.aml",
+      "name": "Access to protected IO ports is filtered",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "local0.aml",
+      "name": "Return Integer Using Local0",
+      "type": "int",
+      "value": "0x123"
+    },
+    {
+      "file": "local0_string.aml",
+      "name": "Return String Using Local0",
+      "type": "str",
+      "value": "hello world"
+    },
+    {
+      "file": "method-calls.aml",
+      "name": "Call methods with every ArgX",
+      "type": "int",
+      "value": "8"
+    },
+    {
+      "file": "multilevel_ref.aml",
+      "name": "Multilevel reference w/ Increment",
+      "type": "int",
+      "value": "0xDEAD0005"
+    },
+    {
+      "file": "mutex-1.aml",
+      "name": "Automatic mutex release",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "mutex-2.aml",
+      "name": "Out of order mutex release",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "mutex-3.aml",
+      "name": "Recursive mutex",
+      "type": "int",
+      "value": "253"
+    },
+    {
+      "file": "named-references-are-aliases.aml",
+      "name": "A name that holds a reference is an alias of what it refers to",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "notifications-and-requests.aml",
+      "name": "Notifications & Requests",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "osi.aml",
+      "name": "_OSI works correctly",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "package-reference-cycle.aml",
+      "name": "Package reference cycles are rejected",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "pci-config-write-filter.aml",
+      "name": "Writes to the header of a PCI device are filtered",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "pci-devices-below-bridges.aml",
+      "name": "PCI_Config regions are attached to the correct PCI device",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "pci-regions-track-bridges.aml",
+      "name": "PCI_Config regions track the current state of the bridges",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "read-fields-on-deref.aml",
+      "name": "DerefOf reads field objects",
+      "type": "int",
+      "value": "255"
+    },
+    {
+      "file": "read-from-deleted-field.aml",
+      "name": "IO from deleted fields doesn't crash",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "ref_modify_indirect.aml",
+      "name": "Modify Local0 Using RefOf Local1",
+      "type": "int",
+      "value": "0x124"
+    },
+    {
+      "file": "ref_modify_via_method_call.aml",
+      "name": "Modify Local0 Using Arg0",
+      "type": "int",
+      "value": "124"
+    },
+    {
+      "file": "reference-cycle-check-shared-objects.aml",
+      "name": "Looking for a reference cycle only visits an object once",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "reference-cycle-via-reg.aml",
+      "name": "A reference cycle that is completed by _REG is rejected",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "references-0.aml",
+      "name": "Call-by-value w/ Store() doesn't modify Local",
+      "type": "str",
+      "value": "MyString"
+    },
+    {
+      "file": "references-1.aml",
+      "name": "Call-by-value w/ CopyObject() doesn't modify Local",
+      "type": "str",
+      "value": "MyString"
+    },
+    {
+      "file": "references-10.aml",
+      "name": "Recursively modify ArgX",
+      "type": "int",
+      "value": "0x100A"
+    },
+    {
+      "file": "references-3.aml",
+      "name": "Call-by-value w/ Store() modifies strings through a reference",
+      "type": "str",
+      "value": "WHY?"
+    },
+    {
+      "file": "references-4.aml",
+      "name": "Call-by-value w/ Store() does NOT modify integers even through a reference",
+      "type": "int",
+      "value": "0x123"
+    },
+    {
+      "file": "references-5.aml",
+      "name": "LocalX reference is rebindable via CopyObject",
+      "type": "str",
+      "value": "Modified"
+    },
+    {
+      "file": "references-6.aml",
+      "name": "ArgX reference is not rebindable via CopyObject",
+      "type": "int",
+      "value": "0xDEADBEEF"
+    },
+    {
+      "file": "references-7.aml",
+      "name": "ArgX non-reference is rebindable",
+      "type": "str",
+      "value": "MyString"
+    },
+    {
+      "file": "references-8.aml",
+      "name": "ArgX reference is not rebindable via Store",
+      "type": "int",
+      "value": "0xDEADBEEF"
+    },
+    {
+      "file": "references-9.aml",
+      "name": "Modification via LocalX reference implict-casts (string->int64)",
+      "type": "int",
+      "value": "0x676E6F6C79726576"
+    },
+    {
+      "file": "reg-devices.aml",
+      "name": "_REG gets called correctly",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "reg-disconnect-access.aml",
+      "name": "_REG is able to access the region that it's disconnecting",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "reg-orphan-ec.aml",
+      "name": "_REG of an EC that has no EmbeddedControl regions is executed",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "reg-vs-copy-object.aml",
+      "name": "_REG is allowed to overwrite the region that it's called for",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "return0_indirect.aml",
+      "name": "Return Integer 0 (Indirect)",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "return1_using_ifs.aml",
+      "name": "Return Integer 1 Using Ifs",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "return_0xdead_double_indirect.aml",
+      "name": "Return Integer 0xDEAD (Double Indirect)",
+      "type": "int",
+      "value": "0xDEAD"
+    },
+    {
+      "file": "return_byte.aml",
+      "name": "Return Integer (Byte 0xCA)",
+      "type": "int",
+      "value": "0xCA"
+    },
+    {
+      "file": "return_dword.aml",
+      "name": "Return Integer (DWord 0xCAFEBABE)",
+      "type": "int",
+      "value": "0xCAFEBABE"
+    },
+    {
+      "file": "return_qword.aml",
+      "name": "Return Integer (QWord 0xCAFEBABEDEADC0DE)",
+      "type": "int",
+      "value": "0xCAFEBABEDEADC0DE"
+    },
+    {
+      "file": "return_word.aml",
+      "name": "Return Integer (Word 0xCAFE)",
+      "type": "int",
+      "value": "0xCAFE"
+    },
+    {
+      "file": "scope.aml",
+      "name": "Scopes and undefined references",
+      "type": "int",
+      "value": "13"
+    },
+    {
+      "file": "sleep.aml",
+      "name": "Sleep & Stall",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "store-copies-buffer.aml",
+      "name": "Store Copies The Buffer",
+      "type": "str",
+      "value": "Hello"
+    },
+    {
+      "file": "store-via-argx-to-namespace-objects.aml",
+      "name": "A store via ArgX doesn't overwrite objects that aren't data",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "string-and-buffer-stores-to-fields.aml",
+      "name": "Strings and Buffers are stored to fields in field-sized chunks",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "table-loading-0.aml",
+      "name": "Load tables from buffers",
+      "type": "str",
+      "value": "Hello World 123"
+    },
+    {
+      "file": "table-loading-1.aml",
+      "name": "Load tables from opregions & fields",
+      "type": "str",
+      "value": "Hello World 123"
+    },
+    {
+      "file": "table-loading-2.aml",
+      "name": "Recursive table loads",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "table-loading-3.aml",
+      "name": "Recursive table loads with LoadTable",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "table-loading-4.aml",
+      "name": "LoadTable scoping rules are correct",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "table-loading-5.aml",
+      "name": "Load/LoadTable handle bogus-sized tables correctly",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "table-overrides.aml",
+      "name": "Table overrides work",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "to-integer.aml",
+      "name": "ToInteger produces correct results",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "to-x.aml",
+      "name": "ToX produces correct results",
+      "type": "int",
+      "value": "0"
+    },
+    {
+      "file": "unresolved-paths.aml",
+      "name": "Unresolved paths don't error out when needed",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "while-break-deep.aml",
+      "name": "Break w/ deep call stack",
+      "type": "int",
+      "value": "1"
+    },
+    {
+      "file": "while-break.aml",
+      "name": "While With Break",
+      "type": "int",
+      "value": "10"
+    },
+    {
+      "file": "while-continue-deep.aml",
+      "name": "Continue w/ deep call stack",
+      "type": "int",
+      "value": "3"
+    },
+    {
+      "file": "while-continue.aml",
+      "name": "While With Continue",
+      "type": "int",
+      "value": "10"
+    },
+    {
+      "file": "while-dec-inc.aml",
+      "name": "Increment/Decrement With While",
+      "type": "int",
+      "value": "10"
+    }
+  ]
+}

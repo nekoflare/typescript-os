@@ -3,6 +3,7 @@
 // is optional; an address space whose functions are missing has no handler
 // (its fields can't be read or written, and _REG isn't run for it).
 import type { Region } from "./objects.js";
+import type { U64 } from "./u64.js";
 
 /** The width of one access, in bits. */
 export type AccessWidth = 8 | 16 | 32;
@@ -65,4 +66,23 @@ export interface Host {
    * LoadTable loads nothing and only tables already loaded are found.
    */
   findTable?(signature: string, oemId: string, oemTableId: string): Table | null;
+
+  /**
+   * A table AML loads with Load (from a buffer or a region): what's to be
+   * loaded (it, or another in its place), or null to refuse it. Without it,
+   * every table is loaded.
+   */
+  installTable?(table: Table): Table | null;
+
+  /**
+   * The firmware's global lock (FACS), taken when AML first acquires \_GL
+   * (or a field that says Lock is used), given back when it lets go of it
+   * (signalling the firmware if it's waiting). Without them \_GL is only
+   * counted.
+   */
+  acquireGlobalLock?(): void;
+  releaseGlobalLock?(): void;
+
+  /** Fatal (type, code, argument): the firmware says something's badly wrong. Without it, it's logged; AML carries on. */
+  fatal?(type: number, code: number, arg: U64): void;
 }

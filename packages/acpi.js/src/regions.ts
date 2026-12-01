@@ -8,6 +8,7 @@
 // spaces it has handlers for.
 import type { AccessWidth, Host, PciAddress } from "./host.js";
 import {
+  DEVICE,
   ACCESS_BUFFER,
   ACCESS_BYTE,
   ACCESS_DWORD,
@@ -33,6 +34,8 @@ export type RegionHost = {
   evalInt(node: Node, name: string): number | null;
   /** Whether a device's _HID or _CID is one of `ids` (PNP0A03, ...). */
   isDevice(node: Node, ids: string[]): boolean;
+  /** Whether AML has asked _OSI about Windows XP or anything newer. */
+  osiXp(): boolean;
 };
 
 const SPACE_NAMES = ["SystemMemory", "SystemIO", "PCI_Config", "EmbeddedControl", "SMBus", "SystemCMOS", "PciBarTarget", "IPMI", "GeneralPurposeIO", "GenericSerialBus", "PCC"];
@@ -62,20 +65,87 @@ export function spaceSupported(host: Host, space: number): boolean {
 
 const ROOT_BRIDGES = ["PNP0A03", "PNP0A08"];
 
-// Which PCI function a PCI_Config region belongs to: the device it's in
-// (_ADR: device << 16 | function), and the bus and segment of the root
-// bridge above it (_BBN, _SEG; 0 without them).
-function pciAddress(r: Region, rh: RegionHost): PciAddress {
-  if (r.pci !== null) return r.pci;
-  let dev: Node | null = r.node.parent;
-  while (dev !== null && rh.evalInt(dev, "_ADR") === null && !rh.isDevice(dev, ROOT_BRIDGES)) dev = dev.parent;
-  const adr = dev !== null && !rh.isDevice(dev, ROOT_BRIDGES) ? (rh.evalInt(dev, "_ADR") ?? 0) : 0;
-  let bridge: Node | null = dev;
-  while (bridge !== null && !rh.isDevice(bridge, ROOT_BRIDGES)) bridge = bridge.parent;
-  const bus = bridge !== null ? (rh.evalInt(bridge, "_BBN") ?? 0) : 0;
-  const segment = bridge !== null ? (rh.evalInt(bridge, "_SEG") ?? 0) : 0;
-  r.pci = { segment, bus: bus & 0xff, device: (adr >>> 16) & 0x1f, fn: adr & 7 };
-  return r.pci;
+// Which PCI function a PCI_Config region belongs to, as uACPI (and NT)
+// works it out. The devices from the root bridge (_SEG, _BBN) down to the
+// device the region is in, for as long as each has an _ADR, are the path;
+// each but the last that is a bridge leads to its secondary bus, read at
+// every access (the host may renumber buses). The region is the last one's,
+// or that of the first that isn't a bridge on the way; if the way is cut (a
+// device missing, a bridge without a secondary bus), there's nothing there.
+function pciPath(r: Region, rh: RegionHost): void {
+  if (r.pci !== null) return;
+  let root: Node | null = r.node.parent;
+  while (root !== null && root.parent !== null && !rh.isDevice(root, ROOT_BRIDGES)) root = root.parent;
+  if (root === null || root.parent === null) root = r.node;
+  let device: Node | null = r.node;
+  while (device !== null && device.obj.type !== DEVICE) device = device.parent;
+  const segment = rh.evalInt(root, "_SEG") ?? 0;
+  const bus = rh.evalInt(root, "_BBN") ?? 0;
+  const path: { device: number; fn: number }[] = [];
+  if (device !== null) {
+    const chain: Node[] = [];
+    let n: Node | null = device;
+    for (; n !== null && n !== root; n = n.parent) chain.push(n);
+    // No root above it: its own _ADR is all there is.
+    if (n === null) chain.length = 1;
+    for (let i = chain.length - 1; i >= 0; i--) {
+      if (chain[i].obj.type !== DEVICE) break;
+      const adr = rh.evalInt(chain[i], "_ADR");
+      if (adr === null) break;
+      path.push({ device: (adr / 65536) & 0xff, fn: adr & 0xff });
+    }
+  }
+  if (path.length === 0) {
+    const adr = rh.evalInt(root, "_ADR");
+    if (adr !== null) path.push({ device: (adr / 65536) & 0xff, fn: adr & 0xff });
+  }
+  r.pci = { segment: segment & 0xffff, bus: bus & 0xff, device: 0, fn: 0 };
+  r.pciPath = path;
+}
+
+/** The function a PCI_Config region's access goes to now, or null if there's none. */
+function pciAddress(r: Region, rh: RegionHost): PciAddress | null {
+  pciPath(r, rh);
+  const path = r.pciPath as { device: number; fn: number }[];
+  if (path.length === 0) return null;
+  const host = rh.host;
+  const read = host.readPciConfig as (p: PciAddress, offset: number, width: AccessWidth) => number;
+  const root = r.pci as PciAddress;
+  let bus = root.bus;
+  for (let i = 0; ; i++) {
+    const a = { segment: root.segment, bus, device: path[i].device, fn: path[i].fn };
+    if (i + 1 === path.length) return a;
+    const header = read(a, 0x0e, 8) & 0xff;
+    if (header === 0xff) return null;
+    const type = header & 0x7f;
+    if (type !== 1 && type !== 2) return a;
+    const secondary = read(a, 0x19, 8) & 0xff;
+    if (secondary === 0) return null;
+    bus = secondary;
+  }
+}
+
+// What AML can't write in a PCI function's header (NT's rule; only the
+// first byte of an access counts): all of it but the subsystem IDs and the
+// interrupt line and pin, and those too in a bridge's.
+function pciWriteProtected(a: PciAddress, offset: number, rh: RegionHost): boolean {
+  if (offset >= 0x40) return false;
+  if (offset < 0x2c) return true;
+  if (offset >= 0x30 && offset < 0x3c) return true;
+  const header = (rh.host.readPciConfig as (p: PciAddress, offset: number, width: AccessWidth) => number)(a, 0x0e, 8) & 0xff;
+  return (header & 0x7f) !== 0;
+}
+
+// I/O ports AML can't reach (NT's list, after uACPI): reads are 0, writes
+// are dropped. Some only once AML has asked _OSI about Windows XP or newer.
+// Only the first port of an access counts.
+const IO_ALWAYS = [0x20, 0x21, 0xa0, 0xa1, 0x4d0, 0x4d1, 0xcf8, 0xcff];
+const IO_XP = [0x00, 0x0f, 0x40, 0x43, 0x48, 0x4b, 0x70, 0x71, 0x74, 0x76, 0x81, 0x83, 0x87, 0x87, 0x89, 0x8b, 0x8f, 0x8f, 0x90, 0x91, 0x93, 0x94, 0x96, 0x97, 0xc0, 0xdf];
+
+function ioProtected(port: number, rh: RegionHost): boolean {
+  for (let i = 0; i < IO_ALWAYS.length; i += 2) if (port >= IO_ALWAYS[i] && port <= IO_ALWAYS[i + 1]) return true;
+  for (let i = 0; i < IO_XP.length; i += 2) if (port >= IO_XP[i] && port <= IO_XP[i + 1]) return rh.osiXp();
+  return false;
 }
 
 function noHandler(r: Region): never {
@@ -84,6 +154,7 @@ function noHandler(r: Region): never {
 
 // One access of 1, 2 or 4 bytes at `off` into the region.
 function regionAccess(r: Region, off: number, bytes: number, value: number, write: boolean, rh: RegionHost): number {
+  if (r.detached) throw new Error(`${r.node.path()} is gone`);
   if (off + bytes > r.length) throw new Error(`access at ${off} (${bytes} bytes) is past the end of ${r.node.path()} (${r.length} bytes)`);
   const width = (bytes * 8) as AccessWidth;
   const host = rh.host;
@@ -99,7 +170,6 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
     case SPACE_MEMORY:
     case SPACE_TABLE: {
       const base = num(r.offset);
-      if (write && r.space === SPACE_TABLE) throw new Error("DataTableRegions are read-only");
       if (host.readMemory === undefined) noHandler(r);
       if (!r.mapped) {
         if (host.mapMemory !== undefined) host.mapMemory(base, r.length, r.space === SPACE_MEMORY);
@@ -115,6 +185,7 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
     case SPACE_IO: {
       if (host.readIo === undefined || host.writeIo === undefined) noHandler(r);
       const port = num(r.offset) + off;
+      if (ioProtected(port, rh)) return 0;
       if (write) {
         host.writeIo(port, width, value);
         return 0;
@@ -124,11 +195,12 @@ function regionAccess(r: Region, off: number, bytes: number, value: number, writ
     case SPACE_PCI: {
       if (host.readPciConfig === undefined || host.writePciConfig === undefined) noHandler(r);
       const p = pciAddress(r, rh);
+      const at = num(r.offset) + off;
       if (write) {
-        host.writePciConfig(p, num(r.offset) + off, width, value);
+        if (p !== null && !pciWriteProtected(p, at, rh)) host.writePciConfig(p, at, width, value);
         return 0;
       }
-      return host.readPciConfig(p, num(r.offset) + off, width);
+      return p === null ? (bytes === 4 ? 0xffffffff : (1 << (bytes * 8)) - 1) : host.readPciConfig(p, at, width);
     }
     case SPACE_CMOS: {
       if (host.readIo === undefined || host.writeIo === undefined) noHandler(r);

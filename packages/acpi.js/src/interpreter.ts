@@ -6,10 +6,16 @@
 // temporary: they go when it returns. One thread, so mutexes only count.
 //
 // Stores follow NT (as uACPI does): a named Integer, String or Buffer keeps
-// its type and takes the source's bytes; a local, an argument or a package
-// element is overwritten, unless it holds a reference, which is stored
-// through. Integers are 32 bits wide if the DSDT is of revision 1, 64
+// its type and size, and takes the source's bytes; a local, an argument or a
+// package element is overwritten, unless it holds a reference, which is
+// followed to the end and stored through (an argument's overwriting what it
+// refers to). A name that holds a reference is an alias of what it refers
+// to. Fields, buffer fields and buffer indices are always written, never
+// replaced. Integers are 32 bits wide if the DSDT is of revision 1, 64
 // otherwise.
+//
+// While a table loads, a name that exists already or can't be found skips
+// only what declares or uses it, and a method that fails only its call.
 //
 // What it needs of the machine is the host's (host.ts): the time, a log,
 // and what operation regions reach.
@@ -52,6 +58,11 @@ import {
   REGION,
   Ref,
   Region,
+  SPACE_GSB,
+  SPACE_IPMI,
+  SPACE_IO,
+  SPACE_MEMORY,
+  SPACE_SMBUS,
   SPACE_TABLE,
   STRING,
   Scoped,
@@ -63,7 +74,7 @@ import {
   typeName,
 } from "./objects.js";
 import type { NativeMethod, Obj } from "./objects.js";
-import { readBufferField, readField, writeBufferField, writeField } from "./regions.js";
+import { readBufferField, readField, spaceSupported, writeBufferField, writeField } from "./regions.js";
 import type { RegionHost } from "./regions.js";
 import * as U from "./u64.js";
 import { U64 } from "./u64.js";
@@ -73,8 +84,6 @@ const BREAK = 1;
 const CONTINUE = 2;
 const RETURN = 3;
 
-/** How long a While may spin before it's taken to be stuck (uACPI's default). */
-const LOOP_TIMEOUT_MS = 30000;
 const MAX_CALL_DEPTH = 256;
 
 /** A parsed NameString: `\`, some `^`, then name segments. */
@@ -121,6 +130,10 @@ class Frame {
 }
 
 export class AmlError extends Error {}
+/** A Return in a table's top level: it ends the table. */
+const LOAD_RETURN = { loadReturn: true };
+/** A name that exists already, or doesn't: while loading, only what it's in is skipped. */
+class NameError extends AmlError {}
 
 function fail(msg: string): never {
   throw new AmlError(msg);
@@ -149,6 +162,8 @@ export class Interpreter implements RegionHost {
   loadErrors = 0;
   /** What's stored to Debug, a line each. Without a handler, the host logs it. */
   debugLog: (line: string) => void = (line) => this.log(`Debug = ${line}`);
+  /** How long a While may spin before it's taken to be stuck, and fails (ms; uACPI's default). */
+  loopTimeoutMs = 30000;
   /** Opcodes run (each term and control statement), and the time spent running them (ms, Sleep and Stall left out). */
   ops = 0;
   busyMs = 0;
@@ -162,21 +177,56 @@ export class Interpreter implements RegionHost {
   private readonly segs = new Map<number, string>();
   private frame: Frame = new Frame(this.root, null);
   private depth = 0;
-  private readonly osi: string[] = [];
+  /** _OSI's interfaces: whether each is supported, and for Windows's, how new it is (1: 2000). */
+  private readonly osi = new Map<string, { yes: boolean; weight: number }>();
+  /** \_GL: holding it holds the firmware's global lock (the host's acquireGlobalLock). */
+  private readonly globalLock = new Mutex(0);
+  /** The newest Windows _OSI has been asked about (its weight). */
+  private osiNewest = 0;
+  /**
+   * The tables are loaded and initialize() has begun: regions made from now
+   * on are connected (_REG) as they're made.
+   */
+  ready = false;
 
   constructor(readonly host: Host) {
     for (const s of ["_GPE", "_PR_", "_SB_", "_SI_", "_TZ_"]) this.root.add(s).obj = new Scoped(DEVICE);
-    this.root.add("_GL_").obj = new Mutex(0);
+    this.root.add("_GL_").obj = this.globalLock;
     this.root.add("_OS_").obj = new Str("Microsoft Windows NT");
     this.root.add("_REV").obj = new Integer(U.u64(2));
-    for (const y of ["2000", "2001", "2001 SP1", "2001.1", "2001 SP2", "2001.1 SP1", "2006", "2006.1", "2006 SP1", "2006 SP2", "2009", "2012", "2013", "2015", "2016", "2017", "2017.2", "2018", "2018.2", "2019", "2020", "2021", "2022"])
-      this.osi.push("Windows " + y);
-    this.osi.push("Module Device", "Processor Device", "3.0 Thermal Model", "Processor Aggregator Device", "Extended Address Space Descriptor");
+    const windows = ["2000", "2001", "2001 SP1", "2001.1", "2001 SP2", "2001.1 SP1", "2006", "2006.1", "2006 SP1", "2006 SP2", "2009", "2012", "2013", "2015", "2016", "2017", "2017.2", "2018", "2018.2", "2019", "2020", "2021", "2022"];
+    for (let i = 0; i < windows.length; i++) this.osi.set("Windows " + windows[i], { yes: true, weight: i + 1 });
+    // What the OS supports of these is the host's to say (installInterface).
+    for (const f of ["Module Device", "Processor Device", "3.0 Thermal Model", "3.0 _SCP Extensions", "Processor Aggregator Device"]) this.osi.set(f, { yes: false, weight: 0 });
+    this.osi.set("Extended Address Space Descriptor", { yes: true, weight: 0 });
     this.native(this.root, "_OSI", 1, (args) => {
       const s = args.length ? args[0] : UNINITIALIZED;
-      const yes = s.type === STRING && this.osi.indexOf((s as Str).s) >= 0;
-      return this.integer(yes ? this.ones() : U.ZERO);
+      const i = s.type === STRING ? this.osi.get((s as Str).s) : undefined;
+      if (i !== undefined && i.weight > this.osiNewest) this.osiNewest = i.weight;
+      return this.integer(i !== undefined && i.yes ? this.ones() : U.ZERO);
     });
+  }
+
+  /**
+   * Makes _OSI answer yes to `name`: one of its features ("Module Device",
+   * "Processor Device", "3.0 Thermal Model", "3.0 _SCP Extensions",
+   * "Processor Aggregator Device", which it says no to until then), or a
+   * string of the host's own.
+   */
+  installInterface(name: string): void {
+    const i = this.osi.get(name);
+    if (i !== undefined) i.yes = true;
+    else this.osi.set(name, { yes: true, weight: 0 });
+  }
+
+  /** Makes _OSI answer no to `name` (a Windows version too); false if it didn't know it. */
+  uninstallInterface(name: string): boolean {
+    return this.osi.delete(name);
+  }
+
+  /** Whether AML has asked _OSI about Windows XP or anything newer (some I/O ports are kept from it then). */
+  osiXp(): boolean {
+    return this.osiNewest >= 2;
   }
 
   private spin(ms: number): void {
@@ -348,9 +398,9 @@ export class Interpreter implements RegionHost {
     let parent: Node | null = n.root ? this.root : this.frame.scope;
     for (let i = 0; i < n.up && parent !== null; i++) parent = parent.parent;
     for (let i = 0; parent !== null && i < n.segs.length - 1; i++) parent = parent.child(n.segs[i]) ?? null;
-    if (parent === null || n.segs.length === 0) fail(`can't create ${nameText(n)}: its scope doesn't exist`);
+    if (parent === null || n.segs.length === 0) throw new NameError(`can't create ${nameText(n)}: its scope doesn't exist`);
     const seg = n.segs[n.segs.length - 1];
-    if (parent.child(seg) !== undefined) fail(`${parent.child(seg)!.path()} already exists`);
+    if (parent.child(seg) !== undefined) throw new NameError(`${parent.child(seg)!.path()} already exists`);
     const node = parent.add(seg);
     node.obj = obj;
     if (obj.type === METHOD) (obj as Method).node = node;
@@ -365,43 +415,152 @@ export class Interpreter implements RegionHost {
 
   private lookupOrFail(n: Name): Node {
     const node = this.lookup(this.frame.scope, n);
-    if (node === null) fail(`${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`);
+    if (node === null) throw new NameError(`${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`);
     return node;
+  }
+
+  private loading(): boolean {
+    return this.frame.method === null;
+  }
+
+  /** An error while loading that skips only what it was in. */
+  private loadWarning(msg: string): void {
+    this.loadErrors++;
+    this.log(`load error in ${this.frame.scope.path()}: ${msg}, skipped`);
+  }
+
+  /** create(), but while loading, a name that's there already (or whose scope isn't) is skipped: null. */
+  private declare(n: Name, obj: Obj): Node | null {
+    try {
+      return this.create(n, obj);
+    } catch (e) {
+      if (!(e instanceof NameError) || !this.loading()) throw e;
+      this.loadWarning(e.message);
+      return null;
+    }
+  }
+
+  /** lookupOrFail(), but while loading, a name that isn't there is skipped: null. */
+  private lookupOrSkip(n: Name): Node | null {
+    const node = this.lookup(this.frame.scope, n);
+    if (node !== null) return node;
+    if (!this.loading()) throw new NameError(`${nameText(n)} doesn't exist (from ${this.frame.scope.path()})`);
+    this.loadWarning(`${nameText(n)} doesn't exist`);
+    return null;
   }
 
   // Loading.
 
   /**
    * Runs a definition block's top level (DSDT, SSDT): what it declares joins
-   * the namespace. The DSDT goes first: its revision decides how wide
-   * integers are. An error skips the rest of the scope it's in (logged, and
-   * counted in loadErrors); load() throws only if the table can't be read.
+   * the namespace (at `scope`, the root unless LoadTable says otherwise). The
+   * DSDT goes first: its revision decides how wide integers are. A name
+   * that's there already or missing skips what it's in, a method that fails
+   * its call; another error skips the rest of the scope it's in (each logged,
+   * and counted in loadErrors), and makes load() return false. A Return ends
+   * the table. load() throws only if the table can't be read.
    */
-  load(t: Table): void {
+  load(t: Table, scope: Node = this.root): boolean {
     if (t.bytes.length < 36) fail(`${t.signature}: ${t.bytes.length} bytes is too short for a table`);
-    if (t.signature === "DSDT") this.wide = t.bytes[8] >= 2;
+    const length = t.bytes[4] | (t.bytes[5] << 8) | (t.bytes[6] << 16) | (t.bytes[7] << 24);
+    if (length < 36 || length > t.bytes.length) fail(`${t.signature}: its length (${length}) isn't that of its ${t.bytes.length} bytes`);
+    if (t.signature === "DSDT" && !this.tables.some((x) => x.signature === "DSDT")) this.wide = t.bytes[8] >= 2;
     this.tables.push(t);
     const code = this.code;
     const pc = this.pc;
     const frame = this.frame;
-    this.setCode(t.bytes);
+    const failed = this.hardErrors;
+    this.setCode(length === t.bytes.length ? t.bytes : t.bytes.subarray(0, length));
     this.pc = 36;
-    this.frame = new Frame(this.root, null);
+    this.frame = new Frame(scope, null);
     // The outermost load or call times itself.
     if (this.running++ === 0) this.runStart = this.host.now();
     try {
-      this.body(this.root, this.codeEnd);
+      this.body(scope, this.codeEnd);
+    } catch (e) {
+      if (e !== LOAD_RETURN) throw e;
     } finally {
       if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
       this.setCode(code);
       this.pc = pc;
       this.frame = frame;
     }
+    // A table loaded from this one (LoadTable, Load) has its own errors.
+    const ok = this.hardErrors === failed;
+    this.hardErrors = failed;
+    return ok;
   }
+
+  /** Errors that skipped more than a name (see load()). */
+  private hardErrors = 0;
 
   private setCode(code: Uint8Array): void {
     this.code = code;
     this.codeEnd = code.length;
+  }
+
+  /** A table loaded already, or else the host's, by signature, OEM ID and OEM table ID ("" matches any). */
+  private findTable(sig: string, oem: string, oemTable: string): Table | null {
+    const id = (s: string) => s.replace(/\0+$/, "");
+    for (const t of this.tables)
+      if (t.signature === sig && (oem === "" || id(t.oemId) === id(oem)) && (oemTable === "" || id(t.oemTableId) === id(oemTable))) return t;
+    return this.host.findTable !== undefined ? this.host.findTable(sig, oem, oemTable) : null;
+  }
+
+  // A table as it is in memory now (AML may have changed it, through a
+  // DataTableRegion): read again if its length there isn't what it was.
+  private inMemory(t: Table): Table {
+    const read = this.host.readMemory;
+    if (t.address === 0 || read === undefined) return t;
+    const length = read(t.address + 4, 32) >>> 0;
+    if (length === t.bytes.length) return t;
+    if (length < 36) fail(`${t.signature}: its length is ${length}`);
+    const bytes = new Uint8Array(length);
+    for (let i = 0; i < length; i++) bytes[i] = read(t.address + i, 8) & 0xff;
+    return { signature: t.signature, oemId: t.oemId, oemTableId: t.oemTableId, address: t.address, bytes };
+  }
+
+  // Load's table: from a buffer (or a field read as one), or a SystemMemory
+  // region; the host may refuse it, or give another in its place. Whether
+  // it loaded.
+  private loadFrom(src: Obj): boolean {
+    let bytes: Uint8Array;
+    let address = 0;
+    if (src.type === REGION) {
+      const r = src as Region;
+      if (r.space !== SPACE_MEMORY) fail("Load: the region isn't SystemMemory");
+      if (r.length < 36) fail(`Load: the region is too small (${r.length} bytes)`);
+      const read = this.host.readMemory;
+      if (read === undefined) fail("Load: no handler for SystemMemory");
+      address = U.num(r.offset);
+      if (this.host.mapMemory !== undefined && !r.mapped) {
+        this.host.mapMemory(address, r.length, true);
+        r.mapped = true;
+      }
+      const at = (i: number) => read(address + i, 8) & 0xff;
+      const length = (at(4) | (at(5) << 8) | (at(6) << 16) | (at(7) << 24)) >>> 0;
+      if (length < 36 || length > r.length) fail(`Load: a table of ${length} bytes in a region of ${r.length}`);
+      bytes = new Uint8Array(length);
+      for (let i = 0; i < length; i++) bytes[i] = at(i);
+    } else if (src.type === BUFFER) {
+      const data = (src as Buffer).data;
+      if (data.length < 36) fail(`Load: the buffer is too small (${data.length} bytes)`);
+      const length = (data[4] | (data[5] << 8) | (data[6] << 16) | (data[7] << 24)) >>> 0;
+      if (length < 36 || length > data.length) fail(`Load: a table of ${length} bytes in a buffer of ${data.length}`);
+      bytes = data.slice(0, length);
+    } else fail(`Load of a ${typeName(src.type)}`);
+    const text = (from: number, n: number) => String.fromCharCode(...bytes.subarray(from, from + n));
+    let t: Table | null = { signature: text(0, 4), oemId: text(10, 6), oemTableId: text(16, 8), address, bytes };
+    if (this.host.installTable !== undefined) t = this.host.installTable(t);
+    if (t === null) {
+      this.log("Load: the host refused the table");
+      return false;
+    }
+    if (!this.load(t)) {
+      this.log(`Load (${t.signature}, ${t.oemTableId}) failed`);
+      return false;
+    }
+    return true;
   }
 
   // A scope's body (a table's top level, Scope, Device, ...). While loading,
@@ -417,11 +576,27 @@ export class Interpreter implements RegionHost {
         while (this.pc < end) {
           const start = this.pc;
           try {
-            if (this.list(end, true) !== NEXT) fail("Return, Break or Continue at load time");
+            const s = this.list(end, true);
+            if (s === RETURN) throw LOAD_RETURN;
+            if (s !== NEXT) fail("Break or Continue at load time");
           } catch (e) {
+            if (e === LOAD_RETURN) throw e;
             this.loadErrors++;
             this.log(`load error in ${scope.path()} at ${start}: ${e instanceof Error ? e.message : e}`);
-            this.pc = end;
+            // A name that's missing or there already in an If or While skips
+            // it (and its Else); anything else, the rest of the scope.
+            const op = this.code[start];
+            if (e instanceof NameError && (op === 0xa0 || op === 0xa2)) {
+              this.pc = start + 1;
+              this.pc = this.pkgEnd();
+              if (op === 0xa0 && this.pc < end && this.code[this.pc] === 0xa1) {
+                this.pc++;
+                this.pc = this.pkgEnd();
+              }
+            } else {
+              this.hardErrors++;
+              this.pc = end;
+            }
           }
         }
     } finally {
@@ -464,7 +639,12 @@ export class Interpreter implements RegionHost {
       this.depth--;
       if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
       const created = f.created;
-      if (created !== null) for (let i = created.length - 1; i >= 0; i--) created[i].remove();
+      if (created !== null)
+        for (let i = created.length - 1; i >= 0; i--) {
+          const o = created[i].obj;
+          if (o.type === REGION) this.disconnect(o as Region);
+          created[i].remove();
+        }
       if (this.code !== code) this.setCode(code);
       this.pc = pc;
       this.frame = frame;
@@ -512,7 +692,7 @@ export class Interpreter implements RegionHost {
             const s = this.list(loopEnd);
             if (s === BREAK) break;
             if (s === RETURN) return s;
-            if (this.host.now() - start > LOOP_TIMEOUT_MS) fail("a While loop ran for 30 seconds");
+            if (this.host.now() - start > this.loopTimeoutMs) fail(`a While loop ran for ${this.loopTimeoutMs} ms`);
           }
           this.pc = loopEnd;
           break;
@@ -580,14 +760,14 @@ export class Interpreter implements RegionHost {
         // Alias (source, alias)
         const src = this.name();
         const dst = this.name();
-        const node = this.lookupOrFail(src);
-        this.create(dst, node.obj);
+        const node = this.lookupOrSkip(src);
+        if (node !== null) this.declare(dst, node.obj);
         return UNINITIALIZED;
       }
       case 0x08: {
         const n = this.name();
         const v = this.term();
-        this.create(n, v);
+        this.declare(n, v);
         return UNINITIALIZED;
       }
       case 0x10: {
@@ -596,7 +776,9 @@ export class Interpreter implements RegionHost {
         const node = this.lookup(this.frame.scope, n);
         if (node === null) {
           this.pc = end;
-          fail(`Scope (${nameText(n)}): no such scope`);
+          if (!this.loading()) throw new NameError(`Scope (${nameText(n)}): no such scope`);
+          this.loadWarning(`Scope (${nameText(n)}): no such scope`);
+          return UNINITIALIZED;
         }
         this.body(node, end);
         return UNINITIALIZED;
@@ -614,8 +796,8 @@ export class Interpreter implements RegionHost {
         m.code = this.code;
         m.start = this.pc;
         m.end = end;
-        this.create(n, m);
         this.pc = end;
+        this.declare(n, m);
         return UNINITIALIZED;
       }
       case 0x15: {
@@ -702,12 +884,13 @@ export class Interpreter implements RegionHost {
       case 0x86: {
         const t = this.superName();
         const v = this.int(this.term());
-        if (t === null || t.kind !== REF_NAMED) fail("Notify of something that isn't a named object");
-        this.notify(t.node as Node, U.num(v));
+        const node = t !== null && isPlace(t) ? unwind(t).node : null;
+        if (node === null) fail("Notify of something that isn't a named object");
+        this.notify(node, U.num(v));
         return UNINITIALIZED;
       }
       case 0x87: {
-        const o = this.derefIfRef(this.read(this.superName()));
+        const o = this.read(this.superName());
         let n = 0;
         if (o.type === STRING) n = (o as Str).s.length;
         else if (o.type === BUFFER) n = (o as Buffer).data.length;
@@ -729,15 +912,20 @@ export class Interpreter implements RegionHost {
         const n = this.name();
         if (buf.type !== BUFFER) fail(`Create*Field on a ${typeName(buf.type)}`);
         const bits = op === 0x8a ? 32 : op === 0x8b ? 16 : op === 0x8c ? 8 : op === 0x8d ? 1 : 64;
-        this.create(n, new BufferField(buf as Buffer, op === 0x8d ? at : at * 8, bits));
+        const bit = op === 0x8d ? at : at * 8;
+        if (bit + bits > (buf as Buffer).data.length * 8) fail(`Create*Field (${bit}, ${bits}) past the end of a buffer of ${(buf as Buffer).data.length}`);
+        this.declare(n, new BufferField(buf as Buffer, bit, bits));
         return UNINITIALIZED;
       }
       case 0x8e: {
+        // ObjectType: of what's at the end of the references, fields not read.
         const t = this.superName();
-        let o: Obj;
-        if (t !== null && t.kind === REF_NAMED) o = (t.node as Node).obj;
-        else o = this.read(t);
-        return this.integer(U.u64(o.type === REFERENCE ? 0 : o.type));
+        let type = DEBUG;
+        if (t !== null && t.kind !== REF_DEBUG) {
+          const o = isPlace(t) ? get(unwind(t)) : t;
+          type = o.type === REFERENCE ? BUFFER_FIELD : o.type;
+        }
+        return this.integer(U.u64(type));
       }
       case 0x90:
       case 0x91: {
@@ -787,12 +975,7 @@ export class Interpreter implements RegionHost {
       case 0x9d: {
         // CopyObject: replaces the target, no conversion.
         const v = this.term();
-        const t = this.target();
-        if (t !== null) {
-          const w = this.storable(v);
-          if (t.kind === REF_DEBUG) this.debugLog(describe(w));
-          else this.overwrite(t, w);
-        }
+        this.copyObject(this.target(), v);
         return v;
       }
       case 0x9e:
@@ -807,11 +990,11 @@ export class Interpreter implements RegionHost {
     switch (op) {
       case 0x01: {
         const n = this.name();
-        this.create(n, new Mutex(this.byte() & 0x0f));
+        this.declare(n, new Mutex(this.byte() & 0x0f));
         return UNINITIALIZED;
       }
       case 0x02:
-        this.create(this.name(), new Event());
+        this.declare(this.name(), new Event());
         return UNINITIALIZED;
       case 0x12: {
         // CondRefOf (name, target): the reference if the name exists.
@@ -838,31 +1021,52 @@ export class Interpreter implements RegionHost {
         const bits = U.num(this.int(this.term()));
         const n = this.name();
         if (buf.type !== BUFFER) fail(`CreateField on a ${typeName(buf.type)}`);
-        this.create(n, new BufferField(buf as Buffer, bit, bits));
+        if (bit + bits > (buf as Buffer).data.length * 8) fail(`CreateField (${bit}, ${bits}) past the end of a buffer of ${(buf as Buffer).data.length}`);
+        this.declare(n, new BufferField(buf as Buffer, bit, bits, true));
         return UNINITIALIZED;
       }
       case 0x1f: {
-        // LoadTable (signature, OEM ID, OEM table ID, root path, parameter path, parameter)
+        // LoadTable (signature, OEM ID, OEM table ID, root path, parameter
+        // path, parameter): a table the firmware has, loaded at the root path
+        // (from here), then the parameter stored at its path (from there).
         const sig = this.stringOf(this.term());
         const oem = this.stringOf(this.term());
         const oemTable = this.stringOf(this.term());
-        this.term();
-        this.term();
-        this.term();
-        const t = this.host.findTable !== undefined ? this.host.findTable(sig, oem, oemTable) : null;
-        if (t === null) return this.integer(U.ZERO);
-        const saved = this.frame;
-        this.frame = new Frame(this.root, null);
-        try {
-          this.load(t);
-        } finally {
-          this.frame = saved;
+        const rootPath = this.stringOf(this.term());
+        const paramPath = this.stringOf(this.term());
+        const param = this.term();
+        const scope = rootPath === "" ? this.root : this.find(rootPath, this.frame.scope);
+        if (scope === null) fail(`LoadTable: no root path ${rootPath}`);
+        let target: Ref | null = null;
+        if (paramPath !== "") {
+          target = new Ref(REF_NAMED);
+          target.node = this.find(paramPath, scope);
+          if (target.node === null) fail(`LoadTable: no parameter path ${paramPath}`);
         }
+        const found = this.findTable(sig, oem, oemTable);
+        if (found === null) fail(`LoadTable: no ${sig} table (${oem}, ${oemTable})`);
+        const t = this.inMemory(found);
+        if (!this.load(t, scope)) {
+          this.log(`LoadTable (${sig}, ${oem}, ${oemTable}) failed`);
+          return this.integer(U.ZERO);
+        }
+        this.store(target, param);
         return this.integer(this.ones());
       }
-      case 0x20:
+      case 0x20: {
+        // Load (a buffer, a field or a SystemMemory region holding a table, target)
+        const src = this.term();
+        const t = this.target();
+        const ok = this.loadFrom(src);
+        const r = this.integer(ok ? this.ones() : U.ZERO);
+        this.store(t, r);
+        return r;
+      }
       case 0x2a:
-        fail(op === 0x20 ? "Load from a region isn't supported" : "Unload isn't supported");
+        // Unload (as uACPI, and NT: refused).
+        this.superName();
+        this.log("Unload of a table refused");
+        return UNINITIALIZED;
       case 0x21: {
         const us = U.num(this.int(this.term()));
         if (this.host.stall !== undefined) this.host.stall(us);
@@ -882,13 +1086,13 @@ export class Interpreter implements RegionHost {
         this.word();
         const m = this.read(t);
         if (m.type !== MUTEX) fail(`Acquire of a ${typeName(m.type)}`);
-        (m as Mutex).depth++;
+        this.acquire(m as Mutex);
         return this.bool(false);
       }
       case 0x27: {
         const m = this.read(this.superName());
         if (m.type !== MUTEX) fail(`Release of a ${typeName(m.type)}`);
-        if ((m as Mutex).depth > 0) (m as Mutex).depth--;
+        this.release(m as Mutex);
         return UNINITIALIZED;
       }
       case 0x24:
@@ -940,7 +1144,10 @@ export class Interpreter implements RegionHost {
         const type = this.byte();
         const code = this.dword();
         const arg = this.int(this.term());
-        fail(`Fatal (${hex(type)}, ${hex(code)}, 0x${U.hexDigits(arg)})`);
+        // The OS is told (uACPI's firmware request); the method carries on.
+        if (this.host.fatal !== undefined) this.host.fatal(type, code, arg);
+        else this.log(`Fatal (${hex(type)}, ${hex(code)}, 0x${U.hexDigits(arg)})`);
+        return UNINITIALIZED;
       }
       case 0x33:
         return this.integer(U.u64(Math.floor(this.host.now() * 10000)));
@@ -949,12 +1156,16 @@ export class Interpreter implements RegionHost {
         const space = this.byte();
         const offset = this.int(this.term());
         const length = U.num(this.int(this.term()));
-        const node = this.create(n, UNINITIALIZED);
-        node.obj = new Region(space, offset, length, node);
+        const node = this.declare(n, UNINITIALIZED);
+        if (node !== null) {
+          const r = new Region(space, offset, length, node);
+          node.obj = r;
+          if (this.ready) this.connect(r);
+        }
         return UNINITIALIZED;
       }
       case 0x88: {
-        // DataRegion (signature, OEM ID, OEM table ID): a table, read-only.
+        // DataTableRegion (signature, OEM ID, OEM table ID): a table, where it is in memory.
         const n = this.name();
         const sig = this.stringOf(this.term());
         const oem = this.stringOf(this.term());
@@ -962,8 +1173,8 @@ export class Interpreter implements RegionHost {
         const t = this.tables.find((x) => x.signature === sig && (oem === "" || x.oemId === oem) && (oemTable === "" || x.oemTableId === oemTable));
         const found = t ?? (this.host.findTable !== undefined ? this.host.findTable(sig, oem, oemTable) : null);
         if (found === null || found === undefined) fail(`DataTableRegion: no ${sig} table`);
-        const node = this.create(n, UNINITIALIZED);
-        node.obj = new Region(SPACE_TABLE, U.u64(found.address), found.bytes.length, node);
+        const node = this.declare(n, UNINITIALIZED);
+        if (node !== null) node.obj = new Region(SPACE_TABLE, U.u64(found.address), found.bytes.length, node);
         return UNINITIALIZED;
       }
       case 0x81:
@@ -974,8 +1185,9 @@ export class Interpreter implements RegionHost {
       case 0x82:
       case 0x85: {
         const end = this.pkgEnd();
-        const node = this.create(this.name(), new Scoped(op === 0x82 ? DEVICE : THERMAL_ZONE));
-        this.body(node, end);
+        const node = this.declare(this.name(), new Scoped(op === 0x82 ? DEVICE : THERMAL_ZONE));
+        if (node !== null) this.body(node, end);
+        this.pc = end;
         return UNINITIALIZED;
       }
       case 0x83: {
@@ -983,7 +1195,9 @@ export class Interpreter implements RegionHost {
         const n = this.name();
         const s = new Scoped(PROCESSOR);
         s.info = [this.byte(), this.dword(), this.byte()];
-        this.body(this.create(n, s), end);
+        const node = this.declare(n, s);
+        if (node !== null) this.body(node, end);
+        this.pc = end;
         return UNINITIALIZED;
       }
       case 0x84: {
@@ -991,7 +1205,9 @@ export class Interpreter implements RegionHost {
         const n = this.name();
         const s = new Scoped(POWER_RESOURCE);
         s.info = [this.byte(), this.word()];
-        this.body(this.create(n, s), end);
+        const node = this.declare(n, s);
+        if (node !== null) this.body(node, end);
+        this.pc = end;
         return UNINITIALIZED;
       }
     }
@@ -1007,25 +1223,49 @@ export class Interpreter implements RegionHost {
     if (node.obj.type === METHOD) {
       const m = node.obj as Method;
       const args: Obj[] = [];
-      for (let i = 0; i < m.argCount; i++) args.push(this.term());
-      const r = this.call(node, args);
+      for (let i = 0; i < m.argCount; i++) args.push(argument(this.term()));
+      let r: Obj;
+      if (this.loading())
+        try {
+          r = this.call(node, args);
+        } catch (e) {
+          // A method that fails while loading fails only its call.
+          if (!(e instanceof Error)) throw e;
+          this.loadWarning(`${node.path()} failed: ${e.message}`);
+          r = UNINITIALIZED;
+        }
+      else r = this.call(node, args);
       return r.type === UNINIT ? this.integer(U.ZERO) : r;
     }
     return this.value(node);
   }
 
-  /** A named object's value: fields are read, the rest is the object itself. */
+  /** A named object's value: fields are read, a reference (an alias) is followed, the rest is the object itself. */
   value(node: Node): Obj {
     const o = node.obj;
-    if (o.type === FIELD_UNIT) return this.fromBits(readField(o as FieldUnit, this), (o as FieldUnit).bitLength);
-    if (o.type === BUFFER_FIELD) return this.fromBits(readBufferField(o as BufferField), (o as BufferField).bitLength);
-    return o;
+    return o.type === REFERENCE ? this.deref(o) : this.storable(o);
   }
 
-  // Bits read from a field: an Integer if they fit, a Buffer if not.
-  private fromBits(b: Uint8Array, bits: number): Obj {
-    if (bits <= this.intBytes() * 8) return this.integer(U.fromBytes(b, 0, b.length));
-    return new Buffer(b);
+  // A field's value: an Integer if it fits (and isn't CreateField's, or in an
+  // address space that's read as buffers), a Buffer if not.
+  private readFieldObj(o: Obj): Obj {
+    let bytes: Uint8Array;
+    let buffer: boolean;
+    if (o.type === FIELD_UNIT) {
+      const f = o as FieldUnit;
+      if (f.lock) this.acquire(this.globalLock);
+      try {
+        bytes = readField(f, this);
+      } finally {
+        if (f.lock) this.release(this.globalLock);
+      }
+      buffer = f.bitLength > this.intBytes() * 8 || (f.region !== null && bufferSpace(f.region.space));
+    } else {
+      const f = o as BufferField;
+      bytes = readBufferField(f);
+      buffer = f.bitLength > this.intBytes() * 8 || f.forceBuffer;
+    }
+    return buffer ? new Buffer(bytes) : this.integer(U.fromBytes(bytes, 0, bytes.length));
   }
 
   private buffer(): Buffer {
@@ -1072,22 +1312,32 @@ export class Interpreter implements RegionHost {
     let bank: FieldUnit | null = null;
     let bankValue: Obj | null = null;
     let kind = FIELD_NORMAL;
+    // While loading, a field list whose region or registers aren't there is skipped.
+    const find = (): Obj | null => {
+      const node = this.lookupOrSkip(this.name());
+      if (node === null) this.pc = end;
+      return node === null ? null : node.obj;
+    };
     if (op === 0x81 || op === 0x87) {
-      const r = this.lookupOrFail(this.name()).obj;
+      const r = find();
+      if (r === null) return;
       if (r.type !== REGION) fail(`a Field in a ${typeName(r.type)}`);
       region = r as Region;
     }
     if (op === 0x86) {
       kind = FIELD_INDEX;
-      const i = this.lookupOrFail(this.name()).obj;
-      const d = this.lookupOrFail(this.name()).obj;
+      const i = find();
+      if (i === null) return;
+      const d = find();
+      if (d === null) return;
       if (i.type !== FIELD_UNIT || d.type !== FIELD_UNIT) fail("IndexField registers must be fields");
       index = i as FieldUnit;
       data = d as FieldUnit;
     }
     if (op === 0x87) {
       kind = FIELD_BANK;
-      const b = this.lookupOrFail(this.name()).obj;
+      const b = find();
+      if (b === null) return;
       if (b.type !== FIELD_UNIT) fail("BankField's bank register must be a field");
       bank = b as FieldUnit;
       bankValue = this.term();
@@ -1125,7 +1375,7 @@ export class Interpreter implements RegionHost {
         f.bank = bank;
         f.bankValue = bankValue;
         if (bankValue !== null) f.bankValueBytes = this.storage(bankValue);
-        this.create({ root: false, up: 0, segs: [seg] }, f);
+        this.declare({ root: false, up: 0, segs: [seg] }, f);
         bit += bits;
       }
     }
@@ -1142,6 +1392,9 @@ export class Interpreter implements RegionHost {
     return this.superName();
   }
 
+  // A SuperName: a name (a method's isn't called), a local or argument,
+  // Debug, or something that gives a reference (RefOf, Index, DerefOf, a
+  // method call).
   private superName(): Ref | null {
     const b = this.code[this.pc];
     if (b >= 0x60 && b <= 0x6e) {
@@ -1160,64 +1413,57 @@ export class Interpreter implements RegionHost {
       return null;
     }
     if (isNameLead(b)) {
-      const n = this.name();
-      const node = this.lookupOrFail(n);
-      if (node.obj.type === METHOD) {
-        // A method returning a reference.
-        const m = node.obj as Method;
-        const args: Obj[] = [];
-        for (let i = 0; i < m.argCount; i++) args.push(this.term());
-        const v = this.call(node, args);
-        if (v.type !== REFERENCE) fail(`${node.path()} as a target returned a ${typeName(v.type)}`);
-        return v as Ref;
-      }
       const r = new Ref(REF_NAMED);
-      r.node = node;
+      r.node = this.lookupOrFail(this.name());
       return r;
     }
-    // RefOf, DerefOf, Index, or a method call: something that gives a reference.
+    if (b === 0x83) {
+      // DerefOf (reference) as a target: what it refers to.
+      this.pc++;
+      const o = this.term();
+      if (o.type === STRING) {
+        const r = new Ref(REF_NAMED);
+        r.node = this.find((o as Str).s, this.frame.scope);
+        if (r.node === null) fail(`DerefOf("${(o as Str).s}"): no such object`);
+        return r;
+      }
+      if (o.type !== REFERENCE) fail(`DerefOf a ${typeName(o.type)}`);
+      if (!isPlace(o as Ref)) return o as Ref;
+      const at = unwind(o as Ref);
+      const v = get(at);
+      return v.type === REFERENCE ? (v as Ref) : at;
+    }
     const v = this.term();
     if (v.type === DEBUG) return new Ref(REF_DEBUG);
     if (v.type !== REFERENCE) fail(`a target that is a ${typeName(v.type)}`);
     return v as Ref;
   }
 
-  /** What a reference refers to (fields read). */
-  private derefRef(r: Ref): Obj {
-    switch (r.kind) {
-      case REF_NAMED:
-        return this.value(r.node as Node);
-      case REF_SLOT:
-      case REF_LOCAL:
-      case REF_ARG:
-        return (r.slot as Slot).obj;
-      case REF_ELEMENT: {
-        const o = (r.pkg as Package).items[r.index];
-        if (o.type === STRING && (o as Str).scope !== null) {
-          const node = this.find((o as Str).s, (o as Str).scope as Node);
-          if (node !== null) return this.value(node);
-        }
-        return o;
-      }
-      case REF_BYTE:
-        return this.integer(U.u64((r.buf as Buffer).data[r.index]));
-      case REF_CHAR:
-        return this.integer(U.u64((r.str as Str).s.charCodeAt(r.index)));
+  /**
+   * What a reference refers to, as DerefOf reads it (as NT does): the object
+   * at the end of a chain of references, fields read; a byte of a buffer or
+   * string as an Integer.
+   */
+  private deref(o: Obj): Obj {
+    if (o.type !== REFERENCE) return o;
+    let r = o as Ref;
+    if (isPlace(r)) {
+      const v = get(unwind(r));
+      if (v.type !== REFERENCE) return this.storable(v);
+      r = v as Ref;
     }
+    if (r.kind === REF_BYTE) return this.integer(U.u64((r.buf as Buffer).data[r.index]));
+    if (r.kind === REF_CHAR) return this.integer(U.u64((r.str as Str).s.charCodeAt(r.index) & 0xff));
     return DEBUG_OBJECT;
   }
 
   private derefIfRef(o: Obj): Obj {
-    return o.type === REFERENCE ? this.derefRef(o as Ref) : o;
+    return o.type === REFERENCE ? this.deref(o) : o;
   }
 
   // DerefOf: a reference's object, or a string naming one.
   private derefOf(o: Obj): Obj {
-    if (o.type === REFERENCE) {
-      const v = this.derefRef(o as Ref);
-      // A package element that is a reference to a named object.
-      return v;
-    }
+    if (o.type === REFERENCE) return this.deref(o);
     if (o.type === STRING) {
       const node = this.find((o as Str).s, this.frame.scope);
       if (node === null) fail(`DerefOf("${(o as Str).s}"): no such object`);
@@ -1226,24 +1472,16 @@ export class Interpreter implements RegionHost {
     fail(`DerefOf a ${typeName(o.type)}`);
   }
 
-  /** A target's current value (Increment, SizeOf, Acquire, ...). */
+  /** A target's current value (Increment, SizeOf, Acquire, ...): references followed to the end, fields read. */
   private read(t: Ref | null): Obj {
     if (t === null) fail("no object");
-    if (t.kind === REF_NAMED) {
-      const node = t.node as Node;
-      return node.obj.type === METHOD ? this.call(node, []) : this.value(node);
-    }
     if (t.kind === REF_DEBUG) return DEBUG_OBJECT;
-    if (t.kind === REF_LOCAL || t.kind === REF_ARG) {
-      const o = (t.slot as Slot).obj;
-      // An argument holding a reference reads (and writes) through it.
-      return t.kind === REF_ARG && o.type === REFERENCE ? this.derefRef(o as Ref) : o;
-    }
-    return this.derefRef(t);
+    return this.deref(t);
   }
 
   private index(): Obj {
-    const src = this.term();
+    let src = this.term();
+    if (src.type === REFERENCE) src = this.deref(src);
     const i = U.num(this.int(this.term()));
     const t = this.target();
     let r: Ref;
@@ -1386,12 +1624,16 @@ export class Interpreter implements RegionHost {
   private concat(): Obj {
     const a = this.derefIfRef(this.term());
     const b = this.derefIfRef(this.term());
+    // As uACPI (and NT) does: an Integer and what follows it as a Buffer of
+    // both; a String and an Integer in hex (lower case, no zeros in front),
+    // or a Buffer as ToHexString writes it.
     let r: Obj;
     if (a.type === INTEGER) {
       const w = this.intBytes();
       const out = new Uint8Array(2 * w);
       out.set(U.toBytes((a as Integer).v, w), 0);
-      out.set(U.toBytes(this.int(b), w), w);
+      const bv = b.type === STRING ? parseInteger((b as Str).s) : b.type === BUFFER ? U.fromBytes((b as Buffer).data, 0, Math.min(w, (b as Buffer).data.length)) : this.int(b);
+      out.set(U.toBytes(bv, w), w);
       r = new Buffer(out);
     } else if (a.type === BUFFER) {
       const x = (a as Buffer).data;
@@ -1401,7 +1643,12 @@ export class Interpreter implements RegionHost {
       out.set(y, x.length);
       r = new Buffer(out);
     } else {
-      const text = (o: Obj) => (o.type === STRING || o.type === INTEGER || o.type === BUFFER ? this.stringOf(o) : `[${typeName(o.type)} Object]`);
+      const text = (o: Obj) => {
+        if (o.type === STRING) return (o as Str).s;
+        if (o.type === INTEGER) return U.hexDigits((o as Integer).v).toLowerCase();
+        if (o.type === BUFFER) return this.explicitString(o, true);
+        return `[${typeName(o.type)} Object]`;
+      };
       r = new Str(text(a) + text(b));
     }
     this.store(this.target(), r);
@@ -1420,10 +1667,10 @@ export class Interpreter implements RegionHost {
         return this.trunc(U.fromBytes(d, 0, Math.min(d.length, this.intBytes())));
       }
       case STRING: {
+        if (explicit) return this.trunc(parseInteger((o as Str).s));
         let s = (o as Str).s.trim();
-        let base = 16;
+        const base = 16;
         if (s.startsWith("0x") || s.startsWith("0X")) s = s.slice(2);
-        else if (explicit) base = 10;
         let v = U.ZERO;
         for (let i = 0; i < s.length; i++) {
           const c = s.charCodeAt(i);
@@ -1438,9 +1685,9 @@ export class Interpreter implements RegionHost {
       }
       case FIELD_UNIT:
       case BUFFER_FIELD:
-        return this.int(this.fromBits(o.type === FIELD_UNIT ? readField(o as FieldUnit, this) : readBufferField(o as BufferField), 64));
+        return this.toInteger(this.readFieldObj(o), explicit);
       case REFERENCE:
-        return this.toInteger(this.derefRef(o as Ref), explicit);
+        return this.toInteger(this.deref(o), explicit);
     }
     fail(`a ${typeName(o.type)} where an integer was wanted`);
   }
@@ -1458,7 +1705,7 @@ export class Interpreter implements RegionHost {
         return b;
       }
       case REFERENCE:
-        return this.toBuffer(this.derefRef(o as Ref));
+        return this.toBuffer(this.deref(o));
     }
     fail(`a ${typeName(o.type)} where a buffer was wanted`);
   }
@@ -1479,7 +1726,7 @@ export class Interpreter implements RegionHost {
         return parts.join(" ");
       }
       case REFERENCE:
-        return this.stringOf(this.derefRef(o as Ref));
+        return this.stringOf(this.deref(o));
     }
     fail(`a ${typeName(o.type)} where a string was wanted`);
   }
@@ -1497,7 +1744,7 @@ export class Interpreter implements RegionHost {
     fail(`To${isHex ? "Hex" : "Decimal"}String of a ${typeName(o.type)}`);
   }
 
-  // The bytes a store copies: an integer's (its width), a string's characters, a buffer's.
+  // The bytes an implicit conversion copies: an integer's (its width), a string's characters, a buffer's.
   private storage(o: Obj): Uint8Array {
     switch (o.type) {
       case INTEGER:
@@ -1510,133 +1757,224 @@ export class Interpreter implements RegionHost {
       }
       case BUFFER:
         return (o as Buffer).data;
-      case FIELD_UNIT:
-      case BUFFER_FIELD:
-        return this.storage(this.fromBits(o.type === FIELD_UNIT ? readField(o as FieldUnit, this) : readBufferField(o as BufferField), 1e9));
     }
-    fail(`storing a ${typeName(o.type)} into something with a type`);
+    fail(`a ${typeName(o.type)} can't be stored into something with a type`);
   }
 
   // Stores.
 
+  // Fields read as values; others stay as they are.
+  private storable(v: Obj): Obj {
+    return v.type === FIELD_UNIT || v.type === BUFFER_FIELD ? this.readFieldObj(v) : v;
+  }
+
+  // Store (and the targets of operators): see the top of this file.
   private store(t: Ref | null, v: Obj): void {
     if (t === null) return;
     v = this.storable(v);
-    switch (t.kind) {
-      case REF_DEBUG:
-        this.debugLog(describe(v));
-        return;
-      case REF_LOCAL: {
-        const s = t.slot as Slot;
-        if (s.obj.type === REFERENCE) this.storeThrough(s.obj as Ref, v);
-        else s.obj = copy(v);
-        return;
-      }
-      case REF_ARG: {
-        const s = t.slot as Slot;
-        if (s.obj.type === REFERENCE) this.overwrite(s.obj as Ref, v);
-        else s.obj = copy(v);
-        return;
-      }
-      default:
-        this.storeThrough(t, v);
+    if (t.kind === REF_DEBUG) {
+      this.debugLog(describe(v));
+      return;
     }
-  }
-
-  // Fields read as values; others stay as they are.
-  private storable(v: Obj): Obj {
-    if (v.type === FIELD_UNIT) return this.fromBits(readField(v as FieldUnit, this), (v as FieldUnit).bitLength);
-    if (v.type === BUFFER_FIELD) return this.fromBits(readBufferField(v as BufferField), (v as BufferField).bitLength);
-    return v;
-  }
-
-  // Store into what a reference refers to, converting to its type.
-  private storeThrough(r: Ref, v: Obj): void {
-    switch (r.kind) {
-      case REF_NAMED:
-        this.storeNamed(r.node as Node, v);
-        return;
-      case REF_SLOT:
-      case REF_LOCAL:
-      case REF_ARG: {
-        const s = r.slot as Slot;
-        if (s.obj.type === REFERENCE) this.storeThrough(s.obj as Ref, v);
-        else s.obj = copy(v);
-        return;
-      }
-      case REF_ELEMENT: {
-        const p = r.pkg as Package;
-        const cur = p.items[r.index];
-        if (cur.type === REFERENCE) this.storeThrough(cur as Ref, v);
-        else p.items[r.index] = copy(v);
-        return;
-      }
-      case REF_BYTE: {
-        const b = this.storage(v);
-        (r.buf as Buffer).data[r.index] = b.length ? b[0] : 0;
-        return;
-      }
-      case REF_CHAR:
-        fail("strings can't be written through Index");
+    if (!isPlace(t)) {
+      this.convertInto(t, v);
+      return;
     }
-  }
-
-  // CopyObject, and stores to an argument holding a reference: replace, no conversion.
-  private overwrite(r: Ref, v: Obj): void {
-    switch (r.kind) {
-      case REF_NAMED: {
-        const node = r.node as Node;
-        node.obj = copy(v);
-        if (v.type === METHOD) (v as Method).node = node;
-        return;
+    let at: Ref;
+    let overwrite: boolean;
+    if (t.kind === REF_NAMED) {
+      at = unwind(t);
+      overwrite = false;
+    } else {
+      const cur = get(t);
+      if (isPlaceRef(cur)) {
+        // A local or element holding a reference stores through it; an
+        // argument, overwrites what it refers to (but not a Device, ...).
+        overwrite = t.kind === REF_ARG;
+        at = unwind(cur as Ref);
+        const d = get(at);
+        if (overwrite && namespaceOnly(d.type)) fail(`can't overwrite a ${typeName(d.type)} through an argument`);
+      } else {
+        overwrite = true;
+        at = t;
       }
-      case REF_SLOT:
-      case REF_LOCAL:
-      case REF_ARG:
-        (r.slot as Slot).obj = copy(v);
-        return;
-      case REF_ELEMENT:
-        (r.pkg as Package).items[r.index] = copy(v);
-        return;
-      default:
-        this.storeThrough(r, v);
     }
+    const dst = get(at);
+    if (dst.type === UNINIT) overwrite = true;
+    if (writtenInPlace(dst)) overwrite = false;
+    if (overwrite) this.replace(at, v);
+    else this.convertInto(dst, v);
   }
 
-  private storeNamed(node: Node, v: Obj): void {
-    const d = node.obj;
-    switch (d.type) {
-      case FIELD_UNIT:
-        writeField(d as FieldUnit, this.storage(v), this);
+  // CopyObject: replaces what's there, unconverted.
+  private copyObject(t: Ref | null, v: Obj): void {
+    if (t === null) return;
+    v = this.storable(v);
+    if (t.kind === REF_DEBUG) {
+      this.debugLog(describe(v));
+      return;
+    }
+    if (!isPlace(t)) {
+      this.convertInto(t, v);
+      return;
+    }
+    let at = t;
+    if (t.kind === REF_ARG) {
+      // An argument holding a reference: what it refers to.
+      const cur = get(t);
+      if (isPlaceRef(cur)) at = unwind(cur as Ref);
+    } else if (t.kind === REF_NAMED) {
+      // A name holding a reference is an alias, unless it's of a package element.
+      const cur = get(t);
+      if (!(cur.type === REFERENCE && (cur as Ref).kind === REF_ELEMENT)) at = unwind(t);
+    }
+    const dst = get(at);
+    if (writtenInPlace(dst)) this.convertInto(dst, v);
+    else this.replace(at, v);
+  }
+
+  // Puts a copy of `v` at `at` (an Index into a package is shared: it
+  // refers to the slot, not what's in it), unless that makes a cycle.
+  private replace(at: Ref, v: Obj): void {
+    const n = v.type === REFERENCE && (v as Ref).kind === REF_ELEMENT ? v : copy(v);
+    const old = get(at);
+    // A region that's replaced is disconnected first (its _REG may do anything, this too).
+    if (old.type === REGION) this.disconnect(old as Region);
+    if (n.type === REFERENCE || n.type === PACKAGE) {
+      const seen = new Set<Obj>();
+      const todo: Obj[] = [n];
+      while (todo.length) {
+        const o = todo.pop() as Obj;
+        if (seen.has(o)) continue;
+        seen.add(o);
+        if (o.type === REFERENCE && isPlace(o as Ref)) {
+          if (samePlace(o as Ref, at)) fail("the store would make a reference cycle");
+          todo.push(get(o as Ref));
+        } else if (o.type === PACKAGE) {
+          // The package that holds the element stored to.
+          if (at.kind === REF_ELEMENT && at.pkg === o) fail("the store would make a reference cycle");
+          for (const x of (o as Package).items) todo.push(x);
+        }
+      }
+    }
+    set(at, n);
+  }
+
+  // A store into an object that keeps its type (and size): it takes the
+  // source's bytes. Fields are written a field-sized chunk at a time (as NT
+  // does; for memory only the last one counts), an Integer at once; buffer
+  // fields and buffer indices take the last chunk.
+  private convertInto(dst: Obj, v: Obj): void {
+    const src = this.storage(v);
+    switch (dst.type) {
+      case INTEGER:
+        (dst as Integer).v = this.trunc(U.fromBytes(src, 0, Math.min(src.length, this.intBytes())));
         return;
-      case BUFFER_FIELD:
-        writeBufferField(d as BufferField, this.storage(v));
-        return;
-      case INTEGER: {
-        const b = this.storage(v);
-        (d as Integer).v = this.trunc(U.fromBytes(b, 0, Math.min(b.length, 8)));
+      case STRING: {
+        const d = dst as Str;
+        let s = "";
+        for (let i = 0; i < d.s.length; i++) s += String.fromCharCode(i < src.length ? src[i] : 0);
+        d.s = s;
         return;
       }
-      case STRING:
-        (d as Str).s = v.type === BUFFER ? bufferText((v as Buffer).data) : this.stringOf(v);
-        return;
       case BUFFER: {
-        const b = this.storage(v);
-        const data = (d as Buffer).data;
-        for (let i = 0; i < data.length; i++) data[i] = i < b.length ? b[i] : 0;
+        const data = (dst as Buffer).data;
+        for (let i = 0; i < data.length; i++) data[i] = i < src.length ? src[i] : 0;
         return;
       }
-      case METHOD:
-      case DEVICE:
-      case PROCESSOR:
-      case THERMAL_ZONE:
-      case POWER_RESOURCE:
-      case REGION:
-      case MUTEX:
-      case EVENT:
-        fail(`can't store to ${node.path()}, a ${typeName(d.type)}`);
+      case BUFFER_FIELD: {
+        const f = dst as BufferField;
+        const chunk = (f.bitLength + 7) >>> 3;
+        if (chunk === 0 || src.length === 0) return;
+        const from = v.type === INTEGER ? 0 : Math.floor((src.length - 1) / chunk) * chunk;
+        writeBufferField(f, src.subarray(from));
+        return;
+      }
+      case FIELD_UNIT: {
+        const f = dst as FieldUnit;
+        if (f.bitLength === 0) return;
+        if (f.lock) this.acquire(this.globalLock);
+        try {
+          if (v.type === INTEGER) writeField(f, src, this);
+          else {
+            const chunk = (f.bitLength + 7) >>> 3;
+            for (let at = 0; at < src.length; at += chunk) writeField(f, src.subarray(at, at + chunk), this);
+          }
+        } finally {
+          if (f.lock) this.release(this.globalLock);
+        }
+        return;
+      }
+      case REFERENCE: {
+        const r = dst as Ref;
+        if (src.length === 0) return;
+        const b = v.type === INTEGER ? src[0] : src[src.length - 1];
+        if (r.kind === REF_BYTE) {
+          (r.buf as Buffer).data[r.index] = b;
+          return;
+        }
+        if (r.kind === REF_CHAR) {
+          const str = r.str as Str;
+          str.s = str.s.slice(0, r.index) + String.fromCharCode(b) + str.s.slice(r.index + 1);
+          return;
+        }
+      }
     }
-    node.obj = copy(v);
+    fail(`can't store a ${typeName(v.type)} into a ${typeName(dst.type)}`);
+  }
+
+  // Mutexes. One thread: holding one only counts, but \_GL's first hold
+  // takes the firmware's global lock, and its last gives it back.
+
+  private acquire(m: Mutex): void {
+    if (m === this.globalLock && m.depth === 0 && this.host.acquireGlobalLock !== undefined) this.host.acquireGlobalLock();
+    m.depth++;
+  }
+
+  private release(m: Mutex): void {
+    if (m.depth === 0) return;
+    m.depth--;
+    if (m === this.globalLock && m.depth === 0 && this.host.releaseGlobalLock !== undefined) this.host.releaseGlobalLock();
+  }
+
+  // _REG.
+
+  /** Whether a region in `space` is connected with _REG: one the host has a handler for, but memory, I/O and tables. */
+  needsReg(space: number): boolean {
+    return space !== SPACE_MEMORY && space !== SPACE_IO && space !== SPACE_TABLE && spaceSupported(this.host, space);
+  }
+
+  /** _REG (space, 1) of the region's scope, if it has one; true if it did. */
+  connect(r: Region): boolean {
+    if (r.regExecuted || r.detached || r.disconnecting || !this.needsReg(r.space)) return false;
+    const reg = (r.node.parent as Node).child("_REG");
+    if (reg === undefined || reg.obj.type !== METHOD) return false;
+    this.runReg(reg, r.space, 1);
+    r.regExecuted = true;
+    return true;
+  }
+
+  /** Runs _REG (space, connect), logging an error rather than throwing it. */
+  runReg(reg: Node, space: number, connect: number): void {
+    try {
+      this.call(reg, [this.integer(U.u64(space)), this.integer(U.u64(connect))]);
+    } catch (e) {
+      if (!(e instanceof Error)) throw e;
+      this.log(`${reg.path()} (${space}, ${connect}) failed: ${e.message}`);
+    }
+  }
+
+  // A region that's going: _REG (space, 0) while it can still be used, then it can't.
+  private disconnect(r: Region): void {
+    if (r.detached || r.disconnecting) return;
+    if (r.regExecuted) {
+      r.regExecuted = false;
+      r.disconnecting = true;
+      const reg = (r.node.parent as Node).child("_REG");
+      if (reg !== undefined && reg.obj.type === METHOD) this.runReg(reg, r.space, 0);
+      r.disconnecting = false;
+    }
+    r.detached = true;
   }
 
   // RegionHost.
@@ -1686,13 +2024,119 @@ export function hardwareId(o: Obj): string {
 function refOf(t: Ref | null): Ref {
   if (t === null || t.kind === REF_DEBUG) fail("RefOf needs an object");
   if (t.kind === REF_LOCAL || t.kind === REF_ARG) {
-    // RefOf(Arg0) where Arg0 holds a reference is that reference.
-    if (t.slot !== null && t.slot.obj.type === REFERENCE) return t.slot.obj as Ref;
     const r = new Ref(REF_SLOT);
     r.slot = t.slot;
     return r;
   }
+  if (t.kind === REF_BYTE || t.kind === REF_CHAR) {
+    // A reference to the byte: a place of its own, holding it.
+    const r = new Ref(REF_SLOT);
+    r.slot = new Slot();
+    r.slot.obj = t;
+    return r;
+  }
   return t;
+}
+
+// Places: what holds an object (a name, a local or argument, a package
+// element), and references to them.
+
+function isPlace(r: Ref): boolean {
+  const k = r.kind;
+  return k === REF_NAMED || k === REF_SLOT || k === REF_LOCAL || k === REF_ARG || k === REF_ELEMENT;
+}
+
+function isPlaceRef(o: Obj): boolean {
+  return o.type === REFERENCE && isPlace(o as Ref);
+}
+
+function get(r: Ref): Obj {
+  if (r.kind === REF_NAMED) return (r.node as Node).obj;
+  if (r.kind === REF_ELEMENT) return (r.pkg as Package).items[r.index];
+  return (r.slot as Slot).obj;
+}
+
+function set(r: Ref, v: Obj): void {
+  if (r.kind === REF_NAMED) (r.node as Node).obj = v;
+  else if (r.kind === REF_ELEMENT) (r.pkg as Package).items[r.index] = v;
+  else (r.slot as Slot).obj = v;
+}
+
+function samePlace(a: Ref, b: Ref): boolean {
+  if (a.kind === REF_NAMED || b.kind === REF_NAMED) return a.kind === b.kind && a.node === b.node;
+  if (a.kind === REF_ELEMENT || b.kind === REF_ELEMENT) return a.kind === b.kind && a.pkg === b.pkg && a.index === b.index;
+  return a.slot === b.slot;
+}
+
+/** The last place in a chain of references to places: the one that holds something else. */
+function unwind(r: Ref): Ref {
+  for (let i = 0; i < 65536; i++) {
+    const v = get(r);
+    if (!isPlaceRef(v)) return r;
+    r = v as Ref;
+  }
+  fail("a reference that refers to itself");
+}
+
+/** Objects only a declaration makes: a store through an argument doesn't overwrite them. */
+function namespaceOnly(type: number): boolean {
+  return type === DEVICE || type === EVENT || type === METHOD || type === MUTEX || type === REGION || type === POWER_RESOURCE || type === PROCESSOR || type === THERMAL_ZONE;
+}
+
+/** Fields and buffer indices: always written to, never replaced. */
+function writtenInPlace(o: Obj): boolean {
+  return o.type === FIELD_UNIT || o.type === BUFFER_FIELD || (o.type === REFERENCE && ((o as Ref).kind === REF_BYTE || (o as Ref).kind === REF_CHAR));
+}
+
+/** An argument as a method gets it: Integers copied, the rest shared (NT's shallow copy). */
+function argument(o: Obj): Obj {
+  return o.type === INTEGER ? new Integer((o as Integer).v) : o;
+}
+
+/** Address spaces whose fields are read as Buffers. */
+function bufferSpace(space: number): boolean {
+  return space === SPACE_SMBUS || space === SPACE_IPMI || space === SPACE_GSB || space === 11 || space === 0x7f;
+}
+
+/**
+ * ToInteger's reading of a string (uACPI's, after NT): spaces, a sign, then
+ * decimal, octal after a 0, hex after 0x, up to the first character that
+ * isn't a digit; too big is all ones.
+ */
+function parseInteger(s: string): U64 {
+  let i = 0;
+  while (i < s.length && (s[i] === " " || (s.charCodeAt(i) >= 9 && s.charCodeAt(i) <= 13))) i++;
+  let negative = false;
+  if (s[i] === "-") {
+    negative = true;
+    i++;
+  } else if (s[i] === "+") i++;
+  let base = 10;
+  if (s[i] === "0") {
+    base = 8;
+    i++;
+    if (s[i] === "x" || s[i] === "X") {
+      base = 16;
+      i++;
+    }
+  }
+  let v = U.ZERO;
+  const b = U.u64(base);
+  for (; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    let d = -1;
+    if (c >= 48 && c <= 57) d = c - 48;
+    else if (c >= 65 && c <= 70) d = c - 55;
+    else if (c >= 97 && c <= 102) d = c - 87;
+    if (d < 0 || d >= base) break;
+    const next = U.add(U.mul(v, b), U.u64(d));
+    if (!U.eq(U.divmod(next, b)[0], v)) {
+      v = U.ONES;
+      break;
+    }
+    v = next;
+  }
+  return negative ? U.sub(U.ZERO, v) : v;
 }
 
 /** A copy that shares nothing mutable with `o` (packages deeply). */

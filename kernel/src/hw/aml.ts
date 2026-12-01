@@ -142,6 +142,8 @@ export function loadNamespace(tables: Table[], findTable: Host["findTable"]): st
   const t0 = timeNow();
   const it = new Interpreter(kernelHost(findTable));
   interp = it;
+  // What _OSI says yes to besides Windows (acpi.js says no to these until told).
+  for (const f of ["Module Device", "Processor Device", "3.0 Thermal Model", "Processor Aggregator Device"]) it.installInterface(f);
   const s: AmlSummary = { tables: [], bytes: 0, names: 0, methods: 0, devices: 0, initialised: 0, loadErrors: 0, initErrors: 0, ms: 0 };
   for (const t of tables) {
     try {

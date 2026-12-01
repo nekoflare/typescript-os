@@ -136,14 +136,22 @@ export const SPACE_IPMI = 7;
 export const SPACE_GPIO = 8;
 export const SPACE_GSB = 9;
 export const SPACE_PCC = 10;
-export const SPACE_TABLE = 0x100; // DataTableRegion (memory, but read-only)
+export const SPACE_TABLE = 0x100; // DataTableRegion (a table, in memory)
 
 export class Region implements Obj {
   readonly type: number = REGION;
-  /** PCI_Config regions: the function's address, worked out on first use. */
+  /** PCI_Config regions: the root bridge's segment and bus, worked out on first use. */
   pci: PciAddress | null = null;
   /** SystemMemory, DataTableRegion: the host's mapMemory has been called for it. */
   mapped = false;
+  /** _REG (connect) has been run for it. */
+  regExecuted = false;
+  /** Its _REG (disconnect) is running: it can still be used. */
+  disconnecting = false;
+  /** It's gone (replaced, or its method returned): it can't be used anymore. */
+  detached = false;
+  /** PCI_Config regions: the devices from the root bridge down to the region's, worked out on first use. */
+  pciPath: { device: number; fn: number }[] | null = null;
   constructor(
     readonly space: number,
     readonly offset: U64,
@@ -197,6 +205,8 @@ export class BufferField implements Obj {
     readonly buffer: Buffer,
     readonly bitOffset: number,
     readonly bitLength: number,
+    /** CreateField's: read as a Buffer however short it is (as NT does). */
+    readonly forceBuffer = false,
   ) {
   }
 }
@@ -208,11 +218,14 @@ export class Scoped implements Obj {
   constructor(readonly type: number) {}
 }
 
+// References to a place that holds an object (a name, a local or argument, a
+// package element) are followed to the end of a chain of them; Index into a
+// buffer or string refers to a byte, which is written in place.
 export const REF_NAMED = 0; // a namespace node: stores convert to its object's type
-export const REF_SLOT = 1; // a local or argument (RefOf(Local0)): stores replace it
-export const REF_ELEMENT = 2; // Index into a package
+export const REF_SLOT = 1; // a local or argument (RefOf(Local0))
+export const REF_ELEMENT = 2; // Index into a package: the element's slot
 export const REF_BYTE = 3; // Index into a buffer
-export const REF_CHAR = 4; // Index into a string (read only)
+export const REF_CHAR = 4; // Index into a string
 // Only as targets, never values: a local or argument named directly, Debug.
 export const REF_LOCAL = 5; // stores overwrite it (or go through a reference it holds)
 export const REF_ARG = 6; // stores overwrite it, or the object a reference it holds refers to

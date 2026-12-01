@@ -11,9 +11,15 @@ integers are two 32-bit halves). What it needs of the machine (a clock, a
 log, and the memory, I/O ports and PCI configuration space that operation
 regions reach) it gets from a `Host` that you write for your kernel.
 
-Its semantics follow uACPI's (and so NT's): implicit conversions, stores to
-named objects keeping their type, `\_OSI` answering as Windows does,
-integers 32 bits wide when the DSDT is of revision 1.
+Its semantics follow uACPI's (and so NT's), and it passes uACPI's own test
+cases (`test/uacpi/`): stores to named objects keeping their type and size,
+references followed to the end (a name holding one is an alias), fields
+never replaced, arguments passed as NT passes them, `\_OSI` answering as
+Windows does, `_REG` run as uACPI runs it, the I/O ports and PCI header
+registers NT keeps from AML kept from it, integers 32 bits wide when the
+DSDT is of revision 1. While a table loads, a name that's there already or
+missing skips only what declares or uses it, and a method that fails only
+its call.
 
 ## Use
 
@@ -60,22 +66,44 @@ no I/O ports (anything but x86), leave out `readIo` and `writeIo`.
 | `readIo`, `writeIo` | `SystemIO`, and `SystemCMOS` through ports 0x70/0x71 |
 | `readPciConfig`, `writePciConfig` | `PCI_Config`; the function is worked out from `_ADR`, `_BBN` and `_SEG` |
 | `regionHandlers` | any other address space by number (`EmbeddedControl` is `SPACE_EC`, 3), or your own handler for one of the above |
-| `findTable` | `LoadTable` and `DataTableRegion` |
+| `findTable` | `LoadTable` and `DataTableRegion`, for tables not loaded already |
+| `installTable(table)` | a table `Load` loads: it, another in its place, or null to refuse it |
+| `acquireGlobalLock()`, `releaseGlobalLock()` | the firmware's global lock (the FACS handshake), when AML first acquires `\_GL` (or uses a field that says `Lock`) and when it lets go |
+| `fatal(type, code, arg)` | `Fatal`; without it, it's logged (AML carries on either way) |
 
 Accesses are 8, 16 or 32 bits wide, little-endian; wider fields are split.
+As NT does, AML can't reach some I/O ports (the PICs, the ELCR, PCI's
+`0xCF8`-`0xCFF`, and once it has asked `_OSI` about Windows XP or newer, the
+DMA controllers, the PIT and the RTC): reads are 0, writes are dropped. Nor
+can it write a PCI function's header but for the subsystem IDs and the
+interrupt line and pin (of an endpoint's). A `PCI_Config` region's function
+is found from the root bridge (`_SEG`, `_BBN`) down, through the secondary
+buses of the bridges on the way (read at every access); where there's none,
+reads are all ones. Handlers in `regionHandlers` replace all of that.
 
 ## The API
 
 - `new Interpreter(host)`: an empty namespace with `\_GPE`, `\_PR`, `\_SB`,
   `\_SI`, `\_TZ`, `\_GL`, `\_OS`, `\_REV` and `\_OSI`.
-  - `load(table)`: runs a definition block's top level. Errors skip the
-    rest of the scope they're in and are counted in `loadErrors`.
+  - `load(table)`: runs a definition block's top level. Errors are counted
+    in `loadErrors`; one that isn't about a name skips the rest of the
+    scope it's in, and makes `load` return false.
+  - `installInterface(name)`, `uninstallInterface(name)`: what `\_OSI` says
+    yes to. It knows the Windows versions (yes) and the features
+    `"Module Device"`, `"Processor Device"`, `"3.0 Thermal Model"`,
+    `"3.0 _SCP Extensions"` and `"Processor Aggregator Device"` (no, until
+    installed).
+  - `loopTimeoutMs`: how long a `While` may run before it fails (30 s).
   - `find(path, scope?)`: a `Node` (`"\\_SB.PCI0"`, `"_STA"`, `"^FOO"`), or null.
   - `call(node, args)`: calls a method (or reads an object); throws on error.
   - `native(scope, name, argCount, fn)`: a method written in JavaScript.
   - `notify`: what's done with `Notify(node, value)`; `debugLog`: with stores to `Debug`.
   - `root`, `tables`, `wide`, `ops` and `busyMs` (opcodes run, and the time spent).
 - `initialize(aml)`: `_REG`, `\_INI`, `\_SB._INI`, then each present device's `_INI`.
+  `_REG (space, 1)` is run for each region in a space the host handles (but
+  memory, I/O and tables), and for each EC without an EmbeddedControl region
+  of its own; regions made afterwards are connected as they're made, and a
+  region that's replaced, or whose method returns, gets `_REG (space, 0)`.
 - `evaluate(aml, path, args?, scope?)`, `evaluateNode(aml, node, args?)`: a value
   (references resolved), or null if it isn't there or failed (logged).
 - `deviceStatus(aml, node)`: `_STA`, 0xF without one.
@@ -93,8 +121,14 @@ One thread: mutexes and events only count, and nothing is reentrant.
 
 ## Not supported
 
-`Load` from an operation region and `Unload`; address spaces other than
+`Unload` (refused, as NT and uACPI refuse it); address spaces other than
 those above unless the host handles them.
+
+## Tests
+
+`npm test`: the package's own, and uACPI's test cases, compiled
+(`test/uacpi/`, made by `node scripts/uacpi-cases.mjs`, which needs git,
+python3, iasl and acpiexec) and run as uACPI's test runner runs them.
 
 ## License
 
