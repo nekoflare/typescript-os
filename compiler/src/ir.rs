@@ -126,7 +126,9 @@ impl ModuleBuilder {
         // No red zone: the same code runs in the kernel, where interrupts
         // would clobber it (clang's -mno-red-zone only affects C sources).
         // Frame pointers, so the kernel's profiler can walk the stack.
-        out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #1 = { alwaysinline noredzone \"frame-pointer\"=\"all\" }\n";
+        // #1: the fast paths inlined at every use (fastpath.rs); #2: the
+        // rarer ones they call, a copy per module.
+        out += "\n\nattributes #0 = { noredzone \"frame-pointer\"=\"all\" }\nattributes #1 = { alwaysinline noredzone \"frame-pointer\"=\"all\" }\nattributes #2 = { noinline noredzone \"frame-pointer\"=\"all\" }\n";
         if let Some(d) = &self.debug {
             out += "\n";
             out += &d.borrow().finish();

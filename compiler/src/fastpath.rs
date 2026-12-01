@@ -81,7 +81,9 @@ pub fn helpers() -> Vec<String> {
     out.push(not());
     out.push(conversions());
     out.push(get_elem());
+    out.push(get_typed());
     out.push(set_elem());
+    out.push(set_typed());
     out.push(get_ic());
     out.push(set_ic());
     out.push(write_barrier());
@@ -329,8 +331,24 @@ fn kind_switch(prefix: &str) -> String {
     format!("  switch i64 %kind, label %{prefix}8 [ {} ]\n", cases.join(" "))
 }
 
+// The typed array half of each is a function of its own (#2: not inlined),
+// a copy per module: it's a switch over the element types, with their
+// conversions, which inlined at every `o[k]` made most of the kernel's code.
+
 pub fn get_elem() -> String {
     let mut s = format!("define internal i64 @jsos.get_elem(i64 %o, i64 %k) #1 {{\n{}", element_prologue());
+    s += "  %tv = call i64 @jsos.get_typed(ptr %data, i64 %kind, i64 %i)\n  ret i64 %tv\n";
+    s += &format!(
+        "elem:\n  %ev = load i64, ptr %vp\n  %hole = icmp eq i64 %ev, {}\n  br i1 %hole, label %slow, label %found\nfound:\n  ret i64 %ev\n",
+        imm(crate::value::HOLE)
+    );
+    s += "slow:\n  %s = call i64 @jsos_get_keyed(i64 %o, i64 %k)\n  ret i64 %s\n}";
+    s
+}
+
+/// Element `%i` of a typed array of kind `%kind` whose data is at `%data`, boxed.
+pub fn get_typed() -> String {
+    let mut s = "define internal i64 @jsos.get_typed(ptr %data, i64 %kind, i64 %i) #2 {\nentry:\n".to_string();
     s += &kind_switch("rd");
     let mut phi = vec![];
     for (k, (ty, signed)) in TA_KINDS.iter().enumerate() {
@@ -345,20 +363,31 @@ pub fn get_elem() -> String {
     s += "rd8:\n  %p8 = getelementptr double, ptr %data, i64 %i\n  %f8 = load double, ptr %p8\n  br label %box\n";
     phi.push("[ %f7, %rd7 ]".into());
     phi.push("[ %f8, %rd8 ]".into());
-    s += &format!("box:\n  %r = phi double {}\n{}", phi.join(", "), box_double("%r"));
-    s += &format!(
-        "elem:\n  %ev = load i64, ptr %vp\n  %hole = icmp eq i64 %ev, {}\n  br i1 %hole, label %slow, label %found\nfound:\n  ret i64 %ev\n",
-        imm(crate::value::HOLE)
-    );
-    s += "slow:\n  %s = call i64 @jsos_get_keyed(i64 %o, i64 %k)\n  ret i64 %s\n}";
+    s += &format!("box:\n  %r = phi double {}\n{}}}", phi.join(", "), box_double("%r"));
     s
 }
 
 pub fn set_elem() -> String {
     let mut s = format!("define internal void @jsos.set_elem(i64 %o, i64 %k, i64 %v) #1 {{\n{}", element_prologue());
-    // Typed arrays take numbers only (anything else needs ToNumber).
+    s += "  %done = call i1 @jsos.set_typed(ptr %data, i64 %kind, i64 %i, i64 %v)\n  br i1 %done, label %stored, label %slow\nstored:\n  ret void\n";
+    // Arrays: any value, in place (a hole becomes the value, as elem_put does),
+    // unless the array isn't extensible or is frozen (the cell's flags).
     s += &format!(
-        "  %vt = lshr i64 %v, 48\n  %vn = icmp ult i64 %vt, {}\n  br i1 %vn, label %num, label %slow\n\
+        "elem:\n  %flp = getelementptr i8, ptr %p, i64 2\n  %fl = load i16, ptr %flp\n  %fm = and i16 %fl, {CELL_LOCKED}\n  \
+         %locked = icmp ne i16 %fm, 0\n  br i1 %locked, label %slow, label %store\nstore:\n  store i64 %v, ptr %vp\n  \
+         call void @jsos.wb(ptr %eq, i64 %v)\n  ret void\n"
+    );
+    s += "slow:\n  call void @jsos_set_keyed(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
+    s
+}
+
+/// Stores `%v` as element `%i` of a typed array of kind `%kind` whose data is
+/// at `%data`; false (nothing stored) when v isn't a number, which needs
+/// ToNumber, or is one the conversion here doesn't take.
+pub fn set_typed() -> String {
+    let mut s = format!(
+        "define internal i1 @jsos.set_typed(ptr %data, i64 %kind, i64 %i, i64 %v) #2 {{\nentry:\n  \
+         %vt = lshr i64 %v, 48\n  %vn = icmp ult i64 %vt, {}\n  br i1 %vn, label %num, label %no\n\
          num:\n  %x = bitcast i64 %v to double\n  %ax = call double @llvm.fabs.f64(double %x)\n  \
          %small = fcmp olt double %ax, 9.223372036854775808e18\n",
         TAG_SPECIAL >> 48
@@ -370,25 +399,18 @@ pub fn set_elem() -> String {
         }
         // ToInt32 and friends: exact through i64 below 2^63, then truncated.
         s += &format!(
-            "wr{k}:\n  br i1 %small, label %wi{k}, label %slow\nwi{k}:\n  %w{k} = fptosi double %x to i64\n  \
-             %t{k} = trunc i64 %w{k} to {ty}\n  %q{k} = getelementptr {ty}, ptr %data, i64 %i\n  store {ty} %t{k}, ptr %q{k}\n  ret void\n"
+            "wr{k}:\n  br i1 %small, label %wi{k}, label %no\nwi{k}:\n  %w{k} = fptosi double %x to i64\n  \
+             %t{k} = trunc i64 %w{k} to {ty}\n  %q{k} = getelementptr {ty}, ptr %data, i64 %i\n  store {ty} %t{k}, ptr %q{k}\n  ret i1 true\n"
         );
     }
     // ToUint8Clamp: NaN is 0, then clamp and round half to even.
     s += "wr2:\n  %n2 = fcmp uno double %x, 0.0\n  %c0 = select i1 %n2, double 0.0, double %x\n  \
           %c1 = call double @llvm.maxnum.f64(double %c0, double 0.0)\n  %c2 = call double @llvm.minnum.f64(double %c1, double 255.0)\n  \
           %c3 = call double @llvm.roundeven.f64(double %c2)\n  %t2 = fptoui double %c3 to i8\n  \
-          %q2 = getelementptr i8, ptr %data, i64 %i\n  store i8 %t2, ptr %q2\n  ret void\n";
-    s += "wr7:\n  %t7 = fptrunc double %x to float\n  %q7 = getelementptr float, ptr %data, i64 %i\n  store float %t7, ptr %q7\n  ret void\n";
-    s += "wr8:\n  %q8 = getelementptr double, ptr %data, i64 %i\n  store double %x, ptr %q8\n  ret void\n";
-    // Arrays: any value, in place (a hole becomes the value, as elem_put does),
-    // unless the array isn't extensible or is frozen (the cell's flags).
-    s += &format!(
-        "elem:\n  %flp = getelementptr i8, ptr %p, i64 2\n  %fl = load i16, ptr %flp\n  %fm = and i16 %fl, {CELL_LOCKED}\n  \
-         %locked = icmp ne i16 %fm, 0\n  br i1 %locked, label %slow, label %store\nstore:\n  store i64 %v, ptr %vp\n  \
-         call void @jsos.wb(ptr %eq, i64 %v)\n  ret void\n"
-    );
-    s += "slow:\n  call void @jsos_set_keyed(i64 %o, i64 %k, i64 %v)\n  ret void\n}";
+          %q2 = getelementptr i8, ptr %data, i64 %i\n  store i8 %t2, ptr %q2\n  ret i1 true\n";
+    s += "wr7:\n  %t7 = fptrunc double %x to float\n  %q7 = getelementptr float, ptr %data, i64 %i\n  store float %t7, ptr %q7\n  ret i1 true\n";
+    s += "wr8:\n  %q8 = getelementptr double, ptr %data, i64 %i\n  store double %x, ptr %q8\n  ret i1 true\n";
+    s += "no:\n  ret i1 false\n}";
     s
 }
 
