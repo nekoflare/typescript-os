@@ -11,7 +11,8 @@ import { count, now, span } from "./perf";
 
 type Element = DefaultTreeAdapterTypes.Element;
 
-export type Decl = { prop: string; value: string; important: boolean };
+/** A declaration; `lower` is its value in lower case, `vars` whether it has var()s (then both are worked out again for each element). */
+export type Decl = { prop: string; value: string; important: boolean; lower: string; vars: boolean };
 
 // ---- Text ----
 
@@ -141,7 +142,7 @@ export function parseDecls(block: string): Decl[] {
       important = true;
       value = value.slice(0, imp.index).trim();
     }
-    out.push({ prop: prop.startsWith("--") ? prop : prop.toLowerCase(), value, important });
+    out.push({ prop: prop.startsWith("--") ? prop : prop.toLowerCase(), value, important, lower: value.toLowerCase(), vars: value.includes("var(") });
   }
   return out;
 }
@@ -213,11 +214,11 @@ function parseCompound(s: string, i: number): [Compound, number] {
     } else if (ch === "[") {
       const close = scanTo(s, i + 1, "]");
       if (close >= s.length) throw new Bad();
-      const m = /^\s*([-\w|*]+)\s*(?:([~|^$*]?=)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s\]]+)\s*([iIsS])?)?\s*$/.exec(s.slice(i + 1, close));
+      const m = /^\s*((?:\*|[-\w]*)\|(?!=))?([-\w]+)\s*(?:([~|^$*]?=)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s\]]+)\s*([iIsS])?)?\s*$/.exec(s.slice(i + 1, close));
       if (m === null) throw new Bad();
-      let v = m[3] ?? "";
+      let v = m[4] ?? "";
       if (v.startsWith('"') || v.startsWith("'")) v = v.slice(1, -1);
-      c.attrs.push({ name: m[1].replace(/^\*?\|/, "").toLowerCase(), op: m[2] ?? "", value: unescape(v), i: (m[4] ?? "").toLowerCase() === "i" });
+      c.attrs.push({ name: m[2].toLowerCase(), op: m[3] ?? "", value: unescape(v), i: (m[5] ?? "").toLowerCase() === "i" });
       i = close + 1;
     } else if (ch === ":") {
       if (s[i + 1] === ":") {
@@ -392,10 +393,11 @@ function attrOf(el: Element, name: string): string | null {
 
 /** What matching asks of an element, worked out once: its id, classes, parent, its parent's element children, and its ancestors' filter. */
 type Info = { id: string | null; classes: string[]; parent: Element | null; children: Element[] | null; bloom: Int32Array | null };
-const infos = new WeakMap<Element, Info>();
+/** An element's Info is kept on it (a property lookup, cheaper than a WeakMap's). */
+type WithInfo = Element & { cssInfo?: Info };
 
 function info(el: Element): Info {
-  let i = infos.get(el);
+  let i = (el as WithInfo).cssInfo;
   if (i === undefined) {
     const c = attrOf(el, "class");
     const p = el.parentNode;
@@ -406,7 +408,7 @@ function info(el: Element): Info {
       children: null,
       bloom: null,
     };
-    infos.set(el, i);
+    (el as WithInfo).cssInfo = i;
   }
   return i;
 }
@@ -424,7 +426,6 @@ function siblings(el: Element): Element[] {
   return pi.children;
 }
 
-const classesOf = (el: Element): string[] => info(el).classes;
 
 /** A tag, #id or .class as one of the ancestor filter's 256 bits. */
 function hashKey(s: string): number {
@@ -458,11 +459,13 @@ function bloomOf(el: Element): Int32Array {
   return b;
 }
 
-/** Whether `el`'s ancestors may be what `x` needs of them. */
-function mayMatch(el: Element, x: Complex): boolean {
-  if (x.need.length === 0) return true;
-  const b = bloomOf(el);
-  for (const k of x.need) if ((b[k >> 5] & (1 << (k & 31))) === 0) return false;
+/** Whether ancestors with filter `b` may be what `x` needs of them. */
+function mayMatch(b: Int32Array, x: Complex): boolean {
+  const need = x.need;
+  for (let k = 0; k < need.length; k++) {
+    const bit = need[k];
+    if ((b[bit >> 5] & (1 << (bit & 31))) === 0) return false;
+  }
   return true;
 }
 
@@ -501,10 +504,10 @@ function matchAttr(el: Element, a: Attr): boolean {
 
 function matchCompound(el: Element, c: Compound): boolean {
   if (c.tag !== null && el.tagName !== c.tag) return false;
-  if (c.id !== null && info(el).id !== c.id) return false;
-  if (c.classes.length > 0) {
-    const cls = classesOf(el);
-    for (const k of c.classes) if (!cls.includes(k)) return false;
+  if (c.id !== null || c.classes.length > 0) {
+    const i = info(el);
+    if (c.id !== null && i.id !== c.id) return false;
+    for (const k of c.classes) if (!i.classes.includes(k)) return false;
   }
   for (const a of c.attrs) if (!matchAttr(el, a)) return false;
   for (const p of c.pseudos) {
@@ -793,14 +796,27 @@ export class Cascade {
     }
     const t0 = now();
     const found: Rule[] = [];
+    let tried = 0;
+    let filtered = 0;
+    const me = info(el);
+    const bloom = bloomOf(el);
     const tryAll = (l: Rule[] | undefined) => {
-      if (l !== undefined) for (const r of l) if (mayMatch(el, r.sel) && matchComplex(el, r.sel)) found.push(r);
+      if (l === undefined) return;
+      for (let k = 0; k < l.length; k++) {
+        const r = l[k];
+        tried++;
+        if (r.sel.need.length > 0 && !mayMatch(bloom, r.sel)) filtered++;
+        else if (matchComplex(el, r.sel)) found.push(r);
+      }
     };
-    const id = info(el).id;
-    if (id !== null) tryAll(this.byId.get(id));
-    for (const c of new Set(classesOf(el))) tryAll(this.byClass.get(c));
+    if (me.id !== null) tryAll(this.byId.get(me.id));
+    const classes = me.classes;
+    for (let k = 0; k < classes.length; k++) if (classes.indexOf(classes[k]) === k) tryAll(this.byClass.get(classes[k]));
     tryAll(this.byTag.get(el.tagName));
     tryAll(this.rest);
+    count("rules tried", tried);
+    count("rules filtered out", filtered);
+    count("rules matched", found.length);
     found.sort((a, b) => a.sel.spec - b.sel.spec || a.order - b.order);
     const normal: Decl[] = [];
     const important: Decl[] = [];

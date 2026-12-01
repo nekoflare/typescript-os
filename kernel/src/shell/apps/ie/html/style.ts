@@ -159,8 +159,20 @@ export function attr(el: Element, name: string): string | null {
 }
 
 /** A color as HTML and CSS write them ("red", "#f00", "rgb(...)", and the old attributes' bare "ff0000"); null if it isn't one. */
+const colors = new Map<string, number | null>();
+
 export function parseColor(s: string | null): number | null {
   if (s === null) return null;
+  let c = colors.get(s);
+  if (c === undefined) {
+    c = colorOf(s);
+    if (colors.size > 4000) colors.clear();
+    colors.set(s, c);
+  }
+  return c;
+}
+
+function colorOf(s: string): number | null {
   let v = s.trim();
   if (v === "") return null;
   if (/^[0-9a-fA-F]{6}$/.test(v) || /^[0-9a-fA-F]{3}$/.test(v)) v = "#" + v;
@@ -171,11 +183,19 @@ export function parseColor(s: string | null): number | null {
 }
 
 /** A length in pixels (px, pt, em, ex, %, a bare number); `em` is the font size, `pct` what 100% is. */
+const lengths = new Map<string, { n: number; unit: string } | null>();
+
 export function parseLength(s: string, em: number, pct: number): number | null {
-  const m = /^\s*(-?[0-9]*\.?[0-9]+)\s*(px|pt|pc|em|rem|ex|%|in|cm|mm)?\s*$/i.exec(s);
-  if (m === null) return null;
-  const n = Number(m[1]);
-  switch ((m[2] ?? "px").toLowerCase()) {
+  let l = lengths.get(s);
+  if (l === undefined) {
+    const m = /^\s*(-?[0-9]*\.?[0-9]+)\s*(px|pt|pc|em|rem|ex|%|in|cm|mm)?\s*$/i.exec(s);
+    l = m === null ? null : { n: Number(m[1]), unit: (m[2] ?? "px").toLowerCase() };
+    if (lengths.size > 4000) lengths.clear();
+    lengths.set(s, l);
+  }
+  if (l === null) return null;
+  const n = l.n;
+  switch (l.unit) {
     case "px":
       return n;
     case "pt":
@@ -257,7 +277,16 @@ function substitute(value: string, vars: Record<string, string> | null, depth = 
 }
 
 /** Words of a value, not split inside parentheses ("1px solid rgb(0, 0, 0)"). */
-const words = (v: string) => v.split(/\s+(?![^(]*\))/).filter((w) => w !== "");
+const wordLists = new Map<string, string[]>();
+function words(v: string): string[] {
+  let w = wordLists.get(v);
+  if (w === undefined) {
+    w = v.split(/\s+(?![^(]*\))/).filter((x) => x !== "");
+    if (wordLists.size > 4000) wordLists.clear();
+    wordLists.set(v, w);
+  }
+  return w;
+}
 
 /** 1 to 4 values for the four sides, as margin and padding take them. */
 function fourSides<T>(vals: (T | null)[]): Sides<T> | null {
@@ -308,16 +337,22 @@ function borderShorthand(css: Css, sides: number[], value: string): void {
 
 /** Applies declarations, in order. */
 function applyDecls(css: Css, decls: Decl[], parent: Css): void {
-  for (const d of decls) applyDecl(css, d.prop, d.value, parent);
+  for (let k = 0; k < decls.length; k++) {
+    const d = decls[k];
+    if (d.prop.charCodeAt(0) === 45 && d.prop.charCodeAt(1) === 45) continue;
+    if (!d.vars) applyDecl(css, d.prop, d.value, d.lower, parent);
+    else {
+      const sub = substitute(d.value, css.vars);
+      if (sub !== null) {
+        const v = sub.trim();
+        applyDecl(css, d.prop, v, v.toLowerCase(), parent);
+      }
+    }
+  }
 }
 
-/** Applies one property. */
-function applyDecl(css: Css, prop: string, raw: string, parent: Css): void {
-  if (prop.startsWith("--")) return;
-  const sub = substitute(raw, css.vars);
-  if (sub === null) return;
-  const value = sub.trim();
-  const lower = value.toLowerCase();
+/** Applies one property: `value`, and it in lower case. */
+function applyDecl(css: Css, prop: string, value: string, lower: string, parent: Css): void {
   if (lower === "inherit") {
     inherit(css, prop, parent);
     return;
