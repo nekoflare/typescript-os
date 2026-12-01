@@ -13,6 +13,7 @@ import { Text, View } from "../../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../../react-fb";
 import { systemSound } from "../../../aud/sounds";
 import type { AppProps } from "../../apps";
+import { contentOrigin } from "../../agent-app";
 import { useWM } from "../../wm";
 import { BLACK, FACE, FONT, MenuBar, MenuPopup, Pixels, SHADOW, WHITE, accessKey } from "../paint/widgets";
 import type { Menu, MenuItem } from "../paint/widgets";
@@ -694,6 +695,8 @@ function Main({ id, irc }: AppProps & { irc: Irc }) {
   const at = (e: PointerEvent) => {
     origin.current = { x: e.x - e.localX, y: e.y - e.localY };
   };
+  // Popups are placed from the window's corner, not its content's (a local app's: see contentOrigin).
+  const frame = contentOrigin(wm, id, `mirc-${id}`);
   const maxButtons = maxed ? (
     <View style={{ flexDirection: "row", alignItems: "center", paddingRight: 2, flexShrink: 0 }}>
       <CaptionButton glyph="min" onClick={() => minimize(active)} />
@@ -710,6 +713,7 @@ function Main({ id, irc }: AppProps & { irc: Irc }) {
   );
   return (
     <View
+      testID={`mirc-${id}`}
       style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT }}
       // Where the app is on the screen, which pointer events are in.
       onMouseEnter={at}
@@ -744,8 +748,8 @@ function Main({ id, irc }: AppProps & { irc: Irc }) {
           <Text style={{ fontSize: FONT, color: BLACK }}>{tip.text}</Text>
         </View>
       ) : null}
-      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={(menuX[openMenu.name] ?? 0) + (maxed ? 18 : 0)} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
-      {popup !== null ? <MenuPopup menu={popup.menu} x={popup.x} y={popup.y} onClose={() => setPopup(null)} onHelp={() => {}} /> : null}
+      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={frame.x + (menuX[openMenu.name] ?? 0) + (maxed ? 18 : 0)} y={frame.y + 19} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
+      {popup !== null ? <MenuPopup menu={popup.menu} x={frame.x + popup.x} y={frame.y + popup.y} onClose={() => setPopup(null)} onHelp={() => {}} /> : null}
       {dlg}
       {notices.length > 0 ? <Notice title="mIRC" text={notices[0]} onClose={() => setNotices((n) => n.slice(1))} /> : null}
       {asks.length > 0 ? (
