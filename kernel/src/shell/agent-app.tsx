@@ -464,7 +464,11 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
       autoFocus={active && !popup}
       {...input}
       onMouseDown={(e: PointerEvent) => {
-        if (e.buttons === (1 << e.button)) press.current = { x: e.x, y: e.y, wx: win.x, wy: win.y, w: win.w, h: win.h };
+        if (e.button === 0) {
+          // (What's left of another press's is over.)
+          agent.grabs.delete(key);
+          press.current = { x: e.x, y: e.y, wx: win.x, wy: win.y, w: win.w, h: win.h };
+        }
         input.onMouseDown(e);
       }}
       onMouseMove={(e: PointerEvent) => {

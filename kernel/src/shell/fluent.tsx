@@ -96,7 +96,6 @@ function CaptionButton({ kind, active, max, disabled, onClick, testID }: Caption
       }}
       onMouseDown={(e) => {
         if (e.button === 0) setDown(true);
-        e.stopPropagation();
       }}
       onMouseUp={() => setDown(false)}
       onClick={() => !disabled && onClick()}
@@ -121,10 +120,12 @@ type TitleBarProps = {
   onClose: () => void;
   /** Dragging and double-clicking the bar. */
   handlers: Pick<Props, "onMouseDown" | "onMouseMove" | "onMouseUp" | "onDoubleClick">;
+  /** Presses on the buttons, which are none on the bar. */
+  captions: Pick<Props, "onMouseDown" | "onDoubleClick">;
 };
 
 /** The title bar: icon, title, and the minimize, maximize (or restore) and close buttons. */
-export function FluentTitleBar({ tid, title, icon, active, max, fixed, dialog, onMinimize, onMaximize, onClose, handlers }: TitleBarProps) {
+export function FluentTitleBar({ tid, title, icon, active, max, fixed, dialog, onMinimize, onMaximize, onClose, handlers, captions }: TitleBarProps) {
   const iconX = max ? 2 : 8;
   const iconY = max ? 3 : 6;
   return (
@@ -141,7 +142,7 @@ export function FluentTitleBar({ tid, title, icon, active, max, fixed, dialog, o
         </Text>
       </View>
       <View style={{ flexGrow: 1 }} />
-      <View style={{ flexDirection: "row", alignItems: "start" }}>
+      <View style={{ flexDirection: "row", alignItems: "start" }} {...captions}>
         {dialog ? null : <CaptionButton testID={`${tid}-min`} kind="min" active={active} max={max} onClick={onMinimize} />}
         {dialog ? null : <CaptionButton testID={`${tid}-max`} kind={max ? "restore" : "max"} active={active} max={max} disabled={fixed} onClick={onMaximize} />}
         <CaptionButton testID={`${tid}-close`} kind="close" active={active} max={max} onClick={onClose} />

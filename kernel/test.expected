@@ -114,18 +114,20 @@ wm: open popup #6 over Untitled - Notepad
 wm: open modal dialog About Notepad over Untitled - Notepad
 wm: close popup #6
 script: about notepad: window 354x136 at 275,234, notepad greyed, says Notepad | TypeScriptOS 0.1 | Written in TypeScript, compiled ahead of time to x86-64 by jsosc. | OK
-wm: ding, flash About Notepad
 wm: focus Untitled - Notepad
+wm: ding, flash About Notepad
 wm: close About Notepad
 script: about closed: true, notepad not greyed
 script: terminal window 640x400 at 140,40
 wm: focus Terminal
 script: dragged: terminal window 640x400 at 260,100
+wm: focus Calculator
 wm: minimize Calculator
 script: minimized: calculator window not on screen
 wm: focus Calculator
 script: restored: calculator window 282x406 at 176,70
 script: calculator still shows 6
+wm: focus Terminal
 wm: maximize Terminal
 script: maximized: terminal window 1280x770 at 0,0
 wm: maximize Terminal

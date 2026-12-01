@@ -108,7 +108,6 @@ function CaptionButton({ glyph, onClick, testID, disabled }: { glyph: string; on
       onMouseLeave={() => setHover(false)}
       onMouseDown={(e) => {
         if (e.button === 0) setDown(true);
-        e.stopPropagation();
       }}
       onMouseUp={() => setDown(false)}
       onClick={() => !disabled && onClick()}
@@ -124,7 +123,6 @@ function TitleButton({ glyph, onClick, danger, testID }: { glyph: string; onClic
     <Button
       testID={testID}
       onClick={onClick}
-      stopPropagation
       hoverColor={danger ? C.red : C.surface2}
       style={{ width: 26, height: 22, paddingX: 0, paddingY: 0, borderRadius: 6 }}
     >
@@ -211,10 +209,13 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
     if (!askToClose(wm.state().wins, win)) wm.close(win.id);
   };
 
+  // A press on a caption button drags nothing.
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
-    if (e.button !== 0 || max) return;
-    drag.current = { mode, mx: e.x, my: e.y, x: win.x, y: win.y, w: win.w, h: win.h, to: null };
+    if (e.button === 0 && !max && !onButton.current) drag.current = { mode, mx: e.x, my: e.y, x: win.x, y: win.y, w: win.w, h: win.h, to: null };
+    onButton.current = false;
   };
+  const onButton = useRef(false);
+  const captions = { onMouseDown: () => void (onButton.current = true), onDoubleClick: (e: PointerEvent) => e.stopPropagation() };
   // Moving shows the window where the pointer takes it with nudge (no
   // render, no layout: its surface just moves); the window manager hears
   // where it ended up on release, and the nudge goes in the same commit.
@@ -231,10 +232,15 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
     drag.current = null;
     if (d !== null && d.to !== null && (d.to.x !== d.x || d.to.y !== d.y)) wm.move(win.id, d.to.x, d.to.y);
   };
+  // (Another button's coming up is none of its business.)
+  const release = (e: PointerEvent) => {
+    if (e.button === 0) stop();
+  };
   const frame = useRef<unknown>(null);
   useLayoutEffect(() => {
     if (frame.current !== null) nudge(frame.current, 0, 0);
   }, [win.x, win.y]);
+  const focus = () => wm.focus(win.id);
 
   const tid = win.owner === null ? `win-${win.app}` : `win-${win.app}-${win.key}`;
   // Over everything while a modal dialog blocks the window: greys it, and takes the presses.
@@ -242,6 +248,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
     <View
       testID={`${tid}-veil`}
       style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: 0x808080, backgroundAlpha: 110 }}
+      keepFocus
       onMouseDown={() => wm.blocked(win.id)}
     />
   ) : null;
@@ -257,18 +264,14 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
     <View
       testID={`${tid}-grip`}
       style={{ position: "absolute", right: 0, bottom: 0, width: 16, height: 16 }}
-      onMouseDown={(e) => {
-        start("resize")(e);
-        e.stopPropagation();
-        wm.focus(win.id);
-      }}
+      onMouseDown={start("resize")}
       onMouseMove={follow}
-      onMouseUp={stop}
+      onMouseUp={release}
     />
   );
   if (win.fullscreen === true)
     return (
-      <View testID={tid} hidden={!shown} style={{ position: "absolute", left: 0, top: 0, width: w, height: h, backgroundColor: 0x000000 }} ref={frame} layer focusScope autoFocus={active} onMouseDown={() => wm.focus(win.id)}>
+      <View testID={tid} hidden={!shown} style={{ position: "absolute", left: 0, top: 0, width: w, height: h, backgroundColor: 0x000000 }} ref={frame} layer focusScope autoFocus={active} onMouseDownCapture={focus}>
         <View key="content" style={{ flexGrow: 1 }}>{children}</View>
         {veil}
       </View>
@@ -295,7 +298,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
         layer
         focusScope
         autoFocus={active}
-        onMouseDown={() => wm.focus(win.id)}
+        onMouseDownCapture={focus}
       >
         <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
@@ -312,7 +315,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
         layer
         focusScope
         autoFocus={active}
-        onMouseDown={() => wm.focus(win.id)}
+        onMouseDownCapture={focus}
       >
         <View
           testID={`${tid}-title`}
@@ -327,7 +330,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           }}
           onMouseDown={start("move")}
           onMouseMove={follow}
-          onMouseUp={stop}
+          onMouseUp={release}
           onDoubleClick={maximize}
         >
           {dialog ? null : <AppIcon icon={icon} size={16} />}
@@ -336,7 +339,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           </Text>
           <View style={{ flexGrow: 1 }} />
           {/* Minimize and maximize touch, as in Windows 9x; close stands 2 pixels apart. */}
-          <View style={{ flexDirection: "row" }}>
+          <View style={{ flexDirection: "row" }} {...captions}>
             {dialog ? null : <CaptionButton testID={`${tid}-min`} glyph="min" onClick={minimize} />}
             {dialog ? null : <CaptionButton testID={`${tid}-max`} glyph={max ? "restore" : "max"} onClick={maximize} disabled={fixed} />}
             {dialog ? null : <View style={{ width: 2 }} />}
@@ -368,7 +371,7 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
         layer
         focusScope
         autoFocus={active}
-        onMouseDown={() => wm.focus(win.id)}
+        onMouseDownCapture={focus}
       >
         <fluent.FluentTitleBar
           tid={tid}
@@ -381,7 +384,8 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           onMinimize={minimize}
           onMaximize={maximize}
           onClose={close}
-          handlers={{ onMouseDown: start("move"), onMouseMove: follow, onMouseUp: stop, onDoubleClick: maximize }}
+          handlers={{ onMouseDown: start("move"), onMouseMove: follow, onMouseUp: release, onDoubleClick: maximize }}
+          captions={captions}
         />
         <View key="content" style={{ flexGrow: 1, backgroundColor: C.base }}>{children}</View>
         {grip}
@@ -410,14 +414,14 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
       layer
       focusScope
       autoFocus={active}
-      onMouseDown={() => wm.focus(win.id)}
+      onMouseDownCapture={focus}
     >
       <View
         testID={`${tid}-title`}
         style={{ height: TITLE_H - 4, flexDirection: "row", alignItems: "center", gap: 8, paddingX: 6 }}
         onMouseDown={start("move")}
         onMouseMove={follow}
-        onMouseUp={stop}
+        onMouseUp={release}
         onDoubleClick={maximize}
       >
         {dialog ? null : <AppIcon icon={icon} size={16} />}
@@ -426,9 +430,11 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
           {win.title}
         </Text>
         <View style={{ flexGrow: 1 }} />
-        {dialog ? null : <TitleButton testID={`${tid}-min`} glyph="−" onClick={minimize} />}
-        {fixed ? null : <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={maximize} />}
-        <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={close} />
+        <View style={{ flexDirection: "row", gap: 8 }} {...captions}>
+          {dialog ? null : <TitleButton testID={`${tid}-min`} glyph="−" onClick={minimize} />}
+          {fixed ? null : <TitleButton testID={`${tid}-max`} glyph={max ? "❐" : "□"} onClick={maximize} />}
+          <TitleButton testID={`${tid}-close`} glyph="×" danger onClick={close} />
+        </View>
       </View>
       <View key="content" style={{ flexGrow: 1, backgroundColor: C.base, borderRadius: max ? 0 : 7 }}>{children}</View>
       {grip}

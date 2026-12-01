@@ -171,6 +171,9 @@ export type Props = {
   onWheel?: PointerHandler;
   onKeyDown?: KeyHandler;
   onKeyUp?: KeyHandler;
+  /** A key on its way to the box in it that has the focus (the DOM's capture phase): stopping it there keeps it from that. */
+  onKeyDownCapture?: KeyHandler;
+  onKeyUpCapture?: KeyHandler;
   /**
    * Paint it and what is inside it into a surface of its own, composited
    * onto the screen (for something that moves over other things, like a
@@ -204,10 +207,11 @@ export type Props = {
    * A press inside it on nothing that takes keys (no onKeyDown on the way up)
    * focuses the one inside it that asks for them (autoFocus), or the first
    * that does take them: a window passes the keyboard to its app when its
-   * frame or title bar is clicked, or it comes to the front.
+   * frame or title bar is clicked, or it comes to the front. While its own
+   * autoFocus is false, nothing inside it takes the focus by itself.
    */
   focusScope?: boolean;
-  /** A press inside it leaves the focus where it was (a menu: the keys still go to the window it's for). */
+  /** A press inside it (but in a focusScope in it) leaves the focus where it was (a menu: the keys still go to the window it's for). */
   keepFocus?: boolean;
 };
 
@@ -290,6 +294,9 @@ type Container = {
   heldButtons: number;
   pointerX: number;
   pointerY: number;
+  /** Where the pointer was when they did, and the last click. */
+  pressX: number;
+  pressY: number;
   lastClick: { at: number; x: number; y: number; box: Box | null };
   /** A screen portal's (its commits are the tree's it is in). */
   portal: boolean;
@@ -1034,7 +1041,7 @@ function commit(c: Container): void {
     const root = k.root;
     // Focus moves once the boxes are in the tree (focusFor looks inside them).
     if (pendingFocus !== null && attached(pendingFocus, root)) {
-      k.focused = focusFor(pendingFocus);
+      if (mayFocus(pendingFocus)) k.focused = focusFor(pendingFocus);
       pendingFocus = null;
     }
     if (k.focused !== null && !attached(k.focused, root)) k.focused = null;
@@ -1236,6 +1243,36 @@ function focusFor(b: Box | null): Box | null {
   return b;
 }
 
+/** Moves the focus as a press on `b` does: to what focusFor says, or nowhere (a keepFocus nearer than any focusScope). */
+function pressed(c: Container, b: Box | null): void {
+  for (let p = b; p !== null && !p.props.focusScope; p = p.parent) if (p.props.keepFocus) return;
+  c.focused = focusFor(b);
+}
+
+/** Whether `b` is in the tree, and shows. */
+function shows(b: Box, root: Box): boolean {
+  let p: Box | null = b;
+  while (p !== null && p !== root && !p.hidden) p = p.parent;
+  return p === root;
+}
+
+/** Whether `b` may take the focus by itself: it isn't in a focusScope that hasn't got it. */
+function mayFocus(b: Box): boolean {
+  for (let p: Box | null = b; p !== null; p = p.parent) if (p.props.focusScope && p.props.autoFocus === false) return false;
+  return true;
+}
+
+/** The last focusScope (the one in front) that may have the focus. */
+function activeScope(n: Box): Box | null {
+  if (n.props.focusScope) return n.props.autoFocus !== false ? n : null;
+  const kids = visible(n);
+  for (let i = kids.length - 1; i >= 0; i--) {
+    const f = activeScope(kids[i]);
+    if (f !== null) return f;
+  }
+  return null;
+}
+
 function pointerEvent(c: Container, type: PointerEvent["type"], button: number, deltaY: number) {
   return (b: Box, stop: () => void): PointerEvent => ({
     type,
@@ -1285,59 +1322,70 @@ export function dispatchPointer(x: number, y: number, buttons: number, wheel = 0
   if (c !== null) pointerTo(c, x, y, buttons, wheel);
 }
 
+/** The pointer is over `over`: it has left the boxes it was in but that isn't, and entered those it wasn't in. */
+function hover(c: Container, over: Box | null): void {
+  const now = ancestors(over);
+  for (const b of c.hovered) if (!now.includes(b) && b.props.onMouseLeave) b.props.onMouseLeave(pointerEvent(c, "mouseleave", 0, 0)(b, () => {}));
+  for (let i = now.length - 1; i >= 0; i--) {
+    const b = now[i];
+    if (!c.hovered.includes(b) && b.props.onMouseEnter) b.props.onMouseEnter(pointerEvent(c, "mouseenter", 0, 0)(b, () => {}));
+  }
+  c.hovered = now;
+}
+
 function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: number): void {
   const root = c.root;
   const moved = x !== c.pointerX || y !== c.pointerY;
   c.pointerX = x;
   c.pointerY = y;
   const over = hit(root, x, y);
-  const pressed = buttons & ~c.heldButtons;
+  const down = buttons & ~c.heldButtons;
   const released = c.heldButtons & ~buttons;
   withPriority(ContinuousEventPriority, () => {
-    if (c.captured === null) {
-      const now = ancestors(over);
-      for (const b of c.hovered) if (!now.includes(b) && b.props.onMouseLeave) b.props.onMouseLeave(pointerEvent(c, "mouseleave", 0, 0)(b, () => {}));
-      for (let i = now.length - 1; i >= 0; i--) {
-        const b = now[i];
-        if (!c.hovered.includes(b) && b.props.onMouseEnter) b.props.onMouseEnter(pointerEvent(c, "mouseenter", 0, 0)(b, () => {}));
-      }
-      c.hovered = now;
-    }
+    if (c.captured === null) hover(c, over);
     if (moved) bubble(c.captured ?? over, "onMouseMove", pointerEvent(c, "mousemove", 0, 0));
     if (wheel) bubble(over, "onWheel", pointerEvent(c, "wheel", 0, wheel * 40));
   });
   withPriority(DiscreteEventPriority, () => {
     for (let bit = 0; bit < 3; bit++) {
       const mask = 1 << bit;
-      if (pressed & mask) {
+      if (down & mask) {
         c.heldButtons |= mask;
         if (c.captured === null) {
           c.captured = over;
-          if (!ancestors(over).some((b) => b.props.keepFocus)) c.focused = focusFor(over);
+          c.pressX = x;
+          c.pressY = y;
+          pressed(c, over);
         }
-        const down = pointerEvent(c, "mousedown", DOM_BUTTON[bit], 0);
+        const press = pointerEvent(c, "mousedown", DOM_BUTTON[bit], 0);
         const path = ancestors(over);
-        for (let i = path.length - 1; i >= 0; i--) path[i].props.onMouseDownCapture?.(down(path[i], () => {}));
-        bubble(over, "onMouseDown", down);
+        for (let i = path.length - 1; i >= 0; i--) path[i].props.onMouseDownCapture?.(press(path[i], () => {}));
+        bubble(over, "onMouseDown", press);
       }
       if (released & mask) {
         c.heldButtons &= ~mask;
         const target = c.captured ?? over;
         bubble(target, "onMouseUp", pointerEvent(c, "mouseup", DOM_BUTTON[bit], 0));
-        // A click is a press and release on the same box (or inside it).
-        if (bit === 0 && c.captured !== null && over !== null && ancestors(over).includes(c.captured)) {
-          const down = c.captured;
-          bubble(down, "onClick", pointerEvent(c, "click", 0, 0));
+        // A click is on the innermost box that both the press and the release were in, as in the DOM: what's in a
+        // button may move a little under the pointer as it's pushed in, or the pointer from its label to its edge.
+        const from = ancestors(c.captured);
+        const on = bit === 0 ? (ancestors(over).find((b) => from.includes(b)) ?? null) : null;
+        if (on !== null) {
+          bubble(on, "onClick", pointerEvent(c, "click", 0, 0));
           const t = performance.now();
           const last = c.lastClick;
-          const again = last.box === down && t - last.at < 400 && Math.abs(x - last.x) < 5 && Math.abs(y - last.y) < 5;
-          if (again) bubble(down, "onDoubleClick", pointerEvent(c, "dblclick", 0, 0));
-          c.lastClick = { at: again ? -1e9 : t, x, y, box: down };
+          // (A drag is no half of a double click.)
+          const dragged = Math.abs(x - c.pressX) >= 5 || Math.abs(y - c.pressY) >= 5;
+          const again = !dragged && last.box === on && t - last.at < 400 && Math.abs(x - last.x) < 5 && Math.abs(y - last.y) < 5;
+          if (again) bubble(on, "onDoubleClick", pointerEvent(c, "dblclick", 0, 0));
+          c.lastClick = { at: again || dragged ? -1e9 : t, x, y, box: on };
         }
         if (c.heldButtons === 0) c.captured = null;
       }
     }
   });
+  // (While a button was held the pointer was the pressed box's, wherever it went.)
+  if (released !== 0 && c.captured === null) withPriority(ContinuousEventPriority, () => hover(c, over));
   updateCursor(c);
 }
 
@@ -1374,11 +1422,19 @@ export function dispatchKey(down: boolean, info: KeyInfo): void {
 function keyTo(c: Container, down: boolean, info: KeyInfo): void {
   modifiers = { shiftKey: info.shiftKey, ctrlKey: info.ctrlKey, altKey: info.altKey };
   const root = c.root;
-  // With nothing focused (before the first click), the screen is a focus scope.
-  const target = c.focused !== null && attached(c.focused, root) ? c.focused : focusFor(firstKeyTaker(root) ?? root);
-  withPriority(DiscreteEventPriority, () =>
-    bubble(target, down ? "onKeyDown" : "onKeyUp", (_b, stop): KeyEvent => ({ type: down ? "keydown" : "keyup", ...info, stopPropagation: stop })),
-  );
+  // With nothing focused (before the first click; or what was is gone, or hidden), it's whoever asks for the focus, else
+  // the screen is a focus scope.
+  const target = c.focused !== null && shows(c.focused, root) ? c.focused : focusFor(activeScope(root) ?? firstKeyTaker(root) ?? root);
+  withPriority(DiscreteEventPriority, () => {
+    let stopped = false;
+    const key = (_b: Box | null, stop: () => void): KeyEvent => ({ type: down ? "keydown" : "keyup", ...info, stopPropagation: stop });
+    const path = ancestors(target);
+    const stop = () => {
+      stopped = true;
+    };
+    for (let i = path.length - 1; i >= 0 && !stopped; i--) path[i].props[down ? "onKeyDownCapture" : "onKeyUpCapture"]?.(key(path[i], stop));
+    if (!stopped) bubble(target, down ? "onKeyDown" : "onKeyUp", key);
+  });
 }
 
 function byTestId(id: string): Box | null {
@@ -1641,6 +1697,8 @@ function newContainer(s: Screen, options: RenderOptions, portal: boolean, fit: (
     heldButtons: 0,
     pointerX: 0,
     pointerY: 0,
+    pressX: 0,
+    pressY: 0,
     lastClick: { at: -1e9, x: 0, y: 0, box: null },
     portal,
     fit,

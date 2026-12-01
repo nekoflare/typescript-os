@@ -1,5 +1,6 @@
 // The desktop: wallpaper and icons, the windows, the taskbar (start button,
-// a button per window, the clock) and the start menu.
+// a button per window, the clock) and the start menu. Only windows have the
+// keyboard: a press on anything else leaves it with the one that has it.
 import { wallClock } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -1011,15 +1012,39 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     if (code === "AudioVolumeMute") m.setVolume(m.volume, !m.muted);
     else m.setVolume(Math.max(0, Math.min(1, Math.round((m.volume + (code === "AudioVolumeUp" ? 0.05 : -0.05)) * 20) / 20)), false);
   };
+  /** Meta is held, and nothing was done with it yet. */
+  const metaAlone = useRef(false);
+  /** The keys that are down and the desktop's: their release is, too. */
+  const taken = useRef(new Set<string>());
+  const menus = deskMenu !== null || driveMenu !== null || menuOpen;
+  // Meta and Ctrl+Alt are the desktop's: no window hears of keys with them. (What's over all of it takes the keys itself.)
+  const onKeyDownCapture = (e: KeyEvent) => {
+    taken.current.delete(e.code);
+    if (saver !== false || ending !== null) return;
+    if (e.key === "Meta") metaAlone.current = true;
+    else if (e.metaKey) {
+      metaAlone.current = false;
+    } else if (e.ctrlKey && e.altKey) {
+      if (e.code === "KeyT") wm.open("terminal");
+      else if (e.code === "KeyB" && hasUserland()) wm.open("bash");
+    } else if (e.key === "Escape" && menus) {
+      setDeskMenu(null);
+      setDriveMenu(null);
+      setMenuOpen(false);
+    } else return;
+    taken.current.add(e.code);
+    e.stopPropagation();
+  };
+  const onKeyUpCapture = (e: KeyEvent) => {
+    if (!taken.current.delete(e.code)) return;
+    if (e.key === "Meta" && metaAlone.current) setMenuOpen((o) => !o);
+    if (e.key === "Meta") metaAlone.current = false;
+    e.stopPropagation();
+  };
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
-    if (e.key === "Escape" && deskMenu !== null) setDeskMenu(null);
-    else if (e.key === "Escape" && driveMenu !== null) setDriveMenu(null);
-    else if (e.key === "Escape" && menuOpen) setMenuOpen(false);
-    else if (e.key === "Meta" || (e.ctrlKey && e.code === "Space")) setMenuOpen((o) => !o);
+    if (e.ctrlKey && e.code === "Space") setMenuOpen((o) => !o);
     else if (e.code === "AudioVolumeUp" || e.code === "AudioVolumeDown" || e.code === "AudioVolumeMute") volumeKey(e.code);
-    else if (e.ctrlKey && e.altKey && e.code === "KeyT") wm.open("terminal");
-    else if (e.ctrlKey && e.altKey && e.code === "KeyB" && hasUserland()) wm.open("bash");
     else if (e.ctrlKey && e.shiftKey && e.code === "Escape") wm.open("taskmgr");
     else if (e.altKey && e.code === "F4" && state.focus !== null) {
       const w = state.wins.find((x) => x.id === state.focus);
@@ -1038,7 +1063,10 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
             setDeskMenu(null);
             setDriveMenu(null);
           }}
+          keepFocus
           onKeyDown={onKeyDown}
+          onKeyDownCapture={onKeyDownCapture}
+          onKeyUpCapture={onKeyUpCapture}
           onMouseDownCapture={pressed}
         >
           <View testID="desktop" style={{ flexGrow: 1, backgroundGradient: theme.wallpaper.colors }}>
