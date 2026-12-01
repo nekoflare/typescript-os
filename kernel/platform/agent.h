@@ -47,7 +47,13 @@ void jsos_agents_irq(void);
 // current agent its parent: its id (> 0), or -1 if there is no such module.
 // A service outranks workers, a driver services (agent 0 outranks all).
 enum { JSOS_AGENT_WORKER = 0, JSOS_AGENT_SERVICE = 1, JSOS_AGENT_DRIVER = 2 };
-int jsos_agent_spawn(const char *module, size_t len, int priority);
+// Its number; -1 when there's no such module, -2 when there's no memory
+// for it (for an app's, `app`, or one an app starts: what's left past the
+// reserve, machine.h).
+int jsos_agent_spawn(const char *module, size_t len, int priority, int app);
+// Whether what the current agent allocates may come out of the reserve
+// (machine.h): apps' agents' (and those they start) may not.
+int jsos_agent_may_use_reserve(void);
 // Whether agent `id` is still running (its module, then its event loop).
 int jsos_agent_alive(int id);
 // Ends agent `id` (the current one: doesn't return) and frees all it had.

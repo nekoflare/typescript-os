@@ -187,8 +187,8 @@ declare module "jsos:intrinsics" {
   export function irqDone(vector: number): void;
   /** Gives the CPU to other agents (or halts) until an interrupt or `until` (timeNow() ms; Infinity: none). */
   export function irqWait(until: number): void;
-  /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry, with a worker's priority (0), a service's (1: above workers') or a driver's (2: above services'): its number, or -1 if there's no such module. */
-  export function agentSpawn(id: string, priority: 0 | 1 | 2): number;
+  /** A new agent (a JS world of its own, preemptively scheduled) running module `id`, a worker's entry, with a worker's priority (0), a service's (1: above workers') or a driver's (2: above services'), an app's (kept out of the memory the system keeps for itself, as what it starts is) or not: its number, -1 if there's no such module, -2 if there's no memory for it. */
+  export function agentSpawn(id: string, priority: 0 | 1 | 2, app: boolean): number;
   /** Whether agent `n` is still running (its module, then its event loop). */
   export function agentAlive(n: number): boolean;
   /** Ends agent `n` and frees all it had (the current one: never returns); false if there's no such agent. */

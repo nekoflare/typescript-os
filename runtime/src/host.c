@@ -72,7 +72,7 @@ jsval jsos_intrinsic_print(jsval v) {
   jsval s = jsos_to_string(v);
   size_t n = jsos_string_to_utf8(s, 0);
   char *buf = malloc(n + 1);
-  if (!buf) jsos_trap("out of memory (print)");
+  if (!buf) jsos_out_of_memory("out of memory (print)");
   jsos_string_to_utf8(s, buf);
   buf[n] = '\n';
   fwrite(buf, 1, n + 1, stdout);

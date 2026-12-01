@@ -336,7 +336,7 @@ static jsval shared_wrap(shared_block *b) {
   if (shared_count == shared_cap) {
     size_t cap = shared_cap ? shared_cap * 2 : 4096 / sizeof(shared_ref);
     shared_ref *refs = jsos_platform_alloc(cap * sizeof *refs, 4096);
-    if (!refs) jsos_trap("out of memory (shared buffers)");
+    if (!refs) jsos_out_of_memory("out of memory (shared buffers)");
     if (shared_refs) {
       __builtin_memcpy(refs, shared_refs, shared_count * sizeof *refs);
       jsos_platform_free(shared_refs, shared_cap * sizeof *refs);

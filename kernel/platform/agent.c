@@ -45,6 +45,8 @@
 
 #define FP_STATE_MAX 1024
 #define AGENT_STACK ((size_t)2 << 20)
+// What an agent's heap takes to start (its modules instantiated: ~15 MiB).
+#define WORKER_ROOM ((size_t)16 << 20)
 #define IDLE_STACK 16384
 #define STACK_RESERVE 8192
 #define SLICE_MS 10
@@ -60,6 +62,7 @@ typedef struct agent {
   void *tls;  // 0 for agent 0 and idle (not freed)
   size_t tls_bytes;
   int id, state, priority;
+  int app;  // an app's, or started by one: kept out of the reserve (machine.h)
   uint64_t slice_left;  // of its turn, when one with a higher priority ran in between (ticks; 0: its turn begins)
   uint64_t wake_at;  // WAITING: the deadline (cpu.h ticks), or 0
   int wake_on_irq;   // WAITING: a device interrupt wakes it (a message always does)
@@ -366,28 +369,38 @@ static agent *find(int id) {
 int jsos_agent_id(void) { return current->id; }
 int jsos_agent_parent(void) { return current->parent; }
 
-int jsos_agent_post(int to, int kind, const void *bytes, uint32_t len) {
+static jsos_message *new_message(int kind, const void *bytes, uint32_t len) {
   jsos_message *m = malloc(sizeof(jsos_message) + len);
-  if (!m) jsos_trap("out of memory (message)");
+  if (!m) jsos_out_of_memory("out of memory (message)");
   m->next = 0;
   m->from = current->id;
   m->kind = kind;
   m->len = len;
   __builtin_memcpy(m->bytes, bytes, len);
-  uint64_t flags = jsos_irq_save();
+  return m;
+}
+
+// (Interrupts are off.) Whether `to` was there to take it.
+static int deliver(int to, jsos_message *m) {
   agent *a = find(to);
   if (!a) {
-    jsos_irq_restore(flags);
     free(m);
     return 0;
   }
   *a->mail_tail = m;
   a->mail_tail = &m->next;
   if (a->state == WAITING) wake(a);
-  // An agent that outranks this one runs now (a worker's reply to agent 0).
-  if (a->priority > current->priority) yield();
-  jsos_irq_restore(flags);
   return 1;
+}
+
+int jsos_agent_post(int to, int kind, const void *bytes, uint32_t len) {
+  jsos_message *m = new_message(kind, bytes, len);
+  uint64_t flags = jsos_irq_save();
+  int sent = deliver(to, m);
+  // An agent that outranks this one runs now (a worker's reply to agent 0).
+  if (sent && find(to)->priority > current->priority) yield();
+  jsos_irq_restore(flags);
+  return sent;
 }
 
 jsos_message *jsos_agent_take(void) {
@@ -534,18 +547,42 @@ static void kill_children(int parent) {
   }
 }
 
-_Noreturn void jsos_agent_exit(void) {
+// Ends the current agent; with `error`, its parent gets that as an error
+// message once it's gone (agentAlive says no), as an exception it didn't
+// catch: the agent ran out of memory.
+static _Noreturn void end(const char *error) {
   agent *a = current;
   if (a == &agent0) jsos_trap("agent 0 ended");
   kill_children(a->id);
   teardown();
+  uint32_t n = 0;
+  while (error && error[n]) n++;
+  jsos_message *m = error ? new_message(JSOS_MESSAGE_ERROR, error, n) : 0;  // its heap is free now
   jsos_irq_save();
   unlink_agent(a);
+  if (m) deliver(a->parent, m);
   a->next = zombies;
   zombies = a;
   yield();
   jsos_trap("a dead agent was resumed");
 }
+
+_Noreturn void jsos_agent_exit(void) { end(0); }
+
+// The runtime's (platform.h): agent 0 can't go on, any other agent ends,
+// wherever it is, as End Task would end it.
+_Noreturn void jsos_out_of_memory(const char *what) {
+  agent *a = current;
+  if (a == &agent0) jsos_trap(what);
+  jsos_serial_puts("jsos: ");
+  jsos_serial_puts(a->module);
+  jsos_serial_puts(" (an agent): ");
+  jsos_serial_puts(what);
+  jsos_serial_puts("; it ends\n");
+  end("RangeError: Out of memory");
+}
+
+int jsos_agent_may_use_reserve(void) { return !current->app; }
 
 int jsos_agent_kill(int id) {
   if (id == current->id) jsos_agent_exit();
@@ -592,21 +629,34 @@ static void agent_start(void) {
   jsos_agent_exit();
 }
 
-int jsos_agent_spawn(const char *module, size_t len, int priority) {
+int jsos_agent_spawn(const char *module, size_t len, int priority, int app) {
   void (*init)(void) = jsos_module_init(module, len);
   if (!init) return -1;
   // Static strings interned from now on are per agent (jsstring.c).
   jsos_intern_freeze();
+  size_t tls_bytes = (jsos_tls_block_size(&tls_image) + 4095) & ~(size_t)4095;
+  // An app's doesn't start where what it needs to (its stack, its TLS
+  // block and a first heap) would come out of the reserve.
+  app = app || current->app;
+  if (app && jsos_memory_free() < jsos_memory_reserve() + AGENT_STACK + tls_bytes + WORKER_ROOM) return -2;
   agent *a = jsos_platform_alloc(4096, 4096);
-  if (!a) jsos_trap("out of memory (agent)");
+  if (!a) return -2;
   a->stack_bytes = AGENT_STACK;
   a->stack = take_stack();
-  a->tls_bytes = (jsos_tls_block_size(&tls_image) + 4095) & ~(size_t)4095;
+  a->tls_bytes = tls_bytes;
   size_t align = jsos_tls_block_align(&tls_image);
   a->tls = jsos_platform_alloc(a->tls_bytes, align < 4096 ? 4096 : align);
-  if (!a->stack || !a->tls) jsos_trap("out of memory (agent)");
+  if (!a->stack || !a->tls) {
+    uint64_t flags = jsos_irq_save();
+    if (a->stack) give_stack(a->stack);
+    jsos_irq_restore(flags);
+    if (a->tls) jsos_platform_free(a->tls, a->tls_bytes);
+    jsos_platform_free(a, 4096);
+    return -2;
+  }
   a->tp = jsos_tls_block_init(&tls_image, a->tls);
   a->priority = priority == JSOS_AGENT_DRIVER ? PRIORITY_DRIVER : priority == JSOS_AGENT_SERVICE ? PRIORITY_SERVICE : PRIORITY_WORKER;
+  a->app = app;
   a->state = RUNNABLE;
   a->parent = current->id;
   a->next_timer = -1;

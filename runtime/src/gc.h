@@ -83,7 +83,7 @@ static inline void jsos_cell_set(jsos_cell *c, uint32_t i, jsval v) {
 void jsos_gc_init(void *stack_base, void *tls_lo, void *tls_hi);
 
 // A new cell. Traced slots start as undefined, everything else zeroed.
-// May collect first. Traps when out of memory.
+// May collect first. Out of memory, jsos_out_of_memory (platform.h).
 jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count);
 
 // A full collection (the whole heap); jsos_gc_alloc decides for itself.

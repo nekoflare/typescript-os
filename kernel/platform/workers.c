@@ -7,11 +7,12 @@
 #include "libc.h"
 #include "machine.h"
 
-// agentSpawn(id, priority): a new agent running module `id` (a worker's entry;
-// tools/modules.mjs puts its ID where `new Worker(new URL(...))` names it),
-// with a worker's priority (0), a service's (1) or a driver's (2): its
-// number, or -1 when there's no such module.
-jsval jsos_intrinsic_agentSpawn(jsval vid, jsval vpriority) {
+// agentSpawn(id, priority, app): a new agent running module `id` (a worker's
+// entry; tools/modules.mjs puts its ID where `new Worker(new URL(...))`
+// names it), with a worker's priority (0), a service's (1) or a driver's
+// (2), an app's or not: its number, -1 when there's no such module, -2 when
+// there's no memory for it.
+jsval jsos_intrinsic_agentSpawn(jsval vid, jsval vpriority, jsval vapp) {
   jsval s = jsos_to_string(vid);
   uint32_t n = jsos_string_length(s);
   char id[256];
@@ -21,7 +22,7 @@ jsval jsos_intrinsic_agentSpawn(jsval vid, jsval vpriority) {
     if (c > 0x7F) return js_from_double(-1);
     id[i] = (char)c;
   }
-  return js_from_double(jsos_agent_spawn(id, n, (int)js_to_number(vpriority)));
+  return js_from_double(jsos_agent_spawn(id, n, (int)js_to_number(vpriority), jsos_truthy(vapp)));
 }
 
 // agentAlive(n): whether agent n is still running.

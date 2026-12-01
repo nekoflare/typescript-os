@@ -10,6 +10,7 @@
 // addRemoteTestIds). An app in the desktop's own agent opens windows the
 // same way (LocalApp), its messages calls.
 import { useEffect, useRef, useState } from "react";
+import { agentAlive } from "jsos:intrinsics";
 import type { ReactNode } from "react";
 import { Worker, clearInterval, performance, queueMicrotask, setInterval } from "../globals";
 import { attach, detach, filesAgent } from "../fs/client";
@@ -18,6 +19,7 @@ import type { Cursor, Surface } from "../fb";
 import { View, addRemoteTestIds, findByTestId, redraw } from "../react-fb";
 import type { KeyEvent, PointerEvent, RemoteTestId } from "../react-fb";
 import { app } from "./apps";
+import { showError } from "./apps/message";
 import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";
 import type { Look } from "./theme";
@@ -278,7 +280,16 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   const send = (m: ToApp): void => worker.current?.postMessage(m);
 
   useEffect(() => {
-    const w = new Worker(new URL("./app-agent.ts", import.meta.url), { name: `app ${appId}` });
+    // No memory for its agent (past what the system keeps for itself): it doesn't start.
+    let w: Worker;
+    try {
+      w = new Worker(new URL("./app-agent.ts", import.meta.url), { name: `app ${appId}`, app: true });
+    } catch (e) {
+      if (!(e instanceof RangeError)) throw e;
+      showError(wm, app(appId).title, `There isn't enough memory to start ${app(appId).title}.\nClose some programs and try again.`);
+      wm.close(id);
+      return;
+    }
     const user = currentUser() ?? rootUser();
     attach(w.agent, credentials(user));
     worker.current = w;
@@ -307,6 +318,13 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
       send({ type: "wm-state", state: wm.state() });
       send({ type: "ping", n: outstanding });
     }, 1000);
+    // An agent that ran out of memory has ended (agent.c), and its windows go.
+    w.onerror = (e) => {
+      if (agentAlive(w.agent)) return;
+      e.preventDefault();
+      showError(wm, app(appId).title, `${app(appId).title} ran out of memory and was closed.`);
+      wm.close(id);
+    };
     w.onmessage = (e: MessageEvent<FromApp>) => {
       const m = e.data;
       if (m.type === "pong") {

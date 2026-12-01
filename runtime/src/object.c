@@ -407,7 +407,7 @@ static void transitions_grow(void) {
   transition *old = transitions;
   size_t old_cap = transitions_cap, cap = old_cap ? old_cap * 2 : 1024;
   transitions = jsos_platform_alloc(cap * sizeof *transitions, 4096);
-  if (!transitions) jsos_trap("out of memory (shape transitions)");
+  if (!transitions) jsos_out_of_memory("out of memory (shape transitions)");
   __builtin_memset(transitions, 0, cap * sizeof *transitions);
   transitions_cap = cap;
   for (size_t i = 0; i < old_cap; i++) {

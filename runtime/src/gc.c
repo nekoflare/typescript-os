@@ -63,6 +63,9 @@
 #include "object.h"
 #include "platform.h"
 
+// The platform's may do better than a trap (platform.h).
+__attribute__((weak)) _Noreturn void jsos_out_of_memory(const char *what) { jsos_trap(what); }
+
 #define BLOCK_SIZE ((size_t)64 * 1024)
 #define BLOCK_MASK (~(uintptr_t)(BLOCK_SIZE - 1))
 #define ATOM 16
@@ -131,7 +134,7 @@ static void vec_push(ptr_vec *v, void *x) {
   if (v->len == v->cap) {
     size_t cap = v->cap ? v->cap * 2 : 4096 / sizeof(void *);
     void **items = jsos_platform_alloc(cap * sizeof(void *), 4096);
-    if (!items) jsos_trap("out of memory (GC bookkeeping)");
+    if (!items) jsos_out_of_memory("out of memory (GC bookkeeping)");
     if (v->items) {
       __builtin_memcpy(items, v->items, v->len * sizeof(void *));
       jsos_platform_free(v->items, v->cap * sizeof(void *));
@@ -181,7 +184,7 @@ static void map_put(uintptr_t key, block *b) {
     map_entry *old = map;
     size_t old_cap = map_cap;
     map = jsos_platform_alloc(cap * sizeof(map_entry), 4096);
-    if (!map) jsos_trap("out of memory (GC bookkeeping)");
+    if (!map) jsos_out_of_memory("out of memory (GC bookkeeping)");
     map_cap = cap;
     map_used = map_live = 0;
     for (size_t i = 0; i < old_cap; i++)
@@ -295,7 +298,7 @@ void jsos_gc_init(void *base, void *tls_lo, void *tls_hi) {
     if (ics_lo < roots_lo || ics_hi > roots_hi) jsos_trap("jsos_gc_init: the inline caches aren't in the TLS block");
     cards_bytes = (((ics_hi - ics_lo) >> CARD_SHIFT) + 1 + 4095) & ~(size_t)4095;
     cards = jsos_platform_alloc(cards_bytes, 4096);
-    if (!cards) jsos_trap("out of memory (GC bookkeeping)");
+    if (!cards) jsos_out_of_memory("out of memory (GC bookkeeping)");
   }
 }
 
@@ -399,7 +402,7 @@ jsos_cell *jsos_gc_alloc(uint32_t kind, uint32_t count) {
     }
     cell_size = c ? block_of(c)->cell_size : 0;
   }
-  if (!c) jsos_trap("out of memory");
+  if (!c) jsos_out_of_memory("out of memory");
   young_bytes += cell_size;
   if (__builtin_expect(jsos_gc_sample != 0, 0)) sample(kind, cell_size);
 

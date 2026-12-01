@@ -6,6 +6,9 @@
 #include <stddef.h>
 
 _Noreturn void jsos_trap(const char *msg);
+// Out of memory, `what` saying for what. A trap, unless the platform has
+// something better: the kernel ends an agent other than agent 0 (agent.c).
+_Noreturn void jsos_out_of_memory(const char *what);
 
 // Zeroed, readable and writable memory. `bytes` is a multiple of 4096 and
 // `align` a power of two >= 4096. Returns 0 when out of memory.

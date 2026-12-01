@@ -267,7 +267,9 @@ const workers = new Map<number, Worker>();
  * (tools/modules.mjs) turns the URL, which must be a literal, into the
  * module's ID. Messages are structured clones (clone.ts), both ways; an
  * exception the worker doesn't catch is an error event here (printed if
- * nothing handles it), and the worker goes on. terminate() ends it at once,
+ * nothing handles it), and the worker goes on, unless it ran out of memory:
+ * then it has ended (agentAlive says no) when the event comes. There being
+ * no memory for one to start is a RangeError. terminate() ends it at once,
  * wherever it is, and frees all it had.
  */
 export class Worker {
@@ -282,10 +284,13 @@ export class Worker {
   /**
    * A `service` outranks other workers: what they ask of it is done before
    * they go on. A `driver`'s agent (hw/agent.ts) outranks services.
+   * An `app`'s (agent-app.tsx), and what it starts, can't have the memory
+   * the system keeps for itself.
    */
-  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string; service?: boolean; driver?: boolean }) {
+  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string; service?: boolean; driver?: boolean; app?: boolean }) {
     const id = String(url);
-    const n = agentSpawn(id, options?.driver ? 2 : options?.service ? 1 : 0);
+    const n = agentSpawn(id, options?.driver ? 2 : options?.service ? 1 : 0, options?.app === true);
+    if (n === -2) throw new RangeError("Worker: not enough memory");
     if (n < 0) throw new Error(`Worker: no module ${id} (name it with new URL("./file.ts", import.meta.url))`);
     this.agent = n;
     this.name = options?.name ?? id;

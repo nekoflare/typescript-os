@@ -7,7 +7,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - The system is written in TypeScript: `tsc`, then esbuild, then `jsosc`, which compiles it ahead of time to native code. C is for the runtime, for what takes an instruction TypeScript has no way to say, and for a few vendored libraries (Yoga, stb_truetype, kb_text_shape).
 - `jsosc` compiles JavaScript as it's specified (modules, strict mode), not a typed subset of it. npm packages that need nothing of Node's (freestanding ones) have to work unmodified.
 - What V8 does is right, its error messages included. node is the oracle for `tests/cases`, each of which runs on the host and as a kernel of its own, with the same output; test262 is run besides.
-- Errors the language raises are thrown, as real `Error` objects. Traps are for an exception nobody catches, features that aren't supported, and running out of memory. A name that isn't bound is a ReferenceError when the code that uses it runs, not an error of the compiler's.
+- Errors the language raises are thrown, as real `Error` objects. Traps are for an exception nobody catches, features that aren't supported, and agent 0's running out of memory. A name that isn't bound is a ReferenceError when the code that uses it runs, not an error of the compiler's.
 - `jsosc` is written in Rust (self-hosting is not a goal), parses with oxc, resolves names with `oxc_semantic`, and emits LLVM IR as text (no inkwell, no llvm-sys).
 - The kernel is compiled a module at a time and linked with ThinLTO.
 - Baselines: x86-64-v3, ARMv8.0-A, rv64gc. Code for one architecture is behind a direct test of `__JSOS_ARCH__`, which esbuild folds.
@@ -27,6 +27,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Scheduling is preemptive. Agent 0 comes before drivers' agents, those before services, those before workers.
 - Every driver runs in an agent of its own; drivers that need each other share one (xHCI and the USB class drivers, PS/2's keyboard and mouse, a GPIO controller and gpio-keys). Agent 0 keeps the buses (ACPI, the device tree, PCI's enumeration) and the interrupt, clock, regulator, power domain and reset controllers: it matches drivers, starts a driver's agent when a device first matches it, and routes the agent's interrupts to it. It has what's above the drivers: the network stack, sound, the block layer and the desktop. Intrinsics that keep JavaScript objects or drawing state are its alone.
 - An app runs in an agent of its own, unless it needs agent 0's state. It draws into shared memory, and the desktop composites its windows. Apps that hang are shown as Not Responding, and End Task ends their agent wherever it is.
+- Agents share the machine's memory, but an eighth of it is kept from apps' agents, and those they start. Any agent but agent 0 that runs out of memory ends there, as End Task would end it, and its parent hears of it as of an exception it didn't catch; an app's windows close, and the desktop says why. A worker there isn't memory for doesn't start: `new Worker` throws a RangeError.
 - The scripted session (`make test`) runs on a virtual clock, and prints the same every time.
 
 ## Platform and drivers

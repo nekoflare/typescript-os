@@ -188,7 +188,7 @@ static void intern_grow(intern_table *t) {
   intern_entry *old = t->entries;
   size_t old_cap = t->cap, cap = old_cap ? old_cap * 2 : 1024;
   t->entries = jsos_platform_alloc(cap * sizeof *t->entries, 4096);
-  if (!t->entries) jsos_trap("out of memory (intern table)");
+  if (!t->entries) jsos_out_of_memory("out of memory (intern table)");
   __builtin_memset(t->entries, 0, cap * sizeof *t->entries);
   t->cap = cap;
   for (size_t i = 0; i < old_cap; i++) {

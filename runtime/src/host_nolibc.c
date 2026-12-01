@@ -87,7 +87,7 @@ void _start(void) {
   if (!jsos_tls_image_from_elf(__ehdr_start, &tls)) jsos_trap("no TLS segment");
   size_t bytes = (jsos_tls_block_size(&tls) + 4095) & ~(size_t)4095, align = jsos_tls_block_align(&tls);
   void *block = jsos_platform_alloc(bytes, align < 4096 ? 4096 : align);
-  if (!block) jsos_trap("out of memory (TLS block)");
+  if (!block) jsos_out_of_memory("out of memory (TLS block)");
   uintptr_t tp = jsos_tls_block_init(&tls, block);
 #if defined(__aarch64__)
   __asm__ volatile("msr tpidr_el0, %0" ::"r"(tp));
@@ -155,7 +155,7 @@ jsval jsos_intrinsic_print(jsval v) {
   size_t n = jsos_string_to_utf8(s, 0);
   size_t bytes = (n + 1 + 4095) & ~(size_t)4095;
   char *buf = jsos_platform_alloc(bytes, 4096);
-  if (!buf) jsos_trap("out of memory (print)");
+  if (!buf) jsos_out_of_memory("out of memory (print)");
   jsos_string_to_utf8(s, buf);
   buf[n] = '\n';
   write_all(1, buf, n + 1);

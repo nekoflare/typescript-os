@@ -102,6 +102,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Objects made in `jsos_runtime_init` that only C statics hold aren't roots: a collection there (`-DJSOS_GC_STRESS` from the start) breaks Symbol and friends. Harmless while nothing collects below 4 MiB
 - [ ] Finalizers and weak references (`WeakRef`, `FinalizationRegistry`)
 - [ ] Agents share one pool of memory, but each collects by its own heap's growth (a full collection at twice what was live): when the platform has nothing left, only the agent that asked collects, and garbage in the others stays. The GC's bookkeeping (mark stack, block map, cards) still grows from the platform during a collection
+- [ ] An app's agent costs ~26 MiB before it does anything: its TLS block (8.8 MiB), a 2 MiB stack, and a heap of ~15 MiB (~10 live) from instantiating every module
 - [ ] GC with more than one thread or CPU
 - [ ] `Number::toString` is exact but slow (bignum arithmetic per digit); switch to Ryu if it ever matters
 - [ ] `toString(radix)` of non-integers (traps), `toPrecision`/`toExponential`

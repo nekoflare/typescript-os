@@ -14,5 +14,10 @@ uint64_t jsos_ticks_at(double ms);
 uint64_t jsos_ticks_hz(void);
 // Usable RAM in bytes (boot.c sets it from the memory map).
 extern uint64_t jsos_usable_memory;
+// Bytes jsos_platform_alloc has left, and how many of them apps' agents
+// don't get (boot.c): an eighth of them, so that an app that wants
+// everything runs out (and ends: agent.c) before the system does.
+uint64_t jsos_memory_free(void);
+uint64_t jsos_memory_reserve(void);
 
 #endif

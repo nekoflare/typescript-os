@@ -60,6 +60,7 @@ jsval jsos_intrinsic_print(jsval v) {
 // ranges given back on a free list (address order, neighbours merged) that
 // allocation searches first (first fit).
 static uintptr_t heap_next, heap_end;
+static uint64_t free_bytes, reserve_bytes;
 
 // A free range; the header lives in the range itself (all are >= 4 KiB).
 typedef struct free_range {
@@ -81,7 +82,12 @@ static void heap_init(void) {
   if (!best_len) jsos_trap("no usable memory");
   heap_next = best_base + jsos_boot.hhdm;
   heap_end = heap_next + best_len;
+  free_bytes = best_len;
+  reserve_bytes = best_len / 8;
 }
+
+uint64_t jsos_memory_free(void) { return free_bytes; }
+uint64_t jsos_memory_reserve(void) { return reserve_bytes; }
 
 // Puts [p, p + bytes) on the free list, merged with free neighbours.
 static void release(uintptr_t p, size_t bytes) {
@@ -112,7 +118,8 @@ static void *alloc_locked(size_t bytes, size_t align);
 
 void *jsos_platform_alloc(size_t bytes, size_t align) {
   uint64_t flags = jsos_irq_save();
-  void *p = alloc_locked(bytes, align);
+  void *p = free_bytes < reserve_bytes + bytes && !jsos_agent_may_use_reserve() ? 0 : alloc_locked(bytes, align);
+  if (p) free_bytes -= bytes;
   jsos_irq_restore(flags);
   return p;
 }
@@ -140,6 +147,7 @@ static void *alloc_locked(size_t bytes, size_t align) {
 void jsos_platform_free(void *p, size_t bytes) {
   uint64_t flags = jsos_irq_save();
   release((uintptr_t)p, bytes);
+  free_bytes += bytes;
   jsos_irq_restore(flags);
 }
 

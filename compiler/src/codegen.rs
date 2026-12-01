@@ -138,7 +138,7 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("irqOwner", 2),
     ("irqDone", 1),
     ("irqWait", 1),
-    ("agentSpawn", 2),
+    ("agentSpawn", 3),
     ("agentAlive", 1),
     ("agentKill", 1),
     ("agentId", 0),
