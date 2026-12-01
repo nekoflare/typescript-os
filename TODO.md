@@ -161,8 +161,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Hardware: ACPI, PCI, USB
 
-- [ ] acpi-aml isn't on npm yet (0.1.0, ready: `npm publish` in `packages/acpi-aml/`); its tests are a hand-assembled DSDT only, no real machines' tables (acpidump's) with what they should come to
-- [ ] AML: the kernel gives acpi-aml no EmbeddedControl handler (laptops' EC regions and `_Qxx` query methods), nor SMBus/IPMI/GPIO/GenericSerialBus/PCC ones (an access throws: the method fails); Load (from a region) and Unload throw (LoadTable works)
+- [ ] acpi.js isn't on npm yet (0.1.0, ready: `npm publish` in `packages/acpi.js/`); its tests are a hand-assembled DSDT only, no real machines' tables (acpidump's) with what they should come to
+- [ ] AML: the kernel gives acpi.js no EmbeddedControl handler (laptops' EC regions and `_Qxx` query methods), nor SMBus/IPMI/GPIO/GenericSerialBus/PCC ones (an access throws: the method fails); Load (from a region) and Unload throw (LoadTable works)
 - [ ] AML: one thread, so Acquire always succeeds (mutexes only count), Wait on an Event that isn't signalled times out at once, and Sleep/Stall spin
 - [ ] AML: `_PRS`/`_SRS` aren't used (interrupt links stay as the firmware set them; `_CRS` and `_PRT` are read by `hw/enumerate.ts`); Notify values other than the power button's are only printed (no device check/eject, no thermal zones); no `_PRW` wake GPEs, `_TTS`, S1-S4, sleep button or RTC alarm handling (they're logged); hardware-reduced ACPI (the GED device, sleep control/status registers) has no events
 - [ ] AML: a load error skips the rest of the Scope/Device body it's in (uACPI aborts the table); method errors fail the evaluation (printed) and leave whatever it had done

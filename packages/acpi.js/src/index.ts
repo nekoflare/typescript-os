@@ -1,4 +1,4 @@
-// acpi-aml: an ACPI Machine Language interpreter, for any kernel that runs
+// acpi.js: an ACPI Machine Language interpreter, for any kernel that runs
 // JavaScript. What it needs of the machine is a Host (host.ts).
 //
 //   const aml = new Interpreter(host);

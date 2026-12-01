@@ -1,4 +1,4 @@
-// The ACPI namespace, through acpi-aml (packages/acpi-aml): the DSDT and
+// The ACPI namespace, through acpi.js (packages/acpi.js): the DSDT and
 // SSDTs loaded, then initialised (_REG, the _INIs), then \_PIC(1)
 // (interrupts go through the IOAPIC). Its host is the kernel's: timeNow,
 // the log, physical memory, port I/O on x86-64, and PCI's configuration
@@ -17,14 +17,14 @@ import {
   integer,
   sleepType as amlSleepType,
   walk,
-} from "acpi-aml";
-import type { AccessWidth, Host, Node, Obj, PciAddress, Table } from "acpi-aml";
+} from "acpi.js";
+import type { AccessWidth, Host, Node, Obj, PciAddress, Table } from "acpi.js";
 import { acpi } from "./acpi";
 import type { TableHeader } from "./acpi";
 import { Phys, inb, inl, inw, outb, outl, outw } from "./io";
 
-export { hardwareId } from "acpi-aml";
-export type { Node, Obj } from "acpi-aml";
+export { hardwareId } from "acpi.js";
+export type { Node, Obj } from "acpi.js";
 
 let interp: Interpreter | null = null;
 

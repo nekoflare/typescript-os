@@ -1,7 +1,7 @@
 // Building device.ts's tree from what the machine says it has:
 //
 // 1. The ACPI namespace: every present Device (and Processor) under \_SB,
-//    nested as it is there, with its _HID/_CIDs and its _CRS decoded (acpi-aml's decodeResources).
+//    nested as it is there, with its _HID/_CIDs and its _CRS decoded (acpi.js's decodeResources).
 // 2. PCI functions (pci.ts), each under its host bridge (the namespace's
 //    PNP0A03/PNP0A08 with that _SEG and _BBN) or the bridge in front of
 //    it. A namespace device whose _ADR names a function becomes that
@@ -15,8 +15,8 @@
 import { acpi } from "./acpi";
 import { aml, deviceStatus, evaluateNode, hardwareId } from "./aml";
 import type { Node } from "./aml";
-import { BUFFER, Buffer, DEVICE, INTEGER, Integer, PACKAGE, PROCESSOR, Package, REFERENCE, Ref, STRING, Str, decodeResources, u64ToNumber } from "acpi-aml";
-import type { Obj } from "acpi-aml";
+import { BUFFER, Buffer, DEVICE, INTEGER, Integer, PACKAGE, PROCESSOR, Package, REFERENCE, Ref, STRING, Str, decodeResources, u64ToNumber } from "acpi.js";
+import type { Obj } from "acpi.js";
 import { Device, addDevice, allDevices, bindDrivers, root } from "./device";
 import { fdt, fdtInterrupts, fdtRegs } from "./fdt";
 import type { Fdt, FdtNode } from "./fdt";

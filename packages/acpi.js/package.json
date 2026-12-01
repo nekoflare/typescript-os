@@ -1,8 +1,17 @@
 {
-  "name": "acpi-aml",
+  "name": "acpi.js",
   "version": "0.1.0",
   "description": "An ACPI Machine Language (AML) interpreter in TypeScript, for kernels that run JavaScript: no dependencies, no BigInt, the hardware through a host interface",
   "license": "MIT",
+  "author": "catflare",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nekoflare/typescript-os.git",
+    "directory": "packages/acpi.js"
+  },
+  "bugs": {
+    "url": "https://github.com/nekoflare/typescript-os/issues"
+  },
   "type": "module",
   "keywords": [
     "acpi",

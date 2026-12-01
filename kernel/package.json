@@ -14,7 +14,7 @@
     "@noble/curves": "^2.4.0",
     "@noble/hashes": "^2.4.0",
     "@stacksjs/ts-webp": "^0.1.7",
-    "acpi-aml": "file:../packages/acpi-aml",
+    "acpi.js": "file:../packages/acpi.js",
     "color-string": "^2.1.4",
     "fast-png": "^8.0.0",
     "ipaddr.js": "^2.5.0",

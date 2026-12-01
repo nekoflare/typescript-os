@@ -202,9 +202,9 @@ all: run-disk
 # This repository's own npm packages (../packages/), which package.json has
 # by file: (node_modules links to them), each built into its dist/ with the
 # kernel's tsc, as npm would have it published.
-PACKAGES_BUILT := ../packages/acpi-aml/dist/index.js
-../packages/acpi-aml/dist/index.js: $(shell find ../packages/acpi-aml/src -name '*.ts') ../packages/acpi-aml/tsconfig.json
-	node_modules/.bin/tsc -p ../packages/acpi-aml
+PACKAGES_BUILT := ../packages/acpi.js/dist/index.js
+../packages/acpi.js/dist/index.js: $(shell find ../packages/acpi.js/src -name '*.ts') ../packages/acpi.js/tsconfig.json
+	node_modules/.bin/tsc -p ../packages/acpi.js
 
 # From scratch: a deleted source's old .js would otherwise stay and still be
 # bundled (apps/minesweeper.js shadowed apps/minesweeper/index.js).

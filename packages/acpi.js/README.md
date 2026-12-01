@@ -1,4 +1,4 @@
-# acpi-aml
+# acpi.js
 
 An ACPI Machine Language (AML) interpreter, in TypeScript, for kernels that
 run JavaScript. It loads the DSDT and SSDTs, initialises the namespace as an
@@ -18,8 +18,8 @@ integers 32 bits wide when the DSDT is of revision 1.
 ## Use
 
 ```ts
-import { Interpreter, initialize, evaluate, sleepType, decodeResources, BUFFER } from "acpi-aml";
-import type { Buffer, Host } from "acpi-aml";
+import { Interpreter, initialize, evaluate, sleepType, decodeResources, BUFFER } from "acpi.js";
+import type { Buffer, Host } from "acpi.js";
 
 const host: Host = {
   now: () => performance.now(),
