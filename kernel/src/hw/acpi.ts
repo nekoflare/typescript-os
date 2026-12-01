@@ -2,7 +2,7 @@
 // to the tables the kernel uses: the MADT (interrupt controllers and how ISA
 // IRQs map onto them), MCFG (where PCI configuration space is), FADT (power
 // management and event registers, the DSDT) and HPET. The DSDT and SSDTs
-// are AML, which src/hw/aml/ runs.
+// are AML, which acpi-aml runs (src/hw/aml.ts).
 import { acpiRsdp } from "jsos:intrinsics";
 import { Phys, bit, hex } from "./io";
 

@@ -42,6 +42,7 @@ const options = {
     "process.env.NODE_ENV": '"production"',
   },
   mainFields: ["module", "main"],
+  preserveSymlinks: true,
   logLevel: "warning",
 };
 

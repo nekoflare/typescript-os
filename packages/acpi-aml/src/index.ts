@@ -1,0 +1,89 @@
+// acpi-aml: an ACPI Machine Language interpreter, for any kernel that runs
+// JavaScript. What it needs of the machine is a Host (host.ts).
+//
+//   const aml = new Interpreter(host);
+//   aml.load(dsdt);                        // then each SSDT
+//   initialize(aml);                       // _REG, _INI
+//   const s5 = sleepType(aml, 5);          // [SLP_TYPa, SLP_TYPb]
+//   const crs = evaluate(aml, "\\_SB.PCI0._CRS");
+//   if (crs?.type === BUFFER) decodeResources((crs as Buffer).data);
+
+export type { AccessWidth, Host, PciAddress, RegionHandler, Table } from "./host.js";
+export { AmlError, Interpreter, copy, describe, hardwareId } from "./interpreter.js";
+export type { NotifyHandler } from "./interpreter.js";
+export { deviceStatus, evaluate, evaluateNode, initialize, integer, sleepType } from "./namespace.js";
+export type { InitResult } from "./namespace.js";
+export {
+  ACCESS_ANY,
+  ACCESS_BUFFER,
+  ACCESS_BYTE,
+  ACCESS_DWORD,
+  ACCESS_QWORD,
+  ACCESS_WORD,
+  BUFFER,
+  BUFFER_FIELD,
+  Buffer,
+  BufferField,
+  DDB_HANDLE,
+  DEBUG,
+  DEVICE,
+  EVENT,
+  Event,
+  FIELD_BANK,
+  FIELD_INDEX,
+  FIELD_NORMAL,
+  FIELD_UNIT,
+  FieldUnit,
+  INTEGER,
+  Integer,
+  METHOD,
+  MUTEX,
+  Method,
+  Mutex,
+  Node,
+  PACKAGE,
+  POWER_RESOURCE,
+  PROCESSOR,
+  Package,
+  REFERENCE,
+  REF_ARG,
+  REF_BYTE,
+  REF_CHAR,
+  REF_DEBUG,
+  REF_ELEMENT,
+  REF_LOCAL,
+  REF_NAMED,
+  REF_SLOT,
+  REGION,
+  Ref,
+  Region,
+  SPACE_CMOS,
+  SPACE_EC,
+  SPACE_GPIO,
+  SPACE_GSB,
+  SPACE_IO,
+  SPACE_IPMI,
+  SPACE_MEMORY,
+  SPACE_PCC,
+  SPACE_PCI,
+  SPACE_PCI_BAR,
+  SPACE_SMBUS,
+  SPACE_TABLE,
+  STRING,
+  Scoped,
+  Slot,
+  Str,
+  THERMAL_ZONE,
+  UNINIT,
+  UNINITIALIZED,
+  UPDATE_ONES,
+  UPDATE_PRESERVE,
+  UPDATE_ZEROS,
+  typeName,
+  walk,
+} from "./objects.js";
+export type { NativeMethod, Obj } from "./objects.js";
+export { spaceName } from "./regions.js";
+export { decodeResources } from "./resources.js";
+export type { Irq, Polarity, Resource, Trigger } from "./resources.js";
+export { U64, num as u64ToNumber, u64 } from "./u64.js";

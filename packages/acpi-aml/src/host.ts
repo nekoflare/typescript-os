@@ -1,0 +1,68 @@
+// What the interpreter needs of the kernel it runs in: a clock, somewhere to
+// log, and the hardware that operation regions reach. Everything but now()
+// is optional; an address space whose functions are missing has no handler
+// (its fields can't be read or written, and _REG isn't run for it).
+import type { Region } from "./objects.js";
+
+/** The width of one access, in bits. */
+export type AccessWidth = 8 | 16 | 32;
+
+/** A PCI function: a PCI_Config region's, from the _ADR, _BBN and _SEG above it. */
+export type PciAddress = { segment: number; bus: number; device: number; fn: number };
+
+/** A table, as load() takes it and findTable() gives it. */
+export type Table = {
+  /** "DSDT", "SSDT", ... */
+  signature: string;
+  oemId: string;
+  oemTableId: string;
+  /** Where it is in physical memory: DataTableRegions read it there (through readMemory). */
+  address: number;
+  /** The whole table, header included. */
+  bytes: Uint8Array;
+};
+
+/** An address space the host handles itself (EmbeddedControl, SMBus, an OEM's, ...). */
+export interface RegionHandler {
+  /** `width` bits at `offset` into `region`, little-endian. */
+  read(region: Region, offset: number, width: AccessWidth): number;
+  write(region: Region, offset: number, width: AccessWidth, value: number): void;
+}
+
+export interface Host {
+  /** Milliseconds, monotonic: Sleep, Stall, Timer and the While loop's timeout use it. */
+  now(): number;
+  /** Load errors, methods that failed while initialising, Notify without a handler, stores to Debug. */
+  log?(message: string): void;
+  /** Sleep(ms). Without it, now() is spun on. */
+  sleep?(ms: number): void;
+  /** Stall(us). Without it, now() is spun on. */
+  stall?(us: number): void;
+
+  /**
+   * SystemMemory and DataTableRegion: called once for each region, before
+   * it's first used. `uncached` for SystemMemory (registers, mostly), not
+   * for a table.
+   */
+  mapMemory?(address: number, length: number, uncached: boolean): void;
+  readMemory?(address: number, width: AccessWidth): number;
+  writeMemory?(address: number, width: AccessWidth, value: number): void;
+
+  /** SystemIO, and SystemCMOS (through ports 0x70 and 0x71). Left out where there are no I/O ports. */
+  readIo?(port: number, width: AccessWidth): number;
+  writeIo?(port: number, width: AccessWidth, value: number): void;
+
+  /** PCI_Config: `offset` into the function's configuration space. */
+  readPciConfig?(address: PciAddress, offset: number, width: AccessWidth): number;
+  writePciConfig?(address: PciAddress, offset: number, width: AccessWidth, value: number): void;
+
+  /** Any other address space, by its number (EmbeddedControl is 3). Also overrides the ones above. */
+  regionHandlers?: { [space: number]: RegionHandler };
+
+  /**
+   * A table by its signature, OEM ID and OEM table ID ("" matches any), for
+   * LoadTable and DataTableRegion; null if there's none. Without it,
+   * LoadTable loads nothing and only tables already loaded are found.
+   */
+  findTable?(signature: string, oemId: string, oemTableId: string): Table | null;
+}

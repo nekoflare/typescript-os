@@ -1,0 +1,44 @@
+{
+  "name": "acpi-aml",
+  "version": "0.1.0",
+  "description": "An ACPI Machine Language (AML) interpreter in TypeScript, for kernels that run JavaScript: no dependencies, no BigInt, the hardware through a host interface",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "acpi",
+    "aml",
+    "dsdt",
+    "ssdt",
+    "interpreter",
+    "kernel",
+    "os",
+    "firmware"
+  ],
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test test/",
+    "prepublishOnly": "npm test"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

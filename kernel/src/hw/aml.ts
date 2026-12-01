@@ -1,0 +1,234 @@
+// The ACPI namespace, through acpi-aml (packages/acpi-aml): the DSDT and
+// SSDTs loaded, then initialised (_REG, the _INIs), then \_PIC(1)
+// (interrupts go through the IOAPIC). Its host is the kernel's: timeNow,
+// the log, physical memory, port I/O on x86-64, and PCI's configuration
+// space through ECAM where the MCFG has it (else, on x86-64, ports 0xCF8
+// and 0xCFC). Evaluating names afterwards: evaluate("\\_S5"), evaluateNode().
+import { mapPhys, physRead, physWrite, print, timeNow } from "jsos:intrinsics";
+import {
+  DEVICE,
+  Interpreter,
+  METHOD,
+  describe,
+  deviceStatus as amlDeviceStatus,
+  evaluate as amlEvaluate,
+  evaluateNode as amlEvaluateNode,
+  initialize,
+  integer,
+  sleepType as amlSleepType,
+  walk,
+} from "acpi-aml";
+import type { AccessWidth, Host, Node, Obj, PciAddress, Table } from "acpi-aml";
+import { acpi } from "./acpi";
+import type { TableHeader } from "./acpi";
+import { Phys, inb, inl, inw, outb, outl, outw } from "./io";
+
+export { hardwareId } from "acpi-aml";
+export type { Node, Obj } from "acpi-aml";
+
+let interp: Interpreter | null = null;
+
+export type AmlSummary = {
+  tables: string[];
+  bytes: number;
+  names: number;
+  methods: number;
+  devices: number;
+  initialised: number;
+  loadErrors: number;
+  initErrors: number;
+  ms: number;
+};
+let summary: AmlSummary | null = null;
+
+function tableBytes(h: TableHeader): Table {
+  const p = new Phys(h.address, h.length);
+  const bytes = new Uint8Array(h.length);
+  for (let i = 0; i < h.length; i++) bytes[i] = p.u8(i);
+  return { signature: h.signature, oemId: h.oem, oemTableId: h.oemTable, address: h.address, bytes };
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function portIn(port: number, width: AccessWidth): number {
+  return width === 8 ? inb(port) : width === 16 ? inw(port) : inl(port);
+}
+
+function portOut(port: number, width: AccessWidth, value: number): void {
+  if (width === 8) outb(port, value);
+  else if (width === 16) outw(port, value);
+  else outl(port, value);
+}
+
+const PCI_ADDRESS = 0xcf8;
+const PCI_DATA = 0xcfc;
+
+// A PCI function's configuration space at `off`: through ECAM if the MCFG
+// covers it, else configuration mechanism #1 (the first 256 bytes only;
+// x86's ports).
+function pciConfig(p: PciAddress, off: number, width: AccessWidth, value: number, write: boolean): number {
+  const a = acpi();
+  const range = a ? a.ecam.find((e) => e.segment === p.segment && p.bus >= e.startBus && p.bus <= e.endBus) : undefined;
+  if (range !== undefined) {
+    const addr = range.base + (p.bus - range.startBus) * 1048576 + p.device * 32768 + p.fn * 4096 + off;
+    mapPhys(addr - (addr % 4096), 4096, true);
+    if (write) physWrite(addr, width, value);
+    return write ? 0 : physRead(addr, width);
+  }
+  if (__JSOS_ARCH__ !== "x86_64" || p.segment !== 0 || off >= 256) {
+    throw new Error(`PCI config ${p.segment}:${p.bus}:${p.device}.${p.fn}+${off}: no ECAM for it`);
+  }
+  outl(PCI_ADDRESS, (0x80000000 | (p.bus << 16) | (p.device << 11) | (p.fn << 8) | (off & 0xfc)) >>> 0);
+  const port = PCI_DATA + (off & 3);
+  if (write) {
+    portOut(port, width, value);
+    return 0;
+  }
+  return portIn(port, width);
+}
+
+function kernelHost(findTable: Host["findTable"]): Host {
+  const host: Host = {
+    now: () => timeNow(),
+    log: (message) => print(`aml: ${message}`),
+    mapMemory: (address, length, uncached) => mapPhys(address, length, uncached),
+    readMemory: (address, width) => physRead(address, width),
+    writeMemory: (address, width, value) => physWrite(address, width, value),
+    readPciConfig: (p, offset, width) => pciConfig(p, offset, width, 0, false),
+    writePciConfig: (p, offset, width, value) => {
+      pciConfig(p, offset, width, value, true);
+    },
+    findTable,
+  };
+  if (__JSOS_ARCH__ === "x86_64") {
+    host.readIo = portIn;
+    host.writeIo = portOut;
+  }
+  return host;
+}
+
+/** The interpreter with the namespace loaded, or null (no ACPI, or not started yet). */
+export function aml(): Interpreter | null {
+  return interp;
+}
+
+export function amlSummary(): AmlSummary | null {
+  return summary;
+}
+
+/**
+ * Loads the DSDT and SSDTs and initialises the namespace. Lines for the
+ * boot log; nothing happens without a DSDT.
+ */
+export function startAml(): string[] {
+  if (interp !== null) return [];
+  const a = acpi();
+  if (a === null || a.fadt === null || a.fadt.dsdt === 0) return ["aml: no DSDT"];
+  const headers = a.tables.filter((t) => (t.signature === "DSDT" || t.signature === "SSDT") && t.checksumOk);
+  const dsdt = headers.find((t) => t.signature === "DSDT");
+  if (dsdt === undefined) return ["aml: the DSDT's checksum is wrong"];
+  // The DSDT first, then the SSDTs in the order the XSDT lists them.
+  const tables = [dsdt, ...headers.filter((t) => t.signature === "SSDT")].map(tableBytes);
+  return loadNamespace(tables, (sig, oem, oemTable) => {
+    const h = a.tables.find((t) => t.signature === sig && (oem === "" || t.oem === oem) && (oemTable === "" || t.oemTable === oemTable));
+    return h === undefined ? null : tableBytes(h);
+  });
+}
+
+/** Loads definition blocks (the DSDT first) into a new namespace and initialises it. */
+export function loadNamespace(tables: Table[], findTable: Host["findTable"]): string[] {
+  const t0 = timeNow();
+  const it = new Interpreter(kernelHost(findTable));
+  interp = it;
+  const s: AmlSummary = { tables: [], bytes: 0, names: 0, methods: 0, devices: 0, initialised: 0, loadErrors: 0, initErrors: 0, ms: 0 };
+  for (const t of tables) {
+    try {
+      it.load(t);
+    } catch (e) {
+      it.log(`loading ${t.signature} failed: ${errorText(e)}`);
+      s.loadErrors++;
+    }
+    s.tables.push(t.signature);
+    s.bytes += t.bytes.length;
+  }
+  s.loadErrors += it.loadErrors;
+  const init = initialize(it);
+  s.initialised = init.initialized;
+  s.initErrors = init.errors;
+  const pic = it.find("\\_PIC");
+  if (pic !== null && amlEvaluateNode(it, pic, [integer(1)]) === null) s.initErrors++;
+  walk(it.root, (n) => {
+    s.names++;
+    if (n.obj.type === METHOD) s.methods++;
+    if (n.obj.type === DEVICE) s.devices++;
+    return true;
+  });
+  s.ms = timeNow() - t0;
+  summary = s;
+  return describeAml(s);
+}
+
+/** For the boot log (timed: for the terminal, where it may vary). */
+export function describeAml(s: AmlSummary, timed = false): string[] {
+  const errors = s.loadErrors + s.initErrors;
+  const s5 = sleepType(5);
+  return [
+    `aml: ${s.tables.join(" + ")} (${s.bytes} bytes of AML)${timed ? ` in ${Math.round(s.ms * 10) / 10} ms` : ""}: ${s.names} names, ${s.methods} methods, ${s.devices} devices, ${s.initialised} _INI run${s5 ? `, S5 sleep type ${s5[0]}/${s5[1]}` : ", no S5"}${errors ? `, ${errors} errors` : ""}`,
+  ];
+}
+
+/** A device's _STA: present (bit 0), enabled (1), shown (2), functioning (3); 0xF without one. */
+export function deviceStatus(n: Node): number {
+  return interp === null ? 0x0f : amlDeviceStatus(interp, n);
+}
+
+/** Evaluates `path` (a method is called with `args`): its value, or null if it isn't there or failed. */
+export function evaluate(path: string, args: Obj[] = [], scope: Node | null = null): Obj | null {
+  const it = interp;
+  return it === null ? null : amlEvaluate(it, path, args, scope ?? it.root);
+}
+
+export function evaluateNode(n: Node, args: Obj[] = []): Obj | null {
+  return interp === null ? null : amlEvaluateNode(interp, n, args);
+}
+
+/** An integer argument for evaluate(). */
+export function amlInt(n: number): Obj {
+  return integer(n);
+}
+
+/** \_Sx's SLP_TYPa and SLP_TYPb, or null if the state isn't supported. */
+export function sleepType(state: number): [number, number] | null {
+  return interp === null ? null : amlSleepType(interp, state);
+}
+
+/** How fast the interpreter has run so far: opcodes, over the time spent in AML. */
+export function opsLine(): string {
+  const it = interp;
+  if (it === null) return "aml: no namespace";
+  const ms = it.busyMs;
+  const rate = ms > 0 ? Math.round((it.ops * 1000) / ms) : 0;
+  return `aml: ${it.ops} ops in ${Math.round(ms * 10) / 10} ms, ${rate} ops/s`;
+}
+
+/** The namespace as indented lines, `path`'s subtree only, `depth` levels at most. */
+export function namespaceLines(path: string, depth: number): string[] {
+  const it = interp;
+  if (it === null) return ["aml: no namespace"];
+  const top = it.find(path);
+  if (top === null) return [`aml: ${path}: no such name`];
+  const out: string[] = [];
+  walk(top, (n, d) => {
+    let pad = "";
+    for (let i = 0; i < d; i++) pad += "  ";
+    out.push(`${pad}${d === 0 ? n.path() : n.name} ${describe(n.obj)}`);
+    return d < depth;
+  });
+  return out;
+}
+
+export function describeValue(o: Obj): string {
+  return describe(o);
+}

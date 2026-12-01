@@ -199,9 +199,16 @@ CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 .SECONDARY:
 all: run-disk
 
+# This repository's own npm packages (../packages/), which package.json has
+# by file: (node_modules links to them), each built into its dist/ with the
+# kernel's tsc, as npm would have it published.
+PACKAGES_BUILT := ../packages/acpi-aml/dist/index.js
+../packages/acpi-aml/dist/index.js: $(shell find ../packages/acpi-aml/src -name '*.ts') ../packages/acpi-aml/tsconfig.json
+	node_modules/.bin/tsc -p ../packages/acpi-aml
+
 # From scratch: a deleted source's old .js would otherwise stay and still be
 # bundled (apps/minesweeper.js shadowed apps/minesweeper/index.js).
-build/js/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json
+build/js/main.js: $(shell find src -name '*.ts' -o -name '*.tsx') tsconfig.json $(PACKAGES_BUILT)
 	rm -rf build/js
 	node_modules/.bin/tsc -p .
 
@@ -218,7 +225,9 @@ $(JSOSC): FORCE
 # __JSOS_PACKAGES__ is the list of npm packages in the kernel (the Packages
 # app): a first bundle's metafile says what went in (tools/packages.mjs).
 # __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch.
-ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral \
+# `--preserve-symlinks`: the packages of ../packages/ are links in
+# node_modules, and npm packages there like any other (tools/packages.mjs).
+ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral --preserve-symlinks \
 	--external:jsos:intrinsics --inject:build/js/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' \
 	--define:process.env.NODE_ENV='"production"' --main-fields=module,main --log-level=warning
 

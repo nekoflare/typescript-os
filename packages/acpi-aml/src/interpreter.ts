@@ -8,8 +8,12 @@
 // Stores follow NT (as uACPI does): a named Integer, String or Buffer keeps
 // its type and takes the source's bytes; a local, an argument or a package
 // element is overwritten, unless it holds a reference, which is stored
-// through. Integers are 32 bits wide in tables of revision 1, 64 otherwise.
-import { print, timeNow } from "jsos:intrinsics";
+// through. Integers are 32 bits wide if the DSDT is of revision 1, 64
+// otherwise.
+//
+// What it needs of the machine is the host's (host.ts): the time, a log,
+// and what operation regions reach.
+import type { Host, Table } from "./host.js";
 import {
   BUFFER,
   BUFFER_FIELD,
@@ -57,12 +61,12 @@ import {
   UNINIT,
   UNINITIALIZED,
   typeName,
-} from "./objects";
-import type { NativeMethod, Obj } from "./objects";
-import { readBufferField, readField, writeBufferField, writeField } from "./regions";
-import type { RegionHost } from "./regions";
-import * as U from "./u64";
-import { U64 } from "./u64";
+} from "./objects.js";
+import type { NativeMethod, Obj } from "./objects.js";
+import { readBufferField, readField, writeBufferField, writeField } from "./regions.js";
+import type { RegionHost } from "./regions.js";
+import * as U from "./u64.js";
+import { U64 } from "./u64.js";
 
 const NEXT = 0;
 const BREAK = 1;
@@ -81,9 +85,6 @@ function nameText(n: Name): string {
   for (let i = 0; i < n.up; i++) s += "^";
   return s + n.segs.join(".");
 }
-
-/** A table's bytes, as given to load(). */
-export type Table = { signature: string; oemId: string; oemTableId: string; address: number; bytes: Uint8Array };
 
 // Most methods use a few of their locals and arguments: the slots are made
 // when first used.
@@ -133,18 +134,21 @@ function hex2(b: number): string {
   return (b < 16 ? "0" : "") + b.toString(16).toUpperCase();
 }
 
+/** What's done with Notify(node, value): the OS's handler for the device. */
 export type NotifyHandler = (node: Node, value: number) => void;
 
 export class Interpreter implements RegionHost {
   readonly root = new Node("\\", null);
-  /** 64-bit integers (tables of revision 2 and up; the DSDT's decides). */
+  /** 64-bit integers: loading a DSDT sets it (revision 2 and up). */
   wide = true;
+  /** The tables loaded, in order. */
   tables: Table[] = [];
-  notify: NotifyHandler = (node, value) => print(`aml: Notify(${node.path()}, ${hex(value)}) with no handler`);
+  /** Notify's handler. Without one, the host logs it. */
+  notify: NotifyHandler = (node, value) => this.log(`Notify(${node.path()}, ${hex(value)}) with no handler`);
   /** Errors while loading tables (the rest of the table loaded). */
   loadErrors = 0;
-  /** What Debug got, a line each (printed too). */
-  debugLog: (line: string) => void = (line) => print(`aml: Debug = ${line}`);
+  /** What's stored to Debug, a line each. Without a handler, the host logs it. */
+  debugLog: (line: string) => void = (line) => this.log(`Debug = ${line}`);
   /** Opcodes run (each term and control statement), and the time spent running them (ms, Sleep and Stall left out). */
   ops = 0;
   busyMs = 0;
@@ -160,7 +164,7 @@ export class Interpreter implements RegionHost {
   private depth = 0;
   private readonly osi: string[] = [];
 
-  constructor() {
+  constructor(readonly host: Host) {
     for (const s of ["_GPE", "_PR_", "_SB_", "_SI_", "_TZ_"]) this.root.add(s).obj = new Scoped(DEVICE);
     this.root.add("_GL_").obj = new Mutex(0);
     this.root.add("_OS_").obj = new Str("Microsoft Windows NT");
@@ -175,7 +179,17 @@ export class Interpreter implements RegionHost {
     });
   }
 
-  /** Puts a method written in TypeScript at `scope.name`. */
+  private spin(ms: number): void {
+    const until = this.host.now() + ms;
+    while (this.host.now() < until) {}
+  }
+
+  /** Logs through the host, if it has a log. */
+  log(message: string): void {
+    if (this.host.log !== undefined) this.host.log(message);
+  }
+
+  /** Puts a method written in JavaScript at `scope.name` (replacing what's there). */
   native(scope: Node, name: string, argCount: number, fn: NativeMethod): void {
     const m = new Method(argCount, false, 0);
     m.native = fn;
@@ -357,8 +371,15 @@ export class Interpreter implements RegionHost {
 
   // Loading.
 
-  /** Runs a definition block's top level (DSDT, SSDT): what it declares joins the namespace. */
+  /**
+   * Runs a definition block's top level (DSDT, SSDT): what it declares joins
+   * the namespace. The DSDT goes first: its revision decides how wide
+   * integers are. An error skips the rest of the scope it's in (logged, and
+   * counted in loadErrors); load() throws only if the table can't be read.
+   */
   load(t: Table): void {
+    if (t.bytes.length < 36) fail(`${t.signature}: ${t.bytes.length} bytes is too short for a table`);
+    if (t.signature === "DSDT") this.wide = t.bytes[8] >= 2;
     this.tables.push(t);
     const code = this.code;
     const pc = this.pc;
@@ -367,11 +388,11 @@ export class Interpreter implements RegionHost {
     this.pc = 36;
     this.frame = new Frame(this.root, null);
     // The outermost load or call times itself.
-    if (this.running++ === 0) this.runStart = timeNow();
+    if (this.running++ === 0) this.runStart = this.host.now();
     try {
       this.body(this.root, this.codeEnd);
     } finally {
-      if (--this.running === 0) this.busyMs += timeNow() - this.runStart;
+      if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
       this.setCode(code);
       this.pc = pc;
       this.frame = frame;
@@ -399,7 +420,7 @@ export class Interpreter implements RegionHost {
             if (this.list(end, true) !== NEXT) fail("Return, Break or Continue at load time");
           } catch (e) {
             this.loadErrors++;
-            print(`aml: load error in ${scope.path()} at ${start}: ${e instanceof Error ? e.message : e}`);
+            this.log(`load error in ${scope.path()} at ${start}: ${e instanceof Error ? e.message : e}`);
             this.pc = end;
           }
         }
@@ -429,7 +450,7 @@ export class Interpreter implements RegionHost {
     this.frame = f;
     m.active++;
     this.depth++;
-    if (this.running++ === 0) this.runStart = timeNow();
+    if (this.running++ === 0) this.runStart = this.host.now();
     if (m.serialized) {
       if (m.mutex === null) m.mutex = new Mutex(m.syncLevel);
       m.mutex.depth++;
@@ -441,7 +462,7 @@ export class Interpreter implements RegionHost {
       if (m.mutex !== null && m.serialized) m.mutex.depth--;
       m.active--;
       this.depth--;
-      if (--this.running === 0) this.busyMs += timeNow() - this.runStart;
+      if (--this.running === 0) this.busyMs += this.host.now() - this.runStart;
       const created = f.created;
       if (created !== null) for (let i = created.length - 1; i >= 0; i--) created[i].remove();
       if (this.code !== code) this.setCode(code);
@@ -484,14 +505,14 @@ export class Interpreter implements RegionHost {
           this.pc++;
           const loopEnd = this.pkgEnd();
           const predicate = this.pc;
-          const start = timeNow();
+          const start = this.host.now();
           for (;;) {
             this.pc = predicate;
             if (U.isZero(this.int(this.term()))) break;
             const s = this.list(loopEnd);
             if (s === BREAK) break;
             if (s === RETURN) return s;
-            if (timeNow() - start > LOOP_TIMEOUT_MS) fail("a While loop ran for 30 seconds");
+            if (this.host.now() - start > LOOP_TIMEOUT_MS) fail("a While loop ran for 30 seconds");
           }
           this.pc = loopEnd;
           break;
@@ -828,7 +849,7 @@ export class Interpreter implements RegionHost {
         this.term();
         this.term();
         this.term();
-        const t = this.tableSource ? this.tableSource(sig, oem, oemTable) : null;
+        const t = this.host.findTable !== undefined ? this.host.findTable(sig, oem, oemTable) : null;
         if (t === null) return this.integer(U.ZERO);
         const saved = this.frame;
         this.frame = new Frame(this.root, null);
@@ -844,15 +865,15 @@ export class Interpreter implements RegionHost {
         fail(op === 0x20 ? "Load from a region isn't supported" : "Unload isn't supported");
       case 0x21: {
         const us = U.num(this.int(this.term()));
-        const until = timeNow() + us / 1000;
-        while (timeNow() < until) {}
+        if (this.host.stall !== undefined) this.host.stall(us);
+        else this.spin(us / 1000);
         this.busyMs -= us / 1000;
         return UNINITIALIZED;
       }
       case 0x22: {
         const ms = U.num(this.int(this.term()));
-        const until = timeNow() + ms;
-        while (timeNow() < until) {}
+        if (this.host.sleep !== undefined) this.host.sleep(ms);
+        else this.spin(ms);
         this.busyMs -= ms;
         return UNINITIALIZED;
       }
@@ -922,7 +943,7 @@ export class Interpreter implements RegionHost {
         fail(`Fatal (${hex(type)}, ${hex(code)}, 0x${U.hexDigits(arg)})`);
       }
       case 0x33:
-        return this.integer(U.u64(Math.floor(timeNow() * 10000)));
+        return this.integer(U.u64(Math.floor(this.host.now() * 10000)));
       case 0x80: {
         const n = this.name();
         const space = this.byte();
@@ -939,7 +960,7 @@ export class Interpreter implements RegionHost {
         const oem = this.stringOf(this.term());
         const oemTable = this.stringOf(this.term());
         const t = this.tables.find((x) => x.signature === sig && (oem === "" || x.oemId === oem) && (oemTable === "" || x.oemTableId === oemTable));
-        const found = t ?? (this.tableSource ? this.tableSource(sig, oem, oemTable) : null);
+        const found = t ?? (this.host.findTable !== undefined ? this.host.findTable(sig, oem, oemTable) : null);
         if (found === null || found === undefined) fail(`DataTableRegion: no ${sig} table`);
         const node = this.create(n, UNINITIALIZED);
         node.obj = new Region(SPACE_TABLE, U.u64(found.address), found.bytes.length, node);
@@ -977,9 +998,6 @@ export class Interpreter implements RegionHost {
     this.pc = start;
     fail(`unknown opcode 5B ${hex2(op)} at ${start}`);
   }
-
-  /** Finds a table for LoadTable and DataTableRegion (index.ts sets it). */
-  tableSource: ((sig: string, oem: string, oemTable: string) => Table | null) | null = null;
 
   // A name as a term: a method call (with its arguments), or the object's value.
   private nameTerm(): Obj {

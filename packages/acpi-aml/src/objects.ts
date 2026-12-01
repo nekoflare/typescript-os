@@ -1,6 +1,7 @@
 // AML's objects and the ACPI namespace they live in. Types are numbered as
 // ObjectType returns them (ACPI 6.5, 19.6.97); references are internal.
-import type { U64 } from "./u64";
+import type { PciAddress } from "./host.js";
+import type { U64 } from "./u64.js";
 
 export const UNINIT = 0;
 export const INTEGER = 1;
@@ -47,9 +48,9 @@ export function typeName(type: number): string {
 
 /**
  * Anything AML can hold: in the namespace, a local, an argument, a package
- * element. The classes below don't extend a base class: constructing a
- * derived class takes jsosc's generic path (super_construct), several times
- * slower, and the interpreter makes a lot of them.
+ * element. The classes below don't extend a base class: in some engines
+ * (jsosc's, for one) constructing a derived class is several times slower,
+ * and the interpreter makes a lot of them.
  */
 export interface Obj {
   readonly type: number;
@@ -140,8 +141,8 @@ export const SPACE_TABLE = 0x100; // DataTableRegion (memory, but read-only)
 export class Region implements Obj {
   readonly type: number = REGION;
   /** PCI_Config regions: the function's address, worked out on first use. */
-  pci: { segment: number; bus: number; device: number; fn: number } | null = null;
-  /** SystemMemory: mapped for physRead/physWrite yet. */
+  pci: PciAddress | null = null;
+  /** SystemMemory, DataTableRegion: the host's mapMemory has been called for it. */
   mapped = false;
   constructor(
     readonly space: number,

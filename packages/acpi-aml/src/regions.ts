@@ -2,12 +2,11 @@
 // A field is a run of bits in a region, read and written in units of its
 // access width (aligned to it); bits of a unit outside the field are kept
 // (Preserve) or written as ones or zeros. IndexFields go through an index
-// and a data register, BankFields select their bank first. Address spaces:
-// SystemMemory, SystemIO, PCI_Config (ECAM, or ports 0xCF8/0xCFC), CMOS and
-// DataTableRegion; the others (EmbeddedControl, SMBus, ...) have no handler.
-import { mapPhys, physRead, physWrite } from "jsos:intrinsics";
-import { acpi } from "../acpi";
-import { inb, inl, inw, outb, outl, outw } from "../io";
+// and a data register, BankFields select their bank first. The accesses
+// themselves are the host's (host.ts): SystemMemory, SystemIO, PCI_Config,
+// SystemCMOS (through SystemIO's ports) and DataTableRegion, and whatever
+// spaces it has handlers for.
+import type { AccessWidth, Host, PciAddress } from "./host.js";
 import {
   ACCESS_BUFFER,
   ACCESS_BYTE,
@@ -23,12 +22,13 @@ import {
   SPACE_TABLE,
   UPDATE_ONES,
   UPDATE_PRESERVE,
-} from "./objects";
-import type { BufferField, FieldUnit, Node, Region } from "./objects";
-import { num } from "./u64";
+} from "./objects.js";
+import type { BufferField, FieldUnit, Node, Region } from "./objects.js";
+import { num } from "./u64.js";
 
-/** What field access needs from the interpreter: integers from the namespace (_ADR, _BBN, ...). */
+/** What field access needs from the interpreter: the host, and integers from the namespace (_ADR, _BBN, ...). */
 export type RegionHost = {
+  readonly host: Host;
   /** Evaluates `name` under `node` as an integer; null if it isn't there. */
   evalInt(node: Node, name: string): number | null;
   /** Whether a device's _HID or _CID is one of `ids` (PNP0A03, ...). */
@@ -37,16 +37,27 @@ export type RegionHost = {
 
 const SPACE_NAMES = ["SystemMemory", "SystemIO", "PCI_Config", "EmbeddedControl", "SMBus", "SystemCMOS", "PciBarTarget", "IPMI", "GeneralPurposeIO", "GenericSerialBus", "PCC"];
 
+/** An address space's name: "SystemMemory", "EmbeddedControl", ... */
 export function spaceName(space: number): string {
   if (space === SPACE_TABLE) return "DataTable";
   return SPACE_NAMES[space] ?? (space >= 0x80 ? "OEM " + space : "space " + space);
 }
 
-/** Whether accesses to `space` work (and _REG may be told so). SystemIO and
- * CMOS (ports 0x70/0x71) are x86's. */
-export function spaceSupported(space: number): boolean {
-  if (space === SPACE_IO || space === SPACE_CMOS) return __JSOS_ARCH__ === "x86_64";
-  return space === SPACE_MEMORY || space === SPACE_PCI || space === SPACE_TABLE;
+/** Whether `host` can reach `space` (and _REG may say so). */
+export function spaceSupported(host: Host, space: number): boolean {
+  if (host.regionHandlers !== undefined && host.regionHandlers[space] !== undefined) return true;
+  switch (space) {
+    case SPACE_MEMORY:
+      return host.readMemory !== undefined && host.writeMemory !== undefined;
+    case SPACE_TABLE:
+      return host.readMemory !== undefined;
+    case SPACE_IO:
+    case SPACE_CMOS:
+      return host.readIo !== undefined && host.writeIo !== undefined;
+    case SPACE_PCI:
+      return host.readPciConfig !== undefined && host.writePciConfig !== undefined;
+  }
+  return false;
 }
 
 const ROOT_BRIDGES = ["PNP0A03", "PNP0A08"];
@@ -54,93 +65,84 @@ const ROOT_BRIDGES = ["PNP0A03", "PNP0A08"];
 // Which PCI function a PCI_Config region belongs to: the device it's in
 // (_ADR: device << 16 | function), and the bus and segment of the root
 // bridge above it (_BBN, _SEG; 0 without them).
-function pciAddress(r: Region, host: RegionHost): { segment: number; bus: number; device: number; fn: number } {
+function pciAddress(r: Region, rh: RegionHost): PciAddress {
   if (r.pci !== null) return r.pci;
   let dev: Node | null = r.node.parent;
-  while (dev !== null && host.evalInt(dev, "_ADR") === null && !host.isDevice(dev, ROOT_BRIDGES)) dev = dev.parent;
-  const adr = dev !== null && !host.isDevice(dev, ROOT_BRIDGES) ? (host.evalInt(dev, "_ADR") ?? 0) : 0;
+  while (dev !== null && rh.evalInt(dev, "_ADR") === null && !rh.isDevice(dev, ROOT_BRIDGES)) dev = dev.parent;
+  const adr = dev !== null && !rh.isDevice(dev, ROOT_BRIDGES) ? (rh.evalInt(dev, "_ADR") ?? 0) : 0;
   let bridge: Node | null = dev;
-  while (bridge !== null && !host.isDevice(bridge, ROOT_BRIDGES)) bridge = bridge.parent;
-  const bus = bridge !== null ? (host.evalInt(bridge, "_BBN") ?? 0) : 0;
-  const segment = bridge !== null ? (host.evalInt(bridge, "_SEG") ?? 0) : 0;
+  while (bridge !== null && !rh.isDevice(bridge, ROOT_BRIDGES)) bridge = bridge.parent;
+  const bus = bridge !== null ? (rh.evalInt(bridge, "_BBN") ?? 0) : 0;
+  const segment = bridge !== null ? (rh.evalInt(bridge, "_SEG") ?? 0) : 0;
   r.pci = { segment, bus: bus & 0xff, device: (adr >>> 16) & 0x1f, fn: adr & 7 };
   return r.pci;
 }
 
-const PCI_ADDRESS = 0xcf8;
-const PCI_DATA = 0xcfc;
-
-// A PCI function's configuration space at `off`: through ECAM if the MCFG
-// covers it, else configuration mechanism #1 (the first 256 bytes only;
-// x86's ports).
-function pciConfig(p: { segment: number; bus: number; device: number; fn: number }, off: number, bytes: number, value: number, write: boolean): number {
-  const a = acpi();
-  const range = a ? a.ecam.find((e) => e.segment === p.segment && p.bus >= e.startBus && p.bus <= e.endBus) : undefined;
-  if (range !== undefined) {
-    const addr = range.base + (p.bus - range.startBus) * 1048576 + p.device * 32768 + p.fn * 4096 + off;
-    mapPhys(addr - (addr % 4096), 4096, true);
-    if (write) physWrite(addr, (bytes * 8) as 8 | 16 | 32, value);
-    return write ? 0 : physRead(addr, (bytes * 8) as 8 | 16 | 32);
-  }
-  if (__JSOS_ARCH__ !== "x86_64" || p.segment !== 0 || off >= 256) {
-    throw new Error(`PCI config ${p.segment}:${p.bus}:${p.device}.${p.fn}+${off}: no ECAM for it`);
-  }
-  outl(PCI_ADDRESS, (0x80000000 | (p.bus << 16) | (p.device << 11) | (p.fn << 8) | (off & 0xfc)) >>> 0);
-  const port = PCI_DATA + (off & 3);
-  if (write) {
-    if (bytes === 1) outb(port, value);
-    else if (bytes === 2) outw(port, value);
-    else outl(port, value);
-    return 0;
-  }
-  return bytes === 1 ? inb(port) : bytes === 2 ? inw(port) : inl(port);
+function noHandler(r: Region): never {
+  throw new Error(`no handler for ${spaceName(r.space)} (${r.node.path()})`);
 }
 
 // One access of 1, 2 or 4 bytes at `off` into the region.
-function regionAccess(r: Region, off: number, bytes: number, value: number, write: boolean, host: RegionHost): number {
+function regionAccess(r: Region, off: number, bytes: number, value: number, write: boolean, rh: RegionHost): number {
   if (off + bytes > r.length) throw new Error(`access at ${off} (${bytes} bytes) is past the end of ${r.node.path()} (${r.length} bytes)`);
-  const width = (bytes * 8) as 8 | 16 | 32;
+  const width = (bytes * 8) as AccessWidth;
+  const host = rh.host;
+  const handler = host.regionHandlers !== undefined ? host.regionHandlers[r.space] : undefined;
+  if (handler !== undefined) {
+    if (write) {
+      handler.write(r, num(r.offset) + off, width, value);
+      return 0;
+    }
+    return handler.read(r, num(r.offset) + off, width);
+  }
   switch (r.space) {
     case SPACE_MEMORY:
     case SPACE_TABLE: {
       const base = num(r.offset);
+      if (write && r.space === SPACE_TABLE) throw new Error("DataTableRegions are read-only");
+      if (host.readMemory === undefined) noHandler(r);
       if (!r.mapped) {
-        mapPhys(base, r.length, r.space === SPACE_MEMORY);
+        if (host.mapMemory !== undefined) host.mapMemory(base, r.length, r.space === SPACE_MEMORY);
         r.mapped = true;
       }
       if (write) {
-        if (r.space === SPACE_TABLE) throw new Error("DataTableRegions are read-only");
-        physWrite(base + off, width, value);
+        if (host.writeMemory === undefined) noHandler(r);
+        host.writeMemory(base + off, width, value);
         return 0;
       }
-      return physRead(base + off, width);
+      return host.readMemory(base + off, width);
     }
     case SPACE_IO: {
-      if (__JSOS_ARCH__ !== "x86_64") break;
+      if (host.readIo === undefined || host.writeIo === undefined) noHandler(r);
       const port = num(r.offset) + off;
       if (write) {
-        if (bytes === 1) outb(port, value);
-        else if (bytes === 2) outw(port, value);
-        else outl(port, value);
+        host.writeIo(port, width, value);
         return 0;
       }
-      return bytes === 1 ? inb(port) : bytes === 2 ? inw(port) : inl(port);
+      return host.readIo(port, width);
     }
-    case SPACE_PCI:
-      return pciConfig(pciAddress(r, host), num(r.offset) + off, bytes, value, write);
+    case SPACE_PCI: {
+      if (host.readPciConfig === undefined || host.writePciConfig === undefined) noHandler(r);
+      const p = pciAddress(r, rh);
+      if (write) {
+        host.writePciConfig(p, num(r.offset) + off, width, value);
+        return 0;
+      }
+      return host.readPciConfig(p, num(r.offset) + off, width);
+    }
     case SPACE_CMOS: {
-      if (__JSOS_ARCH__ !== "x86_64") break;
+      if (host.readIo === undefined || host.writeIo === undefined) noHandler(r);
       // A byte at a time: the RTC's index and data ports.
       let v = 0;
       for (let i = 0; i < bytes; i++) {
-        outb(0x70, (num(r.offset) + off + i) & 0x7f);
-        if (write) outb(0x71, (value >>> (8 * i)) & 0xff);
-        else v |= inb(0x71) << (8 * i);
+        host.writeIo(0x70, 8, (num(r.offset) + off + i) & 0x7f);
+        if (write) host.writeIo(0x71, 8, (value >>> (8 * i)) & 0xff);
+        else v |= host.readIo(0x71, 8) << (8 * i);
       }
       return v >>> 0;
     }
   }
-  throw new Error(`no handler for ${spaceName(r.space)} (${r.node.path()})`);
+  noHandler(r);
 }
 
 function widthOf(f: FieldUnit): number {

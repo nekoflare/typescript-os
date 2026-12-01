@@ -1,10 +1,32 @@
 // ACPI resource templates (ACPI 6.5, 6.4): the buffers _CRS returns, decoded
-// into resource.ts's Resources. Small descriptors (IRQ, DMA, I/O, fixed
+// into Resources. Small descriptors (IRQ, DMA, I/O, fixed
 // I/O, fixed DMA) and large ones (24- and 32-bit memory, fixed memory,
 // Word/DWord/QWord/Extended address spaces, Extended Interrupt). Generic
 // registers, GPIO and serial bus connections, vendor data and _PRS's
 // dependent-function groups are skipped.
-import type { Resource } from "../resource";
+
+export type Trigger = "edge" | "level";
+export type Polarity = "high" | "low";
+
+/**
+ * An interrupt: an ISA IRQ (an IRQ descriptor; the MADT's overrides may
+ * move it to another GSI), or a global system interrupt (Extended Interrupt).
+ */
+export type Irq =
+  | { type: "isa"; irq: number; trigger: Trigger; polarity: Polarity; shared: boolean }
+  | { type: "gsi"; gsi: number; trigger: Trigger; polarity: Polarity; shared: boolean };
+
+/**
+ * One resource. Addresses and sizes are numbers (exact below 2^53). A
+ * `window` range is a bridge's: what it forwards to the devices behind it,
+ * not registers of its own.
+ */
+export type Resource =
+  | { kind: "mem"; base: number; size: number; prefetchable: boolean; window: boolean }
+  | { kind: "io"; base: number; size: number; window: boolean }
+  | { kind: "bus"; base: number; size: number }
+  | { kind: "irq"; irq: Irq }
+  | { kind: "dma"; channel: number };
 
 const TWO_32 = 4294967296;
 

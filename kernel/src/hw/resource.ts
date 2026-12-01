@@ -1,6 +1,6 @@
 // What a device occupies, whichever firmware described it: register ranges
-// in memory or I/O space, interrupts, DMA channels. ACPI's _CRS (aml/
-// resources.ts), a device tree's reg/interrupts (fdt.ts) and PCI's BARs
+// in memory or I/O space, interrupts, DMA channels. ACPI's _CRS (acpi-aml's
+// decodeResources), a device tree's reg/interrupts (fdt.ts) and PCI's BARs
 // and interrupt pins (pci.ts, through _PRT) all become these, so drivers
 // (device.ts) ask for "my first I/O range" or "my interrupt" without caring
 // which.

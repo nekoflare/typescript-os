@@ -405,7 +405,7 @@ script: deleted: true
 wm: close Users
 wm: open Packages
 script: packages pie: true
-script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves, @noble/hashes, @stacksjs/ts-webp, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, color-name, color-string, csstype, entities, esbuild, fast-png, fflate, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, micro-rsa-dsa-dh, omggif, parse5, react, react-reconciler, restructure, scheduler, typescript, zustand
+script: packages window lists @esbuild/linux-x64, @noble/ciphers, @noble/curves, @noble/hashes, @stacksjs/ts-webp, @types/react, @types/react-reconciler, @typescript/typescript-linux-x64, acpi-aml, color-name, color-string, csstype, entities, esbuild, fast-png, fflate, iobuffer, ipaddr.js, jpeg-js, js-chess-engine, micro-rsa-dsa-dh, omggif, parse5, react, react-reconciler, restructure, scheduler, typescript, zustand
 wm: open System Properties
 script: device manager lists cdrom, disk, display, hdc, keyboard, mouse, network, ports, processor, sound, system, usb
 wm: open modal dialog Computer Properties over System Properties
