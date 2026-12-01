@@ -73,6 +73,10 @@ export const READY = 28;
 /** From who started it, once: what the root filesystem is on, as `root=` says it (null: nothing, it's in memory). The disks there are were told of. */
 export const BOOT = 29;
 
+/** The network, for filesystems that are on it: to agent 0, what the POSIX kernel says to it (posix/protocol.ts's ToNet), and from it, its FromNet. */
+export const NET = 30;
+export const NET_NEWS = 31;
+
 export type DiskInfo = {
   name: string;
   sectorSize: number;

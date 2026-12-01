@@ -8,6 +8,8 @@ declare module "restructure" {
     readUInt8(): number;
     readUInt16BE(): number;
     readUInt32BE(): number;
+    readUInt16LE(): number;
+    readUInt32LE(): number;
     readBuffer(length: number): Uint8Array;
   }
   export class EncodeStream {
@@ -16,6 +18,8 @@ declare module "restructure" {
     writeUInt8(v: number): void;
     writeUInt16BE(v: number): void;
     writeUInt32BE(v: number): void;
+    writeUInt16LE(v: number): void;
+    writeUInt32LE(v: number): void;
     writeBuffer(b: Uint8Array): void;
   }
   /** A codec: decodes a value from a stream, encodes it back, says how big it is. */
@@ -59,4 +63,7 @@ declare module "restructure" {
   export const uint16be: NumberT;
   export const uint32: NumberT;
   export const uint32be: NumberT;
+  export const uint16le: NumberT;
+  export const uint32le: NumberT;
+  export const int16le: NumberT;
 }

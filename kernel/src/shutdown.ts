@@ -3,6 +3,7 @@
 // power goes, or comes again.
 import { print } from "jsos:intrinsics";
 import { unmounted } from "./drives";
+import { sharesUnmounted } from "./shares";
 import { Files } from "./fs/client";
 import { ROOT } from "./fs/vnode";
 import { powerOff, reboot } from "./hw/power";
@@ -37,7 +38,7 @@ export function shutDown(restart: boolean): void {
   void (async () => {
     if (currentUser() !== null) await settled("logging off", logOff());
     await settled("ending programs", stopPrograms());
-    await settled("unmounting", unmounted());
+    await settled("unmounting", Promise.all([unmounted(), sharesUnmounted()]));
     await settled("writing to the disks", endFiles(), WRITING);
     if (restart) reboot();
     powerOff();

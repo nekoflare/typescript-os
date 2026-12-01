@@ -1,7 +1,7 @@
 // The network stack for the POSIX agent: what its kernel asks for by messages
 // (protocol.ts), done with net/'s TCP and UDP.
 import { NetError, allIfaces, udpBind, udpSend, udpUnbind, watchIfaces } from "../net/stack";
-import { tcpConnect, tcpListen } from "../net/tcp";
+import { ephemeralPort, tcpConnect, tcpListen } from "../net/tcp";
 import type { TcpConnection, TcpListener } from "../net/tcp";
 import * as E from "./errno";
 import { TCP_WINDOW, UDP_COST, UDP_WINDOW } from "./protocol";
@@ -153,7 +153,7 @@ export class NetService {
 
   private connect(m: Extract<ToNet, { type: "tcp-connect" }>): void {
     try {
-      this.add(m.id, tcpConnect(m.ip, m.port, m.localPort), false);
+      this.add(m.id, tcpConnect(m.ip, m.port, m.localPort === 0 ? ephemeralPort() : m.localPort), false);
     } catch (e) {
       this.post({ type: "tcp-gone", id: m.id, errno: errnoOf(e) });
     }

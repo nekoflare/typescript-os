@@ -25,6 +25,7 @@ import { OwnedWindow } from "../owned-window";
 import { AppIcon } from "../ui";
 import { useWM } from "../wm";
 import { runArg } from "./bash";
+import { SharingDialog } from "./sharing";
 import { BLACK, CheckBox, Etched, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, NAVY, PushButton, SHADOW, ScrollBar, WHITE } from "./paint/widgets";
 import type { Menu, MenuItem, MessageSpec } from "./paint/widgets";
 
@@ -76,6 +77,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const [message, setMessage] = useState<MessageSpec | null>(null);
   const [props, setProps] = useState<string[] | null>(null);
   const [linking, setLinking] = useState(false);
+  const [sharing, setSharing] = useState<string | null>(null);
   const [work, setWork] = useState<{ title: string; text: string; done: number; total: number; job: Job } | null>(null);
   const [, setTick] = useState(0);
   const alive = useRef(true);
@@ -374,6 +376,11 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const itemItems: MenuItem[] = [
     { label: "&Delete", shortcut: "Del", onClick: () => void remove(), disabled: none, testID: "files-delete" },
     { label: "Rena&me", shortcut: "F2", onClick: () => one !== null && setRenaming(one.name), disabled: one === null, testID: "files-rename" },
+    {
+      label: "S&haring...", testID: "files-sharing",
+      disabled: currentUser() === null || !(none || (one !== null && kindOf(one) === "folder")),
+      onClick: () => setSharing(one !== null ? join(path, one.name) : path),
+    },
     { label: "P&roperties", shortcut: "Alt+Enter", onClick: () => setProps(none ? [path] : chosen.map((e) => join(path, e.name))), testID: "files-properties" },
   ];
   const line: MenuItem = { label: "", separator: true };
@@ -506,7 +513,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   };
   const contextMenu: MenuItem[] =
     contextItems.current === "pane"
-      ? [{ label: "&View", submenu: viewItems.slice(0, 3) }, { label: "&New", submenu: newItems }, line, editItems[2], line, itemItems[2]]
+      ? [{ label: "&View", submenu: viewItems.slice(0, 3) }, { label: "&New", submenu: newItems }, line, editItems[2], line, itemItems[2], itemItems[3]]
       : [...openItems, line, ...editItems.slice(0, 2), line, ...itemItems];
   const typed = useRef({ text: "", at: 0 });
   const onKeyUp = (e: KeyEvent): void => {
@@ -698,6 +705,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       {openMenu !== undefined ? <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} y={MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
       {context !== null ? <MenuPopup menu={{ name: "context", items: contextMenu, testID: "files-context" }} x={context.x} y={context.y} onClose={() => setContext(null)} onHelp={() => {}} /> : null}
       {props !== null ? <Properties paths={props} mounts={mounts} groups={groups} users={users} failed={failed} onClose={() => (setProps(null), load(path))} /> : null}
+      {sharing !== null ? <SharingDialog path={sharing} onClose={() => setSharing(null)} failed={(why) => say(why)} /> : null}
       {linking ? (
         <NewLink
           onClose={() => setLinking(false)}

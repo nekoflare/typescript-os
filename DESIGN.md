@@ -74,12 +74,15 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - One stack, in TypeScript, for every NIC and for native and POSIX programs alike. Wire formats are declared with restructure.
 - What comes from the network isn't trusted: it's checked, and what it can make us keep is bounded.
 - TLS is ours; its primitives are npm's (`@noble/*`, `micro-rsa-dsa-dh`).
+- Files are shared between computers as Windows 95 shared them: SMB1 (NT LM 0.12) over NetBIOS's session service, and NetBIOS's name and datagram services as a B node (names, and Host Announcements for browsing; no WINS, no master browser). A computer's NetBIOS name is its host name in upper case; the workgroup is `WORKGROUP`. The server is agent 0's; the client is a filesystem driver, `smbfs`.
+- Who's logged on shares folders of theirs (a folder's Sharing, or `net share`), read-only or with full access; their shares are kept in `~/.config/tsos/shares.json` and served, as them, while their session lasts. Whoever reaches a share from the network is a guest there, with no account or password; nothing outside a share is reached, through links or not.
+- Network Neighborhood shows the computers that announce themselves and their shares; a share opened there (or with `net use`) is mounted, as theirs who's logged on, on `/net/COMPUTER/SHARE`, until they log off. No drive letters.
 
 ## Storage
 
 - Storage is TypeScript throughout; host tools (`mkfs.fat`, `mtools`, `mke2fs`, `sfdisk`, `fsck.fat`, `e2fsck`) only make and check images.
 - What's booted is a disk image, by BIOS and by UEFI, as Limine's own templates make them: an MBR, a FAT partition with Limine and the kernel, and the root, an ext2 partition, which `root=` on the command line names. The system runs from it: no ISO, no initramfs.
-- Disk drivers are their own agents'; the block layer (caches, partitions) is agent 0's, and reaches them by messages. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices.
+- Disk drivers are their own agents'; the block layer (caches, partitions) is agent 0's, and reaches them by messages. Filesystems are the filesystem agent's, and reach disks by messages to agent 0, as block devices, and the network (a share of another computer's) through agent 0's stack, as the POSIX kernel does.
 - Disks are `sda`, `sdb`, ..., optical drives `sr0`, NVMe namespaces `nvme0n1`, partitions `sda1` and `nvme0n1p1`; to come, `vda`.
 - Nothing but the root is mounted by itself. What else there is on the disks shows on the desktop of who's logged on: a double click mounts it, with their permissions.
 

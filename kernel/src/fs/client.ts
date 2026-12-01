@@ -173,6 +173,10 @@ export class Files {
       if (pos >= b.length) return;
     }
   }
+  /** Writes into a file that's there, from `pos` on: how much was written. */
+  write(path: string, pos: number, data: Uint8Array): Promise<number> {
+    return this.at("save", path, pos, data, 0, 0o644);
+  }
   async truncate(path: string, length: number): Promise<void> {
     await this.at("truncate", path, length);
   }

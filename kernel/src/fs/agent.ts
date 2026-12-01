@@ -20,6 +20,11 @@ import { IMAGE_FILES, PICTURES } from "../pictures";
 import { layoutFiles } from "../layout-files";
 import { AtPortal } from "./vfs";
 import { Wait } from "./vnode";
+import { connect } from "./smb/net";
+import { useNetwork } from "./smb/smbfs";
+
+// Shares of other computers reach them through agent 0's network.
+useNetwork(connect);
 
 const MIB = 1 << 20;
 /** What's kept elsewhere is written there so long after it changed (ms). */

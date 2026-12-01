@@ -56,6 +56,7 @@ export const UDP_COST = 128;
 export type ToNet =
   /** Asks for a net-config. */
   | { type: "net-query" }
+  /** (localPort 0: any that's free.) */
   | { type: "tcp-connect"; id: number; ip: number; port: number; localPort: number }
   /** Takes connections to a port (or changes how many may wait); answered by tcp-listening. */
   | { type: "tcp-listen"; port: number; ip: number; backlog: number }

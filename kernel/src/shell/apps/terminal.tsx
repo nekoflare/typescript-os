@@ -49,6 +49,7 @@ import { hasUserland } from "../../fs/service";
 import { currentUser, sessionFiles } from "../../session";
 import { kindOf } from "../filetypes";
 import { runArg } from "./bash";
+import { netCommand } from "./net-command";
 import { FILE_COMMANDS, completions, pathOf, reason } from "./terminal-files";
 import { ftpCommand } from "./ftp";
 import { formatDate, formatDuration } from "../clock";
@@ -1005,6 +1006,7 @@ const COMMANDS: Record<string, Command> = {
         for (const words of commandsOf(line)) await runOne(words, c);
       }),
   },
+  net: { help: "net view, net use \\\\computer\\share, net share: the network's files, as Windows 95's", run: (a, c) => netCommand(a, c) },
   nslookup: { help: "nslookup example.com: ask DNS (1.1.1.1, then 8.8.8.8); alone: the cache", run: (a, c) => nslookupCommand(a, c) },
   netstat: { help: "the TCP connections and counters", run: (_a, c) => netstatCommand(c) },
   ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
