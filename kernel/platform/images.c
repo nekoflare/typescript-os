@@ -14,7 +14,7 @@
   X(ie_search, "ie/search.png") X(ie_back, "ie/back.png") X(ie_picture, "ie/picture.png") X(ie_broken, "ie/broken.png")
 
 #define IMAGE_FILE(name, file)                \
-  __asm__(".section .rodata\n"                \
+  __asm__(".section .rodata.image_" #name ",\"a\"\n" \
           ".balign 16\n"                      \
           "image_" #name ":\n"                \
           ".incbin \"images/" file "\"\n"     \

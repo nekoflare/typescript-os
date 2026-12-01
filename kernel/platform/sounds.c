@@ -7,7 +7,7 @@
 #define SOUND_FILES(X) X(ding) X(chord) X(chimes) X(notify) X(tada) X(recycle) X(startup)
 
 #define SOUND_FILE(name)                     \
-  __asm__(".section .rodata\n"               \
+  __asm__(".section .rodata.sound_" #name ",\"a\"\n" \
           ".balign 16\n"                     \
           "sound_" #name ":\n"               \
           ".incbin \"sounds/" #name ".wav\"\n" \

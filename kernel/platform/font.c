@@ -42,59 +42,6 @@
 void *memcpy(void *restrict dst, const void *restrict src, size_t n);  // libc.c
 void *memset(void *dst, int c, size_t n);
 
-// ---- The font files, in .rodata ----
-
-#define FONT_FILE(name, file)                \
-  __asm__(".section .rodata\n"               \
-          ".balign 16\n"                     \
-          "font_" #name ":\n"                \
-          ".incbin \"fonts/" file "\"\n"     \
-          "font_" #name "_end:\n"            \
-          ".previous\n");                    \
-  extern const unsigned char font_##name[] __asm__("font_" #name), \
-      font_##name##_end[] __asm__("font_" #name "_end");
-
-FONT_FILE(sans, "DejaVuSans.ttf")
-FONT_FILE(sans_b, "DejaVuSans-Bold.ttf")
-FONT_FILE(sans_i, "DejaVuSans-Oblique.ttf")
-FONT_FILE(sans_bi, "DejaVuSans-BoldOblique.ttf")
-FONT_FILE(mono, "DejaVuSansMono.ttf")
-FONT_FILE(mono_b, "DejaVuSansMono-Bold.ttf")
-FONT_FILE(mono_i, "DejaVuSansMono-Oblique.ttf")
-FONT_FILE(mono_bi, "DejaVuSansMono-BoldOblique.ttf")
-FONT_FILE(serif, "DejaVuSerif.ttf")
-FONT_FILE(serif_b, "DejaVuSerif-Bold.ttf")
-FONT_FILE(serif_i, "DejaVuSerif-Italic.ttf")
-FONT_FILE(serif_bi, "DejaVuSerif-BoldItalic.ttf")
-FONT_FILE(arabic, "NotoSansArabic-Regular.ttf")
-FONT_FILE(arabic_b, "NotoSansArabic-Bold.ttf")
-FONT_FILE(hebrew, "NotoSansHebrew-Regular.ttf")
-FONT_FILE(hebrew_b, "NotoSansHebrew-Bold.ttf")
-FONT_FILE(devanagari, "NotoSansDevanagari-Regular.ttf")
-FONT_FILE(devanagari_b, "NotoSansDevanagari-Bold.ttf")
-FONT_FILE(thai, "NotoSansThai-Regular.ttf")
-FONT_FILE(thai_b, "NotoSansThai-Bold.ttf")
-FONT_FILE(px8, "SansSerif8-Regular.ttf")
-FONT_FILE(px8_b, "SansSerif8-Bold.ttf")
-FONT_FILE(px8_i, "SansSerif8-Italic.ttf")
-FONT_FILE(px8_bi, "SansSerif8-BoldItalic.ttf")
-FONT_FILE(px10, "SansSerif10-Regular.ttf")
-FONT_FILE(px10_b, "SansSerif10-Bold.ttf")
-FONT_FILE(px10_i, "SansSerif10-Italic.ttf")
-FONT_FILE(px10_bi, "SansSerif10-BoldItalic.ttf")
-FONT_FILE(px12, "SansSerif12-Regular.ttf")
-FONT_FILE(px12_b, "SansSerif12-Bold.ttf")
-FONT_FILE(px12_i, "SansSerif12-Italic.ttf")
-FONT_FILE(px12_bi, "SansSerif12-BoldItalic.ttf")
-FONT_FILE(pxm, "Fixedsys-Regular.ttf")
-FONT_FILE(pxm_b, "Fixedsys-Bold.ttf")
-FONT_FILE(pxm_i, "Fixedsys-Italic.ttf")
-FONT_FILE(pxm_bi, "Fixedsys-BoldItalic.ttf")
-FONT_FILE(segoe, "windows/segoeui.ttf")
-FONT_FILE(segoe_b, "windows/seguisb.ttf")
-FONT_FILE(segoe_i, "windows/segoeuii.ttf")
-FONT_FILE(segoe_bi, "windows/seguisbi.ttf")
-
 #define FONTS 24  // the styles font numbers name: 6 families x 4
 #define PIXEL_FONT 12  // the pixel families' font numbers start here...
 #define SEGOE_FONT 20  // ...and end where Segoe UI's start
@@ -107,16 +54,10 @@ FONT_FILE(segoe_bi, "windows/seguisbi.ttf")
 #define SEGOE_FIRST 36  // Segoe UI's 4 faces
 #define FACES 40
 
-static const unsigned char *const face_data[FACES][2] = {
-#define F(n) {font_##n, font_##n##_end}
-    F(sans),   F(sans_b),   F(sans_i),   F(sans_bi),  F(mono),       F(mono_b),       F(mono_i),
-    F(mono_bi), F(serif),   F(serif_b),  F(serif_i),  F(serif_bi),   F(arabic),       F(arabic_b),
-    F(hebrew), F(hebrew_b), F(devanagari), F(devanagari_b), F(thai), F(thai_b),
-    F(px8),    F(px8_b),    F(px8_i),    F(px8_bi),   F(px10),       F(px10_b),       F(px10_i),
-    F(px10_bi), F(px12),    F(px12_b),   F(px12_i),   F(px12_bi),   F(pxm),          F(pxm_b),
-    F(pxm_i),  F(pxm_bi),   F(segoe),    F(segoe_b),  F(segoe_i),    F(segoe_bi),
-#undef F
-};
+// The faces' files, in that order (fonts.h): fontdata.c's table, which
+// replaces this one where it's linked in (the kernel proper). Without it (a
+// test case's kernel) every face fails to load, and no text is drawn.
+__attribute__((weak)) const unsigned char *const jsos_font_files[FACES][2];
 
 // ---- Memory ----
 //
@@ -204,8 +145,8 @@ static face *get_face(int i) {
   if (!__atomic_load_n(&f->loaded, __ATOMIC_ACQUIRE)) {
     uint64_t flags = jsos_irq_save();
     if (!f->loaded) {
-      const unsigned char *data = face_data[i][0];
-      int size = (int)(face_data[i][1] - data);
+      const unsigned char *data = jsos_font_files[i][0];
+      int size = (int)(jsos_font_files[i][1] - data);
       int ok = 0;
       if (size >= 12 && stbtt_InitFont(&f->info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
         f->kb = kbts_FontFromMemory((void *)data, size, 0, kb_allocator, 0);

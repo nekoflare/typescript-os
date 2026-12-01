@@ -164,7 +164,7 @@ TEST_DISKS := $(B)/test.img $(B)/test-disk.img $(B)/test.iso
 # Frame pointers everywhere (jsosc's code too): make perf's profiler walks them.
 CFLAGS := --target=$(ARCH)-unknown-none-elf $(ARCH_FLAGS) -O2 -g \
 	-ffreestanding -fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-fno-omit-frame-pointer -Wall -Wextra -Wno-override-module $(JSOS_CFLAGS)
+	-fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra -Wno-override-module $(JSOS_CFLAGS)
 # JSOS_CFLAGS adds to them, e.g. "-DJSOS_GC_STRESS -DJSOS_GC_VERIFY" to collect
 # every few allocations and check the write barrier (make clean first: the
 # objects don't depend on the flags).
@@ -176,14 +176,20 @@ CXXFLAGS := --target=$(ARCH)-unknown-none-elf -std=c++20 $(ARCH_FLAGS) -O2 -g -D
 	-ffreestanding -nostdinc++ -nostdlibinc -isystem platform/std \
 	-fno-exceptions -fno-rtti -fno-threadsafe-statics -fno-asynchronous-unwind-tables \
 	-fno-math-errno -fno-stack-protector -fno-stack-check -fno-pic -fno-pie \
-	-fno-omit-frame-pointer -Wall -Wextra -I $(YOGA_DIR)
-LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000
+	-fno-omit-frame-pointer -ffunction-sections -fdata-sections -Wall -Wextra -I $(YOGA_DIR)
+# Each function and object in a section of its own (each embedded file too:
+# platform/font.c, images.c, sounds.c, wad.c), and what nothing refers to
+# left out: a test case's kernel then has no fonts, images or sounds it
+# doesn't use. (ThinLTO's code comes in sections of their own anyway.)
+LDFLAGS := -nostdlib -static --no-pie -z max-page-size=0x1000 --gc-sections
 
 # `cargo test` (compiler/tests/boot.rs) passes its own jsosc and no-op BUILD_JSOSC.
 JSOSC ?= ../compiler/target/debug/jsosc
 BUILD_JSOSC ?= cargo build --quiet --manifest-path ../compiler/Cargo.toml
 RUNTIME_OBJS := $(RUNTIME:%=$(B)/runtime/%.o) $(PLATFORM:%=$(B)/platform/%.o) $(PLATFORM_$(ARCH):%=$(B)/platform/%.o)
-OBJS := $(RUNTIME_OBJS) $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%.o) $(B)/main.o
+# The fonts' data (platform/fontdata.c) is the kernel proper's only: test
+# cases' kernels draw no text.
+OBJS := $(RUNTIME_OBJS) $(B)/platform/fontdata.o $(PLATFORM_CXX:%=$(B)/platform/%.o) $(YOGA:%=$(B)/yoga/%.o) $(B)/main.o
 
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
@@ -295,7 +301,7 @@ fonts/windows/%.ttf: FORCE
 	elif [ ! -f $@ ]; then echo "$(WINFONTS)/$*.ttf not found: the modern look uses DejaVu Sans"; : > $@; fi
 .PHONY: FORCE
 FORCE:
-$(B)/platform/font.o: $(SEGOE_FILES)
+$(B)/platform/fontdata.o: $(SEGOE_FILES)
 
 $(B)/platform/%.o: platform/%.c $(wildcard platform/*.h platform/$(ARCH)/*.h platform/third_party/*.h fonts/*.ttf icons/*.ico wads/*.wad images/* images/ie/* sounds/*.wav) $(wildcard ../runtime/src/*.h)
 	@mkdir -p $(@D)

@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include "../../runtime/src/object.h"
 
-__asm__(".section .rodata\n"
+__asm__(".section .rodata.doom_wad,\"a\"\n"
         ".balign 16\n"
         "doom_wad:\n"
         ".incbin \"wads/doom1.wad\"\n"
