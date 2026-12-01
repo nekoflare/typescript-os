@@ -69,7 +69,7 @@ export const APPS: App[] = [
   // In the desktop's agent: it starts programs, and plays sounds.
   { id: "files", title: "Files", blurb: "What's on the system", icon: FOLDER, size: [640, 440], single: false, component: FileManager },
   { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: "msdos", size: [640, 400], single: false, component: Terminal },
-  { id: "bash", title: "Bash", blurb: "GNU, on an emulated RISC-V", icon: "msdos", size: [664, 424], single: false, component: Bash },
+  { id: "bash", title: "Bash", blurb: "GNU, in user mode", icon: "msdos", size: [664, 424], single: false, component: Bash },
   { id: "bash-admin", title: "Bash (Administrator)", blurb: "As root", icon: "msdos", size: [664, 424], single: false, component: AdminBash },
   { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, agent: true, component: Notepad },
   { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, agent: true, component: Calculator },
