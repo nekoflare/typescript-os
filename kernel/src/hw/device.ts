@@ -275,10 +275,43 @@ function candidates(dev: Device): Driver[] {
   return out;
 }
 
+/** Whether any driver matches `dev`. */
+export function hasDriverFor(dev: Device): boolean {
+  return candidates(dev).length > 0;
+}
+
+/** What a device is held back for (its providers: hw/pwr/dt.ts), or null. */
+let probeGate: ((dev: Device) => string | null) | null = null;
+export function setProbeGate(f: (dev: Device) => string | null): void {
+  probeGate = f;
+}
+
+/** Devices held back by the gate: their problem is what they wait for. */
+const held = new Set<Device>();
+export function isHeld(dev: Device): boolean {
+  return held.has(dev);
+}
+
+const unbindHooks: ((dev: Device) => void)[] = [];
+/** `f` runs after each device's driver lets it go. */
+export function onUnbind(f: (dev: Device) => void): void {
+  unbindHooks.push(f);
+}
+
 function tryBind(dev: Device): boolean {
   if (dev.driver !== null) return true;
   if (dev.mirror) return false;
-  for (const d of candidates(dev)) {
+  const cands = candidates(dev);
+  if (cands.length && probeGate !== null) {
+    const why = probeGate(dev);
+    if (why !== null) {
+      held.add(dev);
+      dev.problem = why;
+      return false;
+    }
+    if (held.delete(dev)) dev.problem = null;
+  }
+  for (const d of cands) {
     let inst: DriverInstance | null = null;
     try {
       inst = d.probe(dev);
@@ -330,13 +363,21 @@ export function bindDrivers(): void {
   eachDevice((dev) => void tryBind(dev));
 }
 
+/** Tries the devices held back again (what they waited for may be there now). */
+export function retryBinding(): void {
+  if (!started) return;
+  for (const dev of [...held]) tryBind(dev);
+}
+
 /** Unbinds `dev`'s driver (remove(), then its interrupts are freed). */
 export function unbind(dev: Device): void {
   const inst = dev.instance;
   if (inst !== null && inst.remove) inst.remove();
   for (const l of dev.lines.splice(0)) l.free();
+  const had = dev.driver !== null;
   dev.driver = null;
   dev.instance = null;
+  if (had) for (const f of unbindHooks) f(dev);
 }
 
 /**
@@ -363,6 +404,7 @@ export function settleDevices(ms: number): boolean {
 export function removeDevice(dev: Device): void {
   const visit = (d: Device): void => {
     for (const c of d.children) visit(c);
+    held.delete(d);
     if (d.driver !== null) unbind(d);
   };
   visit(dev);

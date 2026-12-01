@@ -15,7 +15,7 @@
 //   power.explain(power.plan(uart, {...}))      // what it would do, or why it can't, doing nothing
 //
 // Only one plan is carried out at a time, in the order they were asked.
-import { type Config, type Desc, Graph, type PNode, type Provider, User, View, type Want } from "./model";
+import { type Change, type ClockConfig, type Config, type Desc, type DomainConfig, Graph, type PNode, type Provider, type RailConfig, User, type Want } from "./model";
 import { type Plan, type Refusal, explain, plan } from "./plan";
 
 export class PowerError extends Error {
@@ -33,9 +33,11 @@ export class Power {
   private queue: Promise<unknown> = Promise.resolve();
   private boot: User | null = null;
 
-  /** Adds a provider's node, in the state its hardware is in now. */
+  /** Adds a provider's node, in the state its hardware is in now (kept so while the boot's held). */
   add(provider: Provider, desc: Desc, cfg: Config): PNode {
-    return this.graph.add(provider, desc, cfg);
+    const n = this.graph.add(provider, desc, cfg);
+    if (this.boot !== null) this.hold(this.boot, n);
+    return n;
   }
 
   /** A user, by name: what it wants counts from now on. */
@@ -73,23 +75,30 @@ export class Power {
   }
 
   /**
-   * Keeps on what's on now (what firmware left running: clocks, rails at
-   * no less than they are, domains), until `releaseBoot`, once drivers have
-   * said what they want.
+   * Keeps on what's on (what firmware left running: gates open, rails at no
+   * less than they are, domains), and what's added on while it's held,
+   * until `releaseBoot`, once drivers have said what they want.
    */
   holdBoot(): void {
     if (this.boot !== null) return;
     const u = this.user("the boot loader");
-    const v = new View(this.graph, this.graph.state());
-    for (const n of this.graph.nodes.values()) {
-      const d = n.desc;
-      if (d.protected) continue;
-      if (d.kind === "clock" && d.gate && v.run(d.name) === 2) u.wants.set(d.name, { kind: "clock", on: true });
-      if (d.kind === "rail" && v.rail(d.name).on) u.wants.set(d.name, { kind: "rail", on: true, min: v.rail(d.name).value });
-      if (d.kind === "domain" && v.domainOn(d.name)) u.wants.set(d.name, { kind: "domain", on: true });
-    }
     this.boot = u;
+    for (const n of this.graph.nodes.values()) this.hold(u, n);
+  }
+
+  private hold(u: User, n: PNode): void {
+    const d = n.desc;
+    const c = n.cfg;
+    if (d.protected) return;
+    if (d.kind === "clock" && d.gate && (c as ClockConfig).on) u.wants.set(d.name, { kind: "clock", on: true });
+    if (d.kind === "rail" && (c as RailConfig).on) u.wants.set(d.name, { kind: "rail", on: true, min: (c as RailConfig).value });
+    if (d.kind === "domain" && (c as DomainConfig).on) u.wants.set(d.name, { kind: "domain", on: true });
     this.graph.generation++;
+  }
+
+  /** Whether what firmware left on is still kept on. */
+  get holding(): boolean {
+    return this.boot !== null;
   }
 
   releaseBoot(): Promise<void> {
@@ -112,14 +121,44 @@ export class Power {
   private async run(p: Plan): Promise<void> {
     const g = this.graph;
     if (p.generation !== g.generation) throw new PowerError(`the plan for ${p.user.name} is out of date: plan again`);
+    // Users quiesced and not yet resumed: told it was given up if a step fails.
+    const quiesced = new Map<User, Change[]>();
+    const giveUp = async (why: string): Promise<never> => {
+      g.generation++;
+      for (const [u, changes] of quiesced) {
+        try {
+          await u.resume?.(changes, true);
+        } catch {
+          // (It's told; what it does about it is its own.)
+        }
+      }
+      throw new PowerError(why);
+    };
     for (const s of p.steps) {
+      if (s.kind !== "set") {
+        if (s.kind === "quiesce") {
+          try {
+            await s.user.quiesce?.(s.changes);
+          } catch (e) {
+            await giveUp(`${s.user.name} can't be quiesced: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          quiesced.set(s.user, s.changes);
+          continue;
+        }
+        quiesced.delete(s.user);
+        try {
+          await s.user.resume?.(s.changes, false);
+        } catch {
+          // (Done is done.)
+        }
+        continue;
+      }
       const n = g.nodes.get(s.node)!;
       try {
         await n.provider.apply(n, s.from, s.to);
       } catch (e) {
         n.faulted = e instanceof Error ? e.message : String(e);
-        g.generation++;
-        throw new PowerError(`${s.what}: ${n.faulted}`);
+        await giveUp(`${s.what}: ${n.faulted}`);
       }
       n.cfg = s.to;
     }

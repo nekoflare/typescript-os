@@ -175,10 +175,24 @@ export function agentOfDevice(dev: Device): number | null {
   return i !== null && typeof i.agent === "number" ? i.agent : null;
 }
 
+/** Devices being probed, by path: the agent probing each (which may ask for things for it meanwhile). */
+const probing = new Map<string, number>();
+
+/** The agent that has `dev` (or is probing it), or null. */
+export function agentHaving(dev: Device): number | null {
+  return probing.get(dev.path()) ?? agentOfDevice(dev);
+}
+
 function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
   const agent = agentOf(a);
   const path = dev.path();
-  const r = askNow(agent, "probe", [driver, describe(dev)], PROBE_MS) as { status: string; ready: boolean } | null;
+  probing.set(path, agent);
+  let r: { status: string; ready: boolean } | null;
+  try {
+    r = askNow(agent, "probe", [driver, describe(dev)], PROBE_MS) as { status: string; ready: boolean } | null;
+  } finally {
+    probing.delete(path);
+  }
   if (r === null) return null;
   statuses.set(path, r.status);
   const inst: AgentInstance = {

@@ -12,6 +12,8 @@ import { startEvents } from "./hw/events";
 import { describeInterrupts, selfTest, startGic, startInterrupts } from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
 import { registerPciHosts } from "./hw/pcihost";
+import { describePower, startPower } from "./hw/pwr/dt";
+import { registerPowerDrivers } from "./hw/pwr/drivers";
 import { startRamfb } from "./hw/ramfb";
 import { waitFor } from "./hw/wait";
 import { flushAudioLog, startAudio } from "./aud/mixer";
@@ -56,11 +58,15 @@ startAudio();
 // The block layer takes every disk its driver adds (and scans it for
 // partitions); the filesystem's agent reads and writes through it.
 startBlock();
-// The buses' drivers (agent 0's), the devices' (each in an agent of its
-// own: hw/agent.ts), then the devices (ACPI, PCI, device tree) bound to them.
+// The buses' drivers and the power graph's providers (agent 0's), the
+// devices' (each in an agent of its own: hw/agent.ts), then the devices
+// (ACPI, PCI, device tree) bound to them, each once what powers it is.
+startPower();
 registerPciHosts();
+registerPowerDrivers();
 registerDrivers();
 for (const line of startDevices()) print(line);
+for (const line of describePower()) print(line);
 // Drivers that start asynchronously (controllers being reset) finish first.
 if (!settleDevices(5000)) print("devices: some drivers are still starting");
 // And the disks' partition tables are read.

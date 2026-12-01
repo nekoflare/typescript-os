@@ -4,6 +4,7 @@
 import { type Device, type Driver, type DriverInstance } from "./device";
 import { addGpioController, removeGpioController, type GpioController } from "./gpio";
 import type { Phys } from "./io";
+import { powerOf } from "./pwr/use";
 
 const GPIODIR = 0x400; // 1: output
 const GPIOIS = 0x404; // 1: level, 0: edge
@@ -20,9 +21,11 @@ class Pl061 implements GpioController {
   constructor(
     readonly name: string,
     private regs: Phys,
-  ) {
-    regs.w32(GPIOIE, 0);
-    regs.w32(GPIOIC, 0xff);
+  ) {}
+
+  start(): void {
+    this.regs.w32(GPIOIE, 0);
+    this.regs.w32(GPIOIC, 0xff);
   }
 
   watch(pin: number, rising: boolean, onEdge: () => void): void {
@@ -60,14 +63,28 @@ export const pl061Driver: Driver = {
     const phandle = dev.fdt?.u32("phandle") ?? dev.fdt?.u32("linux,phandle") ?? null;
     if (regs === null || phandle === null) return null;
     const g = new Pl061(dev.name, regs);
-    dev.irq(0, "pl061", () => g.service());
-    addGpioController(phandle, g);
+    let started = false;
+    let problem: string | null = null;
+    // Its clock (apb_pclk) first.
+    const ready = powerOf(dev)
+      .up()
+      .then(() => {
+        g.start();
+        dev.irq(0, "pl061", () => g.service());
+        addGpioController(phandle, g);
+        started = true;
+      })
+      .catch((e) => {
+        problem = e instanceof Error ? e.message : String(e);
+      });
     return {
-      status: () => `8 pins, ${g.interrupts} interrupts`,
+      status: () => (problem !== null ? problem : started ? `8 pins, ${g.interrupts} interrupts` : "starting"),
       remove: () => {
+        if (!started) return;
         g.stop();
         removeGpioController(phandle);
       },
+      ready,
     };
   },
 };

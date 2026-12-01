@@ -132,6 +132,10 @@ class Sim {
     this.trace = [];
     this.wantsNow = [];
     this.failOn = null;
+    this.quiesced = new Set();
+    this.excused = new Set();
+    this.startFails = new Set();
+    this.notices = [];
     this.power = new Power();
     this.provider = { name: "sim", apply: (node, from, to) => this.apply(node, from, to) };
     for (const d of DESCS) {
@@ -203,18 +207,35 @@ class Sim {
         for (const b of this.below(name, hw))
           if (this.runs(b, hw))
             for (const u of this.usersOf(b)) {
-              if ((c.output === "glitch" || c.output === "garbage") && !u.want.tolerate?.glitch) fail(`${this.label}: ${b} glitched under ${u.user}`);
-              if (c.output === "stop" && !u.want.tolerate?.stop) fail(`${this.label}: ${b} stopped under ${u.user}`);
+              if ((c.output === "glitch" || c.output === "garbage") && !this.takes(u, "glitch", this.quiesced)) fail(`${this.label}: ${b} glitched under ${u.user}`);
+              if (c.output === "stop" && !this.takes(u, "stop", this.quiesced)) fail(`${this.label}: ${b} stopped under ${u.user}`);
             }
       }
     }
     if (d.kind === "domain" || d.kind === "reset")
       for (const r of d.during ?? []) if (!this.runs(r, hw)) fail(`${this.label}: ${name} changed without ${r} running`);
     hw.set(name, { ...to });
-    this.trace.push(new Map([...hw].map(([k, v]) => [k, { ...v }])));
+    this.trace.push({ hw: new Map([...hw].map(([k, v]) => [k, { ...v }])), quiesced: new Set(this.quiesced) });
   }
   /** Checks a state on the way. */
-  check(hw, start, end) {
+  /** Whether a user takes a stop or glitch: it said so, or it's quiesced. */
+  takes(u, what, quiesced) {
+    return u.want.tolerate?.[what] || (u.want.quiesce && quiesced.has(u.user));
+  }
+  /** Asks and tells `u` as a driver would, keeping who's quiesced; `refuse` makes it say no. */
+  watch(u) {
+    u.quiesce = (changes) => {
+      if (u.refuse) throw new Error("busy");
+      if (this.quiesced.has(u.name)) fail(`${this.label}: ${u.name} quiesced twice`);
+      this.quiesced.add(u.name);
+      this.notices.push(`${u.name} quiesce ${changes.map((c) => `${c.node} ${c.what}`).join(", ")}`);
+    };
+    u.resume = (changes, aborted) => {
+      if (!this.quiesced.delete(u.name)) fail(`${this.label}: ${u.name} resumed, not quiesced`);
+      this.notices.push(`${u.name} resume${aborted ? " (aborted)" : ""}`);
+    };
+  }
+  check(hw, start, end, quiesced, prev) {
     for (const d of DESCS) {
       const k = d.name;
       if (d.kind === "clock") {
@@ -226,11 +247,20 @@ class Sim {
             const r = this.rate(k, hw);
             const step = n.steps.find((s) => r <= s.maxHz * (1 + 1e-12));
             if (!step) fail(`${this.label}: ${k} ran at ${r}, faster than its table`);
-            else if (!hw.get(n.rail).on || hw.get(n.rail).value < step.value) fail(`${this.label}: ${k} at ${r} without ${n.rail} at ${step.value}`);
+            else if (!hw.get(n.rail).on || hw.get(n.rail).value < step.value) {
+              // A user's new needs of a clock already running aren't met at
+              // the start: excused until they are, and not after.
+              const key = `${k}:${n.rail}:${step.value}`;
+              if (this.excused === null) this.startFails.add(key);
+              else if (!this.excused.has(key)) fail(`${this.label}: ${k} at ${r} without ${n.rail} at ${step.value}`);
+            } else this.excused?.delete(`${k}:${n.rail}:${step.value}`);
           }
         }
         if (this.runs(k, start) && this.runs(k, end) && !runs)
-          for (const u of this.usersOf(k)) if (!u.want.tolerate?.stop) fail(`${this.label}: ${k} stopped under ${u.user}`);
+          for (const u of this.usersOf(k)) if (!this.takes(u, "stop", quiesced)) fail(`${this.label}: ${k} stopped under ${u.user}`);
+        // A rate that changes under a user that's to be quiesced, while it isn't.
+        if (runs && this.runs(k, prev) && Math.abs(this.rate(k, hw) - this.rate(k, prev)) > 1e-6)
+          for (const u of this.usersOf(k)) if (u.want.quiesce && !quiesced.has(u.user)) fail(`${this.label}: ${k}'s rate changed under ${u.user}, not quiesced`);
       } else if (d.kind === "rail") {
         const c = hw.get(k);
         if (c.on && d.supply) {
@@ -242,6 +272,8 @@ class Sim {
         for (const w of this.wantsNow)
           if (w.node === k && w.want.max !== undefined && c.value > w.want.max + 1e-6 && c.value > start.get(k).value) fail(`${this.label}: ${k} above ${w.user}'s max`);
         if (start.get(k).on && end.get(k).on && !c.on) fail(`${this.label}: ${k} went off between`);
+        if (prev.get(k).on && (!c.on || c.value !== prev.get(k).value))
+          for (const u of this.usersOf(k)) if (u.want.quiesce && !quiesced.has(u.user)) fail(`${this.label}: ${k} changed under ${u.user}, not quiesced`);
       } else if (d.kind === "domain") {
         const c = hw.get(k);
         if (c.on && d.supply && !hw.get(d.supply).on) fail(`${this.label}: ${k} on without ${d.supply}`);
@@ -270,7 +302,16 @@ class Sim {
     this.wantsNow = after.filter((a) => a.want.on && before.some((w) => w.user === a.user && w.node === a.node && w.want.on));
     await this.power.apply(p);
     const end = new Map([...this.hw].map(([k, v]) => [k, { ...v }]));
-    for (const hw of this.trace) this.check(hw, start, end);
+    this.excused = null;
+    this.startFails = new Set();
+    this.check(start, start, end, new Set(), start);
+    this.excused = this.startFails;
+    let prev = start;
+    for (const { hw, quiesced } of this.trace) {
+      this.check(hw, start, end, quiesced, prev);
+      prev = hw;
+    }
+    if (this.quiesced.size) fail(`${label}: ${[...this.quiesced]} still quiesced`);
     this.wantsNow = after;
     this.final(label);
     return p;
@@ -441,6 +482,41 @@ const show = (p) => console.log(P.explain(p) + "\n");
   if (r.ok) fail("a node that failed should be out of use");
 }
 
+{
+  // A display on br_b that can be quiesced: when spi retunes pll1 under it,
+  // it's asked first and told after, the changes listed; when it says no,
+  // the change is given up and it's told so.
+  const disp = P.user("disp");
+  sim.watch(disp);
+  const on = { gd_b: { kind: "domain", on: true } };
+  await sim.do(disp, { br_b: { kind: "clock", on: true, quiesce: true }, ...on }, "disp on");
+  await sim.do(spi, { br_b: { kind: "clock", on: true, hz: { min: 140 * MHz, max: 160 * MHz }, tolerate: { stop: true } }, ...on }, "spi 150");
+  sim.notices = [];
+  const p = await sim.do(spi, { br_b: { kind: "clock", on: true, hz: { min: 205 * MHz, max: 210 * MHz }, tolerate: { stop: true } }, ...on }, "disp quiesced");
+  show(p);
+  console.log(sim.notices.join("\n") + "\n");
+  if (!p.ok) fail("disp quiesced: refused");
+  else {
+    const q = p.steps.findIndex((s) => s.kind === "quiesce" && s.user === disp);
+    const r = p.steps.findIndex((s) => s.kind === "resume" && s.user === disp);
+    const sets = p.steps.map((s, i) => (s.kind === "set" ? i : -1)).filter((i) => i >= 0);
+    if (!(q >= 0 && r > q && q < sets[0] && r > sets[sets.length - 1])) fail("disp quiesced: should be quiesced before the first write and resumed after the last");
+  }
+  disp.refuse = true;
+  sim.notices = [];
+  try {
+    await sim.do(spi, { br_b: { kind: "clock", on: true, hz: { min: 140 * MHz, max: 160 * MHz }, tolerate: { stop: true } }, ...on }, "disp refuses");
+    fail("disp refuses: should be given up");
+  } catch (e) {
+    console.log(`${e.message}\n`);
+  }
+  if (sim.quiesced.size) fail("disp refuses: still quiesced");
+  if (Math.abs(sim.rate("br_b") - 207.6 * MHz) > 1) fail("disp refuses: nothing should have changed");
+  disp.refuse = false;
+  await sim.do(spi, { br_b: null, gd_b: null }, "spi off again");
+  await sim.do(disp, { br_b: null, gd_b: null }, "disp off");
+}
+
 // ---------------------------------------------------------------- random
 
 let s = seed >>> 0 || 1;
@@ -452,6 +528,7 @@ const rnd = (n) => {
 };
 const pick = (l) => l[rnd(l.length)];
 const users = [uart, spi, cam, P.user("dsp"), P.user("gpu")];
+for (const u of users) sim.watch(u);
 const nodes = DESCS.filter((d) => d.kind !== "rail" || d.name !== "cx");
 const rates = [19.2, 7.3728, 50, 75, 100, 120, 150, 200, 300, 4.8, 9.6, 600, 33.3].map((x) => x * MHz);
 let ok = 0;
@@ -475,11 +552,12 @@ for (let i = 0; i < ROUNDS; i++) {
         if (rnd(2)) w.hz.ideal = r;
       }
       w.tolerate = { stop: rnd(2) === 0, glitch: rnd(4) === 0 };
+      if (rnd(3) === 0) w.quiesce = true;
       if (rnd(6) === 0) w.needs = [cxSteps([200 * MHz, 2], [600 * MHz, 4])];
       wants[d.name] = w;
     } else if (d.kind === "rail") {
       const lo = d.unit === "uV" ? 1.2e6 + rnd(9) * 100000 : rnd(5);
-      wants[d.name] = { kind: "rail", on: rnd(3) > 0, min: lo, max: rnd(2) ? lo + rnd(5) * 100000 : undefined, load: rnd(3) * 5000 };
+      wants[d.name] = { kind: "rail", on: rnd(3) > 0, min: lo, max: rnd(2) ? lo + rnd(5) * 100000 : undefined, load: rnd(3) * 5000, quiesce: rnd(3) === 0 };
     } else if (d.kind === "domain") wants[d.name] = { kind: "domain", on: rnd(3) > 0 };
     else wants[d.name] = { kind: "reset", asserted: rnd(2) === 0 };
   }

@@ -29,6 +29,7 @@
 // before its mux switches to something faster, and so on: none of that is
 // a rule of its own. Priorities only break ties.
 import {
+  type Change,
   type Claim,
   type Claims,
   type ClockConfig,
@@ -56,7 +57,10 @@ import {
 
 export type Reason = { text: string; because?: Reason[] };
 export type Refusal = { ok: false; user: string; why: Reason[] };
-export type Step = { node: string; from: Config; to: Config; what: string; why: string[]; us: number };
+/** A write to one node; or a user asked to quiesce before what changes under it, or told it's over. */
+export type Step =
+  | { kind: "set"; node: string; from: Config; to: Config; what: string; why: string[]; us: number }
+  | { kind: "quiesce" | "resume"; user: User; changes: Change[]; what: string; why: string[]; us: number };
 export type Plan = {
   ok: true;
   user: User;
@@ -459,8 +463,45 @@ function usersBelow(v: View, claims: Claims, n: string): { node: string; claim: 
   return out;
 }
 
+/** Whether a user can take a stop or a glitch: it says so, or it's quiesced around it. */
 function tolerates(c: Claim, what: "stop" | "glitch"): boolean {
-  return c.want.kind === "clock" && c.want.tolerate?.[what] === true;
+  return c.want.kind === "clock" && (c.want.tolerate?.[what] === true || c.want.quiesce === true);
+}
+
+const SEVERITY: Change["what"][] = ["rate", "value", "glitch", "stop", "off"];
+
+/**
+ * What `op` (from `now` to `after`) does to `node`, which runs (or is on)
+ * before and after the plan, that a user quiesced around it should know, or
+ * null. Its starting again after a stop is part of the stop.
+ */
+function disruption(g: Graph, now: View, after: View, op: Op, node: string): Change | null {
+  const d = g.nodes.get(node)!.desc;
+  if (d.kind === "clock") {
+    const r0 = now.run(node);
+    const c = { node, kind: "clock" as const, before: now.rate(node), after: after.rate(node) };
+    if (after.run(node) !== r0) return { ...c, what: "stop" };
+    if (r0 === 0) return null;
+    if (!nearly(c.before, c.after)) return { ...c, what: "rate" };
+    const out = op.contract.output;
+    if ((out === "glitch" || out === "garbage") && g.nodes.get(op.node)!.desc.kind === "clock" && now.below(op.node).indexOf(node) >= 0)
+      return { ...c, what: "glitch" };
+    return null;
+  }
+  if (d.kind === "rail") {
+    const a = now.rail(node);
+    const b = after.rail(node);
+    if (a.on !== b.on) return { node, kind: "rail", what: "off", before: a.value, after: b.value };
+    if (!a.on) return null;
+    if (a.value !== b.value) return { node, kind: "rail", what: "value", before: a.value, after: b.value };
+  }
+  return null;
+}
+
+function describeChange(g: Graph, c: Change): string {
+  const d = g.nodes.get(c.node)!.desc;
+  const f = (v: number): string => (d.kind === "rail" ? fmtValue(d, v) : fmtHz(v));
+  return c.what === "stop" || c.what === "off" ? `${c.node} ${c.what === "stop" ? "stops" : "goes off"}` : c.what === "glitch" ? `${c.node} glitches` : `${c.node} ${f(c.before)} → ${f(c.after)}`;
 }
 
 /** Gates nearest below `n` (from it on) that cut off everybody who can't take a glitch, in view `v`; or why there aren't. */
@@ -572,7 +613,7 @@ function applyOp(s: State, op: Op): State {
 }
 
 /** Whether `op` can be done in `now`: null, or why not. */
-function blocked(x: Ctx, op: Op, now: View, after: View, pending: Op[]): string | null {
+function blocked(x: Ctx, op: Op, now: View, after: View): string | null {
   const d = x.g.nodes.get(op.node)!.desc;
   for (const r of op.requires) if (now.run(r) !== 2) return `${r} has to run first`;
   if (d.kind === "clock") {
@@ -867,7 +908,7 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
       values.push(up, down);
     } else if (a.value !== b.value) {
       // Down late, unless it's above a limit now: then as soon as it can.
-      const prio = b.value > a.value || a.value > lim.value ? 1 : 7;
+      const prio = b.value > a.value || a.value > lim.value ? 0 : 7;
       const why = b.value > a.value ? whom([vF]) : a.value > lim.value ? [`down to ${lim.who}'s limit`] : [];
       values.push(st.add(k, { value: b.value }, contract(), prio, why, ramp(a.value, b.value)));
     }
@@ -893,7 +934,9 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
 
   // Take them.
   let s = s0;
-  const steps: Step[] = [];
+  const sets: Step[] = [];
+  const taken: Op[] = [];
+  const views: View[] = [new View(g, s0)];
   const pending = [...st.ops];
   while (pending.length) {
     pending.sort((p, q) => p.prio - q.prio || p.id - q.id);
@@ -904,7 +947,7 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
     for (const op of pending) {
       if (op.after.some((i) => !st.ops[i].done)) continue;
       const after = new View(g, applyOp(s, op));
-      const b = blocked(x, op, now, after, pending);
+      const b = blocked(x, op, now, after);
       if (b === null) {
         took = op;
         tookAfter = after;
@@ -922,7 +965,9 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
     for (const [op, r] of reasons) if (op.waited === null) op.waited = r;
     const why = [...took.why];
     if (took.waited !== null) why.push(`after: ${took.waited}`);
-    steps.push({ node: took.node, from: s.get(took.node)!, to: tookAfter.s.get(took.node)!, what: describe(g, took, now, tookAfter), why, us: took.us });
+    sets.push({ kind: "set", node: took.node, from: s.get(took.node)!, to: tookAfter.s.get(took.node)!, what: describe(g, took, now, tookAfter), why, us: took.us });
+    taken.push(took);
+    views.push(tookAfter);
     s = tookAfter.s;
     took.done = true;
     pending.splice(pending.indexOf(took), 1);
@@ -931,6 +976,44 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
   const end = new View(g, s);
   const left = violations(end, x);
   if (left.size) return refuse(u, [{ text: `it would end unsafe`, because: [...left.values()].map((text) => ({ text })) }]);
+
+  // Users that can be quiesced (as they say now), around the steps that
+  // change what they use (what they had on and keep on): asked before the
+  // first, told after the last.
+  const users = new Map<string, User>();
+  for (const v of g.users) users.set(v.name, v);
+  users.set(user.name, user);
+  type Window = { user: User; first: number; last: number; changes: Map<string, Change> };
+  const windows = new Map<string, Window>();
+  const had = claimsWith(g, user, new Map());
+  for (const [node, cs] of claims)
+    for (const c of cs) {
+      const w = c.want;
+      if ((w.kind !== "clock" && w.kind !== "rail") || !w.quiesce || !w.on) continue;
+      const who = users.get(c.who);
+      if (who === undefined || !wantsOn(had, node).some((k) => k.who === c.who)) continue;
+      for (let i = 0; i < taken.length; i++) {
+        const ch = disruption(g, views[i], views[i + 1], taken[i], node);
+        if (ch === null) continue;
+        let win = windows.get(c.who);
+        if (win === undefined) windows.set(c.who, (win = { user: who, first: i, last: i, changes: new Map() }));
+        win.first = Math.min(win.first, i);
+        win.last = Math.max(win.last, i);
+        const had = win.changes.get(node);
+        win.changes.set(node, had === undefined ? ch : { ...had, what: SEVERITY.indexOf(ch.what) > SEVERITY.indexOf(had.what) ? ch.what : had.what, after: ch.after });
+      }
+    }
+  const steps: Step[] = [];
+  const notice = (kind: "quiesce" | "resume", win: Window): Step => {
+    const changes = [...win.changes.values()];
+    const what = `${win.user.name}: ${kind}`;
+    return { kind, user: win.user, changes, what, why: kind === "quiesce" ? changes.map((c) => describeChange(g, c)) : [], us: 0 };
+  };
+  for (let i = 0; i < sets.length; i++) {
+    for (const win of windows.values()) if (win.first === i) steps.push(notice("quiesce", win));
+    steps.push(sets[i]);
+    for (const win of windows.values()) if (win.last === i) steps.push(notice("resume", win));
+  }
   return { ok: true, user, wants, generation: g.generation, steps, us: steps.reduce((t, p) => t + p.us, 0) };
 }
 

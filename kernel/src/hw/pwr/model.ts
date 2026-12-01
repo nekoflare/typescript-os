@@ -150,16 +150,30 @@ export type ClockWant = {
   hz?: { min: number; max: number; ideal?: number };
   tolerate?: Tolerance;
   needs?: Need[];
+  /**
+   * The user can be quiesced: before a step stops, glitches or changes the
+   * rate of the clock while it runs, the user is asked to stop using it
+   * (its `quiesce`), and told when that's over (`resume`). Meanwhile it
+   * takes a stop or a glitch.
+   */
+  quiesce?: boolean;
 };
-/** Of a rail: on, at a value from `min` to `max` (a `max` holds on or off), with a load. */
-export type RailWant = { kind: "rail"; on?: boolean; min?: number; max?: number; load?: number };
+/** Of a rail: on, at a value from `min` to `max` (a `max` holds on or off), with a load; quiesced around its changes, if it says. */
+export type RailWant = { kind: "rail"; on?: boolean; min?: number; max?: number; load?: number; quiesce?: boolean };
 export type DomainWant = { kind: "domain"; on: boolean };
 export type ResetWant = { kind: "reset"; asserted: boolean };
 export type Want = ClockWant | RailWant | DomainWant | ResetWant;
 
+/** What changes, for a user being quiesced: a clock stopping, glitching or changing rate, a rail changing value or going off. */
+export type Change = { node: string; kind: "clock" | "rail"; what: "stop" | "glitch" | "rate" | "value" | "off"; before: number; after: number };
+
 /** Something that wants things of the graph: a driver's device, by name. */
 export class User {
   readonly wants = new Map<string, Want>();
+  /** Asked before what it wants `quiesce` of changes (a throw, or a promise that rejects, stops the plan). */
+  quiesce: ((changes: Change[]) => void | Promise<void>) | null = null;
+  /** Told when that's over, or that it was given up (`aborted`: then not all of `changes` happened). */
+  resume: ((changes: Change[], aborted: boolean) => void | Promise<void>) | null = null;
   constructor(readonly name: string) {}
 }
 
