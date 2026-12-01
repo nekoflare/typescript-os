@@ -71,6 +71,12 @@ static void disk(void) {
   show("mount while it's written", sys(mount, "slotfs", "/tmp/disk", 0, &args));
   sys(close, fd);
   show("mount", sys(mount, "slotfs", "/tmp/disk", 0, &args));
+  struct stat disk, on_it, elsewhere;
+  sys(stat, AT_FDCWD, "/dev/sda", &disk, 0);
+  sys(stat, AT_FDCWD, "/tmp/disk", &on_it, 0);
+  sys(stat, AT_FDCWD, "/tmp", &elsewhere, 0);
+  show("the disk's number", on_it.st_dev == disk.st_rdev);
+  show("nobody's number", elsewhere.st_dev >> 8 == 0 && elsewhere.st_dev != disk.st_dev);
   show("mount again", sys(mount, "slotfs", "/tmp/disk", 0, &args));
   try_open("written while it's mounted", "/dev/sda", O_WRONLY);
   fd = open_("/dev/sda", O_RDONLY);

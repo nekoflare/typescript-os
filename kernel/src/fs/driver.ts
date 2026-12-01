@@ -7,6 +7,8 @@ import type { FileSystem } from "./vnode";
 
 /** What a filesystem that isn't just in memory is kept on. */
 export interface BlockDevice {
+  /** Its number in /dev, which is the filesystem's, too (none: it isn't there). */
+  readonly number?: number;
   readonly blockSize: number;
   /** How many blocks it has. */
   readonly blocks: number;
@@ -57,5 +59,7 @@ export async function identify(device: BlockDevice): Promise<Contents | null> {
 }
 
 export function makeFileSystem(type: string, device: BlockDevice | null, options: Options, frames: Frames): FileSystem {
-  return (drivers.get(type) ?? fail("ENODEV")).mount(device, options, frames);
+  const fs = (drivers.get(type) ?? fail("ENODEV")).mount(device, options, frames);
+  fs.dev = device?.number ?? fs.dev;
+  return fs;
 }

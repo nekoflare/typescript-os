@@ -74,6 +74,8 @@ msync: 0
 read: 77
 mount while it's written: -16
 mount: 0
+the disk's number: 1
+nobody's number: 1
 mount again: -16
 written while it's mounted: -16
 its first byte: 0

@@ -143,7 +143,8 @@ fpcr and fpsr. An invalid instruction is SIGILL with ILL_ILLOPC on both.
   nothing. One that's mounted, or overlaps what is, isn't opened for writing
   (EBUSY), nor mounted while it's open for that. When the last who wrote to one
   has closed it, it's written back, and its partition table read again. `fsync`
-  makes sure it's there. `<sys/disk.h>` has FreeBSD's `DIOCGSECTORSIZE`,
+  makes sure it's there. The files of a filesystem on one have its number as
+  `st_dev`. `<sys/disk.h>` has FreeBSD's `DIOCGSECTORSIZE`,
   `DIOCGMEDIASIZE` and `DIOCGFLUSH`.
 - `dsp0`, `dsp1` and so on (`dsp` is the first), an output for sound each, as Open
   Sound System 4 has them (`<sys/soundcard.h>` is the port `oss`'s), for playing

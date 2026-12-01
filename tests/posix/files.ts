@@ -7,6 +7,7 @@ import { digest, parse, verify } from "../../kernel/src/shacrypt";
 import { BlockCache, BlockFile, VnodeCache } from "../../kernel/src/fs/block";
 import type { Extent } from "../../kernel/src/fs/block";
 import { startFiles } from "../../kernel/src/fs/boot";
+import { diskNumber } from "../../kernel/src/fs/devices";
 import { registerDriver } from "../../kernel/src/fs/driver";
 import type { BlockDevice } from "../../kernel/src/fs/driver";
 import { codeOf, fail } from "../../kernel/src/fs/errors";
@@ -28,6 +29,7 @@ const FILE_BLOCKS = 16;
 const ENTRY = 32;
 
 export class Disk implements BlockDevice {
+  readonly number = diskNumber("sda");
   readonly blockSize = BLOCK;
   readonly blocks = 1 + 16 * FILE_BLOCKS;
   readonly data = new Uint8Array(this.blocks * BLOCK);

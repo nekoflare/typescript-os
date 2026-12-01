@@ -8,7 +8,7 @@
 // is read again once somebody else has written it.
 import { BlockFile } from "./block";
 import type { Extent } from "./block";
-import { DISK, device } from "./devices";
+import { diskNumber } from "./devices";
 import { registerDriver } from "./driver";
 import type { BlockDevice } from "./driver";
 import { fail } from "./errors";
@@ -133,8 +133,6 @@ export class DiskFile extends BlockFile {
 
 export class DevFs extends Tmpfs {
   private readonly disks = new Map<string, DiskFile>();
-  /** Minor numbers, which a name that's there again has again. */
-  private readonly numbers = new Map<string, number>();
   /** Whose writing it is that a device is asked for. */
   private writer: DiskInfo | null = null;
   /** Called when what's written of a disk is there, and nobody writes it any more. */
@@ -166,9 +164,7 @@ export class DevFs extends Tmpfs {
       if (this.disks.has(d.name) || this.root.find(d.name) !== undefined) continue;
       const on = open(d.name);
       if (on === null) continue;
-      const number = this.numbers.get(d.name) ?? this.numbers.size;
-      this.numbers.set(d.name, number);
-      const node = new DiskFile(this, d, on, device(DISK, number));
+      const node = new DiskFile(this, d, on, diskNumber(d.name));
       this.disks.set(d.name, node);
       this.root.adopt(d.name, node);
       changed = true;

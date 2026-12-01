@@ -24,6 +24,14 @@ export const TTY = device(TERMINAL, 2);
 /** posix_openpt's: whoever opens it has a new pseudo-terminal. */
 export const MASTER = device(5, 2);
 
+const disks = new Map<string, number>();
+/** A disk's number, by its name: one that's there again has the same again. */
+export function diskNumber(name: string): number {
+  let n = disks.get(name);
+  if (n === undefined) disks.set(name, (n = disks.size));
+  return device(DISK, n);
+}
+
 /** The group terminals are for writing to. */
 export const TTY_GROUP = 5;
 

@@ -17,6 +17,7 @@
 // which takes its time.
 //
 // Names are strings of bytes: a character for each byte, whatever it means in UTF-8.
+import { device } from "./devices";
 import { FsError, fail } from "./errors";
 import { PAGE } from "./frames";
 import type { Frames, Keeper } from "./frames";
@@ -77,8 +78,8 @@ let nextVnode = 1;
 
 /** A filesystem that's there: a driver's. */
 export abstract class FileSystem {
-  /** Its number, which stat() says. */
-  readonly dev = nextDevice++;
+  /** Its number, which stat() says: the device's it's on, or one that no device has. */
+  dev = device(0, nextDevice++);
   /** Where it's mounted, once it is. */
   mount: Mount | null = null;
   /** Vnodes of it that clients hold. */

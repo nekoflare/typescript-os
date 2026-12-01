@@ -2,6 +2,7 @@
 // one that started this, block/serve.ts), which says which there are and reads and writes
 // their sectors when asked. A filesystem on one reads and writes it as a BlockDevice.
 import { postPeer } from "../globals";
+import { diskNumber } from "./devices";
 import { BLOCK } from "./protocol";
 import type { BlockAnswer, BlockRequest, Device, DiskInfo } from "./protocol";
 import { identify } from "./driver";
@@ -105,6 +106,7 @@ export function diskDevice(source: string): BlockDevice | null {
   const had = devices.get(name);
   if (had !== undefined) return had;
   const dev: BlockDevice = {
+    number: diskNumber(name),
     blockSize: d.sectorSize,
     blocks: d.sectors,
     readOnly: d.readOnly,
