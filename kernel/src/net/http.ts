@@ -288,8 +288,11 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
     const status = await r.line();
     if (status === null) throw new HttpError("Empty reply from server");
     const m = /^HTTP\/(\d\.\d) (\d{3})(?: (.*))?$/.exec(status);
-    if (m === null) throw new HttpError(`Unsupported HTTP response: ${status.slice(0, 80)}`);
-    const code = Number(m[2]);
+    // SHOUTcast's servers answer "ICY 200 OK": HTTP/1.0 otherwise.
+    const icy = m === null ? /^ICY (\d{3})(?: (.*))?$/.exec(status) : null;
+    if (m === null && icy === null) throw new HttpError(`Unsupported HTTP response: ${status.slice(0, 80)}`);
+    const [version, codeText, reason] = m !== null ? [m[1], m[2], m[3]] : ["1.0", icy![1], icy![2]];
+    const code = Number(codeText);
     const respHeaders: Header[] = [];
     let size = 0;
     for (;;) {
@@ -319,7 +322,7 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
       if (!Number.isInteger(n) || n < 0) throw new HttpError(`A bad Content-Length: ${cl}`);
       reader = sized(r, n);
     } else reader = untilClose(r);
-    return new HttpResponse(url, m[1], code, m[3] ?? "", respHeaders, closing(reader, sock), sock);
+    return new HttpResponse(url, version, code, reason ?? "", respHeaders, closing(reader, sock), sock);
   }
 }
 

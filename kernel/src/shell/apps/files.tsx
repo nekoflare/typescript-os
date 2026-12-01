@@ -5,9 +5,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useAccounts } from "../../accounts";
-import { AudioStream } from "../../aud/stream";
-import { WavReader } from "../../aud/wav";
-import type { AudioSession } from "../../aud/mixer";
 import { FsError, basename, dirname, join, newJob } from "../../fs/client";
 import type { Entry, Job } from "../../fs/client";
 import type { MountInfo, Stat } from "../../fs/protocol";
@@ -15,7 +12,7 @@ import { Text, View } from "../../react-fb";
 import type { KeyEvent, PointerEvent } from "../../react-fb";
 import { hasUserland } from "../../fs/service";
 import { currentUser, sessionFiles } from "../../session";
-import { contentOrigin, useAudioSession } from "../agent-app";
+import { contentOrigin } from "../agent-app";
 import type { AppProps } from "../apps";
 import { DISK, FILE, FOLDER, FOLDER_OPEN, HOME } from "../art";
 import type { Art } from "../art";
@@ -55,7 +52,6 @@ let clipboard: { paths: string[]; cut: boolean } | null = null;
 
 export function FileManager({ id, arg, width, height }: AppProps) {
   const wm = useWM();
-  const audio = useAudioSession();
   const users = useAccounts((s) => s.users);
   const groups = useAccounts((s) => s.groups);
   const [path, setPath] = useState(arg ?? homeFolder());
@@ -84,13 +80,11 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const [work, setWork] = useState<{ title: string; text: string; done: number; total: number; job: Job } | null>(null);
   const [, setTick] = useState(0);
   const alive = useRef(true);
-  const playing = useRef<{ stop: boolean } | null>(null);
   const files = sessionFiles();
 
   useEffect(
     () => () => {
       alive.current = false;
-      if (playing.current !== null) playing.current.stop = true;
     },
     [],
   );
@@ -231,7 +225,7 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       case "video":
         return wm.open("video", p);
       case "sound":
-        return play(p);
+        return wm.open("audio", p);
       case "program":
         return run();
       case "text":
@@ -245,14 +239,6 @@ export function FileManager({ id, arg, width, height }: AppProps) {
           })
           .catch(failed);
     }
-  };
-  const play = (p: string): void => {
-    if (playing.current !== null) playing.current.stop = true;
-    const mine = { stop: false };
-    playing.current = mine;
-    playSound(p, mine, audio).catch((e: unknown) => {
-      if (alive.current) say(e instanceof Error ? e.message : String(e));
-    });
   };
 
   // ---- Changing
@@ -1166,26 +1152,4 @@ function Properties({ paths, mounts, users, groups, failed, onClose }: {
       </FormView>
     </OwnedWindow>
   );
-}
-
-// ------------------------------------------------------------ sounds
-
-/** Plays a WAV file, until it's told to stop. */
-async function playSound(path: string, how: { stop: boolean }, session: AudioSession): Promise<void> {
-  const files = sessionFiles();
-  const wav = new WavReader();
-  let out: AudioStream | null = null;
-  try {
-    for (let pos = 0; !how.stop && !wav.done; ) {
-      const { data, size } = await files.read(path, pos, 65536);
-      pos += data.length;
-      const samples = wav.push(data);
-      if (out === null && wav.format !== null) out = AudioStream.open({ rate: wav.format.rate, channels: wav.format.channels, session });
-      if (samples !== null && out !== null) await out.write(samples);
-      if (pos >= size) break;
-    }
-    if (!how.stop) await out?.drain();
-  } finally {
-    out?.close();
-  }
 }

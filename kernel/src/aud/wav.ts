@@ -46,6 +46,10 @@ export class WavReader {
   format: WavFormat | null = null;
   /** Bytes of samples read so far. */
   read = 0;
+  /** Where in the file the samples start (once the header's been read). */
+  dataStart = 0;
+  /** Bytes of the file consumed. */
+  private consumed = 0;
   private buf: Uint8Array = new Uint8Array(0);
   private state: "riff" | "chunks" | "data" | "done" = "riff";
   private skip = 0;
@@ -97,6 +101,7 @@ export class WavReader {
         if (this.format === null) throw new WavError("a data chunk before the fmt chunk");
         this.consume(8);
         this.format.dataBytes = size === 0 || size === 0xffffffff ? null : size;
+        this.dataStart = this.consumed;
         this.state = "data";
       } else {
         // LIST, fact, cue, ...: not needed.
@@ -183,5 +188,15 @@ export class WavReader {
 
   private consume(n: number): void {
     this.buf = this.buf.subarray(n);
+    this.consumed += n;
+  }
+
+  /** The next bytes are the samples from `at` (a whole frame's) bytes into them: a seek, once the header's been read. */
+  seekData(at: number): void {
+    if (this.format === null) return;
+    this.buf = new Uint8Array(0);
+    this.read = at;
+    this.consumed = this.dataStart + at;
+    this.state = "data";
   }
 }

@@ -26,6 +26,7 @@ import { Terminal } from "./apps/terminal";
 import { Users } from "./apps/users";
 import { FOLDER, USERS } from "./art";
 import { VideoPlayer } from "./apps/video";
+import { AudioPlayer } from "./apps/audio";
 import type { IconName, Surface } from "../fb";
 import { hasUserland } from "../fs/service";
 import { usePrograms } from "./programs";
@@ -74,6 +75,7 @@ export const APPS: App[] = [
   { id: "imageview", title: "Image Viewer", blurb: "Look at pictures", icon: "paint", size: [400, 300], single: false, agent: true, component: ImageViewer },
   // In the desktop's agent: the network is there.
   { id: "ie", title: "Internet Explorer", blurb: "Browse the Web, as in 2000", icon: "ie", size: [640, 480], single: false, component: InternetExplorer },
+  { id: "audio", title: "Audio Player", blurb: "Sounds, internet radio, HLS", icon: "mixer", size: [400, 230], single: false, component: AudioPlayer },
   { id: "video", title: "Video Player", blurb: "WebM, VP8, over HTTP", icon: "dev_cdrom", size: [480, 394], single: false, component: VideoPlayer },
   { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, agent: true, component: Minesweeper },
   { id: "doom", title: "DOOM", blurb: "Rip and tear, shareware", icon: "doom", size: [DOOM_W, DOOM_H], single: true, fixed: true, agent: true, component: Doom },

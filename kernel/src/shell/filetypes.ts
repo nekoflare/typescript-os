@@ -8,7 +8,9 @@ export type Kind = "folder" | "text" | "picture" | "video" | "sound" | "program"
 
 const PICTURES = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"];
 const VIDEOS = [".webm"];
-const SOUNDS = [".wav"];
+const SOUNDS = [".wav", ".aac", ".ogg", ".oga"];
+/** What the Audio Player opens, as sounds are: lists of streams. */
+const PLAYLISTS = [".m3u", ".m3u8", ".pls"];
 const TEXTS: Record<string, string> = {
   ".txt": "Text Document", ".md": "Markdown Document", ".log": "Log", ".conf": "Settings", ".cfg": "Settings", ".ini": "Settings", ".json": "JSON File", ".xml": "XML File", ".html": "HTML Document", ".htm": "HTML Document",
   ".css": "Style Sheet", ".c": "C Source", ".h": "C Header", ".cpp": "C++ Source", ".hpp": "C++ Header", ".ts": "TypeScript Source", ".tsx": "TypeScript Source", ".js": "JavaScript Source", ".py": "Python Source",
@@ -18,6 +20,7 @@ const TEXTS: Record<string, string> = {
 export const TEXT_ENDINGS = Object.keys(TEXTS);
 export const PICTURE_ENDINGS = PICTURES;
 export const VIDEO_ENDINGS = VIDEOS;
+export const SOUND_ENDINGS = [...SOUNDS, ...PLAYLISTS];
 
 const S_IFMT = 0o170000;
 type Seen = Pick<Entry, "name" | "leads" | "target"> & { stat: { mode: number } };
@@ -34,7 +37,7 @@ export function kindOf(e: Seen): Kind {
   const ext = extension(e.name);
   if (PICTURES.includes(ext)) return "picture";
   if (VIDEOS.includes(ext)) return "video";
-  if (SOUNDS.includes(ext)) return "sound";
+  if (SOUNDS.includes(ext) || PLAYLISTS.includes(ext)) return "sound";
   if (mode & 0o111) return "program";
   return ext in TEXTS ? "text" : "file";
 }
@@ -57,7 +60,7 @@ export function describeKind(e: Seen): string {
     kind === "other" ? OTHERS[reached(e) & S_IFMT] ?? "File" :
     kind === "picture" ? `${ext.slice(1).toUpperCase()} Picture` :
     kind === "video" ? "WebM Video" :
-    kind === "sound" ? "Sound" :
+    kind === "sound" ? (PLAYLISTS.includes(ext) ? "Playlist" : "Sound") :
     ext in TEXTS ? TEXTS[ext] :
     kind === "program" ? "Program" :
     ext === "" ? "File" : `${ext.slice(1).toUpperCase()} File`;

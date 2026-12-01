@@ -166,7 +166,8 @@ export function TextInput({ form, name, value, onChange, width, password, look =
       }}
     >
       <View style={{ position: "absolute", left: PAD, top: 0, right: PAD, bottom: 0 }}>
-        <View style={{ position: "absolute", left: -scroll.current, top: 0, bottom: 0, flexDirection: "row", alignItems: "center" }}>
+        {/* As wide as its text, which is one line, however long: it scrolls, it doesn't wrap. */}
+        <View style={{ position: "absolute", left: -scroll.current, top: 0, bottom: 0, width: Math.max(room, x(shown.length)) + 4, flexDirection: "row", alignItems: "center" }}>
           {value === "" && placeholder !== undefined && !focused ? line(placeholder, SHADOW) : null}
           {focused && from !== to ? (
             <>
