@@ -132,6 +132,14 @@ wm: maximize Terminal
 script: maximized: terminal window 1280x770 at 0,0
 wm: maximize Terminal
 script: restored: terminal window 640x400 at 260,100
+wm: tile Terminal left
+script: at the left edge: terminal window 640x770 at 0,0
+wm: restore Terminal
+script: dragged away: terminal window 640x400 at 260,100
+wm: tile Terminal right
+script: Meta and right: terminal window 640x770 at 640,0
+wm: restore Terminal
+script: and left: terminal window 640x400 at 260,100
 wm: focus Untitled - Notepad
 script: resized: notes window 540x400 at 212,100
 wm: focus Terminal

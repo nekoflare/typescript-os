@@ -21,9 +21,9 @@ import { app } from "./apps";
 import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";
 import type { Look } from "./theme";
-import { frameOf } from "./window";
+import { DragContext, frameOf } from "./window";
 import { systemSound } from "../aud/sounds";
-import { rootOf, useWM } from "./wm";
+import { placeOf, rootOf, useWM } from "./wm";
 import type { Win, WinKind, WinLook, WM, WMState } from "./wm";
 import { WindowHost, WindowHostContext } from "./owned-window";
 import { createContext, useContext } from "react";
@@ -207,7 +207,7 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
       // Its size is one it was told, unless it was told another since.
       const answers = m.configured ?? Infinity;
       agent.answered.set(m.win, answers);
-      if (!win.maximized && win.fullscreen !== true && answers >= (agent.configured.get(m.win)?.n ?? 0)) wm.fit(win.id, m.w, m.h);
+      if (!win.maximized && win.tiled === null && win.fullscreen !== true && answers >= (agent.configured.get(m.win)?.n ?? 0)) wm.fit(win.id, m.w, m.h);
       if (m.x !== undefined && m.y !== undefined) {
         const owner = wm.state().wins.find((w) => w.id === win.owner);
         if (owner !== undefined) {
@@ -247,7 +247,10 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
 export function contentOrigin(wm: WM, id: number, testID: string): { x: number; y: number } {
   const win = wm.state().wins.find((w) => w.id === id);
   const at = findByTestId(testID);
-  return win === undefined || at === null ? { x: 0, y: 0 } : { x: at.x - win.x, y: at.y - win.y };
+  if (win === undefined || at === null) return { x: 0, y: 0 };
+  const { area } = wm.state();
+  const place = placeOf(win, area.w, area.h);
+  return { x: at.x - place.x, y: at.y - place.y };
 }
 
 export function LocalApp({ id, appId, children }: { id: number; appId: string; children?: ReactNode }) {
@@ -416,7 +419,7 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
     // As big as what's in it, and that answers what was said last: there's nothing to say.
     if (s !== undefined && s.width === width && s.height === height && told.state === state && (agent.answered.get(key) ?? 0) >= told.n) return;
     agent.configured.set(key, { n: desk.configure(key, width, height, win.maximized, win.fullscreen === true), state });
-  }, [desk, width, height, win.maximized, win.fullscreen]);
+  }, [desk, width, height, win.maximized, win.fullscreen, win.tiled]);
   useEffect(() => {
     if (desk !== null && !popup) desk.focus(key, active);
   }, [desk, active]);
@@ -426,23 +429,29 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
   useEffect(() => {
     const at = findByTestId(`agent-${win.id}`);
     if (desk !== null && at !== null) desk.place(key, at.x, at.y);
-  }, [desk, win.x, win.y, win.w, win.h, win.maximized, win.fullscreen, theme.look]);
+  }, [desk, win.x, win.y, win.w, win.h, win.maximized, win.tiled, win.fullscreen, theme.look]);
 
   // The pointer moves or resizes the window while its app says so and a button is held.
-  const press = useRef({ x: 0, y: 0, wx: 0, wy: 0, w: 0, h: 0 });
+  const drag = useContext(DragContext);
+  const press = useRef({ x: 0, y: 0, wx: 0, wy: 0, w: 0, h: 0, moving: false });
   const grab = (e: PointerEvent): boolean => {
     const g = agent?.grabs.get(key);
     if (agent === null || g === undefined) return false;
+    const p = press.current;
     if (e.buttons === 0) {
       agent.grabs.delete(key);
+      if (p.moving) drag?.stop();
+      p.moving = false;
       return false;
     }
-    const p = press.current;
     const dx = e.x - p.x;
     const dy = e.y - p.y;
-    if (win.maximized) return true;
-    if (g.what === "move") wm.move(win.id, p.wx + dx, p.wy + dy);
-    else {
+    if (g.what === "move") {
+      if (!p.moving) drag?.begin("move", p.x, p.y);
+      p.moving = true;
+      drag?.follow(e);
+    } else if (!win.maximized) {
+      if (win.tiled !== null) wm.arrange(win.id, null, { x: p.wx, y: p.wy, w: p.w, h: p.h });
       const w = Math.max(80, p.w + (g.edges & 8 ? dx : g.edges & 4 ? -dx : 0));
       const h = Math.max(40, p.h + (g.edges & 2 ? dy : g.edges & 1 ? -dy : 0));
       wm.resize(win.id, w, h);
@@ -467,7 +476,9 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
         if (e.button === 0) {
           // (What's left of another press's is over.)
           agent.grabs.delete(key);
-          press.current = { x: e.x, y: e.y, wx: win.x, wy: win.y, w: win.w, h: win.h };
+          const { area } = wm.state();
+          const place = placeOf(win, area.w, area.h);
+          press.current = { x: e.x, y: e.y, wx: place.x, wy: place.y, w: place.w, h: place.h, moving: false };
         }
         input.onMouseDown(e);
       }}

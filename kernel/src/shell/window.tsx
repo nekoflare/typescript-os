@@ -1,10 +1,11 @@
-// A window: a title bar to drag (double-click maximizes), minimize, maximize
-// and close buttons, a grip to resize, and the app inside. Pressing anywhere
-// in it raises and focuses it. A dialog's title bar has only a close
-// button, and it has no grip; a popup (a menu) is only what the app draws.
+// A window: a title bar to drag (to the desktop's edges, too: snap.ts;
+// double-click maximizes), minimize, maximize and close buttons, a grip to
+// resize, and the app inside. Pressing anywhere in it raises and focuses it. A
+// dialog's title bar has only a close button, and it has no grip; a popup (a
+// menu) is only what the app draws.
 // While a modal dialog blocks it, a window is veiled in grey, and a press
 // on it dings and flashes the dialog's title bar.
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View, nudge } from "../react-fb";
 import type { PointerEvent } from "../react-fb";
 import { app } from "./apps";
@@ -14,8 +15,9 @@ import { clearInterval, setInterval } from "../globals";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
 import * as fluent from "./fluent";
-import type { Win } from "./wm";
-import { clampPosition, useWM } from "./wm";
+import type { Arrangement, Win } from "./wm";
+import { placeOf, useWM } from "./wm";
+import { LOOSE, dragTo, showSnap, snapAt } from "./snap";
 
 export const TITLE_H = 30;
 
@@ -53,8 +55,20 @@ export function frameOf(look: Look, win: Decorated, w: number, h: number): { w: 
   return { w: w + 2 * border(look), h: h + 2 * border(look) };
 }
 
-/** A drag in progress: where the pointer and the window started, and (moving) where the window is shown. */
-type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number; to: { x: number; y: number } | null };
+/** Whether a window is the size its app says (it has no grip, and can't be maximized). */
+export const isFixed = (win: Win): boolean => app(win.app).fixed === true || !(win.resizable ?? win.kind !== "dialog");
+/** Whether a window can be maximized and tiled. */
+export const canArrange = (win: Win): boolean => win.kind === "normal" && win.owner === null && win.fullscreen !== true && !isFixed(win);
+
+/**
+ * A drag in progress: where the pointer and the window started, and (moving) where the window is shown and what it'll
+ * be when it's let go there. A window that's arranged is dragged a little before it's loose.
+ */
+type Drag = { mode: "move" | "resize"; mx: number; my: number; x: number; y: number; w: number; h: number; loose: boolean; to: { x: number; y: number } | null; snap: Arrangement };
+
+/** A window's being dragged, for what's in it (a Wayland client's own title bar): from a press at (x, y) on. */
+export type Dragging = { begin(mode: "move" | "resize", x: number, y: number): void; follow(e: PointerEvent): void; stop(): void };
+export const DragContext = createContext<Dragging | null>(null);
 
 // The classic caption buttons' glyphs, pixel for pixel as Windows 95 draws
 // them (Marlett at caption size): where each sits in the 12x10 inside of a
@@ -181,20 +195,17 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
   const active = useFlashing(focused, flash);
   const dialog = win.kind === "dialog";
   const max = win.maximized || win.fullscreen === true;
-  const x = max ? 0 : win.x;
-  const y = max ? 0 : win.y;
-  const w = max ? areaW : win.w;
-  const h = max ? areaH : win.h;
+  const { x, y, w, h } = placeOf(win, areaW, areaH);
   const icon = win.icon ?? app(win.app).icon;
   // A window that fits its content (Minesweeper) has no grip and can't be maximized.
-  const fixed = app(win.app).fixed === true || !(win.resizable ?? !dialog);
+  const fixed = isFixed(win);
   const maximize = () => {
     if (!fixed && !dialog) wm.maximize(win.id);
   };
   const inner = contentOf(theme.look, win, max, w, h);
   // Only apps in agents get `active` (the window manager's state goes to them as messages).
   // An owned window shows what its app draws for it.
-  const children =
+  const content =
     win.owner !== null ? (
       <AgentWindow win={win} width={inner.w} height={inner.h} active={focused} shown={shown} />
     ) : app(win.app).wayland === true ? (
@@ -209,9 +220,13 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
     if (!askToClose(wm.state().wins, win)) wm.close(win.id);
   };
 
+  const begin = (mode: Drag["mode"], mx: number, my: number) => {
+    if (win.fullscreen === true || (mode === "resize" && max)) return;
+    drag.current = { mode, mx, my, x, y, w, h, loose: !max && win.tiled === null, to: null, snap: null };
+  };
   // A press on a caption button drags nothing.
   const start = (mode: Drag["mode"]) => (e: PointerEvent) => {
-    if (e.button === 0 && !max && !onButton.current) drag.current = { mode, mx: e.x, my: e.y, x: win.x, y: win.y, w: win.w, h: win.h, to: null };
+    if (e.button === 0 && !onButton.current) begin(mode, e.x, e.y);
     onButton.current = false;
   };
   const onButton = useRef(false);
@@ -222,15 +237,35 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
   const follow = (e: PointerEvent) => {
     const d = drag.current;
     if (d === null || !(e.buttons & 1)) return;
-    if (d.mode === "move") {
-      d.to = clampPosition(areaW, areaH, d.x + e.x - d.mx, d.y + e.y - d.my);
-      if (frame.current !== null) nudge(frame.current, d.to.x - d.x, d.to.y - d.y);
-    } else wm.resize(win.id, d.w + e.x - d.mx, d.h + e.y - d.my);
+    if (d.mode === "resize") {
+      // (A tiled one's from now on a window there.)
+      if (!d.loose) wm.arrange(win.id, null, { x: d.x, y: d.y, w: d.w, h: d.h });
+      d.loose = true;
+      wm.resize(win.id, d.w + e.x - d.mx, d.h + e.y - d.my);
+      return;
+    }
+    if (!d.loose) {
+      if (Math.abs(e.x - d.mx) < LOOSE && Math.abs(e.y - d.my) < LOOSE) return;
+      // It's as big again as it was, with the pointer as far along its title bar.
+      const at = dragTo(areaW, areaH, Math.round(e.x - ((d.mx - d.x) / d.w) * win.w), d.y + e.y - d.my, win.w, win.h);
+      drag.current = { mode: "move", mx: e.x, my: e.y, ...at, w: win.w, h: win.h, loose: true, to: at, snap: null };
+      wm.arrange(win.id, null, { ...at, w: win.w, h: win.h });
+      return;
+    }
+    d.to = dragTo(areaW, areaH, d.x + e.x - d.mx, d.y + e.y - d.my, d.w, d.h);
+    // (Not before it's rendered loose.)
+    if (frame.current !== null && w === d.w && h === d.h) nudge(frame.current, d.to.x - x, d.to.y - y);
+    d.snap = canArrange(win) ? snapAt(e.x, e.y, areaW, areaH) : null;
+    showSnap(d.snap, areaW, areaH);
   };
   const stop = () => {
     const d = drag.current;
+    if (d === null) return;
     drag.current = null;
-    if (d !== null && d.to !== null && (d.to.x !== d.x || d.to.y !== d.y)) wm.move(win.id, d.to.x, d.to.y);
+    showSnap(null, areaW, areaH);
+    if (d.snap !== null) wm.arrange(win.id, d.snap);
+    else if (d.to !== null && (d.to.x !== x || d.to.y !== y)) wm.move(win.id, d.to.x, d.to.y);
+    if (frame.current !== null) nudge(frame.current, 0, 0);
   };
   // (Another button's coming up is none of its business.)
   const release = (e: PointerEvent) => {
@@ -238,8 +273,11 @@ function WindowFrame({ win, active: focused, areaW, areaH, shown, blocked, flash
   };
   const frame = useRef<unknown>(null);
   useLayoutEffect(() => {
-    if (frame.current !== null) nudge(frame.current, 0, 0);
-  }, [win.x, win.y]);
+    const d = drag.current;
+    if (frame.current !== null) nudge(frame.current, d !== null && d.to !== null && d.loose ? d.to.x - x : 0, d !== null && d.to !== null && d.loose ? d.to.y - y : 0);
+  }, [x, y, w, h]);
+  useEffect(() => () => void (drag.current !== null && showSnap(null, areaW, areaH)), []);
+  const children = <DragContext.Provider value={{ begin, follow, stop }}>{content}</DragContext.Provider>;
   const focus = () => wm.focus(win.id);
 
   const tid = win.owner === null ? `win-${win.app}` : `win-${win.app}-${win.key}`;

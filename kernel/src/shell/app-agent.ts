@@ -52,6 +52,7 @@ const wm: WM = {
   // (Wayland clients' windows.)
   openSized: () => {},
   setLook: () => {},
+  arrange: () => {},
   blocked: () => {},
   shutdown: () => {},
   state: (): WMState => wmState ?? { wins: [], focus: null, nextId: 0, area: { w: width, h: height }, flash: null },

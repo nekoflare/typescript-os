@@ -47,7 +47,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - The desktop (`kernel/src/shell/`) is React all the way. Windows are a reducer's; dialogs, menus and popups are windows owned by their app's; state that many share is a zustand store.
 - There are three looks: classic (the default, Windows 95's), original and modern. Components take colors by role from the theme's context. Apps that imitate a program of Windows 95's keep its look whatever the desktop's.
 - Ctrl+Alt+... and the Meta keys are the desktop's and never reach programs.
-- Only windows have the keyboard: the desktop, the taskbar and the menus don't take it from the one in front.
+- Only windows have the keyboard: the desktop, the taskbar and the menus don't take it from the one in front. A window dragged to an edge of the screen fills that half of it, to a corner that quarter, to the top all of it; Meta and the arrow keys do halves and the whole.
 - A sound plays in a session, and whose it is the system says, never the app. Every output has a mixer.
 
 ## DOM and CSS (planned)

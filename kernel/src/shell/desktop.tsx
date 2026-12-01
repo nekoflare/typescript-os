@@ -28,7 +28,8 @@ import { hasUserland } from "../fs/service";
 import { lastInput } from "../input";
 import { clearInterval, setInterval } from "../globals";
 import type { IconName, Surface } from "../fb";
-import { Window, frameOf } from "./window";
+import { Window, canArrange, frameOf } from "./window";
+import { arrowed, useSnap } from "./snap";
 import type { WM, WMAction, WMState } from "./wm";
 import { attachWayland, desktopSize } from "./wayland";
 import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm";
@@ -298,6 +299,25 @@ function RubberBand({ ids, selected, setSelected, onContext, children }: { ids: 
         </View>
       ) : null}
     </>
+  );
+}
+
+/** Where the window that's being dragged goes if it's let go now. */
+function SnapPreview() {
+  const at = useSnap((s) => s.at);
+  const { theme } = useTheme();
+  if (at === null) return null;
+  const box = { position: "absolute", left: at.x, top: at.y, width: at.w, height: at.h } as const;
+  if (theme.look !== "classic")
+    return <View testID="snap-preview" style={{ ...box, backgroundColor: theme.accent, backgroundAlpha: 70, borderWidth: 2, borderColor: theme.accent }} />;
+  // (As Windows 95 shows a window that's moved by its outline.)
+  return (
+    <View testID="snap-preview" style={box}>
+      <View style={{ position: "absolute", left: 0, top: 0, right: 0, height: 4, invertDots: true }} />
+      <View style={{ position: "absolute", left: 0, bottom: 0, right: 0, height: 4, invertDots: true }} />
+      <View style={{ position: "absolute", left: 0, top: 4, bottom: 4, width: 4, invertDots: true }} />
+      <View style={{ position: "absolute", right: 0, top: 4, bottom: 4, width: 4, invertDots: true }} />
+    </View>
   );
 }
 
@@ -800,6 +820,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       },
       minimize: (id) => send({ type: "minimize", id }),
       maximize: (id) => send({ type: "maximize", id }),
+      arrange: (id, to, at) => send({ type: "arrange", id, to, at }),
       setTitle: (id, title) => send({ type: "title", id, title }),
       setLook: (id, lk) => send({ type: "look", id, look: lk }),
       openOwned: (owner, kind, modal, key, title, x, y, w, h, lk) => send({ type: "open-owned", owner, kind, modal, key, title, x, y, w, h, look: lk }),
@@ -1016,6 +1037,14 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const metaAlone = useRef(false);
   /** The keys that are down and the desktop's: their release is, too. */
   const taken = useRef(new Set<string>());
+  /** Meta and an arrow: the active window to a half of the desktop, all of it, back, or away. */
+  const arrow = (key: string): void => {
+    const w = state.wins.find((x) => x.id === state.focus);
+    if (w === undefined) return;
+    const to = arrowed(key, w.maximized ? "maximized" : w.tiled);
+    if (to === undefined) wm.minimize(w.id);
+    else if (canArrange(w)) wm.arrange(w.id, to);
+  };
   const menus = deskMenu !== null || driveMenu !== null || menuOpen;
   // Meta and Ctrl+Alt are the desktop's: no window hears of keys with them. (What's over all of it takes the keys itself.)
   const onKeyDownCapture = (e: KeyEvent) => {
@@ -1024,6 +1053,7 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     if (e.key === "Meta") metaAlone.current = true;
     else if (e.metaKey) {
       metaAlone.current = false;
+      if (e.key.startsWith("Arrow")) arrow(e.key);
     } else if (e.ctrlKey && e.altKey) {
       if (e.code === "KeyT") wm.open("terminal");
       else if (e.code === "KeyB" && hasUserland()) wm.open("bash");
@@ -1123,18 +1153,22 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                   ))}
             </RubberBand>
             {/* Minimized windows stay mounted (hidden), so their apps keep their state. */}
-            {state.wins.map((w) => (
-              <Window
-                key={w.id}
-                win={w}
-                active={state.focus === w.id}
-                areaW={area.w}
-                areaH={area.h}
-                shown={isShown(state.wins, w)}
-                blocked={blockerOf(state.wins, w.id) !== null}
-                flash={state.flash !== null && state.flash.id === w.id ? state.flash.n : 0}
-              />
-            ))}
+            {state.wins.flatMap((w) => {
+              const window = (
+                <Window
+                  key={w.id}
+                  win={w}
+                  active={state.focus === w.id}
+                  areaW={area.w}
+                  areaH={area.h}
+                  shown={isShown(state.wins, w)}
+                  blocked={blockerOf(state.wins, w.id) !== null}
+                  flash={state.flash !== null && state.flash.id === w.id ? state.flash.n : 0}
+                />
+              );
+              // (The one that's dragged is the active one: it's over the outline.)
+              return state.focus === w.id ? [<SnapPreview key="snap" />, window] : [window];
+            })}
           </View>
           {whole ? null : <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />}
           <TrayFlyout open={tray} close={() => setTray(null)} bottom={taskbarHeight(classic)} />

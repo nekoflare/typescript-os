@@ -10,6 +10,9 @@
 // press on the owner flashes the dialog's title bar (and the system dings).
 // A popup (a menu) has no decorations, is above every other window and
 // never takes the focus from its owner; the app closes it.
+//
+// A window that's maximized, or tiled (in a half or a quarter of the desktop:
+// snap.ts), keeps the place and size it goes back to.
 import { createContext, useContext } from "react";
 import type { Surface } from "../fb";
 import { log } from "./log";
@@ -24,6 +27,8 @@ export type Win = {
   h: number;
   minimized: boolean;
   maximized: boolean;
+  /** The part of the desktop it's in (null: where it was put). */
+  tiled: Tile | null;
   /** What the app was opened with (the image viewer: a file name). */
   arg?: string;
   /** The window that owns it (null: a top-level window). */
@@ -48,6 +53,28 @@ export type WinLook = {
 
 export type WinKind = "normal" | "dialog" | "popup";
 
+/** Halves and quarters of the desktop. */
+export type Tile = "left" | "right" | "top-left" | "top-right" | "bottom-left" | "bottom-right";
+/** What a window can be told to be: all of the desktop, a tile of it, or (null) what it was before. */
+export type Arrangement = Tile | "maximized" | null;
+
+export type Place = { x: number; y: number; w: number; h: number };
+
+/** Where a window that's arranged like that is on a w x h desktop. */
+export function placeFor(to: Exclude<Arrangement, null>, w: number, h: number): Place {
+  if (to === "maximized") return { x: 0, y: 0, w, h };
+  const [cw, ch] = [Math.floor(w / 2), Math.floor(h / 2)];
+  const [top, bottom] = [to.startsWith("top"), to.startsWith("bottom")];
+  const right = to.endsWith("right");
+  return { x: right ? cw : 0, y: bottom ? ch : 0, w: right ? w - cw : cw, h: top ? ch : bottom ? h - ch : h };
+}
+
+/** Where a window is on a w x h desktop. */
+export function placeOf(win: Win, w: number, h: number): Place {
+  if (win.maximized || win.fullscreen === true) return placeFor("maximized", w, h);
+  return win.tiled !== null ? placeFor(win.tiled, w, h) : { x: win.x, y: win.y, w: win.w, h: win.h };
+}
+
 export type WMState = {
   wins: Win[];
   focus: number | null;
@@ -65,6 +92,8 @@ export type WMAction =
   | { type: "resize"; id: number; w: number; h: number; exact?: boolean }
   | { type: "minimize"; id: number }
   | { type: "maximize"; id: number }
+  /** A window is maximized or tiled, or goes back to what it was before (or to `at`). */
+  | { type: "arrange"; id: number; to: Arrangement; at?: Place }
   | { type: "title"; id: number; title: string }
   | { type: "look"; id: number; look: WinLook }
   | { type: "area"; w: number; h: number }
@@ -170,7 +199,7 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
       const h = Math.min(a.h, s.area.h - 40);
       const x = Math.min(140 + ((n * 36) % 300), s.area.w - w - 20);
       const y = Math.min(40 + ((n * 30) % 240), s.area.h - h - 20);
-      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false, arg: a.arg, owner: null, kind: "normal", modal: false, key: 0, ...a.look };
+      const win: Win = { id: s.nextId, app: a.app, title: a.title, x, y, w, h, minimized: false, maximized: false, tiled: null, arg: a.arg, owner: null, kind: "normal", modal: false, key: 0, ...a.look };
       return { ...s, wins: raise([...s.wins, win], win.id), focus: win.id, nextId: s.nextId + 1 };
     }
     case "open-owned": {
@@ -183,7 +212,7 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
         a.kind === "popup"
           ? { x: Math.max(0, Math.min(a.x, s.area.w - w)), y: Math.max(0, Math.min(a.y, s.area.h - h)) }
           : clampPosition(s.area.w, s.area.h, a.x, a.y);
-      const win: Win = { id: s.nextId, app: owner.app, title: a.title, ...at, w, h, minimized: false, maximized: false, owner: owner.id, kind: a.kind, modal: a.kind === "dialog" && a.modal, key: a.key, ...a.look };
+      const win: Win = { id: s.nextId, app: owner.app, title: a.title, ...at, w, h, minimized: false, maximized: false, tiled: null, owner: owner.id, kind: a.kind, modal: a.kind === "dialog" && a.modal, key: a.key, ...a.look };
       const opened = { ...s, wins: [...s.wins, win], nextId: s.nextId + 1 };
       // A dialog takes the focus; a popup leaves it with its owner.
       return a.kind === "popup" ? { ...opened, wins: raise(opened.wins, win.id) } : focus(opened, win.id);
@@ -239,7 +268,13 @@ export function wmReducer(s: WMState, a: WMAction): WMState {
     case "maximize": {
       const w = s.wins.find((x) => x.id === a.id);
       if (w === undefined || w.owner !== null || blockerOf(s.wins, a.id) !== null) return s;
-      return { ...s, wins: raise(update(a.id, (x) => ({ ...x, maximized: !x.maximized })), a.id), focus: a.id };
+      return { ...s, wins: raise(update(a.id, (x) => ({ ...x, maximized: !x.maximized, tiled: null })), a.id), focus: a.id };
+    }
+    case "arrange": {
+      const w = s.wins.find((x) => x.id === a.id);
+      if (w === undefined || w.kind === "popup" || (a.to !== null && w.owner !== null) || blockerOf(s.wins, a.id) !== null) return s;
+      const wins = update(a.id, (x) => ({ ...x, ...a.at, maximized: a.to === "maximized", tiled: a.to === "maximized" ? null : a.to }));
+      return { ...s, wins: raise(wins, a.id), focus: a.id };
     }
     case "title":
       return { ...s, wins: update(a.id, (w) => ({ ...w, title: a.title })) };
@@ -263,6 +298,7 @@ export type WM = {
   fit(id: number, w: number, h: number): void;
   minimize(id: number): void;
   maximize(id: number): void;
+  arrange(id: number, to: Arrangement, at?: Place): void;
   setTitle(id: number, title: string): void;
   setLook(id: number, look: WinLook): void;
   /**
@@ -303,6 +339,8 @@ export function describe(a: WMAction, s: WMState): string | null {
       return `minimize ${title(a.id)}`;
     case "maximize":
       return `maximize ${title(a.id)}`;
+    case "arrange":
+      return a.to === "maximized" ? `maximize ${title(a.id)}` : a.to === null ? `restore ${title(a.id)}` : `tile ${title(a.id)} ${a.to}`;
     case "focus":
       return s.focus === a.id ? null : `focus ${title(a.id)}`;
     case "open-owned":

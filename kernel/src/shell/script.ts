@@ -86,12 +86,14 @@ function key(code: string): void {
   dispatchKey(false, keyInfo(code, false));
 }
 
-/** A key with Ctrl held. */
-function ctrl(code: string): void {
-  dispatchKey(true, keyInfo("ControlLeft", true));
+/** A key with another held. */
+function chord(held: string, code: string): void {
+  dispatchKey(true, keyInfo(held, true));
   key(code);
-  dispatchKey(false, keyInfo("ControlLeft", false));
+  dispatchKey(false, keyInfo(held, false));
 }
+const ctrl = (code: string): void => chord("ControlLeft", code);
+const meta = (code: string): void => chord("MetaLeft", code);
 
 function type(text: string): void {
   for (const ch of text) {
@@ -266,6 +268,15 @@ const STEPS: Step[] = [
   () => log("script", `maximized: terminal window ${where("win-terminal")}`),
   () => doubleClick("win-terminal-title"),
   () => log("script", `restored: terminal window ${where("win-terminal")}`),
+  // To the screen's left edge, and away from there again; the other half by Meta and an arrow key.
+  () => drag("win-terminal-title", -580, 100),
+  () => log("script", `at the left edge: terminal window ${where("win-terminal")}`),
+  () => drag("win-terminal-title", 260, 100),
+  () => log("script", `dragged away: terminal window ${where("win-terminal")}`),
+  () => meta("ArrowRight"),
+  () => log("script", `Meta and right: terminal window ${where("win-terminal")}`),
+  () => meta("ArrowLeft"),
+  () => log("script", `and left: terminal window ${where("win-terminal")}`),
   ...raise("notes"),
   () => drag("win-notes-grip", 60, 40),
   () => log("script", `resized: notes window ${where("win-notes")}`),
