@@ -17,9 +17,12 @@
 // A card that offloads says so (NicOps.offloads). Then a frame going out
 // may come with an Offload: its TCP or UDP checksum for the card to work
 // out (the field holding the pseudo-header's sum, as RFC 1071 adds it, not
-// complemented); a frame coming in may come verified, its checksum checked
-// by the card. A frame with an Offload for a card without is finished
-// here.
+// complemented), and, for a card that does TCP segmentation (TSO), may be
+// a TCP segment of up to 64 KiB, which the card cuts into segments of the
+// MSS the Offload says, each with its headers; a frame coming in may come
+// verified, its checksum checked by the card (and, from a card that puts
+// segments together, may be over the MTU). A checksum asked of a card
+// without is finished here; segmentation is asked only of cards that do it.
 //
 // Drivers run in agents of their own (hw/agent.ts): there, a card added is
 // added in agent 0 too (which names it), and frames, the link and drops go
@@ -28,11 +31,25 @@ import { deviceAt, root } from "@/hw/device";
 import type { Device } from "@/hw/device";
 import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
 
-/** What's asked of the card for a frame: its transport checksum, from csumStart (a byte of the frame) to its end, put at csumStart + csumOffset; UDP's, where a sum of 0 goes as FFFFh (0 is none). */
-export type Offload = { csumStart: number; csumOffset: number; udp?: boolean };
+/**
+ * What's asked of the card for a frame: its transport checksum, from
+ * csumStart (a byte of the frame) to its end, put at csumStart +
+ * csumOffset; UDP's, where a sum of 0 goes as FFFFh (0 is none). `tso`:
+ * it's a TCP segment over IPv4 to cut into segments of `mss` bytes of
+ * data, after `headerLength` bytes of headers (Ethernet, IP, TCP).
+ */
+export type Offload = {
+  csumStart: number;
+  csumOffset: number;
+  udp?: boolean;
+  tso?: { mss: number; headerLength: number };
+};
 
-/** What a card does for the stack. */
-export type Offloads = { checksum: boolean };
+/** What a card does for the stack: transport checksums, TCP segmentation (with them). */
+export type Offloads = { checksum: boolean; tso: boolean };
+
+/** The most a frame cut into segments by the card may be: an IP packet's 64 KiB and its Ethernet header. */
+export const TSO_MAX_FRAME = 65535 + 14;
 
 /** What a NIC driver gives for each card. */
 export type NicOps = {
@@ -94,7 +111,7 @@ export class Nic {
     if (ops.mac.length !== 6)
       throw new Error(`a MAC address is 6 bytes, not ${ops.mac.length}`);
     this.mtu = ops.mtu ?? 1500;
-    this.offloads = ops.offloads ?? { checksum: false };
+    this.offloads = ops.offloads ?? { checksum: false, tso: false };
   }
 
   get mac(): Uint8Array {
@@ -107,7 +124,10 @@ export class Nic {
 
   /** Sends a frame (padded to 60 bytes), the card working out its checksum if `offload` says so. Whether the driver took it. */
   send(frame: Uint8Array, offload?: Offload): boolean {
-    if (frame.length > this.mtu + 14)
+    const tso = offload?.tso !== undefined;
+    if (tso && !this.offloads.tso)
+      throw new RangeError(`${this.name}: its card doesn't do TSO`);
+    if (frame.length > (tso ? TSO_MAX_FRAME : this.mtu + 14))
       throw new RangeError(
         `${this.name}: a ${frame.length}-byte frame is over the MTU (${this.mtu})`,
       );
@@ -266,7 +286,7 @@ function addRemote(device: Device, ops: NicOps): Nic {
     ops.mac,
     ops.mtu ?? 1500,
     ops.describe(),
-    ops.offloads ?? { checksum: false },
+    ops.offloads ?? { checksum: false, tso: false },
   ]) as string;
   const nic = new Nic(name, device, ops);
   nic.remote = id;

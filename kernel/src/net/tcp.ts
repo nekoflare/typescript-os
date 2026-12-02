@@ -80,6 +80,8 @@ const FIN_WAIT_2 = 60_000;
 const MAX_OPENING = 128;
 const EPHEMERAL_FIRST = 49152;
 const DEFAULT_MSS = 536;
+/** The most data a segment the card cuts up may carry: an IP packet's 64 KiB less IP's and TCP's headers, and room for options. */
+const TSO_DATA = 65535 - 20 - 60;
 /** The smallest segments a peer gets us to send, whatever it asks for. */
 const MIN_MSS = 88;
 /** Segments past a gap that are kept: how many of them, and how many bytes. */
@@ -399,10 +401,13 @@ export class TcpConnection {
     segment[16] = c >> 8;
     segment[17] = c & 255;
     tcpStats.segsOut++;
+    const headerLength = TCP_HEADER + options.length;
     ipSend(this.remoteIp, IP_TCP, segment, {
       iface: this.iface,
       src: this.localIp,
       checksumAt: 16,
+      // More than a segment's worth: the card's to cut up (output() asks only of one that can).
+      tso: data.length > this.mss ? { mss: this.mss, headerLength } : undefined,
     }).catch((e: unknown) => {
       // No ARP reply for the next hop: a connection still opening gives up; one open retransmits.
       if (this.opening)
@@ -465,8 +470,13 @@ export class TcpConnection {
     if (this.state !== "ESTABLISHED" && this.state !== "CLOSE-WAIT") return;
     let offset = sub(this.sndNxt, this.sndUna);
     const limit = Math.min(this.sndWnd, this.cwnd);
+    // A card that does TSO takes up to 64 KiB at once, whole segments but at the end of what's written.
+    const burst = this.iface.nic.offloads.tso
+      ? this.mss * Math.max(1, Math.floor(TSO_DATA / this.mss))
+      : this.mss;
     while (offset < this.tx.length && offset < limit) {
-      const n = Math.min(this.mss, this.tx.length - offset, limit - offset);
+      let n = Math.min(burst, this.tx.length - offset, limit - offset);
+      if (n > this.mss && offset + n < this.tx.length) n -= n % this.mss;
       // Sender SWS avoidance: no small segment while others are in flight, unless it's the end of what was written.
       if (n < this.mss && offset + n < this.tx.length && offset > 0) break;
       const last = offset + n === this.tx.length;

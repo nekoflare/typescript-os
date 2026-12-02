@@ -11,7 +11,13 @@
 // csum_offset); with GUEST_CSUM, one coming in is either checked already
 // (DATA_VALID) or has only a partial checksum (NEEDS_CSUM: from another
 // guest, or the host, which never put it on a wire), finished here; both
-// go to the stack verified. The legacy interface without ANY_LAYOUT wants
+// go to the stack verified.
+//
+// With HOST_TSO4, the stack's TCP segments of up to 64 KiB go out whole,
+// gso_type TCPV4 with the MSS (gso_size) and the headers' length
+// (hdr_len), and the device cuts them up. With GUEST_TSO4 (only with
+// mergeable buffers, and GUEST_CSUM, as it needs), what comes in may be
+// segments the host put together, up to 64 KiB, over as many buffers. The legacy interface without ANY_LAYOUT wants
 // the header in a descriptor of its own. Features taken: the MAC address
 // (else one is made up, locally administered), the link's status and its
 // speed and duplex, mergeable receive buffers and, with them, the MTU the
@@ -49,7 +55,7 @@ import {
 import { virtioPci, virtioPciIds } from "@/hw/virtio/pci";
 import { F_ANY_LAYOUT, Features } from "@/hw/virtio/virtio";
 import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
-import { addNic, finishChecksum, removeNic } from "@/net/nic";
+import { TSO_MAX_FRAME, addNic, finishChecksum, removeNic } from "@/net/nic";
 import type { Nic, Offload } from "@/net/nic";
 
 const DEVICE_NET = 1;
@@ -57,6 +63,8 @@ const DEVICE_NET = 1;
 // Features (§5.1.3).
 const F_CSUM = 0;
 const F_GUEST_CSUM = 1;
+const F_GUEST_TSO4 = 7;
+const F_HOST_TSO4 = 11;
 const F_MTU = 3;
 const F_MAC = 5;
 const F_MRG_RXBUF = 15;
@@ -100,6 +108,10 @@ const HDR_NUM_BUFFERS = 10;
 const HDR_FLAGS = 0;
 const HDR_CSUM_START = 6;
 const HDR_CSUM_OFFSET = 8;
+const HDR_GSO_TYPE = 1;
+const HDR_HDR_LEN = 2;
+const HDR_GSO_SIZE = 4;
+const GSO_TCPV4 = 1;
 const NEEDS_CSUM = 1;
 const DATA_VALID = 2;
 const BUFFER = 2048;
@@ -134,6 +146,8 @@ class VirtioNet {
   private txFree: number[] = [];
   private mtu = 1500;
   private merge = false;
+  /** The biggest frame that may come in: the MTU's, or (GUEST_TSO4) 64 KiB's. */
+  private rxMax = 1500 + ETHERNET + VLAN;
   private assembly: Assembly | null = null;
   private ctrl: Virtqueue | null = null;
   private ctrlBuffer: DmaBuffer | null = null;
@@ -166,6 +180,11 @@ class VirtioNet {
           ...(offered.has(F_MRG_RXBUF) ? [F_MTU] : []),
           F_CSUM,
           F_GUEST_CSUM,
+          // TSO needs the checksums done; coming in, the buffers merged.
+          ...(offered.has(F_CSUM) ? [F_HOST_TSO4] : []),
+          ...(offered.has(F_GUEST_CSUM) && offered.has(F_MRG_RXBUF)
+            ? [F_GUEST_TSO4]
+            : []),
           F_CTRL_VQ,
           // These need the control queue.
           ...(offered.has(F_CTRL_VQ)
@@ -183,6 +202,9 @@ class VirtioNet {
         68,
         t.config((c) => c.u16(CONFIG_MTU)),
       );
+    this.rxMax = t.accepted.has(F_GUEST_TSO4)
+      ? TSO_MAX_FRAME + VLAN
+      : this.mtu + ETHERNET + VLAN;
     const control = t.accepted.has(F_CTRL_VQ);
     t.interrupts("virtio-net", control ? 3 : 2, (cause) => this.service(cause));
     const rx = (this.rx = t.queue(RXQ));
@@ -211,7 +233,10 @@ class VirtioNet {
     this.nic = addNic(this.dev, {
       mac,
       mtu: this.mtu,
-      offloads: { checksum: t.accepted.has(F_CSUM) },
+      offloads: {
+        checksum: t.accepted.has(F_CSUM),
+        tso: t.accepted.has(F_HOST_TSO4),
+      },
       transmit: (frame, offload) => this.transmit(frame, offload),
       describe: () => "Virtio network device",
     });
@@ -423,7 +448,7 @@ class VirtioNet {
     if (!a.bad) {
       a.bytes += length;
       // Never more than the biggest frame there may be.
-      if (a.bytes > this.mtu + ETHERNET + VLAN) a.bad = true;
+      if (a.bytes > this.rxMax) a.bad = true;
       else a.parts.push(u8.slice(off, off + length));
     }
     // (Each piece is a copy: its buffer goes back now.)
@@ -449,7 +474,9 @@ class VirtioNet {
   }
 
   private transmit(frame: Uint8Array, offload?: Offload): boolean {
-    if (this.stopped || frame.length > this.mtu + ETHERNET + VLAN) return false;
+    const max =
+      offload?.tso !== undefined ? TSO_MAX_FRAME : this.mtu + ETHERNET + VLAN;
+    if (this.stopped || frame.length > max) return false;
     const tx = this.tx!;
     // Chunks the device has sent are free again.
     for (let u = tx.takeUsed(); u !== null; u = tx.takeUsed()) {
@@ -474,6 +501,14 @@ class VirtioNet {
         bufs.u8.fill(0, off, off + hdr);
         if (offload !== undefined) {
           bufs.u8[off + HDR_FLAGS] = NEEDS_CSUM;
+          const tso = offload.tso;
+          if (tso !== undefined) {
+            bufs.u8[off + HDR_GSO_TYPE] = GSO_TCPV4;
+            bufs.u8[off + HDR_HDR_LEN] = tso.headerLength & 0xff;
+            bufs.u8[off + HDR_HDR_LEN + 1] = tso.headerLength >>> 8;
+            bufs.u8[off + HDR_GSO_SIZE] = tso.mss & 0xff;
+            bufs.u8[off + HDR_GSO_SIZE + 1] = tso.mss >>> 8;
+          }
           bufs.u8[off + HDR_CSUM_START] = offload.csumStart & 0xff;
           bufs.u8[off + HDR_CSUM_START + 1] = offload.csumStart >>> 8;
           bufs.u8[off + HDR_CSUM_OFFSET] = offload.csumOffset & 0xff;
@@ -512,6 +547,8 @@ class VirtioNet {
     const f =
       (this.t.legacy ? ", legacy interface" : "") +
       (this.t.accepted.has(F_CSUM) ? ", checksum offload" : "") +
+      (this.t.accepted.has(F_HOST_TSO4) ? ", TSO" : "") +
+      (this.t.accepted.has(F_GUEST_TSO4) ? ", receive coalescing" : "") +
       (this.filtering === "" ? "" : `, ${this.filtering}`);
     return `${nic.name}, link ${nic.link ? nic.speed : "down"}${f}, ${this.t.describeInterrupts()}`;
   }

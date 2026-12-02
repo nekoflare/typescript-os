@@ -348,13 +348,16 @@ export function route(dst: number): Iface | null {
 /**
  * `checksumAt`: where the payload's TCP or UDP checksum field is, holding
  * the pseudo-header's sum (pseudoSum): the rest is worked out as the frame
- * goes, by the card if it can.
+ * goes, by the card if it can. `tso`: the payload is a TCP segment for the
+ * card to cut into ones of `mss` bytes of data after `headerLength` bytes
+ * of TCP header (only for cards that do TSO; it may be over the MTU).
  */
 export type IpSendOptions = {
   iface?: Iface;
   src?: number;
   ttl?: number;
   checksumAt?: number;
+  tso?: { mss: number; headerLength: number };
 };
 
 /**
@@ -377,7 +380,8 @@ export async function ipSend(
   if (!onLink && i.gateway === 0)
     throw new NetError("Network is unreachable", i.ip);
   const mac = await resolveMac(i, onLink ? dst : i.gateway);
-  if (IP_HEADER + payload.length > i.nic.mtu)
+  const max = opts.tso !== undefined ? 0xffff : i.nic.mtu;
+  if (IP_HEADER + payload.length > max)
     throw new NetError(`Message too long (MTU ${i.nic.mtu})`, i.ip);
   const header = {
     versionIhl: 0x45,
@@ -400,6 +404,13 @@ export async function ipSend(
           csumStart: ETH_HEADER + IP_HEADER,
           csumOffset: opts.checksumAt,
           udp: protocol === IP_UDP,
+          tso:
+            opts.tso === undefined
+              ? undefined
+              : {
+                  mss: opts.tso.mss,
+                  headerLength: ETH_HEADER + IP_HEADER + opts.tso.headerLength,
+                },
         };
   sendFrame(i, mac, ETH_IPV4, concat(ipv4.toBuffer(header), payload), offload);
 }
