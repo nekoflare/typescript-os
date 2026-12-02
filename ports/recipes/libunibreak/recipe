@@ -1,0 +1,27 @@
+#! /bin/sh
+
+version=8.0.1
+fixed_version=$(echo ${version} | sed 's/\./_/g')
+revision=1
+tarball_url="https://github.com/adah1972/libunibreak/releases/download/libunibreak_${fixed_version}/libunibreak-${version}.tar.gz"
+tarball_blake2b="1b795e383f463f531b98f89bb176c139bc123fd7329dde6a93cf001d6ba5ef3a3a4e2e3d30878fea0685f6d0299ca805b8854ff37b18c7c2c0ae9198c0afbf37"
+hostdeps="gcc pkg-config"
+deps="core-libs"
+
+prepare() {
+    autotools_recursive_regen
+}
+
+configure() {
+    autotools_configure
+}
+
+build() {
+    make -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" make install
+
+    post_package_strip
+}

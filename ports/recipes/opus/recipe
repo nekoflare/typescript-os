@@ -1,0 +1,38 @@
+#! /bin/sh
+
+version=1.6.1
+revision=1
+tarball_url="https://downloads.xiph.org/releases/opus/opus-${version}.tar.gz"
+tarball_blake2b="dda8fb4e30e5f22d2b37616902892dcc715a2886150ab54f67d61a90c60a03afee05fb7b56a0d88355db007bb4d72c8bd6de3d874a49767318a5bba115b1a613"
+hostdeps="gcc pkg-config"
+deps="core-libs"
+
+configure() {
+    # (Programs aren't told the CPU's features on aarch64: no AT_HWCAP. Advanced
+    # SIMD, which is all opus would look for, is there on every one.)
+    rtcd=enabled
+    case "${JINX_ARCH}" in
+        aarch64) rtcd=disabled ;;
+    esac
+
+    meson_configure \
+        -Drtcd=${rtcd} \
+        -Dasm=disabled \
+        -Dcustom-modes=true \
+        -Ddeep-plc=enabled \
+        -Ddred=enabled \
+        -Dosce=enabled \
+        -Dtests=disabled
+}
+
+build() {
+    meson compile --verbose -j${parallelism}
+}
+
+package() {
+    DESTDIR="${dest_dir}" meson install --no-rebuild
+
+    install -Dm 644 "${source_dir}"/opus.m4 "${dest_dir}${prefix}"/share/aclocal/opus.m4
+
+    post_package_strip
+}
