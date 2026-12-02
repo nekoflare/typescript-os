@@ -1098,6 +1098,8 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
     if (name !== null && ctx.anchors !== null && out !== null && !ctx.anchors.has(name)) ctx.anchors.set(name, cy);
     const avail = Math.max(0, fw - ml - mr);
     let bx = fx + ml;
+    // Where it'd be without centering: how wide the content is doesn't count the room auto margins take.
+    const leftX = bx;
     let bw = avail;
     let spec: number | null = null;
     // A picture or control made a block: its own box, on a line of its own.
@@ -1120,7 +1122,7 @@ function layoutChildren(nodes: ChildNode[], css: Css, x: number, y: number, widt
     } else r = layoutBlock(el, c, Math.round(bx), cy, bw, out, ctx, list);
     if (rel !== null && out !== null) shiftFrom(out, ctx, rel, relX(c, width), relY(c));
     cy += r.height;
-    used = Math.max(used, bx - x + (spec !== null ? bw : r.used) + mr);
+    used = Math.max(used, leftX - x + (spec !== null ? bw : r.used) + mr);
     pending = Math.max(c.marginBottom, r.trailing);
     started = true;
   }
@@ -1227,6 +1229,10 @@ function layoutBlock(el: Element, css: Css, x: number, y: number, width: number,
       }
     }
     if (r.height === 0) r = { ...r, height: metrics(fontOf(css), sizeOf(css, ctx)).lineHeight };
+  } else if (css.flex) {
+    // Its content box's height, if CSS gives it one (a column's room).
+    const ih = css.height === null || css.height.pct ? null : Math.max(0, Math.round(css.contentBox ? css.height.v : css.height.v - bt - pt - pb - bb));
+    r = layoutFlex(kids(el, css, ctx), css, ix, iy, iw, ih, out, ctx);
   } else r = layoutChildren(kids(el, css, ctx), css, ix, iy, iw, out, ctx, ownList);
   let h = r.height;
   let trailing = r.trailing;
@@ -1265,7 +1271,7 @@ const REPLACED = new Set(["img", "input", "select", "textarea", "button"]);
 
 /** Whether a box keeps its floats in it, and keeps out of the floats beside it: floats, tables, cells, inline blocks, overflow other than visible, and (IE's "layout") a width or height. */
 function holdsFloats(css: Css): boolean {
-  return css.float !== "none" || outOfFlow(css) || css.overflow || css.display === "table" || css.display === "cell" || css.display === "inline-block" || css.width !== null || css.height !== null;
+  return css.float !== "none" || outOfFlow(css) || css.overflow || css.flex || css.display === "table" || css.display === "cell" || css.display === "inline-block" || css.width !== null || css.height !== null;
 }
 
 /** Padding and border across. */
@@ -1286,8 +1292,12 @@ function clampWidth(css: Css, w: number, cb: number): number {
   return Math.max(w, chromeX(css));
 }
 
+/** How many intrinsic() measurements are under way: while one is, a percentage width is auto (it's of a width that isn't known yet). */
+let measuring = 0;
+
 /** The border box's width CSS gives (null: auto). */
 function specWidth(css: Css, cb: number): number | null {
+  if (measuring > 0 && css.width !== null && css.width.pct) return null;
   const w = lenPx(css.width, cb);
   return w === null ? null : Math.round(clampWidth(css, borderBox(css, w), cb));
 }
@@ -1298,8 +1308,15 @@ function intrinsic(el: Element, css: Css, ctx: Ctx): { min: number; max: number 
   if (v === undefined) {
     count("intrinsic widths");
     const saved = ctx.baseline;
-    const min = layoutBlock(el, css, 0, 0, 0, null, ctx, null).used;
-    const max = layoutBlock(el, css, 0, 0, BIG, null, ctx, null).used;
+    measuring++;
+    let min: number;
+    let max: number;
+    try {
+      min = layoutBlock(el, css, 0, 0, 0, null, ctx, null).used;
+      max = layoutBlock(el, css, 0, 0, BIG, null, ctx, null).used;
+    } finally {
+      measuring--;
+    }
     ctx.baseline = saved;
     v = { min, max: Math.max(min, max) };
     ctx.intrinsic.set(el, v);
@@ -1368,6 +1385,324 @@ function relative(a: Atom, css: Css, cb: number, ctx: Ctx): Atom {
       shiftFrom(out, ctx, m, dx, dy);
     },
   };
+}
+
+// ---- Flex ----
+
+/** A flex item: an element, or a run of text in the container (an anonymous one). */
+type FlexItem = {
+  css: Css;
+  el: Element | null;
+  /** Its narrowest and widest border box (min-content, max-content). */
+  min: number;
+  max: number;
+  /** Its border box's height at width `w`. */
+  height: (w: number) => number;
+  /** Lays it out at (x, y), `w` wide, and `h` tall if it's stretched (null: as tall as it is). */
+  draw: (x: number, y: number, w: number, h: number | null, out: Item[]) => void;
+  /** A picture or a control: its size is its own. */
+  fixed: boolean;
+};
+
+/** `f` run with floats of its own (a flex item holds its floats), and the baseline as it was. */
+function apart<T>(ctx: Ctx, f: () => T): T {
+  const floats = ctx.floats;
+  const baseline = ctx.baseline;
+  ctx.floats = new Floats();
+  try {
+    return f();
+  } finally {
+    ctx.floats = floats;
+    ctx.baseline = baseline;
+  }
+}
+
+/** The flex items of a container's `nodes` (in `css`), in their order; positioned ones are queued where the container starts. */
+function flexItems(nodes: ChildNode[], css: Css, x: number, y: number, width: number, out: Item[] | null, ctx: Ctx): FlexItem[] {
+  const items: { item: FlexItem; order: number }[] = [];
+  let text: ChildNode[] = [];
+  const flushText = () => {
+    if (text.every((n) => !/[^ \t\n\r\f]/.test((n as DefaultTreeAdapterTypes.TextNode).value))) {
+      text = [];
+      return;
+    }
+    const run = text;
+    text = [];
+    const anon: Css = { ...css, ...boxDefaults(), display: "block" };
+    const at = (w: number, o: Item[] | null, ax = 0, ay = 0) => apart(ctx, () => layoutChildren(run, anon, ax, ay, w, o, ctx));
+    items.push({
+      order: 0,
+      item: { css: anon, el: null, min: at(0, null).used, max: at(BIG, null).used, height: (w) => at(w, null).height, draw: (dx, dy, w, _h, o) => void at(w, o, dx, dy), fixed: false },
+    });
+  };
+  for (const node of nodes) {
+    if (!("tagName" in node)) {
+      if (node.nodeName === "#text") text.push(node);
+      continue;
+    }
+    const el = node as Element;
+    const c = styleOf(el, css, ctx);
+    if (c.display === "none") continue;
+    if (outOfFlow(c)) {
+      if (out !== null) queueAbs(ctx, el, c, x, y);
+      continue;
+    }
+    flushText();
+    const rel = (draw: (dx: number, dy: number, o: Item[]) => void) => (dx: number, dy: number, o: Item[]) => {
+      const name = attr(el, "id");
+      if (name !== null && ctx.anchors !== null && !ctx.anchors.has(name)) ctx.anchors.set(name, dy);
+      const m = c.position === "relative" ? mark(o, ctx) : null;
+      draw(dx, dy, o);
+      if (m !== null) shiftFrom(o, ctx, m, relX(c, width), relY(c));
+    };
+    let item: FlexItem;
+    if (REPLACED.has(el.tagName)) {
+      const a = (el.tagName === "img" ? imageAtom(el, c, width, ctx) : controlAtom(el, c, width, ctx)) ?? { w: 0, h: 0, draw: () => {} };
+      const draw = rel((dx, dy, o) => {
+        if (c.visible) a.draw(dx, dy, o);
+      });
+      item = { css: c, el, min: a.w, max: a.w, height: () => a.h, draw: (dx, dy, _w, _h, o) => draw(dx, dy, o), fixed: true };
+    } else if (c.display === "table") {
+      const at = (w: number, o: Item[] | null, ax = 0, ay = 0) => apart(ctx, () => layoutTable(el, c, ax, ay, w, o, ctx));
+      const draw = (w: number) => rel((dx, dy, o) => void at(w, o, dx, dy));
+      item = { css: c, el, min: at(0, null).used, max: at(BIG, null).used, height: (w) => at(w, null).height, draw: (dx, dy, w, _h, o) => draw(w)(dx, dy, o), fixed: false };
+    } else {
+      const { min, max } = apart(ctx, () => intrinsic(el, c, ctx));
+      const at = (w: number, cc: Css, o: Item[] | null, ax = 0, ay = 0) => apart(ctx, () => layoutBlock(el, cc, ax, ay, w, o, ctx, null));
+      item = {
+        css: c,
+        el,
+        min,
+        max,
+        height: (w) => at(w, c, null).height,
+        draw: (dx, dy, w, h, o) =>
+          // Stretched: as tall as that (a height of its own, border box).
+          rel((ex, ey, oo) => void at(w, h === null ? c : { ...c, height: { v: h, pct: false }, minHeight: null, contentBox: false }, oo, ex, ey))(dx, dy, o),
+        fixed: false,
+      };
+    }
+    items.push({ item, order: c.order });
+  }
+  flushText();
+  // By order, and as they were where that's the same.
+  return items
+    .map((v, i) => ({ ...v, i }))
+    .sort((a, b) => a.order - b.order || a.i - b.i)
+    .map((v) => v.item);
+}
+
+/** Where an item goes across its line: start, end, center or stretch. */
+function crossAlign(container: Css, c: Css): "start" | "end" | "center" | "stretch" {
+  const a = c.alignSelf === "auto" ? container.alignItems : c.alignSelf;
+  if (a === "center") return "center";
+  if (a === "end" || a === "flex-end" || a === "self-end") return "end";
+  if (a === "stretch" || a === "normal") return "stretch";
+  return "start";
+}
+
+/**
+ * Lays out a flex container's `nodes` in its content box at (x, y), `width`
+ * wide (and `innerH` tall, if CSS says): the items in lines along its
+ * direction, each line's free space given to the items that grow, or taken
+ * from those that shrink (within their min and max sizes), the rest spread
+ * by justify-content and auto margins; across, aligned or stretched.
+ * Lines go one after another (align-content isn't done); baseline alignment
+ * is the start's.
+ */
+function layoutFlex(nodes: ChildNode[], css: Css, x: number, y: number, width: number, innerH: number | null, out: Item[] | null, ctx: Ctx): Box {
+  count("flex containers");
+  const items = flexItems(nodes, css, x, y, width, out, ctx);
+  if (items.length === 0) return { height: innerH ?? 0, used: 0, trailing: 0 };
+  const row = css.flexDir === "row" || css.flexDir === "row-reverse";
+  const reverse = css.flexDir.endsWith("reverse");
+  const colGap = Math.round(lenPx(css.colGap, width) as number);
+  const rowGap = Math.round(lenPx(css.rowGap, innerH ?? 0) as number);
+  const mainGap = row ? colGap : rowGap;
+  const crossGap = row ? rowGap : colGap;
+  // Each item's margins along and across, its width when it's in a column, and its flex base size, hypothetical size and limits along.
+  type Sized = { it: FlexItem; m0: number; m1: number; c0: number; c1: number; cw: number; own: number; base: number; hypo: number; lo: number; hi: number; size: number; frozen: boolean };
+  const sized: Sized[] = items.map((it) => {
+    const c = it.css;
+    const [m0, m1, c0, c1] = row ? [c.marginLeft, c.marginRight, c.marginTop, c.marginBottom] : [c.marginTop, c.marginBottom, c.marginLeft, c.marginRight];
+    let cw = 0;
+    let own = 0;
+    let base: number;
+    let lo: number;
+    let hi = Infinity;
+    if (row) {
+      // Percentages are of the container's width, which isn't known while it's measured.
+      const pctOk = (l: Len | null) => l !== null && !(measuring > 0 && l.pct);
+      const basis = pctOk(c.basis) ? lenPx(c.basis, width) : null;
+      const w = pctOk(c.width) ? lenPx(c.width, width) : null;
+      base = it.fixed ? it.max : basis !== null ? borderBox(c, basis) : w !== null ? borderBox(c, w) : it.max;
+      const minW = lenPx(c.minWidth, width);
+      // A min-width of auto: no narrower than its content (or than the width it's given), unless it clips.
+      lo = minW !== null ? borderBox(c, minW) : c.overflow ? 0 : it.fixed ? it.max : Math.min(it.min, w !== null ? borderBox(c, w) : Infinity);
+      const maxW = lenPx(c.maxWidth, width);
+      if (maxW !== null) hi = borderBox(c, maxW);
+      lo = Math.max(lo, chromeX(c));
+    } else {
+      const room = Math.max(0, width - c.marginLeft - c.marginRight);
+      const spec = it.fixed ? it.max : specWidth(c, width);
+      // Stretched across, unless it has a width or an auto margin there.
+      cw = spec ?? (crossAlign(css, c) === "stretch" && !c.autoLeft && !c.autoRight ? room : Math.round(clampWidth(c, Math.min(Math.max(it.min, room), it.max), width)));
+      const content = it.height(cw);
+      own = content;
+      const basis = c.basis === null ? null : c.basis.pct ? (innerH === null ? null : lenPx(c.basis, innerH)) : c.basis.v;
+      base = basis ?? content;
+      lo = c.minHeight !== null && !c.minHeight.pct ? c.minHeight.v : c.overflow || c.height !== null ? 0 : content;
+    }
+    const hypo = Math.max(lo, Math.min(hi, base));
+    return { it, m0, m1, c0, c1, cw, own, base, hypo, lo, hi, size: hypo, frozen: false };
+  });
+  // Lines: one, or broken where the next item wouldn't fit.
+  const mainRoom = row ? width : innerH;
+  const lines: Sized[][] = [];
+  if (!css.flexWrap || mainRoom === null) lines.push(sized);
+  else {
+    let line: Sized[] = [];
+    let used = 0;
+    for (const s of sized) {
+      const outer = s.hypo + s.m0 + s.m1;
+      if (line.length > 0 && used + mainGap + outer > mainRoom) {
+        lines.push(line);
+        line = [];
+        used = 0;
+      }
+      used += (line.length > 0 ? mainGap : 0) + outer;
+      line.push(s);
+    }
+    lines.push(line);
+  }
+  // Each line's sizes along it: the free space given out by flex-grow, or taken by flex-shrink (weighted by size), within the limits.
+  let contentUsed = 0;
+  for (const line of lines) {
+    const gaps = mainGap * (line.length - 1);
+    const margins = line.reduce((t, s) => t + s.m0 + s.m1, 0);
+    const hypoSum = line.reduce((t, s) => t + s.hypo, 0);
+    const room = mainRoom ?? hypoSum + margins + gaps;
+    const growing = hypoSum + margins + gaps < room;
+    for (const s of line) {
+      const factor = growing ? s.it.css.grow : s.it.css.shrink;
+      s.frozen = factor === 0 || (growing ? s.base > s.hypo : s.base < s.hypo);
+      s.size = s.frozen ? s.hypo : s.base;
+    }
+    const initialFree = room - gaps - margins - line.reduce((t, s) => t + (s.frozen ? s.hypo : s.base), 0);
+    for (let round = 0; round < 10 && line.some((s) => !s.frozen); round++) {
+      const open = line.filter((s) => !s.frozen);
+      let free = room - gaps - margins - line.reduce((t, s) => t + (s.frozen ? s.size : s.base), 0);
+      const sumGrow = open.reduce((t, s) => t + s.it.css.grow, 0);
+      if (growing && sumGrow < 1) free = Math.min(free, initialFree * sumGrow);
+      if (growing) for (const s of open) s.size = s.base + (sumGrow > 0 ? (free * s.it.css.grow) / sumGrow : 0);
+      else {
+        const sumScaled = open.reduce((t, s) => t + s.it.css.shrink * s.base, 0);
+        for (const s of open) s.size = s.base + (sumScaled > 0 ? (free * s.it.css.shrink * s.base) / sumScaled : 0);
+      }
+      // Clamped to their limits; then those that went past them are frozen, and the rest shares again.
+      let violation = 0;
+      const clamped = open.map((s) => {
+        const v = Math.max(s.lo, Math.min(s.hi, s.size));
+        violation += v - s.size;
+        return v;
+      });
+      open.forEach((s, k) => {
+        const over = clamped[k] - s.size;
+        s.size = clamped[k];
+        if (violation === 0 || (violation > 0 && over > 0) || (violation < 0 && over < 0)) s.frozen = true;
+      });
+    }
+    for (const s of line) s.size = Math.max(0, Math.round(s.size));
+    contentUsed = Math.max(contentUsed, line.reduce((t, s) => t + Math.min(s.size, s.hypo) + s.m0 + s.m1, 0) + gaps);
+  }
+  // Across: each item's size (its height in a row, at its width), and each line's (the tallest; a single line is the container's own, if it has one).
+  const crossOf = new Map<Sized, number>();
+  const cross = (s: Sized) => {
+    let v = crossOf.get(s);
+    if (v === undefined) {
+      v = row ? s.it.height(s.size) : s.cw;
+      crossOf.set(s, v);
+    }
+    return v;
+  };
+  const lineCross = lines.map((line, k) => {
+    if (lines.length === 1 && !css.flexWrap) {
+      const own = row ? innerH : width;
+      if (own !== null) return own;
+    }
+    if (!row && lines.length === 1) return width;
+    void k;
+    return line.reduce((t, s) => Math.max(t, cross(s) + s.c0 + s.c1), 0);
+  });
+  // Place them.
+  let lc = 0;
+  lines.forEach((line, k) => {
+    const lineSize = lineCross[k];
+    const room = mainRoom ?? line.reduce((t, s) => t + s.size + s.m0 + s.m1, 0) + mainGap * (line.length - 1);
+    let free = room - line.reduce((t, s) => t + s.size + s.m0 + s.m1, 0) - mainGap * (line.length - 1);
+    // Auto margins (a row's left and right) take the free space first.
+    const autos = row ? line.reduce((t, s) => t + (s.it.css.autoLeft ? 1 : 0) + (s.it.css.autoRight ? 1 : 0), 0) : 0;
+    const autoEach = autos > 0 && free > 0 ? free / autos : 0;
+    if (autoEach > 0) free = 0;
+    const n = line.length;
+    let start = 0;
+    let between = 0;
+    switch (css.justify) {
+      case "flex-end":
+      case "end":
+        start = free;
+        break;
+      case "right":
+        start = reverse ? 0 : free;
+        break;
+      case "center":
+        start = free / 2;
+        break;
+      case "space-between":
+        between = free > 0 && n > 1 ? free / (n - 1) : 0;
+        break;
+      case "space-around":
+        if (free > 0) {
+          between = free / n;
+          start = between / 2;
+        } else start = free / 2;
+        break;
+      case "space-evenly":
+        if (free > 0) {
+          between = free / (n + 1);
+          start = between;
+        } else start = free / 2;
+        break;
+    }
+    let pos = start;
+    for (const s of line) {
+      const c = s.it.css;
+      pos += s.m0 + (row && c.autoLeft ? autoEach : 0);
+      // Along: from the start, or from the end for a reversed direction.
+      const along = Math.round(reverse ? room - pos - s.size : pos);
+      pos += s.size + s.m1 + (row && c.autoRight ? autoEach : 0) + mainGap + between;
+      // Across: aligned in the line, or stretched to it.
+      const align = crossAlign(css, c);
+      const natural = cross(s);
+      const stretch = align === "stretch" && !s.it.fixed && (row ? c.height === null : false);
+      const size = stretch ? Math.max(0, lineSize - s.c0 - s.c1) : natural;
+      const spare = lineSize - s.c0 - s.c1 - size;
+      // A column's items' auto margins (left and right) put them across before alignment does.
+      const autoAcross = !row && (c.autoLeft || c.autoRight);
+      const off = autoAcross ? (c.autoLeft && c.autoRight ? spare / 2 : c.autoLeft ? spare : 0) : align === "center" ? spare / 2 : align === "end" ? spare : 0;
+      const across = Math.round(lc + s.c0 + off);
+      if (out !== null) {
+        if (row) s.it.draw(x + along, y + across, s.size, stretch ? size : null, out);
+        else s.it.draw(x + across, y + along, s.cw, s.size !== s.own ? s.size : null, out);
+      }
+    }
+    lc += lineSize + crossGap;
+  });
+  const crossTotal = lineCross.reduce((t, v) => t + v, 0) + crossGap * (lines.length - 1);
+  if (row) return { height: Math.max(innerH ?? 0, crossTotal), used: contentUsed, trailing: 0 };
+  // A column: as tall as what's in it (or as it says), as wide as its widest item's natural width.
+  const tall = innerH ?? lines.reduce((t, line) => Math.max(t, line.reduce((u, s) => u + s.size + s.m0 + s.m1, 0) + mainGap * (line.length - 1)), 0);
+  const wide = sized.reduce((t, s) => Math.max(t, (s.it.fixed ? s.it.max : specWidth(s.it.css, width) ?? Math.min(s.it.max, Math.max(s.it.min, width - s.c0 - s.c1))) + s.c0 + s.c1), 0);
+  return { height: tall, used: wide, trailing: 0 };
 }
 
 /** Lays out `nodes` as a block that holds its floats (the page, a cell). */

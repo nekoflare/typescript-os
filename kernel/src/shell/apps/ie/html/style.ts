@@ -102,6 +102,21 @@ export type Css = {
   overflow: boolean;
   /** A table's border-collapse: collapse (no spacing between its cells). */
   collapse: boolean;
+  /** Whether it's a flex container (display: flex, a block; inline-flex, an inline block), and how: ./layout's layoutFlex. */
+  flex: boolean;
+  flexDir: "row" | "row-reverse" | "column" | "column-reverse";
+  flexWrap: boolean;
+  justify: string;
+  alignItems: string;
+  /** As a flex item: align-self ("auto": the container's align-items), flex-grow, flex-shrink, flex-basis (null: auto) and order. */
+  alignSelf: string;
+  grow: number;
+  shrink: number;
+  basis: Len | null;
+  order: number;
+  /** gap: between rows and between columns. */
+  rowGap: Len;
+  colGap: Len;
   /** What overflows it is cut off (overflow: hidden, auto, scroll, clip). */
   clips: boolean;
   position: Position;
@@ -116,7 +131,7 @@ export type Css = {
 
 export type BgSize = [Len | null, Len | null] | "contain" | "cover";
 
-type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "bgSize" | "maskImage" | "maskRepeat" | "maskPos" | "maskSize" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
+type BoxProps = "display" | "background" | "bgImage" | "bgRepeat" | "bgPos" | "bgSize" | "maskImage" | "maskRepeat" | "maskPos" | "maskSize" | "flex" | "flexDir" | "flexWrap" | "justify" | "alignItems" | "alignSelf" | "grow" | "shrink" | "basis" | "order" | "rowGap" | "colGap" | "gradient" | "marginTop" | "marginBottom" | "marginLeft" | "marginRight" | "autoLeft" | "autoRight" | "padding" | "borderWidth" | "borderStyle" | "borderColor" | "borderSet" | "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "contentBox" | "float" | "clear" | "overflow" | "collapse" | "clips" | "position" | "inset" | "valign" | "valignLen" | "content";
 
 /** What isn't inherited, as each element starts. */
 export function boxDefaults(): Pick<Css, BoxProps> {
@@ -131,6 +146,18 @@ export function boxDefaults(): Pick<Css, BoxProps> {
     maskRepeat: "repeat",
     maskPos: [ZERO, ZERO],
     maskSize: [null, null],
+    flex: false,
+    flexDir: "row",
+    flexWrap: false,
+    justify: "flex-start",
+    alignItems: "stretch",
+    alignSelf: "auto",
+    grow: 0,
+    shrink: 1,
+    basis: null,
+    order: 0,
+    rowGap: ZERO,
+    colGap: ZERO,
     gradient: null,
     marginTop: 0,
     marginBottom: 0,
@@ -951,7 +978,93 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
       else if (lower === "inline-block" || lower === "inline-flex" || lower === "inline-grid" || lower === "table-cell" || lower === "inline-table") css.display = "inline-block";
       else if (lower === "list-item") css.display = "list-item";
       if (lower === "flow-root") css.overflow = true;
+      css.flex = lower === "flex" || lower === "inline-flex" || lower === "-webkit-flex" || lower === "-webkit-inline-flex";
+      if (lower === "-webkit-flex") css.display = "block";
+      else if (lower === "-webkit-inline-flex") css.display = "inline-block";
       break;
+    case "flex-direction":
+      if (lower === "row" || lower === "row-reverse" || lower === "column" || lower === "column-reverse") css.flexDir = lower;
+      break;
+    case "flex-wrap":
+      if (lower === "nowrap" || lower === "wrap" || lower === "wrap-reverse") css.flexWrap = lower !== "nowrap";
+      break;
+    case "flex-flow":
+      for (const w of words(lower)) {
+        if (w === "row" || w === "row-reverse" || w === "column" || w === "column-reverse") css.flexDir = w;
+        else if (w === "nowrap" || w === "wrap" || w === "wrap-reverse") css.flexWrap = w !== "nowrap";
+      }
+      break;
+    case "justify-content":
+      css.justify = lower.replace(/^(safe|unsafe)\s+/, "");
+      break;
+    case "align-items":
+      css.alignItems = lower.replace(/^(safe|unsafe)\s+/, "").replace(/^(first|last)\s+/, "");
+      break;
+    case "align-self":
+      css.alignSelf = lower.replace(/^(safe|unsafe)\s+/, "").replace(/^(first|last)\s+/, "");
+      break;
+    case "flex-grow":
+    case "flex-shrink": {
+      const n = Number(lower);
+      if (lower !== "" && Number.isFinite(n) && n >= 0) {
+        if (prop === "flex-grow") css.grow = n;
+        else css.shrink = n;
+      }
+      break;
+    }
+    case "flex-basis": {
+      if (lower === "auto" || lower === "content") css.basis = null;
+      else {
+        const l = boxLen(value, css.size);
+        if (l !== undefined) css.basis = l;
+      }
+      break;
+    }
+    case "flex": {
+      // none: 0 0 auto; auto: 1 1 auto; a number alone: n 1 0; else grow, shrink and basis in any order.
+      if (lower === "none") [css.grow, css.shrink, css.basis] = [0, 0, null];
+      else if (lower === "auto") [css.grow, css.shrink, css.basis] = [1, 1, null];
+      else if (lower === "initial") [css.grow, css.shrink, css.basis] = [0, 1, null];
+      else {
+        const nums: number[] = [];
+        let basis: Len | null | undefined;
+        for (const w of words(lower)) {
+          if (/^[0-9]*\.?[0-9]+$/.test(w) && nums.length < 2) nums.push(Number(w));
+          else if (w === "auto" || w === "content") basis = null;
+          else {
+            const l = boxLen(w, css.size);
+            if (l !== undefined) basis = l;
+          }
+        }
+        if (nums.length === 0 && basis === undefined) break;
+        css.grow = nums[0] ?? 1;
+        css.shrink = nums[1] ?? 1;
+        css.basis = basis === undefined ? ZERO : basis;
+      }
+      break;
+    }
+    case "order": {
+      const n = parseInt(lower, 10);
+      if (!Number.isNaN(n)) css.order = n;
+      break;
+    }
+    case "gap":
+    case "grid-gap":
+    case "row-gap":
+    case "column-gap":
+    case "grid-row-gap":
+    case "grid-column-gap": {
+      const ws = words(lower);
+      const one = (w: string): Len | null => (w === "normal" ? ZERO : boxLen(w, css.size) ?? null);
+      const a = one(ws[0] ?? "");
+      if (a === null) break;
+      if (prop === "gap" || prop === "grid-gap") {
+        css.rowGap = a;
+        css.colGap = ws.length > 1 ? one(ws[1]) ?? a : a;
+      } else if (prop.includes("row")) css.rowGap = a;
+      else css.colGap = a;
+      break;
+    }
     case "list-style-type":
     case "list-style":
       for (const w of lower.split(/\s+/)) if (/^(disc|circle|square|decimal|lower-alpha|upper-alpha|lower-roman|upper-roman|none|lower-latin|upper-latin|decimal-leading-zero)$/.test(w)) css.listStyle = (w === "lower-latin" ? "lower-alpha" : w === "upper-latin" ? "upper-alpha" : w === "decimal-leading-zero" ? "decimal" : w) as Css["listStyle"];
