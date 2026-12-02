@@ -38,8 +38,8 @@
 # image: util-linux, mtools, e2fsprogs 1.47.1 or later, with libarchive),
 # mkfs.fat, fsck.fat and e2fsck (make test: dosfstools, e2fsprogs),
 # qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
-# and `npm install` here for tsc and esbuild. Limine comes from its binary
-# release, downloaded into build/.
+# and `npm install` here for tsc and esbuild. Limine is the ports' (host:limine),
+# which Jinx builds the first time: what Jinx needs, too (ports/README.md).
 
 CLANG ?= clang
 CLANGXX ?= clang++
@@ -342,22 +342,15 @@ $(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h') $(wi
 # touch them.
 $(B)/platform/x86_64/irq.o $(B)/platform/x86_64/user.o $(B)/platform/aarch64/exceptions.o $(B)/platform/aarch64/user.o $(B)/platform/agent.o: CFLAGS += -mgeneral-regs-only
 
-# Limine's binary release, pinned and checked; its `limine` tool (for
-# bios-install) is built from the limine.c it ships.
-LIMINE_VERSION := 12.9.6
-LIMINE_SHA256 := 939f670e0831cc940453fd3a0ddfb2b324c0b4e3c5d0e741c190aa0d13df0103
-LIMINE_DIR := build/limine-$(LIMINE_VERSION)
-LIMINE := $(LIMINE_DIR)/limine
+# Limine is the ports' (ports/recipes/limine, ports/host-recipes/limine): its
+# host package, which Jinx builds when the recipes are newer, unpacked here. The
+# `limine` tool does bios-install.
+LIMINE_PKG := build/limine
+LIMINE_DIR := $(LIMINE_PKG)/usr/local/share/limine
+LIMINE := $(LIMINE_PKG)/usr/local/bin/limine
 
-$(LIMINE):
-	rm -rf $(LIMINE_DIR) $(LIMINE_DIR).tar.xz
-	mkdir -p $(LIMINE_DIR)
-	curl -fsSL -o $(LIMINE_DIR).tar.xz \
-		https://github.com/limine-bootloader/limine/releases/download/v$(LIMINE_VERSION)/limine-binary.tar.xz
-	echo '$(LIMINE_SHA256)  $(LIMINE_DIR).tar.xz' | sha256sum -c --quiet
-	tar xJf $(LIMINE_DIR).tar.xz -C $(LIMINE_DIR) --strip-components=1
-	rm $(LIMINE_DIR).tar.xz
-	$(MAKE) -C $(LIMINE_DIR) CC='$(CLANG)' limine
+$(LIMINE): ../ports/recipes/limine/recipe ../ports/host-recipes/limine/recipe
+	sh tools/limine.sh $(LIMINE_PKG)
 
 # QEMU's riscv64 virt machine takes edk2 as a 32 MiB pflash image.
 $(B)/edk2-riscv-code.fd: $(EDK2_RISCV)
@@ -514,6 +507,9 @@ $(RUN_DISK): $(ROOTFS) | $(LIMINE) $(B)/jsos.elf
 %.img.kernel: %.img $(B)/jsos.elf limine.conf $(LIMINE)
 	mcopy -o -i $<@@1M $(B)/jsos.elf ::/boot/jsos.elf
 	mcopy -o -i $<@@1M limine.conf ::/boot/limine/limine.conf
+	mcopy -o -i $<@@1M $(LIMINE_DIR)/$(EFI_LOADER) ::/EFI/BOOT/$(EFI_LOADER)
+	$(if $(filter x86_64,$(ARCH)),mcopy -o -i $<@@1M $(LIMINE_DIR)/limine-bios.sys ::/boot/limine/limine-bios.sys)
+	$(if $(filter x86_64,$(ARCH)),$(LIMINE) bios-install --quiet $<)
 	@touch $@
 .PHONY: run-disk
 run-disk: $(RUN_DISK).kernel

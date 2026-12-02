@@ -125,6 +125,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - Ports are in this repository (`ports/`), built with Jinx, which makes XBPS packages. Each package has a recipe (`recipes/`; the cross toolchain's are in `host-recipes/`): its version and revision, its release's tarball and that one's checksum, what it needs, and how it's prepared, configured, built and installed. What recipes have in common is functions in `Jinxfile` (`autotools_configure`, `meson_configure`, `cmake_configure`, `post_package_strip` and so on), and the metapackages `base` and `core-libs`.
 - Sources are used as released: what has to change in them is a patch next to the recipe. Packages aren't autoreconfed where that can be avoided, but patched: `autotools_recursive_regen` puts in current `config.sub` and `config.guess`, and teaches the libtool scripts that are there about `tsos`.
 - Libraries are shared ones, but for those of the C library and the compiler. All programs are in `/usr/bin` and all libraries in `/usr/lib`; `/bin`, `/sbin`, `/usr/sbin`, `/lib` and `/lib64` are links to them.
+- Limine is a port: `limine` for the userland, and `host:limine`, with every architecture's Limine, which the kernel's images are made with (`kernel/Makefile` has Jinx build it when it isn't there).
 - The userland is optional, built on its own, and what the image's root is made of. The same packages give the same archive, byte for byte. `README.md` says how to build it.
 - The default image has GCC.
 

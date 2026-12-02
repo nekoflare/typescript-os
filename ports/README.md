@@ -16,6 +16,10 @@ Needs what Jinx does: `awk`, `bash`, `curl`, `git`, `grep`, `gzip`, `sed`,
 `tar`, `wget`, `zstd`, `find` and `xargs`, `chroot`, `sha256sum`, `free`,
 `flock`, `mount`, `unshare`, `perl` and `xzcat`, and user namespaces. The
 `jinx` script here fetches the commit of Jinx it is pinned to on first use.
+The kernel needs it, too: its images are made with `host:limine`, which
+`kernel/Makefile` has built in `build-x86_64` when there's none of the
+recipe's version (every architecture's Limine is in it). `limine` is the same
+Limine for the userland.
 
     mkdir -p build-x86_64 && cd build-x86_64      # or build-aarch64
     ../build-support/mkrootfs.sh
