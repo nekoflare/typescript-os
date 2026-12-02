@@ -347,7 +347,13 @@ export class FileServer {
       return took < 0 ? fail("ENOSPC") : took;
     }
     if (!(n instanceof RegularFile)) return fail("ENXIO");
-    if (flags & OPEN_TRUNCATE && !made && n.type === S_IFREG) n.truncate(0);
+    // A file made here is all this call does (nothing's written): writing may wait, and the call that's made
+    // again then would find it there (and fail, if it was to be made exclusively). The client writes next.
+    if (made) {
+      this.changed(c, n);
+      return 0;
+    }
+    if (flags & OPEN_TRUNCATE && n.type === S_IFREG) n.truncate(0);
     const done = n.write(data, pos < 0 ? n.size : pos, who.uid === 0);
     this.changed(c, n);
     return done;
