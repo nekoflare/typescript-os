@@ -6,4 +6,6 @@ export const ARCH_BASELINE =
     ? "x86-64-v3 (avx2 fma bmi2)"
     : __JSOS_ARCH__ === "aarch64"
       ? "armv8-a"
-      : "rv64gc";
+      : __JSOS_ARCH__ === "loongarch64"
+        ? "la64 (double-precision FP, no LSX)"
+        : "rv64gc";

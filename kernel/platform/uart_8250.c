@@ -1,8 +1,8 @@
 // 8250/16550-style UARTs on MMIO (many SoCs: Synopsys DesignWare's, Rockchip,
-// Allwinner, the Raspberry Pi 5's RP1 ones), registers `reg-shift` apart and
+// Allwinner, the Raspberry Pi 5's RP1 ones; QEMU's loongarch64 virt), registers `reg-shift` apart and
 // `reg-io-width` wide: up to a FIFO's worth into THR once LSR says it's
 // empty (16 bytes if the firmware left the FIFOs on, else one).
-#include "aarch64.h"
+#include "mmio.h"
 #include "uart.h"
 
 #define THR 0

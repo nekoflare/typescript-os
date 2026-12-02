@@ -7,7 +7,8 @@
 // What routes them is the architecture's interrupt controller, in a folder
 // of its own: x86_64/ (the local APIC and the IOAPICs: ISA IRQs, GSIs and
 // MSIs), aarch64/ (the GIC: the device tree's interrupts, and a GICv2m's
-// MSIs). Starting one (startInterrupts, startGic) makes it the controller
+// MSIs), loongarch64/ (the EIOINTC: a PCH-PIC's lines, a PCH-MSI's
+// messages). Starting one (startInterrupts, startGic, startEiointc) makes it the controller
 // here (setController), which requestIrq routes what firmware described
 // through.
 //
@@ -21,7 +22,12 @@ import { irqDone, irqTake, print } from "jsos:intrinsics";
 import type { Irq } from "@/hw/resource";
 
 /** What irqTake returns when a deadline woke the CPU (platform/agent.h). */
-export const TIMER_VECTOR = __JSOS_ARCH__ === "aarch64" ? 1020 : 0x40;
+export const TIMER_VECTOR =
+  __JSOS_ARCH__ === "aarch64"
+    ? 1020
+    : __JSOS_ARCH__ === "loongarch64"
+      ? 256
+      : 0x40;
 
 export type Line = {
   readonly vector: number;

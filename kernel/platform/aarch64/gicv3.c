@@ -50,7 +50,7 @@ static const char *find_redistributor(const struct jsos_fdt_node *n, uint64_t mp
   for (uint32_t r = 0; r < regions; r++) {
     uint64_t pa, size;
     if (!jsos_fdt_reg_phys(n, 1 + r, &pa, &size) || !size) return "GICv3: a redistributor region is missing or can't be translated";
-    volatile uint8_t *base = jsos_aarch64_mmio(pa, size);
+    volatile uint8_t *base = jsos_arch_mmio(pa, size);
     if (!base) return "GICv3: its redistributors can't be mapped";
     for (uint64_t off = 0; off + 0x20000 <= size;) {
       uint64_t typer = jsos_read64(base + off, GICR_TYPER);
@@ -69,7 +69,7 @@ static const char *find_redistributor(const struct jsos_fdt_node *n, uint64_t mp
 static const char *init(const struct jsos_fdt_node *n, uint32_t *line_count) {
   uint64_t pa, size, mpidr, sre;
   if (!jsos_fdt_reg_phys(n, 0, &pa, &size)) return "GICv3: the distributor's address is missing or can't be translated";
-  gicd = jsos_aarch64_mmio(pa, size ? size : 0x10000);
+  gicd = jsos_arch_mmio(pa, size ? size : 0x10000);
   if (!gicd) return "GICv3: its registers can't be mapped";
   __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
   const char *err = find_redistributor(n, mpidr);

@@ -18,8 +18,8 @@
 //! `-DJSOS_GC_STRESS -DJSOS_GC_VERIFY` runs everything with collections every
 //! few allocations, each minor one checking the write barrier first.
 //!
-//! The cases also run on aarch64 and riscv64, under qemu-user (skipped,
-//! with a note, without `qemu-aarch64`/`qemu-riscv64`): jsosc's `--arch`,
+//! The cases also run on aarch64, riscv64 and loongarch64, under qemu-user
+//! (skipped, with a note, without `qemu-aarch64`/`qemu-riscv64`/`qemu-loongarch64`): jsosc's `--arch`,
 //! the runtime built for that Linux, without libc (runtime/src/host_nolibc.c
 //! instead of host.c), linked statically by ld.lld.
 
@@ -48,6 +48,7 @@ struct Target {
 const NATIVE: Target = Target { arch: "x86_64", native: true };
 const AARCH64: Target = Target { arch: "aarch64", native: false };
 const RISCV64: Target = Target { arch: "riscv64", native: false };
+const LOONGARCH64: Target = Target { arch: "loongarch64", native: false };
 
 impl Target {
     fn cflags(self) -> Vec<String> {
@@ -101,11 +102,12 @@ impl Target {
 /// parallel) and shared by every case: recompiling the runtime for each case
 /// was most of the suite's time.
 fn runtime_objects(t: Target) -> Result<&'static [PathBuf], String> {
-    static OBJECTS: [OnceLock<Result<Vec<PathBuf>, String>>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    static OBJECTS: [OnceLock<Result<Vec<PathBuf>, String>>; 4] = [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()];
     let slot = match t.arch {
         "x86_64" => 0,
         "aarch64" => 1,
-        _ => 2,
+        "riscv64" => 2,
+        _ => 3,
     };
     OBJECTS[slot]
         .get_or_init(|| {
@@ -354,6 +356,11 @@ fn cases_aarch64() {
 #[test]
 fn cases_riscv64() {
     cases_on(RISCV64, "cases-riscv64");
+}
+
+#[test]
+fn cases_loongarch64() {
+    cases_on(LOONGARCH64, "cases-loongarch64");
 }
 
 fn module_programs() -> Vec<PathBuf> {

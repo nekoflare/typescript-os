@@ -5,4 +5,4 @@
 // compiles only the branch that runs (compiler/src/constant.rs), so the
 // others may use intrinsics this architecture lacks. Not through a
 // variable: jsosc doesn't fold those.
-declare const __JSOS_ARCH__: "x86_64" | "aarch64" | "riscv64";
+declare const __JSOS_ARCH__: "x86_64" | "aarch64" | "loongarch64" | "riscv64";

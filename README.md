@@ -23,7 +23,7 @@ to native code through LLVM IR.
     cd compiler
     cargo run -- input.js -o out.ll
     clang -O2 -march=x86-64-v3 out.ll ../runtime/src/ops.c ../runtime/src/jsstring.c ../runtime/src/object.c ../runtime/src/function.c ../runtime/src/builtins.c ../runtime/src/map.c ../runtime/src/exception.c ../runtime/src/symbol.c ../runtime/src/math.c ../runtime/src/regexp.c ../runtime/src/iterator.c ../runtime/src/number.c ../runtime/src/numparse.c ../runtime/src/jsmath.c ../runtime/src/global.c ../runtime/src/typedarray.c ../runtime/src/gc.c ../runtime/src/host.c -o out
-    cargo test          # runs tests/cases/*.js (also on aarch64 and riscv64, with qemu-user), tests/errors/*.js, runtime/tests/*.c, tests/posix/ and boots the kernel
+    cargo test          # runs tests/cases/*.js (also on aarch64, riscv64 and loongarch64, with qemu-user), tests/errors/*.js, runtime/tests/*.c, tests/posix/ and boots the kernel
 
 The kernel (needs clang, ld.lld, sfdisk, mtools, mke2fs (e2fsprogs 1.47.1 or later, with libarchive), curl and QEMU with KVM on an x86-64-v3 host, and what Jinx needs (`ports/README.md`): the first build has Jinx build Limine, the ports' `host:limine`, in `ports/build-x86_64/`, which takes a few minutes):
 
@@ -56,7 +56,7 @@ There's one filesystem (`kernel/src/fs/`), which an agent of its own has, for th
 
 `ports/README.md` says how to build, change and try single packages.
 
-`make ARCH=aarch64` (or `riscv64`) builds into `build/ARCH/` for UEFI, `make ARCH=aarch64 run` boots it in QEMU's `virt` machine with QEMU's edk2, and `make ARCH=aarch64 image`/`run-image` is the Linux boot protocol route (QEMU's `-kernel`). `QEMUFLAGS=...` changes QEMU's machine and devices. riscv64 doesn't build a working kernel yet (see TODO.md).
+`make ARCH=aarch64` (or `loongarch64`, `riscv64`) builds into `build/ARCH/` for UEFI, `make ARCH=aarch64 run` boots it in QEMU's `virt` machine with QEMU's edk2, and `make ARCH=aarch64 image`/`run-image` is the Linux boot protocol route (QEMU's `-kernel`). loongarch64 has no userland and no POSIX programs; its edk2 isn't QEMU's (`make ARCH=loongarch64 run EDK2_LOONGARCH64=.../ovmf-code-loongarch64.fd`, from edk2-ovmf-nightly), and `make ARCH=loongarch64 run-image` needs none. `QEMUFLAGS=...` changes QEMU's machine and devices. riscv64 doesn't build a working kernel yet (see TODO.md).
 
 Hardware/host functions come from the special module `jsos:intrinsics`
 (for the host: `print`, which writes ToString of its argument and a newline, and `gc`, which forces a collection; the kernel's are in `kernel/src/intrinsics.d.ts`).

@@ -2,7 +2,8 @@
 // virt, and SoCs whose firmware sets the controller up as ECAM): config
 // space from `reg` (bus-range's first bus at its start), windows from
 // `ranges`, INTx through `interrupt-map`, MSIs to what msi-map or
-// msi-parent names (a GICv2m frame; an ITS has no driver yet, so INTx).
+// msi-parent names (a GICv2m frame, a PCH-MSI; an ITS has no driver yet,
+// so INTx).
 // Nothing assigned BARs (no firmware ran, or it left them to the OS as
 // Linux expects), so enumeration does, unless /chosen says
 // linux,pci-probe-only.
@@ -27,6 +28,7 @@ import {
   sizeCells,
 } from "@/hw/fdt";
 import { gicV2mFrame } from "@/hw/irq/aarch64/gicv2m";
+import { pchMsi } from "@/hw/irq/loongarch64/pchmsi";
 import { hex } from "@/hw/io";
 import type { MsiController } from "./msi";
 import { EcamHost, type PciWindow } from "./pci";
@@ -67,7 +69,12 @@ function msiController(n: FdtNode): MsiController | null {
   const map = n.cells("msi-map");
   const ph = map.length >= 4 ? map[1] : n.u32("msi-parent");
   const target = ph === null ? undefined : t.phandles.get(ph);
-  return target === undefined ? null : gicV2mFrame(target);
+  if (target === undefined) return null;
+  return __JSOS_ARCH__ === "loongarch64"
+    ? pchMsi(target)
+    : __JSOS_ARCH__ === "aarch64"
+      ? gicV2mFrame(target)
+      : null;
 }
 
 const ecamDriver: Driver = {

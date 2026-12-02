@@ -33,13 +33,13 @@ int jsos_tls_image_from_elf(const void *ehdr, struct jsos_tls_image *out) {
 
 // x86-64 (ELF TLS variant II): the block ends at the thread pointer, which
 // points to itself. aarch64 (variant I): the thread pointer is followed by
-// 16 bytes of thread control block, then the block. riscv: the block starts
-// at the thread pointer.
+// 16 bytes of thread control block, then the block. riscv and loongarch: the
+// block starts at the thread pointer.
 #if defined(__x86_64__)
 #define TCB_SIZE 0
 #elif defined(__aarch64__)
 #define TCB_SIZE 16
-#elif defined(__riscv)
+#elif defined(__riscv) || defined(__loongarch__)
 #define TCB_SIZE 0
 #else
 #error "tls.c: this architecture's ELF TLS layout"

@@ -11,7 +11,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 - `jsosc` is written in Rust (self-hosting is not a goal), parses with oxc, resolves names with `oxc_semantic`, and emits LLVM IR as text (no inkwell, no llvm-sys).
 - The kernel is compiled a module at a time and linked with ThinLTO.
 - Compiled code inlines its fast paths (operators, property and element access) where it's hot: in loops, and in the functions a profile of the scripted session lists (`kernel/hot.txt`, `make hot`). Elsewhere they're calls, so code that runs once stays small.
-- Baselines: x86-64-v3, ARMv8.0-A, rv64gc. Code for one architecture is behind a direct test of `__JSOS_ARCH__`, which esbuild folds.
+- Baselines: x86-64-v3, ARMv8.0-A, LA64 (loongarch64, with double-precision FP and no LSX or LASX), rv64gc. Code for one architecture is behind a direct test of `__JSOS_ARCH__`, which esbuild folds.
 - Everything is freestanding: the runtime and the kernel bring their own math, `mem*` and C++ headers, and use no libc, libm or hosted C++ library.
 
 ## Runtime
@@ -109,7 +109,7 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 ## POSIX userland
 
-- POSIX programs are native ELF executables, for x86-64-v3 and ARMv8.0-A, and run in user mode (ring 3, EL0). Nothing is emulated. No WebAssembly. What they ask for, their faults, whose turn it is and their address spaces, page tables included, are TypeScript's; C enters user mode, and says what came back from there.
+- POSIX programs are native ELF executables, for x86-64-v3 and ARMv8.0-A (not loongarch64 or riscv64: no userland there), and run in user mode (ring 3, EL0). Nothing is emulated. No WebAssembly. What they ask for, their faults, whose turn it is and their address spaces, page tables included, are TypeScript's; C enters user mode, and says what came back from there.
 - The kernel doesn't use addresses of programs' (SMEP, SMAP and UMIP, PXN and PAN are on where the CPU has them): it reaches their memory by frames.
 - Calls are made with `sysenter` on x86-64, which isn't there on AMD's CPUs: the kernel takes the invalid instruction (#UD) for the call. On aarch64 they're `svc`. The result is in `rax` or `x0`, the error's number (0: none) in `r10` or `x1`. What a call that failed returns is what POSIX has the function return then.
 - The interface is POSIX's (POSIX.1-2024), not Linux's: no Linux interfaces, so no brk, clone, epoll, inotify, netlink, `/proc` or `/sys`. What POSIX has no function for isn't there unless something needs it; then it's what other POSIX systems commonly have (`ioctl`, `mount`: as the BSDs), or else ours (`tsos/*.h`). Threads wait on memory as JavaScript's `Atomics` do (`atomic_wait`, `atomic_notify`), and pthreads are made of that. Flags that aren't known are errors.

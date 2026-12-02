@@ -133,6 +133,10 @@ const INTRINSICS: &[(&str, usize)] = &[
     ("gicPend", 1),
     // kernel/platform/aarch64/hw.c
     ("psciCall", 4),
+    // kernel/platform/loongarch64/eiointc.c
+    ("eiointcInfo", 0),
+    ("eiointcLine", 2),
+    ("eiointcEnable", 2),
     ("irqEnable", 1),
     ("irqTake", 0),
     ("irqOwner", 2),
@@ -4394,6 +4398,7 @@ impl<'s> Compiler<'s> {
         let sp = match self.arch {
             Arch::X86_64 => "rsp",
             Arch::Aarch64 | Arch::Riscv64 => "sp",
+            Arch::Loongarch64 => "$sp",
         };
         let sp = cx.fb.value(&format!("call i64 @llvm.read_register.i64(metadata !{{!\"{sp}\"}})"));
         let limit = cx.fb.value("load i64, ptr @jsos_stack_limit");

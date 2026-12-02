@@ -8,10 +8,11 @@ pub enum Arch {
     X86_64,
     Aarch64,
     Riscv64,
+    Loongarch64,
 }
 
 impl Arch {
-    pub const ALL: [Arch; 3] = [Arch::X86_64, Arch::Aarch64, Arch::Riscv64];
+    pub const ALL: [Arch; 4] = [Arch::X86_64, Arch::Aarch64, Arch::Riscv64, Arch::Loongarch64];
 
     /// As `__JSOS_ARCH__` and clang's triples spell it.
     pub fn name(self) -> &'static str {
@@ -19,6 +20,7 @@ impl Arch {
             Arch::X86_64 => "x86_64",
             Arch::Aarch64 => "aarch64",
             Arch::Riscv64 => "riscv64",
+            Arch::Loongarch64 => "loongarch64",
         }
     }
 
@@ -37,6 +39,8 @@ impl Arch {
             Arch::Aarch64 => 21,
             // s0-s11, ra (where to resume), sp, fs0-fs11
             Arch::Riscv64 => 26,
+            // s0-s8, fp, ra (where to resume), sp, fs0-fs7
+            Arch::Loongarch64 => 20,
         }
     }
 }

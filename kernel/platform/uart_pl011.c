@@ -1,7 +1,7 @@
 // Arm's PL011 (QEMU virt; the Raspberry Pi 5's debug UART, "arm,pl011-axi";
 // SBSA's generic UART, its subset): a byte to DR once FR says the transmit
 // FIFO has room.
-#include "aarch64.h"
+#include "mmio.h"
 #include "uart.h"
 
 #define DR 0x00

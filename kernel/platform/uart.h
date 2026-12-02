@@ -2,12 +2,12 @@
 // each only writes, polled, with the line settings the boot firmware left
 // (as Linux's earlycon does): baud rates need clocks the platform's C
 // doesn't drive. One file each; a new one is a row in serial.c's table.
-#ifndef JSOS_AARCH64_UART_H
-#define JSOS_AARCH64_UART_H
+#ifndef JSOS_UART_H
+#define JSOS_UART_H
 
 #include <stddef.h>
 #include <stdint.h>
-#include "../fdt.h"
+#include "fdt.h"
 
 struct jsos_uart {
   volatile void *base;  // reg[0], mapped

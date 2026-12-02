@@ -12,6 +12,7 @@ import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/acpi/events";
 import { describeInterrupts, selfTest } from "./hw/irq/irq";
 import { startGic } from "./hw/irq/aarch64/gic";
+import { startEiointc } from "./hw/irq/loongarch64/eiointc";
 import { startInterrupts } from "./hw/irq/x86_64/apic";
 import { describePci, pciDevices } from "./hw/pci/pci";
 import { registerPciHosts } from "./hw/pci/pcihost";
@@ -53,13 +54,22 @@ if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
     `interrupts: a pending SPI ${selfTest() ? "delivered and dispatched" : "LOST"}`,
   );
   for (const line of agentSelfTest()) print(line);
+} else if (__JSOS_ARCH__ === "loongarch64" && startEiointc()) {
+  // The EIOINTC and the CPU's timer are the platform's (platform/loongarch64/eiointc.c).
+  for (const line of describeInterrupts()) print(line);
+  print(
+    `interrupts: a PCH-MSI message ${selfTest() ? "delivered and dispatched" : "LOST"}`,
+  );
+  for (const line of agentSelfTest()) print(line);
 } else
   print(
     __JSOS_ARCH__ === "x86_64"
       ? "interrupts: no APIC"
       : __JSOS_ARCH__ === "aarch64"
         ? "interrupts: no GIC"
-        : `interrupts: none on ${__JSOS_ARCH__} yet`,
+        : __JSOS_ARCH__ === "loongarch64"
+          ? "interrupts: no EIOINTC"
+          : `interrupts: none on ${__JSOS_ARCH__} yet`,
   );
 // The network stack takes every NIC its driver adds; DHCP configures them.
 // TCP is a protocol on it (sockets, net/socket.ts, are the apps' side).

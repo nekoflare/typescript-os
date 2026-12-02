@@ -263,6 +263,12 @@ declare module "jsos:intrinsics" {
   export function gicEnable(intid: number, on: boolean): void;
   /** Makes it pending, as its device would (the self-test). */
   export function gicPend(intid: number): void;
+  // loongarch64's EIOINTC (kernel/platform/loongarch64/eiointc.c): its vectors are the vectors.
+  /** [vectors, the controller's phandle (0 if none)], or undefined without an EIOINTC. */
+  export function eiointcInfo(): [number, number] | undefined;
+  /** Enables a vector; a level-triggered line's is disabled as it's taken, until irqDone. */
+  export function eiointcLine(vector: number, level: boolean): void;
+  export function eiointcEnable(vector: number, on: boolean): void;
   /** aarch64: a PSCI function through the device tree's conduit (hvc or smc): its x0, or -1 without PSCI. */
   export function psciCall(
     fn: number,

@@ -10,6 +10,7 @@
 #include "../cpu.h"
 #include "../irq.h"
 #include "../fdt.h"
+#include "../fw_cfg.h"
 #include "aarch64.h"
 #include "mmu.h"
 
@@ -22,7 +23,7 @@ void jsos_arch_hw_init(void) {
   jsos_aarch64_gic_init();
 }
 
-volatile void *jsos_aarch64_mmio(uint64_t pa, uint64_t len) {
+volatile void *jsos_arch_mmio(uint64_t pa, uint64_t len) {
   uint64_t b = pa & ~0xfffull, e = (pa + len + 0xfff) & ~0xfffull;
   if (!len || !jsos_boot.hhdm || e < b) return 0;
   if (jsos_aarch64_map(jsos_boot.hhdm + b, b, e - b, JSOS_MAP_DEVICE)) return 0;
@@ -77,10 +78,8 @@ int jsos_arch_deadline_timer(void) { return 1; }
 // hardware the report stays on the screen, as on x86-64. (The HLT would be
 // an undefined instruction without a debugger or emulator to take it,
 // hence the opt-in.)
-int jsos_aarch64_fw_cfg_flag(const char *name, const char *value);  // fw_cfg.c
-
 void jsos_arch_exit(int code) {
-  if (!jsos_aarch64_fw_cfg_flag("opt/jsos/exit", "semihosting")) return;
+  if (!jsos_fw_cfg_flag("opt/jsos/exit", "semihosting")) return;
   uint64_t block[2] = {0x20026, (uint64_t)((code << 1) | 1)};  // ADP_Stopped_ApplicationExit, status
   register uint64_t op __asm__("x0") = 0x18, arg __asm__("x1") = (uint64_t)block;  // SYS_EXIT
   __asm__ volatile("hlt #0xf000" : "+r"(op) : "r"(arg) : "memory");

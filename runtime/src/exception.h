@@ -17,6 +17,8 @@
 #define JSOS_HANDLER_REGS 21  // x19-x28, x29, x30 (lr), sp, d8-d15
 #elif defined(__riscv) && __riscv_xlen == 64
 #define JSOS_HANDLER_REGS 26  // s0-s11, ra, sp, fs0-fs11
+#elif defined(__loongarch__) && __loongarch_grlen == 64
+#define JSOS_HANDLER_REGS 20  // s0-s8, fp, ra, sp, fs0-fs7
 #else
 #error "jsos_handler: the registers jsos_setjmp saves on this architecture (and Arch in compiler/src/arch.rs)"
 #endif

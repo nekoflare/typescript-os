@@ -1,6 +1,7 @@
-/* aarch64's kernel for Limine: linker.ld's layout, and the boot area and
-   symbols platform/aarch64/ shares with the Image's route (boot-area.ld:
-   mmu.c's page-table pool). */
+/* The kernel for Limine of architectures whose entries share a boot area
+   with the Image's route (aarch64, loongarch64): linker.ld's layout, and
+   the boot area and symbols platform/ARCH/ finds the kernel's parts by
+   (boot-area.ld: mmu.c's page-table pool). */
 ENTRY(_start)
 
 PHDRS

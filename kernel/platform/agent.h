@@ -15,9 +15,13 @@
 // agent gives the CPU up with. On aarch64 interrupts are the GIC's INTIDs,
 // the timer is a PPI the GIC hides from TypeScript, and the timer's
 // "vector" (what irqTake returns when a deadline woke agent 0) is 1020,
-// the first INTID the GIC never delivers; an SVC yields.
+// the first INTID the GIC never delivers; an SVC yields. On loongarch64
+// they're the EIOINTC's vectors (0-255), the timer's the CPU's own and its
+// "vector" 256; a SYSCALL yields.
 #if defined(__aarch64__)
 #define JSOS_TIMER_VECTOR 1020
+#elif defined(__loongarch__)
+#define JSOS_TIMER_VECTOR 256
 #else
 #define JSOS_TIMER_VECTOR 0x40
 #define JSOS_YIELD_VECTOR 0xF0

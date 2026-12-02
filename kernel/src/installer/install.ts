@@ -41,7 +41,12 @@ const MIB = 1048576;
 const BOOT_MIB = 256;
 /** What the root needs at least. */
 const ROOT_MIN = 3 * 1024 * MIB;
-const EFI_LOADER = __JSOS_ARCH__ === "aarch64" ? "BOOTAA64.EFI" : "BOOTX64.EFI";
+const EFI_LOADER =
+  __JSOS_ARCH__ === "aarch64"
+    ? "BOOTAA64.EFI"
+    : __JSOS_ARCH__ === "loongarch64"
+      ? "BOOTLOONGARCH64.EFI"
+      : "BOOTX64.EFI";
 /** Device nodes the packages' scripts may use, there while they run. */
 const NODES = ["null", "zero", "full", "random", "urandom"];
 

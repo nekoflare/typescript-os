@@ -278,7 +278,7 @@ higher_half:
     .ltorg
 
 // ---------------------------------------------------------------- Limine
-// Limine's entry (linker-aarch64.ld; base revision 6, limine_boot.c): the
+// Limine's entry (linker-limine.ld; base revision 6, limine_boot.c): the
 // MMU on with Limine's tables (the kernel at its link address and the
 // direct map in TTBR1, an identity map in TTBR0), caches on, interrupts
 // masked, FP/SIMD trapped (CPACR_EL1 = 0), SP on a stack of Limine's. At

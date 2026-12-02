@@ -3,8 +3,8 @@
 // An agent's state is its TLS block (the runtime's and the compiled
 // modules' variables), its stack, and, while it isn't running, the frame
 // an interrupt left on that stack plus its FP/SIMD registers (x86-64:
-// XSAVE; aarch64: q0-q31, FPCR, FPSR). Every interrupt ends here
-// (jsos_schedule): the entry stub saved the general-purpose registers on the
+// XSAVE; aarch64: q0-q31, FPCR, FPSR; loongarch64: in the frame). Every
+// interrupt ends here (jsos_schedule): the entry stub saved the general-purpose registers on the
 // interrupted agent's stack, and resuming another agent is restoring its
 // FP/SIMD registers, pointing the thread pointer (cpu.h) at its TLS block
 // and returning its frame for the stub to pop. An agent that waits
@@ -176,6 +176,46 @@ static void prepare(agent *a, void (*entry)(void)) {
 
 static void idle_loop(void) {
   for (;;) __asm__ volatile("wfi" ::: "memory");
+}
+#elif defined(__loongarch__)
+#include "loongarch64/frame.h"
+
+// The FP registers are in every frame (loongarch64/vectors.S): an agent's
+// are where it was interrupted.
+static void fp_init(void) {}
+static void fp_save(agent *a) { (void)a; }
+static void fp_restore(agent *a) { (void)a; }
+
+// The CPU's timer counts down from TCFG's InitVal (a multiple of 4) at the
+// stable counter's rate, and interrupts at 0: one-shot, set to the distance
+// to `at`.
+static void timer_set(uint64_t at) {
+  uint64_t tcfg = 0;  // off
+  if (at) {
+    uint64_t now = jsos_ticks(), d = at > now ? at - now : 4;
+    if (d > (1ull << 46)) d = 1ull << 46;
+    tcfg = ((d + 3) & ~3ull) | 1;  // InitVal, enabled
+  }
+  __asm__ volatile("csrwr %0, 0x41" : "+r"(tcfg)::"memory");  // TCFG
+}
+static inline void yield(void) { __asm__ volatile("syscall 0" ::: "memory"); }
+
+// A fresh agent's registers: everything zero (FCSR 0 is round to nearest,
+// no traps) but its thread pointer; its first frame resumes `entry` at PLV0,
+// the stack empty above the frame, with interrupts on.
+static void prepare(agent *a, void (*entry)(void)) {
+  uint64_t top = (uint64_t)(a->stack + a->stack_bytes);
+  jsos_frame *f = (jsos_frame *)(top - sizeof(jsos_frame));
+  __builtin_memset(f, 0, sizeof *f);
+  f->era = (uint64_t)entry;
+  f->prmd = 1 << 2;  // PIE
+  f->r[2] = a->tp;
+  f->r[3] = top;
+  a->frame = (uint64_t)f;
+}
+
+static void idle_loop(void) {
+  for (;;) __asm__ volatile("idle 0" ::: "memory");
 }
 #else
 #error "agent.c: this architecture's FP/SIMD save and restore, timer, yield, idle and first frame"

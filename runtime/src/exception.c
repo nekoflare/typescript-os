@@ -146,6 +146,63 @@ __attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) 
       "ret\n");  // to ra: just after the jsos_setjmp call
 }
 #undef JSOS_FS
+#elif defined(__loongarch__) && __loongarch_grlen == 64
+// LoongArch LP64D: s0-s8 ($r23-$r31), fp ($r22), ra (where to resume), sp
+// and fs0-fs7 ($f24-$f31) are callee-saved. ($r21 is reserved: nobody's.)
+#if !defined(__loongarch_double_float)
+#error "jsos_setjmp: LoongArch without 64-bit FP registers"
+#endif
+__attribute__((naked, returns_twice)) int jsos_setjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "st.d $s0, $a0, 0\n"
+      "st.d $s1, $a0, 8\n"
+      "st.d $s2, $a0, 16\n"
+      "st.d $s3, $a0, 24\n"
+      "st.d $s4, $a0, 32\n"
+      "st.d $s5, $a0, 40\n"
+      "st.d $s6, $a0, 48\n"
+      "st.d $s7, $a0, 56\n"
+      "st.d $s8, $a0, 64\n"
+      "st.d $fp, $a0, 72\n"
+      "st.d $ra, $a0, 80\n"
+      "st.d $sp, $a0, 88\n"
+      "fst.d $fs0, $a0, 96\n"
+      "fst.d $fs1, $a0, 104\n"
+      "fst.d $fs2, $a0, 112\n"
+      "fst.d $fs3, $a0, 120\n"
+      "fst.d $fs4, $a0, 128\n"
+      "fst.d $fs5, $a0, 136\n"
+      "fst.d $fs6, $a0, 144\n"
+      "fst.d $fs7, $a0, 152\n"
+      "move $a0, $zero\n"
+      "jr $ra\n");
+}
+
+__attribute__((naked, noreturn)) void jsos_longjmp(JSOS_UNUSED jsos_handler *h) {
+  __asm__(
+      "ld.d $s0, $a0, 0\n"
+      "ld.d $s1, $a0, 8\n"
+      "ld.d $s2, $a0, 16\n"
+      "ld.d $s3, $a0, 24\n"
+      "ld.d $s4, $a0, 32\n"
+      "ld.d $s5, $a0, 40\n"
+      "ld.d $s6, $a0, 48\n"
+      "ld.d $s7, $a0, 56\n"
+      "ld.d $s8, $a0, 64\n"
+      "ld.d $fp, $a0, 72\n"
+      "ld.d $ra, $a0, 80\n"
+      "ld.d $sp, $a0, 88\n"
+      "fld.d $fs0, $a0, 96\n"
+      "fld.d $fs1, $a0, 104\n"
+      "fld.d $fs2, $a0, 112\n"
+      "fld.d $fs3, $a0, 120\n"
+      "fld.d $fs4, $a0, 128\n"
+      "fld.d $fs5, $a0, 136\n"
+      "fld.d $fs6, $a0, 144\n"
+      "fld.d $fs7, $a0, 152\n"
+      "addi.d $a0, $zero, 1\n"
+      "jr $ra\n");  // just after the jsos_setjmp call
+}
 #else
 #error "jsos_setjmp/jsos_longjmp: save and restore the callee-saved registers for this architecture"
 #endif

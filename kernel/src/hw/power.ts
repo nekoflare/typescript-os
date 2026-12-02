@@ -5,7 +5,9 @@
 // written to the PM1 control registers, then SLP_TYP with SLP_EN (in two
 // writes: some firmware can't take both at once). Then QEMU's
 // isa-debug-exit, for tests, and a halt if nothing worked. On aarch64
-// it's PSCI's SYSTEM_OFF and SYSTEM_RESET (when there's no ACPI).
+// it's PSCI's SYSTEM_OFF and SYSTEM_RESET (when there's no ACPI), and on a
+// machine a device tree describes without either, its syscon-poweroff and
+// syscon-reboot (QEMU's loongarch64 virt).
 import {
   halt,
   irqEnable,
@@ -16,6 +18,8 @@ import {
   timeNow,
 } from "jsos:intrinsics";
 import { acpi } from "./acpi/acpi";
+import { fdt, fdtRegs } from "./fdt";
+import type { FdtNode } from "./fdt";
 import type { Gas } from "./acpi/acpi";
 import { aml, amlInt, evaluate, sleepType } from "./acpi/aml";
 import {
@@ -82,12 +86,56 @@ function psci(fn: number, what: string): void {
   );
 }
 
+// The device tree's syscon-poweroff or syscon-reboot: `value` written,
+// under `mask`, to the register at `offset` of the regmap (a syscon node) it
+// names, as wide as its reg-io-width. Prints why there was none to write.
+function syscon(compatible: string): void {
+  const t = fdt();
+  const find = (x: FdtNode): FdtNode | null => {
+    if (x.enabled() && x.strings("compatible").indexOf(compatible) >= 0)
+      return x;
+    for (const c of x.children) {
+      const found = find(c);
+      if (found !== null) return found;
+    }
+    return null;
+  };
+  const node = t === null ? null : find(t.root);
+  const map =
+    node === null ? undefined : t?.phandles.get(node.u32("regmap") ?? -1);
+  const reg = map === undefined ? undefined : fdtRegs(map)[0];
+  if (
+    node === null ||
+    map === undefined ||
+    reg === undefined ||
+    reg.kind !== "mem"
+  ) {
+    print(`${compatible}: none in the device tree`);
+    return;
+  }
+  const at = reg.base + (node.u32("offset") ?? 0);
+  const value = node.u32("value") ?? 0;
+  const mask = node.u32("mask") ?? 0xffffffff;
+  const width = map.u32("reg-io-width") === 1 ? 8 : 32;
+  irqEnable(false);
+  mapPhysRegister(at, width / 8);
+  const old = mask === 0xffffffff ? 0 : physRead(at, width);
+  physWrite(at, width, ((old & ~mask) | (value & mask)) >>> 0);
+  const until = timeNow() + 1000;
+  while (timeNow() < until) {}
+  print(`${compatible}: it didn't take`);
+}
+
 /** Turns the machine off. */
 export function powerOff(): never {
   powerDown();
   const a = acpi();
   if (__JSOS_ARCH__ === "aarch64" && a === null) {
     psci(PSCI_SYSTEM_OFF, "SYSTEM_OFF");
+    return halt();
+  }
+  if (__JSOS_ARCH__ === "loongarch64" && a === null) {
+    syscon("syscon-poweroff");
     return halt();
   }
   const f = a ? a.fadt : null;
@@ -132,6 +180,8 @@ export function reboot(): never {
   powerDown();
   if (__JSOS_ARCH__ === "aarch64" && acpi() === null)
     psci(PSCI_SYSTEM_RESET, "SYSTEM_RESET");
+  if (__JSOS_ARCH__ === "loongarch64" && acpi() === null)
+    syscon("syscon-reboot");
   const a = acpi();
   const r = a && a.fadt ? a.fadt.resetRegister : null;
   irqEnable(false);

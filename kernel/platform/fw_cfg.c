@@ -1,16 +1,18 @@
-// QEMU's firmware configuration device, memory-mapped on virt (the device
-// tree's qemu,fw-cfg-mmio): named blobs the VM was started with (-fw_cfg
+// QEMU's firmware configuration device, memory-mapped on the virt machines
+// (the device tree's qemu,fw-cfg-mmio: aarch64's, loongarch64's): named blobs the VM was started with (-fw_cfg
 // name=opt/jsos/NAME,string=VALUE), for bootOption and the test exit.
 // Absent on real hardware. The data register is read a byte at a time; the
 // selector is a big-endian 16-bit register.
 #include <stddef.h>
 #include <stdint.h>
-#include "../../../runtime/src/jsstring.h"
-#include "../../../runtime/src/object.h"
-#include "../../../runtime/src/value.h"
-#include "../bootinfo.h"
-#include "../fdt.h"
-#include "aarch64.h"
+#include "../../runtime/src/jsstring.h"
+#include "../../runtime/src/object.h"
+#include "../../runtime/src/value.h"
+#include "arch.h"
+#include "bootinfo.h"
+#include "fdt.h"
+#include "fw_cfg.h"
+#include "mmio.h"
 
 #define DATA 0x0
 #define SELECTOR 0x8
@@ -28,18 +30,18 @@ static volatile void *device(void) {
   uint64_t pa, size;
   if (!jsos_fdt_boot_tree(&t) || !jsos_fdt_find_compatible(&t, "qemu,fw-cfg-mmio", &n) || !jsos_fdt_reg_phys(&n, 0, &pa, &size))
     return 0;
-  volatile void *r = jsos_aarch64_mmio(pa, size ? size : 0x18);
+  volatile void *r = jsos_arch_mmio(pa, size ? size : 0x18);
   if (!r) return 0;
   regs = r;
   static const char sig[4] = {'Q', 'E', 'M', 'U'};
-  __asm__ volatile("strh %w0, [%1]" ::"r"((uint32_t)__builtin_bswap16(SIGNATURE)), "r"((volatile uint8_t *)r + SELECTOR) : "memory");
+  jsos_write16(r, SELECTOR, __builtin_bswap16(SIGNATURE));
   for (int i = 0; i < 4; i++)
     if (jsos_read8(r, DATA) != sig[i]) regs = 0;
   return regs;
 }
 
 static void select_item(uint16_t item) {
-  __asm__ volatile("strh %w0, [%1]" ::"r"((uint32_t)__builtin_bswap16(item)), "r"((volatile uint8_t *)regs + SELECTOR) : "memory");
+  jsos_write16(regs, SELECTOR, __builtin_bswap16(item));
 }
 static uint8_t read8(void) { return jsos_read8(regs, DATA); }
 static uint32_t read_be32(void) {
@@ -74,8 +76,7 @@ static int read_file(const char *name, uint8_t *buf, uint32_t max) {
   return -1;
 }
 
-// Whether the file `name` holds exactly `value` (hw.c's exit).
-int jsos_aarch64_fw_cfg_flag(const char *name, const char *value) {
+int jsos_fw_cfg_flag(const char *name, const char *value) {
   uint8_t buf[64];
   int n = read_file(name, buf, sizeof buf);
   if (n < 0) return 0;

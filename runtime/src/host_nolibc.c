@@ -1,7 +1,7 @@
 // Host platform layer without libc: host.c's job (entry point, memory,
 // print, traps) over raw Linux system calls, for running the test cases on
 // other architectures under qemu-user (compiler/tests/all/cases.rs), where there
-// is no libc to link. aarch64 and riscv64 share Linux's generic syscall
+// is no libc to link. aarch64, riscv64 and loongarch64 share Linux's generic syscall
 // numbers.
 #include <stddef.h>
 #include <stdint.h>
@@ -24,6 +24,14 @@ static long syscall6(long n, long a, long b, long c, long d, long e, long f) {
   register long a7 __asm__("a7") = n, a0 __asm__("a0") = a, a1 __asm__("a1") = b, a2 __asm__("a2") = c;
   register long a3 __asm__("a3") = d, a4 __asm__("a4") = e, a5 __asm__("a5") = f;
   __asm__ volatile("ecall" : "+r"(a0) : "r"(a7), "r"(a1), "r"(a2), "r"(a3), "r"(a4), "r"(a5) : "memory");
+  return a0;
+#elif defined(__loongarch__) && __loongarch_grlen == 64
+  register long a7 __asm__("$a7") = n, a0 __asm__("$a0") = a, a1 __asm__("$a1") = b, a2 __asm__("$a2") = c;
+  register long a3 __asm__("$a3") = d, a4 __asm__("$a4") = e, a5 __asm__("$a5") = f;
+  __asm__ volatile("syscall 0"
+                   : "+r"(a0)
+                   : "r"(a7), "r"(a1), "r"(a2), "r"(a3), "r"(a4), "r"(a5)
+                   : "$t0", "$t1", "$t2", "$t3", "$t4", "$t5", "$t6", "$t7", "$t8", "memory");
   return a0;
 #else
 #error "host_nolibc.c: Linux system calls for this architecture (on x86-64, host.c with libc is used)"
@@ -94,6 +102,8 @@ void _start(void) {
   __asm__ volatile("msr tpidr_el0, %0" ::"r"(tp));
 #elif defined(__riscv)
   __asm__ volatile("mv tp, %0" ::"r"(tp));
+#elif defined(__loongarch__)
+  __asm__ volatile("move $tp, %0" ::"r"(tp));
 #endif
   void *lo, *hi;
   jsos_tls_block_range(&tls, tp, &lo, &hi);

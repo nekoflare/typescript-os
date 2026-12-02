@@ -4,21 +4,21 @@
 # and UEFI: an MBR, a FAT partition with Limine and the kernel, and the root,
 # an ext2 one (with the userland, if ports/ has built it).
 #
-# ARCH=x86_64 (the default) builds into build/. ARCH=aarch64 or riscv64 build
-# into build/ARCH/, an image for UEFI only, which `make run` boots in QEMU's
-# virt machine (TCG) with QEMU's edk2 firmware, and a Linux boot protocol
-# Image too. riscv64 doesn't build yet (the platform layer's #errors say
-# what it needs).
+# ARCH=x86_64 (the default) builds into build/. ARCH=aarch64, loongarch64 or
+# riscv64 build into build/ARCH/, an image for UEFI only, which `make run`
+# boots in QEMU's virt machine (TCG) with edk2 firmware, and a Linux boot
+# protocol Image too. riscv64 doesn't build yet (the platform layer's
+# #errors say what it needs).
 #
 #   make          the disk image, build/jsos-rootfs.img (build/jsos.img without a userland)
 #   make elf      the kernel alone, build/jsos.elf (ELF=...: and a copy there)
 #   make run      boot it in QEMU, serial on stdio: the desktop, with keyboard and mouse
 #                 (what's done in it stays: only the kernel in it is replaced; make new-image for another)
 #   make run-profile  the same, with the live profiler in the browser (tools/kprof)
-#   make image    aarch64, riscv64: build/ARCH/Image, for the Linux boot protocol
+#   make image    aarch64, loongarch64, riscv64: build/ARCH/Image, for the Linux boot protocol
 #                 (a bootloader, or QEMU's -kernel, loads it and jumps to its start)
 #   make run-image  boot that Image in QEMU, by QEMU's own loader
-#   make test-image boot it to its end without a display (semihosting exit)
+#   make test-image boot it to its end without a display (semihosting exit; loongarch64: power off)
 #
 # QEMU runs as $(QEMU) $(QEMUFLAGS) and a boot medium: QEMUFLAGS is the
 # machine and its devices (make QEMUFLAGS=... to change them), the medium the
@@ -54,12 +54,16 @@ comma := ,
 RUNTIME := ops jsstring object function builtins map exception symbol math regexp iterator number numparse jsmath global typedarray json promise async generator asyncgen gc tls bigint date random encoding
 # The platform layer: what any architecture builds, and platform/ARCH/'s
 # own part (arch.h, cpu.h): on aarch64 its exceptions, MMU and the devices
-# the platform's C drives itself (the console's UART, the GIC, the RTC,
-# fw_cfg), found in the device tree.
+# the platform's C drives itself (the GIC, the RTC), found in the device
+# tree, as the console's UART and fw_cfg are (PLATFORM_FDT, generic C);
+# loongarch64's the same, with the EIOINTC instead of the GIC.
 PLATFORM := boot bootinfo limine_boot fdt fdt_memmap libc fb font machine hw user agent workers wad images sounds
+PLATFORM_FDT := serial uart_8250 uart_pl011 fw_cfg
 PLATFORM_x86_64 := x86_64/boot x86_64/irq x86_64/hw x86_64/machine x86_64/user x86_64/user_entry
-PLATFORM_aarch64 := aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu aarch64/limine aarch64/user aarch64/user_entry \
-	aarch64/serial aarch64/uart_pl011 aarch64/uart_8250 aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc aarch64/fw_cfg
+PLATFORM_aarch64 := $(PLATFORM_FDT) aarch64/exceptions aarch64/vectors aarch64/hw aarch64/machine aarch64/mmu aarch64/limine aarch64/user aarch64/user_entry \
+	aarch64/gic aarch64/gicv2 aarch64/gicv3 aarch64/rtc
+PLATFORM_loongarch64 := $(PLATFORM_FDT) loongarch64/exceptions loongarch64/vectors loongarch64/hw loongarch64/machine \
+	loongarch64/mmu loongarch64/limine loongarch64/user loongarch64/eiointc
 PLATFORM_riscv64 :=
 PLATFORM_CXX := layout cxx
 YOGA_DIR := platform/third_party/yoga
@@ -67,7 +71,8 @@ YOGA := $(patsubst $(YOGA_DIR)/yoga/%.cpp,%,$(shell find $(YOGA_DIR)/yoga -name 
 
 ARCH ?= x86_64
 # The Limine ELF's linker script, and objects it needs beyond OBJS (aarch64:
-# the entries, which share their EL2 setup and page tables with the Image's).
+# the entries, which share their EL2 setup and page tables with the Image's;
+# loongarch64: the entries, which share the boot area with it).
 KERNEL_LD := linker.ld
 KERNEL_EXTRA_OBJS :=
 ifeq ($(ARCH),x86_64)
@@ -94,7 +99,7 @@ DISKS ?= ahci
 QEMU_TEST_DEVICES := -device isa-debug-exit,iobase=0xf4,iosize=0x04
 else ifeq ($(ARCH),aarch64)
 B := build/$(ARCH)
-KERNEL_LD := linker-aarch64.ld
+KERNEL_LD := linker-limine.ld
 ENTRY_OBJS := $(B)/platform/aarch64/entry.o $(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o
 KERNEL_EXTRA_OBJS := $(ENTRY_OBJS)
 # The small code model is PC-relative (±4 GiB), so it works in the higher
@@ -112,6 +117,34 @@ QEMU_DISPLAY ?=
 # QEMU's own edk2, or the distribution's.
 EDK2_AARCH64 ?= $(firstword $(wildcard $(addsuffix /edk2-aarch64-code.fd,$(shell $(QEMU) -L help 2>/dev/null)) /usr/share/edk2/aarch64/QEMU_EFI.fd /usr/share/qemu-efi-aarch64/QEMU_EFI.fd))
 QEMU_FIRMWARE = -bios $(EDK2_AARCH64)
+else ifeq ($(ARCH),loongarch64)
+B := build/$(ARCH)
+KERNEL_LD := linker-limine.ld
+ENTRY_OBJS := $(B)/platform/loongarch64/entry.o $(B)/platform/loongarch64/linux_boot.o
+KERNEL_EXTRA_OBJS := $(ENTRY_OBJS)
+# LA64 with double-precision FP and no vector extensions (LSX, LASX). The
+# normal code model is PC-relative (±2 GiB), so it works in the higher half
+# too; with direct extern access, symbols are reached PC-relatively rather
+# than through a GOT (whose addresses are the link's: entry.S's mmu.c runs
+# before paging).
+ARCH_FLAGS := -march=loongarch64 -mabi=lp64d -fdirect-access-external-data
+THINLTO_ARCH := -mllvm -mattr=+64bit,+f,+d,+ual,-lsx,-lasx
+EFI_LOADER := BOOTLOONGARCH64.EFI
+QEMU ?= qemu-system-loongarch64
+# As aarch64's: the NIC by -device, the display with the boot medium (below).
+QEMUFLAGS ?= -M virt -cpu la464 -m 768M -no-reboot -netdev user,id=net0 -device virtio-net-pci,netdev=net0
+QEMU_DISPLAY ?=
+# edk2 for LoongArch: neither QEMU nor most distributions have it (Debian's
+# qemu-efi-loongarch64 does; edk2-ovmf-nightly's ovmf-code-loongarch64.fd
+# will do, make EDK2_LOONGARCH64=...). From pflash, with a copy of its
+# variables (EDK2_LOONGARCH64_VARS, if any) beside the disk.
+EDK2_LOONGARCH64 ?= $(firstword $(wildcard $(addsuffix /edk2-loongarch64-code.fd,$(shell $(QEMU) -L help 2>/dev/null)) \
+	/usr/share/qemu-efi-loongarch64/QEMU_EFI.fd /usr/share/edk2/loongarch64/QEMU_EFI.fd))
+EDK2_LOONGARCH64_VARS ?= $(firstword $(wildcard $(dir $(EDK2_LOONGARCH64))ovmf-vars-loongarch64.fd \
+	$(dir $(EDK2_LOONGARCH64))QEMU_VARS.fd $(dir $(EDK2_LOONGARCH64))edk2-loongarch64-vars.fd))
+QEMU_FIRMWARE = -drive if=pflash,format=raw,unit=0,readonly=on,file=$(B)/edk2-code.fd \
+	-drive if=pflash,format=raw,unit=1,file=$(B)/edk2-vars.fd
+QEMU_FIRMWARE_FILES := $(B)/edk2-code.fd $(B)/edk2-vars.fd
 else ifeq ($(ARCH),riscv64)
 B := build/$(ARCH)
 # medany: PC-relative within ±2 GiB, wherever the kernel is.
@@ -127,7 +160,7 @@ EDK2_RISCV ?= $(firstword $(wildcard $(addsuffix /edk2-riscv-code.fd,$(shell $(Q
 QEMU_FIRMWARE = -drive if=pflash,format=raw,unit=0,readonly=on,file=$(B)/edk2-riscv-code.fd
 QEMU_FIRMWARE_FILES := $(B)/edk2-riscv-code.fd
 else
-$(error ARCH=$(ARCH): x86_64, aarch64 or riscv64)
+$(error ARCH=$(ARCH): x86_64, aarch64, loongarch64 or riscv64)
 endif
 ifneq ($(ARCH),x86_64)
 # The virt machines have no disk controller, and edk2 there no AHCI driver.
@@ -149,14 +182,14 @@ qemu_disk = -drive if=none,id=disk$(1),format=raw,file=$(2) -device $(qemu_disk_
 # QEMU_DISK_DEVICES go with what Limine boots from a disk.
 QEMU_DISK_DEVICES :=
 QEMU_IMAGE = -kernel $(B)/Image -append 'root=$(ROOT)'
-ifeq ($(ARCH),aarch64)
+ifneq ($(filter aarch64 loongarch64,$(ARCH)),)
 # The display: ramfb for edk2 to hand Limine (UEFI GOP); for the Image,
 # bochs-display (src/hw/display/bochs.ts), whose dirty-page tracking lets QEMU
 # redraw only what changed (ramfb's every refresh is the whole screen,
 # which under TCG starves the guest: TODO.md).
 QEMU_DISK_DEVICES += -device ramfb
-# edk2 hands over a device tree only without ACPI tables, and aarch64's
-# platform C (the GIC, the UART) knows only the device tree (TODO.md).
+# edk2 hands over a device tree only without ACPI tables, and the platform
+# C (the GIC or the EIOINTC, the UART) knows only the device tree (TODO.md).
 QEMU_DISK_DEVICES += -machine acpi=off
 QEMU_IMAGE += -device bochs-display
 endif
@@ -345,7 +378,10 @@ $(B)/yoga/%.o: $(YOGA_DIR)/yoga/%.cpp $(shell find $(YOGA_DIR) -name '*.h') $(wi
 # Interrupt entry may land anywhere in compiled TypeScript, which keeps
 # doubles in FP/SIMD registers the entry doesn't save: the C it runs mustn't
 # touch them.
+# (loongarch64's entry saves them: there's no such flag for its LP64D ABI.)
+ifneq ($(ARCH),loongarch64)
 $(B)/platform/x86_64/irq.o $(B)/platform/x86_64/user.o $(B)/platform/aarch64/exceptions.o $(B)/platform/aarch64/user.o $(B)/platform/agent.o: CFLAGS += -mgeneral-regs-only
+endif
 
 # Limine is the ports' (ports/recipes/limine, ports/host-recipes/limine): its
 # host package, which Jinx builds when the recipes are newer, unpacked here. The
@@ -357,14 +393,24 @@ LIMINE := $(LIMINE_PKG)/usr/local/bin/limine
 $(LIMINE): ../ports/recipes/limine/recipe ../ports/host-recipes/limine/recipe
 	sh tools/limine.sh $(LIMINE_PKG)
 
+# QEMU's loongarch64 virt machine takes edk2 from pflash, 16 MiB each.
+$(B)/edk2-code.fd: $(EDK2_LOONGARCH64)
+	@[ -n '$<' ] || { echo "no edk2 for loongarch64: make EDK2_LOONGARCH64=.../ovmf-code-loongarch64.fd (Makefile)"; exit 1; }
+	@mkdir -p $(@D)
+	cp $< $@ && truncate -s 16M $@
+$(B)/edk2-vars.fd:
+	@mkdir -p $(@D)
+	$(if $(EDK2_LOONGARCH64_VARS),cp $(EDK2_LOONGARCH64_VARS) $@,: > $@) && truncate -s 16M $@
+
 # QEMU's riscv64 virt machine takes edk2 as a 32 MiB pflash image.
 $(B)/edk2-riscv-code.fd: $(EDK2_RISCV)
 	@[ -n '$<' ] || { echo "no edk2-riscv-code.fd in QEMU's firmware directories: make EDK2_RISCV=..."; exit 1; }
 	@mkdir -p $(@D)
 	cp $< $@ && truncate -s 32M $@
 
-# linker.ld (linker-aarch64.ld) and linker-image.ld lay out the same
-# sections (sections.ld); aarch64's two share their boot area (boot-area.ld).
+# linker.ld (linker-limine.ld) and linker-image.ld lay out the same
+# sections (sections.ld); aarch64's and loongarch64's two share their boot
+# area (boot-area.ld).
 LDS := $(KERNEL_LD) linker-image.ld sections.ld boot-area.ld
 # $(call link,ARGS): links $@, the kernel that's booted, without its debug
 # information, which goes to $(@:.elf=.debug) (its symbols and DWARF, none
@@ -382,14 +428,16 @@ $(B)/jsos.elf: $(OBJS) $(KERNEL_EXTRA_OBJS) $(LDS)
 	@mkdir -p $(@D)
 	$(call link,-T $(KERNEL_LD) $(KERNEL_EXTRA_OBJS) $(OBJS))
 
-# The Linux boot protocol's Image (aarch64, riscv64): the kernel as a flat
-# file, starting with the header the protocol defines (platform/ARCH/image.S),
-# which branches to jsos_linux_entry: with the MMU off and the device
-# tree's address in a register (aarch64: platform/aarch64/entry.S; riscv64:
-# the port's to write, TODO.md).
+# The Linux boot protocol's Image (aarch64, loongarch64, riscv64): the kernel
+# as a flat file, starting with the header the protocol defines
+# (platform/ARCH/image.S), which branches to (loongarch64: says where)
+# jsos_linux_entry: with the MMU off and the device tree's address in a
+# register (aarch64: platform/aarch64/entry.S; loongarch64: an EFI system
+# table's, platform/loongarch64/entry.S; riscv64: the port's to write,
+# TODO.md).
 ifeq ($(ARCH),x86_64)
 image run-image test-image:
-	@echo "make $@: the Linux boot protocol route is aarch64's and riscv64's (ARCH=aarch64)"; exit 1
+	@echo "make $@: the Linux boot protocol route is aarch64's, loongarch64's and riscv64's (ARCH=aarch64)"; exit 1
 else
 # The header, and on aarch64 the entry (entry.S, mmu.c), which runs where
 # the bootloader put the Image with the MMU off: tools/check-mmu-off.sh
@@ -425,6 +473,22 @@ $(B)/platform/aarch64/linux_boot.o $(B)/platform/aarch64/qcom_fb.o: $(B)/platfor
 	@mkdir -p $(@D)
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
+ifeq ($(ARCH),loongarch64)
+# mmu.c runs before paging is on too, where QEMU loaded the Image
+# (entry.S); without builtins, so that no loop becomes a call to memset.
+IMAGE_OBJS += $(ENTRY_OBJS)
+READELF ?= llvm-readelf
+NM ?= llvm-nm
+$(B)/platform/loongarch64/mmu.o: platform/loongarch64/mmu.c platform/loongarch64/mmu.h platform/loongarch64/loongarch64.h tools/check-mmu-off.sh
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) -fno-builtin -c $< -o $@.tmp
+	sh tools/check-mmu-off.sh $(READELF) $(NM) $@.tmp "__image_start __text_start __rodata_start __data_start __boot_end __boot_tables __boot_tables_end jsos_tlb_refill jsos_machine_error"
+	mv $@.tmp $@
+$(B)/platform/loongarch64/linux_boot.o: platform/loongarch64/linux_boot.c platform/loongarch64/mmu.h platform/fdt.h platform/bootinfo.h
+	@mkdir -p $(@D)
+	$(CLANG) $(CFLAGS) -c $< -o $@
+endif
+
 $(B)/jsos-image.elf: $(OBJS) $(IMAGE_OBJS) $(LDS)
 	@mkdir -p $(@D)
 	$(call link,-T linker-image.ld $(IMAGE_OBJS) $(OBJS))
@@ -442,15 +506,24 @@ run-image: $(B)/Image run-disk
 # kernel ends QEMU by semihosting (opt/jsos/exit), with status 1 when
 # jsos_main returns, as on x86-64. No expected log of its own yet (the
 # hardware lines differ from test.expected's): it prints what it said. TCG
-# takes about 90 s.
+# takes about 90 s (loongarch64's, longer).
+# loongarch64's has neither: the kernel powers the machine off (the device
+# tree's syscon-poweroff), and QEMU exits with 0, a trap's too.
+ifeq ($(ARCH),loongarch64)
+IMAGE_EXIT := -fw_cfg name=opt/jsos/exit,string=poweroff
+IMAGE_EXIT_STATUS := 0
+else
+IMAGE_EXIT := -semihosting -fw_cfg name=opt/jsos/exit,string=semihosting
+IMAGE_EXIT_STATUS := 1
+endif
 test-image: AUDIODEV = none
 test-image: $(B)/Image $(TEST_DISKS)
-	timeout 300 $(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) $(QEMU_TEST_DISKS) -display none -semihosting \
-		-fw_cfg name=opt/jsos/exit,string=semihosting -fw_cfg name=opt/jsos/script,string=1 \
-		-serial file:$(B)/serial-image.txt; \
-		status=$$?; cat $(B)/serial-image.txt; [ $$status -eq 1 ] || { echo "QEMU exited with $$status"; exit 1; }
+	timeout 600 $(QEMU) $(QEMUFLAGS) $(QEMU_USB) $(QEMU_AUDIO) $(QEMU_IMAGE) $(QEMU_TEST_DISKS) -display none $(IMAGE_EXIT) \
+		-fw_cfg name=opt/jsos/script,string=1 -serial file:$(B)/serial-image.txt; \
+		status=$$?; cat $(B)/serial-image.txt; [ $$status -eq $(IMAGE_EXIT_STATUS) ] || { echo "QEMU exited with $$status"; exit 1; }
 	@# (QEMU exits with 1 when it couldn't start, too.)
 	grep -qx "shell: script done" $(B)/serial-image.txt
+	! grep -q "^jsos trap: " $(B)/serial-image.txt
 endif
 
 # $(call make_boot,IMAGE,ELF,MIB,MORE): a disk image with an MBR and a FAT32
@@ -549,7 +622,7 @@ endif
 
 # An xHCI controller with a keyboard and a tablet on it, and a (full speed)
 # hub with a mouse on it (not on riscv64: no interrupts there yet), in
-# `make run`, `make test` and aarch64's run-image and test-image. QEMU sends input to
+# `make run`, `make test` and the run-image and test-image of aarch64 and loongarch64. QEMU sends input to
 # the newest keyboard and absolute pointer, so these get it rather than
 # PS/2 and vmmouse: USB=none leaves them out (for PS/2). qemu-xhci has
 # MSI-X; XHCI=qemu-xhci,msix=off,msi=on tries MSI, XHCI=qemu-xhci,msix=off INTx.

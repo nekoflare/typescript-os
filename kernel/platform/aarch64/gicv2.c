@@ -18,8 +18,8 @@ static const char *init(const struct jsos_fdt_node *n, uint32_t *line_count) {
   uint64_t dpa, dsize, cpa, csize;
   if (!jsos_fdt_reg_phys(n, 0, &dpa, &dsize) || !jsos_fdt_reg_phys(n, 1, &cpa, &csize))
     return "GICv2: the distributor's or CPU interface's address is missing or can't be translated";
-  gicd = jsos_aarch64_mmio(dpa, dsize ? dsize : 0x1000);
-  gicc = jsos_aarch64_mmio(cpa, csize ? csize : 0x2000);
+  gicd = jsos_arch_mmio(dpa, dsize ? dsize : 0x1000);
+  gicc = jsos_arch_mmio(cpa, csize ? csize : 0x2000);
   if (!gicd || !gicc) return "GICv2: its registers can't be mapped";
 
   jsos_write32(gicd, GICD_CTLR, 0);

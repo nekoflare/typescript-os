@@ -1,7 +1,9 @@
-/* The Linux boot protocol's Image (aarch64, riscv64; kernel/Makefile `make
-   image`): the bootloader loads the flat file (objcopy -O binary) anywhere
-   suitably aligned, with the MMU off, and jumps to its first byte, the
-   header's branch (platform/ARCH/image.S). The same sections as linker.ld
+/* The Linux boot protocol's Image (aarch64, riscv64, loongarch64;
+   kernel/Makefile `make image`): the bootloader loads the flat file
+   (objcopy -O binary) anywhere suitably aligned (loongarch64's: where its
+   header says), with the MMU off, and jumps to its first byte, the
+   header's branch (platform/ARCH/image.S; loongarch64's says where its
+   entry is). The same sections as linker.ld
    (sections.ld), linked at the same higher-half address: the entry runs
    position-independently until it has mapped the kernel there. */
 ENTRY(jsos_image_header)

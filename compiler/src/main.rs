@@ -1,6 +1,6 @@
 //! jsosc: ahead-of-time compiler from JavaScript to LLVM IR.
 //!
-//! Usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--hot FILE] [--module-id ID [--entry]
+//! Usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry]
 //!              [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]
 //!
 //! With `--module-id`, the input is one module of a program of several (ES
@@ -49,7 +49,7 @@ fn report<'d>(input: &str, source: &str, diagnostics: impl Iterator<Item = &'d o
 }
 
 fn main() -> ExitCode {
-    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64] [-g] [--hot FILE] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]";
+    const USAGE: &str = "usage: jsosc [--arch x86_64|aarch64|riscv64|loongarch64] [-g] [--hot FILE] [--module-id ID [--entry] [--interface FILE] [-MF FILE]] <input.js> [-o <output.ll>]";
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut arch = arch::Arch::X86_64;
     if let Some(i) = args.iter().position(|a| a == "--arch") {

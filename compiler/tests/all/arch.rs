@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::Command;
 
-const ARCHS: &[&str] = &["x86_64", "aarch64", "riscv64"];
+const ARCHS: &[&str] = &["x86_64", "aarch64", "riscv64", "loongarch64"];
 
 fn scratch(name: &str) -> std::path::PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("arch");

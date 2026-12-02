@@ -13,7 +13,7 @@
 static double pl031(const struct jsos_fdt_node *n) {
   uint64_t pa, size;
   if (!jsos_fdt_reg_phys(n, 0, &pa, &size)) return -1;
-  volatile void *r = jsos_aarch64_mmio(pa, size ? size : 0x1000);
+  volatile void *r = jsos_arch_mmio(pa, size ? size : 0x1000);
   return r ? jsos_read32(r, 0x000) : -1;  // RTCDR
 }
 

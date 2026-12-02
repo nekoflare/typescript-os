@@ -79,6 +79,43 @@ _Noreturn static inline void jsos_halt(void) {
   for (;;) __asm__ volatile("msr daifset, #0xf; wfi");
 }
 
+#elif defined(__loongarch__)
+
+// CRMD.IE: interrupts on. CSRXCHG sets the bits of the mask to the value's,
+// and gives the old CSR.
+static inline uint64_t jsos_loongarch_crmd_ie(uint64_t ie) {
+  __asm__ volatile("csrxchg %0, %1, 0x0" : "+r"(ie) : "r"(4ull) : "memory");
+  return ie & 4;
+}
+static inline uint64_t jsos_irq_save(void) { return jsos_loongarch_crmd_ie(0); }
+static inline void jsos_irq_restore(uint64_t flags) { jsos_loongarch_crmd_ie(flags); }
+static inline void jsos_irq_enable(void) { jsos_loongarch_crmd_ie(4); }
+static inline void jsos_irq_disable(void) { jsos_loongarch_crmd_ie(0); }
+
+// The stable counter (what the timer counts down at the rate of: agent.c).
+static inline uint64_t jsos_ticks(void) {
+  uint64_t v;
+  __asm__ volatile("rdtime.d %0, $zero" : "=r"(v)::"memory");
+  return v;
+}
+
+static inline void jsos_cpu_relax(void) { __asm__ volatile("nop"); }
+
+// $tp: what clang's TLS code reads (exception frames keep each agent's).
+static inline void jsos_set_thread_pointer(uintptr_t tp) { __asm__ volatile("move $tp, %0" ::"r"(tp) : "memory"); }
+
+// KS1, a scratch CSR: how far down the stack in use goes (vectors.S; 0: wherever).
+static inline void jsos_set_stack_limit(uint64_t limit) { __asm__ volatile("csrwr %0, 0x31" : "+r"(limit)::"memory"); }
+
+static inline void jsos_memory_barrier(void) { __asm__ volatile("dbar 0" ::: "memory"); }
+
+_Noreturn static inline void jsos_halt(void) {
+  for (;;) {
+    jsos_irq_disable();
+    __asm__ volatile("idle 0" ::: "memory");
+  }
+}
+
 #else
 #error "cpu.h: interrupts off/on, a tick counter, relax, the thread pointer, a barrier and halt for this architecture"
 #endif
