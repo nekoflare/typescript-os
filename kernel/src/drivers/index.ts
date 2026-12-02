@@ -10,6 +10,7 @@ import { e1000Driver } from "@/hw/net/e1000";
 import { fwCfgDriver } from "@/hw/fwcfg";
 import { gpioKeysDriver } from "@/hw/gpio/gpio";
 import { hdaDriver } from "@/hw/sound/hda";
+import { virtioNetDriver } from "@/hw/net/virtio-net";
 import { pl061Driver } from "@/hw/gpio/pl061";
 import { keyboardDriver, mouseDriver } from "@/hw/input/ps2";
 import { ahciDriver } from "@/block/ata/ahci";
@@ -44,6 +45,15 @@ export function registerDrivers(): void {
         driver: true,
       }),
     [e1000Driver],
+  );
+  registerAgentDrivers(
+    "virtio-net",
+    () =>
+      new Worker(new URL("./virtio-net.ts", import.meta.url), {
+        name: "virtio-net",
+        driver: true,
+      }),
+    [virtioNetDriver],
   );
   registerAgentDrivers(
     "fw_cfg",

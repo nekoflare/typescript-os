@@ -104,9 +104,9 @@ POSIX_FLAGS := -march=armv8-a
 THINLTO_ARCH := -mllvm -mcpu=generic
 EFI_LOADER := BOOTAA64.EFI
 QEMU ?= qemu-system-aarch64
-# The NIC is an e1000e, as on q35 (virt's default, virtio-net, has no
-# driver yet). The display device goes with the boot medium (below).
-QEMUFLAGS ?= -M virt -cpu max -m 768M -no-reboot -nic user,model=e1000e
+# The NIC is virt's own, virtio-net, added with -device: -nic gives it no
+# MSI-X vectors. The display device goes with the boot medium (below).
+QEMUFLAGS ?= -M virt -cpu max -m 768M -no-reboot -netdev user,id=net0 -device virtio-net-pci,netdev=net0
 # The display backend: QEMU's default when empty.
 QEMU_DISPLAY ?=
 # QEMU's own edk2, or the distribution's.
