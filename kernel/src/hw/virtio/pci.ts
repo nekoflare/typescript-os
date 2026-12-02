@@ -30,17 +30,7 @@ import { Phys } from "@/hw/io";
 import { describeVectors, pciVectors } from "@/hw/pci/msi";
 import type { PciVectors } from "@/hw/pci/msi";
 import { pciBar } from "@/hw/pci/pci";
-import {
-  F_ACCESS_PLATFORM,
-  F_VERSION_1,
-  Features,
-  STATUS_ACKNOWLEDGE,
-  STATUS_DRIVER,
-  STATUS_DRIVER_OK,
-  STATUS_FAILED,
-  STATUS_FEATURES_OK,
-  Virtqueue,
-} from "./virtio";
+import { STATUS_DRIVER_OK, TransportBase, Virtqueue } from "./virtio";
 import type { ConfigSpace, Transport, VirtioCause } from "./virtio";
 
 const CAP_VENDOR = 0x09;
@@ -140,66 +130,24 @@ function structure(
   return null;
 }
 
-/** What both interfaces do alike: interrupts, and the steps of negotiating. */
-abstract class PciTransport implements Transport {
-  readonly offered = new Features();
-  accepted = new Features();
-  abstract readonly legacy: boolean;
+/** What both interfaces do alike: interrupts (negotiating is every transport's). */
+abstract class PciTransport extends TransportBase implements Transport {
   private vectors: PciVectors | null = null;
   /** MSI-X is on (the legacy interface's configuration moves then). */
   protected msix = false;
   /** Queue q's MSI-X vector (NO_VECTOR: INTx). */
   protected queueVector: (q: number) => number = () => NO_VECTOR;
 
-  constructor(protected readonly dev: Device) {}
+  constructor(protected readonly dev: Device) {
+    super();
+  }
 
-  protected abstract status(): number;
-  protected abstract setStatus(v: number): void;
   /** Reads (and so clears) the ISR status; null if there's none. */
   protected abstract isr(): number | null;
   /** Sets the configuration change vector: whether the device took it. */
   protected abstract configVector(v: number): boolean;
-  /** Offered features, as many words as the interface has. */
-  protected abstract readFeatures(): void;
-  protected abstract writeFeatures(): void;
   abstract queue(index: number, maxSize?: number): Virtqueue;
   abstract config<T>(read: (c: ConfigSpace) => T): T;
-
-  protected addStatus(bits: number): void {
-    this.setStatus(this.status() | bits);
-  }
-
-  reset(): void {
-    this.setStatus(0);
-    // It's reset when the status reads 0 again.
-    for (let i = 0; this.status() !== 0; i++)
-      if (i === 1000000) throw new Error("it didn't reset");
-  }
-
-  negotiate(wanted: Features | ((offered: Features) => Features)): void {
-    this.addStatus(STATUS_ACKNOWLEDGE);
-    this.addStatus(STATUS_DRIVER);
-    this.readFeatures();
-    if (!this.legacy && !this.offered.has(F_VERSION_1)) {
-      this.addStatus(STATUS_FAILED);
-      throw new Error("it doesn't offer VIRTIO_F_VERSION_1");
-    }
-    const take = new Features(this.legacy ? [] : [F_VERSION_1]);
-    // There's no IOMMU: what it'd translate is physical already.
-    if (this.offered.has(F_ACCESS_PLATFORM)) take.set(F_ACCESS_PLATFORM);
-    const want = typeof wanted === "function" ? wanted(this.offered) : wanted;
-    take.words[0] |= want.words[0];
-    take.words[1] |= want.words[1];
-    this.accepted = take.and(this.offered);
-    this.writeFeatures();
-    // The legacy interface has no FEATURES_OK.
-    if (this.legacy) return;
-    this.addStatus(STATUS_FEATURES_OK);
-    if ((this.status() & STATUS_FEATURES_OK) === 0) {
-      this.addStatus(STATUS_FAILED);
-      throw new Error("it didn't accept the features");
-    }
-  }
 
   interrupts(
     name: string,

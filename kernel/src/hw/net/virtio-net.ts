@@ -1,7 +1,8 @@
 // Virtio's network device (§5.1 of the virtio specification): QEMU's
 // `virtio-net-pci`, the default NIC of its virt machines, and other
-// hypervisors' (VirtualBox's, which is legacy). Through the transport
-// (hw/virtio/): the modern interface, or the legacy one.
+// hypervisors' (VirtualBox's, which is legacy), and `virtio-net-device` in
+// a virtio-mmio slot. Through the transport (hw/virtio/): PCI or MMIO, the
+// modern interface or the legacy one.
 //
 // Queue 0 receives and queue 1 transmits; a frame either way starts with
 // the virtio_net_hdr (12 bytes; 10 for the legacy interface without
@@ -36,6 +37,11 @@ import { dmaPages } from "@/hw/dma";
 import type { DmaBuffer } from "@/hw/dma";
 import { interruptsRunning } from "@/hw/irq/irq";
 import { sleep } from "@/hw/wait";
+import {
+  VIRTIO_MMIO_MATCHES,
+  VirtioMmio,
+  virtioMmioId,
+} from "@/hw/virtio/mmio";
 import { virtioPci, virtioPciIds } from "@/hw/virtio/pci";
 import { F_ANY_LAYOUT, Features } from "@/hw/virtio/virtio";
 import type { Transport, Virtqueue, VirtioCause } from "@/hw/virtio/virtio";
@@ -127,7 +133,7 @@ class VirtioNet {
   problem: string | null = null;
 
   constructor(private readonly dev: Device) {
-    this.t = virtioPci(dev);
+    this.t = dev.pci !== null ? virtioPci(dev) : new VirtioMmio(dev);
   }
 
   async start(): Promise<void> {
@@ -466,7 +472,9 @@ class VirtioNet {
 
 export const virtioNetDriver: Driver = {
   name: "virtio-net",
-  matches: virtioPciIds(DEVICE_NET, 0x1000),
+  matches: [...virtioPciIds(DEVICE_NET, 0x1000), ...VIRTIO_MMIO_MATCHES],
+  // A virtio-mmio slot is one of ours if a network device is in it.
+  accepts: (dev) => dev.pci !== null || virtioMmioId(dev) === DEVICE_NET,
   probe(dev): DriverInstance | null {
     if (!interruptsRunning()) return null;
     const v = new VirtioNet(dev);

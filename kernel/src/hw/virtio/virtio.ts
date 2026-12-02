@@ -99,6 +99,59 @@ export interface Transport {
   config<T>(read: (c: ConfigSpace) => T): T;
 }
 
+/**
+ * What every transport does alike: status, reset, and negotiating features,
+ * over what each reaches its registers with.
+ */
+export abstract class TransportBase {
+  readonly offered = new Features();
+  accepted = new Features();
+  abstract readonly legacy: boolean;
+
+  protected abstract status(): number;
+  protected abstract setStatus(v: number): void;
+  /** Offered features into `offered`, as many words as the interface has. */
+  protected abstract readFeatures(): void;
+  /** `accepted`, to the device. */
+  protected abstract writeFeatures(): void;
+
+  protected addStatus(bits: number): void {
+    this.setStatus(this.status() | bits);
+  }
+
+  reset(): void {
+    this.setStatus(0);
+    // It's reset when the status reads 0 again.
+    for (let i = 0; this.status() !== 0; i++)
+      if (i === 1000000) throw new Error("it didn't reset");
+  }
+
+  negotiate(wanted: Features | ((offered: Features) => Features)): void {
+    this.addStatus(STATUS_ACKNOWLEDGE);
+    this.addStatus(STATUS_DRIVER);
+    this.readFeatures();
+    if (!this.legacy && !this.offered.has(F_VERSION_1)) {
+      this.addStatus(STATUS_FAILED);
+      throw new Error("it doesn't offer VIRTIO_F_VERSION_1");
+    }
+    const take = new Features(this.legacy ? [] : [F_VERSION_1]);
+    // There's no IOMMU: what it'd translate is physical already.
+    if (this.offered.has(F_ACCESS_PLATFORM)) take.set(F_ACCESS_PLATFORM);
+    const want = typeof wanted === "function" ? wanted(this.offered) : wanted;
+    take.words[0] |= want.words[0];
+    take.words[1] |= want.words[1];
+    this.accepted = take.and(this.offered);
+    this.writeFeatures();
+    // The legacy interface has no FEATURES_OK.
+    if (this.legacy) return;
+    this.addStatus(STATUS_FEATURES_OK);
+    if ((this.status() & STATUS_FEATURES_OK) === 0) {
+      this.addStatus(STATUS_FAILED);
+      throw new Error("it didn't accept the features");
+    }
+  }
+}
+
 /** A device's configuration space: offsets into its kind's layout. */
 export interface ConfigSpace {
   u8(off: number): number;

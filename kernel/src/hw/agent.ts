@@ -241,14 +241,17 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
 export function registerAgentDrivers(
   name: string,
   spawn: () => Worker,
-  drivers: Pick<Driver, "name" | "matches">[],
+  drivers: Pick<Driver, "name" | "matches" | "accepts">[],
 ): void {
   const a: Agent = { name, spawn, worker: null };
   for (const d of drivers)
     registerDriver({
       name: d.name,
       matches: d.matches as Match[],
-      probe: (dev) => probe(a, d.name, dev),
+      probe: (dev) =>
+        d.accepts !== undefined && !d.accepts(dev)
+          ? null
+          : probe(a, d.name, dev),
     });
 }
 

@@ -92,6 +92,12 @@ export type Driver = {
   matches: Match[];
   /** Takes the device, or declines with null. A throw declines too (printed, and kept as the device's problem). */
   probe(dev: Device): DriverInstance | null;
+  /**
+   * For a driver in an agent of its own (agent.ts): a look agent 0 takes
+   * before starting the agent, for devices whose IDs don't say enough
+   * (a virtio-mmio slot says what's in it in a register). False declines.
+   */
+  accepts?(dev: Device): boolean;
 };
 
 /** A port range a driver was given: offsets from its base, checked. */
