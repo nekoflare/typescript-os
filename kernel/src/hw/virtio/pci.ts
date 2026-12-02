@@ -137,7 +137,7 @@ export class VirtioPci implements Transport {
       if (i === 1000000) throw new Error("it didn't reset");
   }
 
-  negotiate(wanted: Features): void {
+  negotiate(wanted: Features | ((offered: Features) => Features)): void {
     this.addStatus(STATUS_ACKNOWLEDGE);
     this.addStatus(STATUS_DRIVER);
     for (let w = 0; w < 2; w++) {
@@ -151,8 +151,9 @@ export class VirtioPci implements Transport {
     const take = new Features([F_VERSION_1]);
     // There's no IOMMU: what it'd translate is physical already.
     if (this.offered.has(F_ACCESS_PLATFORM)) take.set(F_ACCESS_PLATFORM);
-    take.words[0] |= wanted.words[0];
-    take.words[1] |= wanted.words[1];
+    const want = typeof wanted === "function" ? wanted(this.offered) : wanted;
+    take.words[0] |= want.words[0];
+    take.words[1] |= want.words[1];
     this.accepted = take.and(this.offered);
     for (let w = 0; w < 2; w++) {
       this.common.w32(DRIVER_FEATURE_SELECT, w);

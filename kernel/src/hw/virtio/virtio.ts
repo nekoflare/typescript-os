@@ -66,8 +66,12 @@ export interface Transport {
   /** Offered features; accepted (after negotiate). */
   readonly offered: Features;
   readonly accepted: Features;
-  /** Accepts what's both offered and in `wanted`, plus VERSION_1 (required) and ACCESS_PLATFORM if offered; FEATURES_OK. Throws if the device refuses. */
-  negotiate(wanted: Features): void;
+  /**
+   * Accepts what's both offered and in `wanted` (or what `wanted` makes of
+   * what's offered), plus VERSION_1 (required) and ACCESS_PLATFORM if
+   * offered; FEATURES_OK. Throws if the device refuses.
+   */
+  negotiate(wanted: Features | ((offered: Features) => Features)): void;
   /** Routes the device's interrupts for `queues` queues to `handler` (from the event loop): before queue(). */
   interrupts(
     name: string,
