@@ -1,0 +1,162 @@
+diff --git mesa-clean/meson.build mesa-workdir/meson.build
+index 59d30c8..58fadf8 100644
+--- mesa-clean/meson.build
++++ mesa-workdir/meson.build
+@@ -369,7 +369,7 @@ if with_virtio_vk
+ endif
+ 
+ with_dri = false
+-if with_gallium and (system_has_kms_drm or (with_gallium_zink and (freedreno_kmds.contains('kgsl') or host_machine.system() == 'darwin')))
++if with_gallium and (system_has_kms_drm or host_machine.system() == 'tsos' or (with_gallium_zink and (freedreno_kmds.contains('kgsl') or host_machine.system() == 'darwin')))
+   _glx = get_option('glx')
+   _egl = get_option('egl')
+   if _glx == 'dri' or _egl.enabled() or (_glx == 'disabled' and _egl.allowed())
+@@ -435,7 +435,7 @@ elif ['windows', 'cygwin'].contains(host_machine.system())
+   with_dri_platform = 'windows'
+ elif system_has_kms_drm
+   with_dri_platform = 'drm'
+-elif host_machine.system() == 'gnu' or (freedreno_kmds.contains('kgsl') and with_gallium_zink)
++elif host_machine.system() == 'gnu' or host_machine.system() == 'tsos' or (freedreno_kmds.contains('kgsl') and with_gallium_zink)
+   with_dri_platform = 'pseudo-drm'
+ else
+   # FIXME: haiku doesn't use dri, probably should
+@@ -1311,7 +1311,7 @@ if cc.has_function('mallinfo2')
+ endif
+ 
+ # TODO: this is very incomplete
+-if ['linux', 'cygwin', 'gnu', 'freebsd', 'gnu/kfreebsd', 'haiku', 'android', 'managarm'].contains(host_machine.system())
++if ['linux', 'cygwin', 'gnu', 'freebsd', 'gnu/kfreebsd', 'haiku', 'android', 'managarm', 'tsos'].contains(host_machine.system())
+   pre_args += '-D_GNU_SOURCE'
+ elif host_machine.system() == 'sunos'
+   pre_args += '-D__EXTENSIONS__'
+@@ -2253,7 +2253,7 @@ with_wayland_bind_display = with_platform_wayland and get_option('legacy-wayland
+ if with_platform_wayland
+   dep_wl_protocols = dependency('wayland-protocols', version : '>= 1.49', default_options: [ 'tests=false' ])
+   dep_wayland_client = dependency('wayland-client', version : '>=1.18')
+-  dep_wayland_server = dependency('wayland-server', version : '>=1.18')
++  dep_wayland_server = dependency('wayland-server', version : '>=1.18', required : with_wayland_bind_display or with_gbm)
+   if with_egl
+     dep_wayland_egl = dependency('wayland-egl-backend', version : '>= 3')
+     dep_wayland_egl_headers = dep_wayland_egl.partial_dependency(compile_args : true)
+diff --git mesa-clean/src/util/detect_os.h mesa-workdir/src/util/detect_os.h
+index 7403724..42f41b7 100644
+--- mesa-clean/src/util/detect_os.h
++++ mesa-workdir/src/util/detect_os.h
+@@ -91,6 +91,11 @@
+ #define DETECT_OS_POSIX 1
+ #endif
+ 
++#if defined(__tsos__)
++#define DETECT_OS_TSOS 1
++#define DETECT_OS_POSIX 1
++#endif
++
+ 
+ /*
+  * Make sure DETECT_OS_* are always defined, so that they can be used with #if
+@@ -146,5 +151,8 @@
+ #ifndef DETECT_OS_MANAGARM
+ #define DETECT_OS_MANAGARM 0
+ #endif
++#ifndef DETECT_OS_TSOS
++#define DETECT_OS_TSOS 0
++#endif
+ 
+ #endif /* DETECT_OS_H */
+diff --git mesa-clean/src/util/os_misc.c mesa-workdir/src/util/os_misc.c
+index ea73839..5d7a233 100644
+--- mesa-clean/src/util/os_misc.c
++++ mesa-workdir/src/util/os_misc.c
+@@ -60,7 +60,7 @@
+ #  include <unistd.h>
+ #  include <android/log.h>
+ #  include <sys/system_properties.h>
+-#elif DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || DETECT_OS_HURD || DETECT_OS_MANAGARM
++#elif DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || DETECT_OS_HURD || DETECT_OS_MANAGARM || DETECT_OS_TSOS
+ #  include <unistd.h>
+ #elif DETECT_OS_OPENBSD || DETECT_OS_FREEBSD
+ #  include <sys/resource.h>
+diff --git mesa-clean/src/util/os_time.c mesa-workdir/src/util/os_time.c
+index 71fc7e3..bfc9217 100644
+--- mesa-clean/src/util/os_time.c
++++ mesa-workdir/src/util/os_time.c
+@@ -64,7 +64,7 @@ os_time_get_nano(void)
+ void
+ os_time_nanosleep_until(int64_t deadline)
+ {
+-#if DETECT_OS_LINUX || DETECT_OS_MANAGARM
++#if DETECT_OS_LINUX || DETECT_OS_MANAGARM || DETECT_OS_TSOS
+    struct timespec time;
+    time.tv_sec = deadline / INT64_C(1000000000);
+    time.tv_nsec = deadline % INT64_C(1000000000);
+@@ -80,7 +80,7 @@ os_time_nanosleep_until(int64_t deadline)
+ void
+ os_time_sleep(int64_t usecs)
+ {
+-#if DETECT_OS_LINUX || DETECT_OS_MANAGARM || DETECT_OS_FUCHSIA
++#if DETECT_OS_LINUX || DETECT_OS_MANAGARM || DETECT_OS_FUCHSIA || DETECT_OS_TSOS
+    struct timespec time;
+    time.tv_sec = usecs / 1000000;
+    time.tv_nsec = (usecs % 1000000) * 1000;
+diff --git mesa-clean/src/util/u_thread.c mesa-workdir/src/util/u_thread.c
+index d1cf085..9843f60 100644
+--- mesa-clean/src/util/u_thread.c
++++ mesa-workdir/src/util/u_thread.c
+@@ -97,7 +97,7 @@ int u_thread_create(thrd_t *thrd, int (*routine)(void *), void *param)
+ void u_thread_setname( const char *name )
+ {
+ #if defined(HAVE_PTHREAD)
+-#if DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || defined(__GLIBC__) || DETECT_OS_MANAGARM || DETECT_OS_FUCHSIA
++#if DETECT_OS_LINUX || DETECT_OS_CYGWIN || DETECT_OS_SOLARIS || defined(__GLIBC__) || DETECT_OS_MANAGARM || DETECT_OS_FUCHSIA || DETECT_OS_TSOS
+    int ret = pthread_setname_np(pthread_self(), name);
+    if (ret == ERANGE) {
+       char buf[16];
+@@ -176,7 +176,7 @@ util_set_thread_affinity(thrd_t thread,
+ int64_t
+ util_thread_get_time_nano(thrd_t thread)
+ {
+-#if defined(HAVE_PTHREAD) && !defined(__APPLE__) && !defined(__HAIKU__) && !defined(__managarm__)
++#if defined(HAVE_PTHREAD) && !defined(__APPLE__) && !defined(__HAIKU__) && !defined(__managarm__) && !defined(__tsos__)
+    struct timespec ts;
+    clockid_t cid;
+ 
+diff --git mesa-clean/src/vulkan/wsi/wsi_common_wayland.c mesa-workdir/src/vulkan/wsi/wsi_common_wayland.c
+index 8a1e86f..bff3b2c 100644
+--- mesa-clean/src/vulkan/wsi/wsi_common_wayland.c
++++ mesa-workdir/src/vulkan/wsi/wsi_common_wayland.c
+@@ -287,8 +287,10 @@ clock_id_to_vk_time_domain(clockid_t id)
+    switch (id) {
+       case CLOCK_MONOTONIC:
+          return VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
++#ifdef CLOCK_MONOTONIC_RAW
+       case CLOCK_MONOTONIC_RAW:
+          return VK_TIME_DOMAIN_CLOCK_MONOTONIC_RAW_KHR;
++#endif
+       default:
+          /* Default fallback. Will likely not be used, but is safe to use. */
+          return VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+@@ -301,8 +303,10 @@ vk_time_domain_to_clock_id(VkTimeDomainKHR id)
+    switch (id) {
+       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR:
+          return CLOCK_MONOTONIC;
++#ifdef CLOCK_MONOTONIC_RAW
+       case VK_TIME_DOMAIN_CLOCK_MONOTONIC_RAW_KHR:
+          return CLOCK_MONOTONIC_RAW;
++#endif
+       default:
+          /* Default fallback. Will not be used. */
+          return 0;
+@@ -2170,8 +2174,13 @@ wsi_wl_surface_get_capabilities2(VkIcdSurfaceBase *surface,
+          /* We could deal with esoteric clock domains by exposing VK_TIME_DOMAIN_SWAPCHAIN or PRESENT_STAGE_LOCAL,
+           * but that requires a lot more scaffolding, and there's no need to add extra complexity if we can
+           * get away with this. */
++#ifdef CLOCK_MONOTONIC_RAW
+          if (clock_id != CLOCK_MONOTONIC && clock_id != CLOCK_MONOTONIC_RAW)
+             break;
++#else
++         if (clock_id != CLOCK_MONOTONIC)
++            break;
++#endif
+ 
+          /* Presentation timing spec talks about the reported time targeting "pixel being visible".
+           * From presentation-time spec: "Note, that if the display path has a non-zero latency,

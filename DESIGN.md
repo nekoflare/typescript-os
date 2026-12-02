@@ -136,4 +136,5 @@ What's decided about how TypeScriptOS is made. Code, documents and `TODO.md` don
 
 - Programs of the userland show windows through Wayland. The server and compositor are ours, in TypeScript (`kernel/src/wayland/`), in the POSIX agent, where the programs' memory is: no libwayland or wlroots on that side, no compositor process. Programs use libwayland-client and so on as ordinary ports.
 - A toplevel is a window of the desktop's like any other, and has its decorations unless it asks otherwise. Buffers are read where they lie.
+- Programs' OpenGL, OpenGL ES and Vulkan are Mesa's, drawn by the CPU: llvmpipe, whose shaders LLVM compiles, and lavapipe. EGL is on Wayland, behind libglvnd, and frames are shared memory buffers.
 - Clients have limits, too. Only who has the keyboard sets a selection or takes the whole screen.

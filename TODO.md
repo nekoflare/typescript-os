@@ -240,6 +240,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] Ports not there: ps, top, uptime, rev, man, perl, sudo. No utmp (who, logname find nothing)
 - [ ] No repository to download packages from: systems have the one their image brought (`/usr/share/tsos/repository`). The kernel's package (`tsos-kernel`) is version 0.0git whatever kernel it has, so XBPS takes no other for newer
 - [ ] The installer makes no partitions on a disk it doesn't erase whole, nor resizes any: a partition is taken as it is, with its disk's EFI system partition as `/boot`. Nothing for BIOS on a GPT disk (a BIOS boot partition). It installs what the running system has, and the accounts are root and user
+- [ ] Programs' OpenGL, GLES and Vulkan are drawn by the CPU, the one CPU programs have (llvmpipe, lavapipe): no GPU drivers, no dmabuf. Nothing loads lavapipe (no Vulkan loader)
 - [ ] git is without what's in Perl, Tcl or Rust (git-send-email, git-svn, gitk), Python without Tk (tkinter, IDLE) and pip
 - [ ] os-test: basic 1040 of 1190 (most of the rest are glibc's mathematics, off in the last digit or without errno, and what's optional), limits 102 of 126 (the rest of those is optional), signal 31 of 32 (one has no expected result)
 - [ ] Users: one session at a time (no switching between several); nothing is kept between users who aren't root (one can use all that isn't root's); no `sudo`, PAM or utmp; supplementary groups up to 64; the network knows no users
@@ -251,7 +252,7 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 
 ## Wayland
 
-- [ ] Not there: wl_touch and tablets, text-input and input methods, relative pointer and pointer constraints, fractional scale, output scale other than 1, EGL, OpenGL and Vulkan, layer-shell, foreign-toplevel, screencopy, xdg-toplevel-drag, session lock, idle inhibit. libxkbcommon has no Compose tables, so dead keys don't compose
+- [ ] Not there: wl_touch and tablets, text-input and input methods, relative pointer and pointer constraints, fractional scale, output scale other than 1, layer-shell, foreign-toplevel, screencopy, xdg-toplevel-drag, session lock, idle inhibit. libxkbcommon has no Compose tables, so dead keys don't compose
 - [ ] A client can look like anything else (a frameless window, its title and icon are its own to choose)
 - [ ] The clipboard is the programs' own: the desktop's apps (Notepad, Terminal) don't share it
 - [ ] Subsurfaces are clipped to their window's bounds; cursors to 32 by 32. xdg-shell's `wm_base.ping` is never sent, so a hung program isn't shown as Not Responding

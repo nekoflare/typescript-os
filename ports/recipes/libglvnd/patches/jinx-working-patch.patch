@@ -1,0 +1,18 @@
+diff --git libglvnd-clean/meson.build libglvnd-workdir/meson.build
+index 236c188..f7838e0 100644
+--- libglvnd-clean/meson.build
++++ libglvnd-workdir/meson.build
+@@ -48,11 +48,11 @@ if not with_asm.disabled()
+   use_asm = true
+   if (host_machine.cpu_family() == 'x86' and
+       ['gnu', 'freebsd', 'dragonfly', 'linux',
+-       'netbsd'].contains(host_machine.system()))
++       'netbsd', 'tsos'].contains(host_machine.system()))
+     add_project_arguments('-DUSE_X86_ASM', language : 'c')
+   elif (host_machine.cpu_family() == 'x86_64' and
+         ['freebsd', 'dragonfly', 'linux',
+-         'netbsd'].contains(host_machine.system()))
++         'netbsd', 'tsos'].contains(host_machine.system()))
+     add_project_arguments('-DUSE_X86_64_ASM', language : 'c')
+   elif host_machine.cpu_family() == 'arm'
+     # Try to figure out if we're targeting an ARMv7 or something older like
