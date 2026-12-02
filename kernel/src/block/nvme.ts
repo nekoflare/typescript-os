@@ -42,15 +42,15 @@
 // controller is told it is being shut down (CC.SHN), so it can put away what
 // it keeps.
 import { print } from "jsos:intrinsics";
-import { Device, addDevice, removeDevice } from "../hw/device";
-import type { Driver, DriverInstance } from "../hw/device";
-import { dmaBarrier, dmaChunk, dmaPages } from "../hw/dma";
-import type { DmaBuffer } from "../hw/dma";
-import type { Phys } from "../hw/io";
-import { interruptsRunning } from "../hw/irq";
-import { describeVectors, pciVectors } from "../hw/msi";
-import type { PciVectors } from "../hw/msi";
-import { sleep, timer } from "../hw/wait";
+import { Device, addDevice, removeDevice } from "@/hw/device";
+import type { Driver, DriverInstance } from "@/hw/device";
+import { dmaBarrier, dmaChunk, dmaPages } from "@/hw/dma";
+import type { DmaBuffer } from "@/hw/dma";
+import type { Phys } from "@/hw/io";
+import { interruptsRunning } from "@/hw/irq";
+import { describeVectors, pciVectors } from "@/hw/msi";
+import type { PciVectors } from "@/hw/msi";
+import { sleep, timer } from "@/hw/wait";
 import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "./disk";
 import type { BlockFault, Disk } from "./disk";
 

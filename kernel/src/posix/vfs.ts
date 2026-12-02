@@ -4,9 +4,9 @@
 //
 // File names and paths are strings of bytes: a character for each byte,
 // whatever it means in UTF-8.
-import type { Space, Stat } from "../fs/protocol";
-import type { Credentials } from "../fs/vnode";
-import { TIME_NOW, TIME_OMIT } from "../fs/protocol";
+import type { Space, Stat } from "@/fs/protocol";
+import type { Credentials } from "@/fs/vnode";
+import { TIME_NOW, TIME_OMIT } from "@/fs/protocol";
 import { PAGE } from "./pool";
 import type { Pool } from "./pool";
 import type { PageSource } from "./space";

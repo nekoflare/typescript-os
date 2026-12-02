@@ -25,14 +25,14 @@
 // core only sees bytes. What a slot had is kept, once it's disabled, for
 // the next device's.
 import { print, timeNow } from "jsos:intrinsics";
-import type { Device, Driver, DriverInstance } from "../hw/device";
-import { dmaBarrier, dmaChunk, dmaPages } from "../hw/dma";
-import type { DmaBuffer } from "../hw/dma";
-import { Phys, hex } from "../hw/io";
-import { interruptsRunning } from "../hw/irq";
-import { describeVectors, pciVectors } from "../hw/msi";
-import type { PciVectors } from "../hw/msi";
-import { sleep, timer } from "../hw/wait";
+import type { Device, Driver, DriverInstance } from "@/hw/device";
+import { dmaBarrier, dmaChunk, dmaPages } from "@/hw/dma";
+import type { DmaBuffer } from "@/hw/dma";
+import { Phys, hex } from "@/hw/io";
+import { interruptsRunning } from "@/hw/irq";
+import { describeVectors, pciVectors } from "@/hw/msi";
+import type { PciVectors } from "@/hw/msi";
+import { sleep, timer } from "@/hw/wait";
 import { usbAddHost, usbDropHost } from "./core";
 import { CONTROL_MS, MAX_TRANSFER, UsbError, XFER_BULK, XFER_CONTROL, XFER_INTERRUPT, XFER_ISOCHRONOUS } from "./hcd";
 import type { EndpointInfo, HcDevice, HostController, HubInfo, PortState, Setup, TransferOptions, UsbRoute, UsbSpeed, UsbStatus } from "./hcd";

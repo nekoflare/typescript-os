@@ -8,7 +8,7 @@
  *
  * @example
  * ```ts
- * import { ANG90, angleWrap } from "../src/core/angle";
+ * import { ANG90, angleWrap } from "@/doom/src/core/angle";
  * const turned = angleWrap(ANG90 + ANG90); // ANG180
  * ```
  */
@@ -45,7 +45,7 @@ export const ANG270: Angle = 0xc000_0000;
  *
  * @example
  * ```ts
- * import { angleWrap, ANG270, ANG180 } from "../src/core/angle";
+ * import { angleWrap, ANG270, ANG180 } from "@/doom/src/core/angle";
  * angleWrap(ANG270 + ANG180); // ANG90
  * ```
  */

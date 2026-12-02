@@ -1,7 +1,7 @@
 // @ts-nocheck
-import { vp8_block2left, vp8_block2above } from "../common/blockd.js";
-import { vpx_read, vpx_read_bit } from "../../vpx_dsp/bitreader.js";
-import { memset } from "../../util/c_utils.js";
+import { vp8_block2left, vp8_block2above } from "@/media/jsvpx/vp8/common/blockd.js";
+import { vpx_read, vpx_read_bit } from "@/media/jsvpx/vpx_dsp/bitreader.js";
+import { memset } from "@/media/jsvpx/util/c_utils.js";
 
 
 

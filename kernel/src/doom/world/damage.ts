@@ -43,7 +43,7 @@
  *
  * @example
  * ```ts
- * import { damageMobj, setDamageContext } from "../src/world/damage";
+ * import { damageMobj, setDamageContext } from "@/doom/src/world/damage";
  * setDamageContext({ rng, thinkerList, spawnMobj, pointToAngle2,
  *   dropWeapon, gameMode: () => 'shareware', gameskill: () => 2,
  *   netgame: false, players: [player] });
@@ -51,19 +51,19 @@
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import type { DoomRandom } from '../core/rng';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import { ANG180 } from '../core/angle';
-import { FRACUNIT, fixedMul } from '../core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '../core/trig';
+import { ANG180 } from '@/doom/core/angle';
+import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
 
-import type { GameMode } from '../bootstrap/gameMode';
-import { VANILLA_CF_GODMODE } from '../player/implement-god-mode-and-powerup-flags';
-import { applyVanillaPlayerDamage } from '../player/implement-player-damage-and-armor';
-import { PowerType, PlayerState, WeaponType } from '../player/playerSpawn';
-import type { Player } from '../player/playerSpawn';
+import type { GameMode } from '@/doom/bootstrap/gameMode';
+import { VANILLA_CF_GODMODE } from '@/doom/player/implement-god-mode-and-powerup-flags';
+import { applyVanillaPlayerDamage } from '@/doom/player/implement-player-damage-and-armor';
+import { PowerType, PlayerState, WeaponType } from '@/doom/player/playerSpawn';
+import type { Player } from '@/doom/player/playerSpawn';
 
 import {
   MF_CORPSE,

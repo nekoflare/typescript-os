@@ -13,13 +13,13 @@
  *
  * @example
  * ```ts
- * import { computePresentationRect, SCREENWIDTH } from "../src/host/windowPolicy";
+ * import { computePresentationRect, SCREENWIDTH } from "@/doom/src/host/windowPolicy";
  * const rect = computePresentationRect(640, 480, true);
  * // rect === { x: 0, y: 0, width: 640, height: 480 }
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 /** Vanilla Doom internal framebuffer width in pixels. */
 export const SCREENWIDTH = 320;
 

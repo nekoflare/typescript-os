@@ -60,7 +60,7 @@
  *
  * @example
  * ```ts
- * import { pSpawnSpecialsLights, tickLight } from "../src/specials/lights";
+ * import { pSpawnSpecialsLights, tickLight } from "@/doom/src/specials/lights";
  *
  * const rng = new DoomRandom();
  * const thinkers = pSpawnSpecialsLights(level.sectors, () => rng.pRandom(), gameVersionAtLeast14);
@@ -69,7 +69,7 @@
  * ```
  */
 
-import { ML_TWOSIDED } from '../map/lineSectorGeometry';
+import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
 
 // ── Constants (p_spec.h) ───────────────────────────────────────────
 

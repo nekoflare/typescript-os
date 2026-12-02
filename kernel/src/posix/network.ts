@@ -1,7 +1,7 @@
 // The network as the POSIX kernel sees it: the stack is the desktop's agent's
 // (netservice.ts), and what's said to it goes by messages (protocol.ts). A
 // connection there is, here, the other end of a TCP socket (Remote).
-import { sameSubnet, subnetBroadcast } from "../net/addr";
+import { sameSubnet, subnetBroadcast } from "@/net/addr";
 import { SysError } from "./errno";
 import type { Inet, TcpSocket } from "./inet";
 import { TCP_WINDOW, UDP_COST, UDP_WINDOW } from "./protocol";

@@ -5,8 +5,8 @@
 // What a request isn't handled for does nothing; an event newer than the
 // version a client bound isn't sent. A file descriptor is an OpenFile here,
 // and a request's is its handler's to unref().
-import type { Connection } from "../posix/sockets";
-import type { OpenFile } from "../posix/vfs";
+import type { Connection } from "@/posix/sockets";
+import type { OpenFile } from "@/posix/vfs";
 
 export type ArgType = "int" | "uint" | "fixed" | "string" | "string?" | "object" | "object?" | "new_id" | "new" | "array" | "fd";
 type ValueOf<T extends ArgType> = T extends "int" | "uint" | "fixed" | "new_id"

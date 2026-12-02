@@ -33,7 +33,7 @@
  *   buildHudFontLumpList,
  *   buildStatusBarFaceLumpList,
  *   resolveUiAssetLumps,
- * } from "../src/ui/assets";
+ * } from "@/doom/src/ui/assets";
  *
  * const fontLumps = buildHudFontLumpList();   // length 63
  * const faceLumps = buildStatusBarFaceLumpList(); // length 42
@@ -42,9 +42,9 @@
  * ```
  */
 
-import type { DirectoryEntry } from '../wad/directory';
+import type { DirectoryEntry } from '@/doom/wad/directory';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** First ASCII code in the HUD font range (`'!'`). Matches `HU_FONTSTART`. */
 export const HU_FONT_START_CHAR = 0x21;

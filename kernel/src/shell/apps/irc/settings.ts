@@ -4,8 +4,8 @@
 // file whose lists are n0=, n1=, ..., in the home of whoever runs it
 // (~/.config/tsos/mirc.ini).
 import { print } from "jsos:intrinsics";
-import { FsError, join } from "../../../fs/client";
-import { currentUser, sessionFiles } from "../../../session";
+import { FsError, join } from "@/fs/client";
+import { currentUser, sessionFiles } from "@/session";
 
 export type Server = { desc: string; host: string; ports: string; group: string };
 

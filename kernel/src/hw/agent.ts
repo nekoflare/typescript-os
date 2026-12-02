@@ -15,8 +15,8 @@
 //
 //   registerAgentDrivers("e1000", () => new Worker(new URL("../drivers/e1000.ts", import.meta.url), { name: "e1000", driver: true }), [e1000Driver]);
 import { fbAddress, fbScreenHeight, fbScreenWidth, irqOwner, print } from "jsos:intrinsics";
-import type { Worker } from "../globals";
-import { screen } from "../fb";
+import type { Worker } from "@/globals";
+import { screen } from "@/fb";
 import { Device, deviceAt, registerDriver, removeDevice } from "./device";
 import type { Bus, Driver, DriverInstance, Match } from "./device";
 import { interruptStats, interruptsRunning, requestIrq, setCount } from "./irq";
@@ -26,8 +26,8 @@ import { addDriverAgent, askNow, handle } from "./link";
 import { controllerFor } from "./msi";
 import type { Bar, Capability, PciFunction } from "./pci";
 import type { Irq, Resource } from "./resource";
-import type { Interface } from "../usb/descriptors";
-import type { DeviceDescriptor } from "../usb/descriptors";
+import type { Interface } from "@/usb/descriptors";
+import type { DeviceDescriptor } from "@/usb/descriptors";
 
 /** A PCI function as a driver's agent gets it: configuration space by its (ECAM) address. */
 export type PciInfo = {

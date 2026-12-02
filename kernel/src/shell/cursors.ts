@@ -1,7 +1,7 @@
 // The pointers of cursor-shape-v1 (Wayland clients' names for them, which are
 // CSS's), as the system's own apps draw them.
-import { bitmap } from "../fb";
-import type { Cursor } from "../fb";
+import { bitmap } from "@/fb";
+import type { Cursor } from "@/fb";
 import { HAND } from "./apps/ie/art";
 import { paintCursor } from "./apps/paint/art";
 

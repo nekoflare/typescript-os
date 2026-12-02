@@ -4,12 +4,12 @@
 // completing nicks, Ctrl+B/K/U/O/R putting in formatting codes).
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { font, lineHeight, textWidth } from "../../../fb";
-import { Text, View } from "../../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../../react-fb";
-import { clearInterval, setInterval } from "../../../globals";
-import { paintCursor } from "../paint/art";
-import { BLACK, NAVY, ScrollBar, WHITE } from "../paint/widgets";
+import { font, lineHeight, textWidth } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { clearInterval, setInterval } from "@/globals";
+import { paintCursor } from "@/shell/apps/paint/art";
+import { BLACK, NAVY, ScrollBar, WHITE } from "@/shell/apps/paint/widgets";
 import { PALETTE, runsOf } from "./protocol";
 import type { Run } from "./protocol";
 import type { Line, Member, Win } from "./client";

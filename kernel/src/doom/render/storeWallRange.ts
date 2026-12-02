@@ -30,11 +30,11 @@
  * Pure arithmetic; no Win32 or runtime dependencies.
  */
 
-import { FRACBITS, type Fixed, fixedMul } from '../core/fixed';
-import { ANG90, ANG180, type Angle } from '../core/angle';
-import { ANGLETOFINESHIFT, finesine, finetangent } from '../core/trig';
+import { FRACBITS, type Fixed, fixedMul } from '@/doom/core/fixed';
+import { ANG90, ANG180, type Angle } from '@/doom/core/angle';
+import { ANGLETOFINESHIFT, finesine, finetangent } from '@/doom/core/trig';
 
-import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from '../map/lineSectorGeometry';
+import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from '@/doom/map/lineSectorGeometry';
 import { LIGHTLEVELS, LIGHTSEGSHIFT } from './projection';
 import { SIL_BOTH, SIL_BOTTOM, SIL_NONE, SIL_TOP } from './spriteClip';
 import { rPointToDist, rScaleFromGlobalAngle } from './wallScaleMath';

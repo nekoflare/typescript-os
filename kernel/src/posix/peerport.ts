@@ -1,9 +1,9 @@
 // The filesystem's agent, as the POSIX kernel asks it: by messages that are waited for.
-import { deserialize } from "../clone";
-import { callPeer, onPeer, postPeer } from "../globals";
-import { READY_WORD } from "../fs/frames";
-import { ANSWER, CALL, NOTICE, READY, TELL, TRY } from "../fs/protocol";
-import type { Answer, Notice } from "../fs/protocol";
+import { deserialize } from "@/clone";
+import { callPeer, onPeer, postPeer } from "@/globals";
+import { READY_WORD } from "@/fs/frames";
+import { ANSWER, CALL, NOTICE, READY, TELL, TRY } from "@/fs/protocol";
+import type { Answer, Notice } from "@/fs/protocol";
 import type { HostMemory } from "./pool";
 import { QueuedPort } from "./port";
 

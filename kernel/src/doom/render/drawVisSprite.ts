@@ -51,11 +51,11 @@
  * Pure: arithmetic only, no Win32 / framebuffer / WAD I/O.
  */
 
-import { FRACBITS, type Fixed, fixedMul } from '../core/fixed';
+import { FRACBITS, type Fixed, fixedMul } from '@/doom/core/fixed';
 
 import type { PSpriteColormap } from './drawPsprite';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Which `colfunc` `R_DrawVisSprite` selects (`fuzz` = NULL-colormap shadow). */
 export type VisSpriteColfunc = 'fuzz' | 'translation' | 'base';

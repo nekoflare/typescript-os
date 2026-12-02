@@ -1,11 +1,11 @@
 // The Wayland server, and its compositor: it runs in the POSIX kernel's agent,
 // where programs' memory is, and serves a socket of the kernel's own. A
 // client's windows are the desktop's (messages.ts), drawn here.
-import type { Connection } from "../posix/sockets";
-import type { Posix } from "../posix/kernel";
-import { MemoryFile } from "../posix/vfs";
-import type { OpenFile } from "../posix/vfs";
-import { O_RDWR } from "../posix/vfs";
+import type { Connection } from "@/posix/sockets";
+import type { Posix } from "@/posix/kernel";
+import { MemoryFile } from "@/posix/vfs";
+import type { OpenFile } from "@/posix/vfs";
+import { O_RDWR } from "@/posix/vfs";
 import type { FromWayland, ToWayland } from "./messages";
 import * as P from "./protocols";
 import { Data } from "./data";

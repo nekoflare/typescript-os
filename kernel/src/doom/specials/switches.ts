@@ -83,7 +83,7 @@
  *   initSwitchList,
  *   switchEpisodeForGameMode,
  *   updateButtons,
- * } from "../src/specials/switches";
+ * } from "@/doom/src/specials/switches";
  *
  * const { switchlist } = initSwitchList(
  *   switchEpisodeForGameMode("shareware"),
@@ -96,9 +96,9 @@
  * ```
  */
 
-import type { GameMode } from '../bootstrap/gameMode';
+import type { GameMode } from '@/doom/bootstrap/gameMode';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Constants ──────────────────────────────────────────────────────
 

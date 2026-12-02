@@ -4,21 +4,21 @@
 // a queue of its bytes, and a pump that decodes them (media/audio.ts) into
 // an AudioStream. A file can be sought in and paused; a live stream is
 // stopped, and started again from where it is then.
-import type { AudioSession } from "../../../aud/mixer";
-import { AudioStream } from "../../../aud/stream";
-import { basename, dirname, join } from "../../../fs/client";
-import { clearInterval, setInterval, setTimeout } from "../../../globals";
-import { AudioDecoder, AudioError } from "../../../media/audio";
-import type { Pcm } from "../../../media/audio";
-import type { Tags } from "../../../media/id3";
-import { IcySplitter } from "../../../media/icy";
-import { parsePlaylist, pickVariant } from "../../../media/playlist";
-import type { Playlist } from "../../../media/playlist";
-import { formatUrl, get, parseUrl, resolveUrl } from "../../../net/http";
-import type { HttpResponse } from "../../../net/http";
-import type { TcpSocket } from "../../../net/socket";
-import { sessionFiles } from "../../../session";
-import { log } from "../../log";
+import type { AudioSession } from "@/aud/mixer";
+import { AudioStream } from "@/aud/stream";
+import { basename, dirname, join } from "@/fs/client";
+import { clearInterval, setInterval, setTimeout } from "@/globals";
+import { AudioDecoder, AudioError } from "@/media/audio";
+import type { Pcm } from "@/media/audio";
+import type { Tags } from "@/media/id3";
+import { IcySplitter } from "@/media/icy";
+import { parsePlaylist, pickVariant } from "@/media/playlist";
+import type { Playlist } from "@/media/playlist";
+import { formatUrl, get, parseUrl, resolveUrl } from "@/net/http";
+import type { HttpResponse } from "@/net/http";
+import type { TcpSocket } from "@/net/socket";
+import { sessionFiles } from "@/session";
+import { log } from "@/shell/log";
 import { timeNow } from "jsos:intrinsics";
 
 export type Phase = "connecting" | "buffering" | "playing" | "paused" | "stopped" | "ended" | "error";

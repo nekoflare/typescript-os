@@ -9,13 +9,13 @@
  *
  * @example
  * ```ts
- * import { DoomRandom } from "../src/core/rng";
+ * import { DoomRandom } from "@/doom/src/core/rng";
  * const rng = new DoomRandom();
  * const value = rng.pRandom(); // 0–255 from the gameplay stream
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 /** The canonical 256-element Doom random number table from m_random.c. */
 export const RNG_TABLE: readonly number[] = freeze([
   0, 8, 109, 220, 222, 241, 149, 107, 75, 248, 254, 140, 16, 66, 74, 21, 211, 47, 80, 242, 154, 27, 205, 128, 161, 89, 77, 36, 95, 110, 85, 48, 212, 140, 211, 249, 22, 79, 200, 50, 28, 188, 52, 140, 202, 120, 68, 145, 62, 70, 184, 190, 91,
@@ -34,7 +34,7 @@ export const RNG_TABLE: readonly number[] = freeze([
  *
  * @example
  * ```ts
- * import { DoomRandom } from "../src/core/rng";
+ * import { DoomRandom } from "@/doom/src/core/rng";
  * const rng = new DoomRandom();
  * rng.pRandom();     // gameplay stream
  * rng.mRandom();     // menu stream

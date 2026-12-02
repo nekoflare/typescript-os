@@ -8,7 +8,7 @@
 // one directional light, colors Gouraud-shaded across triangles) draws into a
 // surface that is never cleared between steps, as the original drew into its
 // front buffer: each step adds the newest piece of each pipe.
-import type { Surface } from "../fb";
+import type { Surface } from "@/fb";
 
 // ---------------------------------------------------------------- numbers
 

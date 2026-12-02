@@ -4,10 +4,10 @@
 // Appearance tab's color button with its 20-color drop-down.
 import { createContext, useContext, useState } from "react";
 import type { ReactNode } from "react";
-import { Text, View } from "../../../react-fb";
-import type { PointerEvent, Style } from "../../../react-fb";
-import { OwnedWindow } from "../../owned-window";
-import { BLACK, FACE, FONT, NAVY, Pixels, PushButton, SHADOW, ScrollBar, WHITE } from "../paint/widgets";
+import { Text, View } from "@/react-fb";
+import type { PointerEvent, Style } from "@/react-fb";
+import { OwnedWindow } from "@/shell/owned-window";
+import { BLACK, FACE, FONT, NAVY, Pixels, PushButton, SHADOW, ScrollBar, WHITE } from "@/shell/apps/paint/widgets";
 import { COMBO_ARROW, COMBO_ARROW_OFF, SPIN_DOWN, SPIN_DOWN_OFF, SPIN_UP, SPIN_UP_OFF, THUMB } from "./art";
 
 /** The point popups (a combo box's list) are placed from, on the screen: the app's window's top left. */

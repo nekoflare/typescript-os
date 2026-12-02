@@ -7,7 +7,7 @@
 // waitFor, which runs interrupts, workers' messages and promise jobs until a promise settles
 // (drivers' `ready`, before the desktop starts: device.ts settleDevices).
 import { irqWait, print, runMicrotasks, timeNow } from "jsos:intrinsics";
-import { deliverMessages } from "../globals";
+import { deliverMessages } from "@/globals";
 import { dispatch, interruptsRunning } from "./irq";
 
 type Sleeper = { at: number; resolve: () => void };

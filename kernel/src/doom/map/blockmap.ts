@@ -13,17 +13,17 @@
  *
  * @example
  * ```ts
- * import { parseBlockmap, MAPBLOCKSIZE } from "../src/map/blockmap";
+ * import { parseBlockmap, MAPBLOCKSIZE } from "@/doom/src/map/blockmap";
  * const blockmap = parseBlockmap(bundle.blockmap);
  * console.log(blockmap.columns, blockmap.rows); // grid dimensions
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS } from '../core/fixed';
-import { BinaryReader } from '../core/binaryReader';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS } from '@/doom/core/fixed';
+import { BinaryReader } from '@/doom/core/binaryReader';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Size of the blockmap header in bytes (4 signed int16 values). */
 export const BLOCKMAP_HEADER_SIZE = 8;

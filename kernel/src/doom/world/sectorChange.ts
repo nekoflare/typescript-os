@@ -6,17 +6,17 @@
  *
  * @example
  * ```ts
- * import { changeSector } from "../src/world/sectorChange";
+ * import { changeSector } from "@/doom/src/world/sectorChange";
  * const nofit = changeSector(sectorIndex, true, leveltime, mapData, blocklinks, rng, thinkerList);
  * ```
  */
 
-import type { DoomRandom } from '../core/rng';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import type { GameVersion } from '../bootstrap/gameMode';
+import type { GameVersion } from '@/doom/bootstrap/gameMode';
 
-import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP } from '../map/lineSectorGeometry';
-import type { MapData } from '../map/mapSetup';
+import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP } from '@/doom/map/lineSectorGeometry';
+import type { MapData } from '@/doom/map/mapSetup';
 
 import type { BlockThingsGrid, CheckPositionCallbacks, DamageMobjFunction } from './checkPosition';
 import { blockThingsIterator, checkPosition } from './checkPosition';

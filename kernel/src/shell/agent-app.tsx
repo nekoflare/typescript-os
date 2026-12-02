@@ -12,26 +12,26 @@
 import { useEffect, useRef, useState } from "react";
 import { agentAlive } from "jsos:intrinsics";
 import type { ReactNode } from "react";
-import { Worker, clearInterval, performance, queueMicrotask, setInterval } from "../globals";
-import { attach, detach, filesAgent } from "../fs/client";
-import { credentials, currentUser, rootUser } from "../session";
-import type { Cursor, Surface } from "../fb";
-import { View, addRemoteTestIds, findByTestId, redraw } from "../react-fb";
-import type { KeyEvent, PointerEvent, RemoteTestId } from "../react-fb";
+import { Worker, clearInterval, performance, queueMicrotask, setInterval } from "@/globals";
+import { attach, detach, filesAgent } from "@/fs/client";
+import { credentials, currentUser, rootUser } from "@/session";
+import type { Cursor, Surface } from "@/fb";
+import { View, addRemoteTestIds, findByTestId, redraw } from "@/react-fb";
+import type { KeyEvent, PointerEvent, RemoteTestId } from "@/react-fb";
 import { app } from "./apps";
 import { showError } from "./apps/message";
 import type { FromApp, ToApp } from "./app-protocol";
 import { useTheme } from "./theme";
 import type { Look } from "./theme";
 import { DragContext, frameOf } from "./window";
-import { systemSound } from "../aud/sounds";
+import { systemSound } from "@/aud/sounds";
 import { placeOf, rootOf, useWM } from "./wm";
 import type { Win, WinKind, WinLook, WM, WMState } from "./wm";
 import { WindowHost, WindowHostContext } from "./owned-window";
 import { createContext, useContext } from "react";
 import { waylandRoot } from "./wayland";
-import { endAudioSession, newAudioSession, otherSession } from "../aud/mixer";
-import type { AudioSession } from "../aud/mixer";
+import { endAudioSession, newAudioSession, otherSession } from "@/aud/mixer";
+import type { AudioSession } from "@/aud/mixer";
 
 /**
  * The audio session the shell made for the app (one per window it starts,

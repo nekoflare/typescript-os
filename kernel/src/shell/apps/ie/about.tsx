@@ -3,11 +3,11 @@
 // acknowledgements in a read-only text area, the Windows flag, the
 // copyright link and OK. White, as the dialog's page is.
 import { useMemo, useState } from "react";
-import { font, textWidth } from "../../../fb";
-import { Text, View } from "../../../react-fb";
-import type { KeyEvent } from "../../../react-fb";
-import { OwnedWindow } from "../../owned-window";
-import { BLACK, FONT, Pixels, PushButton, ScrollBar, WHITE } from "../paint/widgets";
+import { font, textWidth } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent } from "@/react-fb";
+import { OwnedWindow } from "@/shell/owned-window";
+import { BLACK, FONT, Pixels, PushButton, ScrollBar, WHITE } from "@/shell/apps/paint/widgets";
 import { whole } from "./art";
 
 /** The dialog's page, 25.8em x 22.6em of 8pt text with its frame taken off. */

@@ -14,7 +14,7 @@
  *
  * @example
  * ```ts
- * import { checkSight, lookForPlayers } from "../src/ai/targeting";
+ * import { checkSight, lookForPlayers } from "@/doom/src/ai/targeting";
  * const ctx: TargetingContext = { mapData, getSectorIndex };
  * if (lookForPlayers(actor, false, players, playeringame, ctx)) {
  *   // actor.target was set; chase state machine can start
@@ -22,21 +22,21 @@
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '../core/fixed';
-import type { Angle } from '../core/angle';
-import { ANG90, ANG180, ANG270, angleWrap } from '../core/angle';
-import { slopeDiv, tantoangle } from '../core/trig';
-import type { DoomRandom } from '../core/rng';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
+import type { Angle } from '@/doom/core/angle';
+import { ANG90, ANG180, ANG270, angleWrap } from '@/doom/core/angle';
+import { slopeDiv, tantoangle } from '@/doom/core/trig';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import type { MapData } from '../map/mapSetup';
-import { NF_SUBSECTOR } from '../map/bspStructs';
-import { ML_TWOSIDED } from '../map/lineSectorGeometry';
-import { isRejected } from '../map/reject';
+import type { MapData } from '@/doom/map/mapSetup';
+import { NF_SUBSECTOR } from '@/doom/map/bspStructs';
+import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
+import { isRejected } from '@/doom/map/reject';
 
-import type { Mobj } from '../world/mobj';
-import { MF_JUSTHIT, MobjType } from '../world/mobj';
-import { approxDistance } from '../world/zMovement';
+import type { Mobj } from '@/doom/world/mobj';
+import { MF_JUSTHIT, MobjType } from '@/doom/world/mobj';
+import { approxDistance } from '@/doom/world/zMovement';
 
 // ── Constants ─────────────────────────────────────────────────────────
 

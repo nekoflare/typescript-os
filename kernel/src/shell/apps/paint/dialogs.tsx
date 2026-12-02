@@ -1,11 +1,11 @@
 // Paint's dialogs, laid out as Windows 95's: Attributes, Flip and Rotate,
 // Stretch and Skew, Custom Zoom, Edit Colors, About.
 import { useMemo, useState } from "react";
-import { Text, View } from "../../../react-fb";
-import type { Surface } from "../../../fb";
-import { opaque } from "../../../fb";
+import { Text, View } from "@/react-fb";
+import type { Surface } from "@/fb";
+import { opaque } from "@/fb";
 import { Dialog, FACE, FONT, Group, Mnemonic, Pixels, PushButton, Radio, SHADOW, TextField, WHITE, BLACK } from "./widgets";
-import { ARCH_NAME } from "../../../archname";
+import { ARCH_NAME } from "@/archname";
 
 type Area = { w: number; h: number };
 

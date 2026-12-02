@@ -8,7 +8,7 @@
  *
  * @example
  * ```ts
- * import { ThinkerList, ThinkerNode } from "../src/world/thinkers";
+ * import { ThinkerList, ThinkerNode } from "@/doom/src/world/thinkers";
  * const list = new ThinkerList();
  * const node = new ThinkerNode();
  * node.action = () => { }; // per-tic logic

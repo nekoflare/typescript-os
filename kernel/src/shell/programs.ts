@@ -2,12 +2,12 @@
 // (/usr/share/applications), for the menus to start, and the icons of their windows.
 import { print } from "jsos:intrinsics";
 import { create } from "zustand";
-import type { Surface } from "../fb";
-import { Files, FsError, join } from "../fs/client";
-import { ROOT } from "../fs/vnode";
-import { decodeImage } from "../image";
-import { launch } from "../posix/service";
-import { currentUser } from "../session";
+import type { Surface } from "@/fb";
+import { Files, FsError, join } from "@/fs/client";
+import { ROOT } from "@/fs/vnode";
+import { decodeImage } from "@/image";
+import { launch } from "@/posix/service";
+import { currentUser } from "@/session";
 
 const files = new Files(ROOT);
 

@@ -67,17 +67,17 @@
  *
  * @example
  * ```ts
- * import { evDoFloor, FloorType } from "../src/specials/floors";
+ * import { evDoFloor, FloorType } from "@/doom/src/specials/floors";
  * const created = evDoFloor(
  *   line, FloorType.lowerFloorToLowest, sectors, thinkerList, callbacks,
  * );
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT } from '../core/fixed';
-import type { ThinkerList } from '../world/thinkers';
-import { REMOVED, ThinkerNode } from '../world/thinkers';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
+import type { ThinkerList } from '@/doom/world/thinkers';
+import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
 import { PlaneMoveResult } from './doors';
 
 export { PlaneMoveResult } from './doors';

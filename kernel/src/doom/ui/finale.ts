@@ -72,7 +72,7 @@
  *   startFinale,
  *   tickFinale,
  *   getVisibleCharacterCount,
- * } from "../src/ui/finale";
+ * } from "@/doom/src/ui/finale";
  *
  * const state = createFinaleState();
  * const { music } = startFinale(state, { episode: 1 });
@@ -85,7 +85,7 @@
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 // ── Vanilla constants (f_finale.c `#define`s) ───────────────────────
 
 /** Tics per visible character during the text stage (`#define TEXTSPEED 3`). */

@@ -3,8 +3,8 @@
 import { PAGE } from "./pool";
 import { AddressSpace, MMAP_TOP, PROT_EXEC, PROT_READ, PROT_WRITE } from "./space";
 import type { Mapping } from "./space";
-import { OPEN_EXEC, OPEN_READ, OPEN_WRITE } from "../fs/protocol";
-import { ROOT } from "../fs/vnode";
+import { OPEN_EXEC, OPEN_READ, OPEN_WRITE } from "@/fs/protocol";
+import { ROOT } from "@/fs/vnode";
 import { E2BIG, EACCES, ELOOP, ENOEXEC, ENOMEM, SysError, fail } from "./errno";
 import { releaseRobust } from "./atomics";
 import { onPath } from "./calls";

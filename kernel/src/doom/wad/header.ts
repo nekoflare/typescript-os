@@ -6,13 +6,13 @@
  *
  * @example
  * ```ts
- * import { parseWadHeader } from "../src/wad/header";
+ * import { parseWadHeader } from "@/doom/src/wad/header";
  * const header = parseWadHeader(buffer);
  * console.log(header.type); // "IWAD"
  * ```
  */
 
-import { ascii, readI32 } from '../jsos';
+import { ascii, readI32 } from '@/doom/jsos';
 /** Discriminant for Internal WAD vs. Patch WAD. */
 export type WadType = 'IWAD' | 'PWAD';
 

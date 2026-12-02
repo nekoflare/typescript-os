@@ -9,17 +9,17 @@
 import { createElement, useState } from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
-import { newScreen } from "../fb";
-import { View, render } from "../react-fb";
-import type { Root as FbRoot } from "../react-fb";
+import { newScreen } from "@/fb";
+import { View, render } from "@/react-fb";
+import type { Root as FbRoot } from "@/react-fb";
 import { app } from "./apps";
 import type { FromApp, ToApp } from "./app-protocol";
 import { ThemeContext, rootTextStyle, themeFor, themeState } from "./theme";
 import type { Look } from "./theme";
 import { WMContext } from "./wm";
-import { relaySounds } from "../aud/sounds";
-import { connect } from "../fs/client";
-import { adopt } from "../session";
+import { relaySounds } from "@/aud/sounds";
+import { connect } from "@/fs/client";
+import { adopt } from "@/session";
 import { WindowHost, WindowHostContext } from "./owned-window";
 import type { WM, WMState } from "./wm";
 

@@ -35,10 +35,10 @@
  * the existing bit-exact {@link buildSubsectorSectorMap}.
  */
 
-import type { MapSeg, MapSubsector } from '../map/bspStructs';
-import type { MapLinedef, MapSector, MapSidedef, MapVertex } from '../map/lineSectorGeometry';
-import { ML_TWOSIDED } from '../map/lineSectorGeometry';
-import { buildSubsectorSectorMap } from '../map/subsectorQuery';
+import type { MapSeg, MapSubsector } from '@/doom/map/bspStructs';
+import type { MapLinedef, MapSector, MapSidedef, MapVertex } from '@/doom/map/lineSectorGeometry';
+import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
+import { buildSubsectorSectorMap } from '@/doom/map/subsectorQuery';
 
 import type { AddLineSeg, AddLineSector } from './addLine';
 import type { FlatNumberResolver, TextureNumberResolver } from './segRenderModel';

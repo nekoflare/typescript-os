@@ -1,11 +1,11 @@
 // Open and Save As, for every app: the system's files, as who's logged on has them.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { FsError, basename, dirname, join } from "../fs/client";
-import type { Entry } from "../fs/client";
-import { extension } from "../fs/names";
-import { Text, View } from "../react-fb";
-import { currentUser, sessionFiles } from "../session";
+import { FsError, basename, dirname, join } from "@/fs/client";
+import type { Entry } from "@/fs/client";
+import { extension } from "@/fs/names";
+import { Text, View } from "@/react-fb";
+import { currentUser, sessionFiles } from "@/session";
 import { FOLDER, HOME } from "./art";
 import { fileTime } from "./clock";
 import { artOf, byName, kindOf, sizeText } from "./filetypes";

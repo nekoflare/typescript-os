@@ -8,18 +8,18 @@
  *
  * @example
  * ```ts
- * import { parseSegs, parseSubsectors, parseNodes } from "../src/map/bspStructs";
+ * import { parseSegs, parseSubsectors, parseNodes } from "@/doom/src/map/bspStructs";
  * const segs = parseSegs(bundle.segs);
  * const subsectors = parseSubsectors(bundle.ssectors);
  * const nodes = parseNodes(bundle.nodes);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS } from '../core/fixed';
-import { BinaryReader } from '../core/binaryReader';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS } from '@/doom/core/fixed';
+import { BinaryReader } from '@/doom/core/binaryReader';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Size of a single mapseg_t entry in the WAD binary format (bytes). */
 export const MAPSEG_SIZE = 12;

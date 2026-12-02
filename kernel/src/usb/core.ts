@@ -31,10 +31,10 @@
 // A device no driver took is suspended after two seconds (its port's link
 // in U3), and woken up when something talks to it, or when it wakes itself.
 import { print, timeNow } from "jsos:intrinsics";
-import { Device, addDevice, removeDevice } from "../hw/device";
-import { hex } from "../hw/io";
-import { askDriverAgents, handle, isDriverAgent } from "../hw/link";
-import { sleep } from "../hw/wait";
+import { Device, addDevice, removeDevice } from "@/hw/device";
+import { hex } from "@/hw/io";
+import { askDriverAgents, handle, isDriverAgent } from "@/hw/link";
+import { sleep } from "@/hw/wait";
 import {
   DESC_CONFIGURATION,
   DESC_DEVICE,

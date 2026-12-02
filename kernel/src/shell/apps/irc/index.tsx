@@ -7,15 +7,15 @@
 // shows on the first start, and Connect on startup connects.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { formatIp } from "../../../net/addr";
-import { allIfaces } from "../../../net/stack";
-import { Text, View } from "../../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../../react-fb";
-import { systemSound } from "../../../aud/sounds";
-import type { AppProps } from "../../apps";
-import { useWM } from "../../wm";
-import { BLACK, FACE, FONT, MenuBar, MenuPopup, Pixels, SHADOW, WHITE, accessKey } from "../paint/widgets";
-import type { Menu, MenuItem } from "../paint/widgets";
+import { formatIp } from "@/net/addr";
+import { allIfaces } from "@/net/stack";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { systemSound } from "@/aud/sounds";
+import type { AppProps } from "@/shell/apps";
+import { useWM } from "@/shell/wm";
+import { BLACK, FACE, FONT, MenuBar, MenuPopup, Pixels, SHADOW, WHITE, accessKey } from "@/shell/apps/paint/widgets";
+import type { Menu, MenuItem } from "@/shell/apps/paint/widgets";
 import { TOOLBAR, WIN_ICONS } from "./art";
 import type { ToolName } from "./art";
 import { Irc, Win, modeString } from "./client";

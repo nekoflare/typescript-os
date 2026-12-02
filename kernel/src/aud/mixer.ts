@@ -19,8 +19,8 @@
 // The output runs only while it has streams (and a second after the last
 // one closes), so an idle machine takes no audio interrupts.
 import { print, timeNow } from "jsos:intrinsics";
-import { realTime, setTimeout } from "../globals";
-import { handle, isDriverAgent, tell } from "../hw/link";
+import { realTime, setTimeout } from "@/globals";
+import { handle, isDriverAgent, tell } from "@/hw/link";
 import { onPcm } from "./pcm";
 import type { Pcm, PcmFormat } from "./pcm";
 

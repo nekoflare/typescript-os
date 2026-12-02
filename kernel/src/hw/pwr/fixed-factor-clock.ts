@@ -1,6 +1,6 @@
 // `fixed-factor-clock`: its parent's rate times `clock-mult`, divided by
 // `clock-div`; a rate asked of it is asked of the parent.
-import type { Device, Driver, DriverInstance } from "../device";
+import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { clockOf, provide } from "./dt";
 import { power } from "./pwr";
 

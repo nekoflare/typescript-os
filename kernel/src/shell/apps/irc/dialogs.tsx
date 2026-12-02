@@ -4,10 +4,10 @@
 // a channel's modes, the prompts identifiers ask with, and About.
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { Text, View } from "../../../react-fb";
-import type { Style } from "../../../react-fb";
-import { ARCH_NAME } from "../../../archname";
-import { BLACK, CheckBox, Dialog, FACE, FONT, Mnemonic, NAVY, Pixels, PushButton, Radio, ScrollBar, SHADOW, TabControl, TextField, WHITE } from "../paint/widgets";
+import { Text, View } from "@/react-fb";
+import type { Style } from "@/react-fb";
+import { ARCH_NAME } from "@/archname";
+import { BLACK, CheckBox, Dialog, FACE, FONT, Mnemonic, NAVY, Pixels, PushButton, Radio, ScrollBar, SHADOW, TabControl, TextField, WHITE } from "@/shell/apps/paint/widgets";
 import { MIRC_ICON } from "./art";
 import { modeString } from "./client";
 import type { Win } from "./client";

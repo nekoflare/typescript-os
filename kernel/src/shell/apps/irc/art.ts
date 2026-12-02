@@ -1,7 +1,7 @@
 // mIRC's pictures, drawn here: its icon, the toolbar's buttons and the
 // small icons of its windows (status, channel, query, channels list).
-import { bitmap } from "../../../fb";
-import type { Surface } from "../../../fb";
+import { bitmap } from "@/fb";
+import type { Surface } from "@/fb";
 
 const COLORS: Record<string, number> = {
   k: 0x000000,

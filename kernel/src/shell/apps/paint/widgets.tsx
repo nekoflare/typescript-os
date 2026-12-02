@@ -2,15 +2,15 @@
 // whatever the desktop's look: menus (with shortcuts, check marks and
 // submenus), scroll bars either way, dialogs, push buttons, text fields,
 // radio buttons and check boxes.
-import { OwnedWindow } from "../../owned-window";
-import { systemSound } from "../../../aud/sounds";
+import { OwnedWindow } from "@/shell/owned-window";
+import { systemSound } from "@/aud/sounds";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { bitmap, font, textWidth } from "../../../fb";
-import type { Surface } from "../../../fb";
-import { Text, View } from "../../../react-fb";
-import type { KeyEvent, PointerEvent, Style } from "../../../react-fb";
-import { clearInterval, clearTimeout, setInterval, setTimeout } from "../../../globals";
+import { bitmap, font, textWidth } from "@/fb";
+import type { Surface } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, PointerEvent, Style } from "@/react-fb";
+import { clearInterval, clearTimeout, setInterval, setTimeout } from "@/globals";
 
 export const FACE = 0xc0c0c0;
 export const WHITE = 0xffffff;

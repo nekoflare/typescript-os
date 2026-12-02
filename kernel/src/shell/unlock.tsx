@@ -1,8 +1,8 @@
 // Root's password, asked for by what only root may do.
 import { useState } from "react";
-import { authenticate } from "../accounts";
-import { Text, View } from "../react-fb";
-import { rootUser } from "../session";
+import { authenticate } from "@/accounts";
+import { Text, View } from "@/react-fb";
+import { rootUser } from "@/session";
 import { KEYS } from "./art";
 import { BLACK, FACE, FONT, PushButton } from "./apps/paint/widgets";
 import { FormView, TextInput, useForm } from "./form";

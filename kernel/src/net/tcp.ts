@@ -29,7 +29,7 @@
 //   window, or an ACK for what's long past, get an ACK that says where the
 //   connection really is, a few per second.
 import { timeNow } from "jsos:intrinsics";
-import { sleep } from "../hw/wait";
+import { sleep } from "@/hw/wait";
 import { BROADCAST, formatIp, isMulticast } from "./addr";
 import {
   IP_TCP,

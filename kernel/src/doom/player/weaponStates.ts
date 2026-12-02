@@ -13,23 +13,23 @@
  *
  * @example
  * ```ts
- * import { wireWeaponStateActions, setWeaponStateContext } from "../src/player/weaponStates";
+ * import { wireWeaponStateActions, setWeaponStateContext } from "@/doom/src/player/weaponStates";
  * wireWeaponStateActions();
  * setWeaponStateContext({ leveltime: 0, gamemode: "shareware", thinkerList, ... });
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import type { GameMode } from '../bootstrap/gameMode';
-import type { Mobj } from '../world/mobj';
-import type { ThinkerList } from '../world/thinkers';
+import type { Fixed } from '@/doom/core/fixed';
+import type { GameMode } from '@/doom/bootstrap/gameMode';
+import type { Mobj } from '@/doom/world/mobj';
+import type { ThinkerList } from '@/doom/world/thinkers';
 import type { Player, PspriteDef } from './playerSpawn';
 
-import { FRACUNIT } from '../core/fixed';
-import { fixedMul } from '../core/fixed';
-import { ANGLETOFINESHIFT, FINEANGLES, FINEMASK, finecosine, finesine } from '../core/trig';
-import { BT_ATTACK } from '../input/ticcmd';
-import { StateNum, STATES, setMobjState } from '../world/mobj';
+import { FRACUNIT } from '@/doom/core/fixed';
+import { fixedMul } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, FINEANGLES, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
+import { BT_ATTACK } from '@/doom/input/ticcmd';
+import { StateNum, STATES, setMobjState } from '@/doom/world/mobj';
 import { PlayerState, PsprNum, WEAPONBOTTOM, WEAPONTOP, WEAPON_INFO, WeaponType, WP_NOCHANGE, LOWERSPEED, RAISESPEED, bringUpWeapon, pspriteActions, setPsprite } from './playerSpawn';
 import { checkAmmo } from './weapons';
 
@@ -300,7 +300,7 @@ export const WEAPON_STATE_ACTION_COUNT = 55;
  *
  * @example
  * ```ts
- * import { wireWeaponStateActions } from "../src/player/weaponStates";
+ * import { wireWeaponStateActions } from "@/doom/src/player/weaponStates";
  * wireWeaponStateActions();
  * ```
  */

@@ -1,20 +1,20 @@
 // Install TypeScriptOS: a wizard, as Windows 95's are, that puts the system on a disk
 // or a partition of this computer's (installer/install.ts does it), as root.
 import { useEffect, useRef, useState } from "react";
-import { useAccounts } from "../../accounts";
-import { formatSize } from "../../block/disk";
-import { Files, FsError } from "../../fs/client";
-import { ROOT } from "../../fs/vnode";
-import { InstallError, REPOSITORY, choices, firmware, install } from "../../installer/install";
-import type { Choice } from "../../installer/install";
-import { Text, View } from "../../react-fb";
-import { currentUser } from "../../session";
-import type { AppProps } from "../apps";
-import { FormView, ListBox, TextInput, useForm } from "../form";
-import { AppIcon } from "../ui";
-import { Unlock } from "../unlock";
-import { log as logLine } from "../log";
-import { useWM } from "../wm";
+import { useAccounts } from "@/accounts";
+import { formatSize } from "@/block/disk";
+import { Files, FsError } from "@/fs/client";
+import { ROOT } from "@/fs/vnode";
+import { InstallError, REPOSITORY, choices, firmware, install } from "@/installer/install";
+import type { Choice } from "@/installer/install";
+import { Text, View } from "@/react-fb";
+import { currentUser } from "@/session";
+import type { AppProps } from "@/shell/apps";
+import { FormView, ListBox, TextInput, useForm } from "@/shell/form";
+import { AppIcon } from "@/shell/ui";
+import { Unlock } from "@/shell/unlock";
+import { log as logLine } from "@/shell/log";
+import { useWM } from "@/shell/wm";
 import { BLACK, Etched, FACE, FONT, MessageBox, PushButton } from "./paint/widgets";
 import type { MessageSpec } from "./paint/widgets";
 

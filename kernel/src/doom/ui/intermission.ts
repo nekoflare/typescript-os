@@ -84,7 +84,7 @@
  *   beginIntermission,
  *   tickIntermission,
  *   IntermissionPhase,
- * } from "../src/ui/intermission";
+ * } from "@/doom/src/ui/intermission";
  *
  * const state = createIntermissionState();
  * beginIntermission(state, {

@@ -9,23 +9,23 @@
  *
  * @example
  * ```ts
- * import { createPlayer, playerReborn, PlayerState } from "../src/player/playerSpawn";
+ * import { createPlayer, playerReborn, PlayerState } from "@/doom/src/player/playerSpawn";
  * const player = createPlayer();
  * playerReborn(player);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
 
-import { FRACBITS, FRACUNIT } from '../core/fixed';
+import { FRACBITS, FRACUNIT } from '@/doom/core/fixed';
 
-import type { TicCommand } from '../input/ticcmd';
-import { EMPTY_TICCMD } from '../input/ticcmd';
+import type { TicCommand } from '@/doom/input/ticcmd';
+import { EMPTY_TICCMD } from '@/doom/input/ticcmd';
 
-import type { Mobj, State } from '../world/mobj';
-import { MAXPLAYERS, StateNum, STATES } from '../world/mobj';
+import type { Mobj, State } from '@/doom/world/mobj';
+import { MAXPLAYERS, StateNum, STATES } from '@/doom/world/mobj';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Enums ────────────────────────────────────────────────────────────
 
@@ -391,7 +391,7 @@ export function bringUpWeapon(player: Player, startSoundCallback?: (mobj: Mobj |
  *
  * @example
  * ```ts
- * import { playerReborn } from "../src/player/playerSpawn";
+ * import { playerReborn } from "@/doom/src/player/playerSpawn";
  * playerReborn(player);
  * ```
  */

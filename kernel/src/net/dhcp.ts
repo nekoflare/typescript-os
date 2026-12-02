@@ -10,7 +10,7 @@
 // Messages are packets.ts's `dhcp` Struct; they go and come through the
 // stack's UDP (ports 68 and 67).
 import { timeNow } from "jsos:intrinsics";
-import { sleep } from "../hw/wait";
+import { sleep } from "@/hw/wait";
 import { BROADCAST, formatIp, isLoopback, isMulticast, prefixOf } from "./addr";
 import {
   BOOTREQUEST,

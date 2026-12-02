@@ -42,7 +42,7 @@
  *
  * @example
  * ```ts
- * import { createStatusBarState, tickStatusBar, computeStatusBarValues } from "../src/ui/statusBar";
+ * import { createStatusBarState, tickStatusBar, computeStatusBarValues } from "@/doom/src/ui/statusBar";
  *
  * const state = createStatusBarState(player);
  * tickStatusBar(state, { player, godMode: false, randomNumber: 42, pointToAngle2 });
@@ -50,15 +50,15 @@
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import { ANG45, ANG180 } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import type { Player } from '../player/playerSpawn';
-import { AM_NOAMMO, NUMAMMO, NUMWEAPONS, PowerType, WEAPON_INFO } from '../player/playerSpawn';
-import { MAXPLAYERS } from '../world/mobj';
+import type { Angle } from '@/doom/core/angle';
+import { ANG45, ANG180 } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import type { Player } from '@/doom/player/playerSpawn';
+import { AM_NOAMMO, NUMAMMO, NUMWEAPONS, PowerType, WEAPON_INFO } from '@/doom/player/playerSpawn';
+import { MAXPLAYERS } from '@/doom/world/mobj';
 import { ST_DEADFACE_INDEX, ST_FACESTRIDE, ST_GODFACE_INDEX, ST_NUMPAINFACES, ST_NUMSTRAIGHTFACES, ST_NUMTURNFACES } from './assets';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Tic-based durations (TICRATE = 35) ───────────────────────────────
 

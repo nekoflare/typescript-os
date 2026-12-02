@@ -17,16 +17,16 @@
 //
 // FAT has no inode numbers: a file is its directory entry. A directory's vnode keeps its
 // entries' vnodes by the slot of their 8.3 entry, as long as it's there; move() moves one.
-import { registerDriver } from "../driver";
-import type { BlockDevice, Options } from "../driver";
-import { BlockCache, BlockFile } from "../block";
-import type { Extent } from "../block";
-import { FsError, fail } from "../errors";
-import { PAGE } from "../frames";
-import type { Frames } from "../frames";
-import { toBytes, toText } from "../names";
-import { Directory, FileSystem, S_IFDIR, S_IFREG, Wait, now, settle } from "../vnode";
-import type { Credentials, Entry as VEntry, New, Vnode } from "../vnode";
+import { registerDriver } from "@/fs/driver";
+import type { BlockDevice, Options } from "@/fs/driver";
+import { BlockCache, BlockFile } from "@/fs/block";
+import type { Extent } from "@/fs/block";
+import { FsError, fail } from "@/fs/errors";
+import { PAGE } from "@/fs/frames";
+import type { Frames } from "@/fs/frames";
+import { toBytes, toText } from "@/fs/names";
+import { Directory, FileSystem, S_IFDIR, S_IFREG, Wait, now, settle } from "@/fs/vnode";
+import type { Credentials, Entry as VEntry, New, Vnode } from "@/fs/vnode";
 import {
   ATTR_ARCHIVE,
   ATTR_DIR,

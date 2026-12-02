@@ -5,13 +5,13 @@
 // one keys are typed with (Meta+Space goes to the next); that one is the
 // desktop's (../input.ts) and Wayland clients' (../wayland/keymap.ts).
 import { print } from "jsos:intrinsics";
-import { join } from "../fs/client";
-import type { Files } from "../fs/client";
-import { LAYOUT_FILE_MAX, US, onLayout, parseLayout, setLayout } from "../keyboard";
-import type { Layout } from "../keyboard";
-import { LAYOUTS } from "../layout-files";
-import { toWayland } from "../posix/service";
-import { useSystem } from "../store";
+import { join } from "@/fs/client";
+import type { Files } from "@/fs/client";
+import { LAYOUT_FILE_MAX, US, onLayout, parseLayout, setLayout } from "@/keyboard";
+import type { Layout } from "@/keyboard";
+import { LAYOUTS } from "@/layout-files";
+import { toWayland } from "@/posix/service";
+import { useSystem } from "@/store";
 import { log } from "./log";
 
 /** Where somebody's own are, in their home. */

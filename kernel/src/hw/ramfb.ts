@@ -9,8 +9,8 @@
 // fw_cfg's driver runs in an agent of its own (hw/agent.ts), which sets
 // the ramfb up when agent 0 asks; drawing to it is agent 0's.
 import { fbAttach } from "jsos:intrinsics";
-import { screenAttached } from "../display";
-import { screen } from "../fb";
+import { screenAttached } from "@/display";
+import { screen } from "@/fb";
 import { agentOfDevice } from "./agent";
 import { findDevice } from "./device";
 import { dmaChunk, dmaPages } from "./dma";

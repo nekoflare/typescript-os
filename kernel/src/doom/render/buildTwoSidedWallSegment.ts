@@ -31,7 +31,7 @@ import type { StoredWallRange } from './storeWallRange';
 import type { TwoSidedWallSegment } from './twoSidedWalls';
 import type { PreparedWallTexture } from './wallColumns';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * Reshape a two-sided {@link StoredWallRange} into the

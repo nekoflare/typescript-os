@@ -21,13 +21,13 @@
  *
  * @example
  * ```ts
- * import { packTicCommand, FORWARD_MOVE, BT_ATTACK } from "../src/input/ticcmd";
+ * import { packTicCommand, FORWARD_MOVE, BT_ATTACK } from "@/doom/src/input/ticcmd";
  * const cmd = packTicCommand(FORWARD_MOVE[1], 0, -640, BT_ATTACK, 0, 0);
  * // cmd.forwardmove === 50, cmd.angleturn === -640, cmd.buttons === 1
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 // ── Ticcmd byte layout ──────────────────────────────────────────
 
 /** Size of ticcmd_t in bytes: int8 + int8 + int16 + int16 + uint8 + uint8. */

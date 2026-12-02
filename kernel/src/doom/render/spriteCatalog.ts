@@ -78,7 +78,7 @@
 
 import type { SpriteDef, SpriteFrame } from './spriteProjection';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Maximum frame slots (`spriteframe_t sprtemp[29]`; `frame >= 29 → I_Error`). */
 export const MAX_SPRITE_FRAMES = 29;

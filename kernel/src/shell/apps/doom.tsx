@@ -7,16 +7,16 @@
 // No sound yet (TypeScriptOS has no sound device).
 import { doomWad, timeNow } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
-import { newSurface } from "../../fb";
-import type { Surface } from "../../fb";
-import { View, redraw } from "../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../react-fb";
-import { clearInterval, setInterval } from "../../globals";
-import type { AppProps } from "../apps";
-import { log } from "../log";
-import { useWM } from "../wm";
-import { parsePlaypal } from "../../doom/assets/playpal";
-import { SCREENHEIGHT, SCREENWIDTH } from "../../doom/host/windowPolicy";
+import { newSurface } from "@/fb";
+import type { Surface } from "@/fb";
+import { View, redraw } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { clearInterval, setInterval } from "@/globals";
+import type { AppProps } from "@/shell/apps";
+import { log } from "@/shell/log";
+import { useWM } from "@/shell/wm";
+import { parsePlaypal } from "@/doom/assets/playpal";
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
 import {
   KEY_BACKSPACE,
   KEY_DOWNARROW,
@@ -25,17 +25,17 @@ import {
   KEY_LEFTARROW,
   KEY_RIGHTARROW,
   KEY_UPARROW,
-} from "../../doom/input/keyboard";
-import { createGameHost, feedMenuKey, renderHost, tickHost } from "../../doom/launcher/gameHost";
-import type { GameHost, GameHostInput } from "../../doom/launcher/gameHost";
-import { loadLauncherResources } from "../../doom/launcher/session";
-import type { LauncherResources } from "../../doom/launcher/session";
-import { PowerType } from "../../doom/player/playerSpawn";
-import type { Player } from "../../doom/player/playerSpawn";
-import { decodePatch, drawPatch } from "../../doom/render/patchDraw";
-import type { DecodedPatch } from "../../doom/render/patchDraw";
-import { LINEHEIGHT, MENU_TREE, MenuKind, SKULLXOFF } from "../../doom/ui/menus";
-import { LumpLookup } from "../../doom/wad/lumpLookup";
+} from "@/doom/input/keyboard";
+import { createGameHost, feedMenuKey, renderHost, tickHost } from "@/doom/launcher/gameHost";
+import type { GameHost, GameHostInput } from "@/doom/launcher/gameHost";
+import { loadLauncherResources } from "@/doom/launcher/session";
+import type { LauncherResources } from "@/doom/launcher/session";
+import { PowerType } from "@/doom/player/playerSpawn";
+import type { Player } from "@/doom/player/playerSpawn";
+import { decodePatch, drawPatch } from "@/doom/render/patchDraw";
+import type { DecodedPatch } from "@/doom/render/patchDraw";
+import { LINEHEIGHT, MENU_TREE, MenuKind, SKULLXOFF } from "@/doom/ui/menus";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
 
 /** The window's client area: 320x200 doubled across and stretched 2.4 times down, 4:3. */
 export const DOOM_W = 640;

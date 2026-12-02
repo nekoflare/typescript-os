@@ -33,13 +33,13 @@
  * dependencies.
  */
 
-import { SCREENHEIGHT, SCREENWIDTH } from '../host/windowPolicy';
+import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
 
 import type { Viewport } from './projection';
 import { drawPatch } from './patchDraw';
 import type { DecodedPatch } from './patchDraw';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** r_draw.c `SBARHEIGHT` — status-bar rows excluded from the background fill. */
 export const SBARHEIGHT = 32;

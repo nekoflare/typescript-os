@@ -72,17 +72,17 @@
  *
  * @example
  * ```ts
- * import { evDoPlat, PlatType, ActivePlats } from "../src/specials/platforms";
+ * import { evDoPlat, PlatType, ActivePlats } from "@/doom/src/specials/platforms";
  * const created = evDoPlat(
  *   line, PlatType.downWaitUpStay, 0, sectors, thinkerList, plats, callbacks,
  * );
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT } from '../core/fixed';
-import type { ThinkerList } from '../world/thinkers';
-import { REMOVED, ThinkerNode } from '../world/thinkers';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
+import type { ThinkerList } from '@/doom/world/thinkers';
+import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
 import { PlaneMoveResult } from './doors';
 
 export { PlaneMoveResult } from './doors';

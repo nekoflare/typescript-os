@@ -21,7 +21,7 @@
  *     ST_MAXAMMO2Y = 185, ST_MAXAMMO3Y = 191
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 export const VANILLA_ST_KEY_X = 239;
 export const VANILLA_ST_KEY_Y_OFFSETS = freeze([171, 181, 191] as const);
 

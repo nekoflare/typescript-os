@@ -8,17 +8,17 @@
  *
  * @example
  * ```ts
- * import { xyMovement } from "../src/world/xyMovement";
+ * import { xyMovement } from "@/doom/src/world/xyMovement";
  * xyMovement(mobj, mapData, blocklinks, thinkerList, rng, "F_SKY1");
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT, fixedMul } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
 
-import type { DoomRandom } from '../core/rng';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import type { MapData } from '../map/mapSetup';
+import type { MapData } from '@/doom/map/mapSetup';
 
 import type { BlockThingsGrid } from './checkPosition';
 import type { Mobj } from './mobj';

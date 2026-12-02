@@ -27,11 +27,11 @@
  * Pure; no Win32 or WAD I/O.
  */
 
-import type { MapSector } from '../map/lineSectorGeometry';
+import type { MapSector } from '@/doom/map/lineSectorGeometry';
 
 import type { LightLine, LightSector } from './lights';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * The runtime (post-clone) sector shape: structurally a

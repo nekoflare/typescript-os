@@ -10,18 +10,18 @@
  *
  * @example
  * ```ts
- * import { giveAmmo, checkAmmo } from "../src/player/weapons";
+ * import { giveAmmo, checkAmmo } from "@/doom/src/player/weapons";
  * const picked = giveAmmo(player, AmmoType.CLIP, 1, 2);
  * const hasAmmo = checkAmmo(player, "shareware");
  * ```
  */
 
-import type { GameMode } from '../bootstrap/gameMode';
+import type { GameMode } from '@/doom/bootstrap/gameMode';
 
 import type { Player } from './playerSpawn';
 import { AM_NOAMMO, AmmoType, NUMAMMO, PsprNum, WEAPON_INFO, WeaponType, WP_NOCHANGE, setPsprite } from './playerSpawn';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Constants ────────────────────────────────────────────────────────
 

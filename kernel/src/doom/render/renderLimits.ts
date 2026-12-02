@@ -40,7 +40,7 @@
  *   MAXDRAWSEGS,
  *   Silhouette,
  *   floorclipDefault,
- * } from "../src/render/renderLimits";
+ * } from "@/doom/src/render/renderLimits";
  *
  * const ceilingClip = new Int16Array(320).fill(CEILINGCLIP_DEFAULT);
  * const floorClip = new Int16Array(320).fill(floorclipDefault(168));
@@ -51,7 +51,7 @@
 
 import { MAXOPENINGS, MAXSEGS, MAXVISPLANES, SCREENHEIGHT, SCREENWIDTH } from './projection';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 export { MAXOPENINGS, MAXSEGS, MAXVISPLANES };
 
@@ -221,7 +221,7 @@ export const RENDER_POOL_LIMITS: RenderPoolLimits = freeze({
  *
  * @example
  * ```ts
- * import { floorclipDefault } from "../src/render/renderLimits";
+ * import { floorclipDefault } from "@/doom/src/render/renderLimits";
  * const floorClip = new Int16Array(320).fill(floorclipDefault(168));
  * ```
  */

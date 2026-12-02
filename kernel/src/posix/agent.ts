@@ -7,8 +7,8 @@ import type { Process, Tty } from "./kernel";
 import { OutOfMemory } from "./pool";
 import { PeerPort } from "./peerport";
 import type { FromPosix, FromSound, Start, ToPosix, User } from "./protocol";
-import { DISPLAY, Server, runtimeDirectory } from "../wayland/server";
-import type { ToWayland } from "../wayland/messages";
+import { DISPLAY, Server, runtimeDirectory } from "@/wayland/server";
+import type { ToWayland } from "@/wayland/messages";
 
 /** Output a terminal may have on its way before it's acknowledged. */
 const WINDOW = 65536;

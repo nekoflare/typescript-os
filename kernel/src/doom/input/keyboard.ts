@@ -15,13 +15,13 @@
  *
  * @example
  * ```ts
- * import { translateScanCode, KEY_UPARROW } from "../src/input/keyboard";
+ * import { translateScanCode, KEY_UPARROW } from "@/doom/src/input/keyboard";
  * const doomKey = translateScanCode(lparam);
  * if (doomKey === KEY_UPARROW) { // player pressed up arrow or numpad 8 }
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 // ── Doom internal key codes (doomkeys.h) ─────────────────────────
 
 /** Right arrow / Numpad 6. */

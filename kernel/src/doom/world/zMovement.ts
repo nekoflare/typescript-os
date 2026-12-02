@@ -7,17 +7,17 @@
  *
  * @example
  * ```ts
- * import { zMovement } from "../src/world/zMovement";
+ * import { zMovement } from "@/doom/src/world/zMovement";
  * zMovement(mobj, rng, thinkerList, "exe_doom_1_9");
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
 
-import type { DoomRandom } from '../core/rng';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import type { GameVersion } from '../bootstrap/gameMode';
+import type { GameVersion } from '@/doom/bootstrap/gameMode';
 
 import type { Mobj } from './mobj';
 import { MF_FLOAT, MF_INFLOAT, MF_MISSILE, MF_NOCLIP, MF_NOGRAVITY, MF_SKULLFLY } from './mobj';
@@ -65,7 +65,7 @@ const CORRECTED_BOUNCE_VERSIONS: ReadonlySet<string> = new Set(['exe_chex', 'exe
  *
  * @example
  * ```ts
- * import { approxDistance } from "../src/world/zMovement";
+ * import { approxDistance } from "@/doom/src/world/zMovement";
  * approxDistance(3 * FRACUNIT, 4 * FRACUNIT); // ~5.5 * FRACUNIT
  * ```
  *

@@ -17,11 +17,11 @@
 // A command that fails is retried (after a reset of the device) up to three
 // times, unless the device refused it (ABRT): that won't change. Commands
 // time out after 10 s, flushes after 30 s.
-import type { Device } from "../../hw/device";
-import { sleep } from "../../hw/wait";
-import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "../disk";
-import type { BlockFault, Disk } from "../disk";
-import { SenseError } from "../scsi";
+import type { Device } from "@/hw/device";
+import { sleep } from "@/hw/wait";
+import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "@/block/disk";
+import type { BlockFault, Disk } from "@/block/disk";
+import { SenseError } from "@/block/scsi";
 
 /** An ATA command's registers (48-bit LBA as a double). */
 export type TaskFile = {

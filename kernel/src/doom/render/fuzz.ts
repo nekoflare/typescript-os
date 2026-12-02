@@ -82,7 +82,7 @@
  *
  * @example
  * ```ts
- * import { rDrawFuzzColumn, resetFuzzPos } from "../src/render/fuzz";
+ * import { rDrawFuzzColumn, resetFuzzPos } from "@/doom/src/render/fuzz";
  * resetFuzzPos();
  * const framebuffer = new Uint8Array(320 * 200).fill(0x40);
  * const colormaps = new Uint8Array(32 * 256);
@@ -97,7 +97,7 @@
 
 import { SCREENWIDTH } from './projection';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Number of entries in the vanilla `fuzzoffset[]` table (r_draw.c `FUZZTABLE`). */
 export const FUZZ_TABLE_SIZE = 50;
@@ -188,7 +188,7 @@ export function resetFuzzPos(): void {
  *
  * @example
  * ```ts
- * import { rDrawFuzzColumn, resetFuzzPos } from "../src/render/fuzz";
+ * import { rDrawFuzzColumn, resetFuzzPos } from "@/doom/src/render/fuzz";
  * resetFuzzPos();
  * const fb = new Uint8Array(320 * 200);
  * const colormaps = new Uint8Array(32 * 256);

@@ -7,12 +7,12 @@
 import { Component, Fragment, useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
-import { Text, View, forceCursor } from "../react-fb";
-import type { KeyEvent } from "../react-fb";
-import { clearInterval, setInterval, setUncaughtHandler } from "../globals";
-import { shutDown } from "../shutdown";
-import { newSurface } from "../fb";
-import type { Cursor } from "../fb";
+import { Text, View, forceCursor } from "@/react-fb";
+import type { KeyEvent } from "@/react-fb";
+import { clearInterval, setInterval, setUncaughtHandler } from "@/globals";
+import { shutDown } from "@/shutdown";
+import { newSurface } from "@/fb";
+import type { Cursor } from "@/fb";
 
 const BLUE = 0x0000aa;
 const GRAY = 0xaaaaaa;

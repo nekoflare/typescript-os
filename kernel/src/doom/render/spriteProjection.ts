@@ -97,7 +97,7 @@
  *
  * @example
  * ```ts
- * import { createVisSpritePool, projectSprite } from "../src/render/spriteProjection";
+ * import { createVisSpritePool, projectSprite } from "@/doom/src/render/spriteProjection";
  *
  * const pool = createVisSpritePool();
  * const vis = projectSprite(player, ctx, pool);
@@ -107,14 +107,14 @@
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import { ANG90, ANG180, ANG270, angleWrap } from '../core/angle';
-import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '../core/fixed';
-import { slopeDiv, tantoangle } from '../core/trig';
+import type { Angle } from '@/doom/core/angle';
+import { ANG90, ANG180, ANG270, angleWrap } from '@/doom/core/angle';
+import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
+import { slopeDiv, tantoangle } from '@/doom/core/trig';
 
 import { LIGHTSCALESHIFT, MAXLIGHTSCALE } from './projection';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * r_things.c `MINZ` — minimum view-space depth (`tz`) before a sprite
@@ -356,7 +356,7 @@ function emptyVisSprite(): VisSprite {
  *
  * @example
  * ```ts
- * import { createVisSpritePool } from "../src/render/spriteProjection";
+ * import { createVisSpritePool } from "@/doom/src/render/spriteProjection";
  * const pool = createVisSpritePool();
  * pool.sprites.length; // 128
  * pool.count;          // 0
@@ -455,7 +455,7 @@ function pointToAngleFromView(dx: number, dy: number): Angle {
  *
  * @example
  * ```ts
- * import { projectSprite } from "../src/render/spriteProjection";
+ * import { projectSprite } from "@/doom/src/render/spriteProjection";
  * const vis = projectSprite(troop, ctx, pool);
  * if (vis !== null) drawMaskedColumns(vis, ...);
  * ```

@@ -51,11 +51,11 @@
  * re-derived from the on-disk file every test run.
  */
 
-import { FRACBITS } from '../core/fixed';
-import type { Fixed } from '../core/fixed';
-import type { DirectoryEntry } from '../wad/directory';
+import { FRACBITS } from '@/doom/core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
+import type { DirectoryEntry } from '@/doom/wad/directory';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * One audited byte-level layout fact, semantic constant, or runtime

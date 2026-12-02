@@ -8,21 +8,21 @@
  *
  * @example
  * ```ts
- * import { pathTraverse, PT_ADDLINES } from "../src/map/intercepts";
+ * import { pathTraverse, PT_ADDLINES } from "@/doom/src/map/intercepts";
  * pathTraverse(x1, y1, x2, y2, PT_ADDLINES, blockmap, linedefs, vertexes,
  *   validCount, (intercept, trace) => { console.log(intercept.frac); return true; });
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS, FRACUNIT, FIXED_MAX, fixedDiv, fixedMul } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT, FIXED_MAX, fixedDiv, fixedMul } from '@/doom/core/fixed';
 import type { Blockmap } from './blockmap';
 import { MAPBLOCKSHIFT, MAPBTOFRAC } from './blockmap';
 import type { ValidCount } from './blockmapIter';
 import { blockLinesIterator, incrementValidCount } from './blockmapIter';
 import type { MapLinedef, MapVertex } from './lineSectorGeometry';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -101,7 +101,7 @@ export interface Intercept {
  *
  * @example
  * ```ts
- * import { interceptVector } from "../src/map/intercepts";
+ * import { interceptVector } from "@/doom/src/map/intercepts";
  * const frac = interceptVector(trace, lineDiv);
  * ```
  */
@@ -132,7 +132,7 @@ export function interceptVector(v2: Divline, v1: Divline): Fixed {
  *
  * @example
  * ```ts
- * import { pointOnDivlineSide } from "../src/map/intercepts";
+ * import { pointOnDivlineSide } from "@/doom/src/map/intercepts";
  * const side = pointOnDivlineSide(px, py, traceLine);
  * ```
  */
@@ -203,7 +203,7 @@ export function pointOnDivlineSide(x: Fixed, y: Fixed, line: Divline): 0 | 1 {
  *
  * @example
  * ```ts
- * import { pathTraverse, PT_ADDLINES } from "../src/map/intercepts";
+ * import { pathTraverse, PT_ADDLINES } from "@/doom/src/map/intercepts";
  * const result = pathTraverse(x1, y1, x2, y2, PT_ADDLINES,
  *   blockmap, linedefs, vertexes, validCount,
  *   (intercept, trace) => { console.log(intercept.lineIndex); return true; });

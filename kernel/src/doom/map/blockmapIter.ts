@@ -11,18 +11,18 @@
  *
  * @example
  * ```ts
- * import { createValidCount, incrementValidCount, blockLinesIterator } from "../src/map/blockmapIter";
+ * import { createValidCount, incrementValidCount, blockLinesIterator } from "@/doom/src/map/blockmapIter";
  * const validCount = createValidCount(linedefCount);
  * incrementValidCount(validCount);
  * blockLinesIterator(bx, by, blockmap, validCount, (index) => { console.log(index); return true; });
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
 import type { Blockmap } from './blockmap';
 import { MAPBLOCKSHIFT } from './blockmap';
 
-import { readI16 } from '../jsos';
+import { readI16 } from '@/doom/jsos';
 
 /**
  * Mutable linedef-visit tracker for deduplicating line visits across

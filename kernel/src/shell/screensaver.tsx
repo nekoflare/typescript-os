@@ -2,11 +2,11 @@
 // until the mouse moves, a button goes down or a key is pressed.
 import { wallClock } from "jsos:intrinsics";
 import { useEffect, useMemo, useRef } from "react";
-import { View, redraw } from "../react-fb";
-import type { PointerEvent } from "../react-fb";
-import { clearInterval, setInterval } from "../globals";
-import { newSurface } from "../fb";
-import { useSystem } from "../store";
+import { View, redraw } from "@/react-fb";
+import type { PointerEvent } from "@/react-fb";
+import { clearInterval, setInterval } from "@/globals";
+import { newSurface } from "@/fb";
+import { useSystem } from "@/store";
 import { Pipes } from "./pipes";
 
 /** Steps a second. */

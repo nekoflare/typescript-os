@@ -17,8 +17,8 @@
 // BAR 2, at 0x400 (port 0x3c0 there). bochs-display has no VGA: 16 and 32
 // bits only (QEMU won't show anything else).
 import { fbPalette, print } from "jsos:intrinsics";
-import { bootFramebuffer, registerDisplayAdapter } from "../display";
-import type { Framebuffer, Mode } from "../display";
+import { bootFramebuffer, registerDisplayAdapter } from "@/display";
+import type { Framebuffer, Mode } from "@/display";
 import { type Device, type Driver, type DriverInstance, registerDriver } from "./device";
 import { pciBar } from "./pci";
 

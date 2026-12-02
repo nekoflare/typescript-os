@@ -5,16 +5,16 @@
 // client area is one surface drawn with winmine's bitmaps (./art, ./sprites)
 // and repainted without React when only the field changes.
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
-import { newSurface } from "../../../fb";
-import { Text, View, redraw } from "../../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../../react-fb";
-import { clearInterval, setInterval } from "../../../globals";
-import type { AppProps } from "../../apps";
-import { log } from "../../log";
-import { useClassic } from "../../theme";
-import { useWM } from "../../wm";
-import { BLACK, Dialog, FACE, FONT, MenuBar, MenuPopup, MessageBox, Mnemonic, PushButton, SHADOW, TextField, WHITE, accessKey } from "../paint/widgets";
-import type { Menu, MessageSpec } from "../paint/widgets";
+import { newSurface } from "@/fb";
+import { Text, View, redraw } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { clearInterval, setInterval } from "@/globals";
+import type { AppProps } from "@/shell/apps";
+import { log } from "@/shell/log";
+import { useClassic } from "@/shell/theme";
+import { useWM } from "@/shell/wm";
+import { BLACK, Dialog, FACE, FONT, MenuBar, MenuPopup, MessageBox, Mnemonic, PushButton, SHADOW, TextField, WHITE, accessKey } from "@/shell/apps/paint/widgets";
+import type { Menu, MessageSpec } from "@/shell/apps/paint/widgets";
 import { FIELD_X, FIELD_Y, SQUARE, clientSize, drawClient, faceAt } from "./art";
 import type { FaceName } from "./art";
 import { LEVELS, chord, customField, cycleMark, neighbors, newGame, openSquare, over, tick } from "./game";

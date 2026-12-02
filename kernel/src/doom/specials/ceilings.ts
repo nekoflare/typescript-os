@@ -90,17 +90,17 @@
  *
  * @example
  * ```ts
- * import { evDoCeiling, CeilingType, ActiveCeilings } from "../src/specials/ceilings";
+ * import { evDoCeiling, CeilingType, ActiveCeilings } from "@/doom/src/specials/ceilings";
  * const created = evDoCeiling(
  *   line, CeilingType.crushAndRaise, sectors, thinkerList, ceilings, callbacks,
  * );
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT } from '../core/fixed';
-import type { ThinkerList } from '../world/thinkers';
-import { REMOVED, ThinkerNode } from '../world/thinkers';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
+import type { ThinkerList } from '@/doom/world/thinkers';
+import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
 import { PlaneMoveResult } from './doors';
 
 export { PlaneMoveResult } from './doors';

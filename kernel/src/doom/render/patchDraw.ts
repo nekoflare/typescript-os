@@ -61,7 +61,7 @@
  *
  * @example
  * ```ts
- * import { decodePatch, drawPatch } from "../src/render/patchDraw";
+ * import { decodePatch, drawPatch } from "@/doom/src/render/patchDraw";
  * const patch = decodePatch(lumpBuffer);
  * const framebuffer = new Uint8Array(320 * 200);
  * drawPatch(patch, 160, 100, framebuffer);
@@ -70,9 +70,9 @@
 
 import { SCREENHEIGHT, SCREENWIDTH } from './projection';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
-import { readI16, readI32 } from '../jsos';
+import { readI16, readI32 } from '@/doom/jsos';
 
 /** Size in bytes of the fixed patch header (width, height, leftOffset, topOffset). */
 export const PATCH_HEADER_BYTES = 8;
@@ -150,7 +150,7 @@ export interface DecodedPatch {
  *   buffer or a post's pixel run extends past the end.
  * @example
  * ```ts
- * import { decodePatch } from "../src/render/patchDraw";
+ * import { decodePatch } from "@/doom/src/render/patchDraw";
  * const patch = decodePatch(lumpBuffer);
  * console.log(patch.header.width, patch.header.height);
  * console.log(patch.columns[0][0].pixels.length); // first post length
@@ -228,7 +228,7 @@ export function decodePatch(buffer: Uint8Array): DecodedPatch {
  * @param screenHeight - Framebuffer row count (defaults to {@link SCREENHEIGHT}).
  * @example
  * ```ts
- * import { decodePatch, drawPatch } from "../src/render/patchDraw";
+ * import { decodePatch, drawPatch } from "@/doom/src/render/patchDraw";
  * const patch = decodePatch(lumpBuffer);
  * const framebuffer = new Uint8Array(320 * 200);
  * drawPatch(patch, 160, 100, framebuffer);

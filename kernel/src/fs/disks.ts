@@ -1,7 +1,7 @@
 // The disks, as the filesystem's agent has them: their drivers are another agent's (the
 // one that started this, block/serve.ts), which says which there are and reads and writes
 // their sectors when asked. A filesystem on one reads and writes it as a BlockDevice.
-import { postPeer } from "../globals";
+import { postPeer } from "@/globals";
 import { diskNumber } from "./devices";
 import { BLOCK } from "./protocol";
 import type { BlockAnswer, BlockRequest, Device, DiskInfo } from "./protocol";

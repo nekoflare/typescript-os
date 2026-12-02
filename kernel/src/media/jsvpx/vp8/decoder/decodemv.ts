@@ -1,13 +1,13 @@
 // @ts-nocheck
-import MotionVector from "../common/mv.js";
-import vp8_coef_update_probs from "../common/coefupdateprobs.js";
-import vp8_mode_contexts from "../common/modecont.js";
+import MotionVector from "@/media/jsvpx/vp8/common/mv.js";
+import vp8_coef_update_probs from "@/media/jsvpx/vp8/common/coefupdateprobs.js";
+import vp8_mode_contexts from "@/media/jsvpx/vp8/common/modecont.js";
 import vp8_treed_read from "./treereader.js";
-import { left_block_mode, above_block_mode } from "../common/findnearmv.js";
-import { vp8_kf_bmode_prob } from "../common/vp8_entropymodedata.js";
-import { vp8_bmode_tree, vp8_kf_ymode_tree, vp8_uv_mode_tree, vp8_kf_uv_mode_prob, vp8_kf_ymode_prob, vp8_sub_mv_ref_tree, vp8_small_mvtree, vp8_mbsplit_tree, vp8_mbsplits, vp8_sub_mv_ref_prob2, vp8_bmode_prob, vp8_ymode_tree } from "../common/entropymode.js";
-import { vpx_read, vpx_read_bit } from "../../vpx_dsp/bitreader.js";
-import { vp8_mv_update_probs } from "../common/entropymv.js";
+import { left_block_mode, above_block_mode } from "@/media/jsvpx/vp8/common/findnearmv.js";
+import { vp8_kf_bmode_prob } from "@/media/jsvpx/vp8/common/vp8_entropymodedata.js";
+import { vp8_bmode_tree, vp8_kf_ymode_tree, vp8_uv_mode_tree, vp8_kf_uv_mode_prob, vp8_kf_ymode_prob, vp8_sub_mv_ref_tree, vp8_small_mvtree, vp8_mbsplit_tree, vp8_mbsplits, vp8_sub_mv_ref_prob2, vp8_bmode_prob, vp8_ymode_tree } from "@/media/jsvpx/vp8/common/entropymode.js";
+import { vpx_read, vpx_read_bit } from "@/media/jsvpx/vpx_dsp/bitreader.js";
+import { vp8_mv_update_probs } from "@/media/jsvpx/vp8/common/entropymv.js";
 
 
 

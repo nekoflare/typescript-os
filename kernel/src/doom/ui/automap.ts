@@ -88,7 +88,7 @@
  *   automapStart,
  *   automapTicker,
  *   automapClipMline,
- * } from "../src/ui/automap";
+ * } from "@/doom/src/ui/automap";
  *
  * const state = createAutomapState();
  * automapStart(state, { vertexes, playerX, playerY, episode: 1, map: 1 });
@@ -102,13 +102,13 @@
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import { FIXED_MAX, FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '../core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '../core/trig';
-import { SBARHEIGHT, SCREENHEIGHT, SCREENWIDTH } from '../render/projection';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import { FIXED_MAX, FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
+import { SBARHEIGHT, SCREENHEIGHT, SCREENWIDTH } from '@/doom/render/projection';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Palette color constants ──────────────────────────────────────────
 

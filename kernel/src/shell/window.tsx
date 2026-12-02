@@ -6,12 +6,12 @@
 // While a modal dialog blocks it, a window is veiled in grey, and a press
 // on it dings and flashes the dialog's title bar.
 import { createContext, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Text, View, nudge } from "../react-fb";
-import type { PointerEvent } from "../react-fb";
+import { Text, View, nudge } from "@/react-fb";
+import type { PointerEvent } from "@/react-fb";
 import { app } from "./apps";
 import { AppIcon, Button } from "./ui";
 import { AgentApp, AgentWindow, LocalApp, WaylandApp, askToClose } from "./agent-app";
-import { clearInterval, setInterval } from "../globals";
+import { clearInterval, setInterval } from "@/globals";
 import { useClassic, useTheme, useColors } from "./theme";
 import type { Look } from "./theme";
 import * as fluent from "./fluent";

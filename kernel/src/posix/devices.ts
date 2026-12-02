@@ -1,6 +1,6 @@
 // What's behind character devices' nodes: memory (fs/devices.ts), the console, the
 // terminals (tty.ts).
-import { CONSOLE, MASTER, MEMORY, PTS, SOUND, TTY, major, minor, readMemory, writeMemory } from "../fs/devices";
+import { CONSOLE, MASTER, MEMORY, PTS, SOUND, TTY, major, minor, readMemory, writeMemory } from "@/fs/devices";
 import { ENOSPC, ENXIO, fail } from "./errno";
 import type { Kernel, Thread } from "./process";
 import { openControlling, openSlave } from "./tty";

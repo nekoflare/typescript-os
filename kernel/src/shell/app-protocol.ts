@@ -5,12 +5,12 @@
 // changed. Its main window's pixels come from the desktop; a window it opens
 // itself (a dialog, a menu: owned-window.tsx) brings its own. Windows are
 // numbered by the app: 0 is the main window.
-import type { Cursor } from "../fb";
-import type { KeyInfo, RemoteTestId } from "../react-fb";
+import type { Cursor } from "@/fb";
+import type { KeyInfo, RemoteTestId } from "@/react-fb";
 import type { Look, Theme } from "./theme";
 import type { WinKind, WMState } from "./wm";
-import type { SystemSound } from "../aud/sounds";
-import type { User } from "../posix/protocol";
+import type { SystemSound } from "@/aud/sounds";
+import type { User } from "@/posix/protocol";
 
 export type ToApp =
   /** Whose it is, and the agent that has files. */

@@ -15,8 +15,8 @@
 // using a clock or supply for a while (a display, a UART mid-transfer) says
 // `quiesce: true` of it and gives an `onQuiesce`: it's asked before
 // anything stops, glitches or changes rate under it, and told after.
-import type { Device } from "../device";
-import { ask, handle, isDriverAgent } from "../link";
+import type { Device } from "@/hw/device";
+import { ask, handle, isDriverAgent } from "@/hw/link";
 import type { ClockWant, DomainWant, RailWant, ResetWant } from "./model";
 
 /** What changes under a device being quiesced, by its node's names: a clock stopping, glitching or changing rate, a supply going off or changing voltage. */

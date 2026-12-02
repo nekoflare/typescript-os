@@ -2,24 +2,24 @@
 // xterm-256color (term/vt.ts) with a shell in it, the user's or root's. The screen is drawn cell by
 // cell into a surface, from a cache of each character's coverage.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { font, newSurface } from "../../fb";
-import type { Surface } from "../../fb";
-import { clearInterval, setInterval, setTimeout } from "../../globals";
-import { Text, View, redraw } from "../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../react-fb";
-import { basename } from "../../fs/names";
-import { hasUserland } from "../../fs/service";
-import { openSession } from "../../posix/service";
-import { currentUser, rootUser } from "../../session";
-import type { Session } from "../../posix/service";
-import { glyph, metrics, shape } from "../../text";
-import { BOLD, CONTINUED, DIM, HIDDEN, REVERSE, STRIKE, UNDERLINE, Vt, keyBytes, rgb } from "../../term/vt";
-import type { Row } from "../../term/vt";
-import type { AppProps } from "../apps";
-import { useAccounts } from "../../accounts";
-import { useClassic, useTerminalColors } from "../theme";
-import { Unlock } from "../unlock";
-import { useWM } from "../wm";
+import { font, newSurface } from "@/fb";
+import type { Surface } from "@/fb";
+import { clearInterval, setInterval, setTimeout } from "@/globals";
+import { Text, View, redraw } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { basename } from "@/fs/names";
+import { hasUserland } from "@/fs/service";
+import { openSession } from "@/posix/service";
+import { currentUser, rootUser } from "@/session";
+import type { Session } from "@/posix/service";
+import { glyph, metrics, shape } from "@/text";
+import { BOLD, CONTINUED, DIM, HIDDEN, REVERSE, STRIKE, UNDERLINE, Vt, keyBytes, rgb } from "@/term/vt";
+import type { Row } from "@/term/vt";
+import type { AppProps } from "@/shell/apps";
+import { useAccounts } from "@/accounts";
+import { useClassic, useTerminalColors } from "@/shell/theme";
+import { Unlock } from "@/shell/unlock";
+import { useWM } from "@/shell/wm";
 
 // The 16 colors: VGA's in the classic look, gentler ones otherwise.
 const VGA = [0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa, 0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff];

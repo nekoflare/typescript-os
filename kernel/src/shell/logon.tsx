@@ -3,13 +3,13 @@
 // people, one of whom is in the middle of the screen.
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { authenticate, people, useAccounts } from "../accounts";
-import type { Account } from "../accounts";
-import { systemSound } from "../aud/sounds";
-import { hostname } from "../config";
-import { Text, View, setSquareCorners } from "../react-fb";
-import type { KeyEvent } from "../react-fb";
-import { logOn } from "../session";
+import { authenticate, people, useAccounts } from "@/accounts";
+import type { Account } from "@/accounts";
+import { systemSound } from "@/aud/sounds";
+import { hostname } from "@/config";
+import { Text, View, setSquareCorners } from "@/react-fb";
+import type { KeyEvent } from "@/react-fb";
+import { logOn } from "@/session";
 import { ADMIN, DISABLED_USER, KEYS, USER } from "./art";
 import type { Art } from "./art";
 import { FormView, ListBox, TextInput, useForm } from "./form";

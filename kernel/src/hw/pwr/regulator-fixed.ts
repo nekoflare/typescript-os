@@ -1,7 +1,7 @@
 // `regulator-fixed`: a rail at one voltage (`regulator-min-microvolt`, the
 // same as the max), from `vin-supply` if it says. One with an enable GPIO
 // is taken to be on, as firmware left it: nothing drives the GPIO yet.
-import type { Device, Driver, DriverInstance } from "../device";
+import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { provide, supplyOf } from "./dt";
 import { power } from "./pwr";
 

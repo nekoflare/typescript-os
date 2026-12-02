@@ -3,9 +3,9 @@
 // (NAVCANCL.HTM), laid out as IE lays their HTML out (a 400-pixel table of
 // 8pt/11pt Verdana: DejaVu Sans, Verdana's sibling, here).
 import type { ReactNode } from "react";
-import { font, textWidth } from "../../../fb";
-import { Text, View } from "../../../react-fb";
-import { Pixels } from "../paint/widgets";
+import { font, textWidth } from "@/fb";
+import { Text, View } from "@/react-fb";
+import { Pixels } from "@/shell/apps/paint/widgets";
 import { whole } from "./art";
 import type { HtmlDoc } from "./html/load";
 

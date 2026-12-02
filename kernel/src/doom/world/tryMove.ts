@@ -8,17 +8,17 @@
  *
  * @example
  * ```ts
- * import { tryMove } from "../src/world/tryMove";
+ * import { tryMove } from "@/doom/src/world/tryMove";
  * const result = tryMove(mobj, newX, newY, mapData, blocklinks);
  * if (result.moved) { /* mobj was repositioned *\/ }
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS, FRACUNIT, fixedMul } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT, fixedMul } from '@/doom/core/fixed';
 
-import type { MapLinedef, MapVertex } from '../map/lineSectorGeometry';
-import type { MapData } from '../map/mapSetup';
+import type { MapLinedef, MapVertex } from '@/doom/map/lineSectorGeometry';
+import type { MapData } from '@/doom/map/mapSetup';
 import type { Mobj } from './mobj';
 import { MF_DROPOFF, MF_FLOAT, MF_NOCLIP, MF_TELEPORT } from './mobj';
 import type { BlockThingsGrid, CheckPositionCallbacks, CheckPositionResult } from './checkPosition';

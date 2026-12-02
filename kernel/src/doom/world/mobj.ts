@@ -10,16 +10,16 @@
  *
  * @example
  * ```ts
- * import { spawnMobj, MobjType, ONFLOORZ } from "../src/world/mobj";
+ * import { spawnMobj, MobjType, ONFLOORZ } from "@/doom/src/world/mobj";
  * const mobj = spawnMobj(0, 0, ONFLOORZ, MobjType.POSSESSED, rng, list);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import type { Angle } from '../core/angle';
-import type { DoomRandom } from '../core/rng';
+import type { Fixed } from '@/doom/core/fixed';
+import type { Angle } from '@/doom/core/angle';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import { FRACUNIT } from '../core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
 import { ThinkerList, ThinkerNode, REMOVED } from './thinkers';
 
 /** State index enum matching statenum_t from info.h. */
@@ -5852,7 +5852,7 @@ export class Mobj extends ThinkerNode {
  *
  * @example
  * ```ts
- * import { setMobjState, StateNum } from "../src/world/mobj";
+ * import { setMobjState, StateNum } from "@/doom/src/world/mobj";
  * const alive = setMobjState(mobj, StateNum.POSS_STND, list);
  * ```
  */
@@ -5896,7 +5896,7 @@ export function setMobjState(mobj: Mobj, state: StateNum, thinkerList: ThinkerLi
  *
  * @example
  * ```ts
- * import { removeMobj } from "../src/world/mobj";
+ * import { removeMobj } from "@/doom/src/world/mobj";
  * removeMobj(mobj, list);
  * ```
  */
@@ -5929,7 +5929,7 @@ export function removeMobj(mobj: Mobj, thinkerList: ThinkerList): void {
  *
  * @example
  * ```ts
- * import { spawnMobj, MobjType, ONFLOORZ } from "../src/world/mobj";
+ * import { spawnMobj, MobjType, ONFLOORZ } from "@/doom/src/world/mobj";
  * const mobj = spawnMobj(0, 0, ONFLOORZ, MobjType.POSSESSED, rng, list);
  * ```
  */

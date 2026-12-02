@@ -4,7 +4,7 @@
 import type { Cpu } from "./cpu";
 import { AT, CALL, FAILS, FD, IOVEC } from "./abi";
 import { EBADF, EINVAL, EMFILE, ENOENT, ENOTDIR, EPERM, fail } from "./errno";
-import type { Credentials } from "../fs/vnode";
+import type { Credentials } from "@/fs/vnode";
 import { Node } from "./nodes";
 import { Portal } from "./port";
 import type { Kernel, SystemCall, Thread } from "./process";

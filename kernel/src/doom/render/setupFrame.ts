@@ -30,11 +30,11 @@
  * Pure arithmetic; no Win32 or runtime dependencies.
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '../core/trig';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** The `player_t` fields `R_SetupFrame` reads. */
 export interface SetupFramePlayer {

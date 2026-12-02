@@ -21,9 +21,9 @@
 //   the data on the bulk pipes; CBI's status on the interrupt pipe (UFI's:
 //   the ASC and ASCQ), CB's from a REQUEST SENSE after every command.
 import { print } from "jsos:intrinsics";
-import { REQUEST_SENSE, SENSE_BYTES, ScsiDrive, SenseError, senseError } from "../block/scsi";
-import type { Direction, ScsiTransport } from "../block/scsi";
-import type { Driver, DriverInstance } from "../hw/device";
+import { REQUEST_SENSE, SENSE_BYTES, ScsiDrive, SenseError, senseError } from "@/block/scsi";
+import type { Direction, ScsiTransport } from "@/block/scsi";
+import type { Driver, DriverInstance } from "@/hw/device";
 import { RECIPIENT_INTERFACE, TYPE_CLASS } from "./core";
 import type { UsbDevice } from "./core";
 import type { Interface } from "./descriptors";

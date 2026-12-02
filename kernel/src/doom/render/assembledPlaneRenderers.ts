@@ -32,9 +32,9 @@
  * independently committed + tested module.
  */
 
-import { ANG90 } from '../core/angle';
-import { fixedDiv } from '../core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '../core/trig';
+import { ANG90 } from '@/doom/core/angle';
+import { fixedDiv } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
 
 import type { VisplaneRenderer } from './drawPlanes';
 import type { Viewport } from './projection';

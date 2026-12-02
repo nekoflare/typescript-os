@@ -5,7 +5,7 @@
 import { IFF, INTERFACE, IP, IPPROTO, MSG, SO, TCP } from "./abi";
 import * as E from "./errno";
 import { SysError, fail } from "./errno";
-import { BROADCAST, LOOPBACK, isLoopback, isMulticast, maskOf, subnetBroadcast } from "../net/addr";
+import { BROADCAST, LOOPBACK, isLoopback, isMulticast, maskOf, subnetBroadcast } from "@/net/addr";
 import { Network } from "./network";
 import type { Remote } from "./network";
 import type { Kernel, Thread } from "./process";

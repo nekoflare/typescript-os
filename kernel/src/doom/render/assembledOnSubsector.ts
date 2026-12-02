@@ -30,7 +30,7 @@
  * independently committed + tested module.
  */
 
-import type { TextureDefinition } from '../assets/texture1';
+import type { TextureDefinition } from '@/doom/assets/texture1';
 
 import type { ClipState } from './solidSegs';
 import { makeMapRenderAccessors } from './mapRenderAccessors';
@@ -53,7 +53,7 @@ import { makeWallDrawers } from './wallDrawers';
 import type { WallDrawContext } from './wallDrawers';
 import type { PatchByName } from './wallPatchPlacements';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** The per-level / per-viewport inputs the assembled wall renderer binds. */
 export interface AssembledOnSubsectorConfig {

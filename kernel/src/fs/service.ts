@@ -1,10 +1,10 @@
 // The desktop's side of the filesystem: starts its agent, and says who may ask it.
 import { print } from "jsos:intrinsics";
-import { serveDisks } from "../block/serve";
-import { deserialize } from "../clone";
-import { Worker, onPeer, postPeer } from "../globals";
-import { NetService } from "../posix/netservice";
-import type { ToNet } from "../posix/protocol";
+import { serveDisks } from "@/block/serve";
+import { deserialize } from "@/clone";
+import { Worker, onPeer, postPeer } from "@/globals";
+import { NetService } from "@/posix/netservice";
+import type { ToNet } from "@/posix/protocol";
 import { connect } from "./client";
 import { BOOT, NET, NET_NEWS } from "./protocol";
 

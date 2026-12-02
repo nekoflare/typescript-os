@@ -3,18 +3,18 @@
 // /net/COMPUTER/SHARE and shows it in Files. A computer that doesn't announce itself is
 // reached by typing its name (\\NAME) or address.
 import { useEffect, useRef, useState } from "react";
-import { Text, View } from "../../react-fb";
-import { lookForComputers, mountShare, sharesOf, useShares } from "../../shares";
-import type { Share } from "../../shares";
-import type { AppProps } from "../apps";
-import { FOLDER } from "../art";
-import type { Art } from "../art";
-import { FormView, TextInput, useForm } from "../form";
-import { AppIcon } from "../ui";
-import { useWM } from "../wm";
+import { Text, View } from "@/react-fb";
+import { lookForComputers, mountShare, sharesOf, useShares } from "@/shares";
+import type { Share } from "@/shares";
+import type { AppProps } from "@/shell/apps";
+import { FOLDER } from "@/shell/art";
+import type { Art } from "@/shell/art";
+import { FormView, TextInput, useForm } from "@/shell/form";
+import { AppIcon } from "@/shell/ui";
+import { useWM } from "@/shell/wm";
 import { FACE, FONT, MessageBox, NAVY, PushButton, WHITE } from "./paint/widgets";
 import type { MessageSpec } from "./paint/widgets";
-import type { IconName } from "../../fb";
+import type { IconName } from "@/fb";
 
 const TOOL_H = 30;
 const ADDRESS_H = 26;

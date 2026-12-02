@@ -11,7 +11,7 @@
 //   for await (const chunk of s) ...;    // or: await s.read() until null
 //   s.close();
 import { timeNow } from "jsos:intrinsics";
-import { sleep } from "../hw/wait";
+import { sleep } from "@/hw/wait";
 import { NetError, udpBind, udpBound, udpSend, udpUnbind } from "./stack";
 import type { UdpError, UdpSource } from "./stack";
 import { ephemeralPort, tcpConnect, tcpListen } from "./tcp";

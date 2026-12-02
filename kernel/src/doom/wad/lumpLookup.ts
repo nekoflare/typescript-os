@@ -10,7 +10,7 @@
  *
  * @example
  * ```ts
- * import { LumpLookup } from "../src/wad/lumpLookup";
+ * import { LumpLookup } from "@/doom/src/wad/lumpLookup";
  * const lookup = new LumpLookup(directory);
  * const idx = lookup.checkNumForName("PLAYPAL"); // 0
  * const data = lookup.getLumpData("E1M1", wadBuffer); // Buffer slice

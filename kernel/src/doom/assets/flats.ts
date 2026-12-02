@@ -17,17 +17,17 @@
  *
  * @example
  * ```ts
- * import { buildFlatCatalog, FLAT_SIZE } from "../src/assets/flats";
+ * import { buildFlatCatalog, FLAT_SIZE } from "@/doom/src/assets/flats";
  * const catalog = buildFlatCatalog(directory);
  * console.log(catalog.count);           // 56 for DOOM1.WAD
  * console.log(catalog.entries[0].name); // "F1_START"
  * ```
  */
 
-import type { DirectoryEntry } from '../wad/directory';
-import { resolveMarkerRange } from '../wad/markerRange';
+import type { DirectoryEntry } from '@/doom/wad/directory';
+import { resolveMarkerRange } from '@/doom/wad/markerRange';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Width of a flat texture in pixels. */
 export const FLAT_WIDTH = 64;

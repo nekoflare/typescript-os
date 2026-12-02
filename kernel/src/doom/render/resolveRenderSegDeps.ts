@@ -41,7 +41,7 @@ import { checkPlane } from './visplanes';
 import type { VisplanePool } from './visplanes';
 import type { PreparedWallTexture } from './wallColumns';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Texture number → prepared composite texture (`null` only if the catalog lacks it). */
 export type TextureResolver = (textureNumber: number) => PreparedWallTexture | null;

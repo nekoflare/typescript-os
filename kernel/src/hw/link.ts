@@ -13,8 +13,8 @@
 // sends (calls and news, in order: a driver probing asks agent 0 for its
 // interrupts); other agents' messages wait until it's done.
 import { timeNow } from "jsos:intrinsics";
-import { deserialize } from "../clone";
-import { awaitPeer, onPeer, postPeer } from "../globals";
+import { deserialize } from "@/clone";
+import { awaitPeer, onPeer, postPeer } from "@/globals";
 
 const CALL = 40;
 const ANSWER = 41;

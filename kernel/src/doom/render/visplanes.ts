@@ -57,7 +57,7 @@
  *
  * @example
  * ```ts
- * import { checkPlane, clearPlanes, createVisplanePool, findPlane } from "../src/render/visplanes";
+ * import { checkPlane, clearPlanes, createVisplanePool, findPlane } from "@/doom/src/render/visplanes";
  *
  * const pool = createVisplanePool();
  * clearPlanes(pool);

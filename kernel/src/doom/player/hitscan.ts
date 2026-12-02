@@ -18,22 +18,22 @@
  *
  * @example
  * ```ts
- * import { setHitscanContext, wireHitscanActions } from "../src/player/hitscan";
+ * import { setHitscanContext, wireHitscanActions } from "@/doom/src/player/hitscan";
  * setHitscanContext({ rng, thinkerList, lineAttack, aimLineAttack, pointToAngle2, startSound: null });
  * wireHitscanActions();
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import type { DoomRandom } from '../core/rng';
-import type { Mobj } from '../world/mobj';
-import type { ThinkerList } from '../world/thinkers';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
+import type { Mobj } from '@/doom/world/mobj';
+import type { ThinkerList } from '@/doom/world/thinkers';
 import type { Player, PspriteDef } from './playerSpawn';
 
-import { ANG90, ANG180 } from '../core/angle';
-import { FRACUNIT } from '../core/fixed';
-import { MF_JUSTATTACKED, STATES, StateNum, setMobjState } from '../world/mobj';
+import { ANG90, ANG180 } from '@/doom/core/angle';
+import { FRACUNIT } from '@/doom/core/fixed';
+import { MF_JUSTATTACKED, STATES, StateNum, setMobjState } from '@/doom/world/mobj';
 import { PowerType, PsprNum, WEAPON_INFO, pspriteActions, setPsprite } from './playerSpawn';
 
 // ── Range constants ──────────────────────────────────────────────────

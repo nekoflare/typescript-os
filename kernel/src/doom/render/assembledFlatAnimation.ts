@@ -32,8 +32,8 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import { VANILLA_FLAT_ANIMS } from '../ai/implement-animated-flats-and-textures';
-import type { VanillaAnimDef } from '../ai/implement-animated-flats-and-textures';
+import { VANILLA_FLAT_ANIMS } from '@/doom/ai/implement-animated-flats-and-textures';
+import type { VanillaAnimDef } from '@/doom/ai/implement-animated-flats-and-textures';
 
 import type { FlatNumberResolver } from './segRenderModel';
 

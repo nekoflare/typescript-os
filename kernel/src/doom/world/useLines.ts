@@ -11,7 +11,7 @@
  *
  * @example
  * ```ts
- * import { useLines } from "../src/world/useLines";
+ * import { useLines } from "@/doom/src/world/useLines";
  * useLines(playerMobj, mapData, {
  *   useSpecialLine: (idx, side, thing) => activateLine(idx, side, thing),
  *   noWaySound: (thing) => playSound(thing, sfx_noway),
@@ -19,13 +19,13 @@
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS, FRACUNIT, fixedMul } from '../core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine, FINEMASK } from '../core/trig';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT, fixedMul } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, finecosine, finesine, FINEMASK } from '@/doom/core/trig';
 
-import type { MapData } from '../map/mapSetup';
-import { pathTraverse, PT_ADDLINES } from '../map/intercepts';
-import type { Intercept, Divline } from '../map/intercepts';
+import type { MapData } from '@/doom/map/mapSetup';
+import { pathTraverse, PT_ADDLINES } from '@/doom/map/intercepts';
+import type { Intercept, Divline } from '@/doom/map/intercepts';
 
 import { lineOpening } from './checkPosition';
 import type { Mobj } from './mobj';

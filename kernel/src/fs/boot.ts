@@ -7,7 +7,7 @@ import { makeFileSystem } from "./driver";
 import type { BlockDevice, Options } from "./driver";
 import "./drivers";
 import { codeOf } from "./errors";
-import { IMAGE_FILES, PICTURES } from "../pictures";
+import { IMAGE_FILES, PICTURES } from "@/pictures";
 import { Frames } from "./frames";
 import type { Supply } from "./frames";
 import type { Device } from "./protocol";

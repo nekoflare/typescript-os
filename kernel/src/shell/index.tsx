@@ -3,19 +3,19 @@
 // (make test) it runs ./script on the virtual clock and returns, checking
 // every repaint.
 import { bootOption, gcStats, print, profileDump, profileStart } from "jsos:intrinsics";
-import { screen } from "../fb";
-import { autoScale, sameMode, setDisplayMode, setDisplayScale, usableScale, useDisplay } from "../display";
-import type { Mode } from "../display";
-import { onPowerButton } from "../hw/events";
-import { runEventLoop, setHost } from "../globals";
-import { machineHost } from "../input";
-import { render } from "../react-fb";
-import type { Problem, Root } from "../react-fb";
-import { findAccount } from "../accounts";
-import { waitFor } from "../hw/wait";
-import { endFiles, shutDown } from "../shutdown";
-import { logOff, logOn, onSession, useSession } from "../session";
-import { whenShutdown } from "../posix/service";
+import { screen } from "@/fb";
+import { autoScale, sameMode, setDisplayMode, setDisplayScale, usableScale, useDisplay } from "@/display";
+import type { Mode } from "@/display";
+import { onPowerButton } from "@/hw/events";
+import { runEventLoop, setHost } from "@/globals";
+import { machineHost } from "@/input";
+import { render } from "@/react-fb";
+import type { Problem, Root } from "@/react-fb";
+import { findAccount } from "@/accounts";
+import { waitFor } from "@/hw/wait";
+import { endFiles, shutDown } from "@/shutdown";
+import { logOff, logOn, onSession, useSession } from "@/session";
+import { whenShutdown } from "@/posix/service";
 import { startPrograms } from "./programs";
 import { CrashGuard } from "./crash";
 import { Shell } from "./desktop";
@@ -25,7 +25,7 @@ import { loadSettings, sessionTheme } from "./settings";
 import { log } from "./log";
 import { runScript } from "./script";
 import { recordFrame } from "./stats";
-import { addSpans, clock, report, span } from "../profile";
+import { addSpans, clock, report, span } from "@/profile";
 import { PALETTES } from "./theme";
 
 function describeProblem(p: Problem): string {

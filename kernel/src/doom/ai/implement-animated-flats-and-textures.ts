@@ -17,7 +17,7 @@
  *   Animation speed unit: 8 tics per frame.
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 export const VANILLA_ANIM_FRAME_DURATION_TICS = 8;
 
 export interface VanillaAnimDef {

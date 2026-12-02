@@ -9,16 +9,16 @@
  *
  * @example
  * ```ts
- * import { parseThings, MAPTHING_SIZE } from "../src/map/things";
+ * import { parseThings, MAPTHING_SIZE } from "@/doom/src/map/things";
  * const things = parseThings(bundle.things);
  * console.log(things.length);     // 138 for E1M1
  * console.log(things[0]!.type);   // 1 (player 1 start)
  * ```
  */
 
-import { BinaryReader } from '../core/binaryReader';
+import { BinaryReader } from '@/doom/core/binaryReader';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Size of a single mapthing_t entry in the WAD binary format (bytes). */
 export const MAPTHING_SIZE = 10;

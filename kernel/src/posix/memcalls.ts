@@ -9,7 +9,7 @@ import { fdFlags, fileOf, install, int, long, newFd, ulong } from "./calls";
 import * as E from "./errno";
 import { fail } from "./errno";
 import type { Kernel, Thread } from "./process";
-import { ZERO } from "../fs/devices";
+import { ZERO } from "@/fs/devices";
 import { FileNode, Node, sync } from "./nodes";
 import { MemoryFile, O_ACCMODE, O_CREAT, O_EXCL, O_TRUNC, R_OK, W_OK } from "./vfs";
 

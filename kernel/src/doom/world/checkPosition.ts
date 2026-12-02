@@ -7,24 +7,24 @@
  *
  * @example
  * ```ts
- * import { checkPosition, createBlockThingsGrid } from "../src/world/checkPosition";
+ * import { checkPosition, createBlockThingsGrid } from "@/doom/src/world/checkPosition";
  * const grid = createBlockThingsGrid(mapData.blockmap.columns, mapData.blockmap.rows);
  * const result = checkPosition(mobj, newX, newY, mapData, grid);
  * if (result.passed) { /* position is valid *\/ }
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import type { DoomRandom } from '../core/rng';
+import type { Fixed } from '@/doom/core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import { pointOnSegSide } from '../map/nodeTraversal';
-import { sectorIndexAt } from '../map/subsectorQuery';
-import type { Blockmap } from '../map/blockmap';
-import { MAPBLOCKSHIFT } from '../map/blockmap';
-import type { MapData } from '../map/mapSetup';
-import { MAXRADIUS } from '../map/mapSetup';
-import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP, ML_BLOCKING, ML_BLOCKMONSTERS, ST_HORIZONTAL, ST_NEGATIVE, ST_POSITIVE, ST_VERTICAL } from '../map/lineSectorGeometry';
-import { blockLinesIterator, incrementValidCount } from '../map/blockmapIter';
+import { pointOnSegSide } from '@/doom/map/nodeTraversal';
+import { sectorIndexAt } from '@/doom/map/subsectorQuery';
+import type { Blockmap } from '@/doom/map/blockmap';
+import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
+import type { MapData } from '@/doom/map/mapSetup';
+import { MAXRADIUS } from '@/doom/map/mapSetup';
+import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP, ML_BLOCKING, ML_BLOCKMONSTERS, ST_HORIZONTAL, ST_NEGATIVE, ST_POSITIVE, ST_VERTICAL } from '@/doom/map/lineSectorGeometry';
+import { blockLinesIterator, incrementValidCount } from '@/doom/map/blockmapIter';
 import type { Mobj } from './mobj';
 import { MF_MISSILE, MF_NOCLIP, MF_PICKUP, MF_SHOOTABLE, MF_SKULLFLY, MF_SOLID, MF_SPECIAL, MobjType, setMobjState } from './mobj';
 import type { ThinkerList } from './thinkers';

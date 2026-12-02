@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { memset } from "../../util/c_utils.js";
+import { memset } from "@/media/jsvpx/util/c_utils.js";
 
 
 

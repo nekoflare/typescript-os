@@ -78,17 +78,17 @@
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT, fixedMul } from '../core/fixed';
-import type { DoomRandom } from '../core/rng';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '../core/trig';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
+import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
 
-import { MF_AMBUSH, MF_MISSILE, MF_SHADOW, MF_SKULLFLY, MobjType, STATES, StateNum, setMobjState } from '../world/mobj';
-import type { Mobj } from '../world/mobj';
-import type { ThinkerList, ThinkerNode } from '../world/thinkers';
-import { mobjThinker } from '../world/mobj';
-import { approxDistance } from '../world/zMovement';
+import { MF_AMBUSH, MF_MISSILE, MF_SHADOW, MF_SKULLFLY, MobjType, STATES, StateNum, setMobjState } from '@/doom/world/mobj';
+import type { Mobj } from '@/doom/world/mobj';
+import type { ThinkerList, ThinkerNode } from '@/doom/world/thinkers';
+import { mobjThinker } from '@/doom/world/mobj';
+import { approxDistance } from '@/doom/world/zMovement';
 
 import { checkMeleeRange, checkSight } from './targeting';
 import type { TargetingContext } from './targeting';

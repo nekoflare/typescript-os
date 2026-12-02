@@ -10,17 +10,17 @@
 import { gcStats, machineInfo } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { bitmap } from "../../fb";
-import type { IconName } from "../../fb";
-import { Text, View } from "../../react-fb";
-import type { KeyEvent, Style } from "../../react-fb";
-import { bindDrivers, eachDevice, root, unbind } from "../../hw/device";
-import type { Device } from "../../hw/device";
-import type { Resource } from "../../hw/resource";
-import { deviceName, vendorName } from "../../hw/pci";
-import type { AppProps } from "../apps";
-import { useWM } from "../wm";
-import { clearInterval, setInterval } from "../../globals";
+import { bitmap } from "@/fb";
+import type { IconName } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, Style } from "@/react-fb";
+import { bindDrivers, eachDevice, root, unbind } from "@/hw/device";
+import type { Device } from "@/hw/device";
+import type { Resource } from "@/hw/resource";
+import { deviceName, vendorName } from "@/hw/pci";
+import type { AppProps } from "@/shell/apps";
+import { useWM } from "@/shell/wm";
+import { clearInterval, setInterval } from "@/globals";
 import { BLACK, CheckBox, Dialog, Etched, FACE, FONT, Group, MessageBox, NAVY, Pixels, PushButton, Radio, SHADOW, ScrollBar, TabControl, WHITE } from "./paint/widgets";
 import type { MessageSpec } from "./paint/widgets";
 

@@ -25,9 +25,9 @@
  * Pure arithmetic; no Win32 or runtime dependencies.
  */
 
-import { type Fixed } from '../core/fixed';
-import { ANG90, ANG180, type Angle } from '../core/angle';
-import { ANGLETOFINESHIFT } from '../core/trig';
+import { type Fixed } from '@/doom/core/fixed';
+import { ANG90, ANG180, type Angle } from '@/doom/core/angle';
+import { ANGLETOFINESHIFT } from '@/doom/core/trig';
 
 import { rPointToAngle } from './wallScaleMath';
 

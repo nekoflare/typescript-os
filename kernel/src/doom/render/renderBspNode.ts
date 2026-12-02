@@ -37,10 +37,10 @@
  * callbacks (in exact vanilla order) and whatever they mutate.
  */
 
-import type { Fixed } from '../core/fixed';
-import { NF_SUBSECTOR } from '../map/bspStructs';
-import type { MapNode } from '../map/bspStructs';
-import { pointOnSide } from '../map/nodeTraversal';
+import type { Fixed } from '@/doom/core/fixed';
+import { NF_SUBSECTOR } from '@/doom/map/bspStructs';
+import type { MapNode } from '@/doom/map/bspStructs';
+import { pointOnSide } from '@/doom/map/nodeTraversal';
 
 import type { CheckBBoxView } from './checkBBox';
 import { rCheckBBox } from './checkBBox';

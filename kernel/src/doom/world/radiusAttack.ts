@@ -8,7 +8,7 @@
  *
  * @example
  * ```ts
- * import { radiusAttack } from "../src/world/radiusAttack";
+ * import { radiusAttack } from "@/doom/src/world/radiusAttack";
  * radiusAttack(missile, missile.target!, 128, mapData.blockmap, blocklinks, {
  *   checkSight: (a, b) => checkSight(a, b, mapData),
  *   damageMobj: (target, inflictor, source, dmg) => damageMobj(target, inflictor, source, dmg),
@@ -16,11 +16,11 @@
  * ```
  */
 
-import { FRACBITS } from '../core/fixed';
+import { FRACBITS } from '@/doom/core/fixed';
 
-import { MAPBLOCKSHIFT } from '../map/blockmap';
-import type { Blockmap } from '../map/blockmap';
-import { MAXRADIUS } from '../map/mapSetup';
+import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
+import type { Blockmap } from '@/doom/map/blockmap';
+import { MAXRADIUS } from '@/doom/map/mapSetup';
 
 import type { BlockThingsGrid, DamageMobjFunction } from './checkPosition';
 import { blockThingsIterator } from './checkPosition';

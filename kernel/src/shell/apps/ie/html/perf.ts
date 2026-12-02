@@ -2,7 +2,7 @@
 // loaded, each layout and each slow paint, with what took the time in it
 // (spans timed with the TSC, and counts). Off with PERF = false.
 import { timeNow } from "jsos:intrinsics";
-import { log } from "../../../log";
+import { log } from "@/shell/log";
 
 export const PERF = true;
 

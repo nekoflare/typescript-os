@@ -35,7 +35,7 @@ import { requestIrq } from "./irq";
 import type { Line } from "./irq";
 import { COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, COMMAND_IO, COMMAND_MEMORY, pciBar, pciCommand } from "./pci";
 import type { PciFunction } from "./pci";
-import type { UsbLink } from "../usb/core";
+import type { UsbLink } from "@/usb/core";
 import { describeResource } from "./resource";
 import { waitFor } from "./wait";
 import type { Irq, Resource } from "./resource";

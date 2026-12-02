@@ -86,8 +86,8 @@
  *
  * @example
  * ```ts
- * import { ANGLETOSKYSHIFT, SKY_TEXTURE_MID, renderSkyVisplane } from "../src/render/sky";
- * import { prepareWallTexture } from "../src/render/wallColumns";
+ * import { ANGLETOSKYSHIFT, SKY_TEXTURE_MID, renderSkyVisplane } from "@/doom/src/render/sky";
+ * import { prepareWallTexture } from "@/doom/src/render/wallColumns";
  *
  * const skyTexture = prepareWallTexture("SKY1", 256, 128, placements);
  * renderSkyVisplane(plane, {
@@ -103,7 +103,7 @@
  * ```
  */
 
-import { FRACUNIT } from '../core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
 import { rDrawColumn } from './drawPrimitives';
 import { SCREENHEIGHT, SCREENWIDTH } from './projection';
 import type { Visplane } from './renderLimits';

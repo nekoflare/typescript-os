@@ -22,13 +22,13 @@
  * Pure WAD parsing; no Win32 or runtime dependencies.
  */
 
-import { buildFlatCache } from '../assets/build-flat-cache';
-import type { DirectoryEntry } from '../wad/directory';
+import { buildFlatCache } from '@/doom/assets/build-flat-cache';
+import type { DirectoryEntry } from '@/doom/wad/directory';
 
 import type { FlatSourceResolver } from './regularPlaneDrawer';
 import type { FlatNumberResolver } from './segRenderModel';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** The flat-number resolver + flat-source resolver for one IWAD. */
 export interface AssembledFlatCatalog {

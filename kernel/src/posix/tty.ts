@@ -6,8 +6,8 @@ import { EAGAIN, EEXIST, EINVAL, EIO, ENOTTY, ENXIO, EPERM, SysError, fail } fro
 import { ByteQueue } from "./pipe";
 import type { Kernel, Process, Session, Thread } from "./process";
 import { SIG } from "./signals";
-import { MASTER, PTS, TTY_GROUP, device } from "../fs/devices";
-import { ROOT } from "../fs/vnode";
+import { MASTER, PTS, TTY_GROUP, device } from "@/fs/devices";
+import { ROOT } from "@/fs/vnode";
 import type { Node } from "./nodes";
 import { LocalInode, O_NOCTTY, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFCHR, WaitQueue } from "./vfs";
 import type { Inode } from "./vfs";

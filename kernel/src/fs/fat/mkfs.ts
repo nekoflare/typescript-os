@@ -1,7 +1,7 @@
 // Making a FAT file system (mkfs.fat): FAT12, 16 or 32 over a whole disk
 // or partition, laid out as Microsoft's specification works it out (two
 // FATs; FAT32 with FSInfo at sector 1 and the boot sector's backup at 6).
-import type { Disk } from "../../block/disk";
+import type { Disk } from "@/block/disk";
 import { ATTR_VOLUME, ENTRY, newSerial, put16, put32, toFat } from "./layout";
 import type { FatKind } from "./layout";
 import { wallClock } from "jsos:intrinsics";

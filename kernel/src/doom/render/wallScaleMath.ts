@@ -28,11 +28,11 @@
  * ```
  */
 
-import { FRACUNIT, fixedDiv, fixedMul } from '../core/fixed';
-import { ANGLETOFINESHIFT, DBITS, finesine, slopeDiv, tantoangle } from '../core/trig';
+import { FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, DBITS, finesine, slopeDiv, tantoangle } from '@/doom/core/trig';
 
-import type { Angle } from '../core/angle';
-import { ANG90, ANG180, ANG270 } from '../core/angle';
+import type { Angle } from '@/doom/core/angle';
+import { ANG90, ANG180, ANG270 } from '@/doom/core/angle';
 
 /** Maximum `R_ScaleFromGlobalAngle` scale (`64 * FRACUNIT`). */
 export const WALL_SCALE_MAX = 64 * FRACUNIT;

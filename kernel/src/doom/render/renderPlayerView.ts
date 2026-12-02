@@ -58,7 +58,7 @@
  * visplane pool, exactly as vanilla mutates its globals.
  */
 
-import type { Angle } from '../core/angle';
+import type { Angle } from '@/doom/core/angle';
 import type { CheckBBoxView } from './checkBBox';
 import { drawPlanes } from './drawPlanes';
 import type { VisplaneRenderer } from './drawPlanes';
@@ -72,7 +72,7 @@ import type { ClipState } from './solidSegs';
 import { clearPlanes } from './visplanes';
 import type { VisplanePool } from './visplanes';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Injectable BSP-walk / plane-flush (default to the committed pieces). */
 export interface RenderPlayerViewHooks {

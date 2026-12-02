@@ -7,22 +7,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { wallClock } from "jsos:intrinsics";
-import { font, lineHeight, textWidth } from "../../fb";
-import { Text, View } from "../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../react-fb";
-import { clearInterval, setInterval } from "../../globals";
-import type { AppProps } from "../apps";
-import { civil } from "../clock";
-import { log } from "../log";
-import { useWM } from "../wm";
+import { font, lineHeight, textWidth } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { clearInterval, setInterval } from "@/globals";
+import type { AppProps } from "@/shell/apps";
+import { civil } from "@/shell/clock";
+import { log } from "@/shell/log";
+import { useWM } from "@/shell/wm";
 import { paintCursor } from "./paint/art";
-import { FsError, basename, dirname } from "../../fs/client";
-import { sessionFiles } from "../../session";
-import { ALL_FILES, FileDialog, homeFolder } from "../file-dialog";
-import { TEXT_ENDINGS } from "../filetypes";
+import { FsError, basename, dirname } from "@/fs/client";
+import { sessionFiles } from "@/session";
+import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
+import { TEXT_ENDINGS } from "@/shell/filetypes";
 import { BLACK, CheckBox, Dialog, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, Mnemonic, NAVY, PushButton, Radio, ScrollBar, SHADOW, TextField, WHITE, accessKey } from "./paint/widgets";
 import type { Menu, MessageSpec } from "./paint/widgets";
-import { ARCH_NAME } from "../../archname";
+import { ARCH_NAME } from "@/archname";
 
 /** The clipboard, shared by every Notepad window. */
 let clipboard: string | null = null;

@@ -5,9 +5,9 @@
 // trash-cli) share it. Only what's on the filesystem the home is on goes
 // there; what's on another is deleted for good (the desktop asks first).
 import { useEffect, useState } from "react";
-import { FsError, basename, dirname, join } from "../fs/client";
-import type { Entry } from "../fs/client";
-import { currentUser, sessionFiles } from "../session";
+import { FsError, basename, dirname, join } from "@/fs/client";
+import type { Entry } from "@/fs/client";
+import { currentUser, sessionFiles } from "@/session";
 
 /** The home trash (null: nobody's logged on). */
 export function binFolder(): string | null {

@@ -2,15 +2,15 @@
 // opt/jsos/script): it uses the desktop through the same input path as the
 // keyboard and mouse, finding things by testID, on the virtual clock, and
 // logs what it sees, so the serial output shows the shell works.
-import { allDevices, root } from "../hw/device";
-import { allDisks } from "../block/disk";
-import { setTimeout } from "../globals";
-import { keyInfo } from "../input";
-import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "../react-fb";
+import { allDevices, root } from "@/hw/device";
+import { allDisks } from "@/block/disk";
+import { setTimeout } from "@/globals";
+import { keyInfo } from "@/input";
+import { dispatchKey, dispatchPointer, findByTestId, textByTestId } from "@/react-fb";
 import { APPS } from "./apps";
 import { log } from "./log";
 import { blockerOf, isShown, wmReducer } from "./wm";
-import { defaultMixer, systemSession } from "../aud/mixer";
+import { defaultMixer, systemSession } from "@/aud/mixer";
 import type { WMAction, WMState } from "./wm";
 
 const APP_IDS = APPS.map((a) => a.id);

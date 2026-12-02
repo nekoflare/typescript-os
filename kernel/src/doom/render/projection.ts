@@ -29,14 +29,14 @@
  *
  * @example
  * ```ts
- * import { computeViewport, DetailMode } from "../src/render/projection";
+ * import { computeViewport, DetailMode } from "@/doom/src/render/projection";
  * const view = computeViewport(11, DetailMode.high);
  * // view.viewWidth === 320, view.viewHeight === 200, view.centerX === 160
  * ```
  */
 
-import { FRACBITS } from '../core/fixed';
-import { SCREENHEIGHT, SCREENWIDTH } from '../host/windowPolicy';
+import { FRACBITS } from '@/doom/core/fixed';
+import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
 
 export { SCREENHEIGHT, SCREENWIDTH };
 
@@ -153,7 +153,7 @@ export interface Viewport {
  *
  * @example
  * ```ts
- * import { computeViewport, DetailMode } from "../src/render/projection";
+ * import { computeViewport, DetailMode } from "@/doom/src/render/projection";
  * const view = computeViewport(9, DetailMode.high);
  * // view.scaledViewWidth === 288, view.viewHeight === 144
  * // view.centerX === 144, view.centerY === 72

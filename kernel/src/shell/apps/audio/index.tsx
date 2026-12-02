@@ -4,18 +4,18 @@
 // the buttons. File > Open URL takes a station's address: its stream, or
 // the playlist (M3U, PLS, HLS) that says where that is.
 import { useEffect, useMemo, useState } from "react";
-import { Text, View } from "../../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../../react-fb";
-import type { AppProps } from "../../apps";
-import { useAudioSession } from "../../agent-app";
-import { ALL_FILES, FileDialog, homeFolder } from "../../file-dialog";
-import { SOUND_ENDINGS } from "../../filetypes";
-import { FormView, TextInput, useForm } from "../../form";
-import { useColors } from "../../theme";
-import { Button } from "../../ui";
-import { useWM } from "../../wm";
-import { Dialog, FONT, MenuBar, MenuPopup, Mnemonic, PushButton } from "../paint/widgets";
-import type { Menu } from "../paint/widgets";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import type { AppProps } from "@/shell/apps";
+import { useAudioSession } from "@/shell/agent-app";
+import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
+import { SOUND_ENDINGS } from "@/shell/filetypes";
+import { FormView, TextInput, useForm } from "@/shell/form";
+import { useColors } from "@/shell/theme";
+import { Button } from "@/shell/ui";
+import { useWM } from "@/shell/wm";
+import { Dialog, FONT, MenuBar, MenuPopup, Mnemonic, PushButton } from "@/shell/apps/paint/widgets";
+import type { Menu } from "@/shell/apps/paint/widgets";
 import { Player } from "./player";
 import type { Phase } from "./player";
 

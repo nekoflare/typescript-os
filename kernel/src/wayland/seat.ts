@@ -1,11 +1,11 @@
 // The seat: the pointer and the keyboard, which are the desktop's. It says
 // where the pointer is over which window, and which window has the keyboard;
 // which surface that is, and what its client hears of it, is decided here.
-import type { Cursor } from "../fb";
-import type { KeyInfo } from "../react-fb";
-import type { OpenFile } from "../posix/vfs";
-import { REPEAT_DELAY, REPEAT_EVERY, US } from "../keyboard";
-import type { Layout } from "../keyboard";
+import type { Cursor } from "@/fb";
+import type { KeyInfo } from "@/react-fb";
+import type { OpenFile } from "@/posix/vfs";
+import { REPEAT_DELAY, REPEAT_EVERY, US } from "@/keyboard";
+import type { Layout } from "@/keyboard";
 import { BUTTONS, KEYS, MODS, keymap } from "./keymap";
 import type { wl_keyboard, wl_pointer, wl_seat, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1 } from "./protocols";
 import { wl_keyboard as keyboardType, wl_pointer as pointerType, wl_touch as touchType, wp_cursor_shape_device_v1 as shapeDeviceType } from "./protocols";

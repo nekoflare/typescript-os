@@ -18,23 +18,23 @@
  *
  * @example
  * ```ts
- * import { setProjectileContext, wireProjectileActions } from "../src/player/projectiles";
+ * import { setProjectileContext, wireProjectileActions } from "@/doom/src/player/projectiles";
  * setProjectileContext({ rng, thinkerList, spawnMobj, tryMove, aimLineAttack, damageMobj, startSound });
  * wireProjectileActions();
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import type { DoomRandom } from '../core/rng';
-import type { Mobj } from '../world/mobj';
-import type { ThinkerList } from '../world/thinkers';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
+import type { Mobj } from '@/doom/world/mobj';
+import type { ThinkerList } from '@/doom/world/thinkers';
 import type { Player, PspriteDef } from './playerSpawn';
 
-import { ANG90 } from '../core/angle';
-import { fixedMul, FRACUNIT } from '../core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '../core/trig';
-import { MF_MISSILE, MobjType, STATES, StateNum, setMobjState } from '../world/mobj';
+import { ANG90 } from '@/doom/core/angle';
+import { fixedMul, FRACUNIT } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
+import { MF_MISSILE, MobjType, STATES, StateNum, setMobjState } from '@/doom/world/mobj';
 import { PsprNum, WEAPON_INFO, pspriteActions, setPsprite } from './playerSpawn';
 import { BFG_CELLS_PER_SHOT } from './weapons';
 

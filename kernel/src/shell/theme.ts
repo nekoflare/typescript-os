@@ -10,7 +10,7 @@
 // re-renders whatever uses them, memoized or not. Chrome that differs in
 // shape (windows, the taskbar, the start menu, buttons) asks useClassic().
 import { createContext, useContext } from "react";
-import type { Surface } from "../fb";
+import type { Surface } from "@/fb";
 
 export type Look = "classic" | "original" | "modern";
 

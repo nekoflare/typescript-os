@@ -8,11 +8,11 @@
 // no X.509 yet).
 import { parse } from "parse5";
 import type { DefaultTreeAdapterTypes } from "parse5";
-import { decodeImage } from "../../../../image";
-import type { Surface } from "../../../../fb";
-import { formatUrl, get, parseUrl, request, resolveUrl } from "../../../../net/http";
-import type { Header, HttpResponse, RequestOptions } from "../../../../net/http";
-import type { TcpSocket } from "../../../../net/socket";
+import { decodeImage } from "@/image";
+import type { Surface } from "@/fb";
+import { formatUrl, get, parseUrl, request, resolveUrl } from "@/net/http";
+import type { Header, HttpResponse, RequestOptions } from "@/net/http";
+import type { TcpSocket } from "@/net/socket";
 import { StyleSheets, mediaMatches } from "./css";
 import { textOf } from "./layout";
 import { note, now, round } from "./perf";

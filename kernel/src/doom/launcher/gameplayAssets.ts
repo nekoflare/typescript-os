@@ -1,13 +1,13 @@
-import { parseColormap } from '../assets/colormap';
-import { buildFlatCatalog } from '../assets/flats';
-import { buildPatchCatalog } from '../assets/patchCatalog';
-import { parsePnames } from '../assets/pnames';
-import { parseTextureLump } from '../assets/texture1';
-import { decodePatch } from '../render/patchDraw';
-import type { DirectoryEntry } from '../wad/directory';
-import { LumpLookup } from '../wad/lumpLookup';
+import { parseColormap } from '@/doom/assets/colormap';
+import { buildFlatCatalog } from '@/doom/assets/flats';
+import { buildPatchCatalog } from '@/doom/assets/patchCatalog';
+import { parsePnames } from '@/doom/assets/pnames';
+import { parseTextureLump } from '@/doom/assets/texture1';
+import { decodePatch } from '@/doom/render/patchDraw';
+import type { DirectoryEntry } from '@/doom/wad/directory';
+import { LumpLookup } from '@/doom/wad/lumpLookup';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 const EMPTY_TEXTURE_NAME = '-';
 

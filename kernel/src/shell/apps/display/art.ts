@@ -3,8 +3,8 @@
 // 112 at 16, 17), the desktop area slider's thumb (pointing down at its
 // ticks), the spin buttons' arrows and the color palette's sample bar.
 import { fbPalette } from "jsos:intrinsics";
-import { bitmap } from "../../../fb";
-import type { Surface } from "../../../fb";
+import { bitmap } from "@/fb";
+import type { Surface } from "@/fb";
 
 const FACE = 0xc0c0c0;
 const WHITE = 0xffffff;

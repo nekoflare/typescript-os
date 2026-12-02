@@ -11,7 +11,8 @@
     "removeComments": true,
     "sourceMap": true,
     "rootDir": "src",
-    "outDir": "build/js"
+    "outDir": "build/js",
+    "paths": { "@/*": ["./src/*"] }
   },
   "include": ["src"]
 }

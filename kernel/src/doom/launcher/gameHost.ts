@@ -33,21 +33,21 @@
 
 import type { LauncherResources } from './session';
 import type { GameRuntime, GameAudioBridge } from './gameRuntime';
-import type { MenuState } from '../ui/menus';
-import type { FinaleState } from '../ui/finale';
-import type { IntermissionPlayerResult, IntermissionRound, IntermissionState } from '../ui/intermission';
+import type { MenuState } from '@/doom/ui/menus';
+import type { FinaleState } from '@/doom/ui/finale';
+import type { IntermissionPlayerResult, IntermissionRound, IntermissionState } from '@/doom/ui/intermission';
 
-import { ANGLE_TURN, BT_ATTACK, BT_CHANGE, BT_USE, BT_WEAPONSHIFT, FORWARD_MOVE, SIDE_MOVE, packTicCommand } from '../input/ticcmd';
-import { KEY_ESCAPE } from '../input/keyboard';
-import { PlayerState } from '../player/playerSpawn';
-import { MenuKind, createMenuState, handleMenuKey, openMenu, tickMenu } from '../ui/menus';
-import { createFinaleState, startFinale, tickFinale } from '../ui/finale';
-import { beginIntermission, createIntermissionState, tickIntermission } from '../ui/intermission';
-import { SCREENHEIGHT, SCREENWIDTH } from '../host/windowPolicy';
+import { ANGLE_TURN, BT_ATTACK, BT_CHANGE, BT_USE, BT_WEAPONSHIFT, FORWARD_MOVE, SIDE_MOVE, packTicCommand } from '@/doom/input/ticcmd';
+import { KEY_ESCAPE } from '@/doom/input/keyboard';
+import { PlayerState } from '@/doom/player/playerSpawn';
+import { MenuKind, createMenuState, handleMenuKey, openMenu, tickMenu } from '@/doom/ui/menus';
+import { createFinaleState, startFinale, tickFinale } from '@/doom/ui/finale';
+import { beginIntermission, createIntermissionState, tickIntermission } from '@/doom/ui/intermission';
+import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
 import { createGameRuntime, renderGame, resetGameRuntimeGlobals, tickGame } from './gameRuntime';
 import { FrontEndCompositor } from './gameFrontEndCompositor';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * Audio surface the host drives for the front-end (title/menu).  The

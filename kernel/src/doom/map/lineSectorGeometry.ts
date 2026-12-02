@@ -8,7 +8,7 @@
  *
  * @example
  * ```ts
- * import { parseVertexes, parseLinedefs, parseSidedefs, parseSectors } from "../src/map/lineSectorGeometry";
+ * import { parseVertexes, parseLinedefs, parseSidedefs, parseSectors } from "@/doom/src/map/lineSectorGeometry";
  * const vertexes = parseVertexes(bundle.vertexes);
  * const sectors = parseSectors(bundle.sectors);
  * const sidedefs = parseSidedefs(bundle.sidedefs);
@@ -16,11 +16,11 @@
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS } from '../core/fixed';
-import { BinaryReader } from '../core/binaryReader';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS } from '@/doom/core/fixed';
+import { BinaryReader } from '@/doom/core/binaryReader';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Struct sizes ──────────────────────────────────────────────────────
 

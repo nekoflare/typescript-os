@@ -1,6 +1,6 @@
 // The block layer (disk.ts, cache.ts, partition.ts): started before the
 // drivers that add disks.
-import { onPowerDown } from "../hw/power";
+import { onPowerDown } from "@/hw/power";
 import { anyDirty, syncAll } from "./cache";
 import { allDisks } from "./disk";
 import { startPartitions } from "./partition";

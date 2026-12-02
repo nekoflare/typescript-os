@@ -38,15 +38,15 @@
  */
 
 import type { LauncherResources } from './session';
-import type { DecodedPatch } from '../render/patchDraw';
-import type { FinaleState } from '../ui/finale';
-import type { IntermissionState } from '../ui/intermission';
+import type { DecodedPatch } from '@/doom/render/patchDraw';
+import type { FinaleState } from '@/doom/ui/finale';
+import type { IntermissionState } from '@/doom/ui/intermission';
 
-import { SCREENHEIGHT, SCREENWIDTH } from '../host/windowPolicy';
-import { decodePatch, drawPatch } from '../render/patchDraw';
-import { getVisibleCharacterCount } from '../ui/finale';
-import { TICRATE } from '../ui/intermission';
-import { LumpLookup } from '../wad/lumpLookup';
+import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
+import { decodePatch, drawPatch } from '@/doom/render/patchDraw';
+import { getVisibleCharacterCount } from '@/doom/ui/finale';
+import { TICRATE } from '@/doom/ui/intermission';
+import { LumpLookup } from '@/doom/wad/lumpLookup';
 
 // ── wi_stuff.c load-bearing screen constants ───────────────────────
 

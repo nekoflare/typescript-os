@@ -36,30 +36,30 @@
  *
  * @example
  * ```ts
- * import { chase, DirType } from "../src/ai/chase";
+ * import { chase, DirType } from "@/doom/src/ai/chase";
  * actor.movedir = DirType.EAST;
  * chase(actor, chaseContext);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT } from '../core/fixed';
-import type { Angle } from '../core/angle';
-import type { DoomRandom } from '../core/rng';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
+import type { Angle } from '@/doom/core/angle';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import type { MapData } from '../map/mapSetup';
+import type { MapData } from '@/doom/map/mapSetup';
 
-import type { Mobj } from '../world/mobj';
-import { MF_FLOAT, MF_INFLOAT, MF_JUSTATTACKED, MF_SHOOTABLE, setMobjState } from '../world/mobj';
-import type { BlockThingsGrid } from '../world/checkPosition';
-import type { TryMoveCallbacks } from '../world/tryMove';
-import { tryMove } from '../world/tryMove';
-import type { ThinkerList } from '../world/thinkers';
+import type { Mobj } from '@/doom/world/mobj';
+import { MF_FLOAT, MF_INFLOAT, MF_JUSTATTACKED, MF_SHOOTABLE, setMobjState } from '@/doom/world/mobj';
+import type { BlockThingsGrid } from '@/doom/world/checkPosition';
+import type { TryMoveCallbacks } from '@/doom/world/tryMove';
+import { tryMove } from '@/doom/world/tryMove';
+import type { ThinkerList } from '@/doom/world/thinkers';
 
 import { checkMeleeRange, checkMissileRange, checkSight, lookForPlayers } from './targeting';
 import type { PlayerLike, TargetingContext } from './targeting';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Direction constants ──────────────────────────────────────────────
 

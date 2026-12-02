@@ -2,7 +2,7 @@
 // what Linux's vfat does where the two differ: the boot sector (BPB),
 // directory entries (8.3 and VFAT long names), names and times.
 import { wallClock } from "jsos:intrinsics";
-import { civil } from "../../shell/clock";
+import { civil } from "@/shell/clock";
 
 export type FatKind = 12 | 16 | 32;
 

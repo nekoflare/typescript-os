@@ -10,8 +10,8 @@
 // after every two seconds; one that changed takes the disk away, and what's in
 // now makes another. A medium is ejected (PREVENT ALLOW MEDIUM REMOVAL, then
 // START STOP UNIT), and a disk spun down before the power goes.
-import type { Device } from "../hw/device";
-import { sleep } from "../hw/wait";
+import type { Device } from "@/hw/device";
+import { sleep } from "@/hw/wait";
 import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "./disk";
 import type { Disk } from "./disk";
 

@@ -1,7 +1,7 @@
 // The keyboard, as clients see it: evdev's key codes, and the desktop's layout
 // (../keyboard.ts) as an XKB keymap, which they're sent again when it changes.
-import { NUMPAD_NAV, capital } from "../keyboard";
-import type { Layout, Level } from "../keyboard";
+import { NUMPAD_NAV, capital } from "@/keyboard";
+import type { Layout, Level } from "@/keyboard";
 
 /** evdev's codes of the keys, by KeyboardEvent.code. */
 export const KEYS: Record<string, number> = {

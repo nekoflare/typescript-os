@@ -30,13 +30,13 @@
  * ```
  */
 
-import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '../core/fixed';
-import { ANGLETOFINESHIFT, FINEANGLES, finecosine, finetangent } from '../core/trig';
+import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, FINEANGLES, finecosine, finetangent } from '@/doom/core/trig';
 
 import type { Viewport } from './projection';
 import { FIELDOFVIEW, LIGHTLEVELS, LIGHTSCALESHIFT, LIGHTZSHIFT, MAXLIGHTSCALE, MAXLIGHTZ, NUMCOLORMAPS, SCREENWIDTH } from './projection';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** 90 degrees as a 32-bit BAM angle (r_main.h `ANG90`). */
 const ANG90 = 0x4000_0000;

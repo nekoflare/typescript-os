@@ -2,9 +2,9 @@
 // SP2's browseui.dll, shdocvw.dll, shdoclc.dll, iexplore.exe and
 // inetcpl.cpl), cut into the pieces the browser draws, and the disabled
 // buttons comctl32 would make of them.
-import { loadImage } from "../../../image";
-import { bitmap } from "../../../fb";
-import type { Cursor, Surface } from "../../../fb";
+import { loadImage } from "@/image";
+import { bitmap } from "@/fb";
+import type { Cursor, Surface } from "@/fb";
 
 const FACE = 0xc0c0c0;
 const WHITE = 0xffffff;

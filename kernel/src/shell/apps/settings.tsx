@@ -3,13 +3,13 @@
 // 24 hours), and the keyboard layouts that are one's own (which Meta+Space
 // and the taskbar's indicator go between), through the system store. The
 // page scrolls when the window is too short for it.
-import { Text, View } from "../../react-fb";
-import type { AppProps } from "../apps";
-import { log } from "../log";
-import { useSystem } from "../../store";
-import { accentsFor, themeFor, useTheme, wallpapersFor, useColors } from "../theme";
-import type { Look } from "../theme";
-import { Button, Heading, ScrollView } from "../ui";
+import { Text, View } from "@/react-fb";
+import type { AppProps } from "@/shell/apps";
+import { log } from "@/shell/log";
+import { useSystem } from "@/store";
+import { accentsFor, themeFor, useTheme, wallpapersFor, useColors } from "@/shell/theme";
+import type { Look } from "@/shell/theme";
+import { Button, Heading, ScrollView } from "@/shell/ui";
 
 const LOOKS: { look: Look; label: string }[] = [
   { look: "classic", label: "Classic" },

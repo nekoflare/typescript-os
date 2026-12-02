@@ -1,11 +1,11 @@
 // Small building blocks for the shell's UI.
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Text, View } from "../react-fb";
-import type { PointerEvent, Props, Style } from "../react-fb";
-import { clearTimeout, setTimeout } from "../globals";
-import type { IconName, Surface } from "../fb";
-import { fitSurface } from "../scale";
+import { Text, View } from "@/react-fb";
+import type { PointerEvent, Props, Style } from "@/react-fb";
+import { clearTimeout, setTimeout } from "@/globals";
+import type { IconName, Surface } from "@/fb";
+import { fitSurface } from "@/scale";
 import { mix, useClassic, useColors, useTheme } from "./theme";
 import type { Palette } from "./theme";
 

@@ -7,8 +7,8 @@
  *
  * @example
  * ```ts
- * import { parseWadHeader } from "../src/wad/header";
- * import { parseWadDirectory } from "../src/wad/directory";
+ * import { parseWadHeader } from "@/doom/src/wad/header";
+ * import { parseWadDirectory } from "@/doom/src/wad/directory";
  * const header = parseWadHeader(buffer);
  * const directory = parseWadDirectory(buffer, header);
  * console.log(directory[0].name); // "PLAYPAL"
@@ -17,7 +17,7 @@
 
 import type { WadHeader } from './header';
 
-import { ascii, freeze, readI32 } from '../jsos';
+import { ascii, freeze, readI32 } from '@/doom/jsos';
 
 /** A single lump entry from the WAD directory. */
 export interface DirectoryEntry {

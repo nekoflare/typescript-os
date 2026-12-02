@@ -1,6 +1,6 @@
 // `fixed-clock`: a clock that always runs at `clock-frequency` (a crystal,
 // an oscillator, QEMU virt's apb-pclk).
-import type { Device, Driver, DriverInstance } from "../device";
+import type { Device, Driver, DriverInstance } from "@/hw/device";
 import { provide } from "./dt";
 import { fmtHz } from "./model";
 import { power } from "./pwr";

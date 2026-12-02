@@ -1,18 +1,18 @@
 // @ts-nocheck
-import { vp8_loop_filter_row_simple, vp8_loop_filter_row_normal } from "../common/vp8_loopfilter.js";
+import { vp8_loop_filter_row_simple, vp8_loop_filter_row_normal } from "@/media/jsvpx/vp8/common/vp8_loopfilter.js";
 import { decode_mb_tokens, vp8_reset_mb_tokens_context } from "./detokenize.js";
-import { vpx_read, vpx_read_bit } from "../../vpx_dsp/bitreader.js";
-import { vp8_default_mv_context } from "../common/entropymv.js";
-import { vp8_default_coef_probs } from "../common/entropy.js";
-import { vp8_dc_quant, vp8_dc2quant, vp8_dc_uv_quant, vp8_ac_yquant, vp8_ac2quant, vp8_ac_uv_quant } from "../common/quant_common.js";
-import { vp8_build_inter_predictors_mb } from "../common/reconinter.js";
-import { predict_intra_chroma, predict_intra_luma } from "../common/reconintra.js";
+import { vpx_read, vpx_read_bit } from "@/media/jsvpx/vpx_dsp/bitreader.js";
+import { vp8_default_mv_context } from "@/media/jsvpx/vp8/common/entropymv.js";
+import { vp8_default_coef_probs } from "@/media/jsvpx/vp8/common/entropy.js";
+import { vp8_dc_quant, vp8_dc2quant, vp8_dc_uv_quant, vp8_ac_yquant, vp8_ac2quant, vp8_ac_uv_quant } from "@/media/jsvpx/vp8/common/quant_common.js";
+import { vp8_build_inter_predictors_mb } from "@/media/jsvpx/vp8/common/reconinter.js";
+import { predict_intra_chroma, predict_intra_luma } from "@/media/jsvpx/vp8/common/reconintra.js";
 import { vp8dx_start_decode } from "./dboolhuff.js";
 import { vp8_decode_mode_mvs } from "./decodemv.js";
-import { vp8_init_mbmode_probs } from "../common/entropymode.js";
-import { vpx_img_set_rect, img_alloc_helper } from "../../vpx/vpx_image.js";
-import { vp8_sub_pel_filters, vp8_bilinear_filters } from "../common/filter.js";
-import { copy_entropy_values, memset } from "../../util/c_utils.js";
+import { vp8_init_mbmode_probs } from "@/media/jsvpx/vp8/common/entropymode.js";
+import { vpx_img_set_rect, img_alloc_helper } from "@/media/jsvpx/vpx/vpx_image.js";
+import { vp8_sub_pel_filters, vp8_bilinear_filters } from "@/media/jsvpx/vp8/common/filter.js";
+import { copy_entropy_values, memset } from "@/media/jsvpx/util/c_utils.js";
 
 
 

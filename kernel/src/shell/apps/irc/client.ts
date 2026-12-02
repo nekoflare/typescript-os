@@ -5,13 +5,13 @@
 // identifiers ($1, $$?="prompt", #, $nick...), aliases, popups, remote
 // events, users, variables and timers.
 import { print } from "jsos:intrinsics";
-import { formatIp } from "../../../net/addr";
-import { lookup } from "../../../net/dns";
-import { TcpServer, TcpSocket } from "../../../net/socket";
-import { NetError } from "../../../net/stack";
-import { clearInterval, clearTimeout, queueMicrotask, setInterval, setTimeout } from "../../../globals";
-import { FsError, join } from "../../../fs/client";
-import { currentUser, sessionFiles } from "../../../session";
+import { formatIp } from "@/net/addr";
+import { lookup } from "@/net/dns";
+import { TcpServer, TcpSocket } from "@/net/socket";
+import { NetError } from "@/net/stack";
+import { clearInterval, clearTimeout, queueMicrotask, setInterval, setTimeout } from "@/globals";
+import { FsError, join } from "@/fs/client";
+import { currentUser, sessionFiles } from "@/session";
 import { CTCP, ctcpOf, ctime, decodeLine, dmy, duration, encodeLine, hhmm, hhmmss, isChannel, lc, parseLine, sameName, splitModes, strip, wildcard } from "./protocol";
 import type { Message, Run } from "./protocol";
 import { portsOf, saveSettings } from "./settings";

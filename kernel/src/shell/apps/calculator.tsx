@@ -1,11 +1,11 @@
 // A calculator: buttons or the keyboard, with JS doubles underneath.
 import { useEffect, useReducer } from "react";
-import { Text, View } from "../../react-fb";
-import type { KeyEvent } from "../../react-fb";
-import type { AppProps } from "../apps";
-import { log } from "../log";
-import { useTheme, useColors } from "../theme";
-import { Button, FILL } from "../ui";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent } from "@/react-fb";
+import type { AppProps } from "@/shell/apps";
+import { log } from "@/shell/log";
+import { useTheme, useColors } from "@/shell/theme";
+import { Button, FILL } from "@/shell/ui";
 
 type Op = "+" | "−" | "×" | "÷";
 type State = { display: string; acc: number | null; op: Op | null; fresh: boolean; expr: string };

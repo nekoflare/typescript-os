@@ -7,11 +7,11 @@
 // puts the list in (__JSOS_PACKAGES__, from esbuild's metafile and
 // package-lock.json).
 import { useLayoutEffect, useMemo, useState } from "react";
-import type { Surface } from "../../fb";
-import { Text, View } from "../../react-fb";
-import type { KeyEvent, Style } from "../../react-fb";
-import type { AppProps } from "../apps";
-import { useWM } from "../wm";
+import type { Surface } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, Style } from "@/react-fb";
+import type { AppProps } from "@/shell/apps";
+import { useWM } from "@/shell/wm";
 import { BLACK, Etched, FACE, FONT, Group, NAVY, Pixels, PushButton, ScrollBar, TabControl, WHITE } from "./paint/widgets";
 
 /** What TypeScriptOS uses each one for. */

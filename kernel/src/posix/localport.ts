@@ -2,13 +2,13 @@
 // by messages. What waits for a disk is answered "wait", or waited for here, as promise
 // jobs are all there is to wait for.
 import { runMicrotasks } from "jsos:intrinsics";
-import { deserialize, serialize } from "../clone";
-import { FsError, codeOf } from "../fs/errors";
-import type { Answer } from "../fs/protocol";
-import { perform } from "../fs/server";
-import type { Client, FileServer } from "../fs/server";
-import { AtPortal } from "../fs/vfs";
-import { Wait } from "../fs/vnode";
+import { deserialize, serialize } from "@/clone";
+import { FsError, codeOf } from "@/fs/errors";
+import type { Answer } from "@/fs/protocol";
+import { perform } from "@/fs/server";
+import type { Client, FileServer } from "@/fs/server";
+import { AtPortal } from "@/fs/vfs";
+import { Wait } from "@/fs/vnode";
 import type { HostMemory } from "./pool";
 import { QueuedPort } from "./port";
 

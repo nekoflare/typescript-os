@@ -65,19 +65,19 @@
  * ```
  */
 
-import type { DoomRandom } from '../core/rng';
-import { FRACUNIT } from '../core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
+import { FRACUNIT } from '@/doom/core/fixed';
 
-import { ML_TWOSIDED } from '../map/lineSectorGeometry';
-import type { MapData } from '../map/mapSetup';
+import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
+import type { MapData } from '@/doom/map/mapSetup';
 
-import type { Player } from '../player/playerSpawn';
+import type { Player } from '@/doom/player/playerSpawn';
 
-import type { BlockThingsGrid } from '../world/checkPosition';
-import { Mobj } from '../world/mobj';
-import { changeSector } from '../world/sectorChange';
-import type { ThinkerList } from '../world/thinkers';
-import { evTeleport } from '../world/teleport';
+import type { BlockThingsGrid } from '@/doom/world/checkPosition';
+import { Mobj } from '@/doom/world/mobj';
+import { changeSector } from '@/doom/world/sectorChange';
+import type { ThinkerList } from '@/doom/world/thinkers';
+import { evTeleport } from '@/doom/world/teleport';
 
 import { ActiveCeilings, evCeilingCrushStop, evDoCeiling } from './ceilings';
 import type { CeilingType } from './ceilings';
@@ -93,7 +93,7 @@ import type { StairType, StairsDonutLinedef, StairsDonutSector } from './stairsD
 import type { MutableMapSector } from './lightsLevel';
 import { changeSwitchTexture, createButtonList, initSwitchList, switchEpisodeForGameMode, updateButtons } from './switches';
 import type { Button, SwitchList, SwitchSide } from './switches';
-import type { GameMode } from '../bootstrap/gameMode';
+import type { GameMode } from '@/doom/bootstrap/gameMode';
 
 const INT_MAX = 0x7fffffff;
 

@@ -46,8 +46,8 @@
  * from the on-disk file every test run.
  */
 
-import { freeze } from '../jsos';
-import { readI16, readI32 } from '../jsos';
+import { freeze } from '@/doom/jsos';
+import { readI16, readI32 } from '@/doom/jsos';
 
 /**
  * One audited byte-level layout fact, semantic format constant, or

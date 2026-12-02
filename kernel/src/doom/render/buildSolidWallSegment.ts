@@ -28,7 +28,7 @@ import type { SolidWallSegment } from './solidWalls';
 import type { StoredWallRange } from './storeWallRange';
 import type { PreparedWallTexture } from './wallColumns';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * Reshape a single-sided {@link StoredWallRange} into the

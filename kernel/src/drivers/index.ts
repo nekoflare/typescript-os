@@ -3,18 +3,18 @@
 // one. Matched in this order (first come, as device.ts binds), after the
 // buses' (pcihost.ts), which are agent 0's. Those of devices a driver
 // finds (USB's hubs, HID and storage, behind xHCI) are only the agent's (usb.ts).
-import { Worker } from "../globals";
-import { registerAgentDrivers } from "../hw/agent";
-import { bochsDriver } from "../hw/bochs";
-import { e1000Driver } from "../hw/e1000";
-import { fwCfgDriver } from "../hw/fwcfg";
-import { gpioKeysDriver } from "../hw/gpio";
-import { hdaDriver } from "../hw/hda";
-import { pl061Driver } from "../hw/pl061";
-import { keyboardDriver, mouseDriver } from "../hw/ps2";
-import { ahciDriver } from "../block/ata/ahci";
-import { nvmeDriver } from "../block/nvme";
-import { xhciDriver } from "../usb/xhci";
+import { Worker } from "@/globals";
+import { registerAgentDrivers } from "@/hw/agent";
+import { bochsDriver } from "@/hw/bochs";
+import { e1000Driver } from "@/hw/e1000";
+import { fwCfgDriver } from "@/hw/fwcfg";
+import { gpioKeysDriver } from "@/hw/gpio";
+import { hdaDriver } from "@/hw/hda";
+import { pl061Driver } from "@/hw/pl061";
+import { keyboardDriver, mouseDriver } from "@/hw/ps2";
+import { ahciDriver } from "@/block/ata/ahci";
+import { nvmeDriver } from "@/block/nvme";
+import { xhciDriver } from "@/usb/xhci";
 
 export function registerDrivers(): void {
   if (__JSOS_ARCH__ === "x86_64") registerAgentDrivers("ps2", () => new Worker(new URL("./ps2.ts", import.meta.url), { name: "ps2", driver: true }), [keyboardDriver, mouseDriver]);

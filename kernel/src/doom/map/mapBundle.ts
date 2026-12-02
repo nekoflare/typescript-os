@@ -9,16 +9,16 @@
  *
  * @example
  * ```ts
- * import { parseMapBundle, findMapNames } from "../src/map/mapBundle";
+ * import { parseMapBundle, findMapNames } from "@/doom/src/map/mapBundle";
  * const names = findMapNames(directory);     // ["E1M1", …, "E1M9"]
  * const bundle = parseMapBundle(directory, wadBuffer, "E1M1");
  * console.log(bundle.things.length);         // 1380
  * ```
  */
 
-import type { DirectoryEntry } from '../wad/directory';
+import type { DirectoryEntry } from '@/doom/wad/directory';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Canonical order of the 10 sub-lumps following a map marker. */
 export const MAP_LUMP_ORDER = freeze(['THINGS', 'LINEDEFS', 'SIDEDEFS', 'VERTEXES', 'SEGS', 'SSECTORS', 'NODES', 'SECTORS', 'REJECT', 'BLOCKMAP'] as const);

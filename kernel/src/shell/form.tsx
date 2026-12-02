@@ -3,11 +3,11 @@
 // from. Windows 95's, but for fields in the other looks' colors where they're asked for.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { font, textWidth } from "../fb";
-import type { IconName, Surface } from "../fb";
-import { clearInterval, setInterval } from "../globals";
-import { Text, View } from "../react-fb";
-import type { KeyEvent, Style } from "../react-fb";
+import { font, textWidth } from "@/fb";
+import type { IconName, Surface } from "@/fb";
+import { clearInterval, setInterval } from "@/globals";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, Style } from "@/react-fb";
 import { BLACK, FONT, NAVY, SHADOW, ScrollBar, WHITE } from "./apps/paint/widgets";
 import { AppIcon } from "./ui";
 

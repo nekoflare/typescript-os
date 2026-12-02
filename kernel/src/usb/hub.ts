@@ -22,8 +22,8 @@
 // reset (BH_PORT_RESET) for a link that's stuck. QEMU has only a full speed
 // hub (usb-hub); tools/usbtest.mjs has high speed and SuperSpeed ones.
 import { print } from "jsos:intrinsics";
-import type { Driver, DriverInstance } from "../hw/device";
-import { sleep } from "../hw/wait";
+import type { Driver, DriverInstance } from "@/hw/device";
+import { sleep } from "@/hw/wait";
 import { RECIPIENT_DEVICE, REQ_CLEAR_FEATURE, REQ_GET_DESCRIPTOR, REQ_GET_STATUS, REQ_SET_FEATURE, TYPE_CLASS, TYPE_STANDARD, usbAddHub } from "./core";
 import type { HubHandle, HubPorts, UsbDevice } from "./core";
 import type { Interface } from "./descriptors";

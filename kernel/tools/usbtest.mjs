@@ -25,7 +25,7 @@ const shims = {
   setup(b) {
     b.onResolve({ filter: /^jsos:intrinsics$/ }, () => ({ path: "intrinsics", namespace: "shim" }));
     b.onResolve({ filter: /(^|\/)(wait|link|io|irq|pci|resource|inputdev|events|aml|fdt|dma|msi)$/ }, (a) => {
-      const m = /\/src\/hw\/(\w+)$/.exec(path.resolve(a.resolveDir, a.path));
+      const m = /\/src\/hw\/(\w+)$/.exec(a.path.startsWith("@/") ? path.resolve("src", a.path.slice(2)) : path.resolve(a.resolveDir, a.path));
       return m ? { path: m[1], namespace: "shim" } : undefined;
     });
     const T = "globalThis.__usbtest";

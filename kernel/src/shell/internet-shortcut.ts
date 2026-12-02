@@ -2,8 +2,8 @@
 // section with the address, URL=). Internet Explorer puts them on the desktop
 // (File > Send > Shortcut to Desktop, Create Shortcut, a page or link dragged
 // there); opening one opens it in Internet Explorer.
-import { basename, join } from "../fs/client";
-import { currentUser, sessionFiles } from "../session";
+import { basename, join } from "@/fs/client";
+import { currentUser, sessionFiles } from "@/session";
 import type { WM } from "./wm";
 
 export const SHORTCUT_ENDING = ".url";

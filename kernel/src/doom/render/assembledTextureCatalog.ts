@@ -21,13 +21,13 @@
  * `R_FlatNumForName`) is a sibling concern (its own builder).
  */
 
-import { parseColormap } from '../assets/colormap';
-import { buildPatchCatalog } from '../assets/patchCatalog';
-import { parsePnames } from '../assets/pnames';
-import { parseTextureLump } from '../assets/texture1';
-import type { TextureDefinition } from '../assets/texture1';
-import type { DirectoryEntry } from '../wad/directory';
-import { LumpLookup } from '../wad/lumpLookup';
+import { parseColormap } from '@/doom/assets/colormap';
+import { buildPatchCatalog } from '@/doom/assets/patchCatalog';
+import { parsePnames } from '@/doom/assets/pnames';
+import { parseTextureLump } from '@/doom/assets/texture1';
+import type { TextureDefinition } from '@/doom/assets/texture1';
+import type { DirectoryEntry } from '@/doom/wad/directory';
+import { LumpLookup } from '@/doom/wad/lumpLookup';
 
 import { decodePatch } from './patchDraw';
 import type { DecodedPatch } from './patchDraw';
@@ -40,7 +40,7 @@ import type { PreparedWallTexture } from './wallColumns';
 import { buildWallPatchPlacements } from './wallPatchPlacements';
 import type { PatchByName } from './wallPatchPlacements';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Episode-1 sky texture (shareware / registered DOOM1.WAD). */
 const SKY_TEXTURE_NAME = 'SKY1';

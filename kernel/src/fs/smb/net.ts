@@ -1,13 +1,13 @@
 // TCP for the filesystem's agent: the network stack is agent 0's, which keeps our
 // connections for us (posix/netservice.ts, as it does the POSIX kernel's) and says what
 // happens to them by messages (NET and NET_NEWS). Each is a Stream, for smb/client.ts.
-import { deserialize } from "../../clone";
-import { onPeer, postPeer } from "../../globals";
-import type { Stream } from "../../net/smb/client";
-import * as E from "../../posix/errno";
-import { TCP_WINDOW } from "../../posix/protocol";
-import type { FromNet, ToNet } from "../../posix/protocol";
-import { NET, NET_NEWS } from "../protocol";
+import { deserialize } from "@/clone";
+import { onPeer, postPeer } from "@/globals";
+import type { Stream } from "@/net/smb/client";
+import * as E from "@/posix/errno";
+import { TCP_WINDOW } from "@/posix/protocol";
+import type { FromNet, ToNet } from "@/posix/protocol";
+import { NET, NET_NEWS } from "@/fs/protocol";
 
 const OWNER = 0;
 const CHUNK = 16384;

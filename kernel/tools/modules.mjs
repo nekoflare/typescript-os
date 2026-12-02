@@ -43,6 +43,8 @@ const options = {
   },
   mainFields: ["module", "main"],
   preserveSymlinks: true,
+  // The kernel's "@/x" imports (tsconfig.json's paths) are of build/js/x.
+  alias: { "@": "./build/js" },
   logLevel: "warning",
 };
 

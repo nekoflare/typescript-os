@@ -1,10 +1,10 @@
 // The disks, for the filesystem's agent (fs/disks.ts), which are this agent's block layer's:
 // which there are, as they come and go, and their sectors when it asks.
-import { postPeer, setDeviceSettler } from "../globals";
-import { waitFor } from "../hw/wait";
-import { filesAgent, serveBlocks } from "../fs/client";
-import { BLOCK_DONE, DISK } from "../fs/protocol";
-import type { BlockAnswer, BlockRequest, DiskInfo } from "../fs/protocol";
+import { postPeer, setDeviceSettler } from "@/globals";
+import { waitFor } from "@/hw/wait";
+import { filesAgent, serveBlocks } from "@/fs/client";
+import { BLOCK_DONE, DISK } from "@/fs/protocol";
+import type { BlockAnswer, BlockRequest, DiskInfo } from "@/fs/protocol";
 import { findDisk, onDisk } from "./disk";
 import type { Disk } from "./disk";
 import { rescan } from "./partition";

@@ -8,14 +8,14 @@
  *
  * @example
  * ```ts
- * import { pointOnSide, pointInSubsector } from "../src/map/nodeTraversal";
+ * import { pointOnSide, pointInSubsector } from "@/doom/src/map/nodeTraversal";
  * const side = pointOnSide(playerX, playerY, nodes[rootNode]);
  * const subsectorIndex = pointInSubsector(playerX, playerY, nodes);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS, fixedMul } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS, fixedMul } from '@/doom/core/fixed';
 import type { MapNode } from './bspStructs';
 import { NF_SUBSECTOR } from './bspStructs';
 

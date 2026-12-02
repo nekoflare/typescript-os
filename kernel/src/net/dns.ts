@@ -10,7 +10,7 @@
 //
 // It's an application of the sockets (socket.ts), like any other.
 import { timeNow } from "jsos:intrinsics";
-import { sleep } from "../hw/wait";
+import { sleep } from "@/hw/wait";
 import { formatIp, parseIp } from "./addr";
 import {
   DNS_A,

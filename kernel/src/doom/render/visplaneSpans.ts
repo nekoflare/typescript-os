@@ -88,8 +88,8 @@
  *
  * @example
  * ```ts
- * import { createPlaneSpanCache, renderVisplaneSpans } from "../src/render/visplaneSpans";
- * import { createVisplanePool, findPlane, checkPlane } from "../src/render/visplanes";
+ * import { createPlaneSpanCache, renderVisplaneSpans } from "@/doom/src/render/visplaneSpans";
+ * import { createVisplanePool, findPlane, checkPlane } from "@/doom/src/render/visplanes";
  *
  * const pool = createVisplanePool();
  * const plane = findPlane(pool, 0, 1, 100, 256);
@@ -114,8 +114,8 @@
  * ```
  */
 
-import { fixedMul } from '../core/fixed';
-import { ANGLETOFINESHIFT, FINEMASK, finecosine, finesine } from '../core/trig';
+import { fixedMul } from '@/doom/core/fixed';
+import { ANGLETOFINESHIFT, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
 import { rDrawSpan } from './drawPrimitives';
 import { LIGHTZSHIFT, MAXLIGHTZ, SCREENWIDTH } from './projection';
 import type { Visplane } from './renderLimits';

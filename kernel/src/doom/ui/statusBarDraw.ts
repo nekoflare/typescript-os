@@ -47,10 +47,10 @@
  * ```
  */
 
-import { SCREENWIDTH, SCREENHEIGHT } from '../host/windowPolicy';
-import { decodePatch, drawPatch } from '../render/patchDraw';
-import type { DecodedPatch } from '../render/patchDraw';
-import { LumpLookup } from '../wad/lumpLookup';
+import { SCREENWIDTH, SCREENHEIGHT } from '@/doom/host/windowPolicy';
+import { decodePatch, drawPatch } from '@/doom/render/patchDraw';
+import type { DecodedPatch } from '@/doom/render/patchDraw';
+import { LumpLookup } from '@/doom/wad/lumpLookup';
 import { buildStatusBarFaceLumpList, ST_NUMFACES, STATUS_BAR_BIG_RED_MINUS_LUMP, STATUS_BAR_SMALL_GREY_NUMBER_LUMPS } from './assets';
 import {
   VANILLA_STARMS_PATCH_NAME,

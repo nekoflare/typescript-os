@@ -1,9 +1,9 @@
 // The fonts and scripts the kernel can draw: TrueType, shaped, bidi.
 import type { ReactNode } from "react";
-import { Text, View } from "../../react-fb";
-import type { AppProps } from "../apps";
-import { useTheme, useColors } from "../theme";
-import { FILL } from "../ui";
+import { Text, View } from "@/react-fb";
+import type { AppProps } from "@/shell/apps";
+import { useTheme, useColors } from "@/shell/theme";
+import { FILL } from "@/shell/ui";
 
 function Sample({ label, children }: { label: string; children?: ReactNode }) {
   const C = useColors();

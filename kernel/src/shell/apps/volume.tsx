@@ -5,11 +5,11 @@
 // shell's, not the app's). The window fits its columns. Letting go of the
 // master's or the system sounds' slider dings at the new level, as Windows'.
 import { useEffect, useLayoutEffect, useReducer } from "react";
-import { Text, View } from "../../react-fb";
-import { audioSessions, defaultMixer, onLevels, setSessionLevel, systemSession } from "../../aud/mixer";
-import { systemSound } from "../../aud/sounds";
-import type { AppProps } from "../apps";
-import { useWM } from "../wm";
+import { Text, View } from "@/react-fb";
+import { audioSessions, defaultMixer, onLevels, setSessionLevel, systemSession } from "@/aud/mixer";
+import { systemSound } from "@/aud/sounds";
+import type { AppProps } from "@/shell/apps";
+import { useWM } from "@/shell/wm";
 import { BLACK, CheckBox, FACE, FONT, SHADOW, Trackbar, WHITE } from "./paint/widgets";
 
 const COL_W = 96;

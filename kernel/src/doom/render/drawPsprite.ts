@@ -53,7 +53,7 @@
  * Pure: array/arithmetic only, no Win32 / framebuffer / WAD I/O.
  */
 
-import { FRACBITS, FRACUNIT, type Fixed, fixedMul } from '../core/fixed';
+import { FRACBITS, FRACUNIT, type Fixed, fixedMul } from '@/doom/core/fixed';
 
 import { MAXLIGHTSCALE } from './projection';
 import { FF_FRAMEMASK, FF_FULLBRIGHT } from './spriteProjection';
@@ -61,7 +61,7 @@ import type { SpriteDef } from './spriteProjection';
 import type { SpriteMetrics } from './spriteProjection';
 import { computePspriteIscale } from './sky';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** r_main.c `BASEYCENTER` — the psprite vertical anchor (100). */
 export const BASEYCENTER = 100;

@@ -42,7 +42,7 @@
  *
  * @example
  * ```ts
- * import { makeHitscanPrimitives } from "../src/world/hitscanAttack";
+ * import { makeHitscanPrimitives } from "@/doom/src/world/hitscanAttack";
  * const { aimLineAttack, lineAttack } = makeHitscanPrimitives({
  *   mapData, blocklinks, rng, thinkerList, spawnMobj, damageMobj });
  * const aim = aimLineAttack(playerMobj, playerMobj.angle, 16*64*FRACUNIT);
@@ -50,19 +50,19 @@
  * ```
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import { FRACBITS, FRACUNIT, FIXED_MAX, fixedDiv, fixedMul } from '../core/fixed';
-import type { DoomRandom } from '../core/rng';
-import { ANGLETOFINESHIFT, FINEMASK, finecosine, finesine } from '../core/trig';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT, FIXED_MAX, fixedDiv, fixedMul } from '@/doom/core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
+import { ANGLETOFINESHIFT, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
 
-import { MAPBLOCKSHIFT, MAPBTOFRAC } from '../map/blockmap';
-import { blockLinesIterator, incrementValidCount } from '../map/blockmapIter';
-import type { Divline } from '../map/intercepts';
-import { interceptVector, pointOnDivlineSide } from '../map/intercepts';
-import { ML_TWOSIDED } from '../map/lineSectorGeometry';
-import type { MapData } from '../map/mapSetup';
-import { SCREENHEIGHT, SCREENWIDTH } from '../host/windowPolicy';
+import { MAPBLOCKSHIFT, MAPBTOFRAC } from '@/doom/map/blockmap';
+import { blockLinesIterator, incrementValidCount } from '@/doom/map/blockmapIter';
+import type { Divline } from '@/doom/map/intercepts';
+import { interceptVector, pointOnDivlineSide } from '@/doom/map/intercepts';
+import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
+import type { MapData } from '@/doom/map/mapSetup';
+import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
 
 import type { BlockThingsGrid } from './checkPosition';
 import { blockThingsIterator } from './checkPosition';

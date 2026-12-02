@@ -1,8 +1,8 @@
 // Files, for the desktop and its apps: what they ask of the filesystem's agent
 // (agent.ts), as promises. The desktop's agent says whom it asks for each time; an
 // app's agent asks for who's logged on, whatever it says.
-import { deserialize } from "../clone";
-import { onPeer, postPeer } from "../globals";
+import { deserialize } from "@/clone";
+import { onPeer, postPeer } from "@/globals";
 import { FsError } from "./errors";
 import type { Code } from "./errors";
 import { basename, dirname, join, toBytes, toText } from "./names";

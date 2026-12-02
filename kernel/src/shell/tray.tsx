@@ -6,14 +6,14 @@
 // keyboard's, there for who has more than one layout, is the one in use's
 // short name, a flyout to choose another, and Settings on a double click.
 import type { ReactNode } from "react";
-import { Text, View } from "../react-fb";
-import type { IconName } from "../fb";
-import { defaultMixer } from "../aud/mixer";
-import { systemSound } from "../aud/sounds";
+import { Text, View } from "@/react-fb";
+import type { IconName } from "@/fb";
+import { defaultMixer } from "@/aud/mixer";
+import { systemSound } from "@/aud/sounds";
 import { BLACK, CHECK, CheckBox, FACE, FONT, Pixels, Trackbar } from "./apps/paint/widgets";
 import { useLevels } from "./apps/volume";
 import type { WM } from "./wm";
-import { useSystem } from "../store";
+import { useSystem } from "@/store";
 
 export type TrayApplet = {
   id: string;

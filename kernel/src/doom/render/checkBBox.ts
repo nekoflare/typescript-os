@@ -25,15 +25,15 @@
  * (the subtree is fully occluded / off-frustum, skip it).
  */
 
-import { type Fixed } from '../core/fixed';
-import { ANG90, ANG180, type Angle } from '../core/angle';
-import { ANGLETOFINESHIFT } from '../core/trig';
+import { type Fixed } from '@/doom/core/fixed';
+import { ANG90, ANG180, type Angle } from '@/doom/core/angle';
+import { ANGLETOFINESHIFT } from '@/doom/core/trig';
 
-import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP } from '../map/lineSectorGeometry';
+import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP } from '@/doom/map/lineSectorGeometry';
 import type { ClipState } from './solidSegs';
 import { rPointToAngle } from './wallScaleMath';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Coerce to an unsigned 32-bit int (C `angle_t` wraparound). */
 function toAngle(value: number): Angle {

@@ -6,16 +6,16 @@
 // the form sent by its buttons or Enter.
 import { gcStats } from "jsos:intrinsics";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { font, newSurface, textWidth } from "../../../../fb";
-import type { Surface } from "../../../../fb";
-import { View, redraw } from "../../../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../../../react-fb";
-import { clearInterval, clearTimeout, setInterval, setTimeout } from "../../../../globals";
-import { metrics } from "../../../../text";
-import { paintCursor } from "../../paint/art";
-import { shapeCursor } from "../../../cursors";
-import { FONT } from "../../paint/widgets";
-import { HAND } from "../art";
+import { font, newSurface, textWidth } from "@/fb";
+import type { Surface } from "@/fb";
+import { View, redraw } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { clearInterval, clearTimeout, setInterval, setTimeout } from "@/globals";
+import { metrics } from "@/text";
+import { paintCursor } from "@/shell/apps/paint/art";
+import { shapeCursor } from "@/shell/cursors";
+import { FONT } from "@/shell/apps/paint/widgets";
+import { HAND } from "@/shell/apps/ie/art";
 import { fieldType, formStateOf, isSubmit, isTextField, optionsOf } from "./form";
 import type { FormState, Submission } from "./form";
 import { layoutPage, textOf } from "./layout";

@@ -69,8 +69,8 @@
  *
  * @example
  * ```ts
- * import { decodePatch } from "../src/render/patchDraw";
- * import { getWallColumn, prepareWallTexture } from "../src/render/wallColumns";
+ * import { decodePatch } from "@/doom/src/render/patchDraw";
+ * import { getWallColumn, prepareWallTexture } from "@/doom/src/render/wallColumns";
  *
  * const patch = decodePatch(patchLumpBytes);
  * const texture = prepareWallTexture("STARTAN1", 64, 128, [
@@ -83,7 +83,7 @@
 
 import type { DecodedPatch, PatchColumn } from './patchDraw';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 const MAX_TEXTURE_COMPOSITE_BYTES = 0x1_0000;
 

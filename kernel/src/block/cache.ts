@@ -13,7 +13,7 @@
 // A partition and its disk have caches of their own: whatever reads a
 // whole disk (partition tables) reads it directly, never through a cache.
 import { machineInfo, print } from "jsos:intrinsics";
-import { sleep } from "../hw/wait";
+import { sleep } from "@/hw/wait";
 import type { Disk } from "./disk";
 
 export const PAGE = 4096;

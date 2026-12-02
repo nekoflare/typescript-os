@@ -4,13 +4,13 @@
 // fills mIRC's window and its caption goes into mIRC's title and menu bar.
 import { useRef, useState } from "react";
 import type { ReactNode } from "react";
-import type { Surface } from "../../../fb";
-import { Text, View } from "../../../react-fb";
-import type { PointerEvent } from "../../../react-fb";
-import { PixelGlyph } from "../../window";
-import { paintCursor } from "../paint/art";
-import type { CursorName } from "../paint/art";
-import { FACE, NAVY, Pixels, SHADOW } from "../paint/widgets";
+import type { Surface } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { PointerEvent } from "@/react-fb";
+import { PixelGlyph } from "@/shell/window";
+import { paintCursor } from "@/shell/apps/paint/art";
+import type { CursorName } from "@/shell/apps/paint/art";
+import { FACE, NAVY, Pixels, SHADOW } from "@/shell/apps/paint/widgets";
 
 export type Place = { x: number; y: number; w: number; h: number };
 export const MIN_W = 160;

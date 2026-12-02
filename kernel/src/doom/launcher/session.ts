@@ -1,22 +1,22 @@
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
 
-import { FRACUNIT, fixedMul } from '../core/fixed';
-import { DoomRandom } from '../core/rng';
-import { ANG45 } from '../core/angle';
-import { parsePlaypal } from '../assets/playpal';
-import { MAPBLOCKSHIFT } from '../map/blockmap';
-import { findMapNames, parseMapBundle } from '../map/mapBundle';
-import { type MapData, setupLevel } from '../map/mapSetup';
-import { sectorIndexAt } from '../map/subsectorQuery';
-import { MTF_AMBUSH, MTF_EASY, MTF_HARD, MTF_NORMAL, MTF_NOT_SINGLE } from '../map/things';
-import { SCREENHEIGHT, SCREENWIDTH } from '../host/windowPolicy';
-import { ANGLE_TURN, FORWARD_MOVE, SIDE_MOVE, packTicCommand } from '../input/ticcmd';
-import { calcHeight, movePlayer } from '../player/movement';
-import type { Player } from '../player/playerSpawn';
-import { createPlayer, movePsprites, playerReborn, setupPsprites } from '../player/playerSpawn';
-import type { WeaponStateContext } from '../player/weaponStates';
-import { setWeaponStateContext, wireWeaponStateActions } from '../player/weaponStates';
+import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
+import { DoomRandom } from '@/doom/core/rng';
+import { ANG45 } from '@/doom/core/angle';
+import { parsePlaypal } from '@/doom/assets/playpal';
+import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
+import { findMapNames, parseMapBundle } from '@/doom/map/mapBundle';
+import { type MapData, setupLevel } from '@/doom/map/mapSetup';
+import { sectorIndexAt } from '@/doom/map/subsectorQuery';
+import { MTF_AMBUSH, MTF_EASY, MTF_HARD, MTF_NORMAL, MTF_NOT_SINGLE } from '@/doom/map/things';
+import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
+import { ANGLE_TURN, FORWARD_MOVE, SIDE_MOVE, packTicCommand } from '@/doom/input/ticcmd';
+import { calcHeight, movePlayer } from '@/doom/player/movement';
+import type { Player } from '@/doom/player/playerSpawn';
+import { createPlayer, movePsprites, playerReborn, setupPsprites } from '@/doom/player/playerSpawn';
+import type { WeaponStateContext } from '@/doom/player/weaponStates';
+import { setWeaponStateContext, wireWeaponStateActions } from '@/doom/player/weaponStates';
 import {
   BACKGROUND,
   CDWALLCOLORS,
@@ -36,31 +36,31 @@ import {
   automapStart,
   automapTicker,
   createAutomapState,
-} from '../ui/automap';
-import type { AutomapState, Line2D } from '../ui/automap';
-import { makeAssembledGameplayRenderer } from '../render/assembledGameplay';
-import type { RenderPlayerViewResult } from '../render/renderPlayerView';
-import type { DirectoryEntry } from '../wad/directory';
-import { parseWadDirectory } from '../wad/directory';
-import { parseWadHeader } from '../wad/header';
-import { LumpLookup } from '../wad/lumpLookup';
-import { createBlockThingsGrid } from '../world/checkPosition';
-import type { BlockThingsGrid } from '../world/checkPosition';
-import { MF_AMBUSH, MF_SPAWNCEILING, MOBJINFO, Mobj, MobjType, ONCEILINGZ, ONFLOORZ, spawnMobj } from '../world/mobj';
-import { ThinkerList } from '../world/thinkers';
-import { xyMovement } from '../world/xyMovement';
-import { VIEWHEIGHT, zMovement } from '../world/zMovement';
-import type { LightThinker } from '../specials/lights';
-import { pSpawnSpecialsLights, tickLight } from '../specials/lights';
-import { buildLightSectors, cloneSectorsMutable } from '../specials/lightsLevel';
-import type { MutableMapSector } from '../specials/lightsLevel';
+} from '@/doom/ui/automap';
+import type { AutomapState, Line2D } from '@/doom/ui/automap';
+import { makeAssembledGameplayRenderer } from '@/doom/render/assembledGameplay';
+import type { RenderPlayerViewResult } from '@/doom/render/renderPlayerView';
+import type { DirectoryEntry } from '@/doom/wad/directory';
+import { parseWadDirectory } from '@/doom/wad/directory';
+import { parseWadHeader } from '@/doom/wad/header';
+import { LumpLookup } from '@/doom/wad/lumpLookup';
+import { createBlockThingsGrid } from '@/doom/world/checkPosition';
+import type { BlockThingsGrid } from '@/doom/world/checkPosition';
+import { MF_AMBUSH, MF_SPAWNCEILING, MOBJINFO, Mobj, MobjType, ONCEILINGZ, ONFLOORZ, spawnMobj } from '@/doom/world/mobj';
+import { ThinkerList } from '@/doom/world/thinkers';
+import { xyMovement } from '@/doom/world/xyMovement';
+import { VIEWHEIGHT, zMovement } from '@/doom/world/zMovement';
+import type { LightThinker } from '@/doom/specials/lights';
+import { pSpawnSpecialsLights, tickLight } from '@/doom/specials/lights';
+import { buildLightSectors, cloneSectorsMutable } from '@/doom/specials/lightsLevel';
+import type { MutableMapSector } from '@/doom/specials/lightsLevel';
 
 import { loadGameplayRenderResources } from './gameplayAssets';
 import type { GameplayRenderResources } from './gameplayAssets';
 import { createGameplayRenderState } from './gameplayRenderer';
 import type { GameplayRenderState } from './gameplayRenderer';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 const THING_MARK_SCALE = 16 * FRACUNIT;
 

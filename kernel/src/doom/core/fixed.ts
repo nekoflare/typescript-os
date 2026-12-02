@@ -7,7 +7,7 @@
  *
  * @example
  * ```ts
- * import { FRACBITS, FRACUNIT } from "../src/core/fixed";
+ * import { FRACBITS, FRACUNIT } from "@/doom/src/core/fixed";
  * const two = (FRACUNIT * 2) | 0; // 2.0 in fixed-point
  * ```
  */
@@ -43,7 +43,7 @@ export const FIXED_MIN: Fixed = -0x8000_0000;
  *
  * @example
  * ```ts
- * import { fixedAdd, FRACUNIT } from "../src/core/fixed";
+ * import { fixedAdd, FRACUNIT } from "@/doom/src/core/fixed";
  * fixedAdd(FRACUNIT, FRACUNIT); // 2.0 in fixed-point
  * ```
  */
@@ -60,7 +60,7 @@ export function fixedAdd(a: Fixed, b: Fixed): Fixed {
  *
  * @example
  * ```ts
- * import { fixedSub, FRACUNIT } from "../src/core/fixed";
+ * import { fixedSub, FRACUNIT } from "@/doom/src/core/fixed";
  * fixedSub(FRACUNIT, FRACUNIT); // 0
  * ```
  */
@@ -85,7 +85,7 @@ export function fixedSub(a: Fixed, b: Fixed): Fixed {
  *
  * @example
  * ```ts
- * import { fixedMul, FRACUNIT } from "../src/core/fixed";
+ * import { fixedMul, FRACUNIT } from "@/doom/src/core/fixed";
  * fixedMul(FRACUNIT * 3, FRACUNIT * 2); // 6.0 in fixed-point
  * ```
  */
@@ -121,7 +121,7 @@ export function fixedMul(a: Fixed, b: Fixed): Fixed {
  *
  * @example
  * ```ts
- * import { fixedDiv, FRACUNIT } from "../src/core/fixed";
+ * import { fixedDiv, FRACUNIT } from "@/doom/src/core/fixed";
  * fixedDiv(FRACUNIT * 6, FRACUNIT * 2); // 3.0 in fixed-point
  * ```
  */

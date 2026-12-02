@@ -4,12 +4,12 @@
 // worker (chess-engine.ts), so the desktop goes on while it thinks.
 import { useEffect, useRef, useState } from "react";
 import { Game } from "js-chess-engine/lib/js-chess-engine.mjs";
-import { Text, View } from "../../react-fb";
+import { Text, View } from "@/react-fb";
 import type { Reply, Request } from "./chess-engine";
-import type { AppProps } from "../apps";
-import { log } from "../log";
-import { mix, useClassic, useColors, useTheme } from "../theme";
-import { Button, FILL } from "../ui";
+import type { AppProps } from "@/shell/apps";
+import { log } from "@/shell/log";
+import { mix, useClassic, useColors, useTheme } from "@/shell/theme";
+import { Button, FILL } from "@/shell/ui";
 
 const SQ = 40;
 const FILES = ["A", "B", "C", "D", "E", "F", "G", "H"];

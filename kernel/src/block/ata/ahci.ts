@@ -22,15 +22,15 @@
 // multiplier or enclosure (not driven). Devices are identified on all
 // ports at once, then added in port order, so sda is always the first.
 import { print } from "jsos:intrinsics";
-import { Device, addDevice } from "../../hw/device";
-import type { Driver, DriverInstance } from "../../hw/device";
-import { dmaBarrier, dmaChunk, dmaPages } from "../../hw/dma";
-import type { DmaBuffer } from "../../hw/dma";
-import type { Phys } from "../../hw/io";
-import { interruptsRunning } from "../../hw/irq";
-import { describeVectors, pciVectors } from "../../hw/msi";
-import type { PciVectors } from "../../hw/msi";
-import { sleep, timer } from "../../hw/wait";
+import { Device, addDevice } from "@/hw/device";
+import type { Driver, DriverInstance } from "@/hw/device";
+import { dmaBarrier, dmaChunk, dmaPages } from "@/hw/dma";
+import type { DmaBuffer } from "@/hw/dma";
+import type { Phys } from "@/hw/io";
+import { interruptsRunning } from "@/hw/irq";
+import { describeVectors, pciVectors } from "@/hw/msi";
+import type { PciVectors } from "@/hw/msi";
+import { sleep, timer } from "@/hw/wait";
 import { AtaError, ST_BSY, ST_DRQ, ST_ERR, identifyDrive } from "./ata";
 import type { AtaDrive, AtaTransport, Direction, TaskFile } from "./ata";
 

@@ -129,7 +129,7 @@
  *
  * @example
  * ```ts
- * import { createSpriteClipBuffers, drawMasked } from "../src/render/spriteClip";
+ * import { createSpriteClipBuffers, drawMasked } from "@/doom/src/render/spriteClip";
  *
  * const buffers = createSpriteClipBuffers(viewport.viewWidth);
  * drawMasked(pool, {
@@ -143,7 +143,7 @@
  * ```
  */
 
-import { fixedMul, FRACBITS } from '../core/fixed';
+import { fixedMul, FRACBITS } from '@/doom/core/fixed';
 
 import type { VisSprite, VisSpritePool } from './spriteProjection';
 
@@ -271,7 +271,7 @@ export interface SpriteClipBuffers {
  *
  * @example
  * ```ts
- * import { createSpriteClipBuffers } from "../src/render/spriteClip";
+ * import { createSpriteClipBuffers } from "@/doom/src/render/spriteClip";
  * const buffers = createSpriteClipBuffers(320);
  * buffers.clipBot.length; // 320
  * buffers.clipTop.length; // 320
@@ -363,7 +363,7 @@ export function pointOnSegSide(x: number, y: number, seg: Pick<SpriteClipDrawSeg
  *
  * @example
  * ```ts
- * import { sortVisSprites } from "../src/render/spriteClip";
+ * import { sortVisSprites } from "@/doom/src/render/spriteClip";
  * const backToFront = sortVisSprites(pool);
  * for (const spr of backToFront) drawAndClip(spr);
  * ```

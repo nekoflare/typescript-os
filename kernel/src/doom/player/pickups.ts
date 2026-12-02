@@ -15,20 +15,20 @@
  *
  * @example
  * ```ts
- * import { setPickupContext, touchSpecialThing } from "../src/player/pickups";
+ * import { setPickupContext, touchSpecialThing } from "@/doom/src/player/pickups";
  * setPickupContext({ gameMode, gameskill, netgame, deathmatch, isConsolePlayer, thinkerList, startSound });
  * touchSpecialThing(special, toucher);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import type { GameMode } from '../bootstrap/gameMode';
-import type { Mobj } from '../world/mobj';
-import type { ThinkerList } from '../world/thinkers';
+import type { Fixed } from '@/doom/core/fixed';
+import type { GameMode } from '@/doom/bootstrap/gameMode';
+import type { Mobj } from '@/doom/world/mobj';
+import type { ThinkerList } from '@/doom/world/thinkers';
 import type { Player } from './playerSpawn';
 
-import { FRACUNIT } from '../core/fixed';
-import { MF_COUNTITEM, MF_DROPPED, MF_SHADOW, SpriteNum, removeMobj } from '../world/mobj';
+import { FRACUNIT } from '@/doom/core/fixed';
+import { MF_COUNTITEM, MF_DROPPED, MF_SHADOW, SpriteNum, removeMobj } from '@/doom/world/mobj';
 import { AmmoType, CardType, PowerType, WeaponType } from './playerSpawn';
 import { BONUSADD, giveAmmo, giveBackpack, giveWeapon } from './weapons';
 

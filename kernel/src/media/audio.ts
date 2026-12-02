@@ -8,7 +8,7 @@
 //   for await (const bytes of body) for (const pcm of dec.push(bytes)) await stream.write(pcm.samples);
 //   for (const pcm of dec.end()) ...
 
-import { WavReader } from "../aud/wav";
+import { WavReader } from "@/aud/wav";
 import { AacDecoder, AacError, AdtsReader, id3Length } from "./aac";
 import type { AdtsFrame } from "./aac";
 import { readId3 } from "./id3";

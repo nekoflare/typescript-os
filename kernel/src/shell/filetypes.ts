@@ -1,6 +1,6 @@
 // What files are, as people see them: by their types, and their names' endings.
-import type { Entry } from "../fs/client";
-import { extension } from "../fs/names";
+import type { Entry } from "@/fs/client";
+import { extension } from "@/fs/names";
 import { DEVICE_FILE, DISK, FILE, FOLDER, INTERNET_SHORTCUT, PICTURE_FILE, PROGRAM_FILE, SCRIPT_FILE, SOUND_FILE, TEXT_FILE, VIDEO_FILE, linked } from "./art";
 import type { Art } from "./art";
 

@@ -3,9 +3,9 @@
 // (mounted on /net/COMPUTER/SHARE: there are no drive letters), net use (what's
 // mounted), net share (what's shared from here), net share NAME=path [/readonly|/full]
 // [/remark:"..."] and net share NAME /delete.
-import { Files } from "../../fs/client";
-import { ROOT } from "../../fs/vnode";
-import { lookForComputers, mountShare, share, sharesOf, unshare, useShares } from "../../shares";
+import { Files } from "@/fs/client";
+import { ROOT } from "@/fs/vnode";
+import { lookForComputers, mountShare, share, sharesOf, unshare, useShares } from "@/shares";
 import { pathOf } from "./terminal-files";
 import type { Ctx } from "./terminal";
 

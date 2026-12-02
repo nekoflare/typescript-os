@@ -1,8 +1,8 @@
 // The POSIX kernel put together, and programs started on terminals. Nothing here needs
 // the machine: what it needs of it (the filesystem, too) is process.ts's Host.
 import { AddressSpace } from "./space";
-import { ROOT } from "../fs/vnode";
-import type { Credentials } from "../fs/vnode";
+import { ROOT } from "@/fs/vnode";
+import type { Credentials } from "@/fs/vnode";
 import { EEXIST, ENOMEM, SysError } from "./errno";
 import { OutOfMemory } from "./pool";
 import { devices } from "./devices";

@@ -1,5 +1,5 @@
 // What the renderer reports after each frame (the System Monitor shows it).
-import type { FrameStats } from "../react-fb";
+import type { FrameStats } from "@/react-fb";
 
 export const renderStats = {
   frames: 0,

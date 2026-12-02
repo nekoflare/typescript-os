@@ -1,4 +1,4 @@
-import type { DirectoryEntry } from '../wad/directory';
+import type { DirectoryEntry } from '@/doom/wad/directory';
 import type { AssetLifetimeCategory, AssetPurgeTag } from './build-asset-cache-lifetime-policy';
 import type { DecodedPatchPicture } from './parse-patch-picture-format';
 import type { SpriteNamespace, SpritePatchHeaderFixed, SpritePatchHeaderRaw } from './parse-sprite-namespace';
@@ -7,9 +7,9 @@ import { classifyLifetimeCategory, getLifetimeTagForAsset } from './build-asset-
 import { PATCH_HEADER_BYTES, parsePatchPicture } from './parse-patch-picture-format';
 import { parseSpriteNamespace, spritePatchHeaderToFixed } from './parse-sprite-namespace';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
-import { readI16 } from '../jsos';
+import { readI16 } from '@/doom/jsos';
 
 /** Input set needed to mirror vanilla R_InitSpriteLumps metadata caching. */
 export interface SpriteFrameCacheInput {

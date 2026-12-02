@@ -43,7 +43,7 @@
  *   VerticalDoorType,
  *   evDoDoor,
  *   tVerticalDoor,
- * } from "../src/specials/doors";
+ * } from "@/doom/src/specials/doors";
  *
  * const created = evDoDoor(
  *   tag,
@@ -55,12 +55,12 @@
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS, FRACUNIT } from '../core/fixed';
-import { CardType } from '../player/playerSpawn';
-import type { Player } from '../player/playerSpawn';
-import type { ThinkerList } from '../world/thinkers';
-import { REMOVED, ThinkerNode } from '../world/thinkers';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT } from '@/doom/core/fixed';
+import { CardType } from '@/doom/player/playerSpawn';
+import type { Player } from '@/doom/player/playerSpawn';
+import type { ThinkerList } from '@/doom/world/thinkers';
+import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
 
 // ── Constants ──────────────────────────────────────────────────────
 

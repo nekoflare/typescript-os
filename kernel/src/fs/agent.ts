@@ -5,8 +5,8 @@
 // Who may ask it is up to the agent that started it, which is trusted, as the POSIX
 // kernel is (they say whom each call is for); apps' agents ask for who's logged on.
 import { imageFile, machineInfo, print, rawMemory, wallClock } from "jsos:intrinsics";
-import { deserialize } from "../clone";
-import { onPeer, postPeer } from "../globals";
+import { deserialize } from "@/clone";
+import { onPeer, postPeer } from "@/globals";
 import { mountTable, startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
 import { PAGE } from "./frames";
@@ -16,8 +16,8 @@ import { ANSWER, ATTACH, BLOCK_DONE, BOOT, CALL, DETACH, DISK, NOTICE, READY, RE
 import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
 import { perform } from "./server";
 import type { Client, FileServer } from "./server";
-import { IMAGE_FILES, PICTURES } from "../pictures";
-import { layoutFiles } from "../layout-files";
+import { IMAGE_FILES, PICTURES } from "@/pictures";
+import { layoutFiles } from "@/layout-files";
 import { AtPortal } from "./vfs";
 import { Wait } from "./vnode";
 import { connect } from "./smb/net";

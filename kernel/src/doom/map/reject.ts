@@ -12,13 +12,13 @@
  *
  * @example
  * ```ts
- * import { parseReject, isRejected } from "../src/map/reject";
+ * import { parseReject, isRejected } from "@/doom/src/map/reject";
  * const reject = parseReject(bundle.reject, 85);
  * console.log(isRejected(reject, 0, 1)); // false = might see
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 /**
  * Compute the minimum byte size of a REJECT lump for the given
  * sector count.

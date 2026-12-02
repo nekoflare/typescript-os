@@ -42,9 +42,9 @@
  * on-disk file every test run.
  */
 
-import type { DirectoryEntry } from '../wad/directory';
+import type { DirectoryEntry } from '@/doom/wad/directory';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * One audited byte-level layout fact, semantic constant, or runtime

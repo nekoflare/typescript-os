@@ -1,8 +1,8 @@
 // The tool box, its option box (what the selected tool draws with) and the
 // color box, drawn as Windows 95's Paint drew them.
 import { memo, useState } from "react";
-import type { Surface } from "../../../fb";
-import { View } from "../../../react-fb";
+import type { Surface } from "@/fb";
+import { View } from "@/react-fb";
 import { TOOLS, TOOL_HELP, toolGlyph } from "./art";
 import type { Tool } from "./art";
 import { brush, dab, ellipse, fillRect, rect } from "./raster";

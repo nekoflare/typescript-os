@@ -7,18 +7,18 @@
  *
  * @example
  * ```ts
- * import { buildSubsectorSectorMap, sectorIndexAt } from "../src/map/subsectorQuery";
+ * import { buildSubsectorSectorMap, sectorIndexAt } from "@/doom/src/map/subsectorQuery";
  * const subsectorSectors = buildSubsectorSectorMap(subsectors, segs, linedefs, sidedefs);
  * const sectorIndex = sectorIndexAt(playerX, playerY, nodes, subsectorSectors);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
 import type { MapNode, MapSeg, MapSubsector } from './bspStructs';
 import type { MapLinedef, MapSidedef } from './lineSectorGeometry';
 import { pointInSubsector } from './nodeTraversal';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * Build a subsector-to-sector index lookup array.

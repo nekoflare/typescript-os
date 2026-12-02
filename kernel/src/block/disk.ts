@@ -19,9 +19,9 @@
 // Drivers run in agents of their own (hw/agent.ts): there, a disk added is
 // added in agent 0 (which names it, and reads its partitions), whose reads,
 // writes and flushes are calls to the driver's agent, the data copied.
-import { deviceAt } from "../hw/device";
-import type { Device } from "../hw/device";
-import { ask, askNow, handle, isDriverAgent, tell } from "../hw/link";
+import { deviceAt } from "@/hw/device";
+import type { Device } from "@/hw/device";
+import { ask, askNow, handle, isDriverAgent, tell } from "@/hw/link";
 import { print, timeNow } from "jsos:intrinsics";
 import { BlockCache } from "./cache";
 

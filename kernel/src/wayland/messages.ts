@@ -3,9 +3,9 @@
 // them), and what it opens over it, popups and the toplevels it's the parent
 // of, are windows that window owns, about which they speak as the desktop and
 // an app's agent do (shell/app-protocol.ts; the toplevel itself is window 0).
-import type { Surface as Image } from "../fb";
-import type { Layout } from "../keyboard";
-import type { FromApp, ToApp } from "../shell/app-protocol";
+import type { Surface as Image } from "@/fb";
+import type { Layout } from "@/keyboard";
+import type { FromApp, ToApp } from "@/shell/app-protocol";
 
 /** A toplevel's window, as the client wants it. */
 export type WindowState = {

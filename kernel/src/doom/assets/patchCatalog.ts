@@ -14,7 +14,7 @@
  *
  * @example
  * ```ts
- * import { buildPatchCatalog, buildSpriteCatalog } from "../src/assets/patchCatalog";
+ * import { buildPatchCatalog, buildSpriteCatalog } from "@/doom/src/assets/patchCatalog";
  * const patches = buildPatchCatalog(directory);
  * console.log(patches.count);           // 167 for DOOM1.WAD
  * const sprites = buildSpriteCatalog(directory);
@@ -22,10 +22,10 @@
  * ```
  */
 
-import type { DirectoryEntry } from '../wad/directory';
-import { resolveMarkerRange } from '../wad/markerRange';
+import type { DirectoryEntry } from '@/doom/wad/directory';
+import { resolveMarkerRange } from '@/doom/wad/markerRange';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** A single entry in the patch catalog. */
 export interface PatchEntry {

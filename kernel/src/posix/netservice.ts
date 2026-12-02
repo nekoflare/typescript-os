@@ -1,8 +1,8 @@
 // The network stack for the POSIX agent: what its kernel asks for by messages
 // (protocol.ts), done with net/'s TCP and UDP.
-import { NetError, allIfaces, udpBind, udpSend, udpUnbind, watchIfaces } from "../net/stack";
-import { ephemeralPort, tcpConnect, tcpListen } from "../net/tcp";
-import type { TcpConnection, TcpListener } from "../net/tcp";
+import { NetError, allIfaces, udpBind, udpSend, udpUnbind, watchIfaces } from "@/net/stack";
+import { ephemeralPort, tcpConnect, tcpListen } from "@/net/tcp";
+import type { TcpConnection, TcpListener } from "@/net/tcp";
 import * as E from "./errno";
 import { TCP_WINDOW, UDP_COST, UDP_WINDOW } from "./protocol";
 import type { FromNet, ToNet } from "./protocol";

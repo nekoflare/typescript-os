@@ -230,7 +230,9 @@ $(JSOSC): FORCE
 # __JSOS_ARCH__ is the architecture (src/arch.d.ts), and jsosc's --arch.
 # `--preserve-symlinks`: the packages of ../packages/ are links in
 # node_modules, and npm packages there like any other (tools/packages.mjs).
-ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral --preserve-symlinks \
+# `--alias:@=./build/js`: the kernel's "@/x" imports (tsconfig.json's paths,
+# which tsc leaves as they are) are of what tsc made of src/x.
+ESBUILD := node_modules/.bin/esbuild build/js/main.js --bundle --format=esm --platform=neutral --preserve-symlinks --alias:@=./build/js \
 	--external:jsos:intrinsics --inject:build/js/globals.js --define:__JSOS_ARCH__='"$(ARCH)"' \
 	--define:process.env.NODE_ENV='"production"' --main-fields=module,main --log-level=warning
 

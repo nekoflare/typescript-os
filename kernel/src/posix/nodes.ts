@@ -1,11 +1,11 @@
 // The filesystem's vnodes this kernel has: programs' open files, working directories and
 // mappings. Each is held there for as long as somebody here uses it. Regular files'
 // pages are mapped from the very frames the filesystem keeps them in.
-import { TRANSFER_BYTES, TRANSFER_FRAME } from "../fs/frames";
-import { OPEN_DIRECTORY, OPEN_EXEC, unpack } from "../fs/protocol";
-import type { Listing, Notice, Opened, PackedStat, Stat } from "../fs/protocol";
-import { ROOT } from "../fs/vnode";
-import type { Credentials } from "../fs/vnode";
+import { TRANSFER_BYTES, TRANSFER_FRAME } from "@/fs/frames";
+import { OPEN_DIRECTORY, OPEN_EXEC, unpack } from "@/fs/protocol";
+import type { Listing, Notice, Opened, PackedStat, Stat } from "@/fs/protocol";
+import { ROOT } from "@/fs/vnode";
+import type { Credentials } from "@/fs/vnode";
 import { PAGE } from "./pool";
 import type { Pool } from "./pool";
 import { DISK } from "./abi";
@@ -13,7 +13,7 @@ import { EISDIR, ENOTTY, EOPNOTSUPP, SysError, fail } from "./errno";
 import { Pipe, openFifo } from "./pipe";
 import { Later, errnoOf } from "./port";
 import type { Args, FilePort, Result } from "./port";
-import type { CallName } from "../fs/server";
+import type { CallName } from "@/fs/server";
 import type { Kernel, Thread } from "./process";
 import { Inode, O_APPEND, OpenFile, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG } from "./vfs";
 import type { PagedInode } from "./vfs";

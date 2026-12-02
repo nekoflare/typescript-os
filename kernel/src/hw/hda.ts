@@ -37,9 +37,9 @@ import { interruptsRunning } from "./irq";
 import { describeVectors, pciVectors } from "./msi";
 import type { PciVectors } from "./msi";
 import { sleep } from "./wait";
-import { audioLog } from "../aud/mixer";
-import { addPcm, removePcm } from "../aud/pcm";
-import type { Pcm, PcmFormat } from "../aud/pcm";
+import { audioLog } from "@/aud/mixer";
+import { addPcm, removePcm } from "@/aud/pcm";
+import type { Pcm, PcmFormat } from "@/aud/pcm";
 
 // Controller registers.
 const GCAP = 0x00;

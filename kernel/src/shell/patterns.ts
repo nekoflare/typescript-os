@@ -1,6 +1,6 @@
 // Windows 95's desktop patterns (WIN.INI's [patterns]): 8x8, a byte a row,
 // the high bit leftmost; set bits are drawn black over the desktop color.
-import type { Surface } from "../fb";
+import type { Surface } from "@/fb";
 
 export type Pattern = { name: string; bits: number[] };
 

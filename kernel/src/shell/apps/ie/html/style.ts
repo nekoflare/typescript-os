@@ -9,7 +9,7 @@
 // ::after are looks of their own, with their content's text. Colors are
 // parsed by color-string.
 import colorString from "color-string";
-import type { FontFamily } from "../../../../fb";
+import type { FontFamily } from "@/fb";
 import { parseDecls, unescape } from "./css";
 import type { Cascade, Decl } from "./css";
 import { now, span } from "./perf";

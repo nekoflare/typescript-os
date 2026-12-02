@@ -1,9 +1,9 @@
 // How this kernel asks the filesystem (fs/server.ts): by calls that are waited for (or,
 // where they'd have to wait for a disk, aren't: Later), and by what's only said, which
 // goes with the next call. Errors are the filesystem's, as this kernel's error numbers.
-import { MESSAGES } from "../fs/errors";
-import type { Answer, Notice } from "../fs/protocol";
-import type { CallName, Client, FileServer } from "../fs/server";
+import { MESSAGES } from "@/fs/errors";
+import type { Answer, Notice } from "@/fs/protocol";
+import type { CallName, Client, FileServer } from "@/fs/server";
 import type { HostMemory } from "./pool";
 import { ERRNO } from "./abi";
 import { fail } from "./errno";

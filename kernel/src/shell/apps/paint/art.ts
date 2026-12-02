@@ -1,7 +1,7 @@
 // Paint's pixel art: the tool box's 16x16 glyphs, the option box's pictures
 // and the mouse pointers, drawn as Windows 95's Paint drew them.
-import { INVERT, bitmap } from "../../../fb";
-import type { Cursor, Surface } from "../../../fb";
+import { INVERT, bitmap } from "@/fb";
+import type { Cursor, Surface } from "@/fb";
 
 const C: Record<string, number> = {
   k: 0x000000,

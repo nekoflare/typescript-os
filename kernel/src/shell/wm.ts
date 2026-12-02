@@ -14,7 +14,7 @@
 // A window that's maximized, or tiled (in a half or a quarter of the desktop:
 // snap.ts), keeps the place and size it goes back to.
 import { createContext, useContext } from "react";
-import type { Surface } from "../fb";
+import type { Surface } from "@/fb";
 import { log } from "./log";
 
 export type Win = {

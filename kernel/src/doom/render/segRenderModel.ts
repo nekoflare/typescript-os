@@ -21,16 +21,16 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Angle } from '../core/angle';
-import type { Fixed } from '../core/fixed';
-import type { MapSeg } from '../map/bspStructs';
-import type { MapLinedef, MapSector, MapSidedef, MapVertex } from '../map/lineSectorGeometry';
-import { ML_TWOSIDED } from '../map/lineSectorGeometry';
+import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import type { MapSeg } from '@/doom/map/bspStructs';
+import type { MapLinedef, MapSector, MapSidedef, MapVertex } from '@/doom/map/lineSectorGeometry';
+import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
 
 import type { AddLineSeg, AddLineSector } from './addLine';
 import type { SegSector, SegSidedef, SegVertex, StoreWallRangeSeg } from './storeWallRange';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Flat NAME → flat lump number (e.g. `skyflatnum`-comparable). */
 export type FlatNumberResolver = (flatName: string) => number;

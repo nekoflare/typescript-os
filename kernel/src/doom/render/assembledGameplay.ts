@@ -34,19 +34,19 @@
 
 import { LIGHTLEVELS, MAXLIGHTSCALE, MAXLIGHTZ } from './projection';
 import { DetailMode, computeViewport } from './projection';
-import type { MapData } from '../map/mapSetup';
-import type { Player } from '../player/playerSpawn';
-import { VANILLA_PW_INVISIBILITY } from '../player/implement-god-mode-and-powerup-flags';
-import { pointInSubsector } from '../map/nodeTraversal';
-import { buildSpriteFrameCache } from '../assets/build-sprite-frame-cache';
+import type { MapData } from '@/doom/map/mapSetup';
+import type { Player } from '@/doom/player/playerSpawn';
+import { VANILLA_PW_INVISIBILITY } from '@/doom/player/implement-god-mode-and-powerup-flags';
+import { pointInSubsector } from '@/doom/map/nodeTraversal';
+import { buildSpriteFrameCache } from '@/doom/assets/build-sprite-frame-cache';
 import { buildSpriteCatalog } from './spriteCatalog';
 import { buildSpriteMetrics } from './spriteMetrics';
 import type { PSprite } from './drawPsprite';
 import type { PlayerPSprites } from './drawPlayerSprites';
 import { drawPlayerSprites } from './drawPlayerSprites';
-import { SCREENWIDTH } from '../host/windowPolicy';
-import type { DirectoryEntry } from '../wad/directory';
-import { LumpLookup } from '../wad/lumpLookup';
+import { SCREENWIDTH } from '@/doom/host/windowPolicy';
+import type { DirectoryEntry } from '@/doom/wad/directory';
+import { LumpLookup } from '@/doom/wad/lumpLookup';
 
 import { buildAssembledFlatCatalog } from './assembledFlatCatalog';
 import { makeFlatAnimation } from './assembledFlatAnimation';

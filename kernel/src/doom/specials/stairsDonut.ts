@@ -87,19 +87,19 @@
  *
  * @example
  * ```ts
- * import { evBuildStairs, StairType } from "../src/specials/stairsDonut";
+ * import { evBuildStairs, StairType } from "@/doom/src/specials/stairsDonut";
  * const created = evBuildStairs(
  *   line, StairType.build8, sectors, thinkerList, floorCallbacks,
  * );
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT } from '../core/fixed';
-import { ML_TWOSIDED } from '../map/lineSectorGeometry';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
+import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
 import type { FloorCallbacks, FloorSector } from './floors';
 import { FLOORSPEED, FloorDirection, FloorMove, FloorType } from './floors';
-import type { ThinkerList } from '../world/thinkers';
+import type { ThinkerList } from '@/doom/world/thinkers';
 import { tMoveFloor } from './floors';
 
 // ── Constants ──────────────────────────────────────────────────────

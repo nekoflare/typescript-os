@@ -1,9 +1,9 @@
 // Sound for the POSIX agent: what its programs play (oss.ts) goes to the mixer here, each
 // program's in a session of its own, which Volume Control shows by the program's name.
-import { allMixers, endAudioSession, newAudioSession, onLevels } from "../aud/mixer";
-import type { AudioSession } from "../aud/mixer";
-import { onPcm } from "../aud/pcm";
-import { AudioStream } from "../aud/stream";
+import { allMixers, endAudioSession, newAudioSession, onLevels } from "@/aud/mixer";
+import type { AudioSession } from "@/aud/mixer";
+import { onPcm } from "@/aud/pcm";
+import { AudioStream } from "@/aud/stream";
 import type { FromSound, SoundOutput, ToSound } from "./protocol";
 
 /** How much of a stream the mixer has at most, besides what it has mixed (ms): programs have their own buffers. */

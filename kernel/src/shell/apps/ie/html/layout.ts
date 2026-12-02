@@ -15,9 +15,9 @@
 // holds is cut to its padding box. ::before and ::after are elements of
 // their own, at the ends of their element's content. What comes out is a
 // display list for ./paint, the links' boxes and the anchors' places.
-import { font, textWidth } from "../../../../fb";
-import { metrics } from "../../../../text";
-import { FONT } from "../../paint/widgets";
+import { font, textWidth } from "@/fb";
+import { metrics } from "@/text";
+import { FONT } from "@/shell/apps/paint/widgets";
 import type { Cascade, StyleSheets } from "./css";
 import { count, discard, now, report, span } from "./perf";
 import { attr, borderOf, boxDefaults, computeCss, computePseudo, lenPx, parseColor, parseLength, rootCss, setRem } from "./style";

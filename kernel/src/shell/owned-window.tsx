@@ -13,10 +13,10 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
-import { newScreen } from "../fb";
-import type { Surface } from "../fb";
-import { View, screenPortal } from "../react-fb";
-import type { ScreenPortal } from "../react-fb";
+import { newScreen } from "@/fb";
+import type { Surface } from "@/fb";
+import { View, screenPortal } from "@/react-fb";
+import type { ScreenPortal } from "@/react-fb";
 import type { FromApp, ToApp } from "./app-protocol";
 import { rootTextStyle, useColors, useTheme } from "./theme";
 import type { WinKind } from "./wm";

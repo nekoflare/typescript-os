@@ -108,7 +108,7 @@
  * `src/core/zone.ts` allocator will call into.
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 /**
  * Closed-enum vanilla purge tag names. These are textual symbols, not
  * numeric values: the integer representation is intentionally left to

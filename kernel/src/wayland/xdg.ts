@@ -2,8 +2,8 @@
 // one that its parent's window owns (a dialog); a popup is a window owned by
 // the one it's over. They're drawn (composited) here, into pixels the desktop
 // shows.
-import type { Surface as Image } from "../fb";
-import type { FromApp } from "../shell/app-protocol";
+import type { Surface as Image } from "@/fb";
+import type { FromApp } from "@/shell/app-protocol";
 import type {
   org_kde_kwin_server_decoration, org_kde_kwin_server_decoration_manager, xdg_dialog_v1, xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1, xdg_wm_base,
   xdg_wm_dialog_v1, zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,

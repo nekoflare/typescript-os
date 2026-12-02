@@ -1,12 +1,12 @@
 // What the desktop itself has to say: a message and OK, or a question and its
 // answers, in a window of its own.
 import { useEffect, useRef } from "react";
-import { Text, View } from "../../react-fb";
-import type { AppProps } from "../apps";
-import { systemSound } from "../../aud/sounds";
-import { useWM } from "../wm";
-import type { WM } from "../wm";
-import { useForm, FormView } from "../form";
+import { Text, View } from "@/react-fb";
+import type { AppProps } from "@/shell/apps";
+import { systemSound } from "@/aud/sounds";
+import { useWM } from "@/shell/wm";
+import type { WM } from "@/shell/wm";
+import { useForm, FormView } from "@/shell/form";
 import { BLACK, FACE, FONT, Pixels, PushButton, messageIcon, messageWidth } from "./paint/widgets";
 
 const LINE = 13;

@@ -13,7 +13,7 @@
  *
  * @example
  * ```ts
- * import { finesine, finecosine, ANGLETOFINESHIFT } from "../src/core/trig";
+ * import { finesine, finecosine, ANGLETOFINESHIFT } from "@/doom/src/core/trig";
  * const fineAngle = (angle >>> ANGLETOFINESHIFT) & FINEMASK;
  * const sinValue = finesine[fineAngle]; // fixed-point sine
  * const cosValue = finecosine[fineAngle]; // fixed-point cosine
@@ -2147,7 +2147,7 @@ export const tantoangle = new Uint32Array([
  *
  * @example
  * ```ts
- * import { slopeDiv, tantoangle } from "../src/core/trig";
+ * import { slopeDiv, tantoangle } from "@/doom/src/core/trig";
  * const slope = slopeDiv(dy, dx);
  * const angle = tantoangle[slope];
  * ```

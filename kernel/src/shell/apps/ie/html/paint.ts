@@ -5,15 +5,15 @@
 // 3D table edges, the pictures (scaled to the size the page gives, nearest
 // pixel, as IE 5.5 did) or IE's placeholder for one still coming or broken,
 // and form controls as Windows 2000 draws them.
-import { clip, fill, font, image, target, text, textWidth } from "../../../../fb";
-import type { Surface } from "../../../../fb";
-import { metrics } from "../../../../text";
-import { FONT } from "../../paint/widgets";
-import { whole } from "../art";
+import { clip, fill, font, image, target, text, textWidth } from "@/fb";
+import type { Surface } from "@/fb";
+import { metrics } from "@/text";
+import { FONT } from "@/shell/apps/paint/widgets";
+import { whole } from "@/shell/apps/ie/art";
 import type { FormState } from "./form";
 import type { Clip, Item, Laid } from "./layout";
 import { lenPx } from "./style";
-import { shrinkSurface } from "../../../../scale";
+import { shrinkSurface } from "@/scale";
 import { discard, now, report, span } from "./perf";
 import type { Element } from "./style";
 

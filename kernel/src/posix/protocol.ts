@@ -1,5 +1,5 @@
 // What the desktop's agent and the POSIX agent say to each other.
-import type { FromWayland, ToWayland } from "../wayland/messages";
+import type { FromWayland, ToWayland } from "@/wayland/messages";
 
 /** Whom programs run as. */
 export type User = { name: string; uid: number; gid: number; groups: number[]; home: string; shell: string };

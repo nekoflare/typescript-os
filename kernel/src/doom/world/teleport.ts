@@ -12,19 +12,19 @@
  *
  * @example
  * ```ts
- * import { evTeleport } from "../src/world/teleport";
+ * import { evTeleport } from "@/doom/src/world/teleport";
  * const didTeleport = evTeleport(lineTag, 0, thing, mapData, blocklinks, thinkerList, rng);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACUNIT } from '../core/fixed';
-import type { DoomRandom } from '../core/rng';
-import { ANGLETOFINESHIFT, finecosine, finesine, FINEMASK } from '../core/trig';
-import { MAPBLOCKSHIFT } from '../map/blockmap';
-import type { MapData } from '../map/mapSetup';
-import { MAXRADIUS } from '../map/mapSetup';
-import { sectorIndexAt } from '../map/subsectorQuery';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACUNIT } from '@/doom/core/fixed';
+import type { DoomRandom } from '@/doom/core/rng';
+import { ANGLETOFINESHIFT, finecosine, finesine, FINEMASK } from '@/doom/core/trig';
+import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
+import type { MapData } from '@/doom/map/mapSetup';
+import { MAXRADIUS } from '@/doom/map/mapSetup';
+import { sectorIndexAt } from '@/doom/map/subsectorQuery';
 import { blockThingsIterator } from './checkPosition';
 import type { BlockThingsGrid } from './checkPosition';
 import type { Mobj } from './mobj';
@@ -141,7 +141,7 @@ export function pitStompThing(other: Mobj, thing: Mobj, destX: Fixed, destY: Fix
  *
  * @example
  * ```ts
- * import { teleportMove } from "../src/world/teleport";
+ * import { teleportMove } from "@/doom/src/world/teleport";
  * const ok = teleportMove(thing, destX, destY, mapData, blocklinks);
  * ```
  */
@@ -215,7 +215,7 @@ export function teleportMove(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData, 
  *
  * @example
  * ```ts
- * import { evTeleport } from "../src/world/teleport";
+ * import { evTeleport } from "@/doom/src/world/teleport";
  * const ok = evTeleport(lineTag, 0, thing, mapData, blocklinks, thinkerList, rng);
  * ```
  */

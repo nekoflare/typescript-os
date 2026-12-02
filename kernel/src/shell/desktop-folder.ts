@@ -1,11 +1,11 @@
 // The desktop's files: what's in the Desktop folder of who's logged on (~/Desktop), as
 // icons, kept up to date by watching it. Pictures show their thumbnails.
 import { useEffect, useState } from "react";
-import type { Entry } from "../fs/client";
-import { join } from "../fs/names";
-import type { Surface } from "../fb";
-import { decodeImage, fitSurface } from "../image";
-import { currentUser, sessionFiles } from "../session";
+import type { Entry } from "@/fs/client";
+import { join } from "@/fs/names";
+import type { Surface } from "@/fb";
+import { decodeImage, fitSurface } from "@/image";
+import { currentUser, sessionFiles } from "@/session";
 import { kindOf } from "./filetypes";
 import { log } from "./log";
 

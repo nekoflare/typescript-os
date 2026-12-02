@@ -3,7 +3,7 @@
 // and face in a 2-pixel well, and the field in a 3-pixel one, 12 pixels in
 // from the left and right, the field 55 down. With Color off the bitmaps
 // are drawn in black and white.
-import type { Surface } from "../../../fb";
+import type { Surface } from "@/fb";
 import { FACES, LEDS, TILES } from "./sprites";
 import { FLAG, QUESTION } from "./game";
 import type { Game } from "./game";

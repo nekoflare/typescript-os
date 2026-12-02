@@ -2,13 +2,13 @@
 // name (12 characters), with a comment, for reading only or for everything. What's
 // shared is served while who shared it is logged on (shares.ts).
 import { useState } from "react";
-import { basename } from "../../fs/client";
-import { Text, View } from "../../react-fb";
-import { SHARE_NAME, share, shareOf, unshare } from "../../shares";
-import { FormView, TextInput, useForm } from "../form";
-import { OwnedWindow } from "../owned-window";
-import { AppIcon } from "../ui";
-import { FOLDER } from "../art";
+import { basename } from "@/fs/client";
+import { Text, View } from "@/react-fb";
+import { SHARE_NAME, share, shareOf, unshare } from "@/shares";
+import { FormView, TextInput, useForm } from "@/shell/form";
+import { OwnedWindow } from "@/shell/owned-window";
+import { AppIcon } from "@/shell/ui";
+import { FOLDER } from "@/shell/art";
 import { BLACK, Etched, FACE, FONT, Group, PushButton, Radio } from "./paint/widgets";
 
 /** A name for a share of that folder, as Windows 95 would have made it. */

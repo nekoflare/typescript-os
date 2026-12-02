@@ -46,7 +46,7 @@
  *
  * @example
  * ```ts
- * import { rDrawColumn } from "../src/render/drawPrimitives";
+ * import { rDrawColumn } from "@/doom/src/render/drawPrimitives";
  * const framebuffer = new Uint8Array(320 * 200);
  * const source = new Uint8Array(128); // wall-texture column
  * const colormap = new Uint8Array(256); // light-diminish LUT
@@ -66,7 +66,7 @@
  * ```
  */
 
-import { FRACBITS } from '../core/fixed';
+import { FRACBITS } from '@/doom/core/fixed';
 import { SCREENWIDTH } from './projection';
 
 /**
@@ -176,7 +176,7 @@ export interface SpanDrawJob {
  *
  * @example
  * ```ts
- * import { rDrawColumn } from "../src/render/drawPrimitives";
+ * import { rDrawColumn } from "@/doom/src/render/drawPrimitives";
  * const fb = new Uint8Array(320 * 200);
  * const source = new Uint8Array(128).fill(0x10);
  * const colormap = Uint8Array.from({ length: 256 }, (_, i) => i);
@@ -218,7 +218,7 @@ export function rDrawColumn(job: ColumnDrawJob, framebuffer: Uint8Array, screenW
  *
  * @example
  * ```ts
- * import { rDrawSpan } from "../src/render/drawPrimitives";
+ * import { rDrawSpan } from "@/doom/src/render/drawPrimitives";
  * const fb = new Uint8Array(320 * 200);
  * const source = new Uint8Array(64 * 64);
  * for (let i = 0; i < source.length; i += 1) source[i] = i & 0xff;

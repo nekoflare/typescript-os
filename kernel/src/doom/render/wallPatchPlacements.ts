@@ -25,12 +25,12 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { TextureDefinition } from '../assets/texture1';
+import type { TextureDefinition } from '@/doom/assets/texture1';
 
 import type { DecodedPatch } from './patchDraw';
 import type { WallPatchPlacement } from './wallColumns';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /**
  * `W_CheckNumForName` + `W_CacheLumpNum` + {@link decodePatch} for one

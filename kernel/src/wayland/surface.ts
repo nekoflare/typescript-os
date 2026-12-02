@@ -1,11 +1,11 @@
 // Surfaces: what clients draw, in buffers of shared memory, and the trees
 // they make (subsurfaces). A surface keeps a copy of what was committed (its
 // texture), so a buffer is its client's again at once.
-import { PAGE } from "../posix/pool";
-import type { OpenFile } from "../posix/vfs";
-import { MemoryFile } from "../posix/vfs";
-import type { PagedInode } from "../posix/vfs";
-import { FileNode } from "../posix/nodes";
+import { PAGE } from "@/posix/pool";
+import type { OpenFile } from "@/posix/vfs";
+import { MemoryFile } from "@/posix/vfs";
+import type { PagedInode } from "@/posix/vfs";
+import { FileNode } from "@/posix/nodes";
 import type { wl_buffer, wl_callback, wl_region, wl_shm, wl_shm_pool, wl_subsurface, wl_surface, wp_presentation_feedback, wp_viewport } from "./protocols";
 import { wl_buffer as bufferType, wl_callback as callbackType, wl_shm_pool as poolType } from "./protocols";
 import type { Resource } from "./wire";

@@ -3,15 +3,15 @@
 // for word. Transfers are active (PORT), as they were then: the server
 // connects to a port we listen on. The only difference is the paths: they're
 // the system's (POSIX's), so lcd says "Local directory now /home/user."
-import { parseIp } from "../../net/addr";
-import { DnsError, lookup as dnsLookup } from "../../net/dns";
-import { TcpServer, TcpSocket } from "../../net/socket";
-import { NetError } from "../../net/stack";
-import { AudioStream, sine } from "../../aud/stream";
-import { dirname, isDirectory, join } from "../../fs/client";
+import { parseIp } from "@/net/addr";
+import { DnsError, lookup as dnsLookup } from "@/net/dns";
+import { TcpServer, TcpSocket } from "@/net/socket";
+import { NetError } from "@/net/stack";
+import { AudioStream, sine } from "@/aud/stream";
+import { dirname, isDirectory, join } from "@/fs/client";
 import { reason } from "./terminal-files";
-import { sessionFiles } from "../../session";
-import { performance } from "../../globals";
+import { sessionFiles } from "@/session";
+import { performance } from "@/globals";
 import type { Ctx } from "./terminal";
 
 const USAGE = [

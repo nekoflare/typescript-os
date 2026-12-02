@@ -1,6 +1,6 @@
 // Partition tables, as the installer writes them on a disk it has whole: GPT's (for
 // UEFI) and MBR's (for BIOS), as block/partition.ts reads them.
-import { crc32 } from "../block/partition";
+import { crc32 } from "@/block/partition";
 
 /** GPT's partition types. */
 export const ESP_TYPE = "C12A7328-F81F-11D2-BA4B-00A0C93EC93B";

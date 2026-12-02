@@ -25,7 +25,7 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { MapSubsector } from '../map/bspStructs';
+import type { MapSubsector } from '@/doom/map/bspStructs';
 
 import type { AddLineSeg, AddLineSector } from './addLine';
 import type { SubsectorVisitor } from './renderBspNode';

@@ -15,7 +15,7 @@
 // The layers' halves in this agent (net/nic.ts, aud/pcm.ts, block/disk.ts,
 // hw/inputdev.ts, display.ts) pass what drivers give them on to agent 0.
 import { irqWait, timeNow } from "jsos:intrinsics";
-import { setHost } from "../globals";
+import { setHost } from "@/globals";
 import type { DeviceInfo, MirrorInfo, PciInfo, UsbInfo } from "./agent";
 import { Device, bindDrivers, deviceAt, eachDevice, registerDriver, removeDevice, root, unbind, watchTree } from "./device";
 import type { Driver } from "./device";

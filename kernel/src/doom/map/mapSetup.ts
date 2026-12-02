@@ -9,14 +9,14 @@
  *
  * @example
  * ```ts
- * import { setupLevel } from "../src/map/mapSetup";
+ * import { setupLevel } from "@/doom/src/map/mapSetup";
  * const mapData = setupLevel(mapBundle);
  * console.log(mapData.sectorGroups[0]!.lineIndices.length);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import { FRACBITS } from '../core/fixed';
+import type { Fixed } from '@/doom/core/fixed';
+import { FRACBITS } from '@/doom/core/fixed';
 import type { MapLumpBundle } from './mapBundle';
 import { parseVertexes, parseSectors, parseSidedefs, parseLinedefs, ML_TWOSIDED, BOXTOP, BOXBOTTOM, BOXLEFT, BOXRIGHT } from './lineSectorGeometry';
 import type { MapVertex, MapSector, MapSidedef, MapLinedef } from './lineSectorGeometry';
@@ -32,7 +32,7 @@ import { buildSubsectorSectorMap } from './subsectorQuery';
 import { createValidCount } from './blockmapIter';
 import type { ValidCount } from './blockmapIter';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Constants ────────────────────────────────────────────────────────
 

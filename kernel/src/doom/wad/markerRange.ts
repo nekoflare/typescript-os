@@ -8,7 +8,7 @@
  *
  * @example
  * ```ts
- * import { resolveMarkerRange } from "../src/wad/markerRange";
+ * import { resolveMarkerRange } from "@/doom/src/wad/markerRange";
  * const sprites = resolveMarkerRange(directory, "S_START", "S_END");
  * console.log(sprites.count); // 483
  * ```
@@ -16,7 +16,7 @@
 
 import type { DirectoryEntry } from './directory';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** A resolved range of lumps between two named markers. */
 export interface MarkerRange {

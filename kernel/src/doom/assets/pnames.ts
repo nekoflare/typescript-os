@@ -19,15 +19,15 @@
  *
  * @example
  * ```ts
- * import { parsePnames, PNAMES_NAME_SIZE } from "../src/assets/pnames";
+ * import { parsePnames, PNAMES_NAME_SIZE } from "@/doom/src/assets/pnames";
  * const names = parsePnames(pnamesLumpData);
  * console.log(names[0]); // "WALL00_3"
  * ```
  */
 
-import { BinaryReader } from '../core/binaryReader';
+import { BinaryReader } from '@/doom/core/binaryReader';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Byte size of the count field at the start of the PNAMES lump. */
 export const PNAMES_HEADER_SIZE = 4;

@@ -3,8 +3,8 @@
 // shared memory, renders React into it, throws, or hangs.
 import { timeNow } from "jsos:intrinsics";
 import { createElement } from "react";
-import { newScreen } from "../fb";
-import { Text, View, render } from "../react-fb";
+import { newScreen } from "@/fb";
+import { Text, View, render } from "@/react-fb";
 
 type Command =
   | { cmd: "compute"; ms: number; echo: unknown }

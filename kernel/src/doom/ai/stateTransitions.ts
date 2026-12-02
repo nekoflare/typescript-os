@@ -58,7 +58,7 @@
  * import {
  *   setStateTransitionContext,
  *   wirePainDeathActions,
- * } from "../src/ai/stateTransitions";
+ * } from "@/doom/src/ai/stateTransitions";
  * setStateTransitionContext({
  *   rng,
  *   startSound,
@@ -70,12 +70,12 @@
  * ```
  */
 
-import type { DoomRandom } from '../core/rng';
+import type { DoomRandom } from '@/doom/core/rng';
 
-import type { GameMode } from '../bootstrap/gameMode';
+import type { GameMode } from '@/doom/bootstrap/gameMode';
 
-import type { Mobj } from '../world/mobj';
-import { MF_SOLID, MobjType, STATES, StateNum } from '../world/mobj';
+import type { Mobj } from '@/doom/world/mobj';
+import { MF_SOLID, MobjType, STATES, StateNum } from '@/doom/world/mobj';
 
 // ── Sound IDs (sounds.h sfxenum_t indices) ──────────────────────────
 

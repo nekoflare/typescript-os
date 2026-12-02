@@ -1,12 +1,12 @@
 // What TypeScriptOS is.
 import { machineInfo } from "jsos:intrinsics";
 import { version as reactVersion } from "react";
-import { Text, View } from "../../react-fb";
-import { screen } from "../../fb";
-import type { AppProps } from "../apps";
-import { useTheme, useColors } from "../theme";
-import { Row, bytes } from "../ui";
-import { ARCH_NAME } from "../../archname";
+import { Text, View } from "@/react-fb";
+import { screen } from "@/fb";
+import type { AppProps } from "@/shell/apps";
+import { useTheme, useColors } from "@/shell/theme";
+import { Row, bytes } from "@/shell/ui";
+import { ARCH_NAME } from "@/archname";
 
 export function About(_props: AppProps) {
   const C = useColors();

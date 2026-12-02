@@ -1,8 +1,8 @@
 // Paint's pixels: what the tools draw with, on an image of opaque 0xFFRRGGBB
 // pixels (a Surface, so react-fb shows it as it is). Everything is drawn the
 // way Windows 95's Paint drew it: with whole pixels, no antialiasing.
-import type { Surface } from "../../../fb";
-import { opaque } from "../../../fb";
+import type { Surface } from "@/fb";
+import { opaque } from "@/fb";
 
 export type Img = Surface;
 

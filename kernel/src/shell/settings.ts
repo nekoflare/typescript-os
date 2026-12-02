@@ -3,14 +3,14 @@
 // (where the desktop's icons are: desktop.json; the display's mode and scale: display.json);
 // and their keyboard layouts (./layouts.ts), which the logon screen keeps typing with after.
 import { bootOption, print } from "jsos:intrinsics";
-import { clearTimeout, setTimeout } from "../globals";
-import { IMAGE_FILES, loadImage } from "../image";
-import { currentUser, onSession, sessionFiles } from "../session";
-import type { SaverKind } from "../store";
-import { useSystem } from "../store";
-import { decodeBmp, encodeBmp } from "../bmp";
-import { FsError, join } from "../fs/client";
-import type { Files } from "../fs/client";
+import { clearTimeout, setTimeout } from "@/globals";
+import { IMAGE_FILES, loadImage } from "@/image";
+import { currentUser, onSession, sessionFiles } from "@/session";
+import type { SaverKind } from "@/store";
+import { useSystem } from "@/store";
+import { decodeBmp, encodeBmp } from "@/bmp";
+import { FsError, join } from "@/fs/client";
+import type { Files } from "@/fs/client";
 import { chooseKeyboards, loadLayouts } from "./layouts";
 import { DEFAULT_THEME, themeFor } from "./theme";
 import type { Look, Theme } from "./theme";

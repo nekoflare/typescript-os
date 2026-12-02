@@ -17,9 +17,9 @@
 // is added in agent 0 too (which names it), whose start, position, stop and
 // volume are calls to the driver's agent; the ring is shared memory there
 // (dmaPages' `shared`), and elapsed periods come as news.
-import { deviceAt, root } from "../hw/device";
-import type { Device } from "../hw/device";
-import { askNow, handle, isDriverAgent, tell } from "../hw/link";
+import { deviceAt, root } from "@/hw/device";
+import type { Device } from "@/hw/device";
+import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
 
 export type PcmFormat = {
   /** Frames a second: 48000, 44100, ... */

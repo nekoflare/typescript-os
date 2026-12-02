@@ -14,19 +14,19 @@
 // The driver's methods are synchronous, as vnode.ts says: what takes a request throws a
 // Wait for it, and the call, made again, takes the result (Ops), which is kept for a
 // little while only.
-import type { BlockDevice, Options } from "../driver";
-import { registerDriver } from "../driver";
-import { FsError, fail } from "../errors";
-import type { Code } from "../errors";
-import { PAGE } from "../frames";
-import type { Frames } from "../frames";
-import { toBytes, toText } from "../names";
-import { BlockFile } from "../block";
-import type { Extent } from "../block";
-import { Directory, FileSystem, S_IFDIR, S_IFREG, Wait, now } from "../vnode";
-import type { Credentials, Entry, New, Vnode } from "../vnode";
-import { SmbError, Tree } from "../../net/smb/client";
-import type { Connect, Info } from "../../net/smb/client";
+import type { BlockDevice, Options } from "@/fs/driver";
+import { registerDriver } from "@/fs/driver";
+import { FsError, fail } from "@/fs/errors";
+import type { Code } from "@/fs/errors";
+import { PAGE } from "@/fs/frames";
+import type { Frames } from "@/fs/frames";
+import { toBytes, toText } from "@/fs/names";
+import { BlockFile } from "@/fs/block";
+import type { Extent } from "@/fs/block";
+import { Directory, FileSystem, S_IFDIR, S_IFREG, Wait, now } from "@/fs/vnode";
+import type { Credentials, Entry, New, Vnode } from "@/fs/vnode";
+import { SmbError, Tree } from "@/net/smb/client";
+import type { Connect, Info } from "@/net/smb/client";
 
 /** How connections are made: the filesystem's agent says (./net.ts), where there's a network. */
 let connect: Connect = () => Promise.reject(new Error("There's no network"));

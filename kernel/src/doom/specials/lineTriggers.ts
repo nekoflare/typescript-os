@@ -66,7 +66,7 @@
  *   pCrossSpecialLine,
  *   pUseSpecialLine,
  *   pShootSpecialLine,
- * } from "../src/specials/lineTriggers";
+ * } from "@/doom/src/specials/lineTriggers";
  *
  * pCrossSpecialLine(line, side, thing, callbacks);
  * const handled = pUseSpecialLine(thing, line, side, callbacks);
@@ -74,15 +74,15 @@
  * ```
  */
 
-import { ML_SECRET } from '../map/lineSectorGeometry';
+import { ML_SECRET } from '@/doom/map/lineSectorGeometry';
 import type { CeilingType } from './ceilings';
 import type { VerticalDoorType } from './doors';
 import type { FloorType } from './floors';
 import type { PlatType } from './platforms';
 import type { StairType } from './stairsDonut';
-import { MobjType } from '../world/mobj';
+import { MobjType } from '@/doom/world/mobj';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // ── Game-version gate ──────────────────────────────────────────────
 

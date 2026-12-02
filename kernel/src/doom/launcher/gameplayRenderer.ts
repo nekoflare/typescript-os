@@ -1,15 +1,15 @@
-import type { Angle } from '../core/angle';
-import { FRACUNIT } from '../core/fixed';
-import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from '../map/lineSectorGeometry';
-import type { MapData } from '../map/mapSetup';
-import { pointOnSide } from '../map/nodeTraversal';
-import type { Player } from '../player/playerSpawn';
-import { SCREENHEIGHT, SCREENWIDTH } from '../host/windowPolicy';
-import { NF_SUBSECTOR } from '../map/bspStructs';
+import type { Angle } from '@/doom/core/angle';
+import { FRACUNIT } from '@/doom/core/fixed';
+import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from '@/doom/map/lineSectorGeometry';
+import type { MapData } from '@/doom/map/mapSetup';
+import { pointOnSide } from '@/doom/map/nodeTraversal';
+import type { Player } from '@/doom/player/playerSpawn';
+import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
+import { NF_SUBSECTOR } from '@/doom/map/bspStructs';
 
 import type { GameplayRenderResources, GameplayTexture } from './gameplayAssets';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 const BAM_TO_RADIANS = (Math.PI * 2) / 0x1_0000_0000;
 const CENTERX = SCREENWIDTH / 2;

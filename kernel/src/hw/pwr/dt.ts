@@ -13,11 +13,11 @@
 // Each device is a user of the graph, by its path; its wants go when its
 // driver lets it go.
 import { print } from "jsos:intrinsics";
-import { type Device, allDevices, deviceAt, hasDriverFor, isHeld, onUnbind, retryBinding, setProbeGate } from "../device";
-import { agentHaving } from "../agent";
-import { type Fdt, type FdtNode, fdt } from "../fdt";
-import { ask, handle } from "../link";
-import { timer } from "../wait";
+import { type Device, allDevices, deviceAt, hasDriverFor, isHeld, onUnbind, retryBinding, setProbeGate } from "@/hw/device";
+import { agentHaving } from "@/hw/agent";
+import { type Fdt, type FdtNode, fdt } from "@/hw/fdt";
+import { ask, handle } from "@/hw/link";
+import { timer } from "@/hw/wait";
 import type { Change, ClockWant, DomainWant, RailWant, ResetWant, User, Want } from "./model";
 import { explain } from "./plan";
 import { power } from "./pwr";

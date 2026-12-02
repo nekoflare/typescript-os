@@ -90,7 +90,7 @@
  *   tickMenu,
  *   KEY_DOWNARROW,
  *   KEY_ENTER,
- * } from "../src/ui/menus";
+ * } from "@/doom/src/ui/menus";
  *
  * const state = createMenuState();
  * openMenu(state, MenuKind.Main);
@@ -100,9 +100,9 @@
  * ```
  */
 
-import { KEY_BACKSPACE, KEY_DOWNARROW, KEY_ENTER, KEY_ESCAPE, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_UPARROW } from '../input/keyboard';
+import { KEY_BACKSPACE, KEY_DOWNARROW, KEY_ENTER, KEY_ESCAPE, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_UPARROW } from '@/doom/input/keyboard';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 // Re-export the key constants the menu layer consumes so tests can use them
 // without pulling from the input module directly.

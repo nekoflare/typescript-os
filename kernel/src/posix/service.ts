@@ -1,13 +1,13 @@
 // The desktop's side of the POSIX agent (agent.ts): terminals for the
 // windows that show them, and the network (netservice.ts).
 import { print } from "jsos:intrinsics";
-import { attach, detach, filesAgent } from "../fs/client";
-import { startFilesystem } from "../fs/service";
-import { Worker } from "../globals";
+import { attach, detach, filesAgent } from "@/fs/client";
+import { startFilesystem } from "@/fs/service";
+import { Worker } from "@/globals";
 import { NetService } from "./netservice";
 import type { FromPosix, ToNet, ToPosix, ToSound, User } from "./protocol";
 import { SoundService } from "./soundservice";
-import type { FromWayland, ToWayland } from "../wayland/messages";
+import type { FromWayland, ToWayland } from "@/wayland/messages";
 
 export type Session = {
   input(data: Uint8Array): void;

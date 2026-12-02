@@ -53,7 +53,7 @@
  * drawer); otherwise pure — no Win32 / WAD I/O.
  */
 
-import { FRACBITS, FRACUNIT, type Fixed } from '../core/fixed';
+import { FRACBITS, FRACUNIT, type Fixed } from '@/doom/core/fixed';
 
 import { rDrawColumn } from './drawPrimitives';
 import { rDrawFuzzColumn } from './fuzz';

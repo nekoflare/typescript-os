@@ -1,7 +1,7 @@
 // What clients give each other: the clipboard, the primary selection, and
 // drag and drop. The data itself goes from one to the other through a file
 // (a pipe) that the taker sends along.
-import type { OpenFile } from "../posix/vfs";
+import type { OpenFile } from "@/posix/vfs";
 import type { wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1, zwp_primary_selection_source_v1 } from "./protocols";
 import {
   wl_data_device as deviceType, wl_data_offer as offerType, wl_data_source as sourceType, zwp_primary_selection_device_v1 as primaryDeviceType, zwp_primary_selection_offer_v1 as primaryOfferType,

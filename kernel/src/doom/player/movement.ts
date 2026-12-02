@@ -8,25 +8,25 @@
  *
  * @example
  * ```ts
- * import { movePlayer, calcHeight } from "../src/player/movement";
+ * import { movePlayer, calcHeight } from "@/doom/src/player/movement";
  * movePlayer(player, setMobjStateFn);
  * calcHeight(player, leveltime);
  * ```
  */
 
-import type { Fixed } from '../core/fixed';
-import type { Angle } from '../core/angle';
+import type { Fixed } from '@/doom/core/fixed';
+import type { Angle } from '@/doom/core/angle';
 
-import { FRACBITS, FRACUNIT, fixedMul } from '../core/fixed';
-import { ANG90 } from '../core/angle';
-import { ANGLETOFINESHIFT, FINEANGLES, FINEMASK, finecosine, finesine } from '../core/trig';
+import { FRACBITS, FRACUNIT, fixedMul } from '@/doom/core/fixed';
+import { ANG90 } from '@/doom/core/angle';
+import { ANGLETOFINESHIFT, FINEANGLES, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
 
 import type { Player } from './playerSpawn';
 import { PlayerState } from './playerSpawn';
 
-import type { Mobj } from '../world/mobj';
-import { STATES, StateNum } from '../world/mobj';
-import { VIEWHEIGHT } from '../world/zMovement';
+import type { Mobj } from '@/doom/world/mobj';
+import { STATES, StateNum } from '@/doom/world/mobj';
+import { VIEWHEIGHT } from '@/doom/world/zMovement';
 
 // ── Constants ────────────────────────────────────────────────────────
 

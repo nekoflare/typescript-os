@@ -2,7 +2,7 @@
 import MotionVector from "./mv.js";
 import { filter_block2d } from "./filter.js";
 import { vp8_short_inv_walsh4x4_c, vp8_short_idct4x4llm_c } from "./idctllm.js";
-import { memset, memcpy } from "../../util/c_utils.js";
+import { memset, memcpy } from "@/media/jsvpx/util/c_utils.js";
 
 
 

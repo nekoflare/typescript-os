@@ -31,8 +31,8 @@ import { Users } from "./apps/users";
 import { FOLDER, USERS } from "./art";
 import { VideoPlayer } from "./apps/video";
 import { AudioPlayer } from "./apps/audio";
-import type { IconName, Surface } from "../fb";
-import { hasUserland } from "../fs/service";
+import type { IconName, Surface } from "@/fb";
+import { hasUserland } from "@/fs/service";
 import { usePrograms } from "./programs";
 import type { Program } from "./programs";
 

@@ -12,11 +12,11 @@
 //
 // What comes from the network is checked, and only so many computers are kept.
 import { print, timeNow } from "jsos:intrinsics";
-import { useHostname } from "../../config";
-import { realTime } from "../../globals";
-import { formatIp, sameSubnet, subnetBroadcast } from "../addr";
-import { allIfaces, udpBind, udpSend, watchIfaces } from "../stack";
-import type { Iface, UdpSource } from "../stack";
+import { useHostname } from "@/config";
+import { realTime } from "@/globals";
+import { formatIp, sameSubnet, subnetBroadcast } from "@/net/addr";
+import { allIfaces, udpBind, udpSend, watchIfaces } from "@/net/stack";
+import type { Iface, UdpSource } from "@/net/stack";
 import {
   BROWSE_ANNOUNCEMENT_REQUEST,
   BROWSE_HOST_ANNOUNCEMENT,

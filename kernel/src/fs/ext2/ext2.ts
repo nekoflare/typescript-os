@@ -12,17 +12,17 @@
 // - A file that's cut short or deleted is so at once; its blocks are freed after that,
 //   piece by piece (`work`), as that may mean reading a great deal. Whoever needs to
 //   know of them, or the room, waits for it.
-import { BlockCache, BlockFile, VnodeCache } from "../block";
-import type { Extent } from "../block";
-import { registerDriver } from "../driver";
-import type { BlockDevice, Options } from "../driver";
-import { FsError, fail } from "../errors";
-import { PAGE } from "../frames";
-import type { Frames } from "../frames";
+import { BlockCache, BlockFile, VnodeCache } from "@/fs/block";
+import type { Extent } from "@/fs/block";
+import { registerDriver } from "@/fs/driver";
+import type { BlockDevice, Options } from "@/fs/driver";
+import { FsError, fail } from "@/fs/errors";
+import { PAGE } from "@/fs/frames";
+import type { Frames } from "@/fs/frames";
 import {
   Directory, FileSystem, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, Special, Symlink, Wait, now, settle,
-} from "../vnode";
-import type { Credentials, Entry as VEntry, New, Vnode } from "../vnode";
+} from "@/fs/vnode";
+import type { Credentials, Entry as VEntry, New, Vnode } from "@/fs/vnode";
 import {
   DIRECT, E, ERRORS, FAST_LINK, FLAG_INDEX, G, GROUP_BYTES, Inode, LINK_MAX, MODES, NAME_MAX, ROOT_INO, RO_LARGE, S, SUPER_AT, SUPER_BYTES, TYPES, VALID, entryLength,
   identity, parseSuper, put16, put32, u16, u32,

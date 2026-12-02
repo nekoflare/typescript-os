@@ -2,10 +2,10 @@
 // desktop's "Not Responding" and End Task can be seen working (the script
 // does: open busyloop in the terminal). Hidden from the menus.
 import { useState } from "react";
-import { Text, View } from "../../react-fb";
-import type { AppProps } from "../apps";
-import { useColors } from "../theme";
-import { Button } from "../ui";
+import { Text, View } from "@/react-fb";
+import type { AppProps } from "@/shell/apps";
+import { useColors } from "@/shell/theme";
+import { Button } from "@/shell/ui";
 
 export function BusyLoop(_props: AppProps) {
   const C = useColors();

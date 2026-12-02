@@ -21,7 +21,7 @@
 //
 // Headers are restructure Structs (packets.ts).
 import { print, timeNow } from "jsos:intrinsics";
-import { sleep } from "../hw/wait";
+import { sleep } from "@/hw/wait";
 import { BROADCAST, formatIp, isLoopback, isMulticast, sameSubnet, subnetBroadcast } from "./addr";
 import { formatMac, onNic } from "./nic";
 import type { Nic } from "./nic";

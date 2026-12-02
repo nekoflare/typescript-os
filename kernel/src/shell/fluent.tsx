@@ -7,10 +7,10 @@
 // pixel in each state. The title is Segoe UI at 12 pixels, white (gray when
 // the window is inactive). The shadow is react-fb's own.
 import { useState } from "react";
-import { Text, View } from "../react-fb";
-import type { Props } from "../react-fb";
-import type { FrameTile, IconName, Surface } from "../fb";
-import { opaque } from "../fb";
+import { Text, View } from "@/react-fb";
+import type { Props } from "@/react-fb";
+import type { FrameTile, IconName, Surface } from "@/fb";
+import { opaque } from "@/fb";
 import { AppIcon } from "./ui";
 import { CLOSE_GLYPH, CORNER_MASK, CORNER_RING, MAX_GLYPH, MIN_GLYPH, RESTORE_GLYPH } from "./fluent-data";
 import type { GlyphPatch, GlyphState } from "./fluent-data";

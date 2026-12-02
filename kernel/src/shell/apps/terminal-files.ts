@@ -1,13 +1,13 @@
 // The terminal's commands on files: the system's, which POSIX programs see too. Paths,
 // options and what's said are as POSIX has them.
-import { groupIds, useAccounts } from "../../accounts";
-import { hostname } from "../../config";
-import { FsError, basename, dirname, isDirectory, isLink, join, newJob } from "../../fs/client";
-import type { Entry, Files, Job } from "../../fs/client";
-import type { Stat } from "../../fs/protocol";
-import { currentUser, sessionFiles } from "../../session";
-import { civil, fileTime } from "../clock";
-import { kindOf, modeText, sizeText, typeLetter } from "../filetypes";
+import { groupIds, useAccounts } from "@/accounts";
+import { hostname } from "@/config";
+import { FsError, basename, dirname, isDirectory, isLink, join, newJob } from "@/fs/client";
+import type { Entry, Files, Job } from "@/fs/client";
+import type { Stat } from "@/fs/protocol";
+import { currentUser, sessionFiles } from "@/session";
+import { civil, fileTime } from "@/shell/clock";
+import { kindOf, modeText, sizeText, typeLetter } from "@/shell/filetypes";
 import type { Command, Ctx } from "./terminal";
 
 /** What a command can't do, said as "name: why". */

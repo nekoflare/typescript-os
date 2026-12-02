@@ -1,14 +1,14 @@
 // Memory, the garbage collector and the renderer, sampled every second.
 import { gc, gcStats, machineInfo } from "jsos:intrinsics";
 import { useEffect, useState } from "react";
-import { Text, View } from "../../react-fb";
-import { performance } from "../../globals";
-import { idleTime } from "../../input";
-import type { AppProps } from "../apps";
-import { formatDuration } from "../clock";
-import { renderStats } from "../stats";
-import { useClassic, useTheme, useColors } from "../theme";
-import { Button, Heading, Row, bytes } from "../ui";
+import { Text, View } from "@/react-fb";
+import { performance } from "@/globals";
+import { idleTime } from "@/input";
+import type { AppProps } from "@/shell/apps";
+import { formatDuration } from "@/shell/clock";
+import { renderStats } from "@/shell/stats";
+import { useClassic, useTheme, useColors } from "@/shell/theme";
+import { Button, Heading, Row, bytes } from "@/shell/ui";
 
 const SAMPLES = 40;
 

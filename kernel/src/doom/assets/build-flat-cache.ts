@@ -1,11 +1,11 @@
-import type { DirectoryEntry } from '../wad/directory';
+import type { DirectoryEntry } from '@/doom/wad/directory';
 import type { AssetLifetimeCategory, AssetPurgeTag } from './build-asset-cache-lifetime-policy';
 import type { FlatNamespace, FlatNamespaceEntry } from './parse-flat-namespace';
 
 import { classifyLifetimeCategory, getLifetimeTagForAsset } from './build-asset-cache-lifetime-policy';
 import { FLAT_LUMP_BYTES, parseFlatNamespace } from './parse-flat-namespace';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Input set needed to mirror vanilla R_InitFlats flat lump caching. */
 export interface FlatCacheInput {

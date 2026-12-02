@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { vpx_read } from "../../vpx_dsp/bitreader.js";
+import { vpx_read } from "@/media/jsvpx/vpx_dsp/bitreader.js";
 
 
 

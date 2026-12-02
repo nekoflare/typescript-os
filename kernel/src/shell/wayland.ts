@@ -3,10 +3,10 @@
 // app's, of the app "wayland" with the toplevel's number as what it was
 // opened with; agent-app.tsx shows it, and the windows it owns, as it does an
 // agent's.
-import type { Surface } from "../fb";
-import type { FromWayland, ToWayland, WindowState } from "../wayland/messages";
-import { onWayland, toWayland } from "../posix/service";
-import { systemSound } from "../aud/sounds";
+import type { Surface } from "@/fb";
+import type { FromWayland, ToWayland, WindowState } from "@/wayland/messages";
+import { onWayland, toWayland } from "@/posix/service";
+import { systemSound } from "@/aud/sounds";
 import type { FromApp, ToApp } from "./app-protocol";
 import type { Desk } from "./agent-app";
 import { shapeCursor } from "./cursors";

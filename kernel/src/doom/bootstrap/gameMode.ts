@@ -7,13 +7,13 @@
  *
  * @example
  * ```ts
- * import { identifyGame } from "../src/bootstrap/gameMode";
+ * import { identifyGame } from "@/doom/src/bootstrap/gameMode";
  * const result = identifyGame("doom1.wad", { hasLump: (n) => n === "E1M1" });
  * result.gameMode; // "shareware"
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 /**
  * Game mode determines episode/map structure and content restrictions.
  * Matches Chocolate Doom 2.2.1 GameMode_t.

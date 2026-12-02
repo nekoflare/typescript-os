@@ -8,9 +8,9 @@
 // the start. What a call must remember between its attempts (a deadline,
 // how much it has written) it keeps in thread.call.
 import { ContextArena, Cpu, Exit } from "./cpu";
-import { FREE_WORD } from "../fs/frames";
-import { ROOT } from "../fs/vnode";
-import type { Credentials } from "../fs/vnode";
+import { FREE_WORD } from "@/fs/frames";
+import { ROOT } from "@/fs/vnode";
+import type { Credentials } from "@/fs/vnode";
 import { OutOfMemory, Pool } from "./pool";
 import type { HostMemory } from "./pool";
 import { Access, AddressSpace, Fault, setMachine } from "./space";

@@ -2,7 +2,7 @@
 // decoder, vendored in ./jsvpx/), and the decoded YUV turned into pixels.
 import JsVpx from "./jsvpx/index.js";
 import type { VpxImage } from "./jsvpx/index.js";
-import type { Surface } from "../fb";
+import type { Surface } from "@/fb";
 
 export type { VpxImage };
 

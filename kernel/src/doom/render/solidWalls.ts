@@ -67,8 +67,8 @@
  * import {
  *   HEIGHTUNIT,
  *   renderSolidWall,
- * } from "../src/render/solidWalls";
- * import { prepareWallTexture } from "../src/render/wallColumns";
+ * } from "@/doom/src/render/solidWalls";
+ * import { prepareWallTexture } from "@/doom/src/render/wallColumns";
  *
  * const midTexture = prepareWallTexture("STARTAN1", 64, 128, patches);
  * renderSolidWall(

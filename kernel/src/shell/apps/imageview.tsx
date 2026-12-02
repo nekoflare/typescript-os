@@ -3,20 +3,20 @@
 // without one (the start menu), it lists those everybody has.
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { timeNow } from "jsos:intrinsics";
-import { Text, View } from "../../react-fb";
-import { clearTimeout, setTimeout } from "../../globals";
-import type { Surface } from "../../fb";
-import { basename, join } from "../../fs/client";
-import { decodeAnimation, decodeImage, fitSurface } from "../../image";
-import type { Gif } from "../../image";
-import { PICTURES } from "../../pictures";
-import { sessionFiles } from "../../session";
-import type { AppProps } from "../apps";
-import { ALL_FILES, FileDialog, homeFolder } from "../file-dialog";
-import { PICTURE_ENDINGS } from "../filetypes";
-import { useColors } from "../theme";
-import { Button } from "../ui";
-import { useWM } from "../wm";
+import { Text, View } from "@/react-fb";
+import { clearTimeout, setTimeout } from "@/globals";
+import type { Surface } from "@/fb";
+import { basename, join } from "@/fs/client";
+import { decodeAnimation, decodeImage, fitSurface } from "@/image";
+import type { Gif } from "@/image";
+import { PICTURES } from "@/pictures";
+import { sessionFiles } from "@/session";
+import type { AppProps } from "@/shell/apps";
+import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
+import { PICTURE_ENDINGS } from "@/shell/filetypes";
+import { useColors } from "@/shell/theme";
+import { Button } from "@/shell/ui";
+import { useWM } from "@/shell/wm";
 
 const STATUS_H = 22;
 const FILE_MAX = 64 << 20;

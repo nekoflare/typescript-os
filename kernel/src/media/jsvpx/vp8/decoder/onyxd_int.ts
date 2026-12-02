@@ -1,8 +1,8 @@
 // @ts-nocheck
-import VP8_COMMON from "../common/onyxc_int.js";
+import VP8_COMMON from "@/media/jsvpx/vp8/common/onyxc_int.js";
 import { BOOL_DECODER as BoolDecoder } from "./dboolhuff.js";
-import { MACROBLOCKD, FRAGMENT_DATA, MODE_INFO as mb_info } from "../common/blockd.js";
-import { vpx_image_t } from "../../vpx/vpx_image.js";
+import { MACROBLOCKD, FRAGMENT_DATA, MODE_INFO as mb_info } from "@/media/jsvpx/vp8/common/blockd.js";
+import { vpx_image_t } from "@/media/jsvpx/vpx/vpx_image.js";
 "use strict";
 
 

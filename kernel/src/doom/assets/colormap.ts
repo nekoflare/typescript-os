@@ -16,14 +16,14 @@
  *
  * @example
  * ```ts
- * import { parseColormap, COLORMAP_COUNT } from "../src/assets/colormap";
+ * import { parseColormap, COLORMAP_COUNT } from "@/doom/src/assets/colormap";
  * const colormaps = parseColormap(colormapLumpData);
  * console.log(colormaps.length); // 34
  * console.log(colormaps[0].length); // 256
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 /** Number of colormaps stored in the COLORMAP lump. */
 export const COLORMAP_COUNT = 34;
 

@@ -23,7 +23,7 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Angle } from '../core/angle';
+import type { Angle } from '@/doom/core/angle';
 import { renderSeg } from './renderSeg';
 import type { RenderSegResolved, SolidWallDrawer, TwoSidedWallDrawer } from './renderSeg';
 import type { SegRenderModel } from './segRenderModel';

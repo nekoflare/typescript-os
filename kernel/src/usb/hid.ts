@@ -28,10 +28,10 @@
 // It talks to the device only through the core (core.ts): control
 // requests and an interrupt IN pipe, whatever the host controller.
 import { bootOption, print } from "jsos:intrinsics";
-import type { Driver, DriverInstance } from "../hw/device";
-import { powerButton } from "../hw/events";
-import { emitInput, watchLeds } from "../hw/inputdev";
-import type { InputEvent, Leds } from "../hw/inputdev";
+import type { Driver, DriverInstance } from "@/hw/device";
+import { powerButton } from "@/hw/events";
+import { emitInput, watchLeds } from "@/hw/inputdev";
+import type { InputEvent, Leds } from "@/hw/inputdev";
 import { RECIPIENT_INTERFACE, TYPE_CLASS } from "./core";
 import type { UsbDevice } from "./core";
 import type { Interface } from "./descriptors";

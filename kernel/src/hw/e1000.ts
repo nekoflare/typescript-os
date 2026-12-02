@@ -32,8 +32,8 @@ import { interruptsRunning } from "./irq";
 import { describeVectors, pciVectors } from "./msi";
 import type { PciVectors } from "./msi";
 import { sleep } from "./wait";
-import { addNic, removeNic } from "../net/nic";
-import type { Nic } from "../net/nic";
+import { addNic, removeNic } from "@/net/nic";
+import type { Nic } from "@/net/nic";
 
 // Registers.
 const CTRL = 0x0000;

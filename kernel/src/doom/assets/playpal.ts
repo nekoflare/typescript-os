@@ -17,14 +17,14 @@
  *
  * @example
  * ```ts
- * import { parsePlaypal, PALETTE_COUNT } from "../src/assets/playpal";
+ * import { parsePlaypal, PALETTE_COUNT } from "@/doom/src/assets/playpal";
  * const palettes = parsePlaypal(playpalLumpData);
  * console.log(palettes.length); // 14
  * console.log(palettes[0].length); // 768
  * ```
  */
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 /** Number of palettes stored in the PLAYPAL lump. */
 export const PALETTE_COUNT = 14;
 

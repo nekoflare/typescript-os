@@ -17,9 +17,9 @@
 // Drivers run in agents of their own (hw/agent.ts): there, a card added is
 // added in agent 0 too (which names it), and frames, the link and drops go
 // there as news; what agent 0 sends comes back the same way.
-import { deviceAt, root } from "../hw/device";
-import type { Device } from "../hw/device";
-import { askNow, handle, isDriverAgent, tell } from "../hw/link";
+import { deviceAt, root } from "@/hw/device";
+import type { Device } from "@/hw/device";
+import { askNow, handle, isDriverAgent, tell } from "@/hw/link";
 
 /** What a NIC driver gives for each card. */
 export type NicOps = {

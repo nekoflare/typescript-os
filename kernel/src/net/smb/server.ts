@@ -12,14 +12,14 @@
 // counts on it, and how much one client can make us keep (connections, trees, open
 // files, searches) is limited.
 import { print, wallClock } from "jsos:intrinsics";
-import { Files, FsError } from "../../fs/client";
-import type { Entry } from "../../fs/client";
-import type { Stat } from "../../fs/protocol";
-import { TIME_OMIT } from "../../fs/protocol";
-import type { Credentials } from "../../fs/vnode";
-import { formatIp } from "../addr";
-import { TcpServer } from "../socket";
-import type { TcpSocket } from "../socket";
+import { Files, FsError } from "@/fs/client";
+import type { Entry } from "@/fs/client";
+import type { Stat } from "@/fs/protocol";
+import { TIME_OMIT } from "@/fs/protocol";
+import type { Credentials } from "@/fs/vnode";
+import { formatIp } from "@/net/addr";
+import { TcpServer } from "@/net/socket";
+import type { TcpSocket } from "@/net/socket";
 import { WORKGROUP, ourName } from "./netbios";
 import {
   ACCESS_APPEND_DATA,

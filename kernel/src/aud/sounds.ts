@@ -4,7 +4,7 @@
 // the kernel image (platform/sounds.c) as WAV files, decoded the first time
 // each plays. Without an output they're silent.
 import { soundFile } from "jsos:intrinsics";
-import { setTimeout } from "../globals";
+import { setTimeout } from "@/globals";
 import { AudioStream } from "./stream";
 import { systemSession } from "./mixer";
 import { WavReader } from "./wav";

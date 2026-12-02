@@ -4,27 +4,27 @@
 // numbers are TypeScriptOS's own: CPU load is the share of time the event loop
 // wasn't halted, "memory" is the GC heap, the processes are the kernel and
 // the open windows (one address space, one thread).
-import { isNotResponding } from "../agent-app";
+import { isNotResponding } from "@/shell/agent-app";
 import { gc, gcStats, machineInfo } from "jsos:intrinsics";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Text, View } from "../../react-fb";
-import type { Style } from "../../react-fb";
-import { performance } from "../../globals";
-import { idleTime } from "../../input";
-import { allNics, formatMac } from "../../net/nic";
-import { allIfaces } from "../../net/stack";
-import { formatIp, maskOf } from "../../net/addr";
-import type { Nic } from "../../net/nic";
-import { interruptStats } from "../../hw/irq";
-import type { AppProps } from "../apps";
-import { APPS, app } from "../apps";
-import { formatDuration } from "../clock";
-import { useClassic, useColors, useTheme } from "../theme";
-import type { Win } from "../wm";
-import { useSession } from "../../session";
-import { useWM } from "../wm";
-import { AppIcon, Button } from "../ui";
+import { Text, View } from "@/react-fb";
+import type { Style } from "@/react-fb";
+import { performance } from "@/globals";
+import { idleTime } from "@/input";
+import { allNics, formatMac } from "@/net/nic";
+import { allIfaces } from "@/net/stack";
+import { formatIp, maskOf } from "@/net/addr";
+import type { Nic } from "@/net/nic";
+import { interruptStats } from "@/hw/irq";
+import type { AppProps } from "@/shell/apps";
+import { APPS, app } from "@/shell/apps";
+import { formatDuration } from "@/shell/clock";
+import { useClassic, useColors, useTheme } from "@/shell/theme";
+import type { Win } from "@/shell/wm";
+import { useSession } from "@/session";
+import { useWM } from "@/shell/wm";
+import { AppIcon, Button } from "@/shell/ui";
 import { TAB_H, TabFace as ClassicTabFace } from "./paint/widgets";
 
 const HISTORY = 240;

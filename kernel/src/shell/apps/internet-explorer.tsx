@@ -8,16 +8,16 @@
 // "The page cannot be displayed".
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { font, textWidth } from "../../fb";
-import type { Surface } from "../../fb";
-import { Text, View } from "../../react-fb";
-import type { KeyEvent, PointerEvent } from "../../react-fb";
-import { clearInterval, setInterval } from "../../globals";
-import type { AppProps } from "../apps";
-import { onDesktop, useWM } from "../wm";
-import { shortcutOnDesktop } from "../internet-shortcut";
-import { shapeCursor } from "../cursors";
-import { OwnedWindow } from "../owned-window";
+import { font, textWidth } from "@/fb";
+import type { Surface } from "@/fb";
+import { Text, View } from "@/react-fb";
+import type { KeyEvent, PointerEvent } from "@/react-fb";
+import { clearInterval, setInterval } from "@/globals";
+import type { AppProps } from "@/shell/apps";
+import { onDesktop, useWM } from "@/shell/wm";
+import { shortcutOnDesktop } from "@/shell/internet-shortcut";
+import { shapeCursor } from "@/shell/cursors";
+import { OwnedWindow } from "@/shell/owned-window";
 import { BLACK, FACE, FONT, MenuPopup, MessageBox, Mnemonic, NAVY, Pixels, ScrollBar, SHADOW, WHITE, accessKey, justDismissed } from "./paint/widgets";
 import type { Menu, MenuItem, MessageSpec } from "./paint/widgets";
 import { AboutIE } from "./ie/about";

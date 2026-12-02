@@ -9,8 +9,8 @@ import { fail } from "./errno";
 import { fcntlLock } from "./locks";
 import { FileNode, FileOpen, Node, sync } from "./nodes";
 import { makePipe } from "./pipe";
-import { OPEN_CREATE, OPEN_DIRECTORY, OPEN_EXCLUSIVE, OPEN_EXEC, OPEN_NOFOLLOW, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, unpack } from "../fs/protocol";
-import type { Opened, Space, Stat } from "../fs/protocol";
+import { OPEN_CREATE, OPEN_DIRECTORY, OPEN_EXCLUSIVE, OPEN_EXEC, OPEN_NOFOLLOW, OPEN_READ, OPEN_TRUNCATE, OPEN_WRITE, unpack } from "@/fs/protocol";
+import type { Opened, Space, Stat } from "@/fs/protocol";
 import type { Kernel, Thread } from "./process";
 import { UNBLOCKABLE } from "./signals";
 import {

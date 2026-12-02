@@ -5,14 +5,14 @@
 // on the EFI system partition; or by BIOS, from an MBR disk, with Limine's BIOS side.
 // Either way the boot partition (FAT) is /boot, and the root is ext2.
 import { machineInfo } from "jsos:intrinsics";
-import { allDisks, findDisk, formatSize } from "../block/disk";
-import type { Disk } from "../block/disk";
-import { Files, FsError } from "../fs/client";
-import { ROOT } from "../fs/vnode";
-import { openSession } from "../posix/service";
-import type { Session } from "../posix/service";
-import { rootUser } from "../session";
-import { encrypt } from "../shacrypt";
+import { allDisks, findDisk, formatSize } from "@/block/disk";
+import type { Disk } from "@/block/disk";
+import { Files, FsError } from "@/fs/client";
+import { ROOT } from "@/fs/vnode";
+import { openSession } from "@/posix/service";
+import type { Session } from "@/posix/service";
+import { rootUser } from "@/session";
+import { encrypt } from "@/shacrypt";
 import { ESP_TYPE, LINUX_FS_TYPE, MBR_FAT32_LBA, MBR_LINUX, clearing, gpt, gptUsable, mbr, newGuid } from "./tables";
 import type { Write } from "./tables";
 

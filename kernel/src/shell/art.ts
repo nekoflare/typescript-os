@@ -1,7 +1,7 @@
 // Pictures of files, places and people: Windows 95's icons (and Windows 98's where 95 had
 // none), from kernel/icons (see fb.ts's ICONS), as surfaces for AppIcon.
-import { iconImage } from "../fb";
-import type { IconName, Surface } from "../fb";
+import { iconImage } from "@/fb";
+import type { IconName, Surface } from "@/fb";
 
 /** A picture in both sizes: `small` is what AppIcon shows at 16 pixels. */
 export type Art = Surface & { small: Surface };

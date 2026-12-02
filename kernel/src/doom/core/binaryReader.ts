@@ -9,7 +9,7 @@
  *
  * @example
  * ```ts
- * import { BinaryReader } from "../src/core/binaryReader";
+ * import { BinaryReader } from "@/doom/src/core/binaryReader";
  * const reader = new BinaryReader(buffer);
  * const offset = reader.readInt32();  // signed 32-bit LE
  * const flags = reader.readUint16();  // unsigned 16-bit LE
@@ -17,7 +17,7 @@
  * ```
  */
 
-import { ascii, readI8, readU8, readI16, readU16, readI32, readU32 } from '../jsos';
+import { ascii, readI8, readU8, readI16, readU16, readI32, readU32 } from '@/doom/jsos';
 /**
  * Sequential little-endian binary reader over a Buffer.
  *

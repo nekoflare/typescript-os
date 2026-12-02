@@ -37,16 +37,16 @@
  *
  * @example
  * ```ts
- * import { parseTextureLump } from "../src/assets/texture1";
+ * import { parseTextureLump } from "@/doom/src/assets/texture1";
  * const textures = parseTextureLump(texture1LumpData);
  * console.log(textures[0].name);                // "AASTINKY"
  * console.log(textures[0].patches[0].patchIndex); // PNAMES index
  * ```
  */
 
-import { BinaryReader } from '../core/binaryReader';
+import { BinaryReader } from '@/doom/core/binaryReader';
 
-import { freeze } from '../jsos';
+import { freeze } from '@/doom/jsos';
 
 /** Byte size of the texture count field at the start of a TEXTUREx lump. */
 export const TEXTURE_COUNT_SIZE = 4;
