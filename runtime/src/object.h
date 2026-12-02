@@ -259,6 +259,11 @@ void jsos_set_integrity(jsval o, int freeze);
 int jsos_test_integrity(jsval o, int frozen);
 // [[DefineOwnProperty]] from a descriptor object (Object.defineProperty).
 void jsos_define_from_descriptor(jsval o, jsval key, jsval desc);
+// Reflect's, which return 0 where those throw: defineProperty refused,
+// delete of what can't be deleted, OrdinarySet(o, key, v, receiver) failing.
+int jsos_define_property(jsval o, jsval key, jsval desc);
+int jsos_delete_property(jsval o, jsval key);
+int jsos_set_receiver(jsval o, jsval key, jsval v, jsval receiver);
 
 // A string for messages: strings and numbers as themselves, objects as
 // "#<Object>", "[object Array]", functions as their source.
@@ -323,6 +328,7 @@ jsval jsos_box_new(void);  // holds HOLE
 jsos_code jsos_callee_code(jsval f, const char *what);
 jsval jsos_call(jsval f, jsval self, uint64_t argc, const jsval *argv);
 jsval jsos_construct(jsval f, uint64_t argc, const jsval *argv, const char *what);
+int jsos_is_constructor(jsval f);  // IsConstructor
 // [[Construct]] with a newTarget (the class `new` was applied to).
 jsval jsos_construct_new(jsval f, uint64_t argc, const jsval *argv, jsval new_target, const char *what);
 void jsos_class_extend(jsval cls, jsval proto, jsval parent);

@@ -70,7 +70,7 @@ JSOS_STATIC_STRING(s_prototype, "prototype");
 JSOS_STATIC_STRING(s_of, " of ");
 JSOS_STATIC_STRING(s_null, "null");
 
-static int is_constructor(jsval f) {
+int jsos_is_constructor(jsval f) {
   if (!js_is_function(f)) return 0;
   const jsos_fn_desc *d = jsos_fn_desc_of(f);
   return d->construct || (d->flags & JSOS_FN_CONSTRUCTOR);
@@ -118,7 +118,7 @@ void jsos_class_extend(jsval cls, jsval proto, jsval parent) {
   if (parent == JS_NULL) {
     cls_parent = jsos_proto_function;
   } else {
-    if (!is_constructor(parent)) jsos_throw_with("TypeError: Class extends value ", parent, " is not a constructor or null");
+    if (!jsos_is_constructor(parent)) jsos_throw_with("TypeError: Class extends value ", parent, " is not a constructor or null");
     proto_parent = jsos_get(parent, JSOS_STR(s_prototype));
     if (!js_is_object(proto_parent) && proto_parent != JS_NULL)
       jsos_throw_with("TypeError: Class extends value does not have valid prototype property ", proto_parent, "");
@@ -138,7 +138,7 @@ jsval jsos_super_bind(jsval cls, jsval obj, jsval old_this) {
 
 static jsval super_parent(jsval cls) {
   jsval parent = jsos_slots(cls)[OBJ_PROTO];
-  if (!is_constructor(parent)) {
+  if (!jsos_is_constructor(parent)) {
     // V8 names a function parent by its name ("null" if it has none).
     jsval what = jsos_describe(parent);
     if (js_is_function(parent)) {

@@ -411,6 +411,112 @@ NATIVE(function_bind, "bind", 1) {
   return f;
 }
 
+// ---------------------------------------------------------------- Reflect
+
+// "TypeError: Reflect.<method> called on non-object" unless `o` is one.
+static jsval reflect_target(jsval o, const char *method) {
+  if (js_is_object(o)) return o;
+  static JSOS_AGENT char buf[96];
+  size_t n = 0;
+  const char *parts[] = {"TypeError: Reflect.", method, " called on non-object"};
+  for (int p = 0; p < 3; p++)
+    for (const char *s = parts[p]; *s && n < sizeof buf - 1; s++) buf[n++] = *s;
+  buf[n] = 0;
+  jsos_throw_message(buf);
+}
+
+// CreateListFromArrayLike for Reflect: anything but an object is a TypeError.
+static jsval reflect_args(jsval a, uint64_t *n) {
+  if (!js_is_object(a)) jsos_throw_message("TypeError: CreateListFromArrayLike called on non-object");
+  return list_from_array_like(a, n);
+}
+
+NATIVE(reflect_apply, "apply", 3) {
+  jsval f = ARG(0);
+  if (!js_is_function(f)) {
+    const char *what = f == JS_UNDEFINED ? "undefined" : f == JS_NULL ? "null" : js_is_string(f) ? "a string"
+                       : js_is_number(f) ? "a number" : js_is_symbol(f) ? "a symbol" : js_is_bigint(f) ? "a bigint"
+                       : js_is_object(f) ? "an object" : "a boolean";
+    static JSOS_AGENT char after[48];
+    size_t n = 0;
+    const char *parts[] = {", which is ", what, " and not a function"};
+    for (int p = 0; p < 3; p++)
+      for (const char *c = parts[p]; *c && n < sizeof after - 1; c++) after[n++] = *c;
+    after[n] = 0;
+    jsos_throw_with("TypeError: Function.prototype.apply was called on ", f, after);
+  }
+  uint64_t n;
+  jsval list = reflect_args(ARG(2), &n);
+  return jsos_call(f, ARG(1), n, n ? jsos_cell_values(js_as_cell(list)) : 0);
+}
+NATIVE(reflect_construct, "construct", 2) {
+  jsval f = ARG(0), new_target = argc > 2 ? argv[2] : f;
+  if (!jsos_is_constructor(f)) jsos_throw_with("TypeError: ", f, " is not a constructor");
+  if (!jsos_is_constructor(new_target)) jsos_throw_with("TypeError: ", new_target, " is not a constructor");
+  uint64_t n;
+  jsval list = reflect_args(ARG(1), &n);
+  return jsos_construct_new(f, n, n ? jsos_cell_values(js_as_cell(list)) : 0, new_target, 0);
+}
+NATIVE(reflect_define_property, "defineProperty", 3) {
+  return js_bool(jsos_define_property(reflect_target(ARG(0), "defineProperty"), ARG(1), ARG(2)));
+}
+NATIVE(reflect_delete_property, "deleteProperty", 2) {
+  return js_bool(jsos_delete_property(reflect_target(ARG(0), "deleteProperty"), ARG(1)));
+}
+NATIVE(reflect_get, "get", 2) {
+  jsval o = reflect_target(ARG(0), "get");
+  if (argc > 2 && argv[2] != o) return jsos_get_with_receiver(o, ARG(1), argv[2]);
+  return jsos_get(o, ARG(1));
+}
+NATIVE(reflect_get_own_property_descriptor, "getOwnPropertyDescriptor", 2) {
+  return jsos_own_property_descriptor(reflect_target(ARG(0), "getOwnPropertyDescriptor"), ARG(1));
+}
+NATIVE(reflect_get_prototype_of, "getPrototypeOf", 1) {
+  return jsos_slots(reflect_target(ARG(0), "getPrototypeOf"))[OBJ_PROTO];
+}
+NATIVE(reflect_has, "has", 2) { return js_bool(jsos_has_property(reflect_target(ARG(0), "has"), ARG(1))); }
+NATIVE(reflect_is_extensible, "isExtensible", 1) {
+  return js_bool(jsos_is_extensible(reflect_target(ARG(0), "isExtensible")));
+}
+NATIVE(reflect_own_keys, "ownKeys", 1) {
+  return jsos_own_property_keys(reflect_target(ARG(0), "ownKeys"), JSOS_KEYS_STRINGS | JSOS_KEYS_SYMBOLS);
+}
+NATIVE(reflect_prevent_extensions, "preventExtensions", 1) {
+  jsos_prevent_extensions(reflect_target(ARG(0), "preventExtensions"));
+  return JS_TRUE;
+}
+NATIVE(reflect_set, "set", 3) {
+  jsval o = reflect_target(ARG(0), "set");
+  return js_bool(jsos_set_receiver(o, ARG(1), ARG(2), argc > 3 ? argv[3] : o));
+}
+NATIVE(reflect_set_prototype_of, "setPrototypeOf", 2) {
+  jsval o = reflect_target(ARG(0), "setPrototypeOf"), p = ARG(1);
+  if (!js_is_object(p) && p != JS_NULL) jsos_throw_with("TypeError: Object prototype may only be an Object or null: ", p, "");
+  if (jsos_slots(o)[OBJ_PROTO] == p) return JS_TRUE;
+  if (!jsos_is_extensible(o)) return JS_FALSE;
+  for (jsval q = p; js_is_object(q); q = jsos_slots(q)[OBJ_PROTO])
+    if (q == o) return JS_FALSE;
+  jsos_slot_set(o, OBJ_PROTO, p);
+  jsos_protos_changed();
+  return JS_TRUE;
+}
+
+JSOS_AGENT jsval jsos_global_Reflect;
+
+static void reflect_init(void) {
+  jsos_gc_add_root(&jsos_global_Reflect);
+  jsval r = jsos_global_Reflect = jsos_object_new();
+  const jsos_fn_desc *methods[] = {
+      &reflect_define_property_desc, &reflect_delete_property_desc, &reflect_apply_desc,
+      &reflect_construct_desc,       &reflect_get_desc,             &reflect_get_own_property_descriptor_desc,
+      &reflect_get_prototype_of_desc, &reflect_has_desc,            &reflect_is_extensible_desc,
+      &reflect_own_keys_desc,        &reflect_prevent_extensions_desc, &reflect_set_desc,
+      &reflect_set_prototype_of_desc,
+  };
+  for (size_t i = 0; i < sizeof methods / sizeof methods[0]; i++) jsos_method(r, methods[i]);
+  jsos_to_string_tag(r, "Reflect");
+}
+
 // ---------------------------------------------------------------- Array
 
 static jsval array_from_args(uint64_t argc, const jsval *argv) {
@@ -1705,7 +1811,8 @@ void jsos_runtime_init(void) {
   jsos_method(jsos_proto_boolean, &boolean_value_of_desc);
   jsos_global_Boolean = jsos_make_constructor(&boolean_call_desc, jsos_proto_boolean);
 
-  jsos_symbol_init();
+  jsos_symbol_init();  // before Reflect's @@toStringTag
+  reflect_init();
   jsos_bigint_init();
   jsos_date_init();
   jsos_map_init();

@@ -1276,29 +1276,94 @@ _Noreturn static void delete_error(jsval o, jsval key) {
   jsos_throw_message(msg_buf);
 }
 
-jsval jsos_delete(jsval o, jsval key) {
+// [[Delete]]: 1, or 0 for what can't be deleted (a TypeError if `throws`:
+// strict mode's `delete`; Reflect.deleteProperty returns false).
+static int delete_property(jsval o, jsval key, int throws) {
   if (js_is_nullish(o)) jsos_throw_message("TypeError: Cannot convert undefined or null to object");
   changing(o);
   pkey k = make_key(key);
   if (!js_is_object(o)) {
     // A string's indices and length can't be deleted; nothing else is there.
-    if (js_is_string(o) && ((k.is_index && k.index < jsos_string_length(o)) || key_is(key, JSOS_STR(s_length))))
-      delete_error(o, key);
-    return JS_TRUE;
+    if (js_is_string(o) && ((k.is_index && k.index < jsos_string_length(o)) || key_is(key, JSOS_STR(s_length)))) goto fail;
+    return 1;
   }
   own_prop r = get_own(o, &k);
-  if (r.kind == NONE) return JS_TRUE;
+  if (r.kind == NONE) return 1;
   if (r.index < 0) {
     if (has_elems(o) && k.is_index) {
-      if (integrity(o) & JSOS_CELL_SEALED_ELEMS) delete_error(o, key);
+      if (integrity(o) & JSOS_CELL_SEALED_ELEMS) goto fail;
       jsos_cell_values(js_as_cell(slots(o)[OBJ_ELEMS]))[k.index] = JS_HOLE;
-      return JS_TRUE;
+      return 1;
     }
-    delete_error(o, key);  // length, or a function's name/length (TODO: those are configurable)
+    goto fail;  // length, or a function's name/length (TODO: those are configurable)
   }
-  if (!(prop_attrs(o, (uint64_t)r.index) & JSOS_ATTR_CONFIGURABLE)) delete_error(o, key);
+  if (!(prop_attrs(o, (uint64_t)r.index) & JSOS_ATTR_CONFIGURABLE)) goto fail;
   remove_prop(o, (uint64_t)r.index);
+  return 1;
+fail:
+  if (throws) delete_error(o, key);
+  return 0;
+}
+
+jsval jsos_delete(jsval o, jsval key) {
+  delete_property(o, key, 1);
   return JS_TRUE;
+}
+
+int jsos_delete_property(jsval o, jsval key) { return delete_property(o, key, 0); }
+
+// OrdinarySet(o, key, v, receiver), for Reflect.set: 1, or 0 where an
+// assignment would throw in strict mode (read-only, a getter without a
+// setter, nowhere to add it).
+int jsos_set_receiver(jsval o, jsval key, jsval v, jsval receiver) {
+  pkey k = make_key(key);
+  own_prop r = {NONE, 0, -1};
+  jsval holder = JS_NULL;
+  for (jsval p = o; js_is_object(p); p = slots(p)[OBJ_PROTO]) {
+    if (class_of(p) == JSOS_CLASS_TYPEDARRAY && (k.is_index || js_is_number(key))) {
+      // Integer-indexed: written where it is when it's the receiver's; an
+      // index the array doesn't have is written nowhere.
+      if (p == receiver) {
+        jsos_set(p, key, v);
+        return 1;
+      }
+      if (!k.is_index || k.index >= slots(p)[OBJ_LENGTH]) return 1;
+      r = (own_prop){DATA, 0, -1};
+      holder = p;
+      break;
+    }
+    r = get_own(p, &k);
+    if (r.kind != NONE) {
+      holder = p;
+      break;
+    }
+  }
+  if (r.kind == ACCESSOR) {
+    jsval s = slots(r.value)[ACC_SET];
+    if (js_is_nullish(s)) return 0;
+    jsos_call(s, receiver, 1, &v);
+    return 1;
+  }
+  if (r.kind == READ_ONLY || !js_is_object(receiver)) return 0;
+  if (holder == receiver) {  // its own writable data property
+    jsos_set(receiver, key, v);
+    return 1;
+  }
+  changing(receiver);
+  own_prop own = get_own(receiver, &k);
+  if (own.kind == ACCESSOR || own.kind == READ_ONLY) return 0;
+  if (own.kind == NONE && !extensible(receiver)) return 0;
+  if (own.index >= 0) {
+    set_prop_value(receiver, (uint64_t)own.index, v);
+    return 1;
+  }
+  if (own.kind != NONE || has_elems(receiver) || class_of(receiver) == JSOS_CLASS_TYPEDARRAY) {
+    // Elements and virtual properties: as an assignment writes them.
+    jsos_set(receiver, key, v);
+    return 1;
+  }
+  add_prop(receiver, key_str(&k), v, JSOS_ATTR_DEFAULT);
+  return 1;
 }
 
 // ---------------------------------------------------------------- enumeration
@@ -1419,11 +1484,22 @@ _Noreturn static void redefine_error(jsval key) {
   jsos_throw_message(msg_buf);
 }
 
+// SameValue: like ===, but NaN is itself and +0 isn't -0.
+static int same_value(jsval a, jsval b) {
+  if (js_is_number(a) && js_is_number(b)) {
+    double x = js_as_double(a), y = js_as_double(b);
+    if (x != x) return y != y;
+    return a == b;  // the same bits: tells -0 from +0
+  }
+  return jsos_strict_eq(a, b) == JS_TRUE;
+}
+
 // ToPropertyDescriptor, then ValidateAndApplyPropertyDescriptor (for
-// ordinary objects; elements and virtual properties only as plain data).
-void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
+// ordinary objects; elements and virtual properties only as plain data):
+// 1, or 0 where the definition is refused (a TypeError if `throws`:
+// Object.defineProperty; Reflect.defineProperty returns false).
+static int define_from_descriptor(jsval o, jsval key, jsval desc, int throws) {
   changing(o);
-  if (!js_is_object(o)) jsos_throw_message("TypeError: Object.defineProperty called on non-object");
   if (!js_is_object(desc)) jsos_throw_with("TypeError: Property description must be an object: ", desc, "");
   key = property_key(key);
   jsval enumerable, configurable, value, writable, get, set;
@@ -1443,7 +1519,10 @@ void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
 
   pkey k = make_key(key);
   own_prop r = get_own(o, &k);
-  if (r.kind == NONE && !extensible(o)) not_extensible_error("define", key);
+  if (r.kind == NONE && !extensible(o)) {
+    if (throws) not_extensible_error("define", key);
+    return 0;
+  }
   uint64_t old = r.kind == NONE ? 0 : own_attrs(o, &k, r);
   if (r.kind != NONE && r.index < 0) {
     // Elements, array length, functions' virtual properties: only what an
@@ -1453,21 +1532,31 @@ void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
                     (has_writable ? (jsos_truthy(writable) ? JSOS_ATTR_WRITABLE : 0) : old & JSOS_ATTR_WRITABLE);
     if (accessor || want != old) jsos_trap("Object.defineProperty changing an element or a built-in property is not supported yet");
     if (has_value) jsos_set(o, key, value);
-    return;
+    return 1;
   }
   if (r.kind == NONE && has_elems(o) && k.is_index) {
     int defaults = !accessor && has_enum && jsos_truthy(enumerable) && has_conf && jsos_truthy(configurable) &&
                    has_writable && jsos_truthy(writable);
     if (!defaults) jsos_trap("Object.defineProperty of an element with non-default attributes is not supported yet");
     jsos_set(o, key, has_value ? value : JS_UNDEFINED);
-    return;
+    return 1;
   }
   if (r.kind != NONE && !(old & JSOS_ATTR_CONFIGURABLE)) {
-    // Only a writable data property may change, and only its value and
-    // (to false) its writability.
-    int ok = !accessor && r.kind == DATA && !(has_conf && jsos_truthy(configurable)) &&
+    // Nothing may change but a writable data property's value and (to
+    // false) its writability; saying again what is there is allowed.
+    int ok = !(has_conf && jsos_truthy(configurable)) &&
              !(has_enum && !jsos_truthy(enumerable) != !(old & JSOS_ATTR_ENUMERABLE));
-    if (!ok) redefine_error(key);
+    if (r.kind == ACCESSOR)
+      ok = ok && !has_value && !has_writable && !(has_get && get != slots(r.value)[ACC_GET]) &&
+           !(has_set && set != slots(r.value)[ACC_SET]);
+    else if (accessor)
+      ok = 0;
+    else if (r.kind == READ_ONLY)
+      ok = ok && !(has_writable && jsos_truthy(writable)) && !(has_value && !same_value(value, r.value));
+    if (!ok) {
+      if (throws) redefine_error(key);
+      return 0;
+    }
   }
   uint64_t attrs = 0;
   if (has_enum ? jsos_truthy(enumerable) : (old & JSOS_ATTR_ENUMERABLE)) attrs |= JSOS_ATTR_ENUMERABLE;
@@ -1482,13 +1571,21 @@ void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
     if (has_get) slot_set(acc, ACC_GET, get);
     if (has_set) slot_set(acc, ACC_SET, set);
     jsos_define(o, key, acc, attrs);
-    return;
+    return 1;
   }
   int was_data = r.kind == DATA || r.kind == READ_ONLY;
   if (has_writable ? jsos_truthy(writable) : (was_data && (old & JSOS_ATTR_WRITABLE))) attrs |= JSOS_ATTR_WRITABLE;
   jsval v = has_value ? value : was_data ? r.value : JS_UNDEFINED;
   jsos_define(o, key, v, attrs);
+  return 1;
 }
+
+void jsos_define_from_descriptor(jsval o, jsval key, jsval desc) {
+  if (!js_is_object(o)) jsos_throw_message("TypeError: Object.defineProperty called on non-object");
+  define_from_descriptor(o, key, desc, 1);
+}
+
+int jsos_define_property(jsval o, jsval key, jsval desc) { return define_from_descriptor(o, key, desc, 0); }
 
 // ---------------------------------------------------------------- integrity levels
 

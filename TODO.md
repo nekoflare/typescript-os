@@ -16,7 +16,8 @@ What's missing, known bugs and open decisions, and nothing else: what's decided 
 - [ ] No `localeCompare`; no `substr` (Annex B, but npm code uses it: a call is a TypeError, "substr is not a function")
 - [ ] String concatenation copies, so `s += x` in a loop is quadratic (ropes); the built-ins that build strings use a buffer (`jsos_strbuf`)
 - [ ] Inline caches: one shape per site (no polymorphic caches), prototype hits only one level up and through a C call, misses cached only for plain objects; `in`/`hasOwnProperty` and deleting use the generic path; the epoch is global, so defining any setter or read-only property drops every cached addition
-- [ ] No `Reflect` at all; `defineProperty` on array elements with non-default attributes or on functions' `name`/`length` traps (so an element can't be frozen alone); arguments objects' `length` is described like an array's
+- [ ] No `Proxy` (Reflect is there, but nothing to forward to it from traps)
+- [ ] `defineProperty` on array elements with non-default attributes or on functions' `name`/`length` traps (so an element can't be frozen alone); arguments objects' `length` is described like an array's
 - [ ] Functions' `name` and `length` are virtual and can't be deleted or redefined; bound functions' are own properties
 - [ ] Encoding, not yet: the other legacy encodings (ISO-8859-x, KOI8, Shift_JIS, GBK, ...: a RangeError), `TextEncoderStream`/`TextDecoderStream`, subclassing the two
 - [ ] Array elements are dense storage: writing past index 2^24 traps (no sparse/dictionary mode)

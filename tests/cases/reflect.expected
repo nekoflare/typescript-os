@@ -1,0 +1,69 @@
+[object Reflect]
+defineProperty,deleteProperty,apply,construct,get,getOwnPropertyDescriptor,getPrototypeOf,has,isExtensible,ownKeys,preventExtensions,set,setPrototypeOf
+3,2,3,2
+3
+111
+5 true false
+6
+0
+TypeError: Function.prototype.apply was called on #<Object>, which is an object and not a function
+TypeError: Function.prototype.apply was called on undefined, which is undefined and not a function
+TypeError: Function.prototype.apply was called on null, which is null and not a function
+TypeError: Function.prototype.apply was called on s, which is a string and not a function
+TypeError: Function.prototype.apply was called on 1, which is a number and not a function
+TypeError: CreateListFromArrayLike called on non-object
+TypeError: () => 1 is not a constructor
+TypeError: 1 is not a constructor
+TypeError: CreateListFromArrayLike called on non-object
+base other
+8 2
+TypeError: Reflect.get called on non-object
+true 1
+false 1
+false
+true true,3
+true false,4
+true 2 p
+false
+false
+true 4
+true 1
+false
+true 44 true
+TypeError: Reflect.set called on non-object
+true true false
+2,b,a,Symbol(s)
+0,1,length
+{"value":1,"writable":true,"enumerable":true,"configurable":true}
+undefined
+TypeError: Reflect.has called on non-object
+TypeError: Reflect.ownKeys called on non-object
+TypeError: Reflect.getOwnPropertyDescriptor called on non-object
+true
+true false
+true
+false false
+false false
+true true
+true false
+true true false false
+false
+true 2 true false 2
+[object Object]
+TypeError: Cannot redefine property: x
+TypeError: Reflect.defineProperty called on non-object
+TypeError: Property description must be an object: 1
+true false false true
+false false
+TypeError: Reflect.deleteProperty called on non-object
+true
+true null
+true false true
+true false
+true true false
+TypeError: Reflect.getPrototypeOf called on non-object
+TypeError: Object prototype may only be an Object or null: 1
+TypeError: Reflect.setPrototypeOf called on non-object
+TypeError: Reflect.isExtensible called on non-object
+TypeError: Reflect.preventExtensions called on non-object
+8
