@@ -491,8 +491,10 @@ function bgImage(css: Css, w: string, base: string | null): boolean {
   if (/gradient\(/i.test(w)) {
     css.gradient = gradientOf(w);
     if (css.gradient === null) {
+      // One with nothing to draw (all transparent) is no picture: a layer under it may have one.
       const c = gradientColor(w);
-      if (c !== null && css.background === null) css.background = c;
+      if (c === null) return false;
+      if (css.background === null) css.background = c;
     }
     return true;
   }
@@ -647,7 +649,8 @@ function applyDecl(css: Css, prop: string, value: string, lower: string, parent:
     case "background-image":
       css.bgImage = null;
       css.gradient = null;
-      bgImage(css, splitWords(value, ",")[0] ?? "", base);
+      // The first layer that has a picture (the others are under it).
+      for (const layer of splitWords(value, ",")) if (bgImage(css, layer.trim(), base)) break;
       break;
     case "background-repeat": {
       const ws = words(lower);

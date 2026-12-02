@@ -1,13 +1,14 @@
 // Pictures: the image files the kernel carries (platform/images.c), decoded
 // in JavaScript into surfaces fb.ts can draw: PNG by fast-png, JPEG by
 // jpeg-js, GIF by omggif, WebP by @stacksjs/ts-webp (npm packages, compiled
-// by jsosc like the rest).
+// by jsosc like the rest), SVG by ./svg.
 import { decode, convertIndexedToRgb } from "fast-png";
 import jpeg from "jpeg-js";
 import { GifReader } from "omggif";
 import { decode as decodeWebpRgba } from "@stacksjs/ts-webp";
 import { imageFile, print } from "jsos:intrinsics";
 import { decodeBmp } from "./bmp";
+import { decodeSvg, isSvg } from "./svg";
 import type { Surface } from "./fb";
 import { IMAGE_FILES } from "./pictures";
 
@@ -192,6 +193,7 @@ export function decodeImage(bytes: Uint8Array): Surface {
   if (isGif(bytes)) return new Gif(bytes).frame(0);
   if (isWebp(bytes)) return decodeWebp(bytes);
   if (bytes[0] === 0x42 && bytes[1] === 0x4d) return decodeBmp(bytes);
+  if (isSvg(bytes)) return decodeSvg(bytes);
   return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
 }
 
