@@ -55,12 +55,12 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS, FRACUNIT } from '@/doom/core/fixed';
-import { CardType } from '@/doom/player/playerSpawn';
-import type { Player } from '@/doom/player/playerSpawn';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS, FRACUNIT } from "@/doom/core/fixed";
+import { CardType } from "@/doom/player/playerSpawn";
+import type { Player } from "@/doom/player/playerSpawn";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import { REMOVED, ThinkerNode } from "@/doom/world/thinkers";
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -102,22 +102,22 @@ export const SFX_BDCLS = 87;
 // ── Denial messages ────────────────────────────────────────────────
 
 /** Tagged-door blue key denial ("PD_BLUEO"). */
-export const PD_BLUEO = 'You need a blue key to activate this object';
+export const PD_BLUEO = "You need a blue key to activate this object";
 
 /** Tagged-door red key denial ("PD_REDO"). */
-export const PD_REDO = 'You need a red key to activate this object';
+export const PD_REDO = "You need a red key to activate this object";
 
 /** Tagged-door yellow key denial ("PD_YELLOWO"). */
-export const PD_YELLOWO = 'You need a yellow key to activate this object';
+export const PD_YELLOWO = "You need a yellow key to activate this object";
 
 /** Manual-door blue key denial ("PD_BLUEK"). */
-export const PD_BLUEK = 'You need a blue key to open this door';
+export const PD_BLUEK = "You need a blue key to open this door";
 
 /** Manual-door red key denial ("PD_REDK"). */
-export const PD_REDK = 'You need a red key to open this door';
+export const PD_REDK = "You need a red key to open this door";
 
 /** Manual-door yellow key denial ("PD_YELLOWK"). */
-export const PD_YELLOWK = 'You need a yellow key to open this door';
+export const PD_YELLOWK = "You need a yellow key to open this door";
 
 // ── Enums ──────────────────────────────────────────────────────────
 
@@ -191,7 +191,14 @@ export interface DoorCallbacks {
    * `crushed` when blocked, `ok` otherwise.  Doors always call with
    * `floorOrCeiling = 1` and `crush = false`.
    */
-  movePlane(sector: DoorSector, speed: Fixed, destheight: Fixed, crush: boolean, floorOrCeiling: 0 | 1, direction: -1 | 1): PlaneMoveResult;
+  movePlane(
+    sector: DoorSector,
+    speed: Fixed,
+    destheight: Fixed,
+    crush: boolean,
+    floorOrCeiling: 0 | 1,
+    direction: -1 | 1,
+  ): PlaneMoveResult;
 
   /**
    * P_FindLowestCeilingSurrounding(sec).  Returns the minimum
@@ -222,11 +229,11 @@ interface WaitThinker extends ThinkerNode {
 }
 
 function hasDirection(thinker: ThinkerNode): thinker is DirectionThinker {
-  return 'direction' in thinker && typeof thinker.direction === 'number';
+  return "direction" in thinker && typeof thinker.direction === "number";
 }
 
 function hasWait(thinker: ThinkerNode): thinker is WaitThinker {
-  return 'wait' in thinker && typeof thinker.wait === 'number';
+  return "wait" in thinker && typeof thinker.wait === "number";
 }
 
 // ── Thinker ────────────────────────────────────────────────────────
@@ -245,7 +252,11 @@ export class VerticalDoor extends ThinkerNode {
   topcountdown: number = 0;
   callbacks: DoorCallbacks;
 
-  constructor(sector: DoorSector, type: VerticalDoorType, callbacks: DoorCallbacks) {
+  constructor(
+    sector: DoorSector,
+    type: VerticalDoorType,
+    callbacks: DoorCallbacks,
+  ) {
     super();
     this.sector = sector;
     this.type = type;
@@ -312,7 +323,14 @@ export function tVerticalDoor(thinker: ThinkerNode): void {
       break;
 
     case DoorDirection.closing: {
-      const res = callbacks.movePlane(door.sector, door.speed, door.sector.floorheight, false, 1, -1);
+      const res = callbacks.movePlane(
+        door.sector,
+        door.speed,
+        door.sector.floorheight,
+        false,
+        1,
+        -1,
+      );
       if (res === PlaneMoveResult.pastdest) {
         switch (door.type) {
           case VerticalDoorType.blazeRaise:
@@ -348,7 +366,14 @@ export function tVerticalDoor(thinker: ThinkerNode): void {
     }
 
     case DoorDirection.opening: {
-      const res = callbacks.movePlane(door.sector, door.speed, door.topheight, false, 1, 1);
+      const res = callbacks.movePlane(
+        door.sector,
+        door.speed,
+        door.topheight,
+        false,
+        1,
+        1,
+      );
       if (res === PlaneMoveResult.pastdest) {
         switch (door.type) {
           case VerticalDoorType.blazeRaise:
@@ -392,7 +417,13 @@ export function tVerticalDoor(thinker: ThinkerNode): void {
  *   `topheight !== sec.ceilingheight`.  Doors that would not move
  *   (the ceiling is already at the neighbor-minus-4) stay silent.
  */
-export function evDoDoor(tag: number, type: VerticalDoorType, sectors: readonly DoorSector[], thinkerList: ThinkerList, callbacks: DoorCallbacks): number {
+export function evDoDoor(
+  tag: number,
+  type: VerticalDoorType,
+  sectors: readonly DoorSector[],
+  thinkerList: ThinkerList,
+  callbacks: DoorCallbacks,
+): number {
   let created = 0;
   for (const sector of sectors) {
     if (sector.tag !== tag) continue;
@@ -407,13 +438,19 @@ export function evDoDoor(tag: number, type: VerticalDoorType, sectors: readonly 
 
     switch (type) {
       case VerticalDoorType.blazeClose:
-        door.topheight = (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
+        door.topheight =
+          (callbacks.findLowestCeilingSurrounding(sector) -
+            DOOR_CEILING_OFFSET) |
+          0;
         door.direction = DoorDirection.closing;
         door.speed = (VDOORSPEED * 4) | 0;
         callbacks.startSectorSound?.(sector, SFX_BDCLS);
         break;
       case VerticalDoorType.close:
-        door.topheight = (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
+        door.topheight =
+          (callbacks.findLowestCeilingSurrounding(sector) -
+            DOOR_CEILING_OFFSET) |
+          0;
         door.direction = DoorDirection.closing;
         callbacks.startSectorSound?.(sector, SFX_DORCLS);
         break;
@@ -425,7 +462,10 @@ export function evDoDoor(tag: number, type: VerticalDoorType, sectors: readonly 
       case VerticalDoorType.blazeRaise:
       case VerticalDoorType.blazeOpen:
         door.direction = DoorDirection.opening;
-        door.topheight = (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
+        door.topheight =
+          (callbacks.findLowestCeilingSurrounding(sector) -
+            DOOR_CEILING_OFFSET) |
+          0;
         door.speed = (VDOORSPEED * 4) | 0;
         if (door.topheight !== sector.ceilingheight) {
           callbacks.startSectorSound?.(sector, SFX_BDOPN);
@@ -434,7 +474,10 @@ export function evDoDoor(tag: number, type: VerticalDoorType, sectors: readonly 
       case VerticalDoorType.normal:
       case VerticalDoorType.open:
         door.direction = DoorDirection.opening;
-        door.topheight = (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
+        door.topheight =
+          (callbacks.findLowestCeilingSurrounding(sector) -
+            DOOR_CEILING_OFFSET) |
+          0;
         if (door.topheight !== sector.ceilingheight) {
           callbacks.startSectorSound?.(sector, SFX_DOROPN);
         }
@@ -472,11 +515,19 @@ export interface DoorLineSpecial {
  * ("activate this object") distinct from the `-K` ("open this door")
  * messages used by manual doors.
  */
-export function evDoLockedDoor(line: DoorLineSpecial, type: VerticalDoorType, tag: number, player: Player | null, sectors: readonly DoorSector[], thinkerList: ThinkerList, callbacks: DoorCallbacks): number {
+export function evDoLockedDoor(
+  line: DoorLineSpecial,
+  type: VerticalDoorType,
+  tag: number,
+  player: Player | null,
+  sectors: readonly DoorSector[],
+  thinkerList: ThinkerList,
+  callbacks: DoorCallbacks,
+): number {
   if (player === null) return 0;
 
   let requiredCards: readonly CardType[] | null = null;
-  let denialMessage = '';
+  let denialMessage = "";
   switch (line.special) {
     case 99:
     case 133:
@@ -530,12 +581,21 @@ export function evDoLockedDoor(line: DoorLineSpecial, type: VerticalDoorType, ta
  *
  * @returns 1 on success, 0 on key-denial or no-player monster attempts.
  */
-export function evVerticalDoor(line: DoorLineSpecial, sector: DoorSector, player: Player | null, thinkerList: ThinkerList, callbacks: DoorCallbacks): number {
+export function evVerticalDoor(
+  line: DoorLineSpecial,
+  sector: DoorSector,
+  player: Player | null,
+  thinkerList: ThinkerList,
+  callbacks: DoorCallbacks,
+): number {
   switch (line.special) {
     case 26:
     case 32:
       if (player === null) return 0;
-      if (!player.cards[CardType.BLUECARD] && !player.cards[CardType.BLUESKULL]) {
+      if (
+        !player.cards[CardType.BLUECARD] &&
+        !player.cards[CardType.BLUESKULL]
+      ) {
         player.message = PD_BLUEK;
         callbacks.startPlayerSound?.(SFX_OOF);
         return 0;
@@ -544,7 +604,10 @@ export function evVerticalDoor(line: DoorLineSpecial, sector: DoorSector, player
     case 27:
     case 34:
       if (player === null) return 0;
-      if (!player.cards[CardType.YELLOWCARD] && !player.cards[CardType.YELLOWSKULL]) {
+      if (
+        !player.cards[CardType.YELLOWCARD] &&
+        !player.cards[CardType.YELLOWSKULL]
+      ) {
         player.message = PD_YELLOWK;
         callbacks.startPlayerSound?.(SFX_OOF);
         return 0;
@@ -580,7 +643,10 @@ export function evVerticalDoor(line: DoorLineSpecial, sector: DoorSector, player
           }
           return 1;
         }
-        if (hasDirection(existing) && existing.direction === DoorDirection.closing) {
+        if (
+          hasDirection(existing) &&
+          existing.direction === DoorDirection.closing
+        ) {
           existing.direction = DoorDirection.opening;
           return 1;
         }
@@ -648,7 +714,8 @@ export function evVerticalDoor(line: DoorLineSpecial, sector: DoorSector, player
       break;
   }
 
-  door.topheight = (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
+  door.topheight =
+    (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
 
   return 1;
 }
@@ -660,7 +727,11 @@ export function evVerticalDoor(line: DoorLineSpecial, sector: DoorSector, player
  * the `waiting` state so it fires `T_VerticalDoor`'s close branch
  * after 30 seconds.  Clears `sector.special`.
  */
-export function spawnDoorCloseIn30(sector: DoorSector, thinkerList: ThinkerList, callbacks: DoorCallbacks): VerticalDoor {
+export function spawnDoorCloseIn30(
+  sector: DoorSector,
+  thinkerList: ThinkerList,
+  callbacks: DoorCallbacks,
+): VerticalDoor {
   const door = new VerticalDoor(sector, VerticalDoorType.normal, callbacks);
   door.action = tVerticalDoor;
   door.direction = DoorDirection.waiting;
@@ -681,14 +752,23 @@ export function spawnDoorCloseIn30(sector: DoorSector, thinkerList: ThinkerList,
  * eventual raise has the correct destination.  Clears
  * `sector.special`.
  */
-export function spawnDoorRaiseIn5Mins(sector: DoorSector, thinkerList: ThinkerList, callbacks: DoorCallbacks): VerticalDoor {
-  const door = new VerticalDoor(sector, VerticalDoorType.raiseIn5Mins, callbacks);
+export function spawnDoorRaiseIn5Mins(
+  sector: DoorSector,
+  thinkerList: ThinkerList,
+  callbacks: DoorCallbacks,
+): VerticalDoor {
+  const door = new VerticalDoor(
+    sector,
+    VerticalDoorType.raiseIn5Mins,
+    callbacks,
+  );
   door.action = tVerticalDoor;
   door.direction = DoorDirection.initialWait;
   door.speed = VDOORSPEED;
   door.topwait = VDOORWAIT;
   door.topcountdown = RAISE_IN_5MINS_TICS;
-  door.topheight = (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
+  door.topheight =
+    (callbacks.findLowestCeilingSurrounding(sector) - DOOR_CEILING_OFFSET) | 0;
   sector.specialdata = door;
   sector.special = 0;
   thinkerList.add(door);

@@ -28,11 +28,17 @@
  * ```
  */
 
-import { FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, DBITS, finesine, slopeDiv, tantoangle } from '@/doom/core/trig';
+import { FRACUNIT, fixedDiv, fixedMul } from "@/doom/core/fixed";
+import {
+  ANGLETOFINESHIFT,
+  DBITS,
+  finesine,
+  slopeDiv,
+  tantoangle,
+} from "@/doom/core/trig";
 
-import type { Angle } from '@/doom/core/angle';
-import { ANG90, ANG180, ANG270 } from '@/doom/core/angle';
+import type { Angle } from "@/doom/core/angle";
+import { ANG90, ANG180, ANG270 } from "@/doom/core/angle";
 
 /** Maximum `R_ScaleFromGlobalAngle` scale (`64 * FRACUNIT`). */
 export const WALL_SCALE_MAX = 64 * FRACUNIT;
@@ -50,7 +56,12 @@ function absInt(value: number): number {
  * eight-octant `tantoangle[SlopeDiv(...)]` decomposition. Returns an
  * `angle_t` (unsigned 32-bit).
  */
-export function rPointToAngle(viewX: number, viewY: number, x: number, y: number): Angle {
+export function rPointToAngle(
+  viewX: number,
+  viewY: number,
+  x: number,
+  y: number,
+): Angle {
   let deltaX = (x - viewX) | 0;
   let deltaY = (y - viewY) | 0;
 
@@ -87,7 +98,12 @@ export function rPointToAngle(viewX: number, viewY: number, x: number, y: number
 }
 
 /** `R_PointToAngle2` (r_main.c): `R_PointToAngle` measured from `(x1,y1)`. */
-export function rPointToAngle2(x1: number, y1: number, x2: number, y2: number): Angle {
+export function rPointToAngle2(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): Angle {
   return rPointToAngle(x1, y1, x2, y2);
 }
 
@@ -96,7 +112,12 @@ export function rPointToAngle2(x1: number, y1: number, x2: number, y2: number): 
  * `(viewX,viewY)` to `(x,y)`, including the vanilla `dx>=dy` swap and
  * the udm1.wad `dx==0` crash guard.
  */
-export function rPointToDist(viewX: number, viewY: number, x: number, y: number): number {
+export function rPointToDist(
+  viewX: number,
+  viewY: number,
+  x: number,
+  y: number,
+): number {
   let dx = absInt((x - viewX) | 0);
   let dy = absInt((y - viewY) | 0);
 
@@ -107,7 +128,8 @@ export function rPointToDist(viewX: number, viewY: number, x: number, y: number)
   }
 
   const frac = dx !== 0 ? fixedDiv(dy, dx) : 0;
-  const angle = ((tantoangle[frac >> DBITS]! + ANG90) >>> 0) >>> ANGLETOFINESHIFT;
+  const angle =
+    ((tantoangle[frac >> DBITS]! + ANG90) >>> 0) >>> ANGLETOFINESHIFT;
   return fixedDiv(dx, finesine[angle]!);
 }
 
@@ -118,7 +140,14 @@ export function rPointToDist(viewX: number, viewY: number, x: number, y: number)
  * `detailShift`. Includes the `den > num>>16` divide/overflow guard and
  * the `[256, 64*FRACUNIT]` clamp.
  */
-export function rScaleFromGlobalAngle(visangle: Angle, viewAngle: Angle, rwNormalangle: Angle, rwDistance: number, projection: number, detailShift: number): number {
+export function rScaleFromGlobalAngle(
+  visangle: Angle,
+  viewAngle: Angle,
+  rwNormalangle: Angle,
+  rwDistance: number,
+  projection: number,
+  detailShift: number,
+): number {
   const anglea = (ANG90 + visangle - viewAngle) >>> 0;
   const angleb = (ANG90 + visangle - rwNormalangle) >>> 0;
   const sinea = finesine[anglea >>> ANGLETOFINESHIFT]!;

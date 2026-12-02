@@ -51,14 +51,14 @@
  * Pure: arithmetic only, no Win32 / framebuffer / WAD I/O.
  */
 
-import { FRACBITS, type Fixed, fixedMul } from '@/doom/core/fixed';
+import { FRACBITS, type Fixed, fixedMul } from "@/doom/core/fixed";
 
-import type { PSpriteColormap } from './drawPsprite';
+import type { PSpriteColormap } from "./drawPsprite";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Which `colfunc` `R_DrawVisSprite` selects (`fuzz` = NULL-colormap shadow). */
-export type VisSpriteColfunc = 'fuzz' | 'translation' | 'base';
+export type VisSpriteColfunc = "fuzz" | "translation" | "base";
 
 /** The `vissprite_t` fields `R_DrawVisSprite` reads. */
 export interface VisSpriteColumnInput {
@@ -118,20 +118,24 @@ function absInt32(value: number): number {
  * (vanilla `RANGECHECK` `I_Error`) when a stepped `texturecolumn`
  * falls outside `[0, patchWidth)`.
  */
-export function planVisSpriteColumns(vis: VisSpriteColumnInput, view: VisSpriteColumnView): VisSpriteColumnPlan {
+export function planVisSpriteColumns(
+  vis: VisSpriteColumnInput,
+  view: VisSpriteColumnView,
+): VisSpriteColumnPlan {
   let colfunc: VisSpriteColfunc;
-  if (vis.colormap.kind === 'shadow') {
-    colfunc = 'fuzz';
+  if (vis.colormap.kind === "shadow") {
+    colfunc = "fuzz";
   } else if (vis.hasTranslation === true) {
-    colfunc = 'translation';
+    colfunc = "translation";
   } else {
-    colfunc = 'base';
+    colfunc = "base";
   }
 
   const dcIscale = absInt32(vis.xiscale) >> view.detailShift;
   const dcTexturemid = vis.texturemid;
   const spryscale = vis.scale;
-  const sprtopscreen = (view.centerYFrac - fixedMul(dcTexturemid, spryscale)) | 0;
+  const sprtopscreen =
+    (view.centerYFrac - fixedMul(dcTexturemid, spryscale)) | 0;
 
   const columns: VisSpriteColumn[] = [];
   let frac = vis.startfrac | 0;
@@ -144,5 +148,12 @@ export function planVisSpriteColumns(vis: VisSpriteColumnInput, view: VisSpriteC
     frac = (frac + vis.xiscale) | 0;
   }
 
-  return freeze({ dcIscale, dcTexturemid, spryscale, sprtopscreen, colfunc, columns });
+  return freeze({
+    dcIscale,
+    dcTexturemid,
+    spryscale,
+    sprtopscreen,
+    colfunc,
+    columns,
+  });
 }

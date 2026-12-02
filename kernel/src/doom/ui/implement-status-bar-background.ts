@@ -29,8 +29,8 @@ export const VANILLA_STATUS_BAR_HEIGHT = 32;
 export const VANILLA_STATUS_BAR_X = 0;
 export const VANILLA_STATUS_BAR_Y = 168;
 
-export const VANILLA_STBAR_PATCH_NAME = 'STBAR';
-export const VANILLA_STARMS_PATCH_NAME = 'STARMS';
+export const VANILLA_STBAR_PATCH_NAME = "STBAR";
+export const VANILLA_STARMS_PATCH_NAME = "STARMS";
 
 export const VANILLA_STARMS_X = 104;
 export const VANILLA_STARMS_Y = VANILLA_STATUS_BAR_Y;
@@ -49,10 +49,22 @@ export interface VanillaStatusBarBackgroundDraw {
  * When `singlePlayerArmsVisible` is false (e.g., deathmatch where the frag
  * count overlay replaces the arms display), only STBAR is emitted.
  */
-export function buildStatusBarBackgroundDraws(singlePlayerArmsVisible: boolean): readonly VanillaStatusBarBackgroundDraw[] {
-  const draws: VanillaStatusBarBackgroundDraw[] = [{ patch: VANILLA_STBAR_PATCH_NAME, x: VANILLA_STATUS_BAR_X, y: VANILLA_STATUS_BAR_Y }];
+export function buildStatusBarBackgroundDraws(
+  singlePlayerArmsVisible: boolean,
+): readonly VanillaStatusBarBackgroundDraw[] {
+  const draws: VanillaStatusBarBackgroundDraw[] = [
+    {
+      patch: VANILLA_STBAR_PATCH_NAME,
+      x: VANILLA_STATUS_BAR_X,
+      y: VANILLA_STATUS_BAR_Y,
+    },
+  ];
   if (singlePlayerArmsVisible) {
-    draws.push({ patch: VANILLA_STARMS_PATCH_NAME, x: VANILLA_STARMS_X, y: VANILLA_STARMS_Y });
+    draws.push({
+      patch: VANILLA_STARMS_PATCH_NAME,
+      x: VANILLA_STARMS_X,
+      y: VANILLA_STARMS_Y,
+    });
   }
   return draws;
 }

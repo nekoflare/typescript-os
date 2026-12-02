@@ -12,9 +12,9 @@
  * ```
  */
 
-import { ascii, readI32 } from '@/doom/jsos';
+import { ascii, readI32 } from "@/doom/jsos";
 /** Discriminant for Internal WAD vs. Patch WAD. */
-export type WadType = 'IWAD' | 'PWAD';
+export type WadType = "IWAD" | "PWAD";
 
 /** Parsed 12-byte WAD file header. */
 export interface WadHeader {
@@ -29,7 +29,7 @@ export interface WadHeader {
 /** Byte length of the WAD file header. */
 export const WAD_HEADER_SIZE = 12;
 
-const VALID_TYPES = new Set<string>(['IWAD', 'PWAD']);
+const VALID_TYPES = new Set<string>(["IWAD", "PWAD"]);
 
 /**
  * Parse the 12-byte header from a WAD file buffer.
@@ -41,22 +41,30 @@ const VALID_TYPES = new Set<string>(['IWAD', 'PWAD']);
  */
 export function parseWadHeader(buffer: Uint8Array): WadHeader {
   if (buffer.length < WAD_HEADER_SIZE) {
-    throw new RangeError(`WAD header requires ${WAD_HEADER_SIZE} bytes, got ${buffer.length}`);
+    throw new RangeError(
+      `WAD header requires ${WAD_HEADER_SIZE} bytes, got ${buffer.length}`,
+    );
   }
 
   const identification = ascii(buffer, 0, 4);
   if (!VALID_TYPES.has(identification)) {
-    throw new Error(`Invalid WAD identification: expected "IWAD" or "PWAD", got "${identification}"`);
+    throw new Error(
+      `Invalid WAD identification: expected "IWAD" or "PWAD", got "${identification}"`,
+    );
   }
 
   const lumpCount = readI32(buffer, 4);
   if (lumpCount < 0) {
-    throw new RangeError(`WAD header lump count must be non-negative, got ${lumpCount}`);
+    throw new RangeError(
+      `WAD header lump count must be non-negative, got ${lumpCount}`,
+    );
   }
 
   const directoryOffset = readI32(buffer, 8);
   if (directoryOffset < 0) {
-    throw new RangeError(`WAD header directory offset must be non-negative, got ${directoryOffset}`);
+    throw new RangeError(
+      `WAD header directory offset must be non-negative, got ${directoryOffset}`,
+    );
   }
 
   return {

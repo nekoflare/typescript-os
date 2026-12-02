@@ -18,13 +18,27 @@ export const CAPTION = 18;
 const MIN_H = CAPTION + 8;
 
 /** A caption button: 16x14, raised, its glyph pushed in while pressed. */
-export function CaptionButton({ glyph, onClick, disabled }: { glyph: string; onClick: () => void; disabled?: boolean }) {
+export function CaptionButton({
+  glyph,
+  onClick,
+  disabled,
+}: {
+  glyph: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
   const [hover, setHover] = useState(false);
   const [down, setDown] = useState(false);
   const pressed = down && hover && !disabled;
   return (
     <View
-      style={{ width: 16, height: 14, backgroundColor: FACE, bevel: pressed ? "pressed" : "window", flexShrink: 0 }}
+      style={{
+        width: 16,
+        height: 14,
+        backgroundColor: FACE,
+        bevel: pressed ? "pressed" : "window",
+        flexShrink: 0,
+      }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onMouseDown={(e) => {
@@ -39,9 +53,30 @@ export function CaptionButton({ glyph, onClick, disabled }: { glyph: string; onC
   );
 }
 
-type Drag = { kind: "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw"; mx: number; my: number; at: Place };
+type Drag = {
+  kind: "move" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+  mx: number;
+  my: number;
+  at: Place;
+};
 
-export function ChildFrame({ title, icon, active, place, minimized, onFocus, onPlace, onMinimize, onMaximize, onRestore, onClose, onIconMenu, closeDisabled, children, testID }: {
+export function ChildFrame({
+  title,
+  icon,
+  active,
+  place,
+  minimized,
+  onFocus,
+  onPlace,
+  onMinimize,
+  onMaximize,
+  onRestore,
+  onClose,
+  onIconMenu,
+  closeDisabled,
+  children,
+  testID,
+}: {
   title: string;
   icon: Surface;
   active: boolean;
@@ -65,7 +100,12 @@ export function ChildFrame({ title, icon, active, place, minimized, onFocus, onP
     onFocus();
     if (e.button !== 0) return;
     // A copy: where it was when the drag began, whatever happens to `place` since.
-    drag.current = { kind, mx: e.x, my: e.y, at: { x: place.x, y: place.y, w: place.w, h: place.h } };
+    drag.current = {
+      kind,
+      mx: e.x,
+      my: e.y,
+      at: { x: place.x, y: place.y, w: place.w, h: place.h },
+    };
   };
   const follow = (e: PointerEvent) => {
     const d = drag.current;
@@ -98,11 +138,27 @@ export function ChildFrame({ title, icon, active, place, minimized, onFocus, onP
   };
   const stop = () => (drag.current = null);
   const edge = (kind: Drag["kind"], style: object, cursor: CursorName) => (
-    <View key={kind} style={{ position: "absolute", ...style }} cursor={paintCursor(cursor)} onMouseDown={start(kind)} onMouseMove={follow} onMouseUp={stop} />
+    <View
+      key={kind}
+      style={{ position: "absolute", ...style }}
+      cursor={paintCursor(cursor)}
+      onMouseDown={start(kind)}
+      onMouseMove={follow}
+      onMouseUp={stop}
+    />
   );
   const caption = (
     <View
-      style={{ height: CAPTION, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 2, paddingLeft: 1, paddingRight: 2, backgroundColor: active ? NAVY : SHADOW }}
+      style={{
+        height: CAPTION,
+        flexShrink: 0,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 2,
+        paddingLeft: 1,
+        paddingRight: 2,
+        backgroundColor: active ? NAVY : SHADOW,
+      }}
       onMouseDown={start("move")}
       onMouseMove={follow}
       onMouseUp={stop}
@@ -123,21 +179,48 @@ export function ChildFrame({ title, icon, active, place, minimized, onFocus, onP
         <Pixels img={icon} />
       </View>
       <View style={{ flexGrow: 1, flexShrink: 1, paddingLeft: 1 }}>
-        <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "bold", color: active ? 0xffffff : FACE }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: 13,
+            fontWeight: "bold",
+            color: active ? 0xffffff : FACE,
+          }}
+        >
           {title}
         </Text>
       </View>
       <View style={{ flexDirection: "row", flexShrink: 0 }}>
-        <CaptionButton glyph={minimized ? "restore" : "min"} onClick={minimized ? onRestore : onMinimize} />
+        <CaptionButton
+          glyph={minimized ? "restore" : "min"}
+          onClick={minimized ? onRestore : onMinimize}
+        />
         <CaptionButton glyph="max" onClick={onMaximize} />
         <View style={{ width: 2 }} />
-        <CaptionButton glyph="close" onClick={onClose} disabled={closeDisabled} />
+        <CaptionButton
+          glyph="close"
+          onClick={onClose}
+          disabled={closeDisabled}
+        />
       </View>
     </View>
   );
   if (minimized)
     return (
-      <View testID={testID} style={{ position: "absolute", left: place.x, top: place.y, width: MIN_W, height: CAPTION + 6, padding: 3, backgroundColor: FACE, bevel: "window" }} onMouseDown={onFocus}>
+      <View
+        testID={testID}
+        style={{
+          position: "absolute",
+          left: place.x,
+          top: place.y,
+          width: MIN_W,
+          height: CAPTION + 6,
+          padding: 3,
+          backgroundColor: FACE,
+          bevel: "window",
+        }}
+        onMouseDown={onFocus}
+      >
         {caption}
       </View>
     );
@@ -145,11 +228,22 @@ export function ChildFrame({ title, icon, active, place, minimized, onFocus, onP
     <View
       testID={testID}
       focusScope
-      style={{ position: "absolute", left: place.x, top: place.y, width: place.w, height: place.h, padding: 4, backgroundColor: FACE, bevel: "window" }}
+      style={{
+        position: "absolute",
+        left: place.x,
+        top: place.y,
+        width: place.w,
+        height: place.h,
+        padding: 4,
+        backgroundColor: FACE,
+        bevel: "window",
+      }}
       onMouseDownCapture={() => !active && onFocus()}
     >
       {caption}
-      <View style={{ flexGrow: 1, flexShrink: 1, marginTop: 1 }}>{children}</View>
+      <View style={{ flexGrow: 1, flexShrink: 1, marginTop: 1 }}>
+        {children}
+      </View>
       {edge("n", { left: 8, right: 8, top: 0, height: 4 }, "sizeNS")}
       {edge("s", { left: 8, right: 8, bottom: 0, height: 4 }, "sizeNS")}
       {edge("w", { left: 0, top: 8, bottom: 8, width: 4 }, "sizeWE")}

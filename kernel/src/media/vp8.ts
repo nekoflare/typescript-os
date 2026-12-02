@@ -7,9 +7,21 @@ import type { Surface } from "@/fb";
 export type { VpxImage };
 
 /** A VP8 frame's size from its header (keyframes only: 10 bytes of header), or null for an interframe. */
-export function vp8KeyframeSize(data: Uint8Array): { width: number; height: number } | null {
-  if (data.length < 10 || (data[0] & 1) !== 0 || data[3] !== 0x9d || data[4] !== 0x01 || data[5] !== 0x2a) return null;
-  return { width: (data[6] | (data[7] << 8)) & 0x3fff, height: (data[8] | (data[9] << 8)) & 0x3fff };
+export function vp8KeyframeSize(
+  data: Uint8Array,
+): { width: number; height: number } | null {
+  if (
+    data.length < 10 ||
+    (data[0] & 1) !== 0 ||
+    data[3] !== 0x9d ||
+    data[4] !== 0x01 ||
+    data[5] !== 0x2a
+  )
+    return null;
+  return {
+    width: (data[6] | (data[7] << 8)) & 0x3fff,
+    height: (data[8] | (data[9] << 8)) & 0x3fff,
+  };
 }
 
 export class Vp8Decoder {
@@ -37,17 +49,39 @@ export function yuvToSurface(img: VpxImage, out: Surface): void {
   const dh = out.height;
   // For each output column, its source column.
   const xs = new Int32Array(dw);
-  for (let x = 0; x < dw; x++) xs[x] = Math.min(img.d_w - 1, ((x * img.d_w) / dw) | 0);
-  const yOff = img.planes_off[0], uOff = img.planes_off[1], vOff = img.planes_off[2];
-  const yStride = img.stride[0], cStride = img.stride[1];
+  for (let x = 0; x < dw; x++)
+    xs[x] = Math.min(img.d_w - 1, ((x * img.d_w) / dw) | 0);
+  const yOff = img.planes_off[0],
+    uOff = img.planes_off[1],
+    vOff = img.planes_off[2];
+  const yStride = img.stride[0],
+    cStride = img.stride[1];
   for (let y = 0; y < dh; y++) {
     const sy = Math.min(img.d_h - 1, ((y * img.d_h) / dh) | 0);
-    yuvRow(img.img_data, yOff + sy * yStride, uOff + (sy >> 1) * cStride, vOff + (sy >> 1) * cStride, xs, out.pixels, y * dw, dw);
+    yuvRow(
+      img.img_data,
+      yOff + sy * yStride,
+      uOff + (sy >> 1) * cStride,
+      vOff + (sy >> 1) * cStride,
+      xs,
+      out.pixels,
+      y * dw,
+      dw,
+    );
   }
 }
 
 /** One row: the arrays as parameters, so jsosc indexes them directly. */
-function yuvRow(src: Uint8Array, yRow: number, uRow: number, vRow: number, xs: Int32Array, px: Uint32Array, o: number, dw: number): void {
+function yuvRow(
+  src: Uint8Array,
+  yRow: number,
+  uRow: number,
+  vRow: number,
+  xs: Int32Array,
+  px: Uint32Array,
+  o: number,
+  dw: number,
+): void {
   for (let x = 0; x < dw; x++) {
     const sx = xs[x];
     const l = 298 * (src[yRow + sx] - 16) + 128;

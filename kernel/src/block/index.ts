@@ -10,6 +10,7 @@ export function startBlock(): void {
   // What the caches hold goes to the disks before the power does; then they're stopped (spun down), where they can be.
   onPowerDown(async () => {
     if (anyDirty()) await syncAll();
-    for (const d of allDisks()) if (d.parent === null && !d.gone) await d.stop().catch(() => {});
+    for (const d of allDisks())
+      if (d.parent === null && !d.gone) await d.stop().catch(() => {});
   });
 }

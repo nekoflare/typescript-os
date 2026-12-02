@@ -30,13 +30,27 @@
  * ```
  */
 
-import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, FINEANGLES, finecosine, finetangent } from '@/doom/core/trig';
+import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from "@/doom/core/fixed";
+import {
+  ANGLETOFINESHIFT,
+  FINEANGLES,
+  finecosine,
+  finetangent,
+} from "@/doom/core/trig";
 
-import type { Viewport } from './projection';
-import { FIELDOFVIEW, LIGHTLEVELS, LIGHTSCALESHIFT, LIGHTZSHIFT, MAXLIGHTSCALE, MAXLIGHTZ, NUMCOLORMAPS, SCREENWIDTH } from './projection';
+import type { Viewport } from "./projection";
+import {
+  FIELDOFVIEW,
+  LIGHTLEVELS,
+  LIGHTSCALESHIFT,
+  LIGHTZSHIFT,
+  MAXLIGHTSCALE,
+  MAXLIGHTZ,
+  NUMCOLORMAPS,
+  SCREENWIDTH,
+} from "./projection";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** 90 degrees as a 32-bit BAM angle (r_main.h `ANG90`). */
 const ANG90 = 0x4000_0000;
@@ -67,10 +81,15 @@ export interface ProjectionAngleTables {
  * the pre-compensation (`-1` / `viewwidth+1`) sentinels; the sentinels
  * are folded to `0` / `viewwidth` afterward, matching vanilla ordering.
  */
-export function buildProjectionAngleTables(viewport: Viewport): ProjectionAngleTables {
+export function buildProjectionAngleTables(
+  viewport: Viewport,
+): ProjectionAngleTables {
   const viewwidth = viewport.viewWidth;
   const centerxfrac = viewport.centerXFrac;
-  const focallength = fixedDiv(centerxfrac, finetangent[FINEANGLES_QUARTER + FIELDOFVIEW / 2]!);
+  const focallength = fixedDiv(
+    centerxfrac,
+    finetangent[FINEANGLES_QUARTER + FIELDOFVIEW / 2]!,
+  );
 
   const viewangletox = new Int32Array(FINEANGLES_HALF);
   for (let i = 0; i < FINEANGLES_HALF; i += 1) {
@@ -131,7 +150,9 @@ export interface DiminishingLightLevelTables {
 }
 
 function startMapForLightLevel(lightLevelIndex: number): number {
-  return (((LIGHTLEVELS - 1 - lightLevelIndex) * 2 * NUMCOLORMAPS) / LIGHTLEVELS) | 0;
+  return (
+    (((LIGHTLEVELS - 1 - lightLevelIndex) * 2 * NUMCOLORMAPS) / LIGHTLEVELS) | 0
+  );
 }
 
 function clampColormapLevel(level: number): number {
@@ -149,7 +170,9 @@ function clampColormapLevel(level: number): number {
  * r_main.c `R_ExecuteSetViewSize` (scalelight) and `R_InitLightTables`
  * (zlight). Integer ramp indices; bind via {@link materializeColormapRows}.
  */
-export function buildDiminishingLightLevelTables(viewport: Viewport): DiminishingLightLevelTables {
+export function buildDiminishingLightLevelTables(
+  viewport: Viewport,
+): DiminishingLightLevelTables {
   const scaledViewWidth = viewport.viewWidth << viewport.detailShift;
 
   const scalelightLevels = new Int32Array(LIGHTLEVELS * MAXLIGHTSCALE);
@@ -159,12 +182,17 @@ export function buildDiminishingLightLevelTables(viewport: Viewport): Diminishin
     const startmap = startMapForLightLevel(i);
 
     for (let j = 0; j < MAXLIGHTSCALE; j += 1) {
-      const level = startmap - (((((j * SCREENWIDTH) / scaledViewWidth) | 0) / DISTMAP) | 0);
+      const level =
+        startmap -
+        (((((j * SCREENWIDTH) / scaledViewWidth) | 0) / DISTMAP) | 0);
       scalelightLevels[i * MAXLIGHTSCALE + j] = clampColormapLevel(level);
     }
 
     for (let j = 0; j < MAXLIGHTZ; j += 1) {
-      let scale = fixedDiv(((SCREENWIDTH / 2) * FRACUNIT) | 0, ((j + 1) << LIGHTZSHIFT) | 0);
+      let scale = fixedDiv(
+        ((SCREENWIDTH / 2) * FRACUNIT) | 0,
+        ((j + 1) << LIGHTZSHIFT) | 0,
+      );
       scale >>= LIGHTSCALESHIFT;
       const level = startmap - ((scale / DISTMAP) | 0);
       zlightLevels[i * MAXLIGHTZ + j] = clampColormapLevel(level);
@@ -186,10 +214,14 @@ export interface PlaneProjectionTables {
  * `R_ExecuteSetViewSize`. `xtoviewangle` must be the table from
  * {@link buildProjectionAngleTables} for the same viewport.
  */
-export function buildPlaneProjectionTables(viewport: Viewport, xtoviewangle: Uint32Array): PlaneProjectionTables {
+export function buildPlaneProjectionTables(
+  viewport: Viewport,
+  xtoviewangle: Uint32Array,
+): PlaneProjectionTables {
   const viewheight = viewport.viewHeight;
   const viewwidth = viewport.viewWidth;
-  const scaledHalfWidthFrac = ((((viewwidth << viewport.detailShift) / 2) | 0) * FRACUNIT) | 0;
+  const scaledHalfWidthFrac =
+    ((((viewwidth << viewport.detailShift) / 2) | 0) * FRACUNIT) | 0;
 
   const yslope = new Int32Array(viewheight);
   for (let i = 0; i < viewheight; i += 1) {
@@ -217,12 +249,21 @@ export function buildPlaneProjectionTables(viewport: Viewport, xtoviewangle: Uin
  * const dcColormap = rows[lightnum]![rwScale >> LIGHTSCALESHIFT]!;
  * ```
  */
-export function materializeColormapRows(levelTable: Int32Array, rowCount: number, rowLength: number, colormaps: readonly Uint8Array[]): readonly (readonly Uint8Array[])[] {
+export function materializeColormapRows(
+  levelTable: Int32Array,
+  rowCount: number,
+  rowLength: number,
+  colormaps: readonly Uint8Array[],
+): readonly (readonly Uint8Array[])[] {
   if (levelTable.length !== rowCount * rowLength) {
-    throw new RangeError(`levelTable.length ${levelTable.length} !== rowCount*rowLength ${rowCount * rowLength}`);
+    throw new RangeError(
+      `levelTable.length ${levelTable.length} !== rowCount*rowLength ${rowCount * rowLength}`,
+    );
   }
   if (colormaps.length < NUMCOLORMAPS) {
-    throw new RangeError(`colormaps.length ${colormaps.length} < NUMCOLORMAPS ${NUMCOLORMAPS}`);
+    throw new RangeError(
+      `colormaps.length ${colormaps.length} < NUMCOLORMAPS ${NUMCOLORMAPS}`,
+    );
   }
 
   const rows: (readonly Uint8Array[])[] = [];

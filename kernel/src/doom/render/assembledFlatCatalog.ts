@@ -22,13 +22,13 @@
  * Pure WAD parsing; no Win32 or runtime dependencies.
  */
 
-import { buildFlatCache } from '@/doom/assets/build-flat-cache';
-import type { DirectoryEntry } from '@/doom/wad/directory';
+import { buildFlatCache } from "@/doom/assets/build-flat-cache";
+import type { DirectoryEntry } from "@/doom/wad/directory";
 
-import type { FlatSourceResolver } from './regularPlaneDrawer';
-import type { FlatNumberResolver } from './segRenderModel';
+import type { FlatSourceResolver } from "./regularPlaneDrawer";
+import type { FlatNumberResolver } from "./segRenderModel";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** The flat-number resolver + flat-source resolver for one IWAD. */
 export interface AssembledFlatCatalog {
@@ -51,7 +51,10 @@ export interface AssembledFlatCatalog {
  * const dsSource = flats.flatSource(picnum); // 4096 bytes
  * ```
  */
-export function buildAssembledFlatCatalog(directory: readonly DirectoryEntry[], wadBuffer: Uint8Array): AssembledFlatCatalog {
+export function buildAssembledFlatCatalog(
+  directory: readonly DirectoryEntry[],
+  wadBuffer: Uint8Array,
+): AssembledFlatCatalog {
   const cache = buildFlatCache({ directory, wadBuffer });
 
   // Index the real (non-marker) flat pixels by their flat number.
@@ -75,12 +78,15 @@ export function buildAssembledFlatCatalog(directory: readonly DirectoryEntry[], 
   const flatSource: FlatSourceResolver = (picnum: number): Uint8Array => {
     const pixels = flatByNumber[picnum];
     if (pixels === undefined) {
-      throw new RangeError(`buildAssembledFlatCatalog: flat number ${picnum} has no flat lump (outside 0..${flatByNumber.length - 1})`);
+      throw new RangeError(
+        `buildAssembledFlatCatalog: flat number ${picnum} has no flat lump (outside 0..${flatByNumber.length - 1})`,
+      );
     }
     return pixels;
   };
 
-  const flatExists = (name: string): boolean => cache.flatNameToNumber.has(name.toUpperCase());
+  const flatExists = (name: string): boolean =>
+    cache.flatNameToNumber.has(name.toUpperCase());
 
   return freeze({ flatNumber, flatSource, flatExists });
 }

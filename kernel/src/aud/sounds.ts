@@ -10,10 +10,22 @@ import { systemSession } from "./mixer";
 import { WavReader } from "./wav";
 
 /** platform/sounds.c's SOUND_FILES, in order. */
-const SOUND_FILES = ["ding", "chord", "chimes", "notify", "tada", "recycle", "startup"] as const;
+const SOUND_FILES = [
+  "ding",
+  "chord",
+  "chimes",
+  "notify",
+  "tada",
+  "recycle",
+  "startup",
+] as const;
 export type SystemSound = (typeof SOUND_FILES)[number];
 
-type Decoded = { rate: number; channels: number; samples: Int16Array | Float32Array };
+type Decoded = {
+  rate: number;
+  channels: number;
+  samples: Int16Array | Float32Array;
+};
 const decoded = new Map<SystemSound, Decoded | null>();
 
 function decode(name: SystemSound): Decoded | null {
@@ -23,7 +35,9 @@ function decode(name: SystemSound): Decoded | null {
     const wav = new WavReader();
     const samples = wav.push(bytes);
     const f = wav.format;
-    return samples === null || f === null ? null : { rate: f.rate, channels: f.channels, samples };
+    return samples === null || f === null
+      ? null
+      : { rate: f.rate, channels: f.channels, samples };
   } catch {
     return null;
   }
@@ -44,7 +58,11 @@ export function systemSound(name: SystemSound): void {
   if (d === null || d === undefined) return;
   let s: AudioStream;
   try {
-    s = AudioStream.open({ rate: d.rate, channels: d.channels, session: systemSession });
+    s = AudioStream.open({
+      rate: d.rate,
+      channels: d.channels,
+      session: systemSession,
+    });
   } catch {
     return; // no output
   }

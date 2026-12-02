@@ -33,19 +33,28 @@
  * dependencies.
  */
 
-import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
 
-import type { Viewport } from './projection';
-import { drawPatch } from './patchDraw';
-import type { DecodedPatch } from './patchDraw';
+import type { Viewport } from "./projection";
+import { drawPatch } from "./patchDraw";
+import type { DecodedPatch } from "./patchDraw";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** r_draw.c `SBARHEIGHT` — status-bar rows excluded from the background fill. */
 export const SBARHEIGHT = 32;
 
 /** The eight `BRDR_*` edge/corner patch lump names (r_draw.c). */
-export const VIEW_BORDER_PATCH_NAMES = freeze(['BRDR_T', 'BRDR_B', 'BRDR_L', 'BRDR_R', 'BRDR_TL', 'BRDR_TR', 'BRDR_BL', 'BRDR_BR'] as const);
+export const VIEW_BORDER_PATCH_NAMES = freeze([
+  "BRDR_T",
+  "BRDR_B",
+  "BRDR_L",
+  "BRDR_R",
+  "BRDR_TL",
+  "BRDR_TR",
+  "BRDR_BL",
+  "BRDR_BR",
+] as const);
 
 /** Lump-name → decoded patch (`W_CacheLumpName` + {@link decodePatch}). */
 export type BorderPatchResolver = (name: string) => DecodedPatch;
@@ -70,7 +79,13 @@ export interface AssembledViewBorderHooks {
  * paintAssembledViewBorder(framebuffer, viewport, flatSource(flatNumber('FLOOR7_2')), (n) => decodePatch(lookup.getLumpData(n, wadBuffer)));
  * ```
  */
-export function paintAssembledViewBorder(framebuffer: Uint8Array, viewport: Viewport, backgroundFlat: Uint8Array, borderPatchOf: BorderPatchResolver, hooks: AssembledViewBorderHooks = {}): void {
+export function paintAssembledViewBorder(
+  framebuffer: Uint8Array,
+  viewport: Viewport,
+  backgroundFlat: Uint8Array,
+  borderPatchOf: BorderPatchResolver,
+  hooks: AssembledViewBorderHooks = {},
+): void {
   // R_FillBackScreen: full-screen view (screenblocks 11) has no border.
   if (viewport.scaledViewWidth === SCREENWIDTH) {
     return;
@@ -93,22 +108,50 @@ export function paintAssembledViewBorder(framebuffer: Uint8Array, viewport: View
   const svw = viewport.scaledViewWidth;
   const vh = viewport.viewHeight;
 
-  const brdrT = borderPatchOf('BRDR_T');
-  const brdrB = borderPatchOf('BRDR_B');
+  const brdrT = borderPatchOf("BRDR_T");
+  const brdrB = borderPatchOf("BRDR_B");
   for (let x = 0; x < svw; x += 8) {
     blit(brdrT, vwx + x, vwy - 8, framebuffer, SCREENWIDTH, SCREENHEIGHT);
     blit(brdrB, vwx + x, vwy + vh, framebuffer, SCREENWIDTH, SCREENHEIGHT);
   }
 
-  const brdrL = borderPatchOf('BRDR_L');
-  const brdrR = borderPatchOf('BRDR_R');
+  const brdrL = borderPatchOf("BRDR_L");
+  const brdrR = borderPatchOf("BRDR_R");
   for (let y = 0; y < vh; y += 8) {
     blit(brdrL, vwx - 8, vwy + y, framebuffer, SCREENWIDTH, SCREENHEIGHT);
     blit(brdrR, vwx + svw, vwy + y, framebuffer, SCREENWIDTH, SCREENHEIGHT);
   }
 
-  blit(borderPatchOf('BRDR_TL'), vwx - 8, vwy - 8, framebuffer, SCREENWIDTH, SCREENHEIGHT);
-  blit(borderPatchOf('BRDR_TR'), vwx + svw, vwy - 8, framebuffer, SCREENWIDTH, SCREENHEIGHT);
-  blit(borderPatchOf('BRDR_BL'), vwx - 8, vwy + vh, framebuffer, SCREENWIDTH, SCREENHEIGHT);
-  blit(borderPatchOf('BRDR_BR'), vwx + svw, vwy + vh, framebuffer, SCREENWIDTH, SCREENHEIGHT);
+  blit(
+    borderPatchOf("BRDR_TL"),
+    vwx - 8,
+    vwy - 8,
+    framebuffer,
+    SCREENWIDTH,
+    SCREENHEIGHT,
+  );
+  blit(
+    borderPatchOf("BRDR_TR"),
+    vwx + svw,
+    vwy - 8,
+    framebuffer,
+    SCREENWIDTH,
+    SCREENHEIGHT,
+  );
+  blit(
+    borderPatchOf("BRDR_BL"),
+    vwx - 8,
+    vwy + vh,
+    framebuffer,
+    SCREENWIDTH,
+    SCREENHEIGHT,
+  );
+  blit(
+    borderPatchOf("BRDR_BR"),
+    vwx + svw,
+    vwy + vh,
+    framebuffer,
+    SCREENWIDTH,
+    SCREENHEIGHT,
+  );
 }

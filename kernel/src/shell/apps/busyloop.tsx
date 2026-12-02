@@ -16,8 +16,18 @@ export function BusyLoop(_props: AppProps) {
     for (;;) {}
   };
   return (
-    <View style={{ flexGrow: 1, padding: 16, gap: 12, alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ color: C.text }}>{spinning ? "Spinning…" : "This app hangs when you press the button."}</Text>
+    <View
+      style={{
+        flexGrow: 1,
+        padding: 16,
+        gap: 12,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ color: C.text }}>
+        {spinning ? "Spinning…" : "This app hangs when you press the button."}
+      </Text>
       <Button testID="busyloop-spin" onClick={spin}>
         <Text>Hang</Text>
       </Button>

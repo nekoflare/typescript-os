@@ -37,16 +37,16 @@
  * `\n` → new line / `+11` line height.
  */
 
-import type { LauncherResources } from './session';
-import type { DecodedPatch } from '@/doom/render/patchDraw';
-import type { FinaleState } from '@/doom/ui/finale';
-import type { IntermissionState } from '@/doom/ui/intermission';
+import type { LauncherResources } from "./session";
+import type { DecodedPatch } from "@/doom/render/patchDraw";
+import type { FinaleState } from "@/doom/ui/finale";
+import type { IntermissionState } from "@/doom/ui/intermission";
 
-import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
-import { decodePatch, drawPatch } from '@/doom/render/patchDraw';
-import { getVisibleCharacterCount } from '@/doom/ui/finale';
-import { TICRATE } from '@/doom/ui/intermission';
-import { LumpLookup } from '@/doom/wad/lumpLookup';
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
+import { decodePatch, drawPatch } from "@/doom/render/patchDraw";
+import { getVisibleCharacterCount } from "@/doom/ui/finale";
+import { TICRATE } from "@/doom/ui/intermission";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
 
 // ── wi_stuff.c load-bearing screen constants ───────────────────────
 
@@ -110,7 +110,7 @@ export class FrontEndCompositor {
     for (let i = 0; i < HU_FONTSIZE; i += 1) {
       const code = HU_FONTSTART + i;
       // HU_Init: `sprintf(buffer, "STCFN%.3d", j)`.
-      const name = `STCFN${String(code).padStart(3, '0')}`;
+      const name = `STCFN${String(code).padStart(3, "0")}`;
       this._huFont[i] = this._patch(name);
     }
   }
@@ -130,7 +130,7 @@ export class FrontEndCompositor {
    * draws the natural width; this port draws the natural width too.
    */
   _drawNum(n: number, x: number, y: number, framebuffer: Uint8Array): number {
-    const numWidth = this._patch('WINUM0')?.header.width ?? 0;
+    const numWidth = this._patch("WINUM0")?.header.width ?? 0;
     let value = n;
     let neg = false;
     if (value < 0) {
@@ -139,7 +139,7 @@ export class FrontEndCompositor {
     }
     let cursor = x;
     if (value === 0) {
-      const zero = this._patch('WINUM0');
+      const zero = this._patch("WINUM0");
       if (zero !== null) {
         cursor -= numWidth;
         drawPatch(zero, cursor, y, framebuffer);
@@ -154,7 +154,7 @@ export class FrontEndCompositor {
       }
     }
     if (neg) {
-      const minus = this._patch('WIMINUS');
+      const minus = this._patch("WIMINUS");
       if (minus !== null) {
         cursor -= minus.header.width;
         drawPatch(minus, cursor, y, framebuffer);
@@ -164,27 +164,37 @@ export class FrontEndCompositor {
   }
 
   /** wi_stuff.c `WI_drawPercent`: `WIPCNT` then the number. */
-  _drawPercent(percent: number, x: number, y: number, framebuffer: Uint8Array): void {
-    const pct = this._patch('WIPCNT');
+  _drawPercent(
+    percent: number,
+    x: number,
+    y: number,
+    framebuffer: Uint8Array,
+  ): void {
+    const pct = this._patch("WIPCNT");
     if (pct !== null) drawPatch(pct, x, y, framebuffer);
     this._drawNum(percent, x, y, framebuffer);
   }
 
   /** wi_stuff.c `WI_drawTime`: mm:ss right-aligned ending at `x`. */
-  _drawTime(seconds: number, x: number, y: number, framebuffer: Uint8Array): void {
+  _drawTime(
+    seconds: number,
+    x: number,
+    y: number,
+    framebuffer: Uint8Array,
+  ): void {
     if (seconds < 0) return;
     let cursor = x;
     let div = 1;
     do {
-      const n = (seconds / div) % 60 | 0;
+      const n = ((seconds / div) % 60) | 0;
       cursor = this._drawNum(n, cursor, y, framebuffer);
       div *= 60;
-      const colon = this._patch('WICOLON');
+      const colon = this._patch("WICOLON");
       if (seconds / div !== 0 && colon !== null) {
         cursor -= colon.header.width;
         drawPatch(colon, cursor, y, framebuffer);
       }
-    } while ((seconds / div | 0) !== 0 && div < 3600);
+    } while (((seconds / div) | 0) !== 0 && div < 3600);
   }
 
   /**
@@ -199,46 +209,64 @@ export class FrontEndCompositor {
     if (round === null) return;
 
     // Background — per-episode WIMAP (E1 → WIMAP0). INTERPIC fallback.
-    const bg = this._patch(`WIMAP${round.episode - 1}`) ?? this._patch('WIMAP0') ?? this._patch('INTERPIC');
+    const bg =
+      this._patch(`WIMAP${round.episode - 1}`) ??
+      this._patch("WIMAP0") ??
+      this._patch("INTERPIC");
     if (bg !== null) drawPatch(bg, 0, 0, framebuffer);
 
     const ep = round.episode - 1;
 
     if (state.phase === 1 /* ShowNextLoc */) {
       // WI_drawEL: "ENTERING" then the next map's name.
-      this._drawCentered('WIENTER', WI_TITLEY, framebuffer);
-      this._drawCentered(`WILV${ep}${round.nextMap - 1}`, WI_TITLEY + WI_SPACINGY, framebuffer);
+      this._drawCentered("WIENTER", WI_TITLEY, framebuffer);
+      this._drawCentered(
+        `WILV${ep}${round.nextMap - 1}`,
+        WI_TITLEY + WI_SPACINGY,
+        framebuffer,
+      );
       return;
     }
 
     // WI_drawLF: the finished level name, then "FINISHED".
     this._drawCentered(`WILV${ep}${round.lastMap - 1}`, WI_TITLEY, framebuffer);
-    this._drawCentered('WIF', WI_TITLEY + WI_SPACINGY, framebuffer);
+    this._drawCentered("WIF", WI_TITLEY + WI_SPACINGY, framebuffer);
 
     // WI_drawStats — single player. Labels left, values right-aligned.
     const valueX = SCREENWIDTH - SP_STATSX;
     let rowY = SP_STATSY;
-    const k = this._patch('WIOSTK');
+    const k = this._patch("WIOSTK");
     if (k !== null) drawPatch(k, SP_STATSX, rowY, framebuffer);
     this._drawPercent(Math.max(0, state.cntKills), valueX, rowY, framebuffer);
 
     rowY += WI_SPACINGY;
-    const it = this._patch('WIOSTI');
+    const it = this._patch("WIOSTI");
     if (it !== null) drawPatch(it, SP_STATSX, rowY, framebuffer);
     this._drawPercent(Math.max(0, state.cntItems), valueX, rowY, framebuffer);
 
     rowY += WI_SPACINGY;
-    const sc = this._patch('WIOSTS');
+    const sc = this._patch("WIOSTS");
     if (sc !== null) drawPatch(sc, SP_STATSX, rowY, framebuffer);
     this._drawPercent(Math.max(0, state.cntSecrets), valueX, rowY, framebuffer);
 
     // Time / par row.
-    const time = this._patch('WITIME');
+    const time = this._patch("WITIME");
     if (time !== null) drawPatch(time, SP_TIMEX, SP_TIMEY, framebuffer);
-    this._drawTime(Math.max(0, state.cntTime), (SCREENWIDTH / 2) - SP_TIMEX, SP_TIMEY, framebuffer);
-    const par = this._patch('WIPAR');
-    if (par !== null) drawPatch(par, (SCREENWIDTH / 2) | 0, SP_TIMEY, framebuffer);
-    this._drawTime(Math.max(0, state.cntPar), SCREENWIDTH - SP_TIMEX, SP_TIMEY, framebuffer);
+    this._drawTime(
+      Math.max(0, state.cntTime),
+      SCREENWIDTH / 2 - SP_TIMEX,
+      SP_TIMEY,
+      framebuffer,
+    );
+    const par = this._patch("WIPAR");
+    if (par !== null)
+      drawPatch(par, (SCREENWIDTH / 2) | 0, SP_TIMEY, framebuffer);
+    this._drawTime(
+      Math.max(0, state.cntPar),
+      SCREENWIDTH - SP_TIMEX,
+      SP_TIMEY,
+      framebuffer,
+    );
   }
 
   /**
@@ -278,7 +306,7 @@ export class FrontEndCompositor {
     const text = screen.text;
     for (let i = 0; i < visible && i < text.length; i += 1) {
       const ch = text[i]!;
-      if (ch === '\n') {
+      if (ch === "\n") {
         cx = FINALE_TEXT_X;
         cy += FINALE_LINE_HEIGHT;
         continue;

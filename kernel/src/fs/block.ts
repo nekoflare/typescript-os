@@ -43,8 +43,16 @@ export class VnodeCache {
     }
     for (const [ino, v] of this.vnodes) {
       if (left <= 0) return;
-      if (v.holds > 0 || v.watchers !== null || v.nlink <= 0 || v.pinned || needed.has(v)) continue;
-      if (v instanceof Directory && (v.mountedHere !== null || v.fs.root === v)) continue;
+      if (
+        v.holds > 0 ||
+        v.watchers !== null ||
+        v.nlink <= 0 ||
+        v.pinned ||
+        needed.has(v)
+      )
+        continue;
+      if (v instanceof Directory && (v.mountedHere !== null || v.fs.root === v))
+        continue;
       if (v instanceof RegularFile && !v.idle) continue;
       if (v instanceof BlockFile) v.evict(Infinity);
       this.vnodes.delete(ino);
@@ -60,7 +68,10 @@ const LIMIT_MIN = 256;
 /** The most that's read or written in one request, in bytes. */
 const REQUEST_MAX = 1 << 20;
 
-type Cached = { data: Uint8Array; /** Which change of the cache's was its last. */ gen: number };
+type Cached = {
+  data: Uint8Array;
+  /** Which change of the cache's was its last. */ gen: number;
+};
 
 export class BlockCache {
   private readonly limit: number;
@@ -94,7 +105,8 @@ export class BlockCache {
   get(block: number): Uint8Array {
     this.check();
     const c = this.blocks.get(block);
-    if (c === undefined) throw new Wait(this.coming.get(block) ?? this.fetch(block, 1));
+    if (c === undefined)
+      throw new Wait(this.coming.get(block) ?? this.fetch(block, 1));
     // (The one looked at last is the last to go.)
     this.blocks.delete(block);
     this.blocks.set(block, c);
@@ -130,21 +142,28 @@ export class BlockCache {
   }
   private fetch(block: number, count: number): Promise<void> {
     const size = this.blockSize;
-    const p: Promise<void> = this.device.read(block * this.per, count * this.per).then(
-      (data) => {
-        for (let i = 0; i < count; i++) {
-          if (this.coming.get(block + i) !== p) continue;
-          this.coming.delete(block + i);
-          // (A block written whole meanwhile is newer than what was read.)
-          if (!this.blocks.has(block + i)) this.blocks.set(block + i, { data: data.slice(i * size, (i + 1) * size), gen: 0 });
-        }
-        this.trim();
-      },
-      (e: unknown) => {
-        for (let i = 0; i < count; i++) if (this.coming.get(block + i) === p) this.coming.delete(block + i);
-        this.failed = e;
-      },
-    );
+    const p: Promise<void> = this.device
+      .read(block * this.per, count * this.per)
+      .then(
+        (data) => {
+          for (let i = 0; i < count; i++) {
+            if (this.coming.get(block + i) !== p) continue;
+            this.coming.delete(block + i);
+            // (A block written whole meanwhile is newer than what was read.)
+            if (!this.blocks.has(block + i))
+              this.blocks.set(block + i, {
+                data: data.slice(i * size, (i + 1) * size),
+                gen: 0,
+              });
+          }
+          this.trim();
+        },
+        (e: unknown) => {
+          for (let i = 0; i < count; i++)
+            if (this.coming.get(block + i) === p) this.coming.delete(block + i);
+          this.failed = e;
+        },
+      );
     for (let i = 0; i < count; i++) this.coming.set(block + i, p);
     return p;
   }
@@ -184,9 +203,14 @@ export class BlockCache {
     const size = this.blockSize;
     const todo = [...this.changes].sort((a, b) => a - b);
     const writes: Promise<void>[] = [];
-    for (let i = 0; i < todo.length; ) {
+    for (let i = 0; i < todo.length;) {
       let n = 1;
-      while (i + n < todo.length && todo[i + n] === todo[i] + n && (n + 1) * size <= REQUEST_MAX) n++;
+      while (
+        i + n < todo.length &&
+        todo[i + n] === todo[i] + n &&
+        (n + 1) * size <= REQUEST_MAX
+      )
+        n++;
       const data = new Uint8Array(n * size);
       const gens: number[] = [];
       for (let k = 0; k < n; k++) {
@@ -197,7 +221,9 @@ export class BlockCache {
       const first = i;
       writes.push(
         this.device.write(todo[i] * this.per, data).then(() => {
-          for (let k = 0; k < n; k++) if (this.blocks.get(todo[first + k])?.gen === gens[k]) this.changes.delete(todo[first + k]);
+          for (let k = 0; k < n; k++)
+            if (this.blocks.get(todo[first + k])?.gen === gens[k])
+              this.changes.delete(todo[first + k]);
         }),
       );
       i += n;
@@ -259,7 +285,12 @@ export abstract class BlockFile extends RegularFile implements Keeper {
   /** Where bytes `pos` to `pos + length` of it are (blocks of the device's, all before the end of the last one it has), in order. */
   protected abstract extents(pos: number, length: number): Extent[];
   /** Finds places for what hasn't one of pages `first` to `first + count`, which are to be written, the file being `size` long then. */
-  protected abstract allocate(first: number, count: number, size: number, root: boolean): void;
+  protected abstract allocate(
+    first: number,
+    count: number,
+    size: number,
+    root: boolean,
+  ): void;
   /** How much of it is as it's kept (the rest is zeros, whatever there is in its place). */
   protected get known(): number {
     return this.size;
@@ -325,13 +356,19 @@ export abstract class BlockFile extends RegularFile implements Keeper {
   }
   /** Starts reading what of pages `from` to `to` isn't here or on its way, those before `must` whatever it takes. */
   private fetch(from: number, to: number, must: number): void {
-    for (let p = from; p < to; ) {
+    for (let p = from; p < to;) {
       if (this.frame(p) !== 0 || this.coming.has(p)) {
         p++;
         continue;
       }
       let n = 1;
-      while (p + n < to && n < RUN && this.frame(p + n) === 0 && !this.coming.has(p + n)) n++;
+      while (
+        p + n < to &&
+        n < RUN &&
+        this.frame(p + n) === 0 &&
+        !this.coming.has(p + n)
+      )
+        n++;
       if (!this.start(p, n, p < must)) return;
       p += n;
     }
@@ -362,7 +399,11 @@ export abstract class BlockFile extends RegularFile implements Keeper {
       if (length <= 0) break;
       if (x.at >= 0) {
         const at = pos;
-        reads.push(this.device.read(x.at / bs, Math.ceil(length / bs)).then((data) => this.scatter(got, at, data)));
+        reads.push(
+          this.device
+            .read(x.at / bs, Math.ceil(length / bs))
+            .then((data) => this.scatter(got, at, data)),
+        );
       }
       pos += x.length;
     }
@@ -377,7 +418,8 @@ export abstract class BlockFile extends RegularFile implements Keeper {
           frames.give(got[i]);
           continue;
         }
-        if (valid < (q + 1) * PAGE) frames.bytes(got[i], Math.max(0, valid - q * PAGE)).fill(0);
+        if (valid < (q + 1) * PAGE)
+          frames.bytes(got[i], Math.max(0, valid - q * PAGE)).fill(0);
         this.place(q, got[i]);
       }
       if (frames.keepers.delete(this)) frames.keepers.add(this);
@@ -405,23 +447,31 @@ export abstract class BlockFile extends RegularFile implements Keeper {
   }
   /** Puts bytes into frames that are in a row, from `pos` on. */
   private scatter(frames: number[], pos: number, data: Uint8Array): void {
-    for (let i = 0; i < data.length; ) {
+    for (let i = 0; i < data.length;) {
       const k = Math.floor((pos + i) / PAGE);
       if (k >= frames.length) return;
       const off = (pos + i) % PAGE;
       const n = Math.min(PAGE - off, data.length - i);
-      this.fs.frames.bytes(frames[k], off, off + n).set(data.subarray(i, i + n));
+      this.fs.frames
+        .bytes(frames[k], off, off + n)
+        .set(data.subarray(i, i + n));
       i += n;
     }
   }
 
   // ---- writing
 
-  protected override reserve(first: number, count: number, size: number, root: boolean): void {
+  protected override reserve(
+    first: number,
+    count: number,
+    size: number,
+    root: boolean,
+  ): void {
     const { frames } = this.fs;
     if (frames.dirty > frames.total * DIRTY_SOON) {
       const cleaned = frames.clean();
-      if (cleaned !== null && frames.dirty > frames.total * DIRTY_MAX) throw new Wait(cleaned);
+      if (cleaned !== null && frames.dirty > frames.total * DIRTY_MAX)
+        throw new Wait(cleaned);
     }
     this.allocate(first, count, size, root);
   }
@@ -458,8 +508,10 @@ export abstract class BlockFile extends RegularFile implements Keeper {
   }
   private async writeAll(): Promise<void> {
     await null;
-    const todo = [...new Set([...this.changedPages, ...this.mappedPages])].sort((a, b) => a - b);
-    for (let i = 0; i < todo.length && !this.dead; ) {
+    const todo = [...new Set([...this.changedPages, ...this.mappedPages])].sort(
+      (a, b) => a - b,
+    );
+    for (let i = 0; i < todo.length && !this.dead;) {
       let n = 1;
       while (i + n < todo.length && n < RUN && todo[i + n] === todo[i] + n) n++;
       await this.writeRun(todo[i], n);
@@ -477,7 +529,10 @@ export abstract class BlockFile extends RegularFile implements Keeper {
     await settle(() => {
       const end = Math.min(this.size, (p + n) * PAGE);
       if (this.dead || end <= p * PAGE) return;
-      const extents = this.extents(p * PAGE, Math.ceil((end - p * PAGE) / this.unit) * this.unit);
+      const extents = this.extents(
+        p * PAGE,
+        Math.ceil((end - p * PAGE) / this.unit) * this.unit,
+      );
       for (let q = p; q * PAGE < end; q++) if (this.frame(q) === 0) return;
       for (let q = p; q * PAGE < end; q++) {
         this.cleaned(q);
@@ -490,10 +545,17 @@ export abstract class BlockFile extends RegularFile implements Keeper {
         // (What has no place was never written: it's zeros.)
         if (x.at >= 0) {
           const data = new Uint8Array(x.length);
-          for (let i = 0; i < x.length && pos + i < end; ) {
+          for (let i = 0; i < x.length && pos + i < end;) {
             const off = (pos + i) % PAGE;
             const k = Math.min(PAGE - off, x.length - i, end - pos - i);
-            data.set(frames.bytes(this.frame(Math.floor((pos + i) / PAGE)), off, off + k), i);
+            data.set(
+              frames.bytes(
+                this.frame(Math.floor((pos + i) / PAGE)),
+                off,
+                off + k,
+              ),
+              i,
+            );
             i += k;
           }
           writes.push(this.device.write(x.at / bs, data));
@@ -540,7 +602,8 @@ export abstract class BlockFile extends RegularFile implements Keeper {
     }
     if (this.frameCount > 0) frames.keepers.add(this);
     // (What was written there last wasn't noticed.)
-    for (const p of [...this.mappedPages]) if (this.frame(p) !== 0) this.dirty(p, false);
+    for (const p of [...this.mappedPages])
+      if (this.frame(p) !== 0) this.dirty(p, false);
     this.mappedPages.clear();
     this.fs.mappedFiles.delete(this);
   }
@@ -561,11 +624,17 @@ export abstract class BlockFile extends RegularFile implements Keeper {
     this.evict(Infinity);
   }
   protected override drop(from: number): void {
-    for (const p of [...this.coming.keys()]) if (p >= from) this.coming.delete(p);
+    for (const p of [...this.coming.keys()])
+      if (p >= from) this.coming.delete(p);
     super.drop(from);
   }
   override get idle(): boolean {
-    return super.idle && this.changedPages.size === 0 && this.coming.size === 0 && this.writer === null;
+    return (
+      super.idle &&
+      this.changedPages.size === 0 &&
+      this.coming.size === 0 &&
+      this.writer === null
+    );
   }
   protected override destroy(): void {
     this.dead = true;

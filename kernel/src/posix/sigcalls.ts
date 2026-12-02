@@ -6,7 +6,14 @@ import { fail } from "./errno";
 import { temporaryMask } from "./files";
 import { SIGQUEUE_MAX } from "./process";
 import type { Kernel, Process, Thread } from "./process";
-import { SIG, UNBLOCKABLE, altStackBytes, onAltStack, siginfoBytes, signalReturn } from "./signals";
+import {
+  SIG,
+  UNBLOCKABLE,
+  altStackBytes,
+  onAltStack,
+  siginfoBytes,
+  signalReturn,
+} from "./signals";
 import type { SigInfo } from "./signals";
 
 const MIN_STACK = 2048;
@@ -16,7 +23,12 @@ export function signalCalls(k: Kernel): void {
     if (sig < 0 || sig > SIG.RTMAX) fail(E.EINVAL);
   };
   const may = (p: Process, q: Process, sig: number): boolean =>
-    p.euid === 0 || p.ruid === q.ruid || p.euid === q.ruid || p.euid === q.suid || p.ruid === q.suid || (sig === SIG.CONT && p.session === q.session);
+    p.euid === 0 ||
+    p.ruid === q.ruid ||
+    p.euid === q.ruid ||
+    p.euid === q.suid ||
+    p.ruid === q.suid ||
+    (sig === SIG.CONT && p.session === q.session);
   const kill = (t: Thread, to: number, info: SigInfo): number => {
     const p = t.proc;
     check(info.signo);
@@ -25,28 +37,47 @@ export function signalCalls(k: Kernel): void {
       const q = k.processes.get(to);
       list = q === undefined ? [] : [q];
     } else if (to === 0) list = k.group(p.pgid);
-    else if (to === -1) list = [...k.processes.values()].filter((q) => q.pid !== 1 && q !== p);
+    else if (to === -1)
+      list = [...k.processes.values()].filter((q) => q.pid !== 1 && q !== p);
     else list = k.group(-to);
     if (list.length === 0) fail(E.ESRCH);
     const allowed = list.filter((q) => may(p, q, info.signo));
     if (allowed.length === 0) fail(E.EPERM);
-    if (info.signo >= 32 && allowed.every((q) => q.pending.length >= SIGQUEUE_MAX)) fail(E.EAGAIN);
+    if (
+      info.signo >= 32 &&
+      allowed.every((q) => q.pending.length >= SIGQUEUE_MAX)
+    )
+      fail(E.EAGAIN);
     if (info.signo !== 0) for (const q of allowed) q.signal({ ...info });
     return 0;
   };
-  const from = (t: Thread, signo: number, code: number): SigInfo => ({ signo, code, pid: t.proc.pid, uid: t.proc.ruid });
+  const from = (t: Thread, signo: number, code: number): SigInfo => ({
+    signo,
+    code,
+    pid: t.proc.pid,
+    uid: t.proc.ruid,
+  });
   install(k, {
     kill: (t, c) => kill(t, int(c, 0), from(t, int(c, 1), SI.SI_USER)),
     sigqueue: (t, c) => {
       const code = int(c, 3);
-      if (code !== SI.SI_QUEUE && code !== SI.SI_ASYNCIO && code !== SI.SI_MESGQ) fail(E.EINVAL);
-      return kill(t, int(c, 0), { ...from(t, int(c, 1), code), value: sigset(c, 2) });
+      if (
+        code !== SI.SI_QUEUE &&
+        code !== SI.SI_ASYNCIO &&
+        code !== SI.SI_MESGQ
+      )
+        fail(E.EINVAL);
+      return kill(t, int(c, 0), {
+        ...from(t, int(c, 1), code),
+        value: sigset(c, 2),
+      });
     },
     thread_kill: (t, c) => {
       const n = k.threads.get(int(c, 1));
       const sig = int(c, 2);
       check(sig);
-      if (n === undefined || n.proc !== t.proc || t.proc.pid !== int(c, 0)) fail(E.ESRCH);
+      if (n === undefined || n.proc !== t.proc || t.proc.pid !== int(c, 0))
+        fail(E.ESRCH);
       if (sig !== 0) n.proc.signalThread(n, from(t, sig, SI.SI_TKILL));
       return 0;
     },
@@ -55,18 +86,24 @@ export function signalCalls(k: Kernel): void {
       const sig = int(c, 0);
       if (sig < 1 || sig > SIG.RTMAX) fail(E.EINVAL);
       const a = p.actions[sig];
-      const old = SIGACTION.encode({ sa_handler: a.handler, sa_mask: a.mask, sa_flags: a.flags });
+      const old = SIGACTION.encode({
+        sa_handler: a.handler,
+        sa_mask: a.mask,
+        sa_flags: a.flags,
+      });
       if (ulong(c, 1) !== 0) {
         const b = t.readBytes(ulong(c, 1), SIGACTION.size);
         const handler = SIGACTION.get(b, "sa_handler");
-        if ((sig === SIG.KILL || sig === SIG.STOP) && handler !== 0) fail(E.EINVAL);
+        if ((sig === SIG.KILL || sig === SIG.STOP) && handler !== 0)
+          fail(E.EINVAL);
         a.handler = handler;
         a.flags = SIGACTION.get(b, "sa_flags");
         a.mask = SIGACTION.set(b, "sa_mask") & ~UNBLOCKABLE;
         // What's pending and now ignored goes.
         if (p.ignores(sig)) {
           p.pending = p.pending.filter((i) => i.signo !== sig);
-          for (const n of p.threads) n.pending = n.pending.filter((i) => i.signo !== sig);
+          for (const n of p.threads)
+            n.pending = n.pending.filter((i) => i.signo !== sig);
         }
       }
       if (ulong(c, 2) !== 0) t.writeBytes(ulong(c, 2), old);
@@ -94,7 +131,8 @@ export function signalCalls(k: Kernel): void {
     },
     sigpending: (t) => {
       let m = 0n;
-      for (const i of [...t.pending, ...t.proc.pending]) if (t.isBlocked(i.signo)) m |= 1n << BigInt(i.signo - 1);
+      for (const i of [...t.pending, ...t.proc.pending])
+        if (t.isBlocked(i.signo)) m |= 1n << BigInt(i.signo - 1);
       return m;
     },
     sigsuspend: (t, c) => {
@@ -105,7 +143,9 @@ export function signalCalls(k: Kernel): void {
     sigwait: (t, c) => {
       const want = sigset(c, 0);
       const take = (list: SigInfo[]): SigInfo | undefined => {
-        const i = list.findIndex((s) => ((want >> BigInt(s.signo - 1)) & 1n) !== 0n);
+        const i = list.findIndex(
+          (s) => ((want >> BigInt(s.signo - 1)) & 1n) !== 0n,
+        );
         return i < 0 ? undefined : list.splice(i, 1)[0];
       };
       const info = take(t.pending) ?? take(t.proc.pending);
@@ -130,7 +170,8 @@ export function signalCalls(k: Kernel): void {
         const size = STACK.get(b, "ss_size");
         if (flags & ~SS.SS_DISABLE) fail(E.EINVAL);
         if (!(flags & SS.SS_DISABLE) && size < MIN_STACK) fail(E.ENOMEM);
-        t.altStack = flags & SS.SS_DISABLE ? null : { sp: STACK.get(b, "ss_sp"), size };
+        t.altStack =
+          flags & SS.SS_DISABLE ? null : { sp: STACK.get(b, "ss_sp"), size };
       }
       if (ulong(c, 1) !== 0) t.writeBytes(ulong(c, 1), old);
       return 0;

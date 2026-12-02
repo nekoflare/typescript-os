@@ -15,7 +15,16 @@ import { OutOfMemory, Pool } from "./pool";
 import type { HostMemory } from "./pool";
 import { Access, AddressSpace, Fault, setMachine } from "./space";
 import type { Machine } from "./space";
-import { EAGAIN, EFAULT, EINTR, ENAMETOOLONG, ENOMEM, ENOSYS, SysError, fail } from "./errno";
+import {
+  EAGAIN,
+  EFAULT,
+  EINTR,
+  ENAMETOOLONG,
+  ENOMEM,
+  ENOSYS,
+  SysError,
+  fail,
+} from "./errno";
 import { FD, RLIMIT, SA, SI_CODES } from "./abi";
 import { releaseRobust } from "./atomics";
 import { SIG, SIGNAL_NAMES, defaultAction, deliver, signalOf } from "./signals";
@@ -73,14 +82,19 @@ export class FdTable {
   clone(): FdTable {
     const t = new FdTable();
     t.limit = this.limit;
-    t.fds = this.fds.map((e) => (e === null || e.flags & FD.FD_CLOFORK ? null : { file: e.file.ref(), flags: e.flags }));
+    t.fds = this.fds.map((e) =>
+      e === null || e.flags & FD.FD_CLOFORK
+        ? null
+        : { file: e.file.ref(), flags: e.flags },
+    );
     return t;
   }
   closeAll(): void {
     for (let i = 0; i < this.fds.length; i++) this.close(i);
   }
   closeOnExec(): void {
-    for (let i = 0; i < this.fds.length; i++) if ((this.fds[i]?.flags ?? 0) & FD.FD_CLOEXEC) this.close(i);
+    for (let i = 0; i < this.fds.length; i++)
+      if ((this.fds[i]?.flags ?? 0) & FD.FD_CLOEXEC) this.close(i);
   }
 }
 
@@ -146,11 +160,12 @@ export class Thread {
       q.waiters.add(this);
       this.queues.push(q);
     }
-    if (deadline !== Infinity) this.timer = this.kernel.after(deadline, () => {
-      this.timer = null;
-      this.timedOut = true;
-      this.wake();
-    });
+    if (deadline !== Infinity)
+      this.timer = this.kernel.after(deadline, () => {
+        this.timer = null;
+        this.timedOut = true;
+        this.wake();
+      });
     throw BLOCKED;
   }
   /** Adds a queue to those the coming block() waits on (poll). */
@@ -212,7 +227,11 @@ export class Thread {
     throw new SysError(EFAULT);
   }
   writeBytes(addr: number, b: Uint8Array): void {
-    if (b.length > 0 && !this.kernel.nodes.whole(() => this.proc.space.write(addr, b))) throw new SysError(EFAULT);
+    if (
+      b.length > 0 &&
+      !this.kernel.nodes.whole(() => this.proc.space.write(addr, b))
+    )
+      throw new SysError(EFAULT);
   }
   readString(addr: number, max = 4096): string {
     return stringOf(this.readStringBytes(addr, max));
@@ -221,7 +240,11 @@ export class Thread {
     const b = this.proc.space.readString(addr, max);
     if (b === null) {
       this.kernel.nodes.orWait();
-      throw new SysError(addr === 0 || this.proc.space.touch(addr, Access.Read) < 0 ? EFAULT : ENAMETOOLONG);
+      throw new SysError(
+        addr === 0 || this.proc.space.touch(addr, Access.Read) < 0
+          ? EFAULT
+          : ENAMETOOLONG,
+      );
     }
     return b;
   }
@@ -253,7 +276,19 @@ export class Thread {
   writeU64(addr: number, v: number): void {
     const hi = Math.floor(v / 4294967296);
     const lo = v - hi * 4294967296;
-    this.writeBytes(addr, Uint8Array.of(lo, lo >>> 8, lo >>> 16, lo >>> 24, hi, hi >>> 8, hi >>> 16, hi >>> 24));
+    this.writeBytes(
+      addr,
+      Uint8Array.of(
+        lo,
+        lo >>> 8,
+        lo >>> 16,
+        lo >>> 24,
+        hi,
+        hi >>> 8,
+        hi >>> 16,
+        hi >>> 24,
+      ),
+    );
   }
   writeBig(addr: number, v: bigint): void {
     const b = new Uint8Array(8);
@@ -343,10 +378,12 @@ export class Process {
       this.session = new Session(pid);
       this.cwd = this.root = kernel.root;
       this.cwd.users += 2;
-      for (let i = 0; i < 10; i++) this.limits.push({ cur: Infinity, max: Infinity });
+      for (let i = 0; i < 10; i++)
+        this.limits.push({ cur: Infinity, max: Infinity });
       this.limits[RLIMIT.RLIMIT_STACK] = { cur: 8 << 20, max: Infinity };
       this.limits[RLIMIT.RLIMIT_NOFILE] = { cur: 1024, max: 4096 };
-      for (let i = 0; i <= 64; i++) this.actions.push({ handler: 0, flags: 0, mask: 0n });
+      for (let i = 0; i <= 64; i++)
+        this.actions.push({ handler: 0, flags: 0, mask: 0n });
       return;
     }
     this.pgid = from.pgid;
@@ -404,12 +441,21 @@ export class Process {
   signal(info: SigInfo): void {
     if (this.status !== null) return;
     const sig = info.signo;
-    if (sig === SIG.KILL || sig === SIG.CONT) this.kernel.resume(this, sig === SIG.CONT);
-    if (sig === SIG.CONT) this.pending = this.pending.filter((p) => !isStop(p.signo));
-    if (isStop(sig)) this.pending = this.pending.filter((p) => p.signo !== SIG.CONT);
-    if (this.ignores(sig) && !this.threads.some((t) => t.isBlocked(sig))) return;
+    if (sig === SIG.KILL || sig === SIG.CONT)
+      this.kernel.resume(this, sig === SIG.CONT);
+    if (sig === SIG.CONT)
+      this.pending = this.pending.filter((p) => !isStop(p.signo));
+    if (isStop(sig))
+      this.pending = this.pending.filter((p) => p.signo !== SIG.CONT);
+    if (this.ignores(sig) && !this.threads.some((t) => t.isBlocked(sig)))
+      return;
     // Standard signals don't queue.
-    if (sig < 32 ? this.pending.some((p) => p.signo === sig) : this.pending.length >= SIGQUEUE_MAX) return;
+    if (
+      sig < 32
+        ? this.pending.some((p) => p.signo === sig)
+        : this.pending.length >= SIGQUEUE_MAX
+    )
+      return;
     this.pending.push(info);
     for (const t of this.threads)
       if (!t.isBlocked(sig)) {
@@ -417,13 +463,24 @@ export class Process {
         break;
       }
     // sigwait()ers block it and wait for it.
-    for (const t of this.threads) if (t.call.waitMask !== undefined && (((t.call.waitMask as bigint) >> BigInt(sig - 1)) & 1n) !== 0n) t.wake();
+    for (const t of this.threads)
+      if (
+        t.call.waitMask !== undefined &&
+        (((t.call.waitMask as bigint) >> BigInt(sig - 1)) & 1n) !== 0n
+      )
+        t.wake();
   }
   signalThread(t: Thread, info: SigInfo): void {
     if (this.status !== null || t.state === State.Dead) return;
-    if (info.signo === SIG.KILL || info.signo === SIG.CONT) return this.signal(info);
+    if (info.signo === SIG.KILL || info.signo === SIG.CONT)
+      return this.signal(info);
     if (this.ignores(info.signo) && !t.isBlocked(info.signo)) return;
-    if (info.signo < 32 ? t.pending.some((p) => p.signo === info.signo) : t.pending.length >= SIGQUEUE_MAX) return;
+    if (
+      info.signo < 32
+        ? t.pending.some((p) => p.signo === info.signo)
+        : t.pending.length >= SIGQUEUE_MAX
+    )
+      return;
     t.pending.push(info);
     if (!t.isBlocked(info.signo) || t.call.waitMask !== undefined) t.wake();
   }
@@ -431,7 +488,12 @@ export class Process {
     const h = this.actions[sig].handler;
     if (sig === SIG.KILL || sig === SIG.STOP) return false;
     // (SIGCHLD ignored by default still wakes wait(), which its own queue does.)
-    return h === 1 || (h === 0 && (defaultAction(sig) === "ignore" || (this.pid === 1 && defaultAction(sig) !== "continue")));
+    return (
+      h === 1 ||
+      (h === 0 &&
+        (defaultAction(sig) === "ignore" ||
+          (this.pid === 1 && defaultAction(sig) !== "continue")))
+    );
   }
 
   /** Milliseconds it has run. */
@@ -440,7 +502,8 @@ export class Process {
   }
 }
 
-const isStop = (sig: number): boolean => sig === SIG.STOP || sig === SIG.TSTP || sig === SIG.TTIN || sig === SIG.TTOU;
+const isStop = (sig: number): boolean =>
+  sig === SIG.STOP || sig === SIG.TSTP || sig === SIG.TTIN || sig === SIG.TTOU;
 
 export type Timer = { at: number; fn: () => void; dead: boolean };
 
@@ -474,7 +537,8 @@ export type Host = {
 /** A system call: its result (nothing: it set the registers itself, or ended the thread), or it throws a SysError. */
 export type SystemCall = (t: Thread, cpu: Cpu) => number | bigint | void;
 
-const describeError = (e: unknown): string => (e instanceof Error ? (e.stack ?? e.message) : String(e));
+const describeError = (e: unknown): string =>
+  e instanceof Error ? (e.stack ?? e.message) : String(e);
 
 /** Processes and threads there can be. */
 const PROCESS_MAX = 4096;
@@ -523,14 +587,21 @@ export class Kernel {
 
   constructor(readonly host: Host) {
     const { files } = host;
-    const words = new Int32Array(files.memory.bytes.buffer, files.memory.bytes.byteOffset, 1024);
-    this.pool = new Pool({
-      memory: files.memory,
-      lend: (count, root) => files.call("lend", count, root),
-      give: (frames) => files.tell("give", frames),
-      free: () => words[FREE_WORD],
-      short: () => this.nodes.letGo(),
-    }, (lo, hi) => host.code(lo, hi));
+    const words = new Int32Array(
+      files.memory.bytes.buffer,
+      files.memory.bytes.byteOffset,
+      1024,
+    );
+    this.pool = new Pool(
+      {
+        memory: files.memory,
+        lend: (count, root) => files.call("lend", count, root),
+        give: (frames) => files.tell("give", frames),
+        free: () => words[FREE_WORD],
+        short: () => this.nodes.letGo(),
+      },
+      (lo, hi) => host.code(lo, hi),
+    );
     setMachine(host.machine);
     files.onReady = (ticket, code) => this.ready(ticket, code);
     this.nodes = new Nodes(this, files);
@@ -642,7 +713,8 @@ export class Kernel {
   private ready(ticket: number, code: string): void {
     const t = this.later.get(ticket);
     this.later.delete(ticket);
-    if (t === undefined || t.state !== State.Waiting || t.ticket !== ticket) return;
+    if (t === undefined || t.state !== State.Waiting || t.ticket !== ticket)
+      return;
     if (t.call.synced !== undefined) t.call.synced = code;
     t.ticket = 0;
     t.resumed = true;
@@ -719,20 +791,41 @@ export class Kernel {
     if (parent === null) return this.reap(p);
     const act = parent.actions[SIG.CHLD];
     const killed = (status & 0x7f) !== 0;
-    parent.signal({ signo: SIG.CHLD, code: killed ? (status & 0x80 ? 3 : 2) : 1, pid: p.pid, uid: p.ruid, status: killed ? status & 0x7f : status >> 8 });
+    parent.signal({
+      signo: SIG.CHLD,
+      code: killed ? (status & 0x80 ? 3 : 2) : 1,
+      pid: p.pid,
+      uid: p.ruid,
+      status: killed ? status & 0x7f : status >> 8,
+    });
     if (act.handler === 1 || act.flags & SA.SA_NOCLDWAIT) this.reap(p);
     parent.childChange.wake();
   }
   /** Stopped process groups nobody can continue any more get SIGHUP and SIGCONT. */
   private orphaned(p: Process): void {
-    const stopped = new Set([...this.processes.values()].filter((m) => m.stopped && m.status === null).map((m) => m.pgid));
+    const stopped = new Set(
+      [...this.processes.values()]
+        .filter((m) => m.stopped && m.status === null)
+        .map((m) => m.pgid),
+    );
     if (stopped.size === 0) return;
-    const groups = new Set([p.pgid, ...[...this.processes.values()].filter((c) => c.parent === this.init).map((c) => c.pgid)]);
+    const groups = new Set([
+      p.pgid,
+      ...[...this.processes.values()]
+        .filter((c) => c.parent === this.init)
+        .map((c) => c.pgid),
+    ]);
     for (const g of groups) {
       if (!stopped.has(g)) continue;
       const members = this.group(g).filter((m) => m.status === null);
       if (!members.some((m) => m.stopped)) continue;
-      const guarded = members.some((m) => m.parent !== null && m.parent !== this.init && m.parent.pgid !== g && m.parent.session === m.session);
+      const guarded = members.some(
+        (m) =>
+          m.parent !== null &&
+          m.parent !== this.init &&
+          m.parent.pgid !== g &&
+          m.parent.session === m.session,
+      );
       if (guarded) continue;
       for (const m of members) {
         m.signal({ signo: SIG.HUP, code: 0 });
@@ -756,7 +849,14 @@ export class Kernel {
     p.continued = false;
     const parent = p.parent;
     if (parent !== null) {
-      if (!(parent.actions[SIG.CHLD].flags & SA.SA_NOCLDSTOP)) parent.signal({ signo: SIG.CHLD, code: 5, pid: p.pid, uid: p.ruid, status: sig });
+      if (!(parent.actions[SIG.CHLD].flags & SA.SA_NOCLDSTOP))
+        parent.signal({
+          signo: SIG.CHLD,
+          code: 5,
+          pid: p.pid,
+          uid: p.ruid,
+          status: sig,
+        });
       parent.childChange.wake();
     }
   }
@@ -769,7 +869,13 @@ export class Kernel {
       p.continued = true;
       const parent = p.parent;
       if (parent !== null) {
-        parent.signal({ signo: SIG.CHLD, code: 6, pid: p.pid, uid: p.ruid, status: SIG.CONT });
+        parent.signal({
+          signo: SIG.CHLD,
+          code: 6,
+          pid: p.pid,
+          uid: p.ruid,
+          status: SIG.CONT,
+        });
         parent.childChange.wake();
       }
     }
@@ -799,11 +905,18 @@ export class Kernel {
         this.runThread(t);
       } catch (e) {
         // A mistake of the kernel's: whoever ran into it doesn't go on, the others do.
-        this.kill(t.proc, `the kernel failed (${this.names[t.cpu.number] ?? "no call"}, pc ${t.cpu.pc.toString(16)}): ${describeError(e)}`);
+        this.kill(
+          t.proc,
+          `the kernel failed (${this.names[t.cpu.number] ?? "no call"}, pc ${t.cpu.pc.toString(16)}): ${describeError(e)}`,
+        );
       }
       this.actFor(null);
       // (What somebody waits for comes first.)
-    } while (this.now() < end && !(this.later.size > 0 && this.host.files.pending) && !this.host.waited?.());
+    } while (
+      this.now() < end &&
+      !(this.later.size > 0 && this.host.files.pending) &&
+      !this.host.waited?.()
+    );
     return this.queue.length > 0;
   }
 
@@ -812,7 +925,9 @@ export class Kernel {
     try {
       this.exitProcess(p, SIG.KILL);
     } catch (e) {
-      this.host.log(`${p.name}[${p.pid}]: could not be ended: ${describeError(e)}`);
+      this.host.log(
+        `${p.name}[${p.pid}]: could not be ended: ${describeError(e)}`,
+      );
     }
   }
   /** Whether the kernel's own objects take more than they should, even with the garbage gone. */
@@ -823,7 +938,9 @@ export class Kernel {
     if (h.used() <= limit) return false;
     h.collect();
     if (h.used() <= limit * 0.75) return false;
-    this.host.log(`the kernel's memory is full (${Math.round(h.used() / 1048576)} of ${Math.round(limit / 1048576)} MiB): what can be made again goes`);
+    this.host.log(
+      `the kernel's memory is full (${Math.round(h.used() / 1048576)} of ${Math.round(limit / 1048576)} MiB): what can be made again goes`,
+    );
     this.nodes.letGo();
     h.collect();
     return h.used() > limit * 0.75;
@@ -839,13 +956,18 @@ export class Kernel {
       p.stime += this.now() - start;
     }
     if (t.state !== State.Runnable) return;
-    if ((t.pending.length > 0 || p.pending.length > 0) && !this.handleSignals(t)) return;
+    if (
+      (t.pending.length > 0 || p.pending.length > 0) &&
+      !this.handleSignals(t)
+    )
+      return;
     const end = start + SLICE;
     for (;;) {
       const t0 = this.now();
       t.resumed = false;
       // (Until it's another's turn, or a timer's.)
-      const until = this.timers.length > 0 ? Math.min(end, this.timers[0].at) : end;
+      const until =
+        this.timers.length > 0 ? Math.min(end, this.timers[0].at) : end;
       if (until <= t0) break;
       p.space.load();
       const exit = this.host.run(t.cpu, until);
@@ -858,7 +980,8 @@ export class Kernel {
       if (exit === Exit.Call || (exit === Exit.Exception && this.isCall(t))) {
         this.systemCall(t);
         p.stime += this.now() - t1;
-        if ((++this.callCount & 7) === 0 && this.heapFull) return this.kill(p, "out of kernel memory");
+        if ((++this.callCount & 7) === 0 && this.heapFull)
+          return this.kill(p, "out of kernel memory");
       } else if (exit === Exit.Fault) {
         this.nodes.takeAwaited();
         this.nodes.mayWait = true;
@@ -868,13 +991,18 @@ export class Kernel {
         this.failed(t, -frame, t.cpu.address);
       } else this.raise(t, signalOf(t.cpu));
       if (t.state !== State.Runnable || p.stopped) return;
-      if ((t.pending.length > 0 || p.pending.length > 0) && !this.handleSignals(t)) return;
+      if (
+        (t.pending.length > 0 || p.pending.length > 0) &&
+        !this.handleSignals(t)
+      )
+        return;
     }
     this.enqueue(t);
   }
   /** Whether what a thread failed at is a call after all: an AMD CPU has no sysenter, which is an instruction there isn't to it. */
   private isCall(t: Thread): boolean {
-    if (__JSOS_ARCH__ !== "x86_64" || t.cpu.code !== INVALID_OPCODE) return false;
+    if (__JSOS_ARCH__ !== "x86_64" || t.cpu.code !== INVALID_OPCODE)
+      return false;
     const b = new Uint8Array(2);
     return t.proc.space.read(t.cpu.pc, b) && b[0] === 0x0f && b[1] === 0x34;
   }
@@ -936,7 +1064,10 @@ export class Kernel {
       if (e instanceof Later) {
         t.inCall = true;
         this.defer(t, e);
-        if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} ... waits for the filesystem`);
+        if (this.trace)
+          this.host.log(
+            `[${t.tid}] ${this.describe(n, a0lo, cpu)} ... waits for the filesystem`,
+          );
         return;
       }
       if (e === BLOCKED) {
@@ -946,7 +1077,8 @@ export class Kernel {
           t.wake();
           this.interrupted(t);
         }
-        if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} ... waits`);
+        if (this.trace)
+          this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} ... waits`);
         return;
       }
       t.unwatch();
@@ -958,7 +1090,10 @@ export class Kernel {
     t.unwatch();
     this.finishCall(t);
     this.actFor(t.proc); // (who it runs as may be another now)
-    if (this.trace) this.host.log(`[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${errno === 0 ? result : new SysError(errno)}`);
+    if (this.trace)
+      this.host.log(
+        `[${t.tid}] ${this.describe(n, a0lo, cpu)} = ${errno === 0 ? result : new SysError(errno)}`,
+      );
     if (t.state === State.Dead || result === undefined) return; // it ended, or set its own registers
     cpu.setResult(result, errno);
   }
@@ -986,7 +1121,9 @@ export class Kernel {
       return;
     }
     // Which signal it'll be decides.
-    const peek = [...t.pending, ...t.proc.pending].filter((i) => !t.isBlocked(i.signo));
+    const peek = [...t.pending, ...t.proc.pending].filter(
+      (i) => !t.isBlocked(i.signo),
+    );
     let handler = false;
     let restart = true;
     for (const i of peek) {
@@ -1016,16 +1153,32 @@ export class Kernel {
       return;
     }
     if (fault === Fault.OutOfMemory) {
-      this.host.log(`out of memory: killed process ${t.proc.pid} (${t.proc.name})`);
+      this.host.log(
+        `out of memory: killed process ${t.proc.pid} (${t.proc.name})`,
+      );
       return this.raise(t, { signo: SIG.KILL, code: 0, addr });
     }
-    this.raise(t, fault === Fault.Bus ? { signo: SIG.BUS, code: SI_CODES.BUS_ADRERR, addr } : { signo: SIG.SEGV, code: fault === Fault.Protection ? SI_CODES.SEGV_ACCERR : SI_CODES.SEGV_MAPERR, addr });
+    this.raise(
+      t,
+      fault === Fault.Bus
+        ? { signo: SIG.BUS, code: SI_CODES.BUS_ADRERR, addr }
+        : {
+            signo: SIG.SEGV,
+            code:
+              fault === Fault.Protection
+                ? SI_CODES.SEGV_ACCERR
+                : SI_CODES.SEGV_MAPERR,
+            addr,
+          },
+    );
   }
   /** A thread did what there's a signal for. */
   private raise(t: Thread, info: SigInfo): void {
     const sig = info.signo;
     if (this.trace || t.proc.actions[sig].handler < 2)
-      this.host.log(`${t.proc.name}[${t.proc.pid}]: ${SIGNAL_NAMES[sig]} at pc ${t.cpu.pc.toString(16)}, address ${(info.addr ?? 0).toString(16)}`);
+      this.host.log(
+        `${t.proc.name}[${t.proc.pid}]: ${SIGNAL_NAMES[sig]} at pc ${t.cpu.pc.toString(16)}, address ${(info.addr ?? 0).toString(16)}`,
+      );
     // A fault can't be blocked or ignored: the default happens.
     const a = t.proc.actions[sig];
     if (t.isBlocked(sig) || a.handler === 1) {
@@ -1039,11 +1192,22 @@ export class Kernel {
   private unknown(n: number, t: Thread): void {
     if (this.reported.has(n)) return;
     this.reported.add(n);
-    this.host.log(`${t.proc.name}[${t.proc.pid}]: system call ${n} isn't there`);
+    this.host.log(
+      `${t.proc.name}[${t.proc.pid}]: system call ${n} isn't there`,
+    );
   }
   names: (string | undefined)[] = [];
   private describe(n: number, a0: number, cpu: Cpu): string {
-    const args = [a0 >>> 0, ...[1, 2, 3].map((i) => cpu.reg(cpu.argument(i) >> 1))].map((v) => (v > 0xffffffff ? `-${(18446744073709551616 - v).toString()}` : v > 65535 ? v.toString(16) : String(v)));
+    const args = [
+      a0 >>> 0,
+      ...[1, 2, 3].map((i) => cpu.reg(cpu.argument(i) >> 1)),
+    ].map((v) =>
+      v > 0xffffffff
+        ? `-${(18446744073709551616 - v).toString()}`
+        : v > 65535
+          ? v.toString(16)
+          : String(v),
+    );
     return `${this.names[n] ?? n}(${args.join(", ")})`;
   }
 }

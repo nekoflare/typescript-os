@@ -44,7 +44,12 @@ function write(g: Gas, off: number, bits: 8 | 16, v: number): void {
   } else if (g.space === "memory") physWrite(a, bits, v);
 }
 
-type Gpe = { number: number; method: Node | null; edge: boolean; count: number };
+type Gpe = {
+  number: number;
+  method: Node | null;
+  edge: boolean;
+  count: number;
+};
 // A block's register pair i holds GPEs base + 8i .. base + 8i + 7.
 type GpeBlock = { regs: Gas; base: number; count: number };
 
@@ -61,7 +66,8 @@ export function enableAcpiMode(f: Fadt): void {
   const pm1a = f.pm1aControl;
   if (pm1a === null || f.hardwareReduced) return;
   const cnt = () => read(pm1a, 0, 16);
-  if ((cnt() & SCI_EN) !== 0 || f.smiCommand === 0 || f.acpiEnable === 0) return;
+  if ((cnt() & SCI_EN) !== 0 || f.smiCommand === 0 || f.acpiEnable === 0)
+    return;
   outb(f.smiCommand, f.acpiEnable);
   for (let i = 0; i < 1000000 && (cnt() & SCI_EN) === 0; i++) inb(0x80);
 }
@@ -129,7 +135,9 @@ export function onPowerButton(handler: (() => void) | null): void {
 }
 
 /** Notifies that aren't the power button's: devices to check, ejects, thermal changes. */
-export function onNotify(handler: ((node: Node, value: number) => void) | null): void {
+export function onNotify(
+  handler: ((node: Node, value: number) => void) | null,
+): void {
   otherNotify = handler;
 }
 
@@ -148,8 +156,11 @@ handle("power.button", (_from, how: string) => powerButton(how));
 
 function notify(node: Node, value: number): void {
   const hid = hardwareIdOf(node);
-  print(`acpi: Notify(${node.path()}${hid ? " " + hid : ""}, 0x${value.toString(16)})`);
-  if (value === 0x80 && hid === "PNP0C0C") return powerButton(`Notify(${node.path()})`);
+  print(
+    `acpi: Notify(${node.path()}${hid ? " " + hid : ""}, 0x${value.toString(16)})`,
+  );
+  if (value === 0x80 && hid === "PNP0C0C")
+    return powerButton(`Notify(${node.path()})`);
   if (otherNotify !== null) otherNotify(node, value);
 }
 
@@ -207,8 +218,10 @@ export function startEvents(): string[] {
   const a = acpi();
   const f = a ? a.fadt : null;
   const it = aml();
-  if (a === null || f === null || it === null) return ["acpi events: no FADT or namespace"];
-  if (f.hardwareReduced || f.pm1aEvent === null) return ["acpi events: hardware-reduced ACPI (no SCI events here yet)"];
+  if (a === null || f === null || it === null)
+    return ["acpi events: no FADT or namespace"];
+  if (f.hardwareReduced || f.pm1aEvent === null)
+    return ["acpi events: hardware-reduced ACPI (no SCI events here yet)"];
   if (!interruptsRunning()) return ["acpi events: interrupts aren't running"];
   fadt = f;
   mapRegs(f.pm1aEvent, f.pm1EventLength);
@@ -217,7 +230,8 @@ export function startEvents(): string[] {
   mapRegs(f.pm1bControl, 2);
   blocks = [];
   if (f.gpe0) blocks.push({ regs: f.gpe0, base: 0, count: f.gpe0Length / 2 });
-  if (f.gpe1) blocks.push({ regs: f.gpe1, base: f.gpe1Base, count: f.gpe1Length / 2 });
+  if (f.gpe1)
+    blocks.push({ regs: f.gpe1, base: f.gpe1Base, count: f.gpe1Length / 2 });
   for (const b of blocks) mapRegs(b.regs, b.count * 2);
   enableAcpiMode(f);
   disableAllEvents();
@@ -233,24 +247,47 @@ export function startEvents(): string[] {
     }
   }
   const madt = a.madt;
-  const o = madt ? madt.overrides.find((x) => x.source === f.sciIrq) : undefined;
+  const o = madt
+    ? madt.overrides.find((x) => x.source === f.sciIrq)
+    : undefined;
   // The SCI is shareable, level-triggered, active low unless an override says otherwise.
-  sci = onGsi(o ? o.gsi : f.sciIrq, o ? o.trigger : "level", o ? o.polarity : "low", "ACPI SCI", `ISA IRQ ${f.sciIrq} (GSI ${o ? o.gsi : f.sciIrq})`, service);
+  sci = onGsi(
+    o ? o.gsi : f.sciIrq,
+    o ? o.trigger : "level",
+    o ? o.polarity : "low",
+    "ACPI SCI",
+    `ISA IRQ ${f.sciIrq} (GSI ${o ? o.gsi : f.sciIrq})`,
+    service,
+  );
   let enable = 0;
   if (!f.powerButtonDevice) enable |= PWRBTN;
   setPm1Enable(f, enable);
   const enabled: string[] = [];
   for (const g of gpes.values()) {
     setGpeEnable(g.number, true);
-    enabled.push(`${g.edge ? "_E" : "_L"}${g.number < 16 ? "0" : ""}${g.number.toString(16).toUpperCase()}`);
+    enabled.push(
+      `${g.edge ? "_E" : "_L"}${g.number < 16 ? "0" : ""}${g.number.toString(16).toUpperCase()}`,
+    );
   }
   // Anything that came before the line was routed.
   service();
-  return [`acpi events: SCI on ${sci.source}, ${f.powerButtonDevice ? "power button device" : "fixed power button"}, GPEs ${enabled.length ? enabled.join(" ") : "none"}`];
+  return [
+    `acpi events: SCI on ${sci.source}, ${f.powerButtonDevice ? "power button device" : "fixed power button"}, GPEs ${enabled.length ? enabled.join(" ") : "none"}`,
+  ];
 }
 
-export type EventStats = { powerButton: number; gpes: { number: number; edge: boolean; count: number }[] };
+export type EventStats = {
+  powerButton: number;
+  gpes: { number: number; edge: boolean; count: number }[];
+};
 
 export function eventStats(): EventStats {
-  return { powerButton: presses, gpes: Array.from(gpes.values()).map((g) => ({ number: g.number, edge: g.edge, count: g.count })) };
+  return {
+    powerButton: presses,
+    gpes: Array.from(gpes.values()).map((g) => ({
+      number: g.number,
+      edge: g.edge,
+      count: g.count,
+    })),
+  };
 }

@@ -46,14 +46,26 @@ const free: Slot[] = [];
 const lru = new Map<Slot, true>();
 const caches = new Set<BlockCache>();
 
-export type CacheStats = { pages: number; budget: number; dirty: number; hits: number; misses: number };
+export type CacheStats = {
+  pages: number;
+  budget: number;
+  dirty: number;
+  hits: number;
+  misses: number;
+};
 const totals = { hits: 0, misses: 0 };
 
 /** How full the cache is, every disk's together. */
 export function cacheStats(): CacheStats {
   let dirty = 0;
   for (const s of lru.keys()) if (s.dirty) dirty++;
-  return { pages: lru.size, budget, dirty, hits: totals.hits, misses: totals.misses };
+  return {
+    pages: lru.size,
+    budget,
+    dirty,
+    hits: totals.hits,
+    misses: totals.misses,
+  };
 }
 
 function touch(s: Slot): void {
@@ -78,7 +90,8 @@ function takeNow(): Slot | null {
   if (allocated < budget) {
     const n = Math.min(CHUNK, budget - allocated);
     const mem = new Uint8Array(n * PAGE);
-    for (let i = 1; i < n; i++) free.push(new Slot(mem.subarray(i * PAGE, (i + 1) * PAGE)));
+    for (let i = 1; i < n; i++)
+      free.push(new Slot(mem.subarray(i * PAGE, (i + 1) * PAGE)));
     allocated += n;
     return new Slot(mem.subarray(0, PAGE));
   }
@@ -138,7 +151,10 @@ export class BlockCache {
   private timer = false;
 
   constructor(readonly disk: Disk) {
-    if (disk.sectorSize > PAGE) throw new Error(`${disk.name}: the cache doesn't take ${disk.sectorSize}-byte sectors`);
+    if (disk.sectorSize > PAGE)
+      throw new Error(
+        `${disk.name}: the cache doesn't take ${disk.sectorSize}-byte sectors`,
+      );
     this.perPage = PAGE / disk.sectorSize;
     this.count = Math.ceil(disk.size / PAGE);
     caches.add(this);
@@ -161,7 +177,12 @@ export class BlockCache {
     const last = Math.floor((pos + into.length - 1) / PAGE);
     // A read that carries on from the last reads ahead, once what was read
     // ahead before has been used up (the page after it isn't here).
-    const ahead = first === this.nextRead && last + 1 < this.count && !this.pages.has(last + 1) ? Math.min(this.count - 1, last + READ_AHEAD) : last;
+    const ahead =
+      first === this.nextRead &&
+      last + 1 < this.count &&
+      !this.pages.has(last + 1)
+        ? Math.min(this.count - 1, last + READ_AHEAD)
+        : last;
     this.nextRead = last + 1;
     const slots = await this.pin(first, last, ahead);
     for (let i = first; i <= last; i++) {
@@ -176,16 +197,19 @@ export class BlockCache {
   /** Writes `data` at byte `pos` of the disk (to the cache: sync() puts it on the disk). */
   async write(pos: number, data: Uint8Array): Promise<void> {
     if (data.length === 0) return;
-    if (this.disk.readOnly) throw new Error(`${this.disk.name}: the disk is read-only`);
+    if (this.disk.readOnly)
+      throw new Error(`${this.disk.name}: the disk is read-only`);
     this.check(pos, data.length);
     const first = Math.floor(pos / PAGE);
     const last = Math.floor((pos + data.length - 1) / PAGE);
-    const isWhole = (i: number): boolean => pos <= i * PAGE && pos + data.length >= i * PAGE + this.length(i);
+    const isWhole = (i: number): boolean =>
+      pos <= i * PAGE && pos + data.length >= i * PAGE + this.length(i);
     // Pages the write covers in part are read first; the others needn't be.
     const partial: Slot[] = [];
     const spare: Slot[] = [];
     try {
-      for (const i of new Set([first, last])) if (!isWhole(i)) partial.push(...(await this.pin(i, i, i)));
+      for (const i of new Set([first, last]))
+        if (!isWhole(i)) partial.push(...(await this.pin(i, i, i)));
       // Whole pages are taken and filled in one go (nothing else runs in
       // between, so nobody sees one half made): wait until there are slots
       // for the missing ones and none of them is being read.
@@ -251,7 +275,9 @@ export class BlockCache {
 
   private check(pos: number, length: number): void {
     if (!Number.isSafeInteger(pos) || pos < 0 || pos + length > this.disk.size)
-      throw new RangeError(`${this.disk.name}: bytes ${pos}..${pos + length} of ${this.disk.size}`);
+      throw new RangeError(
+        `${this.disk.name}: bytes ${pos}..${pos + length} of ${this.disk.size}`,
+      );
   }
 
   private insert(s: Slot, i: number): void {
@@ -267,7 +293,11 @@ export class BlockCache {
    * Pages first..last, loaded and pinned (the caller unpins them); pages
    * after them up to `ahead` are read too if they're missing, unpinned.
    */
-  private async pin(first: number, last: number, ahead: number): Promise<Slot[]> {
+  private async pin(
+    first: number,
+    last: number,
+    ahead: number,
+  ): Promise<Slot[]> {
     const slots: Slot[] = [];
     const fresh: Slot[] = [];
     const waits: Promise<void>[] = [];
@@ -363,13 +393,23 @@ export class BlockCache {
 
   /** Reads pages from the disk, a request per run of consecutive ones. */
   private async readRuns(fresh: Slot[]): Promise<void> {
-    for (let k = 0; k < fresh.length; ) {
+    for (let k = 0; k < fresh.length;) {
       let n = 1;
-      while (k + n < fresh.length && fresh[k + n].index === fresh[k].index + n) n++;
+      while (k + n < fresh.length && fresh[k + n].index === fresh[k].index + n)
+        n++;
       const bytes = this.length(fresh[k].index + n - 1) + (n - 1) * PAGE;
-      const buf = n === 1 && bytes === PAGE ? fresh[k].bytes : new Uint8Array(bytes);
-      await this.disk.read(fresh[k].index * this.perPage, bytes / this.disk.sectorSize, buf);
-      if (buf !== fresh[k].bytes) for (let j = 0; j < n; j++) fresh[k + j].bytes.set(buf.subarray(j * PAGE, Math.min(bytes, (j + 1) * PAGE)));
+      const buf =
+        n === 1 && bytes === PAGE ? fresh[k].bytes : new Uint8Array(bytes);
+      await this.disk.read(
+        fresh[k].index * this.perPage,
+        bytes / this.disk.sectorSize,
+        buf,
+      );
+      if (buf !== fresh[k].bytes)
+        for (let j = 0; j < n; j++)
+          fresh[k + j].bytes.set(
+            buf.subarray(j * PAGE, Math.min(bytes, (j + 1) * PAGE)),
+          );
       k += n;
     }
   }
@@ -382,29 +422,46 @@ export class BlockCache {
       try {
         await this.sync();
       } catch (e) {
-        print(`${this.disk.name}: write-back failed: ${e instanceof Error ? e.message : e}`);
+        print(
+          `${this.disk.name}: write-back failed: ${e instanceof Error ? e.message : e}`,
+        );
       }
     });
   }
 
   private async writeBack(): Promise<void> {
-    const dirty = [...this.pages.values()].filter((s) => s.dirty).sort((a, b) => a.index - b.index);
+    const dirty = [...this.pages.values()]
+      .filter((s) => s.dirty)
+      .sort((a, b) => a.index - b.index);
     let failure: unknown = null;
-    for (let k = 0; k < dirty.length; ) {
+    for (let k = 0; k < dirty.length;) {
       let n = 1;
-      while (n < WRITE_RUN && k + n < dirty.length && dirty[k + n].index === dirty[k].index + n) n++;
+      while (
+        n < WRITE_RUN &&
+        k + n < dirty.length &&
+        dirty[k + n].index === dirty[k].index + n
+      )
+        n++;
       const run = dirty.slice(k, k + n);
       k += n;
       const bytes = this.length(run[n - 1].index) + (n - 1) * PAGE;
       const buf = new Uint8Array(bytes);
       const gens = run.map((s) => s.gen);
       for (let j = 0; j < n; j++) {
-        buf.set(run[j].bytes.subarray(0, Math.min(PAGE, bytes - j * PAGE)), j * PAGE);
+        buf.set(
+          run[j].bytes.subarray(0, Math.min(PAGE, bytes - j * PAGE)),
+          j * PAGE,
+        );
         run[j].pins++;
       }
       try {
-        await this.disk.write(run[0].index * this.perPage, bytes / this.disk.sectorSize, buf);
-        for (let j = 0; j < n; j++) if (run[j].gen === gens[j]) run[j].dirty = false;
+        await this.disk.write(
+          run[0].index * this.perPage,
+          bytes / this.disk.sectorSize,
+          buf,
+        );
+        for (let j = 0; j < n; j++)
+          if (run[j].gen === gens[j]) run[j].dirty = false;
       } catch (e) {
         failure ??= e;
       } finally {

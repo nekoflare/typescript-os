@@ -18,15 +18,30 @@ export type TableHeader = {
   checksumOk: boolean;
 };
 
-export type LocalApic = { uid: number; apicId: number; enabled: boolean; onlineCapable: boolean };
+export type LocalApic = {
+  uid: number;
+  apicId: number;
+  enabled: boolean;
+  onlineCapable: boolean;
+};
 export type IoApic = { id: number; address: number; gsiBase: number };
 export type Polarity = "high" | "low";
 export type Trigger = "edge" | "level";
 /** An Interrupt Source Override: ISA IRQ `source` arrives on `gsi`, not on the GSI of the same number. */
-export type Override = { source: number; gsi: number; polarity: Polarity; trigger: Trigger };
+export type Override = {
+  source: number;
+  gsi: number;
+  polarity: Polarity;
+  trigger: Trigger;
+};
 export type NmiSource = { gsi: number; polarity: Polarity; trigger: Trigger };
 /** Which LINT pin of which LAPIC (uid 0xff: all of them) is wired to NMI. */
-export type LapicNmi = { uid: number; lint: number; polarity: Polarity; trigger: Trigger };
+export type LapicNmi = {
+  uid: number;
+  lint: number;
+  polarity: Polarity;
+  trigger: Trigger;
+};
 
 export type Madt = {
   lapicAddress: number;
@@ -40,10 +55,19 @@ export type Madt = {
 };
 
 /** PCI Express enhanced configuration space for buses startBus..endBus of a segment. */
-export type EcamRange = { base: number; segment: number; startBus: number; endBus: number };
+export type EcamRange = {
+  base: number;
+  segment: number;
+  startBus: number;
+  endBus: number;
+};
 
 /** An ACPI Generic Address Structure: a register in memory or I/O space. */
-export type Gas = { space: "memory" | "io" | number; bitWidth: number; address: number };
+export type Gas = {
+  space: "memory" | "io" | number;
+  bitWidth: number;
+  address: number;
+};
 
 export type Fadt = {
   sciIrq: number;
@@ -123,32 +147,55 @@ function parseMadt(h: TableHeader): Madt {
     nmiSources: [],
     lapicNmis: [],
   };
-  for (let off = 44; off + 2 <= h.length; ) {
+  for (let off = 44; off + 2 <= h.length;) {
     const type = t.u8(off);
     const len = t.u8(off + 1);
     if (len < 2) break;
     switch (type) {
       case 0: {
         const flags = t.u32(off + 4);
-        madt.cpus.push({ uid: t.u8(off + 2), apicId: t.u8(off + 3), enabled: bit(flags, 0), onlineCapable: bit(flags, 1) });
+        madt.cpus.push({
+          uid: t.u8(off + 2),
+          apicId: t.u8(off + 3),
+          enabled: bit(flags, 0),
+          onlineCapable: bit(flags, 1),
+        });
         break;
       }
       case 1:
-        madt.ioApics.push({ id: t.u8(off + 2), address: t.u32(off + 4), gsiBase: t.u32(off + 8) });
+        madt.ioApics.push({
+          id: t.u8(off + 2),
+          address: t.u32(off + 4),
+          gsiBase: t.u32(off + 8),
+        });
         break;
       case 2: {
         const flags = t.u16(off + 8);
-        madt.overrides.push({ source: t.u8(off + 3), gsi: t.u32(off + 4), polarity: polarity(flags), trigger: trigger(flags) });
+        madt.overrides.push({
+          source: t.u8(off + 3),
+          gsi: t.u32(off + 4),
+          polarity: polarity(flags),
+          trigger: trigger(flags),
+        });
         break;
       }
       case 3: {
         const flags = t.u16(off + 2);
-        madt.nmiSources.push({ gsi: t.u32(off + 4), polarity: polarity(flags), trigger: trigger(flags) });
+        madt.nmiSources.push({
+          gsi: t.u32(off + 4),
+          polarity: polarity(flags),
+          trigger: trigger(flags),
+        });
         break;
       }
       case 4: {
         const flags = t.u16(off + 3);
-        madt.lapicNmis.push({ uid: t.u8(off + 2), lint: t.u8(off + 5), polarity: polarity(flags), trigger: trigger(flags) });
+        madt.lapicNmis.push({
+          uid: t.u8(off + 2),
+          lint: t.u8(off + 5),
+          polarity: polarity(flags),
+          trigger: trigger(flags),
+        });
         break;
       }
       case 5:
@@ -156,7 +203,12 @@ function parseMadt(h: TableHeader): Madt {
         break;
       case 9: {
         const flags = t.u32(off + 8);
-        madt.cpus.push({ uid: t.u32(off + 12), apicId: t.u32(off + 4), enabled: bit(flags, 0), onlineCapable: bit(flags, 1) });
+        madt.cpus.push({
+          uid: t.u32(off + 12),
+          apicId: t.u32(off + 4),
+          enabled: bit(flags, 0),
+          onlineCapable: bit(flags, 1),
+        });
         break;
       }
     }
@@ -169,7 +221,12 @@ function parseMcfg(h: TableHeader): EcamRange[] {
   const t = new Phys(h.address, h.length);
   const ranges: EcamRange[] = [];
   for (let off = 44; off + 16 <= h.length; off += 16) {
-    ranges.push({ base: t.u64(off), segment: t.u16(off + 8), startBus: t.u8(off + 10), endBus: t.u8(off + 11) });
+    ranges.push({
+      base: t.u64(off),
+      segment: t.u16(off + 8),
+      startBus: t.u8(off + 10),
+      endBus: t.u8(off + 11),
+    });
   }
   return ranges;
 }
@@ -178,7 +235,11 @@ function gas(t: Phys, off: number): Gas | null {
   const address = t.u64(off + 4);
   if (address === 0) return null;
   const id = t.u8(off);
-  return { space: id === 0 ? "memory" : id === 1 ? "io" : id, bitWidth: t.u8(off + 1), address };
+  return {
+    space: id === 0 ? "memory" : id === 1 ? "io" : id,
+    bitWidth: t.u8(off + 1),
+    address,
+  };
 }
 
 function parseFadt(h: TableHeader): Fadt {
@@ -190,7 +251,8 @@ function parseFadt(h: TableHeader): Fadt {
   };
   const flags = has(112, 4) ? t.u32(112) : 0;
   // The 64-bit X_ fields (ACPI 2+) win over the 32-bit ones when present.
-  const pick = (xoff: number, off: number): Gas | null => (has(xoff, 12) ? gas(t, xoff) : null) ?? ioBlock(off);
+  const pick = (xoff: number, off: number): Gas | null =>
+    (has(xoff, 12) ? gas(t, xoff) : null) ?? ioBlock(off);
   const bootArch = has(109, 2) ? t.u16(109) : 0;
   const xdsdt = has(140, 8) ? t.u64(140) : 0;
   return {
@@ -264,23 +326,44 @@ export function acpi(): Acpi | null {
 
 /** What ACPI says, a line per thing, for the boot log. */
 export function describeAcpi(a: Acpi): string[] {
-  const lines = [`ACPI ${a.revision >= 2 ? "2+" : "1"} (${a.oem}), ${a.root}: ${a.tables.map((t) => t.signature + (t.checksumOk ? "" : "!")).join(" ")}`];
+  const lines = [
+    `ACPI ${a.revision >= 2 ? "2+" : "1"} (${a.oem}), ${a.root}: ${a.tables.map((t) => t.signature + (t.checksumOk ? "" : "!")).join(" ")}`,
+  ];
   const m = a.madt;
   if (m) {
     const cpus = m.cpus.filter((c) => c.enabled).map((c) => c.apicId);
-    lines.push(`MADT: LAPIC at ${hex(m.lapicAddress)}, CPUs (APIC IDs) ${cpus.join(", ")}${m.pcatCompat ? ", 8259 PICs" : ""}`);
-    for (const io of m.ioApics) lines.push(`MADT: IOAPIC ${io.id} at ${hex(io.address)}, GSIs from ${io.gsiBase}`);
-    const isos = m.overrides.map((o) => `IRQ ${o.source} -> GSI ${o.gsi}${o.polarity === "low" || o.trigger === "level" ? ` (${o.polarity}, ${o.trigger})` : ""}`);
+    lines.push(
+      `MADT: LAPIC at ${hex(m.lapicAddress)}, CPUs (APIC IDs) ${cpus.join(", ")}${m.pcatCompat ? ", 8259 PICs" : ""}`,
+    );
+    for (const io of m.ioApics)
+      lines.push(
+        `MADT: IOAPIC ${io.id} at ${hex(io.address)}, GSIs from ${io.gsiBase}`,
+      );
+    const isos = m.overrides.map(
+      (o) =>
+        `IRQ ${o.source} -> GSI ${o.gsi}${o.polarity === "low" || o.trigger === "level" ? ` (${o.polarity}, ${o.trigger})` : ""}`,
+    );
     if (isos.length) lines.push(`MADT: overrides ${isos.join(", ")}`);
-    const nmis = m.lapicNmis.map((n) => `LINT${n.lint} of ${n.uid === 0xff ? "every CPU" : "CPU " + n.uid}`);
+    const nmis = m.lapicNmis.map(
+      (n) =>
+        `LINT${n.lint} of ${n.uid === 0xff ? "every CPU" : "CPU " + n.uid}`,
+    );
     if (nmis.length) lines.push(`MADT: NMI on ${nmis.join(", ")}`);
   }
-  for (const e of a.ecam) lines.push(`MCFG: ECAM at ${hex(e.base)}, segment ${e.segment}, buses ${e.startBus}-${e.endBus}`);
+  for (const e of a.ecam)
+    lines.push(
+      `MCFG: ECAM at ${hex(e.base)}, segment ${e.segment}, buses ${e.startBus}-${e.endBus}`,
+    );
   const f = a.fadt;
   if (f) {
-    const pm1 = f.pm1aControl ? `${f.pm1aControl.space} ${hex(f.pm1aControl.address)}` : "none";
-    const gpes = (f.gpe0 ? f.gpe0Length * 4 : 0) + (f.gpe1 ? f.gpe1Length * 4 : 0);
-    lines.push(`FADT: SCI IRQ ${f.sciIrq}, PM1a control ${pm1}, ${gpes} GPEs${f.has8042 ? ", 8042" : ""}${f.resetRegister ? ", reset register" : ""}`);
+    const pm1 = f.pm1aControl
+      ? `${f.pm1aControl.space} ${hex(f.pm1aControl.address)}`
+      : "none";
+    const gpes =
+      (f.gpe0 ? f.gpe0Length * 4 : 0) + (f.gpe1 ? f.gpe1Length * 4 : 0);
+    lines.push(
+      `FADT: SCI IRQ ${f.sciIrq}, PM1a control ${pm1}, ${gpes} GPEs${f.has8042 ? ", 8042" : ""}${f.resetRegister ? ", reset register" : ""}`,
+    );
   }
   if (a.hpet !== null) lines.push(`HPET at ${hex(a.hpet)}`);
   return lines;

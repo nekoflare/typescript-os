@@ -25,11 +25,11 @@
  * Pure arithmetic; no Win32 or runtime dependencies.
  */
 
-import { type Fixed } from '@/doom/core/fixed';
-import { ANG90, ANG180, type Angle } from '@/doom/core/angle';
-import { ANGLETOFINESHIFT } from '@/doom/core/trig';
+import { type Fixed } from "@/doom/core/fixed";
+import { ANG90, ANG180, type Angle } from "@/doom/core/angle";
+import { ANGLETOFINESHIFT } from "@/doom/core/trig";
 
-import { rPointToAngle } from './wallScaleMath';
+import { rPointToAngle } from "./wallScaleMath";
 
 /** Coerce to an unsigned 32-bit int (C `angle_t` wraparound). */
 function toAngle(value: number): Angle {
@@ -73,7 +73,7 @@ export interface AddLineView {
 }
 
 /** `'solid'` → `R_ClipSolidWallSegment`; `'pass'` → `R_ClipPassWallSegment`. */
-export type AddLineKind = 'solid' | 'pass';
+export type AddLineKind = "solid" | "pass";
 
 /**
  * The dispatch the sequencer feeds to I3 / I2: the screen-column range
@@ -94,7 +94,11 @@ export interface AddLineResult {
  * rejected (back-facing, fully off an edge, sub-pixel, or an
  * empty trigger line with identical sectors and no midtexture).
  */
-export function addLine(line: AddLineSeg, frontsector: AddLineSector, view: AddLineView): AddLineResult | null {
+export function addLine(
+  line: AddLineSeg,
+  frontsector: AddLineSector,
+  view: AddLineView,
+): AddLineResult | null {
   const { clipangle, viewangletox } = view;
   const twoClipangle = toAngle(2 * clipangle);
 
@@ -151,24 +155,35 @@ export function addLine(line: AddLineSeg, frontsector: AddLineSector, view: AddL
 
   // Single sided line?
   if (!backsector) {
-    return { kind: 'solid', x1, last: x2 - 1, rwAngle1 };
+    return { kind: "solid", x1, last: x2 - 1, rwAngle1 };
   }
 
   // Closed door.
-  if (backsector.ceilingheight <= frontsector.floorheight || backsector.floorheight >= frontsector.ceilingheight) {
-    return { kind: 'solid', x1, last: x2 - 1, rwAngle1 };
+  if (
+    backsector.ceilingheight <= frontsector.floorheight ||
+    backsector.floorheight >= frontsector.ceilingheight
+  ) {
+    return { kind: "solid", x1, last: x2 - 1, rwAngle1 };
   }
 
   // Window.
-  if (backsector.ceilingheight !== frontsector.ceilingheight || backsector.floorheight !== frontsector.floorheight) {
-    return { kind: 'pass', x1, last: x2 - 1, rwAngle1 };
+  if (
+    backsector.ceilingheight !== frontsector.ceilingheight ||
+    backsector.floorheight !== frontsector.floorheight
+  ) {
+    return { kind: "pass", x1, last: x2 - 1, rwAngle1 };
   }
 
   // Reject empty lines used for triggers and special events:
   // identical floor / ceiling / light on both sides and no midtexture.
-  if (backsector.ceilingpic === frontsector.ceilingpic && backsector.floorpic === frontsector.floorpic && backsector.lightlevel === frontsector.lightlevel && line.sidedefMidtexture === 0) {
+  if (
+    backsector.ceilingpic === frontsector.ceilingpic &&
+    backsector.floorpic === frontsector.floorpic &&
+    backsector.lightlevel === frontsector.lightlevel &&
+    line.sidedefMidtexture === 0
+  ) {
     return null;
   }
 
-  return { kind: 'pass', x1, last: x2 - 1, rwAngle1 };
+  return { kind: "pass", x1, last: x2 - 1, rwAngle1 };
 }

@@ -32,7 +32,13 @@ const SHARED = 16;
 const DATE = 17;
 const BIGINT = 18;
 
-type ViewCtor = { new (buffer: ArrayBuffer | SharedArrayBuffer, byteOffset: number, length: number): ArrayBufferView };
+type ViewCtor = {
+  new (
+    buffer: ArrayBuffer | SharedArrayBuffer,
+    byteOffset: number,
+    length: number,
+  ): ArrayBufferView;
+};
 const VIEWS: ViewCtor[] = [
   Int8Array,
   Uint8Array,
@@ -186,7 +192,11 @@ class Writer {
       this.u8(kind);
       this.value(o.buffer);
       this.u32(o.byteOffset);
-      this.u32(o instanceof DataView ? o.byteLength : (o as unknown as { length: number }).length);
+      this.u32(
+        o instanceof DataView
+          ? o.byteLength
+          : (o as unknown as { length: number }).length,
+      );
     } else if (o instanceof Error) {
       this.u8(ERROR);
       this.str(o.name in ERRORS ? o.name : "Error");
@@ -213,7 +223,10 @@ class Writer {
 let spare: Writer | null = null;
 
 /** Gives `f` `value` and all it reaches as bytes, which are its until it returns; throws a DataCloneError for what can't be cloned. */
-export function withSerialized<R>(value: unknown, f: (bytes: Uint8Array) => R): R {
+export function withSerialized<R>(
+  value: unknown,
+  f: (bytes: Uint8Array) => R,
+): R {
   const w = spare ?? new Writer();
   spare = null;
   w.len = 0;
@@ -284,7 +297,9 @@ class Reader {
         return this.str();
       case BIGINT: {
         const hex = this.str();
-        return hex[0] === "-" ? -BigInt("0x" + hex.slice(1)) : BigInt("0x" + hex);
+        return hex[0] === "-"
+          ? -BigInt("0x" + hex.slice(1))
+          : BigInt("0x" + hex);
       }
       case REF:
         return this.objects[this.u32()];

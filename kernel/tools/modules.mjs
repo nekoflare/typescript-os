@@ -48,13 +48,18 @@ const options = {
   logLevel: "warning",
 };
 
-const WORKER = /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(["'])([^"'\n]+)\1\s*,\s*import\.meta\.url\s*\)/g;
+const WORKER =
+  /new\s+Worker\s*\(\s*new\s+URL\s*\(\s*(["'])([^"'\n]+)\1\s*,\s*import\.meta\.url\s*\)/g;
 
 /** The worker entry a `new URL(spec, import.meta.url)` in `file` names (a path like the inputs'). */
 function workerFile(file, spec) {
-  if (!spec.startsWith(".")) throw new Error(`${file}: a worker's URL must be relative: ${spec}`);
-  const p = path.relative(".", path.resolve(path.dirname(file), spec)).replace(/\.ts$/, ".js");
-  if (!fs.existsSync(p)) throw new Error(`${file}: no worker module ${spec} (${p})`);
+  if (!spec.startsWith("."))
+    throw new Error(`${file}: a worker's URL must be relative: ${spec}`);
+  const p = path
+    .relative(".", path.resolve(path.dirname(file), spec))
+    .replace(/\.ts$/, ".js");
+  if (!fs.existsSync(p))
+    throw new Error(`${file}: no worker module ${spec} (${p})`);
   return p;
 }
 
@@ -65,7 +70,11 @@ const workers = {
     build.onLoad({ filter: /build\/js\/.*\.js$/ }, (args) => {
       const text = fs.readFileSync(args.path, "utf8");
       const file = path.relative(".", args.path);
-      let contents = text.replace(WORKER, (_, _q, spec) => `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`);
+      let contents = text.replace(
+        WORKER,
+        (_, _q, spec) =>
+          `new Worker(${JSON.stringify(idOf(workerFile(file, spec)))}`,
+      );
       if (file !== ENTRY && entries.includes(file)) {
         let rel = path.relative(path.dirname(file), "build/js/globals.js");
         if (!rel.startsWith(".")) rel = "./" + rel;
@@ -82,13 +91,20 @@ options.plugins = [workers];
 const entries = [ENTRY];
 let inputs;
 for (;;) {
-  const probe = await esbuild.build({ ...options, entryPoints: entries, outdir: "/probe", write: false, metafile: true });
+  const probe = await esbuild.build({
+    ...options,
+    entryPoints: entries,
+    outdir: "/probe",
+    write: false,
+    metafile: true,
+  });
   // (Large defines show up as virtual inputs, "<define:NAME>".)
   inputs = Object.keys(probe.metafile.inputs).filter((f) => !f.startsWith("<"));
   const found = new Set();
   for (const f of inputs) {
     if (!f.startsWith("build/js/")) continue;
-    for (const m of fs.readFileSync(f, "utf8").matchAll(WORKER)) found.add(workerFile(f, m[2]));
+    for (const m of fs.readFileSync(f, "utf8").matchAll(WORKER))
+      found.add(workerFile(f, m[2]));
   }
   const added = [...found].filter((w) => !entries.includes(w));
   if (!added.length) break;
@@ -121,7 +137,9 @@ function idOf(input) {
 // worker's when nothing else imports it: its code is in its entry's output.
 const ids = new Map();
 const files = new Map(split.outputFiles.map((f) => [f.path, f.text]));
-const outputs = Object.entries(split.metafile.outputs).filter(([out]) => out.endsWith(".js"));
+const outputs = Object.entries(split.metafile.outputs).filter(([out]) =>
+  out.endsWith(".js"),
+);
 for (const [out, info] of outputs) {
   const abs = path.resolve(out);
   if (info.entryPoint === ENTRY) ids.set(abs, "main");
@@ -132,7 +150,12 @@ for (const [out, info] of outputs) {
 }
 const taken = new Set(ids.values());
 for (const [out, info] of outputs) {
-  if (info.entryPoint && info.entryPoint !== ENTRY && entries.includes(info.entryPoint) && !taken.has(idOf(info.entryPoint)))
+  if (
+    info.entryPoint &&
+    info.entryPoint !== ENTRY &&
+    entries.includes(info.entryPoint) &&
+    !taken.has(idOf(info.entryPoint))
+  )
     ids.set(path.resolve(out), idOf(info.entryPoint));
 }
 
@@ -140,14 +163,18 @@ for (const [out, info] of outputs) {
 const wanted = new Set();
 for (const [abs, id] of ids) {
   let text = files.get(abs);
-  text = text.replace(/(\bfrom\s*|\bimport\s*)"([^"]+)"/g, (whole, kw, spec) => {
-    if (!spec.startsWith(".")) return whole;
-    const target = ids.get(path.resolve(path.dirname(abs), spec));
-    if (target === undefined) throw new Error(`${id}: imports ${spec}, which isn't a module`);
-    let rel = path.relative(path.dirname(id), target);
-    if (!rel.startsWith(".")) rel = "./" + rel;
-    return `${kw}"${rel}.js"`;
-  });
+  text = text.replace(
+    /(\bfrom\s*|\bimport\s*)"([^"]+)"/g,
+    (whole, kw, spec) => {
+      if (!spec.startsWith(".")) return whole;
+      const target = ids.get(path.resolve(path.dirname(abs), spec));
+      if (target === undefined)
+        throw new Error(`${id}: imports ${spec}, which isn't a module`);
+      let rel = path.relative(path.dirname(id), target);
+      if (!rel.startsWith(".")) rel = "./" + rel;
+      return `${kw}"${rel}.js"`;
+    },
+  );
   const file = path.join(outDir, id + ".js");
   wanted.add(path.resolve(file));
   writeIfChanged(file, text);
@@ -164,9 +191,12 @@ function writeIfChanged(file, text) {
 /** esbuild's map for an output (at /split/PATH), its sources relative to the kernel's directory. */
 function sourceMap(out) {
   const text = files.get(out);
-  if (text === undefined) return JSON.stringify({ version: 3, sources: [], mappings: "" });
+  if (text === undefined)
+    return JSON.stringify({ version: 3, sources: [], mappings: "" });
   const map = JSON.parse(text);
-  map.sources = map.sources.map((s) => path.relative(".", path.resolve(path.dirname(out), s)));
+  map.sources = map.sources.map((s) =>
+    path.relative(".", path.resolve(path.dirname(out), s)),
+  );
   map.sourceRoot = path.resolve(".");
   return JSON.stringify(map);
 }
@@ -178,7 +208,8 @@ function prune(dir) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) prune(p);
     else if (p.endsWith(".js") && !wanted.has(path.resolve(p))) {
-      for (const ext of [".js", ".js.map", ".ll", ".o", ".jsi", ".d"]) fs.rmSync(p.replace(/\.js$/, ext), { force: true });
+      for (const ext of [".js", ".js.map", ".ll", ".o", ".jsi", ".d"])
+        fs.rmSync(p.replace(/\.js$/, ext), { force: true });
     }
   }
 }
@@ -192,8 +223,14 @@ function pruneDeps(dir) {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) pruneDeps(p);
     else if (p.endsWith(".d")) {
-      const deps = fs.readFileSync(p, "utf8").split(/\s+/).filter((d) => d.endsWith(".jsi"));
-      if (deps.some((d) => !wanted.has(path.resolve(d.replace(/\.jsi$/, ".js"))))) fs.rmSync(p);
+      const deps = fs
+        .readFileSync(p, "utf8")
+        .split(/\s+/)
+        .filter((d) => d.endsWith(".jsi"));
+      if (
+        deps.some((d) => !wanted.has(path.resolve(d.replace(/\.jsi$/, ".js"))))
+      )
+        fs.rmSync(p);
     }
   }
 }
@@ -201,4 +238,5 @@ if (fs.existsSync(outDir)) pruneDeps(outDir);
 
 const mk = `MODULES := ${[...ids.values()].sort().join(" ")}\n`;
 const mkFile = outDir.replace(/\/$/, "") + ".mk";
-if (!fs.existsSync(mkFile) || fs.readFileSync(mkFile, "utf8") !== mk) fs.writeFileSync(mkFile, mk);
+if (!fs.existsSync(mkFile) || fs.readFileSync(mkFile, "utf8") !== mk)
+  fs.writeFileSync(mkFile, mk);

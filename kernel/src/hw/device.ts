@@ -33,7 +33,14 @@ import type { FdtNode } from "./fdt";
 import { inb, inl, inw, outb, outl, outw, Phys, hex } from "./io";
 import { requestIrq } from "./irq";
 import type { Line } from "./irq";
-import { COMMAND_BUS_MASTER, COMMAND_INTX_DISABLE, COMMAND_IO, COMMAND_MEMORY, pciBar, pciCommand } from "./pci";
+import {
+  COMMAND_BUS_MASTER,
+  COMMAND_INTX_DISABLE,
+  COMMAND_IO,
+  COMMAND_MEMORY,
+  pciBar,
+  pciCommand,
+} from "./pci";
 import type { PciFunction } from "./pci";
 import type { UsbLink } from "@/usb/core";
 import { describeResource } from "./resource";
@@ -43,13 +50,29 @@ import type { Irq, Resource } from "./resource";
 /** Where a device was found. */
 export type Bus = "root" | "acpi" | "pci" | "fdt" | "usb" | "ata" | "nvme";
 
-export type PciMatch = { vendor?: number; device?: number; classCode?: number; subclass?: number; progIf?: number };
+export type PciMatch = {
+  vendor?: number;
+  device?: number;
+  classCode?: number;
+  subclass?: number;
+  progIf?: number;
+};
 
 /** A USB interface's: its class, subclass and protocol, and its device's vendor and product IDs. */
-export type UsbMatch = { class?: number; subclass?: number; protocol?: number; vendor?: number; product?: number };
+export type UsbMatch = {
+  class?: number;
+  subclass?: number;
+  protocol?: number;
+  vendor?: number;
+  product?: number;
+};
 
 /** What a driver handles: an ACPI _HID or _CID, a compatible string, a PCI ID or class, a USB interface. */
-export type Match = { acpi: string } | { compatible: string } | { pci: PciMatch } | { usb: UsbMatch };
+export type Match =
+  | { acpi: string }
+  | { compatible: string }
+  | { pci: PciMatch }
+  | { usb: UsbMatch };
 
 export interface DriverInstance {
   /** A few words on how it's going, for the Devices app and lsdev. */
@@ -78,7 +101,8 @@ export class IoPorts {
     readonly size: number,
   ) {}
   private at(off: number, width: number): number {
-    if (off < 0 || off + width > this.size) throw new Error(`port ${hex(this.base)}+${off} is outside the range`);
+    if (off < 0 || off + width > this.size)
+      throw new Error(`port ${hex(this.base)}+${off} is outside the range`);
     return this.base + off;
   }
   in8(off = 0): number {
@@ -147,7 +171,11 @@ export class Device {
   private nth(kind: Resource["kind"], i: number): Resource | null {
     let n = 0;
     for (const r of this.resources) {
-      if (r.kind !== kind || ((r.kind === "mem" || r.kind === "io") && r.window)) continue;
+      if (
+        r.kind !== kind ||
+        ((r.kind === "mem" || r.kind === "io") && r.window)
+      )
+        continue;
       if (n++ === i) return r;
     }
     return null;
@@ -162,7 +190,9 @@ export class Device {
   /** Its `i`th memory range (not counting windows), mapped uncached, or null. */
   mem(i = 0): Phys | null {
     const r = this.nth("mem", i);
-    return r !== null && r.kind === "mem" ? new Phys(r.base, r.size, true) : null;
+    return r !== null && r.kind === "mem"
+      ? new Phys(r.base, r.size, true)
+      : null;
   }
 
   /**
@@ -173,13 +203,16 @@ export class Device {
   bar(index: number): Phys | IoPorts | null {
     const b = this.pci === null ? null : pciBar(this.pci, index);
     if (b === null) return null;
-    return b.kind === "io" ? new IoPorts(b.address, b.size) : new Phys(b.address, b.size, true);
+    return b.kind === "io"
+      ? new IoPorts(b.address, b.size)
+      : new Phys(b.address, b.size, true);
   }
 
   /** A PCI function's memory BAR number `index`, mapped uncached; throws if it hasn't one. */
   memBar(index: number): Phys {
     const b = this.bar(index);
-    if (!(b instanceof Phys)) throw new Error(`${this.path()} has no memory BAR ${index}`);
+    if (!(b instanceof Phys))
+      throw new Error(`${this.path()} has no memory BAR ${index}`);
     return b;
   }
 
@@ -192,7 +225,8 @@ export class Device {
     const f = this.pci;
     if (f === null) throw new Error(`${this.path()} isn't a PCI function`);
     let set = 0;
-    for (const b of f.bars) set |= b.kind === "io" ? COMMAND_IO : COMMAND_MEMORY;
+    for (const b of f.bars)
+      set |= b.kind === "io" ? COMMAND_IO : COMMAND_MEMORY;
     pciCommand(f, set | (busMaster ? COMMAND_BUS_MASTER : 0));
   }
 
@@ -214,7 +248,12 @@ export class Device {
   irq(i: number, name: string, handler: () => void): Line {
     const spec = this.irqSpec(i);
     if (spec === null) throw new Error(`${this.path()} has no interrupt ${i}`);
-    const line = requestIrq(spec, name, `${this.path()} ${describeResource({ kind: "irq", irq: spec })}`, handler);
+    const line = requestIrq(
+      spec,
+      name,
+      `${this.path()} ${describeResource({ kind: "irq", irq: spec })}`,
+      handler,
+    );
     this.lines.push(line);
     return line;
   }
@@ -226,7 +265,11 @@ export const root = new Device("root", "", "The machine");
 const drivers: Driver[] = [];
 
 /** In a driver's agent (hw/agent.ts): what's told of the devices its drivers add, bind and take away. */
-export type TreeWatcher = { added(dev: Device): void; bound(dev: Device): void; removed(dev: Device): void };
+export type TreeWatcher = {
+  added(dev: Device): void;
+  bound(dev: Device): void;
+  removed(dev: Device): void;
+};
 let watcher: TreeWatcher | null = null;
 export function watchTree(w: TreeWatcher): void {
   watcher = w;
@@ -266,12 +309,26 @@ function matchesId(m: Match, dev: Device, id: string): boolean {
 function candidates(dev: Device): Driver[] {
   const out: Driver[] = [];
   for (const id of dev.ids) {
-    for (const d of drivers) if (out.indexOf(d) < 0 && d.matches.some((m) => matchesId(m, dev, id))) out.push(d);
+    for (const d of drivers)
+      if (out.indexOf(d) < 0 && d.matches.some((m) => matchesId(m, dev, id)))
+        out.push(d);
   }
   const f = dev.pci;
-  if (f !== null) for (const d of drivers) if (out.indexOf(d) < 0 && d.matches.some((m) => "pci" in m && pciMatches(m.pci, f))) out.push(d);
+  if (f !== null)
+    for (const d of drivers)
+      if (
+        out.indexOf(d) < 0 &&
+        d.matches.some((m) => "pci" in m && pciMatches(m.pci, f))
+      )
+        out.push(d);
   const u = dev.usb;
-  if (u !== null) for (const d of drivers) if (out.indexOf(d) < 0 && d.matches.some((m) => "usb" in m && usbMatches(m.usb, u))) out.push(d);
+  if (u !== null)
+    for (const d of drivers)
+      if (
+        out.indexOf(d) < 0 &&
+        d.matches.some((m) => "usb" in m && usbMatches(m.usb, u))
+      )
+        out.push(d);
   return out;
 }
 
@@ -336,7 +393,11 @@ function tryBind(dev: Device): boolean {
 }
 
 /** Visits `dev` and everything under it, parents first. */
-export function eachDevice(visit: (d: Device, depth: number) => void, dev: Device = root, depth = 0): void {
+export function eachDevice(
+  visit: (d: Device, depth: number) => void,
+  dev: Device = root,
+  depth = 0,
+): void {
   visit(dev, depth);
   for (const c of dev.children) eachDevice(visit, c, depth + 1);
 }
@@ -396,7 +457,8 @@ export function settleDevices(ms: number): boolean {
     });
     if (pending.length === 0) return true;
     for (const r of pending) seen.add(r);
-    if (!waitFor(Promise.all(pending), Math.max(0, until - timeNow()))) return false;
+    if (!waitFor(Promise.all(pending), Math.max(0, until - timeNow())))
+      return false;
   }
 }
 

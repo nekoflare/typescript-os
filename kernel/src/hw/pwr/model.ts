@@ -129,7 +129,14 @@ export type ResetDesc = {
 export type Desc = ClockDesc | RailDesc | DomainDesc | ResetDesc;
 
 /** A clock's state: `on` is its gate's (ours, for a voted one); the rest is what's unused stays at. */
-export type ClockConfig = { on: boolean; sel: number; div: number; m: number; n: number; hz: number };
+export type ClockConfig = {
+  on: boolean;
+  sel: number;
+  div: number;
+  m: number;
+  n: number;
+  hz: number;
+};
 export type RailConfig = { on: boolean; value: number; load: number };
 export type DomainConfig = { on: boolean };
 export type ResetConfig = { asserted: boolean };
@@ -159,13 +166,26 @@ export type ClockWant = {
   quiesce?: boolean;
 };
 /** Of a rail: on, at a value from `min` to `max` (a `max` holds on or off), with a load; quiesced around its changes, if it says. */
-export type RailWant = { kind: "rail"; on?: boolean; min?: number; max?: number; load?: number; quiesce?: boolean };
+export type RailWant = {
+  kind: "rail";
+  on?: boolean;
+  min?: number;
+  max?: number;
+  load?: number;
+  quiesce?: boolean;
+};
 export type DomainWant = { kind: "domain"; on: boolean };
 export type ResetWant = { kind: "reset"; asserted: boolean };
 export type Want = ClockWant | RailWant | DomainWant | ResetWant;
 
 /** What changes, for a user being quiesced: a clock stopping, glitching or changing rate, a rail changing value or going off. */
-export type Change = { node: string; kind: "clock" | "rail"; what: "stop" | "glitch" | "rate" | "value" | "off"; before: number; after: number };
+export type Change = {
+  node: string;
+  kind: "clock" | "rail";
+  what: "stop" | "glitch" | "rate" | "value" | "off";
+  before: number;
+  after: number;
+};
 
 /** Something that wants things of the graph: a driver's device, by name. */
 export class User {
@@ -173,7 +193,9 @@ export class User {
   /** Asked before what it wants `quiesce` of changes (a throw, or a promise that rejects, stops the plan). */
   quiesce: ((changes: Change[]) => void | Promise<void>) | null = null;
   /** Told when that's over, or that it was given up (`aborted`: then not all of `changes` happened). */
-  resume: ((changes: Change[], aborted: boolean) => void | Promise<void>) | null = null;
+  resume:
+    ((changes: Change[], aborted: boolean) => void | Promise<void>) | null =
+    null;
   constructor(readonly name: string) {}
 }
 
@@ -199,11 +221,16 @@ export class PNode {
 
 export type State = Map<string, Config>;
 
-const nearly = (a: number, b: number): boolean => Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1);
+const nearly = (a: number, b: number): boolean =>
+  Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b), 1);
 export { nearly };
 
 /** The lowest of `values` from `lo` to `hi`, or null. */
-export function quantize(values: number[] | Range[], lo: number, hi: number): number | null {
+export function quantize(
+  values: number[] | Range[],
+  lo: number,
+  hi: number,
+): number | null {
   if (lo > hi) return null;
   let best: number | null = null;
   for (const v of values) {
@@ -211,10 +238,14 @@ export function quantize(values: number[] | Range[], lo: number, hi: number): nu
     if (typeof v === "number") x = v;
     else {
       if (lo > v.max) continue;
-      x = lo <= v.min ? v.min : v.min + Math.ceil((lo - v.min) / v.step - 1e-9) * v.step;
+      x =
+        lo <= v.min
+          ? v.min
+          : v.min + Math.ceil((lo - v.min) / v.step - 1e-9) * v.step;
       if (x > v.max) continue;
     }
-    if (x >= lo - 1e-9 && x <= hi + 1e-9 && (best === null || x < best)) best = x;
+    if (x >= lo - 1e-9 && x <= hi + 1e-9 && (best === null || x < best))
+      best = x;
   }
   return best;
 }
@@ -250,7 +281,8 @@ export class Graph {
   generation = 0;
 
   add(provider: Provider, desc: Desc, cfg: Config): PNode {
-    if (this.nodes.has(desc.name)) throw new Error(`power: ${desc.name} is there already`);
+    if (this.nodes.has(desc.name))
+      throw new Error(`power: ${desc.name} is there already`);
     const n = new PNode(desc, cfg, provider);
     this.nodes.set(desc.name, n);
     if (desc.kind === "clock")
@@ -318,7 +350,11 @@ export class View {
   }
 
   private gateOpen(d: ClockDesc, c: ClockConfig): boolean {
-    return d.gate === undefined || c.on || (this.assumeOn !== null && this.assumeOn.has(d.name));
+    return (
+      d.gate === undefined ||
+      c.on ||
+      (this.assumeOn !== null && this.assumeOn.has(d.name))
+    );
   }
 
   /** Whether a clock runs: 0 no, 1 perhaps (a voted gate others may keep open), 2 yes. */
@@ -368,7 +404,8 @@ export class View {
       const p = this.parent(name);
       base = p === null ? 0 : this.rate(p);
     }
-    const r = (((base * c.m) / c.n / c.div) * (d.mult ?? 1)) / (d.fixedDiv ?? 1);
+    const r =
+      (((base * c.m) / c.n / c.div) * (d.mult ?? 1)) / (d.fixedDiv ?? 1);
     this.rates.set(name, r);
     return r;
   }
@@ -376,7 +413,8 @@ export class View {
   /** Clocks fed by `name` in this state, all the way down, with it. */
   below(name: string, out: string[] = []): string[] {
     out.push(name);
-    for (const c of this.g.children.get(name) ?? []) if (this.parent(c) === name && out.indexOf(c) < 0) this.below(c, out);
+    for (const c of this.g.children.get(name) ?? [])
+      if (this.parent(c) === name && out.indexOf(c) < 0) this.below(c, out);
     return out;
   }
 }
@@ -385,6 +423,7 @@ export class View {
 export function needsOf(g: Graph, claims: Claims, name: string): Need[] {
   const d = g.nodes.get(name)!.desc as ClockDesc;
   const out = d.needs ? [...d.needs] : [];
-  for (const c of claims.get(name) ?? []) if (c.want.kind === "clock" && c.want.needs) out.push(...c.want.needs);
+  for (const c of claims.get(name) ?? [])
+    if (c.want.kind === "clock" && c.want.needs) out.push(...c.want.needs);
   return out;
 }

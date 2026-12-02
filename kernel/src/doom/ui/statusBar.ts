@@ -50,15 +50,28 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import { ANG45, ANG180 } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import type { Player } from '@/doom/player/playerSpawn';
-import { AM_NOAMMO, NUMAMMO, NUMWEAPONS, PowerType, WEAPON_INFO } from '@/doom/player/playerSpawn';
-import { MAXPLAYERS } from '@/doom/world/mobj';
-import { ST_DEADFACE_INDEX, ST_FACESTRIDE, ST_GODFACE_INDEX, ST_NUMPAINFACES, ST_NUMSTRAIGHTFACES, ST_NUMTURNFACES } from './assets';
+import type { Angle } from "@/doom/core/angle";
+import { ANG45, ANG180 } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import type { Player } from "@/doom/player/playerSpawn";
+import {
+  AM_NOAMMO,
+  NUMAMMO,
+  NUMWEAPONS,
+  PowerType,
+  WEAPON_INFO,
+} from "@/doom/player/playerSpawn";
+import { MAXPLAYERS } from "@/doom/world/mobj";
+import {
+  ST_DEADFACE_INDEX,
+  ST_FACESTRIDE,
+  ST_GODFACE_INDEX,
+  ST_NUMPAINFACES,
+  ST_NUMSTRAIGHTFACES,
+  ST_NUMTURNFACES,
+} from "./assets";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Tic-based durations (TICRATE = 35) ───────────────────────────────
 
@@ -175,7 +188,9 @@ export interface StatusBarState {
  */
 export function createStatusBarState(player: Player): StatusBarState {
   if (player.weaponowned.length !== NUMWEAPONS) {
-    throw new RangeError(`createStatusBarState: player.weaponowned must have ${NUMWEAPONS} entries, got ${player.weaponowned.length}`);
+    throw new RangeError(
+      `createStatusBarState: player.weaponowned must have ${NUMWEAPONS} entries, got ${player.weaponowned.length}`,
+    );
   }
   const face: FaceWidgetState = {
     faceIndex: 0,
@@ -208,7 +223,8 @@ export function createStatusBarState(player: Player): StatusBarState {
 export function calcPainOffset(state: FaceWidgetState, health: number): number {
   const clamped = health > 100 ? 100 : health;
   if (clamped !== state.painOffsetLastHealth) {
-    state.painOffsetLastCalc = ST_FACESTRIDE * Math.floor(((100 - clamped) * ST_NUMPAINFACES) / 101);
+    state.painOffsetLastCalc =
+      ST_FACESTRIDE * Math.floor(((100 - clamped) * ST_NUMPAINFACES) / 101);
     state.painOffsetLastHealth = clamped;
   }
   return state.painOffsetLastCalc;
@@ -237,7 +253,10 @@ export interface FaceWidgetTickContext {
  * hit 0, and finally `faceCount` is decremented and `oldHealth` is
  * snapshotted for next tic's delta check.
  */
-export function tickFaceWidget(state: FaceWidgetState, ctx: FaceWidgetTickContext): void {
+export function tickFaceWidget(
+  state: FaceWidgetState,
+  ctx: FaceWidgetTickContext,
+): void {
   const plyr = ctx.player;
 
   if (state.priority < 10) {
@@ -260,20 +279,32 @@ export function tickFaceWidget(state: FaceWidgetState, ctx: FaceWidgetTickContex
       if (doEvilGrin) {
         state.priority = ST_FACE_PRIORITY_EVIL_GRIN;
         state.faceCount = ST_EVILGRINCOUNT;
-        state.faceIndex = calcPainOffset(state, plyr.health) + ST_EVILGRINOFFSET;
+        state.faceIndex =
+          calcPainOffset(state, plyr.health) + ST_EVILGRINOFFSET;
       }
     }
   }
 
   if (state.priority < 8) {
-    if (plyr.damagecount > 0 && plyr.attacker !== null && plyr.attacker !== plyr.mo && plyr.mo !== null) {
+    if (
+      plyr.damagecount > 0 &&
+      plyr.attacker !== null &&
+      plyr.attacker !== plyr.mo &&
+      plyr.mo !== null
+    ) {
       state.priority = ST_FACE_PRIORITY_PAIN;
       if (plyr.health - state.oldHealth > ST_MUCHPAIN) {
         state.faceCount = ST_TURNCOUNT;
         state.faceIndex = calcPainOffset(state, plyr.health) + ST_OUCHOFFSET;
       } else {
         const playerAngle = plyr.mo.angle >>> 0;
-        const badGuyAngle = ctx.pointToAngle2(plyr.mo.x, plyr.mo.y, plyr.attacker.x, plyr.attacker.y) >>> 0;
+        const badGuyAngle =
+          ctx.pointToAngle2(
+            plyr.mo.x,
+            plyr.mo.y,
+            plyr.attacker.x,
+            plyr.attacker.y,
+          ) >>> 0;
         let diffAngle: number;
         let turnFlag: boolean;
         if (badGuyAngle > playerAngle) {
@@ -318,7 +349,8 @@ export function tickFaceWidget(state: FaceWidgetState, ctx: FaceWidgetTickContex
         state.lastAttackDown--;
         if (state.lastAttackDown === 0) {
           state.priority = ST_FACE_PRIORITY_RAMPAGE;
-          state.faceIndex = calcPainOffset(state, plyr.health) + ST_RAMPAGEOFFSET;
+          state.faceIndex =
+            calcPainOffset(state, plyr.health) + ST_RAMPAGEOFFSET;
           state.faceCount = 1;
           state.lastAttackDown = 1;
         }
@@ -337,7 +369,9 @@ export function tickFaceWidget(state: FaceWidgetState, ctx: FaceWidgetTickContex
   }
 
   if (state.faceCount === 0) {
-    state.faceIndex = calcPainOffset(state, plyr.health) + (ctx.randomNumber % ST_NUMSTRAIGHTFACES);
+    state.faceIndex =
+      calcPainOffset(state, plyr.health) +
+      (ctx.randomNumber % ST_NUMSTRAIGHTFACES);
     state.faceCount = ST_STRAIGHTFACECOUNT;
     state.priority = ST_FACE_PRIORITY_LOOK;
   }
@@ -381,7 +415,10 @@ export function updateKeyBoxes(state: StatusBarState, player: Player): void {
  * followed by the `st_oldhealth = plyr->health` snapshot.  Palette-effect
  * and chat-message updates belong to other step files.
  */
-export function tickStatusBar(state: StatusBarState, ctx: FaceWidgetTickContext): void {
+export function tickStatusBar(
+  state: StatusBarState,
+  ctx: FaceWidgetTickContext,
+): void {
   updateKeyBoxes(state, ctx.player);
   tickFaceWidget(state.face, ctx);
 }
@@ -436,10 +473,13 @@ export interface StatusBarValuesContext {
  * Frags total is `sum(frags[i] for i != consolePlayer) - frags[consolePlayer]`
  * so suicides reduce the displayed frag count.
  */
-export function computeStatusBarValues(ctx: StatusBarValuesContext): Readonly<StatusBarValues> {
+export function computeStatusBarValues(
+  ctx: StatusBarValuesContext,
+): Readonly<StatusBarValues> {
   const plyr = ctx.player;
   const weaponAmmoType = WEAPON_INFO[plyr.readyweapon]!.ammo;
-  const ready = weaponAmmoType === AM_NOAMMO ? ST_LARGEAMMO : plyr.ammo[weaponAmmoType]!;
+  const ready =
+    weaponAmmoType === AM_NOAMMO ? ST_LARGEAMMO : plyr.ammo[weaponAmmoType]!;
 
   let frags = 0;
   for (let i = 0; i < MAXPLAYERS; i++) {

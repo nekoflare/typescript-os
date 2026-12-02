@@ -10,7 +10,15 @@ import { Text, View } from "@/react-fb";
 import type { IconName } from "@/fb";
 import { defaultMixer } from "@/aud/mixer";
 import { systemSound } from "@/aud/sounds";
-import { BLACK, CHECK, CheckBox, FACE, FONT, Pixels, Trackbar } from "./apps/paint/widgets";
+import {
+  BLACK,
+  CHECK,
+  CheckBox,
+  FACE,
+  FONT,
+  Pixels,
+  Trackbar,
+} from "./apps/paint/widgets";
 import { useLevels } from "./apps/volume";
 import type { WM } from "./wm";
 import { useSystem } from "@/store";
@@ -38,13 +46,34 @@ function VolumeFlyout({ close }: { close: () => void }) {
       testID="tray-volume-flyout"
       focusScope
       autoFocus
-      style={{ width: 72, backgroundColor: FACE, bevel: "window", padding: 6, gap: 6, alignItems: "center", color: BLACK, fontFamily: "pixel", fontSize: FONT }}
+      style={{
+        width: 72,
+        backgroundColor: FACE,
+        bevel: "window",
+        padding: 6,
+        gap: 6,
+        alignItems: "center",
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.key === "Escape" && close()}
     >
       <Text style={{ fontSize: FONT }}>Volume</Text>
-      <Trackbar value={m.volume} length={100} onChange={(v) => m.setVolume(v, m.muted)} onDone={() => systemSound("ding")} testID="tray-volume-slider" />
-      <CheckBox label="&Mute" on={m.muted} onToggle={() => m.setVolume(m.volume, !m.muted)} testID="tray-volume-mute" />
+      <Trackbar
+        value={m.volume}
+        length={100}
+        onChange={(v) => m.setVolume(v, m.muted)}
+        onDone={() => systemSound("ding")}
+        testID="tray-volume-slider"
+      />
+      <CheckBox
+        label="&Mute"
+        on={m.muted}
+        onToggle={() => m.setVolume(m.volume, !m.muted)}
+        testID="tray-volume-mute"
+      />
     </View>
   );
 }
@@ -69,7 +98,14 @@ function KeyboardFlyout({ close }: { close: () => void }) {
       testID="tray-keyboard-flyout"
       focusScope
       autoFocus
-      style={{ backgroundColor: FACE, bevel: "window", padding: 3, color: BLACK, fontFamily: "pixel", fontSize: FONT }}
+      style={{
+        backgroundColor: FACE,
+        bevel: "window",
+        padding: 3,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
       onMouseDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.key === "Escape" && close()}
     >
@@ -81,14 +117,24 @@ function KeyboardFlyout({ close }: { close: () => void }) {
           <View
             key={id}
             testID={`tray-keyboard-${id}`}
-            style={{ flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 6, paddingVertical: 2 }}
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingHorizontal: 6,
+              paddingVertical: 2,
+            }}
             onClick={() => {
               setKeyboards(keyboards, id);
               close();
             }}
           >
-            <View style={{ width: 8 }}>{on ? <Pixels img={CHECK} /> : null}</View>
-            <Text style={{ fontSize: FONT, width: 24, fontWeight: "bold" }}>{l.short}</Text>
+            <View style={{ width: 8 }}>
+              {on ? <Pixels img={CHECK} /> : null}
+            </View>
+            <Text style={{ fontSize: FONT, width: 24, fontWeight: "bold" }}>
+              {l.short}
+            </Text>
             <Text style={{ fontSize: FONT }}>{l.name}</Text>
           </View>
         );
@@ -101,7 +147,9 @@ const keyboard: TrayApplet = {
   id: "keyboard",
   icon: () => {
     const { layouts, keyboard: id } = useSystem.getState();
-    return { text: layouts.find((l) => l.id === id)?.short ?? id.toUpperCase() };
+    return {
+      text: layouts.find((l) => l.id === id)?.short ?? id.toUpperCase(),
+    };
   },
   available: () => useSystem.getState().keyboards.length > 1,
   Flyout: KeyboardFlyout,
@@ -113,7 +161,15 @@ export const APPLETS: TrayApplet[] = [keyboard, volume];
 // ---- The area ----
 
 /** The applets' icons; `open` is the applet whose flyout is open. */
-export function Tray({ open, setOpen, wm }: { open: string | null; setOpen: (id: string | null) => void; wm: WM }) {
+export function Tray({
+  open,
+  setOpen,
+  wm,
+}: {
+  open: string | null;
+  setOpen: (id: string | null) => void;
+  wm: WM;
+}) {
   useLevels();
   useSystem((s) => s.keyboard);
   useSystem((s) => s.keyboards);
@@ -129,7 +185,16 @@ export function Tray({ open, setOpen, wm }: { open: string | null; setOpen: (id:
           <View
             key={a.id}
             testID={`tray-${a.id}`}
-            style={text === null ? { width: 16, height: 16, icon: icon as IconName } : { height: 16, minWidth: 16, justifyContent: "center", alignItems: "center" }}
+            style={
+              text === null
+                ? { width: 16, height: 16, icon: icon as IconName }
+                : {
+                    height: 16,
+                    minWidth: 16,
+                    justifyContent: "center",
+                    alignItems: "center",
+                  }
+            }
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => setOpen(open === a.id ? null : a.id)}
             onDoubleClick={() => {
@@ -137,7 +202,9 @@ export function Tray({ open, setOpen, wm }: { open: string | null; setOpen: (id:
               wm.open(a.app);
             }}
           >
-            {text === null ? null : <Text style={{ fontWeight: "bold" }}>{text}</Text>}
+            {text === null ? null : (
+              <Text style={{ fontWeight: "bold" }}>{text}</Text>
+            )}
           </View>
         );
       })}
@@ -146,7 +213,15 @@ export function Tray({ open, setOpen, wm }: { open: string | null; setOpen: (id:
 }
 
 /** The open applet's flyout, at the bottom right over the taskbar (`bottom` is its height). */
-export function TrayFlyout({ open, close, bottom }: { open: string | null; close: () => void; bottom: number }) {
+export function TrayFlyout({
+  open,
+  close,
+  bottom,
+}: {
+  open: string | null;
+  close: () => void;
+  bottom: number;
+}) {
   const a = APPLETS.find((x) => x.id === open);
   if (a === undefined) return null;
   return (

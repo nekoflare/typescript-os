@@ -23,17 +23,27 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Angle } from '@/doom/core/angle';
-import { renderSeg } from './renderSeg';
-import type { RenderSegResolved, SolidWallDrawer, TwoSidedWallDrawer } from './renderSeg';
-import type { SegRenderModel } from './segRenderModel';
-import { buildStoreWallRangeSeg } from './segRenderModel';
-import type { StoreWallRangeFn } from './solidSegs';
-import { storeWallRange } from './storeWallRange';
-import type { StoredWallRange, StoreWallRangeTextures, StoreWallRangeView } from './storeWallRange';
+import type { Angle } from "@/doom/core/angle";
+import { renderSeg } from "./renderSeg";
+import type {
+  RenderSegResolved,
+  SolidWallDrawer,
+  TwoSidedWallDrawer,
+} from "./renderSeg";
+import type { SegRenderModel } from "./segRenderModel";
+import { buildStoreWallRangeSeg } from "./segRenderModel";
+import type { StoreWallRangeFn } from "./solidSegs";
+import { storeWallRange } from "./storeWallRange";
+import type {
+  StoredWallRange,
+  StoreWallRangeTextures,
+  StoreWallRangeView,
+} from "./storeWallRange";
 
 /** Maps a derived {@link StoredWallRange} to the resolved render deps. */
-export type ResolveRenderSegDeps = (stored: StoredWallRange) => RenderSegResolved;
+export type ResolveRenderSegDeps = (
+  stored: StoredWallRange,
+) => RenderSegResolved;
 
 /** Optional DI hooks (default to the committed pipeline). */
 export interface WallStoreHooks {
@@ -67,7 +77,11 @@ export function makeWallStore(
   const dispatch = hooks.renderSegFn ?? renderSeg;
 
   return (first: number, last: number): void => {
-    const stored = store(buildStoreWallRangeSeg(model, first, last, rwAngle1), view, textures);
+    const stored = store(
+      buildStoreWallRangeSeg(model, first, last, rwAngle1),
+      view,
+      textures,
+    );
     dispatch(stored, resolve(stored), drawSolid, drawTwoSided);
   };
 }

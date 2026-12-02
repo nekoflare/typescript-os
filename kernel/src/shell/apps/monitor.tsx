@@ -13,16 +13,47 @@ import { Button, Heading, Row, bytes } from "@/shell/ui";
 const SAMPLES = 40;
 
 /** Bars, newest on the right, scaled to the largest. */
-function Chart({ values, color, height, scale }: { values: number[]; color: number; height: number; scale?: number }) {
+function Chart({
+  values,
+  color,
+  height,
+  scale,
+}: {
+  values: number[];
+  color: number;
+  height: number;
+  scale?: number;
+}) {
   const C = useColors();
   const max = scale ?? Math.max(1, ...values);
   const classic = useClassic();
   const pad = SAMPLES - values.length;
   return (
-    <View style={{ flexDirection: "row", alignItems: "end", gap: 2, height, backgroundColor: C.crust, padding: 4, ...(classic ? { bevel: "sunken" as const } : { borderRadius: 6 }) }}>
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "end",
+        gap: 2,
+        height,
+        backgroundColor: C.crust,
+        padding: 4,
+        ...(classic ? { bevel: "sunken" as const } : { borderRadius: 6 }),
+      }}
+    >
       {Array.from({ length: SAMPLES }, (_, i) => {
         const v = i < pad ? 0 : values[i - pad];
-        return <View key={i} style={{ width: 7, height: `${(v / max) * 100}%`, minHeight: 1, backgroundColor: i < pad ? C.surface0 : color, borderRadius: 2 }} />;
+        return (
+          <View
+            key={i}
+            style={{
+              width: 7,
+              height: `${(v / max) * 100}%`,
+              minHeight: 1,
+              backgroundColor: i < pad ? C.surface0 : color,
+              borderRadius: 2,
+            }}
+          />
+        );
       })}
     </View>
   );
@@ -33,7 +64,9 @@ export function Monitor(_props: AppProps) {
   const { theme } = useTheme();
   const classic = theme.look === "classic";
   // Bars on a black well: bright ones in the classic look.
-  const bars = classic ? { cpu: 0x00ff00, heap: 0x00ffff, frame: 0xffff00 } : { cpu: C.green, heap: theme.accent, frame: C.peach };
+  const bars = classic
+    ? { cpu: 0x00ff00, heap: 0x00ffff, frame: 0xffff00 }
+    : { cpu: C.green, heap: theme.accent, frame: C.peach };
   const [heap, setHeap] = useState<number[]>([]);
   const [busy, setBusy] = useState<number[]>([]);
   const [, setTick] = useState(0);
@@ -44,7 +77,10 @@ export function Monitor(_props: AppProps) {
       const now = { at: performance.now(), idle: idleTime() };
       const span = now.at - last.at;
       // Computed here: React runs the updater later, after `last` has moved on.
-      const load = Math.max(0, Math.min(100, 100 - ((now.idle - last.idle) / span) * 100));
+      const load = Math.max(
+        0,
+        Math.min(100, 100 - ((now.idle - last.idle) / span) * 100),
+      );
       if (span > 0) setBusy((b) => [...b.slice(-(SAMPLES - 1)), load]);
       last = now;
       setHeap((h) => [...h.slice(-(SAMPLES - 1)), gcStats().inUse]);
@@ -57,7 +93,9 @@ export function Monitor(_props: AppProps) {
   const g = gcStats();
   const m = machineInfo();
   const times = renderStats.times;
-  const avg = times.length ? times.reduce((a, b) => a + b, 0) / times.length : 0;
+  const avg = times.length
+    ? times.reduce((a, b) => a + b, 0) / times.length
+    : 0;
   return (
     <View style={{ flexGrow: 1, padding: 14, gap: 6 }}>
       <Heading>Machine</Heading>
@@ -65,7 +103,9 @@ export function Monitor(_props: AppProps) {
       <Row label="Memory">{`${bytes(m.memory)} usable`}</Row>
       <Row label="Uptime">{formatDuration(performance.now())}</Row>
       <Row label="CPU load">
-        {busy.length ? `${Math.round(busy[busy.length - 1])}% busy, halted the rest (waiting for interrupts)` : "measuring..."}
+        {busy.length
+          ? `${Math.round(busy[busy.length - 1])}% busy, halted the rest (waiting for interrupts)`
+          : "measuring..."}
       </Row>
       <Chart values={busy} color={bars.cpu} height={46} scale={100} />
       <View style={{ height: 4 }} />

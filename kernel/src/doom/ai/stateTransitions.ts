@@ -70,12 +70,12 @@
  * ```
  */
 
-import type { DoomRandom } from '@/doom/core/rng';
+import type { DoomRandom } from "@/doom/core/rng";
 
-import type { GameMode } from '@/doom/bootstrap/gameMode';
+import type { GameMode } from "@/doom/bootstrap/gameMode";
 
-import type { Mobj } from '@/doom/world/mobj';
-import { MF_SOLID, MobjType, STATES, StateNum } from '@/doom/world/mobj';
+import type { Mobj } from "@/doom/world/mobj";
+import { MF_SOLID, MobjType, STATES, StateNum } from "@/doom/world/mobj";
 
 // ── Sound IDs (sounds.h sfxenum_t indices) ──────────────────────────
 
@@ -125,7 +125,11 @@ export type StartSoundFunction = (origin: Mobj | null, sfxId: number) => void;
  * been damaged carries `target == NULL` and forwards that null straight
  * through to P_DamageMobj.
  */
-export type RadiusAttackCallback = (spot: Mobj, source: Mobj | null, damage: number) => void;
+export type RadiusAttackCallback = (
+  spot: Mobj,
+  source: Mobj | null,
+  damage: number,
+) => void;
 
 // ── Context ─────────────────────────────────────────────────────────
 
@@ -199,7 +203,11 @@ export function aScream(actor: Mobj): void {
   if (deathsound === 0) return;
 
   let sound: number;
-  if (deathsound === SFX_PODTH1 || deathsound === SFX_PODTH2 || deathsound === SFX_PODTH3) {
+  if (
+    deathsound === SFX_PODTH1 ||
+    deathsound === SFX_PODTH2 ||
+    deathsound === SFX_PODTH3
+  ) {
     sound = SFX_PODTH1 + (context.rng.pRandom() % 3);
   } else if (deathsound === SFX_BGDTH1 || deathsound === SFX_BGDTH2) {
     sound = SFX_BGDTH1 + (context.rng.pRandom() % 2);
@@ -245,7 +253,10 @@ export function aXScream(actor: Mobj): void {
 export function aPlayerScream(mo: Mobj): void {
   if (!context) return;
   let sound = SFX_PLDETH;
-  if (context.gameMode() === 'commercial' && mo.health < PLAYER_SCREAM_GIB_HEALTH) {
+  if (
+    context.gameMode() === "commercial" &&
+    mo.health < PLAYER_SCREAM_GIB_HEALTH
+  ) {
     sound = SFX_PDIEHI;
   }
   if (context.startSound) {

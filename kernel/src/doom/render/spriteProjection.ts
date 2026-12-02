@@ -107,14 +107,14 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import { ANG90, ANG180, ANG270, angleWrap } from '@/doom/core/angle';
-import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
-import { slopeDiv, tantoangle } from '@/doom/core/trig';
+import type { Angle } from "@/doom/core/angle";
+import { ANG90, ANG180, ANG270, angleWrap } from "@/doom/core/angle";
+import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from "@/doom/core/fixed";
+import { slopeDiv, tantoangle } from "@/doom/core/trig";
 
-import { LIGHTSCALESHIFT, MAXLIGHTSCALE } from './projection';
+import { LIGHTSCALESHIFT, MAXLIGHTSCALE } from "./projection";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * r_things.c `MINZ` — minimum view-space depth (`tz`) before a sprite
@@ -460,7 +460,11 @@ function pointToAngleFromView(dx: number, dy: number): Angle {
  * if (vis !== null) drawMaskedColumns(vis, ...);
  * ```
  */
-export function projectSprite(thing: ProjectableThing, ctx: SpriteProjectionContext, pool: VisSpritePool): VisSprite | null {
+export function projectSprite(
+  thing: ProjectableThing,
+  ctx: SpriteProjectionContext,
+  pool: VisSpritePool,
+): VisSprite | null {
   const trX = (thing.x - ctx.viewX) | 0;
   const trY = (thing.y - ctx.viewY) | 0;
 

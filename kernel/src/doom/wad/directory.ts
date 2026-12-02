@@ -15,9 +15,9 @@
  * ```
  */
 
-import type { WadHeader } from './header';
+import type { WadHeader } from "./header";
 
-import { ascii, freeze, readI32 } from '@/doom/jsos';
+import { ascii, freeze, readI32 } from "@/doom/jsos";
 
 /** A single lump entry from the WAD directory. */
 export interface DirectoryEntry {
@@ -40,18 +40,28 @@ export const DIRECTORY_ENTRY_SIZE = 16;
  * @returns Frozen array of directory entries in file order.
  * @throws {RangeError} If the buffer is too short to contain the full directory.
  */
-export function parseWadDirectory(buffer: Uint8Array, header: WadHeader): readonly DirectoryEntry[] {
+export function parseWadDirectory(
+  buffer: Uint8Array,
+  header: WadHeader,
+): readonly DirectoryEntry[] {
   if (header.lumpCount < 0) {
-    throw new RangeError(`WAD directory lump count must be non-negative, got ${header.lumpCount}`);
+    throw new RangeError(
+      `WAD directory lump count must be non-negative, got ${header.lumpCount}`,
+    );
   }
 
   if (header.directoryOffset < 0) {
-    throw new RangeError(`WAD directory offset must be non-negative, got ${header.directoryOffset}`);
+    throw new RangeError(
+      `WAD directory offset must be non-negative, got ${header.directoryOffset}`,
+    );
   }
 
-  const requiredEnd = header.directoryOffset + header.lumpCount * DIRECTORY_ENTRY_SIZE;
+  const requiredEnd =
+    header.directoryOffset + header.lumpCount * DIRECTORY_ENTRY_SIZE;
   if (buffer.length < requiredEnd) {
-    throw new RangeError(`WAD directory requires ${requiredEnd} bytes, buffer is ${buffer.length}`);
+    throw new RangeError(
+      `WAD directory requires ${requiredEnd} bytes, buffer is ${buffer.length}`,
+    );
   }
 
   const entries: DirectoryEntry[] = new Array(header.lumpCount);
@@ -61,21 +71,27 @@ export function parseWadDirectory(buffer: Uint8Array, header: WadHeader): readon
     const size = readI32(buffer, base + 4);
 
     if (offset < 0) {
-      throw new RangeError(`WAD directory entry ${index} has negative lump offset ${offset}`);
+      throw new RangeError(
+        `WAD directory entry ${index} has negative lump offset ${offset}`,
+      );
     }
 
     if (size < 0) {
-      throw new RangeError(`WAD directory entry ${index} has negative lump size ${size}`);
+      throw new RangeError(
+        `WAD directory entry ${index} has negative lump size ${size}`,
+      );
     }
 
     if (offset + size > buffer.length) {
-      throw new RangeError(`WAD directory entry ${index} exceeds buffer bounds: offset=${offset}, size=${size}, buffer=${buffer.length}`);
+      throw new RangeError(
+        `WAD directory entry ${index} exceeds buffer bounds: offset=${offset}, size=${size}, buffer=${buffer.length}`,
+      );
     }
 
     entries[index] = {
       offset,
       size,
-      name: ascii(buffer, base + 8, base + 16).replace(/\0+$/, ''),
+      name: ascii(buffer, base + 8, base + 16).replace(/\0+$/, ""),
     };
   }
 

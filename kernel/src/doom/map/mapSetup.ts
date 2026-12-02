@@ -15,24 +15,39 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS } from '@/doom/core/fixed';
-import type { MapLumpBundle } from './mapBundle';
-import { parseVertexes, parseSectors, parseSidedefs, parseLinedefs, ML_TWOSIDED, BOXTOP, BOXBOTTOM, BOXLEFT, BOXRIGHT } from './lineSectorGeometry';
-import type { MapVertex, MapSector, MapSidedef, MapLinedef } from './lineSectorGeometry';
-import { parseSegs, parseSubsectors, parseNodes } from './bspStructs';
-import type { MapSeg, MapSubsector, MapNode } from './bspStructs';
-import { parseBlockmap, MAPBLOCKSHIFT } from './blockmap';
-import type { Blockmap } from './blockmap';
-import { parseReject } from './reject';
-import type { RejectMap } from './reject';
-import { parseThings } from './things';
-import type { MapThing } from './things';
-import { buildSubsectorSectorMap } from './subsectorQuery';
-import { createValidCount } from './blockmapIter';
-import type { ValidCount } from './blockmapIter';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS } from "@/doom/core/fixed";
+import type { MapLumpBundle } from "./mapBundle";
+import {
+  parseVertexes,
+  parseSectors,
+  parseSidedefs,
+  parseLinedefs,
+  ML_TWOSIDED,
+  BOXTOP,
+  BOXBOTTOM,
+  BOXLEFT,
+  BOXRIGHT,
+} from "./lineSectorGeometry";
+import type {
+  MapVertex,
+  MapSector,
+  MapSidedef,
+  MapLinedef,
+} from "./lineSectorGeometry";
+import { parseSegs, parseSubsectors, parseNodes } from "./bspStructs";
+import type { MapSeg, MapSubsector, MapNode } from "./bspStructs";
+import { parseBlockmap, MAPBLOCKSHIFT } from "./blockmap";
+import type { Blockmap } from "./blockmap";
+import { parseReject } from "./reject";
+import type { RejectMap } from "./reject";
+import { parseThings } from "./things";
+import type { MapThing } from "./things";
+import { buildSubsectorSectorMap } from "./subsectorQuery";
+import { createValidCount } from "./blockmapIter";
+import type { ValidCount } from "./blockmapIter";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -185,25 +200,36 @@ function groupLines(
     }
 
     // Sound origin = center of bounding box (C integer division)
-    const soundOriginX = (((bbox[BOXRIGHT]! + bbox[BOXLEFT]!) / 2) | 0) as Fixed;
-    const soundOriginY = (((bbox[BOXTOP]! + bbox[BOXBOTTOM]!) / 2) | 0) as Fixed;
+    const soundOriginX = (((bbox[BOXRIGHT]! + bbox[BOXLEFT]!) / 2) |
+      0) as Fixed;
+    const soundOriginY = (((bbox[BOXTOP]! + bbox[BOXBOTTOM]!) / 2) |
+      0) as Fixed;
 
     // Blockbox: expand by MAXRADIUS, shift to block coords, clamp
-    let blockTop = ((bbox[BOXTOP]! - blockmap.originY + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+    let blockTop =
+      ((bbox[BOXTOP]! - blockmap.originY + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
     if (blockTop >= blockmap.rows) blockTop = blockmap.rows - 1;
 
-    let blockBottom = ((bbox[BOXBOTTOM]! - blockmap.originY - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+    let blockBottom =
+      ((bbox[BOXBOTTOM]! - blockmap.originY - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
     if (blockBottom < 0) blockBottom = 0;
 
-    let blockRight = ((bbox[BOXRIGHT]! - blockmap.originX + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+    let blockRight =
+      ((bbox[BOXRIGHT]! - blockmap.originX + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
     if (blockRight >= blockmap.columns) blockRight = blockmap.columns - 1;
 
-    let blockLeft = ((bbox[BOXLEFT]! - blockmap.originX - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+    let blockLeft =
+      ((bbox[BOXLEFT]! - blockmap.originX - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
     if (blockLeft < 0) blockLeft = 0;
 
     sectorGroups[si] = freeze({
       lineIndices: freeze(lineIndices),
-      bbox: freeze([bbox[BOXTOP]!, bbox[BOXBOTTOM]!, bbox[BOXLEFT]!, bbox[BOXRIGHT]!] as const),
+      bbox: freeze([
+        bbox[BOXTOP]!,
+        bbox[BOXBOTTOM]!,
+        bbox[BOXLEFT]!,
+        bbox[BOXRIGHT]!,
+      ] as const),
       soundOriginX,
       soundOriginY,
       blockbox: freeze([blockTop, blockBottom, blockLeft, blockRight] as const),
@@ -265,8 +291,19 @@ export function setupLevel(bundle: MapLumpBundle): MapData {
   const segs = parseSegs(bundle.segs);
 
   // 9. GroupLines: subsector→sector map + per-sector/line derived data
-  const subsectorSectors = buildSubsectorSectorMap(subsectors, segs, linedefs, sidedefs);
-  const { lineSectors, sectorGroups } = groupLines(linedefs, sidedefs, vertexes, sectors.length, blockmap);
+  const subsectorSectors = buildSubsectorSectorMap(
+    subsectors,
+    segs,
+    linedefs,
+    sidedefs,
+  );
+  const { lineSectors, sectorGroups } = groupLines(
+    linedefs,
+    sidedefs,
+    vertexes,
+    sectors.length,
+    blockmap,
+  );
 
   // 10. Things
   const things = parseThings(bundle.things);

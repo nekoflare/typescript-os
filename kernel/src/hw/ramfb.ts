@@ -28,7 +28,8 @@ export function startRamfb(width: number, height: number): string | null {
   if (agent === null) return null;
   const at = askNow(agent, "ramfb", [width, height], 5000) as number | null;
   if (at === null) return null;
-  if (!fbAttach(at, width, height, width * 4)) return "ramfb: the screen is taken";
+  if (!fbAttach(at, width, height, width * 4))
+    return "ramfb: the screen is taken";
   screenAttached();
   return `ramfb: ${width}x${height} XRGB8888 at 0x${at.toString(16)}`;
 }

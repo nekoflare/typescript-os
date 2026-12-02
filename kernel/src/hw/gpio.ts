@@ -25,7 +25,8 @@ const waiting = new Map<number, Waiting[]>();
 /** A controller's driver: its pins are here from now on (and what waited for them is wired). */
 export function addGpioController(phandle: number, c: GpioController): void {
   controllers.set(phandle, c);
-  for (const w of waiting.get(phandle) ?? []) c.watch(w.pin, w.rising, w.onEdge);
+  for (const w of waiting.get(phandle) ?? [])
+    c.watch(w.pin, w.rising, w.onEdge);
   waiting.delete(phandle);
 }
 
@@ -34,7 +35,12 @@ export function removeGpioController(phandle: number): void {
 }
 
 /** Watches pin `pin` of the controller with this phandle, now or once its driver comes. */
-export function watchGpio(phandle: number, pin: number, rising: boolean, onEdge: () => void): void {
+export function watchGpio(
+  phandle: number,
+  pin: number,
+  rising: boolean,
+  onEdge: () => void,
+): void {
   const c = controllers.get(phandle);
   if (c !== undefined) return c.watch(pin, rising, onEdge);
   const list = waiting.get(phandle) ?? [];
@@ -66,7 +72,8 @@ export const gpioKeysDriver: Driver = {
       });
       keys.push(code === KEY_POWER ? `${label} (power)` : label);
     }
-    return keys.length ? { status: () => `${keys.join(", ")}; ${presses} presses` } : null;
+    return keys.length
+      ? { status: () => `${keys.join(", ")}; ${presses} presses` }
+      : null;
   },
 };
-

@@ -34,17 +34,19 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Visplane } from './renderLimits';
-import type { RenderSegResolved } from './renderSeg';
-import type { StoredWallRange } from './storeWallRange';
-import { checkPlane } from './visplanes';
-import type { VisplanePool } from './visplanes';
-import type { PreparedWallTexture } from './wallColumns';
+import type { Visplane } from "./renderLimits";
+import type { RenderSegResolved } from "./renderSeg";
+import type { StoredWallRange } from "./storeWallRange";
+import { checkPlane } from "./visplanes";
+import type { VisplanePool } from "./visplanes";
+import type { PreparedWallTexture } from "./wallColumns";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Texture number → prepared composite texture (`null` only if the catalog lacks it). */
-export type TextureResolver = (textureNumber: number) => PreparedWallTexture | null;
+export type TextureResolver = (
+  textureNumber: number,
+) => PreparedWallTexture | null;
 
 /** Per-subsector planes + masked column the store closure threads in. */
 export interface SubsectorRenderTargets {
@@ -77,7 +79,11 @@ export interface SubsectorRenderTargets {
  * const store = makeWallStore(model, rwAngle1, view, textures, resolve, drawSolid, drawTwoSided);
  * ```
  */
-export function makeResolveRenderSegDeps(scalelightRows: readonly (readonly Uint8Array[])[], texture: TextureResolver, targets: SubsectorRenderTargets): (stored: StoredWallRange) => RenderSegResolved {
+export function makeResolveRenderSegDeps(
+  scalelightRows: readonly (readonly Uint8Array[])[],
+  texture: TextureResolver,
+  targets: SubsectorRenderTargets,
+): (stored: StoredWallRange) => RenderSegResolved {
   // Vanilla r_segs.c globals `ceilingplane` / `floorplane`: set by
   // R_Subsector for this subsector, then grown/split by R_CheckPlane
   // across the subsector's segs. Closure-scoped (this closure is built
@@ -91,7 +97,9 @@ export function makeResolveRenderSegDeps(scalelightRows: readonly (readonly Uint
     if (stored.wallLightsIndex !== null) {
       const row = scalelightRows[stored.wallLightsIndex];
       if (row === undefined) {
-        throw new RangeError(`resolveRenderSegDeps: wallLightsIndex ${stored.wallLightsIndex} out of range 0..${scalelightRows.length - 1}`);
+        throw new RangeError(
+          `resolveRenderSegDeps: wallLightsIndex ${stored.wallLightsIndex} out of range 0..${scalelightRows.length - 1}`,
+        );
       }
       wallLights = row;
     } else if (targets.fixedColormapRow !== null) {
@@ -104,11 +112,13 @@ export function makeResolveRenderSegDeps(scalelightRows: readonly (readonly Uint
       // valid row (never read by R_RenderSegLoop for this seg).
       const row = scalelightRows[0];
       if (row === undefined) {
-        throw new RangeError('resolveRenderSegDeps: scalelightRows is empty');
+        throw new RangeError("resolveRenderSegDeps: scalelightRows is empty");
       }
       wallLights = row;
     } else {
-      throw new Error('resolveRenderSegDeps: segtextured seg has a null wallLightsIndex (fixed colormap active) but no fixedColormapRow was supplied');
+      throw new Error(
+        "resolveRenderSegDeps: segtextured seg has a null wallLightsIndex (fixed colormap active) but no fixedColormapRow was supplied",
+      );
     }
 
     // r_segs.c R_StoreWallRange — grow/split each marked floor/ceiling
@@ -119,16 +129,27 @@ export function makeResolveRenderSegDeps(scalelightRows: readonly (readonly Uint
     // Without this every visplane stays at its empty `minx>maxx`
     // sentinel and R_DrawPlanes skips it (no floor/ceiling drawn).
     if (stored.markCeiling && ceilingPlane !== null) {
-      ceilingPlane = checkPlane(targets.pool, ceilingPlane, stored.rwX, stored.rwStopX - 1);
+      ceilingPlane = checkPlane(
+        targets.pool,
+        ceilingPlane,
+        stored.rwX,
+        stored.rwStopX - 1,
+      );
     }
     if (stored.markFloor && floorPlane !== null) {
-      floorPlane = checkPlane(targets.pool, floorPlane, stored.rwX, stored.rwStopX - 1);
+      floorPlane = checkPlane(
+        targets.pool,
+        floorPlane,
+        stored.rwX,
+        stored.rwStopX - 1,
+      );
     }
 
     return freeze({
       midTexture: stored.midTexture !== 0 ? texture(stored.midTexture) : null,
       topTexture: stored.topTexture !== 0 ? texture(stored.topTexture) : null,
-      bottomTexture: stored.bottomTexture !== 0 ? texture(stored.bottomTexture) : null,
+      bottomTexture:
+        stored.bottomTexture !== 0 ? texture(stored.bottomTexture) : null,
       wallLights,
       ceilingPlane,
       floorPlane,

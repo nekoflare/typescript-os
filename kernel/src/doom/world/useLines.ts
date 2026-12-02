@@ -19,16 +19,21 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS, FRACUNIT, fixedMul } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine, FINEMASK } from '@/doom/core/trig';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS, FRACUNIT, fixedMul } from "@/doom/core/fixed";
+import {
+  ANGLETOFINESHIFT,
+  finecosine,
+  finesine,
+  FINEMASK,
+} from "@/doom/core/trig";
 
-import type { MapData } from '@/doom/map/mapSetup';
-import { pathTraverse, PT_ADDLINES } from '@/doom/map/intercepts';
-import type { Intercept, Divline } from '@/doom/map/intercepts';
+import type { MapData } from "@/doom/map/mapSetup";
+import { pathTraverse, PT_ADDLINES } from "@/doom/map/intercepts";
+import type { Intercept, Divline } from "@/doom/map/intercepts";
 
-import { lineOpening } from './checkPosition';
-import type { Mobj } from './mobj';
+import { lineOpening } from "./checkPosition";
+import type { Mobj } from "./mobj";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -53,7 +58,11 @@ const VANILLA_LINE_T_SIZE = 0x3e;
 // ── Types ────────────────────────────────────────────────────────────
 
 /** Callback to activate a special line (P_UseSpecialLine). */
-export type UseSpecialLineFunction = (linedefIndex: number, side: 0 | 1, thing: Mobj) => void;
+export type UseSpecialLineFunction = (
+  linedefIndex: number,
+  side: 0 | 1,
+  thing: Mobj,
+) => void;
 
 /** Callback for the "oof" sound when a use-press hits a wall. */
 export type NoWaySoundFunction = (thing: Mobj) => void;
@@ -92,7 +101,12 @@ export interface SpechitOverrunState {
  * This reproduces the overflow for demo compatibility with WADs
  * that depend on the memory corruption.
  */
-export function spechitOverrun(lineIndex: number, numspechit: number, state: SpechitOverrunState, baseAddress: number = DEFAULT_SPECHIT_MAGIC): void {
+export function spechitOverrun(
+  lineIndex: number,
+  numspechit: number,
+  state: SpechitOverrunState,
+  baseAddress: number = DEFAULT_SPECHIT_MAGIC,
+): void {
   const addr = (baseAddress + lineIndex * VANILLA_LINE_T_SIZE) | 0;
 
   switch (numspechit) {
@@ -124,7 +138,12 @@ export function spechitOverrun(lineIndex: number, numspechit: number, state: Spe
  * Determine which side of a linedef a point falls on.
  * Uses >> FRACBITS precision (not >> 8 like R_PointOnSide).
  */
-function pointOnLineSide(x: Fixed, y: Fixed, linedefIndex: number, mapData: MapData): 0 | 1 {
+function pointOnLineSide(
+  x: Fixed,
+  y: Fixed,
+  linedefIndex: number,
+  mapData: MapData,
+): 0 | 1 {
   const linedef = mapData.linedefs[linedefIndex]!;
   const v1 = mapData.vertexes[linedef.v1]!;
 
@@ -166,7 +185,11 @@ function pointOnLineSide(x: Fixed, y: Fixed, linedefIndex: number, mapData: MapD
  *    - Non-special line with opening → continue.
  *    - Special line → determine side, useSpecialLine, stop.
  */
-export function useLines(thing: Mobj, mapData: MapData, callbacks?: UseLineCallbacks): void {
+export function useLines(
+  thing: Mobj,
+  mapData: MapData,
+  callbacks?: UseLineCallbacks,
+): void {
   const angle = (thing.angle >>> ANGLETOFINESHIFT) & FINEMASK;
 
   const x1 = thing.x;
@@ -174,29 +197,40 @@ export function useLines(thing: Mobj, mapData: MapData, callbacks?: UseLineCallb
   const x2 = (x1 + (USERANGE >> FRACBITS) * finecosine[angle]!) | 0;
   const y2 = (y1 + (USERANGE >> FRACBITS) * finesine[angle]!) | 0;
 
-  pathTraverse(x1, y1, x2, y2, PT_ADDLINES, mapData.blockmap, mapData.linedefs, mapData.vertexes, mapData.validCount, (intercept: Intercept, _trace: Divline): boolean => {
-    if (!intercept.isLine) {
-      return true;
-    }
-
-    const linedefIndex = intercept.lineIndex;
-    const linedef = mapData.linedefs[linedefIndex]!;
-
-    if (linedef.special === 0) {
-      const opening = lineOpening(linedefIndex, mapData);
-      if (opening.openrange <= 0) {
-        callbacks?.noWaySound?.(thing);
-        return false;
+  pathTraverse(
+    x1,
+    y1,
+    x2,
+    y2,
+    PT_ADDLINES,
+    mapData.blockmap,
+    mapData.linedefs,
+    mapData.vertexes,
+    mapData.validCount,
+    (intercept: Intercept, _trace: Divline): boolean => {
+      if (!intercept.isLine) {
+        return true;
       }
-      return true;
-    }
 
-    let side: 0 | 1 = 0;
-    if (pointOnLineSide(thing.x, thing.y, linedefIndex, mapData) === 1) {
-      side = 1;
-    }
+      const linedefIndex = intercept.lineIndex;
+      const linedef = mapData.linedefs[linedefIndex]!;
 
-    callbacks?.useSpecialLine?.(linedefIndex, side, thing);
-    return false;
-  });
+      if (linedef.special === 0) {
+        const opening = lineOpening(linedefIndex, mapData);
+        if (opening.openrange <= 0) {
+          callbacks?.noWaySound?.(thing);
+          return false;
+        }
+        return true;
+      }
+
+      let side: 0 | 1 = 0;
+      if (pointOnLineSide(thing.x, thing.y, linedefIndex, mapData) === 1) {
+        side = 1;
+      }
+
+      callbacks?.useSpecialLine?.(linedefIndex, side, thing);
+      return false;
+    },
+  );
 }

@@ -8,15 +8,19 @@ import { isMaster, ttyOf } from "./tty";
 import type { Ptys, Tty } from "./tty";
 import { O_NONBLOCK, O_RDWR, bytesOf } from "./vfs";
 
-const tty = (t: Thread, fd: number): Tty => ttyOf(fileOf(t, fd)) ?? fail(ENOTTY);
+const tty = (t: Thread, fd: number): Tty =>
+  ttyOf(fileOf(t, fd)) ?? fail(ENOTTY);
 /** The caller's controlling terminal, or a master. */
 const own = (t: Thread, fd: number): Tty => {
   const x = tty(t, fd);
   return isMaster(fileOf(t, fd)) || t.proc.session.tty === x ? x : fail(ENOTTY);
 };
-const foreground = (t: Thread, fd: number): number => own(t, fd).foreground || 0x7fffffff;
-const sessionOf = (t: Thread, fd: number): number => own(t, fd).session?.id ?? fail(ENOTTY);
-const setSize = (t: Thread, fd: number, b: Uint8Array): void => tty(t, fd).resize(WINSIZE.get(b, "ws_row"), WINSIZE.get(b, "ws_col"));
+const foreground = (t: Thread, fd: number): number =>
+  own(t, fd).foreground || 0x7fffffff;
+const sessionOf = (t: Thread, fd: number): number =>
+  own(t, fd).session?.id ?? fail(ENOTTY);
+const setSize = (t: Thread, fd: number, b: Uint8Array): void =>
+  tty(t, fd).resize(WINSIZE.get(b, "ws_row"), WINSIZE.get(b, "ws_col"));
 const size = (t: Thread, fd: number): Uint8Array => {
   const x = tty(t, fd);
   return WINSIZE.encode({ ws_row: x.rows, ws_col: x.cols });
@@ -31,7 +35,12 @@ function leave(t: Thread): void {
 }
 
 /** What terminals are asked by ioctl: whether it's that. */
-export function terminalControl(t: Thread, fd: number, request: number, data: Uint8Array): boolean {
+export function terminalControl(
+  t: Thread,
+  fd: number,
+  request: number,
+  data: Uint8Array,
+): boolean {
   const d = new DataView(data.buffer);
   switch (request) {
     case TTY.TIOCGWINSZ:
@@ -70,8 +79,14 @@ export function terminalCalls(k: Kernel, ptys: Ptys): void {
     if (!isMaster(fileOf(t, fd))) x.background(t, SIG.TTOU);
     return x;
   };
-  const master = (t: Thread, fd: number): Tty => (isMaster(fileOf(t, fd)) ? tty(t, fd) : fail(ENOTTY));
-  const putName = (t: Thread, name: string, addr: number, room: number): number => {
+  const master = (t: Thread, fd: number): Tty =>
+    isMaster(fileOf(t, fd)) ? tty(t, fd) : fail(ENOTTY);
+  const putName = (
+    t: Thread,
+    name: string,
+    addr: number,
+    room: number,
+  ): number => {
     if (name.length + 1 > room) fail(ERANGE);
     t.writeBytes(addr, bytesOf(`${name}\0`));
     return 0;
@@ -83,7 +98,8 @@ export function terminalCalls(k: Kernel, ptys: Ptys): void {
     },
     tcsetattr: (t, c) => {
       const when = int(c, 1);
-      if (when !== TC.TCSANOW && when !== TC.TCSADRAIN && when !== TC.TCSAFLUSH) fail(EINVAL);
+      if (when !== TC.TCSANOW && when !== TC.TCSADRAIN && when !== TC.TCSAFLUSH)
+        fail(EINVAL);
       const x = changing(t, int(c, 0));
       const b = t.readBytes(ulong(c, 2), TERMIOS.size);
       if (when !== TC.TCSANOW) x.drain(t);
@@ -125,9 +141,14 @@ export function terminalCalls(k: Kernel, ptys: Ptys): void {
     posix_openpt: (t, c) => {
       const flags = int(c, 0);
       if ((flags & 3) !== O_RDWR) fail(EINVAL);
-      return newFd(t, ptys.openMaster(t, O_RDWR | (flags & O_NONBLOCK)), fdFlags(flags));
+      return newFd(
+        t,
+        ptys.openMaster(t, O_RDWR | (flags & O_NONBLOCK)),
+        fdFlags(flags),
+      );
     },
-    ptsname: (t, c) => putName(t, master(t, int(c, 0)).path, ulong(c, 1), ulong(c, 2)),
+    ptsname: (t, c) =>
+      putName(t, master(t, int(c, 0)).path, ulong(c, 1), ulong(c, 2)),
     unlockpt: (t, c) => {
       master(t, int(c, 0)).locked = false;
       return 0;

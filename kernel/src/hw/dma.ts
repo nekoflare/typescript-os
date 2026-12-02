@@ -27,7 +27,11 @@ export class DmaBuffer {
     readonly phys: number,
   ) {
     this.u8 = bytes;
-    this.u32 = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length >>> 2);
+    this.u32 = new Uint32Array(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.length >>> 2,
+    );
   }
 
   get size(): number {
@@ -36,8 +40,12 @@ export class DmaBuffer {
 
   /** [off, off + length) of it, as a buffer of its own (off a multiple of 4). */
   slice(off: number, length: number): DmaBuffer {
-    if (off < 0 || (off & 3) !== 0 || off + length > this.u8.length) throw new RangeError(`DMA slice ${off}+${length} of ${this.u8.length}`);
-    return new DmaBuffer(new Uint8Array(this.u8.buffer, this.u8.byteOffset + off, length), this.phys + off);
+    if (off < 0 || (off & 3) !== 0 || off + length > this.u8.length)
+      throw new RangeError(`DMA slice ${off}+${length} of ${this.u8.length}`);
+    return new DmaBuffer(
+      new Uint8Array(this.u8.buffer, this.u8.byteOffset + off, length),
+      this.phys + off,
+    );
   }
 
   /** 32-bit words at byte offsets (multiples of 4), little-endian. */
@@ -68,8 +76,15 @@ export class DmaBuffer {
  * driver's agent's ring for the layer above it, in agent 0). Throws if
  * there's none.
  */
-export function dmaPages(bytes: number, below4G = false, shared = false): DmaBuffer {
-  const fail = (): Error => new Error(`out of DMA memory (${bytes} bytes${below4G ? " below 4 GiB" : ""})`);
+export function dmaPages(
+  bytes: number,
+  below4G = false,
+  shared = false,
+): DmaBuffer {
+  const fail = (): Error =>
+    new Error(
+      `out of DMA memory (${bytes} bytes${below4G ? " below 4 GiB" : ""})`,
+    );
   if (shared) {
     const m = dmaAlloc(bytes, below4G, true);
     if (m === undefined) throw fail();
@@ -91,7 +106,11 @@ let pageBelow4G = false;
  * doesn't cross a page boundary (so no 64 KiB one either, which xHCI and
  * EHCI forbid); a bigger one gets pages of its own.
  */
-export function dmaChunk(bytes: number, align = 64, below4G = false): DmaBuffer {
+export function dmaChunk(
+  bytes: number,
+  align = 64,
+  below4G = false,
+): DmaBuffer {
   if (bytes > PAGE) return dmaPages(bytes, below4G);
   let off = (used + align - 1) & ~(align - 1);
   // Below 4 GiB pieces may come from any page that is; others from any.

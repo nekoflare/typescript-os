@@ -65,35 +65,54 @@
  * ```
  */
 
-import type { DoomRandom } from '@/doom/core/rng';
-import { FRACUNIT } from '@/doom/core/fixed';
+import type { DoomRandom } from "@/doom/core/rng";
+import { FRACUNIT } from "@/doom/core/fixed";
 
-import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
-import type { MapData } from '@/doom/map/mapSetup';
+import { ML_TWOSIDED } from "@/doom/map/lineSectorGeometry";
+import type { MapData } from "@/doom/map/mapSetup";
 
-import type { Player } from '@/doom/player/playerSpawn';
+import type { Player } from "@/doom/player/playerSpawn";
 
-import type { BlockThingsGrid } from '@/doom/world/checkPosition';
-import { Mobj } from '@/doom/world/mobj';
-import { changeSector } from '@/doom/world/sectorChange';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import { evTeleport } from '@/doom/world/teleport';
+import type { BlockThingsGrid } from "@/doom/world/checkPosition";
+import { Mobj } from "@/doom/world/mobj";
+import { changeSector } from "@/doom/world/sectorChange";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import { evTeleport } from "@/doom/world/teleport";
 
-import { ActiveCeilings, evCeilingCrushStop, evDoCeiling } from './ceilings';
-import type { CeilingType } from './ceilings';
-import { PlaneMoveResult, evDoDoor, evDoLockedDoor, evVerticalDoor } from './doors';
-import type { DoorCallbacks, DoorSector, VerticalDoorType } from './doors';
-import { evDoFloor } from './floors';
-import type { FloorType } from './floors';
-import type { LineTriggerCallbacks, LineTriggerLine, LineTriggerThing } from './lineTriggers';
-import { ActivePlats, evDoPlat, evStopPlat } from './platforms';
-import type { PlatType } from './platforms';
-import { evBuildStairs, evDoDonut } from './stairsDonut';
-import type { StairType, StairsDonutLinedef, StairsDonutSector } from './stairsDonut';
-import type { MutableMapSector } from './lightsLevel';
-import { changeSwitchTexture, createButtonList, initSwitchList, switchEpisodeForGameMode, updateButtons } from './switches';
-import type { Button, SwitchList, SwitchSide } from './switches';
-import type { GameMode } from '@/doom/bootstrap/gameMode';
+import { ActiveCeilings, evCeilingCrushStop, evDoCeiling } from "./ceilings";
+import type { CeilingType } from "./ceilings";
+import {
+  PlaneMoveResult,
+  evDoDoor,
+  evDoLockedDoor,
+  evVerticalDoor,
+} from "./doors";
+import type { DoorCallbacks, DoorSector, VerticalDoorType } from "./doors";
+import { evDoFloor } from "./floors";
+import type { FloorType } from "./floors";
+import type {
+  LineTriggerCallbacks,
+  LineTriggerLine,
+  LineTriggerThing,
+} from "./lineTriggers";
+import { ActivePlats, evDoPlat, evStopPlat } from "./platforms";
+import type { PlatType } from "./platforms";
+import { evBuildStairs, evDoDonut } from "./stairsDonut";
+import type {
+  StairType,
+  StairsDonutLinedef,
+  StairsDonutSector,
+} from "./stairsDonut";
+import type { MutableMapSector } from "./lightsLevel";
+import {
+  changeSwitchTexture,
+  createButtonList,
+  initSwitchList,
+  switchEpisodeForGameMode,
+  updateButtons,
+} from "./switches";
+import type { Button, SwitchList, SwitchSide } from "./switches";
+import type { GameMode } from "@/doom/bootstrap/gameMode";
 
 const INT_MAX = 0x7fffffff;
 
@@ -122,7 +141,7 @@ export interface SpecialsLinedef extends StairsDonutLinedef {
 class SpecialsSectorView implements SpecialsSector {
   lines: SpecialsLinedef[] = [];
   /** vanilla `sector->specialdata` (door/floor/plat/ceiling thinker pointer). */
-  specialdata: SpecialsSector['specialdata'] = null;
+  specialdata: SpecialsSector["specialdata"] = null;
 
   constructor(private readonly backing: MutableMapSector) {}
 
@@ -229,7 +248,11 @@ export interface SwitchSoundOrigin {
  */
 export interface SpecialsSoundBridge {
   /** `S_StartSound(&sec->soundorg, sfx)` — positional, spatialized. */
-  startSectorSound(soundOriginX: number, soundOriginY: number, sfx: number): void;
+  startSectorSound(
+    soundOriginX: number,
+    soundOriginY: number,
+    sfx: number,
+  ): void;
   /** `S_StartSound(NULL, sfx)` — anonymous (locked-door `sfx_oof`). */
   startPlayerSound(sfx: number): void;
 }
@@ -290,7 +313,10 @@ export interface SpecialsModel {
  * from `sec`.  NULL unless the line is `ML_TWOSIDED` — vanilla parity
  * means the flag is the only gate, even if a back sidedef exists.
  */
-function getNextSector(line: SpecialsLinedef, sec: SpecialsSector): SpecialsSector | null {
+function getNextSector(
+  line: SpecialsLinedef,
+  sec: SpecialsSector,
+): SpecialsSector | null {
   if ((line.flags & ML_TWOSIDED) === 0) return null;
   if (line.frontSector === sec) return line.backSector;
   return line.frontSector;
@@ -326,7 +352,10 @@ function findHighestFloorSurrounding(sec: SpecialsSector): number {
  * reproduced (no map on the C1 target hits it) but the
  * collect-then-min order is preserved.
  */
-function findNextHighestFloor(sec: SpecialsSector, currentheight: number): number {
+function findNextHighestFloor(
+  sec: SpecialsSector,
+  currentheight: number,
+): number {
   let min = 0;
   let found = false;
   for (const line of sec.lines) {
@@ -369,7 +398,10 @@ function findHighestCeilingSurrounding(sec: SpecialsSector): number {
  * `lowerAndChange`'s pic/special source (p_floor.c walks
  * `sec->lines[]` in declaration order, takes the first match).
  */
-function findAdjacentSectorAtFloorHeight(sec: SpecialsSector, height: number): { readonly floorpic: number; readonly special: number } | null {
+function findAdjacentSectorAtFloorHeight(
+  sec: SpecialsSector,
+  height: number,
+): { readonly floorpic: number; readonly special: number } | null {
   for (const line of sec.lines) {
     const other = getNextSector(line, sec);
     if (other === null) continue;
@@ -398,10 +430,33 @@ function makeMovePlane(
   rng: DoomRandom,
   thinkerList: ThinkerList,
   getLevelTime: () => number,
-): (sector: SpecialsSector, speed: number, dest: number, crush: boolean, floorOrCeiling: 0 | 1, direction: -1 | 1) => PlaneMoveResult {
-  const pChangeSector = (sector: SpecialsSector, crush: boolean): boolean => changeSector(sectorIndexOf(sector), crush, getLevelTime(), mapData, blocklinks, rng, thinkerList);
+): (
+  sector: SpecialsSector,
+  speed: number,
+  dest: number,
+  crush: boolean,
+  floorOrCeiling: 0 | 1,
+  direction: -1 | 1,
+) => PlaneMoveResult {
+  const pChangeSector = (sector: SpecialsSector, crush: boolean): boolean =>
+    changeSector(
+      sectorIndexOf(sector),
+      crush,
+      getLevelTime(),
+      mapData,
+      blocklinks,
+      rng,
+      thinkerList,
+    );
 
-  return (sector: SpecialsSector, speed: number, dest: number, crush: boolean, floorOrCeiling: 0 | 1, direction: -1 | 1): PlaneMoveResult => {
+  return (
+    sector: SpecialsSector,
+    speed: number,
+    dest: number,
+    crush: boolean,
+    floorOrCeiling: 0 | 1,
+    direction: -1 | 1,
+  ): PlaneMoveResult => {
     let flag: boolean;
     let lastpos: number;
 
@@ -516,7 +571,17 @@ function makeMovePlane(
  * `startPlayerSound?` / switch `startSound` hook is non-fatal when
  * unwired, so the movers behave bit-for-bit but stay silent.
  */
-export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapSector[], thinkerList: ThinkerList, rng: DoomRandom, blocklinks: BlockThingsGrid, getLevelTime: () => number, getPlayer: () => Player, gameMode: GameMode, sound: SpecialsSoundBridge | null = null): SpecialsModel {
+export function buildSpecialsModel(
+  mapData: MapData,
+  mutableSectors: MutableMapSector[],
+  thinkerList: ThinkerList,
+  rng: DoomRandom,
+  blocklinks: BlockThingsGrid,
+  getLevelTime: () => number,
+  getPlayer: () => Player,
+  gameMode: GameMode,
+  sound: SpecialsSoundBridge | null = null,
+): SpecialsModel {
   const views = mutableSectors.map((sector) => new SpecialsSectorView(sector));
 
   const sectorIndexByView = new Map<SpecialsSector, number>();
@@ -557,12 +622,22 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
   // Seed each sector's runtime floorpic from its parsed flat name so
   // donut / lowerAndChange / raise24AndChange copy meaningful values.
   for (let sectorIndex = 0; sectorIndex < views.length; sectorIndex += 1) {
-    views[sectorIndex]!.floorpic = idForName(mutableSectors[sectorIndex]!.floorpic);
+    views[sectorIndex]!.floorpic = idForName(
+      mutableSectors[sectorIndex]!.floorpic,
+    );
   }
 
-  const sectorIndexOf = (sector: SpecialsSector): number => sectorIndexByView.get(sector)!;
+  const sectorIndexOf = (sector: SpecialsSector): number =>
+    sectorIndexByView.get(sector)!;
 
-  const movePlane = makeMovePlane(sectorIndexOf, mapData, blocklinks, rng, thinkerList, getLevelTime);
+  const movePlane = makeMovePlane(
+    sectorIndexOf,
+    mapData,
+    blocklinks,
+    rng,
+    thinkerList,
+    getLevelTime,
+  );
 
   // S_StartSound(&sec->soundorg, sfx): resolve the mover's sector to
   // its P_GroupLines bbox-centre soundorg (mapData.sectorGroups[i])
@@ -578,7 +653,10 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
           sound.startSectorSound(group.soundOriginX, group.soundOriginY, sfx);
         };
   // S_StartSound(NULL, sfx_oof): the anonymous locked-door denial bump.
-  const startPlayerSound = sound === null ? undefined : (sfx: number): void => sound.startPlayerSound(sfx);
+  const startPlayerSound =
+    sound === null
+      ? undefined
+      : (sfx: number): void => sound.startPlayerSound(sfx);
 
   // Shared side-effect bridge for every door/floor/plat/ceiling/stairs
   // helper. T_MovePlane + the five neighbor lookups are level-bound;
@@ -608,7 +686,10 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
   const plats = new ActivePlats();
   const ceilings = new ActiveCeilings();
 
-  const switchList: SwitchList = initSwitchList(switchEpisodeForGameMode(gameMode), idForName);
+  const switchList: SwitchList = initSwitchList(
+    switchEpisodeForGameMode(gameMode),
+    idForName,
+  );
   const buttons: Button[] = createButtonList();
   // p_switch.c `S_StartSound(buttonlist->soundorg, sound)` /
   // updateButtons `S_StartSound(slot.soundorg, sfx_swtchn)`.  The
@@ -652,8 +733,13 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
   // Persistent per-linedef runtime trigger line (one-shot special
   // clears must survive across activations, exactly as vanilla mutates
   // `line->special` in place; the parsed linedef is frozen).
-  const triggerLines = new Array<RuntimeTriggerLine | undefined>(mapData.linedefs.length);
-  const triggerLineFor = (linedefIndex: number, thing: Mobj): RuntimeTriggerLine => {
+  const triggerLines = new Array<RuntimeTriggerLine | undefined>(
+    mapData.linedefs.length,
+  );
+  const triggerLineFor = (
+    linedefIndex: number,
+    thing: Mobj,
+  ): RuntimeTriggerLine => {
     let line = triggerLines[linedefIndex];
     const linedef = mapData.linedefs[linedefIndex]!;
     const lineSectors = mapData.lineSectors[linedefIndex]!;
@@ -664,7 +750,10 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
       const frontSector = views[lineSectors.frontsector]!;
       // EV_VerticalDoor moves the manual-door BACK sector (the sidedef
       // faces into the moving sector); -1 back ⇒ no door (left undefined).
-      const backSector = lineSectors.backsector === -1 ? undefined : views[lineSectors.backsector]!;
+      const backSector =
+        lineSectors.backsector === -1
+          ? undefined
+          : views[lineSectors.backsector]!;
       // Vanilla `P_StartButton` stores `&line->frontsector->soundorg`
       // on the button slot and `P_ChangeSwitchTexture` plays the press
       // sfx there. Resolve the front sector's P_GroupLines soundorg
@@ -678,7 +767,10 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
         frontSpecial: mutableSectors[lineSectors.frontsector]!.special,
         __doorSector: backSector,
         __switchSide: sideViews[linedef.sidenum0]!,
-        __switchSoundOrigin: { x: frontGroup.soundOriginX, y: frontGroup.soundOriginY },
+        __switchSoundOrigin: {
+          x: frontGroup.soundOriginX,
+          y: frontGroup.soundOriginY,
+        },
       };
       triggerLines[linedefIndex] = line;
     }
@@ -688,7 +780,8 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
 
   const isLineArmed = (linedefIndex: number): boolean => {
     const line = triggerLines[linedefIndex];
-    if (line === undefined) return mapData.linedefs[linedefIndex]!.special !== 0;
+    if (line === undefined)
+      return mapData.linedefs[linedefIndex]!.special !== 0;
     return line.special !== 0;
   };
 
@@ -708,8 +801,20 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
     evDoDoor(line: LineTriggerLine, type: VerticalDoorType): number {
       return evDoDoor(line.tag, type, sectorsList, thinkerList, doorCallbacks);
     },
-    evDoLockedDoor(line: LineTriggerLine, type: VerticalDoorType, thing: LineTriggerThing): number {
-      return evDoLockedDoor(line, type, line.tag, resolveThingPlayer(thing), sectorsList, thinkerList, doorCallbacks);
+    evDoLockedDoor(
+      line: LineTriggerLine,
+      type: VerticalDoorType,
+      thing: LineTriggerThing,
+    ): number {
+      return evDoLockedDoor(
+        line,
+        type,
+        line.tag,
+        resolveThingPlayer(thing),
+        sectorsList,
+        thinkerList,
+        doorCallbacks,
+      );
     },
     evVerticalDoor(line: LineTriggerLine, thing: LineTriggerThing): void {
       // Vanilla EV_VerticalDoor operates on the door sector = the
@@ -719,10 +824,24 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
       // resolved back sector as `__doorSector`.
       const sector = (line as RuntimeTriggerLine).__doorSector;
       if (sector === undefined) return;
-      evVerticalDoor(line, sector, resolveThingPlayer(thing), thinkerList, doorCallbacks);
+      evVerticalDoor(
+        line,
+        sector,
+        resolveThingPlayer(thing),
+        thinkerList,
+        doorCallbacks,
+      );
     },
     evDoPlat(line: LineTriggerLine, type: PlatType, amount: number): number {
-      return evDoPlat(line, type, amount, sectorsList, thinkerList, plats, moverCallbacks);
+      return evDoPlat(
+        line,
+        type,
+        amount,
+        sectorsList,
+        thinkerList,
+        plats,
+        moverCallbacks,
+      );
     },
     evStopPlat(line: LineTriggerLine): void {
       evStopPlat(line, plats);
@@ -731,21 +850,48 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
       return evDoFloor(line, type, sectorsList, thinkerList, moverCallbacks);
     },
     evDoCeiling(line: LineTriggerLine, type: CeilingType): number {
-      return evDoCeiling(line, type, sectorsList, thinkerList, ceilings, moverCallbacks);
+      return evDoCeiling(
+        line,
+        type,
+        sectorsList,
+        thinkerList,
+        ceilings,
+        moverCallbacks,
+      );
     },
     evCeilingCrushStop(line: LineTriggerLine): number {
       return evCeilingCrushStop(line, ceilings);
     },
     evBuildStairs(line: LineTriggerLine, type: StairType): number {
-      return evBuildStairs(line, type, sectorsList, thinkerList, moverCallbacks);
+      return evBuildStairs(
+        line,
+        type,
+        sectorsList,
+        thinkerList,
+        moverCallbacks,
+      );
     },
     evDoDonut(line: LineTriggerLine): number {
       return evDoDonut(line, sectorsList, thinkerList, moverCallbacks);
     },
-    evTeleport(line: LineTriggerLine, side: number, thing: LineTriggerThing): number {
+    evTeleport(
+      line: LineTriggerLine,
+      side: number,
+      thing: LineTriggerThing,
+    ): number {
       const mobj = (line as RuntimeTriggerLine).__mobj;
       if (mobj === undefined) return 0;
-      return evTeleport(line.tag, side, mobj, mapData, blocklinks, thinkerList, rng) ? 1 : 0;
+      return evTeleport(
+        line.tag,
+        side,
+        mobj,
+        mapData,
+        blocklinks,
+        thinkerList,
+        rng,
+      )
+        ? 1
+        : 0;
     },
     evLightTurnOn(): void {
       // EV_LightTurnOn / EV_TurnTagLightsOff / EV_StartLightStrobing
@@ -763,8 +909,18 @@ export function buildSpecialsModel(mapData: MapData, mutableSectors: MutableMapS
       // (vanilla `&line->frontsector->soundorg`); the press itself
       // broadcasts from `buttons[0].soundorg` inside the switch module
       // — the vanilla buttonlist->soundorg quirk preserved there.
-      const soundOrigin = (line as RuntimeTriggerLine).__switchSoundOrigin ?? null;
-      changeSwitchTexture(line, side, useAgain === 1, switchList.switchlist, switchList.numswitches, buttons, buttonSounds, soundOrigin);
+      const soundOrigin =
+        (line as RuntimeTriggerLine).__switchSoundOrigin ?? null;
+      changeSwitchTexture(
+        line,
+        side,
+        useAgain === 1,
+        switchList.switchlist,
+        switchList.numswitches,
+        buttons,
+        buttonSounds,
+        soundOrigin,
+      );
     },
     gExitLevel(): void {
       // g_game.c G_ExitLevel: `secretexit = false; gameaction =

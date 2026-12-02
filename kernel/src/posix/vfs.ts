@@ -11,13 +11,52 @@ import { PAGE } from "./pool";
 import type { Pool } from "./pool";
 import type { PageSource } from "./space";
 import { ACCESS, MODE, OPEN, POLL } from "./abi";
-import { EACCES, EFBIG, EINVAL, ENFILE, ENOSPC, ENOTDIR, ENOTTY, EPERM, ESPIPE, fail } from "./errno";
+import {
+  EACCES,
+  EFBIG,
+  EINVAL,
+  ENFILE,
+  ENOSPC,
+  ENOTDIR,
+  ENOTTY,
+  EPERM,
+  ESPIPE,
+  fail,
+} from "./errno";
 import type { FileLocks } from "./locks";
 import type { Thread } from "./process";
 
 export type { Credentials };
-export const { S_IFMT, S_IFSOCK, S_IFLNK, S_IFREG, S_IFBLK, S_IFDIR, S_IFCHR, S_IFIFO, S_ISUID, S_ISGID, S_ISVTX } = MODE;
-export const { O_ACCMODE, O_RDONLY, O_WRONLY, O_RDWR, O_EXEC, O_CREAT, O_EXCL, O_NOCTTY, O_TRUNC, O_APPEND, O_NONBLOCK, O_DIRECTORY, O_NOFOLLOW, O_CLOEXEC, O_CLOFORK } = OPEN;
+export const {
+  S_IFMT,
+  S_IFSOCK,
+  S_IFLNK,
+  S_IFREG,
+  S_IFBLK,
+  S_IFDIR,
+  S_IFCHR,
+  S_IFIFO,
+  S_ISUID,
+  S_ISGID,
+  S_ISVTX,
+} = MODE;
+export const {
+  O_ACCMODE,
+  O_RDONLY,
+  O_WRONLY,
+  O_RDWR,
+  O_EXEC,
+  O_CREAT,
+  O_EXCL,
+  O_NOCTTY,
+  O_TRUNC,
+  O_APPEND,
+  O_NONBLOCK,
+  O_DIRECTORY,
+  O_NOFOLLOW,
+  O_CLOEXEC,
+  O_CLOFORK,
+} = OPEN;
 export const { POLLIN, POLLPRI, POLLOUT, POLLERR, POLLHUP, POLLNVAL } = POLL;
 export const { R_OK, W_OK, X_OK } = ACCESS;
 
@@ -98,15 +137,46 @@ export abstract class LocalInode extends Inode {
     return 0;
   }
   stat(): Stat {
-    const { ino, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime, blocks } = this;
-    return { id: 0, ino, dev: ANONYMOUS, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime, blocks };
+    const {
+      ino,
+      mode,
+      nlink,
+      uid,
+      gid,
+      rdev,
+      size,
+      atime,
+      mtime,
+      ctime,
+      blocks,
+    } = this;
+    return {
+      id: 0,
+      ino,
+      dev: ANONYMOUS,
+      mode,
+      nlink,
+      uid,
+      gid,
+      rdev,
+      size,
+      atime,
+      mtime,
+      ctime,
+      blocks,
+    };
   }
   /** What opening it again gives (by /dev/fd). */
   abstract open(t: Thread, flags: number): OpenFile;
 
   allows(who: Credentials, want: number): boolean {
     if (who.uid === 0) return (want & X_OK) === 0 || (this.mode & 0o111) !== 0;
-    const shift = who.uid === this.uid ? 6 : who.gid === this.gid || who.groups.includes(this.gid) ? 3 : 0;
+    const shift =
+      who.uid === this.uid
+        ? 6
+        : who.gid === this.gid || who.groups.includes(this.gid)
+          ? 3
+          : 0;
     return ((this.mode >> shift) & want) === want;
   }
   check(who: Credentials, want: number): void {
@@ -120,7 +190,12 @@ export abstract class LocalInode extends Inode {
   chown(who: Credentials, uid: number, gid: number): void {
     if (who.uid !== 0) {
       if (uid !== -1 && uid !== this.uid) fail(EPERM);
-      if (gid !== -1 && gid !== this.gid && !(who.uid === this.uid && (gid === who.gid || who.groups.includes(gid)))) fail(EPERM);
+      if (
+        gid !== -1 &&
+        gid !== this.gid &&
+        !(who.uid === this.uid && (gid === who.gid || who.groups.includes(gid)))
+      )
+        fail(EPERM);
     }
     if (uid !== -1) this.uid = uid;
     if (gid !== -1) this.gid = gid;
@@ -129,7 +204,12 @@ export abstract class LocalInode extends Inode {
   utimes(who: Credentials, atime: number, mtime: number): void {
     const explicit = (v: number): boolean => v !== TIME_NOW && v !== TIME_OMIT;
     const changes = explicit(atime) || explicit(mtime) || atime !== mtime;
-    if (who.uid !== 0 && who.uid !== this.uid && (changes || !this.allows(who, W_OK))) fail(changes ? EPERM : EACCES);
+    if (
+      who.uid !== 0 &&
+      who.uid !== this.uid &&
+      (changes || !this.allows(who, W_OK))
+    )
+      fail(changes ? EPERM : EACCES);
     if (atime !== TIME_OMIT) this.atime = atime === TIME_NOW ? now() : atime;
     if (mtime !== TIME_OMIT) this.mtime = mtime === TIME_NOW ? now() : mtime;
     this.ctime = now();
@@ -138,7 +218,17 @@ export abstract class LocalInode extends Inode {
     fail(EINVAL);
   }
   space(): Space {
-    return { dev: ANONYMOUS, type: "none", readOnly: false, noSuid: false, total: 0, free: 0, available: 0, files: 0, filesFree: 0 };
+    return {
+      dev: ANONYMOUS,
+      type: "none",
+      readOnly: false,
+      noSuid: false,
+      total: 0,
+      free: 0,
+      available: 0,
+      files: 0,
+      filesFree: 0,
+    };
   }
 }
 
@@ -205,7 +295,10 @@ export abstract class OpenFile {
     return fail(ENOTTY);
   }
   /** Directory entries from the position on, each given to `emit` until it returns false. */
-  readdir(_t: Thread, _emit: (ino: number, next: number, type: number, name: string) => boolean): void {
+  readdir(
+    _t: Thread,
+    _emit: (ino: number, next: number, type: number, name: string) => boolean,
+  ): void {
     fail(ENOTDIR);
   }
   /** The last reference went. */
@@ -222,7 +315,8 @@ export abstract class OpenFile {
     if (closing) return;
     closing = true;
     try {
-      for (let f = ending.shift(); f !== undefined; f = ending.shift()) f.finish();
+      for (let f = ending.shift(); f !== undefined; f = ending.shift())
+        f.finish();
     } finally {
       closing = false;
     }
@@ -275,7 +369,8 @@ export class MemoryFile extends LocalInode implements PagedInode {
   }
   override get blocks(): number {
     let n = 0;
-    for (const c of this.chunks.values()) for (let i = 0; i < CHUNK; i++) if (c[i] !== 0) n++;
+    for (const c of this.chunks.values())
+      for (let i = 0; i < CHUNK; i++) if (c[i] !== 0) n++;
     return n * (PAGE / 512);
   }
   open(_t: Thread | null, flags: number): OpenFile {
@@ -327,11 +422,15 @@ export class MemoryFile extends LocalInode implements PagedInode {
 
   read(out: Uint8Array, pos: number): number {
     const n = Math.max(0, Math.min(out.length, this.length - pos));
-    for (let i = 0; i < n; ) {
+    for (let i = 0; i < n;) {
       const off = (pos + i) % PAGE;
       const k = Math.min(PAGE - off, n - i);
       const frame = this.frame(Math.floor((pos + i) / PAGE));
-      if (frame !== 0) out.set(this.pool.u8.subarray(frame * PAGE + off, frame * PAGE + off + k), i);
+      if (frame !== 0)
+        out.set(
+          this.pool.u8.subarray(frame * PAGE + off, frame * PAGE + off + k),
+          i,
+        );
       else out.fill(0, i, i + k);
       i += k;
     }
@@ -358,7 +457,8 @@ export class MemoryFile extends LocalInode implements PagedInode {
     if (length < this.length) {
       // What's past the end of the last page must read as zeros if it grows again.
       const last = this.frame(Math.floor(length / PAGE));
-      if (length % PAGE !== 0 && last !== 0) this.pool.u8.fill(0, last * PAGE + (length % PAGE), (last + 1) * PAGE);
+      if (length % PAGE !== 0 && last !== 0)
+        this.pool.u8.fill(0, last * PAGE + (length % PAGE), (last + 1) * PAGE);
       this.drop(Math.ceil(length / PAGE));
     }
     this.length = length;
@@ -413,6 +513,10 @@ export function bytesOf(s: string): Uint8Array {
 }
 export function stringOf(b: Uint8Array): string {
   let s = "";
-  for (let i = 0; i < b.length; i += 4096) s += String.fromCharCode.apply(null, b.subarray(i, i + 4096) as unknown as number[]);
+  for (let i = 0; i < b.length; i += 4096)
+    s += String.fromCharCode.apply(
+      null,
+      b.subarray(i, i + 4096) as unknown as number[],
+    );
   return s;
 }

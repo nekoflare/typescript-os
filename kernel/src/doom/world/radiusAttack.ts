@@ -16,16 +16,16 @@
  * ```
  */
 
-import { FRACBITS } from '@/doom/core/fixed';
+import { FRACBITS } from "@/doom/core/fixed";
 
-import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
-import type { Blockmap } from '@/doom/map/blockmap';
-import { MAXRADIUS } from '@/doom/map/mapSetup';
+import { MAPBLOCKSHIFT } from "@/doom/map/blockmap";
+import type { Blockmap } from "@/doom/map/blockmap";
+import { MAXRADIUS } from "@/doom/map/mapSetup";
 
-import type { BlockThingsGrid, DamageMobjFunction } from './checkPosition';
-import { blockThingsIterator } from './checkPosition';
-import type { Mobj } from './mobj';
-import { MF_SHOOTABLE, MobjType } from './mobj';
+import type { BlockThingsGrid, DamageMobjFunction } from "./checkPosition";
+import { blockThingsIterator } from "./checkPosition";
+import type { Mobj } from "./mobj";
+import { MF_SHOOTABLE, MobjType } from "./mobj";
 
 /** Callback matching P_CheckSight(looker, target). */
 export type CheckSightFunction = (looker: Mobj, target: Mobj) => boolean;
@@ -52,7 +52,14 @@ export interface RadiusAttackCallbacks {
  * @param blocklinks - Per-cell mobj linked-list heads.
  * @param callbacks - Optional side-effect callbacks.
  */
-export function radiusAttack(spot: Mobj, source: Mobj, damage: number, blockmap: Blockmap, blocklinks: BlockThingsGrid, callbacks?: RadiusAttackCallbacks): void {
+export function radiusAttack(
+  spot: Mobj,
+  source: Mobj,
+  damage: number,
+  blockmap: Blockmap,
+  blocklinks: BlockThingsGrid,
+  callbacks?: RadiusAttackCallbacks,
+): void {
   const dist = (damage + MAXRADIUS) << FRACBITS;
 
   const yh = (spot.y + dist - blockmap.originY) >> MAPBLOCKSHIFT;
@@ -60,7 +67,8 @@ export function radiusAttack(spot: Mobj, source: Mobj, damage: number, blockmap:
   const xh = (spot.x + dist - blockmap.originX) >> MAPBLOCKSHIFT;
   const xl = (spot.x - dist - blockmap.originX) >> MAPBLOCKSHIFT;
 
-  const visit = (thing: Mobj): boolean => pitRadiusAttack(thing, spot, source, damage, callbacks);
+  const visit = (thing: Mobj): boolean =>
+    pitRadiusAttack(thing, spot, source, damage, callbacks);
 
   for (let y = yl; y <= yh; y++) {
     for (let x = xl; x <= xh; x++) {
@@ -75,7 +83,13 @@ export function radiusAttack(spot: Mobj, source: Mobj, damage: number, blockmap:
  * Per-thing callback for radius attack. Always returns true (never
  * stops iteration early), matching the C original.
  */
-function pitRadiusAttack(thing: Mobj, bombspot: Mobj, bombsource: Mobj, bombdamage: number, callbacks?: RadiusAttackCallbacks): boolean {
+function pitRadiusAttack(
+  thing: Mobj,
+  bombspot: Mobj,
+  bombsource: Mobj,
+  bombdamage: number,
+  callbacks?: RadiusAttackCallbacks,
+): boolean {
   if (!(thing.flags & MF_SHOOTABLE)) return true;
 
   // Boss spider and cyborg take no damage from concussion.

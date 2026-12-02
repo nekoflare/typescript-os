@@ -17,7 +17,12 @@ const DRAWN = 8;
 export const LOOSE = 6;
 
 /** What a window dragged there is to be, on a w x h desktop (null: just there). */
-export function snapAt(x: number, y: number, w: number, h: number): Arrangement {
+export function snapAt(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): Arrangement {
   const left = x < EDGE;
   if (left || x >= w - EDGE) {
     const side = left ? "left" : "right";
@@ -28,8 +33,20 @@ export function snapAt(x: number, y: number, w: number, h: number): Arrangement 
 }
 
 /** Where a w x h window dragged to (x, y) goes on the desktop. */
-export function dragTo(areaW: number, areaH: number, x: number, y: number, w: number, h: number): { x: number; y: number } {
-  const draw = (at: number, size: number, room: number): number => (Math.abs(at) <= DRAWN ? 0 : Math.abs(at + size - room) <= DRAWN ? room - size : at);
+export function dragTo(
+  areaW: number,
+  areaH: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): { x: number; y: number } {
+  const draw = (at: number, size: number, room: number): number =>
+    Math.abs(at) <= DRAWN
+      ? 0
+      : Math.abs(at + size - room) <= DRAWN
+        ? room - size
+        : at;
   return clampPosition(areaW, areaH, draw(x, w, areaW), draw(y, h, areaH));
 }
 
@@ -45,7 +62,10 @@ export function showSnap(to: Arrangement, w: number, h: number): void {
 }
 
 /** What the active window is to be, as Meta and an arrow key say (undefined: to be minimized). */
-export function arrowed(key: string, now: Arrangement): Arrangement | undefined {
+export function arrowed(
+  key: string,
+  now: Arrangement,
+): Arrangement | undefined {
   switch (key) {
     case "ArrowLeft":
       return now === "left" ? "right" : now === "right" ? null : "left";

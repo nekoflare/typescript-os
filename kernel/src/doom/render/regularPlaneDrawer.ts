@@ -38,11 +38,11 @@
  * caller-owned and written in place by the committed renderer.
  */
 
-import type { VisplaneRenderer } from './drawPlanes';
-import { computeVanillaWallLightLevel } from './implement-light-level-and-colormap-selection';
-import type { Visplane } from './renderLimits';
-import { renderVisplaneSpans } from './visplaneSpans';
-import type { VisplaneSpanContext } from './visplaneSpans';
+import type { VisplaneRenderer } from "./drawPlanes";
+import { computeVanillaWallLightLevel } from "./implement-light-level-and-colormap-selection";
+import type { Visplane } from "./renderLimits";
+import { renderVisplaneSpans } from "./visplaneSpans";
+import type { VisplaneSpanContext } from "./visplaneSpans";
 
 /** Flat number → its 4096-byte (64×64) flat source bytes. */
 export type FlatSourceResolver = (picnum: number) => Uint8Array;
@@ -98,15 +98,24 @@ export interface RegularPlaneDrawerHooks {
  * renderPlayerViewWalls(scene, player, angles, pool, viewWidth, skyflatnum, makeOnSubsector, onSkyPlane, onRegularPlane);
  * ```
  */
-export function makeRegularPlaneDrawer(config: RegularPlaneDrawerConfig, hooks: RegularPlaneDrawerHooks = {}): VisplaneRenderer {
+export function makeRegularPlaneDrawer(
+  config: RegularPlaneDrawerConfig,
+  hooks: RegularPlaneDrawerHooks = {},
+): VisplaneRenderer {
   const renderSpans = hooks.renderVisplaneSpansFn ?? renderVisplaneSpans;
 
   return (plane: Visplane): void => {
     // R_DrawPlanes per-plane prologue (non-sky branch).
-    const light = computeVanillaWallLightLevel({ sectorLightLevel: plane.lightlevel, extralight: config.extralight, wallOrientation: 'diagonal' });
+    const light = computeVanillaWallLightLevel({
+      sectorLightLevel: plane.lightlevel,
+      extralight: config.extralight,
+      wallOrientation: "diagonal",
+    });
     const planeZLight = config.zlightRows[light];
     if (planeZLight === undefined) {
-      throw new RangeError(`makeRegularPlaneDrawer: zlight row ${light} outside 0..${config.zlightRows.length - 1}`);
+      throw new RangeError(
+        `makeRegularPlaneDrawer: zlight row ${light} outside 0..${config.zlightRows.length - 1}`,
+      );
     }
 
     const ctx: VisplaneSpanContext = {

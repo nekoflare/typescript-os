@@ -1,15 +1,18 @@
-import type { Angle } from '@/doom/core/angle';
-import { FRACUNIT } from '@/doom/core/fixed';
-import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from '@/doom/map/lineSectorGeometry';
-import type { MapData } from '@/doom/map/mapSetup';
-import { pointOnSide } from '@/doom/map/nodeTraversal';
-import type { Player } from '@/doom/player/playerSpawn';
-import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
-import { NF_SUBSECTOR } from '@/doom/map/bspStructs';
+import type { Angle } from "@/doom/core/angle";
+import { FRACUNIT } from "@/doom/core/fixed";
+import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from "@/doom/map/lineSectorGeometry";
+import type { MapData } from "@/doom/map/mapSetup";
+import { pointOnSide } from "@/doom/map/nodeTraversal";
+import type { Player } from "@/doom/player/playerSpawn";
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
+import { NF_SUBSECTOR } from "@/doom/map/bspStructs";
 
-import type { GameplayRenderResources, GameplayTexture } from './gameplayAssets';
+import type {
+  GameplayRenderResources,
+  GameplayTexture,
+} from "./gameplayAssets";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 const BAM_TO_RADIANS = (Math.PI * 2) / 0x1_0000_0000;
 const CENTERX = SCREENWIDTH / 2;
@@ -24,7 +27,7 @@ const MAXLIGHTSCALE = 48;
 const NEAR_PLANE = 1;
 const PROJECTION_PLANE_X = SCREENWIDTH / 2;
 const REGULAR_COLORMAP_COUNT = 32;
-const SKY_FLAT_NAME = 'F_SKY1';
+const SKY_FLAT_NAME = "F_SKY1";
 const SKY_REPEAT_COUNT = 4;
 
 interface SolidSegRange {
@@ -97,7 +100,11 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
   solidSegs.clear();
   visplanes.clear();
 
-  const subsectorIndices = collectSubsectorsFrontToBack(ctx.mapData, playerMapObject.x, playerMapObject.y);
+  const subsectorIndices = collectSubsectorsFrontToBack(
+    ctx.mapData,
+    playerMapObject.x,
+    playerMapObject.y,
+  );
 
   for (const subsectorIndex of subsectorIndices) {
     const subsector = ctx.mapData.subsectors[subsectorIndex]!;
@@ -113,8 +120,10 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
       }
 
       const sidedef = ctx.mapData.sidedefs[sidedefIndex]!;
-      const frontSectorIndex = seg.side === 0 ? lineSectors.frontsector : lineSectors.backsector;
-      const backSectorIndex = seg.side === 0 ? lineSectors.backsector : lineSectors.frontsector;
+      const frontSectorIndex =
+        seg.side === 0 ? lineSectors.frontsector : lineSectors.backsector;
+      const backSectorIndex =
+        seg.side === 0 ? lineSectors.backsector : lineSectors.frontsector;
 
       if (frontSectorIndex < 0) {
         continue;
@@ -125,11 +134,25 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
       const clippedPoints = clipSegmentToFrustum(
         {
           factor: 0,
-          ...worldToView(fixedToMapUnits(startVertex.x), fixedToMapUnits(startVertex.y), playerX, playerY, cosine, sine),
+          ...worldToView(
+            fixedToMapUnits(startVertex.x),
+            fixedToMapUnits(startVertex.y),
+            playerX,
+            playerY,
+            cosine,
+            sine,
+          ),
         },
         {
           factor: 1,
-          ...worldToView(fixedToMapUnits(endVertex.x), fixedToMapUnits(endVertex.y), playerX, playerY, cosine, sine),
+          ...worldToView(
+            fixedToMapUnits(endVertex.x),
+            fixedToMapUnits(endVertex.y),
+            playerX,
+            playerY,
+            cosine,
+            sine,
+          ),
         },
       );
 
@@ -139,9 +162,40 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
 
       const firstColumn = Math.max(
         0,
-        Math.min(SCREENWIDTH - 1, Math.round(Math.min(viewToScreenX(clippedPoints.startPoint.viewX, clippedPoints.startPoint.viewY), viewToScreenX(clippedPoints.endPoint.viewX, clippedPoints.endPoint.viewY)))),
+        Math.min(
+          SCREENWIDTH - 1,
+          Math.round(
+            Math.min(
+              viewToScreenX(
+                clippedPoints.startPoint.viewX,
+                clippedPoints.startPoint.viewY,
+              ),
+              viewToScreenX(
+                clippedPoints.endPoint.viewX,
+                clippedPoints.endPoint.viewY,
+              ),
+            ),
+          ),
+        ),
       );
-      const lastColumn = Math.max(0, Math.min(SCREENWIDTH - 1, Math.round(Math.max(viewToScreenX(clippedPoints.startPoint.viewX, clippedPoints.startPoint.viewY), viewToScreenX(clippedPoints.endPoint.viewX, clippedPoints.endPoint.viewY)))));
+      const lastColumn = Math.max(
+        0,
+        Math.min(
+          SCREENWIDTH - 1,
+          Math.round(
+            Math.max(
+              viewToScreenX(
+                clippedPoints.startPoint.viewX,
+                clippedPoints.startPoint.viewY,
+              ),
+              viewToScreenX(
+                clippedPoints.endPoint.viewX,
+                clippedPoints.endPoint.viewY,
+              ),
+            ),
+          ),
+        ),
+      );
 
       if (firstColumn > lastColumn) {
         continue;
@@ -156,33 +210,69 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
       const frontSector = ctx.mapData.sectors[frontSectorIndex]!;
       const frontCeilingHeight = fixedToMapUnits(frontSector.ceilingheight);
       const frontFloorHeight = fixedToMapUnits(frontSector.floorheight);
-      const segLength = Math.hypot(fixedToMapUnits(endVertex.x - startVertex.x), fixedToMapUnits(endVertex.y - startVertex.y));
+      const segLength = Math.hypot(
+        fixedToMapUnits(endVertex.x - startVertex.x),
+        fixedToMapUnits(endVertex.y - startVertex.y),
+      );
       const rowOffset = fixedToMapUnits(sidedef.rowoffset);
       const sideOffset = fixedToMapUnits(sidedef.textureoffset);
 
       if (backSectorIndex < 0) {
-        const middleTexture = ctx.renderResources.textures.get(sidedef.midtexture.toUpperCase()) ?? null;
+        const middleTexture =
+          ctx.renderResources.textures.get(sidedef.midtexture.toUpperCase()) ??
+          null;
 
         if (middleTexture === null) {
           continue;
         }
 
-        const middleTextureTopWorld = getMiddleWallTextureTopWorld(frontCeilingHeight, frontFloorHeight, linedef.flags, middleTexture.height, rowOffset);
+        const middleTextureTopWorld = getMiddleWallTextureTopWorld(
+          frontCeilingHeight,
+          frontFloorHeight,
+          linedef.flags,
+          middleTexture.height,
+          rowOffset,
+        );
 
         for (const range of visibleRanges) {
           for (let x = range.first; x <= range.last; x += 1) {
-            const intersection = getWallIntersectionAtColumn(x, clippedPoints.startPoint, clippedPoints.endPoint);
+            const intersection = getWallIntersectionAtColumn(
+              x,
+              clippedPoints.startPoint,
+              clippedPoints.endPoint,
+            );
 
             if (intersection.depth <= NEAR_PLANE) {
               continue;
             }
 
-            const ceilingY = worldHeightToScreen(frontCeilingHeight, playerEyeHeight, intersection.depth);
-            const floorY = worldHeightToScreen(frontFloorHeight, playerEyeHeight, intersection.depth);
+            const ceilingY = worldHeightToScreen(
+              frontCeilingHeight,
+              playerEyeHeight,
+              intersection.depth,
+            );
+            const floorY = worldHeightToScreen(
+              frontFloorHeight,
+              playerEyeHeight,
+              intersection.depth,
+            );
             const clipTop = ceilingClip[x]! + 1;
             const clipBottom = floorClip[x]! - 1;
 
-            collectVisplaneSpans(visplanes, frontSector.ceilingpic, frontSector.floorpic, frontSector.lightlevel, x, clipTop, clipBottom, ceilingY, floorY, frontCeilingHeight, frontFloorHeight, playerEyeHeight);
+            collectVisplaneSpans(
+              visplanes,
+              frontSector.ceilingpic,
+              frontSector.floorpic,
+              frontSector.lightlevel,
+              x,
+              clipTop,
+              clipBottom,
+              ceilingY,
+              floorY,
+              frontCeilingHeight,
+              frontFloorHeight,
+              playerEyeHeight,
+            );
 
             const drawTop = Math.max(Math.ceil(ceilingY), clipTop);
             const drawBottom = Math.min(Math.floor(floorY), clipBottom);
@@ -198,8 +288,17 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
               x,
               drawTop,
               drawBottom,
-              getWallTextureColumnOffset(intersection.factor, seg.side, segLength, fixedToMapUnits(seg.offset), sideOffset),
-              middleTextureTopWorld - frontCeilingHeight + (drawTop + 0.5 - ceilingY) * (intersection.depth / PROJECTION_PLANE_X),
+              getWallTextureColumnOffset(
+                intersection.factor,
+                seg.side,
+                segLength,
+                fixedToMapUnits(seg.offset),
+                sideOffset,
+              ),
+              middleTextureTopWorld -
+                frontCeilingHeight +
+                (drawTop + 0.5 - ceilingY) *
+                  (intersection.depth / PROJECTION_PLANE_X),
               intersection.depth / PROJECTION_PLANE_X,
               frontSector.lightlevel,
               intersection.depth,
@@ -217,27 +316,76 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
       const backSector = ctx.mapData.sectors[backSectorIndex]!;
       const backCeilingHeight = fixedToMapUnits(backSector.ceilingheight);
       const backFloorHeight = fixedToMapUnits(backSector.floorheight);
-      const collapseSkyUpper = frontSector.ceilingpic === SKY_FLAT_NAME && backSector.ceilingpic === SKY_FLAT_NAME;
-      const needUpper = !collapseSkyUpper && backCeilingHeight < frontCeilingHeight;
+      const collapseSkyUpper =
+        frontSector.ceilingpic === SKY_FLAT_NAME &&
+        backSector.ceilingpic === SKY_FLAT_NAME;
+      const needUpper =
+        !collapseSkyUpper && backCeilingHeight < frontCeilingHeight;
       const needLower = backFloorHeight > frontFloorHeight;
-      const closedPortal = backCeilingHeight <= frontFloorHeight || backFloorHeight >= frontCeilingHeight;
-      const upperTexture = needUpper ? (ctx.renderResources.textures.get(sidedef.toptexture.toUpperCase()) ?? null) : null;
-      const lowerTexture = needLower ? (ctx.renderResources.textures.get(sidedef.bottomtexture.toUpperCase()) ?? null) : null;
-      const upperTextureTopWorld = upperTexture === null ? 0 : getUpperWallTextureTopWorld(backCeilingHeight, frontCeilingHeight, linedef.flags, upperTexture.height, rowOffset);
-      const lowerTextureTopWorld = lowerTexture === null ? 0 : getLowerWallTextureTopWorld(backFloorHeight, frontCeilingHeight, linedef.flags, rowOffset);
+      const closedPortal =
+        backCeilingHeight <= frontFloorHeight ||
+        backFloorHeight >= frontCeilingHeight;
+      const upperTexture = needUpper
+        ? (ctx.renderResources.textures.get(sidedef.toptexture.toUpperCase()) ??
+          null)
+        : null;
+      const lowerTexture = needLower
+        ? (ctx.renderResources.textures.get(
+            sidedef.bottomtexture.toUpperCase(),
+          ) ?? null)
+        : null;
+      const upperTextureTopWorld =
+        upperTexture === null
+          ? 0
+          : getUpperWallTextureTopWorld(
+              backCeilingHeight,
+              frontCeilingHeight,
+              linedef.flags,
+              upperTexture.height,
+              rowOffset,
+            );
+      const lowerTextureTopWorld =
+        lowerTexture === null
+          ? 0
+          : getLowerWallTextureTopWorld(
+              backFloorHeight,
+              frontCeilingHeight,
+              linedef.flags,
+              rowOffset,
+            );
 
       for (const range of visibleRanges) {
         for (let x = range.first; x <= range.last; x += 1) {
-          const intersection = getWallIntersectionAtColumn(x, clippedPoints.startPoint, clippedPoints.endPoint);
+          const intersection = getWallIntersectionAtColumn(
+            x,
+            clippedPoints.startPoint,
+            clippedPoints.endPoint,
+          );
 
           if (intersection.depth <= NEAR_PLANE) {
             continue;
           }
 
-          const frontCeilingY = worldHeightToScreen(frontCeilingHeight, playerEyeHeight, intersection.depth);
-          const frontFloorY = worldHeightToScreen(frontFloorHeight, playerEyeHeight, intersection.depth);
-          const backCeilingY = worldHeightToScreen(backCeilingHeight, playerEyeHeight, intersection.depth);
-          const backFloorY = worldHeightToScreen(backFloorHeight, playerEyeHeight, intersection.depth);
+          const frontCeilingY = worldHeightToScreen(
+            frontCeilingHeight,
+            playerEyeHeight,
+            intersection.depth,
+          );
+          const frontFloorY = worldHeightToScreen(
+            frontFloorHeight,
+            playerEyeHeight,
+            intersection.depth,
+          );
+          const backCeilingY = worldHeightToScreen(
+            backCeilingHeight,
+            playerEyeHeight,
+            intersection.depth,
+          );
+          const backFloorY = worldHeightToScreen(
+            backFloorHeight,
+            playerEyeHeight,
+            intersection.depth,
+          );
           const clipTop = ceilingClip[x]! + 1;
           const clipBottom = floorClip[x]! - 1;
 
@@ -245,14 +393,36 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
             continue;
           }
 
-          collectVisplaneSpans(visplanes, frontSector.ceilingpic, frontSector.floorpic, frontSector.lightlevel, x, clipTop, clipBottom, frontCeilingY, frontFloorY, frontCeilingHeight, frontFloorHeight, playerEyeHeight);
+          collectVisplaneSpans(
+            visplanes,
+            frontSector.ceilingpic,
+            frontSector.floorpic,
+            frontSector.lightlevel,
+            x,
+            clipTop,
+            clipBottom,
+            frontCeilingY,
+            frontFloorY,
+            frontCeilingHeight,
+            frontFloorHeight,
+            playerEyeHeight,
+          );
 
-          const textureColumn = getWallTextureColumnOffset(intersection.factor, seg.side, segLength, fixedToMapUnits(seg.offset), sideOffset);
+          const textureColumn = getWallTextureColumnOffset(
+            intersection.factor,
+            seg.side,
+            segLength,
+            fixedToMapUnits(seg.offset),
+            sideOffset,
+          );
           const textureStep = intersection.depth / PROJECTION_PLANE_X;
 
           if (upperTexture !== null) {
             const upperTop = Math.max(Math.ceil(frontCeilingY), clipTop);
-            const upperBottom = Math.min(Math.ceil(backCeilingY) - 1, clipBottom);
+            const upperBottom = Math.min(
+              Math.ceil(backCeilingY) - 1,
+              clipBottom,
+            );
 
             if (upperTop <= upperBottom) {
               drawWallColumn(
@@ -263,7 +433,9 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
                 upperTop,
                 upperBottom,
                 textureColumn,
-                upperTextureTopWorld - frontCeilingHeight + (upperTop + 0.5 - frontCeilingY) * textureStep,
+                upperTextureTopWorld -
+                  frontCeilingHeight +
+                  (upperTop + 0.5 - frontCeilingY) * textureStep,
                 textureStep,
                 frontSector.lightlevel,
                 intersection.depth,
@@ -284,7 +456,9 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
                 lowerTop,
                 lowerBottom,
                 textureColumn,
-                lowerTextureTopWorld - backFloorHeight + (lowerTop + 0.5 - backFloorY) * textureStep,
+                lowerTextureTopWorld -
+                  backFloorHeight +
+                  (lowerTop + 0.5 - backFloorY) * textureStep,
                 textureStep,
                 frontSector.lightlevel,
                 intersection.depth,
@@ -298,8 +472,18 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
             continue;
           }
 
-          ceilingClip[x] = Math.max(ceilingClip[x]!, needUpper ? Math.ceil(backCeilingY) - 1 : Math.ceil(frontCeilingY) - 1);
-          floorClip[x] = Math.min(floorClip[x]!, needLower ? Math.floor(backFloorY) + 1 : Math.floor(frontFloorY) + 1);
+          ceilingClip[x] = Math.max(
+            ceilingClip[x]!,
+            needUpper
+              ? Math.ceil(backCeilingY) - 1
+              : Math.ceil(frontCeilingY) - 1,
+          );
+          floorClip[x] = Math.min(
+            floorClip[x]!,
+            needLower
+              ? Math.floor(backFloorY) + 1
+              : Math.floor(frontFloorY) + 1,
+          );
         }
       }
 
@@ -309,8 +493,27 @@ export function renderGameplayFrame(ctx: GameplayRenderContext): Uint8Array {
     }
   }
 
-  renderFloors(ctx.framebuffer, ctx.renderResources, visplanes.planes, playerX, playerY, playerEyeHeight, cosine, sine);
-  renderCeilings(ctx.framebuffer, ctx.renderResources, visplanes.planes, playerX, playerY, playerEyeHeight, viewAngle, cosine, sine);
+  renderFloors(
+    ctx.framebuffer,
+    ctx.renderResources,
+    visplanes.planes,
+    playerX,
+    playerY,
+    playerEyeHeight,
+    cosine,
+    sine,
+  );
+  renderCeilings(
+    ctx.framebuffer,
+    ctx.renderResources,
+    visplanes.planes,
+    playerX,
+    playerY,
+    playerEyeHeight,
+    viewAngle,
+    cosine,
+    sine,
+  );
 
   return ctx.framebuffer;
 }
@@ -354,7 +557,10 @@ class SolidSegs {
       removeCount += 1;
     }
 
-    this._ranges.splice(insertionIndex, removeCount, { first: mergedFirst, last: mergedLast });
+    this._ranges.splice(insertionIndex, removeCount, {
+      first: mergedFirst,
+      last: mergedLast,
+    });
   }
 
   clear(): void {
@@ -424,7 +630,14 @@ class SolidSegs {
 class VisplaneCollection {
   readonly _planes: Visplane[] = [];
 
-  addColumnSpan(height: number, picName: string, lightLevel: number, x: number, top: number, bottom: number): void {
+  addColumnSpan(
+    height: number,
+    picName: string,
+    lightLevel: number,
+    x: number,
+    top: number,
+    bottom: number,
+  ): void {
     if (x < 0 || x >= SCREENWIDTH) {
       return;
     }
@@ -438,10 +651,18 @@ class VisplaneCollection {
 
     const matchingIndices: number[] = [];
 
-    for (let planeIndex = 0; planeIndex < this._planes.length; planeIndex += 1) {
+    for (
+      let planeIndex = 0;
+      planeIndex < this._planes.length;
+      planeIndex += 1
+    ) {
       const plane = this._planes[planeIndex]!;
 
-      if (plane.height !== height || plane.lightLevel !== lightLevel || plane.picName !== picName) {
+      if (
+        plane.height !== height ||
+        plane.lightLevel !== lightLevel ||
+        plane.picName !== picName
+      ) {
         continue;
       }
 
@@ -466,7 +687,11 @@ class VisplaneCollection {
     const target = this._planes[matchingIndices[0]]!;
     mergeColumnSpan(target, x, clampedTop, clampedBottom);
 
-    for (let matchIndex = matchingIndices.length - 1; matchIndex >= 1; matchIndex -= 1) {
+    for (
+      let matchIndex = matchingIndices.length - 1;
+      matchIndex >= 1;
+      matchIndex -= 1
+    ) {
       const plane = this._planes[matchingIndices[matchIndex]!]!;
 
       if (!canMergeVisplanes(target, plane)) {
@@ -491,7 +716,12 @@ function angleToRadians(angle: Angle): number {
   return (angle >>> 0) * BAM_TO_RADIANS;
 }
 
-function canAcceptColumnSpan(plane: Visplane, x: number, top: number, bottom: number): boolean {
+function canAcceptColumnSpan(
+  plane: Visplane,
+  x: number,
+  top: number,
+  bottom: number,
+): boolean {
   if (x < plane.minX || x > plane.maxX) {
     return true;
   }
@@ -516,7 +746,14 @@ function canMergeVisplanes(target: Visplane, source: Visplane): boolean {
       continue;
     }
 
-    if (!spansOverlapOrTouch(target.top[x]!, target.bottom[x]!, source.top[x]!, source.bottom[x]!)) {
+    if (
+      !spansOverlapOrTouch(
+        target.top[x]!,
+        target.bottom[x]!,
+        source.top[x]!,
+        source.bottom[x]!,
+      )
+    ) {
       return false;
     }
   }
@@ -524,7 +761,11 @@ function canMergeVisplanes(target: Visplane, source: Visplane): boolean {
   return true;
 }
 
-function clipSegmentAgainstPlane(startPoint: ViewPoint, endPoint: ViewPoint, evaluatePoint: (point: ViewPoint) => number): { readonly endPoint: ViewPoint; readonly startPoint: ViewPoint } | null {
+function clipSegmentAgainstPlane(
+  startPoint: ViewPoint,
+  endPoint: ViewPoint,
+  evaluatePoint: (point: ViewPoint) => number,
+): { readonly endPoint: ViewPoint; readonly startPoint: ViewPoint } | null {
   const startDistance = evaluatePoint(startPoint);
   const endDistance = evaluatePoint(endPoint);
 
@@ -538,9 +779,15 @@ function clipSegmentAgainstPlane(startPoint: ViewPoint, endPoint: ViewPoint, eva
 
   const intersectionFactor = startDistance / (startDistance - endDistance);
   const intersectionPoint = {
-    factor: startPoint.factor + (endPoint.factor - startPoint.factor) * intersectionFactor,
-    viewX: startPoint.viewX + (endPoint.viewX - startPoint.viewX) * intersectionFactor,
-    viewY: startPoint.viewY + (endPoint.viewY - startPoint.viewY) * intersectionFactor,
+    factor:
+      startPoint.factor +
+      (endPoint.factor - startPoint.factor) * intersectionFactor,
+    viewX:
+      startPoint.viewX +
+      (endPoint.viewX - startPoint.viewX) * intersectionFactor,
+    viewY:
+      startPoint.viewY +
+      (endPoint.viewY - startPoint.viewY) * intersectionFactor,
   };
 
   if (startDistance < 0) {
@@ -556,23 +803,42 @@ function clipSegmentAgainstPlane(startPoint: ViewPoint, endPoint: ViewPoint, eva
   };
 }
 
-function clipSegmentToFrustum(startPoint: ViewPoint, endPoint: ViewPoint): { readonly endPoint: ViewPoint; readonly startPoint: ViewPoint } | null {
-  let clippedPoints = clipSegmentAgainstPlane(startPoint, endPoint, (point) => point.viewY - NEAR_PLANE);
+function clipSegmentToFrustum(
+  startPoint: ViewPoint,
+  endPoint: ViewPoint,
+): { readonly endPoint: ViewPoint; readonly startPoint: ViewPoint } | null {
+  let clippedPoints = clipSegmentAgainstPlane(
+    startPoint,
+    endPoint,
+    (point) => point.viewY - NEAR_PLANE,
+  );
 
   if (clippedPoints === null) {
     return null;
   }
 
-  clippedPoints = clipSegmentAgainstPlane(clippedPoints.startPoint, clippedPoints.endPoint, (point) => point.viewY * HALF_FOV_TANGENT + point.viewX);
+  clippedPoints = clipSegmentAgainstPlane(
+    clippedPoints.startPoint,
+    clippedPoints.endPoint,
+    (point) => point.viewY * HALF_FOV_TANGENT + point.viewX,
+  );
 
   if (clippedPoints === null) {
     return null;
   }
 
-  return clipSegmentAgainstPlane(clippedPoints.startPoint, clippedPoints.endPoint, (point) => point.viewY * HALF_FOV_TANGENT - point.viewX);
+  return clipSegmentAgainstPlane(
+    clippedPoints.startPoint,
+    clippedPoints.endPoint,
+    (point) => point.viewY * HALF_FOV_TANGENT - point.viewX,
+  );
 }
 
-function collectSubsectorsFrontToBack(mapData: MapData, playerX: number, playerY: number): readonly number[] {
+function collectSubsectorsFrontToBack(
+  mapData: MapData,
+  playerX: number,
+  playerY: number,
+): readonly number[] {
   if (mapData.subsectors.length === 0) {
     return [];
   }
@@ -626,18 +892,39 @@ function collectVisplaneSpans(
 
   const ceilingBottom = Math.min(Math.ceil(ceilingY) - 1, clipBottom);
 
-  if ((ceilingHeight > playerEyeHeight || ceilingPic === SKY_FLAT_NAME) && clipTop <= ceilingBottom) {
-    visplanes.addColumnSpan(ceilingHeight, ceilingPic.toUpperCase(), lightLevel, x, clipTop, ceilingBottom);
+  if (
+    (ceilingHeight > playerEyeHeight || ceilingPic === SKY_FLAT_NAME) &&
+    clipTop <= ceilingBottom
+  ) {
+    visplanes.addColumnSpan(
+      ceilingHeight,
+      ceilingPic.toUpperCase(),
+      lightLevel,
+      x,
+      clipTop,
+      ceilingBottom,
+    );
   }
 
   const floorTop = Math.max(Math.floor(floorY) + 1, clipTop);
 
   if (floorHeight < playerEyeHeight && floorTop <= clipBottom) {
-    visplanes.addColumnSpan(floorHeight, floorPic.toUpperCase(), lightLevel, x, floorTop, clipBottom);
+    visplanes.addColumnSpan(
+      floorHeight,
+      floorPic.toUpperCase(),
+      lightLevel,
+      x,
+      floorTop,
+      clipBottom,
+    );
   }
 }
 
-function createVisplane(height: number, picName: string, lightLevel: number): Visplane {
+function createVisplane(
+  height: number,
+  picName: string,
+  lightLevel: number,
+): Visplane {
   const top = new Int16Array(SCREENWIDTH);
   const bottom = new Int16Array(SCREENWIDTH);
   top.fill(SCREENHEIGHT);
@@ -685,7 +972,8 @@ function drawCeilingSpan(
   for (let x = x1; x <= x2; x += 1) {
     const textureX = Math.floor(worldX) & 63;
     const textureY = Math.floor(worldY) & 63;
-    framebuffer[y * SCREENWIDTH + x] = colormap[flatData[textureY * 64 + textureX]!]!;
+    framebuffer[y * SCREENWIDTH + x] =
+      colormap[flatData[textureY * 64 + textureX]!]!;
     worldX += stepWorldX;
     worldY += stepWorldY;
   }
@@ -722,18 +1010,30 @@ function drawFloorSpan(
   for (let x = x1; x <= x2; x += 1) {
     const textureX = Math.floor(worldX) & 63;
     const textureY = Math.floor(worldY) & 63;
-    framebuffer[y * SCREENWIDTH + x] = colormap[flatData[textureY * 64 + textureX]!]!;
+    framebuffer[y * SCREENWIDTH + x] =
+      colormap[flatData[textureY * 64 + textureX]!]!;
     worldX += stepWorldX;
     worldY += stepWorldY;
   }
 }
 
-function drawSkyColumn(framebuffer: Uint8Array, texture: GameplayTexture, viewAngle: number, x: number, top: number, bottom: number, colormap: Uint8Array): void {
+function drawSkyColumn(
+  framebuffer: Uint8Array,
+  texture: GameplayTexture,
+  viewAngle: number,
+  x: number,
+  top: number,
+  bottom: number,
+  colormap: Uint8Array,
+): void {
   const skyColumn = getSkyTextureColumn(texture.width, viewAngle, x);
   const textureColumn = texture.columns[skyColumn]!;
 
   for (let y = top; y <= bottom; y += 1) {
-    const textureY = Math.min(texture.height - 1, Math.floor(((y + 0.5) * texture.height) / SCREENHEIGHT));
+    const textureY = Math.min(
+      texture.height - 1,
+      Math.floor(((y + 0.5) * texture.height) / SCREENHEIGHT),
+    );
     framebuffer[y * SCREENWIDTH + x] = colormap[textureColumn[textureY]!]!;
   }
 }
@@ -775,15 +1075,39 @@ function fixedToMapUnits(value: number): number {
   return value / FRACUNIT;
 }
 
-function getColormapTable(colormaps: readonly Uint8Array[], sectorLightLevel: number, depth: number): Uint8Array {
-  const lightBucket = Math.min(LIGHTLEVELS - 1, Math.max(0, sectorLightLevel >> LIGHTSEGSHIFT));
-  const startMap = (((LIGHTLEVELS - 1 - lightBucket) * 2 * REGULAR_COLORMAP_COUNT) / LIGHTLEVELS) | 0;
-  const scaleIndex = Math.min(MAXLIGHTSCALE - 1, Math.max(0, Math.floor((PROJECTION_PLANE_X * 16) / Math.max(depth, NEAR_PLANE))));
-  const level = Math.max(0, Math.min(REGULAR_COLORMAP_COUNT - 1, startMap - Math.floor(scaleIndex / 2)));
+function getColormapTable(
+  colormaps: readonly Uint8Array[],
+  sectorLightLevel: number,
+  depth: number,
+): Uint8Array {
+  const lightBucket = Math.min(
+    LIGHTLEVELS - 1,
+    Math.max(0, sectorLightLevel >> LIGHTSEGSHIFT),
+  );
+  const startMap =
+    (((LIGHTLEVELS - 1 - lightBucket) * 2 * REGULAR_COLORMAP_COUNT) /
+      LIGHTLEVELS) |
+    0;
+  const scaleIndex = Math.min(
+    MAXLIGHTSCALE - 1,
+    Math.max(
+      0,
+      Math.floor((PROJECTION_PLANE_X * 16) / Math.max(depth, NEAR_PLANE)),
+    ),
+  );
+  const level = Math.max(
+    0,
+    Math.min(REGULAR_COLORMAP_COUNT - 1, startMap - Math.floor(scaleIndex / 2)),
+  );
   return colormaps[level]!;
 }
 
-function getLowerWallTextureTopWorld(backFloorHeight: number, frontCeilingHeight: number, linedefFlags: number, rowOffset: number): number {
+function getLowerWallTextureTopWorld(
+  backFloorHeight: number,
+  frontCeilingHeight: number,
+  linedefFlags: number,
+  rowOffset: number,
+): number {
   if ((linedefFlags & ML_DONTPEGBOTTOM) !== 0) {
     return frontCeilingHeight + rowOffset;
   }
@@ -791,7 +1115,13 @@ function getLowerWallTextureTopWorld(backFloorHeight: number, frontCeilingHeight
   return backFloorHeight + rowOffset;
 }
 
-function getMiddleWallTextureTopWorld(frontCeilingHeight: number, frontFloorHeight: number, linedefFlags: number, textureHeight: number, rowOffset: number): number {
+function getMiddleWallTextureTopWorld(
+  frontCeilingHeight: number,
+  frontFloorHeight: number,
+  linedefFlags: number,
+  textureHeight: number,
+  rowOffset: number,
+): number {
   if ((linedefFlags & ML_DONTPEGBOTTOM) !== 0) {
     return frontFloorHeight + textureHeight + rowOffset;
   }
@@ -799,15 +1129,33 @@ function getMiddleWallTextureTopWorld(frontCeilingHeight: number, frontFloorHeig
   return frontCeilingHeight + rowOffset;
 }
 
-function getSkyTextureColumn(textureWidth: number, viewAngle: number, screenX: number): number {
-  const relativeAngle = Math.atan2(CENTERX - (screenX + 0.5), PROJECTION_PLANE_X);
+function getSkyTextureColumn(
+  textureWidth: number,
+  viewAngle: number,
+  screenX: number,
+): number {
+  const relativeAngle = Math.atan2(
+    CENTERX - (screenX + 0.5),
+    PROJECTION_PLANE_X,
+  );
   const wrappedAngle = normalizeRadians(viewAngle + relativeAngle);
   const fullRotation = Math.PI * 2;
-  const rawColumn = Math.floor(((((wrappedAngle % fullRotation) + fullRotation) % fullRotation) * textureWidth * SKY_REPEAT_COUNT) / fullRotation);
+  const rawColumn = Math.floor(
+    ((((wrappedAngle % fullRotation) + fullRotation) % fullRotation) *
+      textureWidth *
+      SKY_REPEAT_COUNT) /
+      fullRotation,
+  );
   return rawColumn % textureWidth;
 }
 
-function getUpperWallTextureTopWorld(backCeilingHeight: number, frontCeilingHeight: number, linedefFlags: number, textureHeight: number, rowOffset: number): number {
+function getUpperWallTextureTopWorld(
+  backCeilingHeight: number,
+  frontCeilingHeight: number,
+  linedefFlags: number,
+  textureHeight: number,
+  rowOffset: number,
+): number {
   if ((linedefFlags & ML_DONTPEGTOP) !== 0) {
     return frontCeilingHeight + rowOffset;
   }
@@ -815,7 +1163,11 @@ function getUpperWallTextureTopWorld(backCeilingHeight: number, frontCeilingHeig
   return backCeilingHeight + textureHeight + rowOffset;
 }
 
-function getWallIntersectionAtColumn(screenColumn: number, startPoint: ViewPoint, endPoint: ViewPoint): { readonly depth: number; readonly factor: number } {
+function getWallIntersectionAtColumn(
+  screenColumn: number,
+  startPoint: ViewPoint,
+  endPoint: ViewPoint,
+): { readonly depth: number; readonly factor: number } {
   const screenX = screenColumn + 0.5;
   const raySlope = (CENTERX - screenX) / PROJECTION_PLANE_X;
   const deltaViewX = endPoint.viewX - startPoint.viewX;
@@ -829,22 +1181,34 @@ function getWallIntersectionAtColumn(screenColumn: number, startPoint: ViewPoint
     };
   }
 
-  const intersectionFactor = (raySlope * startPoint.viewY - startPoint.viewX) / denominator;
+  const intersectionFactor =
+    (raySlope * startPoint.viewY - startPoint.viewX) / denominator;
   const clampedFactor = Math.min(1, Math.max(0, intersectionFactor));
 
   return {
     depth: startPoint.viewY + deltaViewY * clampedFactor,
-    factor: startPoint.factor + (endPoint.factor - startPoint.factor) * clampedFactor,
+    factor:
+      startPoint.factor + (endPoint.factor - startPoint.factor) * clampedFactor,
   };
 }
 
-function getWallTextureColumnOffset(factor: number, segSide: number, segLength: number, segOffset: number, sideOffset: number): number {
+function getWallTextureColumnOffset(
+  factor: number,
+  segSide: number,
+  segLength: number,
+  segOffset: number,
+  sideOffset: number,
+): number {
   const distanceAlongSeg = factor * segLength;
-  const distanceAlongLinedef = segSide === 0 ? segOffset + distanceAlongSeg : segOffset - distanceAlongSeg;
+  const distanceAlongLinedef =
+    segSide === 0 ? segOffset + distanceAlongSeg : segOffset - distanceAlongSeg;
   return Math.floor(distanceAlongLinedef + sideOffset);
 }
 
-function getWrappedTextureColumn(texture: GameplayTexture, textureColumn: number): Uint8Array {
+function getWrappedTextureColumn(
+  texture: GameplayTexture,
+  textureColumn: number,
+): Uint8Array {
   let wrappedColumn = textureColumn % texture.width;
 
   if (wrappedColumn < 0) {
@@ -858,7 +1222,12 @@ function hasSpanAtColumn(plane: Visplane, x: number): boolean {
   return plane.top[x]! <= plane.bottom[x]!;
 }
 
-function mergeColumnSpan(plane: Visplane, x: number, top: number, bottom: number): void {
+function mergeColumnSpan(
+  plane: Visplane,
+  x: number,
+  top: number,
+  bottom: number,
+): void {
   if (hasSpanAtColumn(plane, x)) {
     plane.top[x] = Math.min(plane.top[x]!, top);
     plane.bottom[x] = Math.max(plane.bottom[x]!, bottom);
@@ -892,7 +1261,17 @@ function normalizeRadians(angle: number): number {
   return normalizedAngle;
 }
 
-function renderCeilings(framebuffer: Uint8Array, renderResources: GameplayRenderResources, visplanes: readonly Visplane[], playerX: number, playerY: number, playerEyeHeight: number, viewAngle: number, cosine: number, sine: number): void {
+function renderCeilings(
+  framebuffer: Uint8Array,
+  renderResources: GameplayRenderResources,
+  visplanes: readonly Visplane[],
+  playerX: number,
+  playerY: number,
+  playerEyeHeight: number,
+  viewAngle: number,
+  cosine: number,
+  sine: number,
+): void {
   for (const plane of visplanes) {
     if (plane.height <= playerEyeHeight) {
       continue;
@@ -908,7 +1287,15 @@ function renderCeilings(framebuffer: Uint8Array, renderResources: GameplayRender
           continue;
         }
 
-        drawSkyColumn(framebuffer, renderResources.skyTexture, viewAngle, x, plane.top[x]!, plane.bottom[x]!, renderResources.colormaps[0]!);
+        drawSkyColumn(
+          framebuffer,
+          renderResources.skyTexture,
+          viewAngle,
+          x,
+          plane.top[x]!,
+          plane.bottom[x]!,
+          renderResources.colormaps[0]!,
+        );
       }
 
       continue;
@@ -949,19 +1336,54 @@ function renderCeilings(framebuffer: Uint8Array, renderResources: GameplayRender
         }
 
         if (spanStart >= 0) {
-          drawCeilingSpan(framebuffer, y, spanStart, x - 1, flat, playerX, playerY, cosine, sine, planeHeight, renderResources.colormaps, plane.lightLevel);
+          drawCeilingSpan(
+            framebuffer,
+            y,
+            spanStart,
+            x - 1,
+            flat,
+            playerX,
+            playerY,
+            cosine,
+            sine,
+            planeHeight,
+            renderResources.colormaps,
+            plane.lightLevel,
+          );
           spanStart = -1;
         }
       }
 
       if (spanStart >= 0) {
-        drawCeilingSpan(framebuffer, y, spanStart, plane.maxX, flat, playerX, playerY, cosine, sine, planeHeight, renderResources.colormaps, plane.lightLevel);
+        drawCeilingSpan(
+          framebuffer,
+          y,
+          spanStart,
+          plane.maxX,
+          flat,
+          playerX,
+          playerY,
+          cosine,
+          sine,
+          planeHeight,
+          renderResources.colormaps,
+          plane.lightLevel,
+        );
       }
     }
   }
 }
 
-function renderFloors(framebuffer: Uint8Array, renderResources: GameplayRenderResources, visplanes: readonly Visplane[], playerX: number, playerY: number, playerEyeHeight: number, cosine: number, sine: number): void {
+function renderFloors(
+  framebuffer: Uint8Array,
+  renderResources: GameplayRenderResources,
+  visplanes: readonly Visplane[],
+  playerX: number,
+  playerY: number,
+  playerEyeHeight: number,
+  cosine: number,
+  sine: number,
+): void {
   for (const plane of visplanes) {
     if (plane.height >= playerEyeHeight || plane.picName === SKY_FLAT_NAME) {
       continue;
@@ -1002,19 +1424,50 @@ function renderFloors(framebuffer: Uint8Array, renderResources: GameplayRenderRe
         }
 
         if (spanStart >= 0) {
-          drawFloorSpan(framebuffer, y, spanStart, x - 1, flat, playerX, playerY, cosine, sine, planeHeight, renderResources.colormaps, plane.lightLevel);
+          drawFloorSpan(
+            framebuffer,
+            y,
+            spanStart,
+            x - 1,
+            flat,
+            playerX,
+            playerY,
+            cosine,
+            sine,
+            planeHeight,
+            renderResources.colormaps,
+            plane.lightLevel,
+          );
           spanStart = -1;
         }
       }
 
       if (spanStart >= 0) {
-        drawFloorSpan(framebuffer, y, spanStart, plane.maxX, flat, playerX, playerY, cosine, sine, planeHeight, renderResources.colormaps, plane.lightLevel);
+        drawFloorSpan(
+          framebuffer,
+          y,
+          spanStart,
+          plane.maxX,
+          flat,
+          playerX,
+          playerY,
+          cosine,
+          sine,
+          planeHeight,
+          renderResources.colormaps,
+          plane.lightLevel,
+        );
       }
     }
   }
 }
 
-function spansOverlapOrTouch(existingTop: number, existingBottom: number, incomingTop: number, incomingBottom: number): boolean {
+function spansOverlapOrTouch(
+  existingTop: number,
+  existingBottom: number,
+  incomingTop: number,
+  incomingBottom: number,
+): boolean {
   return incomingTop <= existingBottom + 1 && incomingBottom + 1 >= existingTop;
 }
 
@@ -1022,11 +1475,24 @@ function viewToScreenX(viewX: number, viewY: number): number {
   return CENTERX - (viewX * PROJECTION_PLANE_X) / viewY;
 }
 
-function worldHeightToScreen(worldHeight: number, playerEyeHeight: number, depth: number): number {
-  return CENTERY - ((worldHeight - playerEyeHeight) * PROJECTION_PLANE_X) / depth;
+function worldHeightToScreen(
+  worldHeight: number,
+  playerEyeHeight: number,
+  depth: number,
+): number {
+  return (
+    CENTERY - ((worldHeight - playerEyeHeight) * PROJECTION_PLANE_X) / depth
+  );
 }
 
-function worldToView(worldX: number, worldY: number, playerX: number, playerY: number, cosine: number, sine: number): Omit<ViewPoint, 'factor'> {
+function worldToView(
+  worldX: number,
+  worldY: number,
+  playerX: number,
+  playerY: number,
+  cosine: number,
+  sine: number,
+): Omit<ViewPoint, "factor"> {
   const deltaX = worldX - playerX;
   const deltaY = worldY - playerY;
 

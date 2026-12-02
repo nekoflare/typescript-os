@@ -22,9 +22,12 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Viewport } from './projection';
-import { LIGHTLEVELS, MAXLIGHTSCALE } from './projection';
-import { buildDiminishingLightLevelTables, materializeColormapRows } from './renderInitTables';
+import type { Viewport } from "./projection";
+import { LIGHTLEVELS, MAXLIGHTSCALE } from "./projection";
+import {
+  buildDiminishingLightLevelTables,
+  materializeColormapRows,
+} from "./renderInitTables";
 
 /**
  * Build the `scalelight` rows for `viewport`, bound to `colormaps`
@@ -44,7 +47,15 @@ import { buildDiminishingLightLevelTables, materializeColormapRows } from './ren
  * const resolve = makeResolveRenderSegDeps(scalelightRows, textureOf, targets);
  * ```
  */
-export function buildScalelightRows(viewport: Viewport, colormaps: readonly Uint8Array[]): readonly (readonly Uint8Array[])[] {
+export function buildScalelightRows(
+  viewport: Viewport,
+  colormaps: readonly Uint8Array[],
+): readonly (readonly Uint8Array[])[] {
   const { scalelightLevels } = buildDiminishingLightLevelTables(viewport);
-  return materializeColormapRows(scalelightLevels, LIGHTLEVELS, MAXLIGHTSCALE, colormaps);
+  return materializeColormapRows(
+    scalelightLevels,
+    LIGHTLEVELS,
+    MAXLIGHTSCALE,
+    colormaps,
+  );
 }

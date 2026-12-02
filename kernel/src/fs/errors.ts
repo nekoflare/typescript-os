@@ -46,4 +46,5 @@ export function fail(code: Code): never {
 }
 
 /** Any error's code (what isn't the filesystem's own is its failing). */
-export const codeOf = (e: unknown): Code => (e instanceof FsError ? e.code : "EIO");
+export const codeOf = (e: unknown): Code =>
+  e instanceof FsError ? e.code : "EIO";

@@ -6,24 +6,62 @@
 // master's or the system sounds' slider dings at the new level, as Windows'.
 import { useEffect, useLayoutEffect, useReducer } from "react";
 import { Text, View } from "@/react-fb";
-import { audioSessions, defaultMixer, onLevels, setSessionLevel, systemSession } from "@/aud/mixer";
+import {
+  audioSessions,
+  defaultMixer,
+  onLevels,
+  setSessionLevel,
+  systemSession,
+} from "@/aud/mixer";
 import { systemSound } from "@/aud/sounds";
 import type { AppProps } from "@/shell/apps";
 import { useWM } from "@/shell/wm";
-import { BLACK, CheckBox, FACE, FONT, SHADOW, Trackbar, WHITE } from "./paint/widgets";
+import {
+  BLACK,
+  CheckBox,
+  FACE,
+  FONT,
+  SHADOW,
+  Trackbar,
+  WHITE,
+} from "./paint/widgets";
 
 const COL_W = 96;
 const H = 248;
 
-type Column = { key: string; title: string; volume: number; muted: boolean; mute: string; set: (volume: number, muted: boolean) => void; beeps: boolean };
+type Column = {
+  key: string;
+  title: string;
+  volume: number;
+  muted: boolean;
+  mute: string;
+  set: (volume: number, muted: boolean) => void;
+  beeps: boolean;
+};
 
 /** The columns: the output's, then each session's. */
 export function volumeColumns(): Column[] {
   const m = defaultMixer();
   if (m === null) return [];
   return [
-    { key: "master", title: "Volume Control", volume: m.volume, muted: m.muted, mute: "&Mute all", set: (v, mu) => m.setVolume(v, mu), beeps: true },
-    ...audioSessions().map((s, i) => ({ key: `s${i}`, title: s.label, volume: s.volume, muted: s.muted, mute: "&Mute", set: (v: number, mu: boolean) => setSessionLevel(s, v, mu), beeps: s === systemSession })),
+    {
+      key: "master",
+      title: "Volume Control",
+      volume: m.volume,
+      muted: m.muted,
+      mute: "&Mute all",
+      set: (v, mu) => m.setVolume(v, mu),
+      beeps: true,
+    },
+    ...audioSessions().map((s, i) => ({
+      key: `s${i}`,
+      title: s.label,
+      volume: s.volume,
+      muted: s.muted,
+      mute: "&Mute",
+      set: (v: number, mu: boolean) => setSessionLevel(s, v, mu),
+      beeps: s === systemSession,
+    })),
   ];
 }
 
@@ -38,12 +76,26 @@ export function VolumeControl({ id }: AppProps) {
   useLevels();
   const cols = volumeColumns();
   const m = defaultMixer();
-  useLayoutEffect(() => wm.fit(id, Math.max(1, cols.length) * COL_W + 8, H), [cols.length]);
+  useLayoutEffect(
+    () => wm.fit(id, Math.max(1, cols.length) * COL_W + 8, H),
+    [cols.length],
+  );
   return (
-    <View testID="volume" style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT }}>
+    <View
+      testID="volume"
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
+    >
       {m === null ? (
         <View style={{ flexGrow: 1, padding: 12 }}>
-          <Text style={{ fontSize: FONT }}>There are no active mixer devices available.</Text>
+          <Text style={{ fontSize: FONT }}>
+            There are no active mixer devices available.
+          </Text>
         </View>
       ) : (
         <View style={{ flexGrow: 1, flexDirection: "row", padding: 4 }}>
@@ -56,19 +108,56 @@ export function VolumeControl({ id }: AppProps) {
                   <View style={{ width: 1, backgroundColor: WHITE }} />
                 </View>
               ) : null}
-              <View testID={`volume-col-${c.title}`} style={{ flexGrow: 1, alignItems: "center", gap: 6, paddingTop: 4 }}>
-                <Text numberOfLines={1} style={{ fontSize: FONT, fontWeight: i === 0 ? "bold" : "normal" }}>
+              <View
+                testID={`volume-col-${c.title}`}
+                style={{
+                  flexGrow: 1,
+                  alignItems: "center",
+                  gap: 6,
+                  paddingTop: 4,
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: FONT,
+                    fontWeight: i === 0 ? "bold" : "normal",
+                  }}
+                >
                   {c.title}
                 </Text>
-                <Text style={{ fontSize: FONT, alignSelf: "start", paddingLeft: 8 }}>Volume:</Text>
-                <Trackbar value={c.volume} length={130} onChange={(v) => c.set(v, c.muted)} onDone={c.beeps ? () => systemSound("ding") : undefined} testID={`volume-slider-${c.title}`} />
-                <CheckBox label={c.mute} on={c.muted} onToggle={() => c.set(c.volume, !c.muted)} testID={`volume-mute-${c.title}`} />
+                <Text
+                  style={{ fontSize: FONT, alignSelf: "start", paddingLeft: 8 }}
+                >
+                  Volume:
+                </Text>
+                <Trackbar
+                  value={c.volume}
+                  length={130}
+                  onChange={(v) => c.set(v, c.muted)}
+                  onDone={c.beeps ? () => systemSound("ding") : undefined}
+                  testID={`volume-slider-${c.title}`}
+                />
+                <CheckBox
+                  label={c.mute}
+                  on={c.muted}
+                  onToggle={() => c.set(c.volume, !c.muted)}
+                  testID={`volume-mute-${c.title}`}
+                />
               </View>
             </View>
           ))}
         </View>
       )}
-      <View style={{ height: 20, bevel: "status", justifyContent: "center", paddingX: 4, margin: 2 }}>
+      <View
+        style={{
+          height: 20,
+          bevel: "status",
+          justifyContent: "center",
+          paddingX: 4,
+          margin: 2,
+        }}
+      >
         <Text numberOfLines={1} style={{ fontSize: FONT }}>
           {m === null ? "" : m.pcm.describe()}
         </Text>

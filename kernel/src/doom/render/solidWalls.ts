@@ -95,11 +95,11 @@
  * ```
  */
 
-import { rDrawColumn } from './drawPrimitives';
-import { LIGHTSCALESHIFT, MAXLIGHTSCALE, SCREENWIDTH } from './projection';
-import type { Visplane } from './renderLimits';
-import { getWallColumn } from './wallColumns';
-import type { PreparedWallTexture } from './wallColumns';
+import { rDrawColumn } from "./drawPrimitives";
+import { LIGHTSCALESHIFT, MAXLIGHTSCALE, SCREENWIDTH } from "./projection";
+import type { Visplane } from "./renderLimits";
+import { getWallColumn } from "./wallColumns";
+import type { PreparedWallTexture } from "./wallColumns";
 
 /**
  * Right-shift applied to `topfrac` / `bottomfrac` to produce an integer
@@ -259,10 +259,22 @@ export interface SolidWallRenderContext {
  * Columns outside `[rwX, rwStopX)` are left entirely untouched.  A seg
  * with `rwStopX <= rwX` draws nothing.
  */
-export function renderSolidWall(seg: SolidWallSegment, ctx: SolidWallRenderContext): void {
+export function renderSolidWall(
+  seg: SolidWallSegment,
+  ctx: SolidWallRenderContext,
+): void {
   const screenWidth = ctx.screenWidth ?? SCREENWIDTH;
   const { framebuffer, viewHeight, centerY, ceilingClip, floorClip } = ctx;
-  const { midTexture, midTextureMid, wallLights, markCeiling, markFloor, ceilingPlane, floorPlane, textureColumnFor } = seg;
+  const {
+    midTexture,
+    midTextureMid,
+    wallLights,
+    markCeiling,
+    markFloor,
+    ceilingPlane,
+    floorPlane,
+    textureColumnFor,
+  } = seg;
 
   const topStep = seg.topStep | 0;
   const bottomStep = seg.bottomStep | 0;

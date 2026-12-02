@@ -34,59 +34,110 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import type { TicCommand } from '@/doom/input/ticcmd';
-import type { ChaseContext } from '@/doom/ai/chase';
-import type { MonsterAttackContext } from '@/doom/ai/attacks';
-import type { StateTransitionContext } from '@/doom/ai/stateTransitions';
-import type { PlayerLike, TargetingContext } from '@/doom/ai/targeting';
-import type { GameMode } from '@/doom/bootstrap/gameMode';
-import type { HitscanContext } from '@/doom/player/hitscan';
-import type { Player } from '@/doom/player/playerSpawn';
-import type { PickupContext } from '@/doom/player/pickups';
-import type { ProjectileContext } from '@/doom/player/projectiles';
-import type { XYMovementCallbacks } from '@/doom/world/xyMovement';
-import type { LauncherResources, LauncherSession } from './session';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import type { TicCommand } from "@/doom/input/ticcmd";
+import type { ChaseContext } from "@/doom/ai/chase";
+import type { MonsterAttackContext } from "@/doom/ai/attacks";
+import type { StateTransitionContext } from "@/doom/ai/stateTransitions";
+import type { PlayerLike, TargetingContext } from "@/doom/ai/targeting";
+import type { GameMode } from "@/doom/bootstrap/gameMode";
+import type { HitscanContext } from "@/doom/player/hitscan";
+import type { Player } from "@/doom/player/playerSpawn";
+import type { PickupContext } from "@/doom/player/pickups";
+import type { ProjectileContext } from "@/doom/player/projectiles";
+import type { XYMovementCallbacks } from "@/doom/world/xyMovement";
+import type { LauncherResources, LauncherSession } from "./session";
 
-import { BT_CHANGE, BT_USE, BT_WEAPONMASK, BT_WEAPONSHIFT } from '@/doom/input/ticcmd';
-import { FRACUNIT } from '@/doom/core/fixed';
-import { PlayerState, PowerType, WeaponType } from '@/doom/player/playerSpawn';
-import { automapTicker } from '@/doom/ui/automap';
-import { setMonsterAttackContext, wireMonsterAttackActions } from '@/doom/ai/attacks';
-import { chase } from '@/doom/ai/chase';
-import { clearStateTransitionContext, setStateTransitionContext, wirePainDeathActions } from '@/doom/ai/stateTransitions';
-import { checkSight, lookForPlayers } from '@/doom/ai/targeting';
-import { identifyGame } from '@/doom/bootstrap/gameMode';
-import { pointInSubsector } from '@/doom/map/nodeTraversal';
-import { setHitscanContext, wireHitscanActions } from '@/doom/player/hitscan';
-import { VANILLA_CF_GODMODE } from '@/doom/player/implement-god-mode-and-powerup-flags';
-import { calcHeight, movePlayer } from '@/doom/player/movement';
-import { clearPickupContext, setPickupContext, touchSpecialThing } from '@/doom/player/pickups';
-import { movePsprites, pspriteActions } from '@/doom/player/playerSpawn';
-import { setProjectileContext, wireProjectileActions } from '@/doom/player/projectiles';
-import { dropWeapon } from '@/doom/player/weaponStates';
-import { pCrossSpecialLine, pUseSpecialLine } from '@/doom/specials/lineTriggers';
-import { buildSpecialsModel } from '@/doom/specials/specialsLevel';
-import type { PendingLevelCompletion, SpecialsModel } from '@/doom/specials/specialsLevel';
-import { rPointToAngle2 } from '@/doom/render/wallScaleMath';
-import { computeStatusBarValues, createStatusBarState, tickStatusBar } from '@/doom/ui/statusBar';
-import type { StatusBarState } from '@/doom/ui/statusBar';
-import { createStatusBarRenderer, drawStatusBar } from '@/doom/ui/statusBarDraw';
-import type { StatusBarRenderer } from '@/doom/ui/statusBarDraw';
-import { LumpLookup } from '@/doom/wad/lumpLookup';
-import { clearDamageContext, damageMobj, setDamageContext } from '@/doom/world/damage';
-import { makeHitscanPrimitives } from '@/doom/world/hitscanAttack';
-import { MF_COUNTITEM, MF_COUNTKILL, MF_SHADOW, MF_SKULLFLY, MOBJINFO, Mobj, MobjType, ONCEILINGZ, ONFLOORZ, STATES, StateNum, setMobjMovementHook, setMobjState, spawnMobj } from '@/doom/world/mobj';
-import { radiusAttack } from '@/doom/world/radiusAttack';
-import { REMOVED } from '@/doom/world/thinkers';
-import { tryMove } from '@/doom/world/tryMove';
-import { useLines } from '@/doom/world/useLines';
-import { xyMovement } from '@/doom/world/xyMovement';
-import { zMovement } from '@/doom/world/zMovement';
-import { createLauncherSession, renderLauncherFrame } from './session';
+import {
+  BT_CHANGE,
+  BT_USE,
+  BT_WEAPONMASK,
+  BT_WEAPONSHIFT,
+} from "@/doom/input/ticcmd";
+import { FRACUNIT } from "@/doom/core/fixed";
+import { PlayerState, PowerType, WeaponType } from "@/doom/player/playerSpawn";
+import { automapTicker } from "@/doom/ui/automap";
+import {
+  setMonsterAttackContext,
+  wireMonsterAttackActions,
+} from "@/doom/ai/attacks";
+import { chase } from "@/doom/ai/chase";
+import {
+  clearStateTransitionContext,
+  setStateTransitionContext,
+  wirePainDeathActions,
+} from "@/doom/ai/stateTransitions";
+import { checkSight, lookForPlayers } from "@/doom/ai/targeting";
+import { identifyGame } from "@/doom/bootstrap/gameMode";
+import { pointInSubsector } from "@/doom/map/nodeTraversal";
+import { setHitscanContext, wireHitscanActions } from "@/doom/player/hitscan";
+import { VANILLA_CF_GODMODE } from "@/doom/player/implement-god-mode-and-powerup-flags";
+import { calcHeight, movePlayer } from "@/doom/player/movement";
+import {
+  clearPickupContext,
+  setPickupContext,
+  touchSpecialThing,
+} from "@/doom/player/pickups";
+import { movePsprites, pspriteActions } from "@/doom/player/playerSpawn";
+import {
+  setProjectileContext,
+  wireProjectileActions,
+} from "@/doom/player/projectiles";
+import { dropWeapon } from "@/doom/player/weaponStates";
+import {
+  pCrossSpecialLine,
+  pUseSpecialLine,
+} from "@/doom/specials/lineTriggers";
+import { buildSpecialsModel } from "@/doom/specials/specialsLevel";
+import type {
+  PendingLevelCompletion,
+  SpecialsModel,
+} from "@/doom/specials/specialsLevel";
+import { rPointToAngle2 } from "@/doom/render/wallScaleMath";
+import {
+  computeStatusBarValues,
+  createStatusBarState,
+  tickStatusBar,
+} from "@/doom/ui/statusBar";
+import type { StatusBarState } from "@/doom/ui/statusBar";
+import {
+  createStatusBarRenderer,
+  drawStatusBar,
+} from "@/doom/ui/statusBarDraw";
+import type { StatusBarRenderer } from "@/doom/ui/statusBarDraw";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
+import {
+  clearDamageContext,
+  damageMobj,
+  setDamageContext,
+} from "@/doom/world/damage";
+import { makeHitscanPrimitives } from "@/doom/world/hitscanAttack";
+import {
+  MF_COUNTITEM,
+  MF_COUNTKILL,
+  MF_SHADOW,
+  MF_SKULLFLY,
+  MOBJINFO,
+  Mobj,
+  MobjType,
+  ONCEILINGZ,
+  ONFLOORZ,
+  STATES,
+  StateNum,
+  setMobjMovementHook,
+  setMobjState,
+  spawnMobj,
+} from "@/doom/world/mobj";
+import { radiusAttack } from "@/doom/world/radiusAttack";
+import { REMOVED } from "@/doom/world/thinkers";
+import { tryMove } from "@/doom/world/tryMove";
+import { useLines } from "@/doom/world/useLines";
+import { xyMovement } from "@/doom/world/xyMovement";
+import { zMovement } from "@/doom/world/zMovement";
+import { createLauncherSession, renderLauncherFrame } from "./session";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * Narrow audio surface the runtime drives.  Implemented by
@@ -102,7 +153,14 @@ import { freeze } from '@/doom/jsos';
  * in {@link GameAudioBridge.pump}.
  */
 export interface GameAudioBridge {
-  startSfx(origin: { readonly originId: number | null; readonly x: number; readonly y: number } | null, sfxId: number): unknown;
+  startSfx(
+    origin: {
+      readonly originId: number | null;
+      readonly x: number;
+      readonly y: number;
+    } | null,
+    sfxId: number,
+  ): unknown;
   /**
    * Host side of vanilla `S_StartSound(&sector->soundorg, sfx)` for
    * the sector/line specials (doors, switches, lifts, floors,
@@ -155,7 +213,9 @@ const PARS: readonly (readonly number[])[] = freeze([
 ]);
 
 /** Parse an `E#M#` map name into 1-based episode/map, or null. */
-function parseEpisodeMap(mapName: string): { episode: number; map: number } | null {
+function parseEpisodeMap(
+  mapName: string,
+): { episode: number; map: number } | null {
   const match = /^E(\d)M(\d)$/i.exec(mapName);
   if (match === null) return null;
   return { episode: Number(match[1]), map: Number(match[2]) };
@@ -200,7 +260,7 @@ export interface GameRuntime {
   /** The local player. */
   readonly player: Player;
   /** The active thinker ring (P_RunThinkers list). */
-  readonly thinkerList: LauncherSession['thinkerList'];
+  readonly thinkerList: LauncherSession["thinkerList"];
   /** Number of game tics simulated so far (== session leveltime). */
   readonly levelTime: number;
   /**
@@ -262,7 +322,13 @@ export interface GameRuntime {
  * attacker-pain branch needs. Keyed weakly by the runtime so it is
  * collected with it and never leaks across the shared test worker.
  */
-const statusBarDeps = new WeakMap<GameRuntime, { renderer: StatusBarRenderer; pointToAngle2: (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed) => Angle }>();
+const statusBarDeps = new WeakMap<
+  GameRuntime,
+  {
+    renderer: StatusBarRenderer;
+    pointToAngle2: (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed) => Angle;
+  }
+>();
 
 const STATE_CHAIN_WALK_CAP = 64;
 
@@ -272,7 +338,10 @@ const STATE_CHAIN_WALK_CAP = 64;
  * the safety cap. Mirrors how `info.c` tags every S_*_STND frame with
  * A_Look and every S_*_RUN frame with A_Chase.
  */
-function assignStateChainAction(startState: StateNum, action: ((mobj: Mobj) => void) | null): void {
+function assignStateChainAction(
+  startState: StateNum,
+  action: ((mobj: Mobj) => void) | null,
+): void {
   let stateIndex: number = startState;
   const visited = new Set<number>();
   for (let step = 0; step < STATE_CHAIN_WALK_CAP; step += 1) {
@@ -294,7 +363,10 @@ function assignStateChainAction(startState: StateNum, action: ((mobj: Mobj) => v
  * chain and `seeAction` to its see-state chain (info.c parity). Pass
  * `null` for both to restore the pristine table.
  */
-function forEachRosterAiChain(spawnAction: ((mobj: Mobj) => void) | null, seeAction: ((mobj: Mobj) => void) | null): void {
+function forEachRosterAiChain(
+  spawnAction: ((mobj: Mobj) => void) | null,
+  seeAction: ((mobj: Mobj) => void) | null,
+): void {
   for (let mobjType = 0; mobjType < MOBJINFO.length; mobjType += 1) {
     const info = MOBJINFO[mobjType]!;
     if ((info.flags & MF_COUNTKILL) === 0) {
@@ -313,7 +385,8 @@ function forEachRosterAiChain(spawnAction: ((mobj: Mobj) => void) | null, seeAct
  * `pspriteActions` count stays pristine across tests, mirroring how
  * `forEachRosterAiChain(null, null)` restores the STATES AI chains.
  */
-let preCombatPspriteActions: readonly (typeof pspriteActions)[number][] | null = null;
+let preCombatPspriteActions: readonly (typeof pspriteActions)[number][] | null =
+  null;
 
 /**
  * Restore the process-global state the live runtime mutates — the
@@ -357,7 +430,9 @@ export function resetGameRuntimeGlobals(): void {
  * `pointInSubsector` + the P_GroupLines subsector→sector table is the
  * reference-faithful (`mobj->subsector->sector - sectors`) equivalent.
  */
-function makeSectorIndexResolver(session: LauncherSession): (mobj: Mobj) => number {
+function makeSectorIndexResolver(
+  session: LauncherSession,
+): (mobj: Mobj) => number {
   const { mapData } = session;
   return (mobj: Mobj): number => {
     const subsectorIndex = pointInSubsector(mobj.x, mobj.y, mapData.nodes);
@@ -387,7 +462,10 @@ const PLAYER_ORIGIN_ID = 1;
  * `null` originId so the host skips spatialization, exactly as
  * vanilla `S_StartSound(NULL, sfx)` does.
  */
-function buildStartSound(audio: GameAudioBridge, session: LauncherSession): (origin: Mobj | null, sfxId: number) => void {
+function buildStartSound(
+  audio: GameAudioBridge,
+  session: LauncherSession,
+): (origin: Mobj | null, sfxId: number) => void {
   const originIds = new WeakMap<Mobj, number>();
   let nextOriginId = PLAYER_ORIGIN_ID + 1;
   const idFor = (mobj: Mobj): number => {
@@ -407,7 +485,10 @@ function buildStartSound(audio: GameAudioBridge, session: LauncherSession): (ori
       audio.startSfx(null, sfxId);
       return;
     }
-    audio.startSfx({ originId: idFor(origin), x: origin.x, y: origin.y }, sfxId);
+    audio.startSfx(
+      { originId: idFor(origin), x: origin.x, y: origin.y },
+      sfxId,
+    );
   };
 }
 
@@ -426,7 +507,10 @@ function buildStartSound(audio: GameAudioBridge, session: LauncherSession): (ori
  * `S_StartSound(NULL, sfx_oof)` path is the anonymous centre-pan fast
  * path, so it routes through plain `startSfx(null, sfx)`.
  */
-function buildSectorSound(audio: GameAudioBridge): { startSectorSound: (x: number, y: number, sfxId: number) => void; startPlayerSound: (sfxId: number) => void } {
+function buildSectorSound(audio: GameAudioBridge): {
+  startSectorSound: (x: number, y: number, sfxId: number) => void;
+  startPlayerSound: (sfxId: number) => void;
+} {
   return {
     startSectorSound: (x: number, y: number, sfxId: number): void => {
       audio.startSectorSfx?.(x, y, sfxId);
@@ -474,21 +558,55 @@ function wireCombat(
   // P_SpawnMobj bound to this level's RNG / thinker list / skill, with
   // the launcher's per-thing subsector + floor/ceiling resolution so
   // freshly spawned puffs/blood/drops have a valid ONFLOORZ/Z.
-  const spawnMobjBound = (x: Fixed, y: Fixed, z: Fixed, type: MobjType): Mobj => {
-    const mobj = spawnMobj(x, y, z, type, session.doomRandom, session.thinkerList, options.skill);
+  const spawnMobjBound = (
+    x: Fixed,
+    y: Fixed,
+    z: Fixed,
+    type: MobjType,
+  ): Mobj => {
+    const mobj = spawnMobj(
+      x,
+      y,
+      z,
+      type,
+      session.doomRandom,
+      session.thinkerList,
+      options.skill,
+    );
     refreshSpawnedMobjSector(mobj, session, z);
     return mobj;
   };
 
-  const pointToAngle2 = (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed): Angle => rPointToAngle2(x1, y1, x2, y2) >>> 0;
+  const pointToAngle2 = (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed): Angle =>
+    rPointToAngle2(x1, y1, x2, y2) >>> 0;
 
-  const tryMoveBound = (mobj: Mobj, x: Fixed, y: Fixed): boolean => tryMove(mobj, x, y, session.mapData, session.blocklinks, combatMoveCallbacks).moved;
+  const tryMoveBound = (mobj: Mobj, x: Fixed, y: Fixed): boolean =>
+    tryMove(
+      mobj,
+      x,
+      y,
+      session.mapData,
+      session.blocklinks,
+      combatMoveCallbacks,
+    ).moved;
 
-  const radiusAttackBound = (spot: Mobj, source: Mobj | null, damage: number): void => {
-    radiusAttack(spot, source ?? spot, damage, session.mapData.blockmap, session.blocklinks, {
-      checkSight: (looker: Mobj, target: Mobj): boolean => checkSight(looker, target, targetingContext),
-      damageMobj,
-    });
+  const radiusAttackBound = (
+    spot: Mobj,
+    source: Mobj | null,
+    damage: number,
+  ): void => {
+    radiusAttack(
+      spot,
+      source ?? spot,
+      damage,
+      session.mapData.blockmap,
+      session.blocklinks,
+      {
+        checkSight: (looker: Mobj, target: Mobj): boolean =>
+          checkSight(looker, target, targetingContext),
+        damageMobj,
+      },
+    );
   };
 
   // P_DamageMobj / P_KillMobj.
@@ -544,7 +662,8 @@ function wireCombat(
     damageMobj,
     lineAttack,
     aimLineAttack,
-    radiusAttack: (spot: Mobj, source: Mobj, damage: number): void => radiusAttackBound(spot, source, damage),
+    radiusAttack: (spot: Mobj, source: Mobj, damage: number): void =>
+      radiusAttackBound(spot, source, damage),
     pointToAngle2,
     startSound,
     // A_Tracer gates on `(gametic & 3) === 0`; the launcher's vanilla
@@ -600,8 +719,16 @@ function wireCombat(
  * null at spawn time; re-resolve now that we can place it, and re-apply
  * ONFLOORZ/ONCEILINGZ if the caller used a sentinel.
  */
-function refreshSpawnedMobjSector(mobj: Mobj, session: LauncherSession, requestedZ: Fixed): void {
-  const subsectorIndex = pointInSubsector(mobj.x, mobj.y, session.mapData.nodes);
+function refreshSpawnedMobjSector(
+  mobj: Mobj,
+  session: LauncherSession,
+  requestedZ: Fixed,
+): void {
+  const subsectorIndex = pointInSubsector(
+    mobj.x,
+    mobj.y,
+    session.mapData.nodes,
+  );
   const sectorIndex = session.mapData.subsectorSectors[subsectorIndex] ?? 0;
   const sector = session.mapData.sectors[sectorIndex]!;
 
@@ -627,8 +754,14 @@ function refreshSpawnedMobjSector(mobj: Mobj, session: LauncherSession, requeste
  * look/chase AI into the shared STATES table bound to this runtime's
  * map/RNG/player.
  */
-export function createGameRuntime(resources: LauncherResources, options: GameRuntimeOptions): GameRuntime {
-  const session = createLauncherSession(resources, { mapName: options.mapName, skill: options.skill });
+export function createGameRuntime(
+  resources: LauncherResources,
+  options: GameRuntimeOptions,
+): GameRuntime {
+  const session = createLauncherSession(resources, {
+    mapName: options.mapName,
+    skill: options.skill,
+  });
 
   // Vanilla `S_StartSound(origin, sfx_id)`.  `null` when no audio host
   // was supplied (historical silent runtime — every consuming context
@@ -639,7 +772,8 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // Built once and shared by the six combat contexts, A_Chase, and the
   // weapon-state psprite actions so every sound site is the one
   // observable path to the mixer.
-  const startSound: ((origin: Mobj | null, sfxId: number) => void) | null = options.audio == null ? null : buildStartSound(options.audio, session);
+  const startSound: ((origin: Mobj | null, sfxId: number) => void) | null =
+    options.audio == null ? null : buildStartSound(options.audio, session);
 
   // p_pspr.c weapon fire / saw-idle sounds (`session.ts` left this
   // null until the audio milestone). The psprite actions read it from
@@ -668,7 +802,8 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // lifts/floors are audible; `null` (no audio host) keeps the
   // historical silent runtime — every `startSectorSound?` callback is
   // non-fatal when unwired.
-  const specialsSound = options.audio == null ? null : buildSectorSound(options.audio);
+  const specialsSound =
+    options.audio == null ? null : buildSectorSound(options.audio);
   const specials = buildSpecialsModel(
     session.mapData,
     session.mutableSectors,
@@ -686,7 +821,11 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // trigger line (one-shot `special = 0` clears persist on it). The
   // useLines variant ignores the boolean; the chase variant returns
   // it (vanilla `P_UseSpecialLine` return == "a door opened").
-  const useSpecialLine = (linedefIndex: number, side: number, thing: Mobj): boolean => {
+  const useSpecialLine = (
+    linedefIndex: number,
+    side: number,
+    thing: Mobj,
+  ): boolean => {
     if (!specials.isLineArmed(linedefIndex)) return false;
     const line = specials.triggerLineFor(linedefIndex, thing);
     return pUseSpecialLine(thing, line, side, specials.callbacks);
@@ -696,7 +835,11 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // P_TryMove spechit (walkover triggers: W1/WR floors, lifts,
   // teleports). `oldside` is the side the thing crossed FROM (vanilla
   // `P_CrossSpecialLine(linenum, oldside, thing)`).
-  const crossSpecialLine = (linedefIndex: number, oldside: number, thing: Mobj): void => {
+  const crossSpecialLine = (
+    linedefIndex: number,
+    oldside: number,
+    thing: Mobj,
+  ): void => {
     if (!specials.isLineArmed(linedefIndex)) return;
     const line = specials.triggerLineFor(linedefIndex, thing);
     pCrossSpecialLine(line, oldside, thing, specials.callbacks);
@@ -715,7 +858,11 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
     netgame: false,
     // p_enemy.c P_Move: a blocked monster walks its spechit list and
     // calls P_UseSpecialLine(actor, ld, 0) to open doors it bumps.
-    useSpecialLine: (actor: Mobj, linedefIndex: number, lineSide: number): boolean => useSpecialLine(linedefIndex, lineSide, actor),
+    useSpecialLine: (
+      actor: Mobj,
+      linedefIndex: number,
+      lineSide: number,
+    ): boolean => useSpecialLine(linedefIndex, lineSide, actor),
     // p_enemy.c A_Chase: emits the monster's active sound while
     // pursuing (P_Random < 3 gate) through this same S_StartSound path.
     ...(startSound === null ? {} : { startSound }),
@@ -743,8 +890,20 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // Completed P_MobjThinker movement half (p_mobj.c order): momentum
   // move, then z move; bail if the mobj was removed mid-move.
   setMobjMovementHook((mobj: Mobj): boolean => {
-    if (mobj.momx !== 0 || mobj.momy !== 0 || (mobj.flags & MF_SKULLFLY) !== 0) {
-      xyMovement(mobj, session.mapData, session.blocklinks, session.thinkerList, session.doomRandom, '', combatMoveCallbacks);
+    if (
+      mobj.momx !== 0 ||
+      mobj.momy !== 0 ||
+      (mobj.flags & MF_SKULLFLY) !== 0
+    ) {
+      xyMovement(
+        mobj,
+        session.mapData,
+        session.blocklinks,
+        session.thinkerList,
+        session.doomRandom,
+        "",
+        combatMoveCallbacks,
+      );
       if (mobj.action === REMOVED) {
         return false;
       }
@@ -763,7 +922,9 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // P_LookForPlayers, then enters the monster's seestate.
   const aLook = (actor: Mobj): void => {
     actor.threshold = 0;
-    if (!lookForPlayers(actor, false, players, playeringame, targetingContext)) {
+    if (
+      !lookForPlayers(actor, false, players, playeringame, targetingContext)
+    ) {
       return;
     }
     if (actor.info !== null) {
@@ -780,7 +941,14 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // MF_COUNTKILL roster (shareware uses a subset; extra wiring is inert).
   forEachRosterAiChain(aLook, aChase);
 
-  wireCombat(session, resources, options, targetingContext, combatMoveCallbacks, startSound);
+  wireCombat(
+    session,
+    resources,
+    options,
+    targetingContext,
+    combatMoveCallbacks,
+    startSound,
+  );
 
   // s_sound.c S_Start: vanilla starts the level's music (S_ChangeMusic
   // with the map's D_E#M# lump) at P_SetupLevel time. The host maps
@@ -794,8 +962,16 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
   // so the first bonus pickup does not spurious-evil-grin). The decoded
   // patch cache binds to this IWAD; both are instance-scoped.
   const statusBar = createStatusBarState(session.player);
-  const statusBarRenderer = createStatusBarRenderer(new LumpLookup(resources.directory), resources.wadBuffer);
-  const statusBarPointToAngle2 = (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed): Angle => rPointToAngle2(x1, y1, x2, y2) >>> 0;
+  const statusBarRenderer = createStatusBarRenderer(
+    new LumpLookup(resources.directory),
+    resources.wadBuffer,
+  );
+  const statusBarPointToAngle2 = (
+    x1: Fixed,
+    y1: Fixed,
+    x2: Fixed,
+    y2: Fixed,
+  ): Angle => rPointToAngle2(x1, y1, x2, y2) >>> 0;
 
   // P_SetupLevel resets totalkills/totalitems/totalsecret = 0; the
   // map-thing spawn loop then increments totalkills per MF_COUNTKILL
@@ -837,7 +1013,7 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
     get player(): Player {
       return session.player;
     },
-    get thinkerList(): LauncherSession['thinkerList'] {
+    get thinkerList(): LauncherSession["thinkerList"] {
       return session.thinkerList;
     },
     get levelTime(): number {
@@ -850,7 +1026,8 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
       return specials.levelComplete ?? explicitCompletion;
     },
     exitLevel(secret: boolean): void {
-      if (specials.levelComplete !== null || explicitCompletion !== null) return;
+      if (specials.levelComplete !== null || explicitCompletion !== null)
+        return;
       explicitCompletion = { secret };
     },
     allMobjs(): Mobj[] {
@@ -879,7 +1056,10 @@ export function createGameRuntime(resources: LauncherResources, options: GameRun
     },
   };
 
-  statusBarDeps.set(runtime, { renderer: statusBarRenderer, pointToAngle2: statusBarPointToAngle2 });
+  statusBarDeps.set(runtime, {
+    renderer: statusBarRenderer,
+    pointToAngle2: statusBarPointToAngle2,
+  });
 
   return runtime;
 }
@@ -907,14 +1087,22 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
     } else {
       onground = movePlayer(player);
     }
-    calcHeight(player, session.levelTime, onground && playerMobj.z <= playerMobj.floorz);
+    calcHeight(
+      player,
+      session.levelTime,
+      onground && playerMobj.z <= playerMobj.floorz,
+    );
 
     if ((cmd.buttons & BT_USE) !== 0) {
       if (!player.usedown) {
         // P_UseLines → PTR_UseTraverse → P_UseSpecialLine: open the
         // door / flip the switch / start the lift the player faces.
         useLines(playerMobj, session.mapData, {
-          useSpecialLine: (linedefIndex: number, side: 0 | 1, thing: Mobj): void => {
+          useSpecialLine: (
+            linedefIndex: number,
+            side: 0 | 1,
+            thing: Mobj,
+          ): void => {
             const specials = runtime.specials;
             if (!specials.isLineArmed(linedefIndex)) return;
             const line = specials.triggerLineFor(linedefIndex, thing);
@@ -930,7 +1118,8 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
 
   session.weaponStateContext.leveltime = session.levelTime;
   movePsprites(player);
-  if (player.mo !== null && player.playerstate === PlayerState.LIVE) powerCounters(player, player.mo);
+  if (player.mo !== null && player.playerstate === PlayerState.LIVE)
+    powerCounters(player, player.mo);
 
   // P_RunThinkers — drives every mobj's action (state machine + the
   // injected movement half) plus the sector-special thinkers the
@@ -962,7 +1151,10 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
 
   // TypeScriptOS: am_map.c AM_Ticker while the automap is up (follows the player).
   if (session.showAutomap && player.mo !== null) {
-    automapTicker(session.automapState, { playerX: player.mo.x, playerY: player.mo.y });
+    automapTicker(session.automapState, {
+      playerX: player.mo.x,
+      playerY: player.mo.y,
+    });
   }
 
   session.levelTime += 1;
@@ -974,18 +1166,37 @@ export function tickGame(runtime: GameRuntime, cmd: TicCommand): void {
  * has it; the fist key gives the chainsaw when there is one, and the
  * shareware game has no plasma rifle or BFG.
  */
-function changeWeapon(runtime: GameRuntime, player: Player, cmd: TicCommand): void {
+function changeWeapon(
+  runtime: GameRuntime,
+  player: Player,
+  cmd: TicCommand,
+): void {
   if ((cmd.buttons & BT_CHANGE) === 0) return;
   let newweapon = (cmd.buttons & BT_WEAPONMASK) >> BT_WEAPONSHIFT;
-  if (newweapon === WeaponType.FIST && player.weaponowned[WeaponType.CHAINSAW] && !(player.readyweapon === WeaponType.CHAINSAW && player.powers[PowerType.STRENGTH])) {
+  if (
+    newweapon === WeaponType.FIST &&
+    player.weaponowned[WeaponType.CHAINSAW] &&
+    !(
+      player.readyweapon === WeaponType.CHAINSAW &&
+      player.powers[PowerType.STRENGTH]
+    )
+  ) {
     newweapon = WeaponType.CHAINSAW;
   }
   const gameMode = runtime.gameMode;
-  if (gameMode === 'commercial' && newweapon === WeaponType.SHOTGUN && player.weaponowned[WeaponType.SUPERSHOTGUN] && player.readyweapon !== WeaponType.SUPERSHOTGUN) {
+  if (
+    gameMode === "commercial" &&
+    newweapon === WeaponType.SHOTGUN &&
+    player.weaponowned[WeaponType.SUPERSHOTGUN] &&
+    player.readyweapon !== WeaponType.SUPERSHOTGUN
+  ) {
     newweapon = WeaponType.SUPERSHOTGUN;
   }
   if (player.weaponowned[newweapon] && newweapon !== player.readyweapon) {
-    if ((newweapon !== WeaponType.PLASMA && newweapon !== WeaponType.BFG) || gameMode !== 'shareware') {
+    if (
+      (newweapon !== WeaponType.PLASMA && newweapon !== WeaponType.BFG) ||
+      gameMode !== "shareware"
+    ) {
       player.pendingweapon = newweapon;
     }
   }
@@ -1010,8 +1221,10 @@ function powerCounters(player: Player, mo: Mobj): void {
   if (player.bonuscount) player.bonuscount -= 1;
   const invuln = powers[PowerType.INVULNERABILITY];
   const infrared = powers[PowerType.INFRARED];
-  if (invuln) player.fixedcolormap = invuln > 4 * 32 || invuln & 8 ? INVERSECOLORMAP : 0;
-  else if (infrared) player.fixedcolormap = infrared > 4 * 32 || infrared & 8 ? 1 : 0;
+  if (invuln)
+    player.fixedcolormap = invuln > 4 * 32 || invuln & 8 ? INVERSECOLORMAP : 0;
+  else if (infrared)
+    player.fixedcolormap = infrared > 4 * 32 || infrared & 8 ? 1 : 0;
   else player.fixedcolormap = 0;
 }
 

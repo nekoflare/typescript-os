@@ -4,8 +4,15 @@ import { addDisk } from "./disk";
 import type { Disk } from "./disk";
 
 /** Adds a RAM disk over `bytes` (a multiple of `sectorSize`): reads and writes go to them. */
-export function addRamDisk(bytes: Uint8Array, sectorSize = 512, readOnly = false): Disk {
-  if (bytes.length % sectorSize !== 0) throw new RangeError(`a RAM disk of ${bytes.length} bytes isn't whole ${sectorSize}-byte sectors`);
+export function addRamDisk(
+  bytes: Uint8Array,
+  sectorSize = 512,
+  readOnly = false,
+): Disk {
+  if (bytes.length % sectorSize !== 0)
+    throw new RangeError(
+      `a RAM disk of ${bytes.length} bytes isn't whole ${sectorSize}-byte sectors`,
+    );
   return addDisk(null, "ram", {
     sectorSize,
     sectors: bytes.length / sectorSize,

@@ -26,7 +26,16 @@ type ButtonProps = {
  * A box that lights up under the pointer and when pressed; in the classic
  * look, a gray raised button that pushes in.
  */
-export function Button({ children, onClick, style, color, textColor, hoverColor, testID, stopPropagation }: ButtonProps) {
+export function Button({
+  children,
+  onClick,
+  style,
+  color,
+  textColor,
+  hoverColor,
+  testID,
+  stopPropagation,
+}: ButtonProps) {
   const C = useColors();
   const [hover, setHover] = useState(false);
   const [down, setDown] = useState(false);
@@ -37,10 +46,16 @@ export function Button({ children, onClick, style, color, textColor, hoverColor,
     : down
       ? mix(hoverColor ?? base, 0xffffff, 0.2)
       : hover
-        ? hoverColor ?? mix(base, 0xffffff, 0.12)
+        ? (hoverColor ?? mix(base, 0xffffff, 0.12))
         : color;
   const shape: Style = classic
-    ? { paddingX: 10, paddingY: 3, ...style, borderRadius: 0, bevel: down && hover ? "pressed" : "raised" }
+    ? {
+        paddingX: 10,
+        paddingY: 3,
+        ...style,
+        borderRadius: 0,
+        bevel: down && hover ? "pressed" : "raised",
+      }
     : { borderRadius: 6, paddingX: 10, paddingY: 4, ...style };
   return (
     <View
@@ -64,14 +79,20 @@ export function Button({ children, onClick, style, color, textColor, hoverColor,
       onMouseUp={() => setDown(false)}
       onClick={onClick}
     >
-      {typeof children === "string" || typeof children === "number" ? <Text>{children}</Text> : children}
+      {typeof children === "string" || typeof children === "number" ? (
+        <Text>{children}</Text>
+      ) : (
+        children
+      )}
     </View>
   );
 }
 
 /** A card: a rounded panel (modern) or a sunken white well (classic). */
 export function cardStyle(C: Palette, classic: boolean): Style {
-  return classic ? { backgroundColor: C.mantle, bevel: "sunken" } : { backgroundColor: C.mantle, borderRadius: 8 };
+  return classic
+    ? { backgroundColor: C.mantle, bevel: "sunken" }
+    : { backgroundColor: C.mantle, borderRadius: 8 };
 }
 
 /**
@@ -97,31 +118,73 @@ function iconOf(s: Surface & { small?: Surface }, size: number): Surface {
 }
 
 /** One of the system's icons, or a picture. */
-export function AppIcon({ icon, size, select }: { icon: IconName | Surface; size: number; select?: number }) {
+export function AppIcon({
+  icon,
+  size,
+  select,
+}: {
+  icon: IconName | Surface;
+  size: number;
+  select?: number;
+}) {
   if (typeof icon !== "string")
     return (
-      <View style={{ width: size, height: size, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
-        <View image={iconOf(icon, size)} style={{ width: iconOf(icon, size).width, height: iconOf(icon, size).height }} />
+      <View
+        style={{
+          width: size,
+          height: size,
+          flexShrink: 0,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <View
+          image={iconOf(icon, size)}
+          style={{
+            width: iconOf(icon, size).width,
+            height: iconOf(icon, size).height,
+          }}
+        />
       </View>
     );
-  return <View style={{ width: size, height: size, flexShrink: 0, icon, iconSelect: select }} />;
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        flexShrink: 0,
+        icon,
+        iconSelect: select,
+      }}
+    />
+  );
 }
 
 /** A heading in an app's content. */
 export function Heading({ children }: { children?: ReactNode }) {
   const { theme } = useTheme();
-  return <Text style={{ color: theme.accent, fontWeight: "bold" }}>{children}</Text>;
+  return (
+    <Text style={{ color: theme.accent, fontWeight: "bold" }}>{children}</Text>
+  );
 }
 
 /** label .......... value, the value wrapping in the room the label leaves. */
-export function Row({ label, children }: { label: string; children?: ReactNode }) {
+export function Row({
+  label,
+  children,
+}: {
+  label: string;
+  children?: ReactNode;
+}) {
   const C = useColors();
   return (
     <View style={{ flexDirection: "row", gap: 12 }}>
       <View style={{ width: 120 }}>
         <Text style={{ color: C.subtext }}>{label}</Text>
       </View>
-      <View style={FILL}>{typeof children === "object" ? children : <Text>{children}</Text>}</View>
+      <View style={FILL}>
+        {typeof children === "object" ? children : <Text>{children}</Text>}
+      </View>
     </View>
   );
 }
@@ -153,7 +216,17 @@ function Arrow({ dir, shift }: { dir: "up" | "down"; shift: number }) {
   return (
     <>
       {runs.map((r, i) => (
-        <View key={i} style={{ position: "absolute", left: 4 + r.x + shift, top: 6 + r.y + shift, width: r.w, height: 1, backgroundColor: 0x000000 }} />
+        <View
+          key={i}
+          style={{
+            position: "absolute",
+            left: 4 + r.x + shift,
+            top: 6 + r.y + shift,
+            width: r.w,
+            height: 1,
+            backgroundColor: 0x000000,
+          }}
+        />
       ))}
     </>
   );
@@ -169,7 +242,11 @@ const REPEAT_DELAY = 50;
 
 /** What a press on the scroll bar is doing while the button is held. */
 type Hold =
-  | { kind: "up" | "down" | "pageUp" | "pageDown"; inside: boolean; target: number }
+  | {
+      kind: "up" | "down" | "pageUp" | "pageDown";
+      inside: boolean;
+      target: number;
+    }
   | { kind: "thumb"; y: number; offset: number };
 
 /**
@@ -179,7 +256,13 @@ type Hold =
  * ends that repeat while held, a dithered track that pages toward the
  * pointer, and a proportional thumb to drag.
  */
-export function ScrollView({ children, testID }: { children?: ReactNode; testID?: string }) {
+export function ScrollView({
+  children,
+  testID,
+}: {
+  children?: ReactNode;
+  testID?: string;
+}) {
   const C = useColors();
   const classic = useClassic();
   const [offset, setOffset] = useState(0);
@@ -193,7 +276,9 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
   const show = view > 0 && content > view;
   // The track runs between the arrows (classic) or the whole height (modern).
   const track = classic ? Math.max(0, view - 2 * SB) : view;
-  const rawThumb = show ? Math.max(classic ? MIN_THUMB : 24, Math.round((track * view) / content)) : 0;
+  const rawThumb = show
+    ? Math.max(classic ? MIN_THUMB : 24, Math.round((track * view) / content))
+    : 0;
   // Windows drops the thumb when the track has no room for it.
   const thumb = rawThumb <= track ? rawThumb : 0;
   const thumbTop = max > 0 ? Math.round((at / max) * (track - thumb)) : 0;
@@ -207,7 +292,8 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
     const L = live.current;
     const next = Math.max(0, Math.min(L.max, Math.round(o)));
     L.at = next;
-    L.thumbTop = L.max > 0 ? Math.round((next / L.max) * (L.track - L.thumb)) : 0;
+    L.thumbTop =
+      L.max > 0 ? Math.round((next / L.max) * (L.track - L.thumb)) : 0;
     setOffset(next);
   };
   /** One step of what's held: a line, or a page while the thumb hasn't reached the pointer. */
@@ -215,8 +301,10 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
     const L = live.current;
     if (h.kind === "up") scrollTo(L.at - LINE);
     else if (h.kind === "down") scrollTo(L.at + LINE);
-    else if (h.kind === "pageUp" && L.thumbTop > h.target) scrollTo(L.at - L.view);
-    else if (h.kind === "pageDown" && L.thumbTop + L.thumb <= h.target) scrollTo(L.at + L.view);
+    else if (h.kind === "pageUp" && L.thumbTop > h.target)
+      scrollTo(L.at - L.view);
+    else if (h.kind === "pageDown" && L.thumbTop + L.thumb <= h.target)
+      scrollTo(L.at + L.view);
   };
   const repeat = (delay: number) => {
     clearTimeout(timer.current);
@@ -250,8 +338,10 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
       return;
     }
     const r = e.rect;
-    const inside = e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h;
-    const target = h.kind === "pageUp" || h.kind === "pageDown" ? e.localY : h.target;
+    const inside =
+      e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h;
+    const target =
+      h.kind === "pageUp" || h.kind === "pageDown" ? e.localY : h.target;
     if (inside !== h.inside || target !== h.target) {
       const next = { ...h, inside, target };
       live.current.hold = next;
@@ -270,12 +360,34 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
   });
 
   const scroller = (
-    <View testID={testID} style={{ flexGrow: 1 }} onLayout={(r) => setView(r.h)} onWheel={(e) => scrollTo(at + e.deltaY)}>
-      <View style={{ position: "absolute", left: 0, right: show ? bar : 0, top: -at }} onLayout={(r) => setContent(r.h)}>
+    <View
+      testID={testID}
+      style={{ flexGrow: 1 }}
+      onLayout={(r) => setView(r.h)}
+      onWheel={(e) => scrollTo(at + e.deltaY)}
+    >
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: show ? bar : 0,
+          top: -at,
+        }}
+        onLayout={(r) => setContent(r.h)}
+      >
         {children}
       </View>
       {show && classic ? (
-        <View testID={testID && `${testID}-bar`} style={{ position: "absolute", right: 0, top: 0, bottom: 0, width: SB }}>
+        <View
+          testID={testID && `${testID}-bar`}
+          style={{
+            position: "absolute",
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: SB,
+          }}
+        >
           <ArrowButton
             testID={testID && `${testID}-up`}
             dir="up"
@@ -286,14 +398,20 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
             style={{ flexGrow: 1, dither: [0xffffff, C.base] }}
             {...handlers((e) => {
               // Pages toward the pointer, unless it's on the thumb.
-              if (thumb && e.localY >= thumbTop && e.localY < thumbTop + thumb) return { kind: "thumb", y: e.y, offset: at };
-              return { kind: e.localY < thumbTop ? "pageUp" : "pageDown", inside: true, target: e.localY };
+              if (thumb && e.localY >= thumbTop && e.localY < thumbTop + thumb)
+                return { kind: "thumb", y: e.y, offset: at };
+              return {
+                kind: e.localY < thumbTop ? "pageUp" : "pageDown",
+                inside: true,
+                target: e.localY,
+              };
             })}
           >
             {hold !== null &&
             hold.kind !== "thumb" &&
             hold.inside &&
-            ((hold.kind === "pageUp" && hold.target < thumbTop) || (hold.kind === "pageDown" && hold.target >= thumbTop + thumb)) ? (
+            ((hold.kind === "pageUp" && hold.target < thumbTop) ||
+              (hold.kind === "pageDown" && hold.target >= thumbTop + thumb)) ? (
               // The held side of the track, inverted.
               <View
                 style={{
@@ -301,7 +419,10 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
                   left: 0,
                   right: 0,
                   top: hold.kind === "pageUp" ? 0 : thumbTop + thumb,
-                  height: hold.kind === "pageUp" ? thumbTop : Math.max(0, track - thumbTop - thumb),
+                  height:
+                    hold.kind === "pageUp"
+                      ? thumbTop
+                      : Math.max(0, track - thumbTop - thumb),
                   dither: [0x000000, 0x3f3f3f],
                 }}
               />
@@ -309,7 +430,15 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
             {thumb ? (
               <View
                 testID={testID && `${testID}-thumb`}
-                style={{ position: "absolute", left: 0, top: thumbTop, width: SB, height: thumb, backgroundColor: C.base, bevel: "window" }}
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: thumbTop,
+                  width: SB,
+                  height: thumb,
+                  backgroundColor: C.base,
+                  bevel: "window",
+                }}
               />
             ) : null}
           </View>
@@ -323,26 +452,67 @@ export function ScrollView({ children, testID }: { children?: ReactNode; testID?
       ) : null}
       {show && !classic ? (
         <View
-          style={{ position: "absolute", right: 2, top: thumbTop, width: 6, height: thumb, borderRadius: 3, backgroundColor: C.surface2 }}
+          style={{
+            position: "absolute",
+            right: 2,
+            top: thumbTop,
+            width: 6,
+            height: thumb,
+            borderRadius: 3,
+            backgroundColor: C.surface2,
+          }}
           {...handlers((e) => ({ kind: "thumb", y: e.y, offset: at }))}
         />
       ) : null}
     </View>
   );
   // Windows 95 puts a scrolled view in a sunken client edge, its bar flush inside.
-  return classic ? <View style={{ flexGrow: 1, bevel: "sunken" }}>{scroller}</View> : scroller;
+  return classic ? (
+    <View style={{ flexGrow: 1, bevel: "sunken" }}>{scroller}</View>
+  ) : (
+    scroller
+  );
 }
 
 /** A 16x16 scroll arrow: raised, or flat with a gray outline and its glyph a pixel in while pressed. */
-function ArrowButton({ dir, pressed, testID, ...handlers }: { dir: "up" | "down"; pressed: boolean; testID?: string } & Pick<Props, "onMouseDown" | "onMouseMove" | "onMouseUp">) {
+function ArrowButton({
+  dir,
+  pressed,
+  testID,
+  ...handlers
+}: { dir: "up" | "down"; pressed: boolean; testID?: string } & Pick<
+  Props,
+  "onMouseDown" | "onMouseMove" | "onMouseUp"
+>) {
   const C = useColors();
   return (
-    <View testID={testID} style={{ width: SB, height: SB, flexShrink: 0 }} {...handlers}>
+    <View
+      testID={testID}
+      style={{ width: SB, height: SB, flexShrink: 0 }}
+      {...handlers}
+    >
       <View
         style={
           pressed
-            ? { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: C.base, borderWidth: 1, borderColor: 0x808080 }
-            : { position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: C.base, bevel: "window" }
+            ? {
+                position: "absolute",
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: C.base,
+                borderWidth: 1,
+                borderColor: 0x808080,
+              }
+            : {
+                position: "absolute",
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                backgroundColor: C.base,
+                bevel: "window",
+              }
         }
       />
       <Arrow dir={dir} shift={pressed ? 1 : 0} />

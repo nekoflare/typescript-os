@@ -22,8 +22,22 @@ const LEVELS = [
 ];
 
 // Filled shapes for both colors; white pieces get the outline drawn over.
-const FILLED: Record<string, string> = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
-const OUTLINE: Record<string, string> = { k: "♔", q: "♕", r: "♖", b: "♗", n: "♘", p: "♙" };
+const FILLED: Record<string, string> = {
+  k: "♚",
+  q: "♛",
+  r: "♜",
+  b: "♝",
+  n: "♞",
+  p: "♟",
+};
+const OUTLINE: Record<string, string> = {
+  k: "♔",
+  q: "♕",
+  r: "♖",
+  b: "♗",
+  n: "♘",
+  p: "♙",
+};
 
 type State = {
   turn: "white" | "black";
@@ -35,7 +49,10 @@ type State = {
 type Move = { from: string; to: string };
 
 function status(s: State, thinking: boolean): string {
-  if (s.checkMate) return s.turn === "white" ? "Checkmate. TypeScriptOS wins" : "Checkmate. You win!";
+  if (s.checkMate)
+    return s.turn === "white"
+      ? "Checkmate. TypeScriptOS wins"
+      : "Checkmate. You win!";
   if (s.isFinished) return "Stalemate";
   if (thinking) return "Thinking…";
   return s.check ? "Check! Your move" : "Your move";
@@ -46,10 +63,29 @@ function Piece({ piece }: { piece: string }) {
   const white = piece !== kind;
   const glyph = { fontSize: 30, fontFamily: "sans-serif" as const };
   return (
-    <View style={{ width: SQ, height: SQ, alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ ...glyph, color: white ? 0xffffff : 0x202020 }}>{FILLED[kind]}</Text>
+    <View
+      style={{
+        width: SQ,
+        height: SQ,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text style={{ ...glyph, color: white ? 0xffffff : 0x202020 }}>
+        {FILLED[kind]}
+      </Text>
       {white ? (
-        <View style={{ position: "absolute", left: 0, top: 0, width: SQ, height: SQ, alignItems: "center", justifyContent: "center" }}>
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            width: SQ,
+            height: SQ,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
           <Text style={{ ...glyph, color: 0x202020 }}>{OUTLINE[kind]}</Text>
         </View>
       ) : null}
@@ -83,8 +119,9 @@ export function Chess(_props: AppProps) {
 
   const g = game.current;
   const s: State = g.exportJson();
-  const moves: Record<string, string[]> = s.turn === "white" && !s.isFinished && !thinking ? g.moves() : {};
-  const targets = selected === null ? [] : moves[selected] ?? [];
+  const moves: Record<string, string[]> =
+    s.turn === "white" && !s.isFinished && !thinking ? g.moves() : {};
+  const targets = selected === null ? [] : (moves[selected] ?? []);
   const history = played.current;
 
   const answer = (r: Reply) => {
@@ -101,7 +138,10 @@ export function Chess(_props: AppProps) {
 
   const reply = () => {
     setThinking(true);
-    if (engine.current === null) engine.current = new Worker(new URL("./chess-engine.ts", import.meta.url));
+    if (engine.current === null)
+      engine.current = new Worker(
+        new URL("./chess-engine.ts", import.meta.url),
+      );
     engine.current.onmessage = (e: MessageEvent<Reply>) => answer(e.data);
     const r: Request = { id: ++request.current, game: g.exportJson(), level };
     engine.current.postMessage(r);
@@ -109,7 +149,10 @@ export function Chess(_props: AppProps) {
 
   const press = (sq: string) => {
     if (selected !== null && targets.includes(sq)) {
-      undo.current.push({ state: JSON.stringify(g.exportJson()), played: played.current.length });
+      undo.current.push({
+        state: JSON.stringify(g.exportJson()),
+        played: played.current.length,
+      });
       g.move(selected, sq);
       played.current.push({ from: selected, to: sq });
       setLast({ from: selected, to: sq });
@@ -127,7 +170,8 @@ export function Chess(_props: AppProps) {
     // A search that no longer counts: stop it rather than wait it out.
     if (thinking) stopEngine();
     request.current++;
-    game.current = to === undefined ? new Game() : new Game(JSON.parse(to.state));
+    game.current =
+      to === undefined ? new Game() : new Game(JSON.parse(to.state));
     played.current = played.current.slice(0, to === undefined ? 0 : to.played);
     if (to === undefined) undo.current = [];
     setSelected(null);
@@ -141,13 +185,21 @@ export function Chess(_props: AppProps) {
   for (let i = 0; i < history.length; i += 2) {
     const w = history[i];
     const b = history[i + 1];
-    pairs.push(`${i / 2 + 1}. ${w.from.toLowerCase()}-${w.to.toLowerCase()}${b ? `  ${b.from.toLowerCase()}-${b.to.toLowerCase()}` : ""}`);
+    pairs.push(
+      `${i / 2 + 1}. ${w.from.toLowerCase()}-${w.to.toLowerCase()}${b ? `  ${b.from.toLowerCase()}-${b.to.toLowerCase()}` : ""}`,
+    );
   }
 
   return (
     <View style={{ flexGrow: 1, flexDirection: "row", padding: 12, gap: 14 }}>
       <View style={{ gap: 2 }}>
-        <View style={{ bevel: classic ? "sunken" : undefined, borderRadius: 4, padding: classic ? 2 : 0 }}>
+        <View
+          style={{
+            bevel: classic ? "sunken" : undefined,
+            borderRadius: 4,
+            padding: classic ? 2 : 0,
+          }}
+        >
           {[7, 6, 5, 4, 3, 2, 1, 0].map((r) => (
             <View key={r} style={{ flexDirection: "row" }}>
               {FILES.map((f, c) => {
@@ -162,21 +214,58 @@ export function Chess(_props: AppProps) {
                       : base;
                 const target = targets.includes(sq);
                 return (
-                  <View key={f} testID={`chess-${sq}`} style={{ width: SQ, height: SQ, backgroundColor: bg }} onMouseDown={() => press(sq)}>
+                  <View
+                    key={f}
+                    testID={`chess-${sq}`}
+                    style={{ width: SQ, height: SQ, backgroundColor: bg }}
+                    onMouseDown={() => press(sq)}
+                  >
                     {piece !== undefined ? <Piece piece={piece} /> : null}
                     {target ? (
-                      <View style={{ position: "absolute", left: 0, top: 0, width: SQ, height: SQ, alignItems: "center", justifyContent: "center" }}>
+                      <View
+                        style={{
+                          position: "absolute",
+                          left: 0,
+                          top: 0,
+                          width: SQ,
+                          height: SQ,
+                          alignItems: "center",
+                          justifyContent: "center",
+                        }}
+                      >
                         {piece !== undefined ? (
-                          <View style={{ width: SQ - 4, height: SQ - 4, borderRadius: SQ / 2, borderWidth: 3, borderColor: 0x3a6b35 }} />
+                          <View
+                            style={{
+                              width: SQ - 4,
+                              height: SQ - 4,
+                              borderRadius: SQ / 2,
+                              borderWidth: 3,
+                              borderColor: 0x3a6b35,
+                            }}
+                          />
                         ) : (
-                          <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: 0x3a6b35 }} />
+                          <View
+                            style={{
+                              width: 12,
+                              height: 12,
+                              borderRadius: 6,
+                              backgroundColor: 0x3a6b35,
+                            }}
+                          />
                         )}
                       </View>
                     ) : null}
                   </View>
                 );
               })}
-              <View style={{ width: 14, height: SQ, alignItems: "center", justifyContent: "center" }}>
+              <View
+                style={{
+                  width: 14,
+                  height: SQ,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
                 <Text style={label}>{String(r + 1)}</Text>
               </View>
             </View>
@@ -201,7 +290,13 @@ export function Chess(_props: AppProps) {
             paddingY: 6,
           }}
         >
-          <Text style={{ fontWeight: "bold", color: s.checkMate || s.check ? C.red : classic ? 0x000000 : C.text }}>
+          <Text
+            style={{
+              fontWeight: "bold",
+              color:
+                s.checkMate || s.check ? C.red : classic ? 0x000000 : C.text,
+            }}
+          >
             {status(s, thinking)}
           </Text>
         </View>
@@ -216,12 +311,21 @@ export function Chess(_props: AppProps) {
               textColor={level === l.level && !classic ? C.crust : undefined}
               style={{ ...FILL, paddingX: 2 }}
             >
-              <Text style={{ fontWeight: level === l.level ? "bold" : "normal" }}>{l.name}</Text>
+              <Text
+                style={{ fontWeight: level === l.level ? "bold" : "normal" }}
+              >
+                {l.name}
+              </Text>
             </Button>
           ))}
         </View>
         <View style={{ flexDirection: "row", gap: 4 }}>
-          <Button testID="chess-new" onClick={() => restart()} color={C.surface1} style={FILL}>
+          <Button
+            testID="chess-new"
+            onClick={() => restart()}
+            color={C.surface1}
+            style={FILL}
+          >
             New game
           </Button>
           <Button
@@ -249,7 +353,15 @@ export function Chess(_props: AppProps) {
           }}
         >
           {pairs.slice(-14).map((p) => (
-            <Text key={p} numberOfLines={1} style={{ fontFamily: "monospace", fontSize: 12, color: classic ? 0x000000 : C.text }}>
+            <Text
+              key={p}
+              numberOfLines={1}
+              style={{
+                fontFamily: "monospace",
+                fontSize: 12,
+                color: classic ? 0x000000 : C.text,
+              }}
+            >
               {p}
             </Text>
           ))}

@@ -51,19 +51,19 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import type { DoomRandom } from '@/doom/core/rng';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import type { DoomRandom } from "@/doom/core/rng";
 
-import { ANG180 } from '@/doom/core/angle';
-import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
+import { ANG180 } from "@/doom/core/angle";
+import { FRACUNIT, fixedMul } from "@/doom/core/fixed";
+import { ANGLETOFINESHIFT, finecosine, finesine } from "@/doom/core/trig";
 
-import type { GameMode } from '@/doom/bootstrap/gameMode';
-import { VANILLA_CF_GODMODE } from '@/doom/player/implement-god-mode-and-powerup-flags';
-import { applyVanillaPlayerDamage } from '@/doom/player/implement-player-damage-and-armor';
-import { PowerType, PlayerState, WeaponType } from '@/doom/player/playerSpawn';
-import type { Player } from '@/doom/player/playerSpawn';
+import type { GameMode } from "@/doom/bootstrap/gameMode";
+import { VANILLA_CF_GODMODE } from "@/doom/player/implement-god-mode-and-powerup-flags";
+import { applyVanillaPlayerDamage } from "@/doom/player/implement-player-damage-and-armor";
+import { PowerType, PlayerState, WeaponType } from "@/doom/player/playerSpawn";
+import type { Player } from "@/doom/player/playerSpawn";
 
 import {
   MF_CORPSE,
@@ -83,8 +83,8 @@ import {
   STATES,
   StateNum,
   setMobjState,
-} from './mobj';
-import type { ThinkerList } from './thinkers';
+} from "./mobj";
+import type { ThinkerList } from "./thinkers";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -106,10 +106,20 @@ export const INVULN_DAMAGE_CEILING = 1000;
 // ── Callback types ───────────────────────────────────────────────────
 
 /** Callback matching P_SpawnMobj(x, y, z, type). */
-export type SpawnMobjFunction = (x: Fixed, y: Fixed, z: Fixed, type: MobjType) => Mobj;
+export type SpawnMobjFunction = (
+  x: Fixed,
+  y: Fixed,
+  z: Fixed,
+  type: MobjType,
+) => Mobj;
 
 /** Callback matching R_PointToAngle2(x1, y1, x2, y2). */
-export type PointToAngle2Function = (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed) => Angle;
+export type PointToAngle2Function = (
+  x1: Fixed,
+  y1: Fixed,
+  x2: Fixed,
+  y2: Fixed,
+) => Angle;
 
 /** Callback matching P_DropWeapon(player). */
 export type DropWeaponFunction = (player: Player) => void;
@@ -159,7 +169,7 @@ export function clearDamageContext(): void {
  * object carrying a `psprites` field, matching pickups.ts's predicate.
  */
 function asPlayer(value: unknown): Player | null {
-  if (value !== null && typeof value === 'object' && 'psprites' in value) {
+  if (value !== null && typeof value === "object" && "psprites" in value) {
     return value as Player;
   }
   return null;
@@ -190,7 +200,7 @@ export function killMobj(source: Mobj | null, target: Mobj): void {
     target.flags = (target.flags & ~MF_NOGRAVITY) | 0;
   }
 
-  target.flags = (target.flags | MF_CORPSE | MF_DROPOFF) | 0;
+  target.flags = target.flags | MF_CORPSE | MF_DROPOFF | 0;
   target.height = target.height >> 2;
 
   const sourcePlayer = source ? asPlayer(source.player) : null;
@@ -245,7 +255,7 @@ export function killMobj(source: Mobj | null, target: Mobj): void {
 
   // ONFLOORZ — spawnMobj resolves it from the dropped item's subsector.
   const dropped = context.spawnMobj(target.x, target.y, ONFLOORZ, item);
-  dropped.flags = (dropped.flags | MF_DROPPED) | 0;
+  dropped.flags = dropped.flags | MF_DROPPED | 0;
 }
 
 // ── P_DamageMobj ─────────────────────────────────────────────────────
@@ -261,7 +271,12 @@ export function killMobj(source: Mobj | null, target: Mobj): void {
  *   or null. Same as inflictor for melee.
  * @param damage - Hit points of damage before armor / skill scaling.
  */
-export function damageMobj(target: Mobj, inflictor: Mobj | null, source: Mobj | null, damage: number): void {
+export function damageMobj(
+  target: Mobj,
+  inflictor: Mobj | null,
+  source: Mobj | null,
+  damage: number,
+): void {
   if (!context) return;
 
   if ((target.flags & MF_SHOOTABLE) === 0) {
@@ -289,21 +304,34 @@ export function damageMobj(target: Mobj, inflictor: Mobj | null, source: Mobj | 
   // skip the thrust unless the chainsaw is the source.
   if (inflictor && (target.flags & MF_NOCLIP) === 0) {
     const sourcePlayer = source ? asPlayer(source.player) : null;
-    const sourceUsesChainsaw = sourcePlayer !== null && sourcePlayer.readyweapon === WeaponType.CHAINSAW;
+    const sourceUsesChainsaw =
+      sourcePlayer !== null && sourcePlayer.readyweapon === WeaponType.CHAINSAW;
     if (!source || !sourcePlayer || !sourceUsesChainsaw) {
-      let ang: Angle = context.pointToAngle2(inflictor.x, inflictor.y, target.x, target.y);
+      let ang: Angle = context.pointToAngle2(
+        inflictor.x,
+        inflictor.y,
+        target.x,
+        target.y,
+      );
 
       const mass = target.info!.mass;
-      let thrust: Fixed = mass !== 0 ? (((damage * (FRACUNIT >> 3) * 100) | 0) / mass) | 0 : 0;
+      let thrust: Fixed =
+        mass !== 0 ? (((damage * (FRACUNIT >> 3) * 100) | 0) / mass) | 0 : 0;
 
       // Make fall forwards sometimes.
-      if (damage < FALL_FORWARDS_DAMAGE_CAP && damage > target.health && ((target.z - inflictor.z) | 0) > FALL_FORWARDS_Z_THRESHOLD && (context.rng.pRandom() & 1) !== 0) {
+      if (
+        damage < FALL_FORWARDS_DAMAGE_CAP &&
+        damage > target.health &&
+        ((target.z - inflictor.z) | 0) > FALL_FORWARDS_Z_THRESHOLD &&
+        (context.rng.pRandom() & 1) !== 0
+      ) {
         ang = (ang + ANG180) >>> 0;
         thrust = (thrust * 4) | 0;
       }
 
       const fineIndex = (ang >>> 0) >>> ANGLETOFINESHIFT;
-      target.momx = (target.momx + fixedMul(thrust, finecosine[fineIndex]!)) | 0;
+      target.momx =
+        (target.momx + fixedMul(thrust, finecosine[fineIndex]!)) | 0;
       target.momy = (target.momy + fixedMul(thrust, finesine[fineIndex]!)) | 0;
     }
   }
@@ -321,7 +349,11 @@ export function damageMobj(target: Mobj, inflictor: Mobj | null, source: Mobj | 
     // Reference: p_inter.c P_DamageMobj lines 843-847.
 
     // Below 1000 damage, ignore in GOD mode or with invulnerability.
-    if (damage < INVULN_DAMAGE_CEILING && ((player.cheats & VANILLA_CF_GODMODE) !== 0 || player.powers[PowerType.INVULNERABILITY])) {
+    if (
+      damage < INVULN_DAMAGE_CEILING &&
+      ((player.cheats & VANILLA_CF_GODMODE) !== 0 ||
+        player.powers[PowerType.INVULNERABILITY])
+    ) {
       return;
     }
 
@@ -360,18 +392,29 @@ export function damageMobj(target: Mobj, inflictor: Mobj | null, source: Mobj | 
     return;
   }
 
-  if (context.rng.pRandom() < target.info!.painchance && (target.flags & MF_SKULLFLY) === 0) {
-    target.flags = (target.flags | MF_JUSTHIT) | 0; // fight back!
+  if (
+    context.rng.pRandom() < target.info!.painchance &&
+    (target.flags & MF_SKULLFLY) === 0
+  ) {
+    target.flags = target.flags | MF_JUSTHIT | 0; // fight back!
     setMobjState(target, target.info!.painstate, context.thinkerList);
   }
 
   target.reactiontime = 0; // we're awake now...
 
-  if ((target.threshold === 0 || target.type === MobjType.VILE) && source && source !== target && source.type !== MobjType.VILE) {
+  if (
+    (target.threshold === 0 || target.type === MobjType.VILE) &&
+    source &&
+    source !== target &&
+    source.type !== MobjType.VILE
+  ) {
     // If not intent on another player, chase after this one.
     target.target = source;
     target.threshold = BASETHRESHOLD;
-    if (target.state === STATES[target.info!.spawnstate] && target.info!.seestate !== StateNum.NULL) {
+    if (
+      target.state === STATES[target.info!.spawnstate] &&
+      target.info!.seestate !== StateNum.NULL
+    ) {
       setMobjState(target, target.info!.seestate, context.thinkerList);
     }
   }

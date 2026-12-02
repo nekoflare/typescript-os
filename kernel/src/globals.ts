@@ -38,7 +38,13 @@ import {
 import { deserialize, withSerialized } from "./clone";
 import { clock as tsc, span } from "./profile";
 
-type Timer = { id: number; at: number; seq: number; fn: (...args: unknown[]) => void; args: unknown[] };
+type Timer = {
+  id: number;
+  at: number;
+  seq: number;
+  fn: (...args: unknown[]) => void;
+  args: unknown[];
+};
 
 /** What a real-time event loop needs from the machine. */
 export type Host = {
@@ -103,7 +109,11 @@ function report(e: unknown, prefix = "Uncaught "): void {
   tell(e);
 }
 
-export function setTimeout(fn: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number {
+export function setTimeout(
+  fn: (...args: unknown[]) => void,
+  ms = 0,
+  ...args: unknown[]
+): number {
   const id = nextId++;
   timers.push({ id, at: now() + Math.max(0, ms), seq: seq++, fn, args });
   return id;
@@ -114,7 +124,9 @@ export function clearTimeout(id: number | undefined): void {
 }
 
 // The runtime's, read before the global is overwritten below.
-const runtimeQueueMicrotask = (globalThis as unknown as { queueMicrotask: (fn: () => void) => void }).queueMicrotask;
+const runtimeQueueMicrotask = (
+  globalThis as unknown as { queueMicrotask: (fn: () => void) => void }
+).queueMicrotask;
 
 export function queueMicrotask(fn: () => void): void {
   runtimeQueueMicrotask(fn);
@@ -126,7 +138,11 @@ export const performance = { now };
 const intervals = new Map<number, number>();
 let nextInterval = 1;
 
-export function setInterval(fn: (...args: unknown[]) => void, ms = 0, ...args: unknown[]): number {
+export function setInterval(
+  fn: (...args: unknown[]) => void,
+  ms = 0,
+  ...args: unknown[]
+): number {
   const id = nextInterval++;
   const tick = () => {
     intervals.set(id, setTimeout(tick, ms));
@@ -144,7 +160,8 @@ export function clearInterval(id: number | undefined): void {
 
 // encodeURIComponent and the rest, which the runtime lacks: UTF-8, %XX.
 const HEX = "0123456789ABCDEF";
-const URI_UNRESERVED = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()";
+const URI_UNRESERVED =
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()";
 
 function uriEncode(s: string, keep: string): string {
   s = String(s);
@@ -170,7 +187,12 @@ function uriEncode(s: string, keep: string): string {
           ? [0xc0 | (cp >> 6), 0x80 | (cp & 63)]
           : cp < 0x10000
             ? [0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63)]
-            : [0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63)];
+            : [
+                0xf0 | (cp >> 18),
+                0x80 | ((cp >> 12) & 63),
+                0x80 | ((cp >> 6) & 63),
+                0x80 | (cp & 63),
+              ];
     for (const b of bytes) out += "%" + HEX[b >> 4] + HEX[b & 15];
   }
   return out;
@@ -179,7 +201,7 @@ function uriEncode(s: string, keep: string): string {
 function uriDecode(s: string, keep: string): string {
   s = String(s);
   let out = "";
-  for (let i = 0; i < s.length; ) {
+  for (let i = 0; i < s.length;) {
     if (s[i] !== "%") {
       out += s[i++];
       continue;
@@ -188,16 +210,28 @@ function uriDecode(s: string, keep: string): string {
     const bytes: number[] = [];
     while (i < s.length && s[i] === "%") {
       const b = parseInt(s.slice(i + 1, i + 3), 16);
-      if (!/^[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 3))) throw new URIError("URI malformed");
+      if (!/^[0-9a-fA-F]{2}$/.test(s.slice(i + 1, i + 3)))
+        throw new URIError("URI malformed");
       bytes.push(b);
       i += 3;
       // One character's bytes: stop after a whole sequence.
       const lead = bytes[0];
-      const need = lead < 0x80 ? 1 : lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 0;
+      const need =
+        lead < 0x80
+          ? 1
+          : lead >= 0xf0
+            ? 4
+            : lead >= 0xe0
+              ? 3
+              : lead >= 0xc0
+                ? 2
+                : 0;
       if (need === 0) throw new URIError("URI malformed");
       if (bytes.length === need) break;
     }
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      new Uint8Array(bytes),
+    );
     out += text.length === 1 && keep.includes(text) ? s.slice(start, i) : text;
   }
   return out;
@@ -236,7 +270,11 @@ class Listeners {
   }
   remove(type: string, fn: Listener): void {
     const list = this.map.get(type);
-    if (list) this.map.set(type, list.filter((f) => f !== fn));
+    if (list)
+      this.map.set(
+        type,
+        list.filter((f) => f !== fn),
+      );
   }
   /** Calls the `on<type>` handler, then the listeners; whether anyone was there. */
   dispatch(target: object, type: string, event: object): boolean {
@@ -255,7 +293,16 @@ class Listeners {
   }
 }
 
-type ErrorEventLike = { type: "error"; message: string; filename: string; lineno: number; colno: number; error: null; defaultPrevented: boolean; preventDefault(): void };
+type ErrorEventLike = {
+  type: "error";
+  message: string;
+  filename: string;
+  lineno: number;
+  colno: number;
+  error: null;
+  defaultPrevented: boolean;
+  preventDefault(): void;
+};
 
 const workers = new Map<number, Worker>();
 
@@ -287,17 +334,36 @@ export class Worker {
    * An `app`'s (agent-app.tsx), and what it starts, can't have the memory
    * the system keeps for itself.
    */
-  constructor(url: string | URL, options?: { type?: "classic" | "module"; name?: string; service?: boolean; driver?: boolean; app?: boolean }) {
+  constructor(
+    url: string | URL,
+    options?: {
+      type?: "classic" | "module";
+      name?: string;
+      service?: boolean;
+      driver?: boolean;
+      app?: boolean;
+    },
+  ) {
     const id = String(url);
-    const n = agentSpawn(id, options?.driver ? 2 : options?.service ? 1 : 0, options?.app === true);
+    const n = agentSpawn(
+      id,
+      options?.driver ? 2 : options?.service ? 1 : 0,
+      options?.app === true,
+    );
     if (n === -2) throw new RangeError("Worker: not enough memory");
-    if (n < 0) throw new Error(`Worker: no module ${id} (name it with new URL("./file.ts", import.meta.url))`);
+    if (n < 0)
+      throw new Error(
+        `Worker: no module ${id} (name it with new URL("./file.ts", import.meta.url))`,
+      );
     this.agent = n;
     this.name = options?.name ?? id;
     workers.set(n, this);
   }
   postMessage(message: unknown, _transfer?: unknown): void {
-    withSerialized(message, (bytes) => !this.ended && agentPost(this.agent, MESSAGE_DATA, bytes));
+    withSerialized(
+      message,
+      (bytes) => !this.ended && agentPost(this.agent, MESSAGE_DATA, bytes),
+    );
   }
   terminate(): void {
     if (this.ended) return;
@@ -314,7 +380,11 @@ export class Worker {
   /** A message from the worker (deliverMessages). */
   receive(kind: number, data: Uint8Array): void {
     if (kind === MESSAGE_DATA) {
-      this.listeners.dispatch(this, "message", { type: "message", data: deserialize(data), target: this });
+      this.listeners.dispatch(this, "message", {
+        type: "message",
+        data: deserialize(data),
+        target: this,
+      });
       return;
     }
     let prevented = false;
@@ -344,7 +414,11 @@ export class Worker {
 const selfListeners = new Listeners();
 
 function receiveFromParent(data: Uint8Array): void {
-  selfListeners.dispatch(globalThis, "message", { type: "message", data: deserialize(data), target: globalThis });
+  selfListeners.dispatch(globalThis, "message", {
+    type: "message",
+    data: deserialize(data),
+    target: globalThis,
+  });
 }
 
 // Peers: messages between any two agents, of kinds they agree on (fs/agent.ts
@@ -360,7 +434,11 @@ export function onPeer(f: PeerHandler): void {
   peerHandlers.push(f);
 }
 /** Posts a structured clone of something: whether there's such an agent. */
-export function postPeer(agent: number, kind: number, message: unknown): boolean {
+export function postPeer(
+  agent: number,
+  kind: number,
+  message: unknown,
+): boolean {
   return withSerialized(message, (bytes) => agentPost(agent, kind, bytes));
 }
 /**
@@ -368,7 +446,13 @@ export function postPeer(agent: number, kind: number, message: unknown): boolean
  * a message of the kind `answer`; null if the agent isn't there. `meanwhile` is given its
  * other messages that arrive before that: those it says it took aren't delivered later.
  */
-export function callPeer(agent: number, kind: number, message: unknown, answer: number, meanwhile: (kind: number, data: Uint8Array) => boolean): Uint8Array | null {
+export function callPeer(
+  agent: number,
+  kind: number,
+  message: unknown,
+  answer: number,
+  meanwhile: (kind: number, data: Uint8Array) => boolean,
+): Uint8Array | null {
   if (!postPeer(agent, kind, message)) return null;
   for (;;) {
     const m = agentReceive();
@@ -385,7 +469,12 @@ export function callPeer(agent: number, kind: number, message: unknown, answer: 
  * given to `take` as they come (what it doesn't take is delivered later,
  * as everyone else's is).
  */
-export function awaitPeer(agent: number, until: number, take: (kind: number, data: Uint8Array) => boolean, done: () => boolean): boolean {
+export function awaitPeer(
+  agent: number,
+  until: number,
+  take: (kind: number, data: Uint8Array) => boolean,
+  done: () => boolean,
+): boolean {
   // What it sent before comes first.
   const earlier = deferred.filter((m) => m.from === agent);
   deferred = deferred.filter((m) => m.from !== agent);
@@ -412,7 +501,8 @@ function deliver(m: Message): void {
     }
     drainMicrotasks();
   } else if (w !== undefined) w.receive(m.kind, m.data);
-  else if (inWorker && m.from === agentParent() && m.kind === MESSAGE_DATA) receiveFromParent(m.data);
+  else if (inWorker && m.from === agentParent() && m.kind === MESSAGE_DATA)
+    receiveFromParent(m.data);
   // Else from a worker since terminated: dropped.
 }
 
@@ -469,7 +559,8 @@ function drainMicrotasks(): void {
       report(e);
     }
   }
-  for (const reason of takeUnhandledRejections()) report(reason, "Uncaught (in promise) ");
+  for (const reason of takeUnhandledRejections())
+    report(reason, "Uncaught (in promise) ");
 }
 
 /**
@@ -492,7 +583,13 @@ export function runEventLoop(): void {
     }
     deliverMessages();
     let next: Timer | null = null;
-    for (const t of timers) if (next === null || t.at < next.at || (t.at === next.at && t.seq < next.seq)) next = t;
+    for (const t of timers)
+      if (
+        next === null ||
+        t.at < next.at ||
+        (t.at === next.at && t.seq < next.seq)
+      )
+        next = t;
     if (host !== null) {
       if (next === null || next.at > host.now()) {
         host.wait(next === null ? Infinity : next.at);
@@ -530,19 +627,36 @@ export function runEventLoop(): void {
 
 const global = globalThis as unknown as Record<string, unknown>;
 global.window = global.self = globalThis;
-Object.assign(global, { setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, performance, console, Worker, encodeURIComponent, encodeURI, decodeURIComponent, decodeURI });
+Object.assign(global, {
+  setTimeout,
+  clearTimeout,
+  setInterval,
+  clearInterval,
+  queueMicrotask,
+  performance,
+  console,
+  Worker,
+  encodeURIComponent,
+  encodeURI,
+  decodeURIComponent,
+  decodeURI,
+});
 
 if (inWorker) {
   Object.assign(global, {
     onmessage: null,
     postMessage: (message: unknown, _transfer?: unknown): void => {
-      withSerialized(message, (bytes) => agentPost(agentParent(), MESSAGE_DATA, bytes));
+      withSerialized(message, (bytes) =>
+        agentPost(agentParent(), MESSAGE_DATA, bytes),
+      );
     },
     close: (): void => {
       agentKill(agentId());
     },
-    addEventListener: (type: string, fn: Listener): void => selfListeners.add(type, fn),
-    removeEventListener: (type: string, fn: Listener): void => selfListeners.remove(type, fn),
+    addEventListener: (type: string, fn: Listener): void =>
+      selfListeners.add(type, fn),
+    removeEventListener: (type: string, fn: Listener): void =>
+      selfListeners.remove(type, fn),
   });
   // On the scripted boot's virtual clock (agent 0 moves it) when that's in
   // use, so timers fire in the same order every run; on real time otherwise.

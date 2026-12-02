@@ -49,7 +49,17 @@ import {
 import { NetError, Rate, ipProtocol, ipSend, route } from "./stack";
 import type { Iface, IpHeader } from "./stack";
 
-export type TcpState = "SYN-SENT" | "SYN-RECEIVED" | "ESTABLISHED" | "FIN-WAIT-1" | "FIN-WAIT-2" | "CLOSE-WAIT" | "CLOSING" | "LAST-ACK" | "TIME-WAIT" | "CLOSED";
+export type TcpState =
+  | "SYN-SENT"
+  | "SYN-RECEIVED"
+  | "ESTABLISHED"
+  | "FIN-WAIT-1"
+  | "FIN-WAIT-2"
+  | "CLOSE-WAIT"
+  | "CLOSING"
+  | "LAST-ACK"
+  | "TIME-WAIT"
+  | "CLOSED";
 
 /** Our receive buffer, and so the largest window we advertise (no window scaling). */
 const RCV_BUFFER = 65535;
@@ -94,8 +104,24 @@ const add = (a: number, n: number) => (a + n) >>> 0;
 const lt = (a: number, b: number) => sub(a, b) < 0;
 const le = (a: number, b: number) => sub(a, b) <= 0;
 
-export type TcpStats = { active: number; segsIn: number; segsOut: number; retransmits: number; resetsIn: number; resetsOut: number; badChecksum: number };
-export const tcpStats: TcpStats = { active: 0, segsIn: 0, segsOut: 0, retransmits: 0, resetsIn: 0, resetsOut: 0, badChecksum: 0 };
+export type TcpStats = {
+  active: number;
+  segsIn: number;
+  segsOut: number;
+  retransmits: number;
+  resetsIn: number;
+  resetsOut: number;
+  badChecksum: number;
+};
+export const tcpStats: TcpStats = {
+  active: 0,
+  segsIn: 0,
+  segsOut: 0,
+  retransmits: 0,
+  resetsIn: 0,
+  resetsOut: 0,
+  badChecksum: 0,
+};
 
 /** Bytes in all connections' buffers. */
 let held = 0;
@@ -124,7 +150,12 @@ class ByteQueue {
     const last = this.chunks.length - 1;
     const c = last >= 0 ? this.chunks[last] : null;
     const g = this.gather;
-    if (c !== null && g !== null && c.buffer === g.buffer && b.length <= g.length - (c.byteOffset + c.length)) {
+    if (
+      c !== null &&
+      g !== null &&
+      c.buffer === g.buffer &&
+      b.length <= g.length - (c.byteOffset + c.length)
+    ) {
       const at = c.byteOffset + c.length;
       g.set(b, at);
       this.chunks[last] = g.subarray(c.byteOffset, at + b.length);
@@ -269,7 +300,10 @@ export class TcpConnection {
 
   /** Whether data can still be written (not closed, not ended). */
   get writable(): boolean {
-    return !this.finQueued && (this.state === "ESTABLISHED" || this.state === "CLOSE-WAIT");
+    return (
+      !this.finQueued &&
+      (this.state === "ESTABLISHED" || this.state === "CLOSE-WAIT")
+    );
   }
 
   /** Queues `data` and sends what the windows allow. The caller keeps to sendSpace. */
@@ -284,7 +318,13 @@ export class TcpConnection {
     const b = this.rx.take(max);
     // Tell the peer once the window has opened by a segment or half the buffer (RFC 9293's receiver SWS avoidance).
     const wnd = this.window();
-    if (b.length && this.state !== "CLOSED" && this.state !== "SYN-SENT" && wnd - this.advertised >= Math.min(RCV_BUFFER / 2, this.mss)) this.send(TCP_ACK, this.sndNxt);
+    if (
+      b.length &&
+      this.state !== "CLOSED" &&
+      this.state !== "SYN-SENT" &&
+      wnd - this.advertised >= Math.min(RCV_BUFFER / 2, this.mss)
+    )
+      this.send(TCP_ACK, this.sndNxt);
     return b;
   }
 
@@ -326,8 +366,20 @@ export class TcpConnection {
   }
 
   /** Sends a segment from us; ACK carries rcvNxt and every segment our window. */
-  private send(flags: number, seq: number, data: Uint8Array = new Uint8Array(0), mssOption = false): void {
-    const options = mssOption ? new Uint8Array([TCPOPT_MSS, 4, (this.ourMss() >> 8) & 255, this.ourMss() & 255]) : new Uint8Array(0);
+  private send(
+    flags: number,
+    seq: number,
+    data: Uint8Array = new Uint8Array(0),
+    mssOption = false,
+  ): void {
+    const options = mssOption
+      ? new Uint8Array([
+          TCPOPT_MSS,
+          4,
+          (this.ourMss() >> 8) & 255,
+          this.ourMss() & 255,
+        ])
+      : new Uint8Array(0);
     const wnd = this.window();
     if (flags & TCP_ACK) this.advertised = wnd;
     const header = {
@@ -345,9 +397,13 @@ export class TcpConnection {
     segment[16] = c >> 8;
     segment[17] = c & 255;
     tcpStats.segsOut++;
-    ipSend(this.remoteIp, IP_TCP, segment, { iface: this.iface, src: this.localIp }).catch((e: unknown) => {
+    ipSend(this.remoteIp, IP_TCP, segment, {
+      iface: this.iface,
+      src: this.localIp,
+    }).catch((e: unknown) => {
       // No ARP reply for the next hop: a connection still opening gives up; one open retransmits.
-      if (this.opening) this.destroy(e instanceof NetError ? e : new NetError(String(e)));
+      if (this.opening)
+        this.destroy(e instanceof NetError ? e : new NetError(String(e)));
     });
   }
 
@@ -367,7 +423,10 @@ export class TcpConnection {
 
   /** The segments we send: as large as the peer takes, and we can. */
   private agreeMss(seg: Segment): void {
-    this.mss = Math.max(MIN_MSS, Math.min(seg.mss ?? DEFAULT_MSS, this.ourMss()));
+    this.mss = Math.max(
+      MIN_MSS,
+      Math.min(seg.mss ?? DEFAULT_MSS, this.ourMss()),
+    );
   }
 
   /** An ACK to something that isn't right: who's really there answers it. */
@@ -408,8 +467,13 @@ export class TcpConnection {
       // Sender SWS avoidance: no small segment while others are in flight, unless it's the end of what was written.
       if (n < this.mss && offset + n < this.tx.length && offset > 0) break;
       const last = offset + n === this.tx.length;
-      this.send(TCP_ACK | (last ? TCP_PSH : 0), this.sndNxt, this.tx.peek(offset, n));
-      if (this.timing === null) this.timing = { seq: this.sndNxt, at: timeNow() };
+      this.send(
+        TCP_ACK | (last ? TCP_PSH : 0),
+        this.sndNxt,
+        this.tx.peek(offset, n),
+      );
+      if (this.timing === null)
+        this.timing = { seq: this.sndNxt, at: timeNow() };
       this.sndNxt = add(this.sndNxt, n);
       offset += n;
     }
@@ -428,8 +492,10 @@ export class TcpConnection {
     tcpStats.retransmits++;
     // Karn: a retransmitted segment's ACK times nothing.
     this.timing = null;
-    if (this.state === "SYN-SENT") return this.send(TCP_SYN, this.iss, undefined, true);
-    if (this.state === "SYN-RECEIVED") return this.send(TCP_SYN | TCP_ACK, this.iss, undefined, true);
+    if (this.state === "SYN-SENT")
+      return this.send(TCP_SYN, this.iss, undefined, true);
+    if (this.state === "SYN-RECEIVED")
+      return this.send(TCP_SYN | TCP_ACK, this.iss, undefined, true);
     const inFlight = sub(this.sndNxt, this.sndUna);
     if (inFlight === 0) {
       // Nothing in flight but data waiting: the window is zero, probe it with a byte past it.
@@ -440,7 +506,12 @@ export class TcpConnection {
     }
     const n = Math.min(this.mss, this.tx.length, inFlight);
     const withFin = this.finSent && n === this.tx.length;
-    if (n > 0) this.send(TCP_ACK | TCP_PSH | (withFin ? TCP_FIN : 0), this.sndUna, this.tx.peek(0, n));
+    if (n > 0)
+      this.send(
+        TCP_ACK | TCP_PSH | (withFin ? TCP_FIN : 0),
+        this.sndUna,
+        this.tx.peek(0, n),
+      );
     else if (this.finSent) this.send(TCP_FIN | TCP_ACK, this.sndUna);
   }
 
@@ -472,12 +543,17 @@ export class TcpConnection {
   }
 
   private expired(): void {
-    if (this.state === "TIME-WAIT" || this.state === "FIN-WAIT-2") return this.destroy(null);
+    if (this.state === "TIME-WAIT" || this.state === "FIN-WAIT-2")
+      return this.destroy(null);
     this.retries++;
-    if (this.retries > (this.opening ? SYN_RETRIES : DATA_RETRIES)) return this.destroy(new NetError("Connection timed out"));
+    if (this.retries > (this.opening ? SYN_RETRIES : DATA_RETRIES))
+      return this.destroy(new NetError("Connection timed out"));
     // RFC 5681: a timeout starts over from one segment.
     if (!this.opening) {
-      this.ssthresh = Math.max(Math.floor(sub(this.sndNxt, this.sndUna) / 2), 2 * this.mss);
+      this.ssthresh = Math.max(
+        Math.floor(sub(this.sndNxt, this.sndUna) / 2),
+        2 * this.mss,
+      );
       this.cwnd = this.mss;
     }
     this.rto = Math.min(RTO_MAX, this.rto * 2);
@@ -493,7 +569,10 @@ export class TcpConnection {
       this.rttvar = 0.75 * this.rttvar + 0.25 * Math.abs(this.srtt - ms);
       this.srtt = 0.875 * this.srtt + 0.125 * ms;
     }
-    this.rto = Math.min(RTO_MAX, Math.max(RTO_MIN, this.srtt + Math.max(10, 4 * this.rttvar)));
+    this.rto = Math.min(
+      RTO_MAX,
+      Math.max(RTO_MIN, this.srtt + Math.max(10, 4 * this.rttvar)),
+    );
   }
 
   /** The smoothed round trip time (ms), for status lines. */
@@ -506,30 +585,54 @@ export class TcpConnection {
   input(seg: Segment): void {
     if (this.state === "SYN-SENT") return this.synSent(seg);
     const { flags } = seg;
-    const segLen = seg.data.length + (flags & TCP_SYN ? 1 : 0) + (flags & TCP_FIN ? 1 : 0);
+    const segLen =
+      seg.data.length + (flags & TCP_SYN ? 1 : 0) + (flags & TCP_FIN ? 1 : 0);
 
     // Is it in the window? (RFC 9293 3.10.7.4's four cases.)
     const wnd = this.window();
     const end = add(seg.seq, Math.max(0, segLen - 1));
-    const inWindow = (s: number) => le(this.rcvNxt, s) && lt(s, add(this.rcvNxt, wnd));
-    const acceptable = segLen === 0 ? (wnd === 0 ? seg.seq === this.rcvNxt : inWindow(seg.seq)) : wnd > 0 && (inWindow(seg.seq) || inWindow(end));
+    const inWindow = (s: number) =>
+      le(this.rcvNxt, s) && lt(s, add(this.rcvNxt, wnd));
+    const acceptable =
+      segLen === 0
+        ? wnd === 0
+          ? seg.seq === this.rcvNxt
+          : inWindow(seg.seq)
+        : wnd > 0 && (inWindow(seg.seq) || inWindow(end));
     if (!acceptable) {
       // Our SYN-ACK was lost and the peer's SYN came again, or it's an old segment.
-      if (this.state === "SYN-RECEIVED" && flags & TCP_SYN && add(seg.seq, 1) === this.rcvNxt) this.send(TCP_SYN | TCP_ACK, this.iss, undefined, true);
+      if (
+        this.state === "SYN-RECEIVED" &&
+        flags & TCP_SYN &&
+        add(seg.seq, 1) === this.rcvNxt
+      )
+        this.send(TCP_SYN | TCP_ACK, this.iss, undefined, true);
       else if (!(flags & TCP_RST)) this.challenge();
       return;
     }
     if (flags & TCP_RST) {
       if (seg.seq !== this.rcvNxt) return this.challenge();
       tcpStats.resetsIn++;
-      return this.destroy(this.state === "TIME-WAIT" ? null : new NetError("Connection reset by peer"));
+      return this.destroy(
+        this.state === "TIME-WAIT"
+          ? null
+          : new NetError("Connection reset by peer"),
+      );
     }
     // A SYN in the window: if the peer really restarted, it answers our ACK with a RST.
     if (flags & TCP_SYN) return this.challenge();
     if (!(flags & TCP_ACK)) return;
     if (this.state === "SYN-RECEIVED") {
       if (seg.ack !== this.sndNxt) {
-        reset(this.iface, this.remoteIp, this.remotePort, this.localPort, seg.ack, 0, false);
+        reset(
+          this.iface,
+          this.remoteIp,
+          this.remotePort,
+          this.localPort,
+          seg.ack,
+          0,
+          false,
+        );
         return;
       }
       const l = this.listener!;
@@ -543,8 +646,13 @@ export class TcpConnection {
     if (!this.ack(seg)) return;
 
     // Data and FIN, while the peer may still send them.
-    if (this.state === "ESTABLISHED" || this.state === "FIN-WAIT-1" || this.state === "FIN-WAIT-2") {
-      if (seg.data.length > 0 || flags & TCP_FIN) this.receive(seg.seq, seg.data, (flags & TCP_FIN) !== 0);
+    if (
+      this.state === "ESTABLISHED" ||
+      this.state === "FIN-WAIT-1" ||
+      this.state === "FIN-WAIT-2"
+    ) {
+      if (seg.data.length > 0 || flags & TCP_FIN)
+        this.receive(seg.seq, seg.data, (flags & TCP_FIN) !== 0);
     } else if (this.state === "TIME-WAIT" && flags & TCP_FIN) {
       // Our ACK of their FIN was lost: again, and TIME-WAIT starts over.
       this.send(TCP_ACK, this.sndNxt);
@@ -558,7 +666,16 @@ export class TcpConnection {
   private synSent(seg: Segment): void {
     const { flags } = seg;
     if (flags & TCP_ACK && seg.ack !== add(this.iss, 1)) {
-      if (!(flags & TCP_RST)) reset(this.iface, this.remoteIp, this.remotePort, this.localPort, seg.ack, 0, false);
+      if (!(flags & TCP_RST))
+        reset(
+          this.iface,
+          this.remoteIp,
+          this.remotePort,
+          this.localPort,
+          seg.ack,
+          0,
+          false,
+        );
       return;
     }
     if (flags & TCP_RST) {
@@ -586,7 +703,8 @@ export class TcpConnection {
     this.sndWl2 = seg.ack;
     // RFC 5681's initial window: up to 4 segments, 4380 bytes.
     this.cwnd = Math.min(4 * this.mss, Math.max(2 * this.mss, 4380));
-    if (this.timing !== null && this.retries === 0) this.sampleRtt(timeNow() - this.timing.at);
+    if (this.timing !== null && this.retries === 0)
+      this.sampleRtt(timeNow() - this.timing.at);
     this.timing = null;
     this.retries = 0;
     this.deadline = 0;
@@ -614,8 +732,10 @@ export class TcpConnection {
       }
       // Slow start, then congestion avoidance (RFC 5681); after fast recovery, the halved window.
       if (this.dupAcks >= 3) this.cwnd = this.ssthresh;
-      else if (this.cwnd < this.ssthresh) this.cwnd += Math.min(acked, this.mss);
-      else this.cwnd += Math.max(1, Math.floor((this.mss * this.mss) / this.cwnd));
+      else if (this.cwnd < this.ssthresh)
+        this.cwnd += Math.min(acked, this.mss);
+      else
+        this.cwnd += Math.max(1, Math.floor((this.mss * this.mss) / this.cwnd));
       this.dupAcks = 0;
       this.retries = 0;
       // The timer restarts for what's still in flight (output() starts it for a zero window's probe).
@@ -631,7 +751,13 @@ export class TcpConnection {
           return false;
         }
       }
-    } else if (a === this.sndUna && seg.data.length === 0 && !(seg.flags & TCP_FIN) && seg.window === this.sndWnd && inFlight > 0) {
+    } else if (
+      a === this.sndUna &&
+      seg.data.length === 0 &&
+      !(seg.flags & TCP_FIN) &&
+      seg.window === this.sndWnd &&
+      inFlight > 0
+    ) {
       // A duplicate ACK: three say a segment was lost (fast retransmit, RFC 5681).
       if (++this.dupAcks === 3) {
         this.ssthresh = Math.max(Math.floor(inFlight / 2), 2 * this.mss);
@@ -640,7 +766,10 @@ export class TcpConnection {
       } else if (this.dupAcks > 3) this.cwnd += this.mss;
     }
     // The window, from the newest segment.
-    if (lt(this.sndWl1, seg.seq) || (this.sndWl1 === seg.seq && le(this.sndWl2, a))) {
+    if (
+      lt(this.sndWl1, seg.seq) ||
+      (this.sndWl1 === seg.seq && le(this.sndWl2, a))
+    ) {
       this.sndWnd = seg.window;
       this.sndWl1 = seg.seq;
       this.sndWl2 = a;
@@ -670,14 +799,18 @@ export class TcpConnection {
     }
     this.deliver(data, fin);
     // The gap may be filled now.
-    for (let more = true; more && !this.eof; ) {
+    for (let more = true; more && !this.eof;) {
       more = false;
       for (const [s, piece] of this.ooo) {
         if (lt(this.rcvNxt, s)) continue;
         this.ooo.delete(s);
         this.oooBytes -= piece.data.length;
         const skip = sub(this.rcvNxt, s);
-        if (skip > piece.data.length || (skip === piece.data.length && !piece.fin)) continue;
+        if (
+          skip > piece.data.length ||
+          (skip === piece.data.length && !piece.fin)
+        )
+          continue;
         this.deliver(piece.data.subarray(skip), piece.fin);
         more = true;
         break;
@@ -689,9 +822,18 @@ export class TcpConnection {
   /** A segment past a gap, as far as there's room for such: the peer sends it again otherwise. */
   private keep(seq: number, data: Uint8Array, fin: boolean): void {
     const there = this.ooo.get(seq);
-    if (there !== undefined && there.data.length >= data.length && (there.fin || !fin)) return;
+    if (
+      there !== undefined &&
+      there.data.length >= data.length &&
+      (there.fin || !fin)
+    )
+      return;
     const more = data.length - (there?.data.length ?? 0);
-    if ((there === undefined && this.ooo.size >= OOO_SEGMENTS) || this.oooBytes + more > OOO_BYTES) return;
+    if (
+      (there === undefined && this.ooo.size >= OOO_SEGMENTS) ||
+      this.oooBytes + more > OOO_BYTES
+    )
+      return;
     this.ooo.set(seq, { data: data.slice(), fin });
     this.oooBytes += more;
   }
@@ -731,7 +873,8 @@ export class TcpConnection {
 
   /** An ICMP error about the segment we sent at `seq`: fatal while opening (RFC 1122 4.2.3.9 calls it soft once open). */
   icmpError(seq: number, message: string, from: number): void {
-    if (this.opening && seq === this.iss) this.destroy(new NetError(message, from));
+    if (this.opening && seq === this.iss)
+      this.destroy(new NetError(message, from));
   }
 
   /** Makes room for another that's opening. */
@@ -765,11 +908,21 @@ export class TcpConnection {
 // ---------------------------------------------------------------- demultiplexing
 
 /** A segment, decoded. */
-type Segment = { srcPort: number; dstPort: number; seq: number; ack: number; flags: number; window: number; mss: number | null; data: Uint8Array };
+type Segment = {
+  srcPort: number;
+  dstPort: number;
+  seq: number;
+  ack: number;
+  flags: number;
+  window: number;
+  mss: number | null;
+  data: Uint8Array;
+};
 
 const connections = new Map<string, TcpConnection>();
 const listeners = new Map<number, TcpListener>();
-const key = (remoteIp: number, remotePort: number, localPort: number) => `${remoteIp}:${remotePort}:${localPort}`;
+const key = (remoteIp: number, remotePort: number, localPort: number) =>
+  `${remoteIp}:${remotePort}:${localPort}`;
 
 /** Whether there can be one more connection: if need be, where the oldest that has had its time was. */
 function room(): boolean {
@@ -808,9 +961,14 @@ export function ephemeralPort(): number {
  * free one; the socket waits on its state. Throws if there's no route, or the
  * local port already has a connection there.
  */
-export function tcpConnect(ip: number, port: number, localPort = ephemeralPort()): TcpConnection {
+export function tcpConnect(
+  ip: number,
+  port: number,
+  localPort = ephemeralPort(),
+): TcpConnection {
   const i = route(ip);
-  if (i === null || ip === 0 || ip === BROADCAST || isMulticast(ip)) throw new NetError("Network is unreachable");
+  if (i === null || ip === 0 || ip === BROADCAST || isMulticast(ip))
+    throw new NetError("Network is unreachable");
   const k = key(ip, port, localPort);
   if (connections.has(k)) throw new NetError("Cannot assign requested address");
   if (!room()) throw new NetError("No buffer space available");
@@ -848,7 +1006,12 @@ export class TcpListener {
 }
 
 /** Takes connections to `port`. Throws if it's taken. */
-export function tcpListen(port: number, ip: number, backlog: number, accept: (c: TcpConnection) => void): TcpListener {
+export function tcpListen(
+  port: number,
+  ip: number,
+  backlog: number,
+  accept: (c: TcpConnection) => void,
+): TcpListener {
   if (listeners.has(port)) throw new NetError("Address already in use");
   const l = new TcpListener(port, ip, backlog, accept);
   listeners.set(port, l);
@@ -858,10 +1021,27 @@ export function tcpListen(port: number, ip: number, backlog: number, accept: (c:
 const resets = new Rate(RESETS);
 
 /** A RST for a segment that has no connection (RFC 9293 3.10.7.1). */
-function reset(i: Iface, dst: number, dstPort: number, srcPort: number, seq: number, ack: number, withAck: boolean): void {
+function reset(
+  i: Iface,
+  dst: number,
+  dstPort: number,
+  srcPort: number,
+  seq: number,
+  ack: number,
+  withAck: boolean,
+): void {
   if (!resets.allow()) return;
   tcpStats.resetsOut++;
-  const header = { srcPort, dstPort, seq, ack, offsetFlags: (5 << 12) | TCP_RST | (withAck ? TCP_ACK : 0), window: 0, checksum: 0, urgent: 0 };
+  const header = {
+    srcPort,
+    dstPort,
+    seq,
+    ack,
+    offsetFlags: (5 << 12) | TCP_RST | (withAck ? TCP_ACK : 0),
+    window: 0,
+    checksum: 0,
+    urgent: 0,
+  };
   const segment = tcp.toBuffer(header);
   const c = pseudoChecksum(i.ip, dst, IP_TCP, segment);
   segment[16] = c >> 8;
@@ -871,7 +1051,7 @@ function reset(i: Iface, dst: number, dstPort: number, srcPort: number, seq: num
 }
 
 function parseMss(options: Uint8Array): number | null {
-  for (let k = 0; k < options.length; ) {
+  for (let k = 0; k < options.length;) {
     const kind = options[k];
     if (kind === TCPOPT_END) break;
     if (kind === TCPOPT_NOP) {
@@ -880,7 +1060,8 @@ function parseMss(options: Uint8Array): number | null {
     }
     const len = options[k + 1];
     if (len === undefined || len < 2 || k + len > options.length) break;
-    if (kind === TCPOPT_MSS && len === 4) return (options[k + 2] << 8) | options[k + 3];
+    if (kind === TCPOPT_MSS && len === 4)
+      return (options[k + 2] << 8) | options[k + 3];
     k += len;
   }
   return null;
@@ -888,7 +1069,8 @@ function parseMss(options: Uint8Array): number | null {
 
 function tcpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
   if (payload.length < TCP_HEADER || i.ip === 0 || h.dst !== i.ip) return;
-  if (pseudoChecksum(h.src, h.dst, IP_TCP, payload) !== 0) return void tcpStats.badChecksum++;
+  if (pseudoChecksum(h.src, h.dst, IP_TCP, payload) !== 0)
+    return void tcpStats.badChecksum++;
   tcpStats.segsIn++;
   const t = tcp.fromBuffer(payload);
   const offset = (t.offsetFlags >>> 12) * 4;
@@ -905,7 +1087,10 @@ function tcpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
   };
   const found = connections.get(key(h.src, seg.srcPort, seg.dstPort));
   const c = found?.localIp === h.dst ? found : undefined;
-  const l = (seg.flags & (TCP_SYN | TCP_ACK | TCP_RST)) === TCP_SYN ? listeners.get(seg.dstPort) : undefined;
+  const l =
+    (seg.flags & (TCP_SYN | TCP_ACK | TCP_RST)) === TCP_SYN
+      ? listeners.get(seg.dstPort)
+      : undefined;
   if (c !== undefined) {
     // (A new connection may take the place of one in TIME-WAIT: RFC 1122 4.2.2.13.)
     if (l === undefined || !c.giveWay(seg)) return c.input(seg);
@@ -913,10 +1098,11 @@ function tcpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
   if (l !== undefined && (l.ip === 0 || l.ip === h.dst)) {
     // (No room: the peer tries again.)
     if (l.full) return;
-    if (l.opening.size >= MAX_OPENING) for (const oldest of l.opening) {
-      oldest.giveUp();
-      break;
-    }
+    if (l.opening.size >= MAX_OPENING)
+      for (const oldest of l.opening) {
+        oldest.giveUp();
+        break;
+      }
     if (!room()) return;
     const n = new TcpConnection(i, h.src, seg.srcPort, seg.dstPort);
     connections.set(key(h.src, seg.srcPort, seg.dstPort), n);
@@ -924,16 +1110,39 @@ function tcpInput(i: Iface, h: IpHeader, payload: Uint8Array): void {
   }
   // Nobody's: a RST, unless it is one.
   if (seg.flags & TCP_RST) return;
-  if (seg.flags & TCP_ACK) reset(i, h.src, seg.srcPort, seg.dstPort, seg.ack, 0, false);
-  else reset(i, h.src, seg.srcPort, seg.dstPort, 0, add(seg.seq, seg.data.length + (seg.flags & TCP_SYN ? 1 : 0) + (seg.flags & TCP_FIN ? 1 : 0)), true);
+  if (seg.flags & TCP_ACK)
+    reset(i, h.src, seg.srcPort, seg.dstPort, seg.ack, 0, false);
+  else
+    reset(
+      i,
+      h.src,
+      seg.srcPort,
+      seg.dstPort,
+      0,
+      add(
+        seg.seq,
+        seg.data.length +
+          (seg.flags & TCP_SYN ? 1 : 0) +
+          (seg.flags & TCP_FIN ? 1 : 0),
+      ),
+      true,
+    );
 }
 
-function tcpError(orig: IpHeader, head: Uint8Array, message: string, from: number): void {
+function tcpError(
+  orig: IpHeader,
+  head: Uint8Array,
+  message: string,
+  from: number,
+): void {
   if (head.length < 8) return;
   const srcPort = (head[0] << 8) | head[1];
   const dstPort = (head[2] << 8) | head[3];
-  const seq = ((head[4] << 24) | (head[5] << 16) | (head[6] << 8) | head[7]) >>> 0;
-  connections.get(key(orig.dst, dstPort, srcPort))?.icmpError(seq, message, from);
+  const seq =
+    ((head[4] << 24) | (head[5] << 16) | (head[6] << 8) | head[7]) >>> 0;
+  connections
+    .get(key(orig.dst, dstPort, srcPort))
+    ?.icmpError(seq, message, from);
 }
 
 /** TCP joins the stack (main.ts, after startNet). */

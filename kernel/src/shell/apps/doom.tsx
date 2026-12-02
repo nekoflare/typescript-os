@@ -26,7 +26,12 @@ import {
   KEY_RIGHTARROW,
   KEY_UPARROW,
 } from "@/doom/input/keyboard";
-import { createGameHost, feedMenuKey, renderHost, tickHost } from "@/doom/launcher/gameHost";
+import {
+  createGameHost,
+  feedMenuKey,
+  renderHost,
+  tickHost,
+} from "@/doom/launcher/gameHost";
 import type { GameHost, GameHostInput } from "@/doom/launcher/gameHost";
 import { loadLauncherResources } from "@/doom/launcher/session";
 import type { LauncherResources } from "@/doom/launcher/session";
@@ -57,10 +62,19 @@ function loadResources(): LauncherResources {
     const lookup = new LumpLookup(resources.directory);
     palettes = parsePlaypal(lookup.getLumpData("PLAYPAL", wad)).map((p) => {
       const c = new Uint32Array(256);
-      for (let i = 0; i < 256; i++) c[i] = (0xff000000 | (p[i * 3] << 16) | (p[i * 3 + 1] << 8) | p[i * 3 + 2]) >>> 0;
+      for (let i = 0; i < 256; i++)
+        c[i] =
+          (0xff000000 |
+            (p[i * 3] << 16) |
+            (p[i * 3 + 1] << 8) |
+            p[i * 3 + 2]) >>>
+          0;
       return c;
     });
-    log("doom", `${wad.length} byte IWAD, ${resources.mapNames.length} maps, loaded in ${Math.round(timeNow() - t0)} ms`);
+    log(
+      "doom",
+      `${wad.length} byte IWAD, ${resources.mapNames.length} maps, loaded in ${Math.round(timeNow() - t0)} ms`,
+    );
   }
   return resources;
 }
@@ -85,7 +99,10 @@ function paletteFor(player: Player): number {
     if (bzc > cnt) cnt = bzc;
   }
   if (cnt) return STARTREDPALS + Math.min((cnt + 7) >> 3, NUMREDPALS - 1);
-  if (player.bonuscount) return STARTBONUSPALS + Math.min((player.bonuscount + 7) >> 3, NUMBONUSPALS - 1);
+  if (player.bonuscount)
+    return (
+      STARTBONUSPALS + Math.min((player.bonuscount + 7) >> 3, NUMBONUSPALS - 1)
+    );
   const suit = player.powers[PowerType.IRONFEET];
   if (suit > 4 * 32 || suit & 8) return RADIATIONPAL;
   return 0;
@@ -94,7 +111,9 @@ function paletteFor(player: Player): number {
 // ---- The menus: m_menu.c M_Drawer, over the title screen or the paused game ----
 
 /** Each menu's title patches (M_DrawMainMenu, M_DrawNewGame, M_DrawEpisode, ...). */
-const MENU_TITLES: Partial<Record<MenuKind, { lump: string; x: number; y: number }[]>> = {
+const MENU_TITLES: Partial<
+  Record<MenuKind, { lump: string; x: number; y: number }[]>
+> = {
   [MenuKind.Main]: [{ lump: "M_DOOM", x: 94, y: 2 }],
   [MenuKind.Episode]: [{ lump: "M_EPISOD", x: 54, y: 38 }],
   [MenuKind.Skill]: [
@@ -118,7 +137,9 @@ class Compositor {
   patch(name: string): DecodedPatch | null {
     let p = this.cache.get(name);
     if (p === undefined) {
-      p = this.lookup.hasLump(name) ? decodePatch(this.lookup.getLumpData(name, this.res.wadBuffer)) : null;
+      p = this.lookup.hasLump(name)
+        ? decodePatch(this.lookup.getLumpData(name, this.res.wadBuffer))
+        : null;
       this.cache.set(name, p);
     }
     return p;
@@ -137,21 +158,43 @@ class Compositor {
   /** The open menu over what `frame` already has. */
   menu(host: GameHost, frame: Uint8Array): void {
     const m = host.menu;
-    if (m.currentMenu === MenuKind.ReadThis1 || m.currentMenu === MenuKind.ReadThis2) {
+    if (
+      m.currentMenu === MenuKind.ReadThis1 ||
+      m.currentMenu === MenuKind.ReadThis2
+    ) {
       // Doom 1.9's shareware Read This! shows HELP2, then HELP1.
-      this.draw(m.currentMenu === MenuKind.ReadThis1 ? "HELP2" : "HELP1", 0, 0, frame);
+      this.draw(
+        m.currentMenu === MenuKind.ReadThis1 ? "HELP2" : "HELP1",
+        0,
+        0,
+        frame,
+      );
     } else {
-      for (const t of MENU_TITLES[m.currentMenu] ?? []) this.draw(t.lump, t.x, t.y, frame);
+      for (const t of MENU_TITLES[m.currentMenu] ?? [])
+        this.draw(t.lump, t.x, t.y, frame);
       const def = MENU_TREE[m.currentMenu];
       // Episodes: three in the shareware and registered games, four in Ultimate Doom.
-      const count = m.currentMenu === MenuKind.Episode ? (host.resources.mapNames.includes("E4M1") ? 4 : 3) : def.items.length;
+      const count =
+        m.currentMenu === MenuKind.Episode
+          ? host.resources.mapNames.includes("E4M1")
+            ? 4
+            : 3
+          : def.items.length;
       for (let i = 0; i < count; i++) {
         const item = def.items[i];
-        if (item !== undefined && item.lump.length > 0) this.draw(item.lump, def.x, def.y + i * LINEHEIGHT, frame);
+        if (item !== undefined && item.lump.length > 0)
+          this.draw(item.lump, def.x, def.y + i * LINEHEIGHT, frame);
       }
-      if (!m.messageActive) this.draw(m.whichSkull === 0 ? "M_SKULL1" : "M_SKULL2", def.x + SKULLXOFF, def.y - 5 + m.itemOn * LINEHEIGHT, frame);
+      if (!m.messageActive)
+        this.draw(
+          m.whichSkull === 0 ? "M_SKULL1" : "M_SKULL2",
+          def.x + SKULLXOFF,
+          def.y - 5 + m.itemOn * LINEHEIGHT,
+          frame,
+        );
     }
-    if (m.messageActive && m.messageString !== null) this.message(m.messageString, frame);
+    if (m.messageActive && m.messageString !== null)
+      this.message(m.messageString, frame);
   }
 
   /** A message (Quit? Nightmare?) centered in the HUD font, as M_Drawer writes it. */
@@ -163,7 +206,10 @@ class Compositor {
       let x = 160 - Math.floor(this.width(line) / 2);
       for (const ch of line.toUpperCase()) {
         const c = ch.charCodeAt(0);
-        const p = c >= 33 && c <= 95 ? this.patch(`STCFN${String(c).padStart(3, "0")}`) : null;
+        const p =
+          c >= 33 && c <= 95
+            ? this.patch(`STCFN${String(c).padStart(3, "0")}`)
+            : null;
         if (p === null) {
           x += 4;
           continue;
@@ -180,7 +226,10 @@ class Compositor {
     let w = 0;
     for (const ch of line.toUpperCase()) {
       const c = ch.charCodeAt(0);
-      const p = c >= 33 && c <= 95 ? this.patch(`STCFN${String(c).padStart(3, "0")}`) : null;
+      const p =
+        c >= 33 && c <= 95
+          ? this.patch(`STCFN${String(c).padStart(3, "0")}`)
+          : null;
       w += p === null ? 4 : p.header.width;
     }
     return w;
@@ -191,7 +240,8 @@ class Compositor {
 
 /** For each of the 480 rows, the 200-row line it shows. */
 const ROW = new Int32Array(DOOM_H);
-for (let y = 0; y < DOOM_H; y++) ROW[y] = Math.floor((y * SCREENHEIGHT) / DOOM_H);
+for (let y = 0; y < DOOM_H; y++)
+  ROW[y] = Math.floor((y * SCREENHEIGHT) / DOOM_H);
 
 function present(frame: Uint8Array, pal: Uint32Array, out: Surface): void {
   const px = out.pixels;
@@ -240,7 +290,11 @@ function menuKey(e: KeyEvent): number | null {
 }
 
 /** What the held keys (and the left button) ask of this tic. */
-function sample(held: Set<string>, fire: boolean, weapon: number): GameHostInput {
+function sample(
+  held: Set<string>,
+  fire: boolean,
+  weapon: number,
+): GameHostInput {
   const h = (...codes: string[]) => codes.some((c) => held.has(c));
   return {
     forward: h("KeyW", "ArrowUp"),
@@ -256,13 +310,41 @@ function sample(held: Set<string>, fire: boolean, weapon: number): GameHostInput
   };
 }
 
-const WEAPON_KEYS: Record<string, number> = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4, Digit5: 5, Digit6: 6, Digit7: 7 };
+const WEAPON_KEYS: Record<string, number> = {
+  Digit1: 1,
+  Digit2: 2,
+  Digit3: 3,
+  Digit4: 4,
+  Digit5: 5,
+  Digit6: 6,
+  Digit7: 7,
+};
 
 /** Keys the game takes: they don't go on to the window or the desktop. */
 const GAME_KEYS = new Set([
-  "KeyW", "KeyA", "KeyS", "KeyD", "KeyE", "KeyF", "Comma", "Period", "Space", "Tab",
-  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
-  "Enter", "NumpadEnter", "Escape", "Backspace", ...Object.keys(WEAPON_KEYS),
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "KeyE",
+  "KeyF",
+  "Comma",
+  "Period",
+  "Space",
+  "Tab",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "ShiftLeft",
+  "ShiftRight",
+  "ControlLeft",
+  "ControlRight",
+  "Enter",
+  "NumpadEnter",
+  "Escape",
+  "Backspace",
+  ...Object.keys(WEAPON_KEYS),
 ]);
 
 export function Doom({ id }: AppProps) {
@@ -295,7 +377,8 @@ export function Doom({ id }: AppProps) {
     let pal = palettes[0];
     if (game !== null) {
       frame.set(game);
-      if (host.phase === "game" && host.runtime !== null) pal = palettes[paletteFor(host.runtime.player)] ?? pal;
+      if (host.phase === "game" && host.runtime !== null)
+        pal = palettes[paletteFor(host.runtime.player)] ?? pal;
     } else {
       compositor.title(frame);
     }
@@ -338,9 +421,14 @@ export function Doom({ id }: AppProps) {
       if (e.code === "Escape") {
         feedMenuKey(host, KEY_ESCAPE);
         draw();
-      } else if (host.phase === "game" && e.code === "Tab" && host.runtime !== null) {
+      } else if (
+        host.phase === "game" &&
+        e.code === "Tab" &&
+        host.runtime !== null
+      ) {
         host.runtime.session.showAutomap = !host.runtime.session.showAutomap;
-      } else if (WEAPON_KEYS[e.code] !== undefined) weapon.current = WEAPON_KEYS[e.code];
+      } else if (WEAPON_KEYS[e.code] !== undefined)
+        weapon.current = WEAPON_KEYS[e.code];
       return;
     }
     const k = menuKey(e);
@@ -365,7 +453,12 @@ export function Doom({ id }: AppProps) {
       ref={(b) => void (box.current = b)}
       autoFocus
       image={surface}
-      style={{ width: DOOM_W, height: DOOM_H, flexShrink: 0, backgroundColor: 0x000000 }}
+      style={{
+        width: DOOM_W,
+        height: DOOM_H,
+        flexShrink: 0,
+        backgroundColor: 0x000000,
+      }}
       onKeyDown={onKeyDown}
       onKeyUp={onKeyUp}
       onMouseDown={onMouseDown}

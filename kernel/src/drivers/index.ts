@@ -17,13 +17,86 @@ import { nvmeDriver } from "@/block/nvme";
 import { xhciDriver } from "@/usb/xhci";
 
 export function registerDrivers(): void {
-  if (__JSOS_ARCH__ === "x86_64") registerAgentDrivers("ps2", () => new Worker(new URL("./ps2.ts", import.meta.url), { name: "ps2", driver: true }), [keyboardDriver, mouseDriver]);
-  registerAgentDrivers("usb", () => new Worker(new URL("./usb.ts", import.meta.url), { name: "usb", driver: true }), [xhciDriver]);
-  registerAgentDrivers("e1000", () => new Worker(new URL("./e1000.ts", import.meta.url), { name: "e1000", driver: true }), [e1000Driver]);
-  registerAgentDrivers("fw_cfg", () => new Worker(new URL("./fwcfg.ts", import.meta.url), { name: "fw_cfg", driver: true }), [fwCfgDriver]);
-  registerAgentDrivers("bochs-display", () => new Worker(new URL("./bochs.ts", import.meta.url), { name: "bochs-display", driver: true }), [bochsDriver]);
-  registerAgentDrivers("gpio", () => new Worker(new URL("./gpio.ts", import.meta.url), { name: "gpio", driver: true }), [pl061Driver, gpioKeysDriver]);
-  registerAgentDrivers("hda", () => new Worker(new URL("./hda.ts", import.meta.url), { name: "hda", driver: true }), [hdaDriver]);
-  registerAgentDrivers("ahci", () => new Worker(new URL("./ahci.ts", import.meta.url), { name: "ahci", driver: true }), [ahciDriver]);
-  registerAgentDrivers("nvme", () => new Worker(new URL("./nvme.ts", import.meta.url), { name: "nvme", driver: true }), [nvmeDriver]);
+  if (__JSOS_ARCH__ === "x86_64")
+    registerAgentDrivers(
+      "ps2",
+      () =>
+        new Worker(new URL("./ps2.ts", import.meta.url), {
+          name: "ps2",
+          driver: true,
+        }),
+      [keyboardDriver, mouseDriver],
+    );
+  registerAgentDrivers(
+    "usb",
+    () =>
+      new Worker(new URL("./usb.ts", import.meta.url), {
+        name: "usb",
+        driver: true,
+      }),
+    [xhciDriver],
+  );
+  registerAgentDrivers(
+    "e1000",
+    () =>
+      new Worker(new URL("./e1000.ts", import.meta.url), {
+        name: "e1000",
+        driver: true,
+      }),
+    [e1000Driver],
+  );
+  registerAgentDrivers(
+    "fw_cfg",
+    () =>
+      new Worker(new URL("./fwcfg.ts", import.meta.url), {
+        name: "fw_cfg",
+        driver: true,
+      }),
+    [fwCfgDriver],
+  );
+  registerAgentDrivers(
+    "bochs-display",
+    () =>
+      new Worker(new URL("./bochs.ts", import.meta.url), {
+        name: "bochs-display",
+        driver: true,
+      }),
+    [bochsDriver],
+  );
+  registerAgentDrivers(
+    "gpio",
+    () =>
+      new Worker(new URL("./gpio.ts", import.meta.url), {
+        name: "gpio",
+        driver: true,
+      }),
+    [pl061Driver, gpioKeysDriver],
+  );
+  registerAgentDrivers(
+    "hda",
+    () =>
+      new Worker(new URL("./hda.ts", import.meta.url), {
+        name: "hda",
+        driver: true,
+      }),
+    [hdaDriver],
+  );
+  registerAgentDrivers(
+    "ahci",
+    () =>
+      new Worker(new URL("./ahci.ts", import.meta.url), {
+        name: "ahci",
+        driver: true,
+      }),
+    [ahciDriver],
+  );
+  registerAgentDrivers(
+    "nvme",
+    () =>
+      new Worker(new URL("./nvme.ts", import.meta.url), {
+        name: "nvme",
+        driver: true,
+      }),
+    [nvmeDriver],
+  );
 }

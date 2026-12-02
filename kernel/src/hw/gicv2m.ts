@@ -22,18 +22,30 @@ class GicV2m implements MsiController {
   ) {
     this.name = `GICv2m ${hex(base)} (SPIs ${first}-${first + count - 1})`;
   }
-  alloc(name: string, source: string, ops: { mask(masked: boolean): void; release(): void }, handler: () => void) {
+  alloc(
+    name: string,
+    source: string,
+    ops: { mask(masked: boolean): void; release(): void },
+    handler: () => void,
+  ) {
     let intid = -1;
-    for (let i = this.first; i < this.first + this.count && intid < 0; i++) if (!this.used.has(i)) intid = i;
+    for (let i = this.first; i < this.first + this.count && intid < 0; i++)
+      if (!this.used.has(i)) intid = i;
     if (intid < 0) throw new Error(`${this.name}: out of SPIs`);
     this.used.add(intid);
-    const line = onGicMsi(intid, name, `${source} (${this.name})`, {
-      mask: ops.mask,
-      release: () => {
-        ops.release();
-        this.used.delete(intid);
+    const line = onGicMsi(
+      intid,
+      name,
+      `${source} (${this.name})`,
+      {
+        mask: ops.mask,
+        release: () => {
+          ops.release();
+          this.used.delete(intid);
+        },
       },
-    }, handler);
+      handler,
+    );
     return { line, address: this.base + MSI_SETSPI_NS, data: intid };
   }
 }
@@ -46,7 +58,12 @@ export function gicV2mFrame(n: FdtNode): MsiController | null {
   if (known !== undefined) return known;
   let c: MsiController | null = null;
   const reg = fdtRegs(n)[0];
-  if (n.strings("compatible").indexOf("arm,gic-v2m-frame") >= 0 && n.enabled() && reg !== undefined && reg.kind === "mem") {
+  if (
+    n.strings("compatible").indexOf("arm,gic-v2m-frame") >= 0 &&
+    n.enabled() &&
+    reg !== undefined &&
+    reg.kind === "mem"
+  ) {
     const regs = new Phys(reg.base, 0x1000, true);
     const typer = regs.u32(MSI_TYPER);
     const first = n.u32("arm,msi-base-spi") ?? (typer >>> 16) & 0x3ff;

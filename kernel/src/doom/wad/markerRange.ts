@@ -14,9 +14,9 @@
  * ```
  */
 
-import type { DirectoryEntry } from './directory';
+import type { DirectoryEntry } from "./directory";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** A resolved range of lumps between two named markers. */
 export interface MarkerRange {
@@ -46,7 +46,11 @@ export interface MarkerRange {
  * @param endMarker - Name of the end marker (e.g. `"S_END"`).
  * @throws {Error} If either marker is not found or end precedes/equals start.
  */
-export function resolveMarkerRange(directory: readonly DirectoryEntry[], startMarker: string, endMarker: string): MarkerRange {
+export function resolveMarkerRange(
+  directory: readonly DirectoryEntry[],
+  startMarker: string,
+  endMarker: string,
+): MarkerRange {
   const startUpper = startMarker.toUpperCase();
   const endUpper = endMarker.toUpperCase();
 
@@ -66,7 +70,9 @@ export function resolveMarkerRange(directory: readonly DirectoryEntry[], startMa
     throw new Error(`W_GetNumForName: ${endUpper} not found!`);
   }
   if (endIndex <= startIndex) {
-    throw new Error(`Marker ${endUpper} at index ${endIndex} must come after ${startUpper} at index ${startIndex}`);
+    throw new Error(
+      `Marker ${endUpper} at index ${endIndex} must come after ${startUpper} at index ${startIndex}`,
+    );
   }
 
   return freeze({

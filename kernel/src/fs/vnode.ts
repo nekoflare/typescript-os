@@ -63,7 +63,11 @@ export async function settle<T>(f: () => T): Promise<T> {
 }
 
 /** Who asks. */
-export type Credentials = { uid: number; gid: number; groups: readonly number[] };
+export type Credentials = {
+  uid: number;
+  gid: number;
+  groups: readonly number[];
+};
 export const ROOT: Credentials = { uid: 0, gid: 0, groups: [] };
 
 /** Milliseconds since 1970, which whoever starts the filesystem knows. */
@@ -117,9 +121,21 @@ export abstract class FileSystem {
     return "";
   }
   /** How much room there is, in pages (available: to others than root), and how many files there may be. */
-  space(): { total: number; free: number; available: number; files: number; filesFree: number } {
+  space(): {
+    total: number;
+    free: number;
+    available: number;
+    files: number;
+    filesFree: number;
+  } {
     const { total, available, reserve } = this.frames;
-    return { total, free: available, available: Math.max(0, available - reserve), files: 0, filesFree: 0 };
+    return {
+      total,
+      free: available,
+      available: Math.max(0, available - reserve),
+      files: 0,
+      filesFree: 0,
+    };
   }
   /** Writes what's only in memory (attributes, directories) to where it's kept: files' pages were. */
   protected flush?(): Promise<void>;
@@ -141,7 +157,11 @@ export abstract class FileSystem {
     const now = (async () => {
       await before.catch(() => {});
       // (What fails of a file's is in `failure`.)
-      await Promise.all([...new Set([...this.changedFiles, ...this.mappedFiles])].map((f) => f.writeBack().catch(() => {})));
+      await Promise.all(
+        [...new Set([...this.changedFiles, ...this.mappedFiles])].map((f) =>
+          f.writeBack().catch(() => {}),
+        ),
+      );
       let e: unknown = null;
       try {
         await this.flush?.();
@@ -235,8 +255,18 @@ export abstract class Vnode {
     return this.mode & S_IFMT;
   }
   allows(who: Credentials, want: number): boolean {
-    if (who.uid === 0) return (want & X_OK) === 0 || this.type === S_IFDIR || (this.mode & 0o111) !== 0;
-    const shift = who.uid === this.uid ? 6 : who.gid === this.gid || who.groups.includes(this.gid) ? 3 : 0;
+    if (who.uid === 0)
+      return (
+        (want & X_OK) === 0 ||
+        this.type === S_IFDIR ||
+        (this.mode & 0o111) !== 0
+      );
+    const shift =
+      who.uid === this.uid
+        ? 6
+        : who.gid === this.gid || who.groups.includes(this.gid)
+          ? 3
+          : 0;
     return ((this.mode >> shift) & want) === want;
   }
   check(who: Credentials, want: number): void {
@@ -260,7 +290,8 @@ export abstract class Vnode {
   /** Something about it changed. */
   notify(): void {
     if (this.watchers !== null) for (const w of this.watchers) w();
-    for (const d of this.parents) if (d.watchers !== null) for (const w of d.watchers) w();
+    for (const d of this.parents)
+      if (d.watchers !== null) for (const w of d.watchers) w();
   }
 }
 
@@ -298,7 +329,11 @@ export abstract class Directory extends Vnode {
   abstract list(): Entry[];
   /** What readdir() says of them: their numbers and types. */
   listing(): { name: string; ino: number; type: number }[] {
-    return this.list().map(({ name, node }) => ({ name, ino: node.ino, type: node.type }));
+    return this.list().map(({ name, node }) => ({
+      name,
+      ino: node.ino,
+      type: node.type,
+    }));
   }
   /** Entries' vnodes that are in memory: those that something is mounted on are. */
   known(): Entry[] {
@@ -312,7 +347,13 @@ export abstract class Directory extends Vnode {
   /** Takes an entry away (a directory's is empty), and one of its node's links. */
   abstract unlink(name: string, node: Vnode): void;
   /** Moves an entry, in place of the one there (which goes as by unlink) if there is one. */
-  abstract move(name: string, node: Vnode, to: Directory, toName: string, old: Vnode | undefined): void;
+  abstract move(
+    name: string,
+    node: Vnode,
+    to: Directory,
+    toName: string,
+    old: Vnode | undefined,
+  ): void;
 }
 
 // ------------------------------------------------------------ links and the rest
@@ -371,7 +412,12 @@ export abstract class RegularFile extends Vnode {
     return count;
   }
   /** Pages are about to be written, it being `size` long then: there's a place for them where they're kept. */
-  protected reserve(_first: number, _count: number, _size: number, _root: boolean): void {}
+  protected reserve(
+    _first: number,
+    _count: number,
+    _size: number,
+    _root: boolean,
+  ): void {}
   /** A page was written (or may be, from now on, where it's mapped). */
   protected dirty(_index: number, _mapped: boolean): void {}
   /** It's about to be cut short. */
@@ -423,7 +469,8 @@ export abstract class RegularFile extends Vnode {
     const out = new Int32Array(n);
     if (n === 0) return out;
     const here = this.bring(first, n, 1);
-    for (let i = 0; i < here; i++) if ((out[i] = this.load(first + i, root)) === 0) break;
+    for (let i = 0; i < here; i++)
+      if ((out[i] = this.load(first + i, root)) === 0) break;
     if (out[0] === 0) {
       const cleaned = this.fs.frames.clean();
       if (cleaned !== null) throw new Wait(cleaned);
@@ -448,7 +495,8 @@ export abstract class RegularFile extends Vnode {
   changed(): void {
     this.version++;
     this.mtime = this.ctime = now();
-    if (this.mode & (S_ISUID | S_ISGID)) this.mode &= ~(S_ISUID | (this.mode & 0o10 ? S_ISGID : 0));
+    if (this.mode & (S_ISUID | S_ISGID))
+      this.mode &= ~(S_ISUID | (this.mode & 0o10 ? S_ISGID : 0));
     this.saveAttributes();
     this.notify();
   }
@@ -464,13 +512,18 @@ export abstract class RegularFile extends Vnode {
     const first = Math.floor(pos / PAGE);
     const count = Math.floor((pos + n - 1) / PAGE) + 1 - first;
     const here = this.bring(first, count, count);
-    for (let i = 0; i < n; ) {
+    for (let i = 0; i < n;) {
       const page = Math.floor((pos + i) / PAGE);
       const off = (pos + i) % PAGE;
       const k = Math.min(PAGE - off, n - i);
       let frame = this.frame(page);
       const seen = frame === 0 ? this.view(page) : null;
-      if (frame === 0 && seen === null && (page - first >= here || (frame = this.load(page, true)) === 0)) return i > 0 ? i : this.full();
+      if (
+        frame === 0 &&
+        seen === null &&
+        (page - first >= here || (frame = this.load(page, true)) === 0)
+      )
+        return i > 0 ? i : this.full();
       if (seen === null) out.set(this.fs.frames.bytes(frame, off, off + k), i);
       else {
         const have = Math.max(0, Math.min(k, seen.length - off));
@@ -491,11 +544,14 @@ export abstract class RegularFile extends Vnode {
     const count = Math.floor((end - 1) / PAGE) + 1 - first;
     const was = this.size;
     // All its pages, before any changes: those it covers whole are nobody's yet, the others have to be here.
-    const covered = (p: number): boolean => pos <= p * PAGE && (end >= (p + 1) * PAGE || end >= was);
+    const covered = (p: number): boolean =>
+      pos <= p * PAGE && (end >= (p + 1) * PAGE || end >= was);
     const fresh: number[] = [];
     this.busy = true;
     try {
-      for (const p of count === 1 ? [first] : [first, first + count - 1]) if (p * PAGE < was && !covered(p) && this.bring(p, 1, 1) === 0) this.full();
+      for (const p of count === 1 ? [first] : [first, first + count - 1])
+        if (p * PAGE < was && !covered(p) && this.bring(p, 1, 1) === 0)
+          this.full();
       let have = 0;
       for (; have < count; have++) {
         const p = first + have;
@@ -513,17 +569,26 @@ export abstract class RegularFile extends Vnode {
       let n = Math.min(data.length, (first + have) * PAGE - pos);
       for (;;) {
         try {
-          this.reserve(first, Math.floor((pos + n - 1) / PAGE) + 1 - first, Math.max(was, pos + n), root);
+          this.reserve(
+            first,
+            Math.floor((pos + n - 1) / PAGE) + 1 - first,
+            Math.max(was, pos + n),
+            root,
+          );
           break;
         } catch (e) {
           // (Less of it may have a place.)
-          if (n <= PAGE || !(e instanceof FsError) || e.code !== "ENOSPC") throw e;
-          n = Math.max(1, (Math.floor(pos / PAGE) + Math.ceil(have / 2)) * PAGE - pos);
+          if (n <= PAGE || !(e instanceof FsError) || e.code !== "ENOSPC")
+            throw e;
+          n = Math.max(
+            1,
+            (Math.floor(pos / PAGE) + Math.ceil(have / 2)) * PAGE - pos,
+          );
           have = Math.ceil(have / 2);
         }
       }
       if (pos + n > was) this.resize(pos + n);
-      for (let i = 0; i < n; ) {
+      for (let i = 0; i < n;) {
         const p = Math.floor((pos + i) / PAGE);
         const off = (pos + i) % PAGE;
         const k = Math.min(PAGE - off, n - i);
@@ -544,10 +609,16 @@ export abstract class RegularFile extends Vnode {
     const was = this.size;
     if (length < was) this.beforeCut();
     // What's past the end of the last page must read as zeros if the file grows again.
-    const part = length < was && length % PAGE !== 0 ? Math.floor(length / PAGE) : -1;
+    const part =
+      length < was && length % PAGE !== 0 ? Math.floor(length / PAGE) : -1;
     this.busy = true;
     try {
-      const frame = part < 0 ? 0 : this.bring(part, 1, 1) === 0 ? this.full() : this.load(part, true);
+      const frame =
+        part < 0
+          ? 0
+          : this.bring(part, 1, 1) === 0
+            ? this.full()
+            : this.load(part, true);
       if (part >= 0 && frame === 0) this.full();
       this.resize(length);
       if (frame !== 0) {
@@ -564,7 +635,8 @@ export abstract class RegularFile extends Vnode {
   protected drop(from: number): void {
     for (const [at, c] of [...this.chunks]) {
       const first = Math.max(0, from - at * CHUNK);
-      for (let i = first; i < CHUNK; i++) if (c[i] !== 0) this.forget(at * CHUNK + i);
+      for (let i = first; i < CHUNK; i++)
+        if (c[i] !== 0) this.forget(at * CHUNK + i);
       if (first === 0) this.chunks.delete(at);
     }
   }
@@ -578,7 +650,8 @@ export abstract class RegularFile extends Vnode {
   }
   /** The pages that are here, in no order. */
   protected *present(): IterableIterator<number> {
-    for (const [at, c] of this.chunks) for (let i = 0; i < CHUNK; i++) if (c[i] !== 0) yield at * CHUNK + i;
+    for (const [at, c] of this.chunks)
+      for (let i = 0; i < CHUNK; i++) if (c[i] !== 0) yield at * CHUNK + i;
   }
   /** Nobody would notice if it were forgotten and made again. */
   get idle(): boolean {

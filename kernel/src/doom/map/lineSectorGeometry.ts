@@ -16,11 +16,11 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS } from '@/doom/core/fixed';
-import { BinaryReader } from '@/doom/core/binaryReader';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS } from "@/doom/core/fixed";
+import { BinaryReader } from "@/doom/core/binaryReader";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Struct sizes ──────────────────────────────────────────────────────
 
@@ -209,7 +209,9 @@ export interface MapLinedef {
  */
 export function parseVertexes(lumpData: Uint8Array): readonly MapVertex[] {
   if (lumpData.length % MAPVERTEX_SIZE !== 0) {
-    throw new RangeError(`VERTEXES lump size ${lumpData.length} is not a multiple of ${MAPVERTEX_SIZE}`);
+    throw new RangeError(
+      `VERTEXES lump size ${lumpData.length} is not a multiple of ${MAPVERTEX_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPVERTEX_SIZE;
@@ -239,7 +241,9 @@ export function parseVertexes(lumpData: Uint8Array): readonly MapVertex[] {
  */
 export function parseSectors(lumpData: Uint8Array): readonly MapSector[] {
   if (lumpData.length % MAPSECTOR_SIZE !== 0) {
-    throw new RangeError(`SECTORS lump size ${lumpData.length} is not a multiple of ${MAPSECTOR_SIZE}`);
+    throw new RangeError(
+      `SECTORS lump size ${lumpData.length} is not a multiple of ${MAPSECTOR_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPSECTOR_SIZE;
@@ -274,7 +278,9 @@ export function parseSectors(lumpData: Uint8Array): readonly MapSector[] {
  */
 export function parseSidedefs(lumpData: Uint8Array): readonly MapSidedef[] {
   if (lumpData.length % MAPSIDEDEF_SIZE !== 0) {
-    throw new RangeError(`SIDEDEFS lump size ${lumpData.length} is not a multiple of ${MAPSIDEDEF_SIZE}`);
+    throw new RangeError(
+      `SIDEDEFS lump size ${lumpData.length} is not a multiple of ${MAPSIDEDEF_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPSIDEDEF_SIZE;
@@ -327,9 +333,14 @@ function computeSlopeType(dx: Fixed, dy: Fixed): SlopeType {
  * @returns Frozen array of frozen MapLinedef entries.
  * @throws {RangeError} If the lump size is not a multiple of MAPLINEDEF_SIZE.
  */
-export function parseLinedefs(lumpData: Uint8Array, vertexes: readonly MapVertex[]): readonly MapLinedef[] {
+export function parseLinedefs(
+  lumpData: Uint8Array,
+  vertexes: readonly MapVertex[],
+): readonly MapLinedef[] {
   if (lumpData.length % MAPLINEDEF_SIZE !== 0) {
-    throw new RangeError(`LINEDEFS lump size ${lumpData.length} is not a multiple of ${MAPLINEDEF_SIZE}`);
+    throw new RangeError(
+      `LINEDEFS lump size ${lumpData.length} is not a multiple of ${MAPLINEDEF_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPLINEDEF_SIZE;
@@ -346,10 +357,14 @@ export function parseLinedefs(lumpData: Uint8Array, vertexes: readonly MapVertex
     const sidenum1 = reader.readInt16();
 
     if (v1Index < 0 || v1Index >= vertexes.length) {
-      throw new RangeError(`LINEDEFS entry ${index} references start vertex ${v1Index}, but VERTEXES has ${vertexes.length} entries`);
+      throw new RangeError(
+        `LINEDEFS entry ${index} references start vertex ${v1Index}, but VERTEXES has ${vertexes.length} entries`,
+      );
     }
     if (v2Index < 0 || v2Index >= vertexes.length) {
-      throw new RangeError(`LINEDEFS entry ${index} references end vertex ${v2Index}, but VERTEXES has ${vertexes.length} entries`);
+      throw new RangeError(
+        `LINEDEFS entry ${index} references end vertex ${v2Index}, but VERTEXES has ${vertexes.length} entries`,
+      );
     }
 
     const vertex1 = vertexes[v1Index]!;
@@ -368,7 +383,12 @@ export function parseLinedefs(lumpData: Uint8Array, vertexes: readonly MapVertex
       sidenum0,
       sidenum1,
       slopetype: computeSlopeType(dx, dy),
-      bbox: freeze([Math.max(vertex1.y, vertex2.y), Math.min(vertex1.y, vertex2.y), Math.min(vertex1.x, vertex2.x), Math.max(vertex1.x, vertex2.x)] as const),
+      bbox: freeze([
+        Math.max(vertex1.y, vertex2.y),
+        Math.min(vertex1.y, vertex2.y),
+        Math.min(vertex1.x, vertex2.x),
+        Math.max(vertex1.x, vertex2.x),
+      ] as const),
     });
   }
 

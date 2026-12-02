@@ -18,14 +18,16 @@ export class Imdct {
   private readonly u: Float32Array;
 
   constructor(readonly n: number) {
-    const m = n >> 1, h = m >> 1;
+    const m = n >> 1,
+      h = m >> 1;
     this.m = m;
     this.preCos = new Float32Array(h);
     this.preSin = new Float32Array(h);
     this.postCos = new Float32Array(h);
     this.postSin = new Float32Array(h);
     for (let k = 0; k < h; k++) {
-      const p = (-Math.PI * (k + 0.25)) / m, q = (-Math.PI * k) / m;
+      const p = (-Math.PI * (k + 0.25)) / m,
+        q = (-Math.PI * k) / m;
       this.preCos[k] = Math.cos(p);
       this.preSin[k] = Math.sin(p);
       this.postCos[k] = Math.cos(q);
@@ -52,21 +54,32 @@ export class Imdct {
   }
 
   run(x: Float32Array, out: Float32Array): void {
-    const m = this.m, h = m >> 1, re = this.re, im = this.im, u = this.u;
+    const m = this.m,
+      h = m >> 1,
+      re = this.re,
+      im = this.im,
+      u = this.u;
     // DCT-IV of x (size m), by an FFT of size m/2.
     for (let k = 0; k < h; k++) {
-      const a = x[2 * k], b = x[m - 1 - 2 * k], c = this.preCos[k], s = this.preSin[k];
+      const a = x[2 * k],
+        b = x[m - 1 - 2 * k],
+        c = this.preCos[k],
+        s = this.preSin[k];
       const j = this.rev[k];
       re[j] = a * c - b * s;
       im[j] = a * s + b * c;
     }
     for (let size = 2; size <= h; size <<= 1) {
-      const half = size >> 1, step = h / size;
+      const half = size >> 1,
+        step = h / size;
       for (let start = 0; start < h; start += size) {
         for (let k = 0; k < half; k++) {
-          const c = this.fftCos[k * step], s = this.fftSin[k * step];
-          const i = start + k, j = i + half;
-          const tr = re[j] * c - im[j] * s, ti = re[j] * s + im[j] * c;
+          const c = this.fftCos[k * step],
+            s = this.fftSin[k * step];
+          const i = start + k,
+            j = i + half;
+          const tr = re[j] * c - im[j] * s,
+            ti = re[j] * s + im[j] * c;
           re[j] = re[i] - tr;
           im[j] = im[i] - ti;
           re[i] += tr;
@@ -75,7 +88,8 @@ export class Imdct {
       }
     }
     for (let k = 0; k < h; k++) {
-      const c = this.postCos[k], s = this.postSin[k];
+      const c = this.postCos[k],
+        s = this.postSin[k];
       u[2 * k] = re[k] * c - im[k] * s;
       u[m - 1 - 2 * k] = -(re[k] * s + im[k] * c);
     }

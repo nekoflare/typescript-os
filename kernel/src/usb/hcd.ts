@@ -60,7 +60,13 @@ export type PortState = {
 };
 
 /** A control transfer's setup packet. */
-export type Setup = { requestType: number; request: number; value: number; index: number; length: number };
+export type Setup = {
+  requestType: number;
+  request: number;
+  value: number;
+  index: number;
+  length: number;
+};
 
 /** Endpoint transfer types, as bmAttributes' low bits. */
 export const XFER_CONTROL = 0;
@@ -95,7 +101,15 @@ export type TransferOptions = {
 };
 
 /** Why a transfer failed, whatever the controller. */
-export type UsbStatus = "stall" | "babble" | "transaction" | "data buffer" | "timeout" | "cancelled" | "gone" | "error";
+export type UsbStatus =
+  | "stall"
+  | "babble"
+  | "transaction"
+  | "data buffer"
+  | "timeout"
+  | "cancelled"
+  | "gone"
+  | "error";
 
 /** The most a bulk or interrupt transfer may move. */
 export const MAX_TRANSFER = 1 << 20;
@@ -136,7 +150,11 @@ export interface HostController {
    * A device that was just reset, answering at the default address, its
    * default control pipe usable with `maxPacket0`-byte packets.
    */
-  newDevice(route: UsbRoute, speed: UsbSpeed, maxPacket0: number): Promise<HcDevice>;
+  newDevice(
+    route: UsbRoute,
+    speed: UsbSpeed,
+    maxPacket0: number,
+  ): Promise<HcDevice>;
 }
 
 /** A device, as its controller handles it. */
@@ -175,7 +193,11 @@ export interface HcDevice {
    * At most MAX_TRANSFER. Throws a UsbError; after a stall the endpoint is
    * halted until resetEndpoint. One at a time per endpoint (per stream).
    */
-  transfer(endpoint: number, data: number | Uint8Array, options?: TransferOptions): Promise<Uint8Array>;
+  transfer(
+    endpoint: number,
+    data: number | Uint8Array,
+    options?: TransferOptions,
+  ): Promise<Uint8Array>;
   /** Calls off what's in flight on the endpoint (and stream, if it's given): it fails with "cancelled". */
   cancel(endpoint: number, stream?: number): Promise<void>;
   /** The controller's side of clearing an endpoint, halted or not: its toggle or sequence starts anew (the core sends CLEAR_FEATURE(ENDPOINT_HALT) too). */

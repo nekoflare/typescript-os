@@ -23,12 +23,12 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Visplane } from './renderLimits';
-import type { SolidWallSegment } from './solidWalls';
-import type { StoredWallRange } from './storeWallRange';
-import type { PreparedWallTexture } from './wallColumns';
+import type { Visplane } from "./renderLimits";
+import type { SolidWallSegment } from "./solidWalls";
+import type { StoredWallRange } from "./storeWallRange";
+import type { PreparedWallTexture } from "./wallColumns";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * Reshape a single-sided {@link StoredWallRange} into the
@@ -47,7 +47,13 @@ import { freeze } from '@/doom/jsos';
  * renderSolidWall(seg, solidWallContext);
  * ```
  */
-export function buildSolidWallSegment(stored: StoredWallRange, midTexture: PreparedWallTexture, wallLights: readonly Uint8Array[], ceilingPlane: Visplane | null, floorPlane: Visplane | null): SolidWallSegment {
+export function buildSolidWallSegment(
+  stored: StoredWallRange,
+  midTexture: PreparedWallTexture,
+  wallLights: readonly Uint8Array[],
+  ceilingPlane: Visplane | null,
+  floorPlane: Visplane | null,
+): SolidWallSegment {
   return freeze({
     rwX: stored.rwX,
     rwStopX: stored.rwStopX,

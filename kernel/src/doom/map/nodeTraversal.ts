@@ -14,10 +14,10 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS, fixedMul } from '@/doom/core/fixed';
-import type { MapNode } from './bspStructs';
-import { NF_SUBSECTOR } from './bspStructs';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS, fixedMul } from "@/doom/core/fixed";
+import type { MapNode } from "./bspStructs";
+import { NF_SUBSECTOR } from "./bspStructs";
 
 /**
  * Determine which side of a BSP partition line a point falls on.
@@ -88,7 +88,14 @@ export function pointOnSide(x: Fixed, y: Fixed, node: MapNode): 0 | 1 {
  * @param ldy - Line delta Y in 16.16 fixed-point.
  * @returns 0 for front (right) side, 1 for back (left) side.
  */
-export function pointOnSegSide(x: Fixed, y: Fixed, lx: Fixed, ly: Fixed, ldx: Fixed, ldy: Fixed): 0 | 1 {
+export function pointOnSegSide(
+  x: Fixed,
+  y: Fixed,
+  lx: Fixed,
+  ly: Fixed,
+  ldx: Fixed,
+  ldy: Fixed,
+): 0 | 1 {
   if (ldx === 0) {
     if (x <= lx) {
       return ldy > 0 ? 1 : 0;
@@ -136,7 +143,11 @@ export function pointOnSegSide(x: Fixed, y: Fixed, lx: Fixed, ly: Fixed, ldx: Fi
  * @param nodes - Parsed BSP node array.
  * @returns Subsector index (with NF_SUBSECTOR flag stripped).
  */
-export function pointInSubsector(x: Fixed, y: Fixed, nodes: readonly MapNode[]): number {
+export function pointInSubsector(
+  x: Fixed,
+  y: Fixed,
+  nodes: readonly MapNode[],
+): number {
   if (nodes.length === 0) {
     return 0;
   }

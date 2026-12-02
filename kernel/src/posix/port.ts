@@ -8,8 +8,18 @@ import type { HostMemory } from "./pool";
 import { ERRNO } from "./abi";
 import { fail } from "./errno";
 
-export type Args<K extends CallName> = FileServer[K] extends (c: Client, ...a: infer A) => unknown ? A : never;
-export type Result<K extends CallName> = FileServer[K] extends (c: Client, ...a: never[]) => infer R ? R : never;
+export type Args<K extends CallName> = FileServer[K] extends (
+  c: Client,
+  ...a: infer A
+) => unknown
+  ? A
+  : never;
+export type Result<K extends CallName> = FileServer[K] extends (
+  c: Client,
+  ...a: never[]
+) => infer R
+  ? R
+  : never;
 
 /** What a path's walk threw where the rest of the path is this kernel's to walk. */
 export class Portal {
@@ -43,7 +53,8 @@ export interface FilePort {
 }
 
 const numbers = new Map<string, number>();
-for (const code of Object.keys(MESSAGES)) numbers.set(code, (ERRNO as Record<string, number>)[code]);
+for (const code of Object.keys(MESSAGES))
+  numbers.set(code, (ERRNO as Record<string, number>)[code]);
 
 /** What a call gave, or throws what it failed with. */
 export function result(a: Answer): unknown {
@@ -79,7 +90,11 @@ export abstract class QueuedPort implements FilePort {
   attempt<K extends CallName>(name: K, ...args: Args<K>): Awaited<Result<K>> {
     return this.make(name, args, true);
   }
-  private make<K extends CallName>(name: K, args: Args<K>, now: boolean): Awaited<Result<K>> {
+  private make<K extends CallName>(
+    name: K,
+    args: Args<K>,
+    now: boolean,
+  ): Awaited<Result<K>> {
     const calls = this.take();
     calls.push([name, ...args]);
     const answer = this.ask(calls, now);

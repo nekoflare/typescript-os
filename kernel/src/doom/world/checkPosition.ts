@@ -14,22 +14,50 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import type { DoomRandom } from '@/doom/core/rng';
+import type { Fixed } from "@/doom/core/fixed";
+import type { DoomRandom } from "@/doom/core/rng";
 
-import { pointOnSegSide } from '@/doom/map/nodeTraversal';
-import { sectorIndexAt } from '@/doom/map/subsectorQuery';
-import type { Blockmap } from '@/doom/map/blockmap';
-import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
-import type { MapData } from '@/doom/map/mapSetup';
-import { MAXRADIUS } from '@/doom/map/mapSetup';
-import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP, ML_BLOCKING, ML_BLOCKMONSTERS, ST_HORIZONTAL, ST_NEGATIVE, ST_POSITIVE, ST_VERTICAL } from '@/doom/map/lineSectorGeometry';
-import { blockLinesIterator, incrementValidCount } from '@/doom/map/blockmapIter';
-import type { Mobj } from './mobj';
-import { MF_MISSILE, MF_NOCLIP, MF_PICKUP, MF_SHOOTABLE, MF_SKULLFLY, MF_SOLID, MF_SPECIAL, MobjType, setMobjState } from './mobj';
-import type { ThinkerList } from './thinkers';
-import type { SpechitOverrunState } from './useLines';
-import { MAXSPECIALCROSS, MAXSPECIALCROSS_ORIGINAL, spechitOverrun } from './useLines';
+import { pointOnSegSide } from "@/doom/map/nodeTraversal";
+import { sectorIndexAt } from "@/doom/map/subsectorQuery";
+import type { Blockmap } from "@/doom/map/blockmap";
+import { MAPBLOCKSHIFT } from "@/doom/map/blockmap";
+import type { MapData } from "@/doom/map/mapSetup";
+import { MAXRADIUS } from "@/doom/map/mapSetup";
+import {
+  BOXBOTTOM,
+  BOXLEFT,
+  BOXRIGHT,
+  BOXTOP,
+  ML_BLOCKING,
+  ML_BLOCKMONSTERS,
+  ST_HORIZONTAL,
+  ST_NEGATIVE,
+  ST_POSITIVE,
+  ST_VERTICAL,
+} from "@/doom/map/lineSectorGeometry";
+import {
+  blockLinesIterator,
+  incrementValidCount,
+} from "@/doom/map/blockmapIter";
+import type { Mobj } from "./mobj";
+import {
+  MF_MISSILE,
+  MF_NOCLIP,
+  MF_PICKUP,
+  MF_SHOOTABLE,
+  MF_SKULLFLY,
+  MF_SOLID,
+  MF_SPECIAL,
+  MobjType,
+  setMobjState,
+} from "./mobj";
+import type { ThinkerList } from "./thinkers";
+import type { SpechitOverrunState } from "./useLines";
+import {
+  MAXSPECIALCROSS,
+  MAXSPECIALCROSS_ORIGINAL,
+  spechitOverrun,
+} from "./useLines";
 
 // ── Block things grid ────────────────────────────────────────────────
 
@@ -48,7 +76,10 @@ export type BlockThingsGrid = (Mobj | null)[];
  * const grid = createBlockThingsGrid(blockmap.columns, blockmap.rows);
  * ```
  */
-export function createBlockThingsGrid(columns: number, rows: number): BlockThingsGrid {
+export function createBlockThingsGrid(
+  columns: number,
+  rows: number,
+): BlockThingsGrid {
   return new Array<Mobj | null>(columns * rows).fill(null);
 }
 
@@ -69,8 +100,19 @@ export function createBlockThingsGrid(columns: number, rows: number): BlockThing
  * @param callback - Called with each mobj; return false to stop.
  * @returns true if all mobjs were checked, false if callback stopped.
  */
-export function blockThingsIterator(blockX: number, blockY: number, blockmap: Blockmap, blocklinks: BlockThingsGrid, callback: (thing: Mobj) => boolean): boolean {
-  if (blockX < 0 || blockY < 0 || blockX >= blockmap.columns || blockY >= blockmap.rows) {
+export function blockThingsIterator(
+  blockX: number,
+  blockY: number,
+  blockmap: Blockmap,
+  blocklinks: BlockThingsGrid,
+  callback: (thing: Mobj) => boolean,
+): boolean {
+  if (
+    blockX < 0 ||
+    blockY < 0 ||
+    blockX >= blockmap.columns ||
+    blockY >= blockmap.rows
+  ) {
     return true;
   }
 
@@ -111,7 +153,10 @@ export interface LineOpening {
  * if (opening.openrange > thingHeight) { /* fits *\/ }
  * ```
  */
-export function lineOpening(linedefIndex: number, mapData: MapData): LineOpening {
+export function lineOpening(
+  linedefIndex: number,
+  mapData: MapData,
+): LineOpening {
   const ls = mapData.lineSectors[linedefIndex]!;
 
   if (ls.backsector === -1) {
@@ -121,7 +166,10 @@ export function lineOpening(linedefIndex: number, mapData: MapData): LineOpening
   const front = mapData.sectors[ls.frontsector]!;
   const back = mapData.sectors[ls.backsector]!;
 
-  const opentop: Fixed = front.ceilingheight < back.ceilingheight ? front.ceilingheight : back.ceilingheight;
+  const opentop: Fixed =
+    front.ceilingheight < back.ceilingheight
+      ? front.ceilingheight
+      : back.ceilingheight;
 
   let openbottom: Fixed;
   let lowfloor: Fixed;
@@ -158,7 +206,11 @@ export function lineOpening(linedefIndex: number, mapData: MapData): LineOpening
  * if (side === -1) { /* box straddles the line *\/ }
  * ```
  */
-export function boxOnLineSide(bbox: readonly [Fixed, Fixed, Fixed, Fixed], linedefIndex: number, mapData: MapData): number {
+export function boxOnLineSide(
+  bbox: readonly [Fixed, Fixed, Fixed, Fixed],
+  linedefIndex: number,
+  mapData: MapData,
+): number {
   const linedef = mapData.linedefs[linedefIndex]!;
   const v1 = mapData.vertexes[linedef.v1]!;
 
@@ -185,13 +237,41 @@ export function boxOnLineSide(bbox: readonly [Fixed, Fixed, Fixed, Fixed], lined
       break;
 
     case ST_POSITIVE:
-      p1 = pointOnSegSide(bbox[BOXLEFT], bbox[BOXTOP], v1.x, v1.y, linedef.dx, linedef.dy);
-      p2 = pointOnSegSide(bbox[BOXRIGHT], bbox[BOXBOTTOM], v1.x, v1.y, linedef.dx, linedef.dy);
+      p1 = pointOnSegSide(
+        bbox[BOXLEFT],
+        bbox[BOXTOP],
+        v1.x,
+        v1.y,
+        linedef.dx,
+        linedef.dy,
+      );
+      p2 = pointOnSegSide(
+        bbox[BOXRIGHT],
+        bbox[BOXBOTTOM],
+        v1.x,
+        v1.y,
+        linedef.dx,
+        linedef.dy,
+      );
       break;
 
     case ST_NEGATIVE:
-      p1 = pointOnSegSide(bbox[BOXRIGHT], bbox[BOXTOP], v1.x, v1.y, linedef.dx, linedef.dy);
-      p2 = pointOnSegSide(bbox[BOXLEFT], bbox[BOXBOTTOM], v1.x, v1.y, linedef.dx, linedef.dy);
+      p1 = pointOnSegSide(
+        bbox[BOXRIGHT],
+        bbox[BOXTOP],
+        v1.x,
+        v1.y,
+        linedef.dx,
+        linedef.dy,
+      );
+      p2 = pointOnSegSide(
+        bbox[BOXLEFT],
+        bbox[BOXBOTTOM],
+        v1.x,
+        v1.y,
+        linedef.dx,
+        linedef.dy,
+      );
       break;
 
     default:
@@ -227,7 +307,12 @@ export interface CheckPositionResult {
 // ── Side effect callbacks ────────────────────────────────────────────
 
 /** Callback matching P_DamageMobj signature. */
-export type DamageMobjFunction = (target: Mobj, inflictor: Mobj | null, source: Mobj | null, damage: number) => void;
+export type DamageMobjFunction = (
+  target: Mobj,
+  inflictor: Mobj | null,
+  source: Mobj | null,
+  damage: number,
+) => void;
 
 /** Callback matching P_TouchSpecialThing signature. */
 export type TouchSpecialFunction = (special: Mobj, toucher: Mobj) => void;
@@ -277,7 +362,14 @@ export interface CheckPositionCallbacks {
  * }
  * ```
  */
-export function checkPosition(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData, blocklinks: BlockThingsGrid, callbacks: CheckPositionCallbacks = {}): CheckPositionResult {
+export function checkPosition(
+  thing: Mobj,
+  x: Fixed,
+  y: Fixed,
+  mapData: MapData,
+  blocklinks: BlockThingsGrid,
+  callbacks: CheckPositionCallbacks = {},
+): CheckPositionResult {
   const tmflags = thing.flags;
   const radius = thing.radius;
 
@@ -285,9 +377,19 @@ export function checkPosition(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData,
   const bboxBottom = (y - radius) | 0;
   const bboxRight = (x + radius) | 0;
   const bboxLeft = (x - radius) | 0;
-  const tmbbox: [Fixed, Fixed, Fixed, Fixed] = [bboxTop, bboxBottom, bboxLeft, bboxRight];
+  const tmbbox: [Fixed, Fixed, Fixed, Fixed] = [
+    bboxTop,
+    bboxBottom,
+    bboxLeft,
+    bboxRight,
+  ];
 
-  const sectorIndex = sectorIndexAt(x, y, mapData.nodes, mapData.subsectorSectors);
+  const sectorIndex = sectorIndexAt(
+    x,
+    y,
+    mapData.nodes,
+    mapData.subsectorSectors,
+  );
   const sector = mapData.sectors[sectorIndex]!;
 
   const result: CheckPositionResult = {
@@ -313,14 +415,22 @@ export function checkPosition(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData,
   const blockmap = mapData.blockmap;
 
   // Thing checks (bounding box expanded by MAXRADIUS for blockmap margin).
-  const thingXl = ((bboxLeft - blockmap.originX - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
-  const thingXh = ((bboxRight - blockmap.originX + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
-  const thingYl = ((bboxBottom - blockmap.originY - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
-  const thingYh = ((bboxTop - blockmap.originY + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+  const thingXl =
+    ((bboxLeft - blockmap.originX - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+  const thingXh =
+    ((bboxRight - blockmap.originX + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+  const thingYl =
+    ((bboxBottom - blockmap.originY - MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
+  const thingYh =
+    ((bboxTop - blockmap.originY + MAXRADIUS) | 0) >> MAPBLOCKSHIFT;
 
   for (let bx = thingXl; bx <= thingXh; bx++) {
     for (let by = thingYl; by <= thingYh; by++) {
-      if (!blockThingsIterator(bx, by, blockmap, blocklinks, (other) => pitCheckThing(other, thing, x, y, tmflags, callbacks))) {
+      if (
+        !blockThingsIterator(bx, by, blockmap, blocklinks, (other) =>
+          pitCheckThing(other, thing, x, y, tmflags, callbacks),
+        )
+      ) {
         result.passed = false;
         return result;
       }
@@ -335,7 +445,23 @@ export function checkPosition(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData,
 
   for (let bx = lineXl; bx <= lineXh; bx++) {
     for (let by = lineYl; by <= lineYh; by++) {
-      if (!blockLinesIterator(bx, by, blockmap, mapData.validCount, (linedefIndex) => pitCheckLine(linedefIndex, tmbbox, thing, mapData, result, spechitState))) {
+      if (
+        !blockLinesIterator(
+          bx,
+          by,
+          blockmap,
+          mapData.validCount,
+          (linedefIndex) =>
+            pitCheckLine(
+              linedefIndex,
+              tmbbox,
+              thing,
+              mapData,
+              result,
+              spechitState,
+            ),
+        )
+      ) {
         result.passed = false;
         return result;
       }
@@ -355,14 +481,24 @@ export function checkPosition(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData,
  * side effects are delegated to the callbacks object and are no-ops
  * when the callbacks are not yet wired.
  */
-function pitCheckThing(other: Mobj, tmthing: Mobj, tmx: Fixed, tmy: Fixed, tmflags: number, callbacks: CheckPositionCallbacks): boolean {
+function pitCheckThing(
+  other: Mobj,
+  tmthing: Mobj,
+  tmx: Fixed,
+  tmy: Fixed,
+  tmflags: number,
+  callbacks: CheckPositionCallbacks,
+): boolean {
   if ((other.flags & (MF_SOLID | MF_SPECIAL | MF_SHOOTABLE)) === 0) {
     return true;
   }
 
   const blockdist = (other.radius + tmthing.radius) | 0;
 
-  if (Math.abs((other.x - tmx) | 0) >= blockdist || Math.abs((other.y - tmy) | 0) >= blockdist) {
+  if (
+    Math.abs((other.x - tmx) | 0) >= blockdist ||
+    Math.abs((other.y - tmy) | 0) >= blockdist
+  ) {
     return true;
   }
 
@@ -373,7 +509,8 @@ function pitCheckThing(other: Mobj, tmthing: Mobj, tmx: Fixed, tmy: Fixed, tmfla
   // Skull fly slam.
   if ((tmflags & MF_SKULLFLY) !== 0) {
     if (callbacks.rng !== undefined && callbacks.damageMobj !== undefined) {
-      const damage = ((callbacks.rng.pRandom() % 8) + 1) * (tmthing.info?.damage ?? 0);
+      const damage =
+        ((callbacks.rng.pRandom() % 8) + 1) * (tmthing.info?.damage ?? 0);
       callbacks.damageMobj(other, tmthing, tmthing, damage);
     }
     tmthing.flags &= ~MF_SKULLFLY;
@@ -395,7 +532,14 @@ function pitCheckThing(other: Mobj, tmthing: Mobj, tmx: Fixed, tmy: Fixed, tmfla
       return true;
     }
 
-    if (tmthing.target !== null && (tmthing.target.type === other.type || (tmthing.target.type === MobjType.KNIGHT && other.type === MobjType.BRUISER) || (tmthing.target.type === MobjType.BRUISER && other.type === MobjType.KNIGHT))) {
+    if (
+      tmthing.target !== null &&
+      (tmthing.target.type === other.type ||
+        (tmthing.target.type === MobjType.KNIGHT &&
+          other.type === MobjType.BRUISER) ||
+        (tmthing.target.type === MobjType.BRUISER &&
+          other.type === MobjType.KNIGHT))
+    ) {
       if (other === tmthing.target) {
         return true;
       }
@@ -409,7 +553,8 @@ function pitCheckThing(other: Mobj, tmthing: Mobj, tmx: Fixed, tmy: Fixed, tmfla
     }
 
     if (callbacks.rng !== undefined && callbacks.damageMobj !== undefined) {
-      const damage = ((callbacks.rng.pRandom() % 8) + 1) * (tmthing.info?.damage ?? 0);
+      const damage =
+        ((callbacks.rng.pRandom() % 8) + 1) * (tmthing.info?.damage ?? 0);
       callbacks.damageMobj(other, tmthing, tmthing.target, damage);
     }
     return false;
@@ -436,11 +581,23 @@ function pitCheckThing(other: Mobj, tmthing: Mobj, tmx: Fixed, tmy: Fixed, tmfla
  * result's floor/ceiling/dropoff from two-sided line openings and
  * tracks special lines crossed.
  */
-function pitCheckLine(linedefIndex: number, tmbbox: [Fixed, Fixed, Fixed, Fixed], tmthing: Mobj, mapData: MapData, result: CheckPositionResult, spechitState: SpechitOverrunState): boolean {
+function pitCheckLine(
+  linedefIndex: number,
+  tmbbox: [Fixed, Fixed, Fixed, Fixed],
+  tmthing: Mobj,
+  mapData: MapData,
+  result: CheckPositionResult,
+  spechitState: SpechitOverrunState,
+): boolean {
   const linedef = mapData.linedefs[linedefIndex]!;
 
   // AABB non-overlap test.
-  if (tmbbox[BOXRIGHT] <= linedef.bbox[BOXLEFT] || tmbbox[BOXLEFT] >= linedef.bbox[BOXRIGHT] || tmbbox[BOXTOP] <= linedef.bbox[BOXBOTTOM] || tmbbox[BOXBOTTOM] >= linedef.bbox[BOXTOP]) {
+  if (
+    tmbbox[BOXRIGHT] <= linedef.bbox[BOXLEFT] ||
+    tmbbox[BOXLEFT] >= linedef.bbox[BOXRIGHT] ||
+    tmbbox[BOXTOP] <= linedef.bbox[BOXBOTTOM] ||
+    tmbbox[BOXBOTTOM] >= linedef.bbox[BOXTOP]
+  ) {
     return true;
   }
 

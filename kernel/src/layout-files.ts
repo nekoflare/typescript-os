@@ -18,8 +18,30 @@ import type { Level } from "./keyboard";
 /** Where layouts are, for everybody. */
 export const LAYOUTS = "/usr/share/tsos/keyboard";
 
-type File = { name: string; short: string; keys: Record<string, Level[]>; compose?: Record<string, string> };
-const STOCK: Record<string, File> = { de, dk, dvorak, es, fi, fr, gb, it, no, ru, se, "us-intl": usIntl } as Record<string, File>;
+type File = {
+  name: string;
+  short: string;
+  keys: Record<string, Level[]>;
+  compose?: Record<string, string>;
+};
+const STOCK: Record<string, File> = {
+  de,
+  dk,
+  dvorak,
+  es,
+  fi,
+  fr,
+  gb,
+  it,
+  no,
+  ru,
+  se,
+  "us-intl": usIntl,
+} as Record<string, File>;
 
 /** The stock layouts' files: path, contents. */
-export const layoutFiles = (): [string, Uint8Array][] => Object.entries(STOCK).map(([id, f]) => [`${LAYOUTS}/${id}.json`, new TextEncoder().encode(layoutText(f))]);
+export const layoutFiles = (): [string, Uint8Array][] =>
+  Object.entries(STOCK).map(([id, f]) => [
+    `${LAYOUTS}/${id}.json`,
+    new TextEncoder().encode(layoutText(f)),
+  ]);

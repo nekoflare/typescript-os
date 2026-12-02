@@ -11,7 +11,13 @@ const { F_RDLCK, F_WRLCK, F_UNLCK } = LOCK;
 /** Records one file can have. */
 const RECORDS_MAX = 4096;
 
-type Lock = { owner: object; type: number; start: number; end: number; pid: number };
+type Lock = {
+  owner: object;
+  type: number;
+  start: number;
+  end: number;
+  pid: number;
+};
 
 /** The locks on one file. */
 export class FileLocks {
@@ -19,13 +25,31 @@ export class FileLocks {
   constructor(private readonly wait: WaitQueue) {}
 
   /** A lock that rules out `owner`'s of this type on [start, end). */
-  conflict(owner: object, type: number, start: number, end: number): Lock | undefined {
+  conflict(
+    owner: object,
+    type: number,
+    start: number,
+    end: number,
+  ): Lock | undefined {
     if (type === F_UNLCK) return undefined;
-    return this.records.find((x) => x.owner !== owner && x.start < end && start < x.end && (type === F_WRLCK || x.type === F_WRLCK));
+    return this.records.find(
+      (x) =>
+        x.owner !== owner &&
+        x.start < end &&
+        start < x.end &&
+        (type === F_WRLCK || x.type === F_WRLCK),
+    );
   }
 
   /** Makes `owner`'s locks on [start, end) of this type (F_UNLCK: none), when it's possible. */
-  set(t: Thread, owner: object, type: number, start: number, end: number, wait: boolean): void {
+  set(
+    t: Thread,
+    owner: object,
+    type: number,
+    start: number,
+    end: number,
+    wait: boolean,
+  ): void {
     if (this.conflict(owner, type, start, end) !== undefined) {
       if (!wait) fail(EAGAIN);
       t.block([this.wait]);
@@ -42,8 +66,16 @@ export class FileLocks {
         if (x.end > end) kept.push({ ...x, start: Math.max(x.start, end) });
       }
     }
-    if (type !== F_UNLCK) kept.push({ owner, type, start, end, pid: owner === t.proc ? t.proc.pid : -1 });
-    if (kept.length > RECORDS_MAX && kept.length > this.records.length) fail(ENOLCK);
+    if (type !== F_UNLCK)
+      kept.push({
+        owner,
+        type,
+        start,
+        end,
+        pid: owner === t.proc ? t.proc.pid : -1,
+      });
+    if (kept.length > RECORDS_MAX && kept.length > this.records.length)
+      fail(ENOLCK);
     this.records = kept;
     this.wait.wake();
   }
@@ -57,10 +89,16 @@ export class FileLocks {
   }
 }
 
-const locksOf = (t: Thread, i: Inode): FileLocks => (i.locks ??= new FileLocks(t.kernel.newQueue()));
+const locksOf = (t: Thread, i: Inode): FileLocks =>
+  (i.locks ??= new FileLocks(t.kernel.newQueue()));
 
 /** fcntl's F_GETLK, F_SETLK, F_SETLKW, and the F_OFD_ ones. */
-export function fcntlLock(t: Thread, f: OpenFile, cmd: number, arg: number): number {
+export function fcntlLock(
+  t: Thread,
+  f: OpenFile,
+  cmd: number,
+  arg: number,
+): number {
   const b = t.readBytes(arg, FLOCK.size);
   const type = FLOCK.get(b, "l_type");
   const whence = FLOCK.get(b, "l_whence");
@@ -68,8 +106,19 @@ export function fcntlLock(t: Thread, f: OpenFile, cmd: number, arg: number): num
   const length = FLOCK.get(b, "l_len");
   const ofd = cmd >= FCNTL.F_OFD_GETLK;
   const what = cmd - (ofd ? FCNTL.F_OFD_GETLK : FCNTL.F_GETLK);
-  if ((type !== F_RDLCK && type !== F_WRLCK && type !== F_UNLCK) || whence < 0 || whence > 2 || (ofd && FLOCK.get(b, "l_pid") !== 0)) fail(EINVAL);
-  start += whence === SEEK.SEEK_CUR ? f.pos : whence === SEEK.SEEK_END ? f.inode.size : 0;
+  if (
+    (type !== F_RDLCK && type !== F_WRLCK && type !== F_UNLCK) ||
+    whence < 0 ||
+    whence > 2 ||
+    (ofd && FLOCK.get(b, "l_pid") !== 0)
+  )
+    fail(EINVAL);
+  start +=
+    whence === SEEK.SEEK_CUR
+      ? f.pos
+      : whence === SEEK.SEEK_END
+        ? f.inode.size
+        : 0;
   let end = length === 0 ? Infinity : start + length;
   if (length < 0) [start, end] = [start + length, start];
   if (start < 0) fail(EINVAL);
@@ -77,7 +126,16 @@ export function fcntlLock(t: Thread, f: OpenFile, cmd: number, arg: number): num
   const locks = locksOf(t, f.inode);
   if (what === 0) {
     const c = locks.conflict(owner, type, start, end);
-    const found = c === undefined ? { l_type: F_UNLCK } : { l_type: c.type, l_whence: 0, l_start: c.start, l_len: c.end === Infinity ? 0 : c.end - c.start, l_pid: c.pid };
+    const found =
+      c === undefined
+        ? { l_type: F_UNLCK }
+        : {
+            l_type: c.type,
+            l_whence: 0,
+            l_start: c.start,
+            l_len: c.end === Infinity ? 0 : c.end - c.start,
+            l_pid: c.pid,
+          };
     if (c === undefined) {
       const at = FLOCK.offset("l_type");
       b.set(FLOCK.encode(found).subarray(at, at + 2), at);
@@ -85,7 +143,8 @@ export function fcntlLock(t: Thread, f: OpenFile, cmd: number, arg: number): num
     } else t.writeBytes(arg, FLOCK.encode(found));
     return 0;
   }
-  if ((type === F_RDLCK && !f.readable) || (type === F_WRLCK && !f.writable)) fail(EBADF);
+  if ((type === F_RDLCK && !f.readable) || (type === F_WRLCK && !f.writable))
+    fail(EBADF);
   locks.set(t, owner, type, start, end, what === 2);
   return 0;
 }

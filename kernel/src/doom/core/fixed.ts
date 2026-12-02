@@ -94,7 +94,13 @@ export function fixedMul(a: Fixed, b: Fixed): Fixed {
   const aLow = a & 0xffff;
   const bHigh = b >> 16;
   const bLow = b & 0xffff;
-  return (aHigh * bHigh * 0x10000 + aHigh * bLow + aLow * bHigh + ((aLow * bLow) >>> 16)) | 0;
+  return (
+    (aHigh * bHigh * 0x10000 +
+      aHigh * bLow +
+      aLow * bHigh +
+      ((aLow * bLow) >>> 16)) |
+    0
+  );
 }
 
 /**

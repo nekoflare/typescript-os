@@ -21,16 +21,26 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import type { MapSeg } from '@/doom/map/bspStructs';
-import type { MapLinedef, MapSector, MapSidedef, MapVertex } from '@/doom/map/lineSectorGeometry';
-import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import type { MapSeg } from "@/doom/map/bspStructs";
+import type {
+  MapLinedef,
+  MapSector,
+  MapSidedef,
+  MapVertex,
+} from "@/doom/map/lineSectorGeometry";
+import { ML_TWOSIDED } from "@/doom/map/lineSectorGeometry";
 
-import type { AddLineSeg, AddLineSector } from './addLine';
-import type { SegSector, SegSidedef, SegVertex, StoreWallRangeSeg } from './storeWallRange';
+import type { AddLineSeg, AddLineSector } from "./addLine";
+import type {
+  SegSector,
+  SegSidedef,
+  SegVertex,
+  StoreWallRangeSeg,
+} from "./storeWallRange";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Flat NAME → flat lump number (e.g. `skyflatnum`-comparable). */
 export type FlatNumberResolver = (flatName: string) => number;
@@ -83,7 +93,10 @@ const NULL_ADDRESS_SECTOR: AddLineSector & SegSector = freeze({
   lightlevel: 0,
 });
 
-function toNumericSector(sector: MapSector, flatNumber: FlatNumberResolver): AddLineSector & SegSector {
+function toNumericSector(
+  sector: MapSector,
+  flatNumber: FlatNumberResolver,
+): AddLineSector & SegSector {
   return freeze({
     ceilingheight: sector.ceilingheight,
     floorheight: sector.floorheight,
@@ -101,14 +114,22 @@ function toNumericSector(sector: MapSector, flatNumber: FlatNumberResolver): Add
  * that sidenum is in range (else the `GetSectorAtNullAddress` glass
  * hack), and is `NULL` for one-sided lines.
  */
-export function segRenderModel(scene: SegRenderScene, segIndex: number, flatNumber: FlatNumberResolver, textureNumber: TextureNumberResolver): SegRenderModel {
+export function segRenderModel(
+  scene: SegRenderScene,
+  segIndex: number,
+  flatNumber: FlatNumberResolver,
+  textureNumber: TextureNumberResolver,
+): SegRenderModel {
   const seg = scene.segs[segIndex]!;
   const linedef = scene.linedefs[seg.linedef]!;
   const side = seg.side;
 
   const frontSidenum = side === 0 ? linedef.sidenum0 : linedef.sidenum1; // ldef->sidenum[side]
   const mapSidedef = scene.sidedefs[frontSidenum]!;
-  const frontsector = toNumericSector(scene.sectors[mapSidedef.sector]!, flatNumber);
+  const frontsector = toNumericSector(
+    scene.sectors[mapSidedef.sector]!,
+    flatNumber,
+  );
 
   let backsector: (AddLineSector & SegSector) | null;
   let backsectorIsNullAddress = false;
@@ -118,14 +139,23 @@ export function segRenderModel(scene: SegRenderScene, segIndex: number, flatNumb
       backsector = NULL_ADDRESS_SECTOR;
       backsectorIsNullAddress = true;
     } else {
-      backsector = toNumericSector(scene.sectors[scene.sidedefs[backSidenum]!.sector]!, flatNumber);
+      backsector = toNumericSector(
+        scene.sectors[scene.sidedefs[backSidenum]!.sector]!,
+        flatNumber,
+      );
     }
   } else {
     backsector = null;
   }
 
-  const v1: SegVertex = freeze({ x: scene.vertexes[seg.v1]!.x, y: scene.vertexes[seg.v1]!.y });
-  const v2: SegVertex = freeze({ x: scene.vertexes[seg.v2]!.x, y: scene.vertexes[seg.v2]!.y });
+  const v1: SegVertex = freeze({
+    x: scene.vertexes[seg.v1]!.x,
+    y: scene.vertexes[seg.v1]!.y,
+  });
+  const v2: SegVertex = freeze({
+    x: scene.vertexes[seg.v2]!.x,
+    y: scene.vertexes[seg.v2]!.y,
+  });
 
   const sidedef: SegSidedef = freeze({
     midtexture: textureNumber(mapSidedef.midtexture),
@@ -161,7 +191,12 @@ export function segRenderModel(scene: SegRenderScene, segIndex: number, flatNumb
  * projected inclusive screen range and `rw_angle1` from
  * {@link addLine}.
  */
-export function buildStoreWallRangeSeg(model: SegRenderModel, start: number, stop: number, rwAngle1: Angle): StoreWallRangeSeg {
+export function buildStoreWallRangeSeg(
+  model: SegRenderModel,
+  start: number,
+  stop: number,
+  rwAngle1: Angle,
+): StoreWallRangeSeg {
   return freeze({
     start,
     stop,

@@ -17,9 +17,14 @@ let userland = false;
  * Starts it, the root being on what `root` says (null: in memory): the block of memory
  * files and programs are kept in, once they are (null: there's none, nor programs).
  */
-export function startFilesystem(root: string | null = null): Promise<FileMemory | null> {
+export function startFilesystem(
+  root: string | null = null,
+): Promise<FileMemory | null> {
   if (memory !== null) return memory;
-  const w = new Worker(new URL("./agent.ts", import.meta.url), { name: "filesystem", service: true });
+  const w = new Worker(new URL("./agent.ts", import.meta.url), {
+    name: "filesystem",
+    service: true,
+  });
   connect(w.agent);
   memory = new Promise((resolve) => {
     w.onmessage = (e: MessageEvent<FileMemory | null>) => {

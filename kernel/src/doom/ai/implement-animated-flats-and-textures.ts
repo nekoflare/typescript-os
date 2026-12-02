@@ -17,7 +17,7 @@
  *   Animation speed unit: 8 tics per frame.
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 export const VANILLA_ANIM_FRAME_DURATION_TICS = 8;
 
 export interface VanillaAnimDef {
@@ -28,8 +28,18 @@ export interface VanillaAnimDef {
 }
 
 export const VANILLA_FLAT_ANIMS: readonly VanillaAnimDef[] = freeze([
-  freeze({ startName: 'NUKAGE1', endName: 'NUKAGE3', isTexture: false, tics: 8 }),
-  freeze({ startName: 'FWATER1', endName: 'FWATER4', isTexture: false, tics: 8 }),
-  freeze({ startName: 'LAVA1', endName: 'LAVA4', isTexture: false, tics: 8 }),
-  freeze({ startName: 'BLOOD1', endName: 'BLOOD3', isTexture: false, tics: 8 }),
+  freeze({
+    startName: "NUKAGE1",
+    endName: "NUKAGE3",
+    isTexture: false,
+    tics: 8,
+  }),
+  freeze({
+    startName: "FWATER1",
+    endName: "FWATER4",
+    isTexture: false,
+    tics: 8,
+  }),
+  freeze({ startName: "LAVA1", endName: "LAVA4", isTexture: false, tics: 8 }),
+  freeze({ startName: "BLOOD1", endName: "BLOOD3", isTexture: false, tics: 8 }),
 ]);

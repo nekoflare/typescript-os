@@ -26,7 +26,11 @@ const system = new Files(ROOT);
 async function look(): Promise<void> {
   const all = await system.devices();
   systemDisk = all.find((d) => d.mounted === "/")?.disk ?? "";
-  useDrives.setState({ drives: all.filter((d) => d.type !== null && (d.mounted === null || mine.has(d.name))) });
+  useDrives.setState({
+    drives: all.filter(
+      (d) => d.type !== null && (d.mounted === null || mine.has(d.name)),
+    ),
+  });
   // What was pulled out is nowhere any more.
   const pulled = [...mine].filter((name) => !all.some((d) => d.name === name));
   for (const name of pulled) mine.delete(name);
@@ -62,7 +66,18 @@ export async function mountDrive(d: Device): Promise<string> {
   if (d.readOnly) options.ro = "";
   // Files without owners are theirs alone. (On the disk the system is on they're root's, so
   // that what it's booted from is.)
-  if (d.ownerless) Object.assign(options, d.disk === systemDisk ? { uid: "0", gid: "0", dmask: "022", fmask: "133" } : { uid: `${user.uid}`, gid: `${user.gid}`, dmask: "077", fmask: "177" });
+  if (d.ownerless)
+    Object.assign(
+      options,
+      d.disk === systemDisk
+        ? { uid: "0", gid: "0", dmask: "022", fmask: "133" }
+        : {
+            uid: `${user.uid}`,
+            gid: `${user.gid}`,
+            dmask: "077",
+            fmask: "177",
+          },
+    );
   await system.mkdirs(place);
   try {
     await system.mount(d.type, `/dev/${d.name}`, place, options);
@@ -99,8 +114,14 @@ async function unmountAll(names: string[]): Promise<void> {
       try {
         await unmount(name, `${PLACE}/${name}`);
       } catch (e) {
-        if (e instanceof FsError && e.code === "EBUSY" && performance.now() < end) {
-          await new Promise<void>((resolve) => void setTimeout(() => resolve(), AGAIN));
+        if (
+          e instanceof FsError &&
+          e.code === "EBUSY" &&
+          performance.now() < end
+        ) {
+          await new Promise<void>(
+            (resolve) => void setTimeout(() => resolve(), AGAIN),
+          );
           continue;
         }
         print(`drives: ${name}: ${e instanceof Error ? e.message : String(e)}`);

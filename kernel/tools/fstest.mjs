@@ -25,9 +25,18 @@ const WHICH = process.argv[4] ?? "";
 const shims = {
   name: "shims",
   setup(b) {
-    b.onResolve({ filter: /^jsos:intrinsics$/ }, () => ({ path: "intrinsics", namespace: "shim" }));
-    b.onResolve({ filter: /\/hw\/wait$/ }, () => ({ path: "wait", namespace: "shim" }));
-    b.onResolve({ filter: /\/hw\/(link|device)$/ }, (a) => ({ path: a.path.slice(a.path.lastIndexOf("/") + 1), namespace: "shim" }));
+    b.onResolve({ filter: /^jsos:intrinsics$/ }, () => ({
+      path: "intrinsics",
+      namespace: "shim",
+    }));
+    b.onResolve({ filter: /\/hw\/wait$/ }, () => ({
+      path: "wait",
+      namespace: "shim",
+    }));
+    b.onResolve({ filter: /\/hw\/(link|device)$/ }, (a) => ({
+      path: a.path.slice(a.path.lastIndexOf("/") + 1),
+      namespace: "shim",
+    }));
     b.onLoad({ filter: /^link$/, namespace: "shim" }, () => ({
       contents: `
         export const isDriverAgent = () => false;
@@ -37,7 +46,10 @@ const shims = {
         export const askNow = () => { throw new Error("no agents here"); };`,
       loader: "js",
     }));
-    b.onLoad({ filter: /^device$/, namespace: "shim" }, () => ({ contents: `export const deviceAt = () => null;`, loader: "js" }));
+    b.onLoad({ filter: /^device$/, namespace: "shim" }, () => ({
+      contents: `export const deviceAt = () => null;`,
+      loader: "js",
+    }));
     b.onLoad({ filter: /^intrinsics$/, namespace: "shim" }, () => ({
       contents: `
         export const wallClock = () => Date.now();
@@ -96,14 +108,22 @@ const diskOf = (image) => ({
   },
   write: async (block, data) => {
     await later();
-    if (block * 512 + data.length > image.length) fail(`a write of ${data.length} bytes at ${block * 512} of ${image.length}`);
+    if (block * 512 + data.length > image.length)
+      fail(
+        `a write of ${data.length} bytes at ${block * 512} of ${image.length}`,
+      );
     image.set(data, block * 512);
   },
   flush: later,
 });
 let device;
 const memory = new Uint8Array(Number(process.env.FSTEST_KIB ?? 65536) << 10);
-const server = await k.startFiles({ memory: () => memory, root: null, clock: () => Date.now(), device: (s) => (s === "img" ? device : null) });
+const server = await k.startFiles({
+  memory: () => memory,
+  root: null,
+  clock: () => Date.now(),
+  device: (s) => (s === "img" ? device : null),
+});
 const client = server.connect(null, () => {});
 
 /** A call, made again as often as it has to wait. */
@@ -117,16 +137,25 @@ async function call(name, ...args) {
     }
   }
 }
-const at = (name, p, ...rest) => call(name, 0, 0, k.toBytes(p), k.ROOT, ...rest);
+const at = (name, p, ...rest) =>
+  call(name, 0, 0, k.toBytes(p), k.ROOT, ...rest);
 const api = {
   space: async (p) => (await at("space", p)).available * k.PAGE,
   async put(p, pos, data, flags, mode) {
     for (let done = 0; ; flags = 0) {
-      done += await at("save", p, pos < 0 ? -1 : pos + done, data.subarray(done), flags, mode);
+      done += await at(
+        "save",
+        p,
+        pos < 0 ? -1 : pos + done,
+        data.subarray(done),
+        flags,
+        mode,
+      );
       if (done >= data.length) return;
     }
   },
-  writeFile: (p, data) => api.put(p, 0, data, OPEN_CREATE | OPEN_TRUNCATE, 0o644),
+  writeFile: (p, data) =>
+    api.put(p, 0, data, OPEN_CREATE | OPEN_TRUNCATE, 0o644),
   appendFile: (p, data) => api.put(p, -1, data, OPEN_CREATE, 0o644),
   pwrite: (p, pos, data) => api.put(p, pos, data, 0, 0),
   truncate: (p, length) => at("truncate", p, length),
@@ -140,7 +169,7 @@ const api = {
   readFile: async (p) => {
     const size = await api.size(p);
     const out = new Uint8Array(size);
-    for (let pos = 0; pos < size; ) {
+    for (let pos = 0; pos < size;) {
       const { data } = await at("load", p, pos, size - pos);
       if (data.length === 0) fail(`${p}: ends at ${pos} of ${size}`);
       out.set(data, pos);
@@ -158,7 +187,7 @@ const api = {
   open: async (p) => (await at("open", p, OPEN_READ, 0)).stat[0],
   readId: async (id, length) => {
     const out = new Uint8Array(length);
-    for (let pos = 0; pos < length; ) {
+    for (let pos = 0; pos < length;) {
       const n = await call("read", id, pos, length - pos);
       if (n === 0) fail(`ends at ${pos} of ${length}`);
       out.set(server.frames.transfer(n), pos);
@@ -174,7 +203,17 @@ const api = {
   chown: (p, uid, gid) => at("chown", p, true, uid, gid),
   stat: async (p, follow = true) => {
     const s = await at("stat", p, follow);
-    return { ino: s[1], mode: s[3], nlink: s[4], uid: s[5], gid: s[6], rdev: s[7], size: s[8], mtime: s[10], blocks: s[12] };
+    return {
+      ino: s[1],
+      mode: s[3],
+      nlink: s[4],
+      uid: s[5],
+      gid: s[6],
+      rdev: s[7],
+      size: s[8],
+      mtime: s[10],
+      blocks: s[12],
+    };
   },
   mount: (p, type) => at("mount", p, type, "img", {}),
   umount: (p) => at("umount", p),
@@ -195,16 +234,42 @@ const pick = (a) => a[Math.floor(rand() * a.length)];
 const int = (n) => Math.floor(rand() * n);
 
 const NAMES = [
-  "a.txt", "A.TXT", "readme.md", "Readme.MD", "x", "DIR", "sub dir", ".hidden", "name.with.dots.tar.gz",
-  "UPPER.TXT", "lower.txt", "MiXeD.Txt", "long file name number one.text", "long file name number two.text",
-  "long file name number three.text", "long file name number four.text", "long file name number five.text",
-  "ünïcødé ✓.txt", "日本語のファイル名", "PROGRA~1", "a b c", "trailing.", "12345678.123", "123456789.1234",
-  "verylongnamewithoutanydotsatallbutquitelong", "é",
+  "a.txt",
+  "A.TXT",
+  "readme.md",
+  "Readme.MD",
+  "x",
+  "DIR",
+  "sub dir",
+  ".hidden",
+  "name.with.dots.tar.gz",
+  "UPPER.TXT",
+  "lower.txt",
+  "MiXeD.Txt",
+  "long file name number one.text",
+  "long file name number two.text",
+  "long file name number three.text",
+  "long file name number four.text",
+  "long file name number five.text",
+  "ünïcødé ✓.txt",
+  "日本語のファイル名",
+  "PROGRA~1",
+  "a b c",
+  "trailing.",
+  "12345678.123",
+  "123456789.1234",
+  "verylongnamewithoutanydotsatallbutquitelong",
+  "é",
 ];
 // Windows drops trailing dots and spaces, and case doesn't matter; to Unix names are bytes.
 let unix = false;
 let old = false;
-const fold = (n) => (unix ? n : [...n.replace(/[. ]+$/, "")].map((c) => (c.toUpperCase().length === c.length ? c.toUpperCase() : c)).join(""));
+const fold = (n) =>
+  unix
+    ? n
+    : [...n.replace(/[. ]+$/, "")]
+        .map((c) => (c.toUpperCase().length === c.length ? c.toUpperCase() : c))
+        .join("");
 const stored = (n) => (unix ? n : n.replace(/[. ]+$/, ""));
 
 // ---------------------------------------------------------------- the model
@@ -220,7 +285,10 @@ function* walkModel(d, p) {
     if (e.dir) yield* walkModel(e, q);
   }
 }
-const dirs = (root) => [["", root], ...[...walkModel(root, "")].filter(([, e]) => e.dir)];
+const dirs = (root) => [
+  ["", root],
+  ...[...walkModel(root, "")].filter(([, e]) => e.dir),
+];
 const files = (root) => [...walkModel(root, "")].filter(([, e]) => e.file);
 
 function bytes(n) {
@@ -229,14 +297,31 @@ function bytes(n) {
   for (let i = 0; i < n; i++) b[i] = (s + i * 7 + (i >> 9)) & 0xff;
   return b;
 }
-const size = () => pick([0, 1, 100, 511, 512, 513, 2000, 4096, 5000, 9000, 20000, 70000, ...(unix ? [300000] : [])]);
+const size = () =>
+  pick([
+    0,
+    1,
+    100,
+    511,
+    512,
+    513,
+    2000,
+    4096,
+    5000,
+    9000,
+    20000,
+    70000,
+    ...(unix ? [300000] : []),
+  ]);
 
 function fail(msg) {
   throw new Error(msg);
 }
 function same(a, b, what) {
-  if (a.length !== b.length) fail(`${what}: ${a.length} bytes, not ${b.length}`);
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) fail(`${what}: byte ${i} is ${a[i]}, not ${b[i]}`);
+  if (a.length !== b.length)
+    fail(`${what}: ${a.length} bytes, not ${b.length}`);
+  for (let i = 0; i < a.length; i++)
+    if (a[i] !== b[i]) fail(`${what}: byte ${i} is ${a[i]}, not ${b[i]}`);
 }
 
 // ---------------------------------------------------------------- operations
@@ -247,8 +332,36 @@ async function step(M, log) {
   const ds = dirs(model);
   const fsList = files(model);
   const free = await room(M);
-  const op = pick(["write", "write", "append", "pwrite", "truncate", "mkdir", "unlink", "rmdir", "rename", "rename", "read", "openUnlink", "readdir", "sync", ...(unix ? ["symlink", "link", "sparse", "attributes", "many"] : [])]);
-  if (["write", "append", "pwrite", "truncate", "mkdir", "sparse", "many"].includes(op) && free < (unix ? 900000 : 200000)) return step(M, log);
+  const op = pick([
+    "write",
+    "write",
+    "append",
+    "pwrite",
+    "truncate",
+    "mkdir",
+    "unlink",
+    "rmdir",
+    "rename",
+    "rename",
+    "read",
+    "openUnlink",
+    "readdir",
+    "sync",
+    ...(unix ? ["symlink", "link", "sparse", "attributes", "many"] : []),
+  ]);
+  if (
+    [
+      "write",
+      "append",
+      "pwrite",
+      "truncate",
+      "mkdir",
+      "sparse",
+      "many",
+    ].includes(op) &&
+    free < (unix ? 900000 : 200000)
+  )
+    return step(M, log);
   switch (op) {
     case "symlink": {
       const [p, d] = pick(ds);
@@ -276,7 +389,13 @@ async function step(M, log) {
       const [p, d] = pick(ds);
       const name = pick(NAMES);
       if (d.dir.has(fold(name))) return;
-      const at = pick([50000, 300000, 5000000, 70000000, ...(old ? [] : [5000000000])]);
+      const at = pick([
+        50000,
+        300000,
+        5000000,
+        70000000,
+        ...(old ? [] : [5000000000]),
+      ]);
       const data = bytes(5000);
       log(`sparse ${p}/${name} @${at}`);
       await api.writeFile(`${M}${p}/${name}`, new Uint8Array(0));
@@ -286,12 +405,17 @@ async function step(M, log) {
       want.set(data, 100);
       same(got, want, "sparse");
       const s = await api.stat(`${M}${p}/${name}`);
-      if (s.size !== at + 5000 || s.blocks > 100) fail(`sparse: ${s.size} bytes, ${s.blocks} blocks`);
+      if (s.size !== at + 5000 || s.blocks > 100)
+        fail(`sparse: ${s.size} bytes, ${s.blocks} blocks`);
       const cut = at + 1000;
       await api.truncate(`${M}${p}/${name}`, cut);
       await api.truncate(`${M}${p}/${name}`, at + 6000);
       want.fill(0, 1100);
-      same((await atPath(`${M}${p}/${name}`, at - 100, 5100)).data, want, "sparse, cut");
+      same(
+        (await atPath(`${M}${p}/${name}`, at - 100, 5100)).data,
+        want,
+        "sparse, cut",
+      );
       if (rand() < 0.5) await call("sync");
       await api.unlink(`${M}${p}/${name}`);
       return;
@@ -321,12 +445,16 @@ async function step(M, log) {
       const long = "n".repeat(int(100));
       for (let i = 0; i < n; i++) {
         await api.writeFile(`${M}${p}/${name}/${long}${i}`, new Uint8Array(0));
-        inside.dir.set(`${long}${i}`, { name: `${long}${i}`, file: { data: new Uint8Array(0) } });
+        inside.dir.set(`${long}${i}`, {
+          name: `${long}${i}`,
+          file: { data: new Uint8Array(0) },
+        });
       }
-      for (let i = 0; i < n; i++) if (rand() < 0.8) {
-        await api.unlink(`${M}${p}/${name}/${long}${i}`);
-        inside.dir.delete(`${long}${i}`);
-      }
+      for (let i = 0; i < n; i++)
+        if (rand() < 0.8) {
+          await api.unlink(`${M}${p}/${name}/${long}${i}`);
+          inside.dir.delete(`${long}${i}`);
+        }
       d.dir.set(fold(name), { ...inside, name: stored(name) });
       return;
     }
@@ -372,7 +500,11 @@ async function step(M, log) {
     case "truncate": {
       if (!fsList.length) return;
       const [p, f] = pick(fsList);
-      const len = pick([0, int(f.file.data.length + 1), f.file.data.length + int(9000)]);
+      const len = pick([
+        0,
+        int(f.file.data.length + 1),
+        f.file.data.length + int(9000),
+      ]);
       log(`truncate ${p} ${len}`);
       await api.truncate(`${M}${p}`, len);
       const n = new Uint8Array(len);
@@ -450,8 +582,15 @@ async function step(M, log) {
       parentOf(p).dir.delete(fold(base(p)));
       // Another file may take the name and clusters meanwhile.
       await api.writeFile(`${M}${p}`, bytes(5000));
-      parentOf(p).dir.set(fold(base(p)), { name: stored(base(p)), file: { data: await api.readFile(`${M}${p}`) } });
-      same(await api.readId(h, f.file.data.length), f.file.data, `${p} (unlinked, open)`);
+      parentOf(p).dir.set(fold(base(p)), {
+        name: stored(base(p)),
+        file: { data: await api.readFile(`${M}${p}`) },
+      });
+      same(
+        await api.readId(h, f.file.data.length),
+        f.file.data,
+        `${p} (unlinked, open)`,
+      );
       await api.release(h);
       return;
     }
@@ -479,7 +618,8 @@ function parentOf(p) {
 async function checkDir(M, p, d) {
   const got = (await api.readdir(`${M}${p}`)).sort();
   const want = [...d.dir.values()].map((e) => e.name).sort();
-  if (JSON.stringify(got) !== JSON.stringify(want)) fail(`readdir ${p}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
+  if (JSON.stringify(got) !== JSON.stringify(want))
+    fail(`readdir ${p}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
 }
 
 async function checkAll(M) {
@@ -499,11 +639,15 @@ async function checkAll(M) {
       continue;
     }
     const s = await api.stat(`${M}${p}`);
-    const links = e.dir ? 2 + [...e.dir.values()].filter((x) => x.dir).length : names.get(e.file);
+    const links = e.dir
+      ? 2 + [...e.dir.values()].filter((x) => x.dir).length
+      : names.get(e.file);
     if (s.nlink !== links) fail(`${p}: ${s.nlink} links, not ${links}`);
     const keep = e.file ?? e;
-    if (keep.mode !== undefined && (s.mode & 0o7777) !== keep.mode) fail(`${p}: mode ${s.mode.toString(8)}, not ${keep.mode.toString(8)}`);
-    if (keep.owner !== undefined && (s.uid !== 70000 || s.gid !== 1)) fail(`${p}: ${s.uid}:${s.gid}`);
+    if (keep.mode !== undefined && (s.mode & 0o7777) !== keep.mode)
+      fail(`${p}: mode ${s.mode.toString(8)}, not ${keep.mode.toString(8)}`);
+    if (keep.owner !== undefined && (s.uid !== 70000 || s.gid !== 1))
+      fail(`${p}: ${s.uid}:${s.gid}`);
   }
 }
 
@@ -533,13 +677,24 @@ async function fullRename(M) {
     code = k.codeOf(e);
   }
   if (code !== "ENOSPC") fail(`rename in a full root: ${code}, not ENOSPC`);
-  same(await api.readFile(`${M}/README.TXT`), old_, "README.TXT, after a rename onto it failed");
+  same(
+    await api.readFile(`${M}/README.TXT`),
+    old_,
+    "README.TXT, after a rename onto it failed",
+  );
   same(await api.readFile(`${M}/a`), a, "a, after its rename failed");
   // One slot more is enough, next to README.TXT's (a long name's slots are in a row).
   await api.unlink(fillers.shift());
   await api.rename(`${M}/a`, `${M}/ReadMe.txt`);
   const names = await api.readdir(M);
-  if (!names.includes("ReadMe.txt") || names.includes("a") || names.includes("README.TXT")) fail(`after the rename: ${JSON.stringify(names.filter((n) => !n.startsWith("F")))}`);
+  if (
+    !names.includes("ReadMe.txt") ||
+    names.includes("a") ||
+    names.includes("README.TXT")
+  )
+    fail(
+      `after the rename: ${JSON.stringify(names.filter((n) => !n.startsWith("F")))}`,
+    );
   same(await api.readFile(`${M}/ReadMe.txt`), a, "ReadMe.txt, renamed from a");
   for (const f of fillers) await api.unlink(f);
   await api.unlink(`${M}/ReadMe.txt`);
@@ -556,11 +711,31 @@ const images = [
   { what: "FAT12, ours", size: 1440 << 10, kind: 12 },
   { what: "FAT16, ours", size: 8 << 20, kind: 16 },
   { what: "FAT32, ours", size: 40 << 20, kind: 32 },
-  { what: "ext2, 1 KiB blocks", size: 32 << 20, mke2fs: ["-b", "1024", "-I", "256"] },
-  { what: "ext2, 2 KiB blocks, small groups", size: 24 << 20, mke2fs: ["-b", "2048", "-I", "128", "-g", "1024"] },
-  { what: "ext2, 4 KiB blocks", size: 64 << 20, mke2fs: ["-b", "4096", "-I", "256"] },
-  { what: "ext2, as old as they get", size: 12 << 20, mke2fs: ["-E", "revision=0", "-b", "1024"] },
-  { what: "ext2, with an index and little room", size: 8 << 20, mke2fs: ["-b", "1024", "-O", "dir_index", "-m", "0"] },
+  {
+    what: "ext2, 1 KiB blocks",
+    size: 32 << 20,
+    mke2fs: ["-b", "1024", "-I", "256"],
+  },
+  {
+    what: "ext2, 2 KiB blocks, small groups",
+    size: 24 << 20,
+    mke2fs: ["-b", "2048", "-I", "128", "-g", "1024"],
+  },
+  {
+    what: "ext2, 4 KiB blocks",
+    size: 64 << 20,
+    mke2fs: ["-b", "4096", "-I", "256"],
+  },
+  {
+    what: "ext2, as old as they get",
+    size: 12 << 20,
+    mke2fs: ["-E", "revision=0", "-b", "1024"],
+  },
+  {
+    what: "ext2, with an index and little room",
+    size: 8 << 20,
+    mke2fs: ["-b", "1024", "-O", "dir_index", "-m", "0"],
+  },
 ];
 
 let failed = false;
@@ -572,16 +747,26 @@ for (const [i, img] of images.entries()) {
   const file = path.join(tmp, `img${i}`);
   fs.writeFileSync(file, Buffer.alloc(0));
   fs.truncateSync(file, img.size);
-  if (img.mkfs) execFileSync("mkfs.fat", [...img.mkfs, "-n", "TEST", file], { stdio: "ignore" });
-  if (img.mke2fs) execFileSync("mke2fs", ["-q", "-t", "ext2", "-L", "TEST", ...img.mke2fs, file], { stdio: "ignore" });
+  if (img.mkfs)
+    execFileSync("mkfs.fat", [...img.mkfs, "-n", "TEST", file], {
+      stdio: "ignore",
+    });
+  if (img.mke2fs)
+    execFileSync(
+      "mke2fs",
+      ["-q", "-t", "ext2", "-L", "TEST", ...img.mke2fs, file],
+      { stdio: "ignore" },
+    );
   const bytes_ = new Uint8Array(fs.readFileSync(file));
   device = diskOf(bytes_);
   if (img.kind) {
     const disk = k.addDisk(null, "ram", {
       sectorSize: 512,
       sectors: bytes_.length / 512,
-      read: async (lba, n, into) => into.set(bytes_.subarray(lba * 512, (lba + n) * 512)),
-      write: async (lba, n, data) => bytes_.set(data.subarray(0, n * 512), lba * 512),
+      read: async (lba, n, into) =>
+        into.set(bytes_.subarray(lba * 512, (lba + n) * 512)),
+      write: async (lba, n, data) =>
+        bytes_.set(data.subarray(0, n * 512), lba * 512),
     });
     await k.formatFat(disk, { kind: img.kind, label: "OURS" });
   }
@@ -607,29 +792,42 @@ for (const [i, img] of images.entries()) {
       await api.mount(M, type);
       await checkAll(M);
       await api.umount(M);
-      console.log(`${img.what}: ${OPS} operations, e2fsck clean, remounted the same`);
+      console.log(
+        `${img.what}: ${OPS} operations, e2fsck clean, remounted the same`,
+      );
       continue;
     }
     const r = spawnSync("fsck.fat", ["-n", file], { encoding: "utf8" });
     if (r.status !== 0) fail(`fsck.fat says:\n${r.stdout}${r.stderr}`);
     // mtools sees the same names (long names, lowercase 8.3 names).
     const env = { ...process.env, MTOOLS_SKIP_CHECK: "1", LC_ALL: "C.UTF-8" };
-    const listed = execFileSync("mdir", ["-/", "-b", "-i", file, "::"], { encoding: "utf8", env })
+    const listed = execFileSync("mdir", ["-/", "-b", "-i", file, "::"], {
+      encoding: "utf8",
+      env,
+    })
       .split("\n")
       .filter((l) => l.startsWith("::/"))
       .map((l) => l.slice(2).replace(/\/$/, ""))
       .sort();
     const want = [...walkModel(model, "")].map(([p]) => p).sort();
-    if (process.env.FSTEST_DEBUG) console.log(listed.length, listed.slice(0, 6));
-    if (JSON.stringify(listed) !== JSON.stringify(want)) fail(`mdir lists ${JSON.stringify(listed)},\n  not ${JSON.stringify(want)}`);
+    if (process.env.FSTEST_DEBUG)
+      console.log(listed.length, listed.slice(0, 6));
+    if (JSON.stringify(listed) !== JSON.stringify(want))
+      fail(
+        `mdir lists ${JSON.stringify(listed)},\n  not ${JSON.stringify(want)}`,
+      );
     await api.mount(M, type);
     await checkAll(M);
     await api.umount(M);
-    console.log(`${img.what}: ${OPS} operations, fsck.fat clean, remounted the same`);
+    console.log(
+      `${img.what}: ${OPS} operations, fsck.fat clean, remounted the same`,
+    );
   } catch (e) {
     failed = true;
     console.log(`${img.what}: FAILED: ${e.stack ?? e}`);
-    console.log(`  last operations:\n    ${(process.env.FSTEST_GREP ? history.filter((l) => l.includes(process.env.FSTEST_GREP)) : history.slice(-12)).join("\n    ")}`);
+    console.log(
+      `  last operations:\n    ${(process.env.FSTEST_GREP ? history.filter((l) => l.includes(process.env.FSTEST_GREP)) : history.slice(-12)).join("\n    ")}`,
+    );
     fs.writeFileSync(file, bytes_);
     console.log(`  image: ${file}`);
   }

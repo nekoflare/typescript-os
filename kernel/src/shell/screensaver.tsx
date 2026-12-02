@@ -15,8 +15,21 @@ const RATE = 25;
 const JITTER = 4;
 
 /** `blank`: Blank Screen, black and nothing else; otherwise 3D Pipes. */
-export function Screensaver({ width, height, onExit, blank }: { width: number; height: number; onExit: () => void; blank?: boolean }) {
-  const pipes = useMemo(() => new Pipes(newSurface(width, height), Math.floor(wallClock())), [width, height]);
+export function Screensaver({
+  width,
+  height,
+  onExit,
+  blank,
+}: {
+  width: number;
+  height: number;
+  onExit: () => void;
+  blank?: boolean;
+}) {
+  const pipes = useMemo(
+    () => new Pipes(newSurface(width, height), Math.floor(wallClock())),
+    [width, height],
+  );
   const box = useRef<unknown>(null);
   const anchor = useRef<{ x: number; y: number } | null>(null);
   // No pointer while it runs.
@@ -30,14 +43,16 @@ export function Screensaver({ width, height, onExit, blank }: { width: number; h
     const t = setInterval(() => {
       pipes.step();
       const d = pipes.dirty;
-      if (box.current !== null && d.x1 > d.x0 && d.y1 > d.y0) redraw(box.current, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+      if (box.current !== null && d.x1 > d.x0 && d.y1 > d.y0)
+        redraw(box.current, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
     }, 1000 / RATE);
     return () => clearInterval(t);
   }, [pipes, blank]);
   const moved = (e: PointerEvent) => {
     const a = anchor.current;
     if (a === null) anchor.current = { x: e.x, y: e.y };
-    else if (Math.abs(e.x - a.x) > JITTER || Math.abs(e.y - a.y) > JITTER) onExit();
+    else if (Math.abs(e.x - a.x) > JITTER || Math.abs(e.y - a.y) > JITTER)
+      onExit();
   };
   const stop = (e: PointerEvent) => {
     e.stopPropagation();
@@ -49,7 +64,14 @@ export function Screensaver({ width, height, onExit, blank }: { width: number; h
       ref={box}
       image={blank ? undefined : pipes.surface}
       autoFocus
-      style={{ position: "absolute", left: 0, top: 0, width, height, backgroundColor: 0x000000 }}
+      style={{
+        position: "absolute",
+        left: 0,
+        top: 0,
+        width,
+        height,
+        backgroundColor: 0x000000,
+      }}
       onMouseMove={moved}
       onMouseDown={stop}
       onWheel={stop}

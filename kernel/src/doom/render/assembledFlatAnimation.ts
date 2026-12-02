@@ -32,10 +32,10 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import { VANILLA_FLAT_ANIMS } from '@/doom/ai/implement-animated-flats-and-textures';
-import type { VanillaAnimDef } from '@/doom/ai/implement-animated-flats-and-textures';
+import { VANILLA_FLAT_ANIMS } from "@/doom/ai/implement-animated-flats-and-textures";
+import type { VanillaAnimDef } from "@/doom/ai/implement-animated-flats-and-textures";
 
-import type { FlatNumberResolver } from './segRenderModel';
+import type { FlatNumberResolver } from "./segRenderModel";
 
 /** One resolved flat cycle (`P_InitPicAnims` `anim_t`). */
 interface ResolvedFlatAnim {
@@ -63,7 +63,11 @@ export type FlatTranslation = (picnum: number, leveltime: number) => number;
  * const dsSource = flats.flatSource(flatTranslation(sector.floorpic, session.levelTime));
  * ```
  */
-export function makeFlatAnimation(flatNumber: FlatNumberResolver, flatExists: (name: string) => boolean, animDefs: readonly VanillaAnimDef[] = VANILLA_FLAT_ANIMS): FlatTranslation {
+export function makeFlatAnimation(
+  flatNumber: FlatNumberResolver,
+  flatExists: (name: string) => boolean,
+  animDefs: readonly VanillaAnimDef[] = VANILLA_FLAT_ANIMS,
+): FlatTranslation {
   const anims: ResolvedFlatAnim[] = [];
 
   for (const def of animDefs) {
@@ -78,7 +82,9 @@ export function makeFlatAnimation(flatNumber: FlatNumberResolver, flatExists: (n
     const picnum = flatNumber(def.endName);
     const numpics = picnum - basepic + 1;
     if (numpics < 2) {
-      throw new Error(`P_InitPicAnims: bad cycle from ${def.startName} to ${def.endName}`);
+      throw new Error(
+        `P_InitPicAnims: bad cycle from ${def.startName} to ${def.endName}`,
+      );
     }
     anims.push({ basepic, numpics, speed: def.tics });
   }
@@ -87,7 +93,10 @@ export function makeFlatAnimation(flatNumber: FlatNumberResolver, flatExists: (n
     for (const anim of anims) {
       if (picnum >= anim.basepic && picnum < anim.basepic + anim.numpics) {
         // P_UpdateSpecials: basepic + ((leveltime/speed + i) % numpics).
-        return anim.basepic + ((((leveltime / anim.speed) | 0) + picnum) % anim.numpics);
+        return (
+          anim.basepic +
+          ((((leveltime / anim.speed) | 0) + picnum) % anim.numpics)
+        );
       }
     }
     return picnum;

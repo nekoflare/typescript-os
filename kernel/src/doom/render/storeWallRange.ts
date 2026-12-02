@@ -30,14 +30,14 @@
  * Pure arithmetic; no Win32 or runtime dependencies.
  */
 
-import { FRACBITS, type Fixed, fixedMul } from '@/doom/core/fixed';
-import { ANG90, ANG180, type Angle } from '@/doom/core/angle';
-import { ANGLETOFINESHIFT, finesine, finetangent } from '@/doom/core/trig';
+import { FRACBITS, type Fixed, fixedMul } from "@/doom/core/fixed";
+import { ANG90, ANG180, type Angle } from "@/doom/core/angle";
+import { ANGLETOFINESHIFT, finesine, finetangent } from "@/doom/core/trig";
 
-import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from '@/doom/map/lineSectorGeometry';
-import { LIGHTLEVELS, LIGHTSEGSHIFT } from './projection';
-import { SIL_BOTH, SIL_BOTTOM, SIL_NONE, SIL_TOP } from './spriteClip';
-import { rPointToDist, rScaleFromGlobalAngle } from './wallScaleMath';
+import { ML_DONTPEGBOTTOM, ML_DONTPEGTOP } from "@/doom/map/lineSectorGeometry";
+import { LIGHTLEVELS, LIGHTSEGSHIFT } from "./projection";
+import { SIL_BOTH, SIL_BOTTOM, SIL_NONE, SIL_TOP } from "./spriteClip";
+import { rPointToDist, rScaleFromGlobalAngle } from "./wallScaleMath";
 
 /** `INT_MAX` — vanilla `ds_p->bsilheight` "no bottom silhouette" sentinel. */
 const INT_MAX = 0x7fff_ffff;
@@ -177,9 +177,9 @@ export interface StoredWallRange {
   readonly bsilheight: Fixed;
   readonly tsilheight: Fixed;
   /** `ds_p->sprtopclip = screenheightarray` when `'screenheight'`. */
-  readonly sprTopClip: 'screenheight' | null;
+  readonly sprTopClip: "screenheight" | null;
   /** `ds_p->sprbottomclip = negonearray` when `'negone'`. */
-  readonly sprBottomClip: 'negone' | null;
+  readonly sprBottomClip: "negone" | null;
   readonly topFrac: Fixed;
   readonly topStep: Fixed;
   readonly bottomFrac: Fixed;
@@ -217,7 +217,11 @@ const ZERO_HEIGHT = (): Fixed => 0;
  * framebuffer side effects (those belong to the sequencer / the
  * already-bit-exact wall and plane modules).
  */
-export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView, textures: StoreWallRangeTextures = {}): StoredWallRange {
+export function storeWallRange(
+  seg: StoreWallRangeSeg,
+  view: StoreWallRangeView,
+  textures: StoreWallRangeTextures = {},
+): StoredWallRange {
   const texturetranslation = textures.texturetranslation ?? IDENTITY_TEXTURE;
   const textureheight = textures.textureheight ?? ZERO_HEIGHT;
 
@@ -239,12 +243,26 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
   const rwStopX = stop + 1;
 
   // calculate scale at both ends and step
-  const scale1 = rScaleFromGlobalAngle(toAngle(viewangle + xtoviewangle[start]!), viewangle, rwNormalangle, rwDistance, view.projection, view.detailshift);
+  const scale1 = rScaleFromGlobalAngle(
+    toAngle(viewangle + xtoviewangle[start]!),
+    viewangle,
+    rwNormalangle,
+    rwDistance,
+    view.projection,
+    view.detailshift,
+  );
   const rwScale = scale1;
   let scale2: Fixed;
   let rwScalestep: Fixed;
   if (stop > start) {
-    scale2 = rScaleFromGlobalAngle(toAngle(viewangle + xtoviewangle[stop]!), viewangle, rwNormalangle, rwDistance, view.projection, view.detailshift);
+    scale2 = rScaleFromGlobalAngle(
+      toAngle(viewangle + xtoviewangle[stop]!),
+      viewangle,
+      rwNormalangle,
+      rwDistance,
+      view.projection,
+      view.detailshift,
+    );
     rwScalestep = toInt32((scale2 - rwScale) / (stop - start));
   } else {
     scale2 = scale1;
@@ -272,8 +290,8 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
   let silhouette = SIL_NONE as number;
   let bsilheight = 0;
   let tsilheight = 0;
-  let sprTopClip: 'screenheight' | null = null;
-  let sprBottomClip: 'negone' | null = null;
+  let sprTopClip: "screenheight" | null = null;
+  let sprBottomClip: "negone" | null = null;
 
   if (!backsector) {
     // single sided line
@@ -282,7 +300,9 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
     markFloor = true;
     markCeiling = true;
     if (seg.linedefFlags & ML_DONTPEGBOTTOM) {
-      const vtop = toInt32(frontsector.floorheight + textureheight(sidedef.midtexture));
+      const vtop = toInt32(
+        frontsector.floorheight + textureheight(sidedef.midtexture),
+      );
       // bottom of texture at bottom
       rwMidtexturemid = toInt32(vtop - viewz);
     } else {
@@ -292,8 +312,8 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
     rwMidtexturemid = toInt32(rwMidtexturemid + sidedef.rowoffset);
 
     silhouette = SIL_BOTH;
-    sprTopClip = 'screenheight';
-    sprBottomClip = 'negone';
+    sprTopClip = "screenheight";
+    sprBottomClip = "negone";
     bsilheight = INT_MAX;
     tsilheight = INT_MIN;
   } else {
@@ -317,13 +337,13 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
     }
 
     if (backsector.ceilingheight <= frontsector.floorheight) {
-      sprBottomClip = 'negone';
+      sprBottomClip = "negone";
       bsilheight = INT_MAX;
       silhouette |= SIL_BOTTOM;
     }
 
     if (backsector.floorheight >= frontsector.ceilingheight) {
-      sprTopClip = 'screenheight';
+      sprTopClip = "screenheight";
       tsilheight = INT_MIN;
       silhouette |= SIL_TOP;
     }
@@ -332,25 +352,39 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
     worldlow = toInt32(backsector.floorheight - viewz);
 
     // hack to allow height changes in outdoor areas
-    if (frontsector.ceilingpic === view.skyflatnum && backsector.ceilingpic === view.skyflatnum) {
+    if (
+      frontsector.ceilingpic === view.skyflatnum &&
+      backsector.ceilingpic === view.skyflatnum
+    ) {
       worldtop = worldhigh;
     }
 
-    if (worldlow !== worldbottom || backsector.floorpic !== frontsector.floorpic || backsector.lightlevel !== frontsector.lightlevel) {
+    if (
+      worldlow !== worldbottom ||
+      backsector.floorpic !== frontsector.floorpic ||
+      backsector.lightlevel !== frontsector.lightlevel
+    ) {
       markFloor = true;
     } else {
       // same plane on both sides
       markFloor = false;
     }
 
-    if (worldhigh !== worldtop || backsector.ceilingpic !== frontsector.ceilingpic || backsector.lightlevel !== frontsector.lightlevel) {
+    if (
+      worldhigh !== worldtop ||
+      backsector.ceilingpic !== frontsector.ceilingpic ||
+      backsector.lightlevel !== frontsector.lightlevel
+    ) {
       markCeiling = true;
     } else {
       // same plane on both sides
       markCeiling = false;
     }
 
-    if (backsector.ceilingheight <= frontsector.floorheight || backsector.floorheight >= frontsector.ceilingheight) {
+    if (
+      backsector.ceilingheight <= frontsector.floorheight ||
+      backsector.floorheight >= frontsector.ceilingheight
+    ) {
       // closed door
       markCeiling = true;
       markFloor = true;
@@ -363,7 +397,9 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
         // top of texture at top
         rwToptexturemid = worldtop;
       } else {
-        const vtop = toInt32(backsector.ceilingheight + textureheight(sidedef.toptexture));
+        const vtop = toInt32(
+          backsector.ceilingheight + textureheight(sidedef.toptexture),
+        );
         // bottom of texture
         rwToptexturemid = toInt32(vtop - viewz);
       }
@@ -390,7 +426,8 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
   }
 
   // calculate rw_offset (only needed for textured lines)
-  const segtexturedMask = midTexture | topTexture | bottomTexture | (maskedTexture ? 1 : 0);
+  const segtexturedMask =
+    midTexture | topTexture | bottomTexture | (maskedTexture ? 1 : 0);
   const segtextured = segtexturedMask !== 0;
 
   let rwOffset = 0;
@@ -415,13 +452,17 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
       rwOffset = toInt32(-rwOffset);
     }
 
-    rwOffset = toInt32(rwOffset + toInt32(sidedef.textureoffset + seg.curlineOffset));
+    rwOffset = toInt32(
+      rwOffset + toInt32(sidedef.textureoffset + seg.curlineOffset),
+    );
     rwCenterangle = toAngle(ANG90 + viewangle - rwNormalangle);
 
     // calculate light table — different tables for horizontal /
     // vertical / diagonal.  Only when no fixed colormap is active.
     if (!view.fixedColormap) {
-      lightnum = toInt32((frontsector.lightlevel >> LIGHTSEGSHIFT) + view.extralight);
+      lightnum = toInt32(
+        (frontsector.lightlevel >> LIGHTSEGSHIFT) + view.extralight,
+      );
 
       if (seg.v1.y === seg.v2.y) {
         lightnum -= 1;
@@ -445,7 +486,10 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
     // above view plane
     markFloor = false;
   }
-  if (frontsector.ceilingheight <= viewz && frontsector.ceilingpic !== view.skyflatnum) {
+  if (
+    frontsector.ceilingheight <= viewz &&
+    frontsector.ceilingpic !== view.skyflatnum
+  ) {
     // below view plane
     markCeiling = false;
   }
@@ -460,7 +504,9 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
   const topStep = toInt32(-fixedMul(rwScalestep, worldtop4));
   const topFrac = toInt32(centeryfracShifted - fixedMul(worldtop4, rwScale));
   const bottomStep = toInt32(-fixedMul(rwScalestep, worldbottom4));
-  const bottomFrac = toInt32(centeryfracShifted - fixedMul(worldbottom4, rwScale));
+  const bottomFrac = toInt32(
+    centeryfracShifted - fixedMul(worldbottom4, rwScale),
+  );
 
   let pixhigh: Fixed | null = null;
   let pixhighstep: Fixed | null = null;
@@ -481,8 +527,11 @@ export function storeWallRange(seg: StoreWallRangeSeg, view: StoreWallRangeView,
   }
 
   const textureColumnFor = (x: number): number => {
-    const angle = toAngle(rwCenterangle + xtoviewangle[x]!) >>> ANGLETOFINESHIFT;
-    const texturecolumn = toInt32(rwOffset - fixedMul(finetangent[angle]!, rwDistance));
+    const angle =
+      toAngle(rwCenterangle + xtoviewangle[x]!) >>> ANGLETOFINESHIFT;
+    const texturecolumn = toInt32(
+      rwOffset - fixedMul(finetangent[angle]!, rwDistance),
+    );
     return texturecolumn >> FRACBITS;
   };
 

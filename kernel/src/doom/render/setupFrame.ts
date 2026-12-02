@@ -30,11 +30,11 @@
  * Pure arithmetic; no Win32 or runtime dependencies.
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import { ANGLETOFINESHIFT, finecosine, finesine } from "@/doom/core/trig";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** The `player_t` fields `R_SetupFrame` reads. */
 export interface SetupFramePlayer {
@@ -85,7 +85,10 @@ export interface ViewFrame {
  * // frame.viewsin === finesine[frame.viewangle >>> ANGLETOFINESHIFT]
  * ```
  */
-export function setupFrame(player: SetupFramePlayer, viewangleoffset: Angle = 0): ViewFrame {
+export function setupFrame(
+  player: SetupFramePlayer,
+  viewangleoffset: Angle = 0,
+): ViewFrame {
   const viewangle = (player.mobjAngle + viewangleoffset) >>> 0;
   const fineIndex = viewangle >>> ANGLETOFINESHIFT;
 
@@ -97,6 +100,7 @@ export function setupFrame(player: SetupFramePlayer, viewangleoffset: Angle = 0)
     viewsin: finesine[fineIndex]!,
     viewcos: finecosine[fineIndex]!,
     extralight: player.extralight,
-    fixedColormapIndex: player.fixedColormap !== 0 ? player.fixedColormap : null,
+    fixedColormapIndex:
+      player.fixedColormap !== 0 ? player.fixedColormap : null,
   });
 }

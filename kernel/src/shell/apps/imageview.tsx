@@ -79,12 +79,21 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
     wm.setTitle(id, `${basename(arg)} - Image Viewer`);
     if (img === null) return;
     const area = wm.state().area;
-    wm.fit(id, Math.max(240, Math.min(img.width, area.w - 60)), Math.max(120, Math.min(img.height, area.h - 80)) + STATUS_H);
+    wm.fit(
+      id,
+      Math.max(240, Math.min(img.width, area.w - 60)),
+      Math.max(120, Math.min(img.height, area.h - 80)) + STATUS_H,
+    );
   }, [img]);
   const viewH = Math.max(1, height - STATUS_H);
   // A GIF's frames are decoded as they're shown, and only the one shown is fitted.
   const shown = useMemo(
-    () => (anim !== null ? fitSurface(anim.frame(frame % anim.count), Math.max(1, width), viewH) : img === null ? null : fitSurface(img, Math.max(1, width), viewH)),
+    () =>
+      anim !== null
+        ? fitSurface(anim.frame(frame % anim.count), Math.max(1, width), viewH)
+        : img === null
+          ? null
+          : fitSurface(img, Math.max(1, width), viewH),
     [anim, img, frame, width, viewH],
   );
 
@@ -100,7 +109,10 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
           <FileDialog
             mode="open"
             folder={homeFolder()}
-            filters={[{ label: "Pictures", endings: PICTURE_ENDINGS }, ALL_FILES]}
+            filters={[
+              { label: "Pictures", endings: PICTURE_ENDINGS },
+              ALL_FILES,
+            ]}
             onClose={() => setOpening(false)}
             onOk={(path) => {
               setOpening(false);
@@ -110,7 +122,12 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
         ) : null}
         <Text>Or one of these:</Text>
         {known.map((f) => (
-          <Button key={f} testID={`imageview-open-${f}`} onClick={() => wm.open("imageview", join(PICTURES, f))} style={{ alignItems: "start" }}>
+          <Button
+            key={f}
+            testID={`imageview-open-${f}`}
+            onClick={() => wm.open("imageview", join(PICTURES, f))}
+            style={{ alignItems: "start" }}
+          >
             {f}
           </Button>
         ))}
@@ -118,15 +135,36 @@ export function ImageViewer({ id, arg, width, height }: AppProps) {
     );
   return (
     <View style={{ flexGrow: 1 }}>
-      <View testID="imageview-picture" style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", backgroundColor: C.crust }}>
+      <View
+        testID="imageview-picture"
+        style={{
+          flexGrow: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: C.crust,
+        }}
+      >
         {shown === null ? (
           <Text style={{ color: C.red }}>{error ?? ""}</Text>
         ) : (
-          <View image={shown} style={{ width: shown.width, height: shown.height }} />
+          <View
+            image={shown}
+            style={{ width: shown.width, height: shown.height }}
+          />
         )}
       </View>
-      <View style={{ height: STATUS_H, paddingX: 8, justifyContent: "center", backgroundColor: C.mantle }}>
-        <Text testID="imageview-status" style={{ color: C.subtext, fontSize: 12 }}>
+      <View
+        style={{
+          height: STATUS_H,
+          paddingX: 8,
+          justifyContent: "center",
+          backgroundColor: C.mantle,
+        }}
+      >
+        <Text
+          testID="imageview-status"
+          style={{ color: C.subtext, fontSize: 12 }}
+        >
           {img === null || shown === null
             ? ""
             : `${img.width} × ${img.height}${shown.width === img.width ? "" : `, shown at ${Math.round((shown.width / img.width) * 100)}%`}${anim === null ? "" : `, ${fps} FPS`}`}

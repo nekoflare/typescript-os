@@ -105,29 +105,80 @@ export type TlsOptions = {
 };
 
 // Content types.
-const CHANGE_CIPHER_SPEC = 20, ALERT_RECORD = 21, HANDSHAKE = 22, APPLICATION_DATA = 23;
+const CHANGE_CIPHER_SPEC = 20,
+  ALERT_RECORD = 21,
+  HANDSHAKE = 22,
+  APPLICATION_DATA = 23;
 // Handshake types.
-const CLIENT_HELLO = 1, SERVER_HELLO = 2, NEW_SESSION_TICKET = 4, ENCRYPTED_EXTENSIONS = 8, CERTIFICATE = 11,
-  CERTIFICATE_REQUEST = 13, CERTIFICATE_VERIFY = 15, FINISHED = 20, KEY_UPDATE = 24, MESSAGE_HASH = 254;
+const CLIENT_HELLO = 1,
+  SERVER_HELLO = 2,
+  NEW_SESSION_TICKET = 4,
+  ENCRYPTED_EXTENSIONS = 8,
+  CERTIFICATE = 11,
+  CERTIFICATE_REQUEST = 13,
+  CERTIFICATE_VERIFY = 15,
+  FINISHED = 20,
+  KEY_UPDATE = 24,
+  MESSAGE_HASH = 254;
 // Extensions.
-const SERVER_NAME = 0, SUPPORTED_GROUPS = 10, SIGNATURE_ALGORITHMS = 13, ALPN = 16, COOKIE = 44,
-  SUPPORTED_VERSIONS = 43, KEY_SHARE = 51;
+const SERVER_NAME = 0,
+  SUPPORTED_GROUPS = 10,
+  SIGNATURE_ALGORITHMS = 13,
+  ALPN = 16,
+  COOKIE = 44,
+  SUPPORTED_VERSIONS = 43,
+  KEY_SHARE = 51;
 
 /** The longest handshake message (certificate chains are a few KiB), and the records with nothing for the caller between two that have. */
 const MESSAGE_MAX = 1 << 16;
 const IDLE_RECORDS = 32;
 
 type Hash = CHash;
-type Aead = (key: Uint8Array, nonce: Uint8Array, aad: Uint8Array) => { encrypt(b: Uint8Array): Uint8Array; decrypt(b: Uint8Array): Uint8Array };
-type Suite = { id: number; name: string; hash: Hash; keyLen: number; aead: Aead };
+type Aead = (
+  key: Uint8Array,
+  nonce: Uint8Array,
+  aad: Uint8Array,
+) => { encrypt(b: Uint8Array): Uint8Array; decrypt(b: Uint8Array): Uint8Array };
+type Suite = {
+  id: number;
+  name: string;
+  hash: Hash;
+  keyLen: number;
+  aead: Aead;
+};
 
 const SUITES: Suite[] = [
-  { id: 0x1301, name: "TLS_AES_128_GCM_SHA256", hash: sha256 as Hash, keyLen: 16, aead: gcm as Aead },
-  { id: 0x1302, name: "TLS_AES_256_GCM_SHA384", hash: sha384 as Hash, keyLen: 32, aead: gcm as Aead },
-  { id: 0x1303, name: "TLS_CHACHA20_POLY1305_SHA256", hash: sha256 as Hash, keyLen: 32, aead: chacha20poly1305 as Aead },
+  {
+    id: 0x1301,
+    name: "TLS_AES_128_GCM_SHA256",
+    hash: sha256 as Hash,
+    keyLen: 16,
+    aead: gcm as Aead,
+  },
+  {
+    id: 0x1302,
+    name: "TLS_AES_256_GCM_SHA384",
+    hash: sha384 as Hash,
+    keyLen: 32,
+    aead: gcm as Aead,
+  },
+  {
+    id: 0x1303,
+    name: "TLS_CHACHA20_POLY1305_SHA256",
+    hash: sha256 as Hash,
+    keyLen: 32,
+    aead: chacha20poly1305 as Aead,
+  },
 ];
 
-type Group = { id: number; name: string; keyShare(random: (n: number) => Uint8Array): { pub: Uint8Array; shared(peer: Uint8Array): Uint8Array } };
+type Group = {
+  id: number;
+  name: string;
+  keyShare(random: (n: number) => Uint8Array): {
+    pub: Uint8Array;
+    shared(peer: Uint8Array): Uint8Array;
+  };
+};
 
 const GROUPS: Group[] = [
   {
@@ -135,7 +186,10 @@ const GROUPS: Group[] = [
     name: "x25519",
     keyShare(random) {
       const sk = random(32);
-      return { pub: x25519.getPublicKey(sk), shared: (peer) => x25519.getSharedSecret(sk, peer) };
+      return {
+        pub: x25519.getPublicKey(sk),
+        shared: (peer) => x25519.getSharedSecret(sk, peer),
+      };
     },
   },
   {
@@ -143,7 +197,10 @@ const GROUPS: Group[] = [
     name: "secp256r1",
     keyShare(random) {
       const sk = p256.utils.randomSecretKey(random(48));
-      return { pub: p256.getPublicKey(sk, false), shared: (peer) => p256.getSharedSecret(sk, peer, true).subarray(1) };
+      return {
+        pub: p256.getPublicKey(sk, false),
+        shared: (peer) => p256.getSharedSecret(sk, peer, true).subarray(1),
+      };
     },
   },
   {
@@ -151,32 +208,76 @@ const GROUPS: Group[] = [
     name: "secp384r1",
     keyShare(random) {
       const sk = p384.utils.randomSecretKey(random(72));
-      return { pub: p384.getPublicKey(sk, false), shared: (peer) => p384.getSharedSecret(sk, peer, true).subarray(1) };
+      return {
+        pub: p384.getPublicKey(sk, false),
+        shared: (peer) => p384.getSharedSecret(sk, peer, true).subarray(1),
+      };
     },
   },
 ];
 
 /** CertificateVerify's schemes, by the key that makes them. */
-const SIGNATURES: Record<number, { name: string; verify(key: PublicKey, msg: Uint8Array, sig: Uint8Array): boolean }> = {
-  0x0403: { name: "ecdsa_secp256r1_sha256", verify: (k, m, s) => k.kind === "ec" && k.curve === "P-256" && p256.verify(s, m, k.point, { format: "der", lowS: false }) },
-  0x0503: { name: "ecdsa_secp384r1_sha384", verify: (k, m, s) => k.kind === "ec" && k.curve === "P-384" && p384.verify(s, m, k.point, { format: "der", lowS: false }) },
-  0x0804: { name: "rsa_pss_rsae_sha256", verify: (k, m, s) => k.kind === "rsa" && rsa.PSS(sha256, rsa.mgf1(sha256), 32).verify({ n: k.n, e: k.e }, m, s) },
-  0x0805: { name: "rsa_pss_rsae_sha384", verify: (k, m, s) => k.kind === "rsa" && rsa.PSS(sha384, rsa.mgf1(sha384), 48).verify({ n: k.n, e: k.e }, m, s) },
-  0x0806: { name: "rsa_pss_rsae_sha512", verify: (k, m, s) => k.kind === "rsa" && rsa.PSS(sha512, rsa.mgf1(sha512), 64).verify({ n: k.n, e: k.e }, m, s) },
-  0x0807: { name: "ed25519", verify: (k, m, s) => k.kind === "ed25519" && ed25519.verify(s, m, k.key) },
+const SIGNATURES: Record<
+  number,
+  {
+    name: string;
+    verify(key: PublicKey, msg: Uint8Array, sig: Uint8Array): boolean;
+  }
+> = {
+  0x0403: {
+    name: "ecdsa_secp256r1_sha256",
+    verify: (k, m, s) =>
+      k.kind === "ec" &&
+      k.curve === "P-256" &&
+      p256.verify(s, m, k.point, { format: "der", lowS: false }),
+  },
+  0x0503: {
+    name: "ecdsa_secp384r1_sha384",
+    verify: (k, m, s) =>
+      k.kind === "ec" &&
+      k.curve === "P-384" &&
+      p384.verify(s, m, k.point, { format: "der", lowS: false }),
+  },
+  0x0804: {
+    name: "rsa_pss_rsae_sha256",
+    verify: (k, m, s) =>
+      k.kind === "rsa" &&
+      rsa.PSS(sha256, rsa.mgf1(sha256), 32).verify({ n: k.n, e: k.e }, m, s),
+  },
+  0x0805: {
+    name: "rsa_pss_rsae_sha384",
+    verify: (k, m, s) =>
+      k.kind === "rsa" &&
+      rsa.PSS(sha384, rsa.mgf1(sha384), 48).verify({ n: k.n, e: k.e }, m, s),
+  },
+  0x0806: {
+    name: "rsa_pss_rsae_sha512",
+    verify: (k, m, s) =>
+      k.kind === "rsa" &&
+      rsa.PSS(sha512, rsa.mgf1(sha512), 64).verify({ n: k.n, e: k.e }, m, s),
+  },
+  0x0807: {
+    name: "ed25519",
+    verify: (k, m, s) => k.kind === "ed25519" && ed25519.verify(s, m, k.key),
+  },
 };
 // Offered for certificates' signatures too (signature_algorithms covers
 // both without signature_algorithms_cert): PKCS#1 v1.5 is only for those.
-const OFFERED_SIGNATURES = [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0807, 0x0401, 0x0501, 0x0601];
+const OFFERED_SIGNATURES = [
+  0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0807, 0x0401, 0x0501, 0x0601,
+];
 
 // The ServerHello random that makes it a HelloRetryRequest: SHA-256("HelloRetryRequest").
-const HRR_RANDOM = hex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c");
+const HRR_RANDOM = hex(
+  "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c",
+);
 
 const utf8 = new TextEncoder();
 
 function hex(s: string): Uint8Array {
   const b = new Uint8Array(s.length / 2);
-  for (let k = 0; k < b.length; k++) b[k] = parseInt(s.slice(2 * k, 2 * k + 2), 16);
+  for (let k = 0; k < b.length; k++)
+    b[k] = parseInt(s.slice(2 * k, 2 * k + 2), 16);
   return b;
 }
 
@@ -210,7 +311,9 @@ class Out {
     return this.u8(v >> 8).u8(v);
   }
   u24(v: number): this {
-    return this.u8(v >> 16).u8(v >> 8).u8(v);
+    return this.u8(v >> 16)
+      .u8(v >> 8)
+      .u8(v);
   }
   bytes(b: Uint8Array): this {
     for (const x of b) this.parts.push(x);
@@ -236,7 +339,8 @@ class In {
   private at = 0;
   constructor(private readonly b: Uint8Array) {}
   private need(n: number): void {
-    if (this.at + n > this.b.length) fail(ALERT.decode_error, "A message ended early");
+    if (this.at + n > this.b.length)
+      fail(ALERT.decode_error, "A message ended early");
   }
   u8(): number {
     this.need(1);
@@ -253,13 +357,16 @@ class In {
     return this.b.subarray(this.at, (this.at += n));
   }
   vec(size: 1 | 2 | 3): Uint8Array {
-    return this.bytes(size === 1 ? this.u8() : size === 2 ? this.u16() : this.u24());
+    return this.bytes(
+      size === 1 ? this.u8() : size === 2 ? this.u16() : this.u24(),
+    );
   }
   get left(): number {
     return this.b.length - this.at;
   }
   end(): void {
-    if (this.left !== 0) fail(ALERT.decode_error, "A message has bytes past its end");
+    if (this.left !== 0)
+      fail(ALERT.decode_error, "A message has bytes past its end");
   }
 }
 
@@ -276,7 +383,13 @@ function extensions(b: Uint8Array): Map<number, Uint8Array> {
 }
 
 // The key schedule (RFC 8446 7.1).
-function expandLabel(hash: Hash, secret: Uint8Array, label: string, context: Uint8Array, length: number): Uint8Array {
+function expandLabel(
+  hash: Hash,
+  secret: Uint8Array,
+  label: string,
+  context: Uint8Array,
+  length: number,
+): Uint8Array {
   const info = new Out()
     .u16(length)
     .vec(1, (o) => o.bytes(utf8.encode("tls13 " + label)))
@@ -285,7 +398,12 @@ function expandLabel(hash: Hash, secret: Uint8Array, label: string, context: Uin
   return expand(hash, secret, info, length);
 }
 
-function deriveSecret(hash: Hash, secret: Uint8Array, label: string, transcript: Uint8Array): Uint8Array {
+function deriveSecret(
+  hash: Hash,
+  secret: Uint8Array,
+  label: string,
+  transcript: Uint8Array,
+): Uint8Array {
   return expandLabel(hash, secret, label, hash(transcript), hash.outputLen);
 }
 
@@ -298,7 +416,13 @@ class Protection {
     private readonly suite: Suite,
     readonly secret: Uint8Array,
   ) {
-    this.key = expandLabel(suite.hash, secret, "key", new Uint8Array(0), suite.keyLen);
+    this.key = expandLabel(
+      suite.hash,
+      secret,
+      "key",
+      new Uint8Array(0),
+      suite.keyLen,
+    );
     this.iv = expandLabel(suite.hash, secret, "iv", new Uint8Array(0), 12);
   }
   private nonce(): Uint8Array {
@@ -315,26 +439,51 @@ class Protection {
     const inner = new Uint8Array(data.length + 1);
     inner.set(data);
     inner[data.length] = type;
-    const header = new Uint8Array([APPLICATION_DATA, 3, 3, (inner.length + 16) >> 8, (inner.length + 16) & 255]);
-    return concat([header, this.suite.aead(this.key, this.nonce(), header).encrypt(inner)]);
+    const header = new Uint8Array([
+      APPLICATION_DATA,
+      3,
+      3,
+      (inner.length + 16) >> 8,
+      (inner.length + 16) & 255,
+    ]);
+    return concat([
+      header,
+      this.suite.aead(this.key, this.nonce(), header).encrypt(inner),
+    ]);
   }
   /** The plaintext's type and bytes, padding gone. */
-  open(header: Uint8Array, body: Uint8Array): { type: number; data: Uint8Array } {
+  open(
+    header: Uint8Array,
+    body: Uint8Array,
+  ): { type: number; data: Uint8Array } {
     let inner: Uint8Array;
     try {
       inner = this.suite.aead(this.key, this.nonce(), header).decrypt(body);
     } catch {
-      return fail(ALERT.bad_record_mac, "A record didn't decrypt (bad_record_mac)");
+      return fail(
+        ALERT.bad_record_mac,
+        "A record didn't decrypt (bad_record_mac)",
+      );
     }
     let end = inner.length;
     while (end > 0 && inner[end - 1] === 0) end--;
-    if (end === 0) fail(ALERT.unexpected_message, "A record with no content type");
+    if (end === 0)
+      fail(ALERT.unexpected_message, "A record with no content type");
     if (end - 1 > 16384) fail(ALERT.record_overflow, "A record is too long");
     return { type: inner[end - 1], data: inner.subarray(0, end - 1) };
   }
   /** The next generation's protection (KeyUpdate). */
   next(): Protection {
-    return new Protection(this.suite, expandLabel(this.suite.hash, this.secret, "traffic upd", new Uint8Array(0), this.suite.hash.outputLen));
+    return new Protection(
+      this.suite,
+      expandLabel(
+        this.suite.hash,
+        this.secret,
+        "traffic upd",
+        new Uint8Array(0),
+        this.suite.hash.outputLen,
+      ),
+    );
   }
 }
 
@@ -399,18 +548,25 @@ export class TlsSocket {
     this.failed = e instanceof Error ? e : new Error(String(e));
     if (e instanceof TlsError && !e.received) {
       this.sendRecord(ALERT_RECORD, new Uint8Array([2, e.alert]));
-      void this.writing.then(() => this.t.close(), () => this.t.close());
+      void this.writing.then(
+        () => this.t.close(),
+        () => this.t.close(),
+      );
     } else this.t.abort(this.failed.message);
   }
 
   // The record layer.
 
   /** The next record (header and body), or null at EOF. */
-  private async record(): Promise<{ header: Uint8Array; body: Uint8Array } | null> {
+  private async record(): Promise<{
+    header: Uint8Array;
+    body: Uint8Array;
+  } | null> {
     for (;;) {
       if (this.inBuf.length >= 5) {
         const len = (this.inBuf[3] << 8) | this.inBuf[4];
-        if (len > 16384 + 256) fail(ALERT.record_overflow, "A record is too long");
+        if (len > 16384 + 256)
+          fail(ALERT.record_overflow, "A record is too long");
         if (this.inBuf.length >= 5 + len) {
           const header = this.inBuf.slice(0, 5);
           const body = this.inBuf.slice(5, 5 + len);
@@ -420,7 +576,8 @@ export class TlsSocket {
       }
       const b = await this.t.read();
       if (b === null) {
-        if (this.inBuf.length > 0) fail(ALERT.decode_error, "The connection closed in a record");
+        if (this.inBuf.length > 0)
+          fail(ALERT.decode_error, "The connection closed in a record");
         return null;
       }
       this.inBuf = this.inBuf.length === 0 ? b : concat([this.inBuf, b]);
@@ -436,18 +593,33 @@ export class TlsSocket {
       let type: number, data: Uint8Array;
       if (outer === CHANGE_CIPHER_SPEC) {
         // Middlebox compatibility: one, 0x01, during the handshake.
-        if (this.seenCcs || this.cipher === "" || this.done || r.body.length !== 1 || r.body[0] !== 1)
+        if (
+          this.seenCcs ||
+          this.cipher === "" ||
+          this.done ||
+          r.body.length !== 1 ||
+          r.body[0] !== 1
+        )
           fail(ALERT.unexpected_message, "An unexpected change_cipher_spec");
         this.seenCcs = true;
         continue;
       }
       if (this.readKeys === null) {
-        if (outer !== HANDSHAKE && outer !== ALERT_RECORD) fail(ALERT.unexpected_message, `An unexpected record (type ${outer})`);
-        if (r.body.length > 16384) fail(ALERT.record_overflow, "A record is too long");
+        if (outer !== HANDSHAKE && outer !== ALERT_RECORD)
+          fail(
+            ALERT.unexpected_message,
+            `An unexpected record (type ${outer})`,
+          );
+        if (r.body.length > 16384)
+          fail(ALERT.record_overflow, "A record is too long");
         type = outer;
         data = r.body;
       } else {
-        if (outer !== APPLICATION_DATA) fail(ALERT.unexpected_message, `An unprotected record (type ${outer}) after the keys changed`);
+        if (outer !== APPLICATION_DATA)
+          fail(
+            ALERT.unexpected_message,
+            `An unprotected record (type ${outer}) after the keys changed`,
+          );
         ({ type, data } = this.readKeys.open(r.header, r.body));
       }
       if (type === ALERT_RECORD) {
@@ -460,21 +632,39 @@ export class TlsSocket {
           this.idled();
           continue;
         }
-        throw new TlsError(`The server sent an alert: ${alertName(data[1])}`, data[1], true);
+        throw new TlsError(
+          `The server sent an alert: ${alertName(data[1])}`,
+          data[1],
+          true,
+        );
       }
-      if (type === HANDSHAKE && data.length === 0) fail(ALERT.unexpected_message, "An empty handshake record");
+      if (type === HANDSHAKE && data.length === 0)
+        fail(ALERT.unexpected_message, "An empty handshake record");
       return { type, data };
     }
   }
 
   /** A record with nothing in it for the caller: there aren't many in a row. */
   private idled(): void {
-    if (++this.idle > IDLE_RECORDS) fail(ALERT.unexpected_message, "Too many records without data");
+    if (++this.idle > IDLE_RECORDS)
+      fail(ALERT.unexpected_message, "Too many records without data");
   }
 
   /** Queues a record: plaintext before there are keys, protected after. */
   private sendRecord(type: number, data: Uint8Array): void {
-    const rec = this.writeKeys !== null ? this.writeKeys.seal(type, data) : concat([new Uint8Array([type, 3, type === HANDSHAKE ? 1 : 3, data.length >> 8, data.length & 255]), data]);
+    const rec =
+      this.writeKeys !== null
+        ? this.writeKeys.seal(type, data)
+        : concat([
+            new Uint8Array([
+              type,
+              3,
+              type === HANDSHAKE ? 1 : 3,
+              data.length >> 8,
+              data.length & 255,
+            ]),
+            data,
+          ]);
     this.writing = this.writing.then(() => this.t.write(rec));
   }
 
@@ -482,8 +672,10 @@ export class TlsSocket {
   private async message(): Promise<Message> {
     for (;;) {
       if (this.hsBuf.length >= 4) {
-        const len = (this.hsBuf[1] << 16) | (this.hsBuf[2] << 8) | this.hsBuf[3];
-        if (len > MESSAGE_MAX) fail(ALERT.decode_error, "A handshake message is too long");
+        const len =
+          (this.hsBuf[1] << 16) | (this.hsBuf[2] << 8) | this.hsBuf[3];
+        if (len > MESSAGE_MAX)
+          fail(ALERT.decode_error, "A handshake message is too long");
         if (this.hsBuf.length >= 4 + len) {
           const raw = this.hsBuf.slice(0, 4 + len);
           this.hsBuf = this.hsBuf.subarray(4 + len);
@@ -491,24 +683,44 @@ export class TlsSocket {
         }
       }
       const c = await this.content();
-      if (c === null) fail(ALERT.decode_error, "The connection closed in the handshake");
-      if (c!.type !== HANDSHAKE) fail(ALERT.unexpected_message, `An unexpected record (type ${c!.type}) in the handshake`);
-      this.hsBuf = this.hsBuf.length === 0 ? c!.data : concat([this.hsBuf, c!.data]);
+      if (c === null)
+        fail(ALERT.decode_error, "The connection closed in the handshake");
+      if (c!.type !== HANDSHAKE)
+        fail(
+          ALERT.unexpected_message,
+          `An unexpected record (type ${c!.type}) in the handshake`,
+        );
+      this.hsBuf =
+        this.hsBuf.length === 0 ? c!.data : concat([this.hsBuf, c!.data]);
     }
   }
 
   /** Keys change only on a record's boundary: nothing may be left over from the old ones. */
   private boundary(): void {
-    if (this.hsBuf.length > 0) fail(ALERT.unexpected_message, "A handshake message straddles a key change");
+    if (this.hsBuf.length > 0)
+      fail(
+        ALERT.unexpected_message,
+        "A handshake message straddles a key change",
+      );
   }
 
   private async expect(type: number, what: string): Promise<Message> {
     const m = await this.message();
-    if (m.type !== type) fail(ALERT.unexpected_message, `Expected ${what}, got handshake message ${m.type}`);
+    if (m.type !== type)
+      fail(
+        ALERT.unexpected_message,
+        `Expected ${what}, got handshake message ${m.type}`,
+      );
     return m;
   }
 
-  private clientHello(random: Uint8Array, sessionId: Uint8Array, group: number, share: Uint8Array, cookie: Uint8Array | null): Uint8Array {
+  private clientHello(
+    random: Uint8Array,
+    sessionId: Uint8Array,
+    group: number,
+    share: Uint8Array,
+    cookie: Uint8Array | null,
+  ): Uint8Array {
     const name = this.opts.serverName;
     const isIp = /^[0-9.]+$/.test(name) || name.includes(":");
     const body = new Out()
@@ -518,15 +730,31 @@ export class TlsSocket {
       .vec(2, (o) => SUITES.forEach((s) => o.u16(s.id)))
       .vec(1, (o) => o.u8(0))
       .vec(2, (x) => {
-        const ext = (type: number, f: (o: Out) => void) => x.u16(type).vec(2, f);
-        if (!isIp) ext(SERVER_NAME, (o) => o.vec(2, (l) => l.u8(0).vec(2, (h) => h.bytes(utf8.encode(name)))));
+        const ext = (type: number, f: (o: Out) => void) =>
+          x.u16(type).vec(2, f);
+        if (!isIp)
+          ext(SERVER_NAME, (o) =>
+            o.vec(2, (l) => l.u8(0).vec(2, (h) => h.bytes(utf8.encode(name)))),
+          );
         ext(SUPPORTED_VERSIONS, (o) => o.vec(1, (l) => l.u16(0x0304)));
-        ext(SUPPORTED_GROUPS, (o) => o.vec(2, (l) => GROUPS.forEach((g) => l.u16(g.id))));
-        ext(SIGNATURE_ALGORITHMS, (o) => o.vec(2, (l) => OFFERED_SIGNATURES.forEach((s) => l.u16(s))));
-        ext(KEY_SHARE, (o) => o.vec(2, (l) => l.u16(group).vec(2, (k) => k.bytes(share))));
+        ext(SUPPORTED_GROUPS, (o) =>
+          o.vec(2, (l) => GROUPS.forEach((g) => l.u16(g.id))),
+        );
+        ext(SIGNATURE_ALGORITHMS, (o) =>
+          o.vec(2, (l) => OFFERED_SIGNATURES.forEach((s) => l.u16(s))),
+        );
+        ext(KEY_SHARE, (o) =>
+          o.vec(2, (l) => l.u16(group).vec(2, (k) => k.bytes(share))),
+        );
         const alpn = this.opts.alpn ?? [];
-        if (alpn.length > 0) ext(ALPN, (o) => o.vec(2, (l) => alpn.forEach((p) => l.vec(1, (q) => q.bytes(utf8.encode(p))))));
-        if (cookie !== null) ext(COOKIE, (o) => o.vec(2, (c) => c.bytes(cookie)));
+        if (alpn.length > 0)
+          ext(ALPN, (o) =>
+            o.vec(2, (l) =>
+              alpn.forEach((p) => l.vec(1, (q) => q.bytes(utf8.encode(p)))),
+            ),
+          );
+        if (cookie !== null)
+          ext(COOKIE, (o) => o.vec(2, (c) => c.bytes(cookie)));
       })
       .done();
     return new Out().u8(CLIENT_HELLO).u24(body.length).bytes(body).done();
@@ -547,7 +775,7 @@ export class TlsSocket {
     let suite: Suite | null = null;
     let sh: Message;
     let exts: Map<number, Uint8Array>;
-    for (let retried = false; ; ) {
+    for (let retried = false; ;) {
       sh = await this.expect(SERVER_HELLO, "ServerHello");
       const r = new In(sh.body);
       const version = r.u16();
@@ -558,14 +786,26 @@ export class TlsSocket {
       exts = extensions(r.vec(2));
       r.end();
       const sv = exts.get(SUPPORTED_VERSIONS);
-      if (sv === undefined) fail(ALERT.protocol_version, "The server doesn't speak TLS 1.3");
-      if (sv!.length !== 2 || ((sv![0] << 8) | sv![1]) !== 0x0304) fail(ALERT.illegal_parameter, "The server chose a version that wasn't offered");
-      if (version !== 0x0303 || compression !== 0 || !equal(echoed, sessionId)) fail(ALERT.illegal_parameter, "A bad ServerHello");
+      if (sv === undefined)
+        fail(ALERT.protocol_version, "The server doesn't speak TLS 1.3");
+      if (sv!.length !== 2 || ((sv![0] << 8) | sv![1]) !== 0x0304)
+        fail(
+          ALERT.illegal_parameter,
+          "The server chose a version that wasn't offered",
+        );
+      if (version !== 0x0303 || compression !== 0 || !equal(echoed, sessionId))
+        fail(ALERT.illegal_parameter, "A bad ServerHello");
       const chosen = SUITES.find((s) => s.id === suiteId);
-      if (chosen === undefined || (suite !== null && chosen !== suite)) fail(ALERT.illegal_parameter, `The server chose cipher suite ${suiteId}, which wasn't offered`);
+      if (chosen === undefined || (suite !== null && chosen !== suite))
+        fail(
+          ALERT.illegal_parameter,
+          `The server chose cipher suite ${suiteId}, which wasn't offered`,
+        );
       suite = chosen!;
       this.cipher = suite.name;
-      for (const t of exts.keys()) if (t !== SUPPORTED_VERSIONS && t !== KEY_SHARE && t !== COOKIE) fail(ALERT.unsupported_extension, `ServerHello has extension ${t}`);
+      for (const t of exts.keys())
+        if (t !== SUPPORTED_VERSIONS && t !== KEY_SHARE && t !== COOKIE)
+          fail(ALERT.unsupported_extension, `ServerHello has extension ${t}`);
 
       if (!equal(shRandom, HRR_RANDOM)) break;
       // A HelloRetryRequest: another key share (and its cookie), once.
@@ -573,15 +813,23 @@ export class TlsSocket {
       retried = true;
       this.trace(`TLSv1.3 (IN), TLS handshake, Hello retry request (2):`);
       const ks = exts.get(KEY_SHARE);
-      if (ks === undefined || ks.length !== 2) fail(ALERT.illegal_parameter, "A HelloRetryRequest without a group");
+      if (ks === undefined || ks.length !== 2)
+        fail(ALERT.illegal_parameter, "A HelloRetryRequest without a group");
       const wanted = GROUPS.find((g) => g.id === ((ks![0] << 8) | ks![1]));
-      if (wanted === undefined || wanted === group) fail(ALERT.illegal_parameter, "A HelloRetryRequest for a group that won't do");
+      if (wanted === undefined || wanted === group)
+        fail(
+          ALERT.illegal_parameter,
+          "A HelloRetryRequest for a group that won't do",
+        );
       const cookieExt = exts.get(COOKIE);
       const cookie = cookieExt !== undefined ? new In(cookieExt).vec(2) : null;
       group = wanted!;
       share = group.keyShare((n) => this.random(n));
       const h1 = suite.hash(concat(transcript));
-      transcript = [new Out().u8(MESSAGE_HASH).u24(h1.length).bytes(h1).done(), sh.raw];
+      transcript = [
+        new Out().u8(MESSAGE_HASH).u24(h1.length).bytes(h1).done(),
+        sh.raw,
+      ];
       ch = this.clientHello(random, sessionId, group.id, share.pub, cookie);
       transcript.push(ch);
       this.sendRecord(HANDSHAKE, ch);
@@ -590,8 +838,15 @@ export class TlsSocket {
     this.trace(`TLSv1.3 (IN), TLS handshake, Server hello (2):`);
     const s = suite!;
     const hash = s.hash;
-    const ks = new In(exts!.get(KEY_SHARE) ?? fail(ALERT.missing_extension, "ServerHello has no key_share"));
-    if (ks.u16() !== group.id) fail(ALERT.illegal_parameter, "The server's key share is for another group");
+    const ks = new In(
+      exts!.get(KEY_SHARE) ??
+        fail(ALERT.missing_extension, "ServerHello has no key_share"),
+    );
+    if (ks.u16() !== group.id)
+      fail(
+        ALERT.illegal_parameter,
+        "The server's key share is for another group",
+      );
     const peer = ks.vec(2);
     ks.end();
     let shared: Uint8Array;
@@ -600,17 +855,26 @@ export class TlsSocket {
     } catch {
       return fail(ALERT.illegal_parameter, "The server's key share is no good");
     }
-    if (shared.every((b) => b === 0)) fail(ALERT.illegal_parameter, "The server's key share is no good");
+    if (shared.every((b) => b === 0))
+      fail(ALERT.illegal_parameter, "The server's key share is no good");
     this.group = group.name;
     transcript.push(sh!.raw);
 
     const zeros = new Uint8Array(hash.outputLen);
     const early = extract(hash, zeros, new Uint8Array(0));
-    const hs = extract(hash, shared, deriveSecret(hash, early, "derived", new Uint8Array(0)));
+    const hs = extract(
+      hash,
+      shared,
+      deriveSecret(hash, early, "derived", new Uint8Array(0)),
+    );
     const chsh = concat(transcript);
     const clientHs = deriveSecret(hash, hs, "c hs traffic", chsh);
     const serverHs = deriveSecret(hash, hs, "s hs traffic", chsh);
-    const master = extract(hash, zeros, deriveSecret(hash, hs, "derived", new Uint8Array(0)));
+    const master = extract(
+      hash,
+      zeros,
+      deriveSecret(hash, hs, "derived", new Uint8Array(0)),
+    );
     this.boundary();
     this.readKeys = new Protection(s, serverHs);
     // Alerts from here on go under the handshake keys too.
@@ -626,7 +890,11 @@ export class TlsSocket {
       const list = new In(new In(alpn).vec(2));
       const p = new TextDecoder().decode(list.vec(1));
       list.end();
-      if (!(this.opts.alpn ?? []).includes(p)) fail(ALERT.illegal_parameter, `The server chose protocol ${p}, which wasn't offered`);
+      if (!(this.opts.alpn ?? []).includes(p))
+        fail(
+          ALERT.illegal_parameter,
+          `The server chose protocol ${p}, which wasn't offered`,
+        );
       this.alpn = p;
     }
     this.trace(`TLSv1.3 (IN), TLS handshake, Encrypted Extensions (8):`);
@@ -639,10 +907,15 @@ export class TlsSocket {
       this.trace(`TLSv1.3 (IN), TLS handshake, Request CERT (13):`);
       m = await this.message();
     }
-    if (m.type !== CERTIFICATE) fail(ALERT.unexpected_message, `Expected Certificate, got handshake message ${m.type}`);
+    if (m.type !== CERTIFICATE)
+      fail(
+        ALERT.unexpected_message,
+        `Expected Certificate, got handshake message ${m.type}`,
+      );
     transcript.push(m.raw);
     const cr = new In(m.body);
-    if (cr.vec(1).length !== 0) fail(ALERT.illegal_parameter, "A Certificate with a request context");
+    if (cr.vec(1).length !== 0)
+      fail(ALERT.illegal_parameter, "A Certificate with a request context");
     const list = new In(cr.vec(3));
     cr.end();
     const chain: Uint8Array[] = [];
@@ -652,14 +925,18 @@ export class TlsSocket {
       chain.push(cert.slice());
       list.vec(2);
     }
-    if (chain.length === 0) fail(ALERT.decode_error, "The server sent no certificate");
+    if (chain.length === 0)
+      fail(ALERT.decode_error, "The server sent no certificate");
     this.peerCertificates = chain;
     this.trace(`TLSv1.3 (IN), TLS handshake, Certificate (11):`);
     let key: PublicKey;
     try {
       key = certificateKey(chain[0]);
     } catch (e) {
-      return fail(ALERT.unsupported_certificate, `The server's certificate: ${e instanceof Error ? e.message : e}`);
+      return fail(
+        ALERT.unsupported_certificate,
+        `The server's certificate: ${e instanceof Error ? e.message : e}`,
+      );
     }
 
     const cv = await this.expect(CERTIFICATE_VERIFY, "CertificateVerify");
@@ -668,21 +945,43 @@ export class TlsSocket {
     const sig = cvR.vec(2);
     cvR.end();
     const signer = SIGNATURES[scheme];
-    if (signer === undefined) fail(ALERT.illegal_parameter, `The server signed with scheme ${scheme}, which wasn't offered`);
-    const signed = concat([new Uint8Array(64).fill(0x20), utf8.encode("TLS 1.3, server CertificateVerify"), new Uint8Array(1), hash(concat(transcript))]);
+    if (signer === undefined)
+      fail(
+        ALERT.illegal_parameter,
+        `The server signed with scheme ${scheme}, which wasn't offered`,
+      );
+    const signed = concat([
+      new Uint8Array(64).fill(0x20),
+      utf8.encode("TLS 1.3, server CertificateVerify"),
+      new Uint8Array(1),
+      hash(concat(transcript)),
+    ]);
     let ok = false;
     try {
       ok = signer!.verify(key!, signed, sig);
     } catch {
       ok = false;
     }
-    if (!ok) fail(ALERT.decrypt_error, `The server's CertificateVerify (${signer!.name}) doesn't check out`);
+    if (!ok)
+      fail(
+        ALERT.decrypt_error,
+        `The server's CertificateVerify (${signer!.name}) doesn't check out`,
+      );
     transcript.push(cv.raw);
     this.trace(`TLSv1.3 (IN), TLS handshake, CERT verify (15):`);
 
     const fin = await this.expect(FINISHED, "Finished");
-    const serverFinishedKey = expandLabel(hash, serverHs, "finished", new Uint8Array(0), hash.outputLen);
-    if (!equal(fin.body, hmac(hash, serverFinishedKey, hash(concat(transcript))))) fail(ALERT.decrypt_error, "The server's Finished doesn't check out");
+    const serverFinishedKey = expandLabel(
+      hash,
+      serverHs,
+      "finished",
+      new Uint8Array(0),
+      hash.outputLen,
+    );
+    if (
+      !equal(fin.body, hmac(hash, serverFinishedKey, hash(concat(transcript))))
+    )
+      fail(ALERT.decrypt_error, "The server's Finished doesn't check out");
     transcript.push(fin.raw);
     this.trace(`TLSv1.3 (IN), TLS handshake, Finished (20):`);
     const all = concat(transcript);
@@ -700,19 +999,33 @@ export class TlsSocket {
     }
 
     if (certRequest !== null) {
-      const empty = new Out().u8(CERTIFICATE).vec(3, (o) => o.vec(1, (c) => c.bytes(certRequest!)).vec(3, () => {})).done();
+      const empty = new Out()
+        .u8(CERTIFICATE)
+        .vec(3, (o) => o.vec(1, (c) => c.bytes(certRequest!)).vec(3, () => {}))
+        .done();
       transcript.push(empty);
       this.sendRecord(HANDSHAKE, empty);
       this.trace(`TLSv1.3 (OUT), TLS handshake, Certificate (11):`);
     }
-    const clientFinishedKey = expandLabel(hash, clientHs, "finished", new Uint8Array(0), hash.outputLen);
+    const clientFinishedKey = expandLabel(
+      hash,
+      clientHs,
+      "finished",
+      new Uint8Array(0),
+      hash.outputLen,
+    );
     const verifyData = hmac(hash, clientFinishedKey, hash(concat(transcript)));
-    this.sendRecord(HANDSHAKE, new Out().u8(FINISHED).u24(verifyData.length).bytes(verifyData).done());
+    this.sendRecord(
+      HANDSHAKE,
+      new Out().u8(FINISHED).u24(verifyData.length).bytes(verifyData).done(),
+    );
     this.trace(`TLSv1.3 (OUT), TLS handshake, Finished (20):`);
     this.writeKeys = new Protection(s, clientAp);
     this.done = true;
     await this.writing;
-    this.trace(`SSL connection using TLSv1.3 / ${s.name} / ${group.name} / ${signer!.name}`);
+    this.trace(
+      `SSL connection using TLSv1.3 / ${s.name} / ${group.name} / ${signer!.name}`,
+    );
     if (this.alpn !== null) this.trace(`ALPN: server accepted ${this.alpn}`);
   }
 
@@ -720,7 +1033,8 @@ export class TlsSocket {
   private postHandshake(m: Message): void {
     if (m.type === NEW_SESSION_TICKET) return;
     if (m.type === KEY_UPDATE) {
-      if (m.body.length !== 1 || m.body[0] > 1) fail(ALERT.decode_error, "A bad KeyUpdate");
+      if (m.body.length !== 1 || m.body[0] > 1)
+        fail(ALERT.decode_error, "A bad KeyUpdate");
       this.boundary();
       this.readKeys = this.readKeys!.next();
       // (One answer does for those that come while it's on its way.)
@@ -735,7 +1049,10 @@ export class TlsSocket {
       }
       return;
     }
-    fail(ALERT.unexpected_message, `An unexpected handshake message (${m.type}) after the handshake`);
+    fail(
+      ALERT.unexpected_message,
+      `An unexpected handshake message (${m.type}) after the handshake`,
+    );
   }
 
   /** The next application data, or null once the server has closed (close_notify). */
@@ -754,7 +1071,11 @@ export class TlsSocket {
           return null;
         }
         if (c.type === APPLICATION_DATA) {
-          if (this.hsBuf.length > 0) fail(ALERT.unexpected_message, "Application data inside a handshake message");
+          if (this.hsBuf.length > 0)
+            fail(
+              ALERT.unexpected_message,
+              "Application data inside a handshake message",
+            );
           if (c.data.length > 0) {
             this.pending.push(c.data);
             this.idle = 0;
@@ -762,11 +1083,18 @@ export class TlsSocket {
           continue;
         }
         this.idled();
-        if (c.type !== HANDSHAKE) fail(ALERT.unexpected_message, `An unexpected record (type ${c.type})`);
-        this.hsBuf = this.hsBuf.length === 0 ? c.data : concat([this.hsBuf, c.data]);
+        if (c.type !== HANDSHAKE)
+          fail(
+            ALERT.unexpected_message,
+            `An unexpected record (type ${c.type})`,
+          );
+        this.hsBuf =
+          this.hsBuf.length === 0 ? c.data : concat([this.hsBuf, c.data]);
         while (this.hsBuf.length >= 4) {
-          const len = (this.hsBuf[1] << 16) | (this.hsBuf[2] << 8) | this.hsBuf[3];
-          if (len > MESSAGE_MAX) fail(ALERT.decode_error, "A handshake message is too long");
+          const len =
+            (this.hsBuf[1] << 16) | (this.hsBuf[2] << 8) | this.hsBuf[3];
+          if (len > MESSAGE_MAX)
+            fail(ALERT.decode_error, "A handshake message is too long");
           if (this.hsBuf.length < 4 + len) break;
           const raw = this.hsBuf.slice(0, 4 + len);
           this.hsBuf = this.hsBuf.subarray(4 + len);
@@ -784,7 +1112,8 @@ export class TlsSocket {
     if (this.failed !== null) throw this.failed;
     if (this.closed) throw new TlsError("The connection is closed");
     const b = typeof data === "string" ? utf8.encode(data) : data;
-    for (let at = 0; at < b.length; at += 16384) this.sendRecord(APPLICATION_DATA, b.subarray(at, at + 16384));
+    for (let at = 0; at < b.length; at += 16384)
+      this.sendRecord(APPLICATION_DATA, b.subarray(at, at + 16384));
     await this.writing;
   }
 
@@ -794,7 +1123,10 @@ export class TlsSocket {
     this.closed = true;
     if (this.failed === null && this.writeKeys !== null) {
       this.sendRecord(ALERT_RECORD, new Uint8Array([1, ALERT.close_notify]));
-      void this.writing.then(() => this.t.close(), () => this.t.close());
+      void this.writing.then(
+        () => this.t.close(),
+        () => this.t.close(),
+      );
     } else this.t.close();
   }
 

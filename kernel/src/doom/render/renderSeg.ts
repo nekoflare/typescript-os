@@ -24,16 +24,16 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import { buildSolidWallSegment } from './buildSolidWallSegment';
-import { buildTwoSidedWallSegment } from './buildTwoSidedWallSegment';
-import type { Visplane } from './renderLimits';
-import type { SolidWallSegment } from './solidWalls';
-import type { StoredWallRange } from './storeWallRange';
-import type { TwoSidedWallSegment } from './twoSidedWalls';
-import type { PreparedWallTexture } from './wallColumns';
+import { buildSolidWallSegment } from "./buildSolidWallSegment";
+import { buildTwoSidedWallSegment } from "./buildTwoSidedWallSegment";
+import type { Visplane } from "./renderLimits";
+import type { SolidWallSegment } from "./solidWalls";
+import type { StoredWallRange } from "./storeWallRange";
+import type { TwoSidedWallSegment } from "./twoSidedWalls";
+import type { PreparedWallTexture } from "./wallColumns";
 
 /** `'solid'` → one-sided drawer; `'twosided'` → two-sided drawer. */
-export type RenderSegKind = 'solid' | 'twosided';
+export type RenderSegKind = "solid" | "twosided";
 
 /** Caller-resolved render dependencies (textures / lights / planes / masked col). */
 export interface RenderSegResolved {
@@ -69,15 +69,40 @@ export type TwoSidedWallDrawer = (seg: TwoSidedWallSegment) => void;
  * renderSeg(stored, resolved, (s) => renderSolidWall(s, solidCtx), (s) => renderTwoSidedWall(s, twoSidedCtx));
  * ```
  */
-export function renderSeg(stored: StoredWallRange, resolved: RenderSegResolved, drawSolid: SolidWallDrawer, drawTwoSided: TwoSidedWallDrawer): RenderSegKind {
+export function renderSeg(
+  stored: StoredWallRange,
+  resolved: RenderSegResolved,
+  drawSolid: SolidWallDrawer,
+  drawTwoSided: TwoSidedWallDrawer,
+): RenderSegKind {
   if (stored.midTexture !== 0) {
     if (resolved.midTexture === null) {
-      throw new Error('renderSeg: a single-sided seg (midTexture != 0) requires a resolved midTexture');
+      throw new Error(
+        "renderSeg: a single-sided seg (midTexture != 0) requires a resolved midTexture",
+      );
     }
-    drawSolid(buildSolidWallSegment(stored, resolved.midTexture, resolved.wallLights, resolved.ceilingPlane, resolved.floorPlane));
-    return 'solid';
+    drawSolid(
+      buildSolidWallSegment(
+        stored,
+        resolved.midTexture,
+        resolved.wallLights,
+        resolved.ceilingPlane,
+        resolved.floorPlane,
+      ),
+    );
+    return "solid";
   }
 
-  drawTwoSided(buildTwoSidedWallSegment(stored, resolved.topTexture, resolved.bottomTexture, resolved.wallLights, resolved.ceilingPlane, resolved.floorPlane, resolved.maskedTextureCol));
-  return 'twosided';
+  drawTwoSided(
+    buildTwoSidedWallSegment(
+      stored,
+      resolved.topTexture,
+      resolved.bottomTexture,
+      resolved.wallLights,
+      resolved.ceilingPlane,
+      resolved.floorPlane,
+      resolved.maskedTextureCol,
+    ),
+  );
+  return "twosided";
 }

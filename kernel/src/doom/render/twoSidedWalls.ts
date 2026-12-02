@@ -88,14 +88,14 @@
  * different and do not call into each other.
  */
 
-import { rDrawColumn } from './drawPrimitives';
-import { LIGHTSCALESHIFT, MAXLIGHTSCALE, SCREENWIDTH } from './projection';
-import type { Visplane } from './renderLimits';
-import { HEIGHTBITS, HEIGHTUNIT, INVERSE_SCALE_NUMERATOR } from './solidWalls';
-import { getWallColumn } from './wallColumns';
-import type { PreparedWallTexture } from './wallColumns';
+import { rDrawColumn } from "./drawPrimitives";
+import { LIGHTSCALESHIFT, MAXLIGHTSCALE, SCREENWIDTH } from "./projection";
+import type { Visplane } from "./renderLimits";
+import { HEIGHTBITS, HEIGHTUNIT, INVERSE_SCALE_NUMERATOR } from "./solidWalls";
+import { getWallColumn } from "./wallColumns";
+import type { PreparedWallTexture } from "./wallColumns";
 
-export { HEIGHTBITS, HEIGHTUNIT, INVERSE_SCALE_NUMERATOR } from './solidWalls';
+export { HEIGHTBITS, HEIGHTUNIT, INVERSE_SCALE_NUMERATOR } from "./solidWalls";
 
 /**
  * All per-seg state a two-sided wall needs.  The caller is responsible
@@ -245,10 +245,25 @@ export interface TwoSidedWallRenderContext {
  * Columns outside `[rwX, rwStopX)` are left entirely untouched.  A seg
  * with `rwStopX <= rwX` draws nothing and updates nothing.
  */
-export function renderTwoSidedWall(seg: TwoSidedWallSegment, ctx: TwoSidedWallRenderContext): void {
+export function renderTwoSidedWall(
+  seg: TwoSidedWallSegment,
+  ctx: TwoSidedWallRenderContext,
+): void {
   const screenWidth = ctx.screenWidth ?? SCREENWIDTH;
   const { framebuffer, centerY, ceilingClip, floorClip } = ctx;
-  const { topTexture, topTextureMid, bottomTexture, bottomTextureMid, wallLights, markCeiling, markFloor, ceilingPlane, floorPlane, textureColumnFor, maskedTextureCol } = seg;
+  const {
+    topTexture,
+    topTextureMid,
+    bottomTexture,
+    bottomTextureMid,
+    wallLights,
+    markCeiling,
+    markFloor,
+    ceilingPlane,
+    floorPlane,
+    textureColumnFor,
+    maskedTextureCol,
+  } = seg;
 
   const topStep = seg.topStep | 0;
   const bottomStep = seg.bottomStep | 0;

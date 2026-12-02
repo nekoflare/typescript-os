@@ -6,7 +6,8 @@
  * engine freezes its tables and results only to catch its own bugs, so here
  * it hands the object back as it is. Typed as the real one.
  */
-export const freeze: ObjectConstructor["freeze"] = ((o: unknown) => o) as ObjectConstructor["freeze"];
+export const freeze: ObjectConstructor["freeze"] = ((o: unknown) =>
+  o) as ObjectConstructor["freeze"];
 
 // Node's Buffer (which the engine read the WAD with) and DataView aren't in
 // TypeScriptOS: the WAD is a Uint8Array, read little-endian with these.

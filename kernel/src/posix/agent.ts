@@ -1,7 +1,23 @@
 // The POSIX agent: the kernel of userland's programs (kernel.ts), in an
 // agent of its own, so that it neither delays the desktop nor is delayed by
 // its collections. Started by service.ts when the first terminal opens.
-import { agentMail, gc, gcStats, machineInfo, rawMemory, rawMemoryAt, timeNow, userBegin, userCode, userFlush, userFlushAll, userForget, userRoot, userRun, wallClock } from "jsos:intrinsics";
+import {
+  agentMail,
+  gc,
+  gcStats,
+  machineInfo,
+  rawMemory,
+  rawMemoryAt,
+  timeNow,
+  userBegin,
+  userCode,
+  userFlush,
+  userFlushAll,
+  userForget,
+  userRoot,
+  userRun,
+  wallClock,
+} from "jsos:intrinsics";
 import { Posix, SysError } from "./kernel";
 import type { Process, Tty } from "./kernel";
 import { OutOfMemory } from "./pool";
@@ -14,7 +30,12 @@ import type { ToWayland } from "@/wayland/messages";
 const WINDOW = 65536;
 const MIB = 1 << 20;
 
-type Terminal = { tty: Tty; proc: Process | null; unacked: number; ended: boolean };
+type Terminal = {
+  tty: Tty;
+  proc: Process | null;
+  unacked: number;
+  ended: boolean;
+};
 
 const terminals = new Map<number, Terminal>();
 const send = (m: FromPosix): void => postMessage(m);
@@ -41,18 +62,33 @@ function begin(m: Start): void {
       return m;
     },
     random: (b) => {
-      for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(b.length, i + 65536)) as Uint8Array<ArrayBuffer>);
+      for (let i = 0; i < b.length; i += 65536)
+        crypto.getRandomValues(
+          b.subarray(
+            i,
+            Math.min(b.length, i + 65536),
+          ) as Uint8Array<ArrayBuffer>,
+        );
     },
     log: (line) => send({ type: "log", line }),
     network: send,
     sound: send,
     // What's beyond that (and running out is the whole system's end) is for everybody else.
-    heap: { used: () => gcStats().inUse, limit: Math.max(64 * MIB, machineInfo().memory * 0.15), collect: gc },
+    heap: {
+      used: () => gcStats().inUse,
+      limit: Math.max(64 * MIB, machineInfo().memory * 0.15),
+      collect: gc,
+    },
     run: (cpu, until) => {
       const { pool, root } = cpu.space;
       return userRun(cpu.lo, cpu.hi, pool.lo(root), pool.hi(root), until);
     },
-    machine: { root: userRoot, forget: userForget, flush: userFlush, flushAll: userFlushAll },
+    machine: {
+      root: userRoot,
+      forget: userForget,
+      flush: userFlush,
+      flushAll: userFlushAll,
+    },
     code: userCode,
     waited: agentMail,
   });
@@ -77,7 +113,10 @@ function logOff(): void {
 }
 
 const environment = (a: User): string[] => {
-  const display = user === null || a.uid === user.uid ? DISPLAY : `${runtimeDirectory(user.uid)}/${DISPLAY}`;
+  const display =
+    user === null || a.uid === user.uid
+      ? DISPLAY
+      : `${runtimeDirectory(user.uid)}/${DISPLAY}`;
   return [
     "PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin",
     `HOME=${a.home}`,
@@ -106,11 +145,24 @@ function open(m: Extract<ToPosix, { type: "open" }>): void {
       send({ type: "exit", id: m.id, message: `cannot run ${argv[0]}: ${e}` });
     };
     // (A login shell, or a program that isn't one.)
-    t.proc = posix.start(argv[0], argv.slice(1), ["TERM=xterm-256color", ...environment(a)], tty, m.cwd ?? a.home, a, session, failed);
+    t.proc = posix.start(
+      argv[0],
+      argv.slice(1),
+      ["TERM=xterm-256color", ...environment(a)],
+      tty,
+      m.cwd ?? a.home,
+      a,
+      session,
+      failed,
+    );
     t.ended = false;
   } catch (e) {
     if (!(e instanceof SysError)) throw e;
-    send({ type: "exit", id: m.id, message: `cannot run ${m.argv?.[0] ?? a.shell}: ${e}` });
+    send({
+      type: "exit",
+      id: m.id,
+      message: `cannot run ${m.argv?.[0] ?? a.shell}: ${e}`,
+    });
   }
 }
 
@@ -122,10 +174,24 @@ function flush(): void {
       t.unacked += data.length;
       send({ type: "output", id, data });
     }
-    if (!t.ended && t.proc !== null && t.proc.status !== null && t.tty.output.length === 0) {
+    if (
+      !t.ended &&
+      t.proc !== null &&
+      t.proc.status !== null &&
+      t.tty.output.length === 0
+    ) {
       t.ended = true;
       const s = t.proc.status;
-      send({ type: "exit", id, message: s & 0x7f ? `killed by signal ${s & 0x7f}` : s >> 8 ? `exited with status ${s >> 8}` : "" });
+      send({
+        type: "exit",
+        id,
+        message:
+          s & 0x7f
+            ? `killed by signal ${s & 0x7f}`
+            : s >> 8
+              ? `exited with status ${s >> 8}`
+              : "",
+      });
     }
   }
 }
@@ -141,13 +207,17 @@ function pump(): void {
     busy = posix.kernel.step(8);
   } catch (e) {
     // (What can be blamed on a process is the kernel's to deal with.)
-    send({ type: "log", line: `the kernel failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}` });
+    send({
+      type: "log",
+      line: `the kernel failed: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+    });
   }
   flush();
   port.flush();
   idleSince = timeNow();
   const at = busy ? idleSince : posix.kernel.nextTimer;
-  if (at !== Infinity) timer = setTimeout(pump, Math.max(0, at - idleSince)) as unknown as number;
+  if (at !== Infinity)
+    timer = setTimeout(pump, Math.max(0, at - idleSince)) as unknown as number;
 }
 function soon(): void {
   if (timer !== 0) clearTimeout(timer);
@@ -163,7 +233,10 @@ onmessage = (e: MessageEvent<ToPosix>) => {
   try {
     receive(m);
   } catch (x) {
-    send({ type: "log", line: `${m.type} failed: ${x instanceof Error ? (x.stack ?? x.message) : String(x)}` });
+    send({
+      type: "log",
+      line: `${m.type} failed: ${x instanceof Error ? (x.stack ?? x.message) : String(x)}`,
+    });
   }
   soon();
 };
@@ -186,7 +259,16 @@ function receive(m: Exclude<ToPosix, Start>): void {
     case "launch":
       try {
         posix.directory(runtimeDirectory(m.user.uid), m.user.uid, m.user.gid);
-        posix.start(m.path, m.args, environment(m.user), null, m.cwd ?? m.user.home, m.user, m.system === true ? 0 : session, (x) => send({ type: "log", line: `cannot run ${m.path}: ${x}` }));
+        posix.start(
+          m.path,
+          m.args,
+          environment(m.user),
+          null,
+          m.cwd ?? m.user.home,
+          m.user,
+          m.system === true ? 0 : session,
+          (x) => send({ type: "log", line: `cannot run ${m.path}: ${x}` }),
+        );
       } catch (x) {
         if (!(x instanceof SysError)) throw x;
         send({ type: "log", line: `cannot run ${m.path}: ${x}` });
@@ -202,7 +284,9 @@ function receive(m: Exclude<ToPosix, Start>): void {
   else if (isSound(m)) posix.sound(m);
   else posix.network(m);
 }
-function terminal(m: Extract<ToPosix, { type: "input" | "resize" | "ack" | "close" }>): void {
+function terminal(
+  m: Extract<ToPosix, { type: "input" | "resize" | "ack" | "close" }>,
+): void {
   const t = terminals.get(m.id);
   if (t === undefined) return;
   if (m.type === "input") t.tty.input(m.data);

@@ -59,8 +59,23 @@ export type Reason = { text: string; because?: Reason[] };
 export type Refusal = { ok: false; user: string; why: Reason[] };
 /** A write to one node; or a user asked to quiesce before what changes under it, or told it's over. */
 export type Step =
-  | { kind: "set"; node: string; from: Config; to: Config; what: string; why: string[]; us: number }
-  | { kind: "quiesce" | "resume"; user: User; changes: Change[]; what: string; why: string[]; us: number };
+  | {
+      kind: "set";
+      node: string;
+      from: Config;
+      to: Config;
+      what: string;
+      why: string[];
+      us: number;
+    }
+  | {
+      kind: "quiesce" | "resume";
+      user: User;
+      changes: Change[];
+      what: string;
+      why: string[];
+      us: number;
+    };
 export type Plan = {
   ok: true;
   user: User;
@@ -70,17 +85,27 @@ export type Plan = {
   us: number;
 };
 
-const refuse = (user: string, why: Reason[]): Refusal => ({ ok: false, user, why });
+const refuse = (user: string, why: Reason[]): Refusal => ({
+  ok: false,
+  user,
+  why,
+});
 
 /** Everybody's wants, with `user`'s changed as `wants` says, and the system's for what's critical. */
-export function claimsWith(g: Graph, user: User, wants: Map<string, Want | null>): Claims {
+export function claimsWith(
+  g: Graph,
+  user: User,
+  wants: Map<string, Want | null>,
+): Claims {
   const claims: Claims = new Map();
   const add = (k: string, c: Claim): void => {
     const l = claims.get(k);
     if (l) l.push(c);
     else claims.set(k, [c]);
   };
-  for (const u of g.users) if (u !== user) for (const [k, w] of u.wants) add(k, { who: u.name, want: w });
+  for (const u of g.users)
+    if (u !== user)
+      for (const [k, w] of u.wants) add(k, { who: u.name, want: w });
   const mine = new Map(user.wants);
   for (const [k, w] of wants) {
     if (w === null) mine.delete(k);
@@ -89,20 +114,27 @@ export function claimsWith(g: Graph, user: User, wants: Map<string, Want | null>
   for (const [k, w] of mine) add(k, { who: user.name, want: w });
   for (const n of g.nodes.values()) {
     const d = n.desc;
-    if (d.kind === "clock" && d.critical) add(d.name, { who: "the system", want: { kind: "clock", on: true } });
-    if (d.kind === "rail" && d.critical) add(d.name, { who: "the system", want: { kind: "rail", on: true } });
-    if (d.kind === "domain" && d.critical) add(d.name, { who: "the system", want: { kind: "domain", on: true } });
+    if (d.kind === "clock" && d.critical)
+      add(d.name, { who: "the system", want: { kind: "clock", on: true } });
+    if (d.kind === "rail" && d.critical)
+      add(d.name, { who: "the system", want: { kind: "rail", on: true } });
+    if (d.kind === "domain" && d.critical)
+      add(d.name, { who: "the system", want: { kind: "domain", on: true } });
   }
   return claims;
 }
 
 function wantsOn(claims: Claims, name: string): Claim[] {
-  return (claims.get(name) ?? []).filter((c) => "on" in c.want && c.want.on === true);
+  return (claims.get(name) ?? []).filter(
+    (c) => "on" in c.want && c.want.on === true,
+  );
 }
 
 function names(cs: Claim[]): string {
   const l = cs.map((c) => c.who).filter((w, i, a) => a.indexOf(w) === i);
-  return l.length <= 1 ? (l[0] ?? "nobody") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`;
+  return l.length <= 1
+    ? (l[0] ?? "nobody")
+    : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`;
 }
 
 function lowest(values: number[] | Range[]): number {
@@ -112,11 +144,18 @@ function lowest(values: number[] | Range[]): number {
 }
 
 /** How high a rail may go, and whose limit that is. */
-function railLimit(d: RailDesc, claims: Claims): { value: number; who: string } {
+function railLimit(
+  d: RailDesc,
+  claims: Claims,
+): { value: number; who: string } {
   let value = d.max ?? Infinity;
   let who = "the board";
   for (const c of claims.get(d.name) ?? [])
-    if (c.want.kind === "rail" && c.want.max !== undefined && c.want.max < value) {
+    if (
+      c.want.kind === "rail" &&
+      c.want.max !== undefined &&
+      c.want.max < value
+    ) {
       value = c.want.max;
       who = c.who;
     }
@@ -128,13 +167,25 @@ function railLimit(d: RailDesc, claims: Claims): { value: number; who: string } 
 type Changes = Map<string, ClockConfig>;
 
 /** A clock's configurations of its own, near the range [lo, hi] for a PLL's rate. */
-function ownConfigs(d: ClockDesc, c: ClockConfig, lo: number, hi: number, ideal: number | undefined): ClockConfig[] {
+function ownConfigs(
+  d: ClockDesc,
+  c: ClockConfig,
+  lo: number,
+  hi: number,
+  ideal: number | undefined,
+): ClockConfig[] {
   const base: ClockConfig[] = [];
-  if (d.table) for (const e of d.table) base.push({ ...c, sel: e.sel, div: e.div, m: e.m ?? 1, n: e.n ?? 1 });
+  if (d.table)
+    for (const e of d.table)
+      base.push({ ...c, sel: e.sel, div: e.div, m: e.m ?? 1, n: e.n ?? 1 });
   else {
-    const sels = d.sel && d.parents ? d.parents.flatMap((p, i) => (p === null ? [] : [i])) : [c.sel];
+    const sels =
+      d.sel && d.parents
+        ? d.parents.flatMap((p, i) => (p === null ? [] : [i]))
+        : [c.sel];
     const divs = d.div ? d.div.values : [c.div];
-    for (const sel of sels) for (const div of divs) base.push({ ...c, sel, div });
+    for (const sel of sels)
+      for (const div of divs) base.push({ ...c, sel, div });
   }
   const h = d.hz;
   if (h === undefined || typeof h === "number") return base;
@@ -146,11 +197,18 @@ function ownConfigs(d: ClockDesc, c: ClockConfig, lo: number, hi: number, ideal:
     if (a === null) continue;
     out.push({ ...b, hz: a });
     // The highest step under hi, and the nearest the ideal.
-    const top = h.min + Math.floor((Math.min(hi / f, h.max) - h.min) / h.step + 1e-9) * h.step;
+    const top =
+      h.min +
+      Math.floor((Math.min(hi / f, h.max) - h.min) / h.step + 1e-9) * h.step;
     if (top > a) out.push({ ...b, hz: top });
     if (ideal !== undefined) {
-      const near = quantize(range, Math.max(lo / f, ideal / f - h.step / 2), hi / f);
-      if (near !== null && near !== a && near !== top) out.push({ ...b, hz: near });
+      const near = quantize(
+        range,
+        Math.max(lo / f, ideal / f - h.step / 2),
+        hi / f,
+      );
+      if (near !== null && near !== a && near !== top)
+        out.push({ ...b, hz: near });
     }
   }
   return out;
@@ -163,7 +221,16 @@ const MAX_CANDIDATES = 4096;
  * Configurations of `name` (and of its parents, for one that follows them:
  * each of its own with each of theirs that would give the rate).
  */
-function candidates(g: Graph, v: View, name: string, lo: number, hi: number, ideal: number | undefined, depth: number, budget = { left: MAX_CANDIDATES }): Changes[] {
+function candidates(
+  g: Graph,
+  v: View,
+  name: string,
+  lo: number,
+  hi: number,
+  ideal: number | undefined,
+  depth: number,
+  budget = { left: MAX_CANDIDATES },
+): Changes[] {
   const n = g.nodes.get(name)!;
   const d = n.desc as ClockDesc;
   const c = v.clock(name);
@@ -173,11 +240,26 @@ function candidates(g: Graph, v: View, name: string, lo: number, hi: number, ide
   for (const cfg of own) {
     if (budget.left-- <= 0) break;
     if (cfg !== c) out.push(new Map([[name, cfg]]));
-    if (!d.followParent || d.hz !== undefined || depth >= 6 || d.parents === undefined) continue;
+    if (
+      !d.followParent ||
+      d.hz !== undefined ||
+      depth >= 6 ||
+      d.parents === undefined
+    )
+      continue;
     const p = d.parents[d.sel ? cfg.sel : 0] ?? null;
     if (p === null) continue;
     const f = ((cfg.m / cfg.n / cfg.div) * (d.mult ?? 1)) / (d.fixedDiv ?? 1);
-    for (const m of candidates(g, v, p, lo / f, hi / f, ideal === undefined ? undefined : ideal / f, depth + 1, budget)) {
+    for (const m of candidates(
+      g,
+      v,
+      p,
+      lo / f,
+      hi / f,
+      ideal === undefined ? undefined : ideal / f,
+      depth + 1,
+      budget,
+    )) {
       const both = new Map(m);
       both.set(name, cfg);
       out.push(both);
@@ -188,7 +270,14 @@ function candidates(g: Graph, v: View, name: string, lo: number, hi: number, ide
 
 type Score = { ok: true; score: number[] } | { ok: false; why: Reason };
 
-function evaluate(g: Graph, claims: Claims, s: State, target: string, ch: Changes, ideal: number | undefined): Score {
+function evaluate(
+  g: Graph,
+  claims: Claims,
+  s: State,
+  target: string,
+  ch: Changes,
+  ideal: number | undefined,
+): Score {
   const s2 = new Map(s);
   for (const [k, c] of ch) s2.set(k, c);
   const v = new View(g, s2);
@@ -202,7 +291,9 @@ function evaluate(g: Graph, claims: Claims, s: State, target: string, ch: Change
     if (m !== undefined) return m;
     runs.set(k, false);
     let r = v.ourOn(k) || wantsOn(claims, k).length > 0;
-    if (!r) for (const ch of g.children.get(k) ?? []) if (v.parent(ch) === k && willRun(ch)) r = true;
+    if (!r)
+      for (const ch of g.children.get(k) ?? [])
+        if (v.parent(ch) === k && willRun(ch)) r = true;
     runs.set(k, r);
     return r;
   };
@@ -213,20 +304,36 @@ function evaluate(g: Graph, claims: Claims, s: State, target: string, ch: Change
       const w = c.want;
       if (w.kind !== "clock" || w.hz === undefined) continue;
       if (r < w.hz.min * (1 - 1e-12) || r > w.hz.max * (1 + 1e-12))
-        return { ok: false, why: { text: `${n} would run at ${fmtHz(r)}, outside ${c.who}'s ${fmtHz(w.hz.min)} to ${fmtHz(w.hz.max)}` } };
+        return {
+          ok: false,
+          why: {
+            text: `${n} would run at ${fmtHz(r)}, outside ${c.who}'s ${fmtHz(w.hz.min)} to ${fmtHz(w.hz.max)}`,
+          },
+        };
     }
     if (!willRun(n)) continue;
     for (const need of needsOf(g, claims, n)) {
       const value = needAt(need, r);
       const rd = g.nodes.get(need.rail)?.desc;
-      if (rd === undefined || rd.kind !== "rail") return { ok: false, why: { text: `${n} needs ${need.rail}, which isn't there` } };
+      if (rd === undefined || rd.kind !== "rail")
+        return {
+          ok: false,
+          why: { text: `${n} needs ${need.rail}, which isn't there` },
+        };
       if (value === Infinity)
-        return { ok: false, why: { text: `${n} can't run at ${fmtHz(r)}: ${need.rail} goes up to ${fmtHz(need.steps[need.steps.length - 1]?.maxHz ?? 0)} for it` } };
+        return {
+          ok: false,
+          why: {
+            text: `${n} can't run at ${fmtHz(r)}: ${need.rail} goes up to ${fmtHz(need.steps[need.steps.length - 1]?.maxHz ?? 0)} for it`,
+          },
+        };
       const lim = railLimit(rd, claims);
       if (quantize(rd.values, value, lim.value) === null)
         return {
           ok: false,
-          why: { text: `${n} at ${fmtHz(r)} needs ${need.rail} at ${fmtValue(rd, value)}, above ${lim.who}'s limit of ${fmtValue(rd, lim.value)}` },
+          why: {
+            text: `${n} at ${fmtHz(r)} needs ${need.rail} at ${fmtValue(rd, value)}, above ${lim.who}'s limit of ${fmtValue(rd, lim.value)}`,
+          },
         };
       const top = Math.min(lim.value, rd.max ?? Infinity);
       volts += value / (isFinite(top) && top > 0 ? top : 1);
@@ -236,7 +343,11 @@ function evaluate(g: Graph, claims: Claims, s: State, target: string, ch: Change
   let nodes = 0;
   for (const [k, c] of ch) {
     const c0 = v0.clock(k);
-    const f = +(c.sel !== c0.sel) + +(c.div !== c0.div) + +(c.m !== c0.m || c.n !== c0.n) + +(c.hz !== c0.hz);
+    const f =
+      +(c.sel !== c0.sel) +
+      +(c.div !== c0.div) +
+      +(c.m !== c0.m || c.n !== c0.n) +
+      +(c.hz !== c0.hz);
     fields += f;
     if (f > 0 && k !== target) nodes++;
   }
@@ -245,12 +356,19 @@ function evaluate(g: Graph, claims: Claims, s: State, target: string, ch: Change
 }
 
 function better(a: number[], b: number[]): boolean {
-  for (let i = 0; i < a.length; i++) if (!nearly(a[i], b[i])) return a[i] < b[i];
+  for (let i = 0; i < a.length; i++)
+    if (!nearly(a[i], b[i])) return a[i] < b[i];
   return false;
 }
 
 /** Chooses `name`'s configuration (and its parents', when it follows them) for everybody's ranges. */
-function chooseRate(g: Graph, claims: Claims, s: State, name: string, ideal: number | undefined): State | Reason {
+function chooseRate(
+  g: Graph,
+  claims: Claims,
+  s: State,
+  name: string,
+  ideal: number | undefined,
+): State | Reason {
   let lo = 0;
   let hi = Infinity;
   const ranges: Claim[] = [];
@@ -274,7 +392,8 @@ function chooseRate(g: Graph, claims: Claims, s: State, name: string, ideal: num
   for (const ch of candidates(g, v, name, lo, hi, ideal, 0)) {
     const e = evaluate(g, claims, s, name, ch, ideal);
     if (e.ok) {
-      if (best === null || better(e.score, best.score)) best = { ch, score: e.score };
+      if (best === null || better(e.score, best.score))
+        best = { ch, score: e.score };
     } else {
       const s2 = new Map(s);
       for (const [k, c] of ch) s2.set(k, c);
@@ -289,7 +408,9 @@ function chooseRate(g: Graph, claims: Claims, s: State, name: string, ideal: num
   const mid = ideal ?? (isFinite(hi) ? (lo + hi) / 2 : lo);
   fails.sort((a, b) => Math.abs(a.rate - mid) - Math.abs(b.rate - mid));
   const because: Reason[] = [];
-  for (const f of fails) if (because.length < 4 && !because.some((b) => b.text === f.why.text)) because.push(f.why);
+  for (const f of fails)
+    if (because.length < 4 && !because.some((b) => b.text === f.why.text))
+      because.push(f.why);
   if (because.length === 0) {
     // No configuration even gives a rate in range: say what's nearest.
     const d = g.nodes.get(name)!.desc as ClockDesc;
@@ -301,15 +422,29 @@ function chooseRate(g: Graph, claims: Claims, s: State, name: string, ideal: num
     }
     const below = Math.max(...rates.filter((r) => r < lo), -Infinity);
     const above = Math.min(...rates.filter((r) => r > hi), Infinity);
-    const near = [isFinite(below) ? fmtHz(below) : "", isFinite(above) ? fmtHz(above) : ""].filter((x) => x).join(" and ");
-    because.push({ text: near ? `the nearest it has are ${near}` : `it has no rates at all from its parents as they are` });
+    const near = [
+      isFinite(below) ? fmtHz(below) : "",
+      isFinite(above) ? fmtHz(above) : "",
+    ]
+      .filter((x) => x)
+      .join(" and ");
+    because.push({
+      text: near
+        ? `the nearest it has are ${near}`
+        : `it has no rates at all from its parents as they are`,
+    });
   }
   return { text: `${name} can't run at ${fmtHz(lo)} to ${fmtHz(hi)}`, because };
 }
 
 // ---- The state to end in
 
-function finalState(g: Graph, claims: Claims, s1: State, user: string): State | Refusal {
+function finalState(
+  g: Graph,
+  claims: Claims,
+  s1: State,
+  user: string,
+): State | Refusal {
   const why: Reason[] = [];
   const v1 = new View(g, s1);
   const clocksOn = new Set<string>();
@@ -332,30 +467,41 @@ function finalState(g: Graph, claims: Claims, s1: State, user: string): State | 
     if (clocksOn.has(c)) return;
     clocksOn.add(c);
     const d = g.nodes.get(c)!.desc as ClockDesc;
-    if (d.protected && d.gate && !v1.clock(c).on && !d.gate.voted) why.push({ text: `${by} needs ${c}, which is off and another processor's` });
+    if (d.protected && d.gate && !v1.clock(c).on && !d.gate.voted)
+      why.push({
+        text: `${by} needs ${c}, which is off and another processor's`,
+      });
     if (d.domain !== undefined) markDomain(d.domain);
     const p = v1.parent(c);
     if (p !== null) markClock(p, by);
-    else if (d.parents !== undefined && d.parents.length > 0) why.push({ text: `${by} needs ${c}, which has no input as it's set` });
+    else if (d.parents !== undefined && d.parents.length > 0)
+      why.push({ text: `${by} needs ${c}, which has no input as it's set` });
   };
   for (const n of g.nodes.values()) {
     const d = n.desc;
-    if (d.kind === "clock" && wantsOn(claims, d.name).length) markClock(d.name, d.name);
-    if (d.kind === "domain" && wantsOn(claims, d.name).length) markDomain(d.name);
+    if (d.kind === "clock" && wantsOn(claims, d.name).length)
+      markClock(d.name, d.name);
+    if (d.kind === "domain" && wantsOn(claims, d.name).length)
+      markDomain(d.name);
     if (d.kind === "rail" && wantsOn(claims, d.name).length) markRail(d.name);
   }
   const s = new Map(s1);
   for (const n of g.nodes.values()) {
     const d = n.desc;
     if (d.protected) continue;
-    if (d.kind === "clock" && d.gate) s.set(d.name, { ...(s.get(d.name) as ClockConfig), on: clocksOn.has(d.name) });
+    if (d.kind === "clock" && d.gate)
+      s.set(d.name, {
+        ...(s.get(d.name) as ClockConfig),
+        on: clocksOn.has(d.name),
+      });
     if (d.kind === "domain") s.set(d.name, { on: domainsOn.has(d.name) });
   }
   // Rails what we run needs.
   const vx = new View(g, s);
   for (const n of g.nodes.values())
     if (n.desc.kind === "clock" && vx.ourOn(n.name))
-      for (const need of needsOf(g, claims, n.name)) if (needAt(need, vx.rate(n.name)) > 0) markRail(need.rail);
+      for (const need of needsOf(g, claims, n.name))
+        if (needAt(need, vx.rate(n.name)) > 0) markRail(need.rail);
   // Their values: what's supplied first.
   const values = new Map<string, number>();
   const railValue = (r: string): number => {
@@ -374,25 +520,42 @@ function finalState(g: Graph, claims: Claims, s1: State, user: string): State | 
     };
     if (railsOn.has(r)) {
       for (const c of wantsOn(claims, r))
-        if (c.want.kind === "rail" && c.want.min !== undefined) raise(c.want.min, `${c.who} wants at least ${fmtValue(d, c.want.min)}`);
+        if (c.want.kind === "rail" && c.want.min !== undefined)
+          raise(
+            c.want.min,
+            `${c.who} wants at least ${fmtValue(d, c.want.min)}`,
+          );
       for (const n of g.nodes.values())
         if (n.desc.kind === "clock" && vx.ourOn(n.name))
           for (const nd of needsOf(g, claims, n.name))
             if (nd.rail === r) {
               const x = needAt(nd, vx.rate(n.name));
-              if (x === Infinity) why.push({ text: `${n.name} can't run at ${fmtHz(vx.rate(n.name))}: ${r} goes up to ${fmtHz(nd.steps[nd.steps.length - 1]?.maxHz ?? 0)} for it` });
-              else raise(x, `${n.name} at ${fmtHz(vx.rate(n.name))} needs ${fmtValue(d, x)}`);
+              if (x === Infinity)
+                why.push({
+                  text: `${n.name} can't run at ${fmtHz(vx.rate(n.name))}: ${r} goes up to ${fmtHz(nd.steps[nd.steps.length - 1]?.maxHz ?? 0)} for it`,
+                });
+              else
+                raise(
+                  x,
+                  `${n.name} at ${fmtHz(vx.rate(n.name))} needs ${fmtValue(d, x)}`,
+                );
             }
       for (const ch of g.supplied.get(r) ?? [])
         if (railsOn.has(ch)) {
           const cd = g.nodes.get(ch)!.desc as RailDesc;
           const x = railValue(ch) + (cd.headroom ?? 0);
-          raise(x, `${ch} at ${fmtValue(cd, railValue(ch))} needs ${fmtValue(d, x)} of it`);
+          raise(
+            x,
+            `${ch} at ${fmtValue(cd, railValue(ch))} needs ${fmtValue(d, x)} of it`,
+          );
         }
     }
     let v = quantize(d.values, need, lim.value);
     if (v === null) {
-      why.push({ text: `${r} can't be at ${fmtValue(d, need)} or more, and at most ${fmtValue(d, lim.value)} (${lim.who}'s limit)`, because: needs });
+      why.push({
+        text: `${r} can't be at ${fmtValue(d, need)} or more, and at most ${fmtValue(d, lim.value)} (${lim.who}'s limit)`,
+        because: needs,
+      });
       v = cur.value;
     }
     if (!railsOn.has(r) && cur.value <= lim.value) v = cur.value;
@@ -404,11 +567,15 @@ function finalState(g: Graph, claims: Claims, s1: State, user: string): State | 
     if (d.kind !== "rail") continue;
     const value = railValue(d.name);
     if (d.protected) {
-      if (railsOn.has(d.name) && !vx.rail(d.name).on) why.push({ text: `${d.name} is needed, but it's off and another processor's` });
+      if (railsOn.has(d.name) && !vx.rail(d.name).on)
+        why.push({
+          text: `${d.name} is needed, but it's off and another processor's`,
+        });
       continue;
     }
     let load = 0;
-    for (const c of wantsOn(claims, d.name)) if (c.want.kind === "rail") load += c.want.load ?? 0;
+    for (const c of wantsOn(claims, d.name))
+      if (c.want.kind === "rail") load += c.want.load ?? 0;
     s.set(d.name, { on: railsOn.has(d.name), value, load });
   }
   // Resets: shared ones can't be both.
@@ -416,10 +583,16 @@ function finalState(g: Graph, claims: Claims, s1: State, user: string): State | 
     const d = n.desc;
     if (d.kind !== "reset") continue;
     const cs = claims.get(d.name) ?? [];
-    const asserted = cs.filter((c) => c.want.kind === "reset" && c.want.asserted);
-    const released = cs.filter((c) => c.want.kind === "reset" && !c.want.asserted);
+    const asserted = cs.filter(
+      (c) => c.want.kind === "reset" && c.want.asserted,
+    );
+    const released = cs.filter(
+      (c) => c.want.kind === "reset" && !c.want.asserted,
+    );
     if (asserted.length && released.length)
-      why.push({ text: `${d.name} can't be held by ${names(asserted)} and released for ${names(released)}` });
+      why.push({
+        text: `${d.name} can't be held by ${names(asserted)} and released for ${names(released)}`,
+      });
     else if (asserted.length || released.length) {
       if (d.protected) why.push({ text: `${d.name} is another processor's` });
       else s.set(d.name, { asserted: asserted.length > 0 });
@@ -449,23 +622,52 @@ type Op = {
 
 class Steps {
   readonly ops: Op[] = [];
-  add(node: string, set: Record<string, number | boolean>, c: Contract, prio: number, why: string[] = [], us = c.us): Op {
-    const op: Op = { id: this.ops.length, node, set, contract: c, prio, after: [], requires: [], protect: false, us, why, waited: null, done: false };
+  add(
+    node: string,
+    set: Record<string, number | boolean>,
+    c: Contract,
+    prio: number,
+    why: string[] = [],
+    us = c.us,
+  ): Op {
+    const op: Op = {
+      id: this.ops.length,
+      node,
+      set,
+      contract: c,
+      prio,
+      after: [],
+      requires: [],
+      protect: false,
+      us,
+      why,
+      waited: null,
+      done: false,
+    };
     this.ops.push(op);
     return op;
   }
 }
 
 /** Users of clock `n` that want it running, in a view (all of it running, from `n` down). */
-function usersBelow(v: View, claims: Claims, n: string): { node: string; claim: Claim }[] {
+function usersBelow(
+  v: View,
+  claims: Claims,
+  n: string,
+): { node: string; claim: Claim }[] {
   const out: { node: string; claim: Claim }[] = [];
-  for (const b of v.below(n)) if (v.run(b) >= 1) for (const c of wantsOn(claims, b)) out.push({ node: b, claim: c });
+  for (const b of v.below(n))
+    if (v.run(b) >= 1)
+      for (const c of wantsOn(claims, b)) out.push({ node: b, claim: c });
   return out;
 }
 
 /** Whether a user can take a stop or a glitch: it says so, or it's quiesced around it. */
 function tolerates(c: Claim, what: "stop" | "glitch"): boolean {
-  return c.want.kind === "clock" && (c.want.tolerate?.[what] === true || c.want.quiesce === true);
+  return (
+    c.want.kind === "clock" &&
+    (c.want.tolerate?.[what] === true || c.want.quiesce === true)
+  );
 }
 
 const SEVERITY: Change["what"][] = ["rate", "value", "glitch", "stop", "off"];
@@ -475,45 +677,88 @@ const SEVERITY: Change["what"][] = ["rate", "value", "glitch", "stop", "off"];
  * before and after the plan, that a user quiesced around it should know, or
  * null. Its starting again after a stop is part of the stop.
  */
-function disruption(g: Graph, now: View, after: View, op: Op, node: string): Change | null {
+function disruption(
+  g: Graph,
+  now: View,
+  after: View,
+  op: Op,
+  node: string,
+): Change | null {
   const d = g.nodes.get(node)!.desc;
   if (d.kind === "clock") {
     const r0 = now.run(node);
-    const c = { node, kind: "clock" as const, before: now.rate(node), after: after.rate(node) };
+    const c = {
+      node,
+      kind: "clock" as const,
+      before: now.rate(node),
+      after: after.rate(node),
+    };
     if (after.run(node) !== r0) return { ...c, what: "stop" };
     if (r0 === 0) return null;
     if (!nearly(c.before, c.after)) return { ...c, what: "rate" };
     const out = op.contract.output;
-    if ((out === "glitch" || out === "garbage") && g.nodes.get(op.node)!.desc.kind === "clock" && now.below(op.node).indexOf(node) >= 0)
+    if (
+      (out === "glitch" || out === "garbage") &&
+      g.nodes.get(op.node)!.desc.kind === "clock" &&
+      now.below(op.node).indexOf(node) >= 0
+    )
       return { ...c, what: "glitch" };
     return null;
   }
   if (d.kind === "rail") {
     const a = now.rail(node);
     const b = after.rail(node);
-    if (a.on !== b.on) return { node, kind: "rail", what: "off", before: a.value, after: b.value };
+    if (a.on !== b.on)
+      return {
+        node,
+        kind: "rail",
+        what: "off",
+        before: a.value,
+        after: b.value,
+      };
     if (!a.on) return null;
-    if (a.value !== b.value) return { node, kind: "rail", what: "value", before: a.value, after: b.value };
+    if (a.value !== b.value)
+      return {
+        node,
+        kind: "rail",
+        what: "value",
+        before: a.value,
+        after: b.value,
+      };
   }
   return null;
 }
 
 function describeChange(g: Graph, c: Change): string {
   const d = g.nodes.get(c.node)!.desc;
-  const f = (v: number): string => (d.kind === "rail" ? fmtValue(d, v) : fmtHz(v));
-  return c.what === "stop" || c.what === "off" ? `${c.node} ${c.what === "stop" ? "stops" : "goes off"}` : c.what === "glitch" ? `${c.node} glitches` : `${c.node} ${f(c.before)} → ${f(c.after)}`;
+  const f = (v: number): string =>
+    d.kind === "rail" ? fmtValue(d, v) : fmtHz(v);
+  return c.what === "stop" || c.what === "off"
+    ? `${c.node} ${c.what === "stop" ? "stops" : "goes off"}`
+    : c.what === "glitch"
+      ? `${c.node} glitches`
+      : `${c.node} ${f(c.before)} → ${f(c.after)}`;
 }
 
 /** Gates nearest below `n` (from it on) that cut off everybody who can't take a glitch, in view `v`; or why there aren't. */
-function glitchCut(v: View, claims: Claims, n: string, self: boolean): string[] | Reason {
+function glitchCut(
+  v: View,
+  claims: Claims,
+  n: string,
+  self: boolean,
+): string[] | Reason {
   const d = v.desc(n) as ClockDesc;
   if (self && d.gate && !d.gate.voted) return [n];
   for (const c of wantsOn(claims, n))
-    if (!tolerates(c, "glitch")) return { text: `${c.who} uses ${n} itself, can't take a glitch, and it has no gate of its own to stop it` };
+    if (!tolerates(c, "glitch"))
+      return {
+        text: `${c.who} uses ${n} itself, can't take a glitch, and it has no gate of its own to stop it`,
+      };
   const cut: string[] = [];
   for (const ch of v.g.children.get(n) ?? []) {
     if (v.parent(ch) !== n || v.run(ch) === 0) continue;
-    if (usersBelow(v, claims, ch).every((u) => tolerates(u.claim, "glitch"))) continue;
+    if (usersBelow(v, claims, ch).every((u) => tolerates(u.claim, "glitch")))
+      continue;
     const r = glitchCut(v, claims, ch, true);
     if (!Array.isArray(r)) return r;
     cut.push(...r);
@@ -542,7 +787,10 @@ function violations(v: View, x: Ctx): Map<string, string> {
         const r = v.rate(k);
         const bound = Math.max(x.v0.rate(k), x.vF.rate(k));
         if (r > bound * (1 + 1e-12))
-          out.set(`fast:${k}`, `${k} would run at ${fmtHz(r)}, faster than both before (${fmtHz(x.v0.rate(k))}) and after (${fmtHz(x.vF.rate(k))})`);
+          out.set(
+            `fast:${k}`,
+            `${k} would run at ${fmtHz(r)}, faster than both before (${fmtHz(x.v0.rate(k))}) and after (${fmtHz(x.vF.rate(k))})`,
+          );
       }
       if (v.ourOn(k))
         for (const need of needsOf(x.g, x.claims, k)) {
@@ -551,30 +799,61 @@ function violations(v: View, x: Ctx): Map<string, string> {
           const rd = x.g.nodes.get(need.rail)!.desc as RailDesc;
           const rc = v.rail(need.rail);
           if (!rc.on || rc.value < want - 1e-9)
-            out.set(`need:${k}:${need.rail}`, `${k} at ${fmtHz(v.rate(k))} needs ${need.rail} at ${fmtValue(rd, want)}`);
+            out.set(
+              `need:${k}:${need.rail}`,
+              `${k} at ${fmtHz(v.rate(k))} needs ${need.rail} at ${fmtValue(rd, want)}`,
+            );
         }
-      if (x.v0.run(k) === 2 && x.vF.run(k) === 2 && run < 2 && va.run(k) < 2 && wantsOn(x.claims, k).length)
-        out.set(`stop:${k}`, `${k} would stop, and ${names(wantsOn(x.claims, k))} use it`);
+      if (
+        x.v0.run(k) === 2 &&
+        x.vF.run(k) === 2 &&
+        run < 2 &&
+        va.run(k) < 2 &&
+        wantsOn(x.claims, k).length
+      )
+        out.set(
+          `stop:${k}`,
+          `${k} would stop, and ${names(wantsOn(x.claims, k))} use it`,
+        );
     } else if (d.kind === "rail") {
       const c = v.rail(k);
       const lim = railLimit(d, x.claims);
-      if (c.value > lim.value + 1e-9) out.set(`max:${k}`, `${k} would be above ${lim.who}'s limit of ${fmtValue(d, lim.value)}`);
+      if (c.value > lim.value + 1e-9)
+        out.set(
+          `max:${k}`,
+          `${k} would be above ${lim.who}'s limit of ${fmtValue(d, lim.value)}`,
+        );
       if (c.on)
         for (const w of wantsOn(x.claims, k))
-          if (w.want.kind === "rail" && w.want.min !== undefined && c.value < w.want.min - 1e-9)
-            out.set(`min:${k}:${w.who}`, `${k} would be below the ${fmtValue(d, w.want.min)} ${w.who} wants`);
+          if (
+            w.want.kind === "rail" &&
+            w.want.min !== undefined &&
+            c.value < w.want.min - 1e-9
+          )
+            out.set(
+              `min:${k}:${w.who}`,
+              `${k} would be below the ${fmtValue(d, w.want.min)} ${w.who} wants`,
+            );
       if (c.on && d.supply !== undefined) {
         const sc = v.rail(d.supply);
         const sd = x.g.nodes.get(d.supply)!.desc as RailDesc;
         const want = c.value + (d.headroom ?? 0);
-        if (!sc.on || sc.value < want - 1e-9) out.set(`supply:${k}`, `${k} at ${fmtValue(d, c.value)} needs ${d.supply} on at ${fmtValue(sd, want)}`);
+        if (!sc.on || sc.value < want - 1e-9)
+          out.set(
+            `supply:${k}`,
+            `${k} at ${fmtValue(d, c.value)} needs ${d.supply} on at ${fmtValue(sd, want)}`,
+          );
       }
-      if (x.v0.rail(k).on && x.vF.rail(k).on && !c.on) out.set(`stop:${k}`, `${k} would go off between`);
+      if (x.v0.rail(k).on && x.vF.rail(k).on && !c.on)
+        out.set(`stop:${k}`, `${k} would go off between`);
     } else if (d.kind === "domain") {
       const on = v.domainOn(k);
-      if (on && d.parent !== undefined && !v.domainOn(d.parent)) out.set(`parent:${k}`, `${k} needs ${d.parent} on`);
-      if (on && d.supply !== undefined && !v.rail(d.supply).on) out.set(`supply:${k}`, `${k} needs ${d.supply} on`);
-      if (x.v0.domainOn(k) && x.vF.domainOn(k) && !on) out.set(`stop:${k}`, `${k} would go off between`);
+      if (on && d.parent !== undefined && !v.domainOn(d.parent))
+        out.set(`parent:${k}`, `${k} needs ${d.parent} on`);
+      if (on && d.supply !== undefined && !v.rail(d.supply).on)
+        out.set(`supply:${k}`, `${k} needs ${d.supply} on`);
+      if (x.v0.domainOn(k) && x.vF.domainOn(k) && !on)
+        out.set(`stop:${k}`, `${k} would go off between`);
     }
   }
   return out;
@@ -584,7 +863,8 @@ function describe(g: Graph, op: Op, now: View, after: View): string {
   const d = g.nodes.get(op.node)!.desc;
   const n = op.node;
   if (d.kind === "clock") {
-    if ("on" in op.set && Object.keys(op.set).length === 1) return `${n}: ${d.gate?.voted ? "vote " : ""}${op.set.on ? "on" : "off"}`;
+    if ("on" in op.set && Object.keys(op.set).length === 1)
+      return `${n}: ${d.gate?.voted ? "vote " : ""}${op.set.on ? "on" : "off"}`;
     const c = after.clock(n);
     const parts: string[] = [];
     if ("sel" in op.set) parts.push(`from ${after.parent(n) ?? "nothing"}`);
@@ -597,7 +877,8 @@ function describe(g: Graph, op: Op, now: View, after: View): string {
     const a = now.rail(n);
     const b = after.rail(n);
     const parts: string[] = [];
-    if (a.value !== b.value) parts.push(`${fmtValue(d, a.value)} → ${fmtValue(d, b.value)}`);
+    if (a.value !== b.value)
+      parts.push(`${fmtValue(d, a.value)} → ${fmtValue(d, b.value)}`);
     if (a.on !== b.on) parts.push(b.on ? "on" : "off");
     if (a.load !== b.load) parts.push(`load ${a.load} → ${b.load} µA`);
     return `${n}: ${parts.join(", ")}`;
@@ -615,22 +896,29 @@ function applyOp(s: State, op: Op): State {
 /** Whether `op` can be done in `now`: null, or why not. */
 function blocked(x: Ctx, op: Op, now: View, after: View): string | null {
   const d = x.g.nodes.get(op.node)!.desc;
-  for (const r of op.requires) if (now.run(r) !== 2) return `${r} has to run first`;
+  for (const r of op.requires)
+    if (now.run(r) !== 2) return `${r} has to run first`;
   if (d.kind === "clock") {
     const pNow = now.parent(op.node);
     const pAfter = after.parent(op.node);
     const c = op.contract;
-    if (c.inputs === "running" && pAfter !== null && now.run(pAfter) !== 2) return `${pAfter} has to run first`;
+    if (c.inputs === "running" && pAfter !== null && now.run(pAfter) !== 2)
+      return `${pAfter} has to run first`;
     if (c.inputs === "old-and-new") {
-      if (pNow !== null && now.run(pNow) !== 2) return `${pNow} has to run until ${op.node} leaves it`;
-      if (pAfter !== null && now.run(pAfter) !== 2) return `${pAfter} has to run before ${op.node} takes it`;
+      if (pNow !== null && now.run(pNow) !== 2)
+        return `${pNow} has to run until ${op.node} leaves it`;
+      if (pAfter !== null && now.run(pAfter) !== 2)
+        return `${pAfter} has to run before ${op.node} takes it`;
     }
     if (c.inputs === "stopped")
-      for (const p of [pNow, pAfter]) if (p !== null && now.run(p) !== 0) return `${p} has to stop first`;
-    if (c.self === "off" && d.gate && now.clock(op.node).on) return `${op.node} has to be off`;
+      for (const p of [pNow, pAfter])
+        if (p !== null && now.run(p) !== 0) return `${p} has to stop first`;
+    if (c.self === "off" && d.gate && now.clock(op.node).on)
+      return `${op.node} has to be off`;
     if (op.protect)
       for (const u of usersBelow(now, x.claims, op.node))
-        if (!tolerates(u.claim, "glitch")) return `${u.node} has to stop first (${u.claim.who} can't take a glitch)`;
+        if (!tolerates(u.claim, "glitch"))
+          return `${u.node} has to stop first (${u.claim.who} can't take a glitch)`;
   }
   const before = violations(now, x);
   for (const [k, text] of violations(after, x)) if (!before.has(k)) return text;
@@ -638,16 +926,26 @@ function blocked(x: Ctx, op: Op, now: View, after: View): string | null {
 }
 
 /** The plan from the graph as it is to what `wants` (`user`'s, changed) make it. */
-export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Plan | Refusal {
+export function plan(
+  g: Graph,
+  user: User,
+  wants: Map<string, Want | null>,
+): Plan | Refusal {
   const u = user.name;
   for (const [k, w] of wants) {
     const n = g.nodes.get(k);
     if (n === undefined) return refuse(u, [{ text: `there's no ${k}` }]);
     if (w === null) continue;
-    if (n.desc.kind !== w.kind) return refuse(u, [{ text: `${k} is a ${n.desc.kind}, not a ${w.kind}` }]);
-    if (n.faulted !== null) return refuse(u, [{ text: `${k} is out of use: ${n.faulted}` }]);
-    if (n.desc.protected) return refuse(u, [{ text: `${k} is another processor's` }]);
-    if (w.kind === "clock" && w.hz && !(w.hz.min <= w.hz.max)) return refuse(u, [{ text: `${k}: ${fmtHz(w.hz.min)} to ${fmtHz(w.hz.max)} is no range` }]);
+    if (n.desc.kind !== w.kind)
+      return refuse(u, [{ text: `${k} is a ${n.desc.kind}, not a ${w.kind}` }]);
+    if (n.faulted !== null)
+      return refuse(u, [{ text: `${k} is out of use: ${n.faulted}` }]);
+    if (n.desc.protected)
+      return refuse(u, [{ text: `${k} is another processor's` }]);
+    if (w.kind === "clock" && w.hz && !(w.hz.min <= w.hz.max))
+      return refuse(u, [
+        { text: `${k}: ${fmtHz(w.hz.min)} to ${fmtHz(w.hz.max)} is no range` },
+      ]);
   }
   const claims = claimsWith(g, user, wants);
   const s0 = g.state();
@@ -677,7 +975,10 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
     let a = arounds.get(gk);
     if (a === undefined) {
       const gd = g.nodes.get(gk)!.desc as ClockDesc;
-      a = { off: st.add(gk, { on: false }, gd.gate!.off, 4, [why]), on: st.add(gk, { on: true }, gd.gate!.on, 4, [`${gk} runs again`]) };
+      a = {
+        off: st.add(gk, { on: false }, gd.gate!.off, 4, [why]),
+        on: st.add(gk, { on: true }, gd.gate!.on, 4, [`${gk} runs again`]),
+      };
       arounds.set(gk, a);
       x.approved.add(gk);
     }
@@ -697,9 +998,11 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
     if (a.div !== b.div) changed.push("div");
     if (a.m !== b.m || a.n !== b.n) changed.push("m");
     if (a.hz !== b.hz) changed.push("hz");
-    if (n.faulted !== null && (changed.length || a.on !== b.on)) return refuse(u, [{ text: `${k} is out of use: ${n.faulted}` }]);
+    if (n.faulted !== null && (changed.length || a.on !== b.on))
+      return refuse(u, [{ text: `${k} is out of use: ${n.faulted}` }]);
     const config: Op[] = [];
-    const set = (f: keyof ClockConfig): Record<string, number> => (f === "m" ? { m: b.m, n: b.n } : { [f]: b[f] as number });
+    const set = (f: keyof ClockConfig): Record<string, number> =>
+      f === "m" ? { m: b.m, n: b.n } : { [f]: b[f] as number };
     if (changed.length && d.atomic) {
       const all: Record<string, number> = {};
       for (const f of changed) Object.assign(all, set(f));
@@ -707,19 +1010,33 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
     } else
       for (const f of changed) {
         const c =
-          f === "sel" ? (d.sel ?? contract()) : f === "div" ? (d.div?.set ?? contract()) : f === "m" ? (d.frac ?? contract()) : typeof d.hz === "object" ? d.hz.set : contract();
+          f === "sel"
+            ? (d.sel ?? contract())
+            : f === "div"
+              ? (d.div?.set ?? contract())
+              : f === "m"
+                ? (d.frac ?? contract())
+                : typeof d.hz === "object"
+                  ? d.hz.set
+                  : contract();
         config.push(st.add(k, set(f), c, 4));
       }
     let gate: Op | null = null;
     if (d.gate && a.on !== b.on) {
-      gate = st.add(k, { on: b.on }, b.on ? d.gate.on : d.gate.off, b.on ? 5 : 3);
+      gate = st.add(
+        k,
+        { on: b.on },
+        b.on ? d.gate.on : d.gate.off,
+        b.on ? 5 : 3,
+      );
       gateOps.set(k, gate);
       if (b.on) gate.after.push(...config.map((o) => o.id));
       else for (const o of config) o.after.push(gate.id);
     }
     if (gate !== null) {
       const ins = gate.contract.inputs;
-      if (ins === "running" || ins === "old-and-new") helper(v0.parent(k), `${k}'s gate needs its input running`);
+      if (ins === "running" || ins === "old-and-new")
+        helper(v0.parent(k), `${k}'s gate needs its input running`);
     }
     const live = v0.run(k) >= 1 && vF.run(k) >= 1;
     for (const op of config) {
@@ -728,7 +1045,8 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
       const pF = vF.parent(k);
       if (c.inputs === "running") {
         helper(pF, `${k} changes with its input running`);
-        if (!("sel" in op.set)) helper(p0, `${k} changes with its input running`);
+        if (!("sel" in op.set))
+          helper(p0, `${k} changes with its input running`);
       }
       if (c.inputs === "old-and-new") {
         helper(p0, `${k} switches from ${p0} with it running`);
@@ -736,40 +1054,70 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
       }
       if (c.inputs === "stopped")
         for (const p of [p0, pF])
-          if (p !== null && v0.run(p) === 2 && vF.run(p) === 2 && wantsOn(claims, p).length)
-            why.push({ text: `${k} only changes while ${p} is stopped, and ${names(wantsOn(claims, p))} use ${p}` });
+          if (
+            p !== null &&
+            v0.run(p) === 2 &&
+            vF.run(p) === 2 &&
+            wantsOn(claims, p).length
+          )
+            why.push({
+              text: `${k} only changes while ${p} is stopped, and ${names(wantsOn(claims, p))} use ${p}`,
+            });
       if (!live) continue;
       if (c.self === "off") {
         if (!d.gate || d.gate.voted) {
-          why.push({ text: `${k} has to be off to change, and nothing of ours turns it off` });
+          why.push({
+            text: `${k} has to be off to change, and nothing of ours turns it off`,
+          });
           continue;
         }
-        const cant = usersBelow(v0, claims, k).filter((x) => !tolerates(x.claim, "stop"));
+        const cant = usersBelow(v0, claims, k).filter(
+          (x) => !tolerates(x.claim, "stop"),
+        );
         if (cant.length) {
-          why.push({ text: `${k} has to stop to change, and ${names(cant.map((x) => x.claim))} can't take that` });
+          why.push({
+            text: `${k} has to stop to change, and ${names(cant.map((x) => x.claim))} can't take that`,
+          });
           continue;
         }
         around(k, op, `${k} is off while it changes`);
       }
       if (c.output === "stop") {
-        const cant = usersBelow(v0, claims, k).filter((x) => !tolerates(x.claim, "stop"));
-        if (cant.length) why.push({ text: `${k} stops while it changes, and ${names(cant.map((x) => x.claim))} can't take that` });
+        const cant = usersBelow(v0, claims, k).filter(
+          (x) => !tolerates(x.claim, "stop"),
+        );
+        if (cant.length)
+          why.push({
+            text: `${k} stops while it changes, and ${names(cant.map((x) => x.claim))} can't take that`,
+          });
       }
       if (c.output === "glitch" || c.output === "garbage") {
-        if (usersBelow(v0, claims, k).every((x) => tolerates(x.claim, "glitch"))) continue;
+        if (
+          usersBelow(v0, claims, k).every((x) => tolerates(x.claim, "glitch"))
+        )
+          continue;
         op.protect = true;
         const cut = glitchCut(v0, claims, k, c.self !== "off");
         if (!Array.isArray(cut)) {
-          why.push({ text: `${k} ${c.output === "glitch" ? "glitches" : "puts out garbage"} while it changes`, because: [cut] });
+          why.push({
+            text: `${k} ${c.output === "glitch" ? "glitches" : "puts out garbage"} while it changes`,
+            because: [cut],
+          });
           continue;
         }
         for (const gk of cut) {
           if (gk === k && c.self === "off") continue;
-          const cant = usersBelow(v0, claims, gk).filter((x) => !tolerates(x.claim, "stop"));
+          const cant = usersBelow(v0, claims, gk).filter(
+            (x) => !tolerates(x.claim, "stop"),
+          );
           if (cant.length) {
             why.push({
               text: `${k} ${c.output === "glitch" ? "glitches" : "puts out garbage"} while it changes, and stopping ${gk} for that can't be done`,
-              because: [{ text: `${names(cant.map((x) => x.claim))} can't take a stop` }],
+              because: [
+                {
+                  text: `${names(cant.map((x) => x.claim))} can't take a stop`,
+                },
+              ],
             });
             continue;
           }
@@ -795,11 +1143,17 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
     if (transient.has(c)) return;
     transient.add(c);
     const d = g.nodes.get(c)!.desc as ClockDesc;
-    if (d.domain !== undefined && !vF.domainOn(d.domain) && !v0.domainOn(d.domain))
+    if (
+      d.domain !== undefined &&
+      !vF.domainOn(d.domain) &&
+      !v0.domainOn(d.domain)
+    )
       why.push({ text: `${reason}, and ${c}'s domain ${d.domain} isn't on` });
     if (d.gate && !v0.clock(c).on && !vF.clock(c).on && !d.protected) {
       const on = st.add(c, { on: true }, d.gate.on, 5, [reason]);
-      const off = st.add(c, { on: false }, d.gate.off, 3, [`${c} isn't needed any more`]);
+      const off = st.add(c, { on: false }, d.gate.off, 3, [
+        `${c} isn't needed any more`,
+      ]);
       off.after.push(on.id);
     }
     const p = vF.parent(c) ?? v0.parent(c);
@@ -810,11 +1164,13 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
   for (const op of st.ops) {
     const d = g.nodes.get(op.node)!.desc;
     const ins = op.contract.inputs;
-    if (d.kind !== "clock" || (ins !== "running" && ins !== "old-and-new")) continue;
+    if (d.kind !== "clock" || (ins !== "running" && ins !== "old-and-new"))
+      continue;
     const p0 = v0.parent(op.node);
     const pF = vF.parent(op.node);
     const ps = ins === "running" && "sel" in op.set ? [pF] : [p0, pF];
-    for (const p of ps) if (p !== null && op.requires.indexOf(p) < 0) op.requires.push(p);
+    for (const p of ps)
+      if (p !== null && op.requires.indexOf(p) < 0) op.requires.push(p);
   }
 
   // Domains and resets.
@@ -824,8 +1180,14 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
       const a = (s0.get(d.name) as DomainConfig).on;
       const b = (sF.get(d.name) as DomainConfig).on;
       if (a === b) continue;
-      if (n.faulted !== null) return refuse(u, [{ text: `${d.name} is out of use: ${n.faulted}` }]);
-      const op = st.add(d.name, { on: b }, contract({ us: d.us ?? 0 }), b ? 0 : 8);
+      if (n.faulted !== null)
+        return refuse(u, [{ text: `${d.name} is out of use: ${n.faulted}` }]);
+      const op = st.add(
+        d.name,
+        { on: b },
+        contract({ us: d.us ?? 0 }),
+        b ? 0 : 8,
+      );
       for (const c of d.during ?? []) {
         keep(c, `${d.name} needs ${c} running to go ${b ? "on" : "off"}`);
         op.requires.push(c);
@@ -835,8 +1197,14 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
       const a = (s0.get(d.name) as ResetConfig).asserted;
       const b = (sF.get(d.name) as ResetConfig).asserted;
       if (a === b) continue;
-      if (n.faulted !== null) return refuse(u, [{ text: `${d.name} is out of use: ${n.faulted}` }]);
-      const op = st.add(d.name, { asserted: b }, contract({ us: d.us ?? 0 }), b ? 2 : 6);
+      if (n.faulted !== null)
+        return refuse(u, [{ text: `${d.name} is out of use: ${n.faulted}` }]);
+      const op = st.add(
+        d.name,
+        { asserted: b },
+        contract({ us: d.us ?? 0 }),
+        b ? 2 : 6,
+      );
       for (const c of d.during ?? []) {
         keep(c, `${d.name} needs ${c} running to take`);
         op.requires.push(c);
@@ -866,20 +1234,31 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
     for (const v of [vT0, vTF])
       for (const c of g.nodes.values())
         if (c.desc.kind === "clock" && v.ourOn(c.name))
-          for (const nd of needsOf(g, claims, c.name)) if (nd.rail === k) peakNeed = Math.max(peakNeed, needAt(nd, v.rate(c.name)));
+          for (const nd of needsOf(g, claims, c.name))
+            if (nd.rail === k)
+              peakNeed = Math.max(peakNeed, needAt(nd, v.rate(c.name)));
     if (peakNeed > b.value && !b.on && !a.on) {
-      why.push({ text: `${k} would have to come on for a while, and only what's wanted is turned on` });
+      why.push({
+        text: `${k} would have to come on for a while, and only what's wanted is turned on`,
+      });
       continue;
     }
     const lim = railLimit(d, claims);
-    const peak = peakNeed > b.value ? quantize(d.values, peakNeed, lim.value) : b.value;
+    const peak =
+      peakNeed > b.value ? quantize(d.values, peakNeed, lim.value) : b.value;
     if (peak === null) {
-      why.push({ text: `${k} would have to go to ${fmtValue(d, peakNeed)} for a while, above ${lim.who}'s limit of ${fmtValue(d, lim.value)}` });
+      why.push({
+        text: `${k} would have to go to ${fmtValue(d, peakNeed)} for a while, above ${lim.who}'s limit of ${fmtValue(d, lim.value)}`,
+      });
       continue;
     }
-    if (n.faulted !== null && (a.on !== b.on || a.value !== b.value || a.load !== b.load))
+    if (
+      n.faulted !== null &&
+      (a.on !== b.on || a.value !== b.value || a.load !== b.load)
+    )
       return refuse(u, [{ text: `${k} is out of use: ${n.faulted}` }]);
-    const ramp = (from: number, to: number): number => (d.ramp ? Math.abs(to - from) / d.ramp : 0);
+    const ramp = (from: number, to: number): number =>
+      d.ramp ? Math.abs(to - from) / d.ramp : 0;
     // Whom a rail goes up for: what needs most of it.
     const whom = (vs: View[]): string[] => {
       let best = -Infinity;
@@ -889,32 +1268,75 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
           if (c.desc.kind === "clock" && v.ourOn(c.name))
             for (const nd of needsOf(g, claims, c.name)) {
               const x = needAt(nd, v.rate(c.name));
-              if (nd.rail === k && x > best) [best, text] = [x, `for ${c.name} at ${fmtHz(v.rate(c.name))}`];
+              if (nd.rail === k && x > best)
+                [best, text] = [x, `for ${c.name} at ${fmtHz(v.rate(c.name))}`];
             }
         for (const ch of g.supplied.get(k) ?? []) {
           const cd = g.nodes.get(ch)!.desc as RailDesc;
           const x = v.rail(ch).value + (cd.headroom ?? 0);
-          if (v.rail(ch).on && x > best) [best, text] = [x, `for ${ch} at ${fmtValue(cd, v.rail(ch).value)}`];
+          if (v.rail(ch).on && x > best)
+            [best, text] = [
+              x,
+              `for ${ch} at ${fmtValue(cd, v.rail(ch).value)}`,
+            ];
         }
-        for (const c of wantsOn(claims, k)) if (c.want.kind === "rail" && (c.want.min ?? -Infinity) > best) [best, text] = [c.want.min!, `for ${c.who}`];
+        for (const c of wantsOn(claims, k))
+          if (c.want.kind === "rail" && (c.want.min ?? -Infinity) > best)
+            [best, text] = [c.want.min!, `for ${c.who}`];
       }
       return text ? [text] : [];
     };
     const values: Op[] = [];
     if (peak > a.value && peak > b.value) {
-      const up = st.add(k, { value: peak }, contract(), 1, [...whom([vT0, vTF]), `for a while: only while that's so`], ramp(a.value, peak));
-      const down = st.add(k, { value: b.value }, contract(), 7, [], ramp(peak, b.value));
+      const up = st.add(
+        k,
+        { value: peak },
+        contract(),
+        1,
+        [...whom([vT0, vTF]), `for a while: only while that's so`],
+        ramp(a.value, peak),
+      );
+      const down = st.add(
+        k,
+        { value: b.value },
+        contract(),
+        7,
+        [],
+        ramp(peak, b.value),
+      );
       down.after.push(up.id);
       values.push(up, down);
     } else if (a.value !== b.value) {
       // Down late, unless it's above a limit now: then as soon as it can.
       const prio = b.value > a.value || a.value > lim.value ? 0 : 7;
-      const why = b.value > a.value ? whom([vF]) : a.value > lim.value ? [`down to ${lim.who}'s limit`] : [];
-      values.push(st.add(k, { value: b.value }, contract(), prio, why, ramp(a.value, b.value)));
+      const why =
+        b.value > a.value
+          ? whom([vF])
+          : a.value > lim.value
+            ? [`down to ${lim.who}'s limit`]
+            : [];
+      values.push(
+        st.add(
+          k,
+          { value: b.value },
+          contract(),
+          prio,
+          why,
+          ramp(a.value, b.value),
+        ),
+      );
     }
-    if (a.load !== b.load) st.add(k, { load: b.load }, contract(), b.load > a.load ? 0 : 9);
+    if (a.load !== b.load)
+      st.add(k, { load: b.load }, contract(), b.load > a.load ? 0 : 9);
     if (a.on !== b.on) {
-      const op = st.add(k, { on: b.on }, contract(), b.on ? 0 : 8, [], b.on ? (d.enableUs ?? 0) : 0);
+      const op = st.add(
+        k,
+        { on: b.on },
+        contract(),
+        b.on ? 0 : 8,
+        [],
+        b.on ? (d.enableUs ?? 0) : 0,
+      );
       if (b.on) op.after.push(...values.map((o) => o.id));
       else for (const o of values) o.after.push(op.id);
     }
@@ -927,9 +1349,22 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
   for (const q of st.ops) {
     const chain = new Set<string>();
     for (const r of q.requires)
-      for (const v of [v0, vF]) for (let c: string | null = r; c !== null && !chain.has(c); c = v.parent(c)) chain.add(c);
+      for (const v of [v0, vF])
+        for (
+          let c: string | null = r;
+          c !== null && !chain.has(c);
+          c = v.parent(c)
+        )
+          chain.add(c);
     for (const o of st.ops)
-      if (o !== q && chain.has(o.node) && o.set.on === false && !arounds.has(o.node) && q.after.indexOf(o.id) < 0) o.after.push(q.id);
+      if (
+        o !== q &&
+        chain.has(o.node) &&
+        o.set.on === false &&
+        !arounds.has(o.node) &&
+        q.after.indexOf(o.id) < 0
+      )
+        o.after.push(q.id);
   }
 
   // Take them.
@@ -959,13 +1394,23 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
       return refuse(u, [
         {
           text: `there's no safe order for what's left`,
-          because: pending.map((op) => ({ text: `${describe(g, op, now, new View(g, applyOp(s, op)))}: ${reasons.get(op) ?? "waits for another step"}` })),
+          because: pending.map((op) => ({
+            text: `${describe(g, op, now, new View(g, applyOp(s, op)))}: ${reasons.get(op) ?? "waits for another step"}`,
+          })),
         },
       ]);
     for (const [op, r] of reasons) if (op.waited === null) op.waited = r;
     const why = [...took.why];
     if (took.waited !== null) why.push(`after: ${took.waited}`);
-    sets.push({ kind: "set", node: took.node, from: s.get(took.node)!, to: tookAfter.s.get(took.node)!, what: describe(g, took, now, tookAfter), why, us: took.us });
+    sets.push({
+      kind: "set",
+      node: took.node,
+      from: s.get(took.node)!,
+      to: tookAfter.s.get(took.node)!,
+      what: describe(g, took, now, tookAfter),
+      why,
+      us: took.us,
+    });
     taken.push(took);
     views.push(tookAfter);
     s = tookAfter.s;
@@ -975,7 +1420,13 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
   // Whatever's left over from steps that went there and back.
   const end = new View(g, s);
   const left = violations(end, x);
-  if (left.size) return refuse(u, [{ text: `it would end unsafe`, because: [...left.values()].map((text) => ({ text })) }]);
+  if (left.size)
+    return refuse(u, [
+      {
+        text: `it would end unsafe`,
+        because: [...left.values()].map((text) => ({ text })),
+      },
+    ]);
 
   // Users that can be quiesced (as they say now), around the steps that
   // change what they use (what they had on and keep on): asked before the
@@ -983,45 +1434,86 @@ export function plan(g: Graph, user: User, wants: Map<string, Want | null>): Pla
   const users = new Map<string, User>();
   for (const v of g.users) users.set(v.name, v);
   users.set(user.name, user);
-  type Window = { user: User; first: number; last: number; changes: Map<string, Change> };
+  type Window = {
+    user: User;
+    first: number;
+    last: number;
+    changes: Map<string, Change>;
+  };
   const windows = new Map<string, Window>();
   const had = claimsWith(g, user, new Map());
   for (const [node, cs] of claims)
     for (const c of cs) {
       const w = c.want;
-      if ((w.kind !== "clock" && w.kind !== "rail") || !w.quiesce || !w.on) continue;
+      if ((w.kind !== "clock" && w.kind !== "rail") || !w.quiesce || !w.on)
+        continue;
       const who = users.get(c.who);
-      if (who === undefined || !wantsOn(had, node).some((k) => k.who === c.who)) continue;
+      if (who === undefined || !wantsOn(had, node).some((k) => k.who === c.who))
+        continue;
       for (let i = 0; i < taken.length; i++) {
         const ch = disruption(g, views[i], views[i + 1], taken[i], node);
         if (ch === null) continue;
         let win = windows.get(c.who);
-        if (win === undefined) windows.set(c.who, (win = { user: who, first: i, last: i, changes: new Map() }));
+        if (win === undefined)
+          windows.set(
+            c.who,
+            (win = { user: who, first: i, last: i, changes: new Map() }),
+          );
         win.first = Math.min(win.first, i);
         win.last = Math.max(win.last, i);
         const had = win.changes.get(node);
-        win.changes.set(node, had === undefined ? ch : { ...had, what: SEVERITY.indexOf(ch.what) > SEVERITY.indexOf(had.what) ? ch.what : had.what, after: ch.after });
+        win.changes.set(
+          node,
+          had === undefined
+            ? ch
+            : {
+                ...had,
+                what:
+                  SEVERITY.indexOf(ch.what) > SEVERITY.indexOf(had.what)
+                    ? ch.what
+                    : had.what,
+                after: ch.after,
+              },
+        );
       }
     }
   const steps: Step[] = [];
   const notice = (kind: "quiesce" | "resume", win: Window): Step => {
     const changes = [...win.changes.values()];
     const what = `${win.user.name}: ${kind}`;
-    return { kind, user: win.user, changes, what, why: kind === "quiesce" ? changes.map((c) => describeChange(g, c)) : [], us: 0 };
+    return {
+      kind,
+      user: win.user,
+      changes,
+      what,
+      why: kind === "quiesce" ? changes.map((c) => describeChange(g, c)) : [],
+      us: 0,
+    };
   };
   for (let i = 0; i < sets.length; i++) {
-    for (const win of windows.values()) if (win.first === i) steps.push(notice("quiesce", win));
+    for (const win of windows.values())
+      if (win.first === i) steps.push(notice("quiesce", win));
     steps.push(sets[i]);
-    for (const win of windows.values()) if (win.last === i) steps.push(notice("resume", win));
+    for (const win of windows.values())
+      if (win.last === i) steps.push(notice("resume", win));
   }
-  return { ok: true, user, wants, generation: g.generation, steps, us: steps.reduce((t, p) => t + p.us, 0) };
+  return {
+    ok: true,
+    user,
+    wants,
+    generation: g.generation,
+    steps,
+    us: steps.reduce((t, p) => t + p.us, 0),
+  };
 }
 
 /** A plan or a refusal, as text. */
 export function explain(p: Plan | Refusal): string {
   const lines: string[] = [];
   if (p.ok) {
-    lines.push(`${p.user.name}: ${p.steps.length === 0 ? "nothing to do" : `${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, about ${Math.round(p.us)} µs`}`);
+    lines.push(
+      `${p.user.name}: ${p.steps.length === 0 ? "nothing to do" : `${p.steps.length} step${p.steps.length === 1 ? "" : "s"}, about ${Math.round(p.us)} µs`}`,
+    );
     p.steps.forEach((s, i) => {
       lines.push(`  ${i + 1}. ${s.what}`);
       for (const w of s.why) lines.push(`       ${w}`);

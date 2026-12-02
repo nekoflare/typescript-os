@@ -24,7 +24,16 @@
 import { print } from "jsos:intrinsics";
 import type { Driver, DriverInstance } from "@/hw/device";
 import { sleep } from "@/hw/wait";
-import { RECIPIENT_DEVICE, REQ_CLEAR_FEATURE, REQ_GET_DESCRIPTOR, REQ_GET_STATUS, REQ_SET_FEATURE, TYPE_CLASS, TYPE_STANDARD, usbAddHub } from "./core";
+import {
+  RECIPIENT_DEVICE,
+  REQ_CLEAR_FEATURE,
+  REQ_GET_DESCRIPTOR,
+  REQ_GET_STATUS,
+  REQ_SET_FEATURE,
+  TYPE_CLASS,
+  TYPE_STANDARD,
+  usbAddHub,
+} from "./core";
 import type { HubHandle, HubPorts, UsbDevice } from "./core";
 import type { Interface } from "./descriptors";
 import { UsbError, XFER_INTERRUPT } from "./hcd";
@@ -113,14 +122,25 @@ class UsbHub implements HubPorts {
   }
 
   portProtocol(): string {
-    return this.superSpeed ? "USB 3.0" : this.usb.speed === "high" ? "USB 2.0" : "USB 1.1";
+    return this.superSpeed
+      ? "USB 3.0"
+      : this.usb.speed === "high"
+        ? "USB 2.0"
+        : "USB 1.1";
   }
 
   /** Reads the hub descriptor, powers the ports and hands them to the core; settles when they're scanned. */
   async start(): Promise<void> {
     const usb = this.usb;
-    const d = await usb.controlIn(TYPE_CLASS | RECIPIENT_DEVICE, REQ_GET_DESCRIPTOR, (this.superSpeed ? DESC_SS_HUB : DESC_HUB) << 8, 0, this.superSpeed ? 12 : 71);
-    if (d.length < 7) throw new Error(`its hub descriptor is ${d.length} bytes`);
+    const d = await usb.controlIn(
+      TYPE_CLASS | RECIPIENT_DEVICE,
+      REQ_GET_DESCRIPTOR,
+      (this.superSpeed ? DESC_SS_HUB : DESC_HUB) << 8,
+      0,
+      this.superSpeed ? 12 : 71,
+    );
+    if (d.length < 7)
+      throw new Error(`its hub descriptor is ${d.length} bytes`);
     this.ports = d[2];
     for (let p = 0; p <= this.ports; p++) {
       this.connectChanges.push(0);
@@ -130,63 +150,117 @@ class UsbHub implements HubPorts {
     this.powerGood = Math.max(d[5] * 2, 100); // ms
     // Self-powered: its GET_STATUS says (else its configuration).
     try {
-      const st = await usb.controlIn(TYPE_STANDARD | RECIPIENT_DEVICE, REQ_GET_STATUS, 0, 0, 2);
+      const st = await usb.controlIn(
+        TYPE_STANDARD | RECIPIENT_DEVICE,
+        REQ_GET_STATUS,
+        0,
+        0,
+        2,
+      );
       this.selfPowered = (st[0] & 1) !== 0;
     } catch {
       this.selfPowered = ((usb.configuration?.attributes ?? 0) & 0x40) !== 0;
     }
     // A SuperSpeed hub learns its depth (tier - 1): which nibble of the route string is its.
-    if (this.superSpeed) await usb.controlOut(TYPE_CLASS | RECIPIENT_DEVICE, REQ_SET_HUB_DEPTH, usb.route.hubPorts.length, 0);
+    if (this.superSpeed)
+      await usb.controlOut(
+        TYPE_CLASS | RECIPIENT_DEVICE,
+        REQ_SET_HUB_DEPTH,
+        usb.route.hubPorts.length,
+        0,
+      );
     // A high speed hub with a TT per port has it in an alternate setting of its own.
     let multiTT = false;
-    if (usb.speed === "high" && usb.descriptor?.protocol === PROTOCOL_MULTI_TT) {
-      const alt = usb.configuration?.interfaces.find((i) => i.number === this.iface.number && i.protocol === PROTOCOL_MULTI_TT);
+    if (
+      usb.speed === "high" &&
+      usb.descriptor?.protocol === PROTOCOL_MULTI_TT
+    ) {
+      const alt = usb.configuration?.interfaces.find(
+        (i) =>
+          i.number === this.iface.number && i.protocol === PROTOCOL_MULTI_TT,
+      );
       if (alt !== undefined) {
         try {
           this.iface = await usb.setInterface(alt.number, alt.alternate);
           multiTT = true;
         } catch (e) {
-          print(`hub ${usb.name}: its TT per port: ${e instanceof Error ? e.message : String(e)}; one TT`);
+          print(
+            `hub ${usb.name}: its TT per port: ${e instanceof Error ? e.message : String(e)}; one TT`,
+          );
         }
       }
     }
-    const ep = this.iface.endpoints.find((e) => e.type === XFER_INTERRUPT && (e.address & 0x80) !== 0);
+    const ep = this.iface.endpoints.find(
+      (e) => e.type === XFER_INTERRUPT && (e.address & 0x80) !== 0,
+    );
     if (ep === undefined) throw new Error("no status change endpoint");
     this.endpoint = ep.address;
-    await usb.setHub({ ports: this.ports, multiTT, thinkTime: (this.characteristics >> 5) & 3 });
-    for (let p = 1; p <= this.ports; p++) await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_POWER, p);
+    await usb.setHub({
+      ports: this.ports,
+      multiTT,
+      thinkTime: (this.characteristics >> 5) & 3,
+    });
+    for (let p = 1; p <= this.ports; p++)
+      await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_POWER, p);
     await sleep(this.powerGood);
     print(`hub ${usb.name}: ${this.describe()}`);
     const handle = usbAddHub(usb, this);
     this.handle = handle;
     void this.watch().catch((e: unknown) => {
-      if (!this.stopped) print(`hub ${usb.name}: its status change endpoint stopped: ${e instanceof Error ? e.message : String(e)}`);
+      if (!this.stopped)
+        print(
+          `hub ${usb.name}: its status change endpoint stopped: ${e instanceof Error ? e.message : String(e)}`,
+        );
     });
     await handle.scanned;
   }
 
-  private portFeature(request: number, feature: number, port: number, selector = 0): Promise<void> {
-    return this.usb.controlOut(TYPE_CLASS | RECIPIENT_OTHER, request, feature, port | (selector << 8));
+  private portFeature(
+    request: number,
+    feature: number,
+    port: number,
+    selector = 0,
+  ): Promise<void> {
+    return this.usb.controlOut(
+      TYPE_CLASS | RECIPIENT_OTHER,
+      request,
+      feature,
+      port | (selector << 8),
+    );
   }
 
   /** GET_STATUS of port `port`: [wPortStatus, wPortChange]. */
   private async status(port: number): Promise<[number, number]> {
-    const b = await this.usb.controlIn(TYPE_CLASS | RECIPIENT_OTHER, REQ_GET_STATUS, 0, port, 4);
-    if (b.length < 4) throw new Error(`port ${port}'s status came as ${b.length} bytes`);
+    const b = await this.usb.controlIn(
+      TYPE_CLASS | RECIPIENT_OTHER,
+      REQ_GET_STATUS,
+      0,
+      port,
+      4,
+    );
+    if (b.length < 4)
+      throw new Error(`port ${port}'s status came as ${b.length} bytes`);
     return [b[0] | (b[1] << 8), b[2] | (b[3] << 8)];
   }
 
   /** Clears the change bits in `change`, and sees to what they mean. */
-  private async acknowledge(port: number, status: number, change: number): Promise<void> {
+  private async acknowledge(
+    port: number,
+    status: number,
+    change: number,
+  ): Promise<void> {
     if (change & C_PORT_CONNECTION) this.connectChanges[port]++;
     for (let bit = 0; bit < CHANGE_FEATURES.length; bit++) {
       // (Bit 2 is C_PORT_SUSPEND on a USB 2 hub, nothing on a SuperSpeed one.)
-      if ((change & (1 << bit)) === 0 || (bit === 2 && this.superSpeed)) continue;
+      if ((change & (1 << bit)) === 0 || (bit === 2 && this.superSpeed))
+        continue;
       await this.portFeature(REQ_CLEAR_FEATURE, CHANGE_FEATURES[bit], port);
     }
     if (change & C_PORT_OVER_CURRENT) {
       const now = (status & PORT_OVER_CURRENT) !== 0;
-      print(`hub ${this.usb.name}: port ${port}: ${now ? "over-current" : "over-current gone"}`);
+      print(
+        `hub ${this.usb.name}: port ${port}: ${now ? "over-current" : "over-current gone"}`,
+      );
       if (!now && !this.powered(status)) void this.repower(port);
     }
   }
@@ -203,7 +277,10 @@ class UsbHub implements HubPorts {
       await sleep(this.powerGood);
       this.handle?.changed(port);
     } catch (e) {
-      if (!this.stopped) print(`hub ${this.usb.name}: port ${port}: powering it again: ${e instanceof Error ? e.message : String(e)}`);
+      if (!this.stopped)
+        print(
+          `hub ${this.usb.name}: port ${port}: powering it again: ${e instanceof Error ? e.message : String(e)}`,
+        );
     }
   }
 
@@ -213,7 +290,11 @@ class UsbHub implements HubPorts {
 
   private speed(status: number): UsbSpeed {
     if (this.superSpeed) return "super";
-    return status & PORT_LOW_SPEED ? "low" : status & PORT_HIGH_SPEED ? "high" : "full";
+    return status & PORT_LOW_SPEED
+      ? "low"
+      : status & PORT_HIGH_SPEED
+        ? "high"
+        : "full";
   }
 
   private suspendedIn(status: number): boolean {
@@ -244,35 +325,62 @@ class UsbHub implements HubPorts {
     let [st] = await this.status(port);
     if ((st & PORT_CONNECTION) === 0) return null;
     // A SuperSpeed link that's stuck gets a warm reset; one that doesn't come up after a hot reset, too.
-    const stuck = (s: number): boolean => this.superSpeed && (this.linkState(s) === LINK_INACTIVE || this.linkState(s) === LINK_COMPLIANCE);
+    const stuck = (s: number): boolean =>
+      this.superSpeed &&
+      (this.linkState(s) === LINK_INACTIVE ||
+        this.linkState(s) === LINK_COMPLIANCE);
     let warm = stuck(st);
     for (let attempt = 0; attempt < 2; attempt++) {
-      await this.portFeature(REQ_SET_FEATURE, warm ? FEATURE_BH_PORT_RESET : FEATURE_PORT_RESET, port);
+      await this.portFeature(
+        REQ_SET_FEATURE,
+        warm ? FEATURE_BH_PORT_RESET : FEATURE_PORT_RESET,
+        port,
+      );
       for (let waited = 0; waited < RESET_TIMEOUT; waited += 10) {
         await sleep(10);
         const [now, change] = await this.status(port);
         st = now;
         if ((now & PORT_CONNECTION) === 0) return null;
-        const done = (now & PORT_RESET) === 0 && (!warm || (change & C_BH_PORT_RESET) !== 0 || (change & C_PORT_RESET) !== 0);
+        const done =
+          (now & PORT_RESET) === 0 &&
+          (!warm ||
+            (change & C_BH_PORT_RESET) !== 0 ||
+            (change & C_PORT_RESET) !== 0);
         if (done && (now & PORT_ENABLE) !== 0) {
-          await this.acknowledge(port, now, change & (C_PORT_RESET | C_BH_PORT_RESET | (1 << 1)));
+          await this.acknowledge(
+            port,
+            now,
+            change & (C_PORT_RESET | C_BH_PORT_RESET | (1 << 1)),
+          );
           return this.speed(now);
         }
       }
       if (!this.superSpeed || warm) break;
-      print(`hub ${this.usb.name}: port ${port}: ${stuck(st) ? "link stuck" : "no link"} after a reset: a warm reset`);
+      print(
+        `hub ${this.usb.name}: port ${port}: ${stuck(st) ? "link stuck" : "no link"} after a reset: a warm reset`,
+      );
       warm = true;
     }
     return null;
   }
 
   async disablePort(port: number): Promise<void> {
-    if (this.superSpeed) await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_LINK_STATE, port, LINK_DISABLED);
+    if (this.superSpeed)
+      await this.portFeature(
+        REQ_SET_FEATURE,
+        FEATURE_PORT_LINK_STATE,
+        port,
+        LINK_DISABLED,
+      );
     else await this.portFeature(REQ_CLEAR_FEATURE, FEATURE_PORT_ENABLE, port);
   }
 
   /** Waits for the port's status to be as `ok` says: whether it came to that within `ms`. */
-  private async waitStatus(port: number, ms: number, ok: (status: number) => boolean): Promise<boolean> {
+  private async waitStatus(
+    port: number,
+    ms: number,
+    ok: (status: number) => boolean,
+  ): Promise<boolean> {
     for (let waited = 0; waited <= ms; waited += 5) {
       const [st] = await this.status(port);
       if (ok(st)) return true;
@@ -282,16 +390,36 @@ class UsbHub implements HubPorts {
   }
 
   async suspendPort(port: number): Promise<void> {
-    if (this.superSpeed) await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_LINK_STATE, port, LINK_U3);
+    if (this.superSpeed)
+      await this.portFeature(
+        REQ_SET_FEATURE,
+        FEATURE_PORT_LINK_STATE,
+        port,
+        LINK_U3,
+      );
     else await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_SUSPEND, port);
-    if (!(await this.waitStatus(port, 50, (s) => this.suspendedIn(s)))) throw new UsbError("error", `port ${port} of hub ${this.usb.name} didn't suspend`);
+    if (!(await this.waitStatus(port, 50, (s) => this.suspendedIn(s))))
+      throw new UsbError(
+        "error",
+        `port ${port} of hub ${this.usb.name} didn't suspend`,
+      );
   }
 
   async resumePort(port: number): Promise<void> {
     // A USB 2 hub drives resume signalling itself for 20 ms, then the port runs again.
-    if (this.superSpeed) await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_LINK_STATE, port, LINK_U0);
+    if (this.superSpeed)
+      await this.portFeature(
+        REQ_SET_FEATURE,
+        FEATURE_PORT_LINK_STATE,
+        port,
+        LINK_U0,
+      );
     else await this.portFeature(REQ_CLEAR_FEATURE, FEATURE_PORT_SUSPEND, port);
-    if (!(await this.waitStatus(port, 100, (s) => !this.suspendedIn(s)))) throw new UsbError("error", `port ${port} of hub ${this.usb.name} didn't resume`);
+    if (!(await this.waitStatus(port, 100, (s) => !this.suspendedIn(s))))
+      throw new UsbError(
+        "error",
+        `port ${port} of hub ${this.usb.name} didn't resume`,
+      );
     await sleep(10); // TRSMRCY
   }
 
@@ -301,8 +429,18 @@ class UsbHub implements HubPorts {
   }
 
   async indicate(port: number, how: "error" | "auto"): Promise<void> {
-    if (this.superSpeed || (this.characteristics & CHAR_INDICATORS) === 0 || this.stopped) return;
-    await this.portFeature(REQ_SET_FEATURE, FEATURE_PORT_INDICATOR, port, how === "error" ? INDICATOR_AMBER : INDICATOR_AUTO);
+    if (
+      this.superSpeed ||
+      (this.characteristics & CHAR_INDICATORS) === 0 ||
+      this.stopped
+    )
+      return;
+    await this.portFeature(
+      REQ_SET_FEATURE,
+      FEATURE_PORT_INDICATOR,
+      port,
+      how === "error" ? INDICATOR_AMBER : INDICATOR_AUTO,
+    );
   }
 
   /** The status change endpoint: which ports changed, as they do. */
@@ -322,14 +460,33 @@ class UsbHub implements HubPorts {
 
   /** The hub's own status changed: local power or over-current (every port is powered again once it's over). */
   private async hubChange(): Promise<void> {
-    const b = await this.usb.controlIn(TYPE_CLASS | RECIPIENT_DEVICE, REQ_GET_STATUS, 0, 0, 4);
+    const b = await this.usb.controlIn(
+      TYPE_CLASS | RECIPIENT_DEVICE,
+      REQ_GET_STATUS,
+      0,
+      0,
+      4,
+    );
     const status = (b[0] ?? 0) | ((b[1] ?? 0) << 8);
     const change = (b[2] ?? 0) | ((b[3] ?? 0) << 8);
-    if (change & 1) await this.usb.controlOut(TYPE_CLASS | RECIPIENT_DEVICE, REQ_CLEAR_FEATURE, FEATURE_C_HUB_LOCAL_POWER, 0);
+    if (change & 1)
+      await this.usb.controlOut(
+        TYPE_CLASS | RECIPIENT_DEVICE,
+        REQ_CLEAR_FEATURE,
+        FEATURE_C_HUB_LOCAL_POWER,
+        0,
+      );
     if (change & 2) {
       const now = (status & 2) !== 0;
-      print(`hub ${this.usb.name}: ${now ? "over-current" : "over-current gone"}`);
-      await this.usb.controlOut(TYPE_CLASS | RECIPIENT_DEVICE, REQ_CLEAR_FEATURE, FEATURE_C_HUB_OVER_CURRENT, 0);
+      print(
+        `hub ${this.usb.name}: ${now ? "over-current" : "over-current gone"}`,
+      );
+      await this.usb.controlOut(
+        TYPE_CLASS | RECIPIENT_DEVICE,
+        REQ_CLEAR_FEATURE,
+        FEATURE_C_HUB_OVER_CURRENT,
+        0,
+      );
       if (!now) for (let p = 1; p <= this.ports; p++) void this.repower(p);
     }
   }

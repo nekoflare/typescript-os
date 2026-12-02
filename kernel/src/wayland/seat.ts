@@ -7,8 +7,19 @@ import type { OpenFile } from "@/posix/vfs";
 import { REPEAT_DELAY, REPEAT_EVERY, US } from "@/keyboard";
 import type { Layout } from "@/keyboard";
 import { BUTTONS, KEYS, MODS, keymap } from "./keymap";
-import type { wl_keyboard, wl_pointer, wl_seat, wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1 } from "./protocols";
-import { wl_keyboard as keyboardType, wl_pointer as pointerType, wl_touch as touchType, wp_cursor_shape_device_v1 as shapeDeviceType } from "./protocols";
+import type {
+  wl_keyboard,
+  wl_pointer,
+  wl_seat,
+  wp_cursor_shape_device_v1,
+  wp_cursor_shape_manager_v1,
+} from "./protocols";
+import {
+  wl_keyboard as keyboardType,
+  wl_pointer as pointerType,
+  wl_touch as touchType,
+  wp_cursor_shape_device_v1 as shapeDeviceType,
+} from "./protocols";
 import type { Server } from "./server";
 import { Surface } from "./surface";
 import type { Role } from "./surface";
@@ -52,7 +63,13 @@ export class CursorRole implements Role {
     const h = Math.max(1, Math.min(CURSOR, s.height));
     const pixels = new Uint32Array(w * h);
     s.draw(pixels, w, 0, 0, { x0: 0, y0: 0, x1: w, y1: h }, true);
-    return { pixels, width: w, height: h, hotX: Math.max(0, Math.min(w - 1, this.hotX)), hotY: Math.max(0, Math.min(h - 1, this.hotY)) };
+    return {
+      pixels,
+      width: w,
+      height: h,
+      hotX: Math.max(0, Math.min(w - 1, this.hotX)),
+      hotY: Math.max(0, Math.min(h - 1, this.hotY)),
+    };
   }
 }
 
@@ -99,14 +116,19 @@ export class Seat {
     r.on({
       get_pointer: (id) => {
         const p: Pointer = r.make(pointerType, id, this);
-        p.on({ set_cursor: (serial, s, x, y) => this.setCursor(p, serial, s === null ? null : s.as(Surface), x, y) });
-        if (this.focus !== null && this.focus.resource.client === r.client) this.enterOn(p);
+        p.on({
+          set_cursor: (serial, s, x, y) =>
+            this.setCursor(p, serial, s === null ? null : s.as(Surface), x, y),
+        });
+        if (this.focus !== null && this.focus.resource.client === r.client)
+          this.enterOn(p);
       },
       get_keyboard: (id) => {
         const k: Keyboard = r.make(keyboardType, id, this);
         this.sendKeymap(k);
         k.send("repeat_info", Math.round(1000 / REPEAT_EVERY), REPEAT_DELAY);
-        if (this.keys !== null && this.keys.resource.client === r.client) this.focusOn(k);
+        if (this.keys !== null && this.keys.resource.client === r.client)
+          this.focusOn(k);
       },
       // (There's no touchscreen.)
       get_touch: (id) => void r.make(touchType, id),
@@ -160,7 +182,13 @@ export class Seat {
   // ------------------------------------------------------------ the pointer
 
   /** The desktop's: the pointer is at (x, y) of a window, with these buttons held; `wheel`: notches it turned. */
-  pointer(shown: Shown, x: number, y: number, buttons: number, wheel: number): void {
+  pointer(
+    shown: Shown,
+    x: number,
+    y: number,
+    buttons: number,
+    wheel: number,
+  ): void {
     const away = x < -1e5;
     this.at = away ? null : { shown, x, y };
     if (this.taken) {
@@ -170,7 +198,8 @@ export class Seat {
     }
     if (this.grab !== null) return this.dragged(shown, x, y, buttons);
     // While a button is held, the surface it was pressed in hears of everything.
-    if (this.buttons === 0) this.setFocus(away ? null : (shown.under(x, y)?.surface ?? null));
+    if (this.buttons === 0)
+      this.setFocus(away ? null : (shown.under(x, y)?.surface ?? null));
     const s = this.focus;
     if (s === null) {
       this.buttons = buttons;
@@ -181,7 +210,8 @@ export class Seat {
     if (!away) {
       const p = shown.within(s, x, y);
       // (A window of the same client's, while a button is held in another.)
-      if (s.root === shown.surface || this.buttons === 0) for (const r of pointers) r.send("motion", t, p.x, p.y);
+      if (s.root === shown.surface || this.buttons === 0)
+        for (const r of pointers) r.send("motion", t, p.x, p.y);
     }
     const changed = buttons ^ this.buttons;
     BUTTONS.forEach((code, i) => {
@@ -191,13 +221,19 @@ export class Seat {
         this.lastSerial = serial;
         this.lastClient = s.resource.client;
       }
-      for (const r of pointers) r.send("button", serial, t, code, buttons & (1 << i) ? 1 : 0);
+      for (const r of pointers)
+        r.send("button", serial, t, code, buttons & (1 << i) ? 1 : 0);
     });
     if (wheel !== 0)
       for (const r of pointers) {
         r.send("axis_source", 0);
         if (r.version >= 8) r.send("axis_value120", 0, Math.round(wheel * 120));
-        else r.send("axis_discrete", 0, wheel > 0 ? Math.ceil(wheel) : Math.floor(wheel));
+        else
+          r.send(
+            "axis_discrete",
+            0,
+            wheel > 0 ? Math.ceil(wheel) : Math.floor(wheel),
+          );
         r.send("axis", t, 0, wheel * NOTCH);
       }
     for (const r of pointers) r.send("frame");
@@ -217,7 +253,11 @@ export class Seat {
   retarget(): void {
     if (this.buttons !== 0 || this.grab !== null) return;
     const a = this.at;
-    this.setFocus(a === null || !a.shown.open ? null : (a.shown.under(a.x, a.y)?.surface ?? null));
+    this.setFocus(
+      a === null || !a.shown.open
+        ? null
+        : (a.shown.under(a.x, a.y)?.surface ?? null),
+    );
   }
   /** What the buttons do until they're released is the desktop's. */
   release(): void {
@@ -241,7 +281,8 @@ export class Seat {
       if (was !== null) this.show(undefined);
       return;
     }
-    if (was === null || was.resource.client !== s.resource.client) this.show(undefined);
+    if (was === null || was.resource.client !== s.resource.client)
+      this.show(undefined);
     this.entered = this.server.serial();
     for (const p of this.pointersOf(s.resource.client)) this.enterOn(p);
   }
@@ -257,7 +298,13 @@ export class Seat {
 
   /** Whether a drag can start from that surface: a button is held in it. */
   mayDrag(from: Surface): boolean {
-    return this.buttons !== 0 && !this.taken && this.grab === null && this.focus !== null && this.focus.resource.client === from.resource.client;
+    return (
+      this.buttons !== 0 &&
+      !this.taken &&
+      this.grab === null &&
+      this.focus !== null &&
+      this.focus.resource.client === from.resource.client
+    );
   }
   startGrab(g: Grab, icon: CursorRole | null): void {
     const a = this.at;
@@ -279,7 +326,8 @@ export class Seat {
   }
   private dragged(shown: Shown, x: number, y: number, buttons: number): void {
     const c = this.cursor;
-    if (shown !== this.draggedOver && c !== null && c.surface.mapped) this.show(c.image);
+    if (shown !== this.draggedOver && c !== null && c.surface.mapped)
+      this.show(c.image);
     this.draggedOver = shown;
     const under = x < -1e5 ? null : shown.under(x, y);
     this.grab?.motion(under?.surface ?? null, under?.x ?? 0, under?.y ?? 0);
@@ -290,7 +338,13 @@ export class Seat {
 
   // ------------------------------------------------------------ the cursor
 
-  private setCursor(p: Pointer, serial: number, s: Surface | null, x: number, y: number): void {
+  private setCursor(
+    p: Pointer,
+    serial: number,
+    s: Surface | null,
+    x: number,
+    y: number,
+  ): void {
     let role: CursorRole | null = null;
     if (s !== null) {
       if (s.role instanceof CursorRole) role = s.role;
@@ -301,28 +355,51 @@ export class Seat {
       role.hotX = x;
       role.hotY = y;
     }
-    if (this.focus === null || this.focus.resource.client !== p.client || serial !== this.entered) return;
+    if (
+      this.focus === null ||
+      this.focus.resource.client !== p.client ||
+      serial !== this.entered
+    )
+      return;
     this.cursor = role;
     this.show(role === null || !role.surface.mapped ? BLANK : role.image);
   }
   cursorChanged(c: CursorRole): void {
-    if (this.cursor === c) this.show(c.surface.mapped ? c.image : this.grab === null ? BLANK : undefined);
+    if (this.cursor === c)
+      this.show(
+        c.surface.mapped ? c.image : this.grab === null ? BLANK : undefined,
+      );
   }
   private show(cursor: Cursor | undefined): void {
     const s = this.at?.shown;
-    if (s !== undefined && s.open) s.say({ type: "cursor", win: s.key, cursor });
+    if (s !== undefined && s.open)
+      s.say({ type: "cursor", win: s.key, cursor });
   }
   private showShape(shape: number): void {
     const s = this.at?.shown;
-    if (s !== undefined && s.open) this.server.send({ type: "wl-shape", root: s.top.number, win: s.key, shape });
+    if (s !== undefined && s.open)
+      this.server.send({
+        type: "wl-shape",
+        root: s.top.number,
+        win: s.key,
+        shape,
+      });
   }
   bindShapes(r: Resource<typeof wp_cursor_shape_manager_v1>): void {
     r.on({
       get_pointer: (id, p) => {
-        const d: Resource<typeof wp_cursor_shape_device_v1> = r.make(shapeDeviceType, id);
+        const d: Resource<typeof wp_cursor_shape_device_v1> = r.make(
+          shapeDeviceType,
+          id,
+        );
         d.on({
           set_shape: (serial, shape) => {
-            if (this.focus === null || this.focus.resource.client !== p.client || serial !== this.entered) return;
+            if (
+              this.focus === null ||
+              this.focus.resource.client !== p.client ||
+              serial !== this.entered
+            )
+              return;
             this.cursor = null;
             this.showShape(shape);
           },
@@ -358,23 +435,37 @@ export class Seat {
     if (was === s) return;
     if (was !== null && was.resource.alive) {
       const serial = this.server.serial();
-      for (const k of this.keyboardsOf(was.resource.client)) k.send("leave", serial, was.resource);
+      for (const k of this.keyboardsOf(was.resource.client))
+        k.send("leave", serial, was.resource);
     }
     this.keys = s;
     if (s === null) {
       this.held.clear();
       return;
     }
-    if (was === null || was.resource.client !== s.resource.client) this.server.data.focused(s.resource.client);
+    if (was === null || was.resource.client !== s.resource.client)
+      this.server.data.focused(s.resource.client);
     for (const k of this.keyboardsOf(s.resource.client)) this.focusOn(k);
   }
   private focusOn(k: Keyboard): void {
     const s = this.keys as Surface;
-    k.send("enter", this.server.serial(), s.resource, new Uint8Array(Uint32Array.from(this.held).buffer));
+    k.send(
+      "enter",
+      this.server.serial(),
+      s.resource,
+      new Uint8Array(Uint32Array.from(this.held).buffer),
+    );
     this.sendMods(k);
   }
   private sendMods(k: Keyboard): void {
-    k.send("modifiers", this.server.serial(), this.mods.depressed, 0, this.mods.locked, 0);
+    k.send(
+      "modifiers",
+      this.server.serial(),
+      this.mods.depressed,
+      0,
+      this.mods.locked,
+      0,
+    );
   }
   /** Whose client has the keyboard. */
   get keysClient(): Client | null {
@@ -386,9 +477,16 @@ export class Seat {
     if (down === this.held.has(code)) return;
     if (down) this.held.add(code);
     else this.held.delete(code);
-    const depressed = (info.shiftKey ? MODS.Shift : 0) | (info.ctrlKey ? MODS.Control : 0) | (info.altKey ? MODS.Mod1 : 0) | (info.metaKey ? MODS.Mod4 : 0) | (info.altGraph ? MODS.Mod5 : 0);
-    const locked = (info.capsLock ? MODS.Lock : 0) | (info.numLock ? MODS.Mod2 : 0);
-    const changed = depressed !== this.mods.depressed || locked !== this.mods.locked;
+    const depressed =
+      (info.shiftKey ? MODS.Shift : 0) |
+      (info.ctrlKey ? MODS.Control : 0) |
+      (info.altKey ? MODS.Mod1 : 0) |
+      (info.metaKey ? MODS.Mod4 : 0) |
+      (info.altGraph ? MODS.Mod5 : 0);
+    const locked =
+      (info.capsLock ? MODS.Lock : 0) | (info.numLock ? MODS.Mod2 : 0);
+    const changed =
+      depressed !== this.mods.depressed || locked !== this.mods.locked;
     this.mods = { depressed, locked };
     const s = this.keys;
     if (s === null) return;
@@ -410,7 +508,8 @@ export class Seat {
       this.at = null;
       this.buttons = 0;
     }
-    if (this.focus !== null && this.focus.root === s.surface) this.setFocus(null);
+    if (this.focus !== null && this.focus.root === s.surface)
+      this.setFocus(null);
     if (this.active === s) {
       this.active = null;
       this.setKeys(null);
@@ -429,4 +528,10 @@ export class Seat {
   }
 }
 
-const BLANK: Cursor = { pixels: new Uint32Array(1), width: 1, height: 1, hotX: 0, hotY: 0 };
+const BLANK: Cursor = {
+  pixels: new Uint32Array(1),
+  width: 1,
+  height: 1,
+  hotX: 0,
+  hotY: 0,
+};

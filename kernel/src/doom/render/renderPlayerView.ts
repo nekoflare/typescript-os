@@ -58,26 +58,36 @@
  * visplane pool, exactly as vanilla mutates its globals.
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { CheckBBoxView } from './checkBBox';
-import { drawPlanes } from './drawPlanes';
-import type { VisplaneRenderer } from './drawPlanes';
-import type { ProjectionAngleTables } from './renderInitTables';
-import { renderBspNode } from './renderBspNode';
-import type { RenderBspScene, SubsectorVisitor } from './renderBspNode';
-import { setupFrame } from './setupFrame';
-import type { SetupFramePlayer, ViewFrame } from './setupFrame';
-import { clearClipSegs } from './solidSegs';
-import type { ClipState } from './solidSegs';
-import { clearPlanes } from './visplanes';
-import type { VisplanePool } from './visplanes';
+import type { Angle } from "@/doom/core/angle";
+import type { CheckBBoxView } from "./checkBBox";
+import { drawPlanes } from "./drawPlanes";
+import type { VisplaneRenderer } from "./drawPlanes";
+import type { ProjectionAngleTables } from "./renderInitTables";
+import { renderBspNode } from "./renderBspNode";
+import type { RenderBspScene, SubsectorVisitor } from "./renderBspNode";
+import { setupFrame } from "./setupFrame";
+import type { SetupFramePlayer, ViewFrame } from "./setupFrame";
+import { clearClipSegs } from "./solidSegs";
+import type { ClipState } from "./solidSegs";
+import { clearPlanes } from "./visplanes";
+import type { VisplanePool } from "./visplanes";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Injectable BSP-walk / plane-flush (default to the committed pieces). */
 export interface RenderPlayerViewHooks {
-  readonly bspWalk?: (scene: RenderBspScene, view: CheckBBoxView, state: ClipState, onSubsector: SubsectorVisitor) => void;
-  readonly planeFlush?: (pool: VisplanePool, skyFlatNum: number, onSkyPlane: VisplaneRenderer, onRegularPlane: VisplaneRenderer) => void;
+  readonly bspWalk?: (
+    scene: RenderBspScene,
+    view: CheckBBoxView,
+    state: ClipState,
+    onSubsector: SubsectorVisitor,
+  ) => void;
+  readonly planeFlush?: (
+    pool: VisplanePool,
+    skyFlatNum: number,
+    onSkyPlane: VisplaneRenderer,
+    onRegularPlane: VisplaneRenderer,
+  ) => void;
   readonly viewangleoffset?: Angle;
 }
 

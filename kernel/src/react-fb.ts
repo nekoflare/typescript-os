@@ -56,12 +56,46 @@ import {
   textLine,
   textWidth,
 } from "./fb";
-import type { Cursor, FontFamily, FrameTile, IconName, Screen, Surface } from "./fb";
-import { wash, clear, compose, dither, invertDots, frameApply, frameSave, icon, image, freeSurface, gradient, newSurface, setCursor, shadow, target } from "./fb";
+import type {
+  Cursor,
+  FontFamily,
+  FrameTile,
+  IconName,
+  Screen,
+  Surface,
+} from "./fb";
+import {
+  wash,
+  clear,
+  compose,
+  dither,
+  invertDots,
+  frameApply,
+  frameSave,
+  icon,
+  image,
+  freeSurface,
+  gradient,
+  newSurface,
+  setCursor,
+  shadow,
+  target,
+} from "./fb";
 import { performance, queueMicrotask, setTimeout } from "./globals";
 import { clock, span } from "./profile";
 import { baseHostConfig, renderRoot } from "./react-host";
-import { MeasureMode, calculate, edges, freeNode, insertChild, markDirty, newNode, removeChild, result, setStyle } from "./layout";
+import {
+  MeasureMode,
+  calculate,
+  edges,
+  freeNode,
+  insertChild,
+  markDirty,
+  newNode,
+  removeChild,
+  result,
+  setStyle,
+} from "./layout";
 import type { Edges, LayoutNode, LayoutStyle } from "./layout";
 
 /**
@@ -116,7 +150,15 @@ export type Style = LayoutStyle & {
 
 /** What handlers get. Coordinates are screen pixels; `local*` are relative to the box handling it. */
 export type PointerEvent = {
-  type: "mousedown" | "mouseup" | "click" | "dblclick" | "mousemove" | "mouseenter" | "mouseleave" | "wheel";
+  type:
+    | "mousedown"
+    | "mouseup"
+    | "click"
+    | "dblclick"
+    | "mousemove"
+    | "mouseenter"
+    | "mouseleave"
+    | "wheel";
   x: number;
   y: number;
   localX: number;
@@ -230,7 +272,12 @@ export const View = "view" as unknown as (props: Props) => ReactNode;
 export const Text = "text" as unknown as (props: Props) => ReactNode;
 
 export type Rect = { x: number; y: number; w: number; h: number };
-type Segment = { text: string; fg: number; bg: number | undefined; font: number };
+type Segment = {
+  text: string;
+  fg: number;
+  bg: number | undefined;
+  font: number;
+};
 type Raw = { kind: "raw"; text: string; hidden: boolean; parent: Box | null };
 type Box = {
   kind: "view" | "text";
@@ -312,7 +359,12 @@ type Container = {
   fit: ((w: number, h: number) => void) | null;
 };
 
-export type FrameStats = { frame: number; rects: number; pixels: number; /** layout + paint time */ ms: number };
+export type FrameStats = {
+  frame: number;
+  rects: number;
+  pixels: number;
+  /** layout + paint time */ ms: number;
+};
 
 /** How often frames may come: 60 a second. */
 const FRAME_MS = 1000 / 60;
@@ -324,12 +376,25 @@ const FRAME_MS = 1000 / 60;
  */
 export type Problem =
   | (Rect & { kind: "stale"; frame: number; pixels: number })
-  | { kind: "overflow"; frame: number; where: string; box: Rect; left: number; top: number; right: number; bottom: number };
+  | {
+      kind: "overflow";
+      frame: number;
+      where: string;
+      box: Rect;
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+    };
 
 const DEFAULT_COLOR = 0xcdd6f4;
 const DEFAULT_BACKGROUND = 0x1e1e2e;
 
-function newBox(kind: "view" | "text", props: Props, node: LayoutNode | null): Box {
+function newBox(
+  kind: "view" | "text",
+  props: Props,
+  node: LayoutNode | null,
+): Box {
   const style = props.style ?? {};
   if (node !== null) setStyle(node, style, borderOf(style), false);
   return {
@@ -374,7 +439,9 @@ function intersect(a: Rect, b: Rect): Rect {
 }
 
 function overlaps(a: Rect, b: Rect): boolean {
-  return a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h;
+  return (
+    a.x <= b.x + b.w && b.x <= a.x + a.w && a.y <= b.y + b.h && b.y <= a.y + a.h
+  );
 }
 
 function contains(r: Rect, x: number, y: number): boolean {
@@ -383,13 +450,20 @@ function contains(r: Rect, x: number, y: number): boolean {
 
 /** `r` grown by a shadow `s` deep (it falls down and to the right a little). */
 function withShadow(r: Rect, s: number): Rect {
-  return s > 0 ? { x: r.x - s, y: r.y - s + 2, w: r.w + 2 * s, h: r.h + 2 * s } : r;
+  return s > 0
+    ? { x: r.x - s, y: r.y - s + 2, w: r.w + 2 * s, h: r.h + 2 * s }
+    : r;
 }
 
 function union(a: Rect, b: Rect): Rect {
   const x = Math.min(a.x, b.x);
   const y = Math.min(a.y, b.y);
-  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+  return {
+    x,
+    y,
+    w: Math.max(a.x + a.w, b.x + b.w) - x,
+    h: Math.max(a.y + a.h, b.y + b.h) - y,
+  };
 }
 
 /** Adds `r` to a damage list, merging it with every rectangle it touches. */
@@ -415,7 +489,8 @@ function detach(child: Node): void {
   if (p === null) return;
   const i = p.children.indexOf(child);
   if (i >= 0) p.children.splice(i, 1);
-  if (child.kind !== "raw" && p.node !== null && child.node !== null) removeChild(p.node, child.node);
+  if (child.kind !== "raw" && p.node !== null && child.node !== null)
+    removeChild(p.node, child.node);
   child.parent = null;
   markUp(p);
 }
@@ -424,7 +499,13 @@ function attach(parent: Box, child: Node, i: number): void {
   parent.children.splice(i, 0, child);
   child.parent = parent;
   markUp(parent);
-  if (child.kind !== "raw" && parent.kind === "view" && parent.node !== null && child.node !== null) insertChild(parent.node, child.node, i);
+  if (
+    child.kind !== "raw" &&
+    parent.kind === "view" &&
+    parent.node !== null &&
+    child.node !== null
+  )
+    insertChild(parent.node, child.node, i);
 }
 
 function append(parent: Box, child: Node): void {
@@ -440,7 +521,13 @@ function insertBefore(parent: Box, child: Node, before: Node): void {
 /** The box that is laid out and drawn for `n`: spans and strings belong to their <text>. */
 function owner(n: Node): Box | null {
   let b: Box | null = n.kind === "raw" ? n.parent : n;
-  while (b !== null && b.kind === "text" && b.parent !== null && b.parent.kind === "text") b = b.parent;
+  while (
+    b !== null &&
+    b.kind === "text" &&
+    b.parent !== null &&
+    b.parent.kind === "text"
+  )
+    b = b.parent;
   return b;
 }
 
@@ -470,7 +557,13 @@ function inheritedChanged(b: Box): void {
   }
 }
 
-const INHERITED = ["color", "fontSize", "fontFamily", "fontWeight", "fontStyle"] as const;
+const INHERITED = [
+  "color",
+  "fontSize",
+  "fontFamily",
+  "fontWeight",
+  "fontStyle",
+] as const;
 
 /** The root `n` is in (null if it is in none: not attached yet, or removed). */
 function containerOf(n: Node): Container | null {
@@ -490,7 +583,8 @@ function screenDamage(n: Node): Rect[] {
 
 /** The damage list of what `n` draws: its layer's, or the screen's. */
 function damageListOf(n: Node): Rect[] {
-  for (let p = n.parent; p !== null; p = p.parent) if (p.layer !== null) return p.layer.damaged;
+  for (let p = n.parent; p !== null; p = p.parent)
+    if (p.layer !== null) return p.layer.damaged;
   return screenDamage(n);
 }
 
@@ -529,7 +623,8 @@ function dropLayer(b: Box): void {
  * damaged by diff).
  */
 function restacked(child: Node): void {
-  if (child.kind !== "raw" && child.drawn !== null) damage(withShadow(child.drawn, child.drawnShadow), damageListOf(child));
+  if (child.kind !== "raw" && child.drawn !== null)
+    damage(withShadow(child.drawn, child.drawnShadow), damageListOf(child));
 }
 
 function remove(parent: Box, child: Node): void {
@@ -549,11 +644,27 @@ function sameStyle(a: Style, b: Style): boolean {
 
 /** The font `s` sets inside one in font `f`. */
 function fontOf(s: Style, f: number): number {
-  if (s.fontFamily === undefined && s.fontWeight === undefined && s.fontStyle === undefined) return f;
-  const families: FontFamily[] = ["sans-serif", "monospace", "serif", "pixel", "pixel-mono", "segoe"];
+  if (
+    s.fontFamily === undefined &&
+    s.fontWeight === undefined &&
+    s.fontStyle === undefined
+  )
+    return f;
+  const families: FontFamily[] = [
+    "sans-serif",
+    "monospace",
+    "serif",
+    "pixel",
+    "pixel-mono",
+    "segoe",
+  ];
   const w = s.fontWeight;
-  const bold = w === undefined ? (f & 1) === 1 : w === "bold" || (typeof w === "number" && w >= 600);
-  const italic = s.fontStyle === undefined ? (f & 2) === 2 : s.fontStyle === "italic";
+  const bold =
+    w === undefined
+      ? (f & 1) === 1
+      : w === "bold" || (typeof w === "number" && w >= 600);
+  const italic =
+    s.fontStyle === undefined ? (f & 2) === 2 : s.fontStyle === "italic";
   return font(s.fontFamily ?? families[f >> 2] ?? "sans-serif", bold, italic);
 }
 
@@ -576,18 +687,32 @@ function fit(word: string, room: number, size: number, f: number): number {
   let hi = word.length;
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2);
-    if (textWidth(word.slice(0, codePointIndex(word, mid)), size, f) <= room) lo = mid;
+    if (textWidth(word.slice(0, codePointIndex(word, mid)), size, f) <= room)
+      lo = mid;
     else hi = mid - 1;
   }
   return codePointIndex(word, lo);
 }
 
 /** The strings in a <text>, in order, with the colors and fonts of their spans. */
-function segments(b: Box, fg: number, bg: number | undefined, f: number, out: Segment[]): Segment[] {
+function segments(
+  b: Box,
+  fg: number,
+  bg: number | undefined,
+  f: number,
+  out: Segment[],
+): Segment[] {
   for (const k of b.children) {
     if (k.hidden) continue;
     if (k.kind === "raw") out.push({ text: k.text, fg, bg, font: f });
-    else segments(k, k.style.color ?? fg, k.style.backgroundColor ?? bg, fontOf(k.style, f), out);
+    else
+      segments(
+        k,
+        k.style.color ?? fg,
+        k.style.backgroundColor ?? bg,
+        fontOf(k.style, f),
+        out,
+      );
   }
   return out;
 }
@@ -600,13 +725,22 @@ function segments(b: Box, fg: number, bg: number | undefined, f: number, out: Se
  * its words measured here (shaping doesn't cross spaces). `width` is the
  * widest line.
  */
-function wrap(segs: Segment[], maxW: number, size: number): { lines: Segment[][]; width: number } {
+function wrap(
+  segs: Segment[],
+  maxW: number,
+  size: number,
+): { lines: Segment[][]; width: number } {
   maxW = Math.max(1, maxW);
   const lines: Segment[][] = [[]];
   let x = 0;
   let width = 0;
   const put = (s: string, seg: Segment, w: number) => {
-    lines[lines.length - 1].push({ text: s, fg: seg.fg, bg: seg.bg, font: seg.font });
+    lines[lines.length - 1].push({
+      text: s,
+      fg: seg.fg,
+      bg: seg.bg,
+      font: seg.font,
+    });
     x += w;
     width = Math.max(width, x);
   };
@@ -635,7 +769,11 @@ function wrap(segs: Segment[], maxW: number, size: number): { lines: Segment[][]
         if (x > 0 && x + w > maxW) newline();
         while (w > maxW - x) {
           const k = fit(word, maxW - x, size, seg.font);
-          put(word.slice(0, k), seg, textWidth(word.slice(0, k), size, seg.font));
+          put(
+            word.slice(0, k),
+            seg,
+            textWidth(word.slice(0, k), size, seg.font),
+          );
           newline();
           word = word.slice(k);
           w = textWidth(word, size, seg.font);
@@ -658,13 +796,24 @@ function dropLast(s: string): string {
  * The first `n` lines; if there were more, the last of them ends in "…",
  * shortened to fit in `maxW` with it.
  */
-function clampLines(lines: Segment[][], n: number | undefined, maxW: number, size: number): Segment[][] {
+function clampLines(
+  lines: Segment[][],
+  n: number | undefined,
+  maxW: number,
+  size: number,
+): Segment[][] {
   if (n === undefined || lines.length <= n) return lines;
   const kept = lines.slice(0, Math.max(1, n));
   const last = kept[kept.length - 1].map((seg) => ({ ...seg }));
-  const end = last.length ? last[last.length - 1] : { text: "", fg: DEFAULT_COLOR, bg: undefined, font: DEFAULT_FONT };
+  const end = last.length
+    ? last[last.length - 1]
+    : { text: "", fg: DEFAULT_COLOR, bg: undefined, font: DEFAULT_FONT };
   const ellipsis = { text: "…", fg: end.fg, bg: end.bg, font: end.font };
-  const width = () => last.reduce((w, seg) => w + textWidth(seg.text, size, seg.font), textWidth(ellipsis.text, size, ellipsis.font));
+  const width = () =>
+    last.reduce(
+      (w, seg) => w + textWidth(seg.text, size, seg.font),
+      textWidth(ellipsis.text, size, ellipsis.font),
+    );
   while (last.length && width() > maxW) {
     const seg = last[last.length - 1];
     seg.text = dropLast(seg.text);
@@ -682,7 +831,8 @@ function clampLines(lines: Segment[][], n: number | undefined, maxW: number, siz
 
 // ---- Bevels ----
 
-export type Bevel = "raised" | "window" | "pressed" | "sunken" | "status" | "thin";
+export type Bevel =
+  "raised" | "window" | "pressed" | "sunken" | "status" | "thin";
 
 const WHITE = 0xffffff;
 const LIGHT = 0xdfdfdf;
@@ -691,10 +841,22 @@ const DARK = 0x0a0a0a;
 
 /** Each ring, outside in: [top and left, bottom and right]. */
 const BEVELS: Record<Bevel, [number, number][]> = {
-  raised: [[WHITE, DARK], [LIGHT, SHADOW]],
-  window: [[LIGHT, DARK], [WHITE, SHADOW]],
-  pressed: [[DARK, WHITE], [SHADOW, LIGHT]],
-  sunken: [[SHADOW, WHITE], [DARK, LIGHT]],
+  raised: [
+    [WHITE, DARK],
+    [LIGHT, SHADOW],
+  ],
+  window: [
+    [LIGHT, DARK],
+    [WHITE, SHADOW],
+  ],
+  pressed: [
+    [DARK, WHITE],
+    [SHADOW, LIGHT],
+  ],
+  sunken: [
+    [SHADOW, WHITE],
+    [DARK, LIGHT],
+  ],
   status: [[SHADOW, WHITE]],
   thin: [[WHITE, SHADOW]],
 };
@@ -730,7 +892,9 @@ const isAbsolute = (b: Box): boolean => b.style.position === "absolute";
 
 /** The visible child boxes in paint order: the flex flow, then the absolutely positioned. */
 function visible(b: Box): Box[] {
-  const kids = b.children.filter((k): k is Box => !k.hidden && k.kind !== "raw");
+  const kids = b.children.filter(
+    (k): k is Box => !k.hidden && k.kind !== "raw",
+  );
   if (!kids.some(isAbsolute)) return kids;
   return kids.filter((k) => !isAbsolute(k)).concat(kids.filter(isAbsolute));
 }
@@ -755,7 +919,13 @@ function inherited(b: Box): { color: number; size: number; font: number } {
 }
 
 /** Yoga's measure callback: the size of a <Text>'s text, wrapped to fit. */
-function measureText(id: number, width: number, widthMode: MeasureMode, height: number, heightMode: MeasureMode): [number, number] {
+function measureText(
+  id: number,
+  width: number,
+  widthMode: MeasureMode,
+  height: number,
+  heightMode: MeasureMode,
+): [number, number] {
   const b = byNode[id];
   if (b === undefined) return [0, 0];
   const { color, size, font: f } = inherited(b);
@@ -777,7 +947,14 @@ function measureText(id: number, width: number, widthMode: MeasureMode, height: 
  * lays out what is inside a box it didn't), it moved, or something inside
  * changed.
  */
-function readLayout(b: Box, x: number, y: number, color: number, size: number, f: number): boolean {
+function readLayout(
+  b: Box,
+  x: number,
+  y: number,
+  color: number,
+  size: number,
+  f: number,
+): boolean {
   const s = b.style;
   color = s.color ?? color;
   size = s.fontSize ?? size;
@@ -788,7 +965,8 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
     if (r !== undefined) {
       relaid = true;
       const rel = b.rel;
-      if (rel.x !== r[0] || rel.y !== r[1] || rel.w !== r[2] || rel.h !== r[3]) b.rel = { x: r[0], y: r[1], w: r[2], h: r[3] };
+      if (rel.x !== r[0] || rel.y !== r[1] || rel.w !== r[2] || rel.h !== r[3])
+        b.rel = { x: r[0], y: r[1], w: r[2], h: r[3] };
     }
   }
   const rel = b.rel;
@@ -797,7 +975,10 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
   const ny = y + rel.y + (b.nudged !== null ? b.nudged.y : 0);
   const moved = r.x !== nx || r.y !== ny || r.w !== rel.w || r.h !== rel.h;
   if (moved) b.rect = { x: nx, y: ny, w: rel.w, h: rel.h };
-  let changed = moved || b.dirty || (b.props.onLayout !== undefined && b.reported !== b.rel);
+  let changed =
+    moved ||
+    b.dirty ||
+    (b.props.onLayout !== undefined && b.reported !== b.rel);
   const look = relaid || moved || b.subtreeDirty;
   b.subtreeDirty = false;
   if (b.kind === "text") {
@@ -805,7 +986,12 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
     const inner = Math.max(0, b.rect.w - ins.left - ins.right);
     if (b.dirty || inner !== b.wrapped || size !== b.fontSize || f !== b.font) {
       const segs = segments(b, color, undefined, f, []);
-      b.lines = clampLines(wrap(segs, inner, size).lines, b.props.numberOfLines, inner, size);
+      b.lines = clampLines(
+        wrap(segs, inner, size).lines,
+        b.props.numberOfLines,
+        inner,
+        size,
+      );
       b.wrapped = inner;
       b.fontSize = size;
       b.font = f;
@@ -814,7 +1000,14 @@ function readLayout(b: Box, x: number, y: number, color: number, size: number, f
     b.pending = changed;
     return changed;
   }
-  if (look) for (const k of b.children) if (k.kind !== "raw" && !k.hidden && readLayout(k, b.rect.x, b.rect.y, color, size, f)) changed = true;
+  if (look)
+    for (const k of b.children)
+      if (
+        k.kind !== "raw" &&
+        !k.hidden &&
+        readLayout(k, b.rect.x, b.rect.y, color, size, f)
+      )
+        changed = true;
   b.pending = changed;
   return changed;
 }
@@ -864,28 +1057,40 @@ function diff(b: Box, L: Layer | null, all = false): void {
   b.drawn = r;
   b.drawnShadow = sh;
   b.dirty = false;
-  for (const k of b.children) if (k.kind !== "raw" && !k.hidden) diff(k, L, all);
+  for (const k of b.children)
+    if (k.kind !== "raw" && !k.hidden) diff(k, L, all);
 }
 
 /** diff for a box with a surface: moving it damages the screen, not what is inside it. */
 function diffLayer(b: Box, sh: number): void {
   const bounds = withShadow(b.rect, sh);
   if (!sameRect(b.drawn, b.rect) || sh !== b.drawnShadow) {
-    if (b.drawn !== null) damage(withShadow(b.drawn, b.drawnShadow), framing.damaged);
+    if (b.drawn !== null)
+      damage(withShadow(b.drawn, b.drawnShadow), framing.damaged);
     damage(bounds, framing.damaged);
   }
   let L = b.layer;
-  const fresh = L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h;
+  const fresh =
+    L === null || L.bounds.w !== bounds.w || L.bounds.h !== bounds.h;
   if (L === null || fresh) {
     // A new surface (or one of a new size): everything in it is painted anew.
     // The old surface stays if the new bounds fit and it isn't much too big:
     // compositing clips to the bounds, so the rest of it never shows. Focus
     // changes resize a window's shadow, and so its bounds, every time.
     const s = L === null ? null : L.surface;
-    const fits = s !== null && s.width >= bounds.w && s.height >= bounds.h && s.width * s.height <= 1.5 * bounds.w * bounds.h;
+    const fits =
+      s !== null &&
+      s.width >= bounds.w &&
+      s.height >= bounds.h &&
+      s.width * s.height <= 1.5 * bounds.w * bounds.h;
     if (L === null || !fits) {
       dropLayer(b);
-      L = { surface: newSurface(bounds.w, bounds.h), bounds, damaged: [], owner: framing };
+      L = {
+        surface: newSurface(bounds.w, bounds.h),
+        bounds,
+        damaged: [],
+        owner: framing,
+      };
       b.layer = L;
       layers.add(b);
     } else L.damaged = [];
@@ -893,11 +1098,13 @@ function diffLayer(b: Box, sh: number): void {
   }
   L.bounds = bounds;
   // Its own background, border and shadow are in the surface too.
-  if (b.dirty || b.drawn === null) damage({ x: 0, y: 0, w: bounds.w, h: bounds.h }, L.damaged);
+  if (b.dirty || b.drawn === null)
+    damage({ x: 0, y: 0, w: bounds.w, h: bounds.h }, L.damaged);
   b.drawn = b.rect;
   b.drawnShadow = sh;
   b.dirty = false;
-  for (const k of b.children) if (k.kind !== "raw" && !k.hidden) diff(k, L, fresh);
+  for (const k of b.children)
+    if (k.kind !== "raw" && !k.hidden) diff(k, L, fresh);
 }
 
 /** Repaints what is damaged in b's surface, and damages where that is on the screen. */
@@ -929,10 +1136,16 @@ export function setSquareCorners(on: boolean): void {
   if (on === squareCorners) return;
   squareCorners = on;
   for (const c of containers) damage(c.root.rect, c.damaged);
-  for (const b of layers) if (b.layer !== null) damage({ x: 0, y: 0, w: b.layer.bounds.w, h: b.layer.bounds.h }, b.layer.damaged);
+  for (const b of layers)
+    if (b.layer !== null)
+      damage(
+        { x: 0, y: 0, w: b.layer.bounds.w, h: b.layer.bounds.h },
+        b.layer.damaged,
+      );
 }
 
-const radiusOf = (s: Style): number => (squareCorners ? 0 : s.borderRadius ?? 0);
+const radiusOf = (s: Style): number =>
+  squareCorners ? 0 : (s.borderRadius ?? 0);
 
 /**
  * Draws `b` and what is inside it, clipped to `area` (and to `b`). A box with
@@ -956,27 +1169,67 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
   color = s.color ?? color;
   clip(a.x, a.y, a.w, a.h);
   if (s.frame) frameSave(s.frame, r.x, r.y, r.w, r.h);
-  if (s.backgroundGradient) gradient(r.x, r.y, r.w, r.h, s.backgroundGradient[0], s.backgroundGradient[1], radius);
+  if (s.backgroundGradient)
+    gradient(
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      s.backgroundGradient[0],
+      s.backgroundGradient[1],
+      radius,
+    );
   else if (s.dither) dither(r.x, r.y, r.w, r.h, s.dither[0], s.dither[1]);
   else if (radius)
-    roundRect(r.x, r.y, r.w, r.h, radius, s.backgroundColor, s.borderWidth ?? 0, s.borderColor ?? color);
+    roundRect(
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      radius,
+      s.backgroundColor,
+      s.borderWidth ?? 0,
+      s.borderColor ?? color,
+    );
   else if (s.backgroundColor !== undefined) {
-    if (s.backgroundAlpha !== undefined && s.backgroundAlpha < 255) wash(r.x, r.y, r.w, r.h, s.backgroundColor, s.backgroundAlpha);
+    if (s.backgroundAlpha !== undefined && s.backgroundAlpha < 255)
+      wash(r.x, r.y, r.w, r.h, s.backgroundColor, s.backgroundAlpha);
     else fill(r.x, r.y, r.w, r.h, s.backgroundColor);
   }
   if (s.invertDots) invertDots(r.x, r.y, r.w, r.h);
-  if (s.borderWidth && !radius) frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
+  if (s.borderWidth && !radius)
+    frame(r.x, r.y, r.w, r.h, s.borderWidth, s.borderColor ?? color);
   if (s.bevel) paintBevel(r, s.bevel);
   const img = b.props.image;
-  if (img !== undefined) image(img, r.x, r.y, r.w, r.h, b.props.imageScale ?? 1, b.props.imageTile ?? false);
+  if (img !== undefined)
+    image(
+      img,
+      r.x,
+      r.y,
+      r.w,
+      r.h,
+      b.props.imageScale ?? 1,
+      b.props.imageTile ?? false,
+    );
   if (s.icon !== undefined) {
     const side = Math.min(r.w, r.h);
-    icon(s.icon, r.x + Math.floor((r.w - side) / 2), r.y + Math.floor((r.h - side) / 2), side, s.iconSelect);
+    icon(
+      s.icon,
+      r.x + Math.floor((r.w - side) / 2),
+      r.y + Math.floor((r.h - side) / 2),
+      side,
+      s.iconSelect,
+    );
   }
   if (b.kind === "text") {
     const ins = inset(s);
     // Text stays inside the padding.
-    const inner = intersect(a, { x: r.x + ins.left, y: r.y + ins.top, w: r.w - ins.left - ins.right, h: r.h - ins.top - ins.bottom });
+    const inner = intersect(a, {
+      x: r.x + ins.left,
+      y: r.y + ins.top,
+      w: r.w - ins.left - ins.right,
+      h: r.h - ins.top - ins.bottom,
+    });
     if (inner.w === 0 || inner.h === 0) return;
     clip(inner.x, inner.y, inner.w, inner.h);
     const lh = lineHeight(b.fontSize, b.font);
@@ -985,7 +1238,15 @@ function paint(b: Box, area: Rect, color: number, direct: boolean): void {
       if (y >= inner.y + inner.h || y + lh <= inner.y || !line.length) return;
       const parts: unknown[] = [];
       for (const seg of line) parts.push(seg.text, seg.fg, seg.bg, seg.font);
-      textLine(r.x + ins.left, y, r.w - ins.left - ins.right, parts, b.fontSize, b.font, b.rtl);
+      textLine(
+        r.x + ins.left,
+        y,
+        r.w - ins.left - ins.right,
+        parts,
+        b.fontSize,
+        b.font,
+        b.rtl,
+      );
     });
     return;
   }
@@ -1008,7 +1269,12 @@ function paintShadow(r: Rect, depth: number, radius: number, area: Rect): void {
 const overflowing = new WeakSet<Box>();
 
 /** Reports the boxes in the flex flow that stick out of their parent's content box. */
-function checkOverflow(b: Box, where: string, frame: number, report: (p: Problem) => void): void {
+function checkOverflow(
+  b: Box,
+  where: string,
+  frame: number,
+  report: (p: Problem) => void,
+): void {
   if (b.kind !== "view") return;
   if (b.props.testID !== undefined) where = b.props.testID;
   const r = b.rect;
@@ -1030,7 +1296,12 @@ function checkOverflow(b: Box, where: string, frame: number, report: (p: Problem
       // early), after snapping its parent's edges to pixels: a shrunk one
       // can stick out by up to 2 pixels.
       const slack = k.kind === "text" ? 2 : 0;
-      if (out.left > slack || out.top > slack || out.right > slack || out.bottom > slack) {
+      if (
+        out.left > slack ||
+        out.top > slack ||
+        out.right > slack ||
+        out.bottom > slack
+      ) {
         overflowing.add(k);
         report({ kind: "overflow", frame, where, box: kr, ...out });
       }
@@ -1045,7 +1316,14 @@ function checkOverflow(b: Box, where: string, frame: number, report: (p: Problem
  */
 function commit(c: Container): void {
   for (const k of containers) {
-    if (k !== c && (!k.portal || (!k.root.subtreeDirty && !k.damaged.length && (pendingFocus === null || !attached(pendingFocus, k.root))))) continue;
+    if (
+      k !== c &&
+      (!k.portal ||
+        (!k.root.subtreeDirty &&
+          !k.damaged.length &&
+          (pendingFocus === null || !attached(pendingFocus, k.root))))
+    )
+      continue;
     const root = k.root;
     // Focus moves once the boxes are in the tree (focusFor looks inside them).
     if (pendingFocus !== null && attached(pendingFocus, root)) {
@@ -1062,7 +1340,10 @@ function commit(c: Container): void {
 function requestFrame(c: Container): void {
   if (c.scheduled) return;
   c.scheduled = true;
-  setTimeout(() => drawFrame(c), Math.max(0, c.lastFrame + FRAME_MS - performance.now()));
+  setTimeout(
+    () => drawFrame(c),
+    Math.max(0, c.lastFrame + FRAME_MS - performance.now()),
+  );
 }
 
 /**
@@ -1075,7 +1356,8 @@ function requestFrame(c: Container): void {
 export function nudge(box: unknown, dx: number, dy: number): void {
   const b = box as Box;
   const now = b.nudged;
-  if ((now !== null ? now.x : 0) === dx && (now !== null ? now.y : 0) === dy) return;
+  if ((now !== null ? now.x : 0) === dx && (now !== null ? now.y : 0) === dy)
+    return;
   b.nudged = dx || dy ? { x: dx, y: dy } : null;
   markUp(b);
   const c = containerOf(b);
@@ -1086,11 +1368,25 @@ export function nudge(box: unknown, dx: number, dy: number): void {
  * What a box's image shows changed: repaints the box, or the part of it at
  * (x, y), w x h from its top left, at the next frame, without rendering.
  */
-export function redraw(box: unknown, x?: number, y?: number, w?: number, h?: number): void {
+export function redraw(
+  box: unknown,
+  x?: number,
+  y?: number,
+  w?: number,
+  h?: number,
+): void {
   const b = box as Box;
   const at = b.drawn;
   if (at === null) return;
-  const r = x === undefined ? at : intersect(at, { x: at.x + Math.floor(x), y: at.y + Math.floor(y as number), w: Math.ceil(w as number) + 1, h: Math.ceil(h as number) + 1 });
+  const r =
+    x === undefined
+      ? at
+      : intersect(at, {
+          x: at.x + Math.floor(x),
+          y: at.y + Math.floor(y as number),
+          w: Math.ceil(w as number) + 1,
+          h: Math.ceil(h as number) + 1,
+        });
   damage(r, damageListOf(b));
   const c = containerOf(b);
   if (c !== null) requestFrame(c);
@@ -1110,18 +1406,28 @@ function drawOn(c: Container): void {
   c.frames++;
   const root = c.root;
   const t0 = clock();
-  if (root.node !== null) calculate(root.node, c.fit !== null ? NaN : root.rect.w, c.fit !== null ? NaN : root.rect.h, measureText);
+  if (root.node !== null)
+    calculate(
+      root.node,
+      c.fit !== null ? NaN : root.rect.w,
+      c.fit !== null ? NaN : root.rect.h,
+      measureText,
+    );
   let t = span("frame: layout", t0);
   readLayout(root, 0, 0, DEFAULT_COLOR, DEFAULT_FONT_SIZE, DEFAULT_FONT);
   t = span("frame: read layout", t);
   const fit = c.fit;
-  if (fit !== null && (root.rect.w !== c.screen.width || root.rect.h !== c.screen.height)) {
+  if (
+    fit !== null &&
+    (root.rect.w !== c.screen.width || root.rect.h !== c.screen.height)
+  ) {
     const { w, h } = root.rect;
     queueMicrotask(() => fit(w, h));
   }
   diff(root, null);
   t = span("frame: diff", t);
-  for (const b of layers) if (b.layer !== null && b.layer.owner === c) paintLayer(b);
+  for (const b of layers)
+    if (b.layer !== null && b.layer.owner === c) paintLayer(b);
   t = span("frame: paint layers", t);
   let pixels = 0;
   const rects = c.damaged.length;
@@ -1145,10 +1451,12 @@ function drawOn(c: Container): void {
     paint(root, root.rect, DEFAULT_COLOR, true);
     clip();
     const stale = compare(2);
-    if (stale !== undefined) c.verify({ kind: "stale", ...stale, frame: c.frames });
+    if (stale !== undefined)
+      c.verify({ kind: "stale", ...stale, frame: c.frames });
     checkOverflow(root, "screen", c.frames, c.verify);
   }
-  if (c.onFrame !== undefined) c.onFrame({ frame: c.frames, rects, pixels, ms });
+  if (c.onFrame !== undefined)
+    c.onFrame({ frame: c.frames, rects, pixels, ms });
   if (layouts.length) {
     const calls = layouts;
     layouts = [];
@@ -1218,7 +1526,20 @@ function withPriority(p: number, f: () => void): void {
   }
 }
 
-type Handlers = Omit<Props, "style" | "children" | "testID" | "autoFocus" | "focusScope" | "keepFocus" | "onLayout" | "image" | "imageScale" | "imageTile" | "cursor">;
+type Handlers = Omit<
+  Props,
+  | "style"
+  | "children"
+  | "testID"
+  | "autoFocus"
+  | "focusScope"
+  | "keepFocus"
+  | "onLayout"
+  | "image"
+  | "imageScale"
+  | "imageTile"
+  | "cursor"
+>;
 
 /** The first box inside `n` (or `n`) with an onKeyDown, in tree order. */
 function firstKeyTaker(n: Box): Box | null {
@@ -1233,7 +1554,9 @@ function firstKeyTaker(n: Box): Box | null {
 /** The first box in `n` that takes keys and asks for them, with none in it that does. */
 function autoFocused(n: Box): Box | null {
   for (const k of visible(n)) {
-    const f = autoFocused(k) ?? (k.props.autoFocus && k.props.onKeyDown !== undefined ? k : null);
+    const f =
+      autoFocused(k) ??
+      (k.props.autoFocus && k.props.onKeyDown !== undefined ? k : null);
     if (f !== null) return f;
   }
   return null;
@@ -1253,7 +1576,8 @@ function focusFor(b: Box | null): Box | null {
 
 /** Moves the focus as a press on `b` does: to what focusFor says, or nowhere (a keepFocus nearer than any focusScope). */
 function pressed(c: Container, b: Box | null): void {
-  for (let p = b; p !== null && !p.props.focusScope; p = p.parent) if (p.props.keepFocus) return;
+  for (let p = b; p !== null && !p.props.focusScope; p = p.parent)
+    if (p.props.keepFocus) return;
   c.focused = focusFor(b);
 }
 
@@ -1266,7 +1590,8 @@ function shows(b: Box, root: Box): boolean {
 
 /** Whether `b` may take the focus by itself: it isn't in a focusScope that hasn't got it. */
 function mayFocus(b: Box): boolean {
-  for (let p: Box | null = b; p !== null; p = p.parent) if (p.props.focusScope && p.props.autoFocus === false) return false;
+  for (let p: Box | null = b; p !== null; p = p.parent)
+    if (p.props.focusScope && p.props.autoFocus === false) return false;
   return true;
 }
 
@@ -1281,7 +1606,12 @@ function activeScope(n: Box): Box | null {
   return null;
 }
 
-function pointerEvent(c: Container, type: PointerEvent["type"], button: number, deltaY: number) {
+function pointerEvent(
+  c: Container,
+  type: PointerEvent["type"],
+  button: number,
+  deltaY: number,
+) {
   return (b: Box, stop: () => void): PointerEvent => ({
     type,
     x: c.pointerX,
@@ -1300,7 +1630,11 @@ function pointerEvent(c: Container, type: PointerEvent["type"], button: number, 
 }
 
 /** Calls `name` on `from` and its ancestors until one stops propagation. */
-function bubble<E>(from: Box | null, name: keyof Handlers, make: (b: Box, stop: () => void) => E): void {
+function bubble<E>(
+  from: Box | null,
+  name: keyof Handlers,
+  make: (b: Box, stop: () => void) => E,
+): void {
   let stopped = false;
   const stop = () => {
     stopped = true;
@@ -1325,7 +1659,12 @@ function first(): Container | null {
  * Fires mouseenter/leave, mousemove, wheel, mousedown/up, click and dblclick
  * as needed.
  */
-export function dispatchPointer(x: number, y: number, buttons: number, wheel = 0): void {
+export function dispatchPointer(
+  x: number,
+  y: number,
+  buttons: number,
+  wheel = 0,
+): void {
   const c = first();
   if (c !== null) pointerTo(c, x, y, buttons, wheel);
 }
@@ -1333,15 +1672,24 @@ export function dispatchPointer(x: number, y: number, buttons: number, wheel = 0
 /** The pointer is over `over`: it has left the boxes it was in but that isn't, and entered those it wasn't in. */
 function hover(c: Container, over: Box | null): void {
   const now = ancestors(over);
-  for (const b of c.hovered) if (!now.includes(b) && b.props.onMouseLeave) b.props.onMouseLeave(pointerEvent(c, "mouseleave", 0, 0)(b, () => {}));
+  for (const b of c.hovered)
+    if (!now.includes(b) && b.props.onMouseLeave)
+      b.props.onMouseLeave(pointerEvent(c, "mouseleave", 0, 0)(b, () => {}));
   for (let i = now.length - 1; i >= 0; i--) {
     const b = now[i];
-    if (!c.hovered.includes(b) && b.props.onMouseEnter) b.props.onMouseEnter(pointerEvent(c, "mouseenter", 0, 0)(b, () => {}));
+    if (!c.hovered.includes(b) && b.props.onMouseEnter)
+      b.props.onMouseEnter(pointerEvent(c, "mouseenter", 0, 0)(b, () => {}));
   }
   c.hovered = now;
 }
 
-function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: number): void {
+function pointerTo(
+  c: Container,
+  x: number,
+  y: number,
+  buttons: number,
+  wheel: number,
+): void {
   const root = c.root;
   const moved = x !== c.pointerX || y !== c.pointerY;
   c.pointerX = x;
@@ -1351,7 +1699,12 @@ function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: n
   const released = c.heldButtons & ~buttons;
   withPriority(ContinuousEventPriority, () => {
     if (c.captured === null) hover(c, over);
-    if (moved) bubble(c.captured ?? over, "onMouseMove", pointerEvent(c, "mousemove", 0, 0));
+    if (moved)
+      bubble(
+        c.captured ?? over,
+        "onMouseMove",
+        pointerEvent(c, "mousemove", 0, 0),
+      );
     if (wheel) bubble(over, "onWheel", pointerEvent(c, "wheel", 0, wheel * 40));
   });
   withPriority(DiscreteEventPriority, () => {
@@ -1367,25 +1720,40 @@ function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: n
         }
         const press = pointerEvent(c, "mousedown", DOM_BUTTON[bit], 0);
         const path = ancestors(over);
-        for (let i = path.length - 1; i >= 0; i--) path[i].props.onMouseDownCapture?.(press(path[i], () => {}));
+        for (let i = path.length - 1; i >= 0; i--)
+          path[i].props.onMouseDownCapture?.(press(path[i], () => {}));
         bubble(over, "onMouseDown", press);
       }
       if (released & mask) {
         c.heldButtons &= ~mask;
         const target = c.captured ?? over;
-        bubble(target, "onMouseUp", pointerEvent(c, "mouseup", DOM_BUTTON[bit], 0));
+        bubble(
+          target,
+          "onMouseUp",
+          pointerEvent(c, "mouseup", DOM_BUTTON[bit], 0),
+        );
         // A click is on the innermost box that both the press and the release were in, as in the DOM: what's in a
         // button may move a little under the pointer as it's pushed in, or the pointer from its label to its edge.
         const from = ancestors(c.captured);
-        const on = bit === 0 ? (ancestors(over).find((b) => from.includes(b)) ?? null) : null;
+        const on =
+          bit === 0
+            ? (ancestors(over).find((b) => from.includes(b)) ?? null)
+            : null;
         if (on !== null) {
           bubble(on, "onClick", pointerEvent(c, "click", 0, 0));
           const t = performance.now();
           const last = c.lastClick;
           // (A drag is no half of a double click.)
-          const dragged = Math.abs(x - c.pressX) >= 5 || Math.abs(y - c.pressY) >= 5;
-          const again = !dragged && last.box === on && t - last.at < 400 && Math.abs(x - last.x) < 5 && Math.abs(y - last.y) < 5;
-          if (again) bubble(on, "onDoubleClick", pointerEvent(c, "dblclick", 0, 0));
+          const dragged =
+            Math.abs(x - c.pressX) >= 5 || Math.abs(y - c.pressY) >= 5;
+          const again =
+            !dragged &&
+            last.box === on &&
+            t - last.at < 400 &&
+            Math.abs(x - last.x) < 5 &&
+            Math.abs(y - last.y) < 5;
+          if (again)
+            bubble(on, "onDoubleClick", pointerEvent(c, "dblclick", 0, 0));
           c.lastClick = { at: again || dragged ? -1e9 : t, x, y, box: on };
         }
         if (c.heldButtons === 0) c.captured = null;
@@ -1393,7 +1761,8 @@ function pointerTo(c: Container, x: number, y: number, buttons: number, wheel: n
     }
   });
   // (While a button was held the pointer was the pressed box's, wherever it went.)
-  if (released !== 0 && c.captured === null) withPriority(ContinuousEventPriority, () => hover(c, over));
+  if (released !== 0 && c.captured === null)
+    withPriority(ContinuousEventPriority, () => hover(c, over));
   updateCursor(c);
 }
 
@@ -1410,7 +1779,12 @@ function updateCursor(c: Container): void {
   let cur: Cursor | undefined = undefined;
   if (forcedCursor !== null) cur = forcedCursor;
   else
-    for (let b: Box | null = c.captured ?? (c.hovered.length ? c.hovered[0] : null); b !== null; b = b.parent) {
+    for (
+      let b: Box | null =
+        c.captured ?? (c.hovered.length ? c.hovered[0] : null);
+      b !== null;
+      b = b.parent
+    ) {
       if (b.props.cursor !== undefined) {
         cur = b.props.cursor;
         break;
@@ -1428,19 +1802,33 @@ export function dispatchKey(down: boolean, info: KeyInfo): void {
 }
 
 function keyTo(c: Container, down: boolean, info: KeyInfo): void {
-  modifiers = { shiftKey: info.shiftKey, ctrlKey: info.ctrlKey, altKey: info.altKey };
+  modifiers = {
+    shiftKey: info.shiftKey,
+    ctrlKey: info.ctrlKey,
+    altKey: info.altKey,
+  };
   const root = c.root;
   // With nothing focused (before the first click; or what was is gone, or hidden), it's whoever asks for the focus, else
   // the screen is a focus scope.
-  const target = c.focused !== null && shows(c.focused, root) ? c.focused : focusFor(activeScope(root) ?? firstKeyTaker(root) ?? root);
+  const target =
+    c.focused !== null && shows(c.focused, root)
+      ? c.focused
+      : focusFor(activeScope(root) ?? firstKeyTaker(root) ?? root);
   withPriority(DiscreteEventPriority, () => {
     let stopped = false;
-    const key = (_b: Box | null, stop: () => void): KeyEvent => ({ type: down ? "keydown" : "keyup", ...info, stopPropagation: stop });
+    const key = (_b: Box | null, stop: () => void): KeyEvent => ({
+      type: down ? "keydown" : "keyup",
+      ...info,
+      stopPropagation: stop,
+    });
     const path = ancestors(target);
     const stop = () => {
       stopped = true;
     };
-    for (let i = path.length - 1; i >= 0 && !stopped; i--) path[i].props[down ? "onKeyDownCapture" : "onKeyUpCapture"]?.(key(path[i], stop));
+    for (let i = path.length - 1; i >= 0 && !stopped; i--)
+      path[i].props[down ? "onKeyDownCapture" : "onKeyUpCapture"]?.(
+        key(path[i], stop),
+      );
     if (!stopped) bubble(target, down ? "onKeyDown" : "onKeyUp", key);
   });
 }
@@ -1470,7 +1858,9 @@ export type RemoteTestId = { rect: Rect; text: string };
 const remoteTrees = new Set<(id: string) => RemoteTestId | null>();
 
 /** Lets findByTestId and textByTestId see into another agent's tree (the script drives apps in agents of their own); returns the way to stop. */
-export function addRemoteTestIds(find: (id: string) => RemoteTestId | null): () => void {
+export function addRemoteTestIds(
+  find: (id: string) => RemoteTestId | null,
+): () => void {
   remoteTrees.add(find);
   return () => remoteTrees.delete(find);
 }
@@ -1494,7 +1884,8 @@ export function findByTestId(id: string): Rect | null {
 function testIds(c: Container): Record<string, RemoteTestId> {
   const out: Record<string, RemoteTestId> = {};
   const walk = (b: Box): void => {
-    if (typeof b.props.testID === "string" && b.drawn !== null) out[b.props.testID] = { rect: b.rect, text: textOf(b) };
+    if (typeof b.props.testID === "string" && b.drawn !== null)
+      out[b.props.testID] = { rect: b.rect, text: textOf(b) };
     for (const k of b.children) if (k.kind !== "raw" && !k.hidden) walk(k);
   };
   walk(c.root);
@@ -1510,7 +1901,8 @@ export function textByTestId(id: string): string | null {
 
 /** The text inside a box, separate <Text>s joined with " | ". */
 function textOf(b: Box): string {
-  const inline = (n: Node): string => (n.hidden ? "" : n.kind === "raw" ? n.text : n.children.map(inline).join(""));
+  const inline = (n: Node): string =>
+    n.hidden ? "" : n.kind === "raw" ? n.text : n.children.map(inline).join("");
   const blocks = (n: Node): string[] => {
     if (n.hidden || n.kind === "raw") return [];
     if (n.kind === "text") return [inline(n)];
@@ -1531,12 +1923,21 @@ const hostConfig = {
   ...baseHostConfig("jsos-react-fb", true),
 
   getRootHostContext: () => IN_VIEW,
-  getChildHostContext: (_parent: HostContext, type: string) => (type === "text" ? IN_TEXT : IN_VIEW),
-  createInstance: (type: string, props: Props, _c: Container, ctx: HostContext): Box => {
-    if (type !== "view" && type !== "text") throw new Error(`<${type}> is not a framebuffer element`);
-    if (type === "view" && ctx.inText) throw new Error("<View> cannot be inside <Text>");
+  getChildHostContext: (_parent: HostContext, type: string) =>
+    type === "text" ? IN_TEXT : IN_VIEW,
+  createInstance: (
+    type: string,
+    props: Props,
+    _c: Container,
+    ctx: HostContext,
+  ): Box => {
+    if (type !== "view" && type !== "text")
+      throw new Error(`<${type}> is not a framebuffer element`);
+    if (type === "view" && ctx.inText)
+      throw new Error("<View> cannot be inside <Text>");
     // A span is part of its <Text>'s layout; everything else is a Yoga node.
-    const node = type === "text" && ctx.inText ? null : newNode(type === "text");
+    const node =
+      type === "text" && ctx.inText ? null : newNode(type === "text");
     const b = newBox(type, props, node);
     if (node !== null) byNode[node.id] = b;
     if (props.hidden) {
@@ -1547,7 +1948,8 @@ const hostConfig = {
     return b;
   },
   createTextInstance: (s: string, _c: Container, ctx: HostContext): Raw => {
-    if (!ctx.inText) throw new Error(`Text strings must be inside <Text>: "${s}"`);
+    if (!ctx.inText)
+      throw new Error(`Text strings must be inside <Text>: "${s}"`);
     return { kind: "raw", text: s, hidden: false, parent: null };
   },
   appendInitialChild: append,
@@ -1576,7 +1978,8 @@ const hostConfig = {
     insertBefore(c.root, child, before);
   },
   removeChild: remove,
-  removeChildFromContainer: (c: Container, child: Node) => remove(c.root, child),
+  removeChildFromContainer: (c: Container, child: Node) =>
+    remove(c.root, child),
   clearContainer: (c: Container) => {
     for (const k of c.root.children.slice()) remove(c.root, k);
   },
@@ -1587,7 +1990,12 @@ const hostConfig = {
       else hostConfig.unhideInstance(b);
     }
     if (props.numberOfLines !== old.numberOfLines) changed(b);
-    if (props.image !== old.image || props.imageScale !== old.imageScale || props.imageTile !== old.imageTile) changed(b);
+    if (
+      props.image !== old.image ||
+      props.imageScale !== old.imageScale ||
+      props.imageTile !== old.imageTile
+    )
+      changed(b);
     if (props.autoFocus && !old.autoFocus) pendingFocus = b;
     const style = props.style ?? {};
     if (sameStyle(b.style, style)) return;
@@ -1595,7 +2003,8 @@ const hostConfig = {
     b.style = style;
     if (b.node !== null) setStyle(b.node, style, borderOf(style), b.hidden);
     if (INHERITED.some((k) => was[k] !== style[k])) {
-      if (b.kind === "text" && b.node === null) changed(b); // a span: its <Text> wraps again
+      if (b.kind === "text" && b.node === null)
+        changed(b); // a span: its <Text> wraps again
       else inheritedChanged(b);
     }
     changed(b);
@@ -1686,9 +2095,23 @@ function resized(c: Container, s: Surface): void {
   requestFrame(c);
 }
 
-function newContainer(s: Screen, options: RenderOptions, portal: boolean, fit: ((w: number, h: number) => void) | null = null): Container {
+function newContainer(
+  s: Screen,
+  options: RenderOptions,
+  portal: boolean,
+  fit: ((w: number, h: number) => void) | null = null,
+): Container {
   const size = fit !== null ? {} : { width: s.width, height: s.height };
-  const root = newBox("view", { style: { ...size, backgroundColor: options.background ?? DEFAULT_BACKGROUND } }, newNode(false));
+  const root = newBox(
+    "view",
+    {
+      style: {
+        ...size,
+        backgroundColor: options.background ?? DEFAULT_BACKGROUND,
+      },
+    },
+    newNode(false),
+  );
   root.rect = { x: 0, y: 0, w: s.width, h: s.height };
   const c: Container = {
     root,
@@ -1731,11 +2154,16 @@ function controls(c: Container, unmount: () => void): Root {
  * now (the framebuffer). Returns null if it is 0 x 0 (there is no
  * framebuffer).
  */
-export function render(element: ReactNode, options: RenderOptions = {}): Root | null {
+export function render(
+  element: ReactNode,
+  options: RenderOptions = {},
+): Root | null {
   const s = options.screen ?? currentScreen();
   if (s.width === 0) return null;
   const c = newContainer(s, options, false);
-  const onError = options.onUncaughtError ?? ((e: unknown) => print(`React gave up on the tree: ${e}`));
+  const onError =
+    options.onUncaughtError ??
+    ((e: unknown) => print(`React gave up on the tree: ${e}`));
   const fiberRoot = renderRoot(reconciler, c, element, onError);
   return controls(c, () => {
     reconciler.updateContainer(null, fiberRoot, null, null);
@@ -1752,7 +2180,12 @@ export type ScreenPortal = Root & { portal(children: ReactNode): ReactNode };
  * content's size, whatever its screen's, and `fit` hears of that size
  * whenever it differs from the screen's (give it a screen that size).
  */
-export function screenPortal(s: Screen, options: Omit<RenderOptions, "screen" | "onUncaughtError"> & { fit?: (w: number, h: number) => void } = {}): ScreenPortal {
+export function screenPortal(
+  s: Screen,
+  options: Omit<RenderOptions, "screen" | "onUncaughtError"> & {
+    fit?: (w: number, h: number) => void;
+  } = {},
+): ScreenPortal {
   const c = newContainer(s, options, true, options.fit ?? null);
   return {
     ...controls(c, () => {

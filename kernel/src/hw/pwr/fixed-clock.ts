@@ -17,7 +17,11 @@ export const fixedClockDriver: Driver = {
     if (f.length === 0) throw new Error("no clock-frequency");
     const hz = f.length >= 2 ? f[0] * 4294967296 + f[1] : f[0];
     const name = n.path();
-    power.add(nothing, { kind: "clock", name, hz }, { on: true, sel: 0, div: 1, m: 1, n: 1, hz: 0 });
+    power.add(
+      nothing,
+      { kind: "clock", name, hz },
+      { on: true, sel: 0, div: 1, m: 1, n: 1, hz: 0 },
+    );
     provide(n, { clock: () => name });
     return { status: () => fmtHz(hz) };
   },

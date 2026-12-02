@@ -1,7 +1,13 @@
 // Programs: ELF executables and the dynamic linker they ask for, scripts
 // (#!), and the stack a program starts with.
 import { PAGE } from "./pool";
-import { AddressSpace, MMAP_TOP, PROT_EXEC, PROT_READ, PROT_WRITE } from "./space";
+import {
+  AddressSpace,
+  MMAP_TOP,
+  PROT_EXEC,
+  PROT_READ,
+  PROT_WRITE,
+} from "./space";
 import type { Mapping } from "./space";
 import { OPEN_EXEC, OPEN_READ, OPEN_WRITE } from "@/fs/protocol";
 import { ROOT } from "@/fs/vnode";
@@ -30,8 +36,22 @@ const STACK_PAGES = 33;
 /** The most bytes arguments and environment may have. */
 const ARG_MAX = 1 << 20;
 
-type Segment = { type: number; flags: number; offset: number; vaddr: number; filesz: number; memsz: number };
-type Image = { type: number; entry: number; phoff: number; phnum: number; segments: Segment[]; interp: string | null };
+type Segment = {
+  type: number;
+  flags: number;
+  offset: number;
+  vaddr: number;
+  filesz: number;
+  memsz: number;
+};
+type Image = {
+  type: number;
+  entry: number;
+  phoff: number;
+  phnum: number;
+  segments: Segment[];
+  interp: string | null;
+};
 
 function u64(d: DataView, at: number): number {
   return d.getUint32(at, true) + d.getUint32(at + 4, true) * 4294967296;
@@ -39,10 +59,23 @@ function u64(d: DataView, at: number): number {
 
 function parse(file: Executable): Image {
   const h = new Uint8Array(64);
-  if (file.read(h, 0) < 64 || h[0] !== 0x7f || h[1] !== 69 || h[2] !== 76 || h[3] !== 70) fail(ENOEXEC);
+  if (
+    file.read(h, 0) < 64 ||
+    h[0] !== 0x7f ||
+    h[1] !== 69 ||
+    h[2] !== 76 ||
+    h[3] !== 70
+  )
+    fail(ENOEXEC);
   const d = new DataView(h.buffer);
   const type = d.getUint16(16, true);
-  if (h[4] !== 2 || h[5] !== 1 || (type !== ET_EXEC && type !== ET_DYN) || d.getUint16(18, true) !== MACHINE) fail(ENOEXEC);
+  if (
+    h[4] !== 2 ||
+    h[5] !== 1 ||
+    (type !== ET_EXEC && type !== ET_DYN) ||
+    d.getUint16(18, true) !== MACHINE
+  )
+    fail(ENOEXEC);
   const phoff = u64(d, 32);
   const phnum = d.getUint16(56, true);
   if (d.getUint16(54, true) !== 56 || phnum === 0 || phnum > 512) fail(ENOEXEC);
@@ -77,7 +110,13 @@ const pageDown = (v: number): number => Math.floor(v / PAGE) * PAGE;
 const pageUp = (v: number): number => Math.ceil(v / PAGE) * PAGE;
 
 /** Maps an image's segments; what its addresses are off by. */
-function load(space: AddressSpace, file: FileNode, image: Image, base: number, name: string): { bias: number; end: number } {
+function load(
+  space: AddressSpace,
+  file: FileNode,
+  image: Image,
+  base: number,
+  name: string,
+): { bias: number; end: number } {
   const loads = image.segments.filter((s) => s.type === PT_LOAD && s.memsz > 0);
   if (loads.length === 0) fail(ENOEXEC);
   let low = Infinity;
@@ -96,13 +135,20 @@ function load(space: AddressSpace, file: FileNode, image: Image, base: number, n
   }
   if (low + bias < 0 || high + bias > MMAP_TOP) fail(ENOEXEC);
   for (const s of loads) {
-    const prot = (s.flags & 4 ? PROT_READ : 0) | (s.flags & 2 ? PROT_WRITE : 0) | (s.flags & 1 ? PROT_EXEC : 0);
+    const prot =
+      (s.flags & 4 ? PROT_READ : 0) |
+      (s.flags & 2 ? PROT_WRITE : 0) |
+      (s.flags & 1 ? PROT_EXEC : 0);
     const start = pageDown(s.vaddr + bias);
     const fileEnd = s.vaddr + bias + s.filesz;
     const end = pageUp(s.vaddr + bias + s.memsz);
     const mapEnd = s.filesz === 0 ? start : pageUp(fileEnd);
     if ((s.vaddr - s.offset) % PAGE !== 0) fail(ENOEXEC);
-    const mapping = (from: number, to: number, source: FileNode | null): Mapping => ({
+    const mapping = (
+      from: number,
+      to: number,
+      source: FileNode | null,
+    ): Mapping => ({
       start: from,
       end: to,
       prot,
@@ -121,7 +167,15 @@ function load(space: AddressSpace, file: FileNode, image: Image, base: number, n
       space.add(mapping(Math.max(start, mapEnd), end, null));
     }
     // The rest of the last page of the file part is bss, not the file's next bytes.
-    if (s.memsz > s.filesz && fileEnd % PAGE !== 0 && prot & PROT_WRITE && !space.zero(fileEnd, Math.min(pageUp(fileEnd), s.vaddr + bias + s.memsz) - fileEnd)) {
+    if (
+      s.memsz > s.filesz &&
+      fileEnd % PAGE !== 0 &&
+      prot & PROT_WRITE &&
+      !space.zero(
+        fileEnd,
+        Math.min(pageUp(fileEnd), s.vaddr + bias + s.memsz) - fileEnd,
+      )
+    ) {
       file.nodes.orWait();
       fail(ENOMEM);
     }
@@ -153,11 +207,18 @@ export class Executable {
 }
 
 /** The file (at, path) names, as a program of p's (path may be empty: at's own). */
-function executable(k: Kernel, p: Process, root: number, at: number, path: string): Executable {
+function executable(
+  k: Kernel,
+  p: Process,
+  root: number,
+  at: number,
+  path: string,
+): Executable {
   const o = k.nodes.call("open", root, at, path, p.who, OPEN_EXEC, 0);
   const node = k.nodes.take(o);
   const [, , , mode, , uid, gid, , size] = o.stat;
-  if (node instanceof FileNode && node.type === S_IFREG) return new Executable(node, size, mode, uid, gid, o.noSuid, o.path);
+  if (node instanceof FileNode && node.type === S_IFREG)
+    return new Executable(node, size, mode, uid, gid, o.noSuid, o.path);
   node.released();
   return fail(EACCES);
 }
@@ -177,10 +238,25 @@ export function programOf(t: Thread, node: FileNode): Executable {
 }
 
 /** What exec replaces a process with, and who it is then. */
-export type Program = { space: AddressSpace; entry: number; sp: number; path: string; args: string[]; euid: number; egid: number; secure: boolean };
+export type Program = {
+  space: AddressSpace;
+  entry: number;
+  sp: number;
+  path: string;
+  args: string[];
+  euid: number;
+  egid: number;
+  secure: boolean;
+};
 
 /** Builds the program a file is: throws (leaving the caller as it was) if it can't be. */
-export function prepare(t: Thread, found: Executable, path: string, args: string[], env: Uint8Array[]): Program {
+export function prepare(
+  t: Thread,
+  found: Executable,
+  path: string,
+  args: string[],
+  env: Uint8Array[],
+): Program {
   // (Those it's made of are kept meanwhile.)
   const files = [found];
   try {
@@ -189,7 +265,14 @@ export function prepare(t: Thread, found: Executable, path: string, args: string
     for (const f of files) f.done();
   }
 }
-function build(t: Thread, found: Executable, path: string, args: string[], env: Uint8Array[], files: Executable[]): Program {
+function build(
+  t: Thread,
+  found: Executable,
+  path: string,
+  args: string[],
+  env: Uint8Array[],
+  files: Executable[],
+): Program {
   const k = t.kernel;
   const p = t.proc;
   const find = (path: string): Executable => {
@@ -230,7 +313,8 @@ function build(t: Thread, found: Executable, path: string, args: string[], env: 
 
   const slides = new Uint32Array(3);
   k.host.random(new Uint8Array(slides.buffer));
-  const slide = (i: number, pages = SLIDE): number => (slides[i] % pages) * PAGE;
+  const slide = (i: number, pages = SLIDE): number =>
+    (slides[i] % pages) * PAGE;
   const stackTop = STACK_TOP - slide(0, SLIDE / 64);
   const space = new AddressSpace(k.pool);
   space.top = MMAP_TOP - slide(1);
@@ -239,8 +323,22 @@ function build(t: Thread, found: Executable, path: string, args: string[], env: 
     let entry = image.entry + main.bias;
     let interpBase = 0;
     if (interpreter !== null) {
-      const i = load(space, interpreter.file.node, interpreter.image, 0, image.interp!);
-      interpBase = i.bias + pageDown(Math.min(...interpreter.image.segments.filter((s) => s.type === PT_LOAD).map((s) => s.vaddr)));
+      const i = load(
+        space,
+        interpreter.file.node,
+        interpreter.image,
+        0,
+        image.interp!,
+      );
+      interpBase =
+        i.bias +
+        pageDown(
+          Math.min(
+            ...interpreter.image.segments
+              .filter((s) => s.type === PT_LOAD)
+              .map((s) => s.vaddr),
+          ),
+        );
       entry = interpreter.image.entry + i.bias;
     }
     space.add({
@@ -277,10 +375,31 @@ function build(t: Thread, found: Executable, path: string, args: string[], env: 
     k.host.random(random);
     const randomAt = put(random);
     const phdr = image.segments.find((s) => s.type === PT_PHDR);
-    const first = image.segments.find((s) => s.type === PT_LOAD && s.offset <= image.phoff && image.phoff < s.offset + s.filesz);
-    const phAt = phdr !== undefined ? phdr.vaddr + main.bias : first !== undefined ? first.vaddr + main.bias + image.phoff - first.offset : 0;
+    const first = image.segments.find(
+      (s) =>
+        s.type === PT_LOAD &&
+        s.offset <= image.phoff &&
+        image.phoff < s.offset + s.filesz,
+    );
+    const phAt =
+      phdr !== undefined
+        ? phdr.vaddr + main.bias
+        : first !== undefined
+          ? first.vaddr + main.bias + image.phoff - first.offset
+          : 0;
     // The auxiliary vector, as System V's ABI has it: AT_PHDR, AT_PHENT, AT_PHNUM, AT_PAGESZ, AT_BASE, AT_ENTRY, AT_SECURE, AT_RANDOM, AT_EXECFN.
-    const aux: [number, number][] = [[3, phAt], [4, 56], [5, image.phnum], [6, PAGE], [7, interpBase], [9, image.entry + main.bias], [23, secure], [25, randomAt], [31, execfn], [0, 0]];
+    const aux: [number, number][] = [
+      [3, phAt],
+      [4, 56],
+      [5, image.phnum],
+      [6, PAGE],
+      [7, interpBase],
+      [9, image.entry + main.bias],
+      [23, secure],
+      [25, randomAt],
+      [31, execfn],
+      [0, 0],
+    ];
     const words = [args.length, ...argAt, 0, ...envAt, 0, ...aux.flat()];
     sp = Math.floor((sp - 8 * words.length) / 16) * 16;
     const b = new Uint8Array(8 * words.length);
@@ -299,7 +418,17 @@ function build(t: Thread, found: Executable, path: string, args: string[], env: 
 
 /** /dev/null, open for reading and writing. */
 export function openNull(k: Kernel): OpenFile {
-  const node = k.nodes.take(k.nodes.port.call("open", 0, 0, "/dev/null", ROOT, OPEN_READ | OPEN_WRITE, 0));
+  const node = k.nodes.take(
+    k.nodes.port.call(
+      "open",
+      0,
+      0,
+      "/dev/null",
+      ROOT,
+      OPEN_READ | OPEN_WRITE,
+      0,
+    ),
+  );
   node.users++;
   try {
     const f = node.open(null, O_RDWR);

@@ -5,11 +5,22 @@
 // that, and then signal_return with the ucontext_t.
 import { FP_BYTES, REGISTERS, RED_ZONE } from "./cpu";
 import type { Cpu } from "./cpu";
-import { MCONTEXT, SA, SIGINFO, SIGNAL, SI_CODES, SS, STACK, UCONTEXT } from "./abi";
+import {
+  MCONTEXT,
+  SA,
+  SIGINFO,
+  SIGNAL,
+  SI_CODES,
+  SS,
+  STACK,
+  UCONTEXT,
+} from "./abi";
 import type { Thread } from "./process";
 
 /** The signals, by their names without SIG. */
-export const SIG = {} as { [N in keyof typeof SIGNAL as N extends `SIG${infer S}` ? S : never]: number };
+export const SIG = {} as {
+  [N in keyof typeof SIGNAL as N extends `SIG${infer S}` ? S : never]: number;
+};
 export const SIGNAL_NAMES: string[] = [];
 for (const [name, n] of Object.entries(SIGNAL)) {
   SIGNAL_NAMES[n] = name;
@@ -35,7 +46,9 @@ export type SigInfo = {
   handled?: boolean;
 };
 
-export function defaultAction(sig: number): "terminate" | "core" | "stop" | "continue" | "ignore" {
+export function defaultAction(
+  sig: number,
+): "terminate" | "core" | "stop" | "continue" | "ignore" {
   switch (sig) {
     case SIG.CHLD:
     case SIG.URG:
@@ -111,7 +124,13 @@ export function signalOf(cpu: Cpu): SigInfo {
 
 export function siginfoBytes(info: SigInfo): Uint8Array {
   return SIGINFO.encode({
-    si_signo: info.signo, si_code: info.code, si_pid: info.pid ?? 0, si_uid: info.uid ?? 0, si_status: info.status ?? 0, si_addr: info.addr ?? 0, si_value: info.value ?? 0,
+    si_signo: info.signo,
+    si_code: info.code,
+    si_pid: info.pid ?? 0,
+    si_uid: info.uid ?? 0,
+    si_status: info.status ?? 0,
+    si_addr: info.addr ?? 0,
+    si_value: info.value ?? 0,
   });
 }
 
@@ -129,7 +148,15 @@ export function deliver(t: Thread, info: SigInfo): boolean {
       case "stop": {
         // The terminal's stop signals do nothing to a group nobody could continue.
         if (sig !== SIG.STOP) {
-          const guarded = t.kernel.group(p.pgid).some((m) => m.status === null && m.parent !== null && m.parent.pgid !== p.pgid && m.parent.session === m.session);
+          const guarded = t.kernel
+            .group(p.pgid)
+            .some(
+              (m) =>
+                m.status === null &&
+                m.parent !== null &&
+                m.parent.pgid !== p.pgid &&
+                m.parent.session === m.session,
+            );
           if (!guarded) return true;
         }
         t.kernel.stop(p, sig);
@@ -165,13 +192,25 @@ export function onAltStack(t: Thread, sp: number): boolean {
 /** What sigaltstack says of a thread. */
 export function altStackBytes(t: Thread): Uint8Array {
   const s = t.altStack;
-  return s === null ? STACK.encode({ ss_flags: SS.SS_DISABLE }) : STACK.encode({ ss_sp: s.sp, ss_size: s.size, ss_flags: onAltStack(t, t.cpu.sp) ? SS.SS_ONSTACK : 0 });
+  return s === null
+    ? STACK.encode({ ss_flags: SS.SS_DISABLE })
+    : STACK.encode({
+        ss_sp: s.sp,
+        ss_size: s.size,
+        ss_flags: onAltStack(t, t.cpu.sp) ? SS.SS_ONSTACK : 0,
+      });
 }
 
-function pushFrame(t: Thread, info: SigInfo, handler: number, flags: number): boolean {
+function pushFrame(
+  t: Thread,
+  info: SigInfo,
+  handler: number,
+  flags: number,
+): boolean {
   const { cpu } = t;
   let sp = cpu.sp - RED_ZONE;
-  if (flags & SA_ONSTACK && t.altStack !== null && !onAltStack(t, cpu.sp)) sp = t.altStack.sp + t.altStack.size;
+  if (flags & SA_ONSTACK && t.altStack !== null && !onAltStack(t, cpu.sp))
+    sp = t.altStack.sp + t.altStack.size;
   const at = Math.floor((sp - FRAME) / 16) * 16;
   if (at < 0 || t.proc.signalEntry === 0) return false;
   const mask = t.savedMask ?? t.mask;

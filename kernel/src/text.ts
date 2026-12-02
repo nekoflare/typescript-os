@@ -6,7 +6,12 @@
 // A font number is family * 4 + bold + 2 * italic (fb.ts `font`). Sizes are
 // pixels per em. The pixel families draw at a strike's own size on whole
 // pixels (fontInfo says which face and size).
-import { fontDirection, fontInfo, fontRasterize, fontShape } from "jsos:intrinsics";
+import {
+  fontDirection,
+  fontInfo,
+  fontRasterize,
+  fontShape,
+} from "jsos:intrinsics";
 
 /** How text in a font number at a size is set. */
 export type Metrics = {
@@ -37,7 +42,13 @@ export function metrics(font: number, size: number): Metrics {
   let m = metricsCache.get(key);
   if (m === undefined) {
     fontInfo(font, size, infoOut);
-    m = { face: infoOut[0], drawn: infoOut[1], baseline: infoOut[2], lineHeight: infoOut[3], pixel: infoOut[4] === 1 };
+    m = {
+      face: infoOut[0],
+      drawn: infoOut[1],
+      baseline: infoOut[2],
+      lineHeight: infoOut[3],
+      pixel: infoOut[4] === 1,
+    };
     metricsCache.set(key, m);
   }
   return m;
@@ -58,7 +69,12 @@ let shapeOut = new Float64Array(1 + 8 * 256);
  * order, laid out in visual order for paragraph direction `rtl`. The
  * glyphs are in a buffer reused by the next call.
  */
-export function shape(texts: string[], fonts: number[], size: number, rtl: boolean): Shaped {
+export function shape(
+  texts: string[],
+  fonts: number[],
+  size: number,
+  rtl: boolean,
+): Shaped {
   const parts: (string | number)[] = [];
   for (let i = 0; i < texts.length; i++) {
     const m = metrics(fonts[i], size);
@@ -73,7 +89,13 @@ export function shape(texts: string[], fonts: number[], size: number, rtl: boole
 }
 
 /** A rasterized glyph: its coverage (null: no pixels), w x h, its top left (x, y) from the pen on the baseline. */
-export type Glyph = { x: number; y: number; w: number; h: number; coverage: Uint8Array | null };
+export type Glyph = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  coverage: Uint8Array | null;
+};
 
 const SUBPIXELS = 4;
 /** platform/font.c's PIXEL_FIRST and SEGOE_FIRST: the pixel strikes' faces, whose glyphs go on whole pixels. */
@@ -83,7 +105,12 @@ const glyphCache = new Map<number, Glyph>();
 const box = new Int32Array(4);
 
 /** Glyph `glyph` of `face` at `size`, shifted right by sub / 4 pixel (0-3), rasterized once and kept. */
-export function glyph(face: number, id: number, size: number, sub: number): Glyph {
+export function glyph(
+  face: number,
+  id: number,
+  size: number,
+  sub: number,
+): Glyph {
   const key = ((face * 65536 + id) * 1024 + size) * SUBPIXELS + sub;
   let g = glyphCache.get(key);
   if (g === undefined) {

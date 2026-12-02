@@ -25,15 +25,20 @@
  * (the subtree is fully occluded / off-frustum, skip it).
  */
 
-import { type Fixed } from '@/doom/core/fixed';
-import { ANG90, ANG180, type Angle } from '@/doom/core/angle';
-import { ANGLETOFINESHIFT } from '@/doom/core/trig';
+import { type Fixed } from "@/doom/core/fixed";
+import { ANG90, ANG180, type Angle } from "@/doom/core/angle";
+import { ANGLETOFINESHIFT } from "@/doom/core/trig";
 
-import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP } from '@/doom/map/lineSectorGeometry';
-import type { ClipState } from './solidSegs';
-import { rPointToAngle } from './wallScaleMath';
+import {
+  BOXBOTTOM,
+  BOXLEFT,
+  BOXRIGHT,
+  BOXTOP,
+} from "@/doom/map/lineSectorGeometry";
+import type { ClipState } from "./solidSegs";
+import { rPointToAngle } from "./wallScaleMath";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Coerce to an unsigned 32-bit int (C `angle_t` wraparound). */
 function toAngle(value: number): Angle {
@@ -46,7 +51,12 @@ function toAngle(value: number): Angle {
  * `boxx in {0,1,2}` keeps `boxpos % 4 <= 2` and `boxpos == 5` short-
  * circuits before the lookup.  Preserved exactly for fidelity.
  */
-export const CHECKCOORD: readonly (readonly [number, number, number, number])[] = freeze([
+export const CHECKCOORD: readonly (readonly [
+  number,
+  number,
+  number,
+  number,
+])[] = freeze([
   [3, 0, 2, 1],
   [3, 0, 2, 0],
   [3, 1, 2, 0],
@@ -79,7 +89,11 @@ export interface CheckBBoxView {
  * must be recursed; `false` if it is entirely off-frustum or fully
  * occluded by the current solidsegs clip list.
  */
-export function rCheckBBox(bspcoord: readonly [Fixed, Fixed, Fixed, Fixed], view: CheckBBoxView, state: ClipState): boolean {
+export function rCheckBBox(
+  bspcoord: readonly [Fixed, Fixed, Fixed, Fixed],
+  view: CheckBBoxView,
+  state: ClipState,
+): boolean {
   const { clipangle, viewangletox } = view;
   const twoClipangle = toAngle(2 * clipangle);
 
@@ -115,8 +129,12 @@ export function rCheckBBox(bspcoord: readonly [Fixed, Fixed, Fixed, Fixed], view
   const y2 = bspcoord[coord[3]]!;
 
   // check clip list for an open space
-  let angle1 = toAngle(rPointToAngle(view.viewx, view.viewy, x1, y1) - view.viewangle);
-  let angle2 = toAngle(rPointToAngle(view.viewx, view.viewy, x2, y2) - view.viewangle);
+  let angle1 = toAngle(
+    rPointToAngle(view.viewx, view.viewy, x1, y1) - view.viewangle,
+  );
+  let angle2 = toAngle(
+    rPointToAngle(view.viewx, view.viewy, x2, y2) - view.viewangle,
+  );
 
   const span = toAngle(angle1 - angle2);
 
@@ -164,7 +182,10 @@ export function rCheckBBox(bspcoord: readonly [Fixed, Fixed, Fixed, Fixed], view
     start += 1;
   }
 
-  if (sx1 >= state.solidsegs[start]!.first && sx2 <= state.solidsegs[start]!.last) {
+  if (
+    sx1 >= state.solidsegs[start]!.first &&
+    sx2 <= state.solidsegs[start]!.last
+  ) {
     // The clippost contains the new span.
     return false;
   }

@@ -12,7 +12,13 @@
 import { useEffect, useRef, useState } from "react";
 import { agentAlive } from "jsos:intrinsics";
 import type { ReactNode } from "react";
-import { Worker, clearInterval, performance, queueMicrotask, setInterval } from "@/globals";
+import {
+  Worker,
+  clearInterval,
+  performance,
+  queueMicrotask,
+  setInterval,
+} from "@/globals";
 import { attach, detach, filesAgent } from "@/fs/client";
 import { credentials, currentUser, rootUser } from "@/session";
 import type { Cursor, Surface } from "@/fb";
@@ -44,7 +50,14 @@ export function useAudioSession(): AudioSession {
   return useContext(AudioSessionContext);
 }
 
-type Props = { id: number; appId: string; arg?: string; width: number; height: number; active: boolean };
+type Props = {
+  id: number;
+  appId: string;
+  arg?: string;
+  width: number;
+  height: number;
+  active: boolean;
+};
 
 /** An app that hasn't answered a ping for this long is "Not Responding". */
 const HANG_MS = 5000;
@@ -58,7 +71,13 @@ export function isNotResponding(id: number): boolean {
 /** What the user does to a window, for whoever decides what's in it (a Wayland client). */
 export type Desk = {
   /** The window's content should be this big; tells how many times it was said. */
-  configure(key: number, w: number, h: number, maximized: boolean, fullscreen: boolean): number;
+  configure(
+    key: number,
+    w: number,
+    h: number,
+    maximized: boolean,
+    fullscreen: boolean,
+  ): number;
   focus(key: number, active: boolean): void;
   /** It's minimized, or not any more. */
   show(key: number, shown: boolean): void;
@@ -92,14 +111,18 @@ const agents = new Map<number, Agent>();
 /** The window manager's window for the app's window `key`, in the app whose main window is `main`. */
 function windowOf(s: WMState, main: number, key: number): Win | undefined {
   if (key === 0) return s.wins.find((w) => w.id === main);
-  return s.wins.find((w) => w.owner !== null && w.key === key && rootOf(s.wins, w.id)?.id === main);
+  return s.wins.find(
+    (w) =>
+      w.owner !== null && w.key === key && rootOf(s.wins, w.id)?.id === main,
+  );
 }
 
 /** The agent showing window `win` (null: it isn't an app's in an agent, or it's an agent's main window). */
 function agentOf(wins: Win[], win: Win): Agent | null {
-  if (win.owner === null) return app(win.app).wayland === true ? (agents.get(win.id) ?? null) : null;
+  if (win.owner === null)
+    return app(win.app).wayland === true ? (agents.get(win.id) ?? null) : null;
   const root = rootOf(wins, win.id);
-  return root === undefined ? null : agents.get(root.id) ?? null;
+  return root === undefined ? null : (agents.get(root.id) ?? null);
 }
 
 /** The user asks to close window `win`: true if its app (in an agent, or a Wayland client) was asked to, false if the window manager closes it. */
@@ -118,16 +141,42 @@ export function dismissPopup(wins: Win[], win: Win): void {
 function surfaceOf(width: number, height: number): Surface {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
-  return { pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)), width: w, height: h };
+  return {
+    pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)),
+    width: w,
+    height: h,
+  };
 }
 
 /** Input over the box showing window `key` goes to the app. */
 function inputTo(send: (m: ToApp) => void, key: number) {
-  const pointer = (wheel: number) => (e: PointerEvent) => send({ type: "pointer", win: key, x: e.localX, y: e.localY, buttons: e.buttons, wheel });
+  const pointer = (wheel: number) => (e: PointerEvent) =>
+    send({
+      type: "pointer",
+      win: key,
+      x: e.localX,
+      y: e.localY,
+      buttons: e.buttons,
+      wheel,
+    });
   const keys = (down: boolean) => (e: KeyEvent) =>
     send({
-      type: "key", win: key, down,
-      info: { code: e.code, key: e.key, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, altGraph: e.altGraph, ...(e.extra ? { extra: true } : {}), capsLock: e.capsLock, numLock: e.numLock, repeat: e.repeat },
+      type: "key",
+      win: key,
+      down,
+      info: {
+        code: e.code,
+        key: e.key,
+        shiftKey: e.shiftKey,
+        ctrlKey: e.ctrlKey,
+        altKey: e.altKey,
+        metaKey: e.metaKey,
+        altGraph: e.altGraph,
+        ...(e.extra ? { extra: true } : {}),
+        capsLock: e.capsLock,
+        numLock: e.numLock,
+        repeat: e.repeat,
+      },
     });
   return {
     onMouseMove: pointer(0),
@@ -135,7 +184,15 @@ function inputTo(send: (m: ToApp) => void, key: number) {
     onMouseUp: pointer(0),
     onWheel: (e: PointerEvent) => pointer(e.deltaY / 40)(e),
     onMouseLeave: (e: PointerEvent) => {
-      if (e.buttons === 0) send({ type: "pointer", win: key, x: -1e6, y: -1e6, buttons: 0, wheel: 0 });
+      if (e.buttons === 0)
+        send({
+          type: "pointer",
+          win: key,
+          x: -1e6,
+          y: -1e6,
+          buttons: 0,
+          wheel: 0,
+        });
     },
     onKeyDown: keys(true),
     onKeyUp: keys(false),
@@ -147,19 +204,43 @@ function inputTo(send: (m: ToApp) => void, key: number) {
  * content w x h at (x, y) from the top left of its owner's content, or
  * centered over it.
  */
-function placement(m: { kind: WinKind; frameless?: boolean; x?: number; y?: number; w: number; h: number }, owner: Win, look: Look): { x: number; y: number; w: number; h: number } {
+function placement(
+  m: {
+    kind: WinKind;
+    frameless?: boolean;
+    x?: number;
+    y?: number;
+    w: number;
+    h: number;
+  },
+  owner: Win,
+  look: Look,
+): { x: number; y: number; w: number; h: number } {
   const frame = frameOf(look, m, m.w, m.h);
   // The content's offset in the frame: the same border all round but the top (its title bar).
   const side = Math.floor((frame.w - m.w) / 2);
   const top = frame.h - m.h - side;
-  const at = findByTestId(`agent-${owner.id}`) ?? findByTestId(`content-${owner.id}`) ?? { x: owner.x, y: owner.y, w: owner.w, h: owner.h };
+  const at = findByTestId(`agent-${owner.id}`) ??
+    findByTestId(`content-${owner.id}`) ?? {
+      x: owner.x,
+      y: owner.y,
+      w: owner.w,
+      h: owner.h,
+    };
   if (m.x === undefined || m.y === undefined)
-    return { x: at.x + Math.floor((at.w - frame.w) / 2), y: at.y + Math.floor((at.h - frame.h) / 2), ...frame };
+    return {
+      x: at.x + Math.floor((at.w - frame.w) / 2),
+      y: at.y + Math.floor((at.h - frame.h) / 2),
+      ...frame,
+    };
   return { x: at.x + m.x - side, y: at.y + m.y - top, ...frame };
 }
 
 function lookOf(m: { frameless?: boolean; resizable?: boolean }): WinLook {
-  return { ...(m.frameless === undefined ? {} : { frameless: m.frameless }), ...(m.resizable === undefined ? {} : { resizable: m.resizable }) };
+  return {
+    ...(m.frameless === undefined ? {} : { frameless: m.frameless }),
+    ...(m.resizable === undefined ? {} : { resizable: m.resizable }),
+  };
 }
 
 /**
@@ -169,8 +250,25 @@ function lookOf(m: { frameless?: boolean; resizable?: boolean }): WinLook {
  * those (a main window's frame and cursor are its box's, after its testIDs
  * are noted).
  */
-function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => void, desk: Desk | null = null): { agent: Agent; receive(m: FromApp): boolean; stop(): void } {
-  const agent: Agent = { send, surfaces: new Map(), cursors: new Map(), ids: new Map(), boxes: new Map(), changed: new Map(), desk, configured: new Map(), answered: new Map(), grabs: new Map() };
+function appWindows(
+  id: number,
+  wm: WM,
+  look: () => Look,
+  send: (m: ToApp) => void,
+  desk: Desk | null = null,
+): { agent: Agent; receive(m: FromApp): boolean; stop(): void } {
+  const agent: Agent = {
+    send,
+    surfaces: new Map(),
+    cursors: new Map(),
+    ids: new Map(),
+    boxes: new Map(),
+    changed: new Map(),
+    desk,
+    configured: new Map(),
+    answered: new Map(),
+    grabs: new Map(),
+  };
   agents.set(id, agent);
   const stopIds = addRemoteTestIds((tid) => {
     for (const [key, ids] of agent.ids) {
@@ -179,7 +277,15 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
       const win = windowOf(wm.state(), id, key);
       const at = win === undefined ? null : findByTestId(`agent-${win.id}`);
       if (at === null) continue;
-      return { rect: { x: at.x + r.rect.x, y: at.y + r.rect.y, w: r.rect.w, h: r.rect.h }, text: r.text };
+      return {
+        rect: {
+          x: at.x + r.rect.x,
+          y: at.y + r.rect.y,
+          w: r.rect.w,
+          h: r.rect.h,
+        },
+        text: r.text,
+      };
     }
     return null;
   });
@@ -188,7 +294,8 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
       agent.ids.set(m.win, m.ids);
       if (m.win === 0 && desk === null) return false;
       const b = agent.boxes.get(m.win);
-      if (b !== undefined && b !== null) redraw(b, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
+      if (b !== undefined && b !== null)
+        redraw(b, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
     } else if (m.type === "cursor") {
       if (m.win === 0 && desk === null) return false;
       agent.cursors.set(m.win, m.cursor);
@@ -198,18 +305,39 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
       if (owner === undefined) return true;
       agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
       const at = placement(m, owner, look());
-      wm.openOwned(owner.id, m.kind, m.modal, m.win, m.title, at.x, at.y, at.w, at.h, lookOf(m));
+      wm.openOwned(
+        owner.id,
+        m.kind,
+        m.modal,
+        m.win,
+        m.title,
+        at.x,
+        at.y,
+        at.w,
+        at.h,
+        lookOf(m),
+      );
     } else if (m.type === "update") {
       agent.surfaces.set(m.win, { pixels: m.pixels, width: m.w, height: m.h });
       const win = windowOf(wm.state(), id, m.win);
       if (win === undefined) return true;
       if (win.title !== m.title) wm.setTitle(win.id, m.title);
       const l = lookOf(m);
-      if ((l.frameless ?? win.frameless) !== win.frameless || (l.resizable ?? win.resizable) !== win.resizable) wm.setLook(win.id, l);
+      if (
+        (l.frameless ?? win.frameless) !== win.frameless ||
+        (l.resizable ?? win.resizable) !== win.resizable
+      )
+        wm.setLook(win.id, l);
       // Its size is one it was told, unless it was told another since.
       const answers = m.configured ?? Infinity;
       agent.answered.set(m.win, answers);
-      if (!win.maximized && win.tiled === null && win.fullscreen !== true && answers >= (agent.configured.get(m.win)?.n ?? 0)) wm.fit(win.id, m.w, m.h);
+      if (
+        !win.maximized &&
+        win.tiled === null &&
+        win.fullscreen !== true &&
+        answers >= (agent.configured.get(m.win)?.n ?? 0)
+      )
+        wm.fit(win.id, m.w, m.h);
       if (m.x !== undefined && m.y !== undefined) {
         const owner = wm.state().wins.find((w) => w.id === win.owner);
         if (owner !== undefined) {
@@ -242,7 +370,15 @@ function appWindows(id: number, wm: WM, look: () => Look, send: (m: ToApp) => vo
 }
 
 /** An app in the desktop's own agent: the windows it opens (OwnedWindow) go to the window manager as an agent's would. */
-export function LocalApp({ id, appId, children }: { id: number; appId: string; children?: ReactNode }) {
+export function LocalApp({
+  id,
+  appId,
+  children,
+}: {
+  id: number;
+  appId: string;
+  children?: ReactNode;
+}) {
   const wm = useWM();
   const [audio] = useState(() => newAudioSession(app(appId).title));
   useEffect(() => () => endAudioSession(audio), []);
@@ -251,7 +387,12 @@ export function LocalApp({ id, appId, children }: { id: number; appId: string; c
   look.current = theme.look;
   const [host] = useState(() => new WindowHost());
   useEffect(() => {
-    const w = appWindows(id, wm, () => look.current, (m) => void host.deliver(m));
+    const w = appWindows(
+      id,
+      wm,
+      () => look.current,
+      (m) => void host.deliver(m),
+    );
     // As messages: later, not in the middle of a render or a frame.
     let live = true;
     host.connect((m) => queueMicrotask(() => live && w.receive(m)));
@@ -262,7 +403,9 @@ export function LocalApp({ id, appId, children }: { id: number; appId: string; c
   }, []);
   return (
     <WindowHostContext.Provider value={host}>
-      <AudioSessionContext.Provider value={audio}>{children}</AudioSessionContext.Provider>
+      <AudioSessionContext.Provider value={audio}>
+        {children}
+      </AudioSessionContext.Provider>
     </WindowHostContext.Provider>
   );
 }
@@ -283,10 +426,17 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
     // No memory for its agent (past what the system keeps for itself): it doesn't start.
     let w: Worker;
     try {
-      w = new Worker(new URL("./app-agent.ts", import.meta.url), { name: `app ${appId}`, app: true });
+      w = new Worker(new URL("./app-agent.ts", import.meta.url), {
+        name: `app ${appId}`,
+        app: true,
+      });
     } catch (e) {
       if (!(e instanceof RangeError)) throw e;
-      showError(wm, app(appId).title, `There isn't enough memory to start ${app(appId).title}.\nClose some programs and try again.`);
+      showError(
+        wm,
+        app(appId).title,
+        `There isn't enough memory to start ${app(appId).title}.\nClose some programs and try again.`,
+      );
       wm.close(id);
       return;
     }
@@ -322,7 +472,11 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
     w.onerror = (e) => {
       if (agentAlive(w.agent)) return;
       e.preventDefault();
-      showError(wm, app(appId).title, `${app(appId).title} ran out of memory and was closed.`);
+      showError(
+        wm,
+        app(appId).title,
+        `${app(appId).title} ran out of memory and was closed.`,
+      );
       wm.close(id);
     };
     w.onmessage = (e: MessageEvent<FromApp>) => {
@@ -332,19 +486,36 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
         hung(false);
       } else if (m.type === "wm" && m.call === "setTitle") {
         title = String(m.args[1]);
-        wm.setTitle(id, notResponding.has(id) ? `${title} (Not Responding)` : title);
+        wm.setTitle(
+          id,
+          notResponding.has(id) ? `${title} (Not Responding)` : title,
+        );
       } else if (m.type === "set-theme") {
         setTheme(m.theme);
       } else if (windows.receive(m)) {
         // One of its windows'.
       } else if (m.type === "frame") {
-        if (box.current !== null) redraw(box.current, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
+        if (box.current !== null)
+          redraw(box.current, m.x0, m.y0, m.x1 - m.x0, m.y1 - m.y0);
       } else if (m.type === "cursor") {
         setCursor(m.cursor);
-      } else if (m.type === "wm") (wm[m.call] as (...args: unknown[]) => void)(...m.args);
+      } else if (m.type === "wm")
+        (wm[m.call] as (...args: unknown[]) => void)(...m.args);
     };
     send({ type: "wm-state", state: wm.state() });
-    send({ type: "init", app: appId, id, arg, width: surface.width, height: surface.height, pixels: surface.pixels, look: theme.look, accent: theme.accent, files: filesAgent(), user });
+    send({
+      type: "init",
+      app: appId,
+      id,
+      arg,
+      width: surface.width,
+      height: surface.height,
+      pixels: surface.pixels,
+      look: theme.look,
+      accent: theme.accent,
+      files: filesAgent(),
+      user,
+    });
     return () => {
       clearInterval(pinger);
       notResponding.delete(id);
@@ -356,20 +527,52 @@ export function AgentApp({ id, appId, arg, width, height, active }: Props) {
   }, []);
 
   useEffect(() => {
-    if (surface.width === Math.max(1, width) && surface.height === Math.max(1, height)) return;
+    if (
+      surface.width === Math.max(1, width) &&
+      surface.height === Math.max(1, height)
+    )
+      return;
     const s = surfaceOf(width, height);
     setSurface(s);
-    send({ type: "resize", width: s.width, height: s.height, pixels: s.pixels });
+    send({
+      type: "resize",
+      width: s.width,
+      height: s.height,
+      pixels: s.pixels,
+    });
   }, [width, height]);
 
-  useEffect(() => send({ type: "theme", look: theme.look, accent: theme.accent }), [theme.look, theme.accent]);
-  useEffect(() => send({ type: "wm-state", state: wm.state() }), [active, width, height]);
+  useEffect(
+    () => send({ type: "theme", look: theme.look, accent: theme.accent }),
+    [theme.look, theme.accent],
+  );
+  useEffect(
+    () => send({ type: "wm-state", state: wm.state() }),
+    [active, width, height],
+  );
 
-  return <View ref={box} testID={testID} style={{ width, height }} image={surface} cursor={cursor} {...inputTo(send, 0)} />;
+  return (
+    <View
+      ref={box}
+      testID={testID}
+      style={{ width, height }}
+      image={surface}
+      cursor={cursor}
+      {...inputTo(send, 0)}
+    />
+  );
 }
 
 /** A Wayland client's toplevel (its number is `arg`): while it's there, what the client says about it and the windows it owns is done. */
-export function WaylandApp({ id, arg, children }: { id: number; arg: string; children?: ReactNode }) {
+export function WaylandApp({
+  id,
+  arg,
+  children,
+}: {
+  id: number;
+  arg: string;
+  children?: ReactNode;
+}) {
   const wm = useWM();
   const { theme } = useTheme();
   const look = useRef(theme.look);
@@ -396,7 +599,19 @@ export function WaylandApp({ id, arg, children }: { id: number; arg: string; chi
 }
 
 /** The content of a window an app in an agent opened (a dialog, a menu), or a Wayland client did: the pixels it draws for it. */
-export function AgentWindow({ win, width, height, active, shown }: { win: Win; width: number; height: number; active: boolean; shown: boolean }) {
+export function AgentWindow({
+  win,
+  width,
+  height,
+  active,
+  shown,
+}: {
+  win: Win;
+  width: number;
+  height: number;
+  active: boolean;
+  shown: boolean;
+}) {
   const wm = useWM();
   const { theme } = useTheme();
   const box = useRef<unknown>(null);
@@ -422,8 +637,24 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
     const told = agent.configured.get(key) ?? { n: 0, state: "false false" };
     const state = `${win.maximized} ${win.fullscreen === true}`;
     // As big as what's in it, and that answers what was said last: there's nothing to say.
-    if (s !== undefined && s.width === width && s.height === height && told.state === state && (agent.answered.get(key) ?? 0) >= told.n) return;
-    agent.configured.set(key, { n: desk.configure(key, width, height, win.maximized, win.fullscreen === true), state });
+    if (
+      s !== undefined &&
+      s.width === width &&
+      s.height === height &&
+      told.state === state &&
+      (agent.answered.get(key) ?? 0) >= told.n
+    )
+      return;
+    agent.configured.set(key, {
+      n: desk.configure(
+        key,
+        width,
+        height,
+        win.maximized,
+        win.fullscreen === true,
+      ),
+      state,
+    });
   }, [desk, width, height, win.maximized, win.fullscreen, win.tiled]);
   useEffect(() => {
     if (desk !== null && !popup) desk.focus(key, active);
@@ -434,7 +665,17 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
   useEffect(() => {
     const at = findByTestId(`agent-${win.id}`);
     if (desk !== null && at !== null) desk.place(key, at.x, at.y);
-  }, [desk, win.x, win.y, win.w, win.h, win.maximized, win.tiled, win.fullscreen, theme.look]);
+  }, [
+    desk,
+    win.x,
+    win.y,
+    win.w,
+    win.h,
+    win.maximized,
+    win.tiled,
+    win.fullscreen,
+    theme.look,
+  ]);
 
   // The pointer moves or resizes the window while its app says so and a button is held.
   const drag = useContext(DragContext);
@@ -456,11 +697,17 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
       p.moving = true;
       drag?.follow(e);
     } else if (!win.maximized) {
-      if (win.tiled !== null) wm.arrange(win.id, null, { x: p.wx, y: p.wy, w: p.w, h: p.h });
+      if (win.tiled !== null)
+        wm.arrange(win.id, null, { x: p.wx, y: p.wy, w: p.w, h: p.h });
       const w = Math.max(80, p.w + (g.edges & 8 ? dx : g.edges & 4 ? -dx : 0));
       const h = Math.max(40, p.h + (g.edges & 2 ? dy : g.edges & 1 ? -dy : 0));
       wm.resize(win.id, w, h);
-      if (g.edges & 5) wm.move(win.id, g.edges & 4 ? p.wx + p.w - w : p.wx, g.edges & 1 ? p.wy + p.h - h : p.wy);
+      if (g.edges & 5)
+        wm.move(
+          win.id,
+          g.edges & 4 ? p.wx + p.w - w : p.wx,
+          g.edges & 1 ? p.wy + p.h - h : p.wy,
+        );
     }
     return true;
   };
@@ -483,7 +730,15 @@ export function AgentWindow({ win, width, height, active, shown }: { win: Win; w
           agent.grabs.delete(key);
           const { area } = wm.state();
           const place = placeOf(win, area.w, area.h);
-          press.current = { x: e.x, y: e.y, wx: place.x, wy: place.y, w: place.w, h: place.h, moving: false };
+          press.current = {
+            x: e.x,
+            y: e.y,
+            wx: place.x,
+            wy: place.y,
+            w: place.w,
+            h: place.h,
+            moving: false,
+          };
         }
         input.onMouseDown(e);
       }}

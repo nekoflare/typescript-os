@@ -12,17 +12,24 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT } from '@/doom/core/fixed';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT } from "@/doom/core/fixed";
 
-import type { DoomRandom } from '@/doom/core/rng';
+import type { DoomRandom } from "@/doom/core/rng";
 
-import type { GameVersion } from '@/doom/bootstrap/gameMode';
+import type { GameVersion } from "@/doom/bootstrap/gameMode";
 
-import type { Mobj } from './mobj';
-import { MF_FLOAT, MF_INFLOAT, MF_MISSILE, MF_NOCLIP, MF_NOGRAVITY, MF_SKULLFLY } from './mobj';
-import type { ThinkerList } from './thinkers';
-import { explodeMissile } from './xyMovement';
+import type { Mobj } from "./mobj";
+import {
+  MF_FLOAT,
+  MF_INFLOAT,
+  MF_MISSILE,
+  MF_NOCLIP,
+  MF_NOGRAVITY,
+  MF_SKULLFLY,
+} from "./mobj";
+import type { ThinkerList } from "./thinkers";
+import { explodeMissile } from "./xyMovement";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -52,7 +59,12 @@ const LANDING_MOMZ_THRESHOLD: Fixed = (-GRAVITY * 8) | 0;
  * souls actually bounce off floors. Ceiling bounce is unaffected
  * by this bug (always works in all versions).
  */
-const CORRECTED_BOUNCE_VERSIONS: ReadonlySet<string> = new Set(['exe_chex', 'exe_final', 'exe_final2', 'exe_ultimate']);
+const CORRECTED_BOUNCE_VERSIONS: ReadonlySet<string> = new Set([
+  "exe_chex",
+  "exe_final",
+  "exe_final2",
+  "exe_ultimate",
+]);
 
 // ── P_AproxDistance ──────────────────────────────────────────────────
 
@@ -144,7 +156,13 @@ export interface ZMovementCallbacks {
  * @param gameVersion - Engine version for lost soul bounce behavior.
  * @param callbacks - Optional player effect callbacks.
  */
-export function zMovement(mobj: Mobj, rng: DoomRandom, thinkerList: ThinkerList, gameVersion: GameVersion = 'exe_doom_1_9', callbacks: ZMovementCallbacks = {}): void {
+export function zMovement(
+  mobj: Mobj,
+  rng: DoomRandom,
+  thinkerList: ThinkerList,
+  gameVersion: GameVersion = "exe_doom_1_9",
+  callbacks: ZMovementCallbacks = {},
+): void {
   // Check for smooth step up (player below floor after xy movement).
   if (mobj.player !== null && mobj.z < mobj.floorz) {
     const floorDelta = (mobj.floorz - mobj.z) | 0;
@@ -159,7 +177,10 @@ export function zMovement(mobj: Mobj, rng: DoomRandom, thinkerList: ThinkerList,
   // Float toward target if MF_FLOAT and has a target.
   if ((mobj.flags & MF_FLOAT) !== 0 && mobj.target !== null) {
     if ((mobj.flags & MF_SKULLFLY) === 0 && (mobj.flags & MF_INFLOAT) === 0) {
-      const dist = approxDistance((mobj.x - mobj.target.x) | 0, (mobj.y - mobj.target.y) | 0);
+      const dist = approxDistance(
+        (mobj.x - mobj.target.x) | 0,
+        (mobj.y - mobj.target.y) | 0,
+      );
       const delta = (mobj.target.z + (mobj.height >> 1) - mobj.z) | 0;
       const delta3 = (delta * 3) | 0;
 

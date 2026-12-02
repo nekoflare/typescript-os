@@ -28,16 +28,23 @@
  * modules.
  */
 
-import { makeAssembledOnSubsector } from './assembledOnSubsector';
-import type { AssembledOnSubsectorConfig } from './assembledOnSubsector';
-import { makeAssembledPlaneRenderers } from './assembledPlaneRenderers';
-import type { AssembledPlaneRenderers, AssembledPlaneRenderersConfig, AssembledPlaneRenderersHooks } from './assembledPlaneRenderers';
-import type { RenderBspScene } from './renderBspNode';
-import { renderPlayerViewWalls } from './renderPlayerView';
-import type { RenderPlayerViewHooks, RenderPlayerViewResult } from './renderPlayerView';
-import type { ProjectionAngleTables } from './renderInitTables';
-import type { SetupFramePlayer, ViewFrame } from './setupFrame';
-import type { VisplanePool } from './visplanes';
+import { makeAssembledOnSubsector } from "./assembledOnSubsector";
+import type { AssembledOnSubsectorConfig } from "./assembledOnSubsector";
+import { makeAssembledPlaneRenderers } from "./assembledPlaneRenderers";
+import type {
+  AssembledPlaneRenderers,
+  AssembledPlaneRenderersConfig,
+  AssembledPlaneRenderersHooks,
+} from "./assembledPlaneRenderers";
+import type { RenderBspScene } from "./renderBspNode";
+import { renderPlayerViewWalls } from "./renderPlayerView";
+import type {
+  RenderPlayerViewHooks,
+  RenderPlayerViewResult,
+} from "./renderPlayerView";
+import type { ProjectionAngleTables } from "./renderInitTables";
+import type { SetupFramePlayer, ViewFrame } from "./setupFrame";
+import type { VisplanePool } from "./visplanes";
 
 /** The level/viewport inputs the assembled frame renderer binds once. */
 export interface AssembledPlayerFrameConfig {
@@ -82,9 +89,14 @@ export interface AssembledPlayerFrameConfig {
  * const { frame, clipState } = renderFrame(player); // each tic
  * ```
  */
-export function makeAssembledPlayerFrameRenderer(config: AssembledPlayerFrameConfig): (player: SetupFramePlayer) => RenderPlayerViewResult {
+export function makeAssembledPlayerFrameRenderer(
+  config: AssembledPlayerFrameConfig,
+): (player: SetupFramePlayer) => RenderPlayerViewResult {
   const makeOnSubsector = makeAssembledOnSubsector(config.onSubsector);
-  const makePlanes = makeAssembledPlaneRenderers(config.planes, config.planeHooks);
+  const makePlanes = makeAssembledPlaneRenderers(
+    config.planes,
+    config.planeHooks,
+  );
 
   // renderPlayerViewWalls asks for sky then regular with the same frame;
   // derive both once per frame (single-entry identity memo).

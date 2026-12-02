@@ -9,23 +9,43 @@ import { currentUser, sessionFiles } from "@/session";
 import { kindOf } from "./filetypes";
 import { log } from "./log";
 
-export type DeskFile = { name: string; path: string; entry: Entry; thumb?: Surface };
+export type DeskFile = {
+  name: string;
+  path: string;
+  entry: Entry;
+  thumb?: Surface;
+};
 
 /** A picture's bytes are read for its thumbnail up to this size. */
 const THUMB_MAX = 16 << 20;
 
 /** Thumbnails by path, with the size and time they were made for. */
-const thumbs = new Map<string, { size: number; mtime: number; thumb: Surface | null }>();
+const thumbs = new Map<
+  string,
+  { size: number; mtime: number; thumb: Surface | null }
+>();
 
 async function thumbOf(path: string, e: Entry): Promise<Surface | undefined> {
   const was = thumbs.get(path);
-  if (was !== undefined && was.size === e.stat.size && was.mtime === e.stat.mtime) return was.thumb ?? undefined;
+  if (
+    was !== undefined &&
+    was.size === e.stat.size &&
+    was.mtime === e.stat.mtime
+  )
+    return was.thumb ?? undefined;
   let thumb: Surface | null = null;
   if (e.stat.size <= THUMB_MAX)
     try {
-      thumb = fitSurface(decodeImage(await sessionFiles().readFile(path, THUMB_MAX)), 32, 32);
+      thumb = fitSurface(
+        decodeImage(await sessionFiles().readFile(path, THUMB_MAX)),
+        32,
+        32,
+      );
     } catch (err) {
-      log("shell", `no thumbnail for ${path}: ${err instanceof Error ? err.message : String(err)}`);
+      log(
+        "shell",
+        `no thumbnail for ${path}: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   thumbs.set(path, { size: e.stat.size, mtime: e.stat.mtime, thumb });
   return thumb ?? undefined;
@@ -49,14 +69,20 @@ export function useDesktopFolder(): DeskFile[] {
       const n = ++reads;
       let list: Entry[];
       try {
-        list = (await sessionFiles().list(dir)).filter((e) => !e.name.startsWith("."));
+        list = (await sessionFiles().list(dir)).filter(
+          (e) => !e.name.startsWith("."),
+        );
       } catch {
         list = [];
       }
       // The icons at once (with thumbnails already made), then each picture's as it's made.
       const cached = (path: string, e: Entry) => {
         const t = thumbs.get(path);
-        return t !== undefined && t.size === e.stat.size && t.mtime === e.stat.mtime ? (t.thumb ?? undefined) : undefined;
+        return t !== undefined &&
+          t.size === e.stat.size &&
+          t.mtime === e.stat.mtime
+          ? (t.thumb ?? undefined)
+          : undefined;
       };
       let out: DeskFile[] = list.map((entry) => {
         const path = join(dir, entry.name);

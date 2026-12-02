@@ -21,11 +21,23 @@ import { newSurface } from "@/fb";
 import type { Surface } from "@/fb";
 import { Text, View, redraw } from "@/react-fb";
 import { IMAGE_FILES, fitSurface, loadImage } from "@/image";
-import { SCALES, sameMode, setDisplayMode, setDisplayScale, usableScale, useDisplay } from "@/display";
+import {
+  SCALES,
+  sameMode,
+  setDisplayMode,
+  setDisplayScale,
+  usableScale,
+  useDisplay,
+} from "@/display";
 import type { Mode } from "@/display";
 import { useSystem } from "@/store";
 import type { SaverKind } from "@/store";
-import { clearInterval, clearTimeout, setInterval, setTimeout } from "@/globals";
+import {
+  clearInterval,
+  clearTimeout,
+  setInterval,
+  setTimeout,
+} from "@/globals";
 import type { AppProps } from "@/shell/apps";
 import { log } from "@/shell/log";
 import { saveSettings } from "@/shell/settings";
@@ -35,10 +47,34 @@ import { Pipes } from "@/shell/pipes";
 import { useTheme } from "@/shell/theme";
 import { PixelGlyph } from "@/shell/window";
 import { useWM } from "@/shell/wm";
-import { BLACK, CheckBox, Dialog, FACE, FONT, Group, MessageBox, Mnemonic, NAVY, Pixels, PushButton, Radio, SHADOW, ScrollBar, TabControl, WHITE } from "@/shell/apps/paint/widgets";
+import {
+  BLACK,
+  CheckBox,
+  Dialog,
+  FACE,
+  FONT,
+  Group,
+  MessageBox,
+  Mnemonic,
+  NAVY,
+  Pixels,
+  PushButton,
+  Radio,
+  SHADOW,
+  ScrollBar,
+  TabControl,
+  WHITE,
+} from "@/shell/apps/paint/widgets";
 import type { MessageSpec } from "@/shell/apps/paint/widgets";
 import { MONITOR_H, MONITOR_W, SCREEN, monitorImage, paletteBar } from "./art";
-import { ColorButton, ComboBox, OriginContext, PickList, Slider, Spinner } from "./controls";
+import {
+  ColorButton,
+  ComboBox,
+  OriginContext,
+  PickList,
+  Slider,
+  Spinner,
+} from "./controls";
 
 const W = 401;
 const H = 420;
@@ -78,7 +114,10 @@ const same = (a: Settings, b: Settings) =>
 const baseName = (f: string) => f.replace(/\.[a-z]+$/i, "");
 
 // The patterns as edited (the Pattern Editor's Change), for as long as the system runs.
-let patterns: Pattern[] = PATTERNS.map((p) => ({ name: p.name, bits: p.bits.slice() }));
+let patterns: Pattern[] = PATTERNS.map((p) => ({
+  name: p.name,
+  bits: p.bits.slice(),
+}));
 
 /**
  * The appearance schemes Windows 95 ships, by name; the desktop and active
@@ -125,7 +164,10 @@ const ITEMS = [
   "Window",
 ];
 /** Each item's color as Windows Standard has it, its size (null: none), and whether it has a font. */
-const ITEM_INFO: Record<string, { color: number | null; size: number | null; font: boolean }> = {
+const ITEM_INFO: Record<
+  string,
+  { color: number | null; size: number | null; font: boolean }
+> = {
   "3D Objects": { color: FACE, size: null, font: false },
   "Active Title Bar": { color: NAVY, size: 18, font: true },
   "Active Window Border": { color: FACE, size: 1, font: false },
@@ -146,29 +188,93 @@ const ITEM_INFO: Record<string, { color: number | null; size: number | null; fon
   Window: { color: WHITE, size: null, font: false },
 };
 
-const DEPTH_NAMES: Record<number, string> = { 4: "16 Color", 8: "256 Color", 15: "High Color (15 bit)", 16: "High Color (16 bit)", 24: "True Color (24 bit)", 32: "True Color (32 bit)" };
+const DEPTH_NAMES: Record<number, string> = {
+  4: "16 Color",
+  8: "256 Color",
+  15: "High Color (15 bit)",
+  16: "High Color (16 bit)",
+  24: "True Color (24 bit)",
+  32: "True Color (32 bit)",
+};
 
 // ---------------------------------------------------------------- the monitor
 
 /** The desktop as it would look, `mode.width` pixels across shrunk into the monitor's screen. */
-function DesktopPreview({ s, gradient }: { s: Settings; gradient: [number, number] | null }) {
+function DesktopPreview({
+  s,
+  gradient,
+}: {
+  s: Settings;
+  gradient: [number, number] | null;
+}) {
   // The desktop is the mode's size over the scale, pictures on it in its pixels.
   const k = (SCREEN.w * s.scale) / 100 / Math.max(1, s.mode.width);
-  const tile = useMemo(() => (s.pattern === null ? null : patternSurface(s.pattern.bits, s.desktop)), [s.pattern, s.desktop]);
+  const tile = useMemo(
+    () =>
+      s.pattern === null ? null : patternSurface(s.pattern.bits, s.desktop),
+    [s.pattern, s.desktop],
+  );
   const { theme } = useTheme();
   const picture = useMemo(() => {
     if (s.wallpaper === null) return null;
-    const img = s.wallpaper === theme.wallpaper.name && theme.wallpaper.image !== undefined ? theme.wallpaper.image : loadImage(s.wallpaper);
-    return img === null ? null : fitSurface(img, Math.max(1, Math.round(img.width * k)), Math.max(1, Math.round(img.height * k)));
+    const img =
+      s.wallpaper === theme.wallpaper.name &&
+      theme.wallpaper.image !== undefined
+        ? theme.wallpaper.image
+        : loadImage(s.wallpaper);
+    return img === null
+      ? null
+      : fitSurface(
+          img,
+          Math.max(1, Math.round(img.width * k)),
+          Math.max(1, Math.round(img.height * k)),
+        );
   }, [s.wallpaper, k]);
   return (
-    <View style={{ position: "absolute", left: SCREEN.x, top: SCREEN.y, width: SCREEN.w, height: SCREEN.h, overflow: "hidden", ...(gradient ? { backgroundGradient: gradient } : { backgroundColor: s.desktop }) }}>
-      {tile !== null ? <View image={tile} imageTile style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} /> : null}
+    <View
+      style={{
+        position: "absolute",
+        left: SCREEN.x,
+        top: SCREEN.y,
+        width: SCREEN.w,
+        height: SCREEN.h,
+        overflow: "hidden",
+        ...(gradient
+          ? { backgroundGradient: gradient }
+          : { backgroundColor: s.desktop }),
+      }}
+    >
+      {tile !== null ? (
+        <View
+          image={tile}
+          imageTile
+          style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }}
+        />
+      ) : null}
       {picture !== null ? (
         s.tile ? (
-          <View image={picture} imageTile style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
+          <View
+            image={picture}
+            imageTile
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              right: 0,
+              bottom: 0,
+            }}
+          />
         ) : (
-          <View image={picture} style={{ position: "absolute", left: Math.floor((SCREEN.w - picture.width) / 2), top: Math.floor((SCREEN.h - picture.height) / 2), width: picture.width, height: picture.height }} />
+          <View
+            image={picture}
+            style={{
+              position: "absolute",
+              left: Math.floor((SCREEN.w - picture.width) / 2),
+              top: Math.floor((SCREEN.h - picture.height) / 2),
+              width: picture.width,
+              height: picture.height,
+            }}
+          />
         )
       ) : null}
     </View>
@@ -177,35 +283,81 @@ function DesktopPreview({ s, gradient }: { s: Settings; gradient: [number, numbe
 
 /** 3D Pipes, in the monitor's screen. */
 function PipesPreview() {
-  const pipes = useMemo(() => new Pipes(newSurface(SCREEN.w, SCREEN.h), Math.floor(wallClock())), []);
+  const pipes = useMemo(
+    () => new Pipes(newSurface(SCREEN.w, SCREEN.h), Math.floor(wallClock())),
+    [],
+  );
   const box = useRef<unknown>(null);
   useEffect(() => {
     const t = setInterval(() => {
       pipes.step();
       const d = pipes.dirty;
-      if (box.current !== null && d.x1 > d.x0 && d.y1 > d.y0) redraw(box.current, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+      if (box.current !== null && d.x1 > d.x0 && d.y1 > d.y0)
+        redraw(box.current, d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
     }, 40);
     return () => clearInterval(t);
   }, [pipes]);
-  return <View ref={box} image={pipes.surface} style={{ position: "absolute", left: SCREEN.x, top: SCREEN.y, width: SCREEN.w, height: SCREEN.h, backgroundColor: BLACK }} />;
+  return (
+    <View
+      ref={box}
+      image={pipes.surface}
+      style={{
+        position: "absolute",
+        left: SCREEN.x,
+        top: SCREEN.y,
+        width: SCREEN.w,
+        height: SCREEN.h,
+        backgroundColor: BLACK,
+      }}
+    />
+  );
 }
 
 function Monitor({ children }: { children: ReactNode }) {
   return (
-    <View style={{ width: MONITOR_W, height: MONITOR_H, alignSelf: "center", flexShrink: 0 }}>
+    <View
+      style={{
+        width: MONITOR_W,
+        height: MONITOR_H,
+        alignSelf: "center",
+        flexShrink: 0,
+      }}
+    >
       {children}
-      <View image={monitorImage()} style={{ position: "absolute", left: 0, top: 0, width: MONITOR_W, height: MONITOR_H }} />
+      <View
+        image={monitorImage()}
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: MONITOR_W,
+          height: MONITOR_H,
+        }}
+      />
     </View>
   );
 }
 
 // ---------------------------------------------------------------- Background
 
-function PatternEditor({ area, start, onClose, onChange }: { area: Area; start: Pattern; onClose: () => void; onChange: (p: Pattern) => void }) {
+function PatternEditor({
+  area,
+  start,
+  onClose,
+  onChange,
+}: {
+  area: Area;
+  start: Pattern;
+  onClose: () => void;
+  onChange: (p: Pattern) => void;
+}) {
   const [bits, setBits] = useState(start.bits.slice());
   const [painting, setPainting] = useState<boolean | null>(null);
   const { theme } = useTheme();
-  const sample = useMemo(() => patternSurface(bits, theme.wallpaper.colors[0]), [bits]);
+  const sample = useMemo(
+    () => patternSurface(bits, theme.wallpaper.colors[0]),
+    [bits],
+  );
   const set = (x: number, y: number, on: boolean) => {
     const b = bits.slice();
     b[y] = on ? b[y] | (0x80 >> x) : b[y] & ~(0x80 >> x);
@@ -214,25 +366,57 @@ function PatternEditor({ area, start, onClose, onChange }: { area: Area; start: 
   const CELL = 12;
   const changed = bits.some((b, i) => b !== start.bits[i]);
   return (
-    <Dialog title="Pattern Editor" area={area} width={314} height={208} onClose={onClose} onEnter={onClose} testID="display-pattern-editor">
+    <Dialog
+      title="Pattern Editor"
+      area={area}
+      width={314}
+      height={208}
+      onClose={onClose}
+      onEnter={onClose}
+      testID="display-pattern-editor"
+    >
       <View style={{ flexDirection: "row", gap: 14, flexGrow: 1 }}>
         <View style={{ gap: 6, width: 150 }}>
           <Text style={{ fontSize: FONT }}>Name:</Text>
-          <View style={{ height: 21, backgroundColor: WHITE, bevel: "sunken", paddingX: 3, justifyContent: "center" }}>
+          <View
+            style={{
+              height: 21,
+              backgroundColor: WHITE,
+              bevel: "sunken",
+              paddingX: 3,
+              justifyContent: "center",
+            }}
+          >
             <Text style={{ fontSize: FONT }}>{start.name}</Text>
           </View>
           <Text style={{ fontSize: FONT }}>Sample:</Text>
-          <View image={sample} imageTile style={{ width: 64, height: 64, bevel: "sunken" }} />
+          <View
+            image={sample}
+            imageTile
+            style={{ width: 64, height: 64, bevel: "sunken" }}
+          />
         </View>
         <View style={{ gap: 6 }}>
           <Text style={{ fontSize: FONT }}>Pattern:</Text>
           <View
             testID="display-pattern-grid"
-            style={{ width: CELL * 8 + 2, height: CELL * 8 + 2, borderWidth: 1, borderColor: BLACK, backgroundColor: theme.wallpaper.colors[0] }}
+            style={{
+              width: CELL * 8 + 2,
+              height: CELL * 8 + 2,
+              borderWidth: 1,
+              borderColor: BLACK,
+              backgroundColor: theme.wallpaper.colors[0],
+            }}
             onMouseDown={(e) => {
               e.stopPropagation();
-              const x = Math.min(7, Math.max(0, Math.floor((e.localX - 1) / CELL)));
-              const y = Math.min(7, Math.max(0, Math.floor((e.localY - 1) / CELL)));
+              const x = Math.min(
+                7,
+                Math.max(0, Math.floor((e.localX - 1) / CELL)),
+              );
+              const y = Math.min(
+                7,
+                Math.max(0, Math.floor((e.localY - 1) / CELL)),
+              );
               const on = ((bits[y] >> (7 - x)) & 1) === 0;
               setPainting(on);
               set(x, y, on);
@@ -241,34 +425,80 @@ function PatternEditor({ area, start, onClose, onChange }: { area: Area; start: 
               if (painting === null || !(e.buttons & 1)) return;
               const x = Math.floor((e.localX - 1) / CELL);
               const y = Math.floor((e.localY - 1) / CELL);
-              if (x >= 0 && y >= 0 && x < 8 && y < 8 && (((bits[y] >> (7 - x)) & 1) === 1) !== painting) set(x, y, painting);
+              if (
+                x >= 0 &&
+                y >= 0 &&
+                x < 8 &&
+                y < 8 &&
+                (((bits[y] >> (7 - x)) & 1) === 1) !== painting
+              )
+                set(x, y, painting);
             }}
             onMouseUp={() => setPainting(null)}
           >
             {bits.flatMap((row, y) =>
               [0, 1, 2, 3, 4, 5, 6, 7].map((x) =>
-                (row >> (7 - x)) & 1 ? <View key={`${x},${y}`} style={{ position: "absolute", left: x * CELL, top: y * CELL, width: CELL, height: CELL, backgroundColor: BLACK }} /> : null,
+                (row >> (7 - x)) & 1 ? (
+                  <View
+                    key={`${x},${y}`}
+                    style={{
+                      position: "absolute",
+                      left: x * CELL,
+                      top: y * CELL,
+                      width: CELL,
+                      height: CELL,
+                      backgroundColor: BLACK,
+                    }}
+                  />
+                ) : null,
               ),
             )}
           </View>
         </View>
       </View>
       <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
-        <PushButton label="Done" isDefault onClick={onClose} testID="display-pattern-done" />
-        <PushButton label="&Change" disabled={!changed} onClick={() => onChange({ name: start.name, bits })} testID="display-pattern-change" />
+        <PushButton
+          label="Done"
+          isDefault
+          onClick={onClose}
+          testID="display-pattern-done"
+        />
+        <PushButton
+          label="&Change"
+          disabled={!changed}
+          onClick={() => onChange({ name: start.name, bits })}
+          testID="display-pattern-change"
+        />
       </View>
     </Dialog>
   );
 }
 
-function BackgroundTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partial<Settings>) => void; gradient: [number, number] | null; popup: (p: Popup) => void }) {
+function BackgroundTab({
+  s,
+  set,
+  gradient,
+  popup,
+}: {
+  s: Settings;
+  set: (p: Partial<Settings>) => void;
+  gradient: [number, number] | null;
+  popup: (p: Popup) => void;
+}) {
   const { theme } = useTheme();
   const pictures = IMAGE_FILES.slice() as string[];
   // The theme's own picture (Paint's) is listed too, while it's the wallpaper.
-  if (theme.wallpaper.image !== undefined && pictures.indexOf(theme.wallpaper.name) < 0) pictures.push(theme.wallpaper.name);
+  if (
+    theme.wallpaper.image !== undefined &&
+    pictures.indexOf(theme.wallpaper.name) < 0
+  )
+    pictures.push(theme.wallpaper.name);
   const patternItems = ["(None)", ...patterns.map((p) => p.name)];
   const wallItems = ["(None)", ...pictures.map(baseName)];
-  const pi = s.pattern === null ? 0 : patterns.findIndex((p) => p.name === s.pattern?.name) + 1;
+  const pi =
+    s.pattern === null
+      ? 0
+      : patterns.findIndex((p) => p.name === s.pattern?.name) + 1;
   const wi = s.wallpaper === null ? 0 : pictures.indexOf(s.wallpaper) + 1;
   return (
     <View style={{ flexGrow: 1, paddingX: 10, paddingTop: 10, gap: 4 }}>
@@ -277,7 +507,13 @@ function BackgroundTab({ s, set, gradient, popup }: { s: Settings; set: (p: Part
       </Monitor>
       <View style={{ flexDirection: "row", gap: 10 }}>
         <Group label="&Pattern" style={{ flexGrow: 1, flexBasis: 0 }}>
-          <PickList testID="display-patterns" items={patternItems} value={pi} height={82} onChange={(i) => set({ pattern: i === 0 ? null : patterns[i - 1] })} />
+          <PickList
+            testID="display-patterns"
+            items={patternItems}
+            value={pi}
+            height={82}
+            onChange={(i) => set({ pattern: i === 0 ? null : patterns[i - 1] })}
+          />
           <View style={{ height: 6 }} />
           <PushButton
             label="&Edit Pattern..."
@@ -293,7 +529,9 @@ function BackgroundTab({ s, set, gradient, popup }: { s: Settings; set: (p: Part
                   start={p}
                   onClose={() => popup(null)}
                   onChange={(np) => {
-                    patterns = patterns.map((x) => (x.name === np.name ? np : x));
+                    patterns = patterns.map((x) =>
+                      x.name === np.name ? np : x,
+                    );
                     set({ pattern: np });
                     popup(null);
                   }}
@@ -303,14 +541,39 @@ function BackgroundTab({ s, set, gradient, popup }: { s: Settings; set: (p: Part
           />
         </Group>
         <Group label="&Wallpaper" style={{ flexGrow: 1, flexBasis: 0 }}>
-          <PickList testID="display-wallpapers" items={wallItems} value={wi} height={82} onChange={(i) => set({ wallpaper: i === 0 ? null : pictures[i - 1] })} />
+          <PickList
+            testID="display-wallpapers"
+            items={wallItems}
+            value={wi}
+            height={82}
+            onChange={(i) =>
+              set({ wallpaper: i === 0 ? null : pictures[i - 1] })
+            }
+          />
           <View style={{ height: 6 }} />
           <View style={{ flexDirection: "row", alignItems: "start", gap: 8 }}>
             <PushButton label="&Browse..." disabled />
             <View>
-              <Text style={{ fontSize: FONT, color: s.wallpaper === null ? SHADOW : BLACK }}>Display:</Text>
-              <Radio label="&Tile" on={s.tile} onPick={() => set({ tile: true })} testID="display-tile" />
-              <Radio label="&Center" on={!s.tile} onPick={() => set({ tile: false })} testID="display-center" />
+              <Text
+                style={{
+                  fontSize: FONT,
+                  color: s.wallpaper === null ? SHADOW : BLACK,
+                }}
+              >
+                Display:
+              </Text>
+              <Radio
+                label="&Tile"
+                on={s.tile}
+                onPick={() => set({ tile: true })}
+                testID="display-tile"
+              />
+              <Radio
+                label="&Center"
+                on={!s.tile}
+                onPick={() => set({ tile: false })}
+                testID="display-center"
+              />
             </View>
           </View>
         </Group>
@@ -327,30 +590,65 @@ const SAVERS: { kind: SaverKind; name: string }[] = [
   { kind: "pipes", name: "3D Pipes" },
 ];
 
-function ScreenSaverTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partial<Settings>) => void; gradient: [number, number] | null; popup: (p: Popup) => void }) {
+function ScreenSaverTab({
+  s,
+  set,
+  gradient,
+  popup,
+}: {
+  s: Settings;
+  set: (p: Partial<Settings>) => void;
+  gradient: [number, number] | null;
+  popup: (p: Popup) => void;
+}) {
   const previewSaver = useSystem((st) => st.previewSaver);
   // Not kept: there is nothing to check a password against yet (TODO.md).
   const [password, setPassword] = useState(false);
   const none = s.saver === "none";
-  const message = (spec: MessageSpec) => popup((area) => <MessageBox spec={spec} area={area} onClose={() => popup(null)} />);
+  const message = (spec: MessageSpec) =>
+    popup((area) => (
+      <MessageBox spec={spec} area={area} onClose={() => popup(null)} />
+    ));
   return (
     <View style={{ flexGrow: 1, paddingX: 10, paddingTop: 10, gap: 4 }}>
       <Monitor>
         {s.saver === "pipes" ? (
           <PipesPreview />
         ) : s.saver === "blank" ? (
-          <View style={{ position: "absolute", left: SCREEN.x, top: SCREEN.y, width: SCREEN.w, height: SCREEN.h, backgroundColor: BLACK }} />
+          <View
+            style={{
+              position: "absolute",
+              left: SCREEN.x,
+              top: SCREEN.y,
+              width: SCREEN.w,
+              height: SCREEN.h,
+              backgroundColor: BLACK,
+            }}
+          />
         ) : (
           <DesktopPreview s={s} gradient={gradient} />
         )}
       </Monitor>
       <Group label="&Screen Saver">
         <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-          <ComboBox testID="display-saver" items={SAVERS.map((x) => x.name)} value={SAVERS.findIndex((x) => x.kind === s.saver)} width={170} onChange={(i) => set({ saver: SAVERS[i].kind })} />
+          <ComboBox
+            testID="display-saver"
+            items={SAVERS.map((x) => x.name)}
+            value={SAVERS.findIndex((x) => x.kind === s.saver)}
+            width={170}
+            onChange={(i) => set({ saver: SAVERS[i].kind })}
+          />
           <PushButton
             label="Se&ttings..."
             disabled={none}
-            onClick={() => message({ title: SAVERS.find((x) => x.kind === s.saver)?.name ?? "", icon: "info", text: "This screen saver has no options that you can set.", buttons: [{ label: "OK", onClick: () => {} }] })}
+            onClick={() =>
+              message({
+                title: SAVERS.find((x) => x.kind === s.saver)?.name ?? "",
+                icon: "info",
+                text: "This screen saver has no options that you can set.",
+                buttons: [{ label: "OK", onClick: () => {} }],
+              })
+            }
           />
           <PushButton
             label="Pre&view"
@@ -362,34 +660,85 @@ function ScreenSaverTab({ s, set, gradient, popup }: { s: Settings; set: (p: Par
         </View>
         <View style={{ height: 6 }} />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <CheckBox label="&Password protected" on={password} onToggle={() => setPassword((p) => !p)} testID="display-password" />
+          <CheckBox
+            label="&Password protected"
+            on={password}
+            onToggle={() => setPassword((p) => !p)}
+            testID="display-password"
+          />
           <PushButton
             label="&Change..."
             disabled={none || !password}
-            onClick={() => message({ title: "Change Password", icon: "info", text: "TypeScriptOS has no passwords to check yet.", buttons: [{ label: "OK", onClick: () => {} }] })}
+            onClick={() =>
+              message({
+                title: "Change Password",
+                icon: "info",
+                text: "TypeScriptOS has no passwords to check yet.",
+                buttons: [{ label: "OK", onClick: () => {} }],
+              })
+            }
           />
           <View style={{ flexGrow: 1 }} />
           <Mnemonic label="&Wait:" embossed={none} />
-          <Spinner testID="display-wait" value={s.minutes} min={1} max={60} width={44} disabled={none} onChange={(m) => set({ minutes: m })} />
-          <Text style={{ fontSize: FONT, color: none ? SHADOW : BLACK }}>minutes</Text>
+          <Spinner
+            testID="display-wait"
+            value={s.minutes}
+            min={1}
+            max={60}
+            width={44}
+            disabled={none}
+            onChange={(m) => set({ minutes: m })}
+          />
+          <Text style={{ fontSize: FONT, color: none ? SHADOW : BLACK }}>
+            minutes
+          </Text>
         </View>
       </Group>
       <Group label="Energy saving features of monitor">
         <View style={{ flexDirection: "row", gap: 10 }}>
-          <View style={{ width: 32, height: 32, icon: "dev_monitor", flexShrink: 0 }} />
+          <View
+            style={{
+              width: 32,
+              height: 32,
+              icon: "dev_monitor",
+              flexShrink: 0,
+            }}
+          />
           <View style={{ flexGrow: 1, gap: 2 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
               <View style={{ flexGrow: 1 }}>
-                <Text style={{ fontSize: FONT, color: SHADOW }}>Low-power standby</Text>
+                <Text style={{ fontSize: FONT, color: SHADOW }}>
+                  Low-power standby
+                </Text>
               </View>
-              <Spinner value={0} min={0} max={0} width={44} disabled onChange={() => {}} />
+              <Spinner
+                value={0}
+                min={0}
+                max={0}
+                width={44}
+                disabled
+                onChange={() => {}}
+              />
               <Text style={{ fontSize: FONT, color: SHADOW }}>minutes</Text>
             </View>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <View
+              style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
+            >
               <View style={{ flexGrow: 1 }}>
-                <Text style={{ fontSize: FONT, color: SHADOW }}>Shut off monitor</Text>
+                <Text style={{ fontSize: FONT, color: SHADOW }}>
+                  Shut off monitor
+                </Text>
               </View>
-              <Spinner value={0} min={0} max={0} width={44} disabled onChange={() => {}} />
+              <Spinner
+                value={0}
+                min={0}
+                max={0}
+                width={44}
+                disabled
+                onChange={() => {}}
+              />
               <Text style={{ fontSize: FONT, color: SHADOW }}>minutes</Text>
             </View>
           </View>
@@ -401,15 +750,47 @@ function ScreenSaverTab({ s, set, gradient, popup }: { s: Settings; set: (p: Par
 
 // ---------------------------------------------------------------- Appearance
 
-function MiniCaption({ title, active, color, width, close }: { title: string; active: boolean; color: number; width: number; close?: boolean }) {
+function MiniCaption({
+  title,
+  active,
+  color,
+  width,
+  close,
+}: {
+  title: string;
+  active: boolean;
+  color: number;
+  width: number;
+  close?: boolean;
+}) {
   const button = (glyph: string) => (
-    <View style={{ width: 16, height: 14, backgroundColor: FACE, bevel: "window" }}>
+    <View
+      style={{ width: 16, height: 14, backgroundColor: FACE, bevel: "window" }}
+    >
       <PixelGlyph name={glyph} shift={0} />
     </View>
   );
   return (
-    <View style={{ height: 18, width, flexDirection: "row", alignItems: "center", paddingLeft: 3, paddingRight: 2, backgroundColor: active ? color : SHADOW }}>
-      <Text numberOfLines={1} style={{ fontSize: FONT, fontWeight: "bold", color: active ? WHITE : FACE, flexShrink: 1 }}>
+    <View
+      style={{
+        height: 18,
+        width,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingLeft: 3,
+        paddingRight: 2,
+        backgroundColor: active ? color : SHADOW,
+      }}
+    >
+      <Text
+        numberOfLines={1}
+        style={{
+          fontSize: FONT,
+          fontWeight: "bold",
+          color: active ? WHITE : FACE,
+          flexShrink: 1,
+        }}
+      >
         {title}
       </Text>
       <View style={{ flexGrow: 1 }} />
@@ -424,35 +805,129 @@ function MiniCaption({ title, active, color, width, close }: { title: string; ac
 /** Windows 95's scheme preview: two windows, a menu bar, window text and a message box, over the desktop color. */
 function SchemePreview({ s }: { s: Settings }) {
   return (
-    <View testID="display-scheme-preview" style={{ height: 154, bevel: "sunken", backgroundColor: s.desktop, overflow: "hidden" }}>
-      <View style={{ position: "absolute", left: 10, top: 8, width: 236, height: 60, backgroundColor: FACE, bevel: "window", padding: 2 }}>
-        <MiniCaption title="Inactive Window" active={false} color={s.title} width={228} />
+    <View
+      testID="display-scheme-preview"
+      style={{
+        height: 154,
+        bevel: "sunken",
+        backgroundColor: s.desktop,
+        overflow: "hidden",
+      }}
+    >
+      <View
+        style={{
+          position: "absolute",
+          left: 10,
+          top: 8,
+          width: 236,
+          height: 60,
+          backgroundColor: FACE,
+          bevel: "window",
+          padding: 2,
+        }}
+      >
+        <MiniCaption
+          title="Inactive Window"
+          active={false}
+          color={s.title}
+          width={228}
+        />
       </View>
-      <View style={{ position: "absolute", left: 18, top: 30, width: 248, height: 100, backgroundColor: FACE, bevel: "window", padding: 2 }}>
+      <View
+        style={{
+          position: "absolute",
+          left: 18,
+          top: 30,
+          width: 248,
+          height: 100,
+          backgroundColor: FACE,
+          bevel: "window",
+          padding: 2,
+        }}
+      >
         <MiniCaption title="Active Window" active color={s.title} width={240} />
-        <View style={{ height: 18, flexDirection: "row", alignItems: "center", gap: 0, paddingLeft: 1 }}>
+        <View
+          style={{
+            height: 18,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 0,
+            paddingLeft: 1,
+          }}
+        >
           <View style={{ paddingX: 6 }}>
             <Text style={{ fontSize: FONT }}>Normal</Text>
           </View>
           <View style={{ paddingX: 6 }}>
             <View>
-              <Text style={{ fontSize: FONT, color: WHITE, position: "absolute", left: 1, top: 1 }}>Disabled</Text>
+              <Text
+                style={{
+                  fontSize: FONT,
+                  color: WHITE,
+                  position: "absolute",
+                  left: 1,
+                  top: 1,
+                }}
+              >
+                Disabled
+              </Text>
               <Text style={{ fontSize: FONT, color: SHADOW }}>Disabled</Text>
             </View>
           </View>
-          <View style={{ paddingX: 6, height: 17, justifyContent: "center", backgroundColor: NAVY }}>
+          <View
+            style={{
+              paddingX: 6,
+              height: 17,
+              justifyContent: "center",
+              backgroundColor: NAVY,
+            }}
+          >
             <Text style={{ fontSize: FONT, color: WHITE }}>Selected</Text>
           </View>
         </View>
-        <View style={{ flexGrow: 1, flexDirection: "row", bevel: "sunken", backgroundColor: WHITE, marginX: 1, marginBottom: 1 }}>
+        <View
+          style={{
+            flexGrow: 1,
+            flexDirection: "row",
+            bevel: "sunken",
+            backgroundColor: WHITE,
+            marginX: 1,
+            marginBottom: 1,
+          }}
+        >
           <View style={{ flexGrow: 1, padding: 3, paddingLeft: 4 }}>
             <Text style={{ fontSize: FONT }}>Window Text</Text>
           </View>
-          <ScrollBar vertical length={56} view={1} content={1} pos={0} line={1} onScroll={() => {}} />
+          <ScrollBar
+            vertical
+            length={56}
+            view={1}
+            content={1}
+            pos={0}
+            line={1}
+            onScroll={() => {}}
+          />
         </View>
       </View>
-      <View style={{ position: "absolute", left: 128, top: 84, width: 158, height: 62, backgroundColor: FACE, bevel: "window", padding: 2 }}>
-        <MiniCaption title="Message Box" active color={s.title} width={150} close />
+      <View
+        style={{
+          position: "absolute",
+          left: 128,
+          top: 84,
+          width: 158,
+          height: 62,
+          backgroundColor: FACE,
+          bevel: "window",
+          padding: 2,
+        }}
+      >
+        <MiniCaption
+          title="Message Box"
+          active
+          color={s.title}
+          width={150}
+          close
+        />
         <View style={{ paddingLeft: 6, paddingTop: 3 }}>
           <Text style={{ fontSize: FONT }}>Message Text</Text>
         </View>
@@ -464,14 +939,32 @@ function SchemePreview({ s }: { s: Settings }) {
   );
 }
 
-function AppearanceTab({ s, set, popup }: { s: Settings; set: (p: Partial<Settings>) => void; popup: (p: Popup) => void }) {
+function AppearanceTab({
+  s,
+  set,
+  popup,
+}: {
+  s: Settings;
+  set: (p: Partial<Settings>) => void;
+  popup: (p: Popup) => void;
+}) {
   const [item, setItem] = useState(ITEMS.indexOf("Desktop"));
   const name = ITEMS[item];
   const info = ITEM_INFO[name];
   const editable = name === "Desktop" || name === "Active Title Bar";
-  const color = name === "Desktop" ? s.desktop : name === "Active Title Bar" ? s.title : (info.color ?? FACE);
-  const message = (spec: MessageSpec) => popup((area) => <MessageBox spec={spec} area={area} onClose={() => popup(null)} />);
-  const label = (t: string, off?: boolean) => <Mnemonic label={t} embossed={off} />;
+  const color =
+    name === "Desktop"
+      ? s.desktop
+      : name === "Active Title Bar"
+        ? s.title
+        : (info.color ?? FACE);
+  const message = (spec: MessageSpec) =>
+    popup((area) => (
+      <MessageBox spec={spec} area={area} onClose={() => popup(null)} />
+    ));
+  const label = (t: string, off?: boolean) => (
+    <Mnemonic label={t} embossed={off} />
+  );
   return (
     <View style={{ flexGrow: 1, paddingX: 10, paddingTop: 10, gap: 6 }}>
       <SchemePreview s={s} />
@@ -483,20 +976,49 @@ function AppearanceTab({ s, set, popup }: { s: Settings; set: (p: Partial<Settin
             items={SCHEMES.map((x) => x.name)}
             value={s.scheme}
             width={206}
-            onChange={(i) => set({ scheme: i, desktop: SCHEMES[i].desktop, title: SCHEMES[i].title })}
+            onChange={(i) =>
+              set({
+                scheme: i,
+                desktop: SCHEMES[i].desktop,
+                title: SCHEMES[i].title,
+              })
+            }
           />
-          <PushButton label="Sa&ve As..." onClick={() => message({ title: "Display Properties", icon: "info", text: "There is no disk to save the scheme to.", buttons: [{ label: "OK", onClick: () => {} }] })} />
+          <PushButton
+            label="Sa&ve As..."
+            onClick={() =>
+              message({
+                title: "Display Properties",
+                icon: "info",
+                text: "There is no disk to save the scheme to.",
+                buttons: [{ label: "OK", onClick: () => {} }],
+              })
+            }
+          />
           <PushButton label="&Delete" disabled />
         </View>
       </View>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <View style={{ gap: 2 }}>
           {label("&Item:")}
-          <ComboBox testID="display-item" items={ITEMS} value={item} width={206} onChange={setItem} />
+          <ComboBox
+            testID="display-item"
+            items={ITEMS}
+            value={item}
+            width={206}
+            onChange={setItem}
+          />
         </View>
         <View style={{ gap: 2 }}>
           {label("Si&ze:", true)}
-          <Spinner value={info.size ?? 0} min={0} max={100} width={44} disabled onChange={() => {}} />
+          <Spinner
+            value={info.size ?? 0}
+            min={0}
+            max={100}
+            width={44}
+            disabled
+            onChange={() => {}}
+          />
         </View>
         <View style={{ gap: 2 }}>
           {label("&Color:", !editable)}
@@ -504,26 +1026,69 @@ function AppearanceTab({ s, set, popup }: { s: Settings; set: (p: Partial<Settin
             testID="display-color"
             color={color}
             disabled={!editable}
-            onChange={(c) => (name === "Desktop" ? set({ desktop: c }) : set({ title: c }))}
+            onChange={(c) =>
+              name === "Desktop" ? set({ desktop: c }) : set({ title: c })
+            }
           />
         </View>
       </View>
       <View style={{ flexDirection: "row", gap: 8 }}>
         <View style={{ gap: 2 }}>
           {label("&Font:", true)}
-          <ComboBox items={[info.font ? "MS Sans Serif" : ""]} value={0} width={206} disabled onChange={() => {}} />
+          <ComboBox
+            items={[info.font ? "MS Sans Serif" : ""]}
+            value={0}
+            width={206}
+            disabled
+            onChange={() => {}}
+          />
         </View>
         <View style={{ gap: 2 }}>
           {label("Si&ze:", true)}
-          <ComboBox items={[info.font ? "8" : ""]} value={0} width={44} disabled onChange={() => {}} />
+          <ComboBox
+            items={[info.font ? "8" : ""]}
+            value={0}
+            width={44}
+            disabled
+            onChange={() => {}}
+          />
         </View>
         <View style={{ gap: 2 }}>
           {label("Co&lor:", true)}
           <ColorButton color={BLACK} disabled onChange={() => {}} />
         </View>
-        <View style={{ gap: 2, justifyContent: "end", flexDirection: "row", alignItems: "end" }}>
-          <PushButton label={<Text style={{ fontSize: FONT, fontWeight: "bold", color: SHADOW }}>B</Text>} width={22} height={22} disabled />
-          <PushButton label={<Text style={{ fontSize: FONT, fontStyle: "italic", color: SHADOW }}>I</Text>} width={22} height={22} disabled />
+        <View
+          style={{
+            gap: 2,
+            justifyContent: "end",
+            flexDirection: "row",
+            alignItems: "end",
+          }}
+        >
+          <PushButton
+            label={
+              <Text
+                style={{ fontSize: FONT, fontWeight: "bold", color: SHADOW }}
+              >
+                B
+              </Text>
+            }
+            width={22}
+            height={22}
+            disabled
+          />
+          <PushButton
+            label={
+              <Text
+                style={{ fontSize: FONT, fontStyle: "italic", color: SHADOW }}
+              >
+                I
+              </Text>
+            }
+            width={22}
+            height={22}
+            disabled
+          />
         </View>
       </View>
     </View>
@@ -533,9 +1098,16 @@ function AppearanceTab({ s, set, popup }: { s: Settings; set: (p: Partial<Settin
 // ---------------------------------------------------------------- Settings
 
 /** A scale as the Font size box lists it: Windows' Small Fonts and Large Fonts are 100% and 125%. */
-const scaleName = (p: number) => (p === 100 ? "Small Fonts (100%)" : p === 125 ? "Large Fonts (125%)" : `${p}%`);
+const scaleName = (p: number) =>
+  p === 100 ? "Small Fonts (100%)" : p === 125 ? "Large Fonts (125%)" : `${p}%`;
 
-function ChangeDisplayType({ area, onClose }: { area: Area; onClose: () => void }) {
+function ChangeDisplayType({
+  area,
+  onClose,
+}: {
+  area: Area;
+  onClose: () => void;
+}) {
   const adapter = useDisplay((d) => d.adapter);
   const field = (k: string, v: string) => (
     <View style={{ flexDirection: "row", height: 16 }}>
@@ -548,56 +1120,122 @@ function ChangeDisplayType({ area, onClose }: { area: Area; onClose: () => void 
     </View>
   );
   return (
-    <Dialog title="Change Display Type" area={area} width={366} height={296} onClose={onClose} onEnter={onClose} testID="display-type">
+    <Dialog
+      title="Change Display Type"
+      area={area}
+      width={366}
+      height={296}
+      onClose={onClose}
+      onEnter={onClose}
+      testID="display-type"
+    >
       <View style={{ flexGrow: 1, gap: 8 }}>
         <Group label="Adapter Type">
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <View style={{ width: 32, height: 32, icon: "dev_display", flexShrink: 0 }} />
+            <View
+              style={{
+                width: 32,
+                height: 32,
+                icon: "dev_display",
+                flexShrink: 0,
+              }}
+            />
             <View style={{ flexGrow: 1, flexShrink: 1 }}>
               <Text numberOfLines={1} style={{ fontSize: FONT }}>
-                {adapter !== null ? adapter.name : "Standard Display Adapter (VGA)"}
+                {adapter !== null
+                  ? adapter.name
+                  : "Standard Display Adapter (VGA)"}
               </Text>
             </View>
             <PushButton label="C&hange..." disabled />
           </View>
           <View style={{ height: 4 }} />
-          {field("Manufacturer:", adapter !== null ? "QEMU" : "(Standard display types)")}
+          {field(
+            "Manufacturer:",
+            adapter !== null ? "QEMU" : "(Standard display types)",
+          )}
           {field("Version:", "TypeScriptOS")}
           {field("Current Files:", adapter !== null ? "hw/bochs.ts" : "fb.c")}
         </Group>
         <Group label="Monitor Type">
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-            <View style={{ width: 32, height: 32, icon: "dev_monitor", flexShrink: 0 }} />
+            <View
+              style={{
+                width: 32,
+                height: 32,
+                icon: "dev_monitor",
+                flexShrink: 0,
+              }}
+            />
             <View style={{ flexGrow: 1 }}>
               <Text style={{ fontSize: FONT }}>Plug and Play Monitor</Text>
             </View>
             <PushButton label="Ch&ange..." disabled />
           </View>
-          <CheckBox label="Monitor is &Energy Star compliant" on={false} onToggle={() => {}} />
+          <CheckBox
+            label="Monitor is &Energy Star compliant"
+            on={false}
+            onToggle={() => {}}
+          />
         </Group>
       </View>
       <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
-        <PushButton label="Close" isDefault onClick={onClose} testID="display-type-close" />
+        <PushButton
+          label="Close"
+          isDefault
+          onClick={onClose}
+          testID="display-type-close"
+        />
       </View>
     </Dialog>
   );
 }
 
-function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partial<Settings>) => void; gradient: [number, number] | null; popup: (p: Popup) => void }) {
+function SettingsTab({
+  s,
+  set,
+  gradient,
+  popup,
+}: {
+  s: Settings;
+  set: (p: Partial<Settings>) => void;
+  gradient: [number, number] | null;
+  popup: (p: Popup) => void;
+}) {
   const adapter = useDisplay((d) => d.adapter);
   const modes = adapter !== null ? adapter.modes : [s.mode];
   const depths = [...new Set(modes.map((m) => m.bpp))].sort((a, b) => a - b);
-  const sizes = modes.filter((m) => m.bpp === s.mode.bpp).sort((a, b) => a.width * a.height - b.width * b.height);
-  const at = Math.max(0, sizes.findIndex((m) => m.width === s.mode.width && m.height === s.mode.height));
+  const sizes = modes
+    .filter((m) => m.bpp === s.mode.bpp)
+    .sort((a, b) => a.width * a.height - b.width * b.height);
+  const at = Math.max(
+    0,
+    sizes.findIndex(
+      (m) => m.width === s.mode.width && m.height === s.mode.height,
+    ),
+  );
   const bar = useMemo(() => paletteBar(156, 10, s.mode.bpp), [s.mode.bpp]);
   // Scales that leave the mode picked a usable desktop (usableScale).
   const scales = SCALES.filter((p) => usableScale(s.mode, p));
   // Another mode keeps the scale picked if it can, else the biggest it can take.
-  const pickMode = (m: Mode) => set({ mode: m, scale: usableScale(m, s.scale) ? s.scale : Math.max(...SCALES.filter((p) => p <= s.scale && usableScale(m, p))) });
+  const pickMode = (m: Mode) =>
+    set({
+      mode: m,
+      scale: usableScale(m, s.scale)
+        ? s.scale
+        : Math.max(...SCALES.filter((p) => p <= s.scale && usableScale(m, p))),
+    });
   /** The closest mode at depth `bpp` to the size picked. */
   const atDepth = (bpp: number): Mode => {
     const at = modes.filter((m) => m.bpp === bpp);
-    const best = at.reduce((b, m) => (Math.abs(m.width * m.height - s.mode.width * s.mode.height) < Math.abs(b.width * b.height - s.mode.width * s.mode.height) ? m : b), at[0]);
+    const best = at.reduce(
+      (b, m) =>
+        Math.abs(m.width * m.height - s.mode.width * s.mode.height) <
+        Math.abs(b.width * b.height - s.mode.width * s.mode.height)
+          ? m
+          : b,
+      at[0],
+    );
     return best ?? s.mode;
   };
   return (
@@ -625,25 +1263,55 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
             <View style={{ paddingTop: 4 }}>
               <Text style={{ fontSize: FONT }}>Less</Text>
             </View>
-            <Slider testID="display-area" steps={sizes.length} value={at} width={100} onChange={(i) => pickMode(sizes[i])} />
+            <Slider
+              testID="display-area"
+              steps={sizes.length}
+              value={at}
+              width={100}
+              onChange={(i) => pickMode(sizes[i])}
+            />
             <View style={{ paddingTop: 4 }}>
               <Text style={{ fontSize: FONT }}>More</Text>
             </View>
           </View>
           <View style={{ alignItems: "center" }}>
-            <Text testID="display-area-label" style={{ fontSize: FONT }}>{`${s.mode.width} by ${s.mode.height} pixels`}</Text>
+            <Text
+              testID="display-area-label"
+              style={{ fontSize: FONT }}
+            >{`${s.mode.width} by ${s.mode.height} pixels`}</Text>
           </View>
         </Group>
       </View>
       <View style={{ height: 4 }} />
       <Mnemonic label="&Font size" />
       <View style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
-        <ComboBox testID="display-scale" items={scales.map(scaleName)} value={Math.max(0, scales.indexOf(s.scale))} width={250} onChange={(i) => set({ scale: scales[i] })} />
+        <ComboBox
+          testID="display-scale"
+          items={scales.map(scaleName)}
+          value={Math.max(0, scales.indexOf(s.scale))}
+          width={250}
+          onChange={(i) => set({ scale: scales[i] })}
+        />
         <PushButton label="Custom..." disabled />
       </View>
       <View style={{ flexGrow: 1 }} />
-      <View style={{ flexDirection: "row", justifyContent: "end", paddingBottom: 12 }}>
-        <PushButton label="Change Display &Type..." width={130} testID="display-change-type" onClick={() => popup((area) => <ChangeDisplayType area={area} onClose={() => popup(null)} />)} />
+      <View
+        style={{
+          flexDirection: "row",
+          justifyContent: "end",
+          paddingBottom: 12,
+        }}
+      >
+        <PushButton
+          label="Change Display &Type..."
+          width={130}
+          testID="display-change-type"
+          onClick={() =>
+            popup((area) => (
+              <ChangeDisplayType area={area} onClose={() => popup(null)} />
+            ))
+          }
+        />
       </View>
     </View>
   );
@@ -654,7 +1322,15 @@ function SettingsTab({ s, set, gradient, popup }: { s: Settings; set: (p: Partia
 /** The 15 seconds Windows waits for the user to keep a new mode, before going back. */
 const KEEP_MS = 15000;
 
-function KeepSettings({ area, onKeep, onRevert }: { area: Area; onKeep: () => void; onRevert: () => void }) {
+function KeepSettings({
+  area,
+  onKeep,
+  onRevert,
+}: {
+  area: Area;
+  onKeep: () => void;
+  onRevert: () => void;
+}) {
   useEffect(() => {
     const t = setTimeout(onRevert, KEEP_MS);
     return () => clearTimeout(t);
@@ -694,9 +1370,17 @@ export function DisplayProperties({ id }: AppProps) {
   const current = (): Settings => {
     const wp = theme.wallpaper;
     const p = wp.pattern;
-    const scheme = SCHEMES.findIndex((x) => x.desktop === wp.colors[0] && x.title === theme.accent);
+    const scheme = SCHEMES.findIndex(
+      (x) => x.desktop === wp.colors[0] && x.title === theme.accent,
+    );
     return {
-      pattern: p === undefined ? null : (patterns.find((x) => x.name === p.name) ?? { name: p.name, bits: p.bits }),
+      pattern:
+        p === undefined
+          ? null
+          : (patterns.find((x) => x.name === p.name) ?? {
+              name: p.name,
+              bits: p.bits,
+            }),
       wallpaper: wp.image !== undefined ? wp.name : null,
       tile: wp.image !== undefined ? wp.tile === true : true,
       saver: saverKind,
@@ -712,7 +1396,11 @@ export function DisplayProperties({ id }: AppProps) {
   const [s, setS] = useState<Settings>(applied);
   const set = (p: Partial<Settings>) => setS((o) => ({ ...o, ...p }));
   // A gradient desktop (the original and modern looks') previews as one until its color is changed.
-  const gradient = s.desktop === applied.desktop && theme.wallpaper.colors[0] !== theme.wallpaper.colors[1] ? theme.wallpaper.colors : null;
+  const gradient =
+    s.desktop === applied.desktop &&
+    theme.wallpaper.colors[0] !== theme.wallpaper.colors[1]
+      ? theme.wallpaper.colors
+      : null;
 
   /**
    * Applies all but the mode and scale; then those two together, if either is
@@ -721,21 +1409,35 @@ export function DisplayProperties({ id }: AppProps) {
    */
   const apply = (done: () => void) => {
     const wp = theme.wallpaper;
-    const colors: [number, number] = s.desktop === applied.desktop ? wp.colors : [s.desktop, s.desktop];
-    const image = s.wallpaper === null ? undefined : s.wallpaper === wp.name && wp.image !== undefined ? wp.image : (loadImage(s.wallpaper) ?? undefined);
+    const colors: [number, number] =
+      s.desktop === applied.desktop ? wp.colors : [s.desktop, s.desktop];
+    const image =
+      s.wallpaper === null
+        ? undefined
+        : s.wallpaper === wp.name && wp.image !== undefined
+          ? wp.image
+          : (loadImage(s.wallpaper) ?? undefined);
     setTheme({
       ...theme,
       accent: s.title,
       wallpaper: {
-        name: s.wallpaper ?? (s.desktop === applied.desktop ? wp.name : "Custom"),
+        name:
+          s.wallpaper ?? (s.desktop === applied.desktop ? wp.name : "Custom"),
         colors,
         image,
         tile: s.tile,
-        pattern: s.pattern === null ? undefined : { name: s.pattern.name, bits: s.pattern.bits.slice() },
+        pattern:
+          s.pattern === null
+            ? undefined
+            : { name: s.pattern.name, bits: s.pattern.bits.slice() },
       },
     });
-    if (s.saver !== saverKind || s.minutes !== saverMinutes) setSaver(s.saver, s.minutes);
-    log("display", `applied: pattern ${s.pattern?.name ?? "none"}, wallpaper ${s.wallpaper ?? "none"}, saver ${s.saver} ${s.minutes} min`);
+    if (s.saver !== saverKind || s.minutes !== saverMinutes)
+      setSaver(s.saver, s.minutes);
+    log(
+      "display",
+      `applied: pattern ${s.pattern?.name ?? "none"}, wallpaper ${s.wallpaper ?? "none"}, saver ${s.saver} ${s.minutes} min`,
+    );
     const settled = { ...s, mode: applied.mode, scale: applied.scale };
     setApplied(settled);
 
@@ -743,7 +1445,8 @@ export function DisplayProperties({ id }: AppProps) {
     const to = { mode: s.mode, scale: s.scale };
     const newMode = !sameMode(to.mode, was.mode);
     if (!newMode && to.scale === was.scale) return done();
-    const describe = (m: Mode, p: number) => `${m.width}x${m.height}x${m.bpp} at ${p}%`;
+    const describe = (m: Mode, p: number) =>
+      `${m.width}x${m.height}x${m.bpp} at ${p}%`;
     const back = () => {
       log("display", `back to ${describe(was.mode, was.scale)}`);
       if (!usableScale(was.mode, to.scale)) setDisplayScale(100); // too big for the old mode, for a moment
@@ -760,7 +1463,16 @@ export function DisplayProperties({ id }: AppProps) {
           setDisplayScale(was.scale);
           setS((o) => ({ ...o, mode: was.mode, scale: was.scale }));
           popup((a) => (
-            <MessageBox area={a} onClose={() => popup(null)} spec={{ title: "Display Properties", icon: "error", text: "The display adapter could not be set to this mode.", buttons: [{ label: "OK", onClick: () => {} }] }} />
+            <MessageBox
+              area={a}
+              onClose={() => popup(null)}
+              spec={{
+                title: "Display Properties",
+                icon: "error",
+                text: "The display adapter could not be set to this mode.",
+                buttons: [{ label: "OK", onClick: () => {} }],
+              }}
+            />
           ));
           return;
         }
@@ -790,11 +1502,14 @@ export function DisplayProperties({ id }: AppProps) {
         spec={{
           title: "Display Properties",
           icon: "info",
-          text:
-            "Windows will now resize your desktop. This may take a few seconds,\nand your screen may flicker during the process. If the screen does not\nreappear correctly, wait 15 seconds and your original settings will be restored.",
+          text: "Windows will now resize your desktop. This may take a few seconds,\nand your screen may flicker during the process. If the screen does not\nreappear correctly, wait 15 seconds and your original settings will be restored.",
           buttons: [
             { label: "OK", onClick: change },
-            { label: "Cancel", onClick: () => setS((o) => ({ ...o, mode: was.mode, scale: was.scale })) },
+            {
+              label: "Cancel",
+              onClick: () =>
+                setS((o) => ({ ...o, mode: was.mode, scale: was.scale })),
+            },
           ],
         }}
       />
@@ -815,21 +1530,50 @@ export function DisplayProperties({ id }: AppProps) {
     <OriginContext.Provider value={origin}>
       <View
         testID="display-properties"
-        style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT, padding: 6, paddingBottom: 8, gap: 7 }}
+        style={{
+          flexGrow: 1,
+          backgroundColor: FACE,
+          color: BLACK,
+          fontFamily: "pixel",
+          fontSize: FONT,
+          padding: 6,
+          paddingBottom: 8,
+          gap: 7,
+        }}
         // What popups are placed from: for an app in the desktop's agent, its
         // window's frame (agent-app.tsx's placement, with no agent box to go by).
         onMouseDownCapture={(e) => {
           const w = wm.state().wins.find((x) => x.id === id);
-          origin.current = w !== undefined ? { x: w.x, y: w.y } : { x: e.rect.x, y: e.rect.y };
+          origin.current =
+            w !== undefined ? { x: w.x, y: w.y } : { x: e.rect.x, y: e.rect.y };
         }}
       >
-        <TabControl tabs={TABS} selected={tab} onSelect={setTab} testID="display-tabs">
+        <TabControl
+          tabs={TABS}
+          selected={tab}
+          onSelect={setTab}
+          testID="display-tabs"
+        >
           {page}
         </TabControl>
         <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
-          <PushButton label="OK" isDefault onClick={() => apply(() => wm.close(id))} testID="display-ok" />
-          <PushButton label="Cancel" onClick={() => wm.close(id)} testID="display-cancel" />
-          <PushButton label="&Apply" disabled={same(s, applied) && sameMode(s.mode, mode)} onClick={() => apply(() => {})} testID="display-apply" />
+          <PushButton
+            label="OK"
+            isDefault
+            onClick={() => apply(() => wm.close(id))}
+            testID="display-ok"
+          />
+          <PushButton
+            label="Cancel"
+            onClick={() => wm.close(id)}
+            testID="display-cancel"
+          />
+          <PushButton
+            label="&Apply"
+            disabled={same(s, applied) && sameMode(s.mode, mode)}
+            onClick={() => apply(() => {})}
+            testID="display-apply"
+          />
         </View>
         {overlay === null ? null : overlay(wm.state().area)}
       </View>

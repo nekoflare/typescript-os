@@ -19,11 +19,11 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS } from '@/doom/core/fixed';
-import { BinaryReader } from '@/doom/core/binaryReader';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS } from "@/doom/core/fixed";
+import { BinaryReader } from "@/doom/core/binaryReader";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Size of the blockmap header in bytes (4 signed int16 values). */
 export const BLOCKMAP_HEADER_SIZE = 8;
@@ -85,11 +85,15 @@ export interface Blockmap {
  */
 export function parseBlockmap(lumpData: Uint8Array): Blockmap {
   if (lumpData.length < BLOCKMAP_HEADER_SIZE) {
-    throw new RangeError(`BLOCKMAP lump size ${lumpData.length} is too small (minimum ${BLOCKMAP_HEADER_SIZE})`);
+    throw new RangeError(
+      `BLOCKMAP lump size ${lumpData.length} is too small (minimum ${BLOCKMAP_HEADER_SIZE})`,
+    );
   }
 
   if (lumpData.length % 2 !== 0) {
-    throw new RangeError(`BLOCKMAP lump size ${lumpData.length} is not a multiple of 2`);
+    throw new RangeError(
+      `BLOCKMAP lump size ${lumpData.length} is not a multiple of 2`,
+    );
   }
 
   const reader = new BinaryReader(lumpData);
@@ -99,14 +103,18 @@ export function parseBlockmap(lumpData: Uint8Array): Blockmap {
   const rows = reader.readInt16();
 
   if (columns <= 0 || rows <= 0) {
-    throw new RangeError(`BLOCKMAP dimensions ${columns}x${rows} must be positive`);
+    throw new RangeError(
+      `BLOCKMAP dimensions ${columns}x${rows} must be positive`,
+    );
   }
 
   const cellCount = columns * rows;
   const minimumLumpSize = BLOCKMAP_HEADER_SIZE + cellCount * 2;
 
   if (lumpData.length < minimumLumpSize) {
-    throw new RangeError(`BLOCKMAP lump size ${lumpData.length} is too small for ${columns}x${rows} grid (need at least ${minimumLumpSize})`);
+    throw new RangeError(
+      `BLOCKMAP lump size ${lumpData.length} is too small for ${columns}x${rows} grid (need at least ${minimumLumpSize})`,
+    );
   }
 
   const totalWords = lumpData.length / 2;
@@ -116,7 +124,9 @@ export function parseBlockmap(lumpData: Uint8Array): Blockmap {
     const wordOffset = reader.readInt16();
 
     if (wordOffset < 0 || wordOffset >= totalWords) {
-      throw new RangeError(`BLOCKMAP cell ${index} has out-of-bounds offset ${wordOffset} (lump has ${totalWords} words)`);
+      throw new RangeError(
+        `BLOCKMAP cell ${index} has out-of-bounds offset ${wordOffset} (lump has ${totalWords} words)`,
+      );
     }
 
     offsets[index] = wordOffset;

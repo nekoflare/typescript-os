@@ -51,7 +51,16 @@ export class Row {
   }
 }
 
-type Saved = { x: number; y: number; fg: number; bg: number; attrs: number; origin: boolean; charsets: number[]; shift: number };
+type Saved = {
+  x: number;
+  y: number;
+  fg: number;
+  bg: number;
+  attrs: number;
+  origin: boolean;
+  charsets: number[];
+  shift: number;
+};
 
 const SCROLLBACK = 2000;
 
@@ -61,10 +70,25 @@ const GRAPHICS = "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├�
 /** How many cells a character takes: 0 (combining), 1 or 2. */
 export function width(c: number): number {
   if (c < 0x300) return 1;
-  if ((c >= 0x300 && c <= 0x36f) || (c >= 0x200b && c <= 0x200f) || (c >= 0x20d0 && c <= 0x20ff) || (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xfe20 && c <= 0xfe2f)) return 0;
   if (
-    (c >= 0x1100 && c <= 0x115f) || (c >= 0x2e80 && c <= 0x303e) || (c >= 0x3041 && c <= 0xa4cf) || (c >= 0xac00 && c <= 0xd7a3) || (c >= 0xf900 && c <= 0xfaff) ||
-    (c >= 0xfe30 && c <= 0xfe6f) || (c >= 0xff00 && c <= 0xff60) || (c >= 0xffe0 && c <= 0xffe6) || (c >= 0x1f300 && c <= 0x1f64f) || (c >= 0x1f900 && c <= 0x1f9ff) ||
+    (c >= 0x300 && c <= 0x36f) ||
+    (c >= 0x200b && c <= 0x200f) ||
+    (c >= 0x20d0 && c <= 0x20ff) ||
+    (c >= 0xfe00 && c <= 0xfe0f) ||
+    (c >= 0xfe20 && c <= 0xfe2f)
+  )
+    return 0;
+  if (
+    (c >= 0x1100 && c <= 0x115f) ||
+    (c >= 0x2e80 && c <= 0x303e) ||
+    (c >= 0x3041 && c <= 0xa4cf) ||
+    (c >= 0xac00 && c <= 0xd7a3) ||
+    (c >= 0xf900 && c <= 0xfaff) ||
+    (c >= 0xfe30 && c <= 0xfe6f) ||
+    (c >= 0xff00 && c <= 0xff60) ||
+    (c >= 0xffe0 && c <= 0xffe6) ||
+    (c >= 0x1f300 && c <= 0x1f64f) ||
+    (c >= 0x1f900 && c <= 0x1f9ff) ||
     (c >= 0x20000 && c <= 0x3fffd)
   )
     return 2;
@@ -142,7 +166,8 @@ export class Vt {
 
   private resetTabs(): void {
     this.tabs = [];
-    for (let i = 0; i < Math.max(this.cols, 512); i++) this.tabs.push(i % 8 === 0);
+    for (let i = 0; i < Math.max(this.cols, 512); i++)
+      this.tabs.push(i % 8 === 0);
   }
 
   resize(cols: number, height: number): void {
@@ -151,7 +176,10 @@ export class Vt {
       let list = cols === this.cols ? rows : rows.map((r) => r.resized(cols));
       if (list.length > height) {
         // Rows below the cursor go first, then the top ones scroll away.
-        const below = Math.min(list.length - height, main ? list.length - 1 - this.y : list.length - height);
+        const below = Math.min(
+          list.length - height,
+          main ? list.length - 1 - this.y : list.length - height,
+        );
         if (below > 0) list = list.slice(0, list.length - below);
         const over = list.length - height;
         if (over > 0) {
@@ -161,7 +189,8 @@ export class Vt {
         }
       }
       while (list.length < height) {
-        const back = main && !this.alternate ? this.scrollback.pop() : undefined;
+        const back =
+          main && !this.alternate ? this.scrollback.pop() : undefined;
         if (back !== undefined) {
           list.unshift(back.resized(cols));
           this.y++;
@@ -183,7 +212,8 @@ export class Vt {
   }
   private keep(rows: Row[]): void {
     for (const r of rows) this.scrollback.push(r);
-    if (this.scrollback.length > SCROLLBACK) this.scrollback.splice(0, this.scrollback.length - SCROLLBACK);
+    if (this.scrollback.length > SCROLLBACK)
+      this.scrollback.splice(0, this.scrollback.length - SCROLLBACK);
   }
 
   // ------------------------------------------------------------ input
@@ -260,7 +290,8 @@ export class Vt {
         return;
       case S.EscapeInter:
         this.state = S.Ground;
-        if (this.inter === "(" || this.inter === ")") this.charsets[this.inter === "(" ? 0 : 1] = c === 48 ? 1 : 0;
+        if (this.inter === "(" || this.inter === ")")
+          this.charsets[this.inter === "(" ? 0 : 1] = c === 48 ? 1 : 0;
         else if (this.inter === "#" && c === 56)
           for (const r of this.rows) {
             r.clear(0, this.cols, DEFAULT);
@@ -315,10 +346,14 @@ export class Vt {
   }
 
   private print(c: number): void {
-    if (this.charsets[this.shift] === 1 && c >= 0x60 && c <= 0x7e) c = GRAPHICS.charCodeAt(c - 0x60);
+    if (this.charsets[this.shift] === 1 && c >= 0x60 && c <= 0x7e)
+      c = GRAPHICS.charCodeAt(c - 0x60);
     const w = width(c);
     if (w === 0) return;
-    if (this.wrapNext || (w === 2 && this.x === this.cols - 1 && this.autowrap)) {
+    if (
+      this.wrapNext ||
+      (w === 2 && this.x === this.cols - 1 && this.autowrap)
+    ) {
       this.rows[this.y].wrapped = true;
       this.x = 0;
       this.lineFeed();
@@ -326,7 +361,8 @@ export class Vt {
     const row = this.rows[this.y];
     if (this.insert) this.shiftCells(row, this.x, w);
     this.put(row, this.x, c, 0);
-    if (w === 2 && this.x + 1 < this.cols) this.put(row, this.x + 1, 32, CONTINUED);
+    if (w === 2 && this.x + 1 < this.cols)
+      this.put(row, this.x + 1, 32, CONTINUED);
     row.dirty = true;
     this.lastChar = c;
     this.x += w;
@@ -343,7 +379,8 @@ export class Vt {
   }
   private shiftCells(row: Row, x: number, n: number): void {
     const end = Math.max(x, this.cols - n);
-    for (const a of [row.chars, row.fg, row.bg, row.attrs]) a.copyWithin(x + n, x, end);
+    for (const a of [row.chars, row.fg, row.bg, row.attrs])
+      a.copyWithin(x + n, x, end);
     row.clear(x, Math.min(this.cols, x + n), this.bg);
   }
 
@@ -363,7 +400,8 @@ export class Vt {
     n = Math.min(n, this.bottom - this.top + 1);
     const gone = this.rows.splice(this.top, n);
     if (this.top === 0 && !this.alternate) this.keep(gone);
-    for (let i = 0; i < n; i++) this.rows.splice(this.bottom - n + 1 + i, 0, this.blank());
+    for (let i = 0; i < n; i++)
+      this.rows.splice(this.bottom - n + 1 + i, 0, this.blank());
     this.allDirty();
   }
   private scrollDown(n: number): void {
@@ -436,7 +474,16 @@ export class Vt {
     }
   }
   private save(): Saved {
-    return { x: this.x, y: this.y, fg: this.fg, bg: this.bg, attrs: this.attrs, origin: this.origin, charsets: [...this.charsets], shift: this.shift };
+    return {
+      x: this.x,
+      y: this.y,
+      fg: this.fg,
+      bg: this.bg,
+      attrs: this.attrs,
+      origin: this.origin,
+      charsets: [...this.charsets],
+      shift: this.shift,
+    };
   }
   private restore(s: Saved | null): void {
     this.wrapNext = false;
@@ -468,7 +515,12 @@ export class Vt {
     this.top = 0;
     this.bottom = this.height - 1;
     this.cursorVisible = true;
-    this.cursorKeys = this.insert = this.origin = this.newline = this.bracketedPaste = false;
+    this.cursorKeys =
+      this.insert =
+      this.origin =
+      this.newline =
+      this.bracketedPaste =
+        false;
     this.autowrap = true;
     this.charsets = [0, 0];
     this.shift = 0;
@@ -489,7 +541,10 @@ export class Vt {
     if (c >= 48 && c <= 57) {
       if (this.params.length === 0) this.params.push(0);
       const i = this.params.length - 1;
-      this.params[i] = Math.min(99999, Math.max(0, this.params[i]) * 10 + c - 48);
+      this.params[i] = Math.min(
+        99999,
+        Math.max(0, this.params[i]) * 10 + c - 48,
+      );
     } else if (c === 59 || c === 58) {
       if (this.params.length === 0) this.params.push(-1);
       this.params.push(-1);
@@ -516,8 +571,10 @@ export class Vt {
   }
   private csi(final: string): void {
     if (this.prefix === "?") {
-      if (final === "h" || final === "l") for (const p of this.params) this.mode(p, final === "h");
-      else if (final === "n" && this.params[0] === 6) this.reply(`\x1b[?${this.y + 1};${this.x + 1}R`);
+      if (final === "h" || final === "l")
+        for (const p of this.params) this.mode(p, final === "h");
+      else if (final === "n" && this.params[0] === 6)
+        this.reply(`\x1b[?${this.y + 1};${this.x + 1}R`);
       return;
     }
     if (this.prefix === ">") {
@@ -575,18 +632,28 @@ export class Vt {
         const k = Math.max(0, this.params[0] ?? 0);
         if (k === 0) row.clear(this.x, this.cols, this.bg);
         if (k === 1) row.clear(0, this.x + 1, this.bg);
-        for (let i = 0; i < this.height; i++) if (k === 2 || (k === 0 && i > this.y) || (k === 1 && i < this.y)) this.rows[i].clear(0, this.cols, this.bg);
+        for (let i = 0; i < this.height; i++)
+          if (k === 2 || (k === 0 && i > this.y) || (k === 1 && i < this.y))
+            this.rows[i].clear(0, this.cols, this.bg);
         if (k === 3) this.scrollback = [];
         break;
       }
       case "K": {
         const k = Math.max(0, this.params[0] ?? 0);
-        row.clear(k === 0 ? this.x : 0, k === 1 ? this.x + 1 : this.cols, this.bg);
+        row.clear(
+          k === 0 ? this.x : 0,
+          k === 1 ? this.x + 1 : this.cols,
+          this.bg,
+        );
         break;
       }
       case "L":
         if (this.y < this.top || this.y > this.bottom) break;
-        for (let i = Math.min(this.n(0), this.bottom - this.y + 1); i > 0; i--) {
+        for (
+          let i = Math.min(this.n(0), this.bottom - this.y + 1);
+          i > 0;
+          i--
+        ) {
           this.rows.splice(this.bottom, 1);
           this.rows.splice(this.y, 0, this.blank());
         }
@@ -594,7 +661,11 @@ export class Vt {
         break;
       case "M":
         if (this.y < this.top || this.y > this.bottom) break;
-        for (let i = Math.min(this.n(0), this.bottom - this.y + 1); i > 0; i--) {
+        for (
+          let i = Math.min(this.n(0), this.bottom - this.y + 1);
+          i > 0;
+          i--
+        ) {
           this.rows.splice(this.y, 1);
           this.rows.splice(this.bottom, 0, this.blank());
         }
@@ -602,7 +673,8 @@ export class Vt {
         break;
       case "P": {
         const n = Math.min(this.n(0), this.cols - this.x);
-        for (const a of [row.chars, row.fg, row.bg, row.attrs]) a.copyWithin(this.x, this.x + n);
+        for (const a of [row.chars, row.fg, row.bg, row.attrs])
+          a.copyWithin(this.x, this.x + n);
         row.clear(this.cols - n, this.cols, this.bg);
         break;
       }
@@ -623,7 +695,9 @@ export class Vt {
         }
         break;
       case "b":
-        if (this.lastChar !== 0) for (let i = Math.min(this.n(0), this.cols * this.height); i > 0; i--) this.print(this.lastChar);
+        if (this.lastChar !== 0)
+          for (let i = Math.min(this.n(0), this.cols * this.height); i > 0; i--)
+            this.print(this.lastChar);
         break;
       case "c":
         this.reply("\x1b[?1;2c");
@@ -647,7 +721,10 @@ export class Vt {
         break;
       case "n":
         if (this.params[0] === 5) this.reply("\x1b[0n");
-        else if (this.params[0] === 6) this.reply(`\x1b[${this.y + 1 - (this.origin ? this.top : 0)};${this.x + 1}R`);
+        else if (this.params[0] === 6)
+          this.reply(
+            `\x1b[${this.y + 1 - (this.origin ? this.top : 0)};${this.x + 1}R`,
+          );
         break;
       case "r": {
         const top = this.n(0) - 1;
@@ -768,7 +845,8 @@ export class Vt {
         } else if (p[i + 1] === 2) {
           // 38:2::r:g:b has a color space in between.
           const o = this.colon[i + 1] && this.colon[i + 5] ? 3 : 2;
-          const part = (k: number): number => Math.max(0, Math.min(255, p[i + o + k] ?? 0));
+          const part = (k: number): number =>
+            Math.max(0, Math.min(255, p[i + o + k] ?? 0));
           color = RGB | (part(0) << 16) | (part(1) << 8) | part(2);
           i += o + 2;
         }
@@ -787,10 +865,18 @@ export function paletteColor(i: number): number {
   }
   const c = i - 16;
   const level = (n: number): number => (n === 0 ? 0 : 55 + 40 * n);
-  return (level(Math.floor(c / 36)) << 16) | (level(Math.floor(c / 6) % 6) << 8) | level(c % 6);
+  return (
+    (level(Math.floor(c / 36)) << 16) |
+    (level(Math.floor(c / 6) % 6) << 8) |
+    level(c % 6)
+  );
 }
 /** A color's RGB, given the theme's 16 colors and default. */
-export function rgb(color: number, theme: readonly number[], otherwise: number): number {
+export function rgb(
+  color: number,
+  theme: readonly number[],
+  otherwise: number,
+): number {
   if (color === DEFAULT) return otherwise;
   if (color & RGB) return color & 0xffffff;
   return color < 16 ? theme[color] : paletteColor(color);
@@ -798,15 +884,48 @@ export function rgb(color: number, theme: readonly number[], otherwise: number):
 
 /** What a key sends, or null if it isn't the terminal's. */
 export function keyBytes(
-  k: { key: string; code: string; shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean },
+  k: {
+    key: string;
+    code: string;
+    shiftKey: boolean;
+    ctrlKey: boolean;
+    altKey: boolean;
+    metaKey: boolean;
+  },
   cursorKeys: boolean,
 ): string | null {
   if (k.metaKey || (k.ctrlKey && k.altKey)) return null;
-  const mod = 1 + (k.shiftKey ? 1 : 0) + (k.altKey ? 2 : 0) + (k.ctrlKey ? 4 : 0);
-  const letter: Record<string, string> = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" };
+  const mod =
+    1 + (k.shiftKey ? 1 : 0) + (k.altKey ? 2 : 0) + (k.ctrlKey ? 4 : 0);
+  const letter: Record<string, string> = {
+    ArrowUp: "A",
+    ArrowDown: "B",
+    ArrowRight: "C",
+    ArrowLeft: "D",
+    Home: "H",
+    End: "F",
+  };
   const l = letter[k.key];
-  if (l !== undefined) return mod > 1 ? `\x1b[1;${mod}${l}` : cursorKeys ? `\x1bO${l}` : `\x1b[${l}`;
-  const tilde: Record<string, number> = { Insert: 2, Delete: 3, PageUp: 5, PageDown: 6, F5: 15, F6: 17, F7: 18, F8: 19, F9: 20, F10: 21, F11: 23, F12: 24 };
+  if (l !== undefined)
+    return mod > 1
+      ? `\x1b[1;${mod}${l}`
+      : cursorKeys
+        ? `\x1bO${l}`
+        : `\x1b[${l}`;
+  const tilde: Record<string, number> = {
+    Insert: 2,
+    Delete: 3,
+    PageUp: 5,
+    PageDown: 6,
+    F5: 15,
+    F6: 17,
+    F7: 18,
+    F8: 19,
+    F9: 20,
+    F10: 21,
+    F11: 23,
+    F12: 24,
+  };
   const t = tilde[k.key];
   if (t !== undefined) return mod > 1 ? `\x1b[${t};${mod}~` : `\x1b[${t}~`;
   const pf: Record<string, string> = { F1: "P", F2: "Q", F3: "R", F4: "S" };
@@ -825,7 +944,8 @@ export function keyBytes(
     case "Escape":
       return `${esc}\x1b`;
   }
-  if (k.key.length === 0 || (k.key.length > 1 && k.key.charCodeAt(0) < 128)) return null;
+  if (k.key.length === 0 || (k.key.length > 1 && k.key.charCodeAt(0) < 128))
+    return null;
   if (k.ctrlKey) {
     const c = k.key.toUpperCase().charCodeAt(0);
     if (c >= 64 && c < 96) return esc + String.fromCharCode(c & 31);

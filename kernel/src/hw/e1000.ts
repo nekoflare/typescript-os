@@ -107,12 +107,28 @@ const TX_DESCS = 64;
 const BUFFER = 2048;
 const TWO_32 = 4294967296;
 
-type Model = { name: string; /** EERD's: where the address goes and the done bit (8254x: 8, bit 4; 82574: 2, bit 1). */ eerdShift: number; eerdDone: number };
+type Model = {
+  name: string;
+  /** EERD's: where the address goes and the done bit (8254x: 8, bit 4; 82574: 2, bit 1). */ eerdShift: number;
+  eerdDone: number;
+};
 
 const MODELS: Record<number, Model> = {
-  0x100e: { name: "Intel 82540EM Gigabit Ethernet", eerdShift: 8, eerdDone: 1 << 4 },
-  0x100f: { name: "Intel 82545EM Gigabit Ethernet", eerdShift: 8, eerdDone: 1 << 4 },
-  0x10d3: { name: "Intel 82574L Gigabit Ethernet", eerdShift: 2, eerdDone: 1 << 1 },
+  0x100e: {
+    name: "Intel 82540EM Gigabit Ethernet",
+    eerdShift: 8,
+    eerdDone: 1 << 4,
+  },
+  0x100f: {
+    name: "Intel 82545EM Gigabit Ethernet",
+    eerdShift: 8,
+    eerdDone: 1 << 4,
+  },
+  0x10d3: {
+    name: "Intel 82574L Gigabit Ethernet",
+    eerdShift: 2,
+    eerdDone: 1 << 1,
+  },
 };
 
 class E1000 {
@@ -158,7 +174,11 @@ class E1000 {
     this.r(ICR);
 
     const mac = this.mac();
-    this.w(CTRL, (this.r(CTRL) | CTRL_SLU | CTRL_ASDE) & ~(CTRL_LRST | CTRL_PHY_RST | CTRL_ILOS | CTRL_VME));
+    this.w(
+      CTRL,
+      (this.r(CTRL) | CTRL_SLU | CTRL_ASDE) &
+        ~(CTRL_LRST | CTRL_PHY_RST | CTRL_ILOS | CTRL_VME),
+    );
     for (let i = 0; i < 128; i++) this.w(MTA + i * 4, 0);
 
     // Receive: every descriptor gets its buffer; all but one are the card's.
@@ -193,7 +213,9 @@ class E1000 {
     this.w(TCTL, TCTL_EN | TCTL_PSP | TCTL_CT | TCTL_COLD | TCTL_RTLC);
 
     // MSI-X on the 82574 needs its IVAR routing: MSI or INTx is enough here.
-    this.vectors = pciVectors(this.dev, "e1000", () => this.service(), { kinds: ["msi", "intx"] });
+    this.vectors = pciVectors(this.dev, "e1000", () => this.service(), {
+      kinds: ["msi", "intx"],
+    });
     if (this.stopped) return;
     this.nic = addNic(this.dev, {
       mac,
@@ -207,7 +229,8 @@ class E1000 {
 
   /** Receive address 0, or the EEPROM's words 0-2 when it isn't valid. */
   private mac(): Uint8Array {
-    const lo = this.r(RAL0), hi = this.r(RAH0);
+    const lo = this.r(RAL0),
+      hi = this.r(RAH0);
     const mac = new Uint8Array(6);
     if (hi & RAH_AV && (lo | (hi & 0xffff)) !== 0) {
       for (let i = 0; i < 4; i++) mac[i] = (lo >>> (8 * i)) & 0xff;
@@ -239,7 +262,10 @@ class E1000 {
   private updateLink(): void {
     const s = this.r(STATUS);
     const speed = [10, 100, 1000, 1000][(s >>> 6) & 3];
-    this.nic?.setLink((s & STATUS_LU) !== 0, `${speed} Mb/s ${s & STATUS_FD ? "full" : "half"} duplex`);
+    this.nic?.setLink(
+      (s & STATUS_LU) !== 0,
+      `${speed} Mb/s ${s & STATUS_FD ? "full" : "half"} duplex`,
+    );
   }
 
   /** The interrupt: reading ICR says why (and clears it, deasserting INTx). */
@@ -254,7 +280,8 @@ class E1000 {
   /** Takes the frames the card has finished, and gives the descriptors back: a ring's worth, then whatever else is to be done gets its turn. */
   private receive(): void {
     if (this.stopped) return;
-    const rx = this.rx!, bufs = this.rxBuffers!;
+    const rx = this.rx!,
+      bufs = this.rxBuffers!;
     let last = -1;
     for (let n = 0; ; n++) {
       if (n === RX_DESCS) {
@@ -324,14 +351,19 @@ class E1000 {
     if (this.problem !== null) return this.problem;
     const nic = this.nic;
     if (nic === null) return this.stopped ? "stopped" : "starting";
-    const irq = this.vectors !== null ? `, ${describeVectors(this.dev, this.vectors)}` : "";
+    const irq =
+      this.vectors !== null
+        ? `, ${describeVectors(this.dev, this.vectors)}`
+        : "";
     return `${nic.name}, link ${nic.link ? nic.speed : "down"}${irq}`;
   }
 }
 
 export const e1000Driver: Driver = {
   name: "e1000",
-  matches: Object.keys(MODELS).map((id) => ({ pci: { vendor: 0x8086, device: Number(id) } })),
+  matches: Object.keys(MODELS).map((id) => ({
+    pci: { vendor: 0x8086, device: Number(id) },
+  })),
   probe(dev): DriverInstance | null {
     if (!interruptsRunning()) return null;
     const e = new E1000(dev);
@@ -343,5 +375,3 @@ export const e1000Driver: Driver = {
     return { status: () => e.status(), remove: () => e.stop(), ready };
   },
 };
-
-

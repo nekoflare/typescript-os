@@ -17,7 +17,16 @@ export function systemCalls(k: Kernel): void {
       return 0;
     },
     uname: (t, c) => {
-      t.writeBytes(ulong(c, 0), UTSNAME.encode({ sysname: "TypeScriptOS", nodename: k.hostname, release: "0.1", version: "1", machine: __JSOS_ARCH__ }));
+      t.writeBytes(
+        ulong(c, 0),
+        UTSNAME.encode({
+          sysname: "TypeScriptOS",
+          nodename: k.hostname,
+          release: "0.1",
+          version: "1",
+          machine: __JSOS_ARCH__,
+        }),
+      );
       return 0;
     },
     sethostname: (t, c) => {
@@ -29,8 +38,18 @@ export function systemCalls(k: Kernel): void {
     },
     system: (t, c) => {
       let runnable = 0;
-      for (const n of k.threads.values()) if (n.state === State.Runnable) runnable++;
-      t.writeBytes(ulong(c, 0), SYSTEM.encode({ memory: k.pool.frames * PAGE, memory_free: k.pool.available * PAGE, processes: k.processes.size, runnable, cpus: 1 }));
+      for (const n of k.threads.values())
+        if (n.state === State.Runnable) runnable++;
+      t.writeBytes(
+        ulong(c, 0),
+        SYSTEM.encode({
+          memory: k.pool.frames * PAGE,
+          memory_free: k.pool.available * PAGE,
+          processes: k.processes.size,
+          runnable,
+          cpus: 1,
+        }),
+      );
       return 0;
     },
     power: (t, c) => {

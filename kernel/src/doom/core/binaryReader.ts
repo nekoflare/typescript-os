@@ -17,7 +17,15 @@
  * ```
  */
 
-import { ascii, readI8, readU8, readI16, readU16, readI32, readU32 } from '@/doom/jsos';
+import {
+  ascii,
+  readI8,
+  readU8,
+  readI16,
+  readU16,
+  readI32,
+  readU32,
+} from "@/doom/jsos";
 /**
  * Sequential little-endian binary reader over a Buffer.
  *
@@ -41,7 +49,9 @@ export class BinaryReader {
    */
   constructor(buffer: Uint8Array, offset = 0) {
     if (offset < 0 || offset > buffer.length) {
-      throw new RangeError(`Initial offset ${offset} is out of range [0, ${buffer.length}]`);
+      throw new RangeError(
+        `Initial offset ${offset} is out of range [0, ${buffer.length}]`,
+      );
     }
     this._buffer = buffer;
     this._offset = offset;
@@ -179,7 +189,11 @@ export class BinaryReader {
    */
   readAscii(byteLength: number): string {
     this._boundsCheck(byteLength);
-    const value = ascii(this._buffer, this._offset, this._offset + byteLength).replace(/\0+$/, '');
+    const value = ascii(
+      this._buffer,
+      this._offset,
+      this._offset + byteLength,
+    ).replace(/\0+$/, "");
     this._offset += byteLength;
     return value;
   }
@@ -217,7 +231,9 @@ export class BinaryReader {
    */
   seek(offset: number): void {
     if (offset < 0 || offset > this._buffer.length) {
-      throw new RangeError(`Seek offset ${offset} is out of range [0, ${this._buffer.length}]`);
+      throw new RangeError(
+        `Seek offset ${offset} is out of range [0, ${this._buffer.length}]`,
+      );
     }
     this._offset = offset;
   }
@@ -243,7 +259,9 @@ export class BinaryReader {
       throw new RangeError(`Byte count must be non-negative, got ${byteCount}`);
     }
     if (this._offset + byteCount > this._buffer.length) {
-      throw new RangeError(`Read of ${byteCount} bytes at offset ${this._offset} exceeds buffer length ${this._buffer.length}`);
+      throw new RangeError(
+        `Read of ${byteCount} bytes at offset ${this._offset} exceeds buffer length ${this._buffer.length}`,
+      );
     }
   }
 }

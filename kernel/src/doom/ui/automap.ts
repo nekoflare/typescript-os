@@ -102,13 +102,23 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import { FIXED_MAX, FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
-import { SBARHEIGHT, SCREENHEIGHT, SCREENWIDTH } from '@/doom/render/projection';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import {
+  FIXED_MAX,
+  FRACBITS,
+  FRACUNIT,
+  fixedDiv,
+  fixedMul,
+} from "@/doom/core/fixed";
+import { ANGLETOFINESHIFT, finecosine, finesine } from "@/doom/core/trig";
+import {
+  SBARHEIGHT,
+  SCREENHEIGHT,
+  SCREENWIDTH,
+} from "@/doom/render/projection";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Palette color constants ──────────────────────────────────────────
 
@@ -209,7 +219,12 @@ export const XHAIRCOLORS = GRAYS;
 export const INVIS_PLAYER_COLOR = 246;
 
 /** Per-player arrow colors in netgame (GREENS, GRAYS, BROWNS, REDS). */
-export const NETGAME_PLAYER_COLORS: readonly number[] = freeze([GREENS, GRAYS, BROWNS, REDS]);
+export const NETGAME_PLAYER_COLORS: readonly number[] = freeze([
+  GREENS,
+  GRAYS,
+  BROWNS,
+  REDS,
+]);
 
 // ── Geometry constants ───────────────────────────────────────────────
 
@@ -321,12 +336,30 @@ export const PLAYER_ARROW_LINES: readonly Line2D[] = freeze(
     const R = playerArrowR();
     return [
       { a: { x: -R + Math.trunc(R / 8), y: 0 }, b: { x: R, y: 0 } },
-      { a: { x: R, y: 0 }, b: { x: R - Math.trunc(R / 2), y: Math.trunc(R / 4) } },
-      { a: { x: R, y: 0 }, b: { x: R - Math.trunc(R / 2), y: -Math.trunc(R / 4) } },
-      { a: { x: -R + Math.trunc(R / 8), y: 0 }, b: { x: -R - Math.trunc(R / 8), y: Math.trunc(R / 4) } },
-      { a: { x: -R + Math.trunc(R / 8), y: 0 }, b: { x: -R - Math.trunc(R / 8), y: -Math.trunc(R / 4) } },
-      { a: { x: -R + Math.trunc((3 * R) / 8), y: 0 }, b: { x: -R + Math.trunc(R / 8), y: Math.trunc(R / 4) } },
-      { a: { x: -R + Math.trunc((3 * R) / 8), y: 0 }, b: { x: -R + Math.trunc(R / 8), y: -Math.trunc(R / 4) } },
+      {
+        a: { x: R, y: 0 },
+        b: { x: R - Math.trunc(R / 2), y: Math.trunc(R / 4) },
+      },
+      {
+        a: { x: R, y: 0 },
+        b: { x: R - Math.trunc(R / 2), y: -Math.trunc(R / 4) },
+      },
+      {
+        a: { x: -R + Math.trunc(R / 8), y: 0 },
+        b: { x: -R - Math.trunc(R / 8), y: Math.trunc(R / 4) },
+      },
+      {
+        a: { x: -R + Math.trunc(R / 8), y: 0 },
+        b: { x: -R - Math.trunc(R / 8), y: -Math.trunc(R / 4) },
+      },
+      {
+        a: { x: -R + Math.trunc((3 * R) / 8), y: 0 },
+        b: { x: -R + Math.trunc(R / 8), y: Math.trunc(R / 4) },
+      },
+      {
+        a: { x: -R + Math.trunc((3 * R) / 8), y: 0 },
+        b: { x: -R + Math.trunc(R / 8), y: -Math.trunc(R / 4) },
+      },
     ].map((line) => freeze({ a: freeze(line.a), b: freeze(line.b) }));
   })(),
 );
@@ -340,13 +373,34 @@ export const CHEAT_PLAYER_ARROW_LINES: readonly Line2D[] = freeze(
     const R = playerArrowR();
     return [
       { a: { x: -R + Math.trunc(R / 8), y: 0 }, b: { x: R, y: 0 } },
-      { a: { x: R, y: 0 }, b: { x: R - Math.trunc(R / 2), y: Math.trunc(R / 6) } },
-      { a: { x: R, y: 0 }, b: { x: R - Math.trunc(R / 2), y: -Math.trunc(R / 6) } },
-      { a: { x: -R + Math.trunc(R / 8), y: 0 }, b: { x: -R - Math.trunc(R / 8), y: Math.trunc(R / 6) } },
-      { a: { x: -R + Math.trunc(R / 8), y: 0 }, b: { x: -R - Math.trunc(R / 8), y: -Math.trunc(R / 6) } },
-      { a: { x: -R + Math.trunc((3 * R) / 8), y: 0 }, b: { x: -R + Math.trunc(R / 8), y: Math.trunc(R / 6) } },
-      { a: { x: -R + Math.trunc((3 * R) / 8), y: 0 }, b: { x: -R + Math.trunc(R / 8), y: -Math.trunc(R / 6) } },
-      { a: { x: -Math.trunc(R / 2), y: 0 }, b: { x: -Math.trunc(R / 2), y: -Math.trunc(R / 6) } },
+      {
+        a: { x: R, y: 0 },
+        b: { x: R - Math.trunc(R / 2), y: Math.trunc(R / 6) },
+      },
+      {
+        a: { x: R, y: 0 },
+        b: { x: R - Math.trunc(R / 2), y: -Math.trunc(R / 6) },
+      },
+      {
+        a: { x: -R + Math.trunc(R / 8), y: 0 },
+        b: { x: -R - Math.trunc(R / 8), y: Math.trunc(R / 6) },
+      },
+      {
+        a: { x: -R + Math.trunc(R / 8), y: 0 },
+        b: { x: -R - Math.trunc(R / 8), y: -Math.trunc(R / 6) },
+      },
+      {
+        a: { x: -R + Math.trunc((3 * R) / 8), y: 0 },
+        b: { x: -R + Math.trunc(R / 8), y: Math.trunc(R / 6) },
+      },
+      {
+        a: { x: -R + Math.trunc((3 * R) / 8), y: 0 },
+        b: { x: -R + Math.trunc(R / 8), y: -Math.trunc(R / 6) },
+      },
+      {
+        a: { x: -Math.trunc(R / 2), y: 0 },
+        b: { x: -Math.trunc(R / 2), y: -Math.trunc(R / 6) },
+      },
       {
         a: { x: -Math.trunc(R / 2), y: -Math.trunc(R / 6) },
         b: { x: -Math.trunc(R / 2) + Math.trunc(R / 6), y: -Math.trunc(R / 6) },
@@ -355,16 +409,31 @@ export const CHEAT_PLAYER_ARROW_LINES: readonly Line2D[] = freeze(
         a: { x: -Math.trunc(R / 2) + Math.trunc(R / 6), y: -Math.trunc(R / 6) },
         b: { x: -Math.trunc(R / 2) + Math.trunc(R / 6), y: Math.trunc(R / 4) },
       },
-      { a: { x: -Math.trunc(R / 6), y: 0 }, b: { x: -Math.trunc(R / 6), y: -Math.trunc(R / 6) } },
-      { a: { x: -Math.trunc(R / 6), y: -Math.trunc(R / 6) }, b: { x: 0, y: -Math.trunc(R / 6) } },
-      { a: { x: 0, y: -Math.trunc(R / 6) }, b: { x: 0, y: Math.trunc(R / 4) } },
-      { a: { x: Math.trunc(R / 6), y: Math.trunc(R / 4) }, b: { x: Math.trunc(R / 6), y: -Math.trunc(R / 7) } },
       {
-        a: { x: Math.trunc(R / 6), y: -Math.trunc(R / 7) },
-        b: { x: Math.trunc(R / 6) + Math.trunc(R / 32), y: -Math.trunc(R / 7) - Math.trunc(R / 32) },
+        a: { x: -Math.trunc(R / 6), y: 0 },
+        b: { x: -Math.trunc(R / 6), y: -Math.trunc(R / 6) },
       },
       {
-        a: { x: Math.trunc(R / 6) + Math.trunc(R / 32), y: -Math.trunc(R / 7) - Math.trunc(R / 32) },
+        a: { x: -Math.trunc(R / 6), y: -Math.trunc(R / 6) },
+        b: { x: 0, y: -Math.trunc(R / 6) },
+      },
+      { a: { x: 0, y: -Math.trunc(R / 6) }, b: { x: 0, y: Math.trunc(R / 4) } },
+      {
+        a: { x: Math.trunc(R / 6), y: Math.trunc(R / 4) },
+        b: { x: Math.trunc(R / 6), y: -Math.trunc(R / 7) },
+      },
+      {
+        a: { x: Math.trunc(R / 6), y: -Math.trunc(R / 7) },
+        b: {
+          x: Math.trunc(R / 6) + Math.trunc(R / 32),
+          y: -Math.trunc(R / 7) - Math.trunc(R / 32),
+        },
+      },
+      {
+        a: {
+          x: Math.trunc(R / 6) + Math.trunc(R / 32),
+          y: -Math.trunc(R / 7) - Math.trunc(R / 32),
+        },
         b: { x: Math.trunc(R / 6) + Math.trunc(R / 10), y: -Math.trunc(R / 7) },
       },
     ].map((line) => freeze({ a: freeze(line.a), b: freeze(line.b) }));
@@ -623,9 +692,12 @@ export function automapCyMtof(state: AutomapState, mapY: Fixed): number {
  *
  * @throws {RangeError} If the vertex list is empty.
  */
-export function automapFindMinMaxBoundaries(state: AutomapState, vertexes: readonly { readonly x: Fixed; readonly y: Fixed }[]): void {
+export function automapFindMinMaxBoundaries(
+  state: AutomapState,
+  vertexes: readonly { readonly x: Fixed; readonly y: Fixed }[],
+): void {
   if (vertexes.length === 0) {
-    throw new RangeError('automapFindMinMaxBoundaries: vertex list is empty');
+    throw new RangeError("automapFindMinMaxBoundaries: vertex list is empty");
   }
   let minX: Fixed = FIXED_MAX;
   let minY: Fixed = FIXED_MAX;
@@ -655,7 +727,10 @@ export function automapFindMinMaxBoundaries(state: AutomapState, vertexes: reado
   const a = fixedDiv((state.f_w << FRACBITS) | 0, state.max_w);
   const b = fixedDiv((state.f_h << FRACBITS) | 0, state.max_h);
   state.min_scale_mtof = a < b ? a : b;
-  state.max_scale_mtof = fixedDiv((state.f_h << FRACBITS) | 0, 2 * PLAYERRADIUS);
+  state.max_scale_mtof = fixedDiv(
+    (state.f_h << FRACBITS) | 0,
+    2 * PLAYERRADIUS,
+  );
 }
 
 /**
@@ -696,7 +771,11 @@ export function automapSaveScaleAndLoc(state: AutomapState): void {
  * `scale_mtof` is re-derived from the restored `m_w` to keep the
  * viewport-to-map ratio consistent.
  */
-export function automapRestoreScaleAndLoc(state: AutomapState, playerX: Fixed, playerY: Fixed): void {
+export function automapRestoreScaleAndLoc(
+  state: AutomapState,
+  playerX: Fixed,
+  playerY: Fixed,
+): void {
   state.m_w = state.old_m_w;
   state.m_h = state.old_m_h;
   if (state.followplayer === 0) {
@@ -806,10 +885,16 @@ export function automapChangeWindowScale(state: AutomapState): void {
  * standing still does not re-snap even if the snap would produce a
  * different window origin.
  */
-export function automapDoFollowPlayer(state: AutomapState, playerX: Fixed, playerY: Fixed): void {
+export function automapDoFollowPlayer(
+  state: AutomapState,
+  playerX: Fixed,
+  playerY: Fixed,
+): void {
   if (state.f_oldloc.x !== playerX || state.f_oldloc.y !== playerY) {
-    state.m_x = (automapFtom(state, automapMtof(state, playerX)) - (state.m_w >> 1)) | 0;
-    state.m_y = (automapFtom(state, automapMtof(state, playerY)) - (state.m_h >> 1)) | 0;
+    state.m_x =
+      (automapFtom(state, automapMtof(state, playerX)) - (state.m_w >> 1)) | 0;
+    state.m_y =
+      (automapFtom(state, automapMtof(state, playerY)) - (state.m_h >> 1)) | 0;
     state.m_x2 = (state.m_x + state.m_w) | 0;
     state.m_y2 = (state.m_y + state.m_h) | 0;
     state.f_oldloc.x = playerX;
@@ -865,14 +950,20 @@ export interface AutomapLevelInitContext {
  * pathological case is "zoom all the way out", not "zoom all the way
  * in".
  */
-export function automapLevelInit(state: AutomapState, ctx: AutomapLevelInitContext): void {
+export function automapLevelInit(
+  state: AutomapState,
+  ctx: AutomapLevelInitContext,
+): void {
   state.f_x = 0;
   state.f_y = 0;
   state.f_w = F_INIT_WIDTH;
   state.f_h = F_INIT_HEIGHT;
   automapClearMarks(state);
   automapFindMinMaxBoundaries(state, ctx.vertexes);
-  state.scale_mtof = fixedDiv(state.min_scale_mtof, AM_LEVEL_INIT_SCALE_DIVISOR);
+  state.scale_mtof = fixedDiv(
+    state.min_scale_mtof,
+    AM_LEVEL_INIT_SCALE_DIVISOR,
+  );
   if (state.scale_mtof > state.max_scale_mtof) {
     state.scale_mtof = state.min_scale_mtof;
   }
@@ -894,7 +985,10 @@ export interface AutomapPlayerContext {
  * map.  Mirrors `AM_initVariables` minus the status-bar notification
  * (the caller owns the status-bar responder coupling).
  */
-export function automapInitVariables(state: AutomapState, ctx: AutomapPlayerContext): void {
+export function automapInitVariables(
+  state: AutomapState,
+  ctx: AutomapPlayerContext,
+): void {
   state.active = true;
   state.f_oldloc.x = AM_F_OLDLOC_FORCE_RECENTER;
   state.amclock = 0;
@@ -915,7 +1009,8 @@ export function automapInitVariables(state: AutomapState, ctx: AutomapPlayerCont
 }
 
 /** Context for `automapStart`: level bounds plus player-center seed. */
-export interface AutomapStartContext extends AutomapLevelInitContext, AutomapPlayerContext {
+export interface AutomapStartContext
+  extends AutomapLevelInitContext, AutomapPlayerContext {
   /** Current episode (1..4).  Used to detect same-level re-entry. */
   readonly episode: number;
   /** Current map (1..9).  Used to detect same-level re-entry. */
@@ -933,12 +1028,18 @@ export interface AutomapStartContext extends AutomapLevelInitContext, AutomapPla
  * owns the `lastLevelKey` object; this function mutates it so the
  * next `automapStart` can detect the same-level fast path.
  */
-export function automapStart(state: AutomapState, ctx: AutomapStartContext): void {
+export function automapStart(
+  state: AutomapState,
+  ctx: AutomapStartContext,
+): void {
   if (!state.stopped) {
     automapStop(state);
   }
   state.stopped = false;
-  if (ctx.lastLevelKey.episode !== ctx.episode || ctx.lastLevelKey.map !== ctx.map) {
+  if (
+    ctx.lastLevelKey.episode !== ctx.episode ||
+    ctx.lastLevelKey.map !== ctx.map
+  ) {
     automapLevelInit(state, ctx);
     ctx.lastLevelKey.episode = ctx.episode;
     ctx.lastLevelKey.map = ctx.map;
@@ -967,7 +1068,9 @@ export function automapStop(state: AutomapState): void {
  * because it's referenced by the wall-color `WALLCOLORS + lightlev`
  * expression in `AM_drawWalls`.
  */
-export const AM_LITE_LEVELS: readonly number[] = freeze([0, 4, 7, 10, 12, 14, 15, 15]);
+export const AM_LITE_LEVELS: readonly number[] = freeze([
+  0, 4, 7, 10, 12, 14, 15, 15,
+]);
 
 /**
  * Advance `amclock` by one tic and, if `followplayer` is on, re-snap
@@ -979,7 +1082,10 @@ export const AM_LITE_LEVELS: readonly number[] = freeze([0, 4, 7, 10, 12, 14, 15
  * no-op.  `AM_updateLightLev` is not called (commented out in
  * vanilla).
  */
-export function automapTicker(state: AutomapState, ctx: AutomapPlayerContext): void {
+export function automapTicker(
+  state: AutomapState,
+  ctx: AutomapPlayerContext,
+): void {
   if (!state.active) {
     return;
   }
@@ -1026,7 +1132,10 @@ function computeOutcode(state: AutomapState, px: number, py: number): number {
  * and `>= f_h` comparisons are strict-equal-exclusive — a line
  * endpoint at `x = f_w - 1` is inside, at `x = f_w` is outside.
  */
-export function automapClipMline(state: AutomapState, ml: Line2D): Line2D | null {
+export function automapClipMline(
+  state: AutomapState,
+  ml: Line2D,
+): Line2D | null {
   let outcode1 = 0;
   let outcode2 = 0;
 
@@ -1111,9 +1220,26 @@ export function automapClipMline(state: AutomapState, ml: Line2D): Line2D | null
  * @param line - Line endpoints in frame-buffer pixel coordinates.
  * @param color - Palette index to write at each painted pixel.
  */
-export function automapDrawFline(framebuffer: Uint8Array, state: AutomapState, line: Line2D, color: number): void {
-  if (line.a.x < 0 || line.a.x >= state.f_w || line.a.y < 0 || line.a.y >= state.f_h) return;
-  if (line.b.x < 0 || line.b.x >= state.f_w || line.b.y < 0 || line.b.y >= state.f_h) return;
+export function automapDrawFline(
+  framebuffer: Uint8Array,
+  state: AutomapState,
+  line: Line2D,
+  color: number,
+): void {
+  if (
+    line.a.x < 0 ||
+    line.a.x >= state.f_w ||
+    line.a.y < 0 ||
+    line.a.y >= state.f_h
+  )
+    return;
+  if (
+    line.b.x < 0 ||
+    line.b.x >= state.f_w ||
+    line.b.y < 0 ||
+    line.b.y >= state.f_h
+  )
+    return;
 
   const f_w = state.f_w;
   const dx = line.b.x - line.a.x;

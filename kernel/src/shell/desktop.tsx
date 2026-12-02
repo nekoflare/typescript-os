@@ -2,18 +2,39 @@
 // a button per window, the clock) and the start menu. Only windows have the
 // keyboard: a press on anything else leaves it with the one that has it.
 import { wallClock } from "jsos:intrinsics";
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { Text, View, findByTestId, nudge, setSquareCorners } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
 import { MENU_APPS, SHOWN_APPS, app } from "./apps";
 import { formatDate, formatTime } from "./clock";
 import { log } from "./log";
-import { PALETTES, ThemeContext, mix, rootTextStyle, themeState as stateOf, useClassic, useColors, useTheme } from "./theme";
+import {
+  PALETTES,
+  ThemeContext,
+  mix,
+  rootTextStyle,
+  themeState as stateOf,
+  useClassic,
+  useColors,
+  useTheme,
+} from "./theme";
 import type { Theme } from "./theme";
 import { EndDialog } from "./logon";
 import type { End } from "./logon";
-import { keepTheme, loadSettings, saveSettings, sessionTheme } from "./settings";
+import {
+  keepTheme,
+  loadSettings,
+  saveSettings,
+  sessionTheme,
+} from "./settings";
 import { usePrograms } from "./programs";
 import { currentUser, useSession } from "@/session";
 import { useHostname } from "@/config";
@@ -32,7 +53,14 @@ import { Window, canArrange, frameOf } from "./window";
 import { arrowed, useSnap } from "./snap";
 import type { WM, WMAction, WMState } from "./wm";
 import { attachWayland, desktopSize } from "./wayland";
-import { WMContext, blockerOf, describe, isShown, rootOf, wmReducer } from "./wm";
+import {
+  WMContext,
+  blockerOf,
+  describe,
+  isShown,
+  rootOf,
+  wmReducer,
+} from "./wm";
 import { systemSound } from "@/aud/sounds";
 import { defaultMixer } from "@/aud/mixer";
 import { askToClose, dismissPopup } from "./agent-app";
@@ -61,7 +89,8 @@ function groupFocused(s: WMState, id: number): boolean {
 
 export const TASKBAR_H = 44;
 const CLASSIC_TASKBAR_H = 30;
-export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TASKBAR_H : TASKBAR_H);
+export const taskbarHeight = (classic: boolean): number =>
+  classic ? CLASSIC_TASKBAR_H : TASKBAR_H;
 
 // ---- Desktop icons ----
 
@@ -72,19 +101,26 @@ export const taskbarHeight = (classic: boolean): number => (classic ? CLASSIC_TA
 // smaller screen) takes the first free one.
 
 /** The grid: its top left and a cell's size. */
-const gridOf = (classic: boolean) => (classic ? { x0: 4, y0: 6, w: 96, h: 70 } : { x0: 14, y0: 14, w: 94, h: 78 });
+const gridOf = (classic: boolean) =>
+  classic ? { x0: 4, y0: 6, w: 96, h: 70 } : { x0: 14, y0: 14, w: 94, h: 78 };
 type Cell = { c: number; r: number };
 type Layout = Record<string, Cell>;
 type Rect = { x: number; y: number; w: number; h: number };
 
 /** Each of `ids` in a cell of a `cols` x `rows` grid: its own from `saved` if that's on the grid and free, else the first free one. */
-function arrange(ids: string[], saved: Layout, cols: number, rows: number): Layout {
+function arrange(
+  ids: string[],
+  saved: Layout,
+  cols: number,
+  rows: number,
+): Layout {
   const out: Layout = {};
   const taken = new Set<string>();
   const key = (p: Cell) => `${p.c},${p.r}`;
   for (const id of ids) {
     const p = saved[id];
-    if (p === undefined || p.c >= cols || p.r >= rows || taken.has(key(p))) continue;
+    if (p === undefined || p.c >= cols || p.r >= rows || taken.has(key(p)))
+      continue;
     out[id] = p;
     taken.add(key(p));
   }
@@ -92,7 +128,11 @@ function arrange(ids: string[], saved: Layout, cols: number, rows: number): Layo
   for (const id of ids) {
     if (out[id] !== undefined) continue;
     // A full grid stacks the rest in its last cell.
-    while (next < cols * rows - 1 && taken.has(key({ c: Math.floor(next / rows), r: next % rows }))) next++;
+    while (
+      next < cols * rows - 1 &&
+      taken.has(key({ c: Math.floor(next / rows), r: next % rows }))
+    )
+      next++;
     const p = { c: Math.floor(next / rows), r: next % rows };
     out[id] = p;
     taken.add(key(p));
@@ -101,24 +141,47 @@ function arrange(ids: string[], saved: Layout, cols: number, rows: number): Layo
 }
 
 /** Whether Auto Arrange was left on, as saved. */
-const readAuto = (v: unknown): boolean => typeof v === "object" && v !== null && (v as { auto?: unknown }).auto === true;
+const readAuto = (v: unknown): boolean =>
+  typeof v === "object" &&
+  v !== null &&
+  (v as { auto?: unknown }).auto === true;
 
 /** A layout as saved: only well-formed cells. */
 function readLayout(v: unknown): Layout {
   const out: Layout = {};
-  if (typeof v !== "object" || v === null || typeof (v as { icons?: unknown }).icons !== "object") return out;
-  for (const [id, p] of Object.entries((v as { icons: Record<string, unknown> }).icons)) {
+  if (
+    typeof v !== "object" ||
+    v === null ||
+    typeof (v as { icons?: unknown }).icons !== "object"
+  )
+    return out;
+  for (const [id, p] of Object.entries(
+    (v as { icons: Record<string, unknown> }).icons,
+  )) {
     const { c, r } = (p ?? {}) as Partial<Cell>;
-    if (typeof c === "number" && typeof r === "number" && Number.isInteger(c) && Number.isInteger(r) && c >= 0 && r >= 0) out[id] = { c, r };
+    if (
+      typeof c === "number" &&
+      typeof r === "number" &&
+      Number.isInteger(c) &&
+      Number.isInteger(r) &&
+      c >= 0 &&
+      r >= 0
+    )
+      out[id] = { c, r };
   }
   return out;
 }
 
 /** A dotted rectangle round the whole of the box it's in, as Windows' DrawFocusRect draws it (every other pixel inverted). */
 function DottedFrame() {
-  const edge = (st: { left?: number; right?: number; top?: number; bottom?: number; width?: number; height?: number }) => (
-    <View style={{ position: "absolute", ...st, invertDots: true }} />
-  );
+  const edge = (st: {
+    left?: number;
+    right?: number;
+    top?: number;
+    bottom?: number;
+    width?: number;
+    height?: number;
+  }) => <View style={{ position: "absolute", ...st, invertDots: true }} />;
   return (
     <>
       {edge({ left: 0, top: 0, right: 0, height: 1 })}
@@ -144,13 +207,39 @@ type IconEvents = {
 };
 
 /** `thumb` (at most 32x32) is drawn in place of the icon: an image file's picture. `focused`: the dotted rectangle round its label. */
-type IconProps = { id: string; title: string; icon: IconName | Surface; thumb?: Surface; x: number; y: number; selected: boolean; focused: boolean; on: IconEvents };
+type IconProps = {
+  id: string;
+  title: string;
+  icon: IconName | Surface;
+  thumb?: Surface;
+  x: number;
+  y: number;
+  selected: boolean;
+  focused: boolean;
+  on: IconEvents;
+};
 
-function DesktopIcon({ id, title, icon, thumb, x, y, selected, focused, on }: IconProps) {
+function DesktopIcon({
+  id,
+  title,
+  icon,
+  thumb,
+  x,
+  y,
+  selected,
+  focused,
+  on,
+}: IconProps) {
   const C = useColors();
   const { theme } = useTheme();
   // A press on it: where it was, whether it has moved (past Windows' drag threshold, SM_CXDRAG: 2 pixels; less is a click).
-  const drag = useRef<{ mx: number; my: number; dx: number; dy: number; moved: boolean } | null>(null);
+  const drag = useRef<{
+    mx: number;
+    my: number;
+    dx: number;
+    dy: number;
+    moved: boolean;
+  } | null>(null);
   const dragged = useRef(false);
   const handlers = {
     onMouseDown: (e: PointerEvent) => {
@@ -158,7 +247,8 @@ function DesktopIcon({ id, title, icon, thumb, x, y, selected, focused, on }: Ic
       dragged.current = false;
       on.press(id, e);
       if (e.button === 2) on.context(id, e.x, e.y);
-      if (e.button === 0) drag.current = { mx: e.x, my: e.y, dx: 0, dy: 0, moved: false };
+      if (e.button === 0)
+        drag.current = { mx: e.x, my: e.y, dx: 0, dy: 0, moved: false };
     },
     onMouseMove: (e: PointerEvent) => {
       const d = drag.current;
@@ -187,22 +277,59 @@ function DesktopIcon({ id, title, icon, thumb, x, y, selected, focused, on }: Ic
     if (b === null) on.boxes.delete(id);
     else on.boxes.set(id, b);
   };
-  const label = title.length > 12 && title.includes(" ") ? title.split(" ")[0] : title;
+  const label =
+    title.length > 12 && title.includes(" ") ? title.split(" ")[0] : title;
   const picture =
     thumb === undefined ? null : (
-      <View testID={`icon-${id}-image`} style={{ width: 32, height: 32, flexShrink: 0, alignItems: "center", justifyContent: "center" }}>
-        <View image={thumb} style={{ width: thumb.width, height: thumb.height }} />
+      <View
+        testID={`icon-${id}-image`}
+        style={{
+          width: 32,
+          height: 32,
+          flexShrink: 0,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <View
+          image={thumb}
+          style={{ width: thumb.width, height: thumb.height }}
+        />
       </View>
     );
   if (theme.look === "classic")
     return (
-      <View testID={`icon-${id}`} ref={ref} style={{ position: "absolute", left: x, top: y, width: 86, paddingY: 4, gap: 4, alignItems: "center" }} {...handlers}>
+      <View
+        testID={`icon-${id}`}
+        ref={ref}
+        style={{
+          position: "absolute",
+          left: x,
+          top: y,
+          width: 86,
+          paddingY: 4,
+          gap: 4,
+          alignItems: "center",
+        }}
+        {...handlers}
+      >
         {picture ?? (
           <View testID={`icon-${id}-image`}>
-            <AppIcon icon={icon} size={32} select={selected ? 0x000080 : undefined} />
+            <AppIcon
+              icon={icon}
+              size={32}
+              select={selected ? 0x000080 : undefined}
+            />
           </View>
         )}
-        <View testID={`icon-${id}-label`} style={{ paddingX: 2, paddingY: 1, backgroundColor: selected ? 0x000080 : undefined }}>
+        <View
+          testID={`icon-${id}-label`}
+          style={{
+            paddingX: 2,
+            paddingY: 1,
+            backgroundColor: selected ? 0x000080 : undefined,
+          }}
+        >
           <Text style={{ fontSize: 12, color: 0xffffff }}>{label}</Text>
           {focused ? <DottedFrame /> : null}
         </View>
@@ -221,7 +348,9 @@ function DesktopIcon({ id, title, icon, thumb, x, y, selected, focused, on }: Ic
         gap: 6,
         alignItems: "center",
         borderRadius: 8,
-        backgroundColor: selected ? mix(theme.accent, C.crust, 0.65) : undefined,
+        backgroundColor: selected
+          ? mix(theme.accent, C.crust, 0.65)
+          : undefined,
       }}
       {...handlers}
     >
@@ -238,7 +367,8 @@ function DesktopIcon({ id, title, icon, thumb, x, y, selected, focused, on }: Ic
 }
 
 /** Whether rectangles `a` and `b` overlap. */
-const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const overlaps = (a: Rect, b: Rect) =>
+  a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 /**
  * The desktop under its icons: a press there starts a rubber band (a dotted
@@ -249,16 +379,53 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
  * the selection changes. The icons (`children`) go between the two, so the
  * rectangle is drawn over them.
  */
-function RubberBand({ ids, selected, setSelected, onContext, children }: { ids: string[]; selected: Set<string>; setSelected: (s: Set<string>) => void; onContext: (x: number, y: number) => void; children: ReactNode }) {
-  const [band, setBand] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  const start = useRef<{ before: Set<string>; ctrl: boolean; shown: string }>({ before: new Set(), ctrl: false, shown: "" });
+function RubberBand({
+  ids,
+  selected,
+  setSelected,
+  onContext,
+  children,
+}: {
+  ids: string[];
+  selected: Set<string>;
+  setSelected: (s: Set<string>) => void;
+  onContext: (x: number, y: number) => void;
+  children: ReactNode;
+}) {
+  const [band, setBand] = useState<{
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  } | null>(null);
+  const start = useRef<{ before: Set<string>; ctrl: boolean; shown: string }>({
+    before: new Set(),
+    ctrl: false,
+    shown: "",
+  });
   const surface = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const rectOf = (b: { x0: number; y0: number; x1: number; y1: number }): Rect => ({ x: Math.min(b.x0, b.x1), y: Math.min(b.y0, b.y1), w: Math.abs(b.x1 - b.x0) + 1, h: Math.abs(b.y1 - b.y0) + 1 });
+  const rectOf = (b: {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+  }): Rect => ({
+    x: Math.min(b.x0, b.x1),
+    y: Math.min(b.y0, b.y1),
+    w: Math.abs(b.x1 - b.x0) + 1,
+    h: Math.abs(b.y1 - b.y0) + 1,
+  });
   const pick = (r: Rect) => {
     const { before, ctrl } = start.current;
     const next = new Set(ctrl ? before : []);
     for (const id of ids) {
-      if (![findByTestId(`icon-${id}-image`), findByTestId(`icon-${id}-label`)].some((b) => b !== null && overlaps(r, b))) continue;
+      if (
+        ![
+          findByTestId(`icon-${id}-image`),
+          findByTestId(`icon-${id}-label`),
+        ].some((b) => b !== null && overlaps(r, b))
+      )
+        continue;
       if (ctrl && before.has(id)) next.delete(id);
       else next.add(id);
     }
@@ -282,7 +449,11 @@ function RubberBand({ ids, selected, setSelected, onContext, children }: { ids: 
           }
           if (e.button !== 0) return;
           surface.current = { x: e.rect.x, y: e.rect.y };
-          start.current = { before: new Set(selected), ctrl: e.ctrlKey, shown: [...selected].sort().join("\n") };
+          start.current = {
+            before: new Set(selected),
+            ctrl: e.ctrlKey,
+            shown: [...selected].sort().join("\n"),
+          };
           if (!e.ctrlKey && selected.size !== 0) {
             start.current.shown = "";
             setSelected(new Set());
@@ -299,7 +470,16 @@ function RubberBand({ ids, selected, setSelected, onContext, children }: { ids: 
       />
       {children}
       {r !== null ? (
-        <View testID="desktop-band" style={{ position: "absolute", left: r.x - surface.current.x, top: r.y - surface.current.y, width: r.w, height: r.h }}>
+        <View
+          testID="desktop-band"
+          style={{
+            position: "absolute",
+            left: r.x - surface.current.x,
+            top: r.y - surface.current.y,
+            width: r.w,
+            height: r.h,
+          }}
+        >
           <DottedFrame />
         </View>
       ) : null}
@@ -312,16 +492,69 @@ function SnapPreview() {
   const at = useSnap((s) => s.at);
   const { theme } = useTheme();
   if (at === null) return null;
-  const box = { position: "absolute", left: at.x, top: at.y, width: at.w, height: at.h } as const;
+  const box = {
+    position: "absolute",
+    left: at.x,
+    top: at.y,
+    width: at.w,
+    height: at.h,
+  } as const;
   if (theme.look !== "classic")
-    return <View testID="snap-preview" style={{ ...box, backgroundColor: theme.accent, backgroundAlpha: 70, borderWidth: 2, borderColor: theme.accent }} />;
+    return (
+      <View
+        testID="snap-preview"
+        style={{
+          ...box,
+          backgroundColor: theme.accent,
+          backgroundAlpha: 70,
+          borderWidth: 2,
+          borderColor: theme.accent,
+        }}
+      />
+    );
   // (As Windows 95 shows a window that's moved by its outline.)
   return (
     <View testID="snap-preview" style={box}>
-      <View style={{ position: "absolute", left: 0, top: 0, right: 0, height: 4, invertDots: true }} />
-      <View style={{ position: "absolute", left: 0, bottom: 0, right: 0, height: 4, invertDots: true }} />
-      <View style={{ position: "absolute", left: 0, top: 4, bottom: 4, width: 4, invertDots: true }} />
-      <View style={{ position: "absolute", right: 0, top: 4, bottom: 4, width: 4, invertDots: true }} />
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          right: 0,
+          height: 4,
+          invertDots: true,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          bottom: 0,
+          right: 0,
+          height: 4,
+          invertDots: true,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 4,
+          bottom: 4,
+          width: 4,
+          invertDots: true,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          right: 0,
+          top: 4,
+          bottom: 4,
+          width: 4,
+          invertDots: true,
+        }}
+      />
     </View>
   );
 }
@@ -340,7 +573,17 @@ function Clock({ children }: { children?: ReactNode }) {
   }, []);
   if (classic)
     return (
-      <View style={{ height: 22, paddingLeft: 4, paddingRight: 10, flexDirection: "row", alignItems: "center", gap: 6, bevel: "status" }}>
+      <View
+        style={{
+          height: 22,
+          paddingLeft: 4,
+          paddingRight: 10,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          bevel: "status",
+        }}
+      >
         {children}
         <Text style={{ fontSize: 12 }}>{formatTime(now, false, h24)}</Text>
       </View>
@@ -349,64 +592,132 @@ function Clock({ children }: { children?: ReactNode }) {
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
       {children}
       <View style={{ alignItems: "end", paddingX: 10 }}>
-        <Text style={{ fontWeight: "bold", fontSize: 14 }}>{formatTime(now, true, h24)}</Text>
-        <Text style={{ fontSize: 11, color: C.subtext }}>{formatDate(now)}</Text>
+        <Text style={{ fontWeight: "bold", fontSize: 14 }}>
+          {formatTime(now, true, h24)}
+        </Text>
+        <Text style={{ fontSize: 11, color: C.subtext }}>
+          {formatDate(now)}
+        </Text>
       </View>
     </View>
   );
 }
 
-type TaskbarProps = { state: WMState; menuOpen: boolean; toggleMenu: () => void; wm: WM; tray: string | null; setTray: (id: string | null) => void };
+type TaskbarProps = {
+  state: WMState;
+  menuOpen: boolean;
+  toggleMenu: () => void;
+  wm: WM;
+  tray: string | null;
+  setTray: (id: string | null) => void;
+};
 
 // Window buttons shrink as windows open (to 48 px), so the clock stays on
 // screen; their titles get cut short to fit.
 
-function ClassicTaskbar({ state, menuOpen, toggleMenu, wm, tray, setTray }: TaskbarProps) {
+function ClassicTaskbar({
+  state,
+  menuOpen,
+  toggleMenu,
+  wm,
+  tray,
+  setTray,
+}: TaskbarProps) {
   const C = useColors();
   return (
-    <View style={{ height: CLASSIC_TASKBAR_H, backgroundColor: C.base, bevel: "thin" }}>
-      <View style={{ flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 4, paddingX: 2 }}>
+    <View
+      style={{
+        height: CLASSIC_TASKBAR_H,
+        backgroundColor: C.base,
+        bevel: "thin",
+      }}
+    >
+      <View
+        style={{
+          flexGrow: 1,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 4,
+          paddingX: 2,
+        }}
+      >
         <View
           testID="start"
-          style={{ height: 22, flexDirection: "row", alignItems: "center", gap: 4, paddingX: 5, backgroundColor: C.base, bevel: menuOpen ? "pressed" : "raised" }}
+          style={{
+            height: 22,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingX: 5,
+            backgroundColor: C.base,
+            bevel: menuOpen ? "pressed" : "raised",
+          }}
           onMouseDown={(e) => {
             e.stopPropagation();
             toggleMenu();
           }}
         >
-          <View style={{ width: 16, height: 14, backgroundColor: 0xf0db4f, borderWidth: 1, borderColor: 0x000000, alignItems: "end", justifyContent: "end" }}>
-            <Text style={{ fontSize: 8, fontWeight: "bold", color: 0x000000, fontFamily: "monospace" }}>js</Text>
+          <View
+            style={{
+              width: 16,
+              height: 14,
+              backgroundColor: 0xf0db4f,
+              borderWidth: 1,
+              borderColor: 0x000000,
+              alignItems: "end",
+              justifyContent: "end",
+            }}
+          >
+            <Text
+              style={{
+                fontSize: 8,
+                fontWeight: "bold",
+                color: 0x000000,
+                fontFamily: "monospace",
+              }}
+            >
+              js
+            </Text>
           </View>
           <Text style={{ fontWeight: "bold", fontSize: 13 }}>Start</Text>
         </View>
         <View style={{ width: 2, height: 22, bevel: "status" }} />
-        {state.wins.filter((w) => w.owner === null).map((w) => {
-          const active = groupFocused(state, w.id);
-          return (
-            <View
-              key={w.id}
-              testID={`task-${w.app}`}
-              style={{
-                height: 22,
-                width: 160,
-                flexShrink: 1,
-                minWidth: 48,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 4,
-                paddingX: 4,
-                backgroundColor: active ? 0xe0e0e0 : C.base,
-                bevel: active ? "pressed" : "raised",
-              }}
-              onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
-            >
-              <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
-              <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: active ? "bold" : "normal", flexShrink: 1 }}>
-                {w.title}
-              </Text>
-            </View>
-          );
-        })}
+        {state.wins
+          .filter((w) => w.owner === null)
+          .map((w) => {
+            const active = groupFocused(state, w.id);
+            return (
+              <View
+                key={w.id}
+                testID={`task-${w.app}`}
+                style={{
+                  height: 22,
+                  width: 160,
+                  flexShrink: 1,
+                  minWidth: 48,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  paddingX: 4,
+                  backgroundColor: active ? 0xe0e0e0 : C.base,
+                  bevel: active ? "pressed" : "raised",
+                }}
+                onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
+              >
+                <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: 12,
+                    fontWeight: active ? "bold" : "normal",
+                    flexShrink: 1,
+                  }}
+                >
+                  {w.title}
+                </Text>
+              </View>
+            );
+          })}
         <View style={{ flexGrow: 1 }} />
         <Clock>
           <Tray open={tray} setOpen={setTray} wm={wm} />
@@ -445,24 +756,36 @@ function Taskbar(props: TaskbarProps) {
         <Text style={{ fontWeight: "bold" }}>◆ TypeScriptOS</Text>
       </Button>
       <View style={{ width: 4 }} />
-      {state.wins.filter((w) => w.owner === null).map((w) => {
-        const active = groupFocused(state, w.id);
-        return (
-          <Button
-            key={w.id}
-            testID={`task-${w.app}`}
-            onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
-            color={active ? C.surface1 : C.surface0}
-            textColor={w.minimized ? C.overlay1 : C.text}
-            style={{ height: 34, flexDirection: "row", gap: 8, paddingX: 10, borderRadius: 8, width: 168, flexShrink: 1, minWidth: 48, justifyContent: "start" }}
-          >
-            <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
-            <Text numberOfLines={1} style={{ fontSize: 14, flexShrink: 1 }}>
-              {w.title}
-            </Text>
-          </Button>
-        );
-      })}
+      {state.wins
+        .filter((w) => w.owner === null)
+        .map((w) => {
+          const active = groupFocused(state, w.id);
+          return (
+            <Button
+              key={w.id}
+              testID={`task-${w.app}`}
+              onClick={() => (active ? wm.minimize(w.id) : wm.focus(w.id))}
+              color={active ? C.surface1 : C.surface0}
+              textColor={w.minimized ? C.overlay1 : C.text}
+              style={{
+                height: 34,
+                flexDirection: "row",
+                gap: 8,
+                paddingX: 10,
+                borderRadius: 8,
+                width: 168,
+                flexShrink: 1,
+                minWidth: 48,
+                justifyContent: "start",
+              }}
+            >
+              <AppIcon icon={w.icon ?? app(w.app).icon} size={16} />
+              <Text numberOfLines={1} style={{ fontSize: 14, flexShrink: 1 }}>
+                {w.title}
+              </Text>
+            </Button>
+          );
+        })}
       <View style={{ flexGrow: 1 }} />
       <Clock>
         <Tray open={tray} setOpen={setTray} wm={wm} />
@@ -476,14 +799,37 @@ function Taskbar(props: TaskbarProps) {
 type MenuProps = { open: (id: string) => void; close: () => void; wm: WM };
 
 /** A row of a classic menu: highlighted under the pointer, an arrow if it opens a submenu. */
-function MenuItem({ testID, icon, label, submenu, onHover, onClick, size }: { testID: string; icon?: ReactNode; label: string; submenu?: boolean; onHover?: () => void; onClick?: () => void; size: number }) {
+function MenuItem({
+  testID,
+  icon,
+  label,
+  submenu,
+  onHover,
+  onClick,
+  size,
+}: {
+  testID: string;
+  icon?: ReactNode;
+  label: string;
+  submenu?: boolean;
+  onHover?: () => void;
+  onClick?: () => void;
+  size: number;
+}) {
   const [hover, setHover] = useState(false);
   const { theme } = useTheme();
   const fg = hover ? 0xffffff : 0x000000;
   return (
     <View
       testID={testID}
-      style={{ height: size, flexDirection: "row", alignItems: "center", gap: 8, paddingX: 4, backgroundColor: hover ? theme.accent : undefined }}
+      style={{
+        height: size,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingX: 4,
+        backgroundColor: hover ? theme.accent : undefined,
+      }}
       onMouseEnter={() => {
         setHover(true);
         if (onHover) onHover();
@@ -509,7 +855,8 @@ const Separator = () => (
 /** In columns of at most `rows`. */
 function columns<T>(items: T[], rows: number): T[][] {
   const out: T[][] = [];
-  for (let i = 0; i < items.length; i += rows) out.push(items.slice(i, i + rows));
+  for (let i = 0; i < items.length; i += rows)
+    out.push(items.slice(i, i + rows));
   return out;
 }
 
@@ -539,41 +886,115 @@ function ClassicStartMenu({ open, close, wm }: MenuProps) {
   // different item, close the submenu, drop back, and so on. The submenu
   // starts level with Programs, or ends level with the menu's foot when it is
   // taller, as far up as it has to go.
-  const lists = columns(MENU_APPS(), Math.max(8, Math.floor((wm.state().area.h + 2 - 2 * 3) / 26)));
+  const lists = columns(
+    MENU_APPS(),
+    Math.max(8, Math.floor((wm.state().area.h + 2 - 2 * 3) / 26)),
+  );
   const listH = lists[0].length * 26 + 2 * 3;
   return (
     <View
       testID="start-menu"
-      style={{ position: "absolute", left: 2, bottom: CLASSIC_TASKBAR_H - 2, flexDirection: "row", alignItems: "end" }}
+      style={{
+        position: "absolute",
+        left: 2,
+        bottom: CLASSIC_TASKBAR_H - 2,
+        flexDirection: "row",
+        alignItems: "end",
+      }}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <View style={{ width: 200, height: menuH, backgroundColor: C.base, bevel: "window", padding: 1, flexDirection: "row" }}>
-        <View style={{ width: 24, backgroundGradient: [mix(theme.accent, 0xffffff, 0.15), 0x000000], alignItems: "center", justifyContent: "end", paddingY: 6, gap: 0 }}>
+      <View
+        style={{
+          width: 200,
+          height: menuH,
+          backgroundColor: C.base,
+          bevel: "window",
+          padding: 1,
+          flexDirection: "row",
+        }}
+      >
+        <View
+          style={{
+            width: 24,
+            backgroundGradient: [mix(theme.accent, 0xffffff, 0.15), 0x000000],
+            alignItems: "center",
+            justifyContent: "end",
+            paddingY: 6,
+            gap: 0,
+          }}
+        >
           {"TypeScriptOS".split("").map((ch, i) => (
-            <Text key={i} style={{ color: 0xffffff, fontWeight: "bold", fontSize: 15 }}>
+            <Text
+              key={i}
+              style={{ color: 0xffffff, fontWeight: "bold", fontSize: 15 }}
+            >
               {ch}
             </Text>
           ))}
         </View>
         <View style={{ flexGrow: 1 }}>
-          <MenuItem testID="menu-programs" size={item} label="Programs" submenu icon={<AppIcon icon="programs" size={32} />} onHover={() => setPrograms(true)} onClick={() => setPrograms(true)} />
+          <MenuItem
+            testID="menu-programs"
+            size={item}
+            label="Programs"
+            submenu
+            icon={<AppIcon icon="programs" size={32} />}
+            onHover={() => setPrograms(true)}
+            onClick={() => setPrograms(true)}
+          />
           {top.map((t) => (
-            <MenuItem key={t.id} testID={`menu-${t.id}`} size={item} label={t.label} icon={<AppIcon icon={app(t.id).icon} size={32} />} onHover={() => setPrograms(false)} onClick={launch(t.id)} />
+            <MenuItem
+              key={t.id}
+              testID={`menu-${t.id}`}
+              size={item}
+              label={t.label}
+              icon={<AppIcon icon={app(t.id).icon} size={32} />}
+              onHover={() => setPrograms(false)}
+              onClick={launch(t.id)}
+            />
           ))}
           <Separator />
-          <MenuItem testID="menu-logoff" size={item} label={`Log Off ${user?.name ?? ""}...`} icon={<AppIcon icon={KEYS} size={32} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown("logoff")} />
-          <MenuItem testID="menu-shutdown" size={item} label="Shut Down..." icon={<AppIcon icon="shutdown" size={32} />} onHover={() => setPrograms(false)} onClick={() => wm.shutdown()} />
+          <MenuItem
+            testID="menu-logoff"
+            size={item}
+            label={`Log Off ${user?.name ?? ""}...`}
+            icon={<AppIcon icon={KEYS} size={32} />}
+            onHover={() => setPrograms(false)}
+            onClick={() => wm.shutdown("logoff")}
+          />
+          <MenuItem
+            testID="menu-shutdown"
+            size={item}
+            label="Shut Down..."
+            icon={<AppIcon icon="shutdown" size={32} />}
+            onHover={() => setPrograms(false)}
+            onClick={() => wm.shutdown()}
+          />
         </View>
       </View>
       {programs ? (
         <View
           testID="menu-programs-list"
-          style={{ width: lists.length * 206 + 4, alignSelf: listH > menuH ? "end" : "start", backgroundColor: C.base, bevel: "window", padding: 1, flexDirection: "row" }}
+          style={{
+            width: lists.length * 206 + 4,
+            alignSelf: listH > menuH ? "end" : "start",
+            backgroundColor: C.base,
+            bevel: "window",
+            padding: 1,
+            flexDirection: "row",
+          }}
         >
           {lists.map((apps, i) => (
             <View key={i} style={{ flexGrow: 1 }}>
               {apps.map((a) => (
-                <MenuItem key={a.id} testID={`menu-${a.id}`} size={26} label={a.title} icon={<AppIcon icon={a.icon} size={16} />} onClick={launch(a.id)} />
+                <MenuItem
+                  key={a.id}
+                  testID={`menu-${a.id}`}
+                  size={26}
+                  label={a.title}
+                  icon={<AppIcon icon={a.icon} size={16} />}
+                  onClick={launch(a.id)}
+                />
               ))}
             </View>
           ))}
@@ -591,7 +1012,10 @@ function StartMenu(props: MenuProps) {
   const user = useSession((s) => s.user);
   const host = useHostname((s) => s.name);
   // (An app takes 46 pixels with the gap; the header and Shut down about 120.)
-  const lists = columns(MENU_APPS(), Math.max(6, Math.floor((wm.state().area.h - 120) / 46)));
+  const lists = columns(
+    MENU_APPS(),
+    Math.max(6, Math.floor((wm.state().area.h - 120) / 46)),
+  );
   return (
     <View
       testID="start-menu"
@@ -610,13 +1034,33 @@ function StartMenu(props: MenuProps) {
       }}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <View style={{ flexDirection: "row", gap: 10, alignItems: "center", padding: 8 }}>
-        <View style={{ width: 36, height: 36, borderRadius: 18, backgroundGradient: [theme.accent, C.mauve], alignItems: "center", justifyContent: "center" }}>
-          <Text style={{ color: C.crust, fontWeight: "bold" }}>{user?.name[0]?.toUpperCase() ?? ""}</Text>
+      <View
+        style={{
+          flexDirection: "row",
+          gap: 10,
+          alignItems: "center",
+          padding: 8,
+        }}
+      >
+        <View
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 18,
+            backgroundGradient: [theme.accent, C.mauve],
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Text style={{ color: C.crust, fontWeight: "bold" }}>
+            {user?.name[0]?.toUpperCase() ?? ""}
+          </Text>
         </View>
         <View>
           <Text style={{ fontWeight: "bold" }}>{user?.name ?? ""}</Text>
-          <Text style={{ fontSize: 12, color: C.subtext }}>{host}, React 19 desktop</Text>
+          <Text style={{ fontSize: 12, color: C.subtext }}>
+            {host}, React 19 desktop
+          </Text>
         </View>
       </View>
       <View style={{ height: 1, backgroundColor: C.surface0 }} />
@@ -632,12 +1076,21 @@ function StartMenu(props: MenuProps) {
                   close();
                 }}
                 hoverColor={C.surface0}
-                style={{ flexDirection: "row", justifyContent: "start", gap: 12, paddingY: 6, paddingX: 8 }}
+                style={{
+                  flexDirection: "row",
+                  justifyContent: "start",
+                  gap: 12,
+                  paddingY: 6,
+                  paddingX: 8,
+                }}
               >
                 <AppIcon icon={a.icon} size={32} />
                 <View style={{ flexShrink: 1 }}>
                   <Text numberOfLines={1}>{a.title}</Text>
-                  <Text numberOfLines={1} style={{ fontSize: 12, color: C.subtext }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ fontSize: 12, color: C.subtext }}
+                  >
                     {a.blurb}
                   </Text>
                 </View>
@@ -648,10 +1101,30 @@ function StartMenu(props: MenuProps) {
       </View>
       <View style={{ height: 1, backgroundColor: C.surface0 }} />
       <View style={{ flexDirection: "row" }}>
-        <Button testID="menu-logoff" onClick={() => wm.shutdown("logoff")} hoverColor={C.surface0} style={{ flexGrow: 1, justifyContent: "start", paddingY: 8, paddingX: 8 }}>
+        <Button
+          testID="menu-logoff"
+          onClick={() => wm.shutdown("logoff")}
+          hoverColor={C.surface0}
+          style={{
+            flexGrow: 1,
+            justifyContent: "start",
+            paddingY: 8,
+            paddingX: 8,
+          }}
+        >
           <Text>Log off</Text>
         </Button>
-        <Button testID="menu-shutdown" onClick={() => wm.shutdown()} hoverColor={mix(C.red, C.base, 0.6)} style={{ flexGrow: 1, justifyContent: "start", paddingY: 8, paddingX: 8 }}>
+        <Button
+          testID="menu-shutdown"
+          onClick={() => wm.shutdown()}
+          hoverColor={mix(C.red, C.base, 0.6)}
+          style={{
+            flexGrow: 1,
+            justifyContent: "start",
+            paddingY: 8,
+            paddingX: 8,
+          }}
+        >
           <Text style={{ color: C.red }}>Shut down</Text>
         </Button>
       </View>
@@ -663,7 +1136,14 @@ function StartMenu(props: MenuProps) {
 function openDeskFile(wm: WM, { name, path, entry }: DeskFile): void {
   log("shell", `opens ${path}`);
   const run = () => {
-    if (hasUserland()) wm.open("bash", runArg({ argv: [path, path], cwd: path.slice(0, path.lastIndexOf("/")) }));
+    if (hasUserland())
+      wm.open(
+        "bash",
+        runArg({
+          argv: [path, path],
+          cwd: path.slice(0, path.lastIndexOf("/")),
+        }),
+      );
   };
   switch (kindOf(entry)) {
     case "folder":
@@ -699,7 +1179,11 @@ async function openDrive(wm: WM, d: Device): Promise<void> {
     log("shell", `opens ${place}`);
     wm.open("files", place);
   } catch (e) {
-    showError(wm, driveTitle(d), `${driveTitle(d)} can't be opened.\n${e instanceof Error ? e.message : String(e)}`);
+    showError(
+      wm,
+      driveTitle(d),
+      `${driveTitle(d)} can't be opened.\n${e instanceof Error ? e.message : String(e)}`,
+    );
   }
 }
 async function closeDrive(wm: WM, d: Device): Promise<void> {
@@ -707,7 +1191,11 @@ async function closeDrive(wm: WM, d: Device): Promise<void> {
     await unmountDrive(d);
     log("shell", `${d.name} unmounted`);
   } catch (e) {
-    showError(wm, driveTitle(d), `${driveTitle(d)} can't be unmounted.\n${e instanceof Error ? e.message : String(e)}`);
+    showError(
+      wm,
+      driveTitle(d),
+      `${driveTitle(d)} can't be unmounted.\n${e instanceof Error ? e.message : String(e)}`,
+    );
   }
 }
 const driveTitle = (d: Device): string => d.label || d.name;
@@ -739,19 +1227,40 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const classic = theme.look === "classic";
   // Before the frame that paints the new look.
   useLayoutEffect(() => setSquareCorners(classic), [classic]);
-  const [state, dispatch] = useReducer(wmReducer, { wins: [], focus: null, nextId: 1, area: { w: width, h: height }, flash: null });
+  const [state, dispatch] = useReducer(wmReducer, {
+    wins: [],
+    focus: null,
+    nextId: 1,
+    area: { w: width, h: height },
+    flash: null,
+  });
   // A window that has the whole screen, while it's in front.
-  const whole = state.wins.some((w) => w.fullscreen === true && state.focus !== null && rootOf(state.wins, state.focus)?.id === w.id && !w.minimized);
+  const whole = state.wins.some(
+    (w) =>
+      w.fullscreen === true &&
+      state.focus !== null &&
+      rootOf(state.wins, state.focus)?.id === w.id &&
+      !w.minimized,
+  );
   const area = { w: width, h: height - (whole ? 0 : taskbarHeight(classic)) };
   // The taskbar's height changes with the look.
-  useLayoutEffect(() => dispatch({ type: "area", w: area.w, h: area.h }), [area.w, area.h]);
+  useLayoutEffect(
+    () => dispatch({ type: "area", w: area.w, h: area.h }),
+    [area.w, area.h],
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   /** The desktop's right-click menu: where it is, and the item whose submenu is open. */
-  const [deskMenu, setDeskMenu] = useState<{ x: number; y: number } | null>(null);
+  const [deskMenu, setDeskMenu] = useState<{ x: number; y: number } | null>(
+    null,
+  );
   const [deskSub, setDeskSub] = useState(-1);
   /** A drive's: whose, and where. */
   /** An icon's right-click menu: whose, and where. */
-  const [iconMenu, setIconMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [iconMenu, setIconMenu] = useState<{
+    id: string;
+    x: number;
+    y: number;
+  } | null>(null);
   const binFull = useBinFull();
   const [deskW, setDeskW] = useState(0);
   const [tray, setTray] = useState<string | null>(null);
@@ -782,9 +1291,13 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   // Display Properties picks the one idling starts and when (never in the scripted session: saverAfter).
   const saverKind = useSystem((st) => st.saver);
   const saverMinutes = useSystem((st) => st.saverMinutes);
-  const idleAfter = saverAfter === undefined || saverKind === "none" ? undefined : saverMinutes * 60000;
+  const idleAfter =
+    saverAfter === undefined || saverKind === "none"
+      ? undefined
+      : saverMinutes * 60000;
   useEffect(() => {
-    if (idleAfter === undefined || saver !== false || saverKind === "none") return;
+    if (idleAfter === undefined || saver !== false || saverKind === "none")
+      return;
     const t = setInterval(() => {
       if (performance.now() - lastInput() >= idleAfter) {
         log("shell", "screen saver (idle)");
@@ -801,11 +1314,15 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   // The desktop's pattern, tiled under the wallpaper's picture.
   const patternTile = useMemo(() => {
     const p = theme.wallpaper.pattern;
-    return p === undefined ? null : patternSurface(p.bits, theme.wallpaper.colors[0]);
+    return p === undefined
+      ? null
+      : patternSurface(p.bits, theme.wallpaper.colors[0]);
   }, [theme.wallpaper.pattern, theme.wallpaper.colors[0]]);
 
   /** WM.placeIcon, as this render's grid has it. */
-  const placeIconRef = useRef<(name: string, x: number, y: number) => void>(() => {});
+  const placeIconRef = useRef<(name: string, x: number, y: number) => void>(
+    () => {},
+  );
   const wm = useMemo((): WM => {
     let current = state;
     const send = (a: WMAction) => {
@@ -818,23 +1335,59 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         const a = app(id);
         if (a.start !== undefined) return a.start();
         if (currentUser() === null) return;
-        send({ type: "open", app: id, title: a.title, w: a.size[0], h: a.size[1], single: a.single, arg });
+        send({
+          type: "open",
+          app: id,
+          title: a.title,
+          w: a.size[0],
+          h: a.size[1],
+          single: a.single,
+          arg,
+        });
       },
-      openSized: (id, arg, title, w, h, lk) => send({ type: "open", app: id, title, ...frameOf(look.current, { kind: "normal", ...lk }, w, h), single: false, arg, look: lk }),
+      openSized: (id, arg, title, w, h, lk) =>
+        send({
+          type: "open",
+          app: id,
+          title,
+          ...frameOf(look.current, { kind: "normal", ...lk }, w, h),
+          single: false,
+          arg,
+          look: lk,
+        }),
       close: (id) => send({ type: "close", id }),
       focus: (id) => send({ type: "focus", id }),
       move: (id, x, y) => send({ type: "move", id, x, y }),
       resize: (id, w, h) => send({ type: "resize", id, w, h }),
       fit: (id, w, h) => {
         const win = current.wins.find((x) => x.id === id);
-        if (win !== undefined) send({ type: "resize", id, ...frameOf(look.current, win, w, h), exact: true });
+        if (win !== undefined)
+          send({
+            type: "resize",
+            id,
+            ...frameOf(look.current, win, w, h),
+            exact: true,
+          });
       },
       minimize: (id) => send({ type: "minimize", id }),
       maximize: (id) => send({ type: "maximize", id }),
       arrange: (id, to, at) => send({ type: "arrange", id, to, at }),
       setTitle: (id, title) => send({ type: "title", id, title }),
       setLook: (id, lk) => send({ type: "look", id, look: lk }),
-      openOwned: (owner, kind, modal, key, title, x, y, w, h, lk) => send({ type: "open-owned", owner, kind, modal, key, title, x, y, w, h, look: lk }),
+      openOwned: (owner, kind, modal, key, title, x, y, w, h, lk) =>
+        send({
+          type: "open-owned",
+          owner,
+          kind,
+          modal,
+          key,
+          title,
+          x,
+          y,
+          w,
+          h,
+          look: lk,
+        }),
       blocked: (id) => {
         const b = blockerOf(current.wins, id);
         if (b === null) return;
@@ -856,17 +1409,43 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   (wm as WM & { sync(s: WMState): void }).sync(state);
   // Wayland clients' windows are windows here.
   useEffect(() => attachWayland(wm), []);
-  useEffect(() => desktopSize(width, height, area.w, area.h), [width, height, area.w, area.h]);
+  useEffect(
+    () => desktopSize(width, height, area.w, area.h),
+    [width, height, area.w, area.h],
+  );
 
   const themeState = useMemo(() => stateOf(theme, setTheme), [theme]);
 
   // The desktop's icons: apps, 3D Pipes, what's on the disks, files; laid out on this screen's grid.
-  type DeskIcon = { id: string; title: string; icon: IconName | Surface; thumb?: Surface; open: () => void };
+  type DeskIcon = {
+    id: string;
+    title: string;
+    icon: IconName | Surface;
+    thumb?: Surface;
+    open: () => void;
+  };
   const icons: DeskIcon[] = [
     ...SHOWN_APPS()
-      .filter((a) => a.id !== "bash-admin" && a.id !== "settings" && a.id !== "fonts" && a.id !== "imageview" && a.id !== "volume")
-      .map((a) => ({ id: a.id, title: a.title, icon: a.icon, open: () => wm.open(a.id) })),
-    { id: "recycle", title: "Recycle Bin", icon: binFull ? RECYCLE_FULL : RECYCLE_EMPTY, open: () => openBin() },
+      .filter(
+        (a) =>
+          a.id !== "bash-admin" &&
+          a.id !== "settings" &&
+          a.id !== "fonts" &&
+          a.id !== "imageview" &&
+          a.id !== "volume",
+      )
+      .map((a) => ({
+        id: a.id,
+        title: a.title,
+        icon: a.icon,
+        open: () => wm.open(a.id),
+      })),
+    {
+      id: "recycle",
+      title: "Recycle Bin",
+      icon: binFull ? RECYCLE_FULL : RECYCLE_EMPTY,
+      open: () => openBin(),
+    },
     {
       id: "pipes",
       title: "3D Pipes",
@@ -876,14 +1455,26 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         setSaver("pipes");
       },
     },
-    ...drives.map((d) => ({ id: `drive-${d.name}`, title: driveTitle(d), icon: driveArt(d), open: () => void openDrive(wm, d) })),
-    ...deskFiles.map((f) => ({ id: `file-${f.name}`, title: f.name, icon: artOf(f.entry), thumb: f.thumb, open: () => openDeskFile(wm, f) })),
+    ...drives.map((d) => ({
+      id: `drive-${d.name}`,
+      title: driveTitle(d),
+      icon: driveArt(d),
+      open: () => void openDrive(wm, d),
+    })),
+    ...deskFiles.map((f) => ({
+      id: `file-${f.name}`,
+      title: f.name,
+      icon: artOf(f.entry),
+      thumb: f.thumb,
+      open: () => openDeskFile(wm, f),
+    })),
   ];
   const ids = icons.map((i) => i.id);
   const grid = gridOf(classic);
   const cols = Math.max(1, Math.floor((area.w - grid.x0) / grid.w));
   const rows = Math.max(1, Math.floor((area.h - grid.y0) / grid.h));
-  const byPlace = (l: Layout) => [...ids].sort((a, b) => l[a].c - l[b].c || l[a].r - l[b].r);
+  const byPlace = (l: Layout) =>
+    [...ids].sort((a, b) => l[a].c - l[b].c || l[a].r - l[b].r);
   const placedNow = arrange(ids, savedIcons ?? {}, cols, rows);
   // Auto Arrange packs them, keeping their order.
   const layout = auto ? arrange(byPlace(placedNow), {}, cols, rows) : placedNow;
@@ -904,7 +1495,14 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     const [x, y] = [titleOf(a).toLowerCase(), titleOf(b).toLowerCase()];
     return x < y ? -1 : x > y ? 1 : 0;
   };
-  const typeRank = (id: string) => (id.startsWith("file-") ? 3 : id.startsWith("drive-") ? 2 : id === "pipes" ? 1 : 0);
+  const typeRank = (id: string) =>
+    id.startsWith("file-")
+      ? 3
+      : id.startsWith("drive-")
+        ? 2
+        : id === "pipes"
+          ? 1
+          : 0;
 
   // ---- The Recycle Bin, and what's done with the Desktop folder's files
 
@@ -912,12 +1510,18 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     const dir = binFiles();
     if (dir !== null) wm.open("files", dir);
   };
-  const fileOf = (id: string): DeskFile | undefined => (id.startsWith("file-") ? deskFiles.find((f) => `file-${f.name}` === id) : undefined);
+  const fileOf = (id: string): DeskFile | undefined =>
+    id.startsWith("file-")
+      ? deskFiles.find((f) => `file-${f.name}` === id)
+      : undefined;
   /** The files of these icons (the others aren't files). */
-  const filesOf = (ids: string[]): DeskFile[] => ids.flatMap((k) => fileOf(k) ?? []);
+  const filesOf = (ids: string[]): DeskFile[] =>
+    ids.flatMap((k) => fileOf(k) ?? []);
   /** The icons a menu or a drop is about: the selected ones, if `id` is one of them; else it alone. */
-  const meant = (id: string): string[] => (selected.has(id) ? ids.filter((k) => selected.has(k)) : [id]);
-  const fail = (title: string) => (e: unknown) => showError(wm, title, e instanceof Error ? e.message : String(e));
+  const meant = (id: string): string[] =>
+    selected.has(id) ? ids.filter((k) => selected.has(k)) : [id];
+  const fail = (title: string) => (e: unknown) =>
+    showError(wm, title, e instanceof Error ? e.message : String(e));
   /** Deletes these files: to the Recycle Bin, as Windows 95 asks, where they can go there; else for good, if that's what's wanted. */
   const deleteFiles = async (list: DeskFile[]): Promise<void> => {
     if (list.length === 0) return;
@@ -925,12 +1529,34 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     const title = many ? "Confirm Multiple File Delete" : "Confirm File Delete";
     const what = many ? `these ${list.length} items` : `'${list[0].name}'`;
     try {
-      if ((await Promise.all(list.map((f) => binnable(f.path)))).every((b) => b)) {
-        if ((await askQuestion(wm, title, `Are you sure you want to send ${what} to the Recycle Bin?`, ["&Yes", "&No"])) !== "&Yes") return;
+      if (
+        (await Promise.all(list.map((f) => binnable(f.path)))).every((b) => b)
+      ) {
+        if (
+          (await askQuestion(
+            wm,
+            title,
+            `Are you sure you want to send ${what} to the Recycle Bin?`,
+            ["&Yes", "&No"],
+          )) !== "&Yes"
+        )
+          return;
         for (const f of list) await recycle(f.path);
-        log("shell", `sent ${list.map((f) => f.path).join(", ")} to the Recycle Bin`);
+        log(
+          "shell",
+          `sent ${list.map((f) => f.path).join(", ")} to the Recycle Bin`,
+        );
       } else {
-        if ((await askQuestion(wm, title, `Are you sure you want to delete ${what}?\nWhat is deleted can't be brought back.`, ["&Yes", "&No"], "warning")) !== "&Yes") return;
+        if (
+          (await askQuestion(
+            wm,
+            title,
+            `Are you sure you want to delete ${what}?\nWhat is deleted can't be brought back.`,
+            ["&Yes", "&No"],
+            "warning",
+          )) !== "&Yes"
+        )
+          return;
         for (const f of list) await sessionFiles().remove(f.path);
         log("shell", `deleted ${list.map((f) => f.path).join(", ")}`);
       }
@@ -939,8 +1565,19 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     }
   };
   const emptyTheBin = async (): Promise<void> => {
-    if ((await askQuestion(wm, "Confirm Multiple File Delete", "Are you sure you want to delete everything in the Recycle Bin?", ["&Yes", "&No"])) !== "&Yes") return;
-    emptyBin().then(() => log("shell", "emptied the Recycle Bin"), fail("Recycle Bin"));
+    if (
+      (await askQuestion(
+        wm,
+        "Confirm Multiple File Delete",
+        "Are you sure you want to delete everything in the Recycle Bin?",
+        ["&Yes", "&No"],
+      )) !== "&Yes"
+    )
+      return;
+    emptyBin().then(
+      () => log("shell", "emptied the Recycle Bin"),
+      fail("Recycle Bin"),
+    );
   };
   /** Paste: what was cut or copied, moved or copied into the Desktop folder (beside what's there, under another name, if it's taken). */
   const pasteFiles = async (): Promise<void> => {
@@ -957,7 +1594,10 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         if (clip.cut) await files.move(p, target);
         else await files.copy(p, target);
       }
-      log("shell", `${clip.cut ? "moved" : "copied"} ${clip.paths.join(", ")} to ${to}`);
+      log(
+        "shell",
+        `${clip.cut ? "moved" : "copied"} ${clip.paths.join(", ")} to ${to}`,
+      );
     } catch (e) {
       fail("Paste")(e);
     }
@@ -968,7 +1608,8 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     const r = Math.floor((y - grid.y0) / grid.h);
     if (c < 0 || r < 0 || c >= cols || r >= rows) return;
     const id = `file-${name}`;
-    if (ids.some((k) => k !== id && layout[k].c === c && layout[k].r === r)) return;
+    if (ids.some((k) => k !== id && layout[k].c === c && layout[k].r === r))
+      return;
     persist({ ...savedIcons, ...layout, [id]: { c, r } }, auto);
   };
   /**
@@ -990,7 +1631,12 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     // Dropped on the Recycle Bin: the files among them are deleted (the rest stay where they were).
     const onto = { c: from.c + dc, r: from.r + dr };
     const binAt = layout.recycle;
-    if (binAt !== undefined && id !== "recycle" && onto.c === binAt.c && onto.r === binAt.r) {
+    if (
+      binAt !== undefined &&
+      id !== "recycle" &&
+      onto.c === binAt.c &&
+      onto.r === binAt.r
+    ) {
       void deleteFiles(filesOf(moving));
       return;
     }
@@ -1001,15 +1647,22 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       next[k] = { c: layout[k].c + dc, r: layout[k].r + dr };
       targets.add(key(next[k]));
     }
-    const vacated = moving.map((k) => layout[k]).filter((p) => !targets.has(key(p)));
-    for (const k of ids.filter((k) => !moving.includes(k) && targets.has(key(layout[k])))) {
+    const vacated = moving
+      .map((k) => layout[k])
+      .filter((p) => !targets.has(key(p)));
+    for (const k of ids.filter(
+      (k) => !moving.includes(k) && targets.has(key(layout[k])),
+    )) {
       const to = vacated.shift();
       // No cell left behind for it: arrange() gives it the first free one.
       if (to === undefined) delete next[k];
       else next[k] = to;
     }
     const placed = { ...savedIcons, ...arrange(ids, next, cols, rows) };
-    log("shell", `${moving.length === 1 ? `icon ${id}` : `${moving.length} icons`} moved ${dc} column${Math.abs(dc) === 1 ? "" : "s"}, ${dr} row${Math.abs(dr) === 1 ? "" : "s"}`);
+    log(
+      "shell",
+      `${moving.length === 1 ? `icon ${id}` : `${moving.length} icons`} moved ${dc} column${Math.abs(dc) === 1 ? "" : "s"}, ${dr} row${Math.abs(dr) === 1 ? "" : "s"}`,
+    );
     persist(placed, auto);
   };
   const iconEvents: IconEvents = {
@@ -1017,8 +1670,14 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     // unselected icon selects only it; on a selected one it waits for the release (it may start dragging them all).
     press: (id, e) => {
       setFocusIcon(id);
-      if (e.shiftKey && anchor.current !== null && ids.includes(anchor.current)) {
-        const [a, b] = [ids.indexOf(anchor.current), ids.indexOf(id)].sort((m, n) => m - n);
+      if (
+        e.shiftKey &&
+        anchor.current !== null &&
+        ids.includes(anchor.current)
+      ) {
+        const [a, b] = [ids.indexOf(anchor.current), ids.indexOf(id)].sort(
+          (m, n) => m - n,
+        );
         const next = new Set(e.ctrlKey ? selected : []);
         for (const k of ids.slice(a, b + 1)) next.add(k);
         setSelected(next);
@@ -1033,10 +1692,16 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       } else if (!selected.has(id)) setSelected(new Set([id]));
     },
     release: (id, e) => {
-      if (!e.ctrlKey && !e.shiftKey && (selected.size !== 1 || !selected.has(id))) setSelected(new Set([id]));
+      if (
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        (selected.size !== 1 || !selected.has(id))
+      )
+        setSelected(new Set([id]));
     },
     dragging: (id, dx, dy) => {
-      for (const [k, b] of iconBoxes) if (selected.has(id) ? selected.has(k) : k === id) nudge(b, dx, dy);
+      for (const [k, b] of iconBoxes)
+        if (selected.has(id) ? selected.has(k) : k === id) nudge(b, dx, dy);
     },
     drop: dropIcons,
     open: (id) => icons.find((i) => i.id === id)?.open(),
@@ -1051,14 +1716,25 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
 
   // Popups (menus) go when the focus leaves the window they're in: the app is asked to close them.
   useEffect(() => {
-    const focusRoot = state.focus === null ? undefined : rootOf(state.wins, state.focus);
-    for (const w of state.wins) if (w.kind === "popup" && rootOf(state.wins, w.id) !== focusRoot) dismissPopup(state.wins, w);
+    const focusRoot =
+      state.focus === null ? undefined : rootOf(state.wins, state.focus);
+    for (const w of state.wins)
+      if (w.kind === "popup" && rootOf(state.wins, w.id) !== focusRoot)
+        dismissPopup(state.wins, w);
   }, [state.focus]);
   // ...and on a press anywhere outside them (a press in a submenu keeps its menu: in any of an app's popups, its others stay).
   const pressed = (e: PointerEvent) => {
-    const popups = state.wins.filter((w) => w.kind === "popup" && isShown(state.wins, w));
-    const inside = popups.filter((w) => e.x >= w.x && e.y >= w.y && e.x < w.x + w.w && e.y < w.y + w.h).map((w) => rootOf(state.wins, w.id));
-    for (const w of popups) if (!inside.includes(rootOf(state.wins, w.id))) dismissPopup(state.wins, w);
+    const popups = state.wins.filter(
+      (w) => w.kind === "popup" && isShown(state.wins, w),
+    );
+    const inside = popups
+      .filter(
+        (w) => e.x >= w.x && e.y >= w.y && e.x < w.x + w.w && e.y < w.y + w.h,
+      )
+      .map((w) => rootOf(state.wins, w.id));
+    for (const w of popups)
+      if (!inside.includes(rootOf(state.wins, w.id)))
+        dismissPopup(state.wins, w);
   };
 
   // ---- The desktop's right-click menu (Windows 95's) ----
@@ -1068,15 +1744,47 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
       label: "Arrange &Icons",
       testID: "desk-arrange",
       submenu: [
-        { label: "by &Name", testID: "desk-by-name", onClick: () => arrangeBy("name", [...ids].sort(byTitle)) },
-        { label: "by &Type", testID: "desk-by-type", onClick: () => arrangeBy("type", [...ids].sort((a, b) => typeRank(a) - typeRank(b) || byTitle(a, b))) },
+        {
+          label: "by &Name",
+          testID: "desk-by-name",
+          onClick: () => arrangeBy("name", [...ids].sort(byTitle)),
+        },
+        {
+          label: "by &Type",
+          testID: "desk-by-type",
+          onClick: () =>
+            arrangeBy(
+              "type",
+              [...ids].sort(
+                (a, b) => typeRank(a) - typeRank(b) || byTitle(a, b),
+              ),
+            ),
+        },
         { separator: true, label: "" },
-        { label: "&Auto Arrange", testID: "desk-auto", checked: auto, onClick: () => persist(auto ? layout : arrange(byPlace(layout), {}, cols, rows), !auto) },
+        {
+          label: "&Auto Arrange",
+          testID: "desk-auto",
+          checked: auto,
+          onClick: () =>
+            persist(
+              auto ? layout : arrange(byPlace(layout), {}, cols, rows),
+              !auto,
+            ),
+        },
       ],
     },
-    { label: "Line &up Icons", testID: "desk-lineup", onClick: () => persist(layout, auto) },
+    {
+      label: "Line &up Icons",
+      testID: "desk-lineup",
+      onClick: () => persist(layout, auto),
+    },
     { separator: true, label: "" },
-    { label: "&Paste", testID: "desk-paste", disabled: fileClipboard.current === null, onClick: () => void pasteFiles() },
+    {
+      label: "&Paste",
+      testID: "desk-paste",
+      disabled: fileClipboard.current === null,
+      onClick: () => void pasteFiles(),
+    },
     { label: "Paste &Shortcut", disabled: true },
     { separator: true, label: "" },
     {
@@ -1086,11 +1794,19 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         { label: "&Folder", disabled: true },
         { label: "&Shortcut", disabled: true },
         { separator: true, label: "" },
-        { label: "&Text Document", testID: "desk-new-text", onClick: () => wm.open("notes") },
+        {
+          label: "&Text Document",
+          testID: "desk-new-text",
+          onClick: () => wm.open("notes"),
+        },
       ],
     },
     { separator: true, label: "" },
-    { label: "P&roperties", testID: "desk-properties", onClick: () => wm.open("display") },
+    {
+      label: "P&roperties",
+      testID: "desk-properties",
+      onClick: () => wm.open("display"),
+    },
   ];
   const deskH = itemTop(DESK_MENU, DESK_MENU.length) + 3;
   const deskPick = (it: DropItem) => {
@@ -1100,9 +1816,13 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
 
   // A drive's.
   const line: DropItem = { separator: true, label: "" };
-  const drive = iconMenu === null || !iconMenu.id.startsWith("drive-") ? undefined : drives.find((d) => `drive-${d.name}` === iconMenu.id);
+  const drive =
+    iconMenu === null || !iconMenu.id.startsWith("drive-")
+      ? undefined
+      : drives.find((d) => `drive-${d.name}` === iconMenu.id);
   const menuFile = iconMenu === null ? undefined : fileOf(iconMenu.id);
-  const menuIcon = iconMenu === null ? undefined : icons.find((i) => i.id === iconMenu.id);
+  const menuIcon =
+    iconMenu === null ? undefined : icons.find((i) => i.id === iconMenu.id);
   const DRIVE_MENU: DropItem[] =
     menuIcon === undefined
       ? []
@@ -1110,26 +1830,77 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
         ? [
             { label: "&Open", testID: "recycle-open", onClick: openBin },
             line,
-            { label: "Empty Recycle &Bin", testID: "recycle-empty", disabled: !binFull, onClick: () => void emptyTheBin() },
+            {
+              label: "Empty Recycle &Bin",
+              testID: "recycle-empty",
+              disabled: !binFull,
+              onClick: () => void emptyTheBin(),
+            },
           ]
         : menuFile !== undefined
           ? [
-              { label: "&Open", testID: "file-open", onClick: () => meant(menuIcon.id).forEach((k) => icons.find((i) => i.id === k)?.open()) },
+              {
+                label: "&Open",
+                testID: "file-open",
+                onClick: () =>
+                  meant(menuIcon.id).forEach((k) =>
+                    icons.find((i) => i.id === k)?.open(),
+                  ),
+              },
               line,
-              { label: "Cu&t", testID: "file-cut", onClick: () => (fileClipboard.current = { paths: filesOf(meant(menuIcon.id)).map((f) => f.path), cut: true }) },
-              { label: "&Copy", testID: "file-copy", onClick: () => (fileClipboard.current = { paths: filesOf(meant(menuIcon.id)).map((f) => f.path), cut: false }) },
+              {
+                label: "Cu&t",
+                testID: "file-cut",
+                onClick: () =>
+                  (fileClipboard.current = {
+                    paths: filesOf(meant(menuIcon.id)).map((f) => f.path),
+                    cut: true,
+                  }),
+              },
+              {
+                label: "&Copy",
+                testID: "file-copy",
+                onClick: () =>
+                  (fileClipboard.current = {
+                    paths: filesOf(meant(menuIcon.id)).map((f) => f.path),
+                    cut: false,
+                  }),
+              },
               line,
-              { label: "&Delete", testID: "file-delete", onClick: () => void deleteFiles(filesOf(meant(menuIcon.id))) },
+              {
+                label: "&Delete",
+                testID: "file-delete",
+                onClick: () => void deleteFiles(filesOf(meant(menuIcon.id))),
+              },
             ]
           : drive === undefined
             ? [{ label: "&Open", testID: "icon-open", onClick: menuIcon.open }]
             : [
-          { label: "&Open", testID: "drive-open", onClick: () => void openDrive(wm, drive) },
-          { separator: true, label: "" },
-          drive.mounted === null
-            ? { label: "&Mount", testID: "drive-mount", onClick: () => void mountDrive(drive).catch((e: unknown) => showError(wm, driveTitle(drive), `${driveTitle(drive)} can't be mounted.\n${e instanceof Error ? e.message : String(e)}`)) }
-            : { label: "Un&mount", testID: "drive-unmount", onClick: () => void closeDrive(wm, drive) },
-        ];
+                {
+                  label: "&Open",
+                  testID: "drive-open",
+                  onClick: () => void openDrive(wm, drive),
+                },
+                { separator: true, label: "" },
+                drive.mounted === null
+                  ? {
+                      label: "&Mount",
+                      testID: "drive-mount",
+                      onClick: () =>
+                        void mountDrive(drive).catch((e: unknown) =>
+                          showError(
+                            wm,
+                            driveTitle(drive),
+                            `${driveTitle(drive)} can't be mounted.\n${e instanceof Error ? e.message : String(e)}`,
+                          ),
+                        ),
+                    }
+                  : {
+                      label: "Un&mount",
+                      testID: "drive-unmount",
+                      onClick: () => void closeDrive(wm, drive),
+                    },
+              ];
   const driveH = itemTop(DRIVE_MENU, DRIVE_MENU.length) + 3;
 
   // A keyboard's volume keys: the master volume a step (a twentieth) up or down, or muted.
@@ -1137,7 +1908,19 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
     const m = defaultMixer();
     if (m === null) return;
     if (code === "AudioVolumeMute") m.setVolume(m.volume, !m.muted);
-    else m.setVolume(Math.max(0, Math.min(1, Math.round((m.volume + (code === "AudioVolumeUp" ? 0.05 : -0.05)) * 20) / 20)), false);
+    else
+      m.setVolume(
+        Math.max(
+          0,
+          Math.min(
+            1,
+            Math.round(
+              (m.volume + (code === "AudioVolumeUp" ? 0.05 : -0.05)) * 20,
+            ) / 20,
+          ),
+        ),
+        false,
+      );
   };
   /** Meta is held, and nothing was done with it yet. */
   const metaAlone = useRef(false);
@@ -1181,7 +1964,12 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
   const onKeyDown = (e: KeyEvent) => {
     // Shortcuts that work wherever the focus is (windows stop the keys they use).
     if (e.ctrlKey && e.code === "Space") setMenuOpen((o) => !o);
-    else if (e.code === "AudioVolumeUp" || e.code === "AudioVolumeDown" || e.code === "AudioVolumeMute") volumeKey(e.code);
+    else if (
+      e.code === "AudioVolumeUp" ||
+      e.code === "AudioVolumeDown" ||
+      e.code === "AudioVolumeMute"
+    )
+      volumeKey(e.code);
     else if (e.ctrlKey && e.shiftKey && e.code === "Escape") wm.open("taskmgr");
     else if (e.altKey && e.code === "F4" && state.focus !== null) {
       const w = state.wins.find((x) => x.id === state.focus);
@@ -1206,18 +1994,47 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
           onKeyUpCapture={onKeyUpCapture}
           onMouseDownCapture={pressed}
         >
-          <View testID="desktop" style={{ flexGrow: 1, backgroundGradient: theme.wallpaper.colors }}>
-            {patternTile !== null ? <View image={patternTile} imageTile style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} /> : null}
+          <View
+            testID="desktop"
+            style={{ flexGrow: 1, backgroundGradient: theme.wallpaper.colors }}
+          >
+            {patternTile !== null ? (
+              <View
+                image={patternTile}
+                imageTile
+                style={{
+                  position: "absolute",
+                  left: 0,
+                  top: 0,
+                  right: 0,
+                  bottom: 0,
+                }}
+              />
+            ) : null}
             {theme.wallpaper.image !== undefined ? (
               theme.wallpaper.tile ? (
-                <View image={theme.wallpaper.image} imageTile style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0 }} />
+                <View
+                  image={theme.wallpaper.image}
+                  imageTile
+                  style={{
+                    position: "absolute",
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                  }}
+                />
               ) : (
                 <View
                   image={theme.wallpaper.image}
                   style={{
                     position: "absolute",
-                    left: Math.floor((area.w - theme.wallpaper.image.width) / 2),
-                    top: Math.floor((area.h - theme.wallpaper.image.height) / 2),
+                    left: Math.floor(
+                      (area.w - theme.wallpaper.image.width) / 2,
+                    ),
+                    top: Math.floor(
+                      (area.h - theme.wallpaper.image.height) / 2,
+                    ),
                     width: theme.wallpaper.image.width,
                     height: theme.wallpaper.image.height,
                   }}
@@ -1225,9 +2042,30 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
               )
             ) : null}
             {classic ? null : (
-              <View style={{ position: "absolute", right: 36, bottom: 24, alignItems: "end" }}>
-                <Text style={{ fontSize: 44, fontWeight: "bold", color: mix(theme.wallpaper.colors[1], 0xffffff, 0.14) }}>TypeScriptOS</Text>
-                <Text style={{ color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22) }}>TypeScript, all the way down</Text>
+              <View
+                style={{
+                  position: "absolute",
+                  right: 36,
+                  bottom: 24,
+                  alignItems: "end",
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 44,
+                    fontWeight: "bold",
+                    color: mix(theme.wallpaper.colors[1], 0xffffff, 0.14),
+                  }}
+                >
+                  TypeScriptOS
+                </Text>
+                <Text
+                  style={{
+                    color: mix(theme.wallpaper.colors[1], 0xffffff, 0.22),
+                  }}
+                >
+                  TypeScript, all the way down
+                </Text>
               </View>
             )}
             <RubberBand
@@ -1270,31 +2108,85 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
                   areaH={area.h}
                   shown={isShown(state.wins, w)}
                   blocked={blockerOf(state.wins, w.id) !== null}
-                  flash={state.flash !== null && state.flash.id === w.id ? state.flash.n : 0}
+                  flash={
+                    state.flash !== null && state.flash.id === w.id
+                      ? state.flash.n
+                      : 0
+                  }
                 />
               );
               // (The one that's dragged is the active one: it's over the outline.)
-              return state.focus === w.id ? [<SnapPreview key="snap" />, window] : [window];
+              return state.focus === w.id
+                ? [<SnapPreview key="snap" />, window]
+                : [window];
             })}
           </View>
-          {whole ? null : <Taskbar state={state} menuOpen={menuOpen} toggleMenu={() => setMenuOpen((o) => !o)} wm={wm} tray={tray} setTray={setTray} />}
-          <TrayFlyout open={tray} close={() => setTray(null)} bottom={taskbarHeight(classic)} />
-          {menuOpen ? <StartMenu open={(id) => wm.open(id)} close={() => setMenuOpen(false)} wm={wm} /> : null}
+          {whole ? null : (
+            <Taskbar
+              state={state}
+              menuOpen={menuOpen}
+              toggleMenu={() => setMenuOpen((o) => !o)}
+              wm={wm}
+              tray={tray}
+              setTray={setTray}
+            />
+          )}
+          <TrayFlyout
+            open={tray}
+            close={() => setTray(null)}
+            bottom={taskbarHeight(classic)}
+          />
+          {menuOpen ? (
+            <StartMenu
+              open={(id) => wm.open(id)}
+              close={() => setMenuOpen(false)}
+              wm={wm}
+            />
+          ) : null}
           {deskMenu !== null ? (
             <>
               {(() => {
-                const left = Math.max(0, Math.min(deskMenu.x, width - Math.max(deskW, 120)));
+                const left = Math.max(
+                  0,
+                  Math.min(deskMenu.x, width - Math.max(deskW, 120)),
+                );
                 const top = Math.max(0, Math.min(deskMenu.y, height - deskH));
                 const sub = deskSub >= 0 ? DESK_MENU[deskSub] : undefined;
-                const subLeft = left + deskW - 3 + 120 > width ? Math.max(0, left - 117) : left + deskW - 3;
+                const subLeft =
+                  left + deskW - 3 + 120 > width
+                    ? Math.max(0, left - 117)
+                    : left + deskW - 3;
                 return (
                   <>
-                    <View testID="desk-menu" style={{ position: "absolute", left, top, ...MENU_TEXT }}>
-                      <Dropdown items={DESK_MENU} onPick={deskPick} onHelp={() => {}} sub={deskSub} setSub={setDeskSub} onWidth={setDeskW} />
+                    <View
+                      testID="desk-menu"
+                      style={{ position: "absolute", left, top, ...MENU_TEXT }}
+                    >
+                      <Dropdown
+                        items={DESK_MENU}
+                        onPick={deskPick}
+                        onHelp={() => {}}
+                        sub={deskSub}
+                        setSub={setDeskSub}
+                        onWidth={setDeskW}
+                      />
                     </View>
                     {sub?.submenu && deskW > 0 ? (
-                      <View key={deskSub} testID="desk-submenu" style={{ position: "absolute", left: subLeft, top: top + itemTop(DESK_MENU, deskSub) - 3, ...MENU_TEXT }}>
-                        <Dropdown items={sub.submenu} onPick={deskPick} onHelp={() => {}} />
+                      <View
+                        key={deskSub}
+                        testID="desk-submenu"
+                        style={{
+                          position: "absolute",
+                          left: subLeft,
+                          top: top + itemTop(DESK_MENU, deskSub) - 3,
+                          ...MENU_TEXT,
+                        }}
+                      >
+                        <Dropdown
+                          items={sub.submenu}
+                          onPick={deskPick}
+                          onHelp={() => {}}
+                        />
                       </View>
                     ) : null}
                   </>
@@ -1303,7 +2195,15 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
             </>
           ) : null}
           {iconMenu !== null && DRIVE_MENU.length > 0 ? (
-            <View testID={drive !== undefined ? "drive-menu" : "icon-menu"} style={{ position: "absolute", left: Math.max(0, Math.min(iconMenu.x, width - 120)), top: Math.max(0, Math.min(iconMenu.y, height - driveH)), ...MENU_TEXT }}>
+            <View
+              testID={drive !== undefined ? "drive-menu" : "icon-menu"}
+              style={{
+                position: "absolute",
+                left: Math.max(0, Math.min(iconMenu.x, width - 120)),
+                top: Math.max(0, Math.min(iconMenu.y, height - driveH)),
+                ...MENU_TEXT,
+              }}
+            >
               <Dropdown
                 items={DRIVE_MENU}
                 onPick={(it) => {
@@ -1328,7 +2228,14 @@ export function Shell({ width, height, onEnd, saverAfter }: ShellProps) {
               }}
             />
           ) : null}
-          {saver !== false ? <Screensaver width={width} height={height} blank={saver === "blank"} onExit={() => setSaver(false)} /> : null}
+          {saver !== false ? (
+            <Screensaver
+              width={width}
+              height={height}
+              blank={saver === "blank"}
+              onExit={() => setSaver(false)}
+            />
+          ) : null}
         </View>
       </WMContext.Provider>
     </ThemeContext.Provider>

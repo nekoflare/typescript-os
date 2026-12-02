@@ -16,10 +16,17 @@ const LED_Y = 16;
 const FACE = 24;
 
 /** The client area for a field of rows x cols. */
-export const clientSize = (rows: number, cols: number) => ({ w: cols * SQUARE + 24, h: rows * SQUARE + 67 });
+export const clientSize = (rows: number, cols: number) => ({
+  w: cols * SQUARE + 24,
+  h: rows * SQUARE + 67,
+});
 
 /** Where the face button is (its 24x24 inside the gray frame). */
-export const faceAt = (w: number) => ({ x: (w - FACE) >> 1, y: LED_Y, size: FACE });
+export const faceAt = (w: number) => ({
+  x: (w - FACE) >> 1,
+  y: LED_Y,
+  size: FACE,
+});
 
 const COLORS: Record<string, number> = {
   w: 0xffffff,
@@ -53,14 +60,27 @@ function decode(rows: string[], swap?: Record<string, string>): Art {
 
 // Black and white: everything but the grays goes black, the face and the
 // LEDs' lit segments white, and a mine that went off sits on white.
-const MONO_TILE: Record<string, string> = { r: "k", y: "w", m: "k", t: "k", G: "k", n: "k", b: "k", o: "k" };
+const MONO_TILE: Record<string, string> = {
+  r: "k",
+  y: "w",
+  m: "k",
+  t: "k",
+  G: "k",
+  n: "k",
+  b: "k",
+  o: "k",
+};
 const MONO_BOOM: Record<string, string> = { ...MONO_TILE, r: "w" };
 const MONO_LED: Record<string, string> = { r: "w", m: "k" };
 const MONO_FACE: Record<string, string> = { y: "w", o: "k", r: "k" };
 
 export type TileName = keyof typeof TILES;
 export type FaceName = keyof typeof FACES;
-type ArtSet = { tiles: Record<string, Art>; leds: Art[]; faces: Record<string, Art> };
+type ArtSet = {
+  tiles: Record<string, Art>;
+  leds: Art[];
+  faces: Record<string, Art>;
+};
 const SETS: (ArtSet | undefined)[] = [undefined, undefined];
 
 function artSet(mono: boolean): ArtSet {
@@ -68,16 +88,26 @@ function artSet(mono: boolean): ArtSet {
   const have = SETS[k];
   if (have !== undefined) return have;
   const tiles: Record<string, Art> = {};
-  for (const name of Object.keys(TILES)) tiles[name] = decode(TILES[name as TileName], mono ? (name === "boom" ? MONO_BOOM : MONO_TILE) : undefined);
+  for (const name of Object.keys(TILES))
+    tiles[name] = decode(
+      TILES[name as TileName],
+      mono ? (name === "boom" ? MONO_BOOM : MONO_TILE) : undefined,
+    );
   const faces: Record<string, Art> = {};
-  for (const name of Object.keys(FACES)) faces[name] = decode(FACES[name as FaceName], mono ? MONO_FACE : undefined);
-  const set: ArtSet = { tiles, leds: LEDS.map((l) => decode(l, mono ? MONO_LED : undefined)), faces };
+  for (const name of Object.keys(FACES))
+    faces[name] = decode(FACES[name as FaceName], mono ? MONO_FACE : undefined);
+  const set: ArtSet = {
+    tiles,
+    leds: LEDS.map((l) => decode(l, mono ? MONO_LED : undefined)),
+    faces,
+  };
   SETS[k] = set;
   return set;
 }
 
 function blit(s: Surface, a: Art, x: number, y: number): void {
-  for (let r = 0; r < a.h; r++) s.pixels.set(a.px.subarray(r * a.w, (r + 1) * a.w), (y + r) * s.width + x);
+  for (let r = 0; r < a.h; r++)
+    s.pixels.set(a.px.subarray(r * a.w, (r + 1) * a.w), (y + r) * s.width + x);
 }
 
 function hline(s: Surface, x0: number, x1: number, y: number, c: number): void {
@@ -93,7 +123,16 @@ function vline(s: Surface, x: number, y0: number, y1: number, c: number): void {
  * the top and left, `dark` on the bottom and right; the two pixels where they
  * meet on each ring stay as they were, as winmine's bitmaps show.
  */
-function edge(s: Surface, x1: number, y1: number, x2: number, y2: number, t: number, light: number, dark: number): void {
+function edge(
+  s: Surface,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  t: number,
+  light: number,
+  dark: number,
+): void {
   const L = opaque(light);
   const D = opaque(dark);
   for (let k = 0; k < t; k++) {
@@ -103,8 +142,22 @@ function edge(s: Surface, x1: number, y1: number, x2: number, y2: number, t: num
     vline(s, x2 - k, y1 + k + 1, y2 - k, D);
   }
 }
-const raised = (s: Surface, x1: number, y1: number, x2: number, y2: number, t: number) => edge(s, x1, y1, x2, y2, t, 0xffffff, 0x808080);
-const sunken = (s: Surface, x1: number, y1: number, x2: number, y2: number, t: number) => edge(s, x1, y1, x2, y2, t, 0x808080, 0xffffff);
+const raised = (
+  s: Surface,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  t: number,
+) => edge(s, x1, y1, x2, y2, t, 0xffffff, 0x808080);
+const sunken = (
+  s: Surface,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  t: number,
+) => edge(s, x1, y1, x2, y2, t, 0x808080, 0xffffff);
 
 /** A counter's three digits: -99 to 999, a minus first when below zero. */
 function digits(v: number): number[] {
@@ -133,7 +186,13 @@ export function tileOf(g: Game, i: number, pressed: boolean): TileName {
 }
 
 /** Everything: frame, counters, face and field. */
-export function drawClient(s: Surface, g: Game, face: FaceName, pressed: number[], mono: boolean): void {
+export function drawClient(
+  s: Surface,
+  g: Game,
+  face: FaceName,
+  pressed: number[],
+  mono: boolean,
+): void {
   const set = artSet(mono);
   const W = s.width;
   const H = s.height;
@@ -149,7 +208,12 @@ export function drawClient(s: Surface, g: Game, face: FaceName, pressed: number[
 }
 
 /** Just the field (and nothing else changed). */
-export function drawField(s: Surface, g: Game, pressed: number[], mono: boolean): void {
+export function drawField(
+  s: Surface,
+  g: Game,
+  pressed: number[],
+  mono: boolean,
+): void {
   const set = artSet(mono);
   for (let i = 0; i < g.rows * g.cols; i++) {
     const x = FIELD_X + (i % g.cols) * SQUARE;

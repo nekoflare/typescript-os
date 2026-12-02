@@ -7,6 +7,7 @@
     "@types/react": "^19.3.3",
     "@types/react-reconciler": "^0.34.1",
     "esbuild": "^0.28.2",
+    "prettier": "3.10.1",
     "typescript": "^7.0.2"
   },
   "dependencies": {

@@ -27,7 +27,8 @@ export function elements(b: Uint8Array): Der[] {
     let len = b[i++];
     if (len & 0x80) {
       const n = len & 0x7f;
-      if (n === 0 || n > 4 || i + n > b.length) throw new DerError("A bad length");
+      if (n === 0 || n > 4 || i + n > b.length)
+        throw new DerError("A bad length");
       len = 0;
       for (let k = 0; k < n; k++) len = len * 256 + b[i++];
     }
@@ -41,7 +42,8 @@ export function elements(b: Uint8Array): Der[] {
 /** The one element `b` holds, which must have tag `tag`. */
 export function one(b: Uint8Array, tag: number): Der {
   const e = elements(b);
-  if (e.length !== 1 || e[0].tag !== tag) throw new DerError(`Expected one element of tag ${tag}`);
+  if (e.length !== 1 || e[0].tag !== tag)
+    throw new DerError(`Expected one element of tag ${tag}`);
   return e[0];
 }
 
@@ -54,7 +56,8 @@ export function children(d: Der | undefined, tag: number): Der[] {
 
 /** An OBJECT IDENTIFIER's dotted form. */
 export function oid(d: Der | undefined): string {
-  if (d === undefined || d.tag !== OID || d.body.length === 0) throw new DerError("Expected an OID");
+  if (d === undefined || d.tag !== OID || d.body.length === 0)
+    throw new DerError("Expected an OID");
   const parts: number[] = [];
   let v = 0;
   for (const byte of d.body) {
@@ -70,7 +73,13 @@ export function oid(d: Der | undefined): string {
 
 /** An INTEGER of up to `max` bits as a BigInt (positive ones; RSA's n and e). */
 export function bigint(d: Der | undefined, max: number): bigint {
-  if (d === undefined || d.tag !== INTEGER || d.body.length === 0 || d.body[0] & 0x80) throw new DerError("Expected a positive INTEGER");
+  if (
+    d === undefined ||
+    d.tag !== INTEGER ||
+    d.body.length === 0 ||
+    d.body[0] & 0x80
+  )
+    throw new DerError("Expected a positive INTEGER");
   if (d.body.length > max / 8 + 1) throw new DerError("Too large an INTEGER");
   let v = 0n;
   for (const byte of d.body) v = (v << 8n) | BigInt(byte);
@@ -79,7 +88,13 @@ export function bigint(d: Der | undefined, max: number): bigint {
 
 /** A BIT STRING's bytes (no unused bits). */
 export function bits(d: Der | undefined): Uint8Array {
-  if (d === undefined || d.tag !== BIT_STRING || d.body.length === 0 || d.body[0] !== 0) throw new DerError("Expected a whole-byte BIT STRING");
+  if (
+    d === undefined ||
+    d.tag !== BIT_STRING ||
+    d.body.length === 0 ||
+    d.body[0] !== 0
+  )
+    throw new DerError("Expected a whole-byte BIT STRING");
   return d.body.subarray(1);
 }
 
@@ -92,7 +107,10 @@ export type PublicKey =
 const RSA = "1.2.840.113549.1.1.1";
 const EC = "1.2.840.10045.2.1";
 const ED25519 = "1.3.101.112";
-const CURVES: Record<string, "P-256" | "P-384"> = { "1.2.840.10045.3.1.7": "P-256", "1.3.132.0.34": "P-384" };
+const CURVES: Record<string, "P-256" | "P-384"> = {
+  "1.2.840.10045.3.1.7": "P-256",
+  "1.3.132.0.34": "P-384",
+};
 
 /** A SubjectPublicKeyInfo's key. */
 export function publicKey(spki: Der): PublicKey {
@@ -104,8 +122,10 @@ export function publicKey(spki: Der): PublicKey {
     return { kind: "rsa", n: bigint(n, RSA_BITS), e: bigint(e, RSA_E_BITS) };
   }
   if (id === EC) {
-    const curve = param !== undefined && param.tag === OID ? CURVES[oid(param)] : undefined;
-    if (curve === undefined) throw new DerError("An unsupported elliptic curve");
+    const curve =
+      param !== undefined && param.tag === OID ? CURVES[oid(param)] : undefined;
+    if (curve === undefined)
+      throw new DerError("An unsupported elliptic curve");
     return { kind: "ec", curve, point: bits(key) };
   }
   if (id === ED25519) return { kind: "ed25519", key: bits(key) };

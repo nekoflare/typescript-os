@@ -10,7 +10,14 @@ export const MBR_FAT32_LBA = 0x0c;
 export const MBR_LINUX = 0x83;
 
 /** A partition: where it starts and how long it is (sectors), and what it is. */
-export type NewPartition = { start: number; sectors: number; type: string | number; uuid?: string; name?: string; bootable?: boolean };
+export type NewPartition = {
+  start: number;
+  sectors: number;
+  type: string | number;
+  uuid?: string;
+  name?: string;
+  bootable?: boolean;
+};
 /** What to write where (sector numbers). */
 export type Write = { lba: number; data: Uint8Array };
 
@@ -39,12 +46,19 @@ export function newGuid(): string {
   crypto.getRandomValues(b);
   b[6] = (b[6] & 0x0f) | 0x40;
   b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("").toUpperCase();
+  const h = [...b]
+    .map((x) => x.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase();
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 /** An MBR's entry for `p` (LBA only: its CHS fields say so). */
-function entry(b: Uint8Array, at: number, p: { start: number; sectors: number; type: number; bootable?: boolean }): void {
+function entry(
+  b: Uint8Array,
+  at: number,
+  p: { start: number; sectors: number; type: number; bootable?: boolean },
+): void {
   b[at] = p.bootable === true ? 0x80 : 0;
   b.set([0xfe, 0xff, 0xff], at + 1);
   b[at + 4] = p.type;
@@ -52,7 +66,11 @@ function entry(b: Uint8Array, at: number, p: { start: number; sectors: number; t
   put32(b, at + 8, Math.min(p.start, 0xffffffff));
   put32(b, at + 12, Math.min(p.sectors, 0xffffffff));
 }
-function mbrSector(sectorSize: number, signature: number, parts: { start: number; sectors: number; type: number; bootable?: boolean }[]): Uint8Array {
+function mbrSector(
+  sectorSize: number,
+  signature: number,
+  parts: { start: number; sectors: number; type: number; bootable?: boolean }[],
+): Uint8Array {
   const b = new Uint8Array(sectorSize);
   put32(b, 440, signature);
   parts.forEach((p, i) => entry(b, 446 + 16 * i, p));
@@ -71,25 +89,48 @@ export function clearing(sectors: number, sectorSize: number): Write[] {
 }
 
 /** An MBR with up to four primary partitions; `signature` is what PARTUUID=SSSSSSSS-NN names. */
-export function mbr(sectorSize: number, signature: number, parts: NewPartition[]): Write[] {
+export function mbr(
+  sectorSize: number,
+  signature: number,
+  parts: NewPartition[],
+): Write[] {
   if (parts.length > 4) throw new Error("an MBR has four partitions at most");
-  return [{ lba: 0, data: mbrSector(sectorSize, signature, parts.map((p) => ({ ...p, type: p.type as number }))) }];
+  return [
+    {
+      lba: 0,
+      data: mbrSector(
+        sectorSize,
+        signature,
+        parts.map((p) => ({ ...p, type: p.type as number })),
+      ),
+    },
+  ];
 }
 
 /** The first and last sectors partitions may have on a disk of so many with a GPT. */
-export function gptUsable(sectors: number, sectorSize: number): { first: number; last: number } {
+export function gptUsable(
+  sectors: number,
+  sectorSize: number,
+): { first: number; last: number } {
   const entries = Math.ceil((128 * 128) / sectorSize);
   return { first: 2 + entries, last: sectors - 2 - entries };
 }
 
 /** A GPT (with its protective MBR, and the backup at the end) of `sectors` sectors. */
-export function gpt(sectors: number, sectorSize: number, disk: string, parts: NewPartition[]): Write[] {
-  if (parts.length > 128) throw new Error("a GPT here has 128 partitions at most");
+export function gpt(
+  sectors: number,
+  sectorSize: number,
+  disk: string,
+  parts: NewPartition[],
+): Write[] {
+  if (parts.length > 128)
+    throw new Error("a GPT here has 128 partitions at most");
   const entrySectors = Math.ceil((128 * 128) / sectorSize);
   const { first, last } = gptUsable(sectors, sectorSize);
   const entries = new Uint8Array(entrySectors * sectorSize);
   parts.forEach((p, i) => {
-    if (p.start < first || p.start + p.sectors - 1 > last) throw new Error(`partition ${i + 1} isn't where partitions may be`);
+    if (p.start < first || p.start + p.sectors - 1 > last)
+      throw new Error(`partition ${i + 1} isn't where partitions may be`);
     const at = 128 * i;
     entries.set(guidBytes(p.type as string), at);
     entries.set(guidBytes(p.uuid ?? newGuid()), at + 16);
@@ -119,7 +160,9 @@ export function gpt(sectors: number, sectorSize: number, disk: string, parts: Ne
     put32(h, 16, crc32(h.subarray(0, 92)));
     return h;
   };
-  const protective = mbrSector(sectorSize, 0, [{ start: 1, sectors: Math.min(sectors - 1, 0xffffffff), type: 0xee }]);
+  const protective = mbrSector(sectorSize, 0, [
+    { start: 1, sectors: Math.min(sectors - 1, 0xffffffff), type: 0xee },
+  ]);
   // (Its CHS fields as UEFI's specification has them.)
   protective.set([0x00, 0x02, 0x00], 447);
   protective.set([0xff, 0xff, 0xff], 451);
@@ -128,6 +171,9 @@ export function gpt(sectors: number, sectorSize: number, disk: string, parts: Ne
     { lba: 1, data: header(1, sectors - 1, 2) },
     { lba: 2, data: entries },
     { lba: sectors - 1 - entrySectors, data: entries },
-    { lba: sectors - 1, data: header(sectors - 1, 1, sectors - 1 - entrySectors) },
+    {
+      lba: sectors - 1,
+      data: header(sectors - 1, 1, sectors - 1 - entrySectors),
+    },
   ];
 }

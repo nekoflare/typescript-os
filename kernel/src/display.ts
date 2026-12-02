@@ -10,7 +10,13 @@
 // draws to it (fb.c's mode) is agent 0's, set here. Drivers run in agents
 // of their own (hw/agent.ts): there, an adapter registered is registered
 // in agent 0, whose modes are set by calls to the driver's agent.
-import { fbAddress, fbScale, fbScreenHeight, fbScreenWidth, fbSetMode } from "jsos:intrinsics";
+import {
+  fbAddress,
+  fbScale,
+  fbScreenHeight,
+  fbScreenWidth,
+  fbSetMode,
+} from "jsos:intrinsics";
 import { create } from "zustand";
 import { refreshScreen, screen } from "./fb";
 import { bootScreen } from "./hw/driver-agent";
@@ -33,9 +39,15 @@ export type DisplayAdapter = {
 };
 
 /** The screen the bootloader left (where a display adapter takes over), or null. */
-export function bootFramebuffer(): { address: number; width: number; height: number } | null {
+export function bootFramebuffer(): {
+  address: number;
+  width: number;
+  height: number;
+} | null {
   if (isDriverAgent()) return bootScreen();
-  return screen() !== null ? { address: fbAddress(), width: fbScreenWidth(), height: fbScreenHeight() } : null;
+  return screen() !== null
+    ? { address: fbAddress(), width: fbScreenWidth(), height: fbScreenHeight() }
+    : null;
 }
 
 export type DisplayState = {
@@ -49,14 +61,23 @@ export type DisplayState = {
   size: { width: number; height: number };
 };
 
-const fallback = (): Mode => ({ width: fbScreenWidth(), height: fbScreenHeight(), bpp: 32 });
+const fallback = (): Mode => ({
+  width: fbScreenWidth(),
+  height: fbScreenHeight(),
+  bpp: 32,
+});
 
 const logical = (): { width: number; height: number } => {
   const s = screen();
   return { width: s ? s.width : 0, height: s ? s.height : 0 };
 };
 
-export const useDisplay = create<DisplayState>()(() => ({ mode: fallback(), adapter: null, scale: fbScale(), size: logical() }));
+export const useDisplay = create<DisplayState>()(() => ({
+  mode: fallback(),
+  adapter: null,
+  scale: fbScale(),
+  size: logical(),
+}));
 
 /** The scales Display Properties offers, in percent. */
 export const SCALES = [100, 125, 150, 200, 250, 300, 400];
@@ -67,7 +88,10 @@ export const SCALES = [100, 125, 150, 200, 250, 300, 400];
  * Properties fits to undo it; on a portrait one (a phone's) at least 360
  * logical pixels a side.
  */
-export function usableScale(m: { width: number; height: number }, percent: number): boolean {
+export function usableScale(
+  m: { width: number; height: number },
+  percent: number,
+): boolean {
   if (percent === 100) return true;
   const w = (m.width * 100) / percent;
   const h = (m.height * 100) / percent;
@@ -111,13 +135,20 @@ export function screenAttached(): void {
  * A driver that can set modes, in mode `now`: `fb` if it just set it (the
  * screen is that from now on), null if it's the bootloader's.
  */
-export function registerDisplayAdapter(a: DisplayAdapter, now: Mode, fb: Framebuffer | null): void {
+export function registerDisplayAdapter(
+  a: DisplayAdapter,
+  now: Mode,
+  fb: Framebuffer | null,
+): void {
   if (isDriverAgent()) {
     adapters.set(++lastRemote, a);
     tell(0, "display.adapter", lastRemote, a.name, a.modes, now, fb);
     return;
   }
-  if (fb !== null && !show(now, fb)) throw new Error(`fb.c won't take ${now.width}x${now.height} at ${now.bpp} bits`);
+  if (fb !== null && !show(now, fb))
+    throw new Error(
+      `fb.c won't take ${now.width}x${now.height} at ${now.bpp} bits`,
+    );
   useDisplay.setState({ adapter: a, mode: now, size: logical() });
 }
 
@@ -139,11 +170,31 @@ handle("display.set", (_from, id: number, m: Mode) => {
   return a.set(m);
 });
 
-handle("display.adapter", (from, id: number, name: string, modes: Mode[], now: Mode, fb: Framebuffer | null) => {
-  registerDisplayAdapter({ name, modes, set: (m) => askNow(from, "display.set", [id, m], SET_MS) as Framebuffer | null }, now, fb);
-});
+handle(
+  "display.adapter",
+  (
+    from,
+    id: number,
+    name: string,
+    modes: Mode[],
+    now: Mode,
+    fb: Framebuffer | null,
+  ) => {
+    registerDisplayAdapter(
+      {
+        name,
+        modes,
+        set: (m) =>
+          askNow(from, "display.set", [id, m], SET_MS) as Framebuffer | null,
+      },
+      now,
+      fb,
+    );
+  },
+);
 
-export const sameMode = (a: Mode, b: Mode): boolean => a.width === b.width && a.height === b.height && a.bpp === b.bpp;
+export const sameMode = (a: Mode, b: Mode): boolean =>
+  a.width === b.width && a.height === b.height && a.bpp === b.bpp;
 
 /**
  * Puts the display in mode `m`: the driver sets it, fb.ts takes the new

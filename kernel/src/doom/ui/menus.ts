@@ -100,13 +100,29 @@
  * ```
  */
 
-import { KEY_BACKSPACE, KEY_DOWNARROW, KEY_ENTER, KEY_ESCAPE, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_UPARROW } from '@/doom/input/keyboard';
+import {
+  KEY_BACKSPACE,
+  KEY_DOWNARROW,
+  KEY_ENTER,
+  KEY_ESCAPE,
+  KEY_LEFTARROW,
+  KEY_RIGHTARROW,
+  KEY_UPARROW,
+} from "@/doom/input/keyboard";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // Re-export the key constants the menu layer consumes so tests can use them
 // without pulling from the input module directly.
-export { KEY_BACKSPACE, KEY_DOWNARROW, KEY_ENTER, KEY_ESCAPE, KEY_LEFTARROW, KEY_RIGHTARROW, KEY_UPARROW };
+export {
+  KEY_BACKSPACE,
+  KEY_DOWNARROW,
+  KEY_ENTER,
+  KEY_ESCAPE,
+  KEY_LEFTARROW,
+  KEY_RIGHTARROW,
+  KEY_UPARROW,
+};
 
 // ── Constants ─────────────────────────────────────────────────────────
 
@@ -148,23 +164,23 @@ export const SAVESTRING_SPACE = 0x20;
 /** Menu identity.  Maps to vanilla m_menu.c's per-menu `menu_t` definitions. */
 export enum MenuKind {
   /** Top-level menu (M_DOOM header, New/Options/Load/Save/ReadThis/Quit). */
-  Main = 'main',
+  Main = "main",
   /** Episode selection (E1/E2/E3 or E1..E4 Ultimate).  Parent: Main. */
-  Episode = 'episode',
+  Episode = "episode",
   /** Skill selection (5 items, last is Nightmare with confirm).  Parent: Episode. */
-  Skill = 'skill',
+  Skill = "skill",
   /** Options menu (End Game, Messages, Detail, Screen Size, Sensitivity, Sound).  Parent: Main. */
-  Options = 'options',
+  Options = "options",
   /** Sound volume sub-menu (Sfx volume slider + Music volume slider).  Parent: Options. */
-  SoundVolume = 'soundVolume',
+  SoundVolume = "soundVolume",
   /** Load-game slot selection (6 slots).  Parent: Main. */
-  Load = 'load',
+  Load = "load",
   /** Save-game slot selection (6 slots).  Parent: Main. */
-  Save = 'save',
+  Save = "save",
   /** First Read-This page (HELP1 graphic).  Parent: Main. */
-  ReadThis1 = 'readThis1',
+  ReadThis1 = "readThis1",
   /** Second Read-This page (HELP2 graphic).  Parent: ReadThis1. */
-  ReadThis2 = 'readThis2',
+  ReadThis2 = "readThis2",
 }
 
 /** Menu-item interactivity status (m_menu.c menuitem_t.status). */
@@ -190,29 +206,38 @@ export enum MenuItemStatus {
  * save file.  `none` is the null object for un-handled inputs.
  */
 export type MenuAction =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'openMenu'; readonly target: MenuKind }
-  | { readonly kind: 'closeMenu' }
-  | { readonly kind: 'openMessage'; readonly text: string; readonly needsYesNo: boolean; readonly onConfirm: MenuAction }
-  | { readonly kind: 'selectEpisode'; readonly episode: number }
-  | { readonly kind: 'selectSkill'; readonly skill: number }
-  | { readonly kind: 'selectLoadSlot'; readonly slot: number }
-  | { readonly kind: 'selectSaveSlot'; readonly slot: number }
-  | { readonly kind: 'readThisAdvance' }
-  | { readonly kind: 'endGame' }
-  | { readonly kind: 'quitGame' }
-  | { readonly kind: 'toggleMessages' }
-  | { readonly kind: 'toggleDetail' }
-  | { readonly kind: 'adjustSfxVolume'; readonly direction: -1 | 0 | 1 }
-  | { readonly kind: 'adjustMusicVolume'; readonly direction: -1 | 0 | 1 }
-  | { readonly kind: 'adjustSensitivity'; readonly direction: -1 | 0 | 1 }
-  | { readonly kind: 'adjustScreenSize'; readonly direction: -1 | 0 | 1 }
-  | { readonly kind: 'beginSaveStringEntry'; readonly slot: number }
-  | { readonly kind: 'commitSaveStringEntry'; readonly slot: number; readonly name: string }
-  | { readonly kind: 'cancelSaveStringEntry'; readonly slot: number };
+  | { readonly kind: "none" }
+  | { readonly kind: "openMenu"; readonly target: MenuKind }
+  | { readonly kind: "closeMenu" }
+  | {
+      readonly kind: "openMessage";
+      readonly text: string;
+      readonly needsYesNo: boolean;
+      readonly onConfirm: MenuAction;
+    }
+  | { readonly kind: "selectEpisode"; readonly episode: number }
+  | { readonly kind: "selectSkill"; readonly skill: number }
+  | { readonly kind: "selectLoadSlot"; readonly slot: number }
+  | { readonly kind: "selectSaveSlot"; readonly slot: number }
+  | { readonly kind: "readThisAdvance" }
+  | { readonly kind: "endGame" }
+  | { readonly kind: "quitGame" }
+  | { readonly kind: "toggleMessages" }
+  | { readonly kind: "toggleDetail" }
+  | { readonly kind: "adjustSfxVolume"; readonly direction: -1 | 0 | 1 }
+  | { readonly kind: "adjustMusicVolume"; readonly direction: -1 | 0 | 1 }
+  | { readonly kind: "adjustSensitivity"; readonly direction: -1 | 0 | 1 }
+  | { readonly kind: "adjustScreenSize"; readonly direction: -1 | 0 | 1 }
+  | { readonly kind: "beginSaveStringEntry"; readonly slot: number }
+  | {
+      readonly kind: "commitSaveStringEntry";
+      readonly slot: number;
+      readonly name: string;
+    }
+  | { readonly kind: "cancelSaveStringEntry"; readonly slot: number };
 
 /** Frozen singleton for the idle-action return value. */
-export const MENU_ACTION_NONE: MenuAction = freeze({ kind: 'none' });
+export const MENU_ACTION_NONE: MenuAction = freeze({ kind: "none" });
 
 // ── Menu item / definition ────────────────────────────────────────────
 
@@ -259,53 +284,56 @@ const MAIN_MENU: MenuDefinition = freeze({
   items: freeze([
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_NGAME',
-      shortcut: 'n',
-      onEnter: freeze({ kind: 'openMenu', target: MenuKind.Episode } as const),
+      lump: "M_NGAME",
+      shortcut: "n",
+      onEnter: freeze({ kind: "openMenu", target: MenuKind.Episode } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_OPTION',
-      shortcut: 'o',
-      onEnter: freeze({ kind: 'openMenu', target: MenuKind.Options } as const),
+      lump: "M_OPTION",
+      shortcut: "o",
+      onEnter: freeze({ kind: "openMenu", target: MenuKind.Options } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_LOADG',
-      shortcut: 'l',
-      onEnter: freeze({ kind: 'openMenu', target: MenuKind.Load } as const),
+      lump: "M_LOADG",
+      shortcut: "l",
+      onEnter: freeze({ kind: "openMenu", target: MenuKind.Load } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_SAVEG',
-      shortcut: 's',
-      onEnter: freeze({ kind: 'openMenu', target: MenuKind.Save } as const),
+      lump: "M_SAVEG",
+      shortcut: "s",
+      onEnter: freeze({ kind: "openMenu", target: MenuKind.Save } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_RDTHIS',
-      shortcut: 'r',
-      onEnter: freeze({ kind: 'openMenu', target: MenuKind.ReadThis1 } as const),
-      onLeft: null,
-      onRight: null,
-    }),
-    freeze({
-      status: MenuItemStatus.Regular,
-      lump: 'M_QUITG',
-      shortcut: 'q',
+      lump: "M_RDTHIS",
+      shortcut: "r",
       onEnter: freeze({
-        kind: 'openMessage',
-        text: 'are you sure you want to\nquit this great game?',
+        kind: "openMenu",
+        target: MenuKind.ReadThis1,
+      } as const),
+      onLeft: null,
+      onRight: null,
+    }),
+    freeze({
+      status: MenuItemStatus.Regular,
+      lump: "M_QUITG",
+      shortcut: "q",
+      onEnter: freeze({
+        kind: "openMessage",
+        text: "are you sure you want to\nquit this great game?",
         needsYesNo: true,
-        onConfirm: freeze({ kind: 'quitGame' } as const),
+        onConfirm: freeze({ kind: "quitGame" } as const),
       } as const),
       onLeft: null,
       onRight: null,
@@ -322,33 +350,33 @@ const EPISODE_MENU: MenuDefinition = freeze({
   items: freeze([
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_EPI1',
-      shortcut: 'k',
-      onEnter: freeze({ kind: 'selectEpisode', episode: 1 } as const),
+      lump: "M_EPI1",
+      shortcut: "k",
+      onEnter: freeze({ kind: "selectEpisode", episode: 1 } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_EPI2',
-      shortcut: 't',
-      onEnter: freeze({ kind: 'selectEpisode', episode: 2 } as const),
+      lump: "M_EPI2",
+      shortcut: "t",
+      onEnter: freeze({ kind: "selectEpisode", episode: 2 } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_EPI3',
-      shortcut: 'i',
-      onEnter: freeze({ kind: 'selectEpisode', episode: 3 } as const),
+      lump: "M_EPI3",
+      shortcut: "i",
+      onEnter: freeze({ kind: "selectEpisode", episode: 3 } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_EPI4',
-      shortcut: 't',
-      onEnter: freeze({ kind: 'selectEpisode', episode: 4 } as const),
+      lump: "M_EPI4",
+      shortcut: "t",
+      onEnter: freeze({ kind: "selectEpisode", episode: 4 } as const),
       onLeft: null,
       onRight: null,
     }),
@@ -364,45 +392,48 @@ const SKILL_MENU: MenuDefinition = freeze({
   items: freeze([
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_JKILL',
-      shortcut: 'i',
-      onEnter: freeze({ kind: 'selectSkill', skill: 0 } as const),
+      lump: "M_JKILL",
+      shortcut: "i",
+      onEnter: freeze({ kind: "selectSkill", skill: 0 } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_ROUGH',
-      shortcut: 'h',
-      onEnter: freeze({ kind: 'selectSkill', skill: 1 } as const),
+      lump: "M_ROUGH",
+      shortcut: "h",
+      onEnter: freeze({ kind: "selectSkill", skill: 1 } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_HURT',
-      shortcut: 'h',
-      onEnter: freeze({ kind: 'selectSkill', skill: 2 } as const),
+      lump: "M_HURT",
+      shortcut: "h",
+      onEnter: freeze({ kind: "selectSkill", skill: 2 } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_ULTRA',
-      shortcut: 'u',
-      onEnter: freeze({ kind: 'selectSkill', skill: 3 } as const),
+      lump: "M_ULTRA",
+      shortcut: "u",
+      onEnter: freeze({ kind: "selectSkill", skill: 3 } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_NMARE',
-      shortcut: 'n',
+      lump: "M_NMARE",
+      shortcut: "n",
       onEnter: freeze({
-        kind: 'openMessage',
+        kind: "openMessage",
         text: "are you sure? this skill level\nisn't even remotely fair.",
         needsYesNo: true,
-        onConfirm: freeze({ kind: 'selectSkill', skill: SKILL_NIGHTMARE_INDEX } as const),
+        onConfirm: freeze({
+          kind: "selectSkill",
+          skill: SKILL_NIGHTMARE_INDEX,
+        } as const),
       } as const),
       onLeft: null,
       onRight: null,
@@ -419,44 +450,44 @@ const OPTIONS_MENU: MenuDefinition = freeze({
   items: freeze([
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_ENDGAM',
-      shortcut: 'e',
+      lump: "M_ENDGAM",
+      shortcut: "e",
       onEnter: freeze({
-        kind: 'openMessage',
-        text: 'are you sure you want to end the game?',
+        kind: "openMessage",
+        text: "are you sure you want to end the game?",
         needsYesNo: true,
-        onConfirm: freeze({ kind: 'endGame' } as const),
+        onConfirm: freeze({ kind: "endGame" } as const),
       } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_MESSG',
-      shortcut: 'm',
-      onEnter: freeze({ kind: 'toggleMessages' } as const),
+      lump: "M_MESSG",
+      shortcut: "m",
+      onEnter: freeze({ kind: "toggleMessages" } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_DETAIL',
-      shortcut: 'g',
-      onEnter: freeze({ kind: 'toggleDetail' } as const),
+      lump: "M_DETAIL",
+      shortcut: "g",
+      onEnter: freeze({ kind: "toggleDetail" } as const),
       onLeft: null,
       onRight: null,
     }),
     freeze({
       status: MenuItemStatus.Slider,
-      lump: 'M_SCRNSZ',
-      shortcut: 's',
-      onEnter: freeze({ kind: 'adjustScreenSize', direction: 1 } as const),
-      onLeft: freeze({ kind: 'adjustScreenSize', direction: -1 } as const),
-      onRight: freeze({ kind: 'adjustScreenSize', direction: 1 } as const),
+      lump: "M_SCRNSZ",
+      shortcut: "s",
+      onEnter: freeze({ kind: "adjustScreenSize", direction: 1 } as const),
+      onLeft: freeze({ kind: "adjustScreenSize", direction: -1 } as const),
+      onRight: freeze({ kind: "adjustScreenSize", direction: 1 } as const),
     }),
     freeze({
       status: MenuItemStatus.Spacer,
-      lump: '',
+      lump: "",
       shortcut: null,
       onEnter: MENU_ACTION_NONE,
       onLeft: null,
@@ -464,15 +495,15 @@ const OPTIONS_MENU: MenuDefinition = freeze({
     }),
     freeze({
       status: MenuItemStatus.Slider,
-      lump: 'M_MSENS',
-      shortcut: 'm',
-      onEnter: freeze({ kind: 'adjustSensitivity', direction: 1 } as const),
-      onLeft: freeze({ kind: 'adjustSensitivity', direction: -1 } as const),
-      onRight: freeze({ kind: 'adjustSensitivity', direction: 1 } as const),
+      lump: "M_MSENS",
+      shortcut: "m",
+      onEnter: freeze({ kind: "adjustSensitivity", direction: 1 } as const),
+      onLeft: freeze({ kind: "adjustSensitivity", direction: -1 } as const),
+      onRight: freeze({ kind: "adjustSensitivity", direction: 1 } as const),
     }),
     freeze({
       status: MenuItemStatus.Spacer,
-      lump: '',
+      lump: "",
       shortcut: null,
       onEnter: MENU_ACTION_NONE,
       onLeft: null,
@@ -480,9 +511,12 @@ const OPTIONS_MENU: MenuDefinition = freeze({
     }),
     freeze({
       status: MenuItemStatus.Regular,
-      lump: 'M_SVOL',
-      shortcut: 's',
-      onEnter: freeze({ kind: 'openMenu', target: MenuKind.SoundVolume } as const),
+      lump: "M_SVOL",
+      shortcut: "s",
+      onEnter: freeze({
+        kind: "openMenu",
+        target: MenuKind.SoundVolume,
+      } as const),
       onLeft: null,
       onRight: null,
     }),
@@ -498,15 +532,15 @@ const SOUND_VOLUME_MENU: MenuDefinition = freeze({
   items: freeze([
     freeze({
       status: MenuItemStatus.Slider,
-      lump: 'M_SFXVOL',
-      shortcut: 's',
-      onEnter: freeze({ kind: 'adjustSfxVolume', direction: 1 } as const),
-      onLeft: freeze({ kind: 'adjustSfxVolume', direction: -1 } as const),
-      onRight: freeze({ kind: 'adjustSfxVolume', direction: 1 } as const),
+      lump: "M_SFXVOL",
+      shortcut: "s",
+      onEnter: freeze({ kind: "adjustSfxVolume", direction: 1 } as const),
+      onLeft: freeze({ kind: "adjustSfxVolume", direction: -1 } as const),
+      onRight: freeze({ kind: "adjustSfxVolume", direction: 1 } as const),
     }),
     freeze({
       status: MenuItemStatus.Spacer,
-      lump: '',
+      lump: "",
       shortcut: null,
       onEnter: MENU_ACTION_NONE,
       onLeft: null,
@@ -514,15 +548,15 @@ const SOUND_VOLUME_MENU: MenuDefinition = freeze({
     }),
     freeze({
       status: MenuItemStatus.Slider,
-      lump: 'M_MUSVOL',
-      shortcut: 'm',
-      onEnter: freeze({ kind: 'adjustMusicVolume', direction: 1 } as const),
-      onLeft: freeze({ kind: 'adjustMusicVolume', direction: -1 } as const),
-      onRight: freeze({ kind: 'adjustMusicVolume', direction: 1 } as const),
+      lump: "M_MUSVOL",
+      shortcut: "m",
+      onEnter: freeze({ kind: "adjustMusicVolume", direction: 1 } as const),
+      onLeft: freeze({ kind: "adjustMusicVolume", direction: -1 } as const),
+      onRight: freeze({ kind: "adjustMusicVolume", direction: 1 } as const),
     }),
     freeze({
       status: MenuItemStatus.Spacer,
-      lump: '',
+      lump: "",
       shortcut: null,
       onEnter: MENU_ACTION_NONE,
       onLeft: null,
@@ -541,9 +575,9 @@ const LOAD_MENU: MenuDefinition = freeze({
     Array.from({ length: MAX_LOAD_SAVE_SLOTS }, (_, slot) =>
       freeze({
         status: MenuItemStatus.Regular,
-        lump: '',
+        lump: "",
         shortcut: String.fromCharCode(0x31 + slot),
-        onEnter: freeze({ kind: 'selectLoadSlot', slot } as const),
+        onEnter: freeze({ kind: "selectLoadSlot", slot } as const),
         onLeft: null,
         onRight: null,
       }),
@@ -561,9 +595,9 @@ const SAVE_MENU: MenuDefinition = freeze({
     Array.from({ length: MAX_LOAD_SAVE_SLOTS }, (_, slot) =>
       freeze({
         status: MenuItemStatus.Regular,
-        lump: '',
+        lump: "",
         shortcut: String.fromCharCode(0x31 + slot),
-        onEnter: freeze({ kind: 'selectSaveSlot', slot } as const),
+        onEnter: freeze({ kind: "selectSaveSlot", slot } as const),
         onLeft: null,
         onRight: null,
       }),
@@ -580,9 +614,12 @@ const READ_THIS_1_MENU: MenuDefinition = freeze({
   items: freeze([
     freeze({
       status: MenuItemStatus.Regular,
-      lump: '',
+      lump: "",
       shortcut: null,
-      onEnter: freeze({ kind: 'openMenu', target: MenuKind.ReadThis2 } as const),
+      onEnter: freeze({
+        kind: "openMenu",
+        target: MenuKind.ReadThis2,
+      } as const),
       onLeft: null,
       onRight: null,
     }),
@@ -598,9 +635,9 @@ const READ_THIS_2_MENU: MenuDefinition = freeze({
   items: freeze([
     freeze({
       status: MenuItemStatus.Regular,
-      lump: '',
+      lump: "",
       shortcut: null,
-      onEnter: freeze({ kind: 'readThisAdvance' } as const),
+      onEnter: freeze({ kind: "readThisAdvance" } as const),
       onLeft: null,
       onRight: null,
     }),
@@ -688,20 +725,30 @@ export function createMenuState(): MenuState {
     messagePendingAction: null,
     saveStringEnter: false,
     saveStringSlot: -1,
-    saveStringBuffer: '',
-    saveStringOld: '',
+    saveStringBuffer: "",
+    saveStringOld: "",
   };
 }
 
 // ── Navigation helpers ────────────────────────────────────────────────
 
 function isSelectable(item: MenuItem): boolean {
-  return item.status === MenuItemStatus.Regular || item.status === MenuItemStatus.Slider;
+  return (
+    item.status === MenuItemStatus.Regular ||
+    item.status === MenuItemStatus.Slider
+  );
 }
 
-function findFirstSelectable(items: readonly MenuItem[], preferred: number): number {
+function findFirstSelectable(
+  items: readonly MenuItem[],
+  preferred: number,
+): number {
   if (items.length === 0) return 0;
-  if (preferred >= 0 && preferred < items.length && isSelectable(items[preferred]!)) {
+  if (
+    preferred >= 0 &&
+    preferred < items.length &&
+    isSelectable(items[preferred]!)
+  ) {
     return preferred;
   }
   for (let i = 0; i < items.length; i++) {
@@ -710,7 +757,11 @@ function findFirstSelectable(items: readonly MenuItem[], preferred: number): num
   return preferred;
 }
 
-function stepSelectable(items: readonly MenuItem[], start: number, direction: 1 | -1): number {
+function stepSelectable(
+  items: readonly MenuItem[],
+  start: number,
+  direction: 1 | -1,
+): number {
   const length = items.length;
   if (length === 0) return start;
   let index = start;
@@ -736,15 +787,18 @@ export function openMenu(state: MenuState, kind: MenuKind): void {
   const definition = MENU_TREE[kind];
   state.active = true;
   state.currentMenu = kind;
-  state.itemOn = findFirstSelectable(definition.items, definition.defaultItemOn);
+  state.itemOn = findFirstSelectable(
+    definition.items,
+    definition.defaultItemOn,
+  );
   state.messageActive = false;
   state.messageNeedsYesNo = false;
   state.messageString = null;
   state.messagePendingAction = null;
   state.saveStringEnter = false;
   state.saveStringSlot = -1;
-  state.saveStringBuffer = '';
-  state.saveStringOld = '';
+  state.saveStringBuffer = "";
+  state.saveStringOld = "";
 }
 
 /**
@@ -761,8 +815,8 @@ export function closeMenu(state: MenuState): void {
   state.messagePendingAction = null;
   state.saveStringEnter = false;
   state.saveStringSlot = -1;
-  state.saveStringBuffer = '';
-  state.saveStringOld = '';
+  state.saveStringBuffer = "";
+  state.saveStringOld = "";
 }
 
 /**
@@ -770,7 +824,12 @@ export function closeMenu(state: MenuState): void {
  * menu.  `needsYesNo = true` waits for Y/Enter (fires `onConfirm`) or
  * N/ESC (cancels); `false` dismisses on any key without firing.
  */
-export function openMessage(state: MenuState, text: string, needsYesNo: boolean, onConfirm: MenuAction | null): void {
+export function openMessage(
+  state: MenuState,
+  text: string,
+  needsYesNo: boolean,
+  onConfirm: MenuAction | null,
+): void {
   state.messageActive = true;
   state.messageNeedsYesNo = needsYesNo;
   state.messageString = text;
@@ -803,7 +862,10 @@ export function tickMenu(state: MenuState): void {
  * vanilla `if (mousewait < I_GetTime())`: at equality, the deadline
  * has been reached but not passed, so input is still rejected.
  */
-export function canAcceptMouseInput(state: MenuState, gametic: number): boolean {
+export function canAcceptMouseInput(
+  state: MenuState,
+  gametic: number,
+): boolean {
   return gametic > state.mouseWait;
 }
 
@@ -823,7 +885,10 @@ export function canAcceptJoyInput(state: MenuState, gametic: number): boolean {
  * call returns `false` until `MOUSE_JOY_REPEAT_DELAY` tics have
  * elapsed.
  */
-export function markMouseInputConsumed(state: MenuState, gametic: number): void {
+export function markMouseInputConsumed(
+  state: MenuState,
+  gametic: number,
+): void {
   state.mouseWait = gametic + MOUSE_JOY_REPEAT_DELAY;
 }
 
@@ -856,27 +921,28 @@ function handleSaveStringKey(state: MenuState, key: number): MenuAction {
     const slot = state.saveStringSlot;
     state.saveStringEnter = false;
     state.saveStringSlot = -1;
-    state.saveStringBuffer = '';
-    state.saveStringOld = '';
-    return { kind: 'cancelSaveStringEntry', slot };
+    state.saveStringBuffer = "";
+    state.saveStringOld = "";
+    return { kind: "cancelSaveStringEntry", slot };
   }
   if (key === KEY_ENTER) {
     const slot = state.saveStringSlot;
     const name = state.saveStringBuffer;
     state.saveStringEnter = false;
     state.saveStringSlot = -1;
-    state.saveStringBuffer = '';
-    state.saveStringOld = '';
+    state.saveStringBuffer = "";
+    state.saveStringOld = "";
     if (name.length === 0) {
       return MENU_ACTION_NONE;
     }
-    return { kind: 'commitSaveStringEntry', slot, name };
+    return { kind: "commitSaveStringEntry", slot, name };
   }
   const upper = String.fromCharCode(key).toUpperCase();
   if (upper.length !== 1) return MENU_ACTION_NONE;
   const code = upper.charCodeAt(0);
   if (!isPrintableSaveChar(code)) return MENU_ACTION_NONE;
-  if (state.saveStringBuffer.length >= SAVESTRING_MAX_CHARS) return MENU_ACTION_NONE;
+  if (state.saveStringBuffer.length >= SAVESTRING_MAX_CHARS)
+    return MENU_ACTION_NONE;
   state.saveStringBuffer += upper;
   return MENU_ACTION_NONE;
 }
@@ -889,8 +955,8 @@ function handleMessageKey(state: MenuState, key: number): MenuAction {
     return MENU_ACTION_NONE;
   }
   const character = String.fromCharCode(key).toLowerCase();
-  const isYes = character === 'y' || key === KEY_ENTER;
-  const isNo = character === 'n' || key === KEY_ESCAPE;
+  const isYes = character === "y" || key === KEY_ENTER;
+  const isNo = character === "n" || key === KEY_ESCAPE;
   if (!isYes && !isNo) return MENU_ACTION_NONE;
   const pending = state.messagePendingAction;
   state.messageActive = false;
@@ -904,44 +970,44 @@ function handleMessageKey(state: MenuState, key: number): MenuAction {
 
 function dispatchAction(state: MenuState, action: MenuAction): MenuAction {
   switch (action.kind) {
-    case 'openMenu': {
+    case "openMenu": {
       const target = MENU_TREE[action.target];
       state.currentMenu = action.target;
       state.itemOn = findFirstSelectable(target.items, target.defaultItemOn);
       return action;
     }
-    case 'closeMenu': {
+    case "closeMenu": {
       closeMenu(state);
       return action;
     }
-    case 'openMessage': {
+    case "openMessage": {
       openMessage(state, action.text, action.needsYesNo, action.onConfirm);
       return action;
     }
-    case 'selectEpisode':
-    case 'selectLoadSlot':
-    case 'readThisAdvance':
-    case 'toggleMessages':
-    case 'toggleDetail':
-    case 'adjustSfxVolume':
-    case 'adjustMusicVolume':
-    case 'adjustSensitivity':
-    case 'adjustScreenSize':
-    case 'endGame':
-    case 'quitGame':
-    case 'selectSkill':
+    case "selectEpisode":
+    case "selectLoadSlot":
+    case "readThisAdvance":
+    case "toggleMessages":
+    case "toggleDetail":
+    case "adjustSfxVolume":
+    case "adjustMusicVolume":
+    case "adjustSensitivity":
+    case "adjustScreenSize":
+    case "endGame":
+    case "quitGame":
+    case "selectSkill":
       return action;
-    case 'selectSaveSlot': {
+    case "selectSaveSlot": {
       state.saveStringEnter = true;
       state.saveStringSlot = action.slot;
-      state.saveStringBuffer = '';
-      state.saveStringOld = '';
-      return { kind: 'beginSaveStringEntry', slot: action.slot };
+      state.saveStringBuffer = "";
+      state.saveStringOld = "";
+      return { kind: "beginSaveStringEntry", slot: action.slot };
     }
-    case 'beginSaveStringEntry':
-    case 'commitSaveStringEntry':
-    case 'cancelSaveStringEntry':
-    case 'none':
+    case "beginSaveStringEntry":
+    case "commitSaveStringEntry":
+    case "cancelSaveStringEntry":
+    case "none":
       return action;
   }
 }
@@ -984,7 +1050,7 @@ export function handleMenuKey(state: MenuState, key: number): MenuAction {
   if (!state.active) {
     if (key === KEY_ESCAPE) {
       openMenu(state, MenuKind.Main);
-      return { kind: 'openMenu', target: MenuKind.Main };
+      return { kind: "openMenu", target: MenuKind.Main };
     }
     return MENU_ACTION_NONE;
   }
@@ -1012,11 +1078,13 @@ export function handleMenuKey(state: MenuState, key: number): MenuAction {
   if (currentItem === undefined) return MENU_ACTION_NONE;
 
   if (key === KEY_LEFTARROW) {
-    if (currentItem.onLeft !== null) return dispatchAction(state, currentItem.onLeft);
+    if (currentItem.onLeft !== null)
+      return dispatchAction(state, currentItem.onLeft);
     return MENU_ACTION_NONE;
   }
   if (key === KEY_RIGHTARROW) {
-    if (currentItem.onRight !== null) return dispatchAction(state, currentItem.onRight);
+    if (currentItem.onRight !== null)
+      return dispatchAction(state, currentItem.onRight);
     return MENU_ACTION_NONE;
   }
   if (key === KEY_ENTER) {
@@ -1025,12 +1093,15 @@ export function handleMenuKey(state: MenuState, key: number): MenuAction {
   if (key === KEY_ESCAPE) {
     if (definition.parent === null) {
       closeMenu(state);
-      return { kind: 'closeMenu' };
+      return { kind: "closeMenu" };
     }
     const parentDef = MENU_TREE[definition.parent];
     state.currentMenu = definition.parent;
-    state.itemOn = findFirstSelectable(parentDef.items, parentDef.defaultItemOn);
-    return { kind: 'openMenu', target: definition.parent };
+    state.itemOn = findFirstSelectable(
+      parentDef.items,
+      parentDef.defaultItemOn,
+    );
+    return { kind: "openMenu", target: definition.parent };
   }
 
   const shortcutIndex = findShortcutIndex(definition, key);

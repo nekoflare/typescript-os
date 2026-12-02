@@ -21,29 +21,29 @@
  * `R_FlatNumForName`) is a sibling concern (its own builder).
  */
 
-import { parseColormap } from '@/doom/assets/colormap';
-import { buildPatchCatalog } from '@/doom/assets/patchCatalog';
-import { parsePnames } from '@/doom/assets/pnames';
-import { parseTextureLump } from '@/doom/assets/texture1';
-import type { TextureDefinition } from '@/doom/assets/texture1';
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import { LumpLookup } from '@/doom/wad/lumpLookup';
+import { parseColormap } from "@/doom/assets/colormap";
+import { buildPatchCatalog } from "@/doom/assets/patchCatalog";
+import { parsePnames } from "@/doom/assets/pnames";
+import { parseTextureLump } from "@/doom/assets/texture1";
+import type { TextureDefinition } from "@/doom/assets/texture1";
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
 
-import { decodePatch } from './patchDraw';
-import type { DecodedPatch } from './patchDraw';
-import type { TextureResolver } from './resolveRenderSegDeps';
-import type { TextureNumberResolver } from './segRenderModel';
-import { makeTextureCatalog } from './textureCatalog';
-import { makeTextureNumberResolver } from './textureNumberResolver';
-import { prepareWallTexture } from './wallColumns';
-import type { PreparedWallTexture } from './wallColumns';
-import { buildWallPatchPlacements } from './wallPatchPlacements';
-import type { PatchByName } from './wallPatchPlacements';
+import { decodePatch } from "./patchDraw";
+import type { DecodedPatch } from "./patchDraw";
+import type { TextureResolver } from "./resolveRenderSegDeps";
+import type { TextureNumberResolver } from "./segRenderModel";
+import { makeTextureCatalog } from "./textureCatalog";
+import { makeTextureNumberResolver } from "./textureNumberResolver";
+import { prepareWallTexture } from "./wallColumns";
+import type { PreparedWallTexture } from "./wallColumns";
+import { buildWallPatchPlacements } from "./wallPatchPlacements";
+import type { PatchByName } from "./wallPatchPlacements";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Episode-1 sky texture (shareware / registered DOOM1.WAD). */
-const SKY_TEXTURE_NAME = 'SKY1';
+const SKY_TEXTURE_NAME = "SKY1";
 
 /** The bit-exact texture/patch/sky/COLORMAP catalog for one IWAD. */
 export interface AssembledTextureCatalog {
@@ -74,11 +74,19 @@ export interface AssembledTextureCatalog {
  * const prepared = cat.textureOf(sidedefTexNum);
  * ```
  */
-export function buildAssembledTextureCatalog(directory: readonly DirectoryEntry[], wadBuffer: Uint8Array): AssembledTextureCatalog {
+export function buildAssembledTextureCatalog(
+  directory: readonly DirectoryEntry[],
+  wadBuffer: Uint8Array,
+): AssembledTextureCatalog {
   const lookup = new LumpLookup(directory);
 
-  const pnames = parsePnames(lookup.getLumpData('PNAMES', wadBuffer));
-  const orderedDefinitions: readonly TextureDefinition[] = freeze([...parseTextureLump(lookup.getLumpData('TEXTURE1', wadBuffer)), ...(lookup.hasLump('TEXTURE2') ? parseTextureLump(lookup.getLumpData('TEXTURE2', wadBuffer)) : [])]);
+  const pnames = parsePnames(lookup.getLumpData("PNAMES", wadBuffer));
+  const orderedDefinitions: readonly TextureDefinition[] = freeze([
+    ...parseTextureLump(lookup.getLumpData("TEXTURE1", wadBuffer)),
+    ...(lookup.hasLump("TEXTURE2")
+      ? parseTextureLump(lookup.getLumpData("TEXTURE2", wadBuffer))
+      : []),
+  ]);
 
   // R_InitPatches: decode each P_START..P_END patch lump once, keyed by
   // upper-cased name (W_CheckNumForName is case-insensitive).
@@ -97,18 +105,36 @@ export function buildAssembledTextureCatalog(directory: readonly DirectoryEntry[
     }
     patchByUpperName.set(entry.name.toUpperCase(), decoded);
   }
-  const patchByName: PatchByName = (name: string): DecodedPatch | null => patchByUpperName.get(name.toUpperCase()) ?? null;
+  const patchByName: PatchByName = (name: string): DecodedPatch | null =>
+    patchByUpperName.get(name.toUpperCase()) ?? null;
 
   const textureNumber = makeTextureNumberResolver(orderedDefinitions);
   const textureOf = makeTextureCatalog(orderedDefinitions, pnames, patchByName);
-  const colormaps = parseColormap(lookup.getLumpData('COLORMAP', wadBuffer));
+  const colormaps = parseColormap(lookup.getLumpData("COLORMAP", wadBuffer));
 
   // Sky is an ordinary texture composited through the bit-exact path.
-  const skyDef = orderedDefinitions.find((definition) => definition.name.toUpperCase() === SKY_TEXTURE_NAME);
+  const skyDef = orderedDefinitions.find(
+    (definition) => definition.name.toUpperCase() === SKY_TEXTURE_NAME,
+  );
   if (skyDef === undefined) {
-    throw new Error(`buildAssembledTextureCatalog: ${SKY_TEXTURE_NAME} not found in TEXTURE1/TEXTURE2`);
+    throw new Error(
+      `buildAssembledTextureCatalog: ${SKY_TEXTURE_NAME} not found in TEXTURE1/TEXTURE2`,
+    );
   }
-  const skyTexture = prepareWallTexture(skyDef.name, skyDef.width, skyDef.height, buildWallPatchPlacements(skyDef, pnames, patchByName));
+  const skyTexture = prepareWallTexture(
+    skyDef.name,
+    skyDef.width,
+    skyDef.height,
+    buildWallPatchPlacements(skyDef, pnames, patchByName),
+  );
 
-  return freeze({ orderedDefinitions, pnames, patchByName, textureNumber, textureOf, colormaps, skyTexture });
+  return freeze({
+    orderedDefinitions,
+    pnames,
+    patchByName,
+    textureNumber,
+    textureOf,
+    colormaps,
+    skyTexture,
+  });
 }

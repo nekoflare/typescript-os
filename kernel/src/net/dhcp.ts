@@ -73,17 +73,38 @@ type Client = {
 
 const clients = new Map<Iface, Client>();
 
-function options(type: number, extra: [number, Uint8Array][], mac: Uint8Array): DhcpOptions {
+function options(
+  type: number,
+  extra: [number, Uint8Array][],
+  mac: Uint8Array,
+): DhcpOptions {
   const o: DhcpOptions = new Map();
   o.set(OPT_MESSAGE_TYPE, optByte.toBuffer(type));
   o.set(OPT_CLIENT_ID, concat(new Uint8Array([1]), mac));
   for (const [code, v] of extra) o.set(code, v);
   o.set(OPT_HOSTNAME, new TextEncoder().encode(hostname));
-  o.set(OPT_PARAMETERS, optBytes.toBuffer([OPT_SUBNET_MASK, OPT_ROUTER, OPT_DNS, OPT_LEASE_TIME, OPT_RENEWAL_TIME, OPT_REBINDING_TIME]));
+  o.set(
+    OPT_PARAMETERS,
+    optBytes.toBuffer([
+      OPT_SUBNET_MASK,
+      OPT_ROUTER,
+      OPT_DNS,
+      OPT_LEASE_TIME,
+      OPT_RENEWAL_TIME,
+      OPT_REBINDING_TIME,
+    ]),
+  );
   return o;
 }
 
-function message(c: Client, type: number, ciaddr: number, extra: [number, Uint8Array][], broadcast: boolean, started: number): Uint8Array {
+function message(
+  c: Client,
+  type: number,
+  ciaddr: number,
+  extra: [number, Uint8Array][],
+  broadcast: boolean,
+  started: number,
+): Uint8Array {
   const mac = c.iface.nic.mac;
   const chaddr = new Uint8Array(16);
   chaddr.set(mac);
@@ -117,21 +138,40 @@ function newXid(): number {
  * `cap` s), until `deadline` (timeNow()). Null: none came, or the client
  * started over meanwhile.
  */
-async function exchange(c: Client, run: number, packet: () => Uint8Array, dst: number, src: number, types: number[], deadline: number, cap = 32, server = 0): Promise<{ m: Message; type: number } | null> {
+async function exchange(
+  c: Client,
+  run: number,
+  packet: () => Uint8Array,
+  dst: number,
+  src: number,
+  types: number[],
+  deadline: number,
+  cap = 32,
+  server = 0,
+): Promise<{ m: Message; type: number } | null> {
   let got: { m: Message; type: number } | null = null;
   c.take = (m, type) => {
     if (types.indexOf(type) < 0 || got !== null) return;
     // (The one asked, if it says who it is.)
     const id = m.options.get(OPT_SERVER_ID);
-    if (server !== 0 && id !== undefined && addressesIn(id)[0] !== server) return;
+    if (server !== 0 && id !== undefined && addressesIn(id)[0] !== server)
+      return;
     got = { m, type };
   };
   try {
-    for (let wait = 1000; timeNow() < deadline; wait = Math.min(wait * 2, cap * 1000)) {
+    for (
+      let wait = 1000;
+      timeNow() < deadline;
+      wait = Math.min(wait * 2, cap * 1000)
+    ) {
       if (c.run !== run) return null;
-      udpSend(dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, packet(), { iface: c.iface, src }).catch(() => {});
+      udpSend(dst, DHCP_CLIENT_PORT, DHCP_SERVER_PORT, packet(), {
+        iface: c.iface,
+        src,
+      }).catch(() => {});
       const until = Math.min(deadline, timeNow() + wait);
-      while (timeNow() < until && got === null && c.run === run) await sleep(20);
+      while (timeNow() < until && got === null && c.run === run)
+        await sleep(20);
       if (got !== null) return got;
     }
     return null;
@@ -140,17 +180,28 @@ async function exchange(c: Client, run: number, packet: () => Uint8Array, dst: n
   }
 }
 
-type Lease = { ip: number; prefix: number; gateway: number; dns: number[]; server: number; lease: number; t1: number; t2: number };
+type Lease = {
+  ip: number;
+  prefix: number;
+  gateway: number;
+  dns: number[];
+  server: number;
+  lease: number;
+  t1: number;
+  t2: number;
+};
 
 /** The addresses in an option. */
 function addressesIn(b: Uint8Array): number[] {
   const out: number[] = [];
-  for (let k = 0; k + 4 <= b.length; k += 4) out.push(optAddress.fromBuffer(b.subarray(k, k + 4)));
+  for (let k = 0; k + 4 <= b.length; k += 4)
+    out.push(optAddress.fromBuffer(b.subarray(k, k + 4)));
   return out;
 }
 
 /** Whether a host can have the address. */
-const unicast = (ip: number): boolean => ip >>> 24 !== 0 && !isLoopback(ip) && !isMulticast(ip) && ip >>> 28 !== 15;
+const unicast = (ip: number): boolean =>
+  ip >>> 24 !== 0 && !isLoopback(ip) && !isMulticast(ip) && ip >>> 28 !== 15;
 
 /** The lease a reply gives; null if it can't be one. */
 function leaseOf(m: Message, from: number): Lease | null {
@@ -161,13 +212,28 @@ function leaseOf(m: Message, from: number): Lease | null {
   const dns = get(OPT_DNS);
   const server = get(OPT_SERVER_ID);
   const leaseTime = get(OPT_LEASE_TIME);
-  const seconds = (b: Uint8Array | undefined, otherwise: number): number => (b !== undefined && b.length >= 4 ? optSeconds.fromBuffer(b) : otherwise);
+  const seconds = (b: Uint8Array | undefined, otherwise: number): number =>
+    b !== undefined && b.length >= 4 ? optSeconds.fromBuffer(b) : otherwise;
   const lease = Math.max(LEASE_MIN, seconds(leaseTime, 0xffffffff));
-  const t2 = Math.min(seconds(get(OPT_REBINDING_TIME), Infinity), Math.floor((lease * 7) / 8));
-  const t1 = Math.min(seconds(get(OPT_RENEWAL_TIME), Infinity), Math.floor(lease / 2), t2);
+  const t2 = Math.min(
+    seconds(get(OPT_REBINDING_TIME), Infinity),
+    Math.floor((lease * 7) / 8),
+  );
+  const t1 = Math.min(
+    seconds(get(OPT_RENEWAL_TIME), Infinity),
+    Math.floor(lease / 2),
+    t2,
+  );
   // No mask: the class's (RFC 2131 says the client should ask; everyone sends one).
   const ip = m.yiaddr;
-  const prefix = mask !== undefined && mask.length >= 4 ? (prefixOf(optAddress.fromBuffer(mask)) ?? 24) : ip >>> 31 === 0 ? 8 : ip >>> 30 === 2 ? 16 : 24;
+  const prefix =
+    mask !== undefined && mask.length >= 4
+      ? (prefixOf(optAddress.fromBuffer(mask)) ?? 24)
+      : ip >>> 31 === 0
+        ? 8
+        : ip >>> 30 === 2
+          ? 16
+          : 24;
   if (!unicast(ip) || prefix === 0) return null;
   const router = routers !== undefined ? (addressesIn(routers)[0] ?? 0) : 0;
   const id = server !== undefined ? (addressesIn(server)[0] ?? from) : from;
@@ -175,7 +241,10 @@ function leaseOf(m: Message, from: number): Lease | null {
     ip,
     prefix,
     gateway: router !== ip && unicast(router) ? router : 0,
-    dns: dns !== undefined ? addressesIn(dns).filter(unicast).slice(0, DNS_SERVERS) : [],
+    dns:
+      dns !== undefined
+        ? addressesIn(dns).filter(unicast).slice(0, DNS_SERVERS)
+        : [],
     server: unicast(id) ? id : from,
     lease,
     t1: Math.max(LEASE_MIN / 2, t1),
@@ -185,14 +254,19 @@ function leaseOf(m: Message, from: number): Lease | null {
 
 function bind(c: Client, l: Lease, renewed: boolean): void {
   const i = c.iface;
-  const changed = i.ip !== l.ip || i.prefix !== l.prefix || i.gateway !== l.gateway;
+  const changed =
+    i.ip !== l.ip || i.prefix !== l.prefix || i.gateway !== l.gateway;
   configure(i, l.ip, l.prefix, l.gateway, l.dns);
-  const lease = l.lease === 0xffffffff ? "infinite lease" : `lease ${l.lease} s`;
+  const lease =
+    l.lease === 0xffffffff ? "infinite lease" : `lease ${l.lease} s`;
   i.how = `DHCP from ${formatIp(l.server)}, ${lease}`;
   if (!renewed || changed) {
     const gw = l.gateway !== 0 ? `, gateway ${formatIp(l.gateway)}` : "";
     const dns = l.dns.length ? `, DNS ${l.dns.map(formatIp).join(" ")}` : "";
-    netLog(i.name, `DHCP: ${formatIp(l.ip)}/${l.prefix}${gw}${dns}, ${lease} (from ${formatIp(l.server)})`);
+    netLog(
+      i.name,
+      `DHCP: ${formatIp(l.ip)}/${l.prefix}${gw}${dns}, ${lease} (from ${formatIp(l.server)})`,
+    );
   }
 }
 
@@ -205,7 +279,15 @@ async function runClient(c: Client): Promise<void> {
     const started = timeNow();
     i.how = "DHCP: discovering";
     // The first try at boot gives up after 4 s, so the boot goes on; later ones keep at it.
-    const offer = await exchange(c, run, () => message(c, DHCPDISCOVER, 0, [], true, started), BROADCAST, 0, [DHCPOFFER], attempt === 0 ? started + 4000 : Infinity);
+    const offer = await exchange(
+      c,
+      run,
+      () => message(c, DHCPDISCOVER, 0, [], true, started),
+      BROADCAST,
+      0,
+      [DHCPOFFER],
+      attempt === 0 ? started + 4000 : Infinity,
+    );
     if (c.run !== run) return;
     if (offer === null) {
       if (attempt === 0) {
@@ -224,7 +306,18 @@ async function runClient(c: Client): Promise<void> {
     const ack = await exchange(
       c,
       run,
-      () => message(c, DHCPREQUEST, 0, [[OPT_REQUESTED_IP, optAddress.toBuffer(offered.ip)], [OPT_SERVER_ID, optAddress.toBuffer(offered.server)]], true, started),
+      () =>
+        message(
+          c,
+          DHCPREQUEST,
+          0,
+          [
+            [OPT_REQUESTED_IP, optAddress.toBuffer(offered.ip)],
+            [OPT_SERVER_ID, optAddress.toBuffer(offered.server)],
+          ],
+          true,
+          started,
+        ),
       BROADCAST,
       0,
       [DHCPACK, DHCPNAK],
@@ -234,7 +327,11 @@ async function runClient(c: Client): Promise<void> {
     );
     if (c.run !== run) return;
     if (ack === null || ack.type === DHCPNAK) {
-      if (ack !== null) netLog(i.name, `DHCP: ${formatIp(offered.server)} said no to ${formatIp(offered.ip)}`);
+      if (ack !== null)
+        netLog(
+          i.name,
+          `DHCP: ${formatIp(offered.server)} said no to ${formatIp(offered.ip)}`,
+        );
       continue;
     }
     const first = leaseOf(ack.m, offered.server);
@@ -249,17 +346,46 @@ async function runClient(c: Client): Promise<void> {
     for (;;) {
       const boundAt = timeNow();
       if (lease.lease === 0xffffffff) return;
-      const t1 = boundAt + lease.t1 * 1000, t2 = boundAt + lease.t2 * 1000, end = boundAt + lease.lease * 1000;
-      while (timeNow() < t1 && c.run === run) await sleep(Math.min(1000, t1 - timeNow()));
+      const t1 = boundAt + lease.t1 * 1000,
+        t2 = boundAt + lease.t2 * 1000,
+        end = boundAt + lease.lease * 1000;
+      while (timeNow() < t1 && c.run === run)
+        await sleep(Math.min(1000, t1 - timeNow()));
       if (c.run !== run) return;
       c.xid = newXid();
       const req = () => message(c, DHCPREQUEST, lease.ip, [], false, boundAt);
-      let reply = await exchange(c, run, req, lease.server, lease.ip, [DHCPACK, DHCPNAK], t2, 60, lease.server);
-      if (reply === null && c.run === run) reply = await exchange(c, run, req, BROADCAST, lease.ip, [DHCPACK, DHCPNAK], end, 60);
+      let reply = await exchange(
+        c,
+        run,
+        req,
+        lease.server,
+        lease.ip,
+        [DHCPACK, DHCPNAK],
+        t2,
+        60,
+        lease.server,
+      );
+      if (reply === null && c.run === run)
+        reply = await exchange(
+          c,
+          run,
+          req,
+          BROADCAST,
+          lease.ip,
+          [DHCPACK, DHCPNAK],
+          end,
+          60,
+        );
       if (c.run !== run) return;
-      const renewed: Lease | null = reply === null || reply.type === DHCPNAK ? null : leaseOf(reply.m, lease.server);
+      const renewed: Lease | null =
+        reply === null || reply.type === DHCPNAK
+          ? null
+          : leaseOf(reply.m, lease.server);
       if (renewed === null) {
-        netLog(i.name, `DHCP: lost ${formatIp(lease.ip)}${reply === null ? " (the lease ran out)" : ` (${formatIp(lease.server)} said no)`}`);
+        netLog(
+          i.name,
+          `DHCP: lost ${formatIp(lease.ip)}${reply === null ? " (the lease ran out)" : ` (${formatIp(lease.server)} said no)`}`,
+        );
         configure(i, 0, 0, 0, []);
         break;
       }

@@ -36,10 +36,14 @@ const LINES_MAX = 100000;
 
 /** An HLS playlist, an M3U or a PLS file, by its content. */
 export function parsePlaylist(text: string): Playlist {
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n|\r/).map((l) => l.trim());
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n|\r/)
+    .map((l) => l.trim());
   if (lines.length > LINES_MAX) throw new PlaylistError("a playlist too long");
   if (lines.some((l) => /^\[playlist\]$/i.test(l))) return parsePls(lines);
-  const hls = lines[0] === "#EXTM3U" && lines.some((l) => l.startsWith("#EXT-X-"));
+  const hls =
+    lines[0] === "#EXTM3U" && lines.some((l) => l.startsWith("#EXT-X-"));
   if (!hls) {
     // A plain M3U: URIs, each maybe after an #EXTINF with its title.
     const entries: { uri: string; title: string }[] = [];
@@ -60,27 +64,47 @@ export function parsePlaylist(text: string): Playlist {
       if (!lines[k].startsWith("#EXT-X-STREAM-INF:")) continue;
       const attrs = attributes(lines[k].slice(18));
       let j = k + 1;
-      while (j < lines.length && (lines[j] === "" || lines[j].startsWith("#"))) j++;
-      if (j < lines.length) variants.push({ uri: lines[j], bandwidth: Number(attrs.BANDWIDTH) || 0, codecs: attrs.CODECS ?? "" });
+      while (j < lines.length && (lines[j] === "" || lines[j].startsWith("#")))
+        j++;
+      if (j < lines.length)
+        variants.push({
+          uri: lines[j],
+          bandwidth: Number(attrs.BANDWIDTH) || 0,
+          codecs: attrs.CODECS ?? "",
+        });
     }
-    if (variants.length === 0) throw new PlaylistError("a multivariant playlist without variants");
+    if (variants.length === 0)
+      throw new PlaylistError("a multivariant playlist without variants");
     return { kind: "variants", variants };
   }
-  let targetDuration = 10, sequence = 0, ended = false, unsupported: string | null = null;
-  let duration = 0, discontinuity = false;
+  let targetDuration = 10,
+    sequence = 0,
+    ended = false,
+    unsupported: string | null = null;
+  let duration = 0,
+    discontinuity = false;
   const segments: Segment[] = [];
   for (const l of lines) {
-    if (l.startsWith("#EXT-X-TARGETDURATION:")) targetDuration = Math.max(1, Number(l.slice(22)) || 10);
-    else if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:")) sequence = Number(l.slice(22)) || 0;
+    if (l.startsWith("#EXT-X-TARGETDURATION:"))
+      targetDuration = Math.max(1, Number(l.slice(22)) || 10);
+    else if (l.startsWith("#EXT-X-MEDIA-SEQUENCE:"))
+      sequence = Number(l.slice(22)) || 0;
     else if (l.startsWith("#EXTINF:")) duration = parseFloat(l.slice(8)) || 0;
     else if (l === "#EXT-X-DISCONTINUITY") discontinuity = true;
     else if (l === "#EXT-X-ENDLIST") ended = true;
     else if (l.startsWith("#EXT-X-KEY:")) {
       const m = attributes(l.slice(11)).METHOD;
-      if (m !== undefined && m !== "NONE") unsupported = `encrypted segments (${m})`;
-    } else if (l.startsWith("#EXT-X-MAP:")) unsupported = "fragmented MP4 segments";
+      if (m !== undefined && m !== "NONE")
+        unsupported = `encrypted segments (${m})`;
+    } else if (l.startsWith("#EXT-X-MAP:"))
+      unsupported = "fragmented MP4 segments";
     else if (l !== "" && !l.startsWith("#")) {
-      segments.push({ uri: l, duration, sequence: sequence + segments.length, discontinuity });
+      segments.push({
+        uri: l,
+        duration,
+        sequence: sequence + segments.length,
+        discontinuity,
+      });
       duration = 0;
       discontinuity = false;
     }
@@ -90,13 +114,19 @@ export function parsePlaylist(text: string): Playlist {
 
 /** A PLS file: File1=..., Title1=... */
 function parsePls(lines: string[]): Playlist {
-  const files = new Map<number, string>(), titles = new Map<number, string>();
+  const files = new Map<number, string>(),
+    titles = new Map<number, string>();
   for (const l of lines) {
     const m = /^(File|Title)(\d+)=(.*)$/i.exec(l);
     if (m === null) continue;
-    (m[1].toLowerCase() === "file" ? files : titles).set(Number(m[2]), m[3].trim());
+    (m[1].toLowerCase() === "file" ? files : titles).set(
+      Number(m[2]),
+      m[3].trim(),
+    );
   }
-  const entries = [...files.keys()].sort((a, b) => a - b).map((k) => ({ uri: files.get(k)!, title: titles.get(k) ?? "" }));
+  const entries = [...files.keys()]
+    .sort((a, b) => a - b)
+    .map((k) => ({ uri: files.get(k)!, title: titles.get(k) ?? "" }));
   if (entries.length === 0) throw new PlaylistError("an empty playlist");
   return { kind: "list", entries };
 }
@@ -105,7 +135,8 @@ function parsePls(lines: string[]): Playlist {
 function attributes(s: string): Record<string, string> {
   const out: Record<string, string> = {};
   const re = /([A-Z0-9-]+)=("[^"]*"|[^,]*)/g;
-  for (let m = re.exec(s); m !== null; m = re.exec(s)) out[m[1]] = m[2].startsWith('"') ? m[2].slice(1, -1) : m[2];
+  for (let m = re.exec(s); m !== null; m = re.exec(s))
+    out[m[1]] = m[2].startsWith('"') ? m[2].slice(1, -1) : m[2];
   return out;
 }
 
@@ -115,7 +146,11 @@ function attributes(s: string): Record<string, string> {
  * whose high band isn't decoded.
  */
 export function pickVariant(variants: Variant[]): Variant {
-  const audio = variants.filter((v) => v.codecs !== "" && v.codecs.split(",").every((c) => c.trim().startsWith("mp4a")));
+  const audio = variants.filter(
+    (v) =>
+      v.codecs !== "" &&
+      v.codecs.split(",").every((c) => c.trim().startsWith("mp4a")),
+  );
   const pool = audio.length ? audio : variants;
   return pool.reduce((a, b) => (b.bandwidth > a.bandwidth ? b : a));
 }

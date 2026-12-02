@@ -37,14 +37,14 @@
  * callbacks (in exact vanilla order) and whatever they mutate.
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { NF_SUBSECTOR } from '@/doom/map/bspStructs';
-import type { MapNode } from '@/doom/map/bspStructs';
-import { pointOnSide } from '@/doom/map/nodeTraversal';
+import type { Fixed } from "@/doom/core/fixed";
+import { NF_SUBSECTOR } from "@/doom/map/bspStructs";
+import type { MapNode } from "@/doom/map/bspStructs";
+import { pointOnSide } from "@/doom/map/nodeTraversal";
 
-import type { CheckBBoxView } from './checkBBox';
-import { rCheckBBox } from './checkBBox';
-import type { ClipState } from './solidSegs';
+import type { CheckBBoxView } from "./checkBBox";
+import { rCheckBBox } from "./checkBBox";
+import type { ClipState } from "./solidSegs";
 
 /** `R_Subsector` callback — invoked once per visible subsector, in vanilla front-to-back order. */
 export type SubsectorVisitor = (subsectorIndex: number) => void;
@@ -61,7 +61,13 @@ export interface RenderBspScene {
  * `short`; `-1` (0xFFFF with the 0x8000 bit set) means "subsector 0"
  * (degenerate single-leaf maps).
  */
-function descend(bspnum: number, scene: RenderBspScene, view: CheckBBoxView, state: ClipState, onSubsector: SubsectorVisitor): void {
+function descend(
+  bspnum: number,
+  scene: RenderBspScene,
+  view: CheckBBoxView,
+  state: ClipState,
+  onSubsector: SubsectorVisitor,
+): void {
   if ((bspnum & NF_SUBSECTOR) !== 0) {
     if (bspnum === -1) {
       onSubsector(0);
@@ -95,7 +101,12 @@ function descend(bspnum: number, scene: RenderBspScene, view: CheckBBoxView, sta
  * degenerate empty-`nodes` map (single subsector, no tree) it visits
  * subsector 0 when one exists, matching `walkBspFromViewpoint`.
  */
-export function renderBspNode(scene: RenderBspScene, view: CheckBBoxView, state: ClipState, onSubsector: SubsectorVisitor): void {
+export function renderBspNode(
+  scene: RenderBspScene,
+  view: CheckBBoxView,
+  state: ClipState,
+  onSubsector: SubsectorVisitor,
+): void {
   if (scene.nodes.length === 0) {
     if (scene.subsectorCount > 0) {
       onSubsector(0);

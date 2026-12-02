@@ -44,7 +44,13 @@ export class LocalApic {
    * timer on `timer`, LINT0 (the 8259s'
    * virtual wire) masked, and the LINT pins the MADT wires to NMI as NMIs.
    */
-  enable(spurious: number, error: number, timer: number, nmis: LapicNmi[], cpuUid: number): void {
+  enable(
+    spurious: number,
+    error: number,
+    timer: number,
+    nmis: LapicNmi[],
+    cpuUid: number,
+  ): void {
     const base = rdmsr(APIC_BASE_MSR);
     if (!bit(base % 4294967296, 11)) wrmsr(APIC_BASE_MSR, base + 2048); // global enable
     this.write(SVR, 0x100 | spurious);
@@ -53,7 +59,10 @@ export class LocalApic {
     this.write(LVT_LINT1, MASKED);
     for (const n of nmis) {
       if (n.uid !== 0xff && n.uid !== cpuUid) continue;
-      const v = (4 << 8) | (n.polarity === "low" ? 1 << 13 : 0) | (n.trigger === "level" ? 1 << 15 : 0); // NMI delivery
+      const v =
+        (4 << 8) |
+        (n.polarity === "low" ? 1 << 13 : 0) |
+        (n.trigger === "level" ? 1 << 15 : 0); // NMI delivery
       this.write(n.lint === 0 ? LVT_LINT0 : LVT_LINT1, v);
     }
     this.write(LVT_ERROR, error);

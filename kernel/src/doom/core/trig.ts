@@ -20,7 +20,7 @@
  * ```
  */
 
-import { FRACBITS } from './fixed';
+import { FRACBITS } from "./fixed";
 
 /** Number of fine angles in a full circle (8192). */
 export const FINEANGLES = 8192;

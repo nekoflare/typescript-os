@@ -51,11 +51,17 @@ export function atomicWait(t: Thread, c: Cpu): number {
     const addr = ulong(c, 0);
     const key = keyOf(t, addr);
     const clock = int(c, 2);
-    if (clock !== CLOCK.CLOCK_REALTIME && clock !== CLOCK.CLOCK_MONOTONIC) fail(E.EINVAL);
+    if (clock !== CLOCK.CLOCK_REALTIME && clock !== CLOCK.CLOCK_MONOTONIC)
+      fail(E.EINVAL);
     if ((t.readU32(addr) | 0) !== int(c, 1)) fail(E.EAGAIN);
     const absolute = (int(c, 3) & TIMER_ABSTIME) !== 0;
     const begin = t.kernel.now();
-    t.call.deadline = long(c, 4) < 0 ? Infinity : begin + time(c, 4) - (!absolute ? 0 : clock === CLOCK.CLOCK_REALTIME ? now() : begin);
+    t.call.deadline =
+      long(c, 4) < 0
+        ? Infinity
+        : begin +
+          time(c, 4) -
+          (!absolute ? 0 : clock === CLOCK.CLOCK_REALTIME ? now() : begin);
     if (t.call.deadline <= begin) fail(E.ETIMEDOUT);
     t.waitKey = key;
     t.call.cleanup = () => leave(t);
@@ -92,8 +98,14 @@ export function releaseRobust(t: Thread): void {
   const { space } = t.proc;
   const b = new Uint8Array(8);
   const d = new DataView(b.buffer);
-  const word = (addr: number): number | null => (addr > 0 && addr < 2 ** 47 && space.read(addr, b.subarray(0, 4)) ? d.getUint32(0, true) : null);
-  const pointer = (addr: number): number | null => (addr > 0 && addr < 2 ** 47 && space.read(addr, b) ? d.getUint32(4, true) * 4294967296 + d.getUint32(0, true) : null);
+  const word = (addr: number): number | null =>
+    addr > 0 && addr < 2 ** 47 && space.read(addr, b.subarray(0, 4))
+      ? d.getUint32(0, true)
+      : null;
+  const pointer = (addr: number): number | null =>
+    addr > 0 && addr < 2 ** 47 && space.read(addr, b)
+      ? d.getUint32(4, true) * 4294967296 + d.getUint32(0, true)
+      : null;
   const list = new Uint8Array(ROBUST_LIST.size);
   if (!space.read(head, list)) return;
   const offset = ROBUST_LIST.get(list, "offset");
@@ -118,7 +130,14 @@ export function releaseRobust(t: Thread): void {
   };
   const pending = ROBUST_LIST.get(list, "pending");
   let entry: number | null = ROBUST_LIST.get(list, "list");
-  for (let i = 0; i < MAX && entry !== null && entry !== 0 && Math.floor(entry / 2) * 2 !== head; i++) {
+  for (
+    let i = 0;
+    i < MAX &&
+    entry !== null &&
+    entry !== 0 &&
+    Math.floor(entry / 2) * 2 !== head;
+    i++
+  ) {
     const next: number | null = pointer(Math.floor(entry / 2) * 2);
     if (entry !== pending) release(entry, false);
     entry = next;

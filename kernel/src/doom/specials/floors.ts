@@ -74,13 +74,13 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT } from '@/doom/core/fixed';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
-import { PlaneMoveResult } from './doors';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT } from "@/doom/core/fixed";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import { REMOVED, ThinkerNode } from "@/doom/world/thinkers";
+import { PlaneMoveResult } from "./doors";
 
-export { PlaneMoveResult } from './doors';
+export { PlaneMoveResult } from "./doors";
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -192,7 +192,14 @@ export interface FloorCallbacks {
    * T_MovePlane(sector, speed, destheight, crush, floorOrCeiling,
    * direction).  Floors always pass `floorOrCeiling = 0`.
    */
-  movePlane(sector: FloorSector, speed: Fixed, destheight: Fixed, crush: boolean, floorOrCeiling: 0 | 1, direction: -1 | 1): PlaneMoveResult;
+  movePlane(
+    sector: FloorSector,
+    speed: Fixed,
+    destheight: Fixed,
+    crush: boolean,
+    floorOrCeiling: 0 | 1,
+    direction: -1 | 1,
+  ): PlaneMoveResult;
 
   /** P_FindLowestFloorSurrounding — minimum neighbor floorheight. */
   findLowestFloorSurrounding(sector: FloorSector): Fixed;
@@ -220,7 +227,10 @@ export interface FloorCallbacks {
    * neighbor matches — `lowerAndChange` then keeps its seeded
    * defaults (sector's own floorpic, `newspecial = 0`).
    */
-  findAdjacentSectorAtFloorHeight(sector: FloorSector, height: Fixed): AdjacentSectorFloorMatch | null;
+  findAdjacentSectorAtFloorHeight(
+    sector: FloorSector,
+    height: Fixed,
+  ): AdjacentSectorFloorMatch | null;
 
   /** S_StartSound at the floor sector's soundorg.  Non-fatal if omitted. */
   startSectorSound?(sector: FloorSector, sfx: number): void;
@@ -280,7 +290,14 @@ export function tMoveFloor(thinker: ThinkerNode): void {
   const floor = thinker as FloorMove;
   const callbacks = floor.callbacks;
 
-  const res = callbacks.movePlane(floor.sector, floor.speed, floor.floordestheight, floor.crush, 0, floor.direction);
+  const res = callbacks.movePlane(
+    floor.sector,
+    floor.speed,
+    floor.floordestheight,
+    floor.crush,
+    0,
+    floor.direction,
+  );
 
   if ((callbacks.getLevelTime() & 7) === 0) {
     callbacks.startSectorSound?.(floor.sector, SFX_STNMOV);
@@ -324,7 +341,13 @@ export function tMoveFloor(thinker: ThinkerNode): void {
  * `EV_DoDonut` (step 12-006) constructs donutRaise movers directly
  * and overwrites those fields.
  */
-export function evDoFloor(line: FloorLine, type: FloorType, sectors: readonly FloorSector[], thinkerList: ThinkerList, callbacks: FloorCallbacks): number {
+export function evDoFloor(
+  line: FloorLine,
+  type: FloorType,
+  sectors: readonly FloorSector[],
+  thinkerList: ThinkerList,
+  callbacks: FloorCallbacks,
+): number {
   let created = 0;
   for (const sector of sectors) {
     if (sector.tag !== line.tag) continue;
@@ -378,13 +401,19 @@ export function evDoFloor(line: FloorLine, type: FloorType, sectors: readonly Fl
       case FloorType.raiseFloorTurbo:
         floor.direction = FloorDirection.up;
         floor.speed = (FLOORSPEED * 4) | 0;
-        floor.floordestheight = callbacks.findNextHighestFloor(sector, sector.floorheight);
+        floor.floordestheight = callbacks.findNextHighestFloor(
+          sector,
+          sector.floorheight,
+        );
         break;
 
       case FloorType.raiseFloorToNearest:
         floor.direction = FloorDirection.up;
         floor.speed = FLOORSPEED;
-        floor.floordestheight = callbacks.findNextHighestFloor(sector, sector.floorheight);
+        floor.floordestheight = callbacks.findNextHighestFloor(
+          sector,
+          sector.floorheight,
+        );
         break;
 
       case FloorType.raiseFloor24:
@@ -396,7 +425,8 @@ export function evDoFloor(line: FloorLine, type: FloorType, sectors: readonly Fl
       case FloorType.raiseFloor512:
         floor.direction = FloorDirection.up;
         floor.speed = FLOORSPEED;
-        floor.floordestheight = (sector.floorheight + FLOOR_512_UNIT_OFFSET) | 0;
+        floor.floordestheight =
+          (sector.floorheight + FLOOR_512_UNIT_OFFSET) | 0;
         break;
 
       case FloorType.raiseFloor24AndChange:

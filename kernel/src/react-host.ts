@@ -47,7 +47,10 @@ export function baseHostConfig(name: string, isPrimaryRenderer: boolean) {
       updatePriority = p;
     },
     getCurrentUpdatePriority: () => updatePriority,
-    resolveUpdatePriority: () => (updatePriority !== NoEventPriority ? updatePriority : DefaultEventPriority),
+    resolveUpdatePriority: () =>
+      updatePriority !== NoEventPriority
+        ? updatePriority
+        : DefaultEventPriority,
     resolveEventType: () => null,
     resolveEventTimeStamp: () => -1.1,
     trackSchedulerEvent: () => {},
@@ -67,7 +70,9 @@ export function baseHostConfig(name: string, isPrimaryRenderer: boolean) {
     afterActiveInstanceBlur: () => {},
     prepareScopeUpdate: () => {},
     getInstanceFromScope: () => null,
-    bindToConsole: (methodName: "log" | "warn" | "error", args: unknown[]) => () => console[methodName](...args),
+    bindToConsole:
+      (methodName: "log" | "warn" | "error", args: unknown[]) => () =>
+        console[methodName](...args),
   };
 }
 

@@ -18,7 +18,12 @@ const REQUEST_ABSOLUTE = 0x53424152;
 const VERSION_ID = 0x3442554a;
 
 /** Where the pointer is, as fractions of the screen in [0, 1). */
-export type AbsolutePointer = { x: number; y: number; buttons: number; wheel: number };
+export type AbsolutePointer = {
+  x: number;
+  y: number;
+  buttons: number;
+  wheel: number;
+};
 
 let active = false;
 
@@ -52,7 +57,10 @@ export function vmmouseRead(): AbsolutePointer[] {
     out.push({
       x: (x & 0xffff) / 0x10000,
       y: (y & 0xffff) / 0x10000,
-      buttons: (flags & 0x20 ? 1 : 0) | (flags & 0x10 ? 2 : 0) | (flags & 0x08 ? 4 : 0),
+      buttons:
+        (flags & 0x20 ? 1 : 0) |
+        (flags & 0x10 ? 2 : 0) |
+        (flags & 0x08 ? 4 : 0),
       wheel: (z << 24) >> 24, // a signed byte
     });
   }

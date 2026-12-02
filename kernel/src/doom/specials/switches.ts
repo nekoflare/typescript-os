@@ -96,9 +96,9 @@
  * ```
  */
 
-import type { GameMode } from '@/doom/bootstrap/gameMode';
+import type { GameMode } from "@/doom/bootstrap/gameMode";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -149,46 +149,46 @@ export interface SwitchTexturePair {
  * represented by iteration end, not a data row.
  */
 export const ALPH_SWITCH_LIST: readonly SwitchTexturePair[] = freeze([
-  { off: 'SW1BRCOM', on: 'SW2BRCOM', episode: 1 },
-  { off: 'SW1BRN1', on: 'SW2BRN1', episode: 1 },
-  { off: 'SW1BRN2', on: 'SW2BRN2', episode: 1 },
-  { off: 'SW1BRNGN', on: 'SW2BRNGN', episode: 1 },
-  { off: 'SW1BROWN', on: 'SW2BROWN', episode: 1 },
-  { off: 'SW1COMM', on: 'SW2COMM', episode: 1 },
-  { off: 'SW1COMP', on: 'SW2COMP', episode: 1 },
-  { off: 'SW1DIRT', on: 'SW2DIRT', episode: 1 },
-  { off: 'SW1EXIT', on: 'SW2EXIT', episode: 1 },
-  { off: 'SW1GRAY', on: 'SW2GRAY', episode: 1 },
-  { off: 'SW1GRAY1', on: 'SW2GRAY1', episode: 1 },
-  { off: 'SW1METAL', on: 'SW2METAL', episode: 1 },
-  { off: 'SW1PIPE', on: 'SW2PIPE', episode: 1 },
-  { off: 'SW1SLAD', on: 'SW2SLAD', episode: 1 },
-  { off: 'SW1STARG', on: 'SW2STARG', episode: 1 },
-  { off: 'SW1STON1', on: 'SW2STON1', episode: 1 },
-  { off: 'SW1STON2', on: 'SW2STON2', episode: 1 },
-  { off: 'SW1STONE', on: 'SW2STONE', episode: 1 },
-  { off: 'SW1STRTN', on: 'SW2STRTN', episode: 1 },
-  { off: 'SW1BLUE', on: 'SW2BLUE', episode: 2 },
-  { off: 'SW1CMT', on: 'SW2CMT', episode: 2 },
-  { off: 'SW1GARG', on: 'SW2GARG', episode: 2 },
-  { off: 'SW1GSTON', on: 'SW2GSTON', episode: 2 },
-  { off: 'SW1HOT', on: 'SW2HOT', episode: 2 },
-  { off: 'SW1LION', on: 'SW2LION', episode: 2 },
-  { off: 'SW1SATYR', on: 'SW2SATYR', episode: 2 },
-  { off: 'SW1SKIN', on: 'SW2SKIN', episode: 2 },
-  { off: 'SW1VINE', on: 'SW2VINE', episode: 2 },
-  { off: 'SW1WOOD', on: 'SW2WOOD', episode: 2 },
-  { off: 'SW1PANEL', on: 'SW2PANEL', episode: 3 },
-  { off: 'SW1ROCK', on: 'SW2ROCK', episode: 3 },
-  { off: 'SW1MET2', on: 'SW2MET2', episode: 3 },
-  { off: 'SW1WDMET', on: 'SW2WDMET', episode: 3 },
-  { off: 'SW1BRIK', on: 'SW2BRIK', episode: 3 },
-  { off: 'SW1MOD1', on: 'SW2MOD1', episode: 3 },
-  { off: 'SW1ZIM', on: 'SW2ZIM', episode: 3 },
-  { off: 'SW1STON6', on: 'SW2STON6', episode: 3 },
-  { off: 'SW1TEK', on: 'SW2TEK', episode: 3 },
-  { off: 'SW1MARB', on: 'SW2MARB', episode: 3 },
-  { off: 'SW1SKULL', on: 'SW2SKULL', episode: 3 },
+  { off: "SW1BRCOM", on: "SW2BRCOM", episode: 1 },
+  { off: "SW1BRN1", on: "SW2BRN1", episode: 1 },
+  { off: "SW1BRN2", on: "SW2BRN2", episode: 1 },
+  { off: "SW1BRNGN", on: "SW2BRNGN", episode: 1 },
+  { off: "SW1BROWN", on: "SW2BROWN", episode: 1 },
+  { off: "SW1COMM", on: "SW2COMM", episode: 1 },
+  { off: "SW1COMP", on: "SW2COMP", episode: 1 },
+  { off: "SW1DIRT", on: "SW2DIRT", episode: 1 },
+  { off: "SW1EXIT", on: "SW2EXIT", episode: 1 },
+  { off: "SW1GRAY", on: "SW2GRAY", episode: 1 },
+  { off: "SW1GRAY1", on: "SW2GRAY1", episode: 1 },
+  { off: "SW1METAL", on: "SW2METAL", episode: 1 },
+  { off: "SW1PIPE", on: "SW2PIPE", episode: 1 },
+  { off: "SW1SLAD", on: "SW2SLAD", episode: 1 },
+  { off: "SW1STARG", on: "SW2STARG", episode: 1 },
+  { off: "SW1STON1", on: "SW2STON1", episode: 1 },
+  { off: "SW1STON2", on: "SW2STON2", episode: 1 },
+  { off: "SW1STONE", on: "SW2STONE", episode: 1 },
+  { off: "SW1STRTN", on: "SW2STRTN", episode: 1 },
+  { off: "SW1BLUE", on: "SW2BLUE", episode: 2 },
+  { off: "SW1CMT", on: "SW2CMT", episode: 2 },
+  { off: "SW1GARG", on: "SW2GARG", episode: 2 },
+  { off: "SW1GSTON", on: "SW2GSTON", episode: 2 },
+  { off: "SW1HOT", on: "SW2HOT", episode: 2 },
+  { off: "SW1LION", on: "SW2LION", episode: 2 },
+  { off: "SW1SATYR", on: "SW2SATYR", episode: 2 },
+  { off: "SW1SKIN", on: "SW2SKIN", episode: 2 },
+  { off: "SW1VINE", on: "SW2VINE", episode: 2 },
+  { off: "SW1WOOD", on: "SW2WOOD", episode: 2 },
+  { off: "SW1PANEL", on: "SW2PANEL", episode: 3 },
+  { off: "SW1ROCK", on: "SW2ROCK", episode: 3 },
+  { off: "SW1MET2", on: "SW2MET2", episode: 3 },
+  { off: "SW1WDMET", on: "SW2WDMET", episode: 3 },
+  { off: "SW1BRIK", on: "SW2BRIK", episode: 3 },
+  { off: "SW1MOD1", on: "SW2MOD1", episode: 3 },
+  { off: "SW1ZIM", on: "SW2ZIM", episode: 3 },
+  { off: "SW1STON6", on: "SW2STON6", episode: 3 },
+  { off: "SW1TEK", on: "SW2TEK", episode: 3 },
+  { off: "SW1MARB", on: "SW2MARB", episode: 3 },
+  { off: "SW1SKULL", on: "SW2SKULL", episode: 3 },
 ]);
 
 // ── gamemode → episode threshold ───────────────────────────────────
@@ -205,8 +205,8 @@ export const ALPH_SWITCH_LIST: readonly SwitchTexturePair[] = freeze([
  * before the gamemode-specific branches.
  */
 export function switchEpisodeForGameMode(mode: GameMode): 1 | 2 | 3 {
-  if (mode === 'registered' || mode === 'retail') return 2;
-  if (mode === 'commercial') return 3;
+  if (mode === "registered" || mode === "retail") return 2;
+  if (mode === "commercial") return 3;
   return 1;
 }
 
@@ -239,7 +239,10 @@ export interface SwitchList {
  * pairs to preserve that same upper bound defensively.  For the
  * stock 40-pair table the clamp is a no-op.
  */
-export function initSwitchList(episode: 1 | 2 | 3, textureNumForName: (name: string) => number): SwitchList {
+export function initSwitchList(
+  episode: 1 | 2 | 3,
+  textureNumForName: (name: string) => number,
+): SwitchList {
   const flat: number[] = [];
   const limit = Math.min(ALPH_SWITCH_LIST.length, MAXSWITCHES);
   for (let i = 0; i < limit; i++) {
@@ -364,7 +367,15 @@ export interface SwitchCallbacks {
  * repeatable side never reaches this function because it uses
  * `line.special` clearing instead of timer-based revert.
  */
-export function startButton(buttons: Button[], line: SwitchLine, side: SwitchSide, where: ButtonWhere, texture: number, time: number, soundorg: unknown): void {
+export function startButton(
+  buttons: Button[],
+  line: SwitchLine,
+  side: SwitchSide,
+  where: ButtonWhere,
+  texture: number,
+  time: number,
+  soundorg: unknown,
+): void {
   for (let i = 0; i < MAXBUTTONS; i++) {
     const slot = buttons[i]!;
     if (slot.btimer !== 0 && slot.line === line) {
@@ -385,7 +396,7 @@ export function startButton(buttons: Button[], line: SwitchLine, side: SwitchSid
     }
   }
 
-  throw new Error('P_StartButton: no button slots left!');
+  throw new Error("P_StartButton: no button slots left!");
 }
 
 // ── P_ChangeSwitchTexture ──────────────────────────────────────────
@@ -411,7 +422,16 @@ export function startButton(buttons: Button[], line: SwitchLine, side: SwitchSid
  * On a fresh level that slot carries `null` and the sound plays from
  * world origin.
  */
-export function changeSwitchTexture(line: SwitchLine, side: SwitchSide, useAgain: boolean, switchlist: readonly number[], numswitches: number, buttons: Button[], callbacks: SwitchCallbacks, soundorg: unknown): void {
+export function changeSwitchTexture(
+  line: SwitchLine,
+  side: SwitchSide,
+  useAgain: boolean,
+  switchlist: readonly number[],
+  numswitches: number,
+  buttons: Button[],
+  callbacks: SwitchCallbacks,
+  soundorg: unknown,
+): void {
   if (!useAgain) {
     line.special = 0;
   }
@@ -432,7 +452,15 @@ export function changeSwitchTexture(line: SwitchLine, side: SwitchSide, useAgain
       callbacks.startSound(buttons[0]!.soundorg, sound);
       side.toptexture = switchlist[i ^ 1]!;
       if (useAgain) {
-        startButton(buttons, line, side, ButtonWhere.top, slotTexture, BUTTONTIME, soundorg);
+        startButton(
+          buttons,
+          line,
+          side,
+          ButtonWhere.top,
+          slotTexture,
+          BUTTONTIME,
+          soundorg,
+        );
       }
       return;
     }
@@ -440,7 +468,15 @@ export function changeSwitchTexture(line: SwitchLine, side: SwitchSide, useAgain
       callbacks.startSound(buttons[0]!.soundorg, sound);
       side.midtexture = switchlist[i ^ 1]!;
       if (useAgain) {
-        startButton(buttons, line, side, ButtonWhere.middle, slotTexture, BUTTONTIME, soundorg);
+        startButton(
+          buttons,
+          line,
+          side,
+          ButtonWhere.middle,
+          slotTexture,
+          BUTTONTIME,
+          soundorg,
+        );
       }
       return;
     }
@@ -448,7 +484,15 @@ export function changeSwitchTexture(line: SwitchLine, side: SwitchSide, useAgain
       callbacks.startSound(buttons[0]!.soundorg, sound);
       side.bottomtexture = switchlist[i ^ 1]!;
       if (useAgain) {
-        startButton(buttons, line, side, ButtonWhere.bottom, slotTexture, BUTTONTIME, soundorg);
+        startButton(
+          buttons,
+          line,
+          side,
+          ButtonWhere.bottom,
+          slotTexture,
+          BUTTONTIME,
+          soundorg,
+        );
       }
       return;
     }
@@ -468,7 +512,10 @@ export function changeSwitchTexture(line: SwitchLine, side: SwitchSide, useAgain
  * no null to fear but our interface is stricter); the slot is still
  * reset so it can be reused.
  */
-export function updateButtons(buttons: Button[], callbacks: SwitchCallbacks): void {
+export function updateButtons(
+  buttons: Button[],
+  callbacks: SwitchCallbacks,
+): void {
   for (let i = 0; i < MAXBUTTONS; i++) {
     const slot = buttons[i]!;
     if (slot.btimer === 0) continue;

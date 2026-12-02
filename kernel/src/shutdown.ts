@@ -18,15 +18,23 @@ let ending = false;
 /** Everything that's only in memory goes to the disks, which can't be written any more then. */
 export async function endFiles(): Promise<void> {
   try {
-    for (const line of await new Files(ROOT).end()) print(`not written: ${line}`);
+    for (const line of await new Files(ROOT).end())
+      print(`not written: ${line}`);
   } catch (e) {
     print(`not written: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
-async function settled(what: string, p: Promise<unknown>, patience = PATIENCE): Promise<void> {
-  const late = new Promise<string>((resolve) => setTimeout(() => resolve("late"), patience));
+async function settled(
+  what: string,
+  p: Promise<unknown>,
+  patience = PATIENCE,
+): Promise<void> {
+  const late = new Promise<string>((resolve) =>
+    setTimeout(() => resolve("late"), patience),
+  );
   try {
-    if ((await Promise.race([p, late])) === "late") print(`shutdown: ${what} takes too long`);
+    if ((await Promise.race([p, late])) === "late")
+      print(`shutdown: ${what} takes too long`);
   } catch (e) {
     print(`shutdown: ${what}: ${e instanceof Error ? e.message : String(e)}`);
   }

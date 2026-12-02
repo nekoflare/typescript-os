@@ -18,7 +18,18 @@
 //
 //   const kbd = onIsaIrq(1, "keyboard", () => ps2.service());
 //   kbd.mask(); kbd.unmask(); kbd.free();
-import { gicEnable, gicInfo, gicLine, gicPend, irqController, irqDone, irqEnable, irqLevel, irqTake, print } from "jsos:intrinsics";
+import {
+  gicEnable,
+  gicInfo,
+  gicLine,
+  gicPend,
+  irqController,
+  irqDone,
+  irqEnable,
+  irqLevel,
+  irqTake,
+  print,
+} from "jsos:intrinsics";
 import { acpi } from "./acpi";
 import { fdt } from "./fdt";
 import type { Madt, Polarity, Trigger } from "./acpi";
@@ -74,7 +85,11 @@ export type IrqRouter = {
   /** Routes an interrupt as the firmware described it, for this agent: its vector. */
   route(irq: Irq, name: string, source: string): number;
   /** A message-signalled interrupt for PCI function `device` (a path), from its host's controller. */
-  msi(device: string, name: string, source: string): { vector: number; address: number; data: number };
+  msi(
+    device: string,
+    name: string,
+    source: string,
+  ): { vector: number; address: number; data: number };
   mask(vector: number, masked: boolean): void;
   free(vector: number): void;
 };
@@ -154,7 +169,13 @@ function remoteLine(e: Entry, handler: () => void): Line {
 }
 
 /** In a driver's agent: a vector agent 0 gave it, for `handler` (shared with what has it already). */
-function remoteClaim(vector: number, name: string, source: string, msi: MsiOps | null, handler: () => void): Line {
+function remoteClaim(
+  vector: number,
+  name: string,
+  source: string,
+  msi: MsiOps | null,
+  handler: () => void,
+): Line {
   const had = entries[vector];
   if (had !== undefined && had.remote && msi === null) {
     had.handlers.push(handler);
@@ -168,12 +189,31 @@ function remoteClaim(vector: number, name: string, source: string, msi: MsiOps |
 }
 
 function freeVector(): number {
-  for (let v = FIRST_VECTOR; v <= LAST_VECTOR; v++) if (entries[v] === undefined) return v;
+  for (let v = FIRST_VECTOR; v <= LAST_VECTOR; v++)
+    if (entries[v] === undefined) return v;
   throw new Error("out of interrupt vectors");
 }
 
-function claim(vector: number, name: string, source: string, handler: () => void): Entry {
-  const e: Entry = { vector, name, source, count: 0, handlers: [handler], chip: null, pin: 0, level: false, msi: null, gic: false, masked: false, remote: false };
+function claim(
+  vector: number,
+  name: string,
+  source: string,
+  handler: () => void,
+): Entry {
+  const e: Entry = {
+    vector,
+    name,
+    source,
+    count: 0,
+    handlers: [handler],
+    chip: null,
+    pin: 0,
+    level: false,
+    msi: null,
+    gic: false,
+    masked: false,
+    remote: false,
+  };
   entries[vector] = e;
   return e;
 }
@@ -198,7 +238,12 @@ export function startGic(): boolean {
   const [version, lines, phandle] = info;
   const node = fdt()?.phandles.get(phandle);
   gic = { version, lines, path: node ? node.path() : null };
-  claim(TIMER_VECTOR, "timer", "generic timer (virtual), through the platform", () => {});
+  claim(
+    TIMER_VECTOR,
+    "timer",
+    "generic timer (virtual), through the platform",
+    () => {},
+  );
   irqEnable(true);
   return true;
 }
@@ -208,15 +253,24 @@ export function startGic(): boolean {
  * its number, flags: 1 or 2 edge, 4 or 8 level) to `handler`. Level lines
  * can be shared.
  */
-function onGic(cells: number[], name: string, source: string, handler: () => void): Line {
-  if (__JSOS_ARCH__ !== "aarch64" || gic === null) throw new Error("interrupts aren't running");
-  if (cells.length < 3 || cells[0] > 1) throw new Error(`unsupported GIC interrupt <${cells.join(" ")}>`);
+function onGic(
+  cells: number[],
+  name: string,
+  source: string,
+  handler: () => void,
+): Line {
+  if (__JSOS_ARCH__ !== "aarch64" || gic === null)
+    throw new Error("interrupts aren't running");
+  if (cells.length < 3 || cells[0] > 1)
+    throw new Error(`unsupported GIC interrupt <${cells.join(" ")}>`);
   const intid = cells[1] + (cells[0] === 0 ? 32 : 16);
-  if (intid >= gic.lines) throw new Error(`INTID ${intid} is beyond the GIC's ${gic.lines}`);
+  if (intid >= gic.lines)
+    throw new Error(`INTID ${intid} is beyond the GIC's ${gic.lines}`);
   const level = (cells[2] & 0xf) === 4 || (cells[2] & 0xf) === 8;
   const shared = entries[intid];
   if (shared !== undefined) {
-    if (!shared.level || !level || !shared.gic) throw new Error(`INTID ${intid} is taken by ${shared.name}`);
+    if (!shared.level || !level || !shared.gic)
+      throw new Error(`INTID ${intid} is taken by ${shared.name}`);
     shared.handlers.push(handler);
     shared.name += ", " + name;
     return line(shared, handler);
@@ -243,8 +297,16 @@ export function startInterrupts(): boolean {
   const l = new LocalApic(madt.lapicAddress);
   const me = madt.cpus.find((c) => c.apicId === l.id());
   claim(TIMER_VECTOR, "timer", "LAPIC timer", () => {});
-  claim(ERROR_VECTOR, "APIC error", "LAPIC", () => print(`APIC error ${hex(l.errors())}`));
-  l.enable(SPURIOUS_VECTOR, ERROR_VECTOR, TIMER_VECTOR, madt.lapicNmis, me ? me.uid : 0);
+  claim(ERROR_VECTOR, "APIC error", "LAPIC", () =>
+    print(`APIC error ${hex(l.errors())}`),
+  );
+  l.enable(
+    SPURIOUS_VECTOR,
+    ERROR_VECTOR,
+    TIMER_VECTOR,
+    madt.lapicNmis,
+    me ? me.uid : 0,
+  );
   if (__JSOS_ARCH__ === "x86_64") irqController(l.address);
   lapic = l;
   irqEnable(true);
@@ -256,14 +318,24 @@ export function startInterrupts(): boolean {
  * level-triggered line is masked when it arrives and unmasked after its
  * handler returns.
  */
-export function onGsi(gsi: number, trigger: Trigger, polarity: Polarity, name: string, source: string, handler: () => void): Line {
+export function onGsi(
+  gsi: number,
+  trigger: Trigger,
+  polarity: Polarity,
+  name: string,
+  source: string,
+  handler: () => void,
+): Line {
   if (lapic === null) throw new Error("interrupts aren't running");
   const chip = chips.find((c) => c.handles(gsi));
   if (chip === undefined) throw new Error(`no IOAPIC has GSI ${gsi}`);
-  const shared = entries.find((x) => x !== undefined && x.chip === chip && x.pin === gsi - chip.gsiBase);
+  const shared = entries.find(
+    (x) => x !== undefined && x.chip === chip && x.pin === gsi - chip.gsiBase,
+  );
   if (shared !== undefined) {
     // Already routed: only a level-triggered line can be shared.
-    if (!shared.level || trigger !== "level") throw new Error(`GSI ${gsi} is taken by ${shared.name}`);
+    if (!shared.level || trigger !== "level")
+      throw new Error(`GSI ${gsi} is taken by ${shared.name}`);
     shared.handlers.push(handler);
     shared.name += ", " + name;
     return line(shared, handler);
@@ -272,7 +344,8 @@ export function onGsi(gsi: number, trigger: Trigger, polarity: Polarity, name: s
   e.chip = chip;
   e.pin = gsi - chip.gsiBase;
   e.level = trigger === "level";
-  if (__JSOS_ARCH__ === "x86_64") irqLevel(e.vector, e.level ? chip.address : 0, e.pin);
+  if (__JSOS_ARCH__ === "x86_64")
+    irqLevel(e.vector, e.level ? chip.address : 0, e.pin);
   chip.route(e.pin, e.vector, trigger, polarity, lapic.id(), false);
   return line(e, handler);
 }
@@ -283,20 +356,39 @@ export function onGsi(gsi: number, trigger: Trigger, polarity: Polarity, name: s
  * `address`. Edge-triggered and fixed delivery, to this CPU's local APIC;
  * the Line masks and frees through `ops`, at the device.
  */
-export function onMsi(name: string, source: string, ops: MsiOps, handler: () => void): { line: Line; address: number; data: number } {
+export function onMsi(
+  name: string,
+  source: string,
+  ops: MsiOps,
+  handler: () => void,
+): { line: Line; address: number; data: number } {
   if (lapic === null) throw new Error("interrupts aren't running");
-  if (router !== null) throw new Error("a driver's agent's MSIs are its device's host's (hw/agent.ts)");
+  if (router !== null)
+    throw new Error(
+      "a driver's agent's MSIs are its device's host's (hw/agent.ts)",
+    );
   const e = claim(freeVector(), name, source, handler);
   e.msi = ops;
   // Destination ID in bits 19:12, physical mode, no redirection hint.
-  return { line: line(e, handler), address: 0xfee00000 + lapic.id() * 4096, data: e.vector };
+  return {
+    line: line(e, handler),
+    address: 0xfee00000 + lapic.id() * 4096,
+    data: e.vector,
+  };
 }
 
 /** Routes ISA IRQ `irq` (through the MADT's overrides) to `handler`. */
 export function onIsaIrq(irq: number, name: string, handler: () => void): Line {
   const o = madt ? madt.overrides.find((x) => x.source === irq) : undefined;
   const gsi = o ? o.gsi : irq;
-  return onGsi(gsi, o ? o.trigger : "edge", o ? o.polarity : "high", name, `ISA IRQ ${irq} (GSI ${gsi})`, handler);
+  return onGsi(
+    gsi,
+    o ? o.trigger : "edge",
+    o ? o.polarity : "high",
+    name,
+    `ISA IRQ ${irq} (GSI ${gsi})`,
+    handler,
+  );
 }
 
 /**
@@ -305,16 +397,43 @@ export function onIsaIrq(irq: number, name: string, handler: () => void): Line {
  * descriptor's trigger and polarity, as they do in Linux), a GSI as it is.
  * Throws for what there's no controller driver for yet (device trees').
  */
-export function requestIrq(irq: Irq, name: string, source: string, handler: () => void): Line {
-  if (router !== null) return remoteClaim(router.route(irq, name, source), name, source, null, handler);
+export function requestIrq(
+  irq: Irq,
+  name: string,
+  source: string,
+  handler: () => void,
+): Line {
+  if (router !== null)
+    return remoteClaim(
+      router.route(irq, name, source),
+      name,
+      source,
+      null,
+      handler,
+    );
   if (irq.type === "isa") {
-    const o = madt ? madt.overrides.find((x) => x.source === irq.irq) : undefined;
+    const o = madt
+      ? madt.overrides.find((x) => x.source === irq.irq)
+      : undefined;
     const gsi = o ? o.gsi : irq.irq;
-    return onGsi(gsi, o ? o.trigger : irq.trigger, o ? o.polarity : irq.polarity, name, source, handler);
+    return onGsi(
+      gsi,
+      o ? o.trigger : irq.trigger,
+      o ? o.polarity : irq.polarity,
+      name,
+      source,
+      handler,
+    );
   }
-  if (irq.type === "gsi") return onGsi(irq.gsi, irq.trigger, irq.polarity, name, source, handler);
+  if (irq.type === "gsi")
+    return onGsi(irq.gsi, irq.trigger, irq.polarity, name, source, handler);
   if (irq.type === "fdt") {
-    if (__JSOS_ARCH__ === "aarch64" && gic !== null && irq.controller === gic.path) return onGic(irq.cells, name, source, handler);
+    if (
+      __JSOS_ARCH__ === "aarch64" &&
+      gic !== null &&
+      irq.controller === gic.path
+    )
+      return onGic(irq.cells, name, source, handler);
     throw new Error(`no driver for the interrupt controller ${irq.controller}`);
   }
   throw new Error(irq.why);
@@ -324,10 +443,20 @@ export function requestIrq(irq: Irq, name: string, source: string, handler: () =
  * In a driver's agent: a message-signalled interrupt agent 0 routed for
  * PCI function `device` (a path), as its host's MsiController gives one.
  */
-export function remoteMsi(device: string, name: string, source: string, ops: MsiOps, handler: () => void): { line: Line; address: number; data: number } {
+export function remoteMsi(
+  device: string,
+  name: string,
+  source: string,
+  ops: MsiOps,
+  handler: () => void,
+): { line: Line; address: number; data: number } {
   if (router === null) throw new Error("not in a driver's agent");
   const m = router.msi(device, name, source);
-  return { line: remoteClaim(m.vector, name, source, ops, handler), address: m.address, data: m.data };
+  return {
+    line: remoteClaim(m.vector, name, source, ops, handler),
+    address: m.address,
+    data: m.data,
+  };
 }
 
 /**
@@ -352,7 +481,12 @@ export function dispatch(): boolean {
         print(`interrupt handler ${e.name} threw: ${err}`);
       }
     }
-    if (entries[v] === e && !e.masked && (e.remote || (e.level && e.chip) || e.gic)) irqDone(v);
+    if (
+      entries[v] === e &&
+      !e.masked &&
+      (e.remote || (e.level && e.chip) || e.gic)
+    )
+      irqDone(v);
   }
   return any;
 }
@@ -366,7 +500,8 @@ export function setCount(v: number, count: number): void {
 /** In a driver's agent: [vector, how often its handlers ran] for each of its own. */
 export function counts(): [number, number][] {
   const out: [number, number][] = [];
-  for (const e of entries) if (e !== undefined && e.remote) out.push([e.vector, e.count]);
+  for (const e of entries)
+    if (e !== undefined && e.remote) out.push([e.vector, e.count]);
   return out;
 }
 
@@ -389,9 +524,19 @@ export function selfTest(): boolean {
  * aarch64: SPI `intid` as a message-signalled interrupt (a GICv2m frame
  * turns a device's write into it): edge-triggered, never shared.
  */
-export function onGicMsi(intid: number, name: string, source: string, ops: MsiOps, handler: () => void): Line {
-  if (__JSOS_ARCH__ !== "aarch64" || gic === null) throw new Error("interrupts aren't running");
-  if (entries[intid] !== undefined) throw new Error(`INTID ${intid} is taken by ${(entries[intid] as Entry).name}`);
+export function onGicMsi(
+  intid: number,
+  name: string,
+  source: string,
+  ops: MsiOps,
+  handler: () => void,
+): Line {
+  if (__JSOS_ARCH__ !== "aarch64" || gic === null)
+    throw new Error("interrupts aren't running");
+  if (entries[intid] !== undefined)
+    throw new Error(
+      `INTID ${intid} is taken by ${(entries[intid] as Entry).name}`,
+    );
   const e = claim(intid, name, source, handler);
   e.gic = true;
   e.msi = ops;
@@ -419,12 +564,24 @@ function gicSelfTest(): boolean {
   return ran;
 }
 
-export type InterruptStat = { vector: number; name: string; source: string; count: number };
+export type InterruptStat = {
+  vector: number;
+  name: string;
+  source: string;
+  count: number;
+};
 
 /** Every vector with a handler, and how often it ran. */
 export function interruptStats(): InterruptStat[] {
   const out: InterruptStat[] = [];
-  for (const e of entries) if (e !== undefined) out.push({ vector: e.vector, name: e.name, source: e.source, count: e.count });
+  for (const e of entries)
+    if (e !== undefined)
+      out.push({
+        vector: e.vector,
+        name: e.name,
+        source: e.source,
+        count: e.count,
+      });
   return out;
 }
 
@@ -436,9 +593,15 @@ export function unexpectedInterrupts(): number {
 /** For the boot log. */
 export function describeInterrupts(): string[] {
   if (__JSOS_ARCH__ === "aarch64") {
-    return gic === null ? ["interrupts: no GIC, so none"] : [`interrupts: GICv${gic.version} ${gic.path ?? "(no phandle)"}, ${gic.lines} INTIDs, generic timer (virtual)`];
+    return gic === null
+      ? ["interrupts: no GIC, so none"]
+      : [
+          `interrupts: GICv${gic.version} ${gic.path ?? "(no phandle)"}, ${gic.lines} INTIDs, generic timer (virtual)`,
+        ];
   }
   if (lapic === null) return ["interrupts: no APIC, so none"];
   const io = chips.map((c) => `IOAPIC ${c.id} (${c.pins} pins)`).join(", ");
-  return [`interrupts: LAPIC ${lapic.id()} (version ${hex(lapic.version())}), ${io}`];
+  return [
+    `interrupts: LAPIC ${lapic.id()} (version ${hex(lapic.version())}), ${io}`,
+  ];
 }

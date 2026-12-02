@@ -5,12 +5,29 @@
 import type { Surface as Image } from "@/fb";
 import type { FromApp } from "@/shell/app-protocol";
 import type {
-  org_kde_kwin_server_decoration, org_kde_kwin_server_decoration_manager, xdg_dialog_v1, xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_toplevel_icon_manager_v1, xdg_toplevel_icon_v1, xdg_wm_base,
-  xdg_wm_dialog_v1, zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
+  org_kde_kwin_server_decoration,
+  org_kde_kwin_server_decoration_manager,
+  xdg_dialog_v1,
+  xdg_popup,
+  xdg_positioner,
+  xdg_surface,
+  xdg_toplevel,
+  xdg_toplevel_icon_manager_v1,
+  xdg_toplevel_icon_v1,
+  xdg_wm_base,
+  xdg_wm_dialog_v1,
+  zxdg_decoration_manager_v1,
+  zxdg_toplevel_decoration_v1,
 } from "./protocols";
 import {
-  org_kde_kwin_server_decoration as kdeDecorationType, xdg_dialog_v1 as dialogType, xdg_popup as popupType, xdg_positioner as positionerType, xdg_surface as surfaceType, xdg_toplevel as toplevelType,
-  xdg_toplevel_icon_v1 as iconType, zxdg_toplevel_decoration_v1 as decorationType,
+  org_kde_kwin_server_decoration as kdeDecorationType,
+  xdg_dialog_v1 as dialogType,
+  xdg_popup as popupType,
+  xdg_positioner as positionerType,
+  xdg_surface as surfaceType,
+  xdg_toplevel as toplevelType,
+  xdg_toplevel_icon_v1 as iconType,
+  zxdg_toplevel_decoration_v1 as decorationType,
 } from "./protocols";
 import type { ToWayland, WindowState } from "./messages";
 import type { Server } from "./server";
@@ -59,9 +76,16 @@ export class XdgSurface {
   ) {
     resource.data = this;
     const unused = (): void => {
-      if (this.shown !== null) resource.error(ALREADY_CONSTRUCTED, "the xdg_surface has a role object");
+      if (this.shown !== null)
+        resource.error(
+          ALREADY_CONSTRUCTED,
+          "the xdg_surface has a role object",
+        );
     };
-    const role = (s: Shown): void => surface.setRole(s, () => resource.error(ROLE, "the surface has another role"));
+    const role = (s: Shown): void =>
+      surface.setRole(s, () =>
+        resource.error(ROLE, "the surface has another role"),
+      );
     resource
       .on({
         get_toplevel: (id) => {
@@ -73,18 +97,30 @@ export class XdgSurface {
         get_popup: (id, parent, positioner) => {
           unused();
           const over = parent === null ? null : parent.as(XdgSurface).shown;
-          if (over === null) return resource.error(INVALID_POPUP_PARENT, "a popup needs a parent");
-          const p = new Popup(this, resource.make(popupType, id), over, positioner.as(Positioner).copy());
+          if (over === null)
+            return resource.error(
+              INVALID_POPUP_PARENT,
+              "a popup needs a parent",
+            );
+          const p = new Popup(
+            this,
+            resource.make(popupType, id),
+            over,
+            positioner.as(Positioner).copy(),
+          );
           this.shown = p;
           role(p);
         },
         set_window_geometry: (x, y, w, h) => {
-          if (this.shown === null) resource.error(NOT_CONSTRUCTED, "no role object");
-          if (w <= 0 || h <= 0) resource.error(INVALID_SIZE, "invalid window geometry");
+          if (this.shown === null)
+            resource.error(NOT_CONSTRUCTED, "no role object");
+          if (w <= 0 || h <= 0)
+            resource.error(INVALID_SIZE, "invalid window geometry");
           this.pendingGeometry = { x, y, w, h };
         },
         ack_configure: (serial) => {
-          if (this.shown === null) resource.error(NOT_CONSTRUCTED, "no role object");
+          if (this.shown === null)
+            resource.error(NOT_CONSTRUCTED, "no role object");
           const i = this.serials.indexOf(serial);
           if (i < 0) resource.error(INVALID_SERIAL, `no configure ${serial}`);
           this.serials.splice(0, i + 1);
@@ -105,7 +141,8 @@ export class XdgSurface {
   }
   /** Its surface was committed: the new geometry holds. */
   committed(): void {
-    if (this.surface.mapped && !this.configured) this.resource.error(UNCONFIGURED_BUFFER, "a buffer before ack_configure");
+    if (this.surface.mapped && !this.configured)
+      this.resource.error(UNCONFIGURED_BUFFER, "a buffer before ack_configure");
     if (this.pendingGeometry !== null) this.setGeometry = this.pendingGeometry;
     this.pendingGeometry = null;
   }
@@ -121,18 +158,27 @@ export class XdgSurface {
     if (g === null) return { x: 0, y: 0, w: s.width, h: s.height };
     // Within what there is, of it and its subsurfaces.
     let all: Rect | null = null;
-    for (const t of s.tree()) all = union(all, rect(t.x, t.y, t.surface.width, t.surface.height));
+    for (const t of s.tree())
+      all = union(all, rect(t.x, t.y, t.surface.width, t.surface.height));
     if (all === null) return { x: 0, y: 0, w: s.width, h: s.height };
     const x0 = Math.max(all.x0, g.x);
     const y0 = Math.max(all.y0, g.y);
     const x1 = Math.min(all.x1, g.x + g.w);
     const y1 = Math.min(all.y1, g.y + g.h);
-    return x0 < x1 && y0 < y1 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : { x: 0, y: 0, w: s.width, h: s.height };
+    return x0 < x1 && y0 < y1
+      ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+      : { x: 0, y: 0, w: s.width, h: s.height };
   }
   /** The client leaves room around its window, for shadows it draws. */
   get inset(): boolean {
     const g = this.setGeometry;
-    return g !== null && (g.x > 0 || g.y > 0 || g.w < this.surface.width || g.h < this.surface.height);
+    return (
+      g !== null &&
+      (g.x > 0 ||
+        g.y > 0 ||
+        g.w < this.surface.width ||
+        g.h < this.surface.height)
+    );
   }
 }
 
@@ -194,7 +240,14 @@ export abstract class Shown implements Role {
       const g = this.xdg.geometry;
       const was = this.geometry;
       this.geometry = g;
-      if (!this.open || g.x !== was.x || g.y !== was.y || g.w !== was.w || g.h !== was.h) this.damage(rect(g.x, g.y, g.w, g.h));
+      if (
+        !this.open ||
+        g.x !== was.x ||
+        g.y !== was.y ||
+        g.w !== was.w ||
+        g.h !== was.h
+      )
+        this.damage(rect(g.x, g.y, g.w, g.h));
       else if (this.stateChanged()) this.damage(rect(g.x, g.y, 0, 0));
       return;
     }
@@ -222,13 +275,24 @@ export abstract class Shown implements Role {
     const { x: gx, y: gy, w, h } = this.geometry;
     const resized = w !== this.w || h !== this.h;
     if (resized) {
-      if (w > 2 * SIDE || h > 2 * SIDE) this.surface.resource.client.refuse("the window is too big");
+      if (w > 2 * SIDE || h > 2 * SIDE)
+        this.surface.resource.client.refuse("the window is too big");
       this.resize(0, 0);
       this.resize(w, h);
-      this.pixels = new Uint32Array(new SharedArrayBuffer(Math.max(1, w * h) * 4));
+      this.pixels = new Uint32Array(
+        new SharedArrayBuffer(Math.max(1, w * h) * 4),
+      );
     }
     const opened = !this.open;
-    const r = resized || opened ? rect(0, 0, w, h) : { x0: Math.max(0, d.x0 - gx), y0: Math.max(0, d.y0 - gy), x1: Math.min(w, d.x1 - gx), y1: Math.min(h, d.y1 - gy) };
+    const r =
+      resized || opened
+        ? rect(0, 0, w, h)
+        : {
+            x0: Math.max(0, d.x0 - gx),
+            y0: Math.max(0, d.y0 - gy),
+            x1: Math.min(w, d.x1 - gx),
+            y1: Math.min(h, d.y1 - gy),
+          };
     const some = r.x0 < r.x1 && r.y0 < r.y1;
     if (some) this.compose(r, gx, gy);
     if (opened) {
@@ -236,7 +300,8 @@ export abstract class Shown implements Role {
       this.server.entered(this.surface);
     }
     this.present(opened, resized);
-    if (some && !opened && !resized) this.say({ type: "frame", win: this.key, ...r, ids: {} });
+    if (some && !opened && !resized)
+      this.say({ type: "frame", win: this.key, ...r, ids: {} });
   }
   private resize(w: number, h: number): void {
     this.surface.resource.client.charge((w * h - this.w * this.h) * 4);
@@ -249,7 +314,12 @@ export abstract class Shown implements Role {
       const x = t.x - gx;
       const y = t.y - gy;
       const s = t.surface;
-      if (first && (x > r.x0 || y > r.y0 || x + s.width < r.x1 || y + s.height < r.y1)) for (let j = r.y0; j < r.y1; j++) this.pixels.fill(0, j * this.w + r.x0, j * this.w + r.x1);
+      if (
+        first &&
+        (x > r.x0 || y > r.y0 || x + s.width < r.x1 || y + s.height < r.y1)
+      )
+        for (let j = r.y0; j < r.y1; j++)
+          this.pixels.fill(0, j * this.w + r.x0, j * this.w + r.x1);
       s.draw(this.pixels, this.w, x, y, r, first);
       first = false;
     }
@@ -275,7 +345,10 @@ export abstract class Shown implements Role {
     this.server.send({ type: "wl-app", root: this.top.number, m });
   }
   /** The surface at a point of its window, and where in it. */
-  under(x: number, y: number): { surface: Surface; x: number; y: number } | null {
+  under(
+    x: number,
+    y: number,
+  ): { surface: Surface; x: number; y: number } | null {
     return this.surface.under(x + this.geometry.x, y + this.geometry.y);
   }
   /** A point of its window, as one of a surface in it. */
@@ -335,12 +408,29 @@ export class Toplevel extends Shown {
   ) {
     super(xdg);
     resource.data = this;
-    const ask = (what: Extract<Parameters<Server["send"]>[0], { type: "wl-do" }>["what"], edges = 0): void => {
+    const ask = (
+      what: Extract<Parameters<Server["send"]>[0], { type: "wl-do" }>["what"],
+      edges = 0,
+    ): void => {
       // (All of the screen is only for who has the keyboard: a window that was opened, or that the user is in.)
-      if (what === "fullscreen" && this.open && this.server.seat.keysClient !== resource.client) return;
-      if (this.open) this.server.send({ type: "wl-do", root: this.top.number, win: this.key, what, edges });
-      else if (what === "maximize" || what === "unmaximize") this.wanted.maximized = what === "maximize";
-      else if (what === "fullscreen" || what === "unfullscreen") this.wanted.fullscreen = what === "fullscreen";
+      if (
+        what === "fullscreen" &&
+        this.open &&
+        this.server.seat.keysClient !== resource.client
+      )
+        return;
+      if (this.open)
+        this.server.send({
+          type: "wl-do",
+          root: this.top.number,
+          win: this.key,
+          what,
+          edges,
+        });
+      else if (what === "maximize" || what === "unmaximize")
+        this.wanted.maximized = what === "maximize";
+      else if (what === "fullscreen" || what === "unfullscreen")
+        this.wanted.fullscreen = what === "fullscreen";
     };
     resource
       .on({
@@ -394,10 +484,18 @@ export class Toplevel extends Shown {
   }
   /** The client draws its decorations: it said so, or it looks so. */
   get frameless(): boolean {
-    return this.decoration === "client" || (this.decoration === null && this.xdg.inset);
+    return (
+      this.decoration === "client" ||
+      (this.decoration === null && this.xdg.inset)
+    );
   }
   get resizable(): boolean {
-    return this.min.w === 0 || this.min.h === 0 || this.min.w !== this.max.w || this.min.h !== this.max.h;
+    return (
+      this.min.w === 0 ||
+      this.min.h === 0 ||
+      this.min.w !== this.max.w ||
+      this.min.h !== this.max.h
+    );
   }
   private renamed(): void {
     if (this.open && this.stateChanged()) this.damage(rect(0, 0, 0, 0));
@@ -422,7 +520,12 @@ export class Toplevel extends Shown {
     // Its edges are the desktop's to draw, and to be dragged by.
     if (this.frameless && this.resource.version >= 2) states.push(...TILED);
     const what = `${w} ${h} ${states.join()}`;
-    if (!always && what === this.last && this.wanted.n === (this.sent.at(-1)?.n ?? this.configuredTo)) return;
+    if (
+      !always &&
+      what === this.last &&
+      this.wanted.n === (this.sent.at(-1)?.n ?? this.configuredTo)
+    )
+      return;
     this.last = what;
     this.resource.send("configure", w, h, u32s(states));
     if (this.sent.length >= SERIALS) this.sent.shift();
@@ -436,7 +539,13 @@ export class Toplevel extends Shown {
   }
   /** The desktop says how big it should be. */
   want(m: Extract<ToWayland, { type: "wl-configure" }>): void {
-    this.wanted = { n: m.n, w: m.w, h: m.h, maximized: m.maximized, fullscreen: m.fullscreen };
+    this.wanted = {
+      n: m.n,
+      w: m.w,
+      h: m.h,
+      maximized: m.maximized,
+      fullscreen: m.fullscreen,
+    };
     if (this.resource.alive) this.configure();
   }
   override show(shown: boolean): void {
@@ -458,7 +567,15 @@ export class Toplevel extends Shown {
   // ------------------------------------------------------------ the window
 
   private get state(): WindowState {
-    return { title: this.title, w: this.w, h: this.h, pixels: this.pixels, frameless: this.frameless, resizable: this.resizable, configured: this.configuredTo };
+    return {
+      title: this.title,
+      w: this.w,
+      h: this.h,
+      pixels: this.pixels,
+      frameless: this.frameless,
+      resizable: this.resizable,
+      configured: this.configuredTo,
+    };
   }
   private describe(): string {
     return `${this.title}\0${this.frameless}${this.resizable}${this.configuredTo}`;
@@ -472,12 +589,23 @@ export class Toplevel extends Shown {
     const s = this.server;
     if (opened) {
       // A dialog of a window that's there: that one owns it.
-      const parent = this.parent !== null && this.parent.open ? this.parent : null;
+      const parent =
+        this.parent !== null && this.parent.open ? this.parent : null;
       this.owner = parent;
       if (parent !== null) {
         this.key = s.nextKey();
         this.say({
-          type: "open", win: this.key, owner: parent.key, kind: "dialog", modal: this.modal, title: this.title, w: this.w, h: this.h, pixels: this.pixels, frameless: this.frameless, resizable: this.resizable,
+          type: "open",
+          win: this.key,
+          owner: parent.key,
+          kind: "dialog",
+          modal: this.modal,
+          title: this.title,
+          w: this.w,
+          h: this.h,
+          pixels: this.pixels,
+          frameless: this.frameless,
+          resizable: this.resizable,
         });
         s.windows.set(`${this.top.number}/${this.key}`, this);
         return;
@@ -485,11 +613,28 @@ export class Toplevel extends Shown {
       this.key = 0;
       this.number = s.nextKey();
       s.windows.set(`${this.number}/0`, this);
-      s.send({ type: "wl-open", root: this.number, appId: this.appId, icon: this.icon, window: this.state });
+      s.send({
+        type: "wl-open",
+        root: this.number,
+        appId: this.appId,
+        icon: this.icon,
+        window: this.state,
+      });
       return;
     }
     if (!resized && !changed) return;
-    if (this.owner !== null) this.say({ type: "update", win: this.key, title: this.title, w: this.w, h: this.h, pixels: this.pixels, frameless: this.frameless, resizable: this.resizable, configured: this.configuredTo });
+    if (this.owner !== null)
+      this.say({
+        type: "update",
+        win: this.key,
+        title: this.title,
+        w: this.w,
+        h: this.h,
+        pixels: this.pixels,
+        frameless: this.frameless,
+        resizable: this.resizable,
+        configured: this.configuredTo,
+      });
     else s.send({ type: "wl-state", root: this.number, window: this.state });
   }
   protected hide(): void {
@@ -511,7 +656,8 @@ export class Toplevel extends Shown {
   }
   setIcon(icon: Image | null): void {
     this.icon = icon;
-    if (this.open && this.owner === null) this.server.send({ type: "wl-icon", root: this.number, icon });
+    if (this.open && this.owner === null)
+      this.server.send({ type: "wl-icon", root: this.number, icon });
   }
   /** The user wants it closed. */
   askToClose(): void {
@@ -529,7 +675,8 @@ export class Toplevel extends Shown {
   }
 }
 
-const u32s = (v: number[]): Uint8Array => new Uint8Array(Uint32Array.from(v).buffer);
+const u32s = (v: number[]): Uint8Array =>
+  new Uint8Array(Uint32Array.from(v).buffer);
 
 // ------------------------------------------------------------ popups
 
@@ -591,15 +738,33 @@ class Positioner {
   }
   /** Where the popup goes, relative to its parent; `bounds`: where it should stay, if that's known. */
   solve(bounds: Rect | null): Box {
-    const x = this.axis(true, HORIZONTAL[this.anchor], HORIZONTAL[this.gravity], bounds === null ? null : [bounds.x0, bounds.x1]);
-    const y = this.axis(false, VERTICAL[this.anchor], VERTICAL[this.gravity], bounds === null ? null : [bounds.y0, bounds.y1]);
+    const x = this.axis(
+      true,
+      HORIZONTAL[this.anchor],
+      HORIZONTAL[this.gravity],
+      bounds === null ? null : [bounds.x0, bounds.x1],
+    );
+    const y = this.axis(
+      false,
+      VERTICAL[this.anchor],
+      VERTICAL[this.gravity],
+      bounds === null ? null : [bounds.y0, bounds.y1],
+    );
     return { x: x.at, y: y.at, w: x.size, h: y.size };
   }
-  private axis(across: boolean, anchor: number, gravity: number, bounds: [number, number] | null): { at: number; size: number } {
+  private axis(
+    across: boolean,
+    anchor: number,
+    gravity: number,
+    bounds: [number, number] | null,
+  ): { at: number; size: number } {
     const r = this.rect!;
-    const [from, length, offset, size] = across ? [r.x, r.w, this.dx, this.w] : [r.y, r.h, this.dy, this.h];
+    const [from, length, offset, size] = across
+      ? [r.x, r.w, this.dx, this.w]
+      : [r.y, r.h, this.dy, this.h];
     const place = (a: number, g: number, o: number): number => {
-      const point = a < 0 ? from : a > 0 ? from + length : from + Math.floor(length / 2);
+      const point =
+        a < 0 ? from : a > 0 ? from + length : from + Math.floor(length / 2);
       return point + o - (g < 0 ? size : g > 0 ? 0 : Math.floor(size / 2));
     };
     const at = place(anchor, gravity, offset);
@@ -613,8 +778,12 @@ class Positioner {
     }
     if (this.adjust & (across ? SLIDE_X : SLIDE_Y)) {
       // The edge its gravity points away from stays in view.
-      const slid = gravity < 0 ? Math.min(Math.max(at, lo), hi - size) : Math.max(Math.min(at, hi - size), lo);
-      if (fits(slid) || !(this.adjust & (across ? RESIZE_X : RESIZE_Y))) return { at: slid, size };
+      const slid =
+        gravity < 0
+          ? Math.min(Math.max(at, lo), hi - size)
+          : Math.max(Math.min(at, hi - size), lo);
+      if (fits(slid) || !(this.adjust & (across ? RESIZE_X : RESIZE_Y)))
+        return { at: slid, size };
     }
     if (this.adjust & (across ? RESIZE_X : RESIZE_Y)) {
       const start = Math.max(at, lo);
@@ -641,19 +810,24 @@ export class Popup extends Shown {
   ) {
     super(xdg);
     resource.data = this;
-    if (!positioner.complete) xdg.resource.error(INVALID_POSITIONER, "the positioner isn't complete");
+    if (!positioner.complete)
+      xdg.resource.error(INVALID_POSITIONER, "the positioner isn't complete");
     let depth = 1;
-    for (let o: Shown = over; o instanceof Popup; o = o.over) if (++depth > DEPTH) xdg.resource.error(INVALID_POPUP_PARENT, "popups are nested too deep");
+    for (let o: Shown = over; o instanceof Popup; o = o.over)
+      if (++depth > DEPTH)
+        xdg.resource.error(INVALID_POPUP_PARENT, "popups are nested too deep");
     over.popups.push(this);
     resource
       .on({
         grab: (_seat, _serial) => {
-          if (this.open) resource.error(INVALID_GRAB, "grab after the popup was mapped");
+          if (this.open)
+            resource.error(INVALID_GRAB, "grab after the popup was mapped");
           this.grabbing = true;
         },
         reposition: (p, token) => {
           this.positioner = p.as(Positioner).copy();
-          if (!this.positioner.complete) resource.error(INVALID_POSITIONER, "the positioner isn't complete");
+          if (!this.positioner.complete)
+            resource.error(INVALID_POSITIONER, "the positioner isn't complete");
           this.resource.send("repositioned", token);
           this.position();
         },
@@ -671,7 +845,9 @@ export class Popup extends Shown {
     // The desktop, as seen from the parent.
     const p = this.over.place;
     const { areaW, areaH } = this.server.desktop;
-    this.at = this.positioner.solve(p === null ? null : rect(-p.x, -p.y, areaW, areaH));
+    this.at = this.positioner.solve(
+      p === null ? null : rect(-p.x, -p.y, areaW, areaH),
+    );
     this.moved = this.open;
     this.resource.send("configure", this.at.x, this.at.y, this.at.w, this.at.h);
     this.xdg.configure();
@@ -687,12 +863,32 @@ export class Popup extends Shown {
       }
       this.key = this.server.nextKey();
       this.server.windows.set(`${this.top.number}/${this.key}`, this);
-      this.say({ type: "open", win: this.key, owner: this.over.key, kind: "popup", modal: false, title: "", x: this.at.x, y: this.at.y, w: this.w, h: this.h, pixels: this.pixels });
+      this.say({
+        type: "open",
+        win: this.key,
+        owner: this.over.key,
+        kind: "popup",
+        modal: false,
+        title: "",
+        x: this.at.x,
+        y: this.at.y,
+        w: this.w,
+        h: this.h,
+        pixels: this.pixels,
+      });
       if (this.grabbing) this.server.seat.refocus();
       return;
     }
     if (!resized && !this.moved) return;
-    this.say({ type: "update", win: this.key, title: "", w: this.w, h: this.h, pixels: this.pixels, ...(this.moved ? { x: this.at.x, y: this.at.y } : {}) });
+    this.say({
+      type: "update",
+      win: this.key,
+      title: "",
+      w: this.w,
+      h: this.h,
+      pixels: this.pixels,
+      ...(this.moved ? { x: this.at.x, y: this.at.y } : {}),
+    });
     this.moved = false;
   }
   protected hide(): void {
@@ -719,17 +915,22 @@ export class Popup extends Shown {
 
 // ------------------------------------------------------------ the globals
 
-export function bindWmBase(server: Server, r: Resource<typeof xdg_wm_base>): void {
+export function bindWmBase(
+  server: Server,
+  r: Resource<typeof xdg_wm_base>,
+): void {
   const made = new Set<Surface>();
   r.on({
     destroy: () => {
-      if ([...made].some((s) => s.alive && s.role !== null)) r.error(DEFUNCT_SURFACES, "there are xdg_surfaces left");
+      if ([...made].some((s) => s.alive && s.role !== null))
+        r.error(DEFUNCT_SURFACES, "there are xdg_surfaces left");
     },
     create_positioner: (id) => Positioner.bind(r.make(positionerType, id)),
     get_xdg_surface: (id, s) => {
       const surface = s.as(Surface);
       if (surface.role !== null) r.error(ROLE, "the surface has a role");
-      if (surface.hasBuffer) r.error(INVALID_SURFACE_STATE, "the surface has a buffer");
+      if (surface.hasBuffer)
+        r.error(INVALID_SURFACE_STATE, "the surface has a buffer");
       made.add(surface);
       const x = r.make(surfaceType, id);
       x.onEnd(() => made.delete(surface));
@@ -742,17 +943,25 @@ export function bindWmBase(server: Server, r: Resource<typeof xdg_wm_base>): voi
 const CLIENT = 1;
 const SERVER = 2;
 
-export function bindDecorations(r: Resource<typeof zxdg_decoration_manager_v1>): void {
+export function bindDecorations(
+  r: Resource<typeof zxdg_decoration_manager_v1>,
+): void {
   r.on({
     get_toplevel_decoration: (id, t) => {
       const toplevel = t.as(Toplevel);
-      const d: Resource<typeof zxdg_toplevel_decoration_v1> = r.make(decorationType, id);
+      const d: Resource<typeof zxdg_toplevel_decoration_v1> = r.make(
+        decorationType,
+        id,
+      );
       const choose = (by: "client" | "server"): void => {
         d.send("configure", by === "client" ? CLIENT : SERVER);
         toplevel.decorate(by);
         if (toplevel.xdg.configured) toplevel.configure(true);
       };
-      d.on({ set_mode: (m) => choose(m === CLIENT ? "client" : "server"), unset_mode: () => choose("server") }).onEnd(() => {
+      d.on({
+        set_mode: (m) => choose(m === CLIENT ? "client" : "server"),
+        unset_mode: () => choose("server"),
+      }).onEnd(() => {
         toplevel.decoration = null;
       });
       choose("server");
@@ -760,19 +969,26 @@ export function bindDecorations(r: Resource<typeof zxdg_decoration_manager_v1>):
   });
 }
 
-export function bindKdeDecorations(r: Resource<typeof org_kde_kwin_server_decoration_manager>): void {
+export function bindKdeDecorations(
+  r: Resource<typeof org_kde_kwin_server_decoration_manager>,
+): void {
   r.on({
     create: (id, s) => {
       const surface = s.as(Surface);
-      const d: Resource<typeof org_kde_kwin_server_decoration> = r.make(kdeDecorationType, id);
+      const d: Resource<typeof org_kde_kwin_server_decoration> = r.make(
+        kdeDecorationType,
+        id,
+      );
       d.on({
         request_mode: (m) => {
           d.send("mode", m);
-          if (surface.role instanceof Toplevel) surface.role.decorate(m === SERVER ? "server" : "client");
+          if (surface.role instanceof Toplevel)
+            surface.role.decorate(m === SERVER ? "server" : "client");
         },
       });
       d.send("mode", SERVER);
-      if (surface.role instanceof Toplevel && surface.role.decoration === null) surface.role.decorate("server");
+      if (surface.role instanceof Toplevel && surface.role.decoration === null)
+        surface.role.decorate("server");
     },
   });
   r.send("default_mode", SERVER);
@@ -783,7 +999,10 @@ export function bindDialogs(r: Resource<typeof xdg_wm_dialog_v1>): void {
     get_xdg_dialog: (id, t) => {
       const toplevel = t.as(Toplevel);
       const d: Resource<typeof xdg_dialog_v1> = r.make(dialogType, id);
-      d.on({ set_modal: () => void (toplevel.modal = true), unset_modal: () => void (toplevel.modal = false) }).onEnd(() => {
+      d.on({
+        set_modal: () => void (toplevel.modal = true),
+        unset_modal: () => void (toplevel.modal = false),
+      }).onEnd(() => {
         toplevel.modal = false;
       });
     },
@@ -797,25 +1016,46 @@ export function imageOf(b: Buffer): Image {
   return { pixels, width: b.width, height: b.height };
 }
 
-export function bindIcons(r: Resource<typeof xdg_toplevel_icon_manager_v1>): void {
+export function bindIcons(
+  r: Resource<typeof xdg_toplevel_icon_manager_v1>,
+): void {
   r.on({
     create_icon: (id) => {
-      const icon: Resource<typeof xdg_toplevel_icon_v1> = r.make(iconType, id, []);
-      icon.on({
-        add_buffer: (b) => {
-          const buffer = b.as(Buffer);
-          const images = icon.data as Image[];
-          if (buffer.width !== buffer.height) icon.error(1, "the icon isn't square");
-          // (Nobody shows them so big.)
-          if (buffer.width > PICTURE || images.length >= PICTURES) return;
-          r.client.charge(buffer.width * buffer.height * 4);
-          images.push(imageOf(buffer));
-        },
-      }).onEnd(() => r.client.charge(-4 * (icon.data as Image[]).reduce((n, i) => n + i.width * i.height, 0)));
+      const icon: Resource<typeof xdg_toplevel_icon_v1> = r.make(
+        iconType,
+        id,
+        [],
+      );
+      icon
+        .on({
+          add_buffer: (b) => {
+            const buffer = b.as(Buffer);
+            const images = icon.data as Image[];
+            if (buffer.width !== buffer.height)
+              icon.error(1, "the icon isn't square");
+            // (Nobody shows them so big.)
+            if (buffer.width > PICTURE || images.length >= PICTURES) return;
+            r.client.charge(buffer.width * buffer.height * 4);
+            images.push(imageOf(buffer));
+          },
+        })
+        .onEnd(() =>
+          r.client.charge(
+            -4 *
+              (icon.data as Image[]).reduce(
+                (n, i) => n + i.width * i.height,
+                0,
+              ),
+          ),
+        );
     },
     set_icon: (t, i) => {
-      const images = (i === null ? [] : (i.data as Image[])).slice().sort((a, b) => a.width - b.width);
-      t.as(Toplevel).setIcon(images.find((m) => m.width >= 32) ?? images.at(-1) ?? null);
+      const images = (i === null ? [] : (i.data as Image[]))
+        .slice()
+        .sort((a, b) => a.width - b.width);
+      t.as(Toplevel).setIcon(
+        images.find((m) => m.width >= 32) ?? images.at(-1) ?? null,
+      );
     },
   });
   for (const n of [16, 32]) r.send("icon_size", n);

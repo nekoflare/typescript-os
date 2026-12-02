@@ -13,7 +13,11 @@ const DONE = "/var/db/tsos-first-boot/done";
 export async function firstBoot(): Promise<void> {
   const files = new Files(ROOT);
   try {
-    if ((await files.find(DONE)) !== null || (await files.find(PROGRAM)) === null) return;
+    if (
+      (await files.find(DONE)) !== null ||
+      (await files.find(PROGRAM)) === null
+    )
+      return;
   } catch (e) {
     if (!(e instanceof FsError)) throw e;
     print(`first boot: ${e.message}`);

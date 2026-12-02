@@ -21,7 +21,15 @@ export type Program = {
 };
 
 /** An icon's sizes, from the best on. */
-const SIZES = ["48x48", "32x32", "64x64", "128x128", "256x256", "24x24", "16x16"];
+const SIZES = [
+  "48x48",
+  "32x32",
+  "64x64",
+  "128x128",
+  "256x256",
+  "24x24",
+  "16x16",
+];
 
 /** The [Desktop Entry] group's keys. */
 function keys(text: string): Map<string, string> {
@@ -47,7 +55,9 @@ function words(exec: string): string[] {
 }
 
 /** The programs there are, as far as they were looked for. */
-export const usePrograms = create<{ programs: Program[] }>()(() => ({ programs: [] }));
+export const usePrograms = create<{ programs: Program[] }>()(() => ({
+  programs: [],
+}));
 
 const APPLICATIONS = "/usr/share/applications";
 const ICONS = "/usr/share/icons/hicolor";
@@ -56,7 +66,9 @@ const ICON_MAX = 1 << 20;
 
 async function iconOf(name: string): Promise<Surface | null> {
   if (name === "" || name.includes("..")) return null;
-  for (const path of name.startsWith("/") ? [name] : SIZES.map((size) => `${ICONS}/${size}/apps/${name}.png`)) {
+  for (const path of name.startsWith("/")
+    ? [name]
+    : SIZES.map((size) => `${ICONS}/${size}/apps/${name}.png`)) {
     if ((await files.find(path)) === null) continue;
     try {
       return decodeImage(await files.readFile(path, ICON_MAX));
@@ -80,14 +92,26 @@ async function find(): Promise<Program[]> {
       throw x;
     }
     const exec = words(k.get("Exec") ?? "");
-    if (k.get("Type") !== "Application" || k.get("NoDisplay") === "true" || k.get("Terminal") === "true" || exec.length === 0) continue;
+    if (
+      k.get("Type") !== "Application" ||
+      k.get("NoDisplay") === "true" ||
+      k.get("Terminal") === "true" ||
+      exec.length === 0
+    )
+      continue;
     const path = exec[0].startsWith("/") ? exec[0] : `/usr/bin/${exec[0]}`;
     if ((await files.find(path)) === null) continue;
     const start = (): void => {
       const user = currentUser();
       if (user !== null) launch(path, exec, user);
     };
-    out.push({ id: e.name.slice(0, -8), title: k.get("Name") ?? e.name, blurb: k.get("Comment") ?? exec[0], icon: await iconOf(k.get("Icon") ?? ""), start });
+    out.push({
+      id: e.name.slice(0, -8),
+      title: k.get("Name") ?? e.name,
+      blurb: k.get("Comment") ?? exec[0],
+      icon: await iconOf(k.get("Icon") ?? ""),
+      start,
+    });
   }
   return out.sort((a, b) => (a.title < b.title ? -1 : 1));
 }
@@ -111,5 +135,6 @@ async function look(): Promise<void> {
 /** Looks for programs, now and when there are others. */
 export async function startPrograms(): Promise<void> {
   await look();
-  if ((await files.find(APPLICATIONS)) !== null) await files.watch(APPLICATIONS, () => void look());
+  if ((await files.find(APPLICATIONS)) !== null)
+    await files.watch(APPLICATIONS, () => void look());
 }

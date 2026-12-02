@@ -1,11 +1,17 @@
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import type { AssetLifetimeCategory, AssetPurgeTag } from './build-asset-cache-lifetime-policy';
-import type { FlatNamespace, FlatNamespaceEntry } from './parse-flat-namespace';
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import type {
+  AssetLifetimeCategory,
+  AssetPurgeTag,
+} from "./build-asset-cache-lifetime-policy";
+import type { FlatNamespace, FlatNamespaceEntry } from "./parse-flat-namespace";
 
-import { classifyLifetimeCategory, getLifetimeTagForAsset } from './build-asset-cache-lifetime-policy';
-import { FLAT_LUMP_BYTES, parseFlatNamespace } from './parse-flat-namespace';
+import {
+  classifyLifetimeCategory,
+  getLifetimeTagForAsset,
+} from "./build-asset-cache-lifetime-policy";
+import { FLAT_LUMP_BYTES, parseFlatNamespace } from "./parse-flat-namespace";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Input set needed to mirror vanilla R_InitFlats flat lump caching. */
 export interface FlatCacheInput {
@@ -59,9 +65,9 @@ export interface FlatCache {
  * ```
  */
 export function buildFlatCache(input: FlatCacheInput): FlatCache {
-  const tag = getLifetimeTagForAsset('flat-data-lump');
+  const tag = getLifetimeTagForAsset("flat-data-lump");
   if (tag === null) {
-    throw new Error('buildFlatCache: flat data lifetime policy is not audited');
+    throw new Error("buildFlatCache: flat data lifetime policy is not audited");
   }
 
   const namespace = input.namespace ?? parseFlatNamespace(input.directory);
@@ -70,7 +76,11 @@ export function buildFlatCache(input: FlatCacheInput): FlatCache {
 
   for (let index = 0; index < namespace.entries.length; index += 1) {
     const namespaceEntry = namespace.entries[index]!;
-    const entry = buildFlatCacheEntry(input.directory, input.wadBuffer, namespaceEntry);
+    const entry = buildFlatCacheEntry(
+      input.directory,
+      input.wadBuffer,
+      namespaceEntry,
+    );
     entries[index] = entry;
     flatNameToNumber.set(entry.name.toUpperCase(), entry.flatNumber);
   }
@@ -96,7 +106,10 @@ export function buildFlatCache(input: FlatCacheInput): FlatCache {
  * console.log(flat?.pixels?.length); // 4096
  * ```
  */
-export function getFlatCacheEntry(cache: FlatCache, name: string): FlatCacheEntry | null {
+export function getFlatCacheEntry(
+  cache: FlatCache,
+  name: string,
+): FlatCacheEntry | null {
   const flatNumber = cache.flatNameToNumber.get(name.slice(0, 8).toUpperCase());
   if (flatNumber === undefined) {
     return null;
@@ -104,18 +117,31 @@ export function getFlatCacheEntry(cache: FlatCache, name: string): FlatCacheEntr
   return cache.entries[flatNumber] ?? null;
 }
 
-function buildFlatCacheEntry(directory: readonly DirectoryEntry[], wadBuffer: Uint8Array, namespaceEntry: FlatNamespaceEntry): FlatCacheEntry {
+function buildFlatCacheEntry(
+  directory: readonly DirectoryEntry[],
+  wadBuffer: Uint8Array,
+  namespaceEntry: FlatNamespaceEntry,
+): FlatCacheEntry {
   const directoryEntry = directory[namespaceEntry.directoryIndex];
   if (directoryEntry === undefined) {
-    throw new RangeError(`buildFlatCache: flat ${namespaceEntry.name} directory index ${namespaceEntry.directoryIndex} is out of range`);
+    throw new RangeError(
+      `buildFlatCache: flat ${namespaceEntry.name} directory index ${namespaceEntry.directoryIndex} is out of range`,
+    );
   }
 
   let pixels: Uint8Array | null = null;
   if (!namespaceEntry.isInnerMarker) {
     if (directoryEntry.size !== FLAT_LUMP_BYTES) {
-      throw new RangeError(`buildFlatCache: flat ${namespaceEntry.name} must be ${FLAT_LUMP_BYTES} bytes, got ${directoryEntry.size}`);
+      throw new RangeError(
+        `buildFlatCache: flat ${namespaceEntry.name} must be ${FLAT_LUMP_BYTES} bytes, got ${directoryEntry.size}`,
+      );
     }
-    pixels = new Uint8Array(wadBuffer.subarray(directoryEntry.offset, directoryEntry.offset + directoryEntry.size));
+    pixels = new Uint8Array(
+      wadBuffer.subarray(
+        directoryEntry.offset,
+        directoryEntry.offset + directoryEntry.size,
+      ),
+    );
   }
 
   return freeze({

@@ -42,12 +42,18 @@ function fail(msg) {
 // ---------------------------------------------------------------- the SoC
 
 const MHz = 1e6;
-const cxSteps = (...l) => ({ rail: "cx", steps: l.map(([maxHz, value]) => ({ maxHz, value })) });
+const cxSteps = (...l) => ({
+  rail: "cx",
+  steps: l.map(([maxHz, value]) => ({ maxHz, value })),
+});
 const branch = (name, parent, more = {}) => ({
   kind: "clock",
   name,
   parents: [parent],
-  gate: { on: contract({ inputs: "running", us: 1 }), off: contract({ inputs: "running", us: 1 }) },
+  gate: {
+    on: contract({ inputs: "running", us: 1 }),
+    off: contract({ inputs: "running", us: 1 }),
+  },
   followParent: true,
   ...more,
 });
@@ -67,7 +73,12 @@ const DESCS = [
     kind: "clock",
     name: "pll1",
     parents: ["xo"],
-    hz: { min: 300 * MHz, max: 1200 * MHz, step: 19.2 * MHz, set: contract({ self: "off", us: 20 }) },
+    hz: {
+      min: 300 * MHz,
+      max: 1200 * MHz,
+      step: 19.2 * MHz,
+      set: contract({ self: "off", us: 20 }),
+    },
     gate: { on: contract({ inputs: "running", us: 50 }), off: contract() },
     needs: [cxSteps([600 * MHz, 1], [900 * MHz, 2], [1200 * MHz, 3])],
   },
@@ -94,8 +105,23 @@ const DESCS = [
   branch("br_a", "rcg_a"),
   branch("br_a2", "rcg_a"),
   // A mux and divider that glitch, written apart.
-  { kind: "clock", name: "mux_b", parents: ["xo", "pll1"], sel: contract({ inputs: "old-and-new", output: "glitch" }), followParent: true },
-  { kind: "clock", name: "div_b", parents: ["mux_b"], div: { values: [1, 2, 3, 4, 5, 6, 7, 8], set: contract({ output: "glitch" }) }, followParent: true },
+  {
+    kind: "clock",
+    name: "mux_b",
+    parents: ["xo", "pll1"],
+    sel: contract({ inputs: "old-and-new", output: "glitch" }),
+    followParent: true,
+  },
+  {
+    kind: "clock",
+    name: "div_b",
+    parents: ["mux_b"],
+    div: {
+      values: [1, 2, 3, 4, 5, 6, 7, 8],
+      set: contract({ output: "glitch" }),
+    },
+    followParent: true,
+  },
   branch("br_b", "div_b", { domain: "gd_b" }),
   {
     kind: "clock",
@@ -108,9 +134,33 @@ const DESCS = [
   },
   branch("br_c", "rcg_c"),
   branch("br_ahb", "xo", { followParent: false }),
-  { kind: "rail", name: "cx", unit: "level", values: [0, 1, 2, 3, 4, 5], critical: true },
-  { kind: "rail", name: "s1", unit: "uV", values: [{ min: 1.2e6, max: 2.2e6, step: 8000 }], min: 1.6e6, max: 2.04e6, ramp: 10 },
-  { kind: "rail", name: "l1", unit: "uV", values: [{ min: 1.2e6, max: 1.9e6, step: 8000 }], min: 1.2e6, max: 1.8e6, supply: "s1", headroom: 200000, enableUs: 100 },
+  {
+    kind: "rail",
+    name: "cx",
+    unit: "level",
+    values: [0, 1, 2, 3, 4, 5],
+    critical: true,
+  },
+  {
+    kind: "rail",
+    name: "s1",
+    unit: "uV",
+    values: [{ min: 1.2e6, max: 2.2e6, step: 8000 }],
+    min: 1.6e6,
+    max: 2.04e6,
+    ramp: 10,
+  },
+  {
+    kind: "rail",
+    name: "l1",
+    unit: "uV",
+    values: [{ min: 1.2e6, max: 1.9e6, step: 8000 }],
+    min: 1.2e6,
+    max: 1.8e6,
+    supply: "s1",
+    headroom: 200000,
+    enableUs: 100,
+  },
   { kind: "rail", name: "l2", unit: "uV", values: [1.8e6, 2.8e6, 3.0e6] },
   { kind: "domain", name: "gd_b", supply: "l1", during: ["br_ahb"], us: 10 },
   { kind: "reset", name: "rst_b", during: ["br_b"] },
@@ -118,8 +168,21 @@ const DESCS = [
 const byName = new Map(DESCS.map((d) => [d.name, d]));
 
 function initial(d) {
-  if (d.kind === "clock") return { on: false, sel: 0, div: 1, m: 1, n: 1, hz: typeof d.hz === "object" ? 600 * MHz : 0 };
-  if (d.kind === "rail") return { on: d.name === "cx", value: d.name === "cx" ? 0 : d.unit === "uV" ? (d.min ?? 1.2e6) : 0, load: 0 };
+  if (d.kind === "clock")
+    return {
+      on: false,
+      sel: 0,
+      div: 1,
+      m: 1,
+      n: 1,
+      hz: typeof d.hz === "object" ? 600 * MHz : 0,
+    };
+  if (d.kind === "rail")
+    return {
+      on: d.name === "cx",
+      value: d.name === "cx" ? 0 : d.unit === "uV" ? (d.min ?? 1.2e6) : 0,
+      load: 0,
+    };
   if (d.kind === "domain") return { on: false };
   return { asserted: true };
 }
@@ -137,7 +200,10 @@ class Sim {
     this.startFails = new Set();
     this.notices = [];
     this.power = new Power();
-    this.provider = { name: "sim", apply: (node, from, to) => this.apply(node, from, to) };
+    this.provider = {
+      name: "sim",
+      apply: (node, from, to) => this.apply(node, from, to),
+    };
     for (const d of DESCS) {
       const c = tweak(d.name, initial(d));
       this.hw.set(d.name, { ...c });
@@ -161,18 +227,30 @@ class Sim {
   rate(name, hw = this.hw) {
     const d = byName.get(name);
     const c = hw.get(name);
-    let base = typeof d.hz === "number" ? d.hz : d.hz ? c.hz : this.rate(this.parent(name, hw), hw);
+    let base =
+      typeof d.hz === "number"
+        ? d.hz
+        : d.hz
+          ? c.hz
+          : this.rate(this.parent(name, hw), hw);
     return (((base * c.m) / c.n / c.div) * (d.mult ?? 1)) / (d.fixedDiv ?? 1);
   }
   below(name, hw, out = []) {
     out.push(name);
-    for (const d of DESCS) if (d.kind === "clock" && d.parents?.includes(name) && this.parent(d.name, hw) === name) this.below(d.name, hw, out);
+    for (const d of DESCS)
+      if (
+        d.kind === "clock" &&
+        d.parents?.includes(name) &&
+        this.parent(d.name, hw) === name
+      )
+        this.below(d.name, hw, out);
     return out;
   }
   /** Who uses each node: from everybody's wants, before and after. */
   usersOf(name) {
     const out = [];
-    for (const w of this.wantsNow) if (w.node === name && w.want.on) out.push(w);
+    for (const w of this.wantsNow)
+      if (w.node === name && w.want.on) out.push(w);
     return out;
   }
   apply(node, from, to) {
@@ -181,15 +259,24 @@ class Sim {
     const d = byName.get(name);
     const hw = this.hw;
     const cur = hw.get(name);
-    for (const k of Object.keys(cur)) if (cur[k] !== from[k]) fail(`${this.label}: ${name}.${k} is ${cur[k]}, the step thought ${from[k]}`);
+    for (const k of Object.keys(cur))
+      if (cur[k] !== from[k])
+        fail(
+          `${this.label}: ${name}.${k} is ${cur[k]}, the step thought ${from[k]}`,
+        );
     const changed = Object.keys(to).filter((k) => to[k] !== from[k]);
     // The contract, from what's changed.
     let c = contract();
     if (d.kind === "clock") {
       const cfg = changed.filter((k) => k !== "on");
-      if (cfg.length && changed.includes("on")) fail(`${this.label}: ${name}: a gate and configuration in one step`);
+      if (cfg.length && changed.includes("on"))
+        fail(`${this.label}: ${name}: a gate and configuration in one step`);
       if (cfg.length && d.atomic) c = d.atomic;
-      else if (cfg.length > 1 && !(cfg.length === 2 && cfg.includes("m") && cfg.includes("n"))) fail(`${this.label}: ${name}: ${cfg} in one step`);
+      else if (
+        cfg.length > 1 &&
+        !(cfg.length === 2 && cfg.includes("m") && cfg.includes("n"))
+      )
+        fail(`${this.label}: ${name}: ${cfg} in one step`);
       else if (cfg[0] === "sel") c = d.sel;
       else if (cfg[0] === "div") c = d.div.set;
       else if (cfg[0] === "hz") c = d.hz.set;
@@ -199,23 +286,42 @@ class Sim {
       after.set(name, { ...to });
       const p0 = this.parent(name, hw);
       const p1 = this.parent(name, after);
-      if (c.inputs === "running" && !this.runs(p1, hw)) fail(`${this.label}: ${name} changed with ${p1} stopped`);
-      if (c.inputs === "old-and-new" && (!this.runs(p0, hw) || !this.runs(p1, hw))) fail(`${this.label}: ${name} switched ${p0} → ${p1} without both running`);
-      if (c.inputs === "stopped" && (this.runs(p0, hw) || this.runs(p1, hw))) fail(`${this.label}: ${name} changed with inputs running`);
-      if (c.self === "off" && d.gate && cur.on) fail(`${this.label}: ${name} changed while on`);
+      if (c.inputs === "running" && !this.runs(p1, hw))
+        fail(`${this.label}: ${name} changed with ${p1} stopped`);
+      if (
+        c.inputs === "old-and-new" &&
+        (!this.runs(p0, hw) || !this.runs(p1, hw))
+      )
+        fail(
+          `${this.label}: ${name} switched ${p0} → ${p1} without both running`,
+        );
+      if (c.inputs === "stopped" && (this.runs(p0, hw) || this.runs(p1, hw)))
+        fail(`${this.label}: ${name} changed with inputs running`);
+      if (c.self === "off" && d.gate && cur.on)
+        fail(`${this.label}: ${name} changed while on`);
       if (c.output !== "clean" && this.runs(name, hw)) {
         for (const b of this.below(name, hw))
           if (this.runs(b, hw))
             for (const u of this.usersOf(b)) {
-              if ((c.output === "glitch" || c.output === "garbage") && !this.takes(u, "glitch", this.quiesced)) fail(`${this.label}: ${b} glitched under ${u.user}`);
-              if (c.output === "stop" && !this.takes(u, "stop", this.quiesced)) fail(`${this.label}: ${b} stopped under ${u.user}`);
+              if (
+                (c.output === "glitch" || c.output === "garbage") &&
+                !this.takes(u, "glitch", this.quiesced)
+              )
+                fail(`${this.label}: ${b} glitched under ${u.user}`);
+              if (c.output === "stop" && !this.takes(u, "stop", this.quiesced))
+                fail(`${this.label}: ${b} stopped under ${u.user}`);
             }
       }
     }
     if (d.kind === "domain" || d.kind === "reset")
-      for (const r of d.during ?? []) if (!this.runs(r, hw)) fail(`${this.label}: ${name} changed without ${r} running`);
+      for (const r of d.during ?? [])
+        if (!this.runs(r, hw))
+          fail(`${this.label}: ${name} changed without ${r} running`);
     hw.set(name, { ...to });
-    this.trace.push({ hw: new Map([...hw].map(([k, v]) => [k, { ...v }])), quiesced: new Set(this.quiesced) });
+    this.trace.push({
+      hw: new Map([...hw].map(([k, v]) => [k, { ...v }])),
+      quiesced: new Set(this.quiesced),
+    });
   }
   /** Checks a state on the way. */
   /** Whether a user takes a stop or glitch: it said so, or it's quiesced. */
@@ -226,12 +332,16 @@ class Sim {
   watch(u) {
     u.quiesce = (changes) => {
       if (u.refuse) throw new Error("busy");
-      if (this.quiesced.has(u.name)) fail(`${this.label}: ${u.name} quiesced twice`);
+      if (this.quiesced.has(u.name))
+        fail(`${this.label}: ${u.name} quiesced twice`);
       this.quiesced.add(u.name);
-      this.notices.push(`${u.name} quiesce ${changes.map((c) => `${c.node} ${c.what}`).join(", ")}`);
+      this.notices.push(
+        `${u.name} quiesce ${changes.map((c) => `${c.node} ${c.what}`).join(", ")}`,
+      );
     };
     u.resume = (changes, aborted) => {
-      if (!this.quiesced.delete(u.name)) fail(`${this.label}: ${u.name} resumed, not quiesced`);
+      if (!this.quiesced.delete(u.name))
+        fail(`${this.label}: ${u.name} resumed, not quiesced`);
       this.notices.push(`${u.name} resume${aborted ? " (aborted)" : ""}`);
     };
   }
@@ -242,48 +352,86 @@ class Sim {
         const runs = this.runs(k, hw);
         if (runs) {
           const bound = Math.max(this.rate(k, start), this.rate(k, end));
-          if (this.rate(k, hw) > bound * (1 + 1e-9)) fail(`${this.label}: ${k} ran at ${this.rate(k, hw)}, above ${bound}`);
-          for (const n of [...(d.needs ?? []), ...this.wantsNow.filter((w) => w.node === k && w.want.needs).flatMap((w) => w.want.needs)]) {
+          if (this.rate(k, hw) > bound * (1 + 1e-9))
+            fail(
+              `${this.label}: ${k} ran at ${this.rate(k, hw)}, above ${bound}`,
+            );
+          for (const n of [
+            ...(d.needs ?? []),
+            ...this.wantsNow
+              .filter((w) => w.node === k && w.want.needs)
+              .flatMap((w) => w.want.needs),
+          ]) {
             const r = this.rate(k, hw);
             const step = n.steps.find((s) => r <= s.maxHz * (1 + 1e-12));
-            if (!step) fail(`${this.label}: ${k} ran at ${r}, faster than its table`);
+            if (!step)
+              fail(`${this.label}: ${k} ran at ${r}, faster than its table`);
             else if (!hw.get(n.rail).on || hw.get(n.rail).value < step.value) {
               // A user's new needs of a clock already running aren't met at
               // the start: excused until they are, and not after.
               const key = `${k}:${n.rail}:${step.value}`;
               if (this.excused === null) this.startFails.add(key);
-              else if (!this.excused.has(key)) fail(`${this.label}: ${k} at ${r} without ${n.rail} at ${step.value}`);
+              else if (!this.excused.has(key))
+                fail(
+                  `${this.label}: ${k} at ${r} without ${n.rail} at ${step.value}`,
+                );
             } else this.excused?.delete(`${k}:${n.rail}:${step.value}`);
           }
         }
         if (this.runs(k, start) && this.runs(k, end) && !runs)
-          for (const u of this.usersOf(k)) if (!this.takes(u, "stop", quiesced)) fail(`${this.label}: ${k} stopped under ${u.user}`);
+          for (const u of this.usersOf(k))
+            if (!this.takes(u, "stop", quiesced))
+              fail(`${this.label}: ${k} stopped under ${u.user}`);
         // A rate that changes under a user that's to be quiesced, while it isn't.
-        if (runs && this.runs(k, prev) && Math.abs(this.rate(k, hw) - this.rate(k, prev)) > 1e-6)
-          for (const u of this.usersOf(k)) if (u.want.quiesce && !quiesced.has(u.user)) fail(`${this.label}: ${k}'s rate changed under ${u.user}, not quiesced`);
+        if (
+          runs &&
+          this.runs(k, prev) &&
+          Math.abs(this.rate(k, hw) - this.rate(k, prev)) > 1e-6
+        )
+          for (const u of this.usersOf(k))
+            if (u.want.quiesce && !quiesced.has(u.user))
+              fail(
+                `${this.label}: ${k}'s rate changed under ${u.user}, not quiesced`,
+              );
       } else if (d.kind === "rail") {
         const c = hw.get(k);
         if (c.on && d.supply) {
           const s = hw.get(d.supply);
-          if (!s.on || s.value < c.value + (d.headroom ?? 0) - 1e-6) fail(`${this.label}: ${k} at ${c.value} on ${d.supply} at ${s.on ? s.value : "off"}`);
+          if (!s.on || s.value < c.value + (d.headroom ?? 0) - 1e-6)
+            fail(
+              `${this.label}: ${k} at ${c.value} on ${d.supply} at ${s.on ? s.value : "off"}`,
+            );
         }
-        if (d.max !== undefined && c.value > d.max) fail(`${this.label}: ${k} at ${c.value}, above the board's ${d.max}`);
+        if (d.max !== undefined && c.value > d.max)
+          fail(`${this.label}: ${k} at ${c.value}, above the board's ${d.max}`);
         // Above a user's maximum only if it was before (a new maximum), and no higher.
         for (const w of this.wantsNow)
-          if (w.node === k && w.want.max !== undefined && c.value > w.want.max + 1e-6 && c.value > start.get(k).value) fail(`${this.label}: ${k} above ${w.user}'s max`);
-        if (start.get(k).on && end.get(k).on && !c.on) fail(`${this.label}: ${k} went off between`);
+          if (
+            w.node === k &&
+            w.want.max !== undefined &&
+            c.value > w.want.max + 1e-6 &&
+            c.value > start.get(k).value
+          )
+            fail(`${this.label}: ${k} above ${w.user}'s max`);
+        if (start.get(k).on && end.get(k).on && !c.on)
+          fail(`${this.label}: ${k} went off between`);
         if (prev.get(k).on && (!c.on || c.value !== prev.get(k).value))
-          for (const u of this.usersOf(k)) if (u.want.quiesce && !quiesced.has(u.user)) fail(`${this.label}: ${k} changed under ${u.user}, not quiesced`);
+          for (const u of this.usersOf(k))
+            if (u.want.quiesce && !quiesced.has(u.user))
+              fail(`${this.label}: ${k} changed under ${u.user}, not quiesced`);
       } else if (d.kind === "domain") {
         const c = hw.get(k);
-        if (c.on && d.supply && !hw.get(d.supply).on) fail(`${this.label}: ${k} on without ${d.supply}`);
+        if (c.on && d.supply && !hw.get(d.supply).on)
+          fail(`${this.label}: ${k} on without ${d.supply}`);
       }
     }
   }
   /** What everybody wants, flattened. */
   allWants() {
     const out = [];
-    for (const u of this.power.graph.users) for (const [node, want] of u.wants) out.push({ user: u.name, node, want });
+    for (const u of this.power.graph.users)
+      for (const [node, want] of u.wants)
+        out.push({ user: u.name, node, want });
     return out;
   }
   /** Plans and carries out; returns the plan or refusal. */
@@ -297,9 +445,16 @@ class Sim {
     // Who counts as a user while it's done: whoever wants a node running
     // before and after, as they want it now (a user's new wants hold from
     // when it asks).
-    const after = before.filter((w) => !(w.user === user.name && w.node in wants));
-    for (const [node, want] of Object.entries(wants)) if (want !== null) after.push({ user: user.name, node, want });
-    this.wantsNow = after.filter((a) => a.want.on && before.some((w) => w.user === a.user && w.node === a.node && w.want.on));
+    const after = before.filter(
+      (w) => !(w.user === user.name && w.node in wants),
+    );
+    for (const [node, want] of Object.entries(wants))
+      if (want !== null) after.push({ user: user.name, node, want });
+    this.wantsNow = after.filter(
+      (a) =>
+        a.want.on &&
+        before.some((w) => w.user === a.user && w.node === a.node && w.want.on),
+    );
     await this.power.apply(p);
     const end = new Map([...this.hw].map(([k, v]) => [k, { ...v }]));
     this.excused = null;
@@ -311,7 +466,8 @@ class Sim {
       this.check(hw, start, end, quiesced, prev);
       prev = hw;
     }
-    if (this.quiesced.size) fail(`${label}: ${[...this.quiesced]} still quiesced`);
+    if (this.quiesced.size)
+      fail(`${label}: ${[...this.quiesced]} still quiesced`);
     this.wantsNow = after;
     this.final(label);
     return p;
@@ -323,23 +479,49 @@ class Sim {
       const d = byName.get(w.node);
       const k = w.node;
       if (d.kind === "clock") {
-        if (w.want.on && !this.runs(k)) fail(`${label}: ${w.user} wants ${k} running`);
+        if (w.want.on && !this.runs(k))
+          fail(`${label}: ${w.user} wants ${k} running`);
         const r = this.rate(k);
-        if (w.want.hz && (r < w.want.hz.min * (1 - 1e-9) || r > w.want.hz.max * (1 + 1e-9))) fail(`${label}: ${k} at ${r}, not in ${w.user}'s range`);
+        if (
+          w.want.hz &&
+          (r < w.want.hz.min * (1 - 1e-9) || r > w.want.hz.max * (1 + 1e-9))
+        )
+          fail(`${label}: ${k} at ${r}, not in ${w.user}'s range`);
       }
       if (d.kind === "rail" && w.want.on) {
         const c = hw.get(k);
         if (!c.on) fail(`${label}: ${w.user} wants ${k} on`);
-        if (w.want.min !== undefined && c.value < w.want.min - 1e-6) fail(`${label}: ${k} below ${w.user}'s min`);
+        if (w.want.min !== undefined && c.value < w.want.min - 1e-6)
+          fail(`${label}: ${k} below ${w.user}'s min`);
       }
-      if (d.kind === "domain" && w.want.on && !hw.get(k).on) fail(`${label}: ${w.user} wants ${k} on`);
-      if (d.kind === "reset" && hw.get(k).asserted !== w.want.asserted) fail(`${label}: ${k} isn't as ${w.user} wants`);
+      if (d.kind === "domain" && w.want.on && !hw.get(k).on)
+        fail(`${label}: ${w.user} wants ${k} on`);
+      if (d.kind === "reset" && hw.get(k).asserted !== w.want.asserted)
+        fail(`${label}: ${k} isn't as ${w.user} wants`);
     }
     // Nothing runs that nobody wants (gates closed), but for the critical.
     for (const d of DESCS)
       if (d.kind === "clock" && d.gate && hw.get(d.name).on) {
-        const wanted = (n) => this.allWants().some((w) => w.node === n && w.want.on) || DESCS.some((c) => c.kind === "clock" && c.parents?.includes(n) && this.parent(c.name) === n && hw.get(c.name).on && wanted(c.name)) || DESCS.some((c) => c.kind === "clock" && !c.gate && c.parents?.includes(n) && this.parent(c.name) === n && wanted(c.name));
-        if (!wanted(d.name)) fail(`${label}: ${d.name} left on, and nobody wants it`);
+        const wanted = (n) =>
+          this.allWants().some((w) => w.node === n && w.want.on) ||
+          DESCS.some(
+            (c) =>
+              c.kind === "clock" &&
+              c.parents?.includes(n) &&
+              this.parent(c.name) === n &&
+              hw.get(c.name).on &&
+              wanted(c.name),
+          ) ||
+          DESCS.some(
+            (c) =>
+              c.kind === "clock" &&
+              !c.gate &&
+              c.parents?.includes(n) &&
+              this.parent(c.name) === n &&
+              wanted(c.name),
+          );
+        if (!wanted(d.name))
+          fail(`${label}: ${d.name} left on, and nobody wants it`);
       }
   }
 }
@@ -359,26 +541,44 @@ const show = (p) => console.log(P.explain(p) + "\n");
 
 {
   // Up: cx before the rate, pll0 running before the switch.
-  const p = await sim.do(uart, { br_a: { kind: "clock", on: true, hz: { min: 120 * MHz, max: 120 * MHz } } }, "uart up");
+  const p = await sim.do(
+    uart,
+    {
+      br_a: { kind: "clock", on: true, hz: { min: 120 * MHz, max: 120 * MHz } },
+    },
+    "uart up",
+  );
   show(p);
   if (!p.ok) fail("uart up refused");
   else {
     const cx = index(p, (w) => w.startsWith("cx:"));
     const rcg = index(p, (w) => w.startsWith("rcg_a:"));
     const pll = index(p, (w) => w.startsWith("pll0: on"));
-    if (!(cx >= 0 && cx < rcg && pll < rcg)) fail("uart up: cx and pll0 should come before rcg_a");
+    if (!(cx >= 0 && cx < rcg && pll < rcg))
+      fail("uart up: cx and pll0 should come before rcg_a");
   }
 }
 {
   // Down: the rate first, then cx; pll0 off after the switch.
-  const p = await sim.do(uart, { br_a: { kind: "clock", on: true, hz: { min: 19.2 * MHz, max: 19.2 * MHz } } }, "uart down");
+  const p = await sim.do(
+    uart,
+    {
+      br_a: {
+        kind: "clock",
+        on: true,
+        hz: { min: 19.2 * MHz, max: 19.2 * MHz },
+      },
+    },
+    "uart down",
+  );
   show(p);
   if (!p.ok) fail("uart down refused");
   else {
     const cx = index(p, (w) => w.startsWith("cx:"));
     const rcg = index(p, (w) => w.startsWith("rcg_a:"));
     const pll = index(p, (w) => w.startsWith("pll0: off"));
-    if (!(rcg >= 0 && rcg < cx && rcg < pll)) fail("uart down: rcg_a should come before cx and pll0");
+    if (!(rcg >= 0 && rcg < cx && rcg < pll))
+      fail("uart down: rcg_a should come before cx and pll0");
   }
 }
 {
@@ -388,15 +588,33 @@ const show = (p) => console.log(P.explain(p) + "\n");
   show(p);
   if (!sim.runs("br_a")) fail("br_a stopped though cam uses it");
   // Nor may a range of one's be taken from under the other.
-  await sim.do(cam, { br_a: { kind: "clock", on: true, hz: { min: 19.2 * MHz, max: 50 * MHz } } }, "cam range");
-  const r = P.plan(uart, { br_a: { kind: "clock", on: true, hz: { min: 100 * MHz, max: 200 * MHz } } });
+  await sim.do(
+    cam,
+    {
+      br_a: { kind: "clock", on: true, hz: { min: 19.2 * MHz, max: 50 * MHz } },
+    },
+    "cam range",
+  );
+  const r = P.plan(uart, {
+    br_a: { kind: "clock", on: true, hz: { min: 100 * MHz, max: 200 * MHz } },
+  });
   show(r);
   if (r.ok) fail("two users' ranges that don't meet should be refused");
   await sim.do(cam, { br_a: null }, "cam lets go");
 }
 {
   // Exact: the M/N entry.
-  const p = await sim.do(uart, { br_a: { kind: "clock", on: true, hz: { min: 7.3728 * MHz, max: 7.3728 * MHz } } }, "uart baud");
+  const p = await sim.do(
+    uart,
+    {
+      br_a: {
+        kind: "clock",
+        on: true,
+        hz: { min: 7.3728 * MHz, max: 7.3728 * MHz },
+      },
+    },
+    "uart baud",
+  );
   show(p);
   if (!p.ok) fail("uart baud refused");
   await sim.do(uart, { br_a: null }, "uart off");
@@ -404,48 +622,95 @@ const show = (p) => console.log(P.explain(p) + "\n");
 {
   // Glitching mux and divider: running at xo, then from pll1, gated around.
   await sim.do(spi, { gd_b: { kind: "domain", on: true } }, "gd_b on");
-  const want = (min, max, tolerate) => ({ br_b: { kind: "clock", on: true, hz: { min, max }, tolerate }, gd_b: { kind: "domain", on: true } });
+  const want = (min, max, tolerate) => ({
+    br_b: { kind: "clock", on: true, hz: { min, max }, tolerate },
+    gd_b: { kind: "domain", on: true },
+  });
   await sim.do(spi, want(19.2 * MHz, 19.2 * MHz, {}), "spi slow");
   const r = P.plan(spi, want(140 * MHz, 160 * MHz, {}));
   show(r);
-  if (r.ok) fail("a glitching change under a user that can't stop should be refused");
-  const p = await sim.do(spi, want(140 * MHz, 160 * MHz, { stop: true }), "spi fast");
+  if (r.ok)
+    fail("a glitching change under a user that can't stop should be refused");
+  const p = await sim.do(
+    spi,
+    want(140 * MHz, 160 * MHz, { stop: true }),
+    "spi fast",
+  );
   show(p);
   if (!p.ok) fail("spi fast refused");
   else {
     const div = index(p, (w) => w.startsWith("div_b:"));
     const mux = index(p, (w) => w.startsWith("mux_b:"));
-    if (!(div < mux)) fail("spi fast: the divider should go up before the mux switches to the faster input");
+    if (!(div < mux))
+      fail(
+        "spi fast: the divider should go up before the mux switches to the faster input",
+      );
   }
   // pll1 changes, which it can only do off.
-  const q = await sim.do(spi, want(205 * MHz, 210 * MHz, { stop: true }), "spi faster");
+  const q = await sim.do(
+    spi,
+    want(205 * MHz, 210 * MHz, { stop: true }),
+    "spi faster",
+  );
   show(q);
   if (!q.ok) fail("spi faster refused");
-  else if (!q.steps.some((s) => s.what.startsWith("pll1: at"))) fail("spi faster: pll1 should be changed");
+  else if (!q.steps.some((s) => s.what.startsWith("pll1: at")))
+    fail("spi faster: pll1 should be changed");
   await sim.do(spi, { br_b: null, gd_b: null }, "spi off");
 }
 {
   // Rails: an LDO raises its supply first; a domain wants its clock while it changes.
-  const p = await sim.do(cam, { l1: { kind: "rail", on: true, min: 1.8e6, max: 1.8e6, load: 10000 } }, "l1 on");
+  const p = await sim.do(
+    cam,
+    { l1: { kind: "rail", on: true, min: 1.8e6, max: 1.8e6, load: 10000 } },
+    "l1 on",
+  );
   show(p);
   if (!p.ok) fail("l1 on refused");
-  else if (!(index(p, (w) => w.startsWith("s1:")) < index(p, (w) => w.startsWith("l1:") && w.includes("on")))) fail("l1 on: s1 should go up first");
+  else if (
+    !(
+      index(p, (w) => w.startsWith("s1:")) <
+      index(p, (w) => w.startsWith("l1:") && w.includes("on"))
+    )
+  )
+    fail("l1 on: s1 should go up first");
   const r = P.plan(spi, { s1: { kind: "rail", on: true, max: 1.9e6 } });
   show(r);
   if (r.ok) fail("s1 can't be held under what l1 needs of it");
   await sim.do(cam, { l1: null }, "l1 off");
   // OPP-style needs, and too fast for a table.
-  const t = P.plan(uart, { br_c: { kind: "clock", on: true, hz: { min: 500 * MHz, max: 900 * MHz } } });
+  const t = P.plan(uart, {
+    br_c: { kind: "clock", on: true, hz: { min: 500 * MHz, max: 900 * MHz } },
+  });
   show(t);
   if (t.ok) fail("rcg_c past its table should be refused");
-  const o = await sim.do(uart, { br_c: { kind: "clock", on: true, hz: { min: 150 * MHz, max: 150 * MHz }, needs: [cxSteps([150 * MHz, 4])] } }, "opp");
+  const o = await sim.do(
+    uart,
+    {
+      br_c: {
+        kind: "clock",
+        on: true,
+        hz: { min: 150 * MHz, max: 150 * MHz },
+        needs: [cxSteps([150 * MHz, 4])],
+      },
+    },
+    "opp",
+  );
   show(o);
-  if (sim.hw.get("cx").value < 4) fail("opp: cx should be at 4 for the user's table");
+  if (sim.hw.get("cx").value < 4)
+    fail("opp: cx should be at 4 for the user's table");
   await sim.do(uart, { br_c: null }, "opp off");
 }
 {
   // A reset that takes its clock running, in a domain.
-  const p = await sim.do(spi, { rst_b: { kind: "reset", asserted: false }, gd_b: { kind: "domain", on: true } }, "reset");
+  const p = await sim.do(
+    spi,
+    {
+      rst_b: { kind: "reset", asserted: false },
+      gd_b: { kind: "domain", on: true },
+    },
+    "reset",
+  );
   show(p);
   if (!p.ok) fail("reset refused");
   await sim.do(spi, { rst_b: null, gd_b: null }, "reset done");
@@ -461,23 +726,35 @@ const show = (p) => console.log(P.explain(p) + "\n");
   });
   b.power.holdBoot();
   const u = b.power.user("uart");
-  const p = await b.do(u, { br_a2: { kind: "clock", on: true } }, "boot: another branch");
+  const p = await b.do(
+    u,
+    { br_a2: { kind: "clock", on: true } },
+    "boot: another branch",
+  );
   show(p);
-  if (!b.runs("br_a") || b.hw.get("cx").value !== 2) fail("boot: what firmware left on should stay so");
+  if (!b.runs("br_a") || b.hw.get("cx").value !== 2)
+    fail("boot: what firmware left on should stay so");
   b.label = "boot released";
   await b.power.releaseBoot();
-  console.log(`boot released: br_a ${b.runs("br_a") ? "runs" : "stopped"}, cx at ${b.hw.get("cx").value}\n`);
-  if (b.runs("br_a") || !b.runs("br_a2")) fail("boot released: br_a should stop, br_a2 not");
+  console.log(
+    `boot released: br_a ${b.runs("br_a") ? "runs" : "stopped"}, cx at ${b.hw.get("cx").value}\n`,
+  );
+  if (b.runs("br_a") || !b.runs("br_a2"))
+    fail("boot released: br_a should stop, br_a2 not");
   // A step that fails puts its node out of use, and says so.
   b.failOn = "rcg_c";
   try {
-    await b.power.set(u, { br_c: { kind: "clock", on: true, hz: { min: 300 * MHz, max: 300 * MHz } } });
+    await b.power.set(u, {
+      br_c: { kind: "clock", on: true, hz: { min: 300 * MHz, max: 300 * MHz } },
+    });
     fail("a failing step should throw");
   } catch (e) {
     console.log(`${e.message}\n`);
   }
   b.failOn = null;
-  const r = b.power.plan(u, { br_c: { kind: "clock", on: true, hz: { min: 150 * MHz, max: 150 * MHz } } });
+  const r = b.power.plan(u, {
+    br_c: { kind: "clock", on: true, hz: { min: 150 * MHz, max: 150 * MHz } },
+  });
   show(r);
   if (r.ok) fail("a node that failed should be out of use");
 }
@@ -489,29 +766,75 @@ const show = (p) => console.log(P.explain(p) + "\n");
   const disp = P.user("disp");
   sim.watch(disp);
   const on = { gd_b: { kind: "domain", on: true } };
-  await sim.do(disp, { br_b: { kind: "clock", on: true, quiesce: true }, ...on }, "disp on");
-  await sim.do(spi, { br_b: { kind: "clock", on: true, hz: { min: 140 * MHz, max: 160 * MHz }, tolerate: { stop: true } }, ...on }, "spi 150");
+  await sim.do(
+    disp,
+    { br_b: { kind: "clock", on: true, quiesce: true }, ...on },
+    "disp on",
+  );
+  await sim.do(
+    spi,
+    {
+      br_b: {
+        kind: "clock",
+        on: true,
+        hz: { min: 140 * MHz, max: 160 * MHz },
+        tolerate: { stop: true },
+      },
+      ...on,
+    },
+    "spi 150",
+  );
   sim.notices = [];
-  const p = await sim.do(spi, { br_b: { kind: "clock", on: true, hz: { min: 205 * MHz, max: 210 * MHz }, tolerate: { stop: true } }, ...on }, "disp quiesced");
+  const p = await sim.do(
+    spi,
+    {
+      br_b: {
+        kind: "clock",
+        on: true,
+        hz: { min: 205 * MHz, max: 210 * MHz },
+        tolerate: { stop: true },
+      },
+      ...on,
+    },
+    "disp quiesced",
+  );
   show(p);
   console.log(sim.notices.join("\n") + "\n");
   if (!p.ok) fail("disp quiesced: refused");
   else {
     const q = p.steps.findIndex((s) => s.kind === "quiesce" && s.user === disp);
     const r = p.steps.findIndex((s) => s.kind === "resume" && s.user === disp);
-    const sets = p.steps.map((s, i) => (s.kind === "set" ? i : -1)).filter((i) => i >= 0);
-    if (!(q >= 0 && r > q && q < sets[0] && r > sets[sets.length - 1])) fail("disp quiesced: should be quiesced before the first write and resumed after the last");
+    const sets = p.steps
+      .map((s, i) => (s.kind === "set" ? i : -1))
+      .filter((i) => i >= 0);
+    if (!(q >= 0 && r > q && q < sets[0] && r > sets[sets.length - 1]))
+      fail(
+        "disp quiesced: should be quiesced before the first write and resumed after the last",
+      );
   }
   disp.refuse = true;
   sim.notices = [];
   try {
-    await sim.do(spi, { br_b: { kind: "clock", on: true, hz: { min: 140 * MHz, max: 160 * MHz }, tolerate: { stop: true } }, ...on }, "disp refuses");
+    await sim.do(
+      spi,
+      {
+        br_b: {
+          kind: "clock",
+          on: true,
+          hz: { min: 140 * MHz, max: 160 * MHz },
+          tolerate: { stop: true },
+        },
+        ...on,
+      },
+      "disp refuses",
+    );
     fail("disp refuses: should be given up");
   } catch (e) {
     console.log(`${e.message}\n`);
   }
   if (sim.quiesced.size) fail("disp refuses: still quiesced");
-  if (Math.abs(sim.rate("br_b") - 207.6 * MHz) > 1) fail("disp refuses: nothing should have changed");
+  if (Math.abs(sim.rate("br_b") - 207.6 * MHz) > 1)
+    fail("disp refuses: nothing should have changed");
   disp.refuse = false;
   await sim.do(spi, { br_b: null, gd_b: null }, "spi off again");
   await sim.do(disp, { br_b: null, gd_b: null }, "disp off");
@@ -530,7 +853,9 @@ const pick = (l) => l[rnd(l.length)];
 const users = [uart, spi, cam, P.user("dsp"), P.user("gpu")];
 for (const u of users) sim.watch(u);
 const nodes = DESCS.filter((d) => d.kind !== "rail" || d.name !== "cx");
-const rates = [19.2, 7.3728, 50, 75, 100, 120, 150, 200, 300, 4.8, 9.6, 600, 33.3].map((x) => x * MHz);
+const rates = [
+  19.2, 7.3728, 50, 75, 100, 120, 150, 200, 300, 4.8, 9.6, 600, 33.3,
+].map((x) => x * MHz);
 let ok = 0;
 let refused = 0;
 let stuck = 0;
@@ -557,8 +882,16 @@ for (let i = 0; i < ROUNDS; i++) {
       wants[d.name] = w;
     } else if (d.kind === "rail") {
       const lo = d.unit === "uV" ? 1.2e6 + rnd(9) * 100000 : rnd(5);
-      wants[d.name] = { kind: "rail", on: rnd(3) > 0, min: lo, max: rnd(2) ? lo + rnd(5) * 100000 : undefined, load: rnd(3) * 5000, quiesce: rnd(3) === 0 };
-    } else if (d.kind === "domain") wants[d.name] = { kind: "domain", on: rnd(3) > 0 };
+      wants[d.name] = {
+        kind: "rail",
+        on: rnd(3) > 0,
+        min: lo,
+        max: rnd(2) ? lo + rnd(5) * 100000 : undefined,
+        load: rnd(3) * 5000,
+        quiesce: rnd(3) === 0,
+      };
+    } else if (d.kind === "domain")
+      wants[d.name] = { kind: "domain", on: rnd(3) > 0 };
     else wants[d.name] = { kind: "reset", asserted: rnd(2) === 0 };
   }
   const p = await sim.do(u, wants, `round ${i}`);
@@ -566,14 +899,25 @@ for (let i = 0; i < ROUNDS; i++) {
   else {
     refused++;
     // Wants that can't be had are fine; an order the planner couldn't find isn't.
-    if (p.why.some((r) => r.text.startsWith("there's no safe order") || r.text.startsWith("it would end unsafe"))) {
+    if (
+      p.why.some(
+        (r) =>
+          r.text.startsWith("there's no safe order") ||
+          r.text.startsWith("it would end unsafe"),
+      )
+    ) {
       stuck++;
-      if (stuck <= 3) console.log(`round ${i}, ${u.name} wants ${JSON.stringify(wants)}\n${P.explain(p)}\n`);
+      if (stuck <= 3)
+        console.log(
+          `round ${i}, ${u.name} wants ${JSON.stringify(wants)}\n${P.explain(p)}\n`,
+        );
     }
   }
   if (failures > 20) break;
 }
-console.log(`${ROUNDS} rounds (seed ${seed}): ${ok} done, ${refused} refused, ${stuck} for want of an order`);
+console.log(
+  `${ROUNDS} rounds (seed ${seed}): ${ok} done, ${refused} refused, ${stuck} for want of an order`,
+);
 if (stuck) fail(`${stuck} plans found no order`);
 // Everybody letting go leaves only what's critical.
 for (const u of users) await P.release(u);

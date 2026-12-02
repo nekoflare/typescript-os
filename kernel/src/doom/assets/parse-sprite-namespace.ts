@@ -51,11 +51,11 @@
  * re-derived from the on-disk file every test run.
  */
 
-import { FRACBITS } from '@/doom/core/fixed';
-import type { Fixed } from '@/doom/core/fixed';
-import type { DirectoryEntry } from '@/doom/wad/directory';
+import { FRACBITS } from "@/doom/core/fixed";
+import type { Fixed } from "@/doom/core/fixed";
+import type { DirectoryEntry } from "@/doom/wad/directory";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * One audited byte-level layout fact, semantic constant, or runtime
@@ -65,27 +65,36 @@ import { freeze } from '@/doom/jsos';
 export interface SpriteNamespaceAuditEntry {
   /** Stable identifier of the audited axis. */
   readonly id:
-    | 'sprite-namespace-firstspritelump-formula'
-    | 'sprite-namespace-lastspritelump-formula'
-    | 'sprite-namespace-numspritelumps-formula'
-    | 'sprite-namespace-spritewidth-allocation-numspritelumps'
-    | 'sprite-namespace-spriteoffset-allocation-numspritelumps'
-    | 'sprite-namespace-spritetopoffset-allocation-numspritelumps'
-    | 'sprite-namespace-spritewidth-fixed-point-shift'
-    | 'sprite-namespace-spriteoffset-fixed-point-shift'
-    | 'sprite-namespace-spritetopoffset-fixed-point-shift'
-    | 'sprite-namespace-r-initspritelumps-runs-inside-r-initdata'
-    | 'sprite-namespace-frame-letter-decoded-at-offset-four'
-    | 'sprite-namespace-rotation-digit-decoded-at-offset-five'
-    | 'sprite-namespace-second-view-decoded-at-offset-six-and-seven'
-    | 'sprite-namespace-installspritelump-returns-lump-minus-firstspritelump'
-    | 'sprite-namespace-shareware-doom1-four-hundred-eighty-three-sprites';
+    | "sprite-namespace-firstspritelump-formula"
+    | "sprite-namespace-lastspritelump-formula"
+    | "sprite-namespace-numspritelumps-formula"
+    | "sprite-namespace-spritewidth-allocation-numspritelumps"
+    | "sprite-namespace-spriteoffset-allocation-numspritelumps"
+    | "sprite-namespace-spritetopoffset-allocation-numspritelumps"
+    | "sprite-namespace-spritewidth-fixed-point-shift"
+    | "sprite-namespace-spriteoffset-fixed-point-shift"
+    | "sprite-namespace-spritetopoffset-fixed-point-shift"
+    | "sprite-namespace-r-initspritelumps-runs-inside-r-initdata"
+    | "sprite-namespace-frame-letter-decoded-at-offset-four"
+    | "sprite-namespace-rotation-digit-decoded-at-offset-five"
+    | "sprite-namespace-second-view-decoded-at-offset-six-and-seven"
+    | "sprite-namespace-installspritelump-returns-lump-minus-firstspritelump"
+    | "sprite-namespace-shareware-doom1-four-hundred-eighty-three-sprites";
   /** Which on-disk lump or runtime concept this axis pins. */
-  readonly subject: 'R_InitSpriteLumps' | 'R_InstallSpriteLump' | 'R_InitData' | 'spritewidth' | 'spriteoffset' | 'spritetopoffset' | 'parseSpriteNamespace' | 'shareware-doom1.wad';
+  readonly subject:
+    | "R_InitSpriteLumps"
+    | "R_InstallSpriteLump"
+    | "R_InitData"
+    | "spritewidth"
+    | "spriteoffset"
+    | "spritetopoffset"
+    | "parseSpriteNamespace"
+    | "shareware-doom1.wad";
   /** Verbatim C source line(s) or `#define` line(s) that establish the axis. */
   readonly cSourceLines: readonly string[];
   /** Reference source file inside the Chocolate Doom 2.2.1 tree. */
-  readonly referenceSourceFile: 'src/doom/r_data.c' | 'src/doom/r_things.c' | 'src/doom/w_wad.c';
+  readonly referenceSourceFile:
+    "src/doom/r_data.c" | "src/doom/r_things.c" | "src/doom/w_wad.c";
   /** Plain-language description of the runtime behavior the axis locks down. */
   readonly invariant: string;
 }
@@ -101,124 +110,156 @@ export interface SpriteNamespaceAuditEntry {
  */
 export const SPRITE_NAMESPACE_AUDIT: readonly SpriteNamespaceAuditEntry[] = [
   {
-    id: 'sprite-namespace-firstspritelump-formula',
-    subject: 'R_InitSpriteLumps',
-    cSourceLines: ['firstspritelump = W_GetNumForName (DEH_String("S_START")) + 1;'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-firstspritelump-formula",
+    subject: "R_InitSpriteLumps",
+    cSourceLines: [
+      'firstspritelump = W_GetNumForName (DEH_String("S_START")) + 1;',
+    ],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
       '`R_InitSpriteLumps` resolves `firstspritelump` as `W_GetNumForName("S_START") + 1`. The `+ 1` skips the `S_START` marker itself; the first content sprite lump in the namespace sits at the directory index immediately after the marker. The runtime models this with `firstSpriteIndex = startMarkerIndex + 1` exposed by `parseSpriteNamespace`.',
   },
   {
-    id: 'sprite-namespace-lastspritelump-formula',
-    subject: 'R_InitSpriteLumps',
-    cSourceLines: ['lastspritelump = W_GetNumForName (DEH_String("S_END")) - 1;'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-lastspritelump-formula",
+    subject: "R_InitSpriteLumps",
+    cSourceLines: [
+      'lastspritelump = W_GetNumForName (DEH_String("S_END")) - 1;',
+    ],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
       '`R_InitSpriteLumps` resolves `lastspritelump` as `W_GetNumForName("S_END") - 1`. The `- 1` skips the `S_END` marker itself; the last content sprite lump in the namespace sits at the directory index immediately before the marker. The runtime models this with `lastSpriteIndex = endMarkerIndex - 1` exposed by `parseSpriteNamespace`.',
   },
   {
-    id: 'sprite-namespace-numspritelumps-formula',
-    subject: 'R_InitSpriteLumps',
-    cSourceLines: ['numspritelumps = lastspritelump - firstspritelump + 1;'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-numspritelumps-formula",
+    subject: "R_InitSpriteLumps",
+    cSourceLines: ["numspritelumps = lastspritelump - firstspritelump + 1;"],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` derives `numspritelumps` as `lastspritelump - firstspritelump + 1`. The `+ 1` makes the range inclusive of both endpoints (firstspritelump and lastspritelump are content lumps, not the markers themselves). The runtime models this with `numSpriteLumps = lastSpriteIndex - firstSpriteIndex + 1` exposed by `parseSpriteNamespace`.',
+      "`R_InitSpriteLumps` derives `numspritelumps` as `lastspritelump - firstspritelump + 1`. The `+ 1` makes the range inclusive of both endpoints (firstspritelump and lastspritelump are content lumps, not the markers themselves). The runtime models this with `numSpriteLumps = lastSpriteIndex - firstSpriteIndex + 1` exposed by `parseSpriteNamespace`.",
   },
   {
-    id: 'sprite-namespace-spritewidth-allocation-numspritelumps',
-    subject: 'spritewidth',
-    cSourceLines: ['spritewidth = Z_Malloc (numspritelumps*sizeof(*spritewidth), PU_STATIC, 0);'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-spritewidth-allocation-numspritelumps",
+    subject: "spritewidth",
+    cSourceLines: [
+      "spritewidth = Z_Malloc (numspritelumps*sizeof(*spritewidth), PU_STATIC, 0);",
+    ],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` allocates `spritewidth` with exactly `numspritelumps` slots (no trailing guard slot, unlike `flattranslation` which is `numflats+1`). Each slot holds a `fixed_t` that the renderer indexes via `spritewidth[lump]` after subtracting `firstspritelump`. The runtime models this with `spriteTableSlotCount === numSpriteLumps`.',
+      "`R_InitSpriteLumps` allocates `spritewidth` with exactly `numspritelumps` slots (no trailing guard slot, unlike `flattranslation` which is `numflats+1`). Each slot holds a `fixed_t` that the renderer indexes via `spritewidth[lump]` after subtracting `firstspritelump`. The runtime models this with `spriteTableSlotCount === numSpriteLumps`.",
   },
   {
-    id: 'sprite-namespace-spriteoffset-allocation-numspritelumps',
-    subject: 'spriteoffset',
-    cSourceLines: ['spriteoffset = Z_Malloc (numspritelumps*sizeof(*spriteoffset), PU_STATIC, 0);'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-spriteoffset-allocation-numspritelumps",
+    subject: "spriteoffset",
+    cSourceLines: [
+      "spriteoffset = Z_Malloc (numspritelumps*sizeof(*spriteoffset), PU_STATIC, 0);",
+    ],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` allocates `spriteoffset` parallel to `spritewidth` with exactly `numspritelumps` `fixed_t` slots. The renderer reads `spriteoffset[lump]` to position the sprite horizontally relative to the mobj origin. The runtime models this with `spriteTableSlotCount === numSpriteLumps` shared across all three parallel arrays.',
+      "`R_InitSpriteLumps` allocates `spriteoffset` parallel to `spritewidth` with exactly `numspritelumps` `fixed_t` slots. The renderer reads `spriteoffset[lump]` to position the sprite horizontally relative to the mobj origin. The runtime models this with `spriteTableSlotCount === numSpriteLumps` shared across all three parallel arrays.",
   },
   {
-    id: 'sprite-namespace-spritetopoffset-allocation-numspritelumps',
-    subject: 'spritetopoffset',
-    cSourceLines: ['spritetopoffset = Z_Malloc (numspritelumps*sizeof(*spritetopoffset), PU_STATIC, 0);'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-spritetopoffset-allocation-numspritelumps",
+    subject: "spritetopoffset",
+    cSourceLines: [
+      "spritetopoffset = Z_Malloc (numspritelumps*sizeof(*spritetopoffset), PU_STATIC, 0);",
+    ],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` allocates `spritetopoffset` parallel to `spritewidth` and `spriteoffset` with exactly `numspritelumps` `fixed_t` slots. The renderer reads `spritetopoffset[lump]` to position the sprite vertically relative to the mobj origin. The runtime models this with `spriteTableSlotCount === numSpriteLumps` shared across all three parallel arrays.',
+      "`R_InitSpriteLumps` allocates `spritetopoffset` parallel to `spritewidth` and `spriteoffset` with exactly `numspritelumps` `fixed_t` slots. The renderer reads `spritetopoffset[lump]` to position the sprite vertically relative to the mobj origin. The runtime models this with `spriteTableSlotCount === numSpriteLumps` shared across all three parallel arrays.",
   },
   {
-    id: 'sprite-namespace-spritewidth-fixed-point-shift',
-    subject: 'spritewidth',
-    cSourceLines: ['spritewidth[i] = SHORT(patch->width)<<FRACBITS;'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-spritewidth-fixed-point-shift",
+    subject: "spritewidth",
+    cSourceLines: ["spritewidth[i] = SHORT(patch->width)<<FRACBITS;"],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` populates `spritewidth[i]` by reading the int16-LE `patch->width` from the cached patch header and shifting it left by `FRACBITS` (=16). The result is a `fixed_t` in 16.16 format. The runtime models this with `SPRITE_FIXED_SHIFT === 16` and `spritePatchHeaderToFixed({ width })` producing `width << 16`.',
+      "`R_InitSpriteLumps` populates `spritewidth[i]` by reading the int16-LE `patch->width` from the cached patch header and shifting it left by `FRACBITS` (=16). The result is a `fixed_t` in 16.16 format. The runtime models this with `SPRITE_FIXED_SHIFT === 16` and `spritePatchHeaderToFixed({ width })` producing `width << 16`.",
   },
   {
-    id: 'sprite-namespace-spriteoffset-fixed-point-shift',
-    subject: 'spriteoffset',
-    cSourceLines: ['spriteoffset[i] = SHORT(patch->leftoffset)<<FRACBITS;'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-spriteoffset-fixed-point-shift",
+    subject: "spriteoffset",
+    cSourceLines: ["spriteoffset[i] = SHORT(patch->leftoffset)<<FRACBITS;"],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` populates `spriteoffset[i]` by reading the int16-LE `patch->leftoffset` from the cached patch header and shifting it left by `FRACBITS` (=16). The reference type is signed `int16_t`, so negative leftoffsets (common for centered sprites where the origin is at the patch midline) round-trip via `SHORT()` correctly. The runtime models this with `spritePatchHeaderToFixed({ leftoffset })` producing `leftoffset << 16` while preserving sign.',
+      "`R_InitSpriteLumps` populates `spriteoffset[i]` by reading the int16-LE `patch->leftoffset` from the cached patch header and shifting it left by `FRACBITS` (=16). The reference type is signed `int16_t`, so negative leftoffsets (common for centered sprites where the origin is at the patch midline) round-trip via `SHORT()` correctly. The runtime models this with `spritePatchHeaderToFixed({ leftoffset })` producing `leftoffset << 16` while preserving sign.",
   },
   {
-    id: 'sprite-namespace-spritetopoffset-fixed-point-shift',
-    subject: 'spritetopoffset',
-    cSourceLines: ['spritetopoffset[i] = SHORT(patch->topoffset)<<FRACBITS;'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-spritetopoffset-fixed-point-shift",
+    subject: "spritetopoffset",
+    cSourceLines: ["spritetopoffset[i] = SHORT(patch->topoffset)<<FRACBITS;"],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` populates `spritetopoffset[i]` by reading the int16-LE `patch->topoffset` from the cached patch header and shifting it left by `FRACBITS` (=16). The reference type is signed `int16_t`. The runtime models this with `spritePatchHeaderToFixed({ topoffset })` producing `topoffset << 16` while preserving sign.',
+      "`R_InitSpriteLumps` populates `spritetopoffset[i]` by reading the int16-LE `patch->topoffset` from the cached patch header and shifting it left by `FRACBITS` (=16). The reference type is signed `int16_t`. The runtime models this with `spritePatchHeaderToFixed({ topoffset })` producing `topoffset << 16` while preserving sign.",
   },
   {
-    id: 'sprite-namespace-r-initspritelumps-runs-inside-r-initdata',
-    subject: 'R_InitData',
-    cSourceLines: ['void R_InitData (void)', '{', '    R_InitTextures ();', '    printf (".");', '    R_InitFlats ();', '    printf (".");', '    R_InitSpriteLumps ();', '    printf (".");', '    R_InitColormaps ();', '}'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-r-initspritelumps-runs-inside-r-initdata",
+    subject: "R_InitData",
+    cSourceLines: [
+      "void R_InitData (void)",
+      "{",
+      "    R_InitTextures ();",
+      '    printf (".");',
+      "    R_InitFlats ();",
+      '    printf (".");',
+      "    R_InitSpriteLumps ();",
+      '    printf (".");',
+      "    R_InitColormaps ();",
+      "}",
+    ],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      '`R_InitSpriteLumps` is the third step of `R_InitData`, sandwiched between `R_InitFlats` and `R_InitColormaps`. The sprite namespace MUST be ready before `R_InitSprites` walks through `firstspritelump..lastspritelump` collecting frame letters and rotations for each thing-type sprite name. The runtime models this with `parseSpriteNamespace` being a pure function over the WAD directory — independent of texture or flat state — so callers can sequence the four init steps freely.',
+      "`R_InitSpriteLumps` is the third step of `R_InitData`, sandwiched between `R_InitFlats` and `R_InitColormaps`. The sprite namespace MUST be ready before `R_InitSprites` walks through `firstspritelump..lastspritelump` collecting frame letters and rotations for each thing-type sprite name. The runtime models this with `parseSpriteNamespace` being a pure function over the WAD directory — independent of texture or flat state — so callers can sequence the four init steps freely.",
   },
   {
-    id: 'sprite-namespace-frame-letter-decoded-at-offset-four',
-    subject: 'R_InstallSpriteLump',
+    id: "sprite-namespace-frame-letter-decoded-at-offset-four",
+    subject: "R_InstallSpriteLump",
     cSourceLines: ["frame = lumpinfo[l]->name[4] - 'A';"],
-    referenceSourceFile: 'src/doom/r_things.c',
+    referenceSourceFile: "src/doom/r_things.c",
     invariant:
       "`R_InstallSpriteLump` decodes the frame index by subtracting ASCII `'A'` (0x41) from the character at offset 4 of the sprite lump name. Frames range from 0 (letter `A`) up through whatever the highest letter in the IWAD is. The runtime models this with `SPRITE_NAME_FRAME_LETTER_OFFSET === 4` and `decodeSpriteFrameLetter(name)` returning `name.charCodeAt(4) - 0x41`.",
   },
   {
-    id: 'sprite-namespace-rotation-digit-decoded-at-offset-five',
-    subject: 'R_InstallSpriteLump',
+    id: "sprite-namespace-rotation-digit-decoded-at-offset-five",
+    subject: "R_InstallSpriteLump",
     cSourceLines: ["rotation = lumpinfo[l]->name[5] - '0';"],
-    referenceSourceFile: 'src/doom/r_things.c',
+    referenceSourceFile: "src/doom/r_things.c",
     invariant:
       "`R_InstallSpriteLump` decodes the rotation index by subtracting ASCII `'0'` (0x30) from the character at offset 5 of the sprite lump name. Rotation 0 means a single-sprite (non-rotated) frame; rotations 1..8 cover the eight 45-degree view directions. The runtime models this with `SPRITE_NAME_ROTATION_DIGIT_OFFSET === 5` and `decodeSpriteRotationDigit(name)` returning `name.charCodeAt(5) - 0x30`.",
   },
   {
-    id: 'sprite-namespace-second-view-decoded-at-offset-six-and-seven',
-    subject: 'R_InstallSpriteLump',
-    cSourceLines: ['if (lumpinfo[l]->name[6])', '{', "    frame = lumpinfo[l]->name[6] - 'A';", "    rotation = lumpinfo[l]->name[7] - '0';", '    R_InstallSpriteLump (l, frame, rotation, true);', '}'],
-    referenceSourceFile: 'src/doom/r_things.c',
+    id: "sprite-namespace-second-view-decoded-at-offset-six-and-seven",
+    subject: "R_InstallSpriteLump",
+    cSourceLines: [
+      "if (lumpinfo[l]->name[6])",
+      "{",
+      "    frame = lumpinfo[l]->name[6] - 'A';",
+      "    rotation = lumpinfo[l]->name[7] - '0';",
+      "    R_InstallSpriteLump (l, frame, rotation, true);",
+      "}",
+    ],
+    referenceSourceFile: "src/doom/r_things.c",
     invariant:
-      '`R_InstallSpriteLump` checks `lumpinfo[l]->name[6]` to detect a sprite frame that ships a second mirrored view in the same lump (`SARGB4B6` = SARG frame B rotation 4 / frame B rotation 6 mirrored). When the byte at offset 6 is non-zero, frame and rotation are re-decoded at offsets 6 and 7 and the lump is re-installed with `flipped=true`. The runtime models this with `SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET === 6` and `SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET === 7` and `hasSpriteSecondView(name)` returning whether the name is at least 8 characters and the 7th character is non-NUL.',
+      "`R_InstallSpriteLump` checks `lumpinfo[l]->name[6]` to detect a sprite frame that ships a second mirrored view in the same lump (`SARGB4B6` = SARG frame B rotation 4 / frame B rotation 6 mirrored). When the byte at offset 6 is non-zero, frame and rotation are re-decoded at offsets 6 and 7 and the lump is re-installed with `flipped=true`. The runtime models this with `SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET === 6` and `SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET === 7` and `hasSpriteSecondView(name)` returning whether the name is at least 8 characters and the 7th character is non-NUL.",
   },
   {
-    id: 'sprite-namespace-installspritelump-returns-lump-minus-firstspritelump',
-    subject: 'R_InstallSpriteLump',
-    cSourceLines: ['sprtemp[frame].lump[r] = lump - firstspritelump;'],
-    referenceSourceFile: 'src/doom/r_things.c',
+    id: "sprite-namespace-installspritelump-returns-lump-minus-firstspritelump",
+    subject: "R_InstallSpriteLump",
+    cSourceLines: ["sprtemp[frame].lump[r] = lump - firstspritelump;"],
+    referenceSourceFile: "src/doom/r_things.c",
     invariant:
-      '`R_InstallSpriteLump` stores `lump - firstspritelump` in the `sprtemp[frame].lump[r]` slot, where `lump` is the directory index of the looked-up sprite lump and `firstspritelump` is the directory index of the first content sprite. The stored value is a zero-based sprite number relative to firstspritelump, NOT a directory index. The runtime models this with `spriteNumForLumpIndex(namespace, directoryIndex)` returning `directoryIndex - firstSpriteIndex` and rejecting indices outside the namespace.',
+      "`R_InstallSpriteLump` stores `lump - firstspritelump` in the `sprtemp[frame].lump[r]` slot, where `lump` is the directory index of the looked-up sprite lump and `firstspritelump` is the directory index of the first content sprite. The stored value is a zero-based sprite number relative to firstspritelump, NOT a directory index. The runtime models this with `spriteNumForLumpIndex(namespace, directoryIndex)` returning `directoryIndex - firstSpriteIndex` and rejecting indices outside the namespace.",
   },
   {
-    id: 'sprite-namespace-shareware-doom1-four-hundred-eighty-three-sprites',
-    subject: 'shareware-doom1.wad',
-    cSourceLines: ['firstspritelump = W_GetNumForName (DEH_String("S_START")) + 1;', 'lastspritelump = W_GetNumForName (DEH_String("S_END")) - 1;', 'numspritelumps = lastspritelump - firstspritelump + 1;'],
-    referenceSourceFile: 'src/doom/r_data.c',
+    id: "sprite-namespace-shareware-doom1-four-hundred-eighty-three-sprites",
+    subject: "shareware-doom1.wad",
+    cSourceLines: [
+      'firstspritelump = W_GetNumForName (DEH_String("S_START")) + 1;',
+      'lastspritelump = W_GetNumForName (DEH_String("S_END")) - 1;',
+      "numspritelumps = lastspritelump - firstspritelump + 1;",
+    ],
+    referenceSourceFile: "src/doom/r_data.c",
     invariant:
-      'The shareware `doom/DOOM1.WAD` declares S_START at directory index 552 and S_END at directory index 1036. The sprite namespace therefore contains exactly `1036 - 552 - 1 = 483` entries — matching the `lumpCategories.sprite: 483` field in `reference/manifests/wad-map-summary.json`. The runtime models this with the oracle entry whose `numSpriteLumps === 483`.',
+      "The shareware `doom/DOOM1.WAD` declares S_START at directory index 552 and S_END at directory index 1036. The sprite namespace therefore contains exactly `1036 - 552 - 1 = 483` entries — matching the `lumpCategories.sprite: 483` field in `reference/manifests/wad-map-summary.json`. The runtime models this with the oracle entry whose `numSpriteLumps === 483`.",
   },
 ] as const;
 
@@ -235,82 +276,99 @@ export interface SpriteNamespaceDerivedInvariant {
 }
 
 /** Derived invariants enforced by the focused test. */
-export const SPRITE_NAMESPACE_DERIVED_INVARIANTS: readonly SpriteNamespaceDerivedInvariant[] = [
-  {
-    id: 'NUMSPRITELUMPS_FORMULA_EQUALS_LAST_MINUS_FIRST_PLUS_ONE',
-    description: '`numSpriteLumps === lastSpriteIndex - firstSpriteIndex + 1`. Inclusive count formula proven by the upstream `numspritelumps = lastspritelump - firstspritelump + 1` line.',
-  },
-  {
-    id: 'FIRST_SPRITE_INDEX_EQUALS_START_MARKER_PLUS_ONE',
-    description: '`firstSpriteIndex === startMarkerIndex + 1`. The first content sprite sits immediately after the S_START marker.',
-  },
-  {
-    id: 'LAST_SPRITE_INDEX_EQUALS_END_MARKER_MINUS_ONE',
-    description: '`lastSpriteIndex === endMarkerIndex - 1`. The last content sprite sits immediately before the S_END marker.',
-  },
-  {
-    id: 'SPRITE_TABLE_SLOT_COUNT_IS_NUMSPRITELUMPS',
-    description: '`spriteTableSlotCount === numSpriteLumps`. Vanilla `Z_Malloc(numspritelumps*sizeof(*spritewidth))` reserves no extra slot beyond the sprite count, unlike `flattranslation` which reserves `numflats+1`.',
-  },
-  {
-    id: 'SPRITE_FIXED_SHIFT_EQUALS_FRACBITS',
-    description: '`SPRITE_FIXED_SHIFT === FRACBITS === 16`. Matches the upstream `<<FRACBITS` shift on each parallel-array population line.',
-  },
-  {
-    id: 'PARSE_SPRITE_NAMESPACE_RETURNS_FROZEN_NAMESPACE_AND_ENTRIES',
-    description: 'A successful `parseSpriteNamespace(directory)` returns an object that is `Object.isFrozen`, with a frozen `entries` array, and every entry is itself frozen.',
-  },
-  {
-    id: 'PARSE_SPRITE_NAMESPACE_ENTRIES_LENGTH_EQUALS_NUMSPRITELUMPS',
-    description: '`namespace.entries.length === namespace.numSpriteLumps`. Every directory index between (and excluding) the markers gets exactly one entry.',
-  },
-  {
-    id: 'PARSE_SPRITE_NAMESPACE_SPRITE_NUMBERS_ARE_SEQUENTIAL',
-    description: '`namespace.entries[i].spriteNumber === i` for every `i` in `[0, numSpriteLumps)`. Matches the upstream `lump - firstspritelump` formula evaluated at every entry.',
-  },
-  {
-    id: 'PARSE_SPRITE_NAMESPACE_DIRECTORY_INDEX_EQUALS_FIRSTSPRITELUMP_PLUS_SPRITENUMBER',
-    description:
-      '`namespace.entries[i].directoryIndex === namespace.firstSpriteIndex + i`. Matches the upstream `firstspritelump + spriteNumber` index used by `R_InstallSpriteLump` (`patch = W_CacheLumpNum(vis->patch+firstspritelump, PU_CACHE)`).',
-  },
-  {
-    id: 'PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_START',
-    description: '`parseSpriteNamespace(directoryWithoutSStart)` throws an `Error` whose message names `S_START`.',
-  },
-  {
-    id: 'PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_END',
-    description: '`parseSpriteNamespace(directoryWithoutSEnd)` throws an `Error` whose message names `S_END`.',
-  },
-  {
-    id: 'PARSE_SPRITE_NAMESPACE_REJECTS_END_BEFORE_START',
-    description: '`parseSpriteNamespace(directoryWithEndBeforeStart)` throws an `Error` because vanilla `R_InitSpriteLumps` would underflow `numspritelumps` and corrupt the heap.',
-  },
-  {
-    id: 'SPRITE_NUM_FOR_LUMP_INDEX_RETURNS_DIRECTORY_INDEX_MINUS_FIRSTSPRITELUMP',
-    description: '`spriteNumForLumpIndex(namespace, directoryIndex) === directoryIndex - namespace.firstSpriteIndex`. Matches the upstream `lump - firstspritelump` formula in `R_InstallSpriteLump`.',
-  },
-  {
-    id: 'SPRITE_NUM_FOR_LUMP_INDEX_THROWS_ON_OUT_OF_RANGE',
-    description:
-      '`spriteNumForLumpIndex(namespace, outOfRange)` throws an `Error`. Out-of-range directory indices would cause `R_InstallSpriteLump` to write to a `sprtemp` slot derived from a negative or oversized sprite number, scribbling on the heap.',
-  },
-  {
-    id: 'DECODE_SPRITE_FRAME_LETTER_RETURNS_NAME_OFFSET_FOUR_MINUS_A',
-    description: "`decodeSpriteFrameLetter(name) === name.charCodeAt(4) - 0x41`. Matches the upstream `frame = lumpinfo[l]->name[4] - 'A';` line.",
-  },
-  {
-    id: 'DECODE_SPRITE_ROTATION_DIGIT_RETURNS_NAME_OFFSET_FIVE_MINUS_ZERO',
-    description: "`decodeSpriteRotationDigit(name) === name.charCodeAt(5) - 0x30`. Matches the upstream `rotation = lumpinfo[l]->name[5] - '0';` line.",
-  },
-  {
-    id: 'HAS_SPRITE_SECOND_VIEW_REQUIRES_NAME_LENGTH_EIGHT_AND_NON_NUL_OFFSET_SIX',
-    description: '`hasSpriteSecondView(name)` returns true iff `name.length >= 8` and `name.charCodeAt(6) !== 0`. Matches the upstream `if (lumpinfo[l]->name[6]) { ... }` check.',
-  },
-  {
-    id: 'EVERY_AUDIT_AXIS_IS_DECLARED',
-    description: 'The audit ledger declares every pinned axis the cross-check enforces. The cross-check fails closed if a future edit drops an audit entry without removing its derived invariant.',
-  },
-];
+export const SPRITE_NAMESPACE_DERIVED_INVARIANTS: readonly SpriteNamespaceDerivedInvariant[] =
+  [
+    {
+      id: "NUMSPRITELUMPS_FORMULA_EQUALS_LAST_MINUS_FIRST_PLUS_ONE",
+      description:
+        "`numSpriteLumps === lastSpriteIndex - firstSpriteIndex + 1`. Inclusive count formula proven by the upstream `numspritelumps = lastspritelump - firstspritelump + 1` line.",
+    },
+    {
+      id: "FIRST_SPRITE_INDEX_EQUALS_START_MARKER_PLUS_ONE",
+      description:
+        "`firstSpriteIndex === startMarkerIndex + 1`. The first content sprite sits immediately after the S_START marker.",
+    },
+    {
+      id: "LAST_SPRITE_INDEX_EQUALS_END_MARKER_MINUS_ONE",
+      description:
+        "`lastSpriteIndex === endMarkerIndex - 1`. The last content sprite sits immediately before the S_END marker.",
+    },
+    {
+      id: "SPRITE_TABLE_SLOT_COUNT_IS_NUMSPRITELUMPS",
+      description:
+        "`spriteTableSlotCount === numSpriteLumps`. Vanilla `Z_Malloc(numspritelumps*sizeof(*spritewidth))` reserves no extra slot beyond the sprite count, unlike `flattranslation` which reserves `numflats+1`.",
+    },
+    {
+      id: "SPRITE_FIXED_SHIFT_EQUALS_FRACBITS",
+      description:
+        "`SPRITE_FIXED_SHIFT === FRACBITS === 16`. Matches the upstream `<<FRACBITS` shift on each parallel-array population line.",
+    },
+    {
+      id: "PARSE_SPRITE_NAMESPACE_RETURNS_FROZEN_NAMESPACE_AND_ENTRIES",
+      description:
+        "A successful `parseSpriteNamespace(directory)` returns an object that is `Object.isFrozen`, with a frozen `entries` array, and every entry is itself frozen.",
+    },
+    {
+      id: "PARSE_SPRITE_NAMESPACE_ENTRIES_LENGTH_EQUALS_NUMSPRITELUMPS",
+      description:
+        "`namespace.entries.length === namespace.numSpriteLumps`. Every directory index between (and excluding) the markers gets exactly one entry.",
+    },
+    {
+      id: "PARSE_SPRITE_NAMESPACE_SPRITE_NUMBERS_ARE_SEQUENTIAL",
+      description:
+        "`namespace.entries[i].spriteNumber === i` for every `i` in `[0, numSpriteLumps)`. Matches the upstream `lump - firstspritelump` formula evaluated at every entry.",
+    },
+    {
+      id: "PARSE_SPRITE_NAMESPACE_DIRECTORY_INDEX_EQUALS_FIRSTSPRITELUMP_PLUS_SPRITENUMBER",
+      description:
+        "`namespace.entries[i].directoryIndex === namespace.firstSpriteIndex + i`. Matches the upstream `firstspritelump + spriteNumber` index used by `R_InstallSpriteLump` (`patch = W_CacheLumpNum(vis->patch+firstspritelump, PU_CACHE)`).",
+    },
+    {
+      id: "PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_START",
+      description:
+        "`parseSpriteNamespace(directoryWithoutSStart)` throws an `Error` whose message names `S_START`.",
+    },
+    {
+      id: "PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_END",
+      description:
+        "`parseSpriteNamespace(directoryWithoutSEnd)` throws an `Error` whose message names `S_END`.",
+    },
+    {
+      id: "PARSE_SPRITE_NAMESPACE_REJECTS_END_BEFORE_START",
+      description:
+        "`parseSpriteNamespace(directoryWithEndBeforeStart)` throws an `Error` because vanilla `R_InitSpriteLumps` would underflow `numspritelumps` and corrupt the heap.",
+    },
+    {
+      id: "SPRITE_NUM_FOR_LUMP_INDEX_RETURNS_DIRECTORY_INDEX_MINUS_FIRSTSPRITELUMP",
+      description:
+        "`spriteNumForLumpIndex(namespace, directoryIndex) === directoryIndex - namespace.firstSpriteIndex`. Matches the upstream `lump - firstspritelump` formula in `R_InstallSpriteLump`.",
+    },
+    {
+      id: "SPRITE_NUM_FOR_LUMP_INDEX_THROWS_ON_OUT_OF_RANGE",
+      description:
+        "`spriteNumForLumpIndex(namespace, outOfRange)` throws an `Error`. Out-of-range directory indices would cause `R_InstallSpriteLump` to write to a `sprtemp` slot derived from a negative or oversized sprite number, scribbling on the heap.",
+    },
+    {
+      id: "DECODE_SPRITE_FRAME_LETTER_RETURNS_NAME_OFFSET_FOUR_MINUS_A",
+      description:
+        "`decodeSpriteFrameLetter(name) === name.charCodeAt(4) - 0x41`. Matches the upstream `frame = lumpinfo[l]->name[4] - 'A';` line.",
+    },
+    {
+      id: "DECODE_SPRITE_ROTATION_DIGIT_RETURNS_NAME_OFFSET_FIVE_MINUS_ZERO",
+      description:
+        "`decodeSpriteRotationDigit(name) === name.charCodeAt(5) - 0x30`. Matches the upstream `rotation = lumpinfo[l]->name[5] - '0';` line.",
+    },
+    {
+      id: "HAS_SPRITE_SECOND_VIEW_REQUIRES_NAME_LENGTH_EIGHT_AND_NON_NUL_OFFSET_SIX",
+      description:
+        "`hasSpriteSecondView(name)` returns true iff `name.length >= 8` and `name.charCodeAt(6) !== 0`. Matches the upstream `if (lumpinfo[l]->name[6]) { ... }` check.",
+    },
+    {
+      id: "EVERY_AUDIT_AXIS_IS_DECLARED",
+      description:
+        "The audit ledger declares every pinned axis the cross-check enforces. The cross-check fails closed if a future edit drops an audit entry without removing its derived invariant.",
+    },
+  ];
 
 /** Bit shift applied to int16-LE patch header fields to produce vanilla `fixed_t` (`<<FRACBITS`). */
 export const SPRITE_FIXED_SHIFT = FRACBITS;
@@ -361,7 +419,10 @@ export interface SpriteNamespace {
   readonly entries: readonly SpriteNamespaceEntry[];
 }
 
-function findLastIndexByName(directory: readonly DirectoryEntry[], target: string): number {
+function findLastIndexByName(
+  directory: readonly DirectoryEntry[],
+  target: string,
+): number {
   let foundIndex = -1;
   for (let i = 0; i < directory.length; i += 1) {
     if (directory[i]!.name.toUpperCase() === target) {
@@ -389,17 +450,25 @@ function findLastIndexByName(directory: readonly DirectoryEntry[], target: strin
  * @throws {Error} If `S_START` or `S_END` markers are missing or if
  *   `S_END` does not strictly follow `S_START`.
  */
-export function parseSpriteNamespace(directory: readonly DirectoryEntry[]): SpriteNamespace {
-  const startMarkerIndex = findLastIndexByName(directory, 'S_START');
+export function parseSpriteNamespace(
+  directory: readonly DirectoryEntry[],
+): SpriteNamespace {
+  const startMarkerIndex = findLastIndexByName(directory, "S_START");
   if (startMarkerIndex === -1) {
-    throw new Error('parseSpriteNamespace: S_START marker not found in WAD directory');
+    throw new Error(
+      "parseSpriteNamespace: S_START marker not found in WAD directory",
+    );
   }
-  const endMarkerIndex = findLastIndexByName(directory, 'S_END');
+  const endMarkerIndex = findLastIndexByName(directory, "S_END");
   if (endMarkerIndex === -1) {
-    throw new Error('parseSpriteNamespace: S_END marker not found in WAD directory');
+    throw new Error(
+      "parseSpriteNamespace: S_END marker not found in WAD directory",
+    );
   }
   if (endMarkerIndex <= startMarkerIndex) {
-    throw new Error(`parseSpriteNamespace: S_END at index ${endMarkerIndex} must strictly follow S_START at index ${startMarkerIndex}`);
+    throw new Error(
+      `parseSpriteNamespace: S_END at index ${endMarkerIndex} must strictly follow S_START at index ${startMarkerIndex}`,
+    );
   }
 
   const firstSpriteIndex = startMarkerIndex + 1;
@@ -443,9 +512,17 @@ export function parseSpriteNamespace(directory: readonly DirectoryEntry[]): Spri
  * @returns Zero-based sprite number relative to firstspritelump.
  * @throws {RangeError} If the directory index falls outside `[firstSpriteIndex, lastSpriteIndex]`.
  */
-export function spriteNumForLumpIndex(namespace: SpriteNamespace, directoryIndex: number): number {
-  if (directoryIndex < namespace.firstSpriteIndex || directoryIndex > namespace.lastSpriteIndex) {
-    throw new RangeError(`spriteNumForLumpIndex: directory index ${directoryIndex} is outside the sprite namespace [${namespace.firstSpriteIndex}, ${namespace.lastSpriteIndex}]`);
+export function spriteNumForLumpIndex(
+  namespace: SpriteNamespace,
+  directoryIndex: number,
+): number {
+  if (
+    directoryIndex < namespace.firstSpriteIndex ||
+    directoryIndex > namespace.lastSpriteIndex
+  ) {
+    throw new RangeError(
+      `spriteNumForLumpIndex: directory index ${directoryIndex} is outside the sprite namespace [${namespace.firstSpriteIndex}, ${namespace.lastSpriteIndex}]`,
+    );
   }
   return directoryIndex - namespace.firstSpriteIndex;
 }
@@ -466,9 +543,14 @@ export function spriteNumForLumpIndex(namespace: SpriteNamespace, directoryIndex
  */
 export function decodeSpriteFrameLetter(name: string): number {
   if (name.length <= SPRITE_NAME_FRAME_LETTER_OFFSET) {
-    throw new RangeError(`decodeSpriteFrameLetter: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_FRAME_LETTER_OFFSET + 1} characters long`);
+    throw new RangeError(
+      `decodeSpriteFrameLetter: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_FRAME_LETTER_OFFSET + 1} characters long`,
+    );
   }
-  return name.charCodeAt(SPRITE_NAME_FRAME_LETTER_OFFSET) - SPRITE_NAME_FRAME_LETTER_BASE_CHARCODE;
+  return (
+    name.charCodeAt(SPRITE_NAME_FRAME_LETTER_OFFSET) -
+    SPRITE_NAME_FRAME_LETTER_BASE_CHARCODE
+  );
 }
 
 /**
@@ -486,9 +568,14 @@ export function decodeSpriteFrameLetter(name: string): number {
  */
 export function decodeSpriteRotationDigit(name: string): number {
   if (name.length <= SPRITE_NAME_ROTATION_DIGIT_OFFSET) {
-    throw new RangeError(`decodeSpriteRotationDigit: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_ROTATION_DIGIT_OFFSET + 1} characters long`);
+    throw new RangeError(
+      `decodeSpriteRotationDigit: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_ROTATION_DIGIT_OFFSET + 1} characters long`,
+    );
   }
-  return name.charCodeAt(SPRITE_NAME_ROTATION_DIGIT_OFFSET) - SPRITE_NAME_ROTATION_DIGIT_BASE_CHARCODE;
+  return (
+    name.charCodeAt(SPRITE_NAME_ROTATION_DIGIT_OFFSET) -
+    SPRITE_NAME_ROTATION_DIGIT_BASE_CHARCODE
+  );
 }
 
 /**
@@ -507,7 +594,10 @@ export function decodeSpriteRotationDigit(name: string): number {
  * @returns `true` iff `name.length >= 8` and `name.charCodeAt(6) !== 0`.
  */
 export function hasSpriteSecondView(name: string): boolean {
-  return name.length >= SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET + 1 && name.charCodeAt(SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET) !== 0;
+  return (
+    name.length >= SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET + 1 &&
+    name.charCodeAt(SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET) !== 0
+  );
 }
 
 /**
@@ -522,9 +612,14 @@ export function hasSpriteSecondView(name: string): boolean {
  */
 export function decodeSpriteSecondViewFrameLetter(name: string): number {
   if (name.length <= SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET) {
-    throw new RangeError(`decodeSpriteSecondViewFrameLetter: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET + 1} characters long`);
+    throw new RangeError(
+      `decodeSpriteSecondViewFrameLetter: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET + 1} characters long`,
+    );
   }
-  return name.charCodeAt(SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET) - SPRITE_NAME_FRAME_LETTER_BASE_CHARCODE;
+  return (
+    name.charCodeAt(SPRITE_NAME_SECOND_VIEW_FRAME_OFFSET) -
+    SPRITE_NAME_FRAME_LETTER_BASE_CHARCODE
+  );
 }
 
 /**
@@ -539,9 +634,14 @@ export function decodeSpriteSecondViewFrameLetter(name: string): number {
  */
 export function decodeSpriteSecondViewRotationDigit(name: string): number {
   if (name.length <= SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET) {
-    throw new RangeError(`decodeSpriteSecondViewRotationDigit: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET + 1} characters long`);
+    throw new RangeError(
+      `decodeSpriteSecondViewRotationDigit: sprite name ${JSON.stringify(name)} must be at least ${SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET + 1} characters long`,
+    );
   }
-  return name.charCodeAt(SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET) - SPRITE_NAME_ROTATION_DIGIT_BASE_CHARCODE;
+  return (
+    name.charCodeAt(SPRITE_NAME_SECOND_VIEW_ROTATION_OFFSET) -
+    SPRITE_NAME_ROTATION_DIGIT_BASE_CHARCODE
+  );
 }
 
 /** Raw int16-LE patch header fields read from a sprite lump (matches `patch->width`, `patch->leftoffset`, `patch->topoffset`). */
@@ -581,7 +681,9 @@ export interface SpritePatchHeaderFixed {
  * @param raw - Decoded {@link SpritePatchHeaderRaw} fields.
  * @returns Fixed-point sprite metadata for the parallel arrays.
  */
-export function spritePatchHeaderToFixed(raw: SpritePatchHeaderRaw): SpritePatchHeaderFixed {
+export function spritePatchHeaderToFixed(
+  raw: SpritePatchHeaderRaw,
+): SpritePatchHeaderFixed {
   return freeze({
     spriteWidth: (raw.width << SPRITE_FIXED_SHIFT) as Fixed,
     spriteOffset: (raw.leftoffset << SPRITE_FIXED_SHIFT) as Fixed,
@@ -646,109 +748,156 @@ export interface SpriteNamespaceRuntimeSnapshot {
  *  - `audit:<AXIS_ID>:not-observed` for an audit axis whose runtime
  *    counterpart did not surface the expected behavior in the snapshot.
  */
-export function crossCheckSpriteNamespaceRuntime(snapshot: SpriteNamespaceRuntimeSnapshot): readonly string[] {
+export function crossCheckSpriteNamespaceRuntime(
+  snapshot: SpriteNamespaceRuntimeSnapshot,
+): readonly string[] {
   const failures: string[] = [];
 
-  if (snapshot.numSpriteLumps !== snapshot.lastSpriteIndex - snapshot.firstSpriteIndex + 1) {
-    failures.push('derived:NUMSPRITELUMPS_FORMULA_EQUALS_LAST_MINUS_FIRST_PLUS_ONE');
-    failures.push('audit:sprite-namespace-numspritelumps-formula:not-observed');
+  if (
+    snapshot.numSpriteLumps !==
+    snapshot.lastSpriteIndex - snapshot.firstSpriteIndex + 1
+  ) {
+    failures.push(
+      "derived:NUMSPRITELUMPS_FORMULA_EQUALS_LAST_MINUS_FIRST_PLUS_ONE",
+    );
+    failures.push("audit:sprite-namespace-numspritelumps-formula:not-observed");
   }
 
   if (snapshot.firstSpriteIndex !== snapshot.startMarkerIndex + 1) {
-    failures.push('derived:FIRST_SPRITE_INDEX_EQUALS_START_MARKER_PLUS_ONE');
-    failures.push('audit:sprite-namespace-firstspritelump-formula:not-observed');
+    failures.push("derived:FIRST_SPRITE_INDEX_EQUALS_START_MARKER_PLUS_ONE");
+    failures.push(
+      "audit:sprite-namespace-firstspritelump-formula:not-observed",
+    );
   }
 
   if (snapshot.lastSpriteIndex !== snapshot.endMarkerIndex - 1) {
-    failures.push('derived:LAST_SPRITE_INDEX_EQUALS_END_MARKER_MINUS_ONE');
-    failures.push('audit:sprite-namespace-lastspritelump-formula:not-observed');
+    failures.push("derived:LAST_SPRITE_INDEX_EQUALS_END_MARKER_MINUS_ONE");
+    failures.push("audit:sprite-namespace-lastspritelump-formula:not-observed");
   }
 
   if (snapshot.spriteTableSlotCount !== snapshot.numSpriteLumps) {
-    failures.push('derived:SPRITE_TABLE_SLOT_COUNT_IS_NUMSPRITELUMPS');
-    failures.push('audit:sprite-namespace-spritewidth-allocation-numspritelumps:not-observed');
-    failures.push('audit:sprite-namespace-spriteoffset-allocation-numspritelumps:not-observed');
-    failures.push('audit:sprite-namespace-spritetopoffset-allocation-numspritelumps:not-observed');
+    failures.push("derived:SPRITE_TABLE_SLOT_COUNT_IS_NUMSPRITELUMPS");
+    failures.push(
+      "audit:sprite-namespace-spritewidth-allocation-numspritelumps:not-observed",
+    );
+    failures.push(
+      "audit:sprite-namespace-spriteoffset-allocation-numspritelumps:not-observed",
+    );
+    failures.push(
+      "audit:sprite-namespace-spritetopoffset-allocation-numspritelumps:not-observed",
+    );
   }
 
   if (snapshot.spriteFixedShift !== 16) {
-    failures.push('derived:SPRITE_FIXED_SHIFT_EQUALS_FRACBITS');
-    failures.push('audit:sprite-namespace-spritewidth-fixed-point-shift:not-observed');
-    failures.push('audit:sprite-namespace-spriteoffset-fixed-point-shift:not-observed');
-    failures.push('audit:sprite-namespace-spritetopoffset-fixed-point-shift:not-observed');
+    failures.push("derived:SPRITE_FIXED_SHIFT_EQUALS_FRACBITS");
+    failures.push(
+      "audit:sprite-namespace-spritewidth-fixed-point-shift:not-observed",
+    );
+    failures.push(
+      "audit:sprite-namespace-spriteoffset-fixed-point-shift:not-observed",
+    );
+    failures.push(
+      "audit:sprite-namespace-spritetopoffset-fixed-point-shift:not-observed",
+    );
   }
 
   if (!snapshot.parserReturnsFullyFrozen) {
-    failures.push('derived:PARSE_SPRITE_NAMESPACE_RETURNS_FROZEN_NAMESPACE_AND_ENTRIES');
-    failures.push('audit:sprite-namespace-r-initspritelumps-runs-inside-r-initdata:not-observed');
+    failures.push(
+      "derived:PARSE_SPRITE_NAMESPACE_RETURNS_FROZEN_NAMESPACE_AND_ENTRIES",
+    );
+    failures.push(
+      "audit:sprite-namespace-r-initspritelumps-runs-inside-r-initdata:not-observed",
+    );
   }
 
   if (!snapshot.spriteNumbersAreSequential) {
-    failures.push('derived:PARSE_SPRITE_NAMESPACE_SPRITE_NUMBERS_ARE_SEQUENTIAL');
-    failures.push('audit:sprite-namespace-installspritelump-returns-lump-minus-firstspritelump:not-observed');
+    failures.push(
+      "derived:PARSE_SPRITE_NAMESPACE_SPRITE_NUMBERS_ARE_SEQUENTIAL",
+    );
+    failures.push(
+      "audit:sprite-namespace-installspritelump-returns-lump-minus-firstspritelump:not-observed",
+    );
   }
 
   if (!snapshot.directoryIndicesAreFirstSpriteIndexPlusSpriteNumber) {
-    failures.push('derived:PARSE_SPRITE_NAMESPACE_DIRECTORY_INDEX_EQUALS_FIRSTSPRITELUMP_PLUS_SPRITENUMBER');
+    failures.push(
+      "derived:PARSE_SPRITE_NAMESPACE_DIRECTORY_INDEX_EQUALS_FIRSTSPRITELUMP_PLUS_SPRITENUMBER",
+    );
   }
 
   if (!snapshot.parserRejectsMissingSStart) {
-    failures.push('derived:PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_START');
+    failures.push("derived:PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_START");
   }
 
   if (!snapshot.parserRejectsMissingSEnd) {
-    failures.push('derived:PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_END');
+    failures.push("derived:PARSE_SPRITE_NAMESPACE_REJECTS_MISSING_S_END");
   }
 
   if (!snapshot.parserRejectsEndBeforeStart) {
-    failures.push('derived:PARSE_SPRITE_NAMESPACE_REJECTS_END_BEFORE_START');
+    failures.push("derived:PARSE_SPRITE_NAMESPACE_REJECTS_END_BEFORE_START");
   }
 
   if (!snapshot.spriteNumForLumpIndexReturnsExpectedSpriteNumber) {
-    failures.push('derived:SPRITE_NUM_FOR_LUMP_INDEX_RETURNS_DIRECTORY_INDEX_MINUS_FIRSTSPRITELUMP');
-    failures.push('audit:sprite-namespace-installspritelump-returns-lump-minus-firstspritelump:not-observed');
+    failures.push(
+      "derived:SPRITE_NUM_FOR_LUMP_INDEX_RETURNS_DIRECTORY_INDEX_MINUS_FIRSTSPRITELUMP",
+    );
+    failures.push(
+      "audit:sprite-namespace-installspritelump-returns-lump-minus-firstspritelump:not-observed",
+    );
   }
 
   if (!snapshot.spriteNumForLumpIndexThrowsOnOutOfRange) {
-    failures.push('derived:SPRITE_NUM_FOR_LUMP_INDEX_THROWS_ON_OUT_OF_RANGE');
+    failures.push("derived:SPRITE_NUM_FOR_LUMP_INDEX_THROWS_ON_OUT_OF_RANGE");
   }
 
   if (!snapshot.decodeSpriteFrameLetterReturnsNameOffsetFourMinusA) {
-    failures.push('derived:DECODE_SPRITE_FRAME_LETTER_RETURNS_NAME_OFFSET_FOUR_MINUS_A');
-    failures.push('audit:sprite-namespace-frame-letter-decoded-at-offset-four:not-observed');
+    failures.push(
+      "derived:DECODE_SPRITE_FRAME_LETTER_RETURNS_NAME_OFFSET_FOUR_MINUS_A",
+    );
+    failures.push(
+      "audit:sprite-namespace-frame-letter-decoded-at-offset-four:not-observed",
+    );
   }
 
   if (!snapshot.decodeSpriteRotationDigitReturnsNameOffsetFiveMinusZero) {
-    failures.push('derived:DECODE_SPRITE_ROTATION_DIGIT_RETURNS_NAME_OFFSET_FIVE_MINUS_ZERO');
-    failures.push('audit:sprite-namespace-rotation-digit-decoded-at-offset-five:not-observed');
+    failures.push(
+      "derived:DECODE_SPRITE_ROTATION_DIGIT_RETURNS_NAME_OFFSET_FIVE_MINUS_ZERO",
+    );
+    failures.push(
+      "audit:sprite-namespace-rotation-digit-decoded-at-offset-five:not-observed",
+    );
   }
 
   if (!snapshot.hasSpriteSecondViewReturnsTrueOnLengthEightAndNonNulOffsetSix) {
-    failures.push('derived:HAS_SPRITE_SECOND_VIEW_REQUIRES_NAME_LENGTH_EIGHT_AND_NON_NUL_OFFSET_SIX');
-    failures.push('audit:sprite-namespace-second-view-decoded-at-offset-six-and-seven:not-observed');
+    failures.push(
+      "derived:HAS_SPRITE_SECOND_VIEW_REQUIRES_NAME_LENGTH_EIGHT_AND_NON_NUL_OFFSET_SIX",
+    );
+    failures.push(
+      "audit:sprite-namespace-second-view-decoded-at-offset-six-and-seven:not-observed",
+    );
   }
 
   const declaredAxes = new Set(SPRITE_NAMESPACE_AUDIT.map((entry) => entry.id));
-  const requiredAxes: ReadonlyArray<SpriteNamespaceAuditEntry['id']> = [
-    'sprite-namespace-firstspritelump-formula',
-    'sprite-namespace-lastspritelump-formula',
-    'sprite-namespace-numspritelumps-formula',
-    'sprite-namespace-spritewidth-allocation-numspritelumps',
-    'sprite-namespace-spriteoffset-allocation-numspritelumps',
-    'sprite-namespace-spritetopoffset-allocation-numspritelumps',
-    'sprite-namespace-spritewidth-fixed-point-shift',
-    'sprite-namespace-spriteoffset-fixed-point-shift',
-    'sprite-namespace-spritetopoffset-fixed-point-shift',
-    'sprite-namespace-r-initspritelumps-runs-inside-r-initdata',
-    'sprite-namespace-frame-letter-decoded-at-offset-four',
-    'sprite-namespace-rotation-digit-decoded-at-offset-five',
-    'sprite-namespace-second-view-decoded-at-offset-six-and-seven',
-    'sprite-namespace-installspritelump-returns-lump-minus-firstspritelump',
-    'sprite-namespace-shareware-doom1-four-hundred-eighty-three-sprites',
+  const requiredAxes: ReadonlyArray<SpriteNamespaceAuditEntry["id"]> = [
+    "sprite-namespace-firstspritelump-formula",
+    "sprite-namespace-lastspritelump-formula",
+    "sprite-namespace-numspritelumps-formula",
+    "sprite-namespace-spritewidth-allocation-numspritelumps",
+    "sprite-namespace-spriteoffset-allocation-numspritelumps",
+    "sprite-namespace-spritetopoffset-allocation-numspritelumps",
+    "sprite-namespace-spritewidth-fixed-point-shift",
+    "sprite-namespace-spriteoffset-fixed-point-shift",
+    "sprite-namespace-spritetopoffset-fixed-point-shift",
+    "sprite-namespace-r-initspritelumps-runs-inside-r-initdata",
+    "sprite-namespace-frame-letter-decoded-at-offset-four",
+    "sprite-namespace-rotation-digit-decoded-at-offset-five",
+    "sprite-namespace-second-view-decoded-at-offset-six-and-seven",
+    "sprite-namespace-installspritelump-returns-lump-minus-firstspritelump",
+    "sprite-namespace-shareware-doom1-four-hundred-eighty-three-sprites",
   ];
   for (const axis of requiredAxes) {
     if (!declaredAxes.has(axis)) {
-      failures.push('derived:EVERY_AUDIT_AXIS_IS_DECLARED');
+      failures.push("derived:EVERY_AUDIT_AXIS_IS_DECLARED");
       break;
     }
   }
@@ -788,7 +937,7 @@ export interface ShareWareDoom1WadSpriteOracleEntry {
 /** Pinned oracle facts for the shareware `doom/DOOM1.WAD` sprite namespace structure. */
 export interface ShareWareDoom1WadSpriteNamespaceOracle {
   /** Filename relative to the reference bundle root `doom/`. */
-  readonly filename: 'DOOM1.WAD';
+  readonly filename: "DOOM1.WAD";
   /** Directory index of the S_START marker. */
   readonly startMarkerIndex: 552;
   /** Directory index of the S_END marker. */
@@ -830,82 +979,89 @@ export interface ShareWareDoom1WadSpriteNamespaceOracle {
  * does not also update the audit will surface as an oracle mismatch
  * and reject the change.
  */
-export const SHAREWARE_DOOM1_WAD_SPRITE_NAMESPACE_ORACLE: ShareWareDoom1WadSpriteNamespaceOracle = freeze({
-  filename: 'DOOM1.WAD',
-  startMarkerIndex: 552,
-  endMarkerIndex: 1036,
-  firstSpriteIndex: 553,
-  lastSpriteIndex: 1035,
-  numSpriteLumps: 483,
-  pinnedSprites: freeze([
-    freeze({
-      name: 'CHGGA0',
-      directoryIndex: 553,
-      spriteNumber: 0,
-      fileOffset: 2365424,
-      size: 8180,
-      sha256: '1f53044d7a056b70b86d5f3f8c331ab58e50729ece791dab4a103701f227d3a5',
-      patchWidth: 114,
-      patchLeftoffset: -104,
-      patchTopoffset: -117,
-    }),
-    freeze({
-      name: 'SARGB4B6',
-      directoryIndex: 652,
-      spriteNumber: 99,
-      fileOffset: 2594868,
-      size: 2056,
-      sha256: '0b04355c51d305f55e4e7ac109fc0e4b5e5afaa60a84826c436785cdd8d4c97b',
-      patchWidth: 53,
-      patchLeftoffset: 30,
-      patchTopoffset: 51,
-    }),
-    freeze({
-      name: 'TROOA1',
-      directoryIndex: 702,
-      spriteNumber: 149,
-      fileOffset: 2698716,
-      size: 1632,
-      sha256: '5e44743944db89f3ee0f9bf48233e517a5b43ce4efa9d886c83b1d844b0cfd74',
-      patchWidth: 41,
-      patchLeftoffset: 19,
-      patchTopoffset: 52,
-    }),
-    freeze({
-      name: 'BOSSH4',
-      directoryIndex: 802,
-      spriteNumber: 249,
-      fileOffset: 2889228,
-      size: 2324,
-      sha256: '777921cebd9cf488e530418e24a655141ff697e82fdd62d5a442078eabc6b752',
-      patchWidth: 49,
-      patchLeftoffset: 26,
-      patchTopoffset: 64,
-    }),
-    freeze({
-      name: 'PLAYA1',
-      directoryIndex: 825,
-      spriteNumber: 272,
-      fileOffset: 2924644,
-      size: 1420,
-      sha256: 'eac246b71f9f62fc136fad6afa794c757e7e3a4253c2c650fb2b62d2a04d0dbe',
-      patchWidth: 41,
-      patchLeftoffset: 18,
-      patchTopoffset: 51,
-    }),
-    freeze({
-      name: 'TREDD0',
-      directoryIndex: 1035,
-      spriteNumber: 482,
-      fileOffset: 3189912,
-      size: 1088,
-      sha256: '37a6b707b9f0d8f287c0b710619ba04b27f47c9e7dcadae3c44e18aa3dce87ee',
-      patchWidth: 26,
-      patchLeftoffset: 14,
-      patchTopoffset: 93,
-    }),
-  ]) as readonly ShareWareDoom1WadSpriteOracleEntry[],
-}) as ShareWareDoom1WadSpriteNamespaceOracle;
+export const SHAREWARE_DOOM1_WAD_SPRITE_NAMESPACE_ORACLE: ShareWareDoom1WadSpriteNamespaceOracle =
+  freeze({
+    filename: "DOOM1.WAD",
+    startMarkerIndex: 552,
+    endMarkerIndex: 1036,
+    firstSpriteIndex: 553,
+    lastSpriteIndex: 1035,
+    numSpriteLumps: 483,
+    pinnedSprites: freeze([
+      freeze({
+        name: "CHGGA0",
+        directoryIndex: 553,
+        spriteNumber: 0,
+        fileOffset: 2365424,
+        size: 8180,
+        sha256:
+          "1f53044d7a056b70b86d5f3f8c331ab58e50729ece791dab4a103701f227d3a5",
+        patchWidth: 114,
+        patchLeftoffset: -104,
+        patchTopoffset: -117,
+      }),
+      freeze({
+        name: "SARGB4B6",
+        directoryIndex: 652,
+        spriteNumber: 99,
+        fileOffset: 2594868,
+        size: 2056,
+        sha256:
+          "0b04355c51d305f55e4e7ac109fc0e4b5e5afaa60a84826c436785cdd8d4c97b",
+        patchWidth: 53,
+        patchLeftoffset: 30,
+        patchTopoffset: 51,
+      }),
+      freeze({
+        name: "TROOA1",
+        directoryIndex: 702,
+        spriteNumber: 149,
+        fileOffset: 2698716,
+        size: 1632,
+        sha256:
+          "5e44743944db89f3ee0f9bf48233e517a5b43ce4efa9d886c83b1d844b0cfd74",
+        patchWidth: 41,
+        patchLeftoffset: 19,
+        patchTopoffset: 52,
+      }),
+      freeze({
+        name: "BOSSH4",
+        directoryIndex: 802,
+        spriteNumber: 249,
+        fileOffset: 2889228,
+        size: 2324,
+        sha256:
+          "777921cebd9cf488e530418e24a655141ff697e82fdd62d5a442078eabc6b752",
+        patchWidth: 49,
+        patchLeftoffset: 26,
+        patchTopoffset: 64,
+      }),
+      freeze({
+        name: "PLAYA1",
+        directoryIndex: 825,
+        spriteNumber: 272,
+        fileOffset: 2924644,
+        size: 1420,
+        sha256:
+          "eac246b71f9f62fc136fad6afa794c757e7e3a4253c2c650fb2b62d2a04d0dbe",
+        patchWidth: 41,
+        patchLeftoffset: 18,
+        patchTopoffset: 51,
+      }),
+      freeze({
+        name: "TREDD0",
+        directoryIndex: 1035,
+        spriteNumber: 482,
+        fileOffset: 3189912,
+        size: 1088,
+        sha256:
+          "37a6b707b9f0d8f287c0b710619ba04b27f47c9e7dcadae3c44e18aa3dce87ee",
+        patchWidth: 26,
+        patchLeftoffset: 14,
+        patchTopoffset: 93,
+      }),
+    ]) as readonly ShareWareDoom1WadSpriteOracleEntry[],
+  }) as ShareWareDoom1WadSpriteNamespaceOracle;
 
 /**
  * Sample shape mirroring the on-disk DOOM1.WAD oracle layout for the
@@ -945,10 +1101,24 @@ export interface ShareWareDoom1WadSpriteNamespaceSample {
  *  - `oracle:sprite:<name>:<field>:value-mismatch` for any oracle field
  *    on a pinned named sprite whose live counterpart disagrees.
  */
-export function crossCheckShareWareDoom1WadSpriteNamespaceSample(sample: ShareWareDoom1WadSpriteNamespaceSample): readonly string[] {
+export function crossCheckShareWareDoom1WadSpriteNamespaceSample(
+  sample: ShareWareDoom1WadSpriteNamespaceSample,
+): readonly string[] {
   const failures: string[] = [];
 
-  const scalarFields: ReadonlyArray<'startMarkerIndex' | 'endMarkerIndex' | 'firstSpriteIndex' | 'lastSpriteIndex' | 'numSpriteLumps'> = ['startMarkerIndex', 'endMarkerIndex', 'firstSpriteIndex', 'lastSpriteIndex', 'numSpriteLumps'];
+  const scalarFields: ReadonlyArray<
+    | "startMarkerIndex"
+    | "endMarkerIndex"
+    | "firstSpriteIndex"
+    | "lastSpriteIndex"
+    | "numSpriteLumps"
+  > = [
+    "startMarkerIndex",
+    "endMarkerIndex",
+    "firstSpriteIndex",
+    "lastSpriteIndex",
+    "numSpriteLumps",
+  ];
   for (const field of scalarFields) {
     if (sample[field] !== SHAREWARE_DOOM1_WAD_SPRITE_NAMESPACE_ORACLE[field]) {
       failures.push(`oracle:${field}:value-mismatch`);
@@ -956,24 +1126,37 @@ export function crossCheckShareWareDoom1WadSpriteNamespaceSample(sample: ShareWa
   }
 
   for (const oracleSprite of SHAREWARE_DOOM1_WAD_SPRITE_NAMESPACE_ORACLE.pinnedSprites) {
-    const liveSprite = sample.pinnedSprites.find((entry) => entry.name === oracleSprite.name);
+    const liveSprite = sample.pinnedSprites.find(
+      (entry) => entry.name === oracleSprite.name,
+    );
     if (!liveSprite) {
       failures.push(`oracle:sprite:${oracleSprite.name}:not-found`);
       continue;
     }
-    const fields: ReadonlyArray<'directoryIndex' | 'spriteNumber' | 'fileOffset' | 'size' | 'sha256' | 'patchWidth' | 'patchLeftoffset' | 'patchTopoffset'> = [
-      'directoryIndex',
-      'spriteNumber',
-      'fileOffset',
-      'size',
-      'sha256',
-      'patchWidth',
-      'patchLeftoffset',
-      'patchTopoffset',
+    const fields: ReadonlyArray<
+      | "directoryIndex"
+      | "spriteNumber"
+      | "fileOffset"
+      | "size"
+      | "sha256"
+      | "patchWidth"
+      | "patchLeftoffset"
+      | "patchTopoffset"
+    > = [
+      "directoryIndex",
+      "spriteNumber",
+      "fileOffset",
+      "size",
+      "sha256",
+      "patchWidth",
+      "patchLeftoffset",
+      "patchTopoffset",
     ];
     for (const field of fields) {
       if (liveSprite[field] !== oracleSprite[field]) {
-        failures.push(`oracle:sprite:${oracleSprite.name}:${field}:value-mismatch`);
+        failures.push(
+          `oracle:sprite:${oracleSprite.name}:${field}:value-mismatch`,
+        );
       }
     }
   }

@@ -21,8 +21,14 @@ export const PATTERNS: Pattern[] = [
 ];
 
 /** The pattern as an 8x8 tile: black where a bit is set, `bg` elsewhere. */
-export function patternSurface(bits: number[], bg: number, fg = 0x000000): Surface {
+export function patternSurface(
+  bits: number[],
+  bg: number,
+  fg = 0x000000,
+): Surface {
   const px = new Uint32Array(64);
-  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) px[y * 8 + x] = (0xff000000 | ((bits[y] >> (7 - x)) & 1 ? fg : bg)) >>> 0;
+  for (let y = 0; y < 8; y++)
+    for (let x = 0; x < 8; x++)
+      px[y * 8 + x] = (0xff000000 | ((bits[y] >> (7 - x)) & 1 ? fg : bg)) >>> 0;
   return { pixels: px, width: 8, height: 8 };
 }

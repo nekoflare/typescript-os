@@ -21,13 +21,28 @@ export type Options = {
   fillStyle: number;
 };
 
-export const DEFAULT_OPTIONS: Options = { transparent: false, eraser: 8, brush: 1, spray: 0, lineWidth: 1, fillStyle: 0 };
+export const DEFAULT_OPTIONS: Options = {
+  transparent: false,
+  eraser: 8,
+  brush: 1,
+  spray: 0,
+  lineWidth: 1,
+  fillStyle: 0,
+};
 
 export const BRUSHES: [Parameters<typeof brush>[0], number][] = [
-  ["round", 7], ["round", 4], ["round", 1],
-  ["square", 8], ["square", 5], ["square", 2],
-  ["slash", 8], ["slash", 5], ["slash", 2],
-  ["backslash", 8], ["backslash", 5], ["backslash", 2],
+  ["round", 7],
+  ["round", 4],
+  ["round", 1],
+  ["square", 8],
+  ["square", 5],
+  ["square", 2],
+  ["slash", 8],
+  ["slash", 5],
+  ["slash", 2],
+  ["backslash", 8],
+  ["backslash", 5],
+  ["backslash", 2],
 ];
 export const SPRAYS = [4, 8, 12];
 export const ERASERS = [4, 6, 8, 10];
@@ -65,26 +80,66 @@ function selectArt(opaqueSheet: boolean): Surface {
   );
 }
 
-const ITEM = (selected: boolean) => ({ backgroundColor: selected ? NAVY : undefined, alignItems: "center" as const, justifyContent: "center" as const });
+const ITEM = (selected: boolean) => ({
+  backgroundColor: selected ? NAVY : undefined,
+  alignItems: "center" as const,
+  justifyContent: "center" as const,
+});
 
-function OptionBoxImpl({ tool, o, set, zoom, setZoom }: { tool: Tool; o: Options; set: (o: Options) => void; zoom: number; setZoom: (z: number) => void }) {
+function OptionBoxImpl({
+  tool,
+  o,
+  set,
+  zoom,
+  setZoom,
+}: {
+  tool: Tool;
+  o: Options;
+  set: (o: Options) => void;
+  zoom: number;
+  setZoom: (z: number) => void;
+}) {
   let inner: unknown = null;
   if (tool === "select" || tool === "freeselect" || tool === "text") {
     inner = [false, true].map((t) => (
-      <View key={String(t)} testID={`paint-opt-${t ? "transparent" : "opaque"}`} style={{ height: 29, ...ITEM(o.transparent === t) }} onMouseDown={() => set({ ...o, transparent: t })}>
+      <View
+        key={String(t)}
+        testID={`paint-opt-${t ? "transparent" : "opaque"}`}
+        style={{ height: 29, ...ITEM(o.transparent === t) }}
+        onMouseDown={() => set({ ...o, transparent: t })}
+      >
         <Pixels img={selectArt(!t)} />
       </View>
     ));
   } else if (tool === "eraser") {
     inner = ERASERS.map((n) => (
-      <View key={n} style={{ height: 14, ...ITEM(o.eraser === n) }} onMouseDown={() => set({ ...o, eraser: n })}>
-        <View style={{ width: n, height: n, backgroundColor: o.eraser === n ? WHITE : BLACK }} />
+      <View
+        key={n}
+        style={{ height: 14, ...ITEM(o.eraser === n) }}
+        onMouseDown={() => set({ ...o, eraser: n })}
+      >
+        <View
+          style={{
+            width: n,
+            height: n,
+            backgroundColor: o.eraser === n ? WHITE : BLACK,
+          }}
+        />
       </View>
     ));
   } else if (tool === "magnifier") {
     inner = ZOOMS.map((k) => (
-      <View key={k} testID={`paint-zoom-${k}`} style={{ height: 14, ...ITEM(zoom === k) }} onMouseDown={() => setZoom(k)}>
-        <Pixels img={cached(`z${k}${zoom === k}`, () => zoomArt(k, zoom === k ? WHITE : BLACK))} />
+      <View
+        key={k}
+        testID={`paint-zoom-${k}`}
+        style={{ height: 14, ...ITEM(zoom === k) }}
+        onMouseDown={() => setZoom(k)}
+      >
+        <Pixels
+          img={cached(`z${k}${zoom === k}`, () =>
+            zoomArt(k, zoom === k ? WHITE : BLACK),
+          )}
+        />
       </View>
     ));
   } else if (tool === "brush") {
@@ -93,8 +148,18 @@ function OptionBoxImpl({ tool, o, set, zoom, setZoom }: { tool: Tool; o: Options
         {BRUSHES.map(([kind, size], i) => {
           const on = o.brush === i;
           return (
-            <View key={i} style={{ width: 12, height: 14, ...ITEM(on) }} onMouseDown={() => set({ ...o, brush: i })}>
-              <Pixels img={cached(`b${i}${on}`, () => art(9, 9, (s) => dab(s, 4, 4, brush(kind, size), on ? WHITE : BLACK)))} />
+            <View
+              key={i}
+              style={{ width: 12, height: 14, ...ITEM(on) }}
+              onMouseDown={() => set({ ...o, brush: i })}
+            >
+              <Pixels
+                img={cached(`b${i}${on}`, () =>
+                  art(9, 9, (s) =>
+                    dab(s, 4, 4, brush(kind, size), on ? WHITE : BLACK),
+                  ),
+                )}
+              />
             </View>
           );
         })}
@@ -104,35 +169,94 @@ function OptionBoxImpl({ tool, o, set, zoom, setZoom }: { tool: Tool; o: Options
     const item = (i: number, w: number) => {
       const on = o.spray === i;
       return (
-        <View key={i} style={{ width: w, height: w, ...ITEM(on) }} onMouseDown={() => set({ ...o, spray: i })}>
-          <Pixels img={cached(`s${i}${on}`, () => sprayArt(SPRAYS[i], on ? WHITE : BLACK))} />
+        <View
+          key={i}
+          style={{ width: w, height: w, ...ITEM(on) }}
+          onMouseDown={() => set({ ...o, spray: i })}
+        >
+          <Pixels
+            img={cached(`s${i}${on}`, () =>
+              sprayArt(SPRAYS[i], on ? WHITE : BLACK),
+            )}
+          />
         </View>
       );
     };
     inner = (
       <View style={{ paddingTop: 2 }}>
-        <View style={{ flexDirection: "row", justifyContent: "space-around", alignItems: "center" }}>
+        <View
+          style={{
+            flexDirection: "row",
+            justifyContent: "space-around",
+            alignItems: "center",
+          }}
+        >
           {item(0, 12)}
           {item(1, 20)}
         </View>
-        <View style={{ alignItems: "center", marginTop: 2 }}>{item(2, 28)}</View>
+        <View style={{ alignItems: "center", marginTop: 2 }}>
+          {item(2, 28)}
+        </View>
       </View>
     );
   } else if (tool === "line" || tool === "curve") {
     inner = [1, 2, 3, 4, 5].map((w) => (
-      <View key={w} testID={`paint-width-${w}`} style={{ height: 12, ...ITEM(o.lineWidth === w) }} onMouseDown={() => set({ ...o, lineWidth: w })}>
-        <View style={{ width: 28, height: w, backgroundColor: o.lineWidth === w ? WHITE : BLACK }} />
+      <View
+        key={w}
+        testID={`paint-width-${w}`}
+        style={{ height: 12, ...ITEM(o.lineWidth === w) }}
+        onMouseDown={() => set({ ...o, lineWidth: w })}
+      >
+        <View
+          style={{
+            width: 28,
+            height: w,
+            backgroundColor: o.lineWidth === w ? WHITE : BLACK,
+          }}
+        />
       </View>
     ));
-  } else if (tool === "rect" || tool === "ellipse" || tool === "roundrect" || tool === "polygon") {
+  } else if (
+    tool === "rect" ||
+    tool === "ellipse" ||
+    tool === "roundrect" ||
+    tool === "polygon"
+  ) {
     inner = [0, 1, 2].map((f) => (
-      <View key={f} testID={`paint-fill-${f}`} style={{ height: 20, ...ITEM(o.fillStyle === f) }} onMouseDown={() => set({ ...o, fillStyle: f })}>
-        <View style={{ width: 26, height: 12, backgroundColor: f === 0 ? undefined : SHADOW, ...(f === 2 ? {} : { borderWidth: 1, borderColor: o.fillStyle === f ? WHITE : BLACK }) }} />
+      <View
+        key={f}
+        testID={`paint-fill-${f}`}
+        style={{ height: 20, ...ITEM(o.fillStyle === f) }}
+        onMouseDown={() => set({ ...o, fillStyle: f })}
+      >
+        <View
+          style={{
+            width: 26,
+            height: 12,
+            backgroundColor: f === 0 ? undefined : SHADOW,
+            ...(f === 2
+              ? {}
+              : {
+                  borderWidth: 1,
+                  borderColor: o.fillStyle === f ? WHITE : BLACK,
+                }),
+          }}
+        />
       </View>
     ));
   }
   return (
-    <View style={{ width: 41, height: 66, bevel: "sunken", padding: 1, marginTop: 4, alignSelf: "center" }} onMouseDown={(e) => e.stopPropagation()}>
+    <View
+      style={{
+        width: 41,
+        height: 66,
+        bevel: "sunken",
+        padding: 1,
+        marginTop: 4,
+        alignSelf: "center",
+      }}
+      onMouseDown={(e) => e.stopPropagation()}
+    >
       {inner as never}
     </View>
   );
@@ -150,7 +274,8 @@ function zoomArt(k: number, color: number): Surface {
   return art(8, 5, (s) => {
     [String(k), "x"].forEach((ch, i) =>
       DIGITS[ch].forEach((row, y) => {
-        for (let x = 0; x < 3; x++) if (row[x] === "k") fillRect(s, i * 4 + x, y, 1, 1, color);
+        for (let x = 0; x < 3; x++)
+          if (row[x] === "k") fillRect(s, i * 4 + x, y, 1, 1, color);
       }),
     );
   });
@@ -174,12 +299,30 @@ function sprayArt(r: number, color: number): Surface {
 }
 
 /** The tool box: two columns of buttons, the selected one pushed in, and the option box under them. */
-function ToolBoxImpl({ tool, setTool, onHelp, children }: { tool: Tool; setTool: (t: Tool) => void; onHelp: (h: string | null) => void; children?: unknown }) {
+function ToolBoxImpl({
+  tool,
+  setTool,
+  onHelp,
+  children,
+}: {
+  tool: Tool;
+  setTool: (t: Tool) => void;
+  onHelp: (h: string | null) => void;
+  children?: unknown;
+}) {
   return (
-    <View style={{ width: 56, paddingTop: 3, flexShrink: 0, backgroundColor: FACE }}>
+    <View
+      style={{ width: 56, paddingTop: 3, flexShrink: 0, backgroundColor: FACE }}
+    >
       <View style={{ flexDirection: "row", flexWrap: "wrap", paddingX: 3 }}>
         {TOOLS.map((t) => (
-          <ToolButton key={t} tool={t} on={t === tool} onPick={() => setTool(t)} onHelp={onHelp} />
+          <ToolButton
+            key={t}
+            tool={t}
+            on={t === tool}
+            onPick={() => setTool(t)}
+            onHelp={onHelp}
+          />
         ))}
       </View>
       {children as never}
@@ -188,7 +331,17 @@ function ToolBoxImpl({ tool, setTool, onHelp, children }: { tool: Tool; setTool:
 }
 export const ToolBox = memo(ToolBoxImpl);
 
-function ToolButton({ tool, on, onPick, onHelp }: { tool: Tool; on: boolean; onPick: () => void; onHelp: (h: string | null) => void }) {
+function ToolButton({
+  tool,
+  on,
+  onPick,
+  onHelp,
+}: {
+  tool: Tool;
+  on: boolean;
+  onPick: () => void;
+  onHelp: (h: string | null) => void;
+}) {
   const [down, setDown] = useState(false);
   const pressed = on || down;
   return (
@@ -200,7 +353,9 @@ function ToolButton({ tool, on, onPick, onHelp }: { tool: Tool; on: boolean; onP
         alignItems: "center",
         justifyContent: "center",
         bevel: pressed ? "pressed" : "raised",
-        ...(on ? { dither: [WHITE, FACE] as [number, number] } : { backgroundColor: FACE }),
+        ...(on
+          ? { dither: [WHITE, FACE] as [number, number] }
+          : { backgroundColor: FACE }),
       }}
       onMouseEnter={() => onHelp(TOOL_HELP[tool])}
       onMouseLeave={() => onHelp(null)}
@@ -211,19 +366,31 @@ function ToolButton({ tool, on, onPick, onHelp }: { tool: Tool; on: boolean; onP
       onMouseUp={() => setDown(false)}
       onClick={onPick}
     >
-      <Pixels img={toolGlyph(tool)} style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined} />
+      <Pixels
+        img={toolGlyph(tool)}
+        style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined}
+      />
     </View>
   );
 }
 
 /** Paint's 28 colors, as Windows 95 shipped them. */
 export const PALETTE = [
-  0x000000, 0x808080, 0x800000, 0x808000, 0x008000, 0x008080, 0x000080, 0x800080, 0x808040, 0x004040, 0x0080ff, 0x004080, 0x8000ff, 0x804000,
-  0xffffff, 0xc0c0c0, 0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff, 0xff00ff, 0xffff80, 0x00ff80, 0x80ffff, 0x8080ff, 0xff0080, 0xff8040,
+  0x000000, 0x808080, 0x800000, 0x808000, 0x008000, 0x008080, 0x000080,
+  0x800080, 0x808040, 0x004040, 0x0080ff, 0x004080, 0x8000ff, 0x804000,
+  0xffffff, 0xc0c0c0, 0xff0000, 0xffff00, 0x00ff00, 0x00ffff, 0x0000ff,
+  0xff00ff, 0xffff80, 0x00ff80, 0x80ffff, 0x8080ff, 0xff0080, 0xff8040,
 ];
 
 /** The color box: the current colors (foreground over background) and the palette (left: foreground, right: background, double-click: edit). */
-function ColorBoxImpl({ fg, bg, palette, pick, edit, onHelp }: {
+function ColorBoxImpl({
+  fg,
+  bg,
+  palette,
+  pick,
+  edit,
+  onHelp,
+}: {
   fg: number;
   bg: number;
   palette: number[];
@@ -232,24 +399,71 @@ function ColorBoxImpl({ fg, bg, palette, pick, edit, onHelp }: {
   onHelp: (h: string | null) => void;
 }) {
   return (
-    <View style={{ flexDirection: "row", height: 48, paddingLeft: 2, paddingTop: 5, flexShrink: 0, backgroundColor: FACE }}>
+    <View
+      style={{
+        flexDirection: "row",
+        height: 48,
+        paddingLeft: 2,
+        paddingTop: 5,
+        flexShrink: 0,
+        backgroundColor: FACE,
+      }}
+    >
       <View
-        style={{ width: 32, height: 32, dither: [WHITE, FACE], bevel: "sunken", marginRight: 0 }}
-        onMouseEnter={() => onHelp("Selects colors for the foreground and background.")}
+        style={{
+          width: 32,
+          height: 32,
+          dither: [WHITE, FACE],
+          bevel: "sunken",
+          marginRight: 0,
+        }}
+        onMouseEnter={() =>
+          onHelp("Selects colors for the foreground and background.")
+        }
         onMouseLeave={() => onHelp(null)}
       >
-        <View testID="paint-bg" style={{ position: "absolute", left: 13, top: 13, width: 15, height: 15, backgroundColor: bg, bevel: "thin", padding: 1 }}>
+        <View
+          testID="paint-bg"
+          style={{
+            position: "absolute",
+            left: 13,
+            top: 13,
+            width: 15,
+            height: 15,
+            backgroundColor: bg,
+            bevel: "thin",
+            padding: 1,
+          }}
+        >
           <View style={{ flexGrow: 1, backgroundColor: bg, borderWidth: 0 }} />
         </View>
-        <View testID="paint-fg" style={{ position: "absolute", left: 5, top: 5, width: 15, height: 15, backgroundColor: fg, bevel: "thin" }} />
+        <View
+          testID="paint-fg"
+          style={{
+            position: "absolute",
+            left: 5,
+            top: 5,
+            width: 15,
+            height: 15,
+            backgroundColor: fg,
+            bevel: "thin",
+          }}
+        />
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", width: 14 * 16 }}>
         {palette.map((c, i) => (
           <View
             key={i}
             testID={`paint-color-${i}`}
-            style={{ width: 16, height: 16, bevel: "sunken", backgroundColor: c }}
-            onMouseEnter={() => onHelp("Selects colors for the foreground and background.")}
+            style={{
+              width: 16,
+              height: 16,
+              bevel: "sunken",
+              backgroundColor: c,
+            }}
+            onMouseEnter={() =>
+              onHelp("Selects colors for the foreground and background.")
+            }
             onMouseLeave={() => onHelp(null)}
             onMouseDown={(e) => {
               e.stopPropagation();

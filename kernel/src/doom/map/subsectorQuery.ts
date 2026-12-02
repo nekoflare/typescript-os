@@ -13,12 +13,12 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import type { MapNode, MapSeg, MapSubsector } from './bspStructs';
-import type { MapLinedef, MapSidedef } from './lineSectorGeometry';
-import { pointInSubsector } from './nodeTraversal';
+import type { Fixed } from "@/doom/core/fixed";
+import type { MapNode, MapSeg, MapSubsector } from "./bspStructs";
+import type { MapLinedef, MapSidedef } from "./lineSectorGeometry";
+import { pointInSubsector } from "./nodeTraversal";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * Build a subsector-to-sector index lookup array.
@@ -40,14 +40,20 @@ import { freeze } from '@/doom/jsos';
  * @param sidedefs - Parsed SIDEDEFS lump.
  * @returns Frozen array where index i is the sector index for subsector i.
  */
-export function buildSubsectorSectorMap(subsectors: readonly MapSubsector[], segs: readonly MapSeg[], linedefs: readonly MapLinedef[], sidedefs: readonly MapSidedef[]): readonly number[] {
+export function buildSubsectorSectorMap(
+  subsectors: readonly MapSubsector[],
+  segs: readonly MapSeg[],
+  linedefs: readonly MapLinedef[],
+  sidedefs: readonly MapSidedef[],
+): readonly number[] {
   const sectorMap: number[] = new Array(subsectors.length);
 
   for (let index = 0; index < subsectors.length; index++) {
     const subsector = subsectors[index]!;
     const firstSeg = segs[subsector.firstseg]!;
     const linedef = linedefs[firstSeg.linedef]!;
-    const sidedefIndex = firstSeg.side === 0 ? linedef.sidenum0 : linedef.sidenum1;
+    const sidedefIndex =
+      firstSeg.side === 0 ? linedef.sidenum0 : linedef.sidenum1;
     sectorMap[index] = sidedefs[sidedefIndex]!.sector;
   }
 
@@ -67,7 +73,12 @@ export function buildSubsectorSectorMap(subsectors: readonly MapSubsector[], seg
  * @param subsectorSectors - Pre-computed subsector→sector lookup from buildSubsectorSectorMap.
  * @returns Sector index.
  */
-export function sectorIndexAt(x: Fixed, y: Fixed, nodes: readonly MapNode[], subsectorSectors: readonly number[]): number {
+export function sectorIndexAt(
+  x: Fixed,
+  y: Fixed,
+  nodes: readonly MapNode[],
+  subsectorSectors: readonly number[],
+): number {
   const subsectorIndex = pointInSubsector(x, y, nodes);
   return subsectorSectors[subsectorIndex]!;
 }

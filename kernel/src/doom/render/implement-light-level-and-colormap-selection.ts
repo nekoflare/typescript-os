@@ -52,14 +52,17 @@ export const VANILLA_LIGHTBRIGHT = 1;
 export interface WallLightLevelInput {
   readonly sectorLightLevel: number;
   readonly extralight: number;
-  readonly wallOrientation: 'horizontal' | 'vertical' | 'diagonal';
+  readonly wallOrientation: "horizontal" | "vertical" | "diagonal";
 }
 
-export function computeVanillaWallLightLevel(input: WallLightLevelInput): number {
-  let lightnum = (input.sectorLightLevel >> VANILLA_LIGHTSEGSHIFT) + input.extralight;
-  if (input.wallOrientation === 'horizontal') {
+export function computeVanillaWallLightLevel(
+  input: WallLightLevelInput,
+): number {
+  let lightnum =
+    (input.sectorLightLevel >> VANILLA_LIGHTSEGSHIFT) + input.extralight;
+  if (input.wallOrientation === "horizontal") {
     lightnum -= 1;
-  } else if (input.wallOrientation === 'vertical') {
+  } else if (input.wallOrientation === "vertical") {
     lightnum += 1;
   }
   if (lightnum < 0) {
@@ -75,7 +78,9 @@ export interface ScalelightIndexInput {
   readonly rwScale: number;
 }
 
-export function computeVanillaScalelightIndex(input: ScalelightIndexInput): number {
+export function computeVanillaScalelightIndex(
+  input: ScalelightIndexInput,
+): number {
   let index = input.rwScale >> VANILLA_LIGHTSCALESHIFT;
   if (index < 0) {
     return 0;

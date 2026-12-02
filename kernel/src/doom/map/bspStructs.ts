@@ -15,11 +15,11 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS } from '@/doom/core/fixed';
-import { BinaryReader } from '@/doom/core/binaryReader';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS } from "@/doom/core/fixed";
+import { BinaryReader } from "@/doom/core/binaryReader";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Size of a single mapseg_t entry in the WAD binary format (bytes). */
 export const MAPSEG_SIZE = 12;
@@ -86,7 +86,10 @@ export interface MapNode {
   /** Partition line delta Y (16.16 fixed-point). */
   readonly dy: Fixed;
   /** Bounding boxes for right [0] and left [1] children, each [top, bottom, left, right] in fixed-point. */
-  readonly bbox: readonly [readonly [Fixed, Fixed, Fixed, Fixed], readonly [Fixed, Fixed, Fixed, Fixed]];
+  readonly bbox: readonly [
+    readonly [Fixed, Fixed, Fixed, Fixed],
+    readonly [Fixed, Fixed, Fixed, Fixed],
+  ];
   /** Right [0] and left [1] child indices. If NF_SUBSECTOR is set, lower 15 bits are a subsector index. */
   readonly children: readonly [number, number];
 }
@@ -104,7 +107,9 @@ export interface MapNode {
  */
 export function parseSegs(lumpData: Uint8Array): readonly MapSeg[] {
   if (lumpData.length % MAPSEG_SIZE !== 0) {
-    throw new RangeError(`SEGS lump size ${lumpData.length} is not a multiple of ${MAPSEG_SIZE}`);
+    throw new RangeError(
+      `SEGS lump size ${lumpData.length} is not a multiple of ${MAPSEG_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPSEG_SIZE;
@@ -137,7 +142,9 @@ export function parseSegs(lumpData: Uint8Array): readonly MapSeg[] {
  */
 export function parseSubsectors(lumpData: Uint8Array): readonly MapSubsector[] {
   if (lumpData.length % MAPSUBSECTOR_SIZE !== 0) {
-    throw new RangeError(`SSECTORS lump size ${lumpData.length} is not a multiple of ${MAPSUBSECTOR_SIZE}`);
+    throw new RangeError(
+      `SSECTORS lump size ${lumpData.length} is not a multiple of ${MAPSUBSECTOR_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPSUBSECTOR_SIZE;
@@ -168,7 +175,9 @@ export function parseSubsectors(lumpData: Uint8Array): readonly MapSubsector[] {
  */
 export function parseNodes(lumpData: Uint8Array): readonly MapNode[] {
   if (lumpData.length % MAPNODE_SIZE !== 0) {
-    throw new RangeError(`NODES lump size ${lumpData.length} is not a multiple of ${MAPNODE_SIZE}`);
+    throw new RangeError(
+      `NODES lump size ${lumpData.length} is not a multiple of ${MAPNODE_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPNODE_SIZE;
@@ -181,9 +190,19 @@ export function parseNodes(lumpData: Uint8Array): readonly MapNode[] {
     const dx = (reader.readInt16() << FRACBITS) | 0;
     const dy = (reader.readInt16() << FRACBITS) | 0;
 
-    const rightBbox = freeze([(reader.readInt16() << FRACBITS) | 0, (reader.readInt16() << FRACBITS) | 0, (reader.readInt16() << FRACBITS) | 0, (reader.readInt16() << FRACBITS) | 0] as const);
+    const rightBbox = freeze([
+      (reader.readInt16() << FRACBITS) | 0,
+      (reader.readInt16() << FRACBITS) | 0,
+      (reader.readInt16() << FRACBITS) | 0,
+      (reader.readInt16() << FRACBITS) | 0,
+    ] as const);
 
-    const leftBbox = freeze([(reader.readInt16() << FRACBITS) | 0, (reader.readInt16() << FRACBITS) | 0, (reader.readInt16() << FRACBITS) | 0, (reader.readInt16() << FRACBITS) | 0] as const);
+    const leftBbox = freeze([
+      (reader.readInt16() << FRACBITS) | 0,
+      (reader.readInt16() << FRACBITS) | 0,
+      (reader.readInt16() << FRACBITS) | 0,
+      (reader.readInt16() << FRACBITS) | 0,
+    ] as const);
 
     const rightChild = reader.readUint16();
     const leftChild = reader.readUint16();

@@ -11,18 +11,36 @@
  * ```
  */
 
-import type { DoomRandom } from '@/doom/core/rng';
+import type { DoomRandom } from "@/doom/core/rng";
 
-import type { GameVersion } from '@/doom/bootstrap/gameMode';
+import type { GameVersion } from "@/doom/bootstrap/gameMode";
 
-import { BOXBOTTOM, BOXLEFT, BOXRIGHT, BOXTOP } from '@/doom/map/lineSectorGeometry';
-import type { MapData } from '@/doom/map/mapSetup';
+import {
+  BOXBOTTOM,
+  BOXLEFT,
+  BOXRIGHT,
+  BOXTOP,
+} from "@/doom/map/lineSectorGeometry";
+import type { MapData } from "@/doom/map/mapSetup";
 
-import type { BlockThingsGrid, CheckPositionCallbacks, DamageMobjFunction } from './checkPosition';
-import { blockThingsIterator, checkPosition } from './checkPosition';
-import type { Mobj } from './mobj';
-import { MF_DROPPED, MF_SHOOTABLE, MF_SOLID, MobjType, StateNum, removeMobj, setMobjState, spawnMobj } from './mobj';
-import type { ThinkerList } from './thinkers';
+import type {
+  BlockThingsGrid,
+  CheckPositionCallbacks,
+  DamageMobjFunction,
+} from "./checkPosition";
+import { blockThingsIterator, checkPosition } from "./checkPosition";
+import type { Mobj } from "./mobj";
+import {
+  MF_DROPPED,
+  MF_SHOOTABLE,
+  MF_SOLID,
+  MobjType,
+  StateNum,
+  removeMobj,
+  setMobjState,
+  spawnMobj,
+} from "./mobj";
+import type { ThinkerList } from "./thinkers";
 
 // ── Callbacks ─────────────────────────────────────────────────────────
 
@@ -45,10 +63,22 @@ export interface ChangeSectorCallbacks extends CheckPositionCallbacks {
  * @returns `true` if the thing still fits (clearance >= height),
  *          `false` if it is being crushed.
  */
-export function thingHeightClip(thing: Mobj, mapData: MapData, blocklinks: BlockThingsGrid, callbacks: CheckPositionCallbacks = {}): boolean {
+export function thingHeightClip(
+  thing: Mobj,
+  mapData: MapData,
+  blocklinks: BlockThingsGrid,
+  callbacks: CheckPositionCallbacks = {},
+): boolean {
   const onfloor = thing.z === thing.floorz;
 
-  const result = checkPosition(thing, thing.x, thing.y, mapData, blocklinks, callbacks);
+  const result = checkPosition(
+    thing,
+    thing.x,
+    thing.y,
+    mapData,
+    blocklinks,
+    callbacks,
+  );
 
   thing.floorz = result.floorz;
   thing.ceilingz = result.ceilingz;
@@ -112,7 +142,7 @@ export function changeSector(
   blocklinks: BlockThingsGrid,
   rng: DoomRandom,
   thinkerList: ThinkerList,
-  gameVersion: GameVersion = 'exe_doom_1_9',
+  gameVersion: GameVersion = "exe_doom_1_9",
   callbacks: ChangeSectorCallbacks = {},
 ): boolean {
   let nofit = false;
@@ -122,51 +152,64 @@ export function changeSector(
 
   for (let x = blockbox[BOXLEFT]; x <= blockbox[BOXRIGHT]; x++) {
     for (let y = blockbox[BOXBOTTOM]; y <= blockbox[BOXTOP]; y++) {
-      blockThingsIterator(x, y, mapData.blockmap, blocklinks, (thing: Mobj): boolean => {
-        // ── PIT_ChangeSector ────────────────────────────────
-        if (thingHeightClip(thing, mapData, blocklinks, callbacks)) {
-          return true;
-        }
-
-        // Crunch bodies to giblets.
-        if (thing.health <= 0) {
-          setMobjState(thing, StateNum.GIBS, thinkerList);
-
-          if (gameVersion !== 'exe_doom_1_2') {
-            thing.flags &= ~MF_SOLID;
-          }
-          thing.height = 0;
-          thing.radius = 0;
-
-          return true;
-        }
-
-        // Crunch dropped items.
-        if (thing.flags & MF_DROPPED) {
-          removeMobj(thing, thinkerList);
-          return true;
-        }
-
-        if (!(thing.flags & MF_SHOOTABLE)) {
-          return true;
-        }
-
-        nofit = true;
-
-        if (crunch && !(leveltime & 3)) {
-          if (callbacks.damageMobj) {
-            callbacks.damageMobj(thing, null, null, CRUSH_DAMAGE);
+      blockThingsIterator(
+        x,
+        y,
+        mapData.blockmap,
+        blocklinks,
+        (thing: Mobj): boolean => {
+          // ── PIT_ChangeSector ────────────────────────────────
+          if (thingHeightClip(thing, mapData, blocklinks, callbacks)) {
+            return true;
           }
 
-          // Spray blood in a random direction.
-          const blood = spawnMobj(thing.x, thing.y, thing.z + (thing.height >> 1), MobjType.BLOOD, rng, thinkerList);
+          // Crunch bodies to giblets.
+          if (thing.health <= 0) {
+            setMobjState(thing, StateNum.GIBS, thinkerList);
 
-          blood.momx = rng.pSubRandom() << 12;
-          blood.momy = rng.pSubRandom() << 12;
-        }
+            if (gameVersion !== "exe_doom_1_2") {
+              thing.flags &= ~MF_SOLID;
+            }
+            thing.height = 0;
+            thing.radius = 0;
 
-        return true;
-      });
+            return true;
+          }
+
+          // Crunch dropped items.
+          if (thing.flags & MF_DROPPED) {
+            removeMobj(thing, thinkerList);
+            return true;
+          }
+
+          if (!(thing.flags & MF_SHOOTABLE)) {
+            return true;
+          }
+
+          nofit = true;
+
+          if (crunch && !(leveltime & 3)) {
+            if (callbacks.damageMobj) {
+              callbacks.damageMobj(thing, null, null, CRUSH_DAMAGE);
+            }
+
+            // Spray blood in a random direction.
+            const blood = spawnMobj(
+              thing.x,
+              thing.y,
+              thing.z + (thing.height >> 1),
+              MobjType.BLOOD,
+              rng,
+              thinkerList,
+            );
+
+            blood.momx = rng.pSubRandom() << 12;
+            blood.momy = rng.pSubRandom() << 12;
+          }
+
+          return true;
+        },
+      );
     }
   }
 

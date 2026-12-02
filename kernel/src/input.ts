@@ -10,18 +10,42 @@ import { inputPending, pollInput, setInputSink, setLeds } from "./hw/inputdev";
 import type { InputEvent } from "./hw/inputdev";
 import { dispatch, interruptsRunning } from "./hw/irq";
 import { nextTimer, runTimers } from "./hw/wait";
-import { NUMPAD_NAV, REPEAT_DELAY, REPEAT_EVERY, US, compose, currentLayout, levelOf } from "./keyboard";
+import {
+  NUMPAD_NAV,
+  REPEAT_DELAY,
+  REPEAT_EVERY,
+  US,
+  compose,
+  currentLayout,
+  levelOf,
+} from "./keyboard";
 import { dispatchKey, dispatchPointer } from "./react-fb";
 import type { KeyInfo } from "./react-fb";
 import { useSystem } from "./store";
 
 const NAMED: Record<string, string> = {
-  NumpadEnter: "Enter", ShiftLeft: "Shift", ShiftRight: "Shift", ControlLeft: "Control", ControlRight: "Control",
-  AltLeft: "Alt", AltRight: "Alt", MetaLeft: "Meta", MetaRight: "Meta",
+  NumpadEnter: "Enter",
+  ShiftLeft: "Shift",
+  ShiftRight: "Shift",
+  ControlLeft: "Control",
+  ControlRight: "Control",
+  AltLeft: "Alt",
+  AltRight: "Alt",
+  MetaLeft: "Meta",
+  MetaRight: "Meta",
 };
 
 type Modifier = "shift" | "ctrl" | "alt" | "altGr" | "meta";
-const mods = { shift: 0, ctrl: 0, alt: 0, altGr: 0, meta: 0, capsLock: false, numLock: true, scrollLock: false };
+const mods = {
+  shift: 0,
+  ctrl: 0,
+  alt: 0,
+  altGr: 0,
+  meta: 0,
+  capsLock: false,
+  numLock: true,
+  scrollLock: false,
+};
 /** What each modifier held down is (the right Alt's depends on the layout it went down with). */
 const heldMods = new Map<string, Modifier>();
 
@@ -40,7 +64,10 @@ export function keyFor(code: string): string {
   const shift = mods.shift > 0;
   const l = levelOf(layout, code, shift, mods.altGr > 0, mods.capsLock);
   if (l === undefined) return NAMED[code] ?? code; // Enter, Backspace, ArrowUp, F1, ... are their own names
-  if ((mods.ctrl > 0 || mods.alt > 0 || mods.meta > 0) && (typeof l !== "string" || l.charCodeAt(0) > 0x7e)) {
+  if (
+    (mods.ctrl > 0 || mods.alt > 0 || mods.meta > 0) &&
+    (typeof l !== "string" || l.charCodeAt(0) > 0x7e)
+  ) {
     const us = levelOf(US, code, shift, false, mods.capsLock);
     if (typeof us === "string") return us;
   }
@@ -64,11 +91,19 @@ export function keyInfo(code: string, down: boolean, repeat = false): KeyInfo {
     if (down) heldMods.set(code, m);
     else heldMods.delete(code);
   }
-  if (down && (code === "CapsLock" || code === "NumLock" || code === "ScrollLock")) {
+  if (
+    down &&
+    (code === "CapsLock" || code === "NumLock" || code === "ScrollLock")
+  ) {
     if (code === "CapsLock") mods.capsLock = !mods.capsLock;
     else if (code === "NumLock") mods.numLock = !mods.numLock;
     else mods.scrollLock = !mods.scrollLock;
-    if (!repeat) setLeds({ numLock: mods.numLock, capsLock: mods.capsLock, scrollLock: mods.scrollLock });
+    if (!repeat)
+      setLeds({
+        numLock: mods.numLock,
+        capsLock: mods.capsLock,
+        scrollLock: mods.scrollLock,
+      });
   }
   return {
     code,
@@ -102,18 +137,30 @@ function typed(info: KeyInfo): void {
     // A second: the accent by itself if it's the same one, else both.
     const first = dead;
     dead = null;
-    return typeOut(info, compose(currentLayout(), first.accent, accent), first.code);
+    return typeOut(
+      info,
+      compose(currentLayout(), first.accent, accent),
+      first.code,
+    );
   }
-  if (dead === null || modifier(info.code) !== null) return dispatchKey(true, info);
+  if (dead === null || modifier(info.code) !== null)
+    return dispatchKey(true, info);
   const d = dead;
   dead = null;
-  if (!types(info.key) || info.ctrlKey || info.altKey || info.metaKey) return dispatchKey(true, info);
+  if (!types(info.key) || info.ctrlKey || info.altKey || info.metaKey)
+    return dispatchKey(true, info);
   typeOut(info, compose(currentLayout(), d.accent, info.key), d.code);
 }
 
 /** The accent of the dead key `code` is, with what's held now (null: it isn't one). */
 function deadAccent(code: string): string | null {
-  const l = levelOf(currentLayout(), code, mods.shift > 0, mods.altGr > 0, mods.capsLock);
+  const l = levelOf(
+    currentLayout(),
+    code,
+    mods.shift > 0,
+    mods.altGr > 0,
+    mods.capsLock,
+  );
   return l !== null && typeof l === "object" ? l.dead : null;
 }
 
@@ -134,7 +181,13 @@ let repeating: string | null = null;
 let repeatTimer: number | undefined = undefined;
 
 function noRepeat(code: string, key: string): boolean {
-  return modifier(code) !== null || code === "CapsLock" || code === "NumLock" || code === "ScrollLock" || key === "Dead";
+  return (
+    modifier(code) !== null ||
+    code === "CapsLock" ||
+    code === "NumLock" ||
+    code === "ScrollLock" ||
+    key === "Dead"
+  );
 }
 
 function stopRepeat(): void {

@@ -48,7 +48,12 @@ export function parseLine(line: string): Message | null {
   }
   if (command === "") return null;
   const bang = prefix.indexOf("!");
-  const nick = bang >= 0 ? prefix.slice(0, bang) : prefix.includes(".") && !prefix.includes("@") ? prefix : prefix.split("@")[0];
+  const nick =
+    bang >= 0
+      ? prefix.slice(0, bang)
+      : prefix.includes(".") && !prefix.includes("@")
+        ? prefix
+        : prefix.split("@")[0];
   const address = bang >= 0 ? prefix.slice(bang + 1) : "";
   return { prefix, nick, address, command, params };
 }
@@ -71,7 +76,8 @@ export function lc(s: string): string {
 export const sameName = (a: string, b: string): boolean => lc(a) === lc(b);
 
 /** Whether a name is a channel's (by the prefixes the server allows). */
-export const isChannel = (s: string, types = "#&+!"): boolean => s.length > 1 && types.includes(s[0]);
+export const isChannel = (s: string, types = "#&+!"): boolean =>
+  s.length > 1 && types.includes(s[0]);
 
 // ---- bytes on the wire
 
@@ -97,7 +103,9 @@ export function ctcpOf(text: string): { cmd: string; args: string } | null {
   if (text.length < 2 || text[0] !== CTCP) return null;
   const body = text.slice(1, text.endsWith(CTCP) ? -1 : undefined);
   const sp = body.indexOf(" ");
-  return sp < 0 ? { cmd: body.toUpperCase(), args: "" } : { cmd: body.slice(0, sp).toUpperCase(), args: body.slice(sp + 1) };
+  return sp < 0
+    ? { cmd: body.toUpperCase(), args: "" }
+    : { cmd: body.slice(0, sp).toUpperCase(), args: body.slice(sp + 1) };
 }
 
 // ---- modes
@@ -106,7 +114,12 @@ export function ctcpOf(text: string): { cmd: string; args: string } | null {
  * A mode change's parts: each sign and letter, with the parameter it takes
  * (`withArg`: letters that always take one; `setArg`: only when set).
  */
-export function splitModes(modes: string, args: string[], withArg: string, setArg: string): { on: boolean; mode: string; arg: string | null }[] {
+export function splitModes(
+  modes: string,
+  args: string[],
+  withArg: string,
+  setArg: string,
+): { on: boolean; mode: string; arg: string | null }[] {
   const out: { on: boolean; mode: string; arg: string | null }[] = [];
   let on = true;
   let a = 0;
@@ -124,10 +137,18 @@ export function splitModes(modes: string, args: string[], withArg: string, setAr
 
 /** mIRC's 16 colors. */
 export const PALETTE = [
-  0xffffff, 0x000000, 0x00007f, 0x009300, 0xff0000, 0x7f0000, 0x9c009c, 0xfc7f00, 0xffff00, 0x00fc00, 0x009393, 0x00ffff, 0x0000fc, 0xff00ff, 0x7f7f7f, 0xd2d2d2,
+  0xffffff, 0x000000, 0x00007f, 0x009300, 0xff0000, 0x7f0000, 0x9c009c,
+  0xfc7f00, 0xffff00, 0x00fc00, 0x009393, 0x00ffff, 0x0000fc, 0xff00ff,
+  0x7f7f7f, 0xd2d2d2,
 ];
 
-export type Run = { text: string; fg: number; bg: number; bold: boolean; underline: boolean };
+export type Run = {
+  text: string;
+  fg: number;
+  bg: number;
+  bold: boolean;
+  underline: boolean;
+};
 
 export const BOLD = "\x02";
 export const COLOR = "\x03";
@@ -135,7 +156,8 @@ export const PLAIN = "\x0f";
 export const REVERSE = "\x16";
 export const UNDERLINE = "\x1f";
 
-const digit = (c: string | undefined) => c !== undefined && c >= "0" && c <= "9";
+const digit = (c: string | undefined) =>
+  c !== undefined && c >= "0" && c <= "9";
 
 /**
  * Text with formatting codes as runs (colors as palette indices, -1: the
@@ -149,7 +171,13 @@ export function runsOf(text: string, fg: number, bg = -1): Run[] {
     if (buf === "") return;
     const f = st.reverse ? (st.bg < 0 ? 0 : st.bg) : st.fg;
     const b = st.reverse ? st.fg : st.bg;
-    runs.push({ text: buf, fg: f, bg: b, bold: st.bold, underline: st.underline });
+    runs.push({
+      text: buf,
+      fg: f,
+      bg: b,
+      bold: st.bold,
+      underline: st.underline,
+    });
     buf = "";
   };
   for (let i = 0; i < text.length; i++) {
@@ -200,7 +228,20 @@ export function strip(text: string): string {
 // ---- time, as mIRC wrote it
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** "Mon Dec 01 12:34:56" (ctime's, without the year, as mIRC's topic "set by" lines). */
@@ -240,7 +281,15 @@ export function duration(secs: number): string {
 /** A wildcard mask (* and ?) as a test, case as IRC has it. */
 export function wildcard(mask: string): (s: string) => boolean {
   let re = "^";
-  for (const c of lc(mask)) re += c === "*" ? ".*" : c === "?" ? "." : /[\\^$.|+()[\]{}]/.test(c) ? `\\${c}` : c;
+  for (const c of lc(mask))
+    re +=
+      c === "*"
+        ? ".*"
+        : c === "?"
+          ? "."
+          : /[\\^$.|+()[\]{}]/.test(c)
+            ? `\\${c}`
+            : c;
   const r = new RegExp(`${re}$`);
   return (s: string) => r.test(lc(s));
 }

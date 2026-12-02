@@ -114,14 +114,19 @@
  * ```
  */
 
-import { fixedMul } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
-import { rDrawSpan } from './drawPrimitives';
-import { LIGHTZSHIFT, MAXLIGHTZ, SCREENWIDTH } from './projection';
-import type { Visplane } from './renderLimits';
-import { VISPLANE_TOP_UNFILLED } from './renderLimits';
+import { fixedMul } from "@/doom/core/fixed";
+import {
+  ANGLETOFINESHIFT,
+  FINEMASK,
+  finecosine,
+  finesine,
+} from "@/doom/core/trig";
+import { rDrawSpan } from "./drawPrimitives";
+import { LIGHTZSHIFT, MAXLIGHTZ, SCREENWIDTH } from "./projection";
+import type { Visplane } from "./renderLimits";
+import { VISPLANE_TOP_UNFILLED } from "./renderLimits";
 
-export { VISPLANE_TOP_UNFILLED } from './renderLimits';
+export { VISPLANE_TOP_UNFILLED } from "./renderLimits";
 
 /**
  * Callback invoked by {@link makeSpans} when a horizontal span ends.
@@ -159,7 +164,9 @@ export interface PlaneSpanCache {
  */
 export function createPlaneSpanCache(viewHeight: number): PlaneSpanCache {
   if (!Number.isInteger(viewHeight) || viewHeight < 0) {
-    throw new RangeError(`viewHeight must be a non-negative integer, got ${viewHeight}`);
+    throw new RangeError(
+      `viewHeight must be a non-negative integer, got ${viewHeight}`,
+    );
   }
 
   return {
@@ -269,7 +276,15 @@ export interface VisplaneSpanContext {
  * at the right boundary (`t2 = 0xff`) and skips the close loop at the
  * left boundary (`t1 = 0xff`).
  */
-export function makeSpans(x: number, t1: number, b1: number, t2: number, b2: number, spanstart: Int32Array, closeSpan: CloseSpanCallback): void {
+export function makeSpans(
+  x: number,
+  t1: number,
+  b1: number,
+  t2: number,
+  b2: number,
+  spanstart: Int32Array,
+  closeSpan: CloseSpanCallback,
+): void {
   let localT1 = t1 | 0;
   let localB1 = b1 | 0;
   let localT2 = t2 | 0;
@@ -317,8 +332,32 @@ export function makeSpans(x: number, t1: number, b1: number, t2: number, b2: num
  * `planeZLight[clamp(distance >> LIGHTZSHIFT, 0, MAXLIGHTZ - 1)]`
  * unless `fixedColormap` is non-null (invulnerability-powerup path).
  */
-export function mapPlaneSpan(y: number, x1: number, x2: number, ctx: VisplaneSpanContext): void {
-  const { baseXScale, baseYScale, cachedDistance, cachedHeight, cachedXStep, cachedYStep, distScale, fixedColormap, flatSource, framebuffer, planeHeight, planeZLight, screenWidth, viewAngle, viewX, viewY, xToViewAngle, ySlope } = ctx;
+export function mapPlaneSpan(
+  y: number,
+  x1: number,
+  x2: number,
+  ctx: VisplaneSpanContext,
+): void {
+  const {
+    baseXScale,
+    baseYScale,
+    cachedDistance,
+    cachedHeight,
+    cachedXStep,
+    cachedYStep,
+    distScale,
+    fixedColormap,
+    flatSource,
+    framebuffer,
+    planeHeight,
+    planeZLight,
+    screenWidth,
+    viewAngle,
+    viewX,
+    viewY,
+    xToViewAngle,
+    ySlope,
+  } = ctx;
   let distance: number;
   let xStep: number;
   let yStep: number;
@@ -337,7 +376,8 @@ export function mapPlaneSpan(y: number, x1: number, x2: number, ctx: VisplaneSpa
   }
 
   const length = fixedMul(distance, distScale[x1]!);
-  const angleIndex = ((viewAngle + xToViewAngle[x1]!) >>> ANGLETOFINESHIFT) & FINEMASK;
+  const angleIndex =
+    ((viewAngle + xToViewAngle[x1]!) >>> ANGLETOFINESHIFT) & FINEMASK;
   const xFrac = (viewX + fixedMul(finecosine[angleIndex]!, length)) | 0;
   const yFrac = (-viewY - fixedMul(finesine[angleIndex]!, length)) | 0;
 
@@ -352,7 +392,11 @@ export function mapPlaneSpan(y: number, x1: number, x2: number, ctx: VisplaneSpa
     colormap = planeZLight[index]!;
   }
 
-  rDrawSpan({ x1, x2, y, xFrac, yFrac, xStep, yStep, source: flatSource, colormap }, framebuffer, screenWidth ?? SCREENWIDTH);
+  rDrawSpan(
+    { x1, x2, y, xFrac, yFrac, xStep, yStep, source: flatSource, colormap },
+    framebuffer,
+    screenWidth ?? SCREENWIDTH,
+  );
 }
 
 /**
@@ -373,7 +417,10 @@ export function mapPlaneSpan(y: number, x1: number, x2: number, ctx: VisplaneSpa
  * `picnum === skyFlatNum` before invoking this function.  A future
  * step will add the sky column-draw path on top.
  */
-export function renderVisplaneSpans(plane: Visplane, ctx: VisplaneSpanContext): void {
+export function renderVisplaneSpans(
+  plane: Visplane,
+  ctx: VisplaneSpanContext,
+): void {
   if (plane.minx > plane.maxx) {
     return;
   }

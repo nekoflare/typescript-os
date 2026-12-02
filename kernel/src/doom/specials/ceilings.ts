@@ -97,13 +97,13 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT } from '@/doom/core/fixed';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
-import { PlaneMoveResult } from './doors';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT } from "@/doom/core/fixed";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import { REMOVED, ThinkerNode } from "@/doom/world/thinkers";
+import { PlaneMoveResult } from "./doors";
 
-export { PlaneMoveResult } from './doors';
+export { PlaneMoveResult } from "./doors";
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -205,7 +205,14 @@ export interface CeilingCallbacks {
    * leg passes `crush = false` literally; the DOWN leg passes
    * `ceiling.crush`.
    */
-  movePlane(sector: CeilingSector, speed: Fixed, destheight: Fixed, crush: boolean, floorOrCeiling: 0 | 1, direction: -1 | 1): PlaneMoveResult;
+  movePlane(
+    sector: CeilingSector,
+    speed: Fixed,
+    destheight: Fixed,
+    crush: boolean,
+    floorOrCeiling: 0 | 1,
+    direction: -1 | 1,
+  ): PlaneMoveResult;
 
   /** P_FindHighestCeilingSurrounding — used by `raiseToHighest`. */
   findHighestCeilingSurrounding(sector: CeilingSector): Fixed;
@@ -241,7 +248,11 @@ export class Ceiling extends ThinkerNode {
   olddirection: CeilingDirection = CeilingDirection.down;
   callbacks: CeilingCallbacks;
 
-  constructor(sector: CeilingSector, type: CeilingType, callbacks: CeilingCallbacks) {
+  constructor(
+    sector: CeilingSector,
+    type: CeilingType,
+    callbacks: CeilingCallbacks,
+  ) {
     super();
     this.sector = sector;
     this.type = type;
@@ -323,7 +334,10 @@ export class ActiveCeilings {
  * captures the registry; do not call this directly from thinker-list
  * tests without the same wrapper.
  */
-export function tMoveCeiling(thinker: ThinkerNode, ceilings: ActiveCeilings): void {
+export function tMoveCeiling(
+  thinker: ThinkerNode,
+  ceilings: ActiveCeilings,
+): void {
   const ceiling = thinker as Ceiling;
   const callbacks = ceiling.callbacks;
 
@@ -332,7 +346,14 @@ export function tMoveCeiling(thinker: ThinkerNode, ceilings: ActiveCeilings): vo
       break;
 
     case CeilingDirection.up: {
-      const res = callbacks.movePlane(ceiling.sector, ceiling.speed, ceiling.topheight, false, 1, 1);
+      const res = callbacks.movePlane(
+        ceiling.sector,
+        ceiling.speed,
+        ceiling.topheight,
+        false,
+        1,
+        1,
+      );
 
       if ((callbacks.getLevelTime() & 7) === 0) {
         if (ceiling.type !== CeilingType.silentCrushAndRaise) {
@@ -364,7 +385,14 @@ export function tMoveCeiling(thinker: ThinkerNode, ceilings: ActiveCeilings): vo
     }
 
     case CeilingDirection.down: {
-      const res = callbacks.movePlane(ceiling.sector, ceiling.speed, ceiling.bottomheight, ceiling.crush, 1, -1);
+      const res = callbacks.movePlane(
+        ceiling.sector,
+        ceiling.speed,
+        ceiling.bottomheight,
+        ceiling.crush,
+        1,
+        -1,
+      );
 
       if ((callbacks.getLevelTime() & 7) === 0) {
         if (ceiling.type !== CeilingType.silentCrushAndRaise) {
@@ -447,7 +475,14 @@ export function tMoveCeiling(thinker: ThinkerNode, ceilings: ActiveCeilings): vo
  * - `raiseToHighest`: `topheight=findHighestCeilingSurrounding(sec),
  *   direction=up, speed=CEILSPEED`.
  */
-export function evDoCeiling(line: CeilingLine, type: CeilingType, sectors: readonly CeilingSector[], thinkerList: ThinkerList, ceilings: ActiveCeilings, callbacks: CeilingCallbacks): number {
+export function evDoCeiling(
+  line: CeilingLine,
+  type: CeilingType,
+  sectors: readonly CeilingSector[],
+  thinkerList: ThinkerList,
+  ceilings: ActiveCeilings,
+  callbacks: CeilingCallbacks,
+): number {
   switch (type) {
     case CeilingType.fastCrushAndRaise:
     case CeilingType.silentCrushAndRaise:
@@ -528,7 +563,10 @@ export function evDoCeiling(line: CeilingLine, type: CeilingType, sectors: reado
  * sectors, and exported so line-trigger dispatch (step 12-009) can
  * resume suspended crushers on the 73/77/184/185 repeatable lines.
  */
-export function pActivateInStasisCeiling(line: CeilingLine, ceilings: ActiveCeilings): void {
+export function pActivateInStasisCeiling(
+  line: CeilingLine,
+  ceilings: ActiveCeilings,
+): void {
   let ceilingAction: ((t: ThinkerNode) => void) | null = null;
   for (const ceiling of ceilings.slots) {
     if (ceiling === null) continue;
@@ -547,7 +585,10 @@ export function pActivateInStasisCeiling(line: CeilingLine, ceilings: ActiveCeil
  * `direction = CeilingDirection.inStasis`, and returns 1 if any
  * match was found (vanilla `rtn`).
  */
-export function evCeilingCrushStop(line: CeilingLine, ceilings: ActiveCeilings): number {
+export function evCeilingCrushStop(
+  line: CeilingLine,
+  ceilings: ActiveCeilings,
+): number {
   let rtn = 0;
   for (const ceiling of ceilings.slots) {
     if (ceiling === null) continue;

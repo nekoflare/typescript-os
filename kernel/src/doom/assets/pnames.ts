@@ -25,9 +25,9 @@
  * ```
  */
 
-import { BinaryReader } from '@/doom/core/binaryReader';
+import { BinaryReader } from "@/doom/core/binaryReader";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Byte size of the count field at the start of the PNAMES lump. */
 export const PNAMES_HEADER_SIZE = 4;
@@ -49,7 +49,9 @@ export const PNAMES_NAME_SIZE = 8;
  */
 export function parsePnames(lumpData: Uint8Array): readonly string[] {
   if (lumpData.length < PNAMES_HEADER_SIZE) {
-    throw new RangeError(`PNAMES lump must be at least ${PNAMES_HEADER_SIZE} bytes, got ${lumpData.length}`);
+    throw new RangeError(
+      `PNAMES lump must be at least ${PNAMES_HEADER_SIZE} bytes, got ${lumpData.length}`,
+    );
   }
 
   const buffer = lumpData;
@@ -62,7 +64,10 @@ export function parsePnames(lumpData: Uint8Array): readonly string[] {
 
   const expectedSize = PNAMES_HEADER_SIZE + count * PNAMES_NAME_SIZE;
   if (lumpData.length < expectedSize) {
-    throw new RangeError(`PNAMES lump too small: header declares ${count} names ` + `(${expectedSize} bytes needed), but lump is only ${lumpData.length} bytes`);
+    throw new RangeError(
+      `PNAMES lump too small: header declares ${count} names ` +
+        `(${expectedSize} bytes needed), but lump is only ${lumpData.length} bytes`,
+    );
   }
 
   const names: string[] = new Array(count);

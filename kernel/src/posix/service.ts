@@ -16,7 +16,10 @@ export type Session = {
   ack(bytes: number): void;
   close(): void;
 };
-export type Events = { onOutput(data: Uint8Array): void; onExit(message: string): void };
+export type Events = {
+  onOutput(data: Uint8Array): void;
+  onExit(message: string): void;
+};
 
 let worker: Worker | null = null;
 /** What it's told once it knows where the filesystem is (null: it does). */
@@ -118,7 +121,12 @@ function start(): void {
   void startFilesystem().then((memory) => {
     if (worker !== w || memory === null) return;
     attach(w.agent, null);
-    w.postMessage({ type: "start", files: filesAgent(), memory, hostname } satisfies ToPosix);
+    w.postMessage({
+      type: "start",
+      files: filesAgent(),
+      memory,
+      hostname,
+    } satisfies ToPosix);
     net = new NetService((m) => w.postMessage(m));
     sound = new SoundService((m) => w.postMessage(m));
     if (desktop !== null) w.postMessage(desktop);
@@ -130,7 +138,12 @@ function start(): void {
 }
 
 /** Starts a program that has windows of its own (a Wayland client). */
-export function launch(path: string, args: string[], user: User, cwd?: string): void {
+export function launch(
+  path: string,
+  args: string[],
+  user: User,
+  cwd?: string,
+): void {
   start();
   post({ type: "launch", path, args, user, cwd });
 }
@@ -142,7 +155,14 @@ export function runForSystem(path: string, args: string[], user: User): void {
 }
 
 /** Runs somebody's shell on a new terminal, or a program: its path, and argv. */
-export function openSession(rows: number, cols: number, user: User, events: Events, argv?: string[], cwd?: string): Session {
+export function openSession(
+  rows: number,
+  cols: number,
+  user: User,
+  events: Events,
+  argv?: string[],
+  cwd?: string,
+): Session {
   start();
   const id = nextId++;
   sessions.set(id, events);

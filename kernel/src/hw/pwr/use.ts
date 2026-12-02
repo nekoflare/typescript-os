@@ -20,7 +20,13 @@ import { ask, handle, isDriverAgent } from "@/hw/link";
 import type { ClockWant, DomainWant, RailWant, ResetWant } from "./model";
 
 /** What changes under a device being quiesced, by its node's names: a clock stopping, glitching or changing rate, a supply going off or changing voltage. */
-export type DtChange = { name: string; kind: "clock" | "supply"; what: "stop" | "glitch" | "rate" | "value" | "off"; before: number; after: number };
+export type DtChange = {
+  name: string;
+  kind: "clock" | "supply";
+  what: "stop" | "glitch" | "rate" | "value" | "off";
+  before: number;
+  after: number;
+};
 
 /**
  * What a driver does when what its device uses is about to change under it
@@ -84,10 +90,13 @@ function onQuiesce(path: string, q: Quiescer | null): void {
     if (from !== 0) throw new Error("only agent 0 quiesces");
     return quiescers.get(p)?.quiesce(changes);
   });
-  handle("pwr.resume", (from, p: string, changes: DtChange[], aborted: boolean) => {
-    if (from !== 0) throw new Error("only agent 0 resumes");
-    return quiescers.get(p)?.resume(changes, aborted);
-  });
+  handle(
+    "pwr.resume",
+    (from, p: string, changes: DtChange[], aborted: boolean) => {
+      if (from !== 0) throw new Error("only agent 0 resumes");
+      return quiescers.get(p)?.resume(changes, aborted);
+    },
+  );
 }
 
 function here(): LocalPower {

@@ -13,7 +13,18 @@ import { openSession } from "@/posix/service";
 import { currentUser, rootUser } from "@/session";
 import type { Session } from "@/posix/service";
 import { glyph, metrics, shape } from "@/text";
-import { BOLD, CONTINUED, DIM, HIDDEN, REVERSE, STRIKE, UNDERLINE, Vt, keyBytes, rgb } from "@/term/vt";
+import {
+  BOLD,
+  CONTINUED,
+  DIM,
+  HIDDEN,
+  REVERSE,
+  STRIKE,
+  UNDERLINE,
+  Vt,
+  keyBytes,
+  rgb,
+} from "@/term/vt";
 import type { Row } from "@/term/vt";
 import type { AppProps } from "@/shell/apps";
 import { useAccounts } from "@/accounts";
@@ -22,8 +33,16 @@ import { Unlock } from "@/shell/unlock";
 import { useWM } from "@/shell/wm";
 
 // The 16 colors: VGA's in the classic look, gentler ones otherwise.
-const VGA = [0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa, 0xaaaaaa, 0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff, 0x55ffff, 0xffffff];
-const MOCHA = [0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xbac2de, 0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8];
+const VGA = [
+  0x000000, 0xaa0000, 0x00aa00, 0xaa5500, 0x0000aa, 0xaa00aa, 0x00aaaa,
+  0xaaaaaa, 0x555555, 0xff5555, 0x55ff55, 0xffff55, 0x5555ff, 0xff55ff,
+  0x55ffff, 0xffffff,
+];
+const MOCHA = [
+  0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5,
+  0xbac2de, 0x585b70, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7,
+  0x94e2d5, 0xa6adc8,
+];
 
 const PAD = 4;
 
@@ -50,18 +69,33 @@ class Cells {
     if (out !== undefined) return out;
     const w = this.width * cells;
     out = new Uint8Array(w * this.height);
-    const line = shape([String.fromCodePoint(c)], [font(this.family, bold, false)], this.size, false);
+    const line = shape(
+      [String.fromCodePoint(c)],
+      [font(this.family, bold, false)],
+      this.size,
+      false,
+    );
     for (let i = 0; i < line.count; i++) {
       const o = 1 + 8 * i;
-      const g = glyph(line.glyphs[o + 1], line.glyphs[o], line.glyphs[o + 2], 0);
+      const g = glyph(
+        line.glyphs[o + 1],
+        line.glyphs[o],
+        line.glyphs[o + 2],
+        0,
+      );
       if (g.coverage === null) continue;
       const x0 = Math.round(line.glyphs[o + 4] + line.glyphs[o + 5]) + g.x;
-      const y0 = Math.floor(this.baseline) - Math.round(line.glyphs[o + 6]) + g.y;
+      const y0 =
+        Math.floor(this.baseline) - Math.round(line.glyphs[o + 6]) + g.y;
       for (let y = 0; y < g.h; y++)
         for (let x = 0; x < g.w; x++) {
           const tx = x0 + x;
           const ty = y0 + y;
-          if (tx >= 0 && tx < w && ty >= 0 && ty < this.height) out[ty * w + tx] = Math.max(out[ty * w + tx], g.coverage[y * g.w + x]);
+          if (tx >= 0 && tx < w && ty >= 0 && ty < this.height)
+            out[ty * w + tx] = Math.max(
+              out[ty * w + tx],
+              g.coverage[y * g.w + x],
+            );
         }
     }
     this.cache.set(key, out);
@@ -70,7 +104,17 @@ class Cells {
 }
 
 /** Draws a character's coverage in `fg` over `bg`. */
-function blit(pixels: Uint32Array, stride: number, x: number, y: number, cov: Uint8Array, w: number, h: number, fg: number, bg: number): void {
+function blit(
+  pixels: Uint32Array,
+  stride: number,
+  x: number,
+  y: number,
+  cov: Uint8Array,
+  w: number,
+  h: number,
+  fg: number,
+  bg: number,
+): void {
   const fr = (fg >> 16) & 255;
   const fgr = (fg >> 8) & 255;
   const fb = fg & 255;
@@ -84,27 +128,47 @@ function blit(pixels: Uint32Array, stride: number, x: number, y: number, cov: Ui
       const r = br + (((fr - br) * a) >> 8);
       const g = bgr + (((fgr - bgr) * a) >> 8);
       const b = bb + (((fb - bb) * a) >> 8);
-      pixels[o + i] = a > 252 ? fg | 0xff000000 : 0xff000000 | (r << 16) | (g << 8) | b;
+      pixels[o + i] =
+        a > 252 ? fg | 0xff000000 : 0xff000000 | (r << 16) | (g << 8) | b;
     }
   }
 }
 
 /** Root's, for whoever can say root's password, once there's one: nothing but the desktop's menu opens it. */
 export function AdminBash(p: AppProps) {
-  const locked = useAccounts((s) => s.users.find((u) => u.uid === 0)?.password ?? "none") !== "none";
+  const locked =
+    useAccounts((s) => s.users.find((u) => u.uid === 0)?.password ?? "none") !==
+    "none";
   const [open, setOpen] = useState(() => !locked || currentUser()?.uid === 0);
-  return open ? <Bash {...p} admin /> : <Unlock text="This is the administrator's. Type the administrator's password:" onUnlock={() => setOpen(true)} onCancel={null} />;
+  return open ? (
+    <Bash {...p} admin />
+  ) : (
+    <Unlock
+      text="This is the administrator's. Type the administrator's password:"
+      onUnlock={() => setOpen(true)}
+      onCancel={null}
+    />
+  );
 }
 
 /** What's run instead of a shell (a window's `arg`): a program, its arguments, and where it starts. */
 export type Run = { argv: string[]; cwd?: string };
 export const runArg = (r: Run): string => JSON.stringify(r);
 
-export function Bash({ id, width, height, arg, admin = false }: AppProps & { admin?: boolean }) {
+export function Bash({
+  id,
+  width,
+  height,
+  arg,
+  admin = false,
+}: AppProps & { admin?: boolean }) {
   const wm = useWM();
   const colors = useTerminalColors();
   const classic = useClassic();
-  const cells = useMemo(() => (classic ? new Cells("pixel-mono", 15) : new Cells("monospace", 14)), [classic]);
+  const cells = useMemo(
+    () => (classic ? new Cells("pixel-mono", 15) : new Cells("monospace", 14)),
+    [classic],
+  );
   const cols = Math.max(20, Math.floor((width - 2 * PAD) / cells.width));
   const rows = Math.max(4, Math.floor((height - 2 * PAD) / cells.height));
   const [ended, setEnded] = useState<string | null>(null);
@@ -114,24 +178,39 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
   const scroll = useRef(0);
   const blink = useRef(true);
   const drawing = useRef(false);
-  const surface = useMemo(() => newSurface(Math.max(1, width), Math.max(1, height)), [width, height]);
+  const surface = useMemo(
+    () => newSurface(Math.max(1, width), Math.max(1, height)),
+    [width, height],
+  );
   const theme = classic ? VGA : MOCHA;
   const background = classic ? 0x000000 : colors.background;
   const foreground = classic ? 0xaaaaaa : 0xcdd6f4;
 
-  const drawRow = (s: Surface, v: Vt, row: Row, y: number, cursor: number): void => {
+  const drawRow = (
+    s: Surface,
+    v: Vt,
+    row: Row,
+    y: number,
+    cursor: number,
+  ): void => {
     const py = PAD + y * cells.height;
     for (let x = 0; x < row.cols && x < cols; x++) {
       const a = row.attrs[x];
       if (a & CONTINUED) continue;
-      const wide = x + 1 < row.cols && (row.attrs[x + 1] & CONTINUED) !== 0 ? 2 : 1;
+      const wide =
+        x + 1 < row.cols && (row.attrs[x + 1] & CONTINUED) !== 0 ? 2 : 1;
       let fgIndex = row.fg[x];
       // Bold brightens the first eight colors, as xterm's does.
       if (a & BOLD && fgIndex >= 0 && fgIndex < 8) fgIndex += 8;
-      let fg = rgb(fgIndex, theme, a & BOLD && classic && row.fg[x] < 0 ? 0xffffff : foreground);
+      let fg = rgb(
+        fgIndex,
+        theme,
+        a & BOLD && classic && row.fg[x] < 0 ? 0xffffff : foreground,
+      );
       let bg = rgb(row.bg[x], theme, background);
       if (a & REVERSE) [fg, bg] = [bg, fg];
-      if (a & DIM) fg = (((fg & 0xfefefe) >> 1) + ((bg & 0xfefefe) >> 1)) & 0xffffff;
+      if (a & DIM)
+        fg = (((fg & 0xfefefe) >> 1) + ((bg & 0xfefefe) >> 1)) & 0xffffff;
       if (a & HIDDEN) fg = bg;
       if (x === cursor && !classic) [fg, bg] = [bg, fg];
       const c = row.chars[x];
@@ -139,10 +218,31 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
       const w = cells.width * wide;
       if (px + w > s.width || py + cells.height > s.height) continue;
       if (c === 32) {
-        for (let j = 0; j < cells.height; j++) s.pixels.fill(bg | 0xff000000, (py + j) * s.width + px, (py + j) * s.width + px + w);
-      } else blit(s.pixels, s.width, px, py, cells.coverage(c, (a & BOLD) !== 0, wide), w, cells.height, fg, bg);
+        for (let j = 0; j < cells.height; j++)
+          s.pixels.fill(
+            bg | 0xff000000,
+            (py + j) * s.width + px,
+            (py + j) * s.width + px + w,
+          );
+      } else
+        blit(
+          s.pixels,
+          s.width,
+          px,
+          py,
+          cells.coverage(c, (a & BOLD) !== 0, wide),
+          w,
+          cells.height,
+          fg,
+          bg,
+        );
       const line = (at: number, color: number, n = 1): void => {
-        for (let j = 0; j < n; j++) s.pixels.fill(color | 0xff000000, (py + at + j) * s.width + px, (py + at + j) * s.width + px + w);
+        for (let j = 0; j < n; j++)
+          s.pixels.fill(
+            color | 0xff000000,
+            (py + at + j) * s.width + px,
+            (py + at + j) * s.width + px + w,
+          );
       };
       if (a & UNDERLINE) line(cells.height - 2, fg);
       if (a & STRIKE) line(cells.height >> 1, fg);
@@ -160,10 +260,18 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
       const at = back - offset + y;
       const row = at < back ? v.scrollback[at] : v.rows[at - back];
       if (row === undefined || (!all && !row.dirty && offset === 0)) continue;
-      const here = offset === 0 && y === v.y && v.cursorVisible && blink.current;
+      const here =
+        offset === 0 && y === v.y && v.cursorVisible && blink.current;
       drawRow(surface, v, row, y, here ? v.x : -1);
       if (offset === 0) row.dirty = false;
-      if (box.current !== null && !all) redraw(box.current, 0, PAD + y * cells.height, surface.width, cells.height);
+      if (box.current !== null && !all)
+        redraw(
+          box.current,
+          0,
+          PAD + y * cells.height,
+          surface.width,
+          cells.height,
+        );
     }
     v.dirty = false;
     if (all && box.current !== null) redraw(box.current);
@@ -182,10 +290,13 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
 
   useEffect(() => {
     if (!hasUserland()) return;
-    const v = new Vt(cols, rows, (s) => session.current?.input(new TextEncoder().encode(s)));
+    const v = new Vt(cols, rows, (s) =>
+      session.current?.input(new TextEncoder().encode(s)),
+    );
     vt.current = v;
     const run = arg === undefined ? null : (JSON.parse(arg) as Run);
-    if (run !== null) wm.setTitle(id, [basename(run.argv[0]), ...run.argv.slice(2)].join(" "));
+    if (run !== null)
+      wm.setTitle(id, [basename(run.argv[0]), ...run.argv.slice(2)].join(" "));
     const user = admin ? rootUser() : (currentUser() ?? rootUser());
     const events = {
       onOutput: (data: Uint8Array) => {
@@ -194,13 +305,24 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
         latest.current();
       },
       onExit: (message: string) => {
-        v.write(new TextEncoder().encode(`\r\n[process ended${message === "" ? "" : `: ${message}`}]\r\n`));
+        v.write(
+          new TextEncoder().encode(
+            `\r\n[process ended${message === "" ? "" : `: ${message}`}]\r\n`,
+          ),
+        );
         v.cursorVisible = false;
         latest.current();
         setEnded(message);
       },
     };
-    session.current = openSession(rows, cols, user, events, run?.argv, run?.cwd);
+    session.current = openSession(
+      rows,
+      cols,
+      user,
+      events,
+      run?.argv,
+      run?.cwd,
+    );
     const t = setInterval(() => {
       blink.current = !blink.current;
       v.rows[v.y].dirty = true;
@@ -226,9 +348,16 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
 
   if (!hasUserland())
     return (
-      <View testID="bash" style={{ flexGrow: 1, backgroundColor: background, padding: 12 }}>
-        <Text style={{ color: foreground, fontFamily: "monospace", fontSize: 13 }}>
-          {"This image has no userland. Build one in ports/ (see ports/README.md), then start the system again with `make run`."}
+      <View
+        testID="bash"
+        style={{ flexGrow: 1, backgroundColor: background, padding: 12 }}
+      >
+        <Text
+          style={{ color: foreground, fontFamily: "monospace", fontSize: 13 }}
+        >
+          {
+            "This image has no userland. Build one in ports/ (see ports/README.md), then start the system again with `make run`."
+          }
         </Text>
       </View>
     );
@@ -265,7 +394,11 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
     // Full-screen programs scroll by themselves: the wheel is arrow keys.
     if (v.alternate) {
       const key = lines > 0 ? "A" : "B";
-      session.current?.input(new TextEncoder().encode((v.cursorKeys ? `\x1bO${key}` : `\x1b[${key}`).repeat(3)));
+      session.current?.input(
+        new TextEncoder().encode(
+          (v.cursorKeys ? `\x1bO${key}` : `\x1b[${key}`).repeat(3),
+        ),
+      );
     } else scrollBy(lines);
   };
   return (
@@ -280,4 +413,3 @@ export function Bash({ id, width, height, arg, admin = false }: AppProps & { adm
     />
   );
 }
-

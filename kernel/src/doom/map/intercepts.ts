@@ -14,15 +14,21 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS, FRACUNIT, FIXED_MAX, fixedDiv, fixedMul } from '@/doom/core/fixed';
-import type { Blockmap } from './blockmap';
-import { MAPBLOCKSHIFT, MAPBTOFRAC } from './blockmap';
-import type { ValidCount } from './blockmapIter';
-import { blockLinesIterator, incrementValidCount } from './blockmapIter';
-import type { MapLinedef, MapVertex } from './lineSectorGeometry';
+import type { Fixed } from "@/doom/core/fixed";
+import {
+  FRACBITS,
+  FRACUNIT,
+  FIXED_MAX,
+  fixedDiv,
+  fixedMul,
+} from "@/doom/core/fixed";
+import type { Blockmap } from "./blockmap";
+import { MAPBLOCKSHIFT, MAPBTOFRAC } from "./blockmap";
+import type { ValidCount } from "./blockmapIter";
+import { blockLinesIterator, incrementValidCount } from "./blockmapIter";
+import type { MapLinedef, MapVertex } from "./lineSectorGeometry";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -112,7 +118,10 @@ export function interceptVector(v2: Divline, v1: Divline): Fixed {
     return 0;
   }
 
-  const num = (fixedMul(((v1.x - v2.x) | 0) >> 8, v1.dy) + fixedMul(((v2.y - v1.y) | 0) >> 8, v1.dx)) | 0;
+  const num =
+    (fixedMul(((v1.x - v2.x) | 0) >> 8, v1.dy) +
+      fixedMul(((v2.y - v1.y) | 0) >> 8, v1.dx)) |
+    0;
 
   return fixedDiv(num, den);
 }
@@ -277,7 +286,8 @@ export function pathTraverse(
     ystep = (256 * FRACUNIT) | 0;
   }
 
-  let yintercept: Fixed = ((relY1 >> MAPBTOFRAC) + fixedMul(partial, ystep)) | 0;
+  let yintercept: Fixed =
+    ((relY1 >> MAPBTOFRAC) + fixedMul(partial, ystep)) | 0;
 
   let mapystep: number;
   let xstep: Fixed;
@@ -296,16 +306,27 @@ export function pathTraverse(
     xstep = (256 * FRACUNIT) | 0;
   }
 
-  let xintercept: Fixed = ((relX1 >> MAPBTOFRAC) + fixedMul(partial, xstep)) | 0;
+  let xintercept: Fixed =
+    ((relX1 >> MAPBTOFRAC) + fixedMul(partial, xstep)) | 0;
 
   let mapx = xt1;
   let mapy = yt1;
 
-  const iteratorCallback = (linedefIndex: number): boolean => addLineIntercept(linedefIndex, trace, earlyout, intercepts, linedefs, vertexes);
+  const iteratorCallback = (linedefIndex: number): boolean =>
+    addLineIntercept(
+      linedefIndex,
+      trace,
+      earlyout,
+      intercepts,
+      linedefs,
+      vertexes,
+    );
 
   for (let count = 0; count < MAX_TRAVERSE_CELLS; count++) {
     if ((flags & PT_ADDLINES) !== 0) {
-      if (!blockLinesIterator(mapx, mapy, blockmap, validCount, iteratorCallback)) {
+      if (
+        !blockLinesIterator(mapx, mapy, blockmap, validCount, iteratorCallback)
+      ) {
         return false;
       }
     }
@@ -337,7 +358,12 @@ export function pathTraverse(
  * fallback uses `>> FRACBITS` shifts (not `>> 8`) and omits the
  * sign-bit quick-reject. This precision difference is parity-significant.
  */
-function pointOnLineSide(x: Fixed, y: Fixed, linedef: MapLinedef, vertexes: readonly MapVertex[]): 0 | 1 {
+function pointOnLineSide(
+  x: Fixed,
+  y: Fixed,
+  linedef: MapLinedef,
+  vertexes: readonly MapVertex[],
+): 0 | 1 {
   const v1 = vertexes[linedef.v1]!;
 
   if (linedef.dx === 0) {
@@ -367,7 +393,10 @@ function pointOnLineSide(x: Fixed, y: Fixed, linedef: MapLinedef, vertexes: read
 }
 
 /** P_MakeDivline: construct a divline from a linedef's v1 and deltas. */
-function makeDivline(linedef: MapLinedef, vertexes: readonly MapVertex[]): Divline {
+function makeDivline(
+  linedef: MapLinedef,
+  vertexes: readonly MapVertex[],
+): Divline {
   const v1 = vertexes[linedef.v1]!;
   return { x: v1.x, y: v1.y, dx: linedef.dx, dy: linedef.dy };
 }
@@ -379,7 +408,14 @@ function makeDivline(linedef: MapLinedef, vertexes: readonly MapVertex[]): Divli
  * intercept, applies the earlyout optimization, and pushes valid
  * intercepts into the buffer.
  */
-function addLineIntercept(linedefIndex: number, trace: Divline, earlyout: boolean, intercepts: Intercept[], linedefs: readonly MapLinedef[], vertexes: readonly MapVertex[]): boolean {
+function addLineIntercept(
+  linedefIndex: number,
+  trace: Divline,
+  earlyout: boolean,
+  intercepts: Intercept[],
+  linedefs: readonly MapLinedef[],
+  vertexes: readonly MapVertex[],
+): boolean {
   const linedef = linedefs[linedefIndex]!;
 
   let side1: 0 | 1;
@@ -387,14 +423,24 @@ function addLineIntercept(linedefIndex: number, trace: Divline, earlyout: boolea
 
   // Dual precision: long traces test linedef endpoints against the
   // trace divline; short traces test trace endpoints against the linedef.
-  if (trace.dx > TRACE_BIG_THRESHOLD || trace.dy > TRACE_BIG_THRESHOLD || trace.dx < -TRACE_BIG_THRESHOLD || trace.dy < -TRACE_BIG_THRESHOLD) {
+  if (
+    trace.dx > TRACE_BIG_THRESHOLD ||
+    trace.dy > TRACE_BIG_THRESHOLD ||
+    trace.dx < -TRACE_BIG_THRESHOLD ||
+    trace.dy < -TRACE_BIG_THRESHOLD
+  ) {
     const v1 = vertexes[linedef.v1]!;
     const v2 = vertexes[linedef.v2]!;
     side1 = pointOnDivlineSide(v1.x, v1.y, trace);
     side2 = pointOnDivlineSide(v2.x, v2.y, trace);
   } else {
     side1 = pointOnLineSide(trace.x, trace.y, linedef, vertexes);
-    side2 = pointOnLineSide((trace.x + trace.dx) | 0, (trace.y + trace.dy) | 0, linedef, vertexes);
+    side2 = pointOnLineSide(
+      (trace.x + trace.dx) | 0,
+      (trace.y + trace.dy) | 0,
+      linedef,
+      vertexes,
+    );
   }
 
   if (side1 === side2) {
@@ -430,7 +476,12 @@ function addLineIntercept(linedefIndex: number, trace: Divline, earlyout: boolea
  * minimum-frac intercept, invokes the callback, and marks it consumed
  * by setting frac to FIXED_MAX.
  */
-function traverseIntercepts(intercepts: Intercept[], maxfrac: Fixed, callback: (intercept: Intercept, trace: Divline) => boolean, trace: Divline): boolean {
+function traverseIntercepts(
+  intercepts: Intercept[],
+  maxfrac: Fixed,
+  callback: (intercept: Intercept, trace: Divline) => boolean,
+  trace: Divline,
+): boolean {
   const total = intercepts.length;
 
   for (let pass = 0; pass < total; pass++) {

@@ -14,7 +14,13 @@
 // too, which each layer's agent-0 half handles (net/nic.ts, ...).
 //
 //   registerAgentDrivers("e1000", () => new Worker(new URL("../drivers/e1000.ts", import.meta.url), { name: "e1000", driver: true }), [e1000Driver]);
-import { fbAddress, fbScreenHeight, fbScreenWidth, irqOwner, print } from "jsos:intrinsics";
+import {
+  fbAddress,
+  fbScreenHeight,
+  fbScreenWidth,
+  irqOwner,
+  print,
+} from "jsos:intrinsics";
 import type { Worker } from "@/globals";
 import { screen } from "@/fb";
 import { Device, deviceAt, registerDriver, removeDevice } from "./device";
@@ -75,7 +81,12 @@ export type DeviceInfo = {
 
 /** A USB device's or interface's node, as Devices shows it. */
 export type UsbInfo = {
-  device: { title: string; manufacturer: string; descriptor: DeviceDescriptor | null; hub: boolean };
+  device: {
+    title: string;
+    manufacturer: string;
+    descriptor: DeviceDescriptor | null;
+    hub: boolean;
+  };
   interface: Interface | null;
 };
 
@@ -124,7 +135,8 @@ function agentOf(a: Agent): number {
 }
 
 function pciInfo(f: PciFunction): PciInfo {
-  if (!(f.config instanceof Phys)) throw new Error("its configuration space isn't memory (ECAM)");
+  if (!(f.config instanceof Phys))
+    throw new Error("its configuration space isn't memory (ECAM)");
   return {
     segment: f.segment,
     bus: f.bus,
@@ -162,7 +174,14 @@ function describe(dev: Device): DeviceInfo {
     fdt: dev.fdt !== null ? dev.fdt.path() : null,
     pci: dev.pci !== null ? pciInfo(dev.pci) : null,
     interrupts: interruptsRunning(),
-    screen: screen() !== null ? { address: fbAddress(), width: fbScreenWidth(), height: fbScreenHeight() } : null,
+    screen:
+      screen() !== null
+        ? {
+            address: fbAddress(),
+            width: fbScreenWidth(),
+            height: fbScreenHeight(),
+          }
+        : null,
   };
 }
 
@@ -189,7 +208,10 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
   probing.set(path, agent);
   let r: { status: string; ready: boolean } | null;
   try {
-    r = askNow(agent, "probe", [driver, describe(dev)], PROBE_MS) as { status: string; ready: boolean } | null;
+    r = askNow(agent, "probe", [driver, describe(dev)], PROBE_MS) as {
+      status: string;
+      ready: boolean;
+    } | null;
   } finally {
     probing.delete(path);
   }
@@ -200,7 +222,8 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
     status: () => statuses.get(path) ?? "",
     remove: () => void askNow(agent, "remove", [path], PROBE_MS),
   };
-  if (r.ready) inst.ready = new Promise<void>((resolve) => readies.set(path, resolve));
+  if (r.ready)
+    inst.ready = new Promise<void>((resolve) => readies.set(path, resolve));
   return inst;
 }
 
@@ -210,19 +233,38 @@ function probe(a: Agent, driver: string, dev: Device): AgentInstance | null {
  * probed there. (Only those for devices agent 0 finds: what drivers there
  * find, the agent's other drivers bind.)
  */
-export function registerAgentDrivers(name: string, spawn: () => Worker, drivers: Pick<Driver, "name" | "matches">[]): void {
+export function registerAgentDrivers(
+  name: string,
+  spawn: () => Worker,
+  drivers: Pick<Driver, "name" | "matches">[],
+): void {
   const a: Agent = { name, spawn, worker: null };
-  for (const d of drivers) registerDriver({ name: d.name, matches: d.matches as Match[], probe: (dev) => probe(a, d.name, dev) });
+  for (const d of drivers)
+    registerDriver({
+      name: d.name,
+      matches: d.matches as Match[],
+      probe: (dev) => probe(a, d.name, dev),
+    });
 }
 
 // ---------------------------------------------------------------- what agents ask
 
-function route(from: number, line: Line, before: Set<number>, what: string): number {
+function route(
+  from: number,
+  line: Line,
+  before: Set<number>,
+  what: string,
+): number {
   const v = line.vector;
   const had = routed.get(v);
-  if ((before.has(v) && had === undefined) || (had !== undefined && had.agent !== from)) {
+  if (
+    (before.has(v) && had === undefined) ||
+    (had !== undefined && had.agent !== from)
+  ) {
     line.free();
-    throw new Error(`${what}: its interrupt is shared with a device another agent has`);
+    throw new Error(
+      `${what}: its interrupt is shared with a device another agent has`,
+    );
   }
   if (had !== undefined) had.lines.push(line);
   else routed.set(v, { agent: from, lines: [line] });
@@ -235,7 +277,12 @@ const busy = (): Set<number> => new Set(interruptStats().map((s) => s.vector));
 handle("irq.route", (from, irq: Irq, name: string, source: string) => {
   if (!agents.has(from)) throw new Error("not a driver's agent");
   const before = busy();
-  return route(from, requestIrq(irq, name, source, () => {}), before, source);
+  return route(
+    from,
+    requestIrq(irq, name, source, () => {}),
+    before,
+    source,
+  );
 });
 
 handle("irq.msi", (from, path: string, name: string, source: string) => {
@@ -245,7 +292,12 @@ handle("irq.msi", (from, path: string, name: string, source: string) => {
   if (mc === null) throw new Error(`${path}: no MSI controller`);
   const before = busy();
   // Masking and turning it off are at the device: the agent's.
-  const m = mc.alloc(name, source, { mask: () => {}, release: () => {} }, () => {});
+  const m = mc.alloc(
+    name,
+    source,
+    { mask: () => {}, release: () => {} },
+    () => {},
+  );
   route(from, m.line, before, source);
   return { vector: m.line.vector, address: m.address, data: m.data };
 });
@@ -272,7 +324,13 @@ function mirrorUsb(u: UsbInfo | null, node: Device): Device["usb"] {
   if (u === null) return null;
   const d = u.device;
   // What Devices reads of the core's UsbDevice.
-  const device = { title: d.title, manufacturer: d.manufacturer, descriptor: d.descriptor, downstream: d.hub ? {} : null, node };
+  const device = {
+    title: d.title,
+    manufacturer: d.manufacturer,
+    descriptor: d.descriptor,
+    downstream: d.hub ? {} : null,
+    node,
+  };
   return { device, interface: u.interface } as unknown as Device["usb"];
 }
 
@@ -289,15 +347,32 @@ handle("device.added", (from, m: MirrorInfo) => {
   parent.add(d);
 });
 
-handle("device.bound", (from, path: string, driver: string | null, problem: string | null, status: string, usb: UsbInfo | null) => {
-  const d = deviceAt(path);
-  if (d === null || !agents.has(from)) return;
-  statuses.set(path, status);
-  d.driver = driver === null ? null : { name: driver, matches: [], probe: () => null };
-  d.instance = driver === null ? null : ({ agent: from, status: () => statuses.get(path) ?? "" } as AgentInstance);
-  d.problem = problem;
-  if (usb !== null) d.usb = mirrorUsb(usb, d);
-});
+handle(
+  "device.bound",
+  (
+    from,
+    path: string,
+    driver: string | null,
+    problem: string | null,
+    status: string,
+    usb: UsbInfo | null,
+  ) => {
+    const d = deviceAt(path);
+    if (d === null || !agents.has(from)) return;
+    statuses.set(path, status);
+    d.driver =
+      driver === null ? null : { name: driver, matches: [], probe: () => null };
+    d.instance =
+      driver === null
+        ? null
+        : ({
+            agent: from,
+            status: () => statuses.get(path) ?? "",
+          } as AgentInstance);
+    d.problem = problem;
+    if (usb !== null) d.usb = mirrorUsb(usb, d);
+  },
+);
 
 handle("device.removed", (from, path: string) => {
   const d = deviceAt(path);
@@ -306,11 +381,15 @@ handle("device.removed", (from, path: string) => {
   statuses.delete(path);
 });
 
-handle("status", (from, changed: [string, string][], counts: [number, number][]) => {
-  if (!agents.has(from)) return;
-  for (const [path, s] of changed) statuses.set(path, s);
-  for (const [v, n] of counts) if (routed.get(v)?.agent === from) setCount(v, n);
-});
+handle(
+  "status",
+  (from, changed: [string, string][], counts: [number, number][]) => {
+    if (!agents.has(from)) return;
+    for (const [path, s] of changed) statuses.set(path, s);
+    for (const [v, n] of counts)
+      if (routed.get(v)?.agent === from) setCount(v, n);
+  },
+);
 
 handle("ready", (from, path: string) => {
   if (!agents.has(from)) return;

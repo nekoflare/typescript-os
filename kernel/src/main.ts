@@ -10,7 +10,12 @@ import { opsLine, startAml } from "./hw/aml";
 import { settleDevices } from "./hw/device";
 import { startDevices } from "./hw/enumerate";
 import { startEvents } from "./hw/events";
-import { describeInterrupts, selfTest, startGic, startInterrupts } from "./hw/irq";
+import {
+  describeInterrupts,
+  selfTest,
+  startGic,
+  startInterrupts,
+} from "./hw/irq";
 import { describePci, pciDevices } from "./hw/pci";
 import { registerPciHosts } from "./hw/pcihost";
 import { describePower, startPower } from "./hw/pwr/dt";
@@ -39,15 +44,26 @@ if (tables) {
 // The interrupt controllers (PIC, LAPIC, I/O APIC) are x86's.
 if (__JSOS_ARCH__ === "x86_64" && startInterrupts()) {
   for (const line of describeInterrupts()) print(line);
-  print(`interrupts: self-IPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
+  print(
+    `interrupts: self-IPI ${selfTest() ? "delivered and dispatched" : "LOST"}`,
+  );
   for (const line of agentSelfTest()) print(line);
   if (tables) for (const line of startEvents()) print(line);
 } else if (__JSOS_ARCH__ === "aarch64" && startGic()) {
   // The GIC and the generic timer are the platform's (platform/aarch64/gic.c).
   for (const line of describeInterrupts()) print(line);
-  print(`interrupts: a pending SPI ${selfTest() ? "delivered and dispatched" : "LOST"}`);
+  print(
+    `interrupts: a pending SPI ${selfTest() ? "delivered and dispatched" : "LOST"}`,
+  );
   for (const line of agentSelfTest()) print(line);
-} else print(__JSOS_ARCH__ === "x86_64" ? "interrupts: no APIC" : __JSOS_ARCH__ === "aarch64" ? "interrupts: no GIC" : `interrupts: none on ${__JSOS_ARCH__} yet`);
+} else
+  print(
+    __JSOS_ARCH__ === "x86_64"
+      ? "interrupts: no APIC"
+      : __JSOS_ARCH__ === "aarch64"
+        ? "interrupts: no GIC"
+        : `interrupts: none on ${__JSOS_ARCH__} yet`,
+  );
 // The network stack takes every NIC its driver adds; DHCP configures them.
 // TCP is a protocol on it (sockets, net/socket.ts, are the apps' side).
 startNet();
@@ -74,7 +90,15 @@ if (!settleDevices(5000)) print("devices: some drivers are still starting");
 waitFor(partitionsSettled(), 5000);
 // Files, which an agent of their own has, and what they say of the system and of who
 // there is: the root is on what the command line (root=) says, or in memory.
-if (!waitFor(startFilesystem(bootOption("root") ?? null).then(() => Promise.all([startAccounts(), startConfig(), startDeviceNodes()])), 20000)) print("the filesystem didn't start");
+if (
+  !waitFor(
+    startFilesystem(bootOption("root") ?? null).then(() =>
+      Promise.all([startAccounts(), startConfig(), startDeviceNodes()]),
+    ),
+    20000,
+  )
+)
+  print("the filesystem didn't start");
 // A system's first boot has its packages configured, while the desktop starts.
 if (hasUserland()) void firstBoot();
 // And the network has its addresses (or the first try gave up).
@@ -83,7 +107,10 @@ flushNetLog();
 flushAudioLog();
 flushDiskLog();
 let blockLines: string[] = ["block: the self-test didn't finish"];
-waitFor(blockSelfTest().then((lines) => (blockLines = lines)), 2000);
+waitFor(
+  blockSelfTest().then((lines) => (blockLines = lines)),
+  2000,
+);
 for (const line of blockLines) print(line);
 // QEMU's ramfb, when nothing gave a framebuffer (aarch64 virt by the Linux
 // protocol); limine.conf's size.

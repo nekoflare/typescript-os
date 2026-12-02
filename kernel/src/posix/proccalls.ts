@@ -2,7 +2,16 @@
 import type { Cpu } from "./cpu";
 import { PAGE } from "./pool";
 import { notify } from "./atomics";
-import { ID_TYPE, PRIO, RLIMIT, RLIMIT_STRUCT, RUSAGE, RUSAGE_STRUCT, SI_CODES, WAIT } from "./abi";
+import {
+  ID_TYPE,
+  PRIO,
+  RLIMIT,
+  RLIMIT_STRUCT,
+  RUSAGE,
+  RUSAGE_STRUCT,
+  SI_CODES,
+  WAIT,
+} from "./abi";
 import { at, fileOf, install, int, privileged, readPath, ulong } from "./calls";
 import { findProgram, prepare, programOf, replace } from "./elf";
 import type { Executable } from "./elf";
@@ -34,7 +43,8 @@ function exec(t: Thread, c: Cpu): void {
   let file: Executable;
   if (ulong(c, 1) === 0) {
     const f = fileOf(t, dirfd);
-    if (!(f.inode instanceof FileNode) || f.inode.type !== S_IFREG) fail(E.EACCES);
+    if (!(f.inode instanceof FileNode) || f.inode.type !== S_IFREG)
+      fail(E.EACCES);
     file = programOf(t, f.inode);
     path = f.path === "" ? `/dev/fd/${dirfd}` : f.path;
   } else {
@@ -95,7 +105,11 @@ function threadPointer(t: Thread, cpu: Cpu): number {
 }
 
 /** The next change of a child `match` wants: taken, unless WNOWAIT says not. */
-function waitFor(t: Thread, match: (c: Process) => boolean, options: number): { child: Process; code: number; status: number } | null {
+function waitFor(
+  t: Thread,
+  match: (c: Process) => boolean,
+  options: number,
+): { child: Process; code: number; status: number } | null {
   const p = t.proc;
   const keep = (options & WAIT.WNOWAIT) !== 0;
   let any = false;
@@ -107,7 +121,15 @@ function waitFor(t: Thread, match: (c: Process) => boolean, options: number): { 
       const s = c.status;
       const killed = (s & 0x7f) !== 0;
       if (!keep) t.kernel.reap(c);
-      return { child: c, code: killed ? (s & 0x80 ? SI_CODES.CLD_DUMPED : SI_CODES.CLD_KILLED) : SI_CODES.CLD_EXITED, status: killed ? s & 0x7f : s >> 8 };
+      return {
+        child: c,
+        code: killed
+          ? s & 0x80
+            ? SI_CODES.CLD_DUMPED
+            : SI_CODES.CLD_KILLED
+          : SI_CODES.CLD_EXITED,
+        status: killed ? s & 0x7f : s >> 8,
+      };
     }
     if (options & WAIT.WSTOPPED && c.stopSignal !== 0) {
       const status = c.stopSignal;
@@ -123,7 +145,11 @@ function waitFor(t: Thread, match: (c: Process) => boolean, options: number): { 
   return null;
 }
 function rusage(user: number, system: number, rss: number): Uint8Array {
-  return RUSAGE_STRUCT.encode({ ru_utime: user, ru_stime: system, ru_maxrss: Math.round(rss / 1024) });
+  return RUSAGE_STRUCT.encode({
+    ru_utime: user,
+    ru_stime: system,
+    ru_maxrss: Math.round(rss / 1024),
+  });
 }
 
 export function processCalls(k: Kernel): void {
@@ -131,14 +157,17 @@ export function processCalls(k: Kernel): void {
     const p = n === 0 ? t.proc : k.processes.get(n);
     return p === undefined ? fail(E.ESRCH) : p;
   };
-  const limit = (p: Process, res: number): { cur: number; max: number } => p.limits[res] ?? fail(E.EINVAL);
+  const limit = (p: Process, res: number): { cur: number; max: number } =>
+    p.limits[res] ?? fail(E.EINVAL);
   /** Processes get_priority and set_priority speak of. */
   const prioritized = (t: Thread, which: number, who: number): Process[] => {
     const all = [...k.processes.values()];
     let list: Process[];
     if (which === PRIO.PRIO_PROCESS) list = [pid(t, who)];
-    else if (which === PRIO.PRIO_PGRP) list = all.filter((p) => p.pgid === (who === 0 ? t.proc.pgid : who));
-    else if (which === PRIO.PRIO_USER) list = all.filter((p) => p.euid === (who === 0 ? t.proc.euid : who));
+    else if (which === PRIO.PRIO_PGRP)
+      list = all.filter((p) => p.pgid === (who === 0 ? t.proc.pgid : who));
+    else if (which === PRIO.PRIO_USER)
+      list = all.filter((p) => p.euid === (who === 0 ? t.proc.euid : who));
     else return fail(E.EINVAL);
     return list.length > 0 ? list : fail(E.ESRCH);
   };
@@ -150,9 +179,13 @@ export function processCalls(k: Kernel): void {
       const type = int(c, 0);
       const id = int(c, 1);
       const options = int(c, 3);
-      if (!(options & (WAIT.WEXITED | WAIT.WSTOPPED | WAIT.WCONTINUED))) fail(E.EINVAL);
+      if (!(options & (WAIT.WEXITED | WAIT.WSTOPPED | WAIT.WCONTINUED)))
+        fail(E.EINVAL);
       const group = id === 0 ? t.proc.pgid : id;
-      const match = (p: Process): boolean => type === ID_TYPE.P_ALL || (type === ID_TYPE.P_PID && p.pid === id) || (type === ID_TYPE.P_PGID && p.pgid === group);
+      const match = (p: Process): boolean =>
+        type === ID_TYPE.P_ALL ||
+        (type === ID_TYPE.P_PID && p.pid === id) ||
+        (type === ID_TYPE.P_PGID && p.pgid === group);
       const r = waitFor(t, match, options);
       const info = ulong(c, 2);
       if (r === null) {
@@ -160,8 +193,19 @@ export function processCalls(k: Kernel): void {
         if (info !== 0) t.writeBytes(info, siginfoBytes({ signo: 0, code: 0 }));
         return 0;
       }
-      if (info !== 0) t.writeBytes(info, siginfoBytes({ signo: SIG.CHLD, code: r.code, pid: r.child.pid, uid: r.child.ruid, status: r.status }));
-      if (ulong(c, 4) !== 0) t.writeBytes(ulong(c, 4), rusage(r.child.utime, r.child.stime, 0));
+      if (info !== 0)
+        t.writeBytes(
+          info,
+          siginfoBytes({
+            signo: SIG.CHLD,
+            code: r.code,
+            pid: r.child.pid,
+            uid: r.child.ruid,
+            status: r.status,
+          }),
+        );
+      if (ulong(c, 4) !== 0)
+        t.writeBytes(ulong(c, 4), rusage(r.child.utime, r.child.stime, 0));
       return 0;
     },
     get_pid: (t) => t.proc.pid,
@@ -174,7 +218,8 @@ export function processCalls(k: Kernel): void {
       if (p !== t.proc && p.parent !== t.proc) fail(E.ESRCH);
       if (p !== t.proc && p.hasExeced) fail(E.EACCES);
       if (p.session !== t.proc.session || p.session.id === p.pid) fail(E.EPERM);
-      if (g !== p.pid && !k.group(g).some((q) => q.session === p.session)) fail(E.EPERM);
+      if (g !== p.pid && !k.group(g).some((q) => q.session === p.session))
+        fail(E.EPERM);
       p.pgid = g;
       // Whoever waits for children in its group may have none left.
       p.parent?.childChange.wake();
@@ -200,14 +245,18 @@ export function processCalls(k: Kernel): void {
     yield: () => 0,
     get_id: (t, c) => {
       const p = t.proc;
-      return [p.ruid, p.euid, p.suid, p.rgid, p.egid, p.sgid][int(c, 0)] ?? fail(E.EINVAL);
+      return (
+        [p.ruid, p.euid, p.suid, p.rgid, p.egid, p.sgid][int(c, 0)] ??
+        fail(E.EINVAL)
+      );
     },
     set_ids: (t, c) => {
       const p = t.proc;
       const users = int(c, 0) === 0;
       const now = users ? [p.ruid, p.euid, p.suid] : [p.rgid, p.egid, p.sgid];
       const want = [int(c, 1), int(c, 2), int(c, 3)];
-      if (p.euid !== 0) for (const v of want) if (v !== -1 && !now.includes(v)) fail(E.EPERM);
+      if (p.euid !== 0)
+        for (const v of want) if (v !== -1 && !now.includes(v)) fail(E.EPERM);
       const next = want.map((v, i) => (v === -1 ? now[i] : v));
       if (users) [p.ruid, p.euid, p.suid] = next;
       else [p.rgid, p.egid, p.sgid] = next;
@@ -229,11 +278,17 @@ export function processCalls(k: Kernel): void {
       t.proc.groups = g;
       return 0;
     },
-    get_priority: (t, c) => Math.min(...prioritized(t, int(c, 0), int(c, 1)).map((p) => p.nice)),
+    get_priority: (t, c) =>
+      Math.min(...prioritized(t, int(c, 0), int(c, 1)).map((p) => p.nice)),
     set_priority: (t, c) => {
       const nice = Math.max(-20, Math.min(19, int(c, 2)));
       for (const p of prioritized(t, int(c, 0), int(c, 1))) {
-        if (t.proc.euid !== 0 && t.proc.euid !== p.euid && t.proc.ruid !== p.euid) fail(E.EPERM);
+        if (
+          t.proc.euid !== 0 &&
+          t.proc.euid !== p.euid &&
+          t.proc.ruid !== p.euid
+        )
+          fail(E.EPERM);
         if (nice < p.nice && t.proc.euid !== 0) fail(E.EACCES);
         p.nice = nice;
       }
@@ -241,7 +296,10 @@ export function processCalls(k: Kernel): void {
     },
     get_rlimit: (t, c) => {
       const l = limit(t.proc, int(c, 0));
-      t.writeBytes(ulong(c, 1), RLIMIT_STRUCT.encode({ rlim_cur: l.cur, rlim_max: l.max }));
+      t.writeBytes(
+        ulong(c, 1),
+        RLIMIT_STRUCT.encode({ rlim_cur: l.cur, rlim_max: l.max }),
+      );
       return 0;
     },
     set_rlimit: (t, c) => {
@@ -249,7 +307,8 @@ export function processCalls(k: Kernel): void {
       const res = int(c, 0);
       const b = t.readBytes(ulong(c, 1), RLIMIT_STRUCT.size);
       // (All ones: no limit.)
-      const value = (f: "rlim_cur" | "rlim_max"): number => (RLIMIT_STRUCT.get(b, f) > 1e18 ? Infinity : RLIMIT_STRUCT.get(b, f));
+      const value = (f: "rlim_cur" | "rlim_max"): number =>
+        RLIMIT_STRUCT.get(b, f) > 1e18 ? Infinity : RLIMIT_STRUCT.get(b, f);
       const l = { cur: value("rlim_cur"), max: value("rlim_max") };
       if (l.cur > l.max) fail(E.EINVAL);
       if (l.max > limit(p, res).max && p.euid !== 0) fail(E.EPERM);
@@ -260,8 +319,14 @@ export function processCalls(k: Kernel): void {
     get_rusage: (t, c) => {
       const p = t.proc;
       const who = int(c, 0);
-      if (who !== RUSAGE.RUSAGE_SELF && who !== RUSAGE.RUSAGE_CHILDREN) fail(E.EINVAL);
-      t.writeBytes(ulong(c, 1), who === RUSAGE.RUSAGE_CHILDREN ? rusage(p.childUtime, p.childStime, 0) : rusage(p.utime, p.stime, p.space.resident * PAGE));
+      if (who !== RUSAGE.RUSAGE_SELF && who !== RUSAGE.RUSAGE_CHILDREN)
+        fail(E.EINVAL);
+      t.writeBytes(
+        ulong(c, 1),
+        who === RUSAGE.RUSAGE_CHILDREN
+          ? rusage(p.childUtime, p.childStime, 0)
+          : rusage(p.utime, p.stime, p.space.resident * PAGE),
+      );
       return 0;
     },
     umask: (t, c) => {

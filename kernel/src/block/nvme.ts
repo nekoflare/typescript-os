@@ -147,8 +147,18 @@ export class NvmeError extends Error {
   /** It timed out and was aborted, so the controller is done with it: no reset needed. */
   readonly aborted: boolean;
 
-  constructor(o: { sct?: number; sc?: number; dnr?: boolean; timeout?: boolean; aborted?: boolean }, message?: string) {
-    const sct = o.sct ?? 0, sc = o.sc ?? 0;
+  constructor(
+    o: {
+      sct?: number;
+      sc?: number;
+      dnr?: boolean;
+      timeout?: boolean;
+      aborted?: boolean;
+    },
+    message?: string,
+  ) {
+    const sct = o.sct ?? 0,
+      sc = o.sc ?? 0;
     super(message ?? describeStatus(sct, sc));
     this.name = "NvmeError";
     this.sct = sct;
@@ -183,7 +193,14 @@ const MEDIA: Record<number, string> = {
 
 /** "unrecovered read error (2/81)", after the specification's names. */
 export function describeStatus(sct: number, sc: number): string {
-  const name = sct === SCT_GENERIC ? GENERIC[sc] : sct === SCT_MEDIA ? MEDIA[sc] : sct === SCT_COMMAND && sc === SC_WRITE_PROTECTED ? "namespace is write protected" : undefined;
+  const name =
+    sct === SCT_GENERIC
+      ? GENERIC[sc]
+      : sct === SCT_MEDIA
+        ? MEDIA[sc]
+        : sct === SCT_COMMAND && sc === SC_WRITE_PROTECTED
+          ? "namespace is write protected"
+          : undefined;
   return `${name ?? "status"} (${sct}/${sc.toString(16).padStart(2, "0")})`;
 }
 
@@ -211,7 +228,8 @@ function setPrp(c: Uint32Array, prp1: number, prp2: number): void {
   c[9] = Math.floor(prp2 / TWO_32);
 }
 
-const le32 = (b: Uint8Array, at: number): number => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
+const le32 = (b: Uint8Array, at: number): number =>
+  (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
 
 /** A submission queue and its completion queue: rings in memory, and where they are in them. */
 class QueuePair {
@@ -265,10 +283,19 @@ class QueuePair {
   }
 }
 
-type Pending = { resolve: (result: number) => void; reject: (e: Error) => void; aborted: boolean };
+type Pending = {
+  resolve: (result: number) => void;
+  reject: (e: Error) => void;
+  aborted: boolean;
+};
 
 /** What an I/O command moves its data through: a bounce buffer, its PRP list, metadata's buffer, and its command identifier. */
-type Slot = { cid: number; buf: DmaBuffer; list: DmaBuffer; meta: DmaBuffer | null };
+type Slot = {
+  cid: number;
+  buf: DmaBuffer;
+  list: DmaBuffer;
+  meta: DmaBuffer | null;
+};
 
 /** What Identify Namespace says of one, as far as this uses it. */
 type NamespaceInfo = {
@@ -286,7 +313,11 @@ type NamespaceInfo = {
 };
 
 const sameInfo = (a: NamespaceInfo, b: NamespaceInfo): boolean =>
-  a.sectors === b.sectors && a.sectorSize === b.sectorSize && a.readOnly === b.readOnly && a.ms === b.ms && a.pi === b.pi;
+  a.sectors === b.sectors &&
+  a.sectorSize === b.sectorSize &&
+  a.readOnly === b.readOnly &&
+  a.ms === b.ms &&
+  a.pi === b.pi;
 
 class Namespace {
   disk: Disk | null = null;
@@ -303,7 +334,8 @@ class Namespace {
   }
 
   attach(node: Device): void {
-    const c = this.ctl, ns = this.info;
+    const c = this.ctl,
+      ns = this.info;
     this.node = node;
     const disk = addDisk(
       node,
@@ -328,10 +360,15 @@ class Namespace {
     this.disk = disk;
     const features = [
       c.writeCache ? `write cache ${c.writeCacheOn ? "on" : "off"}` : "",
-      ns.ms ? `${ns.ms} bytes of metadata${ns.pi ? `, protection type ${ns.pi}` : ""}` : "",
+      ns.ms
+        ? `${ns.ms} bytes of metadata${ns.pi ? `, protection type ${ns.pi}` : ""}`
+        : "",
       ns.readOnly ? "write protected" : "",
     ].filter((x) => x);
-    diskLog(disk.name, `NVMe ${c.model}, ${formatSize(disk.size)} (${ns.sectors} sectors of ${ns.sectorSize} bytes)${features.length ? `, ${features.join(", ")}` : ""}, nvme${c.number}`);
+    diskLog(
+      disk.name,
+      `NVMe ${c.model}, ${formatSize(disk.size)} (${ns.sectors} sectors of ${ns.sectorSize} bytes)${features.length ? `, ${features.join(", ")}` : ""}, nvme${c.number}`,
+    );
   }
 
   /** Its disk goes (the controller stopped, or the namespace went). */
@@ -341,17 +378,37 @@ class Namespace {
   }
 
   status(): string {
-    return this.disk !== null ? `${this.disk.name}, ${formatSize(this.disk.size)}` : "identified";
+    return this.disk !== null
+      ? `${this.disk.name}, ${formatSize(this.disk.size)}`
+      : "identified";
   }
 
   private fail(e: unknown, lba: number): never {
-    throw new BlockError(this.disk !== null ? this.disk.name : this.name, faultOf(e), lba, e instanceof Error ? e.message : String(e));
+    throw new BlockError(
+      this.disk !== null ? this.disk.name : this.name,
+      faultOf(e),
+      lba,
+      e instanceof Error ? e.message : String(e),
+    );
   }
 
-  private async transfer(writing: boolean, lba: number, count: number, buf: Uint8Array): Promise<void> {
+  private async transfer(
+    writing: boolean,
+    lba: number,
+    count: number,
+    buf: Uint8Array,
+  ): Promise<void> {
     const bytes = count * this.info.sectorSize;
     try {
-      await this.ctl.retried(() => this.ctl.io(writing ? IO_WRITE : IO_READ, this.info, lba, count, buf.subarray(0, bytes)));
+      await this.ctl.retried(() =>
+        this.ctl.io(
+          writing ? IO_WRITE : IO_READ,
+          this.info,
+          lba,
+          count,
+          buf.subarray(0, bytes),
+        ),
+      );
     } catch (e) {
       this.fail(e, lba);
     }
@@ -454,7 +511,8 @@ class Nvme {
     if (this.shadowOn && index >= 2) {
       // The controller reads the shadow; the register is written only when
       // the new value passes its event index (as virtio's do).
-      const shadow = this.shadow!, ei = this.eventIndex!;
+      const shadow = this.shadow!,
+        ei = this.eventIndex!;
       const old = shadow.r32(at);
       shadow.w32(at, value);
       dmaBarrier();
@@ -470,15 +528,19 @@ class Nvme {
   }
 
   async start(): Promise<void> {
-    const capLo = this.r(CAP), capHi = this.r(CAP + 4);
-    if (capLo === 0xffffffff && capHi === 0xffffffff) throw new Error("the controller doesn't answer");
+    const capLo = this.r(CAP),
+      capHi = this.r(CAP + 4);
+    if (capLo === 0xffffffff && capHi === 0xffffffff)
+      throw new Error("the controller doesn't answer");
     const mqes = (capLo & 0xffff) + 1;
     this.readyMs = Math.max(500, ((capLo >>> 24) & 0xff) * 500);
     this.stride = 4 << (capHi & 0xf);
     const mpsMin = (capHi >>> 16) & 0xf;
-    if (mpsMin > 0) throw new Error(`its smallest memory page is ${4 << mpsMin} KiB`);
+    if (mpsMin > 0)
+      throw new Error(`its smallest memory page is ${4 << mpsMin} KiB`);
     // CAP.CSS bit 0: the NVM command set.
-    if (((capHi >>> 5) & 1) === 0) throw new Error("it doesn't have the NVM command set");
+    if (((capHi >>> 5) & 1) === 0)
+      throw new Error("it doesn't have the NVM command set");
     const vs = this.r(VS);
     this.version = `${vs >>> 16}.${(vs >>> 8) & 0xff}${vs & 0xff ? `.${vs & 0xff}` : ""}`;
     if (mqes < 2) throw new Error(`queues of ${mqes} entries`);
@@ -486,19 +548,27 @@ class Nvme {
     this.admin = new QueuePair(this, 0, Math.min(ADMIN_ENTRIES, mqes));
     this.ioq = new QueuePair(this, 1, Math.min(IO_ENTRIES, mqes));
     this.adminBuf = dmaPages(PAGE);
-    this.vectors = pciVectors(this.dev, "nvme", () => this.service(), { max: 1 });
+    this.vectors = pciVectors(this.dev, "nvme", () => this.service(), {
+      max: 1,
+    });
     await this.enable();
 
     // The controller: who it is, how much a command moves, its write cache, what it has.
     const id = await this.identify(CNS_CONTROLLER, 0);
-    const text = (from: number, to: number): string => String.fromCharCode(...id.subarray(from, to)).replace(/[\0 ]+$/, "").replace(/^ +/, "");
+    const text = (from: number, to: number): string =>
+      String.fromCharCode(...id.subarray(from, to))
+        .replace(/[\0 ]+$/, "")
+        .replace(/^ +/, "");
     this.serial = text(4, 24);
     this.model = text(24, 64);
     this.firmware = text(64, 72);
     const mdts = id[77];
     if (mdts !== 0) this.maxBytes = Math.min(MAX_BYTES, PAGE * 2 ** mdts);
     this.oaes = le32(id, 92);
-    this.shutdownMs = Math.min(60000, Math.max(5000, Math.ceil(le32(id, 88) / 1000)));
+    this.shutdownMs = Math.min(
+      60000,
+      Math.max(5000, Math.ceil(le32(id, 88) / 1000)),
+    );
     this.oacs = id[256] | (id[257] << 8);
     this.abortLimit = id[258] + 1;
     this.writeCache = (id[525] & 1) !== 0;
@@ -509,7 +579,8 @@ class Nvme {
     for (let cid = 0; cid < this.slotCount; cid++) {
       const buf = dmaPages(this.maxBytes);
       const list = dmaChunk(PAGE, PAGE);
-      for (let i = 1; i * PAGE < this.maxBytes; i++) list.w64((i - 1) * 8, buf.phys + i * PAGE);
+      for (let i = 1; i * PAGE < this.maxBytes; i++)
+        list.w64((i - 1) * 8, buf.phys + i * PAGE);
       this.slots.push({ cid, buf, list, meta: null });
     }
     this.free = [...this.slots];
@@ -525,7 +596,10 @@ class Nvme {
 
     // The namespaces: each active one, identified.
     for (const nsid of await this.activeNamespaces()) {
-      const info = this.parseNamespace(nsid, await this.identify(CNS_NAMESPACE, nsid));
+      const info = this.parseNamespace(
+        nsid,
+        await this.identify(CNS_NAMESPACE, nsid),
+      );
       if (info !== null) this.namespaces.push(new Namespace(this, info));
     }
     if (this.stopped) return;
@@ -540,7 +614,9 @@ class Nvme {
     // One submission and one completion queue (both counts 0-based); a controller that refuses still has queue 1.
     await this.setFeature(FEATURE_QUEUES, 0).catch(() => {});
     if (this.writeCache) {
-      const wce = await this.adminCommand(this.feature(ADMIN_GET_FEATURES, FEATURE_WRITE_CACHE, 0)).catch(() => 1);
+      const wce = await this.adminCommand(
+        this.feature(ADMIN_GET_FEATURES, FEATURE_WRITE_CACHE, 0),
+      ).catch(() => 1);
       this.writeCacheOn = (wce & 1) !== 0;
     }
     this.shadowOn = false;
@@ -566,7 +642,13 @@ class Nvme {
     await this.adminCommand(sq);
     // Events: every critical warning, and namespaces changing where it says them.
     const wanted = 0xff | (this.oaes & (1 << 8));
-    if (await this.setFeature(FEATURE_EVENTS, wanted).then(() => true, () => false)) this.requestEvent();
+    if (
+      await this.setFeature(FEATURE_EVENTS, wanted).then(
+        () => true,
+        () => false,
+      )
+    )
+      this.requestEvent();
   }
 
   private feature(opcode: number, fid: number, value: number): Uint32Array {
@@ -582,7 +664,10 @@ class Nvme {
 
   /** Adds namespace `ns`'s node and disk. */
   private attach(ns: Namespace): void {
-    if (ns.info.meta > 0) this.metaFor(ns.info.meta * Math.floor(this.maxBytes / ns.info.sectorSize));
+    if (ns.info.meta > 0)
+      this.metaFor(
+        ns.info.meta * Math.floor(this.maxBytes / ns.info.sectorSize),
+      );
     const node = new Device("nvme", ns.name, this.model || "NVMe namespace");
     node.ids = ["nvme-namespace"];
     ns.attach(addDevice(this.dev, node));
@@ -599,7 +684,8 @@ class Nvme {
 
   /** Every slot with a metadata buffer of at least `bytes`. */
   private metaFor(bytes: number): void {
-    for (const s of this.slots) if (s.meta === null || s.meta.size < bytes) s.meta = dmaPages(bytes);
+    for (const s of this.slots)
+      if (s.meta === null || s.meta.size < bytes) s.meta = dmaPages(bytes);
   }
 
   /** What a namespace is, or null (with why, printed) if it isn't one this drives. */
@@ -621,16 +707,29 @@ class Nvme {
     const pract = pi !== 0 && ms === 8;
     const meta = ms !== 0 && !pract && !extended ? ms : 0;
     const why =
-      lbads < 9 || lbads > 16 ? `sectors of 2^${lbads} bytes`
-      : !Number.isSafeInteger(sectors) ? `${sectors} sectors`
-      : ms !== 0 && !pract && extended ? `${ms} bytes of metadata in each sector (extended LBAs: not driven)`
-      : meta !== 0 && !separate ? `${ms} bytes of metadata, which it takes in no buffer of its own`
-      : null;
+      lbads < 9 || lbads > 16
+        ? `sectors of 2^${lbads} bytes`
+        : !Number.isSafeInteger(sectors)
+          ? `${sectors} sectors`
+          : ms !== 0 && !pract && extended
+            ? `${ms} bytes of metadata in each sector (extended LBAs: not driven)`
+            : meta !== 0 && !separate
+              ? `${ms} bytes of metadata, which it takes in no buffer of its own`
+              : null;
     if (why !== null) {
       print(`nvme${this.number}: namespace ${nsid}: ${why}`);
       return null;
     }
-    return { nsid, sectors, sectorSize: 1 << lbads, readOnly: (b[99] & 1) !== 0, ms, pi, pract, meta };
+    return {
+      nsid,
+      sectors,
+      sectorSize: 1 << lbads,
+      readOnly: (b[99] & 1) !== 0,
+      ms,
+      pi,
+      pract,
+      meta,
+    };
   }
 
   /** The active namespaces' IDs: the controller's list (1.1 and on), else 1 to NN. */
@@ -645,7 +744,12 @@ class Nvme {
       }
       return ids;
     } catch (e) {
-      if (!(e instanceof NvmeError) || e.sct !== SCT_GENERIC || e.sc !== SC_INVALID_FIELD) throw e;
+      if (
+        !(e instanceof NvmeError) ||
+        e.sct !== SCT_GENERIC ||
+        e.sc !== SC_INVALID_FIELD
+      )
+        throw e;
     }
     for (let i = 1; i <= Math.min(this.namespaceCount, 1024); i++) ids.push(i);
     return ids;
@@ -662,7 +766,10 @@ class Nvme {
         this.remove(ns);
       }
     for (const nsid of ids) {
-      const info = this.parseNamespace(nsid, await this.identify(CNS_NAMESPACE, nsid));
+      const info = this.parseNamespace(
+        nsid,
+        await this.identify(CNS_NAMESPACE, nsid),
+      );
       if (this.stopped) return;
       const old = this.namespaces.find((ns) => ns.info.nsid === nsid);
       if (old !== undefined) {
@@ -682,10 +789,14 @@ class Nvme {
     const cc = this.r(CC);
     if (cc & CC_EN) {
       // Clearing EN before RDY is set is undefined: it's waited for first.
-      await until(() => (this.r(CSTS) & (CSTS_RDY | CSTS_CFS)) !== 0, this.readyMs);
+      await until(
+        () => (this.r(CSTS) & (CSTS_RDY | CSTS_CFS)) !== 0,
+        this.readyMs,
+      );
       this.w(CC, cc & ~CC_EN);
     }
-    if (!(await until(() => (this.r(CSTS) & CSTS_RDY) === 0, this.readyMs))) throw new Error("the controller didn't stop");
+    if (!(await until(() => (this.r(CSTS) & CSTS_RDY) === 0, this.readyMs)))
+      throw new Error("the controller didn't stop");
     const admin = this.admin!;
     admin.clear();
     this.w(AQA, ((admin.entries - 1) << 16) | (admin.entries - 1));
@@ -693,8 +804,19 @@ class Nvme {
     this.w64(ACQ, admin.cq.phys);
     // The NVM command set, 4 KiB pages, round robin.
     this.w(CC, CC_EN | CC_IOSQES | CC_IOCQES);
-    if (!(await until(() => (this.r(CSTS) & (CSTS_RDY | CSTS_CFS)) !== 0, this.readyMs))) throw new Error("the controller didn't become ready");
-    if (this.r(CSTS) & CSTS_CFS) throw new Error(this.present() ? "the controller failed (CSTS.CFS)" : "the controller is gone");
+    if (
+      !(await until(
+        () => (this.r(CSTS) & (CSTS_RDY | CSTS_CFS)) !== 0,
+        this.readyMs,
+      ))
+    )
+      throw new Error("the controller didn't become ready");
+    if (this.r(CSTS) & CSTS_CFS)
+      throw new Error(
+        this.present()
+          ? "the controller failed (CSTS.CFS)"
+          : "the controller is gone",
+      );
   }
 
   /** Identify, its 4 KiB copied out of the admin buffer. */
@@ -705,7 +827,11 @@ class Nvme {
   }
 
   /** Get Log Page: `bytes` of log `lid`. */
-  private log(lid: number, bytes: number, nsid = ALL_NAMESPACES): Promise<Uint8Array> {
+  private log(
+    lid: number,
+    bytes: number,
+    nsid = ALL_NAMESPACES,
+  ): Promise<Uint8Array> {
     const c = command(ADMIN_GET_LOG, nsid);
     const numd = bytes / 4 - 1;
     c[10] = lid | ((numd & 0xffff) << 16);
@@ -730,7 +856,9 @@ class Nvme {
   }
 
   private adminCommand(c: Uint32Array): Promise<number> {
-    return this.adminExclusive(() => this.run(this.admin!, this.adminCid(), c, ADMIN_MS));
+    return this.adminExclusive(() =>
+      this.run(this.admin!, this.adminCid(), c, ADMIN_MS),
+    );
   }
 
   /** Admin commands one at a time (they share a buffer). */
@@ -749,13 +877,22 @@ class Nvme {
    * waits for an event) is aborted, where it's an I/O command and the
    * controller can; a timeout otherwise.
    */
-  private async run(q: QueuePair, cid: number, c: Uint32Array, ms: number): Promise<number> {
-    if (this.off) throw new NvmeError({ dnr: true }, "the controller is shut down");
+  private async run(
+    q: QueuePair,
+    cid: number,
+    c: Uint32Array,
+    ms: number,
+  ): Promise<number> {
+    if (this.off)
+      throw new NvmeError({ dnr: true }, "the controller is shut down");
     const key = q.id * 65536 + cid;
     c[0] = (c[0] & 0xffff) | (cid << 16);
-    const done = new Promise<number>((resolve, reject) => this.pending.set(key, { resolve, reject, aborted: false }));
+    const done = new Promise<number>((resolve, reject) =>
+      this.pending.set(key, { resolve, reject, aborted: false }),
+    );
     const watchdog = ms === Infinity ? null : timer(ms);
-    if (watchdog !== null) void watchdog.done.then(() => this.late(q, cid, c[0] & 0xff));
+    if (watchdog !== null)
+      void watchdog.done.then(() => this.late(q, cid, c[0] & 0xff));
     q.submit(c);
     try {
       return await done;
@@ -777,8 +914,14 @@ class Nvme {
         const c = command(ADMIN_ABORT);
         c[10] = (cid << 16) | q.id;
         // DW0 bit 0 set: it wasn't aborted.
-        const result = await this.run(this.admin!, this.adminCid(), c, ABORT_MS);
-        if ((result & 1) === 0) await until(() => !this.pending.has(key), ABORT_MS);
+        const result = await this.run(
+          this.admin!,
+          this.adminCid(),
+          c,
+          ABORT_MS,
+        );
+        if ((result & 1) === 0)
+          await until(() => !this.pending.has(key), ABORT_MS);
       } catch {
         // The abort failed too: the reset will see to it.
       } finally {
@@ -788,7 +931,12 @@ class Nvme {
       if (p === undefined) return;
     }
     this.pending.delete(key);
-    p.reject(new NvmeError({ timeout: true }, `command ${opcode.toString(16).padStart(2, "0")} (queue ${q.id}) timed out`));
+    p.reject(
+      new NvmeError(
+        { timeout: true },
+        `command ${opcode.toString(16).padStart(2, "0")} (queue ${q.id}) timed out`,
+      ),
+    );
   }
 
   /** The interrupt: every queue's new completions. */
@@ -800,10 +948,17 @@ class Nvme {
         const p = this.pending.get(key);
         if (p === undefined) return;
         this.pending.delete(key);
-        const sc = status & 0xff, sct = (status >>> 8) & 7, dnr = (status & 0x4000) !== 0;
+        const sc = status & 0xff,
+          sct = (status >>> 8) & 7,
+          dnr = (status & 0x4000) !== 0;
         if (sc === 0 && sct === 0) p.resolve(result);
         else if (p.aborted && sct === SCT_GENERIC && sc === SC_ABORTED)
-          p.reject(new NvmeError({ sct, sc, timeout: true, aborted: true }, `the command timed out, and was aborted`));
+          p.reject(
+            new NvmeError(
+              { sct, sc, timeout: true, aborted: true },
+              `the command timed out, and was aborted`,
+            ),
+          );
         else p.reject(new NvmeError({ sct, sc, dnr }));
       });
   }
@@ -813,9 +968,20 @@ class Nvme {
   /** An Asynchronous Event Request, waiting for the next event; another is put in when it comes. */
   private requestEvent(): void {
     if (this.off) return;
-    this.run(this.admin!, this.adminCid(), command(ADMIN_EVENT_REQUEST), Infinity).then(
+    this.run(
+      this.admin!,
+      this.adminCid(),
+      command(ADMIN_EVENT_REQUEST),
+      Infinity,
+    ).then(
       (dw0) => {
-        this.events = this.events.then(() => this.event(dw0)).catch((e: unknown) => print(`nvme${this.number}: an event: ${e instanceof Error ? e.message : String(e)}`));
+        this.events = this.events
+          .then(() => this.event(dw0))
+          .catch((e: unknown) =>
+            print(
+              `nvme${this.number}: an event: ${e instanceof Error ? e.message : String(e)}`,
+            ),
+          );
         this.requestEvent();
       },
       // A reset or stop took it back (a reset puts in another), or the controller refused it.
@@ -826,7 +992,9 @@ class Nvme {
   /** An event: its log is read (which lets the controller report the next of its kind), and what it says done. */
   private async event(dw0: number): Promise<void> {
     if (this.stopped) return;
-    const type = dw0 & 7, info = (dw0 >>> 8) & 0xff, lid = (dw0 >>> 16) & 0xff;
+    const type = dw0 & 7,
+      info = (dw0 >>> 8) & 0xff,
+      lid = (dw0 >>> 16) & 0xff;
     if (type === EVENT_HEALTH) return void (await this.health());
     if (type === EVENT_NOTICE && info === NOTICE_NAMESPACES) {
       await this.log(LOG_CHANGED_NAMESPACES, PAGE);
@@ -835,7 +1003,9 @@ class Nvme {
     if (type === EVENT_ERROR) {
       const e = await this.log(LOG_ERRORS, 64);
       const status = (e[12] | (e[13] << 8)) >>> 1;
-      print(`nvme${this.number}: an error was reported (${info}): ${describeStatus((status >>> 8) & 7, status & 0xff)}`);
+      print(
+        `nvme${this.number}: an error was reported (${info}): ${describeStatus((status >>> 8) & 7, status & 0xff)}`,
+      );
       return;
     }
     print(`nvme${this.number}: an event of type ${type} (${info}), log ${lid}`);
@@ -849,7 +1019,9 @@ class Nvme {
     if (warning === 0) return;
     const said = WARNINGS.filter((_, i) => warning & (1 << i));
     const kelvin = h[1] | (h[2] << 8);
-    print(`nvme${this.number}: ${said.join("; ")} (${kelvin - 273} °C, ${h[3]}% spare, ${h[5]}% used)`);
+    print(
+      `nvme${this.number}: ${said.join("; ")} (${kelvin - 273} °C, ${h[3]}% spare, ${h[5]}% used)`,
+    );
   }
 
   // ---------------------------------------------------------------- I/O
@@ -864,7 +1036,8 @@ class Nvme {
         // What timed out may still be under way: the controller is reset so nothing writes into a slot given back.
         if (e.timeout && !e.aborted) await this.reset().catch(() => {});
         const notReady = e.sct === SCT_GENERIC && e.sc === SC_NOT_READY;
-        if ((e.dnr && !notReady) || attempt === RETRIES || this.stopped) throw e;
+        if ((e.dnr && !notReady) || attempt === RETRIES || this.stopped)
+          throw e;
         if (notReady) await sleep(100);
       }
     }
@@ -897,7 +1070,9 @@ class Nvme {
   private takeSlot(): Promise<Slot> | Slot {
     const s = this.free.pop();
     if (s !== undefined) return s;
-    return new Promise<void>((resolve) => this.waiting.push(resolve)).then(() => this.takeSlot());
+    return new Promise<void>((resolve) => this.waiting.push(resolve)).then(() =>
+      this.takeSlot(),
+    );
   }
 
   private giveSlot(s: Slot): void {
@@ -907,15 +1082,30 @@ class Nvme {
   }
 
   /** Reads or writes `count` sectors at `lba` of namespace `ns` through a slot. */
-  async io(opcode: number, ns: NamespaceInfo, lba: number, count: number, data: Uint8Array): Promise<void> {
+  async io(
+    opcode: number,
+    ns: NamespaceInfo,
+    lba: number,
+    count: number,
+    data: Uint8Array,
+  ): Promise<void> {
     while (this.resetting !== null) await this.resetting.catch(() => {});
     const slot = await this.takeSlot();
     try {
       const bytes = data.length;
-      if (bytes > this.maxBytes) throw new NvmeError({ dnr: true }, `a transfer of ${bytes} bytes`);
+      if (bytes > this.maxBytes)
+        throw new NvmeError({ dnr: true }, `a transfer of ${bytes} bytes`);
       if (opcode === IO_WRITE) slot.buf.u8.set(data);
       const c = command(opcode, ns.nsid);
-      setPrp(c, slot.buf.phys, bytes <= PAGE ? 0 : bytes <= 2 * PAGE ? slot.buf.phys + PAGE : slot.list.phys);
+      setPrp(
+        c,
+        slot.buf.phys,
+        bytes <= PAGE
+          ? 0
+          : bytes <= 2 * PAGE
+            ? slot.buf.phys + PAGE
+            : slot.list.phys,
+      );
       if (ns.meta > 0) {
         // Metadata of its own: zeroes written, what's read ignored.
         const meta = slot.meta!;
@@ -953,7 +1143,13 @@ class Nvme {
     if (this.off || !this.namespaces.every((ns) => ns.stopped)) return;
     this.takeBack("the controller was shut down");
     this.w(CC, (this.r(CC) & ~CC_SHN) | CC_SHN_NORMAL);
-    if (!(await until(() => (this.r(CSTS) & CSTS_SHST) === CSTS_SHST_DONE, this.shutdownMs))) print(`nvme${this.number}: the controller didn't finish shutting down`);
+    if (
+      !(await until(
+        () => (this.r(CSTS) & CSTS_SHST) === CSTS_SHST_DONE,
+        this.shutdownMs,
+      ))
+    )
+      print(`nvme${this.number}: the controller didn't finish shutting down`);
   }
 
   /** No more commands: what's waiting (an event request) fails. */
@@ -972,14 +1168,18 @@ class Nvme {
     const wasOff = this.off;
     this.takeBack("the controller was stopped");
     // Told it's going (not waited for), as it may lose power.
-    if (!wasOff && this.admin !== null && this.present()) this.w(CC, (this.r(CC) & ~CC_SHN) | CC_SHN_NORMAL);
+    if (!wasOff && this.admin !== null && this.present())
+      this.w(CC, (this.r(CC) & ~CC_SHN) | CC_SHN_NORMAL);
   }
 
   status(): string {
     if (this.problem !== null) return this.problem;
     if (!this.started) return this.stopped ? "stopped" : "starting";
     const n = this.namespaces.length;
-    const irq = this.vectors !== null ? `, ${describeVectors(this.dev, this.vectors)}` : "";
+    const irq =
+      this.vectors !== null
+        ? `, ${describeVectors(this.dev, this.vectors)}`
+        : "";
     return `NVMe ${this.version}, nvme${this.number}, ${n} namespace${n === 1 ? "" : "s"}, ${this.slotCount} commands at once${this.shadowOn ? ", shadow doorbells" : ""}${irq}`;
   }
 }

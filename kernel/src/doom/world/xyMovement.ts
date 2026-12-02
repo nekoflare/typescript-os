@@ -13,19 +13,27 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT, fixedMul } from "@/doom/core/fixed";
 
-import type { DoomRandom } from '@/doom/core/rng';
+import type { DoomRandom } from "@/doom/core/rng";
 
-import type { MapData } from '@/doom/map/mapSetup';
+import type { MapData } from "@/doom/map/mapSetup";
 
-import type { BlockThingsGrid } from './checkPosition';
-import type { Mobj } from './mobj';
-import { MF_CORPSE, MF_MISSILE, MF_SKULLFLY, MOBJINFO, STATES, StateNum, setMobjState } from './mobj';
-import type { ThinkerList } from './thinkers';
-import type { TryMoveCallbacks } from './tryMove';
-import { tryMove } from './tryMove';
+import type { BlockThingsGrid } from "./checkPosition";
+import type { Mobj } from "./mobj";
+import {
+  MF_CORPSE,
+  MF_MISSILE,
+  MF_SKULLFLY,
+  MOBJINFO,
+  STATES,
+  StateNum,
+  setMobjState,
+} from "./mobj";
+import type { ThinkerList } from "./thinkers";
+import type { TryMoveCallbacks } from "./tryMove";
+import { tryMove } from "./tryMove";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -74,7 +82,11 @@ export interface XYMovementCallbacks extends TryMoveCallbacks {
  * @param rng - The game's RNG instance.
  * @param thinkerList - The active thinker list (for state transitions).
  */
-export function explodeMissile(mobj: Mobj, rng: DoomRandom, thinkerList: ThinkerList): void {
+export function explodeMissile(
+  mobj: Mobj,
+  rng: DoomRandom,
+  thinkerList: ThinkerList,
+): void {
   mobj.momx = 0;
   mobj.momy = 0;
   mobj.momz = 0;
@@ -131,7 +143,15 @@ export function explodeMissile(mobj: Mobj, rng: DoomRandom, thinkerList: Thinker
  *   sky-removal hack in P_XYMovement.
  * @param callbacks - Optional movement/position/special callbacks.
  */
-export function xyMovement(mobj: Mobj, mapData: MapData, blocklinks: BlockThingsGrid, thinkerList: ThinkerList, rng: DoomRandom, skyFlatName = '', callbacks: XYMovementCallbacks = {}): void {
+export function xyMovement(
+  mobj: Mobj,
+  mapData: MapData,
+  blocklinks: BlockThingsGrid,
+  thinkerList: ThinkerList,
+  rng: DoomRandom,
+  skyFlatName = "",
+  callbacks: XYMovementCallbacks = {},
+): void {
   // Early return on zero momentum.
   if (mobj.momx === 0 && mobj.momy === 0) {
     if ((mobj.flags & MF_SKULLFLY) !== 0) {
@@ -143,7 +163,11 @@ export function xyMovement(mobj: Mobj, mapData: MapData, blocklinks: BlockThings
       // Vanilla uses `mo->info->spawnstate` (pointer-follow) rather than
       // a mobjinfo[type] lookup; honour the mobj's own info binding so
       // DEHACKED patches that rebind info can't drift.
-      setMobjState(mobj, (mobj.info ?? MOBJINFO[mobj.type]!).spawnstate, thinkerList);
+      setMobjState(
+        mobj,
+        (mobj.info ?? MOBJINFO[mobj.type]!).spawnstate,
+        thinkerList,
+      );
     }
     return;
   }
@@ -181,7 +205,14 @@ export function xyMovement(mobj: Mobj, mapData: MapData, blocklinks: BlockThings
       ymove = 0;
     }
 
-    const moveResult = tryMove(mobj, ptryx, ptryy, mapData, blocklinks, callbacks);
+    const moveResult = tryMove(
+      mobj,
+      ptryx,
+      ptryy,
+      mapData,
+      blocklinks,
+      callbacks,
+    );
 
     if (!moveResult.moved) {
       // Blocked move.
@@ -196,9 +227,17 @@ export function xyMovement(mobj: Mobj, mapData: MapData, blocklinks: BlockThings
       } else if ((mobj.flags & MF_MISSILE) !== 0) {
         // Missile hit something — vanilla `ceilingline->backsector->ceilingpic == skyflatnum` hack.
         const checkResult = moveResult.checkResult;
-        if (checkResult !== null && checkResult.ceilingline >= 0 && skyFlatName !== '') {
-          const backsectorIndex = mapData.lineSectors[checkResult.ceilingline]!.backsector;
-          if (backsectorIndex >= 0 && mapData.sectors[backsectorIndex]!.ceilingpic === skyFlatName) {
+        if (
+          checkResult !== null &&
+          checkResult.ceilingline >= 0 &&
+          skyFlatName !== ""
+        ) {
+          const backsectorIndex =
+            mapData.lineSectors[checkResult.ceilingline]!.backsector;
+          if (
+            backsectorIndex >= 0 &&
+            mapData.sectors[backsectorIndex]!.ceilingpic === skyFlatName
+          ) {
             thinkerList.remove(mobj);
             return;
           }
@@ -237,15 +276,29 @@ export function xyMovement(mobj: Mobj, mapData: MapData, blocklinks: BlockThings
   // Corpse sliding exemption: if on a step with meaningful momentum,
   // skip friction so the corpse slides off.
   if ((mobj.flags & MF_CORPSE) !== 0) {
-    if (mobj.momx > FRACUNIT >> 2 || mobj.momx < -(FRACUNIT >> 2) || mobj.momy > FRACUNIT >> 2 || mobj.momy < -(FRACUNIT >> 2)) {
-      if (mobj.subsector !== null && mobj.floorz !== mobj.subsector.sector.floorheight) {
+    if (
+      mobj.momx > FRACUNIT >> 2 ||
+      mobj.momx < -(FRACUNIT >> 2) ||
+      mobj.momy > FRACUNIT >> 2 ||
+      mobj.momy < -(FRACUNIT >> 2)
+    ) {
+      if (
+        mobj.subsector !== null &&
+        mobj.floorz !== mobj.subsector.sector.floorheight
+      ) {
         return;
       }
     }
   }
 
   // Stop or apply friction.
-  if (mobj.momx > -STOPSPEED && mobj.momx < STOPSPEED && mobj.momy > -STOPSPEED && mobj.momy < STOPSPEED && (mobj.player === null || isPlayerIdle(mobj))) {
+  if (
+    mobj.momx > -STOPSPEED &&
+    mobj.momx < STOPSPEED &&
+    mobj.momy > -STOPSPEED &&
+    mobj.momy < STOPSPEED &&
+    (mobj.player === null || isPlayerIdle(mobj))
+  ) {
     // Stop moving. If a player is in a running frame, go to standing.
     if (mobj.player !== null && isPlayerRunState(mobj.state)) {
       setMobjState(mobj, StateNum.PLAY, thinkerList);
@@ -260,14 +313,19 @@ export function xyMovement(mobj: Mobj, mapData: MapData, blocklinks: BlockThings
 
 // ── Internal helpers ─────────────────────────────────────────────────
 
-const PLAY_RUN_STATES: ReadonlySet<unknown> = new Set([STATES[StateNum.PLAY_RUN1], STATES[StateNum.PLAY_RUN1 + 1], STATES[StateNum.PLAY_RUN1 + 2], STATES[StateNum.PLAY_RUN1 + 3]]);
+const PLAY_RUN_STATES: ReadonlySet<unknown> = new Set([
+  STATES[StateNum.PLAY_RUN1],
+  STATES[StateNum.PLAY_RUN1 + 1],
+  STATES[StateNum.PLAY_RUN1 + 2],
+  STATES[StateNum.PLAY_RUN1 + 3],
+]);
 
 /**
  * Returns true when the mobj is in one of the four S_PLAY_RUN1..+3 frames.
  * Matches the C idiom `(unsigned)((state - states) - S_PLAY_RUN1) < 4`
  * without the O(numstates) scan.
  */
-function isPlayerRunState(state: Mobj['state']): boolean {
+function isPlayerRunState(state: Mobj["state"]): boolean {
   return state !== null && PLAY_RUN_STATES.has(state);
 }
 
@@ -285,7 +343,9 @@ function isPlayerIdle(mobj: Mobj): boolean {
   } | null;
   if (player === null) return true;
   if (player.cmd === undefined) return true;
-  return (player.cmd.forwardmove ?? 0) === 0 && (player.cmd.sidemove ?? 0) === 0;
+  return (
+    (player.cmd.forwardmove ?? 0) === 0 && (player.cmd.sidemove ?? 0) === 0
+  );
 }
 
 /** d_player.h `CF_NOMOMENTUM` — debug flag that forces momx/momy to 0 post-move. */
@@ -302,6 +362,6 @@ function hasNoMomentumCheat(mobj: Mobj): boolean {
   const player = mobj.player as { cheats?: number } | null;
   if (player === null) return false;
   const cheats = player.cheats;
-  if (typeof cheats !== 'number') return false;
+  if (typeof cheats !== "number") return false;
   return (cheats & CF_NOMOMENTUM) !== 0;
 }

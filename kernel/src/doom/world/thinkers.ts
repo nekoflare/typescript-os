@@ -21,7 +21,7 @@
  * Sentinel value marking a thinker for deferred removal.
  * Matches Chocolate Doom's `(actionf_v)(-1)` cast in P_RemoveThinker.
  */
-export const REMOVED: unique symbol = Symbol('REMOVED');
+export const REMOVED: unique symbol = Symbol("REMOVED");
 
 /** Think function called once per tic for each active thinker. */
 export type ThinkFunction = (thinker: ThinkerNode) => void;

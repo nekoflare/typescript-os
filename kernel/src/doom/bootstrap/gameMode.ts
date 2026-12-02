@@ -13,33 +13,76 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 /**
  * Game mode determines episode/map structure and content restrictions.
  * Matches Chocolate Doom 2.2.1 GameMode_t.
  */
-export type GameMode = 'commercial' | 'indetermined' | 'registered' | 'retail' | 'shareware';
+export type GameMode =
+  "commercial" | "indetermined" | "registered" | "retail" | "shareware";
 
 /**
  * Game mission identifies the specific IWAD or campaign.
  * Matches Chocolate Doom 2.2.1 GameMission_t.
  */
-export type GameMission = 'doom' | 'doom2' | 'none' | 'pack_chex' | 'pack_hacx' | 'pack_plut' | 'pack_tnt';
+export type GameMission =
+  | "doom"
+  | "doom2"
+  | "none"
+  | "pack_chex"
+  | "pack_hacx"
+  | "pack_plut"
+  | "pack_tnt";
 
 /**
  * Game version determines which engine behavior quirks to emulate.
  * Matches Chocolate Doom 2.2.1 GameVersion_t.
  */
-export type GameVersion = 'exe_chex' | 'exe_doom_1_2' | 'exe_doom_1_666' | 'exe_doom_1_7' | 'exe_doom_1_8' | 'exe_doom_1_9' | 'exe_final' | 'exe_final2' | 'exe_hacx' | 'exe_ultimate';
+export type GameVersion =
+  | "exe_chex"
+  | "exe_doom_1_2"
+  | "exe_doom_1_666"
+  | "exe_doom_1_7"
+  | "exe_doom_1_8"
+  | "exe_doom_1_9"
+  | "exe_final"
+  | "exe_final2"
+  | "exe_hacx"
+  | "exe_ultimate";
 
 /** All valid game modes in ASCIIbetical order. */
-export const GAME_MODES: readonly GameMode[] = freeze(['commercial', 'indetermined', 'registered', 'retail', 'shareware']);
+export const GAME_MODES: readonly GameMode[] = freeze([
+  "commercial",
+  "indetermined",
+  "registered",
+  "retail",
+  "shareware",
+]);
 
 /** All valid game missions in ASCIIbetical order. */
-export const GAME_MISSIONS: readonly GameMission[] = freeze(['doom', 'doom2', 'none', 'pack_chex', 'pack_hacx', 'pack_plut', 'pack_tnt']);
+export const GAME_MISSIONS: readonly GameMission[] = freeze([
+  "doom",
+  "doom2",
+  "none",
+  "pack_chex",
+  "pack_hacx",
+  "pack_plut",
+  "pack_tnt",
+]);
 
 /** All valid game versions in ASCIIbetical order. */
-export const GAME_VERSIONS: readonly GameVersion[] = freeze(['exe_chex', 'exe_doom_1_2', 'exe_doom_1_666', 'exe_doom_1_7', 'exe_doom_1_8', 'exe_doom_1_9', 'exe_final', 'exe_final2', 'exe_hacx', 'exe_ultimate']);
+export const GAME_VERSIONS: readonly GameVersion[] = freeze([
+  "exe_chex",
+  "exe_doom_1_2",
+  "exe_doom_1_666",
+  "exe_doom_1_7",
+  "exe_doom_1_8",
+  "exe_doom_1_9",
+  "exe_final",
+  "exe_final2",
+  "exe_hacx",
+  "exe_ultimate",
+]);
 
 /** Maximum selectable episode number per game mode. */
 export const EPISODE_COUNTS: Readonly<Record<GameMode, number>> = freeze({
@@ -72,20 +115,24 @@ export interface GameIdentification {
  * Entries are in ASCIIbetical key order.
  */
 const IWAD_MISSION_MAP: ReadonlyMap<string, GameMission> = new Map([
-  ['chex.wad', 'pack_chex'],
-  ['doom.wad', 'doom'],
-  ['doom1.wad', 'doom'],
-  ['doom2.wad', 'doom2'],
-  ['freedm.wad', 'doom2'],
-  ['freedoom1.wad', 'doom'],
-  ['freedoom2.wad', 'doom2'],
-  ['hacx.wad', 'pack_hacx'],
-  ['plutonia.wad', 'pack_plut'],
-  ['tnt.wad', 'pack_tnt'],
+  ["chex.wad", "pack_chex"],
+  ["doom.wad", "doom"],
+  ["doom1.wad", "doom"],
+  ["doom2.wad", "doom2"],
+  ["freedm.wad", "doom2"],
+  ["freedoom1.wad", "doom"],
+  ["freedoom2.wad", "doom2"],
+  ["hacx.wad", "pack_hacx"],
+  ["plutonia.wad", "pack_plut"],
+  ["tnt.wad", "pack_tnt"],
 ]);
 
 function hasOrderedLumpAccess(lumps: LumpChecker): lumps is OrderedLumpChecker {
-  return 'getAllIndicesForName' in lumps && typeof (lumps as { getAllIndicesForName?: unknown }).getAllIndicesForName === 'function';
+  return (
+    "getAllIndicesForName" in lumps &&
+    typeof (lumps as { getAllIndicesForName?: unknown })
+      .getAllIndicesForName === "function"
+  );
 }
 
 /**
@@ -99,7 +146,7 @@ function hasOrderedLumpAccess(lumps: LumpChecker): lumps is OrderedLumpChecker {
 export function identifyMission(iwadFilename: string): GameMission {
   const segments = iwadFilename.split(/[/\\]/);
   const basename = segments[segments.length - 1]!.toLowerCase();
-  return IWAD_MISSION_MAP.get(basename) ?? 'none';
+  return IWAD_MISSION_MAP.get(basename) ?? "none";
 }
 
 /**
@@ -114,42 +161,47 @@ export function identifyMission(iwadFilename: string): GameMission {
  * @param mission - Game mission from {@link identifyMission}.
  * @param lumps   - Lump presence checker (e.g. a LumpLookup).
  */
-export function identifyMode(mission: GameMission, lumps: LumpChecker): GameMode {
+export function identifyMode(
+  mission: GameMission,
+  lumps: LumpChecker,
+): GameMode {
   switch (mission) {
-    case 'doom':
-      if (lumps.hasLump('E4M1')) return 'retail';
-      if (lumps.hasLump('E3M1')) return 'registered';
-      return 'shareware';
-    case 'doom2':
-    case 'pack_hacx':
-    case 'pack_plut':
-    case 'pack_tnt':
-      return 'commercial';
-    case 'pack_chex':
-      return 'retail';
-    case 'none':
+    case "doom":
+      if (lumps.hasLump("E4M1")) return "retail";
+      if (lumps.hasLump("E3M1")) return "registered";
+      return "shareware";
+    case "doom2":
+    case "pack_hacx":
+    case "pack_plut":
+    case "pack_tnt":
+      return "commercial";
+    case "pack_chex":
+      return "retail";
+    case "none":
       if (hasOrderedLumpAccess(lumps)) {
-        const firstEpisodeMapIndex = lumps.getAllIndicesForName('E1M1')[0] ?? Infinity;
-        const firstMap01Index = lumps.getAllIndicesForName('MAP01')[0] ?? Infinity;
+        const firstEpisodeMapIndex =
+          lumps.getAllIndicesForName("E1M1")[0] ?? Infinity;
+        const firstMap01Index =
+          lumps.getAllIndicesForName("MAP01")[0] ?? Infinity;
 
         if (firstMap01Index < firstEpisodeMapIndex) {
-          return 'commercial';
+          return "commercial";
         }
 
         if (firstEpisodeMapIndex < firstMap01Index) {
-          if (lumps.hasLump('E4M1')) return 'retail';
-          if (lumps.hasLump('E3M1')) return 'registered';
-          return 'shareware';
+          if (lumps.hasLump("E4M1")) return "retail";
+          if (lumps.hasLump("E3M1")) return "registered";
+          return "shareware";
         }
       }
 
-      if (lumps.hasLump('MAP01')) return 'commercial';
-      if (lumps.hasLump('E1M1')) {
-        if (lumps.hasLump('E4M1')) return 'retail';
-        if (lumps.hasLump('E3M1')) return 'registered';
-        return 'shareware';
+      if (lumps.hasLump("MAP01")) return "commercial";
+      if (lumps.hasLump("E1M1")) {
+        if (lumps.hasLump("E4M1")) return "retail";
+        if (lumps.hasLump("E3M1")) return "registered";
+        return "shareware";
       }
-      return 'indetermined';
+      return "indetermined";
   }
 }
 
@@ -162,30 +214,33 @@ export function identifyMode(mission: GameMission, lumps: LumpChecker): GameMode
  * @param mode    - Identified game mode.
  * @param mission - Identified game mission.
  */
-export function getGameDescription(mode: GameMode, mission: GameMission): string {
+export function getGameDescription(
+  mode: GameMode,
+  mission: GameMission,
+): string {
   switch (mode) {
-    case 'commercial':
+    case "commercial":
       switch (mission) {
-        case 'doom2':
-          return 'DOOM 2: Hell on Earth';
-        case 'pack_hacx':
+        case "doom2":
+          return "DOOM 2: Hell on Earth";
+        case "pack_hacx":
           return "HACX - Twitch 'n Kill";
-        case 'pack_plut':
-          return 'DOOM 2: Plutonia Experiment';
-        case 'pack_tnt':
-          return 'DOOM 2: TNT - Evilution';
+        case "pack_plut":
+          return "DOOM 2: Plutonia Experiment";
+        case "pack_tnt":
+          return "DOOM 2: TNT - Evilution";
         default:
-          return 'DOOM 2: Hell on Earth';
+          return "DOOM 2: Hell on Earth";
       }
-    case 'indetermined':
-      return 'Unknown game';
-    case 'registered':
-      return 'DOOM Registered';
-    case 'retail':
-      if (mission === 'pack_chex') return 'Chex Quest';
-      return 'The Ultimate DOOM';
-    case 'shareware':
-      return 'DOOM Shareware';
+    case "indetermined":
+      return "Unknown game";
+    case "registered":
+      return "DOOM Registered";
+    case "retail":
+      if (mission === "pack_chex") return "Chex Quest";
+      return "The Ultimate DOOM";
+    case "shareware":
+      return "DOOM Shareware";
   }
 }
 
@@ -209,12 +264,15 @@ export function getEpisodeCount(mode: GameMode): number {
  * @param iwadFilename - IWAD filename or full path.
  * @param lumps        - Lump presence checker.
  */
-export function identifyGame(iwadFilename: string, lumps: LumpChecker): GameIdentification {
+export function identifyGame(
+  iwadFilename: string,
+  lumps: LumpChecker,
+): GameIdentification {
   let gameMission = identifyMission(iwadFilename);
   const gameMode = identifyMode(gameMission, lumps);
 
-  if (gameMission === 'none' && gameMode !== 'indetermined') {
-    gameMission = gameMode === 'commercial' ? 'doom2' : 'doom';
+  if (gameMission === "none" && gameMode !== "indetermined") {
+    gameMission = gameMode === "commercial" ? "doom2" : "doom";
   }
 
   return freeze({

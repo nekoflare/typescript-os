@@ -22,13 +22,33 @@ export type WindowState = {
 };
 
 export type FromWayland =
-  | { type: "wl-open"; root: number; appId: string; icon: Image | null; window: WindowState }
+  | {
+      type: "wl-open";
+      root: number;
+      appId: string;
+      icon: Image | null;
+      window: WindowState;
+    }
   | { type: "wl-state"; root: number; window: WindowState }
   | { type: "wl-icon"; root: number; icon: Image | null }
   | { type: "wl-closed"; root: number }
   | { type: "wl-app"; root: number; m: FromApp }
   /** The client wants something done to a window. Edges: 1 top, 2 bottom, 4 left, 8 right. */
-  | { type: "wl-do"; root: number; win: number; what: "move" | "resize" | "minimize" | "maximize" | "unmaximize" | "fullscreen" | "unfullscreen" | "activate"; edges: number }
+  | {
+      type: "wl-do";
+      root: number;
+      win: number;
+      what:
+        | "move"
+        | "resize"
+        | "minimize"
+        | "maximize"
+        | "unmaximize"
+        | "fullscreen"
+        | "unfullscreen"
+        | "activate";
+      edges: number;
+    }
   /** The pointer over a window is one of cursor-shape-v1's shapes. */
   | { type: "wl-shape"; root: number; win: number; shape: number }
   | { type: "wl-bell" }
@@ -40,7 +60,16 @@ export type ToWayland =
   | { type: "wl-desktop"; w: number; h: number; areaW: number; areaH: number }
   | { type: "wl-app"; root: number; m: ToApp }
   /** A window should be this big (0: as big as it wants). */
-  | { type: "wl-configure"; root: number; win: number; n: number; w: number; h: number; maximized: boolean; fullscreen: boolean }
+  | {
+      type: "wl-configure";
+      root: number;
+      win: number;
+      n: number;
+      w: number;
+      h: number;
+      maximized: boolean;
+      fullscreen: boolean;
+    }
   /** A window has the focus, or lost it. */
   | { type: "wl-focus"; root: number; win: number; active: boolean }
   /** A window is hidden (it's minimized), or isn't any more. */

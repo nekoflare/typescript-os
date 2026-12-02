@@ -26,7 +26,8 @@ const CONTEXTS = 16;
 export const FP_BYTES = __JSOS_ARCH__ === "x86_64" ? 832 : 528;
 
 // Registers, by their places: calls' numbers and arguments, what comes back of one.
-const ARGUMENTS = __JSOS_ARCH__ === "x86_64" ? [7, 6, 2, 1, 8, 9] : [0, 1, 2, 3, 4, 5];
+const ARGUMENTS =
+  __JSOS_ARCH__ === "x86_64" ? [7, 6, 2, 1, 8, 9] : [0, 1, 2, 3, 4, 5];
 const NUMBER = __JSOS_ARCH__ === "x86_64" ? 0 : 8;
 const ERROR = __JSOS_ARCH__ === "x86_64" ? 10 : 1;
 const SP = __JSOS_ARCH__ === "x86_64" ? 4 : 31;
@@ -50,7 +51,8 @@ export class ContextArena {
   take(): { memory: HostMemory; offset: number } {
     if (this.free.length === 0) {
       const memory = this.allocate(CONTEXTS * CTX_BYTES);
-      for (let i = 0; i < CONTEXTS; i++) this.free.push({ memory, offset: i * CTX_BYTES });
+      for (let i = 0; i < CONTEXTS; i++)
+        this.free.push({ memory, offset: i * CTX_BYTES });
     }
     const c = this.free.pop()!;
     c.memory.bytes.fill(0, c.offset, c.offset + CTX_BYTES);
@@ -94,7 +96,8 @@ export class Cpu {
     this.ctx.fill(0);
     this.flags = 0;
     // (MXCSR: no exceptions.)
-    if (__JSOS_ARCH__ === "x86_64") this.fp[24] = 0x80, (this.fp[25] = 0x1f);
+    if (__JSOS_ARCH__ === "x86_64")
+      ((this.fp[24] = 0x80), (this.fp[25] = 0x1f));
   }
 
   /** Register `r`: at most 2^53, whatever is above. */
@@ -179,7 +182,10 @@ export class Cpu {
   }
   /** Where: at most 2^53, whatever is above. */
   get address(): number {
-    return (this.ctx[ADDRESS >> 2] >>> 0) + (this.ctx[(ADDRESS >> 2) + 1] >>> 0) * 4294967296;
+    return (
+      (this.ctx[ADDRESS >> 2] >>> 0) +
+      (this.ctx[(ADDRESS >> 2) + 1] >>> 0) * 4294967296
+    );
   }
 
   /** A copy of another's registers. */
@@ -189,11 +195,17 @@ export class Cpu {
   }
   /** Its general registers, the program counter and the flags, as they are. */
   registers(): Uint8Array {
-    return new Uint8Array(this.x.buffer, this.x.byteOffset, 8 * REGISTERS).slice();
+    return new Uint8Array(
+      this.x.buffer,
+      this.x.byteOffset,
+      8 * REGISTERS,
+    ).slice();
   }
   /** Puts back registers that came from the program: only what they may be. */
   restore(registers: Uint8Array, fp: Uint8Array): void {
-    new Uint8Array(this.x.buffer, this.x.byteOffset, 8 * REGISTERS).set(registers);
+    new Uint8Array(this.x.buffer, this.x.byteOffset, 8 * REGISTERS).set(
+      registers,
+    );
     this.flags = this.flags;
     this.fp.set(fp);
     if (__JSOS_ARCH__ === "x86_64") {

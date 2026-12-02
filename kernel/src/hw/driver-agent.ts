@@ -17,7 +17,17 @@
 import { irqWait, timeNow } from "jsos:intrinsics";
 import { setHost } from "@/globals";
 import type { DeviceInfo, MirrorInfo, PciInfo, UsbInfo } from "./agent";
-import { Device, bindDrivers, deviceAt, eachDevice, registerDriver, removeDevice, root, unbind, watchTree } from "./device";
+import {
+  Device,
+  bindDrivers,
+  deviceAt,
+  eachDevice,
+  registerDriver,
+  removeDevice,
+  root,
+  unbind,
+  watchTree,
+} from "./device";
 import type { Driver } from "./device";
 import { fdt } from "./fdt";
 import type { FdtNode } from "./fdt";
@@ -28,7 +38,10 @@ import type { PciFunction, PciHost } from "./pci";
 import { nextTimer, runTimers } from "./wait";
 
 /** What agent 0 said of the machine when it last asked for a probe. */
-let machine: Pick<DeviceInfo, "interrupts" | "screen"> = { interrupts: false, screen: null };
+let machine: Pick<DeviceInfo, "interrupts" | "screen"> = {
+  interrupts: false,
+  screen: null,
+};
 
 /** The screen the bootloader left (for display adapters), as agent 0 said. */
 export function bootScreen(): DeviceInfo["screen"] {
@@ -53,9 +66,20 @@ function pciFunction(p: PciInfo, path: string): PciFunction {
     busEnd: 255,
     windows: [],
     config: () => null,
-    msi: p.msi ? { name: p.host, alloc: (name, source, ops, handler) => remoteMsi(path, name, source, ops, handler) } : null,
+    msi: p.msi
+      ? {
+          name: p.host,
+          alloc: (name, source, ops, handler) =>
+            remoteMsi(path, name, source, ops, handler),
+        }
+      : null,
   };
-  return { ...p, config: new Phys(p.configBase, 4096, true), host, upstream: null };
+  return {
+    ...p,
+    config: new Phys(p.configBase, 4096, true),
+    host,
+    upstream: null,
+  };
 }
 
 /** The device at `path` made anew (and its parents, as names only), with what agent 0 said of it. */
@@ -68,7 +92,8 @@ function place(info: DeviceInfo): Device {
     parent = next;
   }
   const old = parent.children.find((c) => c.name === info.name);
-  if (old !== undefined) parent.children.splice(parent.children.indexOf(old), 1);
+  if (old !== undefined)
+    parent.children.splice(parent.children.indexOf(old), 1);
   const dev = new Device(info.bus, info.name, info.description);
   dev.ids = info.ids;
   dev.resources = info.resources;
@@ -81,7 +106,15 @@ function usbInfo(d: Device): UsbInfo | null {
   const u = d.usb;
   if (u === null) return null;
   const x = u.device;
-  return { device: { title: x.title, manufacturer: x.manufacturer, descriptor: x.descriptor, hub: x.downstream !== null }, interface: u.interface };
+  return {
+    device: {
+      title: x.title,
+      manufacturer: x.manufacturer,
+      descriptor: x.descriptor,
+      hub: x.downstream !== null,
+    },
+    interface: u.interface,
+  };
 }
 
 // ---------------------------------------------------------------- statuses
@@ -145,21 +178,43 @@ export function serveDrivers(drivers: Driver[]): void {
     get running() {
       return machine.interrupts;
     },
-    route: (irq, name, source) => askNow(0, "irq.route", [irq, name, source]) as number,
-    msi: (device, name, source) => askNow(0, "irq.msi", [device, name, source]) as { vector: number; address: number; data: number },
+    route: (irq, name, source) =>
+      askNow(0, "irq.route", [irq, name, source]) as number,
+    msi: (device, name, source) =>
+      askNow(0, "irq.msi", [device, name, source]) as {
+        vector: number;
+        address: number;
+        data: number;
+      },
     mask: (vector, masked) => void tell(0, "irq.mask", vector, masked),
     free: (vector) => void tell(0, "irq.free", vector),
   });
   watchTree({
     added(d) {
       const p = d.parent!;
-      const m: MirrorInfo = { parent: p.path(), bus: d.bus, name: d.name, description: d.description, ids: d.ids, resources: d.resources, usb: usbInfo(d) };
+      const m: MirrorInfo = {
+        parent: p.path(),
+        bus: d.bus,
+        name: d.name,
+        description: d.description,
+        ids: d.ids,
+        resources: d.resources,
+        usb: usbInfo(d),
+      };
       tell(0, "device.added", m);
     },
     bound(d) {
       const s = statusOf(d);
       said.set(d.path(), s);
-      tell(0, "device.bound", d.path(), d.driver !== null ? d.driver.name : null, d.problem, s, usbInfo(d));
+      tell(
+        0,
+        "device.bound",
+        d.path(),
+        d.driver !== null ? d.driver.name : null,
+        d.problem,
+        s,
+        usbInfo(d),
+      );
     },
     removed(d) {
       said.delete(d.path());
@@ -192,7 +247,8 @@ export function serveDrivers(drivers: Driver[]): void {
     dev.instance = inst;
     const status = statusOf(dev);
     said.set(info.path, status);
-    if (inst.ready !== undefined) void settled(dev).then(() => tell(0, "ready", info.path));
+    if (inst.ready !== undefined)
+      void settled(dev).then(() => tell(0, "ready", info.path));
     return { status, ready: inst.ready !== undefined };
   });
 

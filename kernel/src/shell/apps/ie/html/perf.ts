@@ -40,7 +40,13 @@ export function report(title: string): void {
   if (!PERF) return;
   const rows = [...totals].sort((a, b) => b[1].ms - a[1].ms);
   totals.clear();
-  const parts = rows.map(([name, s]) => (s.ms < 0 ? `${name} ${s.n}` : s.n === 1 ? `${name} ${ms(s.ms)} ms` : `${name} ${ms(s.ms)} ms/${s.n}`));
+  const parts = rows.map(([name, s]) =>
+    s.ms < 0
+      ? `${name} ${s.n}`
+      : s.n === 1
+        ? `${name} ${ms(s.ms)} ms`
+        : `${name} ${ms(s.ms)} ms/${s.n}`,
+  );
   log("ie", parts.length === 0 ? title : `${title}: ${parts.join(", ")}`);
 }
 

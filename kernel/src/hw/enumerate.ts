@@ -15,12 +15,35 @@
 import { acpi } from "./acpi";
 import { aml, deviceStatus, evaluateNode, hardwareId } from "./aml";
 import type { Node } from "./aml";
-import { BUFFER, Buffer, DEVICE, INTEGER, Integer, PACKAGE, PROCESSOR, Package, REFERENCE, Ref, STRING, Str, decodeResources, u64ToNumber } from "acpi.js";
+import {
+  BUFFER,
+  Buffer,
+  DEVICE,
+  INTEGER,
+  Integer,
+  PACKAGE,
+  PROCESSOR,
+  Package,
+  REFERENCE,
+  Ref,
+  STRING,
+  Str,
+  decodeResources,
+  u64ToNumber,
+} from "acpi.js";
 import type { Obj } from "acpi.js";
 import { Device, addDevice, allDevices, bindDrivers, root } from "./device";
 import { fdt, fdtInterrupts, fdtRegs } from "./fdt";
 import type { Fdt, FdtNode } from "./fdt";
-import { address, className, deviceName, enumerateHost, hostIntx, pciDevices, vendorName } from "./pci";
+import {
+  address,
+  className,
+  deviceName,
+  enumerateHost,
+  hostIntx,
+  pciDevices,
+  vendorName,
+} from "./pci";
 import type { PciFunction, PciHost } from "./pci";
 import type { Irq, Resource } from "./resource";
 
@@ -74,7 +97,9 @@ export function acpiIdName(id: string): string | null {
 // ---------------------------------------------------------------- ACPI
 
 function integerOf(o: Obj | null): number | null {
-  return o !== null && o.type === INTEGER ? u64ToNumber((o as Integer).v) : null;
+  return o !== null && o.type === INTEGER
+    ? u64ToNumber((o as Integer).v)
+    : null;
 }
 
 function evalChild(n: Node, name: string): Obj | null {
@@ -104,7 +129,15 @@ function currentResources(n: Node): Resource[] {
   try {
     return decodeResources((v as Buffer).data);
   } catch (e) {
-    return [{ kind: "irq", irq: { type: "none", why: `${n.path()}._CRS: ${e instanceof Error ? e.message : String(e)}` } }];
+    return [
+      {
+        kind: "irq",
+        irq: {
+          type: "none",
+          why: `${n.path()}._CRS: ${e instanceof Error ? e.message : String(e)}`,
+        },
+      },
+    ];
   }
 }
 
@@ -132,7 +165,11 @@ function addAcpiDevices(parent: Device, scope: Node): number {
     const ids = acpiIds(n);
     if (n.obj.type === PROCESSOR && ids.length === 0) ids.push("ACPI0007");
     const adr = ids.length ? null : integerOf(evalChild(n, "_ADR"));
-    const dev = new Device("acpi", acpiName(n), ids.length ? (acpiIdName(ids[0]) ?? ids[0]) : `${n.path()}`);
+    const dev = new Device(
+      "acpi",
+      acpiName(n),
+      ids.length ? (acpiIdName(ids[0]) ?? ids[0]) : `${n.path()}`,
+    );
     dev.acpi = n;
     dev.ids = ids;
     if (ids.length) dev.resources = currentResources(n);
@@ -151,7 +188,10 @@ function addAcpiDevices(parent: Device, scope: Node): number {
 // ---------------------------------------------------------------- PCI
 
 function isHostBridge(d: Device): boolean {
-  return d.acpi !== null && (d.ids.indexOf("PNP0A08") >= 0 || d.ids.indexOf("PNP0A03") >= 0);
+  return (
+    d.acpi !== null &&
+    (d.ids.indexOf("PNP0A08") >= 0 || d.ids.indexOf("PNP0A03") >= 0)
+  );
 }
 
 /** The namespace's host bridge for root bus `bus` of `segment`. */
@@ -163,7 +203,10 @@ function hostBridge(segment: number, bus: number): Device | null {
     const seg = integerOf(evalChild(n, "_SEG")) ?? 0;
     const bbn = integerOf(evalChild(n, "_BBN")) ?? 0;
     const busRange = d.resources.find((r) => r.kind === "bus");
-    const covers = busRange !== undefined && busRange.kind === "bus" ? bus >= busRange.base && bus < busRange.base + busRange.size : bus === bbn;
+    const covers =
+      busRange !== undefined && busRange.kind === "bus"
+        ? bus >= busRange.base && bus < busRange.base + busRange.size
+        : bus === bbn;
     if (seg === segment && covers) found = d;
   }
   return found;
@@ -175,7 +218,8 @@ function prtOf(n: Node): Obj[] | null {
   if (prtCache.has(n)) return prtCache.get(n) ?? null;
   const c = n.child("_PRT");
   const v = c === undefined ? null : evaluateNode(c);
-  const entries = v !== null && v.type === PACKAGE ? (v as Package).items : null;
+  const entries =
+    v !== null && v.type === PACKAGE ? (v as Package).items : null;
   prtCache.set(n, entries);
   return entries;
 }
@@ -186,7 +230,8 @@ function linkNode(o: Obj, scope: Node): Node | null | undefined {
   if (it === null) return undefined;
   if (o.type === INTEGER) return null;
   if (o.type === REFERENCE) return (o as Ref).node ?? undefined;
-  if (o.type === STRING) return it.find((o as Str).s, (o as Str).scope ?? scope) ?? undefined;
+  if (o.type === STRING)
+    return it.find((o as Str).s, (o as Str).scope ?? scope) ?? undefined;
   return undefined;
 }
 
@@ -200,19 +245,44 @@ function routeIntx(bridge: Device, dev: number, pin: number): Irq {
         if (e.type !== PACKAGE) continue;
         const [addr, epin, source, index] = (e as Package).items;
         const a = integerOf(addr ?? null);
-        if (a === null || Math.floor(a / 65536) !== dev || integerOf(epin ?? null) !== pin) continue;
+        if (
+          a === null ||
+          Math.floor(a / 65536) !== dev ||
+          integerOf(epin ?? null) !== pin
+        )
+          continue;
         const idx = integerOf(index ?? null) ?? 0;
-        const link = source === undefined ? undefined : linkNode(source, b.acpi as Node);
-        if (link === undefined) return { type: "none", why: `${(b.acpi as Node).path()}._PRT: a source that isn't a device` };
+        const link =
+          source === undefined ? undefined : linkNode(source, b.acpi as Node);
+        if (link === undefined)
+          return {
+            type: "none",
+            why: `${(b.acpi as Node).path()}._PRT: a source that isn't a device`,
+          };
         // Hardwired: the index is the GSI, level-triggered, active low, shareable.
-        if (link === null) return { type: "gsi", gsi: idx, trigger: "level", polarity: "low", shared: true };
+        if (link === null)
+          return {
+            type: "gsi",
+            gsi: idx,
+            trigger: "level",
+            polarity: "low",
+            shared: true,
+          };
         const irqs = currentResources(link).filter((r) => r.kind === "irq");
         const r = irqs[idx] ?? irqs[0];
-        if (r === undefined || r.kind !== "irq") return { type: "none", why: `${link.path()} (a link) is disabled` };
-        if ((r.irq.type === "isa" && r.irq.irq === 0) || (r.irq.type === "gsi" && r.irq.gsi === 0)) return { type: "none", why: `${link.path()} (a link) has no IRQ` };
+        if (r === undefined || r.kind !== "irq")
+          return { type: "none", why: `${link.path()} (a link) is disabled` };
+        if (
+          (r.irq.type === "isa" && r.irq.irq === 0) ||
+          (r.irq.type === "gsi" && r.irq.gsi === 0)
+        )
+          return { type: "none", why: `${link.path()} (a link) has no IRQ` };
         return r.irq;
       }
-      return { type: "none", why: `no _PRT entry for device ${dev} INT${"ABCD"[pin]}#` };
+      return {
+        type: "none",
+        why: `no _PRT entry for device ${dev} INT${"ABCD"[pin]}#`,
+      };
     }
     // No _PRT here: through a PCI-to-PCI bridge, the pin swizzles by device number.
     const f = b.pci;
@@ -226,16 +296,33 @@ function routeIntx(bridge: Device, dev: number, pin: number): Irq {
 function pciResources(f: PciFunction, parent: Device): Resource[] {
   const out: Resource[] = [];
   for (const b of f.bars) {
-    if (b.kind === "io") out.push({ kind: "io", base: b.address, size: b.size, window: false });
-    else out.push({ kind: "mem", base: b.address, size: b.size, prefetchable: b.prefetchable, window: false });
+    if (b.kind === "io")
+      out.push({ kind: "io", base: b.address, size: b.size, window: false });
+    else
+      out.push({
+        kind: "mem",
+        base: b.address,
+        size: b.size,
+        prefetchable: b.prefetchable,
+        window: false,
+      });
   }
-  if (f.interruptPin >= 1 && f.interruptPin <= 4) out.push({ kind: "irq", irq: hostIntx(f, f.interruptPin) ?? routeIntx(parent, f.device, f.interruptPin - 1) });
+  if (f.interruptPin >= 1 && f.interruptPin <= 4)
+    out.push({
+      kind: "irq",
+      irq:
+        hostIntx(f, f.interruptPin) ??
+        routeIntx(parent, f.device, f.interruptPin - 1),
+    });
   return out;
 }
 
 // Devices for `fns`, each under its bridge's device, or under rootOf(f) on
 // a root bus (and the namespace's device for it, when it has one).
-function addPciFunctions(fns: PciFunction[], rootOf: (f: PciFunction) => Device): number {
+function addPciFunctions(
+  fns: PciFunction[],
+  rootOf: (f: PciFunction) => Device,
+): number {
   const behind = new Map<string, Device>(); // "segment:bus" -> the device the bus is behind
   const key = (seg: number, bus: number) => `${seg}:${bus}`;
   let count = 0;
@@ -247,7 +334,11 @@ function addPciFunctions(fns: PciFunction[], rootOf: (f: PciFunction) => Device)
     }
     // The namespace device for it, if there's one.
     const list = addressed.get(parent) ?? [];
-    const i = list.findIndex((x) => Math.floor(x.adr / 65536) === f.device && ((x.adr & 0xffff) === f.fn || (x.adr & 0xffff) === 0xffff));
+    const i = list.findIndex(
+      (x) =>
+        Math.floor(x.adr / 65536) === f.device &&
+        ((x.adr & 0xffff) === f.fn || (x.adr & 0xffff) === 0xffff),
+    );
     let dev: Device;
     if (i >= 0) {
       dev = list[i].dev;
@@ -261,7 +352,8 @@ function addPciFunctions(fns: PciFunction[], rootOf: (f: PciFunction) => Device)
     dev.pci = f;
     dev.resources = pciResources(f, parent);
     if (i < 0) addDevice(parent, dev);
-    if (f.secondaryBus !== null) behind.set(key(f.segment, f.secondaryBus), dev);
+    if (f.secondaryBus !== null)
+      behind.set(key(f.segment, f.secondaryBus), dev);
     count++;
   }
   return count;
@@ -281,14 +373,24 @@ function addPciDevices(): number {
     const parent = hostBridge(f.segment, f.bus);
     if (parent !== null) return parent;
     // No namespace to say: a host bridge of our own.
-    const own = new Device("pci", `pci${f.segment}:${f.bus}`, "PCI host bridge");
+    const own = new Device(
+      "pci",
+      `pci${f.segment}:${f.bus}`,
+      "PCI host bridge",
+    );
     root.add(own);
     return own;
   });
   // Namespace placeholders that named no function, and have nothing under them.
   const prune = (d: Device): boolean => {
-    for (let i = d.children.length - 1; i >= 0; i--) if (prune(d.children[i])) d.children.splice(i, 1);
-    return d.bus === "acpi" && d.ids.length === 0 && d.children.length === 0 && d.pci === null;
+    for (let i = d.children.length - 1; i >= 0; i--)
+      if (prune(d.children[i])) d.children.splice(i, 1);
+    return (
+      d.bus === "acpi" &&
+      d.ids.length === 0 &&
+      d.children.length === 0 &&
+      d.pci === null
+    );
   };
   prune(root);
   return count;
@@ -296,7 +398,13 @@ function addPciDevices(): number {
 
 // ---------------------------------------------------------------- device trees
 
-const FDT_SKIP = ["chosen", "aliases", "memory", "reserved-memory", "__symbols__"];
+const FDT_SKIP = [
+  "chosen",
+  "aliases",
+  "memory",
+  "reserved-memory",
+  "__symbols__",
+];
 
 function addFdtDevices(t: Fdt, parent: Device, n: FdtNode): number {
   let count = 0;
@@ -320,7 +428,12 @@ function addFdtDevices(t: Fdt, parent: Device, n: FdtNode): number {
 
 // ---------------------------------------------------------------- all of it
 
-export type DeviceSummary = { acpi: number; pci: number; fdt: number; fdtNodes: number | null };
+export type DeviceSummary = {
+  acpi: number;
+  pci: number;
+  fdt: number;
+  fdtNodes: number | null;
+};
 let summary: DeviceSummary | null = null;
 
 /** Builds the tree (once; ACPI's namespace must be loaded first if there is one) and binds the drivers registered so far. Lines for the boot log. */
@@ -355,7 +468,9 @@ export function describeDevices(): string[] {
   for (const d of allDevices()) {
     if (d.driver === null) continue;
     const st = d.instance && d.instance.status ? d.instance.status() : "";
-    lines.push(`devices: ${d.path()} (${d.ids[0] ?? d.description}): ${d.driver.name}${st ? ", " + st : ""}`);
+    lines.push(
+      `devices: ${d.path()} (${d.ids[0] ?? d.description}): ${d.driver.name}${st ? ", " + st : ""}`,
+    );
   }
   return lines;
 }

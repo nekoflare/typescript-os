@@ -21,16 +21,27 @@ function packageOf(file) {
 
 function describe(name) {
   const dir = path.join("node_modules", name);
-  const pj = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-  const repo = typeof pj.repository === "string" ? pj.repository : pj.repository?.url;
-  const author = typeof pj.author === "string" ? pj.author.replace(/\s*<.*?>/g, "").replace(/\s*\(.*?\)/g, "") : pj.author?.name;
+  const pj = JSON.parse(
+    fs.readFileSync(path.join(dir, "package.json"), "utf8"),
+  );
+  const repo =
+    typeof pj.repository === "string" ? pj.repository : pj.repository?.url;
+  const author =
+    typeof pj.author === "string"
+      ? pj.author.replace(/\s*<.*?>/g, "").replace(/\s*\(.*?\)/g, "")
+      : pj.author?.name;
   return {
     name,
     version: pj.version,
-    license: typeof pj.license === "string" ? pj.license : pj.license?.type ?? "unknown",
+    license:
+      typeof pj.license === "string"
+        ? pj.license
+        : (pj.license?.type ?? "unknown"),
     description: pj.description ?? "",
     author: author ?? "",
-    homepage: (pj.homepage ?? repo ?? "").replace(/^git\+/, "").replace(/\.git$/, ""),
+    homepage: (pj.homepage ?? repo ?? "")
+      .replace(/^git\+/, "")
+      .replace(/\.git$/, ""),
   };
 }
 
@@ -38,7 +49,11 @@ function describe(name) {
 const dependents = {};
 for (const [key, entry] of Object.entries(lockPackages)) {
   const from = key === "" ? "jsos-kernel" : packageOf(key + "/");
-  for (const dep of Object.keys({ ...entry.dependencies, ...entry.devDependencies, ...entry.optionalDependencies })) {
+  for (const dep of Object.keys({
+    ...entry.dependencies,
+    ...entry.devDependencies,
+    ...entry.optionalDependencies,
+  })) {
     (dependents[dep] ??= []).push(from);
   }
 }
@@ -58,18 +73,31 @@ for (const [file, info] of Object.entries(output.inputs)) {
 }
 
 const bundled = Object.keys(bytes)
-  .map((name) => ({ ...describe(name), bytes: bytes[name], files: files[name], dependents: dependents[name] ?? [] }))
+  .map((name) => ({
+    ...describe(name),
+    bytes: bytes[name],
+    files: files[name],
+    dependents: dependents[name] ?? [],
+  }))
   .sort((a, b) => b.bytes - a.bytes);
 
 const build = Object.entries(lockPackages)
-  .filter(([key, entry]) => key !== "" && (entry.dev || entry.devOptional) && !bytes[packageOf(key + "/")])
+  .filter(
+    ([key, entry]) =>
+      key !== "" &&
+      (entry.dev || entry.devOptional) &&
+      !bytes[packageOf(key + "/")],
+  )
   .map(([key, entry]) => {
     const name = packageOf(key + "/");
     // Optional platform packages for other machines aren't installed.
-    if (!fs.existsSync(path.join("node_modules", name, "package.json"))) return null;
+    if (!fs.existsSync(path.join("node_modules", name, "package.json")))
+      return null;
     return { ...describe(name), dependents: dependents[name] ?? [] };
   })
   .filter((p) => p !== null)
   .sort((a, b) => a.name.localeCompare(b.name));
 
-process.stdout.write(JSON.stringify({ bundled, build, ownBytes: own, totalBytes: output.bytes }));
+process.stdout.write(
+  JSON.stringify({ bundled, build, ownBytes: own, totalBytes: output.bytes }),
+);

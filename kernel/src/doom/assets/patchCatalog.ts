@@ -22,10 +22,10 @@
  * ```
  */
 
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import { resolveMarkerRange } from '@/doom/wad/markerRange';
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import { resolveMarkerRange } from "@/doom/wad/markerRange";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** A single entry in the patch catalog. */
 export interface PatchEntry {
@@ -76,7 +76,7 @@ export interface SpriteCatalog {
 }
 
 /** Names recognized as inner markers within the patch range. */
-const PATCH_INNER_MARKERS = new Set(['P1_START', 'P1_END']);
+const PATCH_INNER_MARKERS = new Set(["P1_START", "P1_END"]);
 
 /**
  * Build a patch catalog from a parsed WAD directory.
@@ -88,8 +88,10 @@ const PATCH_INNER_MARKERS = new Set(['P1_START', 'P1_END']);
  * @returns Frozen patch catalog.
  * @throws {Error} If P_START or P_END markers are missing or misordered.
  */
-export function buildPatchCatalog(directory: readonly DirectoryEntry[]): PatchCatalog {
-  const range = resolveMarkerRange(directory, 'P_START', 'P_END');
+export function buildPatchCatalog(
+  directory: readonly DirectoryEntry[],
+): PatchCatalog {
+  const range = resolveMarkerRange(directory, "P_START", "P_END");
 
   const entries: PatchEntry[] = new Array(range.count);
   let dataCount = 0;
@@ -130,8 +132,10 @@ export function buildPatchCatalog(directory: readonly DirectoryEntry[]): PatchCa
  * @returns Frozen sprite catalog.
  * @throws {Error} If S_START or S_END markers are missing or misordered.
  */
-export function buildSpriteCatalog(directory: readonly DirectoryEntry[]): SpriteCatalog {
-  const range = resolveMarkerRange(directory, 'S_START', 'S_END');
+export function buildSpriteCatalog(
+  directory: readonly DirectoryEntry[],
+): SpriteCatalog {
+  const range = resolveMarkerRange(directory, "S_START", "S_END");
 
   const entries: SpriteEntry[] = new Array(range.count);
 

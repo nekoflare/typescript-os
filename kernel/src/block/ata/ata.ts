@@ -19,7 +19,13 @@
 // time out after 10 s, flushes after 30 s.
 import type { Device } from "@/hw/device";
 import { sleep } from "@/hw/wait";
-import { BlockError, addDisk, diskLog, formatSize, removeDisk } from "@/block/disk";
+import {
+  BlockError,
+  addDisk,
+  diskLog,
+  formatSize,
+  removeDisk,
+} from "@/block/disk";
 import type { BlockFault, Disk } from "@/block/disk";
 import { SenseError } from "@/block/scsi";
 
@@ -42,9 +48,20 @@ export interface AtaTransport {
   /** The most bytes one command may move. */
   readonly maxBytes: number;
   /** Runs an ATA command with `data` (in: filled; out: sent; its length is the transfer's). Throws an AtaError. */
-  command(tf: TaskFile, dir: Direction, data: Uint8Array | null, ms: number): Promise<void>;
+  command(
+    tf: TaskFile,
+    dir: Direction,
+    data: Uint8Array | null,
+    ms: number,
+  ): Promise<void>;
   /** Runs an ATAPI packet (a SCSI CDB of 12 bytes), by DMA if `dma`. Throws an AtaError. */
-  packet(cdb: Uint8Array, dir: Direction, data: Uint8Array | null, dma: boolean, ms: number): Promise<void>;
+  packet(
+    cdb: Uint8Array,
+    dir: Direction,
+    data: Uint8Array | null,
+    dma: boolean,
+    ms: number,
+  ): Promise<void>;
   /** Resets the device (and the link to it) after a failure. */
   reset(): Promise<void>;
 }
@@ -70,7 +87,10 @@ export class AtaError extends Error {
     readonly timeout: boolean,
     message?: string,
   ) {
-    super(message ?? (timeout ? "the command timed out" : describeAtaError(status, error)));
+    super(
+      message ??
+        (timeout ? "the command timed out" : describeAtaError(status, error)),
+    );
     this.name = "AtaError";
   }
 }
@@ -147,23 +167,32 @@ export type Identity = {
 /** A string IDENTIFY keeps in words `from`..`to`: each word's two bytes swapped, trailing spaces dropped. */
 function identString(b: Uint8Array, from: number, to: number): string {
   let s = "";
-  for (let w = from; w <= to; w++) s += String.fromCharCode(b[w * 2 + 1], b[w * 2]);
+  for (let w = from; w <= to; w++)
+    s += String.fromCharCode(b[w * 2 + 1], b[w * 2]);
   return s.replace(/[\0 ]+$/, "").replace(/^ +/, "");
 }
 
 export function parseIdentify(b: Uint8Array, atapi: boolean): Identity {
   const w = (i: number): number => b[i * 2] | (b[i * 2 + 1] << 8);
-  const lba48 = !atapi && (w(83) & (1 << 10)) !== 0 && (w(86) & (1 << 10)) !== 0;
+  const lba48 =
+    !atapi && (w(83) & (1 << 10)) !== 0 && (w(86) & (1 << 10)) !== 0;
   const lba28 = w(60) + w(61) * 65536;
-  const sectors = lba48 ? w(100) + w(101) * 65536 + w(102) * 4294967296 + w(103) * 281474976710656 : lba28;
+  const sectors = lba48
+    ? w(100) + w(101) * 65536 + w(102) * 4294967296 + w(103) * 281474976710656
+    : lba28;
   // Word 106 is valid when bit 14 is set and 15 clear.
   const w106 = w(106);
   const valid106 = (w106 & 0xc000) === 0x4000;
   let sectorSize = atapi ? 2048 : 512;
-  if (!atapi && valid106 && w106 & (1 << 12)) sectorSize = (w(117) + w(118) * 65536) * 2;
-  const physicalSectorSize = !atapi && valid106 && w106 & (1 << 13) ? sectorSize << (w106 & 0xf) : sectorSize;
+  if (!atapi && valid106 && w106 & (1 << 12))
+    sectorSize = (w(117) + w(118) * 65536) * 2;
+  const physicalSectorSize =
+    !atapi && valid106 && w106 & (1 << 13)
+      ? sectorSize << (w106 & 0xf)
+      : sectorSize;
   let udma = -1;
-  if (w(53) & (1 << 2)) for (let m = 0; m < 7; m++) if (w(88) & (1 << m)) udma = m;
+  if (w(53) & (1 << 2))
+    for (let m = 0; m < 7; m++) if (w(88) & (1 << m)) udma = m;
   return {
     atapi,
     model: identString(b, 27, 46),
@@ -192,7 +221,9 @@ async function retried<T>(t: AtaTransport, op: () => Promise<T>): Promise<T> {
       return await op();
     } catch (e) {
       // What isn't the transport's failure (a sense key: the device's answer) isn't retried.
-      const refused = !(e instanceof AtaError) || (!e.timeout && e.status & ST_ERR && e.error & ER_ABRT);
+      const refused =
+        !(e instanceof AtaError) ||
+        (!e.timeout && e.status & ST_ERR && e.error & ER_ABRT);
       if (refused || attempt === RETRIES) throw e;
       await t.reset().catch(() => {});
     }
@@ -208,7 +239,8 @@ function faultOf(e: unknown): BlockFault {
   return "io";
 }
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown): string =>
+  e instanceof Error ? e.message : String(e);
 
 /** A device found on a transport, identified, not yet a Disk (they're added in port order). */
 export interface AtaDrive {
@@ -221,13 +253,24 @@ export interface AtaDrive {
 }
 
 /** IDENTIFY (PACKET) DEVICE on `t`; null when what answers isn't a device this layer drives. */
-export async function identifyDrive(t: AtaTransport, atapi: boolean): Promise<AtaDrive | null> {
+export async function identifyDrive(
+  t: AtaTransport,
+  atapi: boolean,
+): Promise<AtaDrive | null> {
   const b = new Uint8Array(512);
-  await retried(t, () => t.command({ command: atapi ? IDENTIFY_PACKET : IDENTIFY }, "in", b, COMMAND_MS));
+  await retried(t, () =>
+    t.command(
+      { command: atapi ? IDENTIFY_PACKET : IDENTIFY },
+      "in",
+      b,
+      COMMAND_MS,
+    ),
+  );
   const id = parseIdentify(b, atapi);
   if (atapi) return id.packetType === 5 ? new AtapiDrive(t, id) : null;
   // Word 0 bit 15 clear: an ATA device. No LBA (word 49 bit 9): CHS only, from before 1996.
-  if ((b[1] & 0x80) !== 0 || (b[99] & 0x02) === 0 || id.sectors === 0) return null;
+  if ((b[1] & 0x80) !== 0 || (b[99] & 0x02) === 0 || id.sectors === 0)
+    return null;
   return new AtaDisk(t, id);
 }
 
@@ -240,7 +283,10 @@ class AtaDisk implements AtaDrive {
     readonly identity: Identity,
   ) {
     // A command moves at most 65536 sectors (LBA48) or 256 (LBA28).
-    this.maxSectors = Math.min(Math.floor(t.maxBytes / identity.sectorSize), identity.lba48 ? 65536 : 256);
+    this.maxSectors = Math.min(
+      Math.floor(t.maxBytes / identity.sectorSize),
+      identity.lba48 ? 65536 : 256,
+    );
   }
 
   async attach(node: Device): Promise<void> {
@@ -258,15 +304,25 @@ class AtaDisk implements AtaDrive {
       describe: () => `ATA ${id.model}, ${this.t.where}`,
     });
     this.disk = disk;
-    const sizes = id.physicalSectorSize !== id.sectorSize ? `${id.sectorSize}/${id.physicalSectorSize}` : `${id.sectorSize}`;
+    const sizes =
+      id.physicalSectorSize !== id.sectorSize
+        ? `${id.sectorSize}/${id.physicalSectorSize}`
+        : `${id.sectorSize}`;
     const features = [
       id.lba48 ? "LBA48" : "LBA28",
-      id.dma ? (id.udma >= 0 ? `UDMA/${[16, 25, 33, 44, 66, 100, 133][id.udma]}` : "DMA") : "PIO",
+      id.dma
+        ? id.udma >= 0
+          ? `UDMA/${[16, 25, 33, 44, 66, 100, 133][id.udma]}`
+          : "DMA"
+        : "PIO",
       id.writeCache ? `write cache ${id.writeCacheOn ? "on" : "off"}` : "",
       id.trim ? "TRIM" : "",
       id.ssd ? "SSD" : "",
     ].filter((x) => x);
-    diskLog(disk.name, `ATA ${id.model}, ${formatSize(disk.size)} (${id.sectors} sectors of ${sizes} bytes), ${features.join(", ")}, ${this.t.where}`);
+    diskLog(
+      disk.name,
+      `ATA ${id.model}, ${formatSize(disk.size)} (${id.sectors} sectors of ${sizes} bytes), ${features.join(", ")}, ${this.t.where}`,
+    );
   }
 
   detach(): void {
@@ -275,24 +331,44 @@ class AtaDisk implements AtaDrive {
   }
 
   status(): string {
-    return this.disk !== null ? `${this.disk.name}, ${formatSize(this.disk.size)}` : "identified";
+    return this.disk !== null
+      ? `${this.disk.name}, ${formatSize(this.disk.size)}`
+      : "identified";
   }
 
   private fail(e: unknown, lba: number): never {
-    throw new BlockError(this.disk !== null ? this.disk.name : "ata", faultOf(e), lba, message(e));
+    throw new BlockError(
+      this.disk !== null ? this.disk.name : "ata",
+      faultOf(e),
+      lba,
+      message(e),
+    );
   }
 
-  private async transfer(writing: boolean, lba: number, count: number, buf: Uint8Array): Promise<void> {
+  private async transfer(
+    writing: boolean,
+    lba: number,
+    count: number,
+    buf: Uint8Array,
+  ): Promise<void> {
     const id = this.identity;
     // LBA28 ends at 2^28; a disk with LBA48 still takes the short commands below it, but EXT is simplest.
     const ext = id.lba48;
     const command = id.dma
       ? ext
-        ? writing ? WRITE_DMA_EXT : READ_DMA_EXT
-        : writing ? WRITE_DMA : READ_DMA
+        ? writing
+          ? WRITE_DMA_EXT
+          : READ_DMA_EXT
+        : writing
+          ? WRITE_DMA
+          : READ_DMA
       : ext
-        ? writing ? WRITE_SECTORS_EXT : READ_SECTORS_EXT
-        : writing ? WRITE_SECTORS : READ_SECTORS;
+        ? writing
+          ? WRITE_SECTORS_EXT
+          : READ_SECTORS_EXT
+        : writing
+          ? WRITE_SECTORS
+          : READ_SECTORS;
     // A count of 0 means 256 (LBA28) or 65536 (LBA48).
     const tf: TaskFile = {
       command,
@@ -302,7 +378,9 @@ class AtaDisk implements AtaDrive {
     };
     const data = buf.subarray(0, count * id.sectorSize);
     try {
-      await retried(this.t, () => this.t.command(tf, writing ? "out" : "in", data, COMMAND_MS));
+      await retried(this.t, () =>
+        this.t.command(tf, writing ? "out" : "in", data, COMMAND_MS),
+      );
     } catch (e) {
       this.fail(e, lba);
     }
@@ -312,7 +390,17 @@ class AtaDisk implements AtaDrive {
     const id = this.identity;
     if (!id.writeCache) return;
     try {
-      await retried(this.t, () => this.t.command({ command: id.flushExt ? FLUSH_CACHE_EXT : FLUSH_CACHE, device: DEVICE_LBA }, "none", null, FLUSH_MS));
+      await retried(this.t, () =>
+        this.t.command(
+          {
+            command: id.flushExt ? FLUSH_CACHE_EXT : FLUSH_CACHE,
+            device: DEVICE_LBA,
+          },
+          "none",
+          null,
+          FLUSH_MS,
+        ),
+      );
     } catch (e) {
       this.fail(e, -1);
     }
@@ -354,11 +442,16 @@ class AtapiDrive implements AtaDrive {
   ) {}
 
   /** A packet; a check condition becomes a SenseError (from REQUEST SENSE). */
-  private async packet(c: Uint8Array, dir: Direction, data: Uint8Array | null): Promise<void> {
+  private async packet(
+    c: Uint8Array,
+    dir: Direction,
+    data: Uint8Array | null,
+  ): Promise<void> {
     try {
       await this.t.packet(c, dir, data, this.identity.dma, COMMAND_MS);
     } catch (e) {
-      if (!(e instanceof AtaError) || e.timeout || (e.status & ST_ERR) === 0) throw e;
+      if (!(e instanceof AtaError) || e.timeout || (e.status & ST_ERR) === 0)
+        throw e;
       const sense = new Uint8Array(18);
       const rs = cdb(REQUEST_SENSE);
       rs[4] = sense.length;
@@ -382,14 +475,20 @@ class AtapiDrive implements AtaDrive {
       } catch (e) {
         if (!(e instanceof SenseError)) throw e;
         if (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM) return;
-        if (e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY) await sleep(100);
+        if (e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY)
+          await sleep(100);
         else if (e.key !== SENSE_UNIT_ATTENTION) throw e;
         if (i === 49) return;
       }
     }
     const cap = new Uint8Array(8);
     await this.packet(cdb(READ_CAPACITY), "in", cap);
-    const be = (at: number): number => ((cap[at] << 24) | (cap[at + 1] << 16) | (cap[at + 2] << 8) | cap[at + 3]) >>> 0;
+    const be = (at: number): number =>
+      ((cap[at] << 24) |
+        (cap[at + 1] << 16) |
+        (cap[at + 2] << 8) |
+        cap[at + 3]) >>>
+      0;
     this.blocks = be(0) + 1;
     const size = be(4);
     // Some drives say 2352 or 0 for audio discs: data is read in 2048s.
@@ -402,7 +501,10 @@ class AtapiDrive implements AtaDrive {
     try {
       await this.look();
     } catch (e) {
-      diskLog("sr", `${this.identity.model}: the drive didn't answer (${message(e)})`);
+      diskLog(
+        "sr",
+        `${this.identity.model}: the drive didn't answer (${message(e)})`,
+      );
     }
     this.add();
   }
@@ -420,12 +522,21 @@ class AtapiDrive implements AtaDrive {
       serial: id.serial,
       read: (lba, count, into) => this.read(lba, count, into),
       write: async () => {
-        throw new BlockError(this.disk !== null ? this.disk.name : "sr", "readonly", -1, "the drive is read-only");
+        throw new BlockError(
+          this.disk !== null ? this.disk.name : "sr",
+          "readonly",
+          -1,
+          "the drive is read-only",
+        );
       },
-      describe: () => `ATAPI ${id.model}${this.medium ? "" : " (no medium)"}, ${this.t.where}`,
+      describe: () =>
+        `ATAPI ${id.model}${this.medium ? "" : " (no medium)"}, ${this.t.where}`,
     });
     this.disk = disk;
-    diskLog(disk.name, `ATAPI ${id.model}, CD/DVD, ${this.medium ? "a medium is in" : "no medium"}, ${this.t.where}`);
+    diskLog(
+      disk.name,
+      `ATAPI ${id.model}, CD/DVD, ${this.medium ? "a medium is in" : "no medium"}, ${this.t.where}`,
+    );
   }
 
   detach(): void {
@@ -453,7 +564,11 @@ class AtapiDrive implements AtaDrive {
     }
   }
 
-  private async read(lba: number, count: number, into: Uint8Array): Promise<void> {
+  private async read(
+    lba: number,
+    count: number,
+    into: Uint8Array,
+  ): Promise<void> {
     const c = cdb(READ_10);
     c[2] = (lba >>> 24) & 0xff;
     c[3] = (lba >>> 16) & 0xff;
@@ -463,14 +578,18 @@ class AtapiDrive implements AtaDrive {
     c[8] = count & 0xff;
     const name = this.disk !== null ? this.disk.name : "sr";
     try {
-      await retried(this.t, () => this.packet(c, "in", into.subarray(0, count * this.blockSize)));
+      await retried(this.t, () =>
+        this.packet(c, "in", into.subarray(0, count * this.blockSize)),
+      );
     } catch (e) {
       if (e instanceof SenseError) {
         if (e.key === SENSE_UNIT_ATTENTION) {
           void this.changed();
           throw new BlockError(name, "gone", lba, "the medium changed");
         }
-        const media = e.key === SENSE_MEDIUM_ERROR || (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM);
+        const media =
+          e.key === SENSE_MEDIUM_ERROR ||
+          (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM);
         throw new BlockError(name, media ? "media" : "io", lba, e.message);
       }
       throw new BlockError(name, faultOf(e), lba, message(e));

@@ -20,7 +20,12 @@ export type WebmTrack = {
   defaultDuration: number | null;
   /** Seconds of the decoder's output to throw away at the start (Opus). */
   codecDelay: number;
-  video?: { width: number; height: number; displayWidth: number; displayHeight: number };
+  video?: {
+    width: number;
+    height: number;
+    displayWidth: number;
+    displayHeight: number;
+  };
   audio?: { rate: number; channels: number; bits: number | null };
 };
 
@@ -68,7 +73,16 @@ const BLOCK = 0xa1;
 const REFERENCE_BLOCK = 0xfb;
 
 /** The Segment's children: one of these ends a Cluster of unknown size. */
-const TOP_LEVEL = new Set([0x114d9b74, INFO, TRACKS, CLUSTER, 0x1c53bb6b, 0x1941a469, 0x1043a770, 0x1254c367]);
+const TOP_LEVEL = new Set([
+  0x114d9b74,
+  INFO,
+  TRACKS,
+  CLUSTER,
+  0x1c53bb6b,
+  0x1941a469,
+  0x1043a770,
+  0x1254c367,
+]);
 
 /** An element being read into: its ID and where it ends (Infinity: unknown size). */
 type Open = { id: number; end: number };
@@ -95,7 +109,8 @@ export class WebmDemuxer {
   private skip = 0;
   private open: Open[] = [];
   /** The BlockGroup being read: its Block waits for its ReferenceBlocks. */
-  private group: { block: Uint8Array | null; references: boolean } | null = null;
+  private group: { block: Uint8Array | null; references: boolean } | null =
+    null;
   private out: WebmPacket[] = [];
 
   push(bytes: Uint8Array): WebmPacket[] {
@@ -146,13 +161,25 @@ export class WebmDemuxer {
         if (this.skip > 0) return;
       }
       // Leave the elements that ended here.
-      while (this.open.length && this.open[this.open.length - 1].end <= this.offset) this.close();
+      while (
+        this.open.length &&
+        this.open[this.open.length - 1].end <= this.offset
+      )
+        this.close();
       const head = readHeader(this.buf, this.pos, this.len);
       if (head === null) return;
       const { id, size, at } = head;
       // A Cluster of unknown size ends where the next top-level element starts.
-      if (TOP_LEVEL.has(id)) while (this.open.length && this.open[this.open.length - 1].id !== SEGMENT) this.close();
-      if (this.open.length === 0 && id !== EBML && id !== SEGMENT) throw new WebmError(`not a WebM file (element 0x${id.toString(16)} at the top)`);
+      if (TOP_LEVEL.has(id))
+        while (
+          this.open.length &&
+          this.open[this.open.length - 1].id !== SEGMENT
+        )
+          this.close();
+      if (this.open.length === 0 && id !== EBML && id !== SEGMENT)
+        throw new WebmError(
+          `not a WebM file (element 0x${id.toString(16)} at the top)`,
+        );
       const start = this.base + at;
       // Masters we go into, child by child (they may be big or of unknown size).
       if (id === SEGMENT || id === CLUSTER || id === BLOCK_GROUP) {
@@ -161,9 +188,17 @@ export class WebmDemuxer {
         if (id === BLOCK_GROUP) this.group = { block: null, references: false };
         continue;
       }
-      if (size < 0) throw new WebmError(`element 0x${id.toString(16)} of unknown size`);
+      if (size < 0)
+        throw new WebmError(`element 0x${id.toString(16)} of unknown size`);
       // What we read whole: small, or a block (which we need all of anyway).
-      const whole = id === EBML || id === INFO || id === TRACKS || id === CLUSTER_TIMESTAMP || id === SIMPLE_BLOCK || id === BLOCK || id === REFERENCE_BLOCK;
+      const whole =
+        id === EBML ||
+        id === INFO ||
+        id === TRACKS ||
+        id === CLUSTER_TIMESTAMP ||
+        id === SIMPLE_BLOCK ||
+        id === BLOCK ||
+        id === REFERENCE_BLOCK;
       if (!whole) {
         this.pos = at;
         this.skip = size;
@@ -190,8 +225,12 @@ export class WebmDemuxer {
   private element(id: number, body: Uint8Array): void {
     switch (id) {
       case EBML:
-        for (const [cid, v] of children(body)) if (cid === DOCTYPE) this.docType = text(v);
-        if (this.docType !== "webm" && this.docType !== "matroska") throw new WebmError(`not a WebM file (DocType ${this.docType ?? "missing"})`);
+        for (const [cid, v] of children(body))
+          if (cid === DOCTYPE) this.docType = text(v);
+        if (this.docType !== "webm" && this.docType !== "matroska")
+          throw new WebmError(
+            `not a WebM file (DocType ${this.docType ?? "missing"})`,
+          );
         break;
       case INFO: {
         let duration: number | null = null;
@@ -204,7 +243,8 @@ export class WebmDemuxer {
       }
       case TRACKS:
         this.tracks = [];
-        for (const [cid, v] of children(body)) if (cid === TRACK_ENTRY) this.tracks.push(this.track(v));
+        for (const [cid, v] of children(body))
+          if (cid === TRACK_ENTRY) this.tracks.push(this.track(v));
         break;
       case CLUSTER_TIMESTAMP:
         this.clusterTime = uint(body);
@@ -223,7 +263,16 @@ export class WebmDemuxer {
   }
 
   private track(body: Uint8Array): WebmTrack {
-    const t: WebmTrack = { number: 0, type: "other", codec: "", codecPrivate: null, name: null, language: null, defaultDuration: null, codecDelay: 0 };
+    const t: WebmTrack = {
+      number: 0,
+      type: "other",
+      codec: "",
+      codecPrivate: null,
+      name: null,
+      language: null,
+      defaultDuration: null,
+      codecDelay: 0,
+    };
     for (const [id, v] of children(body)) {
       switch (id) {
         case TRACK_NUMBER:
@@ -231,7 +280,14 @@ export class WebmDemuxer {
           break;
         case TRACK_TYPE: {
           const n = uint(v);
-          t.type = n === 1 ? "video" : n === 2 ? "audio" : n === 17 ? "subtitle" : "other";
+          t.type =
+            n === 1
+              ? "video"
+              : n === 2
+                ? "audio"
+                : n === 17
+                  ? "subtitle"
+                  : "other";
           break;
         }
         case CODEC_ID:
@@ -254,7 +310,9 @@ export class WebmDemuxer {
           break;
         case CONTENT_ENCODINGS:
           // Compressed or encrypted frames: nothing here undoes either.
-          throw new WebmError(`track ${t.number}: encoded content (compression or encryption) isn't supported`);
+          throw new WebmError(
+            `track ${t.number}: encoded content (compression or encryption) isn't supported`,
+          );
         case VIDEO: {
           let width = 0;
           let height = 0;
@@ -266,11 +324,20 @@ export class WebmDemuxer {
             else if (cid === DISPLAY_WIDTH) dw = uint(cv);
             else if (cid === DISPLAY_HEIGHT) dh = uint(cv);
           }
-          t.video = { width, height, displayWidth: dw || width, displayHeight: dh || height };
+          t.video = {
+            width,
+            height,
+            displayWidth: dw || width,
+            displayHeight: dh || height,
+          };
           break;
         }
         case AUDIO: {
-          const a: NonNullable<WebmTrack["audio"]> = { rate: 8000, channels: 1, bits: null };
+          const a: NonNullable<WebmTrack["audio"]> = {
+            rate: 8000,
+            channels: 1,
+            bits: null,
+          };
           for (const [cid, cv] of children(v)) {
             if (cid === SAMPLING_FREQUENCY) a.rate = float(cv);
             else if (cid === CHANNELS) a.channels = uint(cv);
@@ -290,7 +357,8 @@ export class WebmDemuxer {
    */
   private block(body: Uint8Array, keyframe: boolean | null): void {
     const tr = readVint(body, 0);
-    if (tr === null || tr.at + 3 > body.length) throw new WebmError("a block cut short");
+    if (tr === null || tr.at + 3 > body.length)
+      throw new WebmError("a block cut short");
     let p = tr.at;
     const rel = (((body[p] << 8) | body[p + 1]) << 16) >> 16;
     const flags = body[p + 2];
@@ -332,23 +400,34 @@ export class WebmDemuxer {
     } else {
       // Fixed: all the same size.
       const each = (body.length - p) / count;
-      if (each !== Math.floor(each)) throw new WebmError("bad fixed-size lacing");
+      if (each !== Math.floor(each))
+        throw new WebmError("bad fixed-size lacing");
       for (let i = 0; i < count - 1; i++) sizes.push(each);
     }
     const used = sizes.reduce((a, b) => a + b, 0);
-    if (p + used > body.length) throw new WebmError("laced frames bigger than their block");
+    if (p + used > body.length)
+      throw new WebmError("laced frames bigger than their block");
     sizes.push(body.length - p - used);
     const track = this.tracks?.find((t) => t.number === tr.value);
     const step = track?.defaultDuration ?? 0;
     sizes.forEach((s, i) => {
-      this.out.push({ track: tr.value, time: time + i * step, keyframe, data: body.slice(p, p + s) });
+      this.out.push({
+        track: tr.value,
+        time: time + i * step,
+        keyframe,
+        data: body.slice(p, p + s),
+      });
       p += s;
     });
   }
 }
 
 /** An element's ID and size (-1: unknown) and where its body starts, or null if they haven't all arrived. */
-function readHeader(b: Uint8Array, at: number, end: number): { id: number; size: number; at: number } | null {
+function readHeader(
+  b: Uint8Array,
+  at: number,
+  end: number,
+): { id: number; size: number; at: number } | null {
   if (at >= end) return null;
   const first = b[at];
   if (first === 0) throw new WebmError("a bad element ID");
@@ -363,7 +442,11 @@ function readHeader(b: Uint8Array, at: number, end: number): { id: number; size:
 }
 
 /** A variable-size integer at `at` (its marker taken off), and where it ends; null if it runs past `end`. */
-function readVint(b: Uint8Array, at: number, end = b.length): { value: number; at: number; unknown: boolean } | null {
+function readVint(
+  b: Uint8Array,
+  at: number,
+  end = b.length,
+): { value: number; at: number; unknown: boolean } | null {
   if (at >= end) return null;
   const first = b[at];
   if (first === 0) throw new WebmError("a bad variable-size integer");
@@ -383,7 +466,8 @@ function* children(body: Uint8Array): Generator<[number, Uint8Array]> {
   let p = 0;
   while (p < body.length) {
     const h = readHeader(body, p, body.length);
-    if (h === null || h.size < 0 || h.at + h.size > body.length) throw new WebmError("an element runs past its parent");
+    if (h === null || h.size < 0 || h.at + h.size > body.length)
+      throw new WebmError("an element runs past its parent");
     yield [h.id, body.subarray(h.at, h.at + h.size)];
     p = h.at + h.size;
   }
@@ -397,7 +481,11 @@ function uint(b: Uint8Array): number {
 
 function float(b: Uint8Array): number {
   const d = new DataView(b.buffer, b.byteOffset, b.length);
-  return b.length === 4 ? d.getFloat32(0) : b.length === 8 ? d.getFloat64(0) : 0;
+  return b.length === 4
+    ? d.getFloat32(0)
+    : b.length === 8
+      ? d.getFloat64(0)
+      : 0;
 }
 
 /** An ASCII or UTF-8 string, its NUL padding cut off. */

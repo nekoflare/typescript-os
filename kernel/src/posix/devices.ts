@@ -1,6 +1,17 @@
 // What's behind character devices' nodes: memory (fs/devices.ts), the console, the
 // terminals (tty.ts).
-import { CONSOLE, MASTER, MEMORY, PTS, SOUND, TTY, major, minor, readMemory, writeMemory } from "@/fs/devices";
+import {
+  CONSOLE,
+  MASTER,
+  MEMORY,
+  PTS,
+  SOUND,
+  TTY,
+  major,
+  minor,
+  readMemory,
+  writeMemory,
+} from "@/fs/devices";
 import { ENOSPC, ENXIO, fail } from "./errno";
 import type { Kernel, Thread } from "./process";
 import { openControlling, openSlave } from "./tty";
@@ -34,7 +45,11 @@ class DeviceOpen extends OpenFile {
   }
 }
 
-export type OpenDevice = (node: Inode & { rdev: number }, t: Thread | null, flags: number) => OpenFile;
+export type OpenDevice = (
+  node: Inode & { rdev: number },
+  t: Thread | null,
+  flags: number,
+) => OpenFile;
 
 /** Opens devices by their numbers. */
 export function devices(k: Kernel, ptys: Ptys): OpenDevice {
@@ -57,10 +72,16 @@ export function devices(k: Kernel, ptys: Ptys): OpenDevice {
         return t === null ? fail(ENXIO) : ptys.openMaster(t, flags);
     }
     if (major(rdev) === SOUND) return k.sound.open(node, t, flags, minor(rdev));
-    if (major(rdev) === MEMORY) return new DeviceOpen(node, flags, (out) => readMemory(rdev, out, random) ?? fail(ENXIO), (d) => {
-        const took = writeMemory(rdev, d) ?? fail(ENXIO);
-        return took < 0 ? fail(ENOSPC) : took;
-      });
+    if (major(rdev) === MEMORY)
+      return new DeviceOpen(
+        node,
+        flags,
+        (out) => readMemory(rdev, out, random) ?? fail(ENXIO),
+        (d) => {
+          const took = writeMemory(rdev, d) ?? fail(ENXIO);
+          return took < 0 ? fail(ENOSPC) : took;
+        },
+      );
     const tty = major(rdev) === PTS ? ptys.ttys.get(minor(rdev)) : undefined;
     return tty === undefined ? fail(ENXIO) : openSlave(node, t, flags, tty);
   };

@@ -12,7 +12,11 @@ import type { Table } from "./partition";
 const MIB = 1 << 20;
 
 /** A disk over `bytes` that counts its requests. */
-function memoryDisk(name: string, bytes: Uint8Array, counts: { reads: number; writes: number }): Disk {
+function memoryDisk(
+  name: string,
+  bytes: Uint8Array,
+  counts: { reads: number; writes: number },
+): Disk {
   const ops: DiskOps = {
     sectorSize: 512,
     sectors: bytes.length / 512,
@@ -45,7 +49,15 @@ function putGuid(b: Uint8Array, at: number, g: string): void {
   const order = [3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15];
   for (let i = 0; i < 16; i++) b[at + i] = byte(order[i]);
 }
-function mbrEntry(b: Uint8Array, at: number, i: number, boot: boolean, type: number, start: number, sectors: number): void {
+function mbrEntry(
+  b: Uint8Array,
+  at: number,
+  i: number,
+  boot: boolean,
+  type: number,
+  start: number,
+  sectors: number,
+): void {
   const e = at + 446 + i * 16;
   b[e] = boot ? 0x80 : 0;
   b[e + 4] = type;
@@ -84,7 +96,8 @@ function gptImage(): Uint8Array {
     putGuid(entries, at + 16, `00000000-0000-4000-8000-00000000000${i + 1}`);
     put64(entries, at + 32, start);
     put64(entries, at + 40, end);
-    for (let k = 0; k < name.length; k++) entries[at + 56 + k * 2] = name.charCodeAt(k);
+    for (let k = 0; k < name.length; k++)
+      entries[at + 56 + k * 2] = name.charCodeAt(k);
   });
   const header = (mine: number, other: number, at: number): void => {
     const h = new Uint8Array(92);
@@ -116,14 +129,18 @@ function describe(t: Table): string {
 
 async function tables(): Promise<string> {
   const counts = { reads: 0, writes: 0 };
-  const mbr = describe(await readTable(memoryDisk("test0", mbrImage(), counts)));
+  const mbr = describe(
+    await readTable(memoryDisk("test0", mbrImage(), counts)),
+  );
   const wantMbr = "mbr 1:2048+2048:0c:boot 5:4159+1985:83 6:6207+1985:07";
   if (mbr !== wantMbr) return `block: MBR read WRONG: ${mbr}`;
   const t = await readTable(memoryDisk("test1", gptImage(), counts));
   const gpt = describe(t);
-  const wantGpt = "gpt 1:2048+2048:C12A7328-F81F-11D2-BA4B-00A0C93EC93B:EFI 2:4096+4005:EBD0A0A2-B9E5-4433-87C0-68B6B72699C7:JSOS data";
+  const wantGpt =
+    "gpt 1:2048+2048:C12A7328-F81F-11D2-BA4B-00A0C93EC93B:EFI 2:4096+4005:EBD0A0A2-B9E5-4433-87C0-68B6B72699C7:JSOS data";
   if (gpt !== wantGpt) return `block: GPT read WRONG: ${gpt}`;
-  if (t.warnings.join() !== "the primary GPT is bad: the backup is used") return `block: GPT warnings WRONG: ${t.warnings.join("; ")}`;
+  if (t.warnings.join() !== "the primary GPT is bad: the backup is used")
+    return `block: GPT warnings WRONG: ${t.warnings.join("; ")}`;
   return "block: partition tables read (MBR with logical partitions; GPT from its backup)";
 }
 
@@ -139,30 +156,45 @@ async function cache(): Promise<string> {
     const a = new Uint8Array(10000);
     const b = new Uint8Array(10000);
     await Promise.all([c.read(5000, a), c.read(5000, b)]);
-    for (let i = 0; i < a.length; i++) if (a[i] !== original[5000 + i] || b[i] !== original[5000 + i]) return `block: cache read WRONG at byte ${5000 + i}`;
-    if (counts.reads !== 1) return `block: cache: two readers of the same pages made ${counts.reads} requests`;
+    for (let i = 0; i < a.length; i++)
+      if (a[i] !== original[5000 + i] || b[i] !== original[5000 + i])
+        return `block: cache read WRONG at byte ${5000 + i}`;
+    if (counts.reads !== 1)
+      return `block: cache: two readers of the same pages made ${counts.reads} requests`;
     // A write across pages (whole ones and parts of others) stays in the cache.
     const data = new Uint8Array(3 * 4096 + 100).fill(0xa5);
     await c.write(4096 * 10 - 50, data);
-    if (counts.writes !== 0 || bytes[4096 * 10] !== original[4096 * 10]) return "block: cache: a write went to the disk before sync";
+    if (counts.writes !== 0 || bytes[4096 * 10] !== original[4096 * 10])
+      return "block: cache: a write went to the disk before sync";
     const back = new Uint8Array(data.length + 2);
     await c.read(4096 * 10 - 51, back);
-    if (back[0] !== original[4096 * 10 - 51] || back[back.length - 1] !== original[4096 * 10 - 50 + data.length] || back[1] !== 0xa5 || back[back.length - 2] !== 0xa5)
+    if (
+      back[0] !== original[4096 * 10 - 51] ||
+      back[back.length - 1] !== original[4096 * 10 - 50 + data.length] ||
+      back[1] !== 0xa5 ||
+      back[back.length - 2] !== 0xa5
+    )
       return "block: cache: reading back a write WRONG";
     await c.sync();
     for (let i = 0; i < bytes.length; i++) {
-      const want = i >= 4096 * 10 - 50 && i < 4096 * 10 - 50 + data.length ? 0xa5 : original[i];
-      if (bytes[i] !== want) return `block: cache: after sync, byte ${i} is ${bytes[i]}, not ${want}`;
+      const want =
+        i >= 4096 * 10 - 50 && i < 4096 * 10 - 50 + data.length
+          ? 0xa5
+          : original[i];
+      if (bytes[i] !== want)
+        return `block: cache: after sync, byte ${i} is ${bytes[i]}, not ${want}`;
     }
     // Pages 9..13 are dirty runs written as one request.
-    if ((counts.writes as number) !== 1) return `block: cache: sync made ${counts.writes} requests, not 1`;
+    if ((counts.writes as number) !== 1)
+      return `block: cache: sync made ${counts.writes} requests, not 1`;
     // Reading on from where the last read ended reads ahead.
     const before = counts.reads;
     const s = new Uint8Array(4096);
     await c.read(4096 * 100, s);
     await c.read(4096 * 101, s);
     for (let p = 102; p < 110; p++) await c.read(4096 * p, s);
-    if (counts.reads - before !== 2) return `block: cache: sequential reads made ${counts.reads - before} requests, not 2 (read-ahead)`;
+    if (counts.reads - before !== 2)
+      return `block: cache: sequential reads made ${counts.reads - before} requests, not 2 (read-ahead)`;
     return "block: cache: shared reads, write-back and read-ahead intact";
   } finally {
     c.drop();
@@ -173,7 +205,10 @@ async function cache(): Promise<string> {
 async function registry(): Promise<string> {
   const disk = addRamDisk(mbrImage());
   await partitionsSettled();
-  const ours = (): string[] => allDisks().filter((d) => d.name.startsWith("ram")).map((d) => d.name);
+  const ours = (): string[] =>
+    allDisks()
+      .filter((d) => d.name.startsWith("ram"))
+      .map((d) => d.name);
   const names = ours().join(" ");
   const parts = disk.partitions.map((p) => `${p.name}:${p.sectors}`).join(" ");
   // A partition reads its own sectors: ram0p5's first is the disk's 4159.
@@ -182,10 +217,14 @@ async function registry(): Promise<string> {
   const raw = new Uint8Array(512);
   await disk.read(4159, 1, raw);
   removeDisk(disk);
-  if (parts !== "ram0p1:2048 ram0p5:1985 ram0p6:1985") return `block: partitions of a RAM disk WRONG: ${parts}`;
-  if (names !== "ram0 ram0p1 ram0p5 ram0p6") return `block: disks WRONG: ${names}`;
-  if (first.join() !== raw.join()) return "block: a partition read the wrong sectors";
-  if (ours().length !== 0) return `block: disks left after removing: ${ours().join(" ")}`;
+  if (parts !== "ram0p1:2048 ram0p5:1985 ram0p6:1985")
+    return `block: partitions of a RAM disk WRONG: ${parts}`;
+  if (names !== "ram0 ram0p1 ram0p5 ram0p6")
+    return `block: disks WRONG: ${names}`;
+  if (first.join() !== raw.join())
+    return "block: a partition read the wrong sectors";
+  if (ours().length !== 0)
+    return `block: disks left after removing: ${ours().join(" ")}`;
   return "block: a disk added is scanned, its partitions added (ram0p1, ram0p5, ram0p6) and removed with it";
 }
 
@@ -199,10 +238,16 @@ async function real(): Promise<string[]> {
   const out: string[] = [];
   for (const d of allDisks()) {
     if (d.parent !== null) continue;
-    if (d.serial === "JSOS-SCRATCH" && d.sectorSize === 512 && d.sectors >= 4096) {
-      const n = 300, lba = d.sectors - 2048;
+    if (
+      d.serial === "JSOS-SCRATCH" &&
+      d.sectorSize === 512 &&
+      d.sectors >= 4096
+    ) {
+      const n = 300,
+        lba = d.sectors - 2048;
       const data = new Uint8Array(n * 512);
-      for (let i = 0; i < data.length; i++) data[i] = (i * 13 + (i >> 9) * 7 + 1) & 0xff;
+      for (let i = 0; i < data.length; i++)
+        data[i] = (i * 13 + (i >> 9) * 7 + 1) & 0xff;
       const before = { ...d.stats };
       await d.write(lba, n, data);
       await d.flush();
@@ -214,13 +259,21 @@ async function real(): Promise<string[]> {
       for (let i = 0; i < data.length && same; i++) same = data[i] === back[i];
       const requests = d.stats.reads - before.reads - 1;
       if (!same) out.push(`${d.name}: what was written read back WRONG`);
-      else if (mbr[510] !== 0x55 || mbr[511] !== 0xaa) out.push(`${d.name}: sector 0 has no MBR signature`);
-      else out.push(`${d.name}: wrote, flushed and read back ${n} sectors (${requests} requests of at most ${d.maxSectors})`);
+      else if (mbr[510] !== 0x55 || mbr[511] !== 0xaa)
+        out.push(`${d.name}: sector 0 has no MBR signature`);
+      else
+        out.push(
+          `${d.name}: wrote, flushed and read back ${n} sectors (${requests} requests of at most ${d.maxSectors})`,
+        );
     } else if (d.name.startsWith("sr") && d.sectors > 16) {
       const pvd = new Uint8Array(d.sectorSize);
       await d.read(16, 1, pvd);
       const id = String.fromCharCode(pvd[1], pvd[2], pvd[3], pvd[4], pvd[5]);
-      out.push(id === "CD001" ? `${d.name}: read the ISO 9660 volume descriptor` : `${d.name}: sector 16 isn't an ISO 9660 volume descriptor`);
+      out.push(
+        id === "CD001"
+          ? `${d.name}: read the ISO 9660 volume descriptor`
+          : `${d.name}: sector 16 isn't an ISO 9660 volume descriptor`,
+      );
     }
   }
   return out;

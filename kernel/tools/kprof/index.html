@@ -1,766 +1,1544 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>kprof - JSOS profiler</title>
-<style>
-:root {
-  color-scheme: light;
-  --page: #f9f9f7; --surface: #fcfcfb;
-  --ink: #0b0b0b; --ink2: #52514e; --muted: #898781;
-  --grid: #e1e0d9; --axis: #c3c2b7; --ring: rgba(11,11,11,0.10);
-  --c-kernel: #2a78d6; --c-host: #eb6834; --c-user: #1baf7a; --c-skid: #eda100; --c-other: #e87ba4;
-  --brush: rgba(42,120,214,0.12); --hot: 42,120,214; --sel: rgba(42,120,214,0.10);
-  --critical: #d03b3b; --good: #0ca30c;
-}
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) {
-    color-scheme: dark;
-    --page: #0d0d0d; --surface: #1a1a19;
-    --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
-    --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
-    --c-kernel: #3987e5; --c-host: #d95926; --c-user: #199e70; --c-skid: #c98500; --c-other: #d55181;
-    --brush: rgba(57,135,229,0.18); --hot: 57,135,229; --sel: rgba(57,135,229,0.16);
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --page: #0d0d0d; --surface: #1a1a19;
-  --ink: #f0efec; --ink2: #c3c2b7; --muted: #898781;
-  --grid: #2c2c2a; --axis: #383835; --ring: rgba(255,255,255,0.10);
-  --c-kernel: #3987e5; --c-host: #d95926; --c-user: #199e70; --c-skid: #c98500; --c-other: #d55181;
-  --brush: rgba(57,135,229,0.18); --hot: 57,135,229; --sel: rgba(57,135,229,0.16);
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--page); color: var(--ink);
-  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header { display: flex; align-items: baseline; gap: 16px; padding: 12px 20px 4px; flex-wrap: wrap; }
-h1 { font-size: 16px; margin: 0; font-weight: 600; }
-.meta { color: var(--ink2); font-variant-numeric: tabular-nums; }
-.pill { padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--ring); }
-.pill.live::before { content: "\25CF "; color: var(--good); }
-.pill.finished::before, .pill.loaded::before { content: "\25A0 "; color: var(--muted); }
-.pill.failed::before { content: "\26A0 "; color: var(--critical); }
-.filters { display: flex; gap: 6px; align-items: center; padding: 6px 20px 10px; flex-wrap: wrap; }
-.filters .sep { width: 1px; height: 20px; background: var(--grid); margin: 0 6px; }
-button, .chk { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--ring);
-  border-radius: 6px; padding: 3px 10px; cursor: pointer; user-select: none; }
-button:hover, .chk:hover { background: var(--sel); }
-button.on { border-color: var(--c-kernel); box-shadow: inset 0 0 0 1px var(--c-kernel); font-weight: 600; }
-.chk input { margin: 0 4px 0 0; vertical-align: -1px; }
-main { padding: 0 20px 30px; display: grid; gap: 14px; }
-.card { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 12px 14px; }
-.card h2 { font-size: 13px; font-weight: 600; margin: 0 0 2px; }
-.card .sub { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
-.legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--ink2); font-size: 12px; margin-bottom: 6px; }
-.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px;
-  margin-right: 5px; vertical-align: -1px; background: var(--k); }
-canvas { display: block; width: 100%; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.tile { background: var(--surface); border: 1px solid var(--ring); border-radius: 10px; padding: 10px 12px; }
-.tile .k { color: var(--ink2); font-size: 12px; }
-.tile .k::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px;
-  margin-right: 6px; background: var(--k, transparent); vertical-align: 0; }
-.tile .v { font-size: 22px; font-weight: 600; margin-top: 2px; }
-.tile .d { color: var(--muted); font-size: 12px; }
-.split { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-@media (max-width: 1100px) { .split { grid-template-columns: 1fr; } }
-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 4px 6px;
-  border-bottom: 1px solid var(--axis); position: sticky; top: 0; background: var(--surface); cursor: pointer; }
-td { padding: 3px 6px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
-td.num, th.num { text-align: right; }
-tr.row { cursor: pointer; }
-tr.row:hover td { background: var(--sel); }
-tr.row.selected td { background: var(--sel); font-weight: 600; }
-.name { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
-.name .m { font-family: ui-monospace, monospace; font-weight: 600; }
-.name .full { color: var(--muted); font-size: 11px; margin-left: 6px; }
-.src { color: var(--ink2); font-family: ui-monospace, monospace; font-size: 11px; }
-.bar { height: 8px; border-radius: 0 4px 4px 0; background: var(--k); min-width: 1px; }
-.barcell { width: 120px; }
-.lanebars { display: flex; gap: 2px; align-items: flex-end; height: 16px; }
-.lanebars i { display: block; width: 6px; background: var(--c-kernel); border-radius: 2px 2px 0 0; opacity: .8; }
-.scroll { max-height: 560px; overflow: auto; }
-.tools { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
-input[type=search] { font: inherit; color: var(--ink); background: var(--page); border: 1px solid var(--ring);
-  border-radius: 6px; padding: 3px 8px; width: 200px; }
-pre.asm { margin: 0; font: 12px/1.45 ui-monospace, monospace; }
-pre.asm div { padding: 0 6px; white-space: pre; display: flex; gap: 10px; }
-pre.asm .c { width: 56px; text-align: right; color: var(--ink2); flex: none; }
-pre.asm .a { color: var(--muted); flex: none; }
-pre.asm .hotline { font-weight: 600; }
-pre.asm div.where { color: var(--ink2); font-weight: 600; padding-top: 4px; border-top: 1px solid var(--grid); }
-.empty { color: var(--muted); padding: 20px 0; text-align: center; }
-#tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink);
-  border: 1px solid var(--ring); border-radius: 8px; padding: 7px 10px; font-size: 12px;
-  box-shadow: 0 4px 16px rgba(0,0,0,.18); display: none; z-index: 10; font-variant-numeric: tabular-nums; min-width: 160px; }
-#tip .t { color: var(--muted); margin-bottom: 4px; }
-#tip .r { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
-#tip .r b { font-weight: 600; }
-#tip .r span { color: var(--ink2); display: flex; align-items: center; gap: 6px; }
-#tip .r span::before { content: ""; width: 12px; height: 2px; background: var(--k); display: inline-block; }
-.note { color: var(--muted); font-size: 12px; }
-.err { color: var(--critical); }
-</style>
-</head>
-<body>
-<header>
-  <h1>kprof &mdash; JSOS</h1>
-  <span id="status" class="pill">connecting</span>
-  <span class="meta" id="headmeta"></span>
-  <span style="flex:1"></span>
-  <button id="themeBtn" title="Toggle light/dark">Theme</button>
-  <a href="/api/download"><button>Download profile</button></a>
-</header>
+  <head>
+    <meta charset="utf-8" />
+    <title>kprof - JSOS profiler</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --page: #f9f9f7;
+        --surface: #fcfcfb;
+        --ink: #0b0b0b;
+        --ink2: #52514e;
+        --muted: #898781;
+        --grid: #e1e0d9;
+        --axis: #c3c2b7;
+        --ring: rgba(11, 11, 11, 0.1);
+        --c-kernel: #2a78d6;
+        --c-host: #eb6834;
+        --c-user: #1baf7a;
+        --c-skid: #eda100;
+        --c-other: #e87ba4;
+        --brush: rgba(42, 120, 214, 0.12);
+        --hot: 42, 120, 214;
+        --sel: rgba(42, 120, 214, 0.1);
+        --critical: #d03b3b;
+        --good: #0ca30c;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:where(:not([data-theme="light"])) {
+          color-scheme: dark;
+          --page: #0d0d0d;
+          --surface: #1a1a19;
+          --ink: #f0efec;
+          --ink2: #c3c2b7;
+          --muted: #898781;
+          --grid: #2c2c2a;
+          --axis: #383835;
+          --ring: rgba(255, 255, 255, 0.1);
+          --c-kernel: #3987e5;
+          --c-host: #d95926;
+          --c-user: #199e70;
+          --c-skid: #c98500;
+          --c-other: #d55181;
+          --brush: rgba(57, 135, 229, 0.18);
+          --hot: 57, 135, 229;
+          --sel: rgba(57, 135, 229, 0.16);
+        }
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --page: #0d0d0d;
+        --surface: #1a1a19;
+        --ink: #f0efec;
+        --ink2: #c3c2b7;
+        --muted: #898781;
+        --grid: #2c2c2a;
+        --axis: #383835;
+        --ring: rgba(255, 255, 255, 0.1);
+        --c-kernel: #3987e5;
+        --c-host: #d95926;
+        --c-user: #199e70;
+        --c-skid: #c98500;
+        --c-other: #d55181;
+        --brush: rgba(57, 135, 229, 0.18);
+        --hot: 57, 135, 229;
+        --sel: rgba(57, 135, 229, 0.16);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--ink);
+        font:
+          13px/1.4 system-ui,
+          -apple-system,
+          "Segoe UI",
+          sans-serif;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        padding: 12px 20px 4px;
+        flex-wrap: wrap;
+      }
+      h1 {
+        font-size: 16px;
+        margin: 0;
+        font-weight: 600;
+      }
+      .meta {
+        color: var(--ink2);
+        font-variant-numeric: tabular-nums;
+      }
+      .pill {
+        padding: 1px 8px;
+        border-radius: 10px;
+        font-size: 12px;
+        border: 1px solid var(--ring);
+      }
+      .pill.live::before {
+        content: "\25CF ";
+        color: var(--good);
+      }
+      .pill.finished::before,
+      .pill.loaded::before {
+        content: "\25A0 ";
+        color: var(--muted);
+      }
+      .pill.failed::before {
+        content: "\26A0 ";
+        color: var(--critical);
+      }
+      .filters {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        padding: 6px 20px 10px;
+        flex-wrap: wrap;
+      }
+      .filters .sep {
+        width: 1px;
+        height: 20px;
+        background: var(--grid);
+        margin: 0 6px;
+      }
+      button,
+      .chk {
+        font: inherit;
+        color: var(--ink);
+        background: var(--surface);
+        border: 1px solid var(--ring);
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+        user-select: none;
+      }
+      button:hover,
+      .chk:hover {
+        background: var(--sel);
+      }
+      button.on {
+        border-color: var(--c-kernel);
+        box-shadow: inset 0 0 0 1px var(--c-kernel);
+        font-weight: 600;
+      }
+      .chk input {
+        margin: 0 4px 0 0;
+        vertical-align: -1px;
+      }
+      main {
+        padding: 0 20px 30px;
+        display: grid;
+        gap: 14px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--ring);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+      .card h2 {
+        font-size: 13px;
+        font-weight: 600;
+        margin: 0 0 2px;
+      }
+      .card .sub {
+        color: var(--muted);
+        font-size: 12px;
+        margin: 0 0 8px;
+      }
+      .legend {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+        color: var(--ink2);
+        font-size: 12px;
+        margin-bottom: 6px;
+      }
+      .legend span::before {
+        content: "";
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        margin-right: 5px;
+        vertical-align: -1px;
+        background: var(--k);
+      }
+      canvas {
+        display: block;
+        width: 100%;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px;
+      }
+      .tile {
+        background: var(--surface);
+        border: 1px solid var(--ring);
+        border-radius: 10px;
+        padding: 10px 12px;
+      }
+      .tile .k {
+        color: var(--ink2);
+        font-size: 12px;
+      }
+      .tile .k::before {
+        content: "";
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        margin-right: 6px;
+        background: var(--k, transparent);
+        vertical-align: 0;
+      }
+      .tile .v {
+        font-size: 22px;
+        font-weight: 600;
+        margin-top: 2px;
+      }
+      .tile .d {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .split {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+        gap: 14px;
+        align-items: start;
+      }
+      @media (max-width: 1100px) {
+        .split {
+          grid-template-columns: 1fr;
+        }
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      th {
+        text-align: left;
+        color: var(--muted);
+        font-weight: 500;
+        font-size: 12px;
+        padding: 4px 6px;
+        border-bottom: 1px solid var(--axis);
+        position: sticky;
+        top: 0;
+        background: var(--surface);
+        cursor: pointer;
+      }
+      td {
+        padding: 3px 6px;
+        border-bottom: 1px solid var(--grid);
+        white-space: nowrap;
+      }
+      td.num,
+      th.num {
+        text-align: right;
+      }
+      tr.row {
+        cursor: pointer;
+      }
+      tr.row:hover td {
+        background: var(--sel);
+      }
+      tr.row.selected td {
+        background: var(--sel);
+        font-weight: 600;
+      }
+      .name {
+        max-width: 280px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .name .m {
+        font-family: ui-monospace, monospace;
+        font-weight: 600;
+      }
+      .name .full {
+        color: var(--muted);
+        font-size: 11px;
+        margin-left: 6px;
+      }
+      .src {
+        color: var(--ink2);
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+      }
+      .bar {
+        height: 8px;
+        border-radius: 0 4px 4px 0;
+        background: var(--k);
+        min-width: 1px;
+      }
+      .barcell {
+        width: 120px;
+      }
+      .lanebars {
+        display: flex;
+        gap: 2px;
+        align-items: flex-end;
+        height: 16px;
+      }
+      .lanebars i {
+        display: block;
+        width: 6px;
+        background: var(--c-kernel);
+        border-radius: 2px 2px 0 0;
+        opacity: 0.8;
+      }
+      .scroll {
+        max-height: 560px;
+        overflow: auto;
+      }
+      .tools {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 8px;
+        flex-wrap: wrap;
+      }
+      input[type="search"] {
+        font: inherit;
+        color: var(--ink);
+        background: var(--page);
+        border: 1px solid var(--ring);
+        border-radius: 6px;
+        padding: 3px 8px;
+        width: 200px;
+      }
+      pre.asm {
+        margin: 0;
+        font:
+          12px/1.45 ui-monospace,
+          monospace;
+      }
+      pre.asm div {
+        padding: 0 6px;
+        white-space: pre;
+        display: flex;
+        gap: 10px;
+      }
+      pre.asm .c {
+        width: 56px;
+        text-align: right;
+        color: var(--ink2);
+        flex: none;
+      }
+      pre.asm .a {
+        color: var(--muted);
+        flex: none;
+      }
+      pre.asm .hotline {
+        font-weight: 600;
+      }
+      pre.asm div.where {
+        color: var(--ink2);
+        font-weight: 600;
+        padding-top: 4px;
+        border-top: 1px solid var(--grid);
+      }
+      .empty {
+        color: var(--muted);
+        padding: 20px 0;
+        text-align: center;
+      }
+      #tip {
+        position: fixed;
+        pointer-events: none;
+        background: var(--surface);
+        color: var(--ink);
+        border: 1px solid var(--ring);
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-size: 12px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+        display: none;
+        z-index: 10;
+        font-variant-numeric: tabular-nums;
+        min-width: 160px;
+      }
+      #tip .t {
+        color: var(--muted);
+        margin-bottom: 4px;
+      }
+      #tip .r {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        justify-content: space-between;
+      }
+      #tip .r b {
+        font-weight: 600;
+      }
+      #tip .r span {
+        color: var(--ink2);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #tip .r span::before {
+        content: "";
+        width: 12px;
+        height: 2px;
+        background: var(--k);
+        display: inline-block;
+      }
+      .note {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .err {
+        color: var(--critical);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>kprof &mdash; JSOS</h1>
+      <span id="status" class="pill">connecting</span>
+      <span class="meta" id="headmeta"></span>
+      <span style="flex: 1"></span>
+      <button id="themeBtn" title="Toggle light/dark">Theme</button>
+      <a href="/api/download"><button>Download profile</button></a>
+    </header>
 
-<div class="filters">
-  <span class="note">Window</span>
-  <button data-win="5">Last 5 s</button>
-  <button data-win="30">Last 30 s</button>
-  <button data-win="120">Last 2 min</button>
-  <button data-win="all">Whole run</button>
-  <button id="followBtn" title="Keep the window at the newest data">Follow live</button>
-  <span class="sep"></span>
-  <span class="note">Lanes</span>
-  <span id="lanePicker" style="display:flex;gap:4px;flex-wrap:wrap"></span>
-  <span class="sep"></span>
-  <span class="note" id="winLabel"></span>
-</div>
+    <div class="filters">
+      <span class="note">Window</span>
+      <button data-win="5">Last 5 s</button>
+      <button data-win="30">Last 30 s</button>
+      <button data-win="120">Last 2 min</button>
+      <button data-win="all">Whole run</button>
+      <button id="followBtn" title="Keep the window at the newest data">
+        Follow live
+      </button>
+      <span class="sep"></span>
+      <span class="note">Lanes</span>
+      <span
+        id="lanePicker"
+        style="display: flex; gap: 4px; flex-wrap: wrap"
+      ></span>
+      <span class="sep"></span>
+      <span class="note" id="winLabel"></span>
+    </div>
 
-<main>
-  <div class="card">
-    <h2>Whole run: CPUs busy</h2>
-    <p class="sub">Each column is stacked by where the cycles went, summed over the selected lanes. Drag to select a time window; double-click to show the whole run.</p>
-    <div class="legend" id="legend"></div>
-    <canvas id="overview" height="130"></canvas>
-  </div>
-
-  <div class="tiles" id="tiles"></div>
-
-  <div class="card">
-    <h2>Per lane, selected window</h2>
-    <p class="sub">Share of each vCPU's time, 0&ndash;100%. Gaps are idle (halted vCPU). Drag to zoom into a shorter window.</p>
-    <div id="lanes"></div>
-  </div>
-
-  <div class="split">
-    <div class="card">
-      <div class="tools">
-        <h2 style="margin:0">Where the time went</h2>
-        <span style="flex:1"></span>
-        <label class="chk"><input type="checkbox" id="kernelOnly">Guest kernel only</label>
-        <input type="search" id="filter" placeholder="Filter symbols">
+    <main>
+      <div class="card">
+        <h2>Whole run: CPUs busy</h2>
+        <p class="sub">
+          Each column is stacked by where the cycles went, summed over the
+          selected lanes. Drag to select a time window; double-click to show the
+          whole run.
+        </p>
+        <div class="legend" id="legend"></div>
+        <canvas id="overview" height="130"></canvas>
       </div>
-      <p class="sub" id="topSub">Samples in the selected window. Click a row for its timeline and hot instructions.</p>
-      <div class="scroll"><table id="top">
-        <thead><tr><th>#</th><th>Symbol</th><th class="num">CPU ms</th><th class="num">% of shown</th><th class="barcell"></th><th>Per lane</th></tr></thead>
-        <tbody></tbody>
-      </table></div>
-    </div>
-    <div class="card" id="detail">
-      <h2 id="dTitle">Select a symbol</h2>
-      <p class="sub" id="dSub">Pick a row on the left.</p>
-      <canvas id="series" height="120"></canvas>
-      <div class="sub" style="margin-top:10px" id="asmTitle"></div>
-      <div class="scroll" style="max-height:420px"><pre class="asm" id="asm"></pre></div>
-    </div>
-  </div>
-</main>
-<div id="tip"></div>
 
-<script>
-"use strict";
-// ------------------------------------------------------------ state
-const CAT_LABEL = {kernel: "Guest kernel", user: "Guest user", skid: "Guest, NMI skid",
-                   host: "Host: KVM exits + device emulation", other: "QEMU other threads"};
-const STACK = ["kernel", "host", "user", "skid", "other"];   // bottom to top
-const S = {
-  meta: null, cats: [], catIdx: {}, symbols: [], rows: [], lanes: [],
-  laneOn: null, follow: true, winSec: 30, b0: 0, b1: 0, selSym: null,
-  top: null, kernelOnly: false, filter: "", sort: "n", fetching: false,
-};
-const $ = id => document.getElementById(id);
-const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const colors = () => Object.fromEntries(STACK.map(c => [c, css("--c-" + c)]));
+      <div class="tiles" id="tiles"></div>
 
-function el(tag, attrs, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (k === "style") e.style.cssText = v; else if (k === "cls") e.className = v; else e.setAttribute(k, v);
-  }
-  for (const k of kids) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
-  return e;
-}
+      <div class="card">
+        <h2>Per lane, selected window</h2>
+        <p class="sub">
+          Share of each vCPU's time, 0&ndash;100%. Gaps are idle (halted vCPU).
+          Drag to zoom into a shorter window.
+        </p>
+        <div id="lanes"></div>
+      </div>
 
-// ------------------------------------------------------------ units
-function bucketSec() { return S.meta.bucket_ns / 1e9; }
-function fmtT(sec) {
-  if (sec < 60) return sec.toFixed(sec < 10 ? 2 : 1) + " s";
-  const m = Math.floor(sec / 60), s = sec - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, "0")}`;
-}
-function mhzAt(b) {
-  const f = S.meta.freq;
-  if (!f.length) return 4400;
-  let lo = 0, hi = f.length - 1;
-  if (b <= f[0][0]) return f[0][1];
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (f[mid][0] <= b) lo = mid; else hi = mid - 1; }
-  return f[lo][1];
-}
-// samples -> CPU-seconds
-function samplesToSec(n, b) { return n * S.meta.period / (mhzAt(b) * 1e6); }
-function meanMhz(b0, b1) {
-  const f = S.meta.freq.filter(x => x[0] >= b0 && x[0] < b1);
-  return f.length ? f.reduce((a, x) => a + x[1], 0) / f.length : mhzAt(b1);
-}
-function vcpuLanes() { return S.lanes.map((n, i) => i).filter(i => S.lanes[i].startsWith("vCPU")); }
-function selLanes() { return S.lanes.map((n, i) => i).filter(i => S.laneOn.has(S.lanes[i])); }
+      <div class="split">
+        <div class="card">
+          <div class="tools">
+            <h2 style="margin: 0">Where the time went</h2>
+            <span style="flex: 1"></span>
+            <label class="chk"
+              ><input type="checkbox" id="kernelOnly" />Guest kernel only</label
+            >
+            <input type="search" id="filter" placeholder="Filter symbols" />
+          </div>
+          <p class="sub" id="topSub">
+            Samples in the selected window. Click a row for its timeline and hot
+            instructions.
+          </p>
+          <div class="scroll">
+            <table id="top">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Symbol</th>
+                  <th class="num">CPU ms</th>
+                  <th class="num">% of shown</th>
+                  <th class="barcell"></th>
+                  <th>Per lane</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card" id="detail">
+          <h2 id="dTitle">Select a symbol</h2>
+          <p class="sub" id="dSub">Pick a row on the left.</p>
+          <canvas id="series" height="120"></canvas>
+          <div class="sub" style="margin-top: 10px" id="asmTitle"></div>
+          <div class="scroll" style="max-height: 420px">
+            <pre class="asm" id="asm"></pre>
+          </div>
+        </div>
+      </div>
+    </main>
+    <div id="tip"></div>
 
-// ------------------------------------------------------------ fetching
-async function getJSON(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(url + ": " + r.status);
-  return r.json();
-}
+    <script>
+      "use strict";
+      // ------------------------------------------------------------ state
+      const CAT_LABEL = {
+        kernel: "Guest kernel",
+        user: "Guest user",
+        skid: "Guest, NMI skid",
+        host: "Host: KVM exits + device emulation",
+        other: "QEMU other threads",
+      };
+      const STACK = ["kernel", "host", "user", "skid", "other"]; // bottom to top
+      const S = {
+        meta: null,
+        cats: [],
+        catIdx: {},
+        symbols: [],
+        rows: [],
+        lanes: [],
+        laneOn: null,
+        follow: true,
+        winSec: 30,
+        b0: 0,
+        b1: 0,
+        selSym: null,
+        top: null,
+        kernelOnly: false,
+        filter: "",
+        sort: "n",
+        fetching: false,
+      };
+      const $ = (id) => document.getElementById(id);
+      const css = (v) =>
+        getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+      const colors = () =>
+        Object.fromEntries(STACK.map((c) => [c, css("--c-" + c)]));
 
-async function refreshMeta() {
-  const m = await getJSON("/api/meta?syms_since=" + S.symbols.length);
-  for (const s of m.symbols) S.symbols.push(s);
-  if (!S.meta && m.status === "loaded") S.winSec = null;   // saved profile: whole run
-  S.meta = m;
-  S.cats = m.cats; S.catIdx = Object.fromEntries(m.cats.map((c, i) => [c, i]));
-  if (S.lanes.length !== m.lanes.length) {
-    S.lanes = m.lanes;
-    if (!S.laneOn) S.laneOn = new Set(m.lanes.filter(n => n.startsWith("vCPU")));
-    buildLanePicker(); buildLaneCanvases();
-  }
-  const st = $("status");
-  st.textContent = m.status; st.className = "pill " + (/fail/.test(m.status) ? "failed" : m.status);
-  const dur = m.buckets * bucketSec();
-  const rate = S.lastSamples != null && S.lastPoll ? (m.samples - S.lastSamples) / ((performance.now() - S.lastPoll) / 1000) : 0;
-  S.lastSamples = m.samples; S.lastPoll = performance.now();
-  $("headmeta").textContent = `${fmtT(dur)} recorded · ${m.samples.toLocaleString()} samples` +
-    (m.status === "live" ? ` · ${Math.round(rate).toLocaleString()}/s` : "") +
-    ` · lost ${m.lost.toLocaleString()} · period ${m.period.toLocaleString()} cycles` +
-    (m.freq.length ? ` · host clock ~${(m.freq[m.freq.length - 1][1] / 1000).toFixed(2)} GHz` : "");
-}
+      function el(tag, attrs, ...kids) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs || {})) {
+          if (k === "style") e.style.cssText = v;
+          else if (k === "cls") e.className = v;
+          else e.setAttribute(k, v);
+        }
+        for (const k of kids)
+          e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+        return e;
+      }
 
-async function refreshTimeline() {
-  // Re-fetch the last bucket too: it was still filling.
-  const since = Math.max(0, S.rows.length - 1);
-  const t = await getJSON("/api/timeline?since=" + since);
-  S.rows.length = since;
-  for (const r of t.rows) S.rows.push(r);
-}
+      // ------------------------------------------------------------ units
+      function bucketSec() {
+        return S.meta.bucket_ns / 1e9;
+      }
+      function fmtT(sec) {
+        if (sec < 60) return sec.toFixed(sec < 10 ? 2 : 1) + " s";
+        const m = Math.floor(sec / 60),
+          s = sec - m * 60;
+        return `${m}:${s.toFixed(1).padStart(4, "0")}`;
+      }
+      function mhzAt(b) {
+        const f = S.meta.freq;
+        if (!f.length) return 4400;
+        let lo = 0,
+          hi = f.length - 1;
+        if (b <= f[0][0]) return f[0][1];
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          if (f[mid][0] <= b) lo = mid;
+          else hi = mid - 1;
+        }
+        return f[lo][1];
+      }
+      // samples -> CPU-seconds
+      function samplesToSec(n, b) {
+        return (n * S.meta.period) / (mhzAt(b) * 1e6);
+      }
+      function meanMhz(b0, b1) {
+        const f = S.meta.freq.filter((x) => x[0] >= b0 && x[0] < b1);
+        return f.length
+          ? f.reduce((a, x) => a + x[1], 0) / f.length
+          : mhzAt(b1);
+      }
+      function vcpuLanes() {
+        return S.lanes
+          .map((n, i) => i)
+          .filter((i) => S.lanes[i].startsWith("vCPU"));
+      }
+      function selLanes() {
+        return S.lanes.map((n, i) => i).filter((i) => S.laneOn.has(S.lanes[i]));
+      }
 
-function laneParam() { return selLanes().join(","); }
+      // ------------------------------------------------------------ fetching
+      async function getJSON(url) {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(url + ": " + r.status);
+        return r.json();
+      }
 
-async function refreshTop() {
-  const q = `/api/top?b0=${S.b0}&b1=${S.b1}&lanes=${laneParam()}&limit=400`;
-  S.top = await getJSON(q);
-  renderTop();
-  // Deep link: #sym=<symbol name> selects that symbol once it is known.
-  const m = /^#sym=(.+)$/.exec(location.hash);
-  if (S.selSym == null && m) {
-    const i = S.symbols.findIndex(s => s.name === decodeURIComponent(m[1]));
-    if (i >= 0) selectSym(i);
-  }
-}
+      async function refreshMeta() {
+        const m = await getJSON("/api/meta?syms_since=" + S.symbols.length);
+        for (const s of m.symbols) S.symbols.push(s);
+        if (!S.meta && m.status === "loaded") S.winSec = null; // saved profile: whole run
+        S.meta = m;
+        S.cats = m.cats;
+        S.catIdx = Object.fromEntries(m.cats.map((c, i) => [c, i]));
+        if (S.lanes.length !== m.lanes.length) {
+          S.lanes = m.lanes;
+          if (!S.laneOn)
+            S.laneOn = new Set(m.lanes.filter((n) => n.startsWith("vCPU")));
+          buildLanePicker();
+          buildLaneCanvases();
+        }
+        const st = $("status");
+        st.textContent = m.status;
+        st.className = "pill " + (/fail/.test(m.status) ? "failed" : m.status);
+        const dur = m.buckets * bucketSec();
+        const rate =
+          S.lastSamples != null && S.lastPoll
+            ? (m.samples - S.lastSamples) /
+              ((performance.now() - S.lastPoll) / 1000)
+            : 0;
+        S.lastSamples = m.samples;
+        S.lastPoll = performance.now();
+        $("headmeta").textContent =
+          `${fmtT(dur)} recorded · ${m.samples.toLocaleString()} samples` +
+          (m.status === "live"
+            ? ` · ${Math.round(rate).toLocaleString()}/s`
+            : "") +
+          ` · lost ${m.lost.toLocaleString()} · period ${m.period.toLocaleString()} cycles` +
+          (m.freq.length
+            ? ` · host clock ~${(m.freq[m.freq.length - 1][1] / 1000).toFixed(2)} GHz`
+            : "");
+      }
 
-async function refreshDetail() {
-  if (S.selSym == null) return;
-  const cols = Math.min(600, Math.max(50, $("series").clientWidth));
-  const r = await getJSON(`/api/series?sym=${S.selSym}&b0=${S.b0}&b1=${S.b1}&cols=${cols}&lanes=${laneParam()}`);
-  S.series = r;
-  renderSeries();
-}
+      async function refreshTimeline() {
+        // Re-fetch the last bucket too: it was still filling.
+        const since = Math.max(0, S.rows.length - 1);
+        const t = await getJSON("/api/timeline?since=" + since);
+        S.rows.length = since;
+        for (const r of t.rows) S.rows.push(r);
+      }
 
-async function loadAsm(sym) {
-  $("asm").replaceChildren();
-  $("asmTitle").textContent = "";
-  const r = await getJSON("/api/annotate?sym=" + sym);
-  if (sym !== S.selSym) return;
-  const pre = $("asm");
-  if (r.error) { $("asmTitle").textContent = r.error; return; }
-  if (r.addresses) {
-    $("asmTitle").textContent = "Most-sampled addresses (whole run)";
-    for (const [ip, n] of r.addresses)
-      pre.append(el("div", {}, el("span", {cls: "c"}, n), el("span", {cls: "a"}, ip)));
-    return;
-  }
-  const total = r.lines.reduce((a, l) => a + l[2], 0);
-  const max = Math.max(1, ...r.lines.map(l => l[2]));
-  $("asmTitle").textContent = `Disassembly with samples per instruction, whole run (${total.toLocaleString()} samples; sampling skid shifts counts onto the next instruction)`;
-  let hot = null;
-  let at = null;
-  for (const [addr, text, n, where] of r.lines) {
-    // The source line (and the function, if inlined) a run of instructions came from.
-    if (where && where !== at) {
-      const sum = r.lines.filter(l => l[3] === where).reduce((a, l) => a + l[2], 0);
-      pre.append(el("div", {cls: "where"}, el("span", {cls: "c"}, ""), el("span", {}, where + (sum ? `  (${sum} in all)` : ""))));
-    }
-    at = where;
-    const row = el("div", {}, el("span", {cls: "c"}, n ? n : ""), el("span", {cls: "a"}, addr.slice(-6)), el("span", {}, text));
-    if (n) {
-      const a = 0.08 + 0.55 * n / max;
-      row.style.background = `rgba(${css("--hot")},${a.toFixed(3)})`;
-      if (n / max > 0.3) row.className = "hotline";
-      if (n === max) hot = row;
-    }
-    pre.append(row);
-  }
-  if (hot) hot.scrollIntoView({block: "center"});
-}
+      function laneParam() {
+        return selLanes().join(",");
+      }
 
-// ------------------------------------------------------------ window
-function setWindow(kind) {
-  if (kind === "all") { S.winSec = null; S.follow = true; }
-  else { S.winSec = Number(kind); S.follow = true; }
-  syncWindow(); redraw(); refreshTop().catch(showErr); refreshDetail().catch(showErr);
-}
-function syncWindow() {
-  const n = S.rows.length;
-  if (S.follow) {
-    S.b1 = n;
-    S.b0 = S.winSec == null ? 0 : Math.max(0, n - Math.round(S.winSec / bucketSec()));
-  }
-  for (const b of document.querySelectorAll("[data-win]"))
-    b.classList.toggle("on", S.follow && String(S.winSec ?? "all") === b.dataset.win);
-  $("followBtn").classList.toggle("on", S.follow);
-  const bs = bucketSec();
-  $("winLabel").textContent = `Window ${fmtT(S.b0 * bs)} – ${fmtT(S.b1 * bs)} (${fmtT((S.b1 - S.b0) * bs)})`;
-}
-function selectRange(b0, b1) {
-  b0 = Math.max(0, Math.min(b0, b1)); b1 = Math.min(S.rows.length, Math.max(b0 + 1, b1));
-  S.follow = false; S.b0 = b0; S.b1 = b1;
-  syncWindow(); redraw(); refreshTop().catch(showErr); refreshDetail().catch(showErr);
-}
+      async function refreshTop() {
+        const q = `/api/top?b0=${S.b0}&b1=${S.b1}&lanes=${laneParam()}&limit=400`;
+        S.top = await getJSON(q);
+        renderTop();
+        // Deep link: #sym=<symbol name> selects that symbol once it is known.
+        const m = /^#sym=(.+)$/.exec(location.hash);
+        if (S.selSym == null && m) {
+          const i = S.symbols.findIndex(
+            (s) => s.name === decodeURIComponent(m[1]),
+          );
+          if (i >= 0) selectSym(i);
+        }
+      }
 
-// ------------------------------------------------------------ aggregation
-// Columns of {cat: CPUs busy} for buckets [b0, b1) over the given lanes.
-function columns(b0, b1, ncol, lanes) {
-  const W = S.cats.length, out = [];
-  const span = Math.max(1, b1 - b0);
-  for (let c = 0; c < ncol; c++) {
-    const s = b0 + Math.floor(c * span / ncol), e = Math.max(s + 1, b0 + Math.floor((c + 1) * span / ncol));
-    const acc = new Float64Array(W);
-    let nb = 0;
-    for (let b = s; b < e && b < S.rows.length; b++, nb++) {
-      const row = S.rows[b];
-      const k = S.meta.period / (mhzAt(b) * 1e6) / bucketSec();     // samples -> CPUs
-      for (const l of lanes) for (let i = 0; i < W; i++) acc[i] += (row[l * W + i] || 0) * k;
-    }
-    const col = {};
-    for (let i = 0; i < W; i++) col[S.cats[i]] = nb ? acc[i] / nb : 0;
-    col.nb = nb; col.s = s; col.e = e;
-    out.push(col);
-  }
-  return out;
-}
+      async function refreshDetail() {
+        if (S.selSym == null) return;
+        const cols = Math.min(600, Math.max(50, $("series").clientWidth));
+        const r = await getJSON(
+          `/api/series?sym=${S.selSym}&b0=${S.b0}&b1=${S.b1}&cols=${cols}&lanes=${laneParam()}`,
+        );
+        S.series = r;
+        renderSeries();
+      }
 
-// ------------------------------------------------------------ drawing
-function setupCanvas(cv) {
-  const dpr = window.devicePixelRatio || 1;
-  const w = cv.clientWidth, h = Number(cv.getAttribute("height"));
-  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
-    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); cv.style.height = h + "px";
-  }
-  const ctx = cv.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  return [ctx, w, h];
-}
-let PAD = {l: 44, r: 8, t: 6, b: 18};
-const PAD_MAIN = PAD, PAD_LANE = {l: 104, r: 8, t: 6, b: 18};
+      async function loadAsm(sym) {
+        $("asm").replaceChildren();
+        $("asmTitle").textContent = "";
+        const r = await getJSON("/api/annotate?sym=" + sym);
+        if (sym !== S.selSym) return;
+        const pre = $("asm");
+        if (r.error) {
+          $("asmTitle").textContent = r.error;
+          return;
+        }
+        if (r.addresses) {
+          $("asmTitle").textContent = "Most-sampled addresses (whole run)";
+          for (const [ip, n] of r.addresses)
+            pre.append(
+              el(
+                "div",
+                {},
+                el("span", { cls: "c" }, n),
+                el("span", { cls: "a" }, ip),
+              ),
+            );
+          return;
+        }
+        const total = r.lines.reduce((a, l) => a + l[2], 0);
+        const max = Math.max(1, ...r.lines.map((l) => l[2]));
+        $("asmTitle").textContent =
+          `Disassembly with samples per instruction, whole run (${total.toLocaleString()} samples; sampling skid shifts counts onto the next instruction)`;
+        let hot = null;
+        let at = null;
+        for (const [addr, text, n, where] of r.lines) {
+          // The source line (and the function, if inlined) a run of instructions came from.
+          if (where && where !== at) {
+            const sum = r.lines
+              .filter((l) => l[3] === where)
+              .reduce((a, l) => a + l[2], 0);
+            pre.append(
+              el(
+                "div",
+                { cls: "where" },
+                el("span", { cls: "c" }, ""),
+                el("span", {}, where + (sum ? `  (${sum} in all)` : "")),
+              ),
+            );
+          }
+          at = where;
+          const row = el(
+            "div",
+            {},
+            el("span", { cls: "c" }, n ? n : ""),
+            el("span", { cls: "a" }, addr.slice(-6)),
+            el("span", {}, text),
+          );
+          if (n) {
+            const a = 0.08 + (0.55 * n) / max;
+            row.style.background = `rgba(${css("--hot")},${a.toFixed(3)})`;
+            if (n / max > 0.3) row.className = "hotline";
+            if (n === max) hot = row;
+          }
+          pre.append(row);
+        }
+        if (hot) hot.scrollIntoView({ block: "center" });
+      }
 
-function drawStack(cv, b0, b1, lanes, ymax, opts) {
-  PAD = cv._pad || PAD_MAIN;
-  const [ctx, w, h] = setupCanvas(cv);
-  const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
-  const ncol = Math.max(1, Math.min(Math.floor(pw), b1 - b0));
-  const cols = columns(b0, b1, ncol, lanes);
-  if (!ymax) ymax = Math.max(0.05, ...cols.map(c => STACK.reduce((a, k) => a + (c[k] || 0), 0))) * 1.1;
-  const col = colors();
-  const y = v => PAD.t + ph - v / ymax * ph;
-  // grid + y axis
-  ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  const ticks = opts.ticks(ymax);
-  for (const [v, label] of ticks) {
-    ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(PAD.l, Math.round(y(v)) + .5); ctx.lineTo(w - PAD.r, Math.round(y(v)) + .5); ctx.stroke();
-    ctx.fillText(label, PAD.l - 6, y(v));
-  }
-  // stacked areas
-  const cw = pw / ncol;
-  const base = new Float64Array(ncol);
-  for (const k of STACK) {
-    ctx.fillStyle = col[k];
-    ctx.beginPath();
-    let any = false;
-    for (let i = 0; i < ncol; i++) {
-      const v = cols[i][k] || 0;
-      if (v <= 0) continue;
-      any = true;
-      const x0 = PAD.l + i * cw, top = y(base[i] + v), bot = y(base[i]);
-      ctx.rect(x0, top, Math.max(cw, 0.75), Math.max(bot - top, 0));
-      base[i] += v;
-    }
-    if (any) ctx.fill();
-  }
-  // baseline
-  ctx.strokeStyle = css("--axis"); ctx.beginPath();
-  ctx.moveTo(PAD.l, PAD.t + ph + .5); ctx.lineTo(w - PAD.r, PAD.t + ph + .5); ctx.stroke();
-  // x ticks
-  if (opts.xaxis) {
-    ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillStyle = css("--muted");
-    const bs = bucketSec(), span = (b1 - b0) * bs;
-    const step = niceStep(span / Math.max(2, pw / 90));
-    for (let t = Math.ceil(b0 * bs / step) * step; t <= b1 * bs; t += step) {
-      const x = PAD.l + (t / bs - b0) / (b1 - b0) * pw;
-      if (x > w - PAD.r - 18) break;
-      ctx.fillText(fmtT(t), x, PAD.t + ph + 4);
-    }
-  }
-  // selection overlay
-  if (opts.sel) {
-    const [s0, s1] = opts.sel;
-    const x0 = PAD.l + (s0 - b0) / (b1 - b0) * pw, x1 = PAD.l + (s1 - b0) / (b1 - b0) * pw;
-    ctx.fillStyle = css("--brush"); ctx.fillRect(x0, PAD.t, Math.max(1, x1 - x0), ph);
-    ctx.strokeStyle = css("--c-kernel"); ctx.lineWidth = 1;
-    ctx.strokeRect(Math.round(x0) + .5, PAD.t + .5, Math.max(1, Math.round(x1 - x0)), ph - 1);
-  }
-  if (opts.label) {
-    ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = css("--ink2");
-    ctx.font = "600 12px system-ui, sans-serif";
-    ctx.fillText(opts.label, 2, PAD.t + ph / 2);
-  }
-  cv._geom = {b0, b1, pw, ph, cols, ncol, ymax, y};
-  snapshot(cv);
-  if (cv._hoverX != null) drawCrosshair(cv);
-}
+      // ------------------------------------------------------------ window
+      function setWindow(kind) {
+        if (kind === "all") {
+          S.winSec = null;
+          S.follow = true;
+        } else {
+          S.winSec = Number(kind);
+          S.follow = true;
+        }
+        syncWindow();
+        redraw();
+        refreshTop().catch(showErr);
+        refreshDetail().catch(showErr);
+      }
+      function syncWindow() {
+        const n = S.rows.length;
+        if (S.follow) {
+          S.b1 = n;
+          S.b0 =
+            S.winSec == null
+              ? 0
+              : Math.max(0, n - Math.round(S.winSec / bucketSec()));
+        }
+        for (const b of document.querySelectorAll("[data-win]"))
+          b.classList.toggle(
+            "on",
+            S.follow && String(S.winSec ?? "all") === b.dataset.win,
+          );
+        $("followBtn").classList.toggle("on", S.follow);
+        const bs = bucketSec();
+        $("winLabel").textContent =
+          `Window ${fmtT(S.b0 * bs)} – ${fmtT(S.b1 * bs)} (${fmtT((S.b1 - S.b0) * bs)})`;
+      }
+      function selectRange(b0, b1) {
+        b0 = Math.max(0, Math.min(b0, b1));
+        b1 = Math.min(S.rows.length, Math.max(b0 + 1, b1));
+        S.follow = false;
+        S.b0 = b0;
+        S.b1 = b1;
+        syncWindow();
+        redraw();
+        refreshTop().catch(showErr);
+        refreshDetail().catch(showErr);
+      }
 
-// Keep a copy of the rendered chart so hover and brushing only repaint overlays.
-function snapshot(cv) {
-  const snap = cv._snap || (cv._snap = document.createElement("canvas"));
-  snap.width = cv.width; snap.height = cv.height;
-  snap.getContext("2d").drawImage(cv, 0, 0);
-}
-function restore(cv) {
-  if (!cv._snap) return false;
-  const ctx = cv.getContext("2d"), dpr = window.devicePixelRatio || 1;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, cv.width, cv.height);
-  ctx.drawImage(cv._snap, 0, 0);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return true;
-}
+      // ------------------------------------------------------------ aggregation
+      // Columns of {cat: CPUs busy} for buckets [b0, b1) over the given lanes.
+      function columns(b0, b1, ncol, lanes) {
+        const W = S.cats.length,
+          out = [];
+        const span = Math.max(1, b1 - b0);
+        for (let c = 0; c < ncol; c++) {
+          const s = b0 + Math.floor((c * span) / ncol),
+            e = Math.max(s + 1, b0 + Math.floor(((c + 1) * span) / ncol));
+          const acc = new Float64Array(W);
+          let nb = 0;
+          for (let b = s; b < e && b < S.rows.length; b++, nb++) {
+            const row = S.rows[b];
+            const k = S.meta.period / (mhzAt(b) * 1e6) / bucketSec(); // samples -> CPUs
+            for (const l of lanes)
+              for (let i = 0; i < W; i++) acc[i] += (row[l * W + i] || 0) * k;
+          }
+          const col = {};
+          for (let i = 0; i < W; i++) col[S.cats[i]] = nb ? acc[i] / nb : 0;
+          col.nb = nb;
+          col.s = s;
+          col.e = e;
+          out.push(col);
+        }
+        return out;
+      }
 
-function niceStep(raw) {
-  const p = Math.pow(10, Math.floor(Math.log10(raw)));
-  for (const m of [1, 2, 5, 10]) if (m * p >= raw) return m * p;
-  return 10 * p;
-}
+      // ------------------------------------------------------------ drawing
+      function setupCanvas(cv) {
+        const dpr = window.devicePixelRatio || 1;
+        const w = cv.clientWidth,
+          h = Number(cv.getAttribute("height"));
+        if (
+          cv.width !== Math.round(w * dpr) ||
+          cv.height !== Math.round(h * dpr)
+        ) {
+          cv.width = Math.round(w * dpr);
+          cv.height = Math.round(h * dpr);
+          cv.style.height = h + "px";
+        }
+        const ctx = cv.getContext("2d");
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        return [ctx, w, h];
+      }
+      let PAD = { l: 44, r: 8, t: 6, b: 18 };
+      const PAD_MAIN = PAD,
+        PAD_LANE = { l: 104, r: 8, t: 6, b: 18 };
 
-function drawCrosshair(cv) {
-  const g = cv._geom; if (!g) return;
-  PAD = cv._pad || PAD_MAIN;
-  const ctx = cv.getContext("2d");
-  const x = Math.max(PAD.l, Math.min(PAD.l + g.pw, cv._hoverX));
-  ctx.strokeStyle = css("--ink2"); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(Math.round(x) + .5, PAD.t); ctx.lineTo(Math.round(x) + .5, PAD.t + g.ph); ctx.stroke();
-}
+      function drawStack(cv, b0, b1, lanes, ymax, opts) {
+        PAD = cv._pad || PAD_MAIN;
+        const [ctx, w, h] = setupCanvas(cv);
+        const pw = w - PAD.l - PAD.r,
+          ph = h - PAD.t - PAD.b;
+        const ncol = Math.max(1, Math.min(Math.floor(pw), b1 - b0));
+        const cols = columns(b0, b1, ncol, lanes);
+        if (!ymax)
+          ymax =
+            Math.max(
+              0.05,
+              ...cols.map((c) => STACK.reduce((a, k) => a + (c[k] || 0), 0)),
+            ) * 1.1;
+        const col = colors();
+        const y = (v) => PAD.t + ph - (v / ymax) * ph;
+        // grid + y axis
+        ctx.font = "11px system-ui, sans-serif";
+        ctx.fillStyle = css("--muted");
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        const ticks = opts.ticks(ymax);
+        for (const [v, label] of ticks) {
+          ctx.strokeStyle = css("--grid");
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(PAD.l, Math.round(y(v)) + 0.5);
+          ctx.lineTo(w - PAD.r, Math.round(y(v)) + 0.5);
+          ctx.stroke();
+          ctx.fillText(label, PAD.l - 6, y(v));
+        }
+        // stacked areas
+        const cw = pw / ncol;
+        const base = new Float64Array(ncol);
+        for (const k of STACK) {
+          ctx.fillStyle = col[k];
+          ctx.beginPath();
+          let any = false;
+          for (let i = 0; i < ncol; i++) {
+            const v = cols[i][k] || 0;
+            if (v <= 0) continue;
+            any = true;
+            const x0 = PAD.l + i * cw,
+              top = y(base[i] + v),
+              bot = y(base[i]);
+            ctx.rect(x0, top, Math.max(cw, 0.75), Math.max(bot - top, 0));
+            base[i] += v;
+          }
+          if (any) ctx.fill();
+        }
+        // baseline
+        ctx.strokeStyle = css("--axis");
+        ctx.beginPath();
+        ctx.moveTo(PAD.l, PAD.t + ph + 0.5);
+        ctx.lineTo(w - PAD.r, PAD.t + ph + 0.5);
+        ctx.stroke();
+        // x ticks
+        if (opts.xaxis) {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "top";
+          ctx.fillStyle = css("--muted");
+          const bs = bucketSec(),
+            span = (b1 - b0) * bs;
+          const step = niceStep(span / Math.max(2, pw / 90));
+          for (
+            let t = Math.ceil((b0 * bs) / step) * step;
+            t <= b1 * bs;
+            t += step
+          ) {
+            const x = PAD.l + ((t / bs - b0) / (b1 - b0)) * pw;
+            if (x > w - PAD.r - 18) break;
+            ctx.fillText(fmtT(t), x, PAD.t + ph + 4);
+          }
+        }
+        // selection overlay
+        if (opts.sel) {
+          const [s0, s1] = opts.sel;
+          const x0 = PAD.l + ((s0 - b0) / (b1 - b0)) * pw,
+            x1 = PAD.l + ((s1 - b0) / (b1 - b0)) * pw;
+          ctx.fillStyle = css("--brush");
+          ctx.fillRect(x0, PAD.t, Math.max(1, x1 - x0), ph);
+          ctx.strokeStyle = css("--c-kernel");
+          ctx.lineWidth = 1;
+          ctx.strokeRect(
+            Math.round(x0) + 0.5,
+            PAD.t + 0.5,
+            Math.max(1, Math.round(x1 - x0)),
+            ph - 1,
+          );
+        }
+        if (opts.label) {
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = css("--ink2");
+          ctx.font = "600 12px system-ui, sans-serif";
+          ctx.fillText(opts.label, 2, PAD.t + ph / 2);
+        }
+        cv._geom = { b0, b1, pw, ph, cols, ncol, ymax, y };
+        snapshot(cv);
+        if (cv._hoverX != null) drawCrosshair(cv);
+      }
 
-function legend() {
-  const lg = $("legend"); lg.replaceChildren();
-  for (const k of STACK) {
-    const s = el("span", {style: `--k: var(--c-${k})`}, CAT_LABEL[k]);
-    lg.append(s);
-  }
-}
+      // Keep a copy of the rendered chart so hover and brushing only repaint overlays.
+      function snapshot(cv) {
+        const snap = cv._snap || (cv._snap = document.createElement("canvas"));
+        snap.width = cv.width;
+        snap.height = cv.height;
+        snap.getContext("2d").drawImage(cv, 0, 0);
+      }
+      function restore(cv) {
+        if (!cv._snap) return false;
+        const ctx = cv.getContext("2d"),
+          dpr = window.devicePixelRatio || 1;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(cv._snap, 0, 0);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return true;
+      }
 
-function redraw() {
-  if (!S.meta) return;
-  const lanes = selLanes();
-  const n = S.rows.length;
-  const nv = lanes.filter(l => S.lanes[l].startsWith("vCPU")).length;
-  drawStack($("overview"), 0, Math.max(n, 1), lanes, Math.max(1, lanes.length) * 1.02, {
-    xaxis: true, sel: S.follow && S.winSec == null ? null : [S.b0, S.b1],
-    ticks: m => { const st = m > 8 ? 2 : 1; const t = []; for (let v = 0; v <= m; v += st) t.push([v, v + ""]); return t; },
-  });
-  for (const cv of document.querySelectorAll("#lanes canvas")) {
-    const l = Number(cv.dataset.lane);
-    const isV = S.lanes[l].startsWith("vCPU");
-    drawStack(cv, S.b0, Math.max(S.b1, S.b0 + 1), [l], isV ? 1.02 : null, {
-      xaxis: cv.dataset.last === "1", label: S.lanes[l],
-      ticks: m => isV ? [[0, "0%"], [1, "100%"]] : [[0, "0"], [m / 1.1, (m / 1.1).toFixed(2) + " CPUs"]],
-    });
-  }
-  renderTiles(lanes, nv);
-  renderSeries();
-}
+      function niceStep(raw) {
+        const p = Math.pow(10, Math.floor(Math.log10(raw)));
+        for (const m of [1, 2, 5, 10]) if (m * p >= raw) return m * p;
+        return 10 * p;
+      }
 
-function renderTiles(lanes) {
-  const W = S.cats.length, tot = Object.fromEntries(S.cats.map(c => [c, 0]));
-  let vcpuSec = 0;
-  const vl = lanes.filter(l => S.lanes[l].startsWith("vCPU"));
-  for (let b = S.b0; b < S.b1 && b < S.rows.length; b++) {
-    const row = S.rows[b];
-    for (const l of lanes) for (let i = 0; i < W; i++) tot[S.cats[i]] += samplesToSec(row[l * W + i] || 0, b);
-    vcpuSec += vl.length * bucketSec();
-  }
-  const busy = tot.kernel + tot.user + tot.skid + tot.host;
-  const pct = v => vcpuSec ? (100 * v / vcpuSec).toFixed(1) + "%" : "–";
-  const tiles = [
-    ["kernel", "Guest kernel", pct(tot.kernel), `${(tot.kernel * 1000).toFixed(0)} CPU ms`],
-    ["user", "Guest user", pct(tot.user), `${(tot.user * 1000).toFixed(0)} CPU ms`],
-    ["host", "Host overhead", pct(tot.host), "KVM exits + device emulation"],
-    ["skid", "Unattributed guest", pct(tot.skid), "NMI landed after VM exit"],
-    [null, "Idle (halted)", vcpuSec ? (100 * Math.max(0, 1 - busy / vcpuSec)).toFixed(1) + "%" : "–",
-      `${vl.length} vCPU${vl.length === 1 ? "" : "s"} × ${fmtT((S.b1 - S.b0) * bucketSec())}`],
-  ];
-  if (lanes.some(l => !S.lanes[l].startsWith("vCPU")))
-    tiles.push(["other", "QEMU other threads", `${(tot.other * 1000).toFixed(0)} ms`, "host CPU time, not per vCPU"]);
-  const box = $("tiles"); box.replaceChildren();
-  for (const [k, name, v, d] of tiles)
-    box.append(el("div", {cls: "tile"}, el("div", {cls: "k", style: k ? `--k: var(--c-${k})` : ""}, name),
-      el("div", {cls: "v"}, v), el("div", {cls: "d"}, d)));
-}
+      function drawCrosshair(cv) {
+        const g = cv._geom;
+        if (!g) return;
+        PAD = cv._pad || PAD_MAIN;
+        const ctx = cv.getContext("2d");
+        const x = Math.max(PAD.l, Math.min(PAD.l + g.pw, cv._hoverX));
+        ctx.strokeStyle = css("--ink2");
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, PAD.t);
+        ctx.lineTo(Math.round(x) + 0.5, PAD.t + g.ph);
+        ctx.stroke();
+      }
 
-function renderTop() {
-  const t = S.top; if (!t) return;
-  const tb = $("top").tBodies[0];
-  const filter = S.filter.toLowerCase();
-  let rows = t.rows.filter(r => {
-    const s = S.symbols[r.sym]; if (!s) return false;
-    if (S.kernelOnly && s.cat !== "kernel") return false;
-    if (filter && ![s.name, s.src, s.sym].some(x => x && x.toLowerCase().includes(filter))) return false;
-    return true;
-  });
-  const shown = rows.reduce((a, r) => a + r.n, 0);
-  const mhz = meanMhz(t.b0, t.b1);
-  const max = Math.max(1, ...rows.map(r => r.n));
-  const lanes = selLanes();
-  const frag = document.createDocumentFragment();
-  rows.slice(0, 300).forEach((r, i) => {
-    const s = S.symbols[r.sym];
-    const name = el("td", {cls: "name", title: [s.name, s.src, s.sym].filter(Boolean).join("\n")});
-    name.append(s.name);
-    if (s.src) name.append(el("span", {cls: "full"}, s.src));
-    const lb = el("div", {cls: "lanebars"});
-    const lmax = Math.max(1, ...lanes.map(l => r.lanes[l] || 0));
-    for (const l of lanes) {
-      const v = r.lanes[l] || 0;
-      const bar = el("i", {style: `height:${Math.max(v ? 2 : 0, 16 * v / lmax)}px`});
-      bar.title = `${S.lanes[l]}: ${v} samples`;
-      lb.append(bar);
-    }
-    const tr = el("tr", {cls: "row" + (r.sym === S.selSym ? " selected" : "")},
-      el("td", {cls: "num"}, i + 1), name,
-      el("td", {cls: "num"}, (r.n * S.meta.period / (mhz * 1e3)).toFixed(1)),
-      el("td", {cls: "num"}, shown ? (100 * r.n / shown).toFixed(1) + "%" : ""),
-      el("td", {cls: "barcell"}, el("div", {cls: "bar", style: `width:${100 * r.n / max}%; --k: var(--c-${s.cat})`})),
-      el("td", {}, lb));
-    tr.addEventListener("click", () => selectSym(r.sym));
-    frag.append(tr);
-  });
-  tb.replaceChildren(frag);
-  if (!rows.length) tb.append(el("tr", {}, el("td", {colspan: 6, cls: "empty"}, "No samples in this window.")));
-  $("topSub").textContent = `${shown.toLocaleString()} samples shown of ${t.total.toLocaleString()} in the window` +
-    (t.nrows > t.rows.length ? ` (top ${t.rows.length} of ${t.nrows} symbols)` : "") + ". Click a row for its timeline and hot instructions.";
-}
+      function legend() {
+        const lg = $("legend");
+        lg.replaceChildren();
+        for (const k of STACK) {
+          const s = el("span", { style: `--k: var(--c-${k})` }, CAT_LABEL[k]);
+          lg.append(s);
+        }
+      }
 
-function selectSym(sym) {
-  S.selSym = sym;
-  history.replaceState(null, "", "#sym=" + encodeURIComponent(S.symbols[sym].name));
-  const s = S.symbols[sym];
-  $("dTitle").textContent = s.name;
-  $("dSub").textContent = (s.src ? `${s.src}. ` : "") + (s.sym ? `${s.sym}, ` : "") + (s.hex ? `${s.hex}, ${s.size} bytes. ` : "") +
-    "CPUs spent in this symbol over the selected window and lanes.";
-  for (const tr of $("top").tBodies[0].rows) tr.classList.remove("selected");
-  renderTop();
-  refreshDetail().catch(showErr);
-  loadAsm(sym).catch(showErr);
-}
+      function redraw() {
+        if (!S.meta) return;
+        const lanes = selLanes();
+        const n = S.rows.length;
+        const nv = lanes.filter((l) => S.lanes[l].startsWith("vCPU")).length;
+        drawStack(
+          $("overview"),
+          0,
+          Math.max(n, 1),
+          lanes,
+          Math.max(1, lanes.length) * 1.02,
+          {
+            xaxis: true,
+            sel: S.follow && S.winSec == null ? null : [S.b0, S.b1],
+            ticks: (m) => {
+              const st = m > 8 ? 2 : 1;
+              const t = [];
+              for (let v = 0; v <= m; v += st) t.push([v, v + ""]);
+              return t;
+            },
+          },
+        );
+        for (const cv of document.querySelectorAll("#lanes canvas")) {
+          const l = Number(cv.dataset.lane);
+          const isV = S.lanes[l].startsWith("vCPU");
+          drawStack(
+            cv,
+            S.b0,
+            Math.max(S.b1, S.b0 + 1),
+            [l],
+            isV ? 1.02 : null,
+            {
+              xaxis: cv.dataset.last === "1",
+              label: S.lanes[l],
+              ticks: (m) =>
+                isV
+                  ? [
+                      [0, "0%"],
+                      [1, "100%"],
+                    ]
+                  : [
+                      [0, "0"],
+                      [m / 1.1, (m / 1.1).toFixed(2) + " CPUs"],
+                    ],
+            },
+          );
+        }
+        renderTiles(lanes, nv);
+        renderSeries();
+      }
 
-function renderSeries() {
-  const cv = $("series");
-  PAD = PAD_MAIN;
-  const r = S.series;
-  const [ctx, w, h] = setupCanvas(cv);
-  if (!r || S.selSym == null) return;
-  const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
-  const bs = bucketSec(), span = Math.max(1, r.b1 - r.b0);
-  const per = span / r.cols;                       // buckets per column
-  const k = S.meta.period / (meanMhz(r.b0, r.b1) * 1e6) / (per * bs);
-  const vals = r.data.map(n => n * k);
-  const ymax = Math.max(0.01, ...vals) * 1.15;
-  const y = v => PAD.t + ph - v / ymax * ph;
-  ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = css("--muted"); ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  for (const v of [0, ymax / 1.15 / 2, ymax / 1.15]) {
-    ctx.strokeStyle = css("--grid"); ctx.beginPath(); ctx.moveTo(PAD.l, Math.round(y(v)) + .5); ctx.lineTo(w - PAD.r, Math.round(y(v)) + .5); ctx.stroke();
-    ctx.fillText(v ? v.toPrecision(2) : "0", PAD.l - 6, y(v));
-  }
-  ctx.textAlign = "center"; ctx.textBaseline = "top";
-  const step = niceStep(span * bs / Math.max(2, pw / 90));
-  for (let t = Math.ceil(r.b0 * bs / step) * step; t <= r.b1 * bs; t += step) {
-    const x = PAD.l + (t / bs - r.b0) / span * pw;
-    if (x > w - PAD.r - 18) break;
-    ctx.fillText(fmtT(t), x, PAD.t + ph + 4);
-  }
-  const cat = S.symbols[S.selSym].cat;
-  ctx.strokeStyle = css("--c-" + cat); ctx.lineWidth = 2; ctx.lineJoin = "round";
-  ctx.beginPath();
-  vals.forEach((v, i) => { const x = PAD.l + (i + .5) / r.cols * pw; i ? ctx.lineTo(x, y(v)) : ctx.moveTo(x, y(v)); });
-  ctx.stroke();
-  ctx.save(); ctx.globalAlpha = 0.12; ctx.fillStyle = css("--c-" + cat);
-  ctx.lineTo(PAD.l + (r.cols - .5) / r.cols * pw, y(0)); ctx.lineTo(PAD.l + .5 / r.cols * pw, y(0)); ctx.fill(); ctx.restore();
-  ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(PAD.l, PAD.t + ph + .5); ctx.lineTo(w - PAD.r, PAD.t + ph + .5); ctx.stroke();
-  cv._geom = {pw, ph, vals, cols: r.cols, b0: r.b0, b1: r.b1};
-  snapshot(cv);
-  if (cv._hoverX != null) drawCrosshair(cv);
-}
+      function renderTiles(lanes) {
+        const W = S.cats.length,
+          tot = Object.fromEntries(S.cats.map((c) => [c, 0]));
+        let vcpuSec = 0;
+        const vl = lanes.filter((l) => S.lanes[l].startsWith("vCPU"));
+        for (let b = S.b0; b < S.b1 && b < S.rows.length; b++) {
+          const row = S.rows[b];
+          for (const l of lanes)
+            for (let i = 0; i < W; i++)
+              tot[S.cats[i]] += samplesToSec(row[l * W + i] || 0, b);
+          vcpuSec += vl.length * bucketSec();
+        }
+        const busy = tot.kernel + tot.user + tot.skid + tot.host;
+        const pct = (v) =>
+          vcpuSec ? ((100 * v) / vcpuSec).toFixed(1) + "%" : "–";
+        const tiles = [
+          [
+            "kernel",
+            "Guest kernel",
+            pct(tot.kernel),
+            `${(tot.kernel * 1000).toFixed(0)} CPU ms`,
+          ],
+          [
+            "user",
+            "Guest user",
+            pct(tot.user),
+            `${(tot.user * 1000).toFixed(0)} CPU ms`,
+          ],
+          [
+            "host",
+            "Host overhead",
+            pct(tot.host),
+            "KVM exits + device emulation",
+          ],
+          [
+            "skid",
+            "Unattributed guest",
+            pct(tot.skid),
+            "NMI landed after VM exit",
+          ],
+          [
+            null,
+            "Idle (halted)",
+            vcpuSec
+              ? (100 * Math.max(0, 1 - busy / vcpuSec)).toFixed(1) + "%"
+              : "–",
+            `${vl.length} vCPU${vl.length === 1 ? "" : "s"} × ${fmtT((S.b1 - S.b0) * bucketSec())}`,
+          ],
+        ];
+        if (lanes.some((l) => !S.lanes[l].startsWith("vCPU")))
+          tiles.push([
+            "other",
+            "QEMU other threads",
+            `${(tot.other * 1000).toFixed(0)} ms`,
+            "host CPU time, not per vCPU",
+          ]);
+        const box = $("tiles");
+        box.replaceChildren();
+        for (const [k, name, v, d] of tiles)
+          box.append(
+            el(
+              "div",
+              { cls: "tile" },
+              el(
+                "div",
+                { cls: "k", style: k ? `--k: var(--c-${k})` : "" },
+                name,
+              ),
+              el("div", { cls: "v" }, v),
+              el("div", { cls: "d" }, d),
+            ),
+          );
+      }
 
-// ------------------------------------------------------------ lane widgets
-function buildLanePicker() {
-  const box = $("lanePicker"); box.replaceChildren();
-  S.lanes.forEach(name => {
-    const cb = el("input", {type: "checkbox"});
-    cb.checked = S.laneOn.has(name);
-    cb.addEventListener("change", () => {
-      if (cb.checked) S.laneOn.add(name); else S.laneOn.delete(name);
-      buildLaneCanvases(); redraw(); refreshTop().catch(showErr); refreshDetail().catch(showErr);
-    });
-    box.append(el("label", {cls: "chk"}, cb, name.replace("QEMU other threads", "QEMU other")));
-  });
-}
-function buildLaneCanvases() {
-  const box = $("lanes"); box.replaceChildren();
-  const lanes = selLanes();
-  lanes.forEach((l, i) => {
-    const last = i === lanes.length - 1;
-    const cv = el("canvas", {height: last ? 62 : 44});
-    cv.dataset.lane = l; cv.dataset.last = last ? "1" : "0";
-    cv._pad = PAD_LANE;
-    attachBrush(cv, () => [S.b0, Math.max(S.b1, S.b0 + 1)], laneTip);
-    box.append(cv);
-  });
-}
+      function renderTop() {
+        const t = S.top;
+        if (!t) return;
+        const tb = $("top").tBodies[0];
+        const filter = S.filter.toLowerCase();
+        let rows = t.rows.filter((r) => {
+          const s = S.symbols[r.sym];
+          if (!s) return false;
+          if (S.kernelOnly && s.cat !== "kernel") return false;
+          if (
+            filter &&
+            ![s.name, s.src, s.sym].some(
+              (x) => x && x.toLowerCase().includes(filter),
+            )
+          )
+            return false;
+          return true;
+        });
+        const shown = rows.reduce((a, r) => a + r.n, 0);
+        const mhz = meanMhz(t.b0, t.b1);
+        const max = Math.max(1, ...rows.map((r) => r.n));
+        const lanes = selLanes();
+        const frag = document.createDocumentFragment();
+        rows.slice(0, 300).forEach((r, i) => {
+          const s = S.symbols[r.sym];
+          const name = el("td", {
+            cls: "name",
+            title: [s.name, s.src, s.sym].filter(Boolean).join("\n"),
+          });
+          name.append(s.name);
+          if (s.src) name.append(el("span", { cls: "full" }, s.src));
+          const lb = el("div", { cls: "lanebars" });
+          const lmax = Math.max(1, ...lanes.map((l) => r.lanes[l] || 0));
+          for (const l of lanes) {
+            const v = r.lanes[l] || 0;
+            const bar = el("i", {
+              style: `height:${Math.max(v ? 2 : 0, (16 * v) / lmax)}px`,
+            });
+            bar.title = `${S.lanes[l]}: ${v} samples`;
+            lb.append(bar);
+          }
+          const tr = el(
+            "tr",
+            { cls: "row" + (r.sym === S.selSym ? " selected" : "") },
+            el("td", { cls: "num" }, i + 1),
+            name,
+            el(
+              "td",
+              { cls: "num" },
+              ((r.n * S.meta.period) / (mhz * 1e3)).toFixed(1),
+            ),
+            el(
+              "td",
+              { cls: "num" },
+              shown ? ((100 * r.n) / shown).toFixed(1) + "%" : "",
+            ),
+            el(
+              "td",
+              { cls: "barcell" },
+              el("div", {
+                cls: "bar",
+                style: `width:${(100 * r.n) / max}%; --k: var(--c-${s.cat})`,
+              }),
+            ),
+            el("td", {}, lb),
+          );
+          tr.addEventListener("click", () => selectSym(r.sym));
+          frag.append(tr);
+        });
+        tb.replaceChildren(frag);
+        if (!rows.length)
+          tb.append(
+            el(
+              "tr",
+              {},
+              el(
+                "td",
+                { colspan: 6, cls: "empty" },
+                "No samples in this window.",
+              ),
+            ),
+          );
+        $("topSub").textContent =
+          `${shown.toLocaleString()} samples shown of ${t.total.toLocaleString()} in the window` +
+          (t.nrows > t.rows.length
+            ? ` (top ${t.rows.length} of ${t.nrows} symbols)`
+            : "") +
+          ". Click a row for its timeline and hot instructions.";
+      }
 
-// ------------------------------------------------------------ interaction
-const tip = $("tip");
-function showTip(ev, title, rows) {
-  tip.replaceChildren(el("div", {cls: "t"}, title));
-  for (const [k, label, value] of rows)
-    tip.append(el("div", {cls: "r"}, el("span", {style: `--k: ${k}`}, label), el("b", {}, value)));
-  tip.style.display = "block";
-  const x = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
-  const y = Math.min(ev.clientY + 14, window.innerHeight - tip.offsetHeight - 8);
-  tip.style.left = x + "px"; tip.style.top = y + "px";
-}
-function hideTip() { tip.style.display = "none"; }
+      function selectSym(sym) {
+        S.selSym = sym;
+        history.replaceState(
+          null,
+          "",
+          "#sym=" + encodeURIComponent(S.symbols[sym].name),
+        );
+        const s = S.symbols[sym];
+        $("dTitle").textContent = s.name;
+        $("dSub").textContent =
+          (s.src ? `${s.src}. ` : "") +
+          (s.sym ? `${s.sym}, ` : "") +
+          (s.hex ? `${s.hex}, ${s.size} bytes. ` : "") +
+          "CPUs spent in this symbol over the selected window and lanes.";
+        for (const tr of $("top").tBodies[0].rows)
+          tr.classList.remove("selected");
+        renderTop();
+        refreshDetail().catch(showErr);
+        loadAsm(sym).catch(showErr);
+      }
 
-function colAt(cv, x) {
-  const g = cv._geom; if (!g) return null;
-  PAD = cv._pad || PAD_MAIN;
-  const i = Math.floor((x - PAD.l) / g.pw * g.ncol);
-  return i >= 0 && i < g.ncol ? g.cols[i] : null;
-}
-function stackTip(cv, ev, x, asPct) {
-  const c = colAt(cv, x); if (!c) return hideTip();
-  const bs = bucketSec();
-  const fmt = v => asPct ? (100 * v).toFixed(1) + "%" : v.toFixed(2) + " CPUs";
-  const rows = STACK.slice().reverse().filter(k => (c[k] || 0) > 0.0005).map(k => [css("--c-" + k), CAT_LABEL[k], fmt(c[k])]);
-  if (!rows.length) rows.push([css("--muted"), "idle", asPct ? "100%" : "0 CPUs"]);
-  showTip(ev, `${fmtT(c.s * bs)} – ${fmtT(c.e * bs)}`, rows);
-}
-function laneTip(cv, ev, x) { stackTip(cv, ev, x, S.lanes[Number(cv.dataset.lane)].startsWith("vCPU")); }
+      function renderSeries() {
+        const cv = $("series");
+        PAD = PAD_MAIN;
+        const r = S.series;
+        const [ctx, w, h] = setupCanvas(cv);
+        if (!r || S.selSym == null) return;
+        const pw = w - PAD.l - PAD.r,
+          ph = h - PAD.t - PAD.b;
+        const bs = bucketSec(),
+          span = Math.max(1, r.b1 - r.b0);
+        const per = span / r.cols; // buckets per column
+        const k = S.meta.period / (meanMhz(r.b0, r.b1) * 1e6) / (per * bs);
+        const vals = r.data.map((n) => n * k);
+        const ymax = Math.max(0.01, ...vals) * 1.15;
+        const y = (v) => PAD.t + ph - (v / ymax) * ph;
+        ctx.font = "11px system-ui, sans-serif";
+        ctx.fillStyle = css("--muted");
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        for (const v of [0, ymax / 1.15 / 2, ymax / 1.15]) {
+          ctx.strokeStyle = css("--grid");
+          ctx.beginPath();
+          ctx.moveTo(PAD.l, Math.round(y(v)) + 0.5);
+          ctx.lineTo(w - PAD.r, Math.round(y(v)) + 0.5);
+          ctx.stroke();
+          ctx.fillText(v ? v.toPrecision(2) : "0", PAD.l - 6, y(v));
+        }
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        const step = niceStep((span * bs) / Math.max(2, pw / 90));
+        for (
+          let t = Math.ceil((r.b0 * bs) / step) * step;
+          t <= r.b1 * bs;
+          t += step
+        ) {
+          const x = PAD.l + ((t / bs - r.b0) / span) * pw;
+          if (x > w - PAD.r - 18) break;
+          ctx.fillText(fmtT(t), x, PAD.t + ph + 4);
+        }
+        const cat = S.symbols[S.selSym].cat;
+        ctx.strokeStyle = css("--c-" + cat);
+        ctx.lineWidth = 2;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        vals.forEach((v, i) => {
+          const x = PAD.l + ((i + 0.5) / r.cols) * pw;
+          i ? ctx.lineTo(x, y(v)) : ctx.moveTo(x, y(v));
+        });
+        ctx.stroke();
+        ctx.save();
+        ctx.globalAlpha = 0.12;
+        ctx.fillStyle = css("--c-" + cat);
+        ctx.lineTo(PAD.l + ((r.cols - 0.5) / r.cols) * pw, y(0));
+        ctx.lineTo(PAD.l + (0.5 / r.cols) * pw, y(0));
+        ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = css("--axis");
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(PAD.l, PAD.t + ph + 0.5);
+        ctx.lineTo(w - PAD.r, PAD.t + ph + 0.5);
+        ctx.stroke();
+        cv._geom = { pw, ph, vals, cols: r.cols, b0: r.b0, b1: r.b1 };
+        snapshot(cv);
+        if (cv._hoverX != null) drawCrosshair(cv);
+      }
 
-function attachBrush(cv, range, tipFn) {
-  let drag = null;
-  const xOf = ev => ev.clientX - cv.getBoundingClientRect().left;
-  const bOf = x => { const [b0, b1] = range(); const g = cv._geom; PAD = cv._pad || PAD_MAIN;
-    return b0 + Math.round(Math.max(0, Math.min(1, (x - PAD.l) / g.pw)) * (b1 - b0)); };
-  cv.addEventListener("pointerdown", ev => { if (!cv._geom) return; drag = {x0: xOf(ev)}; cv.setPointerCapture(ev.pointerId); });
-  cv.addEventListener("pointermove", ev => {
-    const x = xOf(ev);
-    cv._hoverX = x;
-    if (drag) {
-      restore(cv);
-      PAD = cv._pad || PAD_MAIN;
-      const ctx = cv.getContext("2d"), g = cv._geom;
-      ctx.fillStyle = css("--brush");
-      ctx.fillRect(Math.min(drag.x0, x), PAD.t, Math.abs(x - drag.x0), g.ph);
-      hideTip();
-    } else {
-      restore(cv); drawCrosshair(cv);
-      tipFn(cv, ev, x);
-    }
-  });
-  cv.addEventListener("pointerup", ev => {
-    if (!drag) return;
-    const x = xOf(ev);
-    if (Math.abs(x - drag.x0) > 3) selectRange(bOf(Math.min(drag.x0, x)), bOf(Math.max(drag.x0, x)));
-    drag = null;
-  });
-  cv.addEventListener("pointerleave", () => { cv._hoverX = null; hideTip(); restore(cv); });
-  cv.addEventListener("dblclick", () => setWindow("all"));
-}
+      // ------------------------------------------------------------ lane widgets
+      function buildLanePicker() {
+        const box = $("lanePicker");
+        box.replaceChildren();
+        S.lanes.forEach((name) => {
+          const cb = el("input", { type: "checkbox" });
+          cb.checked = S.laneOn.has(name);
+          cb.addEventListener("change", () => {
+            if (cb.checked) S.laneOn.add(name);
+            else S.laneOn.delete(name);
+            buildLaneCanvases();
+            redraw();
+            refreshTop().catch(showErr);
+            refreshDetail().catch(showErr);
+          });
+          box.append(
+            el(
+              "label",
+              { cls: "chk" },
+              cb,
+              name.replace("QEMU other threads", "QEMU other"),
+            ),
+          );
+        });
+      }
+      function buildLaneCanvases() {
+        const box = $("lanes");
+        box.replaceChildren();
+        const lanes = selLanes();
+        lanes.forEach((l, i) => {
+          const last = i === lanes.length - 1;
+          const cv = el("canvas", { height: last ? 62 : 44 });
+          cv.dataset.lane = l;
+          cv.dataset.last = last ? "1" : "0";
+          cv._pad = PAD_LANE;
+          attachBrush(cv, () => [S.b0, Math.max(S.b1, S.b0 + 1)], laneTip);
+          box.append(cv);
+        });
+      }
 
-function seriesTip(cv, ev, x) {
-  const g = cv._geom; if (!g) return hideTip();
-  PAD = PAD_MAIN;
-  const i = Math.floor((x - PAD.l) / g.pw * g.cols);
-  if (i < 0 || i >= g.cols) return hideTip();
-  const bs = bucketSec(), span = g.b1 - g.b0;
-  const s = S.symbols[S.selSym];
-  showTip(ev, `${fmtT((g.b0 + i * span / g.cols) * bs)} – ${fmtT((g.b0 + (i + 1) * span / g.cols) * bs)}`,
-    [[css("--c-" + s.cat), s.name, g.vals[i].toFixed(3) + " CPUs"]]);
-}
+      // ------------------------------------------------------------ interaction
+      const tip = $("tip");
+      function showTip(ev, title, rows) {
+        tip.replaceChildren(el("div", { cls: "t" }, title));
+        for (const [k, label, value] of rows)
+          tip.append(
+            el(
+              "div",
+              { cls: "r" },
+              el("span", { style: `--k: ${k}` }, label),
+              el("b", {}, value),
+            ),
+          );
+        tip.style.display = "block";
+        const x = Math.min(
+          ev.clientX + 14,
+          window.innerWidth - tip.offsetWidth - 8,
+        );
+        const y = Math.min(
+          ev.clientY + 14,
+          window.innerHeight - tip.offsetHeight - 8,
+        );
+        tip.style.left = x + "px";
+        tip.style.top = y + "px";
+      }
+      function hideTip() {
+        tip.style.display = "none";
+      }
 
-function showErr(e) {
-  console.error(e);
-  const st = $("status"); st.textContent = "disconnected"; st.className = "pill failed";
-}
+      function colAt(cv, x) {
+        const g = cv._geom;
+        if (!g) return null;
+        PAD = cv._pad || PAD_MAIN;
+        const i = Math.floor(((x - PAD.l) / g.pw) * g.ncol);
+        return i >= 0 && i < g.ncol ? g.cols[i] : null;
+      }
+      function stackTip(cv, ev, x, asPct) {
+        const c = colAt(cv, x);
+        if (!c) return hideTip();
+        const bs = bucketSec();
+        const fmt = (v) =>
+          asPct ? (100 * v).toFixed(1) + "%" : v.toFixed(2) + " CPUs";
+        const rows = STACK.slice()
+          .reverse()
+          .filter((k) => (c[k] || 0) > 0.0005)
+          .map((k) => [css("--c-" + k), CAT_LABEL[k], fmt(c[k])]);
+        if (!rows.length)
+          rows.push([css("--muted"), "idle", asPct ? "100%" : "0 CPUs"]);
+        showTip(ev, `${fmtT(c.s * bs)} – ${fmtT(c.e * bs)}`, rows);
+      }
+      function laneTip(cv, ev, x) {
+        stackTip(
+          cv,
+          ev,
+          x,
+          S.lanes[Number(cv.dataset.lane)].startsWith("vCPU"),
+        );
+      }
 
-// ------------------------------------------------------------ main loop
-async function tick() {
-  if (S.fetching) return;
-  S.fetching = true;
-  try {
-    await refreshMeta();
-    const live = S.meta.status === "live" || S.meta.status === "starting";
-    if (live || !S.rows.length || S.rows.length < S.meta.buckets) {
-      await refreshTimeline();
-      syncWindow(); redraw();
-      if (S.follow || !S.top) { await refreshTop(); await refreshDetail(); }
-    }
-  } catch (e) { showErr(e); }
-  S.fetching = false;
-}
+      function attachBrush(cv, range, tipFn) {
+        let drag = null;
+        const xOf = (ev) => ev.clientX - cv.getBoundingClientRect().left;
+        const bOf = (x) => {
+          const [b0, b1] = range();
+          const g = cv._geom;
+          PAD = cv._pad || PAD_MAIN;
+          return (
+            b0 +
+            Math.round(Math.max(0, Math.min(1, (x - PAD.l) / g.pw)) * (b1 - b0))
+          );
+        };
+        cv.addEventListener("pointerdown", (ev) => {
+          if (!cv._geom) return;
+          drag = { x0: xOf(ev) };
+          cv.setPointerCapture(ev.pointerId);
+        });
+        cv.addEventListener("pointermove", (ev) => {
+          const x = xOf(ev);
+          cv._hoverX = x;
+          if (drag) {
+            restore(cv);
+            PAD = cv._pad || PAD_MAIN;
+            const ctx = cv.getContext("2d"),
+              g = cv._geom;
+            ctx.fillStyle = css("--brush");
+            ctx.fillRect(
+              Math.min(drag.x0, x),
+              PAD.t,
+              Math.abs(x - drag.x0),
+              g.ph,
+            );
+            hideTip();
+          } else {
+            restore(cv);
+            drawCrosshair(cv);
+            tipFn(cv, ev, x);
+          }
+        });
+        cv.addEventListener("pointerup", (ev) => {
+          if (!drag) return;
+          const x = xOf(ev);
+          if (Math.abs(x - drag.x0) > 3)
+            selectRange(bOf(Math.min(drag.x0, x)), bOf(Math.max(drag.x0, x)));
+          drag = null;
+        });
+        cv.addEventListener("pointerleave", () => {
+          cv._hoverX = null;
+          hideTip();
+          restore(cv);
+        });
+        cv.addEventListener("dblclick", () => setWindow("all"));
+      }
 
-for (const b of document.querySelectorAll("[data-win]")) b.addEventListener("click", () => setWindow(b.dataset.win));
-$("followBtn").addEventListener("click", () => { S.follow = !S.follow; syncWindow(); redraw(); refreshTop().catch(showErr); });
-$("kernelOnly").addEventListener("change", e => { S.kernelOnly = e.target.checked; renderTop(); });
-$("filter").addEventListener("input", e => { S.filter = e.target.value; renderTop(); });
-$("themeBtn").addEventListener("click", () => {
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-  const cur = document.documentElement.dataset.theme || (dark ? "dark" : "light");
-  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
-  redraw(); if (S.selSym != null) loadAsm(S.selSym).catch(showErr);
-});
-const ov = $("overview");
-attachBrush(ov, () => [0, Math.max(S.rows.length, 1)], (cv, ev, x) => stackTip(cv, ev, x, false));
-const se = $("series");
-se.addEventListener("pointermove", ev => {
-  se._hoverX = ev.clientX - se.getBoundingClientRect().left;
-  if (restore(se) && se._geom) { drawCrosshair(se); seriesTip(se, ev, se._hoverX); }
-});
-se.addEventListener("pointerleave", () => { se._hoverX = null; hideTip(); restore(se); });
-window.addEventListener("resize", () => redraw());
-legend();
-tick();
-setInterval(tick, 1000);
-</script>
-</body>
+      function seriesTip(cv, ev, x) {
+        const g = cv._geom;
+        if (!g) return hideTip();
+        PAD = PAD_MAIN;
+        const i = Math.floor(((x - PAD.l) / g.pw) * g.cols);
+        if (i < 0 || i >= g.cols) return hideTip();
+        const bs = bucketSec(),
+          span = g.b1 - g.b0;
+        const s = S.symbols[S.selSym];
+        showTip(
+          ev,
+          `${fmtT((g.b0 + (i * span) / g.cols) * bs)} – ${fmtT((g.b0 + ((i + 1) * span) / g.cols) * bs)}`,
+          [[css("--c-" + s.cat), s.name, g.vals[i].toFixed(3) + " CPUs"]],
+        );
+      }
+
+      function showErr(e) {
+        console.error(e);
+        const st = $("status");
+        st.textContent = "disconnected";
+        st.className = "pill failed";
+      }
+
+      // ------------------------------------------------------------ main loop
+      async function tick() {
+        if (S.fetching) return;
+        S.fetching = true;
+        try {
+          await refreshMeta();
+          const live = S.meta.status === "live" || S.meta.status === "starting";
+          if (live || !S.rows.length || S.rows.length < S.meta.buckets) {
+            await refreshTimeline();
+            syncWindow();
+            redraw();
+            if (S.follow || !S.top) {
+              await refreshTop();
+              await refreshDetail();
+            }
+          }
+        } catch (e) {
+          showErr(e);
+        }
+        S.fetching = false;
+      }
+
+      for (const b of document.querySelectorAll("[data-win]"))
+        b.addEventListener("click", () => setWindow(b.dataset.win));
+      $("followBtn").addEventListener("click", () => {
+        S.follow = !S.follow;
+        syncWindow();
+        redraw();
+        refreshTop().catch(showErr);
+      });
+      $("kernelOnly").addEventListener("change", (e) => {
+        S.kernelOnly = e.target.checked;
+        renderTop();
+      });
+      $("filter").addEventListener("input", (e) => {
+        S.filter = e.target.value;
+        renderTop();
+      });
+      $("themeBtn").addEventListener("click", () => {
+        const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+        const cur =
+          document.documentElement.dataset.theme || (dark ? "dark" : "light");
+        document.documentElement.dataset.theme =
+          cur === "dark" ? "light" : "dark";
+        redraw();
+        if (S.selSym != null) loadAsm(S.selSym).catch(showErr);
+      });
+      const ov = $("overview");
+      attachBrush(
+        ov,
+        () => [0, Math.max(S.rows.length, 1)],
+        (cv, ev, x) => stackTip(cv, ev, x, false),
+      );
+      const se = $("series");
+      se.addEventListener("pointermove", (ev) => {
+        se._hoverX = ev.clientX - se.getBoundingClientRect().left;
+        if (restore(se) && se._geom) {
+          drawCrosshair(se);
+          seriesTip(se, ev, se._hoverX);
+        }
+      });
+      se.addEventListener("pointerleave", () => {
+        se._hoverX = null;
+        hideTip();
+        restore(se);
+      });
+      window.addEventListener("resize", () => redraw());
+      legend();
+      tick();
+      setInterval(tick, 1000);
+    </script>
+  </body>
 </html>

@@ -36,8 +36,19 @@ export class IoApicChip {
   }
 
   /** Sends `pin` to `vector` on the CPU with APIC ID `cpu`, masked or not. */
-  route(pin: number, vector: number, trigger: Trigger, polarity: Polarity, cpu: number, masked: boolean): void {
-    const low = vector | (polarity === "low" ? 1 << 13 : 0) | (trigger === "level" ? 1 << 15 : 0) | (masked ? MASKED : 0);
+  route(
+    pin: number,
+    vector: number,
+    trigger: Trigger,
+    polarity: Polarity,
+    cpu: number,
+    masked: boolean,
+  ): void {
+    const low =
+      vector |
+      (polarity === "low" ? 1 << 13 : 0) |
+      (trigger === "level" ? 1 << 15 : 0) |
+      (masked ? MASKED : 0);
     this.write(0x10 + 2 * pin + 1, cpu << 24);
     this.write(0x10 + 2 * pin, low >>> 0);
   }
@@ -46,6 +57,7 @@ export class IoApicChip {
     this.write(0x10 + 2 * pin, (masked ? low | MASKED : low & ~MASKED) >>> 0);
   }
   maskAll(): void {
-    for (let pin = 0; pin < this.pins; pin++) this.write(0x10 + 2 * pin, MASKED);
+    for (let pin = 0; pin < this.pins; pin++)
+      this.write(0x10 + 2 * pin, MASKED);
   }
 }

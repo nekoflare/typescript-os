@@ -4,7 +4,21 @@ import { registerDriver } from "./driver";
 import { fail } from "./errors";
 import { PAGE } from "./frames";
 import type { Frames } from "./frames";
-import { Directory, FileSystem, RegularFile, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFREG, S_IFSOCK, Special, Symlink, now } from "./vnode";
+import {
+  Directory,
+  FileSystem,
+  RegularFile,
+  S_IFBLK,
+  S_IFCHR,
+  S_IFDIR,
+  S_IFIFO,
+  S_IFLNK,
+  S_IFREG,
+  S_IFSOCK,
+  Special,
+  Symlink,
+  now,
+} from "./vnode";
 import type { Credentials, Entry, New, Vnode } from "./vnode";
 
 /** Names a filesystem's directories can have in all (a long link's counts as more); of them, one in so many is kept for root. */
@@ -29,16 +43,22 @@ class TmpFile extends RegularFile {
     return this.length;
   }
   override get blocks(): number {
-    return Math.max(super.blocks, Math.ceil(this.contents.length / PAGE) * (PAGE / 512));
+    return Math.max(
+      super.blocks,
+      Math.ceil(this.contents.length / PAGE) * (PAGE / 512),
+    );
   }
   protected override view(index: number): Uint8Array {
-    return index * PAGE < this.contents.length ? this.contents.subarray(index * PAGE, (index + 1) * PAGE) : NOTHING;
+    return index * PAGE < this.contents.length
+      ? this.contents.subarray(index * PAGE, (index + 1) * PAGE)
+      : NOTHING;
   }
   protected fill(index: number, page: Uint8Array): void {
     page.set(this.view(index));
   }
   protected resize(length: number): void {
-    if (length < this.contents.length) this.contents = this.contents.subarray(0, length);
+    if (length < this.contents.length)
+      this.contents = this.contents.subarray(0, length);
     this.length = length;
   }
   protected override destroy(): void {
@@ -87,7 +107,11 @@ class TmpDirectory extends Directory {
     return node instanceof Symlink ? 1 + (node.target.length >> 8) : 1;
   }
   private checkRoom(who: Credentials): void {
-    if (this.tmp.names >= (who.uid === 0 ? NAMES_MAX : NAMES_MAX - NAMES_MAX / ROOTS_PART)) fail("ENOSPC");
+    if (
+      this.tmp.names >=
+      (who.uid === 0 ? NAMES_MAX : NAMES_MAX - NAMES_MAX / ROOTS_PART)
+    )
+      fail("ENOSPC");
   }
   private put(name: string, node: Vnode): void {
     this.names.set(name, node);
@@ -125,7 +149,10 @@ class TmpDirectory extends Directory {
           ? new TmpDirectory(this.tmp, mode, uid, gid)
           : type === S_IFLNK
             ? new TmpSymlink(this.tmp, uid, gid, what.target ?? "")
-            : type === S_IFIFO || type === S_IFSOCK || type === S_IFCHR || type === S_IFBLK
+            : type === S_IFIFO ||
+                type === S_IFSOCK ||
+                type === S_IFCHR ||
+                type === S_IFBLK
               ? new Special(this.tmp, type | mode, uid, gid)
               : fail("EPERM");
     node.rdev = what.rdev ?? 0;
@@ -144,7 +171,13 @@ class TmpDirectory extends Directory {
     else node.nlink--;
     node.ctime = now();
   }
-  move(name: string, node: Vnode, to: Directory, toName: string, old: Vnode | undefined): void {
+  move(
+    name: string,
+    node: Vnode,
+    to: Directory,
+    toName: string,
+    old: Vnode | undefined,
+  ): void {
     const there = to as TmpDirectory;
     if (old !== undefined) there.unlink(toName, old);
     this.drop(name, node);
@@ -162,7 +195,11 @@ export class Tmpfs extends FileSystem {
     this.root = new TmpDirectory(this, mode, 0, 0);
   }
   override space(): ReturnType<FileSystem["space"]> {
-    return { ...super.space(), files: NAMES_MAX, filesFree: Math.max(0, NAMES_MAX - this.names) };
+    return {
+      ...super.space(),
+      files: NAMES_MAX,
+      filesFree: Math.max(0, NAMES_MAX - this.names),
+    };
   }
   override unmounted(): void {
     this.root.empty();
@@ -172,5 +209,6 @@ export class Tmpfs extends FileSystem {
 registerDriver({
   name: "tmpfs",
   /** Options: mode, the root's permissions. */
-  mount: (_source, options, frames) => new Tmpfs(frames, parseInt(options.mode ?? "755", 8)),
+  mount: (_source, options, frames) =>
+    new Tmpfs(frames, parseInt(options.mode ?? "755", 8)),
 });

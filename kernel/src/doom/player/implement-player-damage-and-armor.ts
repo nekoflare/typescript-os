@@ -33,7 +33,9 @@ export interface PlayerDamageOutput {
   readonly damageAbsorbed: number;
 }
 
-export function applyVanillaPlayerDamage(input: PlayerDamageInput): PlayerDamageOutput {
+export function applyVanillaPlayerDamage(
+  input: PlayerDamageInput,
+): PlayerDamageOutput {
   let damage = input.godMode ? 0 : input.damage;
   if (input.babySkill) {
     damage >>= 1;
@@ -42,7 +44,8 @@ export function applyVanillaPlayerDamage(input: PlayerDamageInput): PlayerDamage
   let armorType: 0 | 1 | 2 = input.armorType;
   let absorbed = 0;
   if (armorType !== 0 && damage > 0) {
-    let saved = armorType === 1 ? Math.floor(damage / 3) : Math.floor(damage / 2);
+    let saved =
+      armorType === 1 ? Math.floor(damage / 3) : Math.floor(damage / 2);
     if (armorPoints <= saved) {
       saved = armorPoints;
       armorType = 0;

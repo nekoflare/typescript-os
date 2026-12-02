@@ -35,13 +35,23 @@ declare module "restructure" {
     fromBuffer(buffer: Uint8Array): T;
     toBuffer(value: T): Uint8Array;
   }
-  type Fields = Record<string, Type<any> | ((this: any, parent: any) => unknown)>;
-  type Decoded<F extends Fields> = { [K in keyof F]: F[K] extends Type<infer T> ? T : F[K] extends (...a: any[]) => infer R ? R : never };
+  type Fields = Record<
+    string,
+    Type<any> | ((this: any, parent: any) => unknown)
+  >;
+  type Decoded<F extends Fields> = {
+    [K in keyof F]: F[K] extends Type<infer T>
+      ? T
+      : F[K] extends (...a: any[]) => infer R
+        ? R
+        : never;
+  };
   export class Struct<F extends Fields> extends Base<Decoded<F>> {
     constructor(fields: F);
     fields: F;
   }
-  type Length = number | string | ((this: any, parent: any) => number) | NumberT;
+  type Length =
+    number | string | ((this: any, parent: any) => number) | NumberT;
   class BufferT extends Base<Uint8Array> {
     constructor(length?: Length);
   }

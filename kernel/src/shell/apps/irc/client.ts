@@ -9,10 +9,33 @@ import { formatIp } from "@/net/addr";
 import { lookup } from "@/net/dns";
 import { TcpServer, TcpSocket } from "@/net/socket";
 import { NetError } from "@/net/stack";
-import { clearInterval, clearTimeout, queueMicrotask, setInterval, setTimeout } from "@/globals";
+import {
+  clearInterval,
+  clearTimeout,
+  queueMicrotask,
+  setInterval,
+  setTimeout,
+} from "@/globals";
 import { FsError, join } from "@/fs/client";
 import { currentUser, sessionFiles } from "@/session";
-import { CTCP, ctcpOf, ctime, decodeLine, dmy, duration, encodeLine, hhmm, hhmmss, isChannel, lc, parseLine, sameName, splitModes, strip, wildcard } from "./protocol";
+import {
+  CTCP,
+  ctcpOf,
+  ctime,
+  decodeLine,
+  dmy,
+  duration,
+  encodeLine,
+  hhmm,
+  hhmmss,
+  isChannel,
+  lc,
+  parseLine,
+  sameName,
+  splitModes,
+  strip,
+  wildcard,
+} from "./protocol";
 import type { Message, Run } from "./protocol";
 import { portsOf, saveSettings } from "./settings";
 import type { PopupKind, Settings } from "./settings";
@@ -41,7 +64,14 @@ export const C = {
   whois: 1,
 };
 
-export type Line = { text: string; color: number; /** Wrapped rows, for the width they were wrapped at. */ wrapped?: { cols: number; rows: Run[][] } };
+export type Line = {
+  text: string;
+  color: number;
+  /** Wrapped rows, for the width they were wrapped at. */ wrapped?: {
+    cols: number;
+    rows: Run[][];
+  };
+};
 
 /** 0: nothing new; 1: an event (a join, a part); 2: a message; 3: a message that names you. */
 export type Activity = 0 | 1 | 2 | 3;
@@ -102,11 +132,27 @@ export type Ui = {
   exit(): void;
 };
 
-export type Timer = { name: string; reps: number; ms: number; cmd: string; handle: number; win: Win };
+export type Timer = {
+  name: string;
+  reps: number;
+  ms: number;
+  cmd: string;
+  handle: number;
+  win: Win;
+};
 
-export type Ctx = { win: Win; nick?: string; address?: string; chan?: string; params?: string[]; text?: string; target?: string };
+export type Ctx = {
+  win: Win;
+  nick?: string;
+  address?: string;
+  chan?: string;
+  params?: string[];
+  text?: string;
+  target?: string;
+};
 
-const URL_RE = /\b((?:https?|ftp):\/\/[^\s"<>\x01-\x1f]+|www\.[^\s"<>\x01-\x1f]+)/gi;
+const URL_RE =
+  /\b((?:https?|ftp):\/\/[^\s"<>\x01-\x1f]+|www\.[^\s"<>\x01-\x1f]+)/gi;
 
 export class Irc {
   readonly windows: Win[] = [];
@@ -183,13 +229,22 @@ export class Irc {
   // ---- windows
 
   find(name: string, kind?: Kind): Win | undefined {
-    return this.windows.find((w) => (kind === undefined || w.kind === kind) && w.kind !== "status" && w.kind !== "list" && sameName(w.name, name));
+    return this.windows.find(
+      (w) =>
+        (kind === undefined || w.kind === kind) &&
+        w.kind !== "status" &&
+        w.kind !== "list" &&
+        sameName(w.name, name),
+    );
   }
   private channel(name: string): Win | undefined {
     return this.find(name, "channel");
   }
   open(kind: Kind, name: string, focus: boolean): Win {
-    const had = kind === "list" ? this.windows.find((w) => w.kind === "list") : this.find(name, kind);
+    const had =
+      kind === "list"
+        ? this.windows.find((w) => w.kind === "list")
+        : this.find(name, kind);
     if (had !== undefined) {
       if (focus) this.ui.focus(had);
       return had;
@@ -203,7 +258,8 @@ export class Irc {
   /** Closes a window: a channel's is parted. */
   close(w: Win): void {
     if (w.kind === "status") return;
-    if (w.kind === "channel" && w.joined && this.state === "connected") this.send(`PART ${w.name}`);
+    if (w.kind === "channel" && w.joined && this.state === "connected")
+      this.send(`PART ${w.name}`);
     const i = this.windows.indexOf(w);
     if (i >= 0) this.windows.splice(i, 1);
     if (this.active === w) this.active = this.status;
@@ -223,7 +279,8 @@ export class Irc {
   print(w: Win, text: string, color: number, activity: Activity = 1): void {
     const stamp = this.settings.timestamp ? `[${hhmm(Date.now())}] ` : "";
     w.lines.push({ text: stamp + text, color });
-    if (w.lines.length > MAX_LINES) w.lines.splice(0, w.lines.length - MAX_LINES);
+    if (w.lines.length > MAX_LINES)
+      w.lines.splice(0, w.lines.length - MAX_LINES);
     if (w !== this.active && activity > w.activity) w.activity = activity;
     w.version++;
     this.log(w, stamp + text);
@@ -237,7 +294,8 @@ export class Irc {
     this.print(this.textWin(), text, color);
   }
   printAll(text: string, color: number): void {
-    for (const w of this.windows) if (w.kind !== "list") this.print(w, text, color, 0);
+    for (const w of this.windows)
+      if (w.kind !== "list") this.print(w, text, color, 0);
   }
   clear(w: Win): void {
     w.lines = [];
@@ -247,7 +305,11 @@ export class Irc {
 
   private log(w: Win, text: string): void {
     const s = this.settings;
-    if (!((w.kind === "channel" && s.logChannels) || (w.kind === "query" && s.logQueries))) return;
+    if (!(
+      (w.kind === "channel" && s.logChannels) ||
+      (w.kind === "query" && s.logQueries)
+    ))
+      return;
     const home = currentUser()?.home;
     if (home === undefined) return;
     const dir = join(home, s.logDir);
@@ -286,10 +348,18 @@ export class Irc {
     const s = this.settings;
     const server = s.servers[s.server];
     if (host === undefined) {
-      if (server === undefined) return this.ui.message("No server is chosen: pick one in the Options dialog.");
+      if (server === undefined)
+        return this.ui.message(
+          "No server is chosen: pick one in the Options dialog.",
+        );
       host = server.host;
     }
-    const ports = port !== undefined ? [port] : host === server?.host ? portsOf(server.ports) : [6667];
+    const ports =
+      port !== undefined
+        ? [port]
+        : host === server?.host
+          ? portsOf(server.ports)
+          : [6667];
     if (this.connected) this.quit(s.quitMessage, false);
     clearTimeout(this.retryTimer);
     this.userQuit = false;
@@ -301,7 +371,12 @@ export class Irc {
     this.nickTries = 0;
     this.serverName = host;
     this.changed();
-    this.print(this.status, `*** Connecting to ${host} (${this.port})`, C.info, 0);
+    this.print(
+      this.status,
+      `*** Connecting to ${host} (${this.port})`,
+      C.info,
+      0,
+    );
     let ip: number;
     try {
       ip = (await lookup(host)).addresses[0];
@@ -319,16 +394,27 @@ export class Irc {
       if (!(e instanceof NetError)) throw e;
       this.stopIdentd();
       if (this.state !== "connecting" || this.host !== host) return;
-      this.print(this.status, `*** Unable to connect to server (${e.message})`, C.info);
+      this.print(
+        this.status,
+        `*** Unable to connect to server (${e.message})`,
+        C.info,
+      );
       return this.failed();
     }
     if (this.state !== "connecting" || this.host !== host) return sock.abort();
     this.sock = sock;
     this.localIp = sock.localAddress;
     this.tries = 0;
-    this.print(this.status, `*** Local host: ${formatIp(this.localIp)} (${formatIp(this.localIp)})`, C.info, 0);
+    this.print(
+      this.status,
+      `*** Local host: ${formatIp(this.localIp)} (${formatIp(this.localIp)})`,
+      C.info,
+      0,
+    );
     this.send(`NICK ${s.nick}`);
-    this.send(`USER ${s.identUser || s.nick} "${formatIp(this.localIp)}" "${host}" :${s.name}`);
+    this.send(
+      `USER ${s.identUser || s.nick} "${formatIp(this.localIp)}" "${host}" :${s.name}`,
+    );
     void this.readLoop(sock);
   }
 
@@ -339,7 +425,12 @@ export class Irc {
     if (s.retry && this.tries < s.retries && !this.userQuit) {
       this.tries++;
       this.retryTimer = setTimeout(() => {
-        this.print(this.status, `*** Connect retry #${this.tries} ${this.host} (${this.port})`, C.info, 0);
+        this.print(
+          this.status,
+          `*** Connect retry #${this.tries} ${this.host} (${this.port})`,
+          C.info,
+          0,
+        );
         void this.connect(this.host);
       }, s.retryDelay * 1000);
     }
@@ -366,7 +457,9 @@ export class Irc {
             this.handle(line);
           } catch (e) {
             if (e instanceof Halt) continue;
-            print(`mirc: ${line}: ${e instanceof Error ? e.message : String(e)}`);
+            print(
+              `mirc: ${line}: ${e instanceof Error ? e.message : String(e)}`,
+            );
           }
         }
         buf = all.slice(start);
@@ -400,7 +493,10 @@ export class Irc {
     const s = this.settings;
     if (!this.userQuit && was && s.reconnect) {
       this.tries = 0;
-      this.retryTimer = setTimeout(() => void this.connect(this.host, this.port), 2000);
+      this.retryTimer = setTimeout(
+        () => void this.connect(this.host, this.port),
+        2000,
+      );
     }
     this.changed();
   }
@@ -410,9 +506,11 @@ export class Irc {
     if (sock === null) return;
     // Nothing a line could carry past its end.
     const clean = line.replace(/[\r\n]/g, " ");
-    void sock.write(encodeLine(`${clean.slice(0, 510)}\r\n`)).catch((e: unknown) => {
-      if (!(e instanceof NetError)) throw e;
-    });
+    void sock
+      .write(encodeLine(`${clean.slice(0, 510)}\r\n`))
+      .catch((e: unknown) => {
+        if (!(e instanceof NetError)) throw e;
+      });
   }
 
   quit(message: string, user = true): void {
@@ -455,7 +553,12 @@ export class Irc {
   }
   private async answerIdent(c: TcpSocket): Promise<void> {
     try {
-      this.print(this.status, `*** Identd request from ${formatIp(c.remoteAddress)}`, C.info, 0);
+      this.print(
+        this.status,
+        `*** Identd request from ${formatIp(c.remoteAddress)}`,
+        C.info,
+        0,
+      );
       let text = "";
       while (!text.includes("\n") && text.length < 100) {
         const b = await c.read();
@@ -517,8 +620,17 @@ export class Irc {
         return;
       }
       case "INVITE": {
-        this.printActive(`*** ${m.nick} (${m.address}) invites you to join ${p[1]}`, C.invite);
-        this.remote("INVITE", { win: this.active, nick: m.nick, address: m.address, chan: p[1], params: [p[1]] });
+        this.printActive(
+          `*** ${m.nick} (${m.address}) invites you to join ${p[1]}`,
+          C.invite,
+        );
+        this.remote("INVITE", {
+          win: this.active,
+          nick: m.nick,
+          address: m.address,
+          chan: p[1],
+          params: [p[1]],
+        });
         if (this.settings.joinOnInvite) this.send(`JOIN ${p[1]}`);
         return;
       }
@@ -545,7 +657,8 @@ export class Irc {
     if (this.ignored(m)) return;
     const ctcp = ctcpOf(text);
     const toChan = isChannel(target, this.chanTypes);
-    if (ctcp !== null && ctcp.cmd !== "ACTION") return this.ctcpRequest(m, target, ctcp.cmd, ctcp.args);
+    if (ctcp !== null && ctcp.cmd !== "ACTION")
+      return this.ctcpRequest(m, target, ctcp.cmd, ctcp.args);
     const action = ctcp !== null;
     const body = action ? ctcp.args : text;
     this.catchUrls(body);
@@ -568,8 +681,21 @@ export class Irc {
       }
     }
     const hl = this.highlights(body);
-    this.print(w, action ? `* ${m.nick} ${body}` : `<${m.nick}> ${body}`, action ? C.action : C.normal, hl ? 3 : 2);
-    const ctx: Ctx = { win: w, nick: m.nick, address: m.address, chan: toChan ? target : undefined, params: body.split(" ").filter((x) => x !== ""), text: body, target };
+    this.print(
+      w,
+      action ? `* ${m.nick} ${body}` : `<${m.nick}> ${body}`,
+      action ? C.action : C.normal,
+      hl ? 3 : 2,
+    );
+    const ctx: Ctx = {
+      win: w,
+      nick: m.nick,
+      address: m.address,
+      chan: toChan ? target : undefined,
+      params: body.split(" ").filter((x) => x !== ""),
+      text: body,
+      target,
+    };
     this.remote(action ? "ACTION" : "TEXT", ctx);
   }
 
@@ -580,45 +706,82 @@ export class Irc {
     if (ctcp !== null) {
       if (ctcp.cmd === "PING") {
         const sent = this.ctcpPings.get(lc(m.nick)) ?? Number(ctcp.args);
-        const secs = Number.isFinite(sent) ? Math.max(0, Math.round((Date.now() - sent) / 1000)) : 0;
+        const secs = Number.isFinite(sent)
+          ? Math.max(0, Math.round((Date.now() - sent) / 1000))
+          : 0;
         this.printActive(`[${m.nick} PING reply]: ${secs}secs`, C.ctcp);
-      } else this.printActive(`[${m.nick} ${ctcp.cmd} reply]: ${ctcp.args}`, C.ctcp);
+      } else
+        this.printActive(`[${m.nick} ${ctcp.cmd} reply]: ${ctcp.args}`, C.ctcp);
       return;
     }
     // From the server, before we're registered or ever: the status window.
     if (m.address === "" || !this.registered) {
-      this.print(this.status, `-${m.nick || this.serverName}- ${text}`, C.notice, 0);
+      this.print(
+        this.status,
+        `-${m.nick || this.serverName}- ${text}`,
+        C.notice,
+        0,
+      );
       return;
     }
     if (isChannel(target, this.chanTypes)) {
       const w = this.channel(target);
-      this.print(w ?? this.textWin(), `-${m.nick}:${target}- ${text}`, C.notice, 2);
+      this.print(
+        w ?? this.textWin(),
+        `-${m.nick}:${target}- ${text}`,
+        C.notice,
+        2,
+      );
     } else {
       const q = this.find(m.nick, "query");
       this.print(q ?? this.textWin(), `-${m.nick}- ${text}`, C.notice, 2);
     }
-    this.remote("NOTICE", { win: this.active, nick: m.nick, address: m.address, chan: isChannel(target, this.chanTypes) ? target : undefined, params: text.split(" "), text, target });
+    this.remote("NOTICE", {
+      win: this.active,
+      nick: m.nick,
+      address: m.address,
+      chan: isChannel(target, this.chanTypes) ? target : undefined,
+      params: text.split(" "),
+      text,
+      target,
+    });
   }
 
-  private ctcpRequest(m: Message, target: string, cmd: string, args: string): void {
+  private ctcpRequest(
+    m: Message,
+    target: string,
+    cmd: string,
+    args: string,
+  ): void {
     const where = isChannel(target, this.chanTypes) ? `:${target}` : "";
-    this.printActive(`[${m.nick}${where} ${cmd}${args && cmd !== "PING" ? ` ${args}` : ""}]`, C.ctcp);
-    const reply = (text: string) => this.send(`NOTICE ${m.nick} :${CTCP}${cmd} ${text}${CTCP}`);
+    this.printActive(
+      `[${m.nick}${where} ${cmd}${args && cmd !== "PING" ? ` ${args}` : ""}]`,
+      C.ctcp,
+    );
+    const reply = (text: string) =>
+      this.send(`NOTICE ${m.nick} :${CTCP}${cmd} ${text}${CTCP}`);
     switch (cmd) {
       case "VERSION":
-        return reply("mIRC32 v5.91 for TypeScriptOS (an imitation, in TypeScript)");
+        return reply(
+          "mIRC32 v5.91 for TypeScriptOS (an imitation, in TypeScript)",
+        );
       case "PING":
         return reply(args);
       case "TIME":
         return reply(ctime(Date.now(), true));
       case "FINGER":
-        return reply(`${this.settings.name} (${this.settings.email}) Idle 0 seconds`);
+        return reply(
+          `${this.settings.name} (${this.settings.email}) Idle 0 seconds`,
+        );
       case "USERINFO":
         return reply(this.settings.name);
       case "CLIENTINFO":
         return reply("ACTION CLIENTINFO FINGER PING TIME USERINFO VERSION");
       case "DCC":
-        return this.printActive(`*** DCC from ${m.nick} isn't taken: TypeScriptOS's mIRC has no DCC yet`, C.info);
+        return this.printActive(
+          `*** DCC from ${m.nick} isn't taken: TypeScriptOS's mIRC has no DCC yet`,
+          C.info,
+        );
     }
   }
 
@@ -657,8 +820,13 @@ export class Irc {
     }
     const w = this.channel(chan);
     if (w === undefined) return;
-    w.members.set(lc(m.nick), { nick: m.nick, prefixes: "", address: m.address });
-    if (!this.ignored(m)) this.print(w, `*** Joins: ${m.nick} (${m.address})`, C.join);
+    w.members.set(lc(m.nick), {
+      nick: m.nick,
+      prefixes: "",
+      address: m.address,
+    });
+    if (!this.ignored(m))
+      this.print(w, `*** Joins: ${m.nick} (${m.address})`, C.join);
     this.remote("JOIN", { win: w, nick: m.nick, address: m.address, chan });
   }
 
@@ -668,13 +836,30 @@ export class Irc {
     if (w === undefined) return;
     if (this.isMe(m.nick)) {
       w.joined = false;
-      this.remote("PART", { win: w, nick: m.nick, address: m.address, chan, text: reason });
+      this.remote("PART", {
+        win: w,
+        nick: m.nick,
+        address: m.address,
+        chan,
+        text: reason,
+      });
       this.close(w);
       return;
     }
     w.members.delete(lc(m.nick));
-    if (!this.ignored(m)) this.print(w, `*** Parts: ${m.nick} (${m.address})${reason ? ` (${reason})` : ""}`, C.part);
-    this.remote("PART", { win: w, nick: m.nick, address: m.address, chan, text: reason });
+    if (!this.ignored(m))
+      this.print(
+        w,
+        `*** Parts: ${m.nick} (${m.address})${reason ? ` (${reason})` : ""}`,
+        C.part,
+      );
+    this.remote("PART", {
+      win: w,
+      nick: m.nick,
+      address: m.address,
+      chan,
+      text: reason,
+    });
   }
 
   private kick(m: Message): void {
@@ -690,17 +875,37 @@ export class Irc {
       w.members.delete(lc(who));
       this.print(w, `*** ${who} was kicked by ${m.nick} (${reason})`, C.kick);
     }
-    this.remote("KICK", { win: w, nick: m.nick, address: m.address, chan, params: [who], text: reason });
+    this.remote("KICK", {
+      win: w,
+      nick: m.nick,
+      address: m.address,
+      chan,
+      params: [who],
+      text: reason,
+    });
   }
 
   private quitEvent(m: Message): void {
     const reason = m.params[0] ?? "";
     for (const w of this.windows) {
-      if ((w.kind === "channel" && w.members.delete(lc(m.nick))) || (w.kind === "query" && sameName(w.name, m.nick))) {
-        if (!this.ignored(m)) this.print(w, `*** Quits: ${m.nick} (${m.address}) (${reason})`, C.quit);
+      if (
+        (w.kind === "channel" && w.members.delete(lc(m.nick))) ||
+        (w.kind === "query" && sameName(w.name, m.nick))
+      ) {
+        if (!this.ignored(m))
+          this.print(
+            w,
+            `*** Quits: ${m.nick} (${m.address}) (${reason})`,
+            C.quit,
+          );
       }
     }
-    this.remote("QUIT", { win: this.status, nick: m.nick, address: m.address, text: reason });
+    this.remote("QUIT", {
+      win: this.status,
+      nick: m.nick,
+      address: m.address,
+      text: reason,
+    });
   }
 
   private nick(m: Message): void {
@@ -716,31 +921,58 @@ export class Irc {
         if (mem === undefined) continue;
         w.members.delete(lc(m.nick));
         w.members.set(lc(to), { ...mem, nick: to });
-        this.print(w, mine ? `*** Your nick is now ${to}` : `*** ${m.nick} is now known as ${to}`, C.nick);
+        this.print(
+          w,
+          mine
+            ? `*** Your nick is now ${to}`
+            : `*** ${m.nick} is now known as ${to}`,
+          C.nick,
+        );
       } else if (w.kind === "query" && sameName(w.name, m.nick)) {
         w.name = to;
         this.print(w, `*** ${m.nick} is now known as ${to}`, C.nick);
       }
     }
-    this.remote("NICK", { win: this.status, nick: m.nick, address: m.address, params: [to], text: to });
+    this.remote("NICK", {
+      win: this.status,
+      nick: m.nick,
+      address: m.address,
+      params: [to],
+      text: to,
+    });
     this.changed();
   }
 
   private mode(m: Message): void {
     const [target, modes = "", ...args] = m.params;
     if (!isChannel(target, this.chanTypes)) {
-      if (this.isMe(target)) this.usermodes = applyUserModes(this.usermodes, modes);
-      this.print(this.status, `*** ${m.nick} sets mode: ${[modes, ...args].join(" ")}`, C.mode, 0);
+      if (this.isMe(target))
+        this.usermodes = applyUserModes(this.usermodes, modes);
+      this.print(
+        this.status,
+        `*** ${m.nick} sets mode: ${[modes, ...args].join(" ")}`,
+        C.mode,
+        0,
+      );
       this.changed();
       return;
     }
     const w = this.channel(target);
     if (w === undefined) return;
     this.applyChannelModes(w, modes, args, m.nick);
-    this.print(w, `*** ${m.nick} sets mode: ${[modes, ...args].join(" ")}`, C.mode);
+    this.print(
+      w,
+      `*** ${m.nick} sets mode: ${[modes, ...args].join(" ")}`,
+      C.mode,
+    );
   }
 
-  private applyChannelModes(w: Win, modes: string, args: string[], by: string): void {
+  private applyChannelModes(
+    w: Win,
+    modes: string,
+    args: string[],
+    by: string,
+  ): void {
     const withArg = this.listModes + this.argModes + this.prefixModes;
     for (const ch of splitModes(modes, args, withArg, this.setArgModes)) {
       const pi = this.prefixModes.indexOf(ch.mode);
@@ -748,7 +980,11 @@ export class Irc {
         const mem = this.member(w, ch.arg);
         if (mem === undefined) continue;
         const sym = this.prefixChars[pi];
-        mem.prefixes = ch.on ? (mem.prefixes.includes(sym) ? mem.prefixes : sortPrefixes(mem.prefixes + sym, this.prefixChars)) : mem.prefixes.replace(sym, "");
+        mem.prefixes = ch.on
+          ? mem.prefixes.includes(sym)
+            ? mem.prefixes
+            : sortPrefixes(mem.prefixes + sym, this.prefixChars)
+          : mem.prefixes.replace(sym, "");
       } else if (ch.mode === "b") {
         if (ch.arg === null) continue;
         if (ch.on) w.bans.push({ mask: ch.arg, by, at: Date.now() });
@@ -761,7 +997,10 @@ export class Irc {
       } else if (ch.mode === "l") {
         w.limit = ch.on ? (ch.arg ?? "") : "";
         w.modes = ch.on ? addMode(w.modes, "l") : w.modes.replace("l", "");
-      } else w.modes = ch.on ? addMode(w.modes, ch.mode) : w.modes.replace(ch.mode, "");
+      } else
+        w.modes = ch.on
+          ? addMode(w.modes, ch.mode)
+          : w.modes.replace(ch.mode, "");
     }
     w.version++;
     this.changed();
@@ -808,13 +1047,23 @@ export class Irc {
         return;
       case 301: {
         const q = this.find(p[1], "query");
-        this.print(q ?? this.whoisWin(), `${p[1]} is away: ${p[2] ?? ""}`, C.whois, 0);
+        this.print(
+          q ?? this.whoisWin(),
+          `${p[1]} is away: ${p[2] ?? ""}`,
+          C.whois,
+          0,
+        );
         return;
       }
       case 303: {
         if (this.quietIson > 0) {
           this.quietIson--;
-          const on = new Set((p[1] ?? "").split(" ").filter((x) => x !== "").map(lc));
+          const on = new Set(
+            (p[1] ?? "")
+              .split(" ")
+              .filter((x) => x !== "")
+              .map(lc),
+          );
           for (const nick of this.settings.notifyList) {
             const k = lc(nick);
             if (on.has(k) && !this.notified.has(k)) {
@@ -842,18 +1091,38 @@ export class Irc {
         return;
       case 311:
         this.print(this.whoisWin(), "-", C.whois, 0);
-        this.print(this.whoisWin(), `${p[1]} is ${p[2]}@${p[3]} * ${p[5] ?? ""}`, C.whois, 0);
+        this.print(
+          this.whoisWin(),
+          `${p[1]} is ${p[2]}@${p[3]} * ${p[5] ?? ""}`,
+          C.whois,
+          0,
+        );
         return;
       case 312:
-        this.print(this.whoisWin(), `${p[1]} using ${p[2]} ${p[3] ?? ""}`, C.whois, 0);
+        this.print(
+          this.whoisWin(),
+          `${p[1]} using ${p[2]} ${p[3] ?? ""}`,
+          C.whois,
+          0,
+        );
         return;
       case 313:
-        this.print(this.whoisWin(), `${p[1]} ${p[2] ?? "is an IRC Operator"}`, C.whois, 0);
+        this.print(
+          this.whoisWin(),
+          `${p[1]} ${p[2] ?? "is an IRC Operator"}`,
+          C.whois,
+          0,
+        );
         return;
       case 317: {
         const idle = Number(p[2]);
         const on = Number(p[3]);
-        this.print(this.whoisWin(), `${p[1]} has been idle ${duration(idle)}${Number.isFinite(on) && p.length > 4 ? `, signed on ${ctime(on * 1000)}` : ""}`, C.whois, 0);
+        this.print(
+          this.whoisWin(),
+          `${p[1]} has been idle ${duration(idle)}${Number.isFinite(on) && p.length > 4 ? `, signed on ${ctime(on * 1000)}` : ""}`,
+          C.whois,
+          0,
+        );
         return;
       }
       case 318:
@@ -865,7 +1134,12 @@ export class Irc {
         return;
       case 314:
         this.print(st, "-", C.whois, 0);
-        this.print(st, `${p[1]} was ${p[2]}@${p[3]} * ${p[5] ?? ""}`, C.whois, 0);
+        this.print(
+          st,
+          `${p[1]} was ${p[2]}@${p[3]} * ${p[5] ?? ""}`,
+          C.whois,
+          0,
+        );
         return;
       case 369:
         this.print(st, `${p[1]} End of /WHOWAS list.`, C.whois, 0);
@@ -878,8 +1152,14 @@ export class Irc {
         return;
       }
       case 322: {
-        const w = this.windows.find((x) => x.kind === "list") ?? this.open("list", "Channels List", true);
-        w.entries.push({ name: p[1], users: Number(p[2]) || 0, topic: strip(p[3] ?? "") });
+        const w =
+          this.windows.find((x) => x.kind === "list") ??
+          this.open("list", "Channels List", true);
+        w.entries.push({
+          name: p[1],
+          users: Number(p[2]) || 0,
+          topic: strip(p[3] ?? ""),
+        });
         w.version++;
         this.changed();
         return;
@@ -887,7 +1167,9 @@ export class Irc {
       case 323: {
         const w = this.windows.find((x) => x.kind === "list");
         if (w !== undefined) {
-          w.entries.sort((a, b) => (lc(a.name) < lc(b.name) ? -1 : lc(a.name) > lc(b.name) ? 1 : 0));
+          w.entries.sort((a, b) =>
+            lc(a.name) < lc(b.name) ? -1 : lc(a.name) > lc(b.name) ? 1 : 0,
+          );
           w.version++;
           this.changed();
         }
@@ -922,7 +1204,12 @@ export class Irc {
         const w = this.channel(p[1]);
         if (w === undefined) break;
         w.topicBy = (p[2] ?? "").split("!")[0];
-        this.print(w, `*** Set by ${w.topicBy} on ${ctime(Number(p[3]) * 1000)}`, C.topic, 0);
+        this.print(
+          w,
+          `*** Set by ${w.topicBy} on ${ctime(Number(p[3]) * 1000)}`,
+          C.topic,
+          0,
+        );
         return;
       }
       case 341:
@@ -949,7 +1236,11 @@ export class Irc {
           let i = 0;
           while (i < word.length && this.prefixChars.includes(word[i])) i++;
           const nick = word.slice(i).split("!")[0];
-          w.members.set(lc(nick), { nick, prefixes: sortPrefixes(word.slice(0, i), this.prefixChars), address: "" });
+          w.members.set(lc(nick), {
+            nick,
+            prefixes: sortPrefixes(word.slice(0, i), this.prefixChars),
+            address: "",
+          });
         }
         w.version++;
         this.changed();
@@ -960,7 +1251,12 @@ export class Irc {
         break;
       case 367: {
         const w = this.channel(p[1]);
-        if (w !== undefined && !w.bans.some((b) => b.mask === p[2])) w.bans.push({ mask: p[2], by: p[3] ?? "", at: Number(p[4]) * 1000 || 0 });
+        if (w !== undefined && !w.bans.some((b) => b.mask === p[2]))
+          w.bans.push({
+            mask: p[2],
+            by: p[3] ?? "",
+            at: Number(p[4]) * 1000 || 0,
+          });
         break;
       }
       case 375:
@@ -988,7 +1284,12 @@ export class Irc {
       case 477:
       case 482: {
         const w = this.channel(p[1]);
-        this.print(w ?? st, `${p[1]} ${p[2] ?? ""}`, C.info, w === undefined ? 0 : 1);
+        this.print(
+          w ?? st,
+          `${p[1]} ${p[2] ?? ""}`,
+          C.info,
+          w === undefined ? 0 : 1,
+        );
         return;
       }
       case 432:
@@ -1004,7 +1305,9 @@ export class Irc {
   }
 
   private whoisWin(): Win {
-    return this.settings.whoisInActive && this.active.kind !== "list" ? this.active : this.status;
+    return this.settings.whoisInActive && this.active.kind !== "list"
+      ? this.active
+      : this.status;
   }
 
   private nickInUse(nick: string): void {
@@ -1015,19 +1318,28 @@ export class Irc {
       this.send(`NICK ${s.anick}`);
       return;
     }
-    void this.ui.prompt("Nickname in use", `The nickname ${nick} is already in use, please choose another:`).then((n) => {
-      if (n === null || n.trim() === "") return this.quit("", true);
-      this.me = n.trim().split(" ")[0];
-      this.send(`NICK ${this.me}`);
-    });
+    void this.ui
+      .prompt(
+        "Nickname in use",
+        `The nickname ${nick} is already in use, please choose another:`,
+      )
+      .then((n) => {
+        if (n === null || n.trim() === "") return this.quit("", true);
+        this.me = n.trim().split(" ")[0];
+        this.send(`NICK ${this.me}`);
+      });
   }
 
   private afterConnect(): void {
     const s = this.settings;
     // Channels that are open (a reconnect) are joined again.
-    const open = this.windows.filter((w) => w.kind === "channel").map((w) => w.name);
+    const open = this.windows
+      .filter((w) => w.kind === "channel")
+      .map((w) => w.name);
     if (open.length > 0) this.send(`JOIN ${open.join(",")}`);
-    if (s.perform) for (const l of s.performLines) if (l.trim() !== "") void this.exec(l, { win: this.status });
+    if (s.perform)
+      for (const l of s.performLines)
+        if (l.trim() !== "") void this.exec(l, { win: this.status });
     this.remote("CONNECT", { win: this.status });
     if (s.folderOnConnect && open.length === 0) this.ui.folder();
     clearInterval(this.notifyTimer);
@@ -1050,7 +1362,9 @@ export class Irc {
     if (text === "") return;
     if (!plain && text.startsWith("/")) {
       // As mIRC: "//" evaluates identifiers and runs each of "a | b"; "/" takes the line as it is.
-      const run = text.startsWith("//") ? this.exec(text, { win: w }) : this.command(text.replace(/^\/+/, ""), { win: w }, 0);
+      const run = text.startsWith("//")
+        ? this.exec(text, { win: w })
+        : this.command(text.replace(/^\/+/, ""), { win: w }, 0);
       void run.catch((e: unknown) => {
         if (!(e instanceof Halt)) throw e;
       });
@@ -1061,15 +1375,22 @@ export class Irc {
 
   /** Says something in a channel or query window. */
   say(w: Win, text: string): void {
-    if (w.kind !== "channel" && w.kind !== "query") return this.print(this.status, `*** You're not on a channel`, C.info, 0);
-    if (!this.registered) return this.print(w, `*** Not connected to server`, C.info, 0);
+    if (w.kind !== "channel" && w.kind !== "query")
+      return this.print(this.status, `*** You're not on a channel`, C.info, 0);
+    if (!this.registered)
+      return this.print(w, `*** Not connected to server`, C.info, 0);
     this.send(`PRIVMSG ${w.name} :${text}`);
     this.print(w, `<${this.me}> ${text}`, C.own, 0);
   }
 
   private needServer(w: Win): boolean {
     if (this.registered) return true;
-    this.print(w.kind === "list" ? this.status : w, `*** Not connected to server`, C.info, 0);
+    this.print(
+      w.kind === "list" ? this.status : w,
+      `*** Not connected to server`,
+      C.info,
+      0,
+    );
     return false;
   }
 
@@ -1099,7 +1420,8 @@ export class Irc {
   /** Identifiers: $1, $2-, $$1, #$1, $?="prompt", $me, $nick, $chan, %vars, $+... */
   async evaluate(s: string, ctx: Ctx): Promise<string> {
     const params = ctx.params ?? [];
-    const re = /(\$\$?\?(?:="([^"]*)")?)|(#?)(\$\$?)(\d+)(-(\d*))?|\$([a-z]+)(?:\(([^)]*)\))?|(%[A-Za-z0-9_.]+)|(^|\s)#(?=\s|$)/g;
+    const re =
+      /(\$\$?\?(?:="([^"]*)")?)|(#?)(\$\$?)(\d+)(-(\d*))?|\$([a-z]+)(?:\(([^)]*)\))?|(%[A-Za-z0-9_.]+)|(^|\s)#(?=\s|$)/g;
     let out = "";
     let last = 0;
     for (let m = re.exec(s); m !== null; m = re.exec(s)) {
@@ -1114,10 +1436,17 @@ export class Irc {
         const n = Number(m[5]);
         const from = Math.max(0, n - 1);
         let v: string;
-        if (m[6] !== undefined) v = params.slice(from, m[7] === "" || m[7] === undefined ? undefined : Number(m[7])).join(" ");
+        if (m[6] !== undefined)
+          v = params
+            .slice(
+              from,
+              m[7] === "" || m[7] === undefined ? undefined : Number(m[7]),
+            )
+            .join(" ");
         else v = n === 0 ? params.join(" ") : (params[from] ?? "");
         if (v === "" && m[4] === "$$") throw new Halt();
-        if (m[3] === "#" && v !== "" && !isChannel(v, this.chanTypes)) v = `#${v}`;
+        if (m[3] === "#" && v !== "" && !isChannel(v, this.chanTypes))
+          v = `#${v}`;
         else if (m[3] === "#" && v === "") v = "";
         out += v;
       } else if (m[8] !== undefined) {
@@ -1133,7 +1462,11 @@ export class Irc {
     return out.replace(/\s*\$\+\s*/g, "");
   }
 
-  private identifier(name: string, args: string | undefined, ctx: Ctx): string | null {
+  private identifier(
+    name: string,
+    args: string | undefined,
+    ctx: Ctx,
+  ): string | null {
     const a = args === undefined ? [] : args.split(",").map((x) => x.trim());
     switch (name) {
       case "me":
@@ -1202,13 +1535,16 @@ export class Irc {
     for (const l of this.settings.variables) {
       const sp = l.indexOf(" ");
       const k = sp < 0 ? l : l.slice(0, sp);
-      if (k.toLowerCase() === name.toLowerCase()) return sp < 0 ? "" : l.slice(sp + 1);
+      if (k.toLowerCase() === name.toLowerCase())
+        return sp < 0 ? "" : l.slice(sp + 1);
     }
     return null;
   }
   private setVariable(name: string, value: string | null): void {
     if (!name.startsWith("%")) name = `%${name}`;
-    const vars = this.settings.variables.filter((l) => l.split(" ")[0].toLowerCase() !== name.toLowerCase());
+    const vars = this.settings.variables.filter(
+      (l) => l.split(" ")[0].toLowerCase() !== name.toLowerCase(),
+    );
     if (value !== null) vars.push(`${name} ${value}`);
     this.settings.variables = vars;
     this.save();
@@ -1220,7 +1556,8 @@ export class Irc {
       if (t === "" || t.startsWith(";")) continue;
       const sp = t.indexOf(" ");
       const k = (sp < 0 ? t : t.slice(0, sp)).replace(/^\//, "");
-      if (k.toLowerCase() === name.toLowerCase()) return sp < 0 ? "" : t.slice(sp + 1);
+      if (k.toLowerCase() === name.toLowerCase())
+        return sp < 0 ? "" : t.slice(sp + 1);
     }
     return null;
   }
@@ -1251,10 +1588,24 @@ export class Irc {
     if (builtin) name = name.slice(1);
     else {
       const a = this.alias(name);
-      if (a !== null) return this.exec(a, { win: w, chan: this.chanOf(ctx), params: args, nick: ctx.nick, address: ctx.address }, depth + 1);
+      if (a !== null)
+        return this.exec(
+          a,
+          {
+            win: w,
+            chan: this.chanOf(ctx),
+            params: args,
+            nick: ctx.nick,
+            address: ctx.address,
+          },
+          depth + 1,
+        );
     }
     const chan = this.chanOf(ctx);
-    const chanArg = (i: number): [string, number] => (args[i] !== undefined && isChannel(args[i], this.chanTypes) ? [args[i], i + 1] : [chan, i]);
+    const chanArg = (i: number): [string, number] =>
+      args[i] !== undefined && isChannel(args[i], this.chanTypes)
+        ? [args[i], i + 1]
+        : [chan, i];
     switch (name) {
       case "say":
         return this.say(w, restOf(0));
@@ -1265,14 +1616,21 @@ export class Irc {
         for (const target of args[0].split(",")) {
           this.send(`PRIVMSG ${target} :${text}`);
           const open = this.find(target);
-          if (open !== undefined) this.print(open, `<${this.me}> ${text}`, C.own, 0);
+          if (open !== undefined)
+            this.print(open, `<${this.me}> ${text}`, C.own, 0);
           else this.print(here, `-> *${target}* ${text}`, C.own, 0);
         }
         return;
       }
       case "me":
       case "action": {
-        if (w.kind !== "channel" && w.kind !== "query") return this.print(this.status, `*** /me: not on a channel or query`, C.info, 0);
+        if (w.kind !== "channel" && w.kind !== "query")
+          return this.print(
+            this.status,
+            `*** /me: not on a channel or query`,
+            C.info,
+            0,
+          );
         if (!this.needServer(w)) return;
         const text = restOf(0);
         this.send(`PRIVMSG ${w.name} :${CTCP}ACTION ${text}${CTCP}`);
@@ -1284,12 +1642,19 @@ export class Irc {
         const text = restOf(1);
         this.send(`PRIVMSG ${args[0]} :${CTCP}ACTION ${text}${CTCP}`);
         const open = this.find(args[0]);
-        this.print(open ?? here, open ? `* ${this.me} ${text}` : `-> *${args[0]}* ${this.me} ${text}`, C.action, 0);
+        this.print(
+          open ?? here,
+          open ? `* ${this.me} ${text}` : `-> *${args[0]}* ${this.me} ${text}`,
+          C.action,
+          0,
+        );
         return;
       }
       case "amsg":
       case "ame":
-        for (const c of this.windows.filter((x) => x.kind === "channel" && x.joined)) {
+        for (const c of this.windows.filter(
+          (x) => x.kind === "channel" && x.joined,
+        )) {
           const text = restOf(0);
           if (name === "amsg") {
             this.send(`PRIVMSG ${c.name} :${text}`);
@@ -1310,7 +1675,8 @@ export class Irc {
       case "query": {
         if (args.length < 1) return;
         const q = this.open("query", args[0], true);
-        if (this.settings.whoisOnQuery && this.registered) this.send(`WHOIS ${args[0]}`);
+        if (this.settings.whoisOnQuery && this.registered)
+          this.send(`WHOIS ${args[0]}`);
         if (args.length > 1) this.say(q, restOf(1));
         return;
       }
@@ -1328,19 +1694,29 @@ export class Irc {
           .map((c) => (isChannel(c, this.chanTypes) ? c : `#${c}`))
           .join(",");
         const already = this.channel(chans);
-        if (already !== undefined && already.joined) return this.ui.focus(already);
+        if (already !== undefined && already.joined)
+          return this.ui.focus(already);
         this.send(`JOIN ${chans}${args[1] ? ` ${args[1]}` : ""}`);
         return;
       }
       case "part": {
         if (!this.needServer(w)) return;
         const [c, i] = chanArg(0);
-        if (c === "") return this.print(here, `*** /part: insufficient parameters`, C.info, 0);
+        if (c === "")
+          return this.print(
+            here,
+            `*** /part: insufficient parameters`,
+            C.info,
+            0,
+          );
         this.send(`PART ${c}${args.length > i ? ` :${restOf(i)}` : ""}`);
         return;
       }
       case "partall":
-        for (const c of this.windows.filter((x) => x.kind === "channel" && x.joined)) this.send(`PART ${c.name}`);
+        for (const c of this.windows.filter(
+          (x) => x.kind === "channel" && x.joined,
+        ))
+          this.send(`PART ${c.name}`);
         return;
       case "hop": {
         if (w.kind !== "channel" || !this.needServer(w)) return;
@@ -1359,7 +1735,9 @@ export class Irc {
         if (!this.needServer(w)) return;
         const [c, i] = chanArg(0);
         if (c === "" || args[i] === undefined) return;
-        this.send(`KICK ${c} ${args[i]}${args.length > i + 1 ? ` :${restOf(i + 1)}` : ""}`);
+        this.send(
+          `KICK ${c} ${args[i]}${args.length > i + 1 ? ` :${restOf(i + 1)}` : ""}`,
+        );
         return;
       }
       case "ban": {
@@ -1367,7 +1745,9 @@ export class Irc {
         const [c, i] = chanArg(0);
         const who = args[i];
         if (c === "" || who === undefined) return;
-        this.send(`MODE ${c} +b ${this.banMask(c, who, Number(args[i + 1] ?? "2"))}`);
+        this.send(
+          `MODE ${c} +b ${this.banMask(c, who, Number(args[i + 1] ?? "2"))}`,
+        );
         return;
       }
       case "mode":
@@ -1378,9 +1758,12 @@ export class Irc {
       case "deop":
       case "voice":
       case "devoice": {
-        if (w.kind !== "channel" || args.length === 0 || !this.needServer(w)) return;
+        if (w.kind !== "channel" || args.length === 0 || !this.needServer(w))
+          return;
         const letter = name.endsWith("op") ? "o" : "v";
-        this.send(`MODE ${w.name} ${name.startsWith("de") ? "-" : "+"}${letter.repeat(args.length)} ${args.join(" ")}`);
+        this.send(
+          `MODE ${w.name} ${name.startsWith("de") ? "-" : "+"}${letter.repeat(args.length)} ${args.join(" ")}`,
+        );
         return;
       }
       case "invite":
@@ -1421,28 +1804,49 @@ export class Irc {
           this.ctcpPings.set(lc(args[0]), now);
           extra = String(now);
         }
-        this.send(`PRIVMSG ${args[0]} :${CTCP}${cmd}${extra ? ` ${extra}` : ""}${CTCP}`);
-        this.print(here, `-> [${args[0]}] ${cmd}${cmd === "PING" ? "" : extra ? ` ${extra}` : ""}`, C.ctcp, 0);
+        this.send(
+          `PRIVMSG ${args[0]} :${CTCP}${cmd}${extra ? ` ${extra}` : ""}${CTCP}`,
+        );
+        this.print(
+          here,
+          `-> [${args[0]}] ${cmd}${cmd === "PING" ? "" : extra ? ` ${extra}` : ""}`,
+          C.ctcp,
+          0,
+        );
         return;
       }
       case "ctcpreply":
         if (args.length < 2 || !this.needServer(w)) return;
-        this.send(`NOTICE ${args[0]} :${CTCP}${args[1].toUpperCase()}${args.length > 2 ? ` ${restOf(2)}` : ""}${CTCP}`);
+        this.send(
+          `NOTICE ${args[0]} :${CTCP}${args[1].toUpperCase()}${args.length > 2 ? ` ${restOf(2)}` : ""}${CTCP}`,
+        );
         return;
       case "quit":
       case "disconnect":
-        return this.quit(args.length > 0 ? restOf(0) : this.settings.quitMessage);
+        return this.quit(
+          args.length > 0 ? restOf(0) : this.settings.quitMessage,
+        );
       case "server": {
-        if (args.length === 0) return void this.connect(this.host || undefined, this.host ? this.port : undefined);
-        const [h, pt] = args[0].includes(":") ? args[0].split(":") : [args[0], args[1]];
-        return void this.connect(h, pt !== undefined && Number(pt) > 0 ? Number(pt) : 6667);
+        if (args.length === 0)
+          return void this.connect(
+            this.host || undefined,
+            this.host ? this.port : undefined,
+          );
+        const [h, pt] = args[0].includes(":")
+          ? args[0].split(":")
+          : [args[0], args[1]];
+        return void this.connect(
+          h,
+          pt !== undefined && Number(pt) > 0 ? Number(pt) : 6667,
+        );
       }
       case "raw":
       case "quote":
         if (args.length > 0 && this.sock !== null) {
           const raw = args[0] === "-q" ? restOf(1) : restOf(0);
           this.send(raw);
-          if (args[0] !== "-q") this.print(this.status, `-> Server: ${raw}`, C.other, 0);
+          if (args[0] !== "-q")
+            this.print(this.status, `-> Server: ${raw}`, C.other, 0);
         }
         return;
       case "list": {
@@ -1469,7 +1873,11 @@ export class Irc {
           color = Number(args[i]) % 16;
           i++;
         }
-        if (args[i] !== undefined && i === 0 && this.find(args[i]) !== undefined) {
+        if (
+          args[i] !== undefined &&
+          i === 0 &&
+          this.find(args[i]) !== undefined
+        ) {
           target = this.find(args[i]) as Win;
           i++;
         }
@@ -1477,7 +1885,9 @@ export class Irc {
         return;
       }
       case "clear":
-        return this.clear(args[0] !== undefined ? (this.find(args[0]) ?? here) : here);
+        return this.clear(
+          args[0] !== undefined ? (this.find(args[0]) ?? here) : here,
+        );
       case "clearall":
         for (const x of this.windows) this.clear(x);
         return;
@@ -1491,11 +1901,16 @@ export class Irc {
         const remove = args[0] === "-r";
         const who = args[remove ? 1 : 0];
         if (who === undefined) {
-          if (this.ignores.length === 0) this.print(here, `*** Ignore list is empty`, C.info, 0);
-          for (const m of this.ignores) this.print(here, `*** Ignoring ${m}`, C.info, 0);
+          if (this.ignores.length === 0)
+            this.print(here, `*** Ignore list is empty`, C.info, 0);
+          for (const m of this.ignores)
+            this.print(here, `*** Ignoring ${m}`, C.info, 0);
           return;
         }
-        const mask = who.includes("!") || who.includes("@") ? who : this.maskOf(who, Number(args[remove ? 2 : 1] ?? "0"));
+        const mask =
+          who.includes("!") || who.includes("@")
+            ? who
+            : this.maskOf(who, Number(args[remove ? 2 : 1] ?? "0"));
         if (remove) {
           this.ignores = this.ignores.filter((x) => x !== mask);
           this.print(here, `*** Removed ${mask} from ignore list`, C.info, 0);
@@ -1510,13 +1925,26 @@ export class Irc {
         const who = args[remove ? 1 : 0];
         const list = this.settings.notifyList;
         if (who === undefined) {
-          for (const n of list) this.print(here, `*** ${n} ${this.notified.has(lc(n)) ? "is on IRC" : "is not on IRC"}`, C.notify, 0);
-          if (list.length === 0) this.print(here, `*** Notify list is empty`, C.info, 0);
+          for (const n of list)
+            this.print(
+              here,
+              `*** ${n} ${this.notified.has(lc(n)) ? "is on IRC" : "is not on IRC"}`,
+              C.notify,
+              0,
+            );
+          if (list.length === 0)
+            this.print(here, `*** Notify list is empty`, C.info, 0);
           return;
         }
-        if (remove) this.settings.notifyList = list.filter((n) => !sameName(n, who));
+        if (remove)
+          this.settings.notifyList = list.filter((n) => !sameName(n, who));
         else if (!list.some((n) => sameName(n, who))) list.push(who);
-        this.print(here, `*** ${remove ? "Removed" : "Added"} ${who} ${remove ? "from" : "to"} notify list`, C.info, 0);
+        this.print(
+          here,
+          `*** ${remove ? "Removed" : "Added"} ${who} ${remove ? "from" : "to"} notify list`,
+          C.info,
+          0,
+        );
         this.save();
         return;
       }
@@ -1530,7 +1958,11 @@ export class Irc {
       case "dec": {
         if (args[0] === undefined) return;
         const by = Number(args[1] ?? "1") || 1;
-        const v = Number(this.variable(args[0].startsWith("%") ? args[0] : `%${args[0]}`) ?? "0") || 0;
+        const v =
+          Number(
+            this.variable(args[0].startsWith("%") ? args[0] : `%${args[0]}`) ??
+              "0",
+          ) || 0;
         this.setVariable(args[0], String(name === "inc" ? v + by : v - by));
         return;
       }
@@ -1538,26 +1970,57 @@ export class Irc {
       case "timers": {
         let i = 0;
         let tname = "";
-        if (name === "timer" && args[0] !== undefined && !/^\d+$/.test(args[0])) tname = args[i++];
+        if (name === "timer" && args[0] !== undefined && !/^\d+$/.test(args[0]))
+          tname = args[i++];
         if (args[i] === "off") {
-          for (const t of this.timers.filter((x) => tname === "" || x.name === tname)) clearTimeout(t.handle);
-          this.timers = this.timers.filter((x) => tname !== "" && x.name !== tname);
-          this.print(here, `*** Timer${tname === "" ? "s" : ` ${tname}`} off`, C.info, 0);
+          for (const t of this.timers.filter(
+            (x) => tname === "" || x.name === tname,
+          ))
+            clearTimeout(t.handle);
+          this.timers = this.timers.filter(
+            (x) => tname !== "" && x.name !== tname,
+          );
+          this.print(
+            here,
+            `*** Timer${tname === "" ? "s" : ` ${tname}`} off`,
+            C.info,
+            0,
+          );
           return;
         }
         if (args.length < i + 3) {
-          if (this.timers.length === 0) this.print(here, `*** No active timers`, C.info, 0);
-          for (const t of this.timers) this.print(here, `*** Timer ${t.name} ${t.ms / 1000}s delay ${t.cmd}`, C.info, 0);
+          if (this.timers.length === 0)
+            this.print(here, `*** No active timers`, C.info, 0);
+          for (const t of this.timers)
+            this.print(
+              here,
+              `*** Timer ${t.name} ${t.ms / 1000}s delay ${t.cmd}`,
+              C.info,
+              0,
+            );
           return;
         }
         const reps = Number(args[i]);
         const secs = Number(args[i + 1]);
         const cmd = restOf(i + 2);
-        tname = tname || String(this.timers.reduce((n, t) => Math.max(n, Number(t.name) || 0), 0) + 1);
-        const t: Timer = { name: tname, reps, ms: Math.max(0, secs) * 1000, cmd, handle: 0, win: w };
+        tname =
+          tname ||
+          String(
+            this.timers.reduce((n, t) => Math.max(n, Number(t.name) || 0), 0) +
+              1,
+          );
+        const t: Timer = {
+          name: tname,
+          reps,
+          ms: Math.max(0, secs) * 1000,
+          cmd,
+          handle: 0,
+          win: w,
+        };
         const fire = () => {
           this.run(t.cmd, { win: t.win });
-          if (t.reps > 0 && --t.reps === 0) this.timers = this.timers.filter((x) => x !== t);
+          if (t.reps > 0 && --t.reps === 0)
+            this.timers = this.timers.filter((x) => x !== t);
           else t.handle = setTimeout(fire, t.ms);
         };
         t.handle = setTimeout(fire, t.ms);
@@ -1573,7 +2036,12 @@ export class Irc {
         this.print(here, `*** Looking up ${host}`, C.info, 0);
         try {
           const ans = await lookup(host);
-          this.print(here, `*** Resolved ${host} to ${ans.addresses.map(formatIp).join(" ")}`, C.info, 0);
+          this.print(
+            here,
+            `*** Resolved ${host} to ${ans.addresses.map(formatIp).join(" ")}`,
+            C.info,
+            0,
+          );
         } catch (e) {
           if (!(e instanceof NetError)) throw e;
           this.print(here, `*** Unable to resolve ${host}`, C.info, 0);
@@ -1591,10 +2059,17 @@ export class Irc {
         if (args[0] !== undefined) this.ui.openUrl(restOf(0));
         return;
       case "dcc":
-        this.print(here, `*** DCC isn't there yet in TypeScriptOS's mIRC`, C.info, 0);
+        this.print(
+          here,
+          `*** DCC isn't there yet in TypeScriptOS's mIRC`,
+          C.info,
+          0,
+        );
         return;
       case "help":
-        this.ui.message("mIRC Help isn't installed.\n\nType /commands in any window; Tools has the aliases, popups and remote scripts.");
+        this.ui.message(
+          "mIRC Help isn't installed.\n\nType /commands in any window; Tools has the aliases, popups and remote scripts.",
+        );
         return;
       case "load":
       case "unload":
@@ -1614,12 +2089,15 @@ export class Irc {
     for (const w of this.windows) {
       const mem = w.kind === "channel" ? this.member(w, nick) : undefined;
       if (mem !== undefined && mem.address !== "") address = mem.address;
-      if (w.kind === "query" && sameName(w.name, nick) && w.address !== "") address = w.address;
+      if (w.kind === "query" && sameName(w.name, nick) && w.address !== "")
+        address = w.address;
     }
     if (address === "") return `${nick}!*@*`;
     const [user, host] = address.split("@");
     const u = user.replace(/^~/, "");
-    const domain = /^\d+\.\d+\.\d+\.\d+$/.test(host) ? `${host.split(".").slice(0, 3).join(".")}.*` : `*.${host.split(".").slice(1).join(".")}`;
+    const domain = /^\d+\.\d+\.\d+\.\d+$/.test(host)
+      ? `${host.split(".").slice(0, 3).join(".")}.*`
+      : `*.${host.split(".").slice(1).join(".")}`;
     switch (type % 5) {
       case 0:
         return `*!${user}@${host}`;
@@ -1634,7 +2112,9 @@ export class Irc {
     }
   }
   private banMask(_chan: string, who: string, type: number): string {
-    return who.includes("!") || who.includes("@") ? who : this.maskOf(who, type);
+    return who.includes("!") || who.includes("@")
+      ? who
+      : this.maskOf(who, type);
   }
 
   // ---- popups and remote
@@ -1651,7 +2131,8 @@ export class Irc {
       const i = l.indexOf(":");
       if (i < 0) continue;
       const lv = Number(l.slice(0, i));
-      if (Number.isFinite(lv) && wildcard(l.slice(i + 1).trim())(who)) level = Math.max(level, lv);
+      if (Number.isFinite(lv) && wildcard(l.slice(i + 1).trim())(who))
+        level = Math.max(level, lv);
     }
     return level;
   }
@@ -1678,20 +2159,38 @@ export class Irc {
         where = parts[2];
         cmd = parts.slice(3).join(":");
       } else cmd = parts.slice(2).join(":");
-      if (parts[0].startsWith("!") && ctx.nick !== undefined && this.isMe(ctx.nick)) continue;
-      if (level !== "*" && ctx.nick !== undefined && this.userLevel(ctx.nick, ctx.address ?? "") < (Number(level) || 1)) continue;
+      if (
+        parts[0].startsWith("!") &&
+        ctx.nick !== undefined &&
+        this.isMe(ctx.nick)
+      )
+        continue;
+      if (
+        level !== "*" &&
+        ctx.nick !== undefined &&
+        this.userLevel(ctx.nick, ctx.address ?? "") < (Number(level) || 1)
+      )
+        continue;
       if (match !== "*" && !wildcard(match)(strip(ctx.text ?? ""))) continue;
       if (where !== "*") {
         if (where === "#" && ctx.chan === undefined) continue;
         if (where === "?" && ctx.chan !== undefined) continue;
-        if (where.startsWith("#") && where !== "#" && !where.split(",").some((c) => ctx.chan !== undefined && sameName(c, ctx.chan))) continue;
+        if (
+          where.startsWith("#") &&
+          where !== "#" &&
+          !where
+            .split(",")
+            .some((c) => ctx.chan !== undefined && sameName(c, ctx.chan))
+        )
+          continue;
       }
       this.run(cmd, ctx);
     }
   }
 }
 
-export type PopupItem = { label: string; cmd: string | null; sub: PopupItem[] } | { separator: true };
+export type PopupItem =
+  { label: string; cmd: string | null; sub: PopupItem[] } | { separator: true };
 
 /** Popup lines ("Label:/cmd", ".Sub:/cmd", "-") as a tree. */
 export function parsePopup(lines: string[]): PopupItem[] {
@@ -1710,7 +2209,11 @@ export function parsePopup(lines: string[]): PopupItem[] {
       continue;
     }
     const colon = body.indexOf(":");
-    const item: PopupItem = { label: colon < 0 ? body : body.slice(0, colon), cmd: colon < 0 ? null : body.slice(colon + 1), sub: [] };
+    const item: PopupItem = {
+      label: colon < 0 ? body : body.slice(0, colon),
+      cmd: colon < 0 ? null : body.slice(colon + 1),
+      sub: [],
+    };
     into.push(item);
     if (item.cmd === null) stack.push(item.sub);
   }

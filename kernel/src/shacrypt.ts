@@ -13,12 +13,45 @@ export const PASSWORD_MAX = 256;
 /** How long one piece of it may take (ms). */
 const PIECE = 8;
 
-const DIGITS = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const DIGITS =
+  "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 /** The digest's bytes in the order they're written, three at a time (the last of fewer). */
-const ORDER_256 = [[0, 10, 20], [21, 1, 11], [12, 22, 2], [3, 13, 23], [24, 4, 14], [15, 25, 5], [6, 16, 26], [27, 7, 17], [18, 28, 8], [9, 19, 29], [31, 30]];
+const ORDER_256 = [
+  [0, 10, 20],
+  [21, 1, 11],
+  [12, 22, 2],
+  [3, 13, 23],
+  [24, 4, 14],
+  [15, 25, 5],
+  [6, 16, 26],
+  [27, 7, 17],
+  [18, 28, 8],
+  [9, 19, 29],
+  [31, 30],
+];
 const ORDER_512 = [
-  [0, 21, 42], [22, 43, 1], [44, 2, 23], [3, 24, 45], [25, 46, 4], [47, 5, 26], [6, 27, 48], [28, 49, 7], [50, 8, 29], [9, 30, 51], [31, 52, 10],
-  [53, 11, 32], [12, 33, 54], [34, 55, 13], [56, 14, 35], [15, 36, 57], [37, 58, 16], [59, 17, 38], [18, 39, 60], [40, 61, 19], [62, 20, 41], [63],
+  [0, 21, 42],
+  [22, 43, 1],
+  [44, 2, 23],
+  [3, 24, 45],
+  [25, 46, 4],
+  [47, 5, 26],
+  [6, 27, 48],
+  [28, 49, 7],
+  [50, 8, 29],
+  [9, 30, 51],
+  [31, 52, 10],
+  [53, 11, 32],
+  [12, 33, 54],
+  [34, 55, 13],
+  [56, 14, 35],
+  [15, 36, 57],
+  [37, 58, 16],
+  [59, 17, 38],
+  [18, 39, 60],
+  [40, 61, 19],
+  [62, 20, 41],
+  [63],
 ];
 
 function concat(parts: Uint8Array[]): Uint8Array {
@@ -36,25 +69,41 @@ function repeated(b: Uint8Array, n: number): Uint8Array {
   for (let i = 0; i < n; i++) out[i] = b[i % b.length];
   return out;
 }
-const times = (b: Uint8Array, n: number): Uint8Array => repeated(b, b.length * n);
+const times = (b: Uint8Array, n: number): Uint8Array =>
+  repeated(b, b.length * n);
 
-export type Crypt = { wide: boolean; rounds: number; salt: string; hash: string };
+export type Crypt = {
+  wide: boolean;
+  rounds: number;
+  salt: string;
+  hash: string;
+};
 
 /** What a hashed password says of itself; null where it's none of these. */
 export function parse(s: string): Crypt | null {
-  const m = /^\$([56])\$(?:rounds=(\d{1,9})\$)?([^$:\n]{0,16})\$([./0-9A-Za-z]+)$/.exec(s);
+  const m =
+    /^\$([56])\$(?:rounds=(\d{1,9})\$)?([^$:\n]{0,16})\$([./0-9A-Za-z]+)$/.exec(
+      s,
+    );
   if (m === null) return null;
-  const rounds = m[2] === undefined ? ROUNDS : Math.max(ROUNDS_MIN, Number(m[2]));
-  return rounds > ROUNDS_MAX ? null : { wide: m[1] === "6", rounds, salt: m[3], hash: m[4] };
+  const rounds =
+    m[2] === undefined ? ROUNDS : Math.max(ROUNDS_MIN, Number(m[2]));
+  return rounds > ROUNDS_MAX
+    ? null
+    : { wide: m[1] === "6", rounds, salt: m[3], hash: m[4] };
 }
 
 /** The hash of a password. */
-export async function digest(password: string, c: Omit<Crypt, "hash">): Promise<string> {
+export async function digest(
+  password: string,
+  c: Omit<Crypt, "hash">,
+): Promise<string> {
   const hash = c.wide ? sha512 : sha256;
   const size = c.wide ? 64 : 32;
   const key = new TextEncoder().encode(password);
   const salt = Uint8Array.from(c.salt, (x) => x.charCodeAt(0) & 255);
-  if (key.length > PASSWORD_MAX || salt.length > SALT_MAX) throw new RangeError("the password is too long");
+  if (key.length > PASSWORD_MAX || salt.length > SALT_MAX)
+    throw new RangeError("the password is too long");
 
   const b = hash(concat([key, salt, key]));
   const parts = [key, salt, repeated(b, key.length)];
@@ -103,9 +152,11 @@ export async function encrypt(password: string): Promise<string> {
 /** Whether a password is the one that's kept so. */
 export async function verify(password: string, kept: string): Promise<boolean> {
   const c = parse(kept);
-  if (c === null || new TextEncoder().encode(password).length > PASSWORD_MAX) return false;
+  if (c === null || new TextEncoder().encode(password).length > PASSWORD_MAX)
+    return false;
   const is = await digest(password, c);
   let differ = is.length ^ c.hash.length;
-  for (let i = 0; i < is.length; i++) differ |= is.charCodeAt(i) ^ c.hash.charCodeAt(i);
+  for (let i = 0; i < is.length; i++)
+    differ |= is.charCodeAt(i) ^ c.hash.charCodeAt(i);
   return differ === 0;
 }

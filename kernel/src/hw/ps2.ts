@@ -41,7 +41,8 @@ function waitInputClear(): void {
 /** The next byte from the controller, or -1 after `ms` without one. */
 function readData(ms = 50): number {
   const until = timeNow() + ms;
-  while (timeNow() < until) if ((inStatus() & OUTPUT_FULL) !== 0) return inData();
+  while (timeNow() < until)
+    if ((inStatus() & OUTPUT_FULL) !== 0) return inData();
   return -1;
 }
 
@@ -66,17 +67,114 @@ function mouseCommand(b: number): number {
 
 // Scancode set 1 to KeyboardEvent.code; E0-prefixed codes separately.
 const KEYS: (string | undefined)[] = [
-  undefined, "Escape", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal", "Backspace", "Tab",
-  "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP", "BracketLeft", "BracketRight", "Enter", "ControlLeft", "KeyA", "KeyS",
-  "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote", "Backquote", "ShiftLeft", "Backslash", "KeyZ", "KeyX", "KeyC", "KeyV",
-  "KeyB", "KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight", "NumpadMultiply", "AltLeft", "Space", "CapsLock", "F1", "F2", "F3", "F4", "F5",
-  "F6", "F7", "F8", "F9", "F10", "NumLock", "ScrollLock", "Numpad7", "Numpad8", "Numpad9", "NumpadSubtract", "Numpad4", "Numpad5", "Numpad6", "NumpadAdd", "Numpad1",
-  "Numpad2", "Numpad3", "Numpad0", "NumpadDecimal", undefined, undefined, "IntlBackslash", "F11", "F12",
+  undefined,
+  "Escape",
+  "Digit1",
+  "Digit2",
+  "Digit3",
+  "Digit4",
+  "Digit5",
+  "Digit6",
+  "Digit7",
+  "Digit8",
+  "Digit9",
+  "Digit0",
+  "Minus",
+  "Equal",
+  "Backspace",
+  "Tab",
+  "KeyQ",
+  "KeyW",
+  "KeyE",
+  "KeyR",
+  "KeyT",
+  "KeyY",
+  "KeyU",
+  "KeyI",
+  "KeyO",
+  "KeyP",
+  "BracketLeft",
+  "BracketRight",
+  "Enter",
+  "ControlLeft",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "KeyF",
+  "KeyG",
+  "KeyH",
+  "KeyJ",
+  "KeyK",
+  "KeyL",
+  "Semicolon",
+  "Quote",
+  "Backquote",
+  "ShiftLeft",
+  "Backslash",
+  "KeyZ",
+  "KeyX",
+  "KeyC",
+  "KeyV",
+  "KeyB",
+  "KeyN",
+  "KeyM",
+  "Comma",
+  "Period",
+  "Slash",
+  "ShiftRight",
+  "NumpadMultiply",
+  "AltLeft",
+  "Space",
+  "CapsLock",
+  "F1",
+  "F2",
+  "F3",
+  "F4",
+  "F5",
+  "F6",
+  "F7",
+  "F8",
+  "F9",
+  "F10",
+  "NumLock",
+  "ScrollLock",
+  "Numpad7",
+  "Numpad8",
+  "Numpad9",
+  "NumpadSubtract",
+  "Numpad4",
+  "Numpad5",
+  "Numpad6",
+  "NumpadAdd",
+  "Numpad1",
+  "Numpad2",
+  "Numpad3",
+  "Numpad0",
+  "NumpadDecimal",
+  undefined,
+  undefined,
+  "IntlBackslash",
+  "F11",
+  "F12",
 ];
 const E0_KEYS: Record<number, string> = {
-  0x1c: "NumpadEnter", 0x1d: "ControlRight", 0x35: "NumpadDivide", 0x38: "AltRight", 0x47: "Home", 0x48: "ArrowUp",
-  0x49: "PageUp", 0x4b: "ArrowLeft", 0x4d: "ArrowRight", 0x4f: "End", 0x50: "ArrowDown", 0x51: "PageDown",
-  0x52: "Insert", 0x53: "Delete", 0x5b: "MetaLeft", 0x5c: "MetaRight", 0x5d: "ContextMenu",
+  0x1c: "NumpadEnter",
+  0x1d: "ControlRight",
+  0x35: "NumpadDivide",
+  0x38: "AltRight",
+  0x47: "Home",
+  0x48: "ArrowUp",
+  0x49: "PageUp",
+  0x4b: "ArrowLeft",
+  0x4d: "ArrowRight",
+  0x4f: "End",
+  0x50: "ArrowDown",
+  0x51: "PageDown",
+  0x52: "Insert",
+  0x53: "Delete",
+  0x5b: "MetaLeft",
+  0x5c: "MetaRight",
+  0x5d: "ContextMenu",
 };
 
 let e0 = false;
@@ -100,7 +198,8 @@ function keyboardByte(b: number, out: Ps2Event[]): void {
   const sc = b & 0x7f;
   if (prefixed && (sc === 0x2a || sc === 0x36)) return; // fake shifts around some E0 keys
   const code = prefixed ? E0_KEYS[sc] : KEYS[sc];
-  if (code !== undefined) out.push({ type: "key", code, down: (b & 0x80) === 0 });
+  if (code !== undefined)
+    out.push({ type: "key", code, down: (b & 0x80) === 0 });
 }
 
 // ---------------------------------------------------------------- mouse
@@ -122,9 +221,10 @@ function mouseByte(b: number, out: Ps2Event[]): void {
   if ((flags & 0xc0) !== 0) return; // overflow
   const dx = x - ((flags << 4) & 0x100);
   const dy = y - ((flags << 3) & 0x100);
-  const wheel = packetSize === 4 ? ((z << 28) >> 28) : 0; // a signed nibble
+  const wheel = packetSize === 4 ? (z << 28) >> 28 : 0; // a signed nibble
   if (vmmouseActive()) {
-    if (dx !== 0 || dy !== 0) out.push({ type: "move", dx, dy: -dy, buttons, wheel: 0 });
+    if (dx !== 0 || dy !== 0)
+      out.push({ type: "move", dx, dy: -dy, buttons, wheel: 0 });
     return;
   }
   if (dx === 0 && dy === 0 && wheel === 0 && (flags & 7) === buttons) return;
@@ -134,7 +234,13 @@ function mouseByte(b: number, out: Ps2Event[]): void {
 
 // ---------------------------------------------------------------- the drivers
 
-const state = { up: false, keyboard: false, mouse: false, wheel: false, vmmouse: false };
+const state = {
+  up: false,
+  keyboard: false,
+  mouse: false,
+  wheel: false,
+  vmmouse: false,
+};
 /** A mouse device that came before the keyboard's brought the controller up. */
 let waitingMouse: Device | null = null;
 
@@ -168,7 +274,9 @@ function initMouse(): void {
   command(0xa8); // mouse port on
   mouseCommand(0xf6); // defaults
   // The IntelliMouse knock: sample rates 200, 100, 80 turn the wheel on.
-  const knock = [0xf3, 200, 0xf3, 100, 0xf3, 80].every((b) => mouseCommand(b) === 0xfa);
+  const knock = [0xf3, 200, 0xf3, 100, 0xf3, 80].every(
+    (b) => mouseCommand(b) === 0xfa,
+  );
   packetSize = knock && mouseCommand(0xf2) === 0xfa && readData() === 3 ? 4 : 3;
   mouseCommand(0xf4); // reporting on
   state.wheel = packetSize === 4;
@@ -188,7 +296,10 @@ function attachMouse(dev: Device, irq: number): void {
   serviceAndEmit();
 }
 
-const mouseStatus = () => (state.mouse ? `mouse${state.wheel ? " (wheel)" : ""}${state.vmmouse ? ", vmmouse" : ""}` : "waiting for the controller");
+const mouseStatus = () =>
+  state.mouse
+    ? `mouse${state.wheel ? " (wheel)" : ""}${state.vmmouse ? ", vmmouse" : ""}`
+    : "waiting for the controller";
 
 export const keyboardDriver: Driver = {
   name: "i8042",
@@ -202,7 +313,11 @@ export const keyboardDriver: Driver = {
     state.up = true;
     if (interruptsRunning()) dev.irq(0, "keyboard", serviceAndEmit);
     state.keyboard = true;
-    addInputSource({ name: "PS/2", poll: service, pending: () => (inStatus() & OUTPUT_FULL) !== 0 });
+    addInputSource({
+      name: "PS/2",
+      poll: service,
+      pending: () => (inStatus() & OUTPUT_FULL) !== 0,
+    });
     if (waitingMouse !== null) attachMouse(waitingMouse, 0);
     waitingMouse = null;
     setInterrupts();
@@ -213,7 +328,12 @@ export const keyboardDriver: Driver = {
 
 export const mouseDriver: Driver = {
   name: "i8042-mouse",
-  matches: [{ acpi: "PNP0F13" }, { acpi: "PNP0F03" }, { acpi: "PNP0F0E" }, { acpi: "PNP0F12" }],
+  matches: [
+    { acpi: "PNP0F13" },
+    { acpi: "PNP0F03" },
+    { acpi: "PNP0F0E" },
+    { acpi: "PNP0F12" },
+  ],
   probe(dev): DriverInstance | null {
     if (state.mouse || waitingMouse !== null) return null;
     if (state.up) attachMouse(dev, 0);
@@ -239,7 +359,13 @@ function service(): Ps2Event[] {
   if (mouse && vmmouseActive()) {
     for (const p of vmmouseRead()) {
       buttons = p.buttons;
-      out.push({ type: "position", x: p.x, y: p.y, buttons: p.buttons, wheel: p.wheel });
+      out.push({
+        type: "position",
+        x: p.x,
+        y: p.y,
+        buttons: p.buttons,
+        wheel: p.wheel,
+      });
     }
   }
   return out;

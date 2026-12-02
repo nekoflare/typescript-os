@@ -19,7 +19,8 @@ export function binFiles(): string | null {
   const b = binFolder();
   return b === null ? null : join(b, "files");
 }
-const infoOf = (bin: string, name: string): string => join(join(bin, "info"), `${name}.trashinfo`);
+const infoOf = (bin: string, name: string): string =>
+  join(join(bin, "info"), `${name}.trashinfo`);
 
 /** Something in the bin: its name there, where it was, and when it was deleted (ms; 0: not known). */
 export type Binned = { name: string; entry: Entry; from: string; when: number };
@@ -37,7 +38,8 @@ async function folders(path: string): Promise<void> {
 }
 
 /** A path as the spec has it in Path=: its bytes percent-encoded, but for its slashes. */
-const encodePath = (p: string): string => p.split("/").map(encodeURIComponent).join("/");
+const encodePath = (p: string): string =>
+  p.split("/").map(encodeURIComponent).join("/");
 const decodePath = (p: string): string => {
   try {
     return decodeURIComponent(p);
@@ -52,7 +54,9 @@ function dateText(t: Date): string {
 }
 function parseDate(s: string): number {
   const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)/.exec(s);
-  return m === null ? 0 : new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+  return m === null
+    ? 0
+    : new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
 }
 
 /** A .trashinfo's text: where it was, and when it was deleted. */
@@ -67,7 +71,8 @@ export function parseInfo(text: string): { from: string; when: number } {
     const l = raw.trim();
     if (l.startsWith("[")) ours = l === "[Trash Info]";
     else if (ours && l.startsWith("Path=")) from = decodePath(l.slice(5));
-    else if (ours && l.startsWith("DeletionDate=")) when = parseDate(l.slice(13));
+    else if (ours && l.startsWith("DeletionDate="))
+      when = parseDate(l.slice(13));
   }
   return { from, when };
 }
@@ -79,7 +84,10 @@ export async function binnable(path: string): Promise<boolean> {
   if (user === null || bin === null) return false;
   if (path === bin || path.startsWith(`${bin}/`)) return false;
   const files = sessionFiles();
-  const [it, home] = await Promise.all([files.stat(path, false), files.stat(user.home)]);
+  const [it, home] = await Promise.all([
+    files.stat(path, false),
+    files.stat(user.home),
+  ]);
   return it.dev === home.dev;
 }
 
@@ -92,13 +100,18 @@ export async function recycle(path: string): Promise<void> {
   await folders(join(bin, "info"));
   const base = basename(path);
   const dot = base.lastIndexOf(".");
-  const [stem, end] = dot > 0 ? [base.slice(0, dot), base.slice(dot)] : [base, ""];
+  const [stem, end] =
+    dot > 0 ? [base.slice(0, dot), base.slice(dot)] : [base, ""];
   const text = infoText(path, new Date());
   for (let n = 1; ; n++) {
     const name = n === 1 ? base : `${stem}.${n}${end}`;
-    if ((await files.find(join(join(bin, "files"), name), false)) !== null) continue;
+    if ((await files.find(join(join(bin, "files"), name), false)) !== null)
+      continue;
     try {
-      await files.writeFile(infoOf(bin, name), text, { exclusive: true, mode: 0o600 });
+      await files.writeFile(infoOf(bin, name), text, {
+        exclusive: true,
+        mode: 0o600,
+      });
     } catch (e) {
       if (e instanceof FsError && e.code === "EEXIST") continue;
       throw e;
@@ -126,7 +139,9 @@ export async function binned(): Promise<Binned[]> {
   }
   return Promise.all(
     all.map(async (entry) => {
-      const info = await files.readText(infoOf(bin, entry.name), 64 << 10).then(parseInfo, () => ({ from: "", when: 0 }));
+      const info = await files
+        .readText(infoOf(bin, entry.name), 64 << 10)
+        .then(parseInfo, () => ({ from: "", when: 0 }));
       return { name: entry.name, entry, ...info };
     }),
   );
@@ -137,10 +152,16 @@ export async function restore(name: string): Promise<string> {
   const bin = binFolder();
   if (bin === null) throw new FsError("EACCES", name);
   const files = sessionFiles();
-  const { from } = await files.readText(infoOf(bin, name), 64 << 10).then(parseInfo, () => ({ from: "" }));
-  if (from === "") throw new FsError("ENOENT", `${name} (where it was isn't known)`);
+  const { from } = await files
+    .readText(infoOf(bin, name), 64 << 10)
+    .then(parseInfo, () => ({ from: "" }));
+  if (from === "")
+    throw new FsError("ENOENT", `${name} (where it was isn't known)`);
   await folders(dirname(from));
-  const to = (await files.find(from, false)) === null ? from : await files.freeName(dirname(from), basename(from));
+  const to =
+    (await files.find(from, false)) === null
+      ? from
+      : await files.freeName(dirname(from), basename(from));
   await files.rename(join(join(bin, "files"), name), to);
   await files.unlink(infoOf(bin, name)).catch(() => {});
   return to;

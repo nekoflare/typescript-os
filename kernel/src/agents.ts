@@ -26,12 +26,29 @@ function intact(c: Record<string, any>): boolean {
   const a = c.a as unknown[];
   return (
     c.s === "héllo ☃ 😀" &&
-    a.length === 6 && !(1 in a) && a[2] === "x" && 3 in a && a[3] === undefined && a[4] === null && a[5] === true &&
-    c.m instanceof Map && c.m.get("k") instanceof Set && c.m.get("k").has(2) &&
-    c.f instanceof Float64Array && c.f[0] === 1.5 && Number.isNaN(c.f[1]) && Object.is(c.f[2], -0) &&
-    c.views[0] instanceof Uint8Array && c.views[1] instanceof DataView && c.views[0].buffer === c.views[1].buffer && c.views[1].byteOffset === 4 &&
-    c.e instanceof TypeError && c.e.message === "t" &&
-    c.r instanceof RegExp && c.r.source === "a+b" && c.r.flags === "gi" &&
+    a.length === 6 &&
+    !(1 in a) &&
+    a[2] === "x" &&
+    3 in a &&
+    a[3] === undefined &&
+    a[4] === null &&
+    a[5] === true &&
+    c.m instanceof Map &&
+    c.m.get("k") instanceof Set &&
+    c.m.get("k").has(2) &&
+    c.f instanceof Float64Array &&
+    c.f[0] === 1.5 &&
+    Number.isNaN(c.f[1]) &&
+    Object.is(c.f[2], -0) &&
+    c.views[0] instanceof Uint8Array &&
+    c.views[1] instanceof DataView &&
+    c.views[0].buffer === c.views[1].buffer &&
+    c.views[1].byteOffset === 4 &&
+    c.e instanceof TypeError &&
+    c.e.message === "t" &&
+    c.r instanceof RegExp &&
+    c.r.source === "a+b" &&
+    c.r.flags === "gi" &&
     c.self === c
   );
 }
@@ -54,8 +71,14 @@ export function agentSelfTest(): string[] {
   waitFor(replied, 2000);
   const got = reply as { echo: Record<string, unknown> } | null;
   if (got === null) return [...out, "agents: the worker never replied"];
-  out.push(early ? "agents: the main program ran while a worker computed" : "agents: the worker wasn't preempted");
-  out.push(`agents: a structured clone came back ${intact(got.echo) ? "intact" : "CHANGED"}`);
+  out.push(
+    early
+      ? "agents: the main program ran while a worker computed"
+      : "agents: the worker wasn't preempted",
+  );
+  out.push(
+    `agents: a structured clone came back ${intact(got.echo) ? "intact" : "CHANGED"}`,
+  );
 
   // Shared memory: the worker adds 41 to what's there, in place.
   const ints = new Int32Array(new SharedArrayBuffer(16));
@@ -69,7 +92,11 @@ export function agentSelfTest(): string[] {
   });
   worker.postMessage({ cmd: "share", ints });
   waitFor(wrote, 2000);
-  out.push(shared === 42 && ints[0] === 42 ? "agents: a worker wrote into shared memory" : `agents: shared memory isn't (${shared}, ${ints[0]})`);
+  out.push(
+    shared === 42 && ints[0] === 42
+      ? "agents: a worker wrote into shared memory"
+      : `agents: shared memory isn't (${shared}, ${ints[0]})`,
+  );
 
   // React in the worker, drawn into a surface in shared memory.
   const W = 200;
@@ -103,11 +130,17 @@ export function agentSelfTest(): string[] {
   });
   worker.postMessage({ cmd: "throw" });
   waitFor(failed, 2000);
-  out.push(`agents: a worker's exception reached its creator: ${error || "NOT"}`);
+  out.push(
+    `agents: a worker's exception reached its creator: ${error || "NOT"}`,
+  );
 
   worker.postMessage({ cmd: "hang" });
   waitFor(sleep(5), 1000);
   worker.terminate();
-  out.push(agentsQuiet() ? "agents: terminated a worker stuck in a loop" : "agents: a terminated worker still runs");
+  out.push(
+    agentsQuiet()
+      ? "agents: terminated a worker stuck in a loop"
+      : "agents: a terminated worker still runs",
+  );
   return out;
 }

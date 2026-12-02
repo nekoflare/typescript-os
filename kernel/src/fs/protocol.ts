@@ -2,23 +2,109 @@
 import type { Credentials } from "./vnode";
 
 /** A vnode, as stat() has it: id, ino, dev, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime (milliseconds since 1970), blocks (of 512 bytes). */
-export type PackedStat = [number, number, number, number, number, number, number, number, number, number, number, number, number];
+export type PackedStat = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
 export type Stat = {
-  id: number; ino: number; dev: number; mode: number; nlink: number; uid: number; gid: number; rdev: number; size: number; atime: number; mtime: number; ctime: number; blocks: number;
+  id: number;
+  ino: number;
+  dev: number;
+  mode: number;
+  nlink: number;
+  uid: number;
+  gid: number;
+  rdev: number;
+  size: number;
+  atime: number;
+  mtime: number;
+  ctime: number;
+  blocks: number;
 };
 export function unpack(s: PackedStat): Stat {
-  const [id, ino, dev, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime, blocks] = s;
-  return { id, ino, dev, mode, nlink, uid, gid, rdev, size, atime, mtime, ctime, blocks };
+  const [
+    id,
+    ino,
+    dev,
+    mode,
+    nlink,
+    uid,
+    gid,
+    rdev,
+    size,
+    atime,
+    mtime,
+    ctime,
+    blocks,
+  ] = s;
+  return {
+    id,
+    ino,
+    dev,
+    mode,
+    nlink,
+    uid,
+    gid,
+    rdev,
+    size,
+    atime,
+    mtime,
+    ctime,
+    blocks,
+  };
 }
 
-export type Opened = { stat: PackedStat; path: string; made: boolean; version: number; noSuid: boolean };
+export type Opened = {
+  stat: PackedStat;
+  path: string;
+  made: boolean;
+  version: number;
+  noSuid: boolean;
+};
 /** What's in a directory that's open: its parent's number, and its entries' names, numbers and types. */
-export type Listing = { parent: number; portal: string | null; names: string[]; inos: number[]; types: number[] };
+export type Listing = {
+  parent: number;
+  portal: string | null;
+  names: string[];
+  inos: number[];
+  types: number[];
+};
 /** What's in a directory, with all about it: for links where they lead, and the mode of what's there. */
-export type Entries = { path: string; names: string[]; stats: PackedStat[]; targets: string[]; leads: number[] };
+export type Entries = {
+  path: string;
+  names: string[];
+  stats: PackedStat[];
+  targets: string[];
+  leads: number[];
+};
 /** Room on a filesystem, in pages. */
-export type Space = { dev: number; type: string; readOnly: boolean; noSuid: boolean; total: number; free: number; available: number; files: number; filesFree: number };
-export type MountInfo = Space & { path: string; source: string; noDev: boolean };
+export type Space = {
+  dev: number;
+  type: string;
+  readOnly: boolean;
+  noSuid: boolean;
+  total: number;
+  free: number;
+  available: number;
+  files: number;
+  filesFree: number;
+};
+export type MountInfo = Space & {
+  path: string;
+  source: string;
+  noDev: boolean;
+};
 
 /** How a file is opened. */
 export const OPEN_READ = 1;
@@ -35,7 +121,8 @@ export const TIME_NOW = Infinity;
 export const TIME_OMIT = -Infinity;
 
 /** What a client hears of without having asked: a file it has mapped changed; what it has lost its last name; what it watches changed. */
-export type Notice = { type: "changed" | "gone"; id: number } | { type: "watch"; key: number };
+export type Notice =
+  { type: "changed" | "gone"; id: number } | { type: "watch"; key: number };
 
 // ------------------------------------------------------------ messages (between agents: globals.ts's peers)
 
@@ -57,7 +144,11 @@ export const DETACH = 23;
 export type Attach = { agent: number; who: Credentials | null };
 
 /** An answer: what it gave, what it failed with, or that the path went on at the client; to a TRY, also the number of a READY to come. */
-export type Answer = ["ok", unknown] | ["error", string, string] | ["portal", string, string] | ["wait", number];
+export type Answer =
+  | ["ok", unknown]
+  | ["error", string, string]
+  | ["portal", string, string]
+  | ["wait", number];
 
 /** From the agent that has the disks (block/serve.ts): a disk that's there, or that's gone. */
 export const DISK = 24;
@@ -110,5 +201,9 @@ export type Device = {
   /** Where it's mounted (null: nowhere). */
   mounted: string | null;
 };
-export type BlockRequest = [number, string, "read", number, number] | [number, string, "write", number, Uint8Array] | [number, string, "flush" | "rescan"];
-export type BlockAnswer = [number, "ok", Uint8Array | null] | [number, "error", string];
+export type BlockRequest =
+  | [number, string, "read", number, number]
+  | [number, string, "write", number, Uint8Array]
+  | [number, string, "flush" | "rescan"];
+export type BlockAnswer =
+  [number, "ok", Uint8Array | null] | [number, "error", string];

@@ -17,7 +17,7 @@
  * ```
  */
 
-import type { DirectoryEntry } from './directory';
+import type { DirectoryEntry } from "./directory";
 
 /**
  * Fast lump-name lookup table built from a parsed WAD directory.
@@ -95,7 +95,9 @@ export class LumpLookup {
    */
   getEntry(index: number): DirectoryEntry {
     if (index < 0 || index >= this.entries.length) {
-      throw new RangeError(`Lump index ${index} out of range [0, ${this.entries.length})`);
+      throw new RangeError(
+        `Lump index ${index} out of range [0, ${this.entries.length})`,
+      );
     }
     return this.entries[index]!;
   }

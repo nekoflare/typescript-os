@@ -49,7 +49,14 @@ export type NicStats = {
 
 export class Nic {
   readonly mtu: number;
-  readonly stats: NicStats = { rxPackets: 0, rxBytes: 0, txPackets: 0, txBytes: 0, rxDropped: 0, txDropped: 0 };
+  readonly stats: NicStats = {
+    rxPackets: 0,
+    rxBytes: 0,
+    txPackets: 0,
+    txBytes: 0,
+    rxDropped: 0,
+    txDropped: 0,
+  };
   /** Whether the link is up, and at what speed ("1000 Mb/s full duplex"). */
   link = false;
   speed = "";
@@ -65,7 +72,8 @@ export class Nic {
     readonly device: Device,
     private readonly ops: NicOps,
   ) {
-    if (ops.mac.length !== 6) throw new Error(`a MAC address is 6 bytes, not ${ops.mac.length}`);
+    if (ops.mac.length !== 6)
+      throw new Error(`a MAC address is 6 bytes, not ${ops.mac.length}`);
     this.mtu = ops.mtu ?? 1500;
   }
 
@@ -79,7 +87,10 @@ export class Nic {
 
   /** Sends a frame (padded to 60 bytes). Whether the driver took it. */
   send(frame: Uint8Array): boolean {
-    if (frame.length > this.mtu + 14) throw new RangeError(`${this.name}: a ${frame.length}-byte frame is over the MTU (${this.mtu})`);
+    if (frame.length > this.mtu + 14)
+      throw new RangeError(
+        `${this.name}: a ${frame.length}-byte frame is over the MTU (${this.mtu})`,
+      );
     if (frame.length < 60) {
       const padded = new Uint8Array(60);
       padded.set(frame);
@@ -170,7 +181,10 @@ export function removeNic(nic: Nic): void {
 }
 
 /** Calls `added` with every NIC there is and every one that comes, `removed` with every one that goes. */
-export function onNic(added: (nic: Nic) => void, removed: (nic: Nic) => void): void {
+export function onNic(
+  added: (nic: Nic) => void,
+  removed: (nic: Nic) => void,
+): void {
   watchers.push({ added, removed });
   for (const n of nics) added(n);
 }
@@ -178,7 +192,8 @@ export function onNic(added: (nic: Nic) => void, removed: (nic: Nic) => void): v
 /** "52:54:00:12:34:56". */
 export function formatMac(mac: Uint8Array): string {
   let s = "";
-  for (let i = 0; i < mac.length; i++) s += (i ? ":" : "") + (mac[i] < 16 ? "0" : "") + mac[i].toString(16);
+  for (let i = 0; i < mac.length; i++)
+    s += (i ? ":" : "") + (mac[i] < 16 ? "0" : "") + mac[i].toString(16);
   return s;
 }
 
@@ -190,7 +205,13 @@ const remoteNics = new Map<number, Nic>();
 
 function addRemote(device: Device, ops: NicOps): Nic {
   const id = ++lastRemote;
-  const name = askNow(0, "nic.add", [id, device.path(), ops.mac, ops.mtu ?? 1500, ops.describe()]) as string;
+  const name = askNow(0, "nic.add", [
+    id,
+    device.path(),
+    ops.mac,
+    ops.mtu ?? 1500,
+    ops.describe(),
+  ]) as string;
   const nic = new Nic(name, device, ops);
   nic.remote = id;
   nic.onFrame = (frame) => void tell(0, "nic.rx", id, frame);
@@ -199,20 +220,46 @@ function addRemote(device: Device, ops: NicOps): Nic {
   return nic;
 }
 
-handle("nic.tx", (_from, id: number, frame: Uint8Array) => void remoteNics.get(id)?.send(frame));
+handle(
+  "nic.tx",
+  (_from, id: number, frame: Uint8Array) =>
+    void remoteNics.get(id)?.send(frame),
+);
 
 /** Agent 0: the cards drivers' agents have, by agent and number. */
 const fromAgents = new Map<string, Nic>();
-const at = (from: number, id: number): Nic | undefined => fromAgents.get(`${from}:${id}`);
+const at = (from: number, id: number): Nic | undefined =>
+  fromAgents.get(`${from}:${id}`);
 
-handle("nic.add", (from, id: number, path: string, mac: Uint8Array, mtu: number, what: string) => {
-  const nic = addNic(deviceAt(path) ?? root, { mac, mtu, describe: () => what, transmit: (frame) => tell(from, "nic.tx", id, frame) });
-  fromAgents.set(`${from}:${id}`, nic);
-  return nic.name;
-});
-handle("nic.rx", (from, id: number, frame: Uint8Array) => at(from, id)?.received(frame));
-handle("nic.link", (from, id: number, up: boolean, speed: string) => at(from, id)?.setLink(up, speed));
-handle("nic.dropped", (from, id: number, n: number) => at(from, id)?.droppedByCard(n));
+handle(
+  "nic.add",
+  (
+    from,
+    id: number,
+    path: string,
+    mac: Uint8Array,
+    mtu: number,
+    what: string,
+  ) => {
+    const nic = addNic(deviceAt(path) ?? root, {
+      mac,
+      mtu,
+      describe: () => what,
+      transmit: (frame) => tell(from, "nic.tx", id, frame),
+    });
+    fromAgents.set(`${from}:${id}`, nic);
+    return nic.name;
+  },
+);
+handle("nic.rx", (from, id: number, frame: Uint8Array) =>
+  at(from, id)?.received(frame),
+);
+handle("nic.link", (from, id: number, up: boolean, speed: string) =>
+  at(from, id)?.setLink(up, speed),
+);
+handle("nic.dropped", (from, id: number, n: number) =>
+  at(from, id)?.droppedByCard(n),
+);
 handle("nic.remove", (from, id: number) => {
   const nic = at(from, id);
   fromAgents.delete(`${from}:${id}`);

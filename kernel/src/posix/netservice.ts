@@ -1,6 +1,13 @@
 // The network stack for the POSIX agent: what its kernel asks for by messages
 // (protocol.ts), done with net/'s TCP and UDP.
-import { NetError, allIfaces, udpBind, udpSend, udpUnbind, watchIfaces } from "@/net/stack";
+import {
+  NetError,
+  allIfaces,
+  udpBind,
+  udpSend,
+  udpUnbind,
+  watchIfaces,
+} from "@/net/stack";
 import { ephemeralPort, tcpConnect, tcpListen } from "@/net/tcp";
 import type { TcpConnection, TcpListener } from "@/net/tcp";
 import * as E from "./errno";
@@ -32,7 +39,10 @@ const ERRORS: [string, number][] = [
 ];
 function errnoOf(e: unknown): number {
   if (!(e instanceof Error)) return E.EIO;
-  return ERRORS.find(([m]) => e.message.startsWith(m))?.[1] ?? (e instanceof NetError ? E.EHOSTUNREACH : E.EIO);
+  return (
+    ERRORS.find(([m]) => e.message.startsWith(m))?.[1] ??
+    (e instanceof NetError ? E.EHOSTUNREACH : E.EIO)
+  );
 }
 
 type Connection = {
@@ -60,7 +70,12 @@ export class NetService {
 
   constructor(private readonly post: (m: FromNet) => void) {
     const config = (): void => this.config();
-    watchIfaces({ added: config, removed: config, link: config, configured: config });
+    watchIfaces({
+      added: config,
+      removed: config,
+      link: config,
+      configured: config,
+    });
     config();
   }
 
@@ -100,7 +115,9 @@ export class NetService {
     if (m.type === "tcp-send") {
       // (Those nobody has open any more make room first.)
       if (this.queued + m.data.length > QUEUED_MAX)
-        for (const o of [...this.connections.values()].filter((x) => x.release)) {
+        for (const o of [...this.connections.values()].filter(
+          (x) => x.release,
+        )) {
           this.drop(o);
           o.tcp.abort();
         }
@@ -132,14 +149,32 @@ export class NetService {
   private config(): void {
     this.post({
       type: "net-config",
-      ifaces: allIfaces().map((i) => ({ name: i.name, mac: i.nic.mac, mtu: i.nic.mtu, up: i.nic.link, ip: i.ip, prefix: i.prefix, gateway: i.gateway, ...i.nic.stats })),
+      ifaces: allIfaces().map((i) => ({
+        name: i.name,
+        mac: i.nic.mac,
+        mtu: i.nic.mtu,
+        up: i.nic.link,
+        ip: i.ip,
+        prefix: i.prefix,
+        gateway: i.gateway,
+        ...i.nic.stats,
+      })),
     });
   }
 
   // ------------------------------------------------------------ TCP
 
   private add(id: number, tcp: TcpConnection, open: boolean): Connection {
-    const c: Connection = { id, tcp, queue: [], outstanding: 0, open, eof: false, end: false, release: false };
+    const c: Connection = {
+      id,
+      tcp,
+      queue: [],
+      outstanding: 0,
+      open,
+      eof: false,
+      end: false,
+      release: false,
+    };
     this.connections.set(id, c);
     tcp.wake = () => this.serve(c);
     return c;
@@ -153,7 +188,15 @@ export class NetService {
 
   private connect(m: Extract<ToNet, { type: "tcp-connect" }>): void {
     try {
-      this.add(m.id, tcpConnect(m.ip, m.port, m.localPort === 0 ? ephemeralPort() : m.localPort), false);
+      this.add(
+        m.id,
+        tcpConnect(
+          m.ip,
+          m.port,
+          m.localPort === 0 ? ephemeralPort() : m.localPort,
+        ),
+        false,
+      );
     } catch (e) {
       this.post({ type: "tcp-gone", id: m.id, errno: errnoOf(e) });
     }
@@ -173,7 +216,14 @@ export class NetService {
         const id = this.nextId;
         this.nextId += 2;
         this.add(id, tcp, true);
-        this.post({ type: "tcp-incoming", port: m.port, id, ip: tcp.remoteIp, fromPort: tcp.remotePort, localIp: tcp.localIp });
+        this.post({
+          type: "tcp-incoming",
+          port: m.port,
+          id,
+          ip: tcp.remoteIp,
+          fromPort: tcp.remotePort,
+          localIp: tcp.localIp,
+        });
       });
       this.listeners.set(m.port, l);
       this.post({ type: "tcp-listening", port: m.port, errno: 0 });
@@ -209,7 +259,9 @@ export class NetService {
     }
     const over = tcp.ended;
     while (tcp.readable > 0 && (over || c.outstanding < TCP_WINDOW)) {
-      const data = tcp.take(over ? CHUNK : Math.min(CHUNK, TCP_WINDOW - c.outstanding));
+      const data = tcp.take(
+        over ? CHUNK : Math.min(CHUNK, TCP_WINDOW - c.outstanding),
+      );
       c.outstanding += data.length;
       this.post({ type: "tcp-data", id: c.id, data });
     }
@@ -219,7 +271,11 @@ export class NetService {
     }
     if (over) {
       this.drop(c);
-      this.post({ type: "tcp-gone", id: c.id, errno: tcp.error === null ? 0 : errnoOf(tcp.error) });
+      this.post({
+        type: "tcp-gone",
+        id: c.id,
+        errno: tcp.error === null ? 0 : errnoOf(tcp.error),
+      });
     }
   }
 
@@ -234,9 +290,23 @@ export class NetService {
           const cost = data.length + UDP_COST;
           if (p.outstanding + cost > UDP_WINDOW) return;
           p.outstanding += cost;
-          this.post({ type: "udp-data", port, ip: from.src, fromPort: from.srcPort, dst: from.dst, data: data.slice() });
+          this.post({
+            type: "udp-data",
+            port,
+            ip: from.src,
+            fromPort: from.srcPort,
+            dst: from.dst,
+            data: data.slice(),
+          });
         },
-        (e) => this.post({ type: "udp-error", port, ip: e.dst, toPort: e.dstPort, errno: errnoOf(new NetError(e.message)) }),
+        (e) =>
+          this.post({
+            type: "udp-error",
+            port,
+            ip: e.dst,
+            toPort: e.dstPort,
+            errno: errnoOf(new NetError(e.message)),
+          }),
       );
     } catch {
       return this.post({ type: "udp-opened", port, errno: E.EADDRINUSE });
@@ -247,9 +317,20 @@ export class NetService {
   private udpSend(m: Extract<ToNet, { type: "udp-send" }>): void {
     const cost = m.data.length + UDP_COST;
     this.sending += cost;
-    const sent = this.sending > SENDING_MAX ? Promise.reject(new NetError("No buffer space available")) : udpSend(m.ip, m.port, m.toPort, m.data, { ttl: m.ttl });
+    const sent =
+      this.sending > SENDING_MAX
+        ? Promise.reject(new NetError("No buffer space available"))
+        : udpSend(m.ip, m.port, m.toPort, m.data, { ttl: m.ttl });
     void sent
-      .catch((e: unknown) => this.post({ type: "udp-error", port: m.port, ip: m.ip, toPort: m.toPort, errno: errnoOf(e) }))
+      .catch((e: unknown) =>
+        this.post({
+          type: "udp-error",
+          port: m.port,
+          ip: m.ip,
+          toPort: m.toPort,
+          errno: errnoOf(e),
+        }),
+      )
       .then(() => {
         this.sending -= cost;
         this.post({ type: "udp-sent", port: m.port, bytes: cost });

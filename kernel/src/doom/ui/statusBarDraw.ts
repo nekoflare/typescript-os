@@ -47,11 +47,16 @@
  * ```
  */
 
-import { SCREENWIDTH, SCREENHEIGHT } from '@/doom/host/windowPolicy';
-import { decodePatch, drawPatch } from '@/doom/render/patchDraw';
-import type { DecodedPatch } from '@/doom/render/patchDraw';
-import { LumpLookup } from '@/doom/wad/lumpLookup';
-import { buildStatusBarFaceLumpList, ST_NUMFACES, STATUS_BAR_BIG_RED_MINUS_LUMP, STATUS_BAR_SMALL_GREY_NUMBER_LUMPS } from './assets';
+import { SCREENWIDTH, SCREENHEIGHT } from "@/doom/host/windowPolicy";
+import { decodePatch, drawPatch } from "@/doom/render/patchDraw";
+import type { DecodedPatch } from "@/doom/render/patchDraw";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
+import {
+  buildStatusBarFaceLumpList,
+  ST_NUMFACES,
+  STATUS_BAR_BIG_RED_MINUS_LUMP,
+  STATUS_BAR_SMALL_GREY_NUMBER_LUMPS,
+} from "./assets";
 import {
   VANILLA_STARMS_PATCH_NAME,
   VANILLA_STARMS_X,
@@ -59,7 +64,7 @@ import {
   VANILLA_STATUS_BAR_X,
   VANILLA_STATUS_BAR_Y,
   VANILLA_STBAR_PATCH_NAME,
-} from './implement-status-bar-background';
+} from "./implement-status-bar-background";
 import {
   VANILLA_ST_AMMO_X,
   VANILLA_ST_AMMO_Y_OFFSETS,
@@ -67,7 +72,7 @@ import {
   VANILLA_ST_KEY_X,
   VANILLA_ST_KEY_Y_OFFSETS,
   VANILLA_ST_MAXAMMO_X,
-} from './implement-status-bar-key-and-ammo-widgets';
+} from "./implement-status-bar-key-and-ammo-widgets";
 import {
   VANILLA_ST_AMMOX,
   VANILLA_ST_ARMORX,
@@ -78,8 +83,8 @@ import {
   VANILLA_ST_PATCH_TALL_PERCENT,
   shortDigitPatchName,
   tallDigitPatchName,
-} from './implement-status-bar-numbers-and-percent-widgets';
-import type { StatusBarValues } from './statusBar';
+} from "./implement-status-bar-numbers-and-percent-widgets";
+import type { StatusBarValues } from "./statusBar";
 
 // ── Vanilla st_stuff.c widget geometry not in the contract modules ───
 
@@ -144,7 +149,10 @@ export interface StatusBarRenderer {
  * Build a status bar renderer bound to a WAD lookup + buffer. Decoded
  * patches are memoized so a per-tic redraw never re-parses a lump.
  */
-export function createStatusBarRenderer(lookup: LumpLookup, wadBuffer: Uint8Array): StatusBarRenderer {
+export function createStatusBarRenderer(
+  lookup: LumpLookup,
+  wadBuffer: Uint8Array,
+): StatusBarRenderer {
   const cache = new Map<string, DecodedPatch>();
   return {
     patch(lumpName: string): DecodedPatch {
@@ -217,7 +225,12 @@ function drawNum(
 
   // draw a minus sign if necessary
   if (negative && renderer.has(STATUS_BAR_BIG_RED_MINUS_LUMP)) {
-    drawPatch(renderer.patch(STATUS_BAR_BIG_RED_MINUS_LUMP), cursorX - 8, y, framebuffer);
+    drawPatch(
+      renderer.patch(STATUS_BAR_BIG_RED_MINUS_LUMP),
+      cursorX - 8,
+      y,
+      framebuffer,
+    );
   }
 }
 
@@ -238,7 +251,16 @@ function drawPercent(
   if (renderer.has(percentLumpName)) {
     drawPatch(renderer.patch(percentLumpName), x, y, framebuffer);
   }
-  drawNum(renderer, framebuffer, value, x, y, ST_BIG_NUM_DIGITS, digitWidth, digitLumpName);
+  drawNum(
+    renderer,
+    framebuffer,
+    value,
+    x,
+    y,
+    ST_BIG_NUM_DIGITS,
+    digitWidth,
+    digitLumpName,
+  );
 }
 
 // ── Glyph stride helpers ─────────────────────────────────────────────
@@ -285,7 +307,14 @@ export function drawStatusBar(
     if (!renderer.has(lumpName)) {
       return;
     }
-    drawPatch(renderer.patch(lumpName), x, y, framebuffer, screenWidth, screenHeight);
+    drawPatch(
+      renderer.patch(lumpName),
+      x,
+      y,
+      framebuffer,
+      screenWidth,
+      screenHeight,
+    );
   };
 
   // ST_refreshBackground: STBAR full strip, STARMS inset in single
@@ -303,17 +332,62 @@ export function drawStatusBar(
   // w_ready — ready-weapon ammo (3-digit tall red). The 1994
   // ST_LARGEAMMO sentinel overflows maxdigits → nothing drawn for
   // fist/chainsaw, exactly as vanilla.
-  drawNum(renderer, framebuffer, values.ready, VANILLA_ST_AMMOX, VANILLA_ST_NUMBER_Y, ST_BIG_NUM_DIGITS, tallWidth, tallDigitPatchName);
+  drawNum(
+    renderer,
+    framebuffer,
+    values.ready,
+    VANILLA_ST_AMMOX,
+    VANILLA_ST_NUMBER_Y,
+    ST_BIG_NUM_DIGITS,
+    tallWidth,
+    tallDigitPatchName,
+  );
 
   // w_health / w_armor — tall red percent widgets.
-  drawPercent(renderer, framebuffer, values.health, VANILLA_ST_HEALTHX, VANILLA_ST_NUMBER_Y, VANILLA_ST_PATCH_TALL_PERCENT, tallWidth, tallDigitPatchName);
-  drawPercent(renderer, framebuffer, values.armor, VANILLA_ST_ARMORX, VANILLA_ST_NUMBER_Y, VANILLA_ST_PATCH_TALL_PERCENT, tallWidth, tallDigitPatchName);
+  drawPercent(
+    renderer,
+    framebuffer,
+    values.health,
+    VANILLA_ST_HEALTHX,
+    VANILLA_ST_NUMBER_Y,
+    VANILLA_ST_PATCH_TALL_PERCENT,
+    tallWidth,
+    tallDigitPatchName,
+  );
+  drawPercent(
+    renderer,
+    framebuffer,
+    values.armor,
+    VANILLA_ST_ARMORX,
+    VANILLA_ST_NUMBER_Y,
+    VANILLA_ST_PATCH_TALL_PERCENT,
+    tallWidth,
+    tallDigitPatchName,
+  );
 
   // w_ammo[i] / w_maxammo[i] — the four small yellow per-type columns.
   for (let i = 0; i < ST_NUM_AMMO_ROWS; i += 1) {
     const rowY = VANILLA_ST_AMMO_Y_OFFSETS[i]!;
-    drawNum(renderer, framebuffer, values.currentAmmo[i] ?? 0, VANILLA_ST_AMMO_X, rowY, ST_SMALL_NUM_DIGITS, shortWidth, shortDigitPatchName);
-    drawNum(renderer, framebuffer, values.maxAmmo[i] ?? 0, VANILLA_ST_MAXAMMO_X, rowY, ST_SMALL_NUM_DIGITS, shortWidth, shortDigitPatchName);
+    drawNum(
+      renderer,
+      framebuffer,
+      values.currentAmmo[i] ?? 0,
+      VANILLA_ST_AMMO_X,
+      rowY,
+      ST_SMALL_NUM_DIGITS,
+      shortWidth,
+      shortDigitPatchName,
+    );
+    drawNum(
+      renderer,
+      framebuffer,
+      values.maxAmmo[i] ?? 0,
+      VANILLA_ST_MAXAMMO_X,
+      rowY,
+      ST_SMALL_NUM_DIGITS,
+      shortWidth,
+      shortDigitPatchName,
+    );
   }
 
   // w_arms (single player) — slots 2..7 owned/dim, OR w_frags
@@ -326,11 +400,22 @@ export function drawStatusBar(
       const y = VANILLA_ST_ARMS_Y + row * VANILLA_ST_ARMS_Y_SPACE;
       const weaponDigit = slot + 2; // weapons 2..7
       const owned = values.armsOwned[slot] === true;
-      const lumpName = owned ? shortDigitPatchName(weaponDigit) : STATUS_BAR_SMALL_GREY_NUMBER_LUMPS[weaponDigit]!;
+      const lumpName = owned
+        ? shortDigitPatchName(weaponDigit)
+        : STATUS_BAR_SMALL_GREY_NUMBER_LUMPS[weaponDigit]!;
       draw(lumpName, x, y);
     }
   } else if (values.fragsVisible) {
-    drawNum(renderer, framebuffer, values.frags, VANILLA_ST_FRAGSX, VANILLA_ST_NUMBER_Y, ST_FRAGS_DIGITS, tallWidth, tallDigitPatchName);
+    drawNum(
+      renderer,
+      framebuffer,
+      values.frags,
+      VANILLA_ST_FRAGSX,
+      VANILLA_ST_NUMBER_Y,
+      ST_FRAGS_DIGITS,
+      tallWidth,
+      tallDigitPatchName,
+    );
   }
 
   // w_keyboxes[i] — the remembered card/skull per color slot.
@@ -339,7 +424,11 @@ export function drawStatusBar(
     if (keyIndex < 0) {
       continue;
     }
-    draw(`${VANILLA_ST_KEY_PATCH_PREFIX}${keyIndex}`, VANILLA_ST_KEY_X, VANILLA_ST_KEY_Y_OFFSETS[i]!);
+    draw(
+      `${VANILLA_ST_KEY_PATCH_PREFIX}${keyIndex}`,
+      VANILLA_ST_KEY_X,
+      VANILLA_ST_KEY_Y_OFFSETS[i]!,
+    );
   }
 
   // w_faces — the face the state machine selected this tic.

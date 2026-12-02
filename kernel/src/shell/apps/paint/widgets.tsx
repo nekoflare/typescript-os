@@ -10,7 +10,12 @@ import { bitmap, font, textWidth } from "@/fb";
 import type { Surface } from "@/fb";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent, PointerEvent, Style } from "@/react-fb";
-import { clearInterval, clearTimeout, setInterval, setTimeout } from "@/globals";
+import {
+  clearInterval,
+  clearTimeout,
+  setInterval,
+  setTimeout,
+} from "@/globals";
 
 export const FACE = 0xc0c0c0;
 export const WHITE = 0xffffff;
@@ -19,22 +24,57 @@ export const SHADOW = 0x808080;
 export const NAVY = 0x000080;
 export const FONT = 13;
 
-const glyph = (rows: string[], color = BLACK): Surface => bitmap(rows, { k: color });
+const glyph = (rows: string[], color = BLACK): Surface =>
+  bitmap(rows, { k: color });
 
 /** A box showing a surface pixel for pixel. */
-export function Pixels({ img, style, scale }: { img: Surface; style?: Style; scale?: number }) {
+export function Pixels({
+  img,
+  style,
+  scale,
+}: {
+  img: Surface;
+  style?: Style;
+  scale?: number;
+}) {
   const k = scale ?? 1;
-  return <View image={img} imageScale={k} style={{ width: img.width * k, height: img.height * k, flexShrink: 0, ...style }} />;
+  return (
+    <View
+      image={img}
+      imageScale={k}
+      style={{
+        width: img.width * k,
+        height: img.height * k,
+        flexShrink: 0,
+        ...style,
+      }}
+    />
+  );
 }
 
 // ---- Text with an access key ----
 
 /** A label with its access key (the letter after "&") underlined, as Windows draws menus and buttons. */
-export function Mnemonic({ label, color, embossed }: { label: string; color?: number; embossed?: boolean }) {
+export function Mnemonic({
+  label,
+  color,
+  embossed,
+}: {
+  label: string;
+  color?: number;
+  embossed?: boolean;
+}) {
   const at = label.indexOf("&");
   const text = at < 0 ? label : label.slice(0, at) + label.slice(at + 1);
   const draw = (c: number, dx: number) => (
-    <View style={{ position: dx ? "absolute" : "relative", left: dx, top: dx, flexDirection: "row" }}>
+    <View
+      style={{
+        position: dx ? "absolute" : "relative",
+        left: dx,
+        top: dx,
+        flexDirection: "row",
+      }}
+    >
       <Text style={{ color: c, fontSize: FONT }}>{text}</Text>
       {at >= 0 ? <Underline label={label} at={at} color={c} /> : null}
     </View>
@@ -51,11 +91,32 @@ export function Mnemonic({ label, color, embossed }: { label: string; color?: nu
 
 const PIXEL = font("pixel", false, false);
 
-function Underline({ label, at, color }: { label: string; at: number; color: number }) {
+function Underline({
+  label,
+  at,
+  color,
+}: {
+  label: string;
+  at: number;
+  color: number;
+}) {
   // Under the key: measured in MS Sans Serif, which Paint's labels are in.
-  const left = Math.round(textWidth(label.slice(0, at).replace(/&/g, ""), FONT, PIXEL));
+  const left = Math.round(
+    textWidth(label.slice(0, at).replace(/&/g, ""), FONT, PIXEL),
+  );
   const w = Math.max(1, Math.round(textWidth(label[at + 1], FONT, PIXEL)));
-  return <View style={{ position: "absolute", left, bottom: 1, width: w, height: 1, backgroundColor: color }} />;
+  return (
+    <View
+      style={{
+        position: "absolute",
+        left,
+        bottom: 1,
+        width: w,
+        height: 1,
+        backgroundColor: color,
+      }}
+    />
+  );
 }
 
 /** The key Alt opens a label with (lowercase), or "". */
@@ -81,26 +142,67 @@ export type Menu = { name: string; items: MenuItem[]; testID?: string };
 
 export const ITEM_H = 18;
 const SEP_H = 9;
-export const CHECK = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."]);
-const CHECK_W = glyph(["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."], WHITE);
+export const CHECK = glyph([
+  "......k",
+  ".....kk",
+  "k...kkk",
+  "kk.kkk.",
+  "kkkkk..",
+  ".kkk...",
+  "..k....",
+]);
+const CHECK_W = glyph(
+  ["......k", ".....kk", "k...kkk", "kk.kkk.", "kkkkk..", ".kkk...", "..k...."],
+  WHITE,
+);
 const SUB = glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."]);
-const SUB_W = glyph(["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."], WHITE);
+const SUB_W = glyph(
+  ["k...", "kk..", "kkk.", "kkkk", "kkk.", "kk..", "k..."],
+  WHITE,
+);
 
 /** The menu bar: each name, sunk while its menu is open. */
-export function MenuBar({ menus, open, setOpen, onPlace }: { menus: Menu[]; open: string | null; setOpen: (m: string | null) => void; onPlace: (name: string, x: number) => void }) {
+export function MenuBar({
+  menus,
+  open,
+  setOpen,
+  onPlace,
+}: {
+  menus: Menu[];
+  open: string | null;
+  setOpen: (m: string | null) => void;
+  onPlace: (name: string, x: number) => void;
+}) {
   return (
-    <View style={{ flexDirection: "row", height: 19, alignItems: "center", paddingLeft: 1, flexShrink: 0 }}>
+    <View
+      style={{
+        flexDirection: "row",
+        height: 19,
+        alignItems: "center",
+        paddingLeft: 1,
+        flexShrink: 0,
+      }}
+    >
       {menus.map((m) => (
         <View
           key={m.name}
           testID={m.testID}
           // The sunken edge (1 pixel) takes a pixel of padding, so the names don't move.
-          style={{ paddingX: 6, height: 18, justifyContent: "center", ...(open === m.name ? { bevel: "status" as const, paddingX: 5 } : {}) }}
+          style={{
+            paddingX: 6,
+            height: 18,
+            justifyContent: "center",
+            ...(open === m.name
+              ? { bevel: "status" as const, paddingX: 5 }
+              : {}),
+          }}
           onMouseDown={(e) => {
             e.stopPropagation();
             setOpen(open === m.name || justDismissed(m.name) ? null : m.name);
           }}
-          onMouseEnter={() => open !== null && open !== m.name && setOpen(m.name)}
+          onMouseEnter={() =>
+            open !== null && open !== m.name && setOpen(m.name)
+          }
           onLayout={(r) => onPlace(m.name, r.x)}
         >
           <Mnemonic label={m.name} />
@@ -110,9 +212,19 @@ export function MenuBar({ menus, open, setOpen, onPlace }: { menus: Menu[]; open
   );
 }
 
-export const itemTop = (items: MenuItem[], i: number) => items.slice(0, i).reduce((y, it) => y + (it.separator ? SEP_H : ITEM_H), 3);
+export const itemTop = (items: MenuItem[], i: number) =>
+  items.slice(0, i).reduce((y, it) => y + (it.separator ? SEP_H : ITEM_H), 3);
 
-export function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidth }: {
+export function Dropdown({
+  items,
+  left,
+  top,
+  onPick,
+  onHelp,
+  sub,
+  setSub,
+  onWidth,
+}: {
   items: MenuItem[];
   /** Where it goes in its parent (undefined: it's a window's whole content). */
   left?: number;
@@ -127,14 +239,25 @@ export function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidt
   const hasKeys = items.some((it) => it.shortcut);
   return (
     <View
-      style={{ ...(left === undefined ? {} : { position: "absolute" as const, left, top }), backgroundColor: FACE, bevel: "window", padding: 3, minWidth: 80 }}
+      style={{
+        ...(left === undefined
+          ? {}
+          : { position: "absolute" as const, left, top }),
+        backgroundColor: FACE,
+        bevel: "window",
+        padding: 3,
+        minWidth: 80,
+      }}
       onLayout={(r) => onWidth && onWidth(r.w)}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {items.map((it, i) => {
         if (it.separator)
           return (
-            <View key={i} style={{ height: SEP_H, justifyContent: "center", paddingX: 0 }}>
+            <View
+              key={i}
+              style={{ height: SEP_H, justifyContent: "center", paddingX: 0 }}
+            >
               <View style={{ height: 1, backgroundColor: SHADOW }} />
               <View style={{ height: 1, backgroundColor: WHITE }} />
             </View>
@@ -145,7 +268,12 @@ export function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidt
           <View
             key={i}
             testID={it.testID}
-            style={{ height: ITEM_H, flexDirection: "row", alignItems: "center", backgroundColor: lit ? NAVY : FACE }}
+            style={{
+              height: ITEM_H,
+              flexDirection: "row",
+              alignItems: "center",
+              backgroundColor: lit ? NAVY : FACE,
+            }}
             onMouseEnter={() => {
               setHover(i);
               onHelp(it.help ?? null);
@@ -156,16 +284,30 @@ export function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidt
               if (!it.disabled && !it.submenu) onPick(it);
             }}
           >
-            <View style={{ width: 19, alignItems: "center" }}>{it.checked ? <Pixels img={lit ? CHECK_W : CHECK} /> : null}</View>
+            <View style={{ width: 19, alignItems: "center" }}>
+              {it.checked ? <Pixels img={lit ? CHECK_W : CHECK} /> : null}
+            </View>
             <View style={{ flexGrow: 1 }}>
-              <Mnemonic label={it.label} color={fg} embossed={it.disabled && !lit} />
+              <Mnemonic
+                label={it.label}
+                color={fg}
+                embossed={it.disabled && !lit}
+              />
             </View>
             {hasKeys ? (
               <View style={{ width: 70, paddingLeft: 14 }}>
-                {it.shortcut ? <Text style={{ fontSize: FONT, color: it.disabled ? SHADOW : fg }}>{it.shortcut}</Text> : null}
+                {it.shortcut ? (
+                  <Text
+                    style={{ fontSize: FONT, color: it.disabled ? SHADOW : fg }}
+                  >
+                    {it.shortcut}
+                  </Text>
+                ) : null}
               </View>
             ) : null}
-            <View style={{ width: 17, alignItems: "center" }}>{it.submenu ? <Pixels img={lit ? SUB_W : SUB} /> : null}</View>
+            <View style={{ width: 17, alignItems: "center" }}>
+              {it.submenu ? <Pixels img={lit ? SUB_W : SUB} /> : null}
+            </View>
           </View>
         );
       })}
@@ -179,22 +321,47 @@ export function Dropdown({ items, left, top, onPick, onHelp, sub, setSub, onWidt
  * own name in the menu bar would open it again: that press finds it here.
  */
 let dismissed = { name: "", at: -1e9 };
-export const justDismissed = (name: string) => dismissed.name === name && performance.now() - dismissed.at < 400;
+export const justDismissed = (name: string) =>
+  dismissed.name === name && performance.now() - dismissed.at < 400;
 
 /** A menu window's text: the app's window's isn't inherited. */
-export const MENU_TEXT: Style = { fontFamily: "pixel", fontSize: FONT, color: BLACK };
+export const MENU_TEXT: Style = {
+  fontFamily: "pixel",
+  fontSize: FONT,
+  color: BLACK,
+};
 
 /**
  * The open menu's drop-down (and submenu), at (x, y) in the app's window:
  * popup windows of their own (the window manager asks the app to close them
  * on a press elsewhere).
  */
-export function MenuPopup(props: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
+export function MenuPopup(props: {
+  menu: Menu;
+  x: number;
+  y?: number;
+  onClose: () => void;
+  onHelp: (h: string | null) => void;
+}) {
   // Another menu (sliding along the menu bar) is another window, where that menu goes, with no submenu open.
-  return <MenuWindows key={`${props.menu.name}@${props.x},${props.y}`} {...props} />;
+  return (
+    <MenuWindows key={`${props.menu.name}@${props.x},${props.y}`} {...props} />
+  );
 }
 
-function MenuWindows({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y?: number; onClose: () => void; onHelp: (h: string | null) => void }) {
+function MenuWindows({
+  menu,
+  x,
+  y,
+  onClose,
+  onHelp,
+}: {
+  menu: Menu;
+  x: number;
+  y?: number;
+  onClose: () => void;
+  onHelp: (h: string | null) => void;
+}) {
   const top = y ?? 19;
   const [sub, setSub] = useState(-1);
   const [w, setW] = useState(0);
@@ -210,20 +377,39 @@ function MenuWindows({ menu, x, y, onClose, onHelp }: { menu: Menu; x: number; y
     onHelp(null);
   };
   return (
-      <>
-        <OwnedWindow kind="popup" x={x} y={top} onDismiss={dismiss} testID={menu.testID === undefined ? undefined : `${menu.testID}-popup`}>
+    <>
+      <OwnedWindow
+        kind="popup"
+        x={x}
+        y={top}
+        onDismiss={dismiss}
+        testID={menu.testID === undefined ? undefined : `${menu.testID}-popup`}
+      >
+        <View style={MENU_TEXT}>
+          <Dropdown
+            items={menu.items}
+            onPick={pick}
+            onHelp={onHelp}
+            sub={sub}
+            setSub={setSub}
+            onWidth={setW}
+          />
+        </View>
+      </OwnedWindow>
+      {s && s.submenu && w > 0 ? (
+        <OwnedWindow
+          key={sub}
+          kind="popup"
+          x={x + w - 3}
+          y={top + itemTop(menu.items, sub) - 3}
+          onDismiss={dismiss}
+        >
           <View style={MENU_TEXT}>
-            <Dropdown items={menu.items} onPick={pick} onHelp={onHelp} sub={sub} setSub={setSub} onWidth={setW} />
+            <Dropdown items={s.submenu} onPick={pick} onHelp={onHelp} />
           </View>
         </OwnedWindow>
-        {s && s.submenu && w > 0 ? (
-          <OwnedWindow key={sub} kind="popup" x={x + w - 3} y={top + itemTop(menu.items, sub) - 3} onDismiss={dismiss}>
-            <View style={MENU_TEXT}>
-              <Dropdown items={s.submenu} onPick={pick} onHelp={onHelp} />
-            </View>
-          </OwnedWindow>
-        ) : null}
-      </>
+      ) : null}
+    </>
   );
 }
 
@@ -241,13 +427,25 @@ const ARROWS_DISABLED: Record<string, Surface> = Object.fromEntries(
   Object.entries(ARROWS).map(([k, a]) => {
     const w = a.width + 1;
     const px = new Uint32Array(w * (a.height + 1));
-    for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) if (a.pixels[y * a.width + x] >>> 24) px[(y + 1) * w + x + 1] = (0xff000000 | WHITE) >>> 0;
-    for (let y = 0; y < a.height; y++) for (let x = 0; x < a.width; x++) if (a.pixels[y * a.width + x] >>> 24) px[y * w + x] = (0xff000000 | SHADOW) >>> 0;
+    for (let y = 0; y < a.height; y++)
+      for (let x = 0; x < a.width; x++)
+        if (a.pixels[y * a.width + x] >>> 24)
+          px[(y + 1) * w + x + 1] = (0xff000000 | WHITE) >>> 0;
+    for (let y = 0; y < a.height; y++)
+      for (let x = 0; x < a.width; x++)
+        if (a.pixels[y * a.width + x] >>> 24)
+          px[y * w + x] = (0xff000000 | SHADOW) >>> 0;
     return [k, { pixels: px, width: w, height: a.height + 1 }];
   }),
 );
 
-type Hold = { kind: "back" | "fwd" | "pageBack" | "pageFwd"; inside: boolean; target: number } | { kind: "thumb"; at: number; pos: number };
+type Hold =
+  | {
+      kind: "back" | "fwd" | "pageBack" | "pageFwd";
+      inside: boolean;
+      target: number;
+    }
+  | { kind: "thumb"; at: number; pos: number };
 
 /**
  * Windows 95's scroll bar, `length` long either way: arrows that repeat
@@ -255,7 +453,17 @@ type Hold = { kind: "back" | "fwd" | "pageBack" | "pageFwd"; inside: boolean; ta
  * Shorter than two arrows, the arrows share the length (as Windows squashes
  * them), without their glyphs once there's no room for them.
  */
-export function ScrollBar({ vertical, length, view, content, pos, onScroll, line, testID, disabled }: {
+export function ScrollBar({
+  vertical,
+  length,
+  view,
+  content,
+  pos,
+  onScroll,
+  line,
+  testID,
+  disabled,
+}: {
   /** Drawn as Windows draws a scroll bar with nothing to scroll: gray arrows, no thumb, deaf to the mouse. */
   disabled?: boolean;
   vertical: boolean;
@@ -272,9 +480,11 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
   const max = Math.max(0, content - view);
   const arrowLen = Math.min(16, Math.max(0, Math.floor(length / 2)));
   const track = Math.max(0, length - 2 * arrowLen);
-  const raw = content > 0 ? Math.max(8, Math.round((track * view) / content)) : 0;
+  const raw =
+    content > 0 ? Math.max(8, Math.round((track * view) / content)) : 0;
   const thumb = raw <= track ? raw : 0;
-  const thumbAt = max > 0 ? Math.round((Math.min(pos, max) / max) * (track - thumb)) : 0;
+  const thumbAt =
+    max > 0 ? Math.round((Math.min(pos, max) / max) * (track - thumb)) : 0;
   const live = useRef({ pos, max, view, thumbAt, thumb, hold, onScroll });
   live.current = { pos, max, view, thumbAt, thumb, hold, onScroll };
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -290,8 +500,10 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
     const L = live.current;
     if (h.kind === "back") scrollTo(L.pos - line);
     else if (h.kind === "fwd") scrollTo(L.pos + line);
-    else if (h.kind === "pageBack" && L.thumbAt > h.target) scrollTo(L.pos - L.view);
-    else if (h.kind === "pageFwd" && L.thumbAt + L.thumb <= h.target) scrollTo(L.pos + L.view);
+    else if (h.kind === "pageBack" && L.thumbAt > h.target)
+      scrollTo(L.pos - L.view);
+    else if (h.kind === "pageFwd" && L.thumbAt + L.thumb <= h.target)
+      scrollTo(L.pos + L.view);
   };
   const repeat = (delay: number) => {
     clearTimeout(timer.current);
@@ -321,12 +533,17 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
     if (h === null) return;
     if (!(e.buttons & 1)) return release();
     if (h.kind === "thumb") {
-      scrollTo(h.pos + (((vertical ? e.y : e.x) - h.at) * max) / Math.max(1, track - thumb));
+      scrollTo(
+        h.pos +
+          (((vertical ? e.y : e.x) - h.at) * max) / Math.max(1, track - thumb),
+      );
       return;
     }
     const r = e.rect;
-    const inside = e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h;
-    const target = h.kind === "pageBack" || h.kind === "pageFwd" ? along(e) : h.target;
+    const inside =
+      e.x >= r.x && e.x < r.x + r.w && e.y >= r.y && e.y < r.y + r.h;
+    const target =
+      h.kind === "pageBack" || h.kind === "pageFwd" ? along(e) : h.target;
     if (inside !== h.inside || target !== h.target) {
       const next = { ...h, inside, target };
       live.current.hold = next;
@@ -343,7 +560,15 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
   });
   const arrow = (kind: "back" | "fwd") => {
     const pressed = hold !== null && hold.kind === kind && hold.inside;
-    const img = (disabled ? ARROWS_DISABLED : ARROWS)[vertical ? (kind === "back" ? "up" : "down") : kind === "back" ? "left" : "right"];
+    const img = (disabled ? ARROWS_DISABLED : ARROWS)[
+      vertical
+        ? kind === "back"
+          ? "up"
+          : "down"
+        : kind === "back"
+          ? "left"
+          : "right"
+    ];
     return (
       <View
         testID={testID && `${testID}-${kind}`}
@@ -354,39 +579,88 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
           backgroundColor: FACE,
           alignItems: "center",
           justifyContent: "center",
-          ...(pressed ? { borderWidth: 1, borderColor: SHADOW } : { bevel: "window" as const }),
+          ...(pressed
+            ? { borderWidth: 1, borderColor: SHADOW }
+            : { bevel: "window" as const }),
         }}
         {...handlers(() => ({ kind, inside: true, target: 0 }))}
       >
-        {arrowLen >= 10 ? <Pixels img={img} style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined} /> : null}
+        {arrowLen >= 10 ? (
+          <Pixels
+            img={img}
+            style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined}
+          />
+        ) : null}
       </View>
     );
   };
-  const held = hold !== null && hold.kind !== "thumb" && hold.inside && ((hold.kind === "pageBack" && hold.target < thumbAt) || (hold.kind === "pageFwd" && hold.target >= thumbAt + thumb));
-  const span = (a: number, b: number): Style => (vertical ? { left: 0, right: 0, top: a, height: b } : { top: 0, bottom: 0, left: a, width: b });
+  const held =
+    hold !== null &&
+    hold.kind !== "thumb" &&
+    hold.inside &&
+    ((hold.kind === "pageBack" && hold.target < thumbAt) ||
+      (hold.kind === "pageFwd" && hold.target >= thumbAt + thumb));
+  const span = (a: number, b: number): Style =>
+    vertical
+      ? { left: 0, right: 0, top: a, height: b }
+      : { top: 0, bottom: 0, left: a, width: b };
   // Too short for its arrows (a window being laid out): just the face.
-  if (length < 32) return <View testID={testID} style={{ width: vertical ? 16 : Math.max(0, length), height: vertical ? Math.max(0, length) : 16, backgroundColor: FACE }} />;
+  if (length < 32)
+    return (
+      <View
+        testID={testID}
+        style={{
+          width: vertical ? 16 : Math.max(0, length),
+          height: vertical ? Math.max(0, length) : 16,
+          backgroundColor: FACE,
+        }}
+      />
+    );
   return (
-    <View testID={testID} style={{ flexDirection: vertical ? "column" : "row", width: vertical ? 16 : length, height: vertical ? length : 16 }}>
+    <View
+      testID={testID}
+      style={{
+        flexDirection: vertical ? "column" : "row",
+        width: vertical ? 16 : length,
+        height: vertical ? length : 16,
+      }}
+    >
       {arrow("back")}
       <View
         style={{ flexGrow: 1, dither: [WHITE, FACE] }}
         {...handlers((e) => {
           const p = along(e);
-          if (thumb && p >= thumbAt && p < thumbAt + thumb) return { kind: "thumb", at: vertical ? e.y : e.x, pos };
-          return { kind: p < thumbAt ? "pageBack" : "pageFwd", inside: true, target: p };
+          if (thumb && p >= thumbAt && p < thumbAt + thumb)
+            return { kind: "thumb", at: vertical ? e.y : e.x, pos };
+          return {
+            kind: p < thumbAt ? "pageBack" : "pageFwd",
+            inside: true,
+            target: p,
+          };
         })}
       >
         {held && hold !== null ? (
           <View
             style={{
               position: "absolute",
-              ...((hold as { kind: string }).kind === "pageBack" ? span(0, thumbAt) : span(thumbAt + thumb, Math.max(0, track - thumbAt - thumb))),
+              ...((hold as { kind: string }).kind === "pageBack"
+                ? span(0, thumbAt)
+                : span(thumbAt + thumb, Math.max(0, track - thumbAt - thumb))),
               dither: [BLACK, 0x3f3f3f],
             }}
           />
         ) : null}
-        {thumb && !disabled ? <View testID={testID && `${testID}-thumb`} style={{ position: "absolute", ...span(thumbAt, thumb), backgroundColor: FACE, bevel: "window" }} /> : null}
+        {thumb && !disabled ? (
+          <View
+            testID={testID && `${testID}-thumb`}
+            style={{
+              position: "absolute",
+              ...span(thumbAt, thumb),
+              backgroundColor: FACE,
+              bevel: "window",
+            }}
+          />
+        ) : null}
       </View>
       {arrow("fwd")}
     </View>
@@ -396,7 +670,16 @@ export function ScrollBar({ vertical, length, view, content, pos, onScroll, line
 // ---- Buttons ----
 
 /** A push button: raised, pushed in while pressed; the default one has a black frame. */
-export function PushButton({ label, onClick, isDefault, width, height, disabled, testID, toggled }: {
+export function PushButton({
+  label,
+  onClick,
+  isDefault,
+  width,
+  height,
+  disabled,
+  testID,
+  toggled,
+}: {
   label: string | ReactNode;
   onClick?: () => void;
   isDefault?: boolean;
@@ -416,18 +699,29 @@ export function PushButton({ label, onClick, isDefault, width, height, disabled,
         alignItems: "center",
         justifyContent: "center",
         bevel: pressed ? "pressed" : "raised",
-        ...(toggled && !(down && hover) ? { dither: [WHITE, FACE] as [number, number] } : { backgroundColor: FACE }),
+        ...(toggled && !(down && hover)
+          ? { dither: [WHITE, FACE] as [number, number] }
+          : { backgroundColor: FACE }),
       }}
     >
       <View style={pressed ? { marginLeft: 2, marginTop: 2 } : undefined}>
-        {typeof label === "string" ? <Mnemonic label={label} embossed={disabled} /> : label}
+        {typeof label === "string" ? (
+          <Mnemonic label={label} embossed={disabled} />
+        ) : (
+          label
+        )}
       </View>
     </View>
   );
   return (
     <View
       testID={testID}
-      style={{ width: width ?? 75, height: height ?? 23, flexShrink: 0, ...(isDefault ? { borderWidth: 1, borderColor: BLACK } : {}) }}
+      style={{
+        width: width ?? 75,
+        height: height ?? 23,
+        flexShrink: 0,
+        ...(isDefault ? { borderWidth: 1, borderColor: BLACK } : {}),
+      }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onMouseDown={(e) => {
@@ -462,19 +756,56 @@ function radioArt(on: boolean): Surface {
 }
 const RADIO = [radioArt(false), radioArt(true)];
 
-export function Radio({ label, on, onPick, testID }: { label: string; on: boolean; onPick: () => void; testID?: string }) {
+export function Radio({
+  label,
+  on,
+  onPick,
+  testID,
+}: {
+  label: string;
+  on: boolean;
+  onPick: () => void;
+  testID?: string;
+}) {
   return (
-    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }} onMouseDown={(e) => (e.stopPropagation(), onPick())}>
+    <View
+      testID={testID}
+      style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }}
+      onMouseDown={(e) => (e.stopPropagation(), onPick())}
+    >
       <Pixels img={RADIO[on ? 1 : 0]} />
       <Mnemonic label={label} />
     </View>
   );
 }
 
-export function CheckBox({ label, on, onToggle, testID }: { label: string; on: boolean; onToggle: () => void; testID?: string }) {
+export function CheckBox({
+  label,
+  on,
+  onToggle,
+  testID,
+}: {
+  label: string;
+  on: boolean;
+  onToggle: () => void;
+  testID?: string;
+}) {
   return (
-    <View testID={testID} style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }} onMouseDown={(e) => (e.stopPropagation(), onToggle())}>
-      <View style={{ width: 13, height: 13, backgroundColor: WHITE, bevel: "sunken", alignItems: "center", justifyContent: "center" }}>
+    <View
+      testID={testID}
+      style={{ flexDirection: "row", alignItems: "center", gap: 5, height: 18 }}
+      onMouseDown={(e) => (e.stopPropagation(), onToggle())}
+    >
+      <View
+        style={{
+          width: 13,
+          height: 13,
+          backgroundColor: WHITE,
+          bevel: "sunken",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
         {on ? <Pixels img={CHECK} /> : null}
       </View>
       <Mnemonic label={label} />
@@ -489,7 +820,13 @@ export function CheckBox({ label, on, onToggle, testID }: { label: string; on: b
  * pressing anywhere on it or dragging the thumb sets it, and so do the
  * arrow keys (a tenth), Page Up/Down (a fifth), Home and End.
  */
-export function Trackbar({ value, onChange, onDone, length = 100, testID }: {
+export function Trackbar({
+  value,
+  onChange,
+  onDone,
+  length = 100,
+  testID,
+}: {
   value: number;
   onChange: (v: number) => void;
   /** A change is done: the thumb let go, or a key (Windows' volume sliders beep then). */
@@ -500,9 +837,12 @@ export function Trackbar({ value, onChange, onDone, length = 100, testID }: {
   const THUMB = 11;
   const travel = length - THUMB;
   const clamp = (v: number) => Math.max(0, Math.min(1, v));
-  const at = (e: PointerEvent) => onChange(clamp(1 - (e.localY - THUMB / 2) / travel));
+  const at = (e: PointerEvent) =>
+    onChange(clamp(1 - (e.localY - THUMB / 2) / travel));
   const top = Math.round((1 - clamp(value)) * travel);
-  const ticks = [0, 1, 2, 3, 4, 5].map((i) => Math.round(THUMB / 2 + (i * travel) / 5));
+  const ticks = [0, 1, 2, 3, 4, 5].map((i) =>
+    Math.round(THUMB / 2 + (i * travel) / 5),
+  );
   return (
     <View
       testID={testID}
@@ -516,7 +856,16 @@ export function Trackbar({ value, onChange, onDone, length = 100, testID }: {
       }}
       onMouseUp={() => onDone?.()}
       onKeyDown={(e) => {
-        const step = e.key === "ArrowUp" ? 0.1 : e.key === "ArrowDown" ? -0.1 : e.key === "PageUp" ? 0.2 : e.key === "PageDown" ? -0.2 : null;
+        const step =
+          e.key === "ArrowUp"
+            ? 0.1
+            : e.key === "ArrowDown"
+              ? -0.1
+              : e.key === "PageUp"
+                ? 0.2
+                : e.key === "PageDown"
+                  ? -0.2
+                  : null;
         if (step !== null) onChange(clamp(value + step));
         else if (e.key === "Home") onChange(1);
         else if (e.key === "End") onChange(0);
@@ -525,32 +874,158 @@ export function Trackbar({ value, onChange, onDone, length = 100, testID }: {
         onDone?.();
       }}
     >
-      <View style={{ position: "absolute", left: 9, top: THUMB / 2 - 2, width: 4, height: travel + 4, bevel: "sunken", backgroundColor: FACE }} />
+      <View
+        style={{
+          position: "absolute",
+          left: 9,
+          top: THUMB / 2 - 2,
+          width: 4,
+          height: travel + 4,
+          bevel: "sunken",
+          backgroundColor: FACE,
+        }}
+      />
       {ticks.map((y) => (
-        <View key={y} style={{ position: "absolute", left: 25, top: y, width: 4, height: 1, backgroundColor: BLACK }} />
+        <View
+          key={y}
+          style={{
+            position: "absolute",
+            left: 25,
+            top: y,
+            width: 4,
+            height: 1,
+            backgroundColor: BLACK,
+          }}
+        />
       ))}
-      <View style={{ position: "absolute", left: 0, top, width: 22, height: THUMB, backgroundColor: FACE, bevel: "raised" }} />
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          top,
+          width: 22,
+          height: THUMB,
+          backgroundColor: FACE,
+          bevel: "raised",
+        }}
+      />
     </View>
   );
 }
 
-export function Group({ label, children, style }: { label: string; children?: ReactNode; style?: Style }) {
+export function Group({
+  label,
+  children,
+  style,
+}: {
+  label: string;
+  children?: ReactNode;
+  style?: Style;
+}) {
   return (
     <View style={{ paddingTop: 7, ...style }}>
-      <View style={{ flexGrow: 1, paddingX: 9, paddingTop: 11, paddingBottom: 7, gap: 2 }}>
+      <View
+        style={{
+          flexGrow: 1,
+          paddingX: 9,
+          paddingTop: 11,
+          paddingBottom: 7,
+          gap: 2,
+        }}
+      >
         {/* The etched frame, as edge strips: absolute boxes are hit before the
             children, so a box over the whole group would take their clicks. */}
-        <View style={{ position: "absolute", left: 1, top: 1, right: 0, height: 1, backgroundColor: WHITE }} />
-        <View style={{ position: "absolute", left: 1, bottom: 0, right: 0, height: 1, backgroundColor: WHITE }} />
-        <View style={{ position: "absolute", left: 1, top: 1, bottom: 0, width: 1, backgroundColor: WHITE }} />
-        <View style={{ position: "absolute", right: 0, top: 1, bottom: 0, width: 1, backgroundColor: WHITE }} />
-        <View style={{ position: "absolute", left: 0, top: 0, right: 1, height: 1, backgroundColor: SHADOW }} />
-        <View style={{ position: "absolute", left: 0, bottom: 1, right: 1, height: 1, backgroundColor: SHADOW }} />
-        <View style={{ position: "absolute", left: 0, top: 0, bottom: 1, width: 1, backgroundColor: SHADOW }} />
-        <View style={{ position: "absolute", right: 1, top: 0, bottom: 1, width: 1, backgroundColor: SHADOW }} />
+        <View
+          style={{
+            position: "absolute",
+            left: 1,
+            top: 1,
+            right: 0,
+            height: 1,
+            backgroundColor: WHITE,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            left: 1,
+            bottom: 0,
+            right: 0,
+            height: 1,
+            backgroundColor: WHITE,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            left: 1,
+            top: 1,
+            bottom: 0,
+            width: 1,
+            backgroundColor: WHITE,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            right: 0,
+            top: 1,
+            bottom: 0,
+            width: 1,
+            backgroundColor: WHITE,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            right: 1,
+            height: 1,
+            backgroundColor: SHADOW,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            bottom: 1,
+            right: 1,
+            height: 1,
+            backgroundColor: SHADOW,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            bottom: 1,
+            width: 1,
+            backgroundColor: SHADOW,
+          }}
+        />
+        <View
+          style={{
+            position: "absolute",
+            right: 1,
+            top: 0,
+            bottom: 1,
+            width: 1,
+            backgroundColor: SHADOW,
+          }}
+        />
         {children}
       </View>
-      <View style={{ position: "absolute", left: 8, top: 0, paddingX: 2, backgroundColor: FACE }}>
+      <View
+        style={{
+          position: "absolute",
+          left: 8,
+          top: 0,
+          paddingX: 2,
+          backgroundColor: FACE,
+        }}
+      >
         <Mnemonic label={label} />
       </View>
     </View>
@@ -580,10 +1055,27 @@ const TAB_LIGHT = 0xdfdfdf;
  * the right. The label sits 3 pixels below the top, so the selected tab's,
  * which stands 2 higher, is 2 higher than its neighbors'.
  */
-export function TabFace({ label, style, color }: { label: string; style: Style; color?: number }) {
-  const line = (s: Style, c: number) => <View style={{ position: "absolute", backgroundColor: c, ...s }} />;
+export function TabFace({
+  label,
+  style,
+  color,
+}: {
+  label: string;
+  style: Style;
+  color?: number;
+}) {
+  const line = (s: Style, c: number) => (
+    <View style={{ position: "absolute", backgroundColor: c, ...s }} />
+  );
   return (
-    <View style={{ position: "absolute", alignItems: "center", backgroundColor: FACE, ...style }}>
+    <View
+      style={{
+        position: "absolute",
+        alignItems: "center",
+        backgroundColor: FACE,
+        ...style,
+      }}
+    >
       {line({ left: 2, top: 0, right: 2, height: 1 }, WHITE)}
       {line({ left: 1, top: 1, width: 1, height: 1 }, WHITE)}
       {line({ left: 0, top: 2, width: 1, bottom: 0 }, WHITE)}
@@ -609,7 +1101,14 @@ export function TabFace({ label, style, color }: { label: string; style: Style; 
  * Windows 95's tab control: a row of tabs over a raised page. The selected
  * tab stands 2 pixels taller and wider than its neighbors, joined to the page.
  */
-export function TabControl({ tabs, selected, onSelect, children, style, testID }: {
+export function TabControl({
+  tabs,
+  selected,
+  onSelect,
+  children,
+  style,
+  testID,
+}: {
   tabs: string[];
   selected: string;
   onSelect: (t: string) => void;
@@ -621,26 +1120,72 @@ export function TabControl({ tabs, selected, onSelect, children, style, testID }
   const place = at[selected];
   return (
     <View testID={testID} style={{ flexGrow: 1, ...style }}>
-      <View style={{ position: "absolute", left: 0, right: 0, top: TAB_H, bottom: 0, backgroundColor: FACE, bevel: "raised" }}>{children}</View>
-      <View style={{ position: "absolute", left: 2, top: 0, height: TAB_H, flexDirection: "row" }}>
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: TAB_H,
+          bottom: 0,
+          backgroundColor: FACE,
+          bevel: "raised",
+        }}
+      >
+        {children}
+      </View>
+      <View
+        style={{
+          position: "absolute",
+          left: 2,
+          top: 0,
+          height: TAB_H,
+          flexDirection: "row",
+        }}
+      >
         {tabs.map((t) => (
           <View
             key={t}
             testID={testID && `${testID}-${t.replace(/&| /g, "")}`}
-            style={{ height: TAB_H, paddingX: 6, paddingTop: 2, justifyContent: "center" }}
+            style={{
+              height: TAB_H,
+              paddingX: 6,
+              paddingTop: 2,
+              justifyContent: "center",
+            }}
             onMouseDown={(e) => {
               e.stopPropagation();
               if (e.button === 0) onSelect(t);
             }}
-            onLayout={(r) => setAt((p) => (p[t] && p[t][0] === r.x && p[t][1] === r.w ? p : { ...p, [t]: [r.x, r.w] }))}
+            onLayout={(r) =>
+              setAt((p) =>
+                p[t] && p[t][0] === r.x && p[t][1] === r.w
+                  ? p
+                  : { ...p, [t]: [r.x, r.w] },
+              )
+            }
           >
             {/* Sizes the tab; a face goes over it (the selected one's below, over its neighbors). */}
             <Mnemonic label={t} />
-            {t === selected ? null : <TabFace label={t} style={{ left: 0, right: 0, top: 2, bottom: 0 }} />}
+            {t === selected ? null : (
+              <TabFace
+                label={t}
+                style={{ left: 0, right: 0, top: 2, bottom: 0 }}
+              />
+            )}
           </View>
         ))}
       </View>
-      {place ? <TabFace label={selected} style={{ left: place[0], top: 0, width: place[1] + 4, height: TAB_H + 2 }} /> : null}
+      {place ? (
+        <TabFace
+          label={selected}
+          style={{
+            left: place[0],
+            top: 0,
+            width: place[1] + 4,
+            height: TAB_H + 2,
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -648,7 +1193,14 @@ export function TabControl({ tabs, selected, onSelect, children, style, testID }
 // ---- Text fields ----
 
 /** A sunken white field to type in, with a caret while it has the keyboard. */
-export function TextField({ value, onChange, width, autoFocus, testID, onEnter }: {
+export function TextField({
+  value,
+  onChange,
+  width,
+  autoFocus,
+  testID,
+  onEnter,
+}: {
   value: string;
   onChange: (v: string) => void;
   width: number;
@@ -702,7 +1254,15 @@ export function TextField({ value, onChange, width, autoFocus, testID, onEnter }
     <View
       testID={testID}
       autoFocus={autoFocus}
-      style={{ width, height: 20, backgroundColor: WHITE, bevel: "sunken", paddingX: 2, justifyContent: "center", flexShrink: 0 }}
+      style={{
+        width,
+        height: 20,
+        backgroundColor: WHITE,
+        bevel: "sunken",
+        paddingX: 2,
+        justifyContent: "center",
+        flexShrink: 0,
+      }}
       onKeyDown={(e) => {
         if (e.key === "Enter" && onEnter) onEnter();
         onKeyDown(e);
@@ -715,12 +1275,18 @@ export function TextField({ value, onChange, width, autoFocus, testID, onEnter }
     >
       <View style={{ flexDirection: "row" }}>
         {all && focus && value ? (
-          <Text style={{ fontSize: FONT, color: WHITE, backgroundColor: NAVY }}>{value}</Text>
+          <Text style={{ fontSize: FONT, color: WHITE, backgroundColor: NAVY }}>
+            {value}
+          </Text>
         ) : (
           <>
             <Text style={{ fontSize: FONT, color: BLACK }}>{before}</Text>
-            {focus && blink ? <View style={{ width: 1, height: 13, backgroundColor: BLACK }} /> : null}
-            <Text style={{ fontSize: FONT, color: BLACK }}>{value.slice(at)}</Text>
+            {focus && blink ? (
+              <View style={{ width: 1, height: 13, backgroundColor: BLACK }} />
+            ) : null}
+            <Text style={{ fontSize: FONT, color: BLACK }}>
+              {value.slice(at)}
+            </Text>
           </>
         )}
       </View>
@@ -730,34 +1296,76 @@ export function TextField({ value, onChange, width, autoFocus, testID, onEnter }
 
 // ---- Dialogs ----
 
-const CLOSE = glyph(["kk....kk", ".kk..kk.", "..kkkk..", "...kk...", "..kkkk..", ".kk..kk.", "kk....kk"]);
+const CLOSE = glyph([
+  "kk....kk",
+  ".kk..kk.",
+  "..kkkk..",
+  "...kk...",
+  "..kkkk..",
+  ".kk..kk.",
+  "kk....kk",
+]);
 
 /** A title bar: navy, the title in white bold, a close button. */
-export function TitleBar({ title, onClose, onDrag, active }: { title: string; onClose?: () => void; onDrag?: (dx: number, dy: number, done: boolean) => void; active?: boolean }) {
+export function TitleBar({
+  title,
+  onClose,
+  onDrag,
+  active,
+}: {
+  title: string;
+  onClose?: () => void;
+  onDrag?: (dx: number, dy: number, done: boolean) => void;
+  active?: boolean;
+}) {
   const start = useRef<{ x: number; y: number } | null>(null);
   return (
     <View
-      style={{ height: 18, backgroundColor: active === false ? SHADOW : NAVY, flexDirection: "row", alignItems: "center", paddingLeft: 3, paddingRight: 2, flexShrink: 0 }}
+      style={{
+        height: 18,
+        backgroundColor: active === false ? SHADOW : NAVY,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingLeft: 3,
+        paddingRight: 2,
+        flexShrink: 0,
+      }}
       onMouseDown={(e) => {
         e.stopPropagation();
         start.current = { x: e.x, y: e.y };
       }}
       onMouseMove={(e) => {
-        if (start.current && e.buttons & 1 && onDrag) onDrag(e.x - start.current.x, e.y - start.current.y, false);
+        if (start.current && e.buttons & 1 && onDrag)
+          onDrag(e.x - start.current.x, e.y - start.current.y, false);
       }}
       onMouseUp={(e) => {
-        if (start.current && onDrag) onDrag(e.x - start.current.x, e.y - start.current.y, true);
+        if (start.current && onDrag)
+          onDrag(e.x - start.current.x, e.y - start.current.y, true);
         start.current = null;
       }}
     >
       <View style={{ flexGrow: 1 }}>
-        <Text numberOfLines={1} style={{ fontSize: FONT, fontWeight: "bold", color: active === false ? FACE : WHITE }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            fontSize: FONT,
+            fontWeight: "bold",
+            color: active === false ? FACE : WHITE,
+          }}
+        >
           {title}
         </Text>
       </View>
       {onClose ? (
         <View
-          style={{ width: 16, height: 14, backgroundColor: FACE, bevel: "window", alignItems: "center", justifyContent: "center" }}
+          style={{
+            width: 16,
+            height: 14,
+            backgroundColor: FACE,
+            bevel: "window",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onClose}
         >
@@ -773,7 +1381,18 @@ export function TitleBar({ title, onClose, onDrag, active }: { title: string; on
  * sheet that keeps the pointer from what is behind it (unless `modeless`).
  * Enter and Escape are its default and cancel buttons.
  */
-export function Dialog({ title, area, width, height, onClose, onEnter, children, testID, modeless, bodyStyle }: {
+export function Dialog({
+  title,
+  area,
+  width,
+  height,
+  onClose,
+  onEnter,
+  children,
+  testID,
+  modeless,
+  bodyStyle,
+}: {
   title: string;
   area: { w: number; h: number };
   width: number;
@@ -796,13 +1415,30 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
   // gives dialogs' sizes), centers it, and greys out the window a modal one
   // blocks.
   return (
-      <OwnedWindow title={title} modal={!modeless} width={width - 6} height={height - 6 - 18} onClose={onClose} testID={testID}>
-        {/* No autoFocus: a field inside may have it; without, the keys come here first. */}
-        <View focusScope style={{ flexGrow: 1, padding: 10, backgroundColor: FACE, ...MENU_TEXT, ...bodyStyle }} onKeyDown={keys}>
-          {children}
-        </View>
-      </OwnedWindow>
-    );
+    <OwnedWindow
+      title={title}
+      modal={!modeless}
+      width={width - 6}
+      height={height - 6 - 18}
+      onClose={onClose}
+      testID={testID}
+    >
+      {/* No autoFocus: a field inside may have it; without, the keys come here first. */}
+      <View
+        focusScope
+        style={{
+          flexGrow: 1,
+          padding: 10,
+          backgroundColor: FACE,
+          ...MENU_TEXT,
+          ...bodyStyle,
+        }}
+        onKeyDown={keys}
+      >
+        {children}
+      </View>
+    </OwnedWindow>
+  );
 }
 
 // The message box icons, drawn as Windows 95's: a red stop sign with an X,
@@ -810,18 +1446,26 @@ export function Dialog({ title, area, width, height, onClose, onEnter, children,
 function iconArt(kind: "error" | "warning" | "question" | "info"): Surface {
   const px = new Uint32Array(32 * 32);
   const put = (x: number, y: number, c: number) => {
-    if (x >= 0 && y >= 0 && x < 32 && y < 32) px[y * 32 + x] = (0xff000000 | c) >>> 0;
+    if (x >= 0 && y >= 0 && x < 32 && y < 32)
+      px[y * 32 + x] = (0xff000000 | c) >>> 0;
   };
   if (kind === "warning") {
     for (let y = 2; y < 30; y++) {
       const half = ((y - 2) * 15) / 27;
-      for (let x = Math.round(16 - half) - 1; x <= Math.round(15 + half) + 1; x++) {
-        const edge = x <= Math.round(16 - half) || x >= Math.round(15 + half) || y === 29;
+      for (
+        let x = Math.round(16 - half) - 1;
+        x <= Math.round(15 + half) + 1;
+        x++
+      ) {
+        const edge =
+          x <= Math.round(16 - half) || x >= Math.round(15 + half) || y === 29;
         put(x, y, edge ? BLACK : 0xffff00);
       }
     }
-    for (let y = 10; y < 22; y++) for (let x = 15; x < 17; x++) put(x, y, BLACK);
-    for (let y = 24; y < 27; y++) for (let x = 15; x < 17; x++) put(x, y, BLACK);
+    for (let y = 10; y < 22; y++)
+      for (let x = 15; x < 17; x++) put(x, y, BLACK);
+    for (let y = 24; y < 27; y++)
+      for (let x = 15; x < 17; x++) put(x, y, BLACK);
   } else {
     for (let y = 0; y < 32; y++)
       for (let x = 0; x < 32; x++) {
@@ -837,20 +1481,37 @@ function iconArt(kind: "error" | "warning" | "question" | "info"): Surface {
           put(15 + i + t, 15 - i, WHITE);
         }
     } else if (kind === "info") {
-      for (let y = 7; y < 10; y++) for (let x = 14; x < 17; x++) put(x, y, NAVY);
-      for (let y = 12; y < 23; y++) for (let x = 14; x < 17; x++) put(x, y, NAVY);
+      for (let y = 7; y < 10; y++)
+        for (let x = 14; x < 17; x++) put(x, y, NAVY);
+      for (let y = 12; y < 23; y++)
+        for (let x = 14; x < 17; x++) put(x, y, NAVY);
       for (let x = 12; x < 19; x++) put(x, 23, NAVY);
     } else {
-      const q = ["..kkkkk..", ".kk...kk.", ".kk...kk.", "......kk.", ".....kk..", "....kk...", "....kk...", ".........", "....kk...", "....kk..."];
+      const q = [
+        "..kkkkk..",
+        ".kk...kk.",
+        ".kk...kk.",
+        "......kk.",
+        ".....kk..",
+        "....kk...",
+        "....kk...",
+        ".........",
+        "....kk...",
+        "....kk...",
+      ];
       q.forEach((row, y) => {
-        for (let x = 0; x < row.length; x++) if (row[x] === "k") for (let s = 0; s < 1; s++) put(11 + x, 9 + y, NAVY);
+        for (let x = 0; x < row.length; x++)
+          if (row[x] === "k")
+            for (let s = 0; s < 1; s++) put(11 + x, 9 + y, NAVY);
       });
     }
   }
   return { pixels: px, width: 32, height: 32 };
 }
 const ICONS: Record<string, Surface> = {};
-export function messageIcon(k: "error" | "warning" | "question" | "info"): Surface {
+export function messageIcon(
+  k: "error" | "warning" | "question" | "info",
+): Surface {
   if (ICONS[k] === undefined) ICONS[k] = iconArt(k);
   return ICONS[k];
 }
@@ -861,14 +1522,38 @@ export function messageIcon(k: "error" | "warning" | "question" | "info"): Surfa
  * (14), the longest line as it's drawn, and as much again as the indent on
  * the right.
  */
-export const messageWidth = (lines: string[]): number => 6 + 20 + 4 + 32 + 14 + Math.ceil(Math.max(0, ...lines.map((l) => textWidth(l, FONT, PIXEL)))) + 14;
+export const messageWidth = (lines: string[]): number =>
+  6 +
+  20 +
+  4 +
+  32 +
+  14 +
+  Math.ceil(Math.max(0, ...lines.map((l) => textWidth(l, FONT, PIXEL)))) +
+  14;
 
-export type MessageSpec = { title: string; text: string; icon: "error" | "warning" | "question" | "info"; buttons: { label: string; onClick: () => void }[] };
+export type MessageSpec = {
+  title: string;
+  text: string;
+  icon: "error" | "warning" | "question" | "info";
+  buttons: { label: string; onClick: () => void }[];
+};
 
 /** A message box: an icon, the text, a row of buttons (the first is the default). */
-export function MessageBox({ spec, area, onClose }: { spec: MessageSpec; area: { w: number; h: number }; onClose: () => void }) {
+export function MessageBox({
+  spec,
+  area,
+  onClose,
+}: {
+  spec: MessageSpec;
+  area: { w: number; h: number };
+  onClose: () => void;
+}) {
   const lines = spec.text.split("\n");
-  const width = Math.max(240, Math.min(area.w - 20, messageWidth(lines)), spec.buttons.length * 84 + 20);
+  const width = Math.max(
+    240,
+    Math.min(area.w - 20, messageWidth(lines)),
+    spec.buttons.length * 84 + 20,
+  );
   const height = 96 + lines.length * 13;
   const press = (b: { onClick: () => void }) => {
     onClose();
@@ -880,8 +1565,18 @@ export function MessageBox({ spec, area, onClose }: { spec: MessageSpec; area: {
     else if (spec.icon === "info") systemSound("chimes");
   }, []);
   return (
-    <Dialog title={spec.title} area={area} width={width} height={height} onClose={onClose} onEnter={() => press(spec.buttons[0])} testID="paint-message">
-      <View style={{ flexDirection: "row", gap: 14, flexGrow: 1, paddingLeft: 4 }}>
+    <Dialog
+      title={spec.title}
+      area={area}
+      width={width}
+      height={height}
+      onClose={onClose}
+      onEnter={() => press(spec.buttons[0])}
+      testID="paint-message"
+    >
+      <View
+        style={{ flexDirection: "row", gap: 14, flexGrow: 1, paddingLeft: 4 }}
+      >
         <Pixels img={messageIcon(spec.icon)} />
         <View style={{ flexGrow: 1, flexShrink: 1, justifyContent: "center" }}>
           {lines.map((l, i) => (
@@ -893,7 +1588,13 @@ export function MessageBox({ spec, area, onClose }: { spec: MessageSpec; area: {
       </View>
       <View style={{ flexDirection: "row", justifyContent: "center", gap: 6 }}>
         {spec.buttons.map((b, i) => (
-          <PushButton key={b.label} label={b.label} isDefault={i === 0} onClick={() => press(b)} testID={`paint-msg-${b.label.replace("&", "")}`} />
+          <PushButton
+            key={b.label}
+            label={b.label}
+            isDefault={i === 0}
+            onClick={() => press(b)}
+            testID={`paint-msg-${b.label.replace("&", "")}`}
+          />
         ))}
       </View>
     </Dialog>

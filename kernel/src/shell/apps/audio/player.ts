@@ -21,7 +21,14 @@ import { sessionFiles } from "@/session";
 import { log } from "@/shell/log";
 import { timeNow } from "jsos:intrinsics";
 
-export type Phase = "connecting" | "buffering" | "playing" | "paused" | "stopped" | "ended" | "error";
+export type Phase =
+  | "connecting"
+  | "buffering"
+  | "playing"
+  | "paused"
+  | "stopped"
+  | "ended"
+  | "error";
 
 /** Bytes read ahead of what's decoded: a file's are read as they're needed, a stream's as they come. */
 const QUEUE_MAX = 4 << 20;
@@ -76,13 +83,22 @@ const isPath = (s: string) => s.startsWith("/");
 const PLAYLIST_ENDINGS = [".m3u", ".m3u8", ".pls"];
 const PLAYLIST_TYPES = ["mpegurl", "x-scpls", "pls+xml"];
 /** A file name or URL path that says it's a playlist. */
-const playlistName = (s: string) => PLAYLIST_ENDINGS.some((e) => s.replace(/[?#].*$/, "").toLowerCase().endsWith(e));
+const playlistName = (s: string) =>
+  PLAYLIST_ENDINGS.some((e) =>
+    s
+      .replace(/[?#].*$/, "")
+      .toLowerCase()
+      .endsWith(e),
+  );
 
 /** What a URL is called: its path's last part ("x.mp3"), or its host. */
 function urlName(url: string): string {
   const m = /^[a-z]+:\/\/([^/?#]*)([^?#]*)/i.exec(url);
   if (m === null) return url;
-  const last = m[2].split("/").filter((p) => p !== "").pop();
+  const last = m[2]
+    .split("/")
+    .filter((p) => p !== "")
+    .pop();
   if (last === undefined) return m[1];
   try {
     return decodeURIComponent(last);
@@ -108,7 +124,8 @@ class ByteQueue {
   private putter: (() => void) | null = null;
 
   async put(b: Uint8Array, alive: () => boolean): Promise<void> {
-    while (this.size >= QUEUE_MAX && alive()) await new Promise<void>((r) => (this.putter = r));
+    while (this.size >= QUEUE_MAX && alive())
+      await new Promise<void>((r) => (this.putter = r));
     this.chunks.push(b);
     this.size += b.length;
     this.wakeTaker();
@@ -142,7 +159,8 @@ class ByteQueue {
 
   /** Waits for bytes, or the end. */
   async wait(alive: () => boolean): Promise<void> {
-    while (this.chunks.length === 0 && !this.ended && alive()) await new Promise<void>((r) => (this.taker = r));
+    while (this.chunks.length === 0 && !this.ended && alive())
+      await new Promise<void>((r) => (this.taker = r));
   }
 
   /** Wakes both sides (a stop: they see they're done). */
@@ -160,7 +178,8 @@ class ByteQueue {
   }
 }
 
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(() => r(), ms));
+const sleep = (ms: number) =>
+  new Promise<void>((r) => setTimeout(() => r(), ms));
 
 export class Player {
   phase: Phase = "stopped";
@@ -234,7 +253,12 @@ export class Player {
       this.onChange();
       return;
     }
-    if (this.phase === "playing" || this.phase === "buffering" || this.phase === "connecting") return;
+    if (
+      this.phase === "playing" ||
+      this.phase === "buffering" ||
+      this.phase === "connecting"
+    )
+      return;
     void this.run(null);
   }
 
@@ -249,7 +273,12 @@ export class Player {
   }
 
   toggle(): void {
-    if (this.phase === "playing" || this.phase === "buffering" || this.phase === "connecting") this.pause();
+    if (
+      this.phase === "playing" ||
+      this.phase === "buffering" ||
+      this.phase === "connecting"
+    )
+      this.pause();
     else this.play();
   }
 
@@ -263,9 +292,19 @@ export class Player {
 
   /** To `fraction` (0 to 1) of the way through a file. */
   seek(fraction: number): void {
-    if (!this.seekable || this.size === null || this.closed || this.phase === "error") return;
-    const to = this.dec.seekTarget(Math.max(0, Math.min(1, fraction)), this.size);
-    if (this.phase === "stopped" || this.phase === "ended") this.wantPaused = false;
+    if (
+      !this.seekable ||
+      this.size === null ||
+      this.closed ||
+      this.phase === "error"
+    )
+      return;
+    const to = this.dec.seekTarget(
+      Math.max(0, Math.min(1, fraction)),
+      this.size,
+    );
+    if (this.phase === "stopped" || this.phase === "ended")
+      this.wantPaused = false;
     void this.run(to);
   }
 
@@ -291,15 +330,22 @@ export class Player {
     this.phase = "error";
     let msg = e instanceof Error ? e.message : String(e);
     // An address that can't be one: said with it, so a typo shows.
-    if (/^(URL rejected|Protocol|Port number|No host part|IPv6)/.test(msg)) msg = `"${this.source}": ${msg}`;
-    const hint = this.network && (msg === "Connection refused" || msg === "Connection timed out") ? " (is make serve-media running?)" : "";
+    if (/^(URL rejected|Protocol|Port number|No host part|IPv6)/.test(msg))
+      msg = `"${this.source}": ${msg}`;
+    const hint =
+      this.network &&
+      (msg === "Connection refused" || msg === "Connection timed out")
+        ? " (is make serve-media running?)"
+        : "";
     this.error = msg + hint;
     log("audio", `${this.source}: ${msg}`);
     this.onChange();
   }
 
   /** Plays from the start (`from` null: a new decoder) or from where a seek said. */
-  private async run(from: { offset: number; time: number } | null): Promise<void> {
+  private async run(
+    from: { offset: number; time: number } | null,
+  ): Promise<void> {
     this.halt();
     const gen = this.gen;
     const alive = () => gen === this.gen && !this.closed;
@@ -336,11 +382,19 @@ export class Player {
   /** A few times a second: the time shown; a stream that's run dry waits until it's got some again. */
   private tick(): void {
     const s = this.stream;
-    if (s !== null && this.phase === "playing" && !this.queue.ended && s.buffered <= 0.02) {
+    if (
+      s !== null &&
+      this.phase === "playing" &&
+      !this.queue.ended &&
+      s.buffered <= 0.02
+    ) {
       s.paused = true;
       this.phase = "buffering";
       // What REFILL seconds are, in its bytes (as many as it's taken a second so far).
-      this.refill = this.dec.seconds > 0 ? Math.round((REFILL * this.dec.bytes) / this.dec.seconds) : 0;
+      this.refill =
+        this.dec.seconds > 0
+          ? Math.round((REFILL * this.dec.bytes) / this.dec.seconds)
+          : 0;
       log("audio", `${this.name}: ran dry, at ${Math.round(this.time)} s`);
       s.speed = 1;
       this.inHand = this.target = null;
@@ -363,24 +417,47 @@ export class Player {
     const alive = () => gen === this.gen && !this.closed;
     let uri = this.source;
     for (let hops = 0; ; hops++) {
-      if (hops > HOPS_MAX) throw new AudioError("playlists that lead to playlists, too many times");
+      if (hops > HOPS_MAX)
+        throw new AudioError(
+          "playlists that lead to playlists, too many times",
+        );
       if (isPath(uri)) {
         if (!playlistName(uri)) return this.readFile(uri, offset, alive);
-        const next = await this.playlist(uri, new TextDecoder().decode(await this.fetch(uri, PLAYLIST_MAX, gen)), gen);
+        const next = await this.playlist(
+          uri,
+          new TextDecoder().decode(await this.fetch(uri, PLAYLIST_MAX, gen)),
+          gen,
+        );
         if (next === null) return;
         uri = next;
         continue;
       }
-      const res = await get(uri, { headers: [["Icy-MetaData", "1"]], insecure: true, timeout: 15000, onSocket: (s) => this.track(s, gen) });
+      const res = await get(uri, {
+        headers: [["Icy-MetaData", "1"]],
+        insecure: true,
+        timeout: 15000,
+        onSocket: (s) => this.track(s, gen),
+      });
       if (!alive()) return res.close();
       if (res.status !== 200) {
         res.close();
-        throw new AudioError(`${formatUrl(res.url)}: HTTP ${res.status} ${res.statusText}`);
+        throw new AudioError(
+          `${formatUrl(res.url)}: HTTP ${res.status} ${res.statusText}`,
+        );
       }
       uri = formatUrl(res.url);
       const type = (res.header("content-type") ?? "").toLowerCase();
-      if (PLAYLIST_TYPES.some((t) => type.includes(t)) || (playlistName(res.url.path) && !type.startsWith("audio/") && !type.startsWith("video/"))) {
-        const next = await this.playlist(uri, new TextDecoder().decode(await res.bytes(PLAYLIST_MAX)), gen);
+      if (
+        PLAYLIST_TYPES.some((t) => type.includes(t)) ||
+        (playlistName(res.url.path) &&
+          !type.startsWith("audio/") &&
+          !type.startsWith("video/"))
+      ) {
+        const next = await this.playlist(
+          uri,
+          new TextDecoder().decode(await res.bytes(PLAYLIST_MAX)),
+          gen,
+        );
         if (next === null) return;
         uri = next;
         continue;
@@ -390,12 +467,19 @@ export class Player {
   }
 
   /** A playlist: HLS plays here (null: done); a plain list gives the URI it leads to. */
-  private async playlist(uri: string, text: string, gen: number): Promise<string | null> {
+  private async playlist(
+    uri: string,
+    text: string,
+    gen: number,
+  ): Promise<string | null> {
     const pl = parsePlaylist(text);
     if (pl.kind === "list") {
       const e = pl.entries[0];
       if (e.title !== "" && this.title === "") this.name = e.title;
-      log("audio", `${uri}: a playlist of ${pl.entries.length}, playing ${e.uri}`);
+      log(
+        "audio",
+        `${uri}: a playlist of ${pl.entries.length}, playing ${e.uri}`,
+      );
       return resolve(uri, e.uri);
     }
     await this.hls(uri, pl, gen);
@@ -403,12 +487,16 @@ export class Player {
   }
 
   /** The whole of something (a playlist, a segment), from a file or over HTTP. */
-  private async fetch(uri: string, max: number, gen: number): Promise<Uint8Array> {
+  private async fetch(
+    uri: string,
+    max: number,
+    gen: number,
+  ): Promise<Uint8Array> {
     if (isPath(uri)) {
       const files = sessionFiles();
       const parts: Uint8Array[] = [];
       let n = 0;
-      for (let pos = 0; ; ) {
+      for (let pos = 0; ;) {
         const { data, size } = await files.read(uri, pos, CHUNK);
         if (size > max) throw new AudioError(`${basename(uri)} is too large`);
         parts.push(data);
@@ -424,31 +512,54 @@ export class Player {
       }
       return out;
     }
-    const res: HttpResponse = await get(uri, { insecure: true, timeout: 15000, onSocket: (s) => this.track(s, gen) });
+    const res: HttpResponse = await get(uri, {
+      insecure: true,
+      timeout: 15000,
+      onSocket: (s) => this.track(s, gen),
+    });
     if (res.status !== 200) {
       res.close();
-      throw new AudioError(`${formatUrl(res.url)}: HTTP ${res.status} ${res.statusText}`);
+      throw new AudioError(
+        `${formatUrl(res.url)}: HTTP ${res.status} ${res.statusText}`,
+      );
     }
     return res.bytes(max);
   }
 
   /** fetch(), tried again (twice, a second apart) when the network fails it: a live stream goes on through a hiccup. */
-  private async fetchAgain(uri: string, max: number, gen: number): Promise<Uint8Array> {
+  private async fetchAgain(
+    uri: string,
+    max: number,
+    gen: number,
+  ): Promise<Uint8Array> {
     for (let tries = 1; ; tries++) {
       try {
         return await this.fetch(uri, max, gen);
       } catch (e) {
-        if (tries >= 3 || gen !== this.gen || this.closed || e instanceof AudioError) throw e;
-        log("audio", `${uri}: ${e instanceof Error ? e.message : String(e)}; trying again`);
+        if (
+          tries >= 3 ||
+          gen !== this.gen ||
+          this.closed ||
+          e instanceof AudioError
+        )
+          throw e;
+        log(
+          "audio",
+          `${uri}: ${e instanceof Error ? e.message : String(e)}; trying again`,
+        );
         await sleep(1000);
       }
     }
   }
 
-  private async readFile(path: string, offset: number, alive: () => boolean): Promise<void> {
+  private async readFile(
+    path: string,
+    offset: number,
+    alive: () => boolean,
+  ): Promise<void> {
     const files = sessionFiles();
     this.seekable = true;
-    for (let pos = offset; alive(); ) {
+    for (let pos = offset; alive();) {
       const { data, size } = await files.read(path, pos, CHUNK);
       if (!alive()) return;
       this.size = size;
@@ -461,9 +572,15 @@ export class Player {
   }
 
   /** An HTTP body, as it comes: a radio station's (with SHOUTcast titles in it), or a file's. */
-  private async progressive(res: HttpResponse, alive: () => boolean): Promise<void> {
+  private async progressive(
+    res: HttpResponse,
+    alive: () => boolean,
+  ): Promise<void> {
     const metaint = Number(res.header("icy-metaint") ?? "0");
-    const icy = Number.isInteger(metaint) && metaint > 0 && metaint <= 1 << 20 ? new IcySplitter(metaint) : null;
+    const icy =
+      Number.isInteger(metaint) && metaint > 0 && metaint <= 1 << 20
+        ? new IcySplitter(metaint)
+        : null;
     const station = res.header("icy-name");
     if (station !== null && station.trim() !== "") this.name = station.trim();
     const length = res.header("content-length");
@@ -490,29 +607,46 @@ export class Player {
     if (pl.kind === "variants") {
       const v = pickVariant(pl.variants);
       uri = resolve(uri, v.uri);
-      log("audio", `HLS: ${pl.variants.length} variants, playing ${v.bandwidth} b/s ${v.codecs}`);
-      pl = parsePlaylist(new TextDecoder().decode(await this.fetch(uri, PLAYLIST_MAX, gen)));
+      log(
+        "audio",
+        `HLS: ${pl.variants.length} variants, playing ${v.bandwidth} b/s ${v.codecs}`,
+      );
+      pl = parsePlaylist(
+        new TextDecoder().decode(await this.fetch(uri, PLAYLIST_MAX, gen)),
+      );
     }
-    if (pl.kind !== "media") throw new AudioError("an HLS variant that isn't a media playlist");
+    if (pl.kind !== "media")
+      throw new AudioError("an HLS variant that isn't a media playlist");
     let media = pl;
-    if (media.unsupported !== null) throw new AudioError(`HLS with ${media.unsupported} isn't supported`);
+    if (media.unsupported !== null)
+      throw new AudioError(`HLS with ${media.unsupported} isn't supported`);
     this.live = !media.ended;
-    if (!this.live) this.duration = media.segments.reduce((t, s) => t + s.duration, 0);
+    if (!this.live)
+      this.duration = media.segments.reduce((t, s) => t + s.duration, 0);
     this.onChange();
     const firstSeq = (p: typeof media) => p.segments[0]?.sequence ?? 0;
     // Live: three segments from the end (6.3.3), so there's some in hand.
-    let next = media.ended ? firstSeq(media) : Math.max(firstSeq(media), firstSeq(media) + media.segments.length - 3);
+    let next = media.ended
+      ? firstSeq(media)
+      : Math.max(firstSeq(media), firstSeq(media) + media.segments.length - 3);
     /** When the playlist last began to be loaded: the next load is timed from then (6.3.4), not from when its segments were in. */
     let loadedAt = timeNow();
     for (;;) {
       // Fallen behind (the segments wanted are gone): from the oldest there is.
       if (next < firstSeq(media)) {
-        log("audio", `HLS: segments ${next} to ${firstSeq(media) - 1} were missed`);
+        log(
+          "audio",
+          `HLS: segments ${next} to ${firstSeq(media) - 1} were missed`,
+        );
         next = firstSeq(media);
       }
       const todo = media.segments.filter((s) => s.sequence >= next);
       for (const s of todo) {
-        const bytes = await this.fetchAgain(resolve(uri, s.uri), SEGMENT_MAX, gen);
+        const bytes = await this.fetchAgain(
+          resolve(uri, s.uri),
+          SEGMENT_MAX,
+          gen,
+        );
         if (!alive()) return;
         this.bytes += bytes.length;
         await this.queue.put(bytes, alive);
@@ -521,12 +655,18 @@ export class Player {
       if (media.ended || !alive()) break;
       // Again a target duration after it was last loaded; half of one when nothing was new (6.3.4).
       // (After the segments came, it would fall behind by as long as they took, every time.)
-      const wait = (todo.length ? media.targetDuration : media.targetDuration / 2) * 1000;
+      const wait =
+        (todo.length ? media.targetDuration : media.targetDuration / 2) * 1000;
       await sleep(Math.max(0, loadedAt + wait - timeNow()));
       if (!alive()) return;
       loadedAt = timeNow();
-      const again = parsePlaylist(new TextDecoder().decode(await this.fetchAgain(uri, PLAYLIST_MAX, gen)));
-      if (again.kind !== "media") throw new AudioError("a live HLS playlist that changed into something else");
+      const again = parsePlaylist(
+        new TextDecoder().decode(await this.fetchAgain(uri, PLAYLIST_MAX, gen)),
+      );
+      if (again.kind !== "media")
+        throw new AudioError(
+          "a live HLS playlist that changed into something else",
+        );
       media = again;
     }
     if (alive()) this.queue.end();
@@ -588,7 +728,12 @@ export class Player {
         s.close();
       }
       const ahead = this.network ? AHEAD_NETWORK : AHEAD_LOCAL;
-      s = this.stream = AudioStream.open({ rate: p.rate, channels: p.channels, session: this.session, queue: ahead * 1000 });
+      s = this.stream = AudioStream.open({
+        rate: p.rate,
+        channels: p.channels,
+        session: this.session,
+        queue: ahead * 1000,
+      });
       // Held until there's enough of it (a stream's), and while it's paused.
       s.paused = true;
       if (this.phase !== "paused") this.phase = "buffering";
@@ -600,9 +745,17 @@ export class Player {
   /** A live stream at the speed that keeps what's in hand where it settled (see SMOOTH). */
   private follow(): void {
     const s = this.stream;
-    if (s === null || !this.live || this.phase !== "playing" || this.dec.bytes === 0 || this.dec.seconds === 0) return;
+    if (
+      s === null ||
+      !this.live ||
+      this.phase !== "playing" ||
+      this.dec.bytes === 0 ||
+      this.dec.seconds === 0
+    )
+      return;
     // Seconds in hand: what's still to decode (at the bytes a second it's had so far), and what's decoded.
-    const level = (this.queue.size * this.dec.seconds) / this.dec.bytes + s.buffered;
+    const level =
+      (this.queue.size * this.dec.seconds) / this.dec.bytes + s.buffered;
     this.steady += TICK;
     if (this.steady < WARMUP) return;
     if (this.steady < SETTLE) {
@@ -610,18 +763,24 @@ export class Player {
       this.settled++;
       return;
     }
-    if (this.target === null || this.inHand === null) this.target = this.inHand = this.settling / Math.max(1, this.settled);
+    if (this.target === null || this.inHand === null)
+      this.target = this.inHand = this.settling / Math.max(1, this.settled);
     this.inHand += ((level - this.inHand) * TICK) / SMOOTH;
     const off = this.inHand - this.target;
-    this.drift = Math.max(-SPEED_MAX, Math.min(SPEED_MAX, this.drift + off * INTEGRAL * TICK));
-    s.speed = 1 + Math.max(-SPEED_MAX, Math.min(SPEED_MAX, off * GAIN + this.drift));
+    this.drift = Math.max(
+      -SPEED_MAX,
+      Math.min(SPEED_MAX, this.drift + off * INTEGRAL * TICK),
+    );
+    s.speed =
+      1 + Math.max(-SPEED_MAX, Math.min(SPEED_MAX, off * GAIN + this.drift));
   }
 
   /** A stream that's buffering goes on once it has enough (for a start, and after running dry). */
   private resume(): void {
     const s = this.stream;
     if (s === null || this.phase !== "buffering") return;
-    if (s.buffered < (this.network ? START_NETWORK : 0) && !this.queue.ended) return;
+    if (s.buffered < (this.network ? START_NETWORK : 0) && !this.queue.ended)
+      return;
     if (this.queue.size < this.refill && !this.queue.ended) return;
     this.refill = 0;
     this.phase = this.wantPaused ? "paused" : "playing";

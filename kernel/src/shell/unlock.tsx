@@ -9,7 +9,15 @@ import { FormView, TextInput, useForm } from "./form";
 import { AppIcon } from "./ui";
 
 /** Calls onUnlock once it was typed. (Without onCancel there's no button for it.) */
-export function Unlock({ text, onUnlock, onCancel }: { text: string; onUnlock: () => void; onCancel: (() => void) | null }) {
+export function Unlock({
+  text,
+  onUnlock,
+  onCancel,
+}: {
+  text: string;
+  onUnlock: () => void;
+  onCancel: (() => void) | null;
+}) {
   const form = useForm(["password"]);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -32,21 +40,61 @@ export function Unlock({ text, onUnlock, onCancel }: { text: string; onUnlock: (
     );
   };
   return (
-    <View style={{ flexGrow: 1, backgroundColor: FACE, fontFamily: "pixel", color: BLACK }}>
-      <FormView form={form} onEnter={submit} onEscape={onCancel ?? undefined} style={{ padding: 14, flexDirection: "row", gap: 14, alignItems: "start" }}>
+    <View
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        fontFamily: "pixel",
+        color: BLACK,
+      }}
+    >
+      <FormView
+        form={form}
+        onEnter={submit}
+        onEscape={onCancel ?? undefined}
+        style={{
+          padding: 14,
+          flexDirection: "row",
+          gap: 14,
+          alignItems: "start",
+        }}
+      >
         <AppIcon icon={KEYS} size={32} />
         <View style={{ gap: 8, width: 260 }}>
           <Text style={{ fontSize: FONT }}>{text}</Text>
-          <TextInput form={form} name="password" testID="unlock-password" value={password} onChange={setPassword} width={250} password />
+          <TextInput
+            form={form}
+            name="password"
+            testID="unlock-password"
+            value={password}
+            onChange={setPassword}
+            width={250}
+            password
+          />
           <View style={{ height: 30 }}>
-            <Text testID="unlock-error" style={{ fontSize: FONT, color: 0x800000 }}>
+            <Text
+              testID="unlock-error"
+              style={{ fontSize: FONT, color: 0x800000 }}
+            >
               {busy ? "Checking the password..." : error}
             </Text>
           </View>
         </View>
         <View style={{ gap: 6 }}>
-          <PushButton label="OK" isDefault disabled={busy} onClick={submit} testID="unlock-ok" />
-          {onCancel === null ? null : <PushButton label="Cancel" onClick={onCancel} testID="unlock-cancel" />}
+          <PushButton
+            label="OK"
+            isDefault
+            disabled={busy}
+            onClick={submit}
+            testID="unlock-ok"
+          />
+          {onCancel === null ? null : (
+            <PushButton
+              label="Cancel"
+              onClick={onCancel}
+              testID="unlock-cancel"
+            />
+          )}
         </View>
       </FormView>
     </View>

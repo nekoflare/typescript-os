@@ -4,7 +4,19 @@
 // their own password, and the rest once they've typed the administrator's.
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { AccountError, addGroup, addUser, authenticate, badName, changeGroup, changeUser, removeGroup, removeUser, setPassword, useAccounts } from "@/accounts";
+import {
+  AccountError,
+  addGroup,
+  addUser,
+  authenticate,
+  badName,
+  changeGroup,
+  changeUser,
+  removeGroup,
+  removeUser,
+  setPassword,
+  useAccounts,
+} from "@/accounts";
 import type { Account, Group } from "@/accounts";
 import { FsError } from "@/fs/client";
 import { Text, View } from "@/react-fb";
@@ -20,7 +32,18 @@ import { AppIcon } from "@/shell/ui";
 import { Unlock } from "@/shell/unlock";
 import { useWM } from "@/shell/wm";
 import { ComboBox } from "./display/controls";
-import { BLACK, CheckBox, Etched, FACE, FONT, MenuBar, MenuPopup, MessageBox, Mnemonic, PushButton } from "./paint/widgets";
+import {
+  BLACK,
+  CheckBox,
+  Etched,
+  FACE,
+  FONT,
+  MenuBar,
+  MenuPopup,
+  MessageBox,
+  Mnemonic,
+  PushButton,
+} from "./paint/widgets";
 import type { Menu, MessageSpec } from "./paint/widgets";
 
 type DialogKind =
@@ -38,7 +61,16 @@ const PAD = 8;
 const MENU_H = 19;
 const STATUS_H = 26;
 
-const describe = (a: Account): string => (a.password === "disabled" ? "Disabled" : a.uid === 0 ? "Administrator" : a.uid < 1000 || a.uid >= 60000 ? "System account" : a.password === "none" ? "No password" : "Password set");
+const describe = (a: Account): string =>
+  a.password === "disabled"
+    ? "Disabled"
+    : a.uid === 0
+      ? "Administrator"
+      : a.uid < 1000 || a.uid >= 60000
+        ? "System account"
+        : a.password === "none"
+          ? "No password"
+          : "Password set";
 
 export function Users({ id, width, height }: AppProps) {
   const wm = useWM();
@@ -60,7 +92,10 @@ export function Users({ id, width, height }: AppProps) {
   const onGroup = form.focus === "groups";
 
   /** Does something with the accounts: whether it could be done, which is said where it couldn't. */
-  const run = async (what: string, f: () => Promise<void>): Promise<boolean> => {
+  const run = async (
+    what: string,
+    f: () => Promise<void>,
+  ): Promise<boolean> => {
     setBusy(what);
     try {
       await f();
@@ -69,49 +104,117 @@ export function Users({ id, width, height }: AppProps) {
     } catch (e) {
       if (!(e instanceof AccountError || e instanceof FsError)) throw e;
       log("users", `${what}: ${e.message}`);
-      setMessage({ title: "Users", text: wrap(e.message), icon: "error", buttons: [{ label: "OK", onClick: () => {} }] });
+      setMessage({
+        title: "Users",
+        text: wrap(e.message),
+        icon: "error",
+        buttons: [{ label: "OK", onClick: () => {} }],
+      });
       return false;
     } finally {
       setBusy("");
     }
   };
   /** What only the administrator may do. */
-  const guarded = (f: () => void) => (): void => (admin ? f() : setDialog({ kind: "unlock" }));
+  const guarded = (f: () => void) => (): void =>
+    admin ? f() : setDialog({ kind: "unlock" });
   const properties = guarded(() => {
     if (onGroup && group !== null) setDialog({ kind: "group", name: group });
     else if (user !== null) setDialog({ kind: "user", name: user });
   });
   const password = (): void => {
     if (chosen === undefined) return;
-    if (admin || chosen.name === me?.name) setDialog({ kind: "password", name: chosen.name });
+    if (admin || chosen.name === me?.name)
+      setDialog({ kind: "password", name: chosen.name });
     else setDialog({ kind: "unlock" });
   };
   const remove = guarded(() => {
     if (onGroup && group !== null)
       setMessage({
-        title: "Users", text: `Do you want to delete the group ${group}?`, icon: "warning",
-        buttons: [{ label: "&Yes", onClick: () => void run(`deleted the group ${group}`, () => removeGroup(group)) }, { label: "&No", onClick: () => {} }],
+        title: "Users",
+        text: `Do you want to delete the group ${group}?`,
+        icon: "warning",
+        buttons: [
+          {
+            label: "&Yes",
+            onClick: () =>
+              void run(`deleted the group ${group}`, () => removeGroup(group)),
+          },
+          { label: "&No", onClick: () => {} },
+        ],
       });
     else if (user !== null) setDialog({ kind: "delete", name: user });
   });
 
   const menus: Menu[] = [
     {
-      name: "&User", testID: "users-menu-user",
+      name: "&User",
+      testID: "users-menu-user",
       items: [
-        { label: "New &User...", onClick: guarded(() => setDialog({ kind: "new-user" })), testID: "users-new" },
-        { label: "New &Group...", onClick: guarded(() => setDialog({ kind: "new-group" })), testID: "users-new-group" },
+        {
+          label: "New &User...",
+          onClick: guarded(() => setDialog({ kind: "new-user" })),
+          testID: "users-new",
+        },
+        {
+          label: "New &Group...",
+          onClick: guarded(() => setDialog({ kind: "new-group" })),
+          testID: "users-new-group",
+        },
         { label: "", separator: true },
-        { label: "&Properties...", shortcut: "Enter", onClick: properties, testID: "users-properties" },
-        { label: "Set Pass&word...", onClick: password, disabled: onGroup || chosen === undefined, testID: "users-password" },
-        { label: "&Rename...", shortcut: "F2", onClick: guarded(() => (onGroup ? group !== null && setDialog({ kind: "rename", name: group, group: true }) : user !== null && setDialog({ kind: "rename", name: user, group: false }))), testID: "users-rename" },
-        { label: "&Delete", shortcut: "Del", onClick: remove, testID: "users-delete" },
+        {
+          label: "&Properties...",
+          shortcut: "Enter",
+          onClick: properties,
+          testID: "users-properties",
+        },
+        {
+          label: "Set Pass&word...",
+          onClick: password,
+          disabled: onGroup || chosen === undefined,
+          testID: "users-password",
+        },
+        {
+          label: "&Rename...",
+          shortcut: "F2",
+          onClick: guarded(() =>
+            onGroup
+              ? group !== null &&
+                setDialog({ kind: "rename", name: group, group: true })
+              : user !== null &&
+                setDialog({ kind: "rename", name: user, group: false }),
+          ),
+          testID: "users-rename",
+        },
+        {
+          label: "&Delete",
+          shortcut: "Del",
+          onClick: remove,
+          testID: "users-delete",
+        },
         { label: "", separator: true },
         { label: "E&xit", onClick: () => wm.close(id), testID: "users-exit" },
       ],
     },
-    { name: "&Options", testID: "users-menu-options", items: [{ label: "Un&lock...", onClick: () => setDialog({ kind: "unlock" }), disabled: admin, testID: "users-unlock" }] },
-    { name: "&Help", testID: "users-menu-help", items: [{ label: "&About Users", onClick: () => setDialog({ kind: "about" }) }] },
+    {
+      name: "&Options",
+      testID: "users-menu-options",
+      items: [
+        {
+          label: "Un&lock...",
+          onClick: () => setDialog({ kind: "unlock" }),
+          disabled: admin,
+          testID: "users-unlock",
+        },
+      ],
+    },
+    {
+      name: "&Help",
+      testID: "users-menu-help",
+      items: [
+        { label: "&About Users", onClick: () => setDialog({ kind: "about" }) },
+      ],
+    },
   ];
   const openMenu = menus.find((m) => m.name === menu);
   const onKeyDown = (e: KeyEvent): void => {
@@ -124,12 +227,32 @@ export function Users({ id, width, height }: AppProps) {
 
   // Two thirds are the users', one the groups'.
   const listW = width - 2 * PAD - 4;
-  const rows = Math.max(4, Math.floor((height - 19 - 2 - STATUS_H - 3 * PAD - 2 * 22) / 17));
+  const rows = Math.max(
+    4,
+    Math.floor((height - 19 - 2 - STATUS_H - 3 * PAD - 2 * 22) / 17),
+  );
   const userRows = Math.max(3, Math.ceil(rows * 0.58));
   const groupRows = Math.max(2, rows - userRows);
   return (
-    <View testID="users" style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT }} onKeyDown={onKeyDown}>
-      <MenuBar menus={menus} open={menu} setOpen={setMenu} onPlace={(name, x) => setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))} />
+    <View
+      testID="users"
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
+      onKeyDown={onKeyDown}
+    >
+      <MenuBar
+        menus={menus}
+        open={menu}
+        setOpen={setMenu}
+        onPlace={(name, x) =>
+          setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))
+        }
+      />
       <Etched />
       <FormView form={form} style={{ padding: PAD, gap: PAD }}>
         <ListBox
@@ -137,9 +260,19 @@ export function Users({ id, width, height }: AppProps) {
           name="users"
           testID="users-list"
           headers={["Username", "Full Name", "Description"]}
-          widths={[Math.floor(listW * 0.28), Math.floor(listW * 0.42), Math.floor(listW * 0.3)]}
+          widths={[
+            Math.floor(listW * 0.28),
+            Math.floor(listW * 0.42),
+            Math.floor(listW * 0.3),
+          ]}
           rows={userRows}
-          items={[...users].sort((a, b) => a.uid - b.uid).map((u) => ({ id: u.name, icon: pictureOf(u), cells: [u.name, u.fullName, describe(u)] }))}
+          items={[...users]
+            .sort((a, b) => a.uid - b.uid)
+            .map((u) => ({
+              id: u.name,
+              icon: pictureOf(u),
+              cells: [u.name, u.fullName, describe(u)],
+            }))}
           selected={user}
           onSelect={setUser}
           onOpen={properties}
@@ -151,24 +284,86 @@ export function Users({ id, width, height }: AppProps) {
           headers={["Groups", "Members"]}
           widths={[Math.floor(listW * 0.28), Math.floor(listW * 0.72)]}
           rows={groupRows}
-          items={groups.map((g) => ({ id: g.name, icon: USERS, cells: [g.name, membersOf(g, users).join(", ")] }))}
+          items={groups.map((g) => ({
+            id: g.name,
+            icon: USERS,
+            cells: [g.name, membersOf(g, users).join(", ")],
+          }))}
           selected={group}
           onSelect={setGroup}
           onOpen={properties}
         />
       </FormView>
-      <View style={{ height: STATUS_H, flexDirection: "row", alignItems: "center", paddingX: PAD, gap: 8, flexShrink: 0 }}>
+      <View
+        style={{
+          height: STATUS_H,
+          flexDirection: "row",
+          alignItems: "center",
+          paddingX: PAD,
+          gap: 8,
+          flexShrink: 0,
+        }}
+      >
         <View style={{ flexGrow: 1, flexShrink: 1 }}>
-          <Text testID="users-status" numberOfLines={1} style={{ fontSize: FONT }}>
-            {busy !== "" ? "Please wait..." : admin ? (me?.uid === 0 ? "You are the administrator." : "Unlocked.") : "You can change your own password. Unlock to change more."}
+          <Text
+            testID="users-status"
+            numberOfLines={1}
+            style={{ fontSize: FONT }}
+          >
+            {busy !== ""
+              ? "Please wait..."
+              : admin
+                ? me?.uid === 0
+                  ? "You are the administrator."
+                  : "Unlocked."
+                : "You can change your own password. Unlock to change more."}
           </Text>
         </View>
-        {admin ? null : <PushButton label="Un&lock..." onClick={() => setDialog({ kind: "unlock" })} testID="users-unlock-button" />}
+        {admin ? null : (
+          <PushButton
+            label="Un&lock..."
+            onClick={() => setDialog({ kind: "unlock" })}
+            testID="users-unlock-button"
+          />
+        )}
       </View>
-      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} y={MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
-      {dialog?.kind === "new-user" ? <NewUser groups={groups} run={run} onClose={close} /> : null}
-      {dialog?.kind === "user" ? <UserProperties key={dialog.name} name={dialog.name} run={run} onClose={close} onPassword={() => setDialog({ kind: "password", name: dialog.name })} /> : null}
-      {dialog?.kind === "password" ? <Password name={dialog.name} ask={!admin} run={run} onClose={close} onDone={(text) => setMessage({ title: "Users", text, icon: "info", buttons: [{ label: "OK", onClick: () => {} }] })} /> : null}
+      {openMenu !== undefined ? (
+        <MenuPopup
+          menu={openMenu}
+          x={menuX[openMenu.name] ?? 0}
+          y={MENU_H}
+          onClose={() => setMenu(null)}
+          onHelp={() => {}}
+        />
+      ) : null}
+      {dialog?.kind === "new-user" ? (
+        <NewUser groups={groups} run={run} onClose={close} />
+      ) : null}
+      {dialog?.kind === "user" ? (
+        <UserProperties
+          key={dialog.name}
+          name={dialog.name}
+          run={run}
+          onClose={close}
+          onPassword={() => setDialog({ kind: "password", name: dialog.name })}
+        />
+      ) : null}
+      {dialog?.kind === "password" ? (
+        <Password
+          name={dialog.name}
+          ask={!admin}
+          run={run}
+          onClose={close}
+          onDone={(text) =>
+            setMessage({
+              title: "Users",
+              text,
+              icon: "info",
+              buttons: [{ label: "OK", onClick: () => {} }],
+            })
+          }
+        />
+      ) : null}
       {dialog?.kind === "rename" ? (
         <Rename
           name={dialog.name}
@@ -178,13 +373,35 @@ export function Users({ id, width, height }: AppProps) {
           onDone={(n) => (dialog.group ? setGroup(n) : setUser(n))}
         />
       ) : null}
-      {dialog?.kind === "new-group" ? <GroupDialog group={null} users={users} run={run} onClose={close} /> : null}
-      {dialog?.kind === "group" ? <GroupDialog group={groups.find((g) => g.name === dialog.name) ?? null} users={users} run={run} onClose={close} /> : null}
-      {dialog?.kind === "delete" ? <Delete name={dialog.name} run={run} onClose={close} /> : null}
+      {dialog?.kind === "new-group" ? (
+        <GroupDialog group={null} users={users} run={run} onClose={close} />
+      ) : null}
+      {dialog?.kind === "group" ? (
+        <GroupDialog
+          group={groups.find((g) => g.name === dialog.name) ?? null}
+          users={users}
+          run={run}
+          onClose={close}
+        />
+      ) : null}
+      {dialog?.kind === "delete" ? (
+        <Delete name={dialog.name} run={run} onClose={close} />
+      ) : null}
       {dialog?.kind === "unlock" ? (
-        <OwnedWindow title="Unlock Users" width={410} height={120} onClose={close} testID="users-unlock-dialog">
+        <OwnedWindow
+          title="Unlock Users"
+          width={410}
+          height={120}
+          onClose={close}
+          testID="users-unlock-dialog"
+        >
           <Unlock
-            text={useAccounts.getState().users.find((u) => u.uid === 0)?.password === "none" ? "The administrator has no password: choose OK. (Give them one, so that nobody else does.)" : "To change accounts, type the administrator's password:"}
+            text={
+              useAccounts.getState().users.find((u) => u.uid === 0)
+                ?.password === "none"
+                ? "The administrator has no password: choose OK. (Give them one, so that nobody else does.)"
+                : "To change accounts, type the administrator's password:"
+            }
             onCancel={close}
             onUnlock={() => {
               setUnlocked(true);
@@ -194,13 +411,31 @@ export function Users({ id, width, height }: AppProps) {
         </OwnedWindow>
       ) : null}
       {dialog?.kind === "about" ? (
-        <OwnedWindow title="About Users" width={330} height={110} onClose={close}>
-          <FormView form={form} onEnter={close} onEscape={close} style={{ padding: 12, gap: 10, backgroundColor: FACE, fontFamily: "pixel" }}>
+        <OwnedWindow
+          title="About Users"
+          width={330}
+          height={110}
+          onClose={close}
+        >
+          <FormView
+            form={form}
+            onEnter={close}
+            onEscape={close}
+            style={{
+              padding: 12,
+              gap: 10,
+              backgroundColor: FACE,
+              fontFamily: "pixel",
+            }}
+          >
             <View style={{ flexDirection: "row", gap: 14 }}>
               <AppIcon icon={USERS} size={32} />
               <View style={{ flexShrink: 1 }}>
                 <Text style={{ fontSize: FONT }}>Users</Text>
-                <Text style={{ fontSize: FONT }}>The accounts are in /etc/passwd, /etc/shadow and /etc/group, for every program on this system.</Text>
+                <Text style={{ fontSize: FONT }}>
+                  The accounts are in /etc/passwd, /etc/shadow and /etc/group,
+                  for every program on this system.
+                </Text>
               </View>
             </View>
             <View style={{ alignItems: "center" }}>
@@ -209,13 +444,24 @@ export function Users({ id, width, height }: AppProps) {
           </FormView>
         </OwnedWindow>
       ) : null}
-      {message !== null ? <MessageBox spec={message} area={area} onClose={() => setMessage(null)} /> : null}
+      {message !== null ? (
+        <MessageBox
+          spec={message}
+          area={area}
+          onClose={() => setMessage(null)}
+        />
+      ) : null}
     </View>
   );
 }
 
 /** Who's in a group: those it names, and those whose own it is. */
-const membersOf = (g: Group, users: readonly Account[]): string[] => [...new Set([...users.filter((u) => u.gid === g.gid).map((u) => u.name), ...g.members])];
+const membersOf = (g: Group, users: readonly Account[]): string[] => [
+  ...new Set([
+    ...users.filter((u) => u.gid === g.gid).map((u) => u.name),
+    ...g.members,
+  ]),
+];
 
 /** In lines a message box has room for. */
 function wrap(text: string): string {
@@ -249,7 +495,18 @@ function Row({ label, children }: { label: string; children?: ReactNode }) {
 }
 
 /** A dialog of rows, with its buttons down the right. */
-function Sheet({ title, height, order, onOk, onClose, okLabel = "OK", buttons, children, testID, busy }: {
+function Sheet({
+  title,
+  height,
+  order,
+  onOk,
+  onClose,
+  okLabel = "OK",
+  buttons,
+  children,
+  testID,
+  busy,
+}: {
   title: string;
   height: number;
   order: ReturnType<typeof useForm>;
@@ -265,12 +522,42 @@ function Sheet({ title, height, order, onOk, onClose, okLabel = "OK", buttons, c
     if (!busy) onOk();
   };
   return (
-    <OwnedWindow title={title} width={LABEL_W + FIELD_W + 6 + 3 * 12 + 84} height={height} onClose={onClose} testID={testID}>
-      <FormView form={order} onEnter={ok} onEscape={onClose} style={{ flexDirection: "row", padding: 12, gap: 12, backgroundColor: FACE, fontFamily: "pixel", color: BLACK }}>
+    <OwnedWindow
+      title={title}
+      width={LABEL_W + FIELD_W + 6 + 3 * 12 + 84}
+      height={height}
+      onClose={onClose}
+      testID={testID}
+    >
+      <FormView
+        form={order}
+        onEnter={ok}
+        onEscape={onClose}
+        style={{
+          flexDirection: "row",
+          padding: 12,
+          gap: 12,
+          backgroundColor: FACE,
+          fontFamily: "pixel",
+          color: BLACK,
+        }}
+      >
         <View style={{ gap: 7, flexGrow: 1 }}>{children}</View>
         <View style={{ gap: 6 }}>
-          <PushButton label={busy ? "Wait..." : okLabel} isDefault disabled={busy} onClick={ok} testID={`${testID}-ok`} width={84} />
-          <PushButton label="Cancel" onClick={onClose} testID={`${testID}-cancel`} width={84} />
+          <PushButton
+            label={busy ? "Wait..." : okLabel}
+            isDefault
+            disabled={busy}
+            onClick={ok}
+            testID={`${testID}-ok`}
+            width={84}
+          />
+          <PushButton
+            label="Cancel"
+            onClick={onClose}
+            testID={`${testID}-cancel`}
+            width={84}
+          />
           {buttons}
         </View>
       </FormView>
@@ -287,9 +574,16 @@ function useShells(now: string): string[] {
       const files = sessionFiles();
       const out: string[] = [];
       try {
-        for (const l of (await files.readText("/etc/shells", 1 << 16)).split("\n")) {
+        for (const l of (await files.readText("/etc/shells", 1 << 16)).split(
+          "\n",
+        )) {
           const s = l.trim();
-          if (s.startsWith("/bin/") && !out.includes(s) && (await files.access(s, 1))) out.push(s);
+          if (
+            s.startsWith("/bin/") &&
+            !out.includes(s) &&
+            (await files.access(s, 1))
+          )
+            out.push(s);
         }
       } catch (e) {
         if (!(e instanceof FsError)) throw e;
@@ -303,19 +597,60 @@ function useShells(now: string): string[] {
   return now !== "" && !shells.includes(now) ? [now, ...shells] : shells;
 }
 
-function Groups({ form, groups, on, setOn, not }: { form: ReturnType<typeof useForm>; groups: readonly Group[]; on: ReadonlySet<string>; setOn: (s: Set<string>) => void; not?: string }) {
+function Groups({
+  form,
+  groups,
+  on,
+  setOn,
+  not,
+}: {
+  form: ReturnType<typeof useForm>;
+  groups: readonly Group[];
+  on: ReadonlySet<string>;
+  setOn: (s: Set<string>) => void;
+  not?: string;
+}) {
   const [at, setAt] = useState<string | null>(null);
-  const items = groups.filter((g) => g.name !== not).map((g) => ({ id: g.name, cells: [g.name] }));
+  const items = groups
+    .filter((g) => g.name !== not)
+    .map((g) => ({ id: g.name, cells: [g.name] }));
   const toggle = (name: string): void => {
     const next = new Set(on);
     if (!next.delete(name)) next.add(name);
     setOn(next);
   };
-  return <ListBox form={form} name="groups" testID="users-member-of" items={items} widths={[FIELD_W - 4]} rows={4} selected={at} onSelect={setAt} marks={{ on, toggle }} />;
+  return (
+    <ListBox
+      form={form}
+      name="groups"
+      testID="users-member-of"
+      items={items}
+      widths={[FIELD_W - 4]}
+      rows={4}
+      selected={at}
+      onSelect={setAt}
+      marks={{ on, toggle }}
+    />
+  );
 }
 
-function NewUser({ groups, run, onClose }: { groups: readonly Group[]; run: Run; onClose: () => void }) {
-  const form = useForm(["name", "full", "password", "confirm", "home", "groups"]);
+function NewUser({
+  groups,
+  run,
+  onClose,
+}: {
+  groups: readonly Group[];
+  run: Run;
+  onClose: () => void;
+}) {
+  const form = useForm([
+    "name",
+    "full",
+    "password",
+    "confirm",
+    "home",
+    "groups",
+  ]);
   const [name, setName] = useState("");
   const [full, setFull] = useState("");
   const [password, setPass] = useState("");
@@ -330,47 +665,123 @@ function NewUser({ groups, run, onClose }: { groups: readonly Group[]; run: Run;
   const ok = (): void => {
     const bad = badName(name);
     if (bad !== null) return setError(bad);
-    if (password !== confirm) return setError("The passwords are not the same.");
+    if (password !== confirm)
+      return setError("The passwords are not the same.");
     setError("");
     setBusy(true);
-    void run(`added ${name}`, () => addUser({ name, fullName: full, password, home, shell: shells[shell < 0 ? bash : shell], groups: [...on] })).then((done) => {
+    void run(`added ${name}`, () =>
+      addUser({
+        name,
+        fullName: full,
+        password,
+        home,
+        shell: shells[shell < 0 ? bash : shell],
+        groups: [...on],
+      }),
+    ).then((done) => {
       setBusy(false);
       if (done) onClose();
     });
   };
   return (
-    <Sheet title="New User" height={340} order={form} onOk={ok} okLabel="Add" onClose={onClose} testID="users-newuser" busy={busy}>
+    <Sheet
+      title="New User"
+      height={340}
+      order={form}
+      onOk={ok}
+      okLabel="Add"
+      onClose={onClose}
+      testID="users-newuser"
+      busy={busy}
+    >
       <Row label="&Username:">
-        <TextInput form={form} name="name" value={name} onChange={setName} width={FIELD_W} testID="users-newuser-name" />
+        <TextInput
+          form={form}
+          name="name"
+          value={name}
+          onChange={setName}
+          width={FIELD_W}
+          testID="users-newuser-name"
+        />
       </Row>
       <Row label="&Full Name:">
-        <TextInput form={form} name="full" value={full} onChange={setFull} width={FIELD_W} testID="users-newuser-full" />
+        <TextInput
+          form={form}
+          name="full"
+          value={full}
+          onChange={setFull}
+          width={FIELD_W}
+          testID="users-newuser-full"
+        />
       </Row>
       <Row label="&Password:">
-        <TextInput form={form} name="password" value={password} onChange={setPass} width={FIELD_W} password testID="users-newuser-password" />
+        <TextInput
+          form={form}
+          name="password"
+          value={password}
+          onChange={setPass}
+          width={FIELD_W}
+          password
+          testID="users-newuser-password"
+        />
       </Row>
       <Row label="&Confirm Password:">
-        <TextInput form={form} name="confirm" value={confirm} onChange={setConfirm} width={FIELD_W} password testID="users-newuser-confirm" />
+        <TextInput
+          form={form}
+          name="confirm"
+          value={confirm}
+          onChange={setConfirm}
+          width={FIELD_W}
+          password
+          testID="users-newuser-confirm"
+        />
       </Row>
       <Row label="&Home Folder:">
-        <TextInput form={form} name="home" value={home} onChange={setHome} width={FIELD_W} placeholder={`/home/${name || "name"}`} />
+        <TextInput
+          form={form}
+          name="home"
+          value={home}
+          onChange={setHome}
+          width={FIELD_W}
+          placeholder={`/home/${name || "name"}`}
+        />
       </Row>
       <Row label="&Shell:">
-        <ComboBox items={shells} value={shell < 0 ? bash : shell} onChange={setShell} width={FIELD_W} />
+        <ComboBox
+          items={shells}
+          value={shell < 0 ? bash : shell}
+          onChange={setShell}
+          width={FIELD_W}
+        />
       </Row>
       <Row label="&Member Of:">
         <Groups form={form} groups={groups} on={on} setOn={setOn} />
       </Row>
       <View style={{ height: 40, width: LABEL_W + FIELD_W + 6 }}>
-        <Text testID="users-newuser-error" style={{ fontSize: FONT, color: error === "" ? BLACK : 0x800000 }}>
-          {error === "" ? "Without a password, anybody can log on as this user." : error}
+        <Text
+          testID="users-newuser-error"
+          style={{ fontSize: FONT, color: error === "" ? BLACK : 0x800000 }}
+        >
+          {error === ""
+            ? "Without a password, anybody can log on as this user."
+            : error}
         </Text>
       </View>
     </Sheet>
   );
 }
 
-function UserProperties({ name, run, onClose, onPassword }: { name: string; run: Run; onClose: () => void; onPassword: () => void }) {
+function UserProperties({
+  name,
+  run,
+  onClose,
+  onPassword,
+}: {
+  name: string;
+  run: Run;
+  onClose: () => void;
+  onPassword: () => void;
+}) {
   const { users, groups } = useAccounts();
   const a = users.find((u) => u.name === name);
   const form = useForm(["full", "home", "groups"]);
@@ -390,7 +801,9 @@ function UserProperties({ name, run, onClose, onPassword }: { name: string; run:
       ...(home !== a.home ? { home } : {}),
       ...(shell !== a.shell ? { shell } : {}),
       ...(disabled !== (a.password === "disabled") ? { disabled } : {}),
-      ...([...on].sort().join() !== [...a.groups].sort().join() ? { groups: [...on] } : {}),
+      ...([...on].sort().join() !== [...a.groups].sort().join()
+        ? { groups: [...on] }
+        : {}),
     };
     if (Object.keys(c).length === 0) return onClose();
     void run(`changed ${name}`, () => changeUser(name, c)).then((done) => {
@@ -399,38 +812,102 @@ function UserProperties({ name, run, onClose, onPassword }: { name: string; run:
     });
   };
   return (
-    <Sheet title={`Properties of ${name}`} height={300} order={form} onOk={ok} onClose={onClose} testID="users-props" busy={busy} buttons={<PushButton label="Pass&word..." onClick={onPassword} width={84} testID="users-props-password" />}>
+    <Sheet
+      title={`Properties of ${name}`}
+      height={300}
+      order={form}
+      onOk={ok}
+      onClose={onClose}
+      testID="users-props"
+      busy={busy}
+      buttons={
+        <PushButton
+          label="Pass&word..."
+          onClick={onPassword}
+          width={84}
+          testID="users-props-password"
+        />
+      }
+    >
       <Row label="Username:">
-        <Text style={{ fontSize: FONT }}>{`${a.name} (user ${a.uid}, group ${own ?? a.gid})`}</Text>
+        <Text
+          style={{ fontSize: FONT }}
+        >{`${a.name} (user ${a.uid}, group ${own ?? a.gid})`}</Text>
       </Row>
       <Row label="&Full Name:">
-        <TextInput form={form} name="full" value={full} onChange={setFull} width={FIELD_W} testID="users-props-full" />
+        <TextInput
+          form={form}
+          name="full"
+          value={full}
+          onChange={setFull}
+          width={FIELD_W}
+          testID="users-props-full"
+        />
       </Row>
       <Row label="&Home Folder:">
-        <TextInput form={form} name="home" value={home} onChange={setHome} width={FIELD_W} />
+        <TextInput
+          form={form}
+          name="home"
+          value={home}
+          onChange={setHome}
+          width={FIELD_W}
+        />
       </Row>
       <Row label="&Shell:">
-        <ComboBox items={shells} value={Math.max(0, shells.indexOf(shell))} onChange={(i) => setShell(shells[i])} width={FIELD_W} />
+        <ComboBox
+          items={shells}
+          value={Math.max(0, shells.indexOf(shell))}
+          onChange={(i) => setShell(shells[i])}
+          width={FIELD_W}
+        />
       </Row>
       <Row label="&Member Of:">
         <Groups form={form} groups={groups} on={on} setOn={setOn} not={own} />
       </Row>
-      <Row label="">{a.uid === 0 ? <View /> : <CheckBox label="Account &Disabled" on={disabled} onToggle={() => setDisabled(!disabled)} testID="users-props-disabled" />}</Row>
+      <Row label="">
+        {a.uid === 0 ? (
+          <View />
+        ) : (
+          <CheckBox
+            label="Account &Disabled"
+            on={disabled}
+            onToggle={() => setDisabled(!disabled)}
+            testID="users-props-disabled"
+          />
+        )}
+      </Row>
     </Sheet>
   );
 }
 
-function Password({ name, ask, run, onClose, onDone }: { name: string; ask: boolean; run: Run; onClose: () => void; onDone: (text: string) => void }) {
-  const has = useAccounts.getState().users.find((u) => u.name === name)?.password === "set";
+function Password({
+  name,
+  ask,
+  run,
+  onClose,
+  onDone,
+}: {
+  name: string;
+  ask: boolean;
+  run: Run;
+  onClose: () => void;
+  onDone: (text: string) => void;
+}) {
+  const has =
+    useAccounts.getState().users.find((u) => u.name === name)?.password ===
+    "set";
   const old = ask && has;
-  const form = useForm(old ? ["old", "password", "confirm"] : ["password", "confirm"]);
+  const form = useForm(
+    old ? ["old", "password", "confirm"] : ["password", "confirm"],
+  );
   const [now, setNow] = useState("");
   const [password, setPass] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const ok = (): void => {
-    if (password !== confirm) return setError("The passwords are not the same.");
+    if (password !== confirm)
+      return setError("The passwords are not the same.");
     setError("");
     setBusy(true);
     void (async () => {
@@ -441,36 +918,96 @@ function Password({ name, ask, run, onClose, onDone }: { name: string; ask: bool
           return setBusy(false);
         }
       }
-      const done = await run(password === "" ? `took the password of ${name} away` : `set the password of ${name}`, () => setPassword(name, password));
+      const done = await run(
+        password === ""
+          ? `took the password of ${name} away`
+          : `set the password of ${name}`,
+        () => setPassword(name, password),
+      );
       setBusy(false);
       if (!done) return;
       onClose();
-      onDone(password === "" ? `${name} has no password now.` : `The password of ${name} has been changed.`);
+      onDone(
+        password === ""
+          ? `${name} has no password now.`
+          : `The password of ${name} has been changed.`,
+      );
     })();
   };
   return (
-    <Sheet title={`Password of ${name}`} height={old ? 160 : 132} order={form} onOk={ok} onClose={onClose} testID="users-password-dialog" busy={busy}>
+    <Sheet
+      title={`Password of ${name}`}
+      height={old ? 160 : 132}
+      order={form}
+      onOk={ok}
+      onClose={onClose}
+      testID="users-password-dialog"
+      busy={busy}
+    >
       {old ? (
         <Row label="&Old Password:">
-          <TextInput form={form} name="old" value={now} onChange={setNow} width={FIELD_W} password testID="users-password-old" />
+          <TextInput
+            form={form}
+            name="old"
+            value={now}
+            onChange={setNow}
+            width={FIELD_W}
+            password
+            testID="users-password-old"
+          />
         </Row>
       ) : null}
       <Row label="&New Password:">
-        <TextInput form={form} name="password" value={password} onChange={setPass} width={FIELD_W} password testID="users-password-new" />
+        <TextInput
+          form={form}
+          name="password"
+          value={password}
+          onChange={setPass}
+          width={FIELD_W}
+          password
+          testID="users-password-new"
+        />
       </Row>
       <Row label="&Confirm Password:">
-        <TextInput form={form} name="confirm" value={confirm} onChange={setConfirm} width={FIELD_W} password testID="users-password-confirm" />
+        <TextInput
+          form={form}
+          name="confirm"
+          value={confirm}
+          onChange={setConfirm}
+          width={FIELD_W}
+          password
+          testID="users-password-confirm"
+        />
       </Row>
       <View style={{ height: 40, width: LABEL_W + FIELD_W + 6 }}>
-        <Text testID="users-password-error" style={{ fontSize: FONT, color: error === "" ? BLACK : 0x800000 }}>
-          {busy ? "Please wait..." : error === "" ? "Leave both empty for no password: anybody can log on then." : error}
+        <Text
+          testID="users-password-error"
+          style={{ fontSize: FONT, color: error === "" ? BLACK : 0x800000 }}
+        >
+          {busy
+            ? "Please wait..."
+            : error === ""
+              ? "Leave both empty for no password: anybody can log on then."
+              : error}
         </Text>
       </View>
     </Sheet>
   );
 }
 
-function Rename({ name, group, run, onClose, onDone }: { name: string; group: boolean; run: Run; onClose: () => void; onDone: (n: string) => void }) {
+function Rename({
+  name,
+  group,
+  run,
+  onClose,
+  onDone,
+}: {
+  name: string;
+  group: boolean;
+  run: Run;
+  onClose: () => void;
+  onDone: (n: string) => void;
+}) {
   const form = useForm(["name"]);
   const [to, setTo] = useState(name);
   const [error, setError] = useState("");
@@ -480,7 +1017,11 @@ function Rename({ name, group, run, onClose, onDone }: { name: string; group: bo
     const bad = badName(to);
     if (bad !== null) return setError(bad);
     setBusy(true);
-    void run(`renamed ${name} to ${to}`, () => (group ? changeGroup(name, { newName: to }) : changeUser(name, { newName: to }))).then((done) => {
+    void run(`renamed ${name} to ${to}`, () =>
+      group
+        ? changeGroup(name, { newName: to })
+        : changeUser(name, { newName: to }),
+    ).then((done) => {
       setBusy(false);
       if (!done) return;
       onDone(to);
@@ -488,9 +1029,24 @@ function Rename({ name, group, run, onClose, onDone }: { name: string; group: bo
     });
   };
   return (
-    <Sheet title={`Rename ${name}`} height={100} order={form} onOk={ok} onClose={onClose} testID="users-rename-dialog" busy={busy}>
+    <Sheet
+      title={`Rename ${name}`}
+      height={100}
+      order={form}
+      onOk={ok}
+      onClose={onClose}
+      testID="users-rename-dialog"
+      busy={busy}
+    >
       <Row label="&Change To:">
-        <TextInput form={form} name="name" value={to} onChange={setTo} width={FIELD_W} testID="users-rename-to" />
+        <TextInput
+          form={form}
+          name="name"
+          value={to}
+          onChange={setTo}
+          width={FIELD_W}
+          testID="users-rename-to"
+        />
       </Row>
       <View style={{ height: 40, width: LABEL_W + FIELD_W + 6 }}>
         <Text style={{ fontSize: FONT, color: 0x800000 }}>{error}</Text>
@@ -499,10 +1055,22 @@ function Rename({ name, group, run, onClose, onDone }: { name: string; group: bo
   );
 }
 
-function GroupDialog({ group, users, run, onClose }: { group: Group | null; users: readonly Account[]; run: Run; onClose: () => void }) {
+function GroupDialog({
+  group,
+  users,
+  run,
+  onClose,
+}: {
+  group: Group | null;
+  users: readonly Account[];
+  run: Run;
+  onClose: () => void;
+}) {
   const form = useForm(group === null ? ["name", "members"] : ["members"]);
   const [name, setName] = useState(group?.name ?? "");
-  const [on, setOn] = useState<ReadonlySet<string>>(new Set(group?.members ?? []));
+  const [on, setOn] = useState<ReadonlySet<string>>(
+    new Set(group?.members ?? []),
+  );
   const [at, setAt] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -515,24 +1083,56 @@ function GroupDialog({ group, users, run, onClose }: { group: Group | null; user
     const bad = group === null ? badName(name) : null;
     if (bad !== null) return setError(bad);
     setBusy(true);
-    const f = (): Promise<void> => (group === null ? addGroup(name, [...on]) : changeGroup(group.name, { members: [...on] }));
-    void run(group === null ? `added the group ${name}` : `changed the group ${name}`, f).then((done) => {
+    const f = (): Promise<void> =>
+      group === null
+        ? addGroup(name, [...on])
+        : changeGroup(group.name, { members: [...on] });
+    void run(
+      group === null ? `added the group ${name}` : `changed the group ${name}`,
+      f,
+    ).then((done) => {
       setBusy(false);
       if (done) onClose();
     });
   };
-  const own = group === null ? [] : users.filter((u) => u.gid === group.gid).map((u) => u.name);
+  const own =
+    group === null
+      ? []
+      : users.filter((u) => u.gid === group.gid).map((u) => u.name);
   return (
-    <Sheet title={group === null ? "New Group" : `Properties of ${group.name}`} height={210} order={form} onOk={ok} onClose={onClose} testID="users-group" busy={busy}>
+    <Sheet
+      title={group === null ? "New Group" : `Properties of ${group.name}`}
+      height={210}
+      order={form}
+      onOk={ok}
+      onClose={onClose}
+      testID="users-group"
+      busy={busy}
+    >
       <Row label="&Group Name:">
-        {group === null ? <TextInput form={form} name="name" value={name} onChange={setName} width={FIELD_W} testID="users-group-name" /> : <Text style={{ fontSize: FONT }}>{`${group.name} (${group.gid})`}</Text>}
+        {group === null ? (
+          <TextInput
+            form={form}
+            name="name"
+            value={name}
+            onChange={setName}
+            width={FIELD_W}
+            testID="users-group-name"
+          />
+        ) : (
+          <Text
+            style={{ fontSize: FONT }}
+          >{`${group.name} (${group.gid})`}</Text>
+        )}
       </Row>
       <Row label="&Members:">
         <ListBox
           form={form}
           name="members"
           testID="users-group-members"
-          items={users.filter((u) => !own.includes(u.name)).map((u) => ({ id: u.name, cells: [u.name] }))}
+          items={users
+            .filter((u) => !own.includes(u.name))
+            .map((u) => ({ id: u.name, cells: [u.name] }))}
           widths={[FIELD_W - 4]}
           rows={5}
           selected={at}
@@ -541,13 +1141,29 @@ function GroupDialog({ group, users, run, onClose }: { group: Group | null; user
         />
       </Row>
       <View style={{ height: 40, width: LABEL_W + FIELD_W + 6 }}>
-        <Text style={{ fontSize: FONT, color: error === "" ? BLACK : 0x800000 }}>{error !== "" ? error : own.length > 0 ? `It's the own group of ${own.join(", ")}.` : ""}</Text>
+        <Text
+          style={{ fontSize: FONT, color: error === "" ? BLACK : 0x800000 }}
+        >
+          {error !== ""
+            ? error
+            : own.length > 0
+              ? `It's the own group of ${own.join(", ")}.`
+              : ""}
+        </Text>
       </View>
     </Sheet>
   );
 }
 
-function Delete({ name, run, onClose }: { name: string; run: Run; onClose: () => void }) {
+function Delete({
+  name,
+  run,
+  onClose,
+}: {
+  name: string;
+  run: Run;
+  onClose: () => void;
+}) {
   const form = useForm(["ok"]);
   const [home, setHome] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -555,17 +1171,39 @@ function Delete({ name, run, onClose }: { name: string; run: Run; onClose: () =>
   const ok = (): void => {
     setBusy(true);
     void run(`deleted ${name}`, () => {
-      if (name === currentUser()?.name) throw new AccountError("You can't delete the account you are logged on with.");
+      if (name === currentUser()?.name)
+        throw new AccountError(
+          "You can't delete the account you are logged on with.",
+        );
       return removeUser(name, home);
     }).then(() => onClose());
   };
   return (
-    <Sheet title={`Delete ${name}`} height={110} order={form} onOk={ok} okLabel="Delete" onClose={onClose} testID="users-delete-dialog" busy={busy}>
+    <Sheet
+      title={`Delete ${name}`}
+      height={110}
+      order={form}
+      onOk={ok}
+      okLabel="Delete"
+      onClose={onClose}
+      testID="users-delete-dialog"
+      busy={busy}
+    >
       <View style={{ flexDirection: "row", gap: 12 }}>
         <AppIcon icon={KEYS} size={32} />
-        <View style={{ width: LABEL_W + FIELD_W - 46, gap: 8 }} onKeyDown={() => {}}>
-          <Text style={{ fontSize: FONT }}>{`${name} won't be able to log on any more, and another user of that name wouldn't have what ${name} had.`}</Text>
-          <CheckBox label={`Delete the home &folder too (${a?.home ?? ""})`} on={home} onToggle={() => setHome(!home)} testID="users-delete-home" />
+        <View
+          style={{ width: LABEL_W + FIELD_W - 46, gap: 8 }}
+          onKeyDown={() => {}}
+        >
+          <Text
+            style={{ fontSize: FONT }}
+          >{`${name} won't be able to log on any more, and another user of that name wouldn't have what ${name} had.`}</Text>
+          <CheckBox
+            label={`Delete the home &folder too (${a?.home ?? ""})`}
+            on={home}
+            onToggle={() => setHome(!home)}
+            testID="users-delete-home"
+          />
         </View>
       </View>
     </Sheet>

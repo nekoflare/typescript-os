@@ -3,9 +3,11 @@
 // (posix/devices.ts). Disks are devfs.ts's.
 
 /** A device's number, of its major and minor ones. */
-export const device = (major: number, minor: number): number => (major << 8) | (minor & 0xff) | ((minor & ~0xff) << 12);
+export const device = (major: number, minor: number): number =>
+  (major << 8) | (minor & 0xff) | ((minor & ~0xff) << 12);
 export const major = (rdev: number): number => (rdev >>> 8) & 0xfff;
-export const minor = (rdev: number): number => (rdev & 0xff) | ((rdev >>> 12) & ~0xff);
+export const minor = (rdev: number): number =>
+  (rdev & 0xff) | ((rdev >>> 12) & ~0xff);
 
 /** Memory's, the terminals', disks' (block devices), sound's, and pseudo-terminals' (a minor number for each). */
 export const MEMORY = 1;
@@ -48,7 +50,11 @@ export const DEVICES: readonly (readonly [string, number, number, number])[] = [
 ];
 
 /** Reads one of memory's devices: how much (undefined: it isn't one). */
-export function readMemory(rdev: number, out: Uint8Array, random: (out: Uint8Array) => void): number | undefined {
+export function readMemory(
+  rdev: number,
+  out: Uint8Array,
+  random: (out: Uint8Array) => void,
+): number | undefined {
   switch (rdev) {
     case NULL:
       return 0;
@@ -64,7 +70,12 @@ export function readMemory(rdev: number, out: Uint8Array, random: (out: Uint8Arr
   return undefined;
 }
 /** Writes to one: how much (-1: there's no room in it; undefined: it isn't one). */
-export function writeMemory(rdev: number, data: Uint8Array): number | undefined {
+export function writeMemory(
+  rdev: number,
+  data: Uint8Array,
+): number | undefined {
   if (rdev === FULL) return data.length === 0 ? 0 : -1;
-  return major(rdev) === MEMORY && minor(rdev) <= minor(URANDOM) ? data.length : undefined;
+  return major(rdev) === MEMORY && minor(rdev) <= minor(URANDOM)
+    ? data.length
+    : undefined;
 }

@@ -31,23 +31,51 @@
  * ```
  */
 
-import type { LauncherResources } from './session';
-import type { GameRuntime, GameAudioBridge } from './gameRuntime';
-import type { MenuState } from '@/doom/ui/menus';
-import type { FinaleState } from '@/doom/ui/finale';
-import type { IntermissionPlayerResult, IntermissionRound, IntermissionState } from '@/doom/ui/intermission';
+import type { LauncherResources } from "./session";
+import type { GameRuntime, GameAudioBridge } from "./gameRuntime";
+import type { MenuState } from "@/doom/ui/menus";
+import type { FinaleState } from "@/doom/ui/finale";
+import type {
+  IntermissionPlayerResult,
+  IntermissionRound,
+  IntermissionState,
+} from "@/doom/ui/intermission";
 
-import { ANGLE_TURN, BT_ATTACK, BT_CHANGE, BT_USE, BT_WEAPONSHIFT, FORWARD_MOVE, SIDE_MOVE, packTicCommand } from '@/doom/input/ticcmd';
-import { KEY_ESCAPE } from '@/doom/input/keyboard';
-import { PlayerState } from '@/doom/player/playerSpawn';
-import { MenuKind, createMenuState, handleMenuKey, openMenu, tickMenu } from '@/doom/ui/menus';
-import { createFinaleState, startFinale, tickFinale } from '@/doom/ui/finale';
-import { beginIntermission, createIntermissionState, tickIntermission } from '@/doom/ui/intermission';
-import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
-import { createGameRuntime, renderGame, resetGameRuntimeGlobals, tickGame } from './gameRuntime';
-import { FrontEndCompositor } from './gameFrontEndCompositor';
+import {
+  ANGLE_TURN,
+  BT_ATTACK,
+  BT_CHANGE,
+  BT_USE,
+  BT_WEAPONSHIFT,
+  FORWARD_MOVE,
+  SIDE_MOVE,
+  packTicCommand,
+} from "@/doom/input/ticcmd";
+import { KEY_ESCAPE } from "@/doom/input/keyboard";
+import { PlayerState } from "@/doom/player/playerSpawn";
+import {
+  MenuKind,
+  createMenuState,
+  handleMenuKey,
+  openMenu,
+  tickMenu,
+} from "@/doom/ui/menus";
+import { createFinaleState, startFinale, tickFinale } from "@/doom/ui/finale";
+import {
+  beginIntermission,
+  createIntermissionState,
+  tickIntermission,
+} from "@/doom/ui/intermission";
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
+import {
+  createGameRuntime,
+  renderGame,
+  resetGameRuntimeGlobals,
+  tickGame,
+} from "./gameRuntime";
+import { FrontEndCompositor } from "./gameFrontEndCompositor";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * Audio surface the host drives for the front-end (title/menu).  The
@@ -77,7 +105,8 @@ const SFX_SGCOCK = 16;
  * (f_finale.c GS_FINALE) are the end-of-level / end-of-episode
  * states wired here so the player can play THROUGH an episode.
  */
-export type GameHostPhase = 'title' | 'menu' | 'game' | 'intermission' | 'finale';
+export type GameHostPhase =
+  "title" | "menu" | "game" | "intermission" | "finale";
 
 /**
  * g_game.c `G_DoCompleted` next-map selection for Doom 1.  The
@@ -95,7 +124,11 @@ export type GameHostPhase = 'title' | 'menu' | 'game' | 'intermission' | 'finale
  * Returns the next `E#M#` name, or `null` when the exit ends the
  * episode (caller routes to the finale).
  */
-function nextMapName(episode: number, map: number, secret: boolean): string | null {
+function nextMapName(
+  episode: number,
+  map: number,
+  secret: boolean,
+): string | null {
   if (secret) {
     // G_SecretExitLevel: episode secret level is map 9 (Doom 1).
     return `E${episode}M9`;
@@ -203,17 +236,20 @@ export interface GameHost {
  * Win32 waveOut host) to make `bun run doom.ts` audible.  The title
  * music starts immediately so the front-end is not silent either.
  */
-export function createGameHost(resources: LauncherResources, audio?: GameHostAudio | null): GameHost {
+export function createGameHost(
+  resources: LauncherResources,
+  audio?: GameHostAudio | null,
+): GameHost {
   const resolvedAudio = audio ?? null;
   if (resolvedAudio !== null) {
     // s_sound.c title-screen music: D_INTRO (the OPL device gets
     // D_INTROA substituted by musicSystem.resolveMusicNumber). The
     // host maps the synthetic 'TITLE' selection to the intro track.
-    resolvedAudio.startMusic('TITLE');
+    resolvedAudio.startMusic("TITLE");
   }
   return {
     resources,
-    phase: 'title',
+    phase: "title",
     menu: createMenuState(),
     selectedEpisode: 1,
     lastSkill: 2,
@@ -235,7 +271,7 @@ export function createGameHost(resources: LauncherResources, audio?: GameHostAud
  * a Skill pick boots the chosen `E{episode}M1` level into gameplay.
  */
 export function feedMenuKey(host: GameHost, doomKey: number): void {
-  if (host.phase !== 'title' && host.phase !== 'menu' && !host.menu.active) {
+  if (host.phase !== "title" && host.phase !== "menu" && !host.menu.active) {
     // TypeScriptOS: Escape opens the menu over the game (or the intermission or
     // finale), which pauses it.
     if (doomKey === KEY_ESCAPE) {
@@ -245,8 +281,8 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
     return;
   }
 
-  if (host.phase === 'title') {
-    host.phase = 'menu';
+  if (host.phase === "title") {
+    host.phase = "menu";
     openMenu(host.menu, MenuKind.Main);
     // m_menu.c M_StartControlPanel: opening the menu plays sfx_swtchn.
     host.audio?.startSfx(null, SFX_SWTCHN);
@@ -256,7 +292,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
   const cursorBefore = host.menu.itemOn;
   const action = handleMenuKey(host.menu, doomKey);
   switch (action.kind) {
-    case 'selectEpisode':
+    case "selectEpisode":
       // TypeScriptOS: only episodes the IWAD has (the shareware one has the first).
       if (!host.resources.mapNames.includes(`E${action.episode}M1`)) {
         host.audio?.startSfx(null, SFX_PSTOP);
@@ -269,7 +305,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
       host.audio?.startSfx(null, SFX_PISTOL);
       host.audio?.startSfx(null, SFX_SWTCHN);
       return;
-    case 'selectSkill': {
+    case "selectSkill": {
       const gameskill = Math.max(1, action.skill);
       host.lastSkill = gameskill;
       // s_sound.c S_Start at level setup stops the menu/title music
@@ -290,18 +326,23 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
         audio: host.audio,
       });
       host.menu.active = false;
-      host.phase = 'game';
+      host.phase = "game";
       return;
     }
-    case 'readThisAdvance':
+    case "readThisAdvance":
       // TypeScriptOS: m_menu.c M_ReadThis / M_FinishReadThis.
-      openMenu(host.menu, host.menu.currentMenu === MenuKind.ReadThis1 ? MenuKind.ReadThis2 : MenuKind.Main);
+      openMenu(
+        host.menu,
+        host.menu.currentMenu === MenuKind.ReadThis1
+          ? MenuKind.ReadThis2
+          : MenuKind.Main,
+      );
       host.audio?.startSfx(null, SFX_SWTCHN);
       return;
-    case 'quitGame':
+    case "quitGame":
       host.quitRequested = true;
       return;
-    case 'endGame':
+    case "endGame":
       // TypeScriptOS: Options > End Game: back to the title screen.
       if (host.runtime !== null) {
         resetGameRuntimeGlobals();
@@ -311,11 +352,11 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
       host.finale = null;
       host.pendingNextMap = null;
       host.menu.active = false;
-      host.phase = 'title';
+      host.phase = "title";
       return;
-    case 'closeMenu':
+    case "closeMenu":
       // TypeScriptOS: back to the game it paused, or the title screen.
-      if (host.phase === 'menu') host.phase = 'title';
+      if (host.phase === "menu") host.phase = "title";
       return;
     default:
       // m_menu.c M_Responder up/down: a cursor row change plays
@@ -337,7 +378,7 @@ export function feedMenuKey(host: GameHost, doomKey: number): void {
  * equivalent.  No-op outside the `game` phase or with no runtime.
  */
 export function triggerHostExit(host: GameHost, secret: boolean): void {
-  if (host.phase !== 'game' || host.runtime === null) return;
+  if (host.phase !== "game" || host.runtime === null) return;
   host.runtime.exitLevel(secret);
 }
 
@@ -357,7 +398,10 @@ function doCompleted(host: GameHost): void {
   const completion = runtime.levelComplete;
   if (completion === null) return;
 
-  const key = parseMap(runtime.session.mapName) ?? { episode: host.selectedEpisode, map: 1 };
+  const key = parseMap(runtime.session.mapName) ?? {
+    episode: host.selectedEpisode,
+    map: 1,
+  };
   const totals = runtime.levelTotals;
   const player = runtime.player;
 
@@ -389,7 +433,7 @@ function doCompleted(host: GameHost): void {
   beginIntermission(state, round, [result]);
   host.intermission = state;
   host.finale = null;
-  host.phase = 'intermission';
+  host.phase = "intermission";
 
   // The finishing runtime is retired — its R_RenderPlayerView is no
   // longer drawn (the intermission compositor owns the screen now).
@@ -420,10 +464,15 @@ function tickIntermissionPhase(host: GameHost, input: GameHostInput): void {
   if (host.audio !== null) {
     if (result.music !== null) {
       // mus_inter — the Doom 1 intermission track (D_INTER).
-      host.audio.startMusic('INTERMISSION');
+      host.audio.startMusic("INTERMISSION");
     }
     for (const sound of result.sounds) {
-      const sfx = sound === 'pistol' ? SFX_PISTOL : sound === 'barexp' ? SFX_BAREXP : SFX_SGCOCK;
+      const sfx =
+        sound === "pistol"
+          ? SFX_PISTOL
+          : sound === "barexp"
+            ? SFX_BAREXP
+            : SFX_SGCOCK;
       host.audio.startSfx(null, sfx);
     }
   }
@@ -440,10 +489,10 @@ function tickIntermissionPhase(host: GameHost, input: GameHostInput): void {
     const finale = createFinaleState();
     const start = startFinale(finale, { episode: host.selectedEpisode });
     host.finale = finale;
-    host.phase = 'finale';
+    host.phase = "finale";
     if (host.audio !== null) {
       // F_StartFinale: S_ChangeMusic(mus_victor, true).
-      host.audio.startMusic(start.music === 'mus_bunny' ? 'BUNNY' : 'VICTORY');
+      host.audio.startMusic(start.music === "mus_bunny" ? "BUNNY" : "VICTORY");
     }
     return;
   }
@@ -454,7 +503,7 @@ function tickIntermissionPhase(host: GameHost, input: GameHostInput): void {
     skill: host.lastSkill,
     audio: host.audio,
   });
-  host.phase = 'game';
+  host.phase = "game";
 }
 
 /**
@@ -468,20 +517,25 @@ function tickFinalePhase(host: GameHost, input: GameHostInput): void {
   const state = host.finale;
   if (state === null) return;
   const result = tickFinale(state, {
-    anyButtonPressed: input.use || input.forward || input.backward || input.turnLeft || input.turnRight,
-    gameMode: 'shareware',
+    anyButtonPressed:
+      input.use ||
+      input.forward ||
+      input.backward ||
+      input.turnLeft ||
+      input.turnRight,
+    gameMode: "shareware",
     mapNumber: 8,
   });
   if (host.audio !== null && result.music !== null) {
-    host.audio.startMusic(result.music === 'mus_bunny' ? 'BUNNY' : 'VICTORY');
+    host.audio.startMusic(result.music === "mus_bunny" ? "BUNNY" : "VICTORY");
   }
   if (result.worldDone) {
     // d_main.c D_StartTitle: back to the attract loop. Shareware
     // never hits this (no Doom 1 finale responder); kept for parity.
     host.finale = null;
-    host.phase = 'title';
+    host.phase = "title";
     host.menu.active = false;
-    if (host.audio !== null) host.audio.startMusic('TITLE');
+    if (host.audio !== null) host.audio.startMusic("TITLE");
   }
 }
 
@@ -494,26 +548,53 @@ function tickFinalePhase(host: GameHost, input: GameHostInput): void {
  * the `G_DoCompleted` / `G_DoWorldDone` / `F_StartFinale` transitions.
  */
 export function tickHost(host: GameHost, input: GameHostInput): void {
-  if (host.phase !== 'title' && host.phase !== 'menu' && host.menu.active) {
+  if (host.phase !== "title" && host.phase !== "menu" && host.menu.active) {
     // TypeScriptOS: the menu is up over the game, which waits.
     tickMenu(host.menu);
     return;
   }
-  if (host.phase === 'game' && host.runtime !== null) {
+  if (host.phase === "game" && host.runtime !== null) {
     const speedIndex = input.run ? 1 : 0;
-    const angleTurn = input.turnLeft && !input.turnRight ? ANGLE_TURN[speedIndex]! : input.turnRight && !input.turnLeft ? -ANGLE_TURN[speedIndex]! : 0;
-    const forwardMove = input.forward && !input.backward ? FORWARD_MOVE[speedIndex]! : input.backward && !input.forward ? -FORWARD_MOVE[speedIndex]! : 0;
-    const sideMove = input.strafeRight && !input.strafeLeft ? SIDE_MOVE[speedIndex]! : input.strafeLeft && !input.strafeRight ? -SIDE_MOVE[speedIndex]! : 0;
-    let buttons = (input.use ? BT_USE : 0) | (input.attack === true ? BT_ATTACK : 0);
-    if (input.weapon !== undefined && input.weapon >= 1 && input.weapon <= 7) buttons |= BT_CHANGE | ((input.weapon - 1) << BT_WEAPONSHIFT);
-    tickGame(host.runtime, packTicCommand(forwardMove, sideMove, angleTurn, buttons, 0, 0));
+    const angleTurn =
+      input.turnLeft && !input.turnRight
+        ? ANGLE_TURN[speedIndex]!
+        : input.turnRight && !input.turnLeft
+          ? -ANGLE_TURN[speedIndex]!
+          : 0;
+    const forwardMove =
+      input.forward && !input.backward
+        ? FORWARD_MOVE[speedIndex]!
+        : input.backward && !input.forward
+          ? -FORWARD_MOVE[speedIndex]!
+          : 0;
+    const sideMove =
+      input.strafeRight && !input.strafeLeft
+        ? SIDE_MOVE[speedIndex]!
+        : input.strafeLeft && !input.strafeRight
+          ? -SIDE_MOVE[speedIndex]!
+          : 0;
+    let buttons =
+      (input.use ? BT_USE : 0) | (input.attack === true ? BT_ATTACK : 0);
+    if (input.weapon !== undefined && input.weapon >= 1 && input.weapon <= 7)
+      buttons |= BT_CHANGE | ((input.weapon - 1) << BT_WEAPONSHIFT);
+    tickGame(
+      host.runtime,
+      packTicCommand(forwardMove, sideMove, angleTurn, buttons, 0, 0),
+    );
 
     // TypeScriptOS: G_DoReborn in single player: the level starts over.
-    if (host.runtime !== null && host.runtime.player.playerstate === PlayerState.REBORN) {
+    if (
+      host.runtime !== null &&
+      host.runtime.player.playerstate === PlayerState.REBORN
+    ) {
       const mapName = host.runtime.session.mapName;
       resetGameRuntimeGlobals();
       host.runtime = null;
-      host.runtime = createGameRuntime(host.resources, { mapName, skill: host.lastSkill, audio: host.audio });
+      host.runtime = createGameRuntime(host.resources, {
+        mapName,
+        skill: host.lastSkill,
+        audio: host.audio,
+      });
       return;
     }
 
@@ -526,12 +607,12 @@ export function tickHost(host: GameHost, input: GameHostInput): void {
     return;
   }
 
-  if (host.phase === 'intermission') {
+  if (host.phase === "intermission") {
     tickIntermissionPhase(host, input);
     return;
   }
 
-  if (host.phase === 'finale') {
+  if (host.phase === "finale") {
     tickFinalePhase(host, input);
     return;
   }
@@ -547,14 +628,17 @@ export function tickHost(host: GameHost, input: GameHostInput): void {
  * return `null` (the shell composites those from the WAD patches).
  */
 export function renderHost(host: GameHost): Uint8Array | null {
-  if (host.phase === 'game' && host.runtime !== null) {
+  if (host.phase === "game" && host.runtime !== null) {
     return renderGame(host.runtime);
   }
-  if (host.phase === 'intermission' && host.intermission !== null) {
-    host.frontEnd.composeIntermission(host.intermission, host.frontEndFramebuffer);
+  if (host.phase === "intermission" && host.intermission !== null) {
+    host.frontEnd.composeIntermission(
+      host.intermission,
+      host.frontEndFramebuffer,
+    );
     return host.frontEndFramebuffer;
   }
-  if (host.phase === 'finale' && host.finale !== null) {
+  if (host.phase === "finale" && host.finale !== null) {
     host.frontEnd.composeFinale(host.finale, host.frontEndFramebuffer);
     return host.frontEndFramebuffer;
   }

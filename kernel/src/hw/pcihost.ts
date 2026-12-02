@@ -10,9 +10,22 @@
 // A controller that needs bringing up first (link training, its own config
 // access: Broadcom's on the Raspberry Pi 5) is a driver like this one that
 // builds its own PciHost and calls addPciHost once it's ready.
-import { type Device, type Driver, type DriverInstance, registerDriver } from "./device";
+import {
+  type Device,
+  type Driver,
+  type DriverInstance,
+  registerDriver,
+} from "./device";
 import { addPciHost } from "./enumerate";
-import { type FdtNode, addressCells, fdt, fdtInterruptMap, fdtRegs, fdtTranslate, sizeCells } from "./fdt";
+import {
+  type FdtNode,
+  addressCells,
+  fdt,
+  fdtInterruptMap,
+  fdtRegs,
+  fdtTranslate,
+  sizeCells,
+} from "./fdt";
 import { gicV2mFrame } from "./gicv2m";
 import { hex } from "./io";
 import type { MsiController } from "./msi";
@@ -36,7 +49,13 @@ export function pciWindows(n: FdtNode): PciWindow[] {
     for (let k = 0; k < sc; k++) size = size * TWO_32 + r[i + 3 + pac + k];
     const cpuBase = n.parent === null ? parent : fdtTranslate(n.parent, parent);
     if (cpuBase === null || size === 0 || space === 0) continue;
-    out.push({ kind: space === 1 ? "io" : space === 2 ? "mem32" : "mem64", prefetchable: ((r[i] >>> 30) & 1) === 1, cpuBase, pciBase, size });
+    out.push({
+      kind: space === 1 ? "io" : space === 2 ? "mem32" : "mem64",
+      prefetchable: ((r[i] >>> 30) & 1) === 1,
+      cpuBase,
+      pciBase,
+      size,
+    });
   }
   return out;
 }
@@ -58,18 +77,40 @@ const ecamDriver: Driver = {
     const n = dev.fdt;
     const t = fdt();
     const reg = n === null ? undefined : fdtRegs(n)[0];
-    if (n === null || t === null || reg === undefined || reg.kind !== "mem") return null;
+    if (n === null || t === null || reg === undefined || reg.kind !== "mem")
+      return null;
     const range = n.cells("bus-range");
     const busStart = range.length >= 2 ? range[0] : 0;
-    const busEnd = Math.min(range.length >= 2 ? range[1] : 255, busStart + Math.floor(reg.size / 1048576) - 1);
-    const probeOnly = t.root.child("chosen")?.has("linux,pci-probe-only") ?? false;
+    const busEnd = Math.min(
+      range.length >= 2 ? range[1] : 255,
+      busStart + Math.floor(reg.size / 1048576) - 1,
+    );
+    const probeOnly =
+      t.root.child("chosen")?.has("linux,pci-probe-only") ?? false;
     const windows = probeOnly ? [] : pciWindows(n);
     const msi = msiController(n);
-    const host = new EcamHost(`${n.name}`, reg.base - busStart * 1048576, n.u32("linux,pci-domain") ?? 0, busStart, busEnd, windows, msi,
-      (device, pin) => fdtInterruptMap(t, n, [(busStart << 16) | (device << 11), 0, 0], [pin + 1]));
+    const host = new EcamHost(
+      `${n.name}`,
+      reg.base - busStart * 1048576,
+      n.u32("linux,pci-domain") ?? 0,
+      busStart,
+      busEnd,
+      windows,
+      msi,
+      (device, pin) =>
+        fdtInterruptMap(
+          t,
+          n,
+          [(busStart << 16) | (device << 11), 0, 0],
+          [pin + 1],
+        ),
+    );
     const count = addPciHost(host, dev);
     const ecam = `ECAM ${hex(reg.base)}, buses ${busStart}-${busEnd}`;
-    return { status: () => `${count} functions, ${ecam}${probeOnly ? ", probe only" : ""}, MSI ${msi === null ? "none (INTx)" : msi.name}` };
+    return {
+      status: () =>
+        `${count} functions, ${ecam}${probeOnly ? ", probe only" : ""}, MSI ${msi === null ? "none (INTx)" : msi.name}`,
+    };
   },
 };
 

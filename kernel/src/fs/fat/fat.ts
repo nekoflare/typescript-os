@@ -25,7 +25,15 @@ import { FsError, fail } from "@/fs/errors";
 import { PAGE } from "@/fs/frames";
 import type { Frames } from "@/fs/frames";
 import { toBytes, toText } from "@/fs/names";
-import { Directory, FileSystem, S_IFDIR, S_IFREG, Wait, now, settle } from "@/fs/vnode";
+import {
+  Directory,
+  FileSystem,
+  S_IFDIR,
+  S_IFREG,
+  Wait,
+  now,
+  settle,
+} from "@/fs/vnode";
 import type { Credentials, Entry as VEntry, New, Vnode } from "@/fs/vnode";
 import {
   ATTR_ARCHIVE,
@@ -108,7 +116,13 @@ function all(steps: (() => void)[]): void {
 // ------------------------------------------------------------ mounting
 
 /** What's read before a volume can be had. */
-type Loaded = { g: Geometry; boot: Uint8Array; fat: Uint8Array; fsInfo: Uint8Array | null; root: Uint8Array };
+type Loaded = {
+  g: Geometry;
+  boot: Uint8Array;
+  fat: Uint8Array;
+  fsInfo: Uint8Array | null;
+  root: Uint8Array;
+};
 
 /** Volumes being read, by their devices (which disks.ts keeps one of for each disk). */
 type Loading = { ready: Promise<void>; done?: Loaded; failed?: unknown };
@@ -118,12 +132,24 @@ async function load(dev: BlockDevice): Promise<Loaded> {
   const bs = dev.blockSize;
   const boot = await dev.read(0, Math.ceil(512 / bs));
   const g = parseBoot(boot, dev.blocks * bs);
-  if (typeof g === "string") throw new FsError("EINVAL", `not a FAT volume: ${g}`);
-  if (boot[510] !== 0x55 || boot[511] !== 0xaa) throw new FsError("EINVAL", "not a FAT volume: no boot signature");
-  if (g.bytesPerSector % bs !== 0) throw new FsError("EINVAL", `${g.bytesPerSector}-byte sectors on a disk of ${bs}`);
-  if (g.clusters > MAX_CLUSTERS) throw new FsError("EINVAL", `${g.clusters} clusters: more than the FAT kept in memory may have`);
+  if (typeof g === "string")
+    throw new FsError("EINVAL", `not a FAT volume: ${g}`);
+  if (boot[510] !== 0x55 || boot[511] !== 0xaa)
+    throw new FsError("EINVAL", "not a FAT volume: no boot signature");
+  if (g.bytesPerSector % bs !== 0)
+    throw new FsError(
+      "EINVAL",
+      `${g.bytesPerSector}-byte sectors on a disk of ${bs}`,
+    );
+  if (g.clusters > MAX_CLUSTERS)
+    throw new FsError(
+      "EINVAL",
+      `${g.clusters} clusters: more than the FAT kept in memory may have`,
+    );
   // (In whole sectors: they're written whole.)
-  const used = Math.ceil(Math.ceil(((g.clusters + 2) * g.kind) / 8) / g.bytesPerSector) * g.bytesPerSector;
+  const used =
+    Math.ceil(Math.ceil(((g.clusters + 2) * g.kind) / 8) / g.bytesPerSector) *
+    g.bytesPerSector;
   const fat = new Uint8Array(Math.min(g.fatBytes, used));
   const from = (g.fatStart + g.activeFat * g.fatBytes) / bs;
   for (let at = 0; at < fat.length; at += READ_STEP) {
@@ -132,17 +158,27 @@ async function load(dev: BlockDevice): Promise<Loaded> {
   }
   let fsInfo: Uint8Array | null = null;
   if (g.fsInfoSector !== 0) {
-    const info = await dev.read((g.fsInfoSector * g.bytesPerSector) / bs, g.bytesPerSector / bs);
-    if (u32(info, 0) === FSINFO_LEAD && u32(info, 484) === FSINFO_SIG) fsInfo = info;
+    const info = await dev.read(
+      (g.fsInfoSector * g.bytesPerSector) / bs,
+      g.bytesPerSector / bs,
+    );
+    if (u32(info, 0) === FSINFO_LEAD && u32(info, 484) === FSINFO_SIG)
+      fsInfo = info;
   }
   // The root directory too, which is wanted first.
   const pieces: [number, number][] = [];
-  if (g.kind !== 32) pieces.push([g.rootStart, Math.ceil(g.rootBytes / bs) * bs]);
+  if (g.kind !== 32)
+    pieces.push([g.rootStart, Math.ceil(g.rootBytes / bs) * bs]);
   else
-    for (let c = g.rootCluster, n = 0; c >= 2 && c < g.clusters + 2 && n < MAX_DIR / g.clusterSize; n++) {
+    for (
+      let c = g.rootCluster, n = 0;
+      c >= 2 && c < g.clusters + 2 && n < MAX_DIR / g.clusterSize;
+      n++
+    ) {
       const pos = g.dataStart + (c - 2) * g.clusterSize;
       const last = pieces[pieces.length - 1];
-      if (last !== undefined && last[0] + last[1] === pos) last[1] += g.clusterSize;
+      if (last !== undefined && last[0] + last[1] === pos)
+        last[1] += g.clusterSize;
       else pieces.push([pos, g.clusterSize]);
       c = u32(fat, 4 * c) & 0x0fffffff;
     }
@@ -152,10 +188,20 @@ async function load(dev: BlockDevice): Promise<Loaded> {
     root.set((await dev.read(pos / bs, n / bs)).subarray(0, n), at);
     at += n;
   }
-  return { g, boot: boot.slice(0, bs * Math.ceil(512 / bs)), fat, fsInfo, root };
+  return {
+    g,
+    boot: boot.slice(0, bs * Math.ceil(512 / bs)),
+    fat,
+    fsInfo,
+    root,
+  };
 }
 
-function mount(dev: BlockDevice | null, options: Options, frames: Frames): FatFs {
+function mount(
+  dev: BlockDevice | null,
+  options: Options,
+  frames: Frames,
+): FatFs {
   if (dev === null) fail("ENODEV");
   const l = loading.get(dev);
   if (l === undefined) {
@@ -233,7 +279,12 @@ export class FatFs extends FileSystem {
     this.dmask = o.dmask;
     const g = l.g;
     for (let c = 2; c < g.clusters + 2; c++) if (this.get(c) === 0) this.free++;
-    const clean = g.kind === 16 ? this.get(1) & 0x8000 : g.kind === 32 ? this.get(1) & 0x08000000 : 1;
+    const clean =
+      g.kind === 16
+        ? this.get(1) & 0x8000
+        : g.kind === 32
+          ? this.get(1) & 0x08000000
+          : 1;
     const state = g.stateByte >= 0 ? this.boot[g.stateByte] & 1 : 0;
     this.wasDirty = !clean || state !== 0;
     if (this.fsInfo !== null) {
@@ -242,7 +293,15 @@ export class FatFs extends FileSystem {
       // (Its count is worked out anew: written back if it was wrong.)
       this.fsInfoStale = u32(this.fsInfo, 488) !== this.free;
     }
-    this.root = new FatDir(this, null, -1, -1, ATTR_DIR, g.kind === 32 ? g.rootCluster : 0, 0);
+    this.root = new FatDir(
+      this,
+      null,
+      -1,
+      -1,
+      ATTR_DIR,
+      g.kind === 32 ? g.rootCluster : 0,
+      0,
+    );
     this.root.has(l.root);
   }
 
@@ -253,7 +312,14 @@ export class FatFs extends FileSystem {
     return { total, free, available: free, files: 0, filesFree: 0 };
   }
   override get unsynced(): boolean {
-    return super.unsynced || this.dirtyEntries.size > 0 || this.dirtyFat.size > 0 || this.unzeroed.size > 0 || this.fsInfoStale || this.cache.dirty;
+    return (
+      super.unsynced ||
+      this.dirtyEntries.size > 0 ||
+      this.dirtyFat.size > 0 ||
+      this.unzeroed.size > 0 ||
+      this.fsInfoStale ||
+      this.cache.dirty
+    );
   }
 
   // ---- bytes, by where they are on the volume
@@ -265,7 +331,7 @@ export class FatFs extends FileSystem {
     this.cache.need(first, Math.ceil((pos + length) / this.bs) - first);
   }
   read(pos: number, out: Uint8Array): void {
-    for (let i = 0; i < out.length; ) {
+    for (let i = 0; i < out.length;) {
       const b = Math.floor((pos + i) / this.bs);
       const off = (pos + i) % this.bs;
       const k = Math.min(this.bs - off, out.length - i);
@@ -284,7 +350,7 @@ export class FatFs extends FileSystem {
   /** Writes bytes anywhere; the blocks where they don't cover all must be there (need()). */
   write(pos: number, data: Uint8Array): void {
     this.wrote = true;
-    for (let i = 0; i < data.length; ) {
+    for (let i = 0; i < data.length;) {
       const b = Math.floor((pos + i) / this.bs);
       const off = (pos + i) % this.bs;
       const k = Math.min(this.bs - off, data.length - i);
@@ -298,7 +364,8 @@ export class FatFs extends FileSystem {
   }
   /** Blocks aren't a directory's any more. */
   forget(pos: number, length: number): void {
-    for (let b = pos / this.bs; b < (pos + length) / this.bs; b++) this.cache.forget(b);
+    for (let b = pos / this.bs; b < (pos + length) / this.bs; b++)
+      this.cache.forget(b);
   }
   /** Cluster c's first byte. */
   clusterPos(c: number): number {
@@ -307,7 +374,11 @@ export class FatFs extends FileSystem {
   /** Fills clusters with zeros (a directory's new ones). */
   zero(runs: Run[]): void {
     const cs = this.g.clusterSize;
-    for (const r of runs) this.writeBlocks(this.clusterPos(r.cluster), new Uint8Array(r.count * cs));
+    for (const r of runs)
+      this.writeBlocks(
+        this.clusterPos(r.cluster),
+        new Uint8Array(r.count * cs),
+      );
   }
 
   // ---- the FAT
@@ -355,10 +426,17 @@ export class FatFs extends FileSystem {
   }
   /** The end-of-chain mark. */
   private get eoc(): number {
-    return this.g.kind === 12 ? 0xfff : this.g.kind === 16 ? 0xffff : 0x0fffffff;
+    return this.g.kind === 12
+      ? 0xfff
+      : this.g.kind === 16
+        ? 0xffff
+        : 0x0fffffff;
   }
   private isEnd(v: number): boolean {
-    return v >= (this.g.kind === 12 ? 0xff8 : this.g.kind === 16 ? 0xfff8 : 0x0ffffff8);
+    return (
+      v >=
+      (this.g.kind === 12 ? 0xff8 : this.g.kind === 16 ? 0xfff8 : 0x0ffffff8)
+    );
   }
   private valid(c: number): boolean {
     return c >= 2 && c < this.g.clusters + 2;
@@ -368,13 +446,15 @@ export class FatFs extends FileSystem {
     const runs: Run[] = [];
     if (first === 0) return runs;
     for (let c = first, n = 0; ; n++) {
-      if (!this.valid(c) || n > this.g.clusters) throw new FsError("EIO", `a broken cluster chain (from ${first})`);
+      if (!this.valid(c) || n > this.g.clusters)
+        throw new FsError("EIO", `a broken cluster chain (from ${first})`);
       const last = runs[runs.length - 1];
       if (last !== undefined && last.cluster + last.count === c) last.count++;
       else runs.push({ cluster: c, count: 1 });
       const next = this.get(c);
       if (this.isEnd(next)) return runs;
-      if (next === 0) throw new FsError("EIO", `a broken cluster chain (from ${first})`);
+      if (next === 0)
+        throw new FsError("EIO", `a broken cluster chain (from ${first})`);
       c = next;
     }
   }
@@ -434,7 +514,9 @@ export class FatFs extends FileSystem {
       this.set(1, inUse ? v & ~bit : v | bit);
     }
     if (g.stateByte >= 0) {
-      this.boot[g.stateByte] = inUse ? this.boot[g.stateByte] | 1 : this.boot[g.stateByte] & ~1;
+      this.boot[g.stateByte] = inUse
+        ? this.boot[g.stateByte] | 1
+        : this.boot[g.stateByte] & ~1;
       this.writeBlocks(0, this.boot);
     }
     this.marked = inUse;
@@ -449,7 +531,11 @@ export class FatFs extends FileSystem {
     const bps = g.bytesPerSector;
     const copies = g.mirrored ? [...Array(g.fats).keys()] : [g.activeFat];
     for (const k of [...this.dirtyFat].sort((a, b) => a - b))
-      for (const copy of copies) this.writeBlocks(g.fatStart + copy * g.fatBytes + k * bps, this.fat.subarray(k * bps, (k + 1) * bps));
+      for (const copy of copies)
+        this.writeBlocks(
+          g.fatStart + copy * g.fatBytes + k * bps,
+          this.fat.subarray(k * bps, (k + 1) * bps),
+        );
     this.dirtyFat.clear();
     if (this.fsInfoStale && this.fsInfo !== null) {
       put32(this.fsInfo, 488, this.free);
@@ -461,7 +547,12 @@ export class FatFs extends FileSystem {
   protected override async flush(): Promise<void> {
     if (this.unwritable) return;
     for (const f of [...this.unzeroed]) await f.writeBack();
-    if (this.wrote || this.dirtyEntries.size > 0 || this.dirtyFat.size > 0 || this.fsInfoStale) {
+    if (
+      this.wrote ||
+      this.dirtyEntries.size > 0 ||
+      this.dirtyFat.size > 0 ||
+      this.fsInfoStale
+    ) {
       if (!this.marked) this.mark(true);
       await settle(() => this.gather());
       this.wrote = false;
@@ -538,7 +629,11 @@ export class FatDir extends Directory implements Home {
     return this.home === null && this.fat.g.kind !== 32;
   }
   override get size(): number {
-    return this.fixed ? this.fat.g.rootBytes : (this.bytes?.length ?? this.chain().reduce((n, r) => n + r.count, 0) * this.fat.g.clusterSize);
+    return this.fixed
+      ? this.fat.g.rootBytes
+      : (this.bytes?.length ??
+          this.chain().reduce((n, r) => n + r.count, 0) *
+            this.fat.g.clusterSize);
   }
   override get blocks(): number {
     return Math.ceil(this.size / 512);
@@ -549,7 +644,8 @@ export class FatDir extends Directory implements Home {
   /** Where its bytes are on the volume: [position, length] for each run. */
   private pieces(): [number, number][] {
     const v = this.fat;
-    if (this.fixed) return [[v.g.rootStart, Math.ceil(v.g.rootBytes / v.bs) * v.bs]];
+    if (this.fixed)
+      return [[v.g.rootStart, Math.ceil(v.g.rootBytes / v.bs) * v.bs]];
     const cs = v.g.clusterSize;
     const out: [number, number][] = [];
     let left = MAX_DIR;
@@ -563,13 +659,20 @@ export class FatDir extends Directory implements Home {
   }
   /** Its bytes are these (read, or made). */
   has(bytes: Uint8Array): void {
-    if (bytes.length === this.pieces().reduce((t, [, n]) => t + n, 0)) this.bytes = bytes;
+    if (bytes.length === this.pieces().reduce((t, [, n]) => t + n, 0))
+      this.bytes = bytes;
   }
   /** Its bytes, all of its clusters (read once). */
   raw(): Uint8Array {
     if (this.bytes === null) {
       const pieces = this.pieces();
-      all(pieces.map(([pos, n]) => () => this.fat.need(pos, n)));
+      all(
+        pieces.map(
+          ([pos, n]) =>
+            () =>
+              this.fat.need(pos, n),
+        ),
+      );
       const raw = new Uint8Array(pieces.reduce((s, [, n]) => s + n, 0));
       let at = 0;
       for (const [pos, n] of pieces) {
@@ -582,10 +685,14 @@ export class FatDir extends Directory implements Home {
   }
   /** How many slots it has: those of FAT12/16's root are counted. */
   private get slots(): number {
-    return this.fixed ? this.fat.g.rootBytes / ENTRY : this.raw().length / ENTRY;
+    return this.fixed
+      ? this.fat.g.rootBytes / ENTRY
+      : this.raw().length / ENTRY;
   }
   private list_(): Entry[] {
-    return (this.entries ??= parseDir(this.raw().subarray(0, this.slots * ENTRY)));
+    return (this.entries ??= parseDir(
+      this.raw().subarray(0, this.slots * ENTRY),
+    ));
   }
   /** Writes the blocks that hold slots `slot` to `slot + count` from its bytes. */
   writeSlots(slot: number, count: number): void {
@@ -608,7 +715,9 @@ export class FatDir extends Directory implements Home {
   /** The entry for a name (or that 8.3 name), case not mattering. */
   private entry(text: string): Entry | undefined {
     const f = fold(text);
-    return this.list_().find((e) => fold(e.name) === f || shortText(e.short) === f);
+    return this.list_().find(
+      (e) => fold(e.name) === f || shortText(e.short) === f,
+    );
   }
   /** The vnode of entry `e`: the one there is, or a new one. */
   private nodeFor(e: Entry): FatDir | FatFile {
@@ -619,8 +728,26 @@ export class FatDir extends Directory implements Home {
       const mtime = fromFat(u16(raw, at + 24), u16(raw, at + 22));
       n =
         e.attr & ATTR_DIR
-          ? new FatDir(this.fat, this, e.slot, e.first, e.attr, e.cluster, mtime)
-          : new FatFile(this.fat, this, e.slot, e.first, e.attr, e.cluster, e.size, mtime, fromFat(u16(raw, at + 18), 0));
+          ? new FatDir(
+              this.fat,
+              this,
+              e.slot,
+              e.first,
+              e.attr,
+              e.cluster,
+              mtime,
+            )
+          : new FatFile(
+              this.fat,
+              this,
+              e.slot,
+              e.first,
+              e.attr,
+              e.cluster,
+              e.size,
+              mtime,
+              fromFat(u16(raw, at + 18), 0),
+            );
       this.children.set(e.slot, n);
     }
     return n;
@@ -631,7 +758,10 @@ export class FatDir extends Directory implements Home {
     return e === undefined ? undefined : this.nodeFor(e);
   }
   list(): VEntry[] {
-    return this.list_().map((e) => ({ name: toBytes(e.name), node: this.nodeFor(e) }));
+    return this.list_().map((e) => ({
+      name: toBytes(e.name),
+      node: this.nodeFor(e),
+    }));
   }
   isEmpty(): boolean {
     return this.list_().length === 0;
@@ -644,9 +774,14 @@ export class FatDir extends Directory implements Home {
     return n;
   }
   /** The 8.3 name for `name` here, and whether a long name is needed too (`except`: an entry that doesn't count, being renamed). */
-  private shortFor(name: string, except: number, also = -1): { short: string; nt: number; lfn: boolean } {
+  private shortFor(
+    name: string,
+    except: number,
+    also = -1,
+  ): { short: string; nt: number; lfn: boolean } {
     const list = this.list_();
-    const taken = (s: string): boolean => list.some((e) => e.slot !== except && e.slot !== also && e.short === s);
+    const taken = (s: string): boolean =>
+      list.some((e) => e.slot !== except && e.slot !== also && e.short === s);
     const exact = exact83(name);
     if (exact !== null && !taken(exact.short)) return { ...exact, lfn: false };
     return { short: makeShort(name, taken), nt: 0, lfn: true };
@@ -660,7 +795,8 @@ export class FatDir extends Directory implements Home {
     for (let i = 0; i < slots; i++) {
       const b0 = raw[i * ENTRY];
       if (b0 === 0 && end === slots) end = i;
-      if (b0 === 0 || b0 === DELETED || i >= end || (i >= from && i <= to)) run++;
+      if (b0 === 0 || b0 === DELETED || i >= end || (i >= from && i <= to))
+        run++;
       else run = 0;
       if (run === count) return i - count + 1;
     }
@@ -721,7 +857,11 @@ export class FatDir extends Directory implements Home {
     this.saveAttributes();
   }
   /** Puts a name's slots in: its 8.3 entry's slot, and its first. */
-  private put(name: string, entry: Uint8Array, except: number): { slot: number; first: number } {
+  private put(
+    name: string,
+    entry: Uint8Array,
+    except: number,
+  ): { slot: number; first: number } {
     const s = this.shortFor(name, except);
     const slots = nameSlots(name, s.short, s.nt, s.lfn, entry);
     const count = slots.length / ENTRY;
@@ -749,7 +889,10 @@ export class FatDir extends Directory implements Home {
       cluster = run.cluster;
       first = new Uint8Array(v.g.clusterSize);
       first.set(newEntry(ATTR_DIR, cluster, t), 0);
-      first.set(newEntry(ATTR_DIR, this.home === null ? 0 : this.cluster, t), ENTRY);
+      first.set(
+        newEntry(ATTR_DIR, this.home === null ? 0 : this.cluster, t),
+        ENTRY,
+      );
       first.fill(0x20, 0, 11);
       first.fill(0x20, ENTRY, ENTRY + 11);
       first[0] = first[ENTRY] = first[ENTRY + 1] = 0x2e;
@@ -762,7 +905,9 @@ export class FatDir extends Directory implements Home {
       if (cluster !== 0) v.freeChain(cluster);
       throw e;
     }
-    const node = dir ? new FatDir(v, this, at.slot, at.first, attr, cluster, t) : new FatFile(v, this, at.slot, at.first, attr, 0, 0, t, t);
+    const node = dir
+      ? new FatDir(v, this, at.slot, at.first, attr, cluster, t)
+      : new FatFile(v, this, at.slot, at.first, attr, 0, 0, t, t);
     if (node instanceof FatDir) node.has(first!);
     this.children.set(at.slot, node);
     this.touch();
@@ -781,18 +926,32 @@ export class FatDir extends Directory implements Home {
     n.ctime = now();
     this.touch();
   }
-  move(_name: string, node: Vnode, to: Directory, toName: string, old: Vnode | undefined): void {
+  move(
+    _name: string,
+    node: Vnode,
+    to: Directory,
+    toName: string,
+    old: Vnode | undefined,
+  ): void {
     const n = node as FatDir | FatFile;
     const dst = to as FatDir;
     const name = FatDir.named(toName);
     // All that's read first.
-    all([() => this.raw(), () => dst.raw(), () => (n instanceof FatDir ? n.raw() : undefined)]);
+    all([
+      () => this.raw(),
+      () => dst.raw(),
+      () => (n instanceof FatDir ? n.raw() : undefined),
+    ]);
     if (old !== undefined) {
       // Room for the new name is made before the old file goes (it may need more slots than
       // the old one had, in a directory that's full): ENOSPC leaves both.
       const o = old as FatDir | FatFile;
       const s = dst.shortFor(name, dst === this ? n.slot : -1, o.slot);
-      dst.makeRoom(s.lfn ? Math.ceil(name.length / 13) + 1 : 1, o.first, o.slot);
+      dst.makeRoom(
+        s.lfn ? Math.ceil(name.length / 13) + 1 : 1,
+        o.first,
+        o.slot,
+      );
       dst.unlink(toName, old);
     }
     // The new entry first, then the old one goes: a crash leaves two names, not none.
@@ -886,7 +1045,9 @@ export class FatFile extends BlockFile implements Home {
   }
   private clusterCount(): number {
     const runs = this.chain();
-    return runs.length > 0 ? this.starts[runs.length - 1] + runs[runs.length - 1].count : 0;
+    return runs.length > 0
+      ? this.starts[runs.length - 1] + runs[runs.length - 1].count
+      : 0;
   }
   /** The run holding cluster `idx` of the file. */
   private runAt(idx: number): number {
@@ -905,14 +1066,18 @@ export class FatFile extends BlockFile implements Home {
     const cs = v.g.clusterSize;
     const runs = this.chain();
     const out: [number, number][] = [];
-    for (let done = 0; done < length; ) {
+    for (let done = 0; done < length;) {
       const at = pos + done;
       const idx = Math.floor(at / cs);
-      if (runs.length === 0 || idx >= this.clusterCount()) throw new FsError("EIO", "past the file's clusters");
+      if (runs.length === 0 || idx >= this.clusterCount())
+        throw new FsError("EIO", "past the file's clusters");
       const r = this.runAt(idx);
       const end = (this.starts[r] + runs[r].count) * cs;
       const n = Math.min(length - done, end - at);
-      out.push([v.clusterPos(runs[r].cluster + idx - this.starts[r]) + (at - idx * cs), n]);
+      out.push([
+        v.clusterPos(runs[r].cluster + idx - this.starts[r]) + (at - idx * cs),
+        n,
+      ]);
       done += n;
     }
     return out;
@@ -921,13 +1086,17 @@ export class FatFile extends BlockFile implements Home {
     const have = this.clusterCount();
     if (count <= have) return;
     const runs = this.chain();
-    const last = runs.length > 0 ? runs[runs.length - 1].cluster + runs[runs.length - 1].count - 1 : 0;
+    const last =
+      runs.length > 0
+        ? runs[runs.length - 1].cluster + runs[runs.length - 1].count - 1
+        : 0;
     const added = this.fat.allocate(count - have, last);
     if (this.cluster === 0) this.cluster = added[0].cluster;
     let n = have;
     for (const r of added) {
       const tail = runs[runs.length - 1];
-      if (tail !== undefined && tail.cluster + tail.count === r.cluster) tail.count += r.count;
+      if (tail !== undefined && tail.cluster + tail.count === r.cluster)
+        tail.count += r.count;
       else {
         runs.push({ ...r });
         this.starts.push(n);
@@ -960,7 +1129,11 @@ export class FatFile extends BlockFile implements Home {
   protected allocate(_first: number, _count: number, size: number): void {
     if (size > MAX_SIZE) fail("EFBIG");
     // (resize() takes the clusters.)
-    if (Math.ceil(size / this.fat.g.clusterSize) - this.clusterCount() > this.fat.free) fail("ENOSPC");
+    if (
+      Math.ceil(size / this.fat.g.clusterSize) - this.clusterCount() >
+      this.fat.free
+    )
+      fail("ENOSPC");
   }
   protected resize(length: number): void {
     if (length > MAX_SIZE) fail("EFBIG");
@@ -991,7 +1164,9 @@ export class FatFile extends BlockFile implements Home {
         const block = await device.read(at / bs, 1);
         block.fill(0, head);
         await device.write(at / bs, block);
-      } else for (const [at, k] of this.pieces(from, Math.ceil(n / bs) * bs)) await device.write(at / bs, new Uint8Array(k));
+      } else
+        for (const [at, k] of this.pieces(from, Math.ceil(n / bs) * bs))
+          await device.write(at / bs, new Uint8Array(k));
       this.valid = Math.max(this.valid, Math.min(from + n, this.length));
     }
     if (this.valid >= this.length) this.fat.unzeroed.delete(this);
@@ -1030,14 +1205,23 @@ registerDriver({
   ownerless: true,
   mount,
   identify: (head, bytes) => {
-    const g = head[510] === 0x55 && head[511] === 0xaa ? parseBoot(head, bytes) : "";
+    const g =
+      head[510] === 0x55 && head[511] === 0xaa ? parseBoot(head, bytes) : "";
     if (typeof g === "string") return null;
     // The extended boot record: an ID and a label.
     const at = g.kind === 32 ? 66 : 38;
     if (head[at] !== 0x29) return { label: "", uuid: "" };
-    const id = u32(head, at + 1).toString(16).toUpperCase().padStart(8, "0");
-    const label = String.fromCharCode(...head.subarray(at + 5, at + 16)).trimEnd();
-    return { label: label === "NO NAME" ? "" : label, uuid: `${id.slice(0, 4)}-${id.slice(4)}` };
+    const id = u32(head, at + 1)
+      .toString(16)
+      .toUpperCase()
+      .padStart(8, "0");
+    const label = String.fromCharCode(
+      ...head.subarray(at + 5, at + 16),
+    ).trimEnd();
+    return {
+      label: label === "NO NAME" ? "" : label,
+      uuid: `${id.slice(0, 4)}-${id.slice(4)}`,
+    };
   },
 });
 registerDriver({ name: "fat", ownerless: true, mount });

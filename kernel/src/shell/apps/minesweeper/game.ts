@@ -18,7 +18,11 @@ export const LEVELS: Record<Exclude<Level, "custom">, Field> = {
 export function customField(rows: number, cols: number, mines: number): Field {
   const r = Math.max(9, Math.min(24, rows | 0));
   const c = Math.max(9, Math.min(30, cols | 0));
-  return { rows: r, cols: c, mines: Math.max(10, Math.min((r - 1) * (c - 1), mines | 0)) };
+  return {
+    rows: r,
+    cols: c,
+    mines: Math.max(10, Math.min((r - 1) * (c - 1), mines | 0)),
+  };
 }
 
 export const NONE = 0;
@@ -54,7 +58,8 @@ export function neighbors(g: Game, i: number): number[] {
     for (let dc = -1; dc <= 1; dc++) {
       const rr = r + dr;
       const cc = c + dc;
-      if ((dr || dc) && rr >= 0 && rr < g.rows && cc >= 0 && cc < g.cols) out.push(rr * g.cols + cc);
+      if ((dr || dc) && rr >= 0 && rr < g.rows && cc >= 0 && cc < g.cols)
+        out.push(rr * g.cols + cc);
     }
   return out;
 }
@@ -83,7 +88,7 @@ export function newGame(f: Field): Game {
     opened: 0,
     boom: -1,
   };
-  for (let laid = 0; laid < f.mines; ) {
+  for (let laid = 0; laid < f.mines;) {
     const i = Math.floor(Math.random() * n);
     if (!g.mine[i]) {
       g.mine[i] = 1;
@@ -94,7 +99,8 @@ export function newGame(f: Field): Game {
   return g;
 }
 
-export const over = (g: Game): boolean => g.status === "won" || g.status === "lost";
+export const over = (g: Game): boolean =>
+  g.status === "won" || g.status === "lost";
 
 /** Opens a square and floods out from empty ones; a mine loses the game. */
 function reveal(g: Game, i: number): void {
@@ -110,7 +116,8 @@ function reveal(g: Game, i: number): void {
     g.open[j] = 1;
     g.mark[j] = NONE;
     g.opened++;
-    if (g.near[j] === 0) for (const k of neighbors(g, j)) if (!g.open[k]) todo.push(k);
+    if (g.near[j] === 0)
+      for (const k of neighbors(g, j)) if (!g.open[k]) todo.push(k);
   }
 }
 

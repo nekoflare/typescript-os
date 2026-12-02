@@ -73,7 +73,13 @@ export interface PciConfig {
 }
 
 /** A range of CPU address space a host forwards to PCI: `size` bytes at cpuBase are PCI's pciBase onwards. */
-export type PciWindow = { kind: "io" | "mem32" | "mem64"; prefetchable: boolean; cpuBase: number; pciBase: number; size: number };
+export type PciWindow = {
+  kind: "io" | "mem32" | "mem64";
+  prefetchable: boolean;
+  cpuBase: number;
+  pciBase: number;
+  size: number;
+};
 
 /** A host bridge: a PCI segment (domain) and how to reach what's behind it. */
 export interface PciHost {
@@ -93,7 +99,6 @@ export interface PciHost {
   /** What message-signalled interrupts go to; null: none (drivers use INTx). Absent: the CPU's own (x86's LAPIC). */
   readonly msi?: MsiController | null;
 }
-
 
 const VENDORS: Record<number, string> = {
   0x8086: "Intel",
@@ -193,10 +198,17 @@ export function vendorName(id: number): string {
   return VENDORS[id] ?? `vendor ${hex4(id)}`;
 }
 export function deviceName(f: PciFunction): string {
-  return DEVICES[`${hex4(f.vendorId)}:${hex4(f.deviceId)}`] ?? `device ${hex4(f.deviceId)}`;
+  return (
+    DEVICES[`${hex4(f.vendorId)}:${hex4(f.deviceId)}`] ??
+    `device ${hex4(f.deviceId)}`
+  );
 }
 export function className(f: PciFunction): string {
-  return SUBCLASSES[`${hex2(f.classCode)}:${hex2(f.subclass)}`] ?? CLASSES[f.classCode] ?? `class ${hex2(f.classCode)}`;
+  return (
+    SUBCLASSES[`${hex2(f.classCode)}:${hex2(f.subclass)}`] ??
+    CLASSES[f.classCode] ??
+    `class ${hex2(f.classCode)}`
+  );
 }
 /** 0000:00:1f.2 */
 export function address(f: PciFunction): string {
@@ -221,7 +233,11 @@ export class EcamHost implements PciHost {
   intx?: (device: number, pin: number) => Irq;
   config(bus: number, device: number, fn: number): PciConfig | null {
     if (bus < this.busStart || bus > this.busEnd) return null;
-    const cfg = new Phys(this.base + bus * 1048576 + device * 32768 + fn * 4096, 4096, true);
+    const cfg = new Phys(
+      this.base + bus * 1048576 + device * 32768 + fn * 4096,
+      4096,
+      true,
+    );
     return cfg.u16(0) === 0xffff ? null : cfg;
   }
 }
@@ -245,7 +261,15 @@ function readBars(cfg: PciConfig, count: number): Bar[] {
     const raw = cfg.u32(off);
     if (bit(raw, 0)) {
       const probe = sizeBar(cfg, off, 0xfffffffc) & 0xffff;
-      if (probe !== 0) bars.push({ index: i, kind: "io", address: (raw & 0xfffc) >>> 0, size: (~probe & 0xffff) + 1, is64: false, prefetchable: false });
+      if (probe !== 0)
+        bars.push({
+          index: i,
+          kind: "io",
+          address: (raw & 0xfffc) >>> 0,
+          size: (~probe & 0xffff) + 1,
+          is64: false,
+          prefetchable: false,
+        });
       continue;
     }
     const is64 = ((raw >>> 1) & 3) === 2;
@@ -264,7 +288,15 @@ function readBars(cfg: PciConfig, count: number): Bar[] {
     } else if (lo !== 0) {
       size = (~lo >>> 0) + 1;
     }
-    if (size !== 0) bars.push({ index: is64 ? i - 1 : i, kind: "memory", address, size, is64, prefetchable });
+    if (size !== 0)
+      bars.push({
+        index: is64 ? i - 1 : i,
+        kind: "memory",
+        address,
+        size,
+        is64,
+        prefetchable,
+      });
   }
   cfg.w16(4, command);
   return bars;
@@ -276,13 +308,24 @@ function readCapabilities(cfg: PciConfig): Capability[] {
   let off = cfg.u8(0x34) & 0xfc;
   for (let guard = 0; off !== 0 && guard < 48; guard++) {
     const id = cfg.u8(off);
-    caps.push({ id, offset: off, name: CAPABILITIES[id] ?? `capability ${hex2(id)}` });
+    caps.push({
+      id,
+      offset: off,
+      name: CAPABILITIES[id] ?? `capability ${hex2(id)}`,
+    });
     off = cfg.u8(off + 1) & 0xfc;
   }
   return caps;
 }
 
-function readFunction(cfg: PciConfig, host: PciHost, upstream: PciFunction | null, bus: number, device: number, fn: number): PciFunction {
+function readFunction(
+  cfg: PciConfig,
+  host: PciHost,
+  upstream: PciFunction | null,
+  bus: number,
+  device: number,
+  fn: number,
+): PciFunction {
   const headerType = cfg.u8(0x0e) & 0x7f;
   const bridge = headerType === 1;
   return {
@@ -391,7 +434,16 @@ export function enumerateHost(host: PciHost): PciFunction[] {
 /** ACPI's hosts: one ECAM host per MCFG range (firmware assigned their BARs). */
 export function acpiHosts(): PciHost[] {
   const a = acpi();
-  return (a ? a.ecam : []).map((r) => new EcamHost(`ECAM ${hex(r.base)}`, r.base, r.segment, r.startBus, r.endBus));
+  return (a ? a.ecam : []).map(
+    (r) =>
+      new EcamHost(
+        `ECAM ${hex(r.base)}`,
+        r.base,
+        r.segment,
+        r.startBus,
+        r.endBus,
+      ),
+  );
 }
 
 /** Every PCI function found so far: ACPI's hosts' (enumerated on first call), then those host drivers added. */
@@ -432,13 +484,30 @@ export function hostIntx(f: PciFunction, pin: number): Irq | null {
 const MB = 1048576;
 const alignUp = (v: number, a: number): number => Math.ceil(v / a) * a;
 
-type Need = { size: number; align: number; place: (busAddr: number) => void; is64: boolean };
+type Need = {
+  size: number;
+  align: number;
+  place: (busAddr: number) => void;
+  is64: boolean;
+};
 
-function needs(fns: PciFunction[], bus: number, kind: "memory" | "io", place: (f: PciFunction, b: Bar | null, busAddr: number) => void): Need[] {
+function needs(
+  fns: PciFunction[],
+  bus: number,
+  kind: "memory" | "io",
+  place: (f: PciFunction, b: Bar | null, busAddr: number) => void,
+): Need[] {
   const out: Need[] = [];
   for (const f of fns) {
     if (f.bus !== bus) continue;
-    for (const b of f.bars) if (b.kind === kind) out.push({ size: b.size, align: b.size, is64: b.is64, place: (a) => place(f, b, a) });
+    for (const b of f.bars)
+      if (b.kind === kind)
+        out.push({
+          size: b.size,
+          align: b.size,
+          is64: b.is64,
+          place: (a) => place(f, b, a),
+        });
     if (f.secondaryBus !== null) {
       const unit = kind === "memory" ? MB : 4096;
       const inner = needs(fns, f.secondaryBus, kind, place);
@@ -476,7 +545,12 @@ function pack(list: Need[], base: number): void {
   }
 }
 
-function setWindow(f: PciFunction, kind: "memory" | "io", base: number, size: number): void {
+function setWindow(
+  f: PciFunction,
+  kind: "memory" | "io",
+  base: number,
+  size: number,
+): void {
   const c = f.config;
   if (kind === "memory") {
     // Base > limit: closed. The prefetchable window stays closed.
@@ -505,15 +579,21 @@ function setWindow(f: PciFunction, kind: "memory" | "io", base: number, size: nu
 
 function assign(host: PciHost, fns: PciFunction[]): void {
   const problems: string[] = [];
-  const toCpu = (w: PciWindow, busAddr: number): number => w.cpuBase + (busAddr - w.pciBase);
+  const toCpu = (w: PciWindow, busAddr: number): number =>
+    w.cpuBase + (busAddr - w.pciBase);
   for (const kind of ["memory", "io"] as const) {
-    const windows = host.windows.filter((w) => (kind === "io" ? w.kind === "io" : w.kind !== "io"));
+    const windows = host.windows.filter((w) =>
+      kind === "io" ? w.kind === "io" : w.kind !== "io",
+    );
     let window: PciWindow | null = null;
     const place = (f: PciFunction, b: Bar | null, busAddr: number): void => {
       if (b === null || window === null) return;
       const c = f.config;
       const off = 0x10 + b.index * 4;
-      c.w32(off, (c.u32(off) & (kind === "io" ? 0x3 : 0xf)) | (busAddr % 4294967296));
+      c.w32(
+        off,
+        (c.u32(off) & (kind === "io" ? 0x3 : 0xf)) | (busAddr % 4294967296),
+      );
       if (b.is64) c.w32(off + 4, Math.floor(busAddr / 4294967296));
       // Drivers map the CPU's address; an I/O BAR keeps its port number.
       b.address = kind === "io" ? busAddr : toCpu(window, busAddr);
@@ -524,9 +604,18 @@ function assign(host: PciHost, fns: PciFunction[]): void {
     const low: Need[] = [];
     const high: Need[] = [];
     for (const n of list) {
-      if (w32 !== null && packed(low.concat([n]), w32.pciBase) <= w32.size) low.push(n);
-      else if (n.is64 && w64 !== null && packed(high.concat([n]), w64.pciBase) <= w64.size) high.push(n);
-      else problems.push(`${kind === "io" ? "I/O" : "memory"} of ${n.size} bytes doesn't fit`);
+      if (w32 !== null && packed(low.concat([n]), w32.pciBase) <= w32.size)
+        low.push(n);
+      else if (
+        n.is64 &&
+        w64 !== null &&
+        packed(high.concat([n]), w64.pciBase) <= w64.size
+      )
+        high.push(n);
+      else
+        problems.push(
+          `${kind === "io" ? "I/O" : "memory"} of ${n.size} bytes doesn't fit`,
+        );
     }
     if (w32 !== null) {
       window = w32;
@@ -549,7 +638,12 @@ export function describePci(f: PciFunction): string {
 export function describeBars(f: PciFunction): string {
   return f.bars
     .map((b) => {
-      const size = b.size >= 1048576 ? `${b.size / 1048576} MiB` : b.size >= 1024 ? `${b.size / 1024} KiB` : `${b.size}`;
+      const size =
+        b.size >= 1048576
+          ? `${b.size / 1048576} MiB`
+          : b.size >= 1024
+            ? `${b.size / 1024} KiB`
+            : `${b.size}`;
       return `${b.kind === "io" ? "io" : b.is64 ? "mem64" : "mem"} ${hex(b.address)} (${size}${b.prefetchable ? ", prefetchable" : ""})`;
     })
     .join(", ");

@@ -48,7 +48,9 @@ export class Remote implements Peer {
   pump(): void {
     const out = this.inbox.stream;
     while (out.length > 0 && this.inFlight < TCP_WINDOW) {
-      const data = new Uint8Array(Math.min(CHUNK, out.length, TCP_WINDOW - this.inFlight));
+      const data = new Uint8Array(
+        Math.min(CHUNK, out.length, TCP_WINDOW - this.inFlight),
+      );
       out.take(data);
       this.inbox.taken += data.length;
       this.inFlight += data.length;
@@ -87,14 +89,20 @@ export class Remote implements Peer {
   peerRead(n: number): void {
     this.read += n;
     // Not for every byte.
-    if (this.read < CHUNK / 2 && (this.socket?.inbox.stream.length ?? 0) > 0) return;
+    if (this.read < CHUNK / 2 && (this.socket?.inbox.stream.length ?? 0) > 0)
+      return;
     this.net.post({ type: "tcp-taken", id: this.id, bytes: this.read });
     this.read = 0;
   }
 }
 
 /** A UDP port, opened there for the sockets bound to it. */
-type UdpPort = { users: number; opened: boolean; errno: number; inFlight: number };
+type UdpPort = {
+  users: number;
+  opened: boolean;
+  errno: number;
+  inFlight: number;
+};
 
 export class Network {
   ifaces: NetIface[] = [];
@@ -106,7 +114,10 @@ export class Network {
   readonly canSend = new WaitQueue();
   private readonly remotes = new Map<number, Remote>();
   orphans = 0;
-  private readonly listeners = new Map<number, { socket: TcpSocket; errno: number | null }>();
+  private readonly listeners = new Map<
+    number,
+    { socket: TcpSocket; errno: number | null }
+  >();
   private readonly udpPorts = new Map<number, UdpPort>();
   private nextId = 2;
 
@@ -150,7 +161,11 @@ export class Network {
         return this.answered.wake();
       }
       case "udp-data":
-        this.post({ type: "udp-taken", port: m.port, bytes: m.data.length + UDP_COST });
+        this.post({
+          type: "udp-taken",
+          port: m.port,
+          bytes: m.data.length + UDP_COST,
+        });
         this.inet.datagram(m.ip, m.fromPort, m.dst, m.port, m.data);
         return;
       case "udp-sent": {
@@ -193,13 +208,20 @@ export class Network {
   /** The interface whose subnet has `ip`, else the first with a gateway. */
   route(ip: number): NetIface | null {
     const up = this.ifaces.filter((i) => i.up && i.ip !== 0);
-    return up.find((i) => sameSubnet(i.ip, ip, i.prefix)) ?? up.find((i) => i.gateway !== 0) ?? null;
+    return (
+      up.find((i) => sameSubnet(i.ip, ip, i.prefix)) ??
+      up.find((i) => i.gateway !== 0) ??
+      null
+    );
   }
   isLocal(ip: number): boolean {
     return this.ifaces.some((i) => i.ip !== 0 && i.ip === ip);
   }
   isBroadcast(ip: number): boolean {
-    return this.ifaces.some((i) => i.ip !== 0 && i.prefix < 31 && ip === subnetBroadcast(i.ip, i.prefix));
+    return this.ifaces.some(
+      (i) =>
+        i.ip !== 0 && i.prefix < 31 && ip === subnetBroadcast(i.ip, i.prefix),
+    );
   }
 
   // ------------------------------------------------------------ TCP
@@ -249,7 +271,13 @@ export class Network {
     this.post({ type: "udp-close", port });
   }
   /** Sends a datagram; false if there are too many on their way. */
-  udpSend(port: number, ip: number, toPort: number, ttl: number, data: Uint8Array): boolean {
+  udpSend(
+    port: number,
+    ip: number,
+    toPort: number,
+    ttl: number,
+    data: Uint8Array,
+  ): boolean {
     const p = this.udpPorts.get(port);
     if (p === undefined) return true;
     const cost = data.length + UDP_COST;

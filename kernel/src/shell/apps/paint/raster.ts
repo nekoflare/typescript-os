@@ -24,7 +24,12 @@ export function copyImage(img: Img): Img {
 export function boxUnion(a: Box, b: Box): Box {
   if (a.x0 >= a.x1) return b;
   if (b.x0 >= b.x1) return a;
-  return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+  return {
+    x0: Math.min(a.x0, b.x0),
+    y0: Math.min(a.y0, b.y0),
+    x1: Math.max(a.x1, b.x1),
+    y1: Math.max(a.y1, b.y1),
+  };
 }
 
 /** The box of the points, grown by `pad` on every side. */
@@ -40,7 +45,12 @@ export function boxOf(points: number[], pad: number): Box {
     y1 = Math.max(y1, points[i + 1]);
   }
   if (x0 === Infinity) return EMPTY;
-  return { x0: Math.floor(x0 - pad), y0: Math.floor(y0 - pad), x1: Math.ceil(x1 + pad + 1), y1: Math.ceil(y1 + pad + 1) };
+  return {
+    x0: Math.floor(x0 - pad),
+    y0: Math.floor(y0 - pad),
+    x1: Math.ceil(x1 + pad + 1),
+    y1: Math.ceil(y1 + pad + 1),
+  };
 }
 
 export function getPixel(img: Img, x: number, y: number): number {
@@ -48,7 +58,13 @@ export function getPixel(img: Img, x: number, y: number): number {
   return img.pixels[y * img.width + x] & 0xffffff;
 }
 
-function fillSpan(img: Img, y: number, x0: number, x1: number, c: number): void {
+function fillSpan(
+  img: Img,
+  y: number,
+  x0: number,
+  x1: number,
+  c: number,
+): void {
   if (y < 0 || y >= img.height) return;
   if (x0 < 0) x0 = 0;
   if (x1 > img.width) x1 = img.width;
@@ -57,7 +73,14 @@ function fillSpan(img: Img, y: number, x0: number, x1: number, c: number): void 
   for (let x = x0; x < x1; x++) px[row + x] = c;
 }
 
-export function fillRect(img: Img, x: number, y: number, w: number, h: number, color: number): void {
+export function fillRect(
+  img: Img,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: number,
+): void {
   const c = opaque(color);
   for (let r = y; r < y + h; r++) fillSpan(img, r, x, x + w, c);
 }
@@ -86,29 +109,47 @@ function circleSpans(d: number): Brush {
 }
 
 /** The brush of a shape and size: round, square, or a slash (forward or back) of a line. */
-export function brush(kind: "round" | "square" | "slash" | "backslash", size: number): Brush {
+export function brush(
+  kind: "round" | "square" | "slash" | "backslash",
+  size: number,
+): Brush {
   const key = `${kind}${size}`;
   let b = brushes.get(key);
   if (b !== undefined) return b;
   const off = Math.floor((size - 1) / 2);
   b = [];
   if (kind === "round") b = circleSpans(size);
-  else if (kind === "square") for (let y = 0; y < size; y++) b.push(y - off, -off, size - off);
-  else for (let i = 0; i < size; i++) {
-    const x = kind === "slash" ? size - 1 - i : i;
-    b.push(i - off, x - off, x - off + 1);
-  }
+  else if (kind === "square")
+    for (let y = 0; y < size; y++) b.push(y - off, -off, size - off);
+  else
+    for (let i = 0; i < size; i++) {
+      const x = kind === "slash" ? size - 1 - i : i;
+      b.push(i - off, x - off, x - off + 1);
+    }
   brushes.set(key, b);
   return b;
 }
 
-export function dab(img: Img, x: number, y: number, b: Brush, color: number): void {
+export function dab(
+  img: Img,
+  x: number,
+  y: number,
+  b: Brush,
+  color: number,
+): void {
   const c = opaque(color);
-  for (let i = 0; i < b.length; i += 3) fillSpan(img, y + b[i], x + b[i + 1], x + b[i + 2], c);
+  for (let i = 0; i < b.length; i += 3)
+    fillSpan(img, y + b[i], x + b[i + 1], x + b[i + 2], c);
 }
 
 /** Calls `f` at every pixel of the line from (x0, y0) to (x1, y1) (Bresenham). */
-export function walk(x0: number, y0: number, x1: number, y1: number, f: (x: number, y: number) => void): void {
+export function walk(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  f: (x: number, y: number) => void,
+): void {
   const dx = Math.abs(x1 - x0);
   const dy = -Math.abs(y1 - y0);
   const sx = x0 < x1 ? 1 : -1;
@@ -130,7 +171,15 @@ export function walk(x0: number, y0: number, x1: number, y1: number, f: (x: numb
 }
 
 /** A line drawn with a brush; returns the box it touched. */
-export function line(img: Img, x0: number, y0: number, x1: number, y1: number, b: Brush, color: number): Box {
+export function line(
+  img: Img,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  b: Brush,
+  color: number,
+): Box {
   walk(x0, y0, x1, y1, (x, y) => dab(img, x, y, b, color));
   return boxOf([x0, y0, x1, y1], 12);
 }
@@ -138,7 +187,8 @@ export function line(img: Img, x0: number, y0: number, x1: number, y1: number, b
 // ---- Shapes ----
 
 /** Pen widths for shapes: a round pen, as Paint's. */
-export const pen = (width: number): Brush => (width <= 1 ? [0, 0, 1] : brush("round", width));
+export const pen = (width: number): Brush =>
+  width <= 1 ? [0, 0, 1] : brush("round", width);
 
 /**
  * The horizontal extent of a shape at each row: `span(y)` gives [x0, x1) or
@@ -147,7 +197,15 @@ export const pen = (width: number): Brush => (width <= 1 ? [0, 0, 1] : brush("ro
 type Spans = (y: number) => [number, number] | null;
 
 /** Draws a shape from its outer and inner extents: the band between them in `line`, inside the inner one in `fill`. */
-function bandFill(img: Img, y0: number, y1: number, outer: Spans, inner: Spans, line: number | undefined, fill: number | undefined): void {
+function bandFill(
+  img: Img,
+  y0: number,
+  y1: number,
+  outer: Spans,
+  inner: Spans,
+  line: number | undefined,
+  fill: number | undefined,
+): void {
   const lc = line === undefined ? 0 : opaque(line);
   const fc = fill === undefined ? 0 : opaque(fill);
   for (let y = y0; y < y1; y++) {
@@ -168,15 +226,43 @@ function bandFill(img: Img, y0: number, y1: number, outer: Spans, inner: Spans, 
 }
 
 /** Order two corners into a box: x0 <= x1, y0 <= y1, both included. */
-export function norm(x0: number, y0: number, x1: number, y1: number): [number, number, number, number] {
-  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+export function norm(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): [number, number, number, number] {
+  return [
+    Math.min(x0, x1),
+    Math.min(y0, y1),
+    Math.max(x0, x1),
+    Math.max(y0, y1),
+  ];
 }
 
-export function rect(img: Img, x0: number, y0: number, x1: number, y1: number, w: number, line: number | undefined, fill: number | undefined): Box {
+export function rect(
+  img: Img,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  w: number,
+  line: number | undefined,
+  fill: number | undefined,
+): Box {
   [x0, y0, x1, y1] = norm(x0, y0, x1, y1);
   const outer: Spans = () => [x0, x1 + 1];
-  const inner: Spans = (y) => (y < y0 + w || y > y1 - w ? null : [x0 + w, x1 + 1 - w]);
-  bandFill(img, y0, y1 + 1, outer, line === undefined ? () => [x0, x1 + 1] : inner, line, fill);
+  const inner: Spans = (y) =>
+    y < y0 + w || y > y1 - w ? null : [x0 + w, x1 + 1 - w];
+  bandFill(
+    img,
+    y0,
+    y1 + 1,
+    outer,
+    line === undefined ? () => [x0, x1 + 1] : inner,
+    line,
+    fill,
+  );
   return { x0, y0, x1: x1 + 1, y1: y1 + 1 };
 }
 
@@ -196,16 +282,32 @@ function ellipseSpan(x0: number, y0: number, x1: number, y1: number): Spans {
   };
 }
 
-export function ellipse(img: Img, x0: number, y0: number, x1: number, y1: number, w: number, line: number | undefined, fill: number | undefined): Box {
+export function ellipse(
+  img: Img,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  w: number,
+  line: number | undefined,
+  fill: number | undefined,
+): Box {
   [x0, y0, x1, y1] = norm(x0, y0, x1, y1);
   const outer = ellipseSpan(x0, y0, x1, y1);
-  const inner = line === undefined ? outer : ellipseSpan(x0 + w, y0 + w, x1 - w, y1 - w);
+  const inner =
+    line === undefined ? outer : ellipseSpan(x0 + w, y0 + w, x1 - w, y1 - w);
   bandFill(img, y0, y1 + 1, outer, inner, line, fill);
   return { x0, y0, x1: x1 + 1, y1: y1 + 1 };
 }
 
 /** The extent of a rectangle with corners rounded by radius r. */
-function roundSpan(x0: number, y0: number, x1: number, y1: number, r: number): Spans {
+function roundSpan(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  r: number,
+): Spans {
   r = Math.max(0, Math.min(r, (x1 + 1 - x0) / 2, (y1 + 1 - y0) / 2));
   return (y) => {
     if (y < y0 || y > y1 || x1 < x0) return null;
@@ -219,11 +321,23 @@ function roundSpan(x0: number, y0: number, x1: number, y1: number, r: number): S
   };
 }
 
-export function roundRect(img: Img, x0: number, y0: number, x1: number, y1: number, w: number, line: number | undefined, fill: number | undefined): Box {
+export function roundRect(
+  img: Img,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  w: number,
+  line: number | undefined,
+  fill: number | undefined,
+): Box {
   [x0, y0, x1, y1] = norm(x0, y0, x1, y1);
   const R = 8;
   const outer = roundSpan(x0, y0, x1, y1, R);
-  const inner = line === undefined ? outer : roundSpan(x0 + w, y0 + w, x1 - w, y1 - w, Math.max(0, R - w));
+  const inner =
+    line === undefined
+      ? outer
+      : roundSpan(x0 + w, y0 + w, x1 - w, y1 - w, Math.max(0, R - w));
   bandFill(img, y0, y1 + 1, outer, inner, line, fill);
   return { x0, y0, x1: x1 + 1, y1: y1 + 1 };
 }
@@ -243,21 +357,36 @@ export function fillPolygon(img: Img, pts: number[], color: number): void {
       const ay = pts[2 * j + 1] + 0.5;
       const bx = pts[2 * i] + 0.5;
       const by = pts[2 * i + 1] + 0.5;
-      if (ay <= cy !== by <= cy) xs.push(ax + ((cy - ay) * (bx - ax)) / (by - ay));
+      if (ay <= cy !== by <= cy)
+        xs.push(ax + ((cy - ay) * (bx - ax)) / (by - ay));
     }
     xs.sort((p, q) => p - q);
-    for (let k = 0; k + 1 < xs.length; k += 2) fillSpan(img, y, Math.ceil(xs[k] - 0.5), Math.ceil(xs[k + 1] - 0.5), c);
+    for (let k = 0; k + 1 < xs.length; k += 2)
+      fillSpan(img, y, Math.ceil(xs[k] - 0.5), Math.ceil(xs[k + 1] - 0.5), c);
   }
 }
 
-export function polygon(img: Img, pts: number[], w: number, line: number | undefined, fill: number | undefined, closed: boolean): Box {
+export function polygon(
+  img: Img,
+  pts: number[],
+  w: number,
+  line: number | undefined,
+  fill: number | undefined,
+  closed: boolean,
+): Box {
   if (fill !== undefined && closed) fillPolygon(img, pts, fill);
   if (line !== undefined || fill === undefined || !closed) {
     const lc = line ?? fill ?? 0;
     const b = pen(w);
     const n = pts.length / 2;
-    for (let i = 0; i + 1 < n; i++) walk(pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3], (x, y) => dab(img, x, y, b, lc));
-    if (closed && n > 2) walk(pts[2 * n - 2], pts[2 * n - 1], pts[0], pts[1], (x, y) => dab(img, x, y, b, lc));
+    for (let i = 0; i + 1 < n; i++)
+      walk(pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3], (x, y) =>
+        dab(img, x, y, b, lc),
+      );
+    if (closed && n > 2)
+      walk(pts[2 * n - 2], pts[2 * n - 1], pts[0], pts[1], (x, y) =>
+        dab(img, x, y, b, lc),
+      );
     if (n === 1) dab(img, pts[0], pts[1], b, lc);
   }
   return boxOf(pts, w + 1);
@@ -266,7 +395,16 @@ export function polygon(img: Img, pts: number[], w: number, line: number | undef
 /** A cubic Bézier through four points, as line segments. */
 export function curve(img: Img, p: number[], w: number, color: number): Box {
   const b = pen(w);
-  const steps = Math.max(8, Math.ceil((Math.abs(p[6] - p[0]) + Math.abs(p[7] - p[1]) + Math.abs(p[2] - p[0]) + Math.abs(p[5] - p[3])) / 2));
+  const steps = Math.max(
+    8,
+    Math.ceil(
+      (Math.abs(p[6] - p[0]) +
+        Math.abs(p[7] - p[1]) +
+        Math.abs(p[2] - p[0]) +
+        Math.abs(p[5] - p[3])) /
+        2,
+    ),
+  );
   let px = p[0];
   let py = p[1];
   for (let i = 1; i <= steps; i++) {
@@ -330,7 +468,13 @@ export function floodFill(img: Img, x: number, y: number, color: number): Box {
 }
 
 /** One puff of the airbrush: dots scattered in a circle of radius r. */
-export function spray(img: Img, x: number, y: number, r: number, color: number): Box {
+export function spray(
+  img: Img,
+  x: number,
+  y: number,
+  r: number,
+  color: number,
+): Box {
   const c = opaque(color);
   const n = Math.max(4, Math.round(r * 1.2));
   for (let i = 0; i < n; i++) {
@@ -343,13 +487,21 @@ export function spray(img: Img, x: number, y: number, r: number, color: number):
     } while (dx * dx + dy * dy > r * r);
     const px = Math.round(x + dx);
     const py = Math.round(y + dy);
-    if (px >= 0 && py >= 0 && px < img.width && py < img.height) img.pixels[py * img.width + px] = c;
+    if (px >= 0 && py >= 0 && px < img.width && py < img.height)
+      img.pixels[py * img.width + px] = c;
   }
   return { x0: x - r - 1, y0: y - r - 1, x1: x + r + 2, y1: y + r + 2 };
 }
 
 /** The color eraser: pixels of `from` in the size x size square at (x, y) become `to`. */
-export function replaceSquare(img: Img, x: number, y: number, size: number, from: number, to: number): void {
+export function replaceSquare(
+  img: Img,
+  x: number,
+  y: number,
+  size: number,
+  from: number,
+  to: number,
+): void {
   const f = opaque(from);
   const t = opaque(to);
   const off = Math.floor(size / 2);
@@ -373,7 +525,9 @@ export function invert(img: Img): void {
 export function flipH(img: Img): Img {
   const out = copyImage(img);
   const W = img.width;
-  for (let y = 0; y < img.height; y++) for (let x = 0; x < W; x++) out.pixels[y * W + x] = img.pixels[y * W + (W - 1 - x)];
+  for (let y = 0; y < img.height; y++)
+    for (let x = 0; x < W; x++)
+      out.pixels[y * W + x] = img.pixels[y * W + (W - 1 - x)];
   return out;
 }
 
@@ -381,7 +535,8 @@ export function flipV(img: Img): Img {
   const out = copyImage(img);
   const W = img.width;
   const H = img.height;
-  for (let y = 0; y < H; y++) out.pixels.set(img.pixels.subarray((H - 1 - y) * W, (H - y) * W), y * W);
+  for (let y = 0; y < H; y++)
+    out.pixels.set(img.pixels.subarray((H - 1 - y) * W, (H - y) * W), y * W);
   return out;
 }
 
@@ -407,7 +562,12 @@ export function stretch(img: Img, w: number, h: number): Img {
   const out = { pixels: new Uint32Array(w * h), width: w, height: h };
   for (let y = 0; y < h; y++) {
     const sy = Math.min(img.height - 1, Math.floor((y * img.height) / h));
-    for (let x = 0; x < w; x++) out.pixels[y * w + x] = img.pixels[sy * img.width + Math.min(img.width - 1, Math.floor((x * img.width) / w))];
+    for (let x = 0; x < w; x++)
+      out.pixels[y * w + x] =
+        img.pixels[
+          sy * img.width +
+            Math.min(img.width - 1, Math.floor((x * img.width) / w))
+        ];
   }
   return out;
 }
@@ -455,14 +615,22 @@ export function resize(img: Img, w: number, h: number, bg: number): Img {
 }
 
 /** A w x h piece of the image at (x, y) (outside it: `bg`). */
-export function crop(img: Img, x: number, y: number, w: number, h: number, bg: number): Img {
+export function crop(
+  img: Img,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  bg: number,
+): Img {
   const out = newImage(w, h, bg);
   for (let r = 0; r < h; r++) {
     const sy = y + r;
     if (sy < 0 || sy >= img.height) continue;
     for (let c = 0; c < w; c++) {
       const sx = x + c;
-      if (sx >= 0 && sx < img.width) out.pixels[r * w + c] = img.pixels[sy * img.width + sx];
+      if (sx >= 0 && sx < img.width)
+        out.pixels[r * w + c] = img.pixels[sy * img.width + sx];
     }
   }
   return out;
@@ -472,7 +640,14 @@ export function crop(img: Img, x: number, y: number, w: number, h: number, bg: n
  * Draws `src` onto `dst` at (x, y): where `mask` (one byte a pixel) is set,
  * and, with `transparent`, not where src has that color.
  */
-export function blit(dst: Img, src: Img, x: number, y: number, mask: Uint8Array | null, transparent: number | undefined): void {
+export function blit(
+  dst: Img,
+  src: Img,
+  x: number,
+  y: number,
+  mask: Uint8Array | null,
+  transparent: number | undefined,
+): void {
   const t = transparent === undefined ? -1 : opaque(transparent);
   for (let r = 0; r < src.height; r++) {
     const dy = y + r;
@@ -490,10 +665,17 @@ export function blit(dst: Img, src: Img, x: number, y: number, mask: Uint8Array 
 }
 
 /** A mask (one byte a pixel) of the polygon, relative to its w x h box at (x, y). */
-export function polygonMask(pts: number[], x: number, y: number, w: number, h: number): Uint8Array {
+export function polygonMask(
+  pts: number[],
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): Uint8Array {
   const tmp = { pixels: new Uint32Array(w * h), width: w, height: h };
   const local: number[] = [];
-  for (let i = 0; i < pts.length; i += 2) local.push(pts[i] - x, pts[i + 1] - y);
+  for (let i = 0; i < pts.length; i += 2)
+    local.push(pts[i] - x, pts[i + 1] - y);
   fillPolygon(tmp, local, 0xffffff);
   polygon(tmp, local, 1, 0xffffff, undefined, true);
   const m = new Uint8Array(w * h);
@@ -506,7 +688,8 @@ export function blackAndWhite(img: Img): void {
   const px = img.pixels;
   for (let i = 0; i < px.length; i++) {
     const v = px[i];
-    const l = ((v >> 16) & 255) * 0.299 + ((v >> 8) & 255) * 0.587 + (v & 255) * 0.114;
+    const l =
+      ((v >> 16) & 255) * 0.299 + ((v >> 8) & 255) * 0.587 + (v & 255) * 0.114;
     px[i] = l >= 128 ? 0xffffffff : 0xff000000;
   }
 }

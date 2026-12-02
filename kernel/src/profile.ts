@@ -24,7 +24,12 @@ export function span(name: string, t0: number): number {
 }
 
 /** Adds `n` spans, `ms` in all and `max` the longest, timed elsewhere. */
-export function addSpans(name: string, ms: number, n: number, max: number): void {
+export function addSpans(
+  name: string,
+  ms: number,
+  n: number,
+  max: number,
+): void {
   if (n === 0) return;
   const s = totals.get(name);
   if (s === undefined) totals.set(name, { ms, n, max });
@@ -40,5 +45,8 @@ export function report(): string[] {
   const rows = [...totals].sort((a, b) => b[1].ms - a[1].ms);
   totals.clear();
   const f = (x: number) => x.toFixed(2);
-  return rows.map(([name, s]) => `${name}: ${f(s.ms)} ms in ${s.n}, ${f(s.ms / s.n)} avg, ${f(s.max)} max`);
+  return rows.map(
+    ([name, s]) =>
+      `${name}: ${f(s.ms)} ms in ${s.n}, ${f(s.ms / s.n)} avg, ${f(s.max)} max`,
+  );
 }

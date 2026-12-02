@@ -20,11 +20,11 @@
  * dependencies.
  */
 
-import type { SolidWallDrawer, TwoSidedWallDrawer } from './renderSeg';
-import { renderSolidWall } from './solidWalls';
-import type { SolidWallSegment } from './solidWalls';
-import { renderTwoSidedWall } from './twoSidedWalls';
-import type { TwoSidedWallSegment } from './twoSidedWalls';
+import type { SolidWallDrawer, TwoSidedWallDrawer } from "./renderSeg";
+import { renderSolidWall } from "./solidWalls";
+import type { SolidWallSegment } from "./solidWalls";
+import { renderTwoSidedWall } from "./twoSidedWalls";
+import type { TwoSidedWallSegment } from "./twoSidedWalls";
 
 /**
  * The per-frame screen + clip state both wall passes write
@@ -69,7 +69,10 @@ export interface WallDrawersHooks {
  * const segStore = makeSegStoreFactory(scene, flatNum, texNum, view, textures, resolve, drawSolid, drawTwoSided);
  * ```
  */
-export function makeWallDrawers(ctx: WallDrawContext, hooks: WallDrawersHooks = {}): WallDrawers {
+export function makeWallDrawers(
+  ctx: WallDrawContext,
+  hooks: WallDrawersHooks = {},
+): WallDrawers {
   const solid = hooks.renderSolidWallFn ?? renderSolidWall;
   const twoSided = hooks.renderTwoSidedWallFn ?? renderTwoSidedWall;
 

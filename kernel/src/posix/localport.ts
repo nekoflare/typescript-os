@@ -26,7 +26,8 @@ export class LocalPort extends QueuedPort {
   protected override ask(calls: unknown[][], now: boolean): Answer {
     let answer: Answer = ["ok", undefined];
     const all = deserialize(serialize(calls)) as [string, ...unknown[]][];
-    for (const [i, [name, ...args]] of all.entries()) answer = this.perform(name, args, now && i === all.length - 1);
+    for (const [i, [name, ...args]] of all.entries())
+      answer = this.perform(name, args, now && i === all.length - 1);
     return deserialize(serialize(answer)) as Answer;
   }
   protected override say(calls: unknown[][]): void {
@@ -50,7 +51,10 @@ export class LocalPort extends QueuedPort {
       try {
         const r = perform(this.server, this.client, name, args);
         if (!(r instanceof Promise)) return ["ok", r];
-        return this.wait(r.then((v): Answer => ["ok", v], failed), now);
+        return this.wait(
+          r.then((v): Answer => ["ok", v], failed),
+          now,
+        );
       } catch (e) {
         if (e instanceof AtPortal) return ["portal", e.portal, e.rest];
         if (!(e instanceof Wait)) {
@@ -58,7 +62,10 @@ export class LocalPort extends QueuedPort {
           return failed(e);
         }
         // (The call is made again, whatever came of that.)
-        const ready = e.ready.then((): Answer => ["ok", undefined], (): Answer => ["ok", undefined]);
+        const ready = e.ready.then(
+          (): Answer => ["ok", undefined],
+          (): Answer => ["ok", undefined],
+        );
         const a = this.wait(ready, now);
         if (now) return a;
       }

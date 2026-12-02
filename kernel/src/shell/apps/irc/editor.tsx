@@ -9,7 +9,14 @@ import { paintCursor } from "@/shell/apps/paint/art";
 import { BLACK, ScrollBar, WHITE } from "@/shell/apps/paint/widgets";
 import { CW, LH, SIZE, clip } from "./views";
 
-export function MultiLine({ value, onChange, width, height, autoFocus, testID }: {
+export function MultiLine({
+  value,
+  onChange,
+  width,
+  height,
+  autoFocus,
+  testID,
+}: {
   value: string;
   onChange: (v: string) => void;
   width: number;
@@ -79,7 +86,11 @@ export function MultiLine({ value, onChange, width, height, autoFocus, testID }:
     if (k === "Tab") return;
     e.stopPropagation();
     setFocus(true);
-    if (e.ctrlKey && (k === "v" || k === "V")) return edit(value.slice(0, c) + clip.text + value.slice(c), c + clip.text.length);
+    if (e.ctrlKey && (k === "v" || k === "V"))
+      return edit(
+        value.slice(0, c) + clip.text + value.slice(c),
+        c + clip.text.length,
+      );
     switch (k) {
       case "ArrowLeft":
         return go(c - 1);
@@ -106,34 +117,96 @@ export function MultiLine({ value, onChange, width, height, autoFocus, testID }:
       case "Enter":
         return edit(`${value.slice(0, c)}\n${value.slice(c)}`, c + 1);
     }
-    if (k.length === 1 && !e.ctrlKey && !e.altKey) edit(value.slice(0, c) + k + value.slice(c), c + 1);
+    if (k.length === 1 && !e.ctrlKey && !e.altKey)
+      edit(value.slice(0, c) + k + value.slice(c), c + 1);
   };
   const click = (e: PointerEvent) => {
     setFocus(true);
-    const r = Math.max(0, Math.min(lines.length - 1, top + Math.floor((e.localY - 2) / LH)));
-    go(starts[r] + Math.max(0, Math.min(lines[r].length, sx + Math.round((e.localX - 2) / CW))));
+    const r = Math.max(
+      0,
+      Math.min(lines.length - 1, top + Math.floor((e.localY - 2) / LH)),
+    );
+    go(
+      starts[r] +
+        Math.max(
+          0,
+          Math.min(lines[r].length, sx + Math.round((e.localX - 2) / CW)),
+        ),
+    );
   };
   const shown: ReactNode[] = [];
   for (let i = top; i < Math.min(lines.length, top + visible + 1); i++)
     shown.push(
-      <View key={i} style={{ position: "absolute", left: 2, top: 2 + (i - top) * LH, width: innerW, height: LH }}>
-        <Text style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: BLACK }}>{lines[i].slice(sx, sx + cols + 1)}</Text>
+      <View
+        key={i}
+        style={{
+          position: "absolute",
+          left: 2,
+          top: 2 + (i - top) * LH,
+          width: innerW,
+          height: LH,
+        }}
+      >
+        <Text
+          style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: BLACK }}
+        >
+          {lines[i].slice(sx, sx + cols + 1)}
+        </Text>
       </View>,
     );
   return (
-    <View testID={testID} style={{ width, height, flexShrink: 0, flexDirection: "row", bevel: "sunken", backgroundColor: WHITE }}>
+    <View
+      testID={testID}
+      style={{
+        width,
+        height,
+        flexShrink: 0,
+        flexDirection: "row",
+        bevel: "sunken",
+        backgroundColor: WHITE,
+      }}
+    >
       <View
         autoFocus={autoFocus}
         style={{ flexGrow: 1, flexShrink: 1 }}
         cursor={paintCursor("ibeam")}
         onKeyDown={onKeyDown}
         onMouseDown={click}
-        onWheel={(e) => setTop(Math.max(0, Math.min(Math.max(0, lines.length - visible), top + (e.deltaY > 0 ? 3 : -3))))}
+        onWheel={(e) =>
+          setTop(
+            Math.max(
+              0,
+              Math.min(
+                Math.max(0, lines.length - visible),
+                top + (e.deltaY > 0 ? 3 : -3),
+              ),
+            ),
+          )
+        }
       >
         {shown}
-        {focus && blink && row >= top && row < top + visible && col >= sx ? <View style={{ position: "absolute", left: 2 + (col - sx) * CW, top: 2 + (row - top) * LH, width: 1, height: LH, backgroundColor: BLACK }} /> : null}
+        {focus && blink && row >= top && row < top + visible && col >= sx ? (
+          <View
+            style={{
+              position: "absolute",
+              left: 2 + (col - sx) * CW,
+              top: 2 + (row - top) * LH,
+              width: 1,
+              height: LH,
+              backgroundColor: BLACK,
+            }}
+          />
+        ) : null}
       </View>
-      <ScrollBar vertical length={height - 4} view={visible} content={lines.length > visible ? lines.length + visible - 1 : 0} pos={top} line={1} onScroll={setTop} />
+      <ScrollBar
+        vertical
+        length={height - 4}
+        view={visible}
+        content={lines.length > visible ? lines.length + visible - 1 : 0}
+        pos={top}
+        line={1}
+        onScroll={setTop}
+      />
     </View>
   );
 }

@@ -25,12 +25,12 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { TextureDefinition } from '@/doom/assets/texture1';
+import type { TextureDefinition } from "@/doom/assets/texture1";
 
-import type { DecodedPatch } from './patchDraw';
-import type { WallPatchPlacement } from './wallColumns';
+import type { DecodedPatch } from "./patchDraw";
+import type { WallPatchPlacement } from "./wallColumns";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * `W_CheckNumForName` + `W_CacheLumpNum` + {@link decodePatch} for one
@@ -60,7 +60,11 @@ export type PatchByName = (patchLumpName: string) => DecodedPatch | null;
  * const texture = prepareWallTexture(def.name, def.width, def.height, placements);
  * ```
  */
-export function buildWallPatchPlacements(def: TextureDefinition, pnames: readonly string[], patchByName: PatchByName): readonly WallPatchPlacement[] {
+export function buildWallPatchPlacements(
+  def: TextureDefinition,
+  pnames: readonly string[],
+  patchByName: PatchByName,
+): readonly WallPatchPlacement[] {
   const placements: WallPatchPlacement[] = new Array(def.patches.length);
 
   for (let patchIndex = 0; patchIndex < def.patches.length; patchIndex += 1) {
@@ -70,7 +74,9 @@ export function buildWallPatchPlacements(def: TextureDefinition, pnames: readonl
       // Vanilla indexes patchlookup[SHORT(mpatch->patch)] unguarded —
       // an out-of-range PNAMES index is undefined behavior in C; a
       // faithful re-implementation hard-errors instead of fabricating.
-      throw new RangeError(`buildWallPatchPlacements: texture ${def.name} patch ${patchIndex} references PNAMES index ${mappatch.patchIndex} outside 0..${pnames.length - 1}`);
+      throw new RangeError(
+        `buildWallPatchPlacements: texture ${def.name} patch ${patchIndex} references PNAMES index ${mappatch.patchIndex} outside 0..${pnames.length - 1}`,
+      );
     }
 
     const patch = patchByName(patchName);

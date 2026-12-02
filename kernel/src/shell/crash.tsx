@@ -4,7 +4,13 @@
 // it; the desktop is still there under the screen, and Enter goes back to
 // it). CTRL+ALT+DEL restarts the machine. Text mode's 80x25 page is 640x400
 // with 8x16 cells: Fixedsys draws an 8x15 strike, on a 16 px line.
-import { Component, Fragment, useEffect, useLayoutEffect, useState } from "react";
+import {
+  Component,
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useState,
+} from "react";
 import type { ReactNode } from "react";
 import { print } from "jsos:intrinsics";
 import { Text, View, forceCursor } from "@/react-fb";
@@ -23,16 +29,40 @@ const COLUMNS = 80;
 const MARGIN = 5; // columns before the text
 // Text mode has no mouse pointer: a transparent one.
 const NO_POINTER: Cursor = { ...newSurface(1, 1), hotX: 0, hotY: 0 };
-const MODIFIERS = new Set(["Control", "Alt", "Shift", "Meta", "CapsLock", "NumLock", "ScrollLock"]);
+const MODIFIERS = new Set([
+  "Control",
+  "Alt",
+  "Shift",
+  "Meta",
+  "CapsLock",
+  "NumLock",
+  "ScrollLock",
+]);
 
 function describe(e: unknown): string {
-  if (e instanceof Error) return e.name && !e.message.startsWith(e.name) ? `${e.name}: ${e.message}` : e.message;
+  if (e instanceof Error)
+    return e.name && !e.message.startsWith(e.name)
+      ? `${e.name}: ${e.message}`
+      : e.message;
   return String(e);
 }
 
-function Line({ children, center }: { children?: ReactNode; center?: boolean }) {
+function Line({
+  children,
+  center,
+}: {
+  children?: ReactNode;
+  center?: boolean;
+}) {
   return (
-    <Text style={{ height: LINE, color: WHITE, alignSelf: center ? "center" : "flex-start", marginLeft: center ? 0 : MARGIN * CELL }}>
+    <Text
+      style={{
+        height: LINE,
+        color: WHITE,
+        alignSelf: center ? "center" : "flex-start",
+        marginLeft: center ? 0 : MARGIN * CELL,
+      }}
+    >
       {children}
     </Text>
   );
@@ -40,7 +70,17 @@ function Line({ children, center }: { children?: ReactNode; center?: boolean }) 
 
 const Blank = () => <View style={{ height: LINE }} />;
 
-export function ErrorScreen({ error, width, height, onContinue }: { error: unknown; width: number; height: number; onContinue: () => void }) {
+export function ErrorScreen({
+  error,
+  width,
+  height,
+  onContinue,
+}: {
+  error: unknown;
+  width: number;
+  height: number;
+  onContinue: () => void;
+}) {
   const [cursor, setCursor] = useState(true);
   useEffect(() => {
     const t = setInterval(() => setCursor((c) => !c), 266);
@@ -51,7 +91,12 @@ export function ErrorScreen({ error, width, height, onContinue }: { error: unkno
     return () => forceCursor(null);
   }, []);
   const onKeyDown = (e: KeyEvent) => {
-    if (e.ctrlKey && e.altKey && (e.key === "Delete" || e.code === "Delete" || e.code === "NumpadDecimal")) shutDown(true);
+    if (
+      e.ctrlKey &&
+      e.altKey &&
+      (e.key === "Delete" || e.code === "Delete" || e.code === "NumpadDecimal")
+    )
+      shutDown(true);
     // Ctrl and Alt on their way to Del don't count as "any key".
     else if (!MODIFIERS.has(e.key)) onContinue();
   };
@@ -75,16 +120,32 @@ export function ErrorScreen({ error, width, height, onContinue }: { error: unkno
       }}
     >
       <View style={{ width: COLUMNS * CELL, maxWidth: width }}>
-        <Text style={{ height: LINE, alignSelf: "center", color: BLUE, backgroundColor: GRAY }}> TypeScriptOS </Text>
+        <Text
+          style={{
+            height: LINE,
+            alignSelf: "center",
+            color: BLUE,
+            backgroundColor: GRAY,
+          }}
+        >
+          {" "}
+          TypeScriptOS{" "}
+        </Text>
         <Blank />
         <Line>An error has occurred. To continue:</Line>
         <Blank />
         <Line>Press Enter to return to TypeScriptOS, or</Line>
         <Blank />
-        <Line>Press CTRL+ALT+DEL to restart your computer. If you do this,</Line>
-        <Line>you will lose any unsaved information in all open applications.</Line>
+        <Line>
+          Press CTRL+ALT+DEL to restart your computer. If you do this,
+        </Line>
+        <Line>
+          you will lose any unsaved information in all open applications.
+        </Line>
         <Blank />
-        <Text style={{ color: WHITE, marginLeft: MARGIN * CELL, width: textWidth }}>{`Error: ${describe(error)}`}</Text>
+        <Text
+          style={{ color: WHITE, marginLeft: MARGIN * CELL, width: textWidth }}
+        >{`Error: ${describe(error)}`}</Text>
         <Blank />
         <Line center>{`Press any key to continue ${cursor ? "_" : " "}`}</Line>
       </View>
@@ -95,11 +156,21 @@ export function ErrorScreen({ error, width, height, onContinue }: { error: unkno
 type GuardProps = { width: number; height: number; children: ReactNode };
 // fatal: the tree under the guard is gone (a render threw); generation
 // remounts it fresh.
-type GuardState = { error: unknown; shown: boolean; fatal: boolean; generation: number };
+type GuardState = {
+  error: unknown;
+  shown: boolean;
+  fatal: boolean;
+  generation: number;
+};
 
 /** Puts the error screen over (or, when they died, in place of) its children. */
 export class CrashGuard extends Component<GuardProps, GuardState> {
-  state: GuardState = { error: null, shown: false, fatal: false, generation: 0 };
+  state: GuardState = {
+    error: null,
+    shown: false,
+    fatal: false,
+    generation: 0,
+  };
 
   static getDerivedStateFromError(error: unknown): Partial<GuardState> {
     return { error, shown: true, fatal: true };
@@ -111,7 +182,11 @@ export class CrashGuard extends Component<GuardProps, GuardState> {
 
   componentDidMount(): void {
     // The first one stays up: what follows is often a consequence.
-    setUncaughtHandler((error) => this.setState((s) => (s.shown ? null : { error, shown: true, fatal: false })));
+    setUncaughtHandler((error) =>
+      this.setState((s) =>
+        s.shown ? null : { error, shown: true, fatal: false },
+      ),
+    );
   }
 
   componentWillUnmount(): void {
@@ -119,7 +194,12 @@ export class CrashGuard extends Component<GuardProps, GuardState> {
   }
 
   private onContinue = (): void => {
-    this.setState((s) => ({ error: null, shown: false, fatal: false, generation: s.fatal ? s.generation + 1 : s.generation }));
+    this.setState((s) => ({
+      error: null,
+      shown: false,
+      fatal: false,
+      generation: s.fatal ? s.generation + 1 : s.generation,
+    }));
   };
 
   render(): ReactNode {
@@ -128,7 +208,14 @@ export class CrashGuard extends Component<GuardProps, GuardState> {
     return (
       <View style={{ width, height }}>
         {fatal ? null : <Fragment key={generation}>{children}</Fragment>}
-        {shown ? <ErrorScreen error={error} width={width} height={height} onContinue={this.onContinue} /> : null}
+        {shown ? (
+          <ErrorScreen
+            error={error}
+            width={width}
+            height={height}
+            onContinue={this.onContinue}
+          />
+        ) : null}
       </View>
     );
   }

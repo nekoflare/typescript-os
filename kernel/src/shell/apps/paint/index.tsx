@@ -5,7 +5,16 @@
 // (a window's `arg` is the one it opens with); one can become the desktop's wallpaper.
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { font, newSurface, opaque, target, text as drawText, textWidth, lineHeight, fill as fbFill } from "@/fb";
+import {
+  font,
+  newSurface,
+  opaque,
+  target,
+  text as drawText,
+  textWidth,
+  lineHeight,
+  fill as fbFill,
+} from "@/fb";
 import type { FontFamily, Surface } from "@/fb";
 import { Text, View, redraw } from "@/react-fb";
 import type { KeyEvent, PointerEvent } from "@/react-fb";
@@ -16,7 +25,14 @@ import { useTheme } from "@/shell/theme";
 import { useWM } from "@/shell/wm";
 import { TOOL_NAMES, paintCursor } from "./art";
 import type { CursorName, Tool } from "./art";
-import { AboutDialog, AttributesDialog, EditColorsDialog, FlipRotateDialog, StretchSkewDialog, ZoomDialog } from "./dialogs";
+import {
+  AboutDialog,
+  AttributesDialog,
+  EditColorsDialog,
+  FlipRotateDialog,
+  StretchSkewDialog,
+  ZoomDialog,
+} from "./dialogs";
 import { encodeBmp } from "@/bmp";
 import { basename, dirname } from "@/fs/client";
 import { decodeImage } from "@/image";
@@ -24,11 +40,32 @@ import { sessionFiles } from "@/session";
 import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
 import { PICTURE_ENDINGS } from "@/shell/filetypes";
 import type { FlipRotate } from "./dialogs";
-import { BRUSHES, ColorBox, DEFAULT_OPTIONS, OptionBox, PALETTE, SPRAYS, ToolBox } from "./options";
+import {
+  BRUSHES,
+  ColorBox,
+  DEFAULT_OPTIONS,
+  OptionBox,
+  PALETTE,
+  SPRAYS,
+  ToolBox,
+} from "./options";
 import type { Options } from "./options";
 import * as R from "./raster";
 import type { Box, Img } from "./raster";
-import { BLACK, FACE, FONT, MenuBar, MenuPopup, MessageBox, Pixels, ScrollBar, SHADOW, TitleBar, WHITE, accessKey } from "./widgets";
+import {
+  BLACK,
+  FACE,
+  FONT,
+  MenuBar,
+  MenuPopup,
+  MessageBox,
+  Pixels,
+  ScrollBar,
+  SHADOW,
+  TitleBar,
+  WHITE,
+  accessKey,
+} from "./widgets";
 import type { Menu, MenuItem, MessageSpec } from "./widgets";
 
 /** Where the picture sits in the gray workspace. */
@@ -50,7 +87,13 @@ type Sel = {
 };
 
 type TextBox = { x: number; y: number; w: number; h: number; text: string };
-type TextStyle = { family: FontFamily; size: number; bold: boolean; italic: boolean; underline: boolean };
+type TextStyle = {
+  family: FontFamily;
+  size: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+};
 
 const FONTS: [string, FontFamily][] = [
   ["MS Sans Serif", "pixel"],
@@ -63,12 +106,34 @@ const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 
 /** What the mouse is doing on the canvas, between a press and its release. */
 type Gesture =
-  | { kind: "stroke"; color: number; other: number; x: number; y: number; right: boolean }
-  | { kind: "shape"; color: number; other: number; x0: number; y0: number; backup: Img; box: Box }
+  | {
+      kind: "stroke";
+      color: number;
+      other: number;
+      x: number;
+      y: number;
+      right: boolean;
+    }
+  | {
+      kind: "shape";
+      color: number;
+      other: number;
+      x0: number;
+      y0: number;
+      backup: Img;
+      box: Box;
+    }
   | { kind: "select"; x0: number; y0: number; x1: number; y1: number }
   | { kind: "free"; pts: number[]; backup: Img; box: Box }
   | { kind: "move"; dx: number; dy: number; smear: boolean }
-  | { kind: "size"; handle: string; x0: number; y0: number; x1: number; y1: number }
+  | {
+      kind: "size";
+      handle: string;
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+    }
   | { kind: "canvas"; handle: string; w: number; h: number }
   | { kind: "pick"; right: boolean }
   | { kind: "text"; x0: number; y0: number; x1: number; y1: number }
@@ -76,16 +141,33 @@ type Gesture =
   | { kind: "polygon" }
   | { kind: "none" };
 
-type Curve = { pts: number[]; stage: number; backup: Img; color: number; box: Box };
-type Poly = { pts: number[]; backup: Img; color: number; other: number; box: Box };
+type Curve = {
+  pts: number[];
+  stage: number;
+  backup: Img;
+  color: number;
+  box: Box;
+};
+type Poly = {
+  pts: number[];
+  backup: Img;
+  color: number;
+  other: number;
+  box: Box;
+};
 
 /** The clipboard, shared by every Paint window. */
 let clipboard: { img: Img; mask: Uint8Array | null } | null = null;
 
-const clampInt = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const clampInt = (v: number, lo: number, hi: number) =>
+  Math.max(lo, Math.min(hi, v));
 
 /** What the status bar shows: help, where the pointer is, how big what's being drawn is. */
-type StatusApi = { help(h: string | null): void; pos(p: string): void; size(s: string): void };
+type StatusApi = {
+  help(h: string | null): void;
+  pos(p: string): void;
+  size(s: string): void;
+};
 
 const POS_ICON = R.newImage(16, 16, 0);
 const SIZE_ICON = R.newImage(16, 16, 0);
@@ -102,10 +184,25 @@ const SIZE_ICON = R.newImage(16, 16, 0);
 })();
 
 const GRIP = (() => {
-  const rows = ["..........ww", ".........wgg", "........wgg.", ".......wgg..", "......wgg..w", ".....wgg..wg", "....wgg..wgg", "...wgg..wgg.", "..wgg..wgg..", ".wgg..wgg..w", "wgg..wgg..wg", "gg..wgg..wgg"];
+  const rows = [
+    "..........ww",
+    ".........wgg",
+    "........wgg.",
+    ".......wgg..",
+    "......wgg..w",
+    ".....wgg..wg",
+    "....wgg..wgg",
+    "...wgg..wgg.",
+    "..wgg..wgg..",
+    ".wgg..wgg..w",
+    "wgg..wgg..wg",
+    "gg..wgg..wgg",
+  ];
   const img = { pixels: new Uint32Array(144), width: 12, height: 12 };
   rows.forEach((r, y) => {
-    for (let x = 0; x < 12; x++) if (r[x] !== ".") img.pixels[y * 12 + x] = opaque(r[x] === "w" ? WHITE : SHADOW);
+    for (let x = 0; x < 12; x++)
+      if (r[x] !== ".")
+        img.pixels[y * 12 + x] = opaque(r[x] === "w" ? WHITE : SHADOW);
   });
   return img;
 })();
@@ -116,7 +213,17 @@ function StatusBarImpl({ api }: { api: { current: StatusApi | null } }) {
   const [size, setSize] = useState("");
   api.current = { help: setHelp, pos: setPos, size: setSize };
   const panel = (icon: Img, text: string, testID: string) => (
-    <View style={{ width: 110, height: 18, bevel: "status", flexDirection: "row", alignItems: "center", paddingLeft: 2, gap: 4 }}>
+    <View
+      style={{
+        width: 110,
+        height: 18,
+        bevel: "status",
+        flexDirection: "row",
+        alignItems: "center",
+        paddingLeft: 2,
+        gap: 4,
+      }}
+    >
       <Pixels img={icon} />
       <Text testID={testID} style={{ fontSize: FONT }}>
         {text}
@@ -124,9 +231,33 @@ function StatusBarImpl({ api }: { api: { current: StatusApi | null } }) {
     </View>
   );
   return (
-    <View style={{ height: 22, flexDirection: "row", alignItems: "center", gap: 2, paddingTop: 2, paddingLeft: 2, flexShrink: 0, backgroundColor: FACE }}>
-      <View style={{ flexGrow: 1, flexShrink: 1, height: 18, bevel: "status", justifyContent: "center", paddingLeft: 3 }}>
-        <Text testID="paint-status" numberOfLines={1} style={{ fontSize: FONT }}>
+    <View
+      style={{
+        height: 22,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 2,
+        paddingTop: 2,
+        paddingLeft: 2,
+        flexShrink: 0,
+        backgroundColor: FACE,
+      }}
+    >
+      <View
+        style={{
+          flexGrow: 1,
+          flexShrink: 1,
+          height: 18,
+          bevel: "status",
+          justifyContent: "center",
+          paddingLeft: 3,
+        }}
+      >
+        <Text
+          testID="paint-status"
+          numberOfLines={1}
+          style={{ fontSize: FONT }}
+        >
           {help ?? HELP}
         </Text>
       </View>
@@ -141,24 +272,93 @@ function StatusBarImpl({ api }: { api: { current: StatusApi | null } }) {
 const StatusBar = memo(StatusBarImpl);
 
 /** What follows the pointer over the canvas: the eraser's square, the magnifier's frame. */
-type HoverApi = { set(r: { x: number; y: number; w: number; h: number; fill?: number } | null): void };
+type HoverApi = {
+  set(
+    r: { x: number; y: number; w: number; h: number; fill?: number } | null,
+  ): void;
+};
 function HoverImpl({ api }: { api: { current: HoverApi | null } }) {
-  const [r, setR] = useState<{ x: number; y: number; w: number; h: number; fill?: number } | null>(null);
+  const [r, setR] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    fill?: number;
+  } | null>(null);
   api.current = { set: setR };
   if (r === null) return null;
-  return <View style={{ position: "absolute", left: r.x, top: r.y, width: r.w, height: r.h, borderWidth: 1, borderColor: BLACK, backgroundColor: r.fill }} />;
+  return (
+    <View
+      style={{
+        position: "absolute",
+        left: r.x,
+        top: r.y,
+        width: r.w,
+        height: r.h,
+        borderWidth: 1,
+        borderColor: BLACK,
+        backgroundColor: r.fill,
+      }}
+    />
+  );
 }
 const Hover = memo(HoverImpl);
 
 /** A dotted frame, as Paint marks a selection or a stretch in progress. */
-function Dotted({ x, y, w, h }: { x: number; y: number; w: number; h: number }) {
+function Dotted({
+  x,
+  y,
+  w,
+  h,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}) {
   const d: [number, number] = [BLACK, WHITE];
   return (
     <>
-      <View style={{ position: "absolute", left: x, top: y, width: w, height: 1, dither: d }} />
-      <View style={{ position: "absolute", left: x, top: y + h - 1, width: w, height: 1, dither: d }} />
-      <View style={{ position: "absolute", left: x, top: y, width: 1, height: h, dither: d }} />
-      <View style={{ position: "absolute", left: x + w - 1, top: y, width: 1, height: h, dither: d }} />
+      <View
+        style={{
+          position: "absolute",
+          left: x,
+          top: y,
+          width: w,
+          height: 1,
+          dither: d,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          left: x,
+          top: y + h - 1,
+          width: w,
+          height: 1,
+          dither: d,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          left: x,
+          top: y,
+          width: 1,
+          height: h,
+          dither: d,
+        }}
+      />
+      <View
+        style={{
+          position: "absolute",
+          left: x + w - 1,
+          top: y,
+          width: 1,
+          height: h,
+          dither: d,
+        }}
+      />
     </>
   );
 }
@@ -193,8 +393,14 @@ function composite(dst: Img, src: Surface, x: number, y: number): void {
         continue;
       }
       const d = dst.pixels[i];
-      const ch = (sh: number) => Math.min(255, ((s >>> sh) & 255) + Math.round((((d >>> sh) & 255) * (255 - a)) / 255));
-      dst.pixels[i] = (0xff000000 | (ch(16) << 16) | (ch(8) << 8) | ch(0)) >>> 0;
+      const ch = (sh: number) =>
+        Math.min(
+          255,
+          ((s >>> sh) & 255) +
+            Math.round((((d >>> sh) & 255) * (255 - a)) / 255),
+        );
+      dst.pixels[i] =
+        (0xff000000 | (ch(16) << 16) | (ch(8) << 8) | ch(0)) >>> 0;
     }
   }
 }
@@ -218,7 +424,13 @@ function wrapText(s: string, w: number, size: number, f: number): string[] {
 
 const pxOf = (pt: number) => Math.round((pt * 4) / 3);
 
-function renderText(t: TextBox, st: TextStyle, fg: number, bg: number, opaqueBg: boolean): Surface {
+function renderText(
+  t: TextBox,
+  st: TextStyle,
+  fg: number,
+  bg: number,
+  opaqueBg: boolean,
+): Surface {
   const s = newSurface(Math.max(1, t.w), Math.max(1, t.h));
   if (opaqueBg) s.pixels.fill(opaque(bg));
   const f = font(st.family, st.bold, st.italic);
@@ -228,26 +440,47 @@ function renderText(t: TextBox, st: TextStyle, fg: number, bg: number, opaqueBg:
   wrapText(t.text, t.w, size, f).forEach((l, i) => {
     const y = i * lh;
     const end = drawText(0, y, l, fg, undefined, size, f);
-    if (st.underline && l) fbFill(0, y + lh - Math.max(2, Math.round(size / 8)), Math.ceil(end), Math.max(1, Math.round(size / 14)), fg);
+    if (st.underline && l)
+      fbFill(
+        0,
+        y + lh - Math.max(2, Math.round(size / 8)),
+        Math.ceil(end),
+        Math.max(1, Math.round(size / 14)),
+        fg,
+      );
   });
   target();
   return s;
 }
 
 /** What's opened, and what's saved; a picture bigger than that isn't. */
-const OPENED = [{ label: "Pictures", endings: [".bmp", ...PICTURE_ENDINGS.filter((e) => e !== ".bmp")] }, ALL_FILES];
+const OPENED = [
+  {
+    label: "Pictures",
+    endings: [".bmp", ...PICTURE_ENDINGS.filter((e) => e !== ".bmp")],
+  },
+  ALL_FILES,
+];
 const SAVED = [{ label: "24-bit Bitmap", endings: [".bmp"] }];
 const FILE_MAX = 64 << 20;
 const SIDE_MAX = 4096;
 
 /** A picture on paper: what's transparent in it is white. */
 function onWhite(s: Surface): Img {
-  if (s.width > SIDE_MAX || s.height > SIDE_MAX) throw new Error(`The picture is too big for Paint (${s.width} x ${s.height}).`);
+  if (s.width > SIDE_MAX || s.height > SIDE_MAX)
+    throw new Error(
+      `The picture is too big for Paint (${s.width} x ${s.height}).`,
+    );
   const out = R.newImage(s.width, s.height, WHITE);
   for (let i = 0; i < out.pixels.length; i++) {
     const p = s.pixels[i];
     const left = 255 - (p >>> 24);
-    out.pixels[i] = (0xff000000 | (Math.min(255, ((p >> 16) & 255) + left) << 16) | (Math.min(255, ((p >> 8) & 255) + left) << 8) | Math.min(255, (p & 255) + left)) >>> 0;
+    out.pixels[i] =
+      (0xff000000 |
+        (Math.min(255, ((p >> 16) & 255) + left) << 16) |
+        (Math.min(255, ((p >> 8) & 255) + left) << 8) |
+        Math.min(255, (p & 255) + left)) >>>
+      0;
   }
   return out;
 }
@@ -260,7 +493,14 @@ export function Paint({ id, arg, width, height }: AppProps) {
   // ---- The document ----
   // useState's initializer runs once; useRef's argument would make a new
   // canvas on every render.
-  const [docInit] = useState(() => ({ img: R.newImage(DEFAULT_W, DEFAULT_H, WHITE), undo: [] as Img[], redo: [] as Img[], dirty: false, path: null as string | null, mono: false }));
+  const [docInit] = useState(() => ({
+    img: R.newImage(DEFAULT_W, DEFAULT_H, WHITE),
+    undo: [] as Img[],
+    redo: [] as Img[],
+    dirty: false,
+    path: null as string | null,
+    mono: false,
+  }));
   const doc = useRef(docInit);
   const [, setVer] = useState(0);
   const bump = () => setVer((v) => v + 1);
@@ -274,13 +514,26 @@ export function Paint({ id, arg, width, height }: AppProps) {
   const [fg, setFg] = useState(BLACK);
   const [bg, setBg] = useState(WHITE);
   const [palette, setPalette] = useState(PALETTE);
-  const [textStyle, setTextStyle] = useState<TextStyle>({ family: "pixel", size: 8, bold: false, italic: false, underline: false });
+  const [textStyle, setTextStyle] = useState<TextStyle>({
+    family: "pixel",
+    size: 8,
+    bold: false,
+    italic: false,
+    underline: false,
+  });
 
   // ---- The view ----
   const [zoom, setZoomState] = useState(1);
   const [scroll, setScroll] = useState({ x: 0, y: 0 });
   const [frame, setFrame] = useState({ w: 0, h: 0 });
-  const [show, setShow] = useState({ tools: true, colors: true, status: true, text: true, grid: false, thumb: false });
+  const [show, setShow] = useState({
+    tools: true,
+    colors: true,
+    status: true,
+    text: true,
+    grid: false,
+    thumb: false,
+  });
   const [viewBitmap, setViewBitmap] = useState(false);
   const [cursor, setCursorName] = useState<CursorName>("pencil");
 
@@ -297,10 +550,17 @@ export function Paint({ id, arg, width, height }: AppProps) {
     textRef.current = t;
     setTextBoxState(t);
   };
-  const [preview, setPreview] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [preview, setPreview] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [menuX, setMenuX] = useState<Record<string, number>>({});
-  const [dialog, setDialog] = useState<{ kind: string; arg?: number } | null>(null);
+  const [dialog, setDialog] = useState<{ kind: string; arg?: number } | null>(
+    null,
+  );
   const [message, setMessage] = useState<MessageSpec | null>(null);
 
   const gesture = useRef<Gesture>({ kind: "none" });
@@ -348,7 +608,9 @@ export function Paint({ id, arg, width, height }: AppProps) {
     if (status.current !== null) f(status.current);
   };
   const help = (h: string | null) => status_((s) => s.help(h));
-  const hoverSet = (r: { x: number; y: number; w: number; h: number; fill?: number } | null) => {
+  const hoverSet = (
+    r: { x: number; y: number; w: number; h: number; fill?: number } | null,
+  ) => {
     if (hover.current !== null) hover.current.set(r);
   };
 
@@ -361,10 +623,12 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const y0 = clampInt(b.y0, 0, d.img.height);
     const x1 = clampInt(b.x1, 0, d.img.width);
     const y1 = clampInt(b.y1, 0, d.img.height);
-    if (x1 > x0 && y1 > y0 && canvasBox.current !== null) redraw(canvasBox.current, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k);
+    if (x1 > x0 && y1 > y0 && canvasBox.current !== null)
+      redraw(canvasBox.current, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k);
     if (thumbBox.current !== null) redraw(thumbBox.current);
   };
-  const showAll = () => showBox({ x0: 0, y0: 0, x1: d.img.width, y1: d.img.height });
+  const showAll = () =>
+    showBox({ x0: 0, y0: 0, x1: d.img.width, y1: d.img.height });
 
   const pushUndo = () => {
     d.undo.push(R.copyImage(d.img));
@@ -386,8 +650,20 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const s = selRef.current;
     if (s === null) return;
     if (s.floating) {
-      R.blit(d.img, s.img, s.x, s.y, s.mask, transparentNow() ? live.current.bg : undefined);
-      showBox({ x0: s.x, y0: s.y, x1: s.x + s.img.width, y1: s.y + s.img.height });
+      R.blit(
+        d.img,
+        s.img,
+        s.x,
+        s.y,
+        s.mask,
+        transparentNow() ? live.current.bg : undefined,
+      );
+      showBox({
+        x0: s.x,
+        y0: s.y,
+        x1: s.x + s.img.width,
+        y1: s.y + s.img.height,
+      });
     }
     setSel(null);
   };
@@ -403,16 +679,35 @@ export function Paint({ id, arg, width, height }: AppProps) {
           if (s.mask !== null && !s.mask[r * s.img.width + q]) continue;
           const x = s.x + q;
           const y = s.y + r;
-          if (x >= 0 && y >= 0 && x < d.img.width && y < d.img.height) d.img.pixels[y * d.img.width + x] = c;
+          if (x >= 0 && y >= 0 && x < d.img.width && y < d.img.height)
+            d.img.pixels[y * d.img.width + x] = c;
         }
-      showBox({ x0: s.x, y0: s.y, x1: s.x + s.img.width, y1: s.y + s.img.height });
+      showBox({
+        x0: s.x,
+        y0: s.y,
+        x1: s.x + s.img.width,
+        y1: s.y + s.img.height,
+      });
     }
     s.floating = true;
   };
 
-  const makeSel = (x: number, y: number, w: number, h: number, mask: Uint8Array | null) => {
+  const makeSel = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    mask: Uint8Array | null,
+  ) => {
     if (w < 1 || h < 1) return;
-    setSel({ x, y, img: R.crop(d.img, x, y, w, h, live.current.bg), mask, floating: false, orig: null });
+    setSel({
+      x,
+      y,
+      img: R.crop(d.img, x, y, w, h, live.current.bg),
+      mask,
+      floating: false,
+      orig: null,
+    });
   };
 
   // ---- Text ----
@@ -423,7 +718,18 @@ export function Paint({ id, arg, width, height }: AppProps) {
     setTextBox(null);
     if (!t.text) return;
     pushUndo();
-    composite(d.img, renderText(t, textStyle, live.current.fg, live.current.bg, !transparentNow()), t.x, t.y);
+    composite(
+      d.img,
+      renderText(
+        t,
+        textStyle,
+        live.current.fg,
+        live.current.bg,
+        !transparentNow(),
+      ),
+      t.x,
+      t.y,
+    );
     showBox({ x0: t.x, y0: t.y, x1: t.x + t.w, y1: t.y + t.h });
     bump();
   };
@@ -442,14 +748,28 @@ export function Paint({ id, arg, width, height }: AppProps) {
     poly.current = null;
     d.img.pixels.set(p.backup.pixels);
     const { line, fill } = shapeColors(p.color, p.other);
-    const b = R.polygon(d.img, p.pts, live.current.opts.lineWidth, line, fill, true);
+    const b = R.polygon(
+      d.img,
+      p.pts,
+      live.current.opts.lineWidth,
+      line,
+      fill,
+      true,
+    );
     showBox(R.boxUnion(p.box, b));
     bump();
   };
 
-  const shapeColors = (color: number, other: number): { line: number | undefined; fill: number | undefined } => {
+  const shapeColors = (
+    color: number,
+    other: number,
+  ): { line: number | undefined; fill: number | undefined } => {
     const f = live.current.opts.fillStyle;
-    return f === 0 ? { line: color, fill: undefined } : f === 1 ? { line: color, fill: other } : { line: undefined, fill: other };
+    return f === 0
+      ? { line: color, fill: undefined }
+      : f === 1
+        ? { line: color, fill: other }
+        : { line: undefined, fill: other };
   };
 
   const settle = () => {
@@ -466,7 +786,19 @@ export function Paint({ id, arg, width, height }: AppProps) {
   };
 
   const cursorFor = (t: Tool): CursorName =>
-    t === "pencil" ? "pencil" : t === "fill" ? "fill" : t === "picker" ? "picker" : t === "magnifier" ? "magnifier" : t === "airbrush" ? "airbrush" : t === "eraser" ? "none" : "cross";
+    t === "pencil"
+      ? "pencil"
+      : t === "fill"
+        ? "fill"
+        : t === "picker"
+          ? "picker"
+          : t === "magnifier"
+            ? "magnifier"
+            : t === "airbrush"
+              ? "airbrush"
+              : t === "eraser"
+                ? "none"
+                : "cross";
 
   // ---- Zoom ----
 
@@ -476,7 +808,10 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const mx = cx ?? (L.scroll.x + viewW / 2 - MARGIN) / L.zoom;
     const my = cy ?? (L.scroll.y + viewH / 2 - MARGIN) / L.zoom;
     setZoomState(k);
-    setScroll({ x: Math.max(0, Math.round(mx * k - viewW / 2 + MARGIN)), y: Math.max(0, Math.round(my * k - viewH / 2 + MARGIN)) });
+    setScroll({
+      x: Math.max(0, Math.round(mx * k - viewW / 2 + MARGIN)),
+      y: Math.max(0, Math.round(my * k - viewH / 2 + MARGIN)),
+    });
     if (k < 4) setShow((s) => ({ ...s, grid: false }));
     if (k === 1) setShow((s) => ({ ...s, thumb: false }));
   };
@@ -485,7 +820,10 @@ export function Paint({ id, arg, width, height }: AppProps) {
 
   const toImg = (e: PointerEvent) => {
     const L = live.current;
-    return { x: Math.floor((e.localX - MARGIN + L.scroll.x) / L.zoom), y: Math.floor((e.localY - MARGIN + L.scroll.y) / L.zoom) };
+    return {
+      x: Math.floor((e.localX - MARGIN + L.scroll.x) / L.zoom),
+      y: Math.floor((e.localY - MARGIN + L.scroll.y) / L.zoom),
+    };
   };
 
   /** Where a selection's handles are on screen, and which one (if any) is at (vx, vy) in the view. */
@@ -498,11 +836,17 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const xm = (x0 + x1) >> 1;
     const ym = (y0 + y1) >> 1;
     const spots: [string, number, number][] = [
-      ["nw", x0 - 2, y0 - 2], ["n", xm, y0 - 2], ["ne", x1 + 1, y0 - 2],
-      ["w", x0 - 2, ym], ["e", x1 + 1, ym],
-      ["sw", x0 - 2, y1 + 1], ["s", xm, y1 + 1], ["se", x1 + 1, y1 + 1],
+      ["nw", x0 - 2, y0 - 2],
+      ["n", xm, y0 - 2],
+      ["ne", x1 + 1, y0 - 2],
+      ["w", x0 - 2, ym],
+      ["e", x1 + 1, ym],
+      ["sw", x0 - 2, y1 + 1],
+      ["s", xm, y1 + 1],
+      ["se", x1 + 1, y1 + 1],
     ];
-    for (const [h, hx, hy] of spots) if (Math.abs(vx - hx) <= 2 && Math.abs(vy - hy) <= 2) return h;
+    for (const [h, hx, hy] of spots)
+      if (Math.abs(vx - hx) <= 2 && Math.abs(vy - hy) <= 2) return h;
     if (vx >= x0 && vx < x1 && vy >= y0 && vy < y1) return "inside";
     return null;
   };
@@ -519,7 +863,12 @@ export function Paint({ id, arg, width, height }: AppProps) {
     return null;
   };
 
-  const handleCursor = (h: string): CursorName => (h === "e" || h === "w" ? "sizeWE" : h === "n" || h === "s" ? "sizeNS" : "sizeNWSE");
+  const handleCursor = (h: string): CursorName =>
+    h === "e" || h === "w"
+      ? "sizeWE"
+      : h === "n" || h === "s"
+        ? "sizeNS"
+        : "sizeNWSE";
 
   const strokeBrush = (t: Tool) => {
     const o = live.current.opts;
@@ -550,7 +899,12 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const ch = canvasHandle(e.localX, e.localY);
     if (ch !== null && !right) {
       settle();
-      gesture.current = { kind: "canvas", handle: ch, w: d.img.width, h: d.img.height };
+      gesture.current = {
+        kind: "canvas",
+        handle: ch,
+        w: d.img.width,
+        h: d.img.height,
+      };
       return;
     }
     // A selection: its handles stretch it, inside moves it, outside drops it.
@@ -561,17 +915,41 @@ export function Paint({ id, arg, width, height }: AppProps) {
         else if (e.ctrlKey) {
           // Ctrl+drag a floating selection: leave a copy behind.
           pushUndo();
-          R.blit(d.img, s.img, s.x, s.y, s.mask, transparentNow() ? L.bg : undefined);
-          showBox({ x0: s.x, y0: s.y, x1: s.x + s.img.width, y1: s.y + s.img.height });
+          R.blit(
+            d.img,
+            s.img,
+            s.x,
+            s.y,
+            s.mask,
+            transparentNow() ? L.bg : undefined,
+          );
+          showBox({
+            x0: s.x,
+            y0: s.y,
+            x1: s.x + s.img.width,
+            y1: s.y + s.img.height,
+          });
         }
-        gesture.current = { kind: "move", dx: p.x - s.x, dy: p.y - s.y, smear: e.shiftKey };
+        gesture.current = {
+          kind: "move",
+          dx: p.x - s.x,
+          dy: p.y - s.y,
+          smear: e.shiftKey,
+        };
         setSel(s);
         return;
       }
       if (h !== null) {
         lift(s, false);
         if (s.orig === null) s.orig = s.img;
-        gesture.current = { kind: "size", handle: h, x0: s.x, y0: s.y, x1: s.x + s.img.width, y1: s.y + s.img.height };
+        gesture.current = {
+          kind: "size",
+          handle: h,
+          x0: s.x,
+          y0: s.y,
+          x1: s.x + s.img.width,
+          y1: s.y + s.img.height,
+        };
         return;
       }
       dropSel();
@@ -581,7 +959,8 @@ export function Paint({ id, arg, width, height }: AppProps) {
     }
     if (textRef.current !== null) {
       const tb = textRef.current;
-      if (p.x >= tb.x && p.y >= tb.y && p.x < tb.x + tb.w && p.y < tb.y + tb.h) return;
+      if (p.x >= tb.x && p.y >= tb.y && p.x < tb.x + tb.w && p.y < tb.y + tb.h)
+        return;
       commitText();
       return;
     }
@@ -598,7 +977,14 @@ export function Paint({ id, arg, width, height }: AppProps) {
           R.dab(d.img, p.x, p.y, strokeBrush(t), t === "eraser" ? L.bg : color);
           showBox({ x0: p.x - 6, y0: p.y - 6, x1: p.x + 7, y1: p.y + 7 });
         }
-        gesture.current = { kind: "stroke", color: t === "eraser" ? L.bg : color, other, x: p.x, y: p.y, right };
+        gesture.current = {
+          kind: "stroke",
+          color: t === "eraser" ? L.bg : color,
+          other,
+          x: p.x,
+          y: p.y,
+          right,
+        };
         break;
       }
       case "airbrush": {
@@ -606,7 +992,14 @@ export function Paint({ id, arg, width, height }: AppProps) {
         sprayAt(color);
         clearInterval(sprayTimer.current);
         sprayTimer.current = setInterval(() => sprayAt(color), 40);
-        gesture.current = { kind: "stroke", color, other, x: p.x, y: p.y, right };
+        gesture.current = {
+          kind: "stroke",
+          color,
+          other,
+          x: p.x,
+          y: p.y,
+          right,
+        };
         break;
       }
       case "fill": {
@@ -631,7 +1024,15 @@ export function Paint({ id, arg, width, height }: AppProps) {
       case "ellipse":
       case "roundrect": {
         pushUndo();
-        gesture.current = { kind: "shape", color, other, x0: p.x, y0: p.y, backup: R.copyImage(d.img), box: R.EMPTY };
+        gesture.current = {
+          kind: "shape",
+          color,
+          other,
+          x0: p.x,
+          y0: p.y,
+          backup: R.copyImage(d.img),
+          box: R.EMPTY,
+        };
         drawShape(p.x, p.y, e.shiftKey);
         break;
       }
@@ -639,7 +1040,13 @@ export function Paint({ id, arg, width, height }: AppProps) {
         const c = curve.current;
         if (c === null) {
           pushUndo();
-          curve.current = { pts: [p.x, p.y, p.x, p.y, p.x, p.y, p.x, p.y], stage: 0, backup: R.copyImage(d.img), color, box: R.EMPTY };
+          curve.current = {
+            pts: [p.x, p.y, p.x, p.y, p.x, p.y, p.x, p.y],
+            stage: 0,
+            backup: R.copyImage(d.img),
+            color,
+            box: R.EMPTY,
+          };
         }
         gesture.current = { kind: "curve" };
         drawCurve(p.x, p.y);
@@ -649,11 +1056,21 @@ export function Paint({ id, arg, width, height }: AppProps) {
         const q = poly.current;
         if (q === null) {
           pushUndo();
-          poly.current = { pts: [p.x, p.y, p.x, p.y], backup: R.copyImage(d.img), color, other, box: R.EMPTY };
+          poly.current = {
+            pts: [p.x, p.y, p.x, p.y],
+            backup: R.copyImage(d.img),
+            color,
+            other,
+            box: R.EMPTY,
+          };
         } else {
           const n = q.pts.length;
           // Back at the start: done.
-          if (n >= 6 && Math.abs(p.x - q.pts[0]) <= 2 && Math.abs(p.y - q.pts[1]) <= 2) {
+          if (
+            n >= 6 &&
+            Math.abs(p.x - q.pts[0]) <= 2 &&
+            Math.abs(p.y - q.pts[1]) <= 2
+          ) {
             finishPolygon();
             return;
           }
@@ -665,10 +1082,21 @@ export function Paint({ id, arg, width, height }: AppProps) {
       }
       case "select":
       case "text":
-        gesture.current = { kind: t === "select" ? "select" : "text", x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+        gesture.current = {
+          kind: t === "select" ? "select" : "text",
+          x0: p.x,
+          y0: p.y,
+          x1: p.x,
+          y1: p.y,
+        };
         break;
       case "freeselect":
-        gesture.current = { kind: "free", pts: [p.x, p.y], backup: R.copyImage(d.img), box: R.EMPTY };
+        gesture.current = {
+          kind: "free",
+          pts: [p.x, p.y],
+          backup: R.copyImage(d.img),
+          box: R.EMPTY,
+        };
         break;
     }
   };
@@ -681,7 +1109,14 @@ export function Paint({ id, arg, width, height }: AppProps) {
   };
 
   /** The second corner, squared up (or the line snapped to 45 degrees) with Shift. */
-  const constrain = (x0: number, y0: number, x: number, y: number, isLine: boolean, shift: boolean): [number, number] => {
+  const constrain = (
+    x0: number,
+    y0: number,
+    x: number,
+    y: number,
+    isLine: boolean,
+    shift: boolean,
+  ): [number, number] => {
     if (!shift) return [x, y];
     const dx = x - x0;
     const dy = y - y0;
@@ -708,13 +1143,16 @@ export function Paint({ id, arg, width, height }: AppProps) {
     if (t === "line") b = R.line(d.img, g.x0, g.y0, ex, ey, R.pen(w), g.color);
     else {
       const { line, fill } = shapeColors(g.color, g.other);
-      const draw = t === "rect" ? R.rect : t === "ellipse" ? R.ellipse : R.roundRect;
+      const draw =
+        t === "rect" ? R.rect : t === "ellipse" ? R.ellipse : R.roundRect;
       b = draw(d.img, g.x0, g.y0, ex, ey, w, line, fill);
       b = { x0: b.x0 - 1, y0: b.y0 - 1, x1: b.x1 + 1, y1: b.y1 + 1 };
     }
     showBox(R.boxUnion(g.box, b));
     g.box = b;
-    status_((s) => s.size(`${Math.abs(ex - g.x0) + 1}x${Math.abs(ey - g.y0) + 1}`));
+    status_((s) =>
+      s.size(`${Math.abs(ex - g.x0) + 1}x${Math.abs(ey - g.y0) + 1}`),
+    );
   };
 
   const drawCurve = (x: number, y: number) => {
@@ -746,7 +1184,14 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const q = poly.current;
     if (q === null) return;
     d.img.pixels.set(q.backup.pixels);
-    const b = R.polygon(d.img, q.pts, live.current.opts.lineWidth, q.color, undefined, false);
+    const b = R.polygon(
+      d.img,
+      q.pts,
+      live.current.opts.lineWidth,
+      q.color,
+      undefined,
+      false,
+    );
     showBox(R.boxUnion(q.box, b));
     q.box = b;
   };
@@ -757,7 +1202,8 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const L = live.current;
     const g = gesture.current;
     const held = (e.buttons & 3) !== 0;
-    const inside = p.x >= 0 && p.y >= 0 && p.x < d.img.width && p.y < d.img.height;
+    const inside =
+      p.x >= 0 && p.y >= 0 && p.x < d.img.width && p.y < d.img.height;
     status_((s) => s.pos(inside ? `${p.x},${p.y}` : ""));
 
     if (!held || g.kind === "none") {
@@ -774,11 +1220,28 @@ export function Paint({ id, arg, width, height }: AppProps) {
       const k = L.zoom;
       if (L.tool === "eraser" && inside) {
         const n = L.opts.eraser;
-        hoverSet({ x: MARGIN - sx + (p.x - (n >> 1)) * k, y: MARGIN - sy + (p.y - (n >> 1)) * k, w: n * k, h: n * k, fill: L.bg });
+        hoverSet({
+          x: MARGIN - sx + (p.x - (n >> 1)) * k,
+          y: MARGIN - sy + (p.y - (n >> 1)) * k,
+          w: n * k,
+          h: n * k,
+          fill: L.bg,
+        });
       } else if (L.tool === "magnifier" && L.zoom === 1 && inside) {
         const w = Math.floor(viewW / 4);
         const h = Math.floor(viewH / 4);
-        hoverSet({ x: MARGIN - sx + clampInt(p.x - (w >> 1), 0, Math.max(0, d.img.width - w)), y: MARGIN - sy + clampInt(p.y - (h >> 1), 0, Math.max(0, d.img.height - h)), w: Math.min(w, d.img.width), h: Math.min(h, d.img.height) });
+        hoverSet({
+          x:
+            MARGIN -
+            sx +
+            clampInt(p.x - (w >> 1), 0, Math.max(0, d.img.width - w)),
+          y:
+            MARGIN -
+            sy +
+            clampInt(p.y - (h >> 1), 0, Math.max(0, d.img.height - h)),
+          w: Math.min(w, d.img.width),
+          h: Math.min(h, d.img.height),
+        });
       } else hoverSet(null);
       if (!held && L.tool === "polygon" && poly.current === null) return;
       if (!held) return;
@@ -788,15 +1251,25 @@ export function Paint({ id, arg, width, height }: AppProps) {
       case "stroke": {
         if (L.tool === "airbrush") return;
         const b = strokeBrush(L.tool);
-        if (L.tool === "eraser" && g.right) R.walk(g.x, g.y, p.x, p.y, (x, y) => R.replaceSquare(d.img, x, y, L.opts.eraser, L.fg, L.bg));
-        else R.walk(g.x, g.y, p.x, p.y, (x, y) => R.dab(d.img, x, y, b, g.color));
+        if (L.tool === "eraser" && g.right)
+          R.walk(g.x, g.y, p.x, p.y, (x, y) =>
+            R.replaceSquare(d.img, x, y, L.opts.eraser, L.fg, L.bg),
+          );
+        else
+          R.walk(g.x, g.y, p.x, p.y, (x, y) => R.dab(d.img, x, y, b, g.color));
         showBox(R.boxOf([g.x, g.y, p.x, p.y], 7));
         g.x = p.x;
         g.y = p.y;
         if (L.tool === "eraser") {
           const n = L.opts.eraser;
           const k = L.zoom;
-          hoverSet({ x: MARGIN - sx + (p.x - (n >> 1)) * k, y: MARGIN - sy + (p.y - (n >> 1)) * k, w: n * k, h: n * k, fill: L.bg });
+          hoverSet({
+            x: MARGIN - sx + (p.x - (n >> 1)) * k,
+            y: MARGIN - sy + (p.y - (n >> 1)) * k,
+            w: n * k,
+            h: n * k,
+            fill: L.bg,
+          });
         }
         break;
       }
@@ -822,7 +1295,12 @@ export function Paint({ id, arg, width, height }: AppProps) {
       case "text": {
         g.x1 = p.x;
         g.y1 = p.y;
-        const [x0, y0, x1, y1] = R.norm(g.x0, g.y0, clampInt(p.x, 0, d.img.width - 1), clampInt(p.y, 0, d.img.height - 1));
+        const [x0, y0, x1, y1] = R.norm(
+          g.x0,
+          g.y0,
+          clampInt(p.x, 0, d.img.width - 1),
+          clampInt(p.y, 0, d.img.height - 1),
+        );
         setPreview({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 });
         status_((s) => s.size(`${x1 - x0 + 1}x${y1 - y0 + 1}`));
         break;
@@ -846,8 +1324,22 @@ export function Paint({ id, arg, width, height }: AppProps) {
       case "move": {
         const s = selRef.current;
         if (s === null) break;
-        if (g.smear) R.blit(d.img, s.img, s.x, s.y, s.mask, transparentNow() ? L.bg : undefined);
-        if (g.smear) showBox({ x0: s.x, y0: s.y, x1: s.x + s.img.width, y1: s.y + s.img.height });
+        if (g.smear)
+          R.blit(
+            d.img,
+            s.img,
+            s.x,
+            s.y,
+            s.mask,
+            transparentNow() ? L.bg : undefined,
+          );
+        if (g.smear)
+          showBox({
+            x0: s.x,
+            y0: s.y,
+            x1: s.x + s.img.width,
+            y1: s.y + s.img.height,
+          });
         s.x = p.x - g.dx;
         s.y = p.y - g.dy;
         setSel(s);
@@ -914,11 +1406,23 @@ export function Paint({ id, arg, width, height }: AppProps) {
       case "select":
       case "text": {
         setPreview(null);
-        const [x0, y0, x1, y1] = R.norm(g.x0, g.y0, clampInt(g.x1, 0, d.img.width - 1), clampInt(g.y1, 0, d.img.height - 1));
+        const [x0, y0, x1, y1] = R.norm(
+          g.x0,
+          g.y0,
+          clampInt(g.x1, 0, d.img.width - 1),
+          clampInt(g.y1, 0, d.img.height - 1),
+        );
         if (g.kind === "select") {
-          if (x1 > x0 || y1 > y0) makeSel(x0, y0, x1 - x0 + 1, y1 - y0 + 1, null);
+          if (x1 > x0 || y1 > y0)
+            makeSel(x0, y0, x1 - x0 + 1, y1 - y0 + 1, null);
         } else {
-          const tb = { x: x0, y: y0, w: Math.max(40, x1 - x0 + 1), h: Math.max(pxOf(textStyle.size) + 6, y1 - y0 + 1), text: "" };
+          const tb = {
+            x: x0,
+            y: y0,
+            w: Math.max(40, x1 - x0 + 1),
+            h: Math.max(pxOf(textStyle.size) + 6, y1 - y0 + 1),
+            text: "",
+          };
           setTextBox(tb);
           setShow((s) => ({ ...s, text: true }));
         }
@@ -928,7 +1432,9 @@ export function Paint({ id, arg, width, height }: AppProps) {
         d.img.pixels.set(g.backup.pixels);
         showBox(R.boxOf(g.pts, 1));
         if (g.pts.length >= 6) {
-          const pts = g.pts.map((v, i) => clampInt(v, 0, (i & 1 ? d.img.height : d.img.width) - 1));
+          const pts = g.pts.map((v, i) =>
+            clampInt(v, 0, (i & 1 ? d.img.height : d.img.width) - 1),
+          );
           const b = R.boxOf(pts, 0);
           const w = b.x1 - b.x0;
           const h = b.y1 - b.y0;
@@ -957,7 +1463,13 @@ export function Paint({ id, arg, width, height }: AppProps) {
       icon: "warning",
       text: `Save changes to ${name}?`,
       buttons: [
-        { label: "&Yes", onClick: () => (d.path === null ? setDialog({ kind: "save", arg: 1 }) : savePicture(d.path)) },
+        {
+          label: "&Yes",
+          onClick: () =>
+            d.path === null
+              ? setDialog({ kind: "save", arg: 1 })
+              : savePicture(d.path),
+        },
         { label: "&No", onClick: then },
         { label: "Cancel", onClick: () => {} },
       ],
@@ -983,7 +1495,12 @@ export function Paint({ id, arg, width, height }: AppProps) {
     });
 
   const trouble = (e: unknown) => {
-    setMessage({ title: "Paint", icon: "error", text: e instanceof Error ? e.message : String(e), buttons: [{ label: "OK", onClick: () => {} }] });
+    setMessage({
+      title: "Paint",
+      icon: "error",
+      text: e instanceof Error ? e.message : String(e),
+      buttons: [{ label: "OK", onClick: () => {} }],
+    });
   };
   const savePicture = (path: string) => {
     settle();
@@ -1043,7 +1560,10 @@ export function Paint({ id, arg, width, height }: AppProps) {
   const copy = () => {
     const s = selRef.current;
     if (s === null) return;
-    clipboard = { img: R.copyImage(s.img), mask: s.mask === null ? null : s.mask.slice() };
+    clipboard = {
+      img: R.copyImage(s.img),
+      mask: s.mask === null ? null : s.mask.slice(),
+    };
     bump();
   };
   const clearSel = () => {
@@ -1061,7 +1581,14 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const x = Math.max(0, Math.floor((sx - MARGIN) / k));
     const y = Math.max(0, Math.floor((sy - MARGIN) / k));
     pushUndo();
-    setSel({ x, y, img: R.copyImage(clipboard.img), mask: clipboard.mask, floating: true, orig: null });
+    setSel({
+      x,
+      y,
+      img: R.copyImage(clipboard.img),
+      mask: clipboard.mask,
+      floating: true,
+      orig: null,
+    });
     bump();
   };
   const selectAll = () => {
@@ -1095,7 +1622,10 @@ export function Paint({ id, arg, width, height }: AppProps) {
       return out;
     });
 
-  const flipRotate = (op: FlipRotate) => transform((img) => (op === "h" ? R.flipH(img) : op === "v" ? R.flipV(img) : R.rotate(img, op)));
+  const flipRotate = (op: FlipRotate) =>
+    transform((img) =>
+      op === "h" ? R.flipH(img) : op === "v" ? R.flipV(img) : R.rotate(img, op),
+    );
 
   const clearImage = () => {
     settle();
@@ -1107,12 +1637,21 @@ export function Paint({ id, arg, width, height }: AppProps) {
 
   const setWallpaper = (tile: boolean) => {
     settle();
-    setTheme({ ...theme, wallpaper: { name, colors: theme.wallpaper.colors, image: R.copyImage(d.img), tile } });
+    setTheme({
+      ...theme,
+      wallpaper: {
+        name,
+        colors: theme.wallpaper.colors,
+        image: R.copyImage(d.img),
+        tile,
+      },
+    });
     log("paint", `wallpaper ${tile ? "tiled" : "centered"}`);
   };
 
   const exit = () => confirmDiscard(() => wm.close(id));
-  const toggle = (k: keyof typeof show) => setShow((s) => ({ ...s, [k]: !s[k] }));
+  const toggle = (k: keyof typeof show) =>
+    setShow((s) => ({ ...s, [k]: !s[k] }));
   const noPrinter = () =>
     setMessage({
       title: "Paint",
@@ -1127,84 +1666,298 @@ export function Paint({ id, arg, width, height }: AppProps) {
       name: "&File",
       testID: "paint-menu-file",
       items: [
-        { label: "&New", shortcut: "Ctrl+N", onClick: newPicture, help: "Creates a new document.", testID: "paint-new" },
-        { label: "&Open...", shortcut: "Ctrl+O", onClick: () => setDialog({ kind: "open" }), help: "Opens an existing document." },
-        { label: "&Save", shortcut: "Ctrl+S", onClick: () => (d.path === null ? setDialog({ kind: "save" }) : savePicture(d.path)), help: "Saves the active document." },
-        { label: "Save &As...", onClick: () => setDialog({ kind: "save" }), help: "Saves the active document with a new name.", testID: "paint-saveas" },
+        {
+          label: "&New",
+          shortcut: "Ctrl+N",
+          onClick: newPicture,
+          help: "Creates a new document.",
+          testID: "paint-new",
+        },
+        {
+          label: "&Open...",
+          shortcut: "Ctrl+O",
+          onClick: () => setDialog({ kind: "open" }),
+          help: "Opens an existing document.",
+        },
+        {
+          label: "&Save",
+          shortcut: "Ctrl+S",
+          onClick: () =>
+            d.path === null ? setDialog({ kind: "save" }) : savePicture(d.path),
+          help: "Saves the active document.",
+        },
+        {
+          label: "Save &As...",
+          onClick: () => setDialog({ kind: "save" }),
+          help: "Saves the active document with a new name.",
+          testID: "paint-saveas",
+        },
         { separator: true, label: "" },
-        { label: "Print Pre&view", onClick: noPrinter, help: "Displays full pages." },
-        { label: "Page Se&tup...", onClick: noPrinter, help: "Changes the page layout." },
-        { label: "&Print...", shortcut: "Ctrl+P", onClick: noPrinter, help: "Prints the active document and sets printing options." },
+        {
+          label: "Print Pre&view",
+          onClick: noPrinter,
+          help: "Displays full pages.",
+        },
+        {
+          label: "Page Se&tup...",
+          onClick: noPrinter,
+          help: "Changes the page layout.",
+        },
+        {
+          label: "&Print...",
+          shortcut: "Ctrl+P",
+          onClick: noPrinter,
+          help: "Prints the active document and sets printing options.",
+        },
         { separator: true, label: "" },
-        { label: "S&end...", disabled: true, help: "Sends a picture by using electronic mail." },
+        {
+          label: "S&end...",
+          disabled: true,
+          help: "Sends a picture by using electronic mail.",
+        },
         { separator: true, label: "" },
-        { label: "Set As Wa&llpaper (Tiled)", onClick: () => setWallpaper(true), help: "Tiles this bitmap as the desktop wallpaper.", testID: "paint-wallpaper-tiled" },
-        { label: "Set As Wallpaper (Ce&ntered)", onClick: () => setWallpaper(false), help: "Centers this bitmap as the desktop wallpaper.", testID: "paint-wallpaper-centered" },
+        {
+          label: "Set As Wa&llpaper (Tiled)",
+          onClick: () => setWallpaper(true),
+          help: "Tiles this bitmap as the desktop wallpaper.",
+          testID: "paint-wallpaper-tiled",
+        },
+        {
+          label: "Set As Wallpaper (Ce&ntered)",
+          onClick: () => setWallpaper(false),
+          help: "Centers this bitmap as the desktop wallpaper.",
+          testID: "paint-wallpaper-centered",
+        },
         { separator: true, label: "" },
-        { label: "E&xit", shortcut: "Alt+F4", onClick: exit, help: "Quits Paint.", testID: "paint-exit" },
+        {
+          label: "E&xit",
+          shortcut: "Alt+F4",
+          onClick: exit,
+          help: "Quits Paint.",
+          testID: "paint-exit",
+        },
       ],
     },
     {
       name: "&Edit",
       testID: "paint-menu-edit",
       items: [
-        { label: "&Undo", shortcut: "Ctrl+Z", onClick: undo, disabled: d.undo.length === 0 && textBox === null, help: "Undoes the last action.", testID: "paint-undo" },
-        { label: "&Repeat", shortcut: "F4", onClick: repeat, disabled: d.redo.length === 0, help: "Redoes the previously undone action." },
+        {
+          label: "&Undo",
+          shortcut: "Ctrl+Z",
+          onClick: undo,
+          disabled: d.undo.length === 0 && textBox === null,
+          help: "Undoes the last action.",
+          testID: "paint-undo",
+        },
+        {
+          label: "&Repeat",
+          shortcut: "F4",
+          onClick: repeat,
+          disabled: d.redo.length === 0,
+          help: "Redoes the previously undone action.",
+        },
         { separator: true, label: "" },
-        { label: "Cu&t", shortcut: "Ctrl+X", onClick: () => (copy(), clearSel()), disabled: !hasSel, help: "Cuts the selection and puts it on the Clipboard." },
-        { label: "&Copy", shortcut: "Ctrl+C", onClick: copy, disabled: !hasSel, help: "Copies the selection and puts it on the Clipboard.", testID: "paint-copy" },
-        { label: "&Paste", shortcut: "Ctrl+V", onClick: paste, disabled: clipboard === null, help: "Inserts the contents of the Clipboard.", testID: "paint-paste" },
-        { label: "C&lear Selection", shortcut: "Del", onClick: clearSel, disabled: !hasSel, help: "Deletes the selection." },
-        { label: "Select &All", shortcut: "Ctrl+L", onClick: selectAll, help: "Selects everything.", testID: "paint-selectall" },
+        {
+          label: "Cu&t",
+          shortcut: "Ctrl+X",
+          onClick: () => (copy(), clearSel()),
+          disabled: !hasSel,
+          help: "Cuts the selection and puts it on the Clipboard.",
+        },
+        {
+          label: "&Copy",
+          shortcut: "Ctrl+C",
+          onClick: copy,
+          disabled: !hasSel,
+          help: "Copies the selection and puts it on the Clipboard.",
+          testID: "paint-copy",
+        },
+        {
+          label: "&Paste",
+          shortcut: "Ctrl+V",
+          onClick: paste,
+          disabled: clipboard === null,
+          help: "Inserts the contents of the Clipboard.",
+          testID: "paint-paste",
+        },
+        {
+          label: "C&lear Selection",
+          shortcut: "Del",
+          onClick: clearSel,
+          disabled: !hasSel,
+          help: "Deletes the selection.",
+        },
+        {
+          label: "Select &All",
+          shortcut: "Ctrl+L",
+          onClick: selectAll,
+          help: "Selects everything.",
+          testID: "paint-selectall",
+        },
         { separator: true, label: "" },
-        { label: "C&opy To...", disabled: true, help: "Copies the selection to a file." },
-        { label: "Paste &From...", disabled: true, help: "Pastes a file into the selection." },
+        {
+          label: "C&opy To...",
+          disabled: true,
+          help: "Copies the selection to a file.",
+        },
+        {
+          label: "Paste &From...",
+          disabled: true,
+          help: "Pastes a file into the selection.",
+        },
       ],
     },
     {
       name: "&View",
       testID: "paint-menu-view",
       items: [
-        { label: "&Tool Box", shortcut: "Ctrl+T", checked: show.tools, onClick: () => toggle("tools"), help: "Shows or hides the tool box." },
-        { label: "&Color Box", shortcut: "Ctrl+A", checked: show.colors, onClick: () => toggle("colors"), help: "Shows or hides the color box." },
-        { label: "&Status Bar", checked: show.status, onClick: () => toggle("status"), help: "Shows or hides the status bar." },
-        { label: "T&ext Toolbar", checked: show.text, disabled: tool !== "text", onClick: () => toggle("text"), help: "Shows or hides the text toolbar." },
+        {
+          label: "&Tool Box",
+          shortcut: "Ctrl+T",
+          checked: show.tools,
+          onClick: () => toggle("tools"),
+          help: "Shows or hides the tool box.",
+        },
+        {
+          label: "&Color Box",
+          shortcut: "Ctrl+A",
+          checked: show.colors,
+          onClick: () => toggle("colors"),
+          help: "Shows or hides the color box.",
+        },
+        {
+          label: "&Status Bar",
+          checked: show.status,
+          onClick: () => toggle("status"),
+          help: "Shows or hides the status bar.",
+        },
+        {
+          label: "T&ext Toolbar",
+          checked: show.text,
+          disabled: tool !== "text",
+          onClick: () => toggle("text"),
+          help: "Shows or hides the text toolbar.",
+        },
         { separator: true, label: "" },
         {
           label: "&Zoom",
           help: "Zooms the picture.",
           testID: "paint-zoom",
           submenu: [
-            { label: "&Normal Size", shortcut: "Ctrl+PgUp", onClick: () => setZoom(1), disabled: zoom === 1, help: "Zooms the picture to 100%.", testID: "paint-zoom-normal" },
-            { label: "&Large Size", shortcut: "Ctrl+PgDn", onClick: () => setZoom(4), disabled: zoom === 4, help: "Zooms the picture to 400%.", testID: "paint-zoom-large" },
-            { label: "C&ustom...", onClick: () => setDialog({ kind: "zoom" }), help: "Zooms the picture." },
+            {
+              label: "&Normal Size",
+              shortcut: "Ctrl+PgUp",
+              onClick: () => setZoom(1),
+              disabled: zoom === 1,
+              help: "Zooms the picture to 100%.",
+              testID: "paint-zoom-normal",
+            },
+            {
+              label: "&Large Size",
+              shortcut: "Ctrl+PgDn",
+              onClick: () => setZoom(4),
+              disabled: zoom === 4,
+              help: "Zooms the picture to 400%.",
+              testID: "paint-zoom-large",
+            },
+            {
+              label: "C&ustom...",
+              onClick: () => setDialog({ kind: "zoom" }),
+              help: "Zooms the picture.",
+            },
             { separator: true, label: "" },
-            { label: "Show &Grid", shortcut: "Ctrl+G", checked: show.grid, disabled: zoom < 4, onClick: () => toggle("grid"), help: "Shows or hides the grid.", testID: "paint-grid" },
-            { label: "Show T&humbnail", checked: show.thumb, disabled: zoom === 1, onClick: () => toggle("thumb"), help: "Shows or hides the thumbnail view of the picture." },
+            {
+              label: "Show &Grid",
+              shortcut: "Ctrl+G",
+              checked: show.grid,
+              disabled: zoom < 4,
+              onClick: () => toggle("grid"),
+              help: "Shows or hides the grid.",
+              testID: "paint-grid",
+            },
+            {
+              label: "Show T&humbnail",
+              checked: show.thumb,
+              disabled: zoom === 1,
+              onClick: () => toggle("thumb"),
+              help: "Shows or hides the thumbnail view of the picture.",
+            },
           ],
         },
-        { label: "&View Bitmap", shortcut: "Ctrl+F", onClick: () => (settle(), setViewBitmap(true)), help: "Displays the entire picture." },
+        {
+          label: "&View Bitmap",
+          shortcut: "Ctrl+F",
+          onClick: () => (settle(), setViewBitmap(true)),
+          help: "Displays the entire picture.",
+        },
       ],
     },
     {
       name: "&Image",
       testID: "paint-menu-image",
       items: [
-        { label: "&Flip/Rotate...", shortcut: "Ctrl+R", onClick: () => setDialog({ kind: "flip" }), help: "Flips or rotates the picture or a selection.", testID: "paint-fliprotate-item" },
-        { label: "&Stretch/Skew...", shortcut: "Ctrl+W", onClick: () => setDialog({ kind: "stretch" }), help: "Stretches or skews the picture or a selection." },
-        { label: "&Invert Colors", shortcut: "Ctrl+I", onClick: invertColors, help: "Inverts the colors of the picture or a selection.", testID: "paint-invert" },
-        { label: "&Attributes...", shortcut: "Ctrl+E", onClick: () => setDialog({ kind: "attributes" }), help: "Changes the attributes of the picture.", testID: "paint-attributes-item" },
-        { label: "&Clear Image", shortcut: "Ctrl+Shft+N", onClick: clearImage, help: "Clears the picture or selection." },
+        {
+          label: "&Flip/Rotate...",
+          shortcut: "Ctrl+R",
+          onClick: () => setDialog({ kind: "flip" }),
+          help: "Flips or rotates the picture or a selection.",
+          testID: "paint-fliprotate-item",
+        },
+        {
+          label: "&Stretch/Skew...",
+          shortcut: "Ctrl+W",
+          onClick: () => setDialog({ kind: "stretch" }),
+          help: "Stretches or skews the picture or a selection.",
+        },
+        {
+          label: "&Invert Colors",
+          shortcut: "Ctrl+I",
+          onClick: invertColors,
+          help: "Inverts the colors of the picture or a selection.",
+          testID: "paint-invert",
+        },
+        {
+          label: "&Attributes...",
+          shortcut: "Ctrl+E",
+          onClick: () => setDialog({ kind: "attributes" }),
+          help: "Changes the attributes of the picture.",
+          testID: "paint-attributes-item",
+        },
+        {
+          label: "&Clear Image",
+          shortcut: "Ctrl+Shft+N",
+          onClick: clearImage,
+          help: "Clears the picture or selection.",
+        },
       ],
     },
     {
       name: "&Options",
       testID: "paint-menu-options",
       items: [
-        { label: "&Edit Colors...", onClick: () => setDialog({ kind: "colors", arg: palette.indexOf(fg) }), help: "Creates a new color." },
-        { label: "&Get Colors...", disabled: true, help: "Uses a previously saved palette of colors." },
-        { label: "&Save Colors...", disabled: true, help: "Saves the current palette of colors to a file." },
-        { label: "&Draw Opaque", checked: !opts.transparent, onClick: () => setOpts({ ...opts, transparent: !opts.transparent }), help: "Makes the current selection either opaque or transparent." },
+        {
+          label: "&Edit Colors...",
+          onClick: () =>
+            setDialog({ kind: "colors", arg: palette.indexOf(fg) }),
+          help: "Creates a new color.",
+        },
+        {
+          label: "&Get Colors...",
+          disabled: true,
+          help: "Uses a previously saved palette of colors.",
+        },
+        {
+          label: "&Save Colors...",
+          disabled: true,
+          help: "Saves the current palette of colors to a file.",
+        },
+        {
+          label: "&Draw Opaque",
+          checked: !opts.transparent,
+          onClick: () => setOpts({ ...opts, transparent: !opts.transparent }),
+          help: "Makes the current selection either opaque or transparent.",
+        },
       ],
     },
     {
@@ -1223,7 +1976,12 @@ export function Paint({ id, arg, width, height }: AppProps) {
           help: "Displays Help topics.",
         },
         { separator: true, label: "" },
-        { label: "&About Paint", onClick: () => setDialog({ kind: "about" }), help: "Displays program information, version number, and copyright.", testID: "paint-about-item" },
+        {
+          label: "&About Paint",
+          onClick: () => setDialog({ kind: "about" }),
+          help: "Displays program information, version number, and copyright.",
+          testID: "paint-about-item",
+        },
       ],
     },
   ];
@@ -1238,7 +1996,10 @@ export function Paint({ id, arg, width, height }: AppProps) {
     if (tb !== null && !e.ctrlKey && !e.altKey) {
       if (e.key.length === 1 || e.key === "Backspace" || e.key === "Enter") {
         e.stopPropagation();
-        const next = e.key === "Backspace" ? tb.text.slice(0, -1) : tb.text + (e.key === "Enter" ? "\n" : e.key);
+        const next =
+          e.key === "Backspace"
+            ? tb.text.slice(0, -1)
+            : tb.text + (e.key === "Enter" ? "\n" : e.key);
         setTextBox({ ...tb, text: next });
         return;
       }
@@ -1276,7 +2037,8 @@ export function Paint({ id, arg, width, height }: AppProps) {
     const shortcuts: Record<string, () => void> = {
       n: e.shiftKey ? clearImage : newPicture,
       o: () => setDialog({ kind: "open" }),
-      s: () => (d.path === null ? setDialog({ kind: "save" }) : savePicture(d.path)),
+      s: () =>
+        d.path === null ? setDialog({ kind: "save" }) : savePicture(d.path),
       p: noPrinter,
       z: undo,
       x: () => (copy(), clearSel()),
@@ -1300,11 +2062,24 @@ export function Paint({ id, arg, width, height }: AppProps) {
 
   // ---- What the canvas shows ----
 
-  const selLook = useMemo(() => (sel === null ? null : selectionLook(sel, opts.transparent, bg)), [sel, opts.transparent, bg]);
-  const textLook = useMemo(() => (textBox === null ? null : renderText(textBox, textStyle, fg, bg, !opts.transparent)), [textBox, textStyle, fg, bg, opts.transparent]);
+  const selLook = useMemo(
+    () => (sel === null ? null : selectionLook(sel, opts.transparent, bg)),
+    [sel, opts.transparent, bg],
+  );
+  const textLook = useMemo(
+    () =>
+      textBox === null
+        ? null
+        : renderText(textBox, textStyle, fg, bg, !opts.transparent),
+    [textBox, textStyle, fg, bg, opts.transparent],
+  );
   const grid = useMemo(() => {
     if (zoom < 4) return null;
-    const g = { pixels: new Uint32Array(zoom * zoom), width: zoom, height: zoom };
+    const g = {
+      pixels: new Uint32Array(zoom * zoom),
+      width: zoom,
+      height: zoom,
+    };
     for (let i = 0; i < zoom; i++) {
       g.pixels[i] = opaque(SHADOW);
       g.pixels[i * zoom] = opaque(SHADOW);
@@ -1314,13 +2089,39 @@ export function Paint({ id, arg, width, height }: AppProps) {
 
   const ox = MARGIN - sx;
   const oy = MARGIN - sy;
-  const handle = (x: number, y: number, key: string) => <View key={key} style={{ position: "absolute", left: x, top: y, width: 3, height: 3, backgroundColor: 0x000080 }} />;
+  const handle = (x: number, y: number, key: string) => (
+    <View
+      key={key}
+      style={{
+        position: "absolute",
+        left: x,
+        top: y,
+        width: 3,
+        height: 3,
+        backgroundColor: 0x000080,
+      }}
+    />
+  );
 
   const canvas = (
-    <View style={{ flexGrow: 1, bevel: "sunken" }} onLayout={(r) => setFrame((f) => (f.w === r.w - 4 && f.h === r.h - 4 ? f : { w: r.w - 4, h: r.h - 4 }))}>
+    <View
+      style={{ flexGrow: 1, bevel: "sunken" }}
+      onLayout={(r) =>
+        setFrame((f) =>
+          f.w === r.w - 4 && f.h === r.h - 4 ? f : { w: r.w - 4, h: r.h - 4 },
+        )
+      }
+    >
       <View
         testID="paint-canvas"
-        style={{ position: "absolute", left: 2, top: 2, width: viewW, height: viewH, backgroundColor: SHADOW }}
+        style={{
+          position: "absolute",
+          left: 2,
+          top: 2,
+          width: viewW,
+          height: viewH,
+          backgroundColor: SHADOW,
+        }}
         cursor={paintCursor(cursor)}
         onMouseDown={onDown}
         onMouseMove={onMove}
@@ -1332,17 +2133,58 @@ export function Paint({ id, arg, width, height }: AppProps) {
         onDoubleClick={() => {
           if (poly.current !== null) finishPolygon();
         }}
-        onWheel={(e) => setScroll({ x: sx, y: clampInt(sy + e.deltaY, 0, maxY) })}
+        onWheel={(e) =>
+          setScroll({ x: sx, y: clampInt(sy + e.deltaY, 0, maxY) })
+        }
       >
-        <View ref={(b) => void (canvasBox.current = b)} image={d.img} imageScale={zoom} style={{ position: "absolute", left: ox, top: oy, width: W * zoom, height: H * zoom }} />
-        {show.grid && grid !== null ? <View imageTile image={grid} style={{ position: "absolute", left: ox, top: oy, width: W * zoom, height: H * zoom }} /> : null}
+        <View
+          ref={(b) => void (canvasBox.current = b)}
+          image={d.img}
+          imageScale={zoom}
+          style={{
+            position: "absolute",
+            left: ox,
+            top: oy,
+            width: W * zoom,
+            height: H * zoom,
+          }}
+        />
+        {show.grid && grid !== null ? (
+          <View
+            imageTile
+            image={grid}
+            style={{
+              position: "absolute",
+              left: ox,
+              top: oy,
+              width: W * zoom,
+              height: H * zoom,
+            }}
+          />
+        ) : null}
         {handle(ox + W * zoom, oy + ((H * zoom) >> 1) - 1, "e")}
         {handle(ox + ((W * zoom) >> 1) - 1, oy + H * zoom, "s")}
         {handle(ox + W * zoom, oy + H * zoom, "se")}
         {sel !== null && selLook !== null ? (
           <>
-            <View testID="paint-selection" image={selLook} imageScale={zoom} style={{ position: "absolute", left: ox + sel.x * zoom, top: oy + sel.y * zoom, width: sel.img.width * zoom, height: sel.img.height * zoom }} />
-            <Dotted x={ox + sel.x * zoom - 1} y={oy + sel.y * zoom - 1} w={sel.img.width * zoom + 2} h={sel.img.height * zoom + 2} />
+            <View
+              testID="paint-selection"
+              image={selLook}
+              imageScale={zoom}
+              style={{
+                position: "absolute",
+                left: ox + sel.x * zoom,
+                top: oy + sel.y * zoom,
+                width: sel.img.width * zoom,
+                height: sel.img.height * zoom,
+              }}
+            />
+            <Dotted
+              x={ox + sel.x * zoom - 1}
+              y={oy + sel.y * zoom - 1}
+              w={sel.img.width * zoom + 2}
+              h={sel.img.height * zoom + 2}
+            />
             {(() => {
               const x0 = ox + sel.x * zoom - 3;
               const y0 = oy + sel.y * zoom - 3;
@@ -1351,47 +2193,148 @@ export function Paint({ id, arg, width, height }: AppProps) {
               const xm = (x0 + x1 + 1) >> 1;
               const ym = (y0 + y1 + 1) >> 1;
               return [
-                handle(x0, y0, "nw"), handle(xm, y0, "n"), handle(x1, y0, "ne"),
-                handle(x0, ym, "w"), handle(x1, ym, "e2"),
-                handle(x0, y1, "sw"), handle(xm, y1, "s2"), handle(x1, y1, "se2"),
+                handle(x0, y0, "nw"),
+                handle(xm, y0, "n"),
+                handle(x1, y0, "ne"),
+                handle(x0, ym, "w"),
+                handle(x1, ym, "e2"),
+                handle(x0, y1, "sw"),
+                handle(xm, y1, "s2"),
+                handle(x1, y1, "se2"),
               ];
             })()}
           </>
         ) : null}
         {textBox !== null && textLook !== null ? (
           <>
-            <View testID="paint-textbox" image={textLook} imageScale={zoom} style={{ position: "absolute", left: ox + textBox.x * zoom, top: oy + textBox.y * zoom, width: textBox.w * zoom, height: textBox.h * zoom }} />
-            <Dotted x={ox + textBox.x * zoom - 1} y={oy + textBox.y * zoom - 1} w={textBox.w * zoom + 2} h={textBox.h * zoom + 2} />
+            <View
+              testID="paint-textbox"
+              image={textLook}
+              imageScale={zoom}
+              style={{
+                position: "absolute",
+                left: ox + textBox.x * zoom,
+                top: oy + textBox.y * zoom,
+                width: textBox.w * zoom,
+                height: textBox.h * zoom,
+              }}
+            />
+            <Dotted
+              x={ox + textBox.x * zoom - 1}
+              y={oy + textBox.y * zoom - 1}
+              w={textBox.w * zoom + 2}
+              h={textBox.h * zoom + 2}
+            />
           </>
         ) : null}
-        {preview !== null ? <Dotted x={ox + preview.x * zoom} y={oy + preview.y * zoom} w={Math.max(1, preview.w * zoom)} h={Math.max(1, preview.h * zoom)} /> : null}
+        {preview !== null ? (
+          <Dotted
+            x={ox + preview.x * zoom}
+            y={oy + preview.y * zoom}
+            w={Math.max(1, preview.w * zoom)}
+            h={Math.max(1, preview.h * zoom)}
+          />
+        ) : null}
         <Hover api={hover} />
       </View>
       {showV ? (
-        <View style={{ position: "absolute", left: 2 + viewW, top: 2, width: 16, height: viewH }}>
-          <ScrollBar vertical length={viewH} view={viewH} content={contentH} pos={sy} line={Math.max(8, viewH >> 4)} onScroll={(y) => setScroll((s) => ({ x: s.x, y }))} testID="paint-vscroll" />
+        <View
+          style={{
+            position: "absolute",
+            left: 2 + viewW,
+            top: 2,
+            width: 16,
+            height: viewH,
+          }}
+        >
+          <ScrollBar
+            vertical
+            length={viewH}
+            view={viewH}
+            content={contentH}
+            pos={sy}
+            line={Math.max(8, viewH >> 4)}
+            onScroll={(y) => setScroll((s) => ({ x: s.x, y }))}
+            testID="paint-vscroll"
+          />
         </View>
       ) : null}
       {showH ? (
-        <View style={{ position: "absolute", left: 2, top: 2 + viewH, width: viewW, height: 16 }}>
-          <ScrollBar vertical={false} length={viewW} view={viewW} content={contentW} pos={sx} line={Math.max(8, viewW >> 4)} onScroll={(x) => setScroll((s) => ({ x, y: s.y }))} testID="paint-hscroll" />
+        <View
+          style={{
+            position: "absolute",
+            left: 2,
+            top: 2 + viewH,
+            width: viewW,
+            height: 16,
+          }}
+        >
+          <ScrollBar
+            vertical={false}
+            length={viewW}
+            view={viewW}
+            content={contentW}
+            pos={sx}
+            line={Math.max(8, viewW >> 4)}
+            onScroll={(x) => setScroll((s) => ({ x, y: s.y }))}
+            testID="paint-hscroll"
+          />
         </View>
       ) : null}
-      {showH && showV ? <View style={{ position: "absolute", left: 2 + viewW, top: 2 + viewH, width: 16, height: 16, backgroundColor: FACE }} /> : null}
+      {showH && showV ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 2 + viewW,
+            top: 2 + viewH,
+            width: 16,
+            height: 16,
+            backgroundColor: FACE,
+          }}
+        />
+      ) : null}
     </View>
   );
 
   const fontsBar =
     tool === "text" && show.text ? (
-      <FontsBar style={textStyle} set={setTextStyle} onClose={() => setShow((s) => ({ ...s, text: false }))} />
+      <FontsBar
+        style={textStyle}
+        set={setTextStyle}
+        onClose={() => setShow((s) => ({ ...s, text: false }))}
+      />
     ) : null;
 
   const thumbnail =
     show.thumb && zoom > 1 ? (
-      <View style={{ position: "absolute", right: 24, top: 40, width: 140, height: 120, backgroundColor: FACE, bevel: "window", padding: 1 }}>
-        <TitleBar title="" onClose={() => setShow((s) => ({ ...s, thumb: false }))} />
+      <View
+        style={{
+          position: "absolute",
+          right: 24,
+          top: 40,
+          width: 140,
+          height: 120,
+          backgroundColor: FACE,
+          bevel: "window",
+          padding: 1,
+        }}
+      >
+        <TitleBar
+          title=""
+          onClose={() => setShow((s) => ({ ...s, thumb: false }))}
+        />
         <View style={{ flexGrow: 1, backgroundColor: SHADOW, margin: 1 }}>
-          <View ref={(b) => void (thumbBox.current = b)} image={d.img} style={{ position: "absolute", left: -Math.floor(Math.max(0, sx - MARGIN) / zoom), top: -Math.floor(Math.max(0, sy - MARGIN) / zoom), width: W, height: H }} />
+          <View
+            ref={(b) => void (thumbBox.current = b)}
+            image={d.img}
+            style={{
+              position: "absolute",
+              left: -Math.floor(Math.max(0, sx - MARGIN) / zoom),
+              top: -Math.floor(Math.max(0, sy - MARGIN) / zoom),
+              width: W,
+              height: H,
+            }}
+          />
         </View>
       </View>
     ) : null;
@@ -1411,7 +2354,10 @@ export function Paint({ id, arg, width, height }: AppProps) {
           onOk={(w, h, mono) => {
             settle();
             pushUndo();
-            const next = w === d.img.width && h === d.img.height ? R.copyImage(d.img) : R.resize(d.img, w, h, WHITE);
+            const next =
+              w === d.img.width && h === d.img.height
+                ? R.copyImage(d.img)
+                : R.resize(d.img, w, h, WHITE);
             if (mono && !d.mono) R.blackAndWhite(next);
             d.mono = mono;
             replace(next);
@@ -1423,7 +2369,8 @@ export function Paint({ id, arg, width, height }: AppProps) {
           }}
         />
       );
-    else if (k === "flip") dlg = <FlipRotateDialog area={area} onClose={close} onOk={flipRotate} />;
+    else if (k === "flip")
+      dlg = <FlipRotateDialog area={area} onClose={close} onOk={flipRotate} />;
     else if (k === "stretch")
       dlg = (
         <StretchSkewDialog
@@ -1431,14 +2378,29 @@ export function Paint({ id, arg, width, height }: AppProps) {
           onClose={close}
           onOk={(px, py, kx, ky) =>
             transform((img) => {
-              let out = px !== 100 || py !== 100 ? R.stretch(img, (img.width * px) / 100, (img.height * py) / 100) : img;
+              let out =
+                px !== 100 || py !== 100
+                  ? R.stretch(
+                      img,
+                      (img.width * px) / 100,
+                      (img.height * py) / 100,
+                    )
+                  : img;
               if (kx || ky) out = R.skew(out, kx, ky, live.current.bg);
               return out === img ? R.copyImage(img) : out;
             })
           }
         />
       );
-    else if (k === "zoom") dlg = <ZoomDialog area={area} zoom={zoom} onClose={close} onOk={(z) => setZoom(z)} />;
+    else if (k === "zoom")
+      dlg = (
+        <ZoomDialog
+          area={area}
+          zoom={zoom}
+          onClose={close}
+          onOk={(z) => setZoom(z)}
+        />
+      );
     else if (k === "colors") {
       const i = dialog.arg !== undefined && dialog.arg >= 0 ? dialog.arg : -1;
       dlg = (
@@ -1452,13 +2414,27 @@ export function Paint({ id, arg, width, height }: AppProps) {
           }}
         />
       );
-    } else if (k === "open") dlg = <FileDialog mode="open" folder={d.path === null ? homeFolder() : dirname(d.path)} filters={OPENED} testID="paint-filedlg" onClose={close} onOk={(path) => (close(), confirmDiscard(() => openPicture(path)))} />;
+    } else if (k === "open")
+      dlg = (
+        <FileDialog
+          mode="open"
+          folder={d.path === null ? homeFolder() : dirname(d.path)}
+          filters={OPENED}
+          testID="paint-filedlg"
+          onClose={close}
+          onOk={(path) => (close(), confirmDiscard(() => openPicture(path)))}
+        />
+      );
     else if (k === "save")
       dlg = (
         <FileDialog
           mode="save"
           folder={d.path === null ? homeFolder() : dirname(d.path)}
-          name={d.path === null ? "untitled.bmp" : `${basename(d.path).replace(/\.[^.]*$/, "")}.bmp`}
+          name={
+            d.path === null
+              ? "untitled.bmp"
+              : `${basename(d.path).replace(/\.[^.]*$/, "")}.bmp`
+          }
           filters={SAVED}
           testID="paint-filedlg"
           onClose={() => {
@@ -1477,10 +2453,23 @@ export function Paint({ id, arg, width, height }: AppProps) {
   return (
     <View
       testID="paint"
-      style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT }}
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
       onKeyDown={onKeyDown}
     >
-      <MenuBar menus={MENUS} open={menu} setOpen={setMenu} onPlace={(name, x) => setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))} />
+      <MenuBar
+        menus={MENUS}
+        open={menu}
+        setOpen={setMenu}
+        onPlace={(name, x) =>
+          setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))
+        }
+      />
       <View style={{ height: 2, flexShrink: 0 }}>
         <View style={{ height: 1, backgroundColor: SHADOW }} />
         <View style={{ height: 1, backgroundColor: WHITE }} />
@@ -1488,10 +2477,18 @@ export function Paint({ id, arg, width, height }: AppProps) {
       <View style={{ flexDirection: "row", flexGrow: 1, flexShrink: 1 }}>
         {show.tools ? (
           <ToolBox tool={tool} setTool={setTool} onHelp={help}>
-            <OptionBox tool={tool} o={opts} set={setOpts} zoom={zoom} setZoom={(z: number) => setZoom(z)} />
+            <OptionBox
+              tool={tool}
+              o={opts}
+              set={setOpts}
+              zoom={zoom}
+              setZoom={(z: number) => setZoom(z)}
+            />
           </ToolBox>
         ) : null}
-        <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: "column" }}>{canvas}</View>
+        <View style={{ flexGrow: 1, flexShrink: 1, flexDirection: "column" }}>
+          {canvas}
+        </View>
       </View>
       {show.colors ? (
         <ColorBox
@@ -1507,54 +2504,176 @@ export function Paint({ id, arg, width, height }: AppProps) {
       {fontsBar}
       {thumbnail}
       {viewBitmap ? (
-        <View testID="paint-viewbitmap" style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: BLACK }} onMouseDown={(e) => (e.stopPropagation(), setViewBitmap(false))}>
+        <View
+          testID="paint-viewbitmap"
+          style={{
+            position: "absolute",
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: BLACK,
+          }}
+          onMouseDown={(e) => (e.stopPropagation(), setViewBitmap(false))}
+        >
           <View image={d.img} style={{ width: W, height: H }} />
         </View>
       ) : null}
-      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} onClose={() => setMenu(null)} onHelp={help} /> : null}
+      {openMenu !== undefined ? (
+        <MenuPopup
+          menu={openMenu}
+          x={menuX[openMenu.name] ?? 0}
+          onClose={() => setMenu(null)}
+          onHelp={help}
+        />
+      ) : null}
       {dlg}
-      {message !== null ? <MessageBox spec={message} area={area} onClose={() => setMessage(null)} /> : null}
+      {message !== null ? (
+        <MessageBox
+          spec={message}
+          area={area}
+          onClose={() => setMessage(null)}
+        />
+      ) : null}
     </View>
   );
 }
 
 // ---- The Fonts toolbar ----
 
-function FontsBar({ style, set, onClose }: { style: TextStyle; set: (s: TextStyle) => void; onClose: () => void }) {
+function FontsBar({
+  style,
+  set,
+  onClose,
+}: {
+  style: TextStyle;
+  set: (s: TextStyle) => void;
+  onClose: () => void;
+}) {
   const [open, setOpen] = useState<"font" | "size" | null>(null);
   const [at, setAt] = useState({ x: 90, y: 30 });
   const [drag, setDrag] = useState({ x: 0, y: 0 });
   const name = (FONTS.find((f) => f[1] === style.family) ?? FONTS[0])[0];
   const combo = (label: string, w: number, which: "font" | "size") => (
     <View style={{ width: w }}>
-      <View style={{ height: 21, bevel: "sunken", backgroundColor: WHITE, flexDirection: "row", alignItems: "center", paddingLeft: 3 }} onMouseDown={(e) => (e.stopPropagation(), setOpen(open === which ? null : which))}>
-        <Text numberOfLines={1} style={{ fontSize: FONT, flexGrow: 1, flexShrink: 1 }}>
+      <View
+        style={{
+          height: 21,
+          bevel: "sunken",
+          backgroundColor: WHITE,
+          flexDirection: "row",
+          alignItems: "center",
+          paddingLeft: 3,
+        }}
+        onMouseDown={(e) => (
+          e.stopPropagation(),
+          setOpen(open === which ? null : which)
+        )}
+      >
+        <Text
+          numberOfLines={1}
+          style={{ fontSize: FONT, flexGrow: 1, flexShrink: 1 }}
+        >
           {label}
         </Text>
-        <View style={{ width: 16, height: 17, backgroundColor: FACE, bevel: "window", alignItems: "center", justifyContent: "center" }}>
+        <View
+          style={{
+            width: 16,
+            height: 17,
+            backgroundColor: FACE,
+            bevel: "window",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
           <Pixels img={DOWN} />
         </View>
       </View>
     </View>
   );
-  const list = (left: number, w: number, items: string[], pick: (i: number) => void) => (
-    <View style={{ position: "absolute", left, top: 44, width: w, backgroundColor: WHITE, borderWidth: 1, borderColor: BLACK }}>
+  const list = (
+    left: number,
+    w: number,
+    items: string[],
+    pick: (i: number) => void,
+  ) => (
+    <View
+      style={{
+        position: "absolute",
+        left,
+        top: 44,
+        width: w,
+        backgroundColor: WHITE,
+        borderWidth: 1,
+        borderColor: BLACK,
+      }}
+    >
       {items.map((it, i) => (
-        <View key={it} style={{ height: 14, paddingLeft: 2 }} onMouseDown={(e) => (e.stopPropagation(), pick(i), setOpen(null))}>
+        <View
+          key={it}
+          style={{ height: 14, paddingLeft: 2 }}
+          onMouseDown={(e) => (e.stopPropagation(), pick(i), setOpen(null))}
+        >
           <Text style={{ fontSize: FONT }}>{it}</Text>
         </View>
       ))}
     </View>
   );
-  const toggleBtn = (label: string, on: boolean, k: "bold" | "italic" | "underline") => (
-    <View style={{ width: 23, height: 22, alignItems: "center", justifyContent: "center", bevel: on ? "pressed" : "raised", ...(on ? { dither: [WHITE, FACE] as [number, number] } : { backgroundColor: FACE }) }} onMouseDown={(e) => (e.stopPropagation(), set({ ...style, [k]: !on }))}>
-      <Text style={{ fontSize: FONT, fontWeight: k === "bold" ? "bold" : "normal", fontStyle: k === "italic" ? "italic" : "normal" }}>{label}</Text>
+  const toggleBtn = (
+    label: string,
+    on: boolean,
+    k: "bold" | "italic" | "underline",
+  ) => (
+    <View
+      style={{
+        width: 23,
+        height: 22,
+        alignItems: "center",
+        justifyContent: "center",
+        bevel: on ? "pressed" : "raised",
+        ...(on
+          ? { dither: [WHITE, FACE] as [number, number] }
+          : { backgroundColor: FACE }),
+      }}
+      onMouseDown={(e) => (e.stopPropagation(), set({ ...style, [k]: !on }))}
+    >
+      <Text
+        style={{
+          fontSize: FONT,
+          fontWeight: k === "bold" ? "bold" : "normal",
+          fontStyle: k === "italic" ? "italic" : "normal",
+        }}
+      >
+        {label}
+      </Text>
     </View>
   );
-  const listH = open === "font" ? FONTS.length * 14 + 2 : open === "size" ? SIZES.length * 14 + 2 : 0;
+  const listH =
+    open === "font"
+      ? FONTS.length * 14 + 2
+      : open === "size"
+        ? SIZES.length * 14 + 2
+        : 0;
   return (
-    <View testID="paint-fonts" style={{ position: "absolute", left: at.x + drag.x, top: at.y + drag.y, width: 330, height: 50 + listH, backgroundColor: undefined }}>
-      <View style={{ height: 50, backgroundColor: FACE, bevel: "window", padding: 1 }}>
+    <View
+      testID="paint-fonts"
+      style={{
+        position: "absolute",
+        left: at.x + drag.x,
+        top: at.y + drag.y,
+        width: 330,
+        height: 50 + listH,
+        backgroundColor: undefined,
+      }}
+    >
+      <View
+        style={{
+          height: 50,
+          backgroundColor: FACE,
+          bevel: "window",
+          padding: 1,
+        }}
+      >
         <TitleBar
           title="Fonts"
           onClose={onClose}
@@ -1565,7 +2684,14 @@ function FontsBar({ style, set, onClose }: { style: TextStyle; set: (s: TextStyl
             } else setDrag({ x: dx, y: dy });
           }}
         />
-        <View style={{ flexDirection: "row", gap: 4, padding: 3, alignItems: "center" }}>
+        <View
+          style={{
+            flexDirection: "row",
+            gap: 4,
+            padding: 3,
+            alignItems: "center",
+          }}
+        >
           {combo(name, 160, "font")}
           {combo(String(style.size), 50, "size")}
           {toggleBtn("B", style.bold, "bold")}
@@ -1573,8 +2699,19 @@ function FontsBar({ style, set, onClose }: { style: TextStyle; set: (s: TextStyl
           {toggleBtn("U", style.underline, "underline")}
         </View>
       </View>
-      {open === "font" ? list(4, 160, FONTS.map((f) => f[0]), (i) => set({ ...style, family: FONTS[i][1] })) : null}
-      {open === "size" ? list(168, 50, SIZES.map(String), (i) => set({ ...style, size: SIZES[i] })) : null}
+      {open === "font"
+        ? list(
+            4,
+            160,
+            FONTS.map((f) => f[0]),
+            (i) => set({ ...style, family: FONTS[i][1] }),
+          )
+        : null}
+      {open === "size"
+        ? list(168, 50, SIZES.map(String), (i) =>
+            set({ ...style, size: SIZES[i] }),
+          )
+        : null}
     </View>
   );
 }
@@ -1583,7 +2720,8 @@ const DOWN = (() => {
   const rows = ["kkkkkkk", ".kkkkk.", "..kkk..", "...k..."];
   const img = { pixels: new Uint32Array(28), width: 7, height: 4 };
   rows.forEach((r, y) => {
-    for (let x = 0; x < 7; x++) if (r[x] === "k") img.pixels[y * 7 + x] = 0xff000000;
+    for (let x = 0; x < 7; x++)
+      if (r[x] === "k") img.pixels[y * 7 + x] = 0xff000000;
   });
   return img;
 })();

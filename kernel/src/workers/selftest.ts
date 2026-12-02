@@ -26,10 +26,21 @@ onmessage = (e: MessageEvent<Command>) => {
     // React, laid out and drawn here, into the creator's memory.
     const screen = newScreen(
       { pixels: c.pixels, width: c.width, height: c.height },
-      { present: (x0, y0, x1, y1) => postMessage({ frame: [x0, y0, x1, y1] }), cursor() {} },
+      {
+        present: (x0, y0, x1, y1) => postMessage({ frame: [x0, y0, x1, y1] }),
+        cursor() {},
+      },
     );
     render(
-      createElement(View, { style: { flexGrow: 1, backgroundColor: 0x204080, padding: 4 } }, createElement(Text, { style: { color: 0xffffff } }, "Hello from a worker")),
+      createElement(
+        View,
+        { style: { flexGrow: 1, backgroundColor: 0x204080, padding: 4 } },
+        createElement(
+          Text,
+          { style: { color: 0xffffff } },
+          "Hello from a worker",
+        ),
+      ),
       { screen },
     );
   } else if (c.cmd === "throw") {

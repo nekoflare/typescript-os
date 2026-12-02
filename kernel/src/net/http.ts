@@ -45,7 +45,8 @@ export function parseUrl(s: string): Url {
   const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(rest);
   const scheme = m !== null ? m[1].toLowerCase() : "http";
   if (m !== null) rest = rest.slice(m[0].length);
-  if (scheme !== "http" && scheme !== "https") throw new HttpError(`Protocol "${scheme}" not supported`);
+  if (scheme !== "http" && scheme !== "https")
+    throw new HttpError(`Protocol "${scheme}" not supported`);
   const hash = rest.indexOf("#");
   if (hash >= 0) rest = rest.slice(0, hash);
   let slash = rest.search(/[/?]/);
@@ -56,7 +57,8 @@ export function parseUrl(s: string): Url {
   // No credentials in the URL.
   const at = authority.lastIndexOf("@");
   if (at >= 0) authority = authority.slice(at + 1);
-  if (authority.startsWith("[")) throw new HttpError("IPv6 addresses aren't supported");
+  if (authority.startsWith("["))
+    throw new HttpError("IPv6 addresses aren't supported");
   let host = authority;
   let port = defaultPort(scheme);
   const colon = authority.lastIndexOf(":");
@@ -65,12 +67,16 @@ export function parseUrl(s: string): Url {
     const p = authority.slice(colon + 1);
     if (p !== "") {
       port = Number(p);
-      if (!/^[0-9]+$/.test(p) || port < 1 || port > 65535) throw new HttpError(`Port number was not a decimal number between 0 and 65535`);
+      if (!/^[0-9]+$/.test(p) || port < 1 || port > 65535)
+        throw new HttpError(
+          `Port number was not a decimal number between 0 and 65535`,
+        );
     }
   }
   if (host === "") throw new HttpError("No host part in the URL");
   host = host.toLowerCase();
-  if (!/^[a-z0-9._-]+$/.test(host)) throw new HttpError("URL rejected: Bad hostname");
+  if (!/^[a-z0-9._-]+$/.test(host))
+    throw new HttpError("URL rejected: Bad hostname");
   return { scheme, host, port, path: escapePath(path) };
 }
 
@@ -78,7 +84,11 @@ export function parseUrl(s: string): Url {
 function escapePath(path: string): string {
   if (/^[\x21-\x7e]*$/.test(path)) return path;
   let out = "";
-  for (const b of new TextEncoder().encode(path)) out += b > 0x20 && b < 0x7f ? String.fromCharCode(b) : `%${b < 16 ? "0" : ""}${b.toString(16).toUpperCase()}`;
+  for (const b of new TextEncoder().encode(path))
+    out +=
+      b > 0x20 && b < 0x7f
+        ? String.fromCharCode(b)
+        : `%${b < 16 ? "0" : ""}${b.toString(16).toUpperCase()}`;
   return out;
 }
 
@@ -139,12 +149,14 @@ class Reader {
         let end = k;
         if (end > this.pos && this.buf[end - 1] === 13) end--;
         let s = "";
-        for (let j = this.pos; j < end; j++) s += String.fromCharCode(this.buf[j]);
+        for (let j = this.pos; j < end; j++)
+          s += String.fromCharCode(this.buf[j]);
         this.pos = k + 1;
         return s;
       }
       this.scanned = this.buf.length;
-      if (this.buf.length - this.pos > limit) throw new HttpError("A header line is too long");
+      if (this.buf.length - this.pos > limit)
+        throw new HttpError("A header line is too long");
       if (!(await this.fill())) return null;
     }
   }
@@ -229,14 +241,24 @@ export class HttpResponse {
 /** Sends a request and reads the response's head; the body comes as `body` is read. */
 export async function request(opts: RequestOptions): Promise<HttpResponse> {
   const url = typeof opts.url === "string" ? parseUrl(opts.url) : opts.url;
-  const method = (opts.method ?? (opts.body !== undefined ? "POST" : "GET")).toUpperCase();
+  const method = (
+    opts.method ?? (opts.body !== undefined ? "POST" : "GET")
+  ).toUpperCase();
   const trace = opts.trace ?? (() => {});
-  if (!/^[!-~]+$/.test(method) || (opts.headers ?? []).some(([k, v]) => /[\x00-\x20:]/.test(k) || /[\x00\r\n]/.test(v))) throw new HttpError("A bad method or header");
+  if (
+    !/^[!-~]+$/.test(method) ||
+    (opts.headers ?? []).some(
+      ([k, v]) => /[\x00-\x20:]/.test(k) || /[\x00\r\n]/.test(v),
+    )
+  )
+    throw new HttpError("A bad method or header");
 
   const answer = await lookup(url.host);
   const ip = answer.addresses[0];
-  if (answer.server !== 0) trace("*", `Host ${url.host}:${url.port} was resolved.`);
-  if (answer.server !== 0) trace("*", `IPv4: ${answer.addresses.map(formatIp).join(", ")}`);
+  if (answer.server !== 0)
+    trace("*", `Host ${url.host}:${url.port} was resolved.`);
+  if (answer.server !== 0)
+    trace("*", `IPv4: ${answer.addresses.map(formatIp).join(", ")}`);
   trace("*", `  Trying ${formatIp(ip)}:${url.port}...`);
   const tcp = await TcpSocket.connect(ip, url.port, { timeout: opts.timeout });
   opts.onSocket?.(tcp);
@@ -253,25 +275,42 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
           trace("*", "Server certificate: not checked (-k)");
           return;
         }
-        throw new TlsError("SSL certificate problem: certificates aren't checked yet (no X.509 or root CAs); use -k to go on without", ALERT.bad_certificate);
+        throw new TlsError(
+          "SSL certificate problem: certificates aren't checked yet (no X.509 or root CAs); use -k to go on without",
+          ALERT.bad_certificate,
+        );
       },
     });
   }
 
-  const body = typeof opts.body === "string" ? new TextEncoder().encode(opts.body) : opts.body;
+  const body =
+    typeof opts.body === "string"
+      ? new TextEncoder().encode(opts.body)
+      : opts.body;
   const given = opts.headers ?? [];
   const has = (n: string) => given.some(([k]) => k.toLowerCase() === n);
   const headers: Header[] = [];
   // Given headers replace the defaults; an empty value removes one (as curl -H "Accept:").
-  if (!has("host")) headers.push(["Host", url.port === defaultPort(url.scheme) ? url.host : `${url.host}:${url.port}`]);
+  if (!has("host"))
+    headers.push([
+      "Host",
+      url.port === defaultPort(url.scheme)
+        ? url.host
+        : `${url.host}:${url.port}`,
+    ]);
   if (!has("user-agent")) headers.push(["User-Agent", USER_AGENT]);
   if (!has("accept")) headers.push(["Accept", "*/*"]);
   if (!has("connection")) headers.push(["Connection", "close"]);
-  if (body !== undefined && !has("content-length")) headers.push(["Content-Length", String(body.length)]);
-  if (body !== undefined && !has("content-type")) headers.push(["Content-Type", "application/x-www-form-urlencoded"]);
+  if (body !== undefined && !has("content-length"))
+    headers.push(["Content-Length", String(body.length)]);
+  if (body !== undefined && !has("content-type"))
+    headers.push(["Content-Type", "application/x-www-form-urlencoded"]);
   for (const [k, v] of given) if (v !== "") headers.push([k, v]);
 
-  const lines = [`${method} ${url.path} HTTP/1.1`, ...headers.map(([k, v]) => `${k}: ${v}`)];
+  const lines = [
+    `${method} ${url.path} HTTP/1.1`,
+    ...headers.map(([k, v]) => `${k}: ${v}`),
+  ];
   for (const l of lines) trace(">", l);
   trace(">", "");
   // The head is ASCII (Latin-1 at most): a byte per character.
@@ -290,14 +329,17 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
     const m = /^HTTP\/(\d\.\d) (\d{3})(?: (.*))?$/.exec(status);
     // SHOUTcast's servers answer "ICY 200 OK": HTTP/1.0 otherwise.
     const icy = m === null ? /^ICY (\d{3})(?: (.*))?$/.exec(status) : null;
-    if (m === null && icy === null) throw new HttpError(`Unsupported HTTP response: ${status.slice(0, 80)}`);
-    const [version, codeText, reason] = m !== null ? [m[1], m[2], m[3]] : ["1.0", icy![1], icy![2]];
+    if (m === null && icy === null)
+      throw new HttpError(`Unsupported HTTP response: ${status.slice(0, 80)}`);
+    const [version, codeText, reason] =
+      m !== null ? [m[1], m[2], m[3]] : ["1.0", icy![1], icy![2]];
     const code = Number(codeText);
     const respHeaders: Header[] = [];
     let size = 0;
     for (;;) {
       const l = await r.line();
-      if (l === null) throw new HttpError("The connection closed in the headers");
+      if (l === null)
+        throw new HttpError("The connection closed in the headers");
       if (l === "") break;
       size += l.length + 2;
       if (size > HEAD_MAX) throw new HttpError("Too large response headers");
@@ -311,18 +353,32 @@ export async function request(opts: RequestOptions): Promise<HttpResponse> {
       respHeaders.push([l.slice(0, c), l.slice(c + 1).trim()]);
     }
     if (code >= 100 && code < 200 && code !== 101) continue;
-    const noBody = method === "HEAD" || code === 204 || code === 304 || (code >= 100 && code < 200);
+    const noBody =
+      method === "HEAD" ||
+      code === 204 ||
+      code === 304 ||
+      (code >= 100 && code < 200);
     const te = (headerOf(respHeaders, "transfer-encoding") ?? "").toLowerCase();
     const cl = headerOf(respHeaders, "content-length");
     let reader: AsyncIterable<Uint8Array>;
     if (noBody) reader = emptyBody();
-    else if (te.split(",").some((t) => t.trim() === "chunked")) reader = chunked(r);
+    else if (te.split(",").some((t) => t.trim() === "chunked"))
+      reader = chunked(r);
     else if (cl !== null) {
       const n = Number(cl.split(",")[0].trim());
-      if (!Number.isInteger(n) || n < 0) throw new HttpError(`A bad Content-Length: ${cl}`);
+      if (!Number.isInteger(n) || n < 0)
+        throw new HttpError(`A bad Content-Length: ${cl}`);
       reader = sized(r, n);
     } else reader = untilClose(r);
-    return new HttpResponse(url, version, code, reason ?? "", respHeaders, closing(reader, sock), sock);
+    return new HttpResponse(
+      url,
+      version,
+      code,
+      reason ?? "",
+      respHeaders,
+      closing(reader, sock),
+      sock,
+    );
   }
 }
 
@@ -331,7 +387,8 @@ async function* emptyBody(): AsyncGenerator<Uint8Array> {}
 async function* sized(r: Reader, n: number): AsyncGenerator<Uint8Array> {
   while (n > 0) {
     const b = await r.some(n);
-    if (b === null) throw new HttpError(`Transfer closed with ${n} bytes remaining to read`);
+    if (b === null)
+      throw new HttpError(`Transfer closed with ${n} bytes remaining to read`);
     n -= b.length;
     yield b;
   }
@@ -348,13 +405,15 @@ async function* untilClose(r: Reader): AsyncGenerator<Uint8Array> {
 async function* chunked(r: Reader): AsyncGenerator<Uint8Array> {
   for (;;) {
     const sizeLine = await r.line();
-    if (sizeLine === null) throw new HttpError("Transfer closed in a chunk's size");
+    if (sizeLine === null)
+      throw new HttpError("Transfer closed in a chunk's size");
     const hex = sizeLine.split(";")[0].trim();
-    if (!/^[0-9a-fA-F]{1,13}$/.test(hex)) throw new HttpError(`A bad chunk size: ${sizeLine.slice(0, 40)}`);
+    if (!/^[0-9a-fA-F]{1,13}$/.test(hex))
+      throw new HttpError(`A bad chunk size: ${sizeLine.slice(0, 40)}`);
     const n = parseInt(hex, 16);
     if (n === 0) {
       // Trailers, up to the empty line.
-      for (let size = 0; size <= HEAD_MAX; ) {
+      for (let size = 0; size <= HEAD_MAX;) {
         const t = await r.line();
         if (t === null || t === "") return;
         size += t.length + 2;
@@ -362,12 +421,16 @@ async function* chunked(r: Reader): AsyncGenerator<Uint8Array> {
       throw new HttpError("Too large trailers");
     }
     yield* sized(r, n);
-    if ((await r.line()) !== "") throw new HttpError("A chunk didn't end with CRLF");
+    if ((await r.line()) !== "")
+      throw new HttpError("A chunk didn't end with CRLF");
   }
 }
 
 /** The body, and the connection closed after it (or after a failure). */
-async function* closing(body: AsyncIterable<Uint8Array>, sock: Stream): AsyncGenerator<Uint8Array> {
+async function* closing(
+  body: AsyncIterable<Uint8Array>,
+  sock: Stream,
+): AsyncGenerator<Uint8Array> {
   try {
     yield* body;
   } finally {
@@ -379,12 +442,21 @@ async function* closing(body: AsyncIterable<Uint8Array>, sock: Stream): AsyncGen
  * A GET that follows redirects (5 at most): the last response, whatever
  * its status (the caller checks it). `url` is where it ended up.
  */
-export async function get(url: string | Url, opts: Omit<RequestOptions, "url" | "method" | "body"> = {}): Promise<HttpResponse> {
+export async function get(
+  url: string | Url,
+  opts: Omit<RequestOptions, "url" | "method" | "body"> = {},
+): Promise<HttpResponse> {
   let at = typeof url === "string" ? parseUrl(url) : url;
   for (let redirects = 0; ; redirects++) {
     const res = await request({ ...opts, url: at });
     const location = res.header("location");
-    if (location === null || res.status < 300 || res.status >= 400 || redirects >= 5) return res;
+    if (
+      location === null ||
+      res.status < 300 ||
+      res.status >= 400 ||
+      redirects >= 5
+    )
+      return res;
     res.close();
     at = resolveUrl(at, location);
   }

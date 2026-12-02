@@ -35,14 +35,22 @@
  * the existing bit-exact {@link buildSubsectorSectorMap}.
  */
 
-import type { MapSeg, MapSubsector } from '@/doom/map/bspStructs';
-import type { MapLinedef, MapSector, MapSidedef, MapVertex } from '@/doom/map/lineSectorGeometry';
-import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
-import { buildSubsectorSectorMap } from '@/doom/map/subsectorQuery';
+import type { MapSeg, MapSubsector } from "@/doom/map/bspStructs";
+import type {
+  MapLinedef,
+  MapSector,
+  MapSidedef,
+  MapVertex,
+} from "@/doom/map/lineSectorGeometry";
+import { ML_TWOSIDED } from "@/doom/map/lineSectorGeometry";
+import { buildSubsectorSectorMap } from "@/doom/map/subsectorQuery";
 
-import type { AddLineSeg, AddLineSector } from './addLine';
-import type { FlatNumberResolver, TextureNumberResolver } from './segRenderModel';
-import type { SubsectorVisitorDeps } from './subsectorVisitor';
+import type { AddLineSeg, AddLineSector } from "./addLine";
+import type {
+  FlatNumberResolver,
+  TextureNumberResolver,
+} from "./segRenderModel";
+import type { SubsectorVisitorDeps } from "./subsectorVisitor";
 
 /** The parsed map lump tables the render accessors dereference. */
 export interface MapRenderTables {
@@ -55,7 +63,10 @@ export interface MapRenderTables {
 }
 
 /** The map-resolved subset of {@link SubsectorVisitorDeps} (the frame context is supplied separately). */
-export type MapRenderAccessors = Pick<SubsectorVisitorDeps, 'subsectorAt' | 'frontsectorOf' | 'addLineSegAt'>;
+export type MapRenderAccessors = Pick<
+  SubsectorVisitorDeps,
+  "subsectorAt" | "frontsectorOf" | "addLineSegAt"
+>;
 
 /**
  * Build the parsed-map render accessors. `flatNumber` is
@@ -69,8 +80,17 @@ export type MapRenderAccessors = Pick<SubsectorVisitorDeps, 'subsectorAt' | 'fro
  * const onSubsector = makeSubsectorVisitor({ ...acc, view, pool, state, makeSegStore });
  * ```
  */
-export function makeMapRenderAccessors(map: MapRenderTables, flatNumber: FlatNumberResolver, textureNumber: TextureNumberResolver): MapRenderAccessors {
-  const subsectorSector = buildSubsectorSectorMap(map.subsectors, map.segs, map.linedefs, map.sidedefs);
+export function makeMapRenderAccessors(
+  map: MapRenderTables,
+  flatNumber: FlatNumberResolver,
+  textureNumber: TextureNumberResolver,
+): MapRenderAccessors {
+  const subsectorSector = buildSubsectorSectorMap(
+    map.subsectors,
+    map.segs,
+    map.linedefs,
+    map.sidedefs,
+  );
 
   const sectorOf = (sectorIndex: number): AddLineSector => {
     const s = map.sectors[sectorIndex]!;
@@ -84,9 +104,11 @@ export function makeMapRenderAccessors(map: MapRenderTables, flatNumber: FlatNum
   };
 
   return {
-    subsectorAt: (subsectorIndex: number): MapSubsector => map.subsectors[subsectorIndex]!,
+    subsectorAt: (subsectorIndex: number): MapSubsector =>
+      map.subsectors[subsectorIndex]!,
 
-    frontsectorOf: (subsectorIndex: number): AddLineSector => sectorOf(subsectorSector[subsectorIndex]!),
+    frontsectorOf: (subsectorIndex: number): AddLineSector =>
+      sectorOf(subsectorSector[subsectorIndex]!),
 
     addLineSegAt: (segIndex: number): AddLineSeg => {
       const seg = map.segs[segIndex]!;
@@ -96,11 +118,14 @@ export function makeMapRenderAccessors(map: MapRenderTables, flatNumber: FlatNum
 
       let backsector: AddLineSector | null = null;
       if ((linedef.flags & ML_TWOSIDED) !== 0) {
-        const backSidenum = seg.side === 0 ? linedef.sidenum1 : linedef.sidenum0;
+        const backSidenum =
+          seg.side === 0 ? linedef.sidenum1 : linedef.sidenum0;
         if (backSidenum === -1) {
           // GetSectorAtNullAddress glass hack — deferred parity edge,
           // never on the E1M1-spawn route; not fabricated here.
-          throw new Error(`makeMapRenderAccessors: seg ${segIndex} hits the GetSectorAtNullAddress glass hack (ML_TWOSIDED with sidenum == -1) — a deferred parity edge`);
+          throw new Error(
+            `makeMapRenderAccessors: seg ${segIndex} hits the GetSectorAtNullAddress glass hack (ML_TWOSIDED with sidenum == -1) — a deferred parity edge`,
+          );
         }
         backsector = sectorOf(map.sidedefs[backSidenum]!.sector);
       }

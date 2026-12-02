@@ -36,7 +36,17 @@ import { RECIPIENT_INTERFACE, TYPE_CLASS } from "./core";
 import type { UsbDevice } from "./core";
 import type { Interface } from "./descriptors";
 import { UsbError, XFER_INTERRUPT } from "./hcd";
-import { BOOT_KEYBOARD, BOOT_MOUSE, fieldValue, parseReportDescriptor, reportBytes, setFieldValue, usage, usagePage, usageId } from "./hidreport";
+import {
+  BOOT_KEYBOARD,
+  BOOT_MOUSE,
+  fieldValue,
+  parseReportDescriptor,
+  reportBytes,
+  setFieldValue,
+  usage,
+  usagePage,
+  usageId,
+} from "./hidreport";
 import type { HidField, HidReport, ReportDescriptor } from "./hidreport";
 
 const DESC_HID = 0x21;
@@ -90,20 +100,71 @@ const MODE_TOUCHPAD = 3;
 
 // The keyboard page's usages (HID Usage Tables 10) as KeyboardEvent.code.
 const KEYS: Record<number, string> = {
-  0x28: "Enter", 0x29: "Escape", 0x2a: "Backspace", 0x2b: "Tab", 0x2c: "Space", 0x2d: "Minus", 0x2e: "Equal",
-  0x2f: "BracketLeft", 0x30: "BracketRight", 0x31: "Backslash", 0x32: "Backslash", 0x33: "Semicolon", 0x34: "Quote",
-  0x35: "Backquote", 0x36: "Comma", 0x37: "Period", 0x38: "Slash", 0x39: "CapsLock",
-  0x46: "PrintScreen", 0x47: "ScrollLock", 0x48: "Pause", 0x49: "Insert", 0x4a: "Home", 0x4b: "PageUp", 0x4c: "Delete",
-  0x4d: "End", 0x4e: "PageDown", 0x4f: "ArrowRight", 0x50: "ArrowLeft", 0x51: "ArrowDown", 0x52: "ArrowUp",
-  0x53: "NumLock", 0x54: "NumpadDivide", 0x55: "NumpadMultiply", 0x56: "NumpadSubtract", 0x57: "NumpadAdd",
-  0x58: "NumpadEnter", 0x62: "Numpad0", 0x63: "NumpadDecimal", 0x64: "IntlBackslash", 0x65: "ContextMenu",
-  0x66: "Power", 0x67: "NumpadEqual", 0x7f: "AudioVolumeMute", 0x80: "AudioVolumeUp", 0x81: "AudioVolumeDown",
-  0x85: "NumpadComma", 0x87: "IntlRo", 0x88: "KanaMode", 0x89: "IntlYen",
-  0x8a: "Convert", 0x8b: "NonConvert", 0x90: "Lang1", 0x91: "Lang2",
-  0xe0: "ControlLeft", 0xe1: "ShiftLeft", 0xe2: "AltLeft", 0xe3: "MetaLeft",
-  0xe4: "ControlRight", 0xe5: "ShiftRight", 0xe6: "AltRight", 0xe7: "MetaRight",
+  0x28: "Enter",
+  0x29: "Escape",
+  0x2a: "Backspace",
+  0x2b: "Tab",
+  0x2c: "Space",
+  0x2d: "Minus",
+  0x2e: "Equal",
+  0x2f: "BracketLeft",
+  0x30: "BracketRight",
+  0x31: "Backslash",
+  0x32: "Backslash",
+  0x33: "Semicolon",
+  0x34: "Quote",
+  0x35: "Backquote",
+  0x36: "Comma",
+  0x37: "Period",
+  0x38: "Slash",
+  0x39: "CapsLock",
+  0x46: "PrintScreen",
+  0x47: "ScrollLock",
+  0x48: "Pause",
+  0x49: "Insert",
+  0x4a: "Home",
+  0x4b: "PageUp",
+  0x4c: "Delete",
+  0x4d: "End",
+  0x4e: "PageDown",
+  0x4f: "ArrowRight",
+  0x50: "ArrowLeft",
+  0x51: "ArrowDown",
+  0x52: "ArrowUp",
+  0x53: "NumLock",
+  0x54: "NumpadDivide",
+  0x55: "NumpadMultiply",
+  0x56: "NumpadSubtract",
+  0x57: "NumpadAdd",
+  0x58: "NumpadEnter",
+  0x62: "Numpad0",
+  0x63: "NumpadDecimal",
+  0x64: "IntlBackslash",
+  0x65: "ContextMenu",
+  0x66: "Power",
+  0x67: "NumpadEqual",
+  0x7f: "AudioVolumeMute",
+  0x80: "AudioVolumeUp",
+  0x81: "AudioVolumeDown",
+  0x85: "NumpadComma",
+  0x87: "IntlRo",
+  0x88: "KanaMode",
+  0x89: "IntlYen",
+  0x8a: "Convert",
+  0x8b: "NonConvert",
+  0x90: "Lang1",
+  0x91: "Lang2",
+  0xe0: "ControlLeft",
+  0xe1: "ShiftLeft",
+  0xe2: "AltLeft",
+  0xe3: "MetaLeft",
+  0xe4: "ControlRight",
+  0xe5: "ShiftRight",
+  0xe6: "AltRight",
+  0xe7: "MetaRight",
 };
-for (let i = 0; i < 26; i++) KEYS[0x04 + i] = `Key${String.fromCharCode(65 + i)}`;
+for (let i = 0; i < 26; i++)
+  KEYS[0x04 + i] = `Key${String.fromCharCode(65 + i)}`;
 for (let i = 0; i < 10; i++) KEYS[0x1e + i] = `Digit${(i + 1) % 10}`;
 for (let i = 0; i < 12; i++) KEYS[0x3a + i] = `F${i + 1}`;
 for (let i = 0; i < 12; i++) KEYS[0x68 + i] = `F${i + 13}`;
@@ -111,15 +172,35 @@ for (let i = 0; i < 9; i++) KEYS[0x59 + i] = `Numpad${i + 1}`;
 
 // Consumer controls (HID Usage Tables 15) that are KeyboardEvent.codes.
 const CONSUMER: Record<number, string> = {
-  0xb0: "MediaPlayPause", 0xb1: "MediaPlayPause", 0xb5: "MediaTrackNext", 0xb6: "MediaTrackPrevious", 0xb7: "MediaStop",
-  0xb8: "Eject", 0xcd: "MediaPlayPause", 0xe2: "AudioVolumeMute", 0xe9: "AudioVolumeUp", 0xea: "AudioVolumeDown",
-  0x183: "MediaSelect", 0x18a: "LaunchMail", 0x192: "LaunchApp2", 0x194: "LaunchApp1",
-  0x221: "BrowserSearch", 0x223: "BrowserHome", 0x224: "BrowserBack", 0x225: "BrowserForward",
-  0x226: "BrowserStop", 0x227: "BrowserRefresh", 0x22a: "BrowserFavorites",
+  0xb0: "MediaPlayPause",
+  0xb1: "MediaPlayPause",
+  0xb5: "MediaTrackNext",
+  0xb6: "MediaTrackPrevious",
+  0xb7: "MediaStop",
+  0xb8: "Eject",
+  0xcd: "MediaPlayPause",
+  0xe2: "AudioVolumeMute",
+  0xe9: "AudioVolumeUp",
+  0xea: "AudioVolumeDown",
+  0x183: "MediaSelect",
+  0x18a: "LaunchMail",
+  0x192: "LaunchApp2",
+  0x194: "LaunchApp1",
+  0x221: "BrowserSearch",
+  0x223: "BrowserHome",
+  0x224: "BrowserBack",
+  0x225: "BrowserForward",
+  0x226: "BrowserStop",
+  0x227: "BrowserRefresh",
+  0x22a: "BrowserFavorites",
 };
 
 // Generic Desktop's system controls.
-const SYSTEM: Record<number, string> = { 0x81: "Power", 0x82: "Sleep", 0x83: "WakeUp" };
+const SYSTEM: Record<number, string> = {
+  0x81: "Power",
+  0x82: "Sleep",
+  0x83: "WakeUp",
+};
 
 /** KeyboardEvent.code for a keyboard-page usage id, or undefined for one it doesn't name. */
 export function keyCode(id: number): string | undefined {
@@ -139,7 +220,11 @@ function keyName(u: number): string | undefined {
 /** Whether a usage is on a page of keys (so a field of them says which are held). */
 function keyPage(u: number): boolean {
   const page = usagePage(u);
-  return page === PAGE_KEYBOARD || page === PAGE_CONSUMER || (page === PAGE_DESKTOP && SYSTEM[usageId(u)] !== undefined);
+  return (
+    page === PAGE_KEYBOARD ||
+    page === PAGE_CONSUMER ||
+    (page === PAGE_DESKTOP && SYSTEM[usageId(u)] !== undefined)
+  );
 }
 
 /** What's off about a device, by its vendor and product IDs ("0627:0001"). */
@@ -150,8 +235,10 @@ function quirksOf(usb: UsbDevice): Set<Quirk> {
   const out = new Set<Quirk>(QUIRKS[usb.ids] ?? []);
   for (const entry of (bootOption("usbhid.quirks") ?? "").split(",")) {
     const [vendor, product, flags] = entry.split(":");
-    if (flags === undefined || `${vendor}:${product}`.toLowerCase() !== usb.ids) continue;
-    for (const f of flags.split("+")) if (f === "boot" || f === "noidle" || f === "ignore") out.add(f);
+    if (flags === undefined || `${vendor}:${product}`.toLowerCase() !== usb.ids)
+      continue;
+    for (const f of flags.split("+"))
+      if (f === "boot" || f === "noidle" || f === "ignore") out.add(f);
   }
   return out;
 }
@@ -161,7 +248,8 @@ function reportDescriptorLength(i: Interface): number {
   for (const d of i.extra) {
     if (d[1] !== DESC_HID || d.length < 9) continue;
     for (let k = 0; 6 + k * 3 + 2 < d.length && k < d[5]; k++) {
-      if (d[6 + k * 3] === DESC_REPORT) return d[7 + k * 3] | (d[8 + k * 3] << 8);
+      if (d[6 + k * 3] === DESC_REPORT)
+        return d[7 + k * 3] | (d[8 + k * 3] << 8);
     }
   }
   return 0;
@@ -183,7 +271,19 @@ type Capabilities = {
 
 /** What an interface's reports can say, for the status line. */
 function capabilities(r: ReportDescriptor): Capabilities {
-  const c: Capabilities = { keyboard: false, media: false, system: false, buttons: 0, relative: false, absolute: false, wheel: false, leds: 0, pen: false, touchscreen: false, touchpad: false };
+  const c: Capabilities = {
+    keyboard: false,
+    media: false,
+    system: false,
+    buttons: 0,
+    relative: false,
+    absolute: false,
+    wheel: false,
+    leds: 0,
+    pen: false,
+    touchscreen: false,
+    touchpad: false,
+  };
   for (const rep of r.reports) {
     for (const f of rep.fields) {
       if (f.constant) continue;
@@ -197,9 +297,18 @@ function capabilities(r: ReportDescriptor): Capabilities {
         if (rep.kind === "output" && usagePage(u) === PAGE_LED) c.leds++;
         if (rep.kind !== "input") continue;
         if (usagePage(u) === PAGE_KEYBOARD) c.keyboard = true;
-        else if (usagePage(u) === PAGE_CONSUMER && CONSUMER[usageId(u)] !== undefined) c.media = true;
-        else if (usagePage(u) === PAGE_DESKTOP && SYSTEM[usageId(u)] !== undefined) c.system = true;
-        else if (usagePage(u) === PAGE_BUTTON) c.buttons = Math.max(c.buttons, usageId(u));
+        else if (
+          usagePage(u) === PAGE_CONSUMER &&
+          CONSUMER[usageId(u)] !== undefined
+        )
+          c.media = true;
+        else if (
+          usagePage(u) === PAGE_DESKTOP &&
+          SYSTEM[usageId(u)] !== undefined
+        )
+          c.system = true;
+        else if (usagePage(u) === PAGE_BUTTON)
+          c.buttons = Math.max(c.buttons, usageId(u));
         else if (u === DESKTOP_X || u === DESKTOP_Y) {
           if (f.relative) c.relative = true;
           else c.absolute = true;
@@ -211,7 +320,18 @@ function capabilities(r: ReportDescriptor): Capabilities {
 }
 
 /** A digitizer's contact (a finger, or the pen), as one report says it. */
-type Contact = { id: number; tip: boolean; inRange: boolean; barrel: boolean; eraser: boolean; confident: boolean; x: number; y: number; hasX: boolean; hasY: boolean };
+type Contact = {
+  id: number;
+  tip: boolean;
+  inRange: boolean;
+  barrel: boolean;
+  eraser: boolean;
+  confident: boolean;
+  x: number;
+  y: number;
+  hasX: boolean;
+  hasY: boolean;
+};
 
 class HidDevice {
   readonly descriptor: ReportDescriptor;
@@ -261,8 +381,12 @@ class HidDevice {
     if (c.touchscreen) parts.push("touchscreen");
     if (c.touchpad) parts.push("touchpad");
     if (parts.length === 0) {
-      const apps = this.descriptor.applications.map((a) => `${usagePage(a).toString(16)}:${usageId(a).toString(16)}`);
-      parts.push(`nothing it knows (applications ${apps.join(", ") || "none"})`);
+      const apps = this.descriptor.applications.map(
+        (a) => `${usagePage(a).toString(16)}:${usageId(a).toString(16)}`,
+      );
+      parts.push(
+        `nothing it knows (applications ${apps.join(", ") || "none"})`,
+      );
     }
     this.kind = parts.join(", ") + (boot ? ", boot protocol" : "");
   }
@@ -270,7 +394,16 @@ class HidDevice {
   /** Whether its input reports have anything for it to do. */
   get useful(): boolean {
     const c = this.caps;
-    return c.keyboard || c.media || c.system || c.relative || c.absolute || c.pen || c.touchscreen || c.touchpad;
+    return (
+      c.keyboard ||
+      c.media ||
+      c.system ||
+      c.relative ||
+      c.absolute ||
+      c.pen ||
+      c.touchscreen ||
+      c.touchpad
+    );
   }
 
   /** SET_IDLE(0): reports only when something changes; SET_PROTOCOL on boot interfaces; a digitizer's Input Mode; the LEDs. */
@@ -280,16 +413,34 @@ class HidDevice {
       try {
         await f();
       } catch (e) {
-        if (!(e instanceof UsbError && (e.status === "stall" || e.status === "timeout"))) throw e; // optional for the device
+        if (!(
+          e instanceof UsbError &&
+          (e.status === "stall" || e.status === "timeout")
+        ))
+          throw e; // optional for the device
       }
     };
-    if (!this.quirks.has("noidle")) await optional(() => this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_IDLE, 0, n));
-    if (this.iface.subclass === SUBCLASS_BOOT) await optional(() => this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_PROTOCOL, this.boot ? PROTOCOL_BOOT : PROTOCOL_REPORT, n));
+    if (!this.quirks.has("noidle"))
+      await optional(() =>
+        this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_IDLE, 0, n),
+      );
+    if (this.iface.subclass === SUBCLASS_BOOT)
+      await optional(() =>
+        this.usb.controlOut(
+          TYPE_CLASS | RECIPIENT_INTERFACE,
+          SET_PROTOCOL,
+          this.boot ? PROTOCOL_BOOT : PROTOCOL_REPORT,
+          n,
+        ),
+      );
     await optional(() => this.inputMode());
     if (this.caps.leds > 0) {
       this.stopLeds = watchLeds((l) => {
         this.lights(l).catch((e: unknown) => {
-          if (!this.stopped) print(`usbhid ${this.usb.name}: setting the LEDs: ${e instanceof Error ? e.message : String(e)}`);
+          if (!this.stopped)
+            print(
+              `usbhid ${this.usb.name}: setting the LEDs: ${e instanceof Error ? e.message : String(e)}`,
+            );
         });
       });
     }
@@ -301,7 +452,17 @@ class HidDevice {
     const mode = this.caps.touchpad ? MODE_TOUCHPAD : MODE_MULTI_INPUT;
     for (const r of d.reports) {
       if (r.kind !== "feature") continue;
-      const fields = r.fields.filter((f) => !f.constant && f.variable && f.usages.some((u) => u === DIG_INPUT_MODE || u === DIG_SURFACE_SWITCH || u === DIG_BUTTON_SWITCH));
+      const fields = r.fields.filter(
+        (f) =>
+          !f.constant &&
+          f.variable &&
+          f.usages.some(
+            (u) =>
+              u === DIG_INPUT_MODE ||
+              u === DIG_SURFACE_SWITCH ||
+              u === DIG_BUTTON_SWITCH,
+          ),
+      );
       if (fields.length === 0) continue;
       const data = new Uint8Array(reportBytes(d, r));
       const body = d.numbered ? data.subarray(1) : data;
@@ -310,19 +471,30 @@ class HidDevice {
         for (let i = 0; i < f.count; i++) {
           const u = f.usages[Math.min(i, f.usages.length - 1)];
           if (u === DIG_INPUT_MODE) setFieldValue(body, f, i, mode);
-          else if (u === DIG_SURFACE_SWITCH || u === DIG_BUTTON_SWITCH) setFieldValue(body, f, i, 1);
+          else if (u === DIG_SURFACE_SWITCH || u === DIG_BUTTON_SWITCH)
+            setFieldValue(body, f, i, 1);
         }
       }
-      await this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_REPORT, (REPORT_FEATURE << 8) | r.id, this.iface.number, data);
+      await this.usb.controlOut(
+        TYPE_CLASS | RECIPIENT_INTERFACE,
+        SET_REPORT,
+        (REPORT_FEATURE << 8) | r.id,
+        this.iface.number,
+        data,
+      );
     }
   }
 
   /** Reads its interrupt IN endpoint until it goes (or the driver does). */
   async run(): Promise<void> {
-    const ep = this.iface.endpoints.find((e) => e.type === XFER_INTERRUPT && (e.address & 0x80) !== 0);
+    const ep = this.iface.endpoints.find(
+      (e) => e.type === XFER_INTERRUPT && (e.address & 0x80) !== 0,
+    );
     if (ep === undefined) throw new Error("no interrupt IN endpoint");
     let length = ep.maxPacket;
-    for (const r of this.descriptor.reports) if (r.kind === "input") length = Math.max(length, reportBytes(this.descriptor, r));
+    for (const r of this.descriptor.reports)
+      if (r.kind === "input")
+        length = Math.max(length, reportBytes(this.descriptor, r));
     this.endpoint = ep.address;
     for await (const data of this.usb.interruptIn(ep.address, length)) {
       if (this.stopped) break;
@@ -367,8 +539,15 @@ class HidDevice {
           u = f.usages[k];
           if (!keyPage(u)) continue;
           any = true;
-          if (usagePage(u) === PAGE_KEYBOARD && usageId(u) === KEY_ERROR_ROLLOVER) return; // too many keys: this report says nothing
-          if (usagePage(u) === PAGE_KEYBOARD ? usageId(u) <= 3 : usageId(u) === 0) continue; // none, POST fail, undefined; unassigned
+          if (
+            usagePage(u) === PAGE_KEYBOARD &&
+            usageId(u) === KEY_ERROR_ROLLOVER
+          )
+            return; // too many keys: this report says nothing
+          if (
+            usagePage(u) === PAGE_KEYBOARD ? usageId(u) <= 3 : usageId(u) === 0
+          )
+            continue; // none, POST fail, undefined; unassigned
         }
         now.add(u);
       }
@@ -377,7 +556,8 @@ class HidDevice {
     const held = this.keys.get(r.id) ?? new Set<number>();
     for (const k of held) {
       const code = keyName(k);
-      if (!now.has(k) && code !== undefined) out.push({ type: "key", code, down: false });
+      if (!now.has(k) && code !== undefined)
+        out.push({ type: "key", code, down: false });
     }
     for (const k of now) {
       const code = keyName(k);
@@ -396,7 +576,12 @@ class HidDevice {
     let wheel = 0;
     let buttons = this.buttons;
     for (const f of r.fields) {
-      if (f.constant || !f.variable || usagePage(f.application) === PAGE_DIGITIZER) continue;
+      if (
+        f.constant ||
+        !f.variable ||
+        usagePage(f.application) === PAGE_DIGITIZER
+      )
+        continue;
       for (let i = 0; i < f.count; i++) {
         const u = f.usages[Math.min(i, f.usages.length - 1)];
         if (u === undefined) continue;
@@ -428,7 +613,8 @@ class HidDevice {
     }
     if (!any) return;
     this.buttons = buttons;
-    if (absolute) out.push({ type: "position", x: this.x, y: this.y, buttons, wheel });
+    if (absolute)
+      out.push({ type: "position", x: this.x, y: this.y, buttons, wheel });
     else out.push({ type: "move", dx, dy, buttons, wheel });
   }
 
@@ -440,7 +626,12 @@ class HidDevice {
     let app = 0;
     let aspect = 1;
     for (const f of r.fields) {
-      if (f.constant || !f.variable || usagePage(f.application) !== PAGE_DIGITIZER) continue;
+      if (
+        f.constant ||
+        !f.variable ||
+        usagePage(f.application) !== PAGE_DIGITIZER
+      )
+        continue;
       app = f.application;
       let c = contacts.get(f.collection);
       for (let i = 0; i < f.count; i++) {
@@ -452,17 +643,31 @@ class HidDevice {
           continue;
         }
         if (usagePage(u) === PAGE_BUTTON) {
-          if (v && usageId(u) >= 1 && usageId(u) <= 3) buttons |= 1 << (usageId(u) - 1);
+          if (v && usageId(u) >= 1 && usageId(u) <= 3)
+            buttons |= 1 << (usageId(u) - 1);
           continue;
         }
         if (c === undefined) {
-          c = { id: f.collection, tip: false, inRange: false, barrel: false, eraser: false, confident: true, x: 0, y: 0, hasX: false, hasY: false };
+          c = {
+            id: f.collection,
+            tip: false,
+            inRange: false,
+            barrel: false,
+            eraser: false,
+            confident: true,
+            x: 0,
+            y: 0,
+            hasX: false,
+            hasY: false,
+          };
           contacts.set(f.collection, c);
         }
         if (u === DIG_TIP) c.tip = v !== 0;
         else if (u === DIG_IN_RANGE) c.inRange = v !== 0;
-        else if (u === DIG_BARREL || u === DIG_SECONDARY_BARREL) c.barrel = c.barrel || v !== 0;
-        else if (u === DIG_ERASER || u === DIG_INVERT) c.eraser = c.eraser || v !== 0;
+        else if (u === DIG_BARREL || u === DIG_SECONDARY_BARREL)
+          c.barrel = c.barrel || v !== 0;
+        else if (u === DIG_ERASER || u === DIG_INVERT)
+          c.eraser = c.eraser || v !== 0;
         else if (u === DIG_CONFIDENCE) c.confident = v !== 0;
         else if (u === DIG_CONTACT_ID) c.id = v;
         else if (u === DESKTOP_X) {
@@ -523,12 +728,23 @@ class HidDevice {
     } else if (this.touching) {
       this.touching = false;
       this.primary = -1;
-      out.push({ type: "position", x: this.lastX, y: this.lastY, buttons: 0, wheel: 0 });
+      out.push({
+        type: "position",
+        x: this.lastX,
+        y: this.lastY,
+        buttons: 0,
+        wheel: 0,
+      });
     }
   }
 
   /** A touchpad: one finger moves the pointer (by how far it went), two scroll; its buttons are the mouse's. */
-  private touchpad(frame: Contact[], buttons: number, aspect: number, out: InputEvent[]): void {
+  private touchpad(
+    frame: Contact[],
+    buttons: number,
+    aspect: number,
+    out: InputEvent[],
+  ): void {
     const down = frame.filter((c) => c.tip && c.confident);
     // About a thousand counts across it.
     const SCALE = 1000;
@@ -564,7 +780,9 @@ class HidDevice {
     const d = this.descriptor;
     for (const r of d.reports) {
       if (r.kind !== "output") continue;
-      const fields = r.fields.filter((f) => !f.constant && f.usages.some((u) => usagePage(u) === PAGE_LED));
+      const fields = r.fields.filter(
+        (f) => !f.constant && f.usages.some((u) => usagePage(u) === PAGE_LED),
+      );
       if (fields.length === 0) continue;
       const data = new Uint8Array(reportBytes(d, r));
       const body = d.numbered ? data.subarray(1) : data;
@@ -572,11 +790,20 @@ class HidDevice {
       for (const f of fields) {
         for (let i = 0; i < f.count && f.variable; i++) {
           const u = f.usages[Math.min(i, f.usages.length - 1)];
-          const on = (u === LED_NUM_LOCK && l.numLock) || (u === LED_CAPS_LOCK && l.capsLock) || (u === LED_SCROLL_LOCK && l.scrollLock);
+          const on =
+            (u === LED_NUM_LOCK && l.numLock) ||
+            (u === LED_CAPS_LOCK && l.capsLock) ||
+            (u === LED_SCROLL_LOCK && l.scrollLock);
           setFieldValue(body, f, i, on ? 1 : 0);
         }
       }
-      await this.usb.controlOut(TYPE_CLASS | RECIPIENT_INTERFACE, SET_REPORT, (REPORT_OUTPUT << 8) | r.id, this.iface.number, data);
+      await this.usb.controlOut(
+        TYPE_CLASS | RECIPIENT_INTERFACE,
+        SET_REPORT,
+        (REPORT_OUTPUT << 8) | r.id,
+        this.iface.number,
+        data,
+      );
     }
   }
 
@@ -603,18 +830,40 @@ class HidDevice {
 
 /** An absolute value as a fraction of its range, in [0, 1). */
 function fraction(f: HidField, v: number): number {
-  return Math.max(0, Math.min(0.999999, (v - f.logicalMin) / (f.logicalMax - f.logicalMin + 1)));
+  return Math.max(
+    0,
+    Math.min(0.999999, (v - f.logicalMin) / (f.logicalMax - f.logicalMin + 1)),
+  );
 }
 
 /** The report descriptor, read from the device, or a boot protocol's (null: neither). */
-async function reportDescriptor(usb: UsbDevice, iface: Interface, quirks: Set<Quirk>): Promise<{ raw: Uint8Array; boot: boolean }> {
-  const bootLayout = iface.subclass === SUBCLASS_BOOT ? (iface.protocol === BOOT_KEYBOARD_PROTOCOL ? BOOT_KEYBOARD : iface.protocol === BOOT_MOUSE_PROTOCOL ? BOOT_MOUSE : null) : null;
-  if (quirks.has("boot") && bootLayout !== null) return { raw: bootLayout, boot: true };
+async function reportDescriptor(
+  usb: UsbDevice,
+  iface: Interface,
+  quirks: Set<Quirk>,
+): Promise<{ raw: Uint8Array; boot: boolean }> {
+  const bootLayout =
+    iface.subclass === SUBCLASS_BOOT
+      ? iface.protocol === BOOT_KEYBOARD_PROTOCOL
+        ? BOOT_KEYBOARD
+        : iface.protocol === BOOT_MOUSE_PROTOCOL
+          ? BOOT_MOUSE
+          : null
+      : null;
+  if (quirks.has("boot") && bootLayout !== null)
+    return { raw: bootLayout, boot: true };
   let why: string;
   try {
     const length = reportDescriptorLength(iface);
-    if (length === 0) throw new Error("no report descriptor in its HID descriptor");
-    const raw = await usb.getDescriptor(DESC_REPORT, 0, length, iface.number, RECIPIENT_INTERFACE);
+    if (length === 0)
+      throw new Error("no report descriptor in its HID descriptor");
+    const raw = await usb.getDescriptor(
+      DESC_REPORT,
+      0,
+      length,
+      iface.number,
+      RECIPIENT_INTERFACE,
+    );
     if (raw.length > 0) return { raw, boot: false };
     why = "its report descriptor is empty";
   } catch (e) {

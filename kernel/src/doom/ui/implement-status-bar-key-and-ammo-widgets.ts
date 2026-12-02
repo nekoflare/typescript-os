@@ -21,7 +21,7 @@
  *     ST_MAXAMMO2Y = 185, ST_MAXAMMO3Y = 191
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 export const VANILLA_ST_KEY_X = 239;
 export const VANILLA_ST_KEY_Y_OFFSETS = freeze([171, 181, 191] as const);
 
@@ -29,27 +29,33 @@ export const VANILLA_ST_AMMO_X = 288;
 export const VANILLA_ST_MAXAMMO_X = 314;
 export const VANILLA_ST_AMMO_Y_OFFSETS = freeze([173, 179, 185, 191] as const);
 
-export const VANILLA_ST_KEY_PATCH_PREFIX = 'STKEYS';
+export const VANILLA_ST_KEY_PATCH_PREFIX = "STKEYS";
 
 /** Patch index 0..5 in STKEYS<n>: 0,1,2 = blue/yellow/red card; 3,4,5 = blue/yellow/red skull. */
 export type VanillaKeyPatchIndex = 0 | 1 | 2 | 3 | 4 | 5;
 
-export type VanillaKeySlotColor = 'blue' | 'yellow' | 'red';
-export type VanillaKeySlotKind = 'card' | 'skull' | 'none';
+export type VanillaKeySlotColor = "blue" | "yellow" | "red";
+export type VanillaKeySlotKind = "card" | "skull" | "none";
 
 /** Return STKEYS patch index for a (color, kind) pair, or null when the slot is empty. */
-export function keyPatchIndex(color: VanillaKeySlotColor, kind: VanillaKeySlotKind): VanillaKeyPatchIndex | null {
-  if (kind === 'none') {
+export function keyPatchIndex(
+  color: VanillaKeySlotColor,
+  kind: VanillaKeySlotKind,
+): VanillaKeyPatchIndex | null {
+  if (kind === "none") {
     return null;
   }
-  const colorOffset = color === 'blue' ? 0 : color === 'yellow' ? 1 : 2;
-  const kindOffset = kind === 'card' ? 0 : 3;
+  const colorOffset = color === "blue" ? 0 : color === "yellow" ? 1 : 2;
+  const kindOffset = kind === "card" ? 0 : 3;
   const result = (colorOffset + kindOffset) as VanillaKeyPatchIndex;
   return result;
 }
 
 /** Return ('STKEYS' + n) or null when the slot is empty. */
-export function keyPatchName(color: VanillaKeySlotColor, kind: VanillaKeySlotKind): string | null {
+export function keyPatchName(
+  color: VanillaKeySlotColor,
+  kind: VanillaKeySlotKind,
+): string | null {
   const index = keyPatchIndex(color, kind);
   if (index === null) {
     return null;

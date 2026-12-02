@@ -54,7 +54,8 @@ export type DiskOps = {
 };
 
 /** What a request failed of. */
-export type BlockFault = "io" | "range" | "readonly" | "gone" | "timeout" | "media";
+export type BlockFault =
+  "io" | "range" | "readonly" | "gone" | "timeout" | "media";
 
 export class BlockError extends Error {
   constructor(
@@ -109,7 +110,15 @@ export class Disk {
   readonly depth: number;
   readonly model: string;
   readonly serial: string;
-  readonly stats: DiskStats = { reads: 0, writes: 0, flushes: 0, sectorsRead: 0, sectorsWritten: 0, errors: 0, busy: 0 };
+  readonly stats: DiskStats = {
+    reads: 0,
+    writes: 0,
+    flushes: 0,
+    sectorsRead: 0,
+    sectorsWritten: 0,
+    errors: 0,
+    busy: 0,
+  };
   /** Its partitions (a whole disk's), as the table says them. */
   readonly partitions: Disk[] = [];
   /** Which table, once it was read ("mbr", "gpt"; "none": no table or a superfloppy). */
@@ -132,14 +141,19 @@ export class Disk {
     readonly partition: PartitionInfo | null = null,
   ) {
     const ss = ops.sectorSize;
-    if (!(ss >= 512 && ss <= 65536 && (ss & (ss - 1)) === 0)) throw new Error(`${name}: a sector of ${ss} bytes`);
-    if (!Number.isSafeInteger(ops.sectors) || ops.sectors < 0) throw new Error(`${name}: ${ops.sectors} sectors`);
+    if (!(ss >= 512 && ss <= 65536 && (ss & (ss - 1)) === 0))
+      throw new Error(`${name}: a sector of ${ss} bytes`);
+    if (!Number.isSafeInteger(ops.sectors) || ops.sectors < 0)
+      throw new Error(`${name}: ${ops.sectors} sectors`);
     this.sectorSize = ss;
     this.sectors = ops.sectors;
     this.readOnly = ops.readOnly ?? false;
     this.removable = ops.removable ?? false;
     this.partitioned = ops.partitioned ?? true;
-    this.maxSectors = Math.max(1, ops.maxSectors ?? Math.floor(DEFAULT_MAX_BYTES / ss));
+    this.maxSectors = Math.max(
+      1,
+      ops.maxSectors ?? Math.floor(DEFAULT_MAX_BYTES / ss),
+    );
     this.depth = Math.max(1, ops.depth ?? 1);
     this.model = ops.model ?? "";
     this.serial = ops.serial ?? "";
@@ -179,21 +193,26 @@ export class Disk {
 
   /** Ejects its medium (a whole disk's): what's cached of it that's dirty is lost, so it's synced before. */
   async eject(): Promise<void> {
-    if (this.gone) throw new BlockError(this.name, "gone", -1, "the disk is gone");
-    if (this.ops.eject === undefined || this.parent !== null) throw new BlockError(this.name, "io", -1, "it can't eject its medium");
-    for (const d of [this, ...this.partitions]) if (d.hasCache) await d.cache.sync();
+    if (this.gone)
+      throw new BlockError(this.name, "gone", -1, "the disk is gone");
+    if (this.ops.eject === undefined || this.parent !== null)
+      throw new BlockError(this.name, "io", -1, "it can't eject its medium");
+    for (const d of [this, ...this.partitions])
+      if (d.hasCache) await d.cache.sync();
     await this.flush();
     await this.queued(() => this.ops.eject!(), -1);
   }
 
   /** Stops it (before the power goes): a whole disk that can. */
   async stop(): Promise<void> {
-    if (this.gone || this.parent !== null || this.ops.stop === undefined) return;
+    if (this.gone || this.parent !== null || this.ops.stop === undefined)
+      return;
     await this.queued(() => this.ops.stop!(), -1);
   }
 
   async flush(): Promise<void> {
-    if (this.gone) throw new BlockError(this.name, "gone", -1, "the disk is gone");
+    if (this.gone)
+      throw new BlockError(this.name, "gone", -1, "the disk is gone");
     if (this.readOnly) return;
     if (this.parent !== null) return this.parent.flush();
     if (this.ops.flush === undefined) return;
@@ -203,18 +222,46 @@ export class Disk {
     }, -1);
   }
 
-  private async transfer(writing: boolean, lba: number, count: number, buf: Uint8Array): Promise<void> {
+  private async transfer(
+    writing: boolean,
+    lba: number,
+    count: number,
+    buf: Uint8Array,
+  ): Promise<void> {
     const what = writing ? "write" : "read";
-    if (this.gone) throw new BlockError(this.name, "gone", lba, "the disk is gone");
-    if (writing && this.readOnly) throw new BlockError(this.name, "readonly", lba, "the disk is read-only");
-    if (!Number.isSafeInteger(lba) || !Number.isSafeInteger(count) || lba < 0 || count < 0 || lba + count > this.sectors)
-      throw new BlockError(this.name, "range", lba, `a ${what} of ${count} sectors past its end (${this.sectors})`);
-    if (buf.length < count * this.sectorSize) throw new RangeError(`${this.name}: ${buf.length} bytes for ${count} sectors`);
-    for (let done = 0; done < count; ) {
+    if (this.gone)
+      throw new BlockError(this.name, "gone", lba, "the disk is gone");
+    if (writing && this.readOnly)
+      throw new BlockError(this.name, "readonly", lba, "the disk is read-only");
+    if (
+      !Number.isSafeInteger(lba) ||
+      !Number.isSafeInteger(count) ||
+      lba < 0 ||
+      count < 0 ||
+      lba + count > this.sectors
+    )
+      throw new BlockError(
+        this.name,
+        "range",
+        lba,
+        `a ${what} of ${count} sectors past its end (${this.sectors})`,
+      );
+    if (buf.length < count * this.sectorSize)
+      throw new RangeError(
+        `${this.name}: ${buf.length} bytes for ${count} sectors`,
+      );
+    for (let done = 0; done < count;) {
       const n = Math.min(this.maxSectors, count - done);
-      const part = buf.subarray(done * this.sectorSize, (done + n) * this.sectorSize);
+      const part = buf.subarray(
+        done * this.sectorSize,
+        (done + n) * this.sectorSize,
+      );
       const at = lba + done;
-      await this.queued(() => (writing ? this.ops.write(at, n, part) : this.ops.read(at, n, part)), at);
+      await this.queued(
+        () =>
+          writing ? this.ops.write(at, n, part) : this.ops.read(at, n, part),
+        at,
+      );
       if (writing) {
         this.stats.writes++;
         this.stats.sectorsWritten += n;
@@ -227,16 +274,26 @@ export class Disk {
   }
 
   /** Runs `request` when there's room in the queue; a failure is counted and made a BlockError. */
-  private async queued(request: () => Promise<void>, lba: number): Promise<void> {
-    while (this.inFlight >= this.depth) await new Promise<void>((resolve) => this.waiting.push(resolve));
-    if (this.gone) throw new BlockError(this.name, "gone", lba, "the disk is gone");
+  private async queued(
+    request: () => Promise<void>,
+    lba: number,
+  ): Promise<void> {
+    while (this.inFlight >= this.depth)
+      await new Promise<void>((resolve) => this.waiting.push(resolve));
+    if (this.gone)
+      throw new BlockError(this.name, "gone", lba, "the disk is gone");
     if (this.inFlight++ === 0) this.busySince = timeNow();
     try {
       await request();
     } catch (e) {
       this.stats.errors++;
       if (e instanceof BlockError) throw e;
-      throw new BlockError(this.name, "io", lba, e instanceof Error ? e.message : String(e));
+      throw new BlockError(
+        this.name,
+        "io",
+        lba,
+        e instanceof Error ? e.message : String(e),
+      );
     } finally {
       if (--this.inFlight === 0) this.stats.busy += timeNow() - this.busySince;
       const next = this.waiting.shift();
@@ -265,7 +322,8 @@ export function findDisk(name: string): Disk | null {
 /** "a".."z", "aa".."zz", ...: Linux's letters for the nth disk of a kind. */
 function letters(n: number): string {
   let s = "";
-  for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(97 + ((n - 1) % 26)) + s;
+  for (n++; n > 0; n = Math.floor((n - 1) / 26))
+    s = String.fromCharCode(97 + ((n - 1) % 26)) + s;
   return s;
 }
 
@@ -275,18 +333,31 @@ function letters(n: number): string {
  * numbers instead: sr0, ram0. `number` is the number the driver says it is
  * (an NVMe namespace's ID: nvme0n1), not the first one free.
  */
-export function addDisk(device: Device | null, kind: string, ops: DiskOps, number?: number): Disk {
+export function addDisk(
+  device: Device | null,
+  kind: string,
+  ops: DiskOps,
+  number?: number,
+): Disk {
   if (isDriverAgent()) return addRemote(device, kind, ops, number);
-  const name = (i: number): string => (kind === "sd" ? `sd${letters(i)}` : `${kind}${i}`);
+  const name = (i: number): string =>
+    kind === "sd" ? `sd${letters(i)}` : `${kind}${i}`;
   let i = number ?? 0;
-  if (number !== undefined && disks.some((d) => d.name === name(i))) throw new Error(`there is a disk ${name(i)} already`);
+  if (number !== undefined && disks.some((d) => d.name === name(i)))
+    throw new Error(`there is a disk ${name(i)} already`);
   while (disks.some((d) => d.name === name(i))) i++;
   return add(new Disk(name(i), device, ops));
 }
 
 /** Adds partition `info` of `disk` (partition.ts): sda1, or ram0p1 where the disk's name ends in a digit. */
-export function addPartition(disk: Disk, info: PartitionInfo, sectors: number): Disk {
-  const name = /[0-9]$/.test(disk.name) ? `${disk.name}p${info.number}` : `${disk.name}${info.number}`;
+export function addPartition(
+  disk: Disk,
+  info: PartitionInfo,
+  sectors: number,
+): Disk {
+  const name = /[0-9]$/.test(disk.name)
+    ? `${disk.name}p${info.number}`
+    : `${disk.name}${info.number}`;
   const start = info.start;
   const part = new Disk(
     name,
@@ -304,7 +375,8 @@ export function addPartition(disk: Disk, info: PartitionInfo, sectors: number): 
       read: (lba, count, into) => disk.read(start + lba, count, into),
       write: (lba, count, data) => disk.write(start + lba, count, data),
       flush: () => disk.flush(),
-      describe: () => `${info.typeName || info.type}${info.label ? ` "${info.label}"` : ""}, partition ${info.number} of ${disk.name}`,
+      describe: () =>
+        `${info.typeName || info.type}${info.label ? ` "${info.label}"` : ""}, partition ${info.number} of ${disk.name}`,
     },
     disk,
     info,
@@ -336,11 +408,15 @@ export function removeDisk(disk: Disk): void {
   disk.gone = true;
   if (disk.hasCache) disk.cache.drop();
   for (const w of watchers) w.removed(disk);
-  if (disk.parent !== null) disk.parent.partitions.splice(disk.parent.partitions.indexOf(disk), 1);
+  if (disk.parent !== null)
+    disk.parent.partitions.splice(disk.parent.partitions.indexOf(disk), 1);
 }
 
 /** Calls `added` with every disk there is and every one that comes, `removed` with every one that goes. */
-export function onDisk(added: (disk: Disk) => void, removed: (disk: Disk) => void): void {
+export function onDisk(
+  added: (disk: Disk) => void,
+  removed: (disk: Disk) => void,
+): void {
   watchers.push({ added, removed });
   for (const d of [...disks]) added(d);
 }
@@ -365,7 +441,8 @@ export function flushDiskLog(): void {
   const lines = held;
   held = null;
   const names = [...new Set(lines.map((l) => l.name))].sort();
-  for (const n of names) for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
+  for (const n of names)
+    for (const l of lines) if (l.name === n) print(`${l.name}: ${l.text}`);
 }
 
 /** "64 MiB", "1.5 GiB", "512 B". */
@@ -383,14 +460,22 @@ export function formatSize(bytes: number): string {
 // ---------------------------------------------------------------- drivers' agents
 
 /** What a disk is, for agent 0 (DiskOps without the functions). */
-type DiskInfo = Omit<DiskOps, "read" | "write" | "flush" | "describe" | "eject" | "stop"> & { describe: string; flush: boolean; eject: boolean; stop: boolean };
+type DiskInfo = Omit<
+  DiskOps,
+  "read" | "write" | "flush" | "describe" | "eject" | "stop"
+> & { describe: string; flush: boolean; eject: boolean; stop: boolean };
 
 let lastRemote = 0;
 /** In a driver's agent: its disks' ops, by their numbers, and their numbers. */
 const remoteOps = new Map<number, DiskOps>();
 const remoteIds = new Map<Disk, number>();
 
-function addRemote(device: Device | null, kind: string, ops: DiskOps, number: number | undefined): Disk {
+function addRemote(
+  device: Device | null,
+  kind: string,
+  ops: DiskOps,
+  number: number | undefined,
+): Disk {
   const id = ++lastRemote;
   const info: DiskInfo = {
     sectorSize: ops.sectorSize,
@@ -408,7 +493,13 @@ function addRemote(device: Device | null, kind: string, ops: DiskOps, number: nu
     stop: ops.stop !== undefined,
   };
   remoteOps.set(id, ops);
-  const name = askNow(0, "disk.add", [id, device !== null ? device.path() : null, kind, info, number ?? null]) as string;
+  const name = askNow(0, "disk.add", [
+    id,
+    device !== null ? device.path() : null,
+    kind,
+    info,
+    number ?? null,
+  ]) as string;
   const disk = new Disk(name, device, ops);
   remoteIds.set(disk, id);
   return disk;
@@ -416,7 +507,8 @@ function addRemote(device: Device | null, kind: string, ops: DiskOps, number: nu
 
 function opsOf(id: number): DiskOps {
   const ops = remoteOps.get(id);
-  if (ops === undefined) throw Object.assign(new Error("the disk is gone"), { fault: "gone" });
+  if (ops === undefined)
+    throw Object.assign(new Error("the disk is gone"), { fault: "gone" });
   return ops;
 }
 
@@ -426,7 +518,11 @@ handle("disk.read", async (_from, id: number, lba: number, count: number) => {
   await ops.read(lba, count, into);
   return into;
 });
-handle("disk.write", (_from, id: number, lba: number, count: number, data: Uint8Array) => opsOf(id).write(lba, count, data));
+handle(
+  "disk.write",
+  (_from, id: number, lba: number, count: number, data: Uint8Array) =>
+    opsOf(id).write(lba, count, data),
+);
 handle("disk.flush", (_from, id: number) => opsOf(id).flush?.());
 handle("disk.eject", (_from, id: number) => opsOf(id).eject?.());
 handle("disk.stop", (_from, id: number) => opsOf(id).stop?.());
@@ -443,28 +539,60 @@ function rethrow(name: string, lba: number, e: unknown): never {
   throw b;
 }
 
-handle("disk.add", (from, id: number, path: string | null, kind: string, info: DiskInfo, number: number | null) => {
-  let disk: Disk | null = null;
-  const call = async (lba: number, f: () => Promise<unknown>): Promise<unknown> => {
-    try {
-      return await f();
-    } catch (e) {
-      return rethrow(disk !== null ? disk.name : kind, lba, e);
-    }
-  };
-  const ops: DiskOps = {
-    ...info,
-    describe: () => info.describe,
-    read: async (lba, count, into) => void into.set((await call(lba, () => ask(from, "disk.read", id, lba, count))) as Uint8Array),
-    write: async (lba, count, data) => void (await call(lba, () => ask(from, "disk.write", id, lba, count, data))),
-    flush: info.flush ? async () => void (await call(-1, () => ask(from, "disk.flush", id))) : undefined,
-    eject: info.eject ? async () => void (await call(-1, () => ask(from, "disk.eject", id))) : undefined,
-    stop: info.stop ? async () => void (await call(-1, () => ask(from, "disk.stop", id))) : undefined,
-  };
-  disk = addDisk(path !== null ? deviceAt(path) : null, kind, ops, number ?? undefined);
-  fromAgents.set(`${from}:${id}`, disk);
-  return disk.name;
-});
+handle(
+  "disk.add",
+  (
+    from,
+    id: number,
+    path: string | null,
+    kind: string,
+    info: DiskInfo,
+    number: number | null,
+  ) => {
+    let disk: Disk | null = null;
+    const call = async (
+      lba: number,
+      f: () => Promise<unknown>,
+    ): Promise<unknown> => {
+      try {
+        return await f();
+      } catch (e) {
+        return rethrow(disk !== null ? disk.name : kind, lba, e);
+      }
+    };
+    const ops: DiskOps = {
+      ...info,
+      describe: () => info.describe,
+      read: async (lba, count, into) =>
+        void into.set(
+          (await call(lba, () =>
+            ask(from, "disk.read", id, lba, count),
+          )) as Uint8Array,
+        ),
+      write: async (lba, count, data) =>
+        void (await call(lba, () =>
+          ask(from, "disk.write", id, lba, count, data),
+        )),
+      flush: info.flush
+        ? async () => void (await call(-1, () => ask(from, "disk.flush", id)))
+        : undefined,
+      eject: info.eject
+        ? async () => void (await call(-1, () => ask(from, "disk.eject", id)))
+        : undefined,
+      stop: info.stop
+        ? async () => void (await call(-1, () => ask(from, "disk.stop", id)))
+        : undefined,
+    };
+    disk = addDisk(
+      path !== null ? deviceAt(path) : null,
+      kind,
+      ops,
+      number ?? undefined,
+    );
+    fromAgents.set(`${from}:${id}`, disk);
+    return disk.name;
+  },
+);
 handle("disk.remove", (from, id: number) => {
   const disk = fromAgents.get(`${from}:${id}`);
   fromAgents.delete(`${from}:${id}`);

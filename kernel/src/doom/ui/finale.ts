@@ -85,7 +85,7 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 // ── Vanilla constants (f_finale.c `#define`s) ───────────────────────
 
 /** Tics per visible character during the text stage (`#define TEXTSPEED 3`). */
@@ -142,7 +142,7 @@ export enum FinaleStage {
  * track (declared for future use but never emitted by the Doom 1
  * path).
  */
-export type FinaleMusicCue = 'mus_victor' | 'mus_bunny' | 'mus_read_m';
+export type FinaleMusicCue = "mus_victor" | "mus_bunny" | "mus_read_m";
 
 /**
  * Game-mode discriminator used by the commercial skip gate.  C1
@@ -150,34 +150,35 @@ export type FinaleMusicCue = 'mus_victor' | 'mus_bunny' | 'mus_read_m';
  * the only mode that unlocks the skip-to-next-map or skip-to-cast
  * paths.
  */
-export type FinaleGameMode = 'shareware' | 'registered' | 'retail' | 'commercial';
+export type FinaleGameMode =
+  "shareware" | "registered" | "retail" | "commercial";
 
 // ── Per-episode screen data ─────────────────────────────────────────
 
 /** Background flat lump for episode 1 (`FLOOR4_8`). */
-export const E1_FLAT = 'FLOOR4_8';
+export const E1_FLAT = "FLOOR4_8";
 
 /** Background flat lump for episode 2 (`SFLR6_1`). */
-export const E2_FLAT = 'SFLR6_1';
+export const E2_FLAT = "SFLR6_1";
 
 /** Background flat lump for episode 3 (`MFLR8_4`). */
-export const E3_FLAT = 'MFLR8_4';
+export const E3_FLAT = "MFLR8_4";
 
 /** Background flat lump for episode 4 (`MFLR8_3`). */
-export const E4_FLAT = 'MFLR8_3';
+export const E4_FLAT = "MFLR8_3";
 
 /** Art-screen patch lump for episode 2 (Romero's face — `VICTORY2`). */
-export const E2_ART_LUMP = 'VICTORY2';
+export const E2_ART_LUMP = "VICTORY2";
 
 /** Art-screen patch lump for episode 4 (`ENDPIC`, Ultimate DOOM only). */
-export const E4_ART_LUMP = 'ENDPIC';
+export const E4_ART_LUMP = "ENDPIC";
 
 /**
  * Bunny-scroll art lumps for episode 3's art-screen stage.  Vanilla
  * paints `PFUB1` and `PFUB2` side-by-side and scrolls left; the art
  * stage also renders the `END0`..`END6` letter glyphs sequentially.
  */
-export const BUNNY_SCROLL_LUMPS: readonly string[] = freeze(['PFUB1', 'PFUB2']);
+export const BUNNY_SCROLL_LUMPS: readonly string[] = freeze(["PFUB1", "PFUB2"]);
 
 /**
  * Vanilla `E1TEXT` (d_englsh.h).  Preserve the double-space inside
@@ -186,21 +187,21 @@ export const BUNNY_SCROLL_LUMPS: readonly string[] = freeze(['PFUB1', 'PFUB2']);
  * transition by `TEXTSPEED` tics per collapsed space.
  */
 export const E1_TEXT =
-  'Once you beat the big badasses and\n' +
+  "Once you beat the big badasses and\n" +
   "clean out the moon base you're supposed\n" +
   "to win, aren't you? Aren't you? Where's\n" +
-  'your fat reward and ticket home? What\n' +
+  "your fat reward and ticket home? What\n" +
   "the hell is this? It's not supposed to\n" +
-  'end this way!\n' +
-  '\n' +
-  'It stinks like rotten meat, but looks\n' +
-  'like the lost Deimos base.  Looks like\n' +
+  "end this way!\n" +
+  "\n" +
+  "It stinks like rotten meat, but looks\n" +
+  "like the lost Deimos base.  Looks like\n" +
   "you're stuck on The Shores of Hell.\n" +
-  'The only way out is through.\n' +
-  '\n' +
-  'To continue the DOOM experience, play\n' +
-  'The Shores of Hell and its amazing\n' +
-  'sequel, Inferno!';
+  "The only way out is through.\n" +
+  "\n" +
+  "To continue the DOOM experience, play\n" +
+  "The Shores of Hell and its amazing\n" +
+  "sequel, Inferno!";
 
 /**
  * Vanilla `E2TEXT` (d_englsh.h).  Preserve the double-space inside
@@ -208,64 +209,64 @@ export const E1_TEXT =
  */
 export const E2_TEXT =
   "You've done it! The hideous cyber-\n" +
-  'demon lord that ruled the lost Deimos\n' +
-  'moon base has been slain and you\n' +
-  'are triumphant! But ... where are\n' +
-  'you? You clamber to the edge of the\n' +
-  'moon and look down to see the awful\n' +
-  'truth.\n' +
-  '\n' +
-  'Deimos floats above Hell itself!\n' +
+  "demon lord that ruled the lost Deimos\n" +
+  "moon base has been slain and you\n" +
+  "are triumphant! But ... where are\n" +
+  "you? You clamber to the edge of the\n" +
+  "moon and look down to see the awful\n" +
+  "truth.\n" +
+  "\n" +
+  "Deimos floats above Hell itself!\n" +
   "You've never heard of anyone escaping\n" +
   "from Hell, but you'll make the bastards\n" +
-  'sorry they ever heard of you! Quickly,\n' +
-  'you rappel down to  the surface of\n' +
-  'Hell.\n' +
-  '\n' +
+  "sorry they ever heard of you! Quickly,\n" +
+  "you rappel down to  the surface of\n" +
+  "Hell.\n" +
+  "\n" +
   "Now, it's on to the final chapter of\n" +
-  'DOOM! -- Inferno.';
+  "DOOM! -- Inferno.";
 
 /** Vanilla `E3TEXT` (d_englsh.h). */
 export const E3_TEXT =
-  'The loathsome spiderdemon that\n' +
-  'masterminded the invasion of the moon\n' +
-  'bases and caused so much death has had\n' +
-  'its ass kicked for all time.\n' +
-  '\n' +
-  'A hidden doorway opens and you enter.\n' +
+  "The loathsome spiderdemon that\n" +
+  "masterminded the invasion of the moon\n" +
+  "bases and caused so much death has had\n" +
+  "its ass kicked for all time.\n" +
+  "\n" +
+  "A hidden doorway opens and you enter.\n" +
   "You've proven too tough for Hell to\n" +
-  'contain, and now Hell at last plays\n' +
-  'fair -- for you emerge from the door\n' +
-  'to see the green fields of Earth!\n' +
-  'Home at last.\n' +
-  '\n' +
+  "contain, and now Hell at last plays\n" +
+  "fair -- for you emerge from the door\n" +
+  "to see the green fields of Earth!\n" +
+  "Home at last.\n" +
+  "\n" +
   "You wonder what's been happening on\n" +
-  'Earth while you were battling evil\n' +
+  "Earth while you were battling evil\n" +
   "unleashed. It's good that no Hell-\n" +
-  'spawn could have come through that\n' +
-  'door with you ...';
+  "spawn could have come through that\n" +
+  "door with you ...";
 
 /**
  * Vanilla `E4TEXT` (d_englsh.h).  All lowercase is intentional and
  * matches the shipped DOOM2 / Ultimate DOOM retro styling.
  */
 export const E4_TEXT =
-  'the spider mastermind must have sent forth\n' +
-  'its legions of hellspawn before your\n' +
-  'final confrontation with that terrible\n' +
-  'beast from hell.  but you stepped forward\n' +
-  'and brought forth eternal damnation and\n' +
-  'suffering upon the horde as a true hero\n' +
-  'would in the face of something so evil.\n' +
-  '\n' +
-  'besides, someone was gonna pay for what\n' +
-  'happened to daisy, your pet rabbit.\n' +
-  '\n' +
-  'but now, you see spread before you more\n' +
-  'potential pain and gibbitude as a nation\n' +
-  'of demons run amok among our cities.\n' +
-  '\n' +
-  'next stop, hell on earth!';
+  "the spider mastermind must have sent forth\n" +
+  "its legions of hellspawn before your\n" +
+  "final confrontation with that terrible\n" +
+  "beast from hell.  but you stepped forward\n" +
+  "and brought forth eternal damnation and\n" +
+  "suffering upon the horde as a true hero\n" +
+  "would in the face of something so evil.\n" +
+  "\n" +
+  "besides, someone was gonna pay for what\n" +
+  "happened to daisy, your pet rabbit.\n" +
+  "\n" +
+  "but now, you see spread before you more\n" +
+  "potential pain and gibbitude as a nation\n" +
+  "of demons run amok among our cities.\n" +
+  "\n" +
+  "next stop, hell on earth!";
 
 /**
  * Per-episode finale screen data (flat, text, art, music).  Mirrors
@@ -288,7 +289,7 @@ const DOOM1_SCREENS: readonly FinaleScreen[] = freeze([
     text: E1_TEXT,
     artLump: null,
     bunnyScroll: false,
-    startMusic: 'mus_victor' as FinaleMusicCue,
+    startMusic: "mus_victor" as FinaleMusicCue,
     artScreenMusic: null,
   }),
   freeze({
@@ -297,7 +298,7 @@ const DOOM1_SCREENS: readonly FinaleScreen[] = freeze([
     text: E2_TEXT,
     artLump: E2_ART_LUMP,
     bunnyScroll: false,
-    startMusic: 'mus_victor' as FinaleMusicCue,
+    startMusic: "mus_victor" as FinaleMusicCue,
     artScreenMusic: null,
   }),
   freeze({
@@ -306,8 +307,8 @@ const DOOM1_SCREENS: readonly FinaleScreen[] = freeze([
     text: E3_TEXT,
     artLump: null,
     bunnyScroll: true,
-    startMusic: 'mus_victor' as FinaleMusicCue,
-    artScreenMusic: 'mus_bunny' as FinaleMusicCue,
+    startMusic: "mus_victor" as FinaleMusicCue,
+    artScreenMusic: "mus_bunny" as FinaleMusicCue,
   }),
   freeze({
     episode: 4,
@@ -315,7 +316,7 @@ const DOOM1_SCREENS: readonly FinaleScreen[] = freeze([
     text: E4_TEXT,
     artLump: E4_ART_LUMP,
     bunnyScroll: false,
-    startMusic: 'mus_victor' as FinaleMusicCue,
+    startMusic: "mus_victor" as FinaleMusicCue,
     artScreenMusic: null,
   }),
 ]);
@@ -326,7 +327,9 @@ const DOOM1_SCREENS: readonly FinaleScreen[] = freeze([
  */
 export function getFinaleScreen(episode: number): FinaleScreen {
   if (!Number.isInteger(episode) || episode < 1 || episode > 4) {
-    throw new RangeError(`getFinaleScreen: episode must be an integer in [1, 4], got ${episode}`);
+    throw new RangeError(
+      `getFinaleScreen: episode must be an integer in [1, 4], got ${episode}`,
+    );
   }
   return DOOM1_SCREENS[episode - 1]!;
 }
@@ -413,7 +416,10 @@ export function createFinaleState(): FinaleState {
  *
  * Throws `RangeError` on invalid episode.
  */
-export function startFinale(state: FinaleState, config: { episode: number }): FinaleStartResult {
+export function startFinale(
+  state: FinaleState,
+  config: { episode: number },
+): FinaleStartResult {
   const screen = getFinaleScreen(config.episode);
   state.active = true;
   state.stage = FinaleStage.Text;
@@ -437,7 +443,10 @@ export function startFinale(state: FinaleState, config: { episode: number }): Fi
  *
  * No-ops when `state.active === false`.
  */
-export function tickFinale(state: FinaleState, input: FinaleInput): FinaleTickResult {
+export function tickFinale(
+  state: FinaleState,
+  input: FinaleInput,
+): FinaleTickResult {
   let stageChanged = false;
   let music: FinaleMusicCue | null = null;
   let wipeRequested = false;
@@ -448,7 +457,12 @@ export function tickFinale(state: FinaleState, input: FinaleInput): FinaleTickRe
     return { stageChanged, music, wipeRequested, worldDone, startCast };
   }
 
-  if (input.gameMode === 'commercial' && state.finalecount > FINALE_COMMERCIAL_SKIP_DELAY && input.anyButtonPressed && state.stage === FinaleStage.Text) {
+  if (
+    input.gameMode === "commercial" &&
+    state.finalecount > FINALE_COMMERCIAL_SKIP_DELAY &&
+    input.anyButtonPressed &&
+    state.stage === FinaleStage.Text
+  ) {
     if (input.mapNumber === FINALE_CAST_MAP) {
       startCast = true;
       state.stage = FinaleStage.Cast;
@@ -488,7 +502,9 @@ export function tickFinale(state: FinaleState, input: FinaleInput): FinaleTickRe
 export function getVisibleCharacterCount(state: FinaleState): number {
   if (!state.active || state.screen === null) return 0;
   if (state.stage !== FinaleStage.Text) return 0;
-  const count = Math.trunc((state.finalecount - FINALE_TEXT_START_DELAY) / TEXTSPEED);
+  const count = Math.trunc(
+    (state.finalecount - FINALE_TEXT_START_DELAY) / TEXTSPEED,
+  );
   if (count <= 0) return 0;
   const max = state.screen.text.length;
   if (count > max) return max;

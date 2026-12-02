@@ -21,7 +21,7 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 // ── Doom internal key codes (doomkeys.h) ─────────────────────────
 
 /** Right arrow / Numpad 6. */
@@ -104,7 +104,8 @@ export const SCANCODE_TABLE_SIZE = 128;
  * - Scan code 0x45 (NumLock) → KEY_PAUSE (vanilla Doom quirk)
  * - Numpad 5 (0x4C) → '5' (ASCII 53)
  */
-export const SCANCODE_TO_DOOM_KEY: readonly number[] = freeze(buildScancodeTable());
+export const SCANCODE_TO_DOOM_KEY: readonly number[] =
+  freeze(buildScancodeTable());
 
 function buildScancodeTable(): number[] {
   const table = new Array<number>(SCANCODE_TABLE_SIZE).fill(0);

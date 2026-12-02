@@ -33,10 +33,32 @@ export interface ScsiTransport {
    * transfer's): how many bytes of it counted. Throws a SenseError when the
    * device refused it, anything else when it couldn't be carried.
    */
-  command(cdb: Uint8Array, dir: Direction, data: Uint8Array | null, ms: number): Promise<number>;
+  command(
+    cdb: Uint8Array,
+    dir: Direction,
+    data: Uint8Array | null,
+    ms: number,
+  ): Promise<number>;
 }
 
-const SENSE_KEYS = ["NO SENSE", "RECOVERED ERROR", "NOT READY", "MEDIUM ERROR", "HARDWARE ERROR", "ILLEGAL REQUEST", "UNIT ATTENTION", "DATA PROTECT", "BLANK CHECK", "VENDOR SPECIFIC", "COPY ABORTED", "ABORTED COMMAND", "", "VOLUME OVERFLOW", "MISCOMPARE", ""];
+const SENSE_KEYS = [
+  "NO SENSE",
+  "RECOVERED ERROR",
+  "NOT READY",
+  "MEDIUM ERROR",
+  "HARDWARE ERROR",
+  "ILLEGAL REQUEST",
+  "UNIT ATTENTION",
+  "DATA PROTECT",
+  "BLANK CHECK",
+  "VENDOR SPECIFIC",
+  "COPY ABORTED",
+  "ABORTED COMMAND",
+  "",
+  "VOLUME OVERFLOW",
+  "MISCOMPARE",
+  "",
+];
 
 /** A command that ended in a check condition: what REQUEST SENSE said. */
 export class SenseError extends Error {
@@ -45,7 +67,9 @@ export class SenseError extends Error {
     readonly asc: number,
     readonly ascq: number,
   ) {
-    super(`${SENSE_KEYS[key] || `sense key ${key}`}, ASC/ASCQ ${asc.toString(16).padStart(2, "0")}/${ascq.toString(16).padStart(2, "0")}`);
+    super(
+      `${SENSE_KEYS[key] || `sense key ${key}`}, ASC/ASCQ ${asc.toString(16).padStart(2, "0")}/${ascq.toString(16).padStart(2, "0")}`,
+    );
     this.name = "SenseError";
   }
 }
@@ -91,9 +115,15 @@ const POLL_MS = 2000;
 /** How long a medium may take to be ready (ms). */
 const READY_MS = 20000;
 
-const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-const text = (b: Uint8Array): string => [...b].map((c) => (c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : " ")).join("").trim();
-const be32 = (b: Uint8Array, at: number): number => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+const message = (e: unknown): string =>
+  e instanceof Error ? e.message : String(e);
+const text = (b: Uint8Array): string =>
+  [...b]
+    .map((c) => (c >= 0x20 && c < 0x7f ? String.fromCharCode(c) : " "))
+    .join("")
+    .trim();
+const be32 = (b: Uint8Array, at: number): number =>
+  ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
 
 function put32(b: Uint8Array, at: number, v: number): void {
   b[at] = v >>> 24;
@@ -105,7 +135,9 @@ function put32(b: Uint8Array, at: number, v: number): void {
 /** REQUEST SENSE's answer, as an error. */
 export function senseError(b: Uint8Array): SenseError {
   // (Descriptor format, 72h and 73h, has them elsewhere.)
-  return (b[0] & 0x7f) >= 0x72 ? new SenseError(b[1] & 0xf, b[2], b[3]) : new SenseError(b[2] & 0xf, b[12], b[13]);
+  return (b[0] & 0x7f) >= 0x72
+    ? new SenseError(b[1] & 0xf, b[2], b[3])
+    : new SenseError(b[2] & 0xf, b[12], b[13]);
 }
 
 /** A logical unit: a disk or a drive, with or without a medium. */
@@ -127,7 +159,9 @@ export class ScsiDrive {
   ) {}
 
   status(): string {
-    return this.disk === null ? this.state : `${this.disk.name}, ${formatSize(this.disk.size)}`;
+    return this.disk === null
+      ? this.state
+      : `${this.disk.name}, ${formatSize(this.disk.size)}`;
   }
 
   /** Asks what it is, and adds its Disk, as a child of `node`, if there's a medium. */
@@ -140,12 +174,19 @@ export class ScsiDrive {
     await this.retried(() => this.t.command(c, "in", b, COMMAND_MS));
     this.type = b[0] & 0x1f;
     // (Qualifier 0: there's something there.)
-    if (b[0] >>> 5 !== 0 || (this.type !== TYPE_DISK && this.type !== TYPE_CD && this.type !== TYPE_OPTICAL && this.type !== TYPE_RBC)) {
+    if (
+      b[0] >>> 5 !== 0 ||
+      (this.type !== TYPE_DISK &&
+        this.type !== TYPE_CD &&
+        this.type !== TYPE_OPTICAL &&
+        this.type !== TYPE_RBC)
+    ) {
       this.state = `a SCSI device of type ${this.type}`;
       return;
     }
     this.removable = (b[1] & 0x80) !== 0;
-    this.model = `${text(b.subarray(8, 16))} ${text(b.subarray(16, 32))}`.trim();
+    this.model =
+      `${text(b.subarray(8, 16))} ${text(b.subarray(16, 32))}`.trim();
     if (this.t.vpd) this.serial = (await this.unitSerial()) || this.serial;
     await this.look();
     if (this.removable) void this.poll();
@@ -182,7 +223,11 @@ export class ScsiDrive {
         return await op();
       } catch (e) {
         if (attempt === RETRIES || this.node === null) throw e;
-        if (e instanceof SenseError && (e.key !== SENSE_UNIT_ATTENTION || e.asc === ASC_MEDIUM_CHANGED)) throw e;
+        if (
+          e instanceof SenseError &&
+          (e.key !== SENSE_UNIT_ATTENTION || e.asc === ASC_MEDIUM_CHANGED)
+        )
+          throw e;
       }
     }
   }
@@ -191,13 +236,19 @@ export class ScsiDrive {
   private async ready(): Promise<boolean> {
     for (let waited = 0; ; waited += 100) {
       try {
-        await this.t.command(Uint8Array.of(TEST_UNIT_READY, 0, 0, 0, 0, 0), "none", null, COMMAND_MS);
+        await this.t.command(
+          Uint8Array.of(TEST_UNIT_READY, 0, 0, 0, 0, 0),
+          "none",
+          null,
+          COMMAND_MS,
+        );
         return true;
       } catch (e) {
         if (!(e instanceof SenseError)) throw e;
         if (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM) return false;
         if (waited >= READY_MS) throw e;
-        if (e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY) await sleep(100);
+        if (e.key === SENSE_NOT_READY && e.asc === ASC_BECOMING_READY)
+          await sleep(100);
         else if (e.key !== SENSE_UNIT_ATTENTION) throw e;
       }
     }
@@ -211,7 +262,10 @@ export class ScsiDrive {
     this.readOnly = this.type === TYPE_CD || (await this.writeProtected());
     if (this.node === null) return;
     const cd = this.type === TYPE_CD;
-    const most = Math.max(1, Math.min(Math.floor(this.t.maxBytes / this.sectorSize), 65535));
+    const most = Math.max(
+      1,
+      Math.min(Math.floor(this.t.maxBytes / this.sectorSize), 65535),
+    );
     const disk = addDisk(this.node, cd ? "sr" : "sd", {
       sectorSize: this.sectorSize,
       sectors: this.sectors,
@@ -230,8 +284,14 @@ export class ScsiDrive {
       describe: () => `${this.model}, ${this.t.where}`,
     });
     this.disk = disk;
-    const features = [this.removable ? "removable" : "", this.readOnly ? "read-only" : ""].filter((x) => x);
-    diskLog(disk.name, `SCSI ${this.model}, ${formatSize(disk.size)} (${this.sectors} sectors of ${this.sectorSize} bytes)${features.map((f) => `, ${f}`).join("")}, ${this.t.where}`);
+    const features = [
+      this.removable ? "removable" : "",
+      this.readOnly ? "read-only" : "",
+    ].filter((x) => x);
+    diskLog(
+      disk.name,
+      `SCSI ${this.model}, ${formatSize(disk.size)} (${this.sectors} sectors of ${this.sectorSize} bytes)${features.map((f) => `, ${f}`).join("")}, ${this.t.where}`,
+    );
   }
 
   private async capacity(): Promise<void> {
@@ -253,7 +313,8 @@ export class ScsiDrive {
     }
     // (Some drives say 2352, or 0, of audio discs: data is read in 2048s.)
     if (this.type === TYPE_CD && size !== 512 && size !== 4096) size = 2048;
-    if (!(size >= 512 && size <= 65536 && (size & (size - 1)) === 0)) throw new Error(`blocks of ${size} bytes`);
+    if (!(size >= 512 && size <= 65536 && (size & (size - 1)) === 0))
+      throw new Error(`blocks of ${size} bytes`);
     if (!Number.isSafeInteger(last + 1)) throw new Error("it's too big");
     this.sectors = last + 1;
     this.sectorSize = size;
@@ -267,7 +328,10 @@ export class ScsiDrive {
     c[2] = 0x3f;
     c[4] = b.length;
     try {
-      return (await this.retried(() => this.t.command(c, "in", b, COMMAND_MS))) >= 4 && (b[2] & 0x80) !== 0;
+      return (
+        (await this.retried(() => this.t.command(c, "in", b, COMMAND_MS))) >=
+          4 && (b[2] & 0x80) !== 0
+      );
     } catch {
       // (Not there: the ten-byte one.)
     }
@@ -277,7 +341,10 @@ export class ScsiDrive {
     c10[7] = b.length >> 8;
     c10[8] = b.length;
     try {
-      return (await this.retried(() => this.t.command(c10, "in", b, COMMAND_MS))) >= 8 && (b[3] & 0x80) !== 0;
+      return (
+        (await this.retried(() => this.t.command(c10, "in", b, COMMAND_MS))) >=
+          8 && (b[3] & 0x80) !== 0
+      );
     } catch {
       return false;
     }
@@ -291,7 +358,8 @@ export class ScsiDrive {
       await this.t.command(allow, "none", null, COMMAND_MS);
     } catch (e) {
       // (A device that can't be kept from having it out needn't be let.)
-      if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST)) throw e;
+      if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST))
+        throw e;
     }
     const c = Uint8Array.of(START_STOP_UNIT, 0, 0, 0, 0x02, 0); // LoEj, not Start
     await this.retried(() => this.t.command(c, "none", null, COMMAND_MS));
@@ -301,10 +369,16 @@ export class ScsiDrive {
   /** Stopped (spun down), as before the power goes: START STOP UNIT without Start. */
   private async spinDown(): Promise<void> {
     try {
-      await this.t.command(Uint8Array.of(START_STOP_UNIT, 0, 0, 0, 0, 0), "none", null, COMMAND_MS);
+      await this.t.command(
+        Uint8Array.of(START_STOP_UNIT, 0, 0, 0, 0, 0),
+        "none",
+        null,
+        COMMAND_MS,
+      );
     } catch (e) {
       // (It has no motor to stop.)
-      if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST)) throw e;
+      if (!(e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST))
+        throw e;
     }
   }
 
@@ -322,7 +396,12 @@ export class ScsiDrive {
     }
   }
 
-  private async transfer(writing: boolean, lba: number, count: number, buf: Uint8Array): Promise<void> {
+  private async transfer(
+    writing: boolean,
+    lba: number,
+    count: number,
+    buf: Uint8Array,
+  ): Promise<void> {
     const big = lba + count > 0xffffffff;
     const c = new Uint8Array(big ? 16 : 10);
     c[0] = writing ? (big ? WRITE_16 : WRITE_10) : big ? READ_16 : READ_10;
@@ -338,16 +417,31 @@ export class ScsiDrive {
     const data = buf.subarray(0, count * this.sectorSize);
     const name = this.disk?.name ?? "scsi";
     try {
-      const done = await this.retried(() => this.t.command(c, writing ? "out" : "in", data, COMMAND_MS));
-      if (done < data.length) throw new Error(`only ${done} of ${data.length} bytes came`);
+      const done = await this.retried(() =>
+        this.t.command(c, writing ? "out" : "in", data, COMMAND_MS),
+      );
+      if (done < data.length)
+        throw new Error(`only ${done} of ${data.length} bytes came`);
     } catch (e) {
-      if (!(e instanceof SenseError)) throw new BlockError(name, "io", lba, message(e));
-      const changed = e.key === SENSE_UNIT_ATTENTION || (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM);
+      if (!(e instanceof SenseError))
+        throw new BlockError(name, "io", lba, message(e));
+      const changed =
+        e.key === SENSE_UNIT_ATTENTION ||
+        (e.key === SENSE_NOT_READY && e.asc === ASC_NO_MEDIUM);
       if (changed && this.removable) {
         this.drop();
         throw new BlockError(name, "gone", lba, "the medium was changed");
       }
-      throw new BlockError(name, e.key === SENSE_MEDIUM_ERROR ? "media" : e.key === SENSE_DATA_PROTECT ? "readonly" : "io", lba, e.message);
+      throw new BlockError(
+        name,
+        e.key === SENSE_MEDIUM_ERROR
+          ? "media"
+          : e.key === SENSE_DATA_PROTECT
+            ? "readonly"
+            : "io",
+        lba,
+        e.message,
+      );
     }
   }
 
@@ -359,8 +453,10 @@ export class ScsiDrive {
       await this.retried(() => this.t.command(c, "none", null, COMMAND_MS));
     } catch (e) {
       // (It has no such command, and so no cache to speak of.)
-      if (e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST) this.cached = false;
-      else throw new BlockError(this.disk?.name ?? "scsi", "io", -1, message(e));
+      if (e instanceof SenseError && e.key === SENSE_ILLEGAL_REQUEST)
+        this.cached = false;
+      else
+        throw new BlockError(this.disk?.name ?? "scsi", "io", -1, message(e));
     }
   }
 }

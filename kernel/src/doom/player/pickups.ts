@@ -21,16 +21,22 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import type { GameMode } from '@/doom/bootstrap/gameMode';
-import type { Mobj } from '@/doom/world/mobj';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import type { Player } from './playerSpawn';
+import type { Fixed } from "@/doom/core/fixed";
+import type { GameMode } from "@/doom/bootstrap/gameMode";
+import type { Mobj } from "@/doom/world/mobj";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import type { Player } from "./playerSpawn";
 
-import { FRACUNIT } from '@/doom/core/fixed';
-import { MF_COUNTITEM, MF_DROPPED, MF_SHADOW, SpriteNum, removeMobj } from '@/doom/world/mobj';
-import { AmmoType, CardType, PowerType, WeaponType } from './playerSpawn';
-import { BONUSADD, giveAmmo, giveBackpack, giveWeapon } from './weapons';
+import { FRACUNIT } from "@/doom/core/fixed";
+import {
+  MF_COUNTITEM,
+  MF_DROPPED,
+  MF_SHADOW,
+  SpriteNum,
+  removeMobj,
+} from "@/doom/world/mobj";
+import { AmmoType, CardType, PowerType, WeaponType } from "./playerSpawn";
+import { BONUSADD, giveAmmo, giveBackpack, giveWeapon } from "./weapons";
 
 // ── Health constants ─────────────────────────────────────────────────
 
@@ -346,7 +352,10 @@ export interface TouchSpecialResult {
  * @param toucher - The player mobj colliding with it.
  * @returns Pickup outcome (for tests; the caller does not need to inspect).
  */
-export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialResult {
+export function touchSpecialThing(
+  special: Mobj,
+  toucher: Mobj,
+): TouchSpecialResult {
   const noop: TouchSpecialResult = {
     consumed: false,
     message: PickupMessage.NONE,
@@ -390,21 +399,23 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
 
     case SpriteNum.BON2:
       player.armorpoints = (player.armorpoints + 1) | 0;
-      if (player.armorpoints > DEH_MAX_ARMOR) player.armorpoints = DEH_MAX_ARMOR;
+      if (player.armorpoints > DEH_MAX_ARMOR)
+        player.armorpoints = DEH_MAX_ARMOR;
       if (!player.armortype) player.armortype = 1;
       message = PickupMessage.GOTARMBONUS;
       break;
 
     case SpriteNum.SOUL:
       player.health = (player.health + DEH_SOULSPHERE_HEALTH) | 0;
-      if (player.health > DEH_MAX_SOULSPHERE) player.health = DEH_MAX_SOULSPHERE;
+      if (player.health > DEH_MAX_SOULSPHERE)
+        player.health = DEH_MAX_SOULSPHERE;
       if (player.mo) player.mo.health = player.health;
       message = PickupMessage.GOTSUPER;
       sound = SFX_GETPOW;
       break;
 
     case SpriteNum.MEGA:
-      if (context.gameMode !== 'commercial') return noop;
+      if (context.gameMode !== "commercial") return noop;
       player.health = DEH_MEGASPHERE_HEALTH;
       if (player.mo) player.mo.health = player.health;
       giveArmor(player, 2);
@@ -420,7 +431,8 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
       break;
 
     case SpriteNum.YKEY:
-      if (!player.cards[CardType.YELLOWCARD]) message = PickupMessage.GOTYELWCARD;
+      if (!player.cards[CardType.YELLOWCARD])
+        message = PickupMessage.GOTYELWCARD;
       giveCard(player, CardType.YELLOWCARD);
       if (context.netgame) return { consumed: false, message, sound };
       break;
@@ -432,13 +444,15 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
       break;
 
     case SpriteNum.BSKU:
-      if (!player.cards[CardType.BLUESKULL]) message = PickupMessage.GOTBLUESKUL;
+      if (!player.cards[CardType.BLUESKULL])
+        message = PickupMessage.GOTBLUESKUL;
       giveCard(player, CardType.BLUESKULL);
       if (context.netgame) return { consumed: false, message, sound };
       break;
 
     case SpriteNum.YSKU:
-      if (!player.cards[CardType.YELLOWSKULL]) message = PickupMessage.GOTYELWSKUL;
+      if (!player.cards[CardType.YELLOWSKULL])
+        message = PickupMessage.GOTYELWSKUL;
       giveCard(player, CardType.YELLOWSKULL);
       if (context.netgame) return { consumed: false, message, sound };
       break;
@@ -458,7 +472,9 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
     case SpriteNum.MEDI: {
       const neededMedikit = player.health < 25;
       if (!giveBody(player, 25)) return noop;
-      message = neededMedikit ? PickupMessage.GOTMEDINEED : PickupMessage.GOTMEDIKIT;
+      message = neededMedikit
+        ? PickupMessage.GOTMEDINEED
+        : PickupMessage.GOTMEDIKIT;
       break;
     }
 
@@ -505,7 +521,8 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
     // ── Ammo ──
     case SpriteNum.CLIP: {
       const clipAmount = (special.flags & MF_DROPPED) !== 0 ? 0 : 1;
-      if (!giveAmmo(player, AmmoType.CLIP, clipAmount, context.gameskill)) return noop;
+      if (!giveAmmo(player, AmmoType.CLIP, clipAmount, context.gameskill))
+        return noop;
       message = PickupMessage.GOTCLIP;
       break;
     }
@@ -558,7 +575,14 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
       break;
 
     case SpriteNum.MGUN:
-      if (!giveWeaponPickup(player, WeaponType.CHAINGUN, (special.flags & MF_DROPPED) !== 0)) return noop;
+      if (
+        !giveWeaponPickup(
+          player,
+          WeaponType.CHAINGUN,
+          (special.flags & MF_DROPPED) !== 0,
+        )
+      )
+        return noop;
       message = PickupMessage.GOTCHAINGUN;
       sound = SFX_WPNUP;
       break;
@@ -582,13 +606,27 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
       break;
 
     case SpriteNum.SHOT:
-      if (!giveWeaponPickup(player, WeaponType.SHOTGUN, (special.flags & MF_DROPPED) !== 0)) return noop;
+      if (
+        !giveWeaponPickup(
+          player,
+          WeaponType.SHOTGUN,
+          (special.flags & MF_DROPPED) !== 0,
+        )
+      )
+        return noop;
       message = PickupMessage.GOTSHOTGUN;
       sound = SFX_WPNUP;
       break;
 
     case SpriteNum.SGN2:
-      if (!giveWeaponPickup(player, WeaponType.SUPERSHOTGUN, (special.flags & MF_DROPPED) !== 0)) return noop;
+      if (
+        !giveWeaponPickup(
+          player,
+          WeaponType.SUPERSHOTGUN,
+          (special.flags & MF_DROPPED) !== 0,
+        )
+      )
+        return noop;
       message = PickupMessage.GOTSHOTGUN2;
       sound = SFX_WPNUP;
       break;
@@ -618,9 +656,22 @@ export function touchSpecialThing(special: Mobj, toucher: Mobj): TouchSpecialRes
  * Kept internal: every weapon branch of P_TouchSpecialThing uses the
  * same parameters, so this centralizes the context plumbing.
  */
-function giveWeaponPickup(player: Player, weapon: WeaponType, dropped: boolean): boolean {
+function giveWeaponPickup(
+  player: Player,
+  weapon: WeaponType,
+  dropped: boolean,
+): boolean {
   const ctx = context!;
-  return giveWeapon(player, weapon, dropped, ctx.netgame, ctx.deathmatch, ctx.isConsolePlayer, ctx.gameskill, ctx.startSound ? () => ctx.startSound!(null, SFX_WPNUP) : undefined);
+  return giveWeapon(
+    player,
+    weapon,
+    dropped,
+    ctx.netgame,
+    ctx.deathmatch,
+    ctx.isConsolePlayer,
+    ctx.gameskill,
+    ctx.startSound ? () => ctx.startSound!(null, SFX_WPNUP) : undefined,
+  );
 }
 
 /**
@@ -631,5 +682,5 @@ function giveWeaponPickup(player: Player, weapon: WeaponType, dropped: boolean):
  * as a Player; the generic unknown is then narrowed for the dispatch body.
  */
 function isPlayer(value: unknown): value is Player {
-  return value !== null && typeof value === 'object' && 'psprites' in value;
+  return value !== null && typeof value === "object" && "psprites" in value;
 }

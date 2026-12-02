@@ -69,7 +69,7 @@
  * ```
  */
 
-import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
+import { ML_TWOSIDED } from "@/doom/map/lineSectorGeometry";
 
 // ── Constants (p_spec.h) ───────────────────────────────────────────
 
@@ -194,10 +194,10 @@ export interface FireFlicker {
  * can dispatch the right `T_*` body in spawn order.
  */
 export type LightThinker =
-  | { readonly kind: 'lightflash'; readonly state: LightFlash }
-  | { readonly kind: 'strobe'; readonly state: Strobe }
-  | { readonly kind: 'glow'; readonly state: Glow }
-  | { readonly kind: 'fireflicker'; readonly state: FireFlicker };
+  | { readonly kind: "lightflash"; readonly state: LightFlash }
+  | { readonly kind: "strobe"; readonly state: Strobe }
+  | { readonly kind: "glow"; readonly state: Glow }
+  | { readonly kind: "fireflicker"; readonly state: FireFlicker };
 
 // ── getNextSector / P_FindMinSurroundingLight (p_spec.c) ───────────
 
@@ -206,7 +206,10 @@ export type LightThinker =
  * from `sec`.  NULL unless `line` is two-sided — the `ML_TWOSIDED`
  * flag is the only gate, even when a back sector physically exists.
  */
-export function getNextSector(line: LightLine, sec: LightSector): LightSector | null {
+export function getNextSector(
+  line: LightLine,
+  sec: LightSector,
+): LightSector | null {
   if ((line.flags & ML_TWOSIDED) === 0) {
     return null;
   }
@@ -221,7 +224,10 @@ export function getNextSector(line: LightLine, sec: LightSector): LightSector | 
  * across the sectors reachable through `sector`'s two-sided lines,
  * seeded at `max` (vanilla passes the sector's own `lightlevel`).
  */
-export function pFindMinSurroundingLight(sector: LightSector, max: number): number {
+export function pFindMinSurroundingLight(
+  sector: LightSector,
+  max: number,
+): number {
   let min = max;
   for (let i = 0; i < sector.lines.length; i += 1) {
     const line = sector.lines[i]!;
@@ -263,7 +269,10 @@ export function tLightFlash(flash: LightFlash, pRandom: PRandom): void {
  * flicker thinker seeded from the surrounding light, fixed
  * `maxtime = 64` / `mintime = 7`, first `count = (P_Random() & 64) + 1`.
  */
-export function pSpawnLightFlash(sector: LightSector, pRandom: PRandom): LightFlash {
+export function pSpawnLightFlash(
+  sector: LightSector,
+  pRandom: PRandom,
+): LightFlash {
   sector.special = 0;
   const flash: LightFlash = {
     sector,
@@ -306,7 +315,12 @@ export function tStrobeFlash(flash: Strobe): void {
  * 0 when it equals `maxlight`; clear `sector->special`; first `count`
  * is `(P_Random() & 7) + 1` when not in sync, else exactly `1`.
  */
-export function pSpawnStrobeFlash(sector: LightSector, fastOrSlow: number, inSync: number, pRandom: PRandom): Strobe {
+export function pSpawnStrobeFlash(
+  sector: LightSector,
+  fastOrSlow: number,
+  inSync: number,
+  pRandom: PRandom,
+): Strobe {
   const flash: Strobe = {
     sector,
     darktime: fastOrSlow,
@@ -416,7 +430,9 @@ export function pSpawnFireFlicker(sector: LightSector): FireFlicker {
   return {
     sector,
     maxlight: sector.lightlevel,
-    minlight: pFindMinSurroundingLight(sector, sector.lightlevel) + FIREFLICKER_MINLIGHT_BIAS,
+    minlight:
+      pFindMinSurroundingLight(sector, sector.lightlevel) +
+      FIREFLICKER_MINLIGHT_BIAS,
     count: FIREFLICKER_COUNT,
   };
 }
@@ -431,16 +447,16 @@ export function pSpawnFireFlicker(sector: LightSector): FireFlicker {
  */
 export function tickLight(thinker: LightThinker, pRandom: PRandom): void {
   switch (thinker.kind) {
-    case 'lightflash':
+    case "lightflash":
       tLightFlash(thinker.state, pRandom);
       return;
-    case 'strobe':
+    case "strobe":
       tStrobeFlash(thinker.state);
       return;
-    case 'glow':
+    case "glow":
       tGlow(thinker.state);
       return;
-    case 'fireflicker':
+    case "fireflicker":
       tFireFlicker(thinker.state, pRandom);
       return;
     default: {
@@ -465,7 +481,11 @@ export function tickLight(thinker: LightThinker, pRandom: PRandom): void {
  * older game version a special-17 sector spawns no thinker.
  * Non-light specials are skipped here (other modules install them).
  */
-export function pSpawnSpecialsLights(sectors: readonly LightSector[], pRandom: PRandom, gameVersionAtLeast14: boolean): LightThinker[] {
+export function pSpawnSpecialsLights(
+  sectors: readonly LightSector[],
+  pRandom: PRandom,
+  gameVersionAtLeast14: boolean,
+): LightThinker[] {
   const thinkers: LightThinker[] = [];
 
   for (let i = 0; i < sectors.length; i += 1) {
@@ -477,44 +497,65 @@ export function pSpawnSpecialsLights(sectors: readonly LightSector[], pRandom: P
     switch (sector.special) {
       case LightSectorSpecial.flickering:
         // FLICKERING LIGHTS
-        thinkers.push({ kind: 'lightflash', state: pSpawnLightFlash(sector, pRandom) });
+        thinkers.push({
+          kind: "lightflash",
+          state: pSpawnLightFlash(sector, pRandom),
+        });
         break;
 
       case LightSectorSpecial.strobeFast:
         // STROBE FAST
-        thinkers.push({ kind: 'strobe', state: pSpawnStrobeFlash(sector, FASTDARK, 0, pRandom) });
+        thinkers.push({
+          kind: "strobe",
+          state: pSpawnStrobeFlash(sector, FASTDARK, 0, pRandom),
+        });
         break;
 
       case LightSectorSpecial.strobeSlow:
         // STROBE SLOW
-        thinkers.push({ kind: 'strobe', state: pSpawnStrobeFlash(sector, SLOWDARK, 0, pRandom) });
+        thinkers.push({
+          kind: "strobe",
+          state: pSpawnStrobeFlash(sector, SLOWDARK, 0, pRandom),
+        });
         break;
 
       case LightSectorSpecial.strobeFastDeathSlime:
         // STROBE FAST/DEATH SLIME
-        thinkers.push({ kind: 'strobe', state: pSpawnStrobeFlash(sector, FASTDARK, 0, pRandom) });
+        thinkers.push({
+          kind: "strobe",
+          state: pSpawnStrobeFlash(sector, FASTDARK, 0, pRandom),
+        });
         sector.special = 4;
         break;
 
       case LightSectorSpecial.glowing:
         // GLOWING LIGHT
-        thinkers.push({ kind: 'glow', state: pSpawnGlowingLight(sector) });
+        thinkers.push({ kind: "glow", state: pSpawnGlowingLight(sector) });
         break;
 
       case LightSectorSpecial.syncStrobeSlow:
         // SYNC STROBE SLOW
-        thinkers.push({ kind: 'strobe', state: pSpawnStrobeFlash(sector, SLOWDARK, 1, pRandom) });
+        thinkers.push({
+          kind: "strobe",
+          state: pSpawnStrobeFlash(sector, SLOWDARK, 1, pRandom),
+        });
         break;
 
       case LightSectorSpecial.syncStrobeFast:
         // SYNC STROBE FAST
-        thinkers.push({ kind: 'strobe', state: pSpawnStrobeFlash(sector, FASTDARK, 1, pRandom) });
+        thinkers.push({
+          kind: "strobe",
+          state: pSpawnStrobeFlash(sector, FASTDARK, 1, pRandom),
+        });
         break;
 
       case LightSectorSpecial.fireFlicker:
         // first introduced in official v1.4 beta
         if (gameVersionAtLeast14) {
-          thinkers.push({ kind: 'fireflicker', state: pSpawnFireFlicker(sector) });
+          thinkers.push({
+            kind: "fireflicker",
+            state: pSpawnFireFlicker(sector),
+          });
         }
         break;
 

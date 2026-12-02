@@ -20,7 +20,26 @@ import { FsError, basename, dirname } from "@/fs/client";
 import { sessionFiles } from "@/session";
 import { ALL_FILES, FileDialog, homeFolder } from "@/shell/file-dialog";
 import { TEXT_ENDINGS } from "@/shell/filetypes";
-import { BLACK, CheckBox, Dialog, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, Mnemonic, NAVY, PushButton, Radio, ScrollBar, SHADOW, TextField, WHITE, accessKey } from "./paint/widgets";
+import {
+  BLACK,
+  CheckBox,
+  Dialog,
+  FACE,
+  FONT,
+  Group,
+  MenuBar,
+  MenuPopup,
+  MessageBox,
+  Mnemonic,
+  NAVY,
+  PushButton,
+  Radio,
+  ScrollBar,
+  SHADOW,
+  TextField,
+  WHITE,
+  accessKey,
+} from "./paint/widgets";
 import type { Menu, MessageSpec } from "./paint/widgets";
 import { ARCH_NAME } from "@/archname";
 
@@ -35,7 +54,13 @@ const TAB = 8;
 const MARGIN = 1; // the edit control's left margin
 
 /** What's opened and saved; a file longer than that isn't text anybody reads here. */
-const TEXT_FILES = [{ label: "Text Documents", endings: [".txt", ...TEXT_ENDINGS.filter((e) => e !== ".txt")] }, ALL_FILES];
+const TEXT_FILES = [
+  {
+    label: "Text Documents",
+    endings: [".txt", ...TEXT_ENDINGS.filter((e) => e !== ".txt")],
+  },
+  ALL_FILES,
+];
 const FILE_MAX = 8 << 20;
 
 // ---- The text: a string, a caret and an anchor (the selection is between them) ----
@@ -50,7 +75,8 @@ const isWord = (c: string) => c !== undefined && !isSpace(c);
 /** The column after the text from `start` to `end` (tabs go to the next stop). */
 function column(text: string, start: number, end: number): number {
   let col = 0;
-  for (let i = start; i < end; i++) col = text[i] === "\t" ? col + TAB - (col % TAB) : col + 1;
+  for (let i = start; i < end; i++)
+    col = text[i] === "\t" ? col + TAB - (col % TAB) : col + 1;
   return col;
 }
 
@@ -135,7 +161,10 @@ function timeDate(): string {
   return `${h}:${String(c.m).padStart(2, "0")} ${c.h < 12 ? "AM" : "PM"} ${c.month}/${c.day}/${String(c.year % 100).padStart(2, "0")}`;
 }
 
-const lineText = (t: string, s: number, e: number) => (t.indexOf("\t", s) < 0 || t.indexOf("\t", s) >= e ? t.slice(s, e) : expand(t, s, e));
+const lineText = (t: string, s: number, e: number) =>
+  t.indexOf("\t", s) < 0 || t.indexOf("\t", s) >= e
+    ? t.slice(s, e)
+    : expand(t, s, e);
 function expand(t: string, s: number, e: number): string {
   let out = "";
   let col = 0;
@@ -184,21 +213,31 @@ export function Notepad({ id, arg, width, height }: AppProps) {
   const [menu, setMenu] = useState<string | null>(null);
   const [menuX, setMenuX] = useState<Record<string, number>>({});
   const [context, setContext] = useState<{ x: number; y: number } | null>(null);
-  const [dialog, setDialog] = useState<"open" | "save" | "find" | "about" | null>(null);
+  const [dialog, setDialog] = useState<
+    "open" | "save" | "find" | "about" | null
+  >(null);
   const [message, setMessage] = useState<MessageSpec | null>(null);
-  const [find, setFind] = useState<Find>({ what: "", matchCase: false, up: false });
+  const [find, setFind] = useState<Find>({
+    what: "",
+    matchCase: false,
+    up: false,
+  });
   const origin = useRef({ x: 0, y: 0 });
   const live = useRef({ top, sx, view });
   live.current = { top, sx, view };
   const afterSave = useRef<(() => void) | null>(null);
 
   const cols = Math.max(1, Math.floor((view.w - MARGIN) / CW));
-  const rows = useMemo(() => layout(d.s.text, wrap, cols), [d.s.text, wrap, cols]);
+  const rows = useMemo(
+    () => layout(d.s.text, wrap, cols),
+    [d.s.text, wrap, cols],
+  );
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const visible = Math.max(1, Math.floor(view.h / LH));
 
-  const title = d.path === null ? "Untitled" : basename(d.path).replace(/\.txt$/i, "");
+  const title =
+    d.path === null ? "Untitled" : basename(d.path).replace(/\.txt$/i, "");
   useEffect(() => wm.setTitle(id, `${title} - Notepad`), [title]);
   useEffect(() => {
     if (arg !== undefined) open(arg);
@@ -251,11 +290,16 @@ export function Notepad({ id, arg, width, height }: AppProps) {
     const a = selStart();
     const b = selEnd();
     const r = d.run;
-    const joins = kind !== null && r !== null && r.kind === kind && (kind === "type" ? a === b && r.at === a : r.at === b);
+    const joins =
+      kind !== null &&
+      r !== null &&
+      r.kind === kind &&
+      (kind === "type" ? a === b && r.at === a : r.at === b);
     if (!joins) d.undo = { ...s };
     const text = s.text.slice(0, a) + str + s.text.slice(b);
     d.s = { text, caret: a + str.length, anchor: a + str.length };
-    d.run = kind === null ? null : { kind, at: kind === "type" ? a + str.length : a };
+    d.run =
+      kind === null ? null : { kind, at: kind === "type" ? a + str.length : a };
     d.dirty = true;
     d.goal = -1;
     changed();
@@ -266,7 +310,8 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       if (forward ? s.caret >= s.text.length : s.caret <= 0) return;
       s.anchor = forward ? s.caret + 1 : s.caret - 1;
       // A run of deletions joins at its end, whichever way it goes.
-      if (d.run !== null && d.run.kind === "delete") d.run.at = Math.max(s.caret, s.anchor);
+      if (d.run !== null && d.run.kind === "delete")
+        d.run.at = Math.max(s.caret, s.anchor);
     } else d.run = null;
     replace("", "delete");
   };
@@ -317,7 +362,10 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       icon: "warning",
       text: `The text in the ${title} file has changed.\n\nDo you want to save the changes?`,
       buttons: [
-        { label: "&Yes", onClick: () => (d.path === null ? setDialog("save") : saveAs(d.path)) },
+        {
+          label: "&Yes",
+          onClick: () => (d.path === null ? setDialog("save") : saveAs(d.path)),
+        },
         { label: "&No", onClick: () => ((afterSave.current = null), then()) },
         { label: "Cancel", onClick: () => (afterSave.current = null) },
       ],
@@ -325,13 +373,24 @@ export function Notepad({ id, arg, width, height }: AppProps) {
   };
   const trouble = (e: unknown) => {
     if (!(e instanceof FsError)) throw e;
-    setMessage({ title: "Notepad", icon: "error", text: e.message, buttons: [{ label: "OK", onClick: () => {} }] });
+    setMessage({
+      title: "Notepad",
+      icon: "error",
+      text: e.message,
+      buttons: [{ label: "OK", onClick: () => {} }],
+    });
   };
   const open = (path: string) => {
     sessionFiles()
       .readFile(path, FILE_MAX + 1)
       .then((b) => {
-        if (b.length > FILE_MAX) return setMessage({ title: "Notepad", icon: "warning", text: `${path}\nis too big for Notepad.`, buttons: [{ label: "OK", onClick: () => {} }] });
+        if (b.length > FILE_MAX)
+          return setMessage({
+            title: "Notepad",
+            icon: "warning",
+            text: `${path}\nis too big for Notepad.`,
+            buttons: [{ label: "OK", onClick: () => {} }],
+          });
         load(path, new TextDecoder().decode(b).replace(/\r\n/g, "\n"));
         log("notepad", `opened ${path} (${d.s.text.length} characters)`);
       })
@@ -349,7 +408,11 @@ export function Notepad({ id, arg, width, height }: AppProps) {
     // A file that starts with .LOG gets the time and date at its end.
     if (text.startsWith(".LOG")) {
       const stamp = (text.endsWith("\n") ? "" : "\n") + timeDate() + "\n";
-      d.s = { text: text + stamp, caret: text.length + stamp.length, anchor: text.length + stamp.length };
+      d.s = {
+        text: text + stamp,
+        caret: text.length + stamp.length,
+        anchor: text.length + stamp.length,
+      };
       d.dirty = true;
     }
     changed();
@@ -388,9 +451,18 @@ export function Notepad({ id, arg, width, height }: AppProps) {
     if (f.what === "") return setDialog("find");
     const t = f.matchCase ? d.s.text : d.s.text.toLowerCase();
     const w = f.matchCase ? f.what : f.what.toLowerCase();
-    const at = f.up ? (selStart() > 0 ? t.lastIndexOf(w, selStart() - 1) : -1) : t.indexOf(w, selEnd());
+    const at = f.up
+      ? selStart() > 0
+        ? t.lastIndexOf(w, selStart() - 1)
+        : -1
+      : t.indexOf(w, selEnd());
     if (at < 0 || (f.up && at + w.length > selStart() && hasSelNow())) {
-      setMessage({ title: "Notepad", icon: "info", text: `Cannot find "${f.what}"`, buttons: [{ label: "OK", onClick: () => {} }] });
+      setMessage({
+        title: "Notepad",
+        icon: "info",
+        text: `Cannot find "${f.what}"`,
+        buttons: [{ label: "OK", onClick: () => {} }],
+      });
       return;
     }
     d.s = { ...d.s, anchor: at, caret: at + w.length };
@@ -408,9 +480,24 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       name: "&File",
       testID: "notepad-menu-file",
       items: [
-        { label: "&New", shortcut: "Ctrl+N", onClick: newFile, testID: "notepad-new" },
-        { label: "&Open...", shortcut: "Ctrl+O", onClick: openFile, testID: "notepad-open" },
-        { label: "&Save", shortcut: "Ctrl+S", onClick: save, testID: "notepad-save" },
+        {
+          label: "&New",
+          shortcut: "Ctrl+N",
+          onClick: newFile,
+          testID: "notepad-new",
+        },
+        {
+          label: "&Open...",
+          shortcut: "Ctrl+O",
+          onClick: openFile,
+          testID: "notepad-open",
+        },
+        {
+          label: "&Save",
+          shortcut: "Ctrl+S",
+          onClick: save,
+          testID: "notepad-save",
+        },
         { label: "Save &As...", onClick: () => setDialog("save") },
         { separator: true, label: "" },
         { label: "Page Se&tup...", onClick: noPrinter },
@@ -423,24 +510,52 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       name: "&Edit",
       testID: "notepad-menu-edit",
       items: [
-        { label: "&Undo", shortcut: "Ctrl+Z", onClick: undo, disabled: d.undo === null },
+        {
+          label: "&Undo",
+          shortcut: "Ctrl+Z",
+          onClick: undo,
+          disabled: d.undo === null,
+        },
         { separator: true, label: "" },
         { label: "Cu&t", shortcut: "Ctrl+X", onClick: cut, disabled: !hasSel },
-        { label: "&Copy", shortcut: "Ctrl+C", onClick: copy, disabled: !hasSel },
-        { label: "&Paste", shortcut: "Ctrl+V", onClick: paste, disabled: clipboard === null },
+        {
+          label: "&Copy",
+          shortcut: "Ctrl+C",
+          onClick: copy,
+          disabled: !hasSel,
+        },
+        {
+          label: "&Paste",
+          shortcut: "Ctrl+V",
+          onClick: paste,
+          disabled: clipboard === null,
+        },
         { label: "De&lete", shortcut: "Del", onClick: del, disabled: !hasSel },
         { separator: true, label: "" },
-        { label: "Select &All", onClick: selectAll, testID: "notepad-selectall" },
+        {
+          label: "Select &All",
+          onClick: selectAll,
+          testID: "notepad-selectall",
+        },
         { label: "Time/&Date", shortcut: "F5", onClick: insertTime },
         { separator: true, label: "" },
-        { label: "&Word Wrap", checked: wrap, onClick: () => (setWrap(!wrap), setSx(0)), testID: "notepad-wrap" },
+        {
+          label: "&Word Wrap",
+          checked: wrap,
+          onClick: () => (setWrap(!wrap), setSx(0)),
+          testID: "notepad-wrap",
+        },
       ],
     },
     {
       name: "&Search",
       testID: "notepad-menu-search",
       items: [
-        { label: "&Find...", onClick: () => setDialog("find"), testID: "notepad-find" },
+        {
+          label: "&Find...",
+          onClick: () => setDialog("find"),
+          testID: "notepad-find",
+        },
         { label: "Find &Next", shortcut: "F3", onClick: () => findNext(find) },
       ],
     },
@@ -459,7 +574,11 @@ export function Notepad({ id, arg, width, height }: AppProps) {
             }),
         },
         { separator: true, label: "" },
-        { label: "&About Notepad", onClick: () => setDialog("about"), testID: "notepad-about-item" },
+        {
+          label: "&About Notepad",
+          onClick: () => setDialog("about"),
+          testID: "notepad-about-item",
+        },
       ],
     },
   ];
@@ -486,7 +605,8 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       e.stopPropagation();
       f();
     };
-    if (k === "Escape" && (menu !== null || context !== null)) return run(() => (setMenu(null), setContext(null)));
+    if (k === "Escape" && (menu !== null || context !== null))
+      return run(() => (setMenu(null), setContext(null)));
     if (e.altKey && k.length === 1) {
       const m = MENUS.find((x) => accessKey(x.name) === k.toLowerCase());
       if (m !== undefined) return run(() => setMenu(m.name));
@@ -498,7 +618,8 @@ export function Notepad({ id, arg, width, height }: AppProps) {
     const rs = rowsRef.current;
     const shift = e.shiftKey;
     const r = rowOf(rs, s.caret);
-    const goal = () => (d.goal >= 0 ? d.goal : (d.goal = column(s.text, rs[r].start, s.caret)));
+    const goal = () =>
+      d.goal >= 0 ? d.goal : (d.goal = column(s.text, rs[r].start, s.caret));
     const vertical = (to: number) => {
       const g = goal();
       const row = Math.max(0, Math.min(rs.length - 1, to));
@@ -529,9 +650,21 @@ export function Notepad({ id, arg, width, height }: AppProps) {
     }
     switch (k) {
       case "ArrowLeft":
-        return run(() => go(s.caret !== s.anchor && !shift ? Math.min(s.caret, s.anchor) : s.caret - 1));
+        return run(() =>
+          go(
+            s.caret !== s.anchor && !shift
+              ? Math.min(s.caret, s.anchor)
+              : s.caret - 1,
+          ),
+        );
       case "ArrowRight":
-        return run(() => go(s.caret !== s.anchor && !shift ? Math.max(s.caret, s.anchor) : s.caret + 1));
+        return run(() =>
+          go(
+            s.caret !== s.anchor && !shift
+              ? Math.max(s.caret, s.anchor)
+              : s.caret + 1,
+          ),
+        );
       case "ArrowUp":
         return run(() => vertical(r - 1));
       case "ArrowDown":
@@ -545,7 +678,10 @@ export function Notepad({ id, arg, width, height }: AppProps) {
         });
       case "PageDown":
         return run(() => {
-          live.current.top = Math.max(0, Math.min(rs.length - 1, top + visible));
+          live.current.top = Math.max(
+            0,
+            Math.min(rs.length - 1, top + visible),
+          );
           setTop(live.current.top);
           vertical(r + visible);
         });
@@ -576,14 +712,20 @@ export function Notepad({ id, arg, width, height }: AppProps) {
 
   const hit = (e: PointerEvent): number => {
     const rs = rowsRef.current;
-    const row = Math.max(0, Math.min(rs.length - 1, top + Math.floor(e.localY / LH)));
+    const row = Math.max(
+      0,
+      Math.min(rs.length - 1, top + Math.floor(e.localY / LH)),
+    );
     return indexAt(d.s.text, rs[row], (e.localX - MARGIN + sx) / CW);
   };
   const onMouseDown = (e: PointerEvent) => {
     setContext(null);
     if (e.button === 2) {
       const L = origin.current;
-      setContext({ x: Math.min(e.x - L.x, Math.max(0, width - 140)), y: Math.min(e.y - L.y, Math.max(0, height - 150)) });
+      setContext({
+        x: Math.min(e.x - L.x, Math.max(0, width - 140)),
+        y: Math.min(e.y - L.y, Math.max(0, height - 150)),
+      });
       return;
     }
     if (e.button !== 0) return;
@@ -622,7 +764,8 @@ export function Notepad({ id, arg, width, height }: AppProps) {
   const a = selStart();
   const b = selEnd();
   const caretRow = rowOf(rows, d.s.caret);
-  const focused = wm.state().focus === id && dialog === null && message === null;
+  const focused =
+    wm.state().focus === id && dialog === null && message === null;
   const shown: ReactNode[] = [];
   for (let i = top; i < Math.min(rows.length, top + visible + 1); i++) {
     const row = rows[i];
@@ -633,20 +776,49 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       const str = lineText(t, from, to);
       // Wide enough that the text never wraps (trailing spaces included).
       return (
-        <View key={`${i}:${from}`} style={{ position: "absolute", left: x, top: y, width: str.length * CW + 2, height: LH }}>
-          <Text style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: sel ? WHITE : BLACK, ...(sel ? { backgroundColor: NAVY } : {}) }}>{str}</Text>
+        <View
+          key={`${i}:${from}`}
+          style={{
+            position: "absolute",
+            left: x,
+            top: y,
+            width: str.length * CW + 2,
+            height: LH,
+          }}
+        >
+          <Text
+            style={{
+              fontFamily: "pixel-mono",
+              fontSize: SIZE,
+              color: sel ? WHITE : BLACK,
+              ...(sel ? { backgroundColor: NAVY } : {}),
+            }}
+          >
+            {str}
+          </Text>
         </View>
       );
     };
     const s0 = Math.max(row.start, Math.min(row.end, a));
     const s1 = Math.max(row.start, Math.min(row.end, b));
-    shown.push(piece(row.start, s0, false), piece(s0, s1, true), piece(s1, row.end, false));
+    shown.push(
+      piece(row.start, s0, false),
+      piece(s0, s1, true),
+      piece(s1, row.end, false),
+    );
   }
   const caretX = MARGIN - sx + column(t, rows[caretRow].start, d.s.caret) * CW;
   const caretY = (caretRow - top) * LH;
-  const showCaret = focused && blink && caretRow >= top && caretRow < top + visible + 1;
+  const showCaret =
+    focused && blink && caretRow >= top && caretRow < top + visible + 1;
 
-  const widest = useMemo(() => (wrap ? 0 : rows.reduce((m, r) => Math.max(m, column(t, r.start, r.end)), 0)), [rows, wrap]);
+  const widest = useMemo(
+    () =>
+      wrap
+        ? 0
+        : rows.reduce((m, r) => Math.max(m, column(t, r.start, r.end)), 0),
+    [rows, wrap],
+  );
   const vContent = rows.length > visible ? rows.length + visible - 1 : 0;
   const hContent = (widest + 1) * CW > view.w - MARGIN ? (widest + 1) * CW : 0;
 
@@ -678,7 +850,16 @@ export function Notepad({ id, arg, width, height }: AppProps) {
         onOk={(path) => (close(), saveAs(path))}
       />
     );
-  else if (dialog === "find") dlg = <FindDialog area={area} find={find} setFind={setFind} onFind={findNext} onClose={close} />;
+  else if (dialog === "find")
+    dlg = (
+      <FindDialog
+        area={area}
+        find={find}
+        setFind={setFind}
+        onFind={findNext}
+        onClose={close}
+      />
+    );
   else if (dialog === "about") dlg = <AboutNotepad onClose={close} />;
 
   return (
@@ -686,31 +867,83 @@ export function Notepad({ id, arg, width, height }: AppProps) {
       testID="notepad"
       // Back to the edit control when a dialog closes, as Windows does.
       autoFocus={dialog === null && message === null}
-      style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT }}
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
       onKeyDown={onKeyDown}
       onLayout={(r) => (origin.current = { x: r.x, y: r.y })}
     >
-      <MenuBar menus={MENUS} open={menu} setOpen={setMenu} onPlace={(name, x) => setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))} />
-      <View style={{ flexGrow: 1, flexShrink: 1, bevel: "sunken", backgroundColor: WHITE }}>
+      <MenuBar
+        menus={MENUS}
+        open={menu}
+        setOpen={setMenu}
+        onPlace={(name, x) =>
+          setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))
+        }
+      />
+      <View
+        style={{
+          flexGrow: 1,
+          flexShrink: 1,
+          bevel: "sunken",
+          backgroundColor: WHITE,
+        }}
+      >
         <View style={{ flexDirection: "row", flexGrow: 1, flexShrink: 1 }}>
           <View
             testID={`notes-${id}`}
             style={{ flexGrow: 1, flexShrink: 1, backgroundColor: WHITE }}
             cursor={paintCursor("ibeam")}
-            onLayout={(r) => (r.w !== view.w || r.h !== view.h) && setView({ w: r.w, h: r.h })}
+            onLayout={(r) =>
+              (r.w !== view.w || r.h !== view.h) && setView({ w: r.w, h: r.h })
+            }
             onMouseDown={onMouseDown}
             onMouseMove={onMouseMove}
             onMouseUp={() => (d.drag = false)}
             onDoubleClick={onDoubleClick}
-            onWheel={(e) => setTop(Math.max(0, Math.min(Math.max(0, rows.length - visible), top + (e.deltaY > 0 ? 3 : -3))))}
+            onWheel={(e) =>
+              setTop(
+                Math.max(
+                  0,
+                  Math.min(
+                    Math.max(0, rows.length - visible),
+                    top + (e.deltaY > 0 ? 3 : -3),
+                  ),
+                ),
+              )
+            }
           >
             {shown}
-            {showCaret ? <View style={{ position: "absolute", left: caretX, top: caretY, width: 1, height: LH, backgroundColor: BLACK }} /> : null}
+            {showCaret ? (
+              <View
+                style={{
+                  position: "absolute",
+                  left: caretX,
+                  top: caretY,
+                  width: 1,
+                  height: LH,
+                  backgroundColor: BLACK,
+                }}
+              />
+            ) : null}
           </View>
           {/* Absolute inside a slot, so a frame where the window has just changed size doesn't push it out. */}
           <View style={{ width: 16, flexShrink: 0 }}>
             <View style={{ position: "absolute", left: 0, top: 0 }}>
-              <ScrollBar vertical length={view.h} view={visible} content={vContent} pos={top} line={1} onScroll={setTop} testID="notepad-vscroll" />
+              <ScrollBar
+                vertical
+                length={view.h}
+                view={visible}
+                content={vContent}
+                pos={top}
+                line={1}
+                onScroll={setTop}
+                testID="notepad-vscroll"
+              />
             </View>
           </View>
         </View>
@@ -718,47 +951,125 @@ export function Notepad({ id, arg, width, height }: AppProps) {
           <View style={{ flexDirection: "row", height: 16, flexShrink: 0 }}>
             <View style={{ flexGrow: 1, flexShrink: 1 }}>
               <View style={{ position: "absolute", left: 0, top: 0 }}>
-                <ScrollBar vertical={false} length={view.w} view={view.w - MARGIN} content={hContent} pos={sx} line={CW} onScroll={(p) => setSx(Math.round(p / CW) * CW)} testID="notepad-hscroll" />
+                <ScrollBar
+                  vertical={false}
+                  length={view.w}
+                  view={view.w - MARGIN}
+                  content={hContent}
+                  pos={sx}
+                  line={CW}
+                  onScroll={(p) => setSx(Math.round(p / CW) * CW)}
+                  testID="notepad-hscroll"
+                />
               </View>
             </View>
             <View style={{ width: 16, height: 16, backgroundColor: FACE }} />
           </View>
         )}
       </View>
-      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
-      {context !== null ? <MenuPopup menu={CONTEXT} x={context.x} y={context.y} onClose={() => setContext(null)} onHelp={() => {}} /> : null}
+      {openMenu !== undefined ? (
+        <MenuPopup
+          menu={openMenu}
+          x={menuX[openMenu.name] ?? 0}
+          onClose={() => setMenu(null)}
+          onHelp={() => {}}
+        />
+      ) : null}
+      {context !== null ? (
+        <MenuPopup
+          menu={CONTEXT}
+          x={context.x}
+          y={context.y}
+          onClose={() => setContext(null)}
+          onHelp={() => {}}
+        />
+      ) : null}
       {dlg}
-      {message !== null ? <MessageBox spec={message} area={area} onClose={() => setMessage(null)} /> : null}
+      {message !== null ? (
+        <MessageBox
+          spec={message}
+          area={area}
+          onClose={() => setMessage(null)}
+        />
+      ) : null}
     </View>
   );
 }
 
 // ---- Find ----
 
-function FindDialog({ area, find, setFind, onFind, onClose }: { area: { w: number; h: number }; find: Find; setFind: (f: Find) => void; onFind: (f: Find) => void; onClose: () => void }) {
+function FindDialog({
+  area,
+  find,
+  setFind,
+  onFind,
+  onClose,
+}: {
+  area: { w: number; h: number };
+  find: Find;
+  setFind: (f: Find) => void;
+  onFind: (f: Find) => void;
+  onClose: () => void;
+}) {
   const next = () => onFind(find);
   return (
-    <Dialog title="Find" area={area} width={354} height={122} onClose={onClose} onEnter={next} testID="notepad-finddlg" modeless>
+    <Dialog
+      title="Find"
+      area={area}
+      width={354}
+      height={122}
+      onClose={onClose}
+      onEnter={next}
+      testID="notepad-finddlg"
+      modeless
+    >
       <View style={{ flexDirection: "row", gap: 8, flexGrow: 1 }}>
         <View style={{ flexGrow: 1, gap: 8 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Mnemonic label="Fi&nd what:" />
-            <TextField value={find.what} onChange={(what) => setFind({ ...find, what })} width={176} autoFocus testID="notepad-findwhat" />
+            <TextField
+              value={find.what}
+              onChange={(what) => setFind({ ...find, what })}
+              width={176}
+              autoFocus
+              testID="notepad-findwhat"
+            />
           </View>
           <View style={{ flexDirection: "row", alignItems: "end", gap: 14 }}>
             <View style={{ paddingBottom: 6 }}>
-              <CheckBox label="Match &case" on={find.matchCase} onToggle={() => setFind({ ...find, matchCase: !find.matchCase })} testID="notepad-matchcase" />
+              <CheckBox
+                label="Match &case"
+                on={find.matchCase}
+                onToggle={() =>
+                  setFind({ ...find, matchCase: !find.matchCase })
+                }
+                testID="notepad-matchcase"
+              />
             </View>
             <Group label="Direction" style={{ width: 104 }}>
               <View style={{ flexDirection: "row", gap: 10 }}>
-                <Radio label="&Up" on={find.up} onPick={() => setFind({ ...find, up: true })} />
-                <Radio label="&Down" on={!find.up} onPick={() => setFind({ ...find, up: false })} />
+                <Radio
+                  label="&Up"
+                  on={find.up}
+                  onPick={() => setFind({ ...find, up: true })}
+                />
+                <Radio
+                  label="&Down"
+                  on={!find.up}
+                  onPick={() => setFind({ ...find, up: false })}
+                />
               </View>
             </Group>
           </View>
         </View>
         <View style={{ gap: 6 }}>
-          <PushButton label="&Find Next" isDefault onClick={next} disabled={find.what === ""} testID="notepad-findnext" />
+          <PushButton
+            label="&Find Next"
+            isDefault
+            onClick={next}
+            disabled={find.what === ""}
+            testID="notepad-findnext"
+          />
           <PushButton label="Cancel" onClick={onClose} />
         </View>
       </View>
@@ -770,19 +1081,34 @@ function FindDialog({ area, find, setFind, onFind, onClose }: { area: { w: numbe
 
 function AboutNotepad({ onClose }: { onClose: () => void }) {
   return (
-    <Dialog title="About Notepad" area={{ w: 0, h: 0 }} width={360} height={160} onClose={onClose} onEnter={onClose} testID="notepad-about">
+    <Dialog
+      title="About Notepad"
+      area={{ w: 0, h: 0 }}
+      width={360}
+      height={160}
+      onClose={onClose}
+      onEnter={onClose}
+      testID="notepad-about"
+    >
       <View style={{ flexDirection: "row", gap: 14, flexGrow: 1 }}>
         <View style={{ width: 32, height: 32, icon: "notepad" }} />
         <View style={{ gap: 3, flexGrow: 1, flexShrink: 1 }}>
           <Text style={{ fontSize: FONT }}>Notepad</Text>
           <Text style={{ fontSize: FONT }}>TypeScriptOS 0.1</Text>
-          <Text style={{ fontSize: FONT }}>Written in TypeScript, compiled ahead of time to {ARCH_NAME} by jsosc.</Text>
+          <Text style={{ fontSize: FONT }}>
+            Written in TypeScript, compiled ahead of time to {ARCH_NAME} by
+            jsosc.
+          </Text>
         </View>
       </View>
       <View style={{ alignItems: "end" }}>
-        <PushButton label="OK" isDefault onClick={onClose} testID="notepad-about-ok" />
+        <PushButton
+          label="OK"
+          isDefault
+          onClick={onClose}
+          testID="notepad-about-ok"
+        />
       </View>
     </Dialog>
   );
 }
-

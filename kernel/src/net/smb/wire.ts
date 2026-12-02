@@ -47,13 +47,23 @@ export const NBT_NOT_LISTENING = 0x80;
 export const NBT_NOT_PRESENT = 0x82;
 
 /** A session packet's 4 bytes: its type, and the length of what follows (17 bits, flags' low bit the highest). */
-export const nbtHeader = new r.Struct({ type: r.uint8, flags: r.uint8, length: r.uint16 });
+export const nbtHeader = new r.Struct({
+  type: r.uint8,
+  flags: r.uint8,
+  length: r.uint16,
+});
 export const NBT_HEADER = 4;
 export const NBT_MAX = 0x1ffff;
 
 export function nbtPacket(type: number, body: Uint8Array): Uint8Array {
   const out = new Uint8Array(NBT_HEADER + body.length);
-  out.set(nbtHeader.toBuffer({ type, flags: body.length >> 16, length: body.length & 0xffff }));
+  out.set(
+    nbtHeader.toBuffer({
+      type,
+      flags: body.length >> 16,
+      length: body.length & 0xffff,
+    }),
+  );
   out.set(body, NBT_HEADER);
   return out;
 }
@@ -83,7 +93,11 @@ export function netbiosName(text: string): string {
 export function encodeName(name: string, suffix: number): Uint8Array {
   const out = new Uint8Array(34);
   out[0] = 32;
-  const raw = name === "*" ? "*".padEnd(16, "\0") : name.padEnd(NAME_LENGTH, " ").slice(0, NAME_LENGTH) + String.fromCharCode(suffix);
+  const raw =
+    name === "*"
+      ? "*".padEnd(16, "\0")
+      : name.padEnd(NAME_LENGTH, " ").slice(0, NAME_LENGTH) +
+        String.fromCharCode(suffix);
   for (let i = 0; i < 16; i++) {
     const c = raw.charCodeAt(i) & 0xff;
     out[1 + 2 * i] = 0x41 + (c >> 4);
@@ -92,20 +106,29 @@ export function encodeName(name: string, suffix: number): Uint8Array {
   return out;
 }
 /** An encoded name at `at` (no compression, no scope): the name, trimmed, its suffix, and where it ends. */
-export function decodeName(b: Uint8Array, at: number): { name: string; suffix: number; end: number } {
-  if (at + 34 > b.length || b[at] !== 32) throw new WireError("bad NetBIOS name");
+export function decodeName(
+  b: Uint8Array,
+  at: number,
+): { name: string; suffix: number; end: number } {
+  if (at + 34 > b.length || b[at] !== 32)
+    throw new WireError("bad NetBIOS name");
   let raw = "";
   for (let i = 0; i < 16; i++) {
     const hi = b[at + 1 + 2 * i] - 0x41;
     const lo = b[at + 2 + 2 * i] - 0x41;
-    if (hi < 0 || hi > 15 || lo < 0 || lo > 15) throw new WireError("bad NetBIOS name");
+    if (hi < 0 || hi > 15 || lo < 0 || lo > 15)
+      throw new WireError("bad NetBIOS name");
     raw += String.fromCharCode((hi << 4) | lo);
   }
   // (A scope, which nobody here has, is labels up to a zero.)
   let end = at + 33;
   while (end < b.length && b[end] !== 0) end += b[end] + 1;
   if (end >= b.length) throw new WireError("bad NetBIOS name");
-  return { name: raw.slice(0, NAME_LENGTH).replace(/[ \0]+$/, ""), suffix: raw.charCodeAt(15), end: end + 1 };
+  return {
+    name: raw.slice(0, NAME_LENGTH).replace(/[ \0]+$/, ""),
+    suffix: raw.charCodeAt(15),
+    end: end + 1,
+  };
 }
 
 // ---------------------------------------------------------------- the name service (RFC 1002 4.2)
@@ -131,7 +154,12 @@ export const NBNS_IN = 1;
 /** A question's type and class, after its name. */
 export const nbnsQuestion = new r.Struct({ type: r.uint16, class: r.uint16 });
 /** A resource record's, after its name; RDATA follows. */
-export const nbnsRecord = new r.Struct({ type: r.uint16, class: r.uint16, ttl: r.uint32, length: r.uint16 });
+export const nbnsRecord = new r.Struct({
+  type: r.uint16,
+  class: r.uint16,
+  ttl: r.uint32,
+  length: r.uint16,
+});
 /** An NB record's data: flags (group, node type) and an address. */
 export const nbAddress = new r.Struct({ flags: r.uint16, ip: r.uint32 });
 export const NB_GROUP = 0x8000;
@@ -324,7 +352,15 @@ export const GENERIC_EXECUTE = 0x20000000;
 export const GENERIC_WRITE = 0x40000000;
 export const GENERIC_READ = 0x80000000;
 /** What of that writes. */
-export const ACCESS_WRITING = ACCESS_WRITE_DATA | ACCESS_APPEND_DATA | ACCESS_WRITE_EA | ACCESS_WRITE_ATTRIBUTES | ACCESS_DELETE | GENERIC_WRITE | GENERIC_ALL | ACCESS_MAXIMUM;
+export const ACCESS_WRITING =
+  ACCESS_WRITE_DATA |
+  ACCESS_APPEND_DATA |
+  ACCESS_WRITE_EA |
+  ACCESS_WRITE_ATTRIBUTES |
+  ACCESS_DELETE |
+  GENERIC_WRITE |
+  GENERIC_ALL |
+  ACCESS_MAXIMUM;
 export const SHARE_ALL = 0x7;
 export const DISPOSITION_SUPERSEDE = 0;
 export const DISPOSITION_OPEN = 1;
@@ -389,16 +425,24 @@ export const STATUS_INVALID_SMB = 0x00010002;
 /** Milliseconds between 1601 (FILETIME's start) and 1970. */
 const FILETIME_EPOCH = 11644473600000;
 /** A FILETIME (100 ns since 1601) of a time in milliseconds since 1970. */
-export const toFileTime = (ms: number): number => Math.max(0, Math.round(ms) + FILETIME_EPOCH) * 10000;
+export const toFileTime = (ms: number): number =>
+  Math.max(0, Math.round(ms) + FILETIME_EPOCH) * 10000;
 /** A time in milliseconds since 1970 of a FILETIME (null: 0 or -1, none). */
-export const fromFileTime = (ft: number): number | null => (ft === 0 || ft >= U64_UNSET ? null : Math.round(ft / 10000) - FILETIME_EPOCH);
+export const fromFileTime = (ft: number): number | null =>
+  ft === 0 || ft >= U64_UNSET ? null : Math.round(ft / 10000) - FILETIME_EPOCH;
 /** UTIME: seconds since 1970 (0 and 0xffffffff: none). */
-export const toUtime = (ms: number): number => Math.max(0, Math.min(0xfffffffe, Math.floor(ms / 1000)));
-export const fromUtime = (s: number): number | null => (s === 0 || s === 0xffffffff ? null : s * 1000);
+export const toUtime = (ms: number): number =>
+  Math.max(0, Math.min(0xfffffffe, Math.floor(ms / 1000)));
+export const fromUtime = (s: number): number | null =>
+  s === 0 || s === 0xffffffff ? null : s * 1000;
 
 // ---------------------------------------------------------------- parameter blocks
 
-const andx = { andxCommand: r.uint8, andxReserved: r.uint8, andxOffset: r.uint16le };
+const andx = {
+  andxCommand: r.uint8,
+  andxReserved: r.uint8,
+  andxOffset: r.uint16le,
+};
 
 export const negotiateResponse = new r.Struct({
   dialect: r.uint16le,
@@ -425,11 +469,26 @@ export const sessionSetupRequest = new r.Struct({
   reserved: r.uint32le,
   capabilities: r.uint32le,
 });
-export const sessionSetupResponse = new r.Struct({ ...andx, action: r.uint16le });
+export const sessionSetupResponse = new r.Struct({
+  ...andx,
+  action: r.uint16le,
+});
 
-export const treeConnectRequest = new r.Struct({ ...andx, flags: r.uint16le, passwordLength: r.uint16le });
-export const treeConnectResponse = new r.Struct({ ...andx, optionalSupport: r.uint16le });
-export const treeConnectExtended = new r.Struct({ ...andx, optionalSupport: r.uint16le, maximalAccess: r.uint32le, guestMaximalAccess: r.uint32le });
+export const treeConnectRequest = new r.Struct({
+  ...andx,
+  flags: r.uint16le,
+  passwordLength: r.uint16le,
+});
+export const treeConnectResponse = new r.Struct({
+  ...andx,
+  optionalSupport: r.uint16le,
+});
+export const treeConnectExtended = new r.Struct({
+  ...andx,
+  optionalSupport: r.uint16le,
+  maximalAccess: r.uint32le,
+  guestMaximalAccess: r.uint32le,
+});
 
 export const andxOnly = new r.Struct(andx);
 
@@ -465,7 +524,10 @@ export const ntCreateResponse = new r.Struct({
   directory: r.uint8,
 });
 
-export const closeRequest = new r.Struct({ fid: r.uint16le, written: r.uint32le });
+export const closeRequest = new r.Struct({
+  fid: r.uint16le,
+  written: r.uint32le,
+});
 export const fidOnly = new r.Struct({ fid: r.uint16le });
 
 export const readRequest = new r.Struct({
@@ -501,7 +563,13 @@ export const writeRequest = new r.Struct({
   dataOffset: r.uint16le,
   offsetHigh: r.uint32le, // (word count 14; with 12, there's none)
 });
-export const writeResponse = new r.Struct({ ...andx, count: r.uint16le, available: r.uint16le, countHigh: r.uint16le, reserved: r.uint16le });
+export const writeResponse = new r.Struct({
+  ...andx,
+  count: r.uint16le,
+  available: r.uint16le,
+  countHigh: r.uint16le,
+  reserved: r.uint16le,
+});
 
 /** TRANSACTION's and TRANSACTION2's request, without its setup words. */
 export const transRequest = new r.Struct({
@@ -537,8 +605,17 @@ export const transResponse = new r.Struct({
 });
 export const TRANS_RESPONSE = 20;
 
-export const queryInformationResponse = new r.Struct({ attributes: r.uint16le, written: r.uint32le, size: r.uint32le, reserved: new r.Buffer(10) });
-export const setInformationRequest = new r.Struct({ attributes: r.uint16le, written: r.uint32le, reserved: new r.Buffer(10) });
+export const queryInformationResponse = new r.Struct({
+  attributes: r.uint16le,
+  written: r.uint32le,
+  size: r.uint32le,
+  reserved: new r.Buffer(10),
+});
+export const setInformationRequest = new r.Struct({
+  attributes: r.uint16le,
+  written: r.uint32le,
+  reserved: new r.Buffer(10),
+});
 
 /** A Host Announcement (to \MAILSLOT\BROWSE): who's there, what it is and how often it says so. */
 export const hostAnnouncement = new r.Struct({
@@ -573,7 +650,12 @@ export const RAP_MORE_DATA = 234;
 // ---------------------------------------------------------------- messages
 
 /** A command's block in a message: its parameter words and bytes, where those are from the header's start, and where it ends. */
-export type Block = { words: Uint8Array; bytes: Uint8Array; bytesAt: number; end: number };
+export type Block = {
+  words: Uint8Array;
+  bytes: Uint8Array;
+  bytesAt: number;
+  end: number;
+};
 
 /** The block at `at` of a message (an AndX chain has more than one). */
 export function block(msg: Uint8Array, at: number): Block {
@@ -584,7 +666,12 @@ export function block(msg: Uint8Array, at: number): Block {
   const bc = msg[wordsEnd] | (msg[wordsEnd + 1] << 8);
   const bytesAt = wordsEnd + 2;
   if (bytesAt + bc > msg.length) throw new WireError("short SMB");
-  return { words: msg.subarray(at + 1, wordsEnd), bytes: msg.subarray(bytesAt, bytesAt + bc), bytesAt, end: bytesAt + bc };
+  return {
+    words: msg.subarray(at + 1, wordsEnd),
+    bytes: msg.subarray(bytesAt, bytesAt + bc),
+    bytesAt,
+    end: bytesAt + bc,
+  };
 }
 
 /** A parameter block's fields (fewer words than it has: zeros for the rest). */
@@ -597,7 +684,10 @@ export function params<T>(s: r.Base<T>, words: Uint8Array): T {
 }
 
 /** A message: its header, then blocks (words and bytes) in an AndX chain; offsets are fixed up. */
-export function message(h: SmbHeader, blocks: { words: Uint8Array; bytes: Uint8Array }[]): Uint8Array {
+export function message(
+  h: SmbHeader,
+  blocks: { words: Uint8Array; bytes: Uint8Array }[],
+): Uint8Array {
   let length = SMB_HEADER;
   for (const b of blocks) length += 3 + b.words.length + b.bytes.length;
   const out = new Uint8Array(length);
@@ -622,7 +712,8 @@ export function message(h: SmbHeader, blocks: { words: Uint8Array; bytes: Uint8A
   return out;
 }
 /** Where a message's only block's bytes begin, with so many parameter words. */
-export const bytesAt = (wordBytes: number): number => SMB_HEADER + 1 + wordBytes + 2;
+export const bytesAt = (wordBytes: number): number =>
+  SMB_HEADER + 1 + wordBytes + 2;
 
 /** Bytes to be read, from `base` on in a message. */
 export class In {
@@ -651,7 +742,13 @@ export class In {
   }
   u32(): number {
     const at = this.need(4);
-    return (this.b[at] | (this.b[at + 1] << 8) | (this.b[at + 2] << 16) | (this.b[at + 3] << 24)) >>> 0;
+    return (
+      (this.b[at] |
+        (this.b[at + 1] << 8) |
+        (this.b[at + 2] << 16) |
+        (this.b[at + 3] << 24)) >>>
+      0
+    );
   }
   u64(): number {
     const lo = this.u32();
@@ -673,8 +770,11 @@ export class In {
     if (unicode) {
       if ((this.base + this.pos) & 1 && this.pos < this.b.length) this.pos++;
       let end = this.pos;
-      while (end + 1 < this.b.length && (this.b[end] | this.b[end + 1]) !== 0) end += 2;
-      const s = utf16(this.b.subarray(this.pos, Math.min(end, this.b.length & ~1)));
+      while (end + 1 < this.b.length && (this.b[end] | this.b[end + 1]) !== 0)
+        end += 2;
+      const s = utf16(
+        this.b.subarray(this.pos, Math.min(end, this.b.length & ~1)),
+      );
       this.pos = Math.min(this.b.length, end + 2);
       return s;
     }
@@ -687,7 +787,10 @@ export class In {
   /** A string of so many bytes, without its NUL. */
   fixed(n: number, unicode = this.unicode): string {
     const b = this.bytes(n);
-    return (unicode ? utf16(b.subarray(0, n & ~1)) : latin1(b)).replace(/\0+$/, "");
+    return (unicode ? utf16(b.subarray(0, n & ~1)) : latin1(b)).replace(
+      /\0+$/,
+      "",
+    );
   }
 }
 
@@ -712,7 +815,14 @@ export class Out {
     return this.bytes(new Uint8Array([v & 0xff, (v >> 8) & 0xff]));
   }
   u32(v: number): this {
-    return this.bytes(new Uint8Array([v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >>> 24) & 0xff]));
+    return this.bytes(
+      new Uint8Array([
+        v & 0xff,
+        (v >> 8) & 0xff,
+        (v >> 16) & 0xff,
+        (v >>> 24) & 0xff,
+      ]),
+    );
   }
   u64(v: number): this {
     const hi = Math.floor(v / 2 ** 32);
@@ -749,7 +859,8 @@ export class Out {
 
 export function utf16(b: Uint8Array): string {
   let s = "";
-  for (let i = 0; i + 1 < b.length; i += 2) s += String.fromCharCode(b[i] | (b[i + 1] << 8));
+  for (let i = 0; i + 1 < b.length; i += 2)
+    s += String.fromCharCode(b[i] | (b[i + 1] << 8));
   return s;
 }
 export function toUtf16(s: string): Uint8Array {

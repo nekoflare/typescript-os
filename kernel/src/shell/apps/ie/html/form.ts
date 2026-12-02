@@ -17,10 +17,22 @@ export function fieldType(el: Element): string {
     const t = (attr(el, "type") ?? "text").toLowerCase();
     return KNOWN.has(t) ? t : "text";
   }
-  if (el.tagName === "button") return `button-${(attr(el, "type") ?? "submit").toLowerCase()}`;
+  if (el.tagName === "button")
+    return `button-${(attr(el, "type") ?? "submit").toLowerCase()}`;
   return el.tagName;
 }
-const KNOWN = new Set(["text", "password", "checkbox", "radio", "submit", "reset", "button", "image", "hidden", "file"]);
+const KNOWN = new Set([
+  "text",
+  "password",
+  "checkbox",
+  "radio",
+  "submit",
+  "reset",
+  "button",
+  "image",
+  "hidden",
+  "file",
+]);
 
 /** Whether `el` is typed in. */
 export const isTextField = (el: Element) => {
@@ -43,7 +55,9 @@ export function optionsOf(el: Element): Element[] {
   const out: Element[] = [];
   for (const c of el.childNodes) {
     if (c.nodeName === "option") out.push(c as Element);
-    else if (c.nodeName === "optgroup") for (const o of (c as Element).childNodes) if (o.nodeName === "option") out.push(o as Element);
+    else if (c.nodeName === "optgroup")
+      for (const o of (c as Element).childNodes)
+        if (o.nodeName === "option") out.push(o as Element);
   }
   return out;
 }
@@ -66,12 +80,16 @@ export class FormState {
   value(el: Element): string {
     const v = this.values.get(el);
     if (v !== undefined) return v;
-    if (el.tagName === "textarea") return textOf(el).replace(/^\r?\n/, "").replace(/\r\n?/g, "\n");
+    if (el.tagName === "textarea")
+      return textOf(el)
+        .replace(/^\r?\n/, "")
+        .replace(/\r\n?/g, "\n");
     return (attr(el, "value") ?? "").replace(/[\r\n]/g, "");
   }
 
   setValue(el: Element, v: string): void {
-    const max = el.tagName === "input" ? parseInt(attr(el, "maxlength") ?? "", 10) : NaN;
+    const max =
+      el.tagName === "input" ? parseInt(attr(el, "maxlength") ?? "", 10) : NaN;
     this.values.set(el, Number.isNaN(max) || max < 0 ? v : v.slice(0, max));
   }
 
@@ -94,7 +112,13 @@ export class FormState {
       if (name !== null) {
         const owner = this.ownerOf(el);
         for (const f of this.fields())
-          if (f !== el && fieldType(f) === "radio" && attr(f, "name") === name && this.ownerOf(f) === owner) this.checks.set(f, false);
+          if (
+            f !== el &&
+            fieldType(f) === "radio" &&
+            attr(f, "name") === name &&
+            this.ownerOf(f) === owner
+          )
+            this.checks.set(f, false);
       }
       this.checks.set(el, true);
     }
@@ -145,7 +169,13 @@ export class FormState {
    * Enter in a text field; for a picture button, where on it it was clicked).
    * `resolve` makes the action an address; `here` is the page's own (an empty action).
    */
-  submission(el: Element, submitter: Element | null, here: string, resolve: (ref: string) => string | null, at: { x: number; y: number } | null = null): Submission | null {
+  submission(
+    el: Element,
+    submitter: Element | null,
+    here: string,
+    resolve: (ref: string) => string | null,
+    at: { x: number; y: number } | null = null,
+  ): Submission | null {
     const form = el.tagName === "form" ? el : this.ownerOf(el);
     if (form === null) return null;
     const pairs: [string, string][] = [];
@@ -156,27 +186,48 @@ export class FormState {
       if (t === "image") {
         if (f !== submitter) continue;
         const p = name === null || name === "" ? "" : `${name}.`;
-        pairs.push([`${p}x`, String(Math.round(at?.x ?? 0))], [`${p}y`, String(Math.round(at?.y ?? 0))]);
+        pairs.push(
+          [`${p}x`, String(Math.round(at?.x ?? 0))],
+          [`${p}y`, String(Math.round(at?.y ?? 0))],
+        );
         continue;
       }
       if (name === null || name === "") continue;
       if (t === "checkbox" || t === "radio") {
         if (this.checked(f)) pairs.push([name, attr(f, "value") ?? "on"]);
       } else if (t === "submit" || t === "button-submit") {
-        if (f === submitter) pairs.push([name, attr(f, "value") ?? (t === "submit" ? "Submit Query" : "")]);
+        if (f === submitter)
+          pairs.push([
+            name,
+            attr(f, "value") ?? (t === "submit" ? "Submit Query" : ""),
+          ]);
       } else if (t === "select") {
         const opts = optionsOf(f);
-        const sel = attr(f, "multiple") !== null || Number(attr(f, "size") ?? "1") > 1 ? opts.filter((o) => attr(o, "selected") !== null) : opts.length > 0 ? [opts[this.chosen(f)]] : [];
-        for (const o of sel) pairs.push([name, attr(o, "value") ?? optionLabel(o)]);
-      } else if (t === "textarea") pairs.push([name, this.value(f).replace(/\n/g, "\r\n")]);
-      else if (t === "text" || t === "password" || t === "hidden" || t === "file") pairs.push([name, this.value(f)]);
+        const sel =
+          attr(f, "multiple") !== null || Number(attr(f, "size") ?? "1") > 1
+            ? opts.filter((o) => attr(o, "selected") !== null)
+            : opts.length > 0
+              ? [opts[this.chosen(f)]]
+              : [];
+        for (const o of sel)
+          pairs.push([name, attr(o, "value") ?? optionLabel(o)]);
+      } else if (t === "textarea")
+        pairs.push([name, this.value(f).replace(/\n/g, "\r\n")]);
+      else if (
+        t === "text" ||
+        t === "password" ||
+        t === "hidden" ||
+        t === "file"
+      )
+        pairs.push([name, this.value(f)]);
     }
     const encode = (s: string) => encodeURIComponent(s).replace(/%20/g, "+");
     const query = pairs.map(([k, v]) => `${encode(k)}=${encode(v)}`).join("&");
     const action = (attr(form, "action") ?? "").trim();
     const target = action === "" ? here.replace(/#.*$/, "") : resolve(action);
     if (target === null) return null;
-    const post = (attr(form, "method") ?? "get").trim().toLowerCase() === "post";
+    const post =
+      (attr(form, "method") ?? "get").trim().toLowerCase() === "post";
     if (post) return { url: target.replace(/#.*$/, ""), post: query };
     const hash = target.indexOf("#");
     const noHash = hash >= 0 ? target.slice(0, hash) : target;

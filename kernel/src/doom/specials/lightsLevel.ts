@@ -27,11 +27,11 @@
  * Pure; no Win32 or WAD I/O.
  */
 
-import type { MapSector } from '@/doom/map/lineSectorGeometry';
+import type { MapSector } from "@/doom/map/lineSectorGeometry";
 
-import type { LightLine, LightSector } from './lights';
+import type { LightLine, LightSector } from "./lights";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * The runtime (post-clone) sector shape: structurally a
@@ -43,10 +43,13 @@ import { freeze } from '@/doom/jsos';
  * returning frozen `MapSector`; this is only the *clone's* type, so
  * the parse-layer pin is untouched.
  */
-export interface MutableMapSector extends Omit<MapSector, 'floorheight' | 'ceilingheight' | 'floorpic'> {
-  floorheight: MapSector['floorheight'];
-  ceilingheight: MapSector['ceilingheight'];
-  floorpic: MapSector['floorpic'];
+export interface MutableMapSector extends Omit<
+  MapSector,
+  "floorheight" | "ceilingheight" | "floorpic"
+> {
+  floorheight: MapSector["floorheight"];
+  ceilingheight: MapSector["ceilingheight"];
+  floorpic: MapSector["floorpic"];
 }
 
 /**
@@ -59,7 +62,10 @@ export interface MutableMapSector extends Omit<MapSector, 'floorheight' | 'ceili
 export interface LightLevelMap {
   readonly sectors: readonly MapSector[];
   readonly linedefs: readonly { readonly flags: number }[];
-  readonly lineSectors: readonly { readonly frontsector: number; readonly backsector: number }[];
+  readonly lineSectors: readonly {
+    readonly frontsector: number;
+    readonly backsector: number;
+  }[];
   readonly sectorGroups: readonly { readonly lineIndices: readonly number[] }[];
 }
 
@@ -70,7 +76,9 @@ export interface LightLevelMap {
  * simulation can mutate `lightlevel`/`special` while `parseSectors`'
  * own frozen output (and its pins) is untouched.
  */
-export function cloneSectorsMutable(sectors: readonly MapSector[]): MutableMapSector[] {
+export function cloneSectorsMutable(
+  sectors: readonly MapSector[],
+): MutableMapSector[] {
   return sectors.map((s) => ({
     floorheight: s.floorheight,
     ceilingheight: s.ceilingheight,

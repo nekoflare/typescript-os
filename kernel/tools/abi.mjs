@@ -9,8 +9,15 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const bundled = await build({ entryPoints: [join(root, "src/posix/abi.ts")], bundle: true, format: "esm", write: false });
-const abi = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`);
+const bundled = await build({
+  entryPoints: [join(root, "src/posix/abi.ts")],
+  bundle: true,
+  format: "esm",
+  write: false,
+});
+const abi = await import(
+  `data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].contents).toString("base64")}`
+);
 
 const files = new Map();
 const hex = (n) => (n > 255 ? `0x${n.toString(16)}` : String(n));
@@ -29,40 +36,98 @@ const fields = (layout, swap = {}) =>
     })
     .filter((l) => l !== "")
     .join("\n");
-const struct = (layout, swap) => `${layout.cName} {\n${fields(layout, swap)}\n};`;
-const typedef = (layout, tag, swap) => `typedef struct ${tag} {\n${fields(layout, swap)}\n} ${layout.cName};`;
+const struct = (layout, swap) =>
+  `${layout.cName} {\n${fields(layout, swap)}\n};`;
+const typedef = (layout, tag, swap) =>
+  `typedef struct ${tag} {\n${fields(layout, swap)}\n} ${layout.cName};`;
 
 /** One of glibc's <bits/NAME.h>, which is there for `users` to include. */
 function header(name, users, body) {
-  const guard = `_BITS_${name.replace(/^types\//, "TYPES_").replace(/[^a-z0-9]/gi, "_").toUpperCase()}_H`;
-  const check = users.length === 0 ? "" : `#if ${users.map((u) => `!defined ${u[0]}`).join(" && ")}\n# error "Never include <bits/${name}.h> directly; use <${users[0][1]}> instead."\n#endif\n\n`;
-  files.set(`bits/${name}.h`, `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef ${guard}\n#define ${guard} 1\n\n${check}${body.trim()}\n\n#endif /* ${guard} */\n`);
+  const guard = `_BITS_${name
+    .replace(/^types\//, "TYPES_")
+    .replace(/[^a-z0-9]/gi, "_")
+    .toUpperCase()}_H`;
+  const check =
+    users.length === 0
+      ? ""
+      : `#if ${users.map((u) => `!defined ${u[0]}`).join(" && ")}\n# error "Never include <bits/${name}.h> directly; use <${users[0][1]}> instead."\n#endif\n\n`;
+  files.set(
+    `bits/${name}.h`,
+    `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef ${guard}\n#define ${guard} 1\n\n${check}${body.trim()}\n\n#endif /* ${guard} */\n`,
+  );
 }
 const extern = (body) => `__BEGIN_DECLS\n\n${body}\n\n__END_DECLS`;
 const inc = (...names) => names.map((n) => `#include <${n}>`).join("\n");
 /** What programs see only if they ask for more than POSIX. */
 const more = (body) => `#ifdef __USE_MISC\n${body}\n#endif`;
-const when = (macros, body) => `#if ${macros.map((m) => `defined ${m}`).join(" || ")}\n${body}\n#endif`;
+const when = (macros, body) =>
+  `#if ${macros.map((m) => `defined ${m}`).join(" || ")}\n${body}\n#endif`;
 const pick = (o, ...names) => Object.fromEntries(names.map((n) => [n, o[n]]));
-const but = (o, ...names) => Object.fromEntries(Object.entries(o).filter(([n]) => !names.includes(n)));
+const but = (o, ...names) =>
+  Object.fromEntries(Object.entries(o).filter(([n]) => !names.includes(n)));
 /** Constants as an enumeration, which are macros, too. */
-const enumerate = (tag, o) => `enum${tag && ` ${tag}`}\n{\n${Object.entries(o).map(([n, v]) => `  ${n} = ${v < 0 ? v : hex(v)},\n#define ${n} ${n}`).join("\n")}\n};`;
+const enumerate = (tag, o) =>
+  `enum${tag && ` ${tag}`}\n{\n${Object.entries(o)
+    .map(([n, v]) => `  ${n} = ${v < 0 ? v : hex(v)},\n#define ${n} ${n}`)
+    .join("\n")}\n};`;
 
 // ------------------------------------------------------------ calls
 
 files.set(
   "tsos/calls.h",
-  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _TSOS_CALLS_H\n#define _TSOS_CALLS_H\n\n/* By number; ports/ABI.md has the rest. */\n${Object.entries(abi.CALL).map(([n, v]) => `#define TSOS_CALL_${n} ${v}`).join("\n")}\n\n/* For the utimens call. */\n#define TSOS_TIME_NOW (${abi.TIME_NOW})\n#define TSOS_TIME_OMIT (${abi.TIME_OMIT})\n\n/* For the get_id call. */\n${Object.entries(abi.ID).map(([n, v]) => `#define TSOS_ID_${n} ${v}`).join("\n")}\n\n/* For the power call. */\n${Object.entries(abi.POWER).map(([n, v]) => `#define TSOS_POWER_${n} ${v}`).join("\n")}\n\n/* The signals that are the libc's. */\n#define TSOS_SIGCANCEL ${abi.SIGNAL.SIGCANCEL}\n#define TSOS_SIGSETXID ${abi.SIGNAL.SIGSETXID}\n\n#ifndef __ASSEMBLER__\n/* For the timer_create call. */\n${struct(abi.TIMER_NOTIFY, { value: "\tlong value;", thread: "\tint thread;" })}\n\n/* For the thread_robust call. */\n${struct(abi.ROBUST_LIST)}\n\n/* For the system call. */\n${struct(abi.SYSTEM)}\n\n/* For the interfaces call. */\n${struct(abi.INTERFACE)}\n#endif\n\n#endif /* _TSOS_CALLS_H */\n`,
+  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _TSOS_CALLS_H\n#define _TSOS_CALLS_H\n\n/* By number; ports/ABI.md has the rest. */\n${Object.entries(
+    abi.CALL,
+  )
+    .map(([n, v]) => `#define TSOS_CALL_${n} ${v}`)
+    .join(
+      "\n",
+    )}\n\n/* For the utimens call. */\n#define TSOS_TIME_NOW (${abi.TIME_NOW})\n#define TSOS_TIME_OMIT (${abi.TIME_OMIT})\n\n/* For the get_id call. */\n${Object.entries(
+    abi.ID,
+  )
+    .map(([n, v]) => `#define TSOS_ID_${n} ${v}`)
+    .join("\n")}\n\n/* For the power call. */\n${Object.entries(abi.POWER)
+    .map(([n, v]) => `#define TSOS_POWER_${n} ${v}`)
+    .join(
+      "\n",
+    )}\n\n/* The signals that are the libc's. */\n#define TSOS_SIGCANCEL ${abi.SIGNAL.SIGCANCEL}\n#define TSOS_SIGSETXID ${abi.SIGNAL.SIGSETXID}\n\n#ifndef __ASSEMBLER__\n/* For the timer_create call. */\n${struct(abi.TIMER_NOTIFY, { value: "\tlong value;", thread: "\tint thread;" })}\n\n/* For the thread_robust call. */\n${struct(abi.ROBUST_LIST)}\n\n/* For the system call. */\n${struct(abi.SYSTEM)}\n\n/* For the interfaces call. */\n${struct(abi.INTERFACE)}\n#endif\n\n#endif /* _TSOS_CALLS_H */\n`,
 );
 
 // For the library itself, which goes by these names.
-files.set("arch-syscall.h", `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _ARCH_SYSCALL_H\n#define _ARCH_SYSCALL_H 1\n\n${Object.entries(abi.CALL).map(([n, v]) => `#define __NR_${n} ${v}`).join("\n")}\n\n#endif /* _ARCH_SYSCALL_H */\n`);
+files.set(
+  "arch-syscall.h",
+  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _ARCH_SYSCALL_H\n#define _ARCH_SYSCALL_H 1\n\n${Object.entries(
+    abi.CALL,
+  )
+    .map(([n, v]) => `#define __NR_${n} ${v}`)
+    .join("\n")}\n\n#endif /* _ARCH_SYSCALL_H */\n`,
+);
 
 // ------------------------------------------------------------ the rest, by header
 
 /** A structure with glibc's types for its fields; two of them where there's one for large files, too. */
-const gnuTypes = { dev_t: "__dev_t", ino_t: "__ino_t", mode_t: "__mode_t", nlink_t: "__nlink_t", uid_t: "__uid_t", gid_t: "__gid_t", pid_t: "__pid_t", off_t: "__off_t", blksize_t: "__blksize_t", blkcnt_t: "__blkcnt_t", fsblkcnt_t: "__fsblkcnt_t", fsfilcnt_t: "__fsfilcnt_t", socklen_t: "socklen_t", sa_family_t: "sa_family_t" };
-const large = { __ino_t: "__ino64_t", __off_t: "__off64_t", __blkcnt_t: "__blkcnt64_t", __fsblkcnt_t: "__fsblkcnt64_t", __fsfilcnt_t: "__fsfilcnt64_t" };
+const gnuTypes = {
+  dev_t: "__dev_t",
+  ino_t: "__ino_t",
+  mode_t: "__mode_t",
+  nlink_t: "__nlink_t",
+  uid_t: "__uid_t",
+  gid_t: "__gid_t",
+  pid_t: "__pid_t",
+  off_t: "__off_t",
+  blksize_t: "__blksize_t",
+  blkcnt_t: "__blkcnt_t",
+  fsblkcnt_t: "__fsblkcnt_t",
+  fsfilcnt_t: "__fsfilcnt_t",
+  socklen_t: "socklen_t",
+  sa_family_t: "sa_family_t",
+};
+const large = {
+  __ino_t: "__ino64_t",
+  __off_t: "__off64_t",
+  __blkcnt_t: "__blkcnt64_t",
+  __fsblkcnt_t: "__fsblkcnt64_t",
+  __fsfilcnt_t: "__fsfilcnt64_t",
+};
 const gnu = (layout, name, swap = {}, map = (t) => t) =>
   `struct ${name}\n{\n${layout.fields
     .map((f) => {
@@ -72,9 +137,14 @@ const gnu = (layout, name, swap = {}, map = (t) => t) =>
     })
     .filter((l) => l !== "")
     .join("\n")}\n};`;
-const both = (layout, name, swap) => `${gnu(layout, name, swap)}\n\n#ifdef __USE_LARGEFILE64\n${gnu(layout, `${name}64`, swap, (t) => large[t] ?? t)}\n#endif`;
+const both = (layout, name, swap) =>
+  `${gnu(layout, name, swap)}\n\n#ifdef __USE_LARGEFILE64\n${gnu(layout, `${name}64`, swap, (t) => large[t] ?? t)}\n#endif`;
 
-header("errno", [["_ERRNO_H", "errno.h"]], `${defines(abi.ERRNO)}\n#define EWOULDBLOCK EAGAIN\n${more("# define EDEADLOCK EDEADLK")}`);
+header(
+  "errno",
+  [["_ERRNO_H", "errno.h"]],
+  `${defines(abi.ERRNO)}\n#define EWOULDBLOCK EAGAIN\n${more("# define EDEADLOCK EDEADLK")}`,
+);
 
 const tmode = Object.entries(abi.MODE);
 header(
@@ -105,7 +175,10 @@ ${when(["__USE_XOPEN2K24", "__USE_MISC"], defines(pick(abi.FD, "FD_CLOFORK")))}
 ${defines(abi.LOCK)}
 
 ${gnu(abi.FLOCK, "flock")}
-${when(["__USE_LARGEFILE64"], gnu(abi.FLOCK, "flock64", {}, (t) => large[t] ?? t))}
+${when(
+  ["__USE_LARGEFILE64"],
+  gnu(abi.FLOCK, "flock64", {}, (t) => large[t] ?? t),
+)}
 
 ${more("/* For flock(). */\n# define LOCK_SH 1\n# define LOCK_EX 2\n# define LOCK_NB 4\n# define LOCK_UN 8")}
 
@@ -113,7 +186,10 @@ ${when(["__USE_XOPEN2K"], "# define POSIX_FADV_NORMAL 0\n# define POSIX_FADV_RAN
 );
 header(
   "stat",
-  [["_SYS_STAT_H", "sys/stat.h"], ["_FCNTL_H", "fcntl.h"]],
+  [
+    ["_SYS_STAT_H", "sys/stat.h"],
+    ["_FCNTL_H", "fcntl.h"],
+  ],
   `${inc("bits/types.h", "bits/types/struct_timespec.h")}
 
 #ifdef __USE_XOPEN2K8
@@ -132,8 +208,14 @@ ${both(abi.STAT, "stat", { st_atim: "  __ST_TIME (a)", st_mtim: "  __ST_TIME (m)
 #define _STATBUF_ST_RDEV
 #define _STATBUF_ST_NSEC
 
-${tmode.filter(([n]) => n.startsWith("S_IF")).map(([n, v]) => `#define __${n} ${octal(v)}`).join("\n")}
-${tmode.filter(([n]) => /^S_IS(UID|GID|VTX)$/.test(n)).map(([n, v]) => `#define __${n} ${octal(v)}`).join("\n")}
+${tmode
+  .filter(([n]) => n.startsWith("S_IF"))
+  .map(([n, v]) => `#define __${n} ${octal(v)}`)
+  .join("\n")}
+${tmode
+  .filter(([n]) => /^S_IS(UID|GID|VTX)$/.test(n))
+  .map(([n, v]) => `#define __${n} ${octal(v)}`)
+  .join("\n")}
 #define __S_IREAD ${octal(abi.MODE.S_IRUSR)}
 #define __S_IWRITE ${octal(abi.MODE.S_IWUSR)}
 #define __S_IEXEC ${octal(abi.MODE.S_IXUSR)}
@@ -145,7 +227,11 @@ ${tmode.filter(([n]) => /^S_IS(UID|GID|VTX)$/.test(n)).map(([n, v]) => `#define 
 
 ${when(["__USE_ATFILE"], "/* What's in tv_nsec. */\n# define UTIME_NOW (-1L)\n# define UTIME_OMIT (-2L)")}`,
 );
-header("statvfs", [["_SYS_STATVFS_H", "sys/statvfs.h"]], `${inc("bits/types.h")}\n\n${both(abi.STATVFS, "statvfs")}\n\n/* For f_flag. */\n${enumerate("", abi.ST)}`);
+header(
+  "statvfs",
+  [["_SYS_STATVFS_H", "sys/statvfs.h"]],
+  `${inc("bits/types.h")}\n\n${both(abi.STATVFS, "statvfs")}\n\n/* For f_flag. */\n${enumerate("", abi.ST)}`,
+);
 header(
   "mman",
   [["_SYS_MMAN_H", "sys/mman.h"]],
@@ -164,8 +250,19 @@ ${defines(abi.MS)}
 ${when(["__USE_XOPEN2K"], "# define POSIX_MADV_NORMAL 0\n# define POSIX_MADV_RANDOM 1\n# define POSIX_MADV_SEQUENTIAL 2\n# define POSIX_MADV_WILLNEED 3\n# define POSIX_MADV_DONTNEED 4")}
 ${more("# define MADV_NORMAL 0\n# define MADV_RANDOM 1\n# define MADV_SEQUENTIAL 2\n# define MADV_WILLNEED 3\n# define MADV_DONTNEED 4")}`,
 );
-header("poll", [["_SYS_POLL_H", "sys/poll.h"]], `${defines(pick(abi.POLL, "POLLIN", "POLLPRI", "POLLOUT", "POLLERR", "POLLHUP", "POLLNVAL"))}\n${when(["__USE_XOPEN", "__USE_XOPEN2K8"], defines(pick(abi.POLL, "POLLRDNORM", "POLLRDBAND", "POLLWRNORM", "POLLWRBAND")))}`);
-header("waitflags", [["_SYS_WAIT_H", "sys/wait.h"], ["_STDLIB_H", "stdlib.h"]], `${defines(pick(abi.WAIT, "WNOHANG", "WUNTRACED"))}\n${when(["__USE_XOPEN_EXTENDED", "__USE_XOPEN2K8"], defines(pick(abi.WAIT, "WSTOPPED", "WCONTINUED", "WNOWAIT", "WEXITED")))}`);
+header(
+  "poll",
+  [["_SYS_POLL_H", "sys/poll.h"]],
+  `${defines(pick(abi.POLL, "POLLIN", "POLLPRI", "POLLOUT", "POLLERR", "POLLHUP", "POLLNVAL"))}\n${when(["__USE_XOPEN", "__USE_XOPEN2K8"], defines(pick(abi.POLL, "POLLRDNORM", "POLLRDBAND", "POLLWRNORM", "POLLWRBAND")))}`,
+);
+header(
+  "waitflags",
+  [
+    ["_SYS_WAIT_H", "sys/wait.h"],
+    ["_STDLIB_H", "stdlib.h"],
+  ],
+  `${defines(pick(abi.WAIT, "WNOHANG", "WUNTRACED"))}\n${when(["__USE_XOPEN_EXTENDED", "__USE_XOPEN2K8"], defines(pick(abi.WAIT, "WSTOPPED", "WCONTINUED", "WNOWAIT", "WEXITED")))}`,
+);
 header(
   "resource",
   [["_SYS_RESOURCE_H", "sys/resource.h"]],
@@ -189,7 +286,10 @@ typedef __rlim64_t rlim64_t;
 #define RLIM_SAVED_CUR RLIM_INFINITY
 
 ${gnu(abi.RLIMIT_STRUCT, "rlimit")}
-${when(["__USE_LARGEFILE64"], gnu(abi.RLIMIT_STRUCT, "rlimit64", {}, () => "rlim64_t"))}
+${when(
+  ["__USE_LARGEFILE64"],
+  gnu(abi.RLIMIT_STRUCT, "rlimit64", {}, () => "rlim64_t"),
+)}
 
 ${enumerate("__rusage_who", abi.RUSAGE)}
 
@@ -217,9 +317,13 @@ ${when(["__USE_POSIX199309"], `${defines(abi.CLOCK)}\n# define TIMER_ABSTIME ${a
 // What a thread was doing: each architecture's.
 const mcontext = (tag) =>
   Object.entries(abi.MCONTEXT)
-    .map(([arch, l], i) => `#${i === 0 ? "if" : "elif"} defined __${arch}__\n${typedef(l, tag)}`)
+    .map(
+      ([arch, l], i) =>
+        `#${i === 0 ? "if" : "elif"} defined __${arch}__\n${typedef(l, tag)}`,
+    )
     .join("\n") + "\n#endif";
-const ucontext = (tag) => `typedef struct ${tag} {\n${fields(abi.UCONTEXT, { uc_link: `\tstruct ${tag} *uc_link;` })}\n\tmcontext_t uc_mcontext;\n} ucontext_t;`;
+const ucontext = (tag) =>
+  `typedef struct ${tag} {\n${fields(abi.UCONTEXT, { uc_link: `\tstruct ${tag} *uc_link;` })}\n\tmcontext_t uc_mcontext;\n} ucontext_t;`;
 files.set(
   "sys/ucontext.h",
   `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */
@@ -238,8 +342,30 @@ ${ucontext("__ucontext")}
 
 // Signals. (Those any system has are glibc's, with the same numbers.)
 const { SIGNAL } = abi;
-const ours = ["SIGBUS", "SIGSYS", "SIGURG", "SIGSTOP", "SIGTSTP", "SIGCONT", "SIGCHLD", "SIGTTIN", "SIGTTOU", "SIGPOLL", "SIGXCPU", "SIGXFSZ", "SIGVTALRM", "SIGPROF", "SIGWINCH", "SIGUSR1", "SIGUSR2"];
-header("signum-arch", [["_SIGNAL_H", "signal.h"]], `${defines(pick(SIGNAL, ...ours))}\n\n#define __SIGRTMIN ${SIGNAL.SIGCANCEL}\n#define __SIGRTMAX ${SIGNAL.SIGRTMAX}`);
+const ours = [
+  "SIGBUS",
+  "SIGSYS",
+  "SIGURG",
+  "SIGSTOP",
+  "SIGTSTP",
+  "SIGCONT",
+  "SIGCHLD",
+  "SIGTTIN",
+  "SIGTTOU",
+  "SIGPOLL",
+  "SIGXCPU",
+  "SIGXFSZ",
+  "SIGVTALRM",
+  "SIGPROF",
+  "SIGWINCH",
+  "SIGUSR1",
+  "SIGUSR2",
+];
+header(
+  "signum-arch",
+  [["_SIGNAL_H", "signal.h"]],
+  `${defines(pick(SIGNAL, ...ours))}\n\n#define __SIGRTMIN ${SIGNAL.SIGCANCEL}\n#define __SIGRTMAX ${SIGNAL.SIGRTMAX}`,
+);
 header(
   "sigaction",
   [["_SIGNAL_H", "signal.h"]],
@@ -255,7 +381,10 @@ ${more("# define SA_INTERRUPT 0\n# define SA_NOMASK SA_NODEFER\n# define SA_ONES
 
 ${defines(abi.SIG_HOW)}`,
 );
-const codes = (prefix) => Object.fromEntries(Object.entries(abi.SI_CODES).filter(([n]) => n.startsWith(prefix)));
+const codes = (prefix) =>
+  Object.fromEntries(
+    Object.entries(abi.SI_CODES).filter(([n]) => n.startsWith(prefix)),
+  );
 header(
   "siginfo-consts",
   [],
@@ -265,11 +394,36 @@ ${more(`/* pthread_kill's. */\n# define SI_TKILL (${abi.SI.SI_TKILL})`)}
 ${when(["__USE_XOPEN_EXTENDED", "__USE_XOPEN2K8"], ["ILL_", "FPE_", "SEGV_", "BUS_", "CLD_", "POLL_"].map((c) => enumerate("", codes(c))).join("\n\n"))}
 ${when(["__USE_XOPEN_EXTENDED"], enumerate("", codes("TRAP_")))}`,
 );
-header("sigevent-consts", [["_SIGNAL_H", "signal.h"], ["_AIO_H", "aio.h"]], enumerate("", abi.SIGEV));
-header("ss_flags", [["_SIGNAL_H", "signal.h"], ["_SYS_UCONTEXT_H", "sys/ucontext.h"]], enumerate("", abi.SS));
-header("types/siginfo_t", [], `${inc("bits/types.h", "bits/types/__sigval_t.h")}\n\ntypedef ${gnu(abi.SIGINFO, "__siginfo", {}, (t) => (t === "union sigval" ? "__sigval_t" : t)).replace(/;$/, "")} siginfo_t;`);
+header(
+  "sigevent-consts",
+  [
+    ["_SIGNAL_H", "signal.h"],
+    ["_AIO_H", "aio.h"],
+  ],
+  enumerate("", abi.SIGEV),
+);
+header(
+  "ss_flags",
+  [
+    ["_SIGNAL_H", "signal.h"],
+    ["_SYS_UCONTEXT_H", "sys/ucontext.h"],
+  ],
+  enumerate("", abi.SS),
+);
+header(
+  "types/siginfo_t",
+  [],
+  `${inc("bits/types.h", "bits/types/__sigval_t.h")}\n\ntypedef ${gnu(abi.SIGINFO, "__siginfo", {}, (t) => (t === "union sigval" ? "__sigval_t" : t)).replace(/;$/, "")} siginfo_t;`,
+);
 
-files.set("bits/types/idtype_t.h", `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef __idtype_t_defined\n#define __idtype_t_defined\n\ntypedef enum\n{\n${Object.entries(abi.ID_TYPE).map(([n, v]) => `  ${n} = ${v},\n#define ${n} ${n}`).join("\n")}\n} idtype_t;\n\n#endif\n`);
+files.set(
+  "bits/types/idtype_t.h",
+  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef __idtype_t_defined\n#define __idtype_t_defined\n\ntypedef enum\n{\n${Object.entries(
+    abi.ID_TYPE,
+  )
+    .map(([n, v]) => `  ${n} = ${v},\n#define ${n} ${n}`)
+    .join("\n")}\n} idtype_t;\n\n#endif\n`,
+);
 
 // Terminals.
 header(
@@ -305,7 +459,11 @@ files.set(
 );
 
 // What devices are asked, and mounting: as the BSDs have them.
-const bsd = (name, body) => files.set(`sys/${name}.h`, `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _SYS_${name.toUpperCase()}_H\n#define _SYS_${name.toUpperCase()}_H 1\n\n${body.trim()}\n\n#endif /* _SYS_${name.toUpperCase()}_H */\n`);
+const bsd = (name, body) =>
+  files.set(
+    `sys/${name}.h`,
+    `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _SYS_${name.toUpperCase()}_H\n#define _SYS_${name.toUpperCase()}_H 1\n\n${body.trim()}\n\n#endif /* _SYS_${name.toUpperCase()}_H */\n`,
+  );
 bsd(
   "ioccom",
   `/* A request: which way its argument goes, how big that is, a group and a number. */
@@ -316,7 +474,9 @@ bsd(
 #define IOCBASECMD(x) ((x) & ~(IOCPARM_MASK << 16))
 #define IOCGROUP(x) (((x) >> 8) & 0xff)
 
-${Object.entries(abi.IOC).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).join("\n")}
+${Object.entries(abi.IOC)
+  .map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`)
+  .join("\n")}
 #define IOC_INOUT (IOC_IN | IOC_OUT)
 #define IOC_DIRMASK (IOC_VOID | IOC_OUT | IOC_IN)
 
@@ -328,7 +488,11 @@ ${Object.entries(abi.IOC).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).
 );
 bsd(
   "disk",
-  `#include <sys/ioctl.h>\n#include <sys/types.h>\n\n/* How big a sector is (unsigned int); how many bytes there are (off_t); what it keeps in a cache is written. */\n${Object.entries(abi.DISK).map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`).join("\n")}`,
+  `#include <sys/ioctl.h>\n#include <sys/types.h>\n\n/* How big a sector is (unsigned int); how many bytes there are (off_t); what it keeps in a cache is written. */\n${Object.entries(
+    abi.DISK,
+  )
+    .map(([n, v]) => `#define ${n} 0x${v.toString(16)}UL`)
+    .join("\n")}`,
 );
 bsd(
   "mount",
@@ -337,8 +501,16 @@ bsd(
 
 // Files in directories.
 const { DIRENT } = abi;
-const dirent = (name, ino, off) => `struct ${name}\n{\n  ${ino} d_ino;\n  ${off} d_off;\n  unsigned short int d_reclen;\n  unsigned char d_type;\n  char d_name[256];\n};`;
-if (DIRENT.d_ino !== 0 || DIRENT.d_off !== 8 || DIRENT.d_reclen !== 16 || DIRENT.d_type !== 18 || DIRENT.d_name !== 19) throw new Error("struct dirent has changed");
+const dirent = (name, ino, off) =>
+  `struct ${name}\n{\n  ${ino} d_ino;\n  ${off} d_off;\n  unsigned short int d_reclen;\n  unsigned char d_type;\n  char d_name[256];\n};`;
+if (
+  DIRENT.d_ino !== 0 ||
+  DIRENT.d_off !== 8 ||
+  DIRENT.d_reclen !== 16 ||
+  DIRENT.d_type !== 18 ||
+  DIRENT.d_name !== 19
+)
+  throw new Error("struct dirent has changed");
 files.set(
   "bits/dirent.h",
   `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts. */\n#ifndef _DIRENT_H\n# error "Never use <bits/dirent.h> directly; include <dirent.h> instead."\n#endif\n\n${dirent("dirent", "__ino_t", "__off_t")}\n\n#ifdef __USE_LARGEFILE64\n${dirent("dirent64", "__ino64_t", "__off64_t")}\n#endif\n\n#define d_fileno d_ino\n\n#undef _DIRENT_HAVE_D_NAMLEN\n#define _DIRENT_HAVE_D_RECLEN\n#define _DIRENT_HAVE_D_OFF\n#define _DIRENT_HAVE_D_TYPE\n#define _DIRENT_MATCHES_DIRENT64 1\n`,
@@ -359,7 +531,10 @@ typedef __socklen_t socklen_t;
 
 ${enumerate("__socket_type", { ...Object.fromEntries(Object.entries(abi.SOCKET).filter(([n]) => n.startsWith("SOCK_"))), ...abi.SOCK_FLAGS })}
 
-${Object.entries(abi.SOCKET).filter(([n]) => n.startsWith("AF_")).map(([n, v]) => `#define ${n} ${v}\n#define ${n.replace("AF_", "PF_")} ${n}`).join("\n")}
+${Object.entries(abi.SOCKET)
+  .filter(([n]) => n.startsWith("AF_"))
+  .map(([n, v]) => `#define ${n} ${v}\n#define ${n.replace("AF_", "PF_")} ${n}`)
+  .join("\n")}
 #define AF_LOCAL AF_UNIX
 #define PF_LOCAL AF_UNIX
 #define AF_MAX ${abi.SOCKET.AF_INET6 + 1}
@@ -422,17 +597,43 @@ ${defines(abi.IP)}
 ${defines(abi.IPV6)}
 ${more(`${defines(abi.IPV6_MORE)}\n# define IPV6_ADD_MEMBERSHIP IPV6_JOIN_GROUP\n# define IPV6_DROP_MEMBERSHIP IPV6_LEAVE_GROUP`)}`,
 );
-files.set("tsos/net.h", `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts: for <netinet/tcp.h> and <net/if.h>. */\n#ifndef _TSOS_NET_H\n#define _TSOS_NET_H 1\n\n${defines(abi.TCP).replace(/ TCP_/g, " __TCP_")}\n\n${defines(abi.IFF).replace(/ IFF_/g, " __IFF_")}\n\n#endif /* _TSOS_NET_H */\n`);
+files.set(
+  "tsos/net.h",
+  `/* Made by kernel/tools/abi.mjs from kernel/src/posix/abi.ts: for <netinet/tcp.h> and <net/if.h>. */\n#ifndef _TSOS_NET_H\n#define _TSOS_NET_H 1\n\n${defines(abi.TCP).replace(/ TCP_/g, " __TCP_")}\n\n${defines(abi.IFF).replace(/ IFF_/g, " __IFF_")}\n\n#endif /* _TSOS_NET_H */\n`,
+);
 
 // The system.
-const utsname = Object.fromEntries(abi.UTSNAME.fields.map((f) => [f.name, f.count]));
-header("utsname", [["_SYS_UTSNAME_H", "sys/utsname.h"]], `#define _UTSNAME_LENGTH ${utsname.sysname}\n#define _UTSNAME_NODENAME_LENGTH ${utsname.nodename}\n#define _UTSNAME_DOMAIN_LENGTH 0`);
+const utsname = Object.fromEntries(
+  abi.UTSNAME.fields.map((f) => [f.name, f.count]),
+);
+header(
+  "utsname",
+  [["_SYS_UTSNAME_H", "sys/utsname.h"]],
+  `#define _UTSNAME_LENGTH ${utsname.sysname}\n#define _UTSNAME_NODENAME_LENGTH ${utsname.nodename}\n#define _UTSNAME_DOMAIN_LENGTH 0`,
+);
 
 // Everything at once, for programs without a libc.
 const basic = {
-  dev_t: "unsigned long", ino_t: "unsigned long", mode_t: "unsigned int", nlink_t: "unsigned int", uid_t: "unsigned int", gid_t: "unsigned int", pid_t: "int", off_t: "long", blksize_t: "long",
-  blkcnt_t: "long", fsblkcnt_t: "unsigned long", fsfilcnt_t: "unsigned long", socklen_t: "unsigned int", rlim_t: "unsigned long", tcflag_t: "unsigned int", speed_t: "unsigned int", cc_t: "unsigned char",
-  sa_family_t: "unsigned short", sigset_t: "unsigned long", size_t: "unsigned long",
+  dev_t: "unsigned long",
+  ino_t: "unsigned long",
+  mode_t: "unsigned int",
+  nlink_t: "unsigned int",
+  uid_t: "unsigned int",
+  gid_t: "unsigned int",
+  pid_t: "int",
+  off_t: "long",
+  blksize_t: "long",
+  blkcnt_t: "long",
+  fsblkcnt_t: "unsigned long",
+  fsfilcnt_t: "unsigned long",
+  socklen_t: "unsigned int",
+  rlim_t: "unsigned long",
+  tcflag_t: "unsigned int",
+  speed_t: "unsigned int",
+  cc_t: "unsigned char",
+  sa_family_t: "unsigned short",
+  sigset_t: "unsigned long",
+  size_t: "unsigned long",
 };
 files.set(
   "tsos/abi.h",
@@ -440,7 +641,9 @@ files.set(
 #ifndef _TSOS_ABI_H
 #define _TSOS_ABI_H
 
-${Object.entries(basic).map(([n, c]) => `typedef ${c} ${n};`).join("\n")}
+${Object.entries(basic)
+  .map(([n, c]) => `typedef ${c} ${n};`)
+  .join("\n")}
 struct timespec {
 	long tv_sec, tv_nsec;
 };
@@ -485,10 +688,16 @@ if (process.argv.includes("--check")) {
       return null;
     }
   };
-  const wrong = [...files].filter(([p, text]) => read(p) !== text).map(([p]) => p);
-  for (const d of ["bits", "bits/types", "tsos", "sys"]) for (const f of readdirSync(join(out, d)).filter((n) => n.endsWith(".h"))) if (!files.has(`${d}/${f}`)) wrong.push(`${d}/${f}`);
+  const wrong = [...files]
+    .filter(([p, text]) => read(p) !== text)
+    .map(([p]) => p);
+  for (const d of ["bits", "bits/types", "tsos", "sys"])
+    for (const f of readdirSync(join(out, d)).filter((n) => n.endsWith(".h")))
+      if (!files.has(`${d}/${f}`)) wrong.push(`${d}/${f}`);
   if (wrong.length > 0) {
-    console.error(`ports/abi isn't what kernel/src/posix/abi.ts says (run node tools/abi.mjs in kernel/): ${wrong.join(", ")}`);
+    console.error(
+      `ports/abi isn't what kernel/src/posix/abi.ts says (run node tools/abi.mjs in kernel/): ${wrong.join(", ")}`,
+    );
     process.exit(1);
   }
 } else {

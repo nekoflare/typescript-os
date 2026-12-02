@@ -14,19 +14,25 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import type { Angle } from '@/doom/core/angle';
+import type { Fixed } from "@/doom/core/fixed";
+import type { Angle } from "@/doom/core/angle";
 
-import { FRACBITS, FRACUNIT, fixedMul } from '@/doom/core/fixed';
-import { ANG90 } from '@/doom/core/angle';
-import { ANGLETOFINESHIFT, FINEANGLES, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
+import { FRACBITS, FRACUNIT, fixedMul } from "@/doom/core/fixed";
+import { ANG90 } from "@/doom/core/angle";
+import {
+  ANGLETOFINESHIFT,
+  FINEANGLES,
+  FINEMASK,
+  finecosine,
+  finesine,
+} from "@/doom/core/trig";
 
-import type { Player } from './playerSpawn';
-import { PlayerState } from './playerSpawn';
+import type { Player } from "./playerSpawn";
+import { PlayerState } from "./playerSpawn";
 
-import type { Mobj } from '@/doom/world/mobj';
-import { STATES, StateNum } from '@/doom/world/mobj';
-import { VIEWHEIGHT } from '@/doom/world/zMovement';
+import type { Mobj } from "@/doom/world/mobj";
+import { STATES, StateNum } from "@/doom/world/mobj";
+import { VIEWHEIGHT } from "@/doom/world/zMovement";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -88,11 +94,16 @@ export function thrust(player: Player, angle: Angle, move: Fixed): void {
  * @param leveltime - Current level tic count (drives bob oscillation).
  * @param onground - Whether the player's mobj is on the ground.
  */
-export function calcHeight(player: Player, leveltime: number, onground: boolean): void {
+export function calcHeight(
+  player: Player,
+  leveltime: number,
+  onground: boolean,
+): void {
   const mobj = player.mo!;
 
   // Regular movement bobbing (calculated even when airborne, for gun swing).
-  player.bob = (fixedMul(mobj.momx, mobj.momx) + fixedMul(mobj.momy, mobj.momy)) | 0;
+  player.bob =
+    (fixedMul(mobj.momx, mobj.momx) + fixedMul(mobj.momy, mobj.momy)) | 0;
   player.bob >>= 2;
 
   if (player.bob > MAXBOB) {
@@ -134,7 +145,8 @@ export function calcHeight(player: Player, leveltime: number, onground: boolean)
     }
 
     if (player.deltaviewheight) {
-      player.deltaviewheight = (player.deltaviewheight + ((FRACUNIT / 4) | 0)) | 0;
+      player.deltaviewheight =
+        (player.deltaviewheight + ((FRACUNIT / 4) | 0)) | 0;
       if (!player.deltaviewheight) {
         player.deltaviewheight = 1;
       }
@@ -173,7 +185,10 @@ export type SetMobjStateFunction = (mobj: Mobj, state: StateNum) => boolean;
  * @param setMobjState - Optional callback for run animation state change.
  * @returns Whether the player is on the ground.
  */
-export function movePlayer(player: Player, setMobjState?: SetMobjStateFunction): boolean {
+export function movePlayer(
+  player: Player,
+  setMobjState?: SetMobjStateFunction,
+): boolean {
   const mobj = player.mo!;
   const cmd = player.cmd;
 
@@ -192,7 +207,10 @@ export function movePlayer(player: Player, setMobjState?: SetMobjStateFunction):
   }
 
   // Trigger run animation if moving and in standing state.
-  if ((cmd.forwardmove || cmd.sidemove) && mobj.state === STATES[StateNum.PLAY]) {
+  if (
+    (cmd.forwardmove || cmd.sidemove) &&
+    mobj.state === STATES[StateNum.PLAY]
+  ) {
     if (setMobjState !== undefined) {
       setMobjState(mobj, StateNum.PLAY_RUN1);
     }

@@ -64,7 +64,8 @@ export const enum Fault {
   /** It isn't there yet: the same again, later. */
   Wait,
 }
-const unavailable = (frame: number): number => (frame === 0 ? -Fault.Bus : frame === -2 ? -Fault.Wait : -Fault.OutOfMemory);
+const unavailable = (frame: number): number =>
+  frame === 0 ? -Fault.Bus : frame === -2 ? -Fault.Wait : -Fault.OutOfMemory;
 
 /** What address spaces need of the machine. */
 export type Machine = {
@@ -75,7 +76,12 @@ export type Machine = {
   flush(address: number): void;
   flushAll(): void;
 };
-let machine: Machine = { root: () => {}, forget: () => {}, flush: () => {}, flushAll: () => {} };
+let machine: Machine = {
+  root: () => {},
+  forget: () => {},
+  flush: () => {},
+  flushAll: () => {},
+};
 /** The address space the CPU has. */
 let loaded: AddressSpace | null = null;
 export function setMachine(m: Machine): void {
@@ -102,25 +108,43 @@ const A64_UXN = 1 << 22;
 const A64_ENTRY = 1 << 23;
 
 const lowWord = (pfn: number, can: number): number => {
-  const at = (pfn % 0x100000 << 12) | 0;
-  if (__JSOS_ARCH__ === "x86_64") return can === 0 ? at | X86_ENTRY : at | X86_PAGE | (can & Access.Write ? X86_WRITE : 0);
-  return can === 0 ? at : at | A64_PAGE | (can & Access.Write ? 0 : A64_READ_ONLY);
+  const at = ((pfn % 0x100000) << 12) | 0;
+  if (__JSOS_ARCH__ === "x86_64")
+    return can === 0
+      ? at | X86_ENTRY
+      : at | X86_PAGE | (can & Access.Write ? X86_WRITE : 0);
+  return can === 0
+    ? at
+    : at | A64_PAGE | (can & Access.Write ? 0 : A64_READ_ONLY);
 };
 const highWord = (pfn: number, can: number): number => {
   const at = Math.floor(pfn / 0x100000);
-  if (__JSOS_ARCH__ === "x86_64") return can & Access.Exec ? at : at | 0x80000000;
+  if (__JSOS_ARCH__ === "x86_64")
+    return can & Access.Exec ? at : at | 0x80000000;
   return at | A64_ENTRY | A64_PXN | (can & Access.Exec ? 0 : A64_UXN);
 };
-const isEntry = (lo: number, hi: number): boolean => (__JSOS_ARCH__ === "x86_64" ? (lo & X86_ENTRY) !== 0 : (hi & A64_ENTRY) !== 0);
+const isEntry = (lo: number, hi: number): boolean =>
+  __JSOS_ARCH__ === "x86_64" ? (lo & X86_ENTRY) !== 0 : (hi & A64_ENTRY) !== 0;
 const canOf = (lo: number, hi: number): number => {
   if ((lo & VALID) === 0) return 0;
-  if (__JSOS_ARCH__ === "x86_64") return Access.Read | (lo & X86_WRITE) | (hi < 0 ? 0 : Access.Exec);
-  return Access.Read | (lo & A64_READ_ONLY ? 0 : Access.Write) | (hi & A64_UXN ? 0 : Access.Exec);
+  if (__JSOS_ARCH__ === "x86_64")
+    return Access.Read | (lo & X86_WRITE) | (hi < 0 ? 0 : Access.Exec);
+  return (
+    Access.Read |
+    (lo & A64_READ_ONLY ? 0 : Access.Write) |
+    (hi & A64_UXN ? 0 : Access.Exec)
+  );
 };
 const PFN_HIGH = __JSOS_ARCH__ === "x86_64" ? 0xfffff : 0xffff;
-const pfnOf = (lo: number, hi: number): number => (hi & PFN_HIGH) * 0x100000 + (lo >>> 12);
+const pfnOf = (lo: number, hi: number): number =>
+  (hi & PFN_HIGH) * 0x100000 + (lo >>> 12);
 /** Takes the right to write away. */
-const readOnly = (lo: number): number => ((lo & VALID) === 0 ? lo : __JSOS_ARCH__ === "x86_64" ? lo & ~X86_WRITE : lo | A64_READ_ONLY);
+const readOnly = (lo: number): number =>
+  (lo & VALID) === 0
+    ? lo
+    : __JSOS_ARCH__ === "x86_64"
+      ? lo & ~X86_WRITE
+      : lo | A64_READ_ONLY;
 
 /** Pages one last table leads to, and their bytes. */
 const FAN = 512;
@@ -171,7 +195,7 @@ export class AddressSpace {
     const t = pool.allocZeroed();
     const pfn = pool.first + t;
     pool.i32[at + 1] = Math.floor(pfn / 0x100000);
-    pool.i32[at] = (pfn % 0x100000 << 12) | TABLE;
+    pool.i32[at] = ((pfn % 0x100000) << 12) | TABLE;
     return t;
   }
   /** Where the entry of the page at `addr` is (in pool.i32), or -1 if there's no table for it. */
@@ -318,7 +342,10 @@ export class AddressSpace {
       return frame;
     }
     if (m.shared) {
-      const marked = m.source?.markDirty?.(Math.floor((m.offset + (page - m.start)) / PAGE)) ?? 1;
+      const marked =
+        m.source?.markDirty?.(
+          Math.floor((m.offset + (page - m.start)) / PAGE),
+        ) ?? 1;
       if (marked <= 0) return unavailable(marked);
       pool.ref(frame);
       this.set(at, page, frame, can2);
@@ -344,8 +371,16 @@ export class AddressSpace {
     this.ahead = page === this.written ? Math.min(AHEAD, this.ahead * 2) : 1;
     this.written = page + PAGE;
     // (As far as this table goes.)
-    const end = Math.min(m.end, page + this.ahead * PAGE, (Math.floor(page / REACH) + 1) * REACH);
-    for (let a = page + PAGE, next = at + 2; a < end && pool.room > 4 * AHEAD; a += PAGE, next += 2) {
+    const end = Math.min(
+      m.end,
+      page + this.ahead * PAGE,
+      (Math.floor(page / REACH) + 1) * REACH,
+    );
+    for (
+      let a = page + PAGE, next = at + 2;
+      a < end && pool.room > 4 * AHEAD;
+      a += PAGE, next += 2
+    ) {
       if (isEntry(pool.i32[next], pool.i32[next + 1])) break;
       this.set(next, a, pool.allocZeroed(), can);
       this.written = a + PAGE;
@@ -356,8 +391,16 @@ export class AddressSpace {
   private around(page: number, index: number, m: Mapping, can: number): void {
     const { source } = m;
     if (source?.knownFrame === undefined) return;
-    const from = Math.max(m.start, page - (index % AROUND) * PAGE, Math.floor(page / REACH) * REACH);
-    const to = Math.min(m.end, page + (AROUND - (index % AROUND)) * PAGE, (Math.floor(page / REACH) + 1) * REACH);
+    const from = Math.max(
+      m.start,
+      page - (index % AROUND) * PAGE,
+      Math.floor(page / REACH) * REACH,
+    );
+    const to = Math.min(
+      m.end,
+      page + (AROUND - (index % AROUND)) * PAGE,
+      (Math.floor(page / REACH) + 1) * REACH,
+    );
     const { i32 } = this.pool;
     let at = this.entry(from, false);
     for (let a = from; a < to; a += PAGE, at += 2) {
@@ -385,7 +428,12 @@ export class AddressSpace {
     const i = this.indexAt(addr);
     const m = this.mappings[i];
     if (m === undefined || m.start >= addr) return;
-    const rest: Mapping = { ...m, start: addr, offset: m.source === null ? 0 : m.offset + (addr - m.start), stack: false };
+    const rest: Mapping = {
+      ...m,
+      start: addr,
+      offset: m.source === null ? 0 : m.offset + (addr - m.start),
+      stack: false,
+    };
     m.source?.mapped(1);
     m.end = addr;
     this.mappings.splice(i + 1, 0, rest);
@@ -397,8 +445,12 @@ export class AddressSpace {
   }
 
   /** Does something with the entries of [start, end) there are tables for: where each is, and what page it's for. */
-  private each(start: number, end: number, f: (at: number, addr: number) => void): void {
-    for (let a = start; a < end; ) {
+  private each(
+    start: number,
+    end: number,
+    f: (at: number, addr: number) => void,
+  ): void {
+    for (let a = start; a < end;) {
       const next = Math.min(end, (Math.floor(a / REACH) + 1) * REACH);
       let at = this.entry(a, false);
       if (at < 0) {
@@ -426,7 +478,8 @@ export class AddressSpace {
   unmap(start: number, end: number): void {
     end = Math.min(end, SPACE_END);
     const first = this.indexAt(start);
-    if (first >= this.mappings.length || this.mappings[first].start >= end) return;
+    if (first >= this.mappings.length || this.mappings[first].start >= end)
+      return;
     this.split(start);
     this.split(end);
     const i = this.indexAt(start);
@@ -447,7 +500,18 @@ export class AddressSpace {
     const i = this.indexAt(m.start);
     // Anonymous memory next to the same kind of it is one mapping.
     const before = i > 0 ? this.mappings[i - 1] : null;
-    if (before !== null && before.end === m.start && m.source === null && before.source === null && before.prot === m.prot && !m.shared && !before.shared && !m.stack && !before.stack && before.name === m.name) {
+    if (
+      before !== null &&
+      before.end === m.start &&
+      m.source === null &&
+      before.source === null &&
+      before.prot === m.prot &&
+      !m.shared &&
+      !before.shared &&
+      !m.stack &&
+      !before.stack &&
+      before.name === m.name
+    ) {
       before.end = m.end;
       return;
     }
@@ -458,7 +522,8 @@ export class AddressSpace {
   findFree(length: number, hint: number): number {
     if (hint >= MMAP_LOW && hint + length <= MMAP_TOP) {
       const i = this.indexAt(hint);
-      if (i >= this.mappings.length || this.mappings[i].start >= hint + length) return hint;
+      if (i >= this.mappings.length || this.mappings[i].start >= hint + length)
+        return hint;
     }
     let { top } = this;
     for (let i = this.mappings.length - 1; i >= 0; i--) {
@@ -489,7 +554,10 @@ export class AddressSpace {
           const hi = i32[k + 1];
           if (!isEntry(lo, hi)) return;
           const pfn = pfnOf(lo, hi);
-          const now = canOf(lo, hi) & Access.Exec && prot & PROT_EXEC ? can | Access.Exec : can;
+          const now =
+            canOf(lo, hi) & Access.Exec && prot & PROT_EXEC
+              ? can | Access.Exec
+              : can;
           i32[k] = lowWord(pfn, now);
           i32[k + 1] = highWord(pfn, now);
         });
@@ -511,7 +579,12 @@ export class AddressSpace {
     const s = new AddressSpace(this.pool);
     const { i32, refs, first } = this.pool;
     /** A table's copy: of `entries` entries, `levels` above the pages. */
-    const copy = (from: number, to: number, entries: number, levels: number): void => {
+    const copy = (
+      from: number,
+      to: number,
+      entries: number,
+      levels: number,
+    ): void => {
       const a = from << 10;
       const b = to << 10;
       for (let i = 0; i < 2 * entries; i += 2) {
@@ -523,7 +596,13 @@ export class AddressSpace {
           i32[b + i + 1] = hi;
           i32[b + i] = i32[a + i] = readOnly(lo);
           s.resident++;
-        } else if ((lo & VALID) !== 0) copy(pfnOf(lo, hi) - first, s.next(to, i >> 1, true), FAN, levels - 1);
+        } else if ((lo & VALID) !== 0)
+          copy(
+            pfnOf(lo, hi) - first,
+            s.next(to, i >> 1, true),
+            FAN,
+            levels - 1,
+          );
       }
     };
     try {
@@ -570,7 +649,7 @@ export class AddressSpace {
 
   /** Copies the program's memory out; false (having copied up to there) where it can't be read. */
   read(addr: number, into: Uint8Array): boolean {
-    for (let i = 0; i < into.length; ) {
+    for (let i = 0; i < into.length;) {
       const frame = this.touch(addr + i, Access.Read);
       if (frame < 0) return false;
       const off = (addr + i) % PAGE;
@@ -583,7 +662,7 @@ export class AddressSpace {
   }
   /** Copies into it; false where it can't be written. */
   write(addr: number, from: Uint8Array): boolean {
-    for (let i = 0; i < from.length; ) {
+    for (let i = 0; i < from.length;) {
       const frame = this.touch(addr + i, Access.Write);
       if (frame < 0) return false;
       const off = (addr + i) % PAGE;
@@ -596,7 +675,7 @@ export class AddressSpace {
   }
   /** Zeros some of it. */
   zero(addr: number, length: number): boolean {
-    for (let i = 0; i < length; ) {
+    for (let i = 0; i < length;) {
       const frame = this.touch(addr + i, Access.Write);
       if (frame < 0) return false;
       const off = (addr + i) % PAGE;

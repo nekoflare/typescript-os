@@ -94,13 +94,13 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT } from '@/doom/core/fixed';
-import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
-import type { FloorCallbacks, FloorSector } from './floors';
-import { FLOORSPEED, FloorDirection, FloorMove, FloorType } from './floors';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import { tMoveFloor } from './floors';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT } from "@/doom/core/fixed";
+import { ML_TWOSIDED } from "@/doom/map/lineSectorGeometry";
+import type { FloorCallbacks, FloorSector } from "./floors";
+import { FLOORSPEED, FloorDirection, FloorMove, FloorType } from "./floors";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import { tMoveFloor } from "./floors";
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -169,7 +169,10 @@ export interface StairsDonutLine {
  * vanilla demos that depend on the overrun bytes.
  */
 export interface DonutCallbacks extends FloorCallbacks {
-  onDonutOverrun?(line: StairsDonutLine, pillar: StairsDonutSector): { floorheight: Fixed; floorpic: number };
+  onDonutOverrun?(
+    line: StairsDonutLine,
+    pillar: StairsDonutSector,
+  ): { floorheight: Fixed; floorpic: number };
 }
 
 // ── EV_BuildStairs ─────────────────────────────────────────────────
@@ -186,9 +189,17 @@ export interface DonutCallbacks extends FloorCallbacks {
  * `stairsize` *before* the specialdata skip, and creates a new
  * {@link FloorMove} on the back sector if it is clean.
  */
-export function evBuildStairs(line: StairsDonutLine, type: StairType, sectors: readonly StairsDonutSector[], thinkerList: ThinkerList, callbacks: FloorCallbacks): number {
-  const stairsize = type === StairType.turbo16 ? STAIR_16_UNIT_SIZE : STAIR_8_UNIT_SIZE;
-  const speed = type === StairType.turbo16 ? STAIR_TURBO16_SPEED : STAIR_BUILD8_SPEED;
+export function evBuildStairs(
+  line: StairsDonutLine,
+  type: StairType,
+  sectors: readonly StairsDonutSector[],
+  thinkerList: ThinkerList,
+  callbacks: FloorCallbacks,
+): number {
+  const stairsize =
+    type === StairType.turbo16 ? STAIR_16_UNIT_SIZE : STAIR_8_UNIT_SIZE;
+  const speed =
+    type === StairType.turbo16 ? STAIR_TURBO16_SPEED : STAIR_BUILD8_SPEED;
 
   let rtn = 0;
   for (const starter of sectors) {
@@ -228,7 +239,13 @@ export function evBuildStairs(line: StairsDonutLine, type: StairType, sectors: r
   return rtn;
 }
 
-function createStairFloor(sector: StairsDonutSector, destheight: Fixed, speed: Fixed, thinkerList: ThinkerList, callbacks: FloorCallbacks): void {
+function createStairFloor(
+  sector: StairsDonutSector,
+  destheight: Fixed,
+  speed: Fixed,
+  thinkerList: ThinkerList,
+  callbacks: FloorCallbacks,
+): void {
   const floor = new FloorMove(sector, FloorType.lowerFloor, callbacks);
   floor.action = tMoveFloor;
   // Vanilla-parity: STAIRS_UNINITIALIZED_CRUSH_FIELD_VALUE = 10 (truthy).
@@ -263,7 +280,12 @@ function createStairFloor(sector: StairsDonutSector, destheight: Fixed, speed: F
  * - `break` out of the `s2.lines` loop — exactly one donut pair per
  *   pillar.
  */
-export function evDoDonut(line: StairsDonutLine, sectors: readonly StairsDonutSector[], thinkerList: ThinkerList, callbacks: DonutCallbacks): number {
+export function evDoDonut(
+  line: StairsDonutLine,
+  sectors: readonly StairsDonutSector[],
+  thinkerList: ThinkerList,
+  callbacks: DonutCallbacks,
+): number {
   let rtn = 0;
   for (const s1 of sectors) {
     if (s1.tag !== line.tag) continue;
@@ -323,7 +345,10 @@ export function evDoDonut(line: StairsDonutLine, sectors: readonly StairsDonutSe
  * parity means the `ML_TWOSIDED` flag is the only gate, even when the
  * back sidedef physically exists.
  */
-function getNextSector(line: StairsDonutLinedef, sec: StairsDonutSector): StairsDonutSector | null {
+function getNextSector(
+  line: StairsDonutLinedef,
+  sec: StairsDonutSector,
+): StairsDonutSector | null {
   if ((line.flags & ML_TWOSIDED) === 0) return null;
   if (line.frontSector === sec) return line.backSector;
   return line.frontSector;

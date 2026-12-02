@@ -16,12 +16,23 @@
  * ```
  */
 
-import type { DirectoryEntry } from '@/doom/wad/directory';
+import type { DirectoryEntry } from "@/doom/wad/directory";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Canonical order of the 10 sub-lumps following a map marker. */
-export const MAP_LUMP_ORDER = freeze(['THINGS', 'LINEDEFS', 'SIDEDEFS', 'VERTEXES', 'SEGS', 'SSECTORS', 'NODES', 'SECTORS', 'REJECT', 'BLOCKMAP'] as const);
+export const MAP_LUMP_ORDER = freeze([
+  "THINGS",
+  "LINEDEFS",
+  "SIDEDEFS",
+  "VERTEXES",
+  "SEGS",
+  "SSECTORS",
+  "NODES",
+  "SECTORS",
+  "REJECT",
+  "BLOCKMAP",
+] as const);
 
 /** Name of one of the 10 canonical map sub-lumps. */
 export type MapLumpName = (typeof MAP_LUMP_ORDER)[number];
@@ -78,7 +89,9 @@ export function isMapMarker(name: string): boolean {
  * @param directory - Parsed WAD directory entries.
  * @returns Frozen array of uppercased map names in directory order.
  */
-export function findMapNames(directory: readonly DirectoryEntry[]): readonly string[] {
+export function findMapNames(
+  directory: readonly DirectoryEntry[],
+): readonly string[] {
   const names: string[] = [];
   for (let index = 0; index < directory.length; index++) {
     const name = directory[index]!.name;
@@ -105,7 +118,11 @@ export function findMapNames(directory: readonly DirectoryEntry[]): readonly str
  * @throws {RangeError} If there are fewer than 10 lumps after the marker,
  *   or if a sub-lump name does not match the canonical order.
  */
-export function parseMapBundle(directory: readonly DirectoryEntry[], wadBuffer: Uint8Array, mapName: string): MapLumpBundle {
+export function parseMapBundle(
+  directory: readonly DirectoryEntry[],
+  wadBuffer: Uint8Array,
+  mapName: string,
+): MapLumpBundle {
   const upper = mapName.toUpperCase();
 
   let markerIndex = -1;
@@ -121,7 +138,9 @@ export function parseMapBundle(directory: readonly DirectoryEntry[], wadBuffer: 
   }
 
   if (markerIndex + MAP_LUMP_COUNT >= directory.length) {
-    throw new RangeError(`Map ${upper} at index ${markerIndex} needs ${MAP_LUMP_COUNT} sub-lumps but only ${directory.length - markerIndex - 1} entries remain`);
+    throw new RangeError(
+      `Map ${upper} at index ${markerIndex} needs ${MAP_LUMP_COUNT} sub-lumps but only ${directory.length - markerIndex - 1} entries remain`,
+    );
   }
 
   const lumpData: Uint8Array[] = new Array(MAP_LUMP_COUNT);
@@ -130,9 +149,14 @@ export function parseMapBundle(directory: readonly DirectoryEntry[], wadBuffer: 
     const expectedName = MAP_LUMP_ORDER[lumpIdx]!;
     const actualName = entry.name.toUpperCase();
     if (actualName !== expectedName) {
-      throw new RangeError(`Map ${upper} sub-lump ${lumpIdx} expected ${expectedName}, got ${actualName}`);
+      throw new RangeError(
+        `Map ${upper} sub-lump ${lumpIdx} expected ${expectedName}, got ${actualName}`,
+      );
     }
-    lumpData[lumpIdx] = wadBuffer.subarray(entry.offset, entry.offset + entry.size);
+    lumpData[lumpIdx] = wadBuffer.subarray(
+      entry.offset,
+      entry.offset + entry.size,
+    );
   }
 
   return freeze({

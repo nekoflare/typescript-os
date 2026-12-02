@@ -44,7 +44,11 @@ export function tellDriverAgents(name: string, ...args: unknown[]): void {
   for (const n of driverAgents) tell(n, name, ...args);
 }
 /** Agent 0: asks every driver's agent, waiting at most `ms` for each: the answers of those that gave one. */
-export function askDriverAgents(name: string, args: unknown[], ms: number): unknown[] {
+export function askDriverAgents(
+  name: string,
+  args: unknown[],
+  ms: number,
+): unknown[] {
   const out: unknown[] = [];
   for (const n of driverAgents) {
     try {
@@ -55,7 +59,10 @@ export function askDriverAgents(name: string, args: unknown[], ms: number): unkn
   }
   return out;
 }
-const asked = new Map<number, { resolve(v: unknown): void; reject(e: unknown): void }>();
+const asked = new Map<
+  number,
+  { resolve(v: unknown): void; reject(e: unknown): void }
+>();
 let nextId = 1;
 
 /** What this agent does when asked `name` (or told it). */
@@ -69,7 +76,11 @@ export function tell(to: number, name: string, ...args: unknown[]): boolean {
 }
 
 /** Asks agent `to`: its answer. */
-export function ask(to: number, name: string, ...args: unknown[]): Promise<unknown> {
+export function ask(
+  to: number,
+  name: string,
+  ...args: unknown[]
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const id = nextId++;
     asked.set(id, { resolve, reject });
@@ -89,31 +100,51 @@ function failure(e: unknown): Failure {
 }
 
 function failed(f: Failure): Error {
-  return Object.assign(new Error(f.message), f.fault !== undefined ? { fault: f.fault } : {}, f.lba !== undefined ? { lba: f.lba } : {});
+  return Object.assign(
+    new Error(f.message),
+    f.fault !== undefined ? { fault: f.fault } : {},
+    f.lba !== undefined ? { lba: f.lba } : {},
+  );
 }
 
 /** Waits (nothing else of this agent's running) for agent `to`'s answer, at most `ms` milliseconds; throws its throw, or if it doesn't answer. */
-export function askNow(to: number, name: string, args: unknown[], ms = Infinity): unknown {
+export function askNow(
+  to: number,
+  name: string,
+  args: unknown[],
+  ms = Infinity,
+): unknown {
   const id = nextId++;
-  if (!postPeer(to, CALL, [id, name, args])) throw new Error(`${name}: agent ${to} is gone`);
+  if (!postPeer(to, CALL, [id, name, args]))
+    throw new Error(`${name}: agent ${to} is gone`);
   let answer: [string, unknown] | null = null;
-  const done = awaitPeer(to, timeNow() + ms, (kind, data) => {
-    if (kind === ANSWER) {
-      const [aid, how, value] = deserialize(data) as [number, string, unknown];
-      if (aid !== id) {
-        answered(aid, how, value);
+  const done = awaitPeer(
+    to,
+    timeNow() + ms,
+    (kind, data) => {
+      if (kind === ANSWER) {
+        const [aid, how, value] = deserialize(data) as [
+          number,
+          string,
+          unknown,
+        ];
+        if (aid !== id) {
+          answered(aid, how, value);
+          return true;
+        }
+        answer = [how, value];
         return true;
       }
-      answer = [how, value];
-      return true;
-    }
-    if (kind === CALL || kind === NEWS) {
-      received(to, kind, data);
-      return true;
-    }
-    return false;
-  }, () => answer !== null);
-  if (!done || answer === null) throw new Error(`${name}: agent ${to} didn't answer`);
+      if (kind === CALL || kind === NEWS) {
+        received(to, kind, data);
+        return true;
+      }
+      return false;
+    },
+    () => answer !== null,
+  );
+  if (!done || answer === null)
+    throw new Error(`${name}: agent ${to} didn't answer`);
   const [how, value] = answer as [string, unknown];
   if (how === "ok") return value;
   throw failed(value as Failure);
@@ -136,15 +167,21 @@ function received(from: number, kind: number, data: Uint8Array): void {
   }
   const [id, name, args] = deserialize(data) as [number, string, unknown[]];
   const f = handlers.get(name);
-  const answer = (how: string, value: unknown): void => void postPeer(from, ANSWER, [id, how, value]);
-  if (f === undefined) return answer("error", { message: `nobody here answers ${name}` });
+  const answer = (how: string, value: unknown): void =>
+    void postPeer(from, ANSWER, [id, how, value]);
+  if (f === undefined)
+    return answer("error", { message: `nobody here answers ${name}` });
   let r: unknown;
   try {
     r = f(from, ...args);
   } catch (e) {
     return answer("error", failure(e));
   }
-  if (r instanceof Promise) r.then((v) => answer("ok", v), (e) => answer("error", failure(e)));
+  if (r instanceof Promise)
+    r.then(
+      (v) => answer("ok", v),
+      (e) => answer("error", failure(e)),
+    );
   else answer("ok", r);
 }
 

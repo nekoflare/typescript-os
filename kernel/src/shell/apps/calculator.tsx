@@ -8,7 +8,13 @@ import { useTheme, useColors } from "@/shell/theme";
 import { Button, FILL } from "@/shell/ui";
 
 type Op = "+" | "−" | "×" | "÷";
-type State = { display: string; acc: number | null; op: Op | null; fresh: boolean; expr: string };
+type State = {
+  display: string;
+  acc: number | null;
+  op: Op | null;
+  fresh: boolean;
+  expr: string;
+};
 type Action =
   | { type: "digit"; d: string }
   | { type: "dot" }
@@ -19,7 +25,13 @@ type Action =
   | { type: "percent" }
   | { type: "back" };
 
-const INITIAL: State = { display: "0", acc: null, op: null, fresh: true, expr: "" };
+const INITIAL: State = {
+  display: "0",
+  acc: null,
+  op: null,
+  fresh: true,
+  expr: "",
+};
 
 /** Twelve significant digits are plenty, and hide 0.1 + 0.2's last bit. */
 function format(n: number): string {
@@ -31,8 +43,8 @@ function format(n: number): string {
 function digits(n: number): number {
   let a = Math.abs(n);
   let d = 0;
-  while (a >= 10) (a /= 10), d++;
-  while (a < 1 && a > 0) (a *= 10), d--;
+  while (a >= 10) ((a /= 10), d++);
+  while (a < 1 && a > 0) ((a *= 10), d--);
   return d;
 }
 
@@ -45,18 +57,35 @@ function reducer(s: State, a: Action): State {
   switch (a.type) {
     case "digit":
       if (s.fresh) return { ...s, display: a.d, fresh: false };
-      return s.display.length >= 14 ? s : { ...s, display: s.display === "0" ? a.d : s.display + a.d };
+      return s.display.length >= 14
+        ? s
+        : { ...s, display: s.display === "0" ? a.d : s.display + a.d };
     case "dot":
       if (s.fresh) return { ...s, display: "0.", fresh: false };
       return s.display.includes(".") ? s : { ...s, display: s.display + "." };
     case "op": {
-      const acc = s.acc !== null && s.op !== null && !s.fresh ? apply(s.acc, s.op, value) : s.acc ?? value;
-      return { display: format(acc), acc, op: a.op, fresh: true, expr: `${format(acc)} ${a.op}` };
+      const acc =
+        s.acc !== null && s.op !== null && !s.fresh
+          ? apply(s.acc, s.op, value)
+          : (s.acc ?? value);
+      return {
+        display: format(acc),
+        acc,
+        op: a.op,
+        fresh: true,
+        expr: `${format(acc)} ${a.op}`,
+      };
     }
     case "equals": {
       if (s.acc === null || s.op === null) return s;
       const r = apply(s.acc, s.op, value);
-      return { display: format(r), acc: null, op: null, fresh: true, expr: `${format(s.acc)} ${s.op} ${format(value)} =` };
+      return {
+        display: format(r),
+        acc: null,
+        op: null,
+        fresh: true,
+        expr: `${format(s.acc)} ${s.op} ${format(value)} =`,
+      };
     }
     case "clear":
       return INITIAL;
@@ -66,20 +95,50 @@ function reducer(s: State, a: Action): State {
       return { ...s, display: format(value / 100) };
     case "back":
       if (s.fresh) return s;
-      return { ...s, display: s.display.length > 1 ? s.display.slice(0, -1) : "0", fresh: s.display.length <= 1 };
+      return {
+        ...s,
+        display: s.display.length > 1 ? s.display.slice(0, -1) : "0",
+        fresh: s.display.length <= 1,
+      };
   }
 }
 
 const KEYS: [string, Action, "fn" | "op" | "num"][][] = [
-  [["C", { type: "clear" }, "fn"], ["±", { type: "sign" }, "fn"], ["%", { type: "percent" }, "fn"], ["÷", { type: "op", op: "÷" }, "op"]],
-  [["7", { type: "digit", d: "7" }, "num"], ["8", { type: "digit", d: "8" }, "num"], ["9", { type: "digit", d: "9" }, "num"], ["×", { type: "op", op: "×" }, "op"]],
-  [["4", { type: "digit", d: "4" }, "num"], ["5", { type: "digit", d: "5" }, "num"], ["6", { type: "digit", d: "6" }, "num"], ["−", { type: "op", op: "−" }, "op"]],
-  [["1", { type: "digit", d: "1" }, "num"], ["2", { type: "digit", d: "2" }, "num"], ["3", { type: "digit", d: "3" }, "num"], ["+", { type: "op", op: "+" }, "op"]],
-  [["⌫", { type: "back" }, "fn"], ["0", { type: "digit", d: "0" }, "num"], [".", { type: "dot" }, "num"], ["=", { type: "equals" }, "op"]],
+  [
+    ["C", { type: "clear" }, "fn"],
+    ["±", { type: "sign" }, "fn"],
+    ["%", { type: "percent" }, "fn"],
+    ["÷", { type: "op", op: "÷" }, "op"],
+  ],
+  [
+    ["7", { type: "digit", d: "7" }, "num"],
+    ["8", { type: "digit", d: "8" }, "num"],
+    ["9", { type: "digit", d: "9" }, "num"],
+    ["×", { type: "op", op: "×" }, "op"],
+  ],
+  [
+    ["4", { type: "digit", d: "4" }, "num"],
+    ["5", { type: "digit", d: "5" }, "num"],
+    ["6", { type: "digit", d: "6" }, "num"],
+    ["−", { type: "op", op: "−" }, "op"],
+  ],
+  [
+    ["1", { type: "digit", d: "1" }, "num"],
+    ["2", { type: "digit", d: "2" }, "num"],
+    ["3", { type: "digit", d: "3" }, "num"],
+    ["+", { type: "op", op: "+" }, "op"],
+  ],
+  [
+    ["⌫", { type: "back" }, "fn"],
+    ["0", { type: "digit", d: "0" }, "num"],
+    [".", { type: "dot" }, "num"],
+    ["=", { type: "equals" }, "op"],
+  ],
 ];
 
 function keyAction(e: KeyEvent): Action | null {
-  if (e.key >= "0" && e.key <= "9" && e.key.length === 1) return { type: "digit", d: e.key };
+  if (e.key >= "0" && e.key <= "9" && e.key.length === 1)
+    return { type: "digit", d: e.key };
   const map: Record<string, Action> = {
     ".": { type: "dot" },
     "+": { type: "op", op: "+" },
@@ -117,7 +176,9 @@ export function Calculator({ id }: AppProps) {
     >
       <View
         style={{
-          ...(classic ? { backgroundColor: 0xffffff, bevel: "sunken" as const } : { backgroundColor: C.crust, borderRadius: 8 }),
+          ...(classic
+            ? { backgroundColor: 0xffffff, bevel: "sunken" as const }
+            : { backgroundColor: C.crust, borderRadius: 8 }),
           padding: 10,
           height: 76,
           alignItems: "end",
@@ -136,11 +197,34 @@ export function Calculator({ id }: AppProps) {
               key={label}
               testID={`calc-${label}`}
               onClick={() => press(label, action)}
-              color={kind === "op" ? theme.accent : kind === "fn" ? C.surface1 : C.surface0}
-              textColor={classic ? (kind === "op" ? C.red : kind === "fn" ? C.blue : C.text) : kind === "op" ? C.crust : C.text}
+              color={
+                kind === "op"
+                  ? theme.accent
+                  : kind === "fn"
+                    ? C.surface1
+                    : C.surface0
+              }
+              textColor={
+                classic
+                  ? kind === "op"
+                    ? C.red
+                    : kind === "fn"
+                      ? C.blue
+                      : C.text
+                  : kind === "op"
+                    ? C.crust
+                    : C.text
+              }
               style={{ ...FILL, borderRadius: 10 }}
             >
-              <Text style={{ fontSize: 20, fontWeight: kind === "op" ? "bold" : "normal" }}>{label}</Text>
+              <Text
+                style={{
+                  fontSize: 20,
+                  fontWeight: kind === "op" ? "bold" : "normal",
+                }}
+              >
+                {label}
+              </Text>
             </Button>
           ))}
         </View>

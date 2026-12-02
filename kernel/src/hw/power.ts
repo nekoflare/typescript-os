@@ -6,7 +6,15 @@
 // writes: some firmware can't take both at once). Then QEMU's
 // isa-debug-exit, for tests, and a halt if nothing worked. On aarch64
 // it's PSCI's SYSTEM_OFF and SYSTEM_RESET (when there's no ACPI).
-import { halt, irqEnable, physRead, physWrite, print, psciCall, timeNow } from "jsos:intrinsics";
+import {
+  halt,
+  irqEnable,
+  physRead,
+  physWrite,
+  print,
+  psciCall,
+  timeNow,
+} from "jsos:intrinsics";
 import { acpi } from "./acpi";
 import type { Gas } from "./acpi";
 import { aml, amlInt, evaluate, sleepType } from "./aml";
@@ -27,9 +35,15 @@ function powerDown(): void {
   const waits: Promise<unknown>[] = [];
   for (const h of downHooks) {
     const p = h();
-    if (p !== null) waits.push(p.catch((e) => print(`power down: ${e instanceof Error ? e.message : e}`)));
+    if (p !== null)
+      waits.push(
+        p.catch((e) =>
+          print(`power down: ${e instanceof Error ? e.message : e}`),
+        ),
+      );
   }
-  if (waits.length && !waitFor(Promise.all(waits), 5000)) print("power down: gave up waiting after 5 s");
+  if (waits.length && !waitFor(Promise.all(waits), 5000))
+    print("power down: gave up waiting after 5 s");
 }
 
 const SLP_EN = 1 << 13;
@@ -57,7 +71,11 @@ function psci(fn: number, what: string): void {
   if (__JSOS_ARCH__ !== "aarch64") return;
   irqEnable(false);
   const r = psciCall(fn, 0, 0, 0);
-  print(r === -1 ? `psci: no ${what} (no PSCI, or not supported)` : `psci: ${what} returned ${r}`);
+  print(
+    r === -1
+      ? `psci: no ${what} (no PSCI, or not supported)`
+      : `psci: ${what} returned ${r}`,
+  );
 }
 
 /** Turns the machine off. */
@@ -81,15 +99,22 @@ export function powerOff(): never {
     irqEnable(false);
     clearWakeStatus();
     disableAllEvents();
-    const values = regs.map(([r, type]) => (read16(r) & ~(SLP_TYP | SLP_EN)) | (type << 10));
+    const values = regs.map(
+      ([r, type]) => (read16(r) & ~(SLP_TYP | SLP_EN)) | (type << 10),
+    );
     for (let i = 0; i < regs.length; i++) write16(regs[i][0], values[i]);
-    for (let i = 0; i < regs.length; i++) write16(regs[i][0], values[i] | SLP_EN);
+    for (let i = 0; i < regs.length; i++)
+      write16(regs[i][0], values[i] | SLP_EN);
     // Still here: slow firmware, maybe. Give it a second, then once more.
     const until = timeNow() + 1000;
     while (timeNow() < until) {}
-    for (let i = 0; i < regs.length; i++) write16(regs[i][0], values[i] | SLP_EN);
+    for (let i = 0; i < regs.length; i++)
+      write16(regs[i][0], values[i] | SLP_EN);
     print("acpi: S5 didn't take");
-  } else print(`acpi: can't enter S5 (${types === null ? "no \\_S5" : "no PM1 control register"})`);
+  } else
+    print(
+      `acpi: can't enter S5 (${types === null ? "no \\_S5" : "no PM1 control register"})`,
+    );
   if (__JSOS_ARCH__ === "x86_64") outb(0xf4, 0); // isa-debug-exit
   return halt();
 }
@@ -101,7 +126,8 @@ export function powerOff(): never {
  */
 export function reboot(): never {
   powerDown();
-  if (__JSOS_ARCH__ === "aarch64" && acpi() === null) psci(PSCI_SYSTEM_RESET, "SYSTEM_RESET");
+  if (__JSOS_ARCH__ === "aarch64" && acpi() === null)
+    psci(PSCI_SYSTEM_RESET, "SYSTEM_RESET");
   const a = acpi();
   const r = a && a.fadt ? a.fadt.resetRegister : null;
   irqEnable(false);

@@ -70,7 +70,11 @@ class Session {
   /** What came on the control connection and wasn't a line yet. */
   private pending = new Uint8Array(0);
   /** What Ctrl+C stops: the data connection, the control connection's wait. */
-  busy: { data: TcpSocket | null; server: TcpServer | null; interrupted: boolean } | null = null;
+  busy: {
+    data: TcpSocket | null;
+    server: TcpServer | null;
+    interrupted: boolean;
+  } | null = null;
   done = false;
 
   constructor(
@@ -140,7 +144,8 @@ class Session {
       if (first) code = Number(l.slice(0, 3));
       // (Errors show even when it isn't verbose.)
       if (this.verbose || code >= 500) this.out(l);
-      if (code !== 0 && (first ? l[3] !== "-" : l.startsWith(`${code} `))) break;
+      if (code !== 0 && (first ? l[3] !== "-" : l.startsWith(`${code} `)))
+        break;
     }
     if (code === 421) {
       this.drop();
@@ -170,7 +175,8 @@ class Session {
   async send(text: string): Promise<void> {
     const ctl = this.ctl;
     if (ctl === null) return this.lost();
-    if (this.debug) this.out(`---> ${text.startsWith("PASS ") ? "PASS XXXX" : text}`);
+    if (this.debug)
+      this.out(`---> ${text.startsWith("PASS ") ? "PASS XXXX" : text}`);
     try {
       await ctl.write(`${text}\r\n`);
     } catch (e) {
@@ -211,7 +217,11 @@ class Session {
   }
 
   /** USER, then PASS and ACCT if asked for; "Login failed." if it didn't come to a 2xx. */
-  async login(user: string | null, pass: string | null, acct: string | null): Promise<void> {
+  async login(
+    user: string | null,
+    pass: string | null,
+    acct: string | null,
+  ): Promise<void> {
     if (user === null) {
       user = await this.ask(`User (${this.host}:(none)): `);
       if (user === null) return;
@@ -240,12 +250,21 @@ class Session {
    * PORT, `cmd`, and the connection the server makes: `use` reads or writes
    * it. Says the bytes and time (verbose). False if the server refused.
    */
-  async transfer(cmd: string, receiving: boolean, use: (s: TcpSocket, count: (n: number) => void) => Promise<void>, quiet = false): Promise<boolean> {
+  async transfer(
+    cmd: string,
+    receiving: boolean,
+    use: (s: TcpSocket, count: (n: number) => void) => Promise<void>,
+    quiet = false,
+  ): Promise<boolean> {
     const ctl = this.ctl;
     if (ctl === null) return false;
     const verbose = this.verbose;
     if (quiet) this.verbose = false;
-    const busy: { data: TcpSocket | null; server: TcpServer | null; interrupted: boolean } = { data: null, server: null, interrupted: false };
+    const busy: {
+      data: TcpSocket | null;
+      server: TcpServer | null;
+      interrupted: boolean;
+    } = { data: null, server: null, interrupted: false };
     this.busy = busy;
     let server: TcpServer | null = null;
     try {
@@ -259,7 +278,9 @@ class Session {
       busy.server = server;
       const a = ctl.localAddress;
       const p = server.port;
-      const port = await this.command(`PORT ${a >>> 24},${(a >>> 16) & 255},${(a >>> 8) & 255},${a & 255},${p >> 8},${p & 255}`);
+      const port = await this.command(
+        `PORT ${a >>> 24},${(a >>> 16) & 255},${(a >>> 8) & 255},${a & 255},${p >> 8},${p & 255}`,
+      );
       if (port.code !== 200) return false;
       const started = await this.command(cmd);
       if (started.code >= 300) return false;
@@ -272,7 +293,8 @@ class Session {
       busy.data = data;
       server.close();
       const t0 = performance.now();
-      let bytes = 0, marks = 0;
+      let bytes = 0,
+        marks = 0;
       let hashLine: { text: string } | null = null;
       const count = (n: number): void => {
         bytes += n;
@@ -300,7 +322,9 @@ class Session {
       if (verbose && !quiet && bytes > 0) {
         const secs = Math.round(ms / 10) / 100;
         const rate = ms < 1 ? bytes * 1000 : bytes / ms;
-        this.out(`ftp: ${bytes} bytes ${receiving ? "received" : "sent"} in ${secs.toFixed(2)}Seconds ${rate.toFixed(2)}Kbytes/sec.`);
+        this.out(
+          `ftp: ${bytes} bytes ${receiving ? "received" : "sent"} in ${secs.toFixed(2)}Seconds ${rate.toFixed(2)}Kbytes/sec.`,
+        );
       }
       if (this.bell && !quiet) this.beep();
       return true;
@@ -312,7 +336,8 @@ class Session {
       this.busy = null;
       await this.send("ABOR");
       const r = await this.reply();
-      if (r.code === 426 || r.code === 450 || r.code === 451) await this.reply();
+      if (r.code === 426 || r.code === 450 || r.code === 451)
+        await this.reply();
       return false;
     } finally {
       server?.close();
@@ -345,11 +370,14 @@ class Session {
     try {
       const st = await files.find(path);
       if (st !== null) {
-        if (isDirectory(st.mode) || !(await files.access(path, 2))) why = "Permission denied";
+        if (isDirectory(st.mode) || !(await files.access(path, 2)))
+          why = "Permission denied";
       } else {
         const dir = await files.find(dirname(path));
-        if (dir === null || !isDirectory(dir.mode)) why = "No such file or directory";
-        else if (!(await files.access(dirname(path), 3))) why = "Permission denied";
+        if (dir === null || !isDirectory(dir.mode))
+          why = "No such file or directory";
+        else if (!(await files.access(dirname(path), 3)))
+          why = "Permission denied";
       }
     } catch (e) {
       why = reason(e);
@@ -360,7 +388,11 @@ class Session {
   }
 
   /** A listing (LIST or NLST): to the screen, or to a local file; its lines, too. */
-  async listing(cmd: string, to: string | null, quiet = false): Promise<string[] | null> {
+  async listing(
+    cmd: string,
+    to: string | null,
+    quiet = false,
+  ): Promise<string[] | null> {
     if (to !== null && !(await this.writable(to))) return null;
     const lines: string[] = [];
     let rest = "";
@@ -392,7 +424,9 @@ class Session {
     );
     if (!ok) return null;
     if (to !== null) {
-      const text = this.binary ? concat(chunks) : encoder.encode(lines.map((l) => `${l}\n`).join(""));
+      const text = this.binary
+        ? concat(chunks)
+        : encoder.encode(lines.map((l) => `${l}\n`).join(""));
       try {
         await sessionFiles().writeFile(this.local(to), text);
       } catch (e) {
@@ -427,7 +461,8 @@ class Session {
     let data: Uint8Array;
     try {
       const path = this.local(local);
-      if (isDirectory((await sessionFiles().stat(path)).mode)) throw new Error();
+      if (isDirectory((await sessionFiles().stat(path)).mode))
+        throw new Error();
       data = await sessionFiles().readFile(path);
     } catch {
       return this.out(`${local}: File not found`);
@@ -458,9 +493,16 @@ class Session {
     const dir = slash < 0 ? "" : pattern.slice(0, slash + 1);
     const re = globRegExp(pattern.slice(slash + 1));
     try {
-      const entries = await sessionFiles().list(this.local(dir === "" ? "." : dir));
+      const entries = await sessionFiles().list(
+        this.local(dir === "" ? "." : dir),
+      );
       return entries
-        .filter((e) => re.test(e.name) && !isDirectory(e.stat.mode) && (e.name[0] !== "." || pattern[slash + 1] === "."))
+        .filter(
+          (e) =>
+            re.test(e.name) &&
+            !isDirectory(e.stat.mode) &&
+            (e.name[0] !== "." || pattern[slash + 1] === "."),
+        )
         .map((e) => dir + e.name)
         .sort();
     } catch {
@@ -484,7 +526,11 @@ class Session {
 
   beep(): void {
     try {
-      const s = AudioStream.open({ rate: 48000, channels: 1, session: this.c.audio });
+      const s = AudioStream.open({
+        rate: 48000,
+        channels: 1,
+        session: this.c.audio,
+      });
       void s
         .write(sine(750, 150, 48000, 0.4))
         .then(() => s.drain())
@@ -511,14 +557,16 @@ function concat(chunks: Uint8Array[]): Uint8Array {
 function fromNetAscii(b: Uint8Array): Uint8Array {
   const out = new Uint8Array(b.length);
   let n = 0;
-  for (let i = 0; i < b.length; i++) if (!(b[i] === 13 && b[i + 1] === 10)) out[n++] = b[i];
+  for (let i = 0; i < b.length; i++)
+    if (!(b[i] === 13 && b[i + 1] === 10)) out[n++] = b[i];
   return out.subarray(0, n);
 }
 
 /** ASCII mode, leaving: a newline is CR LF. */
 function toNetAscii(b: Uint8Array): Uint8Array {
   let lf = 0;
-  for (let i = 0; i < b.length; i++) if (b[i] === 10 && (i === 0 || b[i - 1] !== 13)) lf++;
+  for (let i = 0; i < b.length; i++)
+    if (b[i] === 10 && (i === 0 || b[i - 1] !== 13)) lf++;
   const out = new Uint8Array(b.length + lf);
   let n = 0;
   for (let i = 0; i < b.length; i++) {
@@ -539,7 +587,10 @@ function globRegExp(pattern: string): RegExp {
       if (end < 0) re += "\\[";
       else {
         const set = pattern.slice(i + 1, end);
-        re += `[${set[0] === "!" ? "^" + set.slice(1) : set}]`.replace(/\\/g, "\\\\");
+        re += `[${set[0] === "!" ? "^" + set.slice(1) : set}]`.replace(
+          /\\/g,
+          "\\\\",
+        );
         i = end;
       }
     } else re += ch.replace(/[.+^${}()|\\\]]/g, "\\$&");
@@ -556,7 +607,9 @@ function words(line: string): string[] {
     out.push("!");
     k++;
   }
-  let cur = "", inWord = false, quoted = false;
+  let cur = "",
+    inWord = false,
+    quoted = false;
   for (; k < line.length; k++) {
     const ch = line[k];
     if (ch === '"') {
@@ -575,10 +628,20 @@ function words(line: string): string[] {
   return out;
 }
 
-type Cmd = { name: string; help: string; connected: boolean; run: (s: Session, a: string[]) => Promise<void> | void };
+type Cmd = {
+  name: string;
+  help: string;
+  connected: boolean;
+  run: (s: Session, a: string[]) => Promise<void> | void;
+};
 
 /** Argument `n`, asked for ("Remote file ") if it wasn't given. False if it still isn't there. */
-async function need(s: Session, a: string[], n: number, prompt: string): Promise<boolean> {
+async function need(
+  s: Session,
+  a: string[],
+  n: number,
+  prompt: string,
+): Promise<boolean> {
   if (a.length > n) return true;
   const line = await s.ask(prompt);
   if (line === null) return false;
@@ -587,7 +650,12 @@ async function need(s: Session, a: string[], n: number, prompt: string): Promise
 }
 
 /** The second name of get and put: asked for when neither was given, and the first's if it's left empty. */
-async function second(s: Session, a: string[], first: string, then: string): Promise<boolean> {
+async function second(
+  s: Session,
+  a: string[],
+  first: string,
+  then: string,
+): Promise<boolean> {
   if (a.length >= 2) {
     if (a.length === 2) a.push(a[1]);
     return true;
@@ -599,19 +667,32 @@ async function second(s: Session, a: string[], first: string, then: string): Pro
   return true;
 }
 
-const toggle = (what: string, on: boolean): string => `${what} ${on ? "On" : "Off"} .`;
+const toggle = (what: string, on: boolean): string =>
+  `${what} ${on ? "On" : "Off"} .`;
 const onOff = (on: boolean): string => (on ? "On " : "Off ");
 
-async function dirCommand(s: Session, a: string[], cmd: "LIST" | "NLST"): Promise<void> {
+async function dirCommand(
+  s: Session,
+  a: string[],
+  cmd: "LIST" | "NLST",
+): Promise<void> {
   const to = a[2] ?? null;
   if (to !== null && to !== "-" && s.prompting) {
     const ok = await s.ask(`output to local-file: ${to}? `);
     if (ok === null || ok.trim().toLowerCase().startsWith("n")) return;
   }
-  await s.listing(a[1] === undefined ? cmd : `${cmd} ${a[1]}`, to === "-" ? null : to);
+  await s.listing(
+    a[1] === undefined ? cmd : `${cmd} ${a[1]}`,
+    to === "-" ? null : to,
+  );
 }
 
-async function multiDir(s: Session, a: string[], cmd: "LIST" | "NLST", name: string): Promise<void> {
+async function multiDir(
+  s: Session,
+  a: string[],
+  cmd: "LIST" | "NLST",
+  name: string,
+): Promise<void> {
   if (!(await need(s, a, 1, "Remote files "))) return;
   if (a.length < 3 && !(await need(s, a, 2, "Local file "))) return;
   const to = a[a.length - 1];
@@ -633,7 +714,10 @@ async function multiDir(s: Session, a: string[], cmd: "LIST" | "NLST", name: str
   }
   if (to !== "-") {
     try {
-      await sessionFiles().writeFile(s.local(to), all.map((l) => `${l}\n`).join(""));
+      await sessionFiles().writeFile(
+        s.local(to),
+        all.map((l) => `${l}\n`).join(""),
+      );
     } catch (e) {
       s.cantOpen(to, reason(e));
     }
@@ -641,157 +725,389 @@ async function multiDir(s: Session, a: string[], cmd: "LIST" | "NLST", name: str
 }
 
 async function getCommand(s: Session, a: string[]): Promise<void> {
-  if (await second(s, a, "Remote file ", "Local file ")) await s.get(a[1], a[2]);
+  if (await second(s, a, "Remote file ", "Local file "))
+    await s.get(a[1], a[2]);
 }
 
 const CMDS: Cmd[] = [
-  { name: "!", help: "escape to the shell", connected: false, run: async (s, a) => {
-    if (a.length > 1) await s.shell(a.slice(1).join(" "));
-  } },
-  { name: "?", help: "print local help information", connected: false, run: (s, a) => help(s, a) },
-  { name: "append", help: "append to a file", connected: true, run: async (s, a) => {
-    if (await second(s, a, "Local file ", "Remote file ")) await s.put(a[1], a[2], "APPE");
-  } },
-  { name: "ascii", help: "set ascii transfer type", connected: true, run: async (s) => {
-    const r = await s.command("TYPE A");
-    if (r.code === 200) s.binary = false;
-  } },
-  { name: "bell", help: "beep when command completed", connected: false, run: (s) => s.out(toggle("Bell mode", (s.bell = !s.bell))) },
-  { name: "binary", help: "set binary transfer type", connected: true, run: async (s) => {
-    const r = await s.command("TYPE I");
-    if (r.code === 200) s.binary = true;
-  } },
-  { name: "bye", help: "terminate ftp session and exit", connected: false, run: (s) => quit(s) },
-  { name: "cd", help: "change remote working directory", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Remote directory "))) return;
-    await s.command(`CWD ${a[1]}`);
-  } },
-  { name: "close", help: "terminate ftp session", connected: true, run: (s) => disconnect(s) },
-  { name: "delete", help: "delete remote file", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Remote file "))) return;
-    await s.command(`DELE ${a[1]}`);
-  } },
-  { name: "debug", help: "toggle debugging mode", connected: false, run: (s) => s.out(toggle("Debugging", (s.debug = !s.debug))) },
-  { name: "dir", help: "list contents of remote directory", connected: true, run: (s, a) => dirCommand(s, a, "LIST") },
-  { name: "disconnect", help: "terminate ftp session", connected: true, run: (s) => disconnect(s) },
-  { name: "get", help: "receive file", connected: true, run: (s, a) => getCommand(s, a) },
-  { name: "glob", help: "toggle metacharacter expansion of local file names", connected: false, run: (s) => s.out(toggle("Globbing", (s.glob = !s.glob))) },
-  { name: "hash", help: "toggle printing `#' for each buffer transferred", connected: false, run: (s) => {
-    s.hash = !s.hash;
-    s.out(s.hash ? `Hash mark printing On  ftp: (${HASH} bytes/hash mark) .` : "Hash mark printing Off .");
-  } },
-  { name: "help", help: "print local help information", connected: false, run: (s, a) => help(s, a) },
-  { name: "lcd", help: "change local working directory", connected: false, run: async (s, a) => {
-    if (a[1] !== undefined) {
-      const to = s.local(a[1]);
-      const ok = await sessionFiles()
-        .stat(to)
-        .then((st) => isDirectory(st.mode))
-        .catch(() => false);
-      if (!ok || !(await sessionFiles().access(to, 1))) return s.out(`${a[1]}: File not found`);
-      s.cwd = to;
-    }
-    s.out(`Local directory now ${s.cwd}.`);
-  } },
-  { name: "literal", help: "send arbitrary ftp command", connected: true, run: (s, a) => quote(s, a) },
-  { name: "ls", help: "nlist contents of remote directory", connected: true, run: (s, a) => dirCommand(s, a, "NLST") },
-  { name: "mdelete", help: "delete multiple files", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Remote files "))) return;
-    for (const pattern of a.slice(1)) {
-      for (const name of await s.remoteGlob(pattern)) {
-        const yes = await s.confirm("mdelete", name);
-        if (yes === null) return;
-        if (yes) await s.command(`DELE ${name}`);
+  {
+    name: "!",
+    help: "escape to the shell",
+    connected: false,
+    run: async (s, a) => {
+      if (a.length > 1) await s.shell(a.slice(1).join(" "));
+    },
+  },
+  {
+    name: "?",
+    help: "print local help information",
+    connected: false,
+    run: (s, a) => help(s, a),
+  },
+  {
+    name: "append",
+    help: "append to a file",
+    connected: true,
+    run: async (s, a) => {
+      if (await second(s, a, "Local file ", "Remote file "))
+        await s.put(a[1], a[2], "APPE");
+    },
+  },
+  {
+    name: "ascii",
+    help: "set ascii transfer type",
+    connected: true,
+    run: async (s) => {
+      const r = await s.command("TYPE A");
+      if (r.code === 200) s.binary = false;
+    },
+  },
+  {
+    name: "bell",
+    help: "beep when command completed",
+    connected: false,
+    run: (s) => s.out(toggle("Bell mode", (s.bell = !s.bell))),
+  },
+  {
+    name: "binary",
+    help: "set binary transfer type",
+    connected: true,
+    run: async (s) => {
+      const r = await s.command("TYPE I");
+      if (r.code === 200) s.binary = true;
+    },
+  },
+  {
+    name: "bye",
+    help: "terminate ftp session and exit",
+    connected: false,
+    run: (s) => quit(s),
+  },
+  {
+    name: "cd",
+    help: "change remote working directory",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Remote directory "))) return;
+      await s.command(`CWD ${a[1]}`);
+    },
+  },
+  {
+    name: "close",
+    help: "terminate ftp session",
+    connected: true,
+    run: (s) => disconnect(s),
+  },
+  {
+    name: "delete",
+    help: "delete remote file",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Remote file "))) return;
+      await s.command(`DELE ${a[1]}`);
+    },
+  },
+  {
+    name: "debug",
+    help: "toggle debugging mode",
+    connected: false,
+    run: (s) => s.out(toggle("Debugging", (s.debug = !s.debug))),
+  },
+  {
+    name: "dir",
+    help: "list contents of remote directory",
+    connected: true,
+    run: (s, a) => dirCommand(s, a, "LIST"),
+  },
+  {
+    name: "disconnect",
+    help: "terminate ftp session",
+    connected: true,
+    run: (s) => disconnect(s),
+  },
+  {
+    name: "get",
+    help: "receive file",
+    connected: true,
+    run: (s, a) => getCommand(s, a),
+  },
+  {
+    name: "glob",
+    help: "toggle metacharacter expansion of local file names",
+    connected: false,
+    run: (s) => s.out(toggle("Globbing", (s.glob = !s.glob))),
+  },
+  {
+    name: "hash",
+    help: "toggle printing `#' for each buffer transferred",
+    connected: false,
+    run: (s) => {
+      s.hash = !s.hash;
+      s.out(
+        s.hash
+          ? `Hash mark printing On  ftp: (${HASH} bytes/hash mark) .`
+          : "Hash mark printing Off .",
+      );
+    },
+  },
+  {
+    name: "help",
+    help: "print local help information",
+    connected: false,
+    run: (s, a) => help(s, a),
+  },
+  {
+    name: "lcd",
+    help: "change local working directory",
+    connected: false,
+    run: async (s, a) => {
+      if (a[1] !== undefined) {
+        const to = s.local(a[1]);
+        const ok = await sessionFiles()
+          .stat(to)
+          .then((st) => isDirectory(st.mode))
+          .catch(() => false);
+        if (!ok || !(await sessionFiles().access(to, 1)))
+          return s.out(`${a[1]}: File not found`);
+        s.cwd = to;
       }
-    }
-  } },
-  { name: "mdir", help: "list contents of multiple remote directories", connected: true, run: (s, a) => multiDir(s, a, "LIST", "mdir") },
-  { name: "mget", help: "get multiple files", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Remote files "))) return;
-    for (const pattern of a.slice(1)) {
-      for (const name of await s.remoteGlob(pattern)) {
-        const yes = await s.confirm("mget", name);
-        if (yes === null) return;
-        if (yes) await s.get(name, name);
+      s.out(`Local directory now ${s.cwd}.`);
+    },
+  },
+  {
+    name: "literal",
+    help: "send arbitrary ftp command",
+    connected: true,
+    run: (s, a) => quote(s, a),
+  },
+  {
+    name: "ls",
+    help: "nlist contents of remote directory",
+    connected: true,
+    run: (s, a) => dirCommand(s, a, "NLST"),
+  },
+  {
+    name: "mdelete",
+    help: "delete multiple files",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Remote files "))) return;
+      for (const pattern of a.slice(1)) {
+        for (const name of await s.remoteGlob(pattern)) {
+          const yes = await s.confirm("mdelete", name);
+          if (yes === null) return;
+          if (yes) await s.command(`DELE ${name}`);
+        }
       }
-    }
-  } },
-  { name: "mkdir", help: "make directory on the remote machine", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Directory name "))) return;
-    await s.command(`MKD ${a[1]}`);
-  } },
-  { name: "mls", help: "nlist contents of multiple remote directories", connected: true, run: (s, a) => multiDir(s, a, "NLST", "mls") },
-  { name: "mput", help: "send multiple files", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Local files "))) return;
-    for (const pattern of a.slice(1)) {
-      const names = await s.localGlob(pattern);
-      if (names.length === 0) s.out(`${pattern}: File not found`);
-      for (const name of names) {
-        const yes = await s.confirm("mput", name);
-        if (yes === null) return;
-        if (yes) await s.put(name, name);
+    },
+  },
+  {
+    name: "mdir",
+    help: "list contents of multiple remote directories",
+    connected: true,
+    run: (s, a) => multiDir(s, a, "LIST", "mdir"),
+  },
+  {
+    name: "mget",
+    help: "get multiple files",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Remote files "))) return;
+      for (const pattern of a.slice(1)) {
+        for (const name of await s.remoteGlob(pattern)) {
+          const yes = await s.confirm("mget", name);
+          if (yes === null) return;
+          if (yes) await s.get(name, name);
+        }
       }
-    }
-  } },
-  { name: "open", help: "connect to remote ftp", connected: false, run: async (s, a) => {
-    if (s.ctl !== null) return s.out(`Already connected to ${s.host}, use disconnect first.`);
-    if (!(await need(s, a, 1, "To "))) return;
-    let port = 21;
-    if (a[2] !== undefined) {
-      port = Number(a[2]);
-      if (!Number.isInteger(port) || port <= 0 || port > 65535) return s.out(`${a[2]}: bad port number-- ${a[2]}`);
-    }
-    await s.open(a[1], port);
-  } },
-  { name: "prompt", help: "force interactive prompting on multiple commands", connected: false, run: (s) => s.out(toggle("Interactive mode", (s.prompting = !s.prompting))) },
-  { name: "put", help: "send one file", connected: true, run: (s, a) => putCommand(s, a) },
-  { name: "pwd", help: "print working directory on remote machine", connected: true, run: async (s) => void (await s.command("PWD")) },
-  { name: "quit", help: "terminate ftp session and exit", connected: false, run: (s) => quit(s) },
-  { name: "quote", help: "send arbitrary ftp command", connected: true, run: (s, a) => quote(s, a) },
-  { name: "recv", help: "receive file", connected: true, run: (s, a) => getCommand(s, a) },
-  { name: "remotehelp", help: "get help from remote server", connected: true, run: async (s, a) => {
-    const verbose = s.verbose;
-    s.verbose = true;
-    try {
-      await s.command(a[1] === undefined ? "HELP" : `HELP ${a[1]}`);
-    } finally {
-      s.verbose = verbose;
-    }
-  } },
-  { name: "rename", help: "rename file", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "From name "))) return;
-    if (!(await need(s, a, 2, "To name "))) return;
-    const r = await s.command(`RNFR ${a[1]}`);
-    if (r.code === 350) await s.command(`RNTO ${a[2]}`);
-  } },
-  { name: "rmdir", help: "remove directory on the remote machine", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Directory name "))) return;
-    await s.command(`RMD ${a[1]}`);
-  } },
-  { name: "send", help: "send one file", connected: true, run: (s, a) => putCommand(s, a) },
-  { name: "status", help: "show current status", connected: false, run: (s) => {
-    s.out(s.ctl !== null ? `Connected to ${s.host}.` : "Not connected.");
-    s.out(`Type: ${s.binary ? "binary" : "ascii"}; Verbose: ${onOff(s.verbose)}; Bell: ${onOff(s.bell)}; Prompting: ${onOff(s.prompting)}; Globbing: ${onOff(s.glob)}`);
-    s.out(`Debugging: ${onOff(s.debug)}; Hash mark printing: ${onOff(s.hash)}.`);
-  } },
-  { name: "trace", help: "toggle packet tracing", connected: false, run: (s) => s.out(toggle("Packet tracing", (s.trace = !s.trace))) },
-  { name: "type", help: "set file transfer type", connected: false, run: async (s, a) => {
-    if (a[1] === undefined) return s.out(`Using ${s.binary ? "binary" : "ascii"} mode to transfer files.`);
-    const binary = a[1] === "binary" || a[1] === "image" ? true : a[1] === "ascii" ? false : null;
-    if (binary === null) return s.out(`${a[1]}: unknown mode.`);
-    if (s.ctl === null) return s.out("Not connected.");
-    const r = await s.command(binary ? "TYPE I" : "TYPE A");
-    if (r.code === 200) s.binary = binary;
-  } },
-  { name: "user", help: "send new user information", connected: true, run: async (s, a) => {
-    if (!(await need(s, a, 1, "Username "))) return;
-    await s.login(a[1], a[2] ?? null, a[3] ?? null);
-  } },
-  { name: "verbose", help: "toggle verbose mode", connected: false, run: (s) => s.out(toggle("Verbose mode", (s.verbose = !s.verbose))) },
+    },
+  },
+  {
+    name: "mkdir",
+    help: "make directory on the remote machine",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Directory name "))) return;
+      await s.command(`MKD ${a[1]}`);
+    },
+  },
+  {
+    name: "mls",
+    help: "nlist contents of multiple remote directories",
+    connected: true,
+    run: (s, a) => multiDir(s, a, "NLST", "mls"),
+  },
+  {
+    name: "mput",
+    help: "send multiple files",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Local files "))) return;
+      for (const pattern of a.slice(1)) {
+        const names = await s.localGlob(pattern);
+        if (names.length === 0) s.out(`${pattern}: File not found`);
+        for (const name of names) {
+          const yes = await s.confirm("mput", name);
+          if (yes === null) return;
+          if (yes) await s.put(name, name);
+        }
+      }
+    },
+  },
+  {
+    name: "open",
+    help: "connect to remote ftp",
+    connected: false,
+    run: async (s, a) => {
+      if (s.ctl !== null)
+        return s.out(`Already connected to ${s.host}, use disconnect first.`);
+      if (!(await need(s, a, 1, "To "))) return;
+      let port = 21;
+      if (a[2] !== undefined) {
+        port = Number(a[2]);
+        if (!Number.isInteger(port) || port <= 0 || port > 65535)
+          return s.out(`${a[2]}: bad port number-- ${a[2]}`);
+      }
+      await s.open(a[1], port);
+    },
+  },
+  {
+    name: "prompt",
+    help: "force interactive prompting on multiple commands",
+    connected: false,
+    run: (s) => s.out(toggle("Interactive mode", (s.prompting = !s.prompting))),
+  },
+  {
+    name: "put",
+    help: "send one file",
+    connected: true,
+    run: (s, a) => putCommand(s, a),
+  },
+  {
+    name: "pwd",
+    help: "print working directory on remote machine",
+    connected: true,
+    run: async (s) => void (await s.command("PWD")),
+  },
+  {
+    name: "quit",
+    help: "terminate ftp session and exit",
+    connected: false,
+    run: (s) => quit(s),
+  },
+  {
+    name: "quote",
+    help: "send arbitrary ftp command",
+    connected: true,
+    run: (s, a) => quote(s, a),
+  },
+  {
+    name: "recv",
+    help: "receive file",
+    connected: true,
+    run: (s, a) => getCommand(s, a),
+  },
+  {
+    name: "remotehelp",
+    help: "get help from remote server",
+    connected: true,
+    run: async (s, a) => {
+      const verbose = s.verbose;
+      s.verbose = true;
+      try {
+        await s.command(a[1] === undefined ? "HELP" : `HELP ${a[1]}`);
+      } finally {
+        s.verbose = verbose;
+      }
+    },
+  },
+  {
+    name: "rename",
+    help: "rename file",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "From name "))) return;
+      if (!(await need(s, a, 2, "To name "))) return;
+      const r = await s.command(`RNFR ${a[1]}`);
+      if (r.code === 350) await s.command(`RNTO ${a[2]}`);
+    },
+  },
+  {
+    name: "rmdir",
+    help: "remove directory on the remote machine",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Directory name "))) return;
+      await s.command(`RMD ${a[1]}`);
+    },
+  },
+  {
+    name: "send",
+    help: "send one file",
+    connected: true,
+    run: (s, a) => putCommand(s, a),
+  },
+  {
+    name: "status",
+    help: "show current status",
+    connected: false,
+    run: (s) => {
+      s.out(s.ctl !== null ? `Connected to ${s.host}.` : "Not connected.");
+      s.out(
+        `Type: ${s.binary ? "binary" : "ascii"}; Verbose: ${onOff(s.verbose)}; Bell: ${onOff(s.bell)}; Prompting: ${onOff(s.prompting)}; Globbing: ${onOff(s.glob)}`,
+      );
+      s.out(
+        `Debugging: ${onOff(s.debug)}; Hash mark printing: ${onOff(s.hash)}.`,
+      );
+    },
+  },
+  {
+    name: "trace",
+    help: "toggle packet tracing",
+    connected: false,
+    run: (s) => s.out(toggle("Packet tracing", (s.trace = !s.trace))),
+  },
+  {
+    name: "type",
+    help: "set file transfer type",
+    connected: false,
+    run: async (s, a) => {
+      if (a[1] === undefined)
+        return s.out(
+          `Using ${s.binary ? "binary" : "ascii"} mode to transfer files.`,
+        );
+      const binary =
+        a[1] === "binary" || a[1] === "image"
+          ? true
+          : a[1] === "ascii"
+            ? false
+            : null;
+      if (binary === null) return s.out(`${a[1]}: unknown mode.`);
+      if (s.ctl === null) return s.out("Not connected.");
+      const r = await s.command(binary ? "TYPE I" : "TYPE A");
+      if (r.code === 200) s.binary = binary;
+    },
+  },
+  {
+    name: "user",
+    help: "send new user information",
+    connected: true,
+    run: async (s, a) => {
+      if (!(await need(s, a, 1, "Username "))) return;
+      await s.login(a[1], a[2] ?? null, a[3] ?? null);
+    },
+  },
+  {
+    name: "verbose",
+    help: "toggle verbose mode",
+    connected: false,
+    run: (s) => s.out(toggle("Verbose mode", (s.verbose = !s.verbose))),
+  },
 ];
 
 async function putCommand(s: Session, a: string[]): Promise<void> {
-  if (await second(s, a, "Local file ", "Remote file ")) await s.put(a[1], a[2]);
+  if (await second(s, a, "Local file ", "Remote file "))
+    await s.put(a[1], a[2]);
 }
 
 async function quote(s: Session, a: string[]): Promise<void> {
@@ -861,7 +1177,11 @@ async function one(s: Session, line: string): Promise<void> {
 }
 
 /** ftp [-v] [-d] [-i] [-n] [-g] [-s:filename] [host]: `shell` runs what ! is given. */
-export async function ftpCommand(args: string[], c: Ctx, shell: (line: string) => Promise<void>): Promise<void> {
+export async function ftpCommand(
+  args: string[],
+  c: Ctx,
+  shell: (line: string) => Promise<void>,
+): Promise<void> {
   const s = new Session(c, shell);
   let host: string | null = null;
   let scriptFile: string | null = null;
@@ -873,7 +1193,8 @@ export async function ftpCommand(args: string[], c: Ctx, shell: (line: string) =
       else if (o === "i" && arg.length === 2) s.prompting = false;
       else if (o === "d" && arg.length === 2) s.debug = true;
       else if (o === "g" && arg.length === 2) s.glob = false;
-      else if (o === "s" && arg[2] === ":" && arg.length > 3) scriptFile = arg.slice(3);
+      else if (o === "s" && arg[2] === ":" && arg.length > 3)
+        scriptFile = arg.slice(3);
       else {
         for (const l of USAGE) s.out(l);
         return;
@@ -923,4 +1244,3 @@ export async function ftpCommand(args: string[], c: Ctx, shell: (line: string) =
     s.drop();
   }
 }
-

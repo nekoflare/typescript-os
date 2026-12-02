@@ -19,7 +19,7 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 /** Vanilla Doom internal framebuffer width in pixels. */
 export const SCREENWIDTH = 320;
 
@@ -89,7 +89,11 @@ export function computeActualHeight(aspectRatioCorrect: boolean): number {
  * computeScaleMultiplier(800, 480, true);  // 2 (height-limited)
  * ```
  */
-export function computeScaleMultiplier(clientWidth: number, clientHeight: number, aspectRatioCorrect: boolean): number {
+export function computeScaleMultiplier(
+  clientWidth: number,
+  clientHeight: number,
+  aspectRatioCorrect: boolean,
+): number {
   const actualHeight = computeActualHeight(aspectRatioCorrect);
   const scaleX = Math.floor(clientWidth / SCREENWIDTH);
   const scaleY = Math.floor(clientHeight / actualHeight);
@@ -109,7 +113,10 @@ export function computeScaleMultiplier(clientWidth: number, clientHeight: number
  * computeClientDimensions(1, false); // { width: 320, height: 200 }
  * ```
  */
-export function computeClientDimensions(scaleMultiplier: number, aspectRatioCorrect: boolean): Readonly<{ width: number; height: number }> {
+export function computeClientDimensions(
+  scaleMultiplier: number,
+  aspectRatioCorrect: boolean,
+): Readonly<{ width: number; height: number }> {
   const actualHeight = computeActualHeight(aspectRatioCorrect);
   return freeze({
     width: SCREENWIDTH * scaleMultiplier,
@@ -143,7 +150,11 @@ export function computeClientDimensions(scaleMultiplier: number, aspectRatioCorr
  * // pillarbox: { x: 80, y: 0, width: 640, height: 480 }
  * ```
  */
-export function computePresentationRect(clientWidth: number, clientHeight: number, aspectRatioCorrect: boolean): PresentationRect {
+export function computePresentationRect(
+  clientWidth: number,
+  clientHeight: number,
+  aspectRatioCorrect: boolean,
+): PresentationRect {
   if (clientWidth <= 0 || clientHeight <= 0) {
     return freeze({ x: 0, y: 0, width: 0, height: 0 });
   }

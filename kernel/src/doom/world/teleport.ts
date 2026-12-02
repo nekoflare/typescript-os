@@ -17,19 +17,31 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT } from '@/doom/core/fixed';
-import type { DoomRandom } from '@/doom/core/rng';
-import { ANGLETOFINESHIFT, finecosine, finesine, FINEMASK } from '@/doom/core/trig';
-import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
-import type { MapData } from '@/doom/map/mapSetup';
-import { MAXRADIUS } from '@/doom/map/mapSetup';
-import { sectorIndexAt } from '@/doom/map/subsectorQuery';
-import { blockThingsIterator } from './checkPosition';
-import type { BlockThingsGrid } from './checkPosition';
-import type { Mobj } from './mobj';
-import { MF_MISSILE, MF_SHOOTABLE, MobjType, ONFLOORZ, mobjThinker, spawnMobj } from './mobj';
-import type { ThinkerList, ThinkerNode } from './thinkers';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT } from "@/doom/core/fixed";
+import type { DoomRandom } from "@/doom/core/rng";
+import {
+  ANGLETOFINESHIFT,
+  finecosine,
+  finesine,
+  FINEMASK,
+} from "@/doom/core/trig";
+import { MAPBLOCKSHIFT } from "@/doom/map/blockmap";
+import type { MapData } from "@/doom/map/mapSetup";
+import { MAXRADIUS } from "@/doom/map/mapSetup";
+import { sectorIndexAt } from "@/doom/map/subsectorQuery";
+import { blockThingsIterator } from "./checkPosition";
+import type { BlockThingsGrid } from "./checkPosition";
+import type { Mobj } from "./mobj";
+import {
+  MF_MISSILE,
+  MF_SHOOTABLE,
+  MobjType,
+  ONFLOORZ,
+  mobjThinker,
+  spawnMobj,
+} from "./mobj";
+import type { ThinkerList, ThinkerNode } from "./thinkers";
 
 /** Teleport fog offset distance (20 map units in fixed-point). */
 export const TELEFOG_DELTA: Fixed = (20 * FRACUNIT) | 0;
@@ -43,7 +55,12 @@ export const TELEPORT_REACTIONTIME = 18;
 // ── Callbacks ────────────────────────────────────────────────────────
 
 /** Callback matching P_DamageMobj signature for telefrag. */
-export type DamageMobjFunction = (target: Mobj, inflictor: Mobj | null, source: Mobj | null, damage: number) => void;
+export type DamageMobjFunction = (
+  target: Mobj,
+  inflictor: Mobj | null,
+  source: Mobj | null,
+  damage: number,
+) => void;
 
 /** Callback for S_StartSound. */
 export type StartSoundFunction = (origin: Mobj, soundId: number) => void;
@@ -90,7 +107,13 @@ export interface TeleportCallbacks {
  * @param callbacks - Optional damage callback and boss-map flag.
  * @returns true to continue iterating, false to abort (stomp blocked).
  */
-export function pitStompThing(other: Mobj, thing: Mobj, destX: Fixed, destY: Fixed, callbacks: TeleportCallbacks = {}): boolean {
+export function pitStompThing(
+  other: Mobj,
+  thing: Mobj,
+  destX: Fixed,
+  destY: Fixed,
+  callbacks: TeleportCallbacks = {},
+): boolean {
   if ((other.flags & MF_SHOOTABLE) === 0) {
     return true;
   }
@@ -98,7 +121,10 @@ export function pitStompThing(other: Mobj, thing: Mobj, destX: Fixed, destY: Fix
   const blockdist = (other.radius + thing.radius) | 0;
   const deltaX = other.x - destX;
   const deltaY = other.y - destY;
-  if ((deltaX < 0 ? -deltaX : deltaX) >= blockdist || (deltaY < 0 ? -deltaY : deltaY) >= blockdist) {
+  if (
+    (deltaX < 0 ? -deltaX : deltaX) >= blockdist ||
+    (deltaY < 0 ? -deltaY : deltaY) >= blockdist
+  ) {
     return true;
   }
 
@@ -145,8 +171,20 @@ export function pitStompThing(other: Mobj, thing: Mobj, destX: Fixed, destY: Fix
  * const ok = teleportMove(thing, destX, destY, mapData, blocklinks);
  * ```
  */
-export function teleportMove(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData, blocklinks: BlockThingsGrid, callbacks: TeleportCallbacks = {}): boolean {
-  const sectorIndex = sectorIndexAt(x, y, mapData.nodes, mapData.subsectorSectors);
+export function teleportMove(
+  thing: Mobj,
+  x: Fixed,
+  y: Fixed,
+  mapData: MapData,
+  blocklinks: BlockThingsGrid,
+  callbacks: TeleportCallbacks = {},
+): boolean {
+  const sectorIndex = sectorIndexAt(
+    x,
+    y,
+    mapData.nodes,
+    mapData.subsectorSectors,
+  );
   const sector = mapData.sectors[sectorIndex]!;
   const tmfloorz = sector.floorheight;
   const tmceilingz = sector.ceilingheight;
@@ -165,7 +203,11 @@ export function teleportMove(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData, 
 
   for (let bx = xl; bx <= xh; bx++) {
     for (let by = yl; by <= yh; by++) {
-      if (!blockThingsIterator(bx, by, blockmap, blocklinks, (other) => pitStompThing(other, thing, x, y, callbacks))) {
+      if (
+        !blockThingsIterator(bx, by, blockmap, blocklinks, (other) =>
+          pitStompThing(other, thing, x, y, callbacks),
+        )
+      ) {
         return false;
       }
     }
@@ -219,7 +261,16 @@ export function teleportMove(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData, 
  * const ok = evTeleport(lineTag, 0, thing, mapData, blocklinks, thinkerList, rng);
  * ```
  */
-export function evTeleport(lineTag: number, side: number, thing: Mobj, mapData: MapData, blocklinks: BlockThingsGrid, thinkerList: ThinkerList, rng: DoomRandom, callbacks: TeleportCallbacks = {}): boolean {
+export function evTeleport(
+  lineTag: number,
+  side: number,
+  thing: Mobj,
+  mapData: MapData,
+  blocklinks: BlockThingsGrid,
+  thinkerList: ThinkerList,
+  rng: DoomRandom,
+  callbacks: TeleportCallbacks = {},
+): boolean {
   if ((thing.flags & MF_MISSILE) !== 0) {
     return false;
   }
@@ -251,7 +302,12 @@ export function evTeleport(lineTag: number, side: number, thing: Mobj, mapData: 
         return;
       }
 
-      const destinationSector = sectorIndexAt(destination.x, destination.y, mapData.nodes, mapData.subsectorSectors);
+      const destinationSector = sectorIndexAt(
+        destination.x,
+        destination.y,
+        mapData.nodes,
+        mapData.subsectorSectors,
+      );
       if (destinationSector !== i) {
         return;
       }
@@ -260,7 +316,16 @@ export function evTeleport(lineTag: number, side: number, thing: Mobj, mapData: 
       const oldy = thing.y;
       const oldz = thing.z;
 
-      if (!teleportMove(thing, destination.x, destination.y, mapData, blocklinks, callbacks)) {
+      if (
+        !teleportMove(
+          thing,
+          destination.x,
+          destination.y,
+          mapData,
+          blocklinks,
+          callbacks,
+        )
+      ) {
         return;
       }
 

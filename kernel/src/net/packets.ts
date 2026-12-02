@@ -240,7 +240,10 @@ const dhcpOptionList: Type<DhcpOptions> = {
   },
   encode(stream: EncodeStream, opts: DhcpOptions): void {
     for (const [code, value] of opts) {
-      if (value.length > 255) throw new RangeError(`DHCP option ${code} is ${value.length} bytes (255 at most)`);
+      if (value.length > 255)
+        throw new RangeError(
+          `DHCP option ${code} is ${value.length} bytes (255 at most)`,
+        );
       stream.writeUInt8(code);
       stream.writeUInt8(value.length);
       stream.writeBuffer(value);
@@ -298,8 +301,16 @@ export function checksum(...parts: Uint8Array[]): number {
 }
 
 /** The UDP or TCP checksum of `segment` (its checksum field 0 to compute it, as it came to check it: 0 if right). */
-export function pseudoChecksum(src: number, dst: number, protocol: number, segment: Uint8Array): number {
-  return checksum(ipPseudo.toBuffer({ src, dst, zero: 0, protocol, length: segment.length }), segment);
+export function pseudoChecksum(
+  src: number,
+  dst: number,
+  protocol: number,
+  segment: Uint8Array,
+): number {
+  return checksum(
+    ipPseudo.toBuffer({ src, dst, zero: 0, protocol, length: segment.length }),
+    segment,
+  );
 }
 
 /** `buf` decoded as a whole by `type`: a Struct whose last field takes the rest (its `_length` is the buffer's). */

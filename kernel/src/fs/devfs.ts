@@ -44,7 +44,8 @@ export class DiskFile extends BlockFile {
         blocks: under.blocks,
         readOnly: under.readOnly ?? false,
         read: (block, count) => under.read(block, count),
-        write: (block, data) => devfs.write(disk, () => under.write(block, data)),
+        write: (block, data) =>
+          devfs.write(disk, () => under.write(block, data)),
         flush: () => under.flush(),
       },
       S_IFBLK | 0o600,
@@ -88,7 +89,10 @@ export class DiskFile extends BlockFile {
   /** Whether some of it is the same as of another. */
   overlaps(other: DiskInfo): boolean {
     const { name, disk } = this.disk;
-    return disk === other.disk && (name === other.name || name === disk || other.name === disk);
+    return (
+      disk === other.disk &&
+      (name === other.name || name === disk || other.name === disk)
+    );
   }
   /** Nobody may be writing it, and what was written is there first. */
   private settled(): void {
@@ -102,7 +106,9 @@ export class DiskFile extends BlockFile {
     if (this.device.readOnly) fail("EROFS");
     for (const o of this.devfs.others(this)) o.settled();
     for (const m of mounts) {
-      const on = m.source.startsWith(PLACE) ? this.devfs.find(m.source.slice(PLACE.length)) : undefined;
+      const on = m.source.startsWith(PLACE)
+        ? this.devfs.find(m.source.slice(PLACE.length))
+        : undefined;
       if (on !== undefined && this.overlaps(on.disk)) fail("EBUSY");
     }
     this.writing = true;
@@ -115,12 +121,14 @@ export class DiskFile extends BlockFile {
   override released(): void {
     super.released();
     // (As nobody has it open any more, what was written goes there.)
-    if (this.holds === 0 && this.writing && !this.gone) void this.writeBack().catch(() => {});
+    if (this.holds === 0 && this.writing && !this.gone)
+      void this.writeBack().catch(() => {});
   }
   protected override async after(): Promise<void> {
     if (this.holds > 0 || !this.writing) return;
     // (What was written meanwhile is to be there, too.)
-    if (this.fs.changedFiles.has(this)) return this.afterWrites(() => void this.writeBack().catch(() => {}));
+    if (this.fs.changedFiles.has(this))
+      return this.afterWrites(() => void this.writeBack().catch(() => {}));
     this.writing = false;
     this.devfs.onWritten(this.disk);
   }
@@ -145,15 +153,27 @@ export class DevFs extends Tmpfs {
     return this.disks.get(name);
   }
   others(of: DiskFile): DiskFile[] {
-    return [...this.disks.values()].filter((d) => d !== of && d.overlaps(of.disk));
+    return [...this.disks.values()].filter(
+      (d) => d !== of && d.overlaps(of.disk),
+    );
   }
   /** These are the disks there are. */
-  update(disks: readonly DiskInfo[], open: (name: string) => BlockDevice | null): void {
+  update(
+    disks: readonly DiskInfo[],
+    open: (name: string) => BlockDevice | null,
+  ): void {
     let changed = false;
     const now = new Map(disks.map((d) => [d.name, d]));
     for (const [name, node] of [...this.disks]) {
       const d = now.get(name);
-      if (d !== undefined && d.sectors === node.disk.sectors && d.sectorSize === node.disk.sectorSize && d.readOnly === node.disk.readOnly && node.nlink > 0) continue;
+      if (
+        d !== undefined &&
+        d.sectors === node.disk.sectors &&
+        d.sectorSize === node.disk.sectorSize &&
+        d.readOnly === node.disk.readOnly &&
+        node.nlink > 0
+      )
+        continue;
       this.disks.delete(name);
       if (this.root.find(name) === node) this.root.unlink(name, node);
       node.remove();
@@ -161,7 +181,8 @@ export class DevFs extends Tmpfs {
       changed = true;
     }
     for (const d of disks) {
-      if (this.disks.has(d.name) || this.root.find(d.name) !== undefined) continue;
+      if (this.disks.has(d.name) || this.root.find(d.name) !== undefined)
+        continue;
       const on = open(d.name);
       if (on === null) continue;
       const node = new DiskFile(this, d, on, diskNumber(d.name));
@@ -184,7 +205,12 @@ export class DevFs extends Tmpfs {
   }
   /** Something is written to a disk: what others have of that isn't what it was. */
   written(name: string, disk: string): void {
-    for (const d of this.disks.values()) if (d.disk.name !== this.writer?.name && d.overlaps({ ...d.disk, name, disk })) d.stale = true;
+    for (const d of this.disks.values())
+      if (
+        d.disk.name !== this.writer?.name &&
+        d.overlaps({ ...d.disk, name, disk })
+      )
+        d.stale = true;
   }
   protected override async flush(): Promise<void> {
     for (const d of this.disks.values()) {
@@ -198,4 +224,7 @@ export class DevFs extends Tmpfs {
   }
 }
 
-registerDriver({ name: "devfs", mount: (_device, _options, frames) => new DevFs(frames) });
+registerDriver({
+  name: "devfs",
+  mount: (_device, _options, frames) => new DevFs(frames),
+});

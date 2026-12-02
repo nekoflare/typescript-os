@@ -49,9 +49,15 @@
  * ```
  */
 
-import { MAXOPENINGS, MAXSEGS, MAXVISPLANES, SCREENHEIGHT, SCREENWIDTH } from './projection';
+import {
+  MAXOPENINGS,
+  MAXSEGS,
+  MAXVISPLANES,
+  SCREENHEIGHT,
+  SCREENWIDTH,
+} from "./projection";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 export { MAXOPENINGS, MAXSEGS, MAXVISPLANES };
 

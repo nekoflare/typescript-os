@@ -68,11 +68,11 @@
  * ```
  */
 
-import { SCREENHEIGHT, SCREENWIDTH } from './projection';
+import { SCREENHEIGHT, SCREENWIDTH } from "./projection";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
-import { readI16, readI32 } from '@/doom/jsos';
+import { readI16, readI32 } from "@/doom/jsos";
 
 /** Size in bytes of the fixed patch header (width, height, leftOffset, topOffset). */
 export const PATCH_HEADER_BYTES = 8;
@@ -158,38 +158,51 @@ export interface DecodedPatch {
  */
 export function decodePatch(buffer: Uint8Array): DecodedPatch {
   if (buffer.length < PATCH_HEADER_BYTES) {
-    throw new RangeError(`Patch buffer too small for header: ${buffer.length} bytes`);
+    throw new RangeError(
+      `Patch buffer too small for header: ${buffer.length} bytes`,
+    );
   }
-    const width = readI16(buffer, 0);
+  const width = readI16(buffer, 0);
   const height = readI16(buffer, 2);
   const leftOffset = readI16(buffer, 4);
   const topOffset = readI16(buffer, 6);
 
   const columnTableBytes = width * PATCH_COLUMN_OFFSET_BYTES;
   if (buffer.length < PATCH_HEADER_BYTES + columnTableBytes) {
-    throw new RangeError(`Patch buffer too small for ${width}-column offset table: ${buffer.length} bytes`);
+    throw new RangeError(
+      `Patch buffer too small for ${width}-column offset table: ${buffer.length} bytes`,
+    );
   }
 
   const columns: PatchColumn[] = new Array(width);
   for (let col = 0; col < width; col += 1) {
-    const columnOffset = readI32(buffer, PATCH_HEADER_BYTES + col * PATCH_COLUMN_OFFSET_BYTES);
+    const columnOffset = readI32(
+      buffer,
+      PATCH_HEADER_BYTES + col * PATCH_COLUMN_OFFSET_BYTES,
+    );
     const posts: PatchPost[] = [];
     let cursor = columnOffset;
     while (true) {
       if (cursor < 0 || cursor >= buffer.length) {
-        throw new RangeError(`Column ${col} post header at offset ${cursor} is out of range (buffer length ${buffer.length})`);
+        throw new RangeError(
+          `Column ${col} post header at offset ${cursor} is out of range (buffer length ${buffer.length})`,
+        );
       }
       const topDelta = buffer[cursor]!;
       if (topDelta === PATCH_COLUMN_END_MARKER) {
         break;
       }
       if (cursor + POST_HEADER_BYTES > buffer.length) {
-        throw new RangeError(`Column ${col} post at offset ${cursor} header extends past buffer end`);
+        throw new RangeError(
+          `Column ${col} post at offset ${cursor} header extends past buffer end`,
+        );
       }
       const length = buffer[cursor + 1]!;
       const pixelsStart = cursor + POST_HEADER_BYTES;
       if (pixelsStart + length > buffer.length) {
-        throw new RangeError(`Column ${col} post at offset ${cursor} pixel run extends past buffer end`);
+        throw new RangeError(
+          `Column ${col} post at offset ${cursor} pixel run extends past buffer end`,
+        );
       }
       const pixels = buffer.slice(pixelsStart, pixelsStart + length);
       posts.push(freeze({ topDelta, length, pixels }));
@@ -234,7 +247,14 @@ export function decodePatch(buffer: Uint8Array): DecodedPatch {
  * drawPatch(patch, 160, 100, framebuffer);
  * ```
  */
-export function drawPatch(patch: DecodedPatch, x: number, y: number, framebuffer: Uint8Array, screenWidth: number = SCREENWIDTH, screenHeight: number = SCREENHEIGHT): void {
+export function drawPatch(
+  patch: DecodedPatch,
+  x: number,
+  y: number,
+  framebuffer: Uint8Array,
+  screenWidth: number = SCREENWIDTH,
+  screenHeight: number = SCREENHEIGHT,
+): void {
   const originX = x - patch.header.leftOffset;
   const originY = y - patch.header.topOffset;
   const { columns } = patch;

@@ -20,12 +20,49 @@ import { FsError, fail } from "@/fs/errors";
 import { PAGE } from "@/fs/frames";
 import type { Frames } from "@/fs/frames";
 import {
-  Directory, FileSystem, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFLNK, S_IFMT, S_IFREG, S_IFSOCK, Special, Symlink, Wait, now, settle,
+  Directory,
+  FileSystem,
+  S_IFBLK,
+  S_IFCHR,
+  S_IFDIR,
+  S_IFIFO,
+  S_IFLNK,
+  S_IFMT,
+  S_IFREG,
+  S_IFSOCK,
+  Special,
+  Symlink,
+  Wait,
+  now,
+  settle,
 } from "@/fs/vnode";
 import type { Credentials, Entry as VEntry, New, Vnode } from "@/fs/vnode";
 import {
-  DIRECT, E, ERRORS, FAST_LINK, FLAG_INDEX, G, GROUP_BYTES, Inode, LINK_MAX, MODES, NAME_MAX, ROOT_INO, RO_LARGE, S, SUPER_AT, SUPER_BYTES, TYPES, VALID, entryLength,
-  identity, parseSuper, put16, put32, u16, u32,
+  DIRECT,
+  E,
+  ERRORS,
+  FAST_LINK,
+  FLAG_INDEX,
+  G,
+  GROUP_BYTES,
+  Inode,
+  LINK_MAX,
+  MODES,
+  NAME_MAX,
+  ROOT_INO,
+  RO_LARGE,
+  S,
+  SUPER_AT,
+  SUPER_BYTES,
+  TYPES,
+  VALID,
+  entryLength,
+  identity,
+  parseSuper,
+  put16,
+  put32,
+  u16,
+  u32,
 } from "./layout";
 import type { Geometry } from "./layout";
 
@@ -48,7 +85,12 @@ function all(steps: (() => void)[]): void {
 // ------------------------------------------------------------ mounting
 
 /** What's read before it can be had. */
-type Loaded = { g: Geometry; superblock: Uint8Array; groups: Uint8Array; root: Uint8Array };
+type Loaded = {
+  g: Geometry;
+  superblock: Uint8Array;
+  groups: Uint8Array;
+  root: Uint8Array;
+};
 type Loading = { ready: Promise<void>; done?: Loaded; failed?: unknown };
 const loading = new WeakMap<BlockDevice, Loading>();
 
@@ -67,20 +109,37 @@ async function load(dev: BlockDevice): Promise<Loaded> {
   const superblock = await read(SUPER_AT, SUPER_BYTES);
   const g = parseSuper(superblock, dev.blocks * ds);
   if (typeof g === "string") return invalid(g);
-  if (g.blockSize % ds !== 0) return invalid(`${g.blockSize}-byte blocks on a disk of ${ds}`);
-  const groups = await read((g.firstData + 1) * g.blockSize, Math.ceil((g.groups * GROUP_BYTES) / g.blockSize) * g.blockSize);
+  if (g.blockSize % ds !== 0)
+    return invalid(`${g.blockSize}-byte blocks on a disk of ${ds}`);
+  const groups = await read(
+    (g.firstData + 1) * g.blockSize,
+    Math.ceil((g.groups * GROUP_BYTES) / g.blockSize) * g.blockSize,
+  );
   for (let i = 0; i < g.groups; i++) {
     const at = i * GROUP_BYTES;
     const inodes = Math.ceil((g.inodesPerGroup * g.inodeSize) / g.blockSize);
-    for (const [block, count] of [[u32(groups, at + G.blockBitmap), 1], [u32(groups, at + G.inodeBitmap), 1], [u32(groups, at + G.inodeTable), inodes]])
-      if (block <= g.firstData || block + count > g.blocks) return invalid(`group ${i} isn't in it`);
+    for (const [block, count] of [
+      [u32(groups, at + G.blockBitmap), 1],
+      [u32(groups, at + G.inodeBitmap), 1],
+      [u32(groups, at + G.inodeTable), inodes],
+    ])
+      if (block <= g.firstData || block + count > g.blocks)
+        return invalid(`group ${i} isn't in it`);
   }
-  const root = await read(u32(groups, G.inodeTable) * g.blockSize + (ROOT_INO - 1) * g.inodeSize, g.inodeSize);
-  if ((new Inode(ROOT_INO, root).mode & S_IFMT) !== S_IFDIR) return invalid("its root isn't a directory");
+  const root = await read(
+    u32(groups, G.inodeTable) * g.blockSize + (ROOT_INO - 1) * g.inodeSize,
+    g.inodeSize,
+  );
+  if ((new Inode(ROOT_INO, root).mode & S_IFMT) !== S_IFDIR)
+    return invalid("its root isn't a directory");
   return { g, superblock, groups, root };
 }
 
-function mount(dev: BlockDevice | null, _options: Options, frames: Frames): Ext2Fs {
+function mount(
+  dev: BlockDevice | null,
+  _options: Options,
+  frames: Frames,
+): Ext2Fs {
   if (dev === null) fail("ENODEV");
   const l = loading.get(dev);
   if (l === undefined) {
@@ -147,17 +206,31 @@ export class Ext2Fs extends FileSystem {
     this.per = this.bs / 4;
     this.superblock = l.superblock;
     this.groups = l.groups;
-    this.cache = new BlockCache(device, this.bs, Math.max(1024, Math.floor((16 << 20) / this.bs)));
+    this.cache = new BlockCache(
+      device,
+      this.bs,
+      Math.max(1024, Math.floor((16 << 20) / this.bs)),
+    );
     this.free = u32(l.superblock, S.freeBlocks);
     this.freeInodes = u32(l.superblock, S.freeInodes);
     const state = u16(l.superblock, S.state);
     this.unclean = (state & VALID) === 0 || (state & ERRORS) !== 0;
-    this.root = this.vnodes.get(ROOT_INO, () => new Ext2Directory(this, new Inode(ROOT_INO, l.root))) as Ext2Directory;
+    this.root = this.vnodes.get(
+      ROOT_INO,
+      () => new Ext2Directory(this, new Inode(ROOT_INO, l.root)),
+    ) as Ext2Directory;
   }
   override space(): ReturnType<FileSystem["space"]> {
-    const pages = (blocks: number): number => Math.floor((blocks * this.bs) / PAGE);
+    const pages = (blocks: number): number =>
+      Math.floor((blocks * this.bs) / PAGE);
     const reserved = u32(this.superblock, S.reserved);
-    return { total: pages(this.g.blocks), free: pages(this.free), available: pages(Math.max(0, this.free - reserved)), files: this.g.inodes, filesFree: this.freeInodes };
+    return {
+      total: pages(this.g.blocks),
+      free: pages(this.free),
+      available: pages(Math.max(0, this.free - reserved)),
+      files: this.g.inodes,
+      filesFree: this.freeInodes,
+    };
   }
   override get label(): string {
     return identity(this.superblock).label;
@@ -170,16 +243,28 @@ export class Ext2Fs extends FileSystem {
     const n = ino - 1;
     const group = Math.floor(n / this.g.inodesPerGroup);
     const at = (n % this.g.inodesPerGroup) * this.g.inodeSize;
-    return [u32(this.groups, group * GROUP_BYTES + G.inodeTable) + Math.floor(at / this.bs), at % this.bs];
+    return [
+      u32(this.groups, group * GROUP_BYTES + G.inodeTable) +
+        Math.floor(at / this.bs),
+      at % this.bs,
+    ];
   }
   /** The vnode of an inode that's in use. */
   vnode(ino: number): Ext2Vnode {
     return this.vnodes.get(ino, () => this.read(ino)) as Ext2Vnode;
   }
   private read(ino: number): Vnode {
-    if (ino < 1 || ino > this.g.inodes || (ino < this.g.firstInode && ino !== ROOT_INO)) throw new FsError("EIO", `there's no inode ${ino}`);
+    if (
+      ino < 1 ||
+      ino > this.g.inodes ||
+      (ino < this.g.firstInode && ino !== ROOT_INO)
+    )
+      throw new FsError("EIO", `there's no inode ${ino}`);
     const [block, at] = this.place(ino);
-    const i = new Inode(ino, this.cache.get(block).slice(at, at + this.g.inodeSize));
+    const i = new Inode(
+      ino,
+      this.cache.get(block).slice(at, at + this.g.inodeSize),
+    );
     if (i.links === 0) throw new FsError("EIO", `inode ${ino} isn't in use`);
     return this.make(i);
   }
@@ -202,8 +287,20 @@ export class Ext2Fs extends FileSystem {
   }
   /** Blocks of the inodes of those numbers are there. */
   needInodes(inos: number[]): void {
-    const blocks = [...new Set(inos.filter((n) => n >= 1 && n <= this.g.inodes && !this.vnodes.has(n)).map((n) => this.place(n)[0]))].sort((a, b) => a - b);
-    all(runsOf(blocks).map(([first, count]) => () => this.cache.need(first, count)));
+    const blocks = [
+      ...new Set(
+        inos
+          .filter((n) => n >= 1 && n <= this.g.inodes && !this.vnodes.has(n))
+          .map((n) => this.place(n)[0]),
+      ),
+    ].sort((a, b) => a - b);
+    all(
+      runsOf(blocks).map(
+        ([first, count]) =>
+          () =>
+            this.cache.need(first, count),
+      ),
+    );
   }
   /** Writes a vnode's inode into its block. */
   private save(v: Ext2Vnode): void {
@@ -227,9 +324,14 @@ export class Ext2Fs extends FileSystem {
       const at = group * GROUP_BYTES;
       if (u16(this.groups, at + G.freeInodes) === 0) continue;
       const bits = this.cache.get(u32(this.groups, at + G.inodeBitmap));
-      for (let n = group === 0 ? g.firstInode - 1 : 0; n < g.inodesPerGroup; n++) {
+      for (
+        let n = group === 0 ? g.firstInode - 1 : 0;
+        n < g.inodesPerGroup;
+        n++
+      ) {
         if (bits[n >> 3] === 0xff) n |= 7;
-        else if ((bits[n >> 3] & (1 << (n & 7))) === 0) return group * g.inodesPerGroup + n + 1;
+        else if ((bits[n >> 3] & (1 << (n & 7))) === 0)
+          return group * g.inodesPerGroup + n + 1;
       }
     }
     return fail("ENOSPC");
@@ -275,7 +377,11 @@ export class Ext2Fs extends FileSystem {
     this.changedGroups.add(Math.floor(at / this.bs));
   }
   inodeBitmap(ino: number): number {
-    return u32(this.groups, Math.floor((ino - 1) / this.g.inodesPerGroup) * GROUP_BYTES + G.inodeBitmap);
+    return u32(
+      this.groups,
+      Math.floor((ino - 1) / this.g.inodesPerGroup) * GROUP_BYTES +
+        G.inodeBitmap,
+    );
   }
   inodeBlock(ino: number): number {
     return this.place(ino)[0];
@@ -310,13 +416,21 @@ export class Ext2Fs extends FileSystem {
       if (u16(this.groups, group * GROUP_BYTES + G.freeBlocks) === 0) continue;
       const bits = this.cache.get(this.bitmapOf(group));
       const base = g.firstData + group * g.blocksPerGroup;
-      const end = k === g.groups ? start - base : Math.min(g.blocksPerGroup, g.blocks - base);
-      for (let n = k === 0 ? start - base : 0; n < end && out.length < count; n++) {
+      const end =
+        k === g.groups
+          ? start - base
+          : Math.min(g.blocksPerGroup, g.blocks - base);
+      for (
+        let n = k === 0 ? start - base : 0;
+        n < end && out.length < count;
+        n++
+      ) {
         if (bits[n >> 3] === 0xff) n |= 7;
         else if ((bits[n >> 3] & (1 << (n & 7))) === 0) out.push(base + n);
       }
     }
-    if (out.length < count) throw new FsError("EIO", "the count of free blocks is wrong");
+    if (out.length < count)
+      throw new FsError("EIO", "the count of free blocks is wrong");
     return out;
   }
   private use(blocks: readonly number[], used: boolean): void {
@@ -338,12 +452,20 @@ export class Ext2Fs extends FileSystem {
   }
   /** Their bitmaps are there. */
   private needBitmaps(blocks: readonly number[]): void {
-    for (const b of blocks) if (!this.valid(b)) throw new FsError("EIO", `there's no block ${b}`);
-    all([...new Set(blocks.map((b) => this.groupOf(b)))].map((group) => () => void this.cache.get(this.bitmapOf(group))));
+    for (const b of blocks)
+      if (!this.valid(b)) throw new FsError("EIO", `there's no block ${b}`);
+    all(
+      [...new Set(blocks.map((b) => this.groupOf(b)))].map(
+        (group) => () => void this.cache.get(this.bitmapOf(group)),
+      ),
+    );
   }
   /** Where blocks of an inode's group begin. */
   private home(ino: number): number {
-    return this.g.firstData + Math.floor((ino - 1) / this.g.inodesPerGroup) * this.g.blocksPerGroup;
+    return (
+      this.g.firstData +
+      Math.floor((ino - 1) / this.g.inodesPerGroup) * this.g.blocksPerGroup
+    );
   }
 
   // ---- where an inode's blocks are
@@ -357,7 +479,13 @@ export class Ext2Fs extends FileSystem {
     n -= p;
     if (n < p * p) return [DIRECT + 1, Math.floor(n / p), n % p];
     n -= p * p;
-    if (n < p * p * p) return [DIRECT + 2, Math.floor(n / (p * p)), Math.floor(n / p) % p, n % p];
+    if (n < p * p * p)
+      return [
+        DIRECT + 2,
+        Math.floor(n / (p * p)),
+        Math.floor(n / p) % p,
+        n % p,
+      ];
     return fail("EFBIG");
   }
   /** An inode's block n (0: it has none). */
@@ -366,14 +494,21 @@ export class Ext2Fs extends FileSystem {
     let b = i.block[first];
     for (const at of rest) {
       if (b === 0) return 0;
-      if (!this.valid(b)) throw new FsError("EIO", `inode ${i.ino} has a block ${b}`);
+      if (!this.valid(b))
+        throw new FsError("EIO", `inode ${i.ino} has a block ${b}`);
       b = u32(this.cache.get(b), 4 * at);
     }
-    if (b !== 0 && !this.valid(b)) throw new FsError("EIO", `inode ${i.ino} has a block ${b}`);
+    if (b !== 0 && !this.valid(b))
+      throw new FsError("EIO", `inode ${i.ino} has a block ${b}`);
     return b;
   }
   /** Finds blocks for those of an inode's that are missing, and `more` besides. */
-  plan(i: Inode, missing: readonly number[], more: number, root: boolean): Plan {
+  plan(
+    i: Inode,
+    missing: readonly number[],
+    more: number,
+    root: boolean,
+  ): Plan {
     // First what's read, and how many it takes: a block for each, and for each that's on the way and isn't there yet.
     const made = new Set<string>();
     const steps: (() => void)[] = [];
@@ -383,7 +518,8 @@ export class Ext2Fs extends FileSystem {
         let b = i.block[way[0]];
         for (let k = 1; k < way.length; k++) {
           if (b === 0) made.add(way.slice(0, k).join());
-          else if (!this.valid(b)) throw new FsError("EIO", `inode ${i.ino} has a block ${b}`);
+          else if (!this.valid(b))
+            throw new FsError("EIO", `inode ${i.ino} has a block ${b}`);
           else b = u32(this.cache.get(b), 4 * way[k]);
         }
       });
@@ -423,7 +559,8 @@ export class Ext2Fs extends FileSystem {
           if (path.length === 1) i.block[path[0]] = block;
           else {
             let b = i.block[path[0]];
-            for (let d = 1; d < path.length - 1; d++) b = u32(this.cache.get(b), 4 * path[d]);
+            for (let d = 1; d < path.length - 1; d++)
+              b = u32(this.cache.get(b), 4 * path[d]);
             put32(this.cache.get(b), 4 * path[path.length - 1], block);
             this.cache.changed(b);
           }
@@ -474,7 +611,8 @@ export class Ext2Fs extends FileSystem {
       if (depth > 1) base -= p ** (depth - 1);
     }
     const direct: number[] = [];
-    for (let n = keep; n < DIRECT; n++) if (i.block[n] !== 0) direct.push(i.block[n]);
+    for (let n = keep; n < DIRECT; n++)
+      if (i.block[n] !== 0) direct.push(i.block[n]);
     if (direct.length === 0) return false;
     this.needBitmaps(direct);
     for (let n = keep; n < DIRECT; n++) i.block[n] = 0;
@@ -482,15 +620,23 @@ export class Ext2Fs extends FileSystem {
     return false;
   }
   /** Frees some of what's from `keep` on under a block whose first is `base`: whether there was some. */
-  private trimUnder(i: Inode, block: number, depth: number, base: number, keep: number): boolean {
-    if (!this.valid(block)) throw new FsError("EIO", `inode ${i.ino} has a block ${block}`);
+  private trimUnder(
+    i: Inode,
+    block: number,
+    depth: number,
+    base: number,
+    keep: number,
+  ): boolean {
+    if (!this.valid(block))
+      throw new FsError("EIO", `inode ${i.ino} has a block ${block}`);
     const p = this.per;
     const words = this.cache.get(block);
     const span = p ** (depth - 1);
     if (depth === 1) {
       const from = Math.max(0, keep - base);
       const gone: number[] = [];
-      for (let n = from; n < p; n++) if (u32(words, 4 * n) !== 0) gone.push(u32(words, 4 * n));
+      for (let n = from; n < p; n++)
+        if (u32(words, 4 * n) !== 0) gone.push(u32(words, 4 * n));
       if (gone.length === 0) return false;
       this.needBitmaps(gone);
       words.fill(0, 4 * from);
@@ -544,14 +690,25 @@ export class Ext2Fs extends FileSystem {
   // ---- writing
 
   override get unsynced(): boolean {
-    return super.unsynced || this.changedInodes.size > 0 || this.jobs.size > 0 || this.superChanged || this.changedGroups.size > 0 || this.cache.dirty;
+    return (
+      super.unsynced ||
+      this.changedInodes.size > 0 ||
+      this.jobs.size > 0 ||
+      this.superChanged ||
+      this.changedGroups.size > 0 ||
+      this.cache.dirty
+    );
   }
   protected override async flush(): Promise<void> {
     if (this.unwritable) return;
-    while (this.jobs.size > 0) await Promise.all([...this.jobs].map((j) => j.catch(() => {})));
+    while (this.jobs.size > 0)
+      await Promise.all([...this.jobs].map((j) => j.catch(() => {})));
     if (!this.unsynced) return;
     if (!this.marked) this.mark(true);
-    for (const v of [...this.changedInodes]) await settle(() => (this.changedInodes.has(v) ? this.save(v) : undefined));
+    for (const v of [...this.changedInodes])
+      await settle(() =>
+        this.changedInodes.has(v) ? this.save(v) : undefined,
+      );
     await this.gather();
     await this.cache.write();
   }
@@ -575,7 +732,10 @@ export class Ext2Fs extends FileSystem {
   private async gather(): Promise<void> {
     const at = Math.floor(SUPER_AT / this.bs);
     await settle(() => this.cache.get(at));
-    for (const k of this.changedGroups) this.cache.blank(this.g.firstData + 1 + k).set(this.groups.subarray(k * this.bs, (k + 1) * this.bs));
+    for (const k of this.changedGroups)
+      this.cache
+        .blank(this.g.firstData + 1 + k)
+        .set(this.groups.subarray(k * this.bs, (k + 1) * this.bs));
     this.changedGroups.clear();
     if (!this.superChanged) return;
     const b = this.superblock;
@@ -592,7 +752,11 @@ export class Ext2Fs extends FileSystem {
   large(): boolean {
     if (u32(this.superblock, S.roCompat) & RO_LARGE) return true;
     if (this.g.revision < 1) return false;
-    put32(this.superblock, S.roCompat, u32(this.superblock, S.roCompat) | RO_LARGE);
+    put32(
+      this.superblock,
+      S.roCompat,
+      u32(this.superblock, S.roCompat) | RO_LARGE,
+    );
     this.superChanged = true;
     return true;
   }
@@ -674,25 +838,38 @@ export class Ext2File extends BlockFile {
       const k = Math.min(pos + length, (n + 1) * bs) - from;
       const at = b === 0 ? -1 : b * bs + (from - n * bs);
       const last = out[out.length - 1];
-      if (last !== undefined && (at < 0 ? last.at < 0 : last.at >= 0 && last.at + last.length === at)) last.length += k;
+      if (
+        last !== undefined &&
+        (at < 0 ? last.at < 0 : last.at >= 0 && last.at + last.length === at)
+      )
+        last.length += k;
       else out.push({ at, length: k });
     }
     return out;
   }
   private checkSize(size: number): void {
-    if (size > SIZE_MAX || (size >= 2 ** 31 && !this.ext.large())) fail("EFBIG");
+    if (size > SIZE_MAX || (size >= 2 ** 31 && !this.ext.large()))
+      fail("EFBIG");
   }
-  protected allocate(first: number, count: number, size: number, root: boolean): void {
+  protected allocate(
+    first: number,
+    count: number,
+    size: number,
+    root: boolean,
+  ): void {
     this.checkSize(size);
     if (this.job !== null) throw new Wait(this.job);
     const { bs } = this.ext;
     const end = Math.ceil(Math.min(size, (first + count) * PAGE) / bs);
     const missing: number[] = [];
     all(
-      Array.from({ length: Math.max(0, end - (first * PAGE) / bs) }, (_, k) => () => {
-        const n = (first * PAGE) / bs + k;
-        if (this.ext.block(this.inode, n) === 0) missing.push(n);
-      }),
+      Array.from(
+        { length: Math.max(0, end - (first * PAGE) / bs) },
+        (_, k) => () => {
+          const n = (first * PAGE) / bs + k;
+          if (this.ext.block(this.inode, n) === 0) missing.push(n);
+        },
+      ),
     );
     if (missing.length === 0) return;
     this.ext.plan(this.inode, missing, 0, root).commit();
@@ -703,7 +880,8 @@ export class Ext2File extends BlockFile {
     if (length > this.length) {
       // (What it grows by must be nowhere.)
       if (this.job !== null) throw new Wait(this.job);
-    } else if (length < this.length) this.cut(Math.ceil(length / this.ext.bs), false);
+    } else if (length < this.length)
+      this.cut(Math.ceil(length / this.ext.bs), false);
     this.length = length;
     this.saveAttributes();
   }
@@ -758,11 +936,15 @@ export class Ext2Symlink extends Symlink {
   }
   /** Whether the target is in the inode itself. */
   private get fast(): boolean {
-    return this.inode.blocks - (this.inode.acl !== 0 ? this.ext.bs / 512 : 0) === 0;
+    return (
+      this.inode.blocks - (this.inode.acl !== 0 ? this.ext.bs / 512 : 0) === 0
+    );
   }
   get target(): string {
     const n = Math.min(this.inode.size, this.fast ? FAST_LINK : this.ext.bs);
-    const b = this.fast ? this.inode.words : this.ext.cache.get(this.ext.block(this.inode, 0));
+    const b = this.fast
+      ? this.inode.words
+      : this.ext.cache.get(this.ext.block(this.inode, 0));
     let s = "";
     for (let i = 0; i < n; i++) s += String.fromCharCode(b[i]);
     return s;
@@ -788,7 +970,9 @@ export class Ext2Special extends Special {
     super(ext, inode.mode, inode.uid, inode.gid);
     take(this, inode);
     // (Two ways to say a device's number: an old one of 16 bits, and Linux's, which is ours.)
-    if (this.type === S_IFCHR || this.type === S_IFBLK) this.rdev = inode.block[0] !== 0 ? inode.block[0] & 0xffff : inode.block[1];
+    if (this.type === S_IFCHR || this.type === S_IFBLK)
+      this.rdev =
+        inode.block[0] !== 0 ? inode.block[0] & 0xffff : inode.block[1];
   }
   override get ino(): number {
     return this.inode.ino;
@@ -859,15 +1043,36 @@ export class Ext2Directory extends Directory {
         if (b !== 0) out.push(b);
       }),
     );
-    all(runsOf(out).map(([first, n]) => () => ext.cache.need(first, n)));
+    all(
+      runsOf(out).map(
+        ([first, n]) =>
+          () =>
+            ext.cache.need(first, n),
+      ),
+    );
     return out;
   }
   /** What entries there are in a block: `f` is given where each begins, how long it is, what it's of, and its name's length; whether it's to go on. */
-  private walk(block: number, b: Uint8Array, f: (at: number, length: number, ino: number, name: number) => boolean): void {
-    for (let at = 0; at < b.length; ) {
+  private walk(
+    block: number,
+    b: Uint8Array,
+    f: (at: number, length: number, ino: number, name: number) => boolean,
+  ): void {
+    for (let at = 0; at < b.length;) {
       const length = u16(b, at + E.length);
-      const name = this.ext.g.fileType ? b[at + E.nameLength] : u16(b, at + E.nameLength);
-      if (length < E.name || length % 4 !== 0 || at + length > b.length || name > length - E.name) throw new FsError("EIO", `directory ${this.ino} has a bad entry in block ${block}`);
+      const name = this.ext.g.fileType
+        ? b[at + E.nameLength]
+        : u16(b, at + E.nameLength);
+      if (
+        length < E.name ||
+        length % 4 !== 0 ||
+        at + length > b.length ||
+        name > length - E.name
+      )
+        throw new FsError(
+          "EIO",
+          `directory ${this.ino} has a bad entry in block ${block}`,
+        );
       if (!f(at, length, u32(b, at), name)) return;
       at += length;
     }
@@ -882,8 +1087,14 @@ export class Ext2Directory extends Directory {
       this.walk(block, b, (at, _length, ino, n) => {
         if (ino === 0) return true;
         let name = "";
-        for (let i = 0; i < n; i++) name += String.fromCharCode(b[at + E.name + i]);
-        entries.set(name, { ino, type: ext.g.fileType ? b[at + E.type] : 0, block, at });
+        for (let i = 0; i < n; i++)
+          name += String.fromCharCode(b[at + E.name + i]);
+        entries.set(name, {
+          ino,
+          type: ext.g.fileType ? b[at + E.type] : 0,
+          block,
+          at,
+        });
         return true;
       });
     }
@@ -907,7 +1118,11 @@ export class Ext2Directory extends Directory {
   override listing(): { name: string; ino: number; type: number }[] {
     const entries = [...this.rest()];
     if (!this.ext.g.fileType) return super.listing();
-    return entries.map(([name, e]) => ({ name, ino: e.ino, type: MODES[e.type] ?? 0 }));
+    return entries.map(([name, e]) => ({
+      name,
+      ino: e.ino,
+      type: MODES[e.type] ?? 0,
+    }));
   }
   override known(): VEntry[] {
     const out: VEntry[] = [];
@@ -938,7 +1153,11 @@ export class Ext2Directory extends Directory {
     return null;
   }
   /** What it takes to add an entry (and so many blocks for something else): what's read for it is there. */
-  private prepare(name: string, more: number, root: boolean): { add(ino: number, type: number): void; spare: number[] } {
+  private prepare(
+    name: string,
+    more: number,
+    root: boolean,
+  ): { add(ino: number, type: number): void; spare: number[] } {
     this.all();
     const { ext, inode } = this;
     const room = this.room(name);
@@ -959,7 +1178,9 @@ export class Ext2Directory extends Directory {
         length = u16(b, at + E.length);
         if (u32(b, at) !== 0) {
           // (The one that has the room gives it up.)
-          const own = entryLength(ext.g.fileType ? b[at + E.nameLength] : u16(b, at + E.nameLength));
+          const own = entryLength(
+            ext.g.fileType ? b[at + E.nameLength] : u16(b, at + E.nameLength),
+          );
           put16(b, at + E.length, own);
           at += own;
           length -= own;
@@ -971,7 +1192,8 @@ export class Ext2Directory extends Directory {
       put16(b, at + E.length, length);
       put16(b, at + E.nameLength, name.length);
       if (ext.g.fileType) b[at + E.type] = type;
-      for (let i = 0; i < name.length; i++) b[at + E.name + i] = name.charCodeAt(i);
+      for (let i = 0; i < name.length; i++)
+        b[at + E.name + i] = name.charCodeAt(i);
       ext.cache.changed(block);
       this.entries!.set(name, { ino, type, block, at });
       this.touch();
@@ -994,7 +1216,12 @@ export class Ext2Directory extends Directory {
       return true;
     });
     // (The one before it has its room.)
-    if (before >= 0) put16(b, before + E.length, u16(b, before + E.length) + u16(b, e.at + E.length));
+    if (before >= 0)
+      put16(
+        b,
+        before + E.length,
+        u16(b, before + E.length) + u16(b, e.at + E.length),
+      );
     put32(b, e.at, 0);
     this.ext.cache.changed(e.block);
     this.entries!.delete(name);
@@ -1024,9 +1251,17 @@ export class Ext2Directory extends Directory {
     const block = directory || (type === S_IFLNK && target.length >= FAST_LINK);
     const { add, spare } = this.prepare(name, block ? 1 : 0, root);
     const ino = ext.pickInode(this.ino, directory);
-    all([() => ext.cache.get(ext.inodeBlock(ino)), () => ext.cache.get(ext.inodeBitmap(ino))]);
+    all([
+      () => ext.cache.get(ext.inodeBlock(ino)),
+      () => ext.cache.get(ext.inodeBitmap(ino)),
+    ]);
     const t = now();
-    const i = Inode.make(ino, ext.g.inodeSize, Math.floor(Math.random() * 4294967296), t);
+    const i = Inode.make(
+      ino,
+      ext.g.inodeSize,
+      Math.floor(Math.random() * 4294967296),
+      t,
+    );
     i.mode = type | mode;
     i.uid = uid;
     i.gid = gid;
@@ -1041,7 +1276,12 @@ export class Ext2Directory extends Directory {
     }
     if (directory) {
       const b = ext.cache.blank(spare[0]);
-      const put = (at: number, n: number, dots: number, length: number): void => {
+      const put = (
+        at: number,
+        n: number,
+        dots: number,
+        length: number,
+      ): void => {
         put32(b, at, n);
         put16(b, at + E.length, length);
         put16(b, at + E.nameLength, dots);
@@ -1055,7 +1295,8 @@ export class Ext2Directory extends Directory {
     } else if (type === S_IFLNK) {
       const b = block ? ext.cache.blank(spare[0]) : i.words;
       for (let k = 0; k < target.length; k++) b[k] = target.charCodeAt(k);
-      if (!block) for (let k = 0; k < i.block.length; k++) i.block[k] = u32(b, 4 * k);
+      if (!block)
+        for (let k = 0; k < i.block.length; k++) i.block[k] = u32(b, 4 * k);
       i.size = target.length;
     }
     const node = ext.vnodes.get(ino, () => ext.make(i)) as Ext2Vnode;
@@ -1081,12 +1322,24 @@ export class Ext2Directory extends Directory {
     } else node.nlink--;
     node.saveAttributes();
   }
-  move(name: string, node: Vnode, to: Directory, toName: string, old: Vnode | undefined): void {
+  move(
+    name: string,
+    node: Vnode,
+    to: Directory,
+    toName: string,
+    old: Vnode | undefined,
+  ): void {
     Ext2Directory.check(toName);
     const there = to as Ext2Directory;
     const { ext } = this;
     const directory = node instanceof Ext2Directory;
-    if (directory && old === undefined && there !== this && there.nlink >= LINK_MAX) fail("EMLINK");
+    if (
+      directory &&
+      old === undefined &&
+      there !== this &&
+      there.nlink >= LINK_MAX
+    )
+      fail("EMLINK");
     // All that's read: both entries, or where the new one goes; a directory's own, of its parent.
     const add = old === undefined ? there.prepare(toName, 0, true).add : null;
     const e = old === undefined ? null : there.at(toName);
@@ -1099,7 +1352,11 @@ export class Ext2Directory extends Directory {
       put32(b, e!.at, node.ino);
       if (ext.g.fileType) b[e!.at + E.type] = TYPES[node.type >> 12];
       ext.cache.changed(e!.block);
-      there.entries!.set(toName, { ...e!, ino: node.ino, type: TYPES[node.type >> 12] });
+      there.entries!.set(toName, {
+        ...e!,
+        ino: node.ino,
+        type: TYPES[node.type >> 12],
+      });
       there.touch();
     }
     this.drop(name);
@@ -1132,6 +1389,8 @@ registerDriver({
   mount,
   identify: (head, bytes) => {
     const b = head.subarray(SUPER_AT, SUPER_AT + SUPER_BYTES);
-    return b.length < SUPER_BYTES || typeof parseSuper(b, bytes) === "string" ? null : identity(b);
+    return b.length < SUPER_BYTES || typeof parseSuper(b, bytes) === "string"
+      ? null
+      : identity(b);
   },
 });

@@ -6,19 +6,46 @@ import type { OpenFile } from "@/posix/vfs";
 import { MemoryFile } from "@/posix/vfs";
 import type { PagedInode } from "@/posix/vfs";
 import { FileNode } from "@/posix/nodes";
-import type { wl_buffer, wl_callback, wl_region, wl_shm, wl_shm_pool, wl_subsurface, wl_surface, wp_presentation_feedback, wp_viewport } from "./protocols";
-import { wl_buffer as bufferType, wl_callback as callbackType, wl_shm_pool as poolType } from "./protocols";
+import type {
+  wl_buffer,
+  wl_callback,
+  wl_region,
+  wl_shm,
+  wl_shm_pool,
+  wl_subsurface,
+  wl_surface,
+  wp_presentation_feedback,
+  wp_viewport,
+} from "./protocols";
+import {
+  wl_buffer as bufferType,
+  wl_callback as callbackType,
+  wl_shm_pool as poolType,
+} from "./protocols";
 import type { Resource } from "./wire";
 import type { Server } from "./server";
 
 // ------------------------------------------------------------ pixels
 
 /** Copies n pixels, setting the bits of `or`. */
-function copyPixels(dst: Uint32Array, d: number, src: Uint32Array, s: number, n: number, or: number): void {
+function copyPixels(
+  dst: Uint32Array,
+  d: number,
+  src: Uint32Array,
+  s: number,
+  n: number,
+  or: number,
+): void {
   for (let i = 0; i < n; i++) dst[d + i] = src[s + i] | or;
 }
 /** Draws n premultiplied pixels over others. */
-function blendPixels(dst: Uint32Array, d: number, src: Uint32Array, s: number, n: number): void {
+function blendPixels(
+  dst: Uint32Array,
+  d: number,
+  src: Uint32Array,
+  s: number,
+  n: number,
+): void {
   for (let i = 0; i < n; i++) {
     const p = src[s + i];
     const a = p >>> 24;
@@ -29,19 +56,39 @@ function blendPixels(dst: Uint32Array, d: number, src: Uint32Array, s: number, n
 function over(p: number, q: number, k: number): number {
   const rb = (q & 0xff00ff) * k + 0x800080;
   const ag = ((q >>> 8) & 0xff00ff) * k + 0x800080;
-  return (p + (((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff) + ((ag + ((ag >>> 8) & 0xff00ff)) & 0xff00ff00)) >>> 0;
+  return (
+    (p +
+      (((rb + ((rb >>> 8) & 0xff00ff)) >>> 8) & 0xff00ff) +
+      ((ag + ((ag >>> 8) & 0xff00ff)) & 0xff00ff00)) >>>
+    0
+  );
 }
 
 /** [x0, x1) x [y0, y1); empty where x0 >= x1. */
 export type Rect = { x0: number; y0: number; x1: number; y1: number };
-export const rect = (x: number, y: number, w: number, h: number): Rect => ({ x0: x, y0: y, x1: x + w, y1: y + h });
+export const rect = (x: number, y: number, w: number, h: number): Rect => ({
+  x0: x,
+  y0: y,
+  x1: x + w,
+  y1: y + h,
+});
 export function union(a: Rect | null, b: Rect): Rect {
   if (b.x0 >= b.x1 || b.y0 >= b.y1) return a ?? b;
   if (a === null || a.x0 >= a.x1) return { ...b };
-  return { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+  return {
+    x0: Math.min(a.x0, b.x0),
+    y0: Math.min(a.y0, b.y0),
+    x1: Math.max(a.x1, b.x1),
+    y1: Math.max(a.y1, b.y1),
+  };
 }
 function clip(r: Rect, w: number, h: number): Rect {
-  return { x0: Math.max(0, Math.floor(r.x0)), y0: Math.max(0, Math.floor(r.y0)), x1: Math.min(w, Math.ceil(r.x1)), y1: Math.min(h, Math.ceil(r.y1)) };
+  return {
+    x0: Math.max(0, Math.floor(r.x0)),
+    y0: Math.max(0, Math.floor(r.y0)),
+    x1: Math.min(w, Math.ceil(r.x1)),
+    y1: Math.min(h, Math.ceil(r.y1)),
+  };
 }
 
 // ------------------------------------------------------------ buffers
@@ -116,7 +163,8 @@ class ShmBuffer extends Buffer {
       if (pos % 4 !== 0) {
         for (let i = 0; i < row.length; i++) {
           const frame = file.frameAt(Math.floor((pos + i) / PAGE));
-          row[i] = frame === 0 ? 0 : memory.u8[frame * PAGE + ((pos + i) % PAGE)];
+          row[i] =
+            frame === 0 ? 0 : memory.u8[frame * PAGE + ((pos + i) % PAGE)];
         }
         copyPixels(to, at, new Uint32Array(row.buffer), 0, n, or);
         continue;
@@ -124,7 +172,15 @@ class ShmBuffer extends Buffer {
       while (n > 0) {
         const k = Math.min(n, (PAGE - (pos % PAGE)) >> 2);
         const frame = file.frameAt(Math.floor(pos / PAGE));
-        if (frame !== 0) copyPixels(to, at, memory.u32, (frame * PAGE + (pos % PAGE)) >> 2, k, or);
+        if (frame !== 0)
+          copyPixels(
+            to,
+            at,
+            memory.u32,
+            (frame * PAGE + (pos % PAGE)) >> 2,
+            k,
+            or,
+          );
         else to.fill(or, at, at + k);
         pos += k * 4;
         at += k;
@@ -164,10 +220,27 @@ export function bindShm(shm: Resource<typeof wl_shm>): void {
       const p: Resource<typeof wl_shm_pool> = shm.make(poolType, id, pool);
       p.onEnd(() => pool.unref()).on({
         create_buffer: (bid, offset, width, height, stride, format) => {
-          if (format !== ARGB8888 && format !== XRGB8888) p.error(INVALID_FORMAT, `invalid format 0x${format.toString(16)}`);
-          if (width > SIDE || height > SIDE) p.error(INVALID_STRIDE, "the buffer is too big");
-          if (offset < 0 || width <= 0 || height <= 0 || stride < width * 4 || offset + stride * height > pool.size) p.error(INVALID_STRIDE, "invalid width, height or stride");
-          new ShmBuffer(p.make(bufferType, bid), pool, offset, width, height, stride, format);
+          if (format !== ARGB8888 && format !== XRGB8888)
+            p.error(INVALID_FORMAT, `invalid format 0x${format.toString(16)}`);
+          if (width > SIDE || height > SIDE)
+            p.error(INVALID_STRIDE, "the buffer is too big");
+          if (
+            offset < 0 ||
+            width <= 0 ||
+            height <= 0 ||
+            stride < width * 4 ||
+            offset + stride * height > pool.size
+          )
+            p.error(INVALID_STRIDE, "invalid width, height or stride");
+          new ShmBuffer(
+            p.make(bufferType, bid),
+            pool,
+            offset,
+            width,
+            height,
+            stride,
+            format,
+          );
         },
         resize: (n) => void (pool.size = Math.max(pool.size, n)),
       });
@@ -185,7 +258,8 @@ export class Region {
     const region = new Region();
     r.data = region;
     const part = (add: boolean, r_: Rect): void => {
-      if (region.parts.length >= PARTS) r.client.refuse("too many parts of a region");
+      if (region.parts.length >= PARTS)
+        r.client.refuse("too many parts of a region");
       region.parts.push({ add, r: r_ });
     };
     r.on({
@@ -234,7 +308,15 @@ type State = {
   /** Subsurfaces' new places. */
   moves: (() => void)[];
 };
-const nothing = (): State => ({ dx: 0, dy: 0, damage: null, bufferDamage: null, frames: [], feedback: [], moves: [] });
+const nothing = (): State => ({
+  dx: 0,
+  dy: 0,
+  damage: null,
+  bufferDamage: null,
+  frames: [],
+  feedback: [],
+  moves: [],
+});
 
 /** wl_surface's errors. */
 const INVALID_SCALE = 0;
@@ -277,7 +359,8 @@ export class Surface {
     resource
       .on({
         attach: (b, x, y) => {
-          if (resource.version >= 5 && (x !== 0 || y !== 0)) resource.error(INVALID_OFFSET, "attach with an offset");
+          if (resource.version >= 5 && (x !== 0 || y !== 0))
+            resource.error(INVALID_OFFSET, "attach with an offset");
           this.pending.buffer = b === null ? null : b.as(Buffer);
           this.pending.dx += x;
           this.pending.dy += y;
@@ -286,16 +369,29 @@ export class Surface {
           this.pending.dx += x;
           this.pending.dy += y;
         },
-        damage: (x, y, w, h) => void (this.pending.damage = union(this.pending.damage, rect(x, y, w, h))),
-        damage_buffer: (x, y, w, h) => void (this.pending.bufferDamage = union(this.pending.bufferDamage, rect(x, y, w, h))),
-        frame: (id) => void this.pending.frames.push(resource.client.make(callbackType, 1, id)),
-        set_input_region: (r) => void (this.pending.input = r === null ? null : r.as(Region).copy()),
+        damage: (x, y, w, h) =>
+          void (this.pending.damage = union(
+            this.pending.damage,
+            rect(x, y, w, h),
+          )),
+        damage_buffer: (x, y, w, h) =>
+          void (this.pending.bufferDamage = union(
+            this.pending.bufferDamage,
+            rect(x, y, w, h),
+          )),
+        frame: (id) =>
+          void this.pending.frames.push(
+            resource.client.make(callbackType, 1, id),
+          ),
+        set_input_region: (r) =>
+          void (this.pending.input = r === null ? null : r.as(Region).copy()),
         set_buffer_scale: (n) => {
           if (n < 1) resource.error(INVALID_SCALE, `invalid scale ${n}`);
           this.pending.scale = n;
         },
         set_buffer_transform: (n) => {
-          if (n < 0 || n > 7) resource.error(INVALID_TRANSFORM, `invalid transform ${n}`);
+          if (n < 0 || n > 7)
+            resource.error(INVALID_TRANSFORM, `invalid transform ${n}`);
           this.pending.transform = n;
         },
         commit: () => this.commit(),
@@ -307,12 +403,17 @@ export class Surface {
         this.role?.ended();
         this.sub?.end();
         for (const s of this.stack) if (s !== this) s.sub?.orphan();
-        for (const s of [this.pending, this.cached]) for (const f of s?.feedback ?? []) f.send("discarded");
+        for (const s of [this.pending, this.cached])
+          for (const f of s?.feedback ?? []) f.send("discarded");
       });
   }
 
   setRole(role: Role, refuse: () => never): void {
-    if (this.role !== null || (this.roleName !== null && this.roleName !== role.name)) refuse();
+    if (
+      this.role !== null ||
+      (this.roleName !== null && this.roleName !== role.name)
+    )
+      refuse();
     this.role = role;
     this.roleName = role.name;
   }
@@ -324,16 +425,22 @@ export class Surface {
   }
   /** Something in its tree moved with the next commit. */
   move(f: () => void): void {
-    if (this.pending.moves.length >= MOVES) this.resource.client.refuse("too many changes without a commit");
+    if (this.pending.moves.length >= MOVES)
+      this.resource.client.refuse("too many changes without a commit");
     this.pending.moves.push(f);
   }
-  setViewport(source: Viewport | undefined, destination: { w: number; h: number } | null | undefined): void {
+  setViewport(
+    source: Viewport | undefined,
+    destination: { w: number; h: number } | null | undefined,
+  ): void {
     if (source !== undefined) this.pending.source = source;
     if (destination !== undefined) this.pending.destination = destination;
   }
   /** Whether there's a buffer, or will be with the next commit. */
   get hasBuffer(): boolean {
-    return this.pending.buffer !== undefined ? this.pending.buffer !== null : this.texture !== null;
+    return this.pending.buffer !== undefined
+      ? this.pending.buffer !== null
+      : this.texture !== null;
   }
 
   // ------------------------------------------------------------ commits
@@ -359,7 +466,8 @@ export class Surface {
   }
   /** It shows nothing any more. */
   private drop(): void {
-    if (this.texture !== null) this.resource.client.charge(-4 * this.tw * this.th);
+    if (this.texture !== null)
+      this.resource.client.charge(-4 * this.tw * this.th);
     this.texture = null;
     this.tw = this.th = 0;
   }
@@ -371,7 +479,11 @@ export class Surface {
     if (s.destination !== undefined) this.destination = s.destination;
     if (s.input !== undefined) this.input = s.input;
     this.offset = { x: s.dx, y: s.dy };
-    let all = s.scale !== undefined || s.transform !== undefined || s.source !== undefined || s.destination !== undefined;
+    let all =
+      s.scale !== undefined ||
+      s.transform !== undefined ||
+      s.source !== undefined ||
+      s.destination !== undefined;
     if (s.buffer === null) this.drop();
     else if (s.buffer !== undefined) {
       const b = s.buffer;
@@ -386,20 +498,43 @@ export class Surface {
         all = true;
       }
       this.opaque = b.opaque;
-      const r = all ? rect(0, 0, b.width, b.height) : clip(union(s.bufferDamage, s.damage === null ? rect(0, 0, 0, 0) : this.toBuffer(s.damage)), b.width, b.height);
+      const r = all
+        ? rect(0, 0, b.width, b.height)
+        : clip(
+            union(
+              s.bufferDamage,
+              s.damage === null ? rect(0, 0, 0, 0) : this.toBuffer(s.damage),
+            ),
+            b.width,
+            b.height,
+          );
       if (r.x0 < r.x1 && r.y0 < r.y1) b.read(texture, r);
       b.release();
     }
     this.resize();
     for (const f of s.moves) f();
-    if (was.w !== this.width || was.h !== this.height || was.mapped !== this.mapped) all = true;
-    if (all) this.damaged(rect(0, 0, Math.max(was.w, this.width), Math.max(was.h, this.height)));
+    if (
+      was.w !== this.width ||
+      was.h !== this.height ||
+      was.mapped !== this.mapped
+    )
+      all = true;
+    if (all)
+      this.damaged(
+        rect(0, 0, Math.max(was.w, this.width), Math.max(was.h, this.height)),
+      );
     else {
       if (s.damage !== null) this.damaged(s.damage);
-      if (s.bufferDamage !== null) this.damaged(this.fromBuffer(s.bufferDamage));
+      if (s.bufferDamage !== null)
+        this.damaged(this.fromBuffer(s.bufferDamage));
     }
     for (const x of this.stack.slice()) if (x !== this) x.parentApplied();
-    if (s.frames.length > 0 || s.feedback.length > 0) this.server.frames.push({ surface: this, frames: s.frames, feedback: s.feedback });
+    if (s.frames.length > 0 || s.feedback.length > 0)
+      this.server.frames.push({
+        surface: this,
+        frames: s.frames,
+        feedback: s.feedback,
+      });
     this.server.schedule();
     this.role?.committed();
   }
@@ -409,25 +544,55 @@ export class Surface {
       return;
     }
     const turned = this.transform % 2 === 1;
-    this.width = this.destination?.w ?? this.source?.w ?? Math.floor((turned ? this.th : this.tw) / this.scale);
-    this.height = this.destination?.h ?? this.source?.h ?? Math.floor((turned ? this.tw : this.th) / this.scale);
+    this.width =
+      this.destination?.w ??
+      this.source?.w ??
+      Math.floor((turned ? this.th : this.tw) / this.scale);
+    this.height =
+      this.destination?.h ??
+      this.source?.h ??
+      Math.floor((turned ? this.tw : this.th) / this.scale);
   }
 
   // ------------------------------------------------------------ coordinates
 
   private get plain(): boolean {
-    return this.scale === 1 && this.transform === 0 && this.source === null && this.destination === null;
+    return (
+      this.scale === 1 &&
+      this.transform === 0 &&
+      this.source === null &&
+      this.destination === null
+    );
   }
   /** Where in its buffer a part of it is, roughly (all of it where that's not simple). */
   private toBuffer(r: Rect): Rect {
     if (this.plain) return r;
-    if (this.transform === 0 && this.source === null && this.destination === null) return { x0: r.x0 * this.scale, y0: r.y0 * this.scale, x1: r.x1 * this.scale, y1: r.y1 * this.scale };
+    if (
+      this.transform === 0 &&
+      this.source === null &&
+      this.destination === null
+    )
+      return {
+        x0: r.x0 * this.scale,
+        y0: r.y0 * this.scale,
+        x1: r.x1 * this.scale,
+        y1: r.y1 * this.scale,
+      };
     return rect(0, 0, this.tw, this.th);
   }
   private fromBuffer(r: Rect): Rect {
     if (this.plain) return r;
-    if (this.transform === 0 && this.source === null && this.destination === null)
-      return { x0: Math.floor(r.x0 / this.scale), y0: Math.floor(r.y0 / this.scale), x1: Math.ceil(r.x1 / this.scale), y1: Math.ceil(r.y1 / this.scale) };
+    if (
+      this.transform === 0 &&
+      this.source === null &&
+      this.destination === null
+    )
+      return {
+        x0: Math.floor(r.x0 / this.scale),
+        y0: Math.floor(r.y0 / this.scale),
+        x1: Math.ceil(r.x1 / this.scale),
+        y1: Math.ceil(r.y1 / this.scale),
+      };
     return rect(0, 0, this.width, this.height);
   }
   /** The buffer's pixel at a point of it. */
@@ -437,8 +602,12 @@ export class Surface {
     const turned = this.transform % 2 === 1;
     const bw = (turned ? this.th : this.tw) / this.scale;
     const bh = (turned ? this.tw : this.th) / this.scale;
-    let u = ((x + 0.5) / this.width) * (s === null ? bw : s.w) + (s === null ? 0 : s.x);
-    let v = ((y + 0.5) / this.height) * (s === null ? bh : s.h) + (s === null ? 0 : s.y);
+    let u =
+      ((x + 0.5) / this.width) * (s === null ? bw : s.w) +
+      (s === null ? 0 : s.x);
+    let v =
+      ((y + 0.5) / this.height) * (s === null ? bh : s.h) +
+      (s === null ? 0 : s.y);
     // ...and as it is. (A transform is what was done to the contents: turned counter-clockwise, after being flipped.)
     u /= bw;
     v /= bh;
@@ -480,16 +649,28 @@ export class Surface {
       if (s.sub.parent === null) return;
       s = s.sub.parent;
     }
-    this.server.damaged(s, { x0: r.x0 + x, y0: r.y0 + y, x1: r.x1 + x, y1: r.y1 + y });
+    this.server.damaged(s, {
+      x0: r.x0 + x,
+      y0: r.y0 + y,
+      x1: r.x1 + x,
+      y1: r.y1 + y,
+    });
   }
   /** The surface its tree hangs from. */
   get root(): Surface {
-    return this.sub === null || this.sub.parent === null ? this : this.sub.parent.root;
+    return this.sub === null || this.sub.parent === null
+      ? this
+      : this.sub.parent.root;
   }
   /** How many surfaces it's below. */
   get depth(): number {
     let n = 0;
-    for (let s: Surface = this; s.sub !== null && s.sub.parent !== null; s = s.sub.parent) n++;
+    for (
+      let s: Surface = this;
+      s.sub !== null && s.sub.parent !== null;
+      s = s.sub.parent
+    )
+      n++;
     return n;
   }
   /** How many are below it, one under the other (never more than DEPTH, so this ends). */
@@ -499,7 +680,10 @@ export class Surface {
     return n;
   }
   /** Its tree, from the lowest, and where each is in it. */
-  *tree(x = 0, y = 0): IterableIterator<{ surface: Surface; x: number; y: number }> {
+  *tree(
+    x = 0,
+    y = 0,
+  ): IterableIterator<{ surface: Surface; x: number; y: number }> {
     if (!this.mapped) return;
     for (const s of this.stack) {
       if (s === this) yield { surface: this, x, y };
@@ -507,19 +691,34 @@ export class Surface {
     }
   }
   /** What's there, and where in it. */
-  under(x: number, y: number): { surface: Surface; x: number; y: number } | null {
+  under(
+    x: number,
+    y: number,
+  ): { surface: Surface; x: number; y: number } | null {
     let found: { surface: Surface; x: number; y: number } | null = null;
-    for (const t of this.tree()) if (t.surface.accepts(x - t.x, y - t.y)) found = { surface: t.surface, x: x - t.x, y: y - t.y };
+    for (const t of this.tree())
+      if (t.surface.accepts(x - t.x, y - t.y))
+        found = { surface: t.surface, x: x - t.x, y: y - t.y };
     return found;
   }
   private accepts(x: number, y: number): boolean {
-    return x >= 0 && y >= 0 && x < this.width && y < this.height && (this.input === null || this.input.contains(x, y));
+    return (
+      x >= 0 &&
+      y >= 0 &&
+      x < this.width &&
+      y < this.height &&
+      (this.input === null || this.input.contains(x, y))
+    );
   }
   /** Where it is in its tree. */
   position(): { x: number; y: number } {
     let x = 0;
     let y = 0;
-    for (let s: Surface = this; s.sub !== null && s.sub.parent !== null; s = s.sub.parent) {
+    for (
+      let s: Surface = this;
+      s.sub !== null && s.sub.parent !== null;
+      s = s.sub.parent
+    ) {
       x += s.sub.x;
       y += s.sub.y;
     }
@@ -544,7 +743,14 @@ export class Surface {
   }
 
   /** Draws it (not the rest of its tree) into w-wide pixels, its top left at (x, y), within r. `bare`: there's nothing below it. */
-  draw(to: Uint32Array, w: number, x: number, y: number, r: Rect, bare: boolean): void {
+  draw(
+    to: Uint32Array,
+    w: number,
+    x: number,
+    y: number,
+    r: Rect,
+    bare: boolean,
+  ): void {
     const texture = this.texture;
     if (texture === null) return;
     const x0 = Math.max(r.x0, x);
@@ -555,7 +761,8 @@ export class Surface {
     if (this.plain) {
       for (let j = y0; j < y1; j++) {
         const from = (j - y) * this.tw + (x0 - x);
-        if (bare || this.opaque) copyPixels(to, j * w + x0, texture, from, x1 - x0, 0);
+        if (bare || this.opaque)
+          copyPixels(to, j * w + x0, texture, from, x1 - x0, 0);
         else blendPixels(to, j * w + x0, texture, from, x1 - x0);
       }
       return;
@@ -571,14 +778,18 @@ export class Surface {
 
 /** Two commits as one. */
 function merge(a: State, b: State): State {
-  if (b.buffer !== undefined && a.buffer != null && a.buffer !== b.buffer) a.buffer.release();
+  if (b.buffer !== undefined && a.buffer != null && a.buffer !== b.buffer)
+    a.buffer.release();
   return {
     ...a,
     ...b,
     dx: a.dx + b.dx,
     dy: a.dy + b.dy,
     damage: b.damage === null ? a.damage : union(a.damage, b.damage),
-    bufferDamage: b.bufferDamage === null ? a.bufferDamage : union(a.bufferDamage, b.bufferDamage),
+    bufferDamage:
+      b.bufferDamage === null
+        ? a.bufferDamage
+        : union(a.bufferDamage, b.bufferDamage),
     frames: [...a.frames, ...b.frames],
     feedback: [...a.feedback, ...b.feedback],
     moves: [...a.moves, ...b.moves],
@@ -607,7 +818,8 @@ export class Subsurface implements Role {
       const s = r.as(Surface);
       const p = this.parent;
       if (p === null) return;
-      if (s === surface || !p.isSibling(s)) resource.error(BAD_SURFACE, "not a sibling or the parent");
+      if (s === surface || !p.isSibling(s))
+        resource.error(BAD_SURFACE, "not a sibling or the parent");
       p.move(() => p.restack(surface, s, above));
     };
     resource
@@ -655,21 +867,27 @@ export class Subsurface implements Role {
 const BAD_VALUE = 0;
 const NO_SURFACE = 3;
 
-export function bindViewport(v: Resource<typeof wp_viewport>, surface: Surface): void {
+export function bindViewport(
+  v: Resource<typeof wp_viewport>,
+  surface: Surface,
+): void {
   const check = (): void => {
     if (!surface.alive) v.error(NO_SURFACE, "the surface is gone");
   };
   v.on({
     set_source: (x, y, w, h) => {
       check();
-      if (x === -1 && y === -1 && w === -1 && h === -1) return surface.setViewport(null, undefined);
-      if (x < 0 || y < 0 || w <= 0 || h <= 0 || w > SIDE || h > SIDE) v.error(BAD_VALUE, "invalid source");
+      if (x === -1 && y === -1 && w === -1 && h === -1)
+        return surface.setViewport(null, undefined);
+      if (x < 0 || y < 0 || w <= 0 || h <= 0 || w > SIDE || h > SIDE)
+        v.error(BAD_VALUE, "invalid source");
       surface.setViewport({ x, y, w, h }, undefined);
     },
     set_destination: (w, h) => {
       check();
       if (w === -1 && h === -1) return surface.setViewport(undefined, null);
-      if (w <= 0 || h <= 0 || w > SIDE || h > SIDE) v.error(BAD_VALUE, "invalid destination");
+      if (w <= 0 || h <= 0 || w > SIDE || h > SIDE)
+        v.error(BAD_VALUE, "invalid destination");
       surface.setViewport(undefined, { w, h });
     },
   }).onEnd(() => {

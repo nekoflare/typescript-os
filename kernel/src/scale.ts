@@ -9,7 +9,11 @@ import type { Surface } from "./fb";
 export function fitSurface(s: Surface, w: number, h: number): Surface {
   const k = Math.min(1, w / s.width, h / s.height);
   if (k === 1) return s;
-  return shrinkSurface(s, Math.max(1, Math.round(s.width * k)), Math.max(1, Math.round(s.height * k)));
+  return shrinkSurface(
+    s,
+    Math.max(1, Math.round(s.width * k)),
+    Math.max(1, Math.round(s.height * k)),
+  );
 }
 
 /** `s` shrunk to dw x dh (neither more than it is), by the same box filter. */
@@ -42,7 +46,12 @@ export function shrinkSurface(s: Surface, dw: number, dh: number): Surface {
         }
       }
       const area = (x1 - x0) * (y1 - y0);
-      out[y * dw + x] = ((Math.round(a / area) << 24) | (Math.round(r / area) << 16) | (Math.round(g / area) << 8) | Math.round(b / area)) >>> 0;
+      out[y * dw + x] =
+        ((Math.round(a / area) << 24) |
+          (Math.round(r / area) << 16) |
+          (Math.round(g / area) << 8) |
+          Math.round(b / area)) >>>
+        0;
     }
   }
   return { pixels: out, width: dw, height: dh };

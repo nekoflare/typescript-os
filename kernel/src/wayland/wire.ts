@@ -8,7 +8,18 @@
 import type { Connection } from "@/posix/sockets";
 import type { OpenFile } from "@/posix/vfs";
 
-export type ArgType = "int" | "uint" | "fixed" | "string" | "string?" | "object" | "object?" | "new_id" | "new" | "array" | "fd";
+export type ArgType =
+  | "int"
+  | "uint"
+  | "fixed"
+  | "string"
+  | "string?"
+  | "object"
+  | "object?"
+  | "new_id"
+  | "new"
+  | "array"
+  | "fd";
 type ValueOf<T extends ArgType> = T extends "int" | "uint" | "fixed" | "new_id"
   ? number
   : T extends "string"
@@ -24,11 +35,16 @@ type ValueOf<T extends ArgType> = T extends "int" | "uint" | "fixed" | "new_id"
             : T extends "array"
               ? Uint8Array
               : OpenFile;
-type Values<S extends readonly ArgType[]> = { -readonly [K in keyof S]: ValueOf<S[K]> };
+type Values<S extends readonly ArgType[]> = {
+  -readonly [K in keyof S]: ValueOf<S[K]>;
+};
 type Messages = Record<string, readonly ArgType[]>;
 
 /** An interface: its requests and events, in the order of their numbers. */
-export type Interface<Q extends Messages = Messages, E extends Messages = Messages> = {
+export type Interface<
+  Q extends Messages = Messages,
+  E extends Messages = Messages,
+> = {
   readonly name: string;
   readonly version: number;
   readonly requests: Q;
@@ -46,14 +62,29 @@ export function define<const Q extends Messages, const E extends Messages>(
   version: number,
   requests: Q,
   events: E,
-  destructors: readonly (keyof Q & string)[] = "destroy" in requests ? ["destroy"] : "release" in requests ? ["release"] : [],
+  destructors: readonly (keyof Q & string)[] = "destroy" in requests
+    ? ["destroy"]
+    : "release" in requests
+      ? ["release"]
+      : [],
   since: Partial<Record<keyof E & string, number>> = {},
 ): Interface<Q, E> {
-  return { name, version, requests, events, destructors, since, requestList: Object.entries(requests), eventList: Object.entries(events) };
+  return {
+    name,
+    version,
+    requests,
+    events,
+    destructors,
+    since,
+    requestList: Object.entries(requests),
+    eventList: Object.entries(events),
+  };
 }
 
 /** What's done on an object's requests. */
-export type Handlers<I extends Interface> = { [K in keyof I["requests"]]?: (...args: Values<I["requests"][K]>) => void };
+export type Handlers<I extends Interface> = {
+  [K in keyof I["requests"]]?: (...args: Values<I["requests"][K]>) => void;
+};
 
 /** The client made a mistake that ends its connection: which object, the object's error code, and why. */
 export class ProtocolError extends Error {
@@ -74,7 +105,8 @@ const IMPLEMENTATION = 3;
 /** An object a client knows. */
 export class Resource<I extends Interface = Interface> {
   alive = true;
-  private handlers: Record<string, ((...args: never[]) => void) | undefined> = {};
+  private handlers: Record<string, ((...args: never[]) => void) | undefined> =
+    {};
   private readonly ends: (() => void)[] = [];
 
   constructor(
@@ -97,17 +129,31 @@ export class Resource<I extends Interface = Interface> {
   }
   /** What it stands for, if that's one of those. */
   as<T>(type: abstract new (...args: never[]) => T): T {
-    if (!(this.data instanceof type)) throw new ProtocolError(this, INVALID_OBJECT, `${this.type.name}@${this.id} isn't a ${type.name}`);
+    if (!(this.data instanceof type))
+      throw new ProtocolError(
+        this,
+        INVALID_OBJECT,
+        `${this.type.name}@${this.id} isn't a ${type.name}`,
+      );
     return this.data;
   }
-  send<K extends keyof I["events"] & string>(event: K, ...args: Values<I["events"][K]>): void {
-    if (this.alive && this.version >= (this.type.since[event] ?? 1)) this.client.event(this, event, args);
+  send<K extends keyof I["events"] & string>(
+    event: K,
+    ...args: Values<I["events"][K]>
+  ): void {
+    if (this.alive && this.version >= (this.type.since[event] ?? 1))
+      this.client.event(this, event, args);
   }
   error(code: number, message: string): never {
     throw new ProtocolError(this, code, message);
   }
   /** An object made by one of its requests. */
-  make<T extends Interface>(type: T, id: number, data: unknown = null, version = Math.min(this.version, type.version)): Resource<T> {
+  make<T extends Interface>(
+    type: T,
+    id: number,
+    data: unknown = null,
+    version = Math.min(this.version, type.version),
+  ): Resource<T> {
     return this.client.make(type, version, id, data);
   }
   /** Ends it, as a request that does so. */
@@ -124,7 +170,9 @@ export class Resource<I extends Interface = Interface> {
   handle(request: string, args: unknown[]): void {
     const f = this.handlers[request];
     if (f !== undefined) f(...(args as never[]));
-    else for (const [i, t] of this.type.requests[request].entries()) if (t === "fd") (args[i] as OpenFile).unref();
+    else
+      for (const [i, t] of this.type.requests[request].entries())
+        if (t === "fd") (args[i] as OpenFile).unref();
   }
 }
 
@@ -179,18 +227,37 @@ export class Client {
     connection.onClose = () => this.disconnected();
   }
 
-  make<I extends Interface>(type: I, version: number, id: number, data: unknown = null): Resource<I> {
-    if (id === 0 || id >= SERVER_IDS || this.objects.has(id)) throw new ProtocolError(this.display, INVALID_OBJECT, `invalid new object ${id}`);
+  make<I extends Interface>(
+    type: I,
+    version: number,
+    id: number,
+    data: unknown = null,
+  ): Resource<I> {
+    if (id === 0 || id >= SERVER_IDS || this.objects.has(id))
+      throw new ProtocolError(
+        this.display,
+        INVALID_OBJECT,
+        `invalid new object ${id}`,
+      );
     if (this.objects.size >= OBJECTS) this.refuse("too many objects");
     return this.enter(type, version, id, data);
   }
-  private enter<I extends Interface>(type: I, version: number, id: number, data: unknown): Resource<I> {
+  private enter<I extends Interface>(
+    type: I,
+    version: number,
+    id: number,
+    data: unknown,
+  ): Resource<I> {
     const r = new Resource(this, type, version, id, data);
     this.objects.set(id, r as unknown as Resource);
     return r;
   }
   /** An object of the server's making. */
-  makeOwn<I extends Interface>(type: I, version: number, data: unknown = null): Resource<I> {
+  makeOwn<I extends Interface>(
+    type: I,
+    version: number,
+    data: unknown = null,
+  ): Resource<I> {
     if (this.nextId > 0xffffffff) this.refuse("too many objects");
     return this.enter(type, version, this.nextId++, data);
   }
@@ -203,16 +270,19 @@ export class Client {
     if (this.gone || n === 0) return;
     this.bytes += n;
     allBytes += n;
-    if (n > 0 && (this.bytes > BYTES || allBytes > ALL_BYTES)) this.refuse("too many pixels");
+    if (n > 0 && (this.bytes > BYTES || allBytes > ALL_BYTES))
+      this.refuse("too many pixels");
   }
   forget(r: Resource): void {
     if (this.objects.get(r.id) !== r) return;
     this.objects.delete(r.id);
-    if (r.id < SERVER_IDS) this.display.client.event(this.display, "delete_id", [r.id]);
+    if (r.id < SERVER_IDS)
+      this.display.client.event(this.display, "delete_id", [r.id]);
   }
   /** Its objects of a type. */
   *all<I extends Interface>(type: I): IterableIterator<Resource<I>> {
-    for (const r of this.objects.values()) if ((r.type as Interface) === type) yield r as unknown as Resource<I>;
+    for (const r of this.objects.values())
+      if ((r.type as Interface) === type) yield r as unknown as Resource<I>;
   }
 
   // ------------------------------------------------------------ out
@@ -229,7 +299,12 @@ export class Client {
         return;
       }
       if (t === "string" || t === "string?" || t === "array") {
-        const b = t === "array" ? (v as Uint8Array) : v === null ? null : encoder.encode(`${v as string}\0`);
+        const b =
+          t === "array"
+            ? (v as Uint8Array)
+            : v === null
+              ? null
+              : encoder.encode(`${v as string}\0`);
         const len = b === null ? 0 : b.length;
         room(n + len + 8);
         view.setUint32(n, len, true);
@@ -239,8 +314,14 @@ export class Client {
         return;
       }
       room(n + 4);
-      if (t === "object" || t === "object?") view.setUint32(n, v === null ? 0 : (v as Resource).id, true);
-      else view.setInt32(n, t === "fixed" ? toFixed(v as number) : (v as number) | 0, true);
+      if (t === "object" || t === "object?")
+        view.setUint32(n, v === null ? 0 : (v as Resource).id, true);
+      else
+        view.setInt32(
+          n,
+          t === "fixed" ? toFixed(v as number) : (v as number) | 0,
+          true,
+        );
       n += 4;
     });
     view.setUint32(0, r.id, true);
@@ -275,15 +356,36 @@ export class Client {
     }
     this.pending = data.slice(at);
   }
-  private request(d: DataView, data: Uint8Array, at: number, size: number, id: number, opcode: number): void {
+  private request(
+    d: DataView,
+    data: Uint8Array,
+    at: number,
+    size: number,
+    id: number,
+    opcode: number,
+  ): void {
     const r = this.objects.get(id);
-    if (r === undefined) throw new ProtocolError(this.display, INVALID_OBJECT, `invalid object ${id}`);
+    if (r === undefined)
+      throw new ProtocolError(
+        this.display,
+        INVALID_OBJECT,
+        `invalid object ${id}`,
+      );
     const q = r.type.requestList[opcode];
-    if (q === undefined) throw new ProtocolError(this.display, INVALID_METHOD, `invalid method ${opcode}, object ${r.type.name}@${id}`);
+    if (q === undefined)
+      throw new ProtocolError(
+        this.display,
+        INVALID_METHOD,
+        `invalid method ${opcode}, object ${r.type.name}@${id}`,
+      );
     const end = at + size;
     let o = at + 8;
     const bad = (): never => {
-      throw new ProtocolError(this.display, INVALID_METHOD, `invalid arguments for ${r.type.name}@${id}.${q[0]}`);
+      throw new ProtocolError(
+        this.display,
+        INVALID_METHOD,
+        `invalid arguments for ${r.type.name}@${id}.${q[0]}`,
+      );
     };
     const word = (): number => {
       if (o + 4 > end) bad();
@@ -343,11 +445,19 @@ export class Client {
       f();
     } catch (e) {
       if (e instanceof ProtocolError) {
-        this.log(`${this.name}: ${e.resource.type.name}@${e.resource.id}: ${e.message}`);
+        this.log(
+          `${this.name}: ${e.resource.type.name}@${e.resource.id}: ${e.message}`,
+        );
         this.event(this.display, "error", [e.resource, e.code, e.message]);
       } else {
-        this.log(`${this.name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-        this.event(this.display, "error", [this.display, IMPLEMENTATION, String(e)]);
+        this.log(
+          `${this.name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+        );
+        this.event(this.display, "error", [
+          this.display,
+          IMPLEMENTATION,
+          String(e),
+        ]);
       }
       this.close();
     }
@@ -371,7 +481,9 @@ export class Client {
       try {
         r.end();
       } catch (e) {
-        this.log(`${this.name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+        this.log(
+          `${this.name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+        );
       }
     }
     this.objects.clear();

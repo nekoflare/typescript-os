@@ -6,10 +6,17 @@ import type { IconName, Surface } from "@/fb";
 /** A picture in both sizes: `small` is what AppIcon shows at 16 pixels. */
 export type Art = Surface & { small: Surface };
 
-const blank = (n: number): Surface => ({ pixels: new Uint32Array(n * n), width: n, height: n });
+const blank = (n: number): Surface => ({
+  pixels: new Uint32Array(n * n),
+  width: n,
+  height: n,
+});
 
 function ico(name: IconName): Art {
-  return { ...(iconImage(name, 32) ?? blank(32)), small: iconImage(name, 16) ?? blank(16) };
+  return {
+    ...(iconImage(name, 32) ?? blank(32)),
+    small: iconImage(name, 16) ?? blank(16),
+  };
 }
 
 /** `top` over `base`, its top left at (x, y); pixels are premultiplied. */
@@ -31,7 +38,9 @@ function over(base: Surface, top: Surface, x: number, y: number): Surface {
 /** Every other pixel. */
 function half(s: Surface): Surface {
   const out = blank(s.width / 2);
-  for (let y = 0; y < out.height; y++) for (let x = 0; x < out.width; x++) out.pixels[y * out.width + x] = s.pixels[y * 2 * s.width + x * 2];
+  for (let y = 0; y < out.height; y++)
+    for (let x = 0; x < out.width; x++)
+      out.pixels[y * out.width + x] = s.pixels[y * 2 * s.width + x * 2];
   return out;
 }
 
@@ -54,7 +63,14 @@ const links = new Map<Art, Art>();
 /** The same, with the arrow of a shortcut in its corner, as Windows draws a link. */
 export function linked(a: Art): Art {
   let l = links.get(a);
-  if (l === undefined) links.set(a, (l = { ...over(a, SHORTCUT, 0, 0), small: over(a.small, SHORTCUT.small, 0, 0) }));
+  if (l === undefined)
+    links.set(
+      a,
+      (l = {
+        ...over(a, SHORTCUT, 0, 0),
+        small: over(a.small, SHORTCUT.small, 0, 0),
+      }),
+    );
   return l;
 }
 
@@ -75,7 +91,13 @@ function light(n: number): Surface {
   for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
       const d = Math.hypot(x - (n - 1) / 2, y - (n - 1) / 2);
-      if (d < n / 2) out.pixels[y * n + x] = d > n / 2 - 1.3 ? 0xff004000 : x + y < n * 0.7 ? 0xff80ff80 : 0xff00c000;
+      if (d < n / 2)
+        out.pixels[y * n + x] =
+          d > n / 2 - 1.3
+            ? 0xff004000
+            : x + y < n * 0.7
+              ? 0xff80ff80
+              : 0xff00c000;
     }
   return out;
 }
@@ -83,7 +105,14 @@ const lit = new Map<Art, Art>();
 /** The same, with a green light on: it's mounted. */
 export function mounted(a: Art): Art {
   let l = lit.get(a);
-  if (l === undefined) lit.set(a, (l = { ...over(a, light(10), 1, 21), small: over(a.small, light(6), 0, 10) }));
+  if (l === undefined)
+    lit.set(
+      a,
+      (l = {
+        ...over(a, light(10), 1, 21),
+        small: over(a.small, light(6), 0, 10),
+      }),
+    );
   return l;
 }
 export const HOME = ico("home");
@@ -94,6 +123,9 @@ export const USER = ico("user");
 export const ADMIN = ico("admin");
 const NO = ico("no");
 /** A user who can't log on: theirs, with the "no" sign over its corner. */
-export const DISABLED_USER: Art = { ...over(USER, NO.small, 16, 16), small: over(USER.small, half(NO.small), 8, 8) };
+export const DISABLED_USER: Art = {
+  ...over(USER, NO.small, 16, 16),
+  small: over(USER.small, half(NO.small), 8, 8),
+};
 export const USERS = ico("users");
 export const KEYS = ico("keys");

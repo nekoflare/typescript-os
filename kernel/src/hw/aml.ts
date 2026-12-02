@@ -45,7 +45,13 @@ function tableBytes(h: TableHeader): Table {
   const p = new Phys(h.address, h.length);
   const bytes = new Uint8Array(h.length);
   for (let i = 0; i < h.length; i++) bytes[i] = p.u8(i);
-  return { signature: h.signature, oemId: h.oem, oemTableId: h.oemTable, address: h.address, bytes };
+  return {
+    signature: h.signature,
+    oemId: h.oem,
+    oemTableId: h.oemTable,
+    address: h.address,
+    bytes,
+  };
 }
 
 function errorText(e: unknown): string {
@@ -68,19 +74,45 @@ const PCI_DATA = 0xcfc;
 // A PCI function's configuration space at `off`: through ECAM if the MCFG
 // covers it, else configuration mechanism #1 (the first 256 bytes only;
 // x86's ports).
-function pciConfig(p: PciAddress, off: number, width: AccessWidth, value: number, write: boolean): number {
+function pciConfig(
+  p: PciAddress,
+  off: number,
+  width: AccessWidth,
+  value: number,
+  write: boolean,
+): number {
   const a = acpi();
-  const range = a ? a.ecam.find((e) => e.segment === p.segment && p.bus >= e.startBus && p.bus <= e.endBus) : undefined;
+  const range = a
+    ? a.ecam.find(
+        (e) =>
+          e.segment === p.segment && p.bus >= e.startBus && p.bus <= e.endBus,
+      )
+    : undefined;
   if (range !== undefined) {
-    const addr = range.base + (p.bus - range.startBus) * 1048576 + p.device * 32768 + p.fn * 4096 + off;
+    const addr =
+      range.base +
+      (p.bus - range.startBus) * 1048576 +
+      p.device * 32768 +
+      p.fn * 4096 +
+      off;
     mapPhys(addr - (addr % 4096), 4096, true);
     if (write) physWrite(addr, width, value);
     return write ? 0 : physRead(addr, width);
   }
   if (__JSOS_ARCH__ !== "x86_64" || p.segment !== 0 || off >= 256) {
-    throw new Error(`PCI config ${p.segment}:${p.bus}:${p.device}.${p.fn}+${off}: no ECAM for it`);
+    throw new Error(
+      `PCI config ${p.segment}:${p.bus}:${p.device}.${p.fn}+${off}: no ECAM for it`,
+    );
   }
-  outl(PCI_ADDRESS, (0x80000000 | (p.bus << 16) | (p.device << 11) | (p.fn << 8) | (off & 0xfc)) >>> 0);
+  outl(
+    PCI_ADDRESS,
+    (0x80000000 |
+      (p.bus << 16) |
+      (p.device << 11) |
+      (p.fn << 8) |
+      (off & 0xfc)) >>>
+      0,
+  );
   const port = PCI_DATA + (off & 3);
   if (write) {
     portOut(port, width, value);
@@ -93,7 +125,8 @@ function kernelHost(findTable: Host["findTable"]): Host {
   const host: Host = {
     now: () => timeNow(),
     log: (message) => print(`aml: ${message}`),
-    mapMemory: (address, length, uncached) => mapPhys(address, length, uncached),
+    mapMemory: (address, length, uncached) =>
+      mapPhys(address, length, uncached),
     readMemory: (address, width) => physRead(address, width),
     writeMemory: (address, width, value) => physWrite(address, width, value),
     readPciConfig: (p, offset, width) => pciConfig(p, offset, width, 0, false),
@@ -125,26 +158,55 @@ export function amlSummary(): AmlSummary | null {
 export function startAml(): string[] {
   if (interp !== null) return [];
   const a = acpi();
-  if (a === null || a.fadt === null || a.fadt.dsdt === 0) return ["aml: no DSDT"];
-  const headers = a.tables.filter((t) => (t.signature === "DSDT" || t.signature === "SSDT") && t.checksumOk);
+  if (a === null || a.fadt === null || a.fadt.dsdt === 0)
+    return ["aml: no DSDT"];
+  const headers = a.tables.filter(
+    (t) => (t.signature === "DSDT" || t.signature === "SSDT") && t.checksumOk,
+  );
   const dsdt = headers.find((t) => t.signature === "DSDT");
   if (dsdt === undefined) return ["aml: the DSDT's checksum is wrong"];
   // The DSDT first, then the SSDTs in the order the XSDT lists them.
-  const tables = [dsdt, ...headers.filter((t) => t.signature === "SSDT")].map(tableBytes);
+  const tables = [dsdt, ...headers.filter((t) => t.signature === "SSDT")].map(
+    tableBytes,
+  );
   return loadNamespace(tables, (sig, oem, oemTable) => {
-    const h = a.tables.find((t) => t.signature === sig && (oem === "" || t.oem === oem) && (oemTable === "" || t.oemTable === oemTable));
+    const h = a.tables.find(
+      (t) =>
+        t.signature === sig &&
+        (oem === "" || t.oem === oem) &&
+        (oemTable === "" || t.oemTable === oemTable),
+    );
     return h === undefined ? null : tableBytes(h);
   });
 }
 
 /** Loads definition blocks (the DSDT first) into a new namespace and initialises it. */
-export function loadNamespace(tables: Table[], findTable: Host["findTable"]): string[] {
+export function loadNamespace(
+  tables: Table[],
+  findTable: Host["findTable"],
+): string[] {
   const t0 = timeNow();
   const it = new Interpreter(kernelHost(findTable));
   interp = it;
   // What _OSI says yes to besides Windows (acpi.js says no to these until told).
-  for (const f of ["Module Device", "Processor Device", "3.0 Thermal Model", "Processor Aggregator Device"]) it.installInterface(f);
-  const s: AmlSummary = { tables: [], bytes: 0, names: 0, methods: 0, devices: 0, initialised: 0, loadErrors: 0, initErrors: 0, ms: 0 };
+  for (const f of [
+    "Module Device",
+    "Processor Device",
+    "3.0 Thermal Model",
+    "Processor Aggregator Device",
+  ])
+    it.installInterface(f);
+  const s: AmlSummary = {
+    tables: [],
+    bytes: 0,
+    names: 0,
+    methods: 0,
+    devices: 0,
+    initialised: 0,
+    loadErrors: 0,
+    initErrors: 0,
+    ms: 0,
+  };
   for (const t of tables) {
     try {
       it.load(t);
@@ -160,7 +222,8 @@ export function loadNamespace(tables: Table[], findTable: Host["findTable"]): st
   s.initialised = init.initialized;
   s.initErrors = init.errors;
   const pic = it.find("\\_PIC");
-  if (pic !== null && amlEvaluateNode(it, pic, [integer(1)]) === null) s.initErrors++;
+  if (pic !== null && amlEvaluateNode(it, pic, [integer(1)]) === null)
+    s.initErrors++;
   walk(it.root, (n) => {
     s.names++;
     if (n.obj.type === METHOD) s.methods++;
@@ -187,7 +250,11 @@ export function deviceStatus(n: Node): number {
 }
 
 /** Evaluates `path` (a method is called with `args`): its value, or null if it isn't there or failed. */
-export function evaluate(path: string, args: Obj[] = [], scope: Node | null = null): Obj | null {
+export function evaluate(
+  path: string,
+  args: Obj[] = [],
+  scope: Node | null = null,
+): Obj | null {
   const it = interp;
   return it === null ? null : amlEvaluate(it, path, args, scope ?? it.root);
 }

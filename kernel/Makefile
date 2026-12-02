@@ -25,6 +25,8 @@
 # firmware and the disk, or the Image. UEFI=yes has x86-64 boot by OVMF, and
 # DISKS=usb from a USB stick.
 #   make test     boot it headless and compare the serial output with test.expected
+#                 (and check that the sources are as Prettier formats them)
+#   make format   format the sources with Prettier (.prettierrc.json, .prettierignore)
 #   make posix    tests/posix: a kernel that runs programs, and what they print in build/posix/serial
 #   make posix-amd  the same on an x86-64 CPU that has no sysenter (build/posix/serial-amd)
 #   make usbtest  the USB core, hubs, HID and storage on the host, against simulated devices
@@ -39,7 +41,7 @@
 # image: util-linux, mtools, e2fsprogs 1.47.1 or later, with libarchive),
 # mkfs.fat, fsck.fat and e2fsck (make test: dosfstools, e2fsprogs),
 # qemu-system-x86_64 with KVM (qemu-system-ARCH and its edk2 elsewhere), curl,
-# and `npm install` here for tsc and esbuild. Limine is the ports' (host:limine),
+# and `npm install` here for tsc, esbuild and Prettier. Limine is the ports' (host:limine),
 # which Jinx builds the first time: what Jinx needs, too (ports/README.md).
 
 CLANG ?= clang
@@ -197,7 +199,7 @@ OBJS := $(RUNTIME_OBJS) $(B)/platform/fontdata.o $(PLATFORM_CXX:%=$(B)/platform/
 CASES_DIR := ../tests/cases
 CASES := $(patsubst $(CASES_DIR)/%.js,%,$(wildcard $(CASES_DIR)/*.js))
 
-.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image hot test test-session test-fs test-usb test-pwr perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
+.PHONY: all run new-image serve-media serve-ftp start-ircserver tap untap image run-image test-image hot test format test-format test-session test-fs test-usb test-pwr perf cases posix posix-amd clean fstest usbtest pwrtest FORCE
 # Keep the intermediate files of the pattern rules (.ll, .o, .elf, .img).
 .SECONDARY:
 all: run-disk
@@ -724,7 +726,7 @@ QEMU_TEST = $(QEMU) $(QEMUFLAGS) -m 1G $(QEMU_TEST_DEVICES) $(QEMU_USB) $(QEMU_A
 # filesystem drivers and the power graph, then the USB core's. test.passed says
 # it all passed, for cargo test, whose one make does other things besides
 # (compiler/tests/all/main.rs).
-test: test-session test-fs test-pwr
+test: test-format test-session test-fs test-pwr
 	@# After the session: tools/usbtest.mjs runs on real time (ten times
 	@# fast), which the busiest part of cargo test, at the start, can
 	@# make miss (TODO.md).
@@ -741,6 +743,11 @@ test-session: $(TEST_DISKS) $(QEMU_FIRMWARE_FILES)
 	fsck.fat -n $(B)/test-part.img > $(B)/fsck.txt || { cat $(B)/fsck.txt; exit 1; }
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/A long file name.txt" | grep -qx "written by JSOS"
 	MTOOLS_SKIP_CHECK=1 mtype -i $(B)/test-part.img "::/My Documents/Read Me.txt" | grep -qx "short"
+# The sources as Prettier formats them (make format to make them so).
+test-format:
+	node_modules/.bin/prettier --check . --log-level warn
+format:
+	node_modules/.bin/prettier --write . --log-level warn
 # The filesystem drivers on the host, briefly (make fstest for more).
 test-fs:
 	@mkdir -p $(B)

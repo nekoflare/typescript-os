@@ -15,7 +15,10 @@ const disks = new Map<string, DiskInfo>();
 /** The device made for each (the same each time: a driver may know it again). */
 const devices = new Map<string, BlockDevice>();
 let nextId = 1;
-const asked = new Map<number, { resolve(v: Uint8Array | null): void; reject(e: unknown): void }>();
+const asked = new Map<
+  number,
+  { resolve(v: Uint8Array | null): void; reject(e: unknown): void }
+>();
 
 export class DiskError extends Error {}
 
@@ -57,7 +60,10 @@ function contents(d: DiskInfo): Promise<Contents | null> {
   let f = found.get(d.name);
   if (f === undefined) {
     const device = diskDevice(d.name);
-    f = device === null || d.parted ? Promise.resolve(null) : identify(device).catch(() => null);
+    f =
+      device === null || d.parted
+        ? Promise.resolve(null)
+        : identify(device).catch(() => null);
     found.set(d.name, f);
   }
   return f;
@@ -69,19 +75,43 @@ export async function listDevices(): Promise<Omit<Device, "mounted">[]> {
     all.map(async (d) => {
       const c = await contents(d);
       return {
-        name: d.name, size: d.sectors * d.sectorSize, readOnly: d.readOnly, removable: d.removable, disk: d.disk, description: d.description,
-        type: c?.type ?? null, ownerless: c?.ownerless ?? false, label: c?.label ?? "", uuid: c?.uuid ?? "",
+        name: d.name,
+        size: d.sectors * d.sectorSize,
+        readOnly: d.readOnly,
+        removable: d.removable,
+        disk: d.disk,
+        description: d.description,
+        type: c?.type ?? null,
+        ownerless: c?.ownerless ?? false,
+        label: c?.label ?? "",
+        uuid: c?.uuid ?? "",
       };
     }),
   );
 }
 /** The disk that `root=` names: /dev/sda2, PARTUUID=54534f53-02, UUID=... or LABEL=...; its name, and what's on it. */
-export async function findDisk(spec: string): Promise<{ name: string; type: string } | null> {
-  const [, kind, value] = /^(PARTUUID|UUID|LABEL)=(.*)$/.exec(spec) ?? ["", "name", spec.replace(/^\/dev\//, "")];
+export async function findDisk(
+  spec: string,
+): Promise<{ name: string; type: string } | null> {
+  const [, kind, value] = /^(PARTUUID|UUID|LABEL)=(.*)$/.exec(spec) ?? [
+    "",
+    "name",
+    spec.replace(/^\/dev\//, ""),
+  ];
   for (const d of disks.values()) {
-    if (d.parted || (kind === "name" && d.name !== value) || (kind === "PARTUUID" && d.partUuid.toLowerCase() !== value.toLowerCase())) continue;
+    if (
+      d.parted ||
+      (kind === "name" && d.name !== value) ||
+      (kind === "PARTUUID" && d.partUuid.toLowerCase() !== value.toLowerCase())
+    )
+      continue;
     const c = await contents(d);
-    if (c === null || (kind === "UUID" && c.uuid.toLowerCase() !== value.toLowerCase()) || (kind === "LABEL" && c.label !== value)) continue;
+    if (
+      c === null ||
+      (kind === "UUID" && c.uuid.toLowerCase() !== value.toLowerCase()) ||
+      (kind === "LABEL" && c.label !== value)
+    )
+      continue;
     return { name: d.name, type: c.type };
   }
   return null;
@@ -116,7 +146,8 @@ export function diskDevice(source: string): BlockDevice | null {
     blockSize: d.sectorSize,
     blocks: d.sectors,
     readOnly: d.readOnly,
-    read: async (block, count) => (await ask([nextId++, name, "read", block, count]))!,
+    read: async (block, count) =>
+      (await ask([nextId++, name, "read", block, count]))!,
     write: (block, data) => {
       onWrite(name, d.disk);
       return ask([nextId++, name, "write", block, data]).then(() => {});

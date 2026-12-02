@@ -79,13 +79,13 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT } from '@/doom/core/fixed';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import { REMOVED, ThinkerNode } from '@/doom/world/thinkers';
-import { PlaneMoveResult } from './doors';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT } from "@/doom/core/fixed";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import { REMOVED, ThinkerNode } from "@/doom/world/thinkers";
+import { PlaneMoveResult } from "./doors";
 
-export { PlaneMoveResult } from './doors';
+export { PlaneMoveResult } from "./doors";
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -183,7 +183,14 @@ export interface PlatCallbacks {
    * T_MovePlane(sector, speed, destheight, crush, floorOrCeiling,
    * direction).  Plats always pass `floorOrCeiling = 0`.
    */
-  movePlane(sector: PlatSector, speed: Fixed, destheight: Fixed, crush: boolean, floorOrCeiling: 0 | 1, direction: -1 | 1): PlaneMoveResult;
+  movePlane(
+    sector: PlatSector,
+    speed: Fixed,
+    destheight: Fixed,
+    crush: boolean,
+    floorOrCeiling: 0 | 1,
+    direction: -1 | 1,
+  ): PlaneMoveResult;
 
   /** P_FindLowestFloorSurrounding — minimum neighbor floorheight. */
   findLowestFloorSurrounding(sector: PlatSector): Fixed;
@@ -264,7 +271,7 @@ export class ActivePlats {
         return;
       }
     }
-    throw new Error('P_AddActivePlat: no more plats!');
+    throw new Error("P_AddActivePlat: no more plats!");
   }
 
   /**
@@ -318,9 +325,19 @@ export function tPlatRaise(thinker: ThinkerNode, plats: ActivePlats): void {
 
   switch (plat.status) {
     case PlatStatus.up: {
-      const res = callbacks.movePlane(plat.sector, plat.speed, plat.high, plat.crush, 0, 1);
+      const res = callbacks.movePlane(
+        plat.sector,
+        plat.speed,
+        plat.high,
+        plat.crush,
+        0,
+        1,
+      );
 
-      if (plat.type === PlatType.raiseAndChange || plat.type === PlatType.raiseToNearestAndChange) {
+      if (
+        plat.type === PlatType.raiseAndChange ||
+        plat.type === PlatType.raiseToNearestAndChange
+      ) {
         if ((callbacks.getLevelTime() & 7) === 0) {
           callbacks.startSectorSound?.(plat.sector, SFX_STNMOV);
         }
@@ -350,7 +367,14 @@ export function tPlatRaise(thinker: ThinkerNode, plats: ActivePlats): void {
     }
 
     case PlatStatus.down: {
-      const res = callbacks.movePlane(plat.sector, plat.speed, plat.low, false, 0, -1);
+      const res = callbacks.movePlane(
+        plat.sector,
+        plat.speed,
+        plat.low,
+        false,
+        0,
+        -1,
+      );
       if (res === PlaneMoveResult.pastdest) {
         plat.count = plat.wait;
         plat.status = PlatStatus.waiting;
@@ -406,7 +430,15 @@ export function tPlatRaise(thinker: ThinkerNode, plats: ActivePlats): void {
  * `sec.floorpic = line.frontFloorpic` is set BEFORE the plat begins
  * moving.  The visual change is immediate; the height move follows.
  */
-export function evDoPlat(line: PlatLine, type: PlatType, amount: number, sectors: readonly PlatSector[], thinkerList: ThinkerList, plats: ActivePlats, callbacks: PlatCallbacks): number {
+export function evDoPlat(
+  line: PlatLine,
+  type: PlatType,
+  amount: number,
+  sectors: readonly PlatSector[],
+  thinkerList: ThinkerList,
+  plats: ActivePlats,
+  callbacks: PlatCallbacks,
+): number {
   if (type === PlatType.perpetualRaise) {
     pActivateInStasis(line.tag, plats);
   }

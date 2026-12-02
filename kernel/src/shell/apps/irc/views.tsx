@@ -27,7 +27,8 @@ export const clip = { text: "" };
 
 /** A line's rows at `cols` columns: broken after spaces where it can be. */
 function wrap(line: Line, cols: number): Run[][] {
-  if (line.wrapped !== undefined && line.wrapped.cols === cols) return line.wrapped.rows;
+  if (line.wrapped !== undefined && line.wrapped.cols === cols)
+    return line.wrapped.rows;
   const runs = runsOf(line.text, line.color);
   let plain = "";
   for (const r of runs) plain += r.text;
@@ -67,7 +68,13 @@ type Scroll = { top: number; follow: boolean };
 const scrolls = new WeakMap<Win, Scroll>();
 
 /** The text of a window. */
-export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: {
+export function TextView({
+  win,
+  onContext,
+  onDoubleWord,
+  onScrollRef,
+  testID,
+}: {
   win: Win;
   version: number;
   onContext: (x: number, y: number) => void;
@@ -78,7 +85,10 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
 }) {
   const [view, setView] = useState({ w: 0, h: 0 });
   const [, bump] = useState(0);
-  const [sel, setSel] = useState<{ a: [number, number]; b: [number, number] } | null>(null);
+  const [sel, setSel] = useState<{
+    a: [number, number];
+    b: [number, number];
+  } | null>(null);
   let sc = scrolls.get(win);
   if (sc === undefined) {
     sc = { top: 0, follow: true };
@@ -102,18 +112,29 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
   const live = useRef(setTop);
   live.current = setTop;
   useEffect(() => {
-    onScrollRef?.((pages) => live.current(scrolls.get(win)!.top + pages * Math.max(1, visible - 1)));
+    onScrollRef?.((pages) =>
+      live.current(scrolls.get(win)!.top + pages * Math.max(1, visible - 1)),
+    );
   }, [win]);
 
   const at = (e: PointerEvent): [number, number] => {
-    const r = Math.max(0, Math.min(rows.length - 1, top + Math.floor(e.localY / LH)));
+    const r = Math.max(
+      0,
+      Math.min(rows.length - 1, top + Math.floor(e.localY / LH)),
+    );
     return [r, Math.max(0, Math.floor((e.localX - MARGIN) / CW))];
   };
-  const before = (p: [number, number], q: [number, number]) => p[0] < q[0] || (p[0] === q[0] && p[1] <= q[1]);
+  const before = (p: [number, number], q: [number, number]) =>
+    p[0] < q[0] || (p[0] === q[0] && p[1] <= q[1]);
   const drag = useRef(false);
 
   const shown: ReactNode[] = [];
-  const [s0, s1] = sel === null ? [null, null] : before(sel.a, sel.b) ? [sel.a, sel.b] : [sel.b, sel.a];
+  const [s0, s1] =
+    sel === null
+      ? [null, null]
+      : before(sel.a, sel.b)
+        ? [sel.a, sel.b]
+        : [sel.b, sel.a];
   for (let i = top; i < Math.min(rows.length, top + visible + 1); i++) {
     const y = (i - top) * LH;
     let col = 0;
@@ -123,15 +144,48 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
       const fg = PALETTE[r.fg < 0 ? 1 : r.fg];
       const bg = r.bg < 0 ? null : PALETTE[r.bg];
       shown.push(
-        <View key={`${i}:${j}`} style={{ position: "absolute", left: x, top: y, width: r.text.length * CW + 2, height: LH }}>
-          <Text style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: fg, ...(bg === null ? {} : { backgroundColor: bg }) }}>{r.text}</Text>
+        <View
+          key={`${i}:${j}`}
+          style={{
+            position: "absolute",
+            left: x,
+            top: y,
+            width: r.text.length * CW + 2,
+            height: LH,
+          }}
+        >
+          <Text
+            style={{
+              fontFamily: "pixel-mono",
+              fontSize: SIZE,
+              color: fg,
+              ...(bg === null ? {} : { backgroundColor: bg }),
+            }}
+          >
+            {r.text}
+          </Text>
           {/* Bold is struck over a pixel to the right, as Windows bolds a fixed font: the cells stay as wide. */}
           {r.bold ? (
             <View style={{ position: "absolute", left: 1, top: 0 }}>
-              <Text style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: fg }}>{r.text}</Text>
+              <Text
+                style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: fg }}
+              >
+                {r.text}
+              </Text>
             </View>
           ) : null}
-          {r.underline ? <View style={{ position: "absolute", left: 0, bottom: 2, width: r.text.length * CW, height: 1, backgroundColor: fg }} /> : null}
+          {r.underline ? (
+            <View
+              style={{
+                position: "absolute",
+                left: 0,
+                bottom: 2,
+                width: r.text.length * CW,
+                height: 1,
+                backgroundColor: fg,
+              }}
+            />
+          ) : null}
         </View>,
       );
       col += r.text.length;
@@ -140,7 +194,21 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
       const len = rowText(rows[i]).length;
       const a = i === s0[0] ? Math.min(s0[1], len) : 0;
       const b = i === s1[0] ? Math.min(s1[1] + 1, len) : len;
-      if (b > a) shown.push(<View key={`sel${i}`} style={{ position: "absolute", left: MARGIN + a * CW, top: y, width: (b - a) * CW, height: LH, backgroundColor: NAVY, backgroundAlpha: 140 }} />);
+      if (b > a)
+        shown.push(
+          <View
+            key={`sel${i}`}
+            style={{
+              position: "absolute",
+              left: MARGIN + a * CW,
+              top: y,
+              width: (b - a) * CW,
+              height: LH,
+              backgroundColor: NAVY,
+              backgroundAlpha: 140,
+            }}
+          />,
+        );
     }
   }
 
@@ -156,11 +224,20 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
   };
 
   return (
-    <View style={{ flexDirection: "row", flexGrow: 1, flexShrink: 1, backgroundColor: WHITE }}>
+    <View
+      style={{
+        flexDirection: "row",
+        flexGrow: 1,
+        flexShrink: 1,
+        backgroundColor: WHITE,
+      }}
+    >
       <View
         testID={testID}
         style={{ flexGrow: 1, flexShrink: 1, backgroundColor: WHITE }}
-        onLayout={(r) => (r.w !== view.w || r.h !== view.h) && setView({ w: r.w, h: r.h })}
+        onLayout={(r) =>
+          (r.w !== view.w || r.h !== view.h) && setView({ w: r.w, h: r.h })
+        }
         onMouseDown={(e) => {
           if (e.button === 2) return onContext(e.x, e.y);
           if (e.button !== 0) return;
@@ -172,16 +249,27 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
           if (!drag.current || sel === null) return;
           if (!(e.buttons & 1)) return;
           const p = at(e);
-          if (p[0] !== sel.b[0] || p[1] !== sel.b[1]) setSel({ a: sel.a, b: p });
+          if (p[0] !== sel.b[0] || p[1] !== sel.b[1])
+            setSel({ a: sel.a, b: p });
         }}
         onMouseUp={() => {
           drag.current = false;
-          if (sel !== null && (sel.a[0] !== sel.b[0] || sel.a[1] !== sel.b[1]) && s0 !== null && s1 !== null) {
+          if (
+            sel !== null &&
+            (sel.a[0] !== sel.b[0] || sel.a[1] !== sel.b[1]) &&
+            s0 !== null &&
+            s1 !== null
+          ) {
             // Copied as it's let go, and the selection goes, as mIRC did.
             const out: string[] = [];
             for (let i = s0[0]; i <= s1[0]; i++) {
               const t = rowText(rows[i]);
-              out.push(t.slice(i === s0[0] ? s0[1] : 0, i === s1[0] ? s1[1] + 1 : t.length));
+              out.push(
+                t.slice(
+                  i === s0[0] ? s0[1] : 0,
+                  i === s1[0] ? s1[1] + 1 : t.length,
+                ),
+              );
             }
             clip.text = out.join("\n");
           }
@@ -194,7 +282,15 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
       </View>
       <View style={{ width: 16, flexShrink: 0 }}>
         <View style={{ position: "absolute", left: 0, top: 0 }}>
-          <ScrollBar vertical length={view.h} view={visible} content={rows.length} pos={top} line={1} onScroll={setTop} />
+          <ScrollBar
+            vertical
+            length={view.h}
+            view={visible}
+            content={rows.length}
+            pos={top}
+            line={1}
+            onScroll={setTop}
+          />
         </View>
       </View>
     </View>
@@ -203,7 +299,15 @@ export function TextView({ win, onContext, onDoubleWord, onScrollRef, testID }: 
 
 // ---- the nick list
 
-export function NickList({ win, order, selected, onSelect, onOpen, onContext, width }: {
+export function NickList({
+  win,
+  order,
+  selected,
+  onSelect,
+  onOpen,
+  onContext,
+  width,
+}: {
   win: Win;
   version: number;
   order: string;
@@ -227,16 +331,30 @@ export function NickList({ win, order, selected, onSelect, onOpen, onContext, wi
   const max = Math.max(0, members.length - visible);
   const t = Math.min(top, max);
   const anchor = useRef<string | null>(null);
-  const hit = (e: PointerEvent): Member | null => members[t + Math.floor((e.localY - 1) / LH)] ?? null;
+  const hit = (e: PointerEvent): Member | null =>
+    members[t + Math.floor((e.localY - 1) / LH)] ?? null;
   return (
-    <View style={{ width, flexShrink: 0, flexDirection: "row", bevel: "sunken", backgroundColor: WHITE }}>
+    <View
+      style={{
+        width,
+        flexShrink: 0,
+        flexDirection: "row",
+        bevel: "sunken",
+        backgroundColor: WHITE,
+      }}
+    >
       <View
         style={{ flexGrow: 1, flexShrink: 1, paddingTop: 1 }}
-        onLayout={(r) => (r.w !== view.w || r.h !== view.h) && setView({ w: r.w, h: r.h })}
+        onLayout={(r) =>
+          (r.w !== view.w || r.h !== view.h) && setView({ w: r.w, h: r.h })
+        }
         onMouseDown={(e) => {
           const m = hit(e);
           if (e.button === 2) {
-            const sel = m !== null && !selected.has(m.nick) ? new Set([m.nick]) : selected;
+            const sel =
+              m !== null && !selected.has(m.nick)
+                ? new Set([m.nick])
+                : selected;
             if (sel !== selected) onSelect(sel);
             return onContext(e.x, e.y, m?.nick ?? null);
           }
@@ -251,7 +369,9 @@ export function NickList({ win, order, selected, onSelect, onOpen, onContext, wi
             const i = members.findIndex((x) => x.nick === anchor.current);
             const j = members.indexOf(m);
             const [a, b] = i < j ? [i, j] : [j, i];
-            onSelect(new Set(members.slice(Math.max(0, a), b + 1).map((x) => x.nick)));
+            onSelect(
+              new Set(members.slice(Math.max(0, a), b + 1).map((x) => x.nick)),
+            );
           } else {
             anchor.current = m.nick;
             onSelect(new Set([m.nick]));
@@ -261,13 +381,33 @@ export function NickList({ win, order, selected, onSelect, onOpen, onContext, wi
           const m = hit(e);
           if (m !== null) onOpen(m.nick);
         }}
-        onWheel={(e) => setTop(Math.max(0, Math.min(max, t + (e.deltaY > 0 ? 3 : -3))))}
+        onWheel={(e) =>
+          setTop(Math.max(0, Math.min(max, t + (e.deltaY > 0 ? 3 : -3))))
+        }
       >
         {members.slice(t, t + visible + 1).map((m, i) => {
           const on = selected.has(m.nick);
           return (
-            <View key={m.nick} style={{ position: "absolute", left: 0, right: 0, top: 1 + i * LH, height: LH, paddingLeft: 2, backgroundColor: on ? NAVY : WHITE }}>
-              <Text numberOfLines={1} style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: on ? WHITE : BLACK }}>
+            <View
+              key={m.nick}
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: 1 + i * LH,
+                height: LH,
+                paddingLeft: 2,
+                backgroundColor: on ? NAVY : WHITE,
+              }}
+            >
+              <Text
+                numberOfLines={1}
+                style={{
+                  fontFamily: "pixel-mono",
+                  fontSize: SIZE,
+                  color: on ? WHITE : BLACK,
+                }}
+              >
                 {(m.prefixes[0] ?? "") + m.nick}
               </Text>
             </View>
@@ -277,7 +417,15 @@ export function NickList({ win, order, selected, onSelect, onOpen, onContext, wi
       {members.length > visible ? (
         <View style={{ width: 16, flexShrink: 0 }}>
           <View style={{ position: "absolute", left: 0, top: 0 }}>
-            <ScrollBar vertical length={view.h} view={visible} content={members.length} pos={t} line={1} onScroll={setTop} />
+            <ScrollBar
+              vertical
+              length={view.h}
+              view={visible}
+              content={members.length}
+              pos={t}
+              line={1}
+              onScroll={setTop}
+            />
           </View>
         </View>
       ) : null}
@@ -285,17 +433,46 @@ export function NickList({ win, order, selected, onSelect, onOpen, onContext, wi
   );
 }
 
-const rankOf = (m: Member, order: string) => (m.prefixes === "" ? order.length : order.indexOf(m.prefixes[0]));
+const rankOf = (m: Member, order: string) =>
+  m.prefixes === "" ? order.length : order.indexOf(m.prefixes[0]);
 
 // ---- the edit box
 
-const CODES: Record<string, string> = { b: "\x02", k: "\x03", u: "\x1f", o: "\x0f", r: "\x16" };
-const SHOWN: Record<string, string> = { "\x02": "B", "\x03": "K", "\x1f": "U", "\x0f": "O", "\x16": "R", "\x01": "A", "\x07": "G" };
+const CODES: Record<string, string> = {
+  b: "\x02",
+  k: "\x03",
+  u: "\x1f",
+  o: "\x0f",
+  r: "\x16",
+};
+const SHOWN: Record<string, string> = {
+  "\x02": "B",
+  "\x03": "K",
+  "\x1f": "U",
+  "\x0f": "O",
+  "\x16": "R",
+  "\x01": "A",
+  "\x07": "G",
+};
 
-type Box = { text: string; caret: number; history: string[]; at: number; complete: { stem: string; i: number; start: number } | null };
+type Box = {
+  text: string;
+  caret: number;
+  history: string[];
+  at: number;
+  complete: { stem: string; i: number; start: number } | null;
+};
 const boxes = new WeakMap<Win, Box>();
 
-export function EditBox({ win, active, nicks, onEnter, onPage, onKey, testID }: {
+export function EditBox({
+  win,
+  active,
+  nicks,
+  onEnter,
+  onPage,
+  onKey,
+  testID,
+}: {
   win: Win;
   active: boolean;
   /** For Tab: who there is to complete. */
@@ -327,12 +504,21 @@ export function EditBox({ win, active, nicks, onEnter, onPage, onKey, testID }: 
     setBlink(true);
     bump((v) => v + 1);
   };
-  const insert = (s: string) => set(b.text.slice(0, b.caret) + s + b.text.slice(b.caret), b.caret + s.length);
+  const insert = (s: string) =>
+    set(
+      b.text.slice(0, b.caret) + s + b.text.slice(b.caret),
+      b.caret + s.length,
+    );
   const onKeyDown = (e: KeyEvent) => {
     const k = e.key;
     const take = () => e.stopPropagation();
     if (k !== "Tab") b.complete = null;
-    if (e.ctrlKey && !e.altKey && k.length === 1 && CODES[k.toLowerCase()] !== undefined) {
+    if (
+      e.ctrlKey &&
+      !e.altKey &&
+      k.length === 1 &&
+      CODES[k.toLowerCase()] !== undefined
+    ) {
       take();
       return insert(CODES[k.toLowerCase()]);
     }
@@ -382,11 +568,18 @@ export function EditBox({ win, active, nicks, onEnter, onPage, onKey, testID }: 
         return set(b.text, b.text.length);
       case "Backspace":
         take();
-        if (b.caret > 0) set(b.text.slice(0, b.caret - 1) + b.text.slice(b.caret), b.caret - 1);
+        if (b.caret > 0)
+          set(
+            b.text.slice(0, b.caret - 1) + b.text.slice(b.caret),
+            b.caret - 1,
+          );
         return;
       case "Delete":
         take();
-        return set(b.text.slice(0, b.caret) + b.text.slice(b.caret + 1), b.caret);
+        return set(
+          b.text.slice(0, b.caret) + b.text.slice(b.caret + 1),
+          b.caret,
+        );
       case "ArrowUp":
         take();
         if (b.at > 0) {
@@ -429,7 +622,8 @@ export function EditBox({ win, active, nicks, onEnter, onPage, onKey, testID }: 
         c.i = (c.i + (e.shiftKey ? all.length - 1 : 1)) % all.length;
         const nick = all[c.i];
         const end = b.text.indexOf(" ", c.start);
-        const tail = end < 0 || end < b.caret ? b.text.slice(b.caret) : b.text.slice(end);
+        const tail =
+          end < 0 || end < b.caret ? b.text.slice(b.caret) : b.text.slice(end);
         set(b.text.slice(0, c.start) + nick + tail, c.start + nick.length);
         b.complete = c;
         return;
@@ -454,8 +648,21 @@ export function EditBox({ win, active, nicks, onEnter, onPage, onKey, testID }: 
   const flush = (i: number) => {
     if (plain === "") return;
     parts.push(
-      <View key={`p${i}`} style={{ position: "absolute", left: 2 + px * CW, top: 2, width: plain.length * CW + 2, height: LH }}>
-        <Text style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: BLACK }}>{plain}</Text>
+      <View
+        key={`p${i}`}
+        style={{
+          position: "absolute",
+          left: 2 + px * CW,
+          top: 2,
+          width: plain.length * CW + 2,
+          height: LH,
+        }}
+      >
+        <Text
+          style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: BLACK }}
+        >
+          {plain}
+        </Text>
       </View>,
     );
     px += plain.length;
@@ -469,8 +676,22 @@ export function EditBox({ win, active, nicks, onEnter, onPage, onKey, testID }: 
     }
     flush(i);
     parts.push(
-      <View key={`c${i}`} style={{ position: "absolute", left: 2 + px * CW, top: 2, width: CW, height: LH, backgroundColor: BLACK }}>
-        <Text style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: WHITE }}>{shown}</Text>
+      <View
+        key={`c${i}`}
+        style={{
+          position: "absolute",
+          left: 2 + px * CW,
+          top: 2,
+          width: CW,
+          height: LH,
+          backgroundColor: BLACK,
+        }}
+      >
+        <Text
+          style={{ fontFamily: "pixel-mono", fontSize: SIZE, color: WHITE }}
+        >
+          {shown}
+        </Text>
       </View>,
     );
     px++;
@@ -488,9 +709,29 @@ export function EditBox({ win, active, nicks, onEnter, onPage, onKey, testID }: 
         set(b.text, start + Math.round((e.localX - 2) / CW));
       }}
     >
-      <View style={{ position: "absolute", left: 0, right: 0, top: 0, height: 1, backgroundColor: 0x808080 }} />
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top: 0,
+          height: 1,
+          backgroundColor: 0x808080,
+        }}
+      />
       {parts}
-      {active && blink ? <View style={{ position: "absolute", left: 2 + (b.caret - start) * CW, top: 2, width: 1, height: LH, backgroundColor: BLACK }} /> : null}
+      {active && blink ? (
+        <View
+          style={{
+            position: "absolute",
+            left: 2 + (b.caret - start) * CW,
+            top: 2,
+            width: 1,
+            height: LH,
+            backgroundColor: BLACK,
+          }}
+        />
+      ) : null}
     </View>
   );
 }

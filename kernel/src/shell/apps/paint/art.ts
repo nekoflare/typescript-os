@@ -346,7 +346,19 @@ function cursor(rows: string[], hotX: number, hotY: number): Cursor {
 
 let cursors: Record<string, Cursor> | null = null;
 
-export type CursorName = "cross" | "pencil" | "fill" | "picker" | "magnifier" | "airbrush" | "move" | "sizeWE" | "sizeNS" | "sizeNWSE" | "none" | "ibeam";
+export type CursorName =
+  | "cross"
+  | "pencil"
+  | "fill"
+  | "picker"
+  | "magnifier"
+  | "airbrush"
+  | "move"
+  | "sizeWE"
+  | "sizeNS"
+  | "sizeNWSE"
+  | "none"
+  | "ibeam";
 
 /** Paint's pointers: black and white, the crosshair inverting what is under it. */
 export function paintCursor(name: CursorName): Cursor {
@@ -460,7 +472,22 @@ export function paintCursor(name: CursorName): Cursor {
         0,
       ),
       ibeam: cursor(
-        ["kkk.kkk", "...k...", "...k...", "...k...", "...k...", "...k...", "...k...", "...k...", "...k...", "...k...", "...k...", "...k...", "...k...", "kkk.kkk"],
+        [
+          "kkk.kkk",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "...k...",
+          "kkk.kkk",
+        ],
         3,
         7,
       ),

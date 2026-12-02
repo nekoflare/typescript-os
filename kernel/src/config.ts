@@ -21,7 +21,15 @@ export const hostname = (): string => useHostname.getState().name;
 async function words(path: string): Promise<string[][]> {
   try {
     const text = await files.readText(path, FILE_MAX);
-    return text.split("\n").map((l) => l.replace(/[#;].*$/, "").split(/\s+/).filter((w) => w !== "")).filter((w) => w.length > 0);
+    return text
+      .split("\n")
+      .map((l) =>
+        l
+          .replace(/[#;].*$/, "")
+          .split(/\s+/)
+          .filter((w) => w !== ""),
+      )
+      .filter((w) => w.length > 0);
   } catch (e) {
     if (e instanceof FsError) return [];
     throw e;
@@ -39,10 +47,17 @@ async function read(): Promise<void> {
   const hosts = new Map<string, number>();
   for (const [address, ...names] of await words("/etc/hosts")) {
     const ip = parseIp(address);
-    if (ip !== null) for (const n of names) if (!hosts.has(n.toLowerCase())) hosts.set(n.toLowerCase(), ip);
+    if (ip !== null)
+      for (const n of names)
+        if (!hosts.has(n.toLowerCase())) hosts.set(n.toLowerCase(), ip);
   }
   setHosts(hosts);
-  const servers = (await words("/etc/resolv.conf")).flatMap(([what, address]) => (what === "nameserver" && address !== undefined ? (parseIp(address) ?? []) : []));
+  const servers = (await words("/etc/resolv.conf")).flatMap(
+    ([what, address]) =>
+      what === "nameserver" && address !== undefined
+        ? (parseIp(address) ?? [])
+        : [],
+  );
   setServers(servers.slice(0, SERVERS_MAX));
 }
 function rename(name: string): void {

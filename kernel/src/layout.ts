@@ -1,12 +1,40 @@
 // Flexbox layout, for react-fb: Yoga (kernel/platform/layout.cpp) behind the
 // layout* intrinsics. A node is a number; its style is set from a react-fb
 // style object, sending Yoga only the properties that changed.
-import { layoutCalculate, layoutDirty, layoutFree, layoutInsert, layoutNew, layoutRemove, layoutResult, layoutStyle } from "jsos:intrinsics";
+import {
+  layoutCalculate,
+  layoutDirty,
+  layoutFree,
+  layoutInsert,
+  layoutNew,
+  layoutRemove,
+  layoutResult,
+  layoutStyle,
+} from "jsos:intrinsics";
 
 /** A length: pixels, a percentage of the parent's ("50%"), or "auto". */
 export type Length = number | `${number}%` | "auto";
-export type Align = "auto" | "start" | "flex-start" | "center" | "end" | "flex-end" | "stretch" | "baseline" | "space-between" | "space-around" | "space-evenly";
-export type Justify = "start" | "flex-start" | "center" | "end" | "flex-end" | "space-between" | "space-around" | "space-evenly";
+export type Align =
+  | "auto"
+  | "start"
+  | "flex-start"
+  | "center"
+  | "end"
+  | "flex-end"
+  | "stretch"
+  | "baseline"
+  | "space-between"
+  | "space-around"
+  | "space-evenly";
+export type Justify =
+  | "start"
+  | "flex-start"
+  | "center"
+  | "end"
+  | "flex-end"
+  | "space-between"
+  | "space-around"
+  | "space-evenly";
 
 /** The style properties layout reads (React Native's, plus react-fb's short forms). */
 export type LayoutStyle = {
@@ -150,7 +178,12 @@ function num(out: Props, prop: number, v: number | undefined): void {
   if (v !== undefined) out.set(prop, [v, U.Point]);
 }
 
-function choice<K extends string>(out: Props, prop: number, table: Record<K, number>, v: K | undefined): void {
+function choice<K extends string>(
+  out: Props,
+  prop: number,
+  table: Record<K, number>,
+  v: K | undefined,
+): void {
   if (v !== undefined) out.set(prop, [table[v], U.Point]);
 }
 
@@ -205,7 +238,12 @@ function yogaProps(s: LayoutStyle, border: number, hidden: boolean): Props {
 }
 
 /** The space border and padding take on each side, in pixels. */
-export type Edges = { left: number; top: number; right: number; bottom: number };
+export type Edges = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
 
 export function edges(s: LayoutStyle, border: number): Edges {
   const x = s.paddingHorizontal ?? s.paddingX ?? s.padding ?? 0;
@@ -232,17 +270,28 @@ export function freeNode(n: LayoutNode): void {
 }
 
 /** Gives the node the style `s` (with a border `border` wide; hidden: display none). */
-export function setStyle(n: LayoutNode, s: LayoutStyle, border: number, hidden: boolean): void {
+export function setStyle(
+  n: LayoutNode,
+  s: LayoutStyle,
+  border: number,
+  hidden: boolean,
+): void {
   const next = yogaProps(s, border, hidden);
   for (const [prop, [v, unit]] of next) {
     const old = n.props.get(prop);
-    if (old === undefined || old[0] !== v || old[1] !== unit) layoutStyle(n.id, prop, v, unit);
+    if (old === undefined || old[0] !== v || old[1] !== unit)
+      layoutStyle(n.id, prop, v, unit);
   }
-  for (const prop of n.props.keys()) if (!next.has(prop)) layoutStyle(n.id, prop, 0, U.Unset);
+  for (const prop of n.props.keys())
+    if (!next.has(prop)) layoutStyle(n.id, prop, 0, U.Unset);
   n.props = next;
 }
 
-export function insertChild(parent: LayoutNode, child: LayoutNode, index: number): void {
+export function insertChild(
+  parent: LayoutNode,
+  child: LayoutNode,
+  index: number,
+): void {
   layoutInsert(parent.id, child.id, index);
 }
 
@@ -262,14 +311,27 @@ export const enum MeasureMode {
   AtMost = 2,
 }
 
-export type Measure = (id: number, width: number, widthMode: MeasureMode, height: number, heightMode: MeasureMode) => [number, number];
+export type Measure = (
+  id: number,
+  width: number,
+  widthMode: MeasureMode,
+  height: number,
+  heightMode: MeasureMode,
+) => [number, number];
 
 /** Lays the tree out in a width x height box, sizing text nodes with `measure`. */
-export function calculate(root: LayoutNode, width: number, height: number, measure: Measure): void {
+export function calculate(
+  root: LayoutNode,
+  width: number,
+  height: number,
+  measure: Measure,
+): void {
   layoutCalculate(root.id, width, height, measure);
 }
 
 /** Where the last calculate put the node, relative to its parent: [x, y, w, h], or undefined if that didn't change. */
-export function result(n: LayoutNode): [number, number, number, number] | undefined {
+export function result(
+  n: LayoutNode,
+): [number, number, number, number] | undefined {
   return layoutResult(n.id);
 }

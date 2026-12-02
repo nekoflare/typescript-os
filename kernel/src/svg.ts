@@ -20,7 +20,13 @@ type Mat = [number, number, number, number, number, number];
 /** A flattened subpath: x, y, x, y, ... (on the picture, in pixels), and whether it's closed. */
 type Poly = { pts: number[]; closed: boolean };
 /** Where drawing is cut to: a rectangle of pixels, and a coverage (0-1) of each, or null for all of it. */
-type Clip = { x0: number; y0: number; x1: number; y1: number; mask: Float32Array | null };
+type Clip = {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  mask: Float32Array | null;
+};
 /** A paint at a pixel, premultiplied (r, g, b, a in 0-1) into `out`. */
 type Paint = (x: number, y: number, out: Float32Array) => void;
 
@@ -37,10 +43,18 @@ const IDENTITY: Mat = [1, 0, 0, 1, 0, 0];
 export function isSvg(bytes: Uint8Array): boolean {
   let i = 0;
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) i = 3;
-  while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
+  while (
+    i < bytes.length &&
+    (bytes[i] === 0x20 ||
+      bytes[i] === 0x09 ||
+      bytes[i] === 0x0a ||
+      bytes[i] === 0x0d)
+  )
+    i++;
   if (bytes[i] !== 0x3c) return false;
   let head = "";
-  for (let j = i; j < Math.min(bytes.length, 1024); j++) head += String.fromCharCode(bytes[j]);
+  for (let j = i; j < Math.min(bytes.length, 1024); j++)
+    head += String.fromCharCode(bytes[j]);
   return /<svg[\s>\/]/i.test(head);
 }
 
@@ -48,13 +62,19 @@ export function isSvg(bytes: Uint8Array): boolean {
 export function decodeSvg(bytes: Uint8Array): Surface {
   const text = new TextDecoder().decode(bytes);
   const doc = parse(text);
-  const root = find(doc as unknown as DefaultTreeAdapterTypes.ParentNode, (e) => e.tagName === "svg");
+  const root = find(
+    doc as unknown as DefaultTreeAdapterTypes.ParentNode,
+    (e) => e.tagName === "svg",
+  );
   if (root === null) throw new Error("no <svg> element");
   const r = new Renderer(doc as unknown as DefaultTreeAdapterTypes.ParentNode);
   return r.draw(root);
 }
 
-function find(n: DefaultTreeAdapterTypes.ParentNode, ok: (e: El) => boolean): El | null {
+function find(
+  n: DefaultTreeAdapterTypes.ParentNode,
+  ok: (e: El) => boolean,
+): El | null {
   for (const c of n.childNodes) {
     if (!("tagName" in c)) continue;
     if (ok(c)) return c;
@@ -76,7 +96,8 @@ function elements(el: El): El[] {
 }
 
 function textOf(n: Node): string {
-  if (n.nodeName === "#text") return (n as DefaultTreeAdapterTypes.TextNode).value;
+  if (n.nodeName === "#text")
+    return (n as DefaultTreeAdapterTypes.TextNode).value;
   if (!("childNodes" in n)) return "";
   let s = "";
   for (const c of n.childNodes) s += textOf(c);
@@ -91,12 +112,24 @@ function numbers(s: string): number[] {
   return (s.match(NUMBER) ?? []).map(Number);
 }
 
-const UNITS: Record<string, number> = { "": 1, px: 1, pt: 4 / 3, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, em: 16, ex: 8, rem: 16 };
+const UNITS: Record<string, number> = {
+  "": 1,
+  px: 1,
+  pt: 4 / 3,
+  pc: 16,
+  mm: 96 / 25.4,
+  cm: 96 / 2.54,
+  in: 96,
+  em: 16,
+  ex: 8,
+  rem: 16,
+};
 
 /** A length: a number of user units, or `of` (what 100% is) times a percentage. Null if it isn't one. */
 function length(s: string | null, of: number): number | null {
   if (s === null) return null;
-  const m = /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(%|[a-z]*)\s*$/i.exec(s);
+  const m =
+    /^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(%|[a-z]*)\s*$/i.exec(s);
   if (m === null) return null;
   const n = Number(m[1]);
   if (m[2] === "%") return (n / 100) * of;
@@ -105,7 +138,14 @@ function length(s: string | null, of: number): number | null {
 }
 
 function mul(m: Mat, n: Mat): Mat {
-  return [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  return [
+    m[0] * n[0] + m[2] * n[1],
+    m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3],
+    m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4],
+    m[1] * n[4] + m[3] * n[5] + m[5],
+  ];
 }
 
 function invert(m: Mat): Mat | null {
@@ -142,14 +182,24 @@ function transformOf(s: string | null): Mat {
           const cos = Math.cos(rad);
           const sin = Math.sin(rad);
           t = [cos, sin, -sin, cos, 0, 0];
-          if (a.length >= 3) t = mul(mul([1, 0, 0, 1, a[1], a[2]], t), [1, 0, 0, 1, -a[1], -a[2]]);
+          if (a.length >= 3)
+            t = mul(mul([1, 0, 0, 1, a[1], a[2]], t), [
+              1,
+              0,
+              0,
+              1,
+              -a[1],
+              -a[2],
+            ]);
         }
         break;
       case "skewX":
-        if (a.length >= 1) t = [1, 0, Math.tan((a[0] * Math.PI) / 180), 1, 0, 0];
+        if (a.length >= 1)
+          t = [1, 0, Math.tan((a[0] * Math.PI) / 180), 1, 0, 0];
         break;
       case "skewY":
-        if (a.length >= 1) t = [1, Math.tan((a[0] * Math.PI) / 180), 0, 1, 0, 0];
+        if (a.length >= 1)
+          t = [1, Math.tan((a[0] * Math.PI) / 180), 0, 1, 0, 0];
         break;
     }
     if (t !== null) m = mul(m, t);
@@ -158,7 +208,12 @@ function transformOf(s: string | null): Mat {
 }
 
 /** The transform a viewBox and preserveAspectRatio make, from user units to a w x h viewport. */
-function viewBoxOf(vb: string | null, par: string | null, w: number, h: number): Mat {
+function viewBoxOf(
+  vb: string | null,
+  par: string | null,
+  w: number,
+  h: number,
+): Mat {
   const v = vb === null ? [] : numbers(vb);
   if (v.length !== 4 || v[2] <= 0 || v[3] <= 0) return IDENTITY;
   const [vx, vy, vw, vh] = v;
@@ -192,7 +247,8 @@ function pathOf(d: string): Sub[] {
   const space = () => {
     while (i < n) {
       const c = d.charCodeAt(i);
-      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 44) i++;
+      if (c === 32 || c === 9 || c === 10 || c === 13 || c === 12 || c === 44)
+        i++;
       else break;
     }
   };
@@ -230,7 +286,14 @@ function pathOf(d: string): Sub[] {
     if (cur === null) start(x, y);
     return cur as unknown as Sub;
   };
-  const cubic = (x1: number, y1: number, x2: number, y2: number, ex: number, ey: number) => {
+  const cubic = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    ex: number,
+    ey: number,
+  ) => {
     ensure().segs.push(x1, y1, x2, y2, ex, ey);
     x = ex;
     y = ey;
@@ -323,7 +386,14 @@ function pathOf(d: string): Sub[] {
       if (a === null || b === null) break;
       const ex = ox + a;
       const ey = oy + b;
-      cubic(x + ((qx - x) * 2) / 3, y + ((qy - y) * 2) / 3, ex + ((qx - ex) * 2) / 3, ey + ((qy - ey) * 2) / 3, ex, ey);
+      cubic(
+        x + ((qx - x) * 2) / 3,
+        y + ((qy - y) * 2) / 3,
+        ex + ((qx - ex) * 2) / 3,
+        ey + ((qy - ey) * 2) / 3,
+        ex,
+        ey,
+      );
       cx = qx;
       cy = qy;
       last = "Q";
@@ -337,7 +407,16 @@ function pathOf(d: string): Sub[] {
       const sweep = flag();
       const a = num();
       const b = num();
-      if (rx === null || ry === null || rot === null || large === null || sweep === null || a === null || b === null) break;
+      if (
+        rx === null ||
+        ry === null ||
+        rot === null ||
+        large === null ||
+        sweep === null ||
+        a === null ||
+        b === null
+      )
+        break;
       arc(x, y, rx, ry, rot, large, sweep, ox + a, oy + b, cubic);
       x = ox + a;
       y = oy + b;
@@ -350,7 +429,25 @@ function pathOf(d: string): Sub[] {
 }
 
 /** An elliptical arc from (x0, y0) to (x, y), as cubics (SVG's endpoint parameterization, its radii scaled up when too small). */
-function arc(x0: number, y0: number, rx: number, ry: number, rot: number, large: number, sweep: number, x: number, y: number, cubic: (x1: number, y1: number, x2: number, y2: number, ex: number, ey: number) => void): void {
+function arc(
+  x0: number,
+  y0: number,
+  rx: number,
+  ry: number,
+  rot: number,
+  large: number,
+  sweep: number,
+  x: number,
+  y: number,
+  cubic: (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    ex: number,
+    ey: number,
+  ) => void,
+): void {
   if (x0 === x && y0 === y) return;
   rx = Math.abs(rx);
   ry = Math.abs(ry);
@@ -384,7 +481,12 @@ function arc(x0: number, y0: number, rx: number, ry: number, rot: number, large:
     return a;
   };
   const t1 = angle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry);
-  let dt = angle((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry);
+  let dt = angle(
+    (x1 - cx1) / rx,
+    (y1 - cy1) / ry,
+    (-x1 - cx1) / rx,
+    (-y1 - cy1) / ry,
+  );
   if (!sweep && dt > 0) dt -= 2 * Math.PI;
   else if (sweep && dt < 0) dt += 2 * Math.PI;
   const parts = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2) - 1e-9));
@@ -394,7 +496,12 @@ function arc(x0: number, y0: number, rx: number, ry: number, rot: number, large:
     const ct = Math.cos(t);
     const st = Math.sin(t);
     // The point, and the derivative's direction.
-    return [cx + rx * ct * cos - ry * st * sin, cy + rx * ct * sin + ry * st * cos, -rx * st * cos - ry * ct * sin, -rx * st * sin + ry * ct * cos];
+    return [
+      cx + rx * ct * cos - ry * st * sin,
+      cy + rx * ct * sin + ry * st * cos,
+      -rx * st * cos - ry * ct * sin,
+      -rx * st * sin + ry * ct * cos,
+    ];
   };
   let t = t1;
   let p = pt(t);
@@ -402,7 +509,14 @@ function arc(x0: number, y0: number, rx: number, ry: number, rot: number, large:
     const t2 = t + step;
     const q = pt(t2);
     const last = i === parts - 1;
-    cubic(p[0] + kappa * p[2], p[1] + kappa * p[3], q[0] - kappa * q[2], q[1] - kappa * q[3], last ? x : q[0], last ? y : q[1]);
+    cubic(
+      p[0] + kappa * p[2],
+      p[1] + kappa * p[3],
+      q[0] - kappa * q[2],
+      q[1] - kappa * q[3],
+      last ? x : q[0],
+      last ? y : q[1],
+    );
     t = t2;
     p = q;
   }
@@ -411,7 +525,8 @@ function arc(x0: number, y0: number, rx: number, ry: number, rot: number, large:
 /** A shape element's path (rect, circle, ellipse, line, polyline, polygon, path); null for one that draws nothing. */
 function shapeOf(el: El, vw: number, vh: number): Sub[] | null {
   const diag = Math.sqrt((vw * vw + vh * vh) / 2);
-  const L = (name: string, of: number, dflt = 0) => length(attr(el, name), of) ?? dflt;
+  const L = (name: string, of: number, dflt = 0) =>
+    length(attr(el, name), of) ?? dflt;
   const K = 0.5522847498;
   const ellipse = (cx: number, cy: number, rx: number, ry: number): Sub[] => {
     if (rx <= 0 || ry <= 0) return [];
@@ -425,7 +540,15 @@ function shapeOf(el: El, vw: number, vh: number): Sub[] | null {
   const lines = (pts: number[], closed: boolean): Sub[] => {
     if (pts.length < 4) return [];
     const s: Sub = { x: pts[0], y: pts[1], segs: [], closed };
-    for (let i = 2; i + 1 < pts.length; i += 2) s.segs.push(pts[i - 2], pts[i - 1], pts[i], pts[i + 1], pts[i], pts[i + 1]);
+    for (let i = 2; i + 1 < pts.length; i += 2)
+      s.segs.push(
+        pts[i - 2],
+        pts[i - 1],
+        pts[i],
+        pts[i + 1],
+        pts[i],
+        pts[i + 1],
+      );
     return [s];
   };
   switch (el.tagName) {
@@ -443,13 +566,21 @@ function shapeOf(el: El, vw: number, vh: number): Sub[] | null {
       if (ry === null) ry = rx;
       rx = Math.min(Math.max(0, rx ?? 0), w / 2);
       ry = Math.min(Math.max(0, ry ?? 0), h / 2);
-      if (rx === 0 || ry === 0) return lines([x, y, x + w, y, x + w, y + h, x, y + h], true);
+      if (rx === 0 || ry === 0)
+        return lines([x, y, x + w, y, x + w, y + h, x, y + h], true);
       const s: Sub = { x: x + rx, y, segs: [], closed: true };
       const seg = (...v: number[]) => s.segs.push(...v);
       seg(x + w - rx, y, x + w - rx, y, x + w - rx, y);
       seg(x + w - rx + K * rx, y, x + w, y + ry - K * ry, x + w, y + ry);
       seg(x + w, y + h - ry, x + w, y + h - ry, x + w, y + h - ry);
-      seg(x + w, y + h - ry + K * ry, x + w - rx + K * rx, y + h, x + w - rx, y + h);
+      seg(
+        x + w,
+        y + h - ry + K * ry,
+        x + w - rx + K * rx,
+        y + h,
+        x + w - rx,
+        y + h,
+      );
       seg(x + rx, y + h, x + rx, y + h, x + rx, y + h);
       seg(x + rx - K * rx, y + h, x, y + h - ry + K * ry, x, y + h - ry);
       seg(x, y + ry, x, y + ry, x, y + ry);
@@ -499,7 +630,13 @@ function boundsOf(subs: Sub[]): [number, number, number, number] {
 // ---- Rasterizing ----
 
 /** The coverage (0-1) of the pixels `polys` fill (nonzero or evenodd), in the rectangle `clip` has. */
-function coverage(polys: Poly[], evenodd: boolean, clip: Clip, out: Float32Array, width: number): { x0: number; y0: number; x1: number; y1: number } | null {
+function coverage(
+  polys: Poly[],
+  evenodd: boolean,
+  clip: Clip,
+  out: Float32Array,
+  width: number,
+): { x0: number; y0: number; x1: number; y1: number } | null {
   // Edges going down (y0 < y1), each with which way it went.
   const edges: number[] = [];
   let bx0 = Infinity;
@@ -545,7 +682,8 @@ function coverage(polys: Poly[], evenodd: boolean, clip: Clip, out: Float32Array
     const row = y * width;
     for (let s = 0; s < SS; s++) {
       const sy = y + (s + 0.5) / SS;
-      while (next < ne && edges[order[next] * 5 + 1] <= sy) active.push(order[next++]);
+      while (next < ne && edges[order[next] * 5 + 1] <= sy)
+        active.push(order[next++]);
       active = active.filter((e) => edges[e * 5 + 3] > sy);
       xs.length = 0;
       ws.length = 0;
@@ -616,7 +754,10 @@ function flatten(subs: Sub[], m: Mat, budget: { points: number }): Poly[] {
       if (x1 === px && y1 === py && x2 === x3 && y2 === y3) pts.push(x3, y3);
       else {
         // Pieces enough that each is a few pixels at most, by the control polygon's length.
-        const len = Math.hypot(x1 - px, y1 - py) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2);
+        const len =
+          Math.hypot(x1 - px, y1 - py) +
+          Math.hypot(x2 - x1, y2 - y1) +
+          Math.hypot(x3 - x2, y3 - y2);
         const n = Math.max(2, Math.min(128, Math.ceil(Math.sqrt(len) * 1.5)));
         for (let k = 1; k <= n; k++) {
           const t = k / n;
@@ -625,7 +766,10 @@ function flatten(subs: Sub[], m: Mat, budget: { points: number }): Poly[] {
           const b = 3 * u * u * t;
           const c = 3 * u * t * t;
           const d = t * t * t;
-          pts.push(a * px + b * x1 + c * x2 + d * x3, a * py + b * y1 + c * y2 + d * y3);
+          pts.push(
+            a * px + b * x1 + c * x2 + d * x3,
+            a * py + b * y1 + c * y2 + d * y3,
+          );
         }
       }
       px = x3;
@@ -639,7 +783,13 @@ function flatten(subs: Sub[], m: Mat, budget: { points: number }): Poly[] {
 }
 
 /** The outline of `polys` stroked `width` wide, as polygons that, all turning the same way, fill (nonzero) the stroke. */
-function strokeOf(polys: Poly[], width: number, cap: string, join: string, miter: number): Poly[] {
+function strokeOf(
+  polys: Poly[],
+  width: number,
+  cap: string,
+  join: string,
+  miter: number,
+): Poly[] {
   const hw = width / 2;
   const out: Poly[] = [];
   const add = (pts: number[]) => {
@@ -659,7 +809,11 @@ function strokeOf(polys: Poly[], width: number, cap: string, join: string, miter
   const circle = (x: number, y: number) => {
     const n = Math.max(8, Math.min(64, Math.ceil(hw * 2)));
     const pts: number[] = [];
-    for (let i = 0; i < n; i++) pts.push(x + hw * Math.cos((2 * Math.PI * i) / n), y + hw * Math.sin((2 * Math.PI * i) / n));
+    for (let i = 0; i < n; i++)
+      pts.push(
+        x + hw * Math.cos((2 * Math.PI * i) / n),
+        y + hw * Math.sin((2 * Math.PI * i) / n),
+      );
     add(pts);
   };
   for (const p of polys) {
@@ -668,16 +822,36 @@ function strokeOf(polys: Poly[], width: number, cap: string, join: string, miter
     for (let i = 0; i < p.pts.length; i += 2) {
       const x = p.pts[i];
       const y = p.pts[i + 1];
-      if (v.length === 0 || Math.abs(v[v.length - 2] - x) > 1e-6 || Math.abs(v[v.length - 1] - y) > 1e-6) v.push(x, y);
+      if (
+        v.length === 0 ||
+        Math.abs(v[v.length - 2] - x) > 1e-6 ||
+        Math.abs(v[v.length - 1] - y) > 1e-6
+      )
+        v.push(x, y);
     }
     let n = v.length / 2;
-    if (p.closed && n > 1 && Math.abs(v[0] - v[2 * n - 2]) < 1e-6 && Math.abs(v[1] - v[2 * n - 1]) < 1e-6) {
+    if (
+      p.closed &&
+      n > 1 &&
+      Math.abs(v[0] - v[2 * n - 2]) < 1e-6 &&
+      Math.abs(v[1] - v[2 * n - 1]) < 1e-6
+    ) {
       v.length -= 2;
       n--;
     }
     if (n === 1) {
       if (cap === "round") circle(v[0], v[1]);
-      else if (cap === "square") add([v[0] - hw, v[1] - hw, v[0] + hw, v[1] - hw, v[0] + hw, v[1] + hw, v[0] - hw, v[1] + hw]);
+      else if (cap === "square")
+        add([
+          v[0] - hw,
+          v[1] - hw,
+          v[0] + hw,
+          v[1] - hw,
+          v[0] + hw,
+          v[1] + hw,
+          v[0] - hw,
+          v[1] + hw,
+        ]);
       continue;
     }
     const closed = p.closed && n > 2;
@@ -702,7 +876,16 @@ function strokeOf(polys: Poly[], width: number, cap: string, join: string, miter
       }
       const nx = -uy * hw;
       const ny = ux * hw;
-      add([ax + nx, ay + ny, bx + nx, by + ny, bx - nx, by - ny, ax - nx, ay - ny]);
+      add([
+        ax + nx,
+        ay + ny,
+        bx + nx,
+        by + ny,
+        bx - nx,
+        by - ny,
+        ax - nx,
+        ay - ny,
+      ]);
     }
     if (!closed && cap === "round") {
       circle(v[0], v[1]);
@@ -747,7 +930,16 @@ function strokeOf(polys: Poly[], width: number, cap: string, join: string, miter
         const my = n1y + n2y;
         const ml = Math.hypot(mx, my);
         const d = hw / half;
-        add([px, py, px + n1x, py + n1y, px + (mx / ml) * d, py + (my / ml) * d, px + n2x, py + n2y]);
+        add([
+          px,
+          py,
+          px + n1x,
+          py + n1y,
+          px + (mx / ml) * d,
+          py + (my / ml) * d,
+          px + n2x,
+          py + n2y,
+        ]);
       } else add([px, py, px + n1x, py + n1y, px + n2x, py + n2y]);
     }
   }
@@ -756,10 +948,36 @@ function strokeOf(polys: Poly[], width: number, cap: string, join: string, miter
 
 // ---- Style ----
 
-type Rule = { sel: string[][]; spec: number; order: number; decls: [string, string][] };
+type Rule = {
+  sel: string[][];
+  spec: number;
+  order: number;
+  decls: [string, string][];
+};
 
-const INHERITED = new Set(["fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity", "fill-rule", "clip-rule", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "visibility", "color"]);
-const PROPS = new Set([...INHERITED, "opacity", "display", "stop-color", "stop-opacity", "clip-path", "transform"]);
+const INHERITED = new Set([
+  "fill",
+  "stroke",
+  "stroke-width",
+  "fill-opacity",
+  "stroke-opacity",
+  "fill-rule",
+  "clip-rule",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+  "visibility",
+  "color",
+]);
+const PROPS = new Set([
+  ...INHERITED,
+  "opacity",
+  "display",
+  "stop-color",
+  "stop-opacity",
+  "clip-path",
+  "transform",
+]);
 
 function declsOf(s: string): [string, string][] {
   const out: [string, string][] = [];
@@ -798,11 +1016,25 @@ function rulesOf(css: string, rules: Rule[]): void {
     const decls = declsOf(body);
     if (decls.length === 0) continue;
     for (const sel of prelude.split(",")) {
-      const parts = sel.trim().split(/\s+/).filter((p) => p !== "" && p !== ">");
-      if (parts.length === 0 || parts.some((p) => !/^[\w-]*(?:[.#][\w-]+)*$/.test(p) || p === "")) continue;
+      const parts = sel
+        .trim()
+        .split(/\s+/)
+        .filter((p) => p !== "" && p !== ">");
+      if (
+        parts.length === 0 ||
+        parts.some((p) => !/^[\w-]*(?:[.#][\w-]+)*$/.test(p) || p === "")
+      )
+        continue;
       let spec = 0;
-      for (const p of parts) for (const m of p.match(/[.#]?[\w-]+/g) ?? []) spec += m[0] === "#" ? 10000 : m[0] === "." ? 100 : 1;
-      rules.push({ sel: parts.map((p) => p.match(/[.#]?[\w-]+/g) ?? []), spec, order: rules.length, decls });
+      for (const p of parts)
+        for (const m of p.match(/[.#]?[\w-]+/g) ?? [])
+          spec += m[0] === "#" ? 10000 : m[0] === "." ? 100 : 1;
+      rules.push({
+        sel: parts.map((p) => p.match(/[.#]?[\w-]+/g) ?? []),
+        spec,
+        order: rules.length,
+        decls,
+      });
     }
   }
 }
@@ -812,7 +1044,8 @@ function matchesCompound(el: El, c: string[]): boolean {
     if (t[0] === "#") {
       if (attr(el, "id") !== t.slice(1)) return false;
     } else if (t[0] === ".") {
-      if (!(attr(el, "class") ?? "").split(/\s+/).includes(t.slice(1))) return false;
+      if (!(attr(el, "class") ?? "").split(/\s+/).includes(t.slice(1)))
+        return false;
     } else if (t !== "*" && el.tagName !== t) return false;
   }
   return true;
@@ -853,10 +1086,15 @@ class Renderer {
     const vb = numbers(attr(root, "viewBox") ?? "");
     const hasVb = vb.length === 4 && vb[2] > 0 && vb[3] > 0;
     // Its size: width and height, or the viewBox's (a percentage is of that, as there's nothing else), or 300 x 150.
-    let w = length(attr(root, "width"), hasVb ? vb[2] : 300) ?? (hasVb ? vb[2] : 300);
-    let h = length(attr(root, "height"), hasVb ? vb[3] : 150) ?? (hasVb ? vb[3] : 150);
-    if (attr(root, "width") === null && attr(root, "height") !== null && hasVb) w = (h * vb[2]) / vb[3];
-    if (attr(root, "height") === null && attr(root, "width") !== null && hasVb) h = (w * vb[3]) / vb[2];
+    let w =
+      length(attr(root, "width"), hasVb ? vb[2] : 300) ?? (hasVb ? vb[2] : 300);
+    let h =
+      length(attr(root, "height"), hasVb ? vb[3] : 150) ??
+      (hasVb ? vb[3] : 150);
+    if (attr(root, "width") === null && attr(root, "height") !== null && hasVb)
+      w = (h * vb[2]) / vb[3];
+    if (attr(root, "height") === null && attr(root, "width") !== null && hasVb)
+      h = (w * vb[3]) / vb[2];
     if (!(w > 0) || !(h > 0)) {
       w = 300;
       h = 150;
@@ -869,7 +1107,10 @@ class Renderer {
     this.height = height;
     this.cov = new Float32Array(width * height);
     const layer = new Float32Array(width * height * 4);
-    const m = mul([scale, 0, 0, scale, 0, 0], viewBoxOf(attr(root, "viewBox"), attr(root, "preserveAspectRatio"), w, h));
+    const m = mul(
+      [scale, 0, 0, scale, 0, 0],
+      viewBoxOf(attr(root, "viewBox"), attr(root, "preserveAspectRatio"), w, h),
+    );
     const clip: Clip = { x0: 0, y0: 0, x1: width, y1: height, mask: null };
     const [, , vw, vh] = hasVb ? vb : [0, 0, w, h];
     this.children(root, m, clip, layer, vw, vh, 0);
@@ -878,7 +1119,12 @@ class Renderer {
       const a = layer[4 * i + 3];
       if (a <= 0) continue;
       const to = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
-      out[i] = ((to(a) << 24) | (to(layer[4 * i]) << 16) | (to(layer[4 * i + 1]) << 8) | to(layer[4 * i + 2])) >>> 0;
+      out[i] =
+        ((to(a) << 24) |
+          (to(layer[4 * i]) << 16) |
+          (to(layer[4 * i + 1]) << 8) |
+          to(layer[4 * i + 2])) >>>
+        0;
     }
     return { pixels: out, width, height };
   }
@@ -886,12 +1132,18 @@ class Renderer {
   /** `el`'s properties: the presentation attributes, then the sheets' rules, then its style attribute; with what's inherited from its parent (or, for what a <use> draws, the <use>). */
   private style(el: El, parent: Style | null): Style {
     const own = new Map<string, string>();
-    for (const a of el.attrs) if (PROPS.has(a.name) && a.name !== "transform") own.set(a.name, a.value.trim());
-    for (const r of this.rules) if (this.matches(el, r.sel)) for (const [k, v] of r.decls) if (k !== "transform") own.set(k, v);
+    for (const a of el.attrs)
+      if (PROPS.has(a.name) && a.name !== "transform")
+        own.set(a.name, a.value.trim());
+    for (const r of this.rules)
+      if (this.matches(el, r.sel))
+        for (const [k, v] of r.decls) if (k !== "transform") own.set(k, v);
     const st = attr(el, "style");
-    if (st !== null) for (const [k, v] of declsOf(st)) if (k !== "transform") own.set(k, v);
+    if (st !== null)
+      for (const [k, v] of declsOf(st)) if (k !== "transform") own.set(k, v);
     const s: Style = new Map();
-    if (parent !== null) for (const [k, v] of parent) if (INHERITED.has(k)) s.set(k, v);
+    if (parent !== null)
+      for (const [k, v] of parent) if (INHERITED.has(k)) s.set(k, v);
     for (const [k, v] of own) {
       if (v === "inherit") {
         const p = parent?.get(k);
@@ -922,22 +1174,58 @@ class Renderer {
     return s;
   }
 
-  private children(el: El, m: Mat, clip: Clip, layer: Float32Array, vw: number, vh: number, depth: number, inherited: Style | null = null): void {
+  private children(
+    el: El,
+    m: Mat,
+    clip: Clip,
+    layer: Float32Array,
+    vw: number,
+    vh: number,
+    depth: number,
+    inherited: Style | null = null,
+  ): void {
     const s = inherited ?? this.styleOf(el, this.parentStyle(el));
-    for (const c of elements(el)) this.element(c, m, clip, layer, vw, vh, depth, s);
+    for (const c of elements(el))
+      this.element(c, m, clip, layer, vw, vh, depth, s);
   }
 
   private parentStyle(el: El): Style | null {
     const p = this.parents.get(el);
-    if (p === undefined || p.tagName === "body" || p.tagName === "html") return null;
+    if (p === undefined || p.tagName === "body" || p.tagName === "html")
+      return null;
     return this.styleOf(p, this.parentStyle(p));
   }
 
   /** Draws `el` (with the style it inherits, `ps`) onto `layer`, by `m`, cut to `clip`; `vw` x `vh`: the viewport percentages are of. */
-  private element(el: El, m: Mat, clip: Clip, layer: Float32Array, vw: number, vh: number, depth: number, ps: Style): void {
+  private element(
+    el: El,
+    m: Mat,
+    clip: Clip,
+    layer: Float32Array,
+    vw: number,
+    vh: number,
+    depth: number,
+    ps: Style,
+  ): void {
     if (--this.elements < 0 || depth > MAX_DEPTH) return;
     const tag = el.tagName;
-    if (!["g", "a", "svg", "use", "switch", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon"].includes(tag)) return;
+    if (
+      ![
+        "g",
+        "a",
+        "svg",
+        "use",
+        "switch",
+        "path",
+        "rect",
+        "circle",
+        "ellipse",
+        "line",
+        "polyline",
+        "polygon",
+      ].includes(tag)
+    )
+      return;
     const s = this.style(el, ps);
     if (s.get("display") === "none") return;
     let mm = mul(m, transformOf(attr(el, "transform")));
@@ -950,7 +1238,12 @@ class Renderer {
       if (c === null) return;
       cl = c;
     }
-    const container = tag === "g" || tag === "a" || tag === "svg" || tag === "use" || tag === "switch";
+    const container =
+      tag === "g" ||
+      tag === "a" ||
+      tag === "svg" ||
+      tag === "use" ||
+      tag === "switch";
     // A group with opacity is drawn by itself, then laid on.
     let target = layer;
     if (container && opacity < 1) target = new Float32Array(layer.length);
@@ -958,11 +1251,13 @@ class Renderer {
     switch (tag) {
       case "g":
       case "a":
-        for (const c of elements(el)) this.element(c, mm, cl, target, vw, vh, depth + 1, s);
+        for (const c of elements(el))
+          this.element(c, mm, cl, target, vw, vh, depth + 1, s);
         break;
       case "switch": {
         const first = elements(el)[0];
-        if (first !== undefined) this.element(first, mm, cl, target, vw, vh, depth + 1, s);
+        if (first !== undefined)
+          this.element(first, mm, cl, target, vw, vh, depth + 1, s);
         break;
       }
       case "svg": {
@@ -974,10 +1269,14 @@ class Renderer {
         mm = mul(mm, [1, 0, 0, 1, x, y]);
         // What's outside its viewport isn't drawn.
         cl = this.clipRect(cl, mm, w, h);
-        mm = mul(mm, viewBoxOf(attr(el, "viewBox"), attr(el, "preserveAspectRatio"), w, h));
+        mm = mul(
+          mm,
+          viewBoxOf(attr(el, "viewBox"), attr(el, "preserveAspectRatio"), w, h),
+        );
         const vb = numbers(attr(el, "viewBox") ?? "");
         const [nw, nh] = vb.length === 4 ? [vb[2], vb[3]] : [w, h];
-        for (const c of elements(el)) this.element(c, mm, cl, target, nw, nh, depth + 1, s);
+        for (const c of elements(el))
+          this.element(c, mm, cl, target, nw, nh, depth + 1, s);
         break;
       }
       case "use": {
@@ -985,13 +1284,24 @@ class Renderer {
         const id = ref !== null && ref.startsWith("#") ? ref.slice(1) : null;
         const t = id === null ? undefined : this.ids.get(id);
         if (t === undefined || this.isAncestor(t, el)) return;
-        mm = mul(mm, [1, 0, 0, 1, length(attr(el, "x"), vw) ?? 0, length(attr(el, "y"), vh) ?? 0]);
+        mm = mul(mm, [
+          1,
+          0,
+          0,
+          1,
+          length(attr(el, "x"), vw) ?? 0,
+          length(attr(el, "y"), vh) ?? 0,
+        ]);
         if (t.tagName === "symbol") {
           const w = length(attr(el, "width"), vw) ?? vw;
           const h = length(attr(el, "height"), vh) ?? vh;
           const ts = this.style(t, s);
-          const vm = mul(mm, viewBoxOf(attr(t, "viewBox"), attr(t, "preserveAspectRatio"), w, h));
-          for (const c of elements(t)) this.element(c, vm, cl, target, w, h, depth + 1, ts);
+          const vm = mul(
+            mm,
+            viewBoxOf(attr(t, "viewBox"), attr(t, "preserveAspectRatio"), w, h),
+          );
+          for (const c of elements(t))
+            this.element(c, vm, cl, target, w, h, depth + 1, ts);
         } else this.element(t, mm, cl, target, vw, vh, depth + 1, s);
         break;
       }
@@ -1012,14 +1322,25 @@ class Renderer {
   }
 
   private isAncestor(a: El, el: El): boolean {
-    for (let p: El | undefined = el; p !== undefined; p = this.parents.get(p)) if (p === a) return true;
+    for (let p: El | undefined = el; p !== undefined; p = this.parents.get(p))
+      if (p === a) return true;
     return false;
   }
 
   /** `clip` cut to the rectangle (0, 0, w, h) under `m` (its bounds, if `m` turns it). */
   private clipRect(clip: Clip, m: Mat, w: number, h: number): Clip {
-    const xs = [m[4], m[0] * w + m[4], m[2] * h + m[4], m[0] * w + m[2] * h + m[4]];
-    const ys = [m[5], m[1] * w + m[5], m[3] * h + m[5], m[1] * w + m[3] * h + m[5]];
+    const xs = [
+      m[4],
+      m[0] * w + m[4],
+      m[2] * h + m[4],
+      m[0] * w + m[2] * h + m[4],
+    ];
+    const ys = [
+      m[5],
+      m[1] * w + m[5],
+      m[3] * h + m[5],
+      m[1] * w + m[3] * h + m[5],
+    ];
     return {
       x0: Math.max(clip.x0, Math.floor(Math.min(...xs) + 1e-6)),
       y0: Math.max(clip.y0, Math.floor(Math.min(...ys) + 1e-6)),
@@ -1030,7 +1351,14 @@ class Renderer {
   }
 
   /** `clip` with clip path `id` (its shapes, by `m`) cut out of it; null if nothing's left or there's no such clip path. */
-  private clipPath(id: string, m: Mat, clip: Clip, vw: number, vh: number, depth: number): Clip | null {
+  private clipPath(
+    id: string,
+    m: Mat,
+    clip: Clip,
+    vw: number,
+    vh: number,
+    depth: number,
+  ): Clip | null {
     const cp = this.ids.get(id);
     if (cp === undefined || cp.tagName !== "clipPath") return clip;
     const n = this.width * this.height;
@@ -1046,8 +1374,23 @@ class Renderer {
       const t = mul(mm, transformOf(attr(el, "transform")));
       if (el.tagName === "use") {
         const ref = attr(el, "href");
-        const u = ref !== null && ref.startsWith("#") ? this.ids.get(ref.slice(1)) : undefined;
-        if (u !== undefined && !this.isAncestor(u, el)) shapes(u, mul(t, [1, 0, 0, 1, length(attr(el, "x"), vw) ?? 0, length(attr(el, "y"), vh) ?? 0]), d + 1);
+        const u =
+          ref !== null && ref.startsWith("#")
+            ? this.ids.get(ref.slice(1))
+            : undefined;
+        if (u !== undefined && !this.isAncestor(u, el))
+          shapes(
+            u,
+            mul(t, [
+              1,
+              0,
+              0,
+              1,
+              length(attr(el, "x"), vw) ?? 0,
+              length(attr(el, "y"), vh) ?? 0,
+            ]),
+            d + 1,
+          );
         return;
       }
       const subs = shapeOf(el, vw, vh);
@@ -1055,7 +1398,13 @@ class Renderer {
       const st = this.style(el, ps);
       if (st.get("display") === "none") return;
       const polys = flatten(subs, t, this.budget);
-      const b = coverage(polys, (st.get("clip-rule") ?? "nonzero") === "evenodd", clip, this.cov, this.width);
+      const b = coverage(
+        polys,
+        (st.get("clip-rule") ?? "nonzero") === "evenodd",
+        clip,
+        this.cov,
+        this.width,
+      );
       if (b === null) return;
       for (let y = b.y0; y < b.y1; y++)
         for (let x = b.x0; x < b.x1; x++) {
@@ -1071,29 +1420,84 @@ class Renderer {
     for (const c of elements(cp)) shapes(c, cm, depth + 1);
     if (bx0 >= bx1 || by0 >= by1) return null;
     if (clip.mask !== null) for (let i = 0; i < n; i++) mask[i] *= clip.mask[i];
-    return { x0: Math.max(clip.x0, bx0), y0: Math.max(clip.y0, by0), x1: Math.min(clip.x1, bx1), y1: Math.min(clip.y1, by1), mask };
+    return {
+      x0: Math.max(clip.x0, bx0),
+      y0: Math.max(clip.y0, by0),
+      x1: Math.min(clip.x1, bx1),
+      y1: Math.min(clip.y1, by1),
+      mask,
+    };
   }
 
-  private shape(el: El, s: Style, m: Mat, clip: Clip, layer: Float32Array, vw: number, vh: number, opacity: number): void {
-    if (s.get("visibility") === "hidden" || s.get("visibility") === "collapse") return;
+  private shape(
+    el: El,
+    s: Style,
+    m: Mat,
+    clip: Clip,
+    layer: Float32Array,
+    vw: number,
+    vh: number,
+    opacity: number,
+  ): void {
+    if (s.get("visibility") === "hidden" || s.get("visibility") === "collapse")
+      return;
     const subs = shapeOf(el, vw, vh);
     if (subs === null || subs.length === 0) return;
     const bbox = boundsOf(subs);
-    const fill = this.paint(s.get("fill") ?? "black", s, m, bbox, clamp01(Number(s.get("fill-opacity") ?? "1")) * opacity, vw, vh);
-    if (fill !== null && el.tagName !== "line") this.fill(flatten(subs, m, this.budget), (s.get("fill-rule") ?? "nonzero") === "evenodd", fill, clip, layer);
-    const stroke = this.paint(s.get("stroke") ?? "none", s, m, bbox, clamp01(Number(s.get("stroke-opacity") ?? "1")) * opacity, vw, vh);
+    const fill = this.paint(
+      s.get("fill") ?? "black",
+      s,
+      m,
+      bbox,
+      clamp01(Number(s.get("fill-opacity") ?? "1")) * opacity,
+      vw,
+      vh,
+    );
+    if (fill !== null && el.tagName !== "line")
+      this.fill(
+        flatten(subs, m, this.budget),
+        (s.get("fill-rule") ?? "nonzero") === "evenodd",
+        fill,
+        clip,
+        layer,
+      );
+    const stroke = this.paint(
+      s.get("stroke") ?? "none",
+      s,
+      m,
+      bbox,
+      clamp01(Number(s.get("stroke-opacity") ?? "1")) * opacity,
+      vw,
+      vh,
+    );
     if (stroke !== null) {
-      const sw = length(s.get("stroke-width") ?? "1", Math.sqrt((vw * vw + vh * vh) / 2)) ?? 1;
+      const sw =
+        length(
+          s.get("stroke-width") ?? "1",
+          Math.sqrt((vw * vw + vh * vh) / 2),
+        ) ?? 1;
       if (sw <= 0) return;
       // Its width on the picture: as the transform scales areas.
       const w = sw * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
       const miter = Number(s.get("stroke-miterlimit") ?? "4");
-      const polys = strokeOf(flatten(subs, m, this.budget), w, s.get("stroke-linecap") ?? "butt", s.get("stroke-linejoin") ?? "miter", miter >= 1 ? miter : 4);
+      const polys = strokeOf(
+        flatten(subs, m, this.budget),
+        w,
+        s.get("stroke-linecap") ?? "butt",
+        s.get("stroke-linejoin") ?? "miter",
+        miter >= 1 ? miter : 4,
+      );
       this.fill(polys, false, stroke, clip, layer);
     }
   }
 
-  private fill(polys: Poly[], evenodd: boolean, paint: Paint, clip: Clip, layer: Float32Array): void {
+  private fill(
+    polys: Poly[],
+    evenodd: boolean,
+    paint: Paint,
+    clip: Clip,
+    layer: Float32Array,
+  ): void {
     if (polys.length === 0) return;
     const b = coverage(polys, evenodd, clip, this.cov, this.width);
     if (b === null) return;
@@ -1118,16 +1522,30 @@ class Renderer {
   }
 
   /** A fill or stroke: a color, or a gradient (url(#id), with its fallback); null for none. */
-  private paint(v: string, s: Style, m: Mat, bbox: [number, number, number, number], opacity: number, vw: number, vh: number): Paint | null {
+  private paint(
+    v: string,
+    s: Style,
+    m: Mat,
+    bbox: [number, number, number, number],
+    opacity: number,
+    vw: number,
+    vh: number,
+  ): Paint | null {
     v = v.trim();
     if (opacity <= 0) return null;
     const ref = /^url\(\s*['"]?#([^'")]+)['"]?\s*\)\s*(.*)$/.exec(v);
     if (ref !== null) {
       const g = this.ids.get(ref[1]);
-      if (g !== undefined && (g.tagName === "linearGradient" || g.tagName === "radialGradient")) return this.gradient(g, m, bbox, opacity, vw, vh);
-      return ref[2] === "" ? null : this.paint(ref[2], s, m, bbox, opacity, vw, vh);
+      if (
+        g !== undefined &&
+        (g.tagName === "linearGradient" || g.tagName === "radialGradient")
+      )
+        return this.gradient(g, m, bbox, opacity, vw, vh);
+      return ref[2] === ""
+        ? null
+        : this.paint(ref[2], s, m, bbox, opacity, vw, vh);
     }
-    const c = colorOf(v === "currentColor" ? s.get("color") ?? "black" : v);
+    const c = colorOf(v === "currentColor" ? (s.get("color") ?? "black") : v);
     if (c === null) return null;
     const a = c[3] * opacity;
     const r = c[0] * a;
@@ -1147,17 +1565,32 @@ class Renderer {
       const v = attr(e, name);
       if (v !== null) return v;
       const h = attr(e, "href");
-      e = h !== null && h.startsWith("#") ? this.ids.get(h.slice(1)) : undefined;
+      e =
+        h !== null && h.startsWith("#") ? this.ids.get(h.slice(1)) : undefined;
     }
     return null;
   }
 
-  private gradient(g: El, m: Mat, bbox: [number, number, number, number], opacity: number, vw: number, vh: number): Paint | null {
+  private gradient(
+    g: El,
+    m: Mat,
+    bbox: [number, number, number, number],
+    opacity: number,
+    vw: number,
+    vh: number,
+  ): Paint | null {
     // Its stops: its own, or those of the one it refers to.
     let stopsEl: El | undefined = g;
-    for (let k = 0; k < 8 && stopsEl !== undefined && !elements(stopsEl).some((e) => e.tagName === "stop"); k++) {
+    for (
+      let k = 0;
+      k < 8 &&
+      stopsEl !== undefined &&
+      !elements(stopsEl).some((e) => e.tagName === "stop");
+      k++
+    ) {
       const h = attr(stopsEl, "href");
-      stopsEl = h !== null && h.startsWith("#") ? this.ids.get(h.slice(1)) : undefined;
+      stopsEl =
+        h !== null && h.startsWith("#") ? this.ids.get(h.slice(1)) : undefined;
     }
     const stops: { at: number; c: [number, number, number, number] }[] = [];
     if (stopsEl !== undefined)
@@ -1165,12 +1598,27 @@ class Renderer {
         if (st.tagName !== "stop") continue;
         const ss = this.style(st, null);
         const off = attr(st, "offset") ?? "0";
-        let at = off.trim().endsWith("%") ? Number(off.trim().slice(0, -1)) / 100 : Number(off);
+        let at = off.trim().endsWith("%")
+          ? Number(off.trim().slice(0, -1)) / 100
+          : Number(off);
         if (!Number.isFinite(at)) at = 0;
-        at = Math.max(clamp01(at), stops.length > 0 ? stops[stops.length - 1].at : 0);
+        at = Math.max(
+          clamp01(at),
+          stops.length > 0 ? stops[stops.length - 1].at : 0,
+        );
         const col = ss.get("stop-color") ?? "black";
-        const c = colorOf(col === "currentColor" ? ss.get("color") ?? "black" : col) ?? [0, 0, 0, 1];
-        stops.push({ at, c: [c[0], c[1], c[2], c[3] * clamp01(Number(ss.get("stop-opacity") ?? "1")) * opacity] });
+        const c = colorOf(
+          col === "currentColor" ? (ss.get("color") ?? "black") : col,
+        ) ?? [0, 0, 0, 1];
+        stops.push({
+          at,
+          c: [
+            c[0],
+            c[1],
+            c[2],
+            c[3] * clamp01(Number(ss.get("stop-opacity") ?? "1")) * opacity,
+          ],
+        });
       }
     if (stops.length === 0) return null;
     // A table of 256 colors along it, premultiplied.
@@ -1185,7 +1633,12 @@ class Renderer {
             const a = stops[k - 1];
             const b = stops[k];
             const u = b.at > a.at ? (t - a.at) / (b.at - a.at) : 1;
-            c = [a.c[0] + (b.c[0] - a.c[0]) * u, a.c[1] + (b.c[1] - a.c[1]) * u, a.c[2] + (b.c[2] - a.c[2]) * u, a.c[3] + (b.c[3] - a.c[3]) * u];
+            c = [
+              a.c[0] + (b.c[0] - a.c[0]) * u,
+              a.c[1] + (b.c[1] - a.c[1]) * u,
+              a.c[2] + (b.c[2] - a.c[2]) * u,
+              a.c[3] + (b.c[3] - a.c[3]) * u,
+            ];
             break;
           }
       lut[4 * i] = c[0] * c[3];
@@ -1193,7 +1646,9 @@ class Renderer {
       lut[4 * i + 2] = c[2] * c[3];
       lut[4 * i + 3] = c[3];
     }
-    const bboxUnits = (this.gradAttr(g, "gradientUnits") ?? "objectBoundingBox") !== "userSpaceOnUse";
+    const bboxUnits =
+      (this.gradAttr(g, "gradientUnits") ?? "objectBoundingBox") !==
+      "userSpaceOnUse";
     if (bboxUnits && (bbox[2] === 0 || bbox[3] === 0)) return null;
     let gm = bboxUnits ? mul(m, [bbox[2], 0, 0, bbox[3], bbox[0], bbox[1]]) : m;
     gm = mul(gm, transformOf(this.gradAttr(g, "gradientTransform")));
@@ -1201,7 +1656,8 @@ class Renderer {
     if (inv === null) return null;
     const [ow, oh] = bboxUnits ? [1, 1] : [vw, vh];
     const od = bboxUnits ? 1 : Math.sqrt((vw * vw + vh * vh) / 2);
-    const L = (name: string, of: number, dflt: string) => length(this.gradAttr(g, name) ?? dflt, of) ?? length(dflt, of) ?? 0;
+    const L = (name: string, of: number, dflt: string) =>
+      length(this.gradAttr(g, name) ?? dflt, of) ?? length(dflt, of) ?? 0;
     const spread = this.gradAttr(g, "spreadMethod") ?? "pad";
     const at = (t: number) => {
       if (spread === "repeat") t -= Math.floor(t);

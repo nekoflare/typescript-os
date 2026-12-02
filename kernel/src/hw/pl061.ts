@@ -2,7 +2,11 @@
 // button): 8 pins, each an interrupt source on the controller's one line.
 // Here only for edges on inputs (gpio.ts's watch).
 import { type Device, type Driver, type DriverInstance } from "./device";
-import { addGpioController, removeGpioController, type GpioController } from "./gpio";
+import {
+  addGpioController,
+  removeGpioController,
+  type GpioController,
+} from "./gpio";
 import type { Phys } from "./io";
 import { powerOf } from "./pwr/use";
 
@@ -15,7 +19,16 @@ const GPIOMIS = 0x418; // masked status
 const GPIOIC = 0x41c; // write 1: clear
 
 class Pl061 implements GpioController {
-  private readonly handlers: (() => void)[][] = [[], [], [], [], [], [], [], []];
+  private readonly handlers: (() => void)[][] = [
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+    [],
+  ];
   interrupts = 0;
 
   constructor(
@@ -47,7 +60,8 @@ class Pl061 implements GpioController {
     if (pending === 0) return;
     this.interrupts++;
     this.regs.w32(GPIOIC, pending);
-    for (let pin = 0; pin < 8; pin++) if (pending & (1 << pin)) for (const h of this.handlers[pin]) h();
+    for (let pin = 0; pin < 8; pin++)
+      if (pending & (1 << pin)) for (const h of this.handlers[pin]) h();
   }
 
   stop(): void {
@@ -60,7 +74,8 @@ export const pl061Driver: Driver = {
   matches: [{ compatible: "arm,pl061" }],
   probe(dev: Device): DriverInstance | null {
     const regs = dev.mem(0);
-    const phandle = dev.fdt?.u32("phandle") ?? dev.fdt?.u32("linux,phandle") ?? null;
+    const phandle =
+      dev.fdt?.u32("phandle") ?? dev.fdt?.u32("linux,phandle") ?? null;
     if (regs === null || phandle === null) return null;
     const g = new Pl061(dev.name, regs);
     let started = false;
@@ -78,7 +93,12 @@ export const pl061Driver: Driver = {
         problem = e instanceof Error ? e.message : String(e);
       });
     return {
-      status: () => (problem !== null ? problem : started ? `8 pins, ${g.interrupts} interrupts` : "starting"),
+      status: () =>
+        problem !== null
+          ? problem
+          : started
+            ? `8 pins, ${g.interrupts} interrupts`
+            : "starting",
       remove: () => {
         if (!started) return;
         g.stop();
@@ -88,4 +108,3 @@ export const pl061Driver: Driver = {
     };
   },
 };
-

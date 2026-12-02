@@ -24,7 +24,7 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 /** Number of palettes stored in the PLAYPAL lump. */
 export const PALETTE_COUNT = 14;
 
@@ -68,13 +68,19 @@ export const RADIATIONPAL = 13;
  */
 export function parsePlaypal(lumpData: Uint8Array): readonly Uint8Array[] {
   if (lumpData.length !== PLAYPAL_SIZE) {
-    throw new RangeError(`PLAYPAL lump must be exactly ${PLAYPAL_SIZE} bytes, got ${lumpData.length}`);
+    throw new RangeError(
+      `PLAYPAL lump must be exactly ${PLAYPAL_SIZE} bytes, got ${lumpData.length}`,
+    );
   }
 
   const palettes: Uint8Array[] = new Array(PALETTE_COUNT);
   for (let index = 0; index < PALETTE_COUNT; index++) {
     const offset = index * PALETTE_SIZE;
-    palettes[index] = new Uint8Array(lumpData.buffer, lumpData.byteOffset + offset, PALETTE_SIZE);
+    palettes[index] = new Uint8Array(
+      lumpData.buffer,
+      lumpData.byteOffset + offset,
+      PALETTE_SIZE,
+    );
   }
 
   return freeze(palettes);

@@ -77,11 +77,30 @@ export class Posix {
     this.kernel.nodes.port.call("mkdirs", 0, 0, path, ROOT, 0o700, uid, gid);
   }
   /** Makes `name` in a directory (which is `uid`'s) a socket whose connections are the kernel's to serve, until the function it gives is called. */
-  serve(directory: string, name: string, uid: number, gid: number, connected: (c: Connection) => void): () => void {
+  serve(
+    directory: string,
+    name: string,
+    uid: number,
+    gid: number,
+    connected: (c: Connection) => void,
+  ): () => void {
     this.directory(directory, uid, gid);
     const { nodes } = this.kernel;
     const path = `${directory}/${name}`;
-    const make = (): Node => nodes.take({ stat: nodes.port.call("mknod", 0, 0, path, ROOT, S_IFSOCK | 0o700, 0, true), version: 0 });
+    const make = (): Node =>
+      nodes.take({
+        stat: nodes.port.call(
+          "mknod",
+          0,
+          0,
+          path,
+          ROOT,
+          S_IFSOCK | 0o700,
+          0,
+          true,
+        ),
+        version: 0,
+      });
     let node: Node;
     try {
       node = make();
@@ -123,10 +142,18 @@ export class Posix {
   end(done: () => void): void {
     this.finish(() => true, done);
   }
-  private finish(which: (p: Process) => boolean, done: () => void = () => {}): void {
+  private finish(
+    which: (p: Process) => boolean,
+    done: () => void = () => {},
+  ): void {
     const k = this.kernel;
-    const all = (): Process[] => [...k.processes.values()].filter((p) => p !== k.init && p.status === null && which(p));
-    for (const p of all()) for (const signo of [SIG.HUP, SIG.TERM, SIG.CONT]) p.signal({ signo, code: 0 });
+    const all = (): Process[] =>
+      [...k.processes.values()].filter(
+        (p) => p !== k.init && p.status === null && which(p),
+      );
+    for (const p of all())
+      for (const signo of [SIG.HUP, SIG.TERM, SIG.CONT])
+        p.signal({ signo, code: 0 });
     const start = k.now();
     let killed = false;
     const look = (): void => {
@@ -147,7 +174,16 @@ export class Posix {
    * session of the desktop's: what there is to read for that is read while others go on,
    * and `failed` hears of it if it can't be. Throws a SysError if there can't be another.
    */
-  start(path: string, args: string[], env: string[], tty: Tty | null, cwd = "/", who: Credentials = ROOT, desktop = 0, failed: (e: SysError) => void = () => {}): Process {
+  start(
+    path: string,
+    args: string[],
+    env: string[],
+    tty: Tty | null,
+    cwd = "/",
+    who: Credentials = ROOT,
+    desktop = 0,
+    failed: (e: SysError) => void = () => {},
+  ): Process {
     const k = this.kernel;
     k.checkThreads();
     const space = new AddressSpace(k.pool);

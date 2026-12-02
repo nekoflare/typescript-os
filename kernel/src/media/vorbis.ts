@@ -16,32 +16,55 @@ export class VorbisError extends Error {}
 
 /** The floor's curve, from its 8-bit values (the spec's table, 10.1). */
 const INVERSE_DB = new Float32Array([
-  1.0649863e-7, 1.1341951e-7, 1.2079015e-7, 1.2863978e-7, 1.3699951e-7, 1.4590251e-7, 1.5538408e-7, 1.6548181e-7, 1.7623575e-7, 1.8768855e-7,
-  1.9988561e-7, 2.128753e-7, 2.2670913e-7, 2.4144197e-7, 2.5713223e-7, 2.7384213e-7, 2.9163793e-7, 3.1059021e-7, 3.3077411e-7, 3.5226968e-7,
-  3.7516214e-7, 3.9954229e-7, 4.255068e-7, 4.5315863e-7, 4.8260743e-7, 5.1396998e-7, 5.4737065e-7, 5.8294187e-7, 6.2082472e-7, 6.6116941e-7,
-  7.0413592e-7, 7.4989464e-7, 7.9862701e-7, 8.505263e-7, 9.0579828e-7, 9.6466216e-7, 1.0273513e-6, 1.0941144e-6, 1.1652161e-6, 1.2409384e-6,
-  1.3215816e-6, 1.4074654e-6, 1.4989305e-6, 1.5963394e-6, 1.7000785e-6, 1.8105592e-6, 1.9282195e-6, 2.0535261e-6, 2.1869758e-6, 2.3290978e-6,
-  2.4804557e-6, 2.6416497e-6, 2.813319e-6, 2.9961443e-6, 3.1908506e-6, 3.3982101e-6, 3.6190449e-6, 3.8542308e-6, 4.1047004e-6, 4.371447e-6,
-  4.6555282e-6, 4.9580707e-6, 5.280274e-6, 5.623416e-6, 5.9888572e-6, 6.3780469e-6, 6.7925283e-6, 7.2339451e-6, 7.7040476e-6, 8.2047e-6,
-  8.7378876e-6, 9.3057248e-6, 9.9104632e-6, 1.0554501e-5, 1.1240392e-5, 1.1970856e-5, 1.2748789e-5, 1.3577278e-5, 1.4459606e-5, 1.5399272e-5,
-  1.6400004e-5, 1.7465768e-5, 1.8600792e-5, 1.9809576e-5, 2.1096914e-5, 2.2467911e-5, 2.3928002e-5, 2.5482978e-5, 2.7139006e-5, 2.8902651e-5,
-  3.0780908e-5, 3.2781225e-5, 3.4911534e-5, 3.7180282e-5, 3.9596466e-5, 4.2169667e-5, 4.491009e-5, 4.7828601e-5, 5.0936773e-5, 5.4246931e-5,
-  5.7772202e-5, 6.1526565e-5, 6.5524908e-5, 6.9783085e-5, 7.4317983e-5, 7.9147585e-5, 8.429104e-5, 8.9768747e-5, 9.5602426e-5, 0.00010181521,
-  0.00010843174, 0.00011547824, 0.00012298267, 0.00013097477, 0.00013948625, 0.00014855085, 0.00015820453, 0.00016848555, 0.00017943469, 0.00019109536,
-  0.00020351382, 0.00021673929, 0.00023082423, 0.00024582449, 0.00026179955, 0.00027881276, 0.00029693158, 0.00031622787, 0.00033677814, 0.00035866388,
-  0.00038197188, 0.00040679456, 0.00043323036, 0.00046138411, 0.00049136745, 0.00052329927, 0.00055730621, 0.00059352311, 0.00063209358, 0.00067317058,
-  0.000716917, 0.0007635063, 0.00081312324, 0.00086596457, 0.00092223983, 0.00098217216, 0.0010459992, 0.0011139742, 0.0011863665, 0.0012634633,
-  0.0013455702, 0.0014330129, 0.0015261382, 0.0016253153, 0.0017309374, 0.0018434235, 0.0019632195, 0.0020908006, 0.0022266726, 0.0023713743,
-  0.0025254795, 0.0026895994, 0.0028643847, 0.0030505286, 0.0032487691, 0.0034598925, 0.0036847358, 0.0039241906, 0.0041792066, 0.004450795,
-  0.0047400328, 0.0050480668, 0.0053761186, 0.0057254891, 0.0060975636, 0.0064938176, 0.0069158225, 0.0073652516, 0.0078438871, 0.0083536271,
-  0.0088964928, 0.009474637, 0.010090352, 0.01074608, 0.011444421, 0.012188144, 0.012980198, 0.013823725, 0.014722068, 0.015678791,
-  0.016697687, 0.017782797, 0.018938423, 0.020169149, 0.021479854, 0.022875735, 0.02436233, 0.025945531, 0.027631618, 0.029427276,
-  0.031339626, 0.033376252, 0.035545228, 0.037855157, 0.040315199, 0.042935108, 0.045725273, 0.048696758, 0.051861348, 0.055231591,
-  0.05882085, 0.062643361, 0.066714279, 0.071049749, 0.075666962, 0.080584227, 0.085821044, 0.091398179, 0.097337747, 0.1036633,
-  0.11039993, 0.11757434, 0.12521498, 0.13335215, 0.14201813, 0.15124727, 0.16107617, 0.1715438, 0.18269168, 0.19456402,
-  0.20720788, 0.22067342, 0.23501402, 0.25028656, 0.26655159, 0.28387361, 0.30232132, 0.32196786, 0.34289114, 0.36517414,
-  0.38890521, 0.41417847, 0.44109412, 0.4697589, 0.50028648, 0.53279791, 0.56742212, 0.6042964, 0.64356699, 0.68538959,
-  0.72993007, 0.77736504, 0.8278826, 0.88168307, 0.9389798, 1.0,
+  1.0649863e-7, 1.1341951e-7, 1.2079015e-7, 1.2863978e-7, 1.3699951e-7,
+  1.4590251e-7, 1.5538408e-7, 1.6548181e-7, 1.7623575e-7, 1.8768855e-7,
+  1.9988561e-7, 2.128753e-7, 2.2670913e-7, 2.4144197e-7, 2.5713223e-7,
+  2.7384213e-7, 2.9163793e-7, 3.1059021e-7, 3.3077411e-7, 3.5226968e-7,
+  3.7516214e-7, 3.9954229e-7, 4.255068e-7, 4.5315863e-7, 4.8260743e-7,
+  5.1396998e-7, 5.4737065e-7, 5.8294187e-7, 6.2082472e-7, 6.6116941e-7,
+  7.0413592e-7, 7.4989464e-7, 7.9862701e-7, 8.505263e-7, 9.0579828e-7,
+  9.6466216e-7, 1.0273513e-6, 1.0941144e-6, 1.1652161e-6, 1.2409384e-6,
+  1.3215816e-6, 1.4074654e-6, 1.4989305e-6, 1.5963394e-6, 1.7000785e-6,
+  1.8105592e-6, 1.9282195e-6, 2.0535261e-6, 2.1869758e-6, 2.3290978e-6,
+  2.4804557e-6, 2.6416497e-6, 2.813319e-6, 2.9961443e-6, 3.1908506e-6,
+  3.3982101e-6, 3.6190449e-6, 3.8542308e-6, 4.1047004e-6, 4.371447e-6,
+  4.6555282e-6, 4.9580707e-6, 5.280274e-6, 5.623416e-6, 5.9888572e-6,
+  6.3780469e-6, 6.7925283e-6, 7.2339451e-6, 7.7040476e-6, 8.2047e-6,
+  8.7378876e-6, 9.3057248e-6, 9.9104632e-6, 1.0554501e-5, 1.1240392e-5,
+  1.1970856e-5, 1.2748789e-5, 1.3577278e-5, 1.4459606e-5, 1.5399272e-5,
+  1.6400004e-5, 1.7465768e-5, 1.8600792e-5, 1.9809576e-5, 2.1096914e-5,
+  2.2467911e-5, 2.3928002e-5, 2.5482978e-5, 2.7139006e-5, 2.8902651e-5,
+  3.0780908e-5, 3.2781225e-5, 3.4911534e-5, 3.7180282e-5, 3.9596466e-5,
+  4.2169667e-5, 4.491009e-5, 4.7828601e-5, 5.0936773e-5, 5.4246931e-5,
+  5.7772202e-5, 6.1526565e-5, 6.5524908e-5, 6.9783085e-5, 7.4317983e-5,
+  7.9147585e-5, 8.429104e-5, 8.9768747e-5, 9.5602426e-5, 0.00010181521,
+  0.00010843174, 0.00011547824, 0.00012298267, 0.00013097477, 0.00013948625,
+  0.00014855085, 0.00015820453, 0.00016848555, 0.00017943469, 0.00019109536,
+  0.00020351382, 0.00021673929, 0.00023082423, 0.00024582449, 0.00026179955,
+  0.00027881276, 0.00029693158, 0.00031622787, 0.00033677814, 0.00035866388,
+  0.00038197188, 0.00040679456, 0.00043323036, 0.00046138411, 0.00049136745,
+  0.00052329927, 0.00055730621, 0.00059352311, 0.00063209358, 0.00067317058,
+  0.000716917, 0.0007635063, 0.00081312324, 0.00086596457, 0.00092223983,
+  0.00098217216, 0.0010459992, 0.0011139742, 0.0011863665, 0.0012634633,
+  0.0013455702, 0.0014330129, 0.0015261382, 0.0016253153, 0.0017309374,
+  0.0018434235, 0.0019632195, 0.0020908006, 0.0022266726, 0.0023713743,
+  0.0025254795, 0.0026895994, 0.0028643847, 0.0030505286, 0.0032487691,
+  0.0034598925, 0.0036847358, 0.0039241906, 0.0041792066, 0.004450795,
+  0.0047400328, 0.0050480668, 0.0053761186, 0.0057254891, 0.0060975636,
+  0.0064938176, 0.0069158225, 0.0073652516, 0.0078438871, 0.0083536271,
+  0.0088964928, 0.009474637, 0.010090352, 0.01074608, 0.011444421, 0.012188144,
+  0.012980198, 0.013823725, 0.014722068, 0.015678791, 0.016697687, 0.017782797,
+  0.018938423, 0.020169149, 0.021479854, 0.022875735, 0.02436233, 0.025945531,
+  0.027631618, 0.029427276, 0.031339626, 0.033376252, 0.035545228, 0.037855157,
+  0.040315199, 0.042935108, 0.045725273, 0.048696758, 0.051861348, 0.055231591,
+  0.05882085, 0.062643361, 0.066714279, 0.071049749, 0.075666962, 0.080584227,
+  0.085821044, 0.091398179, 0.097337747, 0.1036633, 0.11039993, 0.11757434,
+  0.12521498, 0.13335215, 0.14201813, 0.15124727, 0.16107617, 0.1715438,
+  0.18269168, 0.19456402, 0.20720788, 0.22067342, 0.23501402, 0.25028656,
+  0.26655159, 0.28387361, 0.30232132, 0.32196786, 0.34289114, 0.36517414,
+  0.38890521, 0.41417847, 0.44109412, 0.4697589, 0.50028648, 0.53279791,
+  0.56742212, 0.6042964, 0.64356699, 0.68538959, 0.72993007, 0.77736504,
+  0.8278826, 0.88168307, 0.9389798, 1.0,
 ]);
 
 /** Bits a number needs (the spec's ilog): 0 -> 0, 1 -> 1, 2..3 -> 2, 4..7 -> 3, ... */
@@ -119,7 +142,8 @@ class Codebook {
   readonly vq: Float32Array | null = null;
 
   constructor(b: Bits) {
-    if (b.read(24) !== 0x564342) throw new VorbisError("a codebook without its sync pattern");
+    if (b.read(24) !== 0x564342)
+      throw new VorbisError("a codebook without its sync pattern");
     const dim = b.read(16);
     const entries = b.read(24);
     this.dimensions = dim;
@@ -130,20 +154,23 @@ class Codebook {
       let len = b.read(5) + 1;
       for (let e = 0; e < entries; len++) {
         const count = b.read(ilog(entries - e));
-        if (e + count > entries || len > 32) throw new VorbisError("an ordered codebook with too many entries");
+        if (e + count > entries || len > 32)
+          throw new VorbisError("an ordered codebook with too many entries");
         lengths.fill(len, e, e + count);
         e += count;
       }
     } else {
       const sparse = b.read(1);
-      for (let e = 0; e < entries; e++) if (!sparse || b.read(1)) lengths[e] = b.read(5) + 1;
+      for (let e = 0; e < entries; e++)
+        if (!sparse || b.read(1)) lengths[e] = b.read(5) + 1;
     }
     this.tree = new Int32Array(4 * Math.max(1, entries));
     this.build(lengths);
 
     const lookup = b.read(4);
     if (lookup === 1 || lookup === 2) {
-      if (dim === 0) throw new VorbisError("a codebook of vectors with no dimensions");
+      if (dim === 0)
+        throw new VorbisError("a codebook of vectors with no dimensions");
       const min = float32Unpack(b.read32());
       const delta = float32Unpack(b.read32());
       const bits = b.read(4) + 1;
@@ -158,7 +185,8 @@ class Codebook {
       for (let i = 0; i < count; i++) mult[i] = b.read(bits);
       const vq = new Float32Array(entries * dim);
       for (let e = 0; e < entries; e++) {
-        let last = 0, div = 1;
+        let last = 0,
+          div = 1;
         for (let i = 0; i < dim; i++) {
           const k = lookup === 1 ? Math.floor(e / div) % count : e * dim + i;
           const v = mult[k] * delta + min + last;
@@ -168,7 +196,8 @@ class Codebook {
         }
       }
       this.vq = vq;
-    } else if (lookup !== 0) throw new VorbisError(`a codebook of lookup type ${lookup}`);
+    } else if (lookup !== 0)
+      throw new VorbisError(`a codebook of lookup type ${lookup}`);
     if (b.over) throw new VorbisError("the setup header ended in a codebook");
   }
 
@@ -220,8 +249,10 @@ class Codebook {
       }
       if (len <= FAST) {
         let r = 0;
-        for (let i = 0; i < len; i++) r |= (Math.floor(word / Math.pow(2, len - 1 - i)) & 1) << i;
-        for (let p = r; p < 1 << FAST; p += 1 << len) this.fast[p] = (e << 5) | len;
+        for (let i = 0; i < len; i++)
+          r |= (Math.floor(word / Math.pow(2, len - 1 - i)) & 1) << i;
+        for (let p = r; p < 1 << FAST; p += 1 << len)
+          this.fast[p] = (e << 5) | len;
       }
     }
   }
@@ -316,8 +347,17 @@ export class VorbisDecoder {
     const bs = b.read(8);
     this.blocksize = [1 << (bs & 15), 1 << (bs >> 4)];
     const [b0, b1] = this.blocksize;
-    if (this.channels < 1 || this.rate < 1 || b0 < 64 || b1 < b0 || b1 > 8192 || !b.read(1))
-      throw new VorbisError(`an identification header with ${this.channels} channels, ${this.rate} Hz, blocks of ${b0} and ${b1}`);
+    if (
+      this.channels < 1 ||
+      this.rate < 1 ||
+      b0 < 64 ||
+      b1 < b0 ||
+      b1 > 8192 ||
+      !b.read(1)
+    )
+      throw new VorbisError(
+        `an identification header with ${this.channels} channels, ${this.rate} Hz, blocks of ${b0} and ${b1}`,
+      );
     this.header(comment, 3);
     this.setup(this.header(setup, 5));
 
@@ -330,7 +370,8 @@ export class VorbisDecoder {
     }
     let points = 2;
     for (const f of this.floors) points = Math.max(points, f.x.length);
-    for (let c = 0; c < this.channels; c++) this.floorY.push(new Int32Array(points));
+    for (let c = 0; c < this.channels; c++)
+      this.floorY.push(new Int32Array(points));
     this.floorStep = new Uint8Array(points);
     this.curve = new Int32Array(b1 >> 1);
     this.interleaved = new Float32Array((b1 >> 1) * this.channels);
@@ -338,25 +379,35 @@ export class VorbisDecoder {
 
   /** From Matroska's CodecPrivate: the three headers, Xiph-laced. */
   static fromXiphLaced(data: Uint8Array): VorbisDecoder {
-    if (data.length < 3 || data[0] !== 2) throw new VorbisError("the codec private data isn't three laced headers");
+    if (data.length < 3 || data[0] !== 2)
+      throw new VorbisError("the codec private data isn't three laced headers");
     let p = 1;
     const sizes: number[] = [];
     for (let i = 0; i < 2; i++) {
       let n = 0;
       while (p < data.length && data[p] === 255) n += data[p++];
-      if (p >= data.length) throw new VorbisError("the headers' lacing is cut off");
+      if (p >= data.length)
+        throw new VorbisError("the headers' lacing is cut off");
       sizes.push(n + data[p++]);
     }
-    const a = p, bb = a + sizes[0], c = bb + sizes[1];
+    const a = p,
+      bb = a + sizes[0],
+      c = bb + sizes[1];
     if (c > data.length) throw new VorbisError("the headers are cut off");
-    return new VorbisDecoder(data.subarray(a, bb), data.subarray(bb, c), data.subarray(c));
+    return new VorbisDecoder(
+      data.subarray(a, bb),
+      data.subarray(bb, c),
+      data.subarray(c),
+    );
   }
 
   private header(d: Uint8Array, type: number): Bits {
     const b = new Bits(d);
     // Type, then "vorbis".
     const want = [type, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73];
-    for (const x of want) if (b.read(8) !== x) throw new VorbisError(`not a Vorbis header of type ${type}`);
+    for (const x of want)
+      if (b.read(8) !== x)
+        throw new VorbisError(`not a Vorbis header of type ${type}`);
     return b;
   }
 
@@ -370,12 +421,16 @@ export class VorbisDecoder {
     };
 
     const times = b.read(6) + 1;
-    for (let i = 0; i < times; i++) if (b.read(16) !== 0) throw new VorbisError("a time domain transform");
+    for (let i = 0; i < times; i++)
+      if (b.read(16) !== 0) throw new VorbisError("a time domain transform");
 
     const nFloors = b.read(6) + 1;
     for (let i = 0; i < nFloors; i++) {
       const type = b.read(16);
-      if (type !== 1) throw new VorbisError(type === 0 ? "floor 0 isn't supported" : `a floor of type ${type}`);
+      if (type !== 1)
+        throw new VorbisError(
+          type === 0 ? "floor 0 isn't supported" : `a floor of type ${type}`,
+        );
       const partitions = b.read(5);
       const partitionClass: number[] = [];
       let maxClass = -1;
@@ -383,7 +438,10 @@ export class VorbisDecoder {
         partitionClass.push(b.read(4));
         maxClass = Math.max(maxClass, partitionClass[p]);
       }
-      const classDims: number[] = [], classSubs: number[] = [], classMaster: number[] = [], subBooks: number[][] = [];
+      const classDims: number[] = [],
+        classSubs: number[] = [],
+        classMaster: number[] = [],
+        subBooks: number[][] = [];
       for (let c = 0; c <= maxClass; c++) {
         classDims.push(b.read(3) + 1);
         classSubs.push(b.read(2));
@@ -398,14 +456,20 @@ export class VorbisDecoder {
       const multiplier = b.read(2) + 1;
       const rangebits = b.read(4);
       const xs = [0, 1 << rangebits];
-      for (const c of partitionClass) for (let j = 0; j < classDims[c]; j++) xs.push(b.read(rangebits));
-      if (xs.length > 65) throw new VorbisError(`a floor of ${xs.length} points`);
+      for (const c of partitionClass)
+        for (let j = 0; j < classDims[c]; j++) xs.push(b.read(rangebits));
+      if (xs.length > 65)
+        throw new VorbisError(`a floor of ${xs.length} points`);
       const x = Int32Array.from(xs);
-      const sorted = Int32Array.from(xs.map((_, k) => k).sort((p, q) => x[p] - x[q]));
+      const sorted = Int32Array.from(
+        xs.map((_, k) => k).sort((p, q) => x[p] - x[q]),
+      );
       // Each point's neighbours among those before it: the nearest X below and above.
-      const low = new Int32Array(xs.length), high = new Int32Array(xs.length);
+      const low = new Int32Array(xs.length),
+        high = new Int32Array(xs.length);
       for (let k = 2; k < xs.length; k++) {
-        let lo = 0, hi = 1;
+        let lo = 0,
+          hi = 1;
         for (let j = 0; j < k; j++) {
           if (x[j] < x[k] && x[j] > x[lo]) lo = j;
           if (x[j] > x[k] && x[j] < x[hi]) hi = j;
@@ -413,14 +477,27 @@ export class VorbisDecoder {
         low[k] = lo;
         high[k] = hi;
       }
-      this.floors.push({ partitionClass, classDims, classSubs, classMaster, subBooks, multiplier, x, sorted, low, high });
+      this.floors.push({
+        partitionClass,
+        classDims,
+        classSubs,
+        classMaster,
+        subBooks,
+        multiplier,
+        x,
+        sorted,
+        low,
+        high,
+      });
     }
 
     const nResidues = b.read(6) + 1;
     for (let i = 0; i < nResidues; i++) {
       const type = b.read(16);
       if (type > 2) throw new VorbisError(`a residue of type ${type}`);
-      const begin = b.read(24), end = b.read(24), partitionSize = b.read(24) + 1;
+      const begin = b.read(24),
+        end = b.read(24),
+        partitionSize = b.read(24) + 1;
       const classifications = b.read(6) + 1;
       const classbook = book(b.read(8));
       const cascade: number[] = [];
@@ -430,39 +507,63 @@ export class VorbisDecoder {
       }
       const books = cascade.map((bits) => {
         const row: number[] = [];
-        for (let pass = 0; pass < 8; pass++) row.push(bits & (1 << pass) ? book(b.read(8)) : -1);
+        for (let pass = 0; pass < 8; pass++)
+          row.push(bits & (1 << pass) ? book(b.read(8)) : -1);
         return row;
       });
-      for (const row of books) for (const k of row) if (k >= 0 && this.books[k].vq === null) throw new VorbisError("a residue with a scalar codebook");
-      this.residues.push({ type, begin, end, partitionSize, classifications, classbook, books });
+      for (const row of books)
+        for (const k of row)
+          if (k >= 0 && this.books[k].vq === null)
+            throw new VorbisError("a residue with a scalar codebook");
+      this.residues.push({
+        type,
+        begin,
+        end,
+        partitionSize,
+        classifications,
+        classbook,
+        books,
+      });
     }
 
     const nMappings = b.read(6) + 1;
     for (let i = 0; i < nMappings; i++) {
-      if (b.read(16) !== 0) throw new VorbisError("a mapping of a type other than 0");
+      if (b.read(16) !== 0)
+        throw new VorbisError("a mapping of a type other than 0");
       const submaps = b.read(1) ? b.read(4) + 1 : 1;
       const coupling: { magnitude: number; angle: number }[] = [];
       if (b.read(1)) {
         const steps = b.read(8) + 1;
         const bits = ilog(ch - 1);
         for (let s = 0; s < steps; s++) {
-          const magnitude = b.read(bits), angle = b.read(bits);
-          if (magnitude === angle || magnitude >= ch || angle >= ch) throw new VorbisError("a mapping coupling a channel that isn't there");
+          const magnitude = b.read(bits),
+            angle = b.read(bits);
+          if (magnitude === angle || magnitude >= ch || angle >= ch)
+            throw new VorbisError(
+              "a mapping coupling a channel that isn't there",
+            );
           coupling.push({ magnitude, angle });
         }
       }
-      if (b.read(2) !== 0) throw new VorbisError("a mapping's reserved bits are set");
+      if (b.read(2) !== 0)
+        throw new VorbisError("a mapping's reserved bits are set");
       const mux: number[] = [];
       for (let c = 0; c < ch; c++) {
         const m = submaps > 1 ? b.read(4) : 0;
-        if (m >= submaps) throw new VorbisError("a channel in a submap that isn't there");
+        if (m >= submaps)
+          throw new VorbisError("a channel in a submap that isn't there");
         mux.push(m);
       }
-      const submapFloor: number[] = [], submapResidue: number[] = [];
+      const submapFloor: number[] = [],
+        submapResidue: number[] = [];
       for (let s = 0; s < submaps; s++) {
         b.read(8);
-        const f = b.read(8), r = b.read(8);
-        if (f >= nFloors || r >= nResidues) throw new VorbisError("a submap of a floor or residue that isn't there");
+        const f = b.read(8),
+          r = b.read(8);
+        if (f >= nFloors || r >= nResidues)
+          throw new VorbisError(
+            "a submap of a floor or residue that isn't there",
+          );
         submapFloor.push(f);
         submapResidue.push(r);
       }
@@ -472,12 +573,17 @@ export class VorbisDecoder {
     const nModes = b.read(6) + 1;
     for (let i = 0; i < nModes; i++) {
       const blockflag = b.read(1);
-      if (b.read(16) !== 0 || b.read(16) !== 0) throw new VorbisError("a mode with a window or transform type other than 0");
+      if (b.read(16) !== 0 || b.read(16) !== 0)
+        throw new VorbisError(
+          "a mode with a window or transform type other than 0",
+        );
       const mapping = b.read(8);
-      if (mapping >= nMappings) throw new VorbisError("a mode of a mapping that isn't there");
+      if (mapping >= nMappings)
+        throw new VorbisError("a mode of a mapping that isn't there");
       this.modes.push({ blockflag, mapping });
     }
-    if (!b.read(1) || b.over) throw new VorbisError("the setup header is cut off");
+    if (!b.read(1) || b.over)
+      throw new VorbisError("the setup header is cut off");
   }
 
   /** The Vorbis window's rising half, `len` samples. */
@@ -503,10 +609,13 @@ export class VorbisDecoder {
     const b = new Bits(packet);
     if (b.read(1) !== 0) return new Float32Array(0); // not audio (a header again)
     const mode = this.modes[b.read(ilog(this.modes.length - 1))];
-    if (mode === undefined) throw new VorbisError("a packet of a mode that isn't there");
+    if (mode === undefined)
+      throw new VorbisError("a packet of a mode that isn't there");
     const long = mode.blockflag;
-    const n = this.blocksize[long], n2 = n >> 1;
-    let prevLong = long, nextLong = long;
+    const n = this.blocksize[long],
+      n2 = n >> 1;
+    let prevLong = long,
+      nextLong = long;
     if (long) {
       prevLong = b.read(1);
       nextLong = b.read(1);
@@ -524,7 +633,8 @@ export class VorbisDecoder {
     // Coupled channels have a residue if either has a floor (a channel with none still comes out silent).
     const nonzero = floored.slice();
     for (const { magnitude, angle } of map.coupling)
-      if (nonzero[magnitude] || nonzero[angle]) nonzero[magnitude] = nonzero[angle] = true;
+      if (nonzero[magnitude] || nonzero[angle])
+        nonzero[magnitude] = nonzero[angle] = true;
 
     // Residues, submap by submap.
     for (let s = 0; s < map.submapResidue.length; s++) {
@@ -540,9 +650,11 @@ export class VorbisDecoder {
 
     // Undo the coupling, last step first.
     for (let i = map.coupling.length - 1; i >= 0; i--) {
-      const M = this.spectrum[map.coupling[i].magnitude], A = this.spectrum[map.coupling[i].angle];
+      const M = this.spectrum[map.coupling[i].magnitude],
+        A = this.spectrum[map.coupling[i].angle];
       for (let j = 0; j < n2; j++) {
-        const m = M[j], a = A[j];
+        const m = M[j],
+          a = A[j];
         if (m > 0) {
           if (a > 0) A[j] = m - a;
           else {
@@ -560,8 +672,10 @@ export class VorbisDecoder {
     // Floor times residue, the IMDCT, the window.
     const leftN = long && !prevLong ? this.blocksize[0] >> 1 : n2;
     const rightN = long && !nextLong ? this.blocksize[0] >> 1 : n2;
-    const leftWin = this.windows[leftN === n2 ? long : 0], rightWin = this.windows[rightN === n2 ? long : 0];
-    const leftStart = (n >> 2) - (leftN >> 1), rightStart = n2 + (n >> 2) - (rightN >> 1);
+    const leftWin = this.windows[leftN === n2 ? long : 0],
+      rightWin = this.windows[rightN === n2 ? long : 0];
+    const leftStart = (n >> 2) - (leftN >> 1),
+      rightStart = n2 + (n >> 2) - (rightN >> 1);
     for (let c = 0; c < ch; c++) {
       const out = this.block[c];
       if (!floored[c]) {
@@ -570,12 +684,14 @@ export class VorbisDecoder {
       }
       const fl = this.floors[map.submapFloor[map.mux[c]]];
       this.renderFloor(fl, this.floorY[c], n2);
-      const v = this.spectrum[c], curve = this.curve;
+      const v = this.spectrum[c],
+        curve = this.curve;
       for (let j = 0; j < n2; j++) v[j] *= INVERSE_DB[curve[j]];
       this.imdcts[long].run(v, out);
       for (let i = 0; i < leftStart; i++) out[i] = 0;
       for (let i = 0; i < leftN; i++) out[leftStart + i] *= leftWin[i];
-      for (let i = 0; i < rightN; i++) out[rightStart + i] *= rightWin[rightN - 1 - i];
+      for (let i = 0; i < rightN; i++)
+        out[rightStart + i] *= rightWin[rightN - 1 - i];
       for (let i = rightStart + rightN; i < n; i++) out[i] = 0;
     }
 
@@ -590,14 +706,17 @@ export class VorbisDecoder {
       const shift = (n >> 2) - (prevN >> 2); // this block's sample at output j is j + shift
       const prevHalf = prevN >> 1;
       for (let c = 0; c < ch; c++) {
-        const prev = this.overlap[c], cur = this.block[c];
+        const prev = this.overlap[c],
+          cur = this.block[c];
         for (let j = 0; j < len; j++) {
           const i = j + shift;
-          pcm[j * ch + c] = (j < prevHalf ? prev[j] : 0) + (i >= 0 ? cur[i] : 0);
+          pcm[j * ch + c] =
+            (j < prevHalf ? prev[j] : 0) + (i >= 0 ? cur[i] : 0);
         }
       }
     }
-    for (let c = 0; c < ch; c++) this.overlap[c].set(this.block[c].subarray(n2, n));
+    for (let c = 0; c < ch; c++)
+      this.overlap[c].set(this.block[c].subarray(n2, n));
     return pcm;
   }
 
@@ -610,7 +729,9 @@ export class VorbisDecoder {
     y[1] = b.read(bits);
     let at = 2;
     for (const cls of fl.partitionClass) {
-      const dims = fl.classDims[cls], cbits = fl.classSubs[cls], csub = (1 << cbits) - 1;
+      const dims = fl.classDims[cls],
+        cbits = fl.classSubs[cls],
+        csub = (1 << cbits) - 1;
       let cval = 0;
       if (cbits) {
         cval = this.books[fl.classMaster[cls]].decode(b);
@@ -633,25 +754,39 @@ export class VorbisDecoder {
   /** A floor 1's curve (7.2.4) from its points, into this.curve as indices into INVERSE_DB. */
   private renderFloor(fl: Floor1, y: Int32Array, n2: number): void {
     const range = [256, 128, 86, 64][fl.multiplier - 1];
-    const x = fl.x, step = this.floorStep, count = x.length;
+    const x = fl.x,
+      step = this.floorStep,
+      count = x.length;
     step[0] = step[1] = 1;
     for (let i = 2; i < count; i++) {
-      const lo = fl.low[i], hi = fl.high[i];
+      const lo = fl.low[i],
+        hi = fl.high[i];
       const predicted = renderPoint(x[lo], y[lo], x[hi], y[hi], x[i]);
       const val = y[i];
-      const highroom = range - predicted, lowroom = predicted;
+      const highroom = range - predicted,
+        lowroom = predicted;
       const room = highroom < lowroom ? highroom * 2 : lowroom * 2;
       if (val !== 0) {
         step[lo] = step[hi] = step[i] = 1;
-        if (val >= room) y[i] = highroom > lowroom ? val - lowroom + predicted : predicted - val + highroom - 1;
-        else y[i] = val & 1 ? predicted - ((val + 1) >> 1) : predicted + (val >> 1);
+        if (val >= room)
+          y[i] =
+            highroom > lowroom
+              ? val - lowroom + predicted
+              : predicted - val + highroom - 1;
+        else
+          y[i] =
+            val & 1 ? predicted - ((val + 1) >> 1) : predicted + (val >> 1);
       } else {
         step[i] = 0;
         y[i] = predicted;
       }
     }
-    const mult = fl.multiplier, curve = this.curve;
-    let lx = 0, ly = y[0] * mult, hx = 0, hy = 0;
+    const mult = fl.multiplier,
+      curve = this.curve;
+    let lx = 0,
+      ly = y[0] * mult,
+      hx = 0,
+      hy = 0;
     for (let k = 1; k < count; k++) {
       const i = fl.sorted[k];
       if (!step[i]) continue;
@@ -665,7 +800,13 @@ export class VorbisDecoder {
   }
 
   /** A residue (8.6) into the channels' vectors (`decode` false: left zero). */
-  private readResidue(b: Bits, r: Residue, vs: Float32Array[], decode: boolean[], n2: number): void {
+  private readResidue(
+    b: Bits,
+    r: Residue,
+    vs: Float32Array[],
+    decode: boolean[],
+    n2: number,
+  ): void {
     if (r.type === 2) {
       // The channels interleaved into one vector, read as type 1.
       const ch = vs.length;
@@ -680,18 +821,28 @@ export class VorbisDecoder {
     } else this.readResidueVectors(b, r, vs, decode, n2, r.type);
   }
 
-  private readResidueVectors(b: Bits, r: Residue, vs: Float32Array[], decode: boolean[], size: number, type: number): void {
-    const begin = Math.min(r.begin, size), end = Math.min(r.end, size);
+  private readResidueVectors(
+    b: Bits,
+    r: Residue,
+    vs: Float32Array[],
+    decode: boolean[],
+    size: number,
+    type: number,
+  ): void {
+    const begin = Math.min(r.begin, size),
+      end = Math.min(r.end, size);
     const psize = r.partitionSize;
     const partitions = Math.floor((end - begin) / psize);
     if (partitions <= 0) return;
     const classbook = this.books[r.classbook];
     const perWord = classbook.dimensions;
-    while (this.classes.length < vs.length) this.classes.push(new Int32Array(0));
+    while (this.classes.length < vs.length)
+      this.classes.push(new Int32Array(0));
     for (let j = 0; j < vs.length; j++)
-      if (this.classes[j].length < partitions + perWord) this.classes[j] = new Int32Array(partitions + perWord);
+      if (this.classes[j].length < partitions + perWord)
+        this.classes[j] = new Int32Array(partitions + perWord);
     for (let pass = 0; pass < 8; pass++) {
-      for (let p = 0; p < partitions; ) {
+      for (let p = 0; p < partitions;) {
         if (pass === 0)
           for (let j = 0; j < vs.length; j++) {
             if (!decode[j]) continue;
@@ -708,20 +859,25 @@ export class VorbisDecoder {
             if (!decode[j]) continue;
             const k = r.books[this.classes[j][p]][pass];
             if (k < 0) continue;
-            const bk = this.books[k], vq = bk.vq!, dim = bk.dimensions, v = vs[j];
+            const bk = this.books[k],
+              vq = bk.vq!,
+              dim = bk.dimensions,
+              v = vs[j];
             const off = begin + p * psize;
             if (type === 0) {
               const step = Math.floor(psize / dim);
               for (let s = 0; s < step; s++) {
                 const e = bk.decode(b);
                 if (e < 0) return;
-                for (let d = 0; d < dim; d++) v[off + s + d * step] += vq[e * dim + d];
+                for (let d = 0; d < dim; d++)
+                  v[off + s + d * step] += vq[e * dim + d];
               }
             } else
-              for (let s = 0; s < psize; ) {
+              for (let s = 0; s < psize;) {
                 const e = bk.decode(b);
                 if (e < 0) return;
-                for (let d = 0; d < dim && s < psize; d++, s++) v[off + s] += vq[e * dim + d];
+                for (let d = 0; d < dim && s < psize; d++, s++)
+                  v[off + s] += vq[e * dim + d];
               }
           }
       }
@@ -729,20 +885,36 @@ export class VorbisDecoder {
   }
 }
 
-function renderPoint(x0: number, y0: number, x1: number, y1: number, x: number): number {
-  const dy = y1 - y0, adx = x1 - x0;
+function renderPoint(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  x: number,
+): number {
+  const dy = y1 - y0,
+    adx = x1 - x0;
   const off = Math.trunc((Math.abs(dy) * (x - x0)) / adx);
   return dy < 0 ? y0 - off : y0 + off;
 }
 
 /** The spec's integer line from (x0, y0) to (x1, y1), x1 not included, clipped at n. */
-function renderLine(x0: number, y0: number, x1: number, y1: number, v: Int32Array, n: number): void {
-  const dy = y1 - y0, adx = x1 - x0;
+function renderLine(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  v: Int32Array,
+  n: number,
+): void {
+  const dy = y1 - y0,
+    adx = x1 - x0;
   if (adx <= 0) return;
   const base = Math.trunc(dy / adx);
   const sy = dy < 0 ? base - 1 : base + 1;
   const ady = Math.abs(dy) - Math.abs(base) * adx;
-  let y = y0, err = 0;
+  let y = y0,
+    err = 0;
   const end = Math.min(x1, n);
   if (x0 < n) v[x0] = clampDb(y);
   for (let x = x0 + 1; x < end; x++) {
@@ -763,10 +935,20 @@ function clampDb(y: number): number {
  * Where Vorbis puts each channel (4.3.9), for 3 to 8: L, R, C(entre), S
  * (surround: left and right in order), F(LFE, dropped).
  */
-const LAYOUTS: Record<number, string> = { 3: "LCR", 4: "LRLR", 5: "LCRLR", 6: "LCRLRF", 7: "LCRLRCF", 8: "LCRLRLRF" };
+const LAYOUTS: Record<number, string> = {
+  3: "LCR",
+  4: "LRLR",
+  5: "LCRLR",
+  6: "LCRLRF",
+  7: "LCRLRCF",
+  8: "LCRLRLRF",
+};
 
 /** Interleaved samples of more than two channels (Vorbis' order) mixed down to stereo; one or two are left as they are. */
-export function vorbisToStereo(pcm: Float32Array, channels: number): Float32Array {
+export function vorbisToStereo(
+  pcm: Float32Array,
+  channels: number,
+): Float32Array {
   const layout = LAYOUTS[channels];
   return layout === undefined ? pcm : downmix(pcm, layout);
 }

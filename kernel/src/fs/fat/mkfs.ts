@@ -16,14 +16,22 @@ export type FormatOptions = {
   serial?: number;
 };
 
-const MAX_CLUSTERS: Record<FatKind, number> = { 12: 4084, 16: 65524, 32: 0x0ffffff5 };
+const MAX_CLUSTERS: Record<FatKind, number> = {
+  12: 4084,
+  16: 65524,
+  32: 0x0ffffff5,
+};
 const MIN_CLUSTERS: Record<FatKind, number> = { 12: 1, 16: 4085, 32: 65525 };
 
 /** Formats `disk` (nothing may be mounted from it); the kind it got. */
-export async function formatFat(disk: Disk, opts: FormatOptions = {}): Promise<FatKind> {
+export async function formatFat(
+  disk: Disk,
+  opts: FormatOptions = {},
+): Promise<FatKind> {
   const bps = Math.max(512, disk.sectorSize);
   const total = Math.min(0xffffffff, Math.floor(disk.size / bps));
-  const kind: FatKind = opts.kind ?? (disk.size < 4 << 20 ? 12 : disk.size < 512 << 20 ? 16 : 32);
+  const kind: FatKind =
+    opts.kind ?? (disk.size < 4 << 20 ? 12 : disk.size < 512 << 20 ? 16 : 32);
   const reserved = kind === 32 ? 32 : 1;
   const fats = 2;
   const rootEntries = kind === 32 ? 0 : total <= 2880 ? 224 : 512;
@@ -33,7 +41,9 @@ export async function formatFat(disk: Disk, opts: FormatOptions = {}): Promise<F
   const layout = (spc: number): { fatSectors: number; clusters: number } => {
     let fatSectors = 1;
     for (;;) {
-      const clusters = Math.floor((total - reserved - fats * fatSectors - rootSectors) / spc);
+      const clusters = Math.floor(
+        (total - reserved - fats * fatSectors - rootSectors) / spc,
+      );
       const need = Math.ceil(Math.ceil(((clusters + 2) * kind) / 8) / bps);
       if (need <= fatSectors) return { fatSectors, clusters };
       fatSectors = need;
@@ -41,10 +51,15 @@ export async function formatFat(disk: Disk, opts: FormatOptions = {}): Promise<F
   };
   let spc = opts.clusterSize !== undefined ? opts.clusterSize / bps : 1;
   let l = layout(spc);
-  if (opts.clusterSize === undefined) while (l.clusters > MAX_CLUSTERS[kind] && spc * bps < 32768) l = layout((spc *= 2));
-  if (!(spc >= 1 && spc <= 128 && (spc & (spc - 1)) === 0)) throw new Error(`a cluster of ${opts.clusterSize} bytes`);
+  if (opts.clusterSize === undefined)
+    while (l.clusters > MAX_CLUSTERS[kind] && spc * bps < 32768)
+      l = layout((spc *= 2));
+  if (!(spc >= 1 && spc <= 128 && (spc & (spc - 1)) === 0))
+    throw new Error(`a cluster of ${opts.clusterSize} bytes`);
   if (l.clusters > MAX_CLUSTERS[kind] || l.clusters < MIN_CLUSTERS[kind])
-    throw new Error(`FAT${kind} can't have ${l.clusters} clusters: the disk is too ${l.clusters < MIN_CLUSTERS[kind] ? "small" : "big"}`);
+    throw new Error(
+      `FAT${kind} can't have ${l.clusters} clusters: the disk is too ${l.clusters < MIN_CLUSTERS[kind] ? "small" : "big"}`,
+    );
   const { fatSectors, clusters } = l;
   const serial = opts.serial ?? newSerial();
   const label = (opts.label ?? "").toUpperCase().slice(0, 11);
@@ -77,7 +92,8 @@ export async function formatFat(disk: Disk, opts: FormatOptions = {}): Promise<F
   boot[ext + 2] = 0x29;
   put32(boot, ext + 3, serial);
   const text = (s: string, at: number, n: number): void => {
-    for (let i = 0; i < n; i++) boot[at + i] = i < s.length ? s.charCodeAt(i) & 0x7f : 0x20;
+    for (let i = 0; i < n; i++)
+      boot[at + i] = i < s.length ? s.charCodeAt(i) & 0x7f : 0x20;
   };
   text(label || "NO NAME", ext + 7, 11);
   text(`FAT${kind}`, ext + 18, 8);
@@ -89,7 +105,8 @@ export async function formatFat(disk: Disk, opts: FormatOptions = {}): Promise<F
   const dataStart = (reserved + fats * fatSectors + rootSectors) * bps;
   const zeroEnd = dataStart + (kind === 32 ? spc * bps : 0);
   const z = new Uint8Array(1 << 20);
-  for (let at = 0; at < zeroEnd; at += z.length) await cache.write(at, z.subarray(0, Math.min(z.length, zeroEnd - at)));
+  for (let at = 0; at < zeroEnd; at += z.length)
+    await cache.write(at, z.subarray(0, Math.min(z.length, zeroEnd - at)));
   await cache.write(0, boot);
   if (kind === 32) {
     await cache.write(6 * bps, boot);
@@ -103,16 +120,29 @@ export async function formatFat(disk: Disk, opts: FormatOptions = {}): Promise<F
     await cache.write(7 * bps, info);
   }
   // FAT[0] is the media byte, FAT[1] end-of-chain with the clean bits set; FAT32's root takes cluster 2.
-  const head = kind === 12 ? [0xf8, 0xff, 0xff] : kind === 16 ? [0xf8, 0xff, 0xff, 0xff] : [0xf8, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f];
-  for (let f = 0; f < fats; f++) await cache.write((reserved + f * fatSectors) * bps, new Uint8Array(head));
+  const head =
+    kind === 12
+      ? [0xf8, 0xff, 0xff]
+      : kind === 16
+        ? [0xf8, 0xff, 0xff, 0xff]
+        : [
+            0xf8, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff,
+            0x0f,
+          ];
+  for (let f = 0; f < fats; f++)
+    await cache.write((reserved + f * fatSectors) * bps, new Uint8Array(head));
   if (label) {
     const e = new Uint8Array(ENTRY);
-    for (let i = 0; i < 11; i++) e[i] = i < label.length ? label.charCodeAt(i) & 0x7f : 0x20;
+    for (let i = 0; i < 11; i++)
+      e[i] = i < label.length ? label.charCodeAt(i) & 0x7f : 0x20;
     e[11] = ATTR_VOLUME;
     const t = toFat(wallClock());
     put16(e, 22, t.time);
     put16(e, 24, t.date);
-    await cache.write(kind === 32 ? dataStart : (reserved + fats * fatSectors) * bps, e);
+    await cache.write(
+      kind === 32 ? dataStart : (reserved + fats * fatSectors) * bps,
+      e,
+    );
   }
   await cache.sync();
   return kind;

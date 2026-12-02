@@ -3,7 +3,12 @@
 // descriptors; and names for the classes, for people. Class-specific
 // descriptors (HID's, for one) stay as bytes on the interface or endpoint
 // they follow, for the class driver.
-import { XFER_BULK, XFER_CONTROL, XFER_INTERRUPT, XFER_ISOCHRONOUS } from "./hcd";
+import {
+  XFER_BULK,
+  XFER_CONTROL,
+  XFER_INTERRUPT,
+  XFER_ISOCHRONOUS,
+} from "./hcd";
 import type { EndpointInfo } from "./hcd";
 
 export const DESC_DEVICE = 1;
@@ -58,7 +63,10 @@ export type Configuration = {
 const u16 = (b: Uint8Array, off: number): number => b[off] | (b[off + 1] << 8);
 
 export function parseDevice(b: Uint8Array): DeviceDescriptor {
-  if (b.length < 18 || b[1] !== DESC_DEVICE) throw new Error(`not a device descriptor (${b.length} bytes, type ${b[1]})`);
+  if (b.length < 18 || b[1] !== DESC_DEVICE)
+    throw new Error(
+      `not a device descriptor (${b.length} bytes, type ${b[1]})`,
+    );
   return {
     usb: u16(b, 2),
     class: b[4],
@@ -76,8 +84,12 @@ export function parseDevice(b: Uint8Array): DeviceDescriptor {
 }
 
 /** A configuration descriptor and everything after it (wTotalLength bytes). */
-export function parseConfiguration(b: Uint8Array, superSpeed: boolean): Configuration {
-  if (b.length < 9 || b[1] !== DESC_CONFIGURATION) throw new Error("not a configuration descriptor");
+export function parseConfiguration(
+  b: Uint8Array,
+  superSpeed: boolean,
+): Configuration {
+  if (b.length < 9 || b[1] !== DESC_CONFIGURATION)
+    throw new Error("not a configuration descriptor");
   const config: Configuration = {
     value: b[5],
     nameIndex: b[6],
@@ -87,18 +99,36 @@ export function parseConfiguration(b: Uint8Array, superSpeed: boolean): Configur
   };
   let iface: Interface | null = null;
   let ep: Endpoint | null = null;
-  for (let off = b[0]; off + 2 <= b.length; ) {
+  for (let off = b[0]; off + 2 <= b.length;) {
     const len = b[off];
     const type = b[off + 1];
     if (len < 2 || off + len > b.length) break; // malformed: keep what came before
     const d = b.subarray(off, off + len);
     if (type === DESC_INTERFACE && len >= 9) {
-      iface = { number: d[2], alternate: d[3], class: d[5], subclass: d[6], protocol: d[7], nameIndex: d[8], endpoints: [], extra: [] };
+      iface = {
+        number: d[2],
+        alternate: d[3],
+        class: d[5],
+        subclass: d[6],
+        protocol: d[7],
+        nameIndex: d[8],
+        endpoints: [],
+        extra: [],
+      };
       config.interfaces.push(iface);
       ep = null;
     } else if (type === DESC_ENDPOINT && len >= 7 && iface !== null) {
       const mps = u16(d, 4);
-      ep = { address: d[2], type: d[3] & 3, maxPacket: mps & 0x7ff, extraTransactions: (mps >> 11) & 3, interval: d[6], maxBurst: 0, maxStreams: 0, extra: [] };
+      ep = {
+        address: d[2],
+        type: d[3] & 3,
+        maxPacket: mps & 0x7ff,
+        extraTransactions: (mps >> 11) & 3,
+        interval: d[6],
+        maxBurst: 0,
+        maxStreams: 0,
+        extra: [],
+      };
       iface.endpoints.push(ep);
     } else if (type === DESC_SS_ENDPOINT_COMPANION && len >= 6 && ep !== null) {
       ep.maxBurst = d[2];
@@ -116,14 +146,16 @@ export function parseConfiguration(b: Uint8Array, superSpeed: boolean): Configur
 /** A string descriptor's text (UTF-16LE). */
 export function parseString(b: Uint8Array): string {
   let s = "";
-  for (let off = 2; off + 1 < Math.min(b.length, b[0]); off += 2) s += String.fromCharCode(u16(b, off));
+  for (let off = 2; off + 1 < Math.min(b.length, b[0]); off += 2)
+    s += String.fromCharCode(u16(b, off));
   return s;
 }
 
 /** The language IDs string descriptor 0 lists. */
 export function parseLanguages(b: Uint8Array): number[] {
   const out: number[] = [];
-  for (let off = 2; off + 1 < Math.min(b.length, b[0]); off += 2) out.push(u16(b, off));
+  for (let off = 2; off + 1 < Math.min(b.length, b[0]); off += 2)
+    out.push(u16(b, off));
   return out;
 }
 
@@ -151,10 +183,16 @@ const CLASSES: Record<number, string> = {
 };
 
 /** "Human Interface Device (boot keyboard)", "Mass Storage", "class 0x42". */
-export function className(cls: number, subclass: number, protocol: number): string {
+export function className(
+  cls: number,
+  subclass: number,
+  protocol: number,
+): string {
   const name = CLASSES[cls] ?? `class 0x${cls.toString(16)}`;
-  if (cls === 0x03 && subclass === 1) return `${name} (boot ${protocol === 1 ? "keyboard" : protocol === 2 ? "mouse" : `protocol ${protocol}`})`;
-  if (cls === 0x09) return `${name}${protocol === 0 ? " (full speed)" : protocol === 1 ? " (single TT)" : protocol === 2 ? " (multiple TTs)" : protocol === 3 ? " (SuperSpeed)" : ""}`;
+  if (cls === 0x03 && subclass === 1)
+    return `${name} (boot ${protocol === 1 ? "keyboard" : protocol === 2 ? "mouse" : `protocol ${protocol}`})`;
+  if (cls === 0x09)
+    return `${name}${protocol === 0 ? " (full speed)" : protocol === 1 ? " (single TT)" : protocol === 2 ? " (multiple TTs)" : protocol === 3 ? " (SuperSpeed)" : ""}`;
   return name;
 }
 
@@ -163,8 +201,12 @@ const TYPES = ["control", "isochronous", "bulk", "interrupt"];
 /** "EP 1 IN interrupt, 8 bytes, interval 10". */
 export function describeEndpoint(e: EndpointInfo): string {
   const t = TYPES[e.type];
-  const every = e.type === XFER_INTERRUPT || e.type === XFER_ISOCHRONOUS ? `, interval ${e.interval}` : "";
-  const dir = e.type === XFER_CONTROL ? "" : (e.address & 0x80) !== 0 ? " IN" : " OUT";
+  const every =
+    e.type === XFER_INTERRUPT || e.type === XFER_ISOCHRONOUS
+      ? `, interval ${e.interval}`
+      : "";
+  const dir =
+    e.type === XFER_CONTROL ? "" : (e.address & 0x80) !== 0 ? " IN" : " OUT";
   const streams = e.maxStreams ? `, ${2 ** e.maxStreams} streams` : "";
   return `EP ${e.address & 0xf}${dir} ${t}, ${e.maxPacket} bytes${e.extraTransactions ? ` x${e.extraTransactions + 1}` : ""}${every}${streams}`;
 }

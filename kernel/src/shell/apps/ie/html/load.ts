@@ -32,7 +32,13 @@ const MAX_SHEET = 2 << 20;
 const MAX_SHEETS = 40;
 
 /** A page IE got: its address (after redirects), title, parsed document, style sheets and the base its links are against. */
-export type HtmlDoc = { url: string; title: string; document: DefaultTreeAdapterTypes.Document; sheets: StyleSheets; base: string };
+export type HtmlDoc = {
+  url: string;
+  title: string;
+  document: DefaultTreeAdapterTypes.Document;
+  sheets: StyleSheets;
+  base: string;
+};
 
 /** What can stop a download: Stop, or going elsewhere. */
 export class Download {
@@ -51,7 +57,11 @@ export class Download {
 
 export class Stopped extends Error {}
 
-async function readAll(body: AsyncIterable<Uint8Array>, max: number, dl: Download): Promise<Uint8Array> {
+async function readAll(
+  body: AsyncIterable<Uint8Array>,
+  max: number,
+  dl: Download,
+): Promise<Uint8Array> {
   const parts: Uint8Array[] = [];
   let n = 0;
   for await (const b of body) {
@@ -73,10 +83,14 @@ async function readAll(body: AsyncIterable<Uint8Array>, max: number, dl: Downloa
 
 /** The charset a Content-Type, or a page's <meta> near its start, names. */
 function charsetOf(contentType: string | null, bytes: Uint8Array): string {
-  const fromType = contentType === null ? null : /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType);
+  const fromType =
+    contentType === null
+      ? null
+      : /charset\s*=\s*["']?([\w.:-]+)/i.exec(contentType);
   if (fromType !== null) return fromType[1];
   let head = "";
-  for (let i = 0; i < Math.min(bytes.length, 2048); i++) head += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < Math.min(bytes.length, 2048); i++)
+    head += String.fromCharCode(bytes[i]);
   const meta = /<meta[^>]+charset\s*=\s*["']?([\w.:-]+)/i.exec(head);
   if (meta !== null) return meta[1];
   // No label: UTF-8 if it reads as UTF-8, else Windows' Western European.
@@ -96,9 +110,17 @@ function decodeText(bytes: Uint8Array, charset: string): string {
   }
 }
 
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const escapeHtml = (s: string) =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 
-function findElement(n: DefaultTreeAdapterTypes.ParentNode, tag: string): Element | null {
+function findElement(
+  n: DefaultTreeAdapterTypes.ParentNode,
+  tag: string,
+): Element | null {
   for (const c of n.childNodes) {
     if (!("tagName" in c)) continue;
     if (c.tagName === tag) return c;
@@ -116,11 +138,18 @@ export type Progress = (status: string) => void;
  * parsed, plain text and pictures shown as IE shows them. Throws a net error
  * if there's no getting it, Stopped if `dl` was stopped.
  */
-export async function loadPage(url: string, dl: Download, progress: Progress, post: string | null = null): Promise<HtmlDoc> {
+export async function loadPage(
+  url: string,
+  dl: Download,
+  progress: Progress,
+  post: string | null = null,
+): Promise<HtmlDoc> {
   const host = parseUrl(url).host;
   progress(`Finding site: ${host}`);
   const t0 = now();
-  const res = await (post === null ? get : (u: string, o: Opts) => postThenGet(u, post ?? "", o))(url, {
+  const res = await (
+    post === null ? get : (u: string, o: Opts) => postThenGet(u, post ?? "", o)
+  )(url, {
     headers: HEADERS,
     insecure: true,
     timeout: 20000,
@@ -129,7 +158,8 @@ export async function loadPage(url: string, dl: Download, progress: Progress, po
       if (kind !== "*") return;
       const trying = /^\s*Trying ([0-9.]+)/.exec(t);
       if (trying !== null) progress(`Connecting to site ${trying[1]}`);
-      else if (t.startsWith("Connected to ")) progress("Web site found. Waiting for reply...");
+      else if (t.startsWith("Connected to "))
+        progress("Web site found. Waiting for reply...");
     },
   });
   if (dl.stopped) {
@@ -140,20 +170,32 @@ export async function loadPage(url: string, dl: Download, progress: Progress, po
   progress(`Opening page ${final}...`);
   const type = (res.header("content-type") ?? "text/html").toLowerCase();
   const t1 = now();
-  const bytes = await readAll(res.body, type.startsWith("image/") ? MAX_PICTURE : MAX_PAGE, dl);
+  const bytes = await readAll(
+    res.body,
+    type.startsWith("image/") ? MAX_PICTURE : MAX_PAGE,
+    dl,
+  );
   const t2 = now();
   let html: string;
-  if (type.startsWith("image/")) html = `<html><head><title>${escapeHtml(final.replace(/^.*\//, "") || final)}</title></head><body><img src="${escapeHtml(final)}"></body></html>`;
-  else if (type.includes("html") || type.includes("xml")) html = decodeText(bytes, charsetOf(type, bytes));
-  else if (type.startsWith("text/") || !bytes.subarray(0, 1024).includes(0)) html = `<html><body><pre>${escapeHtml(decodeText(bytes, charsetOf(type, bytes)))}</pre></body></html>`;
-  else html = `<html><body><p>Internet Explorer can't show this file (${escapeHtml(type)}, ${bytes.length} bytes).</p></body></html>`;
+  if (type.startsWith("image/"))
+    html = `<html><head><title>${escapeHtml(final.replace(/^.*\//, "") || final)}</title></head><body><img src="${escapeHtml(final)}"></body></html>`;
+  else if (type.includes("html") || type.includes("xml"))
+    html = decodeText(bytes, charsetOf(type, bytes));
+  else if (type.startsWith("text/") || !bytes.subarray(0, 1024).includes(0))
+    html = `<html><body><pre>${escapeHtml(decodeText(bytes, charsetOf(type, bytes)))}</pre></body></html>`;
+  else
+    html = `<html><body><p>Internet Explorer can't show this file (${escapeHtml(type)}, ${bytes.length} bytes).</p></body></html>`;
   const t3 = now();
   const document = parse(html);
   const t4 = now();
   const titleEl = findElement(document, "title");
-  const title = titleEl === null ? "" : textOf(titleEl).replace(/\s+/g, " ").trim();
+  const title =
+    titleEl === null ? "" : textOf(titleEl).replace(/\s+/g, " ").trim();
   const baseEl = findElement(document, "base");
-  const baseHref = baseEl === null ? null : baseEl.attrs.find((a) => a.name === "href")?.value ?? null;
+  const baseHref =
+    baseEl === null
+      ? null
+      : (baseEl.attrs.find((a) => a.name === "href")?.value ?? null);
   let base = final;
   if (baseHref !== null) {
     try {
@@ -163,25 +205,43 @@ export async function loadPage(url: string, dl: Download, progress: Progress, po
     }
   }
   const sheets = await loadSheets(document, base, dl);
-  note(`load ${final}: ${bytes.length} bytes; reply ${round(t1 - t0)} ms, body ${round(t2 - t1)} ms, decode ${round(t3 - t2)} ms, parse5 ${round(t4 - t3)} ms, style sheets ${round(now() - t4)} ms (${sheets.rules.length} rules)`);
-  return { url: final, title: title === "" ? final : title, document, sheets, base };
+  note(
+    `load ${final}: ${bytes.length} bytes; reply ${round(t1 - t0)} ms, body ${round(t2 - t1)} ms, decode ${round(t3 - t2)} ms, parse5 ${round(t4 - t3)} ms, style sheets ${round(now() - t4)} ms (${sheets.rules.length} rules)`,
+  );
+  return {
+    url: final,
+    title: title === "" ? final : title,
+    document,
+    sheets,
+    base,
+  };
 }
 
 /** Gets a style sheet's text (null if there's no getting it). */
 async function getSheet(url: string, dl: Download): Promise<string | null> {
   try {
-    const res = await get(url, { headers: HEADERS, insecure: true, timeout: 15000, onSocket: (s) => dl.watch(s) });
+    const res = await get(url, {
+      headers: HEADERS,
+      insecure: true,
+      timeout: 15000,
+      onSocket: (s) => dl.watch(s),
+    });
     if (res.status !== 200) {
       res.close();
       return null;
     }
     const bytes = await readAll(res.body, MAX_SHEET, dl);
     const type = res.header("content-type");
-    const fromType = type === null ? null : /charset\s*=\s*["']?([\w.:-]+)/i.exec(type);
+    const fromType =
+      type === null ? null : /charset\s*=\s*["']?([\w.:-]+)/i.exec(type);
     let head = "";
-    for (let i = 0; i < Math.min(bytes.length, 64); i++) head += String.fromCharCode(bytes[i]);
+    for (let i = 0; i < Math.min(bytes.length, 64); i++)
+      head += String.fromCharCode(bytes[i]);
     const fromRule = /^@charset\s+"([^"]+)"/.exec(head);
-    return decodeText(bytes, fromType?.[1] ?? fromRule?.[1] ?? "utf-8").replace(/^\ufeff/, "");
+    return decodeText(bytes, fromType?.[1] ?? fromRule?.[1] ?? "utf-8").replace(
+      /^\ufeff/,
+      "",
+    );
   } catch {
     if (dl.stopped) throw new Stopped();
     return null;
@@ -200,7 +260,11 @@ function importsOf(text: string, base: string): string[] {
 }
 
 /** The page's style sheets: <style> and <link rel=stylesheet> in the page's order, and their @imports (a few levels of them), got all at once. */
-async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: string, dl: Download): Promise<StyleSheets> {
+async function loadSheets(
+  document: DefaultTreeAdapterTypes.Document,
+  base: string,
+  dl: Download,
+): Promise<StyleSheets> {
   const t0 = now();
   type Source = { text: string | null; url: string; media: string };
   const sources: Source[] = [];
@@ -208,13 +272,22 @@ async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: stri
     for (const c of n.childNodes) {
       if (!("tagName" in c)) continue;
       const media = c.attrs.find((a) => a.name === "media")?.value ?? "";
-      if (c.tagName === "style") sources.push({ text: textOf(c), url: base, media });
+      if (c.tagName === "style")
+        sources.push({ text: textOf(c), url: base, media });
       else if (c.tagName === "link") {
-        const rel = (c.attrs.find((a) => a.name === "rel")?.value ?? "").toLowerCase().split(/\s+/);
+        const rel = (c.attrs.find((a) => a.name === "rel")?.value ?? "")
+          .toLowerCase()
+          .split(/\s+/);
         const href = c.attrs.find((a) => a.name === "href")?.value ?? null;
         const url = href === null ? null : resolveRef(base, href);
         // Alternate style sheets aren't used unless chosen; ones only for print aren't fetched.
-        if (rel.includes("stylesheet") && !rel.includes("alternate") && url !== null && (media.includes("(") || mediaMatches(media, { width: 800 }))) sources.push({ text: null, url, media });
+        if (
+          rel.includes("stylesheet") &&
+          !rel.includes("alternate") &&
+          url !== null &&
+          (media.includes("(") || mediaMatches(media, { width: 800 }))
+        )
+          sources.push({ text: null, url, media });
       }
       if (c.tagName !== "template" && c.tagName !== "svg") walk(c);
     }
@@ -223,15 +296,22 @@ async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: stri
   // What's fetched, by address (a sheet a page names twice is got once).
   const texts = new Map<string, string | null>();
   const fetchAll = async (urls: string[]) => {
-    const todo = [...new Set(urls)].filter((u) => !texts.has(u)).slice(0, Math.max(0, MAX_SHEETS - texts.size));
+    const todo = [...new Set(urls)]
+      .filter((u) => !texts.has(u))
+      .slice(0, Math.max(0, MAX_SHEETS - texts.size));
     const got = await Promise.all(todo.map((u) => getSheet(u, dl)));
     todo.forEach((u, i) => texts.set(u, got[i]));
     return todo;
   };
   await fetchAll(sources.flatMap((s) => (s.text === null ? [s.url] : [])));
-  let from: { text: string | null; url: string }[] = sources.map((s) => ({ text: s.text ?? texts.get(s.url) ?? null, url: s.url }));
+  let from: { text: string | null; url: string }[] = sources.map((s) => ({
+    text: s.text ?? texts.get(s.url) ?? null,
+    url: s.url,
+  }));
   for (let depth = 0; depth < 4 && from.length > 0; depth++) {
-    const done = await fetchAll(from.flatMap((s) => (s.text === null ? [] : importsOf(s.text, s.url))));
+    const done = await fetchAll(
+      from.flatMap((s) => (s.text === null ? [] : importsOf(s.text, s.url))),
+    );
     from = done.map((u) => ({ text: texts.get(u) ?? null, url: u }));
   }
   if (dl.stopped) throw new Stopped();
@@ -239,25 +319,41 @@ async function loadSheets(document: DefaultTreeAdapterTypes.Document, base: stri
   const sheets = new StyleSheets();
   const imported = (href: string, sheetBase: string) => {
     const url = resolveRef(sheetBase, href);
-    const text = url === null ? null : texts.get(url) ?? null;
+    const text = url === null ? null : (texts.get(url) ?? null);
     return url === null || text === null ? null : { text, url };
   };
   for (const s of sources) {
     const text = s.text ?? texts.get(s.url) ?? null;
-    if (text !== null) sheets.add(text, s.url, s.media.trim() === "" ? [] : [s.media], imported);
+    if (text !== null)
+      sheets.add(text, s.url, s.media.trim() === "" ? [] : [s.media], imported);
   }
   let size = 0;
   for (const t of texts.values()) size += t?.length ?? 0;
   for (const s of sources) size += s.text?.length ?? 0;
-  note(`style sheets: ${sources.length} (${texts.size} fetched), ${size} chars; fetched in ${round(tp - t0)} ms, parsed in ${round(now() - tp)} ms`);
+  note(
+    `style sheets: ${sources.length} (${texts.size} fetched), ${size} chars; fetched in ${round(tp - t0)} ms, parsed in ${round(now() - tp)} ms`,
+  );
   return sheets;
 }
 
 type Opts = Omit<RequestOptions, "url" | "method" | "body">;
 
 /** A form POSTed to `url`; a redirect after it is followed with a GET (as browsers do). */
-async function postThenGet(url: string, body: string, opts: Opts): Promise<HttpResponse> {
-  const res = await request({ ...opts, url, method: "POST", body, headers: [...(opts.headers ?? []), ["Content-Type", "application/x-www-form-urlencoded"]] });
+async function postThenGet(
+  url: string,
+  body: string,
+  opts: Opts,
+): Promise<HttpResponse> {
+  const res = await request({
+    ...opts,
+    url,
+    method: "POST",
+    body,
+    headers: [
+      ...(opts.headers ?? []),
+      ["Content-Type", "application/x-www-form-urlencoded"],
+    ],
+  });
   const location = res.header("location");
   if (location === null || res.status < 300 || res.status >= 400) return res;
   res.close();
@@ -267,7 +363,8 @@ async function postThenGet(url: string, body: string, opts: Opts): Promise<HttpR
 /** Link or picture address `ref` on a page at `base`, made absolute; null for one IE won't go to (javascript:, mailto:, ...). */
 export function resolveRef(base: string, ref: string): string | null {
   const r = ref.trim();
-  if (r === "" || r.startsWith("#")) return r === "" ? null : base.replace(/#.*$/, "") + r;
+  if (r === "" || r.startsWith("#"))
+    return r === "" ? null : base.replace(/#.*$/, "") + r;
   // A picture in the address itself is that.
   if (/^data:image\//i.test(r)) return r;
   if (/^[a-z][a-z0-9+.-]*:/i.test(r) && !/^https?:/i.test(r)) return null;
@@ -275,7 +372,11 @@ export function resolveRef(base: string, ref: string): string | null {
   const path = hash >= 0 ? r.slice(0, hash) : r;
   const frag = hash >= 0 ? r.slice(hash) : "";
   try {
-    return formatUrl(resolveUrl(parseUrl(base), path === "" ? parseUrl(base).path : path)) + frag;
+    return (
+      formatUrl(
+        resolveUrl(parseUrl(base), path === "" ? parseUrl(base).path : path),
+      ) + frag
+    );
   } catch {
     return null;
   }
@@ -285,7 +386,12 @@ export function resolveRef(base: string, ref: string): string | null {
 export async function loadPicture(url: string, dl: Download): Promise<Surface> {
   const t0 = now();
   if (/^data:/i.test(url)) return decodeImage(dataBytes(url));
-  const res = await get(url, { headers: HEADERS, insecure: true, timeout: 20000, onSocket: (s) => dl.watch(s) });
+  const res = await get(url, {
+    headers: HEADERS,
+    insecure: true,
+    timeout: 20000,
+    onSocket: (s) => dl.watch(s),
+  });
   if (res.status !== 200) {
     res.close();
     throw new Error(`HTTP ${res.status}`);
@@ -293,7 +399,9 @@ export async function loadPicture(url: string, dl: Download): Promise<Surface> {
   const bytes = await readAll(res.body, MAX_PICTURE, dl);
   const t1 = now();
   const s = decodeImage(bytes);
-  note(`picture ${url}: ${bytes.length} bytes, ${s.width}x${s.height}; got in ${round(t1 - t0)} ms, decoded in ${round(now() - t1)} ms`);
+  note(
+    `picture ${url}: ${bytes.length} bytes, ${s.width}x${s.height}; got in ${round(t1 - t0)} ms, decoded in ${round(now() - t1)} ms`,
+  );
   return s;
 }
 
@@ -304,8 +412,13 @@ function dataBytes(url: string): Uint8Array {
   const head = url.slice(5, comma).toLowerCase();
   const body = url.slice(comma + 1);
   if (head.split(";").includes("base64")) {
-    const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const clean = body.replace(/%2b/gi, "+").replace(/%2f/gi, "/").replace(/%3d/gi, "=").replace(/[^A-Za-z0-9+/]/g, "");
+    const A =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const clean = body
+      .replace(/%2b/gi, "+")
+      .replace(/%2f/gi, "/")
+      .replace(/%3d/gi, "=")
+      .replace(/[^A-Za-z0-9+/]/g, "");
     const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
     let n = 0;
     let acc = 0;

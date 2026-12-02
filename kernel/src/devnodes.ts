@@ -13,12 +13,16 @@ const system = new Files(ROOT);
 let outputs = 0;
 let working: Promise<void> = Promise.resolve();
 
-async function make(name: string, f: (path: string) => Promise<void>): Promise<void> {
+async function make(
+  name: string,
+  f: (path: string) => Promise<void>,
+): Promise<void> {
   try {
     await f(`/dev/${name}`);
   } catch (e) {
     if (!(e instanceof FsError)) throw e;
-    if (e.code !== "EEXIST" && e.code !== "ENOENT") print(`/dev/${name}: ${e.message}`);
+    if (e.code !== "EEXIST" && e.code !== "ENOENT")
+      print(`/dev/${name}: ${e.message}`);
   }
 }
 /** Has a node for each output there is. */
@@ -26,7 +30,9 @@ async function update(): Promise<void> {
   const now = allMixers().length;
   for (; outputs < now; outputs++) {
     const n = outputs;
-    await make(`dsp${n}`, (p) => system.mknod(p, S_IFCHR | 0o666, device(SOUND, n)));
+    await make(`dsp${n}`, (p) =>
+      system.mknod(p, S_IFCHR | 0o666, device(SOUND, n)),
+    );
     if (n === 0) await make("dsp", (p) => system.symlink("dsp0", p));
   }
   for (; outputs > now; outputs--) {

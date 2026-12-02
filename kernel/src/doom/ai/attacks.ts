@@ -78,20 +78,29 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
-import type { DoomRandom } from '@/doom/core/rng';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT, fixedMul } from "@/doom/core/fixed";
+import type { DoomRandom } from "@/doom/core/rng";
+import { ANGLETOFINESHIFT, finecosine, finesine } from "@/doom/core/trig";
 
-import { MF_AMBUSH, MF_MISSILE, MF_SHADOW, MF_SKULLFLY, MobjType, STATES, StateNum, setMobjState } from '@/doom/world/mobj';
-import type { Mobj } from '@/doom/world/mobj';
-import type { ThinkerList, ThinkerNode } from '@/doom/world/thinkers';
-import { mobjThinker } from '@/doom/world/mobj';
-import { approxDistance } from '@/doom/world/zMovement';
+import {
+  MF_AMBUSH,
+  MF_MISSILE,
+  MF_SHADOW,
+  MF_SKULLFLY,
+  MobjType,
+  STATES,
+  StateNum,
+  setMobjState,
+} from "@/doom/world/mobj";
+import type { Mobj } from "@/doom/world/mobj";
+import type { ThinkerList, ThinkerNode } from "@/doom/world/thinkers";
+import { mobjThinker } from "@/doom/world/mobj";
+import { approxDistance } from "@/doom/world/zMovement";
 
-import { checkMeleeRange, checkSight } from './targeting';
-import type { TargetingContext } from './targeting';
+import { checkMeleeRange, checkSight } from "./targeting";
+import type { TargetingContext } from "./targeting";
 
 // ── Range constants ──────────────────────────────────────────────────
 
@@ -197,16 +206,32 @@ export const SFX_MANATK = 99;
 // ── Callback types ──────────────────────────────────────────────────
 
 /** Callback matching P_SpawnMobj(x, y, z, type). */
-export type SpawnMobjFunction = (x: Fixed, y: Fixed, z: Fixed, type: MobjType) => Mobj;
+export type SpawnMobjFunction = (
+  x: Fixed,
+  y: Fixed,
+  z: Fixed,
+  type: MobjType,
+) => Mobj;
 
 /** Callback matching P_TryMove(thing, x, y).  Returns false when blocked. */
 export type TryMoveFunction = (mobj: Mobj, x: Fixed, y: Fixed) => boolean;
 
 /** Callback matching P_DamageMobj(target, inflictor, source, damage). */
-export type DamageMobjFunction = (target: Mobj, inflictor: Mobj | null, source: Mobj | null, damage: number) => void;
+export type DamageMobjFunction = (
+  target: Mobj,
+  inflictor: Mobj | null,
+  source: Mobj | null,
+  damage: number,
+) => void;
 
 /** Callback matching P_LineAttack(shooter, angle, range, slope, damage). */
-export type LineAttackFunction = (shooter: Mobj, angle: Angle, range: Fixed, slope: Fixed, damage: number) => void;
+export type LineAttackFunction = (
+  shooter: Mobj,
+  angle: Angle,
+  range: Fixed,
+  slope: Fixed,
+  damage: number,
+) => void;
 
 /** Result of P_AimLineAttack — slope + optional locked target. */
 export interface AimLineAttackResult {
@@ -215,13 +240,26 @@ export interface AimLineAttackResult {
 }
 
 /** Callback matching P_AimLineAttack(shooter, angle, range). */
-export type AimLineAttackFunction = (shooter: Mobj, angle: Angle, range: Fixed) => AimLineAttackResult;
+export type AimLineAttackFunction = (
+  shooter: Mobj,
+  angle: Angle,
+  range: Fixed,
+) => AimLineAttackResult;
 
 /** Callback matching P_RadiusAttack(spot, source, damage). */
-export type RadiusAttackFunction = (spot: Mobj, source: Mobj, damage: number) => void;
+export type RadiusAttackFunction = (
+  spot: Mobj,
+  source: Mobj,
+  damage: number,
+) => void;
 
 /** Callback matching R_PointToAngle2(x1, y1, x2, y2). */
-export type PointToAngle2Function = (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed) => Angle;
+export type PointToAngle2Function = (
+  x1: Fixed,
+  y1: Fixed,
+  x2: Fixed,
+  y2: Fixed,
+) => Angle;
 
 /** Callback matching S_StartSound(origin, sfxId). */
 export type StartSoundFunction = (origin: Mobj | null, sfxId: number) => void;
@@ -247,7 +285,7 @@ export interface MonsterAttackContext {
   gametic: () => number;
 }
 
-const MISSING_MONSTER_ATTACK_CONTEXT_ERROR = 'Monster attack context not set';
+const MISSING_MONSTER_ATTACK_CONTEXT_ERROR = "Monster attack context not set";
 
 function throwMissingMonsterAttackContext(): never {
   throw new Error(MISSING_MONSTER_ATTACK_CONTEXT_ERROR);
@@ -315,7 +353,8 @@ export function getMonsterAttackContext(): MonsterAttackContext | null {
 function checkMissileSpawn(missile: Mobj): void {
   if (!context) return;
 
-  missile.tics = (missile.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
+  missile.tics =
+    (missile.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
   if (missile.tics < 1) missile.tics = 1;
 
   missile.x = (missile.x + (missile.momx >> 1)) | 0;
@@ -337,10 +376,12 @@ function explodeMissile(mobj: Mobj): void {
   mobj.momy = 0;
   mobj.momz = 0;
 
-  const deathstate: StateNum = (mobj.info?.deathstate ?? StateNum.NULL) as StateNum;
+  const deathstate: StateNum = (mobj.info?.deathstate ??
+    StateNum.NULL) as StateNum;
   setMobjState(mobj, deathstate, context.thinkerList);
 
-  mobj.tics = (mobj.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
+  mobj.tics =
+    (mobj.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
   if (mobj.tics < 1) mobj.tics = 1;
 
   mobj.flags = (mobj.flags & ~MF_MISSILE) | 0;
@@ -365,7 +406,7 @@ function explodeMissile(mobj: Mobj): void {
  */
 function spawnMissile(source: Mobj, dest: Mobj, type: MobjType): Mobj {
   if (!context) {
-    throw new Error('spawnMissile: monster attack context not set');
+    throw new Error("spawnMissile: monster attack context not set");
   }
 
   const spawnZ = (source.z + ((32 * FRACUNIT) | 0)) | 0;
@@ -404,10 +445,11 @@ function spawnMissile(source: Mobj, dest: Mobj, type: MobjType): Mobj {
  */
 function spawnPuff(x: Fixed, y: Fixed, z: Fixed): Mobj {
   if (!context) {
-    throw new Error('spawnPuff: monster attack context not set');
+    throw new Error("spawnPuff: monster attack context not set");
   }
   const puff = context.spawnMobj(x, y, z, MobjType.PUFF);
-  puff.tics = (puff.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
+  puff.tics =
+    (puff.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
   if (puff.tics < 1) puff.tics = 1;
   return puff;
 }
@@ -437,7 +479,12 @@ export function aFaceTarget(actor: Mobj): void {
   if (actor.target === null) return;
 
   actor.flags = (actor.flags & ~MF_AMBUSH) | 0;
-  actor.angle = context.pointToAngle2(actor.x, actor.y, actor.target.x, actor.target.y);
+  actor.angle = context.pointToAngle2(
+    actor.x,
+    actor.y,
+    actor.target.x,
+    actor.target.y,
+  );
 
   if ((actor.target.flags & MF_SHADOW) !== 0) {
     actor.angle = (actor.angle + (context.rng.pSubRandom() << 21)) >>> 0;
@@ -535,8 +582,13 @@ export function aCPosRefire(actor: Mobj): void {
 
   if (context.rng.pRandom() < CPOS_REFIRE_THRESHOLD) return;
 
-  if (actor.target === null || actor.target.health <= 0 || !checkSight(actor, actor.target, context.targetingContext)) {
-    const seestate: StateNum = (actor.info?.seestate ?? StateNum.NULL) as StateNum;
+  if (
+    actor.target === null ||
+    actor.target.health <= 0 ||
+    !checkSight(actor, actor.target, context.targetingContext)
+  ) {
+    const seestate: StateNum = (actor.info?.seestate ??
+      StateNum.NULL) as StateNum;
     setMobjState(actor, seestate, context.thinkerList);
   }
 }
@@ -555,8 +607,13 @@ export function aSpidRefire(actor: Mobj): void {
 
   if (context.rng.pRandom() < SPID_REFIRE_THRESHOLD) return;
 
-  if (actor.target === null || actor.target.health <= 0 || !checkSight(actor, actor.target, context.targetingContext)) {
-    const seestate: StateNum = (actor.info?.seestate ?? StateNum.NULL) as StateNum;
+  if (
+    actor.target === null ||
+    actor.target.health <= 0 ||
+    !checkSight(actor, actor.target, context.targetingContext)
+  ) {
+    const seestate: StateNum = (actor.info?.seestate ??
+      StateNum.NULL) as StateNum;
     setMobjState(actor, seestate, context.thinkerList);
   }
 }
@@ -709,9 +766,15 @@ export function aTracer(actor: Mobj): void {
 
   spawnPuff(actor.x, actor.y, actor.z);
 
-  const smoke = context.spawnMobj((actor.x - actor.momx) | 0, (actor.y - actor.momy) | 0, actor.z, MobjType.SMOKE);
+  const smoke = context.spawnMobj(
+    (actor.x - actor.momx) | 0,
+    (actor.y - actor.momy) | 0,
+    actor.z,
+    MobjType.SMOKE,
+  );
   smoke.momz = SMOKE_MOMZ;
-  smoke.tics = (smoke.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
+  smoke.tics =
+    (smoke.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
   if (smoke.tics < 1) smoke.tics = 1;
 
   const dest = actor.tracer;
@@ -855,7 +918,12 @@ export function aVileTarget(actor: Mobj): void {
 
   aFaceTarget(actor);
 
-  const fog = context.spawnMobj(actor.target.x, actor.target.x, actor.target.z, MobjType.FIRE);
+  const fog = context.spawnMobj(
+    actor.target.x,
+    actor.target.x,
+    actor.target.z,
+    MobjType.FIRE,
+  );
 
   actor.tracer = fog;
   fog.target = actor;
@@ -1067,7 +1135,9 @@ export function painShootSkull(actor: Mobj, angle: Angle): void {
 
   const actorRadius = actor.info?.radius ?? 0;
   const skullRadius = 1048576 as Fixed; // MOBJINFO[MT_SKULL].radius = 16*FRACUNIT = 1048576
-  const prestep = (PAIN_SKULL_PRESTEP_BASE + (((3 * (actorRadius + skullRadius)) | 0) >> 1)) | 0;
+  const prestep =
+    (PAIN_SKULL_PRESTEP_BASE + (((3 * (actorRadius + skullRadius)) | 0) >> 1)) |
+    0;
 
   const x = (actor.x + fixedMul(prestep, finecosine[fineIndex]!)) | 0;
   const y = (actor.y + fixedMul(prestep, finesine[fineIndex]!)) | 0;

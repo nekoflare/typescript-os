@@ -10,8 +10,16 @@ import type { Disk } from "./disk";
 import { rescan } from "./partition";
 
 const info = (d: Disk, gone = false): DiskInfo => ({
-  name: d.name, sectorSize: d.sectorSize, sectors: d.sectors, readOnly: d.readOnly, partUuid: d.partition?.uuid ?? "", parted: d.partitions.length > 0,
-  description: d.describe(), removable: d.removable, disk: d.parent?.name ?? d.name, gone,
+  name: d.name,
+  sectorSize: d.sectorSize,
+  sectors: d.sectors,
+  readOnly: d.readOnly,
+  partUuid: d.partition?.uuid ?? "",
+  parted: d.partitions.length > 0,
+  description: d.describe(),
+  removable: d.removable,
+  disk: d.parent?.name ?? d.name,
+  gone,
 });
 /** Tells it what a disk is: there's another one, or other things on it. */
 export function tellDisk(d: Disk): void {

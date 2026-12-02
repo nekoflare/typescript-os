@@ -2,9 +2,21 @@
 // drag and drop. The data itself goes from one to the other through a file
 // (a pipe) that the taker sends along.
 import type { OpenFile } from "@/posix/vfs";
-import type { wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source, zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1, zwp_primary_selection_source_v1 } from "./protocols";
+import type {
+  wl_data_device,
+  wl_data_device_manager,
+  wl_data_offer,
+  wl_data_source,
+  zwp_primary_selection_device_manager_v1,
+  zwp_primary_selection_device_v1,
+  zwp_primary_selection_source_v1,
+} from "./protocols";
 import {
-  wl_data_device as deviceType, wl_data_offer as offerType, wl_data_source as sourceType, zwp_primary_selection_device_v1 as primaryDeviceType, zwp_primary_selection_offer_v1 as primaryOfferType,
+  wl_data_device as deviceType,
+  wl_data_offer as offerType,
+  wl_data_source as sourceType,
+  zwp_primary_selection_device_v1 as primaryDeviceType,
+  zwp_primary_selection_offer_v1 as primaryOfferType,
   zwp_primary_selection_source_v1 as primarySourceType,
 } from "./protocols";
 import { CursorRole } from "./seat";
@@ -30,19 +42,32 @@ type Offer = Resource<typeof wl_data_offer>;
 class Source {
   readonly types: string[] = [];
   actions = 0;
-  constructor(readonly resource: Resource<typeof wl_data_source> | Resource<typeof zwp_primary_selection_source_v1>) {
+  constructor(
+    readonly resource:
+      | Resource<typeof wl_data_source>
+      | Resource<typeof zwp_primary_selection_source_v1>,
+  ) {
     resource.data = this;
   }
   offer(type: string): void {
-    if (this.types.length >= TYPES) this.resource.client.refuse("too many types");
+    if (this.types.length >= TYPES)
+      this.resource.client.refuse("too many types");
     this.types.push(type);
   }
   /** Writes it, as that type, into a file. */
   send(type: string, file: OpenFile): void {
-    this.resource.client.event(this.resource as unknown as Resource, "send", [type, file]);
+    this.resource.client.event(this.resource as unknown as Resource, "send", [
+      type,
+      file,
+    ]);
   }
   cancelled(): void {
-    if (this.resource.alive) this.resource.client.event(this.resource as unknown as Resource, "cancelled", []);
+    if (this.resource.alive)
+      this.resource.client.event(
+        this.resource as unknown as Resource,
+        "cancelled",
+        [],
+      );
   }
   /** Drag and drop's. */
   get drag(): Resource<typeof wl_data_source> {
@@ -64,7 +89,8 @@ export class Data {
         s.on({
           offer: (t) => source.offer(t),
           set_actions: (a) => {
-            if (a & ~(COPY | MOVE | ASK)) s.error(INVALID_ACTION_MASK, "invalid actions");
+            if (a & ~(COPY | MOVE | ASK))
+              s.error(INVALID_ACTION_MASK, "invalid actions");
             source.actions = a;
           },
         }).onEnd(() => {
@@ -74,25 +100,47 @@ export class Data {
       get_data_device: (id, seat) => {
         const d: Device = r.make(deviceType, id, seat.data);
         d.on({
-          set_selection: (s, _serial) => this.select(r.client, s === null ? null : s.as(Source), (x) => this.setSelection(x)),
-          start_drag: (s, origin, icon, _serial) => this.startDrag(d, s === null ? null : s.as(Source), origin.as(Surface), icon === null ? null : icon.as(Surface)),
+          set_selection: (s, _serial) =>
+            this.select(r.client, s === null ? null : s.as(Source), (x) =>
+              this.setSelection(x),
+            ),
+          start_drag: (s, origin, icon, _serial) =>
+            this.startDrag(
+              d,
+              s === null ? null : s.as(Source),
+              origin.as(Surface),
+              icon === null ? null : icon.as(Surface),
+            ),
         });
         if (this.server.seat.keysClient === r.client) this.sendSelection(d);
       },
     });
   }
-  bindPrimary(r: Resource<typeof zwp_primary_selection_device_manager_v1>): void {
+  bindPrimary(
+    r: Resource<typeof zwp_primary_selection_device_manager_v1>,
+  ): void {
     r.on({
       create_source: (id) => {
-        const s: Resource<typeof zwp_primary_selection_source_v1> = r.make(primarySourceType, id);
+        const s: Resource<typeof zwp_primary_selection_source_v1> = r.make(
+          primarySourceType,
+          id,
+        );
         const source = new Source(s);
         s.on({ offer: (t) => source.offer(t) }).onEnd(() => {
           if (this.primary === source) this.setPrimary(null);
         });
       },
       get_device: (id, _seat) => {
-        const d: Resource<typeof zwp_primary_selection_device_v1> = r.make(primaryDeviceType, id);
-        d.on({ set_selection: (s, _serial) => this.select(r.client, s === null ? null : s.as(Source), (x) => this.setPrimary(x)) });
+        const d: Resource<typeof zwp_primary_selection_device_v1> = r.make(
+          primaryDeviceType,
+          id,
+        );
+        d.on({
+          set_selection: (s, _serial) =>
+            this.select(r.client, s === null ? null : s.as(Source), (x) =>
+              this.setPrimary(x),
+            ),
+        });
         if (this.server.seat.keysClient === r.client) this.sendPrimary(d);
       },
     });
@@ -101,7 +149,11 @@ export class Data {
   // ------------------------------------------------------------ selections
 
   /** Only who has the keyboard changes a selection. */
-  private select(c: Client, s: Source | null, set: (s: Source | null) => void): void {
+  private select(
+    c: Client,
+    s: Source | null,
+    set: (s: Source | null) => void,
+  ): void {
     if (this.server.seat.keysClient === c) set(s);
     else s?.cancelled();
   }
@@ -110,14 +162,16 @@ export class Data {
     this.selection?.cancelled();
     this.selection = s;
     const c = this.server.seat.keysClient;
-    if (c !== null) for (const d of [...c.all(deviceType)]) this.sendSelection(d);
+    if (c !== null)
+      for (const d of [...c.all(deviceType)]) this.sendSelection(d);
   }
   private setPrimary(s: Source | null): void {
     if (s === this.primary) return;
     this.primary?.cancelled();
     this.primary = s;
     const c = this.server.seat.keysClient;
-    if (c !== null) for (const d of [...c.all(primaryDeviceType)]) this.sendPrimary(d);
+    if (c !== null)
+      for (const d of [...c.all(primaryDeviceType)]) this.sendPrimary(d);
   }
   /** A client has the keyboard: it's told what there is. */
   focused(c: Client): void {
@@ -133,7 +187,9 @@ export class Data {
     for (const t of s.types) o.send("offer", t);
     d.send("selection", o as unknown as Resource);
   }
-  private sendPrimary(d: Resource<typeof zwp_primary_selection_device_v1>): void {
+  private sendPrimary(
+    d: Resource<typeof zwp_primary_selection_device_v1>,
+  ): void {
     const s = this.primary;
     if (s === null) return d.send("selection", null);
     const o = d.client.makeOwn(primaryOfferType, d.version);
@@ -149,7 +205,12 @@ export class Data {
 
   // ------------------------------------------------------------ drag and drop
 
-  private startDrag(d: Device, source: Source | null, origin: Surface, icon: Surface | null): void {
+  private startDrag(
+    d: Device,
+    source: Source | null,
+    origin: Surface,
+    icon: Surface | null,
+  ): void {
     const seat = this.server.seat;
     let role: CursorRole | null = null;
     if (icon !== null) {
@@ -160,7 +221,10 @@ export class Data {
       source?.cancelled();
       return;
     }
-    seat.startGrab(new Drag(this.server, seat, source, origin.resource.client), role);
+    seat.startGrab(
+      new Drag(this.server, seat, source, origin.resource.client),
+      role,
+    );
   }
   /** Hands a file to a source, for a drag's offer. */
   static give(s: Source, type: string, file: OpenFile): void {
@@ -186,16 +250,31 @@ class Drag implements Grab {
   ) {}
 
   private devices(): Device[] {
-    return this.target === null ? [] : [...this.target.resource.client.all(deviceType)];
+    return this.target === null
+      ? []
+      : [...this.target.resource.client.all(deviceType)];
   }
   motion(surface: Surface | null, x: number, y: number): void {
-    const to = surface !== null && surface.alive && (this.source !== null || surface.resource.client === this.owner) ? surface : null;
+    const to =
+      surface !== null &&
+      surface.alive &&
+      (this.source !== null || surface.resource.client === this.owner)
+        ? surface
+        : null;
     if (to !== this.target) {
       this.leave();
       this.target = to;
       if (to === null) return;
       const serial = this.server.serial();
-      for (const d of this.devices()) d.send("enter", serial, to.resource as unknown as Resource, x, y, this.makeOffer(d) as unknown as Resource | null);
+      for (const d of this.devices())
+        d.send(
+          "enter",
+          serial,
+          to.resource as unknown as Resource,
+          x,
+          y,
+          this.makeOffer(d) as unknown as Resource | null,
+        );
       return;
     }
     const t = Math.floor(this.server.now()) >>> 0;
@@ -217,7 +296,16 @@ class Drag implements Grab {
       receive: (t, f) => Data.give(s, t, f),
       set_actions: (actions, preferred) => {
         const both = actions & s.actions;
-        const action = both & preferred ? preferred : both & COPY ? COPY : both & MOVE ? MOVE : both & ASK ? ASK : 0;
+        const action =
+          both & preferred
+            ? preferred
+            : both & COPY
+              ? COPY
+              : both & MOVE
+                ? MOVE
+                : both & ASK
+                  ? ASK
+                  : 0;
         if (action === this.action) return;
         this.action = action;
         o.send("action", action);
@@ -238,12 +326,16 @@ class Drag implements Grab {
     for (const d of this.devices()) d.send("leave");
     this.target = null;
     this.offer = null;
-    if (this.source !== null && this.source.resource.alive) this.source.drag.send("target", null);
+    if (this.source !== null && this.source.resource.alive)
+      this.source.drag.send("target", null);
   }
   drop(): void {
     const s = this.source;
     const version = s?.resource.version ?? 0;
-    const takes = this.target !== null && this.target.alive && (s === null || (this.accepted && (version < 3 || this.action !== 0)));
+    const takes =
+      this.target !== null &&
+      this.target.alive &&
+      (s === null || (this.accepted && (version < 3 || this.action !== 0)));
     if (takes) {
       for (const d of this.devices()) d.send("drop");
       if (s !== null && s.resource.alive) s.drag.send("dnd_drop_performed");

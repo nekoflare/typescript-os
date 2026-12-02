@@ -23,7 +23,9 @@ export function Fonts(_props: AppProps) {
   const i = { fontStyle: "italic" } as const;
   return (
     <View style={{ flexGrow: 1, padding: 14, gap: 6 }}>
-      {(["sans-serif", "serif", "monospace", "pixel", "pixel-mono"] as const).map((family) => (
+      {(
+        ["sans-serif", "serif", "monospace", "pixel", "pixel-mono"] as const
+      ).map((family) => (
         <Sample key={family} label={family}>
           <Text style={{ fontFamily: family }}>
             regular, <Text style={b}>bold</Text>, <Text style={i}>italic</Text>,{" "}
@@ -51,7 +53,8 @@ export function Fonts(_props: AppProps) {
       </Sample>
       <Sample label="mixed">
         <Text>
-          React <Text style={{ color: theme.accent }}>يعمل في النواة</Text> on bare metal
+          React <Text style={{ color: theme.accent }}>يعمل في النواة</Text> on
+          bare metal
         </Text>
       </Sample>
       <Sample label="Devanagari">
@@ -62,8 +65,8 @@ export function Fonts(_props: AppProps) {
       </Sample>
       <Sample label="wrapping">
         <Text style={{ fontFamily: "serif" }}>
-          A paragraph long enough to wrap: words move to the next line at spaces, in <Text style={i}>any</Text>{" "}
-          <Text style={b}>style</Text>.
+          A paragraph long enough to wrap: words move to the next line at
+          spaces, in <Text style={i}>any</Text> <Text style={b}>style</Text>.
         </Text>
       </Sample>
     </View>

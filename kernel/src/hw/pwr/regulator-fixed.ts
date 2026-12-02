@@ -15,7 +15,8 @@ export const fixedRegulatorDriver: Driver = {
     if (n === null) return null;
     const lo = n.u32("regulator-min-microvolt");
     const hi = n.u32("regulator-max-microvolt");
-    if (lo !== null && hi !== null && lo !== hi) throw new Error(`${lo} to ${hi} µV isn't one voltage`);
+    if (lo !== null && hi !== null && lo !== hi)
+      throw new Error(`${lo} to ${hi} µV isn't one voltage`);
     const uV = lo ?? hi ?? 0;
     let supply: string | undefined;
     try {
@@ -27,8 +28,25 @@ export const fixedRegulatorDriver: Driver = {
     const name = n.path();
     const label = n.str("regulator-name") ?? n.name;
     const delay = n.u32("startup-delay-us") ?? 0;
-    power.add(nothing, { kind: "rail", name, unit: "uV", values: [uV], min: uV, max: uV, supply, enableUs: delay, critical: true }, { on: true, value: uV, load: 0 });
+    power.add(
+      nothing,
+      {
+        kind: "rail",
+        name,
+        unit: "uV",
+        values: [uV],
+        min: uV,
+        max: uV,
+        supply,
+        enableUs: delay,
+        critical: true,
+      },
+      { on: true, value: uV, load: 0 },
+    );
     provide(n, { rail: () => name });
-    return { status: () => `${label}, ${uV / 1e6} V${gpio ? " (its enable GPIO isn't driven: taken to be on)" : ""}` };
+    return {
+      status: () =>
+        `${label}, ${uV / 1e6} V${gpio ? " (its enable GPIO isn't driven: taken to be on)" : ""}`,
+    };
   },
 };

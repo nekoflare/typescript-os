@@ -2,20 +2,70 @@
 // job control) and pseudo-terminals, whose master ends are files
 // (posix_openpt's) or the desktop's terminal windows (Kernel.openTerminal).
 import { CC, CFLAG, IFLAG, LFLAG, NCCS, OFLAG, TC, TERMIOS } from "./abi";
-import { EAGAIN, EEXIST, EINVAL, EIO, ENOTTY, ENXIO, EPERM, SysError, fail } from "./errno";
+import {
+  EAGAIN,
+  EEXIST,
+  EINVAL,
+  EIO,
+  ENOTTY,
+  ENXIO,
+  EPERM,
+  SysError,
+  fail,
+} from "./errno";
 import { ByteQueue } from "./pipe";
 import type { Kernel, Process, Session, Thread } from "./process";
 import { SIG } from "./signals";
 import { MASTER, PTS, TTY_GROUP, device } from "@/fs/devices";
 import { ROOT } from "@/fs/vnode";
 import type { Node } from "./nodes";
-import { LocalInode, O_NOCTTY, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFCHR, WaitQueue } from "./vfs";
+import {
+  LocalInode,
+  O_NOCTTY,
+  O_NONBLOCK,
+  OpenFile,
+  POLLERR,
+  POLLHUP,
+  POLLIN,
+  POLLOUT,
+  S_IFCHR,
+  WaitQueue,
+} from "./vfs";
 import type { Inode } from "./vfs";
 
 const { ISTRIP, INLCR, IGNCR, ICRNL, IXON, IXANY, IMAXBEL, IUTF8 } = IFLAG;
 const { OPOST, ONLCR, OCRNL, ONOCR, ONLRET } = OFLAG;
-const { ISIG, ICANON, ECHO, ECHOE, ECHOK, ECHONL, NOFLSH, TOSTOP, ECHOCTL, ECHOKE, IEXTEN } = LFLAG;
-const { VINTR, VQUIT, VERASE, VKILL, VEOF, VTIME, VMIN, VSTART, VSTOP, VSUSP, VEOL, VREPRINT, VWERASE, VLNEXT, VEOL2, VDISCARD } = CC;
+const {
+  ISIG,
+  ICANON,
+  ECHO,
+  ECHOE,
+  ECHOK,
+  ECHONL,
+  NOFLSH,
+  TOSTOP,
+  ECHOCTL,
+  ECHOKE,
+  IEXTEN,
+} = LFLAG;
+const {
+  VINTR,
+  VQUIT,
+  VERASE,
+  VKILL,
+  VEOF,
+  VTIME,
+  VMIN,
+  VSTART,
+  VSTOP,
+  VSUSP,
+  VEOL,
+  VREPRINT,
+  VWERASE,
+  VLNEXT,
+  VEOL2,
+  VDISCARD,
+} = CC;
 
 const INPUT_LIMIT = 65536;
 const OUTPUT_LIMIT = 65536;
@@ -26,13 +76,34 @@ const TYPED = 4096;
 /** Terminals programs can have made. */
 const PTY_MAX = 1024;
 
-type Termios = { iflag: number; oflag: number; cflag: number; lflag: number; cc: Uint8Array; ispeed: number; ospeed: number };
+type Termios = {
+  iflag: number;
+  oflag: number;
+  cflag: number;
+  lflag: number;
+  cc: Uint8Array;
+  ispeed: number;
+  ospeed: number;
+};
 
 /** The control characters to start with: ^C ^\\ ^? ^U ^D, none, none, ^Q ^S ^Z, 1 and 0, ^R ^W ^V ^O. */
 function defaults(): Uint8Array {
   const cc = new Uint8Array(NCCS);
   const set: [number, number][] = [
-    [VINTR, 3], [VQUIT, 28], [VERASE, 127], [VKILL, 21], [VEOF, 4], [VSTART, 17], [VSTOP, 19], [VSUSP, 26], [VMIN, 1], [VTIME, 0], [VREPRINT, 18], [VWERASE, 23], [VLNEXT, 22], [VDISCARD, 15],
+    [VINTR, 3],
+    [VQUIT, 28],
+    [VERASE, 127],
+    [VKILL, 21],
+    [VEOF, 4],
+    [VSTART, 17],
+    [VSTOP, 19],
+    [VSUSP, 26],
+    [VMIN, 1],
+    [VTIME, 0],
+    [VREPRINT, 18],
+    [VWERASE, 23],
+    [VLNEXT, 22],
+    [VDISCARD, 15],
   ];
   for (const [i, c] of set) cc[i] = c;
   return cc;
@@ -88,12 +159,16 @@ export class Tty {
 
   private signal(sig: number): void {
     if (this.foreground === 0) return;
-    for (const p of this.kernel.group(this.foreground)) p.signal({ signo: sig, code: 0 });
+    for (const p of this.kernel.group(this.foreground))
+      p.signal({ signo: sig, code: 0 });
   }
 
   /** How many bytes of input there's room for. (Lines count too: an end of file has no bytes.) */
   get inputRoom(): number {
-    return Math.max(0, INPUT_LIMIT - this.ready.length - this.edit.length - this.lines.length);
+    return Math.max(
+      0,
+      INPUT_LIMIT - this.ready.length - this.edit.length - this.lines.length,
+    );
   }
   /** Whether there's none; the bell rings. */
   private full(): boolean {
@@ -117,7 +192,14 @@ export class Tty {
       return;
     }
     if (lflag & ISIG) {
-      const sig = c === cc[VINTR] && c !== 0 ? SIG.INT : c === cc[VQUIT] && c !== 0 ? SIG.QUIT : c === cc[VSUSP] && c !== 0 ? SIG.TSTP : 0;
+      const sig =
+        c === cc[VINTR] && c !== 0
+          ? SIG.INT
+          : c === cc[VQUIT] && c !== 0
+            ? SIG.QUIT
+            : c === cc[VSUSP] && c !== 0
+              ? SIG.TSTP
+              : 0;
       if (sig !== 0) {
         if (!(lflag & NOFLSH)) {
           this.flushInput();
@@ -158,7 +240,8 @@ export class Tty {
       return;
     }
     if (c === cc[VKILL] && c !== 0) {
-      if (lflag & ECHOKE && lflag & ECHOE) while (this.edit.length > 0) this.erase();
+      if (lflag & ECHOKE && lflag & ECHOE)
+        while (this.edit.length > 0) this.erase();
       else {
         this.edit = [];
         this.echo(c);
@@ -168,8 +251,10 @@ export class Tty {
     }
     if (lflag & IEXTEN && c === cc[VWERASE] && c !== 0) {
       const space = (b: number): boolean => b === 32 || b === 9;
-      while (this.edit.length > 0 && space(this.edit[this.edit.length - 1])) this.erase();
-      while (this.edit.length > 0 && !space(this.edit[this.edit.length - 1])) this.erase();
+      while (this.edit.length > 0 && space(this.edit[this.edit.length - 1]))
+        this.erase();
+      while (this.edit.length > 0 && !space(this.edit[this.edit.length - 1]))
+        this.erase();
       return;
     }
     if (lflag & IEXTEN && c === cc[VREPRINT] && c !== 0) {
@@ -178,7 +263,9 @@ export class Tty {
       for (const b of this.edit) this.echo(b);
       return;
     }
-    const ends = c === 10 || (c !== 0 && (c === cc[VEOF] || c === cc[VEOL] || c === cc[VEOL2]));
+    const ends =
+      c === 10 ||
+      (c !== 0 && (c === cc[VEOF] || c === cc[VEOL] || c === cc[VEOL2]));
     if (ends && this.full()) return;
     if (c === 10) {
       if (lflag & (ECHO | ECHONL)) this.put([10]);
@@ -216,7 +303,8 @@ export class Tty {
   private erase(): void {
     if (this.edit.length === 0) return;
     let c = this.edit.pop()!;
-    if (this.termios.iflag & IUTF8) while ((c & 0xc0) === 0x80 && this.edit.length > 0) c = this.edit.pop()!;
+    if (this.termios.iflag & IUTF8)
+      while ((c & 0xc0) === 0x80 && this.edit.length > 0) c = this.edit.pop()!;
     const { lflag } = this.termios;
     if (!(lflag & ECHO)) return;
     if (!(lflag & ECHOE)) {
@@ -226,7 +314,15 @@ export class Tty {
     if (c === 9) {
       // How wide the tab was depends on what's before it: draw the line again.
       let col = 0;
-      for (const b of this.edit) col += b === 9 ? 8 - (col % 8) : b < 32 && lflag & ECHOCTL ? 2 : (b & 0xc0) === 0x80 ? 0 : 1;
+      for (const b of this.edit)
+        col +=
+          b === 9
+            ? 8 - (col % 8)
+            : b < 32 && lflag & ECHOCTL
+              ? 2
+              : (b & 0xc0) === 0x80
+                ? 0
+                : 1;
       const n = 8 - (col % 8);
       for (let i = 0; i < n; i++) this.put([8]);
     } else {
@@ -237,7 +333,8 @@ export class Tty {
   private echo(c: number): void {
     const { lflag } = this.termios;
     if (!(lflag & ECHO)) return;
-    if (lflag & ECHOCTL && (c < 32 || c === 127) && c !== 9 && c !== 10) this.put([94, c ^ 64]);
+    if (lflag & ECHOCTL && (c < 32 || c === 127) && c !== 9 && c !== 10)
+      this.put([94, c ^ 64]);
     else this.put([c]);
   }
   /** What the terminal itself says, if there's room for it (tabs and newlines may take more). */
@@ -321,13 +418,25 @@ export class Tty {
   /** Job control: a background process may not (EIO, or a signal that stops it). */
   background(t: Thread, sig: number): void {
     const p = t.proc;
-    if (this.session !== p.session || p.session.tty !== this || p.pgid === this.foreground || this.foreground === 0) return;
+    if (
+      this.session !== p.session ||
+      p.session.tty !== this ||
+      p.pgid === this.foreground ||
+      this.foreground === 0
+    )
+      return;
     if (t.isBlocked(sig) || p.actions[sig].handler === 1) {
       if (sig === SIG.TTIN) fail(EIO);
       return;
     }
     const group = this.kernel.group(p.pgid);
-    const guarded = group.some((m) => m.status === null && m.parent !== null && m.parent.pgid !== p.pgid && m.parent.session === m.session);
+    const guarded = group.some(
+      (m) =>
+        m.status === null &&
+        m.parent !== null &&
+        m.parent.pgid !== p.pgid &&
+        m.parent.session === m.session,
+    );
     if (!guarded) fail(EIO);
     for (const m of group) m.signal({ signo: sig, code: 0 });
     t.block([this.canRead]);
@@ -357,8 +466,10 @@ export class Tty {
         if (this.ready.length === 0) fail(EAGAIN);
       } else if (min === 0) {
         if (time === 0) return 0;
-        if (t.call.deadline === undefined) t.call.deadline = this.kernel.now() + time;
-        if (this.ready.length === 0 && !t.timedOut) t.block([this.canRead], t.call.deadline);
+        if (t.call.deadline === undefined)
+          t.call.deadline = this.kernel.now() + time;
+        if (this.ready.length === 0 && !t.timedOut)
+          t.block([this.canRead], t.call.deadline);
         if (this.ready.length === 0) return 0;
       } else if (time > 0 && this.ready.length > 0) {
         // The time starts with the first byte, and again with each.
@@ -395,14 +506,25 @@ export class Tty {
     t?.watch(this.canRead);
     t?.watch(this.canWrite);
     if (this.hungUp) return POLLIN | POLLERR | POLLHUP;
-    return (this.canBeRead() ? POLLIN : 0) | (!this.stopped && this.output.room > 1 ? POLLOUT : 0);
+    return (
+      (this.canBeRead() ? POLLIN : 0) |
+      (!this.stopped && this.output.room > 1 ? POLLOUT : 0)
+    );
   }
 
   // ------------------------------------------------------------ what POSIX's tc functions do
 
   attributes(): Uint8Array {
     const s = this.termios;
-    return TERMIOS.encode({ c_iflag: s.iflag, c_oflag: s.oflag, c_cflag: s.cflag, c_lflag: s.lflag, c_cc: s.cc, c_ispeed: s.ispeed, c_ospeed: s.ospeed });
+    return TERMIOS.encode({
+      c_iflag: s.iflag,
+      c_oflag: s.oflag,
+      c_cflag: s.cflag,
+      c_lflag: s.lflag,
+      c_cc: s.cc,
+      c_ispeed: s.ispeed,
+      c_ospeed: s.ospeed,
+    });
   }
   setAttributes(b: Uint8Array, when: number): void {
     const s = this.termios;
@@ -417,7 +539,8 @@ export class Tty {
     if (when === TC.TCSAFLUSH) this.flushInput();
     if ((was ^ s.lflag) & ICANON) {
       // What's there becomes one line, or lines become bytes.
-      if (s.lflag & ICANON) this.lines = this.ready.length > 0 ? [this.ready.length] : [];
+      if (s.lflag & ICANON)
+        this.lines = this.ready.length > 0 ? [this.ready.length] : [];
       else {
         this.ready.push(Uint8Array.from(this.edit));
         this.edit = [];
@@ -433,7 +556,12 @@ export class Tty {
     else if (action !== TC.TCIOFF && action !== TC.TCION) fail(EINVAL);
   }
   flush(queue: number): void {
-    if (queue !== TC.TCIFLUSH && queue !== TC.TCOFLUSH && queue !== TC.TCIOFLUSH) fail(EINVAL);
+    if (
+      queue !== TC.TCIFLUSH &&
+      queue !== TC.TCOFLUSH &&
+      queue !== TC.TCIOFLUSH
+    )
+      fail(EINVAL);
     if (queue !== TC.TCOFLUSH) this.flushInput();
     if (queue !== TC.TCIFLUSH) this.flushOutput();
   }
@@ -446,19 +574,26 @@ export class Tty {
     if (p.session.tty !== this || this.session !== p.session) fail(ENOTTY);
     this.background(t, SIG.TTOU);
     if (pgid < 0) fail(EINVAL);
-    if (!this.kernel.group(pgid).some((m) => m.session === p.session)) fail(EPERM);
+    if (!this.kernel.group(pgid).some((m) => m.session === p.session))
+      fail(EPERM);
     this.foreground = pgid;
   }
   /** It becomes the caller's session's. */
   attach(p: Process): void {
     if (p.session.id !== p.pid) fail(EPERM);
     if (p.session.tty === this) return;
-    if (p.session.tty !== null || (this.session !== null && this.session !== p.session)) fail(EPERM);
+    if (
+      p.session.tty !== null ||
+      (this.session !== null && this.session !== p.session)
+    )
+      fail(EPERM);
     this.control(p);
   }
   /** What can be read. */
   get available(): number {
-    return this.termios.lflag & ICANON ? (this.lines[0] ?? 0) : this.ready.length;
+    return this.termios.lflag & ICANON
+      ? (this.lines[0] ?? 0)
+      : this.ready.length;
   }
 
   /** Becomes the controlling terminal of p's session. */
@@ -486,7 +621,8 @@ export class Tty {
       const leader = this.kernel.processes.get(s.id);
       leader?.signal({ signo: SIG.HUP, code: 0 });
       leader?.signal({ signo: SIG.CONT, code: 0 });
-      for (const p of this.kernel.processes.values()) if (p.session === s) p.session.tty = null;
+      for (const p of this.kernel.processes.values())
+        if (p.session === s) p.session.tty = null;
       this.sessionEnded();
     }
     this.canRead.wake();
@@ -576,7 +712,11 @@ class MasterOpen extends OpenFile {
     const tty = this.tty;
     t?.watch(tty.masterRead);
     t?.watch(tty.masterWrite);
-    return (tty.output.length > 0 ? POLLIN : 0) | (tty.inputRoom > 0 ? POLLOUT : 0) | (tty.slaveOpened && tty.slaves === 0 ? POLLHUP : 0);
+    return (
+      (tty.output.length > 0 ? POLLIN : 0) |
+      (tty.inputRoom > 0 ? POLLOUT : 0) |
+      (tty.slaveOpened && tty.slaves === 0 ? POLLHUP : 0)
+    );
   }
   override available(): number {
     return this.tty.output.length;
@@ -589,7 +729,11 @@ class MasterOpen extends OpenFile {
 
 /** The terminal a file is an end of, if it's one. */
 export function ttyOf(f: OpenFile): Tty | null {
-  return f instanceof SlaveOpen ? f.tty : f instanceof MasterOpen ? f.tty : null;
+  return f instanceof SlaveOpen
+    ? f.tty
+    : f instanceof MasterOpen
+      ? f.tty
+      : null;
 }
 export const isMaster = (f: OpenFile): boolean => f instanceof MasterOpen;
 
@@ -606,7 +750,20 @@ export class Ptys {
     while (this.ttys.has(n)) n++;
     const tty = new Tty(this.kernel, n);
     const { nodes } = this.kernel;
-    const make = (): Node => nodes.take({ stat: nodes.port.call("mknod", 0, 0, tty.path, ROOT, S_IFCHR | 0o620, device(PTS, n), true), version: 0 });
+    const make = (): Node =>
+      nodes.take({
+        stat: nodes.port.call(
+          "mknod",
+          0,
+          0,
+          tty.path,
+          ROOT,
+          S_IFCHR | 0o620,
+          device(PTS, n),
+          true,
+        ),
+        version: 0,
+      });
     let node: Node;
     try {
       node = make();
@@ -628,7 +785,9 @@ export class Ptys {
     this.ttys.delete(tty.index);
     this.nodes.delete(tty);
     try {
-      node.nodes.gone(node.nodes.port.call("unlink", 0, 0, tty.path, ROOT, false));
+      node.nodes.gone(
+        node.nodes.port.call("unlink", 0, 0, tty.path, ROOT, false),
+      );
     } catch (e) {
       // (Somebody else took it away.)
       if (!(e instanceof SysError)) throw e;
@@ -641,7 +800,12 @@ export class Ptys {
     if (this.ttys.size >= this.kernel.room(PTY_MAX)) fail(EAGAIN);
     const tty = this.create(t.proc.euid);
     try {
-      return new MasterOpen(new MasterInode(t.proc.euid, TTY_GROUP), flags, tty, this);
+      return new MasterOpen(
+        new MasterInode(t.proc.euid, TTY_GROUP),
+        flags,
+        tty,
+        this,
+      );
     } catch (e) {
       this.forget(tty);
       throw e;
@@ -652,17 +816,35 @@ export class Ptys {
   }
 }
 
-export function openSlave(node: Inode, t: Thread | null, flags: number, tty: Tty): OpenFile {
+export function openSlave(
+  node: Inode,
+  t: Thread | null,
+  flags: number,
+  tty: Tty,
+): OpenFile {
   if (tty.hungUp) fail(EIO);
   if (tty.locked && t !== null) fail(EIO);
   // A session leader without a terminal gets it.
-  if (t !== null && !(flags & O_NOCTTY) && t.proc.session.id === t.proc.pid && t.proc.session.tty === null && tty.session === null) tty.control(t.proc);
+  if (
+    t !== null &&
+    !(flags & O_NOCTTY) &&
+    t.proc.session.id === t.proc.pid &&
+    t.proc.session.tty === null &&
+    tty.session === null
+  )
+    tty.control(t.proc);
   return new SlaveOpen(node, flags, tty);
 }
 
 /** /dev/tty: the caller's controlling terminal. */
-export function openControlling(t: Thread | null, flags: number, ptys: Ptys): OpenFile {
+export function openControlling(
+  t: Thread | null,
+  flags: number,
+  ptys: Ptys,
+): OpenFile {
   const tty = t?.proc.session.tty;
   const node = tty ? ptys.node(tty) : undefined;
-  return tty && node !== undefined ? new SlaveOpen(node, flags, tty) : fail(ENXIO);
+  return tty && node !== undefined
+    ? new SlaveOpen(node, flags, tty)
+    : fail(ENXIO);
 }

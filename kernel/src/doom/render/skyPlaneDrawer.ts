@@ -19,10 +19,10 @@
  * `(plane) => void` closure form. No Win32 or runtime dependencies.
  */
 
-import type { VisplaneRenderer } from './drawPlanes';
-import type { Visplane } from './renderLimits';
-import { renderSkyVisplane } from './sky';
-import type { SkyRenderContext } from './sky';
+import type { VisplaneRenderer } from "./drawPlanes";
+import type { Visplane } from "./renderLimits";
+import { renderSkyVisplane } from "./sky";
+import type { SkyRenderContext } from "./sky";
 
 /** Optional DI hook (defaults to the committed bit-exact sky pass). */
 export interface SkyPlaneDrawerHooks {
@@ -40,7 +40,10 @@ export interface SkyPlaneDrawerHooks {
  * renderPlayerViewWalls(scene, player, angles, pool, viewWidth, skyflatnum, makeOnSubsector, onSkyPlane, onRegularPlane);
  * ```
  */
-export function makeSkyPlaneDrawer(ctx: SkyRenderContext, hooks: SkyPlaneDrawerHooks = {}): VisplaneRenderer {
+export function makeSkyPlaneDrawer(
+  ctx: SkyRenderContext,
+  hooks: SkyPlaneDrawerHooks = {},
+): VisplaneRenderer {
   const renderSky = hooks.renderSkyVisplaneFn ?? renderSkyVisplane;
 
   return (plane: Visplane): void => {

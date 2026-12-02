@@ -42,24 +42,35 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACUNIT } from '@/doom/core/fixed';
-import type { Angle } from '@/doom/core/angle';
-import type { DoomRandom } from '@/doom/core/rng';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACUNIT } from "@/doom/core/fixed";
+import type { Angle } from "@/doom/core/angle";
+import type { DoomRandom } from "@/doom/core/rng";
 
-import type { MapData } from '@/doom/map/mapSetup';
+import type { MapData } from "@/doom/map/mapSetup";
 
-import type { Mobj } from '@/doom/world/mobj';
-import { MF_FLOAT, MF_INFLOAT, MF_JUSTATTACKED, MF_SHOOTABLE, setMobjState } from '@/doom/world/mobj';
-import type { BlockThingsGrid } from '@/doom/world/checkPosition';
-import type { TryMoveCallbacks } from '@/doom/world/tryMove';
-import { tryMove } from '@/doom/world/tryMove';
-import type { ThinkerList } from '@/doom/world/thinkers';
+import type { Mobj } from "@/doom/world/mobj";
+import {
+  MF_FLOAT,
+  MF_INFLOAT,
+  MF_JUSTATTACKED,
+  MF_SHOOTABLE,
+  setMobjState,
+} from "@/doom/world/mobj";
+import type { BlockThingsGrid } from "@/doom/world/checkPosition";
+import type { TryMoveCallbacks } from "@/doom/world/tryMove";
+import { tryMove } from "@/doom/world/tryMove";
+import type { ThinkerList } from "@/doom/world/thinkers";
 
-import { checkMeleeRange, checkMissileRange, checkSight, lookForPlayers } from './targeting';
-import type { PlayerLike, TargetingContext } from './targeting';
+import {
+  checkMeleeRange,
+  checkMissileRange,
+  checkSight,
+  lookForPlayers,
+} from "./targeting";
+import type { PlayerLike, TargetingContext } from "./targeting";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Direction constants ──────────────────────────────────────────────
 
@@ -84,20 +95,53 @@ export const enum DirType {
 export const NUMDIRS = 9;
 
 /** `opposite[]` from p_enemy.c — the 180-degree inverse of each movedir. */
-export const OPPOSITE: readonly DirType[] = freeze([DirType.WEST, DirType.SOUTHWEST, DirType.SOUTH, DirType.SOUTHEAST, DirType.EAST, DirType.NORTHEAST, DirType.NORTH, DirType.NORTHWEST, DirType.NODIR]);
+export const OPPOSITE: readonly DirType[] = freeze([
+  DirType.WEST,
+  DirType.SOUTHWEST,
+  DirType.SOUTH,
+  DirType.SOUTHEAST,
+  DirType.EAST,
+  DirType.NORTHEAST,
+  DirType.NORTH,
+  DirType.NORTHWEST,
+  DirType.NODIR,
+]);
 
 /** `diags[]` from p_enemy.c — four diagonal movedirs indexed by (dy<0,dx>0). */
-export const DIAGS: readonly DirType[] = freeze([DirType.NORTHWEST, DirType.NORTHEAST, DirType.SOUTHWEST, DirType.SOUTHEAST]);
+export const DIAGS: readonly DirType[] = freeze([
+  DirType.NORTHWEST,
+  DirType.NORTHEAST,
+  DirType.SOUTHWEST,
+  DirType.SOUTHEAST,
+]);
 
 /**
  * `xspeed[8]` from p_enemy.c.  Index by movedir; the non-cardinal
  * entries are 47000, not the exact cos(45°)·FRACUNIT = 46340, so
  * diagonal moves cover slightly more ground per tic than cardinal.
  */
-export const X_SPEED: readonly Fixed[] = freeze([FRACUNIT, 47000, 0, -47000, -FRACUNIT, -47000, 0, 47000]);
+export const X_SPEED: readonly Fixed[] = freeze([
+  FRACUNIT,
+  47000,
+  0,
+  -47000,
+  -FRACUNIT,
+  -47000,
+  0,
+  47000,
+]);
 
 /** `yspeed[8]` from p_enemy.c. */
-export const Y_SPEED: readonly Fixed[] = freeze([0, 47000, FRACUNIT, 47000, 0, -47000, -FRACUNIT, -47000]);
+export const Y_SPEED: readonly Fixed[] = freeze([
+  0,
+  47000,
+  FRACUNIT,
+  47000,
+  0,
+  -47000,
+  -FRACUNIT,
+  -47000,
+]);
 
 /** `FLOATSPEED` from p_mobj.h (4 · FRACUNIT). */
 export const FLOATSPEED: Fixed = (4 * FRACUNIT) | 0;
@@ -132,7 +176,11 @@ const MOVECOUNT_MASK = 15;
  * remains null-safe here: when absent, blocked moves that would have
  * tried to open a door simply fail.
  */
-export type UseSpecialLineFunction = (actor: Mobj, linedefIndex: number, side: number) => boolean;
+export type UseSpecialLineFunction = (
+  actor: Mobj,
+  linedefIndex: number,
+  side: number,
+) => boolean;
 
 /**
  * Sound callback matching `S_StartSound(origin, sfxId)`.  Wired by the
@@ -186,14 +234,23 @@ export interface ChaseContext {
 export function move(actor: Mobj, ctx: ChaseContext): boolean {
   if (actor.movedir === DirType.NODIR) return false;
   if (actor.movedir >>> 0 >= 8) {
-    throw new Error('Weird actor->movedir!');
+    throw new Error("Weird actor->movedir!");
   }
   if (actor.info === null) return false;
 
-  const tryx = (actor.x + Math.imul(actor.info.speed, X_SPEED[actor.movedir]!)) | 0;
-  const tryy = (actor.y + Math.imul(actor.info.speed, Y_SPEED[actor.movedir]!)) | 0;
+  const tryx =
+    (actor.x + Math.imul(actor.info.speed, X_SPEED[actor.movedir]!)) | 0;
+  const tryy =
+    (actor.y + Math.imul(actor.info.speed, Y_SPEED[actor.movedir]!)) | 0;
 
-  const result = tryMove(actor, tryx, tryy, ctx.mapData, ctx.blocklinks, ctx.tryMoveCallbacks);
+  const result = tryMove(
+    actor,
+    tryx,
+    tryy,
+    ctx.mapData,
+    ctx.blocklinks,
+    ctx.tryMoveCallbacks,
+  );
 
   if (!result.moved) {
     if ((actor.flags & MF_FLOAT) !== 0 && result.floatok) {
@@ -267,7 +324,7 @@ export function tryWalk(actor: Mobj, ctx: ChaseContext): boolean {
  */
 export function newChaseDir(actor: Mobj, ctx: ChaseContext): void {
   if (actor.target === null) {
-    throw new Error('P_NewChaseDir: called with no target');
+    throw new Error("P_NewChaseDir: called with no target");
   }
 
   const olddir: DirType = actor.movedir;
@@ -294,7 +351,10 @@ export function newChaseDir(actor: Mobj, ctx: ChaseContext): void {
 
   let first: DirType = dx;
   let second: DirType = dy;
-  if (ctx.rng.pRandom() > NEWCHASEDIR_SWAP_THRESHOLD || Math.abs(deltay) > Math.abs(deltax)) {
+  if (
+    ctx.rng.pRandom() > NEWCHASEDIR_SWAP_THRESHOLD ||
+    Math.abs(deltay) > Math.abs(deltax)
+  ) {
     first = dy;
     second = dx;
   }
@@ -399,7 +459,15 @@ export function chase(actor: Mobj, ctx: ChaseContext): void {
   }
 
   if (actor.target === null || (actor.target.flags & MF_SHOOTABLE) === 0) {
-    if (lookForPlayers(actor, true, ctx.players, ctx.playeringame, ctx.targetingContext)) {
+    if (
+      lookForPlayers(
+        actor,
+        true,
+        ctx.players,
+        ctx.playeringame,
+        ctx.targetingContext,
+      )
+    ) {
       return;
     }
     setMobjState(actor, actor.info.spawnstate, ctx.thinkerList);
@@ -414,7 +482,10 @@ export function chase(actor: Mobj, ctx: ChaseContext): void {
     return;
   }
 
-  if (actor.info.meleestate !== 0 && checkMeleeRange(actor, ctx.targetingContext)) {
+  if (
+    actor.info.meleestate !== 0 &&
+    checkMeleeRange(actor, ctx.targetingContext)
+  ) {
     if (actor.info.attacksound !== 0) {
       ctx.startSound?.(actor, actor.info.attacksound);
     }
@@ -424,8 +495,12 @@ export function chase(actor: Mobj, ctx: ChaseContext): void {
 
   let fireMissile = false;
   if (actor.info.missilestate !== 0) {
-    const skipByMovecount = ctx.gameskill < SK_NIGHTMARE && !ctx.fastparm && actor.movecount !== 0;
-    if (!skipByMovecount && checkMissileRange(actor, ctx.targetingContext, ctx.rng)) {
+    const skipByMovecount =
+      ctx.gameskill < SK_NIGHTMARE && !ctx.fastparm && actor.movecount !== 0;
+    if (
+      !skipByMovecount &&
+      checkMissileRange(actor, ctx.targetingContext, ctx.rng)
+    ) {
       fireMissile = true;
     }
   }
@@ -435,8 +510,20 @@ export function chase(actor: Mobj, ctx: ChaseContext): void {
     return;
   }
 
-  if (ctx.netgame && actor.threshold === 0 && !checkSight(actor, actor.target, ctx.targetingContext)) {
-    if (lookForPlayers(actor, true, ctx.players, ctx.playeringame, ctx.targetingContext)) {
+  if (
+    ctx.netgame &&
+    actor.threshold === 0 &&
+    !checkSight(actor, actor.target, ctx.targetingContext)
+  ) {
+    if (
+      lookForPlayers(
+        actor,
+        true,
+        ctx.players,
+        ctx.playeringame,
+        ctx.targetingContext,
+      )
+    ) {
       return;
     }
   }
@@ -446,7 +533,10 @@ export function chase(actor: Mobj, ctx: ChaseContext): void {
     newChaseDir(actor, ctx);
   }
 
-  if (actor.info.activesound !== 0 && ctx.rng.pRandom() < ACTIVESOUND_THRESHOLD) {
+  if (
+    actor.info.activesound !== 0 &&
+    ctx.rng.pRandom() < ACTIVESOUND_THRESHOLD
+  ) {
     ctx.startSound?.(actor, actor.info.activesound);
   }
 }

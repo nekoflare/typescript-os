@@ -27,7 +27,7 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 // ── Ticcmd byte layout ──────────────────────────────────────────
 
 /** Size of ticcmd_t in bytes: int8 + int8 + int16 + int16 + uint8 + uint8. */
@@ -56,13 +56,17 @@ export const BT_WEAPONSHIFT = 3;
  * Forward/backward movement speed per tic.
  * Index 0 = normal (walk), index 1 = fast (run / speed key held).
  */
-export const FORWARD_MOVE: readonly [number, number] = freeze([0x19, 0x32] as const);
+export const FORWARD_MOVE: readonly [number, number] = freeze([
+  0x19, 0x32,
+] as const);
 
 /**
  * Strafe movement speed per tic.
  * Index 0 = normal (walk), index 1 = fast (run / speed key held).
  */
-export const SIDE_MOVE: readonly [number, number] = freeze([0x18, 0x28] as const);
+export const SIDE_MOVE: readonly [number, number] = freeze([
+  0x18, 0x28,
+] as const);
 
 /**
  * Maximum movement magnitude per tic, equal to FORWARD_MOVE[1].
@@ -79,7 +83,9 @@ export const MAXPLMOVE = 0x32;
  * Slow turning applies when a turn key has been held for fewer than
  * SLOW_TURN_TICS tics, giving a brief ramp-up at the start of a turn.
  */
-export const ANGLE_TURN: readonly [number, number, number] = freeze([640, 1280, 320] as const);
+export const ANGLE_TURN: readonly [number, number, number] = freeze([
+  640, 1280, 320,
+] as const);
 
 /** Number of tics before slow-start turning graduates to full speed. */
 export const SLOW_TURN_TICS = 6;
@@ -218,7 +224,14 @@ export function packWeaponChange(weaponNumber: number): number {
  * @param chatchar     - Chat character (0 for none).
  * @returns Frozen TicCommand with all fields clamped and truncated.
  */
-export function packTicCommand(forward: number, side: number, angleturn: number, buttons: number, consistancy: number, chatchar: number): TicCommand {
+export function packTicCommand(
+  forward: number,
+  side: number,
+  angleturn: number,
+  buttons: number,
+  consistancy: number,
+  chatchar: number,
+): TicCommand {
   return freeze({
     forwardmove: truncateInt8(clampMovement(forward)),
     sidemove: truncateInt8(clampMovement(side)),

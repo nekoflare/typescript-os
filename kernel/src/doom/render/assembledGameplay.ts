@@ -32,40 +32,45 @@
  * Every composed piece is an independently committed + tested module.
  */
 
-import { LIGHTLEVELS, MAXLIGHTSCALE, MAXLIGHTZ } from './projection';
-import { DetailMode, computeViewport } from './projection';
-import type { MapData } from '@/doom/map/mapSetup';
-import type { Player } from '@/doom/player/playerSpawn';
-import { VANILLA_PW_INVISIBILITY } from '@/doom/player/implement-god-mode-and-powerup-flags';
-import { pointInSubsector } from '@/doom/map/nodeTraversal';
-import { buildSpriteFrameCache } from '@/doom/assets/build-sprite-frame-cache';
-import { buildSpriteCatalog } from './spriteCatalog';
-import { buildSpriteMetrics } from './spriteMetrics';
-import type { PSprite } from './drawPsprite';
-import type { PlayerPSprites } from './drawPlayerSprites';
-import { drawPlayerSprites } from './drawPlayerSprites';
-import { SCREENWIDTH } from '@/doom/host/windowPolicy';
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import { LumpLookup } from '@/doom/wad/lumpLookup';
+import { LIGHTLEVELS, MAXLIGHTSCALE, MAXLIGHTZ } from "./projection";
+import { DetailMode, computeViewport } from "./projection";
+import type { MapData } from "@/doom/map/mapSetup";
+import type { Player } from "@/doom/player/playerSpawn";
+import { VANILLA_PW_INVISIBILITY } from "@/doom/player/implement-god-mode-and-powerup-flags";
+import { pointInSubsector } from "@/doom/map/nodeTraversal";
+import { buildSpriteFrameCache } from "@/doom/assets/build-sprite-frame-cache";
+import { buildSpriteCatalog } from "./spriteCatalog";
+import { buildSpriteMetrics } from "./spriteMetrics";
+import type { PSprite } from "./drawPsprite";
+import type { PlayerPSprites } from "./drawPlayerSprites";
+import { drawPlayerSprites } from "./drawPlayerSprites";
+import { SCREENWIDTH } from "@/doom/host/windowPolicy";
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
 
-import { buildAssembledFlatCatalog } from './assembledFlatCatalog';
-import { makeFlatAnimation } from './assembledFlatAnimation';
-import { buildAssembledTextureCatalog } from './assembledTextureCatalog';
-import { makeAssembledPlayerFrameRenderer } from './assembledPlayerFrame';
-import { paintAssembledViewBorder } from './assembledViewBorder';
-import { decodePatch } from './patchDraw';
-import type { AssembledPlayerFrameConfig } from './assembledPlayerFrame';
-import { buildDiminishingLightLevelTables, buildPlaneProjectionTables, buildProjectionAngleTables, materializeColormapRows } from './renderInitTables';
-import type { RenderPlayerViewResult } from './renderPlayerView';
-import { SKY_TEXTURE_MID, computePspriteIscale, computeSkyIscale } from './sky';
-import type { SetupFramePlayer } from './setupFrame';
-import { createVisplanePool } from './visplanes';
+import { buildAssembledFlatCatalog } from "./assembledFlatCatalog";
+import { makeFlatAnimation } from "./assembledFlatAnimation";
+import { buildAssembledTextureCatalog } from "./assembledTextureCatalog";
+import { makeAssembledPlayerFrameRenderer } from "./assembledPlayerFrame";
+import { paintAssembledViewBorder } from "./assembledViewBorder";
+import { decodePatch } from "./patchDraw";
+import type { AssembledPlayerFrameConfig } from "./assembledPlayerFrame";
+import {
+  buildDiminishingLightLevelTables,
+  buildPlaneProjectionTables,
+  buildProjectionAngleTables,
+  materializeColormapRows,
+} from "./renderInitTables";
+import type { RenderPlayerViewResult } from "./renderPlayerView";
+import { SKY_TEXTURE_MID, computePspriteIscale, computeSkyIscale } from "./sky";
+import type { SetupFramePlayer } from "./setupFrame";
+import { createVisplanePool } from "./visplanes";
 
 /** Episode-1 sky flat marker (r_data.c `SKYFLATNAME`). */
-const SKY_FLAT_NAME = 'F_SKY1';
+const SKY_FLAT_NAME = "F_SKY1";
 
 /** r_draw.c non-commercial view-border background flat. */
-const VIEW_BORDER_BACKGROUND = 'FLOOR7_2';
+const VIEW_BORDER_BACKGROUND = "FLOOR7_2";
 
 /** The parsed map + WAD inputs the level-static renderer binds. */
 export interface AssembledGameplayDeps {
@@ -90,22 +95,42 @@ export interface AssembledGameplayDeps {
  * renderFrame(player, session.levelTime); // each gameplay tic — writes into framebuffer
  * ```
  */
-export function makeAssembledGameplayRenderer(deps: AssembledGameplayDeps): (player: Player, leveltime: number) => RenderPlayerViewResult {
+export function makeAssembledGameplayRenderer(
+  deps: AssembledGameplayDeps,
+): (player: Player, leveltime: number) => RenderPlayerViewResult {
   const textures = buildAssembledTextureCatalog(deps.directory, deps.wadBuffer);
   const flats = buildAssembledFlatCatalog(deps.directory, deps.wadBuffer);
 
   // Reference doom/default.cfg: screenblocks 9, high detail.
   const viewport = computeViewport(9, DetailMode.high);
   const projectionAngles = buildProjectionAngleTables(viewport);
-  const planeTables = buildPlaneProjectionTables(viewport, projectionAngles.xtoviewangle);
-  const { scalelightLevels, zlightLevels } = buildDiminishingLightLevelTables(viewport);
-  const zlightRows = materializeColormapRows(zlightLevels, LIGHTLEVELS, MAXLIGHTZ, textures.colormaps);
+  const planeTables = buildPlaneProjectionTables(
+    viewport,
+    projectionAngles.xtoviewangle,
+  );
+  const { scalelightLevels, zlightLevels } =
+    buildDiminishingLightLevelTables(viewport);
+  const zlightRows = materializeColormapRows(
+    zlightLevels,
+    LIGHTLEVELS,
+    MAXLIGHTZ,
+    textures.colormaps,
+  );
   // R_DrawPlayerSprites: spritelights = scalelight[clamp(lightnum)].
-  const scalelightRows = materializeColormapRows(scalelightLevels, LIGHTLEVELS, MAXLIGHTSCALE, textures.colormaps);
+  const scalelightRows = materializeColormapRows(
+    scalelightLevels,
+    LIGHTLEVELS,
+    MAXLIGHTSCALE,
+    textures.colormaps,
+  );
 
   // xtoviewangle is angle_t (BAM, unsigned); the committed sky/span
   // contexts type it Int32Array — a zero-copy view over identical bytes.
-  const xToViewAngle = new Int32Array(projectionAngles.xtoviewangle.buffer, projectionAngles.xtoviewangle.byteOffset, projectionAngles.xtoviewangle.length);
+  const xToViewAngle = new Int32Array(
+    projectionAngles.xtoviewangle.buffer,
+    projectionAngles.xtoviewangle.byteOffset,
+    projectionAngles.xtoviewangle.length,
+  );
 
   const skyflatnum = flats.flatNumber(SKY_FLAT_NAME);
   const pool = createVisplanePool({ screenWidth: SCREENWIDTH });
@@ -117,19 +142,27 @@ export function makeAssembledGameplayRenderer(deps: AssembledGameplayDeps): (pla
   // animated (their picnums fall outside every animdef → identity).
   const flatTranslation = makeFlatAnimation(flats.flatNumber, flats.flatExists);
   let currentLeveltime = 0;
-  const animatedFlatSource = (picnum: number): Uint8Array => flats.flatSource(flatTranslation(picnum, currentLeveltime));
+  const animatedFlatSource = (picnum: number): Uint8Array =>
+    flats.flatSource(flatTranslation(picnum, currentLeveltime));
 
   // r_draw.c R_FillBackScreen + R_DrawViewBorder — paint the tiled
   // background + BRDR_* edges once (the per-frame 3D view overwrites
   // only the window; nothing else dirties the margins). FLOOR7_2 is
   // the DOOM1 (non-commercial) border background.
   const lookup = new LumpLookup(deps.directory);
-  paintAssembledViewBorder(deps.framebuffer, viewport, flats.flatSource(flats.flatNumber(VIEW_BORDER_BACKGROUND)), (name) => decodePatch(lookup.getLumpData(name, deps.wadBuffer)));
+  paintAssembledViewBorder(
+    deps.framebuffer,
+    viewport,
+    flats.flatSource(flats.flatNumber(VIEW_BORDER_BACKGROUND)),
+    (name) => decodePatch(lookup.getLumpData(name, deps.wadBuffer)),
+  );
 
   // The committed 3D pixel passes write at framebuffer-relative (x, y);
   // offset into the screenblocks view window (viewwindowx/y) via a
   // zero-copy subview sharing the buffer (stride stays SCREENWIDTH).
-  const windowedFramebuffer = deps.framebuffer.subarray(viewport.viewWindowY * SCREENWIDTH + viewport.viewWindowX);
+  const windowedFramebuffer = deps.framebuffer.subarray(
+    viewport.viewWindowY * SCREENWIDTH + viewport.viewWindowX,
+  );
 
   const ceilingClip = new Int16Array(viewport.viewWidth);
   const floorClip = new Int16Array(viewport.viewWidth);
@@ -143,19 +176,33 @@ export function makeAssembledGameplayRenderer(deps: AssembledGameplayDeps): (pla
 
   // R_InitSprites (I6a/I6b): the sprite-frame catalog + lump metrics +
   // a firstspritelump-relative decoded-patch cache for R_DrawPSprite.
-  const spriteCache = buildSpriteFrameCache({ directory: deps.directory, wadBuffer: deps.wadBuffer });
-  const sprites = buildSpriteCatalog(spriteCache.namespace.entries.map((entry) => ({ name: entry.name, spriteNumber: entry.spriteNumber })));
+  const spriteCache = buildSpriteFrameCache({
+    directory: deps.directory,
+    wadBuffer: deps.wadBuffer,
+  });
+  const sprites = buildSpriteCatalog(
+    spriteCache.namespace.entries.map((entry) => ({
+      name: entry.name,
+      spriteNumber: entry.spriteNumber,
+    })),
+  );
   const spriteMetrics = buildSpriteMetrics(spriteCache);
-  const spriteEntryByNumber = new Map(spriteCache.entries.map((entry) => [entry.spriteNumber, entry]));
+  const spriteEntryByNumber = new Map(
+    spriteCache.entries.map((entry) => [entry.spriteNumber, entry]),
+  );
   const decodedSpritePatch = new Map<number, ReturnType<typeof decodePatch>>();
   const patchFor = (lump: number): ReturnType<typeof decodePatch> => {
     let decoded = decodedSpritePatch.get(lump);
     if (decoded === undefined) {
       const entry = spriteEntryByNumber.get(lump);
       if (entry === undefined) {
-        throw new Error(`assembledGameplay: no sprite lump for firstspritelump-relative index ${lump}`);
+        throw new Error(
+          `assembledGameplay: no sprite lump for firstspritelump-relative index ${lump}`,
+        );
       }
-      decoded = decodePatch(deps.wadBuffer.subarray(entry.offset, entry.offset + entry.size));
+      decoded = decodePatch(
+        deps.wadBuffer.subarray(entry.offset, entry.offset + entry.size),
+      );
       decodedSpritePatch.set(lump, decoded);
     }
     return decoded;
@@ -168,10 +215,21 @@ export function makeAssembledGameplayRenderer(deps: AssembledGameplayDeps): (pla
   // deferred R_DrawMasked/R_DrawPlayerSprites slot reads (mirrors the
   // `currentLeveltime` mutable-holder pattern used for animated flats).
   let currentPlayer: Player | null = null;
-  const pspriteOf = (psp: Player['psprites'][number]): PSprite | null => (psp.state === null ? null : { sprite: psp.state.sprite, frame: psp.state.frame, sx: psp.sx, sy: psp.sy });
+  const pspriteOf = (psp: Player["psprites"][number]): PSprite | null =>
+    psp.state === null
+      ? null
+      : {
+          sprite: psp.state.sprite,
+          frame: psp.state.frame,
+          sx: psp.sx,
+          sy: psp.sy,
+        };
 
   const config: AssembledPlayerFrameConfig = {
-    scene: { nodes: deps.mapData.nodes, subsectorCount: deps.mapData.subsectors.length },
+    scene: {
+      nodes: deps.mapData.nodes,
+      subsectorCount: deps.mapData.subsectors.length,
+    },
     projectionAngles,
     visplanePool: pool,
     viewWidth: viewport.viewWidth,
@@ -189,12 +247,22 @@ export function makeAssembledGameplayRenderer(deps: AssembledGameplayDeps): (pla
       projectionAngles,
       skyflatnum,
       pool,
-      drawContext: { framebuffer: windowedFramebuffer, screenWidth: SCREENWIDTH, viewHeight: viewport.viewHeight, centerY: viewport.centerY, ceilingClip, floorClip },
+      drawContext: {
+        framebuffer: windowedFramebuffer,
+        screenWidth: SCREENWIDTH,
+        viewHeight: viewport.viewHeight,
+        centerY: viewport.centerY,
+        ceilingClip,
+        floorClip,
+      },
     },
     planes: {
       skyTexture: textures.skyTexture,
       baseColormap: textures.colormaps[0]!,
-      skyIscale: computeSkyIscale(computePspriteIscale(viewport.viewWidth), viewport.detailShift),
+      skyIscale: computeSkyIscale(
+        computePspriteIscale(viewport.viewWidth),
+        viewport.detailShift,
+      ),
       skyTextureMid: SKY_TEXTURE_MID,
       colormaps: textures.colormaps,
       zlightRows,
@@ -220,18 +288,32 @@ export function makeAssembledGameplayRenderer(deps: AssembledGameplayDeps): (pla
       const subsectorIndex = pointInSubsector(mo.x, mo.y, deps.mapData.nodes);
       const sectorIndex = deps.mapData.subsectorSectors[subsectorIndex]!;
       const sectorLightLevel = deps.mapData.sectors[sectorIndex]!.lightlevel;
-      const psprites: PlayerPSprites = [pspriteOf(player.psprites[0]!), pspriteOf(player.psprites[1]!)];
+      const psprites: PlayerPSprites = [
+        pspriteOf(player.psprites[0]!),
+        pspriteOf(player.psprites[1]!),
+      ];
       drawPlayerSprites(
         psprites,
         sprites,
         spriteMetrics,
         patchFor,
-        { centerXFrac: viewport.centerXFrac, centerYFrac: viewport.centerYFrac, centerY: viewport.centerY, viewWidth: viewport.viewWidth, viewHeight: viewport.viewHeight, detailShift: viewport.detailShift, screenWidth: SCREENWIDTH },
+        {
+          centerXFrac: viewport.centerXFrac,
+          centerYFrac: viewport.centerYFrac,
+          centerY: viewport.centerY,
+          viewWidth: viewport.viewWidth,
+          viewHeight: viewport.viewHeight,
+          detailShift: viewport.detailShift,
+          screenWidth: SCREENWIDTH,
+        },
         {
           sectorLightLevel,
           extralight: player.extralight,
           invisibilityPower: player.powers[VANILLA_PW_INVISIBILITY] ?? 0,
-          fixedColormapRow: player.fixedcolormap > 0 ? (textures.colormaps[player.fixedcolormap] ?? null) : null,
+          fixedColormapRow:
+            player.fixedcolormap > 0
+              ? (textures.colormaps[player.fixedcolormap] ?? null)
+              : null,
           scalelightRows,
           colormaps: colormapLump,
         },
@@ -245,7 +327,9 @@ export function makeAssembledGameplayRenderer(deps: AssembledGameplayDeps): (pla
   return (player: Player, leveltime: number): RenderPlayerViewResult => {
     const mobj = player.mo;
     if (mobj === null) {
-      throw new Error('makeAssembledGameplayRenderer: player.mo is null (caller must render black before reaching the assembled renderer)');
+      throw new Error(
+        "makeAssembledGameplayRenderer: player.mo is null (caller must render black before reaching the assembled renderer)",
+      );
     }
     // P_UpdateSpecials advances flattranslation by the current tic.
     currentLeveltime = leveltime;

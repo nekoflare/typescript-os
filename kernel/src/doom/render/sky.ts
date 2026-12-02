@@ -103,15 +103,15 @@
  * ```
  */
 
-import { FRACUNIT } from '@/doom/core/fixed';
-import { rDrawColumn } from './drawPrimitives';
-import { SCREENHEIGHT, SCREENWIDTH } from './projection';
-import type { Visplane } from './renderLimits';
-import { getWallColumn } from './wallColumns';
-import type { PreparedWallTexture } from './wallColumns';
+import { FRACUNIT } from "@/doom/core/fixed";
+import { rDrawColumn } from "./drawPrimitives";
+import { SCREENHEIGHT, SCREENWIDTH } from "./projection";
+import type { Visplane } from "./renderLimits";
+import { getWallColumn } from "./wallColumns";
+import type { PreparedWallTexture } from "./wallColumns";
 
 /** r_sky.h `SKYFLATNAME` — the lump name that identifies a sky-capped sector. */
-export const SKY_FLAT_NAME = 'F_SKY1';
+export const SKY_FLAT_NAME = "F_SKY1";
 
 /**
  * r_sky.h `ANGLETOSKYSHIFT`.  Right shift from a 32-bit BAM angle to
@@ -178,7 +178,10 @@ export function computePspriteIscale(viewWidth: number): number {
  * `dc_iscale` is identical to the high-detail value at the same
  * scaled width.
  */
-export function computeSkyIscale(pspriteIscale: number, detailShift: number): number {
+export function computeSkyIscale(
+  pspriteIscale: number,
+  detailShift: number,
+): number {
   return (pspriteIscale | 0) >> (detailShift | 0);
 }
 
@@ -201,7 +204,10 @@ export function computeSkyIscale(pspriteIscale: number, detailShift: number): nu
  * caller fetches the column bytes, matching vanilla's
  * `R_GetColumn`.
  */
-export function computeSkyColumnAngle(viewAngle: number, xToViewAngleAtX: number): number {
+export function computeSkyColumnAngle(
+  viewAngle: number,
+  xToViewAngleAtX: number,
+): number {
   return ((viewAngle + xToViewAngleAtX) >>> ANGLETOSKYSHIFT) | 0;
 }
 
@@ -231,7 +237,11 @@ export function isSkyVisplane(plane: Visplane, skyFlatNum: number): boolean {
  * front and back sectors; `skyFlatNum` is the resolved `F_SKY1`
  * lump index.
  */
-export function shouldCollapseSkyUpper(frontCeilingPic: number, backCeilingPic: number, skyFlatNum: number): boolean {
+export function shouldCollapseSkyUpper(
+  frontCeilingPic: number,
+  backCeilingPic: number,
+  skyFlatNum: number,
+): boolean {
   return frontCeilingPic === skyFlatNum && backCeilingPic === skyFlatNum;
 }
 
@@ -303,12 +313,24 @@ export interface SkyRenderContext {
  * wrong output, so callers gate the dispatch with
  * {@link isSkyVisplane}.
  */
-export function renderSkyVisplane(plane: Visplane, ctx: SkyRenderContext): void {
+export function renderSkyVisplane(
+  plane: Visplane,
+  ctx: SkyRenderContext,
+): void {
   if (plane.minx > plane.maxx) {
     return;
   }
 
-  const { skyTexture, viewAngle, xToViewAngle, baseColormap, iscale, textureMid, centerY, framebuffer } = ctx;
+  const {
+    skyTexture,
+    viewAngle,
+    xToViewAngle,
+    baseColormap,
+    iscale,
+    textureMid,
+    centerY,
+    framebuffer,
+  } = ctx;
   const screenWidth = ctx.screenWidth ?? SCREENWIDTH;
   const top = plane.top;
   const bottom = plane.bottom;

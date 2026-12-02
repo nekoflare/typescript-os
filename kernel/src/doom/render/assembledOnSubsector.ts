@@ -30,30 +30,40 @@
  * independently committed + tested module.
  */
 
-import type { TextureDefinition } from '@/doom/assets/texture1';
+import type { TextureDefinition } from "@/doom/assets/texture1";
 
-import type { ClipState } from './solidSegs';
-import { makeMapRenderAccessors } from './mapRenderAccessors';
-import type { MapRenderTables } from './mapRenderAccessors';
-import { MAXLIGHTSCALE } from './projection';
-import type { Viewport } from './projection';
-import type { ProjectionAngleTables } from './renderInitTables';
-import type { SubsectorVisitor } from './renderBspNode';
-import { makeResolveRenderSegDeps } from './resolveRenderSegDeps';
-import type { RenderSubsectorResult, RenderSubsectorView } from './renderSubsector';
-import { buildScalelightRows } from './scalelightRows';
-import { makeSegStoreFactory } from './segStoreFactory';
-import type { FlatNumberResolver, SegRenderScene, TextureNumberResolver } from './segRenderModel';
-import type { ViewFrame } from './setupFrame';
-import type { StoreWallRangeTextures, StoreWallRangeView } from './storeWallRange';
-import { makeSubsectorVisitor } from './subsectorVisitor';
-import { makeTextureCatalog } from './textureCatalog';
-import type { VisplanePool } from './visplanes';
-import { makeWallDrawers } from './wallDrawers';
-import type { WallDrawContext } from './wallDrawers';
-import type { PatchByName } from './wallPatchPlacements';
+import type { ClipState } from "./solidSegs";
+import { makeMapRenderAccessors } from "./mapRenderAccessors";
+import type { MapRenderTables } from "./mapRenderAccessors";
+import { MAXLIGHTSCALE } from "./projection";
+import type { Viewport } from "./projection";
+import type { ProjectionAngleTables } from "./renderInitTables";
+import type { SubsectorVisitor } from "./renderBspNode";
+import { makeResolveRenderSegDeps } from "./resolveRenderSegDeps";
+import type {
+  RenderSubsectorResult,
+  RenderSubsectorView,
+} from "./renderSubsector";
+import { buildScalelightRows } from "./scalelightRows";
+import { makeSegStoreFactory } from "./segStoreFactory";
+import type {
+  FlatNumberResolver,
+  SegRenderScene,
+  TextureNumberResolver,
+} from "./segRenderModel";
+import type { ViewFrame } from "./setupFrame";
+import type {
+  StoreWallRangeTextures,
+  StoreWallRangeView,
+} from "./storeWallRange";
+import { makeSubsectorVisitor } from "./subsectorVisitor";
+import { makeTextureCatalog } from "./textureCatalog";
+import type { VisplanePool } from "./visplanes";
+import { makeWallDrawers } from "./wallDrawers";
+import type { WallDrawContext } from "./wallDrawers";
+import type { PatchByName } from "./wallPatchPlacements";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** The per-level / per-viewport inputs the assembled wall renderer binds. */
 export interface AssembledOnSubsectorConfig {
@@ -97,10 +107,20 @@ export interface AssembledOnSubsectorConfig {
  * renderPlayerViewWalls(bspScene, player, projectionAngles, pool, viewWidth, skyflatnum, makeOnSubsector, onSkyPlane, onRegularPlane);
  * ```
  */
-export function makeAssembledOnSubsector(config: AssembledOnSubsectorConfig): (frame: ViewFrame, clipState: ClipState) => SubsectorVisitor {
+export function makeAssembledOnSubsector(
+  config: AssembledOnSubsectorConfig,
+): (frame: ViewFrame, clipState: ClipState) => SubsectorVisitor {
   // Per-level / per-viewport — built once (vanilla module state).
-  const accessors = makeMapRenderAccessors(config.map, config.flatNumber, config.textureNumber);
-  const textureOf = makeTextureCatalog(config.orderedDefinitions, config.pnames, config.patchByName);
+  const accessors = makeMapRenderAccessors(
+    config.map,
+    config.flatNumber,
+    config.textureNumber,
+  );
+  const textureOf = makeTextureCatalog(
+    config.orderedDefinitions,
+    config.pnames,
+    config.patchByName,
+  );
   const scalelightRows = buildScalelightRows(config.viewport, config.colormaps);
   const { drawSolid, drawTwoSided } = makeWallDrawers(config.drawContext);
   const textures = config.textures ?? {};
@@ -112,10 +132,14 @@ export function makeAssembledOnSubsector(config: AssembledOnSubsectorConfig): (f
     if (frame.fixedColormapIndex !== null) {
       const fixedRamp = config.colormaps[frame.fixedColormapIndex];
       if (fixedRamp === undefined) {
-        throw new RangeError(`makeAssembledOnSubsector: fixedColormapIndex ${frame.fixedColormapIndex} outside 0..${config.colormaps.length - 1}`);
+        throw new RangeError(
+          `makeAssembledOnSubsector: fixedColormapIndex ${frame.fixedColormapIndex} outside 0..${config.colormaps.length - 1}`,
+        );
       }
       // scalelightfixed: the fixed colormap row replicated MAXLIGHTSCALE times.
-      fixedColormapRow = freeze(new Array<Uint8Array>(MAXLIGHTSCALE).fill(fixedRamp));
+      fixedColormapRow = freeze(
+        new Array<Uint8Array>(MAXLIGHTSCALE).fill(fixedRamp),
+      );
     }
 
     const segView: StoreWallRangeView = {
@@ -142,14 +166,22 @@ export function makeAssembledOnSubsector(config: AssembledOnSubsectorConfig): (f
       skyflatnum: config.skyflatnum,
     };
 
-    const makeSegStore = (planes: RenderSubsectorResult): ReturnType<typeof makeSegStoreFactory> =>
+    const makeSegStore = (
+      planes: RenderSubsectorResult,
+    ): ReturnType<typeof makeSegStoreFactory> =>
       makeSegStoreFactory(
         config.segScene,
         config.flatNumber,
         config.textureNumber,
         segView,
         textures,
-        makeResolveRenderSegDeps(scalelightRows, textureOf, { ceilingPlane: planes.ceilingplane, floorPlane: planes.floorplane, maskedTextureCol: null, fixedColormapRow, pool: config.pool }),
+        makeResolveRenderSegDeps(scalelightRows, textureOf, {
+          ceilingPlane: planes.ceilingplane,
+          floorPlane: planes.floorplane,
+          maskedTextureCol: null,
+          fixedColormapRow,
+          pool: config.pool,
+        }),
         drawSolid,
         drawTwoSided,
       );

@@ -53,15 +53,15 @@
  * Pure: array/arithmetic only, no Win32 / framebuffer / WAD I/O.
  */
 
-import { FRACBITS, FRACUNIT, type Fixed, fixedMul } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT, type Fixed, fixedMul } from "@/doom/core/fixed";
 
-import { MAXLIGHTSCALE } from './projection';
-import { FF_FRAMEMASK, FF_FULLBRIGHT } from './spriteProjection';
-import type { SpriteDef } from './spriteProjection';
-import type { SpriteMetrics } from './spriteProjection';
-import { computePspriteIscale } from './sky';
+import { MAXLIGHTSCALE } from "./projection";
+import { FF_FRAMEMASK, FF_FULLBRIGHT } from "./spriteProjection";
+import type { SpriteDef } from "./spriteProjection";
+import type { SpriteMetrics } from "./spriteProjection";
+import { computePspriteIscale } from "./sky";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** r_main.c `BASEYCENTER` — the psprite vertical anchor (100). */
 export const BASEYCENTER = 100;
@@ -110,7 +110,11 @@ export interface PSpriteLight {
  * fixed colormap, `'fullbright'` → `colormaps` (ramp 0),
  * `'spritelights'` → `spritelights[index]`.
  */
-export type PSpriteColormap = { readonly kind: 'shadow' } | { readonly kind: 'fixed' } | { readonly kind: 'fullbright' } | { readonly kind: 'spritelights'; readonly index: number };
+export type PSpriteColormap =
+  | { readonly kind: "shadow" }
+  | { readonly kind: "fixed" }
+  | { readonly kind: "fullbright" }
+  | { readonly kind: "spritelights"; readonly index: number };
 
 /** The resolved one-off `vissprite_t` for a player sprite. */
 export interface PSpriteVis {
@@ -136,14 +140,22 @@ export interface PSpriteVis {
  * I6b {@link buildSpriteMetrics} outputs; `metrics` is indexed by the
  * `firstspritelump`-relative lump the catalog stores.
  */
-export function computePSpriteVis(psp: PSprite, sprites: readonly SpriteDef[], metrics: SpriteMetrics, view: PSpriteView, light: PSpriteLight): PSpriteVis | null {
+export function computePSpriteVis(
+  psp: PSprite,
+  sprites: readonly SpriteDef[],
+  metrics: SpriteMetrics,
+  view: PSpriteView,
+  light: PSpriteLight,
+): PSpriteVis | null {
   if (psp.sprite >>> 0 >= sprites.length) {
     throw new Error(`R_ProjectSprite: invalid sprite number ${psp.sprite}`);
   }
   const sprdef = sprites[psp.sprite]!;
   const frameIndex = psp.frame & FF_FRAMEMASK;
   if (frameIndex >= sprdef.numFrames) {
-    throw new Error(`R_ProjectSprite: invalid sprite frame ${psp.sprite} : ${psp.frame}`);
+    throw new Error(
+      `R_ProjectSprite: invalid sprite frame ${psp.sprite} : ${psp.frame}`,
+    );
   }
   const sprframe = sprdef.frames[frameIndex]!;
 
@@ -173,7 +185,9 @@ export function computePSpriteVis(psp: PSprite, sprites: readonly SpriteDef[], m
     return null;
   }
 
-  const texturemid = (((BASEYCENTER << FRACBITS) + ((FRACUNIT / 2) | 0)) | 0) - ((psp.sy - metrics.topOffset[lump]!) | 0);
+  const texturemid =
+    (((BASEYCENTER << FRACBITS) + ((FRACUNIT / 2) | 0)) | 0) -
+    ((psp.sy - metrics.topOffset[lump]!) | 0);
   const vx1 = x1 < 0 ? 0 : x1;
   const vx2 = x2 >= viewwidth ? viewwidth - 1 : x2;
   const scale = (pspritescale << view.detailShift) | 0;
@@ -193,14 +207,24 @@ export function computePSpriteVis(psp: PSprite, sprites: readonly SpriteDef[], m
 
   let colormap: PSpriteColormap;
   if (light.invisibilityPower > 4 * 32 || (light.invisibilityPower & 8) !== 0) {
-    colormap = { kind: 'shadow' };
+    colormap = { kind: "shadow" };
   } else if (light.fixedColormap) {
-    colormap = { kind: 'fixed' };
+    colormap = { kind: "fixed" };
   } else if ((psp.frame & FF_FULLBRIGHT) !== 0) {
-    colormap = { kind: 'fullbright' };
+    colormap = { kind: "fullbright" };
   } else {
-    colormap = { kind: 'spritelights', index: MAXLIGHTSCALE - 1 };
+    colormap = { kind: "spritelights", index: MAXLIGHTSCALE - 1 };
   }
 
-  return freeze({ x1: vx1, x2: vx2, texturemid: texturemid | 0, scale, xiscale, startfrac, patch: lump, flip, colormap });
+  return freeze({
+    x1: vx1,
+    x2: vx2,
+    texturemid: texturemid | 0,
+    scale,
+    xiscale,
+    startfrac,
+    patch: lump,
+    flip,
+    colormap,
+  });
 }

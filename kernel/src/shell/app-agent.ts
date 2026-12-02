@@ -56,10 +56,25 @@ const wm: WM = {
   arrange: () => {},
   blocked: () => {},
   shutdown: () => {},
-  state: (): WMState => wmState ?? { wins: [], focus: null, nextId: 0, area: { w: width, h: height }, flash: null },
+  state: (): WMState =>
+    wmState ?? {
+      wins: [],
+      focus: null,
+      nextId: 0,
+      area: { w: width, h: height },
+      flash: null,
+    },
 };
 
-type Shown = { app: string; id: number; arg?: string; width: number; height: number; look: Look; accent: number };
+type Shown = {
+  app: string;
+  id: number;
+  arg?: string;
+  width: number;
+  height: number;
+  look: Look;
+  accent: number;
+};
 let update: ((v: Shown) => void) | null = null;
 let current: Shown | null = null;
 
@@ -80,8 +95,20 @@ function Root({ initial }: { initial: Shown }): ReactNode {
         { value: host },
         createElement(
           View,
-          { style: { width: v.width, height: v.height, backgroundColor: state.colors.base, ...rootTextStyle(v.look, state.colors) } },
-          createElement(Component, { id: v.id, arg: v.arg, width: v.width, height: v.height }),
+          {
+            style: {
+              width: v.width,
+              height: v.height,
+              backgroundColor: state.colors.base,
+              ...rootTextStyle(v.look, state.colors),
+            },
+          },
+          createElement(Component, {
+            id: v.id,
+            arg: v.arg,
+            width: v.width,
+            height: v.height,
+          }),
         ),
       ),
     ),
@@ -99,11 +126,28 @@ onmessage = (e: MessageEvent<ToApp>) => {
       const screen = newScreen(
         { pixels: m.pixels, width: m.width, height: m.height },
         {
-          present: (x0, y0, x1, y1) => send({ type: "frame", win: 0, x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
+          present: (x0, y0, x1, y1) =>
+            send({
+              type: "frame",
+              win: 0,
+              x0,
+              y0,
+              x1,
+              y1,
+              ids: root?.testIds() ?? {},
+            }),
           cursor: (cursor) => send({ type: "cursor", win: 0, cursor }),
         },
       );
-      current = { app: m.app, id: m.id, arg: m.arg, width: m.width, height: m.height, look: m.look, accent: m.accent };
+      current = {
+        app: m.app,
+        id: m.id,
+        arg: m.arg,
+        width: m.width,
+        height: m.height,
+        look: m.look,
+        accent: m.accent,
+      };
       root = render(createElement(Root, { initial: current }), { screen });
       break;
     }

@@ -38,7 +38,8 @@ export const useSystem = create<SystemState>()((set) => ({
   saverMinutes: 2,
   setSaver: (saver, saverMinutes) => set({ saver, saverMinutes }),
   saverPreview: { n: 0, kind: "none" },
-  previewSaver: (kind) => set((s) => ({ saverPreview: { n: s.saverPreview.n + 1, kind } })),
+  previewSaver: (kind) =>
+    set((s) => ({ saverPreview: { n: s.saverPreview.n + 1, kind } })),
   layouts: [{ id: "us", name: "English (US)", short: "US" }],
   setLayouts: (layouts) => set({ layouts }),
   keyboards: ["us"],

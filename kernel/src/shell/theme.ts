@@ -98,19 +98,57 @@ const MODERN: Palette = {
   pink: 0xff8fc8,
 };
 
-export const PALETTES: Record<Look, Palette> = { classic: CLASSIC, original: ORIGINAL, modern: MODERN };
+export const PALETTES: Record<Look, Palette> = {
+  classic: CLASSIC,
+  original: ORIGINAL,
+  modern: MODERN,
+};
 
 /**
  * The terminal's colors, which stay a dark console in every look (classic:
  * cmd's gray on black, for everything; modern: Windows Terminal's Campbell
  * scheme); the accent is the theme's.
  */
-export type TerminalColors = { background: number; text: number; subtext: number; red: number; green: number; sky: number; accent: number };
+export type TerminalColors = {
+  background: number;
+  text: number;
+  subtext: number;
+  red: number;
+  green: number;
+  sky: number;
+  accent: number;
+};
 
 function terminalColors(theme: Theme): TerminalColors {
-  if (theme.look === "classic") return { background: 0x000000, text: 0xc0c0c0, subtext: 0xc0c0c0, red: 0xc0c0c0, green: 0xc0c0c0, sky: 0xc0c0c0, accent: 0xc0c0c0 };
-  if (theme.look === "modern") return { background: 0x0c0c0c, text: 0xcccccc, subtext: 0x767676, red: 0xe74856, green: 0x16c60c, sky: 0x61d6d6, accent: theme.accent };
-  return { background: ORIGINAL.crust, text: ORIGINAL.text, subtext: ORIGINAL.subtext, red: ORIGINAL.red, green: ORIGINAL.green, sky: ORIGINAL.sky, accent: theme.accent };
+  if (theme.look === "classic")
+    return {
+      background: 0x000000,
+      text: 0xc0c0c0,
+      subtext: 0xc0c0c0,
+      red: 0xc0c0c0,
+      green: 0xc0c0c0,
+      sky: 0xc0c0c0,
+      accent: 0xc0c0c0,
+    };
+  if (theme.look === "modern")
+    return {
+      background: 0x0c0c0c,
+      text: 0xcccccc,
+      subtext: 0x767676,
+      red: 0xe74856,
+      green: 0x16c60c,
+      sky: 0x61d6d6,
+      accent: theme.accent,
+    };
+  return {
+    background: ORIGINAL.crust,
+    text: ORIGINAL.text,
+    subtext: ORIGINAL.subtext,
+    red: ORIGINAL.red,
+    green: ORIGINAL.green,
+    sky: ORIGINAL.sky,
+    accent: theme.accent,
+  };
 }
 
 /**
@@ -119,12 +157,21 @@ function terminalColors(theme: Theme): TerminalColors {
  * bits black), and maybe a picture over that (Paint's Set As Wallpaper,
  * Display Properties' Background), tiled or centered.
  */
-export type Wallpaper = { name: string; colors: [number, number]; image?: Surface; tile?: boolean; pattern?: { name: string; bits: number[] } };
+export type Wallpaper = {
+  name: string;
+  colors: [number, number];
+  image?: Surface;
+  tile?: boolean;
+  pattern?: { name: string; bits: number[] };
+};
 
 const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
   classic: {
     // Title bar colors.
-    accents: [0x000080, 0x800080, 0x008000, 0x804000, 0x800040, 0x008080, 0x800000, 0x404040],
+    accents: [
+      0x000080, 0x800080, 0x008000, 0x804000, 0x800040, 0x008080, 0x800000,
+      0x404040,
+    ],
     wallpapers: [
       { name: "Teal", colors: [0x008080, 0x008080] },
       { name: "Ocean", colors: [0x004a7f, 0x004a7f] },
@@ -134,7 +181,16 @@ const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
     ],
   },
   original: {
-    accents: [ORIGINAL.blue, ORIGINAL.mauve, ORIGINAL.green, ORIGINAL.peach, ORIGINAL.pink, ORIGINAL.teal, ORIGINAL.red, ORIGINAL.yellow],
+    accents: [
+      ORIGINAL.blue,
+      ORIGINAL.mauve,
+      ORIGINAL.green,
+      ORIGINAL.peach,
+      ORIGINAL.pink,
+      ORIGINAL.teal,
+      ORIGINAL.red,
+      ORIGINAL.yellow,
+    ],
     wallpapers: [
       { name: "Dusk", colors: [0x313270, 0x11111b] },
       { name: "Ocean", colors: [0x0f5c7a, 0x0b1622] },
@@ -145,7 +201,10 @@ const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
   },
   modern: {
     // Windows' accent colors, in the lighter shades dark mode shows them in.
-    accents: [0x60cdff, 0xc6a8ff, 0x6ccb5f, 0xffb46b, 0xff8fc8, 0x5ee6d0, 0xff99a4, 0xffd86b],
+    accents: [
+      0x60cdff, 0xc6a8ff, 0x6ccb5f, 0xffb46b, 0xff8fc8, 0x5ee6d0, 0xff99a4,
+      0xffd86b,
+    ],
     wallpapers: [
       { name: "Night", colors: [0x0b2350, 0x04060c] },
       { name: "Glow", colors: [0x3b2266, 0x0a0612] },
@@ -157,21 +216,39 @@ const LOOKS: Record<Look, { accents: number[]; wallpapers: Wallpaper[] }> = {
 };
 
 export const accentsFor = (look: Look): number[] => LOOKS[look].accents;
-export const wallpapersFor = (look: Look): Wallpaper[] => LOOKS[look].wallpapers;
+export const wallpapersFor = (look: Look): Wallpaper[] =>
+  LOOKS[look].wallpapers;
 
 export type Theme = { look: Look; accent: number; wallpaper: Wallpaper };
 
 /** A look's own theme: its first accent and wallpaper. */
 export function themeFor(look: Look): Theme {
-  return { look, accent: LOOKS[look].accents[0], wallpaper: LOOKS[look].wallpapers[0] };
+  return {
+    look,
+    accent: LOOKS[look].accents[0],
+    wallpaper: LOOKS[look].wallpapers[0],
+  };
 }
 export const DEFAULT_THEME: Theme = themeFor("classic");
 
-export type ThemeState = { theme: Theme; setTheme: (t: Theme) => void; colors: Palette; terminal: TerminalColors };
+export type ThemeState = {
+  theme: Theme;
+  setTheme: (t: Theme) => void;
+  colors: Palette;
+  terminal: TerminalColors;
+};
 
 /** What the theme context holds for `theme`. */
-export function themeState(theme: Theme, setTheme: (t: Theme) => void): ThemeState {
-  return { theme, setTheme, colors: PALETTES[theme.look], terminal: terminalColors(theme) };
+export function themeState(
+  theme: Theme,
+  setTheme: (t: Theme) => void,
+): ThemeState {
+  return {
+    theme,
+    setTheme,
+    colors: PALETTES[theme.look],
+    terminal: terminalColors(theme),
+  };
 }
 
 /**
@@ -180,28 +257,41 @@ export function themeState(theme: Theme, setTheme: (t: Theme) => void): ThemeSta
  * (MS Sans Serif in the classic look; Windows 11's body text, Segoe UI at
  * 14 pixels, in the modern one).
  */
-export function rootTextStyle(look: Look, colors: Palette): { color: number; fontFamily: "pixel" | "segoe" | "sans-serif"; fontSize?: number } {
+export function rootTextStyle(
+  look: Look,
+  colors: Palette,
+): {
+  color: number;
+  fontFamily: "pixel" | "segoe" | "sans-serif";
+  fontSize?: number;
+} {
   return {
     color: colors.text,
-    fontFamily: look === "classic" ? "pixel" : look === "modern" ? "segoe" : "sans-serif",
+    fontFamily:
+      look === "classic" ? "pixel" : look === "modern" ? "segoe" : "sans-serif",
     fontSize: look === "modern" ? 14 : undefined,
   };
 }
 
-export const ThemeContext = createContext<ThemeState>(themeState(DEFAULT_THEME, () => {}));
+export const ThemeContext = createContext<ThemeState>(
+  themeState(DEFAULT_THEME, () => {}),
+);
 export const useTheme = (): ThemeState => useContext(ThemeContext);
 /** The look's colors, by role. */
 export const useColors = (): Palette => useContext(ThemeContext).colors;
 /** The terminal's colors. */
-export const useTerminalColors = (): TerminalColors => useContext(ThemeContext).terminal;
+export const useTerminalColors = (): TerminalColors =>
+  useContext(ThemeContext).terminal;
 /** Whether the classic look is on. */
-export const useClassic = (): boolean => useContext(ThemeContext).theme.look === "classic";
+export const useClassic = (): boolean =>
+  useContext(ThemeContext).theme.look === "classic";
 /** The look that is on. */
 export const useLook = (): Look => useContext(ThemeContext).theme.look;
 
 /** `color` mixed towards `other` by t (0..1). */
 export function mix(color: number, other: number, t: number): number {
   const ch = (c: number, s: number) => (c >> s) & 0xff;
-  const m = (s: number) => Math.round(ch(color, s) * (1 - t) + ch(other, s) * t) << s;
+  const m = (s: number) =>
+    Math.round(ch(color, s) * (1 - t) + ch(other, s) * t) << s;
   return m(16) | m(8) | m(0);
 }

@@ -60,7 +60,8 @@ export function decodePng(bytes: Uint8Array): Surface {
     src = convertIndexedToRgb(png);
     channels = src.length / n;
     shift = 0;
-  } else if (png.depth < 8) src = unpackGray(png.data as Uint8Array, width, height, png.depth);
+  } else if (png.depth < 8)
+    src = unpackGray(png.data as Uint8Array, width, height, png.depth);
   for (let i = 0, j = 0; i < n; i++, j += channels) {
     let r: number, g: number, b: number;
     let a = 255;
@@ -88,7 +89,9 @@ export function decodeJpeg(bytes: Uint8Array): Surface {
   const img = jpeg.decode(bytes, { useTArray: true, formatAsRGBA: true });
   const { width, height, data } = img;
   const out = new Uint32Array(width * height);
-  for (let i = 0, j = 0; i < out.length; i++, j += 4) out[i] = (0xff000000 | (data[j] << 16) | (data[j + 1] << 8) | data[j + 2]) >>> 0;
+  for (let i = 0, j = 0; i < out.length; i++, j += 4)
+    out[i] =
+      (0xff000000 | (data[j] << 16) | (data[j + 1] << 8) | data[j + 2]) >>> 0;
   return { pixels: out, width, height };
 }
 
@@ -116,9 +119,18 @@ export function decodeWebp(bytes: Uint8Array): Surface {
 
 /** "RIFF", a size, then "WEBP". */
 const isWebp = (b: Uint8Array) =>
-  b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+  b.length >= 12 &&
+  b[0] === 0x52 &&
+  b[1] === 0x49 &&
+  b[2] === 0x46 &&
+  b[3] === 0x46 &&
+  b[8] === 0x57 &&
+  b[9] === 0x45 &&
+  b[10] === 0x42 &&
+  b[11] === 0x50;
 
-const isGif = (b: Uint8Array) => b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46;
+const isGif = (b: Uint8Array) =>
+  b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46;
 
 /**
  * A GIF (omggif), decoded a frame at a time as it's shown: frames composed
@@ -182,7 +194,11 @@ export class Gif {
     if (info.disposal === 2) {
       // Back to the background (transparent) inside the frame's rectangle.
       for (let y = info.y; y < Math.min(info.y + info.height, height); y++)
-        canvas.fill(0, (y * width + info.x) * 4, (y * width + Math.min(info.x + info.width, width)) * 4);
+        canvas.fill(
+          0,
+          (y * width + info.x) * 4,
+          (y * width + Math.min(info.x + info.width, width)) * 4,
+        );
     } else if (before !== null) canvas.set(before);
     return { pixels: out, width, height };
   }
@@ -194,18 +210,26 @@ export function decodeImage(bytes: Uint8Array): Surface {
   if (isWebp(bytes)) return decodeWebp(bytes);
   if (bytes[0] === 0x42 && bytes[1] === 0x4d) return decodeBmp(bytes);
   if (isSvg(bytes)) return decodeSvg(bytes);
-  return bytes[0] === 0xff && bytes[1] === 0xd8 ? decodeJpeg(bytes) : decodePng(bytes);
+  return bytes[0] === 0xff && bytes[1] === 0xd8
+    ? decodeJpeg(bytes)
+    : decodePng(bytes);
 }
 
 /** 1, 2 or 4-bit gray (rows padded to whole bytes) as one 0-255 byte a pixel. */
-function unpackGray(data: Uint8Array, width: number, height: number, depth: number): Uint8Array {
+function unpackGray(
+  data: Uint8Array,
+  width: number,
+  height: number,
+  depth: number,
+): Uint8Array {
   const out = new Uint8Array(width * height);
   const stride = Math.ceil((width * depth) / 8);
   const max = (1 << depth) - 1;
   for (let y = 0; y < height; y++)
     for (let x = 0; x < width; x++) {
       const bit = x * depth;
-      const v = (data[y * stride + (bit >> 3)] >> (8 - depth - (bit & 7))) & max;
+      const v =
+        (data[y * stride + (bit >> 3)] >> (8 - depth - (bit & 7))) & max;
       out[y * width + x] = ((v * 255) / max) | 0;
     }
   return out;

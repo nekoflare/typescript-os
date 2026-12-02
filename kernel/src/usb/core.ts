@@ -49,7 +49,16 @@ import {
 } from "./descriptors";
 import type { Configuration, DeviceDescriptor, Interface } from "./descriptors";
 import { UsbError } from "./hcd";
-import type { EndpointInfo, HcDevice, HostController, HubInfo, PortState, TransferOptions, UsbRoute, UsbSpeed } from "./hcd";
+import type {
+  EndpointInfo,
+  HcDevice,
+  HostController,
+  HubInfo,
+  PortState,
+  TransferOptions,
+  UsbRoute,
+  UsbSpeed,
+} from "./hcd";
 
 // bmRequestType: direction, type, recipient.
 export const DIR_IN = 0x80;
@@ -122,14 +131,17 @@ export class Hub {
 
   /** "1-5" for root port 5, "1-5.2" for port 2 of the hub on 1-5. */
   portName(port: number): string {
-    return this.device === null ? `${this.host.number}-${port}` : `${this.device.name}.${port}`;
+    return this.device === null
+      ? `${this.host.number}-${port}`
+      : `${this.device.name}.${port}`;
   }
 
   /** How a device of `speed` on `port` is reached. */
   route(port: number, speed: UsbSpeed): UsbRoute {
     const d = this.device;
     if (d === null) return { rootPort: port, hubPorts: [], tt: null };
-    if (d.route.hubPorts.length >= MAX_HUB_DEPTH) throw new Error(`hubs nest at most ${MAX_HUB_DEPTH} deep`);
+    if (d.route.hubPorts.length >= MAX_HUB_DEPTH)
+      throw new Error(`hubs nest at most ${MAX_HUB_DEPTH} deep`);
     // Low and full speed devices below a high speed hub go through its transaction translator.
     let tt: UsbRoute["tt"] = null;
     if (speed === "low" || speed === "full") {
@@ -144,7 +156,11 @@ export class Hub {
         h = h.device.hub;
       }
     }
-    return { rootPort: d.route.rootPort, hubPorts: [...d.route.hubPorts, port], tt };
+    return {
+      rootPort: d.route.rootPort,
+      hubPorts: [...d.route.hubPorts, port],
+      tt,
+    };
   }
 }
 
@@ -243,7 +259,9 @@ export class UsbDevice {
   /** The vendor and product IDs, "0627:0001". */
   get ids(): string {
     const d = this.descriptor;
-    return d === null ? "????:????" : `${hex(d.vendor, 4).slice(2)}:${hex(d.product, 4).slice(2)}`;
+    return d === null
+      ? "????:????"
+      : `${hex(d.vendor, 4).slice(2)}:${hex(d.product, 4).slice(2)}`;
   }
 
   /** What to call it: its product string, else its IDs. */
@@ -263,29 +281,75 @@ export class UsbDevice {
   }
 
   /** A control transfer from the device: what came back (up to `length` bytes). */
-  async controlIn(requestType: number, request: number, value: number, index: number, length: number, ms?: number): Promise<Uint8Array> {
+  async controlIn(
+    requestType: number,
+    request: number,
+    value: number,
+    index: number,
+    length: number,
+    ms?: number,
+  ): Promise<Uint8Array> {
     await this.ready();
-    return this.hc.control({ requestType: requestType | DIR_IN, request, value, index, length }, undefined, ms);
+    return this.hc.control(
+      { requestType: requestType | DIR_IN, request, value, index, length },
+      undefined,
+      ms,
+    );
   }
 
   /** A control transfer to the device, with `data` if there's any. */
-  async controlOut(requestType: number, request: number, value: number, index: number, data?: Uint8Array, ms?: number): Promise<void> {
+  async controlOut(
+    requestType: number,
+    request: number,
+    value: number,
+    index: number,
+    data?: Uint8Array,
+    ms?: number,
+  ): Promise<void> {
     await this.ready();
-    await this.hc.control({ requestType: requestType & ~DIR_IN, request, value, index, length: data === undefined ? 0 : data.length }, data, ms);
+    await this.hc.control(
+      {
+        requestType: requestType & ~DIR_IN,
+        request,
+        value,
+        index,
+        length: data === undefined ? 0 : data.length,
+      },
+      data,
+      ms,
+    );
   }
 
   /** GET_DESCRIPTOR: descriptor `type` number `index`, up to `length` bytes; wIndex is a string's language, or an interface for class descriptors. */
-  getDescriptor(type: number, index: number, length: number, wIndex = 0, recipient = RECIPIENT_DEVICE): Promise<Uint8Array> {
-    return this.controlIn(TYPE_STANDARD | recipient, REQ_GET_DESCRIPTOR, (type << 8) | index, wIndex, length);
+  getDescriptor(
+    type: number,
+    index: number,
+    length: number,
+    wIndex = 0,
+    recipient = RECIPIENT_DEVICE,
+  ): Promise<Uint8Array> {
+    return this.controlIn(
+      TYPE_STANDARD | recipient,
+      REQ_GET_DESCRIPTOR,
+      (type << 8) | index,
+      wIndex,
+      length,
+    );
   }
 
   /** String descriptor `index` in its language ("" for 0, or if it fails: strings are optional). */
   async string(index: number): Promise<string> {
     if (index === 0 || this.language === 0) return "";
     try {
-      return parseString(await this.getDescriptor(DESC_STRING, index, 255, this.language)).trim();
+      return parseString(
+        await this.getDescriptor(DESC_STRING, index, 255, this.language),
+      ).trim();
     } catch (e) {
-      if (e instanceof UsbError && (e.status === "stall" || e.status === "timeout")) return "";
+      if (
+        e instanceof UsbError &&
+        (e.status === "stall" || e.status === "timeout")
+      )
+        return "";
       throw e;
     }
   }
@@ -300,9 +364,22 @@ export class UsbDevice {
     await this.ready();
     this.alternates.clear();
     this.configuration = null;
-    if (config !== null) for (const i of config.interfaces) if (!this.alternates.has(i.number)) this.alternates.set(i.number, 0);
-    await this.hc.configure(config === null ? [] : config.interfaces.filter((i) => i.alternate === 0).flatMap((i) => i.endpoints));
-    await this.controlOut(TYPE_STANDARD | RECIPIENT_DEVICE, REQ_SET_CONFIGURATION, config === null ? 0 : config.value, 0);
+    if (config !== null)
+      for (const i of config.interfaces)
+        if (!this.alternates.has(i.number)) this.alternates.set(i.number, 0);
+    await this.hc.configure(
+      config === null
+        ? []
+        : config.interfaces
+            .filter((i) => i.alternate === 0)
+            .flatMap((i) => i.endpoints),
+    );
+    await this.controlOut(
+      TYPE_STANDARD | RECIPIENT_DEVICE,
+      REQ_SET_CONFIGURATION,
+      config === null ? 0 : config.value,
+      0,
+    );
     this.configuration = config;
   }
 
@@ -315,13 +392,27 @@ export class UsbDevice {
   async setInterface(number: number, alternate: number): Promise<Interface> {
     await this.ready();
     const cfg = this.configuration;
-    const iface = cfg === null ? undefined : cfg.interfaces.find((i) => i.number === number && i.alternate === alternate);
-    if (iface === undefined) throw new UsbError("error", `${this.name} has no interface ${number} alternate setting ${alternate}`);
+    const iface =
+      cfg === null
+        ? undefined
+        : cfg.interfaces.find(
+            (i) => i.number === number && i.alternate === alternate,
+          );
+    if (iface === undefined)
+      throw new UsbError(
+        "error",
+        `${this.name} has no interface ${number} alternate setting ${alternate}`,
+      );
     const was = this.alternates.get(number) ?? 0;
     this.alternates.set(number, alternate);
     try {
       await this.hc.configure(this.endpoints());
-      await this.controlOut(TYPE_STANDARD | RECIPIENT_INTERFACE, REQ_SET_INTERFACE, alternate, number);
+      await this.controlOut(
+        TYPE_STANDARD | RECIPIENT_INTERFACE,
+        REQ_SET_INTERFACE,
+        alternate,
+        number,
+      );
     } catch (e) {
       // (A device with one setting may stall the request for it: that's it in it.)
       if (!(e instanceof UsbError && e.status === "stall" && alternate === 0)) {
@@ -331,7 +422,8 @@ export class UsbDevice {
       }
     }
     const node = this.interfaceNode(number);
-    if (node !== null && node.usb !== null) node.usb = { device: this, interface: iface };
+    if (node !== null && node.usb !== null)
+      node.usb = { device: this, interface: iface };
     return iface;
   }
 
@@ -339,7 +431,11 @@ export class UsbDevice {
   interfaceNode(number: number): Device | null {
     const cfg = this.configuration;
     if (this.node === null || cfg === null) return null;
-    return this.node.children.find((c) => c.name === `${this.name}:${cfg.value}.${number}`) ?? null;
+    return (
+      this.node.children.find(
+        (c) => c.name === `${this.name}:${cfg.value}.${number}`,
+      ) ?? null
+    );
   }
 
   /**
@@ -348,17 +444,27 @@ export class UsbDevice {
    * interfaces' nodes come (their drivers bound).
    */
   async chooseConfiguration(value: number): Promise<void> {
-    const config = value === 0 ? null : (this.configurations.find((c) => c.value === value) ?? null);
-    if (value !== 0 && config === null) throw new UsbError("error", `${this.name} has no configuration ${value}`);
+    const config =
+      value === 0
+        ? null
+        : (this.configurations.find((c) => c.value === value) ?? null);
+    if (value !== 0 && config === null)
+      throw new UsbError("error", `${this.name} has no configuration ${value}`);
     const node = this.node;
-    if (node !== null) for (const c of [...node.children]) if (c.usb !== null && c.usb.interface !== null) removeDevice(c);
+    if (node !== null)
+      for (const c of [...node.children])
+        if (c.usb !== null && c.usb.interface !== null) removeDevice(c);
     await this.setConfiguration(config);
     this.unconfigured = config === null ? "unconfigured" : "";
     if (node !== null) for (const c of interfaceNodes(this)) addDevice(node, c);
   }
 
   /** A bulk or interrupt transfer: IN reads up to `data` bytes, OUT writes `data`. */
-  async transfer(endpoint: number, data: number | Uint8Array, options?: TransferOptions): Promise<Uint8Array> {
+  async transfer(
+    endpoint: number,
+    data: number | Uint8Array,
+    options?: TransferOptions,
+  ): Promise<Uint8Array> {
     await this.ready();
     return this.hc.transfer(endpoint, data, options);
   }
@@ -385,14 +491,23 @@ export class UsbDevice {
    *
    *   for await (const report of usb.interruptIn(0x81, 8)) handle(report);
    */
-  async *interruptIn(endpoint: number, length: number): AsyncGenerator<Uint8Array, void, undefined> {
+  async *interruptIn(
+    endpoint: number,
+    length: number,
+  ): AsyncGenerator<Uint8Array, void, undefined> {
     let errors = 0;
     for (;;) {
       let data: Uint8Array;
       try {
         data = await this.transfer(endpoint, length);
       } catch (e) {
-        if (!(e instanceof UsbError) || e.status === "gone" || e.status === "cancelled" || this.gone) return;
+        if (
+          !(e instanceof UsbError) ||
+          e.status === "gone" ||
+          e.status === "cancelled" ||
+          this.gone
+        )
+          return;
         if (++errors > 10) throw e;
         if (e.status === "stall") await this.clearHalt(endpoint);
         else {
@@ -417,7 +532,12 @@ export class UsbDevice {
   async clearHalt(endpoint: number): Promise<void> {
     await this.ready();
     await this.hc.resetEndpoint(endpoint);
-    await this.controlOut(TYPE_STANDARD | RECIPIENT_ENDPOINT, REQ_CLEAR_FEATURE, FEATURE_ENDPOINT_HALT, endpoint);
+    await this.controlOut(
+      TYPE_STANDARD | RECIPIENT_ENDPOINT,
+      REQ_CLEAR_FEATURE,
+      FEATURE_ENDPOINT_HALT,
+      endpoint,
+    );
   }
 
   /**
@@ -433,26 +553,69 @@ export class UsbDevice {
       print(`usb ${this.name}: resetting it`);
       try {
         const speed = await this.hub.ports.resetPort(this.port);
-        if (speed !== this.speed) throw new Error(speed === null ? "the port didn't come up" : `it came back at ${speed} speed`);
+        if (speed !== this.speed)
+          throw new Error(
+            speed === null
+              ? "the port didn't come up"
+              : `it came back at ${speed} speed`,
+          );
         await sleep(RESET_RECOVERY);
         this.suspended = false;
         await this.hc.resetDevice();
         this.address = await this.hc.setAddress();
         await sleep(2);
-        const d = parseDevice(await this.hc.control({ requestType: DIR_IN, request: REQ_GET_DESCRIPTOR, value: DESC_DEVICE << 8, index: 0, length: 18 }));
+        const d = parseDevice(
+          await this.hc.control({
+            requestType: DIR_IN,
+            request: REQ_GET_DESCRIPTOR,
+            value: DESC_DEVICE << 8,
+            index: 0,
+            length: 18,
+          }),
+        );
         const was = this.descriptor;
-        if (was === null || d.vendor !== was.vendor || d.product !== was.product || d.release !== was.release || d.configurations !== was.configurations) throw new Error("it's another device now");
-        if (this.serial !== "" && (await this.string(this.descriptor?.serialIndex ?? 0)) !== this.serial) throw new Error("its serial number changed");
+        if (
+          was === null ||
+          d.vendor !== was.vendor ||
+          d.product !== was.product ||
+          d.release !== was.release ||
+          d.configurations !== was.configurations
+        )
+          throw new Error("it's another device now");
+        if (
+          this.serial !== "" &&
+          (await this.string(this.descriptor?.serialIndex ?? 0)) !== this.serial
+        )
+          throw new Error("its serial number changed");
         const cfg = this.configuration;
         if (cfg === null) return;
         await this.hc.configure(this.endpoints());
-        await this.hc.control({ requestType: 0, request: REQ_SET_CONFIGURATION, value: cfg.value, index: 0, length: 0 });
-        for (const [n, alt] of this.alternates) if (alt !== 0) await this.hc.control({ requestType: RECIPIENT_INTERFACE, request: REQ_SET_INTERFACE, value: alt, index: n, length: 0 });
+        await this.hc.control({
+          requestType: 0,
+          request: REQ_SET_CONFIGURATION,
+          value: cfg.value,
+          index: 0,
+          length: 0,
+        });
+        for (const [n, alt] of this.alternates)
+          if (alt !== 0)
+            await this.hc.control({
+              requestType: RECIPIENT_INTERFACE,
+              request: REQ_SET_INTERFACE,
+              value: alt,
+              index: n,
+              length: 0,
+            });
       } catch (e) {
-        print(`usb ${this.name}: after its reset: ${e instanceof Error ? e.message : String(e)}; enumerating it again`);
+        print(
+          `usb ${this.name}: after its reset: ${e instanceof Error ? e.message : String(e)}; enumerating it again`,
+        );
         await detach(this.hub, this.port);
         void queuePort(this.hub, this.port);
-        throw new UsbError("gone", `${this.name} was taken away after its reset`);
+        throw new UsbError(
+          "gone",
+          `${this.name} was taken away after its reset`,
+        );
       }
     });
   }
@@ -464,7 +627,15 @@ export class UsbDevice {
       // (Woken by what it does itself, if it can: a keyboard's key.)
       const cfg = this.configuration;
       if (cfg !== null && (cfg.attributes & 0x20) !== 0) {
-        await this.hc.control({ requestType: 0, request: REQ_SET_FEATURE, value: FEATURE_DEVICE_REMOTE_WAKEUP, index: 0, length: 0 }).catch(() => {});
+        await this.hc
+          .control({
+            requestType: 0,
+            request: REQ_SET_FEATURE,
+            value: FEATURE_DEVICE_REMOTE_WAKEUP,
+            index: 0,
+            length: 0,
+          })
+          .catch(() => {});
       }
       await this.hub.ports.suspendPort(this.port);
       this.suspended = true;
@@ -511,17 +682,27 @@ export class UsbDevice {
     await sleep(2); // SET_ADDRESS recovery
     // Eight bytes are always safe whatever the packet size: they say it.
     const head = await this.getDescriptor(DESC_DEVICE, 0, 8);
-    if (head.length < 8) throw new Error(`the device descriptor's first 8 bytes came as ${head.length}`);
+    if (head.length < 8)
+      throw new Error(
+        `the device descriptor's first 8 bytes came as ${head.length}`,
+      );
     const mps = this.superSpeed ? 1 << head[7] : head[7];
     if (mps !== maxPacket0) await this.hc.setMaxPacket0(mps);
     const d = parseDevice(await this.getDescriptor(DESC_DEVICE, 0, 18));
     this.descriptor = d;
     // Language IDs, then the strings in US English or the first language there is.
     try {
-      const langs = parseLanguages(await this.getDescriptor(DESC_STRING, 0, 255));
-      this.language = langs.indexOf(LANG_EN_US) >= 0 ? LANG_EN_US : (langs[0] ?? 0);
+      const langs = parseLanguages(
+        await this.getDescriptor(DESC_STRING, 0, 255),
+      );
+      this.language =
+        langs.indexOf(LANG_EN_US) >= 0 ? LANG_EN_US : (langs[0] ?? 0);
     } catch (e) {
-      if (!(e instanceof UsbError && (e.status === "stall" || e.status === "timeout"))) throw e;
+      if (!(
+        e instanceof UsbError &&
+        (e.status === "stall" || e.status === "timeout")
+      ))
+        throw e;
     }
     this.manufacturer = await this.string(d.manufacturerIndex);
     this.product = await this.string(d.productIndex);
@@ -529,7 +710,12 @@ export class UsbDevice {
     for (let i = 0; i < d.configurations; i++) {
       const first = await this.getDescriptor(DESC_CONFIGURATION, i, 9);
       const total = first[2] | (first[3] << 8);
-      this.configurations.push(parseConfiguration(await this.getDescriptor(DESC_CONFIGURATION, i, total), this.superSpeed));
+      this.configurations.push(
+        parseConfiguration(
+          await this.getDescriptor(DESC_CONFIGURATION, i, total),
+          this.superSpeed,
+        ),
+      );
     }
     const chosen = chooseConfiguration(this);
     if (typeof chosen === "string") this.unconfigured = chosen;
@@ -546,7 +732,9 @@ export class UsbDevice {
   interfaces(): Interface[] {
     const cfg = this.configuration;
     if (cfg === null) return [];
-    return cfg.interfaces.filter((i) => i.alternate === (this.alternates.get(i.number) ?? 0));
+    return cfg.interfaces.filter(
+      (i) => i.alternate === (this.alternates.get(i.number) ?? 0),
+    );
   }
 }
 
@@ -558,12 +746,16 @@ export class UsbDevice {
 function chooseConfiguration(d: UsbDevice): Configuration | string | null {
   if (d.configurations.length === 0) return null;
   const power = d.hub.ports.portPower(d.port);
-  const fits = d.configurations.filter((c) => (c.attributes & 0x40) !== 0 || c.maxPowerMa <= power);
+  const fits = d.configurations.filter(
+    (c) => (c.attributes & 0x40) !== 0 || c.maxPowerMa <= power,
+  );
   if (fits.length === 0) {
     const least = Math.min(...d.configurations.map((c) => c.maxPowerMa));
     return `it needs ${least} mA, and its port has ${power} mA`;
   }
-  return fits.find((c) => c.interfaces.some((i) => i.class !== 0xff)) ?? fits[0];
+  return (
+    fits.find((c) => c.interfaces.some((i) => i.class !== 0xff)) ?? fits[0]
+  );
 }
 
 // ---------------------------------------------------------------- hosts and ports
@@ -580,14 +772,22 @@ const RESET_RECOVERY = 10;
 const ATTEMPTS = 3;
 
 function packet0(speed: UsbSpeed): number {
-  return speed === "super" || speed === "super+" ? 512 : speed === "high" ? 64 : 8;
+  return speed === "super" || speed === "super+"
+    ? 512
+    : speed === "high"
+      ? 64
+      : 8;
 }
 
 /** The nodes of a device's interfaces, for the configuration it's in. */
 function interfaceNodes(d: UsbDevice): Device[] {
   const cfg = d.configuration;
   return d.interfaces().map((i) => {
-    const child = new Device("usb", `${d.name}:${cfg === null ? 0 : cfg.value}.${i.number}`, className(i.class, i.subclass, i.protocol));
+    const child = new Device(
+      "usb",
+      `${d.name}:${cfg === null ? 0 : cfg.value}.${i.number}`,
+      className(i.class, i.subclass, i.protocol),
+    );
     child.usb = { device: d, interface: i };
     return child;
   });
@@ -606,7 +806,12 @@ function attach(d: UsbDevice): void {
 
 /** Whether a driver has any of a device's interfaces. */
 function bound(d: UsbDevice): boolean {
-  return d.node !== null && d.node.children.some((c) => c.usb !== null && c.usb.interface !== null && c.driver !== null);
+  return (
+    d.node !== null &&
+    d.node.children.some(
+      (c) => c.usb !== null && c.usb.interface !== null && c.driver !== null,
+    )
+  );
 }
 
 /** Suspends `d` once it's been idle for IDLE_MS with no driver. */
@@ -615,7 +820,13 @@ function watchIdle(d: UsbDevice): void {
     await sleep(IDLE_MS);
     while (!d.gone && !d.suspended && !bound(d) && d.downstream === null) {
       if (d.idleFor(IDLE_MS)) {
-        await d.suspend().catch((e: unknown) => print(`usb ${d.name}: suspending it: ${e instanceof Error ? e.message : String(e)}`));
+        await d
+          .suspend()
+          .catch((e: unknown) =>
+            print(
+              `usb ${d.name}: suspending it: ${e instanceof Error ? e.message : String(e)}`,
+            ),
+          );
         return;
       }
       await sleep(IDLE_MS);
@@ -655,7 +866,8 @@ async function debounce(hub: Hub, port: number): Promise<boolean> {
     if (st.changed || st.connected !== last) {
       last = st.connected;
       stable = 0;
-    } else if ((stable += DEBOUNCE_STEP) >= DEBOUNCE_STABLE) return st.connected;
+    } else if ((stable += DEBOUNCE_STEP) >= DEBOUNCE_STABLE)
+      return st.connected;
     await sleep(DEBOUNCE_STEP);
   }
   print(`usb ${hub.portName(port)}: its connection kept bouncing`);
@@ -663,7 +875,10 @@ async function debounce(hub: Hub, port: number): Promise<boolean> {
 }
 
 /** One go at enumerating what's on `port`: the device, or a throw. */
-async function enumerateOnce(hub: Hub, port: number): Promise<UsbDevice | null> {
+async function enumerateOnce(
+  hub: Hub,
+  port: number,
+): Promise<UsbDevice | null> {
   const speed = await hub.ports.resetPort(port);
   if (speed === null) {
     if (!(await hub.ports.portState(port)).connected) return null;
@@ -672,7 +887,13 @@ async function enumerateOnce(hub: Hub, port: number): Promise<UsbDevice | null> 
   await sleep(RESET_RECOVERY);
   const mps0 = packet0(speed);
   const route = hub.route(port, speed);
-  const d = new UsbDevice(hub, port, route, speed, await hub.host.hc.newDevice(route, speed, mps0));
+  const d = new UsbDevice(
+    hub,
+    port,
+    route,
+    speed,
+    await hub.host.hc.newDevice(route, speed, mps0),
+  );
   try {
     await d.enumerate(mps0);
   } catch (e) {
@@ -694,7 +915,9 @@ async function connect(hub: Hub, port: number): Promise<void> {
       if (d === null) return;
       hub.children[port] = d;
       const n = d.interfaces().length;
-      print(`usb ${d.name}: ${d.describe()}, ${n} interface${n === 1 ? "" : "s"}${d.unconfigured ? ` (not configured: ${d.unconfigured})` : ""}`);
+      print(
+        `usb ${d.name}: ${d.describe()}, ${n} interface${n === 1 ? "" : "s"}${d.unconfigured ? ` (not configured: ${d.unconfigured})` : ""}`,
+      );
       attach(d);
       return;
     } catch (e) {
@@ -721,17 +944,28 @@ async function checkPort(hub: Hub, port: number): Promise<void> {
   const st = await hub.ports.portState(port);
   const d = hub.children[port];
   // A disconnect disables the port: a device whose port isn't enabled is gone (or was replaced).
-  if ((d !== null && !(st.connected && st.enabled)) || (hub.failed[port] !== null && (!st.connected || st.changed))) {
+  if (
+    (d !== null && !(st.connected && st.enabled)) ||
+    (hub.failed[port] !== null && (!st.connected || st.changed))
+  ) {
     await detach(hub, port);
-    if (hub.failed[port] === null) await hub.ports.indicate?.(port, "auto").catch(() => {});
+    if (hub.failed[port] === null)
+      await hub.ports.indicate?.(port, "auto").catch(() => {});
   }
-  if (d !== null && !d.gone && d.suspended && !st.suspended && st.enabled) d.woke();
+  if (d !== null && !d.gone && d.suspended && !st.suspended && st.enabled)
+    d.woke();
   if (st.overCurrent) return; // (it has no power: its hub gives it back once that's over)
-  if (st.connected && hub.children[port] === null && hub.failed[port] === null) {
+  if (
+    st.connected &&
+    hub.children[port] === null &&
+    hub.failed[port] === null
+  ) {
     try {
       await connect(hub, port);
     } catch (e) {
-      print(`usb ${hub.portName(port)}: enumeration failed: ${e instanceof Error ? e.message : String(e)}`);
+      print(
+        `usb ${hub.portName(port)}: enumeration failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
   }
 }
@@ -753,7 +987,8 @@ function exclusive<T>(host: UsbHost, task: () => Promise<T>): Promise<T> {
   return run;
 }
 
-const queuePort = (hub: Hub, port: number): Promise<void> => enqueue(hub.host, () => checkPort(hub, port));
+const queuePort = (hub: Hub, port: number): Promise<void> =>
+  enqueue(hub.host, () => checkPort(hub, port));
 
 /** Every port of `hub` checked, in order: settles when they all are. */
 function scan(hub: Hub): Promise<void> {
@@ -856,7 +1091,10 @@ const LSUSB_MS = 500;
 
 /** lsusb's lines: one a device, or (verbose) its descriptors too; agent 0 asks the agents controllers' drivers run in. */
 export function lsusb(verbose: boolean): string[] {
-  if (!isDriverAgent()) return (askDriverAgents("usb.lsusb", [verbose], LSUSB_MS) as string[][]).flat();
+  if (!isDriverAgent())
+    return (
+      askDriverAgents("usb.lsusb", [verbose], LSUSB_MS) as string[][]
+    ).flat();
   return localLsusb(verbose);
 }
 
@@ -868,21 +1106,46 @@ function localLsusb(verbose: boolean): string[] {
     out.push(`Bus ${pad3(h.number)}: ${h.hc.name}, ${h.hc.ports} ports`);
     for (const d of usbDevices()) {
       if (d.host !== h) continue;
-      out.push(`Bus ${pad3(h.number)} Device ${pad3(d.address)}: ID ${d.ids} ${d.manufacturer} ${d.title}${d.suspended ? " (suspended)" : ""}`.replace(/  +/g, " "));
+      out.push(
+        `Bus ${pad3(h.number)} Device ${pad3(d.address)}: ID ${d.ids} ${d.manufacturer} ${d.title}${d.suspended ? " (suspended)" : ""}`.replace(
+          /  +/g,
+          " ",
+        ),
+      );
       const dd = d.descriptor;
       if (!verbose || dd === null) continue;
-      const where = d.hub.device === null ? `root port ${d.port}` : `port ${d.port} of hub ${d.hub.device.name}`;
-      out.push(`  ${where} (${d.hub.ports.portProtocol(d.port)}), ${SPEED_NAMES[d.speed]}`);
-      if (d.downstream !== null) out.push(`  hub: ${d.downstream.ports.ports} ports${d.multiTT ? ", a transaction translator each" : ""}`);
-      out.push(`  USB ${bcd(dd.usb)}, device ${bcd(dd.release)}, ${dd.class === 0 ? "classes per interface" : `class ${className(dd.class, dd.subclass, dd.protocol)}`}`);
+      const where =
+        d.hub.device === null
+          ? `root port ${d.port}`
+          : `port ${d.port} of hub ${d.hub.device.name}`;
+      out.push(
+        `  ${where} (${d.hub.ports.portProtocol(d.port)}), ${SPEED_NAMES[d.speed]}`,
+      );
+      if (d.downstream !== null)
+        out.push(
+          `  hub: ${d.downstream.ports.ports} ports${d.multiTT ? ", a transaction translator each" : ""}`,
+        );
+      out.push(
+        `  USB ${bcd(dd.usb)}, device ${bcd(dd.release)}, ${dd.class === 0 ? "classes per interface" : `class ${className(dd.class, dd.subclass, dd.protocol)}`}`,
+      );
       if (d.serial) out.push(`  serial ${d.serial}`);
       if (d.unconfigured) out.push(`  not configured: ${d.unconfigured}`);
       for (const c of d.configurations) {
-        const self = (c.attributes & 0x40) !== 0 ? "self-powered" : `${c.maxPowerMa} mA`;
-        out.push(`  configuration ${c.value}${c === d.configuration ? " (current)" : ""}: ${self}${(c.attributes & 0x20) !== 0 ? ", remote wakeup" : ""}`);
+        const self =
+          (c.attributes & 0x40) !== 0 ? "self-powered" : `${c.maxPowerMa} mA`;
+        out.push(
+          `  configuration ${c.value}${c === d.configuration ? " (current)" : ""}: ${self}${(c.attributes & 0x20) !== 0 ? ", remote wakeup" : ""}`,
+        );
         for (const i of c.interfaces) {
-          const current = c === d.configuration && i.alternate !== 0 && d.alternates.get(i.number) === i.alternate ? " (current)" : "";
-          out.push(`    interface ${i.number}${i.alternate ? ` alt ${i.alternate}${current}` : ""}: ${className(i.class, i.subclass, i.protocol)}${i.extra.length ? `, ${i.extra.length} class descriptor${i.extra.length === 1 ? "" : "s"}` : ""}`);
+          const current =
+            c === d.configuration &&
+            i.alternate !== 0 &&
+            d.alternates.get(i.number) === i.alternate
+              ? " (current)"
+              : "";
+          out.push(
+            `    interface ${i.number}${i.alternate ? ` alt ${i.alternate}${current}` : ""}: ${className(i.class, i.subclass, i.protocol)}${i.extra.length ? `, ${i.extra.length} class descriptor${i.extra.length === 1 ? "" : "s"}` : ""}`,
+          );
           for (const e of i.endpoints) out.push(`      ${describeEndpoint(e)}`);
         }
       }

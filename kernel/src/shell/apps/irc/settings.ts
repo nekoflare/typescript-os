@@ -7,10 +7,21 @@ import { print } from "jsos:intrinsics";
 import { FsError, join } from "@/fs/client";
 import { currentUser, sessionFiles } from "@/session";
 
-export type Server = { desc: string; host: string; ports: string; group: string };
+export type Server = {
+  desc: string;
+  host: string;
+  ports: string;
+  group: string;
+};
 
 export type PopupKind = "status" | "channel" | "query" | "nicklist" | "menubar";
-export const POPUP_KINDS: PopupKind[] = ["status", "channel", "query", "nicklist", "menubar"];
+export const POPUP_KINDS: PopupKind[] = [
+  "status",
+  "channel",
+  "query",
+  "nicklist",
+  "menubar",
+];
 
 export type Settings = {
   name: string;
@@ -66,18 +77,78 @@ export type Settings = {
 };
 
 const SERVERS: Server[] = [
-  { desc: "Libera.Chat: Random server", host: "irc.libera.chat", ports: "6665-6667", group: "Libera.Chat" },
-  { desc: "OFTC: Random server", host: "irc.oftc.net", ports: "6667", group: "OFTC" },
-  { desc: "EFnet: Random US EFnet server", host: "irc.efnet.org", ports: "6665-6669", group: "EFnet" },
-  { desc: "EFnet: US, NY, Mount Kisco", host: "irc.mzima.net", ports: "6667", group: "EFnet" },
-  { desc: "IRCnet: Random server", host: "open.ircnet.net", ports: "6667", group: "IRCnet" },
-  { desc: "Undernet: Random US server", host: "us.undernet.org", ports: "6660-6669", group: "Undernet" },
-  { desc: "Undernet: Random EU server", host: "eu.undernet.org", ports: "6660-6669", group: "Undernet" },
-  { desc: "DALnet: Random server", host: "irc.dal.net", ports: "6660-6669", group: "DALnet" },
-  { desc: "QuakeNet: Random server", host: "irc.quakenet.org", ports: "6667", group: "QuakeNet" },
-  { desc: "Rizon: Random server", host: "irc.rizon.net", ports: "6660-6669", group: "Rizon" },
-  { desc: "GeekShed: Random server", host: "irc.geekshed.net", ports: "6667", group: "GeekShed" },
-  { desc: "Random Local Server", host: "10.0.2.2", ports: "6667", group: "Local" },
+  {
+    desc: "Libera.Chat: Random server",
+    host: "irc.libera.chat",
+    ports: "6665-6667",
+    group: "Libera.Chat",
+  },
+  {
+    desc: "OFTC: Random server",
+    host: "irc.oftc.net",
+    ports: "6667",
+    group: "OFTC",
+  },
+  {
+    desc: "EFnet: Random US EFnet server",
+    host: "irc.efnet.org",
+    ports: "6665-6669",
+    group: "EFnet",
+  },
+  {
+    desc: "EFnet: US, NY, Mount Kisco",
+    host: "irc.mzima.net",
+    ports: "6667",
+    group: "EFnet",
+  },
+  {
+    desc: "IRCnet: Random server",
+    host: "open.ircnet.net",
+    ports: "6667",
+    group: "IRCnet",
+  },
+  {
+    desc: "Undernet: Random US server",
+    host: "us.undernet.org",
+    ports: "6660-6669",
+    group: "Undernet",
+  },
+  {
+    desc: "Undernet: Random EU server",
+    host: "eu.undernet.org",
+    ports: "6660-6669",
+    group: "Undernet",
+  },
+  {
+    desc: "DALnet: Random server",
+    host: "irc.dal.net",
+    ports: "6660-6669",
+    group: "DALnet",
+  },
+  {
+    desc: "QuakeNet: Random server",
+    host: "irc.quakenet.org",
+    ports: "6667",
+    group: "QuakeNet",
+  },
+  {
+    desc: "Rizon: Random server",
+    host: "irc.rizon.net",
+    ports: "6660-6669",
+    group: "Rizon",
+  },
+  {
+    desc: "GeekShed: Random server",
+    host: "irc.geekshed.net",
+    ports: "6667",
+    group: "GeekShed",
+  },
+  {
+    desc: "Random Local Server",
+    host: "10.0.2.2",
+    ports: "6667",
+    group: "Local",
+  },
 ];
 
 const ALIASES = [
@@ -101,14 +172,14 @@ const POPUPS: Record<PopupKind, string[]> = {
     "Motd:/motd",
     "Time:/time",
     "-",
-    "Join a channel:/join $?=\"Enter channel name:\"",
-    "Query a user:/query $$?=\"Enter nickname:\"",
-    "Send a notice:/notice $$?=\"Enter nickname:\" $$?=\"Enter message:\"",
-    "Whois a user:/whois $$?=\"Enter nickname:\"",
+    'Join a channel:/join $?="Enter channel name:"',
+    'Query a user:/query $$?="Enter nickname:"',
+    'Send a notice:/notice $$?="Enter nickname:" $$?="Enter message:"',
+    'Whois a user:/whois $$?="Enter nickname:"',
     "-",
-    "Set Away:/away $$?=\"Enter away message:\"",
+    'Set Away:/away $$?="Enter away message:"',
     "Set Back:/away",
-    "Change Nick:/nick $$?=\"Enter new nickname:\"",
+    'Change Nick:/nick $$?="Enter new nickname:"',
     "-",
     "Quit IRC:/quit",
   ],
@@ -116,7 +187,7 @@ const POPUPS: Record<PopupKind, string[]> = {
     "Channel Modes:/channel",
     "Who's here?:/who #",
     "-",
-    "Set Topic:/topic # $$?=\"Enter new topic:\"",
+    'Set Topic:/topic # $$?="Enter new topic:"',
     "-",
     "Part channel:/part #",
   ],
@@ -147,10 +218,10 @@ const POPUPS: Record<PopupKind, string[]> = {
     ".Voice:/mode # +vvv $$1 $2 $3",
     ".Devoice:/mode # -vvv $$1 $2 $3",
     ".Kick:/kick # $$1",
-    ".Kick (why):/kick # $$1 $$?=\"Reason:\"",
+    '.Kick (why):/kick # $$1 $$?="Reason:"',
     ".Ban:/ban $$1 2",
     ".Ban, Kick:/ban $$1 2 | /timer 1 3 /kick # $$1",
-    ".Ban, Kick (why):/ban $$1 2 | /timer 1 3 /kick # $$1 $$?=\"Reason:\"",
+    '.Ban, Kick (why):/ban $$1 2 | /timer 1 3 /kick # $$1 $$?="Reason:"',
     "CTCP",
     ".Ping:/ctcp $$1 ping",
     ".Time:/ctcp $$1 time",
@@ -162,28 +233,28 @@ const POPUPS: Record<PopupKind, string[]> = {
     "Slap!:/me slaps $$1 around a bit with a large trout",
   ],
   menubar: [
-    "&Join channel:/join $?=\"Enter channel name:\"",
-    "&Part channel:/part $?=\"Enter channel name:\"",
-    "&Query user:/query $$?=\"Enter nickname:\"",
-    "&Send notice:/notice $$?=\"Enter nickname:\" $$?=\"Enter message:\"",
-    "&Whois user:/whois $$?=\"Enter nickname:\"",
+    '&Join channel:/join $?="Enter channel name:"',
+    '&Part channel:/part $?="Enter channel name:"',
+    '&Query user:/query $$?="Enter nickname:"',
+    '&Send notice:/notice $$?="Enter nickname:" $$?="Enter message:"',
+    '&Whois user:/whois $$?="Enter nickname:"',
     "Send &CTCP",
-    ".&Ping:/ctcp $$?=\"Enter nickname:\" ping",
-    ".&Time:/ctcp $$?=\"Enter nickname:\" time",
-    ".&Version:/ctcp $$?=\"Enter nickname:\" version",
+    '.&Ping:/ctcp $$?="Enter nickname:" ping',
+    '.&Time:/ctcp $$?="Enter nickname:" time',
+    '.&Version:/ctcp $$?="Enter nickname:" version',
     "Set &Away",
-    ".Set &Away:/away $$?=\"Enter away message:\"",
+    '.Set &Away:/away $$?="Enter away message:"',
     ".Set &Back:/away",
     "-",
-    "&Invite user:/invite $$?=\"Enter nickname and channel:\"",
-    "&Ban user:/ban $$?=\"Enter channel and nickname:\"",
-    "&Kick user:/kick $$?=\"Enter channel and nickname:\"",
-    "&Ignore user:/ignore $$?=\"Enter nickname:\"",
-    "&Unignore user:/ignore -r $$?=\"Enter nickname:\"",
-    "&Op user:/mode $$?=\"Enter channel:\" +o $$?=\"Enter nickname:\"",
-    "&Deop user:/mode $$?=\"Enter channel:\" -o $$?=\"Enter nickname:\"",
+    '&Invite user:/invite $$?="Enter nickname and channel:"',
+    '&Ban user:/ban $$?="Enter channel and nickname:"',
+    '&Kick user:/kick $$?="Enter channel and nickname:"',
+    '&Ignore user:/ignore $$?="Enter nickname:"',
+    '&Unignore user:/ignore -r $$?="Enter nickname:"',
+    '&Op user:/mode $$?="Enter channel:" +o $$?="Enter nickname:"',
+    '&Deop user:/mode $$?="Enter channel:" -o $$?="Enter nickname:"',
     "-",
-    "&Change nick:/nick $$?=\"Enter new nickname:\"",
+    '&Change nick:/nick $$?="Enter new nickname:"',
     "&Quit IRC:/quit",
   ],
 };
@@ -229,13 +300,27 @@ export function defaults(): Settings {
     logChannels: false,
     logQueries: false,
     logDir: "mirc/logs",
-    folder: ["#help", "#irchelp", "#linux", "#chat", "#mirc", "#newbies", "#typescript"],
+    folder: [
+      "#help",
+      "#irchelp",
+      "#linux",
+      "#chat",
+      "#mirc",
+      "#newbies",
+      "#typescript",
+    ],
     folderOnConnect: true,
     notify: true,
     notifyList: [],
     urls: [],
     aliases: [...ALIASES],
-    popups: { status: [...POPUPS.status], channel: [...POPUPS.channel], query: [...POPUPS.query], nicklist: [...POPUPS.nicklist], menubar: [...POPUPS.menubar] },
+    popups: {
+      status: [...POPUPS.status],
+      channel: [...POPUPS.channel],
+      query: [...POPUPS.query],
+      nicklist: [...POPUPS.nicklist],
+      menubar: [...POPUPS.menubar],
+    },
     users: [],
     variables: [],
     remote: [...REMOTE],
@@ -254,7 +339,11 @@ function toIni(s: Settings): string {
     for (const [k, v] of pairs) out.push(`${k}=${v}`);
     out.push("");
   };
-  const list = (name: string, lines: string[]) => section(name, lines.map((l, i) => [`n${i}`, l]));
+  const list = (name: string, lines: string[]) =>
+    section(
+      name,
+      lines.map((l, i) => [`n${i}`, l]),
+    );
   section("mirc", [
     ["user", s.name],
     ["email", s.email],
@@ -291,7 +380,10 @@ function toIni(s: Settings): string {
   ]);
   section(
     "servers",
-    s.servers.map((v, i) => [`n${i}`, `${v.desc}SERVER:${v.host}:${v.ports}GROUP:${v.group}`]),
+    s.servers.map((v, i) => [
+      `n${i}`,
+      `${v.desc}SERVER:${v.host}:${v.ports}GROUP:${v.group}`,
+    ]),
   );
   list("chanfolder", s.folder);
   list("perform", s.performLines);
@@ -319,7 +411,8 @@ function fromIni(text: string): Settings {
       if (eq > 0) cur.set(line.slice(0, eq).toLowerCase(), line.slice(eq + 1));
     }
   }
-  const get = (sec: string, k: string): string | undefined => sections.get(sec)?.get(k);
+  const get = (sec: string, k: string): string | undefined =>
+    sections.get(sec)?.get(k);
   const str = (sec: string, k: string, d: string) => get(sec, k) ?? d;
   const bool = (k: string, d: boolean) => {
     const v = get("options", k);
@@ -370,10 +463,19 @@ function fromIni(text: string): Settings {
     s.servers = [];
     for (const l of servers) {
       const m = /^(.*)SERVER:([^:]+):([0-9,\-]*)GROUP:(.*)$/.exec(l);
-      if (m !== null) s.servers.push({ desc: m[1], host: m[2], ports: m[3] || "6667", group: m[4] });
+      if (m !== null)
+        s.servers.push({
+          desc: m[1],
+          host: m[2],
+          ports: m[3] || "6667",
+          group: m[4],
+        });
     }
   }
-  s.server = Math.min(Math.max(0, Number(str("mirc", "host", "0")) | 0), Math.max(0, s.servers.length - 1));
+  s.server = Math.min(
+    Math.max(0, Number(str("mirc", "host", "0")) | 0),
+    Math.max(0, s.servers.length - 1),
+  );
   s.folder = list("chanfolder", s.folder);
   s.performLines = list("perform", s.performLines);
   s.notifyList = list("notify", s.notifyList);
@@ -410,7 +512,8 @@ export async function saveSettings(s: Settings): Promise<void> {
   if (h === null) return;
   const files = sessionFiles();
   try {
-    for (const d of [join(h, ".config"), join(h, ".config/tsos")]) if ((await files.find(d)) === null) await files.mkdir(d, 0o700);
+    for (const d of [join(h, ".config"), join(h, ".config/tsos")])
+      if ((await files.find(d)) === null) await files.mkdir(d, 0o700);
     await files.writeFile(join(h, FILE), toIni(s));
   } catch (e) {
     if (!(e instanceof FsError)) throw e;

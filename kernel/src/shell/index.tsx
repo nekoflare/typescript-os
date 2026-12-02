@@ -2,9 +2,22 @@
 // Booted normally it runs forever in real time; with -fw_cfg opt/jsos/script
 // (make test) it runs ./script on the virtual clock and returns, checking
 // every repaint.
-import { bootOption, gcStats, print, profileDump, profileStart } from "jsos:intrinsics";
+import {
+  bootOption,
+  gcStats,
+  print,
+  profileDump,
+  profileStart,
+} from "jsos:intrinsics";
 import { screen } from "@/fb";
-import { autoScale, sameMode, setDisplayMode, setDisplayScale, usableScale, useDisplay } from "@/display";
+import {
+  autoScale,
+  sameMode,
+  setDisplayMode,
+  setDisplayScale,
+  usableScale,
+  useDisplay,
+} from "@/display";
 import type { Mode } from "@/display";
 import { onPowerButton } from "@/hw/events";
 import { runEventLoop, setHost } from "@/globals";
@@ -29,8 +42,11 @@ import { addSpans, clock, report, span } from "@/profile";
 import { PALETTES } from "./theme";
 
 function describeProblem(p: Problem): string {
-  if (p.kind === "stale") return `frame ${p.frame} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
-  const sides = (["left", "top", "right", "bottom"] as const).filter((s) => p[s] > 0).map((s) => `${p[s]} px ${s}`);
+  if (p.kind === "stale")
+    return `frame ${p.frame} left ${p.pixels} stale pixels in ${p.w}x${p.h} at ${p.x},${p.y}`;
+  const sides = (["left", "top", "right", "bottom"] as const)
+    .filter((s) => p[s] > 0)
+    .map((s) => `${p[s]} px ${s}`);
   return `frame ${p.frame}: a ${p.box.w}x${p.box.h} box in ${p.where} sticks out ${sides.join(", ")}`;
 }
 
@@ -39,15 +55,33 @@ function keepDisplay(first: Mode, scale: number): void {
   onSession({
     begin: async (user) => {
       const v = await loadSettings("display", user);
-      const o = v !== null && typeof v === "object" ? (v as { scale?: unknown; mode?: unknown }) : {};
+      const o =
+        v !== null && typeof v === "object"
+          ? (v as { scale?: unknown; mode?: unknown })
+          : {};
       const { adapter } = useDisplay.getState();
       const m = o.mode as Mode | undefined;
-      const mode = adapter !== null && m !== null && typeof m === "object" && adapter.modes.some((a) => sameMode(a, m)) ? m : first;
-      if (!sameMode(mode, useDisplay.getState().mode) && !usableScale(mode, useDisplay.getState().scale)) setDisplayScale(100);
+      const mode =
+        adapter !== null &&
+        m !== null &&
+        typeof m === "object" &&
+        adapter.modes.some((a) => sameMode(a, m))
+          ? m
+          : first;
+      if (
+        !sameMode(mode, useDisplay.getState().mode) &&
+        !usableScale(mode, useDisplay.getState().scale)
+      )
+        setDisplayScale(100);
       if (!sameMode(mode, useDisplay.getState().mode)) setDisplayMode(mode);
       // (Not one that would leave too small a desktop to undo it in.)
       const p = typeof o.scale === "number" ? o.scale : scale;
-      if (p !== useDisplay.getState().scale && p >= 100 && usableScale(useDisplay.getState().mode, p)) setDisplayScale(p);
+      if (
+        p !== useDisplay.getState().scale &&
+        p >= 100 &&
+        usableScale(useDisplay.getState().mode, p)
+      )
+        setDisplayScale(p);
     },
   });
 }
@@ -62,9 +96,14 @@ export function desktop(): void {
   // -fw_cfg opt/jsos/mode=WIDTHxHEIGHTxBPP: start in that mode, if the display adapter has it.
   const wanted = /^(\d+)x(\d+)x(\d+)$/.exec(bootOption("mode") ?? "");
   if (wanted !== null) {
-    const m: Mode = { width: Number(wanted[1]), height: Number(wanted[2]), bpp: Number(wanted[3]) };
+    const m: Mode = {
+      width: Number(wanted[1]),
+      height: Number(wanted[2]),
+      bpp: Number(wanted[3]),
+    };
     const { adapter } = useDisplay.getState();
-    if (adapter !== null && adapter.modes.some((a) => sameMode(a, m))) setDisplayMode(m);
+    if (adapter !== null && adapter.modes.some((a) => sameMode(a, m)))
+      setDisplayMode(m);
   }
   // The UI scale: -fw_cfg opt/jsos/scale=PERCENT, else what Display
   // Properties saved of who logs on (with the mode it saved), else by the
@@ -72,17 +111,33 @@ export function desktop(): void {
   const asked = Number(bootOption("scale") ?? NaN);
   if (asked >= 100) setDisplayScale(asked);
   else {
-    setDisplayScale(autoScale(useDisplay.getState().mode.width, useDisplay.getState().mode.height));
-    if (!scripted) keepDisplay(useDisplay.getState().mode, useDisplay.getState().scale);
+    setDisplayScale(
+      autoScale(
+        useDisplay.getState().mode.width,
+        useDisplay.getState().mode.height,
+      ),
+    );
+    if (!scripted)
+      keepDisplay(useDisplay.getState().mode, useDisplay.getState().scale);
   }
-  print(`--- TypeScriptOS desktop (${scripted ? "scripted" : "interactive"}) ---`);
+  print(
+    `--- TypeScriptOS desktop (${scripted ? "scripted" : "interactive"}) ---`,
+  );
   // -fw_cfg opt/jsos/logon=NAME: who's logged on from the start (they must have no password); the scripted session is the first person's.
   const logon = bootOption("logon") ?? (scripted ? "user" : undefined);
-  if (logon !== undefined && findAccount(logon)?.password === "none") waitFor(logOn(logon), 5000);
+  if (logon !== undefined && findAccount(logon)?.password === "none")
+    waitFor(logOn(logon), 5000);
   void startPrograms();
   let root: Root | null = null;
   const onEnd = (what: End) => {
-    log("shell", what === "shutdown" ? "shutting down" : what === "restart" ? "restarting" : "logging off");
+    log(
+      "shell",
+      what === "shutdown"
+        ? "shutting down"
+        : what === "restart"
+          ? "restarting"
+          : "logging off",
+    );
     if (what === "logoff") void logOff();
     else if (scripted) {
       if (root !== null) root.unmount();
@@ -111,9 +166,21 @@ export function desktop(): void {
     return (
       <CrashGuard width={width} height={height}>
         {someone ? (
-          <Shell key={number} width={width} height={height} onEnd={onEnd} saverAfter={scripted ? undefined : 120000} />
+          <Shell
+            key={number}
+            width={width}
+            height={height}
+            onEnd={onEnd}
+            saverAfter={scripted ? undefined : 120000}
+          />
         ) : (
-          <Logon key={number} width={width} height={height} theme={sessionTheme()} onShutdown={() => onEnd("shutdown")} />
+          <Logon
+            key={number}
+            width={width}
+            height={height}
+            theme={sessionTheme()}
+            onShutdown={() => onEnd("shutdown")}
+          />
         )}
       </CrashGuard>
     );
@@ -127,7 +194,11 @@ export function desktop(): void {
   // The root's box follows the screen to its new size, repainted whole.
   useDisplay.subscribe((d, prev) => {
     if (root !== null && (d.size !== prev.size || d.mode.bpp !== prev.mode.bpp))
-      root.resize({ pixels: fbScreen.pixels, width: fbScreen.width, height: fbScreen.height });
+      root.resize({
+        pixels: fbScreen.pixels,
+        width: fbScreen.width,
+        height: fbScreen.height,
+      });
   });
   if (scripted) {
     // Unmounting stops the clock and the other timers, so the loop can end.
@@ -145,8 +216,14 @@ export function desktop(): void {
         addSpans("gc: sweep", gc.sweepMs - gc0.sweepMs, n, gc.maxSweepMs);
         for (const line of report()) log("perf", line);
         const mib = (b: number) => String(Math.round(b / 10485.76) / 100);
-        log("perf", `gc: ${n} collections, ${gc.fullCollections - gc0.fullCollections} of them full`);
-        log("perf", `gc heap: ${mib(gc.live)} MiB live (${mib(gc.peakLive)} at most), ${mib(gc.heap)} MiB from the platform`);
+        log(
+          "perf",
+          `gc: ${n} collections, ${gc.fullCollections - gc0.fullCollections} of them full`,
+        );
+        log(
+          "perf",
+          `gc heap: ${mib(gc.live)} MiB live (${mib(gc.peakLive)} at most), ${mib(gc.heap)} MiB from the platform`,
+        );
         profileDump();
       }
     });

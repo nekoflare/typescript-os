@@ -28,15 +28,20 @@ export function install(k: Kernel, calls: Calls): void {
 /** An int argument. */
 export const int = (c: Cpu, i: number): number => c.x[c.argument(i)];
 /** A pointer, size or other unsigned one. */
-export const ulong = (c: Cpu, i: number): number => (c.x[c.argument(i)] >>> 0) + (c.x[c.argument(i) + 1] >>> 0) * 4294967296;
+export const ulong = (c: Cpu, i: number): number =>
+  (c.x[c.argument(i)] >>> 0) + (c.x[c.argument(i) + 1] >>> 0) * 4294967296;
 /** A signed 64-bit one. */
-export const long = (c: Cpu, i: number): number => c.x[c.argument(i) + 1] * 4294967296 + (c.x[c.argument(i)] >>> 0);
+export const long = (c: Cpu, i: number): number =>
+  c.x[c.argument(i) + 1] * 4294967296 + (c.x[c.argument(i)] >>> 0);
 /** A signal set. */
-export const sigset = (c: Cpu, i: number): bigint => (BigInt(c.x[c.argument(i) + 1] >>> 0) << 32n) | BigInt(c.x[c.argument(i)] >>> 0);
+export const sigset = (c: Cpu, i: number): bigint =>
+  (BigInt(c.x[c.argument(i) + 1] >>> 0) << 32n) |
+  BigInt(c.x[c.argument(i)] >>> 0);
 /** Nanoseconds, as the milliseconds everything here counts in. */
 export const time = (c: Cpu, i: number): number => long(c, i) / 1e6;
 /** How long to wait: milliseconds, or Infinity. */
-export const wait = (c: Cpu, i: number): number => (c.x[c.argument(i) + 1] < 0 ? Infinity : long(c, i) / 1e6);
+export const wait = (c: Cpu, i: number): number =>
+  c.x[c.argument(i) + 1] < 0 ? Infinity : long(c, i) / 1e6;
 /** Milliseconds, as a result. */
 export const nanoseconds = (ms: number): number => Math.floor(ms * 1e6);
 
@@ -55,7 +60,9 @@ export function writableFile(t: Thread, fd: number): OpenFile {
   return f.writable ? f : fail(EBADF);
 }
 /** The descriptor's flags that open's (or a socket type's) flags ask for. */
-export const fdFlags = (flags: number): number => (flags & O_CLOEXEC ? FD.FD_CLOEXEC : 0) | (flags & O_CLOFORK ? FD.FD_CLOFORK : 0);
+export const fdFlags = (flags: number): number =>
+  (flags & O_CLOEXEC ? FD.FD_CLOEXEC : 0) |
+  (flags & O_CLOFORK ? FD.FD_CLOFORK : 0);
 
 export function newFd(t: Thread, f: OpenFile, flags: number, from = 0): number {
   const fd = t.proc.fds.add(f, flags, from);
@@ -90,17 +97,33 @@ export function at(t: Thread, dirfd: number, path: string): Node {
   return i instanceof Node && i.type === S_IFDIR ? i : fail(ENOTDIR);
 }
 /** What's done in the filesystem, at a path from a directory (both by their ids; an empty path is `at` itself). */
-export type InFiles<R> = (root: number, at: number, path: string, who: Credentials) => R;
+export type InFiles<R> = (
+  root: number,
+  at: number,
+  path: string,
+  who: Credentials,
+) => R;
 /** What's done with an inode of our own. */
 export type InMemory<R> = (i: LocalInode, who: Credentials) => R;
 
-function onInode<R>(t: Thread, i: Inode, remote: InFiles<R>, local: InMemory<R>): R {
+function onInode<R>(
+  t: Thread,
+  i: Inode,
+  remote: InFiles<R>,
+  local: InMemory<R>,
+): R {
   const who = t.proc.who;
   if (i instanceof Node) return remote(t.proc.root.id, i.id, "", who);
   return i instanceof LocalInode ? local(i, who) : fail(EINVAL);
 }
 /** Does something with what a path names, wherever that is. */
-export function onPath<R>(t: Thread, from: Node, path: string, remote: InFiles<R>, local: InMemory<R>): R {
+export function onPath<R>(
+  t: Thread,
+  from: Node,
+  path: string,
+  remote: InFiles<R>,
+  local: InMemory<R>,
+): R {
   for (;;) {
     try {
       return remote(t.proc.root.id, from.id, path, t.proc.who);
@@ -110,7 +133,9 @@ export function onPath<R>(t: Thread, from: Node, path: string, remote: InFiles<R
       const slash = e.rest.indexOf("/");
       const name = slash < 0 ? e.rest : e.rest.slice(0, slash);
       const rest = slash < 0 ? "" : e.rest.slice(slash + 1);
-      const f = /^(0|[1-9]\d*)$/.test(name) ? t.proc.fds.get(Number(name)) : null;
+      const f = /^(0|[1-9]\d*)$/.test(name)
+        ? t.proc.fds.get(Number(name))
+        : null;
       if (f === null) fail(ENOENT);
       const i = f.file.inode;
       if (slash < 0) return onInode(t, i, remote, local);
@@ -121,8 +146,20 @@ export function onPath<R>(t: Thread, from: Node, path: string, remote: InFiles<R
   }
 }
 /** The same for (dirfd, path): dirfd's own inode where there's no path. */
-export function onTarget<R>(t: Thread, dirfd: number, pathAt: number, remote: InFiles<R>, local: InMemory<R>): R {
-  if (pathAt === 0) return onInode(t, dirfd === AT.AT_FDCWD ? t.proc.cwd : fileOf(t, dirfd).inode, remote, local);
+export function onTarget<R>(
+  t: Thread,
+  dirfd: number,
+  pathAt: number,
+  remote: InFiles<R>,
+  local: InMemory<R>,
+): R {
+  if (pathAt === 0)
+    return onInode(
+      t,
+      dirfd === AT.AT_FDCWD ? t.proc.cwd : fileOf(t, dirfd).inode,
+      remote,
+      local,
+    );
   const path = readPath(t, pathAt);
   return onPath(t, at(t, dirfd, path), path, remote, local);
 }
@@ -155,7 +192,11 @@ export function iovecs(t: Thread, addr: number, n: number): Iovec {
   }
   return out;
 }
-export const iovecLength = (v: Iovec): number => Math.min(MAX_IO, v.reduce((n, e) => n + e.len, 0));
+export const iovecLength = (v: Iovec): number =>
+  Math.min(
+    MAX_IO,
+    v.reduce((n, e) => n + e.len, 0),
+  );
 export function gatherBytes(t: Thread, v: Iovec): Uint8Array {
   const out = new Uint8Array(iovecLength(v));
   let pos = 0;

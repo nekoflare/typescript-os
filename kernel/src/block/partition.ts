@@ -11,9 +11,16 @@ import { addPartition, diskLog, formatSize, onDisk, removeDisk } from "./disk";
 import type { Disk, PartitionInfo } from "./disk";
 
 /** A partition as its table says it: where it is (in sectors) and what it is. */
-export type Found = Omit<PartitionInfo, "start"> & { start: number; sectors: number };
+export type Found = Omit<PartitionInfo, "start"> & {
+  start: number;
+  sectors: number;
+};
 
-export type Table = { scheme: "mbr" | "gpt" | "none"; partitions: Found[]; /** What was wrong but could be lived with. */ warnings: string[] };
+export type Table = {
+  scheme: "mbr" | "gpt" | "none";
+  partitions: Found[];
+  /** What was wrong but could be lived with. */ warnings: string[];
+};
 
 const MBR_TYPES: Record<number, string> = {
   0x01: "FAT12",
@@ -90,10 +97,13 @@ export function crc32(b: Uint8Array, crc = 0): number {
 // ---------------------------------------------------------------- reading
 
 const u16 = (b: Uint8Array, at: number): number => b[at] | (b[at + 1] << 8);
-const u32 = (b: Uint8Array, at: number): number => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
-const u64 = (b: Uint8Array, at: number): number => u32(b, at) + u32(b, at + 4) * 4294967296;
+const u32 = (b: Uint8Array, at: number): number =>
+  (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
+const u64 = (b: Uint8Array, at: number): number =>
+  u32(b, at) + u32(b, at + 4) * 4294967296;
 
-const hex = (v: number, n: number): string => v.toString(16).toUpperCase().padStart(n, "0");
+const hex = (v: number, n: number): string =>
+  v.toString(16).toUpperCase().padStart(n, "0");
 
 /** A GUID as text: its first three fields are little-endian, the rest as stored. */
 export function guid(b: Uint8Array, at: number): string {
@@ -102,7 +112,11 @@ export function guid(b: Uint8Array, at: number): string {
   return s;
 }
 
-async function sectors(disk: Disk, lba: number, count: number): Promise<Uint8Array> {
+async function sectors(
+  disk: Disk,
+  lba: number,
+  count: number,
+): Promise<Uint8Array> {
   const b = new Uint8Array(count * disk.sectorSize);
   await disk.read(lba, count, b);
   return b;
@@ -113,12 +127,14 @@ export async function readTable(disk: Disk): Promise<Table> {
   const warnings: string[] = [];
   if (disk.sectors < 2) return { scheme: "none", partitions: [], warnings };
   const mbr = await sectors(disk, 0, 1);
-  if (mbr[510] !== 0x55 || mbr[511] !== 0xaa) return { scheme: "none", partitions: [], warnings };
+  if (mbr[510] !== 0x55 || mbr[511] !== 0xaa)
+    return { scheme: "none", partitions: [], warnings };
   // Boot indicators other than 0 and 0x80 mean it's no table: a file
   // system's boot sector (a superfloppy), say. (Linux does the same.)
   for (let i = 0; i < 4; i++) {
     const s = mbr[446 + i * 16];
-    if (s !== 0 && s !== 0x80) return { scheme: "none", partitions: [], warnings };
+    if (s !== 0 && s !== 0x80)
+      return { scheme: "none", partitions: [], warnings };
   }
   for (let i = 0; i < 4; i++)
     if (mbr[446 + i * 16 + 4] === 0xee) {
@@ -127,24 +143,46 @@ export async function readTable(disk: Disk): Promise<Table> {
       warnings.push("a protective MBR, but no GPT: the MBR is used");
       break;
     }
-  return { scheme: "mbr", partitions: await readMbr(disk, mbr, warnings), warnings };
+  return {
+    scheme: "mbr",
+    partitions: await readMbr(disk, mbr, warnings),
+    warnings,
+  };
 }
 
-function entry(b: Uint8Array, i: number): { boot: boolean; type: number; start: number; sectors: number } {
+function entry(
+  b: Uint8Array,
+  i: number,
+): { boot: boolean; type: number; start: number; sectors: number } {
   const at = 446 + i * 16;
-  return { boot: b[at] === 0x80, type: b[at + 4], start: u32(b, at + 8), sectors: u32(b, at + 12) };
+  return {
+    boot: b[at] === 0x80,
+    type: b[at + 4],
+    start: u32(b, at + 8),
+    sectors: u32(b, at + 12),
+  };
 }
 
-async function readMbr(disk: Disk, mbr: Uint8Array, warnings: string[]): Promise<Found[]> {
+async function readMbr(
+  disk: Disk,
+  mbr: Uint8Array,
+  warnings: string[],
+): Promise<Found[]> {
   const found: Found[] = [];
-  const add = (number: number, e: { boot: boolean; type: number; sectors: number }, start: number): void => {
+  const add = (
+    number: number,
+    e: { boot: boolean; type: number; sectors: number },
+    start: number,
+  ): void => {
     let n = e.sectors;
     if (start >= disk.sectors) {
       warnings.push(`partition ${number} starts past the end of the disk`);
       return;
     }
     if (start + n > disk.sectors) {
-      warnings.push(`partition ${number} goes past the end of the disk: cut short`);
+      warnings.push(
+        `partition ${number} goes past the end of the disk: cut short`,
+      );
       n = disk.sectors - start;
     }
     found.push({
@@ -165,7 +203,10 @@ async function readMbr(disk: Disk, mbr: Uint8Array, warnings: string[]): Promise
     if (e.type === 0 || e.sectors === 0) continue;
     if (EXTENDED.has(e.type)) {
       if (extended === null) extended = { start: e.start, sectors: e.sectors };
-      else warnings.push("more than one extended partition: only the first is read");
+      else
+        warnings.push(
+          "more than one extended partition: only the first is read",
+        );
       // Linux lists the extended partition itself, but not as something to mount.
       continue;
     }
@@ -176,7 +217,7 @@ async function readMbr(disk: Disk, mbr: Uint8Array, warnings: string[]): Promise
   // second the next EBR (from the extended partition's start).
   let ebr = extended.start;
   const seen = new Set<number>();
-  for (let n = 5; n < 5 + MAX_LOGICAL; ) {
+  for (let n = 5; n < 5 + MAX_LOGICAL;) {
     if (seen.has(ebr) || ebr >= disk.sectors) {
       warnings.push("a loop or a bad link in the logical partitions' chain");
       break;
@@ -196,7 +237,15 @@ async function readMbr(disk: Disk, mbr: Uint8Array, warnings: string[]): Promise
   return found;
 }
 
-type GptHeader = { entries: number; count: number; size: number; crc: number; first: number; last: number; disk: string };
+type GptHeader = {
+  entries: number;
+  count: number;
+  size: number;
+  crc: number;
+  first: number;
+  last: number;
+  disk: string;
+};
 
 async function gptHeader(disk: Disk, lba: number): Promise<GptHeader | null> {
   if (lba <= 0 || lba >= disk.sectors) return null;
@@ -212,10 +261,21 @@ async function gptHeader(disk: Disk, lba: number): Promise<GptHeader | null> {
   const count = u32(b, 80);
   const esize = u32(b, 84);
   if (esize < 128 || esize % 8 !== 0 || count > 65536) return null;
-  return { entries: u64(b, 72), count, size: esize, crc: u32(b, 88), first: u64(b, 40), last: u64(b, 48), disk: guid(b, 56) };
+  return {
+    entries: u64(b, 72),
+    count,
+    size: esize,
+    crc: u32(b, 88),
+    first: u64(b, 40),
+    last: u64(b, 48),
+    disk: guid(b, 56),
+  };
 }
 
-async function readGpt(disk: Disk, warnings: string[]): Promise<Found[] | null> {
+async function readGpt(
+  disk: Disk,
+  warnings: string[],
+): Promise<Found[] | null> {
   const last = disk.sectors - 1;
   const tries: [string, number][] = [
     ["primary", 1],
@@ -238,7 +298,12 @@ async function readGpt(disk: Disk, warnings: string[]): Promise<Found[] | null> 
       warnings.push(`the ${which} GPT's entries are bad`);
       continue;
     }
-    if (which === "backup") warnings.splice(0, warnings.length, "the primary GPT is bad: the backup is used");
+    if (which === "backup")
+      warnings.splice(
+        0,
+        warnings.length,
+        "the primary GPT is bad: the backup is used",
+      );
     const found: Found[] = [];
     for (let i = 0; i < h.count; i++) {
       const at = i * h.size;
@@ -284,7 +349,10 @@ export async function scan(disk: Disk): Promise<void> {
   try {
     t = await readTable(disk);
   } catch (e) {
-    diskLog(disk.name, `can't read its partition table: ${e instanceof Error ? e.message : e}`);
+    diskLog(
+      disk.name,
+      `can't read its partition table: ${e instanceof Error ? e.message : e}`,
+    );
     return;
   }
   if (disk.gone) return;
@@ -293,10 +361,28 @@ export async function scan(disk: Disk): Promise<void> {
   if (t.scheme === "none") return;
   const parts: string[] = [];
   for (const f of t.partitions) {
-    const p = addPartition(disk, { number: f.number, start: f.start, scheme: f.scheme, type: f.type, typeName: f.typeName, label: f.label, uuid: f.uuid, bootable: f.bootable }, f.sectors);
-    parts.push(`${p.name} (${formatSize(p.size)}${f.typeName ? `, ${f.typeName}` : ""})`);
+    const p = addPartition(
+      disk,
+      {
+        number: f.number,
+        start: f.start,
+        scheme: f.scheme,
+        type: f.type,
+        typeName: f.typeName,
+        label: f.label,
+        uuid: f.uuid,
+        bootable: f.bootable,
+      },
+      f.sectors,
+    );
+    parts.push(
+      `${p.name} (${formatSize(p.size)}${f.typeName ? `, ${f.typeName}` : ""})`,
+    );
   }
-  diskLog(disk.name, `${t.scheme === "mbr" ? "MBR" : "GPT"}: ${parts.length ? parts.join(", ") : "no partitions"}`);
+  diskLog(
+    disk.name,
+    `${t.scheme === "mbr" ? "MBR" : "GPT"}: ${parts.length ? parts.join(", ") : "no partitions"}`,
+  );
 }
 
 /** A whole disk's table may be another: if it is, its partitions are. */
@@ -304,8 +390,17 @@ export async function rescan(disk: Disk): Promise<void> {
   if (disk.parent !== null || !disk.partitioned) return;
   const t = await readTable(disk);
   if (disk.gone) return;
-  const same = (p: Disk, f: Found): boolean => p.partition!.number === f.number && p.partition!.start === f.start && p.sectors === f.sectors && p.partition!.type === f.type && p.partition!.uuid === f.uuid;
-  if (t.partitions.length === disk.partitions.length && t.partitions.every((f, i) => same(disk.partitions[i], f))) return;
+  const same = (p: Disk, f: Found): boolean =>
+    p.partition!.number === f.number &&
+    p.partition!.start === f.start &&
+    p.sectors === f.sectors &&
+    p.partition!.type === f.type &&
+    p.partition!.uuid === f.uuid;
+  if (
+    t.partitions.length === disk.partitions.length &&
+    t.partitions.every((f, i) => same(disk.partitions[i], f))
+  )
+    return;
   for (const p of [...disk.partitions].reverse()) removeDisk(p);
   await scan(disk);
 }

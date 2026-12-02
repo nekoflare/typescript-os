@@ -16,9 +16,9 @@
  * ```
  */
 
-import { BinaryReader } from '@/doom/core/binaryReader';
+import { BinaryReader } from "@/doom/core/binaryReader";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Size of a single mapthing_t entry in the WAD binary format (bytes). */
 export const MAPTHING_SIZE = 10;
@@ -69,7 +69,9 @@ export interface MapThing {
  */
 export function parseThings(lumpData: Uint8Array): readonly MapThing[] {
   if (lumpData.length % MAPTHING_SIZE !== 0) {
-    throw new RangeError(`THINGS lump size ${lumpData.length} is not a multiple of ${MAPTHING_SIZE}`);
+    throw new RangeError(
+      `THINGS lump size ${lumpData.length} is not a multiple of ${MAPTHING_SIZE}`,
+    );
   }
 
   const count = lumpData.length / MAPTHING_SIZE;

@@ -7,18 +7,32 @@ import { systemSound } from "@/aud/sounds";
 import { useWM } from "@/shell/wm";
 import type { WM } from "@/shell/wm";
 import { useForm, FormView } from "@/shell/form";
-import { BLACK, FACE, FONT, Pixels, PushButton, messageIcon, messageWidth } from "./paint/widgets";
+import {
+  BLACK,
+  FACE,
+  FONT,
+  Pixels,
+  PushButton,
+  messageIcon,
+  messageWidth,
+} from "./paint/widgets";
 
 const LINE = 13;
 
 type Icon = "error" | "warning" | "question" | "info";
 /** The questions asked, by the argument their window was opened with: their icon, their buttons (the first is the default; the last is what closing it is), and who hears the answer. */
-const questions = new Map<string, { icon: Icon; buttons: string[]; answer: (b: string) => void }>();
+const questions = new Map<
+  string,
+  { icon: Icon; buttons: string[]; answer: (b: string) => void }
+>();
 let asked = 0;
 
 const sizeOf = (text: string, buttons: number): [number, number] => {
   const lines = text.split("\n");
-  return [Math.max(240, messageWidth(lines) - 6 + 4, buttons * 84 + 20), 78 + lines.length * LINE];
+  return [
+    Math.max(240, messageWidth(lines) - 6 + 4, buttons * 84 + 20),
+    78 + lines.length * LINE,
+  ];
 };
 
 /** Says that something went wrong. */
@@ -28,7 +42,13 @@ export function showError(wm: WM, title: string, text: string): void {
 }
 
 /** Asks something, with these buttons (labels with & for their keys): the one pressed, or the last if it was closed. */
-export function askQuestion(wm: WM, title: string, text: string, buttons: string[], icon: Icon = "question"): Promise<string> {
+export function askQuestion(
+  wm: WM,
+  title: string,
+  text: string,
+  buttons: string[],
+  icon: Icon = "question",
+): Promise<string> {
   return new Promise((resolve) => {
     // (The text, made unique: two questions alike are two windows.)
     const key = `${text}\u0000${++asked}`;
@@ -54,7 +74,8 @@ export function Message({ id, arg }: AppProps) {
     wm.close(id);
   };
   useEffect(() => {
-    if (q === undefined || q.icon === "error" || q.icon === "warning") systemSound("chord");
+    if (q === undefined || q.icon === "error" || q.icon === "warning")
+      systemSound("chord");
     // Closed by its title bar's button: the last answer.
     return () => {
       if (!answered.current) q?.answer(buttons[buttons.length - 1]);
@@ -62,9 +83,28 @@ export function Message({ id, arg }: AppProps) {
     };
   }, []);
   return (
-    <View style={{ flexGrow: 1, backgroundColor: FACE, fontFamily: "pixel", color: BLACK }}>
-      <FormView form={form} onEnter={() => answer(buttons[0])} onEscape={() => answer(buttons[buttons.length - 1])} style={{ padding: 12, gap: 10 }}>
-        <View style={{ flexDirection: "row", gap: 14, flexGrow: 1, alignItems: "center" }}>
+    <View
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        fontFamily: "pixel",
+        color: BLACK,
+      }}
+    >
+      <FormView
+        form={form}
+        onEnter={() => answer(buttons[0])}
+        onEscape={() => answer(buttons[buttons.length - 1])}
+        style={{ padding: 12, gap: 10 }}
+      >
+        <View
+          style={{
+            flexDirection: "row",
+            gap: 14,
+            flexGrow: 1,
+            alignItems: "center",
+          }}
+        >
           <Pixels img={messageIcon(q?.icon ?? "error")} />
           <View style={{ flexGrow: 1, flexShrink: 1 }}>
             {text.split("\n").map((l, i) => (
@@ -74,9 +114,21 @@ export function Message({ id, arg }: AppProps) {
             ))}
           </View>
         </View>
-        <View style={{ flexDirection: "row", justifyContent: "center", gap: 6 }}>
+        <View
+          style={{ flexDirection: "row", justifyContent: "center", gap: 6 }}
+        >
           {buttons.map((b, i) => (
-            <PushButton key={b} label={b} isDefault={i === 0} onClick={() => answer(b)} testID={q === undefined ? "message-ok" : `message-${b.replace("&", "").toLowerCase()}`} />
+            <PushButton
+              key={b}
+              label={b}
+              isDefault={i === 0}
+              onClick={() => answer(b)}
+              testID={
+                q === undefined
+                  ? "message-ok"
+                  : `message-${b.replace("&", "").toLowerCase()}`
+              }
+            />
           ))}
         </View>
       </FormView>

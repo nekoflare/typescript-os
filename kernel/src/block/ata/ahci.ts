@@ -94,7 +94,8 @@ const IS_HBDS = 1 << 28;
 const IS_HBFS = 1 << 29;
 const IS_TFES = 1 << 30;
 const IS_ERRORS = IS_TFES | IS_HBFS | IS_HBDS | IS_IFS | IS_INFS | IS_OFS;
-const IS_WANTED = IS_ERRORS | IS_DHRS | IS_PSS | IS_DSS | IS_SDBS | IS_DPS | IS_PCS | IS_PRCS;
+const IS_WANTED =
+  IS_ERRORS | IS_DHRS | IS_PSS | IS_DSS | IS_SDBS | IS_DPS | IS_PCS | IS_PRCS;
 
 const SIG_ATA = 0x00000101;
 const SIG_ATAPI = 0xeb140101;
@@ -164,10 +165,12 @@ class AhciPort implements AtaTransport {
   /** Stops command processing (ST), and FIS receive too if `fis`. */
   private async stop(fis: boolean): Promise<void> {
     this.w(P_CMD, this.r(P_CMD) & ~CMD_ST);
-    if (!(await until(() => (this.r(P_CMD) & CMD_CR) === 0, 500))) throw new Error(`${this.where} didn't stop`);
+    if (!(await until(() => (this.r(P_CMD) & CMD_CR) === 0, 500)))
+      throw new Error(`${this.where} didn't stop`);
     if (!fis) return;
     this.w(P_CMD, this.r(P_CMD) & ~CMD_FRE);
-    if (!(await until(() => (this.r(P_CMD) & CMD_FR) === 0, 500))) throw new Error(`${this.where}'s FIS receive didn't stop`);
+    if (!(await until(() => (this.r(P_CMD) & CMD_FR) === 0, 500)))
+      throw new Error(`${this.where}'s FIS receive didn't stop`);
   }
 
   private startCommands(): void {
@@ -208,7 +211,8 @@ class AhciPort implements AtaTransport {
     this.w(P_SERR, 0xffffffff);
     if (!(await this.ready(5000))) {
       await this.comreset();
-      if (!(await this.ready(5000))) throw new Error(`the device on ${this.where} stays busy`);
+      if (!(await this.ready(5000)))
+        throw new Error(`the device on ${this.where} stays busy`);
     }
     return true;
   }
@@ -268,9 +272,19 @@ class AhciPort implements AtaTransport {
     if (is & IS_ERRORS) {
       this.pending = null;
       const tfd = this.r(P_TFD);
-      const status = tfd & 0xff, error = (tfd >>> 8) & 0xff;
+      const status = tfd & 0xff,
+        error = (tfd >>> 8) & 0xff;
       const bus = is & (IS_HBFS | IS_HBDS | IS_IFS | IS_INFS | IS_OFS);
-      p.reject(new AtaError(status | (bus ? 0 : ST_ERR), error, false, bus ? `${this.where}: a bus error (PxIS ${is.toString(16)}, SError ${this.r(P_SERR).toString(16)})` : undefined));
+      p.reject(
+        new AtaError(
+          status | (bus ? 0 : ST_ERR),
+          error,
+          false,
+          bus
+            ? `${this.where}: a bus error (PxIS ${is.toString(16)}, SError ${this.r(P_SERR).toString(16)})`
+            : undefined,
+        ),
+      );
       return;
     }
     if ((this.r(P_CI) & 1) === 0) {
@@ -289,28 +303,63 @@ class AhciPort implements AtaTransport {
     return run;
   }
 
-  command(tf: TaskFile, dir: Direction, data: Uint8Array | null, ms: number): Promise<void> {
+  command(
+    tf: TaskFile,
+    dir: Direction,
+    data: Uint8Array | null,
+    ms: number,
+  ): Promise<void> {
     return this.exclusive(() => this.issue(tf, null, dir, data, ms));
   }
 
-  packet(cdb: Uint8Array, dir: Direction, data: Uint8Array | null, dma: boolean, ms: number): Promise<void> {
+  packet(
+    cdb: Uint8Array,
+    dir: Direction,
+    data: Uint8Array | null,
+    dma: boolean,
+    ms: number,
+  ): Promise<void> {
     // PACKET: features' bit 0 says DMA; for PIO, LBA 8..23 is the byte count per DRQ block.
     const bytes = data !== null ? Math.min(data.length, 0xfffe) : 0;
-    return this.exclusive(() => this.issue({ command: 0xa0, features: dma ? 1 : 0, lba: bytes << 8 }, cdb, dir, data, ms));
+    return this.exclusive(() =>
+      this.issue(
+        { command: 0xa0, features: dma ? 1 : 0, lba: bytes << 8 },
+        cdb,
+        dir,
+        data,
+        ms,
+      ),
+    );
   }
 
-  private async issue(tf: TaskFile, cdb: Uint8Array | null, dir: Direction, data: Uint8Array | null, ms: number): Promise<void> {
-    const list = this.list!, table = this.table!, bounce = this.bounce!;
+  private async issue(
+    tf: TaskFile,
+    cdb: Uint8Array | null,
+    dir: Direction,
+    data: Uint8Array | null,
+    ms: number,
+  ): Promise<void> {
+    const list = this.list!,
+      table = this.table!,
+      bounce = this.bounce!;
     const bytes = data !== null && dir !== "none" ? data.length : 0;
-    if (bytes > BOUNCE || bytes & 1) throw new AtaError(0, 0, false, `${this.where}: a transfer of ${bytes} bytes`);
+    if (bytes > BOUNCE || bytes & 1)
+      throw new AtaError(
+        0,
+        0,
+        false,
+        `${this.where}: a transfer of ${bytes} bytes`,
+      );
     if (dir === "out" && data !== null) bounce.u8.set(data);
 
     // The command FIS: a Register Host to Device FIS, its C bit set.
     table.clear();
     const f = table.u8;
     const lba = tf.lba ?? 0;
-    const lo = lba % 0x1000000, hi = Math.floor(lba / 0x1000000);
-    const count = tf.count ?? 0, features = tf.features ?? 0;
+    const lo = lba % 0x1000000,
+      hi = Math.floor(lba / 0x1000000);
+    const count = tf.count ?? 0,
+      features = tf.features ?? 0;
     f[0] = FIS_H2D;
     f[1] = 0x80;
     f[2] = tf.command;
@@ -331,11 +380,19 @@ class AhciPort implements AtaTransport {
       table.w32(0x8c, bytes - 1);
     }
     // Slot 0's header: the FIS's length in words, ATAPI, write, the PRDT's length; the table.
-    list.w32(0, 5 | (cdb !== null ? 1 << 5 : 0) | (dir === "out" ? 1 << 6 : 0) | ((bytes > 0 ? 1 : 0) << 16));
+    list.w32(
+      0,
+      5 |
+        (cdb !== null ? 1 << 5 : 0) |
+        (dir === "out" ? 1 << 6 : 0) |
+        ((bytes > 0 ? 1 : 0) << 16),
+    );
     list.w32(4, 0);
     list.w64(8, table.phys);
 
-    const done = new Promise<void>((resolve, reject) => (this.pending = { resolve, reject }));
+    const done = new Promise<void>(
+      (resolve, reject) => (this.pending = { resolve, reject }),
+    );
     let late = false;
     const watchdog = timer(ms);
     const timeout = watchdog.done.then(() => (late = true));
@@ -348,7 +405,12 @@ class AhciPort implements AtaTransport {
         this.service();
         if (this.pending !== null) {
           this.pending = null;
-          throw new AtaError(this.r(P_TFD) & 0xff, 0, true, `${this.where}: command ${tf.command.toString(16)} timed out`);
+          throw new AtaError(
+            this.r(P_TFD) & 0xff,
+            0,
+            true,
+            `${this.where}: command ${tf.command.toString(16)} timed out`,
+          );
         }
       }
       await done;
@@ -362,7 +424,13 @@ class AhciPort implements AtaTransport {
     if (dir === "in" && data !== null) {
       // PRDBC: what came; ATAPI may send less than asked (the rest stays zero).
       const got = list.r32(4);
-      if (cdb === null && got !== bytes) throw new AtaError(0, 0, false, `${this.where}: ${got} of ${bytes} bytes came`);
+      if (cdb === null && got !== bytes)
+        throw new AtaError(
+          0,
+          0,
+          false,
+          `${this.where}: ${got} of ${bytes} bytes came`,
+        );
       data.set(bounce.u8.subarray(0, Math.min(got, bytes)));
       if (got < bytes) data.fill(0, got);
     }
@@ -373,7 +441,8 @@ class AhciPort implements AtaTransport {
     this.w(P_CMD, this.r(P_CMD) & ~CMD_ST);
     const p = this.pending;
     this.pending = null;
-    if (p !== null) p.reject(new AtaError(0, 0, false, `${this.where} was stopped`));
+    if (p !== null)
+      p.reject(new AtaError(0, 0, false, `${this.where} was stopped`));
   }
 }
 
@@ -407,21 +476,27 @@ class Ahci {
     if (this.r(CAP2) & CAP2_BOH && this.r(BOHC) & BOHC_BOS) {
       this.w(BOHC, this.r(BOHC) | BOHC_OOS);
       await until(() => (this.r(BOHC) & BOHC_BOS) === 0, 25);
-      if (this.r(BOHC) & BOHC_BB) await until(() => (this.r(BOHC) & (BOHC_BB | BOHC_BOS)) === 0, 2000);
+      if (this.r(BOHC) & BOHC_BB)
+        await until(() => (this.r(BOHC) & (BOHC_BB | BOHC_BOS)) === 0, 2000);
     }
     // Some HBAs forget PI in the reset: it's written back (as Linux does).
     const pi = this.r(PI);
     this.w(GHC, this.r(GHC) | GHC_HR);
-    if (!(await until(() => (this.r(GHC) & GHC_HR) === 0, 1000))) throw new Error("the HBA didn't come out of reset");
+    if (!(await until(() => (this.r(GHC) & GHC_HR) === 0, 1000)))
+      throw new Error("the HBA didn't come out of reset");
     this.w(GHC, GHC_AE);
     if (this.r(PI) === 0 && pi !== 0) this.w(PI, pi);
     this.cap = this.r(CAP);
     const vs = this.r(VS);
-    this.version = `${vs >>> 16}.${(vs >>> 8) & 0xff}${vs & 0xff ? (vs & 0xff) : ""}`;
+    this.version = `${vs >>> 16}.${(vs >>> 8) & 0xff}${vs & 0xff ? vs & 0xff : ""}`;
 
     const implemented = this.r(PI);
-    for (let i = 0; i < 32; i++) if (implemented & (1 << i)) this.ports.push(new AhciPort(this, i, nextAta++));
-    this.vectors = pciVectors(this.dev, "ahci", () => this.service(), { kinds: ["msi", "intx"] });
+    for (let i = 0; i < 32; i++)
+      if (implemented & (1 << i))
+        this.ports.push(new AhciPort(this, i, nextAta++));
+    this.vectors = pciVectors(this.dev, "ahci", () => this.service(), {
+      kinds: ["msi", "intx"],
+    });
     this.w(IS, 0xffffffff);
     this.w(GHC, GHC_AE | GHC_IE);
 
@@ -431,8 +506,19 @@ class Ahci {
     this.started = true;
     for (const p of this.ports) {
       if (p.drive === null) continue;
-      const port = addDevice(this.dev, new Device("ata", `ata${p.ata}`, `SATA port ${p.index}${p.speed ? ` (${p.speed})` : ""}`));
-      const node = new Device("ata", `ata${p.ata}.00`, p.drive.identity.model || "ATA device");
+      const port = addDevice(
+        this.dev,
+        new Device(
+          "ata",
+          `ata${p.ata}`,
+          `SATA port ${p.index}${p.speed ? ` (${p.speed})` : ""}`,
+        ),
+      );
+      const node = new Device(
+        "ata",
+        `ata${p.ata}.00`,
+        p.drive.identity.model || "ATA device",
+      );
       node.ids = [p.drive.identity.atapi ? "atapi-cdrom" : "ata-disk"];
       p.node = addDevice(port, node);
       await p.drive.attach(p.node);
@@ -447,12 +533,22 @@ class Ahci {
       }
       const sig = p.signature();
       if (sig !== SIG_ATA && sig !== SIG_ATAPI) {
-        p.found = sig === SIG_PM ? "a port multiplier (not driven)" : sig === SIG_SEMB ? "an enclosure bridge (not driven)" : `signature ${sig.toString(16)}`;
+        p.found =
+          sig === SIG_PM
+            ? "a port multiplier (not driven)"
+            : sig === SIG_SEMB
+              ? "an enclosure bridge (not driven)"
+              : `signature ${sig.toString(16)}`;
         return;
       }
       p.run();
       const drive = await identifyDrive(p, sig === SIG_ATAPI);
-      p.found = drive === null ? "a device this doesn't drive" : sig === SIG_ATAPI ? "ATAPI" : "ATA";
+      p.found =
+        drive === null
+          ? "a device this doesn't drive"
+          : sig === SIG_ATAPI
+            ? "ATAPI"
+            : "ATA";
       p.drive = drive;
     } catch (e) {
       p.found = `failed: ${e instanceof Error ? e.message : String(e)}`;
@@ -481,7 +577,10 @@ class Ahci {
     if (this.problem !== null) return this.problem;
     if (!this.started) return this.stopped ? "stopped" : "starting";
     const used = this.ports.filter((p) => p.drive !== null).length;
-    const irq = this.vectors !== null ? `, ${describeVectors(this.dev, this.vectors)}` : "";
+    const irq =
+      this.vectors !== null
+        ? `, ${describeVectors(this.dev, this.vectors)}`
+        : "";
     return `AHCI ${this.version}, ${this.ports.length} ports (${used} in use), ${(this.cap & CAP_S64A) !== 0 ? "64" : "32"}-bit DMA${irq}`;
   }
 }
@@ -500,4 +599,3 @@ export const ahciDriver: Driver = {
     return { status: () => a.status(), remove: () => a.stop(), ready };
   },
 };
-

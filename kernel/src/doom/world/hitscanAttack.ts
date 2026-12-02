@@ -50,35 +50,57 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS, FRACUNIT, FIXED_MAX, fixedDiv, fixedMul } from '@/doom/core/fixed';
-import type { DoomRandom } from '@/doom/core/rng';
-import { ANGLETOFINESHIFT, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import {
+  FRACBITS,
+  FRACUNIT,
+  FIXED_MAX,
+  fixedDiv,
+  fixedMul,
+} from "@/doom/core/fixed";
+import type { DoomRandom } from "@/doom/core/rng";
+import {
+  ANGLETOFINESHIFT,
+  FINEMASK,
+  finecosine,
+  finesine,
+} from "@/doom/core/trig";
 
-import { MAPBLOCKSHIFT, MAPBTOFRAC } from '@/doom/map/blockmap';
-import { blockLinesIterator, incrementValidCount } from '@/doom/map/blockmapIter';
-import type { Divline } from '@/doom/map/intercepts';
-import { interceptVector, pointOnDivlineSide } from '@/doom/map/intercepts';
-import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
-import type { MapData } from '@/doom/map/mapSetup';
-import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
+import { MAPBLOCKSHIFT, MAPBTOFRAC } from "@/doom/map/blockmap";
+import {
+  blockLinesIterator,
+  incrementValidCount,
+} from "@/doom/map/blockmapIter";
+import type { Divline } from "@/doom/map/intercepts";
+import { interceptVector, pointOnDivlineSide } from "@/doom/map/intercepts";
+import { ML_TWOSIDED } from "@/doom/map/lineSectorGeometry";
+import type { MapData } from "@/doom/map/mapSetup";
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
 
-import type { BlockThingsGrid } from './checkPosition';
-import { blockThingsIterator } from './checkPosition';
-import { MF_NOBLOOD, MF_SHOOTABLE, Mobj, MobjType, StateNum, setMobjState } from './mobj';
-import type { ThinkerList } from './thinkers';
+import type { BlockThingsGrid } from "./checkPosition";
+import { blockThingsIterator } from "./checkPosition";
+import {
+  MF_NOBLOOD,
+  MF_SHOOTABLE,
+  Mobj,
+  MobjType,
+  StateNum,
+  setMobjState,
+} from "./mobj";
+import type { ThinkerList } from "./thinkers";
 
 // ── Constants ────────────────────────────────────────────────────────
 
 /** Sky flat name (r_data.c SKYFLATNAME) — used to refuse "shoot the sky". */
-const SKY_FLAT_NAME = 'F_SKY1';
+const SKY_FLAT_NAME = "F_SKY1";
 
 /** MELEERANGE from p_local.h: `64 * FRACUNIT`. First-blood puffs key off it. */
 export const MELEERANGE: Fixed = (64 * FRACUNIT) | 0;
 
 /** Aim slope clamp numerator/denominator: ±(SCREENHEIGHT/2)*FRACUNIT/(SCREENWIDTH/2). */
-const AIM_SLOPE_LIMIT: Fixed = (((((SCREENHEIGHT / 2) | 0) * FRACUNIT) | 0) / ((SCREENWIDTH / 2) | 0)) | 0;
+const AIM_SLOPE_LIMIT: Fixed =
+  (((((SCREENHEIGHT / 2) | 0) * FRACUNIT) | 0) / ((SCREENWIDTH / 2) | 0)) | 0;
 
 /** Block-boundary mask in 16.16 fixed-point (one blockmap cell span). */
 const BLOCK_BOUNDARY_MASK = (1 << MAPBLOCKSHIFT) - 1;
@@ -95,10 +117,20 @@ export interface AimLineAttackResult {
 }
 
 /** Callback matching P_DamageMobj(target, inflictor, source, damage). */
-export type DamageMobjFunction = (target: Mobj, inflictor: Mobj | null, source: Mobj | null, damage: number) => void;
+export type DamageMobjFunction = (
+  target: Mobj,
+  inflictor: Mobj | null,
+  source: Mobj | null,
+  damage: number,
+) => void;
 
 /** Callback matching P_SpawnMobj(x, y, z, type). */
-export type SpawnMobjFunction = (x: Fixed, y: Fixed, z: Fixed, type: MobjType) => Mobj;
+export type SpawnMobjFunction = (
+  x: Fixed,
+  y: Fixed,
+  z: Fixed,
+  type: MobjType,
+) => Mobj;
 
 /** Dependencies the hitscan primitives bind to for one level. */
 export interface HitscanPrimitivesDeps {
@@ -112,8 +144,18 @@ export interface HitscanPrimitivesDeps {
 
 /** The two primitives the injected combat contexts consume. */
 export interface HitscanPrimitives {
-  aimLineAttack: (shooter: Mobj, angle: Angle, distance: Fixed) => AimLineAttackResult;
-  lineAttack: (shooter: Mobj, angle: Angle, distance: Fixed, slope: Fixed, damage: number) => void;
+  aimLineAttack: (
+    shooter: Mobj,
+    angle: Angle,
+    distance: Fixed,
+  ) => AimLineAttackResult;
+  lineAttack: (
+    shooter: Mobj,
+    angle: Angle,
+    distance: Fixed,
+    slope: Fixed,
+    damage: number,
+  ) => void;
 }
 
 /** A line or thing intercept, mirroring intercept_t from p_local.h. */
@@ -138,9 +180,12 @@ interface ShootIntercept {
  * @param deps - Per-level dependencies.
  * @returns The aim/shoot primitive pair.
  */
-export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimitives {
+export function makeHitscanPrimitives(
+  deps: HitscanPrimitivesDeps,
+): HitscanPrimitives {
   const { mapData, blocklinks, rng, thinkerList, spawnMobj, damageMobj } = deps;
-  const { blockmap, linedefs, vertexes, lineSectors, sectors, validCount } = mapData;
+  const { blockmap, linedefs, vertexes, lineSectors, sectors, validCount } =
+    mapData;
 
   // p_map.c file statics (per-trace; reset before each P_PathTraverse).
   let shootthing: Mobj;
@@ -293,10 +338,12 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
       }
 
       // hit line — position a bit closer.
-      const frac: Fixed = (intercept.frac - fixedDiv((4 * FRACUNIT) | 0, attackrange)) | 0;
+      const frac: Fixed =
+        (intercept.frac - fixedDiv((4 * FRACUNIT) | 0, attackrange)) | 0;
       const x: Fixed = (trace.x + fixedMul(trace.dx, frac)) | 0;
       const y: Fixed = (trace.y + fixedMul(trace.dy, frac)) | 0;
-      const z: Fixed = (shootz + fixedMul(aimslope, fixedMul(frac, attackrange))) | 0;
+      const z: Fixed =
+        (shootz + fixedMul(aimslope, fixedMul(frac, attackrange))) | 0;
 
       if (frontCeilingIsSky) {
         // don't shoot the sky!
@@ -315,17 +362,22 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
     if ((th.flags & MF_SHOOTABLE) === 0) return true; // corpse or something
 
     const dist: Fixed = fixedMul(attackrange, intercept.frac);
-    const thingtopslope: Fixed = fixedDiv((th.z + th.height - shootz) | 0, dist);
+    const thingtopslope: Fixed = fixedDiv(
+      (th.z + th.height - shootz) | 0,
+      dist,
+    );
     if (thingtopslope < aimslope) return true; // shot over the thing
 
     const thingbottomslope: Fixed = fixedDiv((th.z - shootz) | 0, dist);
     if (thingbottomslope > aimslope) return true; // shot under the thing
 
     // hit thing — position a bit closer.
-    const frac: Fixed = (intercept.frac - fixedDiv((10 * FRACUNIT) | 0, attackrange)) | 0;
+    const frac: Fixed =
+      (intercept.frac - fixedDiv((10 * FRACUNIT) | 0, attackrange)) | 0;
     const x: Fixed = (trace.x + fixedMul(trace.dx, frac)) | 0;
     const y: Fixed = (trace.y + fixedMul(trace.dy, frac)) | 0;
-    const z: Fixed = (shootz + fixedMul(aimslope, fixedMul(frac, attackrange))) | 0;
+    const z: Fixed =
+      (shootz + fixedMul(aimslope, fixedMul(frac, attackrange))) | 0;
 
     if ((th.flags & MF_NOBLOOD) !== 0) {
       spawnPuff(x, y, z);
@@ -372,7 +424,13 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
   }
 
   // ── P_PathTraverse with PT_ADDLINES|PT_ADDTHINGS (p_maputl.c) ───────
-  function pathTraverse(x1In: Fixed, y1In: Fixed, x2: Fixed, y2: Fixed, visit: (intercept: ShootIntercept) => boolean): void {
+  function pathTraverse(
+    x1In: Fixed,
+    y1In: Fixed,
+    x2: Fixed,
+    y2: Fixed,
+    visit: (intercept: ShootIntercept) => boolean,
+  ): void {
     incrementValidCount(validCount);
     const intercepts: ShootIntercept[] = [];
 
@@ -421,7 +479,8 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
       ystep = (256 * FRACUNIT) | 0;
     }
 
-    let yintercept: Fixed = ((relY1 >> MAPBTOFRAC) + fixedMul(partial, ystep)) | 0;
+    let yintercept: Fixed =
+      ((relY1 >> MAPBTOFRAC) + fixedMul(partial, ystep)) | 0;
 
     let mapystep: number;
     let xstep: Fixed;
@@ -440,7 +499,8 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
       xstep = (256 * FRACUNIT) | 0;
     }
 
-    let xintercept: Fixed = ((relX1 >> MAPBTOFRAC) + fixedMul(partial, xstep)) | 0;
+    let xintercept: Fixed =
+      ((relX1 >> MAPBTOFRAC) + fixedMul(partial, xstep)) | 0;
 
     let mapx = xt1;
     let mapy = yt1;
@@ -459,11 +519,21 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
       const side2 = pointOnDivlineSide(v2.x, v2.y, trace);
       if (side1 === side2) return true; // line isn't crossed
 
-      const lineDiv: Divline = { x: v1.x, y: v1.y, dx: linedef.dx, dy: linedef.dy };
+      const lineDiv: Divline = {
+        x: v1.x,
+        y: v1.y,
+        dx: linedef.dx,
+        dy: linedef.dy,
+      };
       const frac = interceptVector(trace, lineDiv);
       if (frac < 0) return true; // behind the trace
 
-      intercepts.push({ frac, isLine: true, lineIndex: linedefIndex, thing: null });
+      intercepts.push({
+        frac,
+        isLine: true,
+        lineIndex: linedefIndex,
+        thing: null,
+      });
       return true;
     };
 
@@ -490,7 +560,12 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
       const s2 = pointOnDivlineSide(tx2, ty2, trace);
       if (s1 === s2) return true; // line isn't crossed
 
-      const dl: Divline = { x: tx1, y: ty1, dx: (tx2 - tx1) | 0, dy: (ty2 - ty1) | 0 };
+      const dl: Divline = {
+        x: tx1,
+        y: ty1,
+        dx: (tx2 - tx1) | 0,
+        dy: (ty2 - ty1) | 0,
+      };
       const frac = interceptVector(trace, dl);
       if (frac < 0) return true; // behind source
 
@@ -541,16 +616,22 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
   }
 
   // ── P_AimLineAttack (p_map.c) ──────────────────────────────────────
-  function aimLineAttack(t1: Mobj, angle: Angle, distance: Fixed): AimLineAttackResult {
+  function aimLineAttack(
+    t1: Mobj,
+    angle: Angle,
+    distance: Fixed,
+  ): AimLineAttackResult {
     const fineIndex = (angle >>> ANGLETOFINESHIFT) & FINEMASK;
     shootthing = t1;
 
-    const x2: Fixed = (t1.x + (distance >> FRACBITS) * finecosine[fineIndex]!) | 0;
-    const y2: Fixed = (t1.y + (distance >> FRACBITS) * finesine[fineIndex]!) | 0;
+    const x2: Fixed =
+      (t1.x + (distance >> FRACBITS) * finecosine[fineIndex]!) | 0;
+    const y2: Fixed =
+      (t1.y + (distance >> FRACBITS) * finesine[fineIndex]!) | 0;
     shootz = (t1.z + (t1.height >> 1) + ((8 * FRACUNIT) | 0)) | 0;
 
     topslope = AIM_SLOPE_LIMIT;
-    bottomslope = (-AIM_SLOPE_LIMIT) | 0;
+    bottomslope = -AIM_SLOPE_LIMIT | 0;
 
     attackrange = distance;
     linetarget = null;
@@ -564,13 +645,21 @@ export function makeHitscanPrimitives(deps: HitscanPrimitivesDeps): HitscanPrimi
   }
 
   // ── P_LineAttack (p_map.c) ─────────────────────────────────────────
-  function lineAttack(t1: Mobj, angle: Angle, distance: Fixed, slope: Fixed, damage: number): void {
+  function lineAttack(
+    t1: Mobj,
+    angle: Angle,
+    distance: Fixed,
+    slope: Fixed,
+    damage: number,
+  ): void {
     const fineIndex = (angle >>> ANGLETOFINESHIFT) & FINEMASK;
     shootthing = t1;
     laDamage = damage;
 
-    const x2: Fixed = (t1.x + (distance >> FRACBITS) * finecosine[fineIndex]!) | 0;
-    const y2: Fixed = (t1.y + (distance >> FRACBITS) * finesine[fineIndex]!) | 0;
+    const x2: Fixed =
+      (t1.x + (distance >> FRACBITS) * finecosine[fineIndex]!) | 0;
+    const y2: Fixed =
+      (t1.y + (distance >> FRACBITS) * finesine[fineIndex]!) | 0;
     shootz = (t1.z + (t1.height >> 1) + ((8 * FRACUNIT) | 0)) | 0;
     attackrange = distance;
     aimslope = slope;

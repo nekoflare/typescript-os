@@ -34,10 +34,18 @@ export class AudioStream {
   static open(opts: AudioStreamOptions = {}): AudioStream {
     const rate = opts.rate ?? 48000;
     const channels = opts.channels ?? 2;
-    if (!(rate >= 1000 && rate <= 384000)) throw new RangeError(`audio: a rate of ${rate} Hz`);
-    if (!Number.isInteger(channels) || channels < 1 || channels > 8) throw new RangeError(`audio: ${channels} channels`);
-    const m = opts.output !== undefined ? findMixer(opts.output) : defaultMixer();
-    if (m === null) throw new Error(opts.output !== undefined ? `audio: no output ${opts.output}` : "audio: no output (no sound device with a driver)");
+    if (!(rate >= 1000 && rate <= 384000))
+      throw new RangeError(`audio: a rate of ${rate} Hz`);
+    if (!Number.isInteger(channels) || channels < 1 || channels > 8)
+      throw new RangeError(`audio: ${channels} channels`);
+    const m =
+      opts.output !== undefined ? findMixer(opts.output) : defaultMixer();
+    if (m === null)
+      throw new Error(
+        opts.output !== undefined
+          ? `audio: no output ${opts.output}`
+          : "audio: no output (no sound device with a driver)",
+      );
     return new AudioStream(m.attach(rate, channels, opts.session, opts.queue));
   }
 
@@ -113,7 +121,12 @@ export class AudioStream {
  * A sine wave: `ms` milliseconds of `hz` at `volume` (0 to 1), as mono
  * samples at `rate`, faded in and out over 5 ms (no clicks).
  */
-export function sine(hz: number, ms: number, rate = 48000, volume = 0.5): Float32Array {
+export function sine(
+  hz: number,
+  ms: number,
+  rate = 48000,
+  volume = 0.5,
+): Float32Array {
   const n = Math.round((rate * ms) / 1000);
   const fade = Math.min(n >> 1, Math.round(rate * 0.005));
   const out = new Float32Array(n);
@@ -126,7 +139,12 @@ export function sine(hz: number, ms: number, rate = 48000, volume = 0.5): Float3
 }
 
 /** Plays a tone on the default output and resolves once it's been heard. */
-export async function beep(hz = 880, ms = 200, volume = 0.5, session?: AudioSession): Promise<void> {
+export async function beep(
+  hz = 880,
+  ms = 200,
+  volume = 0.5,
+  session?: AudioSession,
+): Promise<void> {
   const s = AudioStream.open({ rate: 48000, channels: 1, session });
   try {
     await s.write(sine(hz, ms, 48000, volume));

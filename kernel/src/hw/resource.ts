@@ -18,8 +18,20 @@ import { hex } from "./io";
  * - none: there should be one but it can't be routed (`why`).
  */
 export type Irq =
-  | { type: "isa"; irq: number; trigger: Trigger; polarity: Polarity; shared: boolean }
-  | { type: "gsi"; gsi: number; trigger: Trigger; polarity: Polarity; shared: boolean }
+  | {
+      type: "isa";
+      irq: number;
+      trigger: Trigger;
+      polarity: Polarity;
+      shared: boolean;
+    }
+  | {
+      type: "gsi";
+      gsi: number;
+      trigger: Trigger;
+      polarity: Polarity;
+      shared: boolean;
+    }
   | { type: "fdt"; controller: string; cells: number[] }
   | { type: "none"; why: string };
 
@@ -28,7 +40,13 @@ export type Irq =
  * devices behind it, not registers of its own.
  */
 export type Resource =
-  | { kind: "mem"; base: number; size: number; prefetchable: boolean; window: boolean }
+  | {
+      kind: "mem";
+      base: number;
+      size: number;
+      prefetchable: boolean;
+      window: boolean;
+    }
   | { kind: "io"; base: number; size: number; window: boolean }
   | { kind: "bus"; base: number; size: number }
   | { kind: "irq"; irq: Irq }

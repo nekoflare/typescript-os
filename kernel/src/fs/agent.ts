@@ -4,15 +4,45 @@
 //
 // Who may ask it is up to the agent that started it, which is trusted, as the POSIX
 // kernel is (they say whom each call is for); apps' agents ask for who's logged on.
-import { imageFile, machineInfo, print, rawMemory, wallClock } from "jsos:intrinsics";
+import {
+  imageFile,
+  machineInfo,
+  print,
+  rawMemory,
+  wallClock,
+} from "jsos:intrinsics";
 import { deserialize } from "@/clone";
 import { onPeer, postPeer } from "@/globals";
 import { mountTable, startFiles, writeMountTable } from "./boot";
 import { codeOf } from "./errors";
 import { PAGE } from "./frames";
 import type { Supply } from "./frames";
-import { allDisks, diskAnswer, diskDevice, diskNews, findDisk, listDevices, rewritten, whenDisks, whenWritten } from "./disks";
-import { ANSWER, ATTACH, BLOCK_DONE, BOOT, CALL, DETACH, DISK, NOTICE, READY, REQUEST, RESPONSE, TELL, TRY } from "./protocol";
+import {
+  allDisks,
+  diskAnswer,
+  diskDevice,
+  diskNews,
+  findDisk,
+  listDevices,
+  rewritten,
+  whenDisks,
+  whenWritten,
+} from "./disks";
+import {
+  ANSWER,
+  ATTACH,
+  BLOCK_DONE,
+  BOOT,
+  CALL,
+  DETACH,
+  DISK,
+  NOTICE,
+  READY,
+  REQUEST,
+  RESPONSE,
+  TELL,
+  TRY,
+} from "./protocol";
 import type { Answer, Attach, BlockAnswer, DiskInfo, Notice } from "./protocol";
 import { perform } from "./server";
 import type { Client, FileServer } from "./server";
@@ -47,15 +77,21 @@ let block: ReturnType<typeof rawMemory> | null = null;
  */
 function memory(userland: boolean): Uint8Array | Supply {
   const total = machineInfo().memory;
-  if (!userland) return { bytes: total / 4, take: (bytes) => rawMemory(bytes)?.bytes };
-  block = rawMemory(Math.floor(Math.min(1536 * MIB, total * 0.45) / PAGE) * PAGE);
+  if (!userland)
+    return { bytes: total / 4, take: (bytes) => rawMemory(bytes)?.bytes };
+  block = rawMemory(
+    Math.floor(Math.min(1536 * MIB, total * 0.45) / PAGE) * PAGE,
+  );
   if (block === undefined) throw new Error("no memory for files");
   return block.bytes;
 }
 /** How long the disk the root is on may take to be there (ms), and those /etc/fstab names. */
 const ROOT_WAIT = 10000;
 /** The disk that `root` (as root= says it) names, once it's there; or now, if it's not to be waited for. */
-async function rootDisk(root: string, wait = true): Promise<Awaited<ReturnType<typeof findDisk>>> {
+async function rootDisk(
+  root: string,
+  wait = true,
+): Promise<Awaited<ReturnType<typeof findDisk>>> {
   const end = performance.now() + (wait ? ROOT_WAIT : 0);
   for (;;) {
     let wake: () => void = () => {};
@@ -76,19 +112,36 @@ async function rootDisk(root: string, wait = true): Promise<Awaited<ReturnType<t
 /** Starts, with the root on what `root` says. */
 async function boot(root: string | null): Promise<void> {
   const random = (b: Uint8Array): void => {
-    for (let i = 0; i < b.length; i += 65536) crypto.getRandomValues(b.subarray(i, Math.min(b.length, i + 65536)) as Uint8Array<ArrayBuffer>);
+    for (let i = 0; i < b.length; i += 65536)
+      crypto.getRandomValues(
+        b.subarray(i, Math.min(b.length, i + 65536)) as Uint8Array<ArrayBuffer>,
+      );
   };
-  const common = { memory, clock: wallClock, files: pictures, current: layoutFiles(), device: diskDevice, devices: listDevices, random };
+  const common = {
+    memory,
+    clock: wallClock,
+    files: pictures,
+    current: layoutFiles(),
+    device: diskDevice,
+    devices: listDevices,
+    random,
+  };
   const found = root === null ? null : await rootDisk(root);
   const device = found === null ? null : diskDevice(found.name);
-  if (root !== null && device === null) print(`filesystem: the root, ${root}, isn't there: files are in memory`);
+  if (root !== null && device === null)
+    print(`filesystem: the root, ${root}, isn't there: files are in memory`);
   if (found !== null && device !== null) {
     const source = `/dev/${found.name}`;
     try {
-      server = await startFiles({ ...common, root: { type: found.type, source, device } });
+      server = await startFiles({
+        ...common,
+        root: { type: found.type, source, device },
+      });
       print(`filesystem: the root is ${source} (${found.type})`);
     } catch (e) {
-      print(`filesystem: ${source} can't be the root: ${e instanceof Error ? e.message : String(e)}: files are in memory`);
+      print(
+        `filesystem: ${source} can't be the root: ${e instanceof Error ? e.message : String(e)}: files are in memory`,
+      );
     }
   }
   server ??= await startFiles({ ...common, root: null });
@@ -105,7 +158,11 @@ async function boot(root: string | null): Promise<void> {
   waiting = null;
   for (const m of early) hear(...m);
   // Where the block is, for who maps files.
-  postMessage(block === null || block === undefined ? null : { lo: block.lo, hi: block.hi, bytes: block.bytes.length });
+  postMessage(
+    block === null || block === undefined
+      ? null
+      : { lo: block.lo, hi: block.hi, bytes: block.bytes.length },
+  );
 }
 const warned = new Set<object>();
 /** What's mounted and wasn't unmounted as it should be, the last time, is told of. */
@@ -133,7 +190,8 @@ function attach({ agent, who }: Attach): void {
         setTimeout(() => {
           const keys = [...changed];
           changed.clear();
-          for (const key of keys) postPeer(agent, NOTICE, { type: "watch", key } satisfies Notice);
+          for (const key of keys)
+            postPeer(agent, NOTICE, { type: "watch", key } satisfies Notice);
         }, WATCH_DELAY);
       changed.add(n.key);
     }),
@@ -152,14 +210,25 @@ function detach(agent: number): void {
 function failure(name: string, e: unknown): Answer {
   if (e instanceof AtPortal) return ["portal", e.portal, e.rest];
   const code = codeOf(e);
-  if (code === "EIO") print(`filesystem: ${name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+  if (code === "EIO")
+    print(
+      `filesystem: ${name}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`,
+    );
   return ["error", code, ""];
 }
 /** Makes a call: its answer, or what it waits for, or (what takes its time) a promise of the answer. */
-function attempt(c: Client, name: string, args: unknown[]): Answer | Wait | Promise<Answer> {
+function attempt(
+  c: Client,
+  name: string,
+  args: unknown[],
+): Answer | Wait | Promise<Answer> {
   try {
     const r = perform(server, c, name, args);
-    if (r instanceof Promise) return r.then((v): Answer => ["ok", v], (e: unknown) => failure(name, e));
+    if (r instanceof Promise)
+      return r.then(
+        (v): Answer => ["ok", v],
+        (e: unknown) => failure(name, e),
+      );
     if (name === "mount" || name === "umount") {
       void writeMountTable(server);
       warn();
@@ -170,7 +239,12 @@ function attempt(c: Client, name: string, args: unknown[]): Answer | Wait | Prom
   }
 }
 /** Makes a call, again once there is what its driver waits for, and gives what came of it to `done`. */
-function call(c: Client, name: string, args: unknown[], done: (a: Answer) => void): void {
+function call(
+  c: Client,
+  name: string,
+  args: unknown[],
+  done: (a: Answer) => void,
+): void {
   const r = attempt(c, name, args);
   const end = (a: Answer): void => {
     done(a);
@@ -202,14 +276,20 @@ function tryCall(from: number, c: Client, name: string, args: unknown[]): void {
     postPeer(from, READY, [ticket, code]);
     server.frames.posted();
   };
-  if (r instanceof Promise) void r.then((a) => ready(a[0] === "error" ? a[1] : ""));
-  else r.ready.then(() => ready(""), () => ready(""));
+  if (r instanceof Promise)
+    void r.then((a) => ready(a[0] === "error" ? a[1] : ""));
+  else
+    r.ready.then(
+      () => ready(""),
+      () => ready(""),
+    );
 }
 
 let syncing = false;
 /** Writes what's kept elsewhere there, after a while. */
 function syncSoon(): void {
-  if (syncing || !server.mounts.mounts.some((m) => m.fs.unsynced && !m.ended)) return;
+  if (syncing || !server.mounts.mounts.some((m) => m.fs.unsynced && !m.ended))
+    return;
   syncing = true;
   setTimeout(() => {
     syncing = false;
@@ -247,20 +327,25 @@ function hear(from: number, kind: number, message: unknown): void {
   if (kind === CALL) {
     const calls = message as [string, ...unknown[]][];
     const [name, ...args] = calls.pop()!;
-    if (c === undefined) return void postPeer(from, ANSWER, ["error", "EPERM", ""]);
+    if (c === undefined)
+      return void postPeer(from, ANSWER, ["error", "EPERM", ""]);
     for (const [n, ...a] of calls) call(c, n, a, () => {});
     call(c, name, args, (a) => postPeer(from, ANSWER, a));
   } else if (kind === TRY) {
     const calls = message as [string, ...unknown[]][];
     const [name, ...args] = calls.pop()!;
-    if (c === undefined) return void postPeer(from, ANSWER, ["error", "EPERM", ""]);
+    if (c === undefined)
+      return void postPeer(from, ANSWER, ["error", "EPERM", ""]);
     for (const [n, ...a] of calls) call(c, n, a, () => {});
     tryCall(from, c, name, args);
   } else if (kind === TELL) {
-    if (c !== undefined) for (const [n, ...a] of message as [string, ...unknown[]][]) call(c, n, a, () => {});
+    if (c !== undefined)
+      for (const [n, ...a] of message as [string, ...unknown[]][])
+        call(c, n, a, () => {});
   } else if (kind === REQUEST) {
     const [id, name, ...args] = message as [number, string, ...unknown[]];
-    if (c === undefined) return void postPeer(from, RESPONSE, [id, "error", "EPERM", ""]);
+    if (c === undefined)
+      return void postPeer(from, RESPONSE, [id, "error", "EPERM", ""]);
     call(c, name, args, (a) => postPeer(from, RESPONSE, [id, ...a]));
   }
 }

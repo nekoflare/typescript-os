@@ -83,7 +83,9 @@ export class Pool {
     return n;
   }
   private refill(): boolean {
-    do for (const f of this.source.lend(LEND, this.floor === 0)) this.free.push(f);
+    do
+      for (const f of this.source.lend(LEND, this.floor === 0))
+        this.free.push(f);
     while (this.free.length === 0 && this.source.short?.());
     return this.free.length > 0;
   }
@@ -118,7 +120,8 @@ export class Pool {
     if (frame === ZERO_FRAME) return;
     if (--this.refs[frame] !== 0) return;
     this.free.push(frame);
-    if (this.free.length > KEEP) this.source.give(Int32Array.from(this.free.splice(KEEP / 2)));
+    if (this.free.length > KEEP)
+      this.source.give(Int32Array.from(this.free.splice(KEEP / 2)));
   }
 
   /** Where a frame is, as the machine's intrinsics want it: the lower half of its address, and the upper one. */
@@ -126,7 +129,9 @@ export class Pool {
     return (this.memory.lo + frame * PAGE) % 4294967296;
   }
   hi(frame: number): number {
-    return this.memory.hi + Math.floor((this.memory.lo + frame * PAGE) / 4294967296);
+    return (
+      this.memory.hi + Math.floor((this.memory.lo + frame * PAGE) / 4294967296)
+    );
   }
   /** It's about to be run as it is. */
   runs(frame: number): void {

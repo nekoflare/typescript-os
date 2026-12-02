@@ -41,8 +41,8 @@
  * ```
  */
 
-import type { Visplane } from './renderLimits';
-import type { VisplanePool } from './visplanes';
+import type { Visplane } from "./renderLimits";
+import type { VisplanePool } from "./visplanes";
 
 /** Per-plane dispatch callback (caller binds the render context). */
 export type VisplaneRenderer = (plane: Visplane) => void;
@@ -54,7 +54,12 @@ export type VisplaneRenderer = (plane: Visplane) => void;
  * `plane.picnum === skyFlatNum`, else `onRegularPlane` — in pool
  * order.
  */
-export function drawPlanes(pool: VisplanePool, skyFlatNum: number, onSkyPlane: VisplaneRenderer, onRegularPlane: VisplaneRenderer): void {
+export function drawPlanes(
+  pool: VisplanePool,
+  skyFlatNum: number,
+  onSkyPlane: VisplaneRenderer,
+  onRegularPlane: VisplaneRenderer,
+): void {
   for (let planeIndex = 0; planeIndex < pool.count; planeIndex += 1) {
     const plane = pool.planes[planeIndex]!;
 

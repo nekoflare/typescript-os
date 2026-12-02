@@ -34,8 +34,16 @@ type Root = {
 
 const roots = new Map<number, Root>();
 
-const surfaceOf = (w: WindowState): Surface => ({ pixels: w.pixels, width: w.w, height: w.h });
-const lookOf = (r: Root): WinLook => ({ frameless: r.window.frameless, resizable: r.window.resizable, ...(r.icon === null ? {} : { icon: r.icon }) });
+const surfaceOf = (w: WindowState): Surface => ({
+  pixels: w.pixels,
+  width: w.w,
+  height: w.h,
+});
+const lookOf = (r: Root): WinLook => ({
+  frameless: r.window.frameless,
+  resizable: r.window.resizable,
+  ...(r.icon === null ? {} : { icon: r.icon }),
+});
 
 function say(r: Root, m: FromApp): void {
   if (r.shown !== null) r.shown.receive(m);
@@ -45,7 +53,15 @@ function say(r: Root, m: FromApp): void {
 /** Opens clients' windows on the desktop from now on; returns the way to stop. */
 export function attachWayland(wm: WM): () => void {
   const windowOf = (r: Root, key: number) =>
-    wm.state().wins.find((w) => (key === 0 ? w.id === r.id : w.owner !== null && w.key === key && rootOf(wm.state().wins, w.id)?.id === r.id));
+    wm
+      .state()
+      .wins.find((w) =>
+        key === 0
+          ? w.id === r.id
+          : w.owner !== null &&
+            w.key === key &&
+            rootOf(wm.state().wins, w.id)?.id === r.id,
+      );
   onWayland((m: FromWayland) => {
     if (m.type === "wl-bell") return systemSound("ding");
     if (m.type === "wl-reset") {
@@ -56,20 +72,49 @@ export function attachWayland(wm: WM): () => void {
       return;
     }
     if (m.type === "wl-open") {
-      const icon = m.icon ?? usePrograms.getState().programs.find((p) => p.id === m.appId)?.icon ?? null;
-      const r: Root = { number: m.root, window: m.window, icon, id: null, shown: null, queued: [], told: 0 };
+      const icon =
+        m.icon ??
+        usePrograms.getState().programs.find((p) => p.id === m.appId)?.icon ??
+        null;
+      const r: Root = {
+        number: m.root,
+        window: m.window,
+        icon,
+        id: null,
+        shown: null,
+        queued: [],
+        told: 0,
+      };
       roots.set(m.root, r);
-      wm.openSized("wayland", String(m.root), m.window.title, m.window.w, m.window.h, lookOf(r));
+      wm.openSized(
+        "wayland",
+        String(m.root),
+        m.window.title,
+        m.window.w,
+        m.window.h,
+        lookOf(r),
+      );
       return;
     }
     const r = roots.get(m.root);
     if (r === undefined) return;
     if (m.type === "wl-app") say(r, m.m);
-    else if (m.type === "wl-shape") say(r, { type: "cursor", win: m.win, cursor: shapeCursor(m.shape) });
+    else if (m.type === "wl-shape")
+      say(r, { type: "cursor", win: m.win, cursor: shapeCursor(m.shape) });
     else if (m.type === "wl-state") {
       r.window = m.window;
       r.shown?.surface(0, surfaceOf(m.window));
-      say(r, { type: "update", win: 0, title: m.window.title, w: m.window.w, h: m.window.h, pixels: m.window.pixels, frameless: m.window.frameless, resizable: m.window.resizable, configured: m.window.configured });
+      say(r, {
+        type: "update",
+        win: 0,
+        title: m.window.title,
+        w: m.window.w,
+        h: m.window.h,
+        pixels: m.window.pixels,
+        frameless: m.window.frameless,
+        resizable: m.window.resizable,
+        configured: m.window.configured,
+      });
     } else if (m.type === "wl-icon") {
       r.icon = m.icon;
       if (r.id !== null && m.icon !== null) wm.setLook(r.id, { icon: m.icon });
@@ -105,28 +150,57 @@ export function attachWayland(wm: WM): () => void {
 }
 
 /** How big the desktop is, and the part of it that's windows'. */
-export function desktopSize(w: number, h: number, areaW: number, areaH: number): void {
+export function desktopSize(
+  w: number,
+  h: number,
+  areaW: number,
+  areaH: number,
+): void {
   toWayland({ type: "wl-desktop", w, h, areaW, areaH });
 }
 
 /** Toplevel `number` has window `id`: what's said to it, and to whom it says things once that's connected. */
-export function waylandRoot(number: number, id: number, wm: WM): { send(m: ToApp): void; desk: Desk; connect(s: Shown): void; gone(): void } {
+export function waylandRoot(
+  number: number,
+  id: number,
+  wm: WM,
+): { send(m: ToApp): void; desk: Desk; connect(s: Shown): void; gone(): void } {
   const r = roots.get(number);
   const post = (m: ToWayland): void => toWayland(m);
   if (r === undefined) {
     // It's gone already.
     const nothing = (): void => {};
-    return { send: nothing, desk: { configure: () => 0, focus: nothing, show: nothing, place: nothing }, connect: () => wm.close(id), gone: nothing };
+    return {
+      send: nothing,
+      desk: {
+        configure: () => 0,
+        focus: nothing,
+        show: nothing,
+        place: nothing,
+      },
+      connect: () => wm.close(id),
+      gone: nothing,
+    };
   }
   r.id = id;
   return {
     send: (m) => post({ type: "wl-app", root: number, m }),
     desk: {
       configure: (win, w, h, maximized, fullscreen) => {
-        post({ type: "wl-configure", root: number, win, n: ++r.told, w, h, maximized, fullscreen });
+        post({
+          type: "wl-configure",
+          root: number,
+          win,
+          n: ++r.told,
+          w,
+          h,
+          maximized,
+          fullscreen,
+        });
         return r.told;
       },
-      focus: (win, active) => post({ type: "wl-focus", root: number, win, active }),
+      focus: (win, active) =>
+        post({ type: "wl-focus", root: number, win, active }),
       show: (win, shown) => post({ type: "wl-show", root: number, win, shown }),
       place: (win, x, y) => post({ type: "wl-place", root: number, win, x, y }),
     },

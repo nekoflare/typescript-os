@@ -17,7 +17,10 @@ const FIRST = TRANSFER_FRAME + TRANSFER_BYTES / PAGE;
 const PIECE = 256;
 
 /** Memory to be taken as it's needed: so much in all. */
-export type Supply = { bytes: number; take(bytes: number): Uint8Array | undefined };
+export type Supply = {
+  bytes: number;
+  take(bytes: number): Uint8Array | undefined;
+};
 
 /** A file whose pages are kept elsewhere too (block.ts), so that memory can do without those that are there as they are here. */
 export interface Keeper {
@@ -59,7 +62,13 @@ export class Frames {
       this.supply = null;
       this.words = new Int32Array(memory.buffer, memory.byteOffset, PAGE / 4);
       this.total = Math.floor(memory.length / PAGE);
-      for (let f = 0; f < this.total; f += PIECE) this.pieces.push(memory.subarray(f * PAGE, Math.min(memory.length, (f + PIECE) * PAGE)));
+      for (let f = 0; f < this.total; f += PIECE)
+        this.pieces.push(
+          memory.subarray(
+            f * PAGE,
+            Math.min(memory.length, (f + PIECE) * PAGE),
+          ),
+        );
       this.clear(ZERO_FRAME);
     } else {
       this.supply = memory;
@@ -116,7 +125,11 @@ export class Frames {
   transfer(length: number): Uint8Array {
     if (this.supply !== null) throw new Error("nobody shares this memory");
     const first = this.pieces[0];
-    return new Uint8Array(first.buffer, first.byteOffset + TRANSFER_FRAME * PAGE, Math.min(length, TRANSFER_BYTES));
+    return new Uint8Array(
+      first.buffer,
+      first.byteOffset + TRANSFER_FRAME * PAGE,
+      Math.min(length, TRANSFER_BYTES),
+    );
   }
   /** A frame, its contents whatever they were; 0 if there's none (but the `reserve`, if it isn't root's). */
   take(root: boolean): number {
@@ -142,7 +155,10 @@ export class Frames {
   }
   /** Many at once, as many as there are; what's kept for root stays. */
   lend(count: number, root: boolean): Int32Array {
-    let n = Math.max(0, Math.min(count, this.available - (root ? 0 : this.reserve)));
+    let n = Math.max(
+      0,
+      Math.min(count, this.available - (root ? 0 : this.reserve)),
+    );
     if (n > this.unused) this.reclaim(n - this.unused);
     n = Math.min(n, this.unused);
     const out = new Int32Array(n);

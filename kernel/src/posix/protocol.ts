@@ -2,10 +2,22 @@
 import type { FromWayland, ToWayland } from "@/wayland/messages";
 
 /** Whom programs run as. */
-export type User = { name: string; uid: number; gid: number; groups: number[]; home: string; shell: string };
+export type User = {
+  name: string;
+  uid: number;
+  gid: number;
+  groups: number[];
+  home: string;
+  shell: string;
+};
 
 /** The first message: the filesystem's agent, and the memory it has. */
-export type Start = { type: "start"; files: number; memory: { lo: number; hi: number; bytes: number }; hostname: string };
+export type Start = {
+  type: "start";
+  files: number;
+  memory: { lo: number; hi: number; bytes: number };
+  hostname: string;
+};
 
 export type ToPosix =
   | Start
@@ -16,14 +28,29 @@ export type ToPosix =
   | { type: "stop" }
   | { type: "hostname"; name: string }
   /** A terminal with somebody's shell, or with a program: its path, and argv. */
-  | { type: "open"; id: number; rows: number; cols: number; user: User; argv?: string[]; cwd?: string }
+  | {
+      type: "open";
+      id: number;
+      rows: number;
+      cols: number;
+      user: User;
+      argv?: string[];
+      cwd?: string;
+    }
   | { type: "input"; id: number; data: Uint8Array }
   | { type: "resize"; id: number; rows: number; cols: number }
   /** So many bytes of output were taken: more may come. */
   | { type: "ack"; id: number; bytes: number }
   | { type: "close"; id: number }
   /** Starts a program that has windows of its own, or one of the system's (`system`: no session's end ends it). */
-  | { type: "launch"; path: string; args: string[]; user: User; cwd?: string; system?: boolean }
+  | {
+      type: "launch";
+      path: string;
+      args: string[];
+      user: User;
+      cwd?: string;
+      system?: boolean;
+    }
   | ToWayland
   | FromNet
   | FromSound;
@@ -57,7 +84,13 @@ export type ToNet =
   /** Asks for a net-config. */
   | { type: "net-query" }
   /** (localPort 0: any that's free.) */
-  | { type: "tcp-connect"; id: number; ip: number; port: number; localPort: number }
+  | {
+      type: "tcp-connect";
+      id: number;
+      ip: number;
+      port: number;
+      localPort: number;
+    }
   /** Takes connections to a port (or changes how many may wait); answered by tcp-listening. */
   | { type: "tcp-listen"; port: number; ip: number; backlog: number }
   | { type: "tcp-unlisten"; port: number }
@@ -74,14 +107,28 @@ export type ToNet =
   /** Takes datagrams to a port; answered by udp-opened. */
   | { type: "udp-open"; port: number }
   | { type: "udp-close"; port: number }
-  | { type: "udp-send"; port: number; ip: number; toPort: number; ttl: number; data: Uint8Array }
+  | {
+      type: "udp-send";
+      port: number;
+      ip: number;
+      toPort: number;
+      ttl: number;
+      data: Uint8Array;
+    }
   | { type: "udp-taken"; port: number; bytes: number };
 
 export type FromNet =
   | { type: "net-config"; ifaces: NetIface[] }
   | { type: "tcp-listening"; port: number; errno: number }
   /** A peer has connected. */
-  | { type: "tcp-incoming"; port: number; id: number; ip: number; fromPort: number; localIp: number }
+  | {
+      type: "tcp-incoming";
+      port: number;
+      id: number;
+      ip: number;
+      fromPort: number;
+      localIp: number;
+    }
   | { type: "tcp-open"; id: number; localIp: number }
   | { type: "tcp-data"; id: number; data: Uint8Array }
   /** So many bytes were taken: more may come. */
@@ -90,18 +137,44 @@ export type FromNet =
   /** It's over (errno 0: both sides closed it). */
   | { type: "tcp-gone"; id: number; errno: number }
   | { type: "udp-opened"; port: number; errno: number }
-  | { type: "udp-data"; port: number; ip: number; fromPort: number; dst: number; data: Uint8Array }
+  | {
+      type: "udp-data";
+      port: number;
+      ip: number;
+      fromPort: number;
+      dst: number;
+      data: Uint8Array;
+    }
   | { type: "udp-sent"; port: number; bytes: number }
   /** A datagram to there wasn't delivered. */
-  | { type: "udp-error"; port: number; ip: number; toPort: number; errno: number };
+  | {
+      type: "udp-error";
+      port: number;
+      ip: number;
+      toPort: number;
+      errno: number;
+    };
 
 // Sound is the desktop's agent's, too (soundservice.ts); what programs play comes as streams,
 // by numbers of the POSIX kernel's (oss.ts), which sends no more than was taken makes room for.
 
 export type SoundOutput = { name: string; description: string };
 export type ToSound =
-  | { type: "sound-open"; id: number; output: number; rate: number; channels: number; pid: number; program: string }
-  | { type: "sound-data"; id: number; bytes: number; samples: Int16Array | Float32Array }
+  | {
+      type: "sound-open";
+      id: number;
+      output: number;
+      rate: number;
+      channels: number;
+      pid: number;
+      program: string;
+    }
+  | {
+      type: "sound-data";
+      id: number;
+      bytes: number;
+      samples: Int16Array | Float32Array;
+    }
   /** Answered by sound-drained, once all of it was heard. */
   | { type: "sound-drain"; id: number }
   | { type: "sound-pause"; id: number; paused: boolean }

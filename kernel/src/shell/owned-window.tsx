@@ -59,7 +59,13 @@ export class WindowHost {
 
   /** What the desktop says to one of the windows (its input, a close request, a dismissal); false if it isn't for one. */
   deliver(m: ToApp): boolean {
-    if (m.type !== "pointer" && m.type !== "key" && m.type !== "close" && m.type !== "dismiss") return false;
+    if (
+      m.type !== "pointer" &&
+      m.type !== "key" &&
+      m.type !== "close" &&
+      m.type !== "dismiss"
+    )
+      return false;
     const w = this.windows.get(m.win);
     if (w === undefined) return m.win !== 0;
     if (m.type === "pointer") w.root.pointer(m.x, m.y, m.buttons, m.wheel);
@@ -81,7 +87,11 @@ const OwnerContext = createContext(0);
 function sharedSurface(width: number, height: number): Surface {
   const w = Math.max(1, Math.round(width));
   const h = Math.max(1, Math.round(height));
-  return { pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)), width: w, height: h };
+  return {
+    pixels: new Uint32Array(new SharedArrayBuffer(w * h * 4)),
+    width: w,
+    height: h,
+  };
 }
 
 type Props = {
@@ -103,7 +113,19 @@ type Props = {
   children?: ReactNode;
 };
 
-export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, height, onClose, onDismiss, testID, children }: Props) {
+export function OwnedWindow({
+  kind = "dialog",
+  modal,
+  title = "",
+  x,
+  y,
+  width,
+  height,
+  onClose,
+  onDismiss,
+  testID,
+  children,
+}: Props) {
   const owner = useContext(OwnerContext);
   const host = useContext(WindowHostContext) ?? nowhere;
   const { theme } = useTheme();
@@ -117,14 +139,42 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
     const surface = sharedSurface(width ?? 1, height ?? 1);
     let root: ScreenPortal | null = null;
     const screen = newScreen(surface, {
-      present: (x0, y0, x1, y1) => host.send({ type: "frame", win: key, x0, y0, x1, y1, ids: root?.testIds() ?? {} }),
+      present: (x0, y0, x1, y1) =>
+        host.send({
+          type: "frame",
+          win: key,
+          x0,
+          y0,
+          x1,
+          y1,
+          ids: root?.testIds() ?? {},
+        }),
       cursor: (cursor) => host.send({ type: "cursor", win: key, cursor }),
     });
-    const w: Open = { key, root: null as unknown as ScreenPortal, surface, opened: false, onClose, onDismiss };
+    const w: Open = {
+      key,
+      root: null as unknown as ScreenPortal,
+      surface,
+      opened: false,
+      onClose,
+      onDismiss,
+    };
     const open = () => {
       const l = latest.current;
       w.opened = true;
-      host.send({ type: "open", win: key, owner, kind: l.kind, modal: l.kind === "dialog" && l.modal !== false, title: l.title, x: l.x, y: l.y, w: w.surface.width, h: w.surface.height, pixels: w.surface.pixels });
+      host.send({
+        type: "open",
+        win: key,
+        owner,
+        kind: l.kind,
+        modal: l.kind === "dialog" && l.modal !== false,
+        title: l.title,
+        x: l.x,
+        y: l.y,
+        w: w.surface.width,
+        h: w.surface.height,
+        pixels: w.surface.pixels,
+      });
     };
     // Sized to its content: a surface that size once it's laid out, then the window.
     const fit = (fw: number, fh: number) => {
@@ -133,9 +183,20 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
       w.surface = s;
       w.root.resize(s);
       if (!w.opened) open();
-      else host.send({ type: "update", win: key, title: latest.current.title, w: s.width, h: s.height, pixels: s.pixels });
+      else
+        host.send({
+          type: "update",
+          win: key,
+          title: latest.current.title,
+          w: s.width,
+          h: s.height,
+          pixels: s.pixels,
+        });
     };
-    root = screenPortal(screen, fits ? { background: C.base, fit } : { background: C.base });
+    root = screenPortal(
+      screen,
+      fits ? { background: C.base, fit } : { background: C.base },
+    );
     w.root = root;
     host.windows.set(key, w);
     if (!fits) open();
@@ -159,16 +220,34 @@ export function OwnedWindow({ kind = "dialog", modal, title = "", x, y, width, h
     }
     if (!win.opened) return;
     let s = win.surface;
-    if (!fits && (s.width !== Math.max(1, Math.round(width)) || s.height !== Math.max(1, Math.round(height)))) {
+    if (
+      !fits &&
+      (s.width !== Math.max(1, Math.round(width)) ||
+        s.height !== Math.max(1, Math.round(height)))
+    ) {
       s = sharedSurface(width, height);
       win.surface = s;
       win.root.resize(s);
     }
-    host.send({ type: "update", win: win.key, title, w: s.width, h: s.height, pixels: s.pixels });
+    host.send({
+      type: "update",
+      win: win.key,
+      title,
+      w: s.width,
+      h: s.height,
+      pixels: s.pixels,
+    });
   }, [title, width, height]);
   return win.root.portal(
     <OwnerContext.Provider value={win.key}>
-      <View testID={testID} style={{ ...(fits ? {} : { width, height }), backgroundColor: C.base, ...rootTextStyle(theme.look, C) }}>
+      <View
+        testID={testID}
+        style={{
+          ...(fits ? {} : { width, height }),
+          backgroundColor: C.base,
+          ...rootTextStyle(theme.look, C),
+        }}
+      >
         {children}
       </View>
     </OwnerContext.Provider>,

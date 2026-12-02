@@ -32,10 +32,10 @@ export const VANILLA_ST_NUMBER_Y = 171;
 export const VANILLA_ST_TALLNUM_WIDTH = 14;
 export const VANILLA_ST_SHORTNUM_WIDTH = 4;
 
-export const VANILLA_ST_PATCH_TALLNUM_PREFIX = 'STTNUM';
-export const VANILLA_ST_PATCH_SHORTNUM_PREFIX = 'STYSNUM';
-export const VANILLA_ST_PATCH_TALL_PERCENT = 'STTPRCNT';
-export const VANILLA_ST_PATCH_SHORT_PERCENT = 'STYSPRCNT';
+export const VANILLA_ST_PATCH_TALLNUM_PREFIX = "STTNUM";
+export const VANILLA_ST_PATCH_SHORTNUM_PREFIX = "STYSNUM";
+export const VANILLA_ST_PATCH_TALL_PERCENT = "STTPRCNT";
+export const VANILLA_ST_PATCH_SHORT_PERCENT = "STYSPRCNT";
 
 /** Return the lump name for the tall (red) digit `digit` (0..9). */
 export function tallDigitPatchName(digit: number): string {

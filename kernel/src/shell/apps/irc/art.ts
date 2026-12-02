@@ -22,7 +22,8 @@ const COLORS: Record<string, number> = {
   B: 0x804000,
 };
 const art = (rows: string[]): Surface => bitmap(rows, COLORS);
-const recolor = (rows: string[], from: string, to: string): string[] => rows.map((r) => r.split(from).join(to));
+const recolor = (rows: string[], from: string, to: string): string[] =>
+  rows.map((r) => r.split(from).join(to));
 
 // ---- the toolbar
 
@@ -123,7 +124,8 @@ function page(letter: string[], color: string): Surface {
     "................",
   ].map((r) => r.split(""));
   letter.forEach((row, y) => {
-    for (let x = 0; x < row.length; x++) if (row[x] === "#") rows[6 + y][6 + x] = color;
+    for (let x = 0; x < row.length; x++)
+      if (row[x] === "#") rows[6 + y][6 + x] = color;
   });
   return art(rows.map((r) => r.join("")));
 }
@@ -380,30 +382,45 @@ const QUERY = [
   "................",
 ];
 
-export const WIN_ICONS = { status: art(STATUS), channel: art(CHANNEL), query: art(QUERY), list: art(LIST) };
+export const WIN_ICONS = {
+  status: art(STATUS),
+  channel: art(CHANNEL),
+  query: art(QUERY),
+  list: art(LIST),
+};
 
 // ---- mIRC's own icon: two speech balloons
 
 function balloons(n: number): Surface {
   const px = new Uint32Array(n * n);
   const put = (x: number, y: number, c: number) => {
-    if (x >= 0 && y >= 0 && x < n && y < n) px[y * n + x] = (0xff000000 | c) >>> 0;
+    if (x >= 0 && y >= 0 && x < n && y < n)
+      px[y * n + x] = (0xff000000 | c) >>> 0;
   };
   const k = n / 32;
-  const balloon = (cx: number, cy: number, rx: number, ry: number, fill: number, tailX: number, tailDir: number) => {
+  const balloon = (
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    fill: number,
+    tailX: number,
+    tailDir: number,
+  ) => {
     for (let y = 0; y < n; y++)
       for (let x = 0; x < n; x++) {
         const dx = (x + 0.5 - cx * k) / (rx * k);
         const dy = (y + 0.5 - cy * k) / (ry * k);
         const d = dx * dx + dy * dy;
-        if (d <= 1) put(x, y, d > (1 - 2.2 / (rx * k)) ? 0x000000 : fill);
+        if (d <= 1) put(x, y, d > 1 - 2.2 / (rx * k) ? 0x000000 : fill);
       }
     // The tail: a triangle under it.
     const top = Math.round((cy + ry - 1.5) * k);
     for (let i = 0; i < Math.round(6 * k); i++) {
       const x0 = Math.round(tailX * k) + tailDir * i;
       put(x0, top + i, 0x000000);
-      for (let j = 1; j < Math.max(1, Math.round(4 * k) - i); j++) put(x0 - tailDir * j, top + i - 0, i === 0 ? fill : fill);
+      for (let j = 1; j < Math.max(1, Math.round(4 * k) - i); j++)
+        put(x0 - tailDir * j, top + i - 0, i === 0 ? fill : fill);
       put(x0 - tailDir * Math.max(1, Math.round(4 * k) - i), top + i, 0x000000);
     }
   };
@@ -420,4 +437,7 @@ function balloons(n: number): Surface {
   return { pixels: px, width: n, height: n };
 }
 
-export const MIRC_ICON: Surface & { small: Surface } = { ...balloons(32), small: balloons(16) };
+export const MIRC_ICON: Surface & { small: Surface } = {
+  ...balloons(32),
+  small: balloons(16),
+};

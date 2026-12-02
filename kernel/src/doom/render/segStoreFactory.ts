@@ -26,15 +26,22 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Angle } from '@/doom/core/angle';
+import type { Angle } from "@/doom/core/angle";
 
-import type { SolidWallDrawer, TwoSidedWallDrawer } from './renderSeg';
-import { segRenderModel } from './segRenderModel';
-import type { FlatNumberResolver, SegRenderScene, TextureNumberResolver } from './segRenderModel';
-import type { StoreWallRangeFn } from './solidSegs';
-import type { StoreWallRangeTextures, StoreWallRangeView } from './storeWallRange';
-import { makeWallStore } from './wallStore';
-import type { ResolveRenderSegDeps, WallStoreHooks } from './wallStore';
+import type { SolidWallDrawer, TwoSidedWallDrawer } from "./renderSeg";
+import { segRenderModel } from "./segRenderModel";
+import type {
+  FlatNumberResolver,
+  SegRenderScene,
+  TextureNumberResolver,
+} from "./segRenderModel";
+import type { StoreWallRangeFn } from "./solidSegs";
+import type {
+  StoreWallRangeTextures,
+  StoreWallRangeView,
+} from "./storeWallRange";
+import { makeWallStore } from "./wallStore";
+import type { ResolveRenderSegDeps, WallStoreHooks } from "./wallStore";
 
 /**
  * `(segIndex, rwAngle1) → StoreWallRangeFn` — the `curline`-bound
@@ -82,5 +89,15 @@ export function makeSegStoreFactory(
 ): SegStore {
   const buildModel = hooks.segRenderModelFn ?? segRenderModel;
 
-  return (segIndex: number, rwAngle1: Angle): StoreWallRangeFn => makeWallStore(buildModel(scene, segIndex, flatNumber, textureNumber), rwAngle1, view, textures, resolve, drawSolid, drawTwoSided, hooks);
+  return (segIndex: number, rwAngle1: Angle): StoreWallRangeFn =>
+    makeWallStore(
+      buildModel(scene, segIndex, flatNumber, textureNumber),
+      rwAngle1,
+      view,
+      textures,
+      resolve,
+      drawSolid,
+      drawTwoSided,
+      hooks,
+    );
 }

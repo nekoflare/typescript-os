@@ -5,7 +5,14 @@
 // waits for it, and Ctrl+C tells it to stop (c.job.cancelled). What isn't one of its
 // commands but a POSIX program runs in a window of its own (bash.tsx).
 import { acpi, describeAcpi } from "@/hw/acpi";
-import { amlSummary, describeAml, describeValue, evaluate, namespaceLines, opsLine } from "@/hw/aml";
+import {
+  amlSummary,
+  describeAml,
+  describeValue,
+  evaluate,
+  namespaceLines,
+  opsLine,
+} from "@/hw/aml";
 import { eachDevice } from "@/hw/device";
 import { eventStats } from "@/hw/events";
 import { describeResource } from "@/hw/resource";
@@ -22,7 +29,14 @@ import { formatMac } from "@/net/nic";
 import { allIfaces, describeIface, ping } from "@/net/stack";
 import type { PingResult } from "@/net/stack";
 import { DnsError, dnsServers, dnsCache, lookup as dnsLookup } from "@/net/dns";
-import { HttpError, formatUrl, get, parseUrl, request, resolveUrl } from "@/net/http";
+import {
+  HttpError,
+  formatUrl,
+  get,
+  parseUrl,
+  request,
+  resolveUrl,
+} from "@/net/http";
 import { TlsError } from "@/net/tls";
 import type { Header, HttpResponse, Url } from "@/net/http";
 import type { TcpSocket } from "@/net/socket";
@@ -120,7 +134,11 @@ function calc(src: string): number {
     }
     let j = i;
     if (c !== undefined && ((c >= "0" && c <= "9") || c === ".")) {
-      while (j < src.length && ((src[j] >= "0" && src[j] <= "9") || src[j] === ".")) j++;
+      while (
+        j < src.length &&
+        ((src[j] >= "0" && src[j] <= "9") || src[j] === ".")
+      )
+        j++;
       const v = Number(src.slice(i, j));
       if (Number.isNaN(v)) fail("bad number");
       i = j;
@@ -128,7 +146,8 @@ function calc(src: string): number {
     }
     while (j < src.length && src[j] >= "a" && src[j] <= "z") j++;
     const name = src.slice(i, j);
-    if (!name) return fail(c === undefined ? "unexpected end" : `unexpected "${c}"`);
+    if (!name)
+      return fail(c === undefined ? "unexpected end" : `unexpected "${c}"`);
     i = j;
     if (name in CONSTS) return CONSTS[name];
     if (!(name in FUNCS)) return fail(`unknown name "${name}"`);
@@ -174,10 +193,18 @@ function fib(n: number): number {
 
 /** A command still running: Ctrl+C sets `cancelled`, and `stop` (if it has one) wakes it to notice. */
 /** A command that runs: Ctrl+C cancels it (and calls stop), unless its interrupt takes the key (and says so). */
-type Job = { cancelled: boolean; stop: (() => void) | null; interrupt?: (() => boolean) | null };
+type Job = {
+  cancelled: boolean;
+  stop: (() => void) | null;
+  interrupt?: (() => boolean) | null;
+};
 
 /** A line a running command asks for: what it's shown after, whether what's typed shows, and who gets it (null: Ctrl+C). */
-type Reading = { prompt: string; echo: boolean; resolve: (line: string | null) => void };
+type Reading = {
+  prompt: string;
+  echo: boolean;
+  resolve: (line: string | null) => void;
+};
 
 type State = {
   lines: Line[];
@@ -218,7 +245,10 @@ export type Ctx = {
   redraw: () => void;
   job: Job;
 };
-export type Command = { help: string; run: (args: string[], c: Ctx) => void | Promise<void> };
+export type Command = {
+  help: string;
+  run: (args: string[], c: Ctx) => void | Promise<void>;
+};
 
 // ---- ping: ICMP echo, as iputils' ping says it (cmd's in the classic look)
 
@@ -240,7 +270,10 @@ function pause(job: Job, ms: number): Promise<void> {
 let pingId = 0x4a53;
 
 async function pingCommand(a: string[], c: Ctx): Promise<void> {
-  let count = 4, size = c.classic ? 32 : 56, interval = 1000, target: string | null = null;
+  let count = 4,
+    size = c.classic ? 32 : 56,
+    interval = 1000,
+    target: string | null = null;
   for (let k = 0; k < a.length; k++) {
     const flag = c.classic ? a[k].toLowerCase().replace(/^\//, "-") : a[k];
     const num = () => Number(a[++k]);
@@ -248,27 +281,57 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
     else if (flag === "-s" || flag === "-l") size = num();
     else if (flag === "-i") interval = num() * 1000;
     else if (flag === "-t") count = Infinity;
-    else if (flag.startsWith("-")) return c.out(`ping: unknown option ${a[k]}`, "red");
+    else if (flag.startsWith("-"))
+      return c.out(`ping: unknown option ${a[k]}`, "red");
     else target = a[k];
   }
-  if (target === null) return c.out(c.classic ? "usage: ping [-t] [-n count] [-l size] host" : "usage: ping [-c count] [-s size] [-i interval] [-t] host", "red");
-  if (!(count >= 1) || !Number.isInteger(size) || size < 0 || size > 1472 || !(interval >= 200)) return c.out("ping: bad count, size (0-1472) or interval (0.2 s at least)", "red");
+  if (target === null)
+    return c.out(
+      c.classic
+        ? "usage: ping [-t] [-n count] [-l size] host"
+        : "usage: ping [-c count] [-s size] [-i interval] [-t] host",
+      "red",
+    );
+  if (
+    !(count >= 1) ||
+    !Number.isInteger(size) ||
+    size < 0 ||
+    size > 1472 ||
+    !(interval >= 200)
+  )
+    return c.out(
+      "ping: bad count, size (0-1472) or interval (0.2 s at least)",
+      "red",
+    );
   let dst = parseIp(target);
   if (dst === null) {
     try {
       dst = (await dnsLookup(target)).addresses[0];
     } catch (e) {
       if (!(e instanceof DnsError)) throw e;
-      const why = e.code === "TIMEOUT" ? "Temporary failure in name resolution" : "Name or service not known";
-      return c.out(c.classic ? `Ping request could not find host ${target}. Please check the name and try again.` : `ping: ${target}: ${why}`, "red");
+      const why =
+        e.code === "TIMEOUT"
+          ? "Temporary failure in name resolution"
+          : "Name or service not known";
+      return c.out(
+        c.classic
+          ? `Ping request could not find host ${target}. Please check the name and try again.`
+          : `ping: ${target}: ${why}`,
+        "red",
+      );
     }
   }
   const ip = formatIp(dst);
   const named = target !== ip;
   const id = pingId++ & 0xffff;
-  c.out(c.classic ? `Pinging ${named ? `${target} [${ip}]` : ip} with ${size} bytes of data:` : `PING ${target} (${ip}) ${size}(${size + 28}) bytes of data.`);
+  c.out(
+    c.classic
+      ? `Pinging ${named ? `${target} [${ip}]` : ip} with ${size} bytes of data:`
+      : `PING ${target} (${ip}) ${size}(${size + 28}) bytes of data.`,
+  );
   const times: number[] = [];
-  let sent = 0, errors = 0;
+  let sent = 0,
+    errors = 0;
   const started = performance.now();
   for (let seq = 1; seq <= count && !c.job.cancelled; seq++) {
     const t0 = performance.now();
@@ -280,36 +343,64 @@ async function pingCommand(a: string[], c: Ctx): Promise<void> {
     }
     if (r.kind === "reply") {
       times.push(r.ms);
-      const ms = r.ms < 1 ? Math.round(r.ms * 1000) / 1000 : Math.round(r.ms * 10) / 10;
-      c.out(c.classic ? `Reply from ${formatIp(r.from)}: bytes=${r.bytes - 8} time${r.ms < 1 ? "<1" : "=" + Math.round(r.ms)}ms TTL=${r.ttl}` : `${r.bytes} bytes from ${formatIp(r.from)}: icmp_seq=${seq} ttl=${r.ttl} time=${ms} ms`);
+      const ms =
+        r.ms < 1 ? Math.round(r.ms * 1000) / 1000 : Math.round(r.ms * 10) / 10;
+      c.out(
+        c.classic
+          ? `Reply from ${formatIp(r.from)}: bytes=${r.bytes - 8} time${r.ms < 1 ? "<1" : "=" + Math.round(r.ms)}ms TTL=${r.ttl}`
+          : `${r.bytes} bytes from ${formatIp(r.from)}: icmp_seq=${seq} ttl=${r.ttl} time=${ms} ms`,
+      );
     } else if (r.kind === "error") {
       errors++;
       const from = r.from !== 0 ? formatIp(r.from) : ip;
-      c.out(c.classic ? `Reply from ${from}: ${r.message[0] + r.message.slice(1).toLowerCase()}.` : `From ${from} icmp_seq=${seq} ${r.message}`, "red");
-    } else c.out(c.classic ? "Request timed out." : `Request timeout for icmp_seq ${seq}`, "subtext");
-    if (seq < count && !c.job.cancelled) await pause(c.job, Math.max(0, interval - (performance.now() - t0)));
+      c.out(
+        c.classic
+          ? `Reply from ${from}: ${r.message[0] + r.message.slice(1).toLowerCase()}.`
+          : `From ${from} icmp_seq=${seq} ${r.message}`,
+        "red",
+      );
+    } else
+      c.out(
+        c.classic
+          ? "Request timed out."
+          : `Request timeout for icmp_seq ${seq}`,
+        "subtext",
+      );
+    if (seq < count && !c.job.cancelled)
+      await pause(c.job, Math.max(0, interval - (performance.now() - t0)));
   }
   const got = times.length;
   const loss = sent ? Math.round(((sent - got) / sent) * 100) : 0;
-  const min = got ? Math.min(...times) : 0, max = got ? Math.max(...times) : 0;
+  const min = got ? Math.min(...times) : 0,
+    max = got ? Math.max(...times) : 0;
   const avg = got ? times.reduce((x, y) => x + y, 0) / got : 0;
   const r3 = (x: number) => (Math.round(x * 1000) / 1000).toFixed(3);
   if (c.classic) {
     c.out("");
     c.out(`Ping statistics for ${ip}:`);
-    c.out(`    Packets: Sent = ${sent}, Received = ${got}, Lost = ${sent - got} (${loss}% loss),`);
+    c.out(
+      `    Packets: Sent = ${sent}, Received = ${got}, Lost = ${sent - got} (${loss}% loss),`,
+    );
     if (got) {
       c.out("Approximate round trip times in milli-seconds:");
-      c.out(`    Minimum = ${Math.round(min)}ms, Maximum = ${Math.round(max)}ms, Average = ${Math.round(avg)}ms`);
+      c.out(
+        `    Minimum = ${Math.round(min)}ms, Maximum = ${Math.round(max)}ms, Average = ${Math.round(avg)}ms`,
+      );
     }
     if (c.job.cancelled) c.out("Control-C");
   } else {
     c.out("");
     c.out(`--- ${target} ping statistics ---`);
-    c.out(`${sent} packets transmitted, ${got} received${errors ? `, +${errors} errors` : ""}, ${loss}% packet loss, time ${Math.round(performance.now() - started)}ms`);
+    c.out(
+      `${sent} packets transmitted, ${got} received${errors ? `, +${errors} errors` : ""}, ${loss}% packet loss, time ${Math.round(performance.now() - started)}ms`,
+    );
     if (got) {
-      const mdev = Math.sqrt(times.reduce((x, t) => x + (t - avg) * (t - avg), 0) / got);
-      c.out(`rtt min/avg/max/mdev = ${r3(min)}/${r3(avg)}/${r3(max)}/${r3(mdev)} ms`);
+      const mdev = Math.sqrt(
+        times.reduce((x, t) => x + (t - avg) * (t - avg), 0) / got,
+      );
+      c.out(
+        `rtt min/avg/max/mdev = ${r3(min)}/${r3(avg)}/${r3(max)}/${r3(mdev)} ms`,
+      );
     }
   }
 }
@@ -345,25 +436,43 @@ function printable(line: string): string {
 function curlError(e: unknown, url: Url | null, ms: number): string {
   const msg = e instanceof Error ? e.message : String(e);
   const where = url !== null ? `${url.host} port ${url.port}` : "";
-  if (e instanceof DnsError) return e.code === "TIMEOUT" ? `curl: (6) Could not resolve host: ${url?.host} (no answer from the DNS servers)` : `curl: (6) Could not resolve host: ${url?.host}`;
+  if (e instanceof DnsError)
+    return e.code === "TIMEOUT"
+      ? `curl: (6) Could not resolve host: ${url?.host} (no answer from the DNS servers)`
+      : `curl: (6) Could not resolve host: ${url?.host}`;
   if (msg === "Interrupted") return "";
-  if (msg === "Connection timed out") return `curl: (28) Failed to connect to ${where} after ${Math.round(ms)} ms: Timeout was reached`;
+  if (msg === "Connection timed out")
+    return `curl: (28) Failed to connect to ${where} after ${Math.round(ms)} ms: Timeout was reached`;
   if (msg.startsWith("Operation timed out")) return `curl: (28) ${msg}`;
-  if (/refused|unreachable|Unreachable/.test(msg)) return `curl: (7) Failed to connect to ${where} after ${Math.round(ms)} ms: ${msg}`;
-  if (msg.startsWith("Empty reply")) return "curl: (52) Empty reply from server";
+  if (/refused|unreachable|Unreachable/.test(msg))
+    return `curl: (7) Failed to connect to ${where} after ${Math.round(ms)} ms: ${msg}`;
+  if (msg.startsWith("Empty reply"))
+    return "curl: (52) Empty reply from server";
   if (/^Transfer closed/.test(msg)) return `curl: (18) ${msg}`;
-  if (/reset by peer|aborted/.test(msg)) return `curl: (56) Recv failure: ${msg}`;
-  if (e instanceof TlsError && msg.startsWith("SSL certificate problem")) return `curl: (60) ${msg}`;
+  if (/reset by peer|aborted/.test(msg))
+    return `curl: (56) Recv failure: ${msg}`;
+  if (e instanceof TlsError && msg.startsWith("SSL certificate problem"))
+    return `curl: (60) ${msg}`;
   if (e instanceof TlsError) return `curl: (35) TLS connect error: ${msg}`;
   if (/not supported/.test(msg)) return `curl: (1) ${msg}`;
-  if (e instanceof HttpError && url === null) return `curl: (3) URL rejected: ${msg}`;
+  if (e instanceof HttpError && url === null)
+    return `curl: (3) URL rejected: ${msg}`;
   if (e instanceof HttpError) return `curl: (8) ${msg}`;
   return `curl: ${msg}`;
 }
 
 async function curlCommand(a: string[], c: Ctx): Promise<void> {
-  let target: string | null = null, method: string | null = null, data: string | undefined;
-  let include = false, insecure = false, head = false, verbose = false, follow = false, silent = false, maxTime = Infinity, maxRedirs = 50;
+  let target: string | null = null,
+    method: string | null = null,
+    data: string | undefined;
+  let include = false,
+    insecure = false,
+    head = false,
+    verbose = false,
+    follow = false,
+    silent = false,
+    maxTime = Infinity,
+    maxRedirs = 50;
   const headers: Header[] = [];
   for (let k = 0; k < a.length; k++) {
     const f = a[k];
@@ -378,8 +487,10 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
     else if (f === "-L" || f === "--location") follow = true;
     else if (f === "-s" || f === "--silent") silent = true;
     else if (f === "-X" || f === "--request") method = val();
-    else if (f === "-d" || f === "--data") data = data === undefined ? val() : `${data}&${val()}`;
-    else if (f === "-A" || f === "--user-agent") headers.push(["User-Agent", val()]);
+    else if (f === "-d" || f === "--data")
+      data = data === undefined ? val() : `${data}&${val()}`;
+    else if (f === "-A" || f === "--user-agent")
+      headers.push(["User-Agent", val()]);
     else if (f === "-m" || f === "--max-time") maxTime = Number(val()) * 1000;
     else if (f === "--max-redirs") maxRedirs = Number(val());
     else if (f === "-H" || f === "--header") {
@@ -387,15 +498,21 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
       const colon = h.indexOf(":");
       if (colon <= 0) return c.out(`curl: option -H: bad header ${h}`, "red");
       headers.push([h.slice(0, colon).trim(), h.slice(colon + 1).trim()]);
-    } else if (f === "-h" || f === "--help") return CURL_USAGE.forEach((l) => c.out(l));
-    else if (f.startsWith("-") && f.length > 1) return c.out(`curl: option ${f}: is unknown (curl --help)`, "red");
+    } else if (f === "-h" || f === "--help")
+      return CURL_USAGE.forEach((l) => c.out(l));
+    else if (f.startsWith("-") && f.length > 1)
+      return c.out(`curl: option ${f}: is unknown (curl --help)`, "red");
     else target = f;
   }
   if (target === null) {
     c.out("curl: no URL specified!", "red");
     return c.out("curl: try 'curl --help' for more information", "red");
   }
-  if (!(maxTime > 0)) return c.out("curl: option -m: expected a proper numerical parameter", "red");
+  if (!(maxTime > 0))
+    return c.out(
+      "curl: option -m: expected a proper numerical parameter",
+      "red",
+    );
 
   // Ctrl+C or --max-time: the socket aborts, or (before there is one) the wait ends.
   let sock: TcpSocket | null = null;
@@ -408,10 +525,19 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
   };
   c.job.stop = () => stop("Interrupted");
   const started = performance.now();
-  if (maxTime !== Infinity) void sleep(maxTime).then(() => stop(`Operation timed out after ${Math.round(performance.now() - started)} milliseconds`));
+  if (maxTime !== Infinity)
+    void sleep(maxTime).then(() =>
+      stop(
+        `Operation timed out after ${Math.round(performance.now() - started)} milliseconds`,
+      ),
+    );
 
   const info = (kind: "*" | ">" | "<", text: string) => {
-    if (verbose) c.out(`${kind} ${text}`, kind === "*" ? "subtext" : kind === ">" ? "sky" : "accent");
+    if (verbose)
+      c.out(
+        `${kind} ${text}`,
+        kind === "*" ? "subtext" : kind === ">" ? "sky" : "accent",
+      );
   };
   let url: Url | null = null;
   let res: HttpResponse | null = null;
@@ -421,7 +547,8 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
       res = await Promise.race([
         request({
           url,
-          method: method ?? (head ? "HEAD" : data !== undefined ? "POST" : "GET"),
+          method:
+            method ?? (head ? "HEAD" : data !== undefined ? "POST" : "GET"),
           headers,
           body: data,
           timeout: maxTime,
@@ -444,13 +571,23 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
         c.out("");
       }
       const location = res.header("location");
-      if (follow && location !== null && res.status >= 300 && res.status < 400) {
-        if (redirects >= maxRedirs) throw new HttpError(`Maximum (${maxRedirs}) redirects followed`);
+      if (
+        follow &&
+        location !== null &&
+        res.status >= 300 &&
+        res.status < 400
+      ) {
+        if (redirects >= maxRedirs)
+          throw new HttpError(`Maximum (${maxRedirs}) redirects followed`);
         res.close();
         url = resolveUrl(url, location);
         info("*", `Issue another request to this URL: '${formatUrl(url)}'`);
         // 301, 302 and 303 turn a POST into a GET, as curl does.
-        if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === null)) data = undefined;
+        if (
+          res.status === 303 ||
+          ((res.status === 301 || res.status === 302) && method === null)
+        )
+          data = undefined;
         continue;
       }
       break;
@@ -467,9 +604,15 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
       bytesIn += chunk.length;
       if (chunk.includes(0)) {
         res.close();
-        c.out("Warning: Binary output can mess up your terminal. Use \"--output -\" to tell", "red");
-        c.out("Warning: curl to output it to your terminal anyway, or consider \"--output", "red");
-        c.out("Warning: <FILE>\" to save to a file.", "red");
+        c.out(
+          'Warning: Binary output can mess up your terminal. Use "--output -" to tell',
+          "red",
+        );
+        c.out(
+          'Warning: curl to output it to your terminal anyway, or consider "--output',
+          "red",
+        );
+        c.out('Warning: <FILE>" to save to a file.', "red");
         return;
       }
       const joined = new Uint8Array(pending.length + chunk.length);
@@ -480,11 +623,16 @@ async function curlCommand(a: string[], c: Ctx): Promise<void> {
         pending = joined;
         continue;
       }
-      for (const l of decoder.decode(joined.subarray(0, lastNl)).split("\n")) c.out(printable(l.replace(/\r$/, "")));
+      for (const l of decoder.decode(joined.subarray(0, lastNl)).split("\n"))
+        c.out(printable(l.replace(/\r$/, "")));
       pending = joined.slice(lastNl + 1);
     }
-    if (pending.length) c.out(printable(decoder.decode(pending).replace(/\r$/, "")));
-    info("*", `shutting down connection #0 (${bytesIn} bytes in ${Math.round(performance.now() - started)} ms)`);
+    if (pending.length)
+      c.out(printable(decoder.decode(pending).replace(/\r$/, "")));
+    info(
+      "*",
+      `shutting down connection #0 (${bytesIn} bytes in ${Math.round(performance.now() - started)} ms)`,
+    );
   } catch (e) {
     res?.close();
     const m = curlError(e, url, performance.now() - started);
@@ -502,26 +650,35 @@ async function nslookupCommand(a: string[], c: Ctx): Promise<void> {
     const cached = dnsCache();
     c.out(`Servers: ${dnsServers().map(formatIp).join(", ")}`);
     if (!cached.length) return c.out("nothing cached", "subtext");
-    for (const e of cached) c.out(`${e.name.padEnd(32)} ${e.answer}  (${e.ttl} s)`, "subtext");
+    for (const e of cached)
+      c.out(`${e.name.padEnd(32)} ${e.answer}  (${e.ttl} s)`, "subtext");
     return;
   }
   try {
     const r = await dnsLookup(name);
-    const server = r.server !== 0 ? formatIp(r.server) : formatIp(dnsServers()[0]);
+    const server =
+      r.server !== 0 ? formatIp(r.server) : formatIp(dnsServers()[0]);
     if (c.classic) {
-      c.out(`Server:  ${server === "1.1.1.1" ? "one.one.one.one" : server === "8.8.8.8" ? "dns.google" : "UnKnown"}`);
+      c.out(
+        `Server:  ${server === "1.1.1.1" ? "one.one.one.one" : server === "8.8.8.8" ? "dns.google" : "UnKnown"}`,
+      );
       c.out(`Address:  ${server}`);
       c.out("");
       c.out("Non-authoritative answer:");
       c.out(`Name:    ${r.canonical}`);
-      c.out(`${r.addresses.length > 1 ? "Addresses" : "Address"}:  ${r.addresses.map(formatIp).join("\n          ")}`);
+      c.out(
+        `${r.addresses.length > 1 ? "Addresses" : "Address"}:  ${r.addresses.map(formatIp).join("\n          ")}`,
+      );
       if (r.canonical !== r.name) c.out(`Aliases:  ${r.name}`);
     } else {
       c.out(`Server:\t\t${server}`.replace(/\t/g, "    "));
       c.out(`Address:\t${server}#53`.replace(/\t/g, "    "));
       c.out("");
       c.out("Non-authoritative answer:");
-      if (r.canonical !== r.name) c.out(`${r.name}\tcanonical name = ${r.canonical}.`.replace(/\t/g, "    "));
+      if (r.canonical !== r.name)
+        c.out(
+          `${r.name}\tcanonical name = ${r.canonical}.`.replace(/\t/g, "    "),
+        );
       for (const ip of r.addresses) {
         c.out(`Name:\t${r.canonical}`.replace(/\t/g, "    "));
         c.out(`Address: ${formatIp(ip)}`);
@@ -530,30 +687,53 @@ async function nslookupCommand(a: string[], c: Ctx): Promise<void> {
   } catch (e) {
     if (!(e instanceof DnsError)) throw e;
     const server = formatIp(dnsServers()[0]);
-    if (e.code === "TIMEOUT") return c.out(";; connection timed out; no servers could be reached", "red");
+    if (e.code === "TIMEOUT")
+      return c.out(
+        ";; connection timed out; no servers could be reached",
+        "red",
+      );
     c.out(`Server:    ${server}`);
     c.out(`Address:   ${server}#53`);
     c.out("");
-    c.out(e.code === "NODATA" ? `*** Can't find ${name}: No answer` : `** server can't find ${name}: NXDOMAIN`, "red");
+    c.out(
+      e.code === "NODATA"
+        ? `*** Can't find ${name}: No answer`
+        : `** server can't find ${name}: NXDOMAIN`,
+      "red",
+    );
   }
 }
 
 function netstatCommand(c: Ctx): void {
   const conns = allConnections();
   c.out("Proto Local Address          Foreign Address        State", "subtext");
-  for (const k of conns) c.out(`tcp   ${`${formatIp(k.localIp)}:${k.localPort}`.padEnd(22)} ${`${formatIp(k.remoteIp)}:${k.remotePort}`.padEnd(22)} ${k.describe()}`);
+  for (const k of conns)
+    c.out(
+      `tcp   ${`${formatIp(k.localIp)}:${k.localPort}`.padEnd(22)} ${`${formatIp(k.remoteIp)}:${k.remotePort}`.padEnd(22)} ${k.describe()}`,
+    );
   const listeners = allListeners();
-  for (const l of listeners) c.out(`tcp   ${`${formatIp(l.ip)}:${l.port}`.padEnd(22)} ${"0.0.0.0:*".padEnd(22)} LISTEN`);
-  if (!conns.length && !listeners.length) c.out("(no TCP connections)", "subtext");
+  for (const l of listeners)
+    c.out(
+      `tcp   ${`${formatIp(l.ip)}:${l.port}`.padEnd(22)} ${"0.0.0.0:*".padEnd(22)} LISTEN`,
+    );
+  if (!conns.length && !listeners.length)
+    c.out("(no TCP connections)", "subtext");
   const t = tcpStats;
-  c.out(`TCP: ${t.segsIn} segments in, ${t.segsOut} out, ${t.retransmits} retransmitted, ${t.resetsIn} resets in, ${t.resetsOut} out, ${t.badChecksum} bad checksums`, "subtext");
+  c.out(
+    `TCP: ${t.segsIn} segments in, ${t.segsOut} out, ${t.retransmits} retransmitted, ${t.resetsIn} resets in, ${t.resetsOut} out, ${t.badChecksum} bad checksums`,
+    "subtext",
+  );
 }
 
 // ---- audio: the outputs, a tone, the volume
 
 function audioCommand(c: Ctx): void {
   const ms = allMixers();
-  if (!ms.length) return c.out("no audio outputs (no sound device with a driver: lsdev)", "red");
+  if (!ms.length)
+    return c.out(
+      "no audio outputs (no sound device with a driver: lsdev)",
+      "red",
+    );
   for (const m of ms) c.out(describeMixer(m));
 }
 
@@ -561,7 +741,8 @@ function audioCommand(c: Ctx): void {
 async function beepCommand(a: string[], c: Ctx): Promise<void> {
   const hz = a[0] !== undefined ? Number(a[0]) : 880;
   const ms = a[1] !== undefined ? Number(a[1]) : 300;
-  if (!(hz >= 20 && hz <= 20000) || !(ms > 0 && ms <= 60000)) return c.out("usage: beep [hz 20-20000] [ms up to 60000]", "red");
+  if (!(hz >= 20 && hz <= 20000) || !(ms > 0 && ms <= 60000))
+    return c.out("usage: beep [hz 20-20000] [ms up to 60000]", "red");
   let s: AudioStream;
   try {
     s = AudioStream.open({ rate: 48000, channels: 1, session: c.audio });
@@ -571,7 +752,8 @@ async function beepCommand(a: string[], c: Ctx): Promise<void> {
   try {
     // A tenth of a second at a time, so Ctrl+C stops it soon.
     const tone = sine(hz, ms, 48000, 0.4);
-    for (let i = 0; i < tone.length && !c.job.cancelled; i += 4800) await s.write(tone.subarray(i, i + 4800));
+    for (let i = 0; i < tone.length && !c.job.cancelled; i += 4800)
+      await s.write(tone.subarray(i, i + 4800));
     if (!c.job.cancelled) await s.drain();
   } finally {
     s.close();
@@ -580,7 +762,11 @@ async function beepCommand(a: string[], c: Ctx): Promise<void> {
 
 /** aplay <file or url>: a WAV, played as it's read, or as it arrives over HTTP (Ctrl+C stops it). */
 async function aplayCommand(a: string[], c: Ctx): Promise<void> {
-  if (a.length !== 1 || a[0].startsWith("-")) return c.out("usage: aplay file.wav, or http://host[:port]/file.wav (the host machine is 10.0.2.2: make serve-media)", "red");
+  if (a.length !== 1 || a[0].startsWith("-"))
+    return c.out(
+      "usage: aplay file.wav, or http://host[:port]/file.wav (the host machine is 10.0.2.2: make serve-media)",
+      "red",
+    );
   if (!/^https?:\/\//.test(a[0])) return playFile(pathOf(c, a[0]), a[0], c);
   const held: { sock: TcpSocket | null } = { sock: null };
   let s: AudioStream | null = null;
@@ -596,7 +782,10 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
     const url = res.url;
     if (res.status !== 200) {
       res.close();
-      return c.out(`aplay: ${formatUrl(url)}: HTTP ${res.status} ${res.statusText}`, "red");
+      return c.out(
+        `aplay: ${formatUrl(url)}: HTTP ${res.status} ${res.statusText}`,
+        "red",
+      );
     }
     const wav = new WavReader();
     for await (const bytes of res.body) {
@@ -604,11 +793,27 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
       const samples = wav.push(bytes);
       if (s === null && wav.format !== null) {
         const f = wav.format;
-        const kind = f.codec === 3 ? `Float ${f.bits} bit` : f.bits === 8 ? "Unsigned 8 bit" : `Signed ${f.bits} bit`;
-        const chans = f.channels === 1 ? "Mono" : f.channels === 2 ? "Stereo" : `Channels ${f.channels}`;
+        const kind =
+          f.codec === 3
+            ? `Float ${f.bits} bit`
+            : f.bits === 8
+              ? "Unsigned 8 bit"
+              : `Signed ${f.bits} bit`;
+        const chans =
+          f.channels === 1
+            ? "Mono"
+            : f.channels === 2
+              ? "Stereo"
+              : `Channels ${f.channels}`;
         const dur = wav.duration;
-        c.out(`Playing WAVE '${formatUrl(url)}' : ${kind} Little Endian, Rate ${f.rate} Hz, ${chans}${dur !== null ? `, ${formatDuration(dur * 1000)}` : ""}`);
-        s = AudioStream.open({ rate: f.rate, channels: f.channels, session: c.audio });
+        c.out(
+          `Playing WAVE '${formatUrl(url)}' : ${kind} Little Endian, Rate ${f.rate} Hz, ${chans}${dur !== null ? `, ${formatDuration(dur * 1000)}` : ""}`,
+        );
+        s = AudioStream.open({
+          rate: f.rate,
+          channels: f.channels,
+          session: c.audio,
+        });
       }
       if (samples !== null && s !== null) await s.write(samples);
       if (wav.done) break;
@@ -617,7 +822,11 @@ async function aplayCommand(a: string[], c: Ctx): Promise<void> {
     if (!c.job.cancelled) await s.drain();
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    if (!c.job.cancelled && msg !== "Interrupted") c.out(`aplay: ${a[0]}: ${msg}${msg === "Connection timed out" ? " (is make serve-media running? the host is 10.0.2.2)" : ""}`, "red");
+    if (!c.job.cancelled && msg !== "Interrupted")
+      c.out(
+        `aplay: ${a[0]}: ${msg}${msg === "Connection timed out" ? " (is make serve-media running? the host is 10.0.2.2)" : ""}`,
+        "red",
+      );
   } finally {
     s?.close();
   }
@@ -629,14 +838,20 @@ async function playFile(path: string, typed: string, c: Ctx): Promise<void> {
   let s: AudioStream | null = null;
   try {
     const wav = new WavReader();
-    for (let pos = 0; !c.job.cancelled && !wav.done; ) {
+    for (let pos = 0; !c.job.cancelled && !wav.done;) {
       const { data, size } = await files.read(path, pos, 65536);
       pos += data.length;
       const samples = wav.push(data);
       if (s === null && wav.format !== null) {
         const f = wav.format;
-        c.out(`Playing WAVE '${typed}' : ${f.codec === 3 ? `Float ${f.bits} bit` : f.bits === 8 ? "Unsigned 8 bit" : `Signed ${f.bits} bit`} Little Endian, Rate ${f.rate} Hz, ${f.channels === 1 ? "Mono" : f.channels === 2 ? "Stereo" : `Channels ${f.channels}`}`);
-        s = AudioStream.open({ rate: f.rate, channels: f.channels, session: c.audio });
+        c.out(
+          `Playing WAVE '${typed}' : ${f.codec === 3 ? `Float ${f.bits} bit` : f.bits === 8 ? "Unsigned 8 bit" : `Signed ${f.bits} bit`} Little Endian, Rate ${f.rate} Hz, ${f.channels === 1 ? "Mono" : f.channels === 2 ? "Stereo" : `Channels ${f.channels}`}`,
+        );
+        s = AudioStream.open({
+          rate: f.rate,
+          channels: f.channels,
+          session: c.audio,
+        });
       }
       if (samples !== null && s !== null) await s.write(samples);
       if (pos >= size) break;
@@ -652,24 +867,33 @@ async function playFile(path: string, typed: string, c: Ctx): Promise<void> {
 
 /** volume [output] [0-100 | mute | unmute]: the master volume. */
 function volumeCommand(a: string[], c: Ctx): void {
-  const m = a.length && findMixer(a[0]) !== null ? findMixer(a.shift()!) : defaultMixer();
+  const m =
+    a.length && findMixer(a[0]) !== null
+      ? findMixer(a.shift()!)
+      : defaultMixer();
   if (m === null) return c.out("volume: no audio output", "red");
   const v = a[0];
   if (v === "mute" || v === "unmute") m.setVolume(m.volume, v === "mute");
   else if (v !== undefined) {
     const n = Number(v.replace(/%$/, ""));
-    if (!(n >= 0 && n <= 100)) return c.out("usage: volume [output] [0-100 | mute | unmute]", "red");
+    if (!(n >= 0 && n <= 100))
+      return c.out("usage: volume [output] [0-100 | mute | unmute]", "red");
     m.setVolume(n / 100, false);
   }
-  c.out(`${m.name}: volume ${Math.round(m.volume * 100)}%${m.muted ? " (muted)" : ""}${m.pcm.hasVolume ? "" : " (software)"}`);
+  c.out(
+    `${m.name}: volume ${Math.round(m.volume * 100)}%${m.muted ? " (muted)" : ""}${m.pcm.hasVolume ? "" : " (software)"}`,
+  );
 }
 
 function ifconfigCommand(c: Ctx): void {
   const ifs = allIfaces();
-  if (!ifs.length) return c.out("no network interfaces (no NIC with a driver: lsdev)", "red");
+  if (!ifs.length)
+    return c.out("no network interfaces (no NIC with a driver: lsdev)", "red");
   ifs.forEach((i, k) => {
     if (k) c.out("");
-    describeIface(i).forEach((l, n) => c.out(l, n === 0 ? "accent" : undefined));
+    describeIface(i).forEach((l, n) =>
+      c.out(l, n === 0 ? "accent" : undefined),
+    );
   });
 }
 
@@ -685,18 +909,29 @@ function ipconfigCommand(a: string[], c: Ctx): void {
     c.out("");
     if (all) {
       c.out(`        Description . . . . . . . . . . . : ${i.nic.describe()}`);
-      c.out(`        Physical Address. . . . . . . . . : ${formatMac(i.nic.mac).toUpperCase().replace(/:/g, "-")}`);
+      c.out(
+        `        Physical Address. . . . . . . . . : ${formatMac(i.nic.mac).toUpperCase().replace(/:/g, "-")}`,
+      );
       c.out(`        DHCP Enabled. . . . . . . . . . . : Yes`);
     }
     if (!i.nic.link) {
       c.out("        Media State . . . . . . . . . . . : Cable Disconnected");
       continue;
     }
-    const mask = i.ip ? formatIp(i.prefix === 0 ? 0 : (0xffffffff << (32 - i.prefix)) >>> 0) : "0.0.0.0";
-    c.out(`        IP Address. . . . . . . . . . . . : ${i.ip ? formatIp(i.ip) : "0.0.0.0"}`);
+    const mask = i.ip
+      ? formatIp(i.prefix === 0 ? 0 : (0xffffffff << (32 - i.prefix)) >>> 0)
+      : "0.0.0.0";
+    c.out(
+      `        IP Address. . . . . . . . . . . . : ${i.ip ? formatIp(i.ip) : "0.0.0.0"}`,
+    );
     c.out(`        Subnet Mask . . . . . . . . . . . : ${mask}`);
-    c.out(`        Default Gateway . . . . . . . . . : ${i.gateway ? formatIp(i.gateway) : ""}`);
-    if (all && i.dns.length) c.out(`        DNS Servers . . . . . . . . . . . : ${i.dns.map(formatIp).join(", ")}`);
+    c.out(
+      `        Default Gateway . . . . . . . . . : ${i.gateway ? formatIp(i.gateway) : ""}`,
+    );
+    if (all && i.dns.length)
+      c.out(
+        `        DNS Servers . . . . . . . . . . . : ${i.dns.map(formatIp).join(", ")}`,
+      );
   }
 }
 
@@ -704,18 +939,28 @@ const COMMANDS: Record<string, Command> = {
   help: {
     help: "list the commands",
     run: (_a, c) => {
-      for (const [name, cmd] of Object.entries(COMMANDS)) c.out(`  ${name.padEnd(10)} ${cmd.help}`);
+      for (const [name, cmd] of Object.entries(COMMANDS))
+        c.out(`  ${name.padEnd(10)} ${cmd.help}`);
     },
   },
-  clear: { help: "clear the screen (or Ctrl+L)", run: (_a, c) => void (c.st.lines = []) },
+  clear: {
+    help: "clear the screen (or Ctrl+L)",
+    run: (_a, c) => void (c.st.lines = []),
+  },
   echo: { help: "print its arguments", run: (a, c) => c.out(a.join(" ")) },
   ...FILE_COMMANDS,
-  date: { help: "the date and time (by the RTC)", run: (_a, c) => c.out(formatDate(wallClock(), true, useSystem.getState().clock24)) },
+  date: {
+    help: "the date and time (by the RTC)",
+    run: (_a, c) =>
+      c.out(formatDate(wallClock(), true, useSystem.getState().clock24)),
+  },
   uptime: {
     help: "time since boot (and how much of it the CPU was halted)",
     run: (_a, c) => {
       const up = performance.now();
-      c.out(`up ${formatDuration(up)}, CPU halted ${Math.round((idleTime() / up) * 100)}% of it (${Math.round(idleTime())} ms)`);
+      c.out(
+        `up ${formatDuration(up)}, CPU halted ${Math.round((idleTime() / up) * 100)}% of it (${Math.round(idleTime())} ms)`,
+      );
     },
   },
   free: {
@@ -731,16 +976,28 @@ const COMMANDS: Record<string, Command> = {
       const t = performance.now();
       gc();
       const after = gcStats().inUse;
-      c.out(`freed ${bytes(Math.max(0, before - after))} in ${Math.round((performance.now() - t) * 10) / 10} ms, ${bytes(after)} in use`);
+      c.out(
+        `freed ${bytes(Math.max(0, before - after))} in ${Math.round((performance.now() - t) * 10) / 10} ms, ${bytes(after)} in use`,
+      );
     },
   },
-  uname: { help: "what system this is", run: (a, c) => c.out(a[0] === "-a" ? `TypeScriptOS ${hostname()} 0.1 ${__JSOS_ARCH__} TypeScript/jsosc React/` + reactVersion : "TypeScriptOS") },
+  uname: {
+    help: "what system this is",
+    run: (a, c) =>
+      c.out(
+        a[0] === "-a"
+          ? `TypeScriptOS ${hostname()} 0.1 ${__JSOS_ARCH__} TypeScript/jsosc React/` +
+              reactVersion
+          : "TypeScriptOS",
+      ),
+  },
   neofetch: {
     help: "the system, with a logo",
     run: (_a, c) => {
       const m = machineInfo();
       const g = gcStats();
-      const title = (): string => `${currentUser()?.name ?? "nobody"}@${hostname()}`;
+      const title = (): string =>
+        `${currentUser()?.name ?? "nobody"}@${hostname()}`;
       const info = [
         title(),
         "-".repeat(title().length),
@@ -753,7 +1010,10 @@ const COMMANDS: Record<string, Command> = {
         `Memory: ${bytes(g.inUse)} / ${bytes(m.memory)}`,
       ];
       for (let i = 0; i < Math.max(LOGO.length, info.length); i++) {
-        c.out((LOGO[i] ?? "".padEnd(LOGO[0].length)) + "  " + (info[i] ?? ""), i < LOGO.length ? "accent" : undefined);
+        c.out(
+          (LOGO[i] ?? "".padEnd(LOGO[0].length)) + "  " + (info[i] ?? ""),
+          i < LOGO.length ? "accent" : undefined,
+        );
       }
     },
   },
@@ -761,10 +1021,13 @@ const COMMANDS: Record<string, Command> = {
     help: "fib n, recursively (a benchmark)",
     run: (a, c) => {
       const n = Number(a[0] ?? 25);
-      if (!Number.isInteger(n) || n < 0 || n > 35) return c.out("fib: n must be an integer from 0 to 35", "red");
+      if (!Number.isInteger(n) || n < 0 || n > 35)
+        return c.out("fib: n must be an integer from 0 to 35", "red");
       const t = performance.now();
       const v = fib(n);
-      c.out(`fib(${n}) = ${v} in ${Math.round((performance.now() - t) * 10) / 10} ms`);
+      c.out(
+        `fib(${n}) = ${v} in ${Math.round((performance.now() - t) * 10) / 10} ms`,
+      );
     },
   },
   calc: {
@@ -780,29 +1043,52 @@ const COMMANDS: Record<string, Command> = {
   open: {
     help: "open an app, or a file or folder with one: open notes, open .",
     run: async (a, c) => {
-      const app = APPS.find((x) => x.id === a[0] || x.title.toLowerCase() === (a[0] ?? "").toLowerCase());
-      if (app !== undefined) return c.wm.open(app.id, a[1] === undefined ? undefined : pathOf(c, a[1]));
-      if (a.length === 0) return c.out(`open: try one of ${APPS.map((x) => x.id).join(", ")}`, "red");
+      const app = APPS.find(
+        (x) =>
+          x.id === a[0] || x.title.toLowerCase() === (a[0] ?? "").toLowerCase(),
+      );
+      if (app !== undefined)
+        return c.wm.open(
+          app.id,
+          a[1] === undefined ? undefined : pathOf(c, a[1]),
+        );
+      if (a.length === 0)
+        return c.out(
+          `open: try one of ${APPS.map((x) => x.id).join(", ")}`,
+          "red",
+        );
       const path = pathOf(c, a[0]);
       const stat = await sessionFiles().find(path);
-      if (stat === null) return c.out(`open: ${a[0]}: neither an app nor a file`, "red");
+      if (stat === null)
+        return c.out(`open: ${a[0]}: neither an app nor a file`, "red");
       const kind = kindOf({ name: path, stat, leads: 0, target: "" });
       if (kind === "folder") c.wm.open("files", path);
       else if (kind === "picture") c.wm.open("imageview", path);
       else if (kind === "video") c.wm.open("video", path);
-      else if (kind === "program") c.wm.open("bash", runArg({ argv: [path, path], cwd: c.st.cwd }));
+      else if (kind === "program")
+        c.wm.open("bash", runArg({ argv: [path, path], cwd: c.st.cwd }));
       else if (kind === "sound") return playFile(path, a[0], c);
       else c.wm.open("notes", path);
     },
   },
-  history: { help: "the commands so far", run: (_a, c) => c.st.history.forEach((h, i) => c.out(`${String(i + 1).padStart(4)}  ${h}`)) },
+  history: {
+    help: "the commands so far",
+    run: (_a, c) =>
+      c.st.history.forEach((h, i) =>
+        c.out(`${String(i + 1).padStart(4)}  ${h}`),
+      ),
+  },
   colors: {
     help: "the palette",
     run: (_a, c) => {
-      for (const [name, color] of Object.entries(c.colors)) c.out(`██████ ${name}`, color);
+      for (const [name, color] of Object.entries(c.colors))
+        c.out(`██████ ${name}`, color);
     },
   },
-  react: { help: "which React this is", run: (_a, c) => c.out(`React ${reactVersion}, unmodified from npm`) },
+  react: {
+    help: "which React this is",
+    run: (_a, c) => c.out(`React ${reactVersion}, unmodified from npm`),
+  },
   npm: {
     help: "npm ls [--all], npm view <package>",
     run: (a, c) => {
@@ -811,40 +1097,67 @@ const COMMANDS: Record<string, Command> = {
         c.out("jsos-kernel@0.1 (bundled into the kernel)");
         pkgs.bundled.forEach((p, i) => {
           const last = i === pkgs.bundled.length - 1 && a[1] !== "--all";
-          c.out(`${last ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}, ${bytes(p.bytes)}`, "accent");
+          c.out(
+            `${last ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}, ${bytes(p.bytes)}`,
+            "accent",
+          );
         });
         if (a[1] === "--all") {
           c.out("└── (building it)");
-          pkgs.build.forEach((p, i) => c.out(`    ${i === pkgs.build.length - 1 ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}`, "subtext"));
-        } else c.out(`${pkgs.build.length} more build it: npm ls --all`, "subtext");
+          pkgs.build.forEach((p, i) =>
+            c.out(
+              `    ${i === pkgs.build.length - 1 ? "└──" : "├──"} ${p.name}@${p.version}  ${p.license}`,
+              "subtext",
+            ),
+          );
+        } else
+          c.out(`${pkgs.build.length} more build it: npm ls --all`, "subtext");
         return;
       }
       if (a[0] === "view" || a[0] === "info") {
         const p = [...pkgs.bundled, ...pkgs.build].find((x) => x.name === a[1]);
-        if (p === undefined) return c.out(`npm: no package ${a[1] ?? ""} here (npm ls lists them)`, "red");
+        if (p === undefined)
+          return c.out(
+            `npm: no package ${a[1] ?? ""} here (npm ls lists them)`,
+            "red",
+          );
         c.out(`${p.name}@${p.version} | ${p.license}`, "accent");
         c.out(p.description);
         if (p.homepage) c.out(p.homepage, "sky");
         if (p.author) c.out(`by ${p.author}`);
         const b = p as BundledPackage;
-        if (b.bytes !== undefined) c.out(`${bytes(b.bytes)} of the kernel, ${b.files} file${b.files === 1 ? "" : "s"}`);
+        if (b.bytes !== undefined)
+          c.out(
+            `${bytes(b.bytes)} of the kernel, ${b.files} file${b.files === 1 ? "" : "s"}`,
+          );
         const deps = p.dependents.filter((d) => d !== "jsos-kernel");
         if (deps.length) c.out(`needed by ${deps.join(", ")}`);
         return;
       }
-      c.out("npm: try npm ls, npm ls --all or npm view react (there's no network for install)", "red");
+      c.out(
+        "npm: try npm ls, npm ls --all or npm view react (there's no network for install)",
+        "red",
+      );
     },
   },
   lspci: {
     help: "list PCI devices (-v: BARs, capabilities)",
     run: (a, c) => {
       const devs = pciDevices();
-      if (!devs.length) return c.out("lspci: no PCI (no MCFG table, no PCI host in the device tree)", "red");
+      if (!devs.length)
+        return c.out(
+          "lspci: no PCI (no MCFG table, no PCI host in the device tree)",
+          "red",
+        );
       for (const f of devs) {
         c.out(describePci(f));
         if (a[0] !== "-v") continue;
         if (f.bars.length) c.out(`        ${describeBars(f)}`, "subtext");
-        if (f.capabilities.length) c.out(`        capabilities: ${f.capabilities.map((x) => x.name).join(", ")}`, "subtext");
+        if (f.capabilities.length)
+          c.out(
+            `        capabilities: ${f.capabilities.map((x) => x.name).join(", ")}`,
+            "subtext",
+          );
       }
     },
   },
@@ -853,7 +1166,8 @@ const COMMANDS: Record<string, Command> = {
     run: (a, c) => {
       const lines = lsusb(a[0] === "-v");
       if (!lines.length) return c.out("lsusb: no USB host controllers", "red");
-      for (const line of lines) c.out(line, line.startsWith("Bus") ? undefined : "subtext");
+      for (const line of lines)
+        c.out(line, line.startsWith("Bus") ? undefined : "subtext");
     },
   },
   eject: {
@@ -861,11 +1175,19 @@ const COMMANDS: Record<string, Command> = {
     run: async (a, c) => {
       if (a.length !== 1) return c.out("usage: eject disk", "red");
       const disk = findDisk(a[0].replace(/^\/dev\//, ""));
-      if (disk === null || disk.parent !== null) return c.out(`eject: ${a[0]}: no such disk (lsblk)`, "red");
-      if (!disk.ejectable) return c.out(`eject: ${disk.name} can't eject its medium`, "red");
+      if (disk === null || disk.parent !== null)
+        return c.out(`eject: ${a[0]}: no such disk (lsblk)`, "red");
+      if (!disk.ejectable)
+        return c.out(`eject: ${disk.name} can't eject its medium`, "red");
       const names = [disk.name, ...disk.partitions.map((p) => p.name)];
-      const busy = (await sessionFiles().mounts()).find((m) => names.some((n) => m.source === `/dev/${n}` || m.source === n));
-      if (busy !== undefined) return c.out(`eject: ${busy.source.replace(/^\/dev\//, "")} is mounted on ${busy.path} (umount it first)`, "red");
+      const busy = (await sessionFiles().mounts()).find((m) =>
+        names.some((n) => m.source === `/dev/${n}` || m.source === n),
+      );
+      if (busy !== undefined)
+        return c.out(
+          `eject: ${busy.source.replace(/^\/dev\//, "")} is mounted on ${busy.path} (umount it first)`,
+          "red",
+        );
       try {
         await disk.eject();
         c.out(`${disk.name}: ejected`);
@@ -883,24 +1205,41 @@ const COMMANDS: Record<string, Command> = {
       for (let k = 0; k < a.length; k++) {
         if (a[k] === "-F") {
           const n = Number(a[++k]);
-          if (n !== 12 && n !== 16 && n !== 32) return c.out("mkfs: -F takes 12, 16 or 32", "red");
+          if (n !== 12 && n !== 16 && n !== 32)
+            return c.out("mkfs: -F takes 12, 16 or 32", "red");
           kind = n;
         } else if (a[k] === "-n") label = a[++k] ?? "";
         else if (a[k] === "-t") {
-          if (a[++k] !== "vfat" && a[k] !== "fat") return c.out("mkfs: only vfat", "red");
+          if (a[++k] !== "vfat" && a[k] !== "fat")
+            return c.out("mkfs: only vfat", "red");
         } else rest.push(a[k]);
       }
-      if (rest.length !== 1) return c.out("usage: mkfs [-F 12|16|32] [-n LABEL] disk", "red");
-      if (currentUser()?.uid !== 0) return c.out("mkfs: only root may (su)", "red");
+      if (rest.length !== 1)
+        return c.out("usage: mkfs [-F 12|16|32] [-n LABEL] disk", "red");
+      if (currentUser()?.uid !== 0)
+        return c.out("mkfs: only root may (su)", "red");
       const disk = findDisk(rest[0].replace(/^\/dev\//, ""));
-      if (disk === null) return c.out(`mkfs: ${rest[0]}: no such disk (lsblk)`, "red");
+      if (disk === null)
+        return c.out(`mkfs: ${rest[0]}: no such disk (lsblk)`, "red");
       if (disk.readOnly) return c.out(`mkfs: ${disk.name} is read-only`, "red");
-      if (disk.partitions.length) return c.out(`mkfs: ${disk.name} has partitions: make it on one of them (${disk.partitions.map((p) => p.name).join(", ")})`, "red");
-      const busy = (await sessionFiles().mounts()).find((m) => m.source === `/dev/${disk.name}` || m.source === disk.name);
-      if (busy !== undefined) return c.out(`mkfs: ${disk.name} is mounted on ${busy.path} (umount it first)`, "red");
+      if (disk.partitions.length)
+        return c.out(
+          `mkfs: ${disk.name} has partitions: make it on one of them (${disk.partitions.map((p) => p.name).join(", ")})`,
+          "red",
+        );
+      const busy = (await sessionFiles().mounts()).find(
+        (m) => m.source === `/dev/${disk.name}` || m.source === disk.name,
+      );
+      if (busy !== undefined)
+        return c.out(
+          `mkfs: ${disk.name} is mounted on ${busy.path} (umount it first)`,
+          "red",
+        );
       try {
         const got = await formatFat(disk, { kind, label });
-        c.out(`${disk.name}: FAT${got}, ${formatSize(disk.size)}${label ? `, label ${label.toUpperCase()}` : ""}`);
+        c.out(
+          `${disk.name}: FAT${got}, ${formatSize(disk.size)}${label ? `, label ${label.toUpperCase()}` : ""}`,
+        );
         tellDisk(disk);
       } catch (e) {
         c.out(`mkfs: ${e instanceof Error ? e.message : String(e)}`, "red");
@@ -912,36 +1251,74 @@ const COMMANDS: Record<string, Command> = {
     run: (a, c) => {
       const verbose = a.includes("-v");
       const names = a.filter((x) => x !== "-v");
-      for (const n of names) if (findDisk(n) === null) return c.out(`lsblk: ${n}: no such disk`, "red");
-      const whole = allDisks().filter((d) => d.parent === null && (!names.length || names.includes(d.name)));
-      if (!whole.length) return c.out("lsblk: no disks (no disk controller with a driver: lsdev)", "red");
+      for (const n of names)
+        if (findDisk(n) === null)
+          return c.out(`lsblk: ${n}: no such disk`, "red");
+      const whole = allDisks().filter(
+        (d) => d.parent === null && (!names.length || names.includes(d.name)),
+      );
+      if (!whole.length)
+        return c.out(
+          "lsblk: no disks (no disk controller with a driver: lsdev)",
+          "red",
+        );
       const rows: [string, Disk][] = [];
       for (const d of whole) {
         rows.push([d.name, d]);
-        d.partitions.forEach((p, i) => rows.push([`${i === d.partitions.length - 1 ? "`-" : "|-"}${p.name}`, p]));
+        d.partitions.forEach((p, i) =>
+          rows.push([
+            `${i === d.partitions.length - 1 ? "`-" : "|-"}${p.name}`,
+            p,
+          ]),
+        );
       }
       const w = Math.max(4, ...rows.map(([n]) => n.length));
       const sizes = rows.map(([, d]) => formatSize(d.size));
       const sw = Math.max(4, ...sizes.map((x) => x.length));
-      c.out(`${"NAME".padEnd(w)} ${"SIZE".padStart(sw)} RO TYPE DESCRIPTION`, "subtext");
+      c.out(
+        `${"NAME".padEnd(w)} ${"SIZE".padStart(sw)} RO TYPE DESCRIPTION`,
+        "subtext",
+      );
       rows.forEach(([n, d], i) => {
-        const type = d.parent !== null ? "part" : d.name.startsWith("sr") ? "rom " : "disk";
-        c.out(`${n.padEnd(w)} ${sizes[i].padStart(sw)}  ${d.readOnly ? 1 : 0} ${type} ${d.describe()}`);
+        const type =
+          d.parent !== null
+            ? "part"
+            : d.name.startsWith("sr")
+              ? "rom "
+              : "disk";
+        c.out(
+          `${n.padEnd(w)} ${sizes[i].padStart(sw)}  ${d.readOnly ? 1 : 0} ${type} ${d.describe()}`,
+        );
         if (!verbose) return;
         const pad = " ".repeat(w + 1);
         if (d.parent === null) {
-          c.out(`${pad}${d.sectors} sectors of ${d.sectorSize} bytes${d.model ? `, model ${d.model}` : ""}${d.serial ? `, serial ${d.serial}` : ""}${d.removable ? ", removable" : ""}`, "subtext");
-          c.out(`${pad}partition table: ${d.scheme === null ? "not read yet" : d.scheme === "none" ? "none" : d.scheme.toUpperCase()}`, "subtext");
+          c.out(
+            `${pad}${d.sectors} sectors of ${d.sectorSize} bytes${d.model ? `, model ${d.model}` : ""}${d.serial ? `, serial ${d.serial}` : ""}${d.removable ? ", removable" : ""}`,
+            "subtext",
+          );
+          c.out(
+            `${pad}partition table: ${d.scheme === null ? "not read yet" : d.scheme === "none" ? "none" : d.scheme.toUpperCase()}`,
+            "subtext",
+          );
         } else if (d.partition !== null) {
           const p = d.partition;
-          c.out(`${pad}sectors ${p.start}..${p.start + d.sectors - 1}, type ${p.type}${p.uuid ? `, ${p.uuid}` : ""}${p.bootable ? ", bootable" : ""}`, "subtext");
+          c.out(
+            `${pad}sectors ${p.start}..${p.start + d.sectors - 1}, type ${p.type}${p.uuid ? `, ${p.uuid}` : ""}${p.bootable ? ", bootable" : ""}`,
+            "subtext",
+          );
         }
         const s = d.stats;
-        c.out(`${pad}${s.reads} reads (${formatSize(s.sectorsRead * d.sectorSize)}), ${s.writes} writes (${formatSize(s.sectorsWritten * d.sectorSize)}), ${s.flushes} flushes, ${s.errors} errors, busy ${Math.round(s.busy)} ms`, "subtext");
+        c.out(
+          `${pad}${s.reads} reads (${formatSize(s.sectorsRead * d.sectorSize)}), ${s.writes} writes (${formatSize(s.sectorsWritten * d.sectorSize)}), ${s.flushes} flushes, ${s.errors} errors, busy ${Math.round(s.busy)} ms`,
+          "subtext",
+        );
       });
       if (verbose) {
         const k = cacheStats();
-        c.out(`cache: ${formatSize(k.pages * 4096)} of ${formatSize(k.budget * 4096)} (${k.dirty} pages dirty), ${k.hits} hits, ${k.misses} misses`, "subtext");
+        c.out(
+          `cache: ${formatSize(k.pages * 4096)} of ${formatSize(k.budget * 4096)} (${k.dirty} pages dirty), ${k.hits} hits, ${k.misses} misses`,
+          "subtext",
+        );
       }
     },
   },
@@ -954,10 +1331,17 @@ const COMMANDS: Record<string, Command> = {
         for (let i = 1; i < depth; i++) pad += "  ";
         const ids = d.ids.length ? ` [${d.ids.join(", ")}]` : "";
         c.out(`${pad}${d.name} ${d.description}${ids}`);
-        const status = d.instance && d.instance.status ? d.instance.status() : "";
-        if (d.driver !== null) c.out(`${pad}  driver: ${d.driver.name}${status ? ` (${status})` : ""}`, "green");
+        const status =
+          d.instance && d.instance.status ? d.instance.status() : "";
+        if (d.driver !== null)
+          c.out(
+            `${pad}  driver: ${d.driver.name}${status ? ` (${status})` : ""}`,
+            "green",
+          );
         if (d.problem !== null) c.out(`${pad}  problem: ${d.problem}`, "red");
-        if (a[0] === "-v") for (const r of d.resources) c.out(`${pad}  ${describeResource(r)}`, "subtext");
+        if (a[0] === "-v")
+          for (const r of d.resources)
+            c.out(`${pad}  ${describeResource(r)}`, "subtext");
       });
     },
   },
@@ -975,7 +1359,11 @@ const COMMANDS: Record<string, Command> = {
       const s = amlSummary();
       if (s === null) return c.out("aml: no namespace", "red");
       if (a[0] === "ls") {
-        for (const line of namespaceLines(a[1] ?? "\\", a[2] !== undefined ? parseInt(a[2]) : 1)) c.out(line);
+        for (const line of namespaceLines(
+          a[1] ?? "\\",
+          a[2] !== undefined ? parseInt(a[2]) : 1,
+        ))
+          c.out(line);
       } else if (a[0] === "eval" && a[1] !== undefined) {
         const v = evaluate(a[1]);
         if (v === null) c.out(`aml: ${a[1]}: not there, or it failed`, "red");
@@ -983,7 +1371,8 @@ const COMMANDS: Record<string, Command> = {
       } else if (a[0] === "events") {
         const e = eventStats();
         c.out(`power button: ${e.powerButton} presses`);
-        for (const g of e.gpes) c.out(`GPE ${g.number} (${g.edge ? "edge" : "level"}): ${g.count}`);
+        for (const g of e.gpes)
+          c.out(`GPE ${g.number} (${g.edge ? "edge" : "level"}): ${g.count}`);
       } else {
         for (const line of describeAml(s, true)) c.out(line);
         c.out(opsLine());
@@ -993,12 +1382,22 @@ const COMMANDS: Record<string, Command> = {
   crash: {
     help: "read unmapped memory: see what a page fault does",
     run: (a, c) => {
-      if (a[0] !== "--yes") return c.out("crash: this stops the machine; crash --yes to mean it", "red");
+      if (a[0] !== "--yes")
+        return c.out(
+          "crash: this stops the machine; crash --yes to mean it",
+          "red",
+        );
       physRead(0x700000000000, 32);
     },
   },
-  ping: { help: "ping example.com: ICMP echo (-c count, -s size, -t until Ctrl+C)", run: (a, c) => pingCommand(a, c) },
-  curl: { help: "curl http://example.com/: HTTP (-i, -I, -v, -L, -X, -H, -d; curl --help)", run: (a, c) => curlCommand(a, c) },
+  ping: {
+    help: "ping example.com: ICMP echo (-c count, -s size, -t until Ctrl+C)",
+    run: (a, c) => pingCommand(a, c),
+  },
+  curl: {
+    help: "curl http://example.com/: HTTP (-i, -I, -v, -L, -X, -H, -d; curl --help)",
+    run: (a, c) => curlCommand(a, c),
+  },
   ftp: {
     help: "Transfers files to and from a computer running an FTP server service (ftp -? for its options)",
     run: (a, c) =>
@@ -1006,22 +1405,53 @@ const COMMANDS: Record<string, Command> = {
         for (const words of commandsOf(line)) await runOne(words, c);
       }),
   },
-  net: { help: "net view, net use \\\\computer\\share, net share: the network's files, as Windows 95's", run: (a, c) => netCommand(a, c) },
-  nslookup: { help: "nslookup example.com: ask DNS (1.1.1.1, then 8.8.8.8); alone: the cache", run: (a, c) => nslookupCommand(a, c) },
-  netstat: { help: "the TCP connections and counters", run: (_a, c) => netstatCommand(c) },
-  ifconfig: { help: "the network interfaces: addresses, links, counters", run: (_a, c) => ifconfigCommand(c) },
-  audio: { help: "the audio outputs: what they are, format, volume, underruns", run: (_a, c) => audioCommand(c) },
-  beep: { help: "beep [hz] [ms]: play a tone on the default audio output", run: (a, c) => beepCommand(a, c) },
-  aplay: { help: "aplay song.wav, aplay http://10.0.2.2:8642/song.wav: play a WAV (Ctrl+C stops it)", run: (a, c) => aplayCommand(a, c) },
+  net: {
+    help: "net view, net use \\\\computer\\share, net share: the network's files, as Windows 95's",
+    run: (a, c) => netCommand(a, c),
+  },
+  nslookup: {
+    help: "nslookup example.com: ask DNS (1.1.1.1, then 8.8.8.8); alone: the cache",
+    run: (a, c) => nslookupCommand(a, c),
+  },
+  netstat: {
+    help: "the TCP connections and counters",
+    run: (_a, c) => netstatCommand(c),
+  },
+  ifconfig: {
+    help: "the network interfaces: addresses, links, counters",
+    run: (_a, c) => ifconfigCommand(c),
+  },
+  audio: {
+    help: "the audio outputs: what they are, format, volume, underruns",
+    run: (_a, c) => audioCommand(c),
+  },
+  beep: {
+    help: "beep [hz] [ms]: play a tone on the default audio output",
+    run: (a, c) => beepCommand(a, c),
+  },
+  aplay: {
+    help: "aplay song.wav, aplay http://10.0.2.2:8642/song.wav: play a WAV (Ctrl+C stops it)",
+    run: (a, c) => aplayCommand(a, c),
+  },
   play: {
     help: "play video.webm, play http://10.0.2.2:8642/video.webm: open a WebM (VP8) in Video Player",
     run: (a, c) => {
-      if (a.length !== 1) return c.out("usage: play file.webm, or http://host[:port]/file.webm (the host machine is 10.0.2.2: make serve-media)", "red");
+      if (a.length !== 1)
+        return c.out(
+          "usage: play file.webm, or http://host[:port]/file.webm (the host machine is 10.0.2.2: make serve-media)",
+          "red",
+        );
       c.wm.open("video", /^https?:\/\//.test(a[0]) ? a[0] : pathOf(c, a[0]));
     },
   },
-  volume: { help: "volume [output] [0-100 | mute | unmute]: the master volume", run: (a, c) => volumeCommand(a, c) },
-  ipconfig: { help: "the network interfaces, as Windows says it (/all)", run: (a, c) => ipconfigCommand(a, c) },
+  volume: {
+    help: "volume [output] [0-100 | mute | unmute]: the master volume",
+    run: (a, c) => volumeCommand(a, c),
+  },
+  ipconfig: {
+    help: "the network interfaces, as Windows says it (/all)",
+    run: (a, c) => ipconfigCommand(a, c),
+  },
   arp: {
     help: "the ARP caches: addresses and the MACs they're at",
     run: (_a, c) => {
@@ -1029,7 +1459,8 @@ const COMMANDS: Record<string, Command> = {
       for (const i of allIfaces())
         for (const [ip, e] of i.arp) {
           if (e.mac === null) continue;
-          if (n++ === 0) c.out("Address          HWaddress          Iface", "subtext");
+          if (n++ === 0)
+            c.out("Address          HWaddress          Iface", "subtext");
           c.out(`${formatIp(ip).padEnd(16)} ${formatMac(e.mac)}  ${i.name}`);
         }
       if (n === 0) c.out("arp: nothing cached");
@@ -1043,14 +1474,19 @@ const COMMANDS: Record<string, Command> = {
 function prompt(cwd: string): string {
   const u = currentUser();
   const home = u?.home ?? "/";
-  const where = home !== "/" && (cwd === home || cwd.startsWith(`${home}/`)) ? `~${cwd.slice(home.length)}` : cwd;
+  const where =
+    home !== "/" && (cwd === home || cwd.startsWith(`${home}/`))
+      ? `~${cwd.slice(home.length)}`
+      : cwd;
   return `${u?.name ?? "nobody"}@${hostname()}:${where}${u?.uid === 0 ? "#" : "$"} `;
 }
 
 /** A line's commands (semicolons separate them) as words (spaces do), except in '...' or "..." (where \\" is a quote). */
 function commandsOf(line: string): string[][] {
   const out: string[][] = [[]];
-  let cur = "", inWord = false, quote: string | null = null;
+  let cur = "",
+    inWord = false,
+    quote: string | null = null;
   const end = (): void => {
     if (inWord) out[out.length - 1].push(cur);
     cur = "";
@@ -1060,7 +1496,8 @@ function commandsOf(line: string): string[][] {
     const ch = line[k];
     if (quote !== null) {
       if (ch === quote) quote = null;
-      else if (quote === '"' && ch === "\\" && line[k + 1] === '"') cur += line[++k];
+      else if (quote === '"' && ch === "\\" && line[k + 1] === '"')
+        cur += line[++k];
       else cur += ch;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
@@ -1079,7 +1516,9 @@ function commandsOf(line: string): string[][] {
 }
 
 /** Takes "> file" or ">> file" off the end of a command. */
-function redirection(words: string[]): { file: string; append: boolean } | null {
+function redirection(
+  words: string[],
+): { file: string; append: boolean } | null {
   for (let i = 0; i < words.length; i++) {
     const m = /^(>>?)(.*)$/.exec(words[i]);
     if (m === null) continue;
@@ -1093,13 +1532,21 @@ function redirection(words: string[]): { file: string; append: boolean } | null 
 
 /** Runs a POSIX program, if there's one of that name, in a window of its own. */
 async function program(words: string[], c: Ctx): Promise<void> {
-  const unknown = (): void => c.out(`${words[0]}: command not found (try help)`, "red");
+  const unknown = (): void =>
+    c.out(`${words[0]}: command not found (try help)`, "red");
   if (!hasUserland()) return unknown();
   const files = sessionFiles();
-  const places = words[0].includes("/") ? [pathOf(c, words[0])] : ["/usr/local/bin", "/usr/bin", "/bin"].map((d) => `${d}/${words[0]}`);
+  const places = words[0].includes("/")
+    ? [pathOf(c, words[0])]
+    : ["/usr/local/bin", "/usr/bin", "/bin"].map((d) => `${d}/${words[0]}`);
   for (const path of places) {
     const s = await files.find(path);
-    if (s === null || (s.mode & 0o170000) !== 0o100000 || !(await files.access(path, 1))) continue;
+    if (
+      s === null ||
+      (s.mode & 0o170000) !== 0o100000 ||
+      !(await files.access(path, 1))
+    )
+      continue;
     c.wm.open("bash", runArg({ argv: [path, ...words], cwd: c.st.cwd }));
     return;
   }
@@ -1112,15 +1559,33 @@ function runOne(words: string[], c: Ctx): void | Promise<void> {
   // What it says may go into a file instead.
   const to = redirection(words);
   const said: string[] = [];
-  const cc: Ctx = to === null ? c : { ...c, redirected: true, out: (text, color) => (color === "red" ? c.out(text, color) : void said.push(text)) };
-  const trouble = (e: unknown): void => c.out(`${name}: ${e instanceof FsError ? `${e.path === "" ? "" : `${e.path}: `}${reason(e)}` : reason(e)}`, "red");
+  const cc: Ctx =
+    to === null
+      ? c
+      : {
+          ...c,
+          redirected: true,
+          out: (text, color) =>
+            color === "red" ? c.out(text, color) : void said.push(text),
+        };
+  const trouble = (e: unknown): void =>
+    c.out(
+      `${name}: ${e instanceof FsError ? `${e.path === "" ? "" : `${e.path}: `}${reason(e)}` : reason(e)}`,
+      "red",
+    );
   const finish = async (): Promise<void> => {
-    if (to !== null) await sessionFiles().writeFile(pathOf(c, to.file), said.map((l) => `${l}\n`).join(""), { append: to.append });
+    if (to !== null)
+      await sessionFiles().writeFile(
+        pathOf(c, to.file),
+        said.map((l) => `${l}\n`).join(""),
+        { append: to.append },
+      );
   };
   const cmd = COMMANDS[name];
   let result: void | Promise<void> = undefined;
   try {
-    result = cmd === undefined ? program(words, cc) : cmd.run(words.slice(1), cc);
+    result =
+      cmd === undefined ? program(words, cc) : cmd.run(words.slice(1), cc);
   } catch (e) {
     trouble(e);
   }
@@ -1155,7 +1620,13 @@ function run(line: string, c: Ctx, refresh: () => void): void {
 
 function initial(): State {
   return {
-    lines: [{ text: "TypeScriptOS terminal. Type help for the commands.", color: "subtext" }, { text: "" }],
+    lines: [
+      {
+        text: "TypeScriptOS terminal. Type help for the commands.",
+        color: "subtext",
+      },
+      { text: "" },
+    ],
     input: "",
     history: [],
     hpos: -1,
@@ -1220,7 +1691,20 @@ export function Terminal({ id, arg, width, height }: AppProps) {
         st.reading = { prompt, echo, resolve };
         rerender();
       });
-    const c: Ctx = { st, wm, id, audio, colors, classic, cols, redirected: false, out, read, redraw: rerender, job: { cancelled: false, stop: null } };
+    const c: Ctx = {
+      st,
+      wm,
+      id,
+      audio,
+      colors,
+      classic,
+      cols,
+      redirected: false,
+      out,
+      read,
+      redraw: rerender,
+      job: { cancelled: false, stop: null },
+    };
     const job = st.job;
     const reading = st.reading;
     if (job !== null) {
@@ -1276,13 +1760,16 @@ export function Terminal({ id, arg, width, height }: AppProps) {
         const stem = before.slice(0, before.length - word.length);
         // As far as they're all the same.
         let same = matches[0];
-        for (const m of matches) while (!m.startsWith(same)) same = same.slice(0, -1);
-        if (matches.length === 1) st.input = stem + matches[0] + (matches[0].endsWith("/") ? "" : " ");
+        for (const m of matches)
+          while (!m.startsWith(same)) same = same.slice(0, -1);
+        if (matches.length === 1)
+          st.input = stem + matches[0] + (matches[0].endsWith("/") ? "" : " ");
         else if (same.length > word.length) st.input = stem + same;
         else out(matches.join("  "), "subtext");
         rerender();
       };
-      if (words.length === 1 && !word.includes("/")) complete(Object.keys(COMMANDS).filter((n) => n.startsWith(word)));
+      if (words.length === 1 && !word.includes("/"))
+        complete(Object.keys(COMMANDS).filter((n) => n.startsWith(word)));
       else void completions(c, word).then(complete);
     } else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) st.input += e.key;
     else return; // the shell's shortcuts, say
@@ -1296,21 +1783,35 @@ export function Terminal({ id, arg, width, height }: AppProps) {
   const wrapped: Line[] = [];
   for (const l of st.lines) {
     if (l.text.length <= cols) wrapped.push(l);
-    else for (let i = 0; i < l.text.length; i += cols) wrapped.push({ text: l.text.slice(i, i + cols), color: l.color });
+    else
+      for (let i = 0; i < l.text.length; i += cols)
+        wrapped.push({ text: l.text.slice(i, i + cols), color: l.color });
   }
   const typed = prompt(st.cwd) + st.input;
   const promptRows: string[] = [];
   // No prompt while a command runs, but one it asked a line with: just the cursor.
   const reading = st.job !== null ? st.reading : null;
-  const asked = reading === null ? "" : reading.prompt + (reading.echo ? st.input : "");
-  if (st.job !== null) for (let i = 0; i < asked.length + 1; i += cols) promptRows.push(asked.slice(i, i + cols));
-  else for (let i = 0; i < typed.length + 1; i += cols) promptRows.push(typed.slice(i, i + cols));
-  const shown = wrapped.slice(Math.max(0, wrapped.length - (rows - promptRows.length)));
-  const style = { fontFamily: classic ? ("pixel-mono" as const) : ("monospace" as const), fontSize: SIZE };
+  const asked =
+    reading === null ? "" : reading.prompt + (reading.echo ? st.input : "");
+  if (st.job !== null)
+    for (let i = 0; i < asked.length + 1; i += cols)
+      promptRows.push(asked.slice(i, i + cols));
+  else
+    for (let i = 0; i < typed.length + 1; i += cols)
+      promptRows.push(typed.slice(i, i + cols));
+  const shown = wrapped.slice(
+    Math.max(0, wrapped.length - (rows - promptRows.length)),
+  );
+  const style = {
+    fontFamily: classic ? ("pixel-mono" as const) : ("monospace" as const),
+    fontSize: SIZE,
+  };
   // The classic look's cursor: an underscore, the bottom of a cell, after the input.
   const cursor = classic ? (
     <View style={{ width: charW, height: lh, justifyContent: "end" }}>
-      <View style={{ height: 2, backgroundColor: blink ? T.text : T.background }} />
+      <View
+        style={{ height: 2, backgroundColor: blink ? T.text : T.background }}
+      />
     </View>
   ) : (
     <Text style={{ color: T.accent }}>█</Text>
@@ -1320,11 +1821,24 @@ export function Terminal({ id, arg, width, height }: AppProps) {
     <View
       testID={`terminal-${id}`}
       autoFocus
-      style={{ flexGrow: 1, padding: padY, paddingX: padX, backgroundColor: T.background, color: T.text, borderRadius: classic ? 0 : 7 }}
+      style={{
+        flexGrow: 1,
+        padding: padY,
+        paddingX: padX,
+        backgroundColor: T.background,
+        color: T.text,
+        borderRadius: classic ? 0 : 7,
+      }}
       onKeyDown={onKeyDown}
     >
       {shown.map((l, i) => (
-        <Text key={i} style={{ ...style, color: typeof l.color === "number" ? l.color : T[l.color ?? "text"] }}>
+        <Text
+          key={i}
+          style={{
+            ...style,
+            color: typeof l.color === "number" ? l.color : T[l.color ?? "text"],
+          }}
+        >
           {l.text === "" ? " " : l.text}
         </Text>
       ))}

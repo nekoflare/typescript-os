@@ -33,7 +33,11 @@ class Signal {
 }
 
 /** Settles with `p`, or rejects with a timeout after `ms` (Infinity: never). */
-function within<T>(p: Promise<T>, ms: number, onTimeout: () => void): Promise<T> {
+function within<T>(
+  p: Promise<T>,
+  ms: number,
+  onTimeout: () => void,
+): Promise<T> {
   if (ms === Infinity) return p;
   return new Promise<T>((resolve, reject) => {
     let done = false;
@@ -69,7 +73,11 @@ export class TcpSocket {
   }
 
   /** Connects to `ip`:`port`; rejects with a NetError (refused, timed out, unreachable). */
-  static async connect(ip: number, port: number, opts: ConnectOptions = {}): Promise<TcpSocket> {
+  static async connect(
+    ip: number,
+    port: number,
+    opts: ConnectOptions = {},
+  ): Promise<TcpSocket> {
     const s = new TcpSocket(tcpConnect(ip, port));
     const open = (async () => {
       while (s.conn.state === "SYN-SENT") {
@@ -102,7 +110,8 @@ export class TcpSocket {
   /** Throws why the connection ended, if it ended badly. */
   private check(): void {
     if (this.aborted !== null) throw this.aborted;
-    if (this.conn.state === "CLOSED" && this.conn.error !== null) throw this.conn.error;
+    if (this.conn.state === "CLOSED" && this.conn.error !== null)
+      throw this.conn.error;
   }
 
   /**
@@ -178,11 +187,16 @@ export class TcpServer {
 
   /** Listens on `port` (0: a free one) of `ip` (0: any of ours); throws if it's taken. */
   constructor(port = 0, ip = 0, backlog = 4) {
-    this.listener = tcpListen(port === 0 ? ephemeralPort() : port, ip, backlog, (conn) => {
-      if (this.closed) return conn.abort();
-      this.queue.push(new TcpSocket(conn));
-      this.changed.wake();
-    });
+    this.listener = tcpListen(
+      port === 0 ? ephemeralPort() : port,
+      ip,
+      backlog,
+      (conn) => {
+        if (this.closed) return conn.abort();
+        this.queue.push(new TcpSocket(conn));
+        this.changed.wake();
+      },
+    );
   }
 
   get port(): number {
@@ -216,7 +230,12 @@ export class TcpServer {
 }
 
 /** A datagram received: its bytes, who sent it from which port. */
-export type Datagram = { data: Uint8Array; from: number; port: number; source: UdpSource };
+export type Datagram = {
+  data: Uint8Array;
+  from: number;
+  port: number;
+  source: UdpSource;
+};
 
 /** A bound UDP port. */
 export class UdpSocket {
@@ -232,7 +251,8 @@ export class UdpSocket {
   static bind(port = 0): UdpSocket {
     if (port === 0) {
       const start = crypto.getRandomValues(new Uint16Array(1))[0];
-      for (let n = 0; n < 16384 && (port === 0 || udpBound(port)); n++) port = 49152 + ((start + n) & 16383);
+      for (let n = 0; n < 16384 && (port === 0 || udpBound(port)); n++)
+        port = 49152 + ((start + n) & 16383);
     }
     const s = new UdpSocket(port);
     udpBind(
@@ -240,7 +260,12 @@ export class UdpSocket {
       (data, from) => {
         // A full queue drops, as a socket buffer does.
         if (s.queue.length >= 64) return;
-        s.queue.push({ data: data.slice(), from: from.src, port: from.srcPort, source: from });
+        s.queue.push({
+          data: data.slice(),
+          from: from.src,
+          port: from.srcPort,
+          source: from,
+        });
         s.changed.wake();
       },
       (e) => {
@@ -253,7 +278,12 @@ export class UdpSocket {
 
   send(ip: number, port: number, data: Uint8Array | string): Promise<void> {
     if (this.closed) return Promise.reject(new NetError("Socket is closed"));
-    return udpSend(ip, this.port, port, typeof data === "string" ? encoder.encode(data) : data);
+    return udpSend(
+      ip,
+      this.port,
+      port,
+      typeof data === "string" ? encoder.encode(data) : data,
+    );
   }
 
   /**

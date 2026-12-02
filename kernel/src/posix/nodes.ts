@@ -15,7 +15,17 @@ import { Later, errnoOf } from "./port";
 import type { Args, FilePort, Result } from "./port";
 import type { CallName } from "@/fs/server";
 import type { Kernel, Thread } from "./process";
-import { Inode, O_APPEND, OpenFile, S_IFBLK, S_IFCHR, S_IFDIR, S_IFIFO, S_IFMT, S_IFREG } from "./vfs";
+import {
+  Inode,
+  O_APPEND,
+  OpenFile,
+  S_IFBLK,
+  S_IFCHR,
+  S_IFDIR,
+  S_IFIFO,
+  S_IFMT,
+  S_IFREG,
+} from "./vfs";
 import type { PagedInode } from "./vfs";
 
 /** Files nobody uses whose pages are remembered; of all memory, how much those pages may be. */
@@ -103,7 +113,13 @@ export class FileNode extends Node implements PagedInode {
   private load(index: number): number {
     const f = this.frames.get(index);
     if (f !== undefined) return f;
-    const { frames, version } = this.nodes.call("pages", this.id, index, CLUSTER - (index % CLUSTER), this.pool.floor === 0);
+    const { frames, version } = this.nodes.call(
+      "pages",
+      this.id,
+      index,
+      CLUSTER - (index % CLUSTER),
+      this.pool.floor === 0,
+    );
     if (version !== this.version) this.forget();
     this.version = version;
     for (let i = 0; i < frames.length && frames[i] !== 0; i++) {
@@ -150,7 +166,7 @@ export class FileNode extends Node implements PagedInode {
   /** Reads what's mapped anyway (programs' headers). */
   peek(out: Uint8Array, pos: number, size: number): number {
     const n = Math.max(0, Math.min(out.length, size - pos));
-    for (let i = 0; i < n; ) {
+    for (let i = 0; i < n;) {
       const off = (pos + i) % PAGE;
       const k = Math.min(PAGE - off, n - i);
       const f = this.frameAt(Math.floor((pos + i) / PAGE));
@@ -211,15 +227,31 @@ export class FileOpen extends OpenFile {
 
   /** Where data to be written is put. */
   transfer(length: number): Uint8Array {
-    return this.nodes.port.memory.bytes.subarray(TRANSFER_FRAME * PAGE, TRANSFER_FRAME * PAGE + length);
+    return this.nodes.port.memory.bytes.subarray(
+      TRANSFER_FRAME * PAGE,
+      TRANSFER_FRAME * PAGE + length,
+    );
   }
   /** Reads: as much as there is of it. */
   fetch(length: number, pos: number): Uint8Array {
-    return this.transfer(this.nodes.call("read", this.file.id, pos, Math.min(length, TRANSFER_BYTES)));
+    return this.transfer(
+      this.nodes.call(
+        "read",
+        this.file.id,
+        pos,
+        Math.min(length, TRANSFER_BYTES),
+      ),
+    );
   }
   /** Writes what's there: how much of it was; the position goes to the end of it. */
   put(length: number, pos: number, move = true): number {
-    const [n, end] = this.nodes.call("write", this.file.id, pos, length, this.file.pool.floor === 0);
+    const [n, end] = this.nodes.call(
+      "write",
+      this.file.id,
+      pos,
+      length,
+      this.file.pool.floor === 0,
+    );
     if (move) this.pos = end;
     return n;
   }
@@ -244,7 +276,10 @@ class DirectoryOpen extends OpenFile {
   write(): number {
     return fail(EISDIR);
   }
-  override readdir(t: Thread, emit: (ino: number, next: number, type: number, name: string) => boolean): void {
+  override readdir(
+    t: Thread,
+    emit: (ino: number, next: number, type: number, name: string) => boolean,
+  ): void {
     if (this.listing === null || this.pos === 0) {
       this.listing = this.nodes.call("list", this.node.id);
       if (this.listing.portal !== null) {
@@ -260,7 +295,12 @@ class DirectoryOpen extends OpenFile {
     const { names, inos, types, parent } = this.listing;
     while (this.pos < names.length + 2) {
       const i = this.pos;
-      const ok = i === 0 ? emit(this.node.stat().ino, 1, 4, ".") : i === 1 ? emit(parent, 2, 4, "..") : emit(inos[i - 2], i + 1, types[i - 2] >> 12, names[i - 2]);
+      const ok =
+        i === 0
+          ? emit(this.node.stat().ino, 1, 4, ".")
+          : i === 1
+            ? emit(parent, 2, 4, "..")
+            : emit(inos[i - 2], i + 1, types[i - 2] >> 12, names[i - 2]);
       if (!ok) return;
       this.pos++;
     }
@@ -294,7 +334,9 @@ export class Nodes {
   }
   /** Asks the filesystem: throws a Later where that takes a while, if a thread can wait, and else waits. */
   call<K extends CallName>(name: K, ...args: Args<K>): Awaited<Result<K>> {
-    return this.mayWait ? this.port.attempt(name, ...args) : this.port.call(name, ...args);
+    return this.mayWait
+      ? this.port.attempt(name, ...args)
+      : this.port.call(name, ...args);
   }
   /** Does something whole: what it asks is waited for. */
   whole<R>(f: () => R): R {
@@ -332,7 +374,10 @@ export class Nodes {
     let n = this.nodes.get(id);
     if (n === undefined) {
       const type = o.stat[3] & S_IFMT;
-      n = type === S_IFREG || type === S_IFBLK ? new FileNode(this, id, o.stat) : new Node(this, id, o.stat);
+      n =
+        type === S_IFREG || type === S_IFBLK
+          ? new FileNode(this, id, o.stat)
+          : new Node(this, id, o.stat);
       this.nodes.set(id, n);
     }
     if (n instanceof FileNode) {
@@ -355,7 +400,11 @@ export class Nodes {
       let pages = 0;
       for (const i of this.idle) pages += i.pages;
       for (const oldest of this.idle) {
-        if (this.idle.size <= IDLE_MAX && pages <= this.port.memory.bytes.length / PAGE / IDLE_PART) return;
+        if (
+          this.idle.size <= IDLE_MAX &&
+          pages <= this.port.memory.bytes.length / PAGE / IDLE_PART
+        )
+          return;
         pages -= oldest.pages;
         this.forget(oldest);
       }
@@ -393,6 +442,8 @@ export class Nodes {
   }
   /** A directory that may be searched, to be used (and then released()). */
   directory(root: number, at: number, path: string, who: Credentials): Node {
-    return this.take(this.call("open", root, at, path, who, OPEN_EXEC | OPEN_DIRECTORY, 0));
+    return this.take(
+      this.call("open", root, at, path, who, OPEN_EXEC | OPEN_DIRECTORY, 0),
+    );
   }
 }

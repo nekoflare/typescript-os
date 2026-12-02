@@ -32,7 +32,11 @@ export interface Driver {
    * Wait, as the filesystem's methods may, or an FsError: EINVAL where that isn't its
    * kind, ENODEV where it needs a device and there's none.
    */
-  mount(device: BlockDevice | null, options: Options, frames: Frames): FileSystem;
+  mount(
+    device: BlockDevice | null,
+    options: Options,
+    frames: Frames,
+  ): FileSystem;
   /** Whether what begins like that (IDENTIFY_BYTES, at the most), on a device of so many bytes, is its kind: what it calls itself then. */
   identify?(head: Uint8Array, bytes: number): Identity | null;
 }
@@ -50,16 +54,29 @@ export function registerDriver(d: Driver): void {
 /** What's on a device (null: nothing that's known). */
 export async function identify(device: BlockDevice): Promise<Contents | null> {
   const bytes = device.blocks * device.blockSize;
-  const head = await device.read(0, Math.ceil(Math.min(IDENTIFY_BYTES, bytes) / device.blockSize));
+  const head = await device.read(
+    0,
+    Math.ceil(Math.min(IDENTIFY_BYTES, bytes) / device.blockSize),
+  );
   for (const d of drivers.values()) {
     const found = d.identify?.(head, bytes) ?? null;
-    if (found !== null) return { type: d.name, ownerless: d.ownerless === true, ...found };
+    if (found !== null)
+      return { type: d.name, ownerless: d.ownerless === true, ...found };
   }
   return null;
 }
 
-export function makeFileSystem(type: string, device: BlockDevice | null, options: Options, frames: Frames): FileSystem {
-  const fs = (drivers.get(type) ?? fail("ENODEV")).mount(device, options, frames);
+export function makeFileSystem(
+  type: string,
+  device: BlockDevice | null,
+  options: Options,
+  frames: Frames,
+): FileSystem {
+  const fs = (drivers.get(type) ?? fail("ENODEV")).mount(
+    device,
+    options,
+    frames,
+  );
   fs.dev = device?.number ?? fs.dev;
   return fs;
 }

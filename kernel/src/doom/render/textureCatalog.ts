@@ -30,13 +30,13 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { TextureDefinition } from '@/doom/assets/texture1';
+import type { TextureDefinition } from "@/doom/assets/texture1";
 
-import type { TextureResolver } from './resolveRenderSegDeps';
-import { prepareWallTexture } from './wallColumns';
-import type { PreparedWallTexture } from './wallColumns';
-import { buildWallPatchPlacements } from './wallPatchPlacements';
-import type { PatchByName } from './wallPatchPlacements';
+import type { TextureResolver } from "./resolveRenderSegDeps";
+import { prepareWallTexture } from "./wallColumns";
+import type { PreparedWallTexture } from "./wallColumns";
+import { buildWallPatchPlacements } from "./wallPatchPlacements";
+import type { PatchByName } from "./wallPatchPlacements";
 
 /** Optional DI hooks (default to the committed composite pipeline). */
 export interface TextureCatalogHooks {
@@ -63,8 +63,14 @@ export interface TextureCatalogHooks {
  * const resolve = makeResolveRenderSegDeps(scalelightRows, textureOf, targets);
  * ```
  */
-export function makeTextureCatalog(orderedDefinitions: readonly TextureDefinition[], pnames: readonly string[], patchByName: PatchByName, hooks: TextureCatalogHooks = {}): TextureResolver {
-  const buildPlacements = hooks.buildWallPatchPlacementsFn ?? buildWallPatchPlacements;
+export function makeTextureCatalog(
+  orderedDefinitions: readonly TextureDefinition[],
+  pnames: readonly string[],
+  patchByName: PatchByName,
+  hooks: TextureCatalogHooks = {},
+): TextureResolver {
+  const buildPlacements =
+    hooks.buildWallPatchPlacementsFn ?? buildWallPatchPlacements;
   const prepare = hooks.prepareWallTextureFn ?? prepareWallTexture;
   const cache = new Map<number, PreparedWallTexture>();
 
@@ -76,10 +82,17 @@ export function makeTextureCatalog(orderedDefinitions: readonly TextureDefinitio
 
     const def = orderedDefinitions[textureNumber];
     if (def === undefined) {
-      throw new RangeError(`makeTextureCatalog: texture number ${textureNumber} outside 0..${orderedDefinitions.length - 1}`);
+      throw new RangeError(
+        `makeTextureCatalog: texture number ${textureNumber} outside 0..${orderedDefinitions.length - 1}`,
+      );
     }
 
-    const prepared = prepare(def.name, def.width, def.height, buildPlacements(def, pnames, patchByName));
+    const prepared = prepare(
+      def.name,
+      def.width,
+      def.height,
+      buildPlacements(def, pnames, patchByName),
+    );
     cache.set(textureNumber, prepared);
     return prepared;
   };

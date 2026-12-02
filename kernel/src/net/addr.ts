@@ -10,7 +10,12 @@ export const isMulticast = (ip: number): boolean => ip >>> 28 === 14;
 
 /** "10.0.2.15", from 0x0a00020f. */
 export function formatIp(ip: number): string {
-  return new ipaddr.IPv4([(ip >>> 24) & 255, (ip >>> 16) & 255, (ip >>> 8) & 255, ip & 255]).toString();
+  return new ipaddr.IPv4([
+    (ip >>> 24) & 255,
+    (ip >>> 16) & 255,
+    (ip >>> 8) & 255,
+    ip & 255,
+  ]).toString();
 }
 
 /** 0x0a00020f, from "10.0.2.15" (four-part dotted decimal only); null if it isn't one. */
@@ -34,7 +39,7 @@ export function prefixOf(mask: number): number | null {
 /** Whether `a` and `b` are in the same /prefix. */
 export function sameSubnet(a: number, b: number, prefix: number): boolean {
   const m = maskOf(prefix);
-  return ((a & m) >>> 0) === ((b & m) >>> 0);
+  return (a & m) >>> 0 === (b & m) >>> 0;
 }
 
 /** The subnet's broadcast address. */

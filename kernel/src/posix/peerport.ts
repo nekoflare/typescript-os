@@ -19,7 +19,11 @@ export class PeerPort extends QueuedPort {
     private readonly wake: () => void,
   ) {
     super(memory);
-    this.words = new Int32Array(memory.bytes.buffer, memory.bytes.byteOffset, 1024);
+    this.words = new Int32Array(
+      memory.bytes.buffer,
+      memory.bytes.byteOffset,
+      1024,
+    );
     this.heardOf = this.words[READY_WORD];
     onPeer((from, kind, data) => {
       if (from === agent && this.heard(kind, data)) wake();
@@ -38,7 +42,13 @@ export class PeerPort extends QueuedPort {
     return true;
   }
   protected override ask(calls: unknown[][], now: boolean): Answer | null {
-    const answer = callPeer(this.agent, now ? TRY : CALL, calls, ANSWER, (kind, data) => this.heard(kind, data));
+    const answer = callPeer(
+      this.agent,
+      now ? TRY : CALL,
+      calls,
+      ANSWER,
+      (kind, data) => this.heard(kind, data),
+    );
     return answer === null ? null : (deserialize(answer) as Answer);
   }
   protected override say(calls: unknown[][]): void {

@@ -1,15 +1,15 @@
-import { parseColormap } from '@/doom/assets/colormap';
-import { buildFlatCatalog } from '@/doom/assets/flats';
-import { buildPatchCatalog } from '@/doom/assets/patchCatalog';
-import { parsePnames } from '@/doom/assets/pnames';
-import { parseTextureLump } from '@/doom/assets/texture1';
-import { decodePatch } from '@/doom/render/patchDraw';
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import { LumpLookup } from '@/doom/wad/lumpLookup';
+import { parseColormap } from "@/doom/assets/colormap";
+import { buildFlatCatalog } from "@/doom/assets/flats";
+import { buildPatchCatalog } from "@/doom/assets/patchCatalog";
+import { parsePnames } from "@/doom/assets/pnames";
+import { parseTextureLump } from "@/doom/assets/texture1";
+import { decodePatch } from "@/doom/render/patchDraw";
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
-const EMPTY_TEXTURE_NAME = '-';
+const EMPTY_TEXTURE_NAME = "-";
 
 export interface GameplayTexture {
   readonly columns: readonly Uint8Array[];
@@ -31,21 +31,29 @@ interface TextureColumnPlacement {
   readonly patch: ReturnType<typeof decodePatch>;
 }
 
-export function loadGameplayRenderResources(directory: readonly DirectoryEntry[], wadBuffer: Uint8Array): GameplayRenderResources {
+export function loadGameplayRenderResources(
+  directory: readonly DirectoryEntry[],
+  wadBuffer: Uint8Array,
+): GameplayRenderResources {
   const lookup = new LumpLookup(directory);
-  const colormaps = parseColormap(lookup.getLumpData('COLORMAP', wadBuffer));
+  const colormaps = parseColormap(lookup.getLumpData("COLORMAP", wadBuffer));
   const flats = loadFlatLookup(directory, wadBuffer);
   const textures = loadTextureLookup(directory, lookup, wadBuffer);
 
   return freeze({
     colormaps,
     flats,
-    skyTexture: textures.get('SKY1') ?? null,
+    skyTexture: textures.get("SKY1") ?? null,
     textures,
   });
 }
 
-function composeTexture(name: string, width: number, height: number, placements: readonly TextureColumnPlacement[]): GameplayTexture {
+function composeTexture(
+  name: string,
+  width: number,
+  height: number,
+  placements: readonly TextureColumnPlacement[],
+): GameplayTexture {
   const pixels = new Uint8Array(width * height);
 
   for (const placement of placements) {
@@ -79,7 +87,10 @@ function composeTexture(name: string, width: number, height: number, placements:
   const columns: Uint8Array[] = new Array(width);
 
   for (let textureX = 0; textureX < width; textureX += 1) {
-    columns[textureX] = pixels.subarray(textureX * height, (textureX + 1) * height);
+    columns[textureX] = pixels.subarray(
+      textureX * height,
+      (textureX + 1) * height,
+    );
   }
 
   return freeze({
@@ -90,7 +101,10 @@ function composeTexture(name: string, width: number, height: number, placements:
   });
 }
 
-function loadFlatLookup(directory: readonly DirectoryEntry[], wadBuffer: Uint8Array): ReadonlyMap<string, Uint8Array> {
+function loadFlatLookup(
+  directory: readonly DirectoryEntry[],
+  wadBuffer: Uint8Array,
+): ReadonlyMap<string, Uint8Array> {
   const catalog = buildFlatCatalog(directory);
   const flats = new Map<string, Uint8Array>();
 
@@ -100,27 +114,46 @@ function loadFlatLookup(directory: readonly DirectoryEntry[], wadBuffer: Uint8Ar
     }
 
     const directoryEntry = directory[entry.directoryIndex]!;
-    flats.set(entry.name.toUpperCase(), wadBuffer.subarray(directoryEntry.offset, directoryEntry.offset + directoryEntry.size));
+    flats.set(
+      entry.name.toUpperCase(),
+      wadBuffer.subarray(
+        directoryEntry.offset,
+        directoryEntry.offset + directoryEntry.size,
+      ),
+    );
   }
 
   return flats;
 }
 
-function loadPatchPlacements(directory: readonly DirectoryEntry[], lookup: LumpLookup, wadBuffer: Uint8Array): ReadonlyMap<string, ReturnType<typeof decodePatch>> {
+function loadPatchPlacements(
+  directory: readonly DirectoryEntry[],
+  lookup: LumpLookup,
+  wadBuffer: Uint8Array,
+): ReadonlyMap<string, ReturnType<typeof decodePatch>> {
   const patchCatalog = buildPatchCatalog(directory);
   const patches = new Map<string, ReturnType<typeof decodePatch>>();
-  const decodedByDirectoryIndex = new Map<number, ReturnType<typeof decodePatch>>();
+  const decodedByDirectoryIndex = new Map<
+    number,
+    ReturnType<typeof decodePatch>
+  >();
 
   for (const entry of patchCatalog.entries) {
     if (entry.isMarker) {
       continue;
     }
 
-    let decodedPatch = decodedByDirectoryIndex.get(entry.directoryIndex) ?? null;
+    let decodedPatch =
+      decodedByDirectoryIndex.get(entry.directoryIndex) ?? null;
 
     if (decodedPatch === null) {
       const directoryEntry = lookup.getEntry(entry.directoryIndex);
-      decodedPatch = decodePatch(wadBuffer.subarray(directoryEntry.offset, directoryEntry.offset + directoryEntry.size));
+      decodedPatch = decodePatch(
+        wadBuffer.subarray(
+          directoryEntry.offset,
+          directoryEntry.offset + directoryEntry.size,
+        ),
+      );
       decodedByDirectoryIndex.set(entry.directoryIndex, decodedPatch);
     }
 
@@ -130,14 +163,22 @@ function loadPatchPlacements(directory: readonly DirectoryEntry[], lookup: LumpL
   return patches;
 }
 
-function loadTextureLookup(directory: readonly DirectoryEntry[], lookup: LumpLookup, wadBuffer: Uint8Array): ReadonlyMap<string, GameplayTexture> {
-  const patchNames = parsePnames(lookup.getLumpData('PNAMES', wadBuffer));
+function loadTextureLookup(
+  directory: readonly DirectoryEntry[],
+  lookup: LumpLookup,
+  wadBuffer: Uint8Array,
+): ReadonlyMap<string, GameplayTexture> {
+  const patchNames = parsePnames(lookup.getLumpData("PNAMES", wadBuffer));
   const patchLookup = loadPatchPlacements(directory, lookup, wadBuffer);
   const textures = new Map<string, GameplayTexture>();
-  const textureDefinitions = [...parseTextureLump(lookup.getLumpData('TEXTURE1', wadBuffer))];
+  const textureDefinitions = [
+    ...parseTextureLump(lookup.getLumpData("TEXTURE1", wadBuffer)),
+  ];
 
-  if (lookup.hasLump('TEXTURE2')) {
-    textureDefinitions.push(...parseTextureLump(lookup.getLumpData('TEXTURE2', wadBuffer)));
+  if (lookup.hasLump("TEXTURE2")) {
+    textureDefinitions.push(
+      ...parseTextureLump(lookup.getLumpData("TEXTURE2", wadBuffer)),
+    );
   }
 
   for (const definition of textureDefinitions) {
@@ -147,7 +188,9 @@ function loadTextureLookup(directory: readonly DirectoryEntry[], lookup: LumpLoo
       const patchName = patchNames[patch.patchIndex];
 
       if (patchName === undefined) {
-        throw new RangeError(`Texture "${definition.name}" references PNAMES index ${patch.patchIndex}, but PNAMES has only ${patchNames.length} entries`);
+        throw new RangeError(
+          `Texture "${definition.name}" references PNAMES index ${patch.patchIndex}, but PNAMES has only ${patchNames.length} entries`,
+        );
       }
 
       if (patchName === EMPTY_TEXTURE_NAME) {
@@ -157,7 +200,9 @@ function loadTextureLookup(directory: readonly DirectoryEntry[], lookup: LumpLoo
       const decodedPatch = patchLookup.get(patchName);
 
       if (decodedPatch === undefined) {
-        throw new Error(`Texture "${definition.name}" references missing patch "${patchName}"`);
+        throw new Error(
+          `Texture "${definition.name}" references missing patch "${patchName}"`,
+        );
       }
 
       placements.push({
@@ -167,7 +212,15 @@ function loadTextureLookup(directory: readonly DirectoryEntry[], lookup: LumpLoo
       });
     }
 
-    textures.set(definition.name.toUpperCase(), composeTexture(definition.name.toUpperCase(), definition.width, definition.height, placements));
+    textures.set(
+      definition.name.toUpperCase(),
+      composeTexture(
+        definition.name.toUpperCase(),
+        definition.width,
+        definition.height,
+        placements,
+      ),
+    );
   }
 
   return textures;

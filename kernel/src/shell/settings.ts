@@ -24,7 +24,13 @@ const DELAY = 800;
 type Saved = {
   look: Look;
   accent: number;
-  wallpaper: { name: string; colors: [number, number]; picture?: string; tile?: boolean; pattern?: { name: string; bits: number[] } };
+  wallpaper: {
+    name: string;
+    colors: [number, number];
+    picture?: string;
+    tile?: boolean;
+    pattern?: { name: string; bits: number[] };
+  };
   clock24: boolean;
   saver: SaverKind;
   saverMinutes: number;
@@ -34,7 +40,9 @@ type Saved = {
 /** The look the system was told to start in, if it was. */
 function lookAsked(): Look | null {
   const asked = bootOption("look");
-  return asked === "classic" || asked === "original" || asked === "modern" ? asked : null;
+  return asked === "classic" || asked === "original" || asked === "modern"
+    ? asked
+    : null;
 }
 const startTheme = (): Theme => {
   const asked = lookAsked();
@@ -48,7 +56,12 @@ export const sessionTheme = (): Theme => theme;
 // ------------------------------------------------------------ by name
 
 /** Puts a file in place of another at once. */
-async function put(files: Files, dir: string, name: string, text: string): Promise<void> {
+async function put(
+  files: Files,
+  dir: string,
+  name: string,
+  text: string,
+): Promise<void> {
   const next = join(dir, `${name}+`);
   await files.writeFile(next, text);
   await files.rename(next, join(dir, name));
@@ -56,25 +69,42 @@ async function put(files: Files, dir: string, name: string, text: string): Promi
 /** The folder, which is made if it isn't there. */
 async function folder(files: Files, home: string): Promise<string> {
   const dir = join(home, FOLDER);
-  for (const d of [join(home, ".config"), dir]) if ((await files.find(d)) === null) await files.mkdir(d, 0o700);
+  for (const d of [join(home, ".config"), dir])
+    if ((await files.find(d)) === null) await files.mkdir(d, 0o700);
   return dir;
 }
 /** What's kept as `name` of who's logged on, or logs on (null: nothing). */
-export async function loadSettings(name: string, user = currentUser()): Promise<unknown> {
+export async function loadSettings(
+  name: string,
+  user = currentUser(),
+): Promise<unknown> {
   if (user === null) return null;
   try {
-    return JSON.parse(await sessionFiles().readText(join(user.home, `${FOLDER}/${name}.json`), FILE_MAX));
+    return JSON.parse(
+      await sessionFiles().readText(
+        join(user.home, `${FOLDER}/${name}.json`),
+        FILE_MAX,
+      ),
+    );
   } catch {
     return null;
   }
 }
 /** Keeps it as that: whether that worked. */
-export async function saveSettings(name: string, value: unknown): Promise<boolean> {
+export async function saveSettings(
+  name: string,
+  value: unknown,
+): Promise<boolean> {
   const user = currentUser();
   if (user === null) return false;
   const files = sessionFiles();
   try {
-    await put(files, await folder(files, user.home), `${name}.json`, `${JSON.stringify(value, null, 1)}\n`);
+    await put(
+      files,
+      await folder(files, user.home),
+      `${name}.json`,
+      `${JSON.stringify(value, null, 1)}\n`,
+    );
     return true;
   } catch {
     return false;
@@ -83,8 +113,10 @@ export async function saveSettings(name: string, value: unknown): Promise<boolea
 
 // ------------------------------------------------------------ reading
 
-const isNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v);
-const isColor = (v: unknown): v is number => isNumber(v) && v >= 0 && v <= 0xffffff;
+const isNumber = (v: unknown): v is number =>
+  typeof v === "number" && Number.isInteger(v);
+const isColor = (v: unknown): v is number =>
+  isNumber(v) && v >= 0 && v <= 0xffffff;
 
 async function read(files: Files, home: string): Promise<void> {
   const system = useSystem.getState();
@@ -95,37 +127,74 @@ async function read(files: Files, home: string): Promise<void> {
   chooseKeyboards(null, null);
   let s: Partial<Saved>;
   try {
-    s = JSON.parse(await files.readText(join(home, `${FOLDER}/settings.json`), FILE_MAX)) as Partial<Saved>;
+    s = JSON.parse(
+      await files.readText(join(home, `${FOLDER}/settings.json`), FILE_MAX),
+    ) as Partial<Saved>;
   } catch (e) {
-    if (!(e instanceof FsError)) print(`settings: ${e instanceof Error ? e.message : String(e)}`);
+    if (!(e instanceof FsError))
+      print(`settings: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
   if (typeof s !== "object" || s === null) return;
-  if (typeof s.keyboard === "object" && s.keyboard !== null) chooseKeyboards(s.keyboard.layouts, s.keyboard.current);
+  if (typeof s.keyboard === "object" && s.keyboard !== null)
+    chooseKeyboards(s.keyboard.layouts, s.keyboard.current);
   const look = lookAsked() ?? s.look;
-  if (look === "classic" || look === "original" || look === "modern") theme = themeFor(look);
+  if (look === "classic" || look === "original" || look === "modern")
+    theme = themeFor(look);
   // (Another look's colors aren't this one's.)
   if (look === s.look) {
     if (isColor(s.accent)) theme = { ...theme, accent: s.accent };
     const w = s.wallpaper;
-    if (w !== undefined && w !== null && typeof w.name === "string" && Array.isArray(w.colors) && isColor(w.colors[0]) && isColor(w.colors[1])) {
+    if (
+      w !== undefined &&
+      w !== null &&
+      typeof w.name === "string" &&
+      Array.isArray(w.colors) &&
+      isColor(w.colors[0]) &&
+      isColor(w.colors[1])
+    ) {
       const { pattern } = w;
-      const bits = pattern !== undefined && Array.isArray(pattern.bits) && pattern.bits.length === 8 && pattern.bits.every(isNumber) ? { name: String(pattern.name), bits: pattern.bits } : undefined;
-      const image = typeof w.picture === "string" ? await picture(files, home, w.picture) : null;
+      const bits =
+        pattern !== undefined &&
+        Array.isArray(pattern.bits) &&
+        pattern.bits.length === 8 &&
+        pattern.bits.every(isNumber)
+          ? { name: String(pattern.name), bits: pattern.bits }
+          : undefined;
+      const image =
+        typeof w.picture === "string"
+          ? await picture(files, home, w.picture)
+          : null;
       theme = {
         ...theme,
-        wallpaper: { name: w.name, colors: [w.colors[0], w.colors[1]], ...(image === null ? {} : { image, tile: w.tile === true }), ...(bits === undefined ? {} : { pattern: bits }) },
+        wallpaper: {
+          name: w.name,
+          colors: [w.colors[0], w.colors[1]],
+          ...(image === null ? {} : { image, tile: w.tile === true }),
+          ...(bits === undefined ? {} : { pattern: bits }),
+        },
       };
     }
   }
   if (typeof s.clock24 === "boolean") system.setClock24(s.clock24);
-  if ((s.saver === "none" || s.saver === "blank" || s.saver === "pipes") && isNumber(s.saverMinutes) && s.saverMinutes > 0) system.setSaver(s.saver, s.saverMinutes);
+  if (
+    (s.saver === "none" || s.saver === "blank" || s.saver === "pipes") &&
+    isNumber(s.saverMinutes) &&
+    s.saverMinutes > 0
+  )
+    system.setSaver(s.saver, s.saverMinutes);
 }
 /** A wallpaper: one of the system's, or a picture of somebody's own. */
-async function picture(files: Files, home: string, name: string): Promise<ReturnType<typeof loadImage>> {
+async function picture(
+  files: Files,
+  home: string,
+  name: string,
+): Promise<ReturnType<typeof loadImage>> {
   if ((IMAGE_FILES as readonly string[]).includes(name)) return loadImage(name);
   try {
-    return decodeBmp(await files.readFile(join(home, `${FOLDER}/wallpaper.bmp`), PICTURE_MAX));
+    return decodeBmp(
+      await files.readFile(join(home, `${FOLDER}/wallpaper.bmp`), PICTURE_MAX),
+    );
   } catch (e) {
     print(`settings: ${e instanceof Error ? e.message : String(e)}`);
     return null;
@@ -142,12 +211,26 @@ async function write(): Promise<void> {
   const user = currentUser();
   if (user === null) return;
   const files = sessionFiles();
-  const { clock24, saver, saverMinutes, keyboards, keyboard } = useSystem.getState();
+  const { clock24, saver, saverMinutes, keyboards, keyboard } =
+    useSystem.getState();
   const { name, colors, image, tile, pattern } = theme.wallpaper;
-  const own = image !== undefined && !(IMAGE_FILES as readonly string[]).includes(name);
+  const own =
+    image !== undefined && !(IMAGE_FILES as readonly string[]).includes(name);
   const s: Saved = {
-    look: theme.look, accent: theme.accent, clock24, saver, saverMinutes, keyboard: { layouts: keyboards, current: keyboard },
-    wallpaper: { name, colors, ...(image === undefined ? {} : { picture: own ? "wallpaper.bmp" : name, tile: tile === true }), ...(pattern === undefined ? {} : { pattern }) },
+    look: theme.look,
+    accent: theme.accent,
+    clock24,
+    saver,
+    saverMinutes,
+    keyboard: { layouts: keyboards, current: keyboard },
+    wallpaper: {
+      name,
+      colors,
+      ...(image === undefined
+        ? {}
+        : { picture: own ? "wallpaper.bmp" : name, tile: tile === true }),
+      ...(pattern === undefined ? {} : { pattern }),
+    },
   };
   try {
     const dir = await folder(files, user.home);
@@ -177,7 +260,14 @@ export function keepTheme(t: Theme): void {
   changed();
 }
 useSystem.subscribe((s, was) => {
-  if (s.clock24 !== was.clock24 || s.saver !== was.saver || s.saverMinutes !== was.saverMinutes || s.keyboards !== was.keyboards || s.keyboard !== was.keyboard) changed();
+  if (
+    s.clock24 !== was.clock24 ||
+    s.saver !== was.saver ||
+    s.saverMinutes !== was.saverMinutes ||
+    s.keyboards !== was.keyboards ||
+    s.keyboard !== was.keyboard
+  )
+    changed();
 });
 
 onSession({

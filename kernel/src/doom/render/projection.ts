@@ -35,8 +35,8 @@
  * ```
  */
 
-import { FRACBITS } from '@/doom/core/fixed';
-import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
+import { FRACBITS } from "@/doom/core/fixed";
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
 
 export { SCREENHEIGHT, SCREENWIDTH };
 
@@ -160,9 +160,18 @@ export interface Viewport {
  * // view.viewWindowX === 16, view.viewWindowY === 12
  * ```
  */
-export function computeViewport(setBlocks: number, detailShift: DetailMode): Viewport {
-  const clampedBlocks = setBlocks < MIN_SETBLOCKS ? MIN_SETBLOCKS : setBlocks > MAX_SETBLOCKS ? MAX_SETBLOCKS : setBlocks | 0;
-  const clampedDetail = (detailShift | 0) === 0 ? DetailMode.high : DetailMode.low;
+export function computeViewport(
+  setBlocks: number,
+  detailShift: DetailMode,
+): Viewport {
+  const clampedBlocks =
+    setBlocks < MIN_SETBLOCKS
+      ? MIN_SETBLOCKS
+      : setBlocks > MAX_SETBLOCKS
+        ? MAX_SETBLOCKS
+        : setBlocks | 0;
+  const clampedDetail =
+    (detailShift | 0) === 0 ? DetailMode.high : DetailMode.low;
 
   let scaledViewWidth: number;
   let viewHeight: number;
@@ -181,7 +190,10 @@ export function computeViewport(setBlocks: number, detailShift: DetailMode): Vie
   const centerYFrac = centerY << FRACBITS;
   const projection = centerXFrac;
   const viewWindowX = (SCREENWIDTH - scaledViewWidth) >> 1;
-  const viewWindowY = scaledViewWidth === SCREENWIDTH ? 0 : (SCREENHEIGHT - SBARHEIGHT - viewHeight) >> 1;
+  const viewWindowY =
+    scaledViewWidth === SCREENWIDTH
+      ? 0
+      : (SCREENHEIGHT - SBARHEIGHT - viewHeight) >> 1;
 
   return {
     scaledViewWidth,

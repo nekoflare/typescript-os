@@ -95,9 +95,9 @@
  * ```
  */
 
-import { SCREENWIDTH } from './projection';
+import { SCREENWIDTH } from "./projection";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Number of entries in the vanilla `fuzzoffset[]` table (r_draw.c `FUZZTABLE`). */
 export const FUZZ_TABLE_SIZE = 50;
@@ -116,7 +116,9 @@ export const FUZZ_COLORMAP_OFFSET = FUZZ_COLORMAP_INDEX * 256;
  * byte-for-byte.
  */
 export const FUZZ_OFFSETS: readonly number[] = freeze([
-  +1, -1, +1, -1, +1, +1, -1, +1, +1, -1, +1, +1, +1, -1, +1, +1, +1, -1, -1, -1, -1, +1, -1, -1, +1, +1, +1, +1, -1, +1, -1, +1, +1, -1, -1, +1, +1, -1, -1, -1, -1, +1, +1, +1, +1, -1, +1, +1, -1, +1,
+  +1, -1, +1, -1, +1, +1, -1, +1, +1, -1, +1, +1, +1, -1, +1, +1, +1, -1, -1,
+  -1, -1, +1, -1, -1, +1, +1, +1, +1, -1, +1, -1, +1, +1, -1, -1, +1, +1, -1,
+  -1, -1, -1, +1, +1, +1, +1, -1, +1, +1, -1, +1,
 ]);
 
 /**
@@ -161,7 +163,9 @@ export function getFuzzPos(): number {
  */
 export function setFuzzPos(pos: number): void {
   if (!Number.isInteger(pos) || pos < 0 || pos >= FUZZ_TABLE_SIZE) {
-    throw new RangeError(`setFuzzPos: pos must be an integer in [0, ${FUZZ_TABLE_SIZE}), got ${pos}`);
+    throw new RangeError(
+      `setFuzzPos: pos must be an integer in [0, ${FUZZ_TABLE_SIZE}), got ${pos}`,
+    );
   }
   fuzzPos = pos;
 }
@@ -195,7 +199,11 @@ export function resetFuzzPos(): void {
  * rDrawFuzzColumn({ x: 0, yl: 1, yh: 1, viewHeight: 200, colormaps }, fb);
  * ```
  */
-export function rDrawFuzzColumn(job: FuzzColumnJob, framebuffer: Uint8Array, screenWidth: number = SCREENWIDTH): void {
+export function rDrawFuzzColumn(
+  job: FuzzColumnJob,
+  framebuffer: Uint8Array,
+  screenWidth: number = SCREENWIDTH,
+): void {
   let yl = job.yl | 0;
   let yh = job.yh | 0;
   if (yl === 0) {
@@ -215,7 +223,8 @@ export function rDrawFuzzColumn(job: FuzzColumnJob, framebuffer: Uint8Array, scr
   let dest = yl * screenWidth + job.x;
   do {
     const offset = offsets[pos]! * screenWidth;
-    framebuffer[dest] = colormaps[FUZZ_COLORMAP_OFFSET + framebuffer[dest + offset]!]!;
+    framebuffer[dest] =
+      colormaps[FUZZ_COLORMAP_OFFSET + framebuffer[dest + offset]!]!;
     pos += 1;
     if (pos === FUZZ_TABLE_SIZE) {
       pos = 0;

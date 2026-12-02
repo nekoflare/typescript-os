@@ -139,25 +139,107 @@ const AMP_BOTH = 0x3000;
 const AMP_MUTE = 0x80;
 
 /** P_PCM's rate bits, in order. */
-const RATES = [8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 384000];
+const RATES = [
+  8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 176400, 192000,
+  384000,
+];
 /** The stream format's rate bits (BASE, MULT, DIV) for each. */
 const RATE_FORMAT: Record<number, number> = {
-  8000: 0x0500, 11025: 0x4300, 16000: 0x0200, 22050: 0x4100, 32000: 0x0a00, 44100: 0x4000,
-  48000: 0x0000, 88200: 0x4800, 96000: 0x0800, 176400: 0x5800, 192000: 0x1800,
+  8000: 0x0500,
+  11025: 0x4300,
+  16000: 0x0200,
+  22050: 0x4100,
+  32000: 0x0a00,
+  44100: 0x4000,
+  48000: 0x0000,
+  88200: 0x4800,
+  96000: 0x0800,
+  176400: 0x5800,
+  192000: 0x1800,
 };
 const FORMAT_16BIT = 1 << 4;
 const PCM_16BIT = 1 << 17;
 
-const DEVICE_NAMES = ["Line Out", "Speaker", "Headphone", "CD", "S/PDIF Out", "Digital Out", "Modem Line", "Modem Handset", "Line In", "Aux", "Mic In", "Telephony", "S/PDIF In", "Digital In", "Reserved", "Other"];
-const COLORS = ["", "black", "grey", "blue", "green", "red", "orange", "yellow", "purple", "pink", "", "", "", "", "white", ""];
-const LOCATIONS = ["", "rear", "front", "left", "right", "top", "bottom", "", "", "", "", "", "", "", "", ""];
+const DEVICE_NAMES = [
+  "Line Out",
+  "Speaker",
+  "Headphone",
+  "CD",
+  "S/PDIF Out",
+  "Digital Out",
+  "Modem Line",
+  "Modem Handset",
+  "Line In",
+  "Aux",
+  "Mic In",
+  "Telephony",
+  "S/PDIF In",
+  "Digital In",
+  "Reserved",
+  "Other",
+];
+const COLORS = [
+  "",
+  "black",
+  "grey",
+  "blue",
+  "green",
+  "red",
+  "orange",
+  "yellow",
+  "purple",
+  "pink",
+  "",
+  "",
+  "",
+  "",
+  "white",
+  "",
+];
+const LOCATIONS = [
+  "",
+  "rear",
+  "front",
+  "left",
+  "right",
+  "top",
+  "bottom",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+  "",
+];
 
 const VENDORS: Record<number, string> = {
-  0x1002: "AMD", 0x1013: "Cirrus Logic", 0x1057: "Motorola", 0x1095: "Silicon Image", 0x10de: "NVIDIA", 0x10ec: "Realtek",
-  0x1106: "VIA", 0x111d: "IDT", 0x11c1: "LSI", 0x11d4: "Analog Devices", 0x13f6: "C-Media", 0x14f1: "Conexant",
-  0x17e8: "Chrontel", 0x1854: "LG", 0x1aec: "Wolfson", 0x434d: "C-Media", 0x8086: "Intel", 0x8384: "SigmaTel",
+  0x1002: "AMD",
+  0x1013: "Cirrus Logic",
+  0x1057: "Motorola",
+  0x1095: "Silicon Image",
+  0x10de: "NVIDIA",
+  0x10ec: "Realtek",
+  0x1106: "VIA",
+  0x111d: "IDT",
+  0x11c1: "LSI",
+  0x11d4: "Analog Devices",
+  0x13f6: "C-Media",
+  0x14f1: "Conexant",
+  0x17e8: "Chrontel",
+  0x1854: "LG",
+  0x1aec: "Wolfson",
+  0x434d: "C-Media",
+  0x8086: "Intel",
+  0x8384: "SigmaTel",
 };
-const QEMU_CODECS: Record<number, string> = { 0x12: "hda-output", 0x22: "hda-duplex", 0x32: "hda-micro" };
+const QEMU_CODECS: Record<number, string> = {
+  0x12: "hda-output",
+  0x22: "hda-duplex",
+  0x32: "hda-micro",
+};
 
 const TWO_32 = 4294967296;
 /** The stream number on the link (1-15; 0 is "none"). */
@@ -179,27 +261,39 @@ type Widget = {
 /** Pin to DAC: the nodes, and which of its connections each takes (the next node's index in its list). */
 type Path = { nodes: Widget[]; picks: number[] };
 
-type Codec = { addr: number; vendor: number; afg: number; widgets: Map<number, Widget>; rates: number[] };
+type Codec = {
+  addr: number;
+  vendor: number;
+  afg: number;
+  widgets: Map<number, Widget>;
+  rates: number[];
+};
 
 function amp(v: number): Amp | null {
   const steps = (v >>> 8) & 0x7f;
-  const mute = (v >>> 31) !== 0;
+  const mute = v >>> 31 !== 0;
   return steps === 0 && !mute ? null : { offset: v & 0x7f, steps, mute };
 }
 
 function codecName(vendor: number): string {
-  const v = vendor >>> 16, d = vendor & 0xffff;
+  const v = vendor >>> 16,
+    d = vendor & 0xffff;
   const id = `${v.toString(16).padStart(4, "0")}:${d.toString(16).padStart(4, "0")}`;
-  if (v === 0x1af4 && QEMU_CODECS[d] !== undefined) return `QEMU ${QEMU_CODECS[d]} (${id})`;
+  if (v === 0x1af4 && QEMU_CODECS[d] !== undefined)
+    return `QEMU ${QEMU_CODECS[d]} (${id})`;
   if (v === 0x10ec) return `Realtek ALC${d.toString(16)} (${id})`;
-  return VENDORS[v] !== undefined ? `${VENDORS[v]} codec (${id})` : `codec ${id}`;
+  return VENDORS[v] !== undefined
+    ? `${VENDORS[v]} codec (${id})`
+    : `codec ${id}`;
 }
 
 function pinName(w: Widget): string {
   const c = w.config;
   const what = DEVICE_NAMES[(c >>> 20) & 0xf];
-  const jack = (c >>> 30) === 0 || (c >>> 30) === 3;
-  const where = [LOCATIONS[(c >>> 24) & 0xf], COLORS[(c >>> 12) & 0xf]].filter((s) => s !== "").join(" ");
+  const jack = c >>> 30 === 0 || c >>> 30 === 3;
+  const where = [LOCATIONS[(c >>> 24) & 0xf], COLORS[(c >>> 12) & 0xf]]
+    .filter((s) => s !== "")
+    .join(" ");
   return jack && where !== "" ? `${what} (${where} jack)` : what;
 }
 
@@ -226,7 +320,12 @@ class Hda {
   private outputStreams = 0;
   private codecs: Codec[] = [];
   /** What plays: the codec, its DAC, the paths to the pins, the amp that's the volume. */
-  private out: { codec: Codec; dac: Widget; paths: Path[]; volume: Widget | null } | null = null;
+  private out: {
+    codec: Codec;
+    dac: Widget;
+    paths: Path[];
+    volume: Widget | null;
+  } | null = null;
   private ring: DmaBuffer | null = null;
   private bdl: DmaBuffer | null = null;
   private frameBytes = 4;
@@ -301,16 +400,26 @@ class Hda {
         const c = this.probeCodec(a);
         if (c !== null) this.codecs.push(c);
       } catch (e) {
-        audioLog(`hda ${this.dev.name}`, `codec ${a}: ${e instanceof Error ? e.message : String(e)}`);
+        audioLog(
+          `hda ${this.dev.name}`,
+          `codec ${a}: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
     }
 
-    this.vectors = pciVectors(this.dev, "hda", () => this.service(), { kinds: ["msi", "intx"] });
+    this.vectors = pciVectors(this.dev, "hda", () => this.service(), {
+      kinds: ["msi", "intx"],
+    });
     if (this.stopped) return;
     this.w32(INTCTL, INTCTL_GIE);
     const irq = describeVectors(this.dev, this.vectors);
-    const codecs = this.codecs.map((c) => `codec ${c.addr}: ${codecName(c.vendor)}`).join(", ");
-    audioLog(`hda ${this.dev.name}`, `${this.version}, ${this.outputStreams} output streams, ${codecs || "no audio codecs"}, ${irq}`);
+    const codecs = this.codecs
+      .map((c) => `codec ${c.addr}: ${codecName(c.vendor)}`)
+      .join(", ");
+    audioLog(
+      `hda ${this.dev.name}`,
+      `${this.version}, ${this.outputStreams} output streams, ${codecs || "no audio codecs"}, ${irq}`,
+    );
 
     for (const c of this.codecs) {
       const o = this.findOutput(c);
@@ -325,11 +434,15 @@ class Hda {
     this.setUpPaths();
     const o = this.out;
     this.pcm = addPcm(this.dev, {
-      describe: () => `${codecName(o.codec.vendor).replace(/ \(.*\)$/, "")}, ${o.paths.map((p) => pinName(p.nodes[0])).join(" + ")}`,
+      describe: () =>
+        `${codecName(o.codec.vendor).replace(/ \(.*\)$/, "")}, ${o.paths.map((p) => pinName(p.nodes[0])).join(" + ")}`,
       rates: o.codec.rates.length ? orderRates(o.codec.rates) : [48000],
       channels: ((o.dac.caps >>> 13) & 7) * 2 + (o.dac.caps & CAP_STEREO) + 1,
       start: (fmt, frames, period) => this.startStream(fmt, frames, period),
-      position: () => Math.floor(this.r32(SD_BASE + this.sd * SD_SIZE + SD_LPIB) / this.frameBytes),
+      position: () =>
+        Math.floor(
+          this.r32(SD_BASE + this.sd * SD_SIZE + SD_LPIB) / this.frameBytes,
+        ),
       stop: () => this.stopStream(),
       setVolume: o.volume !== null ? (v, m) => this.setVolume(v, m) : undefined,
     });
@@ -357,7 +470,8 @@ class Hda {
     this.w16(CORBRP, CORBRP_RST);
     spin(() => (this.r16(CORBRP) & CORBRP_RST) !== 0, 1);
     this.w16(CORBRP, 0);
-    if (!spin(() => (this.r16(CORBRP) & CORBRP_RST) === 0, 1)) throw new Error("the CORB read pointer stayed in reset");
+    if (!spin(() => (this.r16(CORBRP) & CORBRP_RST) === 0, 1))
+      throw new Error("the CORB read pointer stayed in reset");
     this.w16(CORBWP, 0);
     this.w16(RIRBWP, RIRBWP_RST);
     this.w16(RINTCNT, 1);
@@ -371,9 +485,18 @@ class Hda {
   }
 
   /** Sends a verb and waits for its answer. */
-  private verb(codec: number, nid: number, verb: number, payload: number): number {
-    const word = verb > 0xf ? (codec << 28) | (nid << 20) | (verb << 8) | (payload & 0xff) : (codec << 28) | (nid << 20) | (verb << 16) | (payload & 0xffff);
-    const corb = this.corb!, rirb = this.rirb!;
+  private verb(
+    codec: number,
+    nid: number,
+    verb: number,
+    payload: number,
+  ): number {
+    const word =
+      verb > 0xf
+        ? (codec << 28) | (nid << 20) | (verb << 8) | (payload & 0xff)
+        : (codec << 28) | (nid << 20) | (verb << 16) | (payload & 0xffff);
+    const corb = this.corb!,
+      rirb = this.rirb!;
     const wp = (this.r16(CORBWP) + 1) % this.corbEntries;
     corb.w32(wp * 4, word >>> 0);
     dmaBarrier();
@@ -390,7 +513,10 @@ class Hda {
       return true;
     }, 20);
     this.w8(RIRBSTS, 0x05);
-    if (!answered) throw new Error(`codec ${codec} didn't answer verb ${hex(verb)} to node ${nid}`);
+    if (!answered)
+      throw new Error(
+        `codec ${codec} didn't answer verb ${hex(verb)} to node ${nid}`,
+      );
     return got;
   }
 
@@ -405,14 +531,20 @@ class Hda {
     const vendor = this.param(addr, 0, P_VENDOR);
     const top = this.param(addr, 0, P_NODES);
     let afg = -1;
-    for (let n = (top >>> 16) & 0xff, end = n + (top & 0xff); n < end; n++) if ((this.param(addr, n, P_FG_TYPE) & 0xff) === 1) afg = n;
+    for (let n = (top >>> 16) & 0xff, end = n + (top & 0xff); n < end; n++)
+      if ((this.param(addr, n, P_FG_TYPE) & 0xff) === 1) afg = n;
     if (afg < 0) return null;
     this.verb(addr, afg, SET_POWER_STATE, 0);
     const fgPcm = this.param(addr, afg, P_PCM);
-    const fgIn = this.param(addr, afg, P_IN_AMP), fgOut = this.param(addr, afg, P_OUT_AMP);
+    const fgIn = this.param(addr, afg, P_IN_AMP),
+      fgOut = this.param(addr, afg, P_OUT_AMP);
     const widgets = new Map<number, Widget>();
     const sub = this.param(addr, afg, P_NODES);
-    for (let nid = (sub >>> 16) & 0xff, end = nid + (sub & 0xff); nid < end; nid++) {
+    for (
+      let nid = (sub >>> 16) & 0xff, end = nid + (sub & 0xff);
+      nid < end;
+      nid++
+    ) {
       const caps = this.param(addr, nid, P_WIDGET_CAPS);
       const type = (caps >>> 20) & 0xf;
       const override = (caps & CAP_AMP_OVERRIDE) !== 0;
@@ -422,17 +554,28 @@ class Hda {
         caps,
         conns: caps & CAP_CONN_LIST ? this.connections(addr, nid) : [],
         pinCaps: type === W_PIN ? this.param(addr, nid, P_PIN_CAPS) : 0,
-        config: type === W_PIN ? this.verb(addr, nid, GET_CONFIG_DEFAULT, 0) : 0,
-        inAmp: caps & CAP_IN_AMP ? amp(override ? this.param(addr, nid, P_IN_AMP) : fgIn) : null,
-        outAmp: caps & CAP_OUT_AMP ? amp(override ? this.param(addr, nid, P_OUT_AMP) : fgOut) : null,
+        config:
+          type === W_PIN ? this.verb(addr, nid, GET_CONFIG_DEFAULT, 0) : 0,
+        inAmp:
+          caps & CAP_IN_AMP
+            ? amp(override ? this.param(addr, nid, P_IN_AMP) : fgIn)
+            : null,
+        outAmp:
+          caps & CAP_OUT_AMP
+            ? amp(override ? this.param(addr, nid, P_OUT_AMP) : fgOut)
+            : null,
       });
     }
     // The rates: the first analog DAC's (or the group's), with 16-bit samples.
     let rates: number[] = [];
     for (const w of widgets.values()) {
       if (w.type !== W_DAC || w.caps & CAP_DIGITAL) continue;
-      const p = w.caps & CAP_FORMAT_OVERRIDE ? this.param(addr, w.nid, P_PCM) : fgPcm;
-      if (p & PCM_16BIT) rates = RATES.filter((r, i) => p & (1 << i) && RATE_FORMAT[r] !== undefined);
+      const p =
+        w.caps & CAP_FORMAT_OVERRIDE ? this.param(addr, w.nid, P_PCM) : fgPcm;
+      if (p & PCM_16BIT)
+        rates = RATES.filter(
+          (r, i) => p & (1 << i) && RATE_FORMAT[r] !== undefined,
+        );
       break;
     }
     return { addr, vendor, afg, widgets, rates };
@@ -441,8 +584,10 @@ class Hda {
   /** A widget's connection list: node IDs, with ranges expanded. */
   private connections(addr: number, nid: number): number[] {
     const len = this.param(addr, nid, P_CONN_LEN);
-    const n = len & 0x7f, long = (len & 0x80) !== 0;
-    const per = long ? 2 : 4, bits = long ? 16 : 8;
+    const n = len & 0x7f,
+      long = (len & 0x80) !== 0;
+    const per = long ? 2 : 4,
+      bits = long ? 16 : 8;
     const out: number[] = [];
     let prev = 0;
     for (let i = 0; i < n; i += per) {
@@ -450,7 +595,8 @@ class Hda {
       for (let k = 0; k < per && i + k < n; k++) {
         const e = (v >>> (k * bits)) & ((1 << bits) - 1);
         const id = e & ((1 << (bits - 1)) - 1);
-        if (e & (1 << (bits - 1)) && prev !== 0) for (let r = prev + 1; r < id; r++) out.push(r);
+        if (e & (1 << (bits - 1)) && prev !== 0)
+          for (let r = prev + 1; r < id; r++) out.push(r);
         out.push(id);
         prev = id;
       }
@@ -459,15 +605,31 @@ class Hda {
   }
 
   /** A path from `w` down to an analog DAC (`want`, if given), through mixers and selectors. */
-  private pathFrom(c: Codec, w: Widget, want: Widget | null, depth: number, seen: Set<number>): Path | null {
-    if (w.type === W_DAC) return (want === null || w === want) && !(w.caps & CAP_DIGITAL) ? { nodes: [w], picks: [] } : null;
+  private pathFrom(
+    c: Codec,
+    w: Widget,
+    want: Widget | null,
+    depth: number,
+    seen: Set<number>,
+  ): Path | null {
+    if (w.type === W_DAC)
+      return (want === null || w === want) && !(w.caps & CAP_DIGITAL)
+        ? { nodes: [w], picks: [] }
+        : null;
     if (depth > 6 || seen.has(w.nid)) return null;
     seen.add(w.nid);
     for (let i = 0; i < w.conns.length; i++) {
       const next = c.widgets.get(w.conns[i]);
-      if (next === undefined || (next.type !== W_DAC && next.type !== W_MIXER && next.type !== W_SELECTOR)) continue;
+      if (
+        next === undefined ||
+        (next.type !== W_DAC &&
+          next.type !== W_MIXER &&
+          next.type !== W_SELECTOR)
+      )
+        continue;
       const rest = this.pathFrom(c, next, want, depth + 1, seen);
-      if (rest !== null) return { nodes: [w, ...rest.nodes], picks: [i, ...rest.picks] };
+      if (rest !== null)
+        return { nodes: [w, ...rest.nodes], picks: [i, ...rest.picks] };
     }
     seen.delete(w.nid);
     return null;
@@ -478,14 +640,21 @@ class Hda {
    * headphone: what's wired, by the configuration defaults), the first
    * one's DAC, and every one of them that DAC reaches.
    */
-  private findOutput(c: Codec): { codec: Codec; dac: Widget; paths: Path[]; volume: Widget | null } | null {
+  private findOutput(c: Codec): {
+    codec: Codec;
+    dac: Widget;
+    paths: Path[];
+    volume: Widget | null;
+  } | null {
     const pins = [...c.widgets.values()].filter((w) => {
-      if (w.type !== W_PIN || !(w.pinCaps & PIN_OUT) || w.caps & CAP_DIGITAL) return false;
+      if (w.type !== W_PIN || !(w.pinCaps & PIN_OUT) || w.caps & CAP_DIGITAL)
+        return false;
       const device = (w.config >>> 20) & 0xf;
       return w.config >>> 30 !== 1 && device <= 2;
     });
     // By association and sequence, as the board maker grouped them (0 is "unassociated": last).
-    const key = (w: Widget): number => (((w.config >>> 4) & 0xf) || 16) * 16 + (w.config & 0xf);
+    const key = (w: Widget): number =>
+      ((w.config >>> 4) & 0xf || 16) * 16 + (w.config & 0xf);
     pins.sort((a, b) => key(a) - key(b));
     let dac: Widget | null = null;
     const paths: Path[] = [];
@@ -498,10 +667,11 @@ class Hda {
     if (dac === null) return null;
     // The volume: the amplifier nearest the DAC with steps to it, on the first path.
     let volume: Widget | null = null;
-    for (const w of [...paths[0].nodes].reverse()) if (w.outAmp !== null && w.outAmp.steps > 0) {
-      volume = w;
-      break;
-    }
+    for (const w of [...paths[0].nodes].reverse())
+      if (w.outAmp !== null && w.outAmp.steps > 0) {
+        volume = w;
+        break;
+      }
     return { codec: c, dac, paths, volume };
   }
 
@@ -516,32 +686,58 @@ class Hda {
           const pick = p.picks[i];
           // A mixer sums its inputs (their amps say which); a selector or pin takes the one it's set to.
           if (w.type === W_MIXER) {
-            if (w.inAmp !== null) this.verb(a, w.nid, SET_AMP, AMP_IN | AMP_BOTH | (pick << 8) | w.inAmp.offset);
+            if (w.inAmp !== null)
+              this.verb(
+                a,
+                w.nid,
+                SET_AMP,
+                AMP_IN | AMP_BOTH | (pick << 8) | w.inAmp.offset,
+              );
           } else {
-            if (w.conns.length > 1) this.verb(a, w.nid, SET_CONNECTION_SELECT, pick);
-            if (w.inAmp !== null) this.verb(a, w.nid, SET_AMP, AMP_IN | AMP_BOTH | (pick << 8) | w.inAmp.offset);
+            if (w.conns.length > 1)
+              this.verb(a, w.nid, SET_CONNECTION_SELECT, pick);
+            if (w.inAmp !== null)
+              this.verb(
+                a,
+                w.nid,
+                SET_AMP,
+                AMP_IN | AMP_BOTH | (pick << 8) | w.inAmp.offset,
+              );
           }
         }
-        if (w.outAmp !== null) this.verb(a, w.nid, SET_AMP, AMP_OUT | AMP_BOTH | w.outAmp.offset);
+        if (w.outAmp !== null)
+          this.verb(a, w.nid, SET_AMP, AMP_OUT | AMP_BOTH | w.outAmp.offset);
       });
       const pin = p.nodes[0];
-      const hp = ((pin.config >>> 20) & 0xf) === 2 && (pin.pinCaps & PIN_HP) !== 0;
+      const hp =
+        ((pin.config >>> 20) & 0xf) === 2 && (pin.pinCaps & PIN_HP) !== 0;
       this.verb(a, pin.nid, SET_PIN_CONTROL, PINCTL_OUT | (hp ? PINCTL_HP : 0));
       if (pin.pinCaps & PIN_EAPD) this.verb(a, pin.nid, SET_EAPD, 0x02);
     }
   }
 
   private setVolume(v: number, muted: boolean): void {
-    const o = this.out!, w = o.volume!, amp = w.outAmp!;
+    const o = this.out!,
+      w = o.volume!,
+      amp = w.outAmp!;
     // 100% is 0 dB (the offset), not the top of the range: codecs' DAC amps may boost past it and clip.
     const gain = Math.round(v * (amp.offset > 0 ? amp.offset : amp.steps));
     const mute = muted || (v === 0 && amp.mute);
-    this.verb(o.codec.addr, w.nid, SET_AMP, AMP_OUT | AMP_BOTH | (mute ? AMP_MUTE : 0) | gain);
+    this.verb(
+      o.codec.addr,
+      w.nid,
+      SET_AMP,
+      AMP_OUT | AMP_BOTH | (mute ? AMP_MUTE : 0) | gain,
+    );
   }
 
   // ---- the output stream
 
-  private startStream(fmt: PcmFormat, frames: number, period: number): Int16Array {
+  private startStream(
+    fmt: PcmFormat,
+    frames: number,
+    period: number,
+  ): Int16Array {
     if (this.stopped) throw new Error("the controller is stopped");
     const rateBits = RATE_FORMAT[fmt.rate];
     if (rateBits === undefined) throw new Error(`no ${fmt.rate} Hz`);
@@ -549,21 +745,27 @@ class Hda {
     const o = this.out!;
     const sd = SD_BASE + this.sd * SD_SIZE;
     const frameBytes = (this.frameBytes = fmt.channels * 2);
-    const bytes = frames * frameBytes, periodBytes = period * frameBytes;
+    const bytes = frames * frameBytes,
+      periodBytes = period * frameBytes;
     const periods = frames / period;
-    if (periods < 2 || periods > 256 || periodBytes % 128 !== 0) throw new Error(`${periods} periods of ${periodBytes} bytes`);
+    if (periods < 2 || periods > 256 || periodBytes % 128 !== 0)
+      throw new Error(`${periods} periods of ${periodBytes} bytes`);
     // DMA memory is never freed: the ring is kept and reused while it's big enough.
     // Shared memory: the mixer (agent 0's) writes into it.
-    if (this.ring === null || this.ring.size < bytes) this.ring = dmaPages(bytes, false, true);
+    if (this.ring === null || this.ring.size < bytes)
+      this.ring = dmaPages(bytes, false, true);
     if (this.bdl === null) this.bdl = dmaChunk(256 * 16, 128);
-    const ring = this.ring, bdl = this.bdl;
+    const ring = this.ring,
+      bdl = this.bdl;
     ring.u8.fill(0, 0, bytes);
 
     // Reset the descriptor: SRST set until it reads set, then clear until it reads clear.
     this.w8(sd + SD_CTL, SD_SRST);
-    if (!spin(() => (this.r8(sd + SD_CTL) & SD_SRST) !== 0, 10)) throw new Error("the stream didn't go into reset");
+    if (!spin(() => (this.r8(sd + SD_CTL) & SD_SRST) !== 0, 10))
+      throw new Error("the stream didn't go into reset");
     this.w8(sd + SD_CTL, 0);
-    if (!spin(() => (this.r8(sd + SD_CTL) & SD_SRST) === 0, 10)) throw new Error("the stream didn't come out of reset");
+    if (!spin(() => (this.r8(sd + SD_CTL) & SD_SRST) === 0, 10))
+      throw new Error("the stream didn't come out of reset");
 
     for (let i = 0; i < periods; i++) {
       bdl.w64(i * 16, ring.phys + i * periodBytes);
@@ -599,7 +801,8 @@ class Hda {
     this.w8(sd + SD_STS, STS_BCIS | STS_FIFOE | STS_DESE);
     this.w32(INTCTL, this.r32(INTCTL) & ~(1 << this.sd));
     const o = this.out;
-    if (o !== null && !this.stopped) this.verb(o.codec.addr, o.dac.nid, SET_STREAM_CHANNEL, 0);
+    if (o !== null && !this.stopped)
+      this.verb(o.codec.addr, o.dac.nid, SET_STREAM_CHANNEL, 0);
   }
 
   /** The interrupt: which streams (INTSTS), and why (their status, cleared by writing it back). */
@@ -612,7 +815,10 @@ class Hda {
       const sts = this.r8(sd + SD_STS);
       this.w8(sd + SD_STS, sts & (STS_BCIS | STS_FIFOE | STS_DESE));
       if (sts & (STS_FIFOE | STS_DESE) && this.streamErrors++ === 0)
-        audioLog(`hda ${this.dev.name}`, `stream ${sts & STS_DESE ? "descriptor error" : "FIFO error"}`);
+        audioLog(
+          `hda ${this.dev.name}`,
+          `stream ${sts & STS_DESE ? "descriptor error" : "FIFO error"}`,
+        );
       if (sts & STS_BCIS) this.pcm?.elapsed();
     }
   }
@@ -631,14 +837,18 @@ class Hda {
   status(): string {
     if (this.problem !== null) return this.problem;
     if (this.pcm === null) return this.stopped ? "stopped" : "starting";
-    const irq = this.vectors !== null ? `, ${describeVectors(this.dev, this.vectors)}` : "";
+    const irq =
+      this.vectors !== null
+        ? `, ${describeVectors(this.dev, this.vectors)}`
+        : "";
     return `${this.pcm.name}, ${this.playing ? "playing" : "idle"}${irq}`;
   }
 }
 
 /** 48 kHz, then 44.1 kHz, then the rest from the highest. */
 function orderRates(rates: number[]): number[] {
-  const rank = (r: number): number => (r === 48000 ? -2 : r === 44100 ? -1 : -r / 1e6);
+  const rank = (r: number): number =>
+    r === 48000 ? -2 : r === 44100 ? -1 : -r / 1e6;
   return [...rates].sort((a, b) => rank(a) - rank(b));
 }
 
@@ -656,4 +866,3 @@ export const hdaDriver: Driver = {
     return { status: () => h.status(), remove: () => h.stop(), ready };
   },
 };
-

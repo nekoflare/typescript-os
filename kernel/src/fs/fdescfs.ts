@@ -46,4 +46,7 @@ class FdescFs extends FileSystem {
   }
 }
 
-registerDriver({ name: "fdescfs", mount: (_device, _options, frames) => new FdescFs(frames) });
+registerDriver({
+  name: "fdescfs",
+  mount: (_device, _options, frames) => new FdescFs(frames),
+});

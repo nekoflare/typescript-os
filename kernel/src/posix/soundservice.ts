@@ -1,6 +1,11 @@
 // Sound for the POSIX agent: what its programs play (oss.ts) goes to the mixer here, each
 // program's in a session of its own, which Volume Control shows by the program's name.
-import { allMixers, endAudioSession, newAudioSession, onLevels } from "@/aud/mixer";
+import {
+  allMixers,
+  endAudioSession,
+  newAudioSession,
+  onLevels,
+} from "@/aud/mixer";
 import type { AudioSession } from "@/aud/mixer";
 import { onPcm } from "@/aud/pcm";
 import { AudioStream } from "@/aud/stream";
@@ -22,7 +27,10 @@ type Playing = {
 export class SoundService {
   private readonly streams = new Map<number, Playing>();
   /** Programs that play, by their process numbers. */
-  private readonly sessions = new Map<number, { session: AudioSession; streams: number }>();
+  private readonly sessions = new Map<
+    number,
+    { session: AudioSession; streams: number }
+  >();
   private readonly stops: (() => void)[] = [];
 
   constructor(private readonly post: (m: FromSound) => void) {
@@ -33,7 +41,10 @@ export class SoundService {
   }
   private said = "";
   private outputs(): void {
-    const outputs: SoundOutput[] = allMixers().map((m) => ({ name: m.name, description: m.pcm.describe() }));
+    const outputs: SoundOutput[] = allMixers().map((m) => ({
+      name: m.name,
+      description: m.pcm.describe(),
+    }));
     const now = JSON.stringify(outputs);
     if (now === this.said) return;
     this.said = now;
@@ -65,12 +76,30 @@ export class SoundService {
   }
   private open(m: Extract<ToSound, { type: "sound-open" }>): void {
     const output = allMixers()[m.output];
-    if (output === undefined) return this.post({ type: "sound-gone", id: m.id });
+    if (output === undefined)
+      return this.post({ type: "sound-gone", id: m.id });
     let s = this.sessions.get(m.pid);
-    if (s === undefined) this.sessions.set(m.pid, (s = { session: newAudioSession(labelOf(m.program)), streams: 0 }));
+    if (s === undefined)
+      this.sessions.set(
+        m.pid,
+        (s = { session: newAudioSession(labelOf(m.program)), streams: 0 }),
+      );
     s.streams++;
-    const stream = AudioStream.open({ rate: m.rate, channels: m.channels, output: output.name, session: s.session, queue: QUEUE });
-    this.streams.set(m.id, { stream, pid: m.pid, queue: [], running: false, drains: 0, closing: false });
+    const stream = AudioStream.open({
+      rate: m.rate,
+      channels: m.channels,
+      output: output.name,
+      session: s.session,
+      queue: QUEUE,
+    });
+    this.streams.set(m.id, {
+      stream,
+      pid: m.pid,
+      queue: [],
+      running: false,
+      drains: 0,
+      closing: false,
+    });
   }
   /** Gives the mixer what's queued as it takes it, and then does what's to be done after. */
   private async run(id: number, p: Playing): Promise<void> {
@@ -81,7 +110,12 @@ export class SoundService {
         const m = p.queue.shift();
         if (m !== undefined) {
           await p.stream.write(m.samples);
-          this.post({ type: "sound-taken", id, bytes: m.bytes, waiting: Math.round(p.stream.buffered * p.stream.rate) });
+          this.post({
+            type: "sound-taken",
+            id,
+            bytes: m.bytes,
+            waiting: Math.round(p.stream.buffered * p.stream.rate),
+          });
         } else if (p.drains > 0) {
           await p.stream.drain();
           if (p.queue.length > 0) continue;
@@ -120,6 +154,9 @@ export class SoundService {
 
 /** What a program is called, for people. */
 function labelOf(program: string): string {
-  const s = program.replace(/[^ -~]/g, "").slice(0, 32).trim();
+  const s = program
+    .replace(/[^ -~]/g, "")
+    .slice(0, 32)
+    .trim();
   return s === "" ? "A program" : s;
 }

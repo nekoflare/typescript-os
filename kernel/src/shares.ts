@@ -12,7 +12,15 @@ import { ROOT } from "./fs/vnode";
 import { TcpSocket } from "./net/socket";
 import { Session, SmbError } from "./net/smb/client";
 import type { Connect, Share, Stream } from "./net/smb/client";
-import { askForAnnouncements, knownComputers, ourName, resolveName, setServing, startNetbios, watchComputers } from "./net/smb/netbios";
+import {
+  askForAnnouncements,
+  knownComputers,
+  ourName,
+  resolveName,
+  setServing,
+  startNetbios,
+  watchComputers,
+} from "./net/smb/netbios";
 import type { Computer } from "./net/smb/netbios";
 import { SHARE_NAME, SmbServer } from "./net/smb/server";
 import type { ShareSpec } from "./net/smb/server";
@@ -32,7 +40,10 @@ const PATIENCE = 8000;
 const AGAIN = 250;
 
 /** What who's logged on shares, and the computers that are on the network. */
-export const useShares = create<{ shares: ShareSpec[]; computers: Computer[] }>()(() => ({ shares: [], computers: [] }));
+export const useShares = create<{
+  shares: ShareSpec[];
+  computers: Computer[];
+}>()(() => ({ shares: [], computers: [] }));
 
 const system = new Files(ROOT);
 let server: SmbServer | null = null;
@@ -46,11 +57,25 @@ function sharesFile(u: User): string {
 }
 async function load(u: User): Promise<ShareSpec[]> {
   try {
-    const raw = JSON.parse(await sessionFiles().readText(sharesFile(u), 1 << 20)) as unknown;
+    const raw = JSON.parse(
+      await sessionFiles().readText(sharesFile(u), 1 << 20),
+    ) as unknown;
     if (!Array.isArray(raw)) return [];
     return raw
-      .filter((s): s is ShareSpec => typeof s === "object" && s !== null && typeof s.name === "string" && typeof s.path === "string" && SHARE_NAME.test(s.name))
-      .map((s) => ({ name: s.name, path: s.path, readOnly: s.readOnly !== false, comment: typeof s.comment === "string" ? s.comment.slice(0, 64) : "" }))
+      .filter(
+        (s): s is ShareSpec =>
+          typeof s === "object" &&
+          s !== null &&
+          typeof s.name === "string" &&
+          typeof s.path === "string" &&
+          SHARE_NAME.test(s.name),
+      )
+      .map((s) => ({
+        name: s.name,
+        path: s.path,
+        readOnly: s.readOnly !== false,
+        comment: typeof s.comment === "string" ? s.comment.slice(0, 64) : "",
+      }))
       .slice(0, SHARES_MAX);
   } catch {
     return [];
@@ -60,8 +85,13 @@ async function save(): Promise<void> {
   const u = currentUser();
   if (u === null) return;
   const files = sessionFiles();
-  await files.mkdirs(`${u.home}/.config/tsos`, 0o755, u.uid, u.gid).catch(() => {});
-  await files.writeFile(sharesFile(u), JSON.stringify(useShares.getState().shares, null, 2) + "\n");
+  await files
+    .mkdirs(`${u.home}/.config/tsos`, 0o755, u.uid, u.gid)
+    .catch(() => {});
+  await files.writeFile(
+    sharesFile(u),
+    JSON.stringify(useShares.getState().shares, null, 2) + "\n",
+  );
 }
 
 /** The share of a folder, if it's shared. */
@@ -69,21 +99,44 @@ export function shareOf(path: string): ShareSpec | null {
   return useShares.getState().shares.find((s) => s.path === path) ?? null;
 }
 /** Shares a folder (or shares it otherwise): refused with why. */
-export async function share(path: string, spec: { name: string; readOnly: boolean; comment: string }): Promise<void> {
+export async function share(
+  path: string,
+  spec: { name: string; readOnly: boolean; comment: string },
+): Promise<void> {
   if (currentUser() === null) throw new FsError("EPERM");
-  if (!SHARE_NAME.test(spec.name) || spec.name.toUpperCase() === "IPC$") throw new Error("A share's name is up to 12 characters, none of \\ / : * ? \" < > |.");
+  if (!SHARE_NAME.test(spec.name) || spec.name.toUpperCase() === "IPC$")
+    throw new Error(
+      "A share's name is up to 12 characters, none of \\ / : * ? \" < > |.",
+    );
   const { shares } = useShares.getState();
-  if (shares.some((s) => s.name.toUpperCase() === spec.name.toUpperCase() && s.path !== path)) throw new Error(`There's a share called ${spec.name} already.`);
-  if (shares.length >= SHARES_MAX && !shares.some((s) => s.path === path)) throw new Error("There are too many shares.");
+  if (
+    shares.some(
+      (s) =>
+        s.name.toUpperCase() === spec.name.toUpperCase() && s.path !== path,
+    )
+  )
+    throw new Error(`There's a share called ${spec.name} already.`);
+  if (shares.length >= SHARES_MAX && !shares.some((s) => s.path === path))
+    throw new Error("There are too many shares.");
   const st = await sessionFiles().stat(path);
   if ((st.mode & 0o170000) !== 0o040000) throw new FsError("ENOTDIR");
-  const next = [...shares.filter((s) => s.path !== path), { name: spec.name, path, readOnly: spec.readOnly, comment: spec.comment.slice(0, 64) }];
+  const next = [
+    ...shares.filter((s) => s.path !== path),
+    {
+      name: spec.name,
+      path,
+      readOnly: spec.readOnly,
+      comment: spec.comment.slice(0, 64),
+    },
+  ];
   useShares.setState({ shares: next });
   await save();
 }
 /** Shares it no more. */
 export async function unshare(path: string): Promise<void> {
-  useShares.setState({ shares: useShares.getState().shares.filter((s) => s.path !== path) });
+  useShares.setState({
+    shares: useShares.getState().shares.filter((s) => s.path !== path),
+  });
   await save();
 }
 
@@ -120,40 +173,68 @@ watchComputers(() => useShares.setState({ computers: knownComputers() }));
 /** The shares a computer has (by its name, or address), disks only. */
 export async function sharesOf(computer: string): Promise<Share[]> {
   const ip = await resolveName(computer);
-  if (ip === null) throw new Error(`${computer} can't be found on the network.`);
-  const name = /^\d+\.\d+\.\d+\.\d+$/.test(computer) ? "" : computer.toUpperCase();
+  if (ip === null)
+    throw new Error(`${computer} can't be found on the network.`);
+  const name = /^\d+\.\d+\.\d+\.\d+$/.test(computer)
+    ? ""
+    : computer.toUpperCase();
   const s = await Session.open(connect, ip, name, ourName());
   try {
-    return (await s.shares(name || computer)).filter((x) => x.type === 0).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return (await s.shares(name || computer))
+      .filter((x) => x.type === 0)
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   } finally {
     s.close();
   }
 }
 
 /** Where a share of a computer is mounted, once it is (by whoever's logged on). */
-export const placeOf = (computer: string, shareName: string): string => `${PLACE}/${computer.toUpperCase()}/${shareName}`;
+export const placeOf = (computer: string, shareName: string): string =>
+  `${PLACE}/${computer.toUpperCase()}/${shareName}`;
 
 /** Mounts a computer's share, if it isn't: where it is. */
-export async function mountShare(computer: string, shareName: string): Promise<string> {
+export async function mountShare(
+  computer: string,
+  shareName: string,
+): Promise<string> {
   const user = currentUser();
   if (user === null) throw new FsError("EPERM");
   const place = placeOf(computer, shareName);
   if ((await system.mounts()).some((m) => m.path === place)) return place;
   const ip = await resolveName(computer);
-  if (ip === null) throw new Error(`${computer} can't be found on the network.`);
+  if (ip === null)
+    throw new Error(`${computer} can't be found on the network.`);
   const ipText = `${ip >>> 24}.${(ip >>> 16) & 255}.${(ip >>> 8) & 255}.${ip & 255}`;
   await system.mkdirs(place);
   try {
-    await system.mount("smbfs", `//${computer.toUpperCase()}/${shareName}`, place, {
-      nosuid: "", nodev: "", ip: ipText, server: /^\d+\.\d+\.\d+\.\d+$/.test(computer) ? "" : computer.toUpperCase(), share: shareName, ours: ourName(),
-      uid: `${user.uid}`, gid: `${user.gid}`, dmask: "077", fmask: "177",
-    });
+    await system.mount(
+      "smbfs",
+      `//${computer.toUpperCase()}/${shareName}`,
+      place,
+      {
+        nosuid: "",
+        nodev: "",
+        ip: ipText,
+        server: /^\d+\.\d+\.\d+\.\d+$/.test(computer)
+          ? ""
+          : computer.toUpperCase(),
+        share: shareName,
+        ours: ourName(),
+        uid: `${user.uid}`,
+        gid: `${user.gid}`,
+        dmask: "077",
+        fmask: "177",
+      },
+    );
   } catch (e) {
     await system.rmdir(place).catch(() => {});
     await system.rmdir(place.slice(0, place.lastIndexOf("/"))).catch(() => {});
-    if (e instanceof FsError && e.code === "ENODEV") throw new Error(`${computer} can't be reached.`);
-    if (e instanceof FsError && e.code === "ENOENT") throw new Error(`${computer} has no share called ${shareName}.`);
-    if (e instanceof FsError && e.code === "EACCES") throw new Error(`${computer} won't let us use ${shareName}.`);
+    if (e instanceof FsError && e.code === "ENODEV")
+      throw new Error(`${computer} can't be reached.`);
+    if (e instanceof FsError && e.code === "ENOENT")
+      throw new Error(`${computer} has no share called ${shareName}.`);
+    if (e instanceof FsError && e.code === "EACCES")
+      throw new Error(`${computer} won't let us use ${shareName}.`);
     throw e;
   }
   mounted.add(place);
@@ -167,11 +248,20 @@ async function unmountAll(places: string[]): Promise<void> {
       try {
         await system.umount(place);
       } catch (e) {
-        if (e instanceof FsError && e.code === "EBUSY" && performance.now() < end) {
-          await new Promise<void>((resolve) => void setTimeout(() => resolve(), AGAIN));
+        if (
+          e instanceof FsError &&
+          e.code === "EBUSY" &&
+          performance.now() < end
+        ) {
+          await new Promise<void>(
+            (resolve) => void setTimeout(() => resolve(), AGAIN),
+          );
           continue;
         }
-        if (!(e instanceof FsError && e.code === "EINVAL")) print(`shares: ${place}: ${e instanceof Error ? e.message : String(e)}`);
+        if (!(e instanceof FsError && e.code === "EINVAL"))
+          print(
+            `shares: ${place}: ${e instanceof Error ? e.message : String(e)}`,
+          );
       }
       break;
     }
@@ -187,7 +277,10 @@ export const sharesUnmounted = (): Promise<void> => ending;
 onSession({
   begin: async (user) => {
     useShares.setState({ shares: await load(user) });
-    server = new SmbServer(credentials(user), () => useShares.getState().shares);
+    server = new SmbServer(
+      credentials(user),
+      () => useShares.getState().shares,
+    );
     server.start();
     setServing(true);
   },

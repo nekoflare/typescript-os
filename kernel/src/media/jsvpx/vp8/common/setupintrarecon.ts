@@ -1,11 +1,6 @@
 // @ts-nocheck
 import { memset } from "@/media/jsvpx/util/c_utils.js";
 
-
-
-
-
-
 /*
      if (start_col === 0) {
         //vp8_setup_intra_recon
@@ -20,27 +15,34 @@ import { memset } from "@/media/jsvpx/util/c_utils.js";
     }
  */
 //var dc_pred_set = new Uint8Array([129,129,129,129,129,129,129,129,129,129,129,129,129,129,129,129]);
-function vp8_setup_intra_recon(predict, y_off, u_off, v_off, y_stride, uv_stride) {
-    //The left column of out-of-frame pixels is taken to be 129,
-    // unless we're doing DC_PRED, in which case we duplicate the
-    // above row, unless this is also row 0, in which case we use
-    // 129.
-    //
-    var y_buffer = predict;
-    var y_off = (y_off - 1);
-    var i = 0;
-    /* Need to re-set the above row, in case the above MB was
-     * DC_PRED.
-     */
-    y_off -= y_stride;
+function vp8_setup_intra_recon(
+  predict,
+  y_off,
+  u_off,
+  v_off,
+  y_stride,
+  uv_stride,
+) {
+  //The left column of out-of-frame pixels is taken to be 129,
+  // unless we're doing DC_PRED, in which case we duplicate the
+  // above row, unless this is also row 0, in which case we use
+  // 129.
+  //
+  var y_buffer = predict;
+  var y_off = y_off - 1;
+  var i = 0;
+  /* Need to re-set the above row, in case the above MB was
+   * DC_PRED.
+   */
+  y_off -= y_stride;
 
-    //for (i = -1; i < 16; i++) {
-        //y_buffer[y_off] = 129;
-        //y_buffer.set(dc_pred_set, y_off);
-      //  y_off += y_stride;
-    //}
-    
-    /*
+  //for (i = -1; i < 16; i++) {
+  //y_buffer[y_off] = 129;
+  //y_buffer.set(dc_pred_set, y_off);
+  //  y_off += y_stride;
+  //}
+
+  /*
     var u_buffer = predict;
     var u_off = (u_off - 1);
 
@@ -65,16 +67,14 @@ function vp8_setup_intra_recon(predict, y_off, u_off, v_off, y_stride, uv_stride
 }
 
 function vp8_setup_intra_recon_top_line(ybf) {
-    //console.log(ybf.planes_off[0]);
-    var data = ybf.img_data;
+  //console.log(ybf.planes_off[0]);
+  var data = ybf.img_data;
 
-    var uv_ptr = ybf.planes_off[1] - 1 - ybf.uv_stride;
-    var uv_length = (ybf.d_w >> 1) + 5;
-    
-    // TODO: This is being doubled somewhere else, find it!
-    //memset(data, ybf.planes_off[0] - 1 - ybf.stride, 127, ybf.d_w + 5);//ybf.y_width + 5
-    //memset(data, uv_ptr, 127, uv_length);
-    
+  var uv_ptr = ybf.planes_off[1] - 1 - ybf.uv_stride;
+  var uv_length = (ybf.d_w >> 1) + 5;
 
+  // TODO: This is being doubled somewhere else, find it!
+  //memset(data, ybf.planes_off[0] - 1 - ybf.stride, 127, ybf.d_w + 5);//ybf.y_width + 5
+  //memset(data, uv_ptr, 127, uv_length);
 }
 export { vp8_setup_intra_recon, vp8_setup_intra_recon_top_line };

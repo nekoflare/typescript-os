@@ -24,7 +24,12 @@ const DMA_SELECT = 0x08;
 const DMA_WRITE = 0x10;
 
 const TWO_32 = 4294967296;
-const bswap32 = (v: number): number => (((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v >>> 8) & 0xff00) | (v >>> 24)) >>> 0;
+const bswap32 = (v: number): number =>
+  (((v & 0xff) << 24) |
+    ((v & 0xff00) << 8) |
+    ((v >>> 8) & 0xff00) |
+    (v >>> 24)) >>>
+  0;
 
 export type FwCfgFile = { name: string; size: number; select: number };
 
@@ -37,7 +42,8 @@ export class FwCfg {
     this.select(SIGNATURE);
     let sig = "";
     for (let i = 0; i < 4; i++) sig += String.fromCharCode(this.byte());
-    if (sig !== "QEMU") throw new Error(`fw_cfg: bad signature ${JSON.stringify(sig)}`);
+    if (sig !== "QEMU")
+      throw new Error(`fw_cfg: bad signature ${JSON.stringify(sig)}`);
     this.select(FEATURES);
     this.dma = (this.byte() & FEATURE_DMA) !== 0;
     this.select(FILE_DIR);
@@ -45,7 +51,7 @@ export class FwCfg {
     for (let i = 0; i < count; i++) {
       const size = this.be32();
       const select = (this.byte() << 8) | this.byte();
-      this.byte(), this.byte();
+      (this.byte(), this.byte());
       let name = "";
       for (let k = 0; k < 56; k++) {
         const c = this.byte();
@@ -81,7 +87,8 @@ export class FwCfg {
     for (let i = 0; i < 1000000; i++) {
       dmaBarrier();
       const control = bswap32(d.r32(0));
-      if (control & DMA_ERROR) throw new Error(`fw_cfg: DMA write to ${f.name} failed`);
+      if (control & DMA_ERROR)
+        throw new Error(`fw_cfg: DMA write to ${f.name} failed`);
       if (control === 0) return;
     }
     throw new Error(`fw_cfg: DMA write to ${f.name} never finished`);
@@ -123,4 +130,3 @@ export const fwCfgDriver: Driver = {
     };
   },
 };
-

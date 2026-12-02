@@ -18,7 +18,7 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 /**
  * Compute the minimum byte size of a REJECT lump for the given
  * sector count.
@@ -71,7 +71,10 @@ export interface RejectMap {
  * @returns Frozen RejectMap structure.
  * @throws {RangeError} If sectorCount is not positive.
  */
-export function parseReject(lumpData: Uint8Array, sectorCount: number): RejectMap {
+export function parseReject(
+  lumpData: Uint8Array,
+  sectorCount: number,
+): RejectMap {
   if (sectorCount <= 0) {
     throw new RangeError(`REJECT sector count ${sectorCount} must be positive`);
   }
@@ -113,7 +116,11 @@ export function parseReject(lumpData: Uint8Array, sectorCount: number): RejectMa
  * @returns true if the pair is rejected (no LOS possible),
  *   false if a full BSP trace is needed.
  */
-export function isRejected(reject: RejectMap, sector1: number, sector2: number): boolean {
+export function isRejected(
+  reject: RejectMap,
+  sector1: number,
+  sector2: number,
+): boolean {
   const pairNumber = sector1 * reject.sectorCount + sector2;
   const byteNumber = pairNumber >>> 3;
   const bitMask = 1 << (pairNumber & 7);

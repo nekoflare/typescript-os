@@ -13,7 +13,14 @@ import { FormView, ListBox, TextInput, useForm } from "./form";
 import { OwnedWindow } from "./owned-window";
 import { AppIcon } from "./ui";
 import { ComboBox } from "./apps/display/controls";
-import { BLACK, FACE, FONT, MessageBox, Mnemonic, PushButton } from "./apps/paint/widgets";
+import {
+  BLACK,
+  FACE,
+  FONT,
+  MessageBox,
+  Mnemonic,
+  PushButton,
+} from "./apps/paint/widgets";
 import type { MessageSpec } from "./apps/paint/widgets";
 
 /** What's listed: names with one of those endings (none: every name). */
@@ -25,7 +32,15 @@ export const homeFolder = (): string => currentUser()?.home ?? "/";
 
 const W = 470;
 
-export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, testID = "filedlg" }: {
+export function FileDialog({
+  mode,
+  folder,
+  name = "",
+  filters,
+  onOk,
+  onClose,
+  testID = "filedlg",
+}: {
   mode: "open" | "save";
   /** Where it starts. */
   folder: string;
@@ -46,7 +61,13 @@ export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, te
   const alive = useRef(true);
   useEffect(() => () => void (alive.current = false), []);
   const say = (text: string): void => {
-    if (alive.current) setMessage({ title: mode === "open" ? "Open" : "Save As", text, icon: "warning", buttons: [{ label: "OK", onClick: () => {} }] });
+    if (alive.current)
+      setMessage({
+        title: mode === "open" ? "Open" : "Save As",
+        text,
+        icon: "warning",
+        buttons: [{ label: "OK", onClick: () => {} }],
+      });
   };
   const trouble = (e: unknown): void => {
     if (!(e instanceof FsError)) throw e;
@@ -64,17 +85,26 @@ export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, te
       .catch((e: unknown) => {
         trouble(e);
         // (Where it was to start can't be looked into.)
-        if (entries.length === 0 && path === folder && path !== "/") show(dirname(path));
+        if (entries.length === 0 && path === folder && path !== "/")
+          show(dirname(path));
       });
   };
   useEffect(() => show(folder), []);
 
   const { endings } = filters[filter];
-  const listed = entries.filter((e) => kindOf(e) === "folder" || endings.length === 0 || endings.includes(extension(e.name)));
+  const listed = entries.filter(
+    (e) =>
+      kindOf(e) === "folder" ||
+      endings.length === 0 ||
+      endings.includes(extension(e.name)),
+  );
   const go = (typed: string): void => {
     const t = typed.trim();
     if (t === "") return;
-    let path = join(dir, t === "~" || t.startsWith("~/") ? homeFolder() + t.slice(1) : t);
+    let path = join(
+      dir,
+      t === "~" || t.startsWith("~/") ? homeFolder() + t.slice(1) : t,
+    );
     const finish = async (): Promise<void> => {
       const files = sessionFiles();
       const there = await files.find(path);
@@ -83,15 +113,22 @@ export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, te
         return show(path);
       }
       if (mode === "open") {
-        if (there === null) return say(`${path}\nis not there. Check the name and the folder.`);
+        if (there === null)
+          return say(`${path}\nis not there. Check the name and the folder.`);
         return onOk(path);
       }
       // What has no ending gets the first of its kind's.
-      if (there === null && endings.length > 0 && extension(path) === "") path += endings[0];
+      if (there === null && endings.length > 0 && extension(path) === "")
+        path += endings[0];
       if ((await files.find(path)) !== null)
         return setMessage({
-          title: "Save As", text: `${path}\nalready exists.\nDo you want to replace it?`, icon: "warning",
-          buttons: [{ label: "&Yes", onClick: () => onOk(path) }, { label: "&No", onClick: () => {} }],
+          title: "Save As",
+          text: `${path}\nalready exists.\nDo you want to replace it?`,
+          icon: "warning",
+          buttons: [
+            { label: "&Yes", onClick: () => onOk(path) },
+            { label: "&No", onClick: () => {} },
+          ],
         });
       onOk(path);
     };
@@ -124,8 +161,27 @@ export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, te
     </View>
   );
   return (
-    <OwnedWindow title={mode === "open" ? "Open" : "Save As"} width={W} height={296} onClose={onClose} testID={testID}>
-      <FormView form={form} onEnter={() => (form.focus === "list" && selected !== null ? open(selected) : go(file))} onEscape={onClose} style={{ padding: 10, gap: 8, backgroundColor: FACE, fontFamily: "pixel", color: BLACK }}>
+    <OwnedWindow
+      title={mode === "open" ? "Open" : "Save As"}
+      width={W}
+      height={296}
+      onClose={onClose}
+      testID={testID}
+    >
+      <FormView
+        form={form}
+        onEnter={() =>
+          form.focus === "list" && selected !== null ? open(selected) : go(file)
+        }
+        onEscape={onClose}
+        style={{
+          padding: 10,
+          gap: 8,
+          backgroundColor: FACE,
+          fontFamily: "pixel",
+          color: BLACK,
+        }}
+      >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {label(mode === "open" ? "Look &in:" : "Save &in:")}
           <ComboBox
@@ -135,16 +191,35 @@ export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, te
             width={236}
             testID={`${testID}-place`}
             render={(i, hot) => (
-              <View style={{ flexDirection: "row", gap: 4, alignItems: "center" }}>
-                <AppIcon icon={places[i] === homeFolder() ? HOME : FOLDER} size={16} />
-                <Text numberOfLines={1} style={{ fontSize: FONT, color: hot ? 0xffffff : BLACK }}>
+              <View
+                style={{ flexDirection: "row", gap: 4, alignItems: "center" }}
+              >
+                <AppIcon
+                  icon={places[i] === homeFolder() ? HOME : FOLDER}
+                  size={16}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={{ fontSize: FONT, color: hot ? 0xffffff : BLACK }}
+                >
                   {places[i]}
                 </Text>
               </View>
             )}
           />
-          <PushButton label="&Up" width={34} onClick={() => show(dirname(dir))} disabled={dir === "/"} testID={`${testID}-up`} />
-          <PushButton label="New &Folder" width={78} onClick={newFolder} testID={`${testID}-newfolder`} />
+          <PushButton
+            label="&Up"
+            width={34}
+            onClick={() => show(dirname(dir))}
+            disabled={dir === "/"}
+            testID={`${testID}-up`}
+          />
+          <PushButton
+            label="New &Folder"
+            width={78}
+            onClick={newFolder}
+            testID={`${testID}-newfolder`}
+          />
         </View>
         <ListBox
           form={form}
@@ -153,7 +228,15 @@ export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, te
           headers={["Name", "Size", "Modified"]}
           widths={[224, 70, 146]}
           rows={8}
-          items={listed.map((e) => ({ id: e.name, icon: artOf(e), cells: [e.name, kindOf(e) === "folder" ? "" : sizeText(e.stat.size), fileTime(e.stat.mtime)] }))}
+          items={listed.map((e) => ({
+            id: e.name,
+            icon: artOf(e),
+            cells: [
+              e.name,
+              kindOf(e) === "folder" ? "" : sizeText(e.stat.size),
+              fileTime(e.stat.mtime),
+            ],
+          }))}
           selected={selected}
           onSelect={(id) => {
             setSelected(id);
@@ -164,16 +247,52 @@ export function FileDialog({ mode, folder, name = "", filters, onOk, onClose, te
         />
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {label("File &name:")}
-          <TextInput form={form} name="name" value={file} onChange={setFile} width={276} testID={`${testID}-name`} />
-          <PushButton label={mode === "open" ? "&Open" : "&Save"} isDefault onClick={() => go(file)} testID={`${testID}-ok`} width={80} />
+          <TextInput
+            form={form}
+            name="name"
+            value={file}
+            onChange={setFile}
+            width={276}
+            testID={`${testID}-name`}
+          />
+          <PushButton
+            label={mode === "open" ? "&Open" : "&Save"}
+            isDefault
+            onClick={() => go(file)}
+            testID={`${testID}-ok`}
+            width={80}
+          />
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {label(mode === "open" ? "Files of &type:" : "Save as &type:")}
-          <ComboBox items={filters.map((f) => (f.endings.length === 0 ? f.label : `${f.label} (${f.endings.slice(0, 4).map((e) => `*${e}`).join(", ")}${f.endings.length > 4 ? ", ..." : ""})`))} value={filter} onChange={setFilter} width={276} />
-          <PushButton label="Cancel" onClick={onClose} testID={`${testID}-cancel`} width={80} />
+          <ComboBox
+            items={filters.map((f) =>
+              f.endings.length === 0
+                ? f.label
+                : `${f.label} (${f.endings
+                    .slice(0, 4)
+                    .map((e) => `*${e}`)
+                    .join(", ")}${f.endings.length > 4 ? ", ..." : ""})`,
+            )}
+            value={filter}
+            onChange={setFilter}
+            width={276}
+          />
+          <PushButton
+            label="Cancel"
+            onClick={onClose}
+            testID={`${testID}-cancel`}
+            width={80}
+          />
         </View>
       </FormView>
-      {message !== null ? <MessageBox spec={message} area={{ w: W, h: 296 }} onClose={() => setMessage(null)} /> : null}
+      {message !== null ? (
+        <MessageBox
+          spec={message}
+          area={{ w: W, h: 296 }}
+          onClose={() => setMessage(null)}
+        />
+      ) : null}
     </OwnedWindow>
   );
 }

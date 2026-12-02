@@ -1,15 +1,31 @@
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import type { AssetLifetimeCategory, AssetPurgeTag } from './build-asset-cache-lifetime-policy';
-import type { DecodedPatchPicture } from './parse-patch-picture-format';
-import type { SpriteNamespace, SpritePatchHeaderFixed, SpritePatchHeaderRaw } from './parse-sprite-namespace';
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import type {
+  AssetLifetimeCategory,
+  AssetPurgeTag,
+} from "./build-asset-cache-lifetime-policy";
+import type { DecodedPatchPicture } from "./parse-patch-picture-format";
+import type {
+  SpriteNamespace,
+  SpritePatchHeaderFixed,
+  SpritePatchHeaderRaw,
+} from "./parse-sprite-namespace";
 
-import { classifyLifetimeCategory, getLifetimeTagForAsset } from './build-asset-cache-lifetime-policy';
-import { PATCH_HEADER_BYTES, parsePatchPicture } from './parse-patch-picture-format';
-import { parseSpriteNamespace, spritePatchHeaderToFixed } from './parse-sprite-namespace';
+import {
+  classifyLifetimeCategory,
+  getLifetimeTagForAsset,
+} from "./build-asset-cache-lifetime-policy";
+import {
+  PATCH_HEADER_BYTES,
+  parsePatchPicture,
+} from "./parse-patch-picture-format";
+import {
+  parseSpriteNamespace,
+  spritePatchHeaderToFixed,
+} from "./parse-sprite-namespace";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
-import { readI16 } from '@/doom/jsos';
+import { readI16 } from "@/doom/jsos";
 
 /** Input set needed to mirror vanilla R_InitSpriteLumps metadata caching. */
 export interface SpriteFrameCacheInput {
@@ -36,11 +52,11 @@ export interface SpriteFrameCacheEntry {
   /** Zero-based sprite number relative to firstspritelump. */
   readonly spriteNumber: number;
   /** `spriteoffset[spriteNumber]`, the signed left offset shifted by FRACBITS. */
-  readonly spriteOffset: SpritePatchHeaderFixed['spriteOffset'];
+  readonly spriteOffset: SpritePatchHeaderFixed["spriteOffset"];
   /** `spritetopoffset[spriteNumber]`, the signed top offset shifted by FRACBITS. */
-  readonly spriteTopOffset: SpritePatchHeaderFixed['spriteTopoffset'];
+  readonly spriteTopOffset: SpritePatchHeaderFixed["spriteTopoffset"];
   /** `spritewidth[spriteNumber]`, the patch width shifted by FRACBITS. */
-  readonly spriteWidth: SpritePatchHeaderFixed['spriteWidth'];
+  readonly spriteWidth: SpritePatchHeaderFixed["spriteWidth"];
   /** Raw patch header width in pixels. */
   readonly width: number;
 }
@@ -60,11 +76,11 @@ export interface SpriteFrameCache {
   /** Uppercase sprite lump name lookup, last duplicate wins. */
   readonly spriteNameToNumber: ReadonlyMap<string, number>;
   /** Vanilla `spriteoffset` parallel array. */
-  readonly spriteOffsets: readonly SpritePatchHeaderFixed['spriteOffset'][];
+  readonly spriteOffsets: readonly SpritePatchHeaderFixed["spriteOffset"][];
   /** Vanilla `spritetopoffset` parallel array. */
-  readonly spriteTopOffsets: readonly SpritePatchHeaderFixed['spriteTopoffset'][];
+  readonly spriteTopOffsets: readonly SpritePatchHeaderFixed["spriteTopoffset"][];
   /** Vanilla `spritewidth` parallel array. */
-  readonly spriteWidths: readonly SpritePatchHeaderFixed['spriteWidth'][];
+  readonly spriteWidths: readonly SpritePatchHeaderFixed["spriteWidth"][];
   /** Purge tag inherited from vanilla's PU_STATIC sprite metadata arrays. */
   readonly tag: AssetPurgeTag;
 }
@@ -80,23 +96,40 @@ export interface SpriteFrameCache {
  * console.log(cache.entries[0]?.name); // "CHGGA0" for DOOM1.WAD
  * ```
  */
-export function buildSpriteFrameCache(input: SpriteFrameCacheInput): SpriteFrameCache {
+export function buildSpriteFrameCache(
+  input: SpriteFrameCacheInput,
+): SpriteFrameCache {
   const tag = requireSharedSpriteMetadataTag();
-  const patchTag = getLifetimeTagForAsset('sprite-frame-patch');
+  const patchTag = getLifetimeTagForAsset("sprite-frame-patch");
   if (patchTag === null) {
-    throw new Error('buildSpriteFrameCache: sprite frame patch lifetime policy is not audited');
+    throw new Error(
+      "buildSpriteFrameCache: sprite frame patch lifetime policy is not audited",
+    );
   }
 
   const namespace = input.namespace ?? parseSpriteNamespace(input.directory);
   const entries: SpriteFrameCacheEntry[] = new Array(namespace.entries.length);
   const spriteNameToNumber = new Map<string, number>();
-  const spriteOffsets: SpritePatchHeaderFixed['spriteOffset'][] = new Array(namespace.entries.length);
-  const spriteTopOffsets: SpritePatchHeaderFixed['spriteTopoffset'][] = new Array(namespace.entries.length);
-  const spriteWidths: SpritePatchHeaderFixed['spriteWidth'][] = new Array(namespace.entries.length);
+  const spriteOffsets: SpritePatchHeaderFixed["spriteOffset"][] = new Array(
+    namespace.entries.length,
+  );
+  const spriteTopOffsets: SpritePatchHeaderFixed["spriteTopoffset"][] =
+    new Array(namespace.entries.length);
+  const spriteWidths: SpritePatchHeaderFixed["spriteWidth"][] = new Array(
+    namespace.entries.length,
+  );
 
-  for (let spriteNumber = 0; spriteNumber < namespace.entries.length; spriteNumber += 1) {
+  for (
+    let spriteNumber = 0;
+    spriteNumber < namespace.entries.length;
+    spriteNumber += 1
+  ) {
     const namespaceEntry = namespace.entries[spriteNumber]!;
-    const entry = buildSpriteFrameCacheEntry(input.directory, input.wadBuffer, namespaceEntry);
+    const entry = buildSpriteFrameCacheEntry(
+      input.directory,
+      input.wadBuffer,
+      namespaceEntry,
+    );
     entries[spriteNumber] = entry;
     spriteNameToNumber.set(entry.name.toUpperCase(), entry.spriteNumber);
     spriteOffsets[spriteNumber] = entry.spriteOffset;
@@ -118,8 +151,14 @@ export function buildSpriteFrameCache(input: SpriteFrameCacheInput): SpriteFrame
   });
 }
 
-export function getSpriteFrameCacheEntry(cache: SpriteFrameCache, name: string): SpriteFrameCacheEntry | null;
-export function getSpriteFrameCacheEntry(cache: SpriteFrameCache, spriteNumber: number): SpriteFrameCacheEntry | null;
+export function getSpriteFrameCacheEntry(
+  cache: SpriteFrameCache,
+  name: string,
+): SpriteFrameCacheEntry | null;
+export function getSpriteFrameCacheEntry(
+  cache: SpriteFrameCache,
+  spriteNumber: number,
+): SpriteFrameCacheEntry | null;
 
 /**
  * Resolve a cached sprite frame entry by sprite number or lump name.
@@ -133,9 +172,14 @@ export function getSpriteFrameCacheEntry(cache: SpriteFrameCache, spriteNumber: 
  * console.log(frame?.spriteNumber);
  * ```
  */
-export function getSpriteFrameCacheEntry(cache: SpriteFrameCache, selector: number | string): SpriteFrameCacheEntry | null {
-  if (typeof selector === 'string') {
-    const spriteNumber = cache.spriteNameToNumber.get(selector.slice(0, 8).toUpperCase());
+export function getSpriteFrameCacheEntry(
+  cache: SpriteFrameCache,
+  selector: number | string,
+): SpriteFrameCacheEntry | null {
+  if (typeof selector === "string") {
+    const spriteNumber = cache.spriteNameToNumber.get(
+      selector.slice(0, 8).toUpperCase(),
+    );
     if (spriteNumber === undefined) {
       return null;
     }
@@ -161,24 +205,42 @@ export function getSpriteFrameCacheEntry(cache: SpriteFrameCache, selector: numb
  * console.log(patch.header.width);
  * ```
  */
-export function loadSpriteFramePatch(cache: SpriteFrameCache, wadBuffer: Uint8Array, spriteNumber: number): DecodedPatchPicture {
+export function loadSpriteFramePatch(
+  cache: SpriteFrameCache,
+  wadBuffer: Uint8Array,
+  spriteNumber: number,
+): DecodedPatchPicture {
   const entry = getSpriteFrameCacheEntry(cache, spriteNumber);
   if (entry === null) {
-    throw new RangeError(`loadSpriteFramePatch: sprite number ${spriteNumber} is outside [0, ${cache.entries.length})`);
+    throw new RangeError(
+      `loadSpriteFramePatch: sprite number ${spriteNumber} is outside [0, ${cache.entries.length})`,
+    );
   }
-  return parsePatchPicture(wadBuffer.subarray(entry.offset, entry.offset + entry.size));
+  return parsePatchPicture(
+    wadBuffer.subarray(entry.offset, entry.offset + entry.size),
+  );
 }
 
-function buildSpriteFrameCacheEntry(directory: readonly DirectoryEntry[], wadBuffer: Uint8Array, namespaceEntry: SpriteNamespace['entries'][number]): SpriteFrameCacheEntry {
+function buildSpriteFrameCacheEntry(
+  directory: readonly DirectoryEntry[],
+  wadBuffer: Uint8Array,
+  namespaceEntry: SpriteNamespace["entries"][number],
+): SpriteFrameCacheEntry {
   const directoryEntry = directory[namespaceEntry.directoryIndex];
   if (directoryEntry === undefined) {
-    throw new RangeError(`buildSpriteFrameCache: sprite ${namespaceEntry.name} directory index ${namespaceEntry.directoryIndex} is out of range`);
+    throw new RangeError(
+      `buildSpriteFrameCache: sprite ${namespaceEntry.name} directory index ${namespaceEntry.directoryIndex} is out of range`,
+    );
   }
   if (directoryEntry.size < PATCH_HEADER_BYTES) {
-    throw new RangeError(`buildSpriteFrameCache: sprite ${namespaceEntry.name} must be at least ${PATCH_HEADER_BYTES} bytes, got ${directoryEntry.size}`);
+    throw new RangeError(
+      `buildSpriteFrameCache: sprite ${namespaceEntry.name} must be at least ${PATCH_HEADER_BYTES} bytes, got ${directoryEntry.size}`,
+    );
   }
   if (directoryEntry.offset + PATCH_HEADER_BYTES > wadBuffer.length) {
-    throw new RangeError(`buildSpriteFrameCache: sprite ${namespaceEntry.name} header exceeds WAD buffer bounds`);
+    throw new RangeError(
+      `buildSpriteFrameCache: sprite ${namespaceEntry.name} header exceeds WAD buffer bounds`,
+    );
   }
 
   const patchHeader = readSpritePatchHeader(wadBuffer, directoryEntry.offset);
@@ -198,31 +260,49 @@ function buildSpriteFrameCacheEntry(directory: readonly DirectoryEntry[], wadBuf
   });
 }
 
-function readSpritePatchHeader(wadBuffer: Uint8Array, offset: number): SpritePatchHeaderRaw {
-    const patchHeader: SpritePatchHeaderRaw = {
+function readSpritePatchHeader(
+  wadBuffer: Uint8Array,
+  offset: number,
+): SpritePatchHeaderRaw {
+  const patchHeader: SpritePatchHeaderRaw = {
     height: readI16(wadBuffer, offset + 2),
     leftoffset: readI16(wadBuffer, offset + 4),
     topoffset: readI16(wadBuffer, offset + 6),
     width: readI16(wadBuffer, offset),
   };
   if (patchHeader.width < 0) {
-    throw new RangeError(`buildSpriteFrameCache: sprite patch width must be non-negative, got ${patchHeader.width}`);
+    throw new RangeError(
+      `buildSpriteFrameCache: sprite patch width must be non-negative, got ${patchHeader.width}`,
+    );
   }
   if (patchHeader.height < 0) {
-    throw new RangeError(`buildSpriteFrameCache: sprite patch height must be non-negative, got ${patchHeader.height}`);
+    throw new RangeError(
+      `buildSpriteFrameCache: sprite patch height must be non-negative, got ${patchHeader.height}`,
+    );
   }
   return patchHeader;
 }
 
 function requireSharedSpriteMetadataTag(): AssetPurgeTag {
-  const spriteOffsetTag = getLifetimeTagForAsset('spriteoffset');
-  const spriteTopoffsetTag = getLifetimeTagForAsset('spritetopoffset');
-  const spriteWidthTag = getLifetimeTagForAsset('spritewidth');
-  if (spriteOffsetTag === null || spriteTopoffsetTag === null || spriteWidthTag === null) {
-    throw new Error('buildSpriteFrameCache: sprite metadata lifetime policy is not audited');
+  const spriteOffsetTag = getLifetimeTagForAsset("spriteoffset");
+  const spriteTopoffsetTag = getLifetimeTagForAsset("spritetopoffset");
+  const spriteWidthTag = getLifetimeTagForAsset("spritewidth");
+  if (
+    spriteOffsetTag === null ||
+    spriteTopoffsetTag === null ||
+    spriteWidthTag === null
+  ) {
+    throw new Error(
+      "buildSpriteFrameCache: sprite metadata lifetime policy is not audited",
+    );
   }
-  if (spriteOffsetTag !== spriteWidthTag || spriteTopoffsetTag !== spriteWidthTag) {
-    throw new Error('buildSpriteFrameCache: sprite metadata arrays must share one lifetime tag');
+  if (
+    spriteOffsetTag !== spriteWidthTag ||
+    spriteTopoffsetTag !== spriteWidthTag
+  ) {
+    throw new Error(
+      "buildSpriteFrameCache: sprite metadata arrays must share one lifetime tag",
+    );
   }
   return spriteWidthTag;
 }

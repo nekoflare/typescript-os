@@ -44,9 +44,9 @@
  * ```
  */
 
-import { BinaryReader } from '@/doom/core/binaryReader';
+import { BinaryReader } from "@/doom/core/binaryReader";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Byte size of the texture count field at the start of a TEXTUREx lump. */
 export const TEXTURE_COUNT_SIZE = 4;
@@ -99,9 +99,13 @@ export interface TextureDefinition {
  * @returns Frozen array of texture definitions in lump order.
  * @throws {RangeError} If the lump is truncated or contains invalid data.
  */
-export function parseTextureLump(lumpData: Uint8Array): readonly TextureDefinition[] {
+export function parseTextureLump(
+  lumpData: Uint8Array,
+): readonly TextureDefinition[] {
   if (lumpData.length < TEXTURE_COUNT_SIZE) {
-    throw new RangeError(`TEXTUREx lump must be at least ${TEXTURE_COUNT_SIZE} bytes, got ${lumpData.length}`);
+    throw new RangeError(
+      `TEXTUREx lump must be at least ${TEXTURE_COUNT_SIZE} bytes, got ${lumpData.length}`,
+    );
   }
 
   const buffer = lumpData;
@@ -109,12 +113,16 @@ export function parseTextureLump(lumpData: Uint8Array): readonly TextureDefiniti
 
   const count = reader.readInt32();
   if (count < 0) {
-    throw new RangeError(`TEXTUREx texture count must be non-negative, got ${count}`);
+    throw new RangeError(
+      `TEXTUREx texture count must be non-negative, got ${count}`,
+    );
   }
 
   const directoryEnd = TEXTURE_COUNT_SIZE + count * TEXTURE_OFFSET_SIZE;
   if (buffer.length < directoryEnd) {
-    throw new RangeError(`TEXTUREx lump too small for offset directory: needs ${directoryEnd} bytes, got ${buffer.length}`);
+    throw new RangeError(
+      `TEXTUREx lump too small for offset directory: needs ${directoryEnd} bytes, got ${buffer.length}`,
+    );
   }
 
   const offsets: number[] = new Array(count);
@@ -126,7 +134,9 @@ export function parseTextureLump(lumpData: Uint8Array): readonly TextureDefiniti
   for (let index = 0; index < count; index++) {
     const offset = offsets[index]!;
     if (offset < 0 || offset + TEXTURE_DEFINITION_HEADER_SIZE > buffer.length) {
-      throw new RangeError(`TEXTUREx texture ${index} offset ${offset} is out of range`);
+      throw new RangeError(
+        `TEXTUREx texture ${index} offset ${offset} is out of range`,
+      );
     }
 
     reader.seek(offset);
@@ -138,16 +148,26 @@ export function parseTextureLump(lumpData: Uint8Array): readonly TextureDefiniti
     const patchCount = reader.readInt16();
 
     if (width <= 0 || height <= 0) {
-      throw new RangeError(`TEXTUREx texture "${name}" must have positive dimensions, got ${width}x${height}`);
+      throw new RangeError(
+        `TEXTUREx texture "${name}" must have positive dimensions, got ${width}x${height}`,
+      );
     }
 
     if (patchCount < 0) {
-      throw new RangeError(`TEXTUREx texture "${name}" has negative patch count ${patchCount}`);
+      throw new RangeError(
+        `TEXTUREx texture "${name}" has negative patch count ${patchCount}`,
+      );
     }
 
-    const patchEnd = offset + TEXTURE_DEFINITION_HEADER_SIZE + patchCount * TEXTURE_PATCH_ENTRY_SIZE;
+    const patchEnd =
+      offset +
+      TEXTURE_DEFINITION_HEADER_SIZE +
+      patchCount * TEXTURE_PATCH_ENTRY_SIZE;
     if (patchEnd > buffer.length) {
-      throw new RangeError(`TEXTUREx texture "${name}" patch data extends past lump end: ` + `needs ${patchEnd} bytes, lump is ${buffer.length} bytes`);
+      throw new RangeError(
+        `TEXTUREx texture "${name}" patch data extends past lump end: ` +
+          `needs ${patchEnd} bytes, lump is ${buffer.length} bytes`,
+      );
     }
 
     const patches: TexturePatchDefinition[] = new Array(patchCount);
@@ -158,7 +178,9 @@ export function parseTextureLump(lumpData: Uint8Array): readonly TextureDefiniti
       reader.skip(4); // stepdir + colormap (unused)
 
       if (patchNameIndex < 0) {
-        throw new RangeError(`TEXTUREx texture "${name}" patch ${patchSlot} has negative patch index ${patchNameIndex}`);
+        throw new RangeError(
+          `TEXTUREx texture "${name}" patch ${patchSlot} has negative patch index ${patchNameIndex}`,
+        );
       }
 
       patches[patchSlot] = {

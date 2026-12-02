@@ -37,7 +37,12 @@ import { usePrograms } from "./programs";
 import type { Program } from "./programs";
 
 /** `arg` is what the window was opened with (WM's open), if anything. */
-export type AppProps = { id: number; width: number; height: number; arg?: string };
+export type AppProps = {
+  id: number;
+  width: number;
+  height: number;
+  arg?: string;
+};
 
 export type App = {
   id: string;
@@ -69,40 +74,302 @@ export type App = {
 
 export const APPS: App[] = [
   // In the desktop's agent: it starts programs, and plays sounds.
-  { id: "files", title: "Files", blurb: "What's on the system", icon: FOLDER, size: [640, 440], single: false, component: FileManager },
-  { id: "terminal", title: "Terminal", blurb: "A shell in TypeScript", icon: "msdos", size: [640, 400], single: false, component: Terminal },
-  { id: "bash", title: "Bash", blurb: "GNU, in user mode", icon: "msdos", size: [664, 424], single: false, component: Bash },
-  { id: "bash-admin", title: "Bash (Administrator)", blurb: "As root", icon: "msdos", size: [664, 424], single: false, component: AdminBash },
-  { id: "notes", title: "Notepad", blurb: "Write something down", icon: "notepad", size: [480, 360], single: false, agent: true, component: Notepad },
-  { id: "calculator", title: "Calculator", blurb: "Numbers, as JS does them", icon: "calculator", size: [282, 406], single: true, agent: true, component: Calculator },
-  { id: "paint", title: "Paint", blurb: "Draw, as in 1995", icon: "paint", size: [640, 520], single: false, agent: true, component: Paint },
-  { id: "imageview", title: "Image Viewer", blurb: "Look at pictures", icon: "paint", size: [400, 300], single: false, agent: true, component: ImageViewer },
+  {
+    id: "files",
+    title: "Files",
+    blurb: "What's on the system",
+    icon: FOLDER,
+    size: [640, 440],
+    single: false,
+    component: FileManager,
+  },
+  {
+    id: "terminal",
+    title: "Terminal",
+    blurb: "A shell in TypeScript",
+    icon: "msdos",
+    size: [640, 400],
+    single: false,
+    component: Terminal,
+  },
+  {
+    id: "bash",
+    title: "Bash",
+    blurb: "GNU, in user mode",
+    icon: "msdos",
+    size: [664, 424],
+    single: false,
+    component: Bash,
+  },
+  {
+    id: "bash-admin",
+    title: "Bash (Administrator)",
+    blurb: "As root",
+    icon: "msdos",
+    size: [664, 424],
+    single: false,
+    component: AdminBash,
+  },
+  {
+    id: "notes",
+    title: "Notepad",
+    blurb: "Write something down",
+    icon: "notepad",
+    size: [480, 360],
+    single: false,
+    agent: true,
+    component: Notepad,
+  },
+  {
+    id: "calculator",
+    title: "Calculator",
+    blurb: "Numbers, as JS does them",
+    icon: "calculator",
+    size: [282, 406],
+    single: true,
+    agent: true,
+    component: Calculator,
+  },
+  {
+    id: "paint",
+    title: "Paint",
+    blurb: "Draw, as in 1995",
+    icon: "paint",
+    size: [640, 520],
+    single: false,
+    agent: true,
+    component: Paint,
+  },
+  {
+    id: "imageview",
+    title: "Image Viewer",
+    blurb: "Look at pictures",
+    icon: "paint",
+    size: [400, 300],
+    single: false,
+    agent: true,
+    component: ImageViewer,
+  },
   // In the desktop's agent: the network is there.
-  { id: "ie", title: "Internet Explorer", blurb: "Browse the Web, as in 2000", icon: "ie", size: [640, 480], single: false, component: InternetExplorer },
-  { id: "audio", title: "Audio Player", blurb: "Sounds, internet radio, HLS", icon: "mixer", size: [400, 230], single: false, component: AudioPlayer },
-  { id: "mirc", title: "mIRC", blurb: "Chat on IRC, as in 1997", icon: MIRC_ICON, size: [640, 460], single: false, component: Mirc },
-  { id: "network", title: "Network Neighborhood", blurb: "Other computers' files", icon: "dev_network", size: [520, 360], single: true, component: NetworkNeighborhood },
-  { id: "video", title: "Video Player", blurb: "WebM, VP8, over HTTP", icon: "dev_cdrom", size: [480, 394], single: false, component: VideoPlayer },
-  { id: "minesweeper", title: "Minesweeper", blurb: "Don't click the mines", icon: "minesweeper", size: [176, 260], single: true, fixed: true, agent: true, component: Minesweeper },
-  { id: "doom", title: "DOOM", blurb: "Rip and tear, shareware", icon: "doom", size: [DOOM_W, DOOM_H], single: true, fixed: true, agent: true, component: Doom },
-  { id: "chess", title: "Chess", blurb: "Play the js-chess-engine", icon: "programs", size: [580, 410], single: true, agent: true, component: Chess },
-  { id: "monitor", title: "System Monitor", blurb: "Memory, GC, frames", icon: "sysmon", size: [500, 570], single: true, component: Monitor },
-  { id: "taskmgr", title: "Task Manager", blurb: "Windows, CPU and memory", icon: "sysmon", size: [440, 500], single: true, component: TaskManager },
-  { id: "devices", title: "System Properties", blurb: "Device Manager", icon: "dev_computer", size: [409, 450], single: true, fixed: true, component: Devices },
+  {
+    id: "ie",
+    title: "Internet Explorer",
+    blurb: "Browse the Web, as in 2000",
+    icon: "ie",
+    size: [640, 480],
+    single: false,
+    component: InternetExplorer,
+  },
+  {
+    id: "audio",
+    title: "Audio Player",
+    blurb: "Sounds, internet radio, HLS",
+    icon: "mixer",
+    size: [400, 230],
+    single: false,
+    component: AudioPlayer,
+  },
+  {
+    id: "mirc",
+    title: "mIRC",
+    blurb: "Chat on IRC, as in 1997",
+    icon: MIRC_ICON,
+    size: [640, 460],
+    single: false,
+    component: Mirc,
+  },
+  {
+    id: "network",
+    title: "Network Neighborhood",
+    blurb: "Other computers' files",
+    icon: "dev_network",
+    size: [520, 360],
+    single: true,
+    component: NetworkNeighborhood,
+  },
+  {
+    id: "video",
+    title: "Video Player",
+    blurb: "WebM, VP8, over HTTP",
+    icon: "dev_cdrom",
+    size: [480, 394],
+    single: false,
+    component: VideoPlayer,
+  },
+  {
+    id: "minesweeper",
+    title: "Minesweeper",
+    blurb: "Don't click the mines",
+    icon: "minesweeper",
+    size: [176, 260],
+    single: true,
+    fixed: true,
+    agent: true,
+    component: Minesweeper,
+  },
+  {
+    id: "doom",
+    title: "DOOM",
+    blurb: "Rip and tear, shareware",
+    icon: "doom",
+    size: [DOOM_W, DOOM_H],
+    single: true,
+    fixed: true,
+    agent: true,
+    component: Doom,
+  },
+  {
+    id: "chess",
+    title: "Chess",
+    blurb: "Play the js-chess-engine",
+    icon: "programs",
+    size: [580, 410],
+    single: true,
+    agent: true,
+    component: Chess,
+  },
+  {
+    id: "monitor",
+    title: "System Monitor",
+    blurb: "Memory, GC, frames",
+    icon: "sysmon",
+    size: [500, 570],
+    single: true,
+    component: Monitor,
+  },
+  {
+    id: "taskmgr",
+    title: "Task Manager",
+    blurb: "Windows, CPU and memory",
+    icon: "sysmon",
+    size: [440, 500],
+    single: true,
+    component: TaskManager,
+  },
+  {
+    id: "devices",
+    title: "System Properties",
+    blurb: "Device Manager",
+    icon: "dev_computer",
+    size: [409, 450],
+    single: true,
+    fixed: true,
+    component: Devices,
+  },
   // In the desktop's agent: the mixer is there. The tray's speaker opens it too.
-  { id: "volume", title: "Volume Control", blurb: "Master, system and app volume", icon: "mixer", size: [300, 280], single: true, fixed: true, component: VolumeControl },
-  { id: "packages", title: "Packages", blurb: "Every npm package in TypeScriptOS", icon: "package", size: [412, 477], single: true, fixed: true, agent: true, component: Packages },
-  { id: "fonts", title: "Fonts & Scripts", blurb: "Text in many languages", icon: "fonts", size: [500, 470], single: true, agent: true, component: Fonts },
-  { id: "display", title: "Display Properties", blurb: "Wallpaper, saver and screen size", icon: "dev_display", size: [401, 420], single: true, fixed: true, component: DisplayProperties },
+  {
+    id: "volume",
+    title: "Volume Control",
+    blurb: "Master, system and app volume",
+    icon: "mixer",
+    size: [300, 280],
+    single: true,
+    fixed: true,
+    component: VolumeControl,
+  },
+  {
+    id: "packages",
+    title: "Packages",
+    blurb: "Every npm package in TypeScriptOS",
+    icon: "package",
+    size: [412, 477],
+    single: true,
+    fixed: true,
+    agent: true,
+    component: Packages,
+  },
+  {
+    id: "fonts",
+    title: "Fonts & Scripts",
+    blurb: "Text in many languages",
+    icon: "fonts",
+    size: [500, 470],
+    single: true,
+    agent: true,
+    component: Fonts,
+  },
+  {
+    id: "display",
+    title: "Display Properties",
+    blurb: "Wallpaper, saver and screen size",
+    icon: "dev_display",
+    size: [401, 420],
+    single: true,
+    fixed: true,
+    component: DisplayProperties,
+  },
   // In the desktop's agent: the accounts are there.
-  { id: "users", title: "Users", blurb: "Who may log on", icon: USERS, size: [480, 420], single: true, component: Users },
+  {
+    id: "users",
+    title: "Users",
+    blurb: "Who may log on",
+    icon: USERS,
+    size: [480, 420],
+    single: true,
+    component: Users,
+  },
   // In the desktop's agent: the disks and the POSIX programs are there.
-  { id: "installer", title: "Install TypeScriptOS", blurb: "Put it on a disk", icon: "dev_disk", size: [560, 400], single: true, component: Installer },
-  { id: "settings", title: "Settings", blurb: "Accent and wallpaper", icon: "settings", size: [420, 330], single: true, component: Settings },
-  { id: "wayland", title: "Wayland", blurb: "A Wayland client's window", icon: "programs", size: [640, 480], single: false, wayland: true, hidden: true, component: () => null },
-  { id: "message", title: "Message", blurb: "", icon: "help", size: [300, 100], single: false, fixed: true, hidden: true, component: Message },
-  { id: "busyloop", title: "Busy Loop", blurb: "An app that hangs", icon: "programs", size: [320, 160], single: true, agent: true, hidden: true, component: BusyLoop },
-  { id: "about", title: "About TypeScriptOS", blurb: "What this is", icon: "help", size: [500, 440], single: true, agent: true, component: About },
+  {
+    id: "installer",
+    title: "Install TypeScriptOS",
+    blurb: "Put it on a disk",
+    icon: "dev_disk",
+    size: [560, 400],
+    single: true,
+    component: Installer,
+  },
+  {
+    id: "settings",
+    title: "Settings",
+    blurb: "Accent and wallpaper",
+    icon: "settings",
+    size: [420, 330],
+    single: true,
+    component: Settings,
+  },
+  {
+    id: "wayland",
+    title: "Wayland",
+    blurb: "A Wayland client's window",
+    icon: "programs",
+    size: [640, 480],
+    single: false,
+    wayland: true,
+    hidden: true,
+    component: () => null,
+  },
+  {
+    id: "message",
+    title: "Message",
+    blurb: "",
+    icon: "help",
+    size: [300, 100],
+    single: false,
+    fixed: true,
+    hidden: true,
+    component: Message,
+  },
+  {
+    id: "busyloop",
+    title: "Busy Loop",
+    blurb: "An app that hangs",
+    icon: "programs",
+    size: [320, 160],
+    single: true,
+    agent: true,
+    hidden: true,
+    component: BusyLoop,
+  },
+  {
+    id: "about",
+    title: "About TypeScriptOS",
+    blurb: "What this is",
+    icon: "help",
+    size: [500, 440],
+    single: true,
+    agent: true,
+    component: About,
+  },
 ];
 
 let known: Program[] = [];
@@ -112,18 +379,35 @@ function userland(): App[] {
   const { programs } = usePrograms.getState();
   if (programs !== known) {
     known = programs;
-    started = programs.map((p) => ({ id: `run:${p.id}`, title: p.title, blurb: p.blurb, icon: p.icon ?? "programs", size: [0, 0], single: false, component: () => null, start: p.start }));
+    started = programs.map((p) => ({
+      id: `run:${p.id}`,
+      title: p.title,
+      blurb: p.blurb,
+      icon: p.icon ?? "programs",
+      size: [0, 0],
+      single: false,
+      component: () => null,
+      start: p.start,
+    }));
   }
   return started;
 }
 
 /** The apps the desktop offers: Bash and the installer only with a userland. */
-export const SHOWN_APPS = (): App[] => APPS.filter((a) => a.hidden !== true && ((a.id !== "bash" && a.id !== "bash-admin" && a.id !== "installer") || hasUserland()));
+export const SHOWN_APPS = (): App[] =>
+  APPS.filter(
+    (a) =>
+      a.hidden !== true &&
+      ((a.id !== "bash" && a.id !== "bash-admin" && a.id !== "installer") ||
+        hasUserland()),
+  );
 /** The apps the menus offer: those, and the userland's. */
 export const MENU_APPS = (): App[] => [...SHOWN_APPS(), ...userland()];
 
 export function app(id: string): App {
-  const a = APPS.find((x) => x.id === id) ?? (id.startsWith("run:") ? userland().find((x) => x.id === id) : undefined);
+  const a =
+    APPS.find((x) => x.id === id) ??
+    (id.startsWith("run:") ? userland().find((x) => x.id === id) : undefined);
   if (a === undefined) throw new Error(`no app ${id}`);
   return a;
 }

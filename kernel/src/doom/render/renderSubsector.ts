@@ -44,14 +44,14 @@
  * planes for the wall renderer's visplane-marking step.
  */
 
-import type { AddLineSeg, AddLineSector, AddLineView } from './addLine';
-import { addLine } from './addLine';
-import type { Visplane } from './renderLimits';
-import type { SegStore } from './segStoreFactory';
-import type { ClipState } from './solidSegs';
-import { clipPassWallSegment, clipSolidWallSegment } from './solidSegs';
-import type { VisplanePool } from './visplanes';
-import { findPlane } from './visplanes';
+import type { AddLineSeg, AddLineSector, AddLineView } from "./addLine";
+import { addLine } from "./addLine";
+import type { Visplane } from "./renderLimits";
+import type { SegStore } from "./segStoreFactory";
+import type { ClipState } from "./solidSegs";
+import { clipPassWallSegment, clipSolidWallSegment } from "./solidSegs";
+import type { VisplanePool } from "./visplanes";
+import { findPlane } from "./visplanes";
 
 /** One subsector: its front sector plus addressable segs (`sub->sector` / `firstline` / `numlines`). */
 export interface RenderSubsectorScene {
@@ -109,12 +109,36 @@ export interface RenderSubsectorResult {
  * );
  * ```
  */
-export function renderSubsector(scene: RenderSubsectorScene, view: RenderSubsectorView, pool: VisplanePool, state: ClipState, makeSegStore: (planes: RenderSubsectorResult) => SegStore): RenderSubsectorResult {
+export function renderSubsector(
+  scene: RenderSubsectorScene,
+  view: RenderSubsectorView,
+  pool: VisplanePool,
+  state: ClipState,
+  makeSegStore: (planes: RenderSubsectorResult) => SegStore,
+): RenderSubsectorResult {
   const fs = scene.frontsector;
 
-  const floorplane = fs.floorheight < view.viewz ? findPlane(pool, fs.floorheight, fs.floorpic, fs.lightlevel, view.skyflatnum) : null;
+  const floorplane =
+    fs.floorheight < view.viewz
+      ? findPlane(
+          pool,
+          fs.floorheight,
+          fs.floorpic,
+          fs.lightlevel,
+          view.skyflatnum,
+        )
+      : null;
 
-  const ceilingplane = fs.ceilingheight > view.viewz || fs.ceilingpic === view.skyflatnum ? findPlane(pool, fs.ceilingheight, fs.ceilingpic, fs.lightlevel, view.skyflatnum) : null;
+  const ceilingplane =
+    fs.ceilingheight > view.viewz || fs.ceilingpic === view.skyflatnum
+      ? findPlane(
+          pool,
+          fs.ceilingheight,
+          fs.ceilingpic,
+          fs.lightlevel,
+          view.skyflatnum,
+        )
+      : null;
 
   // R_AddSprites(frontsector) — deferred to the sprite increment (I6).
 
@@ -130,7 +154,7 @@ export function renderSubsector(scene: RenderSubsectorScene, view: RenderSubsect
       continue;
     }
     const store = segStore(segIndex, dispatch.rwAngle1);
-    if (dispatch.kind === 'solid') {
+    if (dispatch.kind === "solid") {
       clipSolidWallSegment(state, dispatch.x1, dispatch.last, store);
     } else {
       clipPassWallSegment(state, dispatch.x1, dispatch.last, store);

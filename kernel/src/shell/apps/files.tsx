@@ -17,7 +17,17 @@ import { DISK, FILE, FOLDER, FOLDER_OPEN, HOME } from "@/shell/art";
 import type { Art } from "@/shell/art";
 import { fileTime } from "@/shell/clock";
 import { homeFolder } from "@/shell/file-dialog";
-import { artOf, byName, describeKind, isLinkEntry, kindOf, looksLikeText, modeText, sizeText, typeLetter } from "@/shell/filetypes";
+import {
+  artOf,
+  byName,
+  describeKind,
+  isLinkEntry,
+  kindOf,
+  looksLikeText,
+  modeText,
+  sizeText,
+  typeLetter,
+} from "@/shell/filetypes";
 import { FormView, TextInput, useForm } from "@/shell/form";
 import type { Form } from "@/shell/form";
 import { log } from "@/shell/log";
@@ -26,11 +36,34 @@ import { AppIcon } from "@/shell/ui";
 import { useWM } from "@/shell/wm";
 import { runArg } from "./bash";
 import { SharingDialog } from "./sharing";
-import { BLACK, CheckBox, Etched, FACE, FONT, Group, MenuBar, MenuPopup, MessageBox, NAVY, PushButton, SHADOW, ScrollBar, WHITE } from "./paint/widgets";
+import {
+  BLACK,
+  CheckBox,
+  Etched,
+  FACE,
+  FONT,
+  Group,
+  MenuBar,
+  MenuPopup,
+  MessageBox,
+  NAVY,
+  PushButton,
+  SHADOW,
+  ScrollBar,
+  WHITE,
+} from "./paint/widgets";
 import type { Menu, MenuItem, MessageSpec } from "./paint/widgets";
 import { openShortcut } from "@/shell/internet-shortcut";
 import { fileClipboard } from "@/shell/file-clipboard";
-import { binFiles, binnable, binned, emptyBin, purge, recycle, restore } from "@/shell/recycle";
+import {
+  binFiles,
+  binnable,
+  binned,
+  emptyBin,
+  purge,
+  recycle,
+  restore,
+} from "@/shell/recycle";
 
 type ViewKind = "icons" | "list" | "details";
 type Sort = "name" | "size" | "type" | "date" | "from";
@@ -58,17 +91,22 @@ const BIN_COLUMNS: { sort: Sort; title: string; width: number }[] = [
   { sort: "size", title: "Size", width: 66 },
 ];
 
-
 export function FileManager({ id, arg, width, height }: AppProps) {
   const wm = useWM();
   const users = useAccounts((s) => s.users);
   const groups = useAccounts((s) => s.groups);
   const [path, setPath] = useState(arg ?? homeFolder());
-  const history = useRef<{ back: string[]; forward: string[] }>({ back: [], forward: [] });
+  const history = useRef<{ back: string[]; forward: string[] }>({
+    back: [],
+    forward: [],
+  });
   const [entries, setEntries] = useState<Entry[]>([]);
   const [trouble, setTrouble] = useState<string | null>(null);
   const [view, setView] = useState<ViewKind>("icons");
-  const [sort, setSort] = useState<{ by: Sort; down: boolean }>({ by: "name", down: false });
+  const [sort, setSort] = useState<{ by: Sort; down: boolean }>({
+    by: "name",
+    down: false,
+  });
   const [hidden, setHidden] = useState(false);
   const [showTree, setShowTree] = useState(true);
   const [treeW, setTreeW] = useState(170);
@@ -87,10 +125,18 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const [props, setProps] = useState<string[] | null>(null);
   const [linking, setLinking] = useState(false);
   const [sharing, setSharing] = useState<string | null>(null);
-  const [work, setWork] = useState<{ title: string; text: string; done: number; total: number; job: Job } | null>(null);
+  const [work, setWork] = useState<{
+    title: string;
+    text: string;
+    done: number;
+    total: number;
+    job: Job;
+  } | null>(null);
   const [, setTick] = useState(0);
   /** In the Recycle Bin: where each thing was, and when it was deleted (ms), by its name there. */
-  const [binInfo, setBinInfo] = useState<ReadonlyMap<string, { from: string; when: number }>>(new Map());
+  const [binInfo, setBinInfo] = useState<
+    ReadonlyMap<string, { from: string; when: number }>
+  >(new Map());
   const bin = path === binFiles();
   const columns = bin ? BIN_COLUMNS : COLUMNS;
   const alive = useRef(true);
@@ -111,7 +157,15 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       .then(async (all) => {
         const space = await files.space(p);
         const m = await files.mounts();
-        const info = p === binFiles() ? new Map((await binned()).map((b) => [b.name, { from: b.from, when: b.when }])) : new Map();
+        const info =
+          p === binFiles()
+            ? new Map(
+                (await binned()).map((b) => [
+                  b.name,
+                  { from: b.from, when: b.when },
+                ]),
+              )
+            : new Map();
         if (!alive.current || current.current !== p) return;
         setBinInfo(info);
         setEntries(all);
@@ -131,7 +185,10 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const current = useRef(path);
   current.current = path;
   useEffect(() => {
-    wm.setTitle(id, path === binFiles() ? "Recycle Bin" : path === "/" ? "/" : basename(path));
+    wm.setTitle(
+      id,
+      path === binFiles() ? "Recycle Bin" : path === "/" ? "/" : basename(path),
+    );
     load(path);
     let stop: (() => void) | null = null;
     let gone = false;
@@ -179,27 +236,44 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   };
 
   /** When it was changed; in the Recycle Bin, when it was deleted. */
-  const whenOf = (e: Entry): number => (bin ? (binInfo.get(e.name)?.when ?? 0) : e.stat.mtime);
+  const whenOf = (e: Entry): number =>
+    bin ? (binInfo.get(e.name)?.when ?? 0) : e.stat.mtime;
   const fromOf = (e: Entry): string => binInfo.get(e.name)?.from ?? "";
   const shown = useMemo(() => {
     const list = entries.filter((e) => hidden || !e.name.startsWith("."));
     const compare: Record<Sort, (a: Entry, b: Entry) => number> = {
       name: byName,
       size: (a, b) => a.stat.size - b.stat.size || byName(a, b),
-      type: (a, b) => (describeKind(a) < describeKind(b) ? -1 : describeKind(a) > describeKind(b) ? 1 : byName(a, b)),
+      type: (a, b) =>
+        describeKind(a) < describeKind(b)
+          ? -1
+          : describeKind(a) > describeKind(b)
+            ? 1
+            : byName(a, b),
       date: (a, b) => whenOf(a) - whenOf(b) || byName(a, b),
-      from: (a, b) => (fromOf(a) < fromOf(b) ? -1 : fromOf(a) > fromOf(b) ? 1 : byName(a, b)),
+      from: (a, b) =>
+        fromOf(a) < fromOf(b) ? -1 : fromOf(a) > fromOf(b) ? 1 : byName(a, b),
     };
     const folder = (e: Entry): number => (kindOf(e) === "folder" ? 0 : 1);
-    return list.sort((a, b) => folder(a) - folder(b) || (sort.down ? -1 : 1) * compare[sort.by](a, b));
+    return list.sort(
+      (a, b) =>
+        folder(a) - folder(b) || (sort.down ? -1 : 1) * compare[sort.by](a, b),
+    );
   }, [entries, hidden, sort, binInfo]);
   const chosen = shown.filter((e) => sel.has(e.name));
-  const art = (e: Entry): Art => (mounts.some((m) => m.path === join(path, e.name)) ? DISK : artOf(e));
+  const art = (e: Entry): Art =>
+    mounts.some((m) => m.path === join(path, e.name)) ? DISK : artOf(e);
 
   // ---- Saying what went wrong, and asking
 
   const say = (text: string, icon: MessageSpec["icon"] = "error"): void => {
-    if (alive.current) setMessage({ title: "Files", text, icon, buttons: [{ label: "OK", onClick: () => {} }] });
+    if (alive.current)
+      setMessage({
+        title: "Files",
+        text,
+        icon,
+        buttons: [{ label: "OK", onClick: () => {} }],
+      });
   };
   const failed = (e: unknown): void => {
     if (!(e instanceof FsError)) throw e;
@@ -211,7 +285,15 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     new Promise((resolve) => {
       if (!alive.current) return resolve(buttons[buttons.length - 1]);
       unanswered.current = () => resolve(buttons[buttons.length - 1]);
-      setMessage({ title: "Files", text, icon: "warning", buttons: buttons.map((label) => ({ label, onClick: () => resolve(label) })) });
+      setMessage({
+        title: "Files",
+        text,
+        icon: "warning",
+        buttons: buttons.map((label) => ({
+          label,
+          onClick: () => resolve(label),
+        })),
+      });
     });
   const then = (p: Promise<unknown>): void => {
     p.then(() => {
@@ -224,20 +306,27 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 
   // ---- Opening
 
-  const open = (e: Entry, how: "open" | "notes" | "paint" | "imageview" | "run" = "open"): void => {
+  const open = (
+    e: Entry,
+    how: "open" | "notes" | "paint" | "imageview" | "run" = "open",
+  ): void => {
     const p = join(path, e.name);
     const kind = kindOf(e);
     if (how === "open" && kind === "folder") return go(p);
     log("files", `opens ${p}`);
     const run = (): void => {
       if (hasUserland()) wm.open("bash", runArg({ argv: [p, p], cwd: path }));
-      else say("This system has no POSIX programs, so it can't run one.", "info");
+      else
+        say("This system has no POSIX programs, so it can't run one.", "info");
     };
     if (how === "run") return run();
     if (how !== "open") return wm.open(how, p);
     switch (kind) {
       case "broken":
-        return say(`${e.name} leads to ${e.target}, which is not there.`, "warning");
+        return say(
+          `${e.name} leads to ${e.target}, which is not there.`,
+          "warning",
+        );
       case "other":
         return say(`${e.name} is not something that can be opened.`, "info");
       case "picture":
@@ -257,7 +346,11 @@ export function FileManager({ id, arg, width, height }: AppProps) {
           .read(p, 0, 4096)
           .then(({ data }) => {
             if (looksLikeText(data)) wm.open("notes", p);
-            else say(`There is no program for ${e.name}.\nChoose one with Open With in its menu.`, "info");
+            else
+              say(
+                `There is no program for ${e.name}.\nChoose one with Open With in its menu.`,
+                "info",
+              );
           })
           .catch(failed);
     }
@@ -269,7 +362,10 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const remove = async (forGood = false): Promise<void> => {
     const list = chosen.map((e) => join(path, e.name));
     if (list.length === 0) return;
-    const what = list.length === 1 ? `'${basename(list[0])}'` : `these ${list.length} items`;
+    const what =
+      list.length === 1
+        ? `'${basename(list[0])}'`
+        : `these ${list.length} items`;
     let toBin = false;
     if (!forGood && !bin)
       try {
@@ -278,7 +374,13 @@ export function FileManager({ id, arg, width, height }: AppProps) {
         return failed(e);
       }
     if (toBin) {
-      if ((await ask(`Are you sure you want to send ${what} to the Recycle Bin?`, ["&Yes", "&No"])) !== "&Yes") return;
+      if (
+        (await ask(
+          `Are you sure you want to send ${what} to the Recycle Bin?`,
+          ["&Yes", "&No"],
+        )) !== "&Yes"
+      )
+        return;
       try {
         for (const p of list) await recycle(p);
         log("files", `sent ${list.join(", ")} to the Recycle Bin`);
@@ -289,7 +391,13 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       }
       return;
     }
-    if ((await ask(`Are you sure you want to delete ${what}?\nWhat is deleted can't be brought back.`, ["&Yes", "&No"])) !== "&Yes") return;
+    if (
+      (await ask(
+        `Are you sure you want to delete ${what}?\nWhat is deleted can't be brought back.`,
+        ["&Yes", "&No"],
+      )) !== "&Yes"
+    )
+      return;
     if (bin) {
       try {
         for (const e of chosen) await purge(e.name);
@@ -305,7 +413,8 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     let count = 0;
     job.progress = (p) => {
       count++;
-      if ((count & 15) === 0 && alive.current) setWork({ title: "Deleting", text: p, done: 0, total: 0, job });
+      if ((count & 15) === 0 && alive.current)
+        setWork({ title: "Deleting", text: p, done: 0, total: 0, job });
     };
     try {
       for (const p of list) await files.remove(p, job);
@@ -323,18 +432,31 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const putBack = (): void =>
     then(
       (async () => {
-        for (const e of chosen) log("files", `restored ${await restore(e.name)}`);
+        for (const e of chosen)
+          log("files", `restored ${await restore(e.name)}`);
       })(),
     );
   const emptyAll = async (): Promise<void> => {
     if (entries.length === 0) return;
-    const what = entries.length === 1 ? `'${entries[0].name}'` : `these ${entries.length} items`;
-    if ((await ask(`Are you sure you want to delete ${what}?`, ["&Yes", "&No"])) !== "&Yes") return;
+    const what =
+      entries.length === 1
+        ? `'${entries[0].name}'`
+        : `these ${entries.length} items`;
+    if (
+      (await ask(`Are you sure you want to delete ${what}?`, [
+        "&Yes",
+        "&No",
+      ])) !== "&Yes"
+    )
+      return;
     then(emptyBin().then(() => log("files", "emptied the Recycle Bin")));
   };
   const take = (cut: boolean): void => {
     if (chosen.length === 0) return;
-    fileClipboard.current = { paths: chosen.map((e) => join(path, e.name)), cut };
+    fileClipboard.current = {
+      paths: chosen.map((e) => join(path, e.name)),
+      cut,
+    };
     setTick((t) => t + 1);
   };
   const paste = async (): Promise<void> => {
@@ -346,7 +468,12 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     let all = false;
     job.conflict = async (p) => {
       if (all) return "replace";
-      const a = await ask(`${p}\nis there already. Do you want to replace it?`, paths.length > 1 ? ["&Yes", "Yes to &All", "&No", "Cancel"] : ["&Yes", "&No"]);
+      const a = await ask(
+        `${p}\nis there already. Do you want to replace it?`,
+        paths.length > 1
+          ? ["&Yes", "Yes to &All", "&No", "Cancel"]
+          : ["&Yes", "&No"],
+      );
       if (a === "Cancel") job.cancelled = true;
       if (a === "Yes to &All") all = true;
       return a === "&Yes" || a === "Yes to &All" ? "replace" : "skip";
@@ -362,12 +489,15 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       setWork({ title: cut ? "Moving" : "Copying", text: p, done, total, job });
     };
     try {
-      if (!cut) for (const p of paths) total += (await files.measure(p, job)).bytes;
+      if (!cut)
+        for (const p of paths) total += (await files.measure(p, job)).bytes;
       for (const p of paths) {
         const here = dirname(p) === to;
         if (cut && here) continue;
         // (A copy beside it has another name.)
-        const target = here ? await files.freeName(to, copyName(basename(p))) : join(to, basename(p));
+        const target = here
+          ? await files.freeName(to, copyName(basename(p)))
+          : join(to, basename(p));
         if (cut) await files.move(p, target, job);
         else await files.copy(p, target, job);
       }
@@ -384,13 +514,22 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const rename = (name: string, to: string): void => {
     setRenaming(null);
     if (to === "" || to === name) return;
-    if (to.includes("/") || to === "." || to === "..") return say("A name can't have a slash in it.", "warning");
+    if (to.includes("/") || to === "." || to === "..")
+      return say("A name can't have a slash in it.", "warning");
     then(
       (async () => {
         const target = join(path, to);
         const old = await files.find(target, false);
         const me = await files.stat(join(path, name), false);
-        if (old !== null && old.id !== me.id && (await ask(`${to} is there already. Do you want to replace it?`, ["&Yes", "&No"])) !== "&Yes") return;
+        if (
+          old !== null &&
+          old.id !== me.id &&
+          (await ask(`${to} is there already. Do you want to replace it?`, [
+            "&Yes",
+            "&No",
+          ])) !== "&Yes"
+        )
+          return;
         await files.rename(join(path, name), target);
         log("files", `renamed ${join(path, name)} to ${target}`);
         setSel(new Set([to]));
@@ -410,55 +549,155 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       })(),
     );
   const newFolder = (): void => make("New Folder", (p) => files.mkdir(p));
-  const newText = (): void => make("New Text Document.txt", (p) => files.writeFile(p, "", { exclusive: true }));
+  const newText = (): void =>
+    make("New Text Document.txt", (p) =>
+      files.writeFile(p, "", { exclusive: true }),
+    );
 
   // ---- Menus
 
   const none = chosen.length === 0;
   const one = chosen.length === 1 ? chosen[0] : null;
-  const openItems: MenuItem[] = bin ? [{ label: "R&estore", onClick: putBack, disabled: none, testID: "files-restore" }] : [
-    { label: "&Open", onClick: () => chosen.forEach((e) => open(e)), disabled: none, testID: "files-open" },
-    {
-      label: "Open &With", disabled: one === null || kindOf(one) === "folder",
-      submenu: one === null ? [] : [
-        { label: "&Notepad", onClick: () => open(one, "notes"), testID: "files-with-notepad" },
-        { label: "&Paint", onClick: () => open(one, "paint") },
-        { label: "&Image Viewer", onClick: () => open(one, "imageview") },
-        { label: "&Run in Bash", onClick: () => open(one, "run") },
-      ],
-    },
-  ];
+  const openItems: MenuItem[] = bin
+    ? [
+        {
+          label: "R&estore",
+          onClick: putBack,
+          disabled: none,
+          testID: "files-restore",
+        },
+      ]
+    : [
+        {
+          label: "&Open",
+          onClick: () => chosen.forEach((e) => open(e)),
+          disabled: none,
+          testID: "files-open",
+        },
+        {
+          label: "Open &With",
+          disabled: one === null || kindOf(one) === "folder",
+          submenu:
+            one === null
+              ? []
+              : [
+                  {
+                    label: "&Notepad",
+                    onClick: () => open(one, "notes"),
+                    testID: "files-with-notepad",
+                  },
+                  { label: "&Paint", onClick: () => open(one, "paint") },
+                  {
+                    label: "&Image Viewer",
+                    onClick: () => open(one, "imageview"),
+                  },
+                  { label: "&Run in Bash", onClick: () => open(one, "run") },
+                ],
+        },
+      ];
   const newItems: MenuItem[] = [
     { label: "&Folder", onClick: newFolder, testID: "files-new-folder" },
     { label: "&Text Document", onClick: newText, testID: "files-new-text" },
-    { label: "&Link...", onClick: () => setLinking(true), testID: "files-new-link" },
+    {
+      label: "&Link...",
+      onClick: () => setLinking(true),
+      testID: "files-new-link",
+    },
   ];
   // (What's in the Recycle Bin is put back with Restore, not cut, copied or pasted: its records would be left behind.)
   const editItems: MenuItem[] = [
-    { label: "Cu&t", shortcut: "Ctrl+X", onClick: () => take(true), disabled: none || bin, testID: "files-cut" },
-    { label: "&Copy", shortcut: "Ctrl+C", onClick: () => take(false), disabled: none || bin, testID: "files-copy" },
-    { label: "&Paste", shortcut: "Ctrl+V", onClick: () => void paste(), disabled: fileClipboard.current === null || bin, testID: "files-paste" },
+    {
+      label: "Cu&t",
+      shortcut: "Ctrl+X",
+      onClick: () => take(true),
+      disabled: none || bin,
+      testID: "files-cut",
+    },
+    {
+      label: "&Copy",
+      shortcut: "Ctrl+C",
+      onClick: () => take(false),
+      disabled: none || bin,
+      testID: "files-copy",
+    },
+    {
+      label: "&Paste",
+      shortcut: "Ctrl+V",
+      onClick: () => void paste(),
+      disabled: fileClipboard.current === null || bin,
+      testID: "files-paste",
+    },
   ];
   const itemItems: MenuItem[] = [
-    { label: "&Delete", shortcut: "Del", onClick: () => void remove(), disabled: none, testID: "files-delete" },
-    { label: "Rena&me", shortcut: "F2", onClick: () => one !== null && setRenaming(one.name), disabled: one === null || bin, testID: "files-rename" },
     {
-      label: "S&haring...", testID: "files-sharing",
-      disabled: bin || currentUser() === null || !(none || (one !== null && kindOf(one) === "folder")),
+      label: "&Delete",
+      shortcut: "Del",
+      onClick: () => void remove(),
+      disabled: none,
+      testID: "files-delete",
+    },
+    {
+      label: "Rena&me",
+      shortcut: "F2",
+      onClick: () => one !== null && setRenaming(one.name),
+      disabled: one === null || bin,
+      testID: "files-rename",
+    },
+    {
+      label: "S&haring...",
+      testID: "files-sharing",
+      disabled:
+        bin ||
+        currentUser() === null ||
+        !(none || (one !== null && kindOf(one) === "folder")),
       onClick: () => setSharing(one !== null ? join(path, one.name) : path),
     },
-    { label: "P&roperties", shortcut: "Alt+Enter", onClick: () => setProps(none ? [path] : chosen.map((e) => join(path, e.name))), testID: "files-properties" },
+    {
+      label: "P&roperties",
+      shortcut: "Alt+Enter",
+      onClick: () =>
+        setProps(none ? [path] : chosen.map((e) => join(path, e.name))),
+      testID: "files-properties",
+    },
   ];
   const line: MenuItem = { label: "", separator: true };
   const viewItems: MenuItem[] = [
-    { label: "Lar&ge Icons", checked: view === "icons", onClick: () => setViewKind("icons"), testID: "files-view-icons" },
-    { label: "&List", checked: view === "list", onClick: () => setViewKind("list"), testID: "files-view-list" },
-    { label: "&Details", checked: view === "details", onClick: () => setViewKind("details"), testID: "files-view-details" },
+    {
+      label: "Lar&ge Icons",
+      checked: view === "icons",
+      onClick: () => setViewKind("icons"),
+      testID: "files-view-icons",
+    },
+    {
+      label: "&List",
+      checked: view === "list",
+      onClick: () => setViewKind("list"),
+      testID: "files-view-list",
+    },
+    {
+      label: "&Details",
+      checked: view === "details",
+      onClick: () => setViewKind("details"),
+      testID: "files-view-details",
+    },
     line,
-    ...(["name", "type", "size", "date"] as const).map((by): MenuItem => ({ label: `Sort by &${by === "date" ? "Modified" : by[0].toUpperCase() + by.slice(1)}`, checked: sort.by === by, onClick: () => setSort({ by, down: sort.by === by && !sort.down }) })),
+    ...(["name", "type", "size", "date"] as const).map((by): MenuItem => ({
+      label: `Sort by &${by === "date" ? "Modified" : by[0].toUpperCase() + by.slice(1)}`,
+      checked: sort.by === by,
+      onClick: () => setSort({ by, down: sort.by === by && !sort.down }),
+    })),
     line,
-    { label: "&Hidden Files", checked: hidden, onClick: () => setHidden(!hidden), testID: "files-hidden" },
-    { label: "&Folder Tree", checked: showTree, onClick: () => setShowTree(!showTree) },
+    {
+      label: "&Hidden Files",
+      checked: hidden,
+      onClick: () => setHidden(!hidden),
+      testID: "files-hidden",
+    },
+    {
+      label: "&Folder Tree",
+      checked: showTree,
+      onClick: () => setShowTree(!showTree),
+    },
     line,
     { label: "&Refresh", shortcut: "F5", onClick: () => load(path) },
   ];
@@ -469,25 +708,72 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const home = homeFolder();
   const menus: Menu[] = [
     {
-      name: "&File", testID: "files-menu-file",
+      name: "&File",
+      testID: "files-menu-file",
       items: [
         ...openItems,
-        bin ? { label: "Empty Recycle &Bin", onClick: () => void emptyAll(), disabled: entries.length === 0, testID: "files-empty-bin" } : { label: "&New", submenu: newItems },
-        line, ...itemItems, line, { label: "&Close", onClick: () => wm.close(id) },
+        bin
+          ? {
+              label: "Empty Recycle &Bin",
+              onClick: () => void emptyAll(),
+              disabled: entries.length === 0,
+              testID: "files-empty-bin",
+            }
+          : { label: "&New", submenu: newItems },
+        line,
+        ...itemItems,
+        line,
+        { label: "&Close", onClick: () => wm.close(id) },
       ],
     },
-    { name: "&Edit", testID: "files-menu-edit", items: [...editItems, line, { label: "Select &All", shortcut: "Ctrl+A", onClick: () => selectAll() }] },
+    {
+      name: "&Edit",
+      testID: "files-menu-edit",
+      items: [
+        ...editItems,
+        line,
+        {
+          label: "Select &All",
+          shortcut: "Ctrl+A",
+          onClick: () => selectAll(),
+        },
+      ],
+    },
     { name: "&View", testID: "files-menu-view", items: viewItems },
     {
-      name: "&Go", testID: "files-menu-go",
+      name: "&Go",
+      testID: "files-menu-go",
       items: [
-        { label: "&Back", shortcut: "Alt+Left", onClick: back, disabled: history.current.back.length === 0 },
-        { label: "&Forward", shortcut: "Alt+Right", onClick: forward, disabled: history.current.forward.length === 0 },
-        { label: "&Up", shortcut: "Backspace", onClick: up, disabled: path === "/" },
+        {
+          label: "&Back",
+          shortcut: "Alt+Left",
+          onClick: back,
+          disabled: history.current.back.length === 0,
+        },
+        {
+          label: "&Forward",
+          shortcut: "Alt+Right",
+          onClick: forward,
+          disabled: history.current.forward.length === 0,
+        },
+        {
+          label: "&Up",
+          shortcut: "Backspace",
+          onClick: up,
+          disabled: path === "/",
+        },
         line,
         { label: "&Home", onClick: () => go(home) },
-        { label: "&Recycle Bin", onClick: () => binFiles() !== null && go(binFiles() as string), disabled: binFiles() === null, testID: "files-go-bin" },
-        ...mounts.map((m): MenuItem => ({ label: m.path, onClick: () => go(m.path) })),
+        {
+          label: "&Recycle Bin",
+          onClick: () => binFiles() !== null && go(binFiles() as string),
+          disabled: binFiles() === null,
+          testID: "files-go-bin",
+        },
+        ...mounts.map((m): MenuItem => ({
+          label: m.path,
+          onClick: () => go(m.path),
+        })),
       ],
     },
   ];
@@ -497,7 +783,10 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   // ---- Where things are in the pane
 
   const paneW = Math.max(40, width - (showTree ? treeW + 4 : 0));
-  const paneH = Math.max(40, height - MENU_H - 2 - TOOL_H - ADDRESS_H - STATUS_H);
+  const paneH = Math.max(
+    40,
+    height - MENU_H - 2 - TOOL_H - ADDRESS_H - STATUS_H,
+  );
   const inW = paneW - 4;
   const inH = paneH - 4;
   const n = shown.length;
@@ -508,22 +797,39 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   let room: number;
   let perLine: number;
   if (view === "icons") {
-    const bar = Math.ceil(n / Math.max(1, Math.floor(inW / ICON_W))) * ICON_H + 4 > inH;
+    const bar =
+      Math.ceil(n / Math.max(1, Math.floor(inW / ICON_W))) * ICON_H + 4 > inH;
     perLine = Math.max(1, Math.floor((inW - (bar ? 16 : 0)) / ICON_W));
-    place = (i) => ({ x: (i % perLine) * ICON_W, y: 4 + Math.floor(i / perLine) * ICON_H, w: ICON_W, h: ICON_H });
+    place = (i) => ({
+      x: (i % perLine) * ICON_W,
+      y: 4 + Math.floor(i / perLine) * ICON_H,
+      w: ICON_W,
+      h: ICON_H,
+    });
     length = Math.ceil(n / perLine) * ICON_H + 4;
     room = inH;
   } else if (view === "list") {
     across = true;
-    const bar = Math.ceil(n / Math.max(1, Math.floor(inH / ROW))) * LIST_W > inW;
+    const bar =
+      Math.ceil(n / Math.max(1, Math.floor(inH / ROW))) * LIST_W > inW;
     perLine = Math.max(1, Math.floor((inH - (bar ? 16 : 0)) / ROW));
-    place = (i) => ({ x: Math.floor(i / perLine) * LIST_W, y: (i % perLine) * ROW, w: LIST_W, h: ROW });
+    place = (i) => ({
+      x: Math.floor(i / perLine) * LIST_W,
+      y: (i % perLine) * ROW,
+      w: LIST_W,
+      h: ROW,
+    });
     length = Math.ceil(n / perLine) * LIST_W;
     room = inW;
   } else {
     perLine = 1;
     room = inH - 18;
-    place = (i) => ({ x: 0, y: i * ROW, w: columns.reduce((a, c) => a + c.width, 0), h: ROW });
+    place = (i) => ({
+      x: 0,
+      y: i * ROW,
+      w: columns.reduce((a, c) => a + c.width, 0),
+      h: ROW,
+    });
     length = n * ROW;
   }
   const most = Math.max(0, length - room);
@@ -536,7 +842,8 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     const py = y - 2 - top + (across ? 0 : at);
     for (let i = 0; i < n; i++) {
       const p = place(i);
-      if (px >= p.x && py >= p.y && px < p.x + p.w && py < p.y + p.h) return shown[i];
+      if (px >= p.x && py >= p.y && px < p.x + p.w && py < p.y + p.h)
+        return shown[i];
     }
     return null;
   };
@@ -549,11 +856,18 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 
   // ---- The pointer and the keyboard
 
-  const select = (name: string, e: { ctrlKey: boolean; shiftKey: boolean }): void => {
+  const select = (
+    name: string,
+    e: { ctrlKey: boolean; shiftKey: boolean },
+  ): void => {
     if (e.shiftKey && anchor.current !== null) {
       const a = shown.findIndex((x) => x.name === anchor.current);
       const b = shown.findIndex((x) => x.name === name);
-      setSel(new Set(shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.name)));
+      setSel(
+        new Set(
+          shown.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.name),
+        ),
+      );
     } else if (e.ctrlKey) {
       const next = new Set(sel);
       if (!next.delete(name)) next.add(name);
@@ -572,10 +886,14 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     setRenaming(null);
     const hit = entryAt(e.localX, e.localY);
     if (e.button === 2) {
-      if (hit !== null && !sel.has(hit.name)) select(hit.name, { ctrlKey: false, shiftKey: false });
+      if (hit !== null && !sel.has(hit.name))
+        select(hit.name, { ctrlKey: false, shiftKey: false });
       if (hit === null) setSel(new Set());
       contextItems.current = hit === null ? "pane" : "item";
-      setContext({ x: e.localX + (showTree ? treeW + 4 : 0), y: e.localY + MENU_H + 2 + TOOL_H + ADDRESS_H });
+      setContext({
+        x: e.localX + (showTree ? treeW + 4 : 0),
+        y: e.localY + MENU_H + 2 + TOOL_H + ADDRESS_H,
+      });
       return;
     }
     if (e.button !== 0) return;
@@ -588,15 +906,36 @@ export function FileManager({ id, arg, width, height }: AppProps) {
   const contextMenu: MenuItem[] =
     contextItems.current === "pane"
       ? bin
-        ? [{ label: "&View", submenu: viewItems.slice(0, 3) }, line, { label: "Empty Recycle &Bin", onClick: () => void emptyAll(), disabled: entries.length === 0 }, line, itemItems[3]]
-        : [{ label: "&View", submenu: viewItems.slice(0, 3) }, { label: "&New", submenu: newItems }, line, editItems[2], line, itemItems[2], itemItems[3]]
+        ? [
+            { label: "&View", submenu: viewItems.slice(0, 3) },
+            line,
+            {
+              label: "Empty Recycle &Bin",
+              onClick: () => void emptyAll(),
+              disabled: entries.length === 0,
+            },
+            line,
+            itemItems[3],
+          ]
+        : [
+            { label: "&View", submenu: viewItems.slice(0, 3) },
+            { label: "&New", submenu: newItems },
+            line,
+            editItems[2],
+            line,
+            itemItems[2],
+            itemItems[3],
+          ]
       : [...openItems, line, ...editItems.slice(0, 2), line, ...itemItems];
   const typed = useRef({ text: "", at: 0 });
   const onKeyUp = (e: KeyEvent): void => {
     modifiers.current = { ctrlKey: e.ctrlKey, shiftKey: e.shiftKey };
   };
   const onKeyDown = (e: KeyEvent): void => {
-    modifiers.current = { ctrlKey: e.ctrlKey || e.key === "Control", shiftKey: e.shiftKey || e.key === "Shift" };
+    modifiers.current = {
+      ctrlKey: e.ctrlKey || e.key === "Control",
+      shiftKey: e.shiftKey || e.key === "Shift",
+    };
     if (renaming !== null || address.focus === "path") return;
     const i = shown.findIndex((x) => x.name === cursor);
     const move = (to: number): void => {
@@ -605,8 +944,19 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       select(shown[k].name, { ctrlKey: false, shiftKey: e.shiftKey });
       reveal(k);
     };
-    const step = view === "icons" ? { left: -1, right: 1, up: -perLine, down: perLine } : view === "list" ? { left: -perLine, right: perLine, up: -1, down: 1 } : { left: 0, right: 0, up: -1, down: 1 };
-    const page = Math.max(1, Math.floor(room / (view === "icons" ? ICON_H : view === "list" ? LIST_W : ROW))) * (view === "details" ? 1 : perLine);
+    const step =
+      view === "icons"
+        ? { left: -1, right: 1, up: -perLine, down: perLine }
+        : view === "list"
+          ? { left: -perLine, right: perLine, up: -1, down: 1 }
+          : { left: 0, right: 0, up: -1, down: 1 };
+    const page =
+      Math.max(
+        1,
+        Math.floor(
+          room / (view === "icons" ? ICON_H : view === "list" ? LIST_W : ROW),
+        ),
+      ) * (view === "details" ? 1 : perLine);
     const k = e.key;
     if (e.altKey && k === "ArrowLeft") back();
     else if (e.altKey && k === "ArrowRight") forward();
@@ -635,9 +985,14 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     else if (k === "Escape") setSel(new Set());
     else if (k.length === 1) {
       const t = typed.current;
-      t.text = performance.now() - t.at < 900 ? t.text + k.toLowerCase() : k.toLowerCase();
+      t.text =
+        performance.now() - t.at < 900
+          ? t.text + k.toLowerCase()
+          : k.toLowerCase();
       t.at = performance.now();
-      const found = shown.findIndex((x) => x.name.toLowerCase().startsWith(t.text));
+      const found = shown.findIndex((x) =>
+        x.name.toLowerCase().startsWith(t.text),
+      );
       if (found >= 0) {
         select(shown[found].name, { ctrlKey: false, shiftKey: false });
         reveal(found);
@@ -648,7 +1003,11 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 
   // ---- What's drawn
 
-  const dim = (e: Entry): boolean => e.name.startsWith(".") || (fileClipboard.current !== null && fileClipboard.current.cut && fileClipboard.current.paths.includes(join(path, e.name)));
+  const dim = (e: Entry): boolean =>
+    e.name.startsWith(".") ||
+    (fileClipboard.current !== null &&
+      fileClipboard.current.cut &&
+      fileClipboard.current.paths.includes(join(path, e.name)));
   const item = (e: Entry, i: number): ReactNode => {
     const p = place(i);
     const [x, y] = across ? [p.x - at, p.y] : [p.x, p.y - at];
@@ -657,9 +1016,21 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     const color = on ? WHITE : dim(e) ? SHADOW : BLACK;
     const label = (w: number, lines: number): ReactNode =>
       renaming === e.name ? (
-        <Rename name={e.name} width={w} onDone={(to) => rename(e.name, to)} onCancel={() => setRenaming(null)} />
+        <Rename
+          name={e.name}
+          width={w}
+          onDone={(to) => rename(e.name, to)}
+          onCancel={() => setRenaming(null)}
+        />
       ) : (
-        <View style={{ backgroundColor: on ? NAVY : undefined, paddingX: 2, maxWidth: w, flexShrink: 1 }}>
+        <View
+          style={{
+            backgroundColor: on ? NAVY : undefined,
+            paddingX: 2,
+            maxWidth: w,
+            flexShrink: 1,
+          }}
+        >
           <Text numberOfLines={lines} style={{ fontSize: FONT, color }}>
             {e.name}
           </Text>
@@ -668,34 +1039,98 @@ export function FileManager({ id, arg, width, height }: AppProps) {
     const tid = `files-item-${e.name}`;
     if (view === "icons")
       return (
-        <View key={e.name} testID={tid} style={{ position: "absolute", left: x, top: y, width: p.w, height: p.h, alignItems: "center", gap: 3, paddingTop: 2 }}>
+        <View
+          key={e.name}
+          testID={tid}
+          style={{
+            position: "absolute",
+            left: x,
+            top: y,
+            width: p.w,
+            height: p.h,
+            alignItems: "center",
+            gap: 3,
+            paddingTop: 2,
+          }}
+        >
           <AppIcon icon={art(e)} size={32} />
           {label(p.w - 4, 2)}
         </View>
       );
     if (view === "list")
       return (
-        <View key={e.name} testID={tid} style={{ position: "absolute", left: x, top: y, width: p.w, height: p.h, flexDirection: "row", alignItems: "center", gap: 3, paddingLeft: 3 }}>
+        <View
+          key={e.name}
+          testID={tid}
+          style={{
+            position: "absolute",
+            left: x,
+            top: y,
+            width: p.w,
+            height: p.h,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 3,
+            paddingLeft: 3,
+          }}
+        >
           <AppIcon icon={art(e)} size={16} />
           {label(p.w - 26, 1)}
         </View>
       );
     const cell = (c: Sort): string =>
-      c === "size" ? (kindOf(e) === "folder" ? "" : sizeText(e.stat.size)) :
-      c === "type" ? (mounts.some((m) => m.path === join(path, e.name)) ? "Filesystem" : describeKind(e)) :
-      c === "from" ? dirname(fromOf(e) || "/") :
-      c === "date" ? (whenOf(e) === 0 ? "" : fileTime(whenOf(e))) : "";
+      c === "size"
+        ? kindOf(e) === "folder"
+          ? ""
+          : sizeText(e.stat.size)
+        : c === "type"
+          ? mounts.some((m) => m.path === join(path, e.name))
+            ? "Filesystem"
+            : describeKind(e)
+          : c === "from"
+            ? dirname(fromOf(e) || "/")
+            : c === "date"
+              ? whenOf(e) === 0
+                ? ""
+                : fileTime(whenOf(e))
+              : "";
     return (
-      <View key={e.name} testID={tid} style={{ position: "absolute", left: x, top: y, width: p.w, height: p.h, flexDirection: "row", alignItems: "center" }}>
+      <View
+        key={e.name}
+        testID={tid}
+        style={{
+          position: "absolute",
+          left: x,
+          top: y,
+          width: p.w,
+          height: p.h,
+          flexDirection: "row",
+          alignItems: "center",
+        }}
+      >
         {columns.map((c, k) => (
-          <View key={c.sort} style={{ width: c.width, flexDirection: "row", alignItems: "center", gap: 3, paddingX: 3, justifyContent: c.sort === "size" ? "end" : "start", flexShrink: 0 }}>
+          <View
+            key={c.sort}
+            style={{
+              width: c.width,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 3,
+              paddingX: 3,
+              justifyContent: c.sort === "size" ? "end" : "start",
+              flexShrink: 0,
+            }}
+          >
             {k === 0 ? (
               <>
                 <AppIcon icon={art(e)} size={16} />
                 {label(c.width - 26, 1)}
               </>
             ) : (
-              <Text numberOfLines={1} style={{ fontSize: FONT, color: BLACK, flexShrink: 1 }}>
+              <Text
+                numberOfLines={1}
+                style={{ fontSize: FONT, color: BLACK, flexShrink: 1 }}
+              >
                 {cell(c.sort)}
               </Text>
             )}
@@ -704,89 +1139,308 @@ export function FileManager({ id, arg, width, height }: AppProps) {
       </View>
     );
   };
-  const tool = (label: string, tid: string, onClick: () => void, disabled = false): ReactNode => <PushButton label={label} width={54} onClick={onClick} disabled={disabled} testID={tid} />;
-  const bytes = chosen.filter((e) => kindOf(e) !== "folder").reduce((a, e) => a + e.stat.size, 0);
+  const tool = (
+    label: string,
+    tid: string,
+    onClick: () => void,
+    disabled = false,
+  ): ReactNode => (
+    <PushButton
+      label={label}
+      width={54}
+      onClick={onClick}
+      disabled={disabled}
+      testID={tid}
+    />
+  );
+  const bytes = chosen
+    .filter((e) => kindOf(e) !== "folder")
+    .reduce((a, e) => a + e.stat.size, 0);
   return (
-    <View testID={`files-${id}`} style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT }} onKeyDown={onKeyDown} onKeyUp={onKeyUp} autoFocus={renaming === null && message === null && props === null && !linking && address.focus !== "path"} onMouseDown={() => address.setFocus("none")}>
-      <MenuBar menus={menus} open={menu} setOpen={setMenu} onPlace={(name, x) => setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))} />
+    <View
+      testID={`files-${id}`}
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+      }}
+      onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
+      autoFocus={
+        renaming === null &&
+        message === null &&
+        props === null &&
+        !linking &&
+        address.focus !== "path"
+      }
+      onMouseDown={() => address.setFocus("none")}
+    >
+      <MenuBar
+        menus={menus}
+        open={menu}
+        setOpen={setMenu}
+        onPlace={(name, x) =>
+          setMenuX((m) => (m[name] === x ? m : { ...m, [name]: x }))
+        }
+      />
       <Etched />
-      <View style={{ height: TOOL_H, flexDirection: "row", alignItems: "center", gap: 3, paddingX: 4, flexShrink: 0 }}>
+      <View
+        style={{
+          height: TOOL_H,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 3,
+          paddingX: 4,
+          flexShrink: 0,
+        }}
+      >
         {tool("Back", "files-back", back, history.current.back.length === 0)}
-        {tool("Forward", "files-forward", forward, history.current.forward.length === 0)}
+        {tool(
+          "Forward",
+          "files-forward",
+          forward,
+          history.current.forward.length === 0,
+        )}
         {tool("Up", "files-up", up, path === "/")}
         <View style={{ width: 6 }} />
         {tool("Cut", "files-tool-cut", () => take(true), none)}
         {tool("Copy", "files-tool-copy", () => take(false), none)}
-        {tool("Paste", "files-tool-paste", () => void paste(), fileClipboard.current === null)}
+        {tool(
+          "Paste",
+          "files-tool-paste",
+          () => void paste(),
+          fileClipboard.current === null,
+        )}
         {tool("Delete", "files-tool-delete", () => void remove(), none)}
         <View style={{ width: 6 }} />
-        {tool("Views", "files-tool-views", () => setViewKind(view === "icons" ? "list" : view === "list" ? "details" : "icons"))}
+        {tool("Views", "files-tool-views", () =>
+          setViewKind(
+            view === "icons" ? "list" : view === "list" ? "details" : "icons",
+          ),
+        )}
       </View>
-      <Address form={address} path={path} width={width} go={go} failed={failed} />
+      <Address
+        form={address}
+        path={path}
+        width={width}
+        go={go}
+        failed={failed}
+      />
       <View style={{ flexDirection: "row", height: paneH, flexShrink: 0 }}>
         {showTree ? (
           <>
-            <Tree width={treeW} height={paneH} path={path} home={home} mounts={mounts} hidden={hidden} go={go} />
-            <Splitter onMove={(dx) => setTreeW((w) => Math.max(80, Math.min(width - 160, w + dx)))} />
+            <Tree
+              width={treeW}
+              height={paneH}
+              path={path}
+              home={home}
+              mounts={mounts}
+              hidden={hidden}
+              go={go}
+            />
+            <Splitter
+              onMove={(dx) =>
+                setTreeW((w) => Math.max(80, Math.min(width - 160, w + dx)))
+              }
+            />
           </>
         ) : null}
         <View
           testID="files-pane"
-          style={{ width: paneW, height: paneH, backgroundColor: WHITE, bevel: "sunken" }}
+          style={{
+            width: paneW,
+            height: paneH,
+            backgroundColor: WHITE,
+            bevel: "sunken",
+          }}
           onMouseDown={press}
           onDoubleClick={(e) => {
             const hit = entryAt(e.localX, e.localY);
             // (What's in the Recycle Bin isn't opened: it's described.)
-            if (hit !== null) bin ? setProps([join(path, hit.name)]) : open(hit);
+            if (hit !== null)
+              bin ? setProps([join(path, hit.name)]) : open(hit);
           }}
-          onWheel={(e) => setScroll(Math.max(0, Math.min(most, at + (e.deltaY > 0 ? 3 : -3) * (view === "icons" ? ICON_H / 2 : view === "list" ? LIST_W / 3 : ROW))))}
+          onWheel={(e) =>
+            setScroll(
+              Math.max(
+                0,
+                Math.min(
+                  most,
+                  at +
+                    (e.deltaY > 0 ? 3 : -3) *
+                      (view === "icons"
+                        ? ICON_H / 2
+                        : view === "list"
+                          ? LIST_W / 3
+                          : ROW),
+                ),
+              ),
+            )
+          }
         >
-          <View style={{ position: "absolute", left: 0, top, width: inW - (bar && !across ? 16 : 0), height: inH - top - (bar && across ? 16 : 0) }}>{shown.map(item)}</View>
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              top,
+              width: inW - (bar && !across ? 16 : 0),
+              height: inH - top - (bar && across ? 16 : 0),
+            }}
+          >
+            {shown.map(item)}
+          </View>
           {view === "details" ? (
-            <View style={{ position: "absolute", left: 0, top: 0, height: 18, right: 0, backgroundColor: FACE }}>
+            <View
+              style={{
+                position: "absolute",
+                left: 0,
+                top: 0,
+                height: 18,
+                right: 0,
+                backgroundColor: FACE,
+              }}
+            >
               {columns.map((c, i) => (
                 <View
                   key={c.sort}
                   testID={`files-sort-${c.sort}`}
-                  style={{ position: "absolute", left: columns.slice(0, i).reduce((a, x) => a + x.width, 0), top: 0, width: c.width, height: 18, bevel: "raised", paddingX: 5, justifyContent: "center" }}
+                  style={{
+                    position: "absolute",
+                    left: columns.slice(0, i).reduce((a, x) => a + x.width, 0),
+                    top: 0,
+                    width: c.width,
+                    height: 18,
+                    bevel: "raised",
+                    paddingX: 5,
+                    justifyContent: "center",
+                  }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
-                    setSort({ by: c.sort, down: sort.by === c.sort && !sort.down });
+                    setSort({
+                      by: c.sort,
+                      down: sort.by === c.sort && !sort.down,
+                    });
                   }}
                 >
-                  <Text style={{ fontSize: FONT }}>{`${c.title}${sort.by === c.sort ? (sort.down ? " ▾" : " ▴") : ""}`}</Text>
+                  <Text
+                    style={{ fontSize: FONT }}
+                  >{`${c.title}${sort.by === c.sort ? (sort.down ? " ▾" : " ▴") : ""}`}</Text>
                 </View>
               ))}
             </View>
           ) : null}
           {bar && !across ? (
             <View style={{ position: "absolute", right: 0, top }}>
-              <ScrollBar vertical length={room} view={room} content={length} pos={at} onScroll={setScroll} line={view === "icons" ? ICON_H : ROW} testID="files-vscroll" />
+              <ScrollBar
+                vertical
+                length={room}
+                view={room}
+                content={length}
+                pos={at}
+                onScroll={setScroll}
+                line={view === "icons" ? ICON_H : ROW}
+                testID="files-vscroll"
+              />
             </View>
           ) : null}
           {bar && across ? (
             <View style={{ position: "absolute", left: 0, bottom: 0 }}>
-              <ScrollBar vertical={false} length={room} view={room} content={length} pos={at} onScroll={setScroll} line={LIST_W} testID="files-hscroll" />
+              <ScrollBar
+                vertical={false}
+                length={room}
+                view={room}
+                content={length}
+                pos={at}
+                onScroll={setScroll}
+                line={LIST_W}
+                testID="files-hscroll"
+              />
             </View>
           ) : null}
           {trouble !== null ? (
-            <View style={{ position: "absolute", left: 14, top: 14, right: 14 }}>
-              <Text testID="files-trouble" style={{ fontSize: FONT, color: 0x800000 }}>
+            <View
+              style={{ position: "absolute", left: 14, top: 14, right: 14 }}
+            >
+              <Text
+                testID="files-trouble"
+                style={{ fontSize: FONT, color: 0x800000 }}
+              >
                 {trouble}
               </Text>
             </View>
           ) : null}
         </View>
       </View>
-      <View style={{ height: STATUS_H, flexDirection: "row", alignItems: "center", gap: 2, paddingX: 2, flexShrink: 0 }}>
-        <Pane grow testID="files-status" text={none ? `${n} item${n === 1 ? "" : "s"}${entries.length > n ? ` (and ${entries.length - n} hidden)` : ""}` : `${chosen.length} selected${bytes > 0 ? `, ${sizeText(bytes)}` : ""}`} />
+      <View
+        style={{
+          height: STATUS_H,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 2,
+          paddingX: 2,
+          flexShrink: 0,
+        }}
+      >
+        <Pane
+          grow
+          testID="files-status"
+          text={
+            none
+              ? `${n} item${n === 1 ? "" : "s"}${entries.length > n ? ` (and ${entries.length - n} hidden)` : ""}`
+              : `${chosen.length} selected${bytes > 0 ? `, ${sizeText(bytes)}` : ""}`
+          }
+        />
         <Pane text={free} width={120} />
-        <Pane text={one === null ? "" : `${typeLetter(one.stat.mode)}${modeText(one.stat.mode)} ${users.find((u) => u.uid === one.stat.uid)?.name ?? one.stat.uid}`} width={140} />
+        <Pane
+          text={
+            one === null
+              ? ""
+              : `${typeLetter(one.stat.mode)}${modeText(one.stat.mode)} ${users.find((u) => u.uid === one.stat.uid)?.name ?? one.stat.uid}`
+          }
+          width={140}
+        />
       </View>
-      {openMenu !== undefined ? <MenuPopup menu={openMenu} x={menuX[openMenu.name] ?? 0} y={MENU_H} onClose={() => setMenu(null)} onHelp={() => {}} /> : null}
-      {context !== null ? <MenuPopup menu={{ name: "context", items: contextMenu, testID: "files-context" }} x={context.x} y={context.y} onClose={() => setContext(null)} onHelp={() => {}} /> : null}
-      {props !== null ? <Properties paths={props} mounts={mounts} groups={groups} users={users} failed={failed} onClose={() => (setProps(null), load(path))} /> : null}
-      {sharing !== null ? <SharingDialog path={sharing} onClose={() => setSharing(null)} failed={(why) => say(why)} /> : null}
+      {openMenu !== undefined ? (
+        <MenuPopup
+          menu={openMenu}
+          x={menuX[openMenu.name] ?? 0}
+          y={MENU_H}
+          onClose={() => setMenu(null)}
+          onHelp={() => {}}
+        />
+      ) : null}
+      {context !== null ? (
+        <MenuPopup
+          menu={{
+            name: "context",
+            items: contextMenu,
+            testID: "files-context",
+          }}
+          x={context.x}
+          y={context.y}
+          onClose={() => setContext(null)}
+          onHelp={() => {}}
+        />
+      ) : null}
+      {props !== null ? (
+        <Properties
+          paths={props}
+          mounts={mounts}
+          groups={groups}
+          users={users}
+          failed={failed}
+          onClose={() => (setProps(null), load(path))}
+        />
+      ) : null}
+      {sharing !== null ? (
+        <SharingDialog
+          path={sharing}
+          onClose={() => setSharing(null)}
+          failed={(why) => say(why)}
+        />
+      ) : null}
       {linking ? (
         <NewLink
           onClose={() => setLinking(false)}
@@ -815,12 +1469,31 @@ export function FileManager({ id, arg, width, height }: AppProps) {
 }
 
 /** "Copy of" what's copied beside itself. */
-const copyName = (name: string): string => (name.startsWith("Copy of ") ? name : `Copy of ${name}`);
+const copyName = (name: string): string =>
+  name.startsWith("Copy of ") ? name : `Copy of ${name}`;
 
 /** A sunken piece of the status bar. */
-function Pane({ text, width, grow, testID }: { text: string; width?: number; grow?: boolean; testID?: string }) {
+function Pane({
+  text,
+  width,
+  grow,
+  testID,
+}: {
+  text: string;
+  width?: number;
+  grow?: boolean;
+  testID?: string;
+}) {
   return (
-    <View style={{ height: 18, ...(grow ? { flexGrow: 1, flexShrink: 1 } : { width, flexShrink: 0 }), bevel: "status", paddingX: 5, justifyContent: "center" }}>
+    <View
+      style={{
+        height: 18,
+        ...(grow ? { flexGrow: 1, flexShrink: 1 } : { width, flexShrink: 0 }),
+        bevel: "status",
+        paddingX: 5,
+        justifyContent: "center",
+      }}
+    >
       <Text testID={testID} numberOfLines={1} style={{ fontSize: FONT }}>
         {text}
       </Text>
@@ -848,18 +1521,52 @@ function Splitter({ onMove }: { onMove: (dx: number) => void }) {
 }
 
 /** An item's name, being typed. */
-function Rename({ name, width, onDone, onCancel }: { name: string; width: number; onDone: (to: string) => void; onCancel: () => void }) {
+function Rename({
+  name,
+  width,
+  onDone,
+  onCancel,
+}: {
+  name: string;
+  width: number;
+  onDone: (to: string) => void;
+  onCancel: () => void;
+}) {
   const form = useForm(["name"]);
   const [text, setText] = useState(name);
   return (
-    <FormView form={form} onEnter={() => onDone(text)} onEscape={onCancel} style={{ flexGrow: 0 }}>
-      <TextInput form={form} name="name" value={text} onChange={setText} width={width} testID="files-rename-field" />
+    <FormView
+      form={form}
+      onEnter={() => onDone(text)}
+      onEscape={onCancel}
+      style={{ flexGrow: 0 }}
+    >
+      <TextInput
+        form={form}
+        name="name"
+        value={text}
+        onChange={setText}
+        width={width}
+        testID="files-rename-field"
+      />
     </FormView>
   );
 }
 
 /** The folder's path, to be read and typed. */
-function Address({ form, path, width, go, failed }: { form: Form; path: string; width: number; go: (p: string) => void; failed: (e: unknown) => void }) {
+function Address({
+  form,
+  path,
+  width,
+  go,
+  failed,
+}: {
+  form: Form;
+  path: string;
+  width: number;
+  go: (p: string) => void;
+  failed: (e: unknown) => void;
+}) {
   const [text, setText] = useState(path);
   useEffect(() => {
     setText(path);
@@ -867,7 +1574,12 @@ function Address({ form, path, width, go, failed }: { form: Form; path: string; 
   }, [path]);
   const enter = (): void => {
     const files = sessionFiles();
-    const p = join(path, text === "~" || text.startsWith("~/") ? homeFolder() + text.slice(1) : text);
+    const p = join(
+      path,
+      text === "~" || text.startsWith("~/")
+        ? homeFolder() + text.slice(1)
+        : text,
+    );
     files
       .stat(p)
       .then((s) => ((s.mode & 0o170000) === 0o040000 ? go(p) : go(dirname(p))))
@@ -886,7 +1598,14 @@ function Address({ form, path, width, go, failed }: { form: Form; path: string; 
         style={{ flexDirection: "row", alignItems: "center", gap: 6 }}
       >
         <Text style={{ fontSize: FONT }}>Address</Text>
-        <TextInput form={form} name="path" value={text} onChange={setText} width={Math.max(60, width - 58)} testID="files-address" />
+        <TextInput
+          form={form}
+          name="path"
+          value={text}
+          onChange={setText}
+          width={Math.max(60, width - 58)}
+          testID="files-address"
+        />
       </FormView>
     </View>
   );
@@ -894,9 +1613,32 @@ function Address({ form, path, width, go, failed }: { form: Form; path: string; 
 
 // ------------------------------------------------------------ the tree
 
-type Branch = { path: string; name: string; depth: number; open: boolean; leaf: boolean; icon: Art };
+type Branch = {
+  path: string;
+  name: string;
+  depth: number;
+  open: boolean;
+  leaf: boolean;
+  icon: Art;
+};
 
-function Tree({ width, height, path, home, mounts, hidden, go }: { width: number; height: number; path: string; home: string; mounts: MountInfo[]; hidden: boolean; go: (p: string) => void }) {
+function Tree({
+  width,
+  height,
+  path,
+  home,
+  mounts,
+  hidden,
+  go,
+}: {
+  width: number;
+  height: number;
+  path: string;
+  home: string;
+  mounts: MountInfo[];
+  hidden: boolean;
+  go: (p: string) => void;
+}) {
   /** Folders in those that are open. */
   const [inside, setInside] = useState<Record<string, string[]>>({});
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set(["/"]));
@@ -905,7 +1647,15 @@ function Tree({ width, height, path, home, mounts, hidden, go }: { width: number
   const load = (p: string): void => {
     sessionFiles()
       .list(p)
-      .then((all) => setInside((i) => ({ ...i, [p]: all.filter((e) => kindOf(e) === "folder" && !isLinkEntry(e)).sort(byName).map((e) => e.name) })))
+      .then((all) =>
+        setInside((i) => ({
+          ...i,
+          [p]: all
+            .filter((e) => kindOf(e) === "folder" && !isLinkEntry(e))
+            .sort(byName)
+            .map((e) => e.name),
+        })),
+      )
       .catch(() => setInside((i) => ({ ...i, [p]: [] })));
   };
   const expand = (p: string): void => {
@@ -930,7 +1680,7 @@ function Tree({ width, height, path, home, mounts, hidden, go }: { width: number
   // What leads to the folder that's shown is open.
   useEffect(() => {
     const next = new Set(open);
-    for (let p = path; p !== "/"; ) {
+    for (let p = path; p !== "/";) {
       p = dirname(p);
       next.add(p);
     }
@@ -951,14 +1701,35 @@ function Tree({ width, height, path, home, mounts, hidden, go }: { width: number
   };
 
   const rows: Branch[] = [];
-  const icon = (p: string): Art => (p === home ? HOME : mounts.some((m) => m.path === p) ? DISK : p === path ? FOLDER_OPEN : FOLDER);
+  const icon = (p: string): Art =>
+    p === home
+      ? HOME
+      : mounts.some((m) => m.path === p)
+        ? DISK
+        : p === path
+          ? FOLDER_OPEN
+          : FOLDER;
   const add = (p: string, name: string, depth: number): void => {
     const is = open.has(p);
     const kids = inside[p]?.filter((k) => hidden || !k.startsWith("."));
-    rows.push({ path: p, name, depth, open: is, leaf: is && kids !== undefined && kids.length === 0, icon: icon(p) });
+    rows.push({
+      path: p,
+      name,
+      depth,
+      open: is,
+      leaf: is && kids !== undefined && kids.length === 0,
+      icon: icon(p),
+    });
     if (is) for (const k of kids ?? []) add(join(p, k), k, depth + 1);
   };
-  rows.push({ path: home, name: "Home", depth: 0, open: false, leaf: true, icon: HOME });
+  rows.push({
+    path: home,
+    name: "Home",
+    depth: 0,
+    open: false,
+    leaf: true,
+    icon: HOME,
+  });
   add("/", "/", 0);
   const fit = Math.max(1, Math.floor((height - 4) / ROW));
   const most = Math.max(0, rows.length - fit);
@@ -972,15 +1743,42 @@ function Tree({ width, height, path, home, mounts, hidden, go }: { width: number
   }, [here, path]);
   const bar = most > 0;
   return (
-    <View style={{ width, height, backgroundColor: WHITE, bevel: "sunken", flexShrink: 0 }} testID="files-tree" onWheel={(e) => setTop(Math.max(0, Math.min(most, first + (e.deltaY > 0 ? 3 : -3))))}>
-      <View style={{ position: "absolute", left: 0, top: 0, width: width - 4 - (bar ? 16 : 0), bottom: 0 }}>
+    <View
+      style={{
+        width,
+        height,
+        backgroundColor: WHITE,
+        bevel: "sunken",
+        flexShrink: 0,
+      }}
+      testID="files-tree"
+      onWheel={(e) =>
+        setTop(Math.max(0, Math.min(most, first + (e.deltaY > 0 ? 3 : -3))))
+      }
+    >
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: width - 4 - (bar ? 16 : 0),
+          bottom: 0,
+        }}
+      >
         {rows.slice(first, first + fit).map((r, i) => {
           const on = first + i === here || (here < 0 && r.path === path);
           return (
             <View
               key={`${r.path} ${first + i === 0}`}
               testID={`files-tree-${r.path}`}
-              style={{ height: ROW, flexDirection: "row", alignItems: "center", gap: 3, paddingLeft: 3 + r.depth * 14, flexShrink: 0 }}
+              style={{
+                height: ROW,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 3,
+                paddingLeft: 3 + r.depth * 14,
+                flexShrink: 0,
+              }}
               onMouseDown={(e) => {
                 if (e.button === 0) go(r.path);
               }}
@@ -990,19 +1788,55 @@ function Tree({ width, height, path, home, mounts, hidden, go }: { width: number
                 <View style={{ width: 9, flexShrink: 0 }} />
               ) : (
                 <View
-                  style={{ width: 9, height: 9, borderWidth: 1, borderColor: SHADOW, backgroundColor: WHITE, flexShrink: 0 }}
+                  style={{
+                    width: 9,
+                    height: 9,
+                    borderWidth: 1,
+                    borderColor: SHADOW,
+                    backgroundColor: WHITE,
+                    flexShrink: 0,
+                  }}
                   onMouseDown={(e) => {
                     e.stopPropagation();
                     toggle(r.path);
                   }}
                 >
-                  <View style={{ position: "absolute", left: 1, top: 3, width: 5, height: 1, backgroundColor: BLACK }} />
-                  {r.open ? null : <View style={{ position: "absolute", left: 3, top: 1, width: 1, height: 5, backgroundColor: BLACK }} />}
+                  <View
+                    style={{
+                      position: "absolute",
+                      left: 1,
+                      top: 3,
+                      width: 5,
+                      height: 1,
+                      backgroundColor: BLACK,
+                    }}
+                  />
+                  {r.open ? null : (
+                    <View
+                      style={{
+                        position: "absolute",
+                        left: 3,
+                        top: 1,
+                        width: 1,
+                        height: 5,
+                        backgroundColor: BLACK,
+                      }}
+                    />
+                  )}
                 </View>
               )}
               <AppIcon icon={r.icon} size={16} />
-              <View style={{ backgroundColor: on ? NAVY : undefined, paddingX: 2, flexShrink: 1 }}>
-                <Text numberOfLines={1} style={{ fontSize: FONT, color: on ? WHITE : BLACK }}>
+              <View
+                style={{
+                  backgroundColor: on ? NAVY : undefined,
+                  paddingX: 2,
+                  flexShrink: 1,
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{ fontSize: FONT, color: on ? WHITE : BLACK }}
+                >
                   {r.name}
                 </Text>
               </View>
@@ -1012,7 +1846,15 @@ function Tree({ width, height, path, home, mounts, hidden, go }: { width: number
       </View>
       {bar ? (
         <View style={{ position: "absolute", right: 0, top: 0 }}>
-          <ScrollBar vertical length={height - 4} view={fit} content={rows.length} pos={first} onScroll={setTop} line={1} />
+          <ScrollBar
+            vertical
+            length={height - 4}
+            view={fit}
+            content={rows.length}
+            pos={first}
+            onScroll={setTop}
+            line={1}
+          />
         </View>
       ) : null}
     </View>
@@ -1021,27 +1863,81 @@ function Tree({ width, height, path, home, mounts, hidden, go }: { width: number
 
 // ------------------------------------------------------------ dialogs
 
-function Working({ title, text, done, total, job }: { title: string; text: string; done: number; total: number; job: Job }) {
+function Working({
+  title,
+  text,
+  done,
+  total,
+  job,
+}: {
+  title: string;
+  text: string;
+  done: number;
+  total: number;
+  job: Job;
+}) {
   const form = useForm(["cancel"]);
   const part = total > 0 ? Math.min(1, done / total) : 0;
   return (
-    <OwnedWindow title={title} width={340} height={104} onClose={() => (job.cancelled = true)} testID="files-working">
-      <FormView form={form} onEscape={() => (job.cancelled = true)} style={{ padding: 12, gap: 10, backgroundColor: FACE, fontFamily: "pixel", color: BLACK }}>
+    <OwnedWindow
+      title={title}
+      width={340}
+      height={104}
+      onClose={() => (job.cancelled = true)}
+      testID="files-working"
+    >
+      <FormView
+        form={form}
+        onEscape={() => (job.cancelled = true)}
+        style={{
+          padding: 12,
+          gap: 10,
+          backgroundColor: FACE,
+          fontFamily: "pixel",
+          color: BLACK,
+        }}
+      >
         <Text numberOfLines={1} style={{ fontSize: FONT }}>
           {text}
         </Text>
-        <View style={{ height: 18, width: 316, bevel: "sunken", backgroundColor: WHITE }}>
-          <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: Math.round(312 * part), backgroundColor: NAVY }} />
+        <View
+          style={{
+            height: 18,
+            width: 316,
+            bevel: "sunken",
+            backgroundColor: WHITE,
+          }}
+        >
+          <View
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: Math.round(312 * part),
+              backgroundColor: NAVY,
+            }}
+          />
         </View>
         <View style={{ alignItems: "end" }}>
-          <PushButton label="Cancel" onClick={() => (job.cancelled = true)} testID="files-working-cancel" />
+          <PushButton
+            label="Cancel"
+            onClick={() => (job.cancelled = true)}
+            testID="files-working-cancel"
+          />
         </View>
       </FormView>
     </OwnedWindow>
   );
 }
 
-function NewLink({ onOk, onClose }: { onOk: (name: string, to: string) => void; onClose: () => void }) {
+function NewLink({
+  onOk,
+  onClose,
+}: {
+  onOk: (name: string, to: string) => void;
+  onClose: () => void;
+}) {
   const form = useForm(["name", "to"]);
   const [name, setName] = useState("Link");
   const [to, setTo] = useState("");
@@ -1057,14 +1953,58 @@ function NewLink({ onOk, onClose }: { onOk: (name: string, to: string) => void; 
     </View>
   );
   return (
-    <OwnedWindow title="New Link" width={400} height={96} onClose={onClose} testID="files-link-dialog">
-      <FormView form={form} onEnter={ok} onEscape={onClose} style={{ padding: 12, gap: 12, flexDirection: "row", backgroundColor: FACE, fontFamily: "pixel", color: BLACK }}>
+    <OwnedWindow
+      title="New Link"
+      width={400}
+      height={96}
+      onClose={onClose}
+      testID="files-link-dialog"
+    >
+      <FormView
+        form={form}
+        onEnter={ok}
+        onEscape={onClose}
+        style={{
+          padding: 12,
+          gap: 12,
+          flexDirection: "row",
+          backgroundColor: FACE,
+          fontFamily: "pixel",
+          color: BLACK,
+        }}
+      >
         <View style={{ gap: 8 }}>
-          {row("Name:", <TextInput form={form} name="name" value={name} onChange={setName} width={220} testID="files-link-name" />)}
-          {row("Leads to:", <TextInput form={form} name="to" value={to} onChange={setTo} width={220} testID="files-link-to" placeholder="/path, or a path from here" />)}
+          {row(
+            "Name:",
+            <TextInput
+              form={form}
+              name="name"
+              value={name}
+              onChange={setName}
+              width={220}
+              testID="files-link-name"
+            />,
+          )}
+          {row(
+            "Leads to:",
+            <TextInput
+              form={form}
+              name="to"
+              value={to}
+              onChange={setTo}
+              width={220}
+              testID="files-link-to"
+              placeholder="/path, or a path from here"
+            />,
+          )}
         </View>
         <View style={{ gap: 6 }}>
-          <PushButton label="OK" isDefault onClick={ok} testID="files-link-ok" />
+          <PushButton
+            label="OK"
+            isDefault
+            onClick={ok}
+            testID="files-link-ok"
+          />
           <PushButton label="Cancel" onClick={onClose} />
         </View>
       </FormView>
@@ -1073,7 +2013,14 @@ function NewLink({ onOk, onClose }: { onOk: (name: string, to: string) => void; 
 }
 
 type Named = { name: string };
-function Properties({ paths, mounts, users, groups, failed, onClose }: {
+function Properties({
+  paths,
+  mounts,
+  users,
+  groups,
+  failed,
+  onClose,
+}: {
   paths: string[];
   mounts: MountInfo[];
   users: readonly (Named & { uid: number })[];
@@ -1093,8 +2040,10 @@ function Properties({ paths, mounts, users, groups, failed, onClose }: {
   const [mode, setMode] = useState(0);
   const [owner, setOwner] = useState("");
   const [group, setGroup] = useState("");
-  const nameOf = (uid: number): string => users.find((u) => u.uid === uid)?.name ?? String(uid);
-  const groupOf = (gid: number): string => groups.find((g) => g.gid === gid)?.name ?? String(gid);
+  const nameOf = (uid: number): string =>
+    users.find((u) => u.uid === uid)?.name ?? String(uid);
+  const groupOf = (gid: number): string =>
+    groups.find((g) => g.gid === gid)?.name ?? String(gid);
   const mount = many ? undefined : mounts.find((m) => m.path === path);
   useEffect(() => {
     const job = newJob();
@@ -1114,7 +2063,9 @@ function Properties({ paths, mounts, users, groups, failed, onClose }: {
         let drawn = 0;
         const draw = (): void => {
           setSize(`${sizeText(sum.bytes)} (${sum.bytes} bytes)`);
-          setInside(`${sum.files} file${sum.files === 1 ? "" : "s"}, ${sum.folders} folder${sum.folders === 1 ? "" : "s"}`);
+          setInside(
+            `${sum.files} file${sum.files === 1 ? "" : "s"}, ${sum.folders} folder${sum.folders === 1 ? "" : "s"}`,
+          );
         };
         for (const p of paths) {
           const m = await files.measure(p, job);
@@ -1146,13 +2097,23 @@ function Properties({ paths, mounts, users, groups, failed, onClose }: {
   const ok = (): void => {
     void (async () => {
       try {
-        const uid = users.find((u) => u.name === owner)?.uid ?? (/^\d+$/.test(owner) ? Number(owner) : null);
-        const gid = groups.find((g) => g.name === group)?.gid ?? (/^\d+$/.test(group) ? Number(group) : null);
-        if (uid === null || gid === null) throw new FsError("EINVAL", uid === null ? owner : group);
+        const uid =
+          users.find((u) => u.name === owner)?.uid ??
+          (/^\d+$/.test(owner) ? Number(owner) : null);
+        const gid =
+          groups.find((g) => g.name === group)?.gid ??
+          (/^\d+$/.test(group) ? Number(group) : null);
+        if (uid === null || gid === null)
+          throw new FsError("EINVAL", uid === null ? owner : group);
         for (const p of paths) {
           const s = many ? await files.stat(p, false) : stat;
           if ((s.mode & 0o170000) === 0o120000) continue;
-          if (!many && (uid !== s.uid || gid !== s.gid)) await files.chown(p, uid !== s.uid ? uid : -1, gid !== s.gid ? gid : -1);
+          if (!many && (uid !== s.uid || gid !== s.gid))
+            await files.chown(
+              p,
+              uid !== s.uid ? uid : -1,
+              gid !== s.gid ? gid : -1,
+            );
           if ((s.mode & 0o7777) !== mode) await files.chmod(p, mode);
         }
         onClose();
@@ -1163,7 +2124,14 @@ function Properties({ paths, mounts, users, groups, failed, onClose }: {
     })();
   };
   const row = (label: string, value: ReactNode): ReactNode => (
-    <View style={{ flexDirection: "row", gap: 6, minHeight: 15, alignItems: "center" }}>
+    <View
+      style={{
+        flexDirection: "row",
+        gap: 6,
+        minHeight: 15,
+        alignItems: "center",
+      }}
+    >
       <View style={{ width: 70, flexShrink: 0 }}>
         <Text style={{ fontSize: FONT }}>{label}</Text>
       </View>
@@ -1178,41 +2146,121 @@ function Properties({ paths, mounts, users, groups, failed, onClose }: {
   );
   const bit = (b: number, label: string): ReactNode => (
     <View style={{ width: 74 }}>
-      <CheckBox label={label} on={(mode & b) !== 0} onToggle={() => mine && setMode(mode ^ b)} testID={`files-mode-${b.toString(8)}`} />
+      <CheckBox
+        label={label}
+        on={(mode & b) !== 0}
+        onToggle={() => mine && setMode(mode ^ b)}
+        testID={`files-mode-${b.toString(8)}`}
+      />
     </View>
   );
   return (
-    <OwnedWindow title={many ? `Properties of ${paths.length} items` : `Properties of ${basename(path)}`} width={356} height={link ? 300 : 398} onClose={onClose} testID="files-props">
-      <FormView form={form} onEnter={ok} onEscape={onClose} style={{ padding: 12, gap: 6, backgroundColor: FACE, fontFamily: "pixel", color: BLACK }}>
+    <OwnedWindow
+      title={
+        many
+          ? `Properties of ${paths.length} items`
+          : `Properties of ${basename(path)}`
+      }
+      width={356}
+      height={link ? 300 : 398}
+      onClose={onClose}
+      testID="files-props"
+    >
+      <FormView
+        form={form}
+        onEnter={ok}
+        onEscape={onClose}
+        style={{
+          padding: 12,
+          gap: 6,
+          backgroundColor: FACE,
+          fontFamily: "pixel",
+          color: BLACK,
+        }}
+      >
         <View style={{ flexDirection: "row", gap: 14, alignItems: "center" }}>
-          <AppIcon icon={many ? FILE : mount !== undefined ? DISK : path === "/" ? DISK : artOf(entry)} size={32} />
-          <Text testID="files-props-name" numberOfLines={1} style={{ fontSize: FONT, flexShrink: 1 }}>
+          <AppIcon
+            icon={
+              many
+                ? FILE
+                : mount !== undefined
+                  ? DISK
+                  : path === "/"
+                    ? DISK
+                    : artOf(entry)
+            }
+            size={32}
+          />
+          <Text
+            testID="files-props-name"
+            numberOfLines={1}
+            style={{ fontSize: FONT, flexShrink: 1 }}
+          >
             {many ? `${paths.length} items` : basename(path)}
           </Text>
         </View>
         <Etched />
-        {many ? null : row("Type:", mount !== undefined ? `Filesystem (${mount.type})` : describeKind(entry))}
+        {many
+          ? null
+          : row(
+              "Type:",
+              mount !== undefined
+                ? `Filesystem (${mount.type})`
+                : describeKind(entry),
+            )}
         {row("Location:", dirname(path))}
         {row("Size:", size)}
         {row("Contains:", inside)}
         {link ? row("Leads to:", target) : null}
-        {mount !== undefined ? row("Free:", `${sizeText(mount.available * 4096)} of ${sizeText(mount.total * 4096)}`) : null}
+        {mount !== undefined
+          ? row(
+              "Free:",
+              `${sizeText(mount.available * 4096)} of ${sizeText(mount.total * 4096)}`,
+            )
+          : null}
         {many ? null : row("Modified:", fileTime(stat.mtime))}
         {many ? null : row("Accessed:", fileTime(stat.atime))}
         {many
           ? null
           : row(
               "Owner:",
-              <View style={{ flexDirection: "row", gap: 6, alignItems: "center" }}>
-                <TextInput form={form} name="owner" value={owner} onChange={setOwner} width={96} disabled={me?.uid !== 0 || link} testID="files-props-owner" />
+              <View
+                style={{ flexDirection: "row", gap: 6, alignItems: "center" }}
+              >
+                <TextInput
+                  form={form}
+                  name="owner"
+                  value={owner}
+                  onChange={setOwner}
+                  width={96}
+                  disabled={me?.uid !== 0 || link}
+                  testID="files-props-owner"
+                />
                 <Text style={{ fontSize: FONT }}>Group:</Text>
-                <TextInput form={form} name="group" value={group} onChange={setGroup} width={96} disabled={!mine || link} testID="files-props-group" />
+                <TextInput
+                  form={form}
+                  name="group"
+                  value={group}
+                  onChange={setGroup}
+                  width={96}
+                  disabled={!mine || link}
+                  testID="files-props-group"
+                />
               </View>,
             )}
         {link ? null : (
           <Group label={`Permissions: ${modeText(mode)}`}>
-            {([["Owner", 0o100], ["Group", 0o10], ["Others", 0o1]] as const).map(([label, x]) => (
-              <View key={label} style={{ flexDirection: "row", alignItems: "center" }}>
+            {(
+              [
+                ["Owner", 0o100],
+                ["Group", 0o10],
+                ["Others", 0o1],
+              ] as const
+            ).map(([label, x]) => (
+              <View
+                key={label}
+                style={{ flexDirection: "row", alignItems: "center" }}
+              >
                 <View style={{ width: 58 }}>
                   <Text style={{ fontSize: FONT }}>{label}</Text>
                 </View>
@@ -1233,7 +2281,12 @@ function Properties({ paths, mounts, users, groups, failed, onClose }: {
         )}
         <View style={{ flexGrow: 1 }} />
         <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
-          <PushButton label="OK" isDefault onClick={ok} testID="files-props-ok" />
+          <PushButton
+            label="OK"
+            isDefault
+            onClick={ok}
+            testID="files-props-ok"
+          />
           <PushButton label="Cancel" onClick={onClose} />
         </View>
       </FormView>

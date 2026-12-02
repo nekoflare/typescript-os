@@ -7,7 +7,13 @@ import { Text, View } from "@/react-fb";
 import type { AppProps } from "@/shell/apps";
 import { log } from "@/shell/log";
 import { useSystem } from "@/store";
-import { accentsFor, themeFor, useTheme, wallpapersFor, useColors } from "@/shell/theme";
+import {
+  accentsFor,
+  themeFor,
+  useTheme,
+  wallpapersFor,
+  useColors,
+} from "@/shell/theme";
 import type { Look } from "@/shell/theme";
 import { Button, Heading, ScrollView } from "@/shell/ui";
 
@@ -58,7 +64,13 @@ export function Settings(_props: AppProps) {
                   setTheme(themeFor(l.look));
                 }}
               >
-                <Text style={{ fontWeight: theme.look === l.look ? "bold" : "normal" }}>{l.label}</Text>
+                <Text
+                  style={{
+                    fontWeight: theme.look === l.look ? "bold" : "normal",
+                  }}
+                >
+                  {l.label}
+                </Text>
               </Button>
             ))}
           </View>
@@ -75,7 +87,8 @@ export function Settings(_props: AppProps) {
                   borderRadius: classic ? 0 : 16,
                   backgroundColor: color,
                   borderWidth: theme.accent === color ? 3 : classic ? 1 : 0,
-                  borderColor: classic && theme.accent !== color ? 0x000000 : C.text,
+                  borderColor:
+                    classic && theme.accent !== color ? 0x000000 : C.text,
                 }}
                 onClick={() => {
                   log("settings", `accent #${color.toString(16)}`);
@@ -103,10 +116,22 @@ export function Settings(_props: AppProps) {
                     height: 44,
                     backgroundGradient: w.colors,
                     borderWidth: theme.wallpaper.name === w.name ? 2 : 1,
-                    borderColor: theme.wallpaper.name === w.name ? (classic ? 0x000000 : theme.accent) : C.surface2,
+                    borderColor:
+                      theme.wallpaper.name === w.name
+                        ? classic
+                          ? 0x000000
+                          : theme.accent
+                        : C.surface2,
                   }}
                 />
-                <Text style={{ fontSize: 12, color: theme.wallpaper.name === w.name ? C.text : C.subtext }}>{w.name}</Text>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: theme.wallpaper.name === w.name ? C.text : C.subtext,
+                  }}
+                >
+                  {w.name}
+                </Text>
               </View>
             ))}
           </View>
@@ -126,7 +151,11 @@ export function Settings(_props: AppProps) {
                   setClock24(k.h24);
                 }}
               >
-                <Text style={{ fontWeight: clock24 === k.h24 ? "bold" : "normal" }}>{k.label}</Text>
+                <Text
+                  style={{ fontWeight: clock24 === k.h24 ? "bold" : "normal" }}
+                >
+                  {k.label}
+                </Text>
               </Button>
             ))}
           </View>
@@ -144,12 +173,19 @@ export function Settings(_props: AppProps) {
                   style={{ width: 180 }}
                   onClick={() => toggle(l.id)}
                 >
-                  <Text style={{ fontWeight: l.id === keyboard ? "bold" : "normal" }}>{`${l.short}  ${l.name}`}</Text>
+                  <Text
+                    style={{
+                      fontWeight: l.id === keyboard ? "bold" : "normal",
+                    }}
+                  >{`${l.short}  ${l.name}`}</Text>
                 </Button>
               );
             })}
           </View>
-          <Text style={{ fontSize: 12, color: C.subtext }}>Meta+Space or the taskbar goes to the next of those chosen; the one typed with is in bold.</Text>
+          <Text style={{ fontSize: 12, color: C.subtext }}>
+            Meta+Space or the taskbar goes to the next of those chosen; the one
+            typed with is in bold.
+          </Text>
         </View>
       </ScrollView>
     </View>

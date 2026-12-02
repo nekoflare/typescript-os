@@ -18,14 +18,29 @@ import {
   fbPresent,
   fbWidth,
 } from "jsos:intrinsics";
-import { glyph, isPixelFace, metrics, paragraphRtl, shape, textSize } from "./text";
+import {
+  glyph,
+  isPixelFace,
+  metrics,
+  paragraphRtl,
+  shape,
+  textSize,
+} from "./text";
 import type { Shaped } from "./text";
 
 /** The font size (pixels per em) text gets by default. */
 export const DEFAULT_FONT_SIZE = 16;
 
-export type FontFamily = "sans-serif" | "serif" | "monospace" | "pixel" | "pixel-mono" | "segoe";
-const FAMILIES: Record<FontFamily, number> = { "sans-serif": 0, monospace: 1, serif: 2, pixel: 3, "pixel-mono": 4, segoe: 5 };
+export type FontFamily =
+  "sans-serif" | "serif" | "monospace" | "pixel" | "pixel-mono" | "segoe";
+const FAMILIES: Record<FontFamily, number> = {
+  "sans-serif": 0,
+  monospace: 1,
+  serif: 2,
+  pixel: 3,
+  "pixel-mono": 4,
+  segoe: 5,
+};
 
 /**
  * The number the text intrinsics take for a font: DejaVu Sans, Sans Mono or
@@ -36,7 +51,11 @@ const FAMILIES: Record<FontFamily, number> = { "sans-serif": 0, monospace: 1, se
  * being its Semibold; copied from a Windows installation at build time, and
  * DejaVu Sans when the build had none); regular, bold, italic or bold italic.
  */
-export function font(family: FontFamily, bold: boolean, italic: boolean): number {
+export function font(
+  family: FontFamily,
+  bold: boolean,
+  italic: boolean,
+): number {
   return (FAMILIES[family] ?? 0) * 4 + (bold ? 1 : 0) + (italic ? 2 : 0);
 }
 export const DEFAULT_FONT = 0;
@@ -74,7 +93,8 @@ export function present(): void {
     fbPresent();
     return;
   }
-  if (dirty[0] < dirty[2] && dirty[1] < dirty[3]) offscreen.present(dirty[0], dirty[1], dirty[2], dirty[3]);
+  if (dirty[0] < dirty[2] && dirty[1] < dirty[3])
+    offscreen.present(dirty[0], dirty[1], dirty[2], dirty[3]);
   dirty.fill(0);
 }
 
@@ -125,7 +145,14 @@ export type OffscreenHooks = {
 let offscreen: OffscreenHooks | null = null;
 
 /** The framebuffer's screen (0 x 0 without one). */
-const fbScreen: Screen = { width: WIDTH, height: HEIGHT, pixels: back, dirty, hooks: null, cursor: undefined };
+const fbScreen: Screen = {
+  width: WIDTH,
+  height: HEIGHT,
+  pixels: back,
+  dirty,
+  hooks: null,
+  cursor: undefined,
+};
 let current: Screen = fbScreen;
 
 /**
@@ -134,7 +161,14 @@ let current: Screen = fbScreen;
  * windows the desktop composites). setScreen makes it the one drawn on.
  */
 export function newScreen(s: Surface, hooks: OffscreenHooks): Screen {
-  return { width: s.width, height: s.height, pixels: s.pixels, dirty: new Int32Array(4), hooks, cursor: undefined };
+  return {
+    width: s.width,
+    height: s.height,
+    pixels: s.pixels,
+    dirty: new Int32Array(4),
+    hooks,
+    cursor: undefined,
+  };
 }
 
 /** Makes `scr` the screen drawing with no other target goes to (and the target). */
@@ -266,7 +300,15 @@ function clipped(x: number, y: number, w: number, h: number): boolean {
   return rx0 < rx1 && ry0 < ry1;
 }
 
-function fillRows(px: Uint32Array, stride: number, x0: number, y0: number, x1: number, y1: number, c: number): void {
+function fillRows(
+  px: Uint32Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  c: number,
+): void {
   for (let y = y0; y < y1; y++) {
     const row = y * stride;
     for (let x = row + x0; x < row + x1; x++) px[x] = c;
@@ -274,14 +316,27 @@ function fillRows(px: Uint32Array, stride: number, x0: number, y0: number, x1: n
 }
 
 /** A solid rectangle (color 0xRRGGBB). */
-export function fill(x: number, y: number, w: number, h: number, color: number): void {
+export function fill(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: number,
+): void {
   if (!clipped(x, y, w, h)) return;
   fillRows(pixels, tw, rx0, ry0, rx1, ry1, (color & 0xffffff) | OPAQUE);
   touched(rx0, ry0, rx1, ry1);
 }
 
 /** A translucent rectangle: color 0xRRGGBB at opacity `alpha` (0-255) over what is there (source-over). */
-export function wash(x: number, y: number, w: number, h: number, color: number, alpha: number): void {
+export function wash(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: number,
+  alpha: number,
+): void {
   const al = coord(alpha);
   if (al <= 0) return;
   if (al >= 255) return fill(x, y, w, h, color);
@@ -312,7 +367,17 @@ export function clear(x: number, y: number, w: number, h: number): void {
   touched(rx0, ry0, rx1, ry1);
 }
 
-function ditherRows(px: Uint32Array, stride: number, x0: number, y0: number, x1: number, y1: number, parity: number, a: number, b: number): void {
+function ditherRows(
+  px: Uint32Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  parity: number,
+  a: number,
+  b: number,
+): void {
   for (let y = y0; y < y1; y++) {
     const row = y * stride;
     let odd = (x0 + y + parity) & 1;
@@ -324,9 +389,26 @@ function ditherRows(px: Uint32Array, stride: number, x0: number, y0: number, x1:
 }
 
 /** A checkerboard of colors `a` and `b`, `a` where x + y is even on screen. */
-export function dither(x: number, y: number, w: number, h: number, a: number, b: number): void {
+export function dither(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  a: number,
+  b: number,
+): void {
   if (!clipped(x, y, w, h)) return;
-  ditherRows(pixels, tw, rx0, ry0, rx1, ry1, (ox + oy) & 1, (a & 0xffffff) | OPAQUE, (b & 0xffffff) | OPAQUE);
+  ditherRows(
+    pixels,
+    tw,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+    (ox + oy) & 1,
+    (a & 0xffffff) | OPAQUE,
+    (b & 0xffffff) | OPAQUE,
+  );
   touched(rx0, ry0, rx1, ry1);
 }
 
@@ -336,7 +418,8 @@ export function invertDots(x: number, y: number, w: number, h: number): void {
   const parity = (ox + oy) & 1;
   for (let y = ry0; y < ry1; y++) {
     const row = y * tw;
-    for (let x = rx0 + ((rx0 + y + parity) & 1); x < rx1; x += 2) pixels[row + x] ^= 0xffffff;
+    for (let x = rx0 + ((rx0 + y + parity) & 1); x < rx1; x += 2)
+      pixels[row + x] ^= 0xffffff;
   }
   touched(rx0, ry0, rx1, ry1);
 }
@@ -344,7 +427,18 @@ export function invertDots(x: number, y: number, w: number, h: number): void {
 /** Blends a surface over the target, its top left at (x, y), clipped (source-over). */
 export function compose(s: Surface, x: number, y: number): void {
   if (!clipped(x, y, s.width, s.height)) return;
-  composeRows(pixels, tw, s.pixels, s.width, coord(x) - ox, coord(y) - oy, rx0, ry0, rx1, ry1);
+  composeRows(
+    pixels,
+    tw,
+    s.pixels,
+    s.width,
+    coord(x) - ox,
+    coord(y) - oy,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+  );
   touched(rx0, ry0, rx1, ry1);
 }
 
@@ -389,8 +483,12 @@ function mix(a: number, b: number, t: number, scale: number): number {
   const u = scale - t;
   const half = Math.floor(scale / 2);
   const al = Math.floor(((a >>> 24) * u + (b >>> 24) * t + half) / scale);
-  const r = Math.floor((((a >>> 16) & 255) * u + ((b >>> 16) & 255) * t + half) / scale);
-  const g = Math.floor((((a >>> 8) & 255) * u + ((b >>> 8) & 255) * t + half) / scale);
+  const r = Math.floor(
+    (((a >>> 16) & 255) * u + ((b >>> 16) & 255) * t + half) / scale,
+  );
+  const g = Math.floor(
+    (((a >>> 8) & 255) * u + ((b >>> 8) & 255) * t + half) / scale,
+  );
   const bl = Math.floor(((a & 255) * u + (b & 255) * t + half) / scale);
   return ((al << 24) | (r << 16) | (g << 8) | bl) >>> 0;
 }
@@ -404,7 +502,13 @@ function over(bg: number, c: number, a: number): number {
  * Signed distance from (px, py), relative to a rounded rectangle's center,
  * to its edge (negative inside); hw, hh are half its size, r its corner radius.
  */
-function rrectDistance(px: number, py: number, hw: number, hh: number, r: number): number {
+function rrectDistance(
+  px: number,
+  py: number,
+  hw: number,
+  hh: number,
+  r: number,
+): number {
   const qx = Math.abs(px) - (hw - r);
   const qy = Math.abs(py) - (hh - r);
   if (qx <= 0 || qy <= 0) return Math.max(qx, qy) - r; // beside a straight edge: no sqrt
@@ -428,12 +532,34 @@ function radius(r: number, w: number, h: number): number {
  * A rectangle shading from `top` to `bottom` color, row by row, with
  * antialiased corners of radius `r` (if given).
  */
-export function gradient(x: number, y: number, w: number, h: number, top: number, bottom: number, r?: number): void {
+export function gradient(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  top: number,
+  bottom: number,
+  r?: number,
+): void {
   const wd = coord(w);
   const ht = coord(h);
   if (wd <= 0 || ht <= 0 || !clipped(x, y, wd, ht)) return;
   const R = radius(r === undefined ? 0 : coord(r), wd, ht);
-  gradientRows(pixels, tw, rx0, ry0, rx1, ry1, coord(x) - ox, coord(y) - oy, wd, ht, (top | OPAQUE) >>> 0, (bottom | OPAQUE) >>> 0, R);
+  gradientRows(
+    pixels,
+    tw,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+    coord(x) - ox,
+    coord(y) - oy,
+    wd,
+    ht,
+    (top | OPAQUE) >>> 0,
+    (bottom | OPAQUE) >>> 0,
+    R,
+  );
   touched(rx0, ry0, rx1, ry1);
 }
 
@@ -463,7 +589,9 @@ function gradientRows(
     if (row < y + r || row >= y + h - r) {
       for (let col = x0; col < x1; col++) {
         if (col < x + r || col >= x + w - r) {
-          const co = coverage(rrectDistance(col + 0.5 - cx, row + 0.5 - cy, hw, hh, r));
+          const co = coverage(
+            rrectDistance(col + 0.5 - cx, row + 0.5 - cy, hw, hh, r),
+          );
           px[base + col] = over(px[base + col], c, Math.floor(co * 255 + 0.5));
         } else {
           px[base + col] = c;
@@ -502,7 +630,23 @@ export function roundRect(
   const hasFill = fillColor !== undefined ? 1 : 0;
   const fill = hasFill ? ((fillColor as number) | OPAQUE) >>> 0 : 0;
   const line = ((lineColor === undefined ? 0 : lineColor) | OPAQUE) >>> 0;
-  roundRectRows(pixels, tw, rx0, ry0, rx1, ry1, coord(x) - ox, coord(y) - oy, wd, ht, R, T, hasFill, fill, line);
+  roundRectRows(
+    pixels,
+    tw,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+    coord(x) - ox,
+    coord(y) - oy,
+    wd,
+    ht,
+    R,
+    T,
+    hasFill,
+    fill,
+    line,
+  );
   touched(rx0, ry0, rx1, ry1);
 }
 
@@ -546,12 +690,18 @@ function roundRectRows(
         const qy = row + 0.5 - cy;
         const co = coverage(rrectDistance(qx, qy, hw, hh, r));
         if (co <= 0) continue;
-        const ci = t === 0 ? co : innerEmpty ? 0 : coverage(rrectDistance(qx, qy, ihw, ihh, ir));
+        const ci =
+          t === 0
+            ? co
+            : innerEmpty
+              ? 0
+              : coverage(rrectDistance(qx, qy, ihw, ihh, ir));
         // bg * (1 - co) + fill * ci + line * (co - ci): the fill goes over the
         // background first (scaled so the line on top leaves it ci), then the line.
         const l = co - ci;
         let c = px[base + col] >>> 0;
-        if (hasFill && ci > 0 && l < 1) c = over(c, fill, Math.floor((ci / (1 - l)) * 255 + 0.5));
+        if (hasFill && ci > 0 && l < 1)
+          c = over(c, fill, Math.floor((ci / (1 - l)) * 255 + 0.5));
         px[base + col] = over(c, line, Math.floor(l * 255 + 0.5));
       } else if (edgeRow || rx < t || rx >= w - t) {
         px[base + col] = line;
@@ -568,7 +718,16 @@ function roundRectRows(
  * (smoothly, like a blur). Pixels the box itself covers, clear of its corners,
  * are left alone: the opaque box drawn on top hides them anyway.
  */
-export function shadow(x: number, y: number, w: number, h: number, r: number, depth: number, dy: number, alpha: number): void {
+export function shadow(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  depth: number,
+  dy: number,
+  alpha: number,
+): void {
   const wd = coord(w);
   const ht = coord(h);
   const d = coord(depth);
@@ -578,10 +737,29 @@ export function shadow(x: number, y: number, w: number, h: number, r: number, de
   const R = radius(coord(r), wd, ht);
   let down = coord(dy);
   if (down < 0) down = 0;
-  if (!clipped(coord(x) - d, coord(y) + down - d, wd + 2 * d, ht + 2 * d)) return;
+  if (!clipped(coord(x) - d, coord(y) + down - d, wd + 2 * d, ht + 2 * d))
+    return;
   const X = coord(x) - ox;
   const Y = coord(y) - oy;
-  shadowRows(pixels, tw, rx0, ry0, rx1, ry1, X, Y + down, wd, ht, R, d, a, X + R, X + wd - R, Y + down + R, Y + ht - R);
+  shadowRows(
+    pixels,
+    tw,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+    X,
+    Y + down,
+    wd,
+    ht,
+    R,
+    d,
+    a,
+    X + R,
+    X + wd - R,
+    Y + down + R,
+    Y + ht - R,
+  );
   touched(rx0, ry0, rx1, ry1);
 }
 
@@ -621,7 +799,10 @@ function shadowRows(
       const to = pass === 0 ? end : x1;
       for (let col = from; col < to; col++) {
         const qx = Math.abs(col + 0.5 - cx) - (hw - r);
-        const dist = qx <= 0 || qy <= 0 ? Math.max(qx, qy) - r : Math.sqrt(qx * qx + qy * qy) - r;
+        const dist =
+          qx <= 0 || qy <= 0
+            ? Math.max(qx, qy) - r
+            : Math.sqrt(qx * qx + qy * qy) - r;
         // 1 from depth/2 inside the edge, 0 from depth outside, smoothstep between.
         const s = Math.min(Math.max((depth - dist) / span, 0), 1);
         const a = Math.floor(s * s * (3 - 2 * s) * alpha + 0.5);
@@ -716,7 +897,8 @@ export const ICONS = [
 export type IconName = (typeof ICONS)[number];
 
 const rd16 = (f: Uint8Array, p: number): number => f[p] | (f[p + 1] << 8);
-const rd32 = (f: Uint8Array, p: number): number => (rd16(f, p) | (rd16(f, p + 2) << 16)) >>> 0;
+const rd32 = (f: Uint8Array, p: number): number =>
+  (rd16(f, p) | (rd16(f, p + 2) << 16)) >>> 0;
 
 /**
  * The n x n image of an .ico (a BMP one: an XOR bitmap of 1, 4, 8, 24 or 32
@@ -734,7 +916,8 @@ function decodeIcon(f: Uint8Array, n: number): Uint32Array | null {
   for (let i = 0; i < count && 6 + 16 * (i + 1) <= size; i++) {
     const e = 6 + 16 * i;
     const off = rd32(f, e + 12);
-    if (f[e] !== n || f[e + 1] !== n || off + 40 > size || rd32(f, off) < 40) continue; // wrong size, or a PNG
+    if (f[e] !== n || f[e + 1] !== n || off + 40 > size || rd32(f, off) < 40)
+      continue; // wrong size, or a PNG
     const bpp = rd16(f, off + 14);
     const score = bpp === 4 ? 100 : bpp <= 8 ? 50 + bpp : bpp;
     if (rd32(f, off + 16) !== 0) continue; // compressed
@@ -756,7 +939,8 @@ function decodeIcon(f: Uint8Array, n: number): Uint32Array | null {
   const and = xor + xstride * n;
   if (and + astride * n > size) return null;
   let alpha = false; // a 32-bit image with an alpha channel ignores the mask
-  if (bpp === 32) for (let i = 0; i < n * n && !alpha; i++) alpha = f[xor + i * 4 + 3] !== 0;
+  if (bpp === 32)
+    for (let i = 0; i < n * n && !alpha; i++) alpha = f[xor + i * 4 + 3] !== 0;
   const out = new Uint32Array(n * n);
   for (let y = 0; y < n; y++) {
     const xr = xor + xstride * (n - 1 - y);
@@ -765,7 +949,9 @@ function decodeIcon(f: Uint8Array, n: number): Uint32Array | null {
       let c: number;
       let a = 255;
       if (bpp <= 8) {
-        const idx = (f[xr + Math.floor((x * bpp) / 8)] >> (8 - bpp - ((x * bpp) % 8))) & ((1 << bpp) - 1);
+        const idx =
+          (f[xr + Math.floor((x * bpp) / 8)] >> (8 - bpp - ((x * bpp) % 8))) &
+          ((1 << bpp) - 1);
         c = pal + 4 * (idx < colors ? idx : 0);
       } else {
         c = xr + x * (bpp / 8);
@@ -773,14 +959,21 @@ function decodeIcon(f: Uint8Array, n: number): Uint32Array | null {
       }
       if (!alpha && (f[ar + (x >> 3)] >> (7 - (x & 7))) & 1) a = 0;
       const premul = (v: number): number => Math.floor((v * a) / 255);
-      out[y * n + x] = (a << 24) | (premul(f[c + 2]) << 16) | (premul(f[c + 1]) << 8) | premul(f[c]);
+      out[y * n + x] =
+        (a << 24) |
+        (premul(f[c + 2]) << 16) |
+        (premul(f[c + 1]) << 8) |
+        premul(f[c]);
     }
   }
   return out;
 }
 
 /** Decoded strikes: [16x16, 32x32] per icon; undefined until decoded, null if missing. */
-const strikes: (Uint32Array | null | undefined)[][] = ICONS.map(() => [undefined, undefined]);
+const strikes: (Uint32Array | null | undefined)[][] = ICONS.map(() => [
+  undefined,
+  undefined,
+]);
 
 function strike(id: number, big: number): Uint32Array | null {
   let s = strikes[id][big];
@@ -792,7 +985,8 @@ function strike(id: number, big: number): Uint32Array | null {
       const s32 = strike(id, 1);
       if (s32 !== null) {
         s = new Uint32Array(16 * 16);
-        for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) s[y * 16 + x] = s32[y * 64 + x * 2];
+        for (let y = 0; y < 16; y++)
+          for (let x = 0; x < 16; x++) s[y * 16 + x] = s32[y * 64 + x * 2];
       }
     }
     strikes[id][big] = s;
@@ -862,7 +1056,13 @@ function iconRows(
  * are pixel for pixel); `select` dithers it with that color, as Windows shows
  * a selected icon.
  */
-export function icon(name: IconName, x: number, y: number, size: number, select?: number): void {
+export function icon(
+  name: IconName,
+  x: number,
+  y: number,
+  size: number,
+  select?: number,
+): void {
   const id = ICONS.indexOf(name);
   const sz = coord(size);
   if (WIDTH === 0 || id < 0 || sz <= 0) return;
@@ -883,7 +1083,22 @@ export function icon(name: IconName, x: number, y: number, size: number, select?
   const sx = coord(x) - ox + off;
   const sy = coord(y) - oy + off;
   const selected = select !== undefined;
-  iconRows(pixels, tw, px, n, k, sx, sy, rx0, ry0, rx1, ry1, (ox + oy) & 1, selected ? 1 : 0, selected ? (select | OPAQUE) >>> 0 : 0);
+  iconRows(
+    pixels,
+    tw,
+    px,
+    n,
+    k,
+    sx,
+    sy,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+    (ox + oy) & 1,
+    selected ? 1 : 0,
+    selected ? (select | OPAQUE) >>> 0 : 0,
+  );
   touched(rx0, ry0, rx1, ry1);
 }
 
@@ -929,17 +1144,39 @@ function imageRows(
  * its top left at (x, y), each pixel a `scale` x `scale` square, inside the
  * rectangle (x, y, w, h): only once, or repeated to fill it (`tile`).
  */
-export function image(s: Surface, x: number, y: number, w: number, h: number, scale = 1, tile = false): void {
+export function image(
+  s: Surface,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  scale = 1,
+  tile = false,
+): void {
   const k = Math.max(1, coord(scale));
   const cw = tile ? coord(w) : Math.min(coord(w), s.width * k);
   const ch = tile ? coord(h) : Math.min(coord(h), s.height * k);
   if (!clipped(x, y, cw, ch)) return;
-  imageRows(pixels, tw, s.pixels, s.width, s.height, k, coord(x) - ox, coord(y) - oy, rx0, ry0, rx1, ry1);
+  imageRows(
+    pixels,
+    tw,
+    s.pixels,
+    s.width,
+    s.height,
+    k,
+    coord(x) - ox,
+    coord(y) - oy,
+    rx0,
+    ry0,
+    rx1,
+    ry1,
+  );
   touched(rx0, ry0, rx1, ry1);
 }
 
 /** Opaque 0xRRGGBB, for a surface's pixels. */
-export const opaque = (rgb: number): number => ((rgb & 0xffffff) | OPAQUE) >>> 0;
+export const opaque = (rgb: number): number =>
+  ((rgb & 0xffffff) | OPAQUE) >>> 0;
 /** A cursor pixel that inverts what is under it. */
 export const INVERT = 0x00ffffff;
 
@@ -947,7 +1184,10 @@ export const INVERT = 0x00ffffff;
  * A surface from pixel art: one string a row, a character a pixel, looked up
  * in `colors` (0xRRGGBB, or INVERT); characters not in it are transparent.
  */
-export function bitmap(rows: string[], colors: Record<string, number>): Surface {
+export function bitmap(
+  rows: string[],
+  colors: Record<string, number>,
+): Surface {
   const height = rows.length;
   let width = 1;
   for (const r of rows) if (r.length > width) width = r.length;
@@ -956,7 +1196,8 @@ export function bitmap(rows: string[], colors: Record<string, number>): Surface 
     const r = rows[y];
     for (let x = 0; x < r.length; x++) {
       const c = colors[r[x]];
-      if (c !== undefined) out[y * width + x] = c === INVERT ? INVERT : opaque(c);
+      if (c !== undefined)
+        out[y * width + x] = c === INVERT ? INVERT : opaque(c);
     }
   }
   return { pixels: out, width, height };
@@ -990,7 +1231,8 @@ const savedDirty = new Int32Array(4);
 /** Saves the back buffer (and what waits to be presented) for `compare`. */
 export function snapshot(): void {
   if (WIDTH === 0) return;
-  if (saved === null || saved.length !== back.length) saved = new Uint32Array(back.length);
+  if (saved === null || saved.length !== back.length)
+    saved = new Uint32Array(back.length);
   saved.set(back);
   savedDirty.set(dirty);
 }
@@ -1002,7 +1244,13 @@ let dx1 = 0;
 let dy1 = 0;
 
 /** How many pixels of a and b differ by more than `tol` in a color channel; their box goes to dx0..dy1. */
-function diffRows(a: Uint32Array, b: Uint32Array, w: number, h: number, tol: number): number {
+function diffRows(
+  a: Uint32Array,
+  b: Uint32Array,
+  w: number,
+  h: number,
+  tol: number,
+): number {
   let count = 0;
   let x0 = w;
   let y0 = h;
@@ -1017,7 +1265,12 @@ function diffRows(a: Uint32Array, b: Uint32Array, w: number, h: number, tol: num
       const dr = ((p >>> 16) & 255) - ((q >>> 16) & 255);
       const dg = ((p >>> 8) & 255) - ((q >>> 8) & 255);
       const db = (p & 255) - (q & 255);
-      if ((dr < 0 ? -dr : dr) <= tol && (dg < 0 ? -dg : dg) <= tol && (db < 0 ? -db : db) <= tol) continue;
+      if (
+        (dr < 0 ? -dr : dr) <= tol &&
+        (dg < 0 ? -dg : dg) <= tol &&
+        (db < 0 ? -db : db) <= tol
+      )
+        continue;
       count++;
       if (x < x0) x0 = x;
       if (x >= x1) x1 = x + 1;
@@ -1037,16 +1290,33 @@ function diffRows(a: Uint32Array, b: Uint32Array, w: number, h: number, tol: num
  * `tolerance` in a color channel (bounding box and pixel count), or
  * undefined; puts the snapshot (and what waited to be presented) back.
  */
-export function compare(tolerance?: number): { x: number; y: number; w: number; h: number; pixels: number } | undefined {
+export function compare(
+  tolerance?: number,
+): { x: number; y: number; w: number; h: number; pixels: number } | undefined {
   if (WIDTH === 0 || saved === null) return undefined;
-  const count = diffRows(back, saved, WIDTH, HEIGHT, tolerance === undefined ? 0 : coord(tolerance));
+  const count = diffRows(
+    back,
+    saved,
+    WIDTH,
+    HEIGHT,
+    tolerance === undefined ? 0 : coord(tolerance),
+  );
   back.set(saved);
   dirty.set(savedDirty);
-  return count === 0 ? undefined : { x: dx0, y: dy0, w: dx1 - dx0, h: dy1 - dy0, pixels: count };
+  return count === 0
+    ? undefined
+    : { x: dx0, y: dy0, w: dx1 - dx0, h: dy1 - dy0, pixels: count };
 }
 
 /** A rectangle outline `t` pixels thick. */
-export function frame(x: number, y: number, w: number, h: number, t: number, color: number): void {
+export function frame(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  t: number,
+  color: number,
+): void {
   fill(x, y, w, t, color);
   fill(x, y + h - t, w, t, color);
   fill(x, y + t, t, h - 2 * t, color);
@@ -1062,13 +1332,25 @@ export function frame(x: number, y: number, w: number, h: number, t: number, col
  * corners are the tile mirrored, and the straight edges between them the
  * tile's last ring pixel.
  */
-export type FrameTile = { size: number; mask: Uint8Array; ring: Uint8Array; ringAlpha: number };
+export type FrameTile = {
+  size: number;
+  mask: Uint8Array;
+  ring: Uint8Array;
+  ringAlpha: number;
+};
 
 // What was under the four corners before the content went over it.
 let frameUnder = new Uint32Array(0);
 
 /** Calls `f(i, x, y)` for each pixel of the four corners inside the clip: x, y in the target, i its place in the tile. */
-function eachCorner(t: FrameTile, x: number, y: number, w: number, h: number, f: (k: number, i: number, x: number, y: number) => void): void {
+function eachCorner(
+  t: FrameTile,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  f: (k: number, i: number, x: number, y: number) => void,
+): void {
   const n = t.size;
   const X = coord(x) - ox;
   const Y = coord(y) - oy;
@@ -1088,8 +1370,15 @@ function eachCorner(t: FrameTile, x: number, y: number, w: number, h: number, f:
 }
 
 /** Keeps what is under a w x h window's corners at (x, y), for frameApply; call it before drawing the window's content. */
-export function frameSave(t: FrameTile, x: number, y: number, w: number, h: number): void {
-  if (frameUnder.length < 4 * t.size * t.size) frameUnder = new Uint32Array(4 * t.size * t.size);
+export function frameSave(
+  t: FrameTile,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
+  if (frameUnder.length < 4 * t.size * t.size)
+    frameUnder = new Uint32Array(4 * t.size * t.size);
   eachCorner(t, x, y, w, h, (k, _i, px, py) => {
     frameUnder[k] = pixels[py * tw + px];
   });
@@ -1098,14 +1387,19 @@ export function frameSave(t: FrameTile, x: number, y: number, w: number, h: numb
 /** `b` over `u`, premultiplied, b's alpha a. */
 function overPremul(b: number, a: number, u: number): number {
   const k = 255 - a;
-  const ch = (s: number) => Math.min(255, ((b >>> s) & 255) + Math.floor((((u >>> s) & 255) * k + 127) / 255));
+  const ch = (s: number) =>
+    Math.min(
+      255,
+      ((b >>> s) & 255) + Math.floor((((u >>> s) & 255) * k + 127) / 255),
+    );
   return ((ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)) >>> 0;
 }
 
 /** `c` mixed with `u`, c weighted m / 255 (premultiplied). */
 function mixPremul(c: number, u: number, m: number): number {
   const k = 255 - m;
-  const ch = (s: number) => Math.floor((((c >>> s) & 255) * m + ((u >>> s) & 255) * k + 127) / 255);
+  const ch = (s: number) =>
+    Math.floor((((c >>> s) & 255) * m + ((u >>> s) & 255) * k + 127) / 255);
   return ((ch(24) << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)) >>> 0;
 }
 
@@ -1120,7 +1414,13 @@ function ringPixel(t: FrameTile, g: number): { p: number; a: number } {
  * its border over what was under it (kept by frameSave). The content must
  * leave the outermost pixel row and column on each side alone.
  */
-export function frameApply(t: FrameTile, x: number, y: number, w: number, h: number): void {
+export function frameApply(
+  t: FrameTile,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): void {
   if (!clipped(x, y, w, h)) return;
   eachCorner(t, x, y, w, h, (k, i, px, py) => {
     const g = t.ring[i];
@@ -1212,7 +1512,14 @@ function blendRows(
 }
 
 /** Blends coverage `mask` (w x h) in color 0xRRGGBB with its top left at screen (x, y), clipped. */
-function blendMask(x: number, y: number, mask: Uint8Array, w: number, h: number, color: number): void {
+function blendMask(
+  x: number,
+  y: number,
+  mask: Uint8Array,
+  w: number,
+  h: number,
+  color: number,
+): void {
   const left = x - ox;
   const top = y - oy;
   const x0 = left < cx0 ? cx0 : left;
@@ -1220,7 +1527,19 @@ function blendMask(x: number, y: number, mask: Uint8Array, w: number, h: number,
   const x1 = left + w > cx1 ? cx1 : left + w;
   const y1 = top + h > cy1 ? cy1 : top + h;
   if (x0 >= x1 || y0 >= y1) return;
-  blendRows(pixels, tw, mask, w, left, top, x0, y0, x1, y1, (color & 0xffffff) | OPAQUE);
+  blendRows(
+    pixels,
+    tw,
+    mask,
+    w,
+    left,
+    top,
+    x0,
+    y0,
+    x1,
+    y1,
+    (color & 0xffffff) | OPAQUE,
+  );
   touched(x0, y0, x1, y1);
 }
 
@@ -1229,7 +1548,15 @@ function blendMask(x: number, y: number, mask: Uint8Array, w: number, h: number,
  * in `lineFont`: each part's background (undefined: none) fills the line
  * box behind its glyphs, which sit on the box's baseline in the part's color.
  */
-function drawShaped(line: Shaped, x: number, y: number, lineFont: number, size: number, fgs: number[], bgs: (number | undefined)[]): void {
+function drawShaped(
+  line: Shaped,
+  x: number,
+  y: number,
+  lineFont: number,
+  size: number,
+  fgs: number[],
+  bgs: (number | undefined)[],
+): void {
   const m = metrics(lineFont, size);
   const baseline = y + m.baseline;
   const g = line.glyphs;
@@ -1254,14 +1581,30 @@ function drawShaped(line: Shaped, x: number, y: number, lineFont: number, size: 
 }
 
 /** Draws a line of text (top at y; with bg, its line box filled behind it first); returns the x the pen ended up at. */
-export function text(x: number, y: number, s: unknown, fg: number, bg?: number, size?: number, f?: number): number {
+export function text(
+  x: number,
+  y: number,
+  s: unknown,
+  fg: number,
+  bg?: number,
+  size?: number,
+  f?: number,
+): number {
   const px = position(x);
   const sz = textSize(size);
   const fn = fontNumber(f);
   if (metrics(0, sz).face < 0) return px;
   const str = String(s);
   const line = shape([str], [fn], sz, paragraphRtl([str]));
-  drawShaped(line, px, Math.trunc(position(y)), fn, sz, [(fg >>> 0) & 0xffffff], [bg === undefined ? undefined : (bg >>> 0) & 0xffffff]);
+  drawShaped(
+    line,
+    px,
+    Math.trunc(position(y)),
+    fn,
+    sz,
+    [(fg >>> 0) & 0xffffff],
+    [bg === undefined ? undefined : (bg >>> 0) & 0xffffff],
+  );
   return px + line.width;
 }
 
@@ -1290,7 +1633,15 @@ export function isRtl(s: string): boolean {
  * of direction `rtl` (undefined: the line's own); right-to-left lines align
  * to the right of `width`. The line box is that of `lineFont`.
  */
-export function textLine(x: number, y: number, width: number, parts: unknown[], size?: number, lineFont?: number, rtl?: boolean): void {
+export function textLine(
+  x: number,
+  y: number,
+  width: number,
+  parts: unknown[],
+  size?: number,
+  lineFont?: number,
+  rtl?: boolean,
+): void {
   const sz = textSize(size);
   if (metrics(0, sz).face < 0 || !Array.isArray(parts)) return;
   const texts: string[] = [];
@@ -1314,5 +1665,13 @@ export function textLine(x: number, y: number, width: number, parts: unknown[], 
   let px = position(x);
   const w = position(width);
   if (r && line.width < w) px += w - line.width;
-  drawShaped(line, px, Math.trunc(position(y)), fontNumber(lineFont), sz, fgs, bgs);
+  drawShaped(
+    line,
+    px,
+    Math.trunc(position(y)),
+    fontNumber(lineFont),
+    sz,
+    fgs,
+    bgs,
+  );
 }

@@ -20,7 +20,7 @@ function sin(a: number): number {
   let term = a;
   let sum = a;
   for (let i = 1; i < 12; i++) {
-    term *= -a2 / ((2 * i) * (2 * i + 1));
+    term *= -a2 / (2 * i * (2 * i + 1));
     sum += term;
   }
   return sum;
@@ -31,7 +31,7 @@ const cos = (a: number): number => sin(a + Math.PI / 2);
 class Random {
   s: number;
   constructor(seed: number) {
-    this.s = (seed | 0) || 0x2545f491;
+    this.s = seed | 0 || 0x2545f491;
   }
   next(): number {
     let s = this.s;
@@ -154,7 +154,10 @@ export class Pipes {
     this.rnd = new Random(seed);
     const aspect = this.w / this.h;
     this.ny = 12;
-    this.nx = this.nz = Math.max(12, Math.round(12 * Math.min(aspect, 1.8) * 0.85));
+    this.nx = this.nz = Math.max(
+      12,
+      Math.round(12 * Math.min(aspect, 1.8) * 0.85),
+    );
     this.used = new Uint8Array(this.nx * this.ny * this.nz);
     this.focal = (this.h / 2) * (DISTANCE / HALF_VIEW);
     const l = norm([-0.35, 0.45, 1]);
@@ -178,12 +181,21 @@ export class Pipes {
     this.dissolving = -1;
     const yaw = this.rnd.next() * 2 * Math.PI;
     const pitch = (this.rnd.next() - 0.5) * 0.6;
-    const cy = cos(yaw), sy = sin(yaw), cp = cos(pitch), sp = sin(pitch);
+    const cy = cos(yaw),
+      sy = sin(yaw),
+      cp = cos(pitch),
+      sp = sin(pitch);
     // Rx(pitch) * Ry(yaw)
     const m = this.m;
-    m[0] = cy; m[1] = 0; m[2] = sy;
-    m[3] = sp * sy; m[4] = cp; m[5] = -sp * cy;
-    m[6] = -cp * sy; m[7] = sp; m[8] = cp * cy;
+    m[0] = cy;
+    m[1] = 0;
+    m[2] = sy;
+    m[3] = sp * sy;
+    m[4] = cp;
+    m[5] = -sp * cy;
+    m[6] = -cp * sy;
+    m[7] = sp;
+    m[8] = cp * cy;
   }
 
   /** One step of the animation; `dirty` says what it changed. */
@@ -234,7 +246,8 @@ export class Pipes {
       const y0 = Math.floor(b / this.bw) * k;
       const x1 = Math.min(this.w, x0 + k);
       const y1 = Math.min(this.h, y0 + k);
-      for (let y = y0; y < y1; y++) px.fill(0xff000000, y * this.w + x0, y * this.w + x1);
+      for (let y = y0; y < y1; y++)
+        px.fill(0xff000000, y * this.w + x0, y * this.w + x1);
     }
     this.dirty = { x0: 0, y0: 0, x1: this.w, y1: this.h };
     if (this.dissolving >= DISSOLVE_STEPS) this.reset();
@@ -246,7 +259,15 @@ export class Pipes {
     return (p[2] * this.ny + p[1]) * this.nx + p[0];
   }
   private free(p: Vec): boolean {
-    if (p[0] < 0 || p[1] < 0 || p[2] < 0 || p[0] >= this.nx || p[1] >= this.ny || p[2] >= this.nz) return false;
+    if (
+      p[0] < 0 ||
+      p[1] < 0 ||
+      p[2] < 0 ||
+      p[0] >= this.nx ||
+      p[1] >= this.ny ||
+      p[2] >= this.nz
+    )
+      return false;
     return this.used[this.index(p)] === 0;
   }
   private freeDirs(p: Vec): number[] {
@@ -260,7 +281,11 @@ export class Pipes {
     let at: Vec | null = null;
     let dirs: number[] = [];
     for (let tries = 0; tries < 200 && at === null; tries++) {
-      const p: Vec = [this.rnd.int(this.nx), this.rnd.int(this.ny), this.rnd.int(this.nz)];
+      const p: Vec = [
+        this.rnd.int(this.nx),
+        this.rnd.int(this.ny),
+        this.rnd.int(this.nz),
+      ];
       if (!this.free(p)) continue;
       dirs = this.freeDirs(p);
       if (dirs.length > 0) at = p;
@@ -324,24 +349,37 @@ export class Pipes {
     this.nv = 0;
     for (let i = 0; i <= SIDES; i++) {
       const t = (i / SIDES) * 2 * Math.PI;
-      const c = cos(t), s = sin(t);
-      const n: Vec = [c * u[0] + s * v[0], c * u[1] + s * v[1], c * u[2] + s * v[2]];
+      const c = cos(t),
+        s = sin(t);
+      const n: Vec = [
+        c * u[0] + s * v[0],
+        c * u[1] + s * v[1],
+        c * u[2] + s * v[2],
+      ];
       this.vertex(add(a, n, RADIUS), n, p.color);
       this.vertex(add(b, n, RADIUS), n, p.color);
     }
-    for (let i = 0; i < SIDES; i++) this.quad(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2);
+    for (let i = 0; i < SIDES; i++)
+      this.quad(2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2);
   }
 
   /** A flat end, facing `out`. */
   private cap(p: Pipe, at: Vec, out: Vec): void {
-    const dir = DIRS.findIndex((d) => d[0] === out[0] && d[1] === out[1] && d[2] === out[2]);
+    const dir = DIRS.findIndex(
+      (d) => d[0] === out[0] && d[1] === out[1] && d[2] === out[2],
+    );
     const [u, v] = basis(dir);
     this.nv = 0;
     this.vertex(at, out, p.color);
     for (let i = 0; i <= SIDES; i++) {
       const t = (i / SIDES) * 2 * Math.PI;
-      const c = cos(t), s = sin(t);
-      const n: Vec = [c * u[0] + s * v[0], c * u[1] + s * v[1], c * u[2] + s * v[2]];
+      const c = cos(t),
+        s = sin(t);
+      const n: Vec = [
+        c * u[0] + s * v[0],
+        c * u[1] + s * v[1],
+        c * u[2] + s * v[2],
+      ];
       this.vertex(add(at, n, RADIUS), out, p.color);
     }
     for (let i = 0; i < SIDES; i++) this.tri(0, i + 1, i + 2);
@@ -352,7 +390,8 @@ export class Pipes {
     this.nv = 0;
     for (let j = 0; j <= rings; j++) {
       const phi = (j / rings) * Math.PI;
-      const sp = sin(phi), cp = cos(phi);
+      const sp = sin(phi),
+        cp = cos(phi);
       for (let i = 0; i <= SIDES; i++) {
         const t = (i / SIDES) * 2 * Math.PI;
         const n: Vec = [sp * cos(t), cp, sp * sin(t)];
@@ -360,12 +399,20 @@ export class Pipes {
       }
     }
     const row = SIDES + 1;
-    for (let j = 0; j < rings; j++) for (let i = 0; i < SIDES; i++) this.quad(j * row + i, j * row + i + 1, (j + 1) * row + i + 1, (j + 1) * row + i);
+    for (let j = 0; j < rings; j++)
+      for (let i = 0; i < SIDES; i++)
+        this.quad(
+          j * row + i,
+          j * row + i + 1,
+          (j + 1) * row + i + 1,
+          (j + 1) * row + i,
+        );
   }
 
   /** A quarter torus at node `at`, from coming in along d1 to going out along d2. */
   private elbow(p: Pipe, at: Vec, d1: number, d2: number): void {
-    const a = DIRS[d1], b = DIRS[d2];
+    const a = DIRS[d1],
+      b = DIRS[d2];
     // The bend's center, and the axis it turns around.
     const o = add(add(at, a, -BEND), b, BEND);
     const w = cross(a, b);
@@ -373,19 +420,36 @@ export class Pipes {
     this.nv = 0;
     for (let j = 0; j <= steps; j++) {
       const t = (j / steps) * (Math.PI / 2);
-      const ct = cos(t), st = sin(t);
+      const ct = cos(t),
+        st = sin(t);
       // From the center out to the pipe's axis.
-      const r: Vec = [-b[0] * ct + a[0] * st, -b[1] * ct + a[1] * st, -b[2] * ct + a[2] * st];
+      const r: Vec = [
+        -b[0] * ct + a[0] * st,
+        -b[1] * ct + a[1] * st,
+        -b[2] * ct + a[2] * st,
+      ];
       const c = add(o, r, BEND);
       for (let i = 0; i <= SIDES; i++) {
         const f = (i / SIDES) * 2 * Math.PI;
-        const cf = cos(f), sf = sin(f);
-        const n: Vec = [cf * r[0] + sf * w[0], cf * r[1] + sf * w[1], cf * r[2] + sf * w[2]];
+        const cf = cos(f),
+          sf = sin(f);
+        const n: Vec = [
+          cf * r[0] + sf * w[0],
+          cf * r[1] + sf * w[1],
+          cf * r[2] + sf * w[2],
+        ];
         this.vertex(add(c, n, RADIUS), n, p.color);
       }
     }
     const row = SIDES + 1;
-    for (let j = 0; j < steps; j++) for (let i = 0; i < SIDES; i++) this.quad(j * row + i, j * row + i + 1, (j + 1) * row + i + 1, (j + 1) * row + i);
+    for (let j = 0; j < steps; j++)
+      for (let i = 0; i < SIDES; i++)
+        this.quad(
+          j * row + i,
+          j * row + i + 1,
+          (j + 1) * row + i + 1,
+          (j + 1) * row + i,
+        );
   }
 
   // ---- the renderer
@@ -393,14 +457,17 @@ export class Pipes {
   /** Adds a vertex, lit and projected. */
   private vertex(pos: Vec, n: Vec, color: [number, number, number]): void {
     const m = this.m;
-    const gx = pos[0] - (this.nx - 1) / 2, gy = pos[1] - (this.ny - 1) / 2, gz = pos[2] - (this.nz - 1) / 2;
+    const gx = pos[0] - (this.nx - 1) / 2,
+      gy = pos[1] - (this.ny - 1) / 2,
+      gz = pos[2] - (this.nz - 1) / 2;
     const x = m[0] * gx + m[1] * gy + m[2] * gz;
     const y = m[3] * gx + m[4] * gy + m[5] * gz;
     const z = m[6] * gx + m[7] * gy + m[8] * gz - DISTANCE;
     const nx = m[0] * n[0] + m[1] * n[1] + m[2] * n[2];
     const ny = m[3] * n[0] + m[4] * n[1] + m[5] * n[2];
     const nz = m[6] * n[0] + m[7] * n[1] + m[8] * n[2];
-    const l = this.light, h = this.half;
+    const l = this.light,
+      h = this.half;
     const diffuse = Math.max(0, nx * l[0] + ny * l[1] + nz * l[2]);
     const nh = nx * h[0] + ny * h[1] + nz * h[2];
     const spec = diffuse > 0 && nh > 0 ? SPECULAR * Math.pow(nh, SHININESS) : 0;
@@ -414,9 +481,18 @@ export class Pipes {
     this.vx[k] = this.w / 2 + this.focal * x * iz;
     this.vx[k + 1] = this.h / 2 - this.focal * y * iz;
     this.vx[k + 2] = iz;
-    this.vx[k + 3] = Math.min(255, 255 * (color[0] * (AMBIENT + diffuse) + spec));
-    this.vx[k + 4] = Math.min(255, 255 * (color[1] * (AMBIENT + diffuse) + spec));
-    this.vx[k + 5] = Math.min(255, 255 * (color[2] * (AMBIENT + diffuse) + spec));
+    this.vx[k + 3] = Math.min(
+      255,
+      255 * (color[0] * (AMBIENT + diffuse) + spec),
+    );
+    this.vx[k + 4] = Math.min(
+      255,
+      255 * (color[1] * (AMBIENT + diffuse) + spec),
+    );
+    this.vx[k + 5] = Math.min(
+      255,
+      255 * (color[2] * (AMBIENT + diffuse) + spec),
+    );
     this.nv++;
   }
 
@@ -428,11 +504,19 @@ export class Pipes {
   /** Fills a triangle of the mesh, either way round, nearer pixels winning. */
   private tri(a: number, b: number, c: number): void {
     const v = this.vx;
-    const ia = a * 6, ib = b * 6, ic = c * 6;
-    const x0 = v[ia], y0 = v[ia + 1], x1 = v[ib], y1 = v[ib + 1], x2 = v[ic], y2 = v[ic + 1];
+    const ia = a * 6,
+      ib = b * 6,
+      ic = c * 6;
+    const x0 = v[ia],
+      y0 = v[ia + 1],
+      x1 = v[ib],
+      y1 = v[ib + 1],
+      x2 = v[ic],
+      y2 = v[ic + 1];
     let area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
     if (area === 0) return;
-    const W = this.w, H = this.h;
+    const W = this.w,
+      H = this.h;
     const minX = Math.max(0, Math.floor(Math.min(x0, x1, x2)));
     const maxX = Math.min(W - 1, Math.ceil(Math.max(x0, x1, x2)));
     const minY = Math.max(0, Math.floor(Math.min(y0, y1, y2)));
@@ -442,26 +526,42 @@ export class Pipes {
     area *= sign;
     const inv = 1 / area;
     // Edge functions (scaled by sign so inside is >= 0), at pixel centers.
-    const e0x = -(y2 - y1) * sign, e0y = (x2 - x1) * sign;
-    const e1x = -(y0 - y2) * sign, e1y = (x0 - x2) * sign;
-    const e2x = -(y1 - y0) * sign, e2y = (x1 - x0) * sign;
-    const px = minX + 0.5, py = minY + 0.5;
+    const e0x = -(y2 - y1) * sign,
+      e0y = (x2 - x1) * sign;
+    const e1x = -(y0 - y2) * sign,
+      e1y = (x0 - x2) * sign;
+    const e2x = -(y1 - y0) * sign,
+      e2y = (x1 - x0) * sign;
+    const px = minX + 0.5,
+      py = minY + 0.5;
     let r0 = ((x2 - x1) * (py - y1) - (y2 - y1) * (px - x1)) * sign;
     let r1 = ((x0 - x2) * (py - y2) - (y0 - y2) * (px - x2)) * sign;
     let r2 = ((x1 - x0) * (py - y0) - (y1 - y0) * (px - x0)) * sign;
-    const za = v[ia + 2], zb = v[ib + 2], zc = v[ic + 2];
-    const ra = v[ia + 3], rb = v[ib + 3], rc = v[ic + 3];
-    const ga = v[ia + 4], gb = v[ib + 4], gc = v[ic + 4];
-    const ba = v[ia + 5], bb = v[ib + 5], bc = v[ic + 5];
+    const za = v[ia + 2],
+      zb = v[ib + 2],
+      zc = v[ic + 2];
+    const ra = v[ia + 3],
+      rb = v[ib + 3],
+      rc = v[ic + 3];
+    const ga = v[ia + 4],
+      gb = v[ib + 4],
+      gc = v[ic + 4];
+    const ba = v[ia + 5],
+      bb = v[ib + 5],
+      bc = v[ic + 5];
     const depth = this.depth;
     const pixels = this.surface.pixels;
     let drew = false;
     for (let y = minY; y <= maxY; y++) {
-      let w0 = r0, w1 = r1, w2 = r2;
+      let w0 = r0,
+        w1 = r1,
+        w2 = r2;
       let row = y * W + minX;
       for (let x = minX; x <= maxX; x++, row++) {
         if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
-          const l0 = w0 * inv, l1 = w1 * inv, l2 = w2 * inv;
+          const l0 = w0 * inv,
+            l1 = w1 * inv,
+            l2 = w2 * inv;
           const z = l0 * za + l1 * zb + l2 * zc;
           if (z > depth[row]) {
             depth[row] = z;
@@ -494,7 +594,11 @@ function add(p: Vec, d: Vec, k: number): Vec {
   return [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
 }
 function cross(a: Vec, b: Vec): Vec {
-  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
 }
 function norm(a: Vec): Vec {
   const l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
@@ -503,7 +607,18 @@ function norm(a: Vec): Vec {
 /** Two unit vectors at right angles to direction d (and each other). */
 function basis(d: number): [Vec, Vec] {
   const axis = d >> 1;
-  if (axis === 0) return [[0, 1, 0], [0, 0, 1]];
-  if (axis === 1) return [[0, 0, 1], [1, 0, 0]];
-  return [[1, 0, 0], [0, 1, 0]];
+  if (axis === 0)
+    return [
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+  if (axis === 1)
+    return [
+      [0, 0, 1],
+      [1, 0, 0],
+    ];
+  return [
+    [1, 0, 0],
+    [0, 1, 0],
+  ];
 }

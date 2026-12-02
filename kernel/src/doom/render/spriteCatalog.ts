@@ -76,9 +76,9 @@
  * Pure: reads the supplied namespace + name table, no Win32/WAD I/O.
  */
 
-import type { SpriteDef, SpriteFrame } from './spriteProjection';
+import type { SpriteDef, SpriteFrame } from "./spriteProjection";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Maximum frame slots (`spriteframe_t sprtemp[29]`; `frame >= 29 → I_Error`). */
 export const MAX_SPRITE_FRAMES = 29;
@@ -90,144 +90,144 @@ export const MAX_SPRITE_FRAMES = 29;
  * indices match the vanilla `SPR_*` enum.
  */
 export const VANILLA_SPRNAMES: readonly string[] = freeze([
-  'TROO',
-  'SHTG',
-  'PUNG',
-  'PISG',
-  'PISF',
-  'SHTF',
-  'SHT2',
-  'CHGG',
-  'CHGF',
-  'MISG',
-  'MISF',
-  'SAWG',
-  'PLSG',
-  'PLSF',
-  'BFGG',
-  'BFGF',
-  'BLUD',
-  'PUFF',
-  'BAL1',
-  'BAL2',
-  'PLSS',
-  'PLSE',
-  'MISL',
-  'BFS1',
-  'BFE1',
-  'BFE2',
-  'TFOG',
-  'IFOG',
-  'PLAY',
-  'POSS',
-  'SPOS',
-  'VILE',
-  'FIRE',
-  'FATB',
-  'FBXP',
-  'SKEL',
-  'MANF',
-  'FATT',
-  'CPOS',
-  'SARG',
-  'HEAD',
-  'BAL7',
-  'BOSS',
-  'BOS2',
-  'SKUL',
-  'SPID',
-  'BSPI',
-  'APLS',
-  'APBX',
-  'CYBR',
-  'PAIN',
-  'SSWV',
-  'KEEN',
-  'BBRN',
-  'BOSF',
-  'ARM1',
-  'ARM2',
-  'BAR1',
-  'BEXP',
-  'FCAN',
-  'BON1',
-  'BON2',
-  'BKEY',
-  'RKEY',
-  'YKEY',
-  'BSKU',
-  'RSKU',
-  'YSKU',
-  'STIM',
-  'MEDI',
-  'SOUL',
-  'PINV',
-  'PSTR',
-  'PINS',
-  'MEGA',
-  'SUIT',
-  'PMAP',
-  'PVIS',
-  'CLIP',
-  'AMMO',
-  'ROCK',
-  'BROK',
-  'CELL',
-  'CELP',
-  'SHEL',
-  'SBOX',
-  'BPAK',
-  'BFUG',
-  'MGUN',
-  'CSAW',
-  'LAUN',
-  'PLAS',
-  'SHOT',
-  'SGN2',
-  'COLU',
-  'SMT2',
-  'GOR1',
-  'POL2',
-  'POL5',
-  'POL4',
-  'POL3',
-  'POL1',
-  'POL6',
-  'GOR2',
-  'GOR3',
-  'GOR4',
-  'GOR5',
-  'SMIT',
-  'COL1',
-  'COL2',
-  'COL3',
-  'COL4',
-  'CAND',
-  'CBRA',
-  'COL6',
-  'TRE1',
-  'TRE2',
-  'ELEC',
-  'CEYE',
-  'FSKU',
-  'COL5',
-  'TBLU',
-  'TGRN',
-  'TRED',
-  'SMBT',
-  'SMGT',
-  'SMRT',
-  'HDB1',
-  'HDB2',
-  'HDB3',
-  'HDB4',
-  'HDB5',
-  'HDB6',
-  'POB1',
-  'POB2',
-  'BRS1',
-  'TLMP',
-  'TLP2',
+  "TROO",
+  "SHTG",
+  "PUNG",
+  "PISG",
+  "PISF",
+  "SHTF",
+  "SHT2",
+  "CHGG",
+  "CHGF",
+  "MISG",
+  "MISF",
+  "SAWG",
+  "PLSG",
+  "PLSF",
+  "BFGG",
+  "BFGF",
+  "BLUD",
+  "PUFF",
+  "BAL1",
+  "BAL2",
+  "PLSS",
+  "PLSE",
+  "MISL",
+  "BFS1",
+  "BFE1",
+  "BFE2",
+  "TFOG",
+  "IFOG",
+  "PLAY",
+  "POSS",
+  "SPOS",
+  "VILE",
+  "FIRE",
+  "FATB",
+  "FBXP",
+  "SKEL",
+  "MANF",
+  "FATT",
+  "CPOS",
+  "SARG",
+  "HEAD",
+  "BAL7",
+  "BOSS",
+  "BOS2",
+  "SKUL",
+  "SPID",
+  "BSPI",
+  "APLS",
+  "APBX",
+  "CYBR",
+  "PAIN",
+  "SSWV",
+  "KEEN",
+  "BBRN",
+  "BOSF",
+  "ARM1",
+  "ARM2",
+  "BAR1",
+  "BEXP",
+  "FCAN",
+  "BON1",
+  "BON2",
+  "BKEY",
+  "RKEY",
+  "YKEY",
+  "BSKU",
+  "RSKU",
+  "YSKU",
+  "STIM",
+  "MEDI",
+  "SOUL",
+  "PINV",
+  "PSTR",
+  "PINS",
+  "MEGA",
+  "SUIT",
+  "PMAP",
+  "PVIS",
+  "CLIP",
+  "AMMO",
+  "ROCK",
+  "BROK",
+  "CELL",
+  "CELP",
+  "SHEL",
+  "SBOX",
+  "BPAK",
+  "BFUG",
+  "MGUN",
+  "CSAW",
+  "LAUN",
+  "PLAS",
+  "SHOT",
+  "SGN2",
+  "COLU",
+  "SMT2",
+  "GOR1",
+  "POL2",
+  "POL5",
+  "POL4",
+  "POL3",
+  "POL1",
+  "POL6",
+  "GOR2",
+  "GOR3",
+  "GOR4",
+  "GOR5",
+  "SMIT",
+  "COL1",
+  "COL2",
+  "COL3",
+  "COL4",
+  "CAND",
+  "CBRA",
+  "COL6",
+  "TRE1",
+  "TRE2",
+  "ELEC",
+  "CEYE",
+  "FSKU",
+  "COL5",
+  "TBLU",
+  "TGRN",
+  "TRED",
+  "SMBT",
+  "SMGT",
+  "SMRT",
+  "HDB1",
+  "HDB2",
+  "HDB3",
+  "HDB4",
+  "HDB5",
+  "HDB6",
+  "POB1",
+  "POB2",
+  "BRS1",
+  "TLMP",
+  "TLP2",
 ]);
 
 /** One entry of the WAD sprite namespace (the `R_InitSpriteDefs` lump scan input). */
@@ -239,8 +239,8 @@ export interface SpriteCatalogLump {
 }
 
 const ROTATE_UNSET = 0xff; // byte memset(-1); never equals false(0)/true(1)/-1.
-const CHAR_A = 'A'.charCodeAt(0);
-const CHAR_0 = '0'.charCodeAt(0);
+const CHAR_A = "A".charCodeAt(0);
+const CHAR_0 = "0".charCodeAt(0);
 
 interface SprTemp {
   readonly lump: Int16Array; // 8, -1 = unset
@@ -263,9 +263,19 @@ function freshSprTemp(): SprTemp[] {
  * namespace-relative (`lump - firstspritelump`); `I_Error` is a thrown
  * `Error` carrying the vanilla message identity.
  */
-function installSpriteLump(sprtemp: SprTemp[], state: { maxframe: number }, spritename: string, lump: number, frame: number, rotation: number, flipped: boolean): void {
+function installSpriteLump(
+  sprtemp: SprTemp[],
+  state: { maxframe: number },
+  spritename: string,
+  lump: number,
+  frame: number,
+  rotation: number,
+  flipped: boolean,
+): void {
   if (frame >= MAX_SPRITE_FRAMES || rotation > 8) {
-    throw new Error(`R_InstallSpriteLump: Bad frame characters in lump ${lump}`);
+    throw new Error(
+      `R_InstallSpriteLump: Bad frame characters in lump ${lump}`,
+    );
   }
   if (frame > state.maxframe) {
     state.maxframe = frame;
@@ -277,10 +287,14 @@ function installSpriteLump(sprtemp: SprTemp[], state: { maxframe: number }, spri
   if (rotation === 0) {
     // the lump should be used for all rotations
     if (sf.rotate === 0 /* false */) {
-      throw new Error(`R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} has multip rot=0 lump`);
+      throw new Error(
+        `R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} has multip rot=0 lump`,
+      );
     }
     if (sf.rotate === 1 /* true */) {
-      throw new Error(`R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} has rotations and a rot=0 lump`);
+      throw new Error(
+        `R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} has rotations and a rot=0 lump`,
+      );
     }
     sf.rotate = 0; // false
     for (let r = 0; r < 8; r += 1) {
@@ -292,13 +306,17 @@ function installSpriteLump(sprtemp: SprTemp[], state: { maxframe: number }, spri
 
   // the lump is only used for one rotation
   if (sf.rotate === 0 /* false */) {
-    throw new Error(`R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} has rotations and a rot=0 lump`);
+    throw new Error(
+      `R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} has rotations and a rot=0 lump`,
+    );
   }
   sf.rotate = 1; // true
 
   const r = rotation - 1; // make 0 based
   if (sf.lump[r] !== -1) {
-    throw new Error(`R_InitSprites: Sprite ${spritename} : ${String.fromCharCode(CHAR_A + frame)} : ${String.fromCharCode(CHAR_0 + 1 + r)} has two lumps mapped to it`);
+    throw new Error(
+      `R_InitSprites: Sprite ${spritename} : ${String.fromCharCode(CHAR_A + frame)} : ${String.fromCharCode(CHAR_0 + 1 + r)} has two lumps mapped to it`,
+    );
   }
   sf.lump[r] = lump;
   sf.flip[r] = flipByte;
@@ -322,7 +340,10 @@ function toSpriteFrame(sf: SprTemp): SpriteFrame {
  * unmatched names get `numFrames = 0` (vanilla `maxframe == -1`).
  * Throws (vanilla `I_Error`) on malformed sprite lumps.
  */
-export function buildSpriteCatalog(lumps: readonly SpriteCatalogLump[], names: readonly string[] = VANILLA_SPRNAMES): SpriteDef[] {
+export function buildSpriteCatalog(
+  lumps: readonly SpriteCatalogLump[],
+  names: readonly string[] = VANILLA_SPRNAMES,
+): SpriteDef[] {
   const sprites: SpriteDef[] = new Array(names.length);
 
   for (let i = 0; i < names.length; i += 1) {
@@ -333,19 +354,38 @@ export function buildSpriteCatalog(lumps: readonly SpriteCatalogLump[], names: r
 
     for (const lump of lumps) {
       // strncasecmp(lumpinfo[l].name, spritename, 4)
-      if (lump.name.length < 4 || lump.name.slice(0, 4).toUpperCase() !== prefix) {
+      if (
+        lump.name.length < 4 ||
+        lump.name.slice(0, 4).toUpperCase() !== prefix
+      ) {
         continue;
       }
       const upper = lump.name.toUpperCase();
       const frame = upper.charCodeAt(4) - CHAR_A;
       const rotation = upper.charCodeAt(5) - CHAR_0;
-      installSpriteLump(sprtemp, state, spritename, lump.spriteNumber, frame, rotation, false);
+      installSpriteLump(
+        sprtemp,
+        state,
+        spritename,
+        lump.spriteNumber,
+        frame,
+        rotation,
+        false,
+      );
 
       // if (lumpinfo[l].name[6]) — an 8-char "A2A8" mirrored second view
       if (upper.length > 6 && upper.charCodeAt(6) !== 0) {
         const frame2 = upper.charCodeAt(6) - CHAR_A;
         const rotation2 = upper.charCodeAt(7) - CHAR_0;
-        installSpriteLump(sprtemp, state, spritename, lump.spriteNumber, frame2, rotation2, true);
+        installSpriteLump(
+          sprtemp,
+          state,
+          spritename,
+          lump.spriteNumber,
+          frame2,
+          rotation2,
+          true,
+        );
       }
     }
 
@@ -365,7 +405,9 @@ export function buildSpriteCatalog(lumps: readonly SpriteCatalogLump[], names: r
         // must have all 8 frames
         for (let rotation = 0; rotation < 8; rotation += 1) {
           if (sprtemp[frame]!.lump[rotation] === -1) {
-            throw new Error(`R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} is missing rotations`);
+            throw new Error(
+              `R_InitSprites: Sprite ${spritename} frame ${String.fromCharCode(CHAR_A + frame)} is missing rotations`,
+            );
           }
         }
       }

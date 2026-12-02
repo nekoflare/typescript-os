@@ -10,16 +10,29 @@ const FACE = 0xc0c0c0;
 const WHITE = 0xffffff;
 const SHADOW = 0x808080;
 
-const blank = (width: number, height: number): Surface => ({ pixels: new Uint32Array(width * height), width, height });
+const blank = (width: number, height: number): Surface => ({
+  pixels: new Uint32Array(width * height),
+  width,
+  height,
+});
 
 /** A width x height piece of image `name` from (x, y) (transparent where the file is missing). */
-export function crop(name: string, x: number, y: number, width: number, height: number): Surface {
+export function crop(
+  name: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): Surface {
   const src = loadImage(name);
   const out = blank(width, height);
   if (src === null) return out;
   for (let row = 0; row < height && y + row < src.height; row++) {
     const from = (y + row) * src.width + x;
-    out.pixels.set(src.pixels.subarray(from, from + Math.min(width, src.width - x)), row * width);
+    out.pixels.set(
+      src.pixels.subarray(from, from + Math.min(width, src.width - x)),
+      row * width,
+    );
   }
   return out;
 }
@@ -47,8 +60,11 @@ export function embossed(s: Surface): Surface {
   }
   const out = new Uint32Array(w * h);
   for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) if (on[y * w + x] && x + 1 < w && y + 1 < h) out[(y + 1) * w + x + 1] = (0xff000000 | WHITE) >>> 0;
-  for (let i = 0; i < w * h; i++) if (on[i]) out[i] = (0xff000000 | SHADOW) >>> 0;
+    for (let x = 0; x < w; x++)
+      if (on[y * w + x] && x + 1 < w && y + 1 < h)
+        out[(y + 1) * w + x + 1] = (0xff000000 | WHITE) >>> 0;
+  for (let i = 0; i < w * h; i++)
+    if (on[i]) out[i] = (0xff000000 | SHADOW) >>> 0;
   return { pixels: out, width: w, height: h };
 }
 
@@ -81,7 +97,11 @@ export function button(cell: number): ButtonArt {
   let a = buttonArt.get(cell);
   if (a === undefined) {
     const cold = crop("ie/toolbar-cold.png", cell * 16, 0, 16, 16);
-    a = { cold, hot: crop("ie/toolbar-hot.png", cell * 16, 0, 16, 16), disabled: embossed(cold) };
+    a = {
+      cold,
+      hot: crop("ie/toolbar-hot.png", cell * 16, 0, 16, 16),
+      disabled: embossed(cold),
+    };
     buttonArt.set(cell, a);
   }
   return a;
@@ -104,7 +124,11 @@ export const BRAND_FRAMES = 41;
 const brandFrames: Surface[] = [];
 /** Frame `i` of the Windows logo in the corner: 0 is the still one, 1-40 the animation. */
 export function brand(i: number): Surface {
-  if (brandFrames.length === 0) for (let f = 0; f < BRAND_FRAMES; f++) brandFrames.push(crop("ie/brand.png", 0, f * BRAND_SIZE, BRAND_SIZE, BRAND_SIZE));
+  if (brandFrames.length === 0)
+    for (let f = 0; f < BRAND_FRAMES; f++)
+      brandFrames.push(
+        crop("ie/brand.png", 0, f * BRAND_SIZE, BRAND_SIZE, BRAND_SIZE),
+      );
   return brandFrames[i % BRAND_FRAMES];
 }
 
@@ -114,7 +138,8 @@ const glyph = (rows: string[], color: number): Surface => {
   const width = rows[0].length;
   const out = blank(width, rows.length);
   rows.forEach((r, y) => {
-    for (let x = 0; x < width; x++) if (r[x] === "k") out.pixels[y * width + x] = (0xff000000 | color) >>> 0;
+    for (let x = 0; x < width; x++)
+      if (r[x] === "k") out.pixels[y * width + x] = (0xff000000 | color) >>> 0;
   });
   return out;
 };
@@ -123,7 +148,10 @@ const glyph = (rows: string[], color: number): Surface => {
 export const DROP = glyph(["kkkkk", ".kkk.", "..k.."], 0x000000);
 export const DROP_DISABLED = embossed(DROP);
 /** A combo box's arrow. */
-export const COMBO_DROP = glyph(["kkkkkkk", ".kkkkk.", "..kkk..", "...k..."], 0x000000);
+export const COMBO_DROP = glyph(
+  ["kkkkkkk", ".kkkkk.", "..kkk..", "...k..."],
+  0x000000,
+);
 
 /** A status bar's size grip: three diagonal ridges. */
 export const GRIP: Surface = (() => {
@@ -140,7 +168,10 @@ export const GRIP: Surface = (() => {
 })();
 
 /** A close box's X, for the Explorer Bar's caption. */
-export const SMALL_CLOSE = glyph(["k.....k", ".k...k.", "..k.k..", "...k...", "..k.k..", ".k...k.", "k.....k"], 0x000000);
+export const SMALL_CLOSE = glyph(
+  ["k.....k", ".k...k.", "..k.k..", "...k...", "..k.k..", ".k...k.", "k.....k"],
+  0x000000,
+);
 
 export { FACE, SHADOW, WHITE };
 

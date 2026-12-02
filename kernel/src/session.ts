@@ -15,26 +15,52 @@ type SessionState = {
   /** Whose it is (null: nobody is logged on). */
   user: User | null;
 };
-export const useSession = create<SessionState>()(() => ({ number: 0, user: null }));
+export const useSession = create<SessionState>()(() => ({
+  number: 0,
+  user: null,
+}));
 
 /** Files, as who's logged on has them. */
 let own: Files = new Files({ uid: 65534, gid: 65534, groups: [] });
 export const sessionFiles = (): Files => own;
-export const credentials = (u: User): Credentials => ({ uid: u.uid, gid: u.gid, groups: u.groups });
+export const credentials = (u: User): Credentials => ({
+  uid: u.uid,
+  gid: u.gid,
+  groups: u.groups,
+});
 export const currentUser = (): User | null => useSession.getState().user;
 
 /** An account, as programs are started for it. */
 export function userOf(a: Account): User {
-  return { name: a.name, uid: a.uid, gid: a.gid, groups: groupIds(a), home: a.home, shell: a.shell };
+  return {
+    name: a.name,
+    uid: a.uid,
+    gid: a.gid,
+    groups: groupIds(a),
+    home: a.home,
+    shell: a.shell,
+  };
 }
 /** Root's. */
 export function rootUser(): User {
   const a = useAccounts.getState().users.find((u) => u.uid === 0);
-  return a === undefined ? { name: "root", uid: 0, gid: 0, groups: [], home: "/root", shell: "/bin/sh" } : userOf(a);
+  return a === undefined
+    ? {
+        name: "root",
+        uid: 0,
+        gid: 0,
+        groups: [],
+        home: "/root",
+        shell: "/bin/sh",
+      }
+    : userOf(a);
 }
 
 /** What's told when somebody has logged on, and (first) when they log off. */
-type Hook = { begin?(user: User): void | Promise<void>; end?(): void | Promise<void> };
+type Hook = {
+  begin?(user: User): void | Promise<void>;
+  end?(): void | Promise<void>;
+};
 const hooks: Hook[] = [];
 export function onSession(h: Hook): void {
   hooks.push(h);
@@ -77,5 +103,6 @@ useAccounts.subscribe(({ users }) => {
   const a = user === null ? undefined : users.find((x) => x.uid === user.uid);
   if (user === null || a === undefined) return;
   const now = userOf(a);
-  if (JSON.stringify(now) !== JSON.stringify(user)) useSession.setState({ user: now });
+  if (JSON.stringify(now) !== JSON.stringify(user))
+    useSession.setState({ user: now });
 });

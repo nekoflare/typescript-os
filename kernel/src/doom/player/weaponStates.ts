@@ -19,19 +19,38 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import type { GameMode } from '@/doom/bootstrap/gameMode';
-import type { Mobj } from '@/doom/world/mobj';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import type { Player, PspriteDef } from './playerSpawn';
+import type { Fixed } from "@/doom/core/fixed";
+import type { GameMode } from "@/doom/bootstrap/gameMode";
+import type { Mobj } from "@/doom/world/mobj";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import type { Player, PspriteDef } from "./playerSpawn";
 
-import { FRACUNIT } from '@/doom/core/fixed';
-import { fixedMul } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, FINEANGLES, FINEMASK, finecosine, finesine } from '@/doom/core/trig';
-import { BT_ATTACK } from '@/doom/input/ticcmd';
-import { StateNum, STATES, setMobjState } from '@/doom/world/mobj';
-import { PlayerState, PsprNum, WEAPONBOTTOM, WEAPONTOP, WEAPON_INFO, WeaponType, WP_NOCHANGE, LOWERSPEED, RAISESPEED, bringUpWeapon, pspriteActions, setPsprite } from './playerSpawn';
-import { checkAmmo } from './weapons';
+import { FRACUNIT } from "@/doom/core/fixed";
+import { fixedMul } from "@/doom/core/fixed";
+import {
+  ANGLETOFINESHIFT,
+  FINEANGLES,
+  FINEMASK,
+  finecosine,
+  finesine,
+} from "@/doom/core/trig";
+import { BT_ATTACK } from "@/doom/input/ticcmd";
+import { StateNum, STATES, setMobjState } from "@/doom/world/mobj";
+import {
+  PlayerState,
+  PsprNum,
+  WEAPONBOTTOM,
+  WEAPONTOP,
+  WEAPON_INFO,
+  WeaponType,
+  WP_NOCHANGE,
+  LOWERSPEED,
+  RAISESPEED,
+  bringUpWeapon,
+  pspriteActions,
+  setPsprite,
+} from "./playerSpawn";
+import { checkAmmo } from "./weapons";
 
 // ── Context ──────────────────────────────────────────────────────────
 
@@ -107,7 +126,11 @@ export function fireWeapon(player: Player): void {
  * @param player - The player dropping the weapon.
  */
 export function dropWeapon(player: Player): void {
-  setPsprite(player, PsprNum.WEAPON, WEAPON_INFO[player.readyweapon]!.downstate);
+  setPsprite(
+    player,
+    PsprNum.WEAPON,
+    WEAPON_INFO[player.readyweapon]!.downstate,
+  );
 }
 
 // ── Action functions ─────────────────────────────────────────────────
@@ -129,13 +152,19 @@ export function aWeaponReady(player: Player, psp: PspriteDef): void {
 
   // Reset player mobj from attack animation frames.
   if (player.mo) {
-    if (player.mo.state === STATES[StateNum.PLAY_ATK1] || player.mo.state === STATES[StateNum.PLAY_ATK2]) {
+    if (
+      player.mo.state === STATES[StateNum.PLAY_ATK1] ||
+      player.mo.state === STATES[StateNum.PLAY_ATK2]
+    ) {
       setMobjState(player.mo, StateNum.PLAY, context.thinkerList);
     }
   }
 
   // Chainsaw idle sound.
-  if (player.readyweapon === WeaponType.CHAINSAW && psp.state === STATES[StateNum.SAW]) {
+  if (
+    player.readyweapon === WeaponType.CHAINSAW &&
+    psp.state === STATES[StateNum.SAW]
+  ) {
     if (context.startSound && player.mo) {
       context.startSound(player.mo, SFX_SAWIDL);
     }
@@ -150,7 +179,11 @@ export function aWeaponReady(player: Player, psp: PspriteDef): void {
 
   // Check for fire button.
   if (player.cmd.buttons & BT_ATTACK) {
-    if (!player.attackdown || (player.readyweapon !== WeaponType.MISSILE && player.readyweapon !== WeaponType.BFG)) {
+    if (
+      !player.attackdown ||
+      (player.readyweapon !== WeaponType.MISSILE &&
+        player.readyweapon !== WeaponType.BFG)
+    ) {
       player.attackdown = true;
       fireWeapon(player);
       return;
@@ -220,7 +253,11 @@ export function aRaise(player: Player, psp: PspriteDef): void {
 export function aReFire(player: Player, _psp: PspriteDef): void {
   if (!context) return;
 
-  if (player.cmd.buttons & BT_ATTACK && player.pendingweapon === WP_NOCHANGE && player.health) {
+  if (
+    player.cmd.buttons & BT_ATTACK &&
+    player.pendingweapon === WP_NOCHANGE &&
+    player.health
+  ) {
     player.refire++;
     fireWeapon(player);
   } else {
@@ -253,7 +290,11 @@ export function aGunFlash(player: Player, _psp: PspriteDef): void {
     setMobjState(player.mo, StateNum.PLAY_ATK2, context.thinkerList);
   }
 
-  setPsprite(player, PsprNum.FLASH, WEAPON_INFO[player.readyweapon]!.flashstate);
+  setPsprite(
+    player,
+    PsprNum.FLASH,
+    WEAPON_INFO[player.readyweapon]!.flashstate,
+  );
 }
 
 /**

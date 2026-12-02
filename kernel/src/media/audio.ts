@@ -21,7 +21,13 @@ import { VorbisDecoder, vorbisToStereo } from "./vorbis";
 export class AudioError extends Error {}
 
 /** Samples, interleaved (1 or 2 channels; a WAV's may be more), at a rate; and what they're of, as it was said when they were decoded (a chained Ogg's next song, a station's next title). */
-export type Pcm = { samples: Float32Array | Int16Array; rate: number; channels: number; description: string; tags: Tags };
+export type Pcm = {
+  samples: Float32Array | Int16Array;
+  rate: number;
+  channels: number;
+  description: string;
+  tags: Tags;
+};
 
 export type Format = "wav" | "aac" | "ogg" | "ts";
 
@@ -71,7 +77,10 @@ export class AudioDecoder {
     if (this.format === null) {
       const rest = this.sniff(new Uint8Array(0), true);
       if (this.format === null) {
-        if (this.head.length || this.start > 0) throw new AudioError("this isn't a sound file it plays (WAV, AAC, Ogg Vorbis, MPEG-TS)");
+        if (this.head.length || this.start > 0)
+          throw new AudioError(
+            "this isn't a sound file it plays (WAV, AAC, Ogg Vorbis, MPEG-TS)",
+          );
         return out;
       }
       this.feed(rest, out, true);
@@ -93,7 +102,8 @@ export class AudioDecoder {
   /** Seconds the stream lasts, if a header says, or else as estimated from its size and what's been decoded (null: no idea yet). */
   duration(size: number): number | null {
     const w = this.wav?.format;
-    if (w != null && w.dataBytes !== null) return w.dataBytes / w.blockAlign / w.rate;
+    if (w != null && w.dataBytes !== null)
+      return w.dataBytes / w.blockAlign / w.rate;
     if (this.seconds < 1 || this.bytes === 0) return null;
     return ((size - this.start) * this.seconds) / this.bytes;
   }
@@ -102,13 +112,20 @@ export class AudioDecoder {
   seekTarget(fraction: number, size: number): { offset: number; time: number } {
     const w = this.wav?.format;
     if (this.wav !== null && w != null && w.dataBytes !== null) {
-      const at = Math.floor((fraction * w.dataBytes) / w.blockAlign) * w.blockAlign;
+      const at =
+        Math.floor((fraction * w.dataBytes) / w.blockAlign) * w.blockAlign;
       this.wav.seekData(at);
-      return { offset: this.wav.dataStart + at, time: at / w.blockAlign / w.rate };
+      return {
+        offset: this.wav.dataStart + at,
+        time: at / w.blockAlign / w.rate,
+      };
     }
     const d = this.duration(size) ?? 0;
     this.seek();
-    return { offset: this.start + Math.floor(fraction * (size - this.start)), time: fraction * d };
+    return {
+      offset: this.start + Math.floor(fraction * (size - this.start)),
+      time: fraction * d,
+    };
   }
 
   /** Bytes buffered until what they are can be told; the rest of them once it can. */
@@ -145,7 +162,8 @@ export class AudioDecoder {
       return new Uint8Array(0);
     }
     this.head = new Uint8Array(0);
-    const str = (at: number, n: number) => String.fromCharCode(...d.subarray(at, at + n));
+    const str = (at: number, n: number) =>
+      String.fromCharCode(...d.subarray(at, at + n));
     if (str(0, 4) === "RIFF" && str(8, 4) === "WAVE") {
       this.format = "wav";
       this.wav = new WavReader();
@@ -165,11 +183,18 @@ export class AudioDecoder {
           this.adts = new AdtsReader();
           break;
         }
-        if ((d[k + 1] & 0x06) !== 0 && (d[k + 2] & 0xf0) !== 0xf0 && (d[k + 2] & 0x0c) !== 0x0c) throw new AudioError("MP3 isn't supported yet");
+        if (
+          (d[k + 1] & 0x06) !== 0 &&
+          (d[k + 2] & 0xf0) !== 0xf0 &&
+          (d[k + 2] & 0x0c) !== 0x0c
+        )
+          throw new AudioError("MP3 isn't supported yet");
       }
       if (this.format === null) {
         if (d.length === 0) return d;
-        throw new AudioError("this isn't a sound file it plays (WAV, AAC, Ogg Vorbis, MPEG-TS)");
+        throw new AudioError(
+          "this isn't a sound file it plays (WAV, AAC, Ogg Vorbis, MPEG-TS)",
+        );
       }
     }
     return d;
@@ -197,7 +222,8 @@ export class AudioDecoder {
         if (end) packets.push(...this.ts!.end());
         for (const p of packets) {
           if (p.kind === "id3") this.setTags(readId3(p.data));
-          else if (p.codec === "mpeg") throw new AudioError("MP3 isn't supported yet");
+          else if (p.codec === "mpeg")
+            throw new AudioError("MP3 isn't supported yet");
           else this.frames(this.adts!.push(p.data), out);
         }
         if (end) this.frames(this.adts!.push(new Uint8Array(0), true), out);
@@ -211,7 +237,11 @@ export class AudioDecoder {
 
   private frames(frames: AdtsFrame[], out: Pcm[]): void {
     for (const f of frames) {
-      if (this.aac === null || this.aac.rate !== f.header.rate || (f.header.channelConfig === 1) !== (this.aac.channels === 1)) {
+      if (
+        this.aac === null ||
+        this.aac.rate !== f.header.rate ||
+        (f.header.channelConfig === 1) !== (this.aac.channels === 1)
+      ) {
         this.aac = new AacDecoder(f.header);
         this.description = `AAC ${khz(this.aac.rate)}${chans(this.aac.channels)}`;
       }
@@ -221,12 +251,14 @@ export class AudioDecoder {
         this.damagedRun = 0;
       } catch (e) {
         if (!(e instanceof AacError)) throw e;
-        if (++this.damagedRun > DAMAGED_MAX) throw new AudioError(`the AAC is damaged: ${e.message}`);
+        if (++this.damagedRun > DAMAGED_MAX)
+          throw new AudioError(`the AAC is damaged: ${e.message}`);
         this.damaged++;
         this.aac.reset();
         pcm = new Float32Array(1024 * this.aac.channels);
       }
-      if (this.aac.sbr && !this.description.includes("HE-AAC")) this.description = `HE-AAC ${khz(this.aac.rate)}${chans(this.aac.channels)} (no SBR: its high band isn't decoded)`;
+      if (this.aac.sbr && !this.description.includes("HE-AAC"))
+        this.description = `HE-AAC ${khz(this.aac.rate)}${chans(this.aac.channels)} (no SBR: its high band isn't decoded)`;
       this.emit(out, pcm, this.aac.rate, this.aac.channels);
     }
   }
@@ -244,9 +276,12 @@ export class AudioDecoder {
       this.vorbis = null;
       this.vorbisHeaders = [];
       const magic = String.fromCharCode(...d.subarray(0, 8));
-      if (magic.startsWith("OpusHead")) throw new AudioError("Opus isn't supported yet");
-      if (magic.startsWith("\x7fFLAC") || magic.startsWith("fLaC")) throw new AudioError("FLAC isn't supported yet");
-      if (!magic.startsWith("\x01vorbis")) throw new AudioError("an Ogg stream of a codec it doesn't know");
+      if (magic.startsWith("OpusHead"))
+        throw new AudioError("Opus isn't supported yet");
+      if (magic.startsWith("\x7fFLAC") || magic.startsWith("fLaC"))
+        throw new AudioError("FLAC isn't supported yet");
+      if (!magic.startsWith("\x01vorbis"))
+        throw new AudioError("an Ogg stream of a codec it doesn't know");
     }
     if (this.vorbis === null) {
       this.vorbisHeaders.push(d);
@@ -263,9 +298,20 @@ export class AudioDecoder {
     if (pcm.length) this.emit(out, pcm, v.rate, Math.min(2, v.channels));
   }
 
-  private emit(out: Pcm[], samples: Float32Array | Int16Array, rate: number, channels: number): void {
+  private emit(
+    out: Pcm[],
+    samples: Float32Array | Int16Array,
+    rate: number,
+    channels: number,
+  ): void {
     this.seconds += samples.length / channels / rate;
-    out.push({ samples, rate, channels, description: this.description, tags: this.tags });
+    out.push({
+      samples,
+      rate,
+      channels,
+      description: this.description,
+      tags: this.tags,
+    });
   }
 
   private setTags(t: Tags): void {

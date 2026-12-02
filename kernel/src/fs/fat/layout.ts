@@ -39,7 +39,8 @@ export type Geometry = {
 };
 
 const u16 = (b: Uint8Array, at: number): number => b[at] | (b[at + 1] << 8);
-const u32 = (b: Uint8Array, at: number): number => (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
+const u32 = (b: Uint8Array, at: number): number =>
+  (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) >>> 0;
 const pow2 = (n: number): boolean => n > 0 && (n & (n - 1)) === 0;
 
 export function put16(b: Uint8Array, at: number, v: number): void {
@@ -53,7 +54,10 @@ export function put32(b: Uint8Array, at: number, v: number): void {
 export { u16, u32 };
 
 /** The boot sector's geometry, or what's wrong with it. FAT32 is the BPB without a 16-bit FAT size (as Linux decides); FAT12 and 16 go by the cluster count. */
-export function parseBoot(b: Uint8Array, volumeBytes: number): Geometry | string {
+export function parseBoot(
+  b: Uint8Array,
+  volumeBytes: number,
+): Geometry | string {
   if (b[0] !== 0xeb && b[0] !== 0xe9) return "no jump instruction";
   const bps = u16(b, 11);
   const spc = b[13];
@@ -70,13 +74,15 @@ export function parseBoot(b: Uint8Array, volumeBytes: number): Geometry | string
   if (reserved === 0) return "no reserved sectors";
   if (fats === 0 || fats > 4) return `${fats} FATs`;
   if (fatSectors === 0) return "no FAT";
-  if (is32 && rootEntries !== 0) return "a FAT32 BPB with a fixed root directory";
+  if (is32 && rootEntries !== 0)
+    return "a FAT32 BPB with a fixed root directory";
   if (!is32 && rootEntries === 0) return "no root directory";
   if (media < 0xf0 && media !== 0) return `media byte ${media.toString(16)}`;
   const rootSectors = Math.ceil((rootEntries * 32) / bps);
   const dataSector = reserved + fats * fatSectors + rootSectors;
   if (total <= dataSector) return "no room for data";
-  if (total * bps > volumeBytes) return `${total} sectors on a disk of ${Math.floor(volumeBytes / bps)}`;
+  if (total * bps > volumeBytes)
+    return `${total} sectors on a disk of ${Math.floor(volumeBytes / bps)}`;
   let clusters = Math.floor((total - dataSector) / spc);
   const kind: FatKind = is32 ? 32 : clusters <= 4084 ? 12 : 16;
   // A FAT too small for the clusters: only what it can say is used.
@@ -88,9 +94,11 @@ export function parseBoot(b: Uint8Array, volumeBytes: number): Geometry | string
   const hasExt = b[ext + 2] === 0x29 || b[ext + 2] === 0x28;
   const extFlags = is32 ? u16(b, 40) : 0;
   const rootCluster = is32 ? u32(b, 44) : 0;
-  if (is32 && (rootCluster < 2 || rootCluster >= clusters + 2)) return `root cluster ${rootCluster}`;
+  if (is32 && (rootCluster < 2 || rootCluster >= clusters + 2))
+    return `root cluster ${rootCluster}`;
   let label = "";
-  if (b[ext + 2] === 0x29) label = decodeShort(b.subarray(ext + 7, ext + 18), 0, true);
+  if (b[ext + 2] === 0x29)
+    label = decodeShort(b.subarray(ext + 7, ext + 18), 0, true);
   return {
     kind,
     bytesPerSector: bps,
@@ -146,7 +154,8 @@ export type Entry = {
 /** Long name slots' checksum of the 11-byte 8.3 name. */
 export function checksum(name11: Uint8Array): number {
   let sum = 0;
-  for (let i = 0; i < 11; i++) sum = (((sum & 1) << 7) + (sum >> 1) + name11[i]) & 0xff;
+  for (let i = 0; i < 11; i++)
+    sum = (((sum & 1) << 7) + (sum >> 1) + name11[i]) & 0xff;
   return sum;
 }
 
@@ -196,23 +205,35 @@ export function parseDir(raw: Uint8Array, dots?: Entry[]): Entry[] {
       lfnNext = ord - 1;
       continue;
     }
-    const hadLfn = lfnOk && lfnNext === 0 && checksum(raw.subarray(at, at + 11)) === lfnSum;
+    const hadLfn =
+      lfnOk && lfnNext === 0 && checksum(raw.subarray(at, at + 11)) === lfnSum;
     const first = hadLfn ? lfnFirst : i;
     const units = hadLfn ? lfn.flat() : null;
     lfnOk = false;
     if (attr & ATTR_VOLUME && !(attr & ATTR_DIR)) continue;
     const short = String.fromCharCode(...raw.subarray(at, at + 11));
     const cluster = u16(raw, at + 26) | (u16(raw, at + 20) << 16);
-    const e: Entry = { name: "", short, first, slot: i, attr, cluster, size: u32(raw, at + 28) };
+    const e: Entry = {
+      name: "",
+      short,
+      first,
+      slot: i,
+      attr,
+      cluster,
+      size: u32(raw, at + 28),
+    };
     if (short === ".          " || short === "..         ") {
       dots?.push({ ...e, name: short.trim() });
       continue;
     }
     if (units !== null) {
       const end = units.indexOf(0);
-      e.name = String.fromCharCode(...(end < 0 ? units : units.slice(0, end)).filter((u) => u !== 0xffff));
+      e.name = String.fromCharCode(
+        ...(end < 0 ? units : units.slice(0, end)).filter((u) => u !== 0xffff),
+      );
     }
-    if (e.name === "") e.name = decodeShort(raw.subarray(at, at + 11), raw[at + 12], false);
+    if (e.name === "")
+      e.name = decodeShort(raw.subarray(at, at + 11), raw[at + 12], false);
     out.push(e);
   }
   return out;
@@ -225,11 +246,14 @@ export function parseDir(raw: Uint8Array, dots?: Entry[]): Entry[] {
 const CP437 =
   "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ";
 
-const byteChar = (c: number): string => (c < 0x80 ? String.fromCharCode(c) : CP437[c - 0x80]);
+const byteChar = (c: number): string =>
+  c < 0x80 ? String.fromCharCode(c) : CP437[c - 0x80];
 
 /** An 8.3 name's 11 bytes as text: "README.TXT", or with NT's case bits "readme.txt"; a label's whole 11 bytes. */
 export function decodeShort(b: Uint8Array, nt: number, label: boolean): string {
-  const chars = [...b.subarray(0, 11)].map((c, i) => (i === 0 && c === 0x05 ? byteChar(0xe5) : byteChar(c)));
+  const chars = [...b.subarray(0, 11)].map((c, i) =>
+    i === 0 && c === 0x05 ? byteChar(0xe5) : byteChar(c),
+  );
   if (label) return chars.join("").trimEnd();
   let base = chars.slice(0, 8).join("").trimEnd();
   let ext = chars.slice(8).join("").trimEnd();
@@ -254,7 +278,9 @@ export function fold(name: string): string {
 }
 
 /** A name as stored (trailing dots and spaces dropped), or the error code for it. */
-export function checkName(name: string): string | { code: "EINVAL" | "ENAMETOOLONG" } {
+export function checkName(
+  name: string,
+): string | { code: "EINVAL" | "ENAMETOOLONG" } {
   const n = name.replace(/[. ]+$/, "");
   if (n === "") return { code: "EINVAL" };
   if (n.length > 255) return { code: "ENAMETOOLONG" };
@@ -267,7 +293,8 @@ export function checkName(name: string): string | { code: "EINVAL" | "ENAMETOOLO
 
 /** Characters an 8.3 name may have besides letters and digits. */
 const SHORT_OK = "$%'-_@~`!(){}^#&";
-const shortChar = (c: string): boolean => (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || SHORT_OK.includes(c);
+const shortChar = (c: string): boolean =>
+  (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || SHORT_OK.includes(c);
 
 /** The 8.3 form of a name that is one already ("readme.txt": "README  TXT", lowercase bits), or null. */
 export function exact83(name: string): { short: string; nt: number } | null {
@@ -276,7 +303,10 @@ export function exact83(name: string): { short: string; nt: number } | null {
   const base = m[1];
   const ext = m[2] ?? "";
   let nt = 0;
-  for (const [part, bit] of [[base, LOWER_BASE], [ext, LOWER_EXT]] as const) {
+  for (const [part, bit] of [
+    [base, LOWER_BASE],
+    [ext, LOWER_EXT],
+  ] as const) {
     const up = part.toUpperCase();
     if (![...up].every(shortChar)) return null;
     if (part === up) continue;
@@ -284,7 +314,10 @@ export function exact83(name: string): { short: string; nt: number } | null {
     nt |= bit;
   }
   if (base[0] === " ") return null;
-  return { short: base.toUpperCase().padEnd(8) + ext.toUpperCase().padEnd(3), nt };
+  return {
+    short: base.toUpperCase().padEnd(8) + ext.toUpperCase().padEnd(3),
+    nt,
+  };
 }
 
 /**
@@ -293,21 +326,28 @@ export function exact83(name: string): { short: string; nt: number } | null {
  * base, characters 8.3 can't have as "_"), then "~1".."~4", then two
  * characters, a hash and "~1".., until `taken` says no.
  */
-export function makeShort(name: string, taken: (short: string) => boolean): string {
-  const map = (s: string): string => [...upper(s)].map((c) => (shortChar(c) ? c : "_")).join("");
+export function makeShort(
+  name: string,
+  taken: (short: string) => boolean,
+): string {
+  const map = (s: string): string =>
+    [...upper(s)].map((c) => (shortChar(c) ? c : "_")).join("");
   const s = name.replace(/ /g, "").replace(/^\.+/, "");
   const dot = s.lastIndexOf(".");
   let base = map((dot > 0 ? s.slice(0, dot) : s).replace(/\./g, "")) || "_";
   const ext = map(dot > 0 ? s.slice(dot + 1) : "").slice(0, 3);
   base = base.slice(0, 8);
-  const with_ = (b: string, tail: string): string => (b.slice(0, 8 - tail.length) + tail).padEnd(8) + ext.padEnd(3);
+  const with_ = (b: string, tail: string): string =>
+    (b.slice(0, 8 - tail.length) + tail).padEnd(8) + ext.padEnd(3);
   for (let n = 1; n <= 4; n++) {
     const c = with_(base, `~${n}`);
     if (!taken(c)) return c;
   }
   let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 37 + name.charCodeAt(i)) & 0xffff;
-  const hashed = base.slice(0, 2) + h.toString(16).toUpperCase().padStart(4, "0");
+  for (let i = 0; i < name.length; i++)
+    h = (h * 37 + name.charCodeAt(i)) & 0xffff;
+  const hashed =
+    base.slice(0, 2) + h.toString(16).toUpperCase().padStart(4, "0");
   for (let n = 1; n < 1000000; n++) {
     const c = with_(hashed, `~${n}`);
     if (!taken(c)) return c;
@@ -316,7 +356,13 @@ export function makeShort(name: string, taken: (short: string) => boolean): stri
 }
 
 /** The slots for `name` with 8.3 name `short`: long name slots (last part first) unless `lfn` is false, then the 8.3 entry (`entry`'s fields, the name put in). */
-export function nameSlots(name: string, short: string, nt: number, lfn: boolean, entry: Uint8Array): Uint8Array {
+export function nameSlots(
+  name: string,
+  short: string,
+  nt: number,
+  lfn: boolean,
+  entry: Uint8Array,
+): Uint8Array {
   const n11 = new Uint8Array(11);
   for (let i = 0; i < 11; i++) n11[i] = short.charCodeAt(i);
   if (n11[0] === 0xe5) n11[0] = 0x05;
@@ -330,7 +376,11 @@ export function nameSlots(name: string, short: string, nt: number, lfn: boolean,
     out[at + 13] = sum;
     LFN_UNITS.forEach((o, j) => {
       const i = (k - 1) * 13 + j;
-      put16(out, at + o, i < name.length ? name.charCodeAt(i) : i === name.length ? 0 : 0xffff);
+      put16(
+        out,
+        at + o,
+        i < name.length ? name.charCodeAt(i) : i === name.length ? 0 : 0xffff,
+      );
     });
   }
   const at = count * ENTRY;
@@ -358,7 +408,11 @@ const FAT_EPOCH = daysFromCivil(1980, 1, 1) * 86400000;
 const FAT_END = daysFromCivil(2108, 1, 1) * 86400000 - 1000;
 
 /** Milliseconds as FAT's date, time and hundredths (0-199: 10 ms units past the 2 s). */
-export function toFat(ms: number): { date: number; time: number; tenth: number } {
+export function toFat(ms: number): {
+  date: number;
+  time: number;
+  tenth: number;
+} {
   const t = Math.min(Math.max(ms, FAT_EPOCH), FAT_END);
   const c = civil(t);
   return {
@@ -371,8 +425,16 @@ export function toFat(ms: number): { date: number; time: number; tenth: number }
 /** FAT's date and time as milliseconds (date 0: never, so 0). */
 export function fromFat(date: number, time: number, tenth = 0): number {
   if (date === 0) return 0;
-  const days = daysFromCivil((date >> 9) + 1980, (date >> 5) & 15 || 1, date & 31 || 1);
-  return days * 86400000 + ((time >> 11) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2) * 1000 + Math.min(tenth, 199) * 10;
+  const days = daysFromCivil(
+    (date >> 9) + 1980,
+    (date >> 5) & 15 || 1,
+    date & 31 || 1,
+  );
+  return (
+    days * 86400000 +
+    ((time >> 11) * 3600 + ((time >> 5) & 63) * 60 + (time & 31) * 2) * 1000 +
+    Math.min(tenth, 199) * 10
+  );
 }
 
 /** A volume serial number for a new file system, from the clock as DOS made them. */

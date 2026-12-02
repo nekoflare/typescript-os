@@ -25,15 +25,19 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { MapSubsector } from '@/doom/map/bspStructs';
+import type { MapSubsector } from "@/doom/map/bspStructs";
 
-import type { AddLineSeg, AddLineSector } from './addLine';
-import type { SubsectorVisitor } from './renderBspNode';
-import { renderSubsector } from './renderSubsector';
-import type { RenderSubsectorResult, RenderSubsectorScene, RenderSubsectorView } from './renderSubsector';
-import type { SegStore } from './segStoreFactory';
-import type { ClipState } from './solidSegs';
-import type { VisplanePool } from './visplanes';
+import type { AddLineSeg, AddLineSector } from "./addLine";
+import type { SubsectorVisitor } from "./renderBspNode";
+import { renderSubsector } from "./renderSubsector";
+import type {
+  RenderSubsectorResult,
+  RenderSubsectorScene,
+  RenderSubsectorView,
+} from "./renderSubsector";
+import type { SegStore } from "./segStoreFactory";
+import type { ClipState } from "./solidSegs";
+import type { VisplanePool } from "./visplanes";
 
 /** The map accessors + bound render context the visitor closes over. */
 export interface SubsectorVisitorDeps {
@@ -64,7 +68,9 @@ export interface SubsectorVisitorDeps {
  * renderBspNode(bspScene, checkBBoxView, state, onSubsector);
  * ```
  */
-export function makeSubsectorVisitor(deps: SubsectorVisitorDeps): SubsectorVisitor {
+export function makeSubsectorVisitor(
+  deps: SubsectorVisitorDeps,
+): SubsectorVisitor {
   return (subsectorIndex: number): void => {
     const sub = deps.subsectorAt(subsectorIndex);
     const scene: RenderSubsectorScene = {

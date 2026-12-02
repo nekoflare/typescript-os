@@ -66,12 +66,12 @@
  * ```
  */
 
-import { MAXVISPLANES, SCREENWIDTH } from './projection';
-import type { Visplane } from './renderLimits';
-import { VISPLANE_TOP_UNFILLED } from './renderLimits';
+import { MAXVISPLANES, SCREENWIDTH } from "./projection";
+import type { Visplane } from "./renderLimits";
+import { VISPLANE_TOP_UNFILLED } from "./renderLimits";
 
-export { MAXVISPLANES } from './projection';
-export { VISPLANE_TOP_UNFILLED } from './renderLimits';
+export { MAXVISPLANES } from "./projection";
+export { VISPLANE_TOP_UNFILLED } from "./renderLimits";
 
 /**
  * Preallocated visplane ring mirroring vanilla `visplane_t
@@ -105,7 +105,9 @@ export interface VisplanePool {
  * their own.  {@link findPlane} and {@link checkPlane} return
  * references into the pool's `planes` array.
  */
-export function createVisplanePool(options: { readonly screenWidth?: number } = {}): VisplanePool {
+export function createVisplanePool(
+  options: { readonly screenWidth?: number } = {},
+): VisplanePool {
   const screenWidth = options.screenWidth ?? SCREENWIDTH;
   const planes: Visplane[] = [];
   for (let i = 0; i < MAXVISPLANES; i += 1) {
@@ -156,7 +158,13 @@ export function clearPlanes(pool: VisplanePool): void {
  * with the first covered column range.  Throws `RangeError` when the
  * pool is full.
  */
-export function findPlane(pool: VisplanePool, height: number, picnum: number, lightlevel: number, skyFlatNum: number): Visplane {
+export function findPlane(
+  pool: VisplanePool,
+  height: number,
+  picnum: number,
+  lightlevel: number,
+  skyFlatNum: number,
+): Visplane {
   let effectiveHeight = height | 0;
   let effectiveLight = lightlevel | 0;
   if (picnum === skyFlatNum) {
@@ -168,13 +176,17 @@ export function findPlane(pool: VisplanePool, height: number, picnum: number, li
   const count = pool.count;
   for (let i = 0; i < count; i += 1) {
     const check = planes[i]!;
-    if (check.height === effectiveHeight && check.picnum === picnum && check.lightlevel === effectiveLight) {
+    if (
+      check.height === effectiveHeight &&
+      check.picnum === picnum &&
+      check.lightlevel === effectiveLight
+    ) {
       return check;
     }
   }
 
   if (count === MAXVISPLANES) {
-    throw new RangeError('R_FindPlane: no more visplanes');
+    throw new RangeError("R_FindPlane: no more visplanes");
   }
 
   const plane = planes[count]!;
@@ -209,7 +221,12 @@ export function findPlane(pool: VisplanePool, height: number, picnum: number, li
  *    `[start, stop]` — NOT the union — and its `top` is refilled with
  *    the fencepost sentinel.  Throws `RangeError` on pool overflow.
  */
-export function checkPlane(pool: VisplanePool, plane: Visplane, start: number, stop: number): Visplane {
+export function checkPlane(
+  pool: VisplanePool,
+  plane: Visplane,
+  start: number,
+  stop: number,
+): Visplane {
   let intrl: number;
   let intrh: number;
   let unionl: number;
@@ -245,7 +262,7 @@ export function checkPlane(pool: VisplanePool, plane: Visplane, start: number, s
 
   const count = pool.count;
   if (count === MAXVISPLANES) {
-    throw new RangeError('R_CheckPlane: no more visplanes');
+    throw new RangeError("R_CheckPlane: no more visplanes");
   }
 
   const newPlane = pool.planes[count]!;

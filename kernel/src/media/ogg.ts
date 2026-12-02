@@ -43,9 +43,16 @@ export class OggReader {
     const d = this.buf;
     let at = 0;
     while (at + 27 <= d.length) {
-      if (d[at] !== 0x4f || d[at + 1] !== 0x67 || d[at + 2] !== 0x67 || d[at + 3] !== 0x53 || d[at + 4] !== 0) {
+      if (
+        d[at] !== 0x4f ||
+        d[at + 1] !== 0x67 ||
+        d[at + 2] !== 0x67 ||
+        d[at + 3] !== 0x53 ||
+        d[at + 4] !== 0
+      ) {
         at++;
-        if (++this.skipped > SYNC_MAX && this.serial < 0) throw new OggError("this isn't Ogg (no pages)");
+        if (++this.skipped > SYNC_MAX && this.serial < 0)
+          throw new OggError("this isn't Ogg (no pages)");
         continue;
       }
       const segments = d[at + 26];
@@ -69,12 +76,32 @@ export class OggReader {
     this.resync = true;
   }
 
-  private page(d: Uint8Array, at: number, segments: number, out: OggPacket[]): void {
+  private page(
+    d: Uint8Array,
+    at: number,
+    segments: number,
+    out: OggPacket[],
+  ): void {
     const type = d[at + 5];
-    const granuleLo = (d[at + 6] | (d[at + 7] << 8) | (d[at + 8] << 16) | (d[at + 9] << 24)) >>> 0;
-    const granuleHi = (d[at + 10] | (d[at + 11] << 8) | (d[at + 12] << 16) | (d[at + 13] << 24)) >>> 0;
-    const granule = granuleHi === 0xffffffff && granuleLo === 0xffffffff ? -1 : granuleHi * 0x100000000 + granuleLo;
-    const serial = (d[at + 14] | (d[at + 15] << 8) | (d[at + 16] << 16) | (d[at + 17] << 24)) >>> 0;
+    const granuleLo =
+      (d[at + 6] | (d[at + 7] << 8) | (d[at + 8] << 16) | (d[at + 9] << 24)) >>>
+      0;
+    const granuleHi =
+      (d[at + 10] |
+        (d[at + 11] << 8) |
+        (d[at + 12] << 16) |
+        (d[at + 13] << 24)) >>>
+      0;
+    const granule =
+      granuleHi === 0xffffffff && granuleLo === 0xffffffff
+        ? -1
+        : granuleHi * 0x100000000 + granuleLo;
+    const serial =
+      (d[at + 14] |
+        (d[at + 15] << 8) |
+        (d[at + 16] << 16) |
+        (d[at + 17] << 24)) >>>
+      0;
     const bos = (type & 2) !== 0;
     if (bos) {
       // A new stream (the first, or the next in a chain): it's the one followed.
@@ -97,7 +124,8 @@ export class OggReader {
       if (!dropping) {
         this.partial.push(seg);
         this.partialSize += len;
-        if (this.partialSize > PACKET_MAX) throw new OggError("an Ogg packet too large");
+        if (this.partialSize > PACKET_MAX)
+          throw new OggError("an Ogg packet too large");
       }
       if (len < 255) {
         // The packet ends here.
@@ -107,7 +135,12 @@ export class OggReader {
         dropping = false;
       }
     }
-    for (let k = 0; k < packets.length; k++) out.push({ data: packets[k], bos: bos && k === 0, granule: k === packets.length - 1 ? granule : -1 });
+    for (let k = 0; k < packets.length; k++)
+      out.push({
+        data: packets[k],
+        bos: bos && k === 0,
+        granule: k === packets.length - 1 ? granule : -1,
+      });
   }
 }
 
@@ -125,9 +158,26 @@ function concat(parts: Uint8Array[], size: number): Uint8Array {
 /** The last granule position in a stream's tail (its last page's), or -1: how long a file is. */
 export function lastGranule(tail: Uint8Array): number {
   for (let at = tail.length - 27; at >= 0; at--) {
-    if (tail[at] !== 0x4f || tail[at + 1] !== 0x67 || tail[at + 2] !== 0x67 || tail[at + 3] !== 0x53 || tail[at + 4] !== 0) continue;
-    const lo = (tail[at + 6] | (tail[at + 7] << 8) | (tail[at + 8] << 16) | (tail[at + 9] << 24)) >>> 0;
-    const hi = (tail[at + 10] | (tail[at + 11] << 8) | (tail[at + 12] << 16) | (tail[at + 13] << 24)) >>> 0;
+    if (
+      tail[at] !== 0x4f ||
+      tail[at + 1] !== 0x67 ||
+      tail[at + 2] !== 0x67 ||
+      tail[at + 3] !== 0x53 ||
+      tail[at + 4] !== 0
+    )
+      continue;
+    const lo =
+      (tail[at + 6] |
+        (tail[at + 7] << 8) |
+        (tail[at + 8] << 16) |
+        (tail[at + 9] << 24)) >>>
+      0;
+    const hi =
+      (tail[at + 10] |
+        (tail[at + 11] << 8) |
+        (tail[at + 12] << 16) |
+        (tail[at + 13] << 24)) >>>
+      0;
     if (hi === 0xffffffff && lo === 0xffffffff) continue;
     return hi * 0x100000000 + lo;
   }
@@ -135,9 +185,13 @@ export function lastGranule(tail: Uint8Array): number {
 }
 
 /** A Vorbis comment header's (or OpusTags') fields: TITLE, ARTIST, ..., keys in upper case. */
-export function vorbisComments(d: Uint8Array, skip: number): Record<string, string> {
+export function vorbisComments(
+  d: Uint8Array,
+  skip: number,
+): Record<string, string> {
   const out: Record<string, string> = {};
-  const u32 = (at: number) => (d[at] | (d[at + 1] << 8) | (d[at + 2] << 16) | (d[at + 3] << 24)) >>> 0;
+  const u32 = (at: number) =>
+    (d[at] | (d[at + 1] << 8) | (d[at + 2] << 16) | (d[at + 3] << 24)) >>> 0;
   let at = skip;
   if (at + 4 > d.length) return out;
   at += 4 + u32(at); // the vendor

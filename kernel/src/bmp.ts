@@ -46,8 +46,13 @@ export function decodeBmp(b: Uint8Array): Surface {
   const height = Math.abs(tall);
   const bits = d.getUint16(28, true);
   const how = d.getUint32(30, true);
-  if (width <= 0 || height === 0 || width > 16384 || height > 16384) fail(`${width} x ${height} pixels`);
-  if (![1, 4, 8, 16, 24, 32].includes(bits) || (how !== 0 && !(how === 3 && (bits === 16 || bits === 32)))) fail("it's compressed");
+  if (width <= 0 || height === 0 || width > 16384 || height > 16384)
+    fail(`${width} x ${height} pixels`);
+  if (
+    ![1, 4, 8, 16, 24, 32].includes(bits) ||
+    (how !== 0 && !(how === 3 && (bits === 16 || bits === 32)))
+  )
+    fail("it's compressed");
   const row = Math.ceil((width * bits) / 32) * 4;
   if (start + row * height > b.length) fail("it ends too soon");
   const colors: number[] = [];
@@ -59,7 +64,12 @@ export function decodeBmp(b: Uint8Array): Surface {
       colors.push((b[at + 2] << 16) | (b[at + 1] << 8) | b[at]);
     }
   }
-  const masks = how === 3 ? [54, 58, 62].map((at) => d.getUint32(at, true)) : bits === 16 ? [0x7c00, 0x3e0, 0x1f] : [0xff0000, 0xff00, 0xff];
+  const masks =
+    how === 3
+      ? [54, 58, 62].map((at) => d.getUint32(at, true))
+      : bits === 16
+        ? [0x7c00, 0x3e0, 0x1f]
+        : [0xff0000, 0xff00, 0xff];
   const channel = (v: number, mask: number): number => {
     if (mask === 0) return 0;
     const shift = 31 - Math.clz32(mask & -mask);
@@ -71,11 +81,24 @@ export function decodeBmp(b: Uint8Array): Surface {
     const at = start + (tall < 0 ? y : height - 1 - y) * row;
     for (let x = 0; x < width; x++) {
       let c: number;
-      if (bits === 24) c = (b[at + 3 * x + 2] << 16) | (b[at + 3 * x + 1] << 8) | b[at + 3 * x];
-      else if (bits <= 8) c = colors[(b[at + ((x * bits) >> 3)] >> (8 - bits - ((x * bits) & 7))) & ((1 << bits) - 1)] ?? 0;
+      if (bits === 24)
+        c =
+          (b[at + 3 * x + 2] << 16) | (b[at + 3 * x + 1] << 8) | b[at + 3 * x];
+      else if (bits <= 8)
+        c =
+          colors[
+            (b[at + ((x * bits) >> 3)] >> (8 - bits - ((x * bits) & 7))) &
+              ((1 << bits) - 1)
+          ] ?? 0;
       else {
-        const v = bits === 16 ? d.getUint16(at + 2 * x, true) : d.getUint32(at + 4 * x, true);
-        c = (channel(v, masks[0]) << 16) | (channel(v, masks[1]) << 8) | channel(v, masks[2]);
+        const v =
+          bits === 16
+            ? d.getUint16(at + 2 * x, true)
+            : d.getUint32(at + 4 * x, true);
+        c =
+          (channel(v, masks[0]) << 16) |
+          (channel(v, masks[1]) << 8) |
+          channel(v, masks[2]);
       }
       pixels[y * width + x] = (0xff000000 | c) >>> 0;
     }

@@ -12,7 +12,19 @@ import { Text, View } from "@/react-fb";
 import type { KeyEvent, Style } from "@/react-fb";
 import type { AppProps } from "@/shell/apps";
 import { useWM } from "@/shell/wm";
-import { BLACK, Etched, FACE, FONT, Group, NAVY, Pixels, PushButton, ScrollBar, TabControl, WHITE } from "./paint/widgets";
+import {
+  BLACK,
+  Etched,
+  FACE,
+  FONT,
+  Group,
+  NAVY,
+  Pixels,
+  PushButton,
+  ScrollBar,
+  TabControl,
+  WHITE,
+} from "./paint/widgets";
 
 /** What TypeScriptOS uses each one for. */
 const ROLE: Record<string, string> = {
@@ -49,7 +61,8 @@ function short(n: number): string {
     v /= 1024;
     u++;
   }
-  const s = v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : String(Math.round(v));
+  const s =
+    v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : String(Math.round(v));
   return s + units[u];
 }
 
@@ -96,17 +109,41 @@ function pie(fraction: number, rx: number, ry: number, depth: number): Surface {
     for (let x = 0; x < w; x++) {
       const p = part[y * w + x];
       if (p === 0) continue;
-      const at = (dx: number, dy: number) => (x + dx < 0 || x + dx >= w || y + dy < 0 || y + dy >= h ? 0 : part[(y + dy) * w + x + dx]);
+      const at = (dx: number, dy: number) =>
+        x + dx < 0 || x + dx >= w || y + dy < 0 || y + dy >= h
+          ? 0
+          : part[(y + dy) * w + x + dx];
       const right = at(1, 0);
       const below = at(0, 1);
-      const edge = at(-1, 0) === 0 || at(0, -1) === 0 || right === 0 || below === 0 || right !== p || below !== p;
+      const edge =
+        at(-1, 0) === 0 ||
+        at(0, -1) === 0 ||
+        right === 0 ||
+        below === 0 ||
+        right !== p ||
+        below !== p;
       pixels[y * w + x] = (0xff000000 | (edge ? BLACK : FILL[p])) >>> 0;
     }
   return { pixels, width: w, height: h };
 }
 
-function Pie({ fraction, rx, ry, depth, testID }: { fraction: number; rx: number; ry: number; depth: number; testID?: string }) {
-  const img = useMemo(() => pie(fraction, rx, ry, depth), [fraction, rx, ry, depth]);
+function Pie({
+  fraction,
+  rx,
+  ry,
+  depth,
+  testID,
+}: {
+  fraction: number;
+  rx: number;
+  ry: number;
+  depth: number;
+  testID?: string;
+}) {
+  const img = useMemo(
+    () => pie(fraction, rx, ry, depth),
+    [fraction, rx, ry, depth],
+  );
   return (
     <View testID={testID}>
       <Pixels img={img} />
@@ -115,7 +152,18 @@ function Pie({ fraction, rx, ry, depth, testID }: { fraction: number; rx: number
 }
 
 /** A legend's color: a square of it in a black frame. */
-const Swatch = ({ color }: { color: number }) => <View style={{ width: 14, height: 14, flexShrink: 0, backgroundColor: color, borderWidth: 1, borderColor: BLACK }} />;
+const Swatch = ({ color }: { color: number }) => (
+  <View
+    style={{
+      width: 14,
+      height: 14,
+      flexShrink: 0,
+      backgroundColor: color,
+      borderWidth: 1,
+      borderColor: BLACK,
+    }}
+  />
+);
 
 // ---------------------------------------------------------------- pieces
 
@@ -125,13 +173,22 @@ const Label = ({ children, style }: { children: string; style?: Style }) => (
   </Text>
 );
 
-const Icon = ({ size }: { size: number }) => <View style={{ width: size, height: size, flexShrink: 0, icon: "package" }} />;
+const Icon = ({ size }: { size: number }) => (
+  <View style={{ width: size, height: size, flexShrink: 0, icon: "package" }} />
+);
 
 /** A page's head: the big icon and a line or two, an etched line under them. */
 function Head({ children }: { children: string }) {
   return (
     <View style={{ gap: 10, flexShrink: 0 }}>
-      <View style={{ flexDirection: "row", gap: 14, alignItems: "center", minHeight: 32 }}>
+      <View
+        style={{
+          flexDirection: "row",
+          gap: 14,
+          alignItems: "center",
+          minHeight: 32,
+        }}
+      >
         <Icon size={32} />
         <Text style={{ fontSize: FONT, flexShrink: 1 }}>{children}</Text>
       </View>
@@ -141,13 +198,26 @@ function Head({ children }: { children: string }) {
 }
 
 /** A label and its value, in a page's two columns. */
-function Field({ label, children, width, lines }: { label: string; children: string; width?: number; lines?: number }) {
+function Field({
+  label,
+  children,
+  width,
+  lines,
+}: {
+  label: string;
+  children: string;
+  width?: number;
+  lines?: number;
+}) {
   return (
     <View style={{ flexDirection: "row", minHeight: 16 }}>
       <View style={{ width: width ?? 76, flexShrink: 0 }}>
         <Label>{label}</Label>
       </View>
-      <Text numberOfLines={lines ?? 1} style={{ fontSize: FONT, flexShrink: 1, flexGrow: 1 }}>
+      <Text
+        numberOfLines={lines ?? 1}
+        style={{ fontSize: FONT, flexShrink: 1, flexGrow: 1 }}
+      >
         {children}
       </Text>
     </View>
@@ -167,7 +237,13 @@ const HEAD_H = 17;
  * highlighted when its row is selected. The arrows, Page Up/Down, Home and
  * End move the selection; the wheel and the scroll bar scroll.
  */
-function ReportList({ columns, rows, selected, onSelect, testID }: {
+function ReportList({
+  columns,
+  rows,
+  selected,
+  onSelect,
+  testID,
+}: {
   columns: Column[];
   rows: ListRow[];
   selected: string | null;
@@ -202,7 +278,9 @@ function ReportList({ columns, rows, selected, onSelect, testID }: {
     e.stopPropagation();
   };
   const cell = (c: Column, i: number): Style => ({
-    ...(i === columns.length - 1 ? { flexGrow: 1, flexShrink: 1 } : { width: c.width, flexShrink: 0 }),
+    ...(i === columns.length - 1
+      ? { flexGrow: 1, flexShrink: 1 }
+      : { width: c.width, flexShrink: 0 }),
     flexDirection: "row",
     alignItems: "center",
     justifyContent: c.right ? "end" : "start",
@@ -212,15 +290,29 @@ function ReportList({ columns, rows, selected, onSelect, testID }: {
   return (
     <View
       testID={testID}
-      style={{ flexGrow: 1, flexShrink: 1, flexBasis: 0, backgroundColor: WHITE, bevel: "sunken", flexDirection: "row" }}
+      style={{
+        flexGrow: 1,
+        flexShrink: 1,
+        flexBasis: 0,
+        backgroundColor: WHITE,
+        bevel: "sunken",
+        flexDirection: "row",
+      }}
       onLayout={(r) => r.h !== h && setH(r.h)}
       onKeyDown={onKeyDown}
-      onWheel={(e) => setScroll(Math.max(0, Math.min(maxScroll, at + (e.deltaY > 0 ? 3 : -3))))}
+      onWheel={(e) =>
+        setScroll(
+          Math.max(0, Math.min(maxScroll, at + (e.deltaY > 0 ? 3 : -3))),
+        )
+      }
     >
       <View style={{ flexGrow: 1, flexShrink: 1 }}>
         <View style={{ flexDirection: "row", height: HEAD_H, flexShrink: 0 }}>
           {columns.map((c, i) => (
-            <View key={c.title} style={{ ...cell(c, i), backgroundColor: FACE, bevel: "raised" }}>
+            <View
+              key={c.title}
+              style={{ ...cell(c, i), backgroundColor: FACE, bevel: "raised" }}
+            >
               <Label>{c.title}</Label>
             </View>
           ))}
@@ -228,13 +320,29 @@ function ReportList({ columns, rows, selected, onSelect, testID }: {
         {rows.slice(at, at + fits).map((r) => {
           const on = r.key === selected;
           return (
-            <View key={r.key} testID={r.testID} style={{ flexDirection: "row", height: ROW_H, flexShrink: 0 }} onMouseDown={() => onSelect(r.key)}>
+            <View
+              key={r.key}
+              testID={r.testID}
+              style={{ flexDirection: "row", height: ROW_H, flexShrink: 0 }}
+              onMouseDown={() => onSelect(r.key)}
+            >
               {columns.map((c, i) =>
                 i === 0 ? (
-                  <View key={c.title} style={{ ...cell(c, i), paddingX: 2, gap: 3 }}>
+                  <View
+                    key={c.title}
+                    style={{ ...cell(c, i), paddingX: 2, gap: 3 }}
+                  >
                     <Icon size={16} />
-                    <View style={{ flexShrink: 1, paddingX: 1, ...(on ? { backgroundColor: NAVY } : {}) }}>
-                      <Label style={{ color: on ? WHITE : BLACK }}>{r.cells[0]}</Label>
+                    <View
+                      style={{
+                        flexShrink: 1,
+                        paddingX: 1,
+                        ...(on ? { backgroundColor: NAVY } : {}),
+                      }}
+                    >
+                      <Label style={{ color: on ? WHITE : BLACK }}>
+                        {r.cells[0]}
+                      </Label>
                     </View>
                   </View>
                 ) : (
@@ -248,7 +356,16 @@ function ReportList({ columns, rows, selected, onSelect, testID }: {
         })}
       </View>
       {bar ? (
-        <ScrollBar vertical length={inner} view={fits * ROW_H} content={rows.length * ROW_H} pos={at * ROW_H} line={ROW_H} onScroll={(p) => setScroll(Math.round(p / ROW_H))} testID={testID && `${testID}-scroll`} />
+        <ScrollBar
+          vertical
+          length={inner}
+          view={fits * ROW_H}
+          content={rows.length * ROW_H}
+          pos={at * ROW_H}
+          line={ROW_H}
+          onScroll={(p) => setScroll(Math.round(p / ROW_H))}
+          testID={testID && `${testID}-scroll`}
+        />
       ) : null}
     </View>
   );
@@ -264,7 +381,9 @@ const OWN_BYTES = Math.max(0, PKGS.totalBytes - NPM_BYTES);
 function GeneralPage() {
   const legend = (color: number | null, label: string, n: number) => (
     <View style={{ flexDirection: "row", alignItems: "center", height: 18 }}>
-      <View style={{ width: 22 }}>{color === null ? null : <Swatch color={color} />}</View>
+      <View style={{ width: 22 }}>
+        {color === null ? null : <Swatch color={color} />}
+      </View>
       <Label style={{ width: 120 }}>{label}</Label>
       <View style={{ width: 130, alignItems: "end" }}>
         <Label>{`${grouped(n)} bytes`}</Label>
@@ -275,11 +394,29 @@ function GeneralPage() {
     </View>
   );
   return (
-    <View style={{ flexGrow: 1, paddingX: 16, paddingTop: 14, paddingBottom: 10 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 14, height: 32 }}>
+    <View
+      style={{ flexGrow: 1, paddingX: 16, paddingTop: 14, paddingBottom: 10 }}
+    >
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 14,
+          height: 32,
+        }}
+      >
         <Icon size={32} />
         <Label style={{ width: 44 }}>Label:</Label>
-        <View style={{ flexGrow: 1, height: 21, backgroundColor: WHITE, bevel: "sunken", justifyContent: "center", paddingX: 3 }}>
+        <View
+          style={{
+            flexGrow: 1,
+            height: 21,
+            backgroundColor: WHITE,
+            bevel: "sunken",
+            justifyContent: "center",
+            paddingX: 3,
+          }}
+        >
           <Label>TYPESCRIPTOS</Label>
         </View>
       </View>
@@ -295,8 +432,21 @@ function GeneralPage() {
       {legend(FREE, "TypeScriptOS's own:", OWN_BYTES)}
       <Etched style={{ marginY: 10 }} />
       {legend(null, "Kernel:", PKGS.totalBytes)}
-      <View style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", gap: 6 }}>
-        <Pie fraction={NPM_BYTES / PKGS.totalBytes} rx={60} ry={26} depth={11} testID="pkg-pie" />
+      <View
+        style={{
+          flexGrow: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 6,
+        }}
+      >
+        <Pie
+          fraction={NPM_BYTES / PKGS.totalBytes}
+          rx={60}
+          ry={26}
+          depth={11}
+          testID="pkg-pie"
+        />
         <Label>{`Kernel (${Math.round((NPM_BYTES / PKGS.totalBytes) * 100)}% npm)`}</Label>
       </View>
     </View>
@@ -304,17 +454,41 @@ function GeneralPage() {
 }
 
 function KernelPage() {
-  const [sel, setSel] = useState<string | null>(PKGS.bundled.length ? PKGS.bundled[0].name : null);
+  const [sel, setSel] = useState<string | null>(
+    PKGS.bundled.length ? PKGS.bundled[0].name : null,
+  );
   const p = PKGS.bundled.find((x) => x.name === sel) ?? null;
   const needed = p ? p.dependents.filter((d) => d !== "jsos-kernel") : [];
   const share = p ? p.bytes / PKGS.totalBytes : 0;
   return (
-    <View style={{ flexGrow: 1, paddingX: 16, paddingTop: 12, paddingBottom: 12, gap: 8 }}>
+    <View
+      style={{
+        flexGrow: 1,
+        paddingX: 16,
+        paddingTop: 12,
+        paddingBottom: 12,
+        gap: 8,
+      }}
+    >
       <Head>{`${PKGS.bundled.length} packages are compiled into the kernel, unmodified: ${short(NPM_BYTES)} of its ${short(PKGS.totalBytes)}.`}</Head>
       <ReportList
         testID="pkg-kernel-list"
-        columns={[{ title: "Name", width: 150 }, { title: "Version", width: 62 }, { title: "License", width: 84 }, { title: "Size", width: 60, right: true }]}
-        rows={PKGS.bundled.map((x) => ({ key: x.name, testID: `pkg-${x.name}`, cells: [x.name, x.version, x.license, `${grouped(Math.ceil(x.bytes / 1024))}KB`] }))}
+        columns={[
+          { title: "Name", width: 150 },
+          { title: "Version", width: 62 },
+          { title: "License", width: 84 },
+          { title: "Size", width: 60, right: true },
+        ]}
+        rows={PKGS.bundled.map((x) => ({
+          key: x.name,
+          testID: `pkg-${x.name}`,
+          cells: [
+            x.name,
+            x.version,
+            x.license,
+            `${grouped(Math.ceil(x.bytes / 1024))}KB`,
+          ],
+        }))}
         selected={sel}
         onSelect={setSel}
       />
@@ -325,7 +499,12 @@ function KernelPage() {
               <Field label="Description:" lines={2}>
                 {p.description || "(none)"}
               </Field>
-              <Field label="Used for:">{ROLE[p.name] ?? (needed.length ? `What ${needed.join(", ")} need` : "TypeScriptOS itself")}</Field>
+              <Field label="Used for:">
+                {ROLE[p.name] ??
+                  (needed.length
+                    ? `What ${needed.join(", ")} need`
+                    : "TypeScriptOS itself")}
+              </Field>
               <Field label="Author:">{p.author || "(unknown)"}</Field>
               <Field label="Size:">{`${grouped(p.bytes)} bytes, ${p.files} file${p.files === 1 ? "" : "s"}`}</Field>
             </View>
@@ -341,15 +520,33 @@ function KernelPage() {
 }
 
 function BuildPage() {
-  const [sel, setSel] = useState<string | null>(PKGS.build.length ? PKGS.build[0].name : null);
+  const [sel, setSel] = useState<string | null>(
+    PKGS.build.length ? PKGS.build[0].name : null,
+  );
   const p = PKGS.build.find((x) => x.name === sel) ?? null;
   return (
-    <View style={{ flexGrow: 1, paddingX: 16, paddingTop: 12, paddingBottom: 12, gap: 8 }}>
+    <View
+      style={{
+        flexGrow: 1,
+        paddingX: 16,
+        paddingTop: 12,
+        paddingBottom: 12,
+        gap: 8,
+      }}
+    >
       <Head>{`${PKGS.build.length} more packages build the kernel. None of them is in it.`}</Head>
       <ReportList
         testID="pkg-build-list"
-        columns={[{ title: "Name", width: 190 }, { title: "Version", width: 70 }, { title: "License", width: 80 }]}
-        rows={PKGS.build.map((x) => ({ key: x.name, testID: `pkg-${x.name}`, cells: [x.name, x.version, x.license] }))}
+        columns={[
+          { title: "Name", width: 190 },
+          { title: "Version", width: 70 },
+          { title: "License", width: 80 },
+        ]}
+        rows={PKGS.build.map((x) => ({
+          key: x.name,
+          testID: `pkg-${x.name}`,
+          cells: [x.name, x.version, x.license],
+        }))}
         selected={sel}
         onSelect={setSel}
       />
@@ -359,7 +556,9 @@ function BuildPage() {
             <Field label="Description:" lines={2}>
               {p.description || "(none)"}
             </Field>
-            <Field label="Used for:">{ROLE[p.name] ?? `What ${p.dependents.join(", ")} need`}</Field>
+            <Field label="Used for:">
+              {ROLE[p.name] ?? `What ${p.dependents.join(", ")} need`}
+            </Field>
             <Field label="Author:">{p.author || "(unknown)"}</Field>
           </View>
         )}
@@ -370,16 +569,35 @@ function BuildPage() {
 
 function LicensesPage() {
   const all = [...PKGS.bundled, ...PKGS.build];
-  const names = [...new Set(all.map((p) => p.license))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const names = [...new Set(all.map((p) => p.license))].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
   const [sel, setSel] = useState<string | null>(names.length ? names[0] : null);
   const under = all.filter((p) => p.license === sel).map((p) => p.name);
   return (
-    <View style={{ flexGrow: 1, paddingX: 16, paddingTop: 12, paddingBottom: 12, gap: 8 }}>
-      <Head>Every package is free software, under one of these licenses. Their notices are kept.</Head>
+    <View
+      style={{
+        flexGrow: 1,
+        paddingX: 16,
+        paddingTop: 12,
+        paddingBottom: 12,
+        gap: 8,
+      }}
+    >
+      <Head>
+        Every package is free software, under one of these licenses. Their
+        notices are kept.
+      </Head>
       <ReportList
         testID="pkg-license-list"
-        columns={[{ title: "License", width: 200 }, { title: "Packages", width: 80, right: true }]}
-        rows={names.map((n) => ({ key: n, cells: [n, String(all.filter((p) => p.license === n).length)] }))}
+        columns={[
+          { title: "License", width: 200 },
+          { title: "Packages", width: 80, right: true },
+        ]}
+        rows={names.map((n) => ({
+          key: n,
+          cells: [n, String(all.filter((p) => p.license === n).length)],
+        }))}
         selected={sel}
         onSelect={setSel}
       />
@@ -405,13 +623,47 @@ export function Packages({ id }: AppProps) {
   const [tab, setTab] = useState("General");
   useLayoutEffect(() => wm.fit(id, W, H), []);
   return (
-    <View testID="packages" style={{ flexGrow: 1, backgroundColor: FACE, color: BLACK, fontFamily: "pixel", fontSize: FONT, padding: 6, paddingBottom: 8, gap: 7 }}>
-      <TabControl tabs={TABS} selected={tab} onSelect={setTab} testID="pkg-tabs">
-        {tab === "General" ? <GeneralPage /> : tab === "Kernel" ? <KernelPage /> : tab === "Build" ? <BuildPage /> : <LicensesPage />}
+    <View
+      testID="packages"
+      style={{
+        flexGrow: 1,
+        backgroundColor: FACE,
+        color: BLACK,
+        fontFamily: "pixel",
+        fontSize: FONT,
+        padding: 6,
+        paddingBottom: 8,
+        gap: 7,
+      }}
+    >
+      <TabControl
+        tabs={TABS}
+        selected={tab}
+        onSelect={setTab}
+        testID="pkg-tabs"
+      >
+        {tab === "General" ? (
+          <GeneralPage />
+        ) : tab === "Kernel" ? (
+          <KernelPage />
+        ) : tab === "Build" ? (
+          <BuildPage />
+        ) : (
+          <LicensesPage />
+        )}
       </TabControl>
       <View style={{ flexDirection: "row", justifyContent: "end", gap: 6 }}>
-        <PushButton label="OK" isDefault onClick={() => wm.close(id)} testID="pkg-ok" />
-        <PushButton label="Cancel" onClick={() => wm.close(id)} testID="pkg-cancel" />
+        <PushButton
+          label="OK"
+          isDefault
+          onClick={() => wm.close(id)}
+          testID="pkg-ok"
+        />
+        <PushButton
+          label="Cancel"
+          onClick={() => wm.close(id)}
+          testID="pkg-cancel"
+        />
         <PushButton label="&Apply" disabled />
       </View>
     </View>

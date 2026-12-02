@@ -1,7 +1,17 @@
 // What's the same whatever the filesystem: paths, through links and mounts, and what
 // changes directories, once permissions allow it.
 import { fail } from "./errors";
-import { Directory, Mount, ROOT, S_IFDIR, S_ISVTX, Symlink, W_OK, Wait, X_OK } from "./vnode";
+import {
+  Directory,
+  Mount,
+  ROOT,
+  S_IFDIR,
+  S_ISVTX,
+  Symlink,
+  W_OK,
+  Wait,
+  X_OK,
+} from "./vnode";
 import type { Credentials, FileSystem, New, Vnode } from "./vnode";
 
 const NAME_MAX = 255;
@@ -10,7 +20,12 @@ const LINKS_MAX = 40;
 
 // ------------------------------------------------------------ mounts
 
-export type MountOptions = { source?: string | undefined; readOnly?: boolean; noSuid?: boolean; noDev?: boolean };
+export type MountOptions = {
+  source?: string | undefined;
+  readOnly?: boolean;
+  noSuid?: boolean;
+  noDev?: boolean;
+};
 
 /** What's mounted, from the root filesystem on, oldest first. */
 export class MountTable {
@@ -22,8 +37,19 @@ export class MountTable {
   get root(): Directory {
     return this.mounts[0].fs.root;
   }
-  private add(fs: FileSystem, covered: Directory | null, o: MountOptions): Mount {
-    const m = new Mount(fs, covered, o.source ?? fs.type, o.readOnly, o.noSuid, o.noDev);
+  private add(
+    fs: FileSystem,
+    covered: Directory | null,
+    o: MountOptions,
+  ): Mount {
+    const m = new Mount(
+      fs,
+      covered,
+      o.source ?? fs.type,
+      o.readOnly,
+      o.noSuid,
+      o.noDev,
+    );
     fs.mount = m;
     this.mounts.push(m);
     return m;
@@ -38,9 +64,16 @@ export class MountTable {
   unmount(root: Directory): void {
     const m = root.fs.mount;
     if (m === null || root !== m.fs.root) return fail("EINVAL");
-    if (m.covered === null || m.fs.held > 0 || root.mountedHere !== null || this.mounts.some((o) => o.covered?.fs === m.fs)) fail("EBUSY");
+    if (
+      m.covered === null ||
+      m.fs.held > 0 ||
+      root.mountedHere !== null ||
+      this.mounts.some((o) => o.covered?.fs === m.fs)
+    )
+      fail("EBUSY");
     // (What's written to it meanwhile is, too: nobody has anything of it open.)
-    if (m.problem === null && (!m.finished || m.fs.unsynced)) throw new Wait(this.finish(m).catch((e) => void (m.problem = e)));
+    if (m.problem === null && (!m.finished || m.fs.unsynced))
+      throw new Wait(this.finish(m).catch((e) => void (m.problem = e)));
     m.covered.mountedHere = null;
     this.mounts.splice(this.mounts.indexOf(m), 1);
     m.fs.mount = null;
@@ -76,7 +109,8 @@ export class MountTable {
 }
 
 /** What's mounted whose root that is. */
-const coveredBy = (d: Directory): Directory | null => (d.fs.root === d ? (d.fs.mount?.covered ?? null) : null);
+const coveredBy = (d: Directory): Directory | null =>
+  d.fs.root === d ? (d.fs.mount?.covered ?? null) : null;
 
 /** The directory `..` of d leads to, out of a mount if d is its root. */
 export function parentOf(d: Directory): Directory {
@@ -85,7 +119,8 @@ export function parentOf(d: Directory): Directory {
 }
 /** What's really there: the top of what's mounted on a directory. */
 export function throughMounts(n: Vnode): Vnode {
-  while (n instanceof Directory && n.mountedHere !== null) n = n.mountedHere.fs.root;
+  while (n instanceof Directory && n.mountedHere !== null)
+    n = n.mountedHere.fs.root;
   return n;
 }
 /** The absolute path of a directory, as seen from `root`. */
@@ -127,12 +162,22 @@ function changed(dir: Directory): void {
   dir.saveAttributes();
   dir.notify();
 }
-export function create(dir: Directory, name: string, what: New, who: Credentials): Vnode {
+export function create(
+  dir: Directory,
+  name: string,
+  what: New,
+  who: Credentials,
+): Vnode {
   const node = belongs(dir, name, dir.create(name, what, who));
   changed(dir);
   return node;
 }
-export function link(dir: Directory, name: string, node: Vnode, who: Credentials): void {
+export function link(
+  dir: Directory,
+  name: string,
+  node: Vnode,
+  who: Credentials,
+): void {
   if (node instanceof Directory) fail("EPERM");
   if (node.fs !== dir.fs) fail("EXDEV");
   dir.link(name, node, who);
@@ -164,14 +209,19 @@ export type Found = { dir: Directory; name: string; node: Vnode | undefined };
 export type Walker = { root: Directory; who: Credentials };
 
 /** Walks a path from `at`; its last component is followed if it's a link and `follow`. */
-export function walk(w: Walker, at: Directory, path: string, follow: boolean): Found {
+export function walk(
+  w: Walker,
+  at: Directory,
+  path: string,
+  follow: boolean,
+): Found {
   if (path === "") fail("ENOENT");
   if (path.length >= PATH_MAX) fail("ENAMETOOLONG");
   let dir = path.charCodeAt(0) === 47 ? w.root : at;
   let parts = path.split("/").filter((p) => p !== "" && p !== ".");
   let mustBeDir = path.endsWith("/") || path.endsWith("/.") || path === ".";
   let links = 0;
-  for (let i = 0; ; ) {
+  for (let i = 0; ;) {
     if (i === parts.length) return { dir: parentOf(dir), name: ".", node: dir };
     const name = parts[i++];
     const last = i === parts.length;
@@ -179,7 +229,11 @@ export function walk(w: Walker, at: Directory, path: string, follow: boolean): F
     if (name.length > NAME_MAX) fail("ENAMETOOLONG");
     let node: Vnode | undefined;
     if (name === "..") node = dir === w.root ? dir : parentOf(dir);
-    else if (dir.portal !== null) throw new AtPortal(dir.portal, parts.slice(i - 1).join("/") + (mustBeDir ? "/" : ""));
+    else if (dir.portal !== null)
+      throw new AtPortal(
+        dir.portal,
+        parts.slice(i - 1).join("/") + (mustBeDir ? "/" : ""),
+      );
     else node = find(dir, name);
     if (node === undefined) {
       if (!last) fail("ENOENT");
@@ -192,13 +246,17 @@ export function walk(w: Walker, at: Directory, path: string, follow: boolean): F
       if (to === "") fail("ENOENT");
       if (to.charCodeAt(0) === 47) dir = w.root;
       if (last && to.endsWith("/")) mustBeDir = true;
-      parts = [...to.split("/").filter((p) => p !== "" && p !== "."), ...parts.slice(i)];
+      parts = [
+        ...to.split("/").filter((p) => p !== "" && p !== "."),
+        ...parts.slice(i),
+      ];
       i = 0;
       continue;
     }
     if (last) {
       if (mustBeDir && !(node instanceof Directory)) fail("ENOTDIR");
-      if (node instanceof Directory && name === "..") return { dir: parentOf(node), name: "..", node };
+      if (node instanceof Directory && name === "..")
+        return { dir: parentOf(node), name: "..", node };
       return { dir, name, node };
     }
     if (!(node instanceof Directory)) fail("ENOTDIR");
@@ -207,12 +265,22 @@ export function walk(w: Walker, at: Directory, path: string, follow: boolean): F
 }
 
 /** The node a path names. */
-export function resolve(w: Walker, at: Directory, path: string, follow = true): Vnode {
+export function resolve(
+  w: Walker,
+  at: Directory,
+  path: string,
+  follow = true,
+): Vnode {
   return walk(w, at, path, follow).node ?? fail("ENOENT");
 }
 
 /** Where a new entry goes: throws if there's one already, or nothing may be added. */
-export function forCreation(w: Walker, at: Directory, path: string, directory = false): { dir: Directory; name: string } {
+export function forCreation(
+  w: Walker,
+  at: Directory,
+  path: string,
+  directory = false,
+): { dir: Directory; name: string } {
   const f = walk(w, at, path, false);
   if (f.node !== undefined) fail("EEXIST");
   let name = f.name;
@@ -229,17 +297,33 @@ export function mayAdd(who: Credentials, dir: Directory): void {
   dir.check(who, W_OK | X_OK);
 }
 /** Whether `who` may remove or rename `node` in `dir`. */
-export function checkRemoval(who: Credentials, dir: Directory, node: Vnode): void {
+export function checkRemoval(
+  who: Credentials,
+  dir: Directory,
+  node: Vnode,
+): void {
   if (dir.fs.readOnly) fail("EROFS");
   dir.check(who, W_OK | X_OK);
-  if (dir.mode & S_ISVTX && who.uid !== 0 && who.uid !== node.uid && who.uid !== dir.uid) fail("EPERM");
+  if (
+    dir.mode & S_ISVTX &&
+    who.uid !== 0 &&
+    who.uid !== node.uid &&
+    who.uid !== dir.uid
+  )
+    fail("EPERM");
 }
 
 /** Takes an entry away: what was there. */
-export function unlink(w: Walker, at: Directory, path: string, directory: boolean): Vnode {
+export function unlink(
+  w: Walker,
+  at: Directory,
+  path: string,
+  directory: boolean,
+): Vnode {
   const f = walk(w, at, path, false);
   if (f.node === undefined) fail("ENOENT");
-  if (f.name === "." || f.name === "..") fail(f.name === "." ? "EINVAL" : "ENOTEMPTY");
+  if (f.name === "." || f.name === "..")
+    fail(f.name === "." ? "EINVAL" : "ENOTEMPTY");
   const node = find(f.dir, f.name)!;
   checkRemoval(w.who, f.dir, node);
   if (directory) {
@@ -255,11 +339,18 @@ export function unlink(w: Walker, at: Directory, path: string, directory: boolea
 }
 
 /** Moves what a path names: what that replaced, if anything. */
-export function rename(w: Walker, fromAt: Directory, from: string, toAt: Directory, to: string): Vnode | null {
+export function rename(
+  w: Walker,
+  fromAt: Directory,
+  from: string,
+  toAt: Directory,
+  to: string,
+): Vnode | null {
   const a = walk(w, fromAt, from, false);
   const b = walk(w, toAt, to, false);
   if (a.node === undefined) fail("ENOENT");
-  if (a.name === "." || a.name === ".." || b.name === "." || b.name === "..") fail("EBUSY");
+  if (a.name === "." || a.name === ".." || b.name === "." || b.name === "..")
+    fail("EBUSY");
   const node = find(a.dir, a.name)!;
   const toName = b.name.endsWith("/") ? b.name.slice(0, -1) : b.name;
   if (b.name !== toName && !(node instanceof Directory)) fail("ENOTDIR");
@@ -299,7 +390,13 @@ export function rename(w: Walker, fromAt: Directory, from: string, toAt: Directo
 }
 
 /** A directory with that path, made where it isn't there: those it's in root's, it somebody's. */
-export function makeDirectories(root: Directory, path: string, mode = 0o755, uid = 0, gid = 0): Directory {
+export function makeDirectories(
+  root: Directory,
+  path: string,
+  mode = 0o755,
+  uid = 0,
+  gid = 0,
+): Directory {
   const who = ROOT;
   let dir = root;
   const parts = path.split("/").filter((p) => p !== "");
@@ -307,9 +404,21 @@ export function makeDirectories(root: Directory, path: string, mode = 0o755, uid
     let n = find(dir, name);
     if (n === undefined) {
       const its = i === parts.length - 1;
-      n = create(dir, name, { type: S_IFDIR, mode: its ? mode : 0o755, uid: its ? uid : 0, gid: its ? gid : 0 }, who);
+      n = create(
+        dir,
+        name,
+        {
+          type: S_IFDIR,
+          mode: its ? mode : 0o755,
+          uid: its ? uid : 0,
+          gid: its ? gid : 0,
+        },
+        who,
+      );
     }
-    n = throughMounts(n instanceof Symlink ? resolve({ root, who }, dir, name) : n);
+    n = throughMounts(
+      n instanceof Symlink ? resolve({ root, who }, dir, name) : n,
+    );
     dir = n instanceof Directory ? n : fail("ENOTDIR");
   });
   return dir;

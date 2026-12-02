@@ -24,17 +24,28 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import type { DoomRandom } from '@/doom/core/rng';
-import type { Mobj } from '@/doom/world/mobj';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import type { Player, PspriteDef } from './playerSpawn';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import type { DoomRandom } from "@/doom/core/rng";
+import type { Mobj } from "@/doom/world/mobj";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import type { Player, PspriteDef } from "./playerSpawn";
 
-import { ANG90, ANG180 } from '@/doom/core/angle';
-import { FRACUNIT } from '@/doom/core/fixed';
-import { MF_JUSTATTACKED, STATES, StateNum, setMobjState } from '@/doom/world/mobj';
-import { PowerType, PsprNum, WEAPON_INFO, pspriteActions, setPsprite } from './playerSpawn';
+import { ANG90, ANG180 } from "@/doom/core/angle";
+import { FRACUNIT } from "@/doom/core/fixed";
+import {
+  MF_JUSTATTACKED,
+  STATES,
+  StateNum,
+  setMobjState,
+} from "@/doom/world/mobj";
+import {
+  PowerType,
+  PsprNum,
+  WEAPON_INFO,
+  pspriteActions,
+  setPsprite,
+} from "./playerSpawn";
 
 // ── Range constants ──────────────────────────────────────────────────
 
@@ -92,13 +103,28 @@ export interface AimLineAttackResult {
 }
 
 /** Callback matching P_LineAttack(shooter, angle, range, slope, damage). */
-export type LineAttackFunction = (shooter: Mobj, angle: Angle, range: Fixed, slope: Fixed, damage: number) => void;
+export type LineAttackFunction = (
+  shooter: Mobj,
+  angle: Angle,
+  range: Fixed,
+  slope: Fixed,
+  damage: number,
+) => void;
 
 /** Callback matching P_AimLineAttack(shooter, angle, range). */
-export type AimLineAttackFunction = (shooter: Mobj, angle: Angle, range: Fixed) => AimLineAttackResult;
+export type AimLineAttackFunction = (
+  shooter: Mobj,
+  angle: Angle,
+  range: Fixed,
+) => AimLineAttackResult;
 
 /** Callback matching R_PointToAngle2(x1, y1, x2, y2). */
-export type PointToAngle2Function = (x1: Fixed, y1: Fixed, x2: Fixed, y2: Fixed) => Angle;
+export type PointToAngle2Function = (
+  x1: Fixed,
+  y1: Fixed,
+  x2: Fixed,
+  y2: Fixed,
+) => Angle;
 
 /** Callback matching S_StartSound(origin, sfxId). */
 export type StartSoundFunction = (origin: Mobj | null, sfxId: number) => void;
@@ -231,7 +257,8 @@ export function aPunch(player: Player, _psp: PspriteDef): void {
     damage *= 10;
   }
 
-  const angle: Angle = ((player.mo.angle >>> 0) + (context.rng.pSubRandom() << 18)) >>> 0;
+  const angle: Angle =
+    ((player.mo.angle >>> 0) + (context.rng.pSubRandom() << 18)) >>> 0;
 
   const result = context.aimLineAttack(player.mo, angle, MELEERANGE);
   linetarget = result.target;
@@ -242,7 +269,12 @@ export function aPunch(player: Player, _psp: PspriteDef): void {
     if (context.startSound) {
       context.startSound(player.mo, SFX_PUNCH);
     }
-    player.mo.angle = context.pointToAngle2(player.mo.x, player.mo.y, linetarget.x, linetarget.y);
+    player.mo.angle = context.pointToAngle2(
+      player.mo.x,
+      player.mo.y,
+      linetarget.x,
+      linetarget.y,
+    );
   }
 }
 
@@ -263,7 +295,8 @@ export function aSaw(player: Player, _psp: PspriteDef): void {
   if (!context || !player.mo) return;
 
   const damage = 2 * ((context.rng.pRandom() % 10) + 1);
-  const angle: Angle = ((player.mo.angle >>> 0) + (context.rng.pSubRandom() << 18)) >>> 0;
+  const angle: Angle =
+    ((player.mo.angle >>> 0) + (context.rng.pSubRandom() << 18)) >>> 0;
 
   const result = context.aimLineAttack(player.mo, angle, MELEERANGE + 1);
   linetarget = result.target;
@@ -281,7 +314,12 @@ export function aSaw(player: Player, _psp: PspriteDef): void {
     context.startSound(player.mo, SFX_SAWHIT);
   }
 
-  const targetAngle: Angle = context.pointToAngle2(player.mo.x, player.mo.y, linetarget.x, linetarget.y);
+  const targetAngle: Angle = context.pointToAngle2(
+    player.mo.x,
+    player.mo.y,
+    linetarget.x,
+    linetarget.y,
+  );
 
   const playerAngle: Angle = player.mo.angle >>> 0;
   const diff = (targetAngle - playerAngle) >>> 0;
@@ -432,7 +470,11 @@ export function aFireCGun(player: Player, psp: PspriteDef): void {
   player.ammo[weapon.ammo] = (player.ammo[weapon.ammo] - 1) | 0;
 
   const flashOffset = psp.state === STATES[StateNum.CHAIN2]! ? 1 : 0;
-  setPsprite(player, PsprNum.FLASH, (weapon.flashstate + flashOffset) as StateNum);
+  setPsprite(
+    player,
+    PsprNum.FLASH,
+    (weapon.flashstate + flashOffset) as StateNum,
+  );
 
   bulletSlope(player.mo);
   gunShot(player.mo, !player.refire);

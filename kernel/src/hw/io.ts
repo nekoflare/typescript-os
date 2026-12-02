@@ -6,18 +6,33 @@
 // and their intrinsics aren't referenced (src/arch.d.ts), so the drivers
 // built on them still compile there. What runs them is behind
 // __JSOS_ARCH__ checks itself (main.ts, input.ts, power.ts).
-import { cpuid, mapPhys, msrRead, msrWrite, physRead, physWrite, portRead, portWrite } from "jsos:intrinsics";
+import {
+  cpuid,
+  mapPhys,
+  msrRead,
+  msrWrite,
+  physRead,
+  physWrite,
+  portRead,
+  portWrite,
+} from "jsos:intrinsics";
 
 function x86Only(what: string): never {
   throw new Error(`${what} is x86-64's (this kernel is ${__JSOS_ARCH__}'s)`);
 }
 
-export const inb = (port: number): number => (__JSOS_ARCH__ === "x86_64" ? portRead(port, 8) : x86Only("port I/O"));
-export const inw = (port: number): number => (__JSOS_ARCH__ === "x86_64" ? portRead(port, 16) : x86Only("port I/O"));
-export const inl = (port: number): number => (__JSOS_ARCH__ === "x86_64" ? portRead(port, 32) : x86Only("port I/O"));
-export const outb = (port: number, v: number): void => (__JSOS_ARCH__ === "x86_64" ? portWrite(port, 8, v) : x86Only("port I/O"));
-export const outw = (port: number, v: number): void => (__JSOS_ARCH__ === "x86_64" ? portWrite(port, 16, v) : x86Only("port I/O"));
-export const outl = (port: number, v: number): void => (__JSOS_ARCH__ === "x86_64" ? portWrite(port, 32, v) : x86Only("port I/O"));
+export const inb = (port: number): number =>
+  __JSOS_ARCH__ === "x86_64" ? portRead(port, 8) : x86Only("port I/O");
+export const inw = (port: number): number =>
+  __JSOS_ARCH__ === "x86_64" ? portRead(port, 16) : x86Only("port I/O");
+export const inl = (port: number): number =>
+  __JSOS_ARCH__ === "x86_64" ? portRead(port, 32) : x86Only("port I/O");
+export const outb = (port: number, v: number): void =>
+  __JSOS_ARCH__ === "x86_64" ? portWrite(port, 8, v) : x86Only("port I/O");
+export const outw = (port: number, v: number): void =>
+  __JSOS_ARCH__ === "x86_64" ? portWrite(port, 16, v) : x86Only("port I/O");
+export const outl = (port: number, v: number): void =>
+  __JSOS_ARCH__ === "x86_64" ? portWrite(port, 32, v) : x86Only("port I/O");
 
 const TWO_32 = 4294967296;
 
@@ -32,9 +47,17 @@ export function wrmsr(msr: number, value: number): void {
 }
 
 /** CPUID leaf (and subleaf) as [eax, ebx, ecx, edx]. */
-export function cpuidRegs(leaf: number, subleaf = 0): [number, number, number, number] {
+export function cpuidRegs(
+  leaf: number,
+  subleaf = 0,
+): [number, number, number, number] {
   if (__JSOS_ARCH__ !== "x86_64") return x86Only("CPUID");
-  return [cpuid(leaf, subleaf, 0), cpuid(leaf, subleaf, 1), cpuid(leaf, subleaf, 2), cpuid(leaf, subleaf, 3)];
+  return [
+    cpuid(leaf, subleaf, 0),
+    cpuid(leaf, subleaf, 1),
+    cpuid(leaf, subleaf, 2),
+    cpuid(leaf, subleaf, 3),
+  ];
 }
 
 /** Maps a device register at physical `addr` (uncached), for physRead/physWrite. */

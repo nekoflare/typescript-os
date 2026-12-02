@@ -74,15 +74,15 @@
  * ```
  */
 
-import { ML_SECRET } from '@/doom/map/lineSectorGeometry';
-import type { CeilingType } from './ceilings';
-import type { VerticalDoorType } from './doors';
-import type { FloorType } from './floors';
-import type { PlatType } from './platforms';
-import type { StairType } from './stairsDonut';
-import { MobjType } from '@/doom/world/mobj';
+import { ML_SECRET } from "@/doom/map/lineSectorGeometry";
+import type { CeilingType } from "./ceilings";
+import type { VerticalDoorType } from "./doors";
+import type { FloorType } from "./floors";
+import type { PlatType } from "./platforms";
+import type { StairType } from "./stairsDonut";
+import { MobjType } from "@/doom/world/mobj";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Game-version gate ──────────────────────────────────────────────
 
@@ -108,7 +108,14 @@ export const enum GameVersion {
  * but only the non-player branch consults this list (players never
  * have `type` equal to a projectile).
  */
-export const NON_TRIGGER_PROJECTILE_TYPES: readonly MobjType[] = freeze([MobjType.ROCKET, MobjType.PLASMA, MobjType.BFG, MobjType.TROOPSHOT, MobjType.HEADSHOT, MobjType.BRUISERSHOT]);
+export const NON_TRIGGER_PROJECTILE_TYPES: readonly MobjType[] = freeze([
+  MobjType.ROCKET,
+  MobjType.PLASMA,
+  MobjType.BFG,
+  MobjType.TROOPSHOT,
+  MobjType.HEADSHOT,
+  MobjType.BRUISERSHOT,
+]);
 
 /**
  * Cross-eligible specials for non-player actors.  Exact set from the
@@ -117,7 +124,9 @@ export const NON_TRIGGER_PROJECTILE_TYPES: readonly MobjType[] = freeze([MobjTyp
  * (monster-only teleport retrigger), 4 (raise door), 10 (plat
  * trigger), 88 (plat retrigger).
  */
-export const MONSTER_CROSS_SPECIALS: readonly number[] = freeze([39, 97, 125, 126, 4, 10, 88]);
+export const MONSTER_CROSS_SPECIALS: readonly number[] = freeze([
+  39, 97, 125, 126, 4, 10, 88,
+]);
 
 /**
  * Use-eligible specials for non-player actors.  Exact set from the
@@ -177,7 +186,11 @@ export interface LineTriggerThing {
  */
 export interface LineTriggerCallbacks {
   evDoDoor(line: LineTriggerLine, type: VerticalDoorType): number;
-  evDoLockedDoor(line: LineTriggerLine, type: VerticalDoorType, thing: LineTriggerThing): number;
+  evDoLockedDoor(
+    line: LineTriggerLine,
+    type: VerticalDoorType,
+    thing: LineTriggerThing,
+  ): number;
   evVerticalDoor(line: LineTriggerLine, thing: LineTriggerThing): void;
   evDoPlat(line: LineTriggerLine, type: PlatType, amount: number): number;
   evStopPlat(line: LineTriggerLine): void;
@@ -186,7 +199,11 @@ export interface LineTriggerCallbacks {
   evCeilingCrushStop(line: LineTriggerLine): number;
   evBuildStairs(line: LineTriggerLine, type: StairType): number;
   evDoDonut(line: LineTriggerLine): number;
-  evTeleport(line: LineTriggerLine, side: number, thing: LineTriggerThing): number;
+  evTeleport(
+    line: LineTriggerLine,
+    side: number,
+    thing: LineTriggerThing,
+  ): number;
   evLightTurnOn(line: LineTriggerLine, bright: number): void;
   evStartLightStrobing(line: LineTriggerLine): void;
   evTurnTagLightsOff(line: LineTriggerLine): void;
@@ -255,7 +272,13 @@ const STR_TURBO16 = 1;
  *    triggers 52 and 124 skip the reset because the engine
  *    transitions to the next map before the line ever re-reads.
  */
-export function pCrossSpecialLine(line: LineTriggerLine, side: number, thing: LineTriggerThing, callbacks: LineTriggerCallbacks, gameVersion: GameVersion = GameVersion.doom_1_9): void {
+export function pCrossSpecialLine(
+  line: LineTriggerLine,
+  side: number,
+  thing: LineTriggerThing,
+  callbacks: LineTriggerCallbacks,
+  gameVersion: GameVersion = GameVersion.doom_1_9,
+): void {
   if (gameVersion <= GameVersion.doom_1_2) {
     if (line.special > 98 && line.special !== 104) {
       return;
@@ -554,7 +577,11 @@ export function pCrossSpecialLine(line: LineTriggerLine, side: number, thing: Li
  * vanilla does NOT guard on the EV_* return value.  A failed EV_*
  * call still flips the wall switch texture.
  */
-export function pShootSpecialLine(thing: LineTriggerThing, line: LineTriggerLine, callbacks: LineTriggerCallbacks): void {
+export function pShootSpecialLine(
+  thing: LineTriggerThing,
+  line: LineTriggerLine,
+  callbacks: LineTriggerCallbacks,
+): void {
   if (thing.player === null) {
     if (MONSTER_SHOOT_SPECIALS.indexOf(line.special) === -1) {
       return;
@@ -610,7 +637,12 @@ export function pShootSpecialLine(thing: LineTriggerThing, line: LineTriggerLine
  *   EV_* return value EXCEPT cases 138 and 139, where the light
  *   helper returns void and the switch flip is unconditional.
  */
-export function pUseSpecialLine(thing: LineTriggerThing, line: LineTriggerLine, side: number, callbacks: LineTriggerCallbacks): boolean {
+export function pUseSpecialLine(
+  thing: LineTriggerThing,
+  line: LineTriggerLine,
+  side: number,
+  callbacks: LineTriggerCallbacks,
+): boolean {
   if (side === 1) {
     if (line.special !== 124) return false;
   }
@@ -666,7 +698,9 @@ export function pUseSpecialLine(thing: LineTriggerThing, line: LineTriggerLine, 
       }
       break;
     case 20:
-      if (callbacks.evDoPlat(line, PT_RAISE_TO_NEAREST_AND_CHANGE as PlatType, 0)) {
+      if (
+        callbacks.evDoPlat(line, PT_RAISE_TO_NEAREST_AND_CHANGE as PlatType, 0)
+      ) {
         callbacks.changeSwitchTexture(line, 0);
       }
       break;
@@ -762,7 +796,13 @@ export function pUseSpecialLine(thing: LineTriggerThing, line: LineTriggerLine, 
     case 133:
     case 135:
     case 137:
-      if (callbacks.evDoLockedDoor(line, VDT_BLAZE_OPEN as VerticalDoorType, thing)) {
+      if (
+        callbacks.evDoLockedDoor(
+          line,
+          VDT_BLAZE_OPEN as VerticalDoorType,
+          thing,
+        )
+      ) {
         callbacks.changeSwitchTexture(line, 0);
       }
       break;
@@ -829,7 +869,9 @@ export function pUseSpecialLine(thing: LineTriggerThing, line: LineTriggerLine, 
       }
       break;
     case 68:
-      if (callbacks.evDoPlat(line, PT_RAISE_TO_NEAREST_AND_CHANGE as PlatType, 0)) {
+      if (
+        callbacks.evDoPlat(line, PT_RAISE_TO_NEAREST_AND_CHANGE as PlatType, 0)
+      ) {
         callbacks.changeSwitchTexture(line, 1);
       }
       break;
@@ -871,7 +913,13 @@ export function pUseSpecialLine(thing: LineTriggerThing, line: LineTriggerLine, 
     case 99:
     case 134:
     case 136:
-      if (callbacks.evDoLockedDoor(line, VDT_BLAZE_OPEN as VerticalDoorType, thing)) {
+      if (
+        callbacks.evDoLockedDoor(
+          line,
+          VDT_BLAZE_OPEN as VerticalDoorType,
+          thing,
+        )
+      ) {
         callbacks.changeSwitchTexture(line, 1);
       }
       break;

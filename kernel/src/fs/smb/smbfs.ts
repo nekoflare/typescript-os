@@ -93,11 +93,22 @@ function codeOf(e: unknown): Code {
 function smbName(name: string): string {
   const text = toText(name);
   if (text.length > 255) fail("ENAMETOOLONG");
-  if (/[\\/:*?"<>|\x00-\x1f]/.test(text) || text.endsWith(" ") || text.endsWith(".")) fail("EINVAL");
+  if (
+    /[\\/:*?"<>|\x00-\x1f]/.test(text) ||
+    text.endsWith(" ") ||
+    text.endsWith(".")
+  )
+    fail("EINVAL");
   return text;
 }
 
-type Op = { done: boolean; value?: unknown; error?: unknown; at: number; ready: Promise<void> };
+type Op = {
+  done: boolean;
+  value?: unknown;
+  error?: unknown;
+  at: number;
+  ready: Promise<void>;
+};
 
 export class SmbFs extends FileSystem {
   readonly root: SmbDir;
@@ -129,7 +140,8 @@ export class SmbFs extends FileSystem {
    */
   once<T>(key: string, start: () => Promise<T>): T {
     const t = Date.now();
-    for (const [k, o] of this.ops) if (o.done && t - o.at > OP_KEPT) this.ops.delete(k);
+    for (const [k, o] of this.ops)
+      if (o.done && t - o.at > OP_KEPT) this.ops.delete(k);
     const o = this.ops.get(key);
     if (o === undefined) {
       const op: Op = { done: false, at: t, ready: Promise.resolve() };
@@ -173,7 +185,16 @@ export class SmbFs extends FileSystem {
   }
   /** Closes the FIDs of what's at or under a path (before it's renamed or removed). */
   async closeUnder(path: string): Promise<void> {
-    await Promise.all([...this.open.keys()].filter((f) => f.path === path || f.path.startsWith(`${path}\\`)).map((f) => f.writeBack().catch(() => {}).then(() => f.closeHandle())));
+    await Promise.all(
+      [...this.open.keys()]
+        .filter((f) => f.path === path || f.path.startsWith(`${path}\\`))
+        .map((f) =>
+          f
+            .writeBack()
+            .catch(() => {})
+            .then(() => f.closeHandle()),
+        ),
+    );
   }
 
   override space(): ReturnType<FileSystem["space"]> {
@@ -234,7 +255,8 @@ interface Remote {
   pushAttributes(): Promise<void>;
 }
 /** A node's path on the server: `\a\b` (the root's is ""). */
-const pathOf = (home: SmbDir | null, name: string): string => (home === null ? "" : `${home.path}\\${name}`);
+const pathOf = (home: SmbDir | null, name: string): string =>
+  home === null ? "" : `${home.path}\\${name}`;
 
 function setTimes(n: Vnode, info: Info): void {
   if (info.mtime !== 0) n.mtime = info.mtime;
@@ -242,8 +264,13 @@ function setTimes(n: Vnode, info: Info): void {
   n.ctime = info.ctime !== 0 ? info.ctime : n.mtime;
 }
 /** Whether a node's attributes here are other than the server's: what's to be set. */
-function attributeChanges(n: Vnode & Remote): { mtime: number | null; atime: number | null; readOnly: boolean | null } {
-  const off = (a: number, b: number): boolean => a !== 0 && Math.abs(a - b) > TIME_SLACK;
+function attributeChanges(n: Vnode & Remote): {
+  mtime: number | null;
+  atime: number | null;
+  readOnly: boolean | null;
+} {
+  const off = (a: number, b: number): boolean =>
+    a !== 0 && Math.abs(a - b) > TIME_SLACK;
   const dir = n instanceof Directory;
   const readOnly = !(n.mode & 0o200);
   const wasReadOnly = (n.remote.attributes & ATTR_READONLY) !== 0;
@@ -267,7 +294,12 @@ export class SmbDir extends Directory implements Remote {
     public smbName: string,
     public remote: Info,
   ) {
-    super(smb, smb.modeOf(true, remote.attributes), smb.owner.uid, smb.owner.gid);
+    super(
+      smb,
+      smb.modeOf(true, remote.attributes),
+      smb.owner.uid,
+      smb.owner.gid,
+    );
     this.nlink = 2;
     setTimes(this, remote);
   }
@@ -285,7 +317,8 @@ export class SmbDir extends Directory implements Remote {
       this.failure = null;
       fail(codeOf(e));
     }
-    if (this.children !== null && Date.now() - this.listedAt < LISTING_FRESH) return this.children;
+    if (this.children !== null && Date.now() - this.listedAt < LISTING_FRESH)
+      return this.children;
     if (this.fetching === null) {
       const p = this.smb.tree.list(this.path).then(
         (infos) => this.merge(infos),
@@ -306,11 +339,14 @@ export class SmbDir extends Directory implements Remote {
     for (const info of infos) {
       const name = toBytes(info.name);
       let n = old.get(name);
-      if (n !== undefined && (n instanceof SmbDir) !== info.directory) {
+      if (n !== undefined && n instanceof SmbDir !== info.directory) {
         this.forget(n);
         n = undefined;
       }
-      if (n === undefined) n = info.directory ? new SmbDir(this.smb, this, info.name, info) : new SmbFile(this.smb, this, info.name, info);
+      if (n === undefined)
+        n = info.directory
+          ? new SmbDir(this.smb, this, info.name, info)
+          : new SmbFile(this.smb, this, info.name, info);
       else n.observe(info);
       now.set(name, n);
     }
@@ -340,7 +376,11 @@ export class SmbDir extends Directory implements Remote {
     const c = attributeChanges(this);
     if (c.mtime === null && c.atime === null) return;
     await this.smb.tree.setInfo(this.path, c.mtime, c.atime, null, true);
-    this.remote = { ...this.remote, mtime: c.mtime ?? this.remote.mtime, atime: c.atime ?? this.remote.atime };
+    this.remote = {
+      ...this.remote,
+      mtime: c.mtime ?? this.remote.mtime,
+      atime: c.atime ?? this.remote.atime,
+    };
   }
 
   find(name: string): Vnode | undefined {
@@ -372,9 +412,21 @@ export class SmbDir extends Directory implements Remote {
     if (what.type !== S_IFREG) fail("EPERM");
     const made = this.smb.once(`create ${path}`, async () => {
       const r = await this.smb.tree.open(path, { write: true, create: true });
-      if (what.contents !== undefined && what.contents.length > 0) await this.smb.tree.write(r.fid, r.generation, 0, what.contents);
-      if (!(what.mode & 0o200)) await this.smb.tree.setInfo(path, null, null, true, false).catch(() => {});
-      return { ...r, info: { ...r.info, size: what.contents?.length ?? 0, attributes: r.info.attributes | (what.mode & 0o200 ? 0 : ATTR_READONLY) } };
+      if (what.contents !== undefined && what.contents.length > 0)
+        await this.smb.tree.write(r.fid, r.generation, 0, what.contents);
+      if (!(what.mode & 0o200))
+        await this.smb.tree
+          .setInfo(path, null, null, true, false)
+          .catch(() => {});
+      return {
+        ...r,
+        info: {
+          ...r.info,
+          size: what.contents?.length ?? 0,
+          attributes:
+            r.info.attributes | (what.mode & 0o200 ? 0 : ATTR_READONLY),
+        },
+      };
     });
     const f = new SmbFile(this.smb, this, text, made.info);
     f.adopt(made.fid, made.generation);
@@ -397,7 +449,13 @@ export class SmbDir extends Directory implements Remote {
     n.nlink = 0;
     this.mtime = this.ctime = now();
   }
-  move(name: string, node: Vnode, to: Directory, toName: string, old: Vnode | undefined): void {
+  move(
+    name: string,
+    node: Vnode,
+    to: Directory,
+    toName: string,
+    old: Vnode | undefined,
+  ): void {
     const n = node as SmbDir | SmbFile;
     const there = to as SmbDir;
     const toText = smbName(toName);
@@ -447,7 +505,8 @@ class FileDevice implements BlockDevice {
 export class SmbFile extends BlockFile implements Remote {
   private length: number;
   gone = false;
-  private handle: { fid: number; generation: number; write: boolean } | null = null;
+  private handle: { fid: number; generation: number; write: boolean } | null =
+    null;
   private opening: Promise<void> | null = null;
   /** Requests on their way with its FID. */
   private using = 0;
@@ -458,7 +517,13 @@ export class SmbFile extends BlockFile implements Remote {
     public smbName: string,
     public remote: Info,
   ) {
-    super(smb, new FileDevice(), smb.modeOf(false, remote.attributes), smb.owner.uid, smb.owner.gid);
+    super(
+      smb,
+      new FileDevice(),
+      smb.modeOf(false, remote.attributes),
+      smb.owner.uid,
+      smb.owner.gid,
+    );
     (this.device as FileDevice).file = this;
     this.length = remote.size;
     setTimes(this, remote);
@@ -481,8 +546,14 @@ export class SmbFile extends BlockFile implements Remote {
   observe(info: Info): void {
     const before = this.remote;
     this.remote = info;
-    if (this.smb.changedFiles.has(this) || this.smb.mappedFiles.has(this) || this.mapped > 0) return;
-    if (info.size === before.size && Math.abs(info.mtime - before.mtime) < 1) return;
+    if (
+      this.smb.changedFiles.has(this) ||
+      this.smb.mappedFiles.has(this) ||
+      this.mapped > 0
+    )
+      return;
+    if (info.size === before.size && Math.abs(info.mtime - before.mtime) < 1)
+      return;
     // Somebody else changed it: what's here of it is old.
     this.length = info.size;
     setTimes(this, info);
@@ -517,7 +588,9 @@ export class SmbFile extends BlockFile implements Remote {
       const path = this.path;
       this.smb.once(`truncate ${path} ${length}`, async () => {
         await this.writeBack().catch(() => {});
-        await this.withHandle(true, (h) => this.smb.tree.setSize(h.fid, h.generation, length));
+        await this.withHandle(true, (h) =>
+          this.smb.tree.setSize(h.fid, h.generation, length),
+        );
         this.remote = { ...this.remote, size: length };
       });
     }
@@ -534,25 +607,41 @@ export class SmbFile extends BlockFile implements Remote {
   get closable(): boolean {
     return this.using === 0 && this.opening === null;
   }
-  private async ensure(write: boolean): Promise<{ fid: number; generation: number }> {
+  private async ensure(
+    write: boolean,
+  ): Promise<{ fid: number; generation: number }> {
     for (;;) {
       const h = this.handle;
-      if (h !== null && h.generation === this.smb.tree.generation && (h.write || !write)) return h;
+      if (
+        h !== null &&
+        h.generation === this.smb.tree.generation &&
+        (h.write || !write)
+      )
+        return h;
       if (this.opening !== null) {
         await this.opening;
-        if (write && this.handle !== null && !this.handle.write) throw new FsError("EACCES");
+        if (write && this.handle !== null && !this.handle.write)
+          throw new FsError("EACCES");
         continue;
       }
       this.opening = (async () => {
         const old = this.handle;
         this.handle = null;
-        if (old !== null) await this.smb.tree.closeFile(old.fid, old.generation).catch(() => {});
+        if (old !== null)
+          await this.smb.tree
+            .closeFile(old.fid, old.generation)
+            .catch(() => {});
         const writable = !this.smb.unwritable;
         try {
           const r = await this.smb.tree.open(this.path, { write: writable });
-          this.handle = { fid: r.fid, generation: r.generation, write: writable };
+          this.handle = {
+            fid: r.fid,
+            generation: r.generation,
+            write: writable,
+          };
         } catch (e) {
-          if (!writable || !(e instanceof SmbError) || e.status !== 0xc0000022) throw e;
+          if (!writable || !(e instanceof SmbError) || e.status !== 0xc0000022)
+            throw e;
           const r = await this.smb.tree.open(this.path, { write: false });
           this.handle = { fid: r.fid, generation: r.generation, write: false };
         }
@@ -565,7 +654,10 @@ export class SmbFile extends BlockFile implements Remote {
     }
   }
   /** Does something with its FID (opened again, once, if the connection was lost meanwhile). */
-  private async withHandle<T>(write: boolean, f: (h: { fid: number; generation: number }) => Promise<T>): Promise<T> {
+  private async withHandle<T>(
+    write: boolean,
+    f: (h: { fid: number; generation: number }) => Promise<T>,
+  ): Promise<T> {
     for (let tries = 0; ; tries++) {
       const h = await this.ensure(write);
       this.using++;
@@ -586,15 +678,20 @@ export class SmbFile extends BlockFile implements Remote {
     const h = this.handle;
     this.handle = null;
     this.smb.open.delete(this);
-    if (h !== null) await this.smb.tree.closeFile(h.fid, h.generation).catch(() => {});
+    if (h !== null)
+      await this.smb.tree.closeFile(h.fid, h.generation).catch(() => {});
   }
   remoteRead(pos: number, count: number): Promise<Uint8Array> {
-    return this.withHandle(false, (h) => this.smb.tree.read(h.fid, h.generation, pos, count)).catch((e: unknown) => {
+    return this.withHandle(false, (h) =>
+      this.smb.tree.read(h.fid, h.generation, pos, count),
+    ).catch((e: unknown) => {
       throw new FsError(codeOf(e));
     });
   }
   remoteWrite(pos: number, data: Uint8Array): Promise<void> {
-    return this.withHandle(true, (h) => this.smb.tree.write(h.fid, h.generation, pos, data)).catch((e: unknown) => {
+    return this.withHandle(true, (h) =>
+      this.smb.tree.write(h.fid, h.generation, pos, data),
+    ).catch((e: unknown) => {
       throw new FsError(codeOf(e));
     });
   }
@@ -607,19 +704,38 @@ export class SmbFile extends BlockFile implements Remote {
 // ------------------------------------------------------------ mounting
 
 /** Mounts on their way, by what they're of. */
-const mounting = new Map<string, { tree: Tree; ready: Promise<void>; root?: Info; error?: unknown }>();
+const mounting = new Map<
+  string,
+  { tree: Tree; ready: Promise<void>; root?: Info; error?: unknown }
+>();
 
-function mount(device: BlockDevice | null, options: Options, frames: Frames): SmbFs {
+function mount(
+  device: BlockDevice | null,
+  options: Options,
+  frames: Frames,
+): SmbFs {
   if (device !== null) fail("EINVAL");
   const ip = (options.ip ?? "").split(".").map(Number);
   const share = options.share ?? "";
-  if (ip.length !== 4 || ip.some((x) => !(x >= 0 && x <= 255)) || share === "") fail("EINVAL");
+  if (ip.length !== 4 || ip.some((x) => !(x >= 0 && x <= 255)) || share === "")
+    fail("EINVAL");
   const address = ((ip[0] << 24) | (ip[1] << 16) | (ip[2] << 8) | ip[3]) >>> 0;
   const key = `${options.ip}\\${options.server ?? ""}\\${share}`;
   let m = mounting.get(key);
   if (m === undefined) {
-    const tree = new Tree(connect, address, options.server ?? "", share, options.ours ?? "TSOS");
-    const entry: { tree: Tree; ready: Promise<void>; root?: Info; error?: unknown } = { tree, ready: Promise.resolve() };
+    const tree = new Tree(
+      connect,
+      address,
+      options.server ?? "",
+      share,
+      options.ours ?? "TSOS",
+    );
+    const entry: {
+      tree: Tree;
+      ready: Promise<void>;
+      root?: Info;
+      error?: unknown;
+    } = { tree, ready: Promise.resolve() };
     entry.ready = tree
       .ready()
       .then(() => tree.stat(""))
@@ -646,7 +762,12 @@ function mount(device: BlockDevice | null, options: Options, frames: Frames): Sm
     const v = options[name] ?? options.umask;
     return v === undefined ? or : parseInt(v, 8) & 0o777;
   };
-  return new SmbFs(m.tree, m.root!, frames, { uid: Number(options.uid ?? 0), gid: Number(options.gid ?? 0), fmask: mask("fmask", 0o022), dmask: mask("dmask", 0o022) });
+  return new SmbFs(m.tree, m.root!, frames, {
+    uid: Number(options.uid ?? 0),
+    gid: Number(options.gid ?? 0),
+    fmask: mask("fmask", 0o022),
+    dmask: mask("dmask", 0o022),
+  });
 }
 
 registerDriver({ name: "smbfs", ownerless: true, mount });

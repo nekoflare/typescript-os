@@ -23,7 +23,7 @@
  * ```
  */
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 /** Number of colormaps stored in the COLORMAP lump. */
 export const COLORMAP_COUNT = 34;
 
@@ -61,13 +61,19 @@ export const ALLBLACK_COLORMAP = 33;
  */
 export function parseColormap(lumpData: Uint8Array): readonly Uint8Array[] {
   if (lumpData.length !== COLORMAP_LUMP_SIZE) {
-    throw new RangeError(`COLORMAP lump must be exactly ${COLORMAP_LUMP_SIZE} bytes, got ${lumpData.length}`);
+    throw new RangeError(
+      `COLORMAP lump must be exactly ${COLORMAP_LUMP_SIZE} bytes, got ${lumpData.length}`,
+    );
   }
 
   const colormaps: Uint8Array[] = new Array(COLORMAP_COUNT);
   for (let index = 0; index < COLORMAP_COUNT; index++) {
     const offset = index * COLORMAP_SIZE;
-    colormaps[index] = new Uint8Array(lumpData.buffer, lumpData.byteOffset + offset, COLORMAP_SIZE);
+    colormaps[index] = new Uint8Array(
+      lumpData.buffer,
+      lumpData.byteOffset + offset,
+      COLORMAP_SIZE,
+    );
   }
 
   return freeze(colormaps);

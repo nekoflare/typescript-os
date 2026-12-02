@@ -66,8 +66,8 @@
  * ```
  */
 
-import { FRACBITS } from '@/doom/core/fixed';
-import { SCREENWIDTH } from './projection';
+import { FRACBITS } from "@/doom/core/fixed";
+import { SCREENWIDTH } from "./projection";
 
 /**
  * Vanilla `R_DrawColumn` masks the fixed-point texture V index with
@@ -187,7 +187,11 @@ export interface SpanDrawJob {
  * // fb[0] === fb[320] === 0x10
  * ```
  */
-export function rDrawColumn(job: ColumnDrawJob, framebuffer: Uint8Array, screenWidth: number = SCREENWIDTH): void {
+export function rDrawColumn(
+  job: ColumnDrawJob,
+  framebuffer: Uint8Array,
+  screenWidth: number = SCREENWIDTH,
+): void {
   let count = job.yh - job.yl;
   if (count < 0) {
     return;
@@ -196,7 +200,8 @@ export function rDrawColumn(job: ColumnDrawJob, framebuffer: Uint8Array, screenW
   let dest = job.yl * screenWidth + job.x;
   let frac = (job.textureMid + (job.yl - job.centerY) * iscale) | 0;
   do {
-    framebuffer[dest] = colormap[source[(frac >> FRACBITS) & COLUMN_HEIGHT_MASK]!]!;
+    framebuffer[dest] =
+      colormap[source[(frac >> FRACBITS) & COLUMN_HEIGHT_MASK]!]!;
     dest += screenWidth;
     frac = (frac + iscale) | 0;
   } while (count--);
@@ -230,14 +235,20 @@ export function rDrawColumn(job: ColumnDrawJob, framebuffer: Uint8Array, screenW
  * // fb[0..3] === [0, 1, 2, 3]
  * ```
  */
-export function rDrawSpan(job: SpanDrawJob, framebuffer: Uint8Array, screenWidth: number = SCREENWIDTH): void {
+export function rDrawSpan(
+  job: SpanDrawJob,
+  framebuffer: Uint8Array,
+  screenWidth: number = SCREENWIDTH,
+): void {
   const { source, colormap, xStep, yStep } = job;
   let xFrac = job.xFrac | 0;
   let yFrac = job.yFrac | 0;
   let dest = job.y * screenWidth + job.x1;
   let count = job.x2 - job.x1;
   do {
-    const spot = ((yFrac >> FLAT_Y_SHIFT) & FLAT_Y_MASK) + ((xFrac >> FRACBITS) & FLAT_X_MASK);
+    const spot =
+      ((yFrac >> FLAT_Y_SHIFT) & FLAT_Y_MASK) +
+      ((xFrac >> FRACBITS) & FLAT_X_MASK);
     framebuffer[dest++] = colormap[source[spot]!]!;
     xFrac = (xFrac + xStep) | 0;
     yFrac = (yFrac + yStep) | 0;

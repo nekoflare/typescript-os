@@ -15,7 +15,19 @@
 //   power.explain(power.plan(uart, {...}))      // what it would do, or why it can't, doing nothing
 //
 // Only one plan is carried out at a time, in the order they were asked.
-import { type Change, type ClockConfig, type Config, type Desc, type DomainConfig, Graph, type PNode, type Provider, type RailConfig, User, type Want } from "./model";
+import {
+  type Change,
+  type ClockConfig,
+  type Config,
+  type Desc,
+  type DomainConfig,
+  Graph,
+  type PNode,
+  type Provider,
+  type RailConfig,
+  User,
+  type Want,
+} from "./model";
 import { type Plan, type Refusal, explain, plan } from "./plan";
 
 export class PowerError extends Error {
@@ -90,9 +102,16 @@ export class Power {
     const d = n.desc;
     const c = n.cfg;
     if (d.protected) return;
-    if (d.kind === "clock" && d.gate && (c as ClockConfig).on) u.wants.set(d.name, { kind: "clock", on: true });
-    if (d.kind === "rail" && (c as RailConfig).on) u.wants.set(d.name, { kind: "rail", on: true, min: (c as RailConfig).value });
-    if (d.kind === "domain" && (c as DomainConfig).on) u.wants.set(d.name, { kind: "domain", on: true });
+    if (d.kind === "clock" && d.gate && (c as ClockConfig).on)
+      u.wants.set(d.name, { kind: "clock", on: true });
+    if (d.kind === "rail" && (c as RailConfig).on)
+      u.wants.set(d.name, {
+        kind: "rail",
+        on: true,
+        min: (c as RailConfig).value,
+      });
+    if (d.kind === "domain" && (c as DomainConfig).on)
+      u.wants.set(d.name, { kind: "domain", on: true });
     this.graph.generation++;
   }
 
@@ -120,7 +139,10 @@ export class Power {
 
   private async run(p: Plan): Promise<void> {
     const g = this.graph;
-    if (p.generation !== g.generation) throw new PowerError(`the plan for ${p.user.name} is out of date: plan again`);
+    if (p.generation !== g.generation)
+      throw new PowerError(
+        `the plan for ${p.user.name} is out of date: plan again`,
+      );
     // Users quiesced and not yet resumed: told it was given up if a step fails.
     const quiesced = new Map<User, Change[]>();
     const giveUp = async (why: string): Promise<never> => {
@@ -140,7 +162,9 @@ export class Power {
           try {
             await s.user.quiesce?.(s.changes);
           } catch (e) {
-            await giveUp(`${s.user.name} can't be quiesced: ${e instanceof Error ? e.message : String(e)}`);
+            await giveUp(
+              `${s.user.name} can't be quiesced: ${e instanceof Error ? e.message : String(e)}`,
+            );
           }
           quiesced.set(s.user, s.changes);
           continue;

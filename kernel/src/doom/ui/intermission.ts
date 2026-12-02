@@ -203,7 +203,7 @@ export enum IntermissionPhase {
  * caller maps these to `sfx_*` lumps via the sound manager; this
  * module has no knowledge of actual audio playback.
  */
-export type IntermissionSoundId = 'pistol' | 'barexp' | 'sgcock';
+export type IntermissionSoundId = "pistol" | "barexp" | "sgcock";
 
 /**
  * Music cue emitted on the first tick of an intermission (vanilla
@@ -211,7 +211,7 @@ export type IntermissionSoundId = 'pistol' | 'barexp' | 'sgcock';
  * lump; commercial-mode `mus_dm2int` is not emitted because the C1
  * shareware target is Doom 1 exclusively.
  */
-export type IntermissionMusicCue = 'mus_inter';
+export type IntermissionMusicCue = "mus_inter";
 
 // ── Input + Round data ───────────────────────────────────────────────
 
@@ -358,21 +358,40 @@ export function createIntermissionState(): IntermissionState {
  *  - any `maxKills` / `maxItems` / `maxSecrets` / `parTimeTics` is negative
  *  - `results.length > MAXPLAYERS`
  */
-export function beginIntermission(state: IntermissionState, round: IntermissionRound, results: readonly IntermissionPlayerResult[]): void {
+export function beginIntermission(
+  state: IntermissionState,
+  round: IntermissionRound,
+  results: readonly IntermissionPlayerResult[],
+): void {
   if (!Number.isInteger(round.episode) || round.episode < 1) {
-    throw new RangeError(`beginIntermission: episode must be a positive integer, got ${round.episode}`);
+    throw new RangeError(
+      `beginIntermission: episode must be a positive integer, got ${round.episode}`,
+    );
   }
   if (!Number.isInteger(round.lastMap) || round.lastMap < 1) {
-    throw new RangeError(`beginIntermission: lastMap must be a positive integer, got ${round.lastMap}`);
+    throw new RangeError(
+      `beginIntermission: lastMap must be a positive integer, got ${round.lastMap}`,
+    );
   }
   if (!Number.isInteger(round.nextMap) || round.nextMap < 1) {
-    throw new RangeError(`beginIntermission: nextMap must be a positive integer, got ${round.nextMap}`);
+    throw new RangeError(
+      `beginIntermission: nextMap must be a positive integer, got ${round.nextMap}`,
+    );
   }
-  if (round.maxKills < 0 || round.maxItems < 0 || round.maxSecrets < 0 || round.parTimeTics < 0) {
-    throw new RangeError(`beginIntermission: max counts and parTimeTics must be non-negative`);
+  if (
+    round.maxKills < 0 ||
+    round.maxItems < 0 ||
+    round.maxSecrets < 0 ||
+    round.parTimeTics < 0
+  ) {
+    throw new RangeError(
+      `beginIntermission: max counts and parTimeTics must be non-negative`,
+    );
   }
   if (results.length > MAXPLAYERS) {
-    throw new RangeError(`beginIntermission: at most ${MAXPLAYERS} players, got ${results.length}`);
+    throw new RangeError(
+      `beginIntermission: at most ${MAXPLAYERS} players, got ${results.length}`,
+    );
   }
 
   state.phase = IntermissionPhase.StatCount;
@@ -410,7 +429,10 @@ export function beginIntermission(state: IntermissionState, round: IntermissionR
  * `inputs.length` may be any value ≤ MAXPLAYERS; missing players are
  * treated as `attack: false, use: false`.
  */
-export function checkForAccelerate(state: IntermissionState, inputs: readonly IntermissionPlayerInput[]): void {
+export function checkForAccelerate(
+  state: IntermissionState,
+  inputs: readonly IntermissionPlayerInput[],
+): void {
   for (let i = 0; i < MAXPLAYERS; i++) {
     if (!state.playerInGame[i]) continue;
     const input = i < inputs.length ? inputs[i] : undefined;
@@ -468,7 +490,10 @@ function initNoState(state: IntermissionState): void {
 
 // ── Per-phase tick handlers ──────────────────────────────────────────
 
-function updateStats(state: IntermissionState, sounds: IntermissionSoundId[]): void {
+function updateStats(
+  state: IntermissionState,
+  sounds: IntermissionSoundId[],
+): void {
   const round = state.round;
   if (round === null) return;
   const plr = state.playerResults[0];
@@ -487,17 +512,17 @@ function updateStats(state: IntermissionState, sounds: IntermissionSoundId[]): v
     state.cntSecrets = targetSecrets;
     state.cntTime = targetTime;
     state.cntPar = targetPar;
-    sounds.push('barexp');
+    sounds.push("barexp");
     state.spState = SP_STATE_FINAL;
     return;
   }
 
   if (state.spState === SP_STATE_KILLS) {
     state.cntKills += SP_KILLS_DELTA;
-    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push('pistol');
+    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push("pistol");
     if (state.cntKills >= targetKills) {
       state.cntKills = targetKills;
-      sounds.push('barexp');
+      sounds.push("barexp");
       state.spState++;
     }
     return;
@@ -505,10 +530,10 @@ function updateStats(state: IntermissionState, sounds: IntermissionSoundId[]): v
 
   if (state.spState === SP_STATE_ITEMS) {
     state.cntItems += SP_ITEMS_DELTA;
-    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push('pistol');
+    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push("pistol");
     if (state.cntItems >= targetItems) {
       state.cntItems = targetItems;
-      sounds.push('barexp');
+      sounds.push("barexp");
       state.spState++;
     }
     return;
@@ -516,17 +541,17 @@ function updateStats(state: IntermissionState, sounds: IntermissionSoundId[]): v
 
   if (state.spState === SP_STATE_SECRETS) {
     state.cntSecrets += SP_SECRETS_DELTA;
-    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push('pistol');
+    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push("pistol");
     if (state.cntSecrets >= targetSecrets) {
       state.cntSecrets = targetSecrets;
-      sounds.push('barexp');
+      sounds.push("barexp");
       state.spState++;
     }
     return;
   }
 
   if (state.spState === SP_STATE_TIME_AND_PAR) {
-    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push('pistol');
+    if ((state.bcnt & WI_PISTOL_BCNT_MASK) === 0) sounds.push("pistol");
 
     state.cntTime += SP_TIME_DELTA;
     if (state.cntTime >= targetTime) state.cntTime = targetTime;
@@ -535,7 +560,7 @@ function updateStats(state: IntermissionState, sounds: IntermissionSoundId[]): v
     if (state.cntPar >= targetPar) {
       state.cntPar = targetPar;
       if (state.cntTime >= targetTime) {
-        sounds.push('barexp');
+        sounds.push("barexp");
         state.spState++;
       }
     }
@@ -544,7 +569,7 @@ function updateStats(state: IntermissionState, sounds: IntermissionSoundId[]): v
 
   if (state.spState === SP_STATE_FINAL) {
     if (state.acceleratestage) {
-      sounds.push('sgcock');
+      sounds.push("sgcock");
       initShowNextLoc(state);
     }
     return;
@@ -565,7 +590,8 @@ function updateShowNextLoc(state: IntermissionState): boolean {
     initNoState(state);
     return false;
   }
-  state.pointerOn = (state.cnt & (WI_POINTER_BLINK_CYCLE - 1)) < WI_POINTER_BLINK_ON_THRESHOLD;
+  state.pointerOn =
+    (state.cnt & (WI_POINTER_BLINK_CYCLE - 1)) < WI_POINTER_BLINK_ON_THRESHOLD;
   return false;
 }
 
@@ -596,7 +622,10 @@ function updateNoState(state: IntermissionState): boolean {
  * tic that `NoState`'s `cnt` reaches zero.  No-ops with all-default
  * fields when `state.active === false` (no round armed).
  */
-export function tickIntermission(state: IntermissionState, inputs: readonly IntermissionPlayerInput[]): IntermissionTickResult {
+export function tickIntermission(
+  state: IntermissionState,
+  inputs: readonly IntermissionPlayerInput[],
+): IntermissionTickResult {
   const sounds: IntermissionSoundId[] = [];
   let music: IntermissionMusicCue | null = null;
   let worldDone = false;
@@ -607,7 +636,7 @@ export function tickIntermission(state: IntermissionState, inputs: readonly Inte
 
   state.bcnt++;
   if (state.bcnt === 1) {
-    music = 'mus_inter';
+    music = "mus_inter";
   }
 
   checkForAccelerate(state, inputs);

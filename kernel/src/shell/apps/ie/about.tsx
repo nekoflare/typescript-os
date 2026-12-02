@@ -7,7 +7,14 @@ import { font, textWidth } from "@/fb";
 import { Text, View } from "@/react-fb";
 import type { KeyEvent } from "@/react-fb";
 import { OwnedWindow } from "@/shell/owned-window";
-import { BLACK, FONT, Pixels, PushButton, ScrollBar, WHITE } from "@/shell/apps/paint/widgets";
+import {
+  BLACK,
+  FONT,
+  Pixels,
+  PushButton,
+  ScrollBar,
+  WHITE,
+} from "@/shell/apps/paint/widgets";
 import { whole } from "./art";
 
 /** The dialog's page, 25.8em x 22.6em of 8pt text with its frame taken off. */
@@ -41,7 +48,11 @@ function wrap(paragraphs: string[], width: number): string[] {
     const words = p.split(" ").flatMap((word) => {
       const parts: string[] = [];
       let rest = word;
-      for (let i = rest.indexOf("-"); i >= 0 && i < rest.length - 1; i = rest.indexOf("-")) {
+      for (
+        let i = rest.indexOf("-");
+        i >= 0 && i < rest.length - 1;
+        i = rest.indexOf("-")
+      ) {
         parts.push(rest.slice(0, i + 1));
         rest = rest.slice(i + 1);
       }
@@ -62,68 +73,158 @@ function wrap(paragraphs: string[], width: number): string[] {
 }
 
 /** A link: black, underlined. */
-function Link({ children, onClick }: { children: string; onClick?: () => void }) {
+function Link({
+  children,
+  onClick,
+}: {
+  children: string;
+  onClick?: () => void;
+}) {
   const width = Math.round(textWidth(children, FONT, PIXEL));
   return (
     <View style={{ width, height: LINE }} onClick={onClick}>
       <Text style={{ fontSize: FONT, color: BLACK }}>{children}</Text>
-      <View style={{ position: "absolute", left: 0, bottom: 0, width, height: 1, backgroundColor: BLACK }} />
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          bottom: 0,
+          width,
+          height: 1,
+          backgroundColor: BLACK,
+        }}
+      />
     </View>
   );
 }
 
-export function AboutIE({ onClose, onNavigate }: { onClose: () => void; onNavigate: (url: string) => void }) {
+export function AboutIE({
+  onClose,
+  onNavigate,
+}: {
+  onClose: () => void;
+  onNavigate: (url: string) => void;
+}) {
   const lines = useMemo(() => wrap(ACKNOWLEDGEMENTS, AREA.w - 4 - 16 - 2), []);
   const [top, setTop] = useState(0);
   const max = Math.max(0, lines.length - AREA_ROWS);
-  const scroll = (to: number) => setTop(Math.max(0, Math.min(max, Math.round(to))));
+  const scroll = (to: number) =>
+    setTop(Math.max(0, Math.min(max, Math.round(to))));
   const keys = (e: KeyEvent) => {
     e.stopPropagation();
     if (e.key === "Escape" || e.key === "Enter") onClose();
   };
-  const at = (x: number, y: number) => ({ position: "absolute" as const, left: x, top: y });
+  const at = (x: number, y: number) => ({
+    position: "absolute" as const,
+    left: x,
+    top: y,
+  });
   const go = (url: string) => () => {
     onClose();
     onNavigate(url);
   };
   return (
-    <OwnedWindow title="About Internet Explorer" modal width={W} height={H} onClose={onClose} testID="ie-about">
-      <View focusScope autoFocus style={{ width: W, height: H, backgroundColor: WHITE, fontFamily: "pixel", fontSize: FONT, color: BLACK }} onKeyDown={keys}>
+    <OwnedWindow
+      title="About Internet Explorer"
+      modal
+      width={W}
+      height={H}
+      onClose={onClose}
+      testID="ie-about"
+    >
+      <View
+        focusScope
+        autoFocus
+        style={{
+          width: W,
+          height: H,
+          backgroundColor: WHITE,
+          fontFamily: "pixel",
+          fontSize: FONT,
+          color: BLACK,
+        }}
+        onKeyDown={keys}
+      >
         <View style={at(5, 13)}>
           <Pixels img={whole("ie/about-logo.png")} />
         </View>
         <View style={{ ...at(TEXT_X, 128), gap: 0 }}>
-          <Text style={{ fontSize: FONT, height: LINE }}>Version: 5.50.4030.2400</Text>
+          <Text style={{ fontSize: FONT, height: LINE }}>
+            Version: 5.50.4030.2400
+          </Text>
           <View style={{ flexDirection: "row", height: LINE }}>
             <Text style={{ fontSize: FONT }}>Cipher Strength: 56-bit (</Text>
-            <Link onClick={go("http://www.microsoft.com/isapi/redir.dll?prd=ie&ar=128bit")}>Update Information</Link>
+            <Link
+              onClick={go(
+                "http://www.microsoft.com/isapi/redir.dll?prd=ie&ar=128bit",
+              )}
+            >
+              Update Information
+            </Link>
             <Text style={{ fontSize: FONT }}> )</Text>
           </View>
-          <Text style={{ fontSize: FONT, height: LINE }}>Product ID:50293-817-0569877-04820</Text>
-          <Text style={{ fontSize: FONT, height: LINE }}>Update Versions:0</Text>
+          <Text style={{ fontSize: FONT, height: LINE }}>
+            Product ID:50293-817-0569877-04820
+          </Text>
+          <Text style={{ fontSize: FONT, height: LINE }}>
+            Update Versions:0
+          </Text>
         </View>
         <View
           testID="ie-about-text"
-          style={{ ...at(AREA.x, AREA.y), width: AREA.w, height: AREA.h, bevel: "sunken", backgroundColor: WHITE, flexDirection: "row" }}
+          style={{
+            ...at(AREA.x, AREA.y),
+            width: AREA.w,
+            height: AREA.h,
+            bevel: "sunken",
+            backgroundColor: WHITE,
+            flexDirection: "row",
+          }}
           onWheel={(e) => scroll(top + (e.deltaY > 0 ? 3 : -3))}
         >
-          <View style={{ flexGrow: 1, flexShrink: 1, paddingLeft: 2, paddingTop: 1 }}>
+          <View
+            style={{
+              flexGrow: 1,
+              flexShrink: 1,
+              paddingLeft: 2,
+              paddingTop: 1,
+            }}
+          >
             {lines.slice(top, top + AREA_ROWS).map((l, i) => (
               <Text key={top + i} style={{ fontSize: FONT, height: LINE }}>
                 {l}
               </Text>
             ))}
           </View>
-          <ScrollBar vertical length={AREA.h - 4} view={AREA_ROWS} content={lines.length} pos={top} line={1} onScroll={scroll} />
+          <ScrollBar
+            vertical
+            length={AREA.h - 4}
+            view={AREA_ROWS}
+            content={lines.length}
+            pos={top}
+            line={1}
+            onScroll={scroll}
+          />
         </View>
         <View style={at(9, 247)}>
           <Pixels img={whole("ie/flag.png")} />
         </View>
         <View style={at(TEXT_X, 255)}>
-          <Link onClick={go("http://www.microsoft.com/isapi/redir.dll?prd=ie&pver=5.0&ar=aboutie&sba=copyr")}>Copyright ©1995-2000 Microsoft Corp.</Link>
+          <Link
+            onClick={go(
+              "http://www.microsoft.com/isapi/redir.dll?prd=ie&pver=5.0&ar=aboutie&sba=copyr",
+            )}
+          >
+            Copyright ©1995-2000 Microsoft Corp.
+          </Link>
         </View>
         <View style={at(303, 248)}>
-          <PushButton label="OK" isDefault onClick={onClose} testID="ie-about-ok" />
+          <PushButton
+            label="OK"
+            isDefault
+            onClick={onClose}
+            testID="ie-about-ok"
+          />
         </View>
       </View>
     </OwnedWindow>

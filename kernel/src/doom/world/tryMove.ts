@@ -14,15 +14,19 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS, FRACUNIT, fixedMul } from '@/doom/core/fixed';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS, FRACUNIT, fixedMul } from "@/doom/core/fixed";
 
-import type { MapLinedef, MapVertex } from '@/doom/map/lineSectorGeometry';
-import type { MapData } from '@/doom/map/mapSetup';
-import type { Mobj } from './mobj';
-import { MF_DROPOFF, MF_FLOAT, MF_NOCLIP, MF_TELEPORT } from './mobj';
-import type { BlockThingsGrid, CheckPositionCallbacks, CheckPositionResult } from './checkPosition';
-import { checkPosition } from './checkPosition';
+import type { MapLinedef, MapVertex } from "@/doom/map/lineSectorGeometry";
+import type { MapData } from "@/doom/map/mapSetup";
+import type { Mobj } from "./mobj";
+import { MF_DROPOFF, MF_FLOAT, MF_NOCLIP, MF_TELEPORT } from "./mobj";
+import type {
+  BlockThingsGrid,
+  CheckPositionCallbacks,
+  CheckPositionResult,
+} from "./checkPosition";
+import { checkPosition } from "./checkPosition";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -54,7 +58,11 @@ export type UnsetThingPositionFunction = (thing: Mobj) => void;
 export type SetThingPositionFunction = (thing: Mobj) => void;
 
 /** Callback matching P_CrossSpecialLine. */
-export type CrossSpecialLineFunction = (linedefIndex: number, oldside: number, thing: Mobj) => void;
+export type CrossSpecialLineFunction = (
+  linedefIndex: number,
+  oldside: number,
+  thing: Mobj,
+) => void;
 
 /**
  * Optional callbacks for position management and special line effects.
@@ -80,7 +88,12 @@ export interface TryMoveCallbacks extends CheckPositionCallbacks {
  * (not >> 8 like R_PointOnSide). This precision difference is
  * parity-significant.
  */
-function pointOnLineSide(x: Fixed, y: Fixed, linedef: MapLinedef, v1: MapVertex): 0 | 1 {
+function pointOnLineSide(
+  x: Fixed,
+  y: Fixed,
+  linedef: MapLinedef,
+  v1: MapVertex,
+): 0 | 1 {
   const ldx = linedef.dx;
   const ldy = linedef.dy;
 
@@ -144,14 +157,28 @@ function pointOnLineSide(x: Fixed, y: Fixed, linedef: MapLinedef, v1: MapVertex)
  * if (!result.moved && result.floatok) { /* floating monster can adjust z *\/ }
  * ```
  */
-export function tryMove(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData, blocklinks: BlockThingsGrid, callbacks: TryMoveCallbacks = {}): TryMoveResult {
+export function tryMove(
+  thing: Mobj,
+  x: Fixed,
+  y: Fixed,
+  mapData: MapData,
+  blocklinks: BlockThingsGrid,
+  callbacks: TryMoveCallbacks = {},
+): TryMoveResult {
   const result: TryMoveResult = {
     moved: false,
     floatok: false,
     checkResult: null,
   };
 
-  const checkResult = checkPosition(thing, x, y, mapData, blocklinks, callbacks);
+  const checkResult = checkPosition(
+    thing,
+    x,
+    y,
+    mapData,
+    blocklinks,
+    callbacks,
+  );
   result.checkResult = checkResult;
 
   if (!checkResult.passed) {
@@ -180,7 +207,10 @@ export function tryMove(thing: Mobj, x: Fixed, y: Fixed, mapData: MapData, block
       return result;
     }
 
-    if ((flags & (MF_DROPOFF | MF_FLOAT)) === 0 && ((floorz - checkResult.dropoffz) | 0) > MAXSTEPHEIGHT) {
+    if (
+      (flags & (MF_DROPOFF | MF_FLOAT)) === 0 &&
+      ((floorz - checkResult.dropoffz) | 0) > MAXSTEPHEIGHT
+    ) {
       return result;
     }
   }

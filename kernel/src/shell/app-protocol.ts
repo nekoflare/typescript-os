@@ -14,11 +14,30 @@ import type { User } from "@/posix/protocol";
 
 export type ToApp =
   /** Whose it is, and the agent that has files. */
-  | { type: "init"; app: string; id: number; arg?: string; width: number; height: number; pixels: Uint32Array; look: Look; accent: number; files: number; user: User }
+  | {
+      type: "init";
+      app: string;
+      id: number;
+      arg?: string;
+      width: number;
+      height: number;
+      pixels: Uint32Array;
+      look: Look;
+      accent: number;
+      files: number;
+      user: User;
+    }
   | { type: "resize"; width: number; height: number; pixels: Uint32Array }
   | { type: "theme"; look: Look; accent: number }
   /** Where the pointer is over window `win`'s content, which buttons are held, how far the wheel turned. */
-  | { type: "pointer"; win: number; x: number; y: number; buttons: number; wheel: number }
+  | {
+      type: "pointer";
+      win: number;
+      x: number;
+      y: number;
+      buttons: number;
+      wheel: number;
+    }
   | { type: "key"; win: number; down: boolean; info: KeyInfo }
   /** The user asked to close window `win` (its close button, Alt+F4): the app decides. */
   | { type: "close"; win: number }
@@ -30,7 +49,15 @@ export type ToApp =
 
 export type FromApp =
   /** [x0, x1) x [y0, y1) of window `win`'s pixels changed; where its testIDs are, for the script. */
-  | { type: "frame"; win: number; x0: number; y0: number; x1: number; y1: number; ids: Record<string, RemoteTestId> }
+  | {
+      type: "frame";
+      win: number;
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      ids: Record<string, RemoteTestId>;
+    }
   | { type: "cursor"; win: number; cursor: Cursor | undefined }
   /**
    * The app opened window `win`, owned by its window `owner`: content w x h
@@ -39,15 +66,52 @@ export type FromApp =
    * title bar itself; resizable: a dialog that has a grip.
    */
   | {
-      type: "open"; win: number; owner: number; kind: WinKind; modal: boolean; title: string; x?: number; y?: number; w: number; h: number; pixels: Uint32Array;
-      frameless?: boolean; resizable?: boolean;
+      type: "open";
+      win: number;
+      owner: number;
+      kind: WinKind;
+      modal: boolean;
+      title: string;
+      x?: number;
+      y?: number;
+      w: number;
+      h: number;
+      pixels: Uint32Array;
+      frameless?: boolean;
+      resizable?: boolean;
     }
   /** Window `win` has a new title, or content size (and pixels), or place (as in open), or decorations. */
-  | { type: "update"; win: number; title: string; w: number; h: number; pixels: Uint32Array; x?: number; y?: number; frameless?: boolean; resizable?: boolean; configured?: number }
+  | {
+      type: "update";
+      win: number;
+      title: string;
+      w: number;
+      h: number;
+      pixels: Uint32Array;
+      x?: number;
+      y?: number;
+      frameless?: boolean;
+      resizable?: boolean;
+      configured?: number;
+    }
   /** The app closed window `win`. */
   | { type: "closed"; win: number }
   /** A window manager call the app made (its window's id among the arguments, as in the shell). */
-  | { type: "wm"; call: "open" | "close" | "focus" | "move" | "resize" | "fit" | "minimize" | "maximize" | "setTitle" | "placeIcon"; args: unknown[] }
+  | {
+      type: "wm";
+      call:
+        | "open"
+        | "close"
+        | "focus"
+        | "move"
+        | "resize"
+        | "fit"
+        | "minimize"
+        | "maximize"
+        | "setTitle"
+        | "placeIcon";
+      args: unknown[];
+    }
   | { type: "pong"; n: number }
   /** A system sound for the desktop to play (a message box's). */
   | { type: "sound"; name: SystemSound }

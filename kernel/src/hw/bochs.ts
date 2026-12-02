@@ -19,7 +19,12 @@
 import { fbPalette, print } from "jsos:intrinsics";
 import { bootFramebuffer, registerDisplayAdapter } from "@/display";
 import type { Framebuffer, Mode } from "@/display";
-import { type Device, type Driver, type DriverInstance, registerDriver } from "./device";
+import {
+  type Device,
+  type Driver,
+  type DriverInstance,
+  registerDriver,
+} from "./device";
 import { pciBar } from "./pci";
 
 const DISPI = 0x500;
@@ -73,7 +78,8 @@ const ATTR_SCREEN_ON = 0x20; // in ATTR's index: the palette is the display's ag
 const PLANAR_MEMORY = 256 * 1024;
 
 /** Bytes a row of `width` pixels at `bpp` bits takes in the device's memory (4: 8 pixels in 4 bytes, a plane each). */
-const rowBytes = (width: number, bpp: number): number => (bpp === 4 ? width / 2 : width * Math.ceil(bpp / 8));
+const rowBytes = (width: number, bpp: number): number =>
+  bpp === 4 ? width / 2 : width * Math.ceil(bpp / 8);
 
 export const bochsDriver: Driver = {
   name: "bochs-display",
@@ -94,7 +100,8 @@ export const bochsDriver: Driver = {
     const get = (i: number): number => regs.u16(DISPI + i * 2);
     const put = (i: number, v: number): void => regs.w16(DISPI + i * 2, v);
     const id = get(INDEX_ID);
-    if (id < ID_MIN) throw new Error(`DISPI version ${id.toString(16)} is too old`);
+    if (id < ID_MIN)
+      throw new Error(`DISPI version ${id.toString(16)} is too old`);
     const vga = f.classCode === 0x03 && f.subclass === 0x00;
     const depths = vga ? VGA_DEPTHS : DISPLAY_DEPTHS;
 
@@ -108,7 +115,13 @@ export const bochsDriver: Driver = {
     const modes: Mode[] = [];
     for (const bpp of depths)
       for (const [w, h] of SIZES)
-        if (w <= maxW && h <= maxH && bpp <= maxBpp && rowBytes(w, bpp) * h <= (bpp === 4 ? PLANAR_MEMORY : fb.size)) modes.push({ width: w, height: h, bpp });
+        if (
+          w <= maxW &&
+          h <= maxH &&
+          bpp <= maxBpp &&
+          rowBytes(w, bpp) * h <= (bpp === 4 ? PLANAR_MEMORY : fb.size)
+        )
+          modes.push({ width: w, height: h, bpp });
 
     /**
      * Loads fb.c's palette for an indexed depth into the DAC (6 bits a
@@ -118,7 +131,8 @@ export const bochsDriver: Driver = {
     const loadPalette = (bpp: number): void => {
       const pal = fbPalette(bpp);
       if (pal === undefined) return;
-      const out = (port: number, v: number): void => regs.w8(VGA_PORTS(port), v);
+      const out = (port: number, v: number): void =>
+        regs.w8(VGA_PORTS(port), v);
       out(DAC_WRITE, 0);
       for (let i = 0; i < pal.length; i++) {
         const c = pal[i];
@@ -152,7 +166,12 @@ export const bochsDriver: Driver = {
       put(INDEX_X_OFFSET, 0);
       put(INDEX_Y_OFFSET, 0);
       put(INDEX_ENABLE, ENABLED | LFB_ENABLED);
-      if (get(INDEX_XRES) !== m.width || get(INDEX_YRES) !== m.height || get(INDEX_BPP) !== m.bpp) return null;
+      if (
+        get(INDEX_XRES) !== m.width ||
+        get(INDEX_YRES) !== m.height ||
+        get(INDEX_BPP) !== m.bpp
+      )
+        return null;
       // VIRT_WIDTH may come back wider (the device rounds it up).
       const pitch = rowBytes(get(INDEX_VIRT_WIDTH), m.bpp);
       if (vga) loadPalette(m.bpp);
@@ -164,20 +183,35 @@ export const bochsDriver: Driver = {
     if (boot !== null) {
       // Limine's mode stays (its depth as DISPI says, if it is a known one).
       const bpp = get(INDEX_BPP);
-      now = { width: boot.width, height: boot.height, bpp: depths.indexOf(bpp) >= 0 && get(INDEX_XRES) === boot.width ? bpp : 32 };
+      now = {
+        width: boot.width,
+        height: boot.height,
+        bpp:
+          depths.indexOf(bpp) >= 0 && get(INDEX_XRES) === boot.width ? bpp : 32,
+      };
     } else {
       now = { width: WIDTH, height: HEIGHT, bpp: 32 };
       set0 = set(now);
       if (set0 === null) throw new Error("the mode didn't take");
     }
-    if (!modes.some((m) => m.width === now.width && m.height === now.height && m.bpp === now.bpp)) {
+    if (
+      !modes.some(
+        (m) =>
+          m.width === now.width && m.height === now.height && m.bpp === now.bpp,
+      )
+    ) {
       modes.push(now);
-      modes.sort((a, b) => a.bpp - b.bpp || a.width * a.height - b.width * b.height);
+      modes.sort(
+        (a, b) => a.bpp - b.bpp || a.width * a.height - b.width * b.height,
+      );
     }
     const name = vga ? "Standard VGA (Bochs display)" : "Bochs display";
     registerDisplayAdapter({ name, modes, set }, now, set0);
-    const status = () => `${now.width}x${now.height} at 0x${fb.address.toString(16)}, ${fb.size >> 20} MiB`;
-    print(`bochs-display ${dev.name}: ${status()}${takeover ? " (the bootloader's)" : ""}`);
+    const status = () =>
+      `${now.width}x${now.height} at 0x${fb.address.toString(16)}, ${fb.size >> 20} MiB`;
+    print(
+      `bochs-display ${dev.name}: ${status()}${takeover ? " (the bootloader's)" : ""}`,
+    );
     return { status };
   },
 };

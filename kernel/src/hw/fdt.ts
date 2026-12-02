@@ -80,7 +80,9 @@ export class FdtNode {
   }
 
   child(name: string): FdtNode | undefined {
-    return this.children.find((c) => c.name === name || c.name.split("@")[0] === name);
+    return this.children.find(
+      (c) => c.name === name || c.name.split("@")[0] === name,
+    );
   }
 
   /** status is "okay" (or missing, which means the same). */
@@ -101,12 +103,14 @@ export type Fdt = {
 
 /** Parses a blob; throws if it isn't one. */
 export function parseFdt(b: Uint8Array): Fdt {
-  if (b.length < 40 || be32(b, 0) !== MAGIC) throw new Error("not a flattened device tree");
+  if (b.length < 40 || be32(b, 0) !== MAGIC)
+    throw new Error("not a flattened device tree");
   const total = be32(b, 4);
   const structOff = be32(b, 8);
   const stringsOff = be32(b, 12);
   const version = be32(b, 20);
-  if (total > b.length || version < 16) throw new Error(`device tree: version ${version}, ${total} bytes`);
+  if (total > b.length || version < 16)
+    throw new Error(`device tree: version ${version}, ${total} bytes`);
   const root = new FdtNode("", null);
   const phandles = new Map<number, FdtNode>();
   let node: FdtNode | null = null;
@@ -128,15 +132,18 @@ export function parseFdt(b: Uint8Array): Fdt {
       }
       nodes++;
     } else if (token === END_NODE) {
-      if (node === null) throw new Error("device tree: unbalanced FDT_END_NODE");
+      if (node === null)
+        throw new Error("device tree: unbalanced FDT_END_NODE");
       node = node.parent;
     } else if (token === PROP) {
-      if (node === null) throw new Error("device tree: a property outside a node");
+      if (node === null)
+        throw new Error("device tree: a property outside a node");
       const len = be32(b, o);
       const name = cstring(b, stringsOff + be32(b, o + 4));
       const value = b.slice(o + 8, o + 8 + len);
       node.props.set(name, value);
-      if (name === "phandle" || name === "linux,phandle") phandles.set(be32(value, 0), node);
+      if (name === "phandle" || name === "linux,phandle")
+        phandles.set(be32(value, 0), node);
       o = (o + 8 + len + 3) & ~3;
     } else if (token === NOP) {
       continue;
@@ -243,7 +250,14 @@ export function fdtRegs(n: FdtNode): Resource[] {
   for (let i = 0; i + ac + sc <= reg.length; i += ac + sc) {
     const addr = fdtTranslate(bus, join(reg, i, ac));
     const size = sc === 0 ? 0 : join(reg, i + ac, sc);
-    if (addr !== null && size > 0) out.push({ kind: "mem", base: addr, size, prefetchable: false, window: false });
+    if (addr !== null && size > 0)
+      out.push({
+        kind: "mem",
+        base: addr,
+        size,
+        prefetchable: false,
+        window: false,
+      });
   }
   return out;
 }
@@ -262,10 +276,19 @@ export function fdtInterrupts(t: Fdt, n: FdtNode): Resource[] {
   const out: Resource[] = [];
   const ext = n.cells("interrupts-extended");
   if (ext.length) {
-    for (let i = 0; i < ext.length; ) {
+    for (let i = 0; i < ext.length;) {
       const ctrl = t.phandles.get(ext[i]);
       const count = ctrl ? (ctrl.u32("#interrupt-cells") ?? 1) : 1;
-      out.push({ kind: "irq", irq: ctrl ? { type: "fdt", controller: ctrl.path(), cells: ext.slice(i + 1, i + 1 + count) } : { type: "none", why: `no controller with phandle ${ext[i]}` } });
+      out.push({
+        kind: "irq",
+        irq: ctrl
+          ? {
+              type: "fdt",
+              controller: ctrl.path(),
+              cells: ext.slice(i + 1, i + 1 + count),
+            }
+          : { type: "none", why: `no controller with phandle ${ext[i]}` },
+      });
       i += 1 + count;
     }
     return out;
@@ -273,9 +296,18 @@ export function fdtInterrupts(t: Fdt, n: FdtNode): Resource[] {
   const ints = n.cells("interrupts");
   if (!ints.length) return out;
   const ctrl = interruptParent(t, n);
-  if (ctrl === null) return [{ kind: "irq", irq: { type: "none", why: "no interrupt-parent" } }];
+  if (ctrl === null)
+    return [{ kind: "irq", irq: { type: "none", why: "no interrupt-parent" } }];
   const count = Math.max(1, ctrl.u32("#interrupt-cells") ?? 1);
-  for (let i = 0; i + count <= ints.length; i += count) out.push({ kind: "irq", irq: { type: "fdt", controller: ctrl.path(), cells: ints.slice(i, i + count) } });
+  for (let i = 0; i + count <= ints.length; i += count)
+    out.push({
+      kind: "irq",
+      irq: {
+        type: "fdt",
+        controller: ctrl.path(),
+        cells: ints.slice(i, i + count),
+      },
+    });
   return out;
 }
 
@@ -287,24 +319,46 @@ export function fdtInterrupts(t: Fdt, n: FdtNode): Resource[] {
  * both masked by interrupt-map-mask before matching. One level: the
  * parent the entry names must be a controller, not another nexus.
  */
-export function fdtInterruptMap(t: Fdt, nexus: FdtNode, unit: number[], spec: number[]): Irq {
+export function fdtInterruptMap(
+  t: Fdt,
+  nexus: FdtNode,
+  unit: number[],
+  spec: number[],
+): Irq {
   const map = nexus.cells("interrupt-map");
-  if (!map.length) return { type: "none", why: `${nexus.path()} has no interrupt-map` };
+  if (!map.length)
+    return { type: "none", why: `${nexus.path()} has no interrupt-map` };
   const ac = addressCells(nexus);
   const ic = nexus.u32("#interrupt-cells") ?? 1;
   const mask = nexus.cells("interrupt-map-mask");
-  const key = unit.concat(spec).map((v, i) => (mask.length > i ? (v & mask[i]) >>> 0 : v));
-  for (let i = 0; i < map.length; ) {
+  const key = unit
+    .concat(spec)
+    .map((v, i) => (mask.length > i ? (v & mask[i]) >>> 0 : v));
+  for (let i = 0; i < map.length;) {
     const entry = map.slice(i, i + ac + ic);
     const parent = t.phandles.get(map[i + ac + ic]);
-    if (parent === undefined) return { type: "none", why: `${nexus.path()}: interrupt-map names no node with phandle ${map[i + ac + ic]}` };
+    if (parent === undefined)
+      return {
+        type: "none",
+        why: `${nexus.path()}: interrupt-map names no node with phandle ${map[i + ac + ic]}`,
+      };
     const pac = parent.u32("#address-cells") ?? 0;
     const pic = parent.u32("#interrupt-cells") ?? 1;
     const at = i + ac + ic + 1 + pac;
     if (entry.length === key.length && entry.every((v, k) => v === key[k])) {
-      return { type: "fdt", controller: parent.path(), cells: map.slice(at, at + pic) };
+      return {
+        type: "fdt",
+        controller: parent.path(),
+        cells: map.slice(at, at + pic),
+      };
     }
     i = at + pic;
   }
-  return { type: "none", why: `${nexus.path()}: no interrupt-map entry for <${unit.concat(spec).map((v) => hex(v)).join(" ")}>` };
+  return {
+    type: "none",
+    why: `${nexus.path()}: no interrupt-map entry for <${unit
+      .concat(spec)
+      .map((v) => hex(v))
+      .join(" ")}>`,
+  };
 }

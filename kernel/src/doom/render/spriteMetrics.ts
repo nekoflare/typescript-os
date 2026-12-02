@@ -34,9 +34,9 @@
  * Pure: reshapes the supplied cache arrays, no Win32 / WAD I/O.
  */
 
-import type { SpriteFrameCache } from '@/doom/assets/build-sprite-frame-cache';
+import type { SpriteFrameCache } from "@/doom/assets/build-sprite-frame-cache";
 
-import type { SpriteMetrics } from './spriteProjection';
+import type { SpriteMetrics } from "./spriteProjection";
 
 /**
  * r_data.c `R_InitSpriteLumps` result, as the renderer's

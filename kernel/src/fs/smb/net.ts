@@ -61,7 +61,9 @@ class Connection implements Stream {
       case "tcp-eof":
         return this.end("The server closed the connection");
       case "tcp-gone":
-        return this.end(m.errno === 0 ? "The server closed the connection" : why(m.errno));
+        return this.end(
+          m.errno === 0 ? "The server closed the connection" : why(m.errno),
+        );
     }
   }
   private end(reason: string): void {

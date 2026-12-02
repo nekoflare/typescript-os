@@ -2,7 +2,20 @@
 import { EAGAIN, EINVAL, ENXIO, EPIPE, fail } from "./errno";
 import type { Thread } from "./process";
 import { SIG } from "./signals";
-import { LocalInode, O_ACCMODE, O_CLOEXEC, O_CLOFORK, O_NONBLOCK, OpenFile, POLLERR, POLLHUP, POLLIN, POLLOUT, S_IFIFO, WaitQueue } from "./vfs";
+import {
+  LocalInode,
+  O_ACCMODE,
+  O_CLOEXEC,
+  O_CLOFORK,
+  O_NONBLOCK,
+  OpenFile,
+  POLLERR,
+  POLLHUP,
+  POLLIN,
+  POLLOUT,
+  S_IFIFO,
+  WaitQueue,
+} from "./vfs";
 import type { Inode } from "./vfs";
 
 const CAPACITY = 65536;
@@ -20,7 +33,9 @@ export class ByteQueue {
   }
   push(data: Uint8Array): void {
     if (this.length + data.length > this.buf.length) {
-      const bigger = new Uint8Array(Math.max(this.buf.length * 2, this.length + data.length));
+      const bigger = new Uint8Array(
+        Math.max(this.buf.length * 2, this.length + data.length),
+      );
       const n = this.length;
       this.copyOut(bigger, 0, n);
       this.buf = bigger;
@@ -101,7 +116,12 @@ class PipeInode extends LocalInode {
 }
 
 /** A FIFO's open: waits for the other end. */
-export function openFifo(t: Thread | null, inode: Inode, pipe: Pipe, flags: number): OpenFile {
+export function openFifo(
+  t: Thread | null,
+  inode: Inode,
+  pipe: Pipe,
+  flags: number,
+): OpenFile {
   const access = flags & O_ACCMODE;
   if (access === 2 || t === null) return new PipeEnd(inode, pipe, flags);
   const read = access === 0;
@@ -120,7 +140,8 @@ export function openFifo(t: Thread | null, inode: Inode, pipe: Pipe, flags: numb
           inode.released();
         };
       }
-      if ((read ? pipe.writerCount : pipe.readerCount) === t.call.fifo) t.block([pipe.opened]);
+      if ((read ? pipe.writerCount : pipe.readerCount) === t.call.fifo)
+        t.block([pipe.opened]);
     }
   }
   return new PipeEnd(inode, pipe, flags);
@@ -153,7 +174,12 @@ export class PipeEnd extends OpenFile {
     for (;;) {
       if (p.readers === 0) {
         if (done > 0) return done;
-        t.proc.signalThread(t, { signo: SIG.PIPE, code: 0, pid: t.proc.pid, uid: t.proc.ruid });
+        t.proc.signalThread(t, {
+          signo: SIG.PIPE,
+          code: 0,
+          pid: t.proc.pid,
+          uid: t.proc.ruid,
+        });
         fail(EPIPE);
       }
       const left = data.length - done;
@@ -199,7 +225,11 @@ export class PipeEnd extends OpenFile {
 }
 
 /** A new pipe's two ends: for reading, for writing. */
-export function makePipe(flags: number, uid: number, gid: number): [OpenFile, OpenFile] {
+export function makePipe(
+  flags: number,
+  uid: number,
+  gid: number,
+): [OpenFile, OpenFile] {
   if (flags & ~(O_NONBLOCK | O_CLOEXEC | O_CLOFORK)) fail(EINVAL);
   const i = new PipeInode(uid, gid);
   const r = new PipeEnd(i, i.pipe, flags & O_NONBLOCK);

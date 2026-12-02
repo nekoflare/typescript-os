@@ -53,16 +53,16 @@
  * drawer); otherwise pure — no Win32 / WAD I/O.
  */
 
-import { FRACBITS, FRACUNIT, type Fixed } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT, type Fixed } from "@/doom/core/fixed";
 
-import { rDrawColumn } from './drawPrimitives';
-import { rDrawFuzzColumn } from './fuzz';
-import type { DecodedPatch } from './patchDraw';
-import { LIGHTLEVELS, LIGHTSEGSHIFT, MAXLIGHTSCALE } from './projection';
-import type { SpriteDef, SpriteMetrics } from './spriteProjection';
-import type { PSprite } from './drawPsprite';
-import { computePSpriteVis } from './drawPsprite';
-import { planVisSpriteColumns } from './drawVisSprite';
+import { rDrawColumn } from "./drawPrimitives";
+import { rDrawFuzzColumn } from "./fuzz";
+import type { DecodedPatch } from "./patchDraw";
+import { LIGHTLEVELS, LIGHTSEGSHIFT, MAXLIGHTSCALE } from "./projection";
+import type { SpriteDef, SpriteMetrics } from "./spriteProjection";
+import type { PSprite } from "./drawPsprite";
+import { computePSpriteVis } from "./drawPsprite";
+import { planVisSpriteColumns } from "./drawVisSprite";
 
 /** The two player sprites (`ps_weapon`, `ps_flash`); `null` = inactive (`!psp->state`). */
 export type PlayerPSprites = readonly [PSprite | null, PSprite | null];
@@ -137,8 +137,15 @@ export function drawPlayerSprites(
       psp,
       sprites,
       metrics,
-      { centerXFrac: view.centerXFrac, viewWidth: view.viewWidth, detailShift: view.detailShift },
-      { invisibilityPower: light.invisibilityPower, fixedColormap: light.fixedColormapRow !== null },
+      {
+        centerXFrac: view.centerXFrac,
+        viewWidth: view.viewWidth,
+        detailShift: view.detailShift,
+      },
+      {
+        invisibilityPower: light.invisibilityPower,
+        fixedColormap: light.fixedColormapRow !== null,
+      },
     );
     if (vis === null) {
       continue;
@@ -146,20 +153,29 @@ export function drawPlayerSprites(
 
     const patch = patchFor(vis.patch);
     const plan = planVisSpriteColumns(
-      { x1: vis.x1, x2: vis.x2, texturemid: vis.texturemid, scale: vis.scale, xiscale: vis.xiscale, startfrac: vis.startfrac, patchWidth: patch.columns.length, colormap: vis.colormap },
+      {
+        x1: vis.x1,
+        x2: vis.x2,
+        texturemid: vis.texturemid,
+        scale: vis.scale,
+        xiscale: vis.xiscale,
+        startfrac: vis.startfrac,
+        patchWidth: patch.columns.length,
+        colormap: vis.colormap,
+      },
       { centerYFrac: view.centerYFrac, detailShift: view.detailShift },
     );
 
-    const isShadow = plan.colfunc === 'fuzz';
+    const isShadow = plan.colfunc === "fuzz";
     let colormapRow: Uint8Array;
     switch (vis.colormap.kind) {
-      case 'fullbright':
+      case "fullbright":
         colormapRow = fullbrightRow;
         break;
-      case 'fixed':
+      case "fixed":
         colormapRow = light.fixedColormapRow!;
         break;
-      case 'spritelights':
+      case "spritelights":
         colormapRow = spritelights[MAXLIGHTSCALE - 1]!;
         break;
       default: // 'shadow' — fuzz colfunc, no colormap row read
@@ -174,8 +190,10 @@ export function drawPlayerSprites(
       const column = patch.columns[textureColumn]!;
       for (const post of column) {
         // calculate unclipped screen coordinates for post
-        const topscreen = (sprtopscreen + Math.imul(spryscale, post.topDelta)) | 0;
-        const bottomscreen = (topscreen + Math.imul(spryscale, post.length)) | 0;
+        const topscreen =
+          (sprtopscreen + Math.imul(spryscale, post.topDelta)) | 0;
+        const bottomscreen =
+          (topscreen + Math.imul(spryscale, post.length)) | 0;
 
         let dcYl = (topscreen + FRACUNIT - 1) >> FRACBITS;
         let dcYh = (bottomscreen - 1) >> FRACBITS;
@@ -189,10 +207,34 @@ export function drawPlayerSprites(
 
         if (dcYl <= dcYh) {
           if (isShadow) {
-            rDrawFuzzColumn({ x: dcX, yl: dcYl, yh: dcYh, viewHeight: view.viewHeight, colormaps: light.colormaps }, framebuffer, view.screenWidth);
+            rDrawFuzzColumn(
+              {
+                x: dcX,
+                yl: dcYl,
+                yh: dcYh,
+                viewHeight: view.viewHeight,
+                colormaps: light.colormaps,
+              },
+              framebuffer,
+              view.screenWidth,
+            );
           } else {
-            const dcTexturemid = (basetexturemid - (post.topDelta << FRACBITS)) | 0;
-            rDrawColumn({ x: dcX, yl: dcYl, yh: dcYh, textureMid: dcTexturemid, iscale: plan.dcIscale, centerY: view.centerY, source: post.pixels, colormap: colormapRow }, framebuffer, view.screenWidth);
+            const dcTexturemid =
+              (basetexturemid - (post.topDelta << FRACBITS)) | 0;
+            rDrawColumn(
+              {
+                x: dcX,
+                yl: dcYl,
+                yh: dcYh,
+                textureMid: dcTexturemid,
+                iscale: plan.dcIscale,
+                centerY: view.centerY,
+                source: post.pixels,
+                colormap: colormapRow,
+              },
+              framebuffer,
+              view.screenWidth,
+            );
           }
         }
       }

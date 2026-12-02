@@ -16,12 +16,21 @@
  * ```
  */
 
-import type { GameMode } from '@/doom/bootstrap/gameMode';
+import type { GameMode } from "@/doom/bootstrap/gameMode";
 
-import type { Player } from './playerSpawn';
-import { AM_NOAMMO, AmmoType, NUMAMMO, PsprNum, WEAPON_INFO, WeaponType, WP_NOCHANGE, setPsprite } from './playerSpawn';
+import type { Player } from "./playerSpawn";
+import {
+  AM_NOAMMO,
+  AmmoType,
+  NUMAMMO,
+  PsprNum,
+  WEAPON_INFO,
+  WeaponType,
+  WP_NOCHANGE,
+  setPsprite,
+} from "./playerSpawn";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -72,7 +81,12 @@ export const SK_NIGHTMARE = 4;
  * @param gameskill - Current game skill level (0–4).
  * @returns Whether the ammo was picked up (false if already at max or am_noammo).
  */
-export function giveAmmo(player: Player, ammo: number, num: number, gameskill: number): boolean {
+export function giveAmmo(
+  player: Player,
+  ammo: number,
+  num: number,
+  gameskill: number,
+): boolean {
   if (ammo === AM_NOAMMO) {
     return false;
   }
@@ -118,7 +132,10 @@ export function giveAmmo(player: Player, ammo: number, num: number, gameskill: n
       break;
 
     case AmmoType.SHELL:
-      if (player.readyweapon === WeaponType.FIST || player.readyweapon === WeaponType.PISTOL) {
+      if (
+        player.readyweapon === WeaponType.FIST ||
+        player.readyweapon === WeaponType.PISTOL
+      ) {
         if (player.weaponowned[WeaponType.SHOTGUN]) {
           player.pendingweapon = WeaponType.SHOTGUN;
         }
@@ -126,7 +143,10 @@ export function giveAmmo(player: Player, ammo: number, num: number, gameskill: n
       break;
 
     case AmmoType.CELL:
-      if (player.readyweapon === WeaponType.FIST || player.readyweapon === WeaponType.PISTOL) {
+      if (
+        player.readyweapon === WeaponType.FIST ||
+        player.readyweapon === WeaponType.PISTOL
+      ) {
         if (player.weaponowned[WeaponType.PLASMA]) {
           player.pendingweapon = WeaponType.PLASMA;
         }
@@ -172,7 +192,16 @@ export function giveAmmo(player: Player, ammo: number, num: number, gameskill: n
  * @param weaponSoundCallback - Optional callback to play sfx_wpnup.
  * @returns Whether the pickup should be consumed (false = leave on map).
  */
-export function giveWeapon(player: Player, weapon: number, dropped: boolean, netgame: boolean, deathmatch: number, isConsolePlayer: boolean, gameskill: number, weaponSoundCallback?: () => void): boolean {
+export function giveWeapon(
+  player: Player,
+  weapon: number,
+  dropped: boolean,
+  netgame: boolean,
+  deathmatch: number,
+  isConsolePlayer: boolean,
+  gameskill: number,
+  weaponSoundCallback?: () => void,
+): boolean {
   if (netgame && deathmatch !== 2 && !dropped) {
     // Leave placed weapons on map in co-op/deathmatch-1.
     if (player.weaponowned[weapon]) {
@@ -264,21 +293,42 @@ export function checkAmmo(player: Player, gamemode: GameMode): boolean {
 
   // Out of ammo — weapon preference cascade.
   do {
-    if (player.weaponowned[WeaponType.PLASMA] && player.ammo[AmmoType.CELL]! && gamemode !== 'shareware') {
+    if (
+      player.weaponowned[WeaponType.PLASMA] &&
+      player.ammo[AmmoType.CELL]! &&
+      gamemode !== "shareware"
+    ) {
       player.pendingweapon = WeaponType.PLASMA;
-    } else if (player.weaponowned[WeaponType.SUPERSHOTGUN] && player.ammo[AmmoType.SHELL]! > 2 && gamemode === 'commercial') {
+    } else if (
+      player.weaponowned[WeaponType.SUPERSHOTGUN] &&
+      player.ammo[AmmoType.SHELL]! > 2 &&
+      gamemode === "commercial"
+    ) {
       player.pendingweapon = WeaponType.SUPERSHOTGUN;
-    } else if (player.weaponowned[WeaponType.CHAINGUN] && player.ammo[AmmoType.CLIP]!) {
+    } else if (
+      player.weaponowned[WeaponType.CHAINGUN] &&
+      player.ammo[AmmoType.CLIP]!
+    ) {
       player.pendingweapon = WeaponType.CHAINGUN;
-    } else if (player.weaponowned[WeaponType.SHOTGUN] && player.ammo[AmmoType.SHELL]!) {
+    } else if (
+      player.weaponowned[WeaponType.SHOTGUN] &&
+      player.ammo[AmmoType.SHELL]!
+    ) {
       player.pendingweapon = WeaponType.SHOTGUN;
     } else if (player.ammo[AmmoType.CLIP]!) {
       player.pendingweapon = WeaponType.PISTOL;
     } else if (player.weaponowned[WeaponType.CHAINSAW]) {
       player.pendingweapon = WeaponType.CHAINSAW;
-    } else if (player.weaponowned[WeaponType.MISSILE] && player.ammo[AmmoType.MISL]!) {
+    } else if (
+      player.weaponowned[WeaponType.MISSILE] &&
+      player.ammo[AmmoType.MISL]!
+    ) {
       player.pendingweapon = WeaponType.MISSILE;
-    } else if (player.weaponowned[WeaponType.BFG] && player.ammo[AmmoType.CELL]! > BFG_CELLS_PER_SHOT && gamemode !== 'shareware') {
+    } else if (
+      player.weaponowned[WeaponType.BFG] &&
+      player.ammo[AmmoType.CELL]! > BFG_CELLS_PER_SHOT &&
+      gamemode !== "shareware"
+    ) {
       player.pendingweapon = WeaponType.BFG;
     } else {
       player.pendingweapon = WeaponType.FIST;
@@ -286,7 +336,11 @@ export function checkAmmo(player: Player, gamemode: GameMode): boolean {
   } while (player.pendingweapon === WP_NOCHANGE);
 
   // Lower the current weapon.
-  setPsprite(player, PsprNum.WEAPON, WEAPON_INFO[player.readyweapon]!.downstate);
+  setPsprite(
+    player,
+    PsprNum.WEAPON,
+    WEAPON_INFO[player.readyweapon]!.downstate,
+  );
 
   return false;
 }

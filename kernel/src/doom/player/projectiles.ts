@@ -24,19 +24,30 @@
  * ```
  */
 
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
-import type { DoomRandom } from '@/doom/core/rng';
-import type { Mobj } from '@/doom/world/mobj';
-import type { ThinkerList } from '@/doom/world/thinkers';
-import type { Player, PspriteDef } from './playerSpawn';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
+import type { DoomRandom } from "@/doom/core/rng";
+import type { Mobj } from "@/doom/world/mobj";
+import type { ThinkerList } from "@/doom/world/thinkers";
+import type { Player, PspriteDef } from "./playerSpawn";
 
-import { ANG90 } from '@/doom/core/angle';
-import { fixedMul, FRACUNIT } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
-import { MF_MISSILE, MobjType, STATES, StateNum, setMobjState } from '@/doom/world/mobj';
-import { PsprNum, WEAPON_INFO, pspriteActions, setPsprite } from './playerSpawn';
-import { BFG_CELLS_PER_SHOT } from './weapons';
+import { ANG90 } from "@/doom/core/angle";
+import { fixedMul, FRACUNIT } from "@/doom/core/fixed";
+import { ANGLETOFINESHIFT, finecosine, finesine } from "@/doom/core/trig";
+import {
+  MF_MISSILE,
+  MobjType,
+  STATES,
+  StateNum,
+  setMobjState,
+} from "@/doom/world/mobj";
+import {
+  PsprNum,
+  WEAPON_INFO,
+  pspriteActions,
+  setPsprite,
+} from "./playerSpawn";
+import { BFG_CELLS_PER_SHOT } from "./weapons";
 
 // ── Range and geometry constants ─────────────────────────────────────
 
@@ -94,16 +105,30 @@ export interface ProjectileAimResult {
 }
 
 /** Callback matching P_AimLineAttack(shooter, angle, range). */
-export type ProjectileAimLineAttackFunction = (shooter: Mobj, angle: Angle, range: Fixed) => ProjectileAimResult;
+export type ProjectileAimLineAttackFunction = (
+  shooter: Mobj,
+  angle: Angle,
+  range: Fixed,
+) => ProjectileAimResult;
 
 /** Callback matching P_SpawnMobj(x, y, z, type). */
-export type SpawnMobjFunction = (x: Fixed, y: Fixed, z: Fixed, type: MobjType) => Mobj;
+export type SpawnMobjFunction = (
+  x: Fixed,
+  y: Fixed,
+  z: Fixed,
+  type: MobjType,
+) => Mobj;
 
 /** Callback matching P_TryMove(thing, x, y). Returns false when blocked. */
 export type TryMoveFunction = (mobj: Mobj, x: Fixed, y: Fixed) => boolean;
 
 /** Callback matching P_DamageMobj(target, inflictor, source, damage). */
-export type DamageMobjFunction = (target: Mobj, inflictor: Mobj | null, source: Mobj | null, damage: number) => void;
+export type DamageMobjFunction = (
+  target: Mobj,
+  inflictor: Mobj | null,
+  source: Mobj | null,
+  damage: number,
+) => void;
 
 /** Callback matching S_StartSound(origin, sfxId). */
 export type StartSoundFunction = (origin: Mobj | null, sfxId: number) => void;
@@ -164,10 +189,12 @@ export function explodeMissile(mobj: Mobj): void {
   mobj.momy = 0;
   mobj.momz = 0;
 
-  const deathstate: StateNum = (mobj.info?.deathstate ?? StateNum.NULL) as StateNum;
+  const deathstate: StateNum = (mobj.info?.deathstate ??
+    StateNum.NULL) as StateNum;
   setMobjState(mobj, deathstate, context.thinkerList);
 
-  mobj.tics = (mobj.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
+  mobj.tics =
+    (mobj.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
   if (mobj.tics < 1) {
     mobj.tics = 1;
   }
@@ -199,7 +226,8 @@ export function explodeMissile(mobj: Mobj): void {
 export function checkMissileSpawn(missile: Mobj): void {
   if (!context) return;
 
-  missile.tics = (missile.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
+  missile.tics =
+    (missile.tics - (context.rng.pRandom() & MISSILE_TIC_JITTER_MASK)) | 0;
   if (missile.tics < 1) {
     missile.tics = 1;
   }
@@ -239,7 +267,7 @@ export function checkMissileSpawn(missile: Mobj): void {
  */
 export function spawnPlayerMissile(source: Mobj, type: MobjType): Mobj {
   if (!context) {
-    throw new Error('spawnPlayerMissile: projectile context not set');
+    throw new Error("spawnPlayerMissile: projectile context not set");
   }
 
   let an: Angle = source.angle >>> 0;
@@ -324,7 +352,11 @@ export function aFirePlasma(player: Player, _psp: PspriteDef): void {
   player.ammo[ammoType] = ((player.ammo[ammoType] ?? 0) - 1) | 0;
 
   const flashOffset = context.rng.pRandom() & PLASMA_FLASH_JITTER_MASK;
-  setPsprite(player, PsprNum.FLASH, (WEAPON_INFO[player.readyweapon]!.flashstate + flashOffset) as StateNum);
+  setPsprite(
+    player,
+    PsprNum.FLASH,
+    (WEAPON_INFO[player.readyweapon]!.flashstate + flashOffset) as StateNum,
+  );
 
   spawnPlayerMissile(player.mo, MobjType.PLASMA);
 }
@@ -344,7 +376,8 @@ export function aFireBFG(player: Player, _psp: PspriteDef): void {
   if (!context || !player.mo) return;
 
   const ammoType = WEAPON_INFO[player.readyweapon]!.ammo;
-  player.ammo[ammoType] = ((player.ammo[ammoType] ?? 0) - BFG_CELLS_PER_SHOT) | 0;
+  player.ammo[ammoType] =
+    ((player.ammo[ammoType] ?? 0) - BFG_CELLS_PER_SHOT) | 0;
 
   spawnPlayerMissile(player.mo, MobjType.BFG);
 }
@@ -378,13 +411,19 @@ export function aBFGSpray(mo: Mobj): void {
   if (!context || !mo.target) return;
 
   for (let i = 0; i < BFG_SPRAY_RAY_COUNT; i++) {
-    const an: Angle = (mo.angle - BFG_SPRAY_HALF_ARC + BFG_SPRAY_RAY_STEP * i) >>> 0;
+    const an: Angle =
+      (mo.angle - BFG_SPRAY_HALF_ARC + BFG_SPRAY_RAY_STEP * i) >>> 0;
 
     const result = context.aimLineAttack(mo.target, an, PROJECTILE_AIM_RANGE);
     if (!result.target) continue;
 
     const linetarget = result.target;
-    context.spawnMobj(linetarget.x, linetarget.y, (linetarget.z + (linetarget.height >> EXTRABFG_Z_SHIFT)) | 0, MobjType.EXTRABFG);
+    context.spawnMobj(
+      linetarget.x,
+      linetarget.y,
+      (linetarget.z + (linetarget.height >> EXTRABFG_Z_SHIFT)) | 0,
+      MobjType.EXTRABFG,
+    );
 
     let damage = 0;
     for (let j = 0; j < BFG_SPRAY_DAMAGE_ROLLS; j++) {

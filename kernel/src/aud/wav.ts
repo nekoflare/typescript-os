@@ -66,7 +66,9 @@ export class WavReader {
   /** Seconds of sound, if the header says how much there is. */
   get duration(): number | null {
     const f = this.format;
-    return f === null || f.dataBytes === null ? null : f.dataBytes / f.blockAlign / f.rate;
+    return f === null || f.dataBytes === null
+      ? null
+      : f.dataBytes / f.blockAlign / f.rate;
   }
 
   /**
@@ -78,7 +80,8 @@ export class WavReader {
     this.append(bytes);
     if (this.state === "riff") {
       if (this.buf.length < 12) return null;
-      if (tag(this.buf, 0) !== "RIFF" || tag(this.buf, 8) !== "WAVE") throw new WavError("not a WAV file (no RIFF WAVE header)");
+      if (tag(this.buf, 0) !== "RIFF" || tag(this.buf, 8) !== "WAVE")
+        throw new WavError("not a WAV file (no RIFF WAVE header)");
       this.consume(12);
       this.state = "chunks";
     }
@@ -98,7 +101,8 @@ export class WavReader {
         this.consume(8);
         this.skip = size + (size & 1);
       } else if (id === "data") {
-        if (this.format === null) throw new WavError("a data chunk before the fmt chunk");
+        if (this.format === null)
+          throw new WavError("a data chunk before the fmt chunk");
         this.consume(8);
         this.format.dataBytes = size === 0 || size === 0xffffffff ? null : size;
         this.dataStart = this.consumed;
@@ -122,14 +126,26 @@ export class WavReader {
     const bits = u16(c, 14);
     if (codec === EXTENSIBLE) {
       // cbSize, valid bits, channel mask, then the subformat GUID: its first two bytes are the codec.
-      if (c.length < 40) throw new WavError("a short WAVE_FORMAT_EXTENSIBLE fmt chunk");
+      if (c.length < 40)
+        throw new WavError("a short WAVE_FORMAT_EXTENSIBLE fmt chunk");
       codec = u16(c, 24);
     }
-    const ok = (codec === PCM && (bits === 8 || bits === 16 || bits === 24 || bits === 32)) || (codec === FLOAT && (bits === 32 || bits === 64));
-    if (!ok) throw new WavError(`unsupported WAV encoding: ${codec === PCM ? "PCM" : codec === FLOAT ? "float" : `format ${codec}`}, ${bits}-bit (PCM 8/16/24/32-bit and float 32/64-bit play)`);
-    if (channels < 1 || channels > 8) throw new WavError(`${channels} channels`);
-    if (!(rate >= 1000 && rate <= 384000)) throw new WavError(`a rate of ${rate} Hz`);
-    if (blockAlign !== channels * (bits / 8)) throw new WavError(`a ${blockAlign}-byte frame for ${channels} channels of ${bits} bits`);
+    const ok =
+      (codec === PCM &&
+        (bits === 8 || bits === 16 || bits === 24 || bits === 32)) ||
+      (codec === FLOAT && (bits === 32 || bits === 64));
+    if (!ok)
+      throw new WavError(
+        `unsupported WAV encoding: ${codec === PCM ? "PCM" : codec === FLOAT ? "float" : `format ${codec}`}, ${bits}-bit (PCM 8/16/24/32-bit and float 32/64-bit play)`,
+      );
+    if (channels < 1 || channels > 8)
+      throw new WavError(`${channels} channels`);
+    if (!(rate >= 1000 && rate <= 384000))
+      throw new WavError(`a rate of ${rate} Hz`);
+    if (blockAlign !== channels * (bits / 8))
+      throw new WavError(
+        `a ${blockAlign}-byte frame for ${channels} channels of ${bits} bits`,
+      );
     this.format = { codec, rate, channels, bits, blockAlign, dataBytes: null };
   }
 
@@ -144,7 +160,8 @@ export class WavReader {
     if (frames > 0) {
       if (f.bits === 16) {
         const o = new Int16Array(n);
-        for (let i = 0, j = 0; i < n; i++, j += 2) o[i] = (b[j] | (b[j + 1] << 8)) << 16 >> 16;
+        for (let i = 0, j = 0; i < n; i++, j += 2)
+          o[i] = ((b[j] | (b[j + 1] << 8)) << 16) >> 16;
         out = o;
       } else if (f.bits === 8) {
         const o = new Int16Array(n);
@@ -152,11 +169,16 @@ export class WavReader {
         out = o;
       } else if (f.codec === PCM && f.bits === 24) {
         const o = new Float32Array(n);
-        for (let i = 0, j = 0; i < n; i++, j += 3) o[i] = ((b[j] << 8) | (b[j + 1] << 16) | (b[j + 2] << 24)) / 2147483648;
+        for (let i = 0, j = 0; i < n; i++, j += 3)
+          o[i] =
+            ((b[j] << 8) | (b[j + 1] << 16) | (b[j + 2] << 24)) / 2147483648;
         out = o;
       } else if (f.codec === PCM) {
         const o = new Float32Array(n);
-        for (let i = 0, j = 0; i < n; i++, j += 4) o[i] = (b[j] | (b[j + 1] << 8) | (b[j + 2] << 16) | (b[j + 3] << 24)) / 2147483648;
+        for (let i = 0, j = 0; i < n; i++, j += 4)
+          o[i] =
+            (b[j] | (b[j + 1] << 8) | (b[j + 2] << 16) | (b[j + 3] << 24)) /
+            2147483648;
         out = o;
       } else {
         const o = new Float32Array(n);
@@ -171,7 +193,8 @@ export class WavReader {
       this.consume(used);
       this.read += used;
     }
-    if (f.dataBytes !== null && f.dataBytes - this.read < f.blockAlign) this.state = "done";
+    if (f.dataBytes !== null && f.dataBytes - this.read < f.blockAlign)
+      this.state = "done";
     return out;
   }
 

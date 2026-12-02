@@ -1,9 +1,30 @@
 // Dates and durations, without a Date object: from milliseconds since 1970.
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
-export type Civil = { year: number; month: number; day: number; weekday: number; h: number; m: number; s: number };
+export type Civil = {
+  year: number;
+  month: number;
+  day: number;
+  weekday: number;
+  h: number;
+  m: number;
+  s: number;
+};
 
 /** Howard Hinnant's civil_from_days, plus the time of day. */
 export function civil(ms: number): Civil {
@@ -13,7 +34,13 @@ export function civil(ms: number): Civil {
   const z = days + 719468;
   const era = Math.floor(z / 146097);
   const doe = z - era * 146097;
-  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const yoe = Math.floor(
+    (doe -
+      Math.floor(doe / 1460) +
+      Math.floor(doe / 36524) -
+      Math.floor(doe / 146096)) /
+      365,
+  );
   const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
   const mp = Math.floor((5 * doy + 2) / 153);
   const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
@@ -22,7 +49,7 @@ export function civil(ms: number): Civil {
     year: yoe + era * 400 + (month <= 2 ? 1 : 0),
     month,
     day,
-    weekday: (((days % 7) + 11) % 7), // 1970-01-01 was a Thursday
+    weekday: ((days % 7) + 11) % 7, // 1970-01-01 was a Thursday
     h: Math.floor(t / 3600),
     m: Math.floor(t / 60) % 60,
     s: t % 60,

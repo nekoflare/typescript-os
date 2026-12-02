@@ -15,17 +15,17 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
+import type { Fixed } from "@/doom/core/fixed";
 
-import { FRACBITS, FRACUNIT } from '@/doom/core/fixed';
+import { FRACBITS, FRACUNIT } from "@/doom/core/fixed";
 
-import type { TicCommand } from '@/doom/input/ticcmd';
-import { EMPTY_TICCMD } from '@/doom/input/ticcmd';
+import type { TicCommand } from "@/doom/input/ticcmd";
+import { EMPTY_TICCMD } from "@/doom/input/ticcmd";
 
-import type { Mobj, State } from '@/doom/world/mobj';
-import { MAXPLAYERS, StateNum, STATES } from '@/doom/world/mobj';
+import type { Mobj, State } from "@/doom/world/mobj";
+import { MAXPLAYERS, StateNum, STATES } from "@/doom/world/mobj";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 // ── Enums ────────────────────────────────────────────────────────────
 
@@ -143,15 +143,78 @@ export interface WeaponInfo {
 
 /** weaponinfo[] from d_items.c, indexed by WeaponType. */
 export const WEAPON_INFO: readonly WeaponInfo[] = freeze([
-  { ammo: AM_NOAMMO, upstate: StateNum.PUNCHUP, downstate: StateNum.PUNCHDOWN, readystate: StateNum.PUNCH, atkstate: StateNum.PUNCH1, flashstate: StateNum.NULL },
-  { ammo: AmmoType.CLIP, upstate: StateNum.PISTOLUP, downstate: StateNum.PISTOLDOWN, readystate: StateNum.PISTOL, atkstate: StateNum.PISTOL1, flashstate: StateNum.PISTOLFLASH },
-  { ammo: AmmoType.SHELL, upstate: StateNum.SGUNUP, downstate: StateNum.SGUNDOWN, readystate: StateNum.SGUN, atkstate: StateNum.SGUN1, flashstate: StateNum.SGUNFLASH1 },
-  { ammo: AmmoType.CLIP, upstate: StateNum.CHAINUP, downstate: StateNum.CHAINDOWN, readystate: StateNum.CHAIN, atkstate: StateNum.CHAIN1, flashstate: StateNum.CHAINFLASH1 },
-  { ammo: AmmoType.MISL, upstate: StateNum.MISSILEUP, downstate: StateNum.MISSILEDOWN, readystate: StateNum.MISSILE, atkstate: StateNum.MISSILE1, flashstate: StateNum.MISSILEFLASH1 },
-  { ammo: AmmoType.CELL, upstate: StateNum.PLASMAUP, downstate: StateNum.PLASMADOWN, readystate: StateNum.PLASMA, atkstate: StateNum.PLASMA1, flashstate: StateNum.PLASMAFLASH1 },
-  { ammo: AmmoType.CELL, upstate: StateNum.BFGUP, downstate: StateNum.BFGDOWN, readystate: StateNum.BFG, atkstate: StateNum.BFG1, flashstate: StateNum.BFGFLASH1 },
-  { ammo: AM_NOAMMO, upstate: StateNum.SAWUP, downstate: StateNum.SAWDOWN, readystate: StateNum.SAW, atkstate: StateNum.SAW1, flashstate: StateNum.NULL },
-  { ammo: AmmoType.SHELL, upstate: StateNum.DSGUNUP, downstate: StateNum.DSGUNDOWN, readystate: StateNum.DSGUN, atkstate: StateNum.DSGUN1, flashstate: StateNum.DSGUNFLASH1 },
+  {
+    ammo: AM_NOAMMO,
+    upstate: StateNum.PUNCHUP,
+    downstate: StateNum.PUNCHDOWN,
+    readystate: StateNum.PUNCH,
+    atkstate: StateNum.PUNCH1,
+    flashstate: StateNum.NULL,
+  },
+  {
+    ammo: AmmoType.CLIP,
+    upstate: StateNum.PISTOLUP,
+    downstate: StateNum.PISTOLDOWN,
+    readystate: StateNum.PISTOL,
+    atkstate: StateNum.PISTOL1,
+    flashstate: StateNum.PISTOLFLASH,
+  },
+  {
+    ammo: AmmoType.SHELL,
+    upstate: StateNum.SGUNUP,
+    downstate: StateNum.SGUNDOWN,
+    readystate: StateNum.SGUN,
+    atkstate: StateNum.SGUN1,
+    flashstate: StateNum.SGUNFLASH1,
+  },
+  {
+    ammo: AmmoType.CLIP,
+    upstate: StateNum.CHAINUP,
+    downstate: StateNum.CHAINDOWN,
+    readystate: StateNum.CHAIN,
+    atkstate: StateNum.CHAIN1,
+    flashstate: StateNum.CHAINFLASH1,
+  },
+  {
+    ammo: AmmoType.MISL,
+    upstate: StateNum.MISSILEUP,
+    downstate: StateNum.MISSILEDOWN,
+    readystate: StateNum.MISSILE,
+    atkstate: StateNum.MISSILE1,
+    flashstate: StateNum.MISSILEFLASH1,
+  },
+  {
+    ammo: AmmoType.CELL,
+    upstate: StateNum.PLASMAUP,
+    downstate: StateNum.PLASMADOWN,
+    readystate: StateNum.PLASMA,
+    atkstate: StateNum.PLASMA1,
+    flashstate: StateNum.PLASMAFLASH1,
+  },
+  {
+    ammo: AmmoType.CELL,
+    upstate: StateNum.BFGUP,
+    downstate: StateNum.BFGDOWN,
+    readystate: StateNum.BFG,
+    atkstate: StateNum.BFG1,
+    flashstate: StateNum.BFGFLASH1,
+  },
+  {
+    ammo: AM_NOAMMO,
+    upstate: StateNum.SAWUP,
+    downstate: StateNum.SAWDOWN,
+    readystate: StateNum.SAW,
+    atkstate: StateNum.SAW1,
+    flashstate: StateNum.NULL,
+  },
+  {
+    ammo: AmmoType.SHELL,
+    upstate: StateNum.DSGUNUP,
+    downstate: StateNum.DSGUNDOWN,
+    readystate: StateNum.DSGUN,
+    atkstate: StateNum.DSGUN1,
+    flashstate: StateNum.DSGUNFLASH1,
+  },
 ]);
 
 // ── Player sprite definition ─────────────────────────────────────────
@@ -313,7 +376,11 @@ export function createPlayer(): Player {
  * @param position - PsprNum.WEAPON or PsprNum.FLASH.
  * @param stnum - Target StateNum.
  */
-export function setPsprite(player: Player, position: PsprNum, stnum: StateNum): void {
+export function setPsprite(
+  player: Player,
+  position: PsprNum,
+  stnum: StateNum,
+): void {
   const psp = player.psprites[position]!;
 
   let currentState = stnum;
@@ -357,12 +424,19 @@ export function setPsprite(player: Player, position: PsprNum, stnum: StateNum): 
  * @param player - The player bringing up the weapon.
  * @param startSoundCallback - Optional callback for chainsaw sound.
  */
-export function bringUpWeapon(player: Player, startSoundCallback?: (mobj: Mobj | null, sound: number) => void): void {
+export function bringUpWeapon(
+  player: Player,
+  startSoundCallback?: (mobj: Mobj | null, sound: number) => void,
+): void {
   if (player.pendingweapon === WP_NOCHANGE) {
     player.pendingweapon = player.readyweapon;
   }
 
-  if (player.pendingweapon === WeaponType.CHAINSAW && startSoundCallback && player.mo) {
+  if (
+    player.pendingweapon === WeaponType.CHAINSAW &&
+    startSoundCallback &&
+    player.mo
+  ) {
     startSoundCallback(player.mo, 25);
   }
 

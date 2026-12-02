@@ -22,21 +22,21 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from '@/doom/core/fixed';
-import type { Angle } from '@/doom/core/angle';
-import { ANG90, ANG180, ANG270, angleWrap } from '@/doom/core/angle';
-import { slopeDiv, tantoangle } from '@/doom/core/trig';
-import type { DoomRandom } from '@/doom/core/rng';
+import type { Fixed } from "@/doom/core/fixed";
+import { FRACBITS, FRACUNIT, fixedDiv, fixedMul } from "@/doom/core/fixed";
+import type { Angle } from "@/doom/core/angle";
+import { ANG90, ANG180, ANG270, angleWrap } from "@/doom/core/angle";
+import { slopeDiv, tantoangle } from "@/doom/core/trig";
+import type { DoomRandom } from "@/doom/core/rng";
 
-import type { MapData } from '@/doom/map/mapSetup';
-import { NF_SUBSECTOR } from '@/doom/map/bspStructs';
-import { ML_TWOSIDED } from '@/doom/map/lineSectorGeometry';
-import { isRejected } from '@/doom/map/reject';
+import type { MapData } from "@/doom/map/mapSetup";
+import { NF_SUBSECTOR } from "@/doom/map/bspStructs";
+import { ML_TWOSIDED } from "@/doom/map/lineSectorGeometry";
+import { isRejected } from "@/doom/map/reject";
 
-import type { Mobj } from '@/doom/world/mobj';
-import { MF_JUSTHIT, MobjType } from '@/doom/world/mobj';
-import { approxDistance } from '@/doom/world/zMovement';
+import type { Mobj } from "@/doom/world/mobj";
+import { MF_JUSTHIT, MobjType } from "@/doom/world/mobj";
+import { approxDistance } from "@/doom/world/zMovement";
 
 // ── Constants ─────────────────────────────────────────────────────────
 
@@ -195,10 +195,14 @@ function divlineSide(x: Fixed, y: Fixed, node: Divline): 0 | 1 | 2 {
  * the reference `I_Error` is commented out and never fires in vanilla.
  */
 function interceptVector2(v2: Divline, v1: Divline): Fixed {
-  const den = (fixedMul((v1.dy >> 8) | 0, v2.dx) - fixedMul((v1.dx >> 8) | 0, v2.dy)) | 0;
+  const den =
+    (fixedMul((v1.dy >> 8) | 0, v2.dx) - fixedMul((v1.dx >> 8) | 0, v2.dy)) | 0;
   if (den === 0) return 0;
 
-  const num = (fixedMul(((v1.x - v2.x) >> 8) | 0, v1.dy) + fixedMul(((v2.y - v1.y) >> 8) | 0, v1.dx)) | 0;
+  const num =
+    (fixedMul(((v1.x - v2.x) >> 8) | 0, v1.dy) +
+      fixedMul(((v2.y - v1.y) >> 8) | 0, v1.dx)) |
+    0;
   return fixedDiv(num, den);
 }
 
@@ -213,7 +217,11 @@ function interceptVector2(v2: Divline, v1: Divline): Fixed {
 const segDivlineScratch = { x: 0, y: 0, dx: 0, dy: 0 };
 
 /** P_CrossSubsector from p_sight.c. */
-function crossSubsector(num: number, state: SightState, mapData: MapData): boolean {
+function crossSubsector(
+  num: number,
+  state: SightState,
+  mapData: MapData,
+): boolean {
   const sub = mapData.subsectors[num]!;
   const stamps = mapData.validCount.stamps;
   const segs = mapData.segs;
@@ -297,7 +305,11 @@ function crossSubsector(num: number, state: SightState, mapData: MapData): boole
 // ── P_CrossBSPNode ───────────────────────────────────────────────────
 
 /** P_CrossBSPNode from p_sight.c. */
-function crossBSPNode(bspnum: number, state: SightState, mapData: MapData): boolean {
+function crossBSPNode(
+  bspnum: number,
+  state: SightState,
+  mapData: MapData,
+): boolean {
   if ((bspnum & NF_SUBSECTOR) !== 0) {
     if (bspnum === -1) return crossSubsector(0, state, mapData);
     return crossSubsector(bspnum & ~NF_SUBSECTOR, state, mapData);
@@ -408,7 +420,13 @@ export function checkSight(t1: Mobj, t2: Mobj, ctx: TargetingContext): boolean {
  * @param ctx - Shared targeting context.
  * @returns `true` when a visible, live player was accepted.
  */
-export function lookForPlayers(actor: Mobj, allaround: boolean, players: readonly PlayerLike[], playeringame: readonly boolean[], ctx: TargetingContext): boolean {
+export function lookForPlayers(
+  actor: Mobj,
+  allaround: boolean,
+  players: readonly PlayerLike[],
+  playeringame: readonly boolean[],
+  ctx: TargetingContext,
+): boolean {
   let c = 0;
   const stop = (actor.lastlook - 1) & 3;
 
@@ -434,9 +452,14 @@ export function lookForPlayers(actor: Mobj, allaround: boolean, players: readonl
     }
 
     if (!allaround) {
-      const an = angleWrap(pointToAngle2(actor.x, actor.y, player.mo.x, player.mo.y) - actor.angle);
+      const an = angleWrap(
+        pointToAngle2(actor.x, actor.y, player.mo.x, player.mo.y) - actor.angle,
+      );
       if (an > ANG90 && an < ANG270) {
-        const dist = approxDistance((player.mo.x - actor.x) | 0, (player.mo.y - actor.y) | 0);
+        const dist = approxDistance(
+          (player.mo.x - actor.x) | 0,
+          (player.mo.y - actor.y) | 0,
+        );
         if (dist > MELEERANGE) {
           actor.lastlook = (actor.lastlook + 1) & 3;
           continue;
@@ -504,7 +527,11 @@ export function checkMeleeRange(actor: Mobj, ctx: TargetingContext): boolean {
  *   additionally caps the roll at 160.
  * - The final RNG consumption is exactly one `P_Random()` call.
  */
-export function checkMissileRange(actor: Mobj, ctx: TargetingContext, rng: DoomRandom): boolean {
+export function checkMissileRange(
+  actor: Mobj,
+  ctx: TargetingContext,
+  rng: DoomRandom,
+): boolean {
   if (actor.target === null) return false;
   if (!checkSight(actor, actor.target, ctx)) return false;
 
@@ -515,7 +542,13 @@ export function checkMissileRange(actor: Mobj, ctx: TargetingContext, rng: DoomR
 
   if (actor.reactiontime !== 0) return false;
 
-  let dist = (approxDistance((actor.x - actor.target.x) | 0, (actor.y - actor.target.y) | 0) - MISSILE_BASE_CUTOFF) | 0;
+  let dist =
+    (approxDistance(
+      (actor.x - actor.target.x) | 0,
+      (actor.y - actor.target.y) | 0,
+    ) -
+      MISSILE_BASE_CUTOFF) |
+    0;
 
   if (actor.info !== null && actor.info.meleestate === 0) {
     dist = (dist - MISSILE_NO_MELEE_CUTOFF) | 0;
@@ -532,7 +565,11 @@ export function checkMissileRange(actor: Mobj, ctx: TargetingContext, rng: DoomR
     dist = dist >> 1;
   }
 
-  if (actor.type === MobjType.CYBORG || actor.type === MobjType.SPIDER || actor.type === MobjType.SKULL) {
+  if (
+    actor.type === MobjType.CYBORG ||
+    actor.type === MobjType.SPIDER ||
+    actor.type === MobjType.SKULL
+  ) {
     dist = dist >> 1;
   }
 

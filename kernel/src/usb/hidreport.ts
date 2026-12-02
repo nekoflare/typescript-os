@@ -42,7 +42,12 @@ export type HidField = {
   collectionUsage: number;
 };
 
-export type HidReport = { kind: ReportKind; id: number; fields: HidField[]; bits: number };
+export type HidReport = {
+  kind: ReportKind;
+  id: number;
+  fields: HidField[];
+  bits: number;
+};
 
 export type ReportDescriptor = {
   reports: HidReport[];
@@ -73,7 +78,15 @@ export const usagePage = (u: number): number => Math.floor(u / 65536);
 export const usageId = (u: number): number => u % 65536;
 
 export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
-  let g: Globals = { usagePage: 0, logicalMin: 0, logicalMaxU: 0, logicalMaxS: 0, reportSize: 0, reportCount: 0, reportId: 0 };
+  let g: Globals = {
+    usagePage: 0,
+    logicalMin: 0,
+    logicalMaxU: 0,
+    logicalMaxS: 0,
+    reportSize: 0,
+    reportCount: 0,
+    reportId: 0,
+  };
   const stack: Globals[] = [];
   // Locals: usages as given (an id alone takes the page at the main item), and ranges.
   let usages: { value: number; full: boolean }[] = [];
@@ -93,9 +106,10 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
     }
     return r;
   };
-  const full = (u: { value: number; full: boolean }): number => (u.full ? u.value : usage(g.usagePage, u.value));
+  const full = (u: { value: number; full: boolean }): number =>
+    u.full ? u.value : usage(g.usagePage, u.value);
 
-  for (let off = 0; off < d.length; ) {
+  for (let off = 0; off < d.length;) {
     const prefix = d[off];
     if (prefix === 0xfe) {
       // A long item: skipped (none are defined).
@@ -109,21 +123,43 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
     let u = 0;
     for (let i = size - 1; i >= 0; i--) u = u * 256 + d[off + 1 + i];
     // As a signed number of `size` bytes.
-    const s = size === 0 ? 0 : u >= 2 ** (size * 8 - 1) ? u - 2 ** (size * 8) : u;
+    const s =
+      size === 0 ? 0 : u >= 2 ** (size * 8 - 1) ? u - 2 ** (size * 8) : u;
     off += 1 + size;
 
     if (type === 1) {
       // Global.
       switch (tag) {
-        case 0: g.usagePage = u; break;
-        case 1: g.logicalMin = s; break;
-        case 2: g.logicalMaxU = u; g.logicalMaxS = s; break;
-        case 7: g.reportSize = u; break;
-        case 8: g.reportId = u; numbered = true; break;
-        case 9: g.reportCount = u; break;
-        case 10: stack.push({ ...g }); break;
-        case 11: { const p = stack.pop(); if (p !== undefined) g = p; break; }
-        default: break; // physical range, units: not needed
+        case 0:
+          g.usagePage = u;
+          break;
+        case 1:
+          g.logicalMin = s;
+          break;
+        case 2:
+          g.logicalMaxU = u;
+          g.logicalMaxS = s;
+          break;
+        case 7:
+          g.reportSize = u;
+          break;
+        case 8:
+          g.reportId = u;
+          numbered = true;
+          break;
+        case 9:
+          g.reportCount = u;
+          break;
+        case 10:
+          stack.push({ ...g });
+          break;
+        case 11: {
+          const p = stack.pop();
+          if (p !== undefined) g = p;
+          break;
+        }
+        default:
+          break; // physical range, units: not needed
       }
     } else if (type === 2) {
       // Local.
@@ -135,19 +171,23 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
         let lo = full(usageMin);
         let hi = full(value);
         if (hi < lo) [lo, hi] = [hi, lo];
-        for (let x = lo; x <= hi && usages.length < MAX_USAGES; x++) usages.push({ value: x, full: true });
+        for (let x = lo; x <= hi && usages.length < MAX_USAGES; x++)
+          usages.push({ value: x, full: true });
         usageMin = null;
       }
     } else if (type === 0) {
       // Main.
       const resolved = usages.map(full);
       if (tag === 8 || tag === 9 || tag === 11) {
-        const kind: ReportKind = tag === 8 ? "input" : tag === 9 ? "output" : "feature";
+        const kind: ReportKind =
+          tag === 8 ? "input" : tag === 9 ? "output" : "feature";
         const r = report(kind, g.reportId);
         // A maximum that's less than the minimum signed was meant unsigned (0xffff for 65535 with a negative minimum).
         let logicalMax = g.logicalMin < 0 ? g.logicalMaxS : g.logicalMaxU;
         if (logicalMax < g.logicalMin) logicalMax = g.logicalMaxU;
-        const inner = collections.length ? collections[collections.length - 1] : { usage: 0, id: 0 };
+        const inner = collections.length
+          ? collections[collections.length - 1]
+          : { usage: 0, id: 0 };
         const field: HidField = {
           kind,
           reportId: g.reportId,
@@ -166,7 +206,13 @@ export function parseReportDescriptor(d: Uint8Array): ReportDescriptor {
           collectionUsage: inner.usage,
         };
         r.bits += g.reportSize * g.reportCount;
-        if (field.size > 0 && field.count > 0 && field.size <= MAX_SIZE && field.count <= MAX_COUNT) r.fields.push(field);
+        if (
+          field.size > 0 &&
+          field.count > 0 &&
+          field.size <= MAX_SIZE &&
+          field.count <= MAX_COUNT
+        )
+          r.fields.push(field);
       } else if (tag === 10) {
         // Collection: 1 is Application.
         const cu = resolved.length ? resolved[0] : 0;
@@ -201,11 +247,18 @@ function bitsAt(data: Uint8Array, offset: number, size: number): number {
 /** Element `i` of field `f` in a report's data (after its ID byte), signed if its logical minimum is negative. */
 export function fieldValue(data: Uint8Array, f: HidField, i: number): number {
   const v = bitsAt(data, f.bitOffset + i * f.size, f.size);
-  return f.signed && f.size < 53 && v >= 2 ** (f.size - 1) ? v - 2 ** f.size : v;
+  return f.signed && f.size < 53 && v >= 2 ** (f.size - 1)
+    ? v - 2 ** f.size
+    : v;
 }
 
 /** Writes element `i` of field `f` into a report's data (for output reports). */
-export function setFieldValue(data: Uint8Array, f: HidField, i: number, value: number): void {
+export function setFieldValue(
+  data: Uint8Array,
+  f: HidField,
+  i: number,
+  value: number,
+): void {
   const offset = f.bitOffset + i * f.size;
   let v = value < 0 ? value + 2 ** f.size : value;
   for (let k = 0; k < f.size; k++) {
@@ -223,20 +276,121 @@ export function reportBytes(d: ReportDescriptor, r: HidReport): number {
 
 /** The boot keyboard's report descriptor (HID 1.11 appendix B.1): what a keyboard's boot protocol reports are, whatever its own says. */
 export const BOOT_KEYBOARD = Uint8Array.of(
-  0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, // Generic Desktop, Keyboard, Application
-  0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, // modifiers
-  0x95, 0x01, 0x75, 0x08, 0x81, 0x01, // reserved
-  0x95, 0x05, 0x75, 0x01, 0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x91, 0x02, // LEDs
-  0x95, 0x01, 0x75, 0x03, 0x91, 0x01,
-  0x95, 0x06, 0x75, 0x08, 0x15, 0x00, 0x25, 0x65, 0x05, 0x07, 0x19, 0x00, 0x29, 0x65, 0x81, 0x00, // keys
+  0x05,
+  0x01,
+  0x09,
+  0x06,
+  0xa1,
+  0x01, // Generic Desktop, Keyboard, Application
+  0x05,
+  0x07,
+  0x19,
+  0xe0,
+  0x29,
+  0xe7,
+  0x15,
+  0x00,
+  0x25,
+  0x01,
+  0x75,
+  0x01,
+  0x95,
+  0x08,
+  0x81,
+  0x02, // modifiers
+  0x95,
+  0x01,
+  0x75,
+  0x08,
+  0x81,
+  0x01, // reserved
+  0x95,
+  0x05,
+  0x75,
+  0x01,
+  0x05,
+  0x08,
+  0x19,
+  0x01,
+  0x29,
+  0x05,
+  0x91,
+  0x02, // LEDs
+  0x95,
+  0x01,
+  0x75,
+  0x03,
+  0x91,
+  0x01,
+  0x95,
+  0x06,
+  0x75,
+  0x08,
+  0x15,
+  0x00,
+  0x25,
+  0x65,
+  0x05,
+  0x07,
+  0x19,
+  0x00,
+  0x29,
+  0x65,
+  0x81,
+  0x00, // keys
   0xc0,
 );
 
 /** The boot mouse's (appendix B.2): three buttons, X and Y. */
 export const BOOT_MOUSE = Uint8Array.of(
-  0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00, // Mouse, Application; Pointer, Physical
-  0x05, 0x09, 0x19, 0x01, 0x29, 0x03, 0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02,
-  0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
-  0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x02, 0x81, 0x06,
-  0xc0, 0xc0,
+  0x05,
+  0x01,
+  0x09,
+  0x02,
+  0xa1,
+  0x01,
+  0x09,
+  0x01,
+  0xa1,
+  0x00, // Mouse, Application; Pointer, Physical
+  0x05,
+  0x09,
+  0x19,
+  0x01,
+  0x29,
+  0x03,
+  0x15,
+  0x00,
+  0x25,
+  0x01,
+  0x95,
+  0x03,
+  0x75,
+  0x01,
+  0x81,
+  0x02,
+  0x95,
+  0x01,
+  0x75,
+  0x05,
+  0x81,
+  0x01,
+  0x05,
+  0x01,
+  0x09,
+  0x30,
+  0x09,
+  0x31,
+  0x15,
+  0x81,
+  0x25,
+  0x7f,
+  0x75,
+  0x08,
+  0x95,
+  0x02,
+  0x81,
+  0x06,
+  0xc0,
+  0xc0,
 );

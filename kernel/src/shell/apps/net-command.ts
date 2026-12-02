@@ -5,19 +5,29 @@
 // [/remark:"..."] and net share NAME /delete.
 import { Files } from "@/fs/client";
 import { ROOT } from "@/fs/vnode";
-import { lookForComputers, mountShare, share, sharesOf, unshare, useShares } from "@/shares";
+import {
+  lookForComputers,
+  mountShare,
+  share,
+  sharesOf,
+  unshare,
+  useShares,
+} from "@/shares";
 import { pathOf } from "./terminal-files";
 import type { Ctx } from "./terminal";
 
 /** A line as wide as Windows 95's, or as the terminal. */
-const rule = (c: Ctx): string => "-".repeat(Math.max(20, Math.min(79, c.cols - 1)));
+const rule = (c: Ctx): string =>
+  "-".repeat(Math.max(20, Math.min(79, c.cols - 1)));
 const OK = "The command was completed successfully.";
 /** How long computers have to announce themselves (ms). */
 const LOOK = 2500;
 
-const pad = (s: string, n: number): string => (s.length >= n ? `${s} ` : s.padEnd(n));
+const pad = (s: string, n: number): string =>
+  s.length >= n ? `${s} ` : s.padEnd(n);
 const computerOf = (s: string): string => s.replace(/^[\\/]+/, "");
-const why = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const why = (e: unknown): string =>
+  e instanceof Error ? e.message : String(e);
 
 export async function netCommand(a: string[], c: Ctx): Promise<void> {
   const [sub, ...rest] = a.map((x, i) => (i === 0 ? x.toLowerCase() : x));
@@ -35,10 +45,12 @@ export async function netCommand(a: string[], c: Ctx): Promise<void> {
       c.out("");
       c.out("  net view                     the computers on the network");
       c.out("  net view \\\\computer          its shares");
-      c.out("  net use \\\\computer\\share     mounts it, on /net/COMPUTER/SHARE");
+      c.out(
+        "  net use \\\\computer\\share     mounts it, on /net/COMPUTER/SHARE",
+      );
       c.out("  net use                      what's mounted");
       c.out("  net share                    what's shared from here");
-      c.out("  net share name=path [/readonly | /full] [/remark:\"text\"]");
+      c.out('  net share name=path [/readonly | /full] [/remark:"text"]');
       c.out("  net share name /delete");
   }
 }
@@ -65,20 +77,27 @@ async function viewShares(c: Ctx, computer: string): Promise<void> {
   c.out("");
   c.out(`${pad("Sharename", 13)}${pad("Type", 13)}Comment`);
   c.out(rule(c));
-  for (const s of list) c.out(`${pad(s.name, 13)}${pad("Disk", 13)}${s.comment}`);
+  for (const s of list)
+    c.out(`${pad(s.name, 13)}${pad("Disk", 13)}${s.comment}`);
   c.out(OK);
 }
 
 async function use(c: Ctx, rest: string[]): Promise<void> {
   if (rest.length === 0) {
-    const mounts = (await new Files(ROOT).mounts()).filter((m) => m.type === "smbfs");
+    const mounts = (await new Files(ROOT).mounts()).filter(
+      (m) => m.type === "smbfs",
+    );
     c.out(`${pad("Status", 13)}${pad("Remote", 26)}Mounted on`);
     c.out(rule(c));
-    for (const m of mounts) c.out(`${pad("OK", 13)}${pad(m.source.replace(/\//g, "\\"), 26)}${m.path}`);
+    for (const m of mounts)
+      c.out(
+        `${pad("OK", 13)}${pad(m.source.replace(/\//g, "\\"), 26)}${m.path}`,
+      );
     return c.out(OK);
   }
   const parts = computerOf(rest[0]).split(/[\\/]+/);
-  if (parts.length !== 2 || parts[0] === "" || parts[1] === "") return c.out("Use net use \\\\computer\\share.", "red");
+  if (parts.length !== 2 || parts[0] === "" || parts[1] === "")
+    return c.out("Use net use \\\\computer\\share.", "red");
   try {
     const place = await mountShare(parts[0], parts[1]);
     c.out(`\\\\${parts[0].toUpperCase()}\\${parts[1]} is ${place}`);
@@ -93,15 +112,21 @@ async function shares(c: Ctx, rest: string[]): Promise<void> {
   if (rest.length === 0) {
     c.out(`${pad("Share name", 13)}${pad("Resource", 34)}Remark`);
     c.out(rule(c));
-    for (const s of all) c.out(`${pad(s.name, 13)}${pad(s.path, 34)}${s.readOnly ? "(read-only) " : ""}${s.comment}`);
+    for (const s of all)
+      c.out(
+        `${pad(s.name, 13)}${pad(s.path, 34)}${s.readOnly ? "(read-only) " : ""}${s.comment}`,
+      );
     return c.out(OK);
   }
   const flags = rest.filter((r) => r.startsWith("/"));
   const words = rest.filter((r) => !r.startsWith("/"));
   try {
     if (flags.some((f) => f.toLowerCase() === "/delete")) {
-      const s = all.find((x) => x.name.toUpperCase() === (words[0] ?? "").toUpperCase());
-      if (s === undefined) return c.out("This shared resource does not exist.", "red");
+      const s = all.find(
+        (x) => x.name.toUpperCase() === (words[0] ?? "").toUpperCase(),
+      );
+      if (s === undefined)
+        return c.out("This shared resource does not exist.", "red");
       await unshare(s.path);
       return c.out(`${s.name} was deleted successfully.`);
     }
@@ -109,8 +134,16 @@ async function shares(c: Ctx, rest: string[]): Promise<void> {
     if (eq <= 0) return c.out("Use net share name=path.", "red");
     const name = words[0].slice(0, eq);
     const path = pathOf(c, words[0].slice(eq + 1) || ".");
-    const remark = flags.find((f) => f.toLowerCase().startsWith("/remark:"))?.slice(8).replace(/^"|"$/g, "") ?? "";
-    await share(path, { name, readOnly: !flags.some((f) => f.toLowerCase() === "/full"), comment: remark });
+    const remark =
+      flags
+        .find((f) => f.toLowerCase().startsWith("/remark:"))
+        ?.slice(8)
+        .replace(/^"|"$/g, "") ?? "";
+    await share(path, {
+      name,
+      readOnly: !flags.some((f) => f.toLowerCase() === "/full"),
+      comment: remark,
+    });
     c.out(`${name} was shared successfully.`);
   } catch (e) {
     c.out(`Error: ${why(e)}`, "red");

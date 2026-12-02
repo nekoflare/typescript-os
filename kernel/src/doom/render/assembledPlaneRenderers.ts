@@ -32,19 +32,22 @@
  * independently committed + tested module.
  */
 
-import { ANG90 } from '@/doom/core/angle';
-import { fixedDiv } from '@/doom/core/fixed';
-import { ANGLETOFINESHIFT, finecosine, finesine } from '@/doom/core/trig';
+import { ANG90 } from "@/doom/core/angle";
+import { fixedDiv } from "@/doom/core/fixed";
+import { ANGLETOFINESHIFT, finecosine, finesine } from "@/doom/core/trig";
 
-import type { VisplaneRenderer } from './drawPlanes';
-import type { Viewport } from './projection';
-import type { PlaneProjectionTables } from './renderInitTables';
-import { makeRegularPlaneDrawer } from './regularPlaneDrawer';
-import type { FlatSourceResolver, RegularPlaneDrawerHooks } from './regularPlaneDrawer';
-import type { ViewFrame } from './setupFrame';
-import { makeSkyPlaneDrawer } from './skyPlaneDrawer';
-import type { SkyPlaneDrawerHooks } from './skyPlaneDrawer';
-import type { PreparedWallTexture } from './wallColumns';
+import type { VisplaneRenderer } from "./drawPlanes";
+import type { Viewport } from "./projection";
+import type { PlaneProjectionTables } from "./renderInitTables";
+import { makeRegularPlaneDrawer } from "./regularPlaneDrawer";
+import type {
+  FlatSourceResolver,
+  RegularPlaneDrawerHooks,
+} from "./regularPlaneDrawer";
+import type { ViewFrame } from "./setupFrame";
+import { makeSkyPlaneDrawer } from "./skyPlaneDrawer";
+import type { SkyPlaneDrawerHooks } from "./skyPlaneDrawer";
+import type { PreparedWallTexture } from "./wallColumns";
 
 /** Caller-owned per-`y` span scratch (vanilla `cached*` / `spanstart`). */
 export interface PlaneSpanScratch {
@@ -92,7 +95,8 @@ export interface AssembledPlaneRenderers {
 }
 
 /** Optional DI hooks (pass through to the committed bit-exact passes). */
-export interface AssembledPlaneRenderersHooks extends SkyPlaneDrawerHooks, RegularPlaneDrawerHooks {}
+export interface AssembledPlaneRenderersHooks
+  extends SkyPlaneDrawerHooks, RegularPlaneDrawerHooks {}
 
 /**
  * Build the assembled plane-renderer factory for one level/viewport.
@@ -106,10 +110,17 @@ export interface AssembledPlaneRenderersHooks extends SkyPlaneDrawerHooks, Regul
  * const { onSkyPlane, onRegularPlane } = makePlanes(frame);
  * ```
  */
-export function makeAssembledPlaneRenderers(config: AssembledPlaneRenderersConfig, hooks: AssembledPlaneRenderersHooks = {}): (frame: ViewFrame) => AssembledPlaneRenderers {
+export function makeAssembledPlaneRenderers(
+  config: AssembledPlaneRenderersConfig,
+  hooks: AssembledPlaneRenderersHooks = {},
+): (frame: ViewFrame) => AssembledPlaneRenderers {
   const centerxfrac = config.viewport.centerXFrac;
-  const skyHooks: SkyPlaneDrawerHooks = { renderSkyVisplaneFn: hooks.renderSkyVisplaneFn };
-  const regularHooks: RegularPlaneDrawerHooks = { renderVisplaneSpansFn: hooks.renderVisplaneSpansFn };
+  const skyHooks: SkyPlaneDrawerHooks = {
+    renderSkyVisplaneFn: hooks.renderSkyVisplaneFn,
+  };
+  const regularHooks: RegularPlaneDrawerHooks = {
+    renderVisplaneSpansFn: hooks.renderVisplaneSpansFn,
+  };
 
   return (frame: ViewFrame): AssembledPlaneRenderers => {
     // r_plane.c R_ClearPlanes (viewangle is angle_t — unsigned wrap).
@@ -121,7 +132,9 @@ export function makeAssembledPlaneRenderers(config: AssembledPlaneRenderersConfi
     if (frame.fixedColormapIndex !== null) {
       const ramp = config.colormaps[frame.fixedColormapIndex];
       if (ramp === undefined) {
-        throw new RangeError(`makeAssembledPlaneRenderers: fixedColormapIndex ${frame.fixedColormapIndex} outside 0..${config.colormaps.length - 1}`);
+        throw new RangeError(
+          `makeAssembledPlaneRenderers: fixedColormapIndex ${frame.fixedColormapIndex} outside 0..${config.colormaps.length - 1}`,
+        );
       }
       fixedColormap = ramp;
     }

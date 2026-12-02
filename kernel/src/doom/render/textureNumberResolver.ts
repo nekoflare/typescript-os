@@ -23,9 +23,9 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { TextureDefinition } from '@/doom/assets/texture1';
+import type { TextureDefinition } from "@/doom/assets/texture1";
 
-import type { TextureNumberResolver } from './segRenderModel';
+import type { TextureNumberResolver } from "./segRenderModel";
 
 const TEXTURE_NAME_COMPARE_LENGTH = 8;
 
@@ -49,7 +49,9 @@ function textureKey(name: string): string {
  * const sidedefTop = textureNumber('STARTAN3');
  * ```
  */
-export function makeTextureNumberResolver(orderedDefinitions: readonly TextureDefinition[]): TextureNumberResolver {
+export function makeTextureNumberResolver(
+  orderedDefinitions: readonly TextureDefinition[],
+): TextureNumberResolver {
   const indexByName = new Map<string, number>();
   // R_InitTextures assigns index = i over the combined order; the LIFO
   // hashtable means the highest-index duplicate wins → forward overwrite.
@@ -59,7 +61,7 @@ export function makeTextureNumberResolver(orderedDefinitions: readonly TextureDe
 
   return (textureName: string): number => {
     // R_CheckTextureNumForName: "-" NoTexture marker → 0.
-    if (textureName.charAt(0) === '-') {
+    if (textureName.charAt(0) === "-") {
       return 0;
     }
     const index = indexByName.get(textureKey(textureName));

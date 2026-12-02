@@ -26,12 +26,12 @@
  * Pure; no Win32 or runtime dependencies.
  */
 
-import type { Visplane } from './renderLimits';
-import type { StoredWallRange } from './storeWallRange';
-import type { TwoSidedWallSegment } from './twoSidedWalls';
-import type { PreparedWallTexture } from './wallColumns';
+import type { Visplane } from "./renderLimits";
+import type { StoredWallRange } from "./storeWallRange";
+import type { TwoSidedWallSegment } from "./twoSidedWalls";
+import type { PreparedWallTexture } from "./wallColumns";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /**
  * Reshape a two-sided {@link StoredWallRange} into the

@@ -1,22 +1,41 @@
-import type { Angle } from '@/doom/core/angle';
-import type { Fixed } from '@/doom/core/fixed';
+import type { Angle } from "@/doom/core/angle";
+import type { Fixed } from "@/doom/core/fixed";
 
-import { FRACUNIT, fixedMul } from '@/doom/core/fixed';
-import { DoomRandom } from '@/doom/core/rng';
-import { ANG45 } from '@/doom/core/angle';
-import { parsePlaypal } from '@/doom/assets/playpal';
-import { MAPBLOCKSHIFT } from '@/doom/map/blockmap';
-import { findMapNames, parseMapBundle } from '@/doom/map/mapBundle';
-import { type MapData, setupLevel } from '@/doom/map/mapSetup';
-import { sectorIndexAt } from '@/doom/map/subsectorQuery';
-import { MTF_AMBUSH, MTF_EASY, MTF_HARD, MTF_NORMAL, MTF_NOT_SINGLE } from '@/doom/map/things';
-import { SCREENHEIGHT, SCREENWIDTH } from '@/doom/host/windowPolicy';
-import { ANGLE_TURN, FORWARD_MOVE, SIDE_MOVE, packTicCommand } from '@/doom/input/ticcmd';
-import { calcHeight, movePlayer } from '@/doom/player/movement';
-import type { Player } from '@/doom/player/playerSpawn';
-import { createPlayer, movePsprites, playerReborn, setupPsprites } from '@/doom/player/playerSpawn';
-import type { WeaponStateContext } from '@/doom/player/weaponStates';
-import { setWeaponStateContext, wireWeaponStateActions } from '@/doom/player/weaponStates';
+import { FRACUNIT, fixedMul } from "@/doom/core/fixed";
+import { DoomRandom } from "@/doom/core/rng";
+import { ANG45 } from "@/doom/core/angle";
+import { parsePlaypal } from "@/doom/assets/playpal";
+import { MAPBLOCKSHIFT } from "@/doom/map/blockmap";
+import { findMapNames, parseMapBundle } from "@/doom/map/mapBundle";
+import { type MapData, setupLevel } from "@/doom/map/mapSetup";
+import { sectorIndexAt } from "@/doom/map/subsectorQuery";
+import {
+  MTF_AMBUSH,
+  MTF_EASY,
+  MTF_HARD,
+  MTF_NORMAL,
+  MTF_NOT_SINGLE,
+} from "@/doom/map/things";
+import { SCREENHEIGHT, SCREENWIDTH } from "@/doom/host/windowPolicy";
+import {
+  ANGLE_TURN,
+  FORWARD_MOVE,
+  SIDE_MOVE,
+  packTicCommand,
+} from "@/doom/input/ticcmd";
+import { calcHeight, movePlayer } from "@/doom/player/movement";
+import type { Player } from "@/doom/player/playerSpawn";
+import {
+  createPlayer,
+  movePsprites,
+  playerReborn,
+  setupPsprites,
+} from "@/doom/player/playerSpawn";
+import type { WeaponStateContext } from "@/doom/player/weaponStates";
+import {
+  setWeaponStateContext,
+  wireWeaponStateActions,
+} from "@/doom/player/weaponStates";
 import {
   BACKGROUND,
   CDWALLCOLORS,
@@ -36,31 +55,43 @@ import {
   automapStart,
   automapTicker,
   createAutomapState,
-} from '@/doom/ui/automap';
-import type { AutomapState, Line2D } from '@/doom/ui/automap';
-import { makeAssembledGameplayRenderer } from '@/doom/render/assembledGameplay';
-import type { RenderPlayerViewResult } from '@/doom/render/renderPlayerView';
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import { parseWadDirectory } from '@/doom/wad/directory';
-import { parseWadHeader } from '@/doom/wad/header';
-import { LumpLookup } from '@/doom/wad/lumpLookup';
-import { createBlockThingsGrid } from '@/doom/world/checkPosition';
-import type { BlockThingsGrid } from '@/doom/world/checkPosition';
-import { MF_AMBUSH, MF_SPAWNCEILING, MOBJINFO, Mobj, MobjType, ONCEILINGZ, ONFLOORZ, spawnMobj } from '@/doom/world/mobj';
-import { ThinkerList } from '@/doom/world/thinkers';
-import { xyMovement } from '@/doom/world/xyMovement';
-import { VIEWHEIGHT, zMovement } from '@/doom/world/zMovement';
-import type { LightThinker } from '@/doom/specials/lights';
-import { pSpawnSpecialsLights, tickLight } from '@/doom/specials/lights';
-import { buildLightSectors, cloneSectorsMutable } from '@/doom/specials/lightsLevel';
-import type { MutableMapSector } from '@/doom/specials/lightsLevel';
+} from "@/doom/ui/automap";
+import type { AutomapState, Line2D } from "@/doom/ui/automap";
+import { makeAssembledGameplayRenderer } from "@/doom/render/assembledGameplay";
+import type { RenderPlayerViewResult } from "@/doom/render/renderPlayerView";
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import { parseWadDirectory } from "@/doom/wad/directory";
+import { parseWadHeader } from "@/doom/wad/header";
+import { LumpLookup } from "@/doom/wad/lumpLookup";
+import { createBlockThingsGrid } from "@/doom/world/checkPosition";
+import type { BlockThingsGrid } from "@/doom/world/checkPosition";
+import {
+  MF_AMBUSH,
+  MF_SPAWNCEILING,
+  MOBJINFO,
+  Mobj,
+  MobjType,
+  ONCEILINGZ,
+  ONFLOORZ,
+  spawnMobj,
+} from "@/doom/world/mobj";
+import { ThinkerList } from "@/doom/world/thinkers";
+import { xyMovement } from "@/doom/world/xyMovement";
+import { VIEWHEIGHT, zMovement } from "@/doom/world/zMovement";
+import type { LightThinker } from "@/doom/specials/lights";
+import { pSpawnSpecialsLights, tickLight } from "@/doom/specials/lights";
+import {
+  buildLightSectors,
+  cloneSectorsMutable,
+} from "@/doom/specials/lightsLevel";
+import type { MutableMapSector } from "@/doom/specials/lightsLevel";
 
-import { loadGameplayRenderResources } from './gameplayAssets';
-import type { GameplayRenderResources } from './gameplayAssets';
-import { createGameplayRenderState } from './gameplayRenderer';
-import type { GameplayRenderState } from './gameplayRenderer';
+import { loadGameplayRenderResources } from "./gameplayAssets";
+import type { GameplayRenderResources } from "./gameplayAssets";
+import { createGameplayRenderState } from "./gameplayRenderer";
+import type { GameplayRenderState } from "./gameplayRenderer";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 const THING_MARK_SCALE = 16 * FRACUNIT;
 
@@ -92,7 +123,10 @@ export interface LauncherSession {
   readonly palette: Uint8Array;
   readonly player: Player;
   /** Bit-exact assembled `R_RenderPlayerView` for this level (writes into `framebuffer`); `leveltime` drives animated flats. */
-  readonly assembledGameplayRenderer: (player: Player, leveltime: number) => RenderPlayerViewResult;
+  readonly assembledGameplayRenderer: (
+    player: Player,
+    leveltime: number,
+  ) => RenderPlayerViewResult;
   readonly renderResources: GameplayRenderResources;
   readonly renderState: GameplayRenderState;
   readonly thinkerList: ThinkerList;
@@ -141,10 +175,13 @@ export const EMPTY_LAUNCHER_INPUT: LauncherInputState = freeze({
 });
 
 /** The resources of an IWAD already in memory (TypeScriptOS: the kernel's, from doomWad()). */
-export function loadLauncherResources(wadBuffer: Uint8Array, iwadPath = 'DOOM1.WAD'): LauncherResources {
+export function loadLauncherResources(
+  wadBuffer: Uint8Array,
+  iwadPath = "DOOM1.WAD",
+): LauncherResources {
   const wadDirectory = parseWadDirectory(wadBuffer, parseWadHeader(wadBuffer));
   const wadLookup = new LumpLookup(wadDirectory);
-  const palette = parsePlaypal(wadLookup.getLumpData('PLAYPAL', wadBuffer))[0]!;
+  const palette = parsePlaypal(wadLookup.getLumpData("PLAYPAL", wadBuffer))[0]!;
   const renderResources = loadGameplayRenderResources(wadDirectory, wadBuffer);
 
   return freeze({
@@ -157,7 +194,10 @@ export function loadLauncherResources(wadBuffer: Uint8Array, iwadPath = 'DOOM1.W
   });
 }
 
-export function createLauncherSession(resources: LauncherResources, options: LauncherSessionOptions): LauncherSession {
+export function createLauncherSession(
+  resources: LauncherResources,
+  options: LauncherSessionOptions,
+): LauncherSession {
   validateSkill(options.skill);
 
   const mapName = options.mapName.toUpperCase();
@@ -166,12 +206,17 @@ export function createLauncherSession(resources: LauncherResources, options: Lau
   // sector specials can run while `parseSectors`' own output stays
   // frozen. The renderer re-snapshots sectors per frame, so the
   // mutated light levels flow through with no renderer change.
-  const parsedMap = setupLevel(parseMapBundle(resources.directory, resources.wadBuffer, mapName));
+  const parsedMap = setupLevel(
+    parseMapBundle(resources.directory, resources.wadBuffer, mapName),
+  );
   const mutableSectors = cloneSectorsMutable(parsedMap.sectors);
   const mapData: MapData = { ...parsedMap, sectors: mutableSectors };
   const thinkerList = new ThinkerList();
   const doomRandom = new DoomRandom();
-  const blocklinks = createBlockThingsGrid(mapData.blockmap.columns, mapData.blockmap.rows);
+  const blocklinks = createBlockThingsGrid(
+    mapData.blockmap.columns,
+    mapData.blockmap.rows,
+  );
   const player = createPlayer();
 
   doomRandom.clearRandom();
@@ -183,7 +228,14 @@ export function createLauncherSession(resources: LauncherResources, options: Lau
   for (const mapThing of mapData.things) {
     if (mapThing.type === 1) {
       if (!playerSpawned) {
-        const playerMapObject = spawnMapThing(mapThing, MobjType.PLAYER, mapData, thinkerList, doomRandom, options.skill);
+        const playerMapObject = spawnMapThing(
+          mapThing,
+          MobjType.PLAYER,
+          mapData,
+          thinkerList,
+          doomRandom,
+          options.skill,
+        );
         playerMapObject.player = player;
         player.health = playerMapObject.health;
         player.mo = playerMapObject;
@@ -215,10 +267,19 @@ export function createLauncherSession(resources: LauncherResources, options: Lau
     const mapObjectType = findMapObjectType(mapThing.type);
 
     if (mapObjectType === null) {
-      throw new RangeError(`No map object type exists for doomednum ${mapThing.type}.`);
+      throw new RangeError(
+        `No map object type exists for doomednum ${mapThing.type}.`,
+      );
     }
 
-    const mapObject = spawnMapThing(mapThing, mapObjectType, mapData, thinkerList, doomRandom, options.skill);
+    const mapObject = spawnMapThing(
+      mapThing,
+      mapObjectType,
+      mapData,
+      thinkerList,
+      doomRandom,
+      options.skill,
+    );
     linkThingToBlockmap(mapObject, mapData, blocklinks);
   }
 
@@ -231,7 +292,11 @@ export function createLauncherSession(resources: LauncherResources, options: Lau
   // so the v1.4-beta fireFlicker special is enabled. The thinkers
   // share `mapData.sectors[*]` by reference, so ticking them mutates
   // exactly what the renderer re-snapshots each frame.
-  const lightThinkers = pSpawnSpecialsLights(buildLightSectors(mapData), () => doomRandom.pRandom(), true);
+  const lightThinkers = pSpawnSpecialsLights(
+    buildLightSectors(mapData),
+    () => doomRandom.pRandom(),
+    true,
+  );
 
   // P_SetupPsprites — vanilla P_SpawnPlayer raises the ready weapon at
   // level start. The psprite state actions read a module-level context
@@ -240,7 +305,13 @@ export function createLauncherSession(resources: LauncherResources, options: Lau
   // shareware game mode; sound/noise callbacks are not needed for the
   // pistol raise (vanilla only sounds the chainsaw bring-up).
   wireWeaponStateActions();
-  const weaponStateContext: WeaponStateContext = { leveltime: 0, gamemode: 'shareware', thinkerList, startSound: null, noiseAlert: null };
+  const weaponStateContext: WeaponStateContext = {
+    leveltime: 0,
+    gamemode: "shareware",
+    thinkerList,
+    startSound: null,
+    noiseAlert: null,
+  };
   setWeaponStateContext(weaponStateContext);
   setupPsprites(player);
 
@@ -262,7 +333,12 @@ export function createLauncherSession(resources: LauncherResources, options: Lau
   });
 
   const framebuffer = new Uint8Array(SCREENWIDTH * SCREENHEIGHT);
-  const assembledGameplayRenderer = makeAssembledGameplayRenderer({ directory: resources.directory, wadBuffer: resources.wadBuffer, mapData, framebuffer });
+  const assembledGameplayRenderer = makeAssembledGameplayRenderer({
+    directory: resources.directory,
+    wadBuffer: resources.wadBuffer,
+    mapData,
+    framebuffer,
+  });
 
   return {
     automapState,
@@ -285,7 +361,10 @@ export function createLauncherSession(resources: LauncherResources, options: Lau
   };
 }
 
-export function advanceLauncherSession(session: LauncherSession, inputState: LauncherInputState): void {
+export function advanceLauncherSession(
+  session: LauncherSession,
+  inputState: LauncherInputState,
+): void {
   if (session.player.mo === null) {
     return;
   }
@@ -295,23 +374,60 @@ export function advanceLauncherSession(session: LauncherSession, inputState: Lau
   }
 
   if (inputState.toggleFollow) {
-    session.automapState.followplayer = session.automapState.followplayer === 0 ? 1 : 0;
+    session.automapState.followplayer =
+      session.automapState.followplayer === 0 ? 1 : 0;
     if (session.automapState.followplayer !== 0) {
-      automapDoFollowPlayer(session.automapState, session.player.mo.x, session.player.mo.y);
+      automapDoFollowPlayer(
+        session.automapState,
+        session.player.mo.x,
+        session.player.mo.y,
+      );
     }
   }
 
   const speedIndex = inputState.run ? 1 : 0;
-  const angleTurn = inputState.turnLeft && !inputState.turnRight ? ANGLE_TURN[speedIndex]! : inputState.turnRight && !inputState.turnLeft ? -ANGLE_TURN[speedIndex]! : 0;
-  const forwardMove = inputState.forward && !inputState.backward ? FORWARD_MOVE[speedIndex]! : inputState.backward && !inputState.forward ? -FORWARD_MOVE[speedIndex]! : 0;
-  const sideMove = inputState.strafeRight && !inputState.strafeLeft ? SIDE_MOVE[speedIndex]! : inputState.strafeLeft && !inputState.strafeRight ? -SIDE_MOVE[speedIndex]! : 0;
+  const angleTurn =
+    inputState.turnLeft && !inputState.turnRight
+      ? ANGLE_TURN[speedIndex]!
+      : inputState.turnRight && !inputState.turnLeft
+        ? -ANGLE_TURN[speedIndex]!
+        : 0;
+  const forwardMove =
+    inputState.forward && !inputState.backward
+      ? FORWARD_MOVE[speedIndex]!
+      : inputState.backward && !inputState.forward
+        ? -FORWARD_MOVE[speedIndex]!
+        : 0;
+  const sideMove =
+    inputState.strafeRight && !inputState.strafeLeft
+      ? SIDE_MOVE[speedIndex]!
+      : inputState.strafeLeft && !inputState.strafeRight
+        ? -SIDE_MOVE[speedIndex]!
+        : 0;
 
-  session.player.cmd = packTicCommand(forwardMove, sideMove, angleTurn, 0, 0, 0);
+  session.player.cmd = packTicCommand(
+    forwardMove,
+    sideMove,
+    angleTurn,
+    0,
+    0,
+    0,
+  );
 
   const onGround = movePlayer(session.player);
-  xyMovement(session.player.mo, session.mapData, session.blocklinks, session.thinkerList, session.doomRandom);
+  xyMovement(
+    session.player.mo,
+    session.mapData,
+    session.blocklinks,
+    session.thinkerList,
+    session.doomRandom,
+  );
   zMovement(session.player.mo, session.doomRandom, session.thinkerList);
-  calcHeight(session.player, session.levelTime, onGround && session.player.mo.z <= session.player.mo.floorz);
+  calcHeight(
+    session.player,
+    session.levelTime,
+    onGround && session.player.mo.z <= session.player.mo.floorz,
+  );
 
   if (inputState.zoomIn && !inputState.zoomOut) {
     session.automapState.ftom_zoommul = M_ZOOMOUT;
@@ -362,15 +478,30 @@ export function renderLauncherFrame(session: LauncherSession): Uint8Array {
 
   framebuffer.fill(BACKGROUND);
 
-  for (let linedefIndex = 0; linedefIndex < session.mapData.linedefs.length; linedefIndex += 1) {
+  for (
+    let linedefIndex = 0;
+    linedefIndex < session.mapData.linedefs.length;
+    linedefIndex += 1
+  ) {
     const linedef = session.mapData.linedefs[linedefIndex]!;
     const clippedLine = automapClipMline(session.automapState, {
-      a: { x: session.mapData.vertexes[linedef.v1]!.x, y: session.mapData.vertexes[linedef.v1]!.y },
-      b: { x: session.mapData.vertexes[linedef.v2]!.x, y: session.mapData.vertexes[linedef.v2]!.y },
+      a: {
+        x: session.mapData.vertexes[linedef.v1]!.x,
+        y: session.mapData.vertexes[linedef.v1]!.y,
+      },
+      b: {
+        x: session.mapData.vertexes[linedef.v2]!.x,
+        y: session.mapData.vertexes[linedef.v2]!.y,
+      },
     });
 
     if (clippedLine !== null) {
-      automapDrawFline(framebuffer, session.automapState, clippedLine, wallColorForLinedef(session.mapData, linedefIndex));
+      automapDrawFline(
+        framebuffer,
+        session.automapState,
+        clippedLine,
+        wallColorForLinedef(session.mapData, linedefIndex),
+      );
     }
   }
 
@@ -384,18 +515,44 @@ export function renderLauncherFrame(session: LauncherSession): Uint8Array {
         return;
       }
 
-      drawLineCharacter(framebuffer, session.automapState, THIN_TRIANGLE_GUY_LINES, thinker.x, thinker.y, thinker.angle, THINGCOLORS + session.automapState.lightlev, THING_MARK_SCALE);
+      drawLineCharacter(
+        framebuffer,
+        session.automapState,
+        THIN_TRIANGLE_GUY_LINES,
+        thinker.x,
+        thinker.y,
+        thinker.angle,
+        THINGCOLORS + session.automapState.lightlev,
+        THING_MARK_SCALE,
+      );
     });
   }
 
   if (session.player.mo !== null) {
-    drawLineCharacter(framebuffer, session.automapState, PLAYER_ARROW_LINES, session.player.mo.x, session.player.mo.y, session.player.mo.angle, YOURCOLORS);
+    drawLineCharacter(
+      framebuffer,
+      session.automapState,
+      PLAYER_ARROW_LINES,
+      session.player.mo.x,
+      session.player.mo.y,
+      session.player.mo.angle,
+      YOURCOLORS,
+    );
   }
 
   return framebuffer;
 }
 
-function drawLineCharacter(framebuffer: Uint8Array, automapState: AutomapState, lines: readonly Line2D[], centerX: Fixed, centerY: Fixed, angle: Angle, color: number, scale: Fixed = FRACUNIT): void {
+function drawLineCharacter(
+  framebuffer: Uint8Array,
+  automapState: AutomapState,
+  lines: readonly Line2D[],
+  centerX: Fixed,
+  centerY: Fixed,
+  angle: Angle,
+  color: number,
+  scale: Fixed = FRACUNIT,
+): void {
   for (const line of lines) {
     const rotatedStart = {
       x: fixedMul(line.a.x, scale),
@@ -410,7 +567,10 @@ function drawLineCharacter(framebuffer: Uint8Array, automapState: AutomapState, 
     automapRotate(rotatedEnd, angle);
 
     const clippedLine = automapClipMline(automapState, {
-      a: { x: (centerX + rotatedStart.x) | 0, y: (centerY + rotatedStart.y) | 0 },
+      a: {
+        x: (centerX + rotatedStart.x) | 0,
+        y: (centerY + rotatedStart.y) | 0,
+      },
       b: { x: (centerX + rotatedEnd.x) | 0, y: (centerY + rotatedEnd.y) | 0 },
     });
 
@@ -421,7 +581,11 @@ function drawLineCharacter(framebuffer: Uint8Array, automapState: AutomapState, 
 }
 
 function findMapObjectType(doomednum: number): MobjType | null {
-  for (let mapObjectType = 0; mapObjectType < MOBJINFO.length; mapObjectType += 1) {
+  for (
+    let mapObjectType = 0;
+    mapObjectType < MOBJINFO.length;
+    mapObjectType += 1
+  ) {
     if (MOBJINFO[mapObjectType]!.doomednum === doomednum) {
       return mapObjectType;
     }
@@ -430,13 +594,22 @@ function findMapObjectType(doomednum: number): MobjType | null {
   return null;
 }
 
-function linkThingToBlockmap(thing: Mobj, mapData: MapData, blocklinks: BlockThingsGrid): void {
+function linkThingToBlockmap(
+  thing: Mobj,
+  mapData: MapData,
+  blocklinks: BlockThingsGrid,
+): void {
   refreshThingSector(thing, mapData);
 
   const blockX = ((thing.x - mapData.blockmap.originX) | 0) >> MAPBLOCKSHIFT;
   const blockY = ((thing.y - mapData.blockmap.originY) | 0) >> MAPBLOCKSHIFT;
 
-  if (blockX < 0 || blockY < 0 || blockX >= mapData.blockmap.columns || blockY >= mapData.blockmap.rows) {
+  if (
+    blockX < 0 ||
+    blockY < 0 ||
+    blockX >= mapData.blockmap.columns ||
+    blockY >= mapData.blockmap.rows
+  ) {
     return;
   }
 
@@ -475,7 +648,12 @@ function parseLevelKey(mapName: string): { episode: number; map: number } {
 }
 
 function refreshThingSector(thing: Mobj, mapData: MapData): void {
-  const sectorIndex = sectorIndexAt(thing.x, thing.y, mapData.nodes, mapData.subsectorSectors);
+  const sectorIndex = sectorIndexAt(
+    thing.x,
+    thing.y,
+    mapData.nodes,
+    mapData.subsectorSectors,
+  );
   const sector = mapData.sectors[sectorIndex]!;
 
   thing.subsector = {
@@ -516,11 +694,25 @@ function spawnMapThing(
 ): Mobj {
   const mapX = mapThing.x * FRACUNIT;
   const mapY = mapThing.y * FRACUNIT;
-  const sectorIndex = sectorIndexAt(mapX, mapY, mapData.nodes, mapData.subsectorSectors);
+  const sectorIndex = sectorIndexAt(
+    mapX,
+    mapY,
+    mapData.nodes,
+    mapData.subsectorSectors,
+  );
   const sector = mapData.sectors[sectorIndex]!;
   const mapObjectInfo = MOBJINFO[mapObjectType]!;
-  const spawnZ = (mapObjectInfo.flags & MF_SPAWNCEILING) !== 0 ? ONCEILINGZ : ONFLOORZ;
-  const mapObject = spawnMobj(mapX, mapY, spawnZ, mapObjectType, doomRandom, thinkerList, gameskill);
+  const spawnZ =
+    (mapObjectInfo.flags & MF_SPAWNCEILING) !== 0 ? ONCEILINGZ : ONFLOORZ;
+  const mapObject = spawnMobj(
+    mapX,
+    mapY,
+    spawnZ,
+    mapObjectType,
+    doomRandom,
+    thinkerList,
+    gameskill,
+  );
 
   mapObject.subsector = {
     sector: {
@@ -530,7 +722,10 @@ function spawnMapThing(
   };
   mapObject.floorz = sector.floorheight;
   mapObject.ceilingz = sector.ceilingheight;
-  mapObject.z = spawnZ === ONCEILINGZ ? (sector.ceilingheight - mapObject.height) | 0 : sector.floorheight;
+  mapObject.z =
+    spawnZ === ONCEILINGZ
+      ? (sector.ceilingheight - mapObject.height) | 0
+      : sector.floorheight;
   mapObject.angle = (((mapThing.angle / 45) | 0) * ANG45) >>> 0;
   mapObject.spawnpoint = {
     angle: mapThing.angle,

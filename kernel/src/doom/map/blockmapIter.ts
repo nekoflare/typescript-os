@@ -18,11 +18,11 @@
  * ```
  */
 
-import type { Fixed } from '@/doom/core/fixed';
-import type { Blockmap } from './blockmap';
-import { MAPBLOCKSHIFT } from './blockmap';
+import type { Fixed } from "@/doom/core/fixed";
+import type { Blockmap } from "./blockmap";
+import { MAPBLOCKSHIFT } from "./blockmap";
 
-import { readI16 } from '@/doom/jsos';
+import { readI16 } from "@/doom/jsos";
 
 /**
  * Mutable linedef-visit tracker for deduplicating line visits across
@@ -128,8 +128,19 @@ export function worldToBlockY(y: Fixed, blockmap: Blockmap): number {
  * @param callback - Called with each unique linedef index; return false to stop early.
  * @returns true if all lines were checked, false if the callback stopped iteration.
  */
-export function blockLinesIterator(blockX: number, blockY: number, blockmap: Blockmap, validCount: ValidCount, callback: (linedefIndex: number) => boolean): boolean {
-  if (blockX < 0 || blockY < 0 || blockX >= blockmap.columns || blockY >= blockmap.rows) {
+export function blockLinesIterator(
+  blockX: number,
+  blockY: number,
+  blockmap: Blockmap,
+  validCount: ValidCount,
+  callback: (linedefIndex: number) => boolean,
+): boolean {
+  if (
+    blockX < 0 ||
+    blockY < 0 ||
+    blockX >= blockmap.columns ||
+    blockY >= blockmap.rows
+  ) {
     return true;
   }
 

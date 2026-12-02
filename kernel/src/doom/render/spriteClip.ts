@@ -143,9 +143,9 @@
  * ```
  */
 
-import { fixedMul, FRACBITS } from '@/doom/core/fixed';
+import { fixedMul, FRACBITS } from "@/doom/core/fixed";
 
-import type { VisSprite, VisSpritePool } from './spriteProjection';
+import type { VisSprite, VisSpritePool } from "./spriteProjection";
 
 /** r_defs.h `SIL_NONE`. */
 export const SIL_NONE = 0;
@@ -233,7 +233,11 @@ export interface SpriteClipDrawSeg {
  * the `maskedtexturecol[x] = MAXSHORT` done-flag bookkeeping so
  * repeated calls do not re-draw the same column.
  */
-export type RenderMaskedSegRange = (seg: SpriteClipDrawSeg, x1: number, x2: number) => void;
+export type RenderMaskedSegRange = (
+  seg: SpriteClipDrawSeg,
+  x1: number,
+  x2: number,
+) => void;
 
 /**
  * Callback invoked by {@link drawMasked} after a sprite is clipped,
@@ -241,7 +245,10 @@ export type RenderMaskedSegRange = (seg: SpriteClipDrawSeg, x1: number, x2: numb
  * supplied buffers.  Step 13-013 implements the masked column draw
  * that consumes these buffers.
  */
-export type DrawVisSprite = (spr: VisSprite, buffers: SpriteClipBuffers) => void;
+export type DrawVisSprite = (
+  spr: VisSprite,
+  buffers: SpriteClipBuffers,
+) => void;
 
 /**
  * Per-frame scratch buffers holding the clip bounds for the sprite
@@ -280,7 +287,9 @@ export interface SpriteClipBuffers {
  */
 export function createSpriteClipBuffers(viewWidth: number): SpriteClipBuffers {
   if (!Number.isInteger(viewWidth) || viewWidth <= 0) {
-    throw new RangeError(`createSpriteClipBuffers: viewWidth must be a positive integer, got ${viewWidth}`);
+    throw new RangeError(
+      `createSpriteClipBuffers: viewWidth must be a positive integer, got ${viewWidth}`,
+    );
   }
   return {
     clipBot: new Int16Array(viewWidth),
@@ -308,7 +317,11 @@ export function createSpriteClipBuffers(viewWidth: number): SpriteClipBuffers {
  *   multiplies that keep the products inside int32 — and return
  *   `right < left ? 0 : 1`.
  */
-export function pointOnSegSide(x: number, y: number, seg: Pick<SpriteClipDrawSeg, 'v1x' | 'v1y' | 'v2x' | 'v2y'>): 0 | 1 {
+export function pointOnSegSide(
+  x: number,
+  y: number,
+  seg: Pick<SpriteClipDrawSeg, "v1x" | "v1y" | "v2x" | "v2y">,
+): 0 | 1 {
   const lx = seg.v1x | 0;
   const ly = seg.v1y | 0;
   const ldx = (seg.v2x - lx) | 0;
@@ -407,7 +420,11 @@ export interface ClipVisSpriteContext {
  * `x` in `[spr.x1, spr.x2]` hold the final clip bounds for the
  * sprite's downstream draw step.
  */
-export function clipVisSprite(spr: VisSprite, ctx: ClipVisSpriteContext, buffers: SpriteClipBuffers): void {
+export function clipVisSprite(
+  spr: VisSprite,
+  ctx: ClipVisSpriteContext,
+  buffers: SpriteClipBuffers,
+): void {
   const clipBot = buffers.clipBot;
   const clipTop = buffers.clipTop;
 
@@ -426,7 +443,11 @@ export function clipVisSprite(spr: VisSprite, ctx: ClipVisSpriteContext, buffers
   for (let i = drawsegs.length - 1; i >= 0; i -= 1) {
     const ds = drawsegs[i]!;
 
-    if (ds.x1 > spr.x2 || ds.x2 < spr.x1 || (ds.silhouette === SIL_NONE && ds.maskedtexturecol === null)) {
+    if (
+      ds.x1 > spr.x2 ||
+      ds.x2 < spr.x1 ||
+      (ds.silhouette === SIL_NONE && ds.maskedtexturecol === null)
+    ) {
       continue;
     }
 
@@ -443,7 +464,10 @@ export function clipVisSprite(spr: VisSprite, ctx: ClipVisSpriteContext, buffers
       scale = ds.scale2 | 0;
     }
 
-    if (scale < sprScale || (lowscale < sprScale && pointOnSegSide(sprGx, sprGy, ds) === 0)) {
+    if (
+      scale < sprScale ||
+      (lowscale < sprScale && pointOnSegSide(sprGx, sprGy, ds) === 0)
+    ) {
       if (ds.maskedtexturecol !== null) {
         ctx.renderMaskedSegRange(ds, r1, r2);
       }
@@ -535,7 +559,11 @@ export interface DrawMaskedContext {
  * via the `maskedtexturecol[x] = MAXSHORT` done-flag), and finally
  * overlays the player weapon sprites when the view is not offset.
  */
-export function drawMasked(pool: VisSpritePool, ctx: DrawMaskedContext, buffers: SpriteClipBuffers): void {
+export function drawMasked(
+  pool: VisSpritePool,
+  ctx: DrawMaskedContext,
+  buffers: SpriteClipBuffers,
+): void {
   const sorted = sortVisSprites(pool);
   const clipCtx: ClipVisSpriteContext = {
     viewHeight: ctx.viewHeight,

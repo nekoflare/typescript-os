@@ -24,10 +24,10 @@
  * ```
  */
 
-import type { DirectoryEntry } from '@/doom/wad/directory';
-import { resolveMarkerRange } from '@/doom/wad/markerRange';
+import type { DirectoryEntry } from "@/doom/wad/directory";
+import { resolveMarkerRange } from "@/doom/wad/markerRange";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 /** Width of a flat texture in pixels. */
 export const FLAT_WIDTH = 64;
@@ -65,7 +65,7 @@ export interface FlatCatalog {
 }
 
 /** Names recognized as inner markers within the flat range. */
-const INNER_MARKER_NAMES = new Set(['F1_START', 'F1_END']);
+const INNER_MARKER_NAMES = new Set(["F1_START", "F1_END"]);
 
 /**
  * Build a flat catalog from a parsed WAD directory.
@@ -77,8 +77,10 @@ const INNER_MARKER_NAMES = new Set(['F1_START', 'F1_END']);
  * @returns Frozen flat catalog.
  * @throws {Error} If F_START or F_END markers are missing or misordered.
  */
-export function buildFlatCatalog(directory: readonly DirectoryEntry[]): FlatCatalog {
-  const range = resolveMarkerRange(directory, 'F_START', 'F_END');
+export function buildFlatCatalog(
+  directory: readonly DirectoryEntry[],
+): FlatCatalog {
+  const range = resolveMarkerRange(directory, "F_START", "F_END");
 
   const entries: FlatEntry[] = new Array(range.count);
   let dataCount = 0;

@@ -81,9 +81,9 @@
  * ```
  */
 
-import type { DecodedPatch, PatchColumn } from './patchDraw';
+import type { DecodedPatch, PatchColumn } from "./patchDraw";
 
-import { freeze } from '@/doom/jsos';
+import { freeze } from "@/doom/jsos";
 
 const MAX_TEXTURE_COMPOSITE_BYTES = 0x1_0000;
 
@@ -190,12 +190,21 @@ export function computeTextureWidthMask(width: number): number {
  * @throws {RangeError} If `width` or `height` is not a non-negative integer,
  *   or if the composite texture would exceed vanilla's 64 KiB cache limit.
  */
-export function prepareWallTexture(name: string, width: number, height: number, patches: readonly WallPatchPlacement[]): PreparedWallTexture {
+export function prepareWallTexture(
+  name: string,
+  width: number,
+  height: number,
+  patches: readonly WallPatchPlacement[],
+): PreparedWallTexture {
   if (!Number.isInteger(width) || width < 0) {
-    throw new RangeError(`Texture width must be a non-negative integer, got ${width}`);
+    throw new RangeError(
+      `Texture width must be a non-negative integer, got ${width}`,
+    );
   }
   if (!Number.isInteger(height) || height < 0) {
-    throw new RangeError(`Texture height must be a non-negative integer, got ${height}`);
+    throw new RangeError(
+      `Texture height must be a non-negative integer, got ${height}`,
+    );
   }
 
   const widthMask = computeTextureWidthMask(width);
@@ -205,7 +214,11 @@ export function prepareWallTexture(name: string, width: number, height: number, 
   const lastPatchIndex = new Int32Array(width).fill(-1);
   const lastPatchColumn = new Int32Array(width);
 
-  for (let placementIndex = 0; placementIndex < patches.length; placementIndex += 1) {
+  for (
+    let placementIndex = 0;
+    placementIndex < patches.length;
+    placementIndex += 1
+  ) {
     const placement = patches[placementIndex]!;
     const { originX, patch } = placement;
     const patchWidth = patch.header.width;
@@ -235,7 +248,11 @@ export function prepareWallTexture(name: string, width: number, height: number, 
 
   const composite = new Uint8Array(compositeSize);
 
-  for (let placementIndex = 0; placementIndex < patches.length; placementIndex += 1) {
+  for (
+    let placementIndex = 0;
+    placementIndex < patches.length;
+    placementIndex += 1
+  ) {
     const placement = patches[placementIndex]!;
     const { originX, originY, patch } = placement;
     const patchWidth = patch.header.width;
@@ -247,7 +264,13 @@ export function prepareWallTexture(name: string, width: number, height: number, 
         continue;
       }
       const patchColumn = patch.columns[x - originX]!;
-      drawColumnInCache(patchColumn, composite, compositeOffset[x]!, originY, height);
+      drawColumnInCache(
+        patchColumn,
+        composite,
+        compositeOffset[x]!,
+        originY,
+        height,
+      );
     }
   }
 
@@ -304,7 +327,10 @@ export function prepareWallTexture(name: string, width: number, height: number, 
  * }
  * ```
  */
-export function getWallColumn(texture: PreparedWallTexture, col: number): Uint8Array {
+export function getWallColumn(
+  texture: PreparedWallTexture,
+  col: number,
+): Uint8Array {
   return texture.columns[col & texture.widthMask]!;
 }
 
@@ -319,7 +345,13 @@ export function getWallColumn(texture: PreparedWallTexture, col: number): Uint8A
  * where the clipped-off pixels should have been, and the bottom
  * `|position|` rows of the post are dropped.
  */
-function drawColumnInCache(column: PatchColumn, cache: Uint8Array, destOffset: number, originY: number, cacheHeight: number): void {
+function drawColumnInCache(
+  column: PatchColumn,
+  cache: Uint8Array,
+  destOffset: number,
+  originY: number,
+  cacheHeight: number,
+): void {
   for (let postIndex = 0; postIndex < column.length; postIndex += 1) {
     const post = column[postIndex]!;
     let count = post.length;

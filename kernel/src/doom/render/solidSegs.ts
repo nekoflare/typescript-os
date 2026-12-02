@@ -31,7 +31,13 @@
  * The only outward effect is the `store(first, last)` callback.
  */
 
-import { CLIPRANGE_SENTINEL_FIRST_LOW, CLIPRANGE_SENTINEL_LAST_HIGH, CLIPRANGE_SENTINEL_LAST_LOW, type ClipRange, MAXSEGS } from './renderLimits';
+import {
+  CLIPRANGE_SENTINEL_FIRST_LOW,
+  CLIPRANGE_SENTINEL_LAST_HIGH,
+  CLIPRANGE_SENTINEL_LAST_LOW,
+  type ClipRange,
+  MAXSEGS,
+} from "./renderLimits";
 
 /**
  * The per-frame BSP clip state.  `solidsegs` is a fixed `MAXSEGS`-long
@@ -73,7 +79,12 @@ export function clearClipSegs(viewWidth: number): ClipState {
  * solidsegs list, store every still-visible fragment via `store`, and
  * insert/crunch the range into the list so it occludes later segs.
  */
-export function clipSolidWallSegment(state: ClipState, first: number, last: number, store: StoreWallRangeFn): void {
+export function clipSolidWallSegment(
+  state: ClipState,
+  first: number,
+  last: number,
+  store: StoreWallRangeFn,
+): void {
   const segs = state.solidsegs;
 
   // Find the first range that touches the range
@@ -153,7 +164,12 @@ function crunch(state: ClipState, start: number, next: number): void {
  * WITHOUT modifying the clip list (passable two-sided walls do not
  * occlude later segs).
  */
-export function clipPassWallSegment(state: ClipState, first: number, last: number, store: StoreWallRangeFn): void {
+export function clipPassWallSegment(
+  state: ClipState,
+  first: number,
+  last: number,
+  store: StoreWallRangeFn,
+): void {
   const segs = state.solidsegs;
 
   // Find the first range that touches the range.

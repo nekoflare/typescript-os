@@ -42,10 +42,18 @@ const SAMPLES = ["test-vp8.webm", "bad-apple.webm"];
  */
 const MAX_CATCHUP = 1;
 
-type Phase = "connecting" | "buffering" | "playing" | "paused" | "ended" | "error";
+type Phase =
+  "connecting" | "buffering" | "playing" | "paused" | "ended" | "error";
 
 /** What the status bar shows; set a few times a second, not every frame. */
-type Status = { phase: Phase; error: string; time: number; fps: number; dropped: number; loaded: number };
+type Status = {
+  phase: Phase;
+  error: string;
+  time: number;
+  fps: number;
+  dropped: number;
+  loaded: number;
+};
 
 /**
  * The playback itself, outside React: the packets so far, the decoder, the
@@ -110,7 +118,9 @@ class Player {
       });
       if (res.status !== 200) {
         res.close();
-        return this.fail(`${formatUrl(res.url)}: HTTP ${res.status} ${res.statusText}`);
+        return this.fail(
+          `${formatUrl(res.url)}: HTTP ${res.status} ${res.statusText}`,
+        );
       }
       for await (const bytes of res.body) {
         if (this.closed) return;
@@ -122,7 +132,10 @@ class Player {
     } catch (e) {
       if (this.closed) return;
       const msg = e instanceof Error ? e.message : String(e);
-      const hint = msg === "Connection refused" || msg === "Connection timed out" ? ` (is make serve-media running? it serves ${MEDIA})` : "";
+      const hint =
+        msg === "Connection refused" || msg === "Connection timed out"
+          ? ` (is make serve-media running? it serves ${MEDIA})`
+          : "";
       this.fail(msg + hint);
     }
   }
@@ -130,7 +143,7 @@ class Player {
   /** A file, as fast as it's needed. */
   private async read(demux: WebmDemuxer): Promise<void> {
     const files = sessionFiles();
-    for (let pos = 0; ; ) {
+    for (let pos = 0; ;) {
       const { data, size } = await files.read(this.url, pos, 256 * 1024);
       if (this.closed) return;
       pos += data.length;
@@ -144,7 +157,10 @@ class Player {
     this.take(demux, demux.end());
     this.loaded = true;
     if (this.track === null) return this.fail("the file has no video track");
-    log("video", `${this.url}: ${this.packets.length} frames, ${this.bytes} bytes`);
+    log(
+      "video",
+      `${this.url}: ${this.packets.length} frames, ${this.bytes} bytes`,
+    );
     if (this.phase === "buffering") this.tick();
     this.onStatus();
   }
@@ -153,15 +169,20 @@ class Player {
     if (this.track === null && demux.tracks !== null) {
       const v = demux.tracks.find((t) => t.type === "video") ?? null;
       if (v === null) return this.fail("the file has no video track");
-      if (v.codec !== "V_VP8") return this.fail(`${v.codec} video isn't supported (only VP8 so far)`);
+      if (v.codec !== "V_VP8")
+        return this.fail(`${v.codec} video isn't supported (only VP8 so far)`);
       this.track = v;
       this.audio = demux.tracks.find((t) => t.type === "audio") ?? null;
       this.duration = demux.duration;
       this.setUpSound();
-      log("video", `${this.url}: ${v.video?.width}x${v.video?.height} ${v.codec}${this.audio ? `, ${this.audio.codec} audio: ${this.soundNote}` : ""}`);
+      log(
+        "video",
+        `${this.url}: ${v.video?.width}x${v.video?.height} ${v.codec}${this.audio ? `, ${this.audio.codec} audio: ${this.soundNote}` : ""}`,
+      );
       this.onTracks();
     }
-    const n = this.track?.number, a = this.vorbis !== null ? this.audio?.number : undefined;
+    const n = this.track?.number,
+      a = this.vorbis !== null ? this.audio?.number : undefined;
     for (const p of packets) {
       if (p.track === n) this.packets.push(p);
       else if (p.track === a) this.audioPackets.push(p);
@@ -172,7 +193,8 @@ class Player {
       this.since = timeNow();
       this.startSound();
       this.tick();
-    } else if (this.phase === "buffering" && this.next < this.packets.length) this.tick();
+    } else if (this.phase === "buffering" && this.next < this.packets.length)
+      this.tick();
     if (this.sound !== null) void this.pump();
   }
 
@@ -202,7 +224,11 @@ class Player {
     this.sound = null;
     this.generation++;
     try {
-      this.sound = AudioStream.open({ rate: v.rate, channels: Math.min(2, v.channels), session: this.session });
+      this.sound = AudioStream.open({
+        rate: v.rate,
+        channels: Math.min(2, v.channels),
+        session: this.session,
+      });
     } catch (e) {
       this.soundNote = `no sound (${e instanceof Error ? e.message : String(e)})`;
       this.vorbis = null;
@@ -218,12 +244,20 @@ class Player {
     this.pumping = true;
     const gen = this.generation;
     try {
-      while (!this.closed && gen === this.generation && this.sound !== null && this.vorbis !== null) {
+      while (
+        !this.closed &&
+        gen === this.generation &&
+        this.sound !== null &&
+        this.vorbis !== null
+      ) {
         const p = this.audioPackets[this.audioNext];
         if (p === undefined) break;
         if (this.audioNext === 0) this.audioBase = p.time;
         this.audioNext++;
-        const pcm = vorbisToStereo(this.vorbis.decode(p.data), this.vorbis.channels);
+        const pcm = vorbisToStereo(
+          this.vorbis.decode(p.data),
+          this.vorbis.channels,
+        );
         if (pcm.length) await this.sound.write(pcm);
       }
     } catch (e) {
@@ -239,7 +273,12 @@ class Player {
       this.pumping = false;
     }
     // Packets may have come, or a restart begun, while the last write waited.
-    if (!this.closed && this.sound !== null && this.audioPackets[this.audioNext] !== undefined) void this.pump();
+    if (
+      !this.closed &&
+      this.sound !== null &&
+      this.audioPackets[this.audioNext] !== undefined
+    )
+      void this.pump();
   }
 
   /** While the sound plays, its clock is the video's: the origin follows what's been heard. */
@@ -269,7 +308,7 @@ class Player {
     }
     if (this.phase !== "playing") return;
     this.followSound();
-    for (let decoded = 0; ; ) {
+    for (let decoded = 0; ;) {
       if (this.next >= this.packets.length) {
         if (this.loaded) {
           this.phase = "ended";
@@ -298,7 +337,9 @@ class Player {
       try {
         img = this.dec.decode(p.data);
       } catch (e) {
-        return this.fail(`frame ${this.next - 1}: ${e instanceof Error ? e.message : String(e)}`);
+        return this.fail(
+          `frame ${this.next - 1}: ${e instanceof Error ? e.message : String(e)}`,
+        );
       }
       this.time = p.time;
       if (img === null) continue;
@@ -341,7 +382,12 @@ class Player {
 
   /** From the first frame again (a new decoder: VP8 starts at a keyframe). */
   restart(): void {
-    if (this.phase === "error" || this.phase === "connecting" || this.packets.length === 0) return;
+    if (
+      this.phase === "error" ||
+      this.phase === "connecting" ||
+      this.packets.length === 0
+    )
+      return;
     clearTimeout(this.timer);
     this.dec = new Vp8Decoder();
     this.next = 0;
@@ -364,14 +410,22 @@ class Player {
   }
 }
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const clock = (s: number) =>
+  `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 export function VideoPlayer({ id, arg, width, height }: AppProps) {
   const C = useColors();
   const wm = useWM();
   const audio = useAudioSession();
   const box = useRef<unknown>(null);
-  const [status, setStatus] = useState<Status>({ phase: "connecting", error: "", time: 0, fps: 0, dropped: 0, loaded: 0 });
+  const [status, setStatus] = useState<Status>({
+    phase: "connecting",
+    error: "",
+    time: 0,
+    fps: 0,
+    dropped: 0,
+    loaded: 0,
+  });
   const [, setTracks] = useState(0);
   const [opening, setOpening] = useState(false);
   const viewW = Math.max(1, width);
@@ -383,7 +437,15 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
     if (arg === undefined) return null;
     const p: Player = new Player(
       arg,
-      () => setStatus({ phase: p.phase, error: p.error, time: p.time, fps: p.fps, dropped: p.dropped, loaded: p.bytes }),
+      () =>
+        setStatus({
+          phase: p.phase,
+          error: p.error,
+          time: p.time,
+          fps: p.fps,
+          dropped: p.dropped,
+          loaded: p.bytes,
+        }),
       (img) => {
         const s = surfaceRef.current;
         if (s === null) return;
@@ -399,17 +461,24 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
   const surface = useMemo(() => {
     if (v === undefined) return null;
     const k = Math.min(viewW / v.displayWidth, viewH / v.displayHeight);
-    return newSurface(Math.max(1, Math.round(v.displayWidth * k)), Math.max(1, Math.round(v.displayHeight * k)));
+    return newSurface(
+      Math.max(1, Math.round(v.displayWidth * k)),
+      Math.max(1, Math.round(v.displayHeight * k)),
+    );
   }, [v, viewW, viewH]);
   surfaceRef.current = surface;
   // A new size: the picture there is, again.
   useLayoutEffect(() => {
-    if (surface !== null && player?.img != null) yuvToSurface(player.img, surface);
+    if (surface !== null && player?.img != null)
+      yuvToSurface(player.img, surface);
   }, [surface]);
 
   useEffect(() => {
     if (player === null) return;
-    wm.setTitle(id, `${arg?.startsWith("/") ? basename(arg) : arg} - Video Player`);
+    wm.setTitle(
+      id,
+      `${arg?.startsWith("/") ? basename(arg) : arg} - Video Player`,
+    );
     void player.load();
     return () => player.close();
   }, [player]);
@@ -417,8 +486,16 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
   useLayoutEffect(() => {
     if (v === undefined) return;
     const area = wm.state().area;
-    const k = Math.min(1, (area.w - 60) / v.displayWidth, (area.h - 80 - BAR_H) / v.displayHeight);
-    wm.fit(id, Math.max(320, Math.round(v.displayWidth * k)), Math.max(120, Math.round(v.displayHeight * k)) + BAR_H);
+    const k = Math.min(
+      1,
+      (area.w - 60) / v.displayWidth,
+      (area.h - 80 - BAR_H) / v.displayHeight,
+    );
+    wm.fit(
+      id,
+      Math.max(320, Math.round(v.displayWidth * k)),
+      Math.max(120, Math.round(v.displayHeight * k)) + BAR_H,
+    );
   }, [v]);
 
   if (player === null)
@@ -443,11 +520,18 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
         ) : null}
         <Text>Or a video (WebM with VP8) from make serve-media:</Text>
         {SAMPLES.map((f) => (
-          <Button key={f} testID={`video-open-${f}`} onClick={() => wm.open("video", MEDIA + f)} style={{ alignItems: "start" }}>
+          <Button
+            key={f}
+            testID={`video-open-${f}`}
+            onClick={() => wm.open("video", MEDIA + f)}
+            style={{ alignItems: "start" }}
+          >
             {f}
           </Button>
         ))}
-        <Text style={{ color: C.subtext, fontSize: 12 }}>Or in the Terminal: play file.webm, play http://host:port/file.webm</Text>
+        <Text style={{ color: C.subtext, fontSize: 12 }}>
+          Or in the Terminal: play file.webm, play http://host:port/file.webm
+        </Text>
       </View>
     );
 
@@ -467,7 +551,13 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
         : [
             `${clock(s.time)}${player.duration !== null ? ` / ${clock(player.duration)}` : ""}`,
             v !== undefined ? `${v.width} × ${v.height} VP8` : "",
-            s.phase === "playing" ? `${s.fps} FPS` : s.phase === "buffering" ? "Buffering..." : s.phase === "paused" ? "Paused" : "Ended",
+            s.phase === "playing"
+              ? `${s.fps} FPS`
+              : s.phase === "buffering"
+                ? "Buffering..."
+                : s.phase === "paused"
+                  ? "Paused"
+                  : "Ended",
             s.dropped ? `${s.dropped} dropped` : "",
             player.soundNote,
           ]
@@ -477,21 +567,54 @@ export function VideoPlayer({ id, arg, width, height }: AppProps) {
     <View style={{ flexGrow: 1 }} autoFocus onKeyDown={onKeyDown}>
       <View
         testID="video-picture"
-        style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", backgroundColor: 0x000000 }}
+        style={{
+          flexGrow: 1,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: 0x000000,
+        }}
         onClick={() => player.toggle()}
       >
         {surface !== null && (
-          <View ref={(b) => void (box.current = b)} image={surface} style={{ width: surface.width, height: surface.height }} />
+          <View
+            ref={(b) => void (box.current = b)}
+            image={surface}
+            style={{ width: surface.width, height: surface.height }}
+          />
         )}
       </View>
-      <View style={{ height: BAR_H, paddingX: 6, gap: 6, flexDirection: "row", alignItems: "center", backgroundColor: C.mantle }}>
-        <Button testID="video-toggle" onClick={() => player.toggle()} style={{ width: 64 }}>
-          {s.phase === "playing" || s.phase === "buffering" ? "Pause" : s.phase === "ended" ? "Replay" : "Play"}
+      <View
+        style={{
+          height: BAR_H,
+          paddingX: 6,
+          gap: 6,
+          flexDirection: "row",
+          alignItems: "center",
+          backgroundColor: C.mantle,
+        }}
+      >
+        <Button
+          testID="video-toggle"
+          onClick={() => player.toggle()}
+          style={{ width: 64 }}
+        >
+          {s.phase === "playing" || s.phase === "buffering"
+            ? "Pause"
+            : s.phase === "ended"
+              ? "Replay"
+              : "Play"}
         </Button>
         <Button testID="video-restart" onClick={() => player.restart()}>
           Restart
         </Button>
-        <Text testID="video-status" style={{ color: s.phase === "error" ? C.red : C.subtext, fontSize: 12, flexShrink: 1 }}>
+        <Text
+          testID="video-status"
+          style={{
+            color: s.phase === "error" ? C.red : C.subtext,
+            fontSize: 12,
+            flexShrink: 1,
+          }}
+        >
           {what}
         </Text>
       </View>

@@ -19,7 +19,10 @@ import { Imdct } from "./mdct";
 export class AacError extends Error {}
 
 /** The sampling rates by index (index 12 is 7350 Hz; 13 to 15 aren't used). */
-export const AAC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+export const AAC_RATES = [
+  96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025,
+  8000, 7350,
+];
 
 // ------------------------------------------------------------ ADTS
 
@@ -42,7 +45,8 @@ export type AdtsHeader = {
 
 /** The ADTS header at `d[at]`, or null if there isn't one (or `d` ends in it). */
 export function parseAdts(d: Uint8Array, at: number): AdtsHeader | null {
-  if (at + 7 > d.length || d[at] !== 0xff || (d[at + 1] & 0xf6) !== 0xf0) return null;
+  if (at + 7 > d.length || d[at] !== 0xff || (d[at + 1] & 0xf6) !== 0xf0)
+    return null;
   const crc = (d[at + 1] & 1) === 0;
   const objectType = (d[at + 2] >> 6) + 1;
   const rateIndex = (d[at + 2] >> 2) & 15;
@@ -52,7 +56,16 @@ export function parseAdts(d: Uint8Array, at: number): AdtsHeader | null {
   // With a CRC: the positions of blocks after the first (16 bits each), then the header's CRC.
   const headerLength = 7 + (crc ? 2 * blocks : 0);
   if (rateIndex > 12 || length <= headerLength) return null;
-  return { objectType, rateIndex, rate: AAC_RATES[rateIndex], channelConfig, length, headerLength, blocks, crc };
+  return {
+    objectType,
+    rateIndex,
+    rate: AAC_RATES[rateIndex],
+    channelConfig,
+    length,
+    headerLength,
+    blocks,
+    crc,
+  };
 }
 
 export type AdtsFrame = { header: AdtsHeader; data: Uint8Array };
@@ -98,7 +111,8 @@ export class AdtsReader {
       if (h === null) {
         if (at + 7 > d.length && d[at] === 0xff) break; // maybe a header, cut
         at++;
-        if (++this.skipped > SYNC_MAX) throw new AacError("this isn't AAC (no ADTS frames)");
+        if (++this.skipped > SYNC_MAX)
+          throw new AacError("this isn't AAC (no ADTS frames)");
         continue;
       }
       if (at + h.length > d.length) break;
@@ -106,7 +120,11 @@ export class AdtsReader {
       if (!this.synced) {
         if (at + h.length + 7 > d.length && !end) break;
         const next = parseAdts(d, at + h.length);
-        if (next === null && at + h.length < d.length && id3Length(d, at + h.length) === 0) {
+        if (
+          next === null &&
+          at + h.length < d.length &&
+          id3Length(d, at + h.length) === 0
+        ) {
           at++;
           this.skipped++;
           continue;
@@ -116,7 +134,13 @@ export class AdtsReader {
       at += h.length;
       this.synced = true;
       this.skipped = 0;
-      if (at < d.length && parseAdts(d, at) === null && id3Length(d, at) === 0 && d.length - at >= 7) this.synced = false;
+      if (
+        at < d.length &&
+        parseAdts(d, at) === null &&
+        id3Length(d, at) === 0 &&
+        d.length - at >= 7
+      )
+        this.synced = false;
     }
     // What the frames given out point at stays theirs; the rest is copied.
     this.buf = at > 0 ? d.slice(at) : d;
@@ -127,10 +151,20 @@ export class AdtsReader {
 /** An ID3v2 tag's length if one starts at `d[at]`; 0 if not, -1 if `d` ends before it can be told. */
 export function id3Length(d: Uint8Array, at: number): number {
   if (d[at] !== 0x49) return 0; // "I"
-  if (at + 10 > d.length) return d.length - at < 3 || (d[at + 1] === 0x44 && d[at + 2] === 0x33) ? -1 : 0;
-  if (d[at + 1] !== 0x44 || d[at + 2] !== 0x33 || d[at + 3] === 0xff || d[at + 4] === 0xff) return 0;
+  if (at + 10 > d.length)
+    return d.length - at < 3 || (d[at + 1] === 0x44 && d[at + 2] === 0x33)
+      ? -1
+      : 0;
+  if (
+    d[at + 1] !== 0x44 ||
+    d[at + 2] !== 0x33 ||
+    d[at + 3] === 0xff ||
+    d[at + 4] === 0xff
+  )
+    return 0;
   for (let k = 6; k < 10; k++) if (d[at + k] & 0x80) return 0;
-  const size = (d[at + 6] << 21) | (d[at + 7] << 14) | (d[at + 8] << 7) | d[at + 9];
+  const size =
+    (d[at + 6] << 21) | (d[at + 7] << 14) | (d[at + 8] << 7) | d[at + 9];
   return 10 + size + (d[at + 5] & 0x10 ? 10 : 0);
 }
 
@@ -160,13 +194,18 @@ class Bits {
   peek(k: number): number {
     const i = this.pos >> 3;
     if (i + 4 > this.d.length) return 0;
-    const w = (this.d[i] << 24) | (this.d[i + 1] << 16) | (this.d[i + 2] << 8) | this.d[i + 3];
+    const w =
+      (this.d[i] << 24) |
+      (this.d[i + 1] << 16) |
+      (this.d[i + 2] << 8) |
+      this.d[i + 3];
     return (w << (this.pos & 7)) >>> (32 - k);
   }
 
   skip(k: number): void {
     this.pos += k;
-    if (this.pos > this.end + 32) throw new AacError("a frame ended in its data");
+    if (this.pos > this.end + 32)
+      throw new AacError("a frame ended in its data");
   }
 
   read(k: number): number {
@@ -196,10 +235,12 @@ class Huffman {
 
   constructor(t: HuffmanTable) {
     for (let sym = 0; sym < t.codes.length; sym++) {
-      const code = t.codes[sym], len = t.lengths[sym];
+      const code = t.codes[sym],
+        len = t.lengths[sym];
       if (len <= FAST) {
         const base = code << (FAST - len);
-        for (let k = 0; k < 1 << (FAST - len); k++) this.fast[base + k] = (sym << 5) | len;
+        for (let k = 0; k < 1 << (FAST - len); k++)
+          this.fast[base + k] = (sym << 5) | len;
         continue;
       }
       let node = 0;
@@ -226,7 +267,8 @@ class Huffman {
     let node = 0;
     for (;;) {
       const next = this.tree[2 * node + b.bit()];
-      if (next === 0 || next === undefined) throw new AacError("a frame with a codeword that isn't there");
+      if (next === 0 || next === undefined)
+        throw new AacError("a frame with a codeword that isn't there");
       if (next < 0) return ~next;
       node = next;
     }
@@ -236,7 +278,12 @@ class Huffman {
 const SF_CODES = new Huffman(SCALEFACTORS);
 const SPECTRAL_CODES = SPECTRAL_BOOKS.map((t) => new Huffman(t));
 /** Each spectral book's tuples: how many values, whether signs follow, its base and offset (14496-3 4.6.3.3). */
-const SPECTRAL: { dim: number; unsigned: boolean; base: number; offset: number }[] = [
+const SPECTRAL: {
+  dim: number;
+  unsigned: boolean;
+  base: number;
+  offset: number;
+}[] = [
   { dim: 4, unsigned: false, base: 3, offset: 1 },
   { dim: 4, unsigned: false, base: 3, offset: 1 },
   { dim: 4, unsigned: true, base: 3, offset: 0 },
@@ -253,21 +300,86 @@ const SPECTRAL: { dim: number; unsigned: boolean; base: number; offset: number }
 // ------------------------------------------------------------ tables
 
 /** Where each scale factor band starts, for long windows by rate index (the last entry is 1024). */
-const SWB_LONG_96 = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96, 108, 120, 132, 144, 156, 172, 188, 212, 240, 276, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024];
-const SWB_LONG_64 = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 100, 112, 124, 140, 156, 172, 192, 216, 240, 268, 304, 344, 384, 424, 464, 504, 544, 584, 624, 664, 704, 744, 784, 824, 864, 904, 944, 984, 1024];
-const SWB_LONG_48 = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 108, 120, 132, 144, 160, 176, 196, 216, 240, 264, 292, 320, 352, 384, 416, 448, 480, 512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 1024];
-const SWB_LONG_32 = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 108, 120, 132, 144, 160, 176, 196, 216, 240, 264, 292, 320, 352, 384, 416, 448, 480, 512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 960, 992, 1024];
-const SWB_LONG_24 = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 52, 60, 68, 76, 84, 92, 100, 108, 116, 124, 136, 148, 160, 172, 188, 204, 220, 240, 260, 284, 308, 336, 364, 396, 432, 468, 508, 552, 600, 652, 704, 768, 832, 896, 960, 1024];
-const SWB_LONG_16 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 100, 112, 124, 136, 148, 160, 172, 184, 196, 212, 228, 244, 260, 280, 300, 320, 344, 368, 396, 424, 456, 492, 532, 572, 616, 664, 716, 772, 832, 896, 960, 1024];
-const SWB_LONG_8 = [0, 12, 24, 36, 48, 60, 72, 84, 96, 108, 120, 132, 144, 156, 172, 188, 204, 220, 236, 252, 268, 288, 308, 328, 348, 372, 396, 420, 448, 476, 508, 544, 580, 620, 664, 712, 764, 820, 880, 944, 1024];
-const SWB_LONG = [SWB_LONG_96, SWB_LONG_96, SWB_LONG_64, SWB_LONG_48, SWB_LONG_48, SWB_LONG_32, SWB_LONG_24, SWB_LONG_24, SWB_LONG_16, SWB_LONG_16, SWB_LONG_16, SWB_LONG_8, SWB_LONG_8];
+const SWB_LONG_96 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 96,
+  108, 120, 132, 144, 156, 172, 188, 212, 240, 276, 320, 384, 448, 512, 576,
+  640, 704, 768, 832, 896, 960, 1024,
+];
+const SWB_LONG_64 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 64, 72, 80, 88, 100,
+  112, 124, 140, 156, 172, 192, 216, 240, 268, 304, 344, 384, 424, 464, 504,
+  544, 584, 624, 664, 704, 744, 784, 824, 864, 904, 944, 984, 1024,
+];
+const SWB_LONG_48 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 108, 120,
+  132, 144, 160, 176, 196, 216, 240, 264, 292, 320, 352, 384, 416, 448, 480,
+  512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 1024,
+];
+const SWB_LONG_32 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 108, 120,
+  132, 144, 160, 176, 196, 216, 240, 264, 292, 320, 352, 384, 416, 448, 480,
+  512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 960,
+  992, 1024,
+];
+const SWB_LONG_24 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 52, 60, 68, 76, 84, 92, 100, 108,
+  116, 124, 136, 148, 160, 172, 188, 204, 220, 240, 260, 284, 308, 336, 364,
+  396, 432, 468, 508, 552, 600, 652, 704, 768, 832, 896, 960, 1024,
+];
+const SWB_LONG_16 = [
+  0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 100, 112, 124, 136, 148, 160,
+  172, 184, 196, 212, 228, 244, 260, 280, 300, 320, 344, 368, 396, 424, 456,
+  492, 532, 572, 616, 664, 716, 772, 832, 896, 960, 1024,
+];
+const SWB_LONG_8 = [
+  0, 12, 24, 36, 48, 60, 72, 84, 96, 108, 120, 132, 144, 156, 172, 188, 204,
+  220, 236, 252, 268, 288, 308, 328, 348, 372, 396, 420, 448, 476, 508, 544,
+  580, 620, 664, 712, 764, 820, 880, 944, 1024,
+];
+const SWB_LONG = [
+  SWB_LONG_96,
+  SWB_LONG_96,
+  SWB_LONG_64,
+  SWB_LONG_48,
+  SWB_LONG_48,
+  SWB_LONG_32,
+  SWB_LONG_24,
+  SWB_LONG_24,
+  SWB_LONG_16,
+  SWB_LONG_16,
+  SWB_LONG_16,
+  SWB_LONG_8,
+  SWB_LONG_8,
+];
 /** The same for short windows (the last entry is 128). */
 const SWB_SHORT_96 = [0, 4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 92, 128];
-const SWB_SHORT_48 = [0, 4, 8, 12, 16, 20, 28, 36, 44, 56, 68, 80, 96, 112, 128];
-const SWB_SHORT_24 = [0, 4, 8, 12, 16, 20, 24, 28, 36, 44, 52, 64, 76, 92, 108, 128];
-const SWB_SHORT_16 = [0, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 60, 72, 88, 108, 128];
-const SWB_SHORT_8 = [0, 4, 8, 12, 16, 20, 24, 28, 36, 44, 52, 60, 72, 88, 108, 128];
-const SWB_SHORT = [SWB_SHORT_96, SWB_SHORT_96, SWB_SHORT_96, SWB_SHORT_48, SWB_SHORT_48, SWB_SHORT_48, SWB_SHORT_24, SWB_SHORT_24, SWB_SHORT_16, SWB_SHORT_16, SWB_SHORT_16, SWB_SHORT_8, SWB_SHORT_8];
+const SWB_SHORT_48 = [
+  0, 4, 8, 12, 16, 20, 28, 36, 44, 56, 68, 80, 96, 112, 128,
+];
+const SWB_SHORT_24 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 36, 44, 52, 64, 76, 92, 108, 128,
+];
+const SWB_SHORT_16 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 60, 72, 88, 108, 128,
+];
+const SWB_SHORT_8 = [
+  0, 4, 8, 12, 16, 20, 24, 28, 36, 44, 52, 60, 72, 88, 108, 128,
+];
+const SWB_SHORT = [
+  SWB_SHORT_96,
+  SWB_SHORT_96,
+  SWB_SHORT_96,
+  SWB_SHORT_48,
+  SWB_SHORT_48,
+  SWB_SHORT_48,
+  SWB_SHORT_24,
+  SWB_SHORT_24,
+  SWB_SHORT_16,
+  SWB_SHORT_16,
+  SWB_SHORT_16,
+  SWB_SHORT_8,
+  SWB_SHORT_8,
+];
 /** The bands TNS may filter, by rate index (LC). */
 const TNS_MAX_BANDS_LONG = [31, 31, 34, 40, 42, 51, 46, 46, 42, 42, 42, 39, 39];
 const TNS_MAX_BANDS_SHORT = [9, 9, 10, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14];
@@ -303,7 +415,8 @@ function kbdWindow(n: number, alpha: number): Float32Array {
   return w;
 }
 function besselI0(x: number): number {
-  let sum = 1, term = 1;
+  let sum = 1,
+    term = 1;
   for (let k = 1; k < 50; k++) {
     term *= (x / (2 * k)) * (x / (2 * k));
     sum += term;
@@ -317,8 +430,15 @@ const SHORT_WINDOWS = [sineWindow(256), kbdWindow(256, 6)];
 
 // ------------------------------------------------------------ channels
 
-const ONLY_LONG = 0, LONG_START = 1, EIGHT_SHORT = 2, LONG_STOP = 3;
-const ZERO_HCB = 0, ESC_HCB = 11, NOISE_HCB = 13, INTENSITY_HCB2 = 14, INTENSITY_HCB = 15;
+const ONLY_LONG = 0,
+  LONG_START = 1,
+  EIGHT_SHORT = 2,
+  LONG_STOP = 3;
+const ZERO_HCB = 0,
+  ESC_HCB = 11,
+  NOISE_HCB = 13,
+  INTENSITY_HCB2 = 14,
+  INTENSITY_HCB = 15;
 
 type IcsInfo = {
   sequence: number;
@@ -373,13 +493,24 @@ export class AacDecoder {
   /** Where the configuration puts its channels, for mixing down (downmix.ts's letters); "" for configuration 0. */
   private readonly layout: string;
 
-  constructor(h: { objectType: number; rateIndex: number; channelConfig: number }) {
-    if (h.objectType !== 2 && h.objectType !== 1) throw new AacError(`AAC ${["", "Main", "LC", "SSR", "LTP"][h.objectType] ?? `object type ${h.objectType}`} isn't supported`);
-    if (h.rateIndex > 12) throw new AacError("an AAC stream with an unknown rate");
+  constructor(h: {
+    objectType: number;
+    rateIndex: number;
+    channelConfig: number;
+  }) {
+    if (h.objectType !== 2 && h.objectType !== 1)
+      throw new AacError(
+        `AAC ${["", "Main", "LC", "SSR", "LTP"][h.objectType] ?? `object type ${h.objectType}`} isn't supported`,
+      );
+    if (h.rateIndex > 12)
+      throw new AacError("an AAC stream with an unknown rate");
     this.rateIndex = h.rateIndex;
     this.rate = AAC_RATES[h.rateIndex];
     this.channels = h.channelConfig === 1 ? 1 : 2;
-    this.layout = ["", "C", "LR", "CLR", "CLRS", "CLRLR", "CLRLRF", "CLRLRLRF"][h.channelConfig] ?? "";
+    this.layout =
+      ["", "C", "LR", "CLR", "CLRS", "CLRLR", "CLRLRF", "CLRLRLRF"][
+        h.channelConfig
+      ] ?? "";
   }
 
   /** Forgets what's between frames (after a seek). */
@@ -405,8 +536,21 @@ export class AacDecoder {
       // Each block where the header says (after the first), and a CRC after each.
       const d = frame.data;
       const starts = [h.headerLength];
-      for (let k = 1; k < h.blocks; k++) starts.push(h.headerLength + ((d[7 + 2 * (k - 1)] << 8) | d[8 + 2 * (k - 1)]));
-      for (let k = 0; k < h.blocks; k++) parts.push(this.decodeBlock(new Bits(d.subarray(starts[k], k + 1 < h.blocks ? starts[k + 1] : d.length))));
+      for (let k = 1; k < h.blocks; k++)
+        starts.push(
+          h.headerLength + ((d[7 + 2 * (k - 1)] << 8) | d[8 + 2 * (k - 1)]),
+        );
+      for (let k = 0; k < h.blocks; k++)
+        parts.push(
+          this.decodeBlock(
+            new Bits(
+              d.subarray(
+                starts[k],
+                k + 1 < h.blocks ? starts[k + 1] : d.length,
+              ),
+            ),
+          ),
+        );
     }
     if (parts.length === 1) return parts[0];
     const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
@@ -429,7 +573,9 @@ export class AacDecoder {
         case 0: // SCE
         case 3: // LFE
           b.skip(4);
-          this.out.push(this.synthesize(this.readIcs(b, null), this.out.length));
+          this.out.push(
+            this.synthesize(this.readIcs(b, null), this.out.length),
+          );
           elements += id === 0 ? "C" : "F";
           break;
         case 1: {
@@ -467,10 +613,13 @@ export class AacDecoder {
         }
       }
       if (b.over) throw new AacError("an AAC frame ended in its data");
-      if (this.out.length > 8) throw new AacError("an AAC frame with more than 8 channels");
+      if (this.out.length > 8)
+        throw new AacError("an AAC frame with more than 8 channels");
     }
     // The configuration's layout; without one, the elements' order (C for a single, LR for a pair).
-    return this.mix(this.layout.length === this.out.length ? this.layout : elements);
+    return this.mix(
+      this.layout.length === this.out.length ? this.layout : elements,
+    );
   }
 
   /** The frame's channels, interleaved: as they are for one or two, else mixed down to stereo. */
@@ -480,7 +629,8 @@ export class AacDecoder {
     if (this.channels === 1) return ch[0].slice();
     const out = new Float32Array(2048);
     if (ch.length === 1 || ch.length === 2) {
-      const l = ch[0], r = ch[ch.length - 1];
+      const l = ch[0],
+        r = ch[ch.length - 1];
       for (let i = 0; i < 1024; i++) {
         out[2 * i] = l[i];
         out[2 * i + 1] = r[i];
@@ -488,7 +638,8 @@ export class AacDecoder {
       return out;
     }
     const all = new Float32Array(1024 * ch.length);
-    for (let c = 0; c < ch.length; c++) for (let i = 0; i < 1024; i++) all[i * ch.length + c] = ch[c][i];
+    for (let c = 0; c < ch.length; c++)
+      for (let i = 0; i < 1024; i++) all[i * ch.length + c] = ch[c][i];
     return downmix(all, layout);
   }
 
@@ -505,13 +656,16 @@ export class AacDecoder {
         else groups.push(1);
       }
       const swb = SWB_SHORT[this.rateIndex];
-      if (maxSfb > swb.length - 1) throw new AacError("an AAC frame with more bands than its rate has");
+      if (maxSfb > swb.length - 1)
+        throw new AacError("an AAC frame with more bands than its rate has");
       return { sequence, shape, maxSfb, groups, swb, bands: swb.length - 1 };
     }
     const maxSfb = b.read(6);
-    if (b.bit()) throw new AacError("AAC prediction (the Main profile's) isn't supported");
+    if (b.bit())
+      throw new AacError("AAC prediction (the Main profile's) isn't supported");
     const swb = SWB_LONG[this.rateIndex];
-    if (maxSfb > swb.length - 1) throw new AacError("an AAC frame with more bands than its rate has");
+    if (maxSfb > swb.length - 1)
+      throw new AacError("an AAC frame with more bands than its rate has");
     return { sequence, shape, maxSfb, groups: [1], swb, bands: swb.length - 1 };
   }
 
@@ -550,17 +704,21 @@ export class AacDecoder {
 
     // Section data: runs of bands with one codebook.
     const books = new Uint8Array(groups.length * maxSfb);
-    const lenBits = long ? 5 : 3, esc = (1 << lenBits) - 1;
+    const lenBits = long ? 5 : 3,
+      esc = (1 << lenBits) - 1;
     for (let g = 0; g < groups.length; g++) {
-      for (let k = 0; k < maxSfb; ) {
+      for (let k = 0; k < maxSfb;) {
         const cb = b.read(4);
-        if (cb === 12) throw new AacError("an AAC frame with a reserved codebook");
-        let len = 0, inc: number;
+        if (cb === 12)
+          throw new AacError("an AAC frame with a reserved codebook");
+        let len = 0,
+          inc: number;
         do {
           inc = b.read(lenBits);
           len += inc;
         } while (inc === esc && !b.over);
-        if (k + len > maxSfb) throw new AacError("an AAC section past the last band");
+        if (k + len > maxSfb)
+          throw new AacError("an AAC section past the last band");
         books.fill(cb, g * maxSfb + k, g * maxSfb + k + len);
         k += len;
       }
@@ -568,11 +726,15 @@ export class AacDecoder {
 
     // Scale factors, as differences: the bands', intensity positions and noise energies apart.
     const sf = new Int32Array(books.length);
-    let gain = globalGain, position = 0, noise = globalGain - 90, firstNoise = true;
+    let gain = globalGain,
+      position = 0,
+      noise = globalGain - 90,
+      firstNoise = true;
     for (let k = 0; k < books.length; k++) {
       const cb = books[k];
       if (cb === ZERO_HCB) continue;
-      if (cb === INTENSITY_HCB || cb === INTENSITY_HCB2) sf[k] = position += SF_CODES.decode(b) - 60;
+      if (cb === INTENSITY_HCB || cb === INTENSITY_HCB2)
+        sf[k] = position += SF_CODES.decode(b) - 60;
       else if (cb === NOISE_HCB) {
         if (firstNoise) {
           noise += b.read(9) - 256;
@@ -581,16 +743,20 @@ export class AacDecoder {
         sf[k] = noise;
       } else {
         gain += SF_CODES.decode(b) - 60;
-        if (gain < 0 || gain > 255) throw new AacError("an AAC scale factor out of range");
+        if (gain < 0 || gain > 255)
+          throw new AacError("an AAC scale factor out of range");
         sf[k] = gain;
       }
     }
 
-    let pulses: { start: number; offsets: number[]; amps: number[] } | null = null;
+    let pulses: { start: number; offsets: number[]; amps: number[] } | null =
+      null;
     if (b.bit()) {
       if (!long) throw new AacError("AAC pulses in short windows");
-      const n = b.read(2) + 1, start = b.read(6);
-      if (start >= info.bands) throw new AacError("AAC pulses past the last band");
+      const n = b.read(2) + 1,
+        start = b.read(6);
+      if (start >= info.bands)
+        throw new AacError("AAC pulses past the last band");
       pulses = { start, offsets: [], amps: [] };
       for (let k = 0; k < n; k++) {
         pulses.offsets.push(b.read(5));
@@ -598,7 +764,10 @@ export class AacDecoder {
       }
     }
     const tns = b.bit() ? this.readTns(b, info) : null;
-    if (b.bit()) throw new AacError("AAC gain control (the SSR profile's) isn't supported");
+    if (b.bit())
+      throw new AacError(
+        "AAC gain control (the SSR profile's) isn't supported",
+      );
 
     // Spectral data: in a group, band by band, each band's windows one after another.
     const q = new Int32Array(1024);
@@ -607,7 +776,8 @@ export class AacDecoder {
         const cb = books[g * maxSfb + k];
         if (cb === ZERO_HCB || cb >= NOISE_HCB) continue;
         const width = swb[k + 1] - swb[k];
-        for (let w = 0; w < groups[g]; w++) readSpectral(b, cb, q, (long ? 0 : (w0 + w) * 128) + swb[k], width);
+        for (let w = 0; w < groups[g]; w++)
+          readSpectral(b, cb, q, (long ? 0 : (w0 + w) * 128) + swb[k], width);
       }
     }
     if (pulses !== null) {
@@ -623,11 +793,14 @@ export class AacDecoder {
     const spec = new Float32Array(1024);
     for (let g = 0, w0 = 0; g < groups.length; w0 += groups[g], g++) {
       for (let k = 0; k < maxSfb; k++) {
-        const cb = books[g * maxSfb + k], s = sf[g * maxSfb + k];
-        if (cb === ZERO_HCB || cb === INTENSITY_HCB || cb === INTENSITY_HCB2) continue;
+        const cb = books[g * maxSfb + k],
+          s = sf[g * maxSfb + k];
+        if (cb === ZERO_HCB || cb === INTENSITY_HCB || cb === INTENSITY_HCB2)
+          continue;
         for (let w = 0; w < groups[g]; w++) {
           const base = long ? 0 : (w0 + w) * 128;
-          const from = base + swb[k], to = base + swb[k + 1];
+          const from = base + swb[k],
+            to = base + swb[k + 1];
           if (cb === NOISE_HCB) {
             this.noise(spec, from, to, s);
             continue;
@@ -645,7 +818,12 @@ export class AacDecoder {
   }
 
   /** Noise in a band, scaled to 2^(energy/2) in all. */
-  private noise(spec: Float32Array, from: number, to: number, energy: number): void {
+  private noise(
+    spec: Float32Array,
+    from: number,
+    to: number,
+    energy: number,
+  ): void {
     let sum = 0;
     for (let i = from; i < to; i++) {
       this.noiseSeed = (Math.imul(this.noiseSeed, 1664525) + 1013904223) | 0;
@@ -661,7 +839,10 @@ export class AacDecoder {
     const long = info.sequence !== EIGHT_SHORT;
     const windows = long ? 1 : 8;
     const maxOrder = long ? 12 : 7;
-    const limit = Math.min(info.maxSfb, (long ? TNS_MAX_BANDS_LONG : TNS_MAX_BANDS_SHORT)[this.rateIndex]);
+    const limit = Math.min(
+      info.maxSfb,
+      (long ? TNS_MAX_BANDS_LONG : TNS_MAX_BANDS_SHORT)[this.rateIndex],
+    );
     const out: Tns = [];
     for (let w = 0; w < windows; w++) {
       const filters: Tns[number] = [];
@@ -673,20 +854,26 @@ export class AacDecoder {
         const order = b.read(long ? 5 : 3);
         const bottom = Math.max(0, top - len);
         if (order > 0) {
-          if (order > maxOrder) throw new AacError("an AAC TNS filter of too high an order");
+          if (order > maxOrder)
+            throw new AacError("an AAC TNS filter of too high an order");
           const down = b.bit() === 1;
           const compress = b.bit();
           const bits = res + 3 - compress;
           // The reflection coefficients: sin of the index over its quantizer's step.
-          const step = (1 << (res + 2)) - 0.5, stepNeg = (1 << (res + 2)) + 0.5;
+          const step = (1 << (res + 2)) - 0.5,
+            stepNeg = (1 << (res + 2)) + 0.5;
           const parcor: number[] = [];
           for (let k = 0; k < order; k++) {
             let v = b.read(bits);
             if (v >= 1 << (bits - 1)) v -= 1 << bits;
-            parcor.push(Math.sin(v / ((v >= 0 ? step : stepNeg) / (Math.PI / 2))));
+            parcor.push(
+              Math.sin(v / ((v >= 0 ? step : stepNeg) / (Math.PI / 2))),
+            );
           }
-          const start = info.swb[Math.min(bottom, limit)], end = info.swb[Math.min(top, limit)];
-          if (end > start) filters.push({ start, end, down, lpc: toLpc(parcor) });
+          const start = info.swb[Math.min(bottom, limit)],
+            end = info.swb[Math.min(top, limit)];
+          if (end > start)
+            filters.push({ start, end, down, lpc: toLpc(parcor) });
         }
         top = bottom;
       }
@@ -701,14 +888,16 @@ export class AacDecoder {
     const long = info.sequence !== EIGHT_SHORT;
     for (let g = 0, w0 = 0; g < info.groups.length; w0 += info.groups[g], g++) {
       for (let k = 0; k < info.maxSfb; k++) {
-        const idx = g * info.maxSfb + k, cb = r.books[idx];
+        const idx = g * info.maxSfb + k,
+          cb = r.books[idx];
         if (cb !== INTENSITY_HCB && cb !== INTENSITY_HCB2) continue;
         let c = cb === INTENSITY_HCB ? 1 : -1;
         if (msMask !== null && msMask[idx]) c = -c;
         const scale = c * Math.pow(0.5, 0.25 * r.sf[idx]);
         for (let w = 0; w < info.groups[g]; w++) {
           const base = long ? 0 : (w0 + w) * 128;
-          for (let i = base + info.swb[k]; i < base + info.swb[k + 1]; i++) r.spec[i] = l.spec[i] * scale;
+          for (let i = base + info.swb[k]; i < base + info.swb[k + 1]; i++)
+            r.spec[i] = l.spec[i] * scale;
         }
       }
     }
@@ -721,18 +910,22 @@ export class AacDecoder {
     if (tns !== null) {
       for (let w = 0; w < tns.length; w++) {
         const base = info.sequence === EIGHT_SHORT ? w * 128 : 0;
-        for (const f of tns[w]) tnsFilter(spec, base + f.start, base + f.end, f.down, f.lpc);
+        for (const f of tns[w])
+          tnsFilter(spec, base + f.start, base + f.end, f.down, f.lpc);
       }
     }
     const out = new Float32Array(1024);
     const t = TEMP;
-    const prevLong = LONG_WINDOWS[st.shape], curLong = LONG_WINDOWS[info.shape];
-    const prevShort = SHORT_WINDOWS[st.shape], curShort = SHORT_WINDOWS[info.shape];
+    const prevLong = LONG_WINDOWS[st.shape],
+      curLong = LONG_WINDOWS[info.shape];
+    const prevShort = SHORT_WINDOWS[st.shape],
+      curShort = SHORT_WINDOWS[info.shape];
     if (info.sequence === EIGHT_SHORT) {
       t.fill(0);
       for (let w = 0; w < 8; w++) {
         this.short.run(spec.subarray(w * 128, w * 128 + 128), SHORT_OUT);
-        const rise = w === 0 ? prevShort : curShort, at = 448 + w * 128;
+        const rise = w === 0 ? prevShort : curShort,
+          at = 448 + w * 128;
         for (let i = 0; i < 128; i++) {
           t[at + i] += SHORT_OUT[i] * rise[i];
           t[at + 128 + i] += SHORT_OUT[128 + i] * curShort[127 - i];
@@ -751,7 +944,8 @@ export class AacDecoder {
     }
     // The IMDCT's 2/N, and 16-bit full scale to 1.
     const n = info.sequence === EIGHT_SHORT ? 256 : 2048;
-    const scale = info.sequence === EIGHT_SHORT ? 2 / 256 / 32768 : 2 / n / 32768;
+    const scale =
+      info.sequence === EIGHT_SHORT ? 2 / 256 / 32768 : 2 / n / 32768;
     for (let i = 0; i < 1024; i++) {
       out[i] = st.overlap[i] + t[i] * scale;
       st.overlap[i] = t[1024 + i] * scale;
@@ -769,21 +963,25 @@ function midSide(l: Ics, r: Ics, mask: Uint8Array): void {
     for (let k = 0; k < info.maxSfb; k++) {
       const idx = g * info.maxSfb + k;
       if (!mask[idx]) continue;
-      const lb = l.books[idx], rb = r.books[idx];
+      const lb = l.books[idx],
+        rb = r.books[idx];
       for (let w = 0; w < info.groups[g]; w++) {
         const base = long ? 0 : (w0 + w) * 128;
-        const from = base + info.swb[k], to = base + info.swb[k + 1];
+        const from = base + info.swb[k],
+          to = base + info.swb[k + 1];
         if (lb === NOISE_HCB && rb === NOISE_HCB) {
           // Correlated noise: the same, at the right's energy.
           let el = 0;
           for (let i = from; i < to; i++) el += l.spec[i] * l.spec[i];
-          const scale = el > 0 ? Math.pow(2, 0.25 * r.sf[idx]) / Math.sqrt(el) : 0;
+          const scale =
+            el > 0 ? Math.pow(2, 0.25 * r.sf[idx]) / Math.sqrt(el) : 0;
           for (let i = from; i < to; i++) r.spec[i] = l.spec[i] * scale;
           continue;
         }
         if (lb >= NOISE_HCB || rb >= NOISE_HCB) continue;
         for (let i = from; i < to; i++) {
-          const m = l.spec[i], s = r.spec[i];
+          const m = l.spec[i],
+            s = r.spec[i];
           l.spec[i] = m + s;
           r.spec[i] = m - s;
         }
@@ -793,7 +991,13 @@ function midSide(l: Ics, r: Ics, mask: Uint8Array): void {
 }
 
 /** The spectral values of one band of one window: tuples from a codebook, with signs and escapes. */
-function readSpectral(b: Bits, cb: number, q: Int32Array, at: number, width: number): void {
+function readSpectral(
+  b: Bits,
+  cb: number,
+  q: Int32Array,
+  at: number,
+  width: number,
+): void {
   const { dim, unsigned, base, offset } = SPECTRAL[cb - 1];
   const codes = SPECTRAL_CODES[cb - 1];
   const v = [0, 0, 0, 0];
@@ -803,12 +1007,14 @@ function readSpectral(b: Bits, cb: number, q: Int32Array, at: number, width: num
       v[k] = (sym % base) - offset;
       sym = Math.floor(sym / base);
     }
-    if (unsigned) for (let k = 0; k < dim; k++) if (v[k] !== 0 && b.bit()) v[k] = -v[k];
+    if (unsigned)
+      for (let k = 0; k < dim; k++) if (v[k] !== 0 && b.bit()) v[k] = -v[k];
     if (cb === ESC_HCB) {
       for (let k = 0; k < 2; k++) {
         if (v[k] !== 16 && v[k] !== -16) continue;
         let n = 4;
-        while (b.bit()) if (++n > 12) throw new AacError("an AAC escape too long");
+        while (b.bit())
+          if (++n > 12) throw new AacError("an AAC escape too long");
         const e = (1 << n) + b.read(n);
         v[k] = v[k] < 0 ? -e : e;
       }
@@ -832,13 +1038,21 @@ function toLpc(parcor: number[]): Float64Array {
 }
 
 /** TNS's all-pole filter over spec[start, end), from the top down or the bottom up. */
-function tnsFilter(spec: Float32Array, start: number, end: number, down: boolean, lpc: Float64Array): void {
-  const order = lpc.length - 1, size = end - start;
+function tnsFilter(
+  spec: Float32Array,
+  start: number,
+  end: number,
+  down: boolean,
+  lpc: Float64Array,
+): void {
+  const order = lpc.length - 1,
+    size = end - start;
   const inc = down ? -1 : 1;
   let at = down ? end - 1 : start;
   for (let m = 0; m < size; m++, at += inc) {
     let y = spec[at];
-    for (let i = 1; i <= Math.min(m, order); i++) y -= spec[at - i * inc] * lpc[i];
+    for (let i = 1; i <= Math.min(m, order); i++)
+      y -= spec[at - i * inc] * lpc[i];
     spec[at] = y;
   }
 }
@@ -846,7 +1060,12 @@ function tnsFilter(spec: Float32Array, start: number, end: number, down: boolean
 /** A program config element (4.4.1.1): read past (channel configuration 0 is taken from the elements). */
 function skipPce(b: Bits): void {
   b.skip(4 + 2 + 4);
-  const front = b.read(4), side = b.read(4), back = b.read(4), lfe = b.read(2), assoc = b.read(3), cc = b.read(4);
+  const front = b.read(4),
+    side = b.read(4),
+    back = b.read(4),
+    lfe = b.read(2),
+    assoc = b.read(3),
+    cc = b.read(4);
   if (b.bit()) b.skip(4);
   if (b.bit()) b.skip(4);
   if (b.bit()) b.skip(3);
